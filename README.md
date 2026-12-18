@@ -52,6 +52,7 @@ Where Paxel stands against other languages, updated at each version. This table 
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
 | Language tests passing | 149 on each system | | | |
+| Compiler written in its own language | front end only (lexer, parser, formatter) | yes | yes | **goal not met** |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop.
 
@@ -413,7 +414,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 1. Removing most reference count operations (borrowed values, moves at the last use) and reporting provable cycles at compile time.
 2. Inlining, removal of bounds checks in counted loops and, if the numbers stall, an SSA form with linear scan allocation.
 3. Microcontrollers: RISC-V first (ESP32-C3), then Xtensa (ESP32-S3). The plan and its open questions are in [docs/EMBEDDED.md](docs/EMBEDDED.md).
-4. Rewriting the compiler in Paxel.
+4. Rewriting the compiler in Paxel. The lexer, the parser and a source formatter are already written in Paxel in [compiler/](compiler); the type checker, the code generator and the executable writer remain. See [docs/SELFHOST.md](docs/SELFHOST.md).
 
 ## Repository layout
 
@@ -425,6 +426,7 @@ examples/            hello.pxl, primes.pxl, shapes.pxl, site.pxl
 tests/               language test suites (core, types, text, habits, memory, library, functions)
 docs/REFERENCE.md    long form of the specification, printed by `paxel spec full`
 editors/             syntax highlighting for VS Code and Vim, with a problem matcher for compiler errors
+compiler/            the compiler being rewritten in Paxel: lexer, parser, formatter
 docs/MODULES.md      functions of the extra standard modules
 docs/LINUX.md        the Linux target: how to build and run, what differs
 docs/RESEARCH.md     literature reviews on code generation, memory and models, with the decisions taken
