@@ -12,7 +12,7 @@ use ast::*;
 use diag::{Diag, Pos};
 use std::path::{Path, PathBuf};
 
-const VERSION: &str = "0.3.0";
+const VERSION: &str = "0.4.0";
 const PRELUDE: &str = include_str!("../std/prelude.pxl");
 const STD: &[(&str, &str)] = &[("std/http", include_str!("../std/http.pxl")), ("std/fs", include_str!("../std/fs.pxl"))];
 const SPEC: &str = include_str!("../SPEC.md");
@@ -106,10 +106,12 @@ fn escape_source(s: &str) -> String {
 /// Generates the process entry function as Paxel source.
 fn entry_source(l: &Loader, mode: Mode) -> Result<String, Diag> {
     if mode == Mode::Test {
-        let mut s = String::from("fn __entry() {\n\tfailed := 0\n");
+        let mut s = String::from("fn __entry() {\n\t__memcheck = 1\n\tfailed := 0\n");
         for (i, name) in l.tests.iter().enumerate() {
             s.push_str(&format!("\t__test_{}() catch e {{\n\t\tfailed += 1\n\t\tprintln(\"FAIL {}: ${{e}}\")\n\t}}\n", i, escape_source(name)));
         }
+        // Objects still alive after every test has returned were never released.
+        s.push_str("\tif __live != 0 { println(\"leaked: ${__live} objects\") }\n");
         s.push_str(&format!("\tprintln(\"tests: ${{{} - failed}} passed, ${{failed}} failed\")\n", l.tests.len()));
         s.push_str("\tif failed > 0 { exit(1) }\n\texit(0)\n}\n");
         return Ok(s);

@@ -170,6 +170,10 @@ pub struct Func {
     /// Exported symbol name inside the DLL, when it differs from `name`.
     pub sym: String,
     pub nslots: usize,
+    /// Type of every slot, for reference counting.
+    pub slot_types: Vec<Type>,
+    /// Parameter slots that the body assigns to.
+    pub assigned: Vec<usize>,
 }
 
 #[derive(Clone, Debug)]

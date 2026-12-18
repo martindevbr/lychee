@@ -3,6 +3,11 @@
 //! Every value is one 64-bit word. Expressions leave their result in rax and
 //! use the machine stack for temporaries. Fallible functions return the error
 //! string in rdx (zero means success).
+//!
+//! Memory: every heap object carries a reference count. An expression of a
+//! counted type yields an owned reference; whoever receives it stores it or
+//! releases it. Parameters are borrowed from the caller. Locals own what they
+//! hold and release it when their block ends or when control leaves early.
 
 use crate::ast::*;
 use crate::diag::Pos;
@@ -14,6 +19,17 @@ pub struct Output {
     pub data: Vec<u8>,
     pub fixups: Vec<(usize, Target)>,
     pub imports: Vec<(String, String)>,
+}
+
+struct Loop {
+    breaks: Vec<usize>,
+    continues: Vec<usize>,
+    /// Stack depth at loop entry.
+    depth: i64,
+    /// Owned slots above these marks are released by `break` and `continue`.
+    break_mark: usize,
+    cont_mark: usize,
+    temps_mark: usize,
 }
 
 struct Gen<'a> {
@@ -32,20 +48,27 @@ struct Gen<'a> {
     /// Shared constant objects for enum variants without payload.
     tags: HashMap<usize, usize>,
     global_off: Vec<usize>,
+    /// Type id stored in the header of each struct and enum object.
+    tids: HashMap<&'a str, u32>,
     /// Words currently pushed on the stack inside the function body.
     depth: i64,
     nparams: usize,
     fallible: bool,
-    is_test: bool,
     ret_ok: Vec<usize>,
     ret: Vec<usize>,
-    /// (break patches, continue patches, stack depth at loop entry) per enclosing loop.
-    loops: Vec<(Vec<usize>, Vec<usize>, i64)>,
+    loops: Vec<Loop>,
     frame: i32,
     /// Register holding each slot, when the slot was promoted out of the stack.
     reg_of: Vec<Option<u8>>,
     /// Promoted registers in use by the current function, with their save offsets from rbp.
     saved: Vec<(u8, i32)>,
+    slot_types: &'a [Type],
+    /// Slots that currently own a counted reference, innermost last.
+    owned: Vec<usize>,
+    /// rbp-relative locations of owned temporaries waiting on the machine stack.
+    temps: Vec<i32>,
+    /// Frame slot that parks a result while locals are released.
+    ret_tmp: i32,
 }
 
 /// Callee-saved registers available for locals: rbx, r12, r13, r14, r15.
@@ -53,6 +76,23 @@ const LOCAL_REGS: [u8; 5] = [3, 12, 13, 14, 15];
 
 /// Argument registers of the Windows x64 convention: rcx, rdx, r8, r9.
 const ARG_REGS: [u8; 4] = [1, 2, 8, 9];
+
+/// Type ids with a fixed meaning for the runtime's `__free`.
+const TID_REF_LIST: u32 = 1;
+const FIRST_USER_TID: usize = 3;
+
+/// Count of a static object: large enough never to reach zero.
+const IMMORTAL: u32 = 0x4000_0000;
+
+/// Some(nullable) when values of this type are reference counted.
+fn counted(t: &Type) -> Option<bool> {
+    match t {
+        Type::Opt(_) | Type::NoneT => Some(true),
+        Type::EmptyList => Some(false),
+        t if t.is_ref() => Some(false),
+        _ => None,
+    }
+}
 
 pub fn generate(prog: &Program) -> Output {
     let mut g = Gen {
@@ -68,23 +108,27 @@ pub fn generate(prog: &Program) -> Output {
         strs: HashMap::new(),
         tags: HashMap::new(),
         global_off: Vec::new(),
+        tids: HashMap::new(),
         depth: 0,
         nparams: 0,
         fallible: false,
-        is_test: false,
         ret_ok: Vec::new(),
         ret: Vec::new(),
         loops: Vec::new(),
         frame: 0,
         reg_of: Vec::new(),
         saved: Vec::new(),
+        slot_types: &[],
+        owned: Vec::new(),
+        temps: Vec::new(),
+        ret_tmp: 0,
     };
     for (i, f) in prog.funcs.iter().enumerate() {
         g.index.insert(&f.name, i);
     }
     // Keep only what the program can reach from its entry point.
     let mut live = vec![false; prog.funcs.len()];
-    let mut work: Vec<usize> = ["__entry", "__trap", "__alloc"].iter().filter_map(|n| g.index.get(n).copied()).collect();
+    let mut work: Vec<usize> = ["__entry", "__trap", "__alloc", "__free"].iter().filter_map(|n| g.index.get(n).copied()).collect();
     while let Some(i) = work.pop() {
         if std::mem::replace(&mut live[i], true) {
             continue;
@@ -103,7 +147,39 @@ pub fn generate(prog: &Program) -> Output {
         g.global_off.push(g.data.len());
         g.data.extend([0u8; 8]);
     }
-    // Process entry: align the stack and enter the generated `__entry`, which never returns.
+
+    // Type table read by `__free`: an index by type id, then one descriptor per type.
+    // Struct: [2][mask of counted fields]. Enum: [3][mask of counted payload fields per variant].
+    let ntypes = FIRST_USER_TID + prog.structs.len() + prog.enums.len();
+    let mut table: Vec<u64> = vec![0; ntypes];
+    for (i, s) in prog.structs.iter().enumerate() {
+        let tid = FIRST_USER_TID + i;
+        g.tids.insert(&s.name, tid as u32);
+        table[tid] = table.len() as u64;
+        let mask = s.fields.iter().enumerate().fold(0u64, |m, (j, f)| if counted(&f.1).is_some() && j < 64 { m | (1 << j) } else { m });
+        table.extend([2, mask]);
+    }
+    for (i, e) in prog.enums.iter().enumerate() {
+        let tid = FIRST_USER_TID + prog.structs.len() + i;
+        g.tids.insert(&e.name, tid as u32);
+        table[tid] = table.len() as u64;
+        table.push(3);
+        for (_, tys) in &e.variants {
+            let mask = tys.iter().enumerate().fold(0u64, |m, (j, t)| if counted(t).is_some() && j < 64 { m | (1 << j) } else { m });
+            table.push(mask);
+        }
+    }
+    let types_off = g.data.len();
+    for w in &table {
+        g.data.extend_from_slice(&w.to_le_bytes());
+    }
+
+    // Process entry: publish the type table, align the stack and enter `__entry`, which never returns.
+    if let Some(i) = prog.globals.iter().position(|v| v.0 == "__types") {
+        g.rip_data(&[0x48, 0x8D, 0x05], types_off);
+        let off = g.global_off[i];
+        g.rip_data(&[0x48, 0x89, 0x05], off);
+    }
     g.emit(&[0x48, 0x83, 0xEC, 0x28]);
     let entry = g.index["__entry"];
     g.emit(&[0xE8]);
@@ -142,10 +218,6 @@ impl<'a> Gen<'a> {
         self.emit(&[0x59]);
         self.depth -= 1;
     }
-    fn pop_rdx(&mut self) {
-        self.emit(&[0x5A]);
-        self.depth -= 1;
-    }
 
     /// Emits a jump with the given opcode bytes and returns the patch position.
     fn jump(&mut self, op: &[u8]) -> usize {
@@ -182,7 +254,8 @@ impl<'a> Gen<'a> {
             -8 * (slot - self.nparams + 1) as i32
         }
     }
-    /// `op reg64, r/m64` (or the reverse for 0x89) between a low register and a slot,
+
+    /// `op reg64, r/m64` (or the reverse for 0x89) between a register and a slot,
     /// which is either a promoted register or a stack location.
     fn slot_op(&mut self, op: &[u8], reg: u8, slot: usize) {
         let rex = 0x48 | ((reg >> 3) << 2);
@@ -200,6 +273,7 @@ impl<'a> Gen<'a> {
             }
         }
     }
+    /// Loads the raw word of a slot, without touching its count.
     fn load(&mut self, slot: usize) {
         self.slot_op(&[0x8B], 0, slot);
     }
@@ -221,6 +295,110 @@ impl<'a> Gen<'a> {
             }
         }
     }
+
+    // ---- reference counts ----
+
+    /// Adds a reference to the object in rax.
+    fn retain_rax(&mut self, nullable: bool) {
+        let skip = if nullable {
+            self.test_rax();
+            Some(self.jz())
+        } else {
+            None
+        };
+        self.emit(&[0xFF, 0x40, 0xF8]);
+        if let Some(at) = skip {
+            self.land(at);
+        }
+    }
+
+    /// Drops a reference to the object in rcx and frees it when it was the last one.
+    /// Clobbers the volatile registers.
+    fn release_rcx(&mut self, nullable: bool) {
+        let skip = if nullable {
+            self.emit(&[0x48, 0x85, 0xC9]);
+            Some(self.jz())
+        } else {
+            None
+        };
+        self.emit(&[0xFF, 0x49, 0xF8]);
+        let alive = self.jnz();
+        let words = 4 + (self.depth & 1);
+        self.emit(&[0x48, 0x81, 0xEC]);
+        self.emit32(words as i32 * 8);
+        let f = self.index["__free"];
+        self.call_fn(f);
+        self.emit(&[0x48, 0x81, 0xC4]);
+        self.emit32(words as i32 * 8);
+        self.land(alive);
+        if let Some(at) = skip {
+            self.land(at);
+        }
+    }
+
+    /// With an owned object on top of the stack and a result in rax: releases the object, keeps rax.
+    fn release_under(&mut self) {
+        self.pop_rcx();
+        self.push();
+        self.release_rcx(true);
+        self.pop_rax();
+    }
+
+    /// rbp-relative location of the k-th word above the current stack top.
+    fn temp_at(&self, k: i64) -> i32 {
+        (-(self.frame as i64 + 8 * self.depth) + 8 * k) as i32
+    }
+
+    fn hold_temp(&mut self, k: i64) {
+        let at = self.temp_at(k);
+        self.temps.push(at);
+    }
+
+    /// Releases pending temporaries and owned slots above the given marks. State is not changed,
+    /// because the code after an early exit still needs them on the normal path.
+    fn release_range(&mut self, owned_from: usize, temps_from: usize) {
+        for k in (temps_from..self.temps.len()).rev() {
+            let d = self.temps[k];
+            self.emit(&[0x48, 0x8B, 0x8D]);
+            self.emit32(d);
+            self.release_rcx(true);
+        }
+        for k in (owned_from..self.owned.len()).rev() {
+            let slot = self.owned[k];
+            self.load_rcx(slot);
+            self.release_rcx(true);
+        }
+    }
+
+    /// Evaluates a counted expression. Returns true when rax holds an owned reference that the
+    /// caller must release, false when it is borrowed from a local or is a static object.
+    fn eval_ref(&mut self, e: &'a Expr) -> bool {
+        match &e.kind {
+            EK::Local(slot) => {
+                self.load(*slot);
+                false
+            }
+            EK::Str(_) | EK::None => {
+                self.expr(e);
+                false
+            }
+            EK::EnumLit(_, args) if args.is_empty() => {
+                self.expr(e);
+                false
+            }
+            _ => {
+                self.expr(e);
+                counted(&e.ty).is_some()
+            }
+        }
+    }
+
+    fn set_tid(&mut self, tid: u32) {
+        self.emit(&[0xC7, 0x40, 0xFC]);
+        self.emit32(tid as i32);
+    }
+
+    // ---- operands and conditions ----
 
     /// True when the expression can be loaded into a register without touching rax.
     fn simple(e: &Expr) -> bool {
@@ -248,7 +426,7 @@ impl<'a> Gen<'a> {
         self.emit32(value);
     }
 
-    /// Evaluates two operands: left in rax, right in rcx.
+    /// Evaluates two uncounted operands: left in rax, right in rcx.
     fn operands(&mut self, l: &'a Expr, r: &'a Expr) {
         if Self::simple(r) {
             self.expr(l);
@@ -292,10 +470,12 @@ impl<'a> Gen<'a> {
                 }
                 out
             }
-            EK::Binary(op, l, r) if matches!(*op, "==" | "!=" | "<" | "<=" | ">" | ">=") && l.ty != Type::Float => {
+            EK::Binary(op, l, r)
+                if matches!(*op, "==" | "!=" | "<" | "<=" | ">" | ">=") && l.ty != Type::Float && counted(&l.ty).is_none() && counted(&r.ty).is_none() =>
+            {
                 self.operands(l, r);
                 self.emit(&[0x48, 0x39, 0xC8]);
-                // Condition codes for the comparison being true, then inverted when needed.
+                // Condition codes for the comparison being true, inverted when needed.
                 let cc: u8 = match *op {
                     "==" => 0x84,
                     "!=" => 0x85,
@@ -313,6 +493,7 @@ impl<'a> Gen<'a> {
             }
         }
     }
+
     fn const_rax(&mut self, v: i64) {
         if v == 0 {
             self.emit(&[0x31, 0xC0]);
@@ -325,15 +506,23 @@ impl<'a> Gen<'a> {
         }
     }
 
+    /// Reserves a static object: a header that is never freed, then room for the payload.
+    fn static_header(&mut self) -> usize {
+        while self.data.len() % 8 != 0 {
+            self.data.push(0);
+        }
+        self.data.extend_from_slice(&0u64.to_le_bytes());
+        self.data.extend_from_slice(&IMMORTAL.to_le_bytes());
+        self.data.extend_from_slice(&0u32.to_le_bytes());
+        self.data.len()
+    }
+
     /// Stores a string literal as [len][cap][bytes][0] and returns its data offset.
     fn literal(&mut self, s: &[u8]) -> usize {
         if let Some(o) = self.strs.get(s) {
             return *o;
         }
-        while self.data.len() % 8 != 0 {
-            self.data.push(0);
-        }
-        let off = self.data.len();
+        let off = self.static_header();
         self.data.extend_from_slice(&(s.len() as u64).to_le_bytes());
         self.data.extend_from_slice(&(s.len() as u64).to_le_bytes());
         self.data.extend_from_slice(s);
@@ -365,13 +554,14 @@ impl<'a> Gen<'a> {
         format!("{}:{}", self.prog.files[pos.file as usize], pos.line).into_bytes()
     }
 
-    /// Stops the program with a message. Used for bounds, division and assert failures.
+    /// Stops the program with a message. Used for bounds and division failures.
     fn trap(&mut self, msg: &str, pos: Pos) {
         let words = 4 + (self.depth & 1);
         self.emit(&[0x48, 0x81, 0xEC]);
         self.emit32(words as i32 * 8);
         let m = self.literal(msg.as_bytes());
-        let w = self.literal(&self.where_str(pos));
+        let location = self.where_str(pos);
+        let w = self.literal(&location);
         self.rip_data(&[0x48, 0x8D, 0x0D], m);
         self.rip_data(&[0x48, 0x8D, 0x15], w);
         let f = self.index["__trap"];
@@ -381,10 +571,12 @@ impl<'a> Gen<'a> {
     fn func(&mut self, f: &'a Func) {
         self.nparams = f.params.len();
         self.fallible = f.fallible;
-        self.is_test = f.is_test;
         self.depth = 0;
         self.ret_ok.clear();
         self.ret.clear();
+        self.owned.clear();
+        self.temps.clear();
+        self.slot_types = &f.slot_types;
         let locals = f.nslots - self.nparams;
         // Promote the most used locals to callee-saved registers. No local can have its
         // address taken, so a register is always a valid home.
@@ -398,13 +590,12 @@ impl<'a> Gen<'a> {
             self.reg_of[*slot] = Some(LOCAL_REGS[k]);
             self.saved.push((LOCAL_REGS[k], -8 * (locals + k + 1) as i32));
         }
-        let frame = (((locals + self.saved.len()) * 8 + 15) / 16 * 16) as i32;
+        self.ret_tmp = -8 * (locals + self.saved.len() + 1) as i32;
+        let frame = (((locals + self.saved.len() + 1) * 8 + 15) / 16 * 16) as i32;
         self.frame = frame;
         self.emit(&[0x55, 0x48, 0x89, 0xE5]);
-        if frame > 0 {
-            self.emit(&[0x48, 0x81, 0xEC]);
-            self.emit32(frame);
-        }
+        self.emit(&[0x48, 0x81, 0xEC]);
+        self.emit32(frame);
         for (r, off) in self.saved.clone() {
             self.emit(&[0x48 | ((r >> 3) << 2), 0x89, 0x85 | ((r & 7) << 3)]);
             self.emit32(off);
@@ -430,7 +621,19 @@ impl<'a> Gen<'a> {
                 (None, false) => {}
             }
         }
-        self.block(&f.body);
+        // Parameters are borrowed. One that the body assigns to becomes an owned local.
+        for slot in 0..self.nparams {
+            if f.assigned.contains(&slot) && counted(&f.params[slot].1).is_some() {
+                self.load(slot);
+                self.retain_rax(true);
+                self.owned.push(slot);
+            }
+        }
+        for s in &f.body {
+            self.stmt(s);
+        }
+        self.release_range(0, 0);
+        self.owned.clear();
         for at in std::mem::take(&mut self.ret_ok) {
             self.land(at);
         }
@@ -447,10 +650,55 @@ impl<'a> Gen<'a> {
         self.emit(&[0x48, 0x89, 0xEC, 0x5D, 0xC3]);
     }
 
+    /// A block owns the locals declared in it and releases them at its end.
     fn block(&mut self, body: &'a [Stmt]) {
+        let mark = self.owned.len();
         for s in body {
             self.stmt(s);
         }
+        let temps = self.temps.len();
+        self.release_range(mark, temps);
+        self.owned.truncate(mark);
+    }
+
+    /// Leaves the function with the value in rax, which travels out in rdx when it is an error.
+    fn leave(&mut self, error: bool) {
+        if !self.owned.is_empty() || !self.temps.is_empty() || error {
+            self.emit(&[0x48, 0x89, 0x85]);
+            self.emit32(self.ret_tmp);
+            self.release_range(0, 0);
+            self.emit(&[0x48, 0x8B, if error { 0x95 } else { 0x85 }]);
+            self.emit32(self.ret_tmp);
+        }
+        let at = self.jmp();
+        if self.fallible && !error {
+            self.ret_ok.push(at);
+        } else {
+            self.ret.push(at);
+        }
+    }
+
+    fn exit_loop(&mut self, is_break: bool) {
+        let l = self.loops.last().unwrap();
+        let (mark, temps, target) = (if is_break { l.break_mark } else { l.cont_mark }, l.temps_mark, l.depth);
+        self.release_range(mark, temps);
+        // A break/continue inside a `catch` block may leave temporaries on the stack; drop them.
+        if self.depth != target {
+            self.emit(&[0x48, 0x8D, 0xA5]);
+            self.emit32(-(self.frame + 8 * target as i32));
+        }
+        let at = self.jmp();
+        let l = self.loops.last_mut().unwrap();
+        if is_break {
+            l.breaks.push(at);
+        } else {
+            l.continues.push(at);
+        }
+    }
+
+    fn open_loop(&mut self, breaks: Vec<usize>, break_mark: usize) {
+        let l = Loop { breaks, continues: Vec::new(), depth: self.depth, break_mark, cont_mark: self.owned.len(), temps_mark: self.temps.len() };
+        self.loops.push(l);
     }
 
     fn stmt(&mut self, s: &'a Stmt) {
@@ -458,40 +706,84 @@ impl<'a> Gen<'a> {
             SK::Let(_, _, e, slot) => {
                 self.expr(e);
                 self.store(*slot);
+                if counted(&self.slot_types[*slot]).is_some() {
+                    self.owned.push(*slot);
+                }
             }
             SK::Assign(target, e) => match &target.kind {
                 EK::Local(slot) => {
                     self.expr(e);
-                    self.store(*slot);
+                    if counted(&self.slot_types[*slot]).is_some() {
+                        self.load_rcx(*slot);
+                        self.store(*slot);
+                        self.release_rcx(true);
+                    } else {
+                        self.store(*slot);
+                    }
                 }
                 EK::Global(i) => {
                     self.expr(e);
                     self.rip_data(&[0x48, 0x89, 0x05], self.global_off[*i]);
                 }
                 EK::Field(obj, _, idx) => {
-                    self.expr(obj);
+                    let owned = self.eval_ref(obj);
                     self.push();
+                    if owned {
+                        self.hold_temp(0);
+                    }
                     self.expr(e);
+                    if owned {
+                        self.temps.pop();
+                    }
+                    self.emit(&[0x48, 0x8B, 0x0C, 0x24]);
+                    if counted(&target.ty).is_some() {
+                        // Keep the old value, store the new one, then release the old.
+                        self.emit(&[0x48, 0x8B, 0x91]);
+                        self.emit32(8 * *idx as i32);
+                        self.emit(&[0x48, 0x89, 0x81]);
+                        self.emit32(8 * *idx as i32);
+                        self.emit(&[0x48, 0x89, 0xD1]);
+                        self.release_rcx(true);
+                    } else {
+                        self.emit(&[0x48, 0x89, 0x81]);
+                        self.emit32(8 * *idx as i32);
+                    }
                     self.pop_rcx();
-                    self.emit(&[0x48, 0x89, 0x81]);
-                    self.emit32(8 * *idx as i32);
+                    if owned {
+                        self.release_rcx(true);
+                    }
                 }
                 EK::Index(obj, idx) => {
-                    self.expr(obj);
+                    let owned = self.eval_ref(obj);
                     self.push();
+                    if owned {
+                        self.hold_temp(0);
+                    }
                     self.expr(idx);
                     self.push();
                     self.expr(e);
+                    if owned {
+                        self.temps.pop();
+                    }
                     self.pop_rcx();
-                    self.pop_rdx();
+                    self.emit(&[0x48, 0x8B, 0x14, 0x24]);
                     self.emit(&[0x48, 0x3B, 0x0A]);
                     let ok = self.jump(&[0x0F, 0x82]);
                     self.trap("index out of bounds", s.pos);
                     self.land(ok);
                     if is_bytes(&obj.ty) {
                         self.emit(&[0x88, 0x44, 0x0A, 0x10]);
+                    } else if counted(&target.ty).is_some() {
+                        self.emit(&[0x4C, 0x8B, 0x44, 0xCA, 0x10]);
+                        self.emit(&[0x48, 0x89, 0x44, 0xCA, 0x10]);
+                        self.emit(&[0x4C, 0x89, 0xC1]);
+                        self.release_rcx(true);
                     } else {
                         self.emit(&[0x48, 0x89, 0x44, 0xCA, 0x10]);
+                    }
+                    self.pop_rcx();
+                    if owned {
+                        self.release_rcx(true);
                     }
                 }
                 _ => {}
@@ -517,7 +809,11 @@ impl<'a> Gen<'a> {
                 self.test_rax();
                 let to_else = self.jz();
                 self.store(*slot);
+                self.owned.push(*slot);
                 self.block(a);
+                self.load_rcx(*slot);
+                self.release_rcx(true);
+                self.owned.pop();
                 let end = self.jmp();
                 self.land(to_else);
                 self.block(b);
@@ -526,14 +822,15 @@ impl<'a> Gen<'a> {
             SK::While(c, body) => {
                 let top = self.code.len();
                 let out = self.cond_jump(c, false);
-                self.loops.push((out, Vec::new(), self.depth));
+                let mark = self.owned.len();
+                self.open_loop(out, mark);
                 self.block(body);
-                let (breaks, continues, _) = self.loops.pop().unwrap();
-                for at in continues {
+                let l = self.loops.pop().unwrap();
+                for at in l.continues {
                     self.land(at);
                 }
                 self.jmp_back(top);
-                for at in breaks {
+                for at in l.breaks {
                     self.land(at);
                 }
             }
@@ -547,22 +844,28 @@ impl<'a> Gen<'a> {
                 self.load_rcx(*hislot);
                 self.emit(&[0x48, 0x39, 0xC8]);
                 let out = self.jump(&[0x0F, 0x8D]);
-                self.loops.push((vec![out], Vec::new(), self.depth));
+                let mark = self.owned.len();
+                self.open_loop(vec![out], mark);
                 self.block(body);
-                let (breaks, continues, _) = self.loops.pop().unwrap();
-                for at in continues {
+                let l = self.loops.pop().unwrap();
+                for at in l.continues {
                     self.land(at);
                 }
                 self.inc(*slot);
                 self.jmp_back(top);
-                for at in breaks {
+                for at in l.breaks {
                     self.land(at);
                 }
             }
             SK::ForEach(_, _, e, slots, body) => {
                 let [idx, var, coll] = *slots;
+                // The loop holds its own reference to the collection.
                 self.expr(e);
                 self.store(coll);
+                let coll_counted = counted(&e.ty).is_some();
+                if coll_counted {
+                    self.owned.push(coll);
+                }
                 self.const_rax(0);
                 self.store(idx);
                 let top = self.code.len();
@@ -571,79 +874,92 @@ impl<'a> Gen<'a> {
                 self.emit(&[0x48, 0x3B, 0x08]);
                 let out = self.jump(&[0x0F, 0x83]);
                 self.load_elem(is_bytes(&e.ty));
+                let var_counted = counted(&self.slot_types[var]);
+                if let Some(nullable) = var_counted {
+                    self.retain_rax(nullable);
+                }
                 self.store(var);
-                self.loops.push((vec![out], Vec::new(), self.depth));
+                let mark = self.owned.len();
+                if var_counted.is_some() {
+                    self.owned.push(var);
+                }
+                self.open_loop(Vec::new(), mark);
                 self.block(body);
-                let (breaks, continues, _) = self.loops.pop().unwrap();
-                for at in continues {
+                let l = self.loops.pop().unwrap();
+                for at in l.continues {
                     self.land(at);
+                }
+                if var_counted.is_some() {
+                    self.load_rcx(var);
+                    self.release_rcx(true);
+                    self.owned.pop();
                 }
                 self.inc(idx);
                 self.jmp_back(top);
-                for at in breaks {
+                self.land(out);
+                for at in l.breaks {
                     self.land(at);
+                }
+                if coll_counted {
+                    self.load_rcx(coll);
+                    self.release_rcx(true);
+                    self.owned.pop();
                 }
             }
             SK::Return(e) => {
                 if let Some(e) = e {
                     self.expr(e);
                 }
-                let at = self.jmp();
-                if self.fallible {
-                    self.ret_ok.push(at);
-                } else {
-                    self.ret.push(at);
-                }
+                self.leave(false);
             }
             SK::Fail(e) => {
                 self.expr(e);
-                self.emit(&[0x48, 0x89, 0xC2]);
-                let at = self.jmp();
-                self.ret.push(at);
+                self.leave(true);
             }
-            SK::Break => {
-                self.unwind_to_loop();
-                let at = self.jmp();
-                self.loops.last_mut().unwrap().0.push(at);
-            }
-            SK::Continue => {
-                self.unwind_to_loop();
-                let at = self.jmp();
-                self.loops.last_mut().unwrap().1.push(at);
-            }
-            SK::Assert(c) => {
-                self.expr(c);
-                self.test_rax();
-                let ok = self.jnz();
-                if self.is_test {
-                    let mut msg = b"assert failed at ".to_vec();
-                    msg.extend(self.where_str(s.pos));
-                    let m = self.literal(&msg);
-                    self.rip_data(&[0x48, 0x8D, 0x15], m);
-                    let at = self.jmp();
-                    self.ret.push(at);
-                } else {
-                    self.trap("assert failed", s.pos);
+            SK::Break => self.exit_loop(true),
+            SK::Continue => self.exit_loop(false),
+            // The checker lowers every assert to an `if`.
+            SK::Assert(_) => {}
+            SK::Expr(e) => {
+                self.expr(e);
+                if counted(&e.ty).is_some() {
+                    self.emit(&[0x48, 0x89, 0xC1]);
+                    self.release_rcx(true);
                 }
-                self.land(ok);
             }
-            SK::Expr(e) => self.expr(e),
             SK::Match(e, arms, els, tmp) => {
                 self.expr(e);
                 self.store(*tmp);
+                let subject_counted = counted(&e.ty).is_some();
+                if subject_counted {
+                    self.owned.push(*tmp);
+                }
                 let mut ends = Vec::new();
                 for arm in arms {
                     self.load(*tmp);
                     self.emit(&[0x48, 0x8B, 0x00, 0x48, 0x3D]);
                     self.emit32(arm.tag as i32);
                     let next = self.jnz();
-                    for (i, (_, slot)) in arm.binds.iter().enumerate() {
+                    let mark = self.owned.len();
+                    for (i, (name, slot)) in arm.binds.iter().enumerate() {
+                        if name == "_" {
+                            continue;
+                        }
                         self.load(*tmp);
                         self.emit(&[0x48, 0x8B, 0x80]);
                         self.emit32(8 * (i as i32 + 1));
+                        if let Some(nullable) = counted(&self.slot_types[*slot]) {
+                            self.retain_rax(nullable);
+                            self.owned.push(*slot);
+                        }
                         self.store(*slot);
                     }
-                    self.block(&arm.body);
+                    for st in &arm.body {
+                        self.stmt(st);
+                    }
+                    let temps = self.temps.len();
+                    self.release_range(mark, temps);
+                    self.owned.truncate(mark);
                     ends.push(self.jmp());
                     self.land(next);
                 }
@@ -653,16 +969,12 @@ impl<'a> Gen<'a> {
                 for at in ends {
                     self.land(at);
                 }
+                if subject_counted {
+                    self.load_rcx(*tmp);
+                    self.release_rcx(true);
+                    self.owned.pop();
+                }
             }
-        }
-    }
-
-    /// A break/continue inside a `catch` block may leave temporaries on the stack; drop them.
-    fn unwind_to_loop(&mut self) {
-        let target = self.loops.last().unwrap().2;
-        if self.depth != target {
-            self.emit(&[0x48, 0x8D, 0xA5]);
-            self.emit32(-(self.frame + 8 * target as i32));
         }
     }
 
@@ -675,35 +987,67 @@ impl<'a> Gen<'a> {
         }
     }
 
-    fn call(&mut self, name: &str, args: &'a [Expr]) {
+    /// Calls a function. Counted arguments are lent to the callee: temporaries are kept in the
+    /// call area and released when it returns. `slot_load` turns the result from the address of
+    /// a map value into the value itself and writes the address just above the call area.
+    fn call(&mut self, name: &str, args: &'a [Expr], slot_load: Option<Option<bool>>) {
         let idx = match self.index.get(name) {
             Some(i) => *i,
             None => panic!("internal: unresolved function {}", name),
         };
-        let n = args.len() as i64;
-        let words = n.max(4);
-        let total = words + ((self.depth + words) & 1);
+        let n = args.len();
+        let words = (n as i64).max(4);
+        let inner: Vec<&'a Expr> = args
+            .iter()
+            .map(|a| match &a.kind {
+                EK::DataPtr(x) => &**x,
+                _ => a,
+            })
+            .collect();
+        let is_ptr: Vec<bool> = args.iter().map(|a| matches!(a.kind, EK::DataPtr(_))).collect();
+        let borrowed = |e: &Expr| match &e.kind {
+            EK::Local(_) | EK::Str(_) | EK::None => true,
+            EK::EnumLit(_, a) => a.is_empty(),
+            _ => false,
+        };
+        let keep: Vec<bool> = inner.iter().map(|e| counted(&e.ty).is_some() && !borrowed(e)).collect();
+        let any_keep = keep.iter().any(|k| *k);
+        let extra = if any_keep { n as i64 + 2 } else { 0 };
+        let total = words + extra + ((self.depth + words + extra) & 1);
         self.emit(&[0x48, 0x81, 0xEC]);
         self.emit32(total as i32 * 8);
         self.depth += total;
+        let temps_mark = self.temps.len();
         // Constants and locals load straight into their register. Of the other arguments,
         // the last one computed stays in rax and moves to its register; earlier ones wait
         // in the stack area, which also serves as the callee's spill space.
-        let direct = |a: &Expr, i: usize| i < 4 && Self::simple(a);
-        let last = (0..args.len()).rev().find(|i| !direct(&args[*i], *i));
-        for (i, a) in args.iter().enumerate() {
-            if direct(a, i) {
+        let direct: Vec<bool> = (0..n).map(|i| i < 4 && !is_ptr[i] && Self::simple(&args[i])).collect();
+        let last = (0..n).rev().find(|i| !direct[*i]);
+        for i in 0..n {
+            if direct[i] {
                 continue;
             }
-            self.expr(a);
+            if is_ptr[i] || counted(&inner[i].ty).is_some() {
+                self.eval_ref(inner[i]);
+            } else {
+                self.expr(&args[i]);
+            }
+            if keep[i] {
+                self.emit(&[0x48, 0x89, 0x84, 0x24]);
+                self.emit32((words as i32 + i as i32) * 8);
+                self.hold_temp(words + i as i64);
+            }
+            if is_ptr[i] {
+                self.emit(&[0x48, 0x83, 0xC0, 0x10]);
+            }
             if Some(i) != last || i >= 4 {
                 self.emit(&[0x48, 0x89, 0x84, 0x24]);
                 self.emit32(i as i32 * 8);
             }
         }
-        for i in 0..args.len().min(4) {
+        for i in 0..n.min(4) {
             let r = ARG_REGS[i];
-            if direct(&args[i], i) {
+            if direct[i] {
                 self.simple_into(&args[i], r);
             } else if Some(i) == last {
                 self.emit(&[0x48 | (r >> 3), 0x89, 0xC0 | (r & 7)]);
@@ -713,12 +1057,43 @@ impl<'a> Gen<'a> {
             }
         }
         self.call_fn(idx);
-        self.emit(&[0x48, 0x81, 0xC4]);
-        self.emit32(total as i32 * 8);
-        self.depth -= total;
         if self.prog.funcs[idx].ret == Type::I32 {
             self.emit(&[0x48, 0x63, 0xC0]);
         }
+        if let Some(value) = slot_load {
+            self.emit(&[0x48, 0x89, 0xC1, 0x31, 0xC0, 0x48, 0x85, 0xC9]);
+            let miss = self.jz();
+            self.emit(&[0x48, 0x8B, 0x01]);
+            if let Some(nullable) = value {
+                self.retain_rax(nullable);
+            }
+            self.land(miss);
+            self.emit(&[0x48, 0x89, 0x8C, 0x24]);
+            self.emit32(total as i32 * 8);
+        }
+        if any_keep {
+            // Park the result (and a possible error) while the lent temporaries are released.
+            let park = (words + n as i64) as i32 * 8;
+            self.emit(&[0x48, 0x89, 0x84, 0x24]);
+            self.emit32(park);
+            self.emit(&[0x48, 0x89, 0x94, 0x24]);
+            self.emit32(park + 8);
+            for i in 0..n {
+                if keep[i] {
+                    self.emit(&[0x48, 0x8B, 0x8C, 0x24]);
+                    self.emit32((words as i32 + i as i32) * 8);
+                    self.release_rcx(true);
+                }
+            }
+            self.emit(&[0x48, 0x8B, 0x84, 0x24]);
+            self.emit32(park);
+            self.emit(&[0x48, 0x8B, 0x94, 0x24]);
+            self.emit32(park + 8);
+        }
+        self.temps.truncate(temps_mark);
+        self.emit(&[0x48, 0x81, 0xC4]);
+        self.emit32(total as i32 * 8);
+        self.depth -= total;
     }
 
     fn intrinsic(&mut self, name: &str, args: &'a [Expr]) -> bool {
@@ -742,7 +1117,54 @@ impl<'a> Gen<'a> {
                     self.emit(&[0x88, 0x01]);
                 }
             }
-            "__addr" | "__as_str" | "__as_bytes" | "__as_float" => self.expr(&args[0]),
+            // The raw address of an object, without taking a reference.
+            "__addr" => {
+                if self.eval_ref(&args[0]) {
+                    self.push();
+                    self.emit(&[0x48, 0x89, 0xC1]);
+                    self.release_rcx(true);
+                    self.pop_rax();
+                }
+            }
+            // A typed view of the same object. Coming from a raw address, the view takes a reference.
+            "__as_str" | "__as_bytes" => {
+                self.expr(&args[0]);
+                if counted(&args[0].ty).is_none() {
+                    self.retain_rax(true);
+                }
+            }
+            // Hands over a freshly allocated raw block as a typed object, with its first reference.
+            "__take_str" | "__take_bytes" | "__as_float" => self.expr(&args[0]),
+            "__inc" => {
+                self.expr(&args[0]);
+                self.retain_rax(true);
+            }
+            "__dec" => {
+                self.expr(&args[0]);
+                self.emit(&[0x48, 0x89, 0xC1]);
+                self.release_rcx(true);
+            }
+            "__tid" => {
+                self.expr(&args[0]);
+                self.emit(&[0x48, 0x63, 0x40, 0xFC]);
+            }
+            "__settid" => {
+                self.expr(&args[0]);
+                self.push();
+                self.expr(&args[1]);
+                self.pop_rcx();
+                self.emit(&[0x89, 0x41, 0xFC]);
+            }
+            "__fill" => {
+                // rep stosb needs rdi/rcx/al; rdi is callee-saved, so park it in r8.
+                self.expr(&args[0]);
+                self.push();
+                self.expr(&args[1]);
+                self.push();
+                self.expr(&args[2]);
+                self.emit(&[0x59, 0x49, 0x89, 0xF8, 0x5F, 0xF3, 0xAA, 0x4C, 0x89, 0xC7]);
+                self.depth -= 2;
+            }
             "__i2f" => {
                 self.expr(&args[0]);
                 self.emit(&[0xF2, 0x48, 0x0F, 0x2A, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0]);
@@ -772,19 +1194,35 @@ impl<'a> Gen<'a> {
         true
     }
 
+    /// Evaluates an expression into rax. A counted result is an owned reference.
     fn expr(&mut self, e: &'a Expr) {
         match &e.kind {
             EK::Int(v) => self.const_rax(*v),
             EK::Float(v) => self.const_rax(v.to_bits() as i64),
+            EK::Bool(b) => self.const_rax(*b as i64),
+            EK::None => self.const_rax(0),
+            EK::Str(s) => {
+                let off = self.literal(s);
+                self.rip_data(&[0x48, 0x8D, 0x05], off);
+            }
+            EK::Local(slot) => {
+                self.load(*slot);
+                if let Some(nullable) = counted(&e.ty) {
+                    self.retain_rax(nullable);
+                }
+            }
+            EK::Global(i) => self.rip_data(&[0x48, 0x8B, 0x05], self.global_off[*i]),
+            EK::Call(name, args) => {
+                if !self.intrinsic(name, args) {
+                    self.call(name, args, None);
+                }
+            }
             EK::EnumLit(tag, args) => {
                 if args.is_empty() {
                     let off = match self.tags.get(tag) {
                         Some(o) => *o,
                         None => {
-                            while self.data.len() % 8 != 0 {
-                                self.data.push(0);
-                            }
-                            let o = self.data.len();
+                            let o = self.static_header();
                             self.data.extend_from_slice(&(*tag as u64).to_le_bytes());
                             self.tags.insert(*tag, o);
                             o
@@ -793,86 +1231,123 @@ impl<'a> Gen<'a> {
                     self.rip_data(&[0x48, 0x8D, 0x05], off);
                 } else {
                     self.alloc_words(args.len() as i64 + 1);
+                    if let Type::Struct(n) = &e.ty {
+                        let tid = self.tids[n.as_str()];
+                        self.set_tid(tid);
+                    }
                     self.emit(&[0x48, 0xC7, 0x00]);
                     self.emit32(*tag as i32);
                     self.push();
+                    self.hold_temp(0);
                     for (i, a) in args.iter().enumerate() {
                         self.expr(a);
                         self.emit(&[0x48, 0x8B, 0x0C, 0x24, 0x48, 0x89, 0x81]);
                         self.emit32(8 * (i as i32 + 1));
                     }
+                    self.temps.pop();
                     self.pop_rax();
                 }
             }
             EK::MapOr(slot, d) => {
-                self.expr(slot);
-                self.test_rax();
-                let miss = self.jz();
-                self.emit(&[0x48, 0x8B, 0x00]);
-                let end = self.jmp();
-                self.land(miss);
-                self.expr(d);
-                self.land(end);
-            }
-            EK::Bool(b) => self.const_rax(*b as i64),
-            EK::None => self.const_rax(0),
-            EK::Str(s) => {
-                let off = self.literal(s);
-                self.rip_data(&[0x48, 0x8D, 0x05], off);
-            }
-            EK::Local(slot) => self.load(*slot),
-            EK::Global(i) => self.rip_data(&[0x48, 0x8B, 0x05], self.global_off[*i]),
-            EK::Call(name, args) => {
-                if !self.intrinsic(name, args) {
-                    self.call(name, args);
+                // Reserve a word that receives the address of the value, zero when the key is absent.
+                self.push();
+                match &slot.kind {
+                    EK::Call(name, args) => self.call(name, args, Some(counted(&e.ty))),
+                    _ => unreachable!(),
                 }
+                self.pop_rcx();
+                self.emit(&[0x48, 0x85, 0xC9]);
+                let found = self.jnz();
+                self.expr(d);
+                self.land(found);
             }
             EK::Field(obj, _, idx) => {
-                self.expr(obj);
+                let owned = self.eval_ref(obj);
+                if owned {
+                    self.push();
+                }
                 self.emit(&[0x48, 0x8B, 0x80]);
                 self.emit32(8 * *idx as i32);
+                if let Some(nullable) = counted(&e.ty) {
+                    self.retain_rax(nullable);
+                }
+                if owned {
+                    self.release_under();
+                }
             }
             EK::Index(obj, idx) => {
-                self.expr(obj);
-                self.push();
-                self.expr(idx);
-                self.emit(&[0x48, 0x89, 0xC1]);
-                self.pop_rax();
+                let owned = self.eval_ref(obj);
+                if !owned && Self::simple(idx) {
+                    self.simple_into_rcx(idx);
+                } else {
+                    self.push();
+                    if owned {
+                        self.hold_temp(0);
+                    }
+                    self.expr(idx);
+                    self.emit(&[0x48, 0x89, 0xC1]);
+                    if owned {
+                        self.temps.pop();
+                        self.emit(&[0x48, 0x8B, 0x04, 0x24]);
+                    } else {
+                        self.pop_rax();
+                    }
+                }
                 self.emit(&[0x48, 0x3B, 0x08]);
                 let ok = self.jump(&[0x0F, 0x82]);
                 self.trap("index out of bounds", e.pos);
                 self.land(ok);
                 self.load_elem(is_bytes(&obj.ty));
+                if let Some(nullable) = counted(&e.ty) {
+                    self.retain_rax(nullable);
+                }
+                if owned {
+                    self.release_under();
+                }
             }
             EK::Len(x) => {
-                self.expr(x);
+                let owned = self.eval_ref(x);
+                if owned {
+                    self.push();
+                }
                 self.emit(&[0x48, 0x8B, 0x00]);
+                if owned {
+                    self.release_under();
+                }
             }
             EK::Cast(x) => self.expr(x),
             EK::DataPtr(x) => {
                 self.expr(x);
                 self.emit(&[0x48, 0x83, 0xC0, 0x10]);
             }
-            EK::StructLit(_, fields) => {
+            EK::StructLit(name, fields) => {
                 self.alloc_words(fields.len() as i64);
+                let tid = self.tids[name.as_str()];
+                self.set_tid(tid);
                 self.push();
+                self.hold_temp(0);
                 for (_, idx, v) in fields {
                     self.expr(v);
                     self.emit(&[0x48, 0x8B, 0x0C, 0x24, 0x48, 0x89, 0x81]);
                     self.emit32(8 * *idx as i32);
                 }
+                self.temps.pop();
                 self.pop_rax();
             }
             EK::ArrayLit(items) => {
                 let bytes = is_bytes(&e.ty);
                 let size = if bytes { items.len() + 1 } else { items.len() * 8 };
                 self.alloc_words((16 + size as i64 + 7) / 8);
+                if matches!(&e.ty, Type::Slice(t) if counted(t).is_some()) {
+                    self.set_tid(TID_REF_LIST);
+                }
                 // Header: length and capacity.
                 self.emit(&[0x48, 0xC7, 0x00]);
                 self.emit32(items.len() as i32);
                 self.emit(&[0x48, 0xC7, 0x40, 0x08]);
                 self.emit32(items.len() as i32);
                 self.push();
+                self.hold_temp(0);
                 for (i, v) in items.iter().enumerate() {
                     self.expr(v);
                     self.emit(&[0x48, 0x8B, 0x0C, 0x24]);
@@ -884,6 +1359,7 @@ impl<'a> Gen<'a> {
                         self.emit32(16 + 8 * i as i32);
                     }
                 }
+                self.temps.pop();
                 self.pop_rax();
             }
             EK::Unary(op, x) => {
@@ -902,8 +1378,9 @@ impl<'a> Gen<'a> {
                 self.expr(inner);
                 self.emit(&[0x48, 0x85, 0xD2]);
                 let ok = self.jz();
-                let at = self.jmp();
-                self.ret.push(at);
+                // Pass the error up: move it to rax so that `leave` can carry it out in rdx.
+                self.emit(&[0x48, 0x89, 0xD0]);
+                self.leave(true);
                 self.land(ok);
             }
             EK::Catch(inner, _, slot, body) => {
@@ -911,8 +1388,27 @@ impl<'a> Gen<'a> {
                 self.emit(&[0x48, 0x85, 0xD2]);
                 let ok = self.jz();
                 self.store_rdx(*slot);
+                let mark = self.owned.len();
+                self.owned.push(*slot);
                 let saved = self.depth;
-                self.block(body);
+                // The block may end with an expression whose value replaces the failed result.
+                let value = match body.last() {
+                    Some(Stmt { kind: SK::Expr(v), .. }) if e.ty != Type::Void && v.ty != Type::Void => Some(v),
+                    _ => None,
+                };
+                let stmts = if value.is_some() { &body[..body.len() - 1] } else { &body[..] };
+                for st in stmts {
+                    self.stmt(st);
+                }
+                match value {
+                    Some(v) => self.expr(v),
+                    None => self.const_rax(0),
+                }
+                self.push();
+                let temps = self.temps.len();
+                self.release_range(mark, temps);
+                self.pop_rax();
+                self.owned.truncate(mark);
                 self.depth = saved;
                 self.land(ok);
             }
@@ -920,7 +1416,11 @@ impl<'a> Gen<'a> {
                 self.expr(inner);
                 let ok = if *fallible {
                     self.emit(&[0x48, 0x85, 0xD2]);
-                    self.jz()
+                    let ok = self.jz();
+                    // The error message is dropped in favor of the default.
+                    self.emit(&[0x48, 0x89, 0xD1]);
+                    self.release_rcx(true);
+                    ok
                 } else {
                     self.test_rax();
                     self.jnz()
@@ -934,7 +1434,7 @@ impl<'a> Gen<'a> {
         }
     }
 
-    /// rax = address of `words` zeroed words from the allocator.
+    /// rax = address of `words` zeroed words from the allocator, with one reference.
     fn alloc_words(&mut self, words: i64) {
         let idx = self.index["__alloc"];
         let total = 4 + (self.depth & 1);
@@ -947,6 +1447,17 @@ impl<'a> Gen<'a> {
         self.emit32(total as i32 * 8);
     }
 
+    /// rax = 1 when the optional operand is `none`.
+    fn is_none(&mut self, x: &'a Expr) {
+        let owned = self.eval_ref(x);
+        self.emit(&[0x48, 0x89, 0xC1, 0x48, 0x85, 0xC9, 0x0F, 0x94, 0xC0, 0x0F, 0xB6, 0xC0]);
+        if owned {
+            self.push();
+            self.release_rcx(true);
+            self.pop_rax();
+        }
+    }
+
     fn binary(&mut self, op: &str, l: &'a Expr, r: &'a Expr, pos: Pos) {
         if op == "&&" || op == "||" {
             self.expr(l);
@@ -954,6 +1465,14 @@ impl<'a> Gen<'a> {
             let short = if op == "&&" { self.jz() } else { self.jnz() };
             self.expr(r);
             self.land(short);
+            return;
+        }
+        if counted(&l.ty).is_some() || counted(&r.ty).is_some() {
+            // The only comparison between references is an optional against `none`.
+            self.is_none(if matches!(l.kind, EK::None) { r } else { l });
+            if op == "!=" {
+                self.emit(&[0x48, 0x83, 0xF0, 0x01]);
+            }
             return;
         }
         if l.ty == Type::Float {

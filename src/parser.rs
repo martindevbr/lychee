@@ -211,6 +211,8 @@ impl Parser {
                 ext: None,
                 sym: String::new(),
                 nslots: 0,
+                slot_types: Vec::new(),
+                assigned: Vec::new(),
             });
         } else {
             let fix = match self.peek() {
@@ -261,7 +263,7 @@ impl Parser {
         };
         let body = if ext.is_some() { Vec::new() } else { self.block()? };
         let sym = name.clone();
-        Ok(Func { name, params, ret, fallible, body, pos, is_test: false, test_name: String::new(), ext, sym, nslots: 0 })
+        Ok(Func { name, params, ret, fallible, body, pos, is_test: false, test_name: String::new(), ext, sym, nslots: 0, slot_types: Vec::new(), assigned: Vec::new() })
     }
 
     fn ty(&mut self) -> R<Type> {

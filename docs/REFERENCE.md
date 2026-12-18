@@ -2,6 +2,10 @@
 
 The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `paxel spec`. This long form is printed by `paxel spec full`.
 
+## Memory (0.4)
+
+Memory is freed automatically when the last reference to a value goes away. Nothing is written for it. Two values that refer to each other in a cycle are never freed, and `paxel test` reports them as `leaked: N objects`. Link such values by an index into a list instead of a direct reference. `live_objects()` returns the number of heap objects alive, for tests that check a piece of code frees what it allocates.
+
 ## Changes in 0.3
 
 This long form describes the canonical language. Since 0.3 the compiler also accepts these forms and treats them as the canonical one:

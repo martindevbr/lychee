@@ -28,7 +28,7 @@ fn main() ! {
 }
 ```
 
-> **Status: version 0.3, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is not faster than Rust, and not cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
+> **Status: version 0.4, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is not faster than Rust in general, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
 
 **About the source in this repository.** The compiler in `src/` is written in Rust for now, because a new language needs an existing one to build its first compiler. Everything in `std/`, `examples/` and `tests/` is Paxel (`.pxl`), including the whole standard library. GitHub does not know the `.pxl` extension yet, so its language bar shows only Rust. The plan is to rewrite the compiler in Paxel once the language can carry it.
 
@@ -288,16 +288,25 @@ A recursive `fib(38)` plus 100 million list additions, median of five runs:
 
 | | Run time | Build time | Executable |
 |---|---|---|---|
-| Paxel 0.3 | 0.31 s | about 0.05 to 0.14 s | 6 KB |
+| Paxel 0.4 | 0.32 s | about 0.05 to 0.14 s | 7 KB |
 | Rust, optimized (`rustc -C opt-level=3`) | 0.16 s | about 0.23 s | 135 KB |
 | Rust, debug build | 0.52 s | about 0.20 s | larger |
 | CPython 3.13, `fib(38)` only | 4.9 s | none | none |
 
-Paxel is about 2 times slower than optimized Rust on this test. Taken apart, the recursive calls run at 2.1 times the Rust time and the list loop at 1.35 times. Version 0.3 keeps the most used locals in registers, passes arguments in registers and compiles conditions to compare-and-branch, which took the same benchmark from 0.41 s to 0.31 s. There is still no inlining, no removal of bounds checks and no general optimizer. Matching optimized native compilers remains a goal, not a result.
+Paxel is about 2 times slower than optimized Rust on this test. Taken apart, the recursive calls run at 2.1 times the Rust time and the list loop at 1.35 times. Version 0.3 keeps the most used locals in registers, passes arguments in registers and compiles conditions to compare-and-branch, which took the same benchmark from 0.41 s to 0.31 s. There is still no inlining, no removal of bounds checks and no general optimizer. Matching optimized native compilers on this kind of code remains a goal, not a result.
+
+A second test builds and walks 40 binary trees of depth 16, which is almost all allocation and release:
+
+| | Run time |
+|---|---|
+| Paxel 0.4 | 0.12 s |
+| Rust, optimized, with `Box` | 0.27 s |
+
+Here Paxel is about 2.3 times faster. Two things explain it: its allocator hands out and takes back fixed-size blocks from free lists, and an enum variant without values (the tree's leaf) is a shared constant that is never allocated. This is one favorable case, chosen because the literature predicted it, and not evidence about programs in general. Sources for both tests are in [docs/bench](docs/bench).
 
 ## How the compiler works
 
-The compiler is about 4,700 lines of Rust in eight files, with no external crates.
+The compiler is about 5,000 lines of Rust in eight files, with no external crates.
 
 ```
 source.pxl
@@ -317,7 +326,8 @@ A few facts about the generated programs:
 - **Only reachable functions are emitted.** Code that the program never calls, including unused parts of the standard library, is left out of the executable.
 - **The standard library is written in Paxel.** `std/prelude.pxl`, `std/fs.pxl` and `std/http.pxl` are embedded in the compiler and compiled with each program. Only a handful of memory primitives are built into the code generator.
 - **One word per value.** Integers, floats, booleans and bytes are stored in 64-bit slots. Strings, lists and structs are references to memory laid out as `[length][capacity][data]` or as a sequence of fields. Strings always carry a terminating zero byte, so they can be passed to C APIs unchanged.
-- **Memory safety by construction, for now.** There is no way to take the address of a local, no pointer arithmetic, no null, no uninitialized variable, every index is checked, and memory is never freed before the process exits. That last point makes this version safe in the simplest possible way and also unsuitable for long-running programs with growing data. See the limits below.
+- **Memory safety without a collector.** There is no way to take the address of a local, no pointer arithmetic, no null, no uninitialized variable, and every index is checked. Every heap object carries a reference count, and the compiler inserts the code that releases a value when its last reference goes away: at the end of a block, on overwrite, and on every early exit including error propagation. The programmer writes nothing for this.
+- **A small allocator written in Paxel.** Blocks come in power-of-two sizes with one free list per size. `paxel test` counts live objects and reports any that were never released.
 - **Fallible functions cost one register.** The error string travels in `rdx` beside the normal result in `rax`. Checking it is a single test instruction.
 
 The Rust implementation is a bootstrap stage. Once the language can express its own compiler comfortably, the compiler will be rewritten in Paxel and the Rust code retired.
@@ -335,6 +345,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Diagnostics with fix hints, JSON output | Working |
 | Core library: strings, lists, `remove`, `sort_ints`, `sort_strs`, conversion | Working |
 | Equality by content for any type, accepted forms from other languages, default field values | Working, covered by [tests/habits.pxl](tests/habits.pxl) |
+| Automatic memory release by reference counting, with a leak report in test runs | Working, covered by [tests/memory.pxl](tests/memory.pxl) |
 | Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.pxl](tests/text.pxl) |
 | `std/fs`, `std/http`, direct DLL calls with `extern` | Working |
 | Multiple files with `import` | Working |
@@ -343,8 +354,9 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 ## Limits you should know
 
 - **Windows x86-64 only.** No Linux, macOS or microcontroller output yet.
-- **Memory is not reclaimed.** This version allocates and never frees. This is fine for tools and short-lived programs. A server that keeps allocating will grow until it is restarted. The next major piece of work is reference counting placed by the compiler, chosen over scoped arenas for the reasons in [docs/RESEARCH.md](docs/RESEARCH.md).
-- **Not faster than Rust.** Build time and executable size are better. Run time is not, as measured above.
+- **Cycles are not freed.** Memory is reclaimed by reference counting, so two values that refer to each other stay allocated. `paxel test` reports them as leaked objects. The usual fix is to link by an index into a list. Freed memory is reused by the program and never returned to the operating system.
+- **Counting is not optimized yet.** Every copy of a reference adjusts a count. Removing most of those operations is the next step in [docs/RESEARCH.md](docs/RESEARCH.md).
+- **Not faster than Rust in general.** Build time and executable size are better. Run time is about 2 times worse on calls and arithmetic and better on one allocation-heavy test, as measured above.
 - **Not shown to be cheaper than Python for a model.** Programs are about 25% shorter and failed runs are fewer, but the session total reported by the harness is about 8% higher, as measured above.
 - **No user-defined generics and no threads.** Lists and maps are the only generic containers. Sorting exists only for lists of `int` and `str`.
 - **Floats are basic.** Arithmetic, comparison, `sqrt`, parsing and printing with up to six decimals. No formatting options and no math library yet.
@@ -355,7 +367,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 
 ## Roadmap
 
-1. Memory reclaimed by reference counting that the compiler places and mostly removes, replacing the allocator that never frees.
+1. Removing most reference count operations (borrowed values, moves at the last use) and reporting provable cycles at compile time.
 2. Inlining, removal of bounds checks in counted loops and, if the numbers stall, an SSA form with linear scan allocation.
 3. Linux x86-64 output.
 4. Microcontrollers: RISC-V first (ESP32-C3), then Xtensa (ESP32-S3). The plan and its open questions are in [docs/EMBEDDED.md](docs/EMBEDDED.md).
@@ -368,11 +380,12 @@ SPEC.md              language specification, also printed by `paxel spec`
 src/                 the compiler (Rust, no dependencies)
 std/                 standard library, written in Paxel and embedded in the compiler
 examples/            hello.pxl, primes.pxl, shapes.pxl, site.pxl
-tests/               language test suites (core.pxl, types.pxl, text.pxl, habits.pxl)
+tests/               language test suites (core, types, text, habits, memory)
 docs/REFERENCE.md    long form of the specification, printed by `paxel spec full`
 docs/RESEARCH.md     literature reviews on code generation, memory and models, with the decisions taken
 docs/AI-STUDY.md     how models read and write code, and what that decided in the design
 docs/EMBEDDED.md     plan for ESP32-class boards
+docs/bench/          the speed tests in Paxel and Rust
 docs/tokens/         equivalent programs in five languages and the token counting script
 docs/trials/         the same tasks written by a model in Paxel and in Python, with results
 ```

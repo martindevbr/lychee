@@ -43,6 +43,8 @@ Measured effect on the repository benchmark: 0.41 s to 0.31 s. Optimized Rust ta
 - Lobster's author reports that this removes about 95% of count operations with no annotations. That figure is the author's own and has to be measured here.
 - Cycles are not freed. A store that provably creates a cycle is a compile error whose fix is to link by index, and test runs report leaked objects with their allocation site.
 
+**Done in 0.4:** the first step. Every object has a count, the compiler releases values at the end of blocks, on overwrite and on every early exit, the allocator reuses freed blocks, and `paxel test` reports objects that were never released. A server that used to grow without bound now stays at a constant size under load. No count operation is removed yet.
+
 **Order of work:** allocator with size classes, counts and free functions, with a leak count in `paxel test`; then removal of redundant counts; then cycle reporting; then hidden regions and reuse of freed blocks; then the microcontroller specifics (deferred frees, fixed pages, peak heap report).
 
 ## 3. Models writing an unfamiliar language

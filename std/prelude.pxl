@@ -13,9 +13,13 @@ global __ob int
 global __on int
 global __tty int
 global __scr int
+global __free_lists int
+global __live int
+global __types int
+global __memcheck int
 
-// Bump allocator over zeroed pages. Memory lives until the process exits.
-fn __alloc(n int) int {
+// Raw zeroed pages from the system. They are never returned.
+fn __chunk(n int) int {
 	n = (n + 7) & -8
 	if __hp + n > __hend {
 		size := 1048576
@@ -30,8 +34,84 @@ fn __alloc(n int) int {
 	return r
 }
 
+// Allocates an object with n bytes of payload: zeroed, one reference, type id 0.
+// Before the payload sits a header: the block size, then the count and the type id.
+// Blocks come in power-of-two sizes and return to a free list per size.
+fn __alloc(n int) int {
+	size := 32
+	c := 0
+	while size < n + 16 {
+		size = size * 2
+		c += 1
+	}
+	if __free_lists == 0 { __free_lists = __chunk(512) }
+	slot := __free_lists + c * 8
+	b := __ld(slot)
+	if b != 0 {
+		__st(slot, __ld(b))
+		__fill(b, size, 0)
+	} else {
+		b = __chunk(size)
+	}
+	__st(b, size)
+	__st(b + 8, 1)
+	__live = __live + 1
+	return b + 16
+}
+
+// Returns a block to the free list of its size.
+fn __release(p int) {
+	b := p - 16
+	size := __ld(b)
+	c := 0
+	s := 32
+	while s < size {
+		s = s * 2
+		c += 1
+	}
+	if __memcheck != 0 { __fill(b, size, 221) }
+	slot := __free_lists + c * 8
+	__st(b, __ld(slot))
+	__st(slot, b)
+	__live = __live - 1
+}
+
+// Runs when the last reference to an object goes away: drops the references it holds,
+// then releases its block. Type ids: 0 holds no references, 1 is a list of references,
+// 2 is a map, 3 and above are structs and enums described in the type table.
+fn __free(p int) {
+	t := __tid(p)
+	if t == 1 {
+		for k in 0..__ld(p) { __dec(__ld(p + 16 + k * 8)) }
+	} else if t == 2 {
+		keys := __ld(p + 8)
+		vals := __ld(p + 16)
+		for k in 0..__ld(p) {
+			if __ld(p + 48) == 1 { __dec(__ld(keys + k * 8)) }
+			if __ld(p + 56) != 0 { __dec(__ld(vals + k * 8)) }
+		}
+		__release(keys)
+		__release(vals)
+		__release(__ld(p + 24))
+	} else if t >= 3 {
+		d := __types + __ld(__types + t * 8) * 8
+		mask := __ld(d + 8)
+		i := 0
+		if __ld(d) == 3 {
+			mask = __ld(d + 8 + __ld(p) * 8)
+			i = 1
+		}
+		while mask != 0 {
+			if mask & 1 == 1 { __dec(__ld(p + i * 8)) }
+			mask = (mask >> 1) & 9223372036854775807
+			i += 1
+		}
+	}
+	__release(p)
+}
+
 fn __wr(h int, p int, n int) {
-	if __scr == 0 { __scr = __alloc(8) }
+	if __scr == 0 { __scr = __chunk(16) }
 	WriteFile(GetStdHandle(h), p, n, __scr, 0)
 }
 
@@ -45,7 +125,7 @@ fn flush() {
 fn __print(s str) {
 	n := len(s)
 	if __ob == 0 {
-		__ob = __alloc(65536)
+		__ob = __chunk(65536)
 		__tty = 0
 		if GetFileType(GetStdHandle(-11)) == 2 { __tty = 1 }
 	}
@@ -80,11 +160,12 @@ fn __trap(msg str, where str) {
 	ExitProcess(2)
 }
 
-fn __mk(n int, es int, where str) int {
+fn __mk(n int, es int, where str, tid int) int {
 	if n < 0 { __trap("negative length", where) }
 	p := __alloc(16 + n * es + 1)
 	__st(p, n)
 	__st(p + 8, n)
+	__settid(p, tid)
 	return p
 }
 
@@ -133,6 +214,14 @@ fn __subslice(xs int, lo int, hi int, where str) int {
 	return p
 }
 
+// The same for a list of references: the copy shares the elements.
+fn __subslicer(xs int, lo int, hi int, where str) int {
+	p := __subslice(xs, lo, hi, where)
+	for k in 0..__ld(p) { __inc(__ld(p + 16 + k * 8)) }
+	__settid(p, 1)
+	return p
+}
+
 fn __concat(a str, b str) str {
 	n := len(a)
 	m := len(b)
@@ -155,19 +244,47 @@ fn __bstr(b []byte) str {
 	return __substr(__as_str(b), 0, len(b), "")
 }
 
+// The append family receives the list borrowed and returns an owned reference: the same
+// list with one more reference, or a larger copy when it was full.
 fn __append8(xs int, v int) int {
 	n := __ld(xs)
 	c := __ld(xs + 8)
 	if n == c {
-		nc := c * 2
-		if nc < 4 { nc = 4 }
+		nc := max(c * 2, 4)
 		p := __alloc(16 + nc * 8)
 		__copy(p + 16, xs + 16, n * 8)
 		__st(p + 8, nc)
-		xs = p
+		__st(p + 16 + n * 8, v)
+		__st(p, n + 1)
+		return p
 	}
 	__st(xs + 16 + n * 8, v)
 	__st(xs, n + 1)
+	__inc(xs)
+	return xs
+}
+
+// Elements are references: the list takes one on the new element, and a larger copy
+// takes one on each element it shares with the old list.
+fn __appendr(xs int, v int) int {
+	n := __ld(xs)
+	c := __ld(xs + 8)
+	__inc(v)
+	if n == c {
+		nc := max(c * 2, 4)
+		p := __alloc(16 + nc * 8)
+		__copy(p + 16, xs + 16, n * 8)
+		for k in 0..n { __inc(__ld(p + 16 + k * 8)) }
+		__st(p + 8, nc)
+		__st(p + 16 + n * 8, v)
+		__st(p, n + 1)
+		__settid(p, 1)
+		return p
+	}
+	__st(xs + 16 + n * 8, v)
+	__st(xs, n + 1)
+	__settid(xs, 1)
+	__inc(xs)
 	return xs
 }
 
@@ -175,15 +292,17 @@ fn __append1(xs int, v int) int {
 	n := __ld(xs)
 	c := __ld(xs + 8)
 	if n == c {
-		nc := c * 2
-		if nc < 16 { nc = 16 }
+		nc := max(c * 2, 16)
 		p := __alloc(16 + nc + 1)
 		__copy(p + 16, xs + 16, n)
 		__st(p + 8, nc)
-		xs = p
+		__stb(p + 16 + n, v)
+		__st(p, n + 1)
+		return p
 	}
 	__stb(xs + 16 + n, v)
 	__st(xs, n + 1)
+	__inc(xs)
 	return xs
 }
 
@@ -200,6 +319,18 @@ fn __remove8(xs int, i int, where str) int {
 	if i < 0 || i >= n { __trap("index out of bounds", where) }
 	__copy(xs + 16 + i * 8, xs + 24 + i * 8, (n - i - 1) * 8)
 	__st(xs, n - 1)
+	__inc(xs)
+	return xs
+}
+
+fn __remover(xs int, i int, where str) int {
+	n := __ld(xs)
+	if i < 0 || i >= n { __trap("index out of bounds", where) }
+	old := __ld(xs + 16 + i * 8)
+	__copy(xs + 16 + i * 8, xs + 24 + i * 8, (n - i - 1) * 8)
+	__st(xs, n - 1)
+	__dec(old)
+	__inc(xs)
 	return xs
 }
 
@@ -208,6 +339,7 @@ fn __remove1(xs int, i int, where str) int {
 	if i < 0 || i >= n { __trap("index out of bounds", where) }
 	__copy(xs + 16 + i, xs + 17 + i, n - i - 1)
 	__st(xs, n - 1)
+	__inc(xs)
 	return xs
 }
 
@@ -234,11 +366,13 @@ fn push(buf []byte, s str) []byte {
 		p := __alloc(16 + nc + 1)
 		__copy(p + 16, b + 16, n)
 		__st(p + 8, nc)
-		b = p
+		__copy(p + 16 + n, __addr(s) + 16, m)
+		__st(p, n + m)
+		return __take_bytes(p)
 	}
 	__copy(b + 16 + n, __addr(s) + 16, m)
 	__st(b, n + m)
-	return __as_bytes(b)
+	return buf
 }
 
 fn min(a int, b int) int {
@@ -415,14 +549,16 @@ fn sort_strs(xs []str) {
 // ---- maps: insertion-ordered hash table ----
 // Header words: len, keys, vals, table, capacity, table capacity, key kind (0 int, 1 str).
 
-fn __map_new(kind int) int {
-	m := __alloc(56)
+fn __map_new(kind int, valref int) int {
+	m := __alloc(64)
 	__st(m + 8, __alloc(64))
 	__st(m + 16, __alloc(64))
 	__st(m + 24, __alloc(128))
 	__st(m + 32, 8)
 	__st(m + 40, 16)
 	__st(m + 48, kind)
+	__st(m + 56, valref)
+	__settid(m, 2)
 	return m
 }
 
@@ -459,7 +595,9 @@ fn __map_slot(m int, k int) int {
 fn __map_get(m int, k int, where str) int {
 	p := __map_slot(m, k)
 	if p == 0 { __trap("key not found in map", where) }
-	return __ld(p)
+	v := __ld(p)
+	if __ld(m + 56) != 0 { __inc(v) }
+	return v
 }
 
 fn __map_has(m int, k int) bool {
@@ -467,6 +605,7 @@ fn __map_has(m int, k int) bool {
 }
 
 fn __map_rehash(m int, tcap int) {
+	old := __ld(m + 24)
 	tab := __alloc(tcap * 8)
 	kind := __ld(m + 48)
 	keys := __ld(m + 8)
@@ -478,12 +617,18 @@ fn __map_rehash(m int, tcap int) {
 	}
 	__st(m + 24, tab)
 	__st(m + 40, tcap)
+	__release(old)
 }
 
+// The map takes its own references on the key and the value it stores.
 fn __map_set(m int, k int, v int) {
+	valref := __ld(m + 56)
 	p := __map_slot(m, k)
 	if p != 0 {
+		old := __ld(p)
+		if valref != 0 { __inc(v) }
 		__st(p, v)
+		if valref != 0 { __dec(old) }
 		return
 	}
 	n := __ld(m)
@@ -493,11 +638,15 @@ fn __map_set(m int, k int, v int) {
 		nv := __alloc(room * 16)
 		__copy(nk, __ld(m + 8), n * 8)
 		__copy(nv, __ld(m + 16), n * 8)
+		__release(__ld(m + 8))
+		__release(__ld(m + 16))
 		__st(m + 8, nk)
 		__st(m + 16, nv)
 		__st(m + 32, room * 2)
 		__map_rehash(m, room * 4)
 	}
+	if __ld(m + 48) == 1 { __inc(k) }
+	if valref != 0 { __inc(v) }
 	__st(__ld(m + 8) + n * 8, k)
 	__st(__ld(m + 16) + n * 8, v)
 	__st(m, n + 1)
@@ -514,11 +663,15 @@ fn __map_del(m int, k int) {
 	keys := __ld(m + 8)
 	vals := __ld(m + 16)
 	e := (p - vals) / 8
+	key := __ld(keys + e * 8)
+	val := __ld(p)
 	n := __ld(m)
 	__copy(keys + e * 8, keys + e * 8 + 8, (n - e - 1) * 8)
 	__copy(vals + e * 8, vals + e * 8 + 8, (n - e - 1) * 8)
 	__st(m, n - 1)
 	__map_rehash(m, __ld(m + 40))
+	if __ld(m + 48) == 1 { __dec(key) }
+	if __ld(m + 56) != 0 { __dec(val) }
 }
 
 fn __map_keys(m int) int {
@@ -527,6 +680,10 @@ fn __map_keys(m int) int {
 	__st(p, n)
 	__st(p + 8, n)
 	__copy(p + 16, __ld(m + 8), n * 8)
+	if __ld(m + 48) == 1 {
+		for k in 0..n { __inc(__ld(p + 16 + k * 8)) }
+		__settid(p, 1)
+	}
 	return p
 }
 
@@ -754,4 +911,9 @@ fn __list_has(xs int, v int, d str, defs str) bool {
 		}
 	}
 	return false
+}
+
+// Number of heap objects alive right now. Useful to check that a piece of code frees what it allocates.
+fn live_objects() int {
+	return __live
 }

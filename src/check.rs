@@ -13,7 +13,7 @@ pub struct Sig {
 }
 
 const BUILTINS: &[&str] = &["print", "println", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys"];
-const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float"];
+const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill"];
 
 pub struct Checker {
     pub diags: Vec<Diag>,
@@ -36,6 +36,8 @@ pub struct Checker {
     fok: bool,
     /// Set when the expression is a whole statement, so its value is discarded.
     discard: bool,
+    slot_types: Vec<Type>,
+    assigned: Vec<usize>,
 }
 
 pub fn check(prog: &mut Program) -> Vec<Diag> {
@@ -57,6 +59,8 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         is_test: false,
         fok: false,
         discard: false,
+        slot_types: Vec::new(),
+        assigned: Vec::new(),
     };
     for s in &prog.structs {
         if !s.name.as_bytes()[0].is_ascii_uppercase() {
@@ -136,6 +140,8 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         }
         c.scopes = vec![HashMap::new()];
         c.nslots = 0;
+        c.slot_types.clear();
+        c.assigned.clear();
         c.ret = f.ret.clone();
         c.fallible = f.fallible;
         c.loops = 0;
@@ -153,6 +159,8 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
             );
         }
         f.nslots = c.nslots;
+        f.slot_types = c.slot_types.clone();
+        f.assigned = c.assigned.clone();
     }
     c.diags
 }
@@ -283,12 +291,14 @@ impl Checker {
         }
         let slot = self.nslots;
         self.nslots += 1;
+        self.slot_types.push(ty.clone());
         self.scopes.last_mut().unwrap().insert(name.to_string(), (slot, ty));
         slot
     }
 
     fn fresh(&mut self) -> usize {
         self.nslots += 1;
+        self.slot_types.push(Type::Int);
         self.nslots - 1
     }
 
@@ -406,6 +416,9 @@ impl Checker {
                 match &mut target.kind {
                     EK::Ident(_) | EK::Field(..) => {
                         self.expr(target);
+                        if let EK::Local(slot) = target.kind {
+                            self.assigned.push(slot);
+                        }
                     }
                     EK::Index(obj, idx) => {
                         let ot = self.expr(obj);
@@ -496,6 +509,7 @@ impl Checker {
                     self.scopes.push(HashMap::new());
                     slots[0] = self.fresh();
                     slots[2] = self.fresh();
+                    self.slot_types[slots[2]] = e.ty.clone();
                     let mut first = None;
                     match idx.take() {
                         Some(key) => {
@@ -534,6 +548,7 @@ impl Checker {
                 };
                 slots[1] = self.declare(var, elem, pos);
                 slots[2] = self.fresh();
+                self.slot_types[slots[2]] = e.ty.clone();
                 self.loops += 1;
                 self.block_noscope(body);
                 self.loops -= 1;
@@ -627,6 +642,7 @@ impl Checker {
                     }
                 };
                 *tmp = self.fresh();
+                self.slot_types[*tmp] = t.clone();
                 let variants = en.as_ref().map(|n| self.enums[n].clone()).unwrap_or_default();
                 let mut seen: Vec<String> = Vec::new();
                 for arm in arms.iter_mut() {
@@ -866,9 +882,10 @@ impl Checker {
                 self.valid_type(&t, pos, false);
                 self.expr(&mut n);
                 self.want(&n, &Type::Int, "length");
-                if let Type::Map(k, _) = &t {
+                if let Type::Map(k, v) = &t {
                     let kind = if **k == Type::Str { 1 } else { 0 };
-                    return (EK::Call("__map_new".into(), vec![int(kind, pos)]), t);
+                    let valref = if v.is_ref() || matches!(**v, Type::Opt(_)) { 1 } else { 0 };
+                    return (EK::Call("__map_new".into(), vec![int(kind, pos), int(valref, pos)]), t);
                 }
                 let elem = match &t {
                     Type::Slice(e) => (**e).clone(),
@@ -886,7 +903,8 @@ impl Checker {
                     );
                 }
                 let here = self.here(pos);
-                (EK::Call("__mk".into(), vec![*n, int(elem.elem_size(), pos), here]), t)
+                let tid = if elem.is_ref() || matches!(elem, Type::Opt(_)) { 1 } else { 0 };
+                (EK::Call("__mk".into(), vec![*n, int(elem.elem_size(), pos), here, int(tid, pos)]), t)
             }
             EK::Field(mut obj, name, _) => {
                 // `Enum.Variant` names the variant.
@@ -963,6 +981,7 @@ impl Checker {
                 let f = match &t {
                     Type::Str => "__substr",
                     Type::Slice(e) if **e == Type::Byte => "__substr",
+                    Type::Slice(e) if e.is_ref() || matches!(**e, Type::Opt(_)) => "__subslicer",
                     Type::Slice(_) => "__subslice",
                     Type::Err => "__substr",
                     t => {
@@ -1008,7 +1027,10 @@ impl Checker {
                         Type::Str => Some(EK::Str(Vec::new())),
                         Type::Slice(_) => Some(EK::ArrayLit(Vec::new())),
                         Type::Opt(_) => Some(EK::None),
-                        Type::Map(k, _) => Some(EK::Call("__map_new".into(), vec![int(if **k == Type::Str { 1 } else { 0 }, pos)])),
+                        Type::Map(k, v) => {
+                            let valref = if v.is_ref() || matches!(**v, Type::Opt(_)) { 1 } else { 0 };
+                            Some(EK::Call("__map_new".into(), vec![int(if **k == Type::Str { 1 } else { 0 }, pos), int(valref, pos)]))
+                        }
                         _ => None,
                     };
                     match zero {
@@ -1326,7 +1348,13 @@ impl Checker {
                     Type::Slice(e) => {
                         let e = (**e).clone();
                         self.want(&v, &e, "appended value");
-                        let f = if e == Type::Byte { "__append1" } else { "__append8" };
+                        let f = if e == Type::Byte {
+                            "__append1"
+                        } else if e.is_ref() || matches!(e, Type::Opt(_)) {
+                            "__appendr"
+                        } else {
+                            "__append8"
+                        };
                         return (EK::Call(f.into(), vec![xs, v]), t);
                     }
                     Type::Err => return bad,
@@ -1347,7 +1375,13 @@ impl Checker {
                 let t = xs.ty.clone();
                 return match &t {
                     Type::Slice(e) => {
-                        let f = if **e == Type::Byte { "__remove1" } else { "__remove8" };
+                        let f = if **e == Type::Byte {
+                            "__remove1"
+                        } else if e.is_ref() || matches!(**e, Type::Opt(_)) {
+                            "__remover"
+                        } else {
+                            "__remove8"
+                        };
                         let here = self.here(pos);
                         (EK::Call(f.into(), vec![xs, i, here]), t)
                     }
@@ -1456,10 +1490,10 @@ impl Checker {
                 return bad;
             }
             let t = match name.as_str() {
-                "__ld" | "__ldb" | "__addr" => Type::Int,
+                "__ld" | "__ldb" | "__addr" | "__tid" => Type::Int,
                 "__as_float" => Type::Float,
-                "__as_str" => Type::Str,
-                "__as_bytes" => Type::Slice(Box::new(Type::Byte)),
+                "__as_str" | "__take_str" => Type::Str,
+                "__as_bytes" | "__take_bytes" => Type::Slice(Box::new(Type::Byte)),
                 _ => Type::Void,
             };
             return (EK::Call(name, args), t);
