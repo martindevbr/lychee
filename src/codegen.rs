@@ -180,6 +180,13 @@ pub fn generate(prog: &Program) -> Output {
         let off = g.global_off[i];
         g.rip_data(&[0x48, 0x89, 0x05], off);
     }
+    // A Linux process starts with argc, argv and envp at rsp, which is a multiple of 16 there.
+    // Keep that address for the library, then match the alignment of a Windows entry.
+    if let Some(i) = prog.globals.iter().position(|v| v.0 == "__sp0") {
+        let off = g.global_off[i];
+        g.rip_data(&[0x48, 0x89, 0x25], off);
+        g.emit(&[0x48, 0x83, 0xEC, 0x08]);
+    }
     g.emit(&[0x48, 0x83, 0xEC, 0x28]);
     let entry = g.index["__entry"];
     g.emit(&[0xE8]);
@@ -1188,6 +1195,19 @@ impl<'a> Gen<'a> {
                 self.emit(&[0x5E, 0x5F]);
                 self.depth -= 2;
                 self.emit(&[0xF3, 0xA4, 0x4C, 0x89, 0xC6, 0x4C, 0x89, 0xCF]);
+            }
+            "__syscall" => {
+                // Linux system call: number in rax, arguments in rdi, rsi, rdx, r10, r8, r9.
+                // The kernel clobbers rcx and r11; rsi and rdi are callee-saved, so they are
+                // kept on the stack around the call.
+                for a in &args[..6] {
+                    self.expr(a);
+                    self.push();
+                }
+                self.expr(&args[6]);
+                self.emit(&[0x49, 0x89, 0xC1, 0x41, 0x58, 0x41, 0x5A, 0x5A, 0x59, 0x41, 0x5B, 0x58]);
+                self.depth -= 6;
+                self.emit(&[0x56, 0x57, 0x48, 0x89, 0xCE, 0x4C, 0x89, 0xDF, 0x0F, 0x05, 0x5F, 0x5E]);
             }
             _ => return false,
         }

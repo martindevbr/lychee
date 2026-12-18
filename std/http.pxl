@@ -1,14 +1,5 @@
 // Minimal blocking HTTP/1.1 server. import "std/http"
-
-extern "ws2_32.dll" "WSAStartup" fn __wsa_startup(ver int, data ptr) i32
-extern "ws2_32.dll" "socket" fn __socket(af int, kind int, proto int) int
-extern "ws2_32.dll" "bind" fn __bind(s int, addr ptr, n int) i32
-extern "ws2_32.dll" "listen" fn __listen(s int, backlog int) i32
-extern "ws2_32.dll" "accept" fn __accept(s int, addr int, n int) int
-extern "ws2_32.dll" "recv" fn __recv(s int, buf ptr, n int, flags int) i32
-extern "ws2_32.dll" "send" fn __send(s int, buf int, n int, flags int) i32
-extern "ws2_32.dll" "shutdown" fn __shutdown(s int, how int) i32
-extern "ws2_32.dll" "closesocket" fn __closesocket(s int) i32
+// The __os_ functions come from std/os_windows.pxl or std/os_linux.pxl, by target.
 
 struct Request {
 	method str
@@ -21,23 +12,22 @@ struct Request {
 
 // Opens a listening socket on all interfaces. Returns the server handle.
 fn http_listen(port int) !int {
-	wsa := make([]byte, 512)
-	if __wsa_startup(0x202, wsa) != 0 { fail "network startup failed" }
-	s := __socket(2, 1, 6)
+	if !__os_net_start() { fail "network startup failed" }
+	s := __os_socket()
 	if s == -1 { fail "cannot create socket" }
 	addr := make([]byte, 16)
 	addr[0] = 2
 	addr[2] = byte(port >> 8)
 	addr[3] = byte(port)
-	if __bind(s, addr, 16) != 0 { fail "cannot bind port ${port}" }
-	if __listen(s, 64) != 0 { fail "cannot listen on port ${port}" }
+	if !__os_bind(s, addr) { fail "cannot bind port ${port}" }
+	if !__os_listen(s) { fail "cannot listen on port ${port}" }
 	return s
 }
 
 // Waits for the next connection. Returns the connection handle.
 fn http_accept(server int) !int {
 	flush()
-	c := __accept(server, 0, 0)
+	c := __os_accept(server)
 	if c == -1 { fail "accept failed" }
 	return c
 }
@@ -48,9 +38,9 @@ fn http_read(conn int) !Request {
 	chunk := make([]byte, 4096)
 	head := -1
 	while head < 0 {
-		n := __recv(conn, chunk, 4096, 0)
+		n := __os_recv(conn, __addr(chunk) + 16, 4096)
 		if n <= 0 || len(buf) > 1048576 {
-			__closesocket(conn)
+			__os_sock_close(conn)
 			fail "bad request"
 		}
 		buf = push(buf, __as_str(chunk[0..n]))
@@ -59,7 +49,7 @@ fn http_read(conn int) !Request {
 	text := str(buf)
 	parts := split(text[0..find(text, "\r\n")], " ")
 	if len(parts) < 2 {
-		__closesocket(conn)
+		__os_sock_close(conn)
 		fail "bad request"
 	}
 	target := parts[1]
@@ -80,9 +70,9 @@ fn http_read(conn int) !Request {
 	}
 	start := head + 4
 	while len(buf) - start < need {
-		n := __recv(conn, chunk, 4096, 0)
+		n := __os_recv(conn, __addr(chunk) + 16, 4096)
 		if n <= 0 || len(buf) > 16777216 {
-			__closesocket(conn)
+			__os_sock_close(conn)
 			fail "bad request"
 		}
 		buf = push(buf, __as_str(chunk[0..n]))
@@ -101,7 +91,7 @@ fn __send_all(conn int, data str) {
 	sent := 0
 	n := len(data)
 	while sent < n {
-		k := __send(conn, __addr(data) + 16 + sent, n - sent, 0)
+		k := __os_send(conn, __addr(data) + 16 + sent, n - sent)
 		if k <= 0 { return }
 		sent += k
 	}
@@ -117,20 +107,20 @@ fn http_send(conn int, status int, ctype str, body str) {
 	if status == 500 { reason = "Internal Server Error" }
 	__send_all(conn, "HTTP/1.1 ${status} ${reason}\r\nContent-Type: ${ctype}\r\nContent-Length: ${len(body)}\r\nConnection: close\r\n\r\n")
 	__send_all(conn, body)
-	__shutdown(conn, 1)
-	__closesocket(conn)
+	__os_shutdown(conn)
+	__os_sock_close(conn)
 }
 
 // Answers with a redirect (303) to url and closes the connection.
 fn http_redirect(conn int, url str) {
 	__send_all(conn, "HTTP/1.1 303 See Other\r\nLocation: ${url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
-	__shutdown(conn, 1)
-	__closesocket(conn)
+	__os_shutdown(conn)
+	__os_sock_close(conn)
 }
 
 // Closes a connection without answering.
 fn http_close(conn int) {
-	__closesocket(conn)
+	__os_sock_close(conn)
 }
 
 fn __hex(c int) int {
