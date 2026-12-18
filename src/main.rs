@@ -5,9 +5,14 @@ mod check;
 mod codegen;
 mod diag;
 mod elf;
+mod ir;
 mod lexer;
+mod lower;
+mod opt;
 mod parser;
 mod pe;
+mod regalloc;
+mod x64;
 
 use ast::*;
 use diag::{Diag, Pos};
@@ -207,7 +212,12 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
     if mode == Mode::Check && os == Os::Windows {
         return Ok(Vec::new());
     }
-    let out = codegen::generate(&prog);
+    let out = if std::env::var("PAXEL_BACKEND").map_or(false, |v| v == "old") {
+        let o = codegen::generate(&prog);
+        x64::Output { code: o.code, data: o.data, fixups: o.fixups, imports: o.imports }
+    } else {
+        x64::generate(&prog)
+    };
     if os == Os::Windows {
         return Ok(pe::build(out.code, out.data, &out.fixups, &out.imports));
     }
