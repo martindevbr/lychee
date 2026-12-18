@@ -150,9 +150,7 @@ impl Parser {
                     break;
                 }
                 let f = self.ident()?;
-                if self.is_sym(":") {
-                    return self.err("no ':' between a field name and its type", format!("write `{} <type>`", f));
-                }
+                self.eat_sym(":");
                 fields.push((f, self.ty()?));
             }
             u.structs.push(StructDef { name, fields, pos });
@@ -245,19 +243,16 @@ impl Parser {
         self.expect_sym("(")?;
         let mut params = Vec::new();
         while !self.is_sym(")") {
+            // `a int` is the Paxel form; `a: int` is accepted too.
             let p = self.ident()?;
-            if self.is_sym(":") {
-                return self.err("no ':' between a parameter name and its type", format!("write `{} <type>`; a full signature looks like `fn f(a int, b str) int` (no ':' and no '->')", p));
-            }
+            self.eat_sym(":");
             params.push((p, self.ty()?));
             if !self.eat_sym(",") {
                 break;
             }
         }
         self.expect_sym(")")?;
-        if self.is_sym("->") || self.is_sym(":") {
-            return self.err("the return type follows ')' directly", "write `fn f(a int) int`, without '->' or ':'");
-        }
+        self.eat_sym("->");
         let fallible = self.eat_sym("!");
         let ret = if self.is_sym("{") || self.peek() == &Tok::Newline || self.peek() == &Tok::Eof {
             Type::Void
@@ -294,7 +289,11 @@ impl Parser {
         }
         Ok(match n.as_str() {
             "int" => Type::Int,
-            "float" => Type::Float,
+            "float" | "f64" | "f32" | "double" => Type::Float,
+            "i64" | "u64" | "usize" | "isize" | "u32" | "i16" | "u16" | "long" | "integer" => Type::Int,
+            "u8" | "char" => Type::Byte,
+            "string" | "String" => Type::Str,
+            "boolean" => Type::Bool,
             "byte" => Type::Byte,
             "bool" => Type::Bool,
             "str" => Type::Str,
@@ -362,17 +361,35 @@ impl Parser {
             SK::Assert(self.expr()?)
         } else if self.eat_kw("var") {
             let name = self.ident()?;
-            if self.is_sym("=") || self.is_sym(":=") {
-                return self.err("`var` needs a type", format!("write `{} := value`, or `var {} <type> = value`", name, name));
+            if self.eat_sym("=") || self.eat_sym(":=") {
+                SK::Let(name, None, self.expr()?, 0)
+            } else {
+                self.eat_sym(":");
+                let t = self.ty()?;
+                self.expect_sym("=")?;
+                SK::Let(name, Some(t), self.expr()?, 0)
             }
-            let t = self.ty()?;
+        } else if self.eat_kw("const") {
+            let name = self.ident()?;
             self.expect_sym("=")?;
-            SK::Let(name, Some(t), self.expr()?, 0)
+            SK::Let(name, None, self.expr()?, 0)
         } else {
-            if (self.is_ident("let") || self.is_ident("mut") || self.is_ident("auto") || self.is_ident("val"))
-                && matches!(self.peek_at(1), Tok::Ident(_))
-            {
-                return self.err("variables are declared with `:=`", "write `name := value`");
+            // `let x = 1`, `let mut x: int = 1` are accepted as declarations.
+            if (self.is_ident("let") || self.is_ident("auto") || self.is_ident("val")) && matches!(self.peek_at(1), Tok::Ident(_)) {
+                self.next();
+                if self.is_ident("mut") && matches!(self.peek_at(1), Tok::Ident(_)) {
+                    self.next();
+                }
+                let name = self.ident()?;
+                let annot = if self.eat_sym(":") { Some(self.ty()?) } else { None };
+                if !self.eat_sym("=") {
+                    self.expect_sym(":=")?;
+                }
+                let value = self.expr()?;
+                return Ok(Stmt { kind: SK::Let(name, annot, value, 0), pos });
+            }
+            if self.is_ident("elif") || self.is_ident("elsif") {
+                return self.err("unknown keyword", "write `else if`");
             }
             if self.is_ident("switch") && !matches!(self.peek_at(1), Tok::Sym("=") | Tok::Sym(":=") | Tok::Sym("(")) {
                 return self.err("there is no switch", "use `match value { Variant { } else { } }` for enums, or `if / else if` for other types");
@@ -399,6 +416,12 @@ impl Parser {
                 };
                 let rhs = self.expr()?;
                 let value = Expr::new(EK::Binary(op, Box::new(e.clone()), Box::new(rhs)), pos);
+                SK::Assign(e, value)
+            } else if self.is_sym("++") || self.is_sym("--") {
+                let op: &'static str = if self.is_sym("++") { "+" } else { "-" };
+                self.next();
+                let one = Expr::new(EK::Int(1), pos);
+                let value = Expr::new(EK::Binary(op, Box::new(e.clone()), Box::new(one)), pos);
                 SK::Assign(e, value)
             } else if self.is_sym(":") {
                 return self.err("unexpected ':'", "typed declaration is `var name <type> = value`; untyped is `name := value`");
@@ -486,8 +509,14 @@ impl Parser {
         if self.is_sym("(") {
             return self.err("C-style for loops do not exist", "write `for i in 0..n { }` or `while cond { }`");
         }
+        // `for { }` and `for cond { }` are accepted as `while` loops.
         if self.is_sym("{") {
-            return self.err("`for` needs something to iterate", "an endless loop is `while true { }`");
+            let pos = self.pos();
+            return Ok(SK::While(Expr::new(EK::Bool(true), pos), self.block()?));
+        }
+        if !(matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Kw("in") | Tok::Sym(","))) {
+            let c = self.cond()?;
+            return Ok(SK::While(c, self.block()?));
         }
         let first = self.ident()?;
         let second = if self.eat_sym(",") { Some(self.ident()?) } else { None };
@@ -553,8 +582,7 @@ impl Parser {
             let pos = self.pos();
             let op = match self.peek() {
                 Tok::Sym(s) => LEVELS[level].iter().find(|o| *o == s).copied(),
-                Tok::Ident(s) if s == "and" && level == 1 => return self.err("logical and is `&&`", "replace `and` with `&&`"),
-                Tok::Ident(s) if s == "not" => return self.err("logical not is `!`", "replace `not x` with `!x`"),
+                Tok::Ident(s) if s == "and" && level == 1 => Some("&&"),
                 _ => None,
             };
             let Some(op) = op else { return Ok(l) };
@@ -576,7 +604,10 @@ impl Parser {
             }
             return Ok(Expr::new(EK::Unary("-", Box::new(e)), pos));
         }
-        if self.eat_sym("!") {
+        let word_not = self.is_ident("not")
+            && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Int(_) | Tok::Str(_) | Tok::Kw("true") | Tok::Kw("false") | Tok::Sym("(") | Tok::Sym("!"));
+        if word_not || self.is_sym("!") {
+            self.next();
             let e = self.unary()?;
             return Ok(Expr::new(EK::Unary("!", Box::new(e)), pos));
         }
@@ -592,11 +623,11 @@ impl Parser {
             let pos = self.pos();
             if self.eat_sym(".") {
                 let name = self.ident()?;
-                if self.is_sym("(") {
-                    return self.err(
-                        format!("no methods: '{}' cannot be called with a dot", name),
-                        format!("call a plain function: `{}(value, ...)`", name),
-                    );
+                if self.eat_sym("(") {
+                    // `x.f(a)` means `f(x, a)`.
+                    let args = self.args()?;
+                    e = Expr::new(EK::MethodCall(Box::new(e), name, args), pos);
+                    continue;
                 }
                 e = Expr::new(EK::Field(Box::new(e), name, 0), pos);
             } else if self.is_sym("[") {
@@ -724,8 +755,8 @@ impl Parser {
                         fields.push((f, 0, self.expr()?));
                     }
                     EK::StructLit(name, fields)
-                } else if name == "null" || name == "nil" || name == "None" || name == "nullptr" {
-                    return Err(Diag::new(pos, "E001", format!("'{}' does not exist", name), "the empty optional is `none`"));
+                } else if name == "null" || name == "nil" {
+                    EK::None
                 } else {
                     EK::Ident(name)
                 }
@@ -735,7 +766,8 @@ impl Parser {
                 if self.t[self.i].pos != pos {
                     self.i += 1;
                 }
-                return Err(Diag::new(pos, "E001", format!("expected an expression, found {}", describe_tok(&t.tok)), ""));
+                let fix = if matches!(t.tok, Tok::Kw("if") | Tok::Kw("match")) { "`if` and `match` are statements: declare the variable first, then assign it inside each branch" } else { "" };
+                return Err(Diag::new(pos, "E001", format!("expected an expression, found {}", describe_tok(&t.tok)), fix));
             }
         };
         Ok(Expr::new(kind, pos))

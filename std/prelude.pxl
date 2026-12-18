@@ -681,3 +681,77 @@ fn __show(v int, d str, i int, defs str) str {
 	if len(parts) == 0 { return variant }
 	return "${variant}(${join(parts, ", ")})"
 }
+
+// ---- equality by content, guided by the same type descriptors as __show ----
+
+fn __eq(a int, b int, d str, i int, defs str) bool {
+	c := d[i]
+	if c == 'i' || c == 'y' || c == 'b' { return a == b }
+	if c == 'f' { return __as_float(a) == __as_float(b) }
+	if c == 's' { return __as_str(a) == __as_str(b) }
+	if c == '?' {
+		if a == 0 || b == 0 { return a == b }
+		return __eq(a, b, d, i + 1, defs)
+	}
+	if a == b { return true }
+	if c == '[' {
+		n := __ld(a)
+		if n != __ld(b) { return false }
+		for k in 0..n {
+			if d[i + 1] == 'y' {
+				if __ldb(a + 16 + k) != __ldb(b + 16 + k) { return false }
+			} else if !__eq(__ld(a + 16 + k * 8), __ld(b + 16 + k * 8), d, i + 1, defs) {
+				return false
+			}
+		}
+		return true
+	}
+	if c == '{' {
+		n := __ld(a)
+		if n != __ld(b) { return false }
+		keys := __ld(a + 8)
+		vals := __ld(a + 16)
+		for k in 0..n {
+			p := __map_slot(b, __ld(keys + k * 8))
+			if p == 0 { return false }
+			if !__eq(__ld(vals + k * 8), __ld(p), d, i + 2, defs) { return false }
+		}
+		return true
+	}
+	name := d[i + 1..find_from(d, ";", i)]
+	p := find(defs, "\n${name}=") + len(name) + 2
+	if defs[p] == 'S' {
+		p += 1
+		idx := 0
+		while defs[p] != '\n' {
+			colon := find_from(defs, ":", p)
+			if !__eq(__ld(a + idx * 8), __ld(b + idx * 8), defs, colon + 1, defs) { return false }
+			p = __desc_end(defs, colon + 1) + 1
+			idx += 1
+		}
+		return true
+	}
+	if __ld(a) != __ld(b) { return false }
+	p += 1
+	for t in 0..__ld(a) { p = find_from(defs, "|", p) + 1 }
+	p = find_from(defs, "(", p) + 1
+	idx := 1
+	while defs[p] != ')' {
+		if !__eq(__ld(a + idx * 8), __ld(b + idx * 8), defs, p, defs) { return false }
+		p = __desc_end(defs, p)
+		if defs[p] == ',' { p += 1 }
+		idx += 1
+	}
+	return true
+}
+
+fn __list_has(xs int, v int, d str, defs str) bool {
+	for k in 0..__ld(xs) {
+		if d[1] == 'y' {
+			if __ldb(xs + 16 + k) == v { return true }
+		} else if __eq(__ld(xs + 16 + k * 8), v, d, 1, defs) {
+			return true
+		}
+	}
+	return false
+}

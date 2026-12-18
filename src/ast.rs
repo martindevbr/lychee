@@ -92,6 +92,8 @@ pub enum EK {
     Local(usize),
     Global(usize),
     Call(String, Vec<Expr>),
+    /// `recv.name(args)`, lowered by the checker to `name(recv, args)`.
+    MethodCall(Box<Expr>, String, Vec<Expr>),
     Make(Type, Box<Expr>),
     Field(Box<Expr>, String, usize),
     Index(Box<Expr>, Box<Expr>),

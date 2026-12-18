@@ -33,7 +33,7 @@ const KWS: &[&str] = &[
 
 // Longest symbols first so that `:=` wins over `:`.
 const SYMS: &[&str] = &[
-    ":=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=", "..", "->", "+", "-", "*",
+    "++", "--", ":=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=", "..", "->", "+", "-", "*",
     "/", "%", "<", ">", "=", "!", "&", "|", "^", "(", ")", "[", "]", "{", "}", ",", ".", ":", ";", "?",
 ];
 
@@ -72,7 +72,7 @@ fn ends_stmt(t: Option<&Token>) -> bool {
     match t.map(|t| &t.tok) {
         Some(Tok::Int(_)) | Some(Tok::Float(_)) | Some(Tok::Str(_)) | Some(Tok::Ident(_)) => true,
         Some(Tok::Kw(k)) => matches!(*k, "return" | "break" | "continue" | "none" | "true" | "false"),
-        Some(Tok::Sym(s)) => matches!(*s, ")" | "]" | "}" | "?" | "!"),
+        Some(Tok::Sym(s)) => matches!(*s, ")" | "]" | "}" | "?" | "!" | "++" | "--"),
         _ => false,
     }
 }

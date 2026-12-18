@@ -12,18 +12,19 @@ use ast::*;
 use diag::{Diag, Pos};
 use std::path::{Path, PathBuf};
 
-const VERSION: &str = "0.2.0";
+const VERSION: &str = "0.3.0";
 const PRELUDE: &str = include_str!("../std/prelude.pxl");
 const STD: &[(&str, &str)] = &[("std/http", include_str!("../std/http.pxl")), ("std/fs", include_str!("../std/fs.pxl"))];
 const SPEC: &str = include_str!("../SPEC.md");
+const REFERENCE: &str = include_str!("../docs/REFERENCE.md");
 
 const USAGE: &str = "paxel <command> [file.pxl] [options]
   build <file> [-o out.exe]   compile to a native executable
   run <file> [args...]        compile and run
-  test <file>                 compile and run the test blocks
-  check <file>                report errors without building
+  test <file...>              compile and run the test blocks
+  check <file...>             report errors without building
   summary <file|module>       print signatures only: a file, std/http, std/fs or core
-  spec                        print the language specification
+  spec [full]                 print the short specification, or the long reference
   version                     print the compiler version
 options: --json  diagnostics as JSON lines";
 
@@ -281,7 +282,7 @@ fn main() {
             return;
         }
         "spec" => {
-            print!("{}", SPEC);
+            print!("{}", if args.get(1).map(|a| a == "full").unwrap_or(false) { REFERENCE } else { SPEC });
             return;
         }
         "build" | "run" | "test" | "check" | "summary" => {}
@@ -303,6 +304,30 @@ fn main() {
             }
         }
         return;
+    }
+    // `paxel test a.pxl b.pxl` handles several files in one call.
+    if (cmd == "test" || cmd == "check") && args.len() > 2 {
+        use std::io::Write;
+        let mut failed = false;
+        for f in &args[1..] {
+            print!("{}: ", f.replace('\\', "/"));
+            let _ = std::io::stdout().flush();
+            match compile(f, if cmd == "test" { Mode::Test } else { Mode::Check }) {
+                Ok(bytes) => {
+                    if cmd == "check" {
+                        println!("ok");
+                    } else if run_exe(&bytes, &[]) != 0 {
+                        failed = true;
+                    }
+                }
+                Err(e) => {
+                    println!("errors");
+                    report(&e, json);
+                    failed = true;
+                }
+            }
+        }
+        std::process::exit(failed as i32);
     }
     let mode = match cmd {
         "test" => Mode::Test,

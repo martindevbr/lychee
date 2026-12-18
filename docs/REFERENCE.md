@@ -1,0 +1,271 @@
+# Paxel reference (long form)
+
+The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `paxel spec`. This long form is printed by `paxel spec full`.
+
+## Complete example
+
+```
+import "std/fs"
+
+const LIMIT = 3
+
+struct Item {
+	name str
+	qty int
+}
+
+fn total(items []Item) int {
+	sum := 0
+	for it in items { sum += it.qty }
+	return sum
+}
+
+fn find_item(items []Item, name str) ?Item {
+	for it in items {
+		if it.name == name { return it }
+	}
+	return none
+}
+
+fn parse_item(line str) !Item {
+	parts := split(line, "=")
+	if len(parts) != 2 { fail "bad line: ${line}" }
+	return Item{name: trim(parts[0]), qty: parse_int(trim(parts[1]))?}
+}
+
+fn main() ! {
+	items := make([]Item, 0)
+	for line in split(read_file("stock.txt") or "nuts=4\nbolts=9", "\n") {
+		it := parse_item(line) catch e {
+			println("skipped: ${e}")
+			continue
+		}
+		items = append(items, it)
+	}
+	if b := find_item(items, "bolts") { println("bolts: ${b.qty}") }
+	println("total=${total(items)} over_limit=${total(items) > LIMIT}")
+}
+
+test "total" {
+	assert total([Item{name: "a", qty: 2}, Item{name: "b", qty: 3}]) == 5
+	assert parse_item("x = 7")?.qty == 7
+}
+```
+
+## Rules
+
+- One statement per line. No semicolons. Blocks always use `{ }`. Comments: `// text`.
+- Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. No global variables.
+- Declaration order does not matter. All names live in one namespace; `import` adds the names of another file.
+- `name := value` declares a variable (type inferred). `name = value` assigns. `var name Type = value` declares with an explicit type. Also `+= -= *= /=`.
+- No methods, classes, user generics, closures, macros, exceptions, null, pointers or inheritance. Call plain functions: `f(x)`, never `x.f()`.
+
+## Types
+
+| Type | Meaning | Literals |
+|---|---|---|
+| `int` | 64-bit signed integer, wraps on overflow | `42` `-7` `0xFF` `1_000` `'a'` (byte value) |
+| `float` | 64-bit floating point | `1.5` `2.0` `1e9` |
+| `byte` | 0..255, converts to `int` automatically | `byte(n)` to convert from int |
+| `bool` | | `true` `false` |
+| `str` | immutable byte string (UTF-8 text) | `"text"`, may span lines |
+| `[]T` | growable list | `[1, 2, 3]`, `[]` where the type is known, `make([]T, n)` |
+| `?T` | optional, only for str, lists and structs | `none` or a plain `T` value |
+| `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `make(map[str]int)` |
+| `Name` | struct, names start uppercase | `Name{field: value, ...}` all fields required |
+| `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
+
+Structs, enums, lists, maps and strings are references: assigning or passing them does not copy, so a function can modify the caller's struct fields and list elements.
+
+String escapes: `\n \t \r \0 \\ \" \$`. Character literals take the same escapes: `'\n'`, `'\\'`, `'\''`. Interpolation: `"x=${expr}"` accepts any value.
+
+## Operators
+
+Arithmetic `+ - * / %`, bitwise `& | ^ << >>`, comparison `== != < <= > >=`, logic `&& || !`. `+` also joins two `str`. `==` and `!=` work on int, byte, bool, str (by content) and on an optional against `none`. `< <= > >=` work on int, byte and str (byte order). Structs and lists have no `==`. Division by zero and out-of-range indexes stop the program with a message and line number.
+
+Floats support `+ - * /` and comparisons. Int and float do not mix: convert with `float(n)` or `int(x)` (drops the fraction). An int literal next to a float is accepted: `x * 2`.
+
+Indexing: `xs[i]`, `s[i]` (a byte). Assigning: `xs[i] = v`, `p.field = v`, `xs[i].field += 1`. Copies of a range: `xs[a..b]`, `s[a..]`, `s[..b]`.
+
+## Control flow
+
+```
+if cond { } else if other { } else { }
+while cond { }
+for i in 0..n { }          // i from 0 to n-1
+for x in list { }          // each element; for a str, each byte
+for i, x in list { }       // index and element
+break    continue    return value
+```
+
+Conditions must be `bool` (write `n != 0`, not `n`).
+
+## Enums and match
+
+```
+enum Shape {
+	Circle(float)
+	Rect(float, float)
+	Empty
+}
+
+s := Rect(2.0, 3.0)            // variant names are global: no `Shape.` prefix
+match s {
+	Circle(r) { println(r) }
+	Rect(w, _) { println(w) }  // _ ignores a value
+	else { }                   // without else, every variant needs an arm
+}
+```
+
+`match` is a statement and works only on enums; use `return` inside the arms to produce a value. Enums may contain themselves: `enum Json { Num(int), List([]Json), Object(map[str]Json), Null }`. An enum whose variants carry no values compares with `==`: `if color == Red { }`.
+
+## Maps
+
+```
+m := make(map[str]int)
+m["a"] = 1
+n := m["a"]                    // stops the program if the key is missing
+n := m["zz"] or 0              // default when missing
+m["a"] = (m["a"] or 0) + 1     // counting
+if has(m, "a") { }
+delete(m, "a")
+for k, v in m { }              // insertion order; keys only: for k in m { }
+ks := keys(m)                  // []K
+```
+
+## Functions and errors
+
+```
+fn name(a int, b str) int { ... }     // returns int
+fn name(a int) { ... }                // returns nothing
+fn name(a int) !int { ... }           // fallible: returns int or an error message
+fn name() ! { ... }                   // fallible, returns nothing
+```
+
+Inside a fallible function, `fail "message"` returns an error. Every call to a fallible function must handle the error in one of three ways:
+
+```
+v := f()?                      // pass the error up (only inside a fallible function or a test)
+v := f() or 0                  // use a default value
+v := f() catch e { return }    // e is the message (str); the block leaves (return, fail, break, continue, exit(n))
+v := f() catch e { -1 }        // or ends with a value of the same type as the call
+f() catch e { println(e) }     // when the value is not used, the block may simply finish
+```
+
+`return f()` in a fallible function passes the error of `f` up without needing `?`.
+
+To keep the error text: `msg := ""` then `f() catch e { msg = e }`.
+
+`fn main()` or `fn main() !` is the entry point. An error leaving `main` prints `error: message` and exits with code 1.
+
+## Optionals
+
+A `?T` holds a `T` or `none`. Use it with:
+
+```
+if v := maybe { use(v) } else { }     // v is the plain T inside the block
+v := maybe or default_value
+if maybe == none { }
+var cur ?Node = none
+```
+
+## Builtins and core library (always available)
+
+```
+print(x) println(x)                 any value; structs, enums, lists and maps print in literal form
+len(x)                              str, list or map
+append(xs, v) []T                   always write: xs = append(xs, v)
+remove(xs, i) []T                   removes the item at index i: xs = remove(xs, i)
+make([]T, n) []T                    n items set to 0 / false / none; for str, list or struct items only n = 0
+str(x) str                          text form of any value ([]byte becomes its text)
+int(x) int   byte(x) byte   float(x) float      conversions
+sqrt(x float) float   parse_float(s str) !float
+has(m, key) bool   delete(m, key)   keys(m) []K     maps
+bytes(s str) []byte                 mutable copy of a string
+chr(b int) str                      one-byte string
+push(buf []byte, s str) []byte      append text to a byte buffer: buf = push(buf, s)
+parse_int(s str) !int
+find(s str, sub str) int            index or -1
+find_from(s str, sub str, start int) int
+starts_with(s str, p str) bool      ends_with(s str, p str) bool
+split(s str, sep str) []str         join(xs []str, sep str) str
+trim(s str) str   lower(s str) str   upper(s str) str
+replace(s str, old str, new str) str
+min(a int, b int) int   max(a int, b int) int   abs(a int) int
+sort_ints(xs []int)   sort_strs(xs []str)      sort in place, ascending
+exit(code int)   flush()
+```
+
+Building long text: collect into `buf := make([]byte, 0)` with `push`, finish with `str(buf)`.
+
+## Modules
+
+`import "std/fs"`:
+
+```
+read_file(path str) !str      write_file(path str, data str) !
+file_exists(path str) bool    delete_file(path str) !
+```
+
+`import "std/http"` (blocking server, one request per connection):
+
+```
+struct Request { method str, path str, query str, body str }    path has no query string; query is the text after '?'
+http_listen(port int) !int                      server handle
+http_accept(server int) !int                    connection handle
+http_read(conn int) !Request                    on failure the connection is already closed
+http_send(conn int, status int, content_type str, body str)    sends and closes
+http_redirect(conn int, url str)                303 redirect, closes
+http_close(conn int)                            closes without answering
+query_get(query str, key str) ?str              value already URL-decoded; works on req.query and on a form body
+url_decode(s str) str    html_escape(s str) str
+```
+
+Server loop:
+
+```
+server := http_listen(8080)?
+while true {
+	conn := http_accept(server)?
+	req := http_read(conn) catch e { continue }
+	if req.path == "/" { http_send(conn, 200, "text/html", "<h1>hi</h1>") } else { http_send(conn, 404, "text/plain", "not found") }
+}
+```
+
+`import "other.pxl"` loads a file relative to the importing file.
+
+Calling a Windows DLL directly: `extern "kernel32.dll" fn Sleep(ms int)`. Parameter types are `int` or `ptr` (a str or list passes the address of its data); the return type is `int`, `i32` or nothing.
+
+## Tests
+
+`test "name" { ... }` blocks sit next to the code. `assert cond` fails the test; `?` is allowed inside. Outside tests, a failed `assert` stops the program.
+
+## Commands
+
+```
+paxel run file.pxl        compile and run
+paxel test file.pxl       run the test blocks; prints failures and a summary line
+paxel check file.pxl      errors only
+paxel build file.pxl      write file.exe
+paxel summary file.pxl    signatures of a file without bodies
+paxel summary std/http    signatures of a standard module: std/http, std/fs, core
+```
+
+Errors come one per line as `file:line:col CODE message | fix: what to change`. Apply the fix text and run again.
+
+## Common mistakes
+
+| Wrong | Right |
+|---|---|
+| `let x = 1;` | `x := 1` |
+| `fn f(a: int) -> int` | `fn f(a int) int` |
+| `x.len()`, `xs.push(v)` | `len(x)`, `xs = append(xs, v)` |
+| `"a" + 1` | `"a${1}"` |
+| `null`, `nil` | `none` |
+| `if x { }` with x int | `if x != 0 { }` |
+| `for (i = 0; i < n; i++)` | `for i in 0..n { }` |
+| `for cond { }`, `loop { }` | `while cond { }`, `while true { }` |
+| `switch`, `case X:`, `Shape.Circle(1)`, `X => ...` | `match v { Circle(r) { } else { } }` |
+| `x := 1` twice in one block | second time `x = 2` |
+| ignoring a fallible call | add `?`, `or default`, or `catch e { }` |
+| `maybe?` on an optional | `maybe or default`, or `if v := maybe { }` |

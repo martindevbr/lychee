@@ -747,7 +747,7 @@ impl<'a> Gen<'a> {
                 self.expr(d);
                 self.land(ok);
             }
-            EK::Ident(_) | EK::Interp(_) | EK::Make(..) | EK::Range(..) => {
+            EK::Ident(_) | EK::Interp(_) | EK::Make(..) | EK::Range(..) | EK::MethodCall(..) => {
                 panic!("internal: unlowered expression at line {}", e.pos.line)
             }
         }
@@ -931,7 +931,7 @@ fn calls_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a String>) {
             calls_in_expr(x, out);
             calls_in_stmts(body, out);
         }
-        EK::Int(_) | EK::Float(_) | EK::Str(_) | EK::Bool(_) | EK::None | EK::Ident(_) | EK::Local(_) | EK::Global(_) => {}
+        EK::Int(_) | EK::Float(_) | EK::Str(_) | EK::Bool(_) | EK::None | EK::Ident(_) | EK::Local(_) | EK::Global(_) | EK::MethodCall(..) => {}
     }
 }
 
