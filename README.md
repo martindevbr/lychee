@@ -28,7 +28,7 @@ fn main() ! {
 }
 ```
 
-> **Status: version 0.4, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is not faster than Rust in general, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
+> **Status: version 0.5, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is not faster than Rust in general, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
 
 **About the source in this repository.** The compiler in `src/` is written in Rust for now, because a new language needs an existing one to build its first compiler. Everything in `std/`, `examples/` and `tests/` is Paxel (`.pxl`), including the whole standard library. GitHub does not know the `.pxl` extension yet, so its language bar shows only Rust. The plan is to rewrite the compiler in Paxel once the language can carry it.
 
@@ -196,7 +196,7 @@ test "parse" {
 }
 ```
 
-**Standard modules.** The core library (strings, lists, conversion) is always available. `std/fs` reads and writes files. `std/http` is a small blocking HTTP server with form and query parsing. Any function of a Windows DLL can be declared and called directly:
+**Standard modules.** The core library (strings, lists, maps, conversion, formatting, arguments, time, random numbers) is always available. `std/fs` reads, writes and lists files. `std/json` parses and writes JSON. `std/http` is a small blocking HTTP server with headers, form and query parsing. Any function of a Windows DLL can be declared and called directly:
 
 ```
 extern "kernel32.dll" fn Sleep(ms int)
@@ -347,7 +347,8 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Equality by content for any type, accepted forms from other languages, default field values | Working, covered by [tests/habits.pxl](tests/habits.pxl) |
 | Automatic memory release by reference counting, with a leak report in test runs | Working, covered by [tests/memory.pxl](tests/memory.pxl) |
 | Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.pxl](tests/text.pxl) |
-| `std/fs`, `std/http`, direct DLL calls with `extern` | Working |
+| `std/fs`, `std/http`, `std/json`, direct DLL calls with `extern` | Working |
+| Arguments, standard input, environment, time, random numbers, number formatting | Working, covered by [tests/library.pxl](tests/library.pxl) |
 | Multiple files with `import` | Working |
 | Native Windows x86-64 output without external tools | Working |
 
@@ -380,7 +381,7 @@ SPEC.md              language specification, also printed by `paxel spec`
 src/                 the compiler (Rust, no dependencies)
 std/                 standard library, written in Paxel and embedded in the compiler
 examples/            hello.pxl, primes.pxl, shapes.pxl, site.pxl
-tests/               language test suites (core, types, text, habits, memory)
+tests/               language test suites (core, types, text, habits, memory, library)
 docs/REFERENCE.md    long form of the specification, printed by `paxel spec full`
 docs/RESEARCH.md     literature reviews on code generation, memory and models, with the decisions taken
 docs/AI-STUDY.md     how models read and write code, and what that decided in the design

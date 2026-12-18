@@ -12,9 +12,13 @@ use ast::*;
 use diag::{Diag, Pos};
 use std::path::{Path, PathBuf};
 
-const VERSION: &str = "0.4.0";
+const VERSION: &str = "0.5.0";
 const PRELUDE: &str = include_str!("../std/prelude.pxl");
-const STD: &[(&str, &str)] = &[("std/http", include_str!("../std/http.pxl")), ("std/fs", include_str!("../std/fs.pxl"))];
+const STD: &[(&str, &str)] = &[
+    ("std/http", include_str!("../std/http.pxl")),
+    ("std/fs", include_str!("../std/fs.pxl")),
+    ("std/json", include_str!("../std/json.pxl")),
+];
 const SPEC: &str = include_str!("../SPEC.md");
 const REFERENCE: &str = include_str!("../docs/REFERENCE.md");
 
@@ -23,7 +27,7 @@ const USAGE: &str = "paxel <command> [file.pxl] [options]
   run <file> [args...]        compile and run
   test <file...>              compile and run the test blocks
   check <file...>             report errors without building
-  summary <file|module>       print signatures only: a file, std/http, std/fs or core
+  summary <file|module>       print signatures only: a file, std/http, std/fs, std/json or core
   spec [full]                 print the short specification, or the long reference
   version                     print the compiler version
 options: --json  diagnostics as JSON lines";
@@ -39,6 +43,8 @@ struct Loader {
     prog: Program,
     seen: Vec<String>,
     tests: Vec<String>,
+    /// Public names of the standard library that are loaded.
+    core: Vec<String>,
 }
 
 impl Loader {
@@ -59,6 +65,12 @@ impl Loader {
             if f.is_test {
                 f.name = format!("__test_{}", self.tests.len());
                 self.tests.push(f.test_name.clone());
+            } else if trusted {
+                self.core.push(f.name.clone());
+            } else if self.core.contains(&f.name) {
+                // A program may define a function with the name of a library one. Its own
+                // code then calls its version; the library keeps calling the original.
+                f.name.push('\'');
             }
             self.prog.funcs.push(f);
         }
@@ -136,7 +148,7 @@ struct Failure {
 }
 
 fn compile(path: &str, mode: Mode) -> Result<Vec<u8>, Failure> {
-    let mut l = Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new() };
+    let mut l = Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new() };
     let fail = |l: &Loader, diags: Vec<Diag>| Failure { diags, files: l.prog.files.clone() };
     if let Err(d) = l.add("std/prelude", PRELUDE, true, None) {
         return Err(fail(&l, d));

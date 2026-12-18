@@ -44,3 +44,46 @@ fn file_exists(path str) bool {
 fn delete_file(path str) ! {
 	if __delete_file(path) == 0 { fail "cannot delete ${path}" }
 }
+
+extern "kernel32.dll" "CreateDirectoryA" fn __create_dir(name ptr, sec int) int
+extern "kernel32.dll" "FindFirstFileA" fn __find_first(pattern ptr, data ptr) int
+extern "kernel32.dll" "FindNextFileA" fn __find_next(h int, data ptr) int
+extern "kernel32.dll" "FindClose" fn __find_close(h int) int
+extern "kernel32.dll" "SetFilePointer" fn __seek(h int, lo int, hi int, method int) int
+
+// Adds data to the end of a file, creating it when missing.
+fn append_file(path str, data str) ! {
+	h := __create_file(path, 0x40000000, 0, 0, 4, 128, 0)
+	if h == -1 { fail "cannot open ${path}" }
+	__seek(h, 0, 0, 2)
+	got := make([]int, 1)
+	ok := WriteFile(h, data, len(data), got, 0)
+	__close_handle(h)
+	if ok == 0 || got[0] != len(data) { fail "cannot write ${path}" }
+}
+
+fn make_dir(path str) ! {
+	if __create_dir(path, 0) == 0 { fail "cannot create directory ${path}" }
+}
+
+// Names of the entries of a directory, sorted.
+fn list_dir(path str) ![]str {
+	data := make([]byte, 320)
+	h := __find_first("${path}/*", data)
+	if h == -1 { fail "cannot list ${path}" }
+	out := make([]str, 0)
+	while true {
+		name := make([]byte, 0)
+		i := 44
+		while data[i] != 0 {
+			append(name, data[i])
+			i += 1
+		}
+		s := str(name)
+		if s != "." && s != ".." { append(out, s) }
+		if __find_next(h, data) == 0 { break }
+	}
+	__find_close(h)
+	sort_strs(out)
+	return out
+}

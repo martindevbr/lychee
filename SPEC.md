@@ -1,4 +1,4 @@
-# Paxel 0.4
+# Paxel 0.5
 
 Statically typed, compiled to a native executable. Files end in `.pxl`.
 `paxel run f.pxl` runs it. `paxel test f.pxl g.pxl` runs the `test` blocks. `paxel check f.pxl` only reports errors, one per line, each with a `fix:` to apply.
@@ -101,6 +101,7 @@ len(x)                        str, list, map
 str(x) int(x) float(x) byte(x)
 parse_int(s) !int    parse_float(s) !float    sqrt(x) float
 min(a, b) max(a, b) abs(a)    ints
+floor(x) ceil(x) round(x) int    fmt(x, decimals) str    random(n) int
 
 append(xs, v)   remove(xs, i)   contains(xs, v) bool
 make([]T, n)    [1, 2]    []    xs[i] = v    xs[a..b]
@@ -111,12 +112,19 @@ make(map[str]int)   m[k] = v   m[k]   m[k] or default   has(m, k)   delete(m, k)
 split(s, sep) []str   join(xs, sep) str   trim(s)   lower(s)   upper(s)   replace(s, old, new)
 find(s, sub) int      -1 if absent      find_from(s, sub, start)
 starts_with(s, p)   ends_with(s, p)   contains(s, sub)   chr(b) str   bytes(s) []byte
-exit(code)
+repeat(s, n)   pad_left(s, width)   pad_right(s, width)
+args() []str   read_line() ?str   env(name) ?str   time_ms()   unix_time()   sleep(ms)   exit(code)
 ```
 
 `m[k]` stops the program when the key is missing; use `m[k] or default`. Indexing out of range and dividing by zero also stop it, with the line number.
 
-`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`.
+`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `list_dir(path) ![]str`, `make_dir(path) !`.
+
+`import "std/json"`: `json_parse(text) !Json`, `json_text(j) str`, `json_get(j, key) ?Json`, `json_quote(s) str`, with
+
+```
+enum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }
+```
 
 `import "std/http"`:
 
@@ -124,7 +132,7 @@ exit(code)
 server := http_listen(8080)?
 while true {
 	conn := http_accept(server)?
-	req := http_read(conn) catch e { continue }      // req.method req.path req.query req.body
+	req := http_read(conn) catch e { continue }      // req.method req.path req.query req.body req.headers
 	if req.method == "GET" && req.path == "/" {
 		http_send(conn, 200, "text/html", "<h1>hi</h1>")   // sends and closes
 	} else {
@@ -133,6 +141,6 @@ while true {
 }
 ```
 
-Also `query_get(text, key) ?str` (decoded value from `req.query` or a form `req.body`), `http_redirect(conn, url)`, `html_escape(s)`, `url_decode(s)`. One request per connection.
+Also `query_get(text, key) ?str` (decoded value from `req.query` or a form `req.body`), `http_redirect(conn, url)`, `http_json(conn, status, body)`, `html_escape(s)`, `url_decode(s)`. `req.headers` is a map with lower-case names. One request per connection.
 
 `import "file.pxl"` adds another file's names. `test "name" { assert cond }` blocks sit beside the code. More detail: `paxel spec full`.

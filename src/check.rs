@@ -131,7 +131,7 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         }
         let sig = Sig { params: f.params.clone(), ret: f.ret.clone(), fallible: f.fallible };
         if c.sigs.insert(f.name.clone(), sig).is_some() {
-            c.error(f.pos, "E015", format!("function '{}' is defined twice", f.name), "remove or rename one definition");
+            c.error(f.pos, "E015", format!("function '{}' is defined twice", f.name.trim_end_matches('\'')), "remove or rename one definition");
         }
     }
     for f in prog.funcs.iter_mut() {
@@ -559,7 +559,7 @@ impl Checker {
                 match e {
                     Some(e) => {
                         // `return f()` with a fallible f passes the error up, like `return f()?`.
-                        if self.fallible && matches!(&e.kind, EK::Call(n, _) if self.sigs.get(n).map_or(false, |s| s.fallible)) {
+                        if self.fallible && matches!(&e.kind, EK::Call(n, _) if self.sigs.get(&self.resolve(n, pos)).map_or(false, |s| s.fallible)) {
                             let inner = std::mem::replace(e, int(0, pos));
                             *e = Expr::new(EK::Try(Box::new(inner)), pos);
                         }
@@ -1258,6 +1258,17 @@ impl Checker {
         }
     }
 
+    /// The function a call refers to: a program's own version of a library name wins in its files.
+    fn resolve(&self, name: &str, pos: Pos) -> String {
+        if !self.is_trusted(pos) {
+            let own = format!("{}'", name);
+            if self.sigs.contains_key(&own) {
+                return own;
+            }
+        }
+        name.to_string()
+    }
+
     fn arity(&mut self, name: &str, args: &[Expr], n: usize, usage: &str, pos: Pos) -> bool {
         if args.len() != n {
             self.error(pos, "E013", format!("{} takes {} argument(s), got {}", name, n, args.len()), format!("usage: {}", usage));
@@ -1498,6 +1509,7 @@ impl Checker {
             };
             return (EK::Call(name, args), t);
         }
+        let name = self.resolve(&name, pos);
         let Some(sig) = self.sigs.get(&name).cloned() else {
             let fix = match name.as_str() {
                 "printf" | "puts" | "echo" | "console" | "log" => "use `println(value)` with interpolation: println(\"x=${x}\")".to_string(),

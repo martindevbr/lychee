@@ -15,6 +15,8 @@ struct Request {
 	path str
 	query str
 	body str
+	// Header names in lower case.
+	headers map[str]str
 }
 
 // Opens a listening socket on all interfaces. Returns the server handle.
@@ -87,7 +89,12 @@ fn http_read(conn int) !Request {
 	}
 	body := ""
 	if need > 0 { body = str(buf)[start..start + need] }
-	return Request{method: parts[0], path: path, query: query, body: body}
+	headers := make(map[str]str)
+	for line in split(text[0..head], "\r\n") {
+		colon := find(line, ":")
+		if colon > 0 { headers[lower(trim(line[..colon]))] = trim(line[colon + 1..]) }
+	}
+	return Request{method: parts[0], path: path, query: query, body: body, headers: headers}
 }
 
 fn __send_all(conn int, data str) {
@@ -178,4 +185,9 @@ fn html_escape(s str) str {
 		}
 	}
 	return str(out)
+}
+
+// Sends a JSON body and closes the connection.
+fn http_json(conn int, status int, body str) {
+	http_send(conn, status, "application/json", body)
 }

@@ -2,6 +2,40 @@
 
 The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `paxel spec`. This long form is printed by `paxel spec full`.
 
+## Library added in 0.5
+
+Core, always available:
+
+```
+args() []str                  command line arguments, without the program name
+read_line() ?str              one line of standard input, none at the end
+env(name str) ?str            environment variable
+time_ms() int                 milliseconds since system start, for measuring
+unix_time() int               seconds since 1970-01-01 UTC
+sleep(ms int)
+random(n int) int             0 to n-1, not for cryptography
+floor(x) ceil(x) round(x)     float to int
+fmt(x float, decimals int) str
+repeat(s str, n int) str      pad_left(s, width) str      pad_right(s, width) str
+live_objects() int            heap objects alive now
+```
+
+`import "std/fs"` gained `append_file(path, data) !`, `make_dir(path) !` and `list_dir(path) ![]str` (sorted names).
+
+`import "std/http"`: `Request` gained `headers map[str]str` with lower-case names, and `http_json(conn, status, body)` sends a JSON body.
+
+`import "std/json"`:
+
+```
+enum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }
+json_parse(text str) !Json    errors name the position
+json_text(j Json) str         compact text
+json_get(j Json, key str) ?Json
+json_quote(s str) str         a string as a JSON literal
+```
+
+A program may define a function with the same name as a library function. Its own code then calls its version, and the library keeps using the original.
+
 ## Memory (0.4)
 
 Memory is freed automatically when the last reference to a value goes away. Nothing is written for it. Two values that refer to each other in a cycle are never freed, and `paxel test` reports them as `leaked: N objects`. Link such values by an index into a list instead of a direct reference. `live_objects()` returns the number of heap objects alive, for tests that check a piece of code frees what it allocates.

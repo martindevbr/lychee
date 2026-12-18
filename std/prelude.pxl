@@ -917,3 +917,156 @@ fn __list_has(xs int, v int, d str, defs str) bool {
 fn live_objects() int {
 	return __live
 }
+
+// ---- program environment ----
+
+extern "kernel32.dll" "GetCommandLineA" fn __cmdline() int
+extern "kernel32.dll" "ReadFile" fn __read_std(h int, buf ptr, n int, got ptr, ov int) int
+extern "kernel32.dll" "GetTickCount64" fn __ticks() int
+extern "kernel32.dll" "GetSystemTimeAsFileTime" fn __filetime(out ptr)
+extern "kernel32.dll" "Sleep" fn __sleep(ms int)
+extern "kernel32.dll" "GetEnvironmentVariableA" fn __getenv(name ptr, buf ptr, n int) int
+
+global __seed int
+
+// Command line arguments, without the program name.
+fn args() []str {
+	p := __cmdline()
+	out := make([]str, 0)
+	cur := make([]byte, 0)
+	quoted := false
+	started := false
+	i := 0
+	while true {
+		c := __ldb(p + i)
+		if c == 0 { break }
+		if c == 34 {
+			quoted = !quoted
+			started = true
+		} else if (c == 32 || c == 9) && !quoted {
+			if started {
+				append(out, str(cur))
+				cur = make([]byte, 0)
+				started = false
+			}
+		} else {
+			append(cur, byte(c))
+			started = true
+		}
+		i += 1
+	}
+	if started { append(out, str(cur)) }
+	if len(out) > 0 { remove(out, 0) }
+	return out
+}
+
+// One line from standard input without the line ending, or none at the end of input.
+fn read_line() ?str {
+	flush()
+	h := GetStdHandle(-10)
+	one := make([]byte, 1)
+	got := make([]int, 1)
+	line := make([]byte, 0)
+	any := false
+	while true {
+		if __read_std(h, one, 1, got, 0) == 0 { break }
+		if got[0] == 0 { break }
+		any = true
+		if one[0] == 10 { break }
+		append(line, one[0])
+	}
+	if !any { return none }
+	n := len(line)
+	if n > 0 && line[n - 1] == 13 { return str(line)[..n - 1] }
+	return str(line)
+}
+
+// Milliseconds since the system started. Use differences to measure time.
+fn time_ms() int {
+	return __ticks()
+}
+
+// Seconds since 1970-01-01 UTC.
+fn unix_time() int {
+	ft := make([]int, 1)
+	__filetime(ft)
+	return ft[0] / 10000000 - 11644473600
+}
+
+fn sleep(ms int) {
+	flush()
+	__sleep(ms)
+}
+
+// A pseudo-random int from 0 to n-1. Not for cryptography.
+fn random(n int) int {
+	if n <= 0 { return 0 }
+	if __seed == 0 { __seed = (__ticks() + unix_time()) * 6364136223846793005 + 1442695040888963407 }
+	x := __seed
+	x = x ^ (x << 13)
+	x = x ^ ((x >> 7) & 0x01FFFFFFFFFFFFFF)
+	x = x ^ (x << 17)
+	__seed = x
+	r := x % n
+	if r < 0 { r += n }
+	return r
+}
+
+// Value of an environment variable, or none.
+fn env(name str) ?str {
+	buf := make([]byte, 4096)
+	n := __getenv(name, buf, 4096)
+	if n == 0 || n >= 4096 { return none }
+	return str(buf)[..n]
+}
+
+// ---- numbers and text formatting ----
+
+fn floor(x float) int {
+	i := int(x)
+	if float(i) > x { return i - 1 }
+	return i
+}
+
+fn ceil(x float) int {
+	i := int(x)
+	if float(i) < x { return i + 1 }
+	return i
+}
+
+fn round(x float) int {
+	return floor(x + 0.5)
+}
+
+// A float with a fixed number of decimals: fmt(3.14159, 2) is "3.14".
+fn fmt(x float, decimals int) str {
+	scale := 1
+	for i in 0..decimals { scale = scale * 10 }
+	neg := x < 0.0
+	if neg { x = 0.0 - x }
+	v := int(x * float(scale) + 0.5)
+	out := str(v / scale)
+	if decimals > 0 {
+		frac := str(v % scale)
+		while len(frac) < decimals { frac = "0" + frac }
+		out = "${out}.${frac}"
+	}
+	if neg && v != 0 { out = "-" + out }
+	return out
+}
+
+fn repeat(s str, n int) str {
+	buf := make([]byte, 0)
+	for i in 0..n { push(buf, s) }
+	return str(buf)
+}
+
+// Pads with spaces on the left up to width.
+fn pad_left(s str, width int) str {
+	return repeat(" ", width - len(s)) + s
+}
+
+// Pads with spaces on the right up to width.
+fn pad_right(s str, width int) str {
+	return s + repeat(" ", width - len(s))
+}
