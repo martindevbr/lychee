@@ -12,7 +12,7 @@ use ast::*;
 use diag::{Diag, Pos};
 use std::path::{Path, PathBuf};
 
-const VERSION: &str = "0.5.0";
+const VERSION: &str = "0.6.0";
 const PRELUDE: &str = include_str!("../std/prelude.pxl");
 const STD: &[(&str, &str)] = &[
     ("std/http", include_str!("../std/http.pxl")),

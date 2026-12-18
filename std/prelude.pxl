@@ -1070,3 +1070,51 @@ fn pad_left(s str, width int) str {
 fn pad_right(s str, width int) str {
 	return s + repeat(" ", width - len(s))
 }
+
+// Stable merge sort of a list, ordered by a function that says whether its first
+// argument comes before its second. Elements are moved as raw words.
+fn __sort_by(xs int, less int) {
+	n := __ld(xs)
+	if n < 2 { return }
+	tmp := __alloc(n * 8)
+	src := xs + 16
+	dst := tmp
+	width := 1
+	while width < n {
+		i := 0
+		while i < n {
+			mid := min(i + width, n)
+			hi := min(i + 2 * width, n)
+			a := i
+			b := mid
+			k := i
+			while a < mid && b < hi {
+				if __call2(less, __ld(src + b * 8), __ld(src + a * 8)) != 0 {
+					__st(dst + k * 8, __ld(src + b * 8))
+					b += 1
+				} else {
+					__st(dst + k * 8, __ld(src + a * 8))
+					a += 1
+				}
+				k += 1
+			}
+			while a < mid {
+				__st(dst + k * 8, __ld(src + a * 8))
+				a += 1
+				k += 1
+			}
+			while b < hi {
+				__st(dst + k * 8, __ld(src + b * 8))
+				b += 1
+				k += 1
+			}
+			i += 2 * width
+		}
+		t := src
+		src = dst
+		dst = t
+		width = width * 2
+	}
+	if src != xs + 16 { __copy(xs + 16, src, n * 8) }
+	__release(tmp)
+}

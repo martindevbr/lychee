@@ -2,6 +2,28 @@
 
 The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `paxel spec`. This long form is printed by `paxel spec full`.
 
+## Functions as values (0.6)
+
+A function named without a call is a value. Its type is written `fn(int, str) bool`, with `!` before the result for a fallible function and nothing after the parentheses when it returns nothing.
+
+```
+fn apply(f fn(int) int, n int) int { return f(n) }
+fn double(n int) int { return n * 2 }
+
+apply(double, 21)                       // 42
+var op fn(int) int = double             // in a variable
+handlers := [double, square]            // in a list
+struct Route { path str, handler fn(str) str }
+r.handler("x")                          // called through a field
+table := make(map[str]fn(str) str)      // in a map
+```
+
+Function values compare with `==`. There are no anonymous functions and no captured variables: pass what the function needs as arguments. Library and `extern` functions whose names start with `__`, and builtins such as `len`, cannot be used as values.
+
+`sort(xs, before)` sorts any list in place and keeps the order of equal elements. `before` is a `fn(T, T) bool` that tells whether its first argument goes before the second.
+
+The compiler rejects, with error E030, code where two local values are each stored inside the other, because such a cycle is never freed.
+
 ## Library added in 0.5
 
 Core, always available:

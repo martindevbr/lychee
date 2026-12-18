@@ -23,6 +23,8 @@ pub enum Type {
     Slice(Box<Type>),
     Opt(Box<Type>),
     Map(Box<Type>, Box<Type>),
+    /// A function value: parameter types, result type, whether it can fail.
+    Fn(Vec<Type>, Box<Type>, bool),
     /// A struct or an enum, by name.
     Struct(String),
 }
@@ -44,6 +46,18 @@ impl Type {
             Type::Slice(t) => format!("[]{}", t.show()),
             Type::Opt(t) => format!("?{}", t.show()),
             Type::Map(k, v) => format!("map[{}]{}", k.show(), v.show()),
+            Type::Fn(ps, r, fallible) => {
+                let ps: Vec<String> = ps.iter().map(|p| p.show()).collect();
+                let mut s = format!("fn({})", ps.join(", "));
+                if *fallible {
+                    s.push_str(" !");
+                }
+                if **r != Type::Void {
+                    s.push_str(if *fallible { "" } else { " " });
+                    s.push_str(&r.show());
+                }
+                s
+            }
             Type::Struct(n) => n.clone(),
         }
     }
@@ -92,6 +106,10 @@ pub enum EK {
     Local(usize),
     Global(usize),
     Call(String, Vec<Expr>),
+    /// The address of a named function, used as a value.
+    FuncRef(String),
+    /// A call through a function value.
+    CallValue(Box<Expr>, Vec<Expr>),
     /// `recv.name(args)`, lowered by the checker to `name(recv, args)`.
     MethodCall(Box<Expr>, String, Vec<Expr>),
     Make(Type, Box<Expr>),

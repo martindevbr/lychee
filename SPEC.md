@@ -78,6 +78,7 @@ test "apply" {
 - Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& || !`. `==` compares any two values of the same type by content. Text `+` anything joins. Int and float do not mix: `float(n)`, `int(x)`.
 - Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$`. `s[i]` is a byte, `'a'` is a byte value, `s[a..b]` `s[a..]` `s[..b]` are copies. Strings are immutable.
 - Control: `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for x in list { }`, `for i, x in list { }`, `for k, v in map { }`, `break`, `continue`. Conditions must be bool.
+- Functions are values: a parameter `f fn(int) int` receives a function passed by its name and is called as `f(x)`. There are no anonymous functions.
 - `match` works on enums only and needs an arm per variant or an `else { }` arm. `_` ignores a value: `Add(name, _) { }`. `if` and `match` are statements, not expressions.
 
 ## Errors and optionals
@@ -106,6 +107,7 @@ floor(x) ceil(x) round(x) int    fmt(x, decimals) str    random(n) int
 append(xs, v)   remove(xs, i)   contains(xs, v) bool
 make([]T, n)    [1, 2]    []    xs[i] = v    xs[a..b]
 sort_ints(xs)   sort_strs(xs)                 in place
+sort(xs, before)                              in place, stable; before is fn(T, T) bool
 
 make(map[str]int)   m[k] = v   m[k]   m[k] or default   has(m, k)   delete(m, k)   keys(m) []K
 

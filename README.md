@@ -28,7 +28,7 @@ fn main() ! {
 }
 ```
 
-> **Status: version 0.5, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is not faster than Rust in general, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
+> **Status: version 0.6, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is not faster than Rust in general, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
 
 **About the source in this repository.** The compiler in `src/` is written in Rust for now, because a new language needs an existing one to build its first compiler. Everything in `std/`, `examples/` and `tests/` is Paxel (`.pxl`), including the whole standard library. GitHub does not know the `.pxl` extension yet, so its language bar shows only Rust. The plan is to rewrite the compiler in Paxel once the language can carry it.
 
@@ -204,7 +204,9 @@ extern "kernel32.dll" fn Sleep(ms int)
 
 **Forms from other languages are accepted.** A model writes a new language by analogy with the ones it knows, and every rejected habit costs a full step of an agent session. So the compiler takes `let x = 1`, `fn f(a: int) -> int`, `xs.push(v)`, `s.len()`, `for cond { }`, `x++`, `nil`, `and`/`not`, `"n=" + n` and `Shape.Circle(1.0)` and treats them as their Paxel form. The specification teaches only the canonical form.
 
-**Things that do not exist, on purpose:** classes, methods, inheritance, user-defined generics, closures, macros, exceptions, operator overloading, implicit conversions between unrelated types, global variables and null.
+**Functions are values.** A function is passed by its name, stored in a struct field, a list or a map, and called through the variable. `sort(users, by_age)` sorts any list with a comparison function.
+
+**Things that do not exist, on purpose:** classes, methods, inheritance, user-defined generics, anonymous functions, macros, exceptions, operator overloading, implicit conversions between unrelated types, global variables and null.
 
 See [examples/site.pxl](examples/site.pxl) for a complete guestbook web application in about 80 lines, and [examples/shapes.pxl](examples/shapes.pxl) for enums, maps and floats together.
 
@@ -302,7 +304,17 @@ A second test builds and walks 40 binary trees of depth 16, which is almost all 
 | Paxel 0.4 | 0.12 s |
 | Rust, optimized, with `Box` | 0.27 s |
 
-Here Paxel is about 2.3 times faster. Two things explain it: its allocator hands out and takes back fixed-size blocks from free lists, and an enum variant without values (the tree's leaf) is a shared constant that is never allocated. This is one favorable case, chosen because the literature predicted it, and not evidence about programs in general. Sources for both tests are in [docs/bench](docs/bench).
+Here Paxel is about 2.3 times faster. Two things explain it: its allocator hands out and takes back fixed-size blocks from free lists, and an enum variant without values (the tree's leaf) is a shared constant that is never allocated. This is one favorable case, chosen because the literature predicted it, and not evidence about programs in general.
+
+A third test is closer to everyday code: it builds 300,000 lines of text, splits them, counts words in a map and upper-cases each word.
+
+| | Run time |
+|---|---|
+| Rust, optimized | 0.18 s |
+| Paxel 0.6 | 0.22 s |
+| CPython 3.13 | 0.41 s |
+
+Sources for the three tests are in [docs/bench](docs/bench).
 
 ## How the compiler works
 
@@ -345,7 +357,8 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Diagnostics with fix hints, JSON output | Working |
 | Core library: strings, lists, `remove`, `sort_ints`, `sort_strs`, conversion | Working |
 | Equality by content for any type, accepted forms from other languages, default field values | Working, covered by [tests/habits.pxl](tests/habits.pxl) |
-| Automatic memory release by reference counting, with a leak report in test runs | Working, covered by [tests/memory.pxl](tests/memory.pxl) |
+| Automatic memory release by reference counting, with a leak report in test runs and a compile error for certain cycles | Working, covered by [tests/memory.pxl](tests/memory.pxl) |
+| Functions as values, `sort` with a comparison function | Working, covered by [tests/functions.pxl](tests/functions.pxl) |
 | Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.pxl](tests/text.pxl) |
 | `std/fs`, `std/http`, `std/json`, direct DLL calls with `extern` | Working |
 | Arguments, standard input, environment, time, random numbers, number formatting | Working, covered by [tests/library.pxl](tests/library.pxl) |
@@ -381,7 +394,7 @@ SPEC.md              language specification, also printed by `paxel spec`
 src/                 the compiler (Rust, no dependencies)
 std/                 standard library, written in Paxel and embedded in the compiler
 examples/            hello.pxl, primes.pxl, shapes.pxl, site.pxl
-tests/               language test suites (core, types, text, habits, memory, library)
+tests/               language test suites (core, types, text, habits, memory, library, functions)
 docs/REFERENCE.md    long form of the specification, printed by `paxel spec full`
 docs/RESEARCH.md     literature reviews on code generation, memory and models, with the decisions taken
 docs/AI-STUDY.md     how models read and write code, and what that decided in the design

@@ -10,10 +10,11 @@ pub struct Sig {
     pub params: Vec<(String, Type)>,
     pub ret: Type,
     pub fallible: bool,
+    pub ext: bool,
 }
 
-const BUILTINS: &[&str] = &["print", "println", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys"];
-const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill"];
+const BUILTINS: &[&str] = &["print", "println", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys", "sort"];
+const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2"];
 
 pub struct Checker {
     pub diags: Vec<Diag>,
@@ -134,7 +135,7 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         if f.ret != Type::Void {
             c.valid_type(&f.ret, f.pos, f.ext.is_some());
         }
-        let sig = Sig { params: f.params.clone(), ret: f.ret.clone(), fallible: f.fallible };
+        let sig = Sig { params: f.params.clone(), ret: f.ret.clone(), fallible: f.fallible, ext: f.ext.is_some() };
         if c.sigs.insert(f.name.clone(), sig).is_some() {
             c.error(f.pos, "E015", format!("function '{}' is defined twice", f.name.trim_end_matches('\'')), "remove or rename one definition");
         }
@@ -300,6 +301,14 @@ impl Checker {
                     );
                 } else {
                     self.valid_type(e, pos, false)
+                }
+            }
+            Type::Fn(params, ret, _) => {
+                for p in params {
+                    self.valid_type(p, pos, false);
+                }
+                if **ret != Type::Void {
+                    self.valid_type(ret, pos, false);
                 }
             }
             Type::Map(k, v) => {
@@ -817,7 +826,7 @@ impl Checker {
     }
 
     fn is_fallible_call(&self, e: &Expr) -> bool {
-        matches!(&e.kind, EK::Call(n, _) if self.sigs.get(n).map_or(false, |s| s.fallible))
+        matches!(&e.kind, EK::Call(n, _) if self.sigs.get(n).map_or(false, |s| s.fallible)) || matches!(&e.kind, EK::CallValue(f, _) if matches!(f.ty, Type::Fn(_, _, true)))
     }
 
     /// Type descriptor read by `__show` in the prelude.
@@ -928,6 +937,15 @@ impl Checker {
                     self.error(pos, "E013", format!("variant '{}' carries {} value(s)", name, tys.len()), format!("write `{}({})` with values of those types", name, shape.join(", ")));
                     return (EK::Int(0), Type::Err);
                 }
+                // A function named without a call is a value of its function type.
+                let fname = self.resolve(&name, pos);
+                if let Some(sig) = self.sigs.get(&fname).cloned() {
+                    if !sig.ext && !fname.starts_with("__") {
+                        let ret = if sig.ret == Type::I32 { Type::Int } else { sig.ret.clone() };
+                        let params = sig.params.iter().map(|p| p.1.clone()).collect();
+                        return (EK::FuncRef(fname), Type::Fn(params, Box::new(ret), sig.fallible));
+                    }
+                }
                 let mut names: Vec<String> = self.scopes.iter().flat_map(|s| s.keys().cloned()).collect();
                 names.extend(self.consts.keys().cloned());
                 let fix = if name == "None" || name == "nullptr" || name == "undefined" {
@@ -950,6 +968,23 @@ impl Checker {
                     if self.lookup(n).is_none() && self.enums.contains_key(n) {
                         return self.call(name, args, pos, fok);
                     }
+                }
+                // `obj.handler(x)` calls a function stored in a field.
+                let field_fn = match &recv.kind {
+                    EK::Ident(n) => match self.lookup(n) {
+                        Some((_, Type::Struct(sn))) => self.structs.get(&sn).map_or(false, |fs| fs.iter().any(|f| f.0 == name && matches!(f.1, Type::Fn(..)))),
+                        _ => false,
+                    },
+                    _ => false,
+                };
+                if field_fn {
+                    let mut callee = Expr::new(EK::Field(recv, name, 0), pos);
+                    self.expr(&mut callee);
+                    let mut args = args;
+                    for a in args.iter_mut() {
+                        self.expr(a);
+                    }
+                    return self.call_value(callee, args, pos, fok);
                 }
                 let mut all = vec![*recv];
                 all.extend(args);
@@ -1335,6 +1370,25 @@ impl Checker {
         }
     }
 
+    /// A call through a function value. The arguments are already checked.
+    fn call_value(&mut self, callee: Expr, mut args: Vec<Expr>, pos: Pos, fok: bool) -> (EK, Type) {
+        let Type::Fn(params, ret, fallible) = callee.ty.clone() else {
+            return (EK::Int(0), Type::Err);
+        };
+        if fallible && !fok {
+            self.error(pos, "E020", "the error of this call is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`");
+        }
+        if args.len() != params.len() {
+            self.error(pos, "E013", format!("this function takes {} argument(s), got {}", params.len(), args.len()), format!("its type is {}", callee.ty.show()));
+            return (EK::Int(0), Type::Err);
+        }
+        for (a, t) in args.iter_mut().zip(params.iter()) {
+            lit_to_float(a, t);
+            self.want(a, t, "argument");
+        }
+        (EK::CallValue(Box::new(callee), args), *ret)
+    }
+
     /// The function a call refers to: a program's own version of a library name wins in its files.
     fn resolve(&self, name: &str, pos: Pos) -> String {
         if !self.is_trusted(pos) {
@@ -1359,6 +1413,11 @@ impl Checker {
             self.expr(a);
         }
         let bad = (EK::Int(0), Type::Err);
+        // A local variable holding a function is called like a function.
+        if let Some((slot, fty @ Type::Fn(..))) = self.lookup(&name) {
+            let callee = Expr::typed(EK::Local(slot), pos, fty);
+            return self.call_value(callee, args, pos, fok);
+        }
         // Names carried over from other languages map onto the Paxel builtins.
         let first = args.first().map(|a| a.ty.clone());
         let known = self.sigs.contains_key(&name);
@@ -1452,6 +1511,31 @@ impl Checker {
                         return bad;
                     }
                 }
+            }
+            "sort" => {
+                if !self.arity(&name, &args, 2, "sort(list, less)", pos) {
+                    return bad;
+                }
+                let f = args.pop().unwrap();
+                let xs = args.pop().unwrap();
+                let ok = match (&xs.ty, &f.ty) {
+                    (Type::Slice(t), Type::Fn(ps, r, false)) => **t != Type::Byte && ps.len() == 2 && ps[0] == **t && ps[1] == **t && **r == Type::Bool,
+                    _ => false,
+                };
+                if !ok && xs.ty != Type::Err && f.ty != Type::Err {
+                    let elem = match &xs.ty {
+                        Type::Slice(t) => t.show(),
+                        _ => "T".to_string(),
+                    };
+                    self.error(
+                        pos,
+                        "E012",
+                        format!("sort needs a list and a function fn({}, {}) bool, got {} and {}", elem, elem, xs.ty.show(), f.ty.show()),
+                        format!("write `fn before(a {}, b {}) bool {{ return a.key < b.key }}` and call `sort(list, before)`; for plain lists use sort_ints or sort_strs", elem, elem),
+                    );
+                    return bad;
+                }
+                return (EK::Call("__sort_by".into(), vec![xs, f]), Type::Void);
             }
             "remove" => {
                 if !self.arity(&name, &args, 2, "xs = remove(xs, index)", pos) {
@@ -1578,7 +1662,7 @@ impl Checker {
                 return bad;
             }
             let t = match name.as_str() {
-                "__ld" | "__ldb" | "__addr" | "__tid" => Type::Int,
+                "__ld" | "__ldb" | "__addr" | "__tid" | "__call2" => Type::Int,
                 "__as_float" => Type::Float,
                 "__as_str" | "__take_str" => Type::Str,
                 "__as_bytes" | "__take_bytes" => Type::Slice(Box::new(Type::Byte)),
@@ -1596,7 +1680,7 @@ impl Checker {
                 "pop" | "erase" | "splice" => "use `xs = remove(xs, index)`".to_string(),
                 "contains_key" | "has_key" | "exists" => "use `has(m, key)`".to_string(),
                 "pow" | "floor" | "ceil" | "round" => "not in the core library yet; write the loop or use int(x) to drop the fraction".to_string(),
-                "sort" | "sorted" => "use `sort_ints(xs)` or `sort_strs(xs)`; for structs write the loop".to_string(),
+                "sorted" | "sort_by" => "use `sort(xs, less)` with a function fn(T, T) bool, or `sort_ints(xs)` / `sort_strs(xs)`".to_string(),
                 "length" | "size" | "count" => "use `len(x)`".to_string(),
                 "index_of" | "indexOf" => "use `find(s, sub)`, which returns -1 when absent".to_string(),
                 "get" => "read a map with `m[key] or default`".to_string(),

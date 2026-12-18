@@ -1009,10 +1009,11 @@ impl<'a> Gen<'a> {
     /// Calls a function. Counted arguments are lent to the callee: temporaries are kept in the
     /// call area and released when it returns. `slot_load` turns the result from the address of
     /// a map value into the value itself and writes the address just above the call area.
-    fn call(&mut self, name: &str, args: &'a [Expr], slot_load: Option<Option<bool>>) {
-        let idx = match self.index.get(name) {
-            Some(i) => *i,
-            None => panic!("internal: unresolved function {}", name),
+    fn call(&mut self, name: &str, args: &'a [Expr], slot_load: Option<Option<bool>>, callee: Option<&'a Expr>) {
+        let idx = match (callee, self.index.get(name)) {
+            (Some(_), _) => None,
+            (None, Some(i)) => Some(*i),
+            (None, None) => panic!("internal: unresolved function {}", name),
         };
         let n = args.len();
         let words = (n as i64).max(4);
@@ -1032,11 +1033,19 @@ impl<'a> Gen<'a> {
         let keep: Vec<bool> = inner.iter().map(|e| counted(&e.ty).is_some() && !borrowed(e)).collect();
         let any_keep = keep.iter().any(|k| *k);
         let extra = if any_keep { n as i64 + 2 } else { 0 };
-        let total = words + extra + ((self.depth + words + extra) & 1);
+        // One more word holds the function address of a call through a value.
+        let fn_word = words + extra;
+        let reserved = fn_word + callee.is_some() as i64;
+        let total = reserved + ((self.depth + reserved) & 1);
         self.emit(&[0x48, 0x81, 0xEC]);
         self.emit32(total as i32 * 8);
         self.depth += total;
         let temps_mark = self.temps.len();
+        if let Some(f) = callee {
+            self.expr(f);
+            self.emit(&[0x48, 0x89, 0x84, 0x24]);
+            self.emit32(fn_word as i32 * 8);
+        }
         // Constants and locals load straight into their register. Of the other arguments,
         // the last one computed stays in rax and moves to its register; earlier ones wait
         // in the stack area, which also serves as the callee's spill space.
@@ -1075,9 +1084,17 @@ impl<'a> Gen<'a> {
                 self.emit32(i as i32 * 8);
             }
         }
-        self.call_fn(idx);
-        if self.prog.funcs[idx].ret == Type::I32 {
-            self.emit(&[0x48, 0x63, 0xC0]);
+        match idx {
+            Some(idx) => {
+                self.call_fn(idx);
+                if self.prog.funcs[idx].ret == Type::I32 {
+                    self.emit(&[0x48, 0x63, 0xC0]);
+                }
+            }
+            None => {
+                self.emit(&[0xFF, 0x94, 0x24]);
+                self.emit32(fn_word as i32 * 8);
+            }
         }
         if let Some(value) = slot_load {
             self.emit(&[0x48, 0x89, 0xC1, 0x31, 0xC0, 0x48, 0x85, 0xC9]);
@@ -1184,6 +1201,22 @@ impl<'a> Gen<'a> {
                 self.emit(&[0x59, 0x49, 0x89, 0xF8, 0x5F, 0xF3, 0xAA, 0x4C, 0x89, 0xC7]);
                 self.depth -= 2;
             }
+            // Calls a function address with two word arguments: __call2(f, a, b).
+            "__call2" => {
+                self.expr(&args[0]);
+                self.push();
+                self.expr(&args[1]);
+                self.push();
+                self.expr(&args[2]);
+                self.emit(&[0x48, 0x89, 0xC2, 0x59, 0x41, 0x5A]);
+                self.depth -= 2;
+                let words = 4 + (self.depth & 1);
+                self.emit(&[0x48, 0x81, 0xEC]);
+                self.emit32(words as i32 * 8);
+                self.emit(&[0x41, 0xFF, 0xD2]);
+                self.emit(&[0x48, 0x81, 0xC4]);
+                self.emit32(words as i32 * 8);
+            }
             "__i2f" => {
                 self.expr(&args[0]);
                 self.emit(&[0xF2, 0x48, 0x0F, 0x2A, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0]);
@@ -1233,9 +1266,16 @@ impl<'a> Gen<'a> {
             EK::Global(i) => self.rip_data(&[0x48, 0x8B, 0x05], self.global_off[*i]),
             EK::Call(name, args) => {
                 if !self.intrinsic(name, args) {
-                    self.call(name, args, None);
+                    self.call(name, args, None, None);
                 }
             }
+            EK::FuncRef(name) => {
+                let idx = self.index[name.as_str()];
+                self.emit(&[0x48, 0x8D, 0x05]);
+                self.calls.push((self.code.len(), idx));
+                self.emit32(0);
+            }
+            EK::CallValue(f, args) => self.call("", args, None, Some(f)),
             EK::EnumLit(tag, args) => {
                 if args.is_empty() {
                     let off = match self.tags.get(tag) {
@@ -1271,7 +1311,7 @@ impl<'a> Gen<'a> {
                 // Reserve a word that receives the address of the value, zero when the key is absent.
                 self.push();
                 match &slot.kind {
-                    EK::Call(name, args) => self.call(name, args, Some(counted(&e.ty))),
+                    EK::Call(name, args) => self.call(name, args, Some(counted(&e.ty)), None),
                     _ => unreachable!(),
                 }
                 self.pop_rcx();
@@ -1652,6 +1692,13 @@ fn uses_in_expr(e: &Expr, w: u64, c: &mut [u64]) {
                 uses_in_expr(x, w, c);
             }
         }
+        EK::CallValue(f, xs) => {
+            uses_in_expr(f, w, c);
+            for x in xs {
+                uses_in_expr(x, w, c);
+            }
+        }
+        EK::FuncRef(_) => {}
         EK::Make(_, x) | EK::Field(x, _, _) | EK::Unary(_, x) | EK::Try(x) | EK::Len(x) | EK::Cast(x) | EK::DataPtr(x) => uses_in_expr(x, w, c),
         EK::Index(a, b) | EK::Binary(_, a, b) | EK::Or(a, b, _) | EK::MapOr(a, b) => {
             uses_in_expr(a, w, c);
@@ -1723,6 +1770,14 @@ fn calls_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a String>) {
     match &e.kind {
         EK::Call(n, args) => {
             out.push(n);
+            for a in args {
+                calls_in_expr(a, out);
+            }
+        }
+        // A function used as a value may be called from anywhere, so it stays in the program.
+        EK::FuncRef(n) => out.push(n),
+        EK::CallValue(f, args) => {
+            calls_in_expr(f, out);
             for a in args {
                 calls_in_expr(a, out);
             }

@@ -267,6 +267,25 @@ impl Parser {
     }
 
     fn ty(&mut self) -> R<Type> {
+        if self.eat_kw("fn") {
+            // A function type: fn(int, str) bool, fn(str) !int, fn(int).
+            self.expect_sym("(")?;
+            let mut params = Vec::new();
+            while !self.is_sym(")") {
+                if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Ident(_) | Tok::Sym(":")) {
+                    return self.err("a function type lists types only", "write `fn(int, str) bool`, without parameter names");
+                }
+                params.push(self.ty()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            self.expect_sym(")")?;
+            self.eat_sym("->");
+            let fallible = self.eat_sym("!");
+            let ret = if matches!(self.peek(), Tok::Ident(_) | Tok::Sym("[") | Tok::Sym("?") | Tok::Kw("fn")) { self.ty()? } else { Type::Void };
+            return Ok(Type::Fn(params, Box::new(ret), fallible));
+        }
         if self.eat_sym("[") {
             self.expect_sym("]")?;
             return Ok(Type::Slice(Box::new(self.ty()?)));
