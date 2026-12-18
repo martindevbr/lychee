@@ -253,13 +253,18 @@ fn call(name: &str, args: Vec<Expr>, ty: Type, pos: Pos) -> Expr {
     Expr::typed(EK::Call(name.to_string(), args), pos, ty)
 }
 
-/// A literal adapts to the type expected from it: an int literal becomes a float,
-/// and a list of small int literals becomes a list of bytes.
+/// A value adapts to the type expected from it: an int becomes a float, and a list
+/// of small int literals becomes a list of bytes.
 fn lit_to_float(e: &mut Expr, to: &Type) {
     if *to == Type::Float {
         if let EK::Int(v) = e.kind {
             e.kind = EK::Float(v as f64);
             e.ty = Type::Float;
+        } else if matches!(e.ty, Type::Int | Type::Byte) {
+            // An int value widens to float where a float is expected.
+            let pos = e.pos;
+            let inner = std::mem::replace(e, int(0, pos));
+            *e = Expr::typed(EK::Call("__i2f".into(), vec![inner]), pos, Type::Float);
         }
     }
     if matches!(to, Type::Slice(t) if **t == Type::Byte) {

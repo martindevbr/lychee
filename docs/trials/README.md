@@ -48,6 +48,26 @@ Averages for the three runs of each current setup:
 3. **Session tokens are still about 8% higher for Paxel.** Halving the specification and removing the failed runs did not move this number. The reported total includes the fixed instructions of the agent harness, which are much larger than the programs, so it is a blunt instrument. The breakdown into cached and uncached input and output was not available, and without it the real cost in money cannot be computed.
 4. Three runs per side is still a small sample. The differences in failed runs and in program size are consistent across runs. The difference in session tokens is small compared with the fixed part of the total.
 
+## Second set of tasks
+
+A second round used three new tasks with version 0.6 of the compiler, to check that the first results did not come from tuning the language to the first tasks. The folders are `set2-*`.
+
+1. **orders**: parse a JSON list of orders, validate it, apply coupons implemented as a table of functions, total per customer, and write a sorted JSON report.
+2. **maze**: shortest path in a text maze by breadth-first search, with the path drawn back into the maze, and errors for malformed mazes.
+3. **board**: an HTTP JSON API for a task board with states modeled as an enumeration, including every error status.
+
+| Session | Session tokens | Tool calls | Failed runs | Tokens of the finished programs | All working |
+|---|---|---|---|---|---|
+| Paxel 0.6, a | 91,375 | 13 | 2 | 3,696 | yes |
+| Paxel 0.6, b | 85,310 | 9 | 0 | 3,474 | yes |
+| Paxel 0.6, c | 85,376 | 11 | 0 | 3,565 | yes |
+| Python, a | 79,547 | 12 | 1 | 4,839 | yes |
+| Python, b | 74,206 | 8 | 1 | 3,765 | yes |
+
+Of the two failed runs in Paxel session a, one came from the language: comparing a float with the int returned by `floor`. An int now becomes a float automatically where a float is expected. The other was a wrong expected string in the model's own test. Both Python failures were wrong expected values in the model's own tests.
+
+The picture is the same as in the first set. Paxel programs are shorter (3,578 tokens on average against 4,302), two of three Paxel sessions had no failed run at all, and the session total reported by the harness is higher for Paxel (87,354 against 76,877 on average).
+
 ## How to read this
 
 - Session tokens are the single figure reported by the agent harness for each session.

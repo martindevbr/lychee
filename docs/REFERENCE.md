@@ -2,6 +2,10 @@
 
 The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `paxel spec`. This long form is printed by `paxel spec full`.
 
+## Numbers (0.7)
+
+An int value becomes a float automatically wherever a float is expected: in arithmetic and comparisons with a float, as an argument, in an assignment, in a return. Going from float to int is always explicit, with `int(x)` (drops the fraction), `floor(x)`, `ceil(x)` or `round(x)`. Float constants are allowed: `const RATE = 0.25`. A list literal of small numbers is a `[]byte` where one is expected: `hex_encode([0, 255])`.
+
 ## Functions as values (0.6)
 
 A function named without a call is a value. Its type is written `fn(int, str) bool`, with `!` before the result for a fallible function and nothing after the parentheses when it returns nothing.
