@@ -1,0 +1,413 @@
+// Paxel runtime and core library. Compiled into every program.
+// Names starting with __ are internal; the rest is the public core API.
+
+extern "kernel32.dll" fn GetStdHandle(n int) int
+extern "kernel32.dll" fn WriteFile(h int, buf ptr, n int, written ptr, ov int) int
+extern "kernel32.dll" fn ExitProcess(code int)
+extern "kernel32.dll" fn VirtualAlloc(addr int, size int, kind int, prot int) int
+extern "kernel32.dll" fn GetFileType(h int) int
+
+global __hp int
+global __hend int
+global __ob int
+global __on int
+global __tty int
+global __scr int
+
+// Bump allocator over zeroed pages. Memory lives until the process exits.
+fn __alloc(n int) int {
+	n = (n + 7) & -8
+	if __hp + n > __hend {
+		size := 1048576
+		if n > size { size = (n + 65535) & -65536 }
+		p := VirtualAlloc(0, size, 12288, 4)
+		if p == 0 { ExitProcess(4) }
+		__hp = p
+		__hend = p + size
+	}
+	r := __hp
+	__hp = __hp + n
+	return r
+}
+
+fn __wr(h int, p int, n int) {
+	if __scr == 0 { __scr = __alloc(8) }
+	WriteFile(GetStdHandle(h), p, n, __scr, 0)
+}
+
+fn flush() {
+	if __on > 0 {
+		__wr(-11, __ob, __on)
+		__on = 0
+	}
+}
+
+fn __print(s str) {
+	n := len(s)
+	if __ob == 0 {
+		__ob = __alloc(65536)
+		__tty = 0
+		if GetFileType(GetStdHandle(-11)) == 2 { __tty = 1 }
+	}
+	if n > 32768 {
+		flush()
+		__wr(-11, __addr(s) + 16, n)
+		return
+	}
+	if __on + n > 65536 { flush() }
+	__copy(__ob + __on, __addr(s) + 16, n)
+	__on = __on + n
+}
+
+fn __println(s str) {
+	__print(s)
+	__print("\n")
+	if __tty == 1 { flush() }
+}
+
+fn __eprint(s str) {
+	flush()
+	__wr(-12, __addr(s) + 16, len(s))
+}
+
+fn exit(code int) {
+	flush()
+	ExitProcess(code)
+}
+
+fn __trap(msg str, where str) {
+	__eprint("trap: ${msg} at ${where}\n")
+	ExitProcess(2)
+}
+
+fn __mk(n int, es int, where str) int {
+	if n < 0 { __trap("negative length", where) }
+	p := __alloc(16 + n * es + 1)
+	__st(p, n)
+	__st(p + 8, n)
+	return p
+}
+
+fn __itoa(n int) str {
+	if n == 0 { return "0" }
+	b := make([]byte, 20)
+	i := 20
+	neg := n < 0
+	while n != 0 {
+		d := n % 10
+		if d < 0 { d = 0 - d }
+		i -= 1
+		b[i] = byte(48 + d)
+		n = n / 10
+	}
+	if neg {
+		i -= 1
+		b[i] = 45
+	}
+	return __substr(__as_str(b), i, 20, "")
+}
+
+fn __btoa(b bool) str {
+	if b { return "true" }
+	return "false"
+}
+
+fn __substr(s str, lo int, hi int, where str) str {
+	n := len(s)
+	if hi == 9223372036854775807 { hi = n }
+	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
+	r := make([]byte, hi - lo)
+	__copy(__addr(r) + 16, __addr(s) + 16 + lo, hi - lo)
+	return __as_str(r)
+}
+
+fn __subslice(xs int, lo int, hi int, where str) int {
+	n := __ld(xs)
+	if hi == 9223372036854775807 { hi = n }
+	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
+	m := hi - lo
+	p := __alloc(16 + m * 8)
+	__st(p, m)
+	__st(p + 8, m)
+	__copy(p + 16, xs + 16 + lo * 8, m * 8)
+	return p
+}
+
+fn __concat(a str, b str) str {
+	n := len(a)
+	m := len(b)
+	r := make([]byte, n + m)
+	__copy(__addr(r) + 16, __addr(a) + 16, n)
+	__copy(__addr(r) + 16 + n, __addr(b) + 16, m)
+	return __as_str(r)
+}
+
+fn __streq(a str, b str) bool {
+	n := len(a)
+	if n != len(b) { return false }
+	for i in 0..n {
+		if a[i] != b[i] { return false }
+	}
+	return true
+}
+
+fn __bstr(b []byte) str {
+	return __substr(__as_str(b), 0, len(b), "")
+}
+
+fn __append8(xs int, v int) int {
+	n := __ld(xs)
+	c := __ld(xs + 8)
+	if n == c {
+		nc := c * 2
+		if nc < 4 { nc = 4 }
+		p := __alloc(16 + nc * 8)
+		__copy(p + 16, xs + 16, n * 8)
+		__st(p + 8, nc)
+		xs = p
+	}
+	__st(xs + 16 + n * 8, v)
+	__st(xs, n + 1)
+	return xs
+}
+
+fn __append1(xs int, v int) int {
+	n := __ld(xs)
+	c := __ld(xs + 8)
+	if n == c {
+		nc := c * 2
+		if nc < 16 { nc = 16 }
+		p := __alloc(16 + nc + 1)
+		__copy(p + 16, xs + 16, n)
+		__st(p + 8, nc)
+		xs = p
+	}
+	__stb(xs + 16 + n, v)
+	__st(xs, n + 1)
+	return xs
+}
+
+fn __strcmp(a str, b str) int {
+	n := min(len(a), len(b))
+	for i in 0..n {
+		if a[i] != b[i] { return a[i] - b[i] }
+	}
+	return len(a) - len(b)
+}
+
+fn __remove8(xs int, i int, where str) int {
+	n := __ld(xs)
+	if i < 0 || i >= n { __trap("index out of bounds", where) }
+	__copy(xs + 16 + i * 8, xs + 24 + i * 8, (n - i - 1) * 8)
+	__st(xs, n - 1)
+	return xs
+}
+
+fn __remove1(xs int, i int, where str) int {
+	n := __ld(xs)
+	if i < 0 || i >= n { __trap("index out of bounds", where) }
+	__copy(xs + 16 + i, xs + 17 + i, n - i - 1)
+	__st(xs, n - 1)
+	return xs
+}
+
+// ---- public core API ----
+
+fn bytes(s str) []byte {
+	return __as_bytes(__substr(s, 0, len(s), ""))
+}
+
+fn chr(b int) str {
+	r := make([]byte, 1)
+	r[0] = byte(b)
+	return __as_str(r)
+}
+
+// Appends all bytes of s to buf. Use with `buf = push(buf, s)`, then `str(buf)`.
+fn push(buf []byte, s str) []byte {
+	b := __addr(buf)
+	n := __ld(b)
+	c := __ld(b + 8)
+	m := len(s)
+	if n + m > c {
+		nc := (n + m) * 2
+		p := __alloc(16 + nc + 1)
+		__copy(p + 16, b + 16, n)
+		__st(p + 8, nc)
+		b = p
+	}
+	__copy(b + 16 + n, __addr(s) + 16, m)
+	__st(b, n + m)
+	return __as_bytes(b)
+}
+
+fn min(a int, b int) int {
+	if a < b { return a }
+	return b
+}
+
+fn max(a int, b int) int {
+	if a > b { return a }
+	return b
+}
+
+fn abs(a int) int {
+	if a < 0 { return 0 - a }
+	return a
+}
+
+// Index of the first sub at or after start, or -1.
+fn find_from(s str, sub str, start int) int {
+	n := len(s)
+	m := len(sub)
+	i := max(start, 0)
+	while i + m <= n {
+		j := 0
+		while j < m && s[i + j] == sub[j] { j += 1 }
+		if j == m { return i }
+		i += 1
+	}
+	return -1
+}
+
+fn find(s str, sub str) int {
+	return find_from(s, sub, 0)
+}
+
+fn starts_with(s str, p str) bool {
+	if len(p) > len(s) { return false }
+	for i in 0..len(p) {
+		if s[i] != p[i] { return false }
+	}
+	return true
+}
+
+fn ends_with(s str, p str) bool {
+	d := len(s) - len(p)
+	if d < 0 { return false }
+	for i in 0..len(p) {
+		if s[d + i] != p[i] { return false }
+	}
+	return true
+}
+
+fn split(s str, sep str) []str {
+	out := make([]str, 0)
+	if len(sep) == 0 { return append(out, s) }
+	start := 0
+	while true {
+		i := find_from(s, sep, start)
+		if i < 0 { break }
+		out = append(out, s[start..i])
+		start = i + len(sep)
+	}
+	return append(out, s[start..])
+}
+
+fn join(xs []str, sep str) str {
+	buf := make([]byte, 0)
+	for i, x in xs {
+		if i > 0 { buf = push(buf, sep) }
+		buf = push(buf, x)
+	}
+	return __as_str(buf)
+}
+
+fn __is_space(c int) bool {
+	return c == 32 || c == 9 || c == 10 || c == 13
+}
+
+fn trim(s str) str {
+	a := 0
+	b := len(s)
+	while a < b && __is_space(s[a]) { a += 1 }
+	while b > a && __is_space(s[b - 1]) { b -= 1 }
+	return s[a..b]
+}
+
+fn replace(s str, old str, new str) str {
+	if len(old) == 0 { return s }
+	buf := make([]byte, 0)
+	start := 0
+	while true {
+		i := find_from(s, old, start)
+		if i < 0 { break }
+		buf = push(buf, s[start..i])
+		buf = push(buf, new)
+		start = i + len(old)
+	}
+	buf = push(buf, s[start..])
+	return __as_str(buf)
+}
+
+fn lower(s str) str {
+	r := bytes(s)
+	for i, c in r {
+		if c >= 65 && c <= 90 { r[i] = byte(c + 32) }
+	}
+	return __as_str(r)
+}
+
+fn upper(s str) str {
+	r := bytes(s)
+	for i, c in r {
+		if c >= 97 && c <= 122 { r[i] = byte(c - 32) }
+	}
+	return __as_str(r)
+}
+
+fn parse_int(s str) !int {
+	n := len(s)
+	i := 0
+	neg := false
+	if n > 0 && s[0] == 45 {
+		neg = true
+		i = 1
+	}
+	if i == n { fail "not a number: '${s}'" }
+	v := 0
+	while i < n {
+		c := s[i]
+		if c < 48 || c > 57 { fail "not a number: '${s}'" }
+		v = v * 10 + (c - 48)
+		i += 1
+	}
+	if neg { return 0 - v }
+	return v
+}
+
+// Sorts in place, ascending.
+fn sort_ints(xs []int) {
+	n := len(xs)
+	gap := n / 2
+	while gap > 0 {
+		for i in gap..n {
+			v := xs[i]
+			j := i
+			while j >= gap && xs[j - gap] > v {
+				xs[j] = xs[j - gap]
+				j -= gap
+			}
+			xs[j] = v
+		}
+		gap = gap / 2
+	}
+}
+
+// Sorts in place by byte order.
+fn sort_strs(xs []str) {
+	n := len(xs)
+	gap := n / 2
+	while gap > 0 {
+		for i in gap..n {
+			v := xs[i]
+			j := i
+			while j >= gap && xs[j - gap] > v {
+				xs[j] = xs[j - gap]
+				j -= gap
+			}
+			xs[j] = v
+		}
+		gap = gap / 2
+	}
+}

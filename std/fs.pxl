@@ -1,0 +1,46 @@
+// File access. import "std/fs"
+
+extern "kernel32.dll" "CreateFileA" fn __create_file(name ptr, access int, share int, sec int, disp int, flags int, tmpl int) int
+extern "kernel32.dll" "ReadFile" fn __read_file(h int, buf int, n int, got ptr, ov int) int
+extern "kernel32.dll" "GetFileSizeEx" fn __file_size(h int, size ptr) int
+extern "kernel32.dll" "CloseHandle" fn __close_handle(h int) int
+extern "kernel32.dll" "DeleteFileA" fn __delete_file(name ptr) int
+
+fn read_file(path str) !str {
+	h := __create_file(path, 0x80000000, 1, 0, 3, 128, 0)
+	if h == -1 { fail "cannot open ${path}" }
+	size := make([]int, 1)
+	__file_size(h, size)
+	n := size[0]
+	buf := make([]byte, n)
+	got := make([]int, 1)
+	done := 0
+	while done < n {
+		if __read_file(h, __addr(buf) + 16 + done, n - done, got, 0) == 0 { break }
+		if got[0] == 0 { break }
+		done += got[0]
+	}
+	__close_handle(h)
+	if done < n { fail "cannot read ${path}" }
+	return __as_str(buf)
+}
+
+fn write_file(path str, data str) ! {
+	h := __create_file(path, 0x40000000, 0, 0, 2, 128, 0)
+	if h == -1 { fail "cannot create ${path}" }
+	got := make([]int, 1)
+	ok := WriteFile(h, data, len(data), got, 0)
+	__close_handle(h)
+	if ok == 0 || got[0] != len(data) { fail "cannot write ${path}" }
+}
+
+fn file_exists(path str) bool {
+	h := __create_file(path, 0x80000000, 3, 0, 3, 128, 0)
+	if h == -1 { return false }
+	__close_handle(h)
+	return true
+}
+
+fn delete_file(path str) ! {
+	if __delete_file(path) == 0 { fail "cannot delete ${path}" }
+}

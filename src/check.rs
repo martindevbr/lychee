@@ -1,0 +1,1038 @@
+//! Name resolution and type checking. Also lowers sugar (interpolation, string
+//! operators, builtins) into plain calls so the code generator stays small.
+
+use crate::ast::*;
+use crate::diag::{nearest, Diag, Pos};
+use std::collections::HashMap;
+
+#[derive(Clone)]
+pub struct Sig {
+    pub params: Vec<(String, Type)>,
+    pub ret: Type,
+    pub fallible: bool,
+}
+
+const BUILTINS: &[&str] = &["print", "println", "len", "append", "remove", "make", "str", "int", "byte"];
+const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes"];
+
+pub struct Checker {
+    pub diags: Vec<Diag>,
+    sigs: HashMap<String, Sig>,
+    structs: HashMap<String, Vec<(String, Type)>>,
+    consts: HashMap<String, Expr>,
+    globals: HashMap<String, (usize, Type)>,
+    files: Vec<String>,
+    trusted: Vec<bool>,
+    scopes: Vec<HashMap<String, (usize, Type)>>,
+    nslots: usize,
+    ret: Type,
+    fallible: bool,
+    loops: u32,
+    is_test: bool,
+    /// Set right before checking the operand of `?`, `catch` or `or`.
+    fok: bool,
+    /// Set when the expression is a whole statement, so its value is discarded.
+    discard: bool,
+}
+
+pub fn check(prog: &mut Program) -> Vec<Diag> {
+    let mut c = Checker {
+        diags: Vec::new(),
+        sigs: HashMap::new(),
+        structs: HashMap::new(),
+        consts: HashMap::new(),
+        globals: HashMap::new(),
+        files: prog.files.clone(),
+        trusted: prog.trusted.clone(),
+        scopes: Vec::new(),
+        nslots: 0,
+        ret: Type::Void,
+        fallible: false,
+        loops: 0,
+        is_test: false,
+        fok: false,
+        discard: false,
+    };
+    for s in &prog.structs {
+        if !s.name.as_bytes()[0].is_ascii_uppercase() {
+            c.error(s.pos, "E014", format!("struct name '{}' must start with an uppercase letter", s.name), "capitalize the name");
+        }
+        if c.structs.insert(s.name.clone(), s.fields.clone()).is_some() {
+            c.error(s.pos, "E015", format!("struct '{}' is defined twice", s.name), "remove or rename one definition");
+        }
+    }
+    for s in &prog.structs {
+        for (_, t) in &s.fields {
+            c.valid_type(t, s.pos, false);
+        }
+    }
+    for (i, (name, t)) in prog.globals.iter().enumerate() {
+        c.globals.insert(name.clone(), (i, t.clone()));
+    }
+    for (name, e) in &prog.consts {
+        let ty = match e.kind {
+            EK::Int(_) => Type::Int,
+            EK::Str(_) => Type::Str,
+            EK::Bool(_) => Type::Bool,
+            _ => {
+                c.error(e.pos, "E016", format!("const '{}' must be a literal number, string or bool", name), "compute other values inside a function");
+                Type::Err
+            }
+        };
+        let mut e = e.clone();
+        e.ty = ty;
+        c.consts.insert(name.clone(), e);
+    }
+    for f in &prog.funcs {
+        let trusted = c.trusted[f.pos.file as usize];
+        if !trusted && f.name.starts_with("__") && !f.is_test {
+            c.error(f.pos, "E050", "names starting with '__' are reserved for the standard library", "rename the function");
+        }
+        if BUILTINS.contains(&f.name.as_str()) {
+            c.error(f.pos, "E015", format!("'{}' is a builtin and cannot be redefined", f.name), "rename the function");
+        }
+        for (_, t) in &f.params {
+            c.valid_type(t, f.pos, f.ext.is_some());
+        }
+        if f.ret != Type::Void {
+            c.valid_type(&f.ret, f.pos, f.ext.is_some());
+        }
+        let sig = Sig { params: f.params.clone(), ret: f.ret.clone(), fallible: f.fallible };
+        if c.sigs.insert(f.name.clone(), sig).is_some() {
+            c.error(f.pos, "E015", format!("function '{}' is defined twice", f.name), "remove or rename one definition");
+        }
+    }
+    for f in prog.funcs.iter_mut() {
+        if f.ext.is_some() {
+            continue;
+        }
+        c.scopes = vec![HashMap::new()];
+        c.nslots = 0;
+        c.ret = f.ret.clone();
+        c.fallible = f.fallible;
+        c.loops = 0;
+        c.is_test = f.is_test;
+        for (name, t) in &f.params {
+            c.declare(name, t.clone(), f.pos);
+        }
+        c.block_noscope(&mut f.body);
+        if f.ret != Type::Void && !diverges(&f.body) {
+            c.error(
+                f.pos,
+                "E030",
+                format!("function '{}' must return {} on every path", f.name, f.ret.show()),
+                "end the function with `return value` or `fail \"message\"`",
+            );
+        }
+        f.nslots = c.nslots;
+    }
+    c.diags
+}
+
+/// True when control never continues past the end of the block.
+pub fn diverges(body: &[Stmt]) -> bool {
+    match body.last().map(|s| &s.kind) {
+        Some(SK::Return(_)) | Some(SK::Fail(_)) | Some(SK::Break) | Some(SK::Continue) => true,
+        Some(SK::If(_, a, b)) | Some(SK::IfLet(_, _, _, a, b)) => !b.is_empty() && diverges(a) && diverges(b),
+        Some(SK::Expr(e)) => matches!(&e.kind, EK::Call(n, _) if n == "exit" || n == "__trap" || n == "ExitProcess"),
+        Some(SK::While(c, b)) => matches!(c.kind, EK::Bool(true)) && !has_break(b),
+        _ => false,
+    }
+}
+
+fn has_break(body: &[Stmt]) -> bool {
+    body.iter().any(|s| match &s.kind {
+        SK::Break => true,
+        SK::If(_, a, b) | SK::IfLet(_, _, _, a, b) => has_break(a) || has_break(b),
+        _ => false,
+    })
+}
+
+fn has_call(e: &Expr) -> bool {
+    match &e.kind {
+        EK::Call(..) => true,
+        EK::Field(o, ..) => has_call(o),
+        EK::Index(o, i) => has_call(o) || has_call(i),
+        _ => false,
+    }
+}
+
+fn call(name: &str, args: Vec<Expr>, ty: Type, pos: Pos) -> Expr {
+    Expr::typed(EK::Call(name.to_string(), args), pos, ty)
+}
+
+fn int(v: i64, pos: Pos) -> Expr {
+    Expr::typed(EK::Int(v), pos, Type::Int)
+}
+
+impl Checker {
+    fn error(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>, fix: impl Into<String>) {
+        if self.diags.len() < 20 {
+            self.diags.push(Diag::new(pos, code, msg, fix));
+        }
+    }
+
+    fn is_trusted(&self, pos: Pos) -> bool {
+        self.trusted[pos.file as usize]
+    }
+
+    /// Source location as a string literal, passed to runtime checks.
+    fn here(&self, pos: Pos) -> Expr {
+        let s = format!("{}:{}", self.files[pos.file as usize], pos.line);
+        Expr::typed(EK::Str(s.into_bytes()), pos, Type::Str)
+    }
+
+    fn valid_type(&mut self, t: &Type, pos: Pos, ext: bool) {
+        match t {
+            Type::Slice(e) => {
+                if matches!(**e, Type::Bool) {
+                    return;
+                }
+                self.valid_type(e, pos, false)
+            }
+            Type::Opt(e) => {
+                if !e.is_ref() {
+                    self.error(
+                        pos,
+                        "E014",
+                        format!("optional of {} is not supported", e.show()),
+                        "optionals work for str, slices and structs; for numbers use a sentinel value or a fallible function",
+                    );
+                } else {
+                    self.valid_type(e, pos, false)
+                }
+            }
+            Type::Struct(n) => {
+                if !self.structs.contains_key(n) {
+                    let fix = match n.as_str() {
+                        "i64" | "i32" | "u64" | "u32" | "usize" | "isize" | "long" | "i16" | "u16" | "number" | "Int" | "integer" => "use `int` (64-bit signed)".to_string(),
+                        "u8" | "char" | "i8" => "use `byte`".to_string(),
+                        "string" | "String" | "text" => "use `str`".to_string(),
+                        "boolean" | "Bool" => "use `bool`".to_string(),
+                        "void" | "unit" => "omit the return type".to_string(),
+                        "float" | "f64" | "f32" | "double" => "floating point is not available yet; use scaled integers".to_string(),
+                        _ => match nearest(n, self.structs.keys()) {
+                            Some(s) => format!("did you mean `{}`?", s),
+                            None => format!("define `struct {} {{ ... }}`", n),
+                        },
+                    };
+                    self.error(pos, "E014", format!("unknown type '{}'", n), fix);
+                }
+            }
+            Type::Ptr | Type::I32 if !ext => {
+                self.error(pos, "E014", format!("type '{}' is only valid in extern declarations", t.show()), "use `int`");
+            }
+            _ => {}
+        }
+    }
+
+    fn declare(&mut self, name: &str, ty: Type, pos: Pos) -> usize {
+        if self.scopes.last().unwrap().contains_key(name) {
+            self.error(pos, "E017", format!("'{}' is already declared in this block", name), format!("use `{} = value` to assign", name));
+        }
+        if !self.is_trusted(pos) && name.starts_with("__") {
+            self.error(pos, "E050", "names starting with '__' are reserved", "rename the variable");
+        }
+        let slot = self.nslots;
+        self.nslots += 1;
+        self.scopes.last_mut().unwrap().insert(name.to_string(), (slot, ty));
+        slot
+    }
+
+    fn fresh(&mut self) -> usize {
+        self.nslots += 1;
+        self.nslots - 1
+    }
+
+    fn lookup(&self, name: &str) -> Option<(usize, Type)> {
+        self.scopes.iter().rev().find_map(|s| s.get(name).cloned())
+    }
+
+    fn assignable(&self, from: &Expr, to: &Type) -> bool {
+        let f = &from.ty;
+        if f == to || *f == Type::Err || *to == Type::Err {
+            return true;
+        }
+        // An unknown type was already reported; do not pile on.
+        if matches!(to, Type::Struct(n) if !self.structs.contains_key(n)) {
+            return true;
+        }
+        match (f, to) {
+            (Type::Byte, Type::Int) => true,
+            (Type::Int, Type::Byte) => matches!(from.kind, EK::Int(v) if (0..=255).contains(&v)),
+            (Type::NoneT, Type::Opt(_)) => true,
+            (_, Type::Opt(t)) => f == &**t,
+            (_, Type::Ptr) => matches!(f, Type::Int | Type::Byte) || f.is_ref(),
+            _ => false,
+        }
+    }
+
+    /// Reports a mismatch with the most likely repair.
+    fn mismatch(&mut self, e: &Expr, want: &Type, what: &str) {
+        let got = &e.ty;
+        let fix = match (got, want) {
+            (Type::Int, Type::Str) | (Type::Byte, Type::Str) | (Type::Bool, Type::Str) => "convert with `str(x)` or interpolate: \"${x}\"".to_string(),
+            (Type::Str, Type::Int) => "convert with `parse_int(s)?`".to_string(),
+            (Type::Int, Type::Byte) => "convert with `byte(x)`".to_string(),
+            (Type::Opt(t), w) if **t == *w => "unwrap the optional: `if v := x { ... }` or `x or default`".to_string(),
+            (Type::NoneT, _) => format!("only optional types accept none; declare the type as ?{}", want.show()),
+            (Type::Bool, Type::Int) => "convert with `int(x)`".to_string(),
+            (Type::Int, Type::Bool) => "compare explicitly: `x != 0`".to_string(),
+            (Type::Slice(b), Type::Str) if **b == Type::Byte => "convert with `str(x)`".to_string(),
+            (Type::Str, Type::Slice(b)) if **b == Type::Byte => "convert with `bytes(x)`".to_string(),
+            (Type::Void, _) => "the call returns nothing; do not use it as a value".to_string(),
+            _ => String::new(),
+        };
+        self.error(e.pos, "E012", format!("{}: expected {}, got {}", what, want.show(), got.show()), fix);
+    }
+
+    fn want(&mut self, e: &Expr, t: &Type, what: &str) {
+        if !self.assignable(e, t) {
+            self.mismatch(e, t, what);
+        }
+    }
+
+    fn block(&mut self, body: &mut Vec<Stmt>) {
+        self.scopes.push(HashMap::new());
+        self.block_noscope(body);
+        self.scopes.pop();
+    }
+
+    fn block_noscope(&mut self, body: &mut Vec<Stmt>) {
+        for s in body.iter_mut() {
+            self.stmt(s);
+        }
+    }
+
+    fn cond(&mut self, e: &mut Expr) {
+        self.expr(e);
+        self.want(e, &Type::Bool, "condition");
+    }
+
+    fn stmt(&mut self, s: &mut Stmt) {
+        let pos = s.pos;
+        match &mut s.kind {
+            SK::Let(name, annot, e, slot) => {
+                self.expr(e);
+                let ty = match annot {
+                    Some(t) => {
+                        let t = t.clone();
+                        self.valid_type(&t, pos, false);
+                        self.want(e, &t, &format!("value of '{}'", name));
+                        t
+                    }
+                    None => match &e.ty {
+                        Type::NoneT => {
+                            self.error(pos, "E018", format!("cannot infer the type of '{}' from none", name), format!("write `var {} ?Type = none`", name));
+                            Type::Err
+                        }
+                        Type::Void => {
+                            self.error(pos, "E012", "the right side returns nothing", "call it as a statement, without `:=`");
+                            Type::Err
+                        }
+                        t => t.clone(),
+                    },
+                };
+                *slot = self.declare(name, ty, pos);
+            }
+            SK::Assign(target, e) => {
+                if has_call(target) && matches!(&e.kind, EK::Binary(_, l, _) if has_call(l)) {
+                    self.error(pos, "E019", "compound assignment target contains a call", "store the call result in a variable first");
+                }
+                self.expr(e);
+                let is_const = matches!(&target.kind, EK::Ident(n) if self.lookup(n).is_none() && self.consts.contains_key(n));
+                if is_const {
+                    self.error(pos, "E019", "cannot assign to a const", "use a local variable");
+                    return;
+                }
+                match &target.kind {
+                    EK::Ident(_) | EK::Field(..) | EK::Index(..) => {}
+                    _ => {
+                        self.error(pos, "E019", "cannot assign to this expression", "assign to a variable, a field or an element");
+                        return;
+                    }
+                }
+                self.expr(target);
+                if let EK::Index(obj, _) = &target.kind {
+                    if obj.ty == Type::Str {
+                        self.error(pos, "E019", "str is immutable", "build text in a []byte with append/push, then convert with str(buf)");
+                    }
+                }
+                let t = target.ty.clone();
+                self.want(e, &t, "assigned value");
+            }
+            SK::If(c, a, b) => {
+                self.cond(c);
+                self.block(a);
+                self.block(b);
+            }
+            SK::IfLet(name, slot, e, a, b) => {
+                self.expr(e);
+                let inner = match &e.ty {
+                    Type::Opt(t) => (**t).clone(),
+                    Type::Err => Type::Err,
+                    t => {
+                        let t = t.show();
+                        self.error(pos, "E012", format!("`if {} := ...` needs an optional value, got {}", name, t), "use a plain `if condition { }`");
+                        Type::Err
+                    }
+                };
+                self.scopes.push(HashMap::new());
+                *slot = self.declare(name, inner, pos);
+                self.block_noscope(a);
+                self.scopes.pop();
+                self.block(b);
+            }
+            SK::While(c, body) => {
+                self.cond(c);
+                self.loops += 1;
+                self.block(body);
+                self.loops -= 1;
+            }
+            SK::ForRange(name, slot, lo, hi, hislot, body) => {
+                self.expr(lo);
+                self.want(lo, &Type::Int, "range start");
+                self.expr(hi);
+                self.want(hi, &Type::Int, "range end");
+                self.scopes.push(HashMap::new());
+                *slot = self.declare(name, Type::Int, pos);
+                *hislot = self.fresh();
+                self.loops += 1;
+                self.block_noscope(body);
+                self.loops -= 1;
+                self.scopes.pop();
+            }
+            SK::ForEach(idx, var, e, slots, body) => {
+                self.expr(e);
+                let elem = match &e.ty {
+                    Type::Str => Type::Byte,
+                    Type::Slice(t) => (**t).clone(),
+                    Type::Err => Type::Err,
+                    t => {
+                        let t = t.show();
+                        self.error(pos, "E012", format!("cannot iterate over {}", t), "iterate a slice, a str, or a range `a..b`");
+                        Type::Err
+                    }
+                };
+                self.scopes.push(HashMap::new());
+                slots[0] = match idx {
+                    Some(n) => self.declare(n, Type::Int, pos),
+                    None => self.fresh(),
+                };
+                slots[1] = self.declare(var, elem, pos);
+                slots[2] = self.fresh();
+                self.loops += 1;
+                self.block_noscope(body);
+                self.loops -= 1;
+                self.scopes.pop();
+            }
+            SK::Return(e) => {
+                let ret = self.ret.clone();
+                match e {
+                    Some(e) => {
+                        self.expr(e);
+                        if ret == Type::Void {
+                            self.error(pos, "E012", "this function returns nothing", "declare a return type: `fn f() int`");
+                        } else {
+                            self.want(e, &ret, "return value");
+                        }
+                    }
+                    None => {
+                        if ret != Type::Void {
+                            self.error(pos, "E012", format!("missing return value of type {}", ret.show()), "write `return value`");
+                        }
+                    }
+                }
+            }
+            SK::Fail(e) => {
+                self.expr(e);
+                self.want(e, &Type::Str, "error message");
+                if !self.fallible {
+                    self.error(pos, "E021", "`fail` needs a fallible function", "mark the return type with '!': `fn f() !int`");
+                }
+            }
+            SK::Break | SK::Continue => {
+                if self.loops == 0 {
+                    self.error(pos, "E019", "break/continue outside of a loop", "");
+                }
+            }
+            SK::Assert(e) => {
+                self.cond(e);
+                // Lower to `if !cond { fail/trap }`, adding the compared values to the message.
+                let cond = std::mem::replace(e, int(0, pos));
+                let detail = self.assert_detail(&cond);
+                let here = self.here(pos);
+                let failure = if self.is_test {
+                    let mut msg = Expr::typed(EK::Str(b"assert failed at ".to_vec()), pos, Type::Str);
+                    msg = call("__concat", vec![msg, here], Type::Str, pos);
+                    if let Some(d) = detail {
+                        msg = call("__concat", vec![msg, d], Type::Str, pos);
+                    }
+                    SK::Fail(msg)
+                } else {
+                    let mut msg = Expr::typed(EK::Str(b"assert failed".to_vec()), pos, Type::Str);
+                    if let Some(d) = detail {
+                        msg = call("__concat", vec![msg, d], Type::Str, pos);
+                    }
+                    SK::Expr(call("__trap", vec![msg, here], Type::Void, pos))
+                };
+                let not = Expr::typed(EK::Unary("!", Box::new(cond)), pos, Type::Bool);
+                s.kind = SK::If(not, vec![Stmt { kind: failure, pos }], Vec::new());
+            }
+            SK::Expr(e) => {
+                self.discard = true;
+                self.expr(e);
+            }
+        }
+    }
+
+    /// For `assert a == b` and friends: an expression producing ": <a> == <b>" from the operands.
+    /// The operands are evaluated a second time, only when the assertion has already failed.
+    fn assert_detail(&mut self, cond: &Expr) -> Option<Expr> {
+        let pos = cond.pos;
+        let (op, l, r): (&str, &Expr, &Expr) = match &cond.kind {
+            EK::Call(n, a) if n == "__streq" => ("==", &a[0], &a[1]),
+            EK::Unary("!", inner) => match &inner.kind {
+                EK::Call(n, a) if n == "__streq" => ("!=", &a[0], &a[1]),
+                _ => return None,
+            },
+            EK::Binary(op, l, r) if matches!(*op, "==" | "!=" | "<" | "<=" | ">" | ">=") => match &l.kind {
+                EK::Call(n, a) if n == "__strcmp" => (*op, &a[0], &a[1]),
+                _ => (*op, &**l, &**r),
+            },
+            _ => return None,
+        };
+        let printable = |t: &Type| matches!(t, Type::Int | Type::Byte | Type::Bool | Type::Str);
+        if !printable(&l.ty) || !printable(&r.ty) {
+            return None;
+        }
+        let lit = |s: String| Expr::typed(EK::Str(s.into_bytes()), pos, Type::Str);
+        let show = |c: &mut Checker, e: &Expr| {
+            let quoted = e.ty == Type::Str;
+            let s = c.to_str(e.clone());
+            if quoted {
+                let open = call("__concat", vec![lit("\"".into()), s], Type::Str, pos);
+                call("__concat", vec![open, lit("\"".into())], Type::Str, pos)
+            } else {
+                s
+            }
+        };
+        let left = show(self, l);
+        let right = show(self, r);
+        let mut msg = call("__concat", vec![lit(": ".into()), left], Type::Str, pos);
+        msg = call("__concat", vec![msg, lit(format!(" {} ", op))], Type::Str, pos);
+        Some(call("__concat", vec![msg, right], Type::Str, pos))
+    }
+
+    fn expr(&mut self, e: &mut Expr) -> Type {
+        let fok = std::mem::replace(&mut self.fok, false);
+        let discard = std::mem::replace(&mut self.discard, false);
+        let pos = e.pos;
+        let kind = std::mem::replace(&mut e.kind, EK::None);
+        let (k, t) = self.expr_kind(kind, pos, fok, &e.ty, discard);
+        e.kind = k;
+        e.ty = t.clone();
+        t
+    }
+
+    fn is_fallible_call(&self, e: &Expr) -> bool {
+        matches!(&e.kind, EK::Call(n, _) if self.sigs.get(n).map_or(false, |s| s.fallible))
+    }
+
+    /// Converts a checked expression to str, for print, str() and interpolation.
+    fn to_str(&mut self, e: Expr) -> Expr {
+        let pos = e.pos;
+        match &e.ty {
+            Type::Str | Type::Err => e,
+            Type::Int | Type::Byte => call("__itoa", vec![e], Type::Str, pos),
+            Type::Bool => call("__btoa", vec![e], Type::Str, pos),
+            Type::Slice(t) if **t == Type::Byte => call("__bstr", vec![e], Type::Str, pos),
+            t => {
+                let fix = match t {
+                    Type::Opt(_) => "unwrap the optional first: `x or \"default\"`",
+                    Type::Struct(_) => "convert the fields you need: \"${p.name}\"",
+                    _ => "only int, byte, bool, str and []byte convert to str",
+                };
+                let t = t.show();
+                self.error(pos, "E012", format!("cannot convert {} to str", t), fix);
+                Expr::typed(EK::Str(Vec::new()), pos, Type::Str)
+            }
+        }
+    }
+
+    fn expr_kind(&mut self, kind: EK, pos: Pos, fok: bool, old_ty: &Type, discard: bool) -> (EK, Type) {
+        match kind {
+            EK::Int(v) => (EK::Int(v), Type::Int),
+            EK::Str(s) => (EK::Str(s), Type::Str),
+            EK::Bool(b) => (EK::Bool(b), Type::Bool),
+            EK::None => (EK::None, Type::NoneT),
+            EK::Interp(parts) => {
+                let mut acc: Option<Expr> = None;
+                for mut p in parts {
+                    self.expr(&mut p);
+                    let s = self.to_str(p);
+                    acc = Some(match acc {
+                        None => s,
+                        Some(a) => call("__concat", vec![a, s], Type::Str, pos),
+                    });
+                }
+                (acc.unwrap().kind, Type::Str)
+            }
+            EK::Ident(name) => {
+                if let Some((slot, ty)) = self.lookup(&name) {
+                    return (EK::Local(slot), ty);
+                }
+                if let Some(c) = self.consts.get(&name) {
+                    return (c.kind.clone(), c.ty.clone());
+                }
+                if let Some((i, ty)) = self.globals.get(&name) {
+                    return (EK::Global(*i), ty.clone());
+                }
+                let mut names: Vec<String> = self.scopes.iter().flat_map(|s| s.keys().cloned()).collect();
+                names.extend(self.consts.keys().cloned());
+                let fix = if self.sigs.contains_key(&name) {
+                    format!("'{}' is a function; call it: `{}(...)`", name, name)
+                } else {
+                    match nearest(&name, names.iter()) {
+                        Some(s) => format!("did you mean `{}`?", s),
+                        None => format!("declare it first: `{} := value`", name),
+                    }
+                };
+                self.error(pos, "E010", format!("unknown name '{}'", name), fix);
+                (EK::Int(0), Type::Err)
+            }
+            EK::Call(name, args) => self.call(name, args, pos, fok),
+            EK::Make(t, mut n) => {
+                self.valid_type(&t, pos, false);
+                self.expr(&mut n);
+                self.want(&n, &Type::Int, "length");
+                let elem = match &t {
+                    Type::Slice(e) => (**e).clone(),
+                    _ => {
+                        self.error(pos, "E012", "make needs a slice type", "write `make([]int, n)`");
+                        Type::Int
+                    }
+                };
+                if elem.is_ref() && !matches!(n.kind, EK::Int(0)) {
+                    self.error(
+                        pos,
+                        "E012",
+                        format!("make([]{}, n) with n > 0 would create empty references", elem.show()),
+                        format!("create it empty with `make([]{}, 0)` and fill it with append, or use `[]?{}`", elem.show(), elem.show()),
+                    );
+                }
+                let here = self.here(pos);
+                (EK::Call("__mk".into(), vec![*n, int(elem.elem_size(), pos), here]), t)
+            }
+            EK::Field(mut obj, name, _) => {
+                let t = self.expr(&mut obj);
+                match &t {
+                    Type::Struct(s) => {
+                        let fields = self.structs.get(s).cloned().unwrap_or_default();
+                        match fields.iter().position(|f| f.0 == name) {
+                            Some(i) => {
+                                let ft = fields[i].1.clone();
+                                (EK::Field(obj, name, i), ft)
+                            }
+                            None => {
+                                let list: Vec<&str> = fields.iter().map(|f| f.0.as_str()).collect();
+                                self.error(pos, "E022", format!("{} has no field '{}'", s, name), format!("fields: {}", list.join(", ")));
+                                (EK::Field(obj, name, 0), Type::Err)
+                            }
+                        }
+                    }
+                    Type::Err => (EK::Field(obj, name, 0), Type::Err),
+                    Type::Opt(_) => {
+                        self.error(pos, "E012", format!("cannot read '.{}' of an optional", name), "unwrap it first: `if v := x { v.field }`");
+                        (EK::Field(obj, name, 0), Type::Err)
+                    }
+                    t => {
+                        let fix = if name == "len" || name == "length" || name == "size" { "use `len(x)`" } else { "only structs have fields" };
+                        self.error(pos, "E022", format!("{} has no fields", t.show()), fix);
+                        (EK::Field(obj, name, 0), Type::Err)
+                    }
+                }
+            }
+            EK::Index(mut obj, mut idx) => {
+                let t = self.expr(&mut obj);
+                self.expr(&mut idx);
+                self.want(&idx, &Type::Int, "index");
+                let et = match &t {
+                    Type::Str => Type::Byte,
+                    Type::Slice(e) => (**e).clone(),
+                    Type::Err => Type::Err,
+                    t => {
+                        self.error(pos, "E012", format!("cannot index {}", t.show()), "only str and slices are indexable");
+                        Type::Err
+                    }
+                };
+                (EK::Index(obj, idx), et)
+            }
+            EK::Range(mut obj, mut lo, hi) => {
+                let t = self.expr(&mut obj);
+                self.expr(&mut lo);
+                self.want(&lo, &Type::Int, "range start");
+                let hi = match hi {
+                    Some(mut h) => {
+                        self.expr(&mut h);
+                        self.want(&h, &Type::Int, "range end");
+                        *h
+                    }
+                    None => int(i64::MAX, pos),
+                };
+                let here = self.here(pos);
+                let f = match &t {
+                    Type::Str => "__substr",
+                    Type::Slice(e) if **e == Type::Byte => "__substr",
+                    Type::Slice(_) => "__subslice",
+                    Type::Err => "__substr",
+                    t => {
+                        self.error(pos, "E012", format!("cannot slice {}", t.show()), "only str and slices can be sliced");
+                        "__substr"
+                    }
+                };
+                (EK::Call(f.into(), vec![*obj, *lo, hi, here]), t)
+            }
+            EK::StructLit(name, mut fields) => {
+                let Some(def) = self.structs.get(&name).cloned() else {
+                    let fix = match nearest(&name, self.structs.keys()) {
+                        Some(s) => format!("did you mean `{}`?", s),
+                        None => format!("define `struct {} {{ ... }}`", name),
+                    };
+                    self.error(pos, "E014", format!("unknown struct '{}'", name), fix);
+                    return (EK::Int(0), Type::Err);
+                };
+                for (fname, idx, e) in fields.iter_mut() {
+                    self.expr(e);
+                    match def.iter().position(|f| f.0 == *fname) {
+                        Some(i) => {
+                            *idx = i;
+                            self.want(e, &def[i].1, &format!("field '{}'", fname));
+                        }
+                        None => {
+                            let list: Vec<&str> = def.iter().map(|f| f.0.as_str()).collect();
+                            self.error(e.pos, "E022", format!("{} has no field '{}'", name, fname), format!("fields: {}", list.join(", ")));
+                        }
+                    }
+                }
+                let missing: Vec<&str> = def.iter().filter(|d| !fields.iter().any(|f| f.0 == d.0)).map(|d| d.0.as_str()).collect();
+                if !missing.is_empty() {
+                    self.error(pos, "E022", format!("{} literal is missing fields: {}", name, missing.join(", ")), "every field must be given a value");
+                }
+                let mut seen: Vec<&str> = Vec::new();
+                for f in &fields {
+                    if seen.contains(&f.0.as_str()) {
+                        self.diags.push(Diag::new(pos, "E022", format!("field '{}' is set twice", f.0), "keep one value"));
+                    }
+                    seen.push(&f.0);
+                }
+                (EK::StructLit(name.clone(), fields), Type::Struct(name))
+            }
+            EK::ArrayLit(mut items) => {
+                let mut elem = Type::Err;
+                for (i, e) in items.iter_mut().enumerate() {
+                    self.expr(e);
+                    if i == 0 {
+                        elem = e.ty.clone();
+                        if elem == Type::NoneT || elem == Type::Void {
+                            self.error(e.pos, "E018", "cannot infer the element type", "start from `make([]?Type, 0)` and append");
+                            elem = Type::Err;
+                        }
+                    } else {
+                        let t = elem.clone();
+                        self.want(e, &t, "list element");
+                    }
+                }
+                (EK::ArrayLit(items), Type::Slice(Box::new(elem)))
+            }
+            EK::Unary(op, mut e) => {
+                self.expr(&mut e);
+                let t = if op == "-" { Type::Int } else { Type::Bool };
+                self.want(&e, &t, if op == "-" { "operand of '-'" } else { "operand of '!'" });
+                (EK::Unary(op, e), t)
+            }
+            EK::Binary(op, mut l, mut r) => {
+                let lt = self.expr(&mut l);
+                let rt = self.expr(&mut r);
+                if lt == Type::Err || rt == Type::Err {
+                    let t = if matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||") { Type::Bool } else { Type::Err };
+                    return (EK::Binary(op, l, r), t);
+                }
+                match op {
+                    "+" if lt == Type::Str && rt == Type::Str => (EK::Call("__concat".into(), vec![*l, *r]), Type::Str),
+                    "+" if lt == Type::Str || rt == Type::Str => {
+                        self.error(pos, "E012", format!("cannot add {} and {}", lt.show(), rt.show()), "interpolate instead: \"${a}${b}\", or convert with str(x)");
+                        (EK::Binary(op, l, r), Type::Str)
+                    }
+                    "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" => {
+                        self.want(&l, &Type::Int, &format!("left operand of '{}'", op));
+                        self.want(&r, &Type::Int, &format!("right operand of '{}'", op));
+                        (EK::Binary(op, l, r), Type::Int)
+                    }
+                    "==" | "!=" => {
+                        let ok_opt = (matches!(lt, Type::Opt(_)) && rt == Type::NoneT) || (matches!(rt, Type::Opt(_)) && lt == Type::NoneT);
+                        if lt == Type::Str && rt == Type::Str {
+                            let eq = call("__streq", vec![*l, *r], Type::Bool, pos);
+                            if op == "==" {
+                                (eq.kind, Type::Bool)
+                            } else {
+                                (EK::Unary("!", Box::new(eq)), Type::Bool)
+                            }
+                        } else if ok_opt || (lt.is_intlike() && rt.is_intlike()) || (lt == Type::Bool && rt == Type::Bool) {
+                            (EK::Binary(op, l, r), Type::Bool)
+                        } else {
+                            let fix = if lt.is_ref() || rt.is_ref() { "structs and slices have no ==; compare their fields or elements" } else { "both sides must have the same type" };
+                            self.error(pos, "E012", format!("cannot compare {} with {}", lt.show(), rt.show()), fix);
+                            (EK::Binary(op, l, r), Type::Bool)
+                        }
+                    }
+                    "<" | "<=" | ">" | ">=" if lt == Type::Str && rt == Type::Str => {
+                        let cmp = call("__strcmp", vec![*l, *r], Type::Int, pos);
+                        (EK::Binary(op, Box::new(cmp), Box::new(int(0, pos))), Type::Bool)
+                    }
+                    "<" | "<=" | ">" | ">=" => {
+                        self.want(&l, &Type::Int, &format!("left operand of '{}'", op));
+                        self.want(&r, &Type::Int, &format!("right operand of '{}'", op));
+                        (EK::Binary(op, l, r), Type::Bool)
+                    }
+                    _ => {
+                        self.want(&l, &Type::Bool, &format!("left operand of '{}'", op));
+                        self.want(&r, &Type::Bool, &format!("right operand of '{}'", op));
+                        (EK::Binary(op, l, r), Type::Bool)
+                    }
+                }
+            }
+            EK::Try(mut inner) => {
+                self.fok = true;
+                let t = self.expr(&mut inner);
+                if matches!(t, Type::Opt(_)) {
+                    self.error(pos, "E020", "'?' is for errors, and this value is an optional", "unwrap it with `if v := value { ... }` or `value or default`");
+                } else if t != Type::Err && !self.is_fallible_call(&inner) {
+                    self.error(pos, "E020", "'?' applies only to a call of a fallible function", "remove the '?'");
+                } else if !self.fallible {
+                    self.error(
+                        pos,
+                        "E021",
+                        "'?' needs a fallible function around it",
+                        "mark this function's return type with '!' (for example `fn main() !`), or handle the error with `or default` / `catch e { }`",
+                    );
+                }
+                (EK::Try(inner), t)
+            }
+            EK::Catch(mut inner, name, _, mut body) => {
+                self.fok = true;
+                let t = self.expr(&mut inner);
+                if t != Type::Err && !self.is_fallible_call(&inner) {
+                    self.error(pos, "E020", "`catch` applies only to a call of a fallible function", "remove the catch block");
+                }
+                self.scopes.push(HashMap::new());
+                let slot = self.declare(&name, Type::Str, pos);
+                self.block_noscope(&mut body);
+                self.scopes.pop();
+                // The block may finish with an expression of the call's type, which becomes the value.
+                let yields = matches!(body.last().map(|s| &s.kind), Some(SK::Expr(v)) if v.ty != Type::Void && self.assignable(v, &t));
+                if t != Type::Void && t != Type::Err && !discard && !yields && !diverges(&body) {
+                    self.error(
+                        pos,
+                        "E023",
+                        format!("this catch block must end with a value of type {}, or leave with return, fail, break, continue or exit(code)", t.show()),
+                        "for a plain fallback write `call() or default`; to keep the error text, assign it to a variable declared before the call",
+                    );
+                }
+                (EK::Catch(inner, name, slot, body), t)
+            }
+            EK::Or(mut inner, mut d, _) => {
+                self.fok = true;
+                let t = self.expr(&mut inner);
+                self.expr(&mut d);
+                if self.is_fallible_call(&inner) {
+                    if t == Type::Void {
+                        self.error(pos, "E020", "`or` needs a call that returns a value", "use `catch e { }` to handle the error of a call that returns nothing");
+                    } else {
+                        self.want(&d, &t, "default value");
+                    }
+                    return (EK::Or(inner, d, true), t);
+                }
+                match t {
+                    Type::Opt(u) => {
+                        self.want(&d, &u, "default value");
+                        (EK::Or(inner, d, false), *u)
+                    }
+                    Type::Err => (EK::Or(inner, d, false), Type::Err),
+                    t => {
+                        self.error(pos, "E020", format!("`or` needs an optional or a fallible call on its left, got {}", t.show()), "for booleans use `||`");
+                        (EK::Or(inner, d, false), t)
+                    }
+                }
+            }
+            // Nodes produced by this pass are already typed.
+            k => (k, old_ty.clone()),
+        }
+    }
+
+    fn arity(&mut self, name: &str, args: &[Expr], n: usize, usage: &str, pos: Pos) -> bool {
+        if args.len() != n {
+            self.error(pos, "E013", format!("{} takes {} argument(s), got {}", name, n, args.len()), format!("usage: {}", usage));
+            return false;
+        }
+        true
+    }
+
+    fn call(&mut self, name: String, mut args: Vec<Expr>, pos: Pos, fok: bool) -> (EK, Type) {
+        for a in args.iter_mut() {
+            self.expr(a);
+        }
+        let bad = (EK::Int(0), Type::Err);
+        match name.as_str() {
+            "print" | "println" => {
+                if !self.arity(&name, &args, 1, "println(value)", pos) {
+                    return bad;
+                }
+                let s = self.to_str(args.pop().unwrap());
+                let f = if name == "print" { "__print" } else { "__println" };
+                return (EK::Call(f.into(), vec![s]), Type::Void);
+            }
+            "str" => {
+                if !self.arity(&name, &args, 1, "str(value)", pos) {
+                    return bad;
+                }
+                let s = self.to_str(args.pop().unwrap());
+                return (s.kind, Type::Str);
+            }
+            "len" => {
+                if !self.arity(&name, &args, 1, "len(str_or_slice)", pos) {
+                    return bad;
+                }
+                let a = args.pop().unwrap();
+                if !matches!(a.ty, Type::Str | Type::Slice(_) | Type::Err) {
+                    self.error(pos, "E012", format!("len needs a str or a slice, got {}", a.ty.show()), "");
+                }
+                return (EK::Len(Box::new(a)), Type::Int);
+            }
+            "append" => {
+                if !self.arity(&name, &args, 2, "xs = append(xs, value)", pos) {
+                    return bad;
+                }
+                let v = args.pop().unwrap();
+                let xs = args.pop().unwrap();
+                let t = xs.ty.clone();
+                match &t {
+                    Type::Slice(e) => {
+                        let e = (**e).clone();
+                        self.want(&v, &e, "appended value");
+                        let f = if e == Type::Byte { "__append1" } else { "__append8" };
+                        return (EK::Call(f.into(), vec![xs, v]), t);
+                    }
+                    Type::Err => return bad,
+                    _ => {
+                        let fix = if t == Type::Str { "strings are immutable; concatenate with \"${a}${b}\" or use a []byte with push" } else { "" };
+                        self.error(pos, "E012", format!("append needs a slice, got {}", t.show()), fix);
+                        return bad;
+                    }
+                }
+            }
+            "remove" => {
+                if !self.arity(&name, &args, 2, "xs = remove(xs, index)", pos) {
+                    return bad;
+                }
+                let i = args.pop().unwrap();
+                let xs = args.pop().unwrap();
+                self.want(&i, &Type::Int, "index");
+                let t = xs.ty.clone();
+                return match &t {
+                    Type::Slice(e) => {
+                        let f = if **e == Type::Byte { "__remove1" } else { "__remove8" };
+                        let here = self.here(pos);
+                        (EK::Call(f.into(), vec![xs, i, here]), t)
+                    }
+                    Type::Err => bad,
+                    _ => {
+                        self.error(pos, "E012", format!("remove needs a list, got {}", t.show()), "");
+                        bad
+                    }
+                };
+            }
+            "int" => {
+                if !self.arity(&name, &args, 1, "int(byte_or_bool)", pos) {
+                    return bad;
+                }
+                let a = args.pop().unwrap();
+                if !matches!(a.ty, Type::Int | Type::Byte | Type::Bool | Type::Err) {
+                    let fix = if a.ty == Type::Str { "use `parse_int(s)?`" } else { "" };
+                    self.error(pos, "E012", format!("int() cannot convert {}", a.ty.show()), fix);
+                }
+                return (EK::Cast(Box::new(a)), Type::Int);
+            }
+            "byte" => {
+                if !self.arity(&name, &args, 1, "byte(int)", pos) {
+                    return bad;
+                }
+                let a = args.pop().unwrap();
+                self.want(&a, &Type::Int, "argument of byte()");
+                return (EK::Binary("&", Box::new(a), Box::new(int(255, pos))), Type::Byte);
+            }
+            _ => {}
+        }
+        if INTRINSICS.contains(&name.as_str()) {
+            if !self.is_trusted(pos) {
+                self.error(pos, "E050", format!("'{}' is reserved for the standard library", name), "");
+                return bad;
+            }
+            let t = match name.as_str() {
+                "__ld" | "__ldb" | "__addr" => Type::Int,
+                "__as_str" => Type::Str,
+                "__as_bytes" => Type::Slice(Box::new(Type::Byte)),
+                _ => Type::Void,
+            };
+            return (EK::Call(name, args), t);
+        }
+        let Some(sig) = self.sigs.get(&name).cloned() else {
+            let fix = match name.as_str() {
+                "printf" | "puts" | "echo" | "console" | "log" => "use `println(value)` with interpolation: println(\"x=${x}\")".to_string(),
+                "string" | "to_string" | "itoa" | "toString" | "String" => "use `str(x)`".to_string(),
+                "atoi" | "parseInt" | "to_int" | "parse" => "use `parse_int(s)?`".to_string(),
+                "add" | "insert" | "push_back" => "use `xs = append(xs, value)`".to_string(),
+                "delete" | "pop" | "erase" | "splice" => "use `xs = remove(xs, index)`".to_string(),
+                "sort" | "sorted" => "use `sort_ints(xs)` or `sort_strs(xs)`; for structs write the loop".to_string(),
+                "length" | "size" | "count" => "use `len(x)`".to_string(),
+                "contains" | "index_of" | "indexOf" => "use `find(s, sub) >= 0`".to_string(),
+                "panic" | "abort" | "die" => "use `fail \"message\"` in a fallible function, or `exit(1)`".to_string(),
+                _ => {
+                    let hint = if self.lookup(&name).is_some() { Some(format!("'{}' is a variable, not a function", name)) } else { None };
+                    hint.or_else(|| nearest(&name, self.sigs.keys().filter(|k| !k.starts_with("__"))).map(|s| format!("did you mean `{}`?", s)))
+                        .unwrap_or_else(|| "define it with `fn`, or import the module that has it (see `paxel spec`)".to_string())
+                }
+            };
+            self.error(pos, "E011", format!("unknown function '{}'", name), fix);
+            return bad;
+        };
+        if !self.is_trusted(pos) && name.starts_with("__") {
+            self.error(pos, "E050", format!("'{}' is reserved for the standard library", name), "");
+        }
+        let ret = if sig.ret == Type::I32 { Type::Int } else { sig.ret.clone() };
+        if sig.fallible && !fok {
+            self.error(
+                pos,
+                "E020",
+                format!("the error of '{}' is not handled", name),
+                format!("add `?` to pass it up, `or default` for a fallback value, or `catch e {{ ... }}`: `{}(...)?`", name),
+            );
+        }
+        if args.len() != sig.params.len() {
+            let ps: Vec<String> = sig.params.iter().map(|p| format!("{} {}", p.0, p.1.show())).collect();
+            self.error(pos, "E013", format!("{} takes {} argument(s), got {}", name, sig.params.len(), args.len()), format!("signature: fn {}({})", name, ps.join(", ")));
+            return (EK::Call(name, args), ret);
+        }
+        let mut out = Vec::new();
+        for (a, (pname, pt)) in args.into_iter().zip(sig.params.iter()) {
+            self.want(&a, pt, &format!("argument '{}' of {}", pname, name));
+            if *pt == Type::Ptr && matches!(a.ty, Type::Str | Type::Slice(_)) {
+                let p = a.pos;
+                out.push(Expr::typed(EK::DataPtr(Box::new(a)), p, Type::Int));
+            } else {
+                out.push(a);
+            }
+        }
+        (EK::Call(name, out), ret)
+    }
+}

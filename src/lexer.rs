@@ -1,0 +1,291 @@
+//! Source text to tokens. Newlines end statements, so no semicolons are needed.
+
+use crate::diag::{Diag, Pos};
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Tok {
+    Int(i64),
+    Str(Vec<Part>),
+    Ident(String),
+    Kw(&'static str),
+    Sym(&'static str),
+    Newline,
+    Eof,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Part {
+    Lit(Vec<u8>),
+    Code(Vec<Token>),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Token {
+    pub tok: Tok,
+    pub pos: Pos,
+}
+
+const KWS: &[&str] = &[
+    "fn", "struct", "extern", "import", "const", "global", "test", "if", "else", "while", "for", "in",
+    "return", "fail", "break", "continue", "assert", "var", "true", "false", "none", "catch", "or",
+];
+
+// Longest symbols first so that `:=` wins over `:`.
+const SYMS: &[&str] = &[
+    ":=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=", "..", "->", "+", "-", "*",
+    "/", "%", "<", ">", "=", "!", "&", "|", "^", "(", ")", "[", "]", "{", "}", ",", ".", ":", ";", "?",
+];
+
+struct Lexer<'a> {
+    s: &'a [u8],
+    i: usize,
+    line: u32,
+    col: u32,
+    file: u16,
+}
+
+impl<'a> Lexer<'a> {
+    fn pos(&self) -> Pos {
+        Pos { file: self.file, line: self.line, col: self.col }
+    }
+    fn peek(&self, k: usize) -> u8 {
+        *self.s.get(self.i + k).unwrap_or(&0)
+    }
+    fn bump(&mut self) -> u8 {
+        let c = self.s[self.i];
+        self.i += 1;
+        if c == b'\n' {
+            self.line += 1;
+            self.col = 1;
+        } else {
+            self.col += 1;
+        }
+        c
+    }
+    fn done(&self) -> bool {
+        self.i >= self.s.len()
+    }
+}
+
+fn ends_stmt(t: Option<&Token>) -> bool {
+    match t.map(|t| &t.tok) {
+        Some(Tok::Int(_)) | Some(Tok::Str(_)) | Some(Tok::Ident(_)) => true,
+        Some(Tok::Kw(k)) => matches!(*k, "return" | "break" | "continue" | "none" | "true" | "false"),
+        Some(Tok::Sym(s)) => matches!(*s, ")" | "]" | "}" | "?" | "!"),
+        _ => false,
+    }
+}
+
+fn is_ident_start(c: u8) -> bool {
+    c.is_ascii_alphabetic() || c == b'_'
+}
+
+pub fn lex(src: &[u8], file: u16, line: u32, col: u32) -> Result<Vec<Token>, Diag> {
+    let mut lx = Lexer { s: src, i: 0, line, col, file };
+    let mut out: Vec<Token> = Vec::new();
+    // Newlines inside ( ) and [ ] do not end a statement. Braces open a fresh context.
+    let mut depth: Vec<i32> = vec![0];
+    while !lx.done() {
+        let c = lx.peek(0);
+        if c == b' ' || c == b'\t' || c == b'\r' {
+            lx.bump();
+            continue;
+        }
+        if c == b'/' && lx.peek(1) == b'/' {
+            while !lx.done() && lx.peek(0) != b'\n' {
+                lx.bump();
+            }
+            continue;
+        }
+        let pos = lx.pos();
+        if c == b'\n' {
+            lx.bump();
+            if *depth.last().unwrap() == 0 && ends_stmt(out.last()) {
+                out.push(Token { tok: Tok::Newline, pos });
+            }
+            continue;
+        }
+        if c.is_ascii_digit() {
+            out.push(Token { tok: Tok::Int(number(&mut lx, pos)?), pos });
+            continue;
+        }
+        if is_ident_start(c) {
+            let start = lx.i;
+            while !lx.done() && (is_ident_start(lx.peek(0)) || lx.peek(0).is_ascii_digit()) {
+                lx.bump();
+            }
+            let word = std::str::from_utf8(&src[start..lx.i]).unwrap();
+            let tok = match KWS.iter().find(|k| **k == word) {
+                Some(k) => Tok::Kw(k),
+                None => Tok::Ident(word.to_string()),
+            };
+            out.push(Token { tok, pos });
+            continue;
+        }
+        if c == b'"' {
+            lx.bump();
+            out.push(Token { tok: Tok::Str(string(&mut lx, pos)?), pos });
+            continue;
+        }
+        if c == b'\'' {
+            lx.bump();
+            let bad = || Diag::new(pos, "E001", "malformed character literal", "write one byte between single quotes: 'a', '\\n', '\\\\' for a backslash, '\\'' for a quote");
+            if lx.i + 1 >= src.len() {
+                return Err(bad());
+            }
+            let mut v = lx.bump();
+            if v == b'\\' {
+                v = escape(lx.bump(), pos)?;
+            }
+            if lx.done() || lx.bump() != b'\'' {
+                return Err(bad());
+            }
+            out.push(Token { tok: Tok::Int(v as i64), pos });
+            continue;
+        }
+        let rest = &src[lx.i..];
+        match SYMS.iter().find(|s| rest.starts_with(s.as_bytes())) {
+            Some(s) => {
+                for _ in 0..s.len() {
+                    lx.bump();
+                }
+                match *s {
+                    "(" | "[" => *depth.last_mut().unwrap() += 1,
+                    ")" | "]" => *depth.last_mut().unwrap() -= 1,
+                    "{" => depth.push(0),
+                    "}" => {
+                        if depth.len() > 1 {
+                            depth.pop();
+                        }
+                    }
+                    _ => {}
+                }
+                out.push(Token { tok: Tok::Sym(s), pos });
+            }
+            None => {
+                return Err(Diag::new(pos, "E001", format!("unexpected character '{}'", c as char), ""));
+            }
+        }
+    }
+    let pos = lx.pos();
+    if ends_stmt(out.last()) {
+        out.push(Token { tok: Tok::Newline, pos });
+    }
+    out.push(Token { tok: Tok::Eof, pos });
+    Ok(out)
+}
+
+fn number(lx: &mut Lexer, pos: Pos) -> Result<i64, Diag> {
+    let mut v: i64 = 0;
+    let overflow = || Diag::new(pos, "E001", "integer literal does not fit in 64 bits", "");
+    if lx.peek(0) == b'0' && (lx.peek(1) == b'x' || lx.peek(1) == b'X') {
+        lx.bump();
+        lx.bump();
+        let mut u: u64 = 0;
+        let mut n = 0;
+        while !lx.done() && (lx.peek(0).is_ascii_hexdigit() || lx.peek(0) == b'_') {
+            let c = lx.bump();
+            if c == b'_' {
+                continue;
+            }
+            n += 1;
+            if n > 16 {
+                return Err(overflow());
+            }
+            u = u * 16 + (c as char).to_digit(16).unwrap() as u64;
+        }
+        return Ok(u as i64);
+    }
+    while !lx.done() && (lx.peek(0).is_ascii_digit() || lx.peek(0) == b'_') {
+        let c = lx.bump();
+        if c == b'_' {
+            continue;
+        }
+        v = v.checked_mul(10).and_then(|v| v.checked_add((c - b'0') as i64)).ok_or_else(overflow)?;
+    }
+    Ok(v)
+}
+
+fn escape(c: u8, pos: Pos) -> Result<u8, Diag> {
+    Ok(match c {
+        b'n' => b'\n',
+        b't' => b'\t',
+        b'r' => b'\r',
+        b'0' => 0,
+        b'\\' | b'"' | b'\'' | b'$' => c,
+        _ => {
+            return Err(Diag::new(
+                pos,
+                "E001",
+                format!("unknown escape '\\{}'", c as char),
+                "valid escapes: \\n \\t \\r \\0 \\\\ \\\" \\' \\$",
+            ))
+        }
+    })
+}
+
+/// Reads a string body after the opening quote. `${expr}` becomes a code part.
+fn string(lx: &mut Lexer, start: Pos) -> Result<Vec<Part>, Diag> {
+    let open = || Diag::new(start, "E001", "unterminated string", "close the string with \"");
+    let mut parts: Vec<Part> = Vec::new();
+    let mut lit: Vec<u8> = Vec::new();
+    loop {
+        if lx.done() {
+            return Err(open());
+        }
+        let c = lx.bump();
+        if c == b'"' {
+            break;
+        }
+        if c == b'\\' {
+            if lx.done() {
+                return Err(open());
+            }
+            let e = lx.bump();
+            lit.push(escape(e, start)?);
+            continue;
+        }
+        if c == b'$' && lx.peek(0) == b'{' {
+            lx.bump();
+            let (line, col) = (lx.line, lx.col);
+            let from = lx.i;
+            let mut depth = 1;
+            while depth > 0 {
+                if lx.done() {
+                    return Err(open());
+                }
+                match lx.bump() {
+                    b'{' => depth += 1,
+                    b'}' => depth -= 1,
+                    b'"' => {
+                        // Skip a nested string literal inside the expression.
+                        loop {
+                            if lx.done() {
+                                return Err(open());
+                            }
+                            match lx.bump() {
+                                b'\\' if !lx.done() => {
+                                    lx.bump();
+                                }
+                                b'"' => break,
+                                _ => {}
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let code = &lx.s[from..lx.i - 1];
+            if !lit.is_empty() {
+                parts.push(Part::Lit(std::mem::take(&mut lit)));
+            }
+            parts.push(Part::Code(lex(code, lx.file, line, col)?));
+            continue;
+        }
+        lit.push(c);
+    }
+    if !lit.is_empty() || parts.is_empty() {
+        parts.push(Part::Lit(lit));
+    }
+    Ok(parts)
+}

@@ -1,0 +1,26 @@
+"""Counts tokens of the equivalent programs in this folder.
+
+Uses the open o200k_base tokenizer as a reference. Other models split text
+differently, so read the numbers as relative sizes, not exact costs.
+Run: pip install tiktoken && python count.py
+"""
+import pathlib
+
+import tiktoken
+
+enc = tiktoken.get_encoding("o200k_base")
+here = pathlib.Path(__file__).parent
+names = {"pxl": "Paxel", "py": "Python", "go": "Go", "ts": "TypeScript", "rs": "Rust"}
+for task in ("inventory", "server"):
+    rows = []
+    for ext, lang in names.items():
+        f = here / f"{task}.{ext}"
+        if f.exists():
+            text = f.read_text(encoding="utf-8")
+            rows.append((len(enc.encode(text)), lang, len(text), text.count("\n")))
+    base = next(r[0] for r in rows if r[1] == "Paxel")
+    print(task)
+    for tokens, lang, chars, lines in sorted(rows):
+        print(f"  {lang:<11} {tokens:>5} tokens  {chars:>5} chars  {lines:>3} lines  {tokens / base:.2f}x")
+spec = (here / ".." / ".." / "SPEC.md").read_text(encoding="utf-8")
+print(f"SPEC.md: {len(enc.encode(spec))} tokens")

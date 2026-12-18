@@ -1,0 +1,24 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the compiler
+        run: cargo build --release
+      - name: Language test suite
+        run: target/release/paxel.exe test tests/core.pxl
+      - name: Check examples
+        shell: bash
+        run: |
+          for f in examples/*.pxl docs/tokens/*.pxl; do
+            target/release/paxel.exe check "$f"
+          done
+      - name: Run hello
+        run: target/release/paxel.exe run examples/hello.pxl

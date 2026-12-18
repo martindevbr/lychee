@@ -1,0 +1,173 @@
+//! Syntax tree. The checker fills in types, slots and field indexes in place.
+
+use crate::diag::Pos;
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Type {
+    Int,
+    Byte,
+    Bool,
+    Str,
+    Void,
+    /// Raw address, only valid in `extern` parameters.
+    Ptr,
+    /// 32-bit signed result, only valid as an `extern` return type.
+    I32,
+    /// Type of the `none` literal before it meets an optional.
+    NoneT,
+    /// Poison type that silences follow-up errors.
+    Err,
+    Slice(Box<Type>),
+    Opt(Box<Type>),
+    Struct(String),
+}
+
+impl Type {
+    pub fn show(&self) -> String {
+        match self {
+            Type::Int => "int".into(),
+            Type::Byte => "byte".into(),
+            Type::Bool => "bool".into(),
+            Type::Str => "str".into(),
+            Type::Void => "nothing".into(),
+            Type::Ptr => "ptr".into(),
+            Type::I32 => "i32".into(),
+            Type::NoneT => "none".into(),
+            Type::Err => "?".into(),
+            Type::Slice(t) => format!("[]{}", t.show()),
+            Type::Opt(t) => format!("?{}", t.show()),
+            Type::Struct(n) => n.clone(),
+        }
+    }
+
+    /// Values stored as a pointer to heap data.
+    pub fn is_ref(&self) -> bool {
+        matches!(self, Type::Str | Type::Slice(_) | Type::Struct(_))
+    }
+
+    pub fn is_intlike(&self) -> bool {
+        matches!(self, Type::Int | Type::Byte | Type::Err)
+    }
+
+    /// Element size in bytes when stored in a slice.
+    pub fn elem_size(&self) -> i64 {
+        if *self == Type::Byte { 1 } else { 8 }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct Expr {
+    pub kind: EK,
+    pub pos: Pos,
+    pub ty: Type,
+}
+
+impl Expr {
+    pub fn new(kind: EK, pos: Pos) -> Expr {
+        Expr { kind, pos, ty: Type::Err }
+    }
+    pub fn typed(kind: EK, pos: Pos, ty: Type) -> Expr {
+        Expr { kind, pos, ty }
+    }
+}
+
+#[derive(Clone, Debug)]
+pub enum EK {
+    Int(i64),
+    Str(Vec<u8>),
+    Bool(bool),
+    None,
+    /// String with `${expr}` parts, lowered to concatenation by the checker.
+    Interp(Vec<Expr>),
+    Ident(String),
+    Local(usize),
+    Global(usize),
+    Call(String, Vec<Expr>),
+    Make(Type, Box<Expr>),
+    Field(Box<Expr>, String, usize),
+    Index(Box<Expr>, Box<Expr>),
+    Range(Box<Expr>, Box<Expr>, Option<Box<Expr>>),
+    StructLit(String, Vec<(String, usize, Expr)>),
+    ArrayLit(Vec<Expr>),
+    Unary(&'static str, Box<Expr>),
+    Binary(&'static str, Box<Expr>, Box<Expr>),
+    /// `call()?`
+    Try(Box<Expr>),
+    /// `call() catch name { body }` with the slot of `name`.
+    Catch(Box<Expr>, String, usize, Vec<Stmt>),
+    /// `value or default`; the flag is true when `value` is a fallible call.
+    Or(Box<Expr>, Box<Expr>, bool),
+    Len(Box<Expr>),
+    Cast(Box<Expr>),
+    /// Address of the first element of a str or slice, for `extern` calls.
+    DataPtr(Box<Expr>),
+}
+
+#[derive(Clone, Debug)]
+pub struct Stmt {
+    pub kind: SK,
+    pub pos: Pos,
+}
+
+#[derive(Clone, Debug)]
+pub enum SK {
+    Let(String, Option<Type>, Expr, usize),
+    Assign(Expr, Expr),
+    If(Expr, Vec<Stmt>, Vec<Stmt>),
+    IfLet(String, usize, Expr, Vec<Stmt>, Vec<Stmt>),
+    While(Expr, Vec<Stmt>),
+    /// name, slot, lo, hi, slot of the cached upper bound, body
+    ForRange(String, usize, Expr, Expr, usize, Vec<Stmt>),
+    /// optional index name, element name, collection, slots [index, element, collection], body
+    ForEach(Option<String>, String, Expr, [usize; 3], Vec<Stmt>),
+    Return(Option<Expr>),
+    Fail(Expr),
+    Break,
+    Continue,
+    Assert(Expr),
+    Expr(Expr),
+}
+
+#[derive(Clone, Debug)]
+pub struct Func {
+    pub name: String,
+    pub params: Vec<(String, Type)>,
+    pub ret: Type,
+    pub fallible: bool,
+    pub body: Vec<Stmt>,
+    pub pos: Pos,
+    pub is_test: bool,
+    pub test_name: String,
+    /// DLL name for `extern` functions.
+    pub ext: Option<String>,
+    /// Exported symbol name inside the DLL, when it differs from `name`.
+    pub sym: String,
+    pub nslots: usize,
+}
+
+#[derive(Clone, Debug)]
+pub struct StructDef {
+    pub name: String,
+    pub fields: Vec<(String, Type)>,
+    pub pos: Pos,
+}
+
+#[derive(Default)]
+pub struct Unit {
+    pub funcs: Vec<Func>,
+    pub structs: Vec<StructDef>,
+    pub consts: Vec<(String, Expr)>,
+    pub globals: Vec<(String, Type)>,
+    pub imports: Vec<(String, Pos)>,
+}
+
+#[derive(Default)]
+pub struct Program {
+    pub funcs: Vec<Func>,
+    pub structs: Vec<StructDef>,
+    pub consts: Vec<(String, Expr)>,
+    pub globals: Vec<(String, Type)>,
+    pub files: Vec<String>,
+    /// Per file: true for the embedded standard library, which may use `__` intrinsics.
+    pub trusted: Vec<bool>,
+}

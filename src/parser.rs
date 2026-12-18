@@ -1,0 +1,649 @@
+//! Tokens to syntax tree. Mistakes carried over from other languages get a targeted fix hint.
+
+use crate::ast::*;
+use crate::diag::{Diag, Pos};
+use crate::lexer::{Part, Tok, Token};
+
+type R<T> = Result<T, Diag>;
+
+pub struct Parser {
+    t: Vec<Token>,
+    i: usize,
+    /// True while parsing an `if`/`while`/`for` header, where `Name {` starts the block.
+    no_struct: bool,
+}
+
+pub fn parse(tokens: Vec<Token>) -> R<Unit> {
+    let mut p = Parser { t: tokens, i: 0, no_struct: false };
+    let mut u = Unit::default();
+    loop {
+        p.skip_nl();
+        if p.peek() == &Tok::Eof {
+            return Ok(u);
+        }
+        p.item(&mut u)?;
+    }
+}
+
+impl Parser {
+    fn peek(&self) -> &Tok {
+        &self.t[self.i].tok
+    }
+    fn peek_at(&self, k: usize) -> &Tok {
+        &self.t[(self.i + k).min(self.t.len() - 1)].tok
+    }
+    fn pos(&self) -> Pos {
+        self.t[self.i].pos
+    }
+    fn next(&mut self) -> Token {
+        let t = self.t[self.i].clone();
+        if self.i < self.t.len() - 1 {
+            self.i += 1;
+        }
+        t
+    }
+    fn is_sym(&self, s: &str) -> bool {
+        matches!(self.peek(), Tok::Sym(x) if *x == s)
+    }
+    fn is_kw(&self, s: &str) -> bool {
+        matches!(self.peek(), Tok::Kw(x) if *x == s)
+    }
+    fn is_ident(&self, s: &str) -> bool {
+        matches!(self.peek(), Tok::Ident(x) if x == s)
+    }
+    fn eat_sym(&mut self, s: &str) -> bool {
+        let ok = self.is_sym(s);
+        if ok {
+            self.next();
+        }
+        ok
+    }
+    fn eat_kw(&mut self, s: &str) -> bool {
+        let ok = self.is_kw(s);
+        if ok {
+            self.next();
+        }
+        ok
+    }
+    fn skip_nl(&mut self) {
+        while self.peek() == &Tok::Newline || self.is_sym(";") {
+            self.next();
+        }
+    }
+    fn describe(&self) -> String {
+        match self.peek() {
+            Tok::Int(v) => format!("number {}", v),
+            Tok::Str(_) => "string".into(),
+            Tok::Ident(s) => format!("'{}'", s),
+            Tok::Kw(s) => format!("keyword '{}'", s),
+            Tok::Sym(s) => format!("'{}'", s),
+            Tok::Newline => "end of line".into(),
+            Tok::Eof => "end of file".into(),
+        }
+    }
+    fn err<T>(&self, msg: impl Into<String>, fix: impl Into<String>) -> R<T> {
+        Err(Diag::new(self.pos(), "E001", msg, fix))
+    }
+    fn expect_sym(&mut self, s: &str) -> R<()> {
+        if self.eat_sym(s) {
+            return Ok(());
+        }
+        self.err(format!("expected '{}', found {}", s, self.describe()), "")
+    }
+    fn ident(&mut self) -> R<String> {
+        if let Tok::Ident(s) = self.peek() {
+            let s = s.clone();
+            self.next();
+            return Ok(s);
+        }
+        self.err(format!("expected a name, found {}", self.describe()), "")
+    }
+
+    fn item(&mut self, u: &mut Unit) -> R<()> {
+        let pos = self.pos();
+        if self.eat_kw("fn") {
+            let f = self.func(pos, None)?;
+            u.funcs.push(f);
+        } else if self.eat_kw("extern") {
+            let dll = self.plain_string("a DLL name, like extern \"kernel32.dll\" fn Sleep(ms int)")?;
+            // Optional second string: the exported symbol, when the local name differs.
+            let sym = if matches!(self.peek(), Tok::Str(_)) { Some(self.plain_string("a symbol name")?) } else { None };
+            if !self.eat_kw("fn") {
+                return self.err("expected 'fn' after the DLL name", "extern \"kernel32.dll\" fn Sleep(ms int)");
+            }
+            let mut f = self.func(pos, Some(dll))?;
+            if let Some(s) = sym {
+                f.sym = s;
+            }
+            u.funcs.push(f);
+        } else if self.eat_kw("struct") {
+            let name = self.ident()?;
+            self.expect_sym("{")?;
+            let mut fields = Vec::new();
+            loop {
+                while self.peek() == &Tok::Newline || self.is_sym(",") || self.is_sym(";") {
+                    self.next();
+                }
+                if self.eat_sym("}") {
+                    break;
+                }
+                let f = self.ident()?;
+                if self.is_sym(":") {
+                    return self.err("no ':' between a field name and its type", format!("write `{} <type>`", f));
+                }
+                fields.push((f, self.ty()?));
+            }
+            u.structs.push(StructDef { name, fields, pos });
+        } else if self.eat_kw("import") {
+            let path = self.plain_string("a path, like import \"std/http\"")?;
+            u.imports.push((path, pos));
+        } else if self.eat_kw("const") {
+            let name = self.ident()?;
+            self.expect_sym("=")?;
+            let e = self.expr()?;
+            u.consts.push((name, e));
+        } else if self.eat_kw("global") {
+            let name = self.ident()?;
+            let t = self.ty()?;
+            u.globals.push((name, t));
+        } else if self.eat_kw("test") {
+            let name = self.plain_string("a test name, like test \"adds\" { assert 1 + 1 == 2 }")?;
+            let body = self.block()?;
+            u.funcs.push(Func {
+                name: String::new(),
+                params: vec![],
+                ret: Type::Void,
+                fallible: true,
+                body,
+                pos,
+                is_test: true,
+                test_name: name,
+                ext: None,
+                sym: String::new(),
+                nslots: 0,
+            });
+        } else {
+            let fix = match self.peek() {
+                Tok::Ident(s) if s == "func" || s == "def" || s == "function" || s == "proc" => "functions start with `fn`: fn name(a int) int { ... }",
+                Tok::Ident(s) if s == "pub" || s == "export" || s == "public" || s == "static" => "there are no visibility modifiers; remove this word",
+                Tok::Ident(s) if s == "use" || s == "include" || s == "from" || s == "package" || s == "mod" => "use `import \"path\"`",
+                Tok::Ident(s) if s == "let" || s == "var" => "no global variables; use `const name = value` or pass values as parameters",
+                Tok::Ident(s) if s == "class" || s == "type" || s == "enum" || s == "interface" || s == "impl" || s == "trait" => "only `struct Name { field type }` and plain functions exist",
+                _ => "top level allows: fn, struct, const, import, extern, test",
+            };
+            return self.err(format!("unexpected {} at top level", self.describe()), fix);
+        }
+        Ok(())
+    }
+
+    fn plain_string(&mut self, what: &str) -> R<String> {
+        if let Tok::Str(parts) = self.peek() {
+            if let [Part::Lit(b)] = parts.as_slice() {
+                let s = String::from_utf8_lossy(b).to_string();
+                self.next();
+                return Ok(s);
+            }
+        }
+        self.err(format!("expected {}", what), "")
+    }
+
+    /// Parses a function after `fn`: `name(a int, b str) !int { ... }`.
+    fn func(&mut self, pos: Pos, ext: Option<String>) -> R<Func> {
+        let name = self.ident()?;
+        self.expect_sym("(")?;
+        let mut params = Vec::new();
+        while !self.is_sym(")") {
+            let p = self.ident()?;
+            if self.is_sym(":") {
+                return self.err("no ':' between a parameter name and its type", format!("write `{} <type>`; a full signature looks like `fn f(a int, b str) int` (no ':' and no '->')", p));
+            }
+            params.push((p, self.ty()?));
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        self.expect_sym(")")?;
+        if self.is_sym("->") || self.is_sym(":") {
+            return self.err("the return type follows ')' directly", "write `fn f(a int) int`, without '->' or ':'");
+        }
+        let fallible = self.eat_sym("!");
+        let ret = if self.is_sym("{") || self.peek() == &Tok::Newline || self.peek() == &Tok::Eof {
+            Type::Void
+        } else {
+            self.ty()?
+        };
+        let body = if ext.is_some() { Vec::new() } else { self.block()? };
+        let sym = name.clone();
+        Ok(Func { name, params, ret, fallible, body, pos, is_test: false, test_name: String::new(), ext, sym, nslots: 0 })
+    }
+
+    fn ty(&mut self) -> R<Type> {
+        if self.eat_sym("[") {
+            self.expect_sym("]")?;
+            return Ok(Type::Slice(Box::new(self.ty()?)));
+        }
+        if self.eat_sym("?") {
+            return Ok(Type::Opt(Box::new(self.ty()?)));
+        }
+        if self.is_sym("&") || self.is_sym("*") {
+            return self.err("no pointer or borrow types", "struct, slice and str values are already references; write the plain type");
+        }
+        if self.is_sym("!") {
+            return self.err("'!' is only allowed on a function return type", "write `fn f() !int`");
+        }
+        if !matches!(self.peek(), Tok::Ident(_)) {
+            return self.err(format!("expected a type, found {}", self.describe()), "types: int byte bool str []T ?T StructName");
+        }
+        let n = self.ident()?;
+        Ok(match n.as_str() {
+            "int" => Type::Int,
+            "byte" => Type::Byte,
+            "bool" => Type::Bool,
+            "str" => Type::Str,
+            "ptr" => Type::Ptr,
+            "i32" => Type::I32,
+            _ => Type::Struct(n),
+        })
+    }
+
+    fn block(&mut self) -> R<Vec<Stmt>> {
+        if !self.is_sym("{") {
+            return self.err(format!("expected '{{', found {}", self.describe()), "blocks always use braces");
+        }
+        self.next();
+        let saved = std::mem::replace(&mut self.no_struct, false);
+        let mut out = Vec::new();
+        loop {
+            self.skip_nl();
+            if self.eat_sym("}") {
+                break;
+            }
+            if self.peek() == &Tok::Eof {
+                return self.err("missing '}'", "");
+            }
+            out.push(self.stmt()?);
+            if !(self.peek() == &Tok::Newline || self.is_sym(";") || self.is_sym("}")) {
+                return self.err(format!("unexpected {} after statement", self.describe()), "put each statement on its own line");
+            }
+        }
+        self.no_struct = saved;
+        Ok(out)
+    }
+
+    fn cond(&mut self) -> R<Expr> {
+        let saved = std::mem::replace(&mut self.no_struct, true);
+        let e = self.expr();
+        self.no_struct = saved;
+        e
+    }
+
+    fn stmt(&mut self) -> R<Stmt> {
+        let pos = self.pos();
+        let kind = if self.eat_kw("if") {
+            self.if_stmt()?
+        } else if self.eat_kw("while") {
+            let c = self.cond()?;
+            SK::While(c, self.block()?)
+        } else if self.eat_kw("for") {
+            self.for_stmt()?
+        } else if self.eat_kw("return") {
+            if self.peek() == &Tok::Newline || self.is_sym("}") || self.is_sym(";") {
+                SK::Return(None)
+            } else {
+                SK::Return(Some(self.expr()?))
+            }
+        } else if self.eat_kw("fail") {
+            SK::Fail(self.expr()?)
+        } else if self.eat_kw("break") {
+            SK::Break
+        } else if self.eat_kw("continue") {
+            SK::Continue
+        } else if self.eat_kw("assert") {
+            SK::Assert(self.expr()?)
+        } else if self.eat_kw("var") {
+            let name = self.ident()?;
+            if self.is_sym("=") || self.is_sym(":=") {
+                return self.err("`var` needs a type", format!("write `{} := value`, or `var {} <type> = value`", name, name));
+            }
+            let t = self.ty()?;
+            self.expect_sym("=")?;
+            SK::Let(name, Some(t), self.expr()?, 0)
+        } else {
+            if (self.is_ident("let") || self.is_ident("mut") || self.is_ident("auto") || self.is_ident("val"))
+                && matches!(self.peek_at(1), Tok::Ident(_))
+            {
+                return self.err("variables are declared with `:=`", "write `name := value`");
+            }
+            if self.is_kw("else") {
+                return self.err("`else` without a matching `if`", "put `else` on the same line as the closing '}' of the if block");
+            }
+            let e = self.expr()?;
+            if self.eat_sym(":=") {
+                let name = match e.kind {
+                    EK::Ident(n) => n,
+                    _ => return Err(Diag::new(pos, "E001", "left side of `:=` must be a new variable name", "use `=` to assign to a field or element")),
+                };
+                SK::Let(name, None, self.expr()?, 0)
+            } else if self.eat_sym("=") {
+                SK::Assign(e, self.expr()?)
+            } else if let Some(op) = ["+=", "-=", "*=", "/="].iter().find(|s| self.is_sym(s)) {
+                self.next();
+                let op: &'static str = match *op {
+                    "+=" => "+",
+                    "-=" => "-",
+                    "*=" => "*",
+                    _ => "/",
+                };
+                let rhs = self.expr()?;
+                let value = Expr::new(EK::Binary(op, Box::new(e.clone()), Box::new(rhs)), pos);
+                SK::Assign(e, value)
+            } else if self.is_sym(":") {
+                return self.err("unexpected ':'", "typed declaration is `var name <type> = value`; untyped is `name := value`");
+            } else {
+                SK::Expr(e)
+            }
+        };
+        Ok(Stmt { kind, pos })
+    }
+
+    fn if_stmt(&mut self) -> R<SK> {
+        let bind = if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Sym(":=")) {
+            let n = self.ident()?;
+            self.next();
+            Some(n)
+        } else {
+            None
+        };
+        let c = self.cond()?;
+        let then = self.block()?;
+        // `else` may sit on the line after the closing brace.
+        let save = self.i;
+        while self.peek() == &Tok::Newline {
+            self.next();
+        }
+        let els = if self.eat_kw("else") {
+            if self.is_kw("if") {
+                let pos = self.pos();
+                self.next();
+                vec![Stmt { kind: self.if_stmt()?, pos }]
+            } else {
+                self.block()?
+            }
+        } else {
+            self.i = save;
+            Vec::new()
+        };
+        Ok(match bind {
+            Some(n) => SK::IfLet(n, 0, c, then, els),
+            None => SK::If(c, then, els),
+        })
+    }
+
+    fn for_stmt(&mut self) -> R<SK> {
+        if self.is_sym("(") {
+            return self.err("C-style for loops do not exist", "write `for i in 0..n { }` or `while cond { }`");
+        }
+        let first = self.ident()?;
+        let second = if self.eat_sym(",") { Some(self.ident()?) } else { None };
+        if !self.eat_kw("in") {
+            return self.err("expected 'in'", "write `for x in items { }`, `for i, x in items { }` or `for i in 0..n { }`");
+        }
+        let saved = std::mem::replace(&mut self.no_struct, true);
+        let a = self.bin(0);
+        let r = (|| {
+            let a = a?;
+            if self.eat_sym("..") {
+                let b = self.bin(0)?;
+                if second.is_some() {
+                    return self.err("a range loop has a single variable", "write `for i in 0..n { }`");
+                }
+                Ok((a, Some(b)))
+            } else {
+                Ok((a, None))
+            }
+        })();
+        self.no_struct = saved;
+        let (a, b) = r?;
+        let body = self.block()?;
+        Ok(match b {
+            Some(b) => SK::ForRange(first, 0, a, b, 0, body),
+            None => match second {
+                Some(x) => SK::ForEach(Some(first), x, a, [0; 3], body),
+                None => SK::ForEach(None, first, a, [0; 3], body),
+            },
+        })
+    }
+
+    pub fn expr(&mut self) -> R<Expr> {
+        let mut e = self.bin(0)?;
+        loop {
+            let pos = self.pos();
+            if self.eat_kw("or") {
+                let d = self.bin(0)?;
+                e = Expr::new(EK::Or(Box::new(e), Box::new(d), false), pos);
+            } else if self.eat_kw("catch") {
+                let name = self.ident()?;
+                let body = self.block()?;
+                e = Expr::new(EK::Catch(Box::new(e), name, 0, body), pos);
+            } else {
+                return Ok(e);
+            }
+        }
+    }
+
+    fn bin(&mut self, level: usize) -> R<Expr> {
+        const LEVELS: &[&[&str]] = &[
+            &["||"],
+            &["&&"],
+            &["==", "!=", "<", "<=", ">", ">="],
+            &["+", "-", "|", "^"],
+            &["*", "/", "%", "<<", ">>", "&"],
+        ];
+        if level == LEVELS.len() {
+            return self.unary();
+        }
+        let mut l = self.bin(level + 1)?;
+        loop {
+            let pos = self.pos();
+            let op = match self.peek() {
+                Tok::Sym(s) => LEVELS[level].iter().find(|o| *o == s).copied(),
+                Tok::Ident(s) if s == "and" && level == 1 => return self.err("logical and is `&&`", "replace `and` with `&&`"),
+                Tok::Ident(s) if s == "not" => return self.err("logical not is `!`", "replace `not x` with `!x`"),
+                _ => None,
+            };
+            let Some(op) = op else { return Ok(l) };
+            self.next();
+            let r = self.bin(level + 1)?;
+            l = Expr::new(EK::Binary(op, Box::new(l), Box::new(r)), pos);
+        }
+    }
+
+    fn unary(&mut self) -> R<Expr> {
+        let pos = self.pos();
+        if self.eat_sym("-") {
+            let e = self.unary()?;
+            if let EK::Int(v) = e.kind {
+                return Ok(Expr::new(EK::Int(v.wrapping_neg()), pos));
+            }
+            return Ok(Expr::new(EK::Unary("-", Box::new(e)), pos));
+        }
+        if self.eat_sym("!") {
+            let e = self.unary()?;
+            return Ok(Expr::new(EK::Unary("!", Box::new(e)), pos));
+        }
+        if self.is_sym("&") || self.is_sym("*") {
+            return self.err("no address-of or dereference operators", "struct, slice and str values are already references; use the value directly");
+        }
+        self.postfix()
+    }
+
+    fn postfix(&mut self) -> R<Expr> {
+        let mut e = self.primary()?;
+        loop {
+            let pos = self.pos();
+            if self.eat_sym(".") {
+                let name = self.ident()?;
+                if self.is_sym("(") {
+                    return self.err(
+                        format!("no methods: '{}' cannot be called with a dot", name),
+                        format!("call a plain function: `{}(value, ...)`", name),
+                    );
+                }
+                e = Expr::new(EK::Field(Box::new(e), name, 0), pos);
+            } else if self.is_sym("[") {
+                self.next();
+                let saved = std::mem::replace(&mut self.no_struct, false);
+                let r = self.index(e, pos);
+                self.no_struct = saved;
+                e = r?;
+            } else if self.eat_sym("?") {
+                e = Expr::new(EK::Try(Box::new(e)), pos);
+            } else {
+                return Ok(e);
+            }
+        }
+    }
+
+    fn index(&mut self, obj: Expr, pos: Pos) -> R<Expr> {
+        let lo = if self.is_sym("..") { Expr::new(EK::Int(0), pos) } else { self.bin(0)? };
+        let e = if self.eat_sym("..") {
+            let hi = if self.is_sym("]") { None } else { Some(Box::new(self.bin(0)?)) };
+            Expr::new(EK::Range(Box::new(obj), Box::new(lo), hi), pos)
+        } else if self.is_sym(":") {
+            return self.err("slices use '..'", "write `s[a..b]`");
+        } else {
+            Expr::new(EK::Index(Box::new(obj), Box::new(lo)), pos)
+        };
+        self.expect_sym("]")?;
+        Ok(e)
+    }
+
+    fn args(&mut self) -> R<Vec<Expr>> {
+        let saved = std::mem::replace(&mut self.no_struct, false);
+        let r = (|| {
+            let mut args = Vec::new();
+            while !self.is_sym(")") {
+                args.push(self.expr()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            self.expect_sym(")")?;
+            Ok(args)
+        })();
+        self.no_struct = saved;
+        r
+    }
+
+    fn primary(&mut self) -> R<Expr> {
+        let pos = self.pos();
+        let t = self.next();
+        let kind = match t.tok {
+            Tok::Int(v) => EK::Int(v),
+            Tok::Kw("true") => EK::Bool(true),
+            Tok::Kw("false") => EK::Bool(false),
+            Tok::Kw("none") => EK::None,
+            Tok::Str(parts) => {
+                if let [Part::Lit(b)] = parts.as_slice() {
+                    EK::Str(b.clone())
+                } else {
+                    let mut out = Vec::new();
+                    for p in parts {
+                        match p {
+                            Part::Lit(b) => out.push(Expr::new(EK::Str(b), pos)),
+                            Part::Code(tokens) => {
+                                let mut sub = Parser { t: tokens, i: 0, no_struct: false };
+                                let e = sub.expr()?;
+                                if !matches!(sub.peek(), Tok::Newline | Tok::Eof) {
+                                    return sub.err("unexpected text inside ${ }", "put a single expression inside ${ }");
+                                }
+                                out.push(e);
+                            }
+                        }
+                    }
+                    EK::Interp(out)
+                }
+            }
+            Tok::Sym("(") => {
+                let saved = std::mem::replace(&mut self.no_struct, false);
+                let e = self.expr();
+                self.no_struct = saved;
+                let e = e?;
+                self.expect_sym(")")?;
+                return Ok(e);
+            }
+            Tok::Sym("[") => {
+                if self.is_sym("]") {
+                    return self.err("an empty list needs a type", "write `make([]int, 0)` with the element type you need");
+                }
+                let saved = std::mem::replace(&mut self.no_struct, false);
+                let r = (|| {
+                    let mut items = Vec::new();
+                    while !self.is_sym("]") {
+                        items.push(self.expr()?);
+                        if !self.eat_sym(",") {
+                            break;
+                        }
+                    }
+                    self.expect_sym("]")?;
+                    Ok(items)
+                })();
+                self.no_struct = saved;
+                EK::ArrayLit(r?)
+            }
+            Tok::Ident(name) => {
+                if name == "make" && self.is_sym("(") {
+                    self.next();
+                    let t = self.ty()?;
+                    self.expect_sym(",")?;
+                    let n = self.expr()?;
+                    self.expect_sym(")")?;
+                    EK::Make(t, Box::new(n))
+                } else if self.eat_sym("(") {
+                    EK::Call(name, self.args()?)
+                } else if self.is_sym("{") && !self.no_struct && name.as_bytes()[0].is_ascii_uppercase() {
+                    self.next();
+                    let mut fields = Vec::new();
+                    loop {
+                        while self.peek() == &Tok::Newline || self.is_sym(",") {
+                            self.next();
+                        }
+                        if self.eat_sym("}") {
+                            break;
+                        }
+                        let f = self.ident()?;
+                        if !self.eat_sym(":") {
+                            return self.err("struct fields are written `name: value`", format!("write `{}{{{}: value}}`", name, f));
+                        }
+                        fields.push((f, 0, self.expr()?));
+                    }
+                    EK::StructLit(name, fields)
+                } else if name == "null" || name == "nil" || name == "None" || name == "nullptr" {
+                    return Err(Diag::new(pos, "E001", format!("'{}' does not exist", name), "the empty optional is `none`"));
+                } else {
+                    EK::Ident(name)
+                }
+            }
+            _ => {
+                self.i = self.i.saturating_sub(1);
+                if self.t[self.i].pos != pos {
+                    self.i += 1;
+                }
+                return Err(Diag::new(pos, "E001", format!("expected an expression, found {}", describe_tok(&t.tok)), ""));
+            }
+        };
+        Ok(Expr::new(kind, pos))
+    }
+}
+
+fn describe_tok(t: &Tok) -> String {
+    match t {
+        Tok::Int(v) => format!("number {}", v),
+        Tok::Str(_) => "string".into(),
+        Tok::Ident(s) => format!("'{}'", s),
+        Tok::Kw(s) => format!("keyword '{}'", s),
+        Tok::Sym(s) => format!("'{}'", s),
+        Tok::Newline => "end of line".into(),
+        Tok::Eof => "end of file".into(),
+    }
+}
