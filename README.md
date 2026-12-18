@@ -423,6 +423,7 @@ std/                 standard library, written in Paxel and embedded in the comp
 examples/            hello.pxl, primes.pxl, shapes.pxl, site.pxl
 tests/               language test suites (core, types, text, habits, memory, library, functions)
 docs/REFERENCE.md    long form of the specification, printed by `paxel spec full`
+editors/             syntax highlighting for VS Code and Vim, with a problem matcher for compiler errors
 docs/MODULES.md      functions of the extra standard modules
 docs/LINUX.md        the Linux target: how to build and run, what differs
 docs/RESEARCH.md     literature reviews on code generation, memory and models, with the decisions taken
