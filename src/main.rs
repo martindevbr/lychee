@@ -12,7 +12,7 @@ use ast::*;
 use diag::{Diag, Pos};
 use std::path::{Path, PathBuf};
 
-const VERSION: &str = "0.1.0";
+const VERSION: &str = "0.2.0";
 const PRELUDE: &str = include_str!("../std/prelude.pxl");
 const STD: &[(&str, &str)] = &[("std/http", include_str!("../std/http.pxl")), ("std/fs", include_str!("../std/fs.pxl"))];
 const SPEC: &str = include_str!("../SPEC.md");
@@ -22,7 +22,7 @@ const USAGE: &str = "paxel <command> [file.pxl] [options]
   run <file> [args...]        compile and run
   test <file>                 compile and run the test blocks
   check <file>                report errors without building
-  summary <file>              print signatures only (cheap context for an AI)
+  summary <file|module>       print signatures only: a file, std/http, std/fs or core
   spec                        print the language specification
   version                     print the compiler version
 options: --json  diagnostics as JSON lines";
@@ -41,18 +41,18 @@ struct Loader {
 }
 
 impl Loader {
-    fn add(&mut self, name: &str, src: &str, trusted: bool, dir: Option<&Path>) -> Result<(), Diag> {
+    fn add(&mut self, name: &str, src: &str, trusted: bool, dir: Option<&Path>) -> Result<(), Vec<Diag>> {
         let file = self.prog.files.len() as u16;
         self.prog.files.push(name.to_string());
         self.prog.trusted.push(trusted);
-        let tokens = lexer::lex(src.as_bytes(), file, 1, 1)?;
+        let tokens = lexer::lex(src.as_bytes(), file, 1, 1).map_err(|d| vec![d])?;
         let unit = parser::parse(tokens)?;
         for (path, pos) in &unit.imports {
             self.import(path, *pos, dir)?;
         }
         if !trusted && !unit.globals.is_empty() {
             let pos = Pos { file, line: 1, col: 1 };
-            return Err(Diag::new(pos, "E050", "`global` is reserved for the standard library", "pass state through parameters or struct fields"));
+            return Err(vec![Diag::new(pos, "E050", "`global` is reserved for the standard library", "pass state through parameters or struct fields")]);
         }
         for mut f in unit.funcs {
             if f.is_test {
@@ -62,12 +62,13 @@ impl Loader {
             self.prog.funcs.push(f);
         }
         self.prog.structs.extend(unit.structs);
+        self.prog.enums.extend(unit.enums);
         self.prog.consts.extend(unit.consts);
         self.prog.globals.extend(unit.globals);
         Ok(())
     }
 
-    fn import(&mut self, path: &str, pos: Pos, dir: Option<&Path>) -> Result<(), Diag> {
+    fn import(&mut self, path: &str, pos: Pos, dir: Option<&Path>) -> Result<(), Vec<Diag>> {
         let key = path.trim_end_matches(".pxl");
         if let Some((name, src)) = STD.iter().find(|s| s.0 == key) {
             if !self.seen.iter().any(|s| s == name) {
@@ -78,7 +79,7 @@ impl Loader {
         }
         if key.starts_with("std/") {
             let list: Vec<&str> = STD.iter().map(|s| s.0).collect();
-            return Err(Diag::new(pos, "E002", format!("unknown standard module '{}'", path), format!("available: {}", list.join(", "))));
+            return Err(vec![Diag::new(pos, "E002", format!("unknown standard module '{}'", path), format!("available: {}", list.join(", ")))]);
         }
         let mut full: PathBuf = dir.unwrap_or(Path::new(".")).join(path);
         if full.extension().is_none() {
@@ -90,7 +91,7 @@ impl Loader {
         }
         self.seen.push(id);
         let src = std::fs::read_to_string(&full)
-            .map_err(|_| Diag::new(pos, "E002", format!("cannot read '{}'", full.display()), "import paths are relative to the importing file"))?;
+            .map_err(|_| vec![Diag::new(pos, "E002", format!("cannot read '{}'", full.display()), "import paths are relative to the importing file")])?;
         let display = full.to_string_lossy().replace('\\', "/");
         let parent = full.parent().map(|p| p.to_path_buf());
         self.add(&display, &src, false, parent.as_deref())
@@ -133,7 +134,7 @@ struct Failure {
 
 fn compile(path: &str, mode: Mode) -> Result<Vec<u8>, Failure> {
     let mut l = Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new() };
-    let fail = |l: &Loader, d: Diag| Failure { diags: vec![d], files: l.prog.files.clone() };
+    let fail = |l: &Loader, diags: Vec<Diag>| Failure { diags, files: l.prog.files.clone() };
     if let Err(d) = l.add("std/prelude", PRELUDE, true, None) {
         return Err(fail(&l, d));
     }
@@ -142,7 +143,7 @@ fn compile(path: &str, mode: Mode) -> Result<Vec<u8>, Failure> {
         Err(e) => {
             l.prog.files.push(path.to_string());
             let d = Diag::new(Pos { file: 1, line: 1, col: 1 }, "E002", format!("cannot read file: {}", e), "");
-            return Err(fail(&l, d));
+            return Err(fail(&l, vec![d]));
         }
     };
     let dir = Path::new(path).parent().map(|p| p.to_path_buf());
@@ -152,7 +153,7 @@ fn compile(path: &str, mode: Mode) -> Result<Vec<u8>, Failure> {
     }
     let entry = match entry_source(&l, mode) {
         Ok(s) => s,
-        Err(d) => return Err(fail(&l, d)),
+        Err(d) => return Err(fail(&l, vec![d])),
     };
     if let Err(d) = l.add("<entry>", &entry, true, None) {
         return Err(fail(&l, d));
@@ -177,11 +178,20 @@ fn report(f: &Failure, json: bool) {
 
 fn summary(path: &str) -> Result<String, Failure> {
     let files = vec![path.replace('\\', "/")];
-    let src = std::fs::read_to_string(path).map_err(|e| Failure {
-        diags: vec![Diag::new(Pos { file: 0, line: 1, col: 1 }, "E002", format!("cannot read file: {}", e), "")],
-        files: files.clone(),
-    })?;
-    let unit = lexer::lex(src.as_bytes(), 0, 1, 1).and_then(parser::parse).map_err(|d| Failure { diags: vec![d], files: files.clone() })?;
+    // Standard modules are embedded: `paxel summary std/http`, `paxel summary core`.
+    let key = path.trim_end_matches(".pxl");
+    let embedded = if key == "core" || key == "std/prelude" { Some(PRELUDE) } else { STD.iter().find(|s| s.0 == key).map(|s| s.1) };
+    let src = match embedded {
+        Some(s) => s.to_string(),
+        None => std::fs::read_to_string(path).map_err(|e| Failure {
+            diags: vec![Diag::new(Pos { file: 0, line: 1, col: 1 }, "E002", format!("cannot read file: {}", e), "")],
+            files: files.clone(),
+        })?,
+    };
+    let unit = lexer::lex(src.as_bytes(), 0, 1, 1)
+        .map_err(|d| vec![d])
+        .and_then(parser::parse)
+        .map_err(|diags| Failure { diags, files: files.clone() })?;
     let mut out = String::new();
     for (p, _) in &unit.imports {
         out.push_str(&format!("import \"{}\"\n", p));
@@ -199,9 +209,27 @@ fn summary(path: &str) -> Result<String, Failure> {
         let fs: Vec<String> = s.fields.iter().map(|f| format!("{} {}", f.0, f.1.show())).collect();
         out.push_str(&format!("struct {} {{ {} }}\n", s.name, fs.join(", ")));
     }
+    for e in &unit.enums {
+        let vs: Vec<String> = e
+            .variants
+            .iter()
+            .map(|v| {
+                if v.1.is_empty() {
+                    v.0.clone()
+                } else {
+                    let ts: Vec<String> = v.1.iter().map(|t| t.show()).collect();
+                    format!("{}({})", v.0, ts.join(", "))
+                }
+            })
+            .collect();
+        out.push_str(&format!("enum {} {{ {} }}\n", e.name, vs.join(", ")));
+    }
     for f in &unit.funcs {
         if f.is_test {
             out.push_str(&format!("test \"{}\"\n", f.test_name));
+            continue;
+        }
+        if embedded.is_some() && (f.name.starts_with("__") || f.ext.is_some()) {
             continue;
         }
         let ps: Vec<String> = f.params.iter().map(|p| format!("{} {}", p.0, p.1.show())).collect();

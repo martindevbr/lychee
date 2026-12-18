@@ -5,6 +5,7 @@ use crate::diag::{Diag, Pos};
 #[derive(Clone, Debug, PartialEq)]
 pub enum Tok {
     Int(i64),
+    Float(f64),
     Str(Vec<Part>),
     Ident(String),
     Kw(&'static str),
@@ -26,7 +27,7 @@ pub struct Token {
 }
 
 const KWS: &[&str] = &[
-    "fn", "struct", "extern", "import", "const", "global", "test", "if", "else", "while", "for", "in",
+    "fn", "struct", "enum", "match", "extern", "import", "const", "global", "test", "if", "else", "while", "for", "in",
     "return", "fail", "break", "continue", "assert", "var", "true", "false", "none", "catch", "or",
 ];
 
@@ -69,7 +70,7 @@ impl<'a> Lexer<'a> {
 
 fn ends_stmt(t: Option<&Token>) -> bool {
     match t.map(|t| &t.tok) {
-        Some(Tok::Int(_)) | Some(Tok::Str(_)) | Some(Tok::Ident(_)) => true,
+        Some(Tok::Int(_)) | Some(Tok::Float(_)) | Some(Tok::Str(_)) | Some(Tok::Ident(_)) => true,
         Some(Tok::Kw(k)) => matches!(*k, "return" | "break" | "continue" | "none" | "true" | "false"),
         Some(Tok::Sym(s)) => matches!(*s, ")" | "]" | "}" | "?" | "!"),
         _ => false,
@@ -106,7 +107,7 @@ pub fn lex(src: &[u8], file: u16, line: u32, col: u32) -> Result<Vec<Token>, Dia
             continue;
         }
         if c.is_ascii_digit() {
-            out.push(Token { tok: Tok::Int(number(&mut lx, pos)?), pos });
+            out.push(Token { tok: number(&mut lx, pos)?, pos });
             continue;
         }
         if is_ident_start(c) {
@@ -175,7 +176,8 @@ pub fn lex(src: &[u8], file: u16, line: u32, col: u32) -> Result<Vec<Token>, Dia
     Ok(out)
 }
 
-fn number(lx: &mut Lexer, pos: Pos) -> Result<i64, Diag> {
+fn number(lx: &mut Lexer, pos: Pos) -> Result<Tok, Diag> {
+    let start = lx.i;
     let mut v: i64 = 0;
     let overflow = || Diag::new(pos, "E001", "integer literal does not fit in 64 bits", "");
     if lx.peek(0) == b'0' && (lx.peek(1) == b'x' || lx.peek(1) == b'X') {
@@ -194,16 +196,42 @@ fn number(lx: &mut Lexer, pos: Pos) -> Result<i64, Diag> {
             }
             u = u * 16 + (c as char).to_digit(16).unwrap() as u64;
         }
-        return Ok(u as i64);
+        return Ok(Tok::Int(u as i64));
     }
     while !lx.done() && (lx.peek(0).is_ascii_digit() || lx.peek(0) == b'_') {
         let c = lx.bump();
         if c == b'_' {
             continue;
         }
-        v = v.checked_mul(10).and_then(|v| v.checked_add((c - b'0') as i64)).ok_or_else(overflow)?;
+        v = v.checked_mul(10).and_then(|v| v.checked_add((c - b'0') as i64)).unwrap_or(i64::MAX);
     }
-    Ok(v)
+    // A fraction needs a digit after the dot, so that `0..n` stays a range.
+    let fraction = lx.peek(0) == b'.' && lx.peek(1).is_ascii_digit();
+    let exponent = |lx: &Lexer, k: usize| {
+        (lx.peek(k) == b'e' || lx.peek(k) == b'E')
+            && (lx.peek(k + 1).is_ascii_digit() || ((lx.peek(k + 1) == b'-' || lx.peek(k + 1) == b'+') && lx.peek(k + 2).is_ascii_digit()))
+    };
+    if fraction || exponent(lx, 0) {
+        if fraction {
+            lx.bump();
+            while !lx.done() && lx.peek(0).is_ascii_digit() {
+                lx.bump();
+            }
+        }
+        if exponent(lx, 0) {
+            lx.bump();
+            lx.bump();
+            while !lx.done() && lx.peek(0).is_ascii_digit() {
+                lx.bump();
+            }
+        }
+        let text: String = lx.s[start..lx.i].iter().filter(|c| **c != b'_').map(|c| *c as char).collect();
+        return text.parse::<f64>().map(Tok::Float).map_err(|_| Diag::new(pos, "E001", "malformed number", ""));
+    }
+    if v == i64::MAX && lx.s[start..lx.i] != *b"9223372036854775807" {
+        return Err(overflow());
+    }
+    Ok(Tok::Int(v))
 }
 
 fn escape(c: u8, pos: Pos) -> Result<u8, Diag> {

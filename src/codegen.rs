@@ -29,6 +29,8 @@ struct Gen<'a> {
     fn_off: Vec<usize>,
     calls: Vec<(usize, usize)>,
     strs: HashMap<Vec<u8>, usize>,
+    /// Shared constant objects for enum variants without payload.
+    tags: HashMap<usize, usize>,
     global_off: Vec<usize>,
     /// Words currently pushed on the stack inside the function body.
     depth: i64,
@@ -54,6 +56,7 @@ pub fn generate(prog: &Program) -> Output {
         fn_off: vec![0; prog.funcs.len()],
         calls: Vec::new(),
         strs: HashMap::new(),
+        tags: HashMap::new(),
         global_off: Vec::new(),
         depth: 0,
         nparams: 0,
@@ -66,7 +69,20 @@ pub fn generate(prog: &Program) -> Output {
     };
     for (i, f) in prog.funcs.iter().enumerate() {
         g.index.insert(&f.name, i);
-        if let Some(dll) = &f.ext {
+    }
+    // Keep only what the program can reach from its entry point.
+    let mut live = vec![false; prog.funcs.len()];
+    let mut work: Vec<usize> = ["__entry", "__trap", "__alloc"].iter().filter_map(|n| g.index.get(n).copied()).collect();
+    while let Some(i) = work.pop() {
+        if std::mem::replace(&mut live[i], true) {
+            continue;
+        }
+        let mut names = Vec::new();
+        calls_in_stmts(&prog.funcs[i].body, &mut names);
+        work.extend(names.iter().filter_map(|n| g.index.get(n.as_str()).copied()));
+    }
+    for (i, f) in prog.funcs.iter().enumerate() {
+        if let (true, Some(dll)) = (live[i], &f.ext) {
             g.import_of.insert(i, g.imports.len());
             g.imports.push((dll.clone(), f.sym.clone()));
         }
@@ -82,7 +98,7 @@ pub fn generate(prog: &Program) -> Output {
     g.calls.push((g.code.len(), entry));
     g.emit(&[0, 0, 0, 0, 0xCC]);
     for (i, f) in prog.funcs.iter().enumerate() {
-        if f.ext.is_none() {
+        if f.ext.is_none() && live[i] {
             g.fn_off[i] = g.code.len();
             g.func(f);
         }
@@ -447,6 +463,32 @@ impl<'a> Gen<'a> {
                 self.land(ok);
             }
             SK::Expr(e) => self.expr(e),
+            SK::Match(e, arms, els, tmp) => {
+                self.expr(e);
+                self.store(*tmp);
+                let mut ends = Vec::new();
+                for arm in arms {
+                    self.load(*tmp);
+                    self.emit(&[0x48, 0x8B, 0x00, 0x48, 0x3D]);
+                    self.emit32(arm.tag as i32);
+                    let next = self.jnz();
+                    for (i, (_, slot)) in arm.binds.iter().enumerate() {
+                        self.load(*tmp);
+                        self.emit(&[0x48, 0x8B, 0x80]);
+                        self.emit32(8 * (i as i32 + 1));
+                        self.store(*slot);
+                    }
+                    self.block(&arm.body);
+                    ends.push(self.jmp());
+                    self.land(next);
+                }
+                if let Some(b) = els {
+                    self.block(b);
+                }
+                for at in ends {
+                    self.land(at);
+                }
+            }
         }
     }
 
@@ -519,6 +561,18 @@ impl<'a> Gen<'a> {
                 }
             }
             "__addr" | "__as_str" | "__as_bytes" => self.expr(&args[0]),
+            "__i2f" => {
+                self.expr(&args[0]);
+                self.emit(&[0xF2, 0x48, 0x0F, 0x2A, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0]);
+            }
+            "__f2i" => {
+                self.expr(&args[0]);
+                self.emit(&[0x66, 0x48, 0x0F, 0x6E, 0xC0, 0xF2, 0x48, 0x0F, 0x2C, 0xC0]);
+            }
+            "__sqrt" => {
+                self.expr(&args[0]);
+                self.emit(&[0x66, 0x48, 0x0F, 0x6E, 0xC0, 0xF2, 0x0F, 0x51, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0]);
+            }
             "__copy" => {
                 // rep movsb needs rdi/rsi/rcx; rsi and rdi are callee-saved, so park them in r8/r9.
                 self.expr(&args[0]);
@@ -539,6 +593,45 @@ impl<'a> Gen<'a> {
     fn expr(&mut self, e: &'a Expr) {
         match &e.kind {
             EK::Int(v) => self.const_rax(*v),
+            EK::Float(v) => self.const_rax(v.to_bits() as i64),
+            EK::EnumLit(tag, args) => {
+                if args.is_empty() {
+                    let off = match self.tags.get(tag) {
+                        Some(o) => *o,
+                        None => {
+                            while self.data.len() % 8 != 0 {
+                                self.data.push(0);
+                            }
+                            let o = self.data.len();
+                            self.data.extend_from_slice(&(*tag as u64).to_le_bytes());
+                            self.tags.insert(*tag, o);
+                            o
+                        }
+                    };
+                    self.rip_data(&[0x48, 0x8D, 0x05], off);
+                } else {
+                    self.alloc_words(args.len() as i64 + 1);
+                    self.emit(&[0x48, 0xC7, 0x00]);
+                    self.emit32(*tag as i32);
+                    self.push();
+                    for (i, a) in args.iter().enumerate() {
+                        self.expr(a);
+                        self.emit(&[0x48, 0x8B, 0x0C, 0x24, 0x48, 0x89, 0x81]);
+                        self.emit32(8 * (i as i32 + 1));
+                    }
+                    self.pop_rax();
+                }
+            }
+            EK::MapOr(slot, d) => {
+                self.expr(slot);
+                self.test_rax();
+                let miss = self.jz();
+                self.emit(&[0x48, 0x8B, 0x00]);
+                let end = self.jmp();
+                self.land(miss);
+                self.expr(d);
+                self.land(end);
+            }
             EK::Bool(b) => self.const_rax(*b as i64),
             EK::None => self.const_rax(0),
             EK::Str(s) => {
@@ -613,7 +706,10 @@ impl<'a> Gen<'a> {
             }
             EK::Unary(op, x) => {
                 self.expr(x);
-                if *op == "-" {
+                if *op == "-" && x.ty == Type::Float {
+                    // Flip the sign bit.
+                    self.emit(&[0x48, 0xB9, 0, 0, 0, 0, 0, 0, 0, 0x80, 0x48, 0x31, 0xC8]);
+                } else if *op == "-" {
                     self.emit(&[0x48, 0xF7, 0xD8]);
                 } else {
                     self.emit(&[0x48, 0x83, 0xF0, 0x01]);
@@ -679,6 +775,37 @@ impl<'a> Gen<'a> {
             self.land(short);
             return;
         }
+        if l.ty == Type::Float {
+            // Floats travel as bit patterns in rax; compute in xmm0 (left) and xmm1 (right).
+            self.expr(l);
+            self.push();
+            self.expr(r);
+            self.emit(&[0x66, 0x48, 0x0F, 0x6E, 0xC8]);
+            self.pop_rax();
+            self.emit(&[0x66, 0x48, 0x0F, 0x6E, 0xC0]);
+            let arith = match op {
+                "+" => Some(0x58),
+                "-" => Some(0x5C),
+                "*" => Some(0x59),
+                "/" => Some(0x5E),
+                _ => None,
+            };
+            if let Some(code) = arith {
+                self.emit(&[0xF2, 0x0F, code, 0xC1, 0x66, 0x48, 0x0F, 0x7E, 0xC0]);
+                return;
+            }
+            // Comparisons are false when either side is NaN, except `!=`.
+            match op {
+                "<" => self.emit(&[0x66, 0x0F, 0x2E, 0xC8, 0x0F, 0x97, 0xC0]),
+                "<=" => self.emit(&[0x66, 0x0F, 0x2E, 0xC8, 0x0F, 0x93, 0xC0]),
+                ">" => self.emit(&[0x66, 0x0F, 0x2E, 0xC1, 0x0F, 0x97, 0xC0]),
+                ">=" => self.emit(&[0x66, 0x0F, 0x2E, 0xC1, 0x0F, 0x93, 0xC0]),
+                "==" => self.emit(&[0x66, 0x0F, 0x2E, 0xC1, 0x0F, 0x94, 0xC0, 0x0F, 0x9B, 0xC1, 0x20, 0xC8]),
+                _ => self.emit(&[0x66, 0x0F, 0x2E, 0xC1, 0x0F, 0x95, 0xC0, 0x0F, 0x9A, 0xC1, 0x08, 0xC8]),
+            }
+            self.emit(&[0x0F, 0xB6, 0xC0]);
+            return;
+        }
         self.expr(l);
         self.push();
         self.expr(r);
@@ -726,6 +853,85 @@ impl<'a> Gen<'a> {
                 self.emit(&[0x48, 0x39, 0xC8, 0x0F, cc, 0xC0, 0x0F, 0xB6, 0xC0]);
             }
         }
+    }
+}
+
+fn calls_in_stmts<'a>(body: &'a [Stmt], out: &mut Vec<&'a String>) {
+    for s in body {
+        match &s.kind {
+            SK::Let(_, _, e, _) | SK::Fail(e) | SK::Assert(e) | SK::Expr(e) => calls_in_expr(e, out),
+            SK::Assign(a, b) => {
+                calls_in_expr(a, out);
+                calls_in_expr(b, out);
+            }
+            SK::If(c, a, b) | SK::IfLet(_, _, c, a, b) => {
+                calls_in_expr(c, out);
+                calls_in_stmts(a, out);
+                calls_in_stmts(b, out);
+            }
+            SK::While(c, b) | SK::ForEach(_, _, c, _, b) => {
+                calls_in_expr(c, out);
+                calls_in_stmts(b, out);
+            }
+            SK::ForRange(_, _, lo, hi, _, b) => {
+                calls_in_expr(lo, out);
+                calls_in_expr(hi, out);
+                calls_in_stmts(b, out);
+            }
+            SK::Return(e) => {
+                if let Some(e) = e {
+                    calls_in_expr(e, out);
+                }
+            }
+            SK::Match(e, arms, els, _) => {
+                calls_in_expr(e, out);
+                for a in arms {
+                    calls_in_stmts(&a.body, out);
+                }
+                if let Some(b) = els {
+                    calls_in_stmts(b, out);
+                }
+            }
+            SK::Break | SK::Continue => {}
+        }
+    }
+}
+
+fn calls_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a String>) {
+    match &e.kind {
+        EK::Call(n, args) => {
+            out.push(n);
+            for a in args {
+                calls_in_expr(a, out);
+            }
+        }
+        EK::Interp(xs) | EK::ArrayLit(xs) | EK::EnumLit(_, xs) => {
+            for x in xs {
+                calls_in_expr(x, out);
+            }
+        }
+        EK::Make(_, x) | EK::Field(x, _, _) | EK::Unary(_, x) | EK::Try(x) | EK::Len(x) | EK::Cast(x) | EK::DataPtr(x) => calls_in_expr(x, out),
+        EK::Index(a, b) | EK::Binary(_, a, b) | EK::Or(a, b, _) | EK::MapOr(a, b) => {
+            calls_in_expr(a, out);
+            calls_in_expr(b, out);
+        }
+        EK::Range(a, b, c) => {
+            calls_in_expr(a, out);
+            calls_in_expr(b, out);
+            if let Some(c) = c {
+                calls_in_expr(c, out);
+            }
+        }
+        EK::StructLit(_, fields) => {
+            for f in fields {
+                calls_in_expr(&f.2, out);
+            }
+        }
+        EK::Catch(x, _, _, body) => {
+            calls_in_expr(x, out);
+            calls_in_stmts(body, out);
+        }
+        EK::Int(_) | EK::Float(_) | EK::Str(_) | EK::Bool(_) | EK::None | EK::Ident(_) | EK::Local(_) | EK::Global(_) => {}
     }
 }
 

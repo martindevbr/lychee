@@ -411,3 +411,200 @@ fn sort_strs(xs []str) {
 		gap = gap / 2
 	}
 }
+
+// ---- maps: insertion-ordered hash table ----
+// Header words: len, keys, vals, table, capacity, table capacity, key kind (0 int, 1 str).
+
+fn __map_new(kind int) int {
+	m := __alloc(56)
+	__st(m + 8, __alloc(64))
+	__st(m + 16, __alloc(64))
+	__st(m + 24, __alloc(128))
+	__st(m + 32, 8)
+	__st(m + 40, 16)
+	__st(m + 48, kind)
+	return m
+}
+
+fn __map_hash(kind int, k int) int {
+	if kind == 0 {
+		x := k * -7046029254386353131
+		return x ^ (x >> 29)
+	}
+	h := -3750763034362895579
+	for c in __as_str(k) { h = (h ^ c) * 1099511628211 }
+	return h ^ (h >> 29)
+}
+
+fn __map_keq(kind int, a int, b int) bool {
+	if kind == 0 { return a == b }
+	return __as_str(a) == __as_str(b)
+}
+
+// Address of the value stored for k, or 0 when the key is absent.
+fn __map_slot(m int, k int) int {
+	kind := __ld(m + 48)
+	mask := __ld(m + 40) - 1
+	tab := __ld(m + 24)
+	keys := __ld(m + 8)
+	i := __map_hash(kind, k) & mask
+	while true {
+		e := __ld(tab + i * 8)
+		if e == 0 { return 0 }
+		if __map_keq(kind, __ld(keys + (e - 1) * 8), k) { return __ld(m + 16) + (e - 1) * 8 }
+		i = (i + 1) & mask
+	}
+}
+
+fn __map_get(m int, k int, where str) int {
+	p := __map_slot(m, k)
+	if p == 0 { __trap("key not found in map", where) }
+	return __ld(p)
+}
+
+fn __map_has(m int, k int) bool {
+	return __map_slot(m, k) != 0
+}
+
+fn __map_rehash(m int, tcap int) {
+	tab := __alloc(tcap * 8)
+	kind := __ld(m + 48)
+	keys := __ld(m + 8)
+	mask := tcap - 1
+	for e in 0..__ld(m) {
+		i := __map_hash(kind, __ld(keys + e * 8)) & mask
+		while __ld(tab + i * 8) != 0 { i = (i + 1) & mask }
+		__st(tab + i * 8, e + 1)
+	}
+	__st(m + 24, tab)
+	__st(m + 40, tcap)
+}
+
+fn __map_set(m int, k int, v int) {
+	p := __map_slot(m, k)
+	if p != 0 {
+		__st(p, v)
+		return
+	}
+	n := __ld(m)
+	room := __ld(m + 32)
+	if n == room {
+		nk := __alloc(room * 16)
+		nv := __alloc(room * 16)
+		__copy(nk, __ld(m + 8), n * 8)
+		__copy(nv, __ld(m + 16), n * 8)
+		__st(m + 8, nk)
+		__st(m + 16, nv)
+		__st(m + 32, room * 2)
+		__map_rehash(m, room * 4)
+	}
+	__st(__ld(m + 8) + n * 8, k)
+	__st(__ld(m + 16) + n * 8, v)
+	__st(m, n + 1)
+	mask := __ld(m + 40) - 1
+	tab := __ld(m + 24)
+	i := __map_hash(__ld(m + 48), k) & mask
+	while __ld(tab + i * 8) != 0 { i = (i + 1) & mask }
+	__st(tab + i * 8, n + 1)
+}
+
+fn __map_del(m int, k int) {
+	p := __map_slot(m, k)
+	if p == 0 { return }
+	keys := __ld(m + 8)
+	vals := __ld(m + 16)
+	e := (p - vals) / 8
+	n := __ld(m)
+	__copy(keys + e * 8, keys + e * 8 + 8, (n - e - 1) * 8)
+	__copy(vals + e * 8, vals + e * 8 + 8, (n - e - 1) * 8)
+	__st(m, n - 1)
+	__map_rehash(m, __ld(m + 40))
+}
+
+fn __map_keys(m int) int {
+	n := __ld(m)
+	p := __alloc(16 + n * 8)
+	__st(p, n)
+	__st(p + 8, n)
+	__copy(p + 16, __ld(m + 8), n * 8)
+	return p
+}
+
+// ---- floats ----
+
+fn __ftoa(x float) str {
+	if x != x { return "nan" }
+	sign := ""
+	if x < 0.0 {
+		sign = "-"
+		x = 0.0 - x
+	}
+	if x - x != 0.0 { return sign + "inf" }
+	e := 0
+	if x != 0.0 && (x >= 1000000000000000.0 || x < 0.0001) {
+		while x >= 10.0 {
+			x = x / 10.0
+			e += 1
+		}
+		while x < 1.0 {
+			x = x * 10.0
+			e -= 1
+		}
+	}
+	whole := int(x)
+	frac := int((x - float(whole)) * 1000000.0 + 0.5)
+	if frac >= 1000000 {
+		whole += 1
+		frac -= 1000000
+	}
+	digits := str(frac)
+	while len(digits) < 6 { digits = "0" + digits }
+	n := 6
+	while n > 1 && digits[n - 1] == '0' { n -= 1 }
+	out := "${sign}${whole}.${digits[..n]}"
+	if e != 0 { out = "${out}e${e}" }
+	return out
+}
+
+fn parse_float(s str) !float {
+	n := len(s)
+	i := 0
+	neg := false
+	if n > 0 && s[0] == '-' {
+		neg = true
+		i = 1
+	}
+	v := 0.0
+	digits := 0
+	while i < n && s[i] >= '0' && s[i] <= '9' {
+		v = v * 10.0 + float(s[i] - 48)
+		i += 1
+		digits += 1
+	}
+	if i < n && s[i] == '.' {
+		i += 1
+		scale := 0.1
+		while i < n && s[i] >= '0' && s[i] <= '9' {
+			v = v + float(s[i] - 48) * scale
+			scale = scale / 10.0
+			i += 1
+			digits += 1
+		}
+	}
+	if digits == 0 { fail "not a number: '${s}'" }
+	if i < n && (s[i] == 'e' || s[i] == 'E') {
+		ex := parse_int(s[i + 1..])?
+		while ex > 0 {
+			v = v * 10.0
+			ex -= 1
+		}
+		while ex < 0 {
+			v = v / 10.0
+			ex += 1
+		}
+		i = n
+	}
+	if i != n { fail "not a number: '${s}'" }
+	if neg { return 0.0 - v }
+	return v
+}

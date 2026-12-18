@@ -13,15 +13,36 @@ pub struct Parser {
     no_struct: bool,
 }
 
-pub fn parse(tokens: Vec<Token>) -> R<Unit> {
+/// Parses a file. After a syntax error, parsing resumes at the next top-level item,
+/// so one run reports one error per broken item instead of only the first.
+pub fn parse(tokens: Vec<Token>) -> Result<Unit, Vec<Diag>> {
     let mut p = Parser { t: tokens, i: 0, no_struct: false };
     let mut u = Unit::default();
+    let mut diags = Vec::new();
     loop {
         p.skip_nl();
         if p.peek() == &Tok::Eof {
-            return Ok(u);
+            break;
         }
-        p.item(&mut u)?;
+        if let Err(d) = p.item(&mut u) {
+            diags.push(d);
+            if diags.len() >= 10 {
+                break;
+            }
+            p.no_struct = false;
+            loop {
+                p.next();
+                let at_item = matches!(p.peek(), Tok::Kw(k) if matches!(*k, "fn" | "struct" | "enum" | "const" | "import" | "extern" | "test"));
+                if p.peek() == &Tok::Eof || (at_item && p.pos().col == 1) {
+                    break;
+                }
+            }
+        }
+    }
+    if diags.is_empty() {
+        Ok(u)
+    } else {
+        Err(diags)
     }
 }
 
@@ -73,6 +94,7 @@ impl Parser {
     fn describe(&self) -> String {
         match self.peek() {
             Tok::Int(v) => format!("number {}", v),
+            Tok::Float(v) => format!("number {}", v),
             Tok::Str(_) => "string".into(),
             Tok::Ident(s) => format!("'{}'", s),
             Tok::Kw(s) => format!("keyword '{}'", s),
@@ -134,6 +156,36 @@ impl Parser {
                 fields.push((f, self.ty()?));
             }
             u.structs.push(StructDef { name, fields, pos });
+        } else if self.eat_kw("enum") {
+            let name = self.ident()?;
+            self.expect_sym("{")?;
+            let mut variants = Vec::new();
+            loop {
+                while self.peek() == &Tok::Newline || self.is_sym(",") || self.is_sym(";") {
+                    self.next();
+                }
+                if self.eat_sym("}") {
+                    break;
+                }
+                let v = self.ident()?;
+                let mut payload = Vec::new();
+                if self.eat_sym("(") {
+                    while !self.is_sym(")") {
+                        if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Sym(":")) {
+                            return self.err("variant values have no names", format!("write `{}(int, str)` with types only", v));
+                        }
+                        payload.push(self.ty()?);
+                        if !self.eat_sym(",") {
+                            break;
+                        }
+                    }
+                    self.expect_sym(")")?;
+                } else if self.is_sym("{") {
+                    return self.err("variant values go in parentheses", format!("write `{}(int, str)`", v));
+                }
+                variants.push((v, payload));
+            }
+            u.enums.push(EnumDef { name, variants, pos });
         } else if self.eat_kw("import") {
             let path = self.plain_string("a path, like import \"std/http\"")?;
             u.imports.push((path, pos));
@@ -168,8 +220,8 @@ impl Parser {
                 Tok::Ident(s) if s == "pub" || s == "export" || s == "public" || s == "static" => "there are no visibility modifiers; remove this word",
                 Tok::Ident(s) if s == "use" || s == "include" || s == "from" || s == "package" || s == "mod" => "use `import \"path\"`",
                 Tok::Ident(s) if s == "let" || s == "var" => "no global variables; use `const name = value` or pass values as parameters",
-                Tok::Ident(s) if s == "class" || s == "type" || s == "enum" || s == "interface" || s == "impl" || s == "trait" => "only `struct Name { field type }` and plain functions exist",
-                _ => "top level allows: fn, struct, const, import, extern, test",
+                Tok::Ident(s) if s == "class" || s == "type" || s == "interface" || s == "impl" || s == "trait" || s == "union" => "data is `struct Name { field type }` or `enum Name { A, B(int) }`; behavior is plain functions",
+                _ => "top level allows: fn, struct, enum, const, import, extern, test",
             };
             return self.err(format!("unexpected {} at top level", self.describe()), fix);
         }
@@ -235,8 +287,14 @@ impl Parser {
             return self.err(format!("expected a type, found {}", self.describe()), "types: int byte bool str []T ?T StructName");
         }
         let n = self.ident()?;
+        if n == "map" && self.eat_sym("[") {
+            let k = self.ty()?;
+            self.expect_sym("]")?;
+            return Ok(Type::Map(Box::new(k), Box::new(self.ty()?)));
+        }
         Ok(match n.as_str() {
             "int" => Type::Int,
+            "float" => Type::Float,
             "byte" => Type::Byte,
             "bool" => Type::Bool,
             "str" => Type::Str,
@@ -286,6 +344,8 @@ impl Parser {
             SK::While(c, self.block()?)
         } else if self.eat_kw("for") {
             self.for_stmt()?
+        } else if self.eat_kw("match") {
+            self.match_stmt()?
         } else if self.eat_kw("return") {
             if self.peek() == &Tok::Newline || self.is_sym("}") || self.is_sym(";") {
                 SK::Return(None)
@@ -313,6 +373,9 @@ impl Parser {
                 && matches!(self.peek_at(1), Tok::Ident(_))
             {
                 return self.err("variables are declared with `:=`", "write `name := value`");
+            }
+            if self.is_ident("switch") && !matches!(self.peek_at(1), Tok::Sym("=") | Tok::Sym(":=") | Tok::Sym("(")) {
+                return self.err("there is no switch", "use `match value { Variant { } else { } }` for enums, or `if / else if` for other types");
             }
             if self.is_kw("else") {
                 return self.err("`else` without a matching `if`", "put `else` on the same line as the closing '}' of the if block");
@@ -377,6 +440,46 @@ impl Parser {
             Some(n) => SK::IfLet(n, 0, c, then, els),
             None => SK::If(c, then, els),
         })
+    }
+
+    fn match_stmt(&mut self) -> R<SK> {
+        let subject = self.cond()?;
+        self.expect_sym("{")?;
+        let mut arms = Vec::new();
+        let mut els = None;
+        loop {
+            while self.peek() == &Tok::Newline || self.is_sym(",") || self.is_sym(";") {
+                self.next();
+            }
+            if self.eat_sym("}") {
+                break;
+            }
+            let pos = self.pos();
+            if self.eat_kw("else") {
+                els = Some(self.block()?);
+                continue;
+            }
+            if self.is_ident("case") || self.is_ident("_") {
+                return self.err("arms are written `Variant(x) { ... }`", "remove `case`; the catch-all arm is `else { ... }`");
+            }
+            let variant = self.ident()?;
+            let mut binds = Vec::new();
+            if self.eat_sym("(") {
+                while !self.is_sym(")") {
+                    binds.push((self.ident()?, 0));
+                    if !self.eat_sym(",") {
+                        break;
+                    }
+                }
+                self.expect_sym(")")?;
+            }
+            if self.is_sym("=") || self.is_sym("->") || self.is_sym(":") {
+                return self.err("no arrow or colon after the pattern", format!("write `{} {{ ... }}`", variant));
+            }
+            let body = self.block()?;
+            arms.push(Arm { variant, tag: 0, binds, body, pos });
+        }
+        Ok(SK::Match(subject, arms, els, 0))
     }
 
     fn for_stmt(&mut self) -> R<SK> {
@@ -465,6 +568,9 @@ impl Parser {
             if let EK::Int(v) = e.kind {
                 return Ok(Expr::new(EK::Int(v.wrapping_neg()), pos));
             }
+            if let EK::Float(v) = e.kind {
+                return Ok(Expr::new(EK::Float(-v), pos));
+            }
             return Ok(Expr::new(EK::Unary("-", Box::new(e)), pos));
         }
         if self.eat_sym("!") {
@@ -540,6 +646,7 @@ impl Parser {
         let t = self.next();
         let kind = match t.tok {
             Tok::Int(v) => EK::Int(v),
+            Tok::Float(v) => EK::Float(v),
             Tok::Kw("true") => EK::Bool(true),
             Tok::Kw("false") => EK::Bool(false),
             Tok::Kw("none") => EK::None,
@@ -595,8 +702,7 @@ impl Parser {
                 if name == "make" && self.is_sym("(") {
                     self.next();
                     let t = self.ty()?;
-                    self.expect_sym(",")?;
-                    let n = self.expr()?;
+                    let n = if self.eat_sym(",") { self.expr()? } else { Expr::new(EK::Int(0), pos) };
                     self.expect_sym(")")?;
                     EK::Make(t, Box::new(n))
                 } else if self.eat_sym("(") {
@@ -639,6 +745,7 @@ impl Parser {
 fn describe_tok(t: &Tok) -> String {
     match t {
         Tok::Int(v) => format!("number {}", v),
+        Tok::Float(v) => format!("number {}", v),
         Tok::Str(_) => "string".into(),
         Tok::Ident(s) => format!("'{}'", s),
         Tok::Kw(s) => format!("keyword '{}'", s),

@@ -1,4 +1,4 @@
-# Paxel 0.1 specification
+# Paxel 0.2 specification
 
 Everything needed to write Paxel. Statically typed, compiled to a native executable, no runtime, no garbage collector. Source files end in `.pxl`. Print this text with `paxel spec`.
 
@@ -55,30 +55,35 @@ test "total" {
 ## Rules
 
 - One statement per line. No semicolons. Blocks always use `{ }`. Comments: `// text`.
-- Top level allows only: `fn`, `struct`, `const`, `import`, `extern`, `test`. No global variables.
+- Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. No global variables.
 - Declaration order does not matter. All names live in one namespace; `import` adds the names of another file.
 - `name := value` declares a variable (type inferred). `name = value` assigns. `var name Type = value` declares with an explicit type. Also `+= -= *= /=`.
-- No methods, classes, generics, closures, macros, exceptions, null, pointers or inheritance. Call plain functions: `f(x)`, never `x.f()`.
+- No methods, classes, user generics, closures, macros, exceptions, null, pointers or inheritance. Call plain functions: `f(x)`, never `x.f()`.
 
 ## Types
 
 | Type | Meaning | Literals |
 |---|---|---|
 | `int` | 64-bit signed integer, wraps on overflow | `42` `-7` `0xFF` `1_000` `'a'` (byte value) |
+| `float` | 64-bit floating point | `1.5` `2.0` `1e9` |
 | `byte` | 0..255, converts to `int` automatically | `byte(n)` to convert from int |
 | `bool` | | `true` `false` |
 | `str` | immutable byte string (UTF-8 text) | `"text"`, may span lines |
 | `[]T` | growable list | `[1, 2, 3]`, `make([]T, n)` |
 | `?T` | optional, only for str, lists and structs | `none` or a plain `T` value |
+| `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `make(map[str]int)` |
 | `Name` | struct, names start uppercase | `Name{field: value, ...}` all fields required |
+| `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
 
-There is no float, map or enum type yet (use a list of structs and linear search; use int constants for kinds). Structs, lists and strings are references: assigning or passing them does not copy, so a function can modify the caller's struct fields and list elements.
+Structs, enums, lists, maps and strings are references: assigning or passing them does not copy, so a function can modify the caller's struct fields and list elements.
 
-String escapes: `\n \t \r \0 \\ \" \$`. Character literals take the same escapes: `'\n'`, `'\\'`, `'\''`. Interpolation: `"x=${expr}"` accepts int, byte, bool, str and `[]byte`.
+String escapes: `\n \t \r \0 \\ \" \$`. Character literals take the same escapes: `'\n'`, `'\\'`, `'\''`. Interpolation: `"x=${expr}"` accepts int, float, byte, bool, str and `[]byte`.
 
 ## Operators
 
 Arithmetic `+ - * / %`, bitwise `& | ^ << >>`, comparison `== != < <= > >=`, logic `&& || !`. `+` also joins two `str`. `==` and `!=` work on int, byte, bool, str (by content) and on an optional against `none`. `< <= > >=` work on int, byte and str (byte order). Structs and lists have no `==`. Division by zero and out-of-range indexes stop the program with a message and line number.
+
+Floats support `+ - * /` and comparisons. Int and float do not mix: convert with `float(n)` or `int(x)` (drops the fraction). An int literal next to a float is accepted: `x * 2`.
 
 Indexing: `xs[i]`, `s[i]` (a byte). Assigning: `xs[i] = v`, `p.field = v`, `xs[i].field += 1`. Copies of a range: `xs[a..b]`, `s[a..]`, `s[..b]`.
 
@@ -94,6 +99,39 @@ break    continue    return value
 ```
 
 Conditions must be `bool` (write `n != 0`, not `n`).
+
+## Enums and match
+
+```
+enum Shape {
+	Circle(float)
+	Rect(float, float)
+	Empty
+}
+
+s := Rect(2.0, 3.0)            // variant names are global: no `Shape.` prefix
+match s {
+	Circle(r) { println(r) }
+	Rect(w, _) { println(w) }  // _ ignores a value
+	else { }                   // without else, every variant needs an arm
+}
+```
+
+`match` is a statement and works only on enums; use `return` inside the arms to produce a value. Enums may contain themselves: `enum Json { Num(int), List([]Json), Object(map[str]Json), Null }`. An enum whose variants carry no values compares with `==`: `if color == Red { }`.
+
+## Maps
+
+```
+m := make(map[str]int)
+m["a"] = 1
+n := m["a"]                    // stops the program if the key is missing
+n := m["zz"] or 0              // default when missing
+m["a"] = (m["a"] or 0) + 1     // counting
+if has(m, "a") { }
+delete(m, "a")
+for k, v in m { }              // insertion order; keys only: for k in m { }
+ks := keys(m)                  // []K
+```
 
 ## Functions and errors
 
@@ -133,12 +171,14 @@ var cur ?Node = none
 
 ```
 print(x) println(x)                 any printable value
-len(x)                              str or list
+len(x)                              str, list or map
 append(xs, v) []T                   always write: xs = append(xs, v)
 remove(xs, i) []T                   removes the item at index i: xs = remove(xs, i)
 make([]T, n) []T                    n items set to 0 / false / none; for str, list or struct items only n = 0
-str(x) str                          from int, byte, bool, []byte
-int(x) int   byte(x) byte           conversions
+str(x) str                          from int, float, byte, bool, []byte
+int(x) int   byte(x) byte   float(x) float      conversions
+sqrt(x float) float   parse_float(s str) !float
+has(m, key) bool   delete(m, key)   keys(m) []K     maps
 bytes(s str) []byte                 mutable copy of a string
 chr(b int) str                      one-byte string
 push(buf []byte, s str) []byte      append text to a byte buffer: buf = push(buf, s)
@@ -206,6 +246,7 @@ paxel test file.pxl       run the test blocks; prints failures and a summary lin
 paxel check file.pxl      errors only
 paxel build file.pxl      write file.exe
 paxel summary file.pxl    signatures of a file without bodies
+paxel summary std/http    signatures of a standard module: std/http, std/fs, core
 ```
 
 Errors come one per line as `file:line:col CODE message | fix: what to change`. Apply the fix text and run again.
@@ -221,6 +262,7 @@ Errors come one per line as `file:line:col CODE message | fix: what to change`. 
 | `null`, `nil` | `none` |
 | `if x { }` with x int | `if x != 0 { }` |
 | `for (i = 0; i < n; i++)` | `for i in 0..n { }` |
+| `switch`, `case X:`, `Shape.Circle(1)`, `X => ...` | `match v { Circle(r) { } else { } }` |
 | `x := 1` twice in one block | second time `x = 2` |
 | ignoring a fallible call | add `?`, `or default`, or `catch e { }` |
 | `maybe?` on an optional | `maybe or default`, or `if v := maybe { }` |

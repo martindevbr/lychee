@@ -12,13 +12,16 @@ pub struct Sig {
     pub fallible: bool,
 }
 
-const BUILTINS: &[&str] = &["print", "println", "len", "append", "remove", "make", "str", "int", "byte"];
+const BUILTINS: &[&str] = &["print", "println", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys"];
 const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes"];
 
 pub struct Checker {
     pub diags: Vec<Diag>,
     sigs: HashMap<String, Sig>,
     structs: HashMap<String, Vec<(String, Type)>>,
+    enums: HashMap<String, Vec<(String, Vec<Type>)>>,
+    /// Variant name to (enum name, tag, payload types).
+    variants: HashMap<String, (String, usize, Vec<Type>)>,
     consts: HashMap<String, Expr>,
     globals: HashMap<String, (usize, Type)>,
     files: Vec<String>,
@@ -40,6 +43,8 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         diags: Vec::new(),
         sigs: HashMap::new(),
         structs: HashMap::new(),
+        enums: HashMap::new(),
+        variants: HashMap::new(),
         consts: HashMap::new(),
         globals: HashMap::new(),
         files: prog.files.clone(),
@@ -61,9 +66,32 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
             c.error(s.pos, "E015", format!("struct '{}' is defined twice", s.name), "remove or rename one definition");
         }
     }
+    for e in &prog.enums {
+        if !e.name.as_bytes()[0].is_ascii_uppercase() {
+            c.error(e.pos, "E014", format!("enum name '{}' must start with an uppercase letter", e.name), "capitalize the name");
+        }
+        if c.structs.contains_key(&e.name) || c.enums.insert(e.name.clone(), e.variants.clone()).is_some() {
+            c.error(e.pos, "E015", format!("type '{}' is defined twice", e.name), "remove or rename one definition");
+        }
+        for (i, (v, tys)) in e.variants.iter().enumerate() {
+            if !v.as_bytes()[0].is_ascii_uppercase() {
+                c.error(e.pos, "E014", format!("variant name '{}' must start with an uppercase letter", v), "capitalize the name");
+            }
+            if c.structs.contains_key(v) || c.variants.insert(v.clone(), (e.name.clone(), i, tys.clone())).is_some() {
+                c.error(e.pos, "E015", format!("the name '{}' is already used by another variant or struct", v), "variant names are global; pick a distinct name");
+            }
+        }
+    }
     for s in &prog.structs {
         for (_, t) in &s.fields {
             c.valid_type(t, s.pos, false);
+        }
+    }
+    for e in &prog.enums {
+        for (_, tys) in &e.variants {
+            for t in tys {
+                c.valid_type(t, e.pos, false);
+            }
         }
     }
     for (i, (name, t)) in prog.globals.iter().enumerate() {
@@ -136,6 +164,8 @@ pub fn diverges(body: &[Stmt]) -> bool {
         Some(SK::If(_, a, b)) | Some(SK::IfLet(_, _, _, a, b)) => !b.is_empty() && diverges(a) && diverges(b),
         Some(SK::Expr(e)) => matches!(&e.kind, EK::Call(n, _) if n == "exit" || n == "__trap" || n == "ExitProcess"),
         Some(SK::While(c, b)) => matches!(c.kind, EK::Bool(true)) && !has_break(b),
+        // Without `else` the checker has already required every variant.
+        Some(SK::Match(_, arms, els, _)) => arms.iter().all(|a| diverges(&a.body)) && els.as_ref().map_or(true, |b| diverges(b)),
         _ => false,
     }
 }
@@ -144,6 +174,7 @@ fn has_break(body: &[Stmt]) -> bool {
     body.iter().any(|s| match &s.kind {
         SK::Break => true,
         SK::If(_, a, b) | SK::IfLet(_, _, _, a, b) => has_break(a) || has_break(b),
+        SK::Match(_, arms, els, _) => arms.iter().any(|a| has_break(&a.body)) || els.as_ref().map_or(false, |b| has_break(b)),
         _ => false,
     })
 }
@@ -159,6 +190,16 @@ fn has_call(e: &Expr) -> bool {
 
 fn call(name: &str, args: Vec<Expr>, ty: Type, pos: Pos) -> Expr {
     Expr::typed(EK::Call(name.to_string(), args), pos, ty)
+}
+
+/// An int literal used where a float is expected becomes a float literal.
+fn lit_to_float(e: &mut Expr, to: &Type) {
+    if *to == Type::Float {
+        if let EK::Int(v) = e.kind {
+            e.kind = EK::Float(v as f64);
+            e.ty = Type::Float;
+        }
+    }
 }
 
 fn int(v: i64, pos: Pos) -> Expr {
@@ -202,15 +243,22 @@ impl Checker {
                     self.valid_type(e, pos, false)
                 }
             }
+            Type::Map(k, v) => {
+                if !matches!(**k, Type::Int | Type::Str) {
+                    self.error(pos, "E014", format!("map keys must be int or str, not {}", k.show()), "use `map[str]V` or `map[int]V`");
+                }
+                self.valid_type(v, pos, false)
+            }
             Type::Struct(n) => {
-                if !self.structs.contains_key(n) {
+                if !self.structs.contains_key(n) && !self.enums.contains_key(n) {
                     let fix = match n.as_str() {
                         "i64" | "i32" | "u64" | "u32" | "usize" | "isize" | "long" | "i16" | "u16" | "number" | "Int" | "integer" => "use `int` (64-bit signed)".to_string(),
                         "u8" | "char" | "i8" => "use `byte`".to_string(),
                         "string" | "String" | "text" => "use `str`".to_string(),
                         "boolean" | "Bool" => "use `bool`".to_string(),
                         "void" | "unit" => "omit the return type".to_string(),
-                        "float" | "f64" | "f32" | "double" => "floating point is not available yet; use scaled integers".to_string(),
+                        "f64" | "f32" | "double" | "Float" | "real" => "use `float` (64-bit)".to_string(),
+                        "dict" | "Map" | "HashMap" | "object" | "table" => "use `map[str]V` or `map[int]V`".to_string(),
                         _ => match nearest(n, self.structs.keys()) {
                             Some(s) => format!("did you mean `{}`?", s),
                             None => format!("define `struct {} {{ ... }}`", n),
@@ -254,7 +302,7 @@ impl Checker {
             return true;
         }
         // An unknown type was already reported; do not pile on.
-        if matches!(to, Type::Struct(n) if !self.structs.contains_key(n)) {
+        if matches!(to, Type::Struct(n) if !self.structs.contains_key(n) && !self.enums.contains_key(n)) {
             return true;
         }
         match (f, to) {
@@ -274,6 +322,10 @@ impl Checker {
             (Type::Int, Type::Str) | (Type::Byte, Type::Str) | (Type::Bool, Type::Str) => "convert with `str(x)` or interpolate: \"${x}\"".to_string(),
             (Type::Str, Type::Int) => "convert with `parse_int(s)?`".to_string(),
             (Type::Int, Type::Byte) => "convert with `byte(x)`".to_string(),
+            (Type::Int, Type::Float) | (Type::Byte, Type::Float) => "convert with `float(x)`, or write the literal with a decimal point: 2.0".to_string(),
+            (Type::Float, Type::Int) => "convert with `int(x)` (drops the fraction)".to_string(),
+            (Type::Float, Type::Str) => "convert with `str(x)` or interpolate: \"${x}\"".to_string(),
+            (Type::Str, Type::Float) => "convert with `parse_float(s)?`".to_string(),
             (Type::Opt(t), w) if **t == *w => "unwrap the optional: `if v := x { ... }` or `x or default`".to_string(),
             (Type::NoneT, _) => format!("only optional types accept none; declare the type as ?{}", want.show()),
             (Type::Bool, Type::Int) => "convert with `int(x)`".to_string(),
@@ -318,6 +370,7 @@ impl Checker {
                     Some(t) => {
                         let t = t.clone();
                         self.valid_type(&t, pos, false);
+                        lit_to_float(e, &t);
                         self.want(e, &t, &format!("value of '{}'", name));
                         t
                     }
@@ -345,20 +398,44 @@ impl Checker {
                     self.error(pos, "E019", "cannot assign to a const", "use a local variable");
                     return;
                 }
-                match &target.kind {
-                    EK::Ident(_) | EK::Field(..) | EK::Index(..) => {}
+                match &mut target.kind {
+                    EK::Ident(_) | EK::Field(..) => {
+                        self.expr(target);
+                    }
+                    EK::Index(obj, idx) => {
+                        let ot = self.expr(obj);
+                        self.expr(idx);
+                        match ot {
+                            Type::Map(k, v) => {
+                                self.want(idx, &k, "map key");
+                                lit_to_float(e, &v);
+                                self.want(e, &v, "assigned value");
+                                let args = vec![(**obj).clone(), (**idx).clone(), e.clone()];
+                                s.kind = SK::Expr(call("__map_set", args, Type::Void, pos));
+                                return;
+                            }
+                            Type::Slice(t) => {
+                                self.want(idx, &Type::Int, "index");
+                                target.ty = *t;
+                            }
+                            Type::Str => {
+                                self.error(pos, "E019", "str is immutable", "build text in a []byte with append/push, then convert with str(buf)");
+                                target.ty = Type::Err;
+                            }
+                            Type::Err => target.ty = Type::Err,
+                            t => {
+                                self.error(pos, "E012", format!("cannot index {}", t.show()), "only str, lists and maps are indexable");
+                                target.ty = Type::Err;
+                            }
+                        }
+                    }
                     _ => {
                         self.error(pos, "E019", "cannot assign to this expression", "assign to a variable, a field or an element");
                         return;
                     }
                 }
-                self.expr(target);
-                if let EK::Index(obj, _) = &target.kind {
-                    if obj.ty == Type::Str {
-                        self.error(pos, "E019", "str is immutable", "build text in a []byte with append/push, then convert with str(buf)");
-                    }
-                }
                 let t = target.ty.clone();
+                lit_to_float(e, &t);
                 self.want(e, &t, "assigned value");
             }
             SK::If(c, a, b) => {
@@ -404,6 +481,37 @@ impl Checker {
             }
             SK::ForEach(idx, var, e, slots, body) => {
                 self.expr(e);
+                if let Type::Map(k, v) = e.ty.clone() {
+                    // Iterate a snapshot of the keys; with two names the second is the value.
+                    if idx.is_some() && !matches!(e.kind, EK::Local(_) | EK::Global(_) | EK::Field(..)) {
+                        self.error(pos, "E019", "`for k, v in` needs the map in a variable", "store the map in a variable first, then iterate it");
+                    }
+                    let map = e.clone();
+                    *e = call("__map_keys", vec![map.clone()], Type::Slice(k.clone()), pos);
+                    self.scopes.push(HashMap::new());
+                    slots[0] = self.fresh();
+                    slots[2] = self.fresh();
+                    let mut first = None;
+                    match idx.take() {
+                        Some(key) => {
+                            slots[1] = self.declare(&key, (*k).clone(), pos);
+                            let vslot = self.declare(var, (*v).clone(), pos);
+                            let here = self.here(pos);
+                            let key_expr = Expr::typed(EK::Local(slots[1]), pos, (*k).clone());
+                            let get = call("__map_get", vec![map, key_expr, here], (*v).clone(), pos);
+                            first = Some(Stmt { kind: SK::Let(var.clone(), None, get, vslot), pos });
+                        }
+                        None => slots[1] = self.declare(var, (*k).clone(), pos),
+                    }
+                    self.loops += 1;
+                    self.block_noscope(body);
+                    self.loops -= 1;
+                    self.scopes.pop();
+                    if let Some(st) = first {
+                        body.insert(0, st);
+                    }
+                    return;
+                }
                 let elem = match &e.ty {
                     Type::Str => Type::Byte,
                     Type::Slice(t) => (**t).clone(),
@@ -434,6 +542,7 @@ impl Checker {
                         if ret == Type::Void {
                             self.error(pos, "E012", "this function returns nothing", "declare a return type: `fn f() int`");
                         } else {
+                            lit_to_float(e, &ret);
                             self.want(e, &ret, "return value");
                         }
                     }
@@ -482,6 +591,60 @@ impl Checker {
             SK::Expr(e) => {
                 self.discard = true;
                 self.expr(e);
+            }
+            SK::Match(e, arms, els, tmp) => {
+                let t = self.expr(e);
+                let en = match &t {
+                    Type::Struct(n) if self.enums.contains_key(n) => Some(n.clone()),
+                    Type::Err => None,
+                    other => {
+                        let other = other.show();
+                        self.error(pos, "E012", format!("match needs an enum value, got {}", other), "use `if / else if` for other types");
+                        None
+                    }
+                };
+                *tmp = self.fresh();
+                let variants = en.as_ref().map(|n| self.enums[n].clone()).unwrap_or_default();
+                let mut seen: Vec<String> = Vec::new();
+                for arm in arms.iter_mut() {
+                    self.scopes.push(HashMap::new());
+                    let found = variants.iter().position(|v| v.0 == arm.variant);
+                    let tys: Vec<Type> = found.map(|i| variants[i].1.clone()).unwrap_or_default();
+                    match found {
+                        Some(i) => {
+                            arm.tag = i;
+                            if seen.contains(&arm.variant) {
+                                self.error(arm.pos, "E024", format!("variant '{}' appears twice in this match", arm.variant), "keep one arm");
+                            }
+                            seen.push(arm.variant.clone());
+                            if arm.binds.len() != tys.len() {
+                                let shape = if tys.is_empty() { format!("`{} {{ }}`", arm.variant) } else { format!("`{}({}) {{ }}`", arm.variant, (0..tys.len()).map(|k| format!("v{}", k + 1)).collect::<Vec<_>>().join(", ")) };
+                                self.error(arm.pos, "E013", format!("variant '{}' carries {} value(s), this arm names {}", arm.variant, tys.len(), arm.binds.len()), format!("write {}; use _ to ignore a value", shape));
+                            }
+                        }
+                        None => {
+                            if let Some(n) = &en {
+                                let list: Vec<&str> = variants.iter().map(|v| v.0.as_str()).collect();
+                                self.error(arm.pos, "E022", format!("enum {} has no variant '{}'", n, arm.variant), format!("variants: {}", list.join(", ")));
+                            }
+                        }
+                    }
+                    for (k, (name, slot)) in arm.binds.iter_mut().enumerate() {
+                        let ty = tys.get(k).cloned().unwrap_or(Type::Err);
+                        *slot = if name == "_" { self.fresh() } else { self.declare(name, ty, arm.pos) };
+                    }
+                    self.block_noscope(&mut arm.body);
+                    self.scopes.pop();
+                }
+                match els {
+                    Some(b) => self.block(b),
+                    None => {
+                        let missing: Vec<&str> = variants.iter().filter(|v| !seen.contains(&v.0)).map(|v| v.0.as_str()).collect();
+                        if en.is_some() && !missing.is_empty() {
+                            self.error(pos, "E024", format!("match does not cover: {}", missing.join(", ")), "add an arm for each, or a final `else { }` arm");
+                        }
+                    }
+                }
             }
         }
     }
@@ -546,12 +709,14 @@ impl Checker {
             Type::Str | Type::Err => e,
             Type::Int | Type::Byte => call("__itoa", vec![e], Type::Str, pos),
             Type::Bool => call("__btoa", vec![e], Type::Str, pos),
+            Type::Float => call("__ftoa", vec![e], Type::Str, pos),
             Type::Slice(t) if **t == Type::Byte => call("__bstr", vec![e], Type::Str, pos),
             t => {
                 let fix = match t {
                     Type::Opt(_) => "unwrap the optional first: `x or \"default\"`",
+                    Type::Struct(n) if self.enums.contains_key(n) => "an enum has no text form; use `match` and build the text per variant",
                     Type::Struct(_) => "convert the fields you need: \"${p.name}\"",
-                    _ => "only int, byte, bool, str and []byte convert to str",
+                    _ => "only int, float, byte, bool, str and []byte convert to str",
                 };
                 let t = t.show();
                 self.error(pos, "E012", format!("cannot convert {} to str", t), fix);
@@ -563,6 +728,7 @@ impl Checker {
     fn expr_kind(&mut self, kind: EK, pos: Pos, fok: bool, old_ty: &Type, discard: bool) -> (EK, Type) {
         match kind {
             EK::Int(v) => (EK::Int(v), Type::Int),
+            EK::Float(v) => (EK::Float(v), Type::Float),
             EK::Str(s) => (EK::Str(s), Type::Str),
             EK::Bool(b) => (EK::Bool(b), Type::Bool),
             EK::None => (EK::None, Type::NoneT),
@@ -588,6 +754,14 @@ impl Checker {
                 if let Some((i, ty)) = self.globals.get(&name) {
                     return (EK::Global(*i), ty.clone());
                 }
+                if let Some((en, tag, tys)) = self.variants.get(&name).cloned() {
+                    if tys.is_empty() {
+                        return (EK::EnumLit(tag, Vec::new()), Type::Struct(en));
+                    }
+                    let shape: Vec<String> = tys.iter().map(|t| t.show()).collect();
+                    self.error(pos, "E013", format!("variant '{}' carries {} value(s)", name, tys.len()), format!("write `{}({})` with values of those types", name, shape.join(", ")));
+                    return (EK::Int(0), Type::Err);
+                }
                 let mut names: Vec<String> = self.scopes.iter().flat_map(|s| s.keys().cloned()).collect();
                 names.extend(self.consts.keys().cloned());
                 let fix = if self.sigs.contains_key(&name) {
@@ -606,10 +780,14 @@ impl Checker {
                 self.valid_type(&t, pos, false);
                 self.expr(&mut n);
                 self.want(&n, &Type::Int, "length");
+                if let Type::Map(k, _) = &t {
+                    let kind = if **k == Type::Str { 1 } else { 0 };
+                    return (EK::Call("__map_new".into(), vec![int(kind, pos)]), t);
+                }
                 let elem = match &t {
                     Type::Slice(e) => (**e).clone(),
                     _ => {
-                        self.error(pos, "E012", "make needs a slice type", "write `make([]int, n)`");
+                        self.error(pos, "E012", "make needs a list or map type", "write `make([]int, n)` or `make(map[str]int)`");
                         Type::Int
                     }
                 };
@@ -627,6 +805,10 @@ impl Checker {
             EK::Field(mut obj, name, _) => {
                 let t = self.expr(&mut obj);
                 match &t {
+                    Type::Struct(s) if self.enums.contains_key(s) => {
+                        self.error(pos, "E022", format!("{} is an enum and has no fields", s), "read its values with `match value { Variant(x) { ... } else { } }`");
+                        (EK::Field(obj, name, 0), Type::Err)
+                    }
                     Type::Struct(s) => {
                         let fields = self.structs.get(s).cloned().unwrap_or_default();
                         match fields.iter().position(|f| f.0 == name) {
@@ -656,13 +838,18 @@ impl Checker {
             EK::Index(mut obj, mut idx) => {
                 let t = self.expr(&mut obj);
                 self.expr(&mut idx);
+                if let Type::Map(k, v) = &t {
+                    self.want(&idx, k, "map key");
+                    let here = self.here(pos);
+                    return (EK::Call("__map_get".into(), vec![*obj, *idx, here]), (**v).clone());
+                }
                 self.want(&idx, &Type::Int, "index");
                 let et = match &t {
                     Type::Str => Type::Byte,
                     Type::Slice(e) => (**e).clone(),
                     Type::Err => Type::Err,
                     t => {
-                        self.error(pos, "E012", format!("cannot index {}", t.show()), "only str and slices are indexable");
+                        self.error(pos, "E012", format!("cannot index {}", t.show()), "only str, lists and maps are indexable");
                         Type::Err
                     }
                 };
@@ -707,6 +894,7 @@ impl Checker {
                     match def.iter().position(|f| f.0 == *fname) {
                         Some(i) => {
                             *idx = i;
+                            lit_to_float(e, &def[i].1);
                             self.want(e, &def[i].1, &format!("field '{}'", fname));
                         }
                         None => {
@@ -740,6 +928,7 @@ impl Checker {
                         }
                     } else {
                         let t = elem.clone();
+                        lit_to_float(e, &t);
                         self.want(e, &t, "list element");
                     }
                 }
@@ -747,6 +936,9 @@ impl Checker {
             }
             EK::Unary(op, mut e) => {
                 self.expr(&mut e);
+                if op == "-" && e.ty == Type::Float {
+                    return (EK::Unary(op, e), Type::Float);
+                }
                 let t = if op == "-" { Type::Int } else { Type::Bool };
                 self.want(&e, &t, if op == "-" { "operand of '-'" } else { "operand of '!'" });
                 (EK::Unary(op, e), t)
@@ -757,6 +949,38 @@ impl Checker {
                 if lt == Type::Err || rt == Type::Err {
                     let t = if matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||") { Type::Bool } else { Type::Err };
                     return (EK::Binary(op, l, r), t);
+                }
+                if lt == Type::Float {
+                    lit_to_float(&mut r, &Type::Float);
+                }
+                if rt == Type::Float {
+                    lit_to_float(&mut l, &Type::Float);
+                }
+                let (lt, rt) = (l.ty.clone(), r.ty.clone());
+                if lt == Type::Float || rt == Type::Float {
+                    let cmp = matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=");
+                    let out = if cmp { Type::Bool } else { Type::Float };
+                    if lt != rt {
+                        self.error(pos, "E012", format!("cannot mix {} and {} in '{}'", lt.show(), rt.show(), op), "convert one side with `float(x)` or `int(x)`");
+                    } else if !cmp && !matches!(op, "+" | "-" | "*" | "/") {
+                        self.error(pos, "E012", format!("operator '{}' does not work on float", op), "floats support + - * / and comparisons");
+                    }
+                    return (EK::Binary(op, l, r), out);
+                }
+                if matches!(op, "==" | "!=") && lt == rt {
+                    if let Type::Struct(n) = &lt {
+                        if let Some(vs) = self.enums.get(n) {
+                            if vs.iter().all(|v| v.1.is_empty()) {
+                                // Variants without values compare by tag.
+                                let (lp, rp) = (l.pos, r.pos);
+                                let a = Expr::typed(EK::Len(l), lp, Type::Int);
+                                let b = Expr::typed(EK::Len(r), rp, Type::Int);
+                                return (EK::Binary(op, Box::new(a), Box::new(b)), Type::Bool);
+                            }
+                            self.error(pos, "E012", format!("enum {} has variants with values and cannot be compared with '{}'", n, op), "use `match`");
+                            return (EK::Binary(op, l, r), Type::Bool);
+                        }
+                    }
                 }
                 match op {
                     "+" if lt == Type::Str && rt == Type::Str => (EK::Call("__concat".into(), vec![*l, *r]), Type::Str),
@@ -845,6 +1069,14 @@ impl Checker {
                 self.fok = true;
                 let t = self.expr(&mut inner);
                 self.expr(&mut d);
+                if let EK::Call(n, args) = &inner.kind {
+                    if n == "__map_get" {
+                        lit_to_float(&mut d, &t);
+                        self.want(&d, &t, "default value");
+                        let slot = call("__map_slot", vec![args[0].clone(), args[1].clone()], Type::Int, pos);
+                        return (EK::MapOr(Box::new(slot), d), t);
+                    }
+                }
                 if self.is_fallible_call(&inner) {
                     if t == Type::Void {
                         self.error(pos, "E020", "`or` needs a call that returns a value", "use `catch e { }` to handle the error of a call that returns nothing");
@@ -860,7 +1092,7 @@ impl Checker {
                     }
                     Type::Err => (EK::Or(inner, d, false), Type::Err),
                     t => {
-                        self.error(pos, "E020", format!("`or` needs an optional or a fallible call on its left, got {}", t.show()), "for booleans use `||`");
+                        self.error(pos, "E020", format!("`or` needs an optional, a map lookup or a fallible call on its left, got {}", t.show()), "for booleans use `||`");
                         (EK::Or(inner, d, false), t)
                     }
                 }
@@ -904,8 +1136,8 @@ impl Checker {
                     return bad;
                 }
                 let a = args.pop().unwrap();
-                if !matches!(a.ty, Type::Str | Type::Slice(_) | Type::Err) {
-                    self.error(pos, "E012", format!("len needs a str or a slice, got {}", a.ty.show()), "");
+                if !matches!(a.ty, Type::Str | Type::Slice(_) | Type::Map(..) | Type::Err) {
+                    self.error(pos, "E012", format!("len needs a str, list or map, got {}", a.ty.show()), "");
                 }
                 return (EK::Len(Box::new(a)), Type::Int);
             }
@@ -947,7 +1179,8 @@ impl Checker {
                     }
                     Type::Err => bad,
                     _ => {
-                        self.error(pos, "E012", format!("remove needs a list, got {}", t.show()), "");
+                        let fix = if matches!(t, Type::Map(..)) { "for a map use `delete(m, key)`" } else { "" };
+                        self.error(pos, "E012", format!("remove needs a list, got {}", t.show()), fix);
                         bad
                     }
                 };
@@ -957,11 +1190,68 @@ impl Checker {
                     return bad;
                 }
                 let a = args.pop().unwrap();
+                if a.ty == Type::Float {
+                    return (EK::Call("__f2i".into(), vec![a]), Type::Int);
+                }
                 if !matches!(a.ty, Type::Int | Type::Byte | Type::Bool | Type::Err) {
                     let fix = if a.ty == Type::Str { "use `parse_int(s)?`" } else { "" };
                     self.error(pos, "E012", format!("int() cannot convert {}", a.ty.show()), fix);
                 }
                 return (EK::Cast(Box::new(a)), Type::Int);
+            }
+            "float" => {
+                if !self.arity(&name, &args, 1, "float(int)", pos) {
+                    return bad;
+                }
+                let a = args.pop().unwrap();
+                return match a.ty {
+                    Type::Float => (a.kind, Type::Float),
+                    Type::Int | Type::Byte | Type::Err => (EK::Call("__i2f".into(), vec![a]), Type::Float),
+                    _ => {
+                        let fix = if a.ty == Type::Str { "use `parse_float(s)?`" } else { "" };
+                        self.error(pos, "E012", format!("float() cannot convert {}", a.ty.show()), fix);
+                        (EK::Float(0.0), Type::Float)
+                    }
+                };
+            }
+            "sqrt" => {
+                if !self.arity(&name, &args, 1, "sqrt(float)", pos) {
+                    return bad;
+                }
+                let mut a = args.pop().unwrap();
+                lit_to_float(&mut a, &Type::Float);
+                self.want(&a, &Type::Float, "argument of sqrt()");
+                return (EK::Call("__sqrt".into(), vec![a]), Type::Float);
+            }
+            "has" | "delete" | "keys" => {
+                let n = if name == "keys" { 1 } else { 2 };
+                let usage = match name.as_str() {
+                    "has" => "has(map, key)",
+                    "delete" => "delete(map, key)",
+                    _ => "keys(map)",
+                };
+                if !self.arity(&name, &args, n, usage, pos) {
+                    return bad;
+                }
+                let key = if n == 2 { args.pop() } else { None };
+                let m = args.pop().unwrap();
+                let (k, _) = match &m.ty {
+                    Type::Map(k, v) => ((**k).clone(), (**v).clone()),
+                    Type::Err => return bad,
+                    t => {
+                        let fix = if matches!(t, Type::Slice(_)) && name == "delete" { "for a list use `xs = remove(xs, index)`" } else { "" };
+                        self.error(pos, "E012", format!("{} needs a map, got {}", name, t.show()), fix);
+                        return bad;
+                    }
+                };
+                if let Some(key) = &key {
+                    self.want(key, &k, "map key");
+                }
+                return match name.as_str() {
+                    "has" => (EK::Call("__map_has".into(), vec![m, key.unwrap()]), Type::Bool),
+                    "delete" => (EK::Call("__map_del".into(), vec![m, key.unwrap()]), Type::Void),
+                    _ => (EK::Call("__map_keys".into(), vec![m]), Type::Slice(Box::new(k))),
+                };
             }
             "byte" => {
                 if !self.arity(&name, &args, 1, "byte(int)", pos) {
@@ -972,6 +1262,19 @@ impl Checker {
                 return (EK::Binary("&", Box::new(a), Box::new(int(255, pos))), Type::Byte);
             }
             _ => {}
+        }
+        if let Some((en, tag, tys)) = self.variants.get(&name).cloned() {
+            if args.len() != tys.len() {
+                let shape: Vec<String> = tys.iter().map(|t| t.show()).collect();
+                let form = if tys.is_empty() { format!("`{}` without parentheses", name) } else { format!("`{}({})`", name, shape.join(", ")) };
+                self.error(pos, "E013", format!("variant '{}' carries {} value(s), got {}", name, tys.len(), args.len()), format!("write {}", form));
+                return bad;
+            }
+            for (a, t) in args.iter_mut().zip(tys.iter()) {
+                lit_to_float(a, t);
+                self.want(a, t, &format!("value of variant {}", name));
+            }
+            return (EK::EnumLit(tag, args), Type::Struct(en));
         }
         if INTRINSICS.contains(&name.as_str()) {
             if !self.is_trusted(pos) {
@@ -992,7 +1295,9 @@ impl Checker {
                 "string" | "to_string" | "itoa" | "toString" | "String" => "use `str(x)`".to_string(),
                 "atoi" | "parseInt" | "to_int" | "parse" => "use `parse_int(s)?`".to_string(),
                 "add" | "insert" | "push_back" => "use `xs = append(xs, value)`".to_string(),
-                "delete" | "pop" | "erase" | "splice" => "use `xs = remove(xs, index)`".to_string(),
+                "pop" | "erase" | "splice" => "use `xs = remove(xs, index)`".to_string(),
+                "contains_key" | "has_key" | "exists" => "use `has(m, key)`".to_string(),
+                "pow" | "floor" | "ceil" | "round" => "not in the core library yet; write the loop or use int(x) to drop the fraction".to_string(),
                 "sort" | "sorted" => "use `sort_ints(xs)` or `sort_strs(xs)`; for structs write the loop".to_string(),
                 "length" | "size" | "count" => "use `len(x)`".to_string(),
                 "contains" | "index_of" | "indexOf" => "use `find(s, sub) >= 0`".to_string(),
@@ -1024,7 +1329,8 @@ impl Checker {
             return (EK::Call(name, args), ret);
         }
         let mut out = Vec::new();
-        for (a, (pname, pt)) in args.into_iter().zip(sig.params.iter()) {
+        for (mut a, (pname, pt)) in args.into_iter().zip(sig.params.iter()) {
+            lit_to_float(&mut a, pt);
             self.want(&a, pt, &format!("argument '{}' of {}", pname, name));
             if *pt == Type::Ptr && matches!(a.ty, Type::Str | Type::Slice(_)) {
                 let p = a.pos;

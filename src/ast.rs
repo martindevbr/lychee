@@ -5,6 +5,7 @@ use crate::diag::Pos;
 #[derive(Clone, Debug, PartialEq)]
 pub enum Type {
     Int,
+    Float,
     Byte,
     Bool,
     Str,
@@ -19,6 +20,8 @@ pub enum Type {
     Err,
     Slice(Box<Type>),
     Opt(Box<Type>),
+    Map(Box<Type>, Box<Type>),
+    /// A struct or an enum, by name.
     Struct(String),
 }
 
@@ -26,6 +29,7 @@ impl Type {
     pub fn show(&self) -> String {
         match self {
             Type::Int => "int".into(),
+            Type::Float => "float".into(),
             Type::Byte => "byte".into(),
             Type::Bool => "bool".into(),
             Type::Str => "str".into(),
@@ -36,13 +40,14 @@ impl Type {
             Type::Err => "?".into(),
             Type::Slice(t) => format!("[]{}", t.show()),
             Type::Opt(t) => format!("?{}", t.show()),
+            Type::Map(k, v) => format!("map[{}]{}", k.show(), v.show()),
             Type::Struct(n) => n.clone(),
         }
     }
 
     /// Values stored as a pointer to heap data.
     pub fn is_ref(&self) -> bool {
-        matches!(self, Type::Str | Type::Slice(_) | Type::Struct(_))
+        matches!(self, Type::Str | Type::Slice(_) | Type::Struct(_) | Type::Map(..))
     }
 
     pub fn is_intlike(&self) -> bool {
@@ -74,6 +79,7 @@ impl Expr {
 #[derive(Clone, Debug)]
 pub enum EK {
     Int(i64),
+    Float(f64),
     Str(Vec<u8>),
     Bool(bool),
     None,
@@ -97,6 +103,10 @@ pub enum EK {
     Catch(Box<Expr>, String, usize, Vec<Stmt>),
     /// `value or default`; the flag is true when `value` is a fallible call.
     Or(Box<Expr>, Box<Expr>, bool),
+    /// Enum value: variant tag and payload.
+    EnumLit(usize, Vec<Expr>),
+    /// `m[k] or default`: a call yielding the value address (or 0), and the default.
+    MapOr(Box<Expr>, Box<Expr>),
     Len(Box<Expr>),
     Cast(Box<Expr>),
     /// Address of the first element of a str or slice, for `extern` calls.
@@ -126,6 +136,18 @@ pub enum SK {
     Continue,
     Assert(Expr),
     Expr(Expr),
+    /// subject, arms, else body, slot holding the subject
+    Match(Expr, Vec<Arm>, Option<Vec<Stmt>>, usize),
+}
+
+#[derive(Clone, Debug)]
+pub struct Arm {
+    pub variant: String,
+    pub tag: usize,
+    /// Names bound to the payload, with their slots. `_` ignores a value.
+    pub binds: Vec<(String, usize)>,
+    pub body: Vec<Stmt>,
+    pub pos: Pos,
 }
 
 #[derive(Clone, Debug)]
@@ -152,8 +174,16 @@ pub struct StructDef {
     pub pos: Pos,
 }
 
+#[derive(Clone, Debug)]
+pub struct EnumDef {
+    pub name: String,
+    pub variants: Vec<(String, Vec<Type>)>,
+    pub pos: Pos,
+}
+
 #[derive(Default)]
 pub struct Unit {
+    pub enums: Vec<EnumDef>,
     pub funcs: Vec<Func>,
     pub structs: Vec<StructDef>,
     pub consts: Vec<(String, Expr)>,
@@ -163,6 +193,7 @@ pub struct Unit {
 
 #[derive(Default)]
 pub struct Program {
+    pub enums: Vec<EnumDef>,
     pub funcs: Vec<Func>,
     pub structs: Vec<StructDef>,
     pub consts: Vec<(String, Expr)>,
