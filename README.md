@@ -4,7 +4,7 @@
 
 Paxel is a small compiled language designed to be written by AI coding agents. A model that has never seen it can read one short specification and produce working programs, and the compiler answers every mistake with the exact change to make.
 
-The compiler turns `.pxl` source into a native Windows or Linux executable by itself. It writes the machine code and the executable file directly: there is no LLVM, no C compiler, no linker and no C runtime underneath. A web application with an HTTP server and file storage compiles in about 45 ms to a 24 KB `.exe`, and a hello world is 5 KB.
+The compiler turns `.pxl` source into a native Windows or Linux executable by itself. It writes the machine code and the executable file directly: there is no LLVM, no C compiler, no linker and no C runtime underneath. A web application with an HTTP server and file storage compiles in about 50 ms to a 46 KB `.exe`, and a hello world is 9 KB.
 
 ```
 import "std/http"
@@ -30,10 +30,36 @@ fn main() ! {
 
 > **Status: version 0.7, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is not faster than Rust in general, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
 
+## Scoreboard
+
+Where Paxel stands against other languages, updated at each version. This table is for version 0.7. Every number is measured with files in this repository; the sections under [Measurements](#measurements) explain each one and its limits.
+
+| Measure | Paxel | Python | Rust | Verdict |
+|---|---|---|---|---|
+| **Written by a model** | | | | |
+| Tokens of the finished programs, average per session | 3,414 | 4,336 | not measured | 21% shorter than Python |
+| Runs with an error or failing test, per session | 0.7 | 1.4 | not measured | half of Python |
+| Sessions finished with no failed run | 4 of 6 | 0 of 5 | not measured | ahead |
+| Tokens of the whole agent session | 83,792 | 75,364 | not measured | 11% more than Python, **goal not met** |
+| **Written by hand** | | | | |
+| Tokens of the same small program | 304 | 344 | 441 | shortest (Go 444, TypeScript 411) |
+| **Speed** | | | | |
+| Calls and arithmetic | 0.31 s | not measured | 0.16 s | 2 times slower than Rust, **goal not met** |
+| Allocation (building trees) | 0.11 s | not measured | 0.28 s | 2.5 times faster than Rust |
+| Text and maps | 0.23 s | 0.42 s | 0.19 s | 1.2 times Rust, 1.8 times faster than Python |
+| Build of a small program | 0.05 to 0.24 s | none | 0.44 s | faster than Rust |
+| Hello world executable | 9 KB | none | 130 KB | 14 times smaller than Rust |
+| **Reach** | | | | |
+| Systems | Windows, Linux | many | many | behind |
+| Language tests passing | 101 on each system | | | |
+
+The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop.
+
 **About the source in this repository.** The compiler in `src/` is written in Rust for now, because a new language needs an existing one to build its first compiler. Everything in `std/`, `examples/` and `tests/` is Paxel (`.pxl`), including the whole standard library. GitHub does not know the `.pxl` extension yet, so its language bar shows only Rust. The plan is to rewrite the compiler in Paxel once the language can carry it.
 
 ## Contents
 
+- [Scoreboard](#scoreboard)
 - [Why another language](#why-another-language)
 - [Quick start](#quick-start)
 - [The language in five minutes](#the-language-in-five-minutes)
