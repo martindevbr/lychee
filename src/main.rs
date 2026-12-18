@@ -18,6 +18,11 @@ const STD: &[(&str, &str)] = &[
     ("std/http", include_str!("../std/http.pxl")),
     ("std/fs", include_str!("../std/fs.pxl")),
     ("std/json", include_str!("../std/json.pxl")),
+    ("std/math", include_str!("../std/math.pxl")),
+    ("std/time", include_str!("../std/time.pxl")),
+    ("std/encoding", include_str!("../std/encoding.pxl")),
+    ("std/hash", include_str!("../std/hash.pxl")),
+    ("std/csv", include_str!("../std/csv.pxl")),
 ];
 const SPEC: &str = include_str!("../SPEC.md");
 const REFERENCE: &str = include_str!("../docs/REFERENCE.md");
