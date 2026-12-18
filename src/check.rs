@@ -38,6 +38,9 @@ pub struct Checker {
     discard: bool,
     slot_types: Vec<Type>,
     assigned: Vec<usize>,
+    slot_names: Vec<String>,
+    /// (holder, held, where): the value in slot `held` was stored inside the value in slot `holder`.
+    edges: Vec<(usize, usize, Pos)>,
 }
 
 pub fn check(prog: &mut Program) -> Vec<Diag> {
@@ -61,6 +64,8 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         discard: false,
         slot_types: Vec::new(),
         assigned: Vec::new(),
+        slot_names: Vec::new(),
+        edges: Vec::new(),
     };
     for s in &prog.structs {
         if !s.name.as_bytes()[0].is_ascii_uppercase() {
@@ -142,6 +147,8 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         c.nslots = 0;
         c.slot_types.clear();
         c.assigned.clear();
+        c.slot_names.clear();
+        c.edges.clear();
         c.ret = f.ret.clone();
         c.fallible = f.fallible;
         c.loops = 0;
@@ -156,6 +163,34 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
                 "E030",
                 format!("function '{}' must return {} on every path", f.name, f.ret.show()),
                 "end the function with `return value` or `fail \"message\"`",
+            );
+        }
+        // Reference counting cannot free values that refer to each other. Report the cycles
+        // that are certain: two locals that are never reassigned, each stored inside the other.
+        let stable = |s: usize| !c.assigned.contains(&s) && (c.slot_types[s].is_ref() || matches!(c.slot_types[s], Type::Opt(_)));
+        let edges: Vec<(usize, usize, Pos)> = c.edges.iter().filter(|e| e.0 != e.1 && stable(e.0) && stable(e.1)).cloned().collect();
+        let mut cycles = Vec::new();
+        for (i, (holder, held, pos)) in edges.iter().enumerate() {
+            let mut reached = vec![*held];
+            let mut k = 0;
+            while k < reached.len() {
+                for (a, b, _) in &edges[..i] {
+                    if *a == reached[k] && !reached.contains(b) {
+                        reached.push(*b);
+                    }
+                }
+                k += 1;
+            }
+            if reached.contains(holder) {
+                cycles.push((c.slot_names[*holder].clone(), c.slot_names[*held].clone(), *pos));
+            }
+        }
+        for (holder, held, pos) in cycles {
+            c.error(
+                pos,
+                "E030",
+                format!("this stores '{}' inside '{}', but '{}' is already stored inside '{}': values in a cycle are never freed", held, holder, holder, held),
+                "keep one direction as an index or an id (for example a field `parent_id int`) instead of a reference",
             );
         }
         f.nslots = c.nslots;
@@ -193,6 +228,22 @@ fn has_call(e: &Expr) -> bool {
         EK::Field(o, ..) => has_call(o),
         EK::Index(o, i) => has_call(o) || has_call(i),
         _ => false,
+    }
+}
+
+fn local_of(e: &Expr) -> Option<usize> {
+    match e.kind {
+        EK::Local(slot) => Some(slot),
+        _ => None,
+    }
+}
+
+/// The local at the root of a chain of field and element accesses.
+fn base_local(e: &Expr) -> Option<usize> {
+    match &e.kind {
+        EK::Local(slot) => Some(*slot),
+        EK::Field(o, ..) | EK::Index(o, _) => base_local(o),
+        _ => None,
     }
 }
 
@@ -292,6 +343,7 @@ impl Checker {
         let slot = self.nslots;
         self.nslots += 1;
         self.slot_types.push(ty.clone());
+        self.slot_names.push(name.to_string());
         self.scopes.last_mut().unwrap().insert(name.to_string(), (slot, ty));
         slot
     }
@@ -299,6 +351,7 @@ impl Checker {
     fn fresh(&mut self) -> usize {
         self.nslots += 1;
         self.slot_types.push(Type::Int);
+        self.slot_names.push(String::new());
         self.nslots - 1
     }
 
@@ -402,6 +455,14 @@ impl Checker {
                     },
                 };
                 *slot = self.declare(name, ty, pos);
+                let held: Vec<usize> = match &e.kind {
+                    EK::StructLit(_, fields) => fields.iter().filter_map(|f| local_of(&f.2)).collect(),
+                    EK::EnumLit(_, items) | EK::ArrayLit(items) => items.iter().filter_map(local_of).collect(),
+                    _ => Vec::new(),
+                };
+                for b in held {
+                    self.edges.push((*slot, b, pos));
+                }
             }
             SK::Assign(target, e) => {
                 if has_call(target) && matches!(&e.kind, EK::Binary(_, l, _) if has_call(l)) {
@@ -428,6 +489,9 @@ impl Checker {
                                 self.want(idx, &k, "map key");
                                 lit_to_float(e, &v);
                                 self.want(e, &v, "assigned value");
+                                if let (Some(a), Some(b)) = (base_local(obj), local_of(e)) {
+                                    self.edges.push((a, b, pos));
+                                }
                                 let args = vec![(**obj).clone(), (**idx).clone(), e.clone()];
                                 s.kind = SK::Expr(call("__map_set", args, Type::Void, pos));
                                 return;
@@ -455,6 +519,19 @@ impl Checker {
                 let t = target.ty.clone();
                 lit_to_float(e, &t);
                 self.want(e, &t, "assigned value");
+                // Remember which local ends up stored inside which, for the cycle check.
+                let appended = match &e.kind {
+                    EK::Call(n, a) if n.starts_with("__append") && a.len() == 2 => local_of(&a[1]),
+                    _ => None,
+                };
+                let holder = match &target.kind {
+                    EK::Field(o, ..) | EK::Index(o, _) => base_local(o),
+                    EK::Local(slot) if appended.is_some() => Some(*slot),
+                    _ => None,
+                };
+                if let (Some(a), Some(b)) = (holder, appended.or_else(|| local_of(e))) {
+                    self.edges.push((a, b, pos));
+                }
             }
             SK::If(c, a, b) => {
                 self.cond(c);

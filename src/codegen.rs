@@ -907,10 +907,29 @@ impl<'a> Gen<'a> {
                 }
             }
             SK::Return(e) => {
+                // Returning a local that owns its value hands that reference to the caller,
+                // instead of taking a new one and releasing the local's.
+                let mut moved = None;
                 if let Some(e) = e {
-                    self.expr(e);
+                    let owner = match &e.kind {
+                        EK::Local(slot) if counted(&e.ty).is_some() => self.owned.iter().position(|s| s == slot),
+                        _ => None,
+                    };
+                    match (owner, &e.kind) {
+                        (Some(k), EK::Local(slot)) => {
+                            self.load(*slot);
+                            moved = Some((k, *slot));
+                        }
+                        _ => self.expr(e),
+                    }
+                }
+                if let Some((k, _)) = moved {
+                    self.owned.remove(k);
                 }
                 self.leave(false);
+                if let Some((k, slot)) = moved {
+                    self.owned.insert(k, slot);
+                }
             }
             SK::Fail(e) => {
                 self.expr(e);
