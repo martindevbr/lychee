@@ -1,18 +1,12 @@
 // Paxel runtime and core library. Compiled into every program.
 // Names starting with __ are internal; the rest is the public core API.
-
-extern "kernel32.dll" fn GetStdHandle(n int) int
-extern "kernel32.dll" fn WriteFile(h int, buf ptr, n int, written ptr, ov int) int
-extern "kernel32.dll" fn ExitProcess(code int)
-extern "kernel32.dll" fn VirtualAlloc(addr int, size int, kind int, prot int) int
-extern "kernel32.dll" fn GetFileType(h int) int
+// The __os_ functions come from std/os_windows.pxl or std/os_linux.pxl, by target.
 
 global __hp int
 global __hend int
 global __ob int
 global __on int
 global __tty int
-global __scr int
 global __free_lists int
 global __live int
 global __types int
@@ -24,8 +18,8 @@ fn __chunk(n int) int {
 	if __hp + n > __hend {
 		size := 1048576
 		if n > size { size = (n + 65535) & -65536 }
-		p := VirtualAlloc(0, size, 12288, 4)
-		if p == 0 { ExitProcess(4) }
+		p := __os_pages(size)
+		if p == 0 { __os_exit(4) }
 		__hp = p
 		__hend = p + size
 	}
@@ -110,14 +104,9 @@ fn __free(p int) {
 	__release(p)
 }
 
-fn __wr(h int, p int, n int) {
-	if __scr == 0 { __scr = __chunk(16) }
-	WriteFile(GetStdHandle(h), p, n, __scr, 0)
-}
-
 fn flush() {
 	if __on > 0 {
-		__wr(-11, __ob, __on)
+		__os_write(1, __ob, __on)
 		__on = 0
 	}
 }
@@ -127,11 +116,11 @@ fn __print(s str) {
 	if __ob == 0 {
 		__ob = __chunk(65536)
 		__tty = 0
-		if GetFileType(GetStdHandle(-11)) == 2 { __tty = 1 }
+		if __os_tty() { __tty = 1 }
 	}
 	if n > 32768 {
 		flush()
-		__wr(-11, __addr(s) + 16, n)
+		__os_write(1, __addr(s) + 16, n)
 		return
 	}
 	if __on + n > 65536 { flush() }
@@ -147,17 +136,17 @@ fn __println(s str) {
 
 fn __eprint(s str) {
 	flush()
-	__wr(-12, __addr(s) + 16, len(s))
+	__os_write(2, __addr(s) + 16, len(s))
 }
 
 fn exit(code int) {
 	flush()
-	ExitProcess(code)
+	__os_exit(code)
 }
 
 fn __trap(msg str, where str) {
 	__eprint("trap: ${msg} at ${where}\n")
-	ExitProcess(2)
+	__os_exit(2)
 }
 
 fn __mk(n int, es int, where str, tid int) int {
@@ -920,57 +909,21 @@ fn live_objects() int {
 
 // ---- program environment ----
 
-extern "kernel32.dll" "GetCommandLineA" fn __cmdline() int
-extern "kernel32.dll" "ReadFile" fn __read_std(h int, buf ptr, n int, got ptr, ov int) int
-extern "kernel32.dll" "GetTickCount64" fn __ticks() int
-extern "kernel32.dll" "GetSystemTimeAsFileTime" fn __filetime(out ptr)
-extern "kernel32.dll" "Sleep" fn __sleep(ms int)
-extern "kernel32.dll" "GetEnvironmentVariableA" fn __getenv(name ptr, buf ptr, n int) int
-
 global __seed int
 
 // Command line arguments, without the program name.
 fn args() []str {
-	p := __cmdline()
-	out := make([]str, 0)
-	cur := make([]byte, 0)
-	quoted := false
-	started := false
-	i := 0
-	while true {
-		c := __ldb(p + i)
-		if c == 0 { break }
-		if c == 34 {
-			quoted = !quoted
-			started = true
-		} else if (c == 32 || c == 9) && !quoted {
-			if started {
-				append(out, str(cur))
-				cur = make([]byte, 0)
-				started = false
-			}
-		} else {
-			append(cur, byte(c))
-			started = true
-		}
-		i += 1
-	}
-	if started { append(out, str(cur)) }
-	if len(out) > 0 { remove(out, 0) }
-	return out
+	return __os_args()
 }
 
 // One line from standard input without the line ending, or none at the end of input.
 fn read_line() ?str {
 	flush()
-	h := GetStdHandle(-10)
 	one := make([]byte, 1)
-	got := make([]int, 1)
 	line := make([]byte, 0)
 	any := false
 	while true {
-		if __read_std(h, one, 1, got, 0) == 0 { break }
-		if got[0] == 0 { break }
+		if __os_stdin(__addr(one) + 16, 1) <= 0 { break }
 		any = true
 		if one[0] == 10 { break }
 		append(line, one[0])
@@ -983,25 +936,23 @@ fn read_line() ?str {
 
 // Milliseconds since the system started. Use differences to measure time.
 fn time_ms() int {
-	return __ticks()
+	return __os_ticks()
 }
 
 // Seconds since 1970-01-01 UTC.
 fn unix_time() int {
-	ft := make([]int, 1)
-	__filetime(ft)
-	return ft[0] / 10000000 - 11644473600
+	return __os_unix_time()
 }
 
 fn sleep(ms int) {
 	flush()
-	__sleep(ms)
+	__os_sleep(ms)
 }
 
 // A pseudo-random int from 0 to n-1. Not for cryptography.
 fn random(n int) int {
 	if n <= 0 { return 0 }
-	if __seed == 0 { __seed = (__ticks() + unix_time()) * 6364136223846793005 + 1442695040888963407 }
+	if __seed == 0 { __seed = (__os_ticks() + unix_time()) * 6364136223846793005 + 1442695040888963407 }
 	x := __seed
 	x = x ^ (x << 13)
 	x = x ^ ((x >> 7) & 0x01FFFFFFFFFFFFFF)
@@ -1014,10 +965,7 @@ fn random(n int) int {
 
 // Value of an environment variable, or none.
 fn env(name str) ?str {
-	buf := make([]byte, 4096)
-	n := __getenv(name, buf, 4096)
-	if n == 0 || n >= 4096 { return none }
-	return str(buf)[..n]
+	return __os_env(name)
 }
 
 // ---- numbers and text formatting ----

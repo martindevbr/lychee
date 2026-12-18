@@ -28,3 +28,42 @@ jobs:
           done
       - name: Run hello
         run: target/release/paxel.exe run examples/hello.pxl
+      - name: Linux output from Windows
+        run: target/release/paxel.exe build --target linux examples/hello.pxl -o target/hello
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the compiler
+        run: cargo build --release
+      - name: Language test suites
+        run: |
+          set -e
+          for f in tests/*.pxl; do
+            target/release/paxel test "$f"
+          done
+      - name: Check examples
+        run: |
+          set -e
+          for f in examples/*.pxl docs/tokens/*.pxl docs/trials/*/*.pxl docs/bench/*.pxl; do
+            target/release/paxel check "$f"
+          done
+      - name: Run the examples
+        run: |
+          set -e
+          target/release/paxel run examples/hello.pxl
+          target/release/paxel run examples/primes.pxl
+          target/release/paxel run examples/shapes.pxl
+      - name: HTTP server
+        run: |
+          set -e
+          target/release/paxel build examples/api.pxl -o /tmp/api
+          cd /tmp
+          ./api 18090 &
+          sleep 1
+          curl -sf -d '{"title": "from CI"}' http://127.0.0.1:18090/tasks
+          curl -sf http://127.0.0.1:18090/tasks | grep -q '"from CI"'
+          kill $!
+      - name: Windows output from Linux
+        run: target/release/paxel build --target windows examples/hello.pxl -o /tmp/hello.exe

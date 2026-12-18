@@ -4,6 +4,7 @@ mod ast;
 mod check;
 mod codegen;
 mod diag;
+mod elf;
 mod lexer;
 mod parser;
 mod pe;
@@ -14,6 +15,8 @@ use std::path::{Path, PathBuf};
 
 const VERSION: &str = "0.6.0";
 const PRELUDE: &str = include_str!("../std/prelude.pxl");
+const OS_WINDOWS: &str = include_str!("../std/os_windows.pxl");
+const OS_LINUX: &str = include_str!("../std/os_linux.pxl");
 const STD: &[(&str, &str)] = &[
     ("std/http", include_str!("../std/http.pxl")),
     ("std/fs", include_str!("../std/fs.pxl")),
@@ -28,14 +31,16 @@ const SPEC: &str = include_str!("../SPEC.md");
 const REFERENCE: &str = include_str!("../docs/REFERENCE.md");
 
 const USAGE: &str = "paxel <command> [file.pxl] [options]
-  build <file> [-o out.exe]   compile to a native executable
+  build <file> [-o out]       compile to a native executable
   run <file> [args...]        compile and run
   test <file...>              compile and run the test blocks
   check <file...>             report errors without building
   summary <file|module>       print signatures only: a file, a std module, or core
   spec [full]                 print the short specification, or the long reference
   version                     print the compiler version
-options: --json  diagnostics as JSON lines";
+options, right after the command:
+  --json                      diagnostics as JSON lines
+  --target windows|linux      system the program is built for; default: this one";
 
 #[derive(PartialEq, Clone, Copy)]
 enum Mode {
@@ -43,6 +48,18 @@ enum Mode {
     Test,
     Check,
 }
+
+/// Operating system the program is compiled for.
+#[derive(PartialEq, Clone, Copy)]
+enum Os {
+    Windows,
+    Linux,
+}
+
+const HOST: Os = if cfg!(windows) { Os::Windows } else { Os::Linux };
+
+/// Index in `Program::files` of the file named on the command line: it follows the prelude and the system layer.
+const MAIN_FILE: u16 = 2;
 
 struct Loader {
     prog: Program,
@@ -133,7 +150,7 @@ fn entry_source(l: &Loader, mode: Mode) -> Result<String, Diag> {
         s.push_str("\tif failed > 0 { exit(1) }\n\texit(0)\n}\n");
         return Ok(s);
     }
-    let pos = Pos { file: 1, line: 1, col: 1 };
+    let pos = Pos { file: MAIN_FILE, line: 1, col: 1 };
     let Some(main) = l.prog.funcs.iter().find(|f| f.name == "main") else {
         return Err(Diag::new(pos, "E040", "missing `fn main()`", "add `fn main() { ... }`, or use `paxel test` to run only the tests"));
     };
@@ -152,17 +169,21 @@ struct Failure {
     files: Vec<String>,
 }
 
-fn compile(path: &str, mode: Mode) -> Result<Vec<u8>, Failure> {
+fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
     let mut l = Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new() };
     let fail = |l: &Loader, diags: Vec<Diag>| Failure { diags, files: l.prog.files.clone() };
     if let Err(d) = l.add("std/prelude", PRELUDE, true, None) {
+        return Err(fail(&l, d));
+    }
+    let layer = if os == Os::Linux { ("std/os_linux", OS_LINUX) } else { ("std/os_windows", OS_WINDOWS) };
+    if let Err(d) = l.add(layer.0, layer.1, true, None) {
         return Err(fail(&l, d));
     }
     let src = match std::fs::read_to_string(path) {
         Ok(s) => s,
         Err(e) => {
             l.prog.files.push(path.to_string());
-            let d = Diag::new(Pos { file: 1, line: 1, col: 1 }, "E002", format!("cannot read file: {}", e), "");
+            let d = Diag::new(Pos { file: MAIN_FILE, line: 1, col: 1 }, "E002", format!("cannot read file: {}", e), "");
             return Err(fail(&l, vec![d]));
         }
     };
@@ -183,11 +204,28 @@ fn compile(path: &str, mode: Mode) -> Result<Vec<u8>, Failure> {
     if !diags.is_empty() {
         return Err(Failure { diags, files: prog.files });
     }
-    if mode == Mode::Check {
+    if mode == Mode::Check && os == Os::Windows {
         return Ok(Vec::new());
     }
     let out = codegen::generate(&prog);
-    Ok(pe::build(out.code, out.data, &out.fixups, &out.imports))
+    if os == Os::Windows {
+        return Ok(pe::build(out.code, out.data, &out.fixups, &out.imports));
+    }
+    // Linux has no DLLs: an `extern` function that the program reaches cannot be linked.
+    let mut diags = Vec::new();
+    for (dll, sym) in &out.imports {
+        if let Some(f) = prog.funcs.iter().find(|f| f.ext.as_ref() == Some(dll) && &f.sym == sym) {
+            let msg = format!("extern function '{}' of {} cannot be used on Linux", f.name.trim_end_matches('\''), dll);
+            diags.push(Diag::new(f.pos, "E051", msg, "use the standard library instead, or build with `--target windows`"));
+        }
+    }
+    if !diags.is_empty() {
+        return Err(Failure { diags, files: prog.files });
+    }
+    if mode == Mode::Check {
+        return Ok(Vec::new());
+    }
+    Ok(elf::build(out.code, out.data, &out.fixups))
 }
 
 fn report(f: &Failure, json: bool) {
@@ -270,13 +308,48 @@ fn summary(path: &str) -> Result<String, Failure> {
     Ok(out)
 }
 
-fn run_exe(bytes: &[u8], args: &[String]) -> i32 {
-    let exe = std::env::temp_dir().join(format!("paxel-{}.exe", std::process::id()));
+/// Path of a Windows file as the Linux side of WSL sees it: `C:\x\y` becomes `/mnt/c/x/y`.
+fn wsl_path(p: &Path) -> String {
+    let s = p.to_string_lossy().replace('\\', "/");
+    let s = s.trim_start_matches("//?/");
+    match s.as_bytes() {
+        [d, b':', b'/', ..] if d.is_ascii_alphabetic() => format!("/mnt/{}{}", (*d as char).to_ascii_lowercase(), &s[2..]),
+        _ => s.to_string(),
+    }
+}
+
+#[cfg(unix)]
+fn make_executable(p: &Path) {
+    use std::os::unix::fs::PermissionsExt;
+    let _ = std::fs::set_permissions(p, std::fs::Permissions::from_mode(0o755));
+}
+
+#[cfg(not(unix))]
+fn make_executable(_: &Path) {}
+
+/// Writes the program to a temporary file and runs it. A Linux program on a Windows host
+/// runs inside WSL, in the distribution named by PAXEL_WSL_DISTRO (default: parrot).
+fn run_exe(bytes: &[u8], args: &[String], os: Os) -> i32 {
+    if os == Os::Windows && HOST != Os::Windows {
+        eprintln!("paxel: a Windows program cannot run on this system; use `paxel build --target windows` and copy the file");
+        return 1;
+    }
+    let name = format!("paxel-{}{}", std::process::id(), if os == Os::Windows { ".exe" } else { "" });
+    let exe = std::env::temp_dir().join(name);
     if let Err(e) = std::fs::write(&exe, bytes) {
         eprintln!("paxel: cannot write {}: {}", exe.display(), e);
         return 1;
     }
-    let status = std::process::Command::new(&exe).args(args).status();
+    make_executable(&exe);
+    let mut cmd = if os == HOST {
+        std::process::Command::new(&exe)
+    } else {
+        let distro = std::env::var("PAXEL_WSL_DISTRO").unwrap_or_else(|_| "parrot".to_string());
+        let mut c = std::process::Command::new("wsl.exe");
+        c.args(["-d", distro.as_str(), "--exec", wsl_path(&exe).as_str()]);
+        c
+    };
+    let status = cmd.args(args).status();
     let _ = std::fs::remove_file(&exe);
     match status {
         Ok(s) => s.code().unwrap_or(1),
@@ -289,12 +362,34 @@ fn run_exe(bytes: &[u8], args: &[String]) -> i32 {
 
 fn main() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
+    // `--target` is read only before the file: after it, the word belongs to the program being run.
+    let mut os = HOST;
+    let is_json = |a: Option<&String>| a.map_or(false, |a| a == "--json");
+    let i = 1 + is_json(args.first()) as usize;
+    let i = i + is_json(args.get(i)) as usize;
+    if args.get(i).map_or(false, |a| a == "--target" || a.starts_with("--target=")) {
+        let flag = args.remove(i);
+        let value = match flag.strip_prefix("--target=") {
+            Some(v) => v.to_string(),
+            None if i < args.len() => args.remove(i),
+            None => String::new(),
+        };
+        os = match value.as_str() {
+            "windows" => Os::Windows,
+            "linux" => Os::Linux,
+            _ => {
+                eprintln!("paxel: unknown target '{}'; use `--target windows` or `--target linux`", value);
+                std::process::exit(1);
+            }
+        };
+    }
     let json = args.iter().take(3).any(|a| a == "--json");
     if json {
         let i = args.iter().position(|a| a == "--json").unwrap();
         args.remove(i);
     }
-    let cmd = args.first().map(|s| s.as_str()).unwrap_or("");
+    let cmd = args.first().cloned().unwrap_or_default();
+    let cmd = cmd.as_str();
     match cmd {
         "version" | "--version" => {
             println!("paxel {}", VERSION);
@@ -331,11 +426,11 @@ fn main() {
         for f in &args[1..] {
             print!("{}: ", f.replace('\\', "/"));
             let _ = std::io::stdout().flush();
-            match compile(f, if cmd == "test" { Mode::Test } else { Mode::Check }) {
+            match compile(f, if cmd == "test" { Mode::Test } else { Mode::Check }, os) {
                 Ok(bytes) => {
                     if cmd == "check" {
                         println!("ok");
-                    } else if run_exe(&bytes, &[]) != 0 {
+                    } else if run_exe(&bytes, &[], os) != 0 {
                         failed = true;
                     }
                 }
@@ -353,7 +448,7 @@ fn main() {
         "check" => Mode::Check,
         _ => Mode::Build,
     };
-    let bytes = match compile(&file, mode) {
+    let bytes = match compile(&file, mode, os) {
         Ok(b) => b,
         Err(f) => {
             report(&f, json);
@@ -365,16 +460,19 @@ fn main() {
         "build" => {
             let out = match args.iter().position(|a| a == "-o") {
                 Some(i) if i + 1 < args.len() => PathBuf::from(&args[i + 1]),
-                _ => Path::new(&file).with_extension("exe"),
+                _ => Path::new(&file).with_extension(if os == Os::Windows { "exe" } else { "" }),
             };
             if let Err(e) = std::fs::write(&out, &bytes) {
                 eprintln!("paxel: cannot write {}: {}", out.display(), e);
                 std::process::exit(1);
             }
+            if os == Os::Linux {
+                make_executable(&out);
+            }
             println!("{} ({} bytes)", out.display().to_string().replace('\\', "/"), bytes.len());
         }
         _ => {
-            let code = run_exe(&bytes, &args[2..]);
+            let code = run_exe(&bytes, &args[2..], os);
             std::process::exit(code);
         }
     }
