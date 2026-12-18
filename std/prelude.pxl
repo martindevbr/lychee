@@ -608,3 +608,76 @@ fn parse_float(s str) !float {
 	if neg { return 0.0 - v }
 	return v
 }
+
+// ---- text form of any value, for print and interpolation ----
+// The compiler passes a type descriptor: i int, f float, b bool, y byte, s str,
+// [T list, {KV map, ?T optional, @Name; struct or enum. `defs` describes every
+// struct ("Name=Sfield:T,...") and enum ("Name=EVariant(T,T)|...") on its own line.
+
+fn __desc_end(d str, i int) int {
+	c := d[i]
+	if c == '[' || c == '?' { return __desc_end(d, i + 1) }
+	if c == '{' { return __desc_end(d, i + 2) }
+	if c == '@' { return find_from(d, ";", i) + 1 }
+	return i + 1
+}
+
+fn __show(v int, d str, i int, defs str) str {
+	c := d[i]
+	if c == 'i' || c == 'y' { return __itoa(v) }
+	if c == 'f' { return __ftoa(__as_float(v)) }
+	if c == 'b' { return __btoa(v != 0) }
+	if c == 's' { return "\"${__as_str(v)}\"" }
+	if c == '?' {
+		if v == 0 { return "none" }
+		return __show(v, d, i + 1, defs)
+	}
+	parts := make([]str, 0)
+	if c == '[' {
+		n := __ld(v)
+		for k in 0..n {
+			if d[i + 1] == 'y' {
+				parts = append(parts, __itoa(__ldb(v + 16 + k)))
+			} else {
+				parts = append(parts, __show(__ld(v + 16 + k * 8), d, i + 1, defs))
+			}
+		}
+		return "[${join(parts, ", ")}]"
+	}
+	if c == '{' {
+		keys := __ld(v + 8)
+		vals := __ld(v + 16)
+		for k in 0..__ld(v) {
+			key := __show(__ld(keys + k * 8), d, i + 1, defs)
+			parts = append(parts, "${key}: ${__show(__ld(vals + k * 8), d, i + 2, defs)}")
+		}
+		return "{${join(parts, ", ")}}"
+	}
+	name := d[i + 1..find_from(d, ";", i)]
+	p := find(defs, "\n${name}=") + len(name) + 2
+	if defs[p] == 'S' {
+		p += 1
+		idx := 0
+		while defs[p] != '\n' {
+			colon := find_from(defs, ":", p)
+			parts = append(parts, "${defs[p..colon]}: ${__show(__ld(v + idx * 8), defs, colon + 1, defs)}")
+			p = __desc_end(defs, colon + 1) + 1
+			idx += 1
+		}
+		return "${name}{${join(parts, ", ")}}"
+	}
+	p += 1
+	for t in 0..__ld(v) { p = find_from(defs, "|", p) + 1 }
+	open := find_from(defs, "(", p)
+	variant := defs[p..open]
+	p = open + 1
+	idx := 1
+	while defs[p] != ')' {
+		parts = append(parts, __show(__ld(v + idx * 8), defs, p, defs))
+		p = __desc_end(defs, p)
+		if defs[p] == ',' { p += 1 }
+		idx += 1
+	}
+	if len(parts) == 0 { return variant }
+	return "${variant}(${join(parts, ", ")})"
+}

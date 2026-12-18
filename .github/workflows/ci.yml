@@ -12,11 +12,17 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the compiler
         run: cargo build --release
-      - name: Language test suite
-        run: target/release/paxel.exe test tests/core.pxl; target/release/paxel.exe test tests/types.pxl
+      - name: Language test suites
+        shell: bash
+        run: |
+          set -e
+          for f in tests/*.pxl; do
+            target/release/paxel.exe test "$f"
+          done
       - name: Check examples
         shell: bash
         run: |
+          set -e
           for f in examples/*.pxl docs/tokens/*.pxl; do
             target/release/paxel.exe check "$f"
           done

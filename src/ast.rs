@@ -16,6 +16,8 @@ pub enum Type {
     I32,
     /// Type of the `none` literal before it meets an optional.
     NoneT,
+    /// Type of the empty list literal `[]` before it meets a list type.
+    EmptyList,
     /// Poison type that silences follow-up errors.
     Err,
     Slice(Box<Type>),
@@ -37,6 +39,7 @@ impl Type {
             Type::Ptr => "ptr".into(),
             Type::I32 => "i32".into(),
             Type::NoneT => "none".into(),
+            Type::EmptyList => "[]".into(),
             Type::Err => "?".into(),
             Type::Slice(t) => format!("[]{}", t.show()),
             Type::Opt(t) => format!("?{}", t.show()),

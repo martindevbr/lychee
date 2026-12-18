@@ -486,10 +486,13 @@ impl Parser {
         if self.is_sym("(") {
             return self.err("C-style for loops do not exist", "write `for i in 0..n { }` or `while cond { }`");
         }
+        if self.is_sym("{") {
+            return self.err("`for` needs something to iterate", "an endless loop is `while true { }`");
+        }
         let first = self.ident()?;
         let second = if self.eat_sym(",") { Some(self.ident()?) } else { None };
         if !self.eat_kw("in") {
-            return self.err("expected 'in'", "write `for x in items { }`, `for i, x in items { }` or `for i in 0..n { }`");
+            return self.err("`for` iterates with 'in'; it does not take a condition", "a loop with a condition is `while cond { }`; iteration is `for x in items { }`, `for i, x in items { }` or `for i in 0..n { }`");
         }
         let saved = std::mem::replace(&mut self.no_struct, true);
         let a = self.bin(0);
@@ -680,9 +683,6 @@ impl Parser {
                 return Ok(e);
             }
             Tok::Sym("[") => {
-                if self.is_sym("]") {
-                    return self.err("an empty list needs a type", "write `make([]int, 0)` with the element type you need");
-                }
                 let saved = std::mem::replace(&mut self.no_struct, false);
                 let r = (|| {
                     let mut items = Vec::new();

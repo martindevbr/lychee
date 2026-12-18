@@ -69,7 +69,7 @@ test "total" {
 | `byte` | 0..255, converts to `int` automatically | `byte(n)` to convert from int |
 | `bool` | | `true` `false` |
 | `str` | immutable byte string (UTF-8 text) | `"text"`, may span lines |
-| `[]T` | growable list | `[1, 2, 3]`, `make([]T, n)` |
+| `[]T` | growable list | `[1, 2, 3]`, `[]` where the type is known, `make([]T, n)` |
 | `?T` | optional, only for str, lists and structs | `none` or a plain `T` value |
 | `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `make(map[str]int)` |
 | `Name` | struct, names start uppercase | `Name{field: value, ...}` all fields required |
@@ -77,7 +77,7 @@ test "total" {
 
 Structs, enums, lists, maps and strings are references: assigning or passing them does not copy, so a function can modify the caller's struct fields and list elements.
 
-String escapes: `\n \t \r \0 \\ \" \$`. Character literals take the same escapes: `'\n'`, `'\\'`, `'\''`. Interpolation: `"x=${expr}"` accepts int, float, byte, bool, str and `[]byte`.
+String escapes: `\n \t \r \0 \\ \" \$`. Character literals take the same escapes: `'\n'`, `'\\'`, `'\''`. Interpolation: `"x=${expr}"` accepts any value.
 
 ## Operators
 
@@ -170,12 +170,12 @@ var cur ?Node = none
 ## Builtins and core library (always available)
 
 ```
-print(x) println(x)                 any printable value
+print(x) println(x)                 any value; structs, enums, lists and maps print in literal form
 len(x)                              str, list or map
 append(xs, v) []T                   always write: xs = append(xs, v)
 remove(xs, i) []T                   removes the item at index i: xs = remove(xs, i)
 make([]T, n) []T                    n items set to 0 / false / none; for str, list or struct items only n = 0
-str(x) str                          from int, float, byte, bool, []byte
+str(x) str                          text form of any value ([]byte becomes its text)
 int(x) int   byte(x) byte   float(x) float      conversions
 sqrt(x float) float   parse_float(s str) !float
 has(m, key) bool   delete(m, key)   keys(m) []K     maps
@@ -262,6 +262,7 @@ Errors come one per line as `file:line:col CODE message | fix: what to change`. 
 | `null`, `nil` | `none` |
 | `if x { }` with x int | `if x != 0 { }` |
 | `for (i = 0; i < n; i++)` | `for i in 0..n { }` |
+| `for cond { }`, `loop { }` | `while cond { }`, `while true { }` |
 | `switch`, `case X:`, `Shape.Circle(1)`, `X => ...` | `match v { Circle(r) { } else { } }` |
 | `x := 1` twice in one block | second time `x = 2` |
 | ignoring a fallible call | add `?`, `or default`, or `catch e { }` |

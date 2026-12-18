@@ -13,7 +13,7 @@ pub struct Sig {
 }
 
 const BUILTINS: &[&str] = &["print", "println", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys"];
-const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes"];
+const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float"];
 
 pub struct Checker {
     pub diags: Vec<Diag>,
@@ -309,6 +309,7 @@ impl Checker {
             (Type::Byte, Type::Int) => true,
             (Type::Int, Type::Byte) => matches!(from.kind, EK::Int(v) if (0..=255).contains(&v)),
             (Type::NoneT, Type::Opt(_)) => true,
+            (Type::EmptyList, Type::Slice(_)) => true,
             (_, Type::Opt(t)) => f == &**t,
             (_, Type::Ptr) => matches!(f, Type::Int | Type::Byte) || f.is_ref(),
             _ => false,
@@ -377,6 +378,10 @@ impl Checker {
                     None => match &e.ty {
                         Type::NoneT => {
                             self.error(pos, "E018", format!("cannot infer the type of '{}' from none", name), format!("write `var {} ?Type = none`", name));
+                            Type::Err
+                        }
+                        Type::EmptyList => {
+                            self.error(pos, "E018", format!("cannot infer the element type of '{}' from []", name), format!("write `{} := make([]T, 0)` with the element type, or `var {} []T = []`", name, name));
                             Type::Err
                         }
                         Type::Void => {
@@ -702,6 +707,46 @@ impl Checker {
         matches!(&e.kind, EK::Call(n, _) if self.sigs.get(n).map_or(false, |s| s.fallible))
     }
 
+    /// Type descriptor read by `__show` in the prelude.
+    fn desc(&self, t: &Type) -> String {
+        match t {
+            Type::Float => "f".into(),
+            Type::Bool => "b".into(),
+            Type::Byte => "y".into(),
+            Type::Str => "s".into(),
+            Type::Slice(e) => format!("[{}", self.desc(e)),
+            Type::Map(k, v) => format!("{{{}{}", self.desc(k), self.desc(v)),
+            Type::Opt(e) => format!("?{}", self.desc(e)),
+            Type::Struct(n) => format!("@{};", n),
+            _ => "i".into(),
+        }
+    }
+
+    /// Layout of every struct and enum, one per line, for `__show`.
+    fn defs(&self) -> String {
+        let mut out = String::from("\n");
+        let mut names: Vec<&String> = self.structs.keys().collect();
+        names.sort();
+        for n in names {
+            out.push_str(&format!("{}=S", n));
+            for (f, t) in &self.structs[n] {
+                out.push_str(&format!("{}:{},", f, self.desc(t)));
+            }
+            out.push('\n');
+        }
+        let mut names: Vec<&String> = self.enums.keys().collect();
+        names.sort();
+        for n in names {
+            out.push_str(&format!("{}=E", n));
+            for (v, tys) in &self.enums[n] {
+                let ds: Vec<String> = tys.iter().map(|t| self.desc(t)).collect();
+                out.push_str(&format!("{}({})|", v, ds.join(",")));
+            }
+            out.push('\n');
+        }
+        out
+    }
+
     /// Converts a checked expression to str, for print, str() and interpolation.
     fn to_str(&mut self, e: Expr) -> Expr {
         let pos = e.pos;
@@ -711,6 +756,14 @@ impl Checker {
             Type::Bool => call("__btoa", vec![e], Type::Str, pos),
             Type::Float => call("__ftoa", vec![e], Type::Str, pos),
             Type::Slice(t) if **t == Type::Byte => call("__bstr", vec![e], Type::Str, pos),
+            Type::Slice(_) | Type::Map(..) | Type::Opt(_) | Type::Struct(_) => {
+                // Any other value prints through a runtime walk guided by a type descriptor.
+                let desc = self.desc(&e.ty);
+                let defs = self.defs();
+                let d = Expr::typed(EK::Str(desc.into_bytes()), pos, Type::Str);
+                let all = Expr::typed(EK::Str(defs.into_bytes()), pos, Type::Str);
+                call("__show", vec![e, d, int(0, pos), all], Type::Str, pos)
+            }
             t => {
                 let fix = match t {
                     Type::Opt(_) => "unwrap the optional first: `x or \"default\"`",
@@ -917,6 +970,9 @@ impl Checker {
                 (EK::StructLit(name.clone(), fields), Type::Struct(name))
             }
             EK::ArrayLit(mut items) => {
+                if items.is_empty() {
+                    return (EK::ArrayLit(items), Type::EmptyList);
+                }
                 let mut elem = Type::Err;
                 for (i, e) in items.iter_mut().enumerate() {
                     self.expr(e);
@@ -1283,6 +1339,7 @@ impl Checker {
             }
             let t = match name.as_str() {
                 "__ld" | "__ldb" | "__addr" => Type::Int,
+                "__as_float" => Type::Float,
                 "__as_str" => Type::Str,
                 "__as_bytes" => Type::Slice(Box::new(Type::Byte)),
                 _ => Type::Void,

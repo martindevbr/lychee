@@ -560,7 +560,7 @@ impl<'a> Gen<'a> {
                     self.emit(&[0x88, 0x01]);
                 }
             }
-            "__addr" | "__as_str" | "__as_bytes" => self.expr(&args[0]),
+            "__addr" | "__as_str" | "__as_bytes" | "__as_float" => self.expr(&args[0]),
             "__i2f" => {
                 self.expr(&args[0]);
                 self.emit(&[0xF2, 0x48, 0x0F, 0x2A, 0xC0, 0x66, 0x48, 0x0F, 0x7E, 0xC0]);
