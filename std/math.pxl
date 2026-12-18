@@ -3,14 +3,11 @@
 // Domain errors give nan, overflow gives inf, like the hardware does.
 
 
-// The compiler only accepts integer, text and bool consts, so the constants are
-// functions: PI() and E().
-
 // The ratio of a circle's circumference to its diameter.
-fn PI() float { return 3.141592653589793 }
+const PI = 3.141592653589793
 
 // Euler's number, the base of the natural logarithm.
-fn E() float { return 2.718281828459045 }
+const E = 2.718281828459045
 
 fn __m_ln2_hi() float { return 0.6931471803691238 }
 fn __m_ln2_lo() float { return 1.9082149292705877e-10 }
@@ -228,7 +225,7 @@ fn atan(x float) float {
 		sign = -sign
 	}
 	r := 4.0 * sum
-	if inverted { r = PI() / 2.0 - r }
+	if inverted { r = PI / 2.0 - r }
 	if x < 0.0 { return -r }
 	return r
 }
@@ -237,18 +234,18 @@ fn atan(x float) float {
 fn atan2(y float, x float) float {
 	if __m_is_nan(x) || __m_is_nan(y) { return __m_nan() }
 	if x == 0.0 {
-		if y > 0.0 { return PI() / 2.0 }
-		if y < 0.0 { return -PI() / 2.0 }
+		if y > 0.0 { return PI / 2.0 }
+		if y < 0.0 { return -PI / 2.0 }
 		return 0.0
 	}
 	if y == 0.0 {
 		if x > 0.0 { return 0.0 }
-		return PI()
+		return PI
 	}
 	a := atan(y / x)
 	if x > 0.0 { return a }
-	if y > 0.0 { return a + PI() }
-	return a - PI()
+	if y > 0.0 { return a + PI }
+	return a - PI
 }
 
 // Greatest common divisor of two ints. The result is never negative; gcd(0, 0) is 0.

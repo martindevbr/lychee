@@ -32,7 +32,7 @@ const USAGE: &str = "paxel <command> [file.pxl] [options]
   run <file> [args...]        compile and run
   test <file...>              compile and run the test blocks
   check <file...>             report errors without building
-  summary <file|module>       print signatures only: a file, std/http, std/fs, std/json or core
+  summary <file|module>       print signatures only: a file, a std module, or core
   spec [full]                 print the short specification, or the long reference
   version                     print the compiler version
 options: --json  diagnostics as JSON lines";

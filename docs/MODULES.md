@@ -7,8 +7,8 @@ Modules beyond the core. Each is written in Paxel, has no `extern` declarations 
 Float functions. Angles are in radians. Absolute error is below 1e-12 on ordinary inputs. Overflow gives `inf` and a domain error gives `nan`. `sqrt`, `floor`, `ceil`, `round`, `min`, `max` and `abs` are in the core.
 
 ```
-PI() float                          3.141592653589793
-E() float                           2.718281828459045
+PI                                  3.141592653589793 (constant)
+E                                   2.718281828459045 (constant)
 pow(x float, y float) float         x to the power y; a negative x needs a whole y, else nan
 exp(x float) float                  e to the power x
 ln(x float) float                   natural logarithm; 0 gives -inf, negative gives nan

@@ -110,6 +110,7 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
     for (name, e) in &prog.consts {
         let ty = match e.kind {
             EK::Int(_) => Type::Int,
+            EK::Float(_) => Type::Float,
             EK::Str(_) => Type::Str,
             EK::Bool(_) => Type::Bool,
             _ => {
@@ -252,12 +253,23 @@ fn call(name: &str, args: Vec<Expr>, ty: Type, pos: Pos) -> Expr {
     Expr::typed(EK::Call(name.to_string(), args), pos, ty)
 }
 
-/// An int literal used where a float is expected becomes a float literal.
+/// A literal adapts to the type expected from it: an int literal becomes a float,
+/// and a list of small int literals becomes a list of bytes.
 fn lit_to_float(e: &mut Expr, to: &Type) {
     if *to == Type::Float {
         if let EK::Int(v) = e.kind {
             e.kind = EK::Float(v as f64);
             e.ty = Type::Float;
+        }
+    }
+    if matches!(to, Type::Slice(t) if **t == Type::Byte) {
+        if let EK::ArrayLit(items) = &mut e.kind {
+            if items.iter().all(|i| matches!(i.kind, EK::Int(v) if (0..=255).contains(&v))) {
+                for i in items.iter_mut() {
+                    i.ty = Type::Byte;
+                }
+                e.ty = to.clone();
+            }
         }
     }
 }

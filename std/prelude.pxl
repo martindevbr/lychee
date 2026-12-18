@@ -1044,6 +1044,11 @@ fn fmt(x float, decimals int) str {
 	for i in 0..decimals { scale = scale * 10 }
 	neg := x < 0.0
 	if neg { x = 0.0 - x }
+	// Too large for fixed decimals in 64 bits: fall back to the general form.
+	if x * float(scale) > 9000000000000000000.0 {
+		if neg { return "-" + str(x) }
+		return str(x)
+	}
 	v := int(x * float(scale) + 0.5)
 	out := str(v / scale)
 	if decimals > 0 {
