@@ -17,6 +17,8 @@ enum PxType {
 	TyList(PxType)
 	TyOpt(PxType)
 	TyMap(PxType, PxType)
+	// fn(params) result, fallible
+	TyFn([]PxType, PxType, bool)
 	// no return value
 	TyVoid
 }
@@ -40,10 +42,10 @@ enum PxEk {
 	ExIndex(PxExpr, PxExpr)
 	// x[lo..hi], either bound may be left out
 	ExSlice(PxExpr, ?PxExpr, ?PxExpr)
-	// Name{field: value}, written over several lines
-	ExStruct(str, []PxFieldInit, bool)
-	// [a, b], written over several lines
-	ExList([]PxExpr, bool)
+	// Name{field: value}
+	ExStruct(str, []PxFieldInit, PxItems)
+	// [a, b]
+	ExList([]PxExpr, PxItems)
 	// "-" or "!"
 	ExUnary(str, PxExpr)
 	ExBinary(str, PxExpr, PxExpr)
@@ -58,19 +60,33 @@ enum PxEk {
 	ExParen(PxExpr)
 }
 
-// A call. A struct, so that the parser can still rename a method-syntax call once it
-// knows the functions of the file.
+// A call. A struct, so that the parser can still change a method-syntax call once it
+// knows the functions and struct fields of the file.
 struct PxCall {
 	name str
 	args []PxExpr
-	// the arguments start on the line after '('
-	ml bool
+	lay PxItems
+	// printed as `args[0].name(rest)`: a call through a function stored in a field
+	method bool
 }
 
-// A piece of a string literal: text exactly as written between the quotes, or ${expr}.
+// Layout of the items of a list, call, parameter list or struct literal, one entry per
+// item: whether a line break precedes it, the comment lines above it, the comment after
+// it on its line. Then the comments above the closing bracket, and whether that bracket
+// starts a line.
+struct PxItems {
+	breaks []bool
+	leads [][]str
+	trails []str
+	tail []str
+	close_nl bool
+}
+
+// A piece of a string literal: text exactly as written between the quotes, or ${expr}
+// with the comments written inside the braces.
 enum PxPart {
 	PtLit(str)
-	PtCode(PxExpr)
+	PtCode(PxExpr, []str)
 }
 
 struct PxFieldInit {
@@ -146,7 +162,7 @@ struct PxParam {
 struct PxFunc {
 	name str
 	params []PxParam
-	params_ml bool
+	params_lay PxItems
 	ret PxType
 	fallible bool
 	// none for extern functions

@@ -25,10 +25,10 @@ struct PxParser {
 	ids PxIds
 	// enums declared in this file, for `Shape.Circle(x)`
 	enums map[str]bool
-	// calls written with method syntax whose name was mapped to a builtin, and the name
-	// as written, restored when the file defines a function of that name
-	renamed []PxCall
-	renamed_from []str
+	// calls written with method syntax and the name as written, settled once the file's
+	// functions and struct fields are known (px_settle_methods)
+	methods []PxCall
+	method_names []str
 	// id of the last `Shape.Dot` rewritten to `Dot`, which is not a name for `:=`
 	qualified int
 	err_line int
@@ -93,18 +93,106 @@ fn px_parse_tokens(toks []PxTok, file str) PxParsed {
 		append(unit.items, PxItem{id: px_id(p, start), k: k, lead: lead, trail: trail})
 	}
 	unit.tail = px_take_tail(p, len(unit.items) == 0)
-	// A method-syntax call keeps its written name when the file defines that function.
+	px_settle_methods(p, unit)
+	return PxParsed{file: file, unit: unit, ids: p.ids, diags: diags}
+}
+
+// Names the checker knows without a declaration: builtins and the core library.
+fn px_core_names() map[str]bool {
+	m := make(map[str]bool)
+	for n in split("print println len append remove make str int byte float sqrt has delete keys sort contains flush exit bytes chr push min max abs find_from find starts_with ends_with split join trim replace lower upper parse_int sort_ints sort_strs parse_float live_objects args read_line time_ms unix_time sleep random env floor ceil round fmt repeat pad_left pad_right", " ") { m[n] = true }
+	return m
+}
+
+// `x.f(a)` is parsed as `f(x, a)`. Once the whole file is known, each such call is
+// settled as the checker would read it:
+// - x is a plain name and some struct of the file has a function field f: a call
+//   through that field, printed `x.f(a)`;
+// - f is a function of the file: `f(x, a)`;
+// - f is a builtin or core function, or a foreign name for one (`x.length()` is
+//   `len(x)`), or x is not a plain name: `f(x, a)`;
+// - otherwise x may hold a struct with a function field declared in another file, so
+//   the call keeps its method syntax.
+fn px_settle_methods(p PxParser, unit PxUnit) {
+	if len(p.methods) == 0 { return }
 	fns := make(map[str]bool)
+	fields := make(map[str]bool)
 	for it in unit.items {
 		match it.k {
 			ItFn(f) { fns[f.name] = true }
+			ItStruct(name, ms, tail) {
+				for m in ms {
+					match m.types[0] {
+						TyFn(ps, r, fl) { fields[m.name] = true }
+						else { }
+					}
+				}
+			}
 			else { }
 		}
 	}
-	for k, c in p.renamed {
-		if has(fns, p.renamed_from[k]) { c.name = p.renamed_from[k] }
+	core := px_core_names()
+	for k, c in p.methods {
+		written := p.method_names[k]
+		plain := false
+		match c.args[0].k {
+			ExIdent(n) { plain = true }
+			else { }
+		}
+		if plain && has(fields, written) {
+			c.name = written
+			c.method = true
+		} else if has(fns, written) {
+			c.name = written
+		} else if plain && !has(core, written) && c.name == written {
+			c.method = true
+		}
 	}
-	return PxParsed{file: file, unit: unit, ids: p.ids, diags: diags}
+}
+
+// ---- layout of bracketed items ----
+
+fn px_items_new() PxItems {
+	return PxItems{breaks: make([]bool, 0), leads: make([][]str, 0), trails: make([]str, 0), tail: make([]str, 0), close_nl: false}
+}
+
+// True when the current token starts a line after the previous token ended.
+fn px_line_break(p PxParser) bool {
+	return p.i > 0 && px_tok(p).line > p.toks[p.i - 1].end_line
+}
+
+// Gives the comments passed over since the previous item: one at the end of the previous
+// item's line becomes its trail, the others go to out (lines above what comes next).
+fn px_items_comments(p PxParser, it PxItems, out []str) []str {
+	for c in p.pending {
+		if !c.own_line && len(it.trails) > 0 && it.trails[len(it.trails) - 1] == "" {
+			it.trails[len(it.trails) - 1] = c.text
+		} else {
+			append(out, c.text)
+		}
+	}
+	if len(p.pending) > 0 { p.pending = [] }
+	return out
+}
+
+// True when the last item has a trailing comment, so what follows must start a line.
+fn px_after_trail(it PxItems) bool {
+	return len(it.trails) > 0 && it.trails[len(it.trails) - 1] != ""
+}
+
+// Called before each item. Comments always end up before a line break, also those
+// written inside an item's expression, which move to the end of the item.
+fn px_item_start(p PxParser, it PxItems) {
+	leads := px_items_comments(p, it, make([]str, 0))
+	append(it.breaks, px_line_break(p) || px_after_trail(it) || len(leads) > 0)
+	append(it.leads, leads)
+	append(it.trails, "")
+}
+
+// Called at the closing bracket, before it is consumed.
+fn px_items_close(p PxParser, it PxItems) {
+	it.tail = px_items_comments(p, it, it.tail)
+	it.close_nl = px_line_break(p) || px_after_trail(it) || len(it.tail) > 0
 }
 
 // ---- token access ----
@@ -435,23 +523,24 @@ fn px_plain_string(p PxParser, what str) !str {
 // Parses a function after `fn`: `name(a int, b str) !int { ... }`.
 fn px_func(p PxParser, is_extern bool, dll str, sym str) !PxFunc {
 	name := px_ident(p)?
-	open := px_tok(p).line
 	px_expect_sym(p, "(")?
 	params := make([]PxParam, 0)
-	ml := !px_is_sym(p, ")") && px_tok(p).line > open
+	lay := px_items_new()
 	while !px_is_sym(p, ")") {
+		px_item_start(p, lay)
 		// `a int` is the Paxel form; `a: int` is accepted too.
 		pn := px_ident(p)?
 		px_eat_sym(p, ":")
 		append(params, PxParam{name: pn, ty: px_type(p)?})
 		if !px_eat_sym(p, ",") { break }
 	}
+	if px_is_sym(p, ")") { px_items_close(p, lay) }
 	px_expect_sym(p, ")")?
 	px_eat_sym(p, "->")
 	fallible := px_eat_sym(p, "!")
 	ret := TyVoid
 	if !(px_is_sym(p, "{") || px_kind(p) == TK_NL || px_kind(p) == TK_EOF) { ret = px_type(p)? }
-	f := PxFunc{name: name, params: params, params_ml: ml, ret: ret, fallible: fallible, body: none, is_extern: is_extern, dll: dll, sym: sym}
+	f := PxFunc{name: name, params: params, params_lay: lay, ret: ret, fallible: fallible, body: none, is_extern: is_extern, dll: dll, sym: sym}
 	if !is_extern { f.body = px_block(p)? }
 	return f
 }
@@ -467,6 +556,23 @@ fn px_type_name(n str) str {
 }
 
 fn px_type(p PxParser) !PxType {
+	if px_eat_kw(p, "fn") {
+		// A function type: fn(int, str) bool, fn(str) !int, fn(int).
+		px_expect_sym(p, "(")?
+		params := make([]PxType, 0)
+		while !px_is_sym(p, ")") {
+			n := px_peek_at(p, 1)
+			if px_kind(p) == TK_IDENT && (n.kind == TK_IDENT || px_tok_is_sym(n, ":")) { fail px_fail(p, "a function type lists types only", "write `fn(int, str) bool`, without parameter names") }
+			append(params, px_type(p)?)
+			if !px_eat_sym(p, ",") { break }
+		}
+		px_expect_sym(p, ")")?
+		px_eat_sym(p, "->")
+		fallible := px_eat_sym(p, "!")
+		ret := TyVoid
+		if px_kind(p) == TK_IDENT || px_is_sym(p, "[") || px_is_sym(p, "?") || px_is_kw(p, "fn") { ret = px_type(p)? }
+		return TyFn(params, ret, fallible)
+	}
 	if px_eat_sym(p, "[") {
 		px_expect_sym(p, "]")?
 		return TyList(px_type(p)?)
@@ -855,11 +961,22 @@ fn px_postfix(p PxParser) !PxExpr {
 				args := [recv]
 				for a in c.args { append(args, a) }
 				c.args = args
-				c.name = px_method_name(name, len(args))
-				if c.name != name {
-					append(p.renamed, c)
-					append(p.renamed_from, name)
+				// The receiver becomes the first item, on the line of '('.
+				lay := c.lay
+				breaks := [false]
+				leads := [make([]str, 0)]
+				trails := [""]
+				for k in 0..len(lay.breaks) {
+					append(breaks, lay.breaks[k])
+					append(leads, lay.leads[k])
+					append(trails, lay.trails[k])
 				}
+				lay.breaks = breaks
+				lay.leads = leads
+				lay.trails = trails
+				c.name = px_method_name(name, len(args))
+				append(p.methods, c)
+				append(p.method_names, name)
 				e = px_node(p, t, ExCall(c))
 				continue
 			}
@@ -904,14 +1021,15 @@ fn px_index(p PxParser, obj PxExpr, t PxTok) !PxExpr {
 
 // Call arguments after '(' up to and including ')'. The name is set by the caller.
 fn px_args(p PxParser) !PxCall {
-	open := p.toks[p.i - 1].line
 	saved := p.no_struct
 	p.no_struct = false
-	c := PxCall{name: "", args: make([]PxExpr, 0), ml: !px_is_sym(p, ")") && px_tok(p).line > open}
+	c := PxCall{name: "", args: make([]PxExpr, 0), lay: px_items_new(), method: false}
 	while !px_is_sym(p, ")") {
+		px_item_start(p, c.lay)
 		append(c.args, px_expr(p)?)
 		if !px_eat_sym(p, ",") { break }
 	}
+	if px_is_sym(p, ")") { px_items_close(p, c.lay) }
 	px_expect_sym(p, ")")?
 	p.no_struct = saved
 	return c
@@ -945,7 +1063,12 @@ fn px_primary(p PxParser) !PxExpr {
 				px_fail(sub, "unexpected text inside \${ }", "put a single expression inside \${ }")
 				fail px_fail_at(p, sub.err_line, sub.err_col, sub.err_msg, sub.err_fix)
 			}
-			append(parts, PtCode(e))
+			// Comments written inside the braces are kept, after the expression.
+			notes := make([]str, 0)
+			for c in part.toks {
+				if c.kind == TK_COMMENT { append(notes, c.text) }
+			}
+			append(parts, PtCode(e, notes))
 		}
 		return px_node(p, t, ExStr(parts))
 	}
@@ -961,14 +1084,16 @@ fn px_primary(p PxParser) !PxExpr {
 		saved := p.no_struct
 		p.no_struct = false
 		items := make([]PxExpr, 0)
-		ml := !px_is_sym(p, "]") && px_tok(p).line > t.line
+		lay := px_items_new()
 		while !px_is_sym(p, "]") {
+			px_item_start(p, lay)
 			append(items, px_expr(p)?)
 			if !px_eat_sym(p, ",") { break }
 		}
+		if px_is_sym(p, "]") { px_items_close(p, lay) }
 		px_expect_sym(p, "]")?
 		p.no_struct = saved
-		return px_node(p, t, ExList(items, ml))
+		return px_node(p, t, ExList(items, lay))
 	}
 	if k == TK_IDENT {
 		name := t.text
@@ -986,18 +1111,22 @@ fn px_primary(p PxParser) !PxExpr {
 			return px_node(p, t, ExCall(c))
 		}
 		if px_is_sym(p, "{") && !p.no_struct && px_upper(name) {
-			open := px_next(p).line
+			px_next(p)
 			fields := make([]PxFieldInit, 0)
-			ml := false
+			lay := px_items_new()
 			while true {
 				while px_kind(p) == TK_NL || px_is_sym(p, ",") { px_next(p) }
-				if px_eat_sym(p, "}") { break }
-				if len(fields) == 0 { ml = px_tok(p).line > open }
+				if px_is_sym(p, "}") {
+					px_items_close(p, lay)
+					px_next(p)
+					break
+				}
+				px_item_start(p, lay)
 				f := px_ident(p)?
 				if !px_eat_sym(p, ":") { fail px_fail(p, "struct fields are written `name: value`", "write `${name}{${f}: value}`") }
 				append(fields, PxFieldInit{name: f, value: px_expr(p)?})
 			}
-			return px_node(p, t, ExStruct(name, fields, ml))
+			return px_node(p, t, ExStruct(name, fields, lay))
 		}
 		if name == "null" || name == "nil" { return px_node(p, t, ExNone) }
 		return px_node(p, t, ExIdent(name))
