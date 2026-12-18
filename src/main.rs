@@ -13,7 +13,7 @@ use ast::*;
 use diag::{Diag, Pos};
 use std::path::{Path, PathBuf};
 
-const VERSION: &str = "0.6.0";
+const VERSION: &str = "0.7.0";
 const PRELUDE: &str = include_str!("../std/prelude.pxl");
 const OS_WINDOWS: &str = include_str!("../std/os_windows.pxl");
 const OS_LINUX: &str = include_str!("../std/os_linux.pxl");

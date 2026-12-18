@@ -4,7 +4,7 @@
 
 Paxel is a small compiled language designed to be written by AI coding agents. A model that has never seen it can read one short specification and produce working programs, and the compiler answers every mistake with the exact change to make.
 
-The compiler turns `.pxl` source into a native Windows executable by itself. It writes the machine code and the executable file directly: there is no LLVM, no C compiler, no linker and no C runtime underneath. A web application with an HTTP server and file storage compiles in about 45 ms to a 24 KB `.exe`, and a hello world is 5 KB.
+The compiler turns `.pxl` source into a native Windows or Linux executable by itself. It writes the machine code and the executable file directly: there is no LLVM, no C compiler, no linker and no C runtime underneath. A web application with an HTTP server and file storage compiles in about 45 ms to a 24 KB `.exe`, and a hello world is 5 KB.
 
 ```
 import "std/http"
@@ -28,7 +28,7 @@ fn main() ! {
 }
 ```
 
-> **Status: version 0.6, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is not faster than Rust in general, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
+> **Status: version 0.7, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is not faster than Rust in general, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
 
 **About the source in this repository.** The compiler in `src/` is written in Rust for now, because a new language needs an existing one to build its first compiler. Everything in `std/`, `examples/` and `tests/` is Paxel (`.pxl`), including the whole standard library. GitHub does not know the `.pxl` extension yet, so its language bar shows only Rust. The plan is to rewrite the compiler in Paxel once the language can carry it.
 
@@ -70,7 +70,7 @@ Readability for humans was not a design goal, although the result reads much lik
 
 ## Quick start
 
-Requirements: Windows 10 or 11 (x86-64) and a [Rust toolchain](https://rustup.rs) to build the compiler. The compiler has no dependencies besides the Rust standard library.
+Requirements: Windows 10 or 11, or Linux, on x86-64, and a [Rust toolchain](https://rustup.rs) to build the compiler. The compiler has no dependencies besides the Rust standard library.
 
 ```
 git clone https://github.com/martindevbr/paxel
@@ -334,7 +334,7 @@ program.exe
 
 A few facts about the generated programs:
 
-- **No linker and no C runtime.** The executable imports only the Windows functions it calls (`kernel32.dll`, plus `ws2_32.dll` when `std/http` is used).
+- **No linker and no C runtime.** On Windows the executable imports only the system functions it calls (`kernel32.dll`, plus `ws2_32.dll` when `std/http` is used). On Linux it is a static ELF file that talks to the kernel with system calls. `paxel build --target linux` and `--target windows` work from either system.
 - **Only reachable functions are emitted.** Code that the program never calls, including unused parts of the standard library, is left out of the executable.
 - **The standard library is written in Paxel.** `std/prelude.pxl`, `std/fs.pxl` and `std/http.pxl` are embedded in the compiler and compiled with each program. Only a handful of memory primitives are built into the code generator.
 - **One word per value.** Integers, floats, booleans and bytes are stored in 64-bit slots. Strings, lists and structs are references to memory laid out as `[length][capacity][data]` or as a sequence of fields. Strings always carry a terminating zero byte, so they can be passed to C APIs unchanged.
@@ -364,10 +364,12 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Arguments, standard input, environment, time, random numbers, number formatting | Working, covered by [tests/library.pxl](tests/library.pxl) |
 | Multiple files with `import` | Working |
 | Native Windows x86-64 output without external tools | Working |
+| Native Linux x86-64 output: static ELF, system calls only, no libc | Working, same suites pass on both systems |
+| `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv` | Working, see [docs/MODULES.md](docs/MODULES.md) |
 
 ## Limits you should know
 
-- **Windows x86-64 only.** No Linux, macOS or microcontroller output yet.
+- **x86-64 only.** Windows and Linux. No macOS, ARM or microcontroller output yet. The Linux target is new; see [docs/LINUX.md](docs/LINUX.md) for what differs.
 - **Cycles are not freed.** Memory is reclaimed by reference counting, so two values that refer to each other stay allocated. `paxel test` reports them as leaked objects. The usual fix is to link by an index into a list. Freed memory is reused by the program and never returned to the operating system.
 - **Counting is not optimized yet.** Every copy of a reference adjusts a count. Removing most of those operations is the next step in [docs/RESEARCH.md](docs/RESEARCH.md).
 - **Not faster than Rust in general.** Build time and executable size are better. Run time is about 2 times worse on calls and arithmetic and better on one allocation-heavy test, as measured above.
@@ -383,9 +385,8 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 
 1. Removing most reference count operations (borrowed values, moves at the last use) and reporting provable cycles at compile time.
 2. Inlining, removal of bounds checks in counted loops and, if the numbers stall, an SSA form with linear scan allocation.
-3. Linux x86-64 output.
-4. Microcontrollers: RISC-V first (ESP32-C3), then Xtensa (ESP32-S3). The plan and its open questions are in [docs/EMBEDDED.md](docs/EMBEDDED.md).
-5. Rewriting the compiler in Paxel.
+3. Microcontrollers: RISC-V first (ESP32-C3), then Xtensa (ESP32-S3). The plan and its open questions are in [docs/EMBEDDED.md](docs/EMBEDDED.md).
+4. Rewriting the compiler in Paxel.
 
 ## Repository layout
 
@@ -396,6 +397,8 @@ std/                 standard library, written in Paxel and embedded in the comp
 examples/            hello.pxl, primes.pxl, shapes.pxl, site.pxl
 tests/               language test suites (core, types, text, habits, memory, library, functions)
 docs/REFERENCE.md    long form of the specification, printed by `paxel spec full`
+docs/MODULES.md      functions of the extra standard modules
+docs/LINUX.md        the Linux target: how to build and run, what differs
 docs/RESEARCH.md     literature reviews on code generation, memory and models, with the decisions taken
 docs/AI-STUDY.md     how models read and write code, and what that decided in the design
 docs/EMBEDDED.md     plan for ESP32-class boards
