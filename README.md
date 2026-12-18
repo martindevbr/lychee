@@ -52,7 +52,7 @@ Where Paxel stands against other languages, updated at each version. This table 
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
 | Language tests passing | 149 on each system | | | |
-| Compiler written in its own language | front end only (lexer, parser, formatter) | yes | yes | **goal not met** |
+| Compiler written in Paxel itself | front end only (lexer, parser, formatter) | | | **goal not met** |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop.
 
