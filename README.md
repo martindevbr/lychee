@@ -4,7 +4,7 @@
 
 Paxel is a small compiled language designed to be written by AI coding agents. A model that has never seen it can read one short specification and produce working programs, and the compiler answers every mistake with the exact change to make.
 
-The compiler turns `.pxl` source into a native Windows executable by itself. It writes the machine code and the executable file directly: there is no LLVM, no C compiler, no linker and no C runtime underneath. A web application with an HTTP server and file storage compiles in about 45 ms to a 30 KB `.exe`, and a hello world is 6 KB.
+The compiler turns `.pxl` source into a native Windows executable by itself. It writes the machine code and the executable file directly: there is no LLVM, no C compiler, no linker and no C runtime underneath. A web application with an HTTP server and file storage compiles in about 45 ms to a 24 KB `.exe`, and a hello world is 5 KB.
 
 ```
 import "std/http"
@@ -28,7 +28,7 @@ fn main() ! {
 }
 ```
 
-> **Status: version 0.2, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is not faster than Rust, and not cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
+> **Status: version 0.3, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is not faster than Rust, and not cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
 
 **About the source in this repository.** The compiler in `src/` is written in Rust for now, because a new language needs an existing one to build its first compiler. Everything in `std/`, `examples/` and `tests/` is Paxel (`.pxl`), including the whole standard library. GitHub does not know the `.pxl` extension yet, so its language bar shows only Rust. The plan is to rewrite the compiler in Paxel once the language can carry it.
 
@@ -60,9 +60,9 @@ Paxel makes one decision for each of these:
 | Cost | Decision |
 |---|---|
 | Tokens written | No semicolons, no parentheses around conditions, type inference for locals, string interpolation, three short forms of error handling, no imports for the core library |
-| Failed builds | One way to write each thing. Every compiler error carries a `fix:` line. Mistakes imported from Rust, Go, Python and C are recognized by name |
+| Failed builds | One canonical way to write each thing, while the forms that models bring from Go, Rust, Python and JavaScript are accepted when they have a single obvious meaning. Every remaining error carries a `fix:` line |
 | Context | No global variables, no methods, no hidden control flow. A signature shows what a function takes, what it returns and whether it can fail. `paxel summary` prints the signatures of a file without the bodies |
-| No training data | Familiar syntax built from common words. The whole language is described in [SPEC.md](SPEC.md), about 3,100 tokens, which the compiler prints with `paxel spec` |
+| No training data | Familiar syntax built from common words. The whole language is described in [SPEC.md](SPEC.md), about 1,650 tokens, which the compiler prints with `paxel spec` |
 
 The reasoning and the experiments behind these decisions are in [docs/AI-STUDY.md](docs/AI-STUDY.md).
 
@@ -202,6 +202,8 @@ test "parse" {
 extern "kernel32.dll" fn Sleep(ms int)
 ```
 
+**Forms from other languages are accepted.** A model writes a new language by analogy with the ones it knows, and every rejected habit costs a full step of an agent session. So the compiler takes `let x = 1`, `fn f(a: int) -> int`, `xs.push(v)`, `s.len()`, `for cond { }`, `x++`, `nil`, `and`/`not`, `"n=" + n` and `Shape.Circle(1.0)` and treats them as their Paxel form. The specification teaches only the canonical form.
+
 **Things that do not exist, on purpose:** classes, methods, inheritance, user-defined generics, closures, macros, exceptions, operator overloading, implicit conversions between unrelated types, global variables and null.
 
 See [examples/site.pxl](examples/site.pxl) for a complete guestbook web application in about 80 lines, and [examples/shapes.pxl](examples/shapes.pxl) for enums, maps and floats together.
@@ -214,16 +216,17 @@ Diagnostics are one line each, in a fixed shape that is cheap to read and easy t
 file:line:col CODE message | fix: what to change
 ```
 
-Real output for a file full of habits from other languages:
+Real output for a file with eight mistakes:
 
 ```
-demo.pxl:2:1 E014 unknown type 'i64' | fix: use `int` (64-bit signed)
-demo.pxl:5:11 E012 cannot read '.x' of an optional | fix: unwrap it first: `if v := x { v.field }`
-demo.pxl:7:2 E010 unknown name 'coutn' | fix: did you mean `count`?
-demo.pxl:8:2 E011 unknown function 'length' | fix: use `len(x)`
-demo.pxl:9:16 E012 cannot add int and str | fix: interpolate instead: "${a}${b}", or convert with str(x)
-demo.pxl:10:5 E012 condition: expected bool, got int | fix: compare explicitly: `x != 0`
-demo.pxl:12:2 E017 'x' is already declared in this block | fix: use `x = value` to assign
+demo.pxl:10:2 E024 match does not cover: Rect, Dot | fix: add an arm for each, or a final `else { }` arm
+demo.pxl:17:11 E012 cannot read '.x' of an optional | fix: unwrap it first: `if v := x { v.field }`
+demo.pxl:19:2 E010 unknown name 'coutn' | fix: did you mean `count`?
+demo.pxl:20:5 E012 condition: expected bool, got int | fix: compare explicitly: `x != 0`
+demo.pxl:22:2 E017 'x' is already declared in this block | fix: use `x = value` to assign
+demo.pxl:23:7 E020 the error of 'parse_int' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `parse_int(...)?`
+demo.pxl:25:11 E022 P has no field 'y' | fix: fields: x
+demo.pxl:26:17 E012 cannot mix int and float in '+' | fix: convert one side with `float(x)` or `int(x)`
 ```
 
 Runtime failures also name the place:
@@ -252,7 +255,7 @@ The same two programs were written in Paxel and in four popular languages, each 
 | Inventory (structs, parsing, errors, optionals, a test) | 304 | 344 (1.13x) | 411 (1.35x) | 444 (1.46x) | 441 (1.45x) |
 | HTTP server with three routes | 162 | 252 (1.56x) | not written | 206 (1.27x) | 491 (3.03x) |
 
-Two caveats. The Rust server is long because Rust has no HTTP in its standard library, which is a library gap more than a language one. And the specification costs about 3,100 tokens of input once per session, so the saving only pays off after the first few hundred lines of generated code.
+Two caveats. The Rust server is long because Rust has no HTTP in its standard library, which is a library gap more than a language one. And the specification costs about 1,650 tokens of input per session, so the saving only pays off after the first couple of hundred lines of generated code.
 
 ### Programs written by models that had never seen the language
 
@@ -267,18 +270,17 @@ All six programs ended up working, and the servers were exercised with real requ
 
 ### The same tasks in Paxel and in Python
 
-Three tasks (a log analyzer, an expression evaluator and an HTTP key-value store) were given to fresh sessions of the same model, one writing Paxel from the specification alone and one writing Python. Programs and details are in [docs/trials](docs/trials).
+Three tasks (a log analyzer, an expression evaluator and an HTTP key-value store) were given to fresh sessions of the same model, some writing Paxel from the specification alone and some writing Python. Every session and every program is in [docs/trials](docs/trials). Averages of three sessions per side:
 
-| | Paxel, first run | Paxel, second run | Python |
-|---|---|---|---|
-| Tokens spent by the whole session | 77,352 | 82,989 | 75,095 |
-| Tool calls | 13 | 11 | 9 |
-| Runs that reported an error or a failing test | 2 | 2 | 2 |
-| Tokens of the three finished programs | 3,544 | 3,619 | 4,194 |
-| Lines of the three finished programs | 393 | 481 | 514 |
-| All three programs working | yes | yes | yes |
+| | Paxel 0.3 | Python |
+|---|---|---|
+| Tokens of the finished programs | 3,249 | 4,358 |
+| Runs that reported an error or a failing test | 0.7 | 1.7 |
+| Sessions with no failed run at all | 2 of 3 | 0 of 3 |
+| Session tokens reported by the agent harness | 80,230 | 74,356 |
+| All programs working at the end | yes | yes |
 
-**Paxel did not come out cheaper than Python in total session tokens.** The sessions are within about 10% of each other, inside the variation between runs. The finished Paxel programs are 14% to 16% shorter, and reading the specification consumes that saving. What the result does show is that a language the model had never seen matched, in cost and correctness, the language it knows best. Each failure found in these runs was turned into a compiler change.
+The Paxel programs are about 25% shorter and needed fewer corrections, for a language the model met a minute earlier. **The total reported for the session is still about 8% higher for Paxel**, and halving the specification did not change it. That total includes the fixed instructions of the agent harness, which are far larger than the programs, and its breakdown into cached input, fresh input and output was not available, so the cost in money is unknown. Three sessions per side is a small sample. The protocol for a proper comparison is in [docs/RESEARCH.md](docs/RESEARCH.md).
 
 ### Speed, build time and size
 
@@ -286,16 +288,16 @@ A recursive `fib(38)` plus 100 million list additions, median of five runs:
 
 | | Run time | Build time | Executable |
 |---|---|---|---|
-| Paxel 0.2 | 0.41 s | about 0.05 to 0.14 s | 7 KB |
-| Rust, optimized (`rustc -O`) | 0.16 s | about 0.23 s | 135 KB |
+| Paxel 0.3 | 0.31 s | about 0.05 to 0.14 s | 6 KB |
+| Rust, optimized (`rustc -C opt-level=3`) | 0.16 s | about 0.23 s | 135 KB |
 | Rust, debug build | 0.52 s | about 0.20 s | larger |
 | CPython 3.13, `fib(38)` only | 4.9 s | none | none |
 
-Paxel is about 2.5 times slower than optimized Rust on this test. The code generator is deliberately simple and performs no optimization yet: every value goes through the stack. Matching optimized native compilers is a goal for later versions, not something this version does.
+Paxel is about 2 times slower than optimized Rust on this test. Taken apart, the recursive calls run at 2.1 times the Rust time and the list loop at 1.35 times. Version 0.3 keeps the most used locals in registers, passes arguments in registers and compiles conditions to compare-and-branch, which took the same benchmark from 0.41 s to 0.31 s. There is still no inlining, no removal of bounds checks and no general optimizer. Matching optimized native compilers remains a goal, not a result.
 
 ## How the compiler works
 
-The compiler is about 4,200 lines of Rust in eight files, with no external crates.
+The compiler is about 4,700 lines of Rust in eight files, with no external crates.
 
 ```
 source.pxl
@@ -332,6 +334,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Test blocks and `paxel test` | Working |
 | Diagnostics with fix hints, JSON output | Working |
 | Core library: strings, lists, `remove`, `sort_ints`, `sort_strs`, conversion | Working |
+| Equality by content for any type, accepted forms from other languages, default field values | Working, covered by [tests/habits.pxl](tests/habits.pxl) |
 | Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.pxl](tests/text.pxl) |
 | `std/fs`, `std/http`, direct DLL calls with `extern` | Working |
 | Multiple files with `import` | Working |
@@ -340,9 +343,9 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 ## Limits you should know
 
 - **Windows x86-64 only.** No Linux, macOS or microcontroller output yet.
-- **Memory is not reclaimed.** This version allocates and never frees. This is fine for tools and short-lived programs. A server that keeps allocating will grow until it is restarted. Scoped arenas are the next major piece of work.
+- **Memory is not reclaimed.** This version allocates and never frees. This is fine for tools and short-lived programs. A server that keeps allocating will grow until it is restarted. The next major piece of work is reference counting placed by the compiler, chosen over scoped arenas for the reasons in [docs/RESEARCH.md](docs/RESEARCH.md).
 - **Not faster than Rust.** Build time and executable size are better. Run time is not, as measured above.
-- **Not cheaper than Python for a model, so far.** Programs are shorter, total session cost is about the same, as measured above.
+- **Not shown to be cheaper than Python for a model.** Programs are about 25% shorter and failed runs are fewer, but the session total reported by the harness is about 8% higher, as measured above.
 - **No user-defined generics and no threads.** Lists and maps are the only generic containers. Sorting exists only for lists of `int` and `str`.
 - **Floats are basic.** Arithmetic, comparison, `sqrt`, parsing and printing with up to six decimals. No formatting options and no math library yet.
 - **The HTTP server handles one connection at a time** and has no TLS.
@@ -352,8 +355,8 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 
 ## Roadmap
 
-1. Scoped arenas with compile-time escape checking, replacing the allocator that never frees.
-2. An intermediate representation, register allocation and basic optimization.
+1. Memory reclaimed by reference counting that the compiler places and mostly removes, replacing the allocator that never frees.
+2. Inlining, removal of bounds checks in counted loops and, if the numbers stall, an SSA form with linear scan allocation.
 3. Linux x86-64 output.
 4. Microcontrollers: RISC-V first (ESP32-C3), then Xtensa (ESP32-S3). The plan and its open questions are in [docs/EMBEDDED.md](docs/EMBEDDED.md).
 5. Rewriting the compiler in Paxel.
@@ -365,7 +368,9 @@ SPEC.md              language specification, also printed by `paxel spec`
 src/                 the compiler (Rust, no dependencies)
 std/                 standard library, written in Paxel and embedded in the compiler
 examples/            hello.pxl, primes.pxl, shapes.pxl, site.pxl
-tests/               language test suites (core.pxl, types.pxl, text.pxl)
+tests/               language test suites (core.pxl, types.pxl, text.pxl, habits.pxl)
+docs/REFERENCE.md    long form of the specification, printed by `paxel spec full`
+docs/RESEARCH.md     literature reviews on code generation, memory and models, with the decisions taken
 docs/AI-STUDY.md     how models read and write code, and what that decided in the design
 docs/EMBEDDED.md     plan for ESP32-class boards
 docs/tokens/         equivalent programs in five languages and the token counting script

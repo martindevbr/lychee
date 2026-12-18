@@ -2,6 +2,30 @@
 
 The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `paxel spec`. This long form is printed by `paxel spec full`.
 
+## Changes in 0.3
+
+This long form describes the canonical language. Since 0.3 the compiler also accepts these forms and treats them as the canonical one:
+
+| Accepted | Meaning |
+|---|---|
+| `let x = 1`, `let mut x: int = 1`, `var x = 1`, `const x = 1` inside a function | `x := 1` |
+| `fn f(a: int) -> int`, field `name: str` | `fn f(a int) int`, `name str` |
+| `i64 u64 usize`, `f64 double`, `u8 char`, `string`, `boolean` | `int`, `float`, `byte`, `str`, `bool` |
+| `x.f(a)` | `f(x, a)`; also `x.len()`, `xs.push(v)`, `s.contains(t)`, `n.to_string()` |
+| `for cond { }`, `for { }` | `while cond { }`, `while true { }` |
+| `x++`, `x--` | `x += 1`, `x -= 1` |
+| `a and b`, `not a`, `a or b` between booleans | `a && b`, `!a`, `a \|\| b` |
+| `nil`, `null` | `none` |
+| `"n=" + n` | `"n=${n}"` |
+| `Shape.Circle(1.0)`, `Shape.Dot` | `Circle(1.0)`, `Dot` |
+| `[]` | an empty list of the type the context expects |
+| `return f()` where `f` is fallible | `return f()?` |
+| `append(xs, v)`, `remove(xs, i)`, `push(buf, s)` as a whole statement | `xs = append(xs, v)` and so on |
+| `println(a, b)` | values separated by spaces |
+| a struct literal with fields left out | those fields are zero, empty or `none` (struct and enum fields must be given) |
+
+Also new: `==` and `!=` compare any two values of the same type by content, `contains(list_or_text, value)`, and `paxel test a.pxl b.pxl` with several files.
+
 ## Complete example
 
 ```

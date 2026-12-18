@@ -73,7 +73,7 @@ test "apply" {
 ## Rules
 
 - One statement per line, blocks in `{ }`, `//` comments. Top level: `fn struct enum const import extern test`. No globals, classes, closures, generics, exceptions or null.
-- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. `+= -= *= /=`.
+- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. `+= -= *= /=`. Fields left out of a struct literal are zero, empty or `none`.
 - Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` (optional; not for int, float, bool) and your structs and enums. Structs, enums, lists and maps are references: passing one does not copy it.
 - Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& || !`. `==` compares any two values of the same type by content. Text `+` anything joins. Int and float do not mix: `float(n)`, `int(x)`.
 - Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$`. `s[i]` is a byte, `'a'` is a byte value, `s[a..b]` `s[a..]` `s[..b]` are copies. Strings are immutable.

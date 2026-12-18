@@ -30,6 +30,8 @@ A task that waits (for a timer, a socket, a pin) can be compiled into a state ma
 
 ### 3. One arena per event
 
+> Revised after the review in [RESEARCH.md](RESEARCH.md): the general memory model will be reference counting placed by the compiler, because long-lived state such as a table of sessions changes one entry at a time and does not fit a scope. Arenas remain for what this section describes, the temporary values of one event that never escape it, and the compiler will choose them without any annotation.
+
 Each event handler (one HTTP request, one sensor reading, one loop turn) allocates from its own arena, and the arena is reset when the handler ends. Freeing costs nothing and fragmentation cannot happen, because no long-lived hole is ever created. The compiler checks that no reference to arena memory is stored somewhere that outlives it. The peak size of each arena is reported at build time where it can be bounded, and measured at run time where it cannot.
 
 This requires replacing the 0.1 memory model (a single allocator that never frees), which is acceptable for short desktop programs and unusable on a device that runs for months.

@@ -1,8 +1,8 @@
 # Paxel against Python, written by the same model
 
-One experiment, run once. The same three tasks were given to two fresh sessions of the same model (Claude Haiku). One session had to write Paxel, a language it had never seen, knowing only the output of `paxel spec`. The other wrote Python 3 with the standard library, a language it knows very well. Both were told that total token use was being measured.
+The same three tasks were given to fresh sessions of one model (Claude Haiku). Some sessions had to write Paxel, a language the model had never seen, knowing only the output of `paxel spec`. The others wrote Python 3 with the standard library, the language these models know best. All were told that total token use was being measured.
 
-The files in `paxel/`, `paxel-rerun/` and `python/` are the programs exactly as the sessions left them.
+Each folder here holds the three programs exactly as one session left them. `paxel-0.2-a` and `paxel-0.2-b` used compiler version 0.2. The `paxel-0.3-*` folders used version 0.3, which accepts many forms from other languages and has a specification half the size.
 
 ## Tasks
 
@@ -10,34 +10,46 @@ The files in `paxel/`, `paxel-rerun/` and `python/` are the programs exactly as 
 2. **calc**: tokenize and parse arithmetic expressions with integers, variables, `+ - * /`, unary minus and parentheses into a tree; evaluate against a set of variables; report syntax errors with position, unknown variables and division by zero. At least six tests.
 3. **kv**: an in-memory HTTP key-value store with `POST /set`, `GET /get`, `POST /delete`, `GET /keys` (sorted JSON array) and 404 for the rest, checked with real requests.
 
-Rules for both: write each program in one go, run the tests, fix only what fails, count every run that reports an error or a failing test.
+Rules for all: write each program in one go, run the tests, fix only what fails, count every run that reports an error or a failing test.
 
 ## Results
 
-| | Paxel, first run | Paxel, second run | Python |
-|---|---|---|---|
-| Tokens spent by the whole session | 77,352 | 82,989 | 75,095 |
-| Tool calls | 13 | 11 | 9 |
-| Runs that reported an error or a failing test | 2 | 2 | 2 |
-| Tokens of the three finished programs | 3,544 | 3,619 | 4,194 |
-| Lines of the three finished programs | 393 | 481 | 514 |
-| All three programs working | yes | yes | yes |
+| Session | Session tokens | Tool calls | Failed runs | Tokens of the finished programs | All working |
+|---|---|---|---|---|---|
+| Paxel 0.2, a | 77,352 | 13 | 2 | 3,544 | yes |
+| Paxel 0.2, b | 82,989 | 11 | 2 | 3,619 | yes |
+| Paxel 0.3, a | 77,689 | 9 | 0 | 3,380 | yes |
+| Paxel 0.3, b | 79,912 | 7 | 0 | 3,110 | yes |
+| Paxel 0.3, c | 83,090 | 18 | 2 | 3,256 | yes |
+| Python, a | 75,095 | 9 | 2 | 4,194 | yes |
+| Python, b | 74,821 | 9 | 1 | 4,110 | yes |
+| Python, c | 73,153 | 12 | 2 | 4,769 | yes |
 
-The second Paxel run used a newer compiler, after the problems of the first run had been fixed, with a fresh session and the same instructions.
+Averages for the three runs of each current setup:
 
-What went wrong in each session:
+| | Paxel 0.3 | Python |
+|---|---|---|
+| Session tokens | 80,230 | 74,356 |
+| Failed runs | 0.7 | 1.7 |
+| Tokens of the finished programs | 3,249 | 4,358 |
 
-- **Paxel, first run.** In `calc`, the model wrote Go-style `for condition { }` loops and passed `[]` as an empty list, which the language did not accept. Both are accepted or explained now: `[]` takes its type from the context, and the error for the loop names `while`.
-- **Paxel, second run.** Neither problem came back. A different one appeared: `return parse_primary(p)` inside a fallible function, without the `?`. The compiler now treats that form as passing the error up.
-- **Python.** Two failing runs caused by wrong expectations in the model's own tests, not by the language.
+## What went wrong in each session
 
-## Conclusion
+- **Paxel 0.2, a.** Go-style `for condition { }` loops and `[]` as an empty list, both rejected at the time. Both are accepted since 0.3.
+- **Paxel 0.2, b.** `return parse_primary(p)` inside a fallible function without `?`. Accepted since 0.3.
+- **Paxel 0.3, a and b.** Nothing. All three programs passed on the first run.
+- **Paxel 0.3, c.** Struct literals that left out fields, expecting zero values as in Go. The compiler now fills in zero or empty values. The second failed run was a server left running by the shell, unrelated to the language.
+- **Python, a, b and c.** Four of the five failed runs were wrong expectations in the model's own tests. One was a route that answered 501 where 404 was required.
 
-Paxel did not come out cheaper than Python in total session tokens. The three sessions are within about 10% of each other, which is inside the variation expected between runs. The finished Paxel programs are 14% to 16% shorter in tokens, and that saving is consumed by reading the specification (about 3,100 tokens, re-read on every step of the session) and by one or two extra steps.
+## Conclusions
+
+1. **Programs in Paxel are about 25% shorter** in tokens than the Python ones (3,249 against 4,358 on average).
+2. **Paxel 0.3 produced fewer failed runs than Python** in this sample (2 in three sessions, one of them caused by the language, against 5 in three sessions). Two of the three Paxel sessions were flawless.
+3. **Session tokens are still about 8% higher for Paxel.** Halving the specification and removing the failed runs did not move this number. The reported total includes the fixed instructions of the agent harness, which are much larger than the programs, so it is a blunt instrument. The breakdown into cached and uncached input and output was not available, and without it the real cost in money cannot be computed.
+4. Three runs per side is still a small sample. The differences in failed runs and in program size are consistent across runs. The difference in session tokens is small compared with the fixed part of the total.
 
 ## How to read this
 
-- It is a single run per column. Model output varies from run to run, so small differences mean nothing.
-- Session tokens include everything the model read and wrote: instructions, the specification, its own code, tool output and every retry.
-- Python is the language these models know best. The fair summary is that a language the model met five minutes earlier landed in the same cost range, with shorter programs.
-- The programs were checked by the sessions' own tests and requests, and the Paxel ones were run again afterwards with the current compiler.
+- Session tokens are the single figure reported by the agent harness for each session.
+- The programs were checked by the sessions' own tests and requests, and the Paxel ones are compiled again by this repository's CI with the current compiler.
+- A sound comparison needs more tasks, more runs, hidden tests, several models and a cost computed from the separate usage fields. The protocol is described in [../RESEARCH.md](../RESEARCH.md).

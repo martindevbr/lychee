@@ -54,7 +54,7 @@ A language with no public code has no place in a model's training. The model wri
 
 - **Stay inside a familiar family.** Paxel looks like Go and Rust: braces, `fn`, `struct`, `:=`, `for x in`. Nothing in it needs a new mental model.
 - **Keep the differences few and make each one a compile error.** A difference the compiler cannot detect becomes a silent bug. A difference it detects becomes a one-round fix.
-- **Expect habits and name them.** The parser and checker recognize constructs from other languages and answer with the Paxel form. Examples from the compiler:
+- **Expect habits.** Since version 0.3 most of the constructs below are simply accepted as their Paxel form. The table shows how the first versions answered them, which is still what happens for the ones without a single obvious meaning:
 
 | Habit | Reply |
 |---|---|
@@ -68,7 +68,7 @@ A language with no public code has no place in a model's training. The model wri
 | `for (i = 0; ...)` | write `for i in 0..n { }` |
 | a misspelled name | did you mean `count`? |
 
-- **The specification must fit in the prompt.** [SPEC.md](../SPEC.md) is about 3,100 tokens and opens with one complete program, because an example teaches a model more than a grammar does. It ends with a table of wrong and right forms.
+- **The specification must fit in the prompt.** [SPEC.md](../SPEC.md) is about 1,650 tokens and opens with one complete program. The long form with every detail is [REFERENCE.md](REFERENCE.md).
 
 ## 4. Local reasoning
 
@@ -156,11 +156,29 @@ Two readings of this result are both true. A language the model had never seen m
 
 The runs also showed where the remaining cost is. Each failed run came from a habit the language rejected: `for cond { }`, `[]` without a type, `return f()` for a fallible `f`. Each was removed afterwards, by accepting the form or by naming the fix. Since the session cost is dominated by steps, not by characters, removing one failed run saves more than any syntax shortening measured in section 1.
 
-### 6.4 What these experiments do not show
+### 6.4 Version 0.3: accepting habits and halving the specification
+
+Two literature reviews and the runs above pointed the same way: the cost of an agent session is driven by steps, and each failed run is a step. Version 0.3 therefore stopped rejecting forms that have one obvious meaning (`let`, `->`, method call syntax, `for cond`, `[]`, `x++`, `nil`, struct literals with fields left out, and more), made `append` written alone change the list, added equality by content, and cut the specification from about 3,100 to about 1,650 tokens. Three more sessions per side were run with the same tasks. Averages:
+
+| | Paxel 0.3 | Python |
+|---|---|---|
+| Tokens of the finished programs | 3,249 | 4,358 |
+| Failed runs per session | 0.7 | 1.7 |
+| Session tokens reported by the harness | 80,230 | 74,356 |
+
+What was learned:
+
+- **Failed runs went down as intended.** Two of three Paxel sessions had none. The one language-related failure (a struct literal with fields left out) was removed afterwards by giving fields zero or empty defaults.
+- **The session total did not move**, although the specification lost 1,450 tokens and the failed runs mostly disappeared. The total reported by the harness is dominated by its own fixed instructions, so it cannot resolve changes of this size, and the split into cached input, fresh input and output was not available. The claim "cheaper than Python" is therefore neither shown nor refuted by this number.
+- **Most Python failures were wrong expectations in the model's own tests**, the same class the literature reports as dominant. Printing both sides of a failed assertion and comparing any values with `==` are aimed at that class.
+
+The reviews and the decisions that followed are in [RESEARCH.md](RESEARCH.md).
+
+### 6.5 What these experiments do not show
 
 - The sample is small: two sessions, six programs, under a thousand lines.
 - Both models are from the same family. Other vendors' models were not tried.
-- The comparison with Python is one run per column with one model. It was not repeated enough times to separate a real difference from noise, and Rust and Go were not included.
+- The comparison with Python has three sessions per side with one model, graded by the model's own tests. Rust and Go were not included, and the cost in money was not measurable.
 - The changes made after the trials were verified with tests, not with a new round of trials.
 - Token counts use one tokenizer as a reference.
 

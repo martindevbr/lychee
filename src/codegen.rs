@@ -42,7 +42,17 @@ struct Gen<'a> {
     /// (break patches, continue patches, stack depth at loop entry) per enclosing loop.
     loops: Vec<(Vec<usize>, Vec<usize>, i64)>,
     frame: i32,
+    /// Register holding each slot, when the slot was promoted out of the stack.
+    reg_of: Vec<Option<u8>>,
+    /// Promoted registers in use by the current function, with their save offsets from rbp.
+    saved: Vec<(u8, i32)>,
 }
+
+/// Callee-saved registers available for locals: rbx, r12, r13, r14, r15.
+const LOCAL_REGS: [u8; 5] = [3, 12, 13, 14, 15];
+
+/// Argument registers of the Windows x64 convention: rcx, rdx, r8, r9.
+const ARG_REGS: [u8; 4] = [1, 2, 8, 9];
 
 pub fn generate(prog: &Program) -> Output {
     let mut g = Gen {
@@ -66,6 +76,8 @@ pub fn generate(prog: &Program) -> Output {
         ret: Vec::new(),
         loops: Vec::new(),
         frame: 0,
+        reg_of: Vec::new(),
+        saved: Vec::new(),
     };
     for (i, f) in prog.funcs.iter().enumerate() {
         g.index.insert(&f.name, i);
@@ -170,17 +182,136 @@ impl<'a> Gen<'a> {
             -8 * (slot - self.nparams + 1) as i32
         }
     }
+    /// `op reg64, r/m64` (or the reverse for 0x89) between a low register and a slot,
+    /// which is either a promoted register or a stack location.
+    fn slot_op(&mut self, op: &[u8], reg: u8, slot: usize) {
+        let rex = 0x48 | ((reg >> 3) << 2);
+        match self.reg_of[slot] {
+            Some(r) => {
+                self.emit(&[rex | (r >> 3)]);
+                self.emit(op);
+                self.emit(&[0xC0 | ((reg & 7) << 3) | (r & 7)]);
+            }
+            None => {
+                self.emit(&[rex]);
+                self.emit(op);
+                self.emit(&[0x85 | ((reg & 7) << 3)]);
+                self.emit32(self.disp(slot));
+            }
+        }
+    }
     fn load(&mut self, slot: usize) {
-        self.emit(&[0x48, 0x8B, 0x85]);
-        self.emit32(self.disp(slot));
+        self.slot_op(&[0x8B], 0, slot);
     }
     fn store(&mut self, slot: usize) {
-        self.emit(&[0x48, 0x89, 0x85]);
-        self.emit32(self.disp(slot));
+        self.slot_op(&[0x89], 0, slot);
     }
     fn load_rcx(&mut self, slot: usize) {
-        self.emit(&[0x48, 0x8B, 0x8D]);
-        self.emit32(self.disp(slot));
+        self.slot_op(&[0x8B], 1, slot);
+    }
+    fn store_rdx(&mut self, slot: usize) {
+        self.slot_op(&[0x89], 2, slot);
+    }
+    fn inc(&mut self, slot: usize) {
+        match self.reg_of[slot] {
+            Some(r) => self.emit(&[0x48 | (r >> 3), 0xFF, 0xC0 | (r & 7)]),
+            None => {
+                self.emit(&[0x48, 0xFF, 0x85]);
+                self.emit32(self.disp(slot));
+            }
+        }
+    }
+
+    /// True when the expression can be loaded into a register without touching rax.
+    fn simple(e: &Expr) -> bool {
+        match &e.kind {
+            EK::Int(v) => *v >= i32::MIN as i64 && *v <= i32::MAX as i64,
+            EK::Bool(_) | EK::None | EK::Local(_) => true,
+            _ => false,
+        }
+    }
+
+    fn simple_into_rcx(&mut self, e: &Expr) {
+        self.simple_into(e, 1);
+    }
+
+    /// Loads a constant or a local into any register without touching rax.
+    fn simple_into(&mut self, e: &Expr, reg: u8) {
+        let value = match &e.kind {
+            EK::Int(v) => *v as i32,
+            EK::Bool(b) => *b as i32,
+            EK::None => 0,
+            EK::Local(slot) => return self.slot_op(&[0x8B], reg, *slot),
+            _ => unreachable!(),
+        };
+        self.emit(&[0x48 | (reg >> 3), 0xC7, 0xC0 | (reg & 7)]);
+        self.emit32(value);
+    }
+
+    /// Evaluates two operands: left in rax, right in rcx.
+    fn operands(&mut self, l: &'a Expr, r: &'a Expr) {
+        if Self::simple(r) {
+            self.expr(l);
+            self.simple_into_rcx(r);
+        } else if Self::simple(l) {
+            // The left side has no effects, so the right side may be computed first.
+            self.expr(r);
+            self.emit(&[0x48, 0x89, 0xC1]);
+            self.expr(l);
+        } else {
+            self.expr(l);
+            self.push();
+            self.expr(r);
+            self.emit(&[0x48, 0x89, 0xC1]);
+            self.pop_rax();
+        }
+    }
+
+    /// Emits jumps taken when `c` evaluates to `when`; returns the positions to patch.
+    fn cond_jump(&mut self, c: &'a Expr, when: bool) -> Vec<usize> {
+        match &c.kind {
+            EK::Bool(b) => {
+                if *b == when {
+                    vec![self.jmp()]
+                } else {
+                    Vec::new()
+                }
+            }
+            EK::Unary("!", x) => self.cond_jump(x, !when),
+            EK::Binary(op, l, r) if (*op == "&&") == !when && (*op == "&&" || *op == "||") => {
+                // `a && b` is false, or `a || b` is true, as soon as either side decides it.
+                let mut out = self.cond_jump(l, when);
+                out.extend(self.cond_jump(r, when));
+                out
+            }
+            EK::Binary(op, l, r) if *op == "&&" || *op == "||" => {
+                let skip = self.cond_jump(l, !when);
+                let out = self.cond_jump(r, when);
+                for at in skip {
+                    self.land(at);
+                }
+                out
+            }
+            EK::Binary(op, l, r) if matches!(*op, "==" | "!=" | "<" | "<=" | ">" | ">=") && l.ty != Type::Float => {
+                self.operands(l, r);
+                self.emit(&[0x48, 0x39, 0xC8]);
+                // Condition codes for the comparison being true, then inverted when needed.
+                let cc: u8 = match *op {
+                    "==" => 0x84,
+                    "!=" => 0x85,
+                    "<" => 0x8C,
+                    "<=" => 0x8E,
+                    ">" => 0x8F,
+                    _ => 0x8D,
+                };
+                vec![self.jump(&[0x0F, if when { cc } else { cc ^ 1 }])]
+            }
+            _ => {
+                self.expr(c);
+                self.test_rax();
+                vec![if when { self.jnz() } else { self.jz() }]
+            }
+        }
     }
     fn const_rax(&mut self, v: i64) {
         if v == 0 {
@@ -255,17 +386,49 @@ impl<'a> Gen<'a> {
         self.ret_ok.clear();
         self.ret.clear();
         let locals = f.nslots - self.nparams;
-        let frame = ((locals * 8 + 15) / 16 * 16) as i32;
+        // Promote the most used locals to callee-saved registers. No local can have its
+        // address taken, so a register is always a valid home.
+        let mut weight = vec![0u64; f.nslots];
+        uses_in_stmts(&f.body, 1, &mut weight);
+        let mut order: Vec<usize> = (0..f.nslots).filter(|s| weight[*s] >= 3).collect();
+        order.sort_by(|a, b| weight[*b].cmp(&weight[*a]).then(a.cmp(b)));
+        self.reg_of = vec![None; f.nslots];
+        self.saved.clear();
+        for (k, slot) in order.iter().take(LOCAL_REGS.len()).enumerate() {
+            self.reg_of[*slot] = Some(LOCAL_REGS[k]);
+            self.saved.push((LOCAL_REGS[k], -8 * (locals + k + 1) as i32));
+        }
+        let frame = (((locals + self.saved.len()) * 8 + 15) / 16 * 16) as i32;
         self.frame = frame;
         self.emit(&[0x55, 0x48, 0x89, 0xE5]);
         if frame > 0 {
             self.emit(&[0x48, 0x81, 0xEC]);
             self.emit32(frame);
         }
-        // Spill register arguments into the home slots reserved by the caller.
-        let homes: [&[u8]; 4] = [&[0x48, 0x89, 0x4D, 0x10], &[0x48, 0x89, 0x55, 0x18], &[0x4C, 0x89, 0x45, 0x20], &[0x4C, 0x89, 0x4D, 0x28]];
-        for h in homes.iter().take(self.nparams.min(4)) {
-            self.emit(h);
+        for (r, off) in self.saved.clone() {
+            self.emit(&[0x48 | ((r >> 3) << 2), 0x89, 0x85 | ((r & 7) << 3)]);
+            self.emit32(off);
+        }
+        // The first four arguments arrive in rcx, rdx, r8 and r9, the rest on the stack.
+        // Promoted parameters move to their register; the others go to their stack slot.
+        for slot in 0..self.nparams {
+            let home = 16 + 8 * slot as i32;
+            match (self.reg_of[slot], slot < 4) {
+                (Some(r), true) => {
+                    let a = ARG_REGS[slot];
+                    self.emit(&[0x48 | (r >> 3) | ((a >> 3) << 2), 0x89, 0xC0 | ((a & 7) << 3) | (r & 7)]);
+                }
+                (Some(r), false) => {
+                    self.emit(&[0x48 | ((r >> 3) << 2), 0x8B, 0x85 | ((r & 7) << 3)]);
+                    self.emit32(home);
+                }
+                (None, true) => {
+                    let a = ARG_REGS[slot];
+                    self.emit(&[0x48 | ((a >> 3) << 2), 0x89, 0x85 | ((a & 7) << 3)]);
+                    self.emit32(home);
+                }
+                (None, false) => {}
+            }
         }
         self.block(&f.body);
         for at in std::mem::take(&mut self.ret_ok) {
@@ -276,6 +439,10 @@ impl<'a> Gen<'a> {
         }
         for at in std::mem::take(&mut self.ret) {
             self.land(at);
+        }
+        for (r, off) in self.saved.clone() {
+            self.emit(&[0x48 | ((r >> 3) << 2), 0x8B, 0x85 | ((r & 7) << 3)]);
+            self.emit32(off);
         }
         self.emit(&[0x48, 0x89, 0xEC, 0x5D, 0xC3]);
     }
@@ -330,15 +497,17 @@ impl<'a> Gen<'a> {
                 _ => {}
             },
             SK::If(c, a, b) => {
-                self.expr(c);
-                self.test_rax();
-                let to_else = self.jz();
+                let to_else = self.cond_jump(c, false);
                 self.block(a);
                 if b.is_empty() {
-                    self.land(to_else);
+                    for at in to_else {
+                        self.land(at);
+                    }
                 } else {
                     let end = self.jmp();
-                    self.land(to_else);
+                    for at in to_else {
+                        self.land(at);
+                    }
                     self.block(b);
                     self.land(end);
                 }
@@ -356,10 +525,8 @@ impl<'a> Gen<'a> {
             }
             SK::While(c, body) => {
                 let top = self.code.len();
-                self.expr(c);
-                self.test_rax();
-                let out = self.jz();
-                self.loops.push((vec![out], Vec::new(), self.depth));
+                let out = self.cond_jump(c, false);
+                self.loops.push((out, Vec::new(), self.depth));
                 self.block(body);
                 let (breaks, continues, _) = self.loops.pop().unwrap();
                 for at in continues {
@@ -386,8 +553,7 @@ impl<'a> Gen<'a> {
                 for at in continues {
                     self.land(at);
                 }
-                self.emit(&[0x48, 0xFF, 0x85]);
-                self.emit32(self.disp(*slot));
+                self.inc(*slot);
                 self.jmp_back(top);
                 for at in breaks {
                     self.land(at);
@@ -412,8 +578,7 @@ impl<'a> Gen<'a> {
                 for at in continues {
                     self.land(at);
                 }
-                self.emit(&[0x48, 0xFF, 0x85]);
-                self.emit32(self.disp(idx));
+                self.inc(idx);
                 self.jmp_back(top);
                 for at in breaks {
                     self.land(at);
@@ -521,14 +686,31 @@ impl<'a> Gen<'a> {
         self.emit(&[0x48, 0x81, 0xEC]);
         self.emit32(total as i32 * 8);
         self.depth += total;
+        // Constants and locals load straight into their register. Of the other arguments,
+        // the last one computed stays in rax and moves to its register; earlier ones wait
+        // in the stack area, which also serves as the callee's spill space.
+        let direct = |a: &Expr, i: usize| i < 4 && Self::simple(a);
+        let last = (0..args.len()).rev().find(|i| !direct(&args[*i], *i));
         for (i, a) in args.iter().enumerate() {
+            if direct(a, i) {
+                continue;
+            }
             self.expr(a);
-            self.emit(&[0x48, 0x89, 0x84, 0x24]);
-            self.emit32(i as i32 * 8);
+            if Some(i) != last || i >= 4 {
+                self.emit(&[0x48, 0x89, 0x84, 0x24]);
+                self.emit32(i as i32 * 8);
+            }
         }
-        let regs: [&[u8]; 4] = [&[0x48, 0x8B, 0x0C, 0x24], &[0x48, 0x8B, 0x54, 0x24, 0x08], &[0x4C, 0x8B, 0x44, 0x24, 0x10], &[0x4C, 0x8B, 0x4C, 0x24, 0x18]];
-        for r in regs.iter().take(args.len().min(4)) {
-            self.emit(r);
+        for i in 0..args.len().min(4) {
+            let r = ARG_REGS[i];
+            if direct(&args[i], i) {
+                self.simple_into(&args[i], r);
+            } else if Some(i) == last {
+                self.emit(&[0x48 | (r >> 3), 0x89, 0xC0 | (r & 7)]);
+            } else {
+                self.emit(&[0x48 | ((r >> 3) << 2), 0x8B, 0x84 | ((r & 7) << 3), 0x24]);
+                self.emit32(i as i32 * 8);
+            }
         }
         self.call_fn(idx);
         self.emit(&[0x48, 0x81, 0xC4]);
@@ -728,8 +910,7 @@ impl<'a> Gen<'a> {
                 self.expr(inner);
                 self.emit(&[0x48, 0x85, 0xD2]);
                 let ok = self.jz();
-                self.emit(&[0x48, 0x89, 0x95]);
-                self.emit32(self.disp(*slot));
+                self.store_rdx(*slot);
                 let saved = self.depth;
                 self.block(body);
                 self.depth = saved;
@@ -806,11 +987,7 @@ impl<'a> Gen<'a> {
             self.emit(&[0x0F, 0xB6, 0xC0]);
             return;
         }
-        self.expr(l);
-        self.push();
-        self.expr(r);
-        self.emit(&[0x48, 0x89, 0xC1]);
-        self.pop_rax();
+        self.operands(l, r);
         match op {
             "+" => self.emit(&[0x48, 0x01, 0xC8]),
             "-" => self.emit(&[0x48, 0x29, 0xC8]),
@@ -820,6 +997,13 @@ impl<'a> Gen<'a> {
             "^" => self.emit(&[0x48, 0x31, 0xC8]),
             "<<" => self.emit(&[0x48, 0xD3, 0xE0]),
             ">>" => self.emit(&[0x48, 0xD3, 0xF8]),
+            "/" | "%" if matches!(r.kind, EK::Int(v) if v != 0 && v != -1) => {
+                // A constant divisor needs no zero or overflow check.
+                self.emit(&[0x48, 0x99, 0x48, 0xF7, 0xF9]);
+                if op == "%" {
+                    self.emit(&[0x48, 0x89, 0xD0]);
+                }
+            }
             "/" | "%" => {
                 self.emit(&[0x48, 0x85, 0xC9]);
                 let nonzero = self.jnz();
@@ -853,6 +1037,106 @@ impl<'a> Gen<'a> {
                 self.emit(&[0x48, 0x39, 0xC8, 0x0F, cc, 0xC0, 0x0F, 0xB6, 0xC0]);
             }
         }
+    }
+}
+
+/// Adds a weight to every slot for each use, multiplied by eight per enclosing loop.
+fn uses_in_stmts(body: &[Stmt], w: u64, c: &mut [u64]) {
+    let deeper = (w * 8).min(1 << 40);
+    for s in body {
+        match &s.kind {
+            SK::Let(_, _, e, slot) => {
+                c[*slot] += w;
+                uses_in_expr(e, w, c);
+            }
+            SK::Fail(e) | SK::Assert(e) | SK::Expr(e) => uses_in_expr(e, w, c),
+            SK::Assign(a, b) => {
+                uses_in_expr(a, w, c);
+                uses_in_expr(b, w, c);
+            }
+            SK::If(x, a, b) => {
+                uses_in_expr(x, w, c);
+                uses_in_stmts(a, w, c);
+                uses_in_stmts(b, w, c);
+            }
+            SK::IfLet(_, slot, x, a, b) => {
+                c[*slot] += w;
+                uses_in_expr(x, w, c);
+                uses_in_stmts(a, w, c);
+                uses_in_stmts(b, w, c);
+            }
+            SK::While(x, b) => {
+                uses_in_expr(x, deeper, c);
+                uses_in_stmts(b, deeper, c);
+            }
+            SK::ForRange(_, slot, lo, hi, hislot, b) => {
+                c[*slot] += 3 * deeper;
+                c[*hislot] += deeper;
+                uses_in_expr(lo, w, c);
+                uses_in_expr(hi, w, c);
+                uses_in_stmts(b, deeper, c);
+            }
+            SK::ForEach(_, _, e, slots, b) => {
+                c[slots[0]] += 3 * deeper;
+                c[slots[1]] += deeper;
+                c[slots[2]] += deeper;
+                uses_in_expr(e, w, c);
+                uses_in_stmts(b, deeper, c);
+            }
+            SK::Return(e) => {
+                if let Some(e) = e {
+                    uses_in_expr(e, w, c);
+                }
+            }
+            SK::Match(e, arms, els, tmp) => {
+                c[*tmp] += w * (arms.len() as u64 + 1);
+                uses_in_expr(e, w, c);
+                for a in arms {
+                    for (_, slot) in &a.binds {
+                        c[*slot] += w;
+                    }
+                    uses_in_stmts(&a.body, w, c);
+                }
+                if let Some(b) = els {
+                    uses_in_stmts(b, w, c);
+                }
+            }
+            SK::Break | SK::Continue => {}
+        }
+    }
+}
+
+fn uses_in_expr(e: &Expr, w: u64, c: &mut [u64]) {
+    match &e.kind {
+        EK::Local(slot) => c[*slot] += w,
+        EK::Call(_, xs) | EK::Interp(xs) | EK::ArrayLit(xs) | EK::EnumLit(_, xs) => {
+            for x in xs {
+                uses_in_expr(x, w, c);
+            }
+        }
+        EK::Make(_, x) | EK::Field(x, _, _) | EK::Unary(_, x) | EK::Try(x) | EK::Len(x) | EK::Cast(x) | EK::DataPtr(x) => uses_in_expr(x, w, c),
+        EK::Index(a, b) | EK::Binary(_, a, b) | EK::Or(a, b, _) | EK::MapOr(a, b) => {
+            uses_in_expr(a, w, c);
+            uses_in_expr(b, w, c);
+        }
+        EK::Range(a, b, x) => {
+            uses_in_expr(a, w, c);
+            uses_in_expr(b, w, c);
+            if let Some(x) = x {
+                uses_in_expr(x, w, c);
+            }
+        }
+        EK::StructLit(_, fields) => {
+            for f in fields {
+                uses_in_expr(&f.2, w, c);
+            }
+        }
+        EK::Catch(x, _, slot, body) => {
+            c[*slot] += w;
+            uses_in_expr(x, w, c);
+            uses_in_stmts(body, w, c);
+        }
+        EK::MethodCall(..) | EK::Int(_) | EK::Float(_) | EK::Str(_) | EK::Bool(_) | EK::None | EK::Ident(_) | EK::Global(_) => {}
     }
 }
 

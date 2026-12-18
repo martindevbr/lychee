@@ -158,3 +158,26 @@ test "printing several values and joining text" {
 	println("values:", n, true, [1, 2])
 	println()
 }
+
+struct Node {
+	kind str
+	value int
+	ratio float
+	done bool
+	name str
+	items []int
+	tags map[str]int
+	next ?Node
+}
+
+test "struct fields left out take zero or empty values" {
+	n := Node{kind: "num", value: 7}
+	assert n.kind == "num" && n.value == 7
+	assert n.ratio == 0.0 && !n.done && n.name == "" && len(n.items) == 0 && len(n.tags) == 0 && n.next == none
+	append(n.items, 3)
+	n.tags["a"] = 1
+	m := Node{kind: "wrap", next: n}
+	assert m.value == 0
+	if inner := m.next { assert inner.items == [3] && inner.tags["a"] == 1 } else { fail "missing" }
+	assert Node{kind: "x"} == Node{kind: "x", value: 0}
+}

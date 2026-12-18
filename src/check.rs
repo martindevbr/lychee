@@ -995,9 +995,29 @@ impl Checker {
                         }
                     }
                 }
-                let missing: Vec<&str> = def.iter().filter(|d| !fields.iter().any(|f| f.0 == d.0)).map(|d| d.0.as_str()).collect();
+                // Fields left out take the zero or empty value of their type, when one exists.
+                let mut missing: Vec<&str> = Vec::new();
+                for (i, (fname, ft)) in def.iter().enumerate() {
+                    if fields.iter().any(|f| f.0 == *fname) {
+                        continue;
+                    }
+                    let zero = match ft {
+                        Type::Int | Type::Byte => Some(EK::Int(0)),
+                        Type::Float => Some(EK::Float(0.0)),
+                        Type::Bool => Some(EK::Bool(false)),
+                        Type::Str => Some(EK::Str(Vec::new())),
+                        Type::Slice(_) => Some(EK::ArrayLit(Vec::new())),
+                        Type::Opt(_) => Some(EK::None),
+                        Type::Map(k, _) => Some(EK::Call("__map_new".into(), vec![int(if **k == Type::Str { 1 } else { 0 }, pos)])),
+                        _ => None,
+                    };
+                    match zero {
+                        Some(k) => fields.push((fname.clone(), i, Expr::typed(k, pos, ft.clone()))),
+                        None => missing.push(fname),
+                    }
+                }
                 if !missing.is_empty() {
-                    self.error(pos, "E022", format!("{} literal is missing fields: {}", name, missing.join(", ")), "every field must be given a value");
+                    self.error(pos, "E022", format!("{} literal needs a value for: {}", name, missing.join(", ")), "struct and enum fields have no default; numbers, text, lists, maps and optionals may be left out");
                 }
                 let mut seen: Vec<&str> = Vec::new();
                 for f in &fields {
