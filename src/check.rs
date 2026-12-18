@@ -543,6 +543,11 @@ impl Checker {
                 let ret = self.ret.clone();
                 match e {
                     Some(e) => {
+                        // `return f()` with a fallible f passes the error up, like `return f()?`.
+                        if self.fallible && matches!(&e.kind, EK::Call(n, _) if self.sigs.get(n).map_or(false, |s| s.fallible)) {
+                            let inner = std::mem::replace(e, int(0, pos));
+                            *e = Expr::new(EK::Try(Box::new(inner)), pos);
+                        }
                         self.expr(e);
                         if ret == Type::Void {
                             self.error(pos, "E012", "this function returns nothing", "declare a return type: `fn f() int`");

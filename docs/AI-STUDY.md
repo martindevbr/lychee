@@ -68,7 +68,7 @@ A language with no public code has no place in a model's training. The model wri
 | `for (i = 0; ...)` | write `for i in 0..n { }` |
 | a misspelled name | did you mean `count`? |
 
-- **The specification must fit in the prompt.** [SPEC.md](../SPEC.md) is about 2,600 tokens and opens with one complete program, because an example teaches a model more than a grammar does. It ends with a table of wrong and right forms.
+- **The specification must fit in the prompt.** [SPEC.md](../SPEC.md) is about 3,100 tokens and opens with one complete program, because an example teaches a model more than a grammar does. It ends with a table of wrong and right forms.
 
 ## 4. Local reasoning
 
@@ -137,11 +137,30 @@ The sessions also reported gaps, which were filled the same day: no way to remov
 
 Other failed builds in the second session came from the shell that the agent used to write files, which altered backslashes. They are not counted against the language, but they are a reminder that escape-heavy syntax is fragile in agent tooling.
 
-### 6.3 What these experiments do not show
+### 6.3 The same tasks in Paxel and in Python
+
+After version 0.2 added enums, maps and floats, three tasks (a log analyzer, an expression evaluator and an HTTP key-value store) were given to fresh sessions of the same model, Claude Haiku: one writing Paxel from the specification alone, one writing Python. Details and all programs are in [trials/](trials/).
+
+| | Paxel, first run | Paxel, second run | Python |
+|---|---|---|---|
+| Tokens spent by the whole session | 77,352 | 82,989 | 75,095 |
+| Tool calls | 13 | 11 | 9 |
+| Runs that reported an error or a failing test | 2 | 2 | 2 |
+| Tokens of the three finished programs | 3,544 | 3,619 | 4,194 |
+| Lines of the three finished programs | 393 | 481 | 514 |
+| All three programs working | yes | yes | yes |
+
+Paxel did not come out cheaper in total. The sessions are within about 10% of each other, which is inside the variation between runs. The finished Paxel programs are 14% to 16% shorter, and the specification plus one or two extra steps consume that saving.
+
+Two readings of this result are both true. A language the model had never seen matched, in cost and correctness, the language it knows best. And the goal of being clearly cheaper than existing languages is not reached.
+
+The runs also showed where the remaining cost is. Each failed run came from a habit the language rejected: `for cond { }`, `[]` without a type, `return f()` for a fallible `f`. Each was removed afterwards, by accepting the form or by naming the fix. Since the session cost is dominated by steps, not by characters, removing one failed run saves more than any syntax shortening measured in section 1.
+
+### 6.4 What these experiments do not show
 
 - The sample is small: two sessions, six programs, under a thousand lines.
 - Both models are from the same family. Other vendors' models were not tried.
-- The same tasks were not given to the same models in Python or Rust, so there is no measured comparison of retry counts between languages.
+- The comparison with Python is one run per column with one model. It was not repeated enough times to separate a real difference from noise, and Rust and Go were not included.
 - The changes made after the trials were verified with tests, not with a new round of trials.
 - Token counts use one tokenizer as a reference.
 
@@ -156,12 +175,15 @@ Other failed builds in the second session came from the shell that the agent use
 | One-line diagnostics with a fix | cheapest shape; removes a round of interpretation | measured |
 | Foreign-habit detection | a new language is written by analogy | observed in the trials |
 | No globals, methods, exceptions, null | local reasoning shrinks the context needed | reasoning |
-| Specification under 3,000 tokens, starting with an example | it is paid on every session | measured |
+| Specification of about 3,000 tokens, starting with an example | it is paid on every session | measured |
+| Accept a foreign habit when it has one obvious meaning (`[]`, `return f()`) | each rejected habit costs a full step | observed in the comparison |
+| Every value prints itself | no formatting code to write while debugging | reasoning |
 | `paxel summary` | signatures are enough context for untouched files | reasoning |
 
 ## 8. Open questions
 
 - Would models write correct Paxel as reliably with a 500-token specification and rely on the compiler for the rest?
 - Is silently accepting foreign spellings (for example `->`) cheaper overall than rejecting them with a fix, at the price of dialects?
-- How do retry counts compare with Python and Rust for the same tasks and the same models?
-- Enums with data came up as the largest missing feature in the JSON task. What is the smallest form that keeps the language regular?
+- The Python comparison should be repeated many times, with several models and with Rust and Go, to turn one observation into a measurement.
+- The specification is re-read on every step of a session. Would a 1,000-token core plus `paxel summary` on demand lower the total?
+- Enums with data came up as the largest missing feature in the JSON task and were added in 0.2. Generic functions are the next request of that kind. What is the smallest form that keeps the language regular?

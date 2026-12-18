@@ -94,3 +94,19 @@ test "empty list literal" {
 	t := Tagged("none", [])
 	assert str(t) == "Tagged(\"none\", [])"
 }
+
+fn positive(n int) !int {
+	if n <= 0 { fail "not positive" }
+	return n
+}
+
+fn twice_positive(n int) !int {
+	if n > 100 { return positive(100) }
+	return positive(n * 2)
+}
+
+test "returning a fallible call passes the error up" {
+	assert twice_positive(4)? == 8
+	assert twice_positive(500)? == 100
+	assert (twice_positive(-1) or 0) == 0
+}

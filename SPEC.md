@@ -152,6 +152,8 @@ v := f() catch e { -1 }        // or ends with a value of the same type as the c
 f() catch e { println(e) }     // when the value is not used, the block may simply finish
 ```
 
+`return f()` in a fallible function passes the error of `f` up without needing `?`.
+
 To keep the error text: `msg := ""` then `f() catch e { msg = e }`.
 
 `fn main()` or `fn main() !` is the entry point. An error leaving `main` prints `error: message` and exits with code 1.

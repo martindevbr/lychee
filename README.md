@@ -28,7 +28,7 @@ fn main() ! {
 }
 ```
 
-> **Status: version 0.2, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet, and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
+> **Status: version 0.2, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is not faster than Rust, and not cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
 
 **About the source in this repository.** The compiler in `src/` is written in Rust for now, because a new language needs an existing one to build its first compiler. Everything in `std/`, `examples/` and `tests/` is Paxel (`.pxl`), including the whole standard library. GitHub does not know the `.pxl` extension yet, so its language bar shows only Rust. The plan is to rewrite the compiler in Paxel once the language can carry it.
 
@@ -180,6 +180,13 @@ for word in split(text, " ") {
 for word, n in count { println("${word}: ${n}") }
 ```
 
+**Every value has a text form.** `println(x)` and `"${x}"` work on structs, enums, lists, maps and optionals without any formatting code, which keeps debugging output and test messages short.
+
+```
+println(items)        // [Item{name: "nuts", qty: 4}, Item{name: "bolts", qty: 9}]
+println(count)        // {"to": 2, "be": 2}
+```
+
 **Tests live next to the code** and run with `paxel test`.
 
 ```
@@ -258,6 +265,21 @@ Two fresh agent sessions received only the output of `paxel spec` and the compil
 
 All six programs ended up working, and the servers were exercised with real requests. The three failures were a `?` applied to an optional, an ordering comparison between strings and a `catch` block used as a value. Each one led to a change in the compiler or the specification, described in [docs/AI-STUDY.md](docs/AI-STUDY.md). This is a small sample from one model family, and the same tasks were not run in other languages for comparison.
 
+### The same tasks in Paxel and in Python
+
+Three tasks (a log analyzer, an expression evaluator and an HTTP key-value store) were given to fresh sessions of the same model, one writing Paxel from the specification alone and one writing Python. Programs and details are in [docs/trials](docs/trials).
+
+| | Paxel, first run | Paxel, second run | Python |
+|---|---|---|---|
+| Tokens spent by the whole session | 77,352 | 82,989 | 75,095 |
+| Tool calls | 13 | 11 | 9 |
+| Runs that reported an error or a failing test | 2 | 2 | 2 |
+| Tokens of the three finished programs | 3,544 | 3,619 | 4,194 |
+| Lines of the three finished programs | 393 | 481 | 514 |
+| All three programs working | yes | yes | yes |
+
+**Paxel did not come out cheaper than Python in total session tokens.** The sessions are within about 10% of each other, inside the variation between runs. The finished Paxel programs are 14% to 16% shorter, and reading the specification consumes that saving. What the result does show is that a language the model had never seen matched, in cost and correctness, the language it knows best. Each failure found in these runs was turned into a compiler change.
+
 ### Speed, build time and size
 
 A recursive `fib(38)` plus 100 million list additions, median of five runs:
@@ -310,6 +332,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Test blocks and `paxel test` | Working |
 | Diagnostics with fix hints, JSON output | Working |
 | Core library: strings, lists, `remove`, `sort_ints`, `sort_strs`, conversion | Working |
+| Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.pxl](tests/text.pxl) |
 | `std/fs`, `std/http`, direct DLL calls with `extern` | Working |
 | Multiple files with `import` | Working |
 | Native Windows x86-64 output without external tools | Working |
@@ -319,6 +342,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **Windows x86-64 only.** No Linux, macOS or microcontroller output yet.
 - **Memory is not reclaimed.** This version allocates and never frees. This is fine for tools and short-lived programs. A server that keeps allocating will grow until it is restarted. Scoped arenas are the next major piece of work.
 - **Not faster than Rust.** Build time and executable size are better. Run time is not, as measured above.
+- **Not cheaper than Python for a model, so far.** Programs are shorter, total session cost is about the same, as measured above.
 - **No user-defined generics and no threads.** Lists and maps are the only generic containers. Sorting exists only for lists of `int` and `str`.
 - **Floats are basic.** Arithmetic, comparison, `sqrt`, parsing and printing with up to six decimals. No formatting options and no math library yet.
 - **The HTTP server handles one connection at a time** and has no TLS.
@@ -341,10 +365,11 @@ SPEC.md              language specification, also printed by `paxel spec`
 src/                 the compiler (Rust, no dependencies)
 std/                 standard library, written in Paxel and embedded in the compiler
 examples/            hello.pxl, primes.pxl, shapes.pxl, site.pxl
-tests/               language test suites (core.pxl, types.pxl)
+tests/               language test suites (core.pxl, types.pxl, text.pxl)
 docs/AI-STUDY.md     how models read and write code, and what that decided in the design
 docs/EMBEDDED.md     plan for ESP32-class boards
 docs/tokens/         equivalent programs in five languages and the token counting script
+docs/trials/         the same tasks written by a model in Paxel and in Python, with results
 ```
 
 ## License
