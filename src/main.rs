@@ -155,6 +155,13 @@ fn entry_source(l: &Loader, mode: Mode) -> Result<String, Diag> {
     }
     let pos = Pos { file: MAIN_FILE, line: 1, col: 1 };
     let Some(main) = l.prog.funcs.iter().find(|f| f.name == "main") else {
+        // A file of functions for other files to import can be checked without a main.
+        if mode == Mode::Check {
+            return Ok("fn __entry() {
+	exit(0)
+}
+".to_string());
+        }
         return Err(Diag::new(pos, "E040", "missing `fn main()`", "add `fn main() { ... }`, or use `paxel test` to run only the tests"));
     };
     if !main.params.is_empty() || main.ret != Type::Void {
