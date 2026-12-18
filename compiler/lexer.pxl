@@ -27,6 +27,8 @@ struct PxTok {
 	val int
 	line int
 	col int
+	// Line of the last character: differs from line for a string that spans lines.
+	end_line int
 	// Pieces of a string literal.
 	parts []PxLexPart
 	// For a comment: nothing else precedes it on its line.
@@ -123,6 +125,7 @@ fn px_ends_stmt(kind int, text str) bool {
 
 fn px_push(lx PxLexer, t PxTok) {
 	t.blank = lx.nls >= 2
+	t.end_line = lx.line
 	if t.kind == TK_COMMENT {
 		t.own_line = !lx.line_used
 	} else {
@@ -222,7 +225,7 @@ fn px_lex_run(lx PxLexer) ! {
 			lx.nls += 1
 			lx.line_used = false
 			if lx.depth[len(lx.depth) - 1] == 0 && lx.ends {
-				append(lx.toks, PxTok{kind: TK_NL, text: "", line: line, col: col})
+				append(lx.toks, PxTok{kind: TK_NL, text: "", line: line, col: col, end_line: line})
 				lx.ends = false
 			}
 			continue
@@ -283,8 +286,8 @@ fn px_lex_run(lx PxLexer) ! {
 		}
 		px_push(lx, PxTok{kind: TK_SYM, text: s, line: line, col: col})
 	}
-	if lx.ends { append(lx.toks, PxTok{kind: TK_NL, text: "", line: lx.line, col: lx.col}) }
-	append(lx.toks, PxTok{kind: TK_EOF, text: "", line: lx.line, col: lx.col})
+	if lx.ends { append(lx.toks, PxTok{kind: TK_NL, text: "", line: lx.line, col: lx.col, end_line: lx.line}) }
+	append(lx.toks, PxTok{kind: TK_EOF, text: "", line: lx.line, col: lx.col, end_line: lx.line})
 }
 
 fn px_lex_number(lx PxLexer, line int, col int) ! {
@@ -377,6 +380,13 @@ fn px_lex_string(lx PxLexer, line int, col int) ![]PxLexPart {
 			if lx.i >= n { fail px_lex_fail(lx, line, col, "unterminated string", open_fix) }
 			e := int(src[lx.i])
 			px_bump(lx)
+			if e == 'x' {
+				// \xNN: one byte given as two hex digits.
+				if px_hex(px_at(src, lx.i)) < 0 || px_hex(px_at(src, lx.i + 1)) < 0 { fail px_lex_fail(lx, line, col, "\\x needs two hex digits", "write a byte as \\x41") }
+				px_bump(lx)
+				px_bump(lx)
+				continue
+			}
 			px_escape(lx, e, line, col)?
 			continue
 		}

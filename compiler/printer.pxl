@@ -79,29 +79,16 @@ fn px_func_text(pr PxPr, f PxFunc) {
 		if f.sym != "" { px_w(pr, "\"${f.sym}\" ") }
 	}
 	px_w(pr, "fn ${f.name}(")
-	if f.params_ml {
-		pr.ind += 1
-		for prm in f.params {
-			push(pr.buf, "\n")
-			px_tabs(pr)
-			px_w(pr, "${prm.name} ${px_type_text(prm.ty)},")
-		}
-		pr.ind -= 1
-		push(pr.buf, "\n")
-		px_tabs(pr)
-	} else {
-		for k, prm in f.params {
-			if k > 0 { push(pr.buf, ", ") }
-			px_w(pr, "${prm.name} ${px_type_text(prm.ty)}")
-		}
+	n := len(f.params)
+	deeper := px_items_open(pr, f.params_lay)
+	for k, prm in f.params {
+		px_item_before(pr, f.params_lay, k)
+		px_w(pr, "${prm.name} ${px_type_text(prm.ty)}")
+		px_item_after(pr, f.params_lay, k, n)
 	}
+	px_items_end(pr, f.params_lay, deeper)
 	push(pr.buf, ")")
-	if f.fallible {
-		push(pr.buf, " !")
-		if f.ret != TyVoid { push(pr.buf, px_type_text(f.ret)) }
-	} else if f.ret != TyVoid {
-		px_w(pr, " ${px_type_text(f.ret)}")
-	}
+	push(pr.buf, px_result_text(f.ret, f.fallible))
 	if b := f.body {
 		push(pr.buf, " ")
 		px_block_text(pr, b)
@@ -142,8 +129,57 @@ fn px_type_text(t PxType) str {
 		TyList(e) { return "[]${px_type_text(e)}" }
 		TyOpt(e) { return "?${px_type_text(e)}" }
 		TyMap(k, v) { return "map[${px_type_text(k)}]${px_type_text(v)}" }
+		TyFn(ps, r, fallible) {
+			ts := make([]str, 0)
+			for t2 in ps { append(ts, px_type_text(t2)) }
+			return "fn(${join(ts, ", ")})${px_result_text(r, fallible)}"
+		}
 		TyVoid { return "" }
 	}
+}
+
+// The result after a parameter list: " int", " !int", " !" or "".
+fn px_result_text(r PxType, fallible bool) str {
+	if fallible { return " !${px_type_text(r)}" }
+	if r == TyVoid { return "" }
+	return " ${px_type_text(r)}"
+}
+
+// ---- bracketed items ----
+
+// Items stay on the lines they were written on. When any item or the closing bracket
+// starts a line, items on new lines are indented one level deeper, each item but the
+// last is followed by a comma, and the last one too when the bracket starts a line.
+
+// Returns whether the items are indented one level deeper.
+fn px_items_open(pr PxPr, lay PxItems) bool {
+	deeper := lay.close_nl || contains(lay.breaks, true)
+	if deeper { pr.ind += 1 }
+	return deeper
+}
+
+fn px_item_before(pr PxPr, lay PxItems, k int) {
+	if lay.breaks[k] {
+		push(pr.buf, "\n")
+		px_lead(pr, lay.leads[k])
+		px_tabs(pr)
+	} else if k > 0 {
+		push(pr.buf, " ")
+	}
+}
+
+fn px_item_after(pr PxPr, lay PxItems, k int, n int) {
+	if k < n - 1 || lay.close_nl { push(pr.buf, ",") }
+	px_trail(pr, lay.trails[k])
+}
+
+fn px_items_end(pr PxPr, lay PxItems, deeper bool) {
+	if lay.close_nl {
+		push(pr.buf, "\n")
+		px_lead(pr, lay.tail)
+	}
+	if deeper { pr.ind -= 1 }
+	if lay.close_nl { px_tabs(pr) }
 }
 
 // ---- statements ----
@@ -301,9 +337,17 @@ fn px_expr_text(pr PxPr, e PxExpr) {
 			for part in parts {
 				match part {
 					PtLit(raw) { push(pr.buf, raw) }
-					PtCode(x) {
+					PtCode(x, notes) {
 						push(pr.buf, "\${")
 						px_expr_text(pr, x)
+						for k, c in notes {
+							if k == 0 {
+								push(pr.buf, " ")
+							} else {
+								push(pr.buf, "\n")
+							}
+							push(pr.buf, c)
+						}
 						push(pr.buf, "}")
 					}
 				}
@@ -320,8 +364,18 @@ fn px_expr_text(pr PxPr, e PxExpr) {
 		ExNone { push(pr.buf, "none") }
 		ExIdent(n) { push(pr.buf, n) }
 		ExCall(c) {
-			push(pr.buf, c.name)
-			px_list_text(pr, "(", c.args, ")", c.ml)
+			if c.method {
+				// A call through a function stored in a field: `x.f(a)`.
+				px_expr_text(pr, c.args[0])
+				px_w(pr, ".${c.name}(")
+				rest := c.args[1..]
+				lay := PxItems{breaks: c.lay.breaks[1..], leads: c.lay.leads[1..], trails: c.lay.trails[1..], tail: c.lay.tail, close_nl: c.lay.close_nl}
+				px_list_text(pr, rest, lay)
+			} else {
+				px_w(pr, "${c.name}(")
+				px_list_text(pr, c.args, c.lay)
+			}
+			push(pr.buf, ")")
 		}
 		ExField(x, name) {
 			px_expr_text(pr, x)
@@ -341,30 +395,24 @@ fn px_expr_text(pr PxPr, e PxExpr) {
 			if h := hi { px_expr_text(pr, h) }
 			push(pr.buf, "]")
 		}
-		ExStruct(name, fields, ml) {
+		ExStruct(name, fields, lay) {
 			px_w(pr, "${name}{")
-			if ml {
-				pr.ind += 1
-				for f in fields {
-					push(pr.buf, "\n")
-					px_tabs(pr)
-					px_w(pr, "${f.name}: ")
-					px_expr_text(pr, f.value)
-					push(pr.buf, ",")
-				}
-				pr.ind -= 1
-				push(pr.buf, "\n")
-				px_tabs(pr)
-			} else {
-				for k, f in fields {
-					if k > 0 { push(pr.buf, ", ") }
-					px_w(pr, "${f.name}: ")
-					px_expr_text(pr, f.value)
-				}
+			n := len(fields)
+			deeper := px_items_open(pr, lay)
+			for k, f in fields {
+				px_item_before(pr, lay, k)
+				px_w(pr, "${f.name}: ")
+				px_expr_text(pr, f.value)
+				px_item_after(pr, lay, k, n)
 			}
+			px_items_end(pr, lay, deeper)
 			push(pr.buf, "}")
 		}
-		ExList(items, ml) { px_list_text(pr, "[", items, "]", ml) }
+		ExList(items, lay) {
+			push(pr.buf, "[")
+			px_list_text(pr, items, lay)
+			push(pr.buf, "]")
+		}
 		ExUnary(op, x) {
 			push(pr.buf, op)
 			// `- -x` must not become the `--` operator.
@@ -413,25 +461,14 @@ fn px_expr_text(pr PxPr, e PxExpr) {
 	}
 }
 
-// Arguments or list items: on one line, or one per line with a trailing comma.
-fn px_list_text(pr PxPr, open str, items []PxExpr, close str, ml bool) {
-	push(pr.buf, open)
-	if ml {
-		pr.ind += 1
-		for x in items {
-			push(pr.buf, "\n")
-			px_tabs(pr)
-			px_expr_text(pr, x)
-			push(pr.buf, ",")
-		}
-		pr.ind -= 1
-		push(pr.buf, "\n")
-		px_tabs(pr)
-	} else {
-		for k, x in items {
-			if k > 0 { push(pr.buf, ", ") }
-			px_expr_text(pr, x)
-		}
+// Arguments or list items, between brackets the caller writes.
+fn px_list_text(pr PxPr, items []PxExpr, lay PxItems) {
+	n := len(items)
+	deeper := px_items_open(pr, lay)
+	for k, x in items {
+		px_item_before(pr, lay, k)
+		px_expr_text(pr, x)
+		px_item_after(pr, lay, k, n)
 	}
-	push(pr.buf, close)
+	px_items_end(pr, lay, deeper)
 }
