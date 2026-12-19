@@ -1,4 +1,4 @@
-# Paxel 0.7
+# Paxel 0.9
 
 Statically typed, compiled to a native executable. Files end in `.pxl`.
 `paxel run f.pxl` runs it. `paxel test f.pxl g.pxl` runs the `test` blocks. `paxel check f.pxl` only reports errors, one per line, each with a `fix:` to apply.
@@ -78,7 +78,7 @@ test "apply" {
 - Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& || !`. `==` compares any two values of the same type by content. Text `+` anything joins. An int becomes a float automatically where a float is expected; the other way needs `int(x)`, `floor(x)` or `round(x)`.
 - Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$ \x41`. `s[i]` is a byte, `'a'` is a byte value, `s[a..b]` `s[a..]` `s[..b]` are copies. Strings are immutable.
 - Control: `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for x in list { }`, `for i, x in list { }`, `for k, v in map { }`, `break`, `continue`. Conditions must be bool.
-- A function that appends to a list it received must return the list (`xs = add(xs, v)`): growing may move the list, and the caller would keep the old one. Changing elements or fields in place is seen by the caller.
+- Lists and maps are shared: `append`, `remove` and element changes made inside a function are seen by the caller and by every variable holding the same list.
 - Functions are values: a parameter `f fn(int) int` receives a function passed by its name and is called as `f(x)`. There are no anonymous functions.
 - `match` works on enums only and needs an arm per variant or an `else { }` arm. `_` ignores a value: `Add(name, _) { }`. `if` and `match` are statements, not expressions.
 

@@ -28,11 +28,11 @@ fn main() ! {
 }
 ```
 
-> **Status: version 0.8, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is faster than Rust on some programs and slower on others, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
+> **Status: version 0.9, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is faster than Rust on some programs and slower on others, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
 
 ## Scoreboard
 
-Where Paxel stands against other languages, updated at each version. This table is for version 0.8. Every number is measured with files in this repository; the sections under [Measurements](#measurements) explain each one and its limits.
+Where Paxel stands against other languages, updated at each version. This table is for version 0.9. Every number is measured with files in this repository; the sections under [Measurements](#measurements) explain each one and its limits.
 
 | Measure | Paxel | Python | Rust | Verdict |
 |---|---|---|---|---|
@@ -51,7 +51,7 @@ Where Paxel stands against other languages, updated at each version. This table 
 | Hello world executable | 5 KB | none | 130 KB | 26 times smaller than Rust |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
-| Language tests passing | 149 on each system | | | |
+| Language tests passing | 163 on each system | | | |
 | Compiler written in Paxel itself | lexer, parser, formatter and type checker (6,400 lines); code generator still in Rust | | | **goal not met** |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop.
@@ -315,7 +315,7 @@ The Paxel programs are about 25% shorter and needed fewer corrections, for a lan
 
 Three programs, each also written in Rust and built with `rustc -C opt-level=3`. Times are the median of 15 runs with the process pinned to one core, taken with [docs/bench/measure.py](docs/bench/measure.py). Sources are in [docs/bench](docs/bench).
 
-| Program | Paxel 0.8 | Paxel 0.7 | Rust | CPython 3.13 |
+| Program | Paxel 0.9 | Paxel 0.7 | Rust | CPython 3.13 |
 |---|---|---|---|---|
 | `numbers`: recursive `fib(38)` plus 100 million list additions | 0.17 s | 0.28 s | 0.13 s | not measured |
 | `trees`: build and walk 40 binary trees of depth 16 | 0.06 s | 0.08 s | 0.24 s | not measured |
@@ -359,7 +359,7 @@ A few facts about the generated programs:
 - **No linker and no C runtime.** On Windows the executable imports only the system functions it calls (`kernel32.dll`, plus `ws2_32.dll` when `std/http` is used). On Linux it is a static ELF file that talks to the kernel with system calls. `paxel build --target linux` and `--target windows` work from either system.
 - **Only reachable functions are emitted.** Code that the program never calls, including unused parts of the standard library, is left out of the executable.
 - **The standard library is written in Paxel.** `std/prelude.pxl`, `std/fs.pxl` and `std/http.pxl` are embedded in the compiler and compiled with each program. Only a handful of memory primitives are built into the code generator.
-- **One word per value.** Integers, floats, booleans and bytes are stored in 64-bit slots. Strings, lists and structs are references to memory laid out as `[length][capacity][data]` or as a sequence of fields. Strings always carry a terminating zero byte, so they can be passed to C APIs unchanged.
+- **One word per value.** Integers, floats, booleans and bytes are stored in 64-bit slots. Strings and lists are references to an object laid out as `[length][capacity][address of the elements]`, and structs to a sequence of fields. A list keeps its identity when it grows, so every variable holding it sees the change. Strings always carry a terminating zero byte, so they can be passed to C APIs unchanged.
 - **Memory safety without a collector.** There is no way to take the address of a local, no pointer arithmetic, no null, no uninitialized variable, and every index is checked. Every heap object carries a reference count, and the compiler inserts the code that releases a value when its last reference goes away: at the end of a block, on overwrite, and on every early exit including error propagation. The programmer writes nothing for this.
 - **A small allocator written in Paxel.** Blocks come in power-of-two sizes with one free list per size. `paxel test` counts live objects and reports any that were never released.
 - **Fallible functions cost one register.** The error string travels in `rdx` beside the normal result in `rax`. Checking it is a single test instruction.
@@ -392,7 +392,6 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 ## Limits you should know
 
 - **x86-64 only.** Windows and Linux. No macOS, ARM or microcontroller output yet. The Linux target is new; see [docs/LINUX.md](docs/LINUX.md) for what differs.
-- **A list that grows inside a function may not grow for the caller.** `append` can move the list to a larger block, and only the variable that receives the result sees the new one. A function that appends to a list parameter has to return it. Elements and fields changed in place are shared as expected. Fixing this needs a change in how lists are laid out and is planned.
 - **Cycles are not freed.** Memory is reclaimed by reference counting, so two values that refer to each other stay allocated. `paxel test` reports them as leaked objects. The usual fix is to link by an index into a list. Freed memory is reused by the program and never returned to the operating system.
 - **Counting is not optimized yet.** Every copy of a reference adjusts a count. Removing most of those operations is the next step in [docs/RESEARCH.md](docs/RESEARCH.md).
 - **Not faster than Rust in general.** Of three measured programs it is faster on two and takes 1.4 times as long on the one that is all calls and arithmetic. There is no loop optimization, no vectorization and no removal of bounds checks.

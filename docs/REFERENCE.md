@@ -2,6 +2,12 @@
 
 The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `paxel spec`. This long form is printed by `paxel spec full`.
 
+## Lists are shared objects (0.9)
+
+A list is one object for as long as it lives. `append(xs, v)`, `remove(xs, i)`, `push(buf, s)` and the sort functions change that object, and every variable, field or parameter holding it sees the change, including the caller of a function that received the list. `append(xs, v)` as a statement is the normal form; `xs = append(xs, v)` still works and `ys := append(xs, v)` makes `ys` the same list as `xs`. Use `xs[..]` to get an independent copy.
+
+`for x in xs` visits the positions the list had when the loop began: elements appended during the loop are not visited, and the loop stops early if the list becomes shorter than the position reached. The function given to `sort` must not change the list.
+
 ## Numbers (0.7)
 
 An int value becomes a float automatically wherever a float is expected: in arithmetic and comparisons with a float, as an argument, in an assignment, in a return. Going from float to int is always explicit, with `int(x)` (drops the fraction), `floor(x)`, `ceil(x)` or `round(x)`. Float constants are allowed: `const RATE = 0.25`. A list literal of small numbers is a `[]byte` where one is expected: `hex_encode([0, 255])`.
