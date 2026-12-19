@@ -4,7 +4,7 @@
 
 Paxel is a small compiled language designed to be written by AI coding agents. A model that has never seen it can read one short specification and produce working programs, and the compiler answers every mistake with the exact change to make.
 
-The compiler turns `.pxl` source into a native Windows or Linux executable by itself. It writes the machine code and the executable file directly: there is no LLVM, no C compiler, no linker and no C runtime underneath. A web application with an HTTP server and file storage compiles in about 50 ms to a 46 KB `.exe`, and a hello world is 9 KB.
+The compiler turns `.pxl` source into a native Windows or Linux executable by itself. It writes the machine code and the executable file directly: there is no LLVM, no C compiler, no linker and no C runtime underneath. A web application with an HTTP server and file storage compiles in about 50 ms to a 24 KB `.exe`, and a hello world is 5 KB.
 
 ```
 import "std/http"
@@ -28,11 +28,11 @@ fn main() ! {
 }
 ```
 
-> **Status: version 0.7, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is not faster than Rust in general, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
+> **Status: version 0.8, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is faster than Rust on some programs and slower on others, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
 
 ## Scoreboard
 
-Where Paxel stands against other languages, updated at each version. This table is for version 0.7. Every number is measured with files in this repository; the sections under [Measurements](#measurements) explain each one and its limits.
+Where Paxel stands against other languages, updated at each version. This table is for version 0.8. Every number is measured with files in this repository; the sections under [Measurements](#measurements) explain each one and its limits.
 
 | Measure | Paxel | Python | Rust | Verdict |
 |---|---|---|---|---|
@@ -44,11 +44,11 @@ Where Paxel stands against other languages, updated at each version. This table 
 | **Written by hand** | | | | |
 | Tokens of the same small program | 304 | 344 | 441 | shortest (Go 444, TypeScript 411) |
 | **Speed** | | | | |
-| Calls and arithmetic | 0.31 s | not measured | 0.16 s | 2 times slower than Rust, **goal not met** |
-| Allocation (building trees) | 0.11 s | not measured | 0.28 s | 2.5 times faster than Rust |
-| Text and maps | 0.23 s | 0.42 s | 0.19 s | 1.2 times Rust, 1.8 times faster than Python |
-| Build of a small program | 0.05 to 0.24 s | none | 0.44 s | faster than Rust |
-| Hello world executable | 9 KB | none | 130 KB | 14 times smaller than Rust |
+| Calls and arithmetic | 0.17 s | not measured | 0.13 s | 1.4 times the Rust time, **goal not met** |
+| Allocation (building trees) | 0.06 s | not measured | 0.24 s | 4 times faster than Rust |
+| Text and maps | 0.13 s | 0.23 s | 0.15 s | faster than Rust and Python |
+| Build of a small program | 0.05 to 0.2 s | none | 0.4 s | faster than Rust |
+| Hello world executable | 5 KB | none | 130 KB | 26 times smaller than Rust |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
 | Language tests passing | 149 on each system | | | |
@@ -313,39 +313,30 @@ The Paxel programs are about 25% shorter and needed fewer corrections, for a lan
 
 ### Speed, build time and size
 
-A recursive `fib(38)` plus 100 million list additions, median of five runs:
+Three programs, each also written in Rust and built with `rustc -C opt-level=3`. Times are the median of 15 runs with the process pinned to one core, taken with [docs/bench/measure.py](docs/bench/measure.py). Sources are in [docs/bench](docs/bench).
 
-| | Run time | Build time | Executable |
-|---|---|---|---|
-| Paxel 0.4 | 0.32 s | about 0.05 to 0.14 s | 7 KB |
-| Rust, optimized (`rustc -C opt-level=3`) | 0.16 s | about 0.23 s | 135 KB |
-| Rust, debug build | 0.52 s | about 0.20 s | larger |
-| CPython 3.13, `fib(38)` only | 4.9 s | none | none |
+| Program | Paxel 0.8 | Paxel 0.7 | Rust | CPython 3.13 |
+|---|---|---|---|---|
+| `numbers`: recursive `fib(38)` plus 100 million list additions | 0.17 s | 0.28 s | 0.13 s | not measured |
+| `trees`: build and walk 40 binary trees of depth 16 | 0.06 s | 0.08 s | 0.24 s | not measured |
+| `words`: 300,000 lines of text split, counted in a map, upper-cased | 0.13 s | 0.19 s | 0.15 s | 0.23 s |
 
-Paxel is about 2 times slower than optimized Rust on this test. Taken apart, the recursive calls run at 2.1 times the Rust time and the list loop at 1.35 times. Version 0.3 keeps the most used locals in registers, passes arguments in registers and compiles conditions to compare-and-branch, which took the same benchmark from 0.41 s to 0.31 s. There is still no inlining, no removal of bounds checks and no general optimizer. Matching optimized native compilers on this kind of code remains a goal, not a result.
+- **Calls and arithmetic** (`numbers`): Paxel takes 1.4 times the Rust time. Version 0.8 replaced the code generator with one that has an intermediate form, register allocation by linear scan, inlining and a few cheap passes, which cut this test by 40%. The remaining distance is loop optimization and vectorization, which the compiler does not do.
+- **Allocation** (`trees`): Paxel is about 4 times faster than Rust with `Box`. Its allocator takes and returns fixed-size blocks from free lists, and an enum variant without values (the tree's leaf) is a shared constant that is never allocated. This is a favorable case and not evidence about programs in general.
+- **Text and maps** (`words`): Paxel is slightly faster than Rust written in the plain way (`String`, `HashMap`, `format!`) and 1.8 times faster than Python.
 
-A second test builds and walks 40 binary trees of depth 16, which is almost all allocation and release:
+| | Paxel | Rust |
+|---|---|---|
+| Build of a small program | about 0.05 to 0.2 s | about 0.4 s |
+| Hello world executable, Windows | 5 KB | 130 KB |
+| Hello world executable, Linux | 4 KB | not measured |
+| Guestbook web application | 24 KB | not written |
 
-| | Run time |
-|---|---|
-| Paxel 0.4 | 0.12 s |
-| Rust, optimized, with `Box` | 0.27 s |
-
-Here Paxel is about 2.3 times faster. Two things explain it: its allocator hands out and takes back fixed-size blocks from free lists, and an enum variant without values (the tree's leaf) is a shared constant that is never allocated. This is one favorable case, chosen because the literature predicted it, and not evidence about programs in general.
-
-A third test is closer to everyday code: it builds 300,000 lines of text, splits them, counts words in a map and upper-cases each word.
-
-| | Run time |
-|---|---|
-| Rust, optimized | 0.18 s |
-| Paxel 0.6 | 0.22 s |
-| CPython 3.13 | 0.41 s |
-
-Sources for the three tests are in [docs/bench](docs/bench).
+These are three small programs on one laptop. They show where the compiler stands, not how every program will behave.
 
 ## How the compiler works
 
-The compiler is about 5,000 lines of Rust in eight files, with no external crates.
+The compiler is about 8,700 lines of Rust with no external crates.
 
 ```
 source.pxl
@@ -353,8 +344,12 @@ source.pxl
    |  parser.rs     tokens to syntax tree; recognizes foreign syntax and suggests the Paxel form;
    |                after an error it resumes at the next top-level item
    |  check.rs      names and types; lowers interpolation, string operators and builtins to calls
-   |  codegen.rs    syntax tree to x86-64 machine code
-   |  pe.rs         writes the .exe: headers, code, data and import tables
+   |  lower.rs      typed tree to an intermediate form with explicit reference counting (ir.rs)
+   |  opt.rs        constant and copy propagation, dead code, inlining, strength reduction,
+   |                removal of redundant count operations
+   |  regalloc.rs   linear scan register allocation
+   |  x64.rs        machine code for x86-64
+   |  pe.rs, elf.rs write the executable for Windows or Linux
    v
 program.exe
 ```
@@ -400,7 +395,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **A list that grows inside a function may not grow for the caller.** `append` can move the list to a larger block, and only the variable that receives the result sees the new one. A function that appends to a list parameter has to return it. Elements and fields changed in place are shared as expected. Fixing this needs a change in how lists are laid out and is planned.
 - **Cycles are not freed.** Memory is reclaimed by reference counting, so two values that refer to each other stay allocated. `paxel test` reports them as leaked objects. The usual fix is to link by an index into a list. Freed memory is reused by the program and never returned to the operating system.
 - **Counting is not optimized yet.** Every copy of a reference adjusts a count. Removing most of those operations is the next step in [docs/RESEARCH.md](docs/RESEARCH.md).
-- **Not faster than Rust in general.** Build time and executable size are better. Run time is about 2 times worse on calls and arithmetic and better on one allocation-heavy test, as measured above.
+- **Not faster than Rust in general.** Of three measured programs it is faster on two and takes 1.4 times as long on the one that is all calls and arithmetic. There is no loop optimization, no vectorization and no removal of bounds checks.
 - **Not shown to be cheaper than Python for a model.** Programs are about 25% shorter and failed runs are fewer, but the session total reported by the harness is about 8% higher, as measured above.
 - **No user-defined generics and no threads.** Lists and maps are the only generic containers. Sorting exists only for lists of `int` and `str`.
 - **Floats are basic.** Arithmetic, comparison, `sqrt`, parsing and printing with up to six decimals. No formatting options and no math library yet.
@@ -412,7 +407,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 ## Roadmap
 
 1. Removing most reference count operations (borrowed values, moves at the last use) and reporting provable cycles at compile time.
-2. Inlining, removal of bounds checks in counted loops and, if the numbers stall, an SSA form with linear scan allocation.
+2. Loop optimizations and removal of bounds checks. The design of the code generator is in [docs/BACKEND.md](docs/BACKEND.md).
 3. Microcontrollers: RISC-V first (ESP32-C3), then Xtensa (ESP32-S3). The plan and its open questions are in [docs/EMBEDDED.md](docs/EMBEDDED.md).
 4. Rewriting the compiler in Paxel. The lexer, the parser, a source formatter and the type checker are already written in Paxel in [compiler/](compiler), and the checker gives the same diagnostics as the Rust one on every test and on 19,000 mutated programs. The code generator and the executable writers remain. See [docs/SELFHOST.md](docs/SELFHOST.md).
 
@@ -429,6 +424,7 @@ editors/             syntax highlighting for VS Code and Vim, with a problem mat
 compiler/            the compiler being rewritten in Paxel: lexer, parser, formatter, type checker
 docs/MODULES.md      functions of the extra standard modules
 docs/LINUX.md        the Linux target: how to build and run, what differs
+docs/BACKEND.md      the code generator: intermediate form, passes, register allocation
 docs/RESEARCH.md     literature reviews on code generation, memory and models, with the decisions taken
 docs/AI-STUDY.md     how models read and write code, and what that decided in the design
 docs/EMBEDDED.md     plan for ESP32-class boards
