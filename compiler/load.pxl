@@ -246,18 +246,26 @@ fn ld_entry(l PxLoader, mode int) str {
 	return ""
 }
 
-// Loads a program for checking or building. std_dir is the directory of the standard
-// library sources, normally "std" from the repository root.
-fn px_load(path str, mode int, std_dir str) PxLoaded {
+// The loader with the prelude and the operating system layer added.
+fn ld_start(std_dir str) PxLoader {
 	prog := PxProgram{funcs: make([]PxPFunc, 0), structs: make([]PxPStruct, 0), enums: make([]PxPEnum, 0), const_names: make([]str, 0), const_vals: make([]PxExpr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]PxType, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]PxParsed, 0)}
 	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, diags: make([]PxDiag, 0)}
 	for name in ["prelude", "os_windows"] {
 		src := read_file("${std_dir}/${name}.pxl") catch e {
 			ld_diag(l, "std/${name}", px_pos(1, 1), "E002", "cannot read ${std_dir}/${name}.pxl", "run from the repository root")
-			return PxLoaded{prog: prog, diags: l.diags}
+			return l
 		}
-		if !ld_add(l, "std/${name}", src, true, "") { return PxLoaded{prog: prog, diags: l.diags} }
+		if !ld_add(l, "std/${name}", src, true, "") { return l }
 	}
+	return l
+}
+
+// Loads a program for checking or building. std_dir is the directory of the standard
+// library sources, normally "std" from the repository root.
+fn px_load(path str, mode int, std_dir str) PxLoaded {
+	l := ld_start(std_dir)
+	prog := l.prog
+	if len(l.diags) > 0 { return PxLoaded{prog: prog, diags: l.diags} }
 	src := read_file(path) catch e {
 		append(prog.files, path)
 		msg := "cannot read file: The system cannot find the file specified. (os error 2)"
@@ -265,6 +273,18 @@ fn px_load(path str, mode int, std_dir str) PxLoaded {
 		ld_diag(l, path, px_pos(1, 1), "E002", msg, "")
 		return PxLoaded{prog: prog, diags: l.diags}
 	}
+	return ld_main(l, path, src, mode)
+}
+
+// Loads a program whose main file has the given text, as px_load does.
+fn px_load_source(path str, src str, mode int, std_dir str) PxLoaded {
+	l := ld_start(std_dir)
+	if len(l.diags) > 0 { return PxLoaded{prog: l.prog, diags: l.diags} }
+	return ld_main(l, path, src, mode)
+}
+
+fn ld_main(l PxLoader, path str, src str, mode int) PxLoaded {
+	prog := l.prog
 	if !ld_add(l, replace(path, "\\", "/"), src, false, ld_dir(path)) { return PxLoaded{prog: prog, diags: l.diags} }
 	entry := ld_entry(l, mode)
 	if entry == "" { return PxLoaded{prog: prog, diags: l.diags} }
