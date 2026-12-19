@@ -39,6 +39,9 @@ pub struct Checker {
     discard: bool,
     slot_types: Vec<Type>,
     assigned: Vec<usize>,
+    /// Locals whose list is appended to or removed from in place. Like the assigned ones,
+    /// they are left out of the cycle check.
+    touched: Vec<usize>,
     slot_names: Vec<String>,
     /// (holder, held, where): the value in slot `held` was stored inside the value in slot `holder`.
     edges: Vec<(usize, usize, Pos)>,
@@ -65,6 +68,7 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         discard: false,
         slot_types: Vec::new(),
         assigned: Vec::new(),
+        touched: Vec::new(),
         slot_names: Vec::new(),
         edges: Vec::new(),
     };
@@ -149,6 +153,7 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         c.nslots = 0;
         c.slot_types.clear();
         c.assigned.clear();
+        c.touched.clear();
         c.slot_names.clear();
         c.edges.clear();
         c.ret = f.ret.clone();
@@ -169,7 +174,7 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         }
         // Reference counting cannot free values that refer to each other. Report the cycles
         // that are certain: two locals that are never reassigned, each stored inside the other.
-        let stable = |s: usize| !c.assigned.contains(&s) && (c.slot_types[s].is_ref() || matches!(c.slot_types[s], Type::Opt(_)));
+        let stable = |s: usize| !c.assigned.contains(&s) && !c.touched.contains(&s) && (c.slot_types[s].is_ref() || matches!(c.slot_types[s], Type::Opt(_)));
         let edges: Vec<(usize, usize, Pos)> = c.edges.iter().filter(|e| e.0 != e.1 && stable(e.0) && stable(e.1)).cloned().collect();
         let mut cycles = Vec::new();
         for (i, (holder, held, pos)) in edges.iter().enumerate() {
@@ -246,6 +251,30 @@ fn base_local(e: &Expr) -> Option<usize> {
         EK::Local(slot) => Some(*slot),
         EK::Field(o, ..) | EK::Index(o, _) => base_local(o),
         _ => None,
+    }
+}
+
+/// The statement form of a call that changes a list and returns it: the same work without
+/// the returned reference.
+fn in_place(name: &str) -> Option<&'static str> {
+    Some(match name {
+        "__append8" => "__put8",
+        "__appendr" => "__putr",
+        "__append1" => "__put1",
+        "__remove8" => "__del8",
+        "__remover" => "__delr",
+        "__remove1" => "__del1",
+        "push" => "__pushs",
+        _ => return None,
+    })
+}
+
+/// True when both expressions name the same variable or the same field of the same variable.
+fn same_place(a: &Expr, b: &Expr) -> bool {
+    match (&a.kind, &b.kind) {
+        (EK::Local(x), EK::Local(y)) => x == y,
+        (EK::Field(o, _, i), EK::Field(p, _, j)) => i == j && same_place(o, p),
+        _ => false,
     }
 }
 
@@ -443,6 +472,27 @@ impl Checker {
         }
     }
 
+    /// Turns a checked `append`, `remove` or `push` whose result is not used into its
+    /// statement form.
+    fn act_in_place(&mut self, e: &mut Expr, pos: Pos) {
+        let EK::Call(n, a) = &mut e.kind else { return };
+        let Some(form) = in_place(n) else { return };
+        if a.is_empty() {
+            return;
+        }
+        // Remember which local ends up stored inside which, for the cycle check.
+        if n.starts_with("__append") && a.len() == 2 {
+            if let (Some(holder), Some(held)) = (base_local(&a[0]), local_of(&a[1])) {
+                self.edges.push((holder, held, pos));
+            }
+        }
+        if let EK::Local(slot) = a[0].kind {
+            self.touched.push(slot);
+        }
+        *n = form.to_string();
+        e.ty = Type::Void;
+    }
+
     fn block(&mut self, body: &mut Vec<Stmt>) {
         self.scopes.push(HashMap::new());
         self.block_noscope(body);
@@ -512,6 +562,19 @@ impl Checker {
                 match &mut target.kind {
                     EK::Ident(_) | EK::Field(..) => {
                         self.expr(target);
+                        // `xs = append(xs, v)` stores the list where it already is. Only the
+                        // call remains, in its statement form, and `xs` is not assigned.
+                        if let EK::Call(n, a) = &e.kind {
+                            if in_place(n).is_some() && !a.is_empty() && same_place(target, &a[0]) {
+                                let t = target.ty.clone();
+                                self.want(e, &t, "assigned value");
+                                let value = std::mem::replace(e, int(0, pos));
+                                s.kind = SK::Expr(value);
+                                let SK::Expr(e) = &mut s.kind else { unreachable!() };
+                                self.act_in_place(e, pos);
+                                return;
+                            }
+                        }
                         if let EK::Local(slot) = target.kind {
                             self.assigned.push(slot);
                         }
@@ -726,21 +789,11 @@ impl Checker {
                 s.kind = SK::If(not, vec![Stmt { kind: failure, pos }], Vec::new());
             }
             SK::Expr(e) => {
-                // `append(xs, v)` alone would lose its result: treat it as `xs = append(xs, v)`.
-                let target = match &e.kind {
-                    EK::Call(n, a) if matches!(n.as_str(), "append" | "remove" | "push") && !a.is_empty() => Some(a[0].clone()),
-                    EK::MethodCall(r, n, _) if matches!(n.as_str(), "append" | "remove" | "push") => Some((**r).clone()),
-                    _ => None,
-                };
-                if let Some(t) = target {
-                    if matches!(t.kind, EK::Ident(_) | EK::Field(..) | EK::Index(..)) {
-                        let value = std::mem::replace(e, int(0, pos));
-                        s.kind = SK::Assign(t, value);
-                        return self.stmt(s);
-                    }
-                }
                 self.discard = true;
                 self.expr(e);
+                // `append(xs, v)`, `remove(xs, i)` and `push(buf, s)` change the list itself,
+                // so as statements they need no result: they become calls that return nothing.
+                self.act_in_place(e, pos);
             }
             SK::Match(e, arms, els, tmp) => {
                 let t = self.expr(e);

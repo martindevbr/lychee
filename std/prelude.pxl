@@ -70,9 +70,66 @@ fn __release(p int) {
 	__live = __live - 1
 }
 
+// A raw zeroed block of at least n bytes: the element buffer of a list that grew.
+// It is not an object: it has no count and live_objects() does not see it. The block
+// size sits 16 bytes before it, as in an object, and the same free lists serve both.
+fn __raw(n int) int {
+	size := 32
+	c := 0
+	while size < n + 16 {
+		size = size * 2
+		c += 1
+	}
+	if __free_lists == 0 { __free_lists = __chunk(512) }
+	slot := __free_lists + c * 8
+	b := __ld(slot)
+	if b != 0 {
+		__st(slot, __ld(b))
+		__fill(b, size, 0)
+	} else {
+		b = __chunk(size)
+	}
+	__st(b, size)
+	return b + 16
+}
+
+fn __rawfree(p int) {
+	b := p - 16
+	size := __ld(b)
+	c := 0
+	s := 32
+	while s < size {
+		s = s * 2
+		c += 1
+	}
+	if __memcheck != 0 { __fill(b, size, 221) }
+	slot := __free_lists + c * 8
+	__st(b, __ld(slot))
+	__st(slot, b)
+}
+
+// ---- lists and strings ----
+// A list or a string is one object of three words: the length, the capacity and the
+// address of its elements. The object never moves, so every holder of a list sees what
+// any of them appends or removes. The elements start inside the same block, right after
+// the three words (at p + 24); a list that outgrows that room moves its elements to a raw
+// block, and frees that block when it grows again or dies. Elements are 8 bytes, or 1 byte
+// for []byte and str. A byte buffer always has one byte more than its capacity and the
+// bytes from the length on are zero, so text can be handed to the system as it is.
+// A str and a []byte have the same layout: __as_str and __as_bytes only change the type.
+//
+// Only __put, __del, __pushs and __grow below change the length or the buffer of a list
+// that already exists. The compiler relies on it (`mutator` in src/lower.rs) to keep the
+// length and the buffer of a `for` loop in registers when the body can reach none of them.
+
+// Address of the elements of the list or string at p.
+fn __buf(p int) int {
+	return __ld(p + 16)
+}
+
 // Runs when the last reference to an object goes away: drops the references it holds,
-// then releases its block. Type ids: 0 holds no references, 1 is a list of references,
-// 2 is a map, 3 and above are structs and enums described in the type table.
+// then releases its block. Type ids: 0 is a string or a list of plain values, 1 is a list
+// of references, 2 is a map, 3 and above are structs and enums described in the type table.
 fn __free(p int) {
 	// A static object has no block size. Its count starts very high, but a literal that is
 	// bound and dropped a thousand million times can still bring it to zero: start it again.
@@ -81,8 +138,12 @@ fn __free(p int) {
 		return
 	}
 	t := __tid(p)
-	if t == 1 {
-		for k in 0..__ld(p) { __dec(__ld(p + 16 + k * 8)) }
+	if t < 2 {
+		buf := __ld(p + 16)
+		if t == 1 {
+			for k in 0..__ld(p) { __dec(__ld(buf + k * 8)) }
+		}
+		if buf != p + 24 { __rawfree(buf) }
 	} else if t == 2 {
 		keys := __ld(p + 8)
 		vals := __ld(p + 16)
@@ -126,11 +187,11 @@ fn __print(s str) {
 	}
 	if n > 32768 {
 		flush()
-		__os_write(1, __addr(s) + 16, n)
+		__os_write(1, __buf(__addr(s)), n)
 		return
 	}
 	if __on + n > 65536 { flush() }
-	__copy(__ob + __on, __addr(s) + 16, n)
+	__copy(__ob + __on, __buf(__addr(s)), n)
 	__on = __on + n
 }
 
@@ -142,7 +203,7 @@ fn __println(s str) {
 
 fn __eprint(s str) {
 	flush()
-	__os_write(2, __addr(s) + 16, len(s))
+	__os_write(2, __buf(__addr(s)), len(s))
 }
 
 fn exit(code int) {
@@ -155,11 +216,16 @@ fn __trap(msg str, where str) {
 	__os_exit(2)
 }
 
+// A new list of n zero elements of es bytes each, with its elements inside the object.
+// The capacity is whatever the block has room for, so a short list never needs a buffer.
 fn __mk(n int, es int, where str, tid int) int {
 	if n < 0 { __trap("negative length", where) }
-	p := __alloc(16 + n * es + 1)
+	p := __alloc(24 + n * es + 1)
+	room := __ld(p - 16) - 40
+	if es == 8 { room = room >> 3 } else { room -= 1 }
 	__st(p, n)
-	__st(p + 8, n)
+	__st(p + 8, room)
+	__st(p + 16, p + 24)
 	__settid(p, tid)
 	return p
 }
@@ -193,7 +259,7 @@ fn __substr(s str, lo int, hi int, where str) str {
 	if hi == 9223372036854775807 { hi = n }
 	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
 	r := make([]byte, hi - lo)
-	__copy(__addr(r) + 16, __addr(s) + 16 + lo, hi - lo)
+	__copy(__addr(r) + 24, __buf(__addr(s)) + lo, hi - lo)
 	return __as_str(r)
 }
 
@@ -202,17 +268,15 @@ fn __subslice(xs int, lo int, hi int, where str) int {
 	if hi == 9223372036854775807 { hi = n }
 	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
 	m := hi - lo
-	p := __alloc(16 + m * 8)
-	__st(p, m)
-	__st(p + 8, m)
-	__copy(p + 16, xs + 16 + lo * 8, m * 8)
+	p := __mk(m, 8, where, 0)
+	__copy(p + 24, __ld(xs + 16) + lo * 8, m * 8)
 	return p
 }
 
 // The same for a list of references: the copy shares the elements.
 fn __subslicer(xs int, lo int, hi int, where str) int {
 	p := __subslice(xs, lo, hi, where)
-	for k in 0..__ld(p) { __inc(__ld(p + 16 + k * 8)) }
+	for k in 0..__ld(p) { __inc(__ld(p + 24 + k * 8)) }
 	__settid(p, 1)
 	return p
 }
@@ -221,16 +285,18 @@ fn __concat(a str, b str) str {
 	n := len(a)
 	m := len(b)
 	r := make([]byte, n + m)
-	__copy(__addr(r) + 16, __addr(a) + 16, n)
-	__copy(__addr(r) + 16 + n, __addr(b) + 16, m)
+	__copy(__addr(r) + 24, __buf(__addr(a)), n)
+	__copy(__addr(r) + 24 + n, __buf(__addr(b)), m)
 	return __as_str(r)
 }
 
 fn __streq(a str, b str) bool {
 	n := len(a)
 	if n != len(b) { return false }
+	p := __buf(__addr(a))
+	q := __buf(__addr(b))
 	for i in 0..n {
-		if a[i] != b[i] { return false }
+		if __ldb(p + i) != __ldb(q + i) { return false }
 	}
 	return true
 }
@@ -239,109 +305,127 @@ fn __bstr(b []byte) str {
 	return __substr(__as_str(b), 0, len(b), "")
 }
 
-// The append family receives the list borrowed and returns an owned reference: the same
-// list with one more reference, or a larger copy when it was full.
-// Each one is split in two: the common case, where the list has room, is small enough for the
-// compiler to copy into the caller; the case that grows the list stays a call.
-fn __append8(xs int, v int) int {
+// Moves the elements of a full list to a raw block with room for at least `want` of them.
+// The list object stays where it is. The first buffer of a list is part of its object and
+// is not freed here.
+fn __grow(xs int, es int, want int) {
 	n := __ld(xs)
-	if n == __ld(xs + 8) { return __grow8(xs, v) }
-	__st(xs + 16 + n * 8, v)
+	old := __ld(xs + 16)
+	nb := __raw(max(want, 4) * es + 1)
+	__copy(nb, old, n * es)
+	room := __ld(nb - 16) - 16
+	if es == 8 { room = room >> 3 } else { room -= 1 }
+	__st(xs + 8, room)
+	__st(xs + 16, nb)
+	if old != xs + 24 { __rawfree(old) }
+}
+
+fn __grow8(xs int) {
+	__grow(xs, 8, __ld(xs) * 2)
+}
+
+fn __grow1(xs int) {
+	__grow(xs, 1, __ld(xs) * 2)
+}
+
+// append(xs, v) as a statement: the element goes into the list object itself. Each of these
+// is small enough for the compiler to copy into the caller; growing stays a call.
+fn __put8(xs int, v int) {
+	n := __ld(xs)
+	if n == __ld(xs + 8) { __grow8(xs) }
+	__st(__ld(xs + 16) + n * 8, v)
 	__st(xs, n + 1)
-	__inc(xs)
-	return xs
 }
 
-fn __grow8(xs int, v int) int {
+// Elements are references: the list takes one on the new element.
+fn __putr(xs int, v int) {
 	n := __ld(xs)
-	nc := max(n * 2, 4)
-	p := __alloc(16 + nc * 8)
-	__copy(p + 16, xs + 16, n * 8)
-	__st(p + 8, nc)
-	__st(p + 16 + n * 8, v)
-	__st(p, n + 1)
-	return p
-}
-
-// Elements are references: the list takes one on the new element, and a larger copy
-// takes one on each element it shares with the old list.
-fn __appendr(xs int, v int) int {
-	n := __ld(xs)
+	if n == __ld(xs + 8) { __grow8(xs) }
 	__inc(v)
-	if n == __ld(xs + 8) { return __growr(xs, v) }
-	__st(xs + 16 + n * 8, v)
+	__st(__ld(xs + 16) + n * 8, v)
 	__st(xs, n + 1)
 	__settid(xs, 1)
+}
+
+fn __put1(xs int, v int) {
+	n := __ld(xs)
+	if n == __ld(xs + 8) { __grow1(xs) }
+	__stb(__ld(xs + 16) + n, v)
+	__st(xs, n + 1)
+}
+
+// append(xs, v) as a value: the same list, with one more reference for whoever receives it.
+fn __append8(xs int, v int) int {
+	__put8(xs, v)
 	__inc(xs)
 	return xs
 }
 
-fn __growr(xs int, v int) int {
-	n := __ld(xs)
-	nc := max(n * 2, 4)
-	p := __alloc(16 + nc * 8)
-	__copy(p + 16, xs + 16, n * 8)
-	for k in 0..n { __inc(__ld(p + 16 + k * 8)) }
-	__st(p + 8, nc)
-	__st(p + 16 + n * 8, v)
-	__st(p, n + 1)
-	__settid(p, 1)
-	return p
+fn __appendr(xs int, v int) int {
+	__putr(xs, v)
+	__inc(xs)
+	return xs
 }
 
 fn __append1(xs int, v int) int {
-	n := __ld(xs)
-	if n == __ld(xs + 8) { return __grow1(xs, v) }
-	__stb(xs + 16 + n, v)
-	__st(xs, n + 1)
+	__put1(xs, v)
 	__inc(xs)
 	return xs
-}
-
-fn __grow1(xs int, v int) int {
-	n := __ld(xs)
-	nc := max(n * 2, 16)
-	p := __alloc(16 + nc + 1)
-	__copy(p + 16, xs + 16, n)
-	__st(p + 8, nc)
-	__stb(p + 16 + n, v)
-	__st(p, n + 1)
-	return p
 }
 
 fn __strcmp(a str, b str) int {
 	n := min(len(a), len(b))
+	p := __buf(__addr(a))
+	q := __buf(__addr(b))
 	for i in 0..n {
-		if a[i] != b[i] { return a[i] - b[i] }
+		if __ldb(p + i) != __ldb(q + i) { return __ldb(p + i) - __ldb(q + i) }
 	}
 	return len(a) - len(b)
 }
 
-fn __remove8(xs int, i int, where str) int {
+// remove(xs, i) as a statement.
+fn __del8(xs int, i int, where str) {
 	n := __ld(xs)
 	if i < 0 || i >= n { __trap("index out of bounds", where) }
-	__copy(xs + 16 + i * 8, xs + 24 + i * 8, (n - i - 1) * 8)
+	b := __ld(xs + 16) + i * 8
+	__copy(b, b + 8, (n - i - 1) * 8)
 	__st(xs, n - 1)
+}
+
+fn __delr(xs int, i int, where str) {
+	n := __ld(xs)
+	if i < 0 || i >= n { __trap("index out of bounds", where) }
+	b := __ld(xs + 16) + i * 8
+	old := __ld(b)
+	__copy(b, b + 8, (n - i - 1) * 8)
+	__st(xs, n - 1)
+	__dec(old)
+}
+
+fn __del1(xs int, i int, where str) {
+	n := __ld(xs)
+	if i < 0 || i >= n { __trap("index out of bounds", where) }
+	b := __ld(xs + 16)
+	__copy(b + i, b + i + 1, n - i - 1)
+	__stb(b + n - 1, 0)
+	__st(xs, n - 1)
+}
+
+// remove(xs, i) as a value.
+fn __remove8(xs int, i int, where str) int {
+	__del8(xs, i, where)
 	__inc(xs)
 	return xs
 }
 
 fn __remover(xs int, i int, where str) int {
-	n := __ld(xs)
-	if i < 0 || i >= n { __trap("index out of bounds", where) }
-	old := __ld(xs + 16 + i * 8)
-	__copy(xs + 16 + i * 8, xs + 24 + i * 8, (n - i - 1) * 8)
-	__st(xs, n - 1)
-	__dec(old)
+	__delr(xs, i, where)
 	__inc(xs)
 	return xs
 }
 
 fn __remove1(xs int, i int, where str) int {
-	n := __ld(xs)
-	if i < 0 || i >= n { __trap("index out of bounds", where) }
-	__copy(xs + 16 + i, xs + 17 + i, n - i - 1)
-	__st(xs, n - 1)
+	__del1(xs, i, where)
 	__inc(xs)
 	return xs
 }
@@ -358,23 +442,20 @@ fn chr(b int) str {
 	return __as_str(r)
 }
 
-// Appends all bytes of s to buf. Use with `buf = push(buf, s)`, then `str(buf)`.
-fn push(buf []byte, s str) []byte {
+// push(buf, s) as a statement. The address of the text is read after the buffer has grown,
+// because s may be a view of buf itself.
+fn __pushs(buf []byte, s str) {
 	b := __addr(buf)
 	n := __ld(b)
-	c := __ld(b + 8)
 	m := len(s)
-	if n + m > c {
-		nc := (n + m) * 2
-		p := __alloc(16 + nc + 1)
-		__copy(p + 16, b + 16, n)
-		__st(p + 8, nc)
-		__copy(p + 16 + n, __addr(s) + 16, m)
-		__st(p, n + m)
-		return __take_bytes(p)
-	}
-	__copy(b + 16 + n, __addr(s) + 16, m)
+	if n + m > __ld(b + 8) { __grow(b, 1, (n + m) * 2) }
+	__copy(__ld(b + 16) + n, __buf(__addr(s)), m)
 	__st(b, n + m)
+}
+
+// Appends all bytes of s to buf, then `str(buf)` gives the text. Returns buf.
+fn push(buf []byte, s str) []byte {
+	__pushs(buf, s)
 	return buf
 }
 
@@ -679,12 +760,10 @@ fn __map_del(m int, k int) {
 
 fn __map_keys(m int) int {
 	n := __ld(m)
-	p := __alloc(16 + n * 8)
-	__st(p, n)
-	__st(p + 8, n)
-	__copy(p + 16, __ld(m + 8), n * 8)
+	p := __mk(n, 8, "", 0)
+	__copy(p + 24, __ld(m + 8), n * 8)
 	if __ld(m + 48) == 1 {
-		for k in 0..n { __inc(__ld(p + 16 + k * 8)) }
+		for k in 0..n { __inc(__ld(p + 24 + k * 8)) }
 		__settid(p, 1)
 	}
 	return p
@@ -794,12 +873,12 @@ fn __show(v int, d str, i int, defs str) str {
 	}
 	parts := make([]str, 0)
 	if c == '[' {
-		n := __ld(v)
-		for k in 0..n {
+		b := __ld(v + 16)
+		for k in 0..__ld(v) {
 			if d[i + 1] == 'y' {
-				parts = append(parts, __itoa(__ldb(v + 16 + k)))
+				parts = append(parts, __itoa(__ldb(b + k)))
 			} else {
-				parts = append(parts, __show(__ld(v + 16 + k * 8), d, i + 1, defs))
+				parts = append(parts, __show(__ld(b + k * 8), d, i + 1, defs))
 			}
 		}
 		return "[${join(parts, ", ")}]"
@@ -857,10 +936,12 @@ fn __eq(a int, b int, d str, i int, defs str) bool {
 	if c == '[' {
 		n := __ld(a)
 		if n != __ld(b) { return false }
+		p := __ld(a + 16)
+		q := __ld(b + 16)
 		for k in 0..n {
 			if d[i + 1] == 'y' {
-				if __ldb(a + 16 + k) != __ldb(b + 16 + k) { return false }
-			} else if !__eq(__ld(a + 16 + k * 8), __ld(b + 16 + k * 8), d, i + 1, defs) {
+				if __ldb(p + k) != __ldb(q + k) { return false }
+			} else if !__eq(__ld(p + k * 8), __ld(q + k * 8), d, i + 1, defs) {
 				return false
 			}
 		}
@@ -906,10 +987,11 @@ fn __eq(a int, b int, d str, i int, defs str) bool {
 }
 
 fn __list_has(xs int, v int, d str, defs str) bool {
+	p := __ld(xs + 16)
 	for k in 0..__ld(xs) {
 		if d[1] == 'y' {
-			if __ldb(xs + 16 + k) == v { return true }
-		} else if __eq(__ld(xs + 16 + k * 8), v, d, 1, defs) {
+			if __ldb(p + k) == v { return true }
+		} else if __eq(__ld(p + k * 8), v, d, 1, defs) {
 			return true
 		}
 	}
@@ -937,7 +1019,7 @@ fn read_line() ?str {
 	line := make([]byte, 0)
 	any := false
 	while true {
-		if __os_stdin(__addr(one) + 16, 1) <= 0 { break }
+		if __os_stdin(__buf(__addr(one)), 1) <= 0 { break }
 		any = true
 		if one[0] == 10 { break }
 		append(line, one[0])
@@ -1039,13 +1121,17 @@ fn pad_right(s str, width int) str {
 }
 
 // Stable merge sort of a list, ordered by a function that says whether its first
-// argument comes before its second. Elements are moved as raw words.
+// argument comes before its second. Elements are moved as raw words, between two blocks
+// outside the list, and written back at the end: the function that compares must not
+// change the list, and if it changed its length the list is left as that function left it.
 fn __sort_by(xs int, less int) {
 	n := __ld(xs)
 	if n < 2 { return }
-	tmp := __alloc(n * 8)
-	src := xs + 16
-	dst := tmp
+	one := __raw(n * 8)
+	two := __raw(n * 8)
+	__copy(one, __ld(xs + 16), n * 8)
+	src := one
+	dst := two
 	width := 1
 	while width < n {
 		i := 0
@@ -1082,8 +1168,9 @@ fn __sort_by(xs int, less int) {
 		dst = t
 		width = width * 2
 	}
-	if src != xs + 16 { __copy(xs + 16, src, n * 8) }
-	__release(tmp)
+	if __ld(xs) == n { __copy(__ld(xs + 16), src, n * 8) }
+	__rawfree(one)
+	__rawfree(two)
 }
 
 // Shortens a long value shown in a failed assertion.

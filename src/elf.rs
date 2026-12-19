@@ -4,7 +4,8 @@
 //! globals) in a read+write segment. The file is packed: the data follows the code at
 //! once, and its address is one page further so that both keep the same offset inside
 //! a page, which is what the kernel requires to map them. There is no libc, no dynamic
-//! section and no relocation: the code reaches the data relative to rip.
+//! section and no relocation: the code reaches the data relative to rip, and the words of
+//! the data that point into the data (string literals) are written with their final address.
 
 use crate::pe::Target;
 
@@ -39,7 +40,7 @@ fn segment(h: &mut [u8], n: usize, kind: u32, flags: u32, off: usize, addr: u64,
     put64(h, p + 48, align as u64);
 }
 
-pub fn build(mut code: Vec<u8>, data: Vec<u8>, fixups: &[(usize, Target)]) -> Vec<u8> {
+pub fn build(mut code: Vec<u8>, mut data: Vec<u8>, fixups: &[(usize, Target)], data_ptrs: &[(usize, usize)]) -> Vec<u8> {
     let text_off = EHDR + SEGMENTS * PHDR;
     while (text_off + code.len()) % 8 != 0 {
         code.push(0xCC);
@@ -47,6 +48,10 @@ pub fn build(mut code: Vec<u8>, data: Vec<u8>, fixups: &[(usize, Target)]) -> Ve
     let data_off = text_off + code.len();
     let text_addr = BASE + text_off as u64;
     let data_addr = BASE + (data_off + PAGE) as u64;
+    // The file is not relocatable: a word of the data can hold the address of another place in it.
+    for (at, to) in data_ptrs {
+        put64(&mut data, *at, data_addr + *to as u64);
+    }
 
     for (at, t) in fixups {
         let target = match t {

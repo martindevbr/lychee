@@ -38,7 +38,7 @@ fn http_read(conn int) !Request {
 	chunk := make([]byte, 4096)
 	head := -1
 	while head < 0 {
-		n := __os_recv(conn, __addr(chunk) + 16, 4096)
+		n := __os_recv(conn, __buf(__addr(chunk)), 4096)
 		if n <= 0 || len(buf) > 1048576 {
 			__os_sock_close(conn)
 			fail "bad request"
@@ -70,7 +70,7 @@ fn http_read(conn int) !Request {
 	}
 	start := head + 4
 	while len(buf) - start < need {
-		n := __os_recv(conn, __addr(chunk) + 16, 4096)
+		n := __os_recv(conn, __buf(__addr(chunk)), 4096)
 		if n <= 0 || len(buf) > 16777216 {
 			__os_sock_close(conn)
 			fail "bad request"
@@ -91,7 +91,7 @@ fn __send_all(conn int, data str) {
 	sent := 0
 	n := len(data)
 	while sent < n {
-		k := __os_send(conn, __addr(data) + 16 + sent, n - sent)
+		k := __os_send(conn, __buf(__addr(data)) + sent, n - sent)
 		if k <= 0 { return }
 		sent += k
 	}

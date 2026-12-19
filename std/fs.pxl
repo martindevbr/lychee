@@ -8,7 +8,7 @@ fn read_file(path str) !str {
 	buf := make([]byte, n)
 	done := 0
 	while done < n {
-		got := __os_read(h, __addr(buf) + 16 + done, n - done)
+		got := __os_read(h, __buf(__addr(buf)) + done, n - done)
 		if got <= 0 { break }
 		done += got
 	}
@@ -20,7 +20,7 @@ fn read_file(path str) !str {
 fn write_file(path str, data str) ! {
 	h := __os_open(path, 1)
 	if h == -1 { fail "cannot create ${path}" }
-	put := __os_put(h, __addr(data) + 16, len(data))
+	put := __os_put(h, __buf(__addr(data)), len(data))
 	__os_close(h)
 	if put != len(data) { fail "cannot write ${path}" }
 }
@@ -37,7 +37,7 @@ fn delete_file(path str) ! {
 fn append_file(path str, data str) ! {
 	h := __os_open(path, 2)
 	if h == -1 { fail "cannot open ${path}" }
-	put := __os_put(h, __addr(data) + 16, len(data))
+	put := __os_put(h, __buf(__addr(data)), len(data))
 	__os_close(h)
 	if put != len(data) { fail "cannot write ${path}" }
 }

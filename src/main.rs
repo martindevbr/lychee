@@ -229,7 +229,7 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
         eprintln!("check {} us, generate {} us, code {} bytes", checked.as_micros(), (started.elapsed() - checked).as_micros(), out.code.len());
     }
     if os == Os::Windows {
-        return Ok(pe::build(out.code, out.data, &out.fixups, &out.imports));
+        return Ok(pe::build(out.code, out.data, &out.fixups, &out.data_ptrs, &out.imports));
     }
     // Linux has no DLLs: an `extern` function that the program reaches cannot be linked.
     let mut diags = Vec::new();
@@ -245,7 +245,7 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
     if mode == Mode::Check {
         return Ok(Vec::new());
     }
-    Ok(elf::build(out.code, out.data, &out.fixups))
+    Ok(elf::build(out.code, out.data, &out.fixups, &out.data_ptrs))
 }
 
 fn report(f: &Failure, json: bool) {
