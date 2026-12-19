@@ -38,7 +38,7 @@ Values live in virtual registers, written `v0`, `v1` and so on. Every value is o
 
 Conditions are `Eq Ne Lt Le Gt Ge` and the unsigned `Ult Ule Ugt Uge`.
 
-Bounds checks and division checks are not special instructions. An indexed read is a load of the length, a `TrapIf` with an unsigned comparison, and a load of the element. A division by a variable is a `TrapIf` for zero, a branch for the divisor -1 (the result is defined as wrapping), and an unchecked `Div`. Since `TrapIf` does not end a block, a check does not cut the block it is in.
+Bounds checks and division checks are not special instructions. An indexed read is a load of the length, a `TrapIf` with an unsigned comparison, a load of the address of the elements, and a load of the element. A division by a variable is a `TrapIf` for zero, a branch for the divisor -1 (the result is defined as wrapping), and an unchecked `Div`. Since `TrapIf` does not end a block, a check does not cut the block it is in.
 
 Each block carries its loop depth, used to weigh spill decisions, and a `cold` mark that sends it to the end of the function. The error path of `?` and the -1 path of a division are cold.
 
@@ -54,7 +54,37 @@ Lowering walks the checked tree once per function and reproduces the reference c
 - `return x`, where `x` is a local that owns its value, hands that reference to the caller without a retain and a release.
 - For `m[k] or default`, the value is read and retained before the lent arguments are released, because one of them may hold the only reference to the map.
 
-Loops are laid out with the test at the bottom, so one iteration takes one taken branch. A `for x in xs` loop reads the length again on every iteration, because the body may append to the list.
+Loops are laid out with the test at the bottom, so one iteration takes one taken branch.
+
+## Lists and strings
+
+A list is one object that never moves, so every variable, field, element and parameter that holds it sees what any of them appends or removes. Its payload is three words, then the first elements:
+
+```
+p - 16   size of the block (0 for a static object)
+p - 8    reference count (4 bytes), type id (4 bytes): 0 plain elements or a string, 1 references
+p        length
+p + 8    capacity
+p + 16   address of the elements
+p + 24   the elements, as long as they fit in the block the object was created in
+```
+
+`make`, a list literal, a slice and every string create the object with its elements inside, in one allocation, and set the capacity to whatever the block has room for (`make([]int, 0)` holds three elements before it needs anything else). When a list outgrows that room, `__grow` of the prelude moves the elements to a raw block (`__raw`, no count, not seen by `live_objects()`), stores its address at `p + 16` and frees the previous raw block. `__free` releases the elements of a list of references and then the raw block, which it recognizes by an address other than `p + 24`.
+
+A `str` and a `[]byte` have the same layout with elements of one byte, so `__as_str` and `__as_bytes` stay casts without a copy. A byte buffer has one byte more than its capacity and the bytes from the length on are zero: the address of the elements is a zero-terminated string for a system call or a DLL (`DataPtr` loads `[p + 16]`). A string literal is a static object of the same shape whose third word holds the address of its own bytes; the file writers fill that word in (`Output::data_ptrs`), which is possible because both executables are loaded at a fixed address.
+
+**Statement forms.** The checker no longer rewrites `append(xs, v)` into `xs = append(xs, v)`. A bare `append`, `remove` or `push`, and an assignment back to the same variable or field (`xs = append(xs, v)`, `a.b = append(a.b, v)`), become calls of `__put8/__putr/__put1`, `__del8/__delr/__del1` or `__pushs`, which return nothing: no reference is taken and dropped, nothing is stored, and a parameter that is only appended to stays borrowed. Used as a value, `append` still returns the list (`__append8` and the others: the statement form, then one more reference).
+
+**`for` over a list.** The loop reads the length once, before the first iteration, and visits those positions: elements appended by the body are not visited, so appending to the list being walked terminates. Before each iteration the position is compared with that first length and with the current length, so a body that removes elements ends the loop when the list has become shorter than the position reached. Each element is read from the list as it is at that moment.
+
+**Keeping the buffer in a register.** The two extra tests and the load of the address of the elements disappear when nothing the body can reach changes the length or the buffer of the list being walked; the loop is then `load element / body / add / compare with the first length / branch`, one load less per iteration than before this layout. `lower.rs` decides this on the checked tree:
+
+- Only the prelude functions named in `mutator` write the length or the buffer of an existing list.
+- `resizers` marks every function that may do so to a list it did not create: it calls a mutator on something other than a local that only ever holds lists made in the same activation (`make`, a literal), or it calls through a function value, or it calls a marked function. `split`, `join` and most functions that build a result are not marked.
+- A loop body counts as changing lists when it calls a marked function, calls through a value, or applies a mutator directly, unless the list of that mutator belongs to a local that nothing else can reach (`alone_slots`: the local is only indexed, measured, walked, appended to as a statement, read by a few prelude functions, or used inside a `return`) and is not the local being walked. `for x in xs { append(out, f(x)) }` with a local `out` therefore keeps `xs` in registers.
+- A loop over a `str`, over the keys of a map or over a list created in the loop header is always of this kind.
+
+Indexed reads and writes outside a `for` over the list load the address of the elements each time.
 
 The static objects a function mentions are entered in a table. They get a place in the data section only when the emitter meets an instruction that uses them, so literals of functions that were inlined everywhere and dropped cost nothing.
 
@@ -63,7 +93,7 @@ The static objects a function mentions are entered in a table. They get a place 
 Functions are optimized callees first. Each pass is a function over one `Func`, has unit tests at the end of the file, and can be turned off by name (see Debugging).
 
 1. **Control flow cleanup** (`cleanup`). Jumps to empty blocks are redirected, unreachable blocks are dropped, a block is joined to its only predecessor, and cold blocks move to the end. It runs between the other passes.
-2. **Inlining** (`inline`). A call to a small function that is already finished is replaced by a copy of its body: registers are renumbered above the caller's, parameters become copies of the arguments, each return becomes a copy into the call's results and a jump to the code after the call. Size is counted in instructions, where a call counts 5, a release 4 and a trap 3; the limit is 16. `min`, `max`, `abs`, `__is_space` and the fast paths of `append` are below it. For that purpose each `__append` function of the prelude is split in two: the case with room, and a `__grow` function that stays a call. A small function that calls itself (limit 24) receives one copy of its own body at each of those calls, so one level of the recursion runs without a call.
+2. **Inlining** (`inline`). A call to a small function that is already finished is replaced by a copy of its body: registers are renumbered above the caller's, parameters become copies of the arguments, each return becomes a copy into the call's results and a jump to the code after the call. Size is counted in instructions, where a call counts 5, a release 4 and a trap 3; the limit is 16. `min`, `max`, `abs`, `__is_space`, `__buf` and the fast paths of `append` are below it. For that purpose each `__put` function of the prelude is split in two: the case with room, and a `__grow` function that stays a call. A small function that calls itself (limit 24) receives one copy of its own body at each of those calls, so one level of the recursion runs without a call.
 3. **Constant and copy propagation with folding** (`propagate`). A register written exactly once is known everywhere it is read, because lowering never reads a register before the write that defines it. A register written several times is followed only inside one block, until it or its source is written again. Operations on constants are computed with the wrapping behavior of the machine, constants move to the right operand, identities such as `x + 0` and `x * 1` disappear, and a branch on constants becomes a jump. Floats are not folded.
 4. **Dead code elimination** (`dce`). Instructions without effects whose result is never read are removed.
 5. **Strength reduction** (`strength`). Multiplication by a power of two becomes a shift. Division and remainder by a constant of 2 or more become shifts, or a multiplication by a precomputed reciprocal (`MulH`) with the correction steps from Hacker's Delight, chapter 10.
@@ -144,7 +174,7 @@ To read the machine code, write the bytes to a file and give it to a disassemble
 
 `cargo test` runs the unit tests of the passes and of the allocator: the reciprocal multipliers are compared with real division on several thousand values, and each pass has a small function it must rewrite in a given way.
 
-Memory errors show up as crashes or as a `leaked: N objects` line in `paxel test`. `tests/memory.pxl` and `tests/functions.pxl` check that memory is freed.
+Memory errors show up as crashes or as a `leaked: N objects` line in `paxel test`. `tests/memory.pxl`, `tests/lists.pxl` and `tests/functions.pxl` check that memory is freed.
 
 ## Measurements
 
@@ -173,6 +203,16 @@ What each pass is worth: the run time with that one pass turned off, minus the r
 | early return | +0.005 s | 0 | 0 |
 
 Most of the gain comes from the allocator and the leaner calling sequence (no frame pointer, no stack traffic for temporaries, release paths out of line). On `numbers.pxl` the rest is the one-level expansion of `fib` into itself and the reciprocal multiplication for `% 1000`. The three programs have few field chains, so the removal of count pairs does not show in them.
+
+After lists became objects with a separate address for their elements (medians of 15 pinned runs with `docs/bench/measure.py`, same machine, both compilers measured in the same session):
+
+| Program | One block per list | Stable list object |
+|---|---|---|
+| `docs/bench/numbers.pxl` | 0.166 s | 0.171 s |
+| `docs/bench/trees.pxl` | 0.059 s | 0.055 s |
+| `docs/bench/words.pxl` | 0.127 s | 0.124 s |
+
+The summing loop of `numbers.pxl` keeps the address of the elements in a register and no longer reads the length on each iteration; its filling loop (`xs[i] = ...` in a range loop) pays one more load per element. `words.pxl` allocates one block per string as before, compares map keys through raw addresses, and no longer counts a reference up and down for each `append`.
 
 Executable sizes:
 
