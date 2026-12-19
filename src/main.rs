@@ -2,7 +2,6 @@
 
 mod ast;
 mod check;
-mod codegen;
 mod diag;
 mod elf;
 mod ir;
@@ -224,12 +223,7 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
     if mode == Mode::Check && os == Os::Windows {
         return Ok(Vec::new());
     }
-    let out = if std::env::var("PAXEL_BACKEND").map_or(false, |v| v == "old") {
-        let o = codegen::generate(&prog);
-        x64::Output { code: o.code, data: o.data, fixups: o.fixups, imports: o.imports }
-    } else {
-        x64::generate(&prog)
-    };
+    let out = x64::generate(&prog);
     // PAXEL_TIME=1 reports where the compile time goes.
     if std::env::var("PAXEL_TIME").is_ok() {
         eprintln!("check {} us, generate {} us, code {} bytes", checked.as_micros(), (started.elapsed() - checked).as_micros(), out.code.len());

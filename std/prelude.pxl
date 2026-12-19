@@ -74,6 +74,12 @@ fn __release(p int) {
 // then releases its block. Type ids: 0 holds no references, 1 is a list of references,
 // 2 is a map, 3 and above are structs and enums described in the type table.
 fn __free(p int) {
+	// A static object has no block size. Its count starts very high, but a literal that is
+	// bound and dropped a thousand million times can still bring it to zero: start it again.
+	if __ld(p - 16) == 0 {
+		__st(p - 8, 1073741824)
+		return
+	}
 	t := __tid(p)
 	if t == 1 {
 		for k in 0..__ld(p) { __dec(__ld(p + 16 + k * 8)) }
