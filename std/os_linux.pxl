@@ -18,7 +18,7 @@ fn __cstr(p int) str {
 	n := 0
 	while __ldb(p + n) != 0 { n += 1 }
 	r := make([]byte, n)
-	__copy(__addr(r) + 16, p, n)
+	__copy(__addr(r) + 24, p, n)
 	return __as_str(r)
 }
 
@@ -120,7 +120,7 @@ fn __os_open(path str, mode int) int {
 	flags := 0
 	if mode == 1 { flags = 577 }
 	if mode == 2 { flags = 1089 }
-	fd := __syscall(2, __addr(path) + 16, flags, 420, 0, 0, 0)
+	fd := __syscall(2, __buf(__addr(path)), flags, 420, 0, 0, 0)
 	if fd < 0 { return -1 }
 	if mode == 0 && __is_dir(fd) {
 		__os_close(fd)
@@ -165,21 +165,21 @@ fn __os_exists(path str) bool {
 }
 
 fn __os_delete(path str) bool {
-	return __syscall(87, __addr(path) + 16, 0, 0, 0, 0, 0) == 0
+	return __syscall(87, __buf(__addr(path)), 0, 0, 0, 0, 0) == 0
 }
 
 fn __os_mkdir(path str) bool {
-	return __syscall(83, __addr(path) + 16, 493, 0, 0, 0, 0) == 0
+	return __syscall(83, __buf(__addr(path)), 493, 0, 0, 0, 0) == 0
 }
 
 // Names of the entries of a directory in system order, or none when it cannot be listed.
 fn __os_dir(path str) ?[]str {
 	// O_RDONLY | O_DIRECTORY
-	fd := __syscall(2, __addr(path) + 16, 65536, 0, 0, 0, 0)
+	fd := __syscall(2, __buf(__addr(path)), 65536, 0, 0, 0, 0)
 	if fd < 0 { return none }
 	out := make([]str, 0)
 	buf := make([]byte, 8192)
-	b := __addr(buf) + 16
+	b := __buf(__addr(buf))
 	while true {
 		n := __syscall(217, fd, b, 8192, 0, 0, 0)
 		if n <= 0 { break }
@@ -214,7 +214,7 @@ fn __os_socket() int {
 
 // Binds to a 16-byte IPv4 address.
 fn __os_bind(s int, addr []byte) bool {
-	return __syscall(49, s, __addr(addr) + 16, 16, 0, 0, 0) == 0
+	return __syscall(49, s, __buf(__addr(addr)), 16, 0, 0, 0) == 0
 }
 
 fn __os_listen(s int) bool {

@@ -23,6 +23,9 @@ pub struct Output {
     pub code: Vec<u8>,
     pub data: Vec<u8>,
     pub fixups: Vec<(usize, Target)>,
+    /// Words of the data section that hold the address of another place in it, as offsets:
+    /// where the word is, and where it points. The file writers fill them in.
+    pub data_ptrs: Vec<(usize, usize)>,
     pub imports: Vec<(String, String)>,
 }
 
@@ -290,6 +293,7 @@ struct Gen {
     code: Vec<u8>,
     data: Vec<u8>,
     fixups: Vec<(usize, Target)>,
+    data_ptrs: Vec<(usize, usize)>,
     /// Import slot for each extern function index.
     import_of: HashMap<usize, usize>,
     fn_off: Vec<usize>,
@@ -305,10 +309,11 @@ struct Gen {
 
 pub fn generate(prog: &Program) -> Output {
     let opts = opt::Opts::from_env();
-    let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default() };
+    let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default(), resizes: Vec::new() };
     for (i, f) in prog.funcs.iter().enumerate() {
         cx.index.insert(&f.name, i);
     }
+    cx.resizes = lower::resizers(prog, &cx.index);
     // Keep only what the program can reach from its entry point.
     let live = lower::reachable(prog, &cx.index);
     let mut g = Gen {
@@ -316,6 +321,7 @@ pub fn generate(prog: &Program) -> Output {
         code: Vec::new(),
         data: Vec::new(),
         fixups: Vec::new(),
+        data_ptrs: Vec::new(),
         import_of: HashMap::new(),
         fn_off: vec![0; prog.funcs.len()],
         calls: Vec::new(),
@@ -455,7 +461,7 @@ pub fn generate(prog: &Program) -> Output {
     if std::env::var("PAXEL_TIME").is_ok() {
         eprintln!("opt {} us, alloc {} us, alloc+emit {} us", (t2 - t1).as_micros(), ta.as_micros(), t2.elapsed().as_micros());
     }
-    Output { code: g.code, data: g.data, fixups: g.fixups, imports }
+    Output { code: g.code, data: g.data, fixups: g.fixups, data_ptrs: g.data_ptrs, imports }
 }
 
 fn home(l: Loc) -> String {
@@ -498,8 +504,11 @@ impl Gen {
         let off = self.data.len();
         match &statics[id] {
             StaticObj::Str(s) => {
+                // Length, capacity, the address of the bytes, then the bytes themselves.
                 self.data.extend_from_slice(&(s.len() as u64).to_le_bytes());
                 self.data.extend_from_slice(&(s.len() as u64).to_le_bytes());
+                self.data_ptrs.push((off + 16, off + 24));
+                self.data.extend_from_slice(&0u64.to_le_bytes());
                 self.data.extend_from_slice(s);
                 self.data.push(0);
             }

@@ -38,7 +38,7 @@ fn is_bytes(t: &Type) -> bool {
 }
 
 pub enum StaticObj {
-    /// A string literal: [len][cap][bytes][0].
+    /// A string literal: [len][cap][address of the bytes][bytes][0].
     Str(Vec<u8>),
     /// The shared object of an enum variant without payload.
     Tag(usize),
@@ -81,7 +81,17 @@ pub struct Cx<'a> {
     /// Type id stored in the header of each struct and enum object.
     pub tids: HashMap<&'a str, u32>,
     pub statics: Statics,
+    /// Per function: true when calling it may change the length or the buffer of a list
+    /// that existed before the call (see `resizers`).
+    pub resizes: Vec<bool>,
 }
+
+/// Offsets inside a list or string object: the length, the capacity, the address of the
+/// elements, and the place where the elements start when they still sit inside the object.
+pub const LIST_LEN: i32 = 0;
+pub const LIST_CAP: i32 = 8;
+pub const LIST_BUF: i32 = 16;
+pub const LIST_INLINE: i32 = 24;
 
 struct Loop {
     brk: usize,
@@ -420,12 +430,13 @@ impl<'a, 'c> Lower<'a, 'c> {
                     let i = self.expr(idx);
                     let v = self.expr(e);
                     self.temps.truncate(mark);
-                    let len = self.load(o, 0, Sz::Q8);
+                    let len = self.load(o, LIST_LEN, Sz::Q8);
                     self.trap_if(Cc::Uge, i, len, "index out of bounds", s.pos);
+                    let buf = self.load(o, LIST_BUF, Sz::Q8);
                     if is_bytes(&obj.ty) {
-                        self.emit(Inst::Store(Mem { base: o, idx: i, scale: 1, disp: 16 }, v, Sz::B1));
+                        self.emit(Inst::Store(Mem { base: buf, idx: i, scale: 1, disp: 0 }, v, Sz::B1));
                     } else {
-                        let m = Mem { base: o, idx: i, scale: 8, disp: 16 };
+                        let m = Mem { base: buf, idx: i, scale: 8, disp: 0 };
                         if counted(&target.ty).is_some() {
                             let old = self.tmp();
                             self.emit(Inst::Load(old, m, Sz::Q8));
@@ -526,6 +537,17 @@ impl<'a, 'c> Lower<'a, 'c> {
                     self.owned.push(coll);
                 }
                 self.mov(idx as V, Val::I(0));
+                // The loop visits the positions the list had when it started: elements that
+                // the body appends are not visited, and the loop stops early when the body
+                // made the list shorter than the position it has reached.
+                let count = self.load(Val::V(coll as V), LIST_LEN, Sz::Q8);
+                // When nothing the body can reach changes the length or the buffer of a list,
+                // both stay in registers for the whole loop.
+                let fixed = e.ty == Type::Str || private(e) || !self.body_resizes(body);
+                let buf = self.tmp();
+                if fixed {
+                    self.emit(Inst::Load(buf, Mem::at(Val::V(coll as V), LIST_BUF), Sz::Q8));
+                }
                 let exit = self.new_block();
                 self.depth += 1;
                 let top = self.new_block();
@@ -533,9 +555,12 @@ impl<'a, 'c> Lower<'a, 'c> {
                 let test = self.new_block();
                 self.jmp(test);
                 self.place(top);
+                if !fixed {
+                    self.emit(Inst::Load(buf, Mem::at(Val::V(coll as V), LIST_BUF), Sz::Q8));
+                }
                 let elem = self.tmp();
                 let bytes = is_bytes(&e.ty);
-                let m = Mem { base: Val::V(coll as V), idx: Val::V(idx as V), scale: if bytes { 1 } else { 8 }, disp: 16 };
+                let m = Mem { base: Val::V(buf), idx: Val::V(idx as V), scale: if bytes { 1 } else { 8 }, disp: 0 };
                 self.emit(Inst::Load(elem, m, if bytes { Sz::B1 } else { Sz::Q8 }));
                 let var_counted = counted(&self.slot_types[var]);
                 if let Some(nullable) = var_counted {
@@ -555,10 +580,17 @@ impl<'a, 'c> Lower<'a, 'c> {
                     self.owned.pop();
                 }
                 self.emit(Inst::Bin(BinOp::Add, idx as V, Val::V(idx as V), Val::I(1)));
-                // The length is read again every time: the body may append to the list.
                 self.place(test);
-                let len = self.load(Val::V(coll as V), 0, Sz::Q8);
-                self.br(Cc::Ult, Val::V(idx as V), len, top, exit);
+                if fixed {
+                    self.br(Cc::Ult, Val::V(idx as V), count, top, exit);
+                } else {
+                    // The body may have removed elements: the position must still exist.
+                    let more = self.new_block();
+                    self.br(Cc::Ult, Val::V(idx as V), count, more, exit);
+                    self.place(more);
+                    let len = self.load(Val::V(coll as V), LIST_LEN, Sz::Q8);
+                    self.br(Cc::Ult, Val::V(idx as V), len, top, exit);
+                }
                 self.depth -= 1;
                 self.place(exit);
                 if coll_counted {
@@ -694,7 +726,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 }
             }
             if is_ptr {
-                v = self.bin(BinOp::Add, v, Val::I(16));
+                v = self.load(v, LIST_BUF, Sz::Q8);
             }
             vals.push(v);
         }
@@ -962,11 +994,12 @@ impl<'a, 'c> Lower<'a, 'c> {
                 }
                 let i = self.expr(idx);
                 self.temps.truncate(mark);
-                let len = self.load(o, 0, Sz::Q8);
+                let len = self.load(o, LIST_LEN, Sz::Q8);
                 self.trap_if(Cc::Uge, i, len, "index out of bounds", e.pos);
                 let bytes = is_bytes(&obj.ty);
+                let buf = self.load(o, LIST_BUF, Sz::Q8);
                 let x = self.tmp();
-                let m = Mem { base: o, idx: i, scale: if bytes { 1 } else { 8 }, disp: 16 };
+                let m = Mem { base: buf, idx: i, scale: if bytes { 1 } else { 8 }, disp: 0 };
                 self.emit(Inst::Load(x, m, if bytes { Sz::B1 } else { Sz::Q8 }));
                 if let Some(nullable) = counted(&e.ty) {
                     self.retain(Val::V(x), nullable);
@@ -987,7 +1020,7 @@ impl<'a, 'c> Lower<'a, 'c> {
             EK::Cast(x) => self.expr(x),
             EK::DataPtr(x) => {
                 let v = self.expr(x);
-                self.bin(BinOp::Add, v, Val::I(16))
+                self.load(v, LIST_BUF, Sz::Q8)
             }
             EK::StructLit(name, fields) => {
                 let p = self.alloc_words(fields.len() as i64);
@@ -1004,20 +1037,30 @@ impl<'a, 'c> Lower<'a, 'c> {
             EK::ArrayLit(items) => {
                 let bytes = is_bytes(&e.ty);
                 let size = if bytes { items.len() + 1 } else { items.len() * 8 };
-                let p = self.alloc_words((16 + size as i64 + 7) / 8);
+                let p = self.alloc_words((LIST_INLINE as i64 + size as i64 + 7) / 8);
                 if matches!(&e.ty, Type::Slice(t) if counted(t).is_some()) {
                     self.set_tid(p, TID_REF_LIST);
                 }
-                // Header: length and capacity.
-                self.store(p, 0, Val::I(items.len() as i64), Sz::Q8);
-                self.store(p, 8, Val::I(items.len() as i64), Sz::Q8);
+                // The length, the capacity (whatever the block has room for, as in `__mk` of
+                // the prelude) and the address of the elements, which start inside the object.
+                self.store(p, LIST_LEN, Val::I(items.len() as i64), Sz::Q8);
+                let block = self.load(p, -16, Sz::Q8);
+                let room = if bytes {
+                    self.bin(BinOp::Sub, block, Val::I(16 + LIST_INLINE as i64 + 1))
+                } else {
+                    let r = self.bin(BinOp::Sub, block, Val::I(16 + LIST_INLINE as i64));
+                    self.bin(BinOp::Shr, r, Val::I(3))
+                };
+                self.store(p, LIST_CAP, room, Sz::Q8);
+                let first = self.bin(BinOp::Add, p, Val::I(LIST_INLINE as i64));
+                self.store(p, LIST_BUF, first, Sz::Q8);
                 let mark = self.hold(p);
                 for (i, v) in items.iter().enumerate() {
                     let v = self.expr(v);
                     if bytes {
-                        self.store(p, 16 + i as i32, v, Sz::B1);
+                        self.store(p, LIST_INLINE + i as i32, v, Sz::B1);
                     } else {
-                        self.store(p, 16 + 8 * i as i32, v, Sz::Q8);
+                        self.store(p, LIST_INLINE + 8 * i as i32, v, Sz::Q8);
                     }
                 }
                 self.temps.truncate(mark);
@@ -1216,47 +1259,171 @@ pub fn reachable(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
         if std::mem::replace(&mut live[i], true) {
             continue;
         }
-        let mut names = Vec::new();
-        calls_in_stmts(&prog.funcs[i].body, &mut names);
-        work.extend(names.iter().filter_map(|n| index.get(n.as_str()).copied()));
+        walk_stmts(&prog.funcs[i].body, &mut |n| {
+            // A function used as a value may be called from anywhere, so it stays in the program.
+            if let Node::E(Expr { kind: EK::Call(name, _) | EK::FuncRef(name), .. }) = n {
+                work.extend(index.get(name.as_str()).copied());
+            }
+        });
     }
     live
 }
 
-fn calls_in_stmts<'a>(body: &'a [Stmt], out: &mut Vec<&'a String>) {
+/// The functions of the prelude that change the length or the buffer of the list they
+/// receive as first argument. Nothing else writes those two words of an existing list.
+fn mutator(name: &str) -> bool {
+    matches!(
+        name,
+        "__put8" | "__putr" | "__put1" | "__del8" | "__delr" | "__del1" | "__append8" | "__appendr" | "__append1" | "__remove8" | "__remover" | "__remove1" | "__grow" | "__grow8" | "__grow1" | "__pushs" | "push"
+    )
+}
+
+/// Expressions that yield a list nobody else holds yet.
+fn private(e: &Expr) -> bool {
+    match &e.kind {
+        EK::ArrayLit(_) => true,
+        EK::Call(n, _) => matches!(n.as_str(), "__mk" | "__map_keys" | "__subslice" | "__subslicer" | "__substr" | "__bstr"),
+        _ => false,
+    }
+}
+
+/// What a piece of code does that matters for the lists it did not create itself.
+#[derive(Default)]
+struct Effects {
+    /// Calls a mutator on a list that may be known elsewhere.
+    direct: bool,
+    /// Calls through a function value.
+    unknown: bool,
+    /// Functions called by name.
+    calls: Vec<usize>,
+}
+
+/// Collects the effects of a body. `own` says which locals only ever hold lists that this
+/// activation of the function created: a mutator applied to one of them cannot touch a list
+/// that a loop of another function is walking.
+fn effects(body: &[Stmt], index: &HashMap<&str, usize>, own: &dyn Fn(usize) -> bool) -> Effects {
+    let mut fx = Effects::default();
+    walk_stmts(body, &mut |n| match n {
+        Node::E(Expr { kind: EK::Call(name, args), .. }) => {
+            if mutator(name) {
+                if !matches!(args.first().map(|a| &a.kind), Some(EK::Local(s)) if own(*s)) {
+                    fx.direct = true;
+                }
+            } else if name == "__call2" {
+                fx.unknown = true;
+            } else if let Some(i) = index.get(name.as_str()) {
+                fx.calls.push(*i);
+            }
+        }
+        Node::E(Expr { kind: EK::CallValue(..), .. }) => fx.unknown = true,
+        _ => {}
+    });
+    fx
+}
+
+/// Per function: true when a call to it may change the length or the buffer of a list that
+/// existed before the call. A function that only appends to lists it created itself does not
+/// count: `split`, `join` and most functions that build a result are of that kind.
+pub fn resizers(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
+    let n = prog.funcs.len();
+    let mut out = vec![false; n];
+    let mut calls: Vec<Vec<usize>> = vec![Vec::new(); n];
+    for (i, f) in prog.funcs.iter().enumerate() {
+        if mutator(&f.name) {
+            out[i] = true;
+            continue;
+        }
+        // A local owns its lists when every value it receives is a new list, or the list it
+        // already holds coming back from a mutator. 1: so far, 2: no.
+        let mut state = vec![0u8; f.nslots.max(f.params.len())];
+        for s in state.iter_mut().take(f.params.len()) {
+            *s = 2;
+        }
+        walk_stmts(&f.body, &mut |node| {
+            let (slot, e) = match node {
+                Node::S(Stmt { kind: SK::Let(_, _, e, slot), .. }) => (*slot, e),
+                Node::S(Stmt { kind: SK::Assign(Expr { kind: EK::Local(slot), .. }, e), .. }) => (*slot, e),
+                _ => return,
+            };
+            let fresh = match &e.kind {
+                EK::ArrayLit(_) => true,
+                EK::Call(name, _) if name == "__mk" => true,
+                EK::Call(name, args) if mutator(name) => matches!(args.first().map(|a| &a.kind), Some(EK::Local(s)) if *s == slot),
+                _ => false,
+            };
+            if slot < state.len() {
+                state[slot] = if fresh && state[slot] != 2 { 1 } else { 2 };
+            }
+        });
+        let fx = effects(&f.body, index, &|s| state.get(s) == Some(&1));
+        out[i] = fx.direct || fx.unknown;
+        calls[i] = fx.calls;
+    }
+    loop {
+        let mut changed = false;
+        for i in 0..n {
+            if !out[i] && calls[i].iter().any(|c| out[*c]) {
+                out[i] = true;
+                changed = true;
+            }
+        }
+        if !changed {
+            return out;
+        }
+    }
+}
+
+impl<'a, 'c> Lower<'a, 'c> {
+    /// True when running this loop body may change the length or the buffer of some list.
+    /// Any mutator in the body counts, whatever list it is applied to, because that list
+    /// may be the one the loop walks.
+    fn body_resizes(&self, body: &[Stmt]) -> bool {
+        let fx = effects(body, &self.cx.index, &|_| false);
+        fx.direct || fx.unknown || fx.calls.iter().any(|c| self.cx.resizes[*c])
+    }
+}
+
+enum Node<'a> {
+    S(&'a Stmt),
+    E(&'a Expr),
+}
+
+/// Calls `f` on every statement and every expression of a body, outer ones first.
+fn walk_stmts<'a>(body: &'a [Stmt], f: &mut dyn FnMut(Node<'a>)) {
     for s in body {
+        f(Node::S(s));
         match &s.kind {
-            SK::Let(_, _, e, _) | SK::Fail(e) | SK::Assert(e) | SK::Expr(e) => calls_in_expr(e, out),
+            SK::Let(_, _, e, _) | SK::Fail(e) | SK::Assert(e) | SK::Expr(e) => walk_expr(e, f),
             SK::Assign(a, b) => {
-                calls_in_expr(a, out);
-                calls_in_expr(b, out);
+                walk_expr(a, f);
+                walk_expr(b, f);
             }
             SK::If(c, a, b) | SK::IfLet(_, _, c, a, b) => {
-                calls_in_expr(c, out);
-                calls_in_stmts(a, out);
-                calls_in_stmts(b, out);
+                walk_expr(c, f);
+                walk_stmts(a, f);
+                walk_stmts(b, f);
             }
             SK::While(c, b) | SK::ForEach(_, _, c, _, b) => {
-                calls_in_expr(c, out);
-                calls_in_stmts(b, out);
+                walk_expr(c, f);
+                walk_stmts(b, f);
             }
             SK::ForRange(_, _, lo, hi, _, b) => {
-                calls_in_expr(lo, out);
-                calls_in_expr(hi, out);
-                calls_in_stmts(b, out);
+                walk_expr(lo, f);
+                walk_expr(hi, f);
+                walk_stmts(b, f);
             }
             SK::Return(e) => {
                 if let Some(e) = e {
-                    calls_in_expr(e, out);
+                    walk_expr(e, f);
                 }
             }
             SK::Match(e, arms, els, _) => {
-                calls_in_expr(e, out);
+                walk_expr(e, f);
                 for a in arms {
-                    calls_in_stmts(&a.body, out);
+                    walk_stmts(&a.body, f);
                 }
                 if let Some(b) = els {
-                    calls_in_stmts(b, out);
+                    walk_stmts(b, f);
                 }
             }
             SK::Break | SK::Continue => {}
@@ -1264,48 +1431,41 @@ fn calls_in_stmts<'a>(body: &'a [Stmt], out: &mut Vec<&'a String>) {
     }
 }
 
-fn calls_in_expr<'a>(e: &'a Expr, out: &mut Vec<&'a String>) {
+fn walk_expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {
+    f(Node::E(e));
     match &e.kind {
-        EK::Call(n, args) => {
-            out.push(n);
-            for a in args {
-                calls_in_expr(a, out);
-            }
-        }
-        // A function used as a value may be called from anywhere, so it stays in the program.
-        EK::FuncRef(n) => out.push(n),
-        EK::CallValue(f, args) => {
-            calls_in_expr(f, out);
-            for a in args {
-                calls_in_expr(a, out);
-            }
-        }
-        EK::Interp(xs) | EK::ArrayLit(xs) | EK::EnumLit(_, xs) => {
+        EK::Call(_, xs) | EK::Interp(xs) | EK::ArrayLit(xs) | EK::EnumLit(_, xs) => {
             for x in xs {
-                calls_in_expr(x, out);
+                walk_expr(x, f);
             }
         }
-        EK::Make(_, x) | EK::Field(x, _, _) | EK::Unary(_, x) | EK::Try(x) | EK::Len(x) | EK::Cast(x) | EK::DataPtr(x) => calls_in_expr(x, out),
+        EK::CallValue(x, args) | EK::MethodCall(x, _, args) => {
+            walk_expr(x, f);
+            for a in args {
+                walk_expr(a, f);
+            }
+        }
+        EK::Make(_, x) | EK::Field(x, _, _) | EK::Unary(_, x) | EK::Try(x) | EK::Len(x) | EK::Cast(x) | EK::DataPtr(x) => walk_expr(x, f),
         EK::Index(a, b) | EK::Binary(_, a, b) | EK::Or(a, b, _) | EK::MapOr(a, b) => {
-            calls_in_expr(a, out);
-            calls_in_expr(b, out);
+            walk_expr(a, f);
+            walk_expr(b, f);
         }
         EK::Range(a, b, c) => {
-            calls_in_expr(a, out);
-            calls_in_expr(b, out);
+            walk_expr(a, f);
+            walk_expr(b, f);
             if let Some(c) = c {
-                calls_in_expr(c, out);
+                walk_expr(c, f);
             }
         }
         EK::StructLit(_, fields) => {
-            for f in fields {
-                calls_in_expr(&f.2, out);
+            for field in fields {
+                walk_expr(&field.2, f);
             }
         }
         EK::Catch(x, _, _, body) => {
-            calls_in_expr(x, out);
-            calls_in_stmts(body, out);
+            walk_expr(x, f);
+            walk_stmts(body, f);
         }
-        EK::Int(_) | EK::Float(_) | EK::Str(_) | EK::Bool(_) | EK::None | EK::Ident(_) | EK::Local(_) | EK::Global(_) | EK::MethodCall(..) => {}
+        EK::Int(_) | EK::Float(_) | EK::Str(_) | EK::Bool(_) | EK::None | EK::Ident(_) | EK::Local(_) | EK::Global(_) | EK::FuncRef(_) => {}
     }
 }
