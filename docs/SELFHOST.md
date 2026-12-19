@@ -10,7 +10,7 @@ paxel run compiler/pxc.pxl check file.pxl     print ok, or the diagnostics and e
 paxel run compiler/pxc.pxl dump file.pxl      print the typed tree of the file's own functions
 ```
 
-`pxc` reads the standard library from `std/` under the current directory, or from the directory named by `PAXEL_STD`.
+`pxc` reads the standard library from `std/` under the current directory, or from the directory named by `PAXEL_STD`. Like `paxel check`, it writes diagnostics to standard error and `ok` to standard output.
 
 ## Files
 
@@ -150,27 +150,27 @@ Checker state holds no parent pointers: scopes are a list of maps from name to s
 
 `compiler/check_tests.pxl` has 7 tests; they pass with no leaked objects.
 
-- Every `.pxl` file under `examples/`, `tests/`, `docs/` and `compiler/` (60 files, found with `list_dir`) checks clean, as with `paxel check`.
+- Every `.pxl` file under `examples/`, `tests/`, `docs/` and `compiler/` (63 files, found with `list_dir`) checks clean, as with `paxel check`.
 - The 14 files of `std/`, checked as user files, give exactly the diagnostics of `paxel check` (they use `__` names and globals, which only trusted files may).
-- 182 erroneous programs give exactly the output of `paxel check`, recorded once in `check_cases.pxl`. They cover every diagnostic code of `src/check.rs` and of the loader (E002 E010 E011 E012 E013 E014 E015 E016 E017 E018 E019 E020 E021 E022 E023 E024 E030 E040 E050), every fix hint, the limit of 20 diagnostics, the foreign forms whose meaning depends on types, and the oddities listed below.
+- 187 erroneous programs give exactly the output of `paxel check`, recorded once in `check_cases.pxl`. They cover every diagnostic code of `src/check.rs` and of the loader (E002 E010 E011 E012 E013 E014 E015 E016 E017 E018 E019 E020 E021 E022 E023 E024 E030 E040 E050), every fix hint, the limit of 20 diagnostics, the foreign forms whose meaning depends on types, and the fixes listed below.
 - The typed tree of a small program is compared with its expected text.
 - Checking `compiler/parser.pxl` with its imports twice, and a failing check, leave `live_objects()` unchanged.
 
-During development a throwaway script also compared `pxc check` with `paxel check` on mutants of repository files (lines deleted, duplicated or swapped; tokens deleted, duplicated, swapped, or replaced by other names, literals, keywords and foreign forms; one to three mutations each). Two runs gave 18,944 mutants; of the 5,004 that parsed, 1,251 of the second run had type errors, and all 5,004 gave the same output from both checkers. The 13,940 mutants with syntax errors also gave the same diagnostics. No difference was left to fix.
+During development a throwaway script also compared `pxc check` with `paxel check` on mutants of repository files (lines deleted, duplicated or swapped; tokens deleted, duplicated, swapped, or replaced by other names, literals, keywords and foreign forms; one to three mutations each). Two runs gave 18,944 mutants; of the 5,004 that parsed, 1,251 of the second run had type errors, and all 5,004 gave the same output from both checkers. The 13,940 mutants with syntax errors also gave the same diagnostics. No difference was left to fix. After the fixes above, a third run on both fixed checkers gave 9,472 mutants; all 2,508 that parsed (1,546 with type errors) and all 6,964 with syntax errors gave the same output.
 
 Checking `compiler/parser.pxl` with the prelude, the system layer and its imports (about 3,700 lines), averaged over 20 runs of each executable: `paxel check` takes 60 ms and `pxc check` (built by stage 0) 71 ms, of which about 40 ms is starting the process (`paxel version` takes 41 ms). The checking itself is then about 20 ms in Rust and 30 ms in Paxel, 1.5 times as slow. Inside one process, the checker tests time 44 ms per check of the same file.
 
-### Behavior of the Rust checker kept on purpose
+### Checker findings, fixed in both checkers
 
-The port reproduces these so that outputs match; they look like bugs in `src/check.rs`:
+The port first reproduced these behaviors of `src/check.rs`; they are now fixed in `src/check.rs`, `src/parser.rs` and the Paxel port alike, with a case each in `check_cases.pxl` and the runtime behavior in `tests/checks.pxl`:
 
-1. `assert f == g` on function values reports `E012 cannot convert fn(int) int to str` twice: the assertion message tries to show both values. Reproduction: `fn d(n int) int { return n }` and `test "t" { assert d == d }`.
-2. The target of a compound assignment, and the list of a statement-form `append`, `remove` or `push`, are checked twice, so their errors appear twice: `q += 1` or `append(zz, 1)` with an unknown name gives the same E010 two times.
-3. Messages show the internal name of a program's own version of a library function: a `fn trim(s str) int` without a final return gives `function 'trim'' must return int on every path`, and an unhandled call of an own `parse_int` gives `the error of 'parse_int'' is not handled` with the fix `parse_int'(...)?`. A "did you mean" hint can also name such a function with its `'`.
-4. An int does not widen to float in `append(floats, 1)` (`E012 appended value: expected float, got int`) nor in the default of a fallible call, `g() or 1` with `g() !float`, although the reference says an int becomes a float wherever one is expected.
-5. A `match` with two `else` arms keeps only the last; the body of the first is never checked, so `match e { else { undefined() } else { } }` passes.
-6. The "field is set twice" error is not counted against the limit of 20 diagnostics.
-7. The text of `cannot read file` comes from the operating system, in its language; the loader writes the English text.
+1. `assert f == g` on function values reported `E012 cannot convert fn(int) int to str` twice. Function values compare but have no text form, so the assertion message now leaves out their values.
+2. The target of a compound assignment, and the list of a statement-form `append`, `remove` or `push`, are checked twice, so `q += 1` gave the same E010 two times. A diagnostic with the same position, code and message as an earlier one is now dropped.
+3. Messages showed the internal `'` of a program's own version of a library function (`function 'trim'' must return ...`, `the error of 'parse_int'' is not handled`, signatures, argument names, "did you mean" hints). The `'` is now removed wherever a function name is printed.
+4. An int did not widen to float in `append(floats, 1)`, in the default of `g() or 1` with `g() !float`, in `contains(floats, 1)`, or as the value that ends a `catch` block of a float call. These now use the same rule as assignments, arguments, returns, list and struct literals, variant payloads and `m[k] or 1`.
+5. A `match` with two `else` arms kept only the last and never checked the first. The parser now rejects the second: `E001 a match has only one `else` arm | fix: merge the two `else` blocks into one`.
+6. The "field is set twice" error was not counted against the limit of 20 diagnostics; it now is.
+7. Left as it is: the text of `cannot read file` comes from the operating system, in its language; the loader writes the English text.
 
 ### Differences that remain
 
@@ -226,7 +226,7 @@ The checker port added these, also by cost:
 12. **`?int` is not allowed.** Every lookup that may fail returns -1 (`ck_lookup`, `te_local`, `te_base_local`), and the reader must remember which ints are sentinels.
 13. **`==` on enums is a runtime walk over type descriptors.** Comparing types structurally in the checker's hot paths would have been slow, so types are interned as ints in a table, which every type operation must receive.
 14. **Messages that contain `${x}` must escape it as `\${x}`.** Several Rust fix hints show interpolation; a missed backslash compiles and interpolates silently, or fails to lex when the braces hold quotes.
-15. **A program cannot write to standard error.** `__eprint` is reserved for the library, so `pxc` prints diagnostics to standard output, unlike `paxel check`.
+15. **A program cannot write to standard error through the library.** `__eprint` is reserved for it, so `pxc` calls the Windows functions `WriteFile` and `GetStdHandle` that `std/os_windows.pxl` declares, which ties it to Windows.
 
 What worked well: equality by content made the round-trip tests one line each, printing any value made debugging fast, the code compiled and ran correctly on the first attempt for the lexer, parser and printer, and memory was freed without any work. The checker, a line-by-line port, type-checked on its first `paxel check` and matched the Rust output on all repository files and all 182 erroneous programs on its first test run.
 
