@@ -67,7 +67,7 @@ pub fn nearest<'a>(name: &str, cands: impl Iterator<Item = &'a String>) -> Optio
     let mut best: Option<(usize, &String)> = None;
     for c in cands {
         let d = distance(name, c);
-        if d <= 2.max(name.len() / 3) && best.map_or(true, |b| d < b.0) {
+        if d <= 2.max(name.len() / 3) && best.map_or(true, |b| d < b.0 || (d == b.0 && c < b.1)) {
             best = Some((d, c));
         }
     }

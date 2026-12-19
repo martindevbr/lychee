@@ -51,7 +51,8 @@ Where Paxel stands against other languages, updated at each version. This table 
 | Hello world executable | 9 KB | none | 130 KB | 14 times smaller than Rust |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
-| Language tests passing | 101 on each system | | | |
+| Language tests passing | 149 on each system | | | |
+| Compiler written in Paxel itself | front end only (lexer, parser, formatter) | | | **goal not met** |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop.
 
@@ -391,11 +392,12 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Multiple files with `import` | Working |
 | Native Windows x86-64 output without external tools | Working |
 | Native Linux x86-64 output: static ELF, system calls only, no libc | Working, same suites pass on both systems |
-| `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv` | Working, see [docs/MODULES.md](docs/MODULES.md) |
+| `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv`, `std/regex`, `std/template`, `std/url` | Working, see [docs/MODULES.md](docs/MODULES.md) |
 
 ## Limits you should know
 
 - **x86-64 only.** Windows and Linux. No macOS, ARM or microcontroller output yet. The Linux target is new; see [docs/LINUX.md](docs/LINUX.md) for what differs.
+- **A list that grows inside a function may not grow for the caller.** `append` can move the list to a larger block, and only the variable that receives the result sees the new one. A function that appends to a list parameter has to return it. Elements and fields changed in place are shared as expected. Fixing this needs a change in how lists are laid out and is planned.
 - **Cycles are not freed.** Memory is reclaimed by reference counting, so two values that refer to each other stay allocated. `paxel test` reports them as leaked objects. The usual fix is to link by an index into a list. Freed memory is reused by the program and never returned to the operating system.
 - **Counting is not optimized yet.** Every copy of a reference adjusts a count. Removing most of those operations is the next step in [docs/RESEARCH.md](docs/RESEARCH.md).
 - **Not faster than Rust in general.** Build time and executable size are better. Run time is about 2 times worse on calls and arithmetic and better on one allocation-heavy test, as measured above.
@@ -412,7 +414,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 1. Removing most reference count operations (borrowed values, moves at the last use) and reporting provable cycles at compile time.
 2. Inlining, removal of bounds checks in counted loops and, if the numbers stall, an SSA form with linear scan allocation.
 3. Microcontrollers: RISC-V first (ESP32-C3), then Xtensa (ESP32-S3). The plan and its open questions are in [docs/EMBEDDED.md](docs/EMBEDDED.md).
-4. Rewriting the compiler in Paxel.
+4. Rewriting the compiler in Paxel. The lexer, the parser and a source formatter are already written in Paxel in [compiler/](compiler); the type checker, the code generator and the executable writer remain. See [docs/SELFHOST.md](docs/SELFHOST.md).
 
 ## Repository layout
 
@@ -423,6 +425,8 @@ std/                 standard library, written in Paxel and embedded in the comp
 examples/            hello.pxl, primes.pxl, shapes.pxl, site.pxl
 tests/               language test suites (core, types, text, habits, memory, library, functions)
 docs/REFERENCE.md    long form of the specification, printed by `paxel spec full`
+editors/             syntax highlighting for VS Code and Vim, with a problem matcher for compiler errors
+compiler/            the compiler being rewritten in Paxel: lexer, parser, formatter
 docs/MODULES.md      functions of the extra standard modules
 docs/LINUX.md        the Linux target: how to build and run, what differs
 docs/RESEARCH.md     literature reviews on code generation, memory and models, with the decisions taken

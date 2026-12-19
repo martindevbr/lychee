@@ -110,3 +110,8 @@ test "returning a fallible call passes the error up" {
 	assert twice_positive(500)? == 100
 	assert (twice_positive(-1) or 0) == 0
 }
+
+test "hex byte escapes" {
+	s := "A\x42\x00\xff"
+	assert len(s) == 4 && s[1] == 66 && s[2] == 0 && s[3] == 255
+}

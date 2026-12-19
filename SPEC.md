@@ -76,8 +76,9 @@ test "apply" {
 - `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. `+= -= *= /=`. Fields left out of a struct literal are zero, empty or `none`.
 - Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` (optional; not for int, float, bool) and your structs and enums. Structs, enums, lists and maps are references: passing one does not copy it. Memory is freed automatically, except values that refer to each other in a cycle: link those by an index into a list.
 - Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& || !`. `==` compares any two values of the same type by content. Text `+` anything joins. An int becomes a float automatically where a float is expected; the other way needs `int(x)`, `floor(x)` or `round(x)`.
-- Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$`. `s[i]` is a byte, `'a'` is a byte value, `s[a..b]` `s[a..]` `s[..b]` are copies. Strings are immutable.
+- Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$ \x41`. `s[i]` is a byte, `'a'` is a byte value, `s[a..b]` `s[a..]` `s[..b]` are copies. Strings are immutable.
 - Control: `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for x in list { }`, `for i, x in list { }`, `for k, v in map { }`, `break`, `continue`. Conditions must be bool.
+- A function that appends to a list it received must return the list (`xs = add(xs, v)`): growing may move the list, and the caller would keep the old one. Changing elements or fields in place is seen by the caller.
 - Functions are values: a parameter `f fn(int) int` receives a function passed by its name and is called as `f(x)`. There are no anonymous functions.
 - `match` works on enums only and needs an arm per variant or an `else { }` arm. `_` ignores a value: `Add(name, _) { }`. `if` and `match` are statements, not expressions.
 
@@ -145,6 +146,6 @@ while true {
 
 Also `query_get(text, key) ?str` (decoded value from `req.query` or a form `req.body`), `http_redirect(conn, url)`, `http_json(conn, status, body)`, `html_escape(s)`, `url_decode(s)`. `req.headers` is a map with lower-case names. One request per connection.
 
-Other modules: `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv`. `paxel summary std/math` lists the functions of a module.
+Other modules: `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv`, `std/regex`, `std/template`, `std/url`. `paxel summary std/math` lists the functions of a module.
 
 `import "file.pxl"` adds another file's names. `test "name" { assert cond }` blocks sit beside the code. More detail: `paxel spec full`.

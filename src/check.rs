@@ -816,7 +816,9 @@ impl Checker {
         let lit = |s: String| Expr::typed(EK::Str(s.into_bytes()), pos, Type::Str);
         let show = |c: &mut Checker, e: &Expr| {
             let quoted = e.ty == Type::Str;
-            let s = c.to_str(e.clone());
+            // Long values are cut so that one failed assertion stays readable.
+            let full = c.to_str(e.clone());
+            let s = call("__clip", vec![full], Type::Str, pos);
             if quoted {
                 let open = call("__concat", vec![lit("\"".into()), s], Type::Str, pos);
                 call("__concat", vec![open, lit("\"".into())], Type::Str, pos)

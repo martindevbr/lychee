@@ -270,6 +270,19 @@ fn string(lx: &mut Lexer, start: Pos) -> Result<Vec<Part>, Diag> {
                 return Err(open());
             }
             let e = lx.bump();
+            if e == b'x' {
+                // \xNN: one byte given as two hex digits.
+                let hex = |c: u8| (c as char).to_digit(16);
+                match (hex(lx.peek(0)), hex(lx.peek(1))) {
+                    (Some(hi), Some(lo)) => {
+                        lx.bump();
+                        lx.bump();
+                        lit.push((hi * 16 + lo) as u8);
+                    }
+                    _ => return Err(Diag::new(start, "E001", "\\x needs two hex digits", "write a byte as \\x41")),
+                }
+                continue;
+            }
             lit.push(escape(e, start)?);
             continue;
         }

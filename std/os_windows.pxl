@@ -80,9 +80,16 @@ fn __os_stdin(p int, n int) int {
 	return __ld(got)
 }
 
-// Milliseconds on a clock that never goes back.
+extern "kernel32.dll" "QueryPerformanceCounter" fn __perf_count(out ptr) int
+extern "kernel32.dll" "QueryPerformanceFrequency" fn __perf_freq(out ptr) int
+
+// Milliseconds on a clock that never goes back, with sub-millisecond source resolution.
 fn __os_ticks() int {
-	return __ticks()
+	buf := make([]int, 2)
+	if __perf_freq(buf) == 0 || buf[0] == 0 { return __ticks() }
+	freq := buf[0]
+	__perf_count(buf)
+	return buf[0] / freq * 1000 + buf[0] % freq * 1000 / freq
 }
 
 // Seconds since 1970-01-01 UTC.
