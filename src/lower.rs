@@ -122,6 +122,8 @@ struct Lower<'a, 'c> {
     loops: Vec<Loop>,
     /// Error register of the fallible call lowered last.
     last_err: Option<V>,
+    /// Slots whose lists nothing but the local itself can reach (see `alone_slots`).
+    alone: Vec<bool>,
 }
 
 /// Lowers one function. Slot `n` of the checked tree becomes register `n`.
@@ -140,6 +142,7 @@ pub fn lower<'a>(cx: &mut Cx<'a>, f: &'a Func) -> ir::Func {
         temps: Vec::new(),
         loops: Vec::new(),
         last_err: None,
+        alone: alone_slots(f),
     };
     let entry = l.new_block();
     l.order.push(entry);
@@ -543,7 +546,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 let count = self.load(Val::V(coll as V), LIST_LEN, Sz::Q8);
                 // When nothing the body can reach changes the length or the buffer of a list,
                 // both stay in registers for the whole loop.
-                let fixed = e.ty == Type::Str || private(e) || !self.body_resizes(body);
+                let fixed = e.ty == Type::Str || private(e) || !self.body_resizes(e, body);
                 let buf = self.tmp();
                 if fixed {
                     self.emit(Inst::Load(buf, Mem::at(Val::V(coll as V), LIST_BUF), Sz::Q8));
@@ -1333,29 +1336,8 @@ pub fn resizers(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
             out[i] = true;
             continue;
         }
-        // A local owns its lists when every value it receives is a new list, or the list it
-        // already holds coming back from a mutator. 1: so far, 2: no.
-        let mut state = vec![0u8; f.nslots.max(f.params.len())];
-        for s in state.iter_mut().take(f.params.len()) {
-            *s = 2;
-        }
-        walk_stmts(&f.body, &mut |node| {
-            let (slot, e) = match node {
-                Node::S(Stmt { kind: SK::Let(_, _, e, slot), .. }) => (*slot, e),
-                Node::S(Stmt { kind: SK::Assign(Expr { kind: EK::Local(slot), .. }, e), .. }) => (*slot, e),
-                _ => return,
-            };
-            let fresh = match &e.kind {
-                EK::ArrayLit(_) => true,
-                EK::Call(name, _) if name == "__mk" => true,
-                EK::Call(name, args) if mutator(name) => matches!(args.first().map(|a| &a.kind), Some(EK::Local(s)) if *s == slot),
-                _ => false,
-            };
-            if slot < state.len() {
-                state[slot] = if fresh && state[slot] != 2 { 1 } else { 2 };
-            }
-        });
-        let fx = effects(&f.body, index, &|s| state.get(s) == Some(&1));
+        let own = own_slots(f);
+        let fx = effects(&f.body, index, &|s| own[s]);
         out[i] = fx.direct || fx.unknown;
         calls[i] = fx.calls;
     }
@@ -1373,12 +1355,90 @@ pub fn resizers(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
     }
 }
 
+/// Per slot: true when the local owns its lists, that is, when every value it receives is a
+/// new list, or the list it already holds coming back from a mutator. Parameters never do.
+fn own_slots(f: &Func) -> Vec<bool> {
+    // 1: owns so far, 2: does not.
+    let mut state = vec![0u8; f.nslots.max(f.params.len())];
+    for s in state.iter_mut().take(f.params.len()) {
+        *s = 2;
+    }
+    walk_stmts(&f.body, &mut |node| {
+        let (slot, e) = match node {
+            Node::S(Stmt { kind: SK::Let(_, _, e, slot), .. }) => (*slot, e),
+            Node::S(Stmt { kind: SK::Assign(Expr { kind: EK::Local(slot), .. }, e), .. }) => (*slot, e),
+            _ => return,
+        };
+        let fresh = match &e.kind {
+            EK::ArrayLit(_) => true,
+            EK::Call(name, _) if name == "__mk" => true,
+            EK::Call(name, args) if mutator(name) => matches!(args.first().map(|a| &a.kind), Some(EK::Local(s)) if *s == slot),
+            _ => false,
+        };
+        state[slot] = if fresh && state[slot] != 2 { 1 } else { 2 };
+    });
+    state.iter().map(|s| *s == 1).collect()
+}
+
+/// Functions of the prelude that read a list and keep no reference to it.
+fn only_reads(name: &str) -> bool {
+    matches!(name, "__bstr" | "join" | "__show" | "__eq" | "__list_has" | "__subslice" | "__subslicer" | "__substr")
+}
+
+/// Per slot: true when the local owns its lists and no other variable, field, element or
+/// function ever receives them while the function runs. Such a list can only be reached
+/// through its local, so it is never the list that a loop over something else walks.
+/// The local may be indexed, measured, walked by a `for`, changed by `append`, `remove` or
+/// `push` as statements, given to a function that only reads it, and used in any way inside
+/// a `return`, after which this activation changes nothing any more.
+fn alone_slots(f: &Func) -> Vec<bool> {
+    let mut alone = own_slots(f);
+    let mut allowed: std::collections::HashSet<*const Expr> = std::collections::HashSet::new();
+    walk_stmts(&f.body, &mut |node| match node {
+        Node::S(Stmt { kind: SK::Assign(target, _), .. }) => {
+            allowed.insert(target as *const Expr);
+        }
+        Node::S(Stmt { kind: SK::ForEach(_, _, coll, _, _), .. }) => {
+            allowed.insert(coll as *const Expr);
+        }
+        Node::S(Stmt { kind: SK::Return(Some(e)), .. }) => walk_expr(e, &mut |n| {
+            if let Node::E(x) = n {
+                allowed.insert(x as *const Expr);
+            }
+        }),
+        Node::E(Expr { kind: EK::Index(x, _) | EK::Len(x), .. }) => {
+            allowed.insert(&**x as *const Expr);
+        }
+        Node::E(Expr { kind: EK::Call(name, args), .. }) => {
+            // The statement forms return nothing. `ys := append(xs, v)` hands the list on.
+            if matches!(name.as_str(), "__put8" | "__putr" | "__put1" | "__del8" | "__delr" | "__del1" | "__pushs") {
+                allowed.extend(args.first().map(|a| a as *const Expr));
+            } else if only_reads(name) {
+                allowed.extend(args.iter().map(|a| a as *const Expr));
+            }
+        }
+        Node::E(e) => {
+            if let EK::Local(s) = e.kind {
+                if !allowed.contains(&(e as *const Expr)) {
+                    alone[s] = false;
+                }
+            }
+        }
+        _ => {}
+    });
+    alone
+}
+
 impl<'a, 'c> Lower<'a, 'c> {
-    /// True when running this loop body may change the length or the buffer of some list.
-    /// Any mutator in the body counts, whatever list it is applied to, because that list
-    /// may be the one the loop walks.
-    fn body_resizes(&self, body: &[Stmt]) -> bool {
-        let fx = effects(body, &self.cx.index, &|_| false);
+    /// True when running the body of a loop over `coll` may change the length or the buffer
+    /// of the list it walks. A mutator in the body counts unless its list is one that only
+    /// a local of this function can reach, and that local is not the one being walked.
+    fn body_resizes(&self, coll: &Expr, body: &[Stmt]) -> bool {
+        let walked = match coll.kind {
+            EK::Local(s) => Some(s),
+            _ => None,
+        };
+        let fx = effects(body, &self.cx.index, &|s| self.alone[s] && walked != Some(s));
         fx.direct || fx.unknown || fx.calls.iter().any(|c| self.cx.resizes[*c])
     }
 }
