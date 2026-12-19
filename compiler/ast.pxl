@@ -213,9 +213,24 @@ struct PxIds {
 	cols []int
 }
 
+// What the parser rewrote at a node, for the checker, which needs the program as the
+// Rust parser sees it: kind 1 is a call written with method syntax `x.name(a)` (name as
+// written, the receiver is the first argument); kind 2 is `E.name(a)` with the receiver
+// name E dropped; kind 3 is `E.name` read as the name. recv, line and col give the
+// dropped receiver of kinds 2 and 3.
+struct PxNote {
+	kind int
+	name str
+	recv str
+	line int
+	col int
+}
+
 struct PxParsed {
 	file str
 	unit PxUnit
 	ids PxIds
 	diags []PxDiag
+	// notes by node id
+	notes map[int]PxNote
 }

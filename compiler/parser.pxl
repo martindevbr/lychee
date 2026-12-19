@@ -31,6 +31,8 @@ struct PxParser {
 	method_names []str
 	// id of the last `Shape.Dot` rewritten to `Dot`, which is not a name for `:=`
 	qualified int
+	// rewrites the checker needs to undo, by node id (shared with the parsers of `${ }`)
+	notes map[int]PxNote
 	err_line int
 	err_col int
 	err_msg str
@@ -46,8 +48,8 @@ fn px_parse(src str, file str) PxParsed {
 	return px_parse_tokens(lx.toks, file)
 }
 
-fn px_parser_new(toks []PxTok, file str, ids PxIds, enums map[str]bool) PxParser {
-	p := PxParser{toks: make([]PxTok, 0), i: 0, file: file, cmts: make([]PxTok, 0), cs: make([]int, 0), ce: make([]int, 0), pending: make([]PxTok, 0), ids: ids, enums: enums, qualified: -1}
+fn px_parser_new(toks []PxTok, file str, ids PxIds, enums map[str]bool, notes map[int]PxNote) PxParser {
+	p := PxParser{toks: make([]PxTok, 0), i: 0, file: file, cmts: make([]PxTok, 0), cs: make([]int, 0), ce: make([]int, 0), pending: make([]PxTok, 0), ids: ids, enums: enums, qualified: -1, notes: notes}
 	start := 0
 	for t in toks {
 		if t.kind == TK_COMMENT {
@@ -68,7 +70,7 @@ fn px_parse_tokens(toks []PxTok, file str) PxParsed {
 	for k, t in toks {
 		if t.kind == TK_KW && t.text == "enum" && k + 1 < len(toks) && toks[k + 1].kind == TK_IDENT { enums[toks[k + 1].text] = true }
 	}
-	p := px_parser_new(toks, file, PxIds{lines: make([]int, 0), cols: make([]int, 0)}, enums)
+	p := px_parser_new(toks, file, PxIds{lines: make([]int, 0), cols: make([]int, 0)}, enums, make(map[int]PxNote))
 	unit := PxUnit{items: make([]PxItem, 0), tail: []}
 	diags := make([]PxDiag, 0)
 	while true {
@@ -94,7 +96,7 @@ fn px_parse_tokens(toks []PxTok, file str) PxParsed {
 	}
 	unit.tail = px_take_tail(p, len(unit.items) == 0)
 	px_settle_methods(p, unit)
-	return PxParsed{file: file, unit: unit, ids: p.ids, diags: diags}
+	return PxParsed{file: file, unit: unit, ids: p.ids, diags: diags, notes: p.notes}
 }
 
 // Names the checker knows without a declaration: builtins and the core library.
@@ -914,6 +916,16 @@ fn px_enum_prefix(p PxParser, e PxExpr, member str) bool {
 	}
 }
 
+// The note for a receiver name about to be dropped by a rewrite.
+fn px_recv_note(p PxParser, e PxExpr, kind int, name str) PxNote {
+	recv := ""
+	match e.k {
+		ExIdent(n) { recv = n }
+		else { }
+	}
+	return PxNote{kind: kind, name: name, recv: recv, line: p.ids.lines[e.id], col: p.ids.cols[e.id]}
+}
+
 // Builtin names for method calls carried over from other languages, when the mapping
 // does not depend on types. `push` is kept: on a byte buffer it is the real `push`.
 fn px_method_name(name str, nargs int) str {
@@ -938,10 +950,12 @@ fn px_postfix(p PxParser) !PxExpr {
 			if px_eat_sym(p, "(") {
 				// `x.f(a)` means `f(x, a)`.
 				if px_enum_prefix(p, e, name) {
+					note := px_recv_note(p, e, 2, name)
 					px_drop(p, e)
 					c := px_args(p)?
 					c.name = name
 					e = px_node(p, t, ExCall(c))
+					p.notes[e.id] = note
 					continue
 				}
 				// Parentheses around the receiver are not needed in argument position.
@@ -978,11 +992,14 @@ fn px_postfix(p PxParser) !PxExpr {
 				append(p.methods, c)
 				append(p.method_names, name)
 				e = px_node(p, t, ExCall(c))
+				p.notes[e.id] = PxNote{kind: 1, name: name, recv: "", line: 0, col: 0}
 				continue
 			}
 			if px_enum_prefix(p, e, name) {
+				note := px_recv_note(p, e, 3, name)
 				px_drop(p, e)
 				e = px_node(p, t, ExIdent(name))
+				p.notes[e.id] = note
 				p.qualified = e.id
 			} else {
 				e = px_node(p, t, ExField(e, name))
@@ -1054,7 +1071,7 @@ fn px_primary(p PxParser) !PxExpr {
 				append(parts, PtLit(part.raw))
 				continue
 			}
-			sub := px_parser_new(part.toks, p.file, p.ids, p.enums)
+			sub := px_parser_new(part.toks, p.file, p.ids, p.enums, p.notes)
 			e := px_expr(sub) catch err {
 				px_fail_at(p, sub.err_line, sub.err_col, sub.err_msg, sub.err_fix)
 				fail err
