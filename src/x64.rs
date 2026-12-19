@@ -428,6 +428,12 @@ pub fn generate(prog: &Program) -> Output {
             let homes: Vec<String> = al.intervals.iter().map(|iv| format!("v{}={}", iv.v, home(al.loc[iv.v as usize]))).collect();
             eprintln!("; homes: {}\n; stack slots: {}\n", homes.join(" "), al.nslots);
         }
+        if let Ok(n) = std::env::var("PAXEL_ALIGN") {
+            let n: usize = n.parse().unwrap_or(1);
+            while g.code.len() % n != 0 {
+                g.code.push(0xCC);
+            }
+        }
         g.fn_off[i] = g.code.len();
         let mut asm = Emit::new(&mut g, &cx.statics.items, f, &al, Vec::new()).run();
         let short = asm.short_jumps();
@@ -435,6 +441,10 @@ pub fn generate(prog: &Program) -> Output {
             asm = Emit::new(&mut g, &cx.statics.items, f, &al, short).run();
         }
         asm.resolve();
+        if wanted(&f.name) {
+            let hex: Vec<String> = asm.code.iter().map(|b| format!("{:02x}", b)).collect();
+            eprintln!("; code: {}\n", hex.join(" "));
+        }
         g.append(asm);
     }
     for (at, f) in std::mem::take(&mut g.calls) {
@@ -528,16 +538,37 @@ struct Emit<'e, 'a> {
     /// Sweep over the intervals, for the registers that are live across a release.
     next_iv: usize,
     across: Vec<(u32, u8)>,
+    /// Homes that replace the allocator's while the early return is emitted.
+    over: Vec<(V, Loc)>,
+    /// A load that the next instruction takes as a memory operand.
+    pending: Option<(V, Mem)>,
+    /// Number of reads and writes of each register.
+    nuse: Vec<u32>,
+    ndef: Vec<u32>,
 }
 
 impl<'e, 'a> Emit<'e, 'a> {
     fn new(g: &'e mut Gen<'a>, statics: &'e [StaticObj], f: &'e ir::Func, al: &'e Alloc, short: Vec<bool>) -> Emit<'e, 'a> {
         let a = Asm { short, ..Asm::default() };
-        Emit { g, statics, f, al, a, out_area: 0, frame: 0, pushed: Vec::new(), blocks: Vec::new(), stubs: Vec::new(), traps: HashMap::new(), next_iv: 0, across: Vec::new() }
+        Emit { g, statics, f, al, a, out_area: 0, frame: 0, pushed: Vec::new(), blocks: Vec::new(), stubs: Vec::new(), traps: HashMap::new(), next_iv: 0, across: Vec::new(), over: Vec::new(), pending: None, nuse: Vec::new(), ndef: Vec::new() }
     }
 
     fn loc(&self, v: V) -> Loc {
+        if let Some(o) = self.over.iter().find(|o| o.0 == v) {
+            return o.1;
+        }
         self.al.loc[v as usize]
+    }
+
+    /// The home of an operand when it is a machine register.
+    fn reg_of(&self, v: Val) -> Option<u8> {
+        match v {
+            Val::V(x) => match self.loc(x) {
+                Loc::Reg(r) => Some(r),
+                _ => None,
+            },
+            Val::I(_) => None,
+        }
     }
 
     fn slot(&self, s: u32) -> i32 {
@@ -638,6 +669,25 @@ impl<'e, 'a> Emit<'e, 'a> {
 
     /// Compares two operands, leaving the flags for a jump or a set.
     fn cmp(&mut self, a: Val, b: Val) {
+        if let Some((t, m)) = self.pending.take() {
+            let (base, idx, disp) = self.mem(&m);
+            if b == Val::V(t) {
+                let ra = self.reg_of(a).unwrap();
+                self.a.rm(true, &[0x3B], ra, base, idx, disp);
+            } else if let Val::I(c) = b {
+                let small = (-128..=127).contains(&c);
+                self.a.rm(true, if small { &[0x83] } else { &[0x81] }, 7, base, idx, disp);
+                if small {
+                    self.a.b(c as u8);
+                } else {
+                    self.a.d32(c as i32);
+                }
+            } else {
+                let rb = self.reg_of(b).unwrap();
+                self.a.rm(true, &[0x39], rb, base, idx, disp);
+            }
+            return;
+        }
         let ra = self.src(a, S0);
         match b {
             Val::I(0) => self.a.alu(0x85, ra, ra),
@@ -680,8 +730,156 @@ impl<'e, 'a> Emit<'e, 'a> {
         self.across.iter().fold(0, |m, x| m | 1 << x.1)
     }
 
+    /// True when the 64-bit load of `t` can become a memory operand of the instruction after
+    /// it: `t` has no other use, and every register involved has a machine register as home.
+    fn fusable(&self, t: V, m: &Mem, next: &Inst) -> bool {
+        if self.nuse[t as usize] != 1 || self.ndef[t as usize] != 1 {
+            return false;
+        }
+        let reg = |v: Val| if v == Val::V(t) { None } else { self.reg_of(v) };
+        let Some(base) = reg(m.base) else { return false };
+        let idx = match m.idx {
+            Val::I(_) => None,
+            v => match reg(v) {
+                Some(r) => Some(r),
+                None => return false,
+            },
+        };
+        match next {
+            Inst::Bin(op @ (BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor), d, a, b) => {
+                let a = if *b == Val::V(t) {
+                    *a
+                } else if *a == Val::V(t) && *op != BinOp::Sub {
+                    *b
+                } else {
+                    return false;
+                };
+                match (reg(a), self.loc(*d)) {
+                    (Some(ra), Loc::Reg(rd)) => rd == ra || (rd != base && Some(rd) != idx),
+                    _ => false,
+                }
+            }
+            Inst::Br(_, a, b, _, _) | Inst::TrapIf(_, a, b, _, _) => {
+                if *b == Val::V(t) {
+                    reg(*a).is_some()
+                } else if *a == Val::V(t) {
+                    matches!(b, Val::I(c) if fits32(*c)) || reg(*b).is_some()
+                } else {
+                    false
+                }
+            }
+            _ => false,
+        }
+    }
+
+    /// Emits a return ahead of the prologue for functions that start with a test and leave at
+    /// once on one side of it, like the base case of a recursion: that path then pays for no
+    /// saved register and no frame. The entry block may compute up to a few values without
+    /// effects. Returns the block that returns and the block where the other side continues.
+    fn early_return(&mut self) -> Option<(usize, usize)> {
+        let f = self.f;
+        let b0 = &f.blocks[0];
+        let n = b0.insts.len();
+        if n > 3 {
+            return None;
+        }
+        let Inst::Br(cc, a, b, t, e) = &b0.insts[n - 1] else { return None };
+        let mut over: Vec<(V, Loc)> = f.params.iter().take(4).enumerate().map(|(k, p)| (*p, Loc::Reg(ARG_REGS[k]))).collect();
+        let nparams = over.len();
+        let plain = |v: &Option<Val>| match v {
+            None | Some(Val::I(_)) => true,
+            Some(Val::V(x)) => f.params.iter().take(4).any(|p| p == x) && self.ndef[*x as usize] == 1,
+        };
+        let leaves = |x: usize| match &f.blocks[x].insts[..] {
+            [Inst::Ret(v, e)] => plain(v) && plain(e),
+            [Inst::Static(d, _), Inst::Ret(Some(Val::V(r)), e)] => d == r && matches!(e, None | Some(Val::I(_))),
+            _ => false,
+        };
+        let (exit, other, cc) = if *t != 0 && leaves(*t) {
+            (*t, *e, *cc)
+        } else if *e != 0 && leaves(*e) {
+            (*e, *t, cc.negate())
+        } else {
+            return None;
+        };
+        // Values of the entry block go to registers that hold no parameter.
+        let mut spare: Vec<u8> = ARG_REGS[nparams..].to_vec();
+        spare.push(RAX);
+        let last = regalloc::pos_of(n - 1);
+        for inst in &b0.insts[..n - 1] {
+            let known = |v: Val| match v {
+                Val::V(x) => over.iter().any(|o| o.0 == x),
+                Val::I(_) => true,
+            };
+            let d = match inst {
+                Inst::Load(d, m, _) if matches!(m.base, Val::V(_)) && known(m.base) && known(m.idx) => *d,
+                Inst::Bin(BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor, d, a, b) if matches!(a, Val::V(_)) && known(*a) && known(*b) => *d,
+                Inst::Mov(d, v) if known(*v) => *d,
+                _ => return None,
+            };
+            let dies_here = self.al.intervals.iter().any(|iv| iv.v == d && iv.end <= last);
+            if self.ndef[d as usize] != 1 || !dies_here || over.iter().any(|o| o.0 == d) {
+                return None;
+            }
+            over.push((d, Loc::Reg(spare.pop()?)));
+        }
+        let known = |v: Val| match v {
+            Val::V(x) => over.iter().any(|o| o.0 == x),
+            Val::I(_) => true,
+        };
+        if !matches!(a, Val::V(_)) || !known(*a) || !known(*b) {
+            return None;
+        }
+        self.over = over;
+        for inst in &b0.insts[..n - 1] {
+            self.inst(inst, 0, usize::MAX);
+        }
+        self.cmp(*a, *b);
+        let slow = self.a.label();
+        self.a.jcc(cc.negate(), slow);
+        let mut m = Vec::new();
+        match &f.blocks[exit].insts[..] {
+            [Inst::Static(_, id), Inst::Ret(_, e)] => {
+                self.static_addr(RAX, *id);
+                if let Some(e) = e {
+                    m.push((RDX, self.val_src(*e)));
+                }
+            }
+            [Inst::Ret(v, e)] => {
+                if let Some(v) = v {
+                    m.push((RAX, self.val_src(*v)));
+                }
+                if let Some(e) = e {
+                    m.push((RDX, self.val_src(*e)));
+                }
+            }
+            _ => unreachable!(),
+        }
+        self.pmove(m);
+        self.a.b(0xC3);
+        self.a.bind(slow);
+        self.over.clear();
+        Some((exit, other))
+    }
+
     fn run(mut self) -> Asm {
         let f = self.f;
+        self.nuse = vec![0; f.nv as usize];
+        self.ndef = vec![0; f.nv as usize];
+        let mut preds = vec![0u32; f.blocks.len()];
+        for p in &f.params {
+            self.ndef[*p as usize] += 1;
+        }
+        for b in &f.blocks {
+            for inst in &b.insts {
+                inst.uses(&mut |v| self.nuse[v as usize] += 1);
+                let (d, e) = inst.defs();
+                for d in [d, e].into_iter().flatten() {
+                    self.ndef[d as usize] += 1;
+                }
+                inst.succs(&mut |t| preds[t] += 1);
+            }
+        }
         // Frame: outgoing arguments at the bottom, then the stack slots of spilled values.
         let mut out_words = 0;
         let mut calls = false;
@@ -705,6 +903,11 @@ impl<'e, 'a> Emit<'e, 'a> {
         self.frame = self.out_area + 8 * self.al.nslots as i32;
         if calls && (8 + 8 * self.pushed.len() as i32 + self.frame) % 16 != 0 {
             self.frame += 8;
+        }
+        self.blocks = (0..f.blocks.len()).map(|_| self.a.label()).collect();
+        let mut resume = None;
+        if (!self.pushed.is_empty() || self.frame != 0) && std::env::var("PAXEL_NOEARLY").is_err() {
+            resume = self.early_return();
         }
         for r in self.pushed.clone() {
             self.a.push(r);
@@ -744,12 +947,34 @@ impl<'e, 'a> Emit<'e, 'a> {
                 Loc::None => {}
             }
         }
-        self.blocks = (0..f.blocks.len()).map(|_| self.a.label()).collect();
+        // When nothing jumps back to the entry block, the early return has replaced it, and the
+        // returning block with it unless some other block reaches that one too.
+        let mut skip = vec![false; f.blocks.len()];
+        if let (Some((exit, _)), 0) = (resume, preds[0]) {
+            skip[0] = true;
+            skip[exit] = preds[exit] == 1;
+        }
         let mut index = 0;
         for (bi, b) in f.blocks.iter().enumerate() {
             self.a.bind(self.blocks[bi]);
-            for inst in &b.insts {
-                self.inst(inst, regalloc::pos_of(index), bi + 1);
+            let next = (bi + 1..f.blocks.len()).find(|x| !skip[*x]).unwrap_or(usize::MAX);
+            if skip[bi] {
+                index += b.insts.len();
+                if let (0, Some((_, other))) = (bi, resume) {
+                    if other != next {
+                        self.a.jmp(self.blocks[other]);
+                    }
+                }
+                continue;
+            }
+            let mut k = 0;
+            while k < b.insts.len() {
+                let inst = &b.insts[k];
+                match inst {
+                    Inst::Load(t, m, Sz::Q8) if k + 1 < b.insts.len() && self.fusable(*t, m, &b.insts[k + 1]) => self.pending = Some((*t, *m)),
+                    _ => self.inst(inst, regalloc::pos_of(index), next),
+                }
+                k += 1;
                 index += 1;
             }
         }
@@ -1086,6 +1311,15 @@ impl<'e, 'a> Emit<'e, 'a> {
     }
 
     fn bin(&mut self, op: BinOp, d: V, a: Val, b: Val) {
+        if let Some((t, m)) = self.pending.take() {
+            // `d = a op [memory]`
+            let a = if b == Val::V(t) { a } else { b };
+            let (ra, rd) = (self.reg_of(a).unwrap(), self.reg_of(Val::V(d)).unwrap());
+            let (base, idx, disp) = self.mem(&m);
+            self.a.mov_rr(rd, ra);
+            self.a.rm(true, &[alu_op(op) + 2], rd, base, idx, disp);
+            return;
+        }
         match op {
             BinOp::Add | BinOp::Sub | BinOp::Mul | BinOp::And | BinOp::Or | BinOp::Xor => {
                 let commutes = op != BinOp::Sub;
