@@ -1,6 +1,6 @@
 // The Paxel compiler written in Paxel, so far up to type checking. Run from the
 // repository root, which holds the std/ directory (or set PAXEL_STD to it):
-//   paxel run compiler/pxc.pxl check <file.pxl>    prints ok, or the diagnostics and exits with 1
+//   paxel run compiler/pxc.pxl check <file.pxl>    prints ok, or the diagnostics on standard error and exits with 1
 //   paxel run compiler/pxc.pxl dump <file.pxl>     prints the typed tree of the file's own functions
 
 import "load.pxl"
@@ -37,6 +37,14 @@ fn pxc_dump_text(path str) str {
 	return join(lines, "\n")
 }
 
+// Writes a line to standard error, as `paxel check` does with diagnostics. It calls the
+// Windows functions that std/os_windows.pxl declares, so pxc is a Windows program.
+fn pxc_eprintln(text str) {
+	line := "${text}\n"
+	written := make([]byte, 8)
+	WriteFile(GetStdHandle(-12), line, len(line), written, 0)
+}
+
 fn main() {
 	a := args()
 	if len(a) != 2 || (a[0] != "check" && a[0] != "dump") {
@@ -49,6 +57,10 @@ fn main() {
 		return
 	}
 	text := pxc_check_text(path, LD_CHECK)
-	println(text)
-	if text != "ok" { exit(1) }
+	if text == "ok" {
+		println(text)
+	} else {
+		pxc_eprintln(text)
+		exit(1)
+	}
 }

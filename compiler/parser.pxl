@@ -769,6 +769,9 @@ fn px_match(p PxParser) !PxSk {
 		lead := px_take_lead(p, len(arms) == 0)
 		t := px_tok(p)
 		if px_eat_kw(p, "else") {
+			for a in arms {
+				if a.is_else { fail px_fail_at(p, t.line, t.col, "a match has only one `else` arm", "merge the two `else` blocks into one") }
+			}
 			body := px_block(p)?
 			append(arms, PxArm{id: px_id(p, t), is_else: true, variant: "", binds: [], body: body, lead: lead, trail: px_take_trail(p)})
 			continue

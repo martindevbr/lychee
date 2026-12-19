@@ -163,7 +163,7 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
             c.error(
                 f.pos,
                 "E030",
-                format!("function '{}' must return {} on every path", f.name, f.ret.show()),
+                format!("function '{}' must return {} on every path", plain(&f.name), f.ret.show()),
                 "end the function with `return value` or `fail \"message\"`",
             );
         }
@@ -279,14 +279,23 @@ fn lit_to_float(e: &mut Expr, to: &Type) {
     }
 }
 
+/// A function name as the program wrote it, without the `'` that marks a program's own
+/// version of a library function.
+fn plain(name: &str) -> &str {
+    name.trim_end_matches('\'')
+}
+
 fn int(v: i64, pos: Pos) -> Expr {
     Expr::typed(EK::Int(v), pos, Type::Int)
 }
 
 impl Checker {
     fn error(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>, fix: impl Into<String>) {
-        if self.diags.len() < 20 {
-            self.diags.push(Diag::new(pos, code, msg, fix));
+        let d = Diag::new(pos, code, msg, fix);
+        // A node checked twice (the target of `x += v`, the list of a statement `append(xs, v)`)
+        // would report the same error twice.
+        if self.diags.len() < 20 && !self.diags.iter().any(|o| o.pos == d.pos && o.code == d.code && o.msg == d.msg) {
+            self.diags.push(d);
         }
     }
 
@@ -809,7 +818,7 @@ impl Checker {
             },
             _ => return None,
         };
-        let printable = |t: &Type| !matches!(t, Type::Void | Type::Err | Type::NoneT | Type::EmptyList | Type::Ptr | Type::I32);
+        let printable = |t: &Type| !matches!(t, Type::Void | Type::Err | Type::NoneT | Type::EmptyList | Type::Ptr | Type::I32 | Type::Fn(..));
         if !printable(&l.ty) || !printable(&r.ty) {
             return None;
         }
@@ -1173,11 +1182,15 @@ impl Checker {
                     self.error(pos, "E022", format!("{} literal needs a value for: {}", name, missing.join(", ")), "struct and enum fields have no default; numbers, text, lists, maps and optionals may be left out");
                 }
                 let mut seen: Vec<&str> = Vec::new();
+                let mut dups = Vec::new();
                 for f in &fields {
                     if seen.contains(&f.0.as_str()) {
-                        self.diags.push(Diag::new(pos, "E022", format!("field '{}' is set twice", f.0), "keep one value"));
+                        dups.push(f.0.clone());
                     }
                     seen.push(&f.0);
+                }
+                for f in dups {
+                    self.error(pos, "E022", format!("field '{}' is set twice", f), "keep one value");
                 }
                 (EK::StructLit(name.clone(), fields), Type::Struct(name))
             }
@@ -1336,6 +1349,9 @@ impl Checker {
                 self.block_noscope(&mut body);
                 self.scopes.pop();
                 // The block may finish with an expression of the call's type, which becomes the value.
+                if let Some(SK::Expr(v)) = body.last_mut().map(|s| &mut s.kind) {
+                    lit_to_float(v, &t);
+                }
                 let yields = matches!(body.last().map(|s| &s.kind), Some(SK::Expr(v)) if v.ty != Type::Void && self.assignable(v, &t));
                 if t != Type::Void && t != Type::Err && !discard && !yields && !diverges(&body) {
                     self.error(
@@ -1363,12 +1379,14 @@ impl Checker {
                     if t == Type::Void {
                         self.error(pos, "E020", "`or` needs a call that returns a value", "use `catch e { }` to handle the error of a call that returns nothing");
                     } else {
+                        lit_to_float(&mut d, &t);
                         self.want(&d, &t, "default value");
                     }
                     return (EK::Or(inner, d, true), t);
                 }
                 match t {
                     Type::Opt(u) => {
+                        lit_to_float(&mut d, &u);
                         self.want(&d, &u, "default value");
                         (EK::Or(inner, d, false), *u)
                     }
@@ -1458,10 +1476,11 @@ impl Checker {
             return (EK::Binary(">=", Box::new(found), Box::new(int(0, pos))), Type::Bool);
         }
         if name == "__contains_list" {
-            let v = args.pop().unwrap();
+            let mut v = args.pop().unwrap();
             let xs = args.pop().unwrap();
             if let Type::Slice(t) = &xs.ty {
                 let t = (**t).clone();
+                lit_to_float(&mut v, &t);
                 self.want(&v, &t, "value to look for");
             }
             let d = Expr::typed(EK::Str(self.desc(&xs.ty).into_bytes()), pos, Type::Str);
@@ -1513,6 +1532,8 @@ impl Checker {
                 match &t {
                     Type::Slice(e) => {
                         let e = (**e).clone();
+                        let mut v = v;
+                        lit_to_float(&mut v, &e);
                         self.want(&v, &e, "appended value");
                         let f = if e == Type::Byte {
                             "__append1"
@@ -1706,7 +1727,10 @@ impl Checker {
                 "panic" | "abort" | "die" => "use `fail \"message\"` in a fallible function, or `exit(1)`".to_string(),
                 _ => {
                     let hint = if self.lookup(&name).is_some() { Some(format!("'{}' is a variable, not a function", name)) } else { None };
-                    hint.or_else(|| nearest(&name, self.sigs.keys().filter(|k| !k.starts_with("__"))).map(|s| format!("did you mean `{}`?", s)))
+                    hint.or_else(|| {
+                        let cands: Vec<String> = self.sigs.keys().filter(|k| !k.starts_with("__")).map(|k| plain(k).to_string()).collect();
+                        nearest(&name, cands.iter()).map(|s| format!("did you mean `{}`?", s))
+                    })
                         .unwrap_or_else(|| "define it with `fn`, or import the module that has it (see `paxel spec`)".to_string())
                 }
             };
@@ -1721,19 +1745,19 @@ impl Checker {
             self.error(
                 pos,
                 "E020",
-                format!("the error of '{}' is not handled", name),
-                format!("add `?` to pass it up, `or default` for a fallback value, or `catch e {{ ... }}`: `{}(...)?`", name),
+                format!("the error of '{}' is not handled", plain(&name)),
+                format!("add `?` to pass it up, `or default` for a fallback value, or `catch e {{ ... }}`: `{}(...)?`", plain(&name)),
             );
         }
         if args.len() != sig.params.len() {
             let ps: Vec<String> = sig.params.iter().map(|p| format!("{} {}", p.0, p.1.show())).collect();
-            self.error(pos, "E013", format!("{} takes {} argument(s), got {}", name, sig.params.len(), args.len()), format!("signature: fn {}({})", name, ps.join(", ")));
+            self.error(pos, "E013", format!("{} takes {} argument(s), got {}", plain(&name), sig.params.len(), args.len()), format!("signature: fn {}({})", plain(&name), ps.join(", ")));
             return (EK::Call(name, args), ret);
         }
         let mut out = Vec::new();
         for (mut a, (pname, pt)) in args.into_iter().zip(sig.params.iter()) {
             lit_to_float(&mut a, pt);
-            self.want(&a, pt, &format!("argument '{}' of {}", pname, name));
+            self.want(&a, pt, &format!("argument '{}' of {}", pname, plain(&name)));
             if *pt == Type::Ptr && matches!(a.ty, Type::Str | Type::Slice(_)) {
                 let p = a.pos;
                 out.push(Expr::typed(EK::DataPtr(Box::new(a)), p, Type::Int));

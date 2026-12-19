@@ -500,6 +500,9 @@ impl Parser {
             }
             let pos = self.pos();
             if self.eat_kw("else") {
+                if els.is_some() {
+                    return Err(Diag::new(pos, "E001", "a match has only one `else` arm", "merge the two `else` blocks into one"));
+                }
                 els = Some(self.block()?);
                 continue;
             }
