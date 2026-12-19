@@ -156,9 +156,9 @@ Checker state holds no parent pointers: scopes are a list of maps from name to s
 - The typed tree of a small program is compared with its expected text.
 - Checking `compiler/parser.pxl` with its imports twice, and a failing check, leave `live_objects()` unchanged.
 
-During development a throwaway script also compared `pxc check` with `paxel check` on mutants of repository files (lines deleted, duplicated or swapped; tokens deleted, duplicated, swapped, or replaced by other names, literals, keywords and foreign forms; one to three mutations each). FUZZ_RESULT
+During development a throwaway script also compared `pxc check` with `paxel check` on mutants of repository files (lines deleted, duplicated or swapped; tokens deleted, duplicated, swapped, or replaced by other names, literals, keywords and foreign forms; one to three mutations each). Two runs gave 18,944 mutants; of the 5,004 that parsed, 1,251 of the second run had type errors, and all 5,004 gave the same output from both checkers. The 13,940 mutants with syntax errors also gave the same diagnostics. No difference was left to fix.
 
-Checking `compiler/parser.pxl` (with the prelude, the system layer and its imports, about 3,700 lines) takes about 44 ms in the Paxel checker built by stage 0, and TIME_RUST for `paxel check` on the same file, process start included.
+Checking `compiler/parser.pxl` with the prelude, the system layer and its imports (about 3,700 lines), averaged over 20 runs of each executable: `paxel check` takes 60 ms and `pxc check` (built by stage 0) 71 ms, of which about 40 ms is starting the process (`paxel version` takes 41 ms). The checking itself is then about 20 ms in Rust and 30 ms in Paxel, 1.5 times as slow. Inside one process, the checker tests time 44 ms per check of the same file.
 
 ### Behavior of the Rust checker kept on purpose
 
