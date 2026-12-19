@@ -1,11 +1,16 @@
-# Self-hosting Paxel: the front end in Paxel
+# Self-hosting Paxel: the front end and the checker in Paxel
 
-The directory `compiler/` holds the first part of a Paxel compiler written in Paxel: lexer, syntax tree, parser, printer and a formatter. It accepts exactly the language of the Rust compiler in `src/` (stage 0), reports the same syntax errors with the same text and positions, and prints any file back in one canonical form.
+The directory `compiler/` holds the first part of a Paxel compiler written in Paxel: lexer, syntax tree, parser, printer, a formatter, the loader and the type checker. It accepts exactly the language of the Rust compiler in `src/` (stage 0), reports the same syntax and type errors with the same text and positions, prints any file back in one canonical form, and produces the typed, lowered program that the code generator will need.
 
 ```
-paxel test compiler/tests.pxl                 run the tests (from the repository root)
+paxel test compiler/tests.pxl                 front end tests (from the repository root)
+paxel test compiler/check_tests.pxl           checker tests
 paxel run compiler/fmt.pxl file.pxl           print the formatted file, or the errors and exit code 1
+paxel run compiler/pxc.pxl check file.pxl     print ok, or the diagnostics and exit code 1
+paxel run compiler/pxc.pxl dump file.pxl      print the typed tree of the file's own functions
 ```
+
+`pxc` reads the standard library from `std/` under the current directory, or from the directory named by `PAXEL_STD`.
 
 ## Files
 
@@ -16,9 +21,15 @@ paxel run compiler/fmt.pxl file.pxl           print the formatted file, or the e
 | `compiler/parser.pxl` | 1138 | tokens to tree, syntax errors, error recovery |
 | `compiler/printer.pxl` | 474 | tree to canonical source |
 | `compiler/fmt.pxl` | 27 | the formatter program |
-| `compiler/tests.pxl` | 364 | tests |
+| `compiler/tests.pxl` | 364 | front end tests |
+| `compiler/tast.pxl` | 456 | type table, typed tree, its text form |
+| `compiler/check.pxl` | 2367 | conversion to the Rust tree shape, name resolution, type checking, lowering |
+| `compiler/load.pxl` | 293 | loader: prelude, system layer, imports, entry function |
+| `compiler/pxc.pxl` | 54 | the `check` and `dump` driver |
+| `compiler/check_tests.pxl` | 124 | checker tests |
+| `compiler/check_cases.pxl` | 398 | erroneous programs and the Rust compiler's output for them |
 
-All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_` in the tests), types with `Px`, constants with `TK_` or `PX_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts.
+All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_` and `ckt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `pxc_` in the checker files), types with `Px`, constants with `TK_`, `PX_`, `TY_`, `TYK_` or `LD_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
 
 ## Lexer
 
@@ -108,7 +119,65 @@ Kept as written because the meaning depends on types: `a or b` between booleans 
 
 During development two checks were also run against the Rust compiler with throwaway scripts (not kept, since Paxel cannot start processes): 1500 random mutations of repository files (one to four bytes deleted, or a token inserted) gave the same syntax diagnostics from `paxel check` and from `compiler/fmt.pxl` in all 1500 cases; and for the 587 mutants that parsed, `paxel check` reported the same diagnostics (positions aside) before and after formatting, except 3 "did you mean" hints that differ between runs of the Rust checker itself (see below). After function types were added, the same check on 1200 new mutants (now also of `tests/functions.pxl`, `std/hash.pxl` and `std/regex.pxl`) gave 1200 identical syntax diagnostics, and all 473 mutants that parsed formatted idempotently with unchanged checker diagnostics. It found one bug, fixed since: a comment inside an argument's expression became that argument's trailing comment while the closing bracket stayed on the same line, which commented the bracket out.
 
-## Measurements
+## Type checker
+
+`px_load(path, mode, std_dir)` (load.pxl) builds the program as `src/main.rs` does, and `px_check(prog)` (check.pxl) checks it as `src/check.rs` does. The checker is a function-by-function port: the same passes in the same order, the same messages, fix hints and positions, the same limit of 20 diagnostics (and the same exception to it), the same lowering.
+
+### Loader
+
+The files of a program are, in order: `std/prelude`, `std/os_windows`, the main file, each import when first met, and `<entry>`. An import is loaded before the rest of the importing file, so its functions come first. Standard modules are read from `std_dir` by path; any other import is joined to the importing file's directory with a backslash, as Rust's `Path::join` does on Windows, which shows in the message of an import that cannot be read. Files are told apart by a lexical key (lower case, `.` and `..` resolved) where Rust uses `canonicalize`. The standard files and the entry are trusted: they may use globals and the `__` intrinsics, and their function names become library names. A program's own function with a library name is renamed with a trailing `'`, so that its files call its version and the library keeps the original. Test blocks become `__test_0`, `__test_1`, and so on. The entry function is generated as Paxel source for check, build and test modes, with the same E040 errors.
+
+### From the parser's tree to the checker's
+
+The tree of parser.pxl is the canonical program, but the checker needs the program as the Rust parser builds it, because some rewrites depend on types. So each function body is first converted (the `cv_` functions) to a small untyped tree, `PxU` and `PxUS`, in the shape of `src/ast.rs` before checking:
+
+- parentheses are not nodes, and a minus before a number literal is folded into it;
+- `x += v` and `x++` become `x = x + v` with the binary node at the statement's position, so that, as in Rust, the target is checked twice;
+- `if v := opt` becomes an `IfLet`, `else if` a nested statement, and of several `else` arms of a `match` only the last is kept;
+- method syntax is restored from the parser notes. The parser now records, by node id, every call written as `x.name(a)` with the name as written, every `E.name(a)` whose enum name it dropped, and every `E.Dot` it read as `Dot`, with the position of the dropped name (`PxNote` in ast.pxl, `notes` in `PxParsed`). The tree and the formatter are unchanged.
+
+String escapes are decoded here. Float literals stay decimal text (`TeFloat(str)`) so that the code generator can convert them exactly, which `parse_float` does not.
+
+### Types and the typed tree
+
+Types are interned in a table (`PxTypes`): every type is an int, the eleven base types have fixed ids (`TY_INT` to `TY_ERR`), and lists, optionals, maps, function types and named types are added on first use under a text key. Comparing types is comparing ints, which keeps `==` on enums (a runtime walk) out of the hot paths.
+
+The typed tree (`PxTE`, `PxTS`, `PxTFunc`, `PxTProg` in tast.pxl) holds what `src/check.rs` leaves for `src/codegen.rs`: every expression with its type and position (packed as `line << 24 | col`; a function knows its file), locals as slots, globals as indexes, fields and variants with their index, and only lowered forms: `__concat`, `__streq`, `__strcmp`, `__eq` and `__show` with type descriptors and the definitions string, `__map_new`, `__map_get`, `__map_set`, `__map_slot` for `m[k] or d`, `__map_keys` for map loops, `__append1/8/r`, `__remove1/8/r`, `__substr`, `__subslice(r)`, `__mk`, `__i2f`, `__f2i`, `__list_has`, `__sort_by`, `__trap`, assertions as `if !cond { fail ... }` with the compared values, `return f()` of a fallible call as `return f()?`, method calls as calls or as calls through a field, foreign names mapped to builtins, struct literals with their default fields, enum literals as tag and payload, enums without payload compared by tag, function values, and `DataPtr` for `ptr` parameters of `extern` functions. Each function carries its slot count, slot types and assigned slots. `px_dump_func` prints a function in a stable text form, one statement per line, each expression as `(head children):type`.
+
+Checker state holds no parent pointers: scopes are a list of maps from name to slot, the cycle check keeps its edges in three int lists, and struct and enum definitions are lists reached through maps by name.
+
+### What is verified and how
+
+`compiler/check_tests.pxl` has 7 tests; they pass with no leaked objects.
+
+- Every `.pxl` file under `examples/`, `tests/`, `docs/` and `compiler/` (60 files, found with `list_dir`) checks clean, as with `paxel check`.
+- The 14 files of `std/`, checked as user files, give exactly the diagnostics of `paxel check` (they use `__` names and globals, which only trusted files may).
+- 182 erroneous programs give exactly the output of `paxel check`, recorded once in `check_cases.pxl`. They cover every diagnostic code of `src/check.rs` and of the loader (E002 E010 E011 E012 E013 E014 E015 E016 E017 E018 E019 E020 E021 E022 E023 E024 E030 E040 E050), every fix hint, the limit of 20 diagnostics, the foreign forms whose meaning depends on types, and the oddities listed below.
+- The typed tree of a small program is compared with its expected text.
+- Checking `compiler/parser.pxl` with its imports twice, and a failing check, leave `live_objects()` unchanged.
+
+During development a throwaway script also compared `pxc check` with `paxel check` on mutants of repository files (lines deleted, duplicated or swapped; tokens deleted, duplicated, swapped, or replaced by other names, literals, keywords and foreign forms; one to three mutations each). FUZZ_RESULT
+
+Checking `compiler/parser.pxl` (with the prelude, the system layer and its imports, about 3,700 lines) takes about 44 ms in the Paxel checker built by stage 0, and TIME_RUST for `paxel check` on the same file, process start included.
+
+### Behavior of the Rust checker kept on purpose
+
+The port reproduces these so that outputs match; they look like bugs in `src/check.rs`:
+
+1. `assert f == g` on function values reports `E012 cannot convert fn(int) int to str` twice: the assertion message tries to show both values. Reproduction: `fn d(n int) int { return n }` and `test "t" { assert d == d }`.
+2. The target of a compound assignment, and the list of a statement-form `append`, `remove` or `push`, are checked twice, so their errors appear twice: `q += 1` or `append(zz, 1)` with an unknown name gives the same E010 two times.
+3. Messages show the internal name of a program's own version of a library function: a `fn trim(s str) int` without a final return gives `function 'trim'' must return int on every path`, and an unhandled call of an own `parse_int` gives `the error of 'parse_int'' is not handled` with the fix `parse_int'(...)?`. A "did you mean" hint can also name such a function with its `'`.
+4. An int does not widen to float in `append(floats, 1)` (`E012 appended value: expected float, got int`) nor in the default of a fallible call, `g() or 1` with `g() !float`, although the reference says an int becomes a float wherever one is expected.
+5. A `match` with two `else` arms keeps only the last; the body of the first is never checked, so `match e { else { undefined() } else { } }` passes.
+6. The "field is set twice" error is not counted against the limit of 20 diagnostics.
+7. The text of `cannot read file` comes from the operating system, in its language; the loader writes the English text.
+
+### Differences that remain
+
+- Two import paths that name the same file through a link, or in a way the lexical key does not catch, are told apart by Rust's `canonicalize` and not by the loader.
+- Only the Windows system layer is loaded; `--target linux` and its E051 check are not ported.
+
+## Measurements of the front end
 
 On the development machine, averaged over 200 runs (`time_ms()` advances in steps of about 16 ms, so single runs read as 0):
 
@@ -145,13 +214,21 @@ Ordered by how much they cost during this work.
 3. **Testing for one enum variant needs a full `match` with `else { }`.** There is no `if ItFn(f) := item.k { }`. Most of the 7 `else { }` arms and several helper functions exist only for this.
 4. **Enum variant names are global and share the namespace with all imported files.** Every variant needs a prefix (`ExInt`, `StLet`, `ItFn`, ...), and the tests file sees every name of the four other files.
 5. **A node cannot carry common data without a wrapper struct.** Expressions are `PxExpr { id, k PxEk }` so that every variant has an id; this doubles the allocations and adds `.k` to every match.
-6. **`paxel check` needs `fn main()`.** `paxel check compiler/lexer.pxl` reports `E040 missing fn main()`, so a library file can only be checked through a test file or a program that imports it.
-7. **The "did you mean" hint changes between runs.** `fn main() { sh() }` gives "did you mean `chr`?" or "did you mean `push`?" from one run of `paxel check` to the next: candidates at the same distance come from a hash map in random order.
+6. **`paxel check` needed `fn main()`.** Fixed since: a file without `main` now checks.
+7. **The "did you mean" hint changed between runs.** Fixed since: candidates at the same distance are now ordered by name.
 8. **A failed `assert a == b` prints both values in full.** For two syntax trees that is over 20 KB on one line; a diff of the first difference would help.
 9. **`time_ms()` has a resolution of about 16 ms** (`GetTickCount64`), too coarse to time anything under a few hundred milliseconds without loops.
 10. **A variable declared from a byte stays a byte.** `v := s[i]` then `v = 300` is `E012 expected byte, got int`; it must be declared as `v := int(s[i])`.
 
-What worked well: equality by content made the round-trip tests one line each, printing any value made debugging fast, the code compiled and ran correctly on the first attempt for the lexer, parser and printer, and memory was freed without any work.
+The checker port added these, also by cost:
+
+11. **The canonical tree had dropped what the checker needs.** Method syntax, `Shape.Circle(x)`, parentheses and `x += v` mean different things to the Rust checker depending on types, but the parser had already rewritten them for the formatter. The parser now records notes by node id, and a conversion pass rebuilds the Rust tree shape before checking: about 300 lines that exist only for this.
+12. **`?int` is not allowed.** Every lookup that may fail returns -1 (`ck_lookup`, `te_local`, `te_base_local`), and the reader must remember which ints are sentinels.
+13. **`==` on enums is a runtime walk over type descriptors.** Comparing types structurally in the checker's hot paths would have been slow, so types are interned as ints in a table, which every type operation must receive.
+14. **Messages that contain `${x}` must escape it as `\${x}`.** Several Rust fix hints show interpolation; a missed backslash compiles and interpolates silently, or fails to lex when the braces hold quotes.
+15. **A program cannot write to standard error.** `__eprint` is reserved for the library, so `pxc` prints diagnostics to standard output, unlike `paxel check`.
+
+What worked well: equality by content made the round-trip tests one line each, printing any value made debugging fast, the code compiled and ran correctly on the first attempt for the lexer, parser and printer, and memory was freed without any work. The checker, a line-by-line port, type-checked on its first `paxel check` and matched the Rust output on all repository files and all 182 erroneous programs on its first test run.
 
 ## What remains for a self-hosted compiler
 
@@ -162,12 +239,14 @@ Front end:
 - The tree keeps start positions only; error messages that point at the end of a construct need end positions too.
 - `describe` of a float literal reproduces Rust's value printing from the literal's digits, which is exact up to 15 significant digits.
 
-Type checker (port of `src/check.rs`, about 1600 lines of Rust): scopes and slots, the type rules, struct and enum tables, the lowering of foreign forms that need types (`or` between booleans, `"n=" + n`, `return f()` of a fallible call, `push` on lists, `contains` on maps), builtin calls, the `E0xx` diagnostics with their hints, and the program's own versions of library names. It can use the node ids to report positions and keep its results (types, slots) in tables indexed by id, which keeps the tree free of mutable fields.
+Type checker: done, except the Linux system layer and its E051 check (see the type checker section). The code generator can take `PxTProg` as it is.
 
 Code generator (port of `src/codegen.rs`, about 1700 lines): x86-64 machine code for every node, reference counting, the type table for freeing, and string data. It needs a byte buffer with little-endian writes of 8, 16, 32 and 64-bit values, which `[]byte` and `byte(x)` can express.
 
 Executable writer (port of `src/pe.rs`, about 160 lines): PE headers, sections and the import table, written with `write_file(path, str(buf))`.
 
-Driver (from `src/main.rs`): loading imports relative to the importing file, embedding `std/` (the self-hosted compiler can read the files next to it instead), generating the entry function for `run` and `test`, and starting the built program, which needs `CreateProcessA` through `extern`.
+Executable writer for Linux (port of `src/elf.rs`, about 90 lines), with the Linux system layer in the loader.
+
+Driver: the loader is done (`compiler/load.pxl`); `build`, `run` and `test` need the code generator, the executable writers, and starting the built program, which needs `CreateProcessA` through `extern`.
 
 Then the bootstrap: stage 0 (Rust) builds the Paxel compiler (stage 1), stage 1 builds itself (stage 2), and stage 2 must build a byte-identical stage 3.

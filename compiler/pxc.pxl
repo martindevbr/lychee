@@ -1,13 +1,18 @@
 // The Paxel compiler written in Paxel, so far up to type checking. Run from the
-// repository root, which holds the std/ directory:
+// repository root, which holds the std/ directory (or set PAXEL_STD to it):
 //   paxel run compiler/pxc.pxl check <file.pxl>    prints ok, or the diagnostics and exits with 1
 //   paxel run compiler/pxc.pxl dump <file.pxl>     prints the typed tree of the file's own functions
 
 import "load.pxl"
 
+// The directory of the standard library: $PAXEL_STD, or std/ under the current directory.
+fn pxc_std() str {
+	return env("PAXEL_STD") or "std"
+}
+
 // The diagnostics of `paxel check` for a file, one per line, or "ok".
 fn pxc_check_text(path str, mode int) str {
-	r := px_load(path, mode, "std")
+	r := px_load(path, mode, pxc_std())
 	lines := make([]str, 0)
 	for d in r.diags { append(lines, px_diag_text(d)) }
 	if len(r.diags) == 0 {
@@ -19,7 +24,7 @@ fn pxc_check_text(path str, mode int) str {
 }
 
 fn pxc_dump_text(path str) str {
-	r := px_load(path, LD_CHECK, "std")
+	r := px_load(path, LD_CHECK, pxc_std())
 	lines := make([]str, 0)
 	for d in r.diags { append(lines, px_diag_text(d)) }
 	if len(lines) > 0 { return join(lines, "\n") }
