@@ -37,7 +37,6 @@ fn is_bytes(t: &Type) -> bool {
     }
 }
 
-#[derive(Clone, PartialEq, Eq, Hash)]
 pub enum StaticObj {
     /// A string literal: [len][cap][bytes][0].
     Str(Vec<u8>),
@@ -50,20 +49,28 @@ pub enum StaticObj {
 #[derive(Default)]
 pub struct Statics {
     pub items: Vec<StaticObj>,
-    ids: HashMap<StaticObj, usize>,
+    strs: HashMap<Vec<u8>, usize>,
+    tags: HashMap<usize, usize>,
+    /// Text of a source position, by file and line.
+    places: HashMap<(u16, u32), usize>,
 }
 
 impl Statics {
-    pub fn id(&mut self, o: StaticObj) -> usize {
-        if let Some(i) = self.ids.get(&o) {
+    pub fn str(&mut self, s: &[u8]) -> usize {
+        if let Some(i) = self.strs.get(s) {
             return *i;
         }
-        self.items.push(o.clone());
-        self.ids.insert(o, self.items.len() - 1);
+        self.items.push(StaticObj::Str(s.to_vec()));
+        self.strs.insert(s.to_vec(), self.items.len() - 1);
         self.items.len() - 1
     }
-    pub fn str(&mut self, s: &[u8]) -> usize {
-        self.id(StaticObj::Str(s.to_vec()))
+    pub fn tag(&mut self, t: usize) -> usize {
+        if let Some(i) = self.tags.get(&t) {
+            return *i;
+        }
+        self.items.push(StaticObj::Tag(t));
+        self.tags.insert(t, self.items.len() - 1);
+        self.items.len() - 1
     }
 }
 
@@ -285,8 +292,13 @@ impl<'a, 'c> Lower<'a, 'c> {
     }
 
     fn where_id(&mut self, pos: Pos) -> usize {
+        if let Some(i) = self.cx.statics.places.get(&(pos.file, pos.line)) {
+            return *i;
+        }
         let s = format!("{}:{}", self.cx.prog.files[pos.file as usize], pos.line);
-        self.cx.statics.str(s.as_bytes())
+        let id = self.cx.statics.str(s.as_bytes());
+        self.cx.statics.places.insert((pos.file, pos.line), id);
+        id
     }
 
     /// Stops the program with a message when the condition holds.
@@ -874,7 +886,7 @@ impl<'a, 'c> Lower<'a, 'c> {
             EK::CallValue(f, args) => self.call("", args, None, Some(f)).0,
             EK::EnumLit(tag, args) => {
                 if args.is_empty() {
-                    let id = self.cx.statics.id(StaticObj::Tag(*tag));
+                    let id = self.cx.statics.tag(*tag);
                     let d = self.tmp();
                     self.emit(Inst::Static(d, id));
                     Val::V(d)

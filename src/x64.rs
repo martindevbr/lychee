@@ -286,8 +286,7 @@ impl Asm {
 
 // ---- program ----
 
-struct Gen<'a> {
-    prog: &'a Program,
+struct Gen {
     code: Vec<u8>,
     data: Vec<u8>,
     fixups: Vec<(usize, Target)>,
@@ -300,9 +299,12 @@ struct Gen<'a> {
     global_off: Vec<usize>,
     trap: usize,
     free: usize,
+    /// Whether functions may return ahead of their prologue.
+    early: bool,
 }
 
 pub fn generate(prog: &Program) -> Output {
+    let opts = opt::Opts::from_env();
     let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default() };
     for (i, f) in prog.funcs.iter().enumerate() {
         cx.index.insert(&f.name, i);
@@ -310,7 +312,7 @@ pub fn generate(prog: &Program) -> Output {
     // Keep only what the program can reach from its entry point.
     let live = lower::reachable(prog, &cx.index);
     let mut g = Gen {
-        prog,
+        early: opts.early,
         code: Vec::new(),
         data: Vec::new(),
         fixups: Vec::new(),
@@ -395,7 +397,10 @@ pub fn generate(prog: &Program) -> Output {
             eprintln!("; lowered\n{}", ir::dump(f, &name_of));
         }
     }
-    opt::run(&mut funcs, &opt::Opts::from_env());
+    let t1 = std::time::Instant::now();
+    opt::run(&mut funcs, &opts);
+    let t2 = std::time::Instant::now();
+    let mut ta = std::time::Duration::ZERO;
 
     // Inlining leaves some functions without callers: emit only what is still reached.
     let mut keep = vec![false; funcs.len()];
@@ -422,17 +427,13 @@ pub fn generate(prog: &Program) -> Output {
         if !keep[i] {
             continue;
         }
+        let t3 = std::time::Instant::now();
         let al = regalloc::allocate(f);
+        ta += t3.elapsed();
         if wanted(&f.name) {
             eprintln!("; optimized\n{}", ir::dump(f, &name_of));
             let homes: Vec<String> = al.intervals.iter().map(|iv| format!("v{}={}", iv.v, home(al.loc[iv.v as usize]))).collect();
             eprintln!("; homes: {}\n; stack slots: {}\n", homes.join(" "), al.nslots);
-        }
-        if let Ok(n) = std::env::var("PAXEL_ALIGN") {
-            let n: usize = n.parse().unwrap_or(1);
-            while g.code.len() % n != 0 {
-                g.code.push(0xCC);
-            }
         }
         g.fn_off[i] = g.code.len();
         let mut asm = Emit::new(&mut g, &cx.statics.items, f, &al, Vec::new()).run();
@@ -451,6 +452,9 @@ pub fn generate(prog: &Program) -> Output {
         let rel = g.fn_off[f] as i64 - (at as i64 + 4);
         g.code[at..at + 4].copy_from_slice(&(rel as i32).to_le_bytes());
     }
+    if std::env::var("PAXEL_TIME").is_ok() {
+        eprintln!("opt {} us, alloc {} us, alloc+emit {} us", (t2 - t1).as_micros(), ta.as_micros(), t2.elapsed().as_micros());
+    }
     Output { code: g.code, data: g.data, fixups: g.fixups, imports }
 }
 
@@ -463,7 +467,7 @@ fn home(l: Loc) -> String {
     }
 }
 
-impl<'a> Gen<'a> {
+impl Gen {
     /// Adds finished code to the program and turns its local references into program ones.
     fn append(&mut self, a: Asm) {
         let base = self.code.len();
@@ -522,8 +526,8 @@ enum Stub {
     Trap { entry: u32, msg: usize, place: usize },
 }
 
-struct Emit<'e, 'a> {
-    g: &'e mut Gen<'a>,
+struct Emit<'e> {
+    g: &'e mut Gen,
     statics: &'e [StaticObj],
     f: &'e ir::Func,
     al: &'e Alloc,
@@ -547,8 +551,8 @@ struct Emit<'e, 'a> {
     ndef: Vec<u32>,
 }
 
-impl<'e, 'a> Emit<'e, 'a> {
-    fn new(g: &'e mut Gen<'a>, statics: &'e [StaticObj], f: &'e ir::Func, al: &'e Alloc, short: Vec<bool>) -> Emit<'e, 'a> {
+impl<'e> Emit<'e> {
+    fn new(g: &'e mut Gen, statics: &'e [StaticObj], f: &'e ir::Func, al: &'e Alloc, short: Vec<bool>) -> Emit<'e> {
         let a = Asm { short, ..Asm::default() };
         Emit { g, statics, f, al, a, out_area: 0, frame: 0, pushed: Vec::new(), blocks: Vec::new(), stubs: Vec::new(), traps: HashMap::new(), next_iv: 0, across: Vec::new(), over: Vec::new(), pending: None, nuse: Vec::new(), ndef: Vec::new() }
     }
@@ -906,7 +910,7 @@ impl<'e, 'a> Emit<'e, 'a> {
         }
         self.blocks = (0..f.blocks.len()).map(|_| self.a.label()).collect();
         let mut resume = None;
-        if (!self.pushed.is_empty() || self.frame != 0) && std::env::var("PAXEL_NOEARLY").is_err() {
+        if (!self.pushed.is_empty() || self.frame != 0) && self.g.early {
             resume = self.early_return();
         }
         for r in self.pushed.clone() {

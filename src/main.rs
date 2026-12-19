@@ -215,7 +215,9 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
         return Err(fail(&l, d));
     }
     let mut prog = l.prog;
+    let started = std::time::Instant::now();
     let diags = check::check(&mut prog);
+    let checked = started.elapsed();
     if !diags.is_empty() {
         return Err(Failure { diags, files: prog.files });
     }
@@ -228,6 +230,10 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
     } else {
         x64::generate(&prog)
     };
+    // PAXEL_TIME=1 reports where the compile time goes.
+    if std::env::var("PAXEL_TIME").is_ok() {
+        eprintln!("check {} us, generate {} us, code {} bytes", checked.as_micros(), (started.elapsed() - checked).as_micros(), out.code.len());
+    }
     if os == Os::Windows {
         return Ok(pe::build(out.code, out.data, &out.fixups, &out.imports));
     }

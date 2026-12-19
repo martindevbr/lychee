@@ -195,10 +195,6 @@ pub enum Inst {
 }
 
 impl Inst {
-    pub fn is_term(&self) -> bool {
-        matches!(self, Inst::Jmp(_) | Inst::Br(..) | Inst::Ret(..))
-    }
-
     /// Calls `f` on every operand that is read.
     pub fn vals_mut(&mut self, f: &mut dyn FnMut(&mut Val)) {
         match self {
@@ -384,12 +380,6 @@ pub struct Func {
     pub blocks: Vec<Block>,
     /// Number of virtual registers.
     pub nv: u32,
-}
-
-impl Func {
-    pub fn size(&self) -> usize {
-        self.blocks.iter().map(|b| b.insts.iter().filter(|i| !matches!(i, Inst::Jmp(_))).count()).sum()
-    }
 }
 
 fn val(v: &Val) -> String {

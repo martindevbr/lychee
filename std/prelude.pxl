@@ -235,41 +235,34 @@ fn __bstr(b []byte) str {
 
 // The append family receives the list borrowed and returns an owned reference: the same
 // list with one more reference, or a larger copy when it was full.
+// Each one is split in two: the common case, where the list has room, is small enough for the
+// compiler to copy into the caller; the case that grows the list stays a call.
 fn __append8(xs int, v int) int {
 	n := __ld(xs)
-	c := __ld(xs + 8)
-	if n == c {
-		nc := max(c * 2, 4)
-		p := __alloc(16 + nc * 8)
-		__copy(p + 16, xs + 16, n * 8)
-		__st(p + 8, nc)
-		__st(p + 16 + n * 8, v)
-		__st(p, n + 1)
-		return p
-	}
+	if n == __ld(xs + 8) { return __grow8(xs, v) }
 	__st(xs + 16 + n * 8, v)
 	__st(xs, n + 1)
 	__inc(xs)
 	return xs
 }
 
+fn __grow8(xs int, v int) int {
+	n := __ld(xs)
+	nc := max(n * 2, 4)
+	p := __alloc(16 + nc * 8)
+	__copy(p + 16, xs + 16, n * 8)
+	__st(p + 8, nc)
+	__st(p + 16 + n * 8, v)
+	__st(p, n + 1)
+	return p
+}
+
 // Elements are references: the list takes one on the new element, and a larger copy
 // takes one on each element it shares with the old list.
 fn __appendr(xs int, v int) int {
 	n := __ld(xs)
-	c := __ld(xs + 8)
 	__inc(v)
-	if n == c {
-		nc := max(c * 2, 4)
-		p := __alloc(16 + nc * 8)
-		__copy(p + 16, xs + 16, n * 8)
-		for k in 0..n { __inc(__ld(p + 16 + k * 8)) }
-		__st(p + 8, nc)
-		__st(p + 16 + n * 8, v)
-		__st(p, n + 1)
-		__settid(p, 1)
-		return p
-	}
+	if n == __ld(xs + 8) { return __growr(xs, v) }
 	__st(xs + 16 + n * 8, v)
 	__st(xs, n + 1)
 	__settid(xs, 1)
@@ -277,22 +270,37 @@ fn __appendr(xs int, v int) int {
 	return xs
 }
 
+fn __growr(xs int, v int) int {
+	n := __ld(xs)
+	nc := max(n * 2, 4)
+	p := __alloc(16 + nc * 8)
+	__copy(p + 16, xs + 16, n * 8)
+	for k in 0..n { __inc(__ld(p + 16 + k * 8)) }
+	__st(p + 8, nc)
+	__st(p + 16 + n * 8, v)
+	__st(p, n + 1)
+	__settid(p, 1)
+	return p
+}
+
 fn __append1(xs int, v int) int {
 	n := __ld(xs)
-	c := __ld(xs + 8)
-	if n == c {
-		nc := max(c * 2, 16)
-		p := __alloc(16 + nc + 1)
-		__copy(p + 16, xs + 16, n)
-		__st(p + 8, nc)
-		__stb(p + 16 + n, v)
-		__st(p, n + 1)
-		return p
-	}
+	if n == __ld(xs + 8) { return __grow1(xs, v) }
 	__stb(xs + 16 + n, v)
 	__st(xs, n + 1)
 	__inc(xs)
 	return xs
+}
+
+fn __grow1(xs int, v int) int {
+	n := __ld(xs)
+	nc := max(n * 2, 16)
+	p := __alloc(16 + nc + 1)
+	__copy(p + 16, xs + 16, n)
+	__st(p + 8, nc)
+	__stb(p + 16 + n, v)
+	__st(p, n + 1)
+	return p
 }
 
 fn __strcmp(a str, b str) int {

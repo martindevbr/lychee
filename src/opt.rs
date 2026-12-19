@@ -21,21 +21,23 @@ pub struct Opts {
     pub addr: bool,
     /// Small local rewrites: results written straight to their destination, compare and branch.
     pub peep: bool,
+    /// Return ahead of the prologue on a leading test (done by the emitter).
+    pub early: bool,
 }
 
 impl Opts {
     pub fn all() -> Opts {
-        Opts { consts: true, copies: true, dce: true, rc: true, inline: true, strength: true, addr: true, peep: true }
+        Opts { consts: true, copies: true, dce: true, rc: true, inline: true, strength: true, addr: true, peep: true, early: true }
     }
 
     /// `PAXEL_OPT=0` turns every pass off. Otherwise it is a comma separated list of
-    /// passes to turn off: consts, copies, dce, rc, inline, strength, addr, peep.
+    /// passes to turn off: consts, copies, dce, rc, inline, strength, addr, peep, early.
     pub fn from_env() -> Opts {
         let mut o = Opts::all();
         let Ok(v) = std::env::var("PAXEL_OPT") else { return o };
         for name in v.split(',') {
             match name.trim() {
-                "0" | "none" => o = Opts { consts: false, copies: false, dce: false, rc: false, inline: false, strength: false, addr: false, peep: false },
+                "0" | "none" => o = Opts { consts: false, copies: false, dce: false, rc: false, inline: false, strength: false, addr: false, peep: false, early: false },
                 "consts" => o.consts = false,
                 "copies" => o.copies = false,
                 "dce" => o.dce = false,
@@ -44,6 +46,7 @@ impl Opts {
                 "strength" => o.strength = false,
                 "addr" => o.addr = false,
                 "peep" => o.peep = false,
+                "early" => o.early = false,
                 _ => {}
             }
         }
@@ -52,7 +55,9 @@ impl Opts {
 }
 
 /// Largest weighted size of a function that is copied into its callers.
-const INLINE_LIMIT: usize = 14;
+const INLINE_LIMIT: usize = 16;
+/// The same for a function that calls itself and is expanded once into itself.
+const RECURSIVE_LIMIT: usize = 24;
 
 /// Optimizes every function, callees before callers, so that a call can be replaced by the
 /// finished body of a small callee.
@@ -62,16 +67,32 @@ pub fn run(funcs: &mut [Option<Func>], o: &Opts) {
     for i in postorder(funcs) {
         let mut f = funcs[i].take().unwrap();
         optimize(&mut f, o, funcs, &inlinable);
-        inlinable[i] = o.inline && inline_cost(&f, i) <= INLINE_LIMIT;
+        let (cost, recursive) = inline_cost(&f, i);
+        if o.inline && recursive && cost <= RECURSIVE_LIMIT {
+            // A small function that calls itself receives one copy of its own body at each of
+            // those calls: one level of the recursion then runs without a call.
+            funcs[i] = Some(f.clone());
+            inlinable[i] = true;
+            inline(&mut f, funcs, &inlinable);
+            inlinable[i] = false;
+            simplify(&mut f, o);
+        }
+        inlinable[i] = o.inline && !recursive && cost <= INLINE_LIMIT;
         funcs[i] = Some(f);
     }
 }
 
 pub fn optimize(f: &mut Func, o: &Opts, funcs: &[Option<Func>], inlinable: &[bool]) {
     cleanup(f);
-    if o.inline && inline(f, funcs, inlinable) {
-        cleanup(f);
+    if o.inline {
+        inline(f, funcs, inlinable);
     }
+    simplify(f, o);
+}
+
+/// Every pass except inlining, in order.
+fn simplify(f: &mut Func, o: &Opts) {
+    cleanup(f);
     for _ in 0..4 {
         let mut changed = propagate(f, o.consts, o.copies);
         if o.dce {
@@ -147,13 +168,15 @@ fn postorder(funcs: &[Option<Func>]) -> Vec<usize> {
 
 /// Size of a function as seen by a caller that would receive a copy. Calls and the cold
 /// paths of releases and traps weigh more, since they are what a call site saves.
-fn inline_cost(f: &Func, me: usize) -> usize {
+/// The flag tells whether the function calls itself.
+fn inline_cost(f: &Func, me: usize) -> (usize, bool) {
     let mut cost = 0;
+    let mut recursive = false;
     for b in &f.blocks {
         for i in &b.insts {
+            recursive |= matches!(i, Inst::Call { f: Callee::Func(c), .. } if *c == me);
             cost += match i {
                 Inst::Jmp(_) => 0,
-                Inst::Call { f: Callee::Func(c), .. } if *c == me => return usize::MAX,
                 Inst::Call { .. } => 5,
                 Inst::Release(..) | Inst::Syscall(..) => 4,
                 Inst::TrapIf(..) | Inst::Copy(..) | Inst::Fill(..) => 3,
@@ -161,7 +184,7 @@ fn inline_cost(f: &Func, me: usize) -> usize {
             };
         }
     }
-    cost
+    (cost, recursive)
 }
 
 // ---- control flow cleanup ----
@@ -281,17 +304,30 @@ fn eval_bin(op: BinOp, x: i64, y: i64) -> Option<i64> {
     })
 }
 
-/// Simplifies one instruction whose operands are final. Returns true when it can be deleted.
-fn fold(i: &mut Inst) -> bool {
+#[derive(PartialEq)]
+enum Fold {
+    Same,
+    Changed,
+    /// The instruction does nothing and can be deleted.
+    Remove,
+}
+
+/// Simplifies one instruction whose operands are final.
+fn fold(i: &mut Inst) -> Fold {
+    let mut res = Fold::Same;
     match i {
         Inst::Bin(op, d, a, b) => {
             if let (Val::I(_), Val::V(_)) = (*a, *b) {
                 // Constants go to the right, where the machine takes immediates.
                 match op {
-                    BinOp::Add | BinOp::Mul | BinOp::And | BinOp::Or | BinOp::Xor => std::mem::swap(a, b),
+                    BinOp::Add | BinOp::Mul | BinOp::And | BinOp::Or | BinOp::Xor => {
+                        std::mem::swap(a, b);
+                        res = Fold::Changed;
+                    }
                     BinOp::Set(cc) => {
                         *cc = cc.swap();
                         std::mem::swap(a, b);
+                        res = Fold::Changed;
                     }
                     _ => {}
                 }
@@ -299,60 +335,73 @@ fn fold(i: &mut Inst) -> bool {
             if let (Val::I(x), Val::I(y)) = (*a, *b) {
                 if let Some(r) = eval_bin(*op, x, y) {
                     *i = Inst::Mov(*d, Val::I(r));
+                    res = Fold::Changed;
                 }
-                return false;
-            }
-            if let Val::I(c) = *b {
+            } else if let Val::I(c) = *b {
                 match (*op, c) {
-                    (BinOp::Add | BinOp::Sub | BinOp::Or | BinOp::Xor | BinOp::Shl | BinOp::Sar | BinOp::Shr, 0) | (BinOp::Mul | BinOp::Div, 1) | (BinOp::And, -1) => *i = Inst::Mov(*d, *a),
-                    (BinOp::Mul | BinOp::And, 0) | (BinOp::Rem, 1) => *i = Inst::Mov(*d, Val::I(0)),
+                    (BinOp::Add | BinOp::Sub | BinOp::Or | BinOp::Xor | BinOp::Shl | BinOp::Sar | BinOp::Shr, 0) | (BinOp::Mul | BinOp::Div, 1) | (BinOp::And, -1) => {
+                        *i = Inst::Mov(*d, *a);
+                        res = Fold::Changed;
+                    }
+                    (BinOp::Mul | BinOp::And, 0) | (BinOp::Rem, 1) => {
+                        *i = Inst::Mov(*d, Val::I(0));
+                        res = Fold::Changed;
+                    }
                     (BinOp::Sub, c) if c != i64::MIN => {
                         *op = BinOp::Add;
                         *b = Val::I(-c);
+                        res = Fold::Changed;
                     }
                     _ => {}
                 }
             }
-            false
         }
         Inst::Un(op, d, Val::I(x)) => {
-            match op {
-                UnOp::Neg => *i = Inst::Mov(*d, Val::I(x.wrapping_neg())),
-                UnOp::Not => *i = Inst::Mov(*d, Val::I(*x ^ 1)),
-                UnOp::Sext32 => *i = Inst::Mov(*d, Val::I(*x as i32 as i64)),
-                _ => {}
+            let v = match op {
+                UnOp::Neg => Some(x.wrapping_neg()),
+                UnOp::Not => Some(*x ^ 1),
+                UnOp::Sext32 => Some(*x as i32 as i64),
+                _ => None,
+            };
+            if let Some(v) = v {
+                *i = Inst::Mov(*d, Val::I(v));
+                res = Fold::Changed;
             }
-            false
         }
         Inst::Br(cc, a, b, t, e) => {
             if let (Val::I(_), Val::V(_)) = (*a, *b) {
                 *cc = cc.swap();
                 std::mem::swap(a, b);
+                res = Fold::Changed;
             }
             if let (Val::I(x), Val::I(y)) = (*a, *b) {
                 *i = Inst::Jmp(if cc.eval(x, y) { *t } else { *e });
+                res = Fold::Changed;
             }
-            false
         }
         Inst::TrapIf(cc, a, b, _, _) => {
             if let (Val::I(_), Val::V(_)) = (*a, *b) {
                 *cc = cc.swap();
                 std::mem::swap(a, b);
+                res = Fold::Changed;
             }
-            matches!((*a, *b), (Val::I(x), Val::I(y)) if !cc.eval(x, y))
+            if matches!((*a, *b), (Val::I(x), Val::I(y)) if !cc.eval(x, y)) {
+                res = Fold::Remove;
+            }
         }
-        Inst::Retain(Val::I(0), true) | Inst::Release(Val::I(0), true) => true,
-        Inst::Mov(d, Val::V(s)) => d == s,
+        Inst::Retain(Val::I(0), true) | Inst::Release(Val::I(0), true) => res = Fold::Remove,
+        Inst::Mov(d, Val::V(s)) if d == s => res = Fold::Remove,
         Inst::Load(_, m, _) | Inst::Store(m, _, _) => {
-            if let Val::I(c) = m.idx {
+            if let (Val::I(c), true) = (m.idx, m.idx != Val::I(0) || m.scale != 1) {
                 if let Some(disp) = c.checked_mul(m.scale as i64).and_then(|x| x.checked_add(m.disp as i64)).and_then(|x| i32::try_from(x).ok()) {
                     *m = Mem::at(m.base, disp);
+                    res = Fold::Changed;
                 }
             }
-            false
         }
-        _ => false,
+        _ => {}
     }
+    res
 }
 
 fn def_counts(f: &Func) -> Vec<u32> {
@@ -427,16 +476,13 @@ pub fn propagate(f: &mut Func, consts: bool, copies: bool) -> bool {
                 }
             });
             if consts {
-                let before = changed;
-                let old = if before { None } else { Some(inst.clone()) };
-                if fold(inst) {
-                    b.insts.remove(k);
-                    changed = true;
-                    continue;
-                }
-                if let Some(old) = old {
-                    if *inst != old {
+                match fold(inst) {
+                    Fold::Same => {}
+                    Fold::Changed => changed = true,
+                    Fold::Remove => {
+                        b.insts.remove(k);
                         changed = true;
+                        continue;
                     }
                 }
             }
@@ -466,10 +512,12 @@ pub fn propagate(f: &mut Func, consts: bool, copies: bool) -> bool {
 pub fn dce(f: &mut Func) -> bool {
     let mut uses = use_counts(f);
     let mut changed = false;
+    let mut dead: Vec<bool> = Vec::new();
     loop {
         let mut again = false;
         for b in f.blocks.iter_mut().rev() {
-            let mut dead = vec![false; b.insts.len()];
+            dead.clear();
+            dead.resize(b.insts.len(), false);
             let mut any = false;
             for k in (0..b.insts.len()).rev() {
                 let inst = &mut b.insts[k];
@@ -521,9 +569,15 @@ pub fn rc(f: &mut Func) -> bool {
         }
     }
     let mut changed = false;
+    let mut dead: Vec<bool> = Vec::new();
+    let mut open: Vec<(usize, V)> = Vec::new();
     for b in &mut f.blocks {
-        let mut dead = vec![false; b.insts.len()];
-        let mut open: Vec<(usize, V)> = Vec::new();
+        if !b.insts.iter().any(|i| matches!(i, Inst::Retain(..) | Inst::Release(..))) {
+            continue;
+        }
+        dead.clear();
+        dead.resize(b.insts.len(), false);
+        open.clear();
         for (k, inst) in b.insts.iter().enumerate() {
             match inst {
                 Inst::Retain(Val::V(v), _) => {
@@ -767,8 +821,10 @@ pub fn forward(f: &mut Func) -> bool {
     let ndef = def_counts(f);
     let nuse = use_counts(f);
     let mut changed = false;
+    let mut dead: Vec<bool> = Vec::new();
     for b in &mut f.blocks {
-        let mut dead = vec![false; b.insts.len()];
+        dead.clear();
+        dead.resize(b.insts.len(), false);
         for i in 0..b.insts.len() {
             let Inst::Mov(x, Val::V(t)) = b.insts[i] else { continue };
             if x == t || ndef[t as usize] != 1 || nuse[t as usize] != 1 {
