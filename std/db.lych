@@ -1206,6 +1206,36 @@ fn __db_dec_row(db Db, id int, s str) map[str]str {
 	return row
 }
 
+// The value of one field in an encoded row, "" when the row does not have it.
+fn __db_field(db Db, s str, name str) str {
+	at := 0
+	n := len(s)
+	b := __buf(__addr(s))
+	nb := __buf(__addr(name))
+	while at < n {
+		lens := [0, 0]
+		starts := [0, 0]
+		for j in 0..2 {
+			l := 0
+			shift := 0
+			while at < n && __ldb(b + at) >= 128 {
+				l = l | ((__ldb(b + at) & 127) << shift)
+				shift += 7
+				at += 1
+			}
+			if at >= n { __db_die(db, "damaged row") }
+			l = l | (__ldb(b + at) << shift)
+			at += 1
+			if at + l > n { __db_die(db, "damaged row") }
+			starts[j] = at
+			lens[j] = l
+			at += l
+		}
+		if __db_cmp(b + starts[0], lens[0], nb, len(name)) == 0 { return s[starts[1]..starts[1] + lens[1]] }
+	}
+	return ""
+}
+
 // True when s is an int written the way str(int) writes it.
 fn __db_is_int(s str) bool {
 	n := len(s)
@@ -1367,7 +1397,11 @@ fn db_index(db Db, table str, field str) ! {
 // True when the row passes the test of the query.
 fn __db_match(q Query, row map[str]str) bool {
 	if q.where == "" { return true }
-	v := row[q.where] or ""
+	return __db_match_value(q, row[q.where] or "")
+}
+
+// True when v, the value of the field `where`, passes the test of the query.
+fn __db_match_value(q Query, v str) bool {
 	if e := q.eq {
 		if v != e { return false }
 	}
@@ -1433,8 +1467,12 @@ fn db_select(db Db, q Query) []map[str]str {
 		while !done && __strcmp(lo, hi) < 0 {
 			batch := __db_range(db, lo, hi, rev, 256)
 			for it in batch {
-				row := __db_dec_row(db, __db_unbe64(it.key, len(pre)), it.value)
-				if __db_match(q, row) {
+				// Other fields than the id are tested before the row is decoded.
+				pass := true
+				if q.where != "" && q.where != "id" { pass = __db_match_value(q, __db_field(db, it.value, q.where)) }
+				row := make(map[str]str)
+				if pass { row = __db_dec_row(db, __db_unbe64(it.key, len(pre)), it.value) }
+				if pass && __db_match(q, row) {
 					append(rows, row)
 					if in_order && want > 0 && len(rows) >= want {
 						done = true
@@ -1505,4 +1543,55 @@ fn db_select(db Db, q Query) []map[str]str {
 // Number of rows that pass the test of the query, after offset and limit.
 fn db_count(db Db, q Query) int {
 	return len(db_select(db, q))
+}
+
+// Removes the rows that pass the test of the query, within its offset and limit.
+// Returns how many were removed.
+fn db_remove_rows(db Db, q Query) !int {
+	__db_begin(db)
+	rows := db_select(db, q)
+	for r in rows {
+		id := parse_int(r["id"] or "0") or 0
+		__db_drop_row(db, q.table, id, r)
+	}
+	__db_end(db)?
+	return len(rows)
+}
+
+fn __db_quote(buf []byte, s str) {
+	append(buf, '"')
+	for c in s {
+		if c == '"' || c == '\\' {
+			append(buf, '\\')
+			append(buf, c)
+		} else if c < 32 {
+			push(buf, "\\u00")
+			append(buf, "0123456789abcdef"[c >> 4])
+			append(buf, "0123456789abcdef"[c & 15])
+		} else {
+			append(buf, c)
+		}
+	}
+	append(buf, '"')
+}
+
+// Rows as a JSON array of objects. Every value is a JSON string, the id too.
+fn db_json(rows []map[str]str) str {
+	buf := make([]byte, 0)
+	append(buf, '[')
+	for i, r in rows {
+		if i > 0 { append(buf, ',') }
+		append(buf, '{')
+		first := true
+		for k, v in r {
+			if !first { append(buf, ',') }
+			first = false
+			__db_quote(buf, k)
+			append(buf, ':')
+			__db_quote(buf, v)
+		}
+		append(buf, '}')
+	}
+	append(buf, ']')
+	return __as_str(buf)
 }

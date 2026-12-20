@@ -1,0 +1,77 @@
+// Workloads of std/db, the same as db_sqlite.py runs on SQLite.
+// Run: lychee build docs/bench/db.lych -o db.exe && db.exe [n] [dir]
+import "std/db"
+import "std/fs"
+
+fn key(i int, n int) str {
+	return "k${pad_left(str((i * 7919) % n), 9)}"
+}
+
+fn report(what str, count int, ms int) {
+	println("${pad_right(what, 34)} ${pad_left(str(count), 8)} in ${pad_left(str(ms), 6)} ms  ${pad_left(str(count * 1000 / max(ms, 1)), 9)} per second")
+}
+
+fn main() ! {
+	a := args()
+	n := 100000
+	dir := "."
+	if len(a) > 0 { n = parse_int(a[0])? }
+	if len(a) > 1 { dir = a[1] }
+	path := "${dir}/bench.db"
+	delete_file(path) catch e { }
+	db := db_open(path)?
+
+	t := time_ms()
+	db_begin(db)
+	for i in 0..n { db_put(db, key(i, n), "value of key number ${i}")? }
+	db_commit(db)?
+	report("insert, one transaction", n, time_ms() - t)
+
+	t = time_ms()
+	found := 0
+	for i in 0..n {
+		if v := db_get(db, key(i * 13, n)) { found += 1 }
+	}
+	report("point reads", n, time_ms() - t)
+	if found != n { fail "found ${found}" }
+
+	t = time_ms()
+	items := db_scan(db, "", "", 0)
+	report("full scan", len(items), time_ms() - t)
+
+	t = time_ms()
+	got := 0
+	for i in 0..1000 { got += len(db_scan(db, key(i * 97, n), "", 100)) }
+	report("1000 scans of 100 keys", got, time_ms() - t)
+
+	t = time_ms()
+	for i in 0..1000 { db_put(db, "single${i}", "x")? }
+	report("insert, one commit each", 1000, time_ms() - t)
+	db_close(db)
+	delete_file(path)?
+
+	db = db_open(path)?
+	db_index(db, "notes", "user")?
+	t = time_ms()
+	db_begin(db)
+	for i in 0..n { db_insert(db, "notes", db_fields(["user", "user${i % 1000}", "rank", str(i % 97), "body", "the text of note ${i}"]))? }
+	db_commit(db)?
+	report("table insert with index, one tx", n, time_ms() - t)
+
+	t = time_ms()
+	rows := 0
+	for i in 0..1000 { rows += len(db_select(db, Query{table: "notes", where: "user", eq: "user${i}"})) }
+	report("1000 indexed queries", rows, time_ms() - t)
+
+	t = time_ms()
+	for i in 0..10000 {
+		if r := db_row(db, "notes", 1 + (i * 7919) % n) { rows += 1 }
+	}
+	report("rows by id", 10000, time_ms() - t)
+
+	t = time_ms()
+	top := db_select(db, Query{table: "notes", where: "rank", eq: "5", order: "body", limit: 10})
+	report("query on a field without index", n, time_ms() - t)
+	db_close(db)
+	delete_file(path)?
+}

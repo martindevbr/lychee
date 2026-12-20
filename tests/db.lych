@@ -535,6 +535,29 @@ test "a table of 20000 rows with an index" {
 	cleanup(path)
 }
 
+test "removing the rows of a query" {
+	for indexed in [false, true] {
+		db := notes_db("removerows${indexed}", indexed)?
+		assert db_remove_rows(db, Query{table: "notes", where: "user", eq: "ann", limit: 2})? == 2
+		assert titles(db_select(db, Query{table: "notes"})) == "b,d,e"
+		assert titles(db_select(db, Query{table: "notes", where: "user", eq: "ann"})) == "e"
+		assert db_remove_rows(db, Query{table: "notes", where: "user", eq: "zed"})? == 0
+		assert db_remove_rows(db, Query{table: "notes"})? == 3
+		assert len(db_select(db, Query{table: "notes"})) == 0
+		assert db_insert(db, "notes", note("f", "ann", "1"))? == 6
+		path := db.path
+		db_close(db)
+		cleanup(path)
+	}
+}
+
+test "rows as json" {
+	r := db_fields(["id", "1", "title", "say \"hi\"\n", "x", "a\\b\x01"])
+	assert db_json([r, db_fields(["id", "2"])]) == "[{\"id\":\"1\",\"title\":\"say \\\"hi\\\"\\u000a\",\"x\":\"a\\\\b\\u0001\"},{\"id\":\"2\"}]"
+	assert db_json([]) == "[]"
+	assert db_fields(["a", "1", "lonely"]) == db_fields(["a", "1"])
+}
+
 test "a failed operation inside a transaction leaves it usable" {
 	path := tmp_db("failtx")
 	db := db_open(path)?

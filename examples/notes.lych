@@ -1,0 +1,93 @@
+// A notes web app that keeps its data in a database file.
+// Run: lychee run examples/notes.lych [port]   then open http://localhost:8070
+//   curl localhost:8070/api/notes?tag=work
+import "std/http"
+import "std/db"
+import "std/template"
+import "std/fs"
+
+const PAGE = "<!doctype html>
+<html><head><meta charset=\"utf-8\"><title>Notes</title>
+<style>
+body { font-family: system-ui; max-width: 42rem; margin: 2rem auto; padding: 0 1rem }
+input, textarea, button { font: inherit; padding: .4rem; margin: .2rem 0; width: 100% }
+.note { border-bottom: 1px solid #ddd; padding: .6rem 0 }
+.tag { color: #666; font-size: .9rem }
+</style></head><body>
+<h1>Notes</h1>
+<p>{{count}} notes{{#filter}} tagged <b>{{tag}}</b> (<a href=\"/\">all</a>){{/filter}}.</p>
+<form method=\"post\" action=\"/add\">
+<input name=\"title\" placeholder=\"title\" required>
+<textarea name=\"body\" rows=\"3\" placeholder=\"text\"></textarea>
+<input name=\"tag\" placeholder=\"tag\">
+<button>Add</button>
+</form>
+{{#notes}}<div class=\"note\"><b>{{title}}</b> <a class=\"tag\" href=\"/?tag={{tag}}\">{{tag}}</a>
+<div>{{body}}</div>
+<form method=\"post\" action=\"/delete\"><input type=\"hidden\" name=\"id\" value=\"{{id}}\"><button>Delete</button></form></div>
+{{/notes}}{{^notes}}<p>Nothing yet.</p>{{/notes}}
+</body></html>"
+
+// Notes newest first, of one tag when tag is not "".
+fn notes(db Db, tag str) []map[str]str {
+	if tag == "" { return db_select(db, Query{table: "notes", desc: true, limit: 100}) }
+	return db_select(db, Query{table: "notes", where: "tag", eq: tag, desc: true, limit: 100})
+}
+
+fn page(db Db, tag str) !str {
+	rows := notes(db, tag)
+	values := db_fields(["count", str(len(rows)), "tag", tag])
+	lists := make(map[str][]map[str]str)
+	lists["notes"] = rows
+	if tag != "" { lists["filter"] = [values] }
+	return template_render_list(PAGE, values, lists)
+}
+
+fn main() ! {
+	port := 8070
+	given := args()
+	if len(given) > 0 { port = parse_int(given[0]) or 8070 }
+	db := db_open("notes.db")?
+	db_index(db, "notes", "tag")?
+	server := http_listen(port)?
+	println("notes on http://localhost:${port}")
+	while true {
+		conn := http_accept(server)?
+		req := http_read(conn) catch e { continue }
+		if req.method == "POST" && req.path == "/add" {
+			title := trim(query_get(req.body, "title") or "")
+			if title != "" {
+				row := db_fields(["title", title, "body", query_get(req.body, "body") or "", "tag", trim(query_get(req.body, "tag") or "")])
+				db_insert(db, "notes", row) catch e { println("save failed: ${e}") }
+			}
+			http_redirect(conn, "/")
+		} else if req.method == "POST" && req.path == "/delete" {
+			id := parse_int(query_get(req.body, "id") or "") or 0
+			db_remove(db, "notes", id) catch e { println("delete failed: ${e}") }
+			http_redirect(conn, "/")
+		} else if req.path == "/" {
+			html := page(db, query_get(req.query, "tag") or "") catch e { "error: ${e}" }
+			http_send(conn, 200, "text/html; charset=utf-8", html)
+		} else if req.path == "/api/notes" {
+			http_json(conn, 200, db_json(notes(db, query_get(req.query, "tag") or "")))
+		} else {
+			http_send(conn, 404, "text/plain", "not found")
+		}
+	}
+}
+
+test "pages and json" {
+	path := "notes-test.db"
+	delete_file(path) catch e { }
+	db := db_open(path)?
+	db_index(db, "notes", "tag")?
+	db_insert(db, "notes", db_fields(["title", "a <b>", "body", "x", "tag", "work"]))?
+	db_insert(db, "notes", db_fields(["title", "c", "body", "y", "tag", "home"]))?
+	html := page(db, "work")?
+	assert contains(html, "a &lt;b&gt;") && !contains(html, "<b>c</b>")
+	assert contains(html, "1 notes tagged <b>work</b>")
+	assert contains(page(db, "")?, "2 notes.")
+	assert db_json(notes(db, "home")) == "[{\"id\":\"2\",\"title\":\"c\",\"body\":\"y\",\"tag\":\"home\"}]"
+	db_close(db)
+	delete_file(path)?
+}
