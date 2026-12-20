@@ -27,6 +27,8 @@ pub enum Type {
     Fn(Vec<Type>, Box<Type>, bool),
     /// A struct or an enum, by name.
     Struct(String),
+    /// A channel between threads, carrying copies of values of the element type.
+    Chan(Box<Type>),
 }
 
 impl Type {
@@ -59,12 +61,13 @@ impl Type {
                 s
             }
             Type::Struct(n) => n.clone(),
+            Type::Chan(t) => format!("chan {}", t.show()),
         }
     }
 
     /// Values stored as a pointer to heap data.
     pub fn is_ref(&self) -> bool {
-        matches!(self, Type::Str | Type::Slice(_) | Type::Struct(_) | Type::Map(..))
+        matches!(self, Type::Str | Type::Slice(_) | Type::Struct(_) | Type::Map(..) | Type::Chan(_))
     }
 
     pub fn is_intlike(&self) -> bool {

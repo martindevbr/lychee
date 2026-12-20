@@ -151,8 +151,9 @@ fn entry_source(l: &Loader, mode: Mode) -> Result<String, Diag> {
         for (i, name) in l.tests.iter().enumerate() {
             s.push_str(&format!("\t__test_{}() catch e {{\n\t\tfailed += 1\n\t\tprintln(\"FAIL {}: ${{e}}\")\n\t}}\n", i, escape_source(name)));
         }
-        // Objects still alive after every test has returned were never released.
-        s.push_str("\tif __live != 0 { println(\"leaked: ${__live} objects\") }\n");
+        // Objects still alive after every test has returned were never released, in this
+        // thread or in the threads the tests started.
+        s.push_str("\tleaked := __live + __thread_leaks()\n\tif leaked != 0 { println(\"leaked: ${leaked} objects\") }\n");
         s.push_str(&format!("\tprintln(\"tests: ${{{} - failed}} passed, ${{failed}} failed\")\n", l.tests.len()));
         s.push_str("\tif failed > 0 { exit(1) }\n\texit(0)\n}\n");
         return Ok(s);

@@ -584,6 +584,7 @@ fn px_type(p PxParser) !PxType {
 	if px_is_sym(p, "!") { fail px_fail(p, "'!' is only allowed on a function return type", "write `fn f() !int`") }
 	if px_kind(p) != TK_IDENT { fail px_fail(p, "expected a type, found ${px_describe(px_tok(p))}", "types: int byte bool str []T ?T StructName") }
 	n := px_ident(p)?
+	if n == "chan" && (px_kind(p) == TK_IDENT || px_is_sym(p, "[") || px_is_sym(p, "?") || px_is_kw(p, "fn")) { return TyChan(px_type(p)?) }
 	if n == "map" && px_eat_sym(p, "[") {
 		k := px_type(p)?
 		px_expect_sym(p, "]")?

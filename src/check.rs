@@ -14,7 +14,7 @@ pub struct Sig {
 }
 
 const BUILTINS: &[&str] = &["print", "println", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys", "sort"];
-const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__syscall"];
+const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__callf", "__syscall"];
 
 pub struct Checker {
     pub diags: Vec<Diag>,
@@ -45,6 +45,8 @@ pub struct Checker {
     slot_names: Vec<String>,
     /// (holder, held, where): the value in slot `held` was stored inside the value in slot `holder`.
     edges: Vec<(usize, usize, Pos)>,
+    /// Type id of every struct and enum, as the code generator numbers them.
+    tids: HashMap<String, usize>,
 }
 
 pub fn check(prog: &mut Program) -> Vec<Diag> {
@@ -71,7 +73,14 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         touched: Vec::new(),
         slot_names: Vec::new(),
         edges: Vec::new(),
+        tids: HashMap::new(),
     };
+    for (i, s) in prog.structs.iter().enumerate() {
+        c.tids.insert(s.name.clone(), crate::lower::FIRST_USER_TID + i);
+    }
+    for (i, e) in prog.enums.iter().enumerate() {
+        c.tids.insert(e.name.clone(), crate::lower::FIRST_USER_TID + prog.structs.len() + i);
+    }
     for s in &prog.structs {
         if !s.name.as_bytes()[0].is_ascii_uppercase() {
             c.error(s.pos, "E014", format!("struct name '{}' must start with an uppercase letter", s.name), "capitalize the name");
@@ -390,6 +399,7 @@ impl Checker {
                     self.error(pos, "E014", format!("unknown type '{}'", n), fix);
                 }
             }
+            Type::Chan(e) => self.valid_type(e, pos, false),
             Type::Ptr | Type::I32 if !ext => {
                 self.error(pos, "E014", format!("type '{}' is only valid in extern declarations", t.show()), "use `int`");
             }
@@ -673,7 +683,26 @@ impl Checker {
                 self.scopes.pop();
             }
             SK::ForEach(idx, var, e, slots, body) => {
+                let orig = e.clone();
                 self.expr(e);
+                if let Type::Chan(_) = e.ty {
+                    // `for v in c { body }` receives until the channel is closed and empty:
+                    // `if true { ch := c; while true { v := recv(ch) catch e { break }; body } }`.
+                    if idx.is_some() {
+                        self.error(pos, "E012", "a channel has no index", "write `for v in channel { }`");
+                    }
+                    let hidden = Expr::new(EK::Ident("#ch".into()), pos);
+                    let get = Expr::new(EK::Call("#recv".into(), vec![hidden]), pos);
+                    let stop = vec![Stmt { kind: SK::Break, pos }];
+                    let first = Stmt { kind: SK::Let(var.clone(), None, Expr::new(EK::Catch(Box::new(get), "#e".into(), 0, stop), pos), 0), pos };
+                    let mut inner = vec![first];
+                    inner.append(body);
+                    let lp = Stmt { kind: SK::While(Expr::new(EK::Bool(true), pos), inner), pos };
+                    let bind = Stmt { kind: SK::Let("#ch".into(), None, orig, 0), pos };
+                    s.kind = SK::If(Expr::new(EK::Bool(true), pos), vec![bind, lp], Vec::new());
+                    self.stmt(s);
+                    return;
+                }
                 if let Type::Map(k, v) = e.ty.clone() {
                     // Iterate a snapshot of the keys; with two names the second is the value.
                     if idx.is_some() && !matches!(e.kind, EK::Local(_) | EK::Global(_) | EK::Field(..)) {
@@ -921,8 +950,56 @@ impl Checker {
             Type::Map(k, v) => format!("{{{}{}", self.desc(k), self.desc(v)),
             Type::Opt(e) => format!("?{}", self.desc(e)),
             Type::Struct(n) => format!("@{};", n),
+            Type::Chan(_) => "c".into(),
             _ => "i".into(),
         }
+    }
+
+    /// Layout of the structs and enums that a value of type `t` can contain, for the copies
+    /// made by `spawn` and `send`: "Name=S<type id>;T,T," or "Name=E<type id>;T,T,|T,|", one per line.
+    fn copy_defs(&self, t: &Type) -> String {
+        let mut seen: Vec<String> = Vec::new();
+        let mut work = vec![t.clone()];
+        let mut out = String::from("\n");
+        while let Some(t) = work.pop() {
+            match t {
+                Type::Slice(e) | Type::Opt(e) | Type::Chan(e) => work.push(*e),
+                Type::Map(k, v) => {
+                    work.push(*k);
+                    work.push(*v);
+                }
+                Type::Struct(n) if !seen.contains(&n) => {
+                    seen.push(n.clone());
+                    let tid = self.tids.get(&n).copied().unwrap_or(0);
+                    if let Some(fs) = self.structs.get(&n) {
+                        out.push_str(&format!("{}=S{};", n, tid));
+                        for (_, ft) in fs {
+                            out.push_str(&self.desc(ft));
+                            out.push(',');
+                            work.push(ft.clone());
+                        }
+                    } else if let Some(vs) = self.enums.get(&n) {
+                        out.push_str(&format!("{}=E{};", n, tid));
+                        for (_, tys) in vs {
+                            for vt in tys {
+                                out.push_str(&self.desc(vt));
+                                out.push(',');
+                                work.push(vt.clone());
+                            }
+                            out.push('|');
+                        }
+                    }
+                    out.push('\n');
+                }
+                _ => {}
+            }
+        }
+        out
+    }
+
+    /// The descriptor and the layouts that `__pack` and `__unpack` need for type `t`.
+    fn copy_args(&self, t: &Type, pos: Pos) -> [Expr; 2] {
+        [Expr::typed(EK::Str(self.desc(t).into_bytes()), pos, Type::Str), Expr::typed(EK::Str(self.copy_defs(t).into_bytes()), pos, Type::Str)]
     }
 
     /// Layout of every struct and enum, one per line, for `__show`.
@@ -959,7 +1036,7 @@ impl Checker {
             Type::Bool => call("__btoa", vec![e], Type::Str, pos),
             Type::Float => call("__ftoa", vec![e], Type::Str, pos),
             Type::Slice(t) if **t == Type::Byte => call("__bstr", vec![e], Type::Str, pos),
-            Type::Slice(_) | Type::Map(..) | Type::Opt(_) | Type::Struct(_) => {
+            Type::Slice(_) | Type::Map(..) | Type::Opt(_) | Type::Struct(_) | Type::Chan(_) => {
                 // Any other value prints through a runtime walk guided by a type descriptor.
                 let desc = self.desc(&e.ty);
                 let defs = self.defs();
@@ -1021,7 +1098,7 @@ impl Checker {
                 // A function named without a call is a value of its function type.
                 let fname = self.resolve(&name, pos);
                 if let Some(sig) = self.sigs.get(&fname).cloned() {
-                    if !sig.ext && !fname.starts_with("__") {
+                    if !sig.ext && (!fname.starts_with("__") || self.is_trusted(pos)) {
                         let ret = if sig.ret == Type::I32 { Type::Int } else { sig.ret.clone() };
                         let params = sig.params.iter().map(|p| p.1.clone()).collect();
                         return (EK::FuncRef(fname), Type::Fn(params, Box::new(ret), sig.fallible));
@@ -1075,6 +1152,9 @@ impl Checker {
                 self.valid_type(&t, pos, false);
                 self.expr(&mut n);
                 self.want(&n, &Type::Int, "length");
+                if let Type::Chan(_) = &t {
+                    return (EK::Call("__chan_new".into(), Vec::new()), t);
+                }
                 if let Type::Map(k, v) = &t {
                     let kind = if **k == Type::Str { 1 } else { 0 };
                     let valref = if v.is_ref() || matches!(**v, Type::Opt(_)) { 1 } else { 0 };
@@ -1083,7 +1163,7 @@ impl Checker {
                 let elem = match &t {
                     Type::Slice(e) => (**e).clone(),
                     _ => {
-                        self.error(pos, "E012", "make needs a list or map type", "write `make([]int, n)` or `make(map[str]int)`");
+                        self.error(pos, "E012", "make needs a list, map or channel type", "write `make([]int, n)`, `make(map[str]int)` or `make(chan int)`");
                         Type::Int
                     }
                 };
@@ -1498,6 +1578,113 @@ impl Checker {
         true
     }
 
+    /// `spawn(f, value)`, `send(c, value)`, `recv(c)` and `close(c)`. The values cross to
+    /// another thread as copies, built by `__pack` and `__unpack` from a type descriptor.
+    fn thread_builtin(&mut self, name: &str, args: &mut Vec<Expr>, pos: Pos, fok: bool) -> Option<(EK, Type)> {
+        let bad = Some((EK::Int(0), Type::Err));
+        match name {
+            "spawn" => {
+                if args.is_empty() || args.len() > 2 {
+                    self.error(pos, "E013", format!("spawn takes a function and at most one value, got {} argument(s)", args.len()), "usage: spawn(f, value); put several values in a struct");
+                    return bad;
+                }
+                let f = args.remove(0);
+                let (ps, fallible) = match &f.ty {
+                    Type::Fn(ps, r, fallible) => {
+                        if **r != Type::Void {
+                            self.error(
+                                pos,
+                                "E012",
+                                format!("spawn needs a function that returns nothing, got {}", f.ty.show()),
+                                "send the result back through a channel: pass a `chan T` to the function and call `send(c, result)`",
+                            );
+                            return bad;
+                        }
+                        (ps.clone(), *fallible)
+                    }
+                    Type::Err => return bad,
+                    t => {
+                        let t = t.show();
+                        self.error(pos, "E012", format!("spawn needs a function, got {}", t), "pass a function by its name: `spawn(work, value)`");
+                        return bad;
+                    }
+                };
+                if ps.len() != args.len() || ps.len() > 1 {
+                    let fix = if ps.len() > 1 { "give the function one parameter, a struct that holds the values" } else if ps.is_empty() { "write `spawn(f)` for a function without parameters" } else { "write `spawn(f, value)`" };
+                    self.error(pos, "E013", format!("spawn passes {} value(s), but the function takes {}", args.len(), ps.len()), fix);
+                    return bad;
+                }
+                let mut kind = if fallible { 2 } else { 0 };
+                let (arg, d) = match args.pop() {
+                    Some(mut a) => {
+                        lit_to_float(&mut a, &ps[0]);
+                        self.want(&a, &ps[0], "value passed to the thread");
+                        kind |= 1;
+                        if crate::lower::counted(&ps[0]).is_some() {
+                            kind |= 4;
+                        }
+                        let d = self.copy_args(&ps[0], pos);
+                        (a, d)
+                    }
+                    None => (int(0, pos), self.copy_args(&Type::Int, pos)),
+                };
+                let [d, defs] = d;
+                Some((EK::Call("__spawn".into(), vec![f, arg, int(kind, pos), d, defs]), Type::Int))
+            }
+            "wait" => {
+                if args.len() != 1 {
+                    self.error(pos, "E013", format!("wait takes 1 argument(s), got {}", args.len()), "usage: wait(thread), with the number that spawn returned");
+                    return bad;
+                }
+                let t = args.pop().unwrap();
+                self.want(&t, &Type::Int, "thread");
+                let here = self.here(pos);
+                Some((EK::Call("__wait".into(), vec![t, here]), Type::Void))
+            }
+            "send" | "recv" | "#recv" | "close" => {
+                let n = if name == "send" { 2 } else { 1 };
+                let usage = match name {
+                    "send" => "send(channel, value)",
+                    "close" => "close(channel)",
+                    _ => "recv(channel)",
+                };
+                if args.len() != n {
+                    self.error(pos, "E013", format!("{} takes {} argument(s), got {}", name, n, args.len()), format!("usage: {}", usage));
+                    return bad;
+                }
+                let c = args.remove(0);
+                let t = match &c.ty {
+                    Type::Chan(t) => (**t).clone(),
+                    Type::Err => return bad,
+                    t => {
+                        let t = t.show();
+                        self.error(pos, "E012", format!("{} needs a channel, got {}", name, t), "create one with `make(chan T)`");
+                        return bad;
+                    }
+                };
+                match name {
+                    "send" => {
+                        let mut v = args.pop().unwrap();
+                        lit_to_float(&mut v, &t);
+                        self.want(&v, &t, "value sent");
+                        let [d, defs] = self.copy_args(&t, pos);
+                        let here = self.here(pos);
+                        Some((EK::Call("__chan_send".into(), vec![c, v, d, defs, here]), Type::Void))
+                    }
+                    "close" => Some((EK::Call("__chan_close".into(), vec![c]), Type::Void)),
+                    _ => {
+                        if !fok {
+                            self.error(pos, "E020", "the error of 'recv' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `recv(...)?`");
+                        }
+                        let [d, defs] = self.copy_args(&t, pos);
+                        Some((EK::Call("__chan_recv".into(), vec![c, d, defs]), t))
+                    }
+                }
+            }
+            _ => None,
+        }
+    }
+
     fn call(&mut self, name: String, mut args: Vec<Expr>, pos: Pos, fok: bool) -> (EK, Type) {
         for a in args.iter_mut() {
             self.expr(a);
@@ -1539,6 +1726,12 @@ impl Checker {
             let d = Expr::typed(EK::Str(self.desc(&xs.ty).into_bytes()), pos, Type::Str);
             let defs = Expr::typed(EK::Str(self.defs().into_bytes()), pos, Type::Str);
             return (EK::Call("__list_has".into(), vec![xs, v, d, defs]), Type::Bool);
+        }
+        // Threads and channels. A program may define functions with these names; its own win.
+        if !known || name == "#recv" {
+            if let Some(r) = self.thread_builtin(&name, &mut args, pos, fok) {
+                return r;
+            }
         }
         match name.as_str() {
             "print" | "println" => {
@@ -1755,7 +1948,7 @@ impl Checker {
                 return bad;
             }
             let t = match name.as_str() {
-                "__ld" | "__ldb" | "__addr" | "__tid" | "__call2" | "__syscall" => Type::Int,
+                "__ld" | "__ldb" | "__addr" | "__tid" | "__call2" | "__callf" | "__syscall" => Type::Int,
                 "__as_float" => Type::Float,
                 "__as_str" | "__take_str" => Type::Str,
                 "__as_bytes" | "__take_bytes" => Type::Slice(Box::new(Type::Byte)),

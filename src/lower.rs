@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 /// Type ids with a fixed meaning for the runtime's `__free`.
 pub const TID_REF_LIST: u32 = 1;
-pub const FIRST_USER_TID: usize = 3;
+pub const FIRST_USER_TID: usize = 4;
 
 /// Some(nullable) when values of this type are reference counted.
 pub fn counted(t: &Type) -> Option<bool> {
@@ -837,6 +837,15 @@ impl<'a, 'c> Lower<'a, 'c> {
                 self.emit(if name == "__fill" { Inst::Fill(a, b, c) } else { Inst::Copy(a, b, c) });
                 Val::I(0)
             }
+            // Calls a fallible function address with one word argument: __callf(f, a) returns the
+            // error, 0 when there is none.
+            "__callf" => {
+                let f = self.expr(&args[0]);
+                let a = self.expr(&args[1]);
+                let e = self.tmp();
+                self.emit(Inst::Call { dst: None, err: Some(e), f: Callee::Value(f), args: vec![a] });
+                Val::V(e)
+            }
             // Calls a function address with two word arguments: __call2(f, a, b).
             "__call2" => {
                 let f = self.expr(&args[0]);
@@ -1312,7 +1321,7 @@ fn effects(body: &[Stmt], index: &HashMap<&str, usize>, own: &dyn Fn(usize) -> b
                 if !matches!(args.first().map(|a| &a.kind), Some(EK::Local(s)) if own(*s)) {
                     fx.direct = true;
                 }
-            } else if name == "__call2" {
+            } else if name == "__call2" || name == "__callf" {
                 fx.unknown = true;
             } else if let Some(i) = index.get(name.as_str()) {
                 fx.calls.push(*i);

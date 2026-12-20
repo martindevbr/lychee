@@ -3,8 +3,6 @@
 // Everything goes through raw system calls: __syscall(number, six arguments) returns the
 // result of the kernel, which is a negative error number on failure.
 
-// Stack pointer at process start, saved by the entry code: argc, argv, 0, envp, 0.
-global __sp0 int
 global __scr int
 
 // ---- globals of a thread ----
@@ -263,4 +261,101 @@ fn __os_shutdown(s int) {
 
 fn __os_sock_close(s int) {
 	__syscall(3, s, 0, 0, 0, 0, 0)
+}
+
+// ---- threads, used by spawn, wait and channels in the prelude ----
+
+// Placeholders: the compiler supplies the machine code (see the comments in src/x64.rs).
+fn __clone(flags int, stack int, tid int, entry fn(int)) int { return 0 }
+fn __exit_thread(stack int, size int) { }
+
+// Starts a thread at __thread_entry with the record t, on a stack of 8 MB that the kernel
+// commits as it is touched, with a page at the bottom that faults on overflow.
+// CLONE_VM FS FILES SIGHAND THREAD SYSVSEM, PARENT_SETTID and CHILD_CLEARTID: the kernel
+// writes the thread id at t + 80, and clears it and wakes waiters when the thread ends.
+fn __os_thread(t int) bool {
+	size := 8388608
+	// mmap: read and write, private, anonymous, stack, no reserve
+	base := __syscall(9, 0, size, 3, 147490, -1, 0)
+	if base < 0 { return false }
+	__syscall(10, base, 4096, 0, 0, 0, 0)
+	__st(t + 88, base)
+	__st(t + 96, size)
+	top := base + size - 16
+	__st(top, t)
+	return __clone(3477248, top, t + 80, __thread_entry) > 0
+}
+
+// Waits until the kernel has cleared the thread id of record t (FUTEX_WAIT).
+fn __os_join(t int) {
+	while true {
+		v := __ld(t + 80) & 4294967295
+		if v == 0 { return }
+		__syscall(202, t + 80, 0, v, 0, 0, 0)
+	}
+}
+
+// Unmaps the thread's own stack and ends the thread.
+fn __os_thread_end(t int) {
+	__exit_thread(__ld(t + 88), __ld(t + 96))
+}
+
+// A lock is a futex word: 0 free, 1 taken, 2 taken with waiters (Drepper, "Futexes are tricky").
+fn __os_lock(p int) {
+	c := __cas(p, 0, 1)
+	if c == 0 { return }
+	if c != 2 { c = __xchg(p, 2) }
+	while c != 0 {
+		__syscall(202, p, 128, 2, 0, 0, 0)
+		c = __xchg(p, 2)
+	}
+}
+
+fn __os_unlock(p int) {
+	if __xadd(p, -1) != 1 {
+		__st(p, 0)
+		__syscall(202, p, 129, 1, 0, 0, 0)
+	}
+}
+
+// A condition is a futex word counting wakes. Releases the lock, waits for a wake on cv,
+// takes the lock again (marked as having waiters, since others may wait for it too).
+fn __os_wait(cv int, lock int) {
+	seq := __ld(cv) & 4294967295
+	__os_unlock(lock)
+	__syscall(202, cv, 128, seq, 0, 0, 0)
+	c := __xchg(lock, 2)
+	while c != 0 {
+		__syscall(202, lock, 128, 2, 0, 0, 0)
+		c = __xchg(lock, 2)
+	}
+}
+
+fn __os_wake(cv int) {
+	__xadd(cv, 1)
+	__syscall(202, cv, 129, 1, 0, 0, 0)
+}
+
+fn __os_wake_all(cv int) {
+	__xadd(cv, 1)
+	__syscall(202, cv, 129, 2147483647, 0, 0, 0)
+}
+
+// Processors in the affinity mask of the process (sched_getaffinity).
+fn __os_cpus() int {
+	buf := make([]byte, 128)
+	n := __syscall(204, 0, 128, __buf(__addr(buf)), 0, 0, 0)
+	count := 0
+	for i in 0..max(n, 0) {
+		b := int(buf[i])
+		while b != 0 {
+			count += b & 1
+			b = b >> 1
+		}
+	}
+	return count
+}
+
+fn __os_unpages(p int, size int) {
+	__syscall(11, p, size, 0, 0, 0, 0)
 }

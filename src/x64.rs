@@ -420,7 +420,7 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
     }
     // A Linux process starts with argc, argv and envp at rsp, which is a multiple of 16 there.
     // Keep that address for the library, then match the alignment of a Windows entry.
-    if let Some(i) = prog.globals.iter().position(|v| v.0 == "__sp0") {
+    if let (true, Some(i)) = (linux, prog.globals.iter().position(|v| v.0 == "__sp0")) {
         let at = a.rip(0x89, RSP);
         a.data_fix.push((at, g.global_off[i]));
         a.alu_i(5, RSP, 8);

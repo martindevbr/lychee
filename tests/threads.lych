@@ -1,0 +1,204 @@
+// Threads and channels: spawn, wait, send, recv, close, for over a channel, and the copies
+// that carry values between threads. `lychee test` adds the objects that threads leaked to
+// its leak report, so every test here also checks that each thread frees what it allocates.
+
+enum Shape {
+	Circle(float)
+	Rect(float, float)
+	Dot
+}
+
+struct Box {
+	name str
+	tags []str
+	sizes map[str]int
+	shape Shape
+	parent ?Box
+	data []byte
+	ratio float
+	ok bool
+}
+
+struct Part {
+	lo int
+	hi int
+	out chan int
+}
+
+struct Echo {
+	inbox chan Box
+	outbox chan Box
+}
+
+fn sum_part(p Part) {
+	total := 0
+	for i in p.lo..p.hi { total += i }
+	send(p.out, total)
+}
+
+fn echo(e Echo) {
+	for b in e.inbox { send(e.outbox, b) }
+	close(e.outbox)
+}
+
+fn sample() Box {
+	inner := Box{name: "inner", tags: ["x"], sizes: make(map[str]int), shape: Dot}
+	sizes := make(map[str]int)
+	sizes["a"] = 1
+	sizes["bb"] = 22
+	return Box{name: "outer", tags: ["one", "two", ""], sizes: sizes, shape: Rect(2.5, 4.0), parent: inner, data: bytes("hi\n"), ratio: 0.25, ok: true}
+}
+
+test "spawn passes a copy and wait joins" {
+	out := make(chan int)
+	t := spawn(sum_part, Part{lo: 0, hi: 1000, out: out})
+	wait(t)
+	assert recv(out)? == 499500
+}
+
+test "split a sum over threads" {
+	out := make(chan int)
+	n := 8
+	ts := make([]int, 0)
+	for i in 0..n { append(ts, spawn(sum_part, Part{lo: i * 100000, hi: (i + 1) * 100000, out: out})) }
+	total := 0
+	for i in 0..n { total += recv(out)? }
+	for t in ts { wait(t) }
+	assert total == 799999 * 800000 / 2
+}
+
+test "nested values arrive equal" {
+	e := Echo{inbox: make(chan Box), outbox: make(chan Box)}
+	t := spawn(echo, e)
+	b := sample()
+	send(e.inbox, b)
+	got := recv(e.outbox)?
+	assert got == b
+	assert got.parent == b.parent
+	assert str(got.shape) == "Rect(2.5, 4.0)"
+	assert got.sizes["bb"] == 22
+	close(e.inbox)
+	assert (recv(e.outbox) catch err { Box{name: err, shape: Dot} }).name == "channel closed"
+	wait(t)
+}
+
+test "a received value is a copy" {
+	c := make(chan []int)
+	xs := [1, 2, 3]
+	send(c, xs)
+	ys := recv(c)?
+	append(ys, 4)
+	ys[0] = 9
+	assert xs == [1, 2, 3]
+	assert ys == [9, 2, 3, 4]
+}
+
+test "for over a channel stops when it is closed" {
+	c := make(chan str)
+	for w in ["a", "b", "c"] { send(c, w) }
+	close(c)
+	got := make([]str, 0)
+	for w in c { append(got, w) }
+	assert got == ["a", "b", "c"]
+	assert (recv(c) or "none") == "none"
+}
+
+fn worker(w Work) {
+	for n in w.jobs { send(w.results, n * n) }
+}
+
+struct Work {
+	jobs chan int
+	results chan int
+}
+
+test "a pool of workers" {
+	w := Work{jobs: make(chan int), results: make(chan int)}
+	ts := make([]int, 0)
+	for i in 0..4 { append(ts, spawn(worker, w)) }
+	for n in 1..101 { send(w.jobs, n) }
+	close(w.jobs)
+	total := 0
+	for i in 0..100 { total += recv(w.results)? }
+	for t in ts { wait(t) }
+	assert total == 338350
+}
+
+struct Flood {
+	id int
+	count int
+	out chan str
+}
+
+fn flood(f Flood) {
+	for i in 0..f.count { send(f.out, "${f.id}:${i}") }
+}
+
+test "stress: many threads, many messages" {
+	out := make(chan str)
+	n := 32
+	per := 500
+	ts := make([]int, 0)
+	for i in 0..n { append(ts, spawn(flood, Flood{id: i, count: per, out: out})) }
+	seen := make(map[str]int)
+	for i in 0..n * per {
+		m := recv(out)?
+		seen[m] = (seen[m] or 0) + 1
+	}
+	for t in ts { wait(t) }
+	assert len(seen) == n * per
+	assert seen["31:499"] == 1
+}
+
+fn relay(c chan chan int) {
+	inner := recv(c) catch e { return }
+	send(inner, 42)
+}
+
+test "a channel sent through a channel" {
+	c := make(chan chan int)
+	t := spawn(relay, c)
+	reply := make(chan int)
+	send(c, reply)
+	assert recv(reply)? == 42
+	wait(t)
+}
+
+fn spin() {
+	x := 0
+	for i in 0..1000 { x += i }
+}
+
+test "threads without an argument, started and joined many times" {
+	for round in 0..50 {
+		ts := make([]int, 0)
+		for i in 0..8 { append(ts, spawn(spin)) }
+		for t in ts { wait(t) }
+	}
+	assert cpus() >= 1
+}
+
+fn twice(x int) int {
+	return x * 2
+}
+
+struct Calc {
+	f fn(int) int
+	x int
+	out chan int
+}
+
+fn apply_calc(c Calc) {
+	send(c.out, c.f(c.x))
+}
+
+test "function values cross threads" {
+	out := make(chan int)
+	wait(spawn(apply_calc, Calc{f: twice, x: 21, out: out}))
+	assert recv(out)? == 42
+}
+
+test "unread messages are freed with the channel" {
+	c := make(chan []str)
+	for i in 0..10 { send(c, ["a", "b"]) }
+}

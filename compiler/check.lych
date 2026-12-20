@@ -387,6 +387,8 @@ struct PxCk {
 	edge_pos []int
 	defs str
 	has_defs bool
+	// type id of every struct and enum, as the code generator numbers them
+	tids map[str]int
 }
 
 struct PxCheckOut {
@@ -399,7 +401,7 @@ fn ck_builtins() []str {
 }
 
 fn ck_intrinsics() []str {
-	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__syscall"]
+	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__callf", "__syscall"]
 }
 
 fn ck_error(c PxCk, pos int, code str, msg str, fix str) {
@@ -478,6 +480,7 @@ fn ck_type(c PxCk, t PxType) int {
 		TyList(e) { return tt_list(c.tt, ck_type(c, e)) }
 		TyOpt(e) { return tt_opt(c.tt, ck_type(c, e)) }
 		TyMap(k, v) { return tt_map(c.tt, ck_type(c, k), ck_type(c, v)) }
+		TyChan(e) { return tt_chan(c.tt, ck_type(c, e)) }
 		TyFn(ps, r, fallible) {
 			ids := make([]int, 0)
 			for p in ps { append(ids, ck_type(c, p)) }
@@ -507,6 +510,8 @@ fn ck_valid_type(c PxCk, t int, pos int, ext bool) {
 	} else if k == TYK_FN {
 		for p in tt.params[t] { ck_valid_type(c, p, pos, false) }
 		if tt.a[t] != TY_VOID { ck_valid_type(c, tt.a[t], pos, false) }
+	} else if k == TYK_CHAN {
+		ck_valid_type(c, tt.a[t], pos, false)
 	} else if k == TYK_MAP {
 		if tt.a[t] != TY_INT && tt.a[t] != TY_STR { ck_error(c, pos, "E014", "map keys must be int or str, not ${ck_show(c, tt.a[t])}", "use `map[str]V` or `map[int]V`") }
 		ck_valid_type(c, tt.b[t], pos, false)
@@ -738,7 +743,53 @@ fn ck_desc(c PxCk, t int) str {
 	if k == TYK_MAP { return "{${ck_desc(c, tt.a[t])}${ck_desc(c, tt.b[t])}" }
 	if k == TYK_OPT { return "?${ck_desc(c, tt.a[t])}" }
 	if k == TYK_NAMED { return "@${tt.name[t]};" }
+	if k == TYK_CHAN { return "c" }
 	return "i"
+}
+
+// Layout of the structs and enums that a value of type t can contain, for the copies made
+// by `spawn` and `send`: "Name=S<type id>;T,T," or "Name=E<type id>;T,T,|T,|", one per line.
+fn ck_copy_defs(c PxCk, t int) str {
+	tt := c.tt
+	seen := make([]str, 0)
+	work := [t]
+	out := make([]byte, 0)
+	append(out, 10)
+	while len(work) > 0 {
+		x := work[len(work) - 1]
+		remove(work, len(work) - 1)
+		k := tt.kind[x]
+		if k == TYK_LIST || k == TYK_OPT || k == TYK_CHAN {
+			append(work, tt.a[x])
+		} else if k == TYK_MAP {
+			append(work, tt.a[x])
+			append(work, tt.b[x])
+		} else if k == TYK_NAMED && !contains(seen, tt.name[x]) {
+			n := tt.name[x]
+			append(seen, n)
+			tid := c.tids[n] or 0
+			if has(c.structs, n) {
+				i := c.structs[n]
+				push(out, "${n}=S${tid};")
+				for ft in c.s_ftys[i] {
+					push(out, "${ck_desc(c, ft)},")
+					append(work, ft)
+				}
+			} else if has(c.enums, n) {
+				i := c.enums[n]
+				push(out, "${n}=E${tid};")
+				for tys in c.e_tys[i] {
+					for vt in tys {
+						push(out, "${ck_desc(c, vt)},")
+						append(work, vt)
+					}
+					push(out, "|")
+				}
+			}
+			append(out, 10)
+		}
+	}
+	return str(out)
 }
 
 // Layout of every struct and enum, one per line, for `__show`.
@@ -781,7 +832,7 @@ fn ck_to_str(c PxCk, e PxTE) PxTE {
 	if t == TY_BOOL { return te_call("__btoa", [e], TY_STR, pos) }
 	if t == TY_FLOAT { return te_call("__ftoa", [e], TY_STR, pos) }
 	if tt_is_list(tt, t) && tt.a[t] == TY_BYTE { return te_call("__bstr", [e], TY_STR, pos) }
-	if tt_is_list(tt, t) || tt_is_map(tt, t) || tt_is_opt(tt, t) || tt_is_named(tt, t) {
+	if tt_is_list(tt, t) || tt_is_map(tt, t) || tt_is_opt(tt, t) || tt_is_named(tt, t) || tt_is_chan(tt, t) {
 		// Any other value prints through a runtime walk guided by a type descriptor.
 		return te_call("__show", [e, te_str(ck_desc(c, t), pos), te_int(0, pos), te_str(ck_defs(c), pos)], TY_STR, pos)
 	}
@@ -1058,7 +1109,7 @@ fn ck_ident(c PxCk, name str, pos int) PxTE {
 	fname := ck_resolve(c, name)
 	if has(c.sigs, fname) {
 		sig := c.sigs[fname]
-		if !sig.ext && !starts_with(fname, "__") {
+		if !sig.ext && (!starts_with(fname, "__") || ck_trusted(c)) {
 			ret := sig.ret
 			if ret == TY_I32 { ret = TY_INT }
 			return te_at(TeFuncRef(fname), tt_fn(c.tt, sig.ptys, ret, sig.fallible), pos)
@@ -1091,6 +1142,7 @@ fn ck_make(c PxCk, t int, un PxU, pos int) PxTE {
 	ck_valid_type(c, t, pos, false)
 	n := ck_expr(c, un)
 	ck_want(c, n, TY_INT, "length")
+	if tt_is_chan(tt, t) { return te_call("__chan_new", [], t, pos) }
 	if tt_is_map(tt, t) {
 		kind := 0
 		if tt.a[t] == TY_STR { kind = 1 }
@@ -1102,7 +1154,7 @@ fn ck_make(c PxCk, t int, un PxU, pos int) PxTE {
 	if tt_is_list(tt, t) {
 		elem = tt.a[t]
 	} else {
-		ck_error(c, pos, "E012", "make needs a list or map type", "write `make([]int, n)` or `make(map[str]int)`")
+		ck_error(c, pos, "E012", "make needs a list, map or channel type", "write `make([]int, n)`, `make(map[str]int)` or `make(chan int)`")
 	}
 	zero := false
 	match n.k {
@@ -1380,6 +1432,87 @@ fn ck_list_fn(c PxCk, base str, e int) str {
 	return "${base}8"
 }
 
+// `spawn(f, value)`, `wait(t)`, `send(c, value)`, `recv(c)` and `close(c)`. The values cross
+// to another thread as copies, built by `__pack` and `__unpack` from a type descriptor.
+fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
+	tt := c.tt
+	if name == "spawn" {
+		if len(args) == 0 || len(args) > 2 {
+			ck_error(c, pos, "E013", "spawn takes a function and at most one value, got ${len(args)} argument(s)", "usage: spawn(f, value); put several values in a struct")
+			return ck_bad(pos)
+		}
+		f := args[0]
+		if f.ty == TY_ERR { return ck_bad(pos) }
+		if !tt_is_fn(tt, f.ty) {
+			ck_error(c, pos, "E012", "spawn needs a function, got ${ck_show(c, f.ty)}", "pass a function by its name: `spawn(work, value)`")
+			return ck_bad(pos)
+		}
+		if tt.a[f.ty] != TY_VOID {
+			ck_error(c, pos, "E012", "spawn needs a function that returns nothing, got ${ck_show(c, f.ty)}", "send the result back through a channel: pass a `chan T` to the function and call `send(c, result)`")
+			return ck_bad(pos)
+		}
+		ps := tt.params[f.ty]
+		if len(ps) != len(args) - 1 || len(ps) > 1 {
+			fix := "write `spawn(f, value)`"
+			if len(ps) > 1 {
+				fix = "give the function one parameter, a struct that holds the values"
+			} else if len(ps) == 0 {
+				fix = "write `spawn(f)` for a function without parameters"
+			}
+			ck_error(c, pos, "E013", "spawn passes ${len(args) - 1} value(s), but the function takes ${len(ps)}", fix)
+			return ck_bad(pos)
+		}
+		kind := 0
+		if tt.fallible[f.ty] { kind = 2 }
+		arg := te_int(0, pos)
+		at := TY_INT
+		if len(args) == 2 {
+			at = ps[0]
+			arg = ck_lit_to_float(c, args[1], at)
+			ck_want(c, arg, at, "value passed to the thread")
+			kind = kind | 1
+			if tt_counted(tt, at) { kind = kind | 4 }
+		}
+		return te_call("__spawn", [f, arg, te_int(kind, pos), te_str(ck_desc(c, at), pos), te_str(ck_copy_defs(c, at), pos)], TY_INT, pos)
+	}
+	if name == "wait" {
+		if len(args) != 1 {
+			ck_error(c, pos, "E013", "wait takes 1 argument(s), got ${len(args)}", "usage: wait(thread), with the number that spawn returned")
+			return ck_bad(pos)
+		}
+		ck_want(c, args[0], TY_INT, "thread")
+		return te_call("__wait", [args[0], ck_here(c, pos)], TY_VOID, pos)
+	}
+	if name != "send" && name != "recv" && name != "#recv" && name != "close" { return none }
+	n := 1
+	usage := "recv(channel)"
+	if name == "send" {
+		n = 2
+		usage = "send(channel, value)"
+	} else if name == "close" {
+		usage = "close(channel)"
+	}
+	if len(args) != n {
+		ck_error(c, pos, "E013", "${name} takes ${n} argument(s), got ${len(args)}", "usage: ${usage}")
+		return ck_bad(pos)
+	}
+	ch := args[0]
+	if ch.ty == TY_ERR { return ck_bad(pos) }
+	if !tt_is_chan(tt, ch.ty) {
+		ck_error(c, pos, "E012", "${name} needs a channel, got ${ck_show(c, ch.ty)}", "create one with `make(chan T)`")
+		return ck_bad(pos)
+	}
+	t := tt.a[ch.ty]
+	if name == "send" {
+		v := ck_lit_to_float(c, args[1], t)
+		ck_want(c, v, t, "value sent")
+		return te_call("__chan_send", [ch, v, te_str(ck_desc(c, t), pos), te_str(ck_copy_defs(c, t), pos), ck_here(c, pos)], TY_VOID, pos)
+	}
+	if name == "close" { return te_call("__chan_close", [ch], TY_VOID, pos) }
+	if !fok { ck_error(c, pos, "E020", "the error of 'recv' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `recv(...)?`") }
+	return te_call("__chan_recv", [ch, te_str(ck_desc(c, t), pos), te_str(ck_copy_defs(c, t), pos)], t, pos)
+}
+
 fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 	tt := c.tt
 	// A local variable holding a function is called like a function.
@@ -1410,6 +1543,10 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 		d := te_str(ck_desc(c, first), pos)
 		defs := te_str(ck_defs(c), pos)
 		return te_call("__list_has", [args[0], v, d, defs], TY_BOOL, pos)
+	}
+	// Threads and channels. A program may define functions with these names; its own win.
+	if !known || name == "#recv" {
+		if r := ck_thread_builtin(c, name, args, pos, fok) { return r }
 	}
 	if name == "print" || name == "println" {
 		// Several values print separated by spaces; none prints an empty line.
@@ -1562,7 +1699,7 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			return ck_bad(pos)
 		}
 		t := TY_VOID
-		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__tid" || name == "__call2" || name == "__syscall" {
+		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__tid" || name == "__call2" || name == "__callf" || name == "__syscall" {
 			t = TY_INT
 		} else if name == "__as_float" {
 			t = TY_FLOAT
@@ -1939,6 +2076,18 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 fn ck_for_each(c PxCk, idx str, var_name str, u PxU, body []PxUS, pos int) PxTS {
 	tt := c.tt
 	e := ck_expr(c, u)
+	if tt_is_chan(tt, e.ty) {
+		// `for v in c { body }` receives until the channel is closed and empty:
+		// `if true { ch := c; while true { v := recv(ch) catch e { break }; body } }`.
+		if idx != "" { ck_error(c, pos, "E012", "a channel has no index", "write `for v in channel { }`") }
+		get := PxU{k: UCall("#recv", [PxU{k: UIdent("#ch"), pos: pos}]), pos: pos}
+		first := PxUS{k: UsLet(var_name, none, PxU{k: UCatch(get, "#e", [PxUS{k: UsBreak, pos: pos}]), pos: pos}), pos: pos}
+		inner := [first]
+		for st in body { append(inner, st) }
+		lp := PxUS{k: UsWhile(PxU{k: UBool(true), pos: pos}, inner), pos: pos}
+		bind := PxUS{k: UsLet("#ch", none, u), pos: pos}
+		return ck_stmt(c, PxUS{k: UsIf(PxU{k: UBool(true), pos: pos}, [bind, lp], []), pos: pos})
+	}
 	slots := [0, 0, 0]
 	if tt_is_map(tt, e.ty) {
 		k := tt.a[e.ty]
@@ -2220,12 +2369,14 @@ fn ck_upper(s str) bool {
 }
 
 fn ck_new(prog PxProgram) PxCk {
-	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: make([]map[str]int, 0), slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0)}
+	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: make([]map[str]int, 0), slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tids: make(map[str]int)}
 }
 
 fn px_check(prog PxProgram) PxCheckOut {
 	c := ck_new(prog)
 	tt := c.tt
+	for i, s in prog.structs { c.tids[s.name] = 4 + i }
+	for i, e in prog.enums { c.tids[e.name] = 4 + len(prog.structs) + i }
 	out := PxTProg{types: tt, funcs: make([]PxTFunc, 0), structs: make([]PxTStruct, 0), enums: make([]PxTEnum, 0), const_names: make([]str, 0), const_vals: make([]PxTE, 0), global_names: make([]str, 0), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted}
 	for s in prog.structs {
 		c.file = s.file
