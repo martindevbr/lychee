@@ -126,7 +126,7 @@ extern "kernel32.dll" "SetFilePointer" fn __seek(h int, lo int, hi int, method i
 // Opens a file and returns its handle, or -1. Mode 0 reads, 1 creates or truncates
 // for writing, 2 writes at the end and creates the file when missing.
 fn __os_open(path str, mode int) int {
-	if mode == 0 { return __create_file(path, 0x80000000, 1, 0, 3, 128, 0) }
+	if mode == 0 { return __create_file(path, 0x80000000, 3, 0, 3, 128, 0) }
 	if mode == 1 { return __create_file(path, 0x40000000, 0, 0, 2, 128, 0) }
 	h := __create_file(path, 0x40000000, 0, 0, 4, 128, 0)
 	if h != -1 { __seek(h, 0, 0, 2) }
@@ -248,4 +248,74 @@ fn __os_shutdown(s int) {
 
 fn __os_sock_close(s int) {
 	__closesocket(s)
+}
+
+// ---- positional file access, used by std/db ----
+
+extern "kernel32.dll" "WriteFile" fn __write_file_at(h int, buf int, n int, got ptr, ov int) int
+extern "kernel32.dll" "FlushFileBuffers" fn __flush_file(h int) int
+extern "kernel32.dll" "SetFilePointerEx" fn __seek_ex(h int, dist int, out int, method int) int
+extern "kernel32.dll" "SetEndOfFile" fn __set_eof(h int) int
+
+global __ovl int
+
+// An OVERLAPPED block that carries the file offset of one read or write.
+fn __overlapped(off int) int {
+	if __ovl == 0 { __ovl = __chunk(32) }
+	__fill(__ovl, 32, 0)
+	__st(__ovl + 16, off)
+	return __ovl
+}
+
+extern "kernel32.dll" "LockFileEx" fn __lock_file(h int, flags int, reserved int, lo int, hi int, ov int) int
+
+// Opens a file for reading and writing, creating it when missing, and locks one byte far
+// past its end (LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY) so a second open of
+// this kind fails while the handle lives. Plain reads of the file still work. Returns the
+// handle, or -1.
+fn __os_open_excl(path str) int {
+	h := __create_file(path, 0xC0000000, 3, 0, 4, 128, 0)
+	if h == -1 { return -1 }
+	if __lock_file(h, 3, 0, 1, 0, __overlapped(4611686018427387904)) == 0 {
+		__close_handle(h)
+		return -1
+	}
+	return h
+}
+
+// Reads up to n bytes at offset off. Returns the count, less at the end of the file.
+fn __os_pread(h int, p int, n int, off int) int {
+	done := 0
+	got := __scratch()
+	while done < n {
+		if __read_file(h, p + done, n - done, got, __overlapped(off + done)) == 0 { return done }
+		k := __ld(got) & 4294967295
+		if k == 0 { return done }
+		done += k
+	}
+	return done
+}
+
+// Writes n bytes at offset off. Returns true when all were written.
+fn __os_pwrite(h int, p int, n int, off int) bool {
+	done := 0
+	got := __scratch()
+	while done < n {
+		if __write_file_at(h, p + done, n - done, got, __overlapped(off + done)) == 0 { return false }
+		k := __ld(got) & 4294967295
+		if k == 0 { return false }
+		done += k
+	}
+	return true
+}
+
+// Waits until the data written to the file is on the disk.
+fn __os_sync(h int) bool {
+	return __flush_file(h) != 0
+}
+
+// Sets the length of the file.
+fn __os_truncate(h int, size int) bool {
+	if __seek_ex(h, size, 0, 0) == 0 { return false }
+	return __set_eof(h) != 0
 }

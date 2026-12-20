@@ -1,0 +1,1508 @@
+// Embedded database in one file, with a write-ahead log. import "std/db"
+//
+// Storage: a B+tree of 4096-byte pages in the file at `path`. Page 0 holds the meta data
+// (root page, page count, head of the free page list). Leaf pages hold keys and values;
+// a value too large for a leaf goes to a chain of overflow pages. Branch pages hold keys
+// and child page numbers: child i holds the keys from key i-1 (included) to key i.
+//
+// Crash safety: a commit appends one record with the image of every changed page to
+// `path-wal`, waits for the disk (fsync), then writes the pages into the main file. When
+// the log passes 4 MB the main file is synced and the log starts again. Opening a database
+// replays every complete record of the log, so a crash at any point leaves either the old
+// or the new state of each transaction. A record is complete when its checksum matches.
+//
+// Memory: page images as they are on disk sit in a frame cache of __DB_FRAMES pages,
+// replaced by the clock method. Lookups binary-search those images in place. A page that
+// is changed is decoded into a DbNode; changed pages stay in memory until the commit, and
+// clean decoded leaves are dropped when there are more than __DB_NODES of them.
+//
+// Keys of the tree start with one byte that says what they are:
+//   u<key>                          a key of db_put
+//   r<table> 0 <id, 8 bytes>        a row, its fields encoded by __db_enc_row
+//   i<table> 0 <field> 0 <value> <id>   an index entry, value encoded by __db_enc_val
+//   m seq 0 <table>                 the last id given in a table
+//   m idx 0 <table>                 the indexed fields of a table, separated by 0 bytes
+//
+// Page layouts (numbers little-endian):
+//   leaf      kind 1, count u16 at 2, slots u16 from 8, cells: key length u16, value
+//             length u32 (top bit set: in overflow pages), key, value or (page u32, length u32)
+//   branch    kind 2, count u16 at 2, first child u32 at 8, slots u16 from 12,
+//             cells: key length u16, key, child u32 (the child after the key)
+//   overflow  kind 3, data length u16 at 2, next page u32 at 4, data from 8 (4088 bytes)
+//   free      kind 4, next free page u32 at 4
+
+const __DB_FRAMES = 4095
+const __DB_NODES = 1024
+const __DB_MAX_KEY = 1000
+const __DB_LOG_LIMIT = 4194304
+const __DB_IDX_TEXT = 400
+
+// One page, decoded. kind: 1 leaf, 2 branch, 3 overflow, 4 free.
+struct DbNode {
+	page int
+	kind int
+	keys []str
+	// Leaf: the values. A value kept in overflow pages is "" here and has its first page
+	// and length in ovf, as (page << 32) | length; ovf is 0 for a value kept in the leaf.
+	vals []str
+	ovf []int
+	// Branch: the children, one more than the keys.
+	kids []int
+	// Bytes the content takes in the page, header included.
+	size int
+	// Overflow and free pages: the next page of the chain, 0 at the end.
+	next int
+	// Overflow page: its part of the value.
+	data str
+	dirty bool
+}
+
+struct Db {
+	path str
+	fd int
+	wal int
+	salt int
+	walsize int
+	root int
+	npages int
+	free int
+	// Decoded pages by page number: every changed page and some clean ones.
+	nodes []?DbNode
+	loaded int
+	dirty []int
+	depth int
+	// root, npages and free when the transaction began, for db_rollback.
+	snap []int
+	// Frame cache: blocks of 63 page images, the page in each frame (0: none), the frame
+	// of each page plus one (0: none), the clock bits and the clock hand.
+	fblocks [][]byte
+	fpage []int
+	fslot []int
+	fref []int
+	hand int
+	// table -> indexed fields, filled when first needed.
+	idx map[str][]str
+	page []byte
+	open bool
+}
+
+struct DbItem {
+	key str
+	value str
+}
+
+struct Query {
+	table str
+	where str
+	eq ?str
+	min ?str
+	max ?str
+	prefix ?str
+	order str
+	desc bool
+	limit int
+	offset int
+}
+
+// A row from pairs of names and values: db_fields(["title", t, "done", "0"]).
+fn db_fields(pairs []str) map[str]str {
+	m := make(map[str]str)
+	i := 0
+	while i + 1 < len(pairs) {
+		m[pairs[i]] = pairs[i + 1]
+		i += 2
+	}
+	return m
+}
+
+// ---- bytes ----
+
+fn __db_w16(b int, v int) {
+	__stb(b, v & 255)
+	__stb(b + 1, (v >> 8) & 255)
+}
+
+fn __db_w32(b int, v int) {
+	__stb(b, v & 255)
+	__stb(b + 1, (v >> 8) & 255)
+	__stb(b + 2, (v >> 16) & 255)
+	__stb(b + 3, (v >> 24) & 255)
+}
+
+fn __db_r16(b int) int {
+	return __ldb(b) | (__ldb(b + 1) << 8)
+}
+
+fn __db_r32(b int) int {
+	return __ldb(b) | (__ldb(b + 1) << 8) | (__ldb(b + 2) << 16) | (__ldb(b + 3) << 24)
+}
+
+// A new string with the n bytes at address p.
+fn __db_str(p int, n int) str {
+	r := make([]byte, n)
+	__copy(__buf(__addr(r)), p, n)
+	return __as_str(r)
+}
+
+// Compares the n bytes at a with the m bytes at b, like __strcmp.
+fn __db_cmp(a int, n int, b int, m int) int {
+	k := min(n, m)
+	i := 0
+	while i < k {
+		x := __ldb(a + i)
+		y := __ldb(b + i)
+		if x != y { return x - y }
+		i += 1
+	}
+	return n - m
+}
+
+// 8 bytes, most significant first, so that byte order is number order for v >= 0.
+fn __db_be64(v int) str {
+	r := make([]byte, 8)
+	for i in 0..8 { r[i] = byte((v >> (56 - i * 8)) & 255) }
+	return __as_str(r)
+}
+
+fn __db_unbe64(s str, at int) int {
+	v := 0
+	for i in 0..8 { v = (v << 8) | s[at + i] }
+	return v
+}
+
+// Checksum of n bytes at p, n a multiple of 8, continuing from h.
+fn __db_sum(h int, p int, n int) int {
+	i := 0
+	while i < n {
+		h = (h ^ __ld(p + i)) * 1099511628211
+		h = h ^ ((h >> 29) & 34359738367)
+		i += 8
+	}
+	return h
+}
+
+// The smallest key greater than every key that starts with s, or "" when there is none.
+fn __db_after(s str) str {
+	b := bytes(s)
+	while len(b) > 0 {
+		last := b[len(b) - 1]
+		if last < 255 {
+			b[len(b) - 1] = byte(last + 1)
+			return str(b)
+		}
+		remove(b, len(b) - 1)
+	}
+	return ""
+}
+
+// ---- lists ----
+
+// Inserts v at position i, moving the elements after it.
+fn __db_ins_str(xs []str, i int, v str) {
+	append(xs, v)
+	b := __buf(__addr(xs))
+	j := len(xs) - 1
+	while j > i {
+		__st(b + j * 8, __ld(b + (j - 1) * 8))
+		j -= 1
+	}
+	__st(b + i * 8, __addr(v))
+}
+
+fn __db_ins_int(xs []int, i int, v int) {
+	append(xs, v)
+	b := __buf(__addr(xs))
+	j := len(xs) - 1
+	while j > i {
+		__st(b + j * 8, __ld(b + (j - 1) * 8))
+		j -= 1
+	}
+	__st(b + i * 8, v)
+}
+
+// Index of the first key >= k.
+fn __db_lower(keys []str, k str) int {
+	lo := 0
+	hi := len(keys)
+	while lo < hi {
+		mid := (lo + hi) >> 1
+		if __strcmp(keys[mid], k) < 0 { lo = mid + 1 } else { hi = mid }
+	}
+	return lo
+}
+
+// Index of the first key > k: in a branch, the child that holds k.
+fn __db_upper(keys []str, k str) int {
+	lo := 0
+	hi := len(keys)
+	while lo < hi {
+		mid := (lo + hi) >> 1
+		if __strcmp(keys[mid], k) <= 0 { lo = mid + 1 } else { hi = mid }
+	}
+	return lo
+}
+
+// ---- errors ----
+
+// Stops the program: a page could not be read or does not make sense.
+fn __db_die(db Db, what str) {
+	__eprint("db: ${what} in ${db.path}\n")
+	exit(3)
+}
+
+fn __db_check(db Db) {
+	if !db.open { __db_die(db, "database used after db_close") }
+}
+
+// ---- the frame cache ----
+
+fn __db_faddr(db Db, f int) int {
+	return __buf(__addr(db.fblocks[f / 63])) + (f % 63) * 4096
+}
+
+// Address of the image of page p as it is on disk, read into a frame when missing. The
+// address is good until the next call, which may reuse the frame.
+fn __db_frame(db Db, p int) int {
+	if p < len(db.fslot) {
+		s := db.fslot[p]
+		if s != 0 {
+			db.fref[s - 1] = 1
+			return __db_faddr(db, s - 1)
+		}
+	}
+	if p <= 0 || p >= db.npages { __db_die(db, "page ${p} out of range") }
+	f := len(db.fpage)
+	if f < __DB_FRAMES {
+		if f % 63 == 0 { append(db.fblocks, make([]byte, 63 * 4096)) }
+		append(db.fpage, 0)
+		append(db.fref, 0)
+	} else {
+		while db.fref[db.hand] == 1 {
+			db.fref[db.hand] = 0
+			db.hand = (db.hand + 1) % f
+		}
+		f = db.hand
+		db.hand = (f + 1) % len(db.fpage)
+		old := db.fpage[f]
+		if old != 0 { db.fslot[old] = 0 }
+		db.fpage[f] = 0
+	}
+	a := __db_faddr(db, f)
+	if __os_pread(db.fd, a, 4096, p * 4096) != 4096 { __db_die(db, "cannot read page ${p}") }
+	while len(db.fslot) <= p { append(db.fslot, 0) }
+	db.fslot[p] = f + 1
+	db.fpage[f] = p
+	db.fref[f] = 1
+	return a
+}
+
+// After a commit: the new image of a page goes into its frame, if it has one.
+fn __db_frame_update(db Db, p int, image int) {
+	if p < len(db.fslot) {
+		s := db.fslot[p]
+		if s != 0 { __copy(__db_faddr(db, s - 1), image, 4096) }
+	}
+}
+
+// ---- pages ----
+
+fn __db_leaf_cell(klen int, vlen int, ovf int) int {
+	if ovf != 0 { return 16 + klen }
+	return 8 + klen + vlen
+}
+
+fn __db_node_size(n DbNode) int {
+	if n.kind == 1 {
+		s := 8
+		for i, k in n.keys { s += __db_leaf_cell(len(k), len(n.vals[i]), n.ovf[i]) }
+		return s
+	}
+	s := 12
+	for k in n.keys { s += 8 + len(k) }
+	return s
+}
+
+fn __db_new_node(p int, kind int) DbNode {
+	return DbNode{page: p, kind: kind, keys: make([]str, 0), vals: make([]str, 0), ovf: make([]int, 0), kids: make([]int, 0)}
+}
+
+// Offset of cell i of the page at b, checked to lie inside the page.
+fn __db_cell(db Db, b int, first int, i int) int {
+	off := __db_r16(b + first + i * 2)
+	if off < first || off + 6 > 4096 { __db_die(db, "damaged page") }
+	return off
+}
+
+// Decodes the page image at b, which is page p.
+fn __db_decode(db Db, p int, b int) DbNode {
+	kind := __ldb(b)
+	n := __db_new_node(p, kind)
+	count := __db_r16(b + 2)
+	if kind == 1 {
+		size := 8
+		for i in 0..count {
+			at := __db_cell(db, b, 8, i)
+			kl := __db_r16(b + at)
+			vl := __db_r32(b + at + 2)
+			at += 6
+			if at + kl > 4096 { __db_die(db, "damaged page ${p}") }
+			append(n.keys, __db_str(b + at, kl))
+			at += kl
+			if vl & 2147483648 != 0 {
+				if at + 8 > 4096 { __db_die(db, "damaged page ${p}") }
+				append(n.vals, "")
+				append(n.ovf, (__db_r32(b + at) << 32) | __db_r32(b + at + 4))
+				size += 16 + kl
+			} else {
+				if at + vl > 4096 { __db_die(db, "damaged page ${p}") }
+				append(n.vals, __db_str(b + at, vl))
+				append(n.ovf, 0)
+				size += 8 + kl + vl
+			}
+		}
+		n.size = size
+	} else if kind == 2 {
+		append(n.kids, __db_r32(b + 8))
+		size := 12
+		for i in 0..count {
+			at := __db_cell(db, b, 12, i)
+			kl := __db_r16(b + at)
+			if at + 2 + kl + 4 > 4096 { __db_die(db, "damaged page ${p}") }
+			append(n.keys, __db_str(b + at + 2, kl))
+			append(n.kids, __db_r32(b + at + 2 + kl))
+			size += 8 + kl
+		}
+		n.size = size
+	} else if kind == 3 {
+		if count > 4088 { __db_die(db, "damaged page ${p}") }
+		n.next = __db_r32(b + 4)
+		n.data = __db_str(b + 8, count)
+	} else if kind == 4 {
+		n.next = __db_r32(b + 4)
+	} else {
+		__db_die(db, "damaged page ${p}")
+	}
+	return n
+}
+
+// Writes the page image of n at address b (4096 bytes).
+fn __db_encode(n DbNode, b int) {
+	__fill(b, 4096, 0)
+	__stb(b, n.kind)
+	count := len(n.keys)
+	if n.kind == 1 {
+		__db_w16(b + 2, count)
+		at := 8 + count * 2
+		for i, k in n.keys {
+			__db_w16(b + 8 + i * 2, at)
+			kl := len(k)
+			o := n.ovf[i]
+			__db_w16(b + at, kl)
+			if o != 0 {
+				__db_w32(b + at + 2, 2147483648)
+			} else {
+				__db_w32(b + at + 2, len(n.vals[i]))
+			}
+			at += 6
+			__copy(b + at, __buf(__addr(k)), kl)
+			at += kl
+			if o != 0 {
+				__db_w32(b + at, o >> 32)
+				__db_w32(b + at + 4, o & 4294967295)
+				at += 8
+			} else {
+				v := n.vals[i]
+				__copy(b + at, __buf(__addr(v)), len(v))
+				at += len(v)
+			}
+		}
+	} else if n.kind == 2 {
+		__db_w16(b + 2, count)
+		__db_w32(b + 8, n.kids[0])
+		at := 12 + count * 2
+		for i, k in n.keys {
+			__db_w16(b + 12 + i * 2, at)
+			kl := len(k)
+			__db_w16(b + at, kl)
+			__copy(b + at + 2, __buf(__addr(k)), kl)
+			at += 2 + kl
+			__db_w32(b + at, n.kids[i + 1])
+			at += 4
+		}
+	} else if n.kind == 3 {
+		d := n.data
+		__db_w16(b + 2, len(d))
+		__db_w32(b + 4, n.next)
+		__copy(b + 8, __buf(__addr(d)), len(d))
+	} else {
+		__db_w32(b + 4, n.next)
+	}
+}
+
+// Writes the meta page image at address b.
+fn __db_encode_meta(db Db, b int) {
+	__fill(b, 4096, 0)
+	magic := "LYCHDB01"
+	__copy(b, __buf(__addr(magic)), 8)
+	__st(b + 8, 4096)
+	__st(b + 16, db.root)
+	__st(b + 24, db.npages)
+	__st(b + 32, db.free)
+	__st(b + 40, __db_sum(7, b, 40))
+}
+
+// The decoded page if there is one: changed pages are only there.
+fn __db_cached(db Db, p int) ?DbNode {
+	if p < len(db.nodes) { return db.nodes[p] }
+	return none
+}
+
+// The page decoded, without keeping it: for reading.
+fn __db_view(db Db, p int) DbNode {
+	if c := __db_cached(db, p) { return c }
+	return __db_decode(db, p, __db_frame(db, p))
+}
+
+// The page decoded and kept: for changing.
+fn __db_node(db Db, p int) DbNode {
+	if c := __db_cached(db, p) { return c }
+	n := __db_decode(db, p, __db_frame(db, p))
+	while len(db.nodes) <= p { append(db.nodes, none) }
+	db.nodes[p] = n
+	db.loaded += 1
+	return n
+}
+
+// Marks a page as changed in this transaction.
+fn __db_touch(db Db, n DbNode) {
+	if n.dirty { return }
+	n.dirty = true
+	append(db.dirty, n.page)
+}
+
+// Drops clean decoded leaves when there are too many. Runs only between operations.
+fn __db_trim(db Db) {
+	if db.loaded <= __DB_NODES { return }
+	kept := 0
+	for i in 0..len(db.nodes) {
+		if c := db.nodes[i] {
+			if c.dirty || c.kind == 2 {
+				kept += 1
+			} else {
+				db.nodes[i] = none
+			}
+		}
+	}
+	db.loaded = kept
+}
+
+// Places a new decoded page, changed, in the cache.
+fn __db_place(db Db, n DbNode) {
+	p := n.page
+	while len(db.nodes) <= p { append(db.nodes, none) }
+	wasdirty := false
+	if o := db.nodes[p] {
+		wasdirty = o.dirty
+	} else {
+		db.loaded += 1
+	}
+	db.nodes[p] = n
+	n.dirty = true
+	if !wasdirty { append(db.dirty, p) }
+}
+
+// A new page of the given kind, taken from the free list or added at the end.
+fn __db_alloc(db Db, kind int) DbNode {
+	p := db.free
+	if p != 0 {
+		f := __db_view(db, p)
+		if f.kind != 4 { __db_die(db, "free list points to a used page ${p}") }
+		db.free = f.next
+	} else {
+		p = db.npages
+		db.npages += 1
+	}
+	n := __db_new_node(p, kind)
+	if kind == 1 { n.size = 8 }
+	if kind == 2 { n.size = 12 }
+	__db_place(db, n)
+	return n
+}
+
+// Puts page p on the free list.
+fn __db_free(db Db, p int) {
+	n := __db_new_node(p, 4)
+	n.next = db.free
+	__db_place(db, n)
+	db.free = p
+}
+
+// ---- overflow values ----
+
+// Stores a long value in a chain of overflow pages. Returns (first page << 32) | length.
+fn __db_ovf_write(db Db, v str) int {
+	n := len(v)
+	count := (n + 4087) / 4088
+	pages := make([]DbNode, 0)
+	for i in 0..count { append(pages, __db_alloc(db, 3)) }
+	for i in 0..count {
+		lo := i * 4088
+		pages[i].data = v[lo..min(n, lo + 4088)]
+		if i + 1 < count { pages[i].next = pages[i + 1].page }
+	}
+	return (pages[0].page << 32) | n
+}
+
+fn __db_ovf_read(db Db, o int) str {
+	n := o & 4294967295
+	out := make([]byte, n)
+	ob := __buf(__addr(out))
+	done := 0
+	p := o >> 32
+	while p != 0 && done < n {
+		if c := __db_cached(db, p) {
+			if c.kind != 3 || done + len(c.data) > n { __db_die(db, "damaged overflow chain at page ${p}") }
+			__copy(ob + done, __buf(__addr(c.data)), len(c.data))
+			done += len(c.data)
+			p = c.next
+		} else {
+			a := __db_frame(db, p)
+			k := __db_r16(a + 2)
+			if __ldb(a) != 3 || k > 4088 || done + k > n { __db_die(db, "damaged overflow chain at page ${p}") }
+			__copy(ob + done, a + 8, k)
+			done += k
+			p = __db_r32(a + 4)
+		}
+	}
+	if done != n { __db_die(db, "damaged overflow chain") }
+	return __as_str(out)
+}
+
+fn __db_ovf_free(db Db, o int) {
+	p := o >> 32
+	while p != 0 {
+		pg := __db_view(db, p)
+		if pg.kind != 3 { __db_die(db, "damaged overflow chain at page ${p}") }
+		next := pg.next
+		__db_free(db, p)
+		p = next
+	}
+}
+
+// ---- the tree ----
+
+fn __db_value(db Db, n DbNode, i int) str {
+	o := n.ovf[i]
+	if o != 0 { return __db_ovf_read(db, o) }
+	return n.vals[i]
+}
+
+// The value stored for key k. Pages that are not decoded are searched where they lie.
+fn __db_find(db Db, k str) ?str {
+	kb := __buf(__addr(k))
+	kl := len(k)
+	p := db.root
+	while true {
+		if c := __db_cached(db, p) {
+			if c.kind == 2 {
+				p = c.kids[__db_upper(c.keys, k)]
+			} else {
+				i := __db_lower(c.keys, k)
+				if i < len(c.keys) && c.keys[i] == k { return __db_value(db, c, i) }
+				return none
+			}
+		} else {
+			a := __db_frame(db, p)
+			kind := __ldb(a)
+			count := __db_r16(a + 2)
+			if kind == 2 {
+				lo := 0
+				hi := count
+				while lo < hi {
+					mid := (lo + hi) >> 1
+					at := a + __db_cell(db, a, 12, mid)
+					if __db_cmp(at + 2, __db_r16(at), kb, kl) <= 0 { lo = mid + 1 } else { hi = mid }
+				}
+				if lo == 0 {
+					p = __db_r32(a + 8)
+				} else {
+					at := a + __db_cell(db, a, 12, lo - 1)
+					p = __db_r32(at + 2 + __db_r16(at))
+				}
+			} else if kind == 1 {
+				lo := 0
+				hi := count
+				while lo < hi {
+					mid := (lo + hi) >> 1
+					at := a + __db_cell(db, a, 8, mid)
+					if __db_cmp(at + 6, __db_r16(at), kb, kl) < 0 { lo = mid + 1 } else { hi = mid }
+				}
+				if lo == count { return none }
+				at := a + __db_cell(db, a, 8, lo)
+				n := __db_r16(at)
+				if __db_cmp(at + 6, n, kb, kl) != 0 { return none }
+				vl := __db_r32(at + 2)
+				if vl & 2147483648 != 0 { return __db_ovf_read(db, (__db_r32(at + 6 + n) << 32) | __db_r32(at + 10 + n)) }
+				if at - a + 6 + n + vl > 4096 { __db_die(db, "damaged page ${p}") }
+				return __db_str(at + 6 + n, vl)
+			} else {
+				__db_die(db, "damaged page ${p}")
+			}
+		}
+	}
+	return none
+}
+
+// Stores k = v. The caller has begun a transaction.
+fn __db_set(db Db, k str, v str) {
+	path := make([]DbNode, 0)
+	idxs := make([]int, 0)
+	rightmost := true
+	n := __db_node(db, db.root)
+	while n.kind == 2 {
+		i := __db_upper(n.keys, k)
+		if i != len(n.keys) { rightmost = false }
+		append(path, n)
+		append(idxs, i)
+		n = __db_node(db, n.kids[i])
+	}
+	__db_touch(db, n)
+	o := 0
+	vv := v
+	if 8 + len(k) + len(v) > __DB_MAX_KEY {
+		o = __db_ovf_write(db, v)
+		vv = ""
+	}
+	i := __db_lower(n.keys, k)
+	if i < len(n.keys) && n.keys[i] == k {
+		old := n.ovf[i]
+		n.size -= __db_leaf_cell(len(k), len(n.vals[i]), old)
+		if old != 0 { __db_ovf_free(db, old) }
+		n.vals[i] = vv
+		n.ovf[i] = o
+		n.size += __db_leaf_cell(len(k), len(vv), o)
+	} else {
+		__db_ins_str(n.keys, i, k)
+		__db_ins_str(n.vals, i, vv)
+		__db_ins_int(n.ovf, i, o)
+		n.size += __db_leaf_cell(len(k), len(vv), o)
+	}
+	if n.size > 4096 { __db_split(db, path, idxs, n, rightmost && i == len(n.keys) - 1) }
+}
+
+// Splits a page that has grown past its size, and its parents when they grow past theirs.
+// At the right edge of the tree (keys added in order) the left part is kept full.
+fn __db_split(db Db, path []DbNode, idxs []int, n DbNode, at_end bool) {
+	while n.size > 4096 {
+		right := __db_alloc(db, n.kind)
+		sep := ""
+		count := len(n.keys)
+		if n.kind == 1 {
+			m := count - 1
+			if !at_end {
+				half := n.size / 2
+				acc := 8
+				m = 0
+				while m < count - 1 && acc < half {
+					acc += __db_leaf_cell(len(n.keys[m]), len(n.vals[m]), n.ovf[m])
+					m += 1
+				}
+				if m == 0 { m = 1 }
+			}
+			right.keys = n.keys[m..]
+			right.vals = n.vals[m..]
+			right.ovf = n.ovf[m..]
+			n.keys = n.keys[..m]
+			n.vals = n.vals[..m]
+			n.ovf = n.ovf[..m]
+			sep = right.keys[0]
+		} else {
+			m := count - 2
+			if !at_end {
+				half := n.size / 2
+				acc := 12
+				m = 0
+				while m < count - 2 && acc < half {
+					acc += 8 + len(n.keys[m])
+					m += 1
+				}
+				if m == 0 { m = 1 }
+			}
+			sep = n.keys[m]
+			right.keys = n.keys[m + 1..]
+			right.kids = n.kids[m + 1..]
+			n.keys = n.keys[..m]
+			n.kids = n.kids[..m + 1]
+		}
+		n.size = __db_node_size(n)
+		right.size = __db_node_size(right)
+		if len(path) == 0 {
+			root := __db_alloc(db, 2)
+			append(root.keys, sep)
+			append(root.kids, n.page)
+			append(root.kids, right.page)
+			root.size = 20 + len(sep)
+			db.root = root.page
+			return
+		}
+		parent := path[len(path) - 1]
+		pi := idxs[len(idxs) - 1]
+		remove(path, len(path) - 1)
+		remove(idxs, len(idxs) - 1)
+		__db_touch(db, parent)
+		__db_ins_str(parent.keys, pi, sep)
+		__db_ins_int(parent.kids, pi + 1, right.page)
+		parent.size += 8 + len(sep)
+		n = parent
+	}
+}
+
+// Removes key k. Returns false when it is not there. The caller has begun a transaction.
+fn __db_unset(db Db, k str) bool {
+	path := make([]DbNode, 0)
+	idxs := make([]int, 0)
+	n := __db_node(db, db.root)
+	while n.kind == 2 {
+		i := __db_upper(n.keys, k)
+		append(path, n)
+		append(idxs, i)
+		n = __db_node(db, n.kids[i])
+	}
+	i := __db_lower(n.keys, k)
+	if i >= len(n.keys) || n.keys[i] != k { return false }
+	__db_touch(db, n)
+	o := n.ovf[i]
+	n.size -= __db_leaf_cell(len(k), len(n.vals[i]), o)
+	if o != 0 { __db_ovf_free(db, o) }
+	remove(n.keys, i)
+	remove(n.vals, i)
+	remove(n.ovf, i)
+	if len(n.keys) > 0 || n.page == db.root { return true }
+	// An empty leaf leaves the tree, and so does a branch left without children.
+	__db_free(db, n.page)
+	while len(path) > 0 {
+		parent := path[len(path) - 1]
+		pi := idxs[len(idxs) - 1]
+		remove(path, len(path) - 1)
+		remove(idxs, len(idxs) - 1)
+		__db_touch(db, parent)
+		remove(parent.kids, pi)
+		if len(parent.keys) > 0 {
+			ki := max(pi - 1, 0)
+			parent.size -= 8 + len(parent.keys[ki])
+			remove(parent.keys, ki)
+		}
+		if len(parent.kids) > 0 {
+			// A root with one child gives its place to the child.
+			while parent.page == db.root && parent.kind == 2 && len(parent.kids) == 1 {
+				db.root = parent.kids[0]
+				__db_free(db, parent.page)
+				parent = __db_node(db, db.root)
+			}
+			return true
+		}
+		if parent.page == db.root {
+			parent.kind = 1
+			parent.size = 8
+			return true
+		}
+		__db_free(db, parent.page)
+	}
+	return true
+}
+
+// Appends to out the items with lo <= key < hi (hi "" for no end) under page p, in key
+// order or in reverse, until out holds `limit` items (0 for no limit). Returns true when
+// the walk is over: the limit is reached or a key past the range was seen.
+fn __db_walk(db Db, p int, lo str, hi str, rev bool, limit int, out []DbItem) bool {
+	n := __db_view(db, p)
+	if n.kind == 2 {
+		first := __db_upper(n.keys, lo)
+		last := len(n.keys)
+		if hi != "" { last = __db_upper(n.keys, hi) }
+		if rev {
+			c := last
+			while c >= first {
+				if __db_walk(db, n.kids[c], lo, hi, rev, limit, out) { return true }
+				c -= 1
+			}
+		} else {
+			for c in first..last + 1 {
+				if __db_walk(db, n.kids[c], lo, hi, rev, limit, out) { return true }
+			}
+		}
+		return false
+	}
+	if rev {
+		i := len(n.keys) - 1
+		if hi != "" { i = __db_lower(n.keys, hi) - 1 }
+		while i >= 0 {
+			if __strcmp(n.keys[i], lo) < 0 { return true }
+			append(out, DbItem{key: n.keys[i], value: __db_value(db, n, i)})
+			if limit > 0 && len(out) >= limit { return true }
+			i -= 1
+		}
+		return false
+	}
+	i := __db_lower(n.keys, lo)
+	while i < len(n.keys) {
+		k := n.keys[i]
+		if hi != "" && __strcmp(k, hi) >= 0 { return true }
+		append(out, DbItem{key: k, value: __db_value(db, n, i)})
+		if limit > 0 && len(out) >= limit { return true }
+		i += 1
+	}
+	return false
+}
+
+fn __db_range(db Db, lo str, hi str, rev bool, limit int) []DbItem {
+	out := make([]DbItem, 0)
+	__db_walk(db, db.root, lo, hi, rev, limit, out)
+	return out
+}
+
+// ---- transactions and the log ----
+
+fn __db_begin(db Db) {
+	__db_check(db)
+	if db.depth == 0 {
+		__db_trim(db)
+		db.snap = [db.root, db.npages, db.free]
+	}
+	db.depth += 1
+}
+
+fn __db_end(db Db) ! {
+	db.depth -= 1
+	if db.depth == 0 { __db_commit(db)? }
+}
+
+fn __db_wal_header(db Db) ! {
+	h := make([]byte, 32)
+	b := __buf(__addr(h))
+	magic := "LYCHWAL1"
+	__copy(b, __buf(__addr(magic)), 8)
+	__st(b + 8, db.salt)
+	__st(b + 16, __db_sum(11, b, 16))
+	if !__os_pwrite(db.wal, b, 32, 0) { fail "db: cannot write the log of ${db.path}" }
+	if !__os_sync(db.wal) { fail "db: cannot sync the log of ${db.path}" }
+	if !__os_truncate(db.wal, 32) { fail "db: cannot shorten the log of ${db.path}" }
+	db.walsize = 32
+}
+
+// Writes the changed pages: first a log record, synced, then the main file.
+fn __db_commit(db Db) ! {
+	if len(db.dirty) == 0 { return }
+	pages := db.dirty[..]
+	sort_ints(pages)
+	// Record: magic, salt, page count, 0; then page number and image for each page,
+	// the meta page first; then the checksum of all that and an end mark.
+	total := len(pages) + 1
+	chunk := 255
+	room := 32 + chunk * 4104 + 16
+	buf := make([]byte, room)
+	b := __buf(__addr(buf))
+	__st(b, 4848196440093917516)
+	__st(b + 8, db.salt)
+	__st(b + 16, total)
+	__st(b + 24, 0)
+	at := 32
+	off := db.walsize
+	h := 13
+	ok := true
+	for k in 0..total {
+		if at + 4104 + 16 > room {
+			h = __db_sum(h, b, at)
+			ok = ok && __os_pwrite(db.wal, b, at, off)
+			off += at
+			at = 0
+		}
+		if k == 0 {
+			__st(b + at, 0)
+			__db_encode_meta(db, b + at + 8)
+		} else {
+			p := pages[k - 1]
+			__st(b + at, p)
+			if c := __db_cached(db, p) { __db_encode(c, b + at + 8) } else { __db_die(db, "changed page ${p} left the cache") }
+		}
+		at += 4104
+	}
+	h = __db_sum(h, b, at)
+	__st(b + at, h)
+	__st(b + at + 8, 5642810640193604677)
+	at += 16
+	ok = ok && __os_pwrite(db.wal, b, at, off)
+	off += at
+	if !ok || !__os_sync(db.wal) {
+		db_rollback(db)
+		fail "db: cannot write the log of ${db.path}"
+	}
+	db.walsize = off
+	// The record is safe: now the pages go to their place, in runs of consecutive pages.
+	__db_encode_meta(db, b)
+	if !__os_pwrite(db.fd, b, 4096, 0) { ok = false }
+	k := 0
+	while k < len(pages) {
+		start := pages[k]
+		run := 0
+		while k < len(pages) && run < chunk && pages[k] == start + run {
+			if c := __db_cached(db, pages[k]) {
+				__db_encode(c, b + run * 4096)
+				__db_frame_update(db, pages[k], b + run * 4096)
+				c.dirty = false
+			}
+			run += 1
+			k += 1
+		}
+		if !__os_pwrite(db.fd, b, run * 4096, start * 4096) { ok = false }
+	}
+	db.dirty = make([]int, 0)
+	db.snap = [db.root, db.npages, db.free]
+	__db_trim(db)
+	// The pages are in the log, which replays them on the next open.
+	if !ok { fail "db: cannot write ${db.path}; the log keeps the changes" }
+	if db.walsize > __DB_LOG_LIMIT { __db_checkpoint(db)? }
+}
+
+// The main file holds every change: sync it and start the log again.
+fn __db_checkpoint(db Db) ! {
+	if db.walsize <= 32 { return }
+	if !__os_sync(db.fd) { fail "db: cannot sync ${db.path}" }
+	db.salt += 1
+	__db_wal_header(db)?
+}
+
+// Replays the complete records of the log into the main file.
+fn __db_recover(db Db) ! {
+	size := __os_size(db.wal)
+	head := make([]byte, 32)
+	hb := __buf(__addr(head))
+	valid := false
+	if size >= 32 && __os_pread(db.wal, hb, 32, 0) == 32 {
+		valid = __as_str(head)[..8] == "LYCHWAL1" && __ld(hb + 16) == __db_sum(11, hb, 16)
+	}
+	if !valid {
+		db.salt = unix_time()
+		__db_wal_header(db)?
+		return
+	}
+	db.salt = __ld(hb + 8)
+	off := 32
+	applied := false
+	while off + 48 <= size {
+		if __os_pread(db.wal, hb, 32, off) != 32 { break }
+		n := __ld(hb + 16)
+		if __ld(hb) != 4848196440093917516 || __ld(hb + 8) != db.salt || n <= 0 || n > (size - off) / 4104 { break }
+		body := n * 4104
+		rec := make([]byte, 32 + body + 16)
+		rb := __buf(__addr(rec))
+		if __os_pread(db.wal, rb, 32 + body + 16, off) != 32 + body + 16 { break }
+		if __ld(rb + 32 + body) != __db_sum(13, rb, 32 + body) || __ld(rb + 40 + body) != 5642810640193604677 { break }
+		for k in 0..n {
+			e := rb + 32 + k * 4104
+			if !__os_pwrite(db.fd, e + 8, 4096, __ld(e) * 4096) { fail "db: cannot write ${db.path}" }
+		}
+		applied = true
+		off += 48 + body
+	}
+	if applied && !__os_sync(db.fd) { fail "db: cannot sync ${db.path}" }
+	db.salt += 1
+	db.walsize = off
+	__db_wal_header(db)?
+}
+
+// ---- public: opening ----
+
+// Opens the database in the file at path, creating it when missing. The log is the file
+// path-wal next to it. Only one program at a time can have a database open.
+fn db_open(path str) !Db {
+	fd := __os_open_excl(path)
+	if fd == -1 { fail "db: cannot open ${path} (the directory is missing or another program has it open)" }
+	wal := __os_open_excl("${path}-wal")
+	if wal == -1 {
+		__os_close(fd)
+		fail "db: cannot open ${path}-wal"
+	}
+	db := Db{path: path, fd: fd, wal: wal, nodes: make([]?DbNode, 0), dirty: make([]int, 0), snap: [0, 0, 0], fblocks: make([][]byte, 0), fpage: make([]int, 0), fslot: make([]int, 0), fref: make([]int, 0), idx: make(map[str][]str), page: make([]byte, 4096), open: true}
+	__db_recover(db) catch e {
+		db_close(db)
+		fail e
+	}
+	if __os_size(fd) < 4096 {
+		// A new database: the meta page and an empty leaf as the root.
+		db.npages = 1
+		__db_begin(db)
+		leaf := __db_alloc(db, 1)
+		db.root = leaf.page
+		__db_end(db) catch e {
+			db_close(db)
+			fail e
+		}
+		return db
+	}
+	b := __buf(__addr(db.page))
+	ok := __os_pread(fd, b, 4096, 0) == 4096 && __as_str(db.page)[..8] == "LYCHDB01" && __ld(b + 40) == __db_sum(7, b, 40) && __ld(b + 8) == 4096
+	if !ok {
+		db_close(db)
+		fail "db: ${path} is not a database or its first page is damaged"
+	}
+	db.root = __ld(b + 16)
+	db.npages = __ld(b + 24)
+	db.free = __ld(b + 32)
+	db.snap = [db.root, db.npages, db.free]
+	return db
+}
+
+// Writes everything to the main file and closes it. A transaction still open is dropped.
+fn db_close(db Db) {
+	if !db.open { return }
+	if db.depth > 0 { db_rollback(db) }
+	__db_checkpoint(db) catch e { }
+	clean := db.walsize <= 32
+	__os_close(db.fd)
+	__os_close(db.wal)
+	if clean { __os_delete("${db.path}-wal") }
+	db.open = false
+	db.nodes = make([]?DbNode, 0)
+	db.loaded = 0
+	db.fblocks = make([][]byte, 0)
+	db.fpage = make([]int, 0)
+	db.fslot = make([]int, 0)
+	db.fref = make([]int, 0)
+}
+
+// ---- public: transactions ----
+
+// Starts a transaction: the changes until db_commit are written together, or not at all.
+// Transactions nest: only the outermost db_commit writes.
+fn db_begin(db Db) {
+	__db_begin(db)
+}
+
+fn db_commit(db Db) ! {
+	__db_check(db)
+	if db.depth == 0 { fail "db: db_commit without db_begin" }
+	__db_end(db)?
+}
+
+// Drops every change since the outermost db_begin.
+fn db_rollback(db Db) {
+	for p in db.dirty {
+		if p < len(db.nodes) {
+			if db.nodes[p] != none { db.loaded -= 1 }
+			db.nodes[p] = none
+		}
+	}
+	db.dirty = make([]int, 0)
+	db.root = db.snap[0]
+	db.npages = db.snap[1]
+	db.free = db.snap[2]
+	db.depth = 0
+	db.idx = make(map[str][]str)
+}
+
+// ---- public: keys and values ----
+
+fn __db_ukey(key str) !str {
+	k := "u${key}"
+	if len(k) > __DB_MAX_KEY { fail "db: key longer than 999 bytes" }
+	return k
+}
+
+fn db_put(db Db, key str, value str) ! {
+	k := __db_ukey(key)?
+	__db_begin(db)
+	__db_set(db, k, value)
+	__db_end(db)?
+}
+
+fn db_get(db Db, key str) ?str {
+	__db_check(db)
+	if len(key) >= __DB_MAX_KEY { return none }
+	return __db_find(db, "u${key}")
+}
+
+// Removes a key. Returns false when it was not there.
+fn db_delete(db Db, key str) !bool {
+	if len(key) >= __DB_MAX_KEY { return false }
+	__db_begin(db)
+	found := __db_unset(db, "u${key}")
+	__db_end(db)?
+	return found
+}
+
+fn __db_items(db Db, lo str, hi str, limit int) []DbItem {
+	__db_check(db)
+	items := __db_range(db, lo, hi, false, limit)
+	for it in items { it.key = it.key[1..] }
+	return items
+}
+
+// Items with from <= key < to, in key order; to "" means no end. limit 0 means all.
+fn db_scan(db Db, from str, to str, limit int) []DbItem {
+	hi := "v"
+	if to != "" { hi = "u${to}" }
+	return __db_items(db, "u${from}", hi, limit)
+}
+
+// Items whose key starts with prefix, in key order. limit 0 means all.
+fn db_prefix(db Db, prefix str, limit int) []DbItem {
+	lo := "u${prefix}"
+	return __db_items(db, lo, __db_after(lo), limit)
+}
+
+// ---- tables: encoding ----
+
+fn __db_name(what str, name str) ! {
+	if name == "" || find(name, "\x00") >= 0 || len(name) > 200 { fail "db: bad ${what} name '${name}'" }
+}
+
+fn __db_varint(buf []byte, v int) {
+	while v >= 128 {
+		append(buf, byte((v & 127) | 128))
+		v = v >> 7
+	}
+	append(buf, byte(v))
+}
+
+// Fields as name length, name, value length, value; the id is not stored in the body.
+fn __db_enc_row(row map[str]str) str {
+	buf := make([]byte, 0)
+	for k, v in row {
+		if k != "id" {
+			__db_varint(buf, len(k))
+			push(buf, k)
+			__db_varint(buf, len(v))
+			push(buf, v)
+		}
+	}
+	return __as_str(buf)
+}
+
+fn __db_dec_row(db Db, id int, s str) map[str]str {
+	row := make(map[str]str)
+	row["id"] = str(id)
+	at := 0
+	n := len(s)
+	while at < n {
+		parts := ["", ""]
+		for j in 0..2 {
+			l := 0
+			shift := 0
+			while at < n && s[at] >= 128 {
+				l = l | ((s[at] & 127) << shift)
+				shift += 7
+				at += 1
+			}
+			if at >= n { __db_die(db, "damaged row ${id}") }
+			l = l | (s[at] << shift)
+			at += 1
+			if at + l > n { __db_die(db, "damaged row ${id}") }
+			parts[j] = s[at..at + l]
+			at += l
+		}
+		row[parts[0]] = parts[1]
+	}
+	return row
+}
+
+// True when s is an int written the way str(int) writes it.
+fn __db_is_int(s str) bool {
+	n := len(s)
+	if n == 0 || n > 20 { return false }
+	i := 0
+	if s[0] == '-' { i = 1 }
+	if i == n || (s[i] == '0' && n > 1) { return false }
+	for j in i..n {
+		if s[j] < '0' || s[j] > '9' { return false }
+	}
+	v := parse_int(s) or 0
+	return str(v) == s
+}
+
+// Values in the order of queries: whole numbers by value and before any text, then text
+// in byte order. Returns a key whose byte order is that order. Text keeps its first
+// __DB_IDX_TEXT bytes; zero bytes are written 0 255 and the text ends with 0 1.
+fn __db_enc_val(v str) str {
+	return __db_enc(v, __DB_IDX_TEXT)
+}
+
+// The same, keeping `cut` bytes of text.
+fn __db_enc(v str, cut int) str {
+	if __db_is_int(v) {
+		n := parse_int(v) or 0
+		return "\x01${__db_be64(n ^ (1 << 63))}"
+	}
+	buf := make([]byte, 0)
+	append(buf, 2)
+	for c in v[..min(len(v), cut)] {
+		append(buf, c)
+		if c == 0 { append(buf, 255) }
+	}
+	append(buf, 0)
+	append(buf, 1)
+	return __as_str(buf)
+}
+
+// Compares two values in the order of __db_enc_val, without its cut of long text.
+fn __db_vcmp(a str, b str) int {
+	ai := __db_is_int(a)
+	bi := __db_is_int(b)
+	if ai && bi {
+		x := parse_int(a) or 0
+		y := parse_int(b) or 0
+		if x < y { return -1 }
+		if x > y { return 1 }
+		return 0
+	}
+	if ai { return -1 }
+	if bi { return 1 }
+	return __strcmp(a, b)
+}
+
+fn __db_rkey(table str, id int) str {
+	return "r${table}\x00${__db_be64(id)}"
+}
+
+fn __db_ikey(table str, field str, value str, id int) str {
+	return "i${table}\x00${field}\x00${__db_enc_val(value)}${__db_be64(id)}"
+}
+
+fn __db_indexes(db Db, table str) []str {
+	if has(db.idx, table) { return db.idx[table] }
+	out := make([]str, 0)
+	if s := __db_find(db, "midx\x00${table}") {
+		if s != "" { out = split(s, "\x00") }
+	}
+	db.idx[table] = out
+	return out
+}
+
+fn __db_put_row(db Db, table str, id int, row map[str]str) {
+	__db_set(db, __db_rkey(table, id), __db_enc_row(row))
+	for f in __db_indexes(db, table) { __db_set(db, __db_ikey(table, f, row[f] or "", id), "") }
+}
+
+fn __db_drop_row(db Db, table str, id int, row map[str]str) {
+	__db_unset(db, __db_rkey(table, id))
+	for f in __db_indexes(db, table) { __db_unset(db, __db_ikey(table, f, row[f] or "", id)) }
+}
+
+fn __db_get_row(db Db, table str, id int) ?map[str]str {
+	if s := __db_find(db, __db_rkey(table, id)) { return __db_dec_row(db, id, s) }
+	return none
+}
+
+// ---- public: tables ----
+
+// Adds a row to a table and returns its id: 1, 2, 3... in order. The id is also set as
+// row["id"]; an "id" given in the row is replaced.
+fn db_insert(db Db, table str, row map[str]str) !int {
+	__db_name("table", table)?
+	__db_begin(db)
+	sk := "mseq\x00${table}"
+	id := (parse_int(__db_find(db, sk) or "0") or 0) + 1
+	__db_set(db, sk, str(id))
+	row["id"] = str(id)
+	__db_put_row(db, table, id, row)
+	__db_end(db)?
+	return id
+}
+
+// The row with this id, with its "id" field, or none.
+fn db_row(db Db, table str, id int) ?map[str]str {
+	__db_check(db)
+	return __db_get_row(db, table, id)
+}
+
+// Sets the given fields of a row and keeps the others. Returns false when there is no
+// row with this id.
+fn db_update(db Db, table str, id int, changes map[str]str) !bool {
+	__db_begin(db)
+	found := false
+	if row := __db_get_row(db, table, id) {
+		found = true
+		__db_drop_row(db, table, id, row)
+		for k, v in changes {
+			if k != "id" { row[k] = v }
+		}
+		__db_put_row(db, table, id, row)
+	}
+	__db_end(db)?
+	return found
+}
+
+// Removes a row. Returns false when there is no row with this id.
+fn db_remove(db Db, table str, id int) !bool {
+	__db_begin(db)
+	found := false
+	if row := __db_get_row(db, table, id) {
+		found = true
+		__db_drop_row(db, table, id, row)
+	}
+	__db_end(db)?
+	return found
+}
+
+// Keeps an index on a field so that queries testing it read only the matching rows.
+// Does nothing when the index exists; builds it from the rows already there.
+fn db_index(db Db, table str, field str) ! {
+	__db_name("table", table)?
+	__db_name("field", field)?
+	__db_begin(db)
+	fields := __db_indexes(db, table)
+	if !contains(fields, field) && field != "id" {
+		append(fields, field)
+		__db_set(db, "midx\x00${table}", join(fields, "\x00"))
+		pre := "r${table}\x00"
+		for it in __db_range(db, pre, __db_after(pre), false, 0) {
+			id := __db_unbe64(it.key, len(pre))
+			row := __db_dec_row(db, id, it.value)
+			__db_set(db, __db_ikey(table, field, row[field] or "", id), "")
+		}
+	}
+	__db_end(db)?
+}
+
+// True when the row passes the test of the query.
+fn __db_match(q Query, row map[str]str) bool {
+	if q.where == "" { return true }
+	v := row[q.where] or ""
+	if e := q.eq {
+		if v != e { return false }
+	}
+	if lo := q.min {
+		if __db_vcmp(v, lo) < 0 { return false }
+	}
+	if hi := q.max {
+		if __db_vcmp(v, hi) > 0 { return false }
+	}
+	if p := q.prefix {
+		if !starts_with(v, p) { return false }
+	}
+	return true
+}
+
+// True when every digit-only text could start a whole number: such a prefix test cannot
+// use an index, where numbers are not stored as text.
+fn __db_numeric_prefix(p str) bool {
+	for c in p {
+		if (c < '0' || c > '9') && c != '-' { return false }
+	}
+	return true
+}
+
+// Rows of a table that pass the query, sorted by `order` (the id when empty), largest
+// first with `desc`, after skipping `offset` rows and at most `limit` rows (0: all).
+//
+// The test is on the field `where`: equal to `eq`, between `min` and `max` (both included)
+// and starting with `prefix`, for those of them that are given. Whole numbers compare by
+// value and before any text; other text compares by bytes. A missing field is "".
+// A field with db_index, or "id", reads only the matching rows; any other field reads all.
+fn db_select(db Db, q Query) []map[str]str {
+	__db_check(db)
+	out := make([]map[str]str, 0)
+	t := q.table
+	order := q.order
+	if order == "" { order = "id" }
+	want := 0
+	if q.limit > 0 { want = q.limit + max(q.offset, 0) }
+	rows := make([]map[str]str, 0)
+	in_order := false
+	pre := "r${t}\x00"
+	if q.where == "id" || q.where == "" || !contains(__db_indexes(db, t), q.where) || (q.prefix != none && __db_numeric_prefix(q.prefix or "")) {
+		// A scan of the rows in id order, in batches, which can stop at the limit when
+		// the rows are wanted in id order.
+		lo := pre
+		hi := __db_after(pre)
+		if q.where == "id" {
+			if e := q.eq {
+				lo = "${pre}${__db_be64(parse_int(e) or -1)}"
+				hi = __db_after(lo)
+			}
+			if m := q.min {
+				if __db_is_int(m) { lo = "${pre}${__db_be64(max(parse_int(m) or 0, 0))}" }
+			}
+			if m := q.max {
+				if __db_is_int(m) { hi = "${pre}${__db_be64(max((parse_int(m) or 0) + 1, 0))}" }
+			}
+		}
+		in_order = order == "id"
+		rev := in_order && q.desc
+		done := false
+		while !done && __strcmp(lo, hi) < 0 {
+			batch := __db_range(db, lo, hi, rev, 256)
+			for it in batch {
+				row := __db_dec_row(db, __db_unbe64(it.key, len(pre)), it.value)
+				if __db_match(q, row) {
+					append(rows, row)
+					if in_order && want > 0 && len(rows) >= want {
+						done = true
+						break
+					}
+				}
+			}
+			if len(batch) < 256 { done = true }
+			if !done {
+				last := batch[len(batch) - 1].key
+				if rev { hi = last } else { lo = "${last}\x00" }
+			}
+		}
+	} else {
+		ip := "i${t}\x00${q.where}\x00"
+		lo := ip
+		hi := __db_after(ip)
+		if e := q.eq {
+			lo = "${ip}${__db_enc_val(e)}"
+			hi = __db_after(lo)
+		} else {
+			if m := q.min { lo = "${ip}${__db_enc_val(m)}" }
+			if m := q.max { hi = __db_after("${ip}${__db_enc_val(m)}") }
+			if p := q.prefix {
+				body := __db_enc_val(p)
+				lo = "${ip}${body[..len(body) - 2]}"
+				hi = __db_after(lo)
+			}
+		}
+		for it in __db_range(db, lo, hi, false, 0) {
+			id := __db_unbe64(it.key, len(it.key) - 8)
+			if row := __db_get_row(db, t, id) {
+				if __db_match(q, row) { append(rows, row) }
+			}
+		}
+	}
+	if !in_order {
+		// Sort keys: the value in query order, then the id, so no two rows share one.
+		by := make(map[str]map[str]str)
+		for r in rows {
+			k := __db_be64(parse_int(r["id"] or "0") or 0)
+			if order != "id" { k = "${__db_enc(r[order] or "", len(r[order] or ""))}${k}" }
+			by[k] = r
+		}
+		ks := keys(by)
+		sort_strs(ks)
+		rows = make([]map[str]str, 0)
+		if q.desc {
+			i := len(ks) - 1
+			while i >= 0 {
+				append(rows, by[ks[i]])
+				i -= 1
+			}
+		} else {
+			for k in ks { append(rows, by[k]) }
+		}
+	}
+	skip := max(q.offset, 0)
+	for i, r in rows {
+		if i >= skip {
+			if q.limit > 0 && len(out) >= q.limit { break }
+			append(out, r)
+		}
+	}
+	return out
+}
+
+// Number of rows that pass the test of the query, after offset and limit.
+fn db_count(db Db, q Query) int {
+	return len(db_select(db, q))
+}

@@ -256,3 +256,57 @@ fn __os_shutdown(s int) {
 fn __os_sock_close(s int) {
 	__syscall(3, s, 0, 0, 0, 0, 0)
 }
+
+// ---- positional file access, used by std/db ----
+
+// Opens a file for reading and writing, creating it when missing, and takes an exclusive
+// advisory lock (flock) so a second program cannot open it the same way. Returns the
+// descriptor, or -1.
+fn __os_open_excl(path str) int {
+	// O_RDWR | O_CREAT | O_CLOEXEC
+	fd := __syscall(2, __buf(__addr(path)), 524354, 420, 0, 0, 0)
+	if fd < 0 { return -1 }
+	// LOCK_EX | LOCK_NB
+	if __syscall(73, fd, 6, 0, 0, 0, 0) != 0 {
+		__os_close(fd)
+		return -1
+	}
+	return fd
+}
+
+// Reads up to n bytes at offset off. Returns the count, less at the end of the file.
+fn __os_pread(h int, p int, n int, off int) int {
+	done := 0
+	while done < n {
+		k := __syscall(17, h, p + done, n - done, off + done, 0, 0)
+		if k == -4 { continue }
+		if k <= 0 { return done }
+		done += k
+	}
+	return done
+}
+
+// Writes n bytes at offset off. Returns true when all were written.
+fn __os_pwrite(h int, p int, n int, off int) bool {
+	done := 0
+	while done < n {
+		k := __syscall(18, h, p + done, n - done, off + done, 0, 0)
+		if k == -4 { continue }
+		if k <= 0 { return false }
+		done += k
+	}
+	return true
+}
+
+// Waits until the data written to the file is on the disk.
+fn __os_sync(h int) bool {
+	while true {
+		k := __syscall(74, h, 0, 0, 0, 0, 0)
+		if k != -4 { return k == 0 }
+	}
+}
+
+// Sets the length of the file.
+fn __os_truncate(h int, size int) bool {
+	return __syscall(77, h, size, 0, 0, 0, 0) == 0
+}

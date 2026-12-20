@@ -33,6 +33,7 @@ const STD: &[(&str, &str)] = &[
     ("std/regex", include_str!("../std/regex.lych")),
     ("std/template", include_str!("../std/template.lych")),
     ("std/url", include_str!("../std/url.lych")),
+    ("std/db", include_str!("../std/db.lych")),
 ];
 const SPEC: &str = include_str!("../SPEC.md");
 const REFERENCE: &str = include_str!("../docs/REFERENCE.md");

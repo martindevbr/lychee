@@ -1,0 +1,568 @@
+// Tests of std/db: keys and values, transactions, tables, queries, crash recovery.
+import "std/db"
+import "std/fs"
+
+// A fresh path in the temporary directory, with no database or log left there.
+fn tmp_db(name str) str {
+	dir := "/tmp"
+	if t := env("TEMP") { dir = t }
+	path := "${dir}/lychee-db-test-${name}.db"
+	delete_file(path) catch e { }
+	delete_file("${path}-wal") catch e { }
+	return path
+}
+
+fn cleanup(path str) {
+	delete_file(path) catch e { }
+	delete_file("${path}-wal") catch e { }
+}
+
+// Keys in a scrambled order: i * 7919 mod a prime.
+fn scrambled(i int) str {
+	return "k${pad_left(str((i * 7919) % 1000003), 7)}"
+}
+
+test "put, get, overwrite and delete" {
+	path := tmp_db("basic")
+	db := db_open(path)?
+	assert db_get(db, "a") == none
+	db_put(db, "a", "1")?
+	db_put(db, "b", "2")?
+	db_put(db, "a", "one")?
+	assert (db_get(db, "a") or "") == "one"
+	assert (db_get(db, "b") or "") == "2"
+	db_put(db, "", "empty key")?
+	assert (db_get(db, "") or "") == "empty key"
+	db_put(db, "z", "")?
+	assert (db_get(db, "z") or "missing") == ""
+	assert db_delete(db, "b")?
+	assert !db_delete(db, "b")?
+	assert db_get(db, "b") == none
+	db_close(db)
+	db = db_open(path)?
+	assert (db_get(db, "a") or "") == "one"
+	assert db_get(db, "b") == none
+	assert (db_get(db, "") or "") == "empty key"
+	db_close(db)
+	assert file_exists(path)
+	assert !file_exists("${path}-wal")
+	cleanup(path)
+}
+
+test "keys with any bytes and long keys" {
+	path := tmp_db("bytes")
+	db := db_open(path)?
+	db_put(db, "a\x00b", "zero inside")?
+	db_put(db, "a", "plain")?
+	db_put(db, "\xff\xff", "high bytes")?
+	assert (db_get(db, "a\x00b") or "") == "zero inside"
+	assert (db_get(db, "\xff\xff") or "") == "high bytes"
+	keys := make([]str, 0)
+	for it in db_prefix(db, "", 0) { append(keys, it.key) }
+	assert keys == ["a", "a\x00b", "\xff\xff"]
+	long := repeat("k", 999)
+	db_put(db, long, "v")?
+	assert (db_get(db, long) or "") == "v"
+	msg := ""
+	db_put(db, "${long}x", "v") catch e { msg = e }
+	assert msg == "db: key longer than 999 bytes"
+	assert db_get(db, "${long}x") == none
+	db_close(db)
+	cleanup(path)
+}
+
+test "scans and prefixes in key order" {
+	path := tmp_db("scan")
+	db := db_open(path)?
+	for w in ["pear", "apple", "fig", "user:2", "user:10", "user:1", "banana"] { db_put(db, w, upper(w))? }
+	names := make([]str, 0)
+	for it in db_scan(db, "b", "pear", 0) { append(names, it.key) }
+	assert names == ["banana", "fig"]
+	names = make([]str, 0)
+	for it in db_scan(db, "", "", 3) { append(names, it.key) }
+	assert names == ["apple", "banana", "fig"]
+	users := db_prefix(db, "user:", 0)
+	assert len(users) == 3
+	assert users[0].key == "user:1" && users[0].value == "USER:1"
+	assert users[2].key == "user:2"
+	assert len(db_prefix(db, "user:", 2)) == 2
+	assert len(db_prefix(db, "none", 0)) == 0
+	assert len(db_scan(db, "q", "", 0)) == 3
+	db_close(db)
+	cleanup(path)
+}
+
+test "100000 keys in scrambled order, then half deleted" {
+	path := tmp_db("many")
+	db := db_open(path)?
+	n := 100000
+	db_begin(db)
+	for i in 0..n { db_put(db, scrambled(i), "value ${i}")? }
+	db_commit(db)?
+	for i in 0..n { assert (db_get(db, scrambled(i)) or "") == "value ${i}" }
+	all := db_prefix(db, "k", 0)
+	assert len(all) == n
+	for i in 1..n { assert all[i - 1].key < all[i].key }
+	db_close(db)
+	db = db_open(path)?
+	for i in 0..n {
+		if i % 1000 == 0 { assert (db_get(db, scrambled(i)) or "") == "value ${i}" }
+	}
+	db_begin(db)
+	for i in 0..n {
+		if i % 2 == 0 { assert db_delete(db, scrambled(i))? }
+	}
+	db_commit(db)?
+	db_close(db)
+	db = db_open(path)?
+	for i in 0..n {
+		v := db_get(db, scrambled(i))
+		if i % 2 == 0 { assert v == none } else { assert (v or "") == "value ${i}" }
+	}
+	assert len(db_prefix(db, "", 0)) == n / 2
+	db_close(db)
+	cleanup(path)
+}
+
+test "keys added in order fill the pages" {
+	path := tmp_db("ordered")
+	db := db_open(path)?
+	db_begin(db)
+	for i in 0..50000 { db_put(db, "id${pad_left(str(i), 8)}", "x")? }
+	db_commit(db)?
+	// About 260 entries of 21 bytes fit in a page.
+	assert db.npages < 260
+	assert len(db_scan(db, "id", "", 0)) == 50000
+	db_close(db)
+	cleanup(path)
+}
+
+test "deleting everything frees the pages for new keys" {
+	path := tmp_db("free")
+	db := db_open(path)?
+	db_begin(db)
+	for i in 0..20000 { db_put(db, scrambled(i), "some value ${i}")? }
+	db_commit(db)?
+	pages := db.npages
+	db_begin(db)
+	for i in 0..20000 { db_delete(db, scrambled(i))? }
+	db_commit(db)?
+	assert len(db_prefix(db, "", 0)) == 0
+	assert db_get(db, scrambled(5)) == none
+	db_begin(db)
+	for i in 0..20000 { db_put(db, scrambled(i), "other value ${i}")? }
+	db_commit(db)?
+	assert db.npages <= pages + 2
+	db_close(db)
+	db = db_open(path)?
+	assert (db_get(db, scrambled(19999)) or "") == "other value 19999"
+	assert len(db_prefix(db, "k", 0)) == 20000
+	db_close(db)
+	cleanup(path)
+}
+
+test "values larger than a page" {
+	path := tmp_db("large")
+	db := db_open(path)?
+	big := repeat("0123456789", 10000)
+	db_put(db, "big", big)?
+	db_put(db, "mid", repeat("m", 5000))?
+	db_put(db, "edge", repeat("e", 4088))?
+	assert (db_get(db, "big") or "") == big
+	assert len(db_get(db, "mid") or "") == 5000
+	assert (db_get(db, "edge") or "") == repeat("e", 4088)
+	items := db_prefix(db, "", 0)
+	assert len(items) == 3 && items[0].key == "big" && items[0].value == big
+	pages := db.npages
+	db_put(db, "big", "small now")?
+	db_put(db, "big2", repeat("x", 90000))?
+	// The pages of the old value were reused.
+	assert db.npages <= pages + 1
+	db_close(db)
+	db = db_open(path)?
+	assert (db_get(db, "big") or "") == "small now"
+	assert (db_get(db, "big2") or "") == repeat("x", 90000)
+	assert db_delete(db, "big2")?
+	assert db_get(db, "big2") == none
+	db_close(db)
+	cleanup(path)
+}
+
+test "transactions: commit, rollback and nesting" {
+	path := tmp_db("tx")
+	db := db_open(path)?
+	db_put(db, "keep", "1")?
+	db_begin(db)
+	db_put(db, "a", "1")?
+	db_put(db, "keep", "changed")?
+	assert (db_get(db, "a") or "") == "1"
+	db_rollback(db)
+	assert db_get(db, "a") == none
+	assert (db_get(db, "keep") or "") == "1"
+	db_begin(db)
+	db_put(db, "a", "1")?
+	db_begin(db)
+	db_put(db, "b", "2")?
+	db_commit(db)?
+	// The inner commit writes nothing yet.
+	db_rollback(db)
+	assert db_get(db, "a") == none && db_get(db, "b") == none
+	db_begin(db)
+	for i in 0..3000 { db_put(db, "t${i}", repeat("v", 50))? }
+	db_commit(db)?
+	db_begin(db)
+	for i in 0..3000 { db_delete(db, "t${i}")? }
+	db_put(db, "big", repeat("b", 20000))?
+	db_rollback(db)
+	assert len(db_prefix(db, "t", 0)) == 3000
+	assert db_get(db, "big") == none
+	msg := ""
+	db_commit(db) catch e { msg = e }
+	assert msg == "db: db_commit without db_begin"
+	db_close(db)
+	db = db_open(path)?
+	assert len(db_prefix(db, "t", 0)) == 3000
+	db_begin(db)
+	db_put(db, "open", "at close")?
+	db_close(db)
+	db = db_open(path)?
+	assert db_get(db, "open") == none
+	db_close(db)
+	cleanup(path)
+}
+
+test "a second open of the same database fails" {
+	path := tmp_db("lock")
+	db := db_open(path)?
+	msg := ""
+	other := db_open(path) catch e {
+		msg = e
+		db
+	}
+	assert starts_with(msg, "db: cannot open")
+	db_close(db)
+	db2 := db_open(path)?
+	db_close(db2)
+	cleanup(path)
+}
+
+test "the message for a file that is not a database" {
+	path := tmp_db("junk2")
+	write_file(path, repeat("junk", 2000))?
+	msg := ""
+	db_open(path) catch e { msg = e }
+	assert ends_with(msg, "is not a database or its first page is damaged")
+	cleanup(path)
+}
+
+// Sets up the crash tests: state A in the main file, then two commits, B and C, each
+// copied as the main file and the log looked right after it.
+struct Crash {
+	path str
+	main_a str
+	main_b str
+	log_b str
+	log_c str
+}
+
+fn crash_setup(name str) !Crash {
+	path := tmp_db(name)
+	db := db_open(path)?
+	db_put(db, "a", "1")?
+	db_close(db)
+	c := Crash{path: path, main_a: read_file(path)?}
+	db = db_open(path)?
+	db_begin(db)
+	for i in 0..300 { db_put(db, "b${i}", repeat("b", 100))? }
+	db_commit(db)?
+	c.log_b = read_file("${path}-wal")?
+	c.main_b = read_file(path)?
+	db_put(db, "c", "3")?
+	c.log_c = read_file("${path}-wal")?
+	db_close(db)
+	return c
+}
+
+// What a database holds: "a", "ab" or "abc" by the keys present.
+fn crash_state(path str) !str {
+	db := db_open(path)?
+	s := ""
+	if (db_get(db, "a") or "") == "1" { s = "${s}a" }
+	n := len(db_prefix(db, "b", 0))
+	if n == 300 { s = "${s}b" } else if n != 0 { s = "${s}partial" }
+	if (db_get(db, "c") or "") == "3" { s = "${s}c" }
+	db_close(db)
+	return s
+}
+
+fn crash_files(c Crash, main str, log str) ! {
+	write_file(c.path, main)?
+	write_file("${c.path}-wal", log)?
+}
+
+test "recovery: a crash after the log was synced and before the main file was written" {
+	c := crash_setup("crash1")?
+	assert crash_state(c.path)? == "abc"
+	crash_files(c, c.main_a, c.log_b)?
+	assert crash_state(c.path)? == "ab"
+	crash_files(c, c.main_a, c.log_c)?
+	assert crash_state(c.path)? == "abc"
+	// The log is replayed once and then emptied.
+	assert !file_exists("${c.path}-wal")
+	assert crash_state(c.path)? == "abc"
+	cleanup(c.path)
+}
+
+test "recovery: a log cut at any point keeps whole transactions only" {
+	c := crash_setup("crash2")?
+	n := len(c.log_c)
+	b := len(c.log_b)
+	for cut in [32, 40, 100, 4000, b - 16, b - 1, b, b + 1, b + 47, b + 4000, n - 9, n - 1] {
+		crash_files(c, c.main_a, c.log_c[..cut])?
+		want := "a"
+		if cut >= b { want = "ab" }
+		got := crash_state(c.path)?
+		if got != want { println("cut ${cut}: ${got}") }
+		assert got == want
+	}
+	cleanup(c.path)
+}
+
+test "recovery: a damaged log record and the ones after it are dropped" {
+	c := crash_setup("crash3")?
+	for at in [40, 5000, len(c.log_b) - 12, len(c.log_b) + 100, len(c.log_c) - 3] {
+		log := bytes(c.log_c)
+		log[at] = byte(log[at] ^ 85)
+		crash_files(c, c.main_a, str(log))?
+		want := "a"
+		if at >= len(c.log_b) { want = "ab" }
+		assert crash_state(c.path)? == want
+	}
+	cleanup(c.path)
+}
+
+test "recovery: torn pages in the main file are rewritten from the log" {
+	c := crash_setup("crash4")?
+	main := bytes(c.main_b)
+	// Page 1 and the meta page half written.
+	for i in 4096..6144 { main[i] = 0 }
+	for i in 0..2048 { main[i] = 255 }
+	crash_files(c, str(main), c.log_b)?
+	assert crash_state(c.path)? == "ab"
+	cleanup(c.path)
+}
+
+test "recovery: a log that is not a log is ignored" {
+	c := crash_setup("crash5")?
+	crash_files(c, c.main_b, "garbage that is long enough to be read as a header, or not")?
+	assert crash_state(c.path)? == "ab"
+	crash_files(c, c.main_b, "")?
+	assert crash_state(c.path)? == "ab"
+	cleanup(c.path)
+}
+
+test "recovery: a database created and never closed" {
+	path := tmp_db("crash6")
+	db := db_open(path)?
+	db_put(db, "x", "1")?
+	log := read_file("${path}-wal")?
+	db_close(db)
+	write_file(path, "")?
+	write_file("${path}-wal", log)?
+	db = db_open(path)?
+	assert (db_get(db, "x") or "") == "1"
+	db_close(db)
+	cleanup(path)
+}
+
+// ---- tables ----
+
+fn note(title str, user str, rank str) map[str]str {
+	return db_fields(["title", title, "user", user, "rank", rank])
+}
+
+fn titles(rows []map[str]str) str {
+	out := make([]str, 0)
+	for r in rows { append(out, r["title"] or "?") }
+	return join(out, ",")
+}
+
+fn notes_db(name str, indexed bool) !Db {
+	db := db_open(tmp_db(name))?
+	if indexed {
+		db_index(db, "notes", "user")?
+		db_index(db, "notes", "rank")?
+	}
+	db_insert(db, "notes", note("a", "ann", "3"))?
+	db_insert(db, "notes", note("b", "bob", "10"))?
+	db_insert(db, "notes", note("c", "ann", "2"))?
+	db_insert(db, "notes", note("d", "cy", "x"))?
+	db_insert(db, "notes", note("e", "ann", "-5"))?
+	return db
+}
+
+test "rows: insert, read, update, remove" {
+	path := tmp_db("rows")
+	db := db_open(path)?
+	r := db_fields(["title", "first", "body", "hello"])
+	id := db_insert(db, "notes", r)?
+	assert id == 1
+	assert (r["id"] or "") == "1"
+	assert db_insert(db, "notes", db_fields(["title", "second"]))? == 2
+	assert db_insert(db, "other", db_fields(["x", "y"]))? == 1
+	got := db_row(db, "notes", 1) or make(map[str]str)
+	assert (got["title"] or "") == "first" && (got["body"] or "") == "hello" && (got["id"] or "") == "1"
+	assert db_row(db, "notes", 9) == none
+	assert db_update(db, "notes", 1, db_fields(["body", "changed", "id", "77"]))?
+	assert !db_update(db, "notes", 9, db_fields(["body", "x"]))?
+	got = db_row(db, "notes", 1) or make(map[str]str)
+	assert (got["title"] or "") == "first" && (got["body"] or "") == "changed" && (got["id"] or "") == "1"
+	assert db_remove(db, "notes", 2)?
+	assert !db_remove(db, "notes", 2)?
+	assert db_row(db, "notes", 2) == none
+	db_close(db)
+	db = db_open(path)?
+	// Ids are not given again after a removal.
+	assert db_insert(db, "notes", db_fields(["title", "third"]))? == 3
+	assert len(db_select(db, Query{table: "notes"})) == 2
+	assert len(db_select(db, Query{table: "other"})) == 1
+	assert len(db_select(db, Query{table: "missing"})) == 0
+	big := repeat("long text ", 2000)
+	id = db_insert(db, "notes", db_fields(["title", "big", "body", big]))?
+	db_close(db)
+	db = db_open(path)?
+	assert ((db_row(db, "notes", id) or make(map[str]str))["body"] or "") == big
+	db_close(db)
+	cleanup(path)
+}
+
+test "bad table and field names" {
+	path := tmp_db("names")
+	db := db_open(path)?
+	msg := ""
+	db_insert(db, "", make(map[str]str)) catch e { msg = e }
+	assert msg == "db: bad table name ''"
+	db_index(db, "t", "a\x00b") catch e { msg = e }
+	assert msg == "db: bad field name 'a\x00b'"
+	db_close(db)
+	cleanup(path)
+}
+
+test "queries give the same rows with and without an index" {
+	for indexed in [false, true] {
+		db := notes_db("query${indexed}", indexed)?
+		assert titles(db_select(db, Query{table: "notes"})) == "a,b,c,d,e"
+		assert titles(db_select(db, Query{table: "notes", where: "user", eq: "ann"})) == "a,c,e"
+		assert titles(db_select(db, Query{table: "notes", where: "user", eq: "nobody"})) == ""
+		assert titles(db_select(db, Query{table: "notes", where: "user", eq: "ann", order: "rank"})) == "e,c,a"
+		assert titles(db_select(db, Query{table: "notes", where: "user", eq: "ann", order: "rank", desc: true, limit: 2})) == "a,c"
+		// Whole numbers compare by value and come before text.
+		assert titles(db_select(db, Query{table: "notes", order: "rank"})) == "e,c,a,b,d"
+		assert titles(db_select(db, Query{table: "notes", where: "rank", min: "2", max: "10"})) == "a,b,c"
+		assert titles(db_select(db, Query{table: "notes", where: "rank", min: "3", order: "rank"})) == "a,b,d"
+		assert titles(db_select(db, Query{table: "notes", where: "rank", max: "2", order: "rank"})) == "e,c"
+		assert titles(db_select(db, Query{table: "notes", where: "user", prefix: "b"})) == "b"
+		assert titles(db_select(db, Query{table: "notes", where: "user", min: "b"})) == "b,d"
+		assert titles(db_select(db, Query{table: "notes", where: "rank", prefix: "1"})) == "b"
+		assert titles(db_select(db, Query{table: "notes", order: "user", desc: true})) == "d,b,e,c,a"
+		assert titles(db_select(db, Query{table: "notes", desc: true, limit: 2})) == "e,d"
+		assert titles(db_select(db, Query{table: "notes", limit: 2, offset: 1})) == "b,c"
+		assert titles(db_select(db, Query{table: "notes", offset: 4})) == "e"
+		assert titles(db_select(db, Query{table: "notes", where: "id", eq: "3"})) == "c"
+		assert titles(db_select(db, Query{table: "notes", where: "id", min: "2", max: "4"})) == "b,c,d"
+		assert titles(db_select(db, Query{table: "notes", where: "id", min: "4", desc: true})) == "e,d"
+		assert titles(db_select(db, Query{table: "notes", where: "missing", eq: ""})) == "a,b,c,d,e"
+		assert db_count(db, Query{table: "notes", where: "user", eq: "ann"}) == 3
+		// Updates and removals keep the index right.
+		db_update(db, "notes", 1, db_fields(["user", "bob"]))?
+		db_remove(db, "notes", 3)?
+		assert titles(db_select(db, Query{table: "notes", where: "user", eq: "ann"})) == "e"
+		assert titles(db_select(db, Query{table: "notes", where: "user", eq: "bob"})) == "a,b"
+		path := db.path
+		db_close(db)
+		cleanup(path)
+	}
+}
+
+test "an index added later covers the rows already there" {
+	db := notes_db("late", false)?
+	db_index(db, "notes", "user")?
+	db_index(db, "notes", "user")?
+	assert titles(db_select(db, Query{table: "notes", where: "user", eq: "ann"})) == "a,c,e"
+	path := db.path
+	db_close(db)
+	db = db_open(path)?
+	assert titles(db_select(db, Query{table: "notes", where: "user", eq: "ann"})) == "a,c,e"
+	db_insert(db, "notes", note("f", "ann", "1"))?
+	assert titles(db_select(db, Query{table: "notes", where: "user", eq: "ann", order: "rank"})) == "e,f,c,a"
+	db_close(db)
+	cleanup(path)
+}
+
+test "index entries for long values and zero bytes" {
+	path := tmp_db("longidx")
+	db := db_open(path)?
+	db_index(db, "t", "v")?
+	long := repeat("y", 900)
+	db_insert(db, "t", db_fields(["v", "${long}1", "title", "one"]))?
+	db_insert(db, "t", db_fields(["v", "${long}2", "title", "two"]))?
+	db_insert(db, "t", db_fields(["v", "a\x00b", "title", "zero"]))?
+	db_insert(db, "t", db_fields(["v", "a", "title", "plain"]))?
+	assert titles(db_select(db, Query{table: "t", where: "v", eq: "${long}2"})) == "two"
+	assert titles(db_select(db, Query{table: "t", where: "v", eq: "a\x00b"})) == "zero"
+	assert titles(db_select(db, Query{table: "t", where: "v", eq: "a"})) == "plain"
+	assert titles(db_select(db, Query{table: "t", order: "v"})) == "plain,zero,one,two"
+	assert titles(db_select(db, Query{table: "t", where: "v", prefix: "a"})) == "zero,plain"
+	db_close(db)
+	cleanup(path)
+}
+
+test "a table of 20000 rows with an index" {
+	path := tmp_db("bigtable")
+	db := db_open(path)?
+	db_index(db, "events", "day")?
+	db_begin(db)
+	for i in 0..20000 { db_insert(db, "events", db_fields(["day", str(i % 365), "n", str(i)]))? }
+	db_commit(db)?
+	rows := db_select(db, Query{table: "events", where: "day", eq: "100"})
+	assert len(rows) == 55
+	for r in rows { assert (r["day"] or "") == "100" }
+	assert db_count(db, Query{table: "events", where: "day", min: "10", max: "19"}) == 550
+	last := db_select(db, Query{table: "events", desc: true, limit: 3})
+	assert (last[0]["n"] or "") == "19999" && (last[2]["n"] or "") == "19997"
+	assert db_count(db, Query{table: "events", where: "n", prefix: "1999"}) == 11
+	db_close(db)
+	cleanup(path)
+}
+
+test "a failed operation inside a transaction leaves it usable" {
+	path := tmp_db("failtx")
+	db := db_open(path)?
+	db_begin(db)
+	db_put(db, "a", "1")?
+	db_put(db, repeat("k", 2000), "x") catch e { }
+	db_put(db, "b", "2")?
+	db_commit(db)?
+	assert (db_get(db, "a") or "") == "1" && (db_get(db, "b") or "") == "2"
+	db_close(db)
+	cleanup(path)
+}
+
+fn use_db(path str) ! {
+	db := db_open(path)?
+	db_begin(db)
+	for i in 0..5000 { db_put(db, scrambled(i), "v")? }
+	db_commit(db)?
+	db_insert(db, "t", db_fields(["a", "b"]))?
+	db_select(db, Query{table: "t", where: "a", eq: "b"})
+	db_prefix(db, "k", 10)
+	db_close(db)
+}
+
+test "memory is freed" {
+	path := tmp_db("memory")
+	before := live_objects()
+	use_db(path)?
+	assert live_objects() == before
+	cleanup(path)
+}
