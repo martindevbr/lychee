@@ -454,6 +454,9 @@ test "queries give the same rows with and without an index" {
 		assert titles(db_select(db, Query{table: "notes"})) == "a,b,c,d,e"
 		assert titles(db_select(db, Query{table: "notes", where: "user", eq: "ann"})) == "a,c,e"
 		assert titles(db_select(db, Query{table: "notes", where: "user", eq: "nobody"})) == ""
+		assert titles(db_select(db, Query{table: "notes", where: "user", eq: "ann", desc: true})) == "e,c,a"
+		assert titles(db_select(db, Query{table: "notes", where: "user", eq: "ann", desc: true, limit: 1})) == "e"
+		assert titles(db_select(db, Query{table: "notes", where: "user", eq: "ann", limit: 2, offset: 1})) == "c,e"
 		assert titles(db_select(db, Query{table: "notes", where: "user", eq: "ann", order: "rank"})) == "e,c,a"
 		assert titles(db_select(db, Query{table: "notes", where: "user", eq: "ann", order: "rank", desc: true, limit: 2})) == "a,c"
 		// Whole numbers compare by value and come before text.
@@ -531,6 +534,16 @@ test "a table of 20000 rows with an index" {
 	last := db_select(db, Query{table: "events", desc: true, limit: 3})
 	assert (last[0]["n"] or "") == "19999" && (last[2]["n"] or "") == "19997"
 	assert db_count(db, Query{table: "events", where: "n", prefix: "1999"}) == 11
+	// Scans in batches, both ways, with a test on a field without an index.
+	back := db_select(db, Query{table: "events", where: "n", prefix: "1", desc: true, limit: 5000})
+	assert len(back) == 5000
+	for i in 1..len(back) { assert (parse_int(back[i - 1]["id"] or "0")?) > (parse_int(back[i]["id"] or "0")?) }
+	assert (back[0]["n"] or "") == "19999"
+	fwd := db_select(db, Query{table: "events", where: "n", prefix: "1", limit: 3000, offset: 100})
+	assert len(fwd) == 3000 && (fwd[0]["n"] or "") == "189"
+	assert db_count(db, Query{table: "events", where: "n", prefix: "1"}) == 11111
+	assert len(db_select(db, Query{table: "events", where: "id", min: "19990"})) == 11
+	assert len(db_select(db, Query{table: "events", where: "id", max: "0"})) == 0
 	db_close(db)
 	cleanup(path)
 }
