@@ -49,9 +49,14 @@ Where Lychee stands against other languages, updated at each version. This table
 | Text and maps | 0.13 s | 0.23 s | 0.15 s | faster than Rust and Python |
 | Build of a small program | 0.05 to 0.2 s | none | 0.4 s | faster than Rust |
 | Hello world executable | 5 KB | none | 130 KB | 26 times smaller than Rust |
+| **Network** | | | | |
+| HTTP GET on a kept local connection | 60 us | 290 us | 53 us | 1.1 times the Rust time, 5 times faster than Python |
+| HTTPS handshake, Linux, local server | 6.6 ms | 2.3 ms | not measured | 3 times the Python (OpenSSL) time, **behind** |
+| ChaCha20-Poly1305, Linux | 213 MB/s | 1,169 MB/s | none in std | OpenSSL 5.5 times faster, **behind** |
+| AES-128-GCM, Linux | 96 MB/s | 2,863 MB/s | none in std | OpenSSL 30 times faster, **behind** |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
-| Language tests passing | 163 on each system | | | |
+| Language tests passing | 185 on each system | | | |
 | Compiler written in Lychee itself | lexer, parser, formatter and type checker (6,400 lines); code generator still in Rust | | | **goal not met** |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop.
@@ -223,7 +228,7 @@ test "parse" {
 }
 ```
 
-**Standard modules.** The core library (strings, lists, maps, conversion, formatting, arguments, time, random numbers) is always available. `std/fs` reads, writes and lists files. `std/json` parses and writes JSON. `std/http` is a small blocking HTTP server with headers, form and query parsing. Any function of a Windows DLL can be declared and called directly:
+**Standard modules.** The core library (strings, lists, maps, conversion, formatting, arguments, time, random numbers) is always available. `std/fs` reads, writes and lists files. `std/json` parses and writes JSON. `std/http` is a small blocking HTTP server with headers, form and query parsing, and an HTTP client for http and https with redirects and connection reuse. `run` and `spawn` start other programs. `std/crypto` has hashes, ciphers and signature checks. Any function of a Windows DLL can be declared and called directly:
 
 ```
 extern "kernel32.dll" fn Sleep(ms int)
@@ -334,6 +339,40 @@ Three programs, each also written in Rust and built with `rustc -C opt-level=3`.
 
 These are three small programs on one laptop. They show where the compiler stands, not how every program will behave.
 
+### HTTP client
+
+A local server ([docs/bench/http_server.lych](docs/bench/http_server.lych)) answers each GET with 1 KB. The clients make sequential requests to it: Lychee with `http_get` ([http_get.lych](docs/bench/http_get.lych)), Rust with a minimal client over `std::net::TcpStream` written for the test, since its standard library has no HTTP client ([http_get.rs](docs/bench/http_get.rs)), and Python with `http.client` ([http_get.py](docs/bench/http_get.py)). Windows 11, median of five runs, on a machine that was busy with other work at the time, so the absolute times are high and only the ratios mean much.
+
+| | Lychee | Rust | Python 3.13 |
+|---|---|---|---|
+| 10,000 requests on one kept connection | 60 us each | 53 us each | 290 us each |
+| 1,000 requests, the server closing each connection | 0.44 ms each | 0.32 ms each | 1.3 ms each |
+
+Lychee is close to the hand-written Rust client and 3 to 5 times faster than Python. Its client does more than the Rust one: it parses the URL, builds the header map of every response and handles chunked bodies and redirects.
+
+### HTTPS and cryptography
+
+On Windows https goes through SChannel, the system's TLS, and costs what it costs any program there. On Linux it goes through the TLS 1.3 client written in Lychee, measured against `openssl s_server` on the same machine (WSL 2) with [docs/bench/tls_bench.sh](docs/bench/tls_bench.sh). Python uses OpenSSL with its assembly code.
+
+| Linux, local server | Lychee | Python 3.13 (OpenSSL) |
+|---|---|---|
+| New connection and TLS 1.3 handshake per request, P-256 server key | 6.6 ms | 2.3 ms |
+| The same with an RSA 2048 server key | 6.6 ms | 3.4 ms |
+| 20 MB download, ChaCha20-Poly1305 | 85 to 120 MB/s | 120 to 170 MB/s |
+| 20 MB download, AES-128-GCM | 51 to 63 MB/s | 135 to 160 MB/s |
+
+The primitives alone, on 16 KB messages ([crypto.lych](docs/bench/crypto.lych), [crypto.py](docs/bench/crypto.py)), Linux, best of three:
+
+| | Lychee | OpenSSL | OpenSSL is faster by |
+|---|---|---|---|
+| ChaCha20-Poly1305 | 213 MB/s | 1,169 MB/s | 5.5 times |
+| AES-128-GCM | 96 MB/s | 2,863 MB/s | 30 times |
+| SHA-256 | 159 MB/s | 1,594 MB/s | 10 times |
+| SHA-384 | 179 MB/s | 771 MB/s | 4.3 times |
+| X25519, one key | 0.66 ms | 0.57 ms | 1.2 times |
+
+Lychee loses here, and by a lot for AES: OpenSSL uses the processor's AES and carry-less multiply instructions and vector code, while Lychee's AES is table based and every operation is a 64-bit integer one. The client offers ChaCha20-Poly1305 first for that reason. A handshake spends most of its time checking two ECDSA signatures (about 2.5 ms each). The intrinsic `__rotl32`, added for this work, made ChaCha20 and SHA-256 about 1.5 times faster. The same programs ran 2 to 3 times slower natively on the busy Windows machine than in WSL, so these numbers are from Linux.
+
 ## How the compiler works
 
 The compiler is about 8,700 lines of Rust with no external crates.
@@ -356,7 +395,7 @@ program.exe
 
 A few facts about the generated programs:
 
-- **No linker and no C runtime.** On Windows the executable imports only the system functions it calls (`kernel32.dll`, plus `ws2_32.dll` when `std/http` is used). On Linux it is a static ELF file that talks to the kernel with system calls. `lychee build --target linux` and `--target windows` work from either system.
+- **No linker and no C runtime.** On Windows the executable imports only the system functions it calls (`kernel32.dll`, plus `ws2_32.dll` when `std/http` is used and `secur32.dll` for https). On Linux it is a static ELF file that talks to the kernel with system calls. `lychee build --target linux` and `--target windows` work from either system.
 - **Only reachable functions are emitted.** Code that the program never calls, including unused parts of the standard library, is left out of the executable.
 - **The standard library is written in Lychee.** `std/prelude.lych`, `std/fs.lych` and `std/http.lych` are embedded in the compiler and compiled with each program. Only a handful of memory primitives are built into the code generator.
 - **One word per value.** Integers, floats, booleans and bytes are stored in 64-bit slots. Strings and lists are references to an object laid out as `[length][capacity][address of the elements]`, and structs to a sequence of fields. A list keeps its identity when it grows, so every variable holding it sees the change. Strings always carry a terminating zero byte, so they can be passed to C APIs unchanged.
@@ -383,6 +422,10 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Functions as values, `sort` with a comparison function | Working, covered by [tests/functions.lych](tests/functions.lych) |
 | Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.lych](tests/text.lych) |
 | `std/fs`, `std/http`, `std/json`, direct DLL calls with `extern` | Working |
+| HTTP client: `http_get`, `http_post`, `http_fetch`, chunked bodies, redirects, kept connections, time limits | Working, covered by [tests/http_client.lych](tests/http_client.lych) against a local server |
+| https: SChannel on Windows, a TLS 1.3 client in Lychee with certificate checks on Linux | Working, covered by [tests/x509.lych](tests/x509.lych) and, on Linux, [tests/tls.lych](tests/tls.lych) against `openssl s_server` |
+| Other programs: `run`, `run_input`, `spawn`, `wait`, `kill` | Working, covered by [tests/proc.lych](tests/proc.lych) |
+| `std/crypto`: SHA-2, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, RSA and ECDSA checks | Working, covered by [tests/crypto.lych](tests/crypto.lych) with the published test vectors |
 | Arguments, standard input, environment, time, random numbers, number formatting | Working, covered by [tests/library.lych](tests/library.lych) |
 | Multiple files with `import` | Working |
 | Native Windows x86-64 output without external tools | Working |
@@ -399,6 +442,9 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **No user-defined generics and no threads.** Lists and maps are the only generic containers. Sorting exists only for lists of `int` and `str`.
 - **Floats are basic.** Arithmetic, comparison, `sqrt`, parsing and printing with up to six decimals. No formatting options and no math library yet.
 - **The HTTP server handles one connection at a time** and has no TLS.
+- **The HTTP client is HTTP/1.1 only**: no HTTP/2, no compression, no proxies, no cookies kept between requests. Requests are made one at a time.
+- **https on Linux needs TLS 1.3 and X25519.** Servers that offer only TLS 1.2 fail with a clear error; SChannel on Windows also speaks TLS 1.2. Linux does not fetch missing intermediate certificates and checks neither revocation nor name constraints; Windows does not check revocation either. See [docs/LINUX.md](docs/LINUX.md).
+- **Cryptography is slower than OpenSSL**: 5 times for ChaCha20-Poly1305, 30 times for AES-GCM, as measured above. A handshake takes about 3 times as long as with OpenSSL.
 - **Structs are always references.** There are no value structs or stack allocation of aggregates yet.
 - **Syntax errors are reported one per function or type**, up to ten per run. Type errors are reported in groups of up to twenty.
 - **Small test surface.** The compiler is new and has seen only the programs in this repository and the model trials described above.
@@ -416,8 +462,8 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 SPEC.md              language specification, also printed by `lychee spec`
 src/                 the compiler (Rust, no dependencies)
 std/                 standard library, written in Lychee and embedded in the compiler
-examples/            hello.lych, primes.lych, shapes.lych, site.lych
-tests/               language test suites (core, types, text, habits, memory, library, functions)
+examples/            hello.lych, primes.lych, shapes.lych, site.lych, api.lych, fetch.lych
+tests/               language and library test suites (core, types, memory, http_client, proc, crypto, x509, tls and more)
 docs/REFERENCE.md    long form of the specification, printed by `lychee spec full`
 editors/             syntax highlighting for VS Code and Vim, with a problem matcher for compiler errors
 compiler/            the compiler being rewritten in Lychee: lexer, parser, formatter, type checker
@@ -427,7 +473,7 @@ docs/BACKEND.md      the code generator: intermediate form, passes, register all
 docs/RESEARCH.md     literature reviews on code generation, memory and models, with the decisions taken
 docs/AI-STUDY.md     how models read and write code, and what that decided in the design
 docs/EMBEDDED.md     plan for ESP32-class boards
-docs/bench/          the speed tests in Lychee and Rust
+docs/bench/          the speed tests in Lychee, Rust and Python, including the HTTP client and crypto
 docs/tokens/         equivalent programs in five languages and the token counting script
 docs/trials/         the same tasks written by a model in Lychee and in Python, with results
 ```

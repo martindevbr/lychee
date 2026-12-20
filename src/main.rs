@@ -273,7 +273,7 @@ fn summary(path: &str) -> Result<String, Failure> {
     let files = vec![path.replace('\\', "/")];
     // Standard modules are embedded: `lychee summary std/http`, `lychee summary core`.
     let key = path.trim_end_matches(".lych");
-    let embedded = if key == "core" || key == "std/prelude" { Some(PRELUDE) } else { STD.iter().find(|s| s.0 == key).map(|s| s.1) };
+    let embedded = if key == "core" || key == "std/prelude" { Some(PRELUDE) } else { STD.iter().chain(HIDDEN.iter()).find(|s| s.0 == key).map(|s| s.1) };
     let src = match embedded {
         Some(s) => s.to_string(),
         None => std::fs::read_to_string(path).map_err(|e| Failure {
@@ -339,6 +339,12 @@ fn summary(path: &str) -> Result<String, Failure> {
             None => String::new(),
         };
         out.push_str(&format!("{}fn {}({}){}\n", ext, f.name, ps.join(", "), ret));
+    }
+    // std/http lists its client too, which lives in a module of its own.
+    for (p, _) in &unit.imports {
+        if embedded.is_some() && p == "std/http_client" {
+            out.push_str(&summary(p)?);
+        }
     }
     Ok(out)
 }
