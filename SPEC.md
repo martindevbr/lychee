@@ -74,7 +74,7 @@ test "apply" {
 
 - One statement per line, blocks in `{ }`, `//` comments. Top level: `fn struct enum const import extern test`. No globals, classes, closures, generics, exceptions or null.
 - `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. `+= -= *= /=`. Fields left out of a struct literal are zero, empty or `none`.
-- Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` (optional; not for int, float, bool) and your structs and enums. Structs, enums, lists and maps are references: passing one does not copy it. Memory is freed automatically, except values that refer to each other in a cycle: link those by an index into a list.
+- Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` (optional; not for int, float, bool) `chan T` and your structs and enums. Structs, enums, lists and maps are references: passing one does not copy it. Memory is freed automatically, except values that refer to each other in a cycle: link those by an index into a list.
 - Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& || !`. `==` compares any two values of the same type by content. Text `+` anything joins. An int becomes a float automatically where a float is expected; the other way needs `int(x)`, `floor(x)` or `round(x)`.
 - Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$ \x41`. `s[i]` is a byte, `'a'` is a byte value, `s[a..b]` `s[a..]` `s[..b]` are copies. Strings are immutable.
 - Control: `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for x in list { }`, `for i, x in list { }`, `for k, v in map { }`, `break`, `continue`. Conditions must be bool.
@@ -119,6 +119,23 @@ repeat(s, n)   pad_left(s, width)   pad_right(s, width)
 args() []str   read_line() ?str   env(name) ?str   time_ms()   unix_time()   sleep(ms)   exit(code)
 ```
 
+## Threads
+
+Threads share nothing; values cross between them as deep copies, so there are no data races.
+
+```
+t := spawn(f, x)       // runs f(x) on a new thread; f returns nothing; x is copied; spawn(f) for fn()
+wait(t)                // waits for it to end
+c := make(chan int)    // channel; copies of the value inside it keep the same channel
+send(c, v)             // never waits
+v := recv(c)?          // waits for a value; fails once c is closed and empty
+close(c)
+for v in c { }         // until closed and empty
+cpus()                 // processors
+```
+
+Return results through a channel passed in `x` (put several values in a struct).
+
 `m[k]` stops the program when the key is missing; use `m[k] or default`. Indexing out of range and dividing by zero also stop it, with the line number.
 
 `import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `list_dir(path) ![]str`, `make_dir(path) !`.
@@ -145,6 +162,16 @@ while true {
 ```
 
 Also `query_get(text, key) ?str` (decoded value from `req.query` or a form `req.body`), `http_redirect(conn, url)`, `http_json(conn, status, body)`, `html_escape(s)`, `url_decode(s)`. `req.headers` is a map with lower-case names. One request per connection.
+
+Parallel server with keep-alive, one worker per processor:
+
+```
+fn handle(req Request) Response {
+	return Response{status: 200, type: "text/html", body: "<h1>hi</h1>"}   // type defaults to text/plain; also headers ?map[str]str
+}
+http_serve(8080, handle)?                 // never returns
+http_serve(8080, handle2, state)?         // handle2(req Request, s T) Response; each worker gets a copy of state
+```
 
 Other modules: `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv`, `std/regex`, `std/template`, `std/url`. `lychee summary std/math` lists the functions of a module.
 

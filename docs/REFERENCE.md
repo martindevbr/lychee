@@ -2,6 +2,85 @@
 
 The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `lychee spec`. This long form is printed by `lychee spec full`.
 
+## Threads and channels
+
+A program can run functions on several threads at once. Threads share nothing: each one has its own memory, and a value goes from one thread to another only as a copy. Two threads can never change the same list, map or struct, so there are no data races and no locks to write.
+
+```
+spawn(f, value) int      runs f(value) on a new thread and returns its number; value is copied
+spawn(f) int             the same for a function without parameters
+wait(t)                  waits until thread t has finished
+make(chan T) chan T      a channel that carries values of type T
+send(c, value)           puts a copy of value into the channel; never waits
+recv(c) !T               takes the oldest value, waiting until there is one; fails "channel closed"
+                         once the channel is closed and empty
+close(c)                 no more sends; receivers get what is left, then the error
+for v in c { }           receives until the channel is closed and empty
+cpus() int               number of processors the program may use
+```
+
+- `f` must return nothing. It may be fallible: an error that leaves it is printed as `error in thread: ...` and ends only that thread. To get results back, pass a channel: `spawn(work, Job{lo: 0, hi: 100, out: results})`, then `recv(results)?`.
+- `f` takes at most one parameter. Pass several values in a struct.
+- The copy is deep: lists, maps, structs, enums, optionals and strings inside the value are copied too. Changing the copy never changes the original. Two references to the same list inside one value arrive as two separate lists.
+- A channel is the one thing threads share. Copying a value that contains a channel copies a handle to the same channel, so `send` on one side reaches `recv` on the other. Function values cross threads unchanged.
+- `send` on a closed channel stops the program with a located message.
+- Channels have no capacity limit: `send` returns at once. A producer that is much faster than its consumers fills memory.
+- The process ends when `main` returns, even if other threads are still running. Their unflushed output is lost; `wait` for them first.
+- `wait` takes each number once. Waiting for a number that `spawn` did not return in this thread stops the program.
+- In `lychee test`, objects that a thread never freed are added to the `leaked:` count.
+- A thread costs a system thread and its own heap (1 MB of address space at first, given back when the thread ends). Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
+
+Splitting a computation:
+
+```
+struct Part {
+	lo int
+	hi int
+	out chan int
+}
+
+fn sum(p Part) {
+	total := 0
+	for i in p.lo..p.hi { total += i }
+	send(p.out, total)
+}
+
+fn main() ! {
+	out := make(chan int)
+	n := cpus()
+	for i in 0..n { spawn(sum, Part{lo: i * 1000000, hi: (i + 1) * 1000000, out: out}) }
+	total := 0
+	for i in 0..n { total += recv(out)? }
+	println(total)
+}
+```
+
+A pool of workers:
+
+```
+struct Work {
+	jobs chan str
+	results chan int
+}
+
+fn worker(w Work) {
+	for path in w.jobs { send(w.results, len(path)) }
+}
+
+fn main() ! {
+	w := Work{jobs: make(chan str), results: make(chan int)}
+	for i in 0..4 { spawn(worker, w) }
+	for p in ["a", "bb", "ccc"] { send(w.jobs, p) }
+	close(w.jobs)
+	total := 0
+	for i in 0..3 { total += recv(w.results)? }
+}
+```
+
+State that several threads need lives in one thread that owns it; the others send it requests on a channel and wait for the answer on a channel of their own (see `examples/server.lych`).
+
+`spawn`, `wait`, `send`, `recv` and `close` are builtins; a program may still define functions with these names, and its own then win.
+
 ## Lists are shared objects (0.9)
 
 A list is one object for as long as it lives. `append(xs, v)`, `remove(xs, i)`, `push(buf, s)` and the sort functions change that object, and every variable, field or parameter holding it sees the change, including the caller of a function that received the list. `append(xs, v)` as a statement is the normal form; `xs = append(xs, v)` still works and `ys := append(xs, v)` makes `ys` the same list as `xs`. Use `xs[..]` to get an independent copy.
@@ -149,7 +228,7 @@ test "total" {
 ## Rules
 
 - One statement per line. No semicolons. Blocks always use `{ }`. Comments: `// text`.
-- Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. No global variables.
+- Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. No global variables (the standard library has `global` declarations; each thread has its own copy of them).
 - Declaration order does not matter. All names live in one namespace; `import` adds the names of another file.
 - `name := value` declares a variable (type inferred). `name = value` assigns. `var name Type = value` declares with an explicit type. Also `+= -= *= /=`.
 - No methods, classes, user generics, closures, macros, exceptions, null, pointers or inheritance. Call plain functions: `f(x)`, never `x.f()`.
@@ -166,6 +245,7 @@ test "total" {
 | `[]T` | growable list | `[1, 2, 3]`, `[]` where the type is known, `make([]T, n)` |
 | `?T` | optional, only for str, lists and structs | `none` or a plain `T` value |
 | `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `make(map[str]int)` |
+| `chan T` | channel between threads, carries copies of `T` values | `make(chan T)` |
 | `Name` | struct, names start uppercase | `Name{field: value, ...}` all fields required |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
 
@@ -288,6 +368,7 @@ replace(s str, old str, new str) str
 min(a int, b int) int   max(a int, b int) int   abs(a int) int
 sort_ints(xs []int)   sort_strs(xs []str)      sort in place, ascending
 exit(code int)   flush()
+spawn(f, value) int   wait(t)   send(c, value)   recv(c) !T   close(c)   cpus() int     threads, see above
 ```
 
 Building long text: collect into `buf := make([]byte, 0)` with `push`, finish with `str(buf)`.
@@ -325,6 +406,31 @@ while true {
 	if req.path == "/" { http_send(conn, 200, "text/html", "<h1>hi</h1>") } else { http_send(conn, 404, "text/plain", "not found") }
 }
 ```
+
+`import "std/http"` also has a parallel server:
+
+```
+struct Response { status int, body str, type str, headers ?map[str]str }    type defaults to "text/plain"
+http_serve(port int, handler fn(Request) Response) !
+http_serve(port int, handler fn(Request, T) Response, state T) !
+```
+
+`http_serve` never returns; it fails only when the port cannot be opened. It runs one worker thread per processor, answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument; channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
+
+```
+fn handle(req Request) Response {
+	if req.path == "/" { return Response{status: 200, type: "text/html", body: "<h1>hi</h1>"} }
+	return Response{status: 404, body: "not found"}
+}
+
+fn main() ! {
+	http_serve(8080, handle)?
+}
+```
+
+On Linux each worker has its own listening socket (SO_REUSEPORT) and serves all its connections from one epoll loop, so a handler that takes long (a `sleep`, a slow computation) delays the other connections of its worker. On Windows each worker serves one connection at a time, and a new worker starts when all are busy.
+
+The request body may be up to 16 MB and the request head up to 64 KB; a larger request closes the connection.
 
 `import "other.lych"` loads a file relative to the importing file.
 

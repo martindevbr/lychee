@@ -44,14 +44,17 @@ Where Lychee stands against other languages, updated at each version. This table
 | **Written by hand** | | | | |
 | Tokens of the same small program | 304 | 344 | 441 | shortest (Go 444, TypeScript 411) |
 | **Speed** | | | | |
-| Calls and arithmetic | 0.17 s | not measured | 0.13 s | 1.4 times the Rust time, **goal not met** |
+| Calls and arithmetic | 0.16 s | not measured | 0.13 s | 1.25 times the Rust time, **goal not met** |
 | Allocation (building trees) | 0.06 s | not measured | 0.24 s | 4 times faster than Rust |
 | Text and maps | 0.13 s | 0.23 s | 0.15 s | faster than Rust and Python |
+| HTTP server, 64 keep-alive connections, Windows | 176k to 244k requests/s | 16k | 134k to 213k | ahead of Rust in every paired run |
+| HTTP server, same, Linux (WSL 2) | 81k to 92k requests/s | 1.4k | 75k to 81k | ahead of Rust, load generator is the limit |
+| CPU-parallel (primes, 12 threads) | 0.24 s | not measured | 0.25 s | same as Rust |
 | Build of a small program | 0.05 to 0.2 s | none | 0.4 s | faster than Rust |
 | Hello world executable | 5 KB | none | 130 KB | 26 times smaller than Rust |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
-| Language tests passing | 163 on each system | | | |
+| Language tests passing | 175 on each system | | | |
 | Compiler written in Lychee itself | lexer, parser, formatter and type checker (6,400 lines); code generator still in Rust | | | **goal not met** |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop.
@@ -89,7 +92,7 @@ Lychee makes one decision for each of these:
 | Tokens written | No semicolons, no parentheses around conditions, type inference for locals, string interpolation, three short forms of error handling, no imports for the core library |
 | Failed builds | One canonical way to write each thing, while the forms that models bring from Go, Rust, Python and JavaScript are accepted when they have a single obvious meaning. Every remaining error carries a `fix:` line |
 | Context | No global variables, no methods, no hidden control flow. A signature shows what a function takes, what it returns and whether it can fail. `lychee summary` prints the signatures of a file without the bodies |
-| No training data | Familiar syntax built from common words. The whole language is described in [SPEC.md](SPEC.md), about 1,650 tokens, which the compiler prints with `lychee spec` |
+| No training data | Familiar syntax built from common words. The whole language is described in [SPEC.md](SPEC.md), about 2,300 tokens, which the compiler prints with `lychee spec` |
 
 The reasoning and the experiments behind these decisions are in [docs/AI-STUDY.md](docs/AI-STUDY.md).
 
@@ -223,13 +226,39 @@ test "parse" {
 }
 ```
 
-**Standard modules.** The core library (strings, lists, maps, conversion, formatting, arguments, time, random numbers) is always available. `std/fs` reads, writes and lists files. `std/json` parses and writes JSON. `std/http` is a small blocking HTTP server with headers, form and query parsing. Any function of a Windows DLL can be declared and called directly:
+**Standard modules.** The core library (strings, lists, maps, conversion, formatting, arguments, time, random numbers, threads and channels) is always available. `std/fs` reads, writes and lists files. `std/json` parses and writes JSON. `std/http` is an HTTP server with headers, form and query parsing: a simple blocking form, and `http_serve`, which answers on every processor with keep-alive. Any function of a Windows DLL can be declared and called directly:
 
 ```
 extern "kernel32.dll" fn Sleep(ms int)
 ```
 
 **Forms from other languages are accepted.** A model writes a new language by analogy with the ones it knows, and every rejected habit costs a full step of an agent session. So the compiler takes `let x = 1`, `fn f(a: int) -> int`, `xs.push(v)`, `s.len()`, `for cond { }`, `x++`, `nil`, `and`/`not`, `"n=" + n` and `Shape.Circle(1.0)` and treats them as their Lychee form. The specification teaches only the canonical form.
+
+**Threads share nothing.** `spawn(f, x)` runs `f(x)` on a new thread with a copy of `x`; channels carry copies between threads. No value is ever reachable from two threads, so there are no data races and no locks, and reference counting stays cheap.
+
+```
+struct Part {
+	lo int
+	hi int
+	out chan int
+}
+
+fn sum(p Part) {
+	total := 0
+	for i in p.lo..p.hi { total += i }
+	send(p.out, total)
+}
+
+fn main() ! {
+	out := make(chan int)
+	for i in 0..4 { spawn(sum, Part{lo: i * 1000, hi: (i + 1) * 1000, out: out}) }
+	total := 0
+	for i in 0..4 { total += recv(out)? }
+	println(total)
+}
+```
+
+A web server on every processor is one call, `http_serve(8080, handle)`, where `handle` is a `fn(Request) Response`. See [examples/server.lych](examples/server.lych).
 
 **Functions are values.** A function is passed by its name, stored in a struct field, a list or a map, and called through the variable. `sort(users, by_age)` sorts any list with a comparison function.
 
@@ -284,7 +313,7 @@ The same two programs were written in Lychee and in four popular languages, each
 | Inventory (structs, parsing, errors, optionals, a test) | 304 | 344 (1.13x) | 411 (1.35x) | 444 (1.46x) | 441 (1.45x) |
 | HTTP server with three routes | 162 | 252 (1.56x) | not written | 206 (1.27x) | 491 (3.03x) |
 
-Two caveats. The Rust server is long because Rust has no HTTP in its standard library, which is a library gap more than a language one. And the specification costs about 1,650 tokens of input per session, so the saving only pays off after the first couple of hundred lines of generated code.
+Two caveats. The Rust server is long because Rust has no HTTP in its standard library, which is a library gap more than a language one. And the specification costs about 2,300 tokens of input per session, so the saving only pays off after the first couple of hundred lines of generated code.
 
 ### Programs written by models that had never seen the language
 
@@ -311,17 +340,42 @@ Three tasks (a log analyzer, an expression evaluator and an HTTP key-value store
 
 The Lychee programs are about 25% shorter and needed fewer corrections, for a language the model met a minute earlier. **The total reported for the session is still about 8% higher for Lychee**, and halving the specification did not change it. That total includes the fixed instructions of the agent harness, which are far larger than the programs, and its breakdown into cached input, fresh input and output was not available, so the cost in money is unknown. Three sessions per side is a small sample. The protocol for a proper comparison is in [docs/RESEARCH.md](docs/RESEARCH.md).
 
+### Threads and the HTTP server
+
+**HTTP throughput.** The same small server (`/` answers `hello`) in Lychee ([server.lych](docs/bench/http/server.lych), `http_serve`), Rust with the standard library only ([server.rs](docs/bench/http/server.rs), a pool of 128 threads accepting on one socket, built with `rustc -C opt-level=3`) and Python ([server.py](docs/bench/http/server.py), `ThreadingHTTPServer`). The load generator is written in Rust with the standard library ([load.rs](docs/bench/http/load.rs)): 64 keep-alive connections, one request in flight on each, 10 seconds after one second of warm-up. Server pinned to logical processors 0 to 3 (two performance cores with hyper-threading), load generator to 4 to 11, with [run.py](docs/bench/http/run.py) on Windows and [run_linux.sh](docs/bench/http/run_linux.sh) under WSL 2. Go is not installed on this machine and was not measured.
+
+| Server | Windows 11 | Linux (WSL 2) |
+|---|---|---|
+| Lychee | 176,000 to 244,000 requests/s, p50 latency 32 to 46 us | 81,000 to 92,000 requests/s |
+| Rust (std threads) | 134,000 to 213,000, p50 39 to 44 us | 75,000 to 81,000 |
+| Python 3.13 | 16,000, p50 2.5 ms | 1,400 |
+
+Each figure is the range of two to four runs of 10 seconds; in every pair of runs taken one after the other, Lychee was ahead of Rust, by 5 to 30%. The machine is a laptop whose speed varies with temperature, so the ranges are wide. Both servers are limited by the system calls of the loopback connection more than by their own code: with the server on two processors instead of four, both fall by half. Under WSL 2 the load generator is the limit (the server used 2.5 of its 4 processors), so the Linux figures understate both servers. Lychee answers with one `send` per response and parses the request in place; the Rust server reads lines through a `BufReader`, which is the plain way to write it, not the fastest possible.
+
+**CPU-parallel work.** Counting the primes below 10 million by trial division, split over threads ([parallel.lych](docs/bench/parallel.lych), [parallel.rs](docs/bench/parallel.rs), timed by [par_time.py](docs/bench/par_time.py), high priority, up to 8 threads on the performance cores, median of 5 runs):
+
+| Threads | 1 | 2 | 4 | 8 | 12 |
+|---|---|---|---|---|---|
+| Lychee, Windows | 1.28 s | 0.66 s | 0.34 s | 0.34 s | 0.24 s |
+| Rust, Windows | 1.29 s | 0.66 s | 0.34 s | 0.34 s | 0.25 s |
+| Lychee, Linux | 1.29 s | | 0.46 s | | 0.25 s |
+| Rust, Linux | 1.28 s | | 0.41 s | | 0.24 s |
+
+The work scales with the number of cores; hyper-threading adds nothing to a loop of divisions, and the four efficiency cores add a little. Before this version Lychee took 2.13 s on one thread: a division by a variable now uses the 32-bit divide when both operands fit, as LLVM does.
+
+**Single-threaded code** did not get slower. Each thread having its own globals, reached through the thread's TLS, was measured against the previous version on the three benchmarks above (medians of 41 pinned runs): `numbers` 177 ms before, 163 ms after; `trees` 60 and 59 ms; `words` 127 and 126 ms. The gain on `numbers` comes from aligning loops, added while measuring. Details in [docs/BACKEND.md](docs/BACKEND.md).
+
 ### Speed, build time and size
 
 Three programs, each also written in Rust and built with `rustc -C opt-level=3`. Times are the median of 15 runs with the process pinned to one core, taken with [docs/bench/measure.py](docs/bench/measure.py). Sources are in [docs/bench](docs/bench).
 
 | Program | Lychee 0.9 | Lychee 0.7 | Rust | CPython 3.13 |
 |---|---|---|---|---|
-| `numbers`: recursive `fib(38)` plus 100 million list additions | 0.17 s | 0.28 s | 0.13 s | not measured |
+| `numbers`: recursive `fib(38)` plus 100 million list additions | 0.16 s | 0.28 s | 0.13 s | not measured |
 | `trees`: build and walk 40 binary trees of depth 16 | 0.06 s | 0.08 s | 0.24 s | not measured |
 | `words`: 300,000 lines of text split, counted in a map, upper-cased | 0.13 s | 0.19 s | 0.15 s | 0.23 s |
 
-- **Calls and arithmetic** (`numbers`): Lychee takes 1.4 times the Rust time. Version 0.8 replaced the code generator with one that has an intermediate form, register allocation by linear scan, inlining and a few cheap passes, which cut this test by 40%. The remaining distance is loop optimization and vectorization, which the compiler does not do.
+- **Calls and arithmetic** (`numbers`): Lychee takes 1.25 times the Rust time (0.16 s after loop alignment; it was 0.17 s). Version 0.8 replaced the code generator with one that has an intermediate form, register allocation by linear scan, inlining and a few cheap passes, which cut this test by 40%. The remaining distance is loop optimization and vectorization, which the compiler does not do.
 - **Allocation** (`trees`): Lychee is about 4 times faster than Rust with `Box`. Its allocator takes and returns fixed-size blocks from free lists, and an enum variant without values (the tree's leaf) is a shared constant that is never allocated. This is a favorable case and not evidence about programs in general.
 - **Text and maps** (`words`): Lychee is slightly faster than Rust written in the plain way (`String`, `HashMap`, `format!`) and 1.8 times faster than Python.
 
@@ -383,6 +437,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Functions as values, `sort` with a comparison function | Working, covered by [tests/functions.lych](tests/functions.lych) |
 | Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.lych](tests/text.lych) |
 | `std/fs`, `std/http`, `std/json`, direct DLL calls with `extern` | Working |
+| Threads, channels, `http_serve` with keep-alive on every processor | Working, covered by [tests/threads.lych](tests/threads.lych) on both systems |
 | Arguments, standard input, environment, time, random numbers, number formatting | Working, covered by [tests/library.lych](tests/library.lych) |
 | Multiple files with `import` | Working |
 | Native Windows x86-64 output without external tools | Working |
@@ -394,11 +449,13 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **x86-64 only.** Windows and Linux. No macOS, ARM or microcontroller output yet. The Linux target is new; see [docs/LINUX.md](docs/LINUX.md) for what differs.
 - **Cycles are not freed.** Memory is reclaimed by reference counting, so two values that refer to each other stay allocated. `lychee test` reports them as leaked objects. The usual fix is to link by an index into a list. Freed memory is reused by the program and never returned to the operating system.
 - **Counting is not optimized yet.** Every copy of a reference adjusts a count. Removing most of those operations is the next step in [docs/RESEARCH.md](docs/RESEARCH.md).
-- **Not faster than Rust in general.** Of three measured programs it is faster on two and takes 1.4 times as long on the one that is all calls and arithmetic. There is no loop optimization, no vectorization and no removal of bounds checks.
+- **Not faster than Rust in general.** Of three measured programs it is faster on two and takes 1.25 times as long on the one that is all calls and arithmetic. There is no loop optimization, no vectorization and no removal of bounds checks.
 - **Not shown to be cheaper than Python for a model.** Programs are about 25% shorter and failed runs are fewer, but the session total reported by the harness is about 8% higher, as measured above.
-- **No user-defined generics and no threads.** Lists and maps are the only generic containers. Sorting exists only for lists of `int` and `str`.
+- **No user-defined generics.** Lists, maps and channels are the only generic containers. Sorting exists only for lists of `int` and `str`.
+- **Threads share nothing, on purpose.** Values cross threads only as copies, which costs time proportional to their size; a value with a cycle cannot be sent, and two references to one list inside a value arrive as two lists. Channels have no capacity limit, there is no `select` over several channels and no timeout on `recv`. Starting a thread costs a system thread and a heap of its own.
+- **`http_serve` handlers run on many threads**, and on Linux many connections share one worker: a handler that is slow delays the other connections of its worker. State that handlers share must live in a thread of its own, reached through a channel.
 - **Floats are basic.** Arithmetic, comparison, `sqrt`, parsing and printing with up to six decimals. No formatting options and no math library yet.
-- **The HTTP server handles one connection at a time** and has no TLS.
+- **The HTTP server has no TLS.** The blocking form (`http_accept`, `http_read`) handles one connection at a time; `http_serve` handles many.
 - **Structs are always references.** There are no value structs or stack allocation of aggregates yet.
 - **Syntax errors are reported one per function or type**, up to ten per run. Type errors are reported in groups of up to twenty.
 - **Small test surface.** The compiler is new and has seen only the programs in this repository and the model trials described above.
@@ -416,8 +473,8 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 SPEC.md              language specification, also printed by `lychee spec`
 src/                 the compiler (Rust, no dependencies)
 std/                 standard library, written in Lychee and embedded in the compiler
-examples/            hello.lych, primes.lych, shapes.lych, site.lych
-tests/               language test suites (core, types, text, habits, memory, library, functions)
+examples/            hello.lych, primes.lych, shapes.lych, site.lych, api.lych, server.lych
+tests/               language test suites (core, types, text, habits, memory, library, functions, threads, ...)
 docs/REFERENCE.md    long form of the specification, printed by `lychee spec full`
 editors/             syntax highlighting for VS Code and Vim, with a problem matcher for compiler errors
 compiler/            the compiler being rewritten in Lychee: lexer, parser, formatter, type checker
@@ -427,7 +484,7 @@ docs/BACKEND.md      the code generator: intermediate form, passes, register all
 docs/RESEARCH.md     literature reviews on code generation, memory and models, with the decisions taken
 docs/AI-STUDY.md     how models read and write code, and what that decided in the design
 docs/EMBEDDED.md     plan for ESP32-class boards
-docs/bench/          the speed tests in Lychee and Rust
+docs/bench/          the speed tests in Lychee and Rust; http/ has the server benchmark and its load generator
 docs/tokens/         equivalent programs in five languages and the token counting script
 docs/trials/         the same tasks written by a model in Lychee and in Python, with results
 ```
