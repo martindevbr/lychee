@@ -51,10 +51,10 @@ Where Lychee stands against other languages, updated at each version. This table
 | Build of a small program | 0.05 to 0.2 s | none | 0.4 s | faster than Rust |
 | Hello world executable | 5 KB | none | 130 KB | 26 times smaller than Rust |
 | **Database** (std/db against SQLite called from Python) | | | | |
-| 100,000 inserts in one transaction | 0.35 s | 1.4 s | not measured | 4 times faster |
-| 100,000 point reads | 0.24 s | 1.5 s | not measured | 6 times faster, Python's cost per call included |
-| Commits per second, each synced to disk | 1,400 | 900 (WAL), 240 (default) | not measured | faster |
-| Query on a field without an index, 100,000 rows | 41 ms | 10 ms | not measured | 4 times slower |
+| 100,000 inserts in one transaction | 0.31 s | 1.5 s | not measured | 5 times faster |
+| 100,000 point reads | 0.11 s | 1.7 s | not measured | much faster, but Python's cost per call is included |
+| Commits per second, each synced to disk | 1,000 | 1,100 (WAL), 320 (default) | not measured | same as SQLite's WAL mode |
+| Rows with an indexed field, inserted in one transaction | 0.58 s | 0.48 s | not measured | 1.2 times slower |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
 | Language tests passing | 191 on each system | | | |
@@ -349,27 +349,27 @@ These are three small programs on one laptop. They show where the compiler stand
 
 | 100,000 keys or rows | std/db | SQLite, WAL | SQLite, default journal |
 |---|---|---|---|
-| Insert in one transaction | 348 | 1,443 | 1,253 |
-| Point reads | 238 | 1,506 | 1,541 |
-| Full scan | 68 | 134 | 142 |
-| 1,000 scans of 100 keys | 47 | 124 | 112 |
-| 1,000 inserts, one commit each | 725 | 1,110 | 4,176 |
-| Rows with an indexed field, inserted in one transaction | 466 | 509 | 367 |
-| 1,000 queries on the indexed field, 100 rows each | 251 | 201 | 201 |
-| 10,000 rows read by id | 23 | 155 | 168 |
-| Query on a field without an index | 41 | 10 | 11 |
+| Insert in one transaction | 309 | 1,539 | 1,278 |
+| Point reads | 113 | 1,704 | 1,501 |
+| Full scan | 40 | 133 | 122 |
+| 1,000 scans of 100 keys | 31 | 118 | 126 |
+| 1,000 inserts, one commit each | 986 | 887 | 3,107 |
+| Rows with an indexed field, inserted in one transaction | 582 | 479 | 361 |
+| 1,000 queries on the indexed field, 100 rows each | 167 | 213 | 193 |
+| 10,000 rows read by id | 19 | 149 | 150 |
+| Query on a field without an index | 10 | 11 | 9 |
 
-With a million keys (one run each, WAL for SQLite): inserting in one transaction took 3.7 s against 26.6 s, point reads 8.2 s against 22.5 s, the indexed table insert 6.4 s against 21.5 s, and the query without an index 0.53 s against 0.12 s.
+With a million keys (one run each, WAL for SQLite): inserting in one transaction took 2.8 s against 26.6 s, point reads 8.2 s against 22.5 s, the indexed table insert 7.1 s against 21.5 s, 1,000 indexed queries of 1,000 rows 3.6 s against 9.2 s, and the query without an index 0.34 s against 0.12 s.
 
 What the numbers mean, and what they do not:
 
 - Every SQLite call goes through Python, which costs about 2.7 microseconds per statement on this machine (measured with `select ?`). Point reads and reads by id are dominated by it, so the distance to SQLite called from C or Rust is smaller than the table shows. No such comparison was made.
 - SQLite's default cache of 2 MB is smaller than these databases, which hurts its large inserts. With a 64 MB cache SQLite inserted the 100,000 keys in 0.63 s and read them in 1.0 s.
 - std/db keeps all pages changed by a transaction in memory: the million-key transaction peaked at 248 MB. Loading the same million keys in commits of 1,000 keys used 61 MB but took 77 s, because every commit of scattered keys rewrites about a thousand pages. SQLite took 17 to 18 s for 200,000 keys that way, std/db 12.7 s.
-- A query on a field without an index is where SQLite is clearly ahead: std/db builds a map for every row it keeps and reads its pages through decoded copies.
+- Inserting rows with an index is where SQLite is ahead: each row of std/db costs three tree updates (the row, the index entry, the table's id counter) on decoded pages.
 - Commit times depend on how fast the disk confirms a sync, which varied a lot between runs.
 
-Crash safety was tested in two ways. The suite in [tests/db.lych](tests/db.lych) restores the files to their state at chosen moments (log synced but main file not written, log cut at a dozen points, a byte of the log flipped, half-written pages in the main file, a log that is garbage) and checks that each transaction is fully there or fully absent. [docs/bench/db_crash.sh](docs/bench/db_crash.sh) kills a writer process ([db_crash.lych](docs/bench/db_crash.lych)) at random moments and checks after each kill that the database holds exactly the last committed transaction, its keys, its rows and its index. It passed 200 kills on Windows and 200 on Linux (WSL 2, ext4) in each of several runs. Power loss was not tested: it depends on the disk honoring the sync.
+Crash safety was tested in two ways. The suite in [tests/db.lych](tests/db.lych) restores the files to their state at chosen moments (log synced but main file not written, log cut at a dozen points, a byte of the log flipped, half-written pages in the main file, a log that is garbage) and checks that each transaction is fully there or fully absent. [docs/bench/db_crash.sh](docs/bench/db_crash.sh) kills a writer process ([db_crash.lych](docs/bench/db_crash.lych)) at random moments and checks after each kill that the database holds exactly the last committed transaction, its keys, its rows and its index. On Windows [docs/bench/db_crash.ps1](docs/bench/db_crash.ps1) does the same with `Stop-Process -Force`. Both passed 200 kills, on Windows and on Linux (WSL 2, ext4), in each of several runs. Power loss was not tested: it depends on the disk honoring the sync.
 
 ## How the compiler works
 
@@ -437,7 +437,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **No user-defined generics and no threads.** Lists and maps are the only generic containers. Sorting exists only for lists of `int` and `str`.
 - **Floats are basic.** Arithmetic, comparison, `sqrt`, parsing and printing with up to six decimals. No formatting options and no math library yet.
 - **The HTTP server handles one connection at a time** and has no TLS.
-- **The database is for one program at a time**, has no SQL and no joins, keeps the pages a transaction changes in memory until the commit, and never shrinks its file. Queries on a field without an index decode every row and are about four times slower than SQLite. See [docs/MODULES.md](docs/MODULES.md#limits).
+- **The database is for one program at a time**, has no SQL and no joins, keeps the pages a transaction changes in memory until the commit, and never shrinks its file. Inserting rows with indexes is about 1.2 times slower than SQLite. See [docs/MODULES.md](docs/MODULES.md#limits).
 - **Structs are always references.** There are no value structs or stack allocation of aggregates yet.
 - **Syntax errors are reported one per function or type**, up to ten per run. Type errors are reported in groups of up to twenty.
 - **Small test surface.** The compiler is new and has seen only the programs in this repository and the model trials described above.
