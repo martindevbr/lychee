@@ -10,7 +10,7 @@ import tiktoken
 
 enc = tiktoken.get_encoding("o200k_base")
 here = pathlib.Path(__file__).parent
-names = {"ly": "Lychee", "py": "Python", "go": "Go", "ts": "TypeScript", "rs": "Rust"}
+names = {"lyc": "Lychee", "py": "Python", "go": "Go", "ts": "TypeScript", "rs": "Rust"}
 for task in ("inventory", "server"):
     rows = []
     for ext, lang in names.items():

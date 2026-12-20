@@ -1,1 +1,1 @@
-autocmd BufRead,BufNewFile *.ly setfiletype lychee
+autocmd BufRead,BufNewFile *.lyc setfiletype lychee

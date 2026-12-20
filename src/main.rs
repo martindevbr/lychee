@@ -18,26 +18,26 @@ use diag::{Diag, Pos};
 use std::path::{Path, PathBuf};
 
 const VERSION: &str = "0.9.0";
-const PRELUDE: &str = include_str!("../std/prelude.ly");
-const OS_WINDOWS: &str = include_str!("../std/os_windows.ly");
-const OS_LINUX: &str = include_str!("../std/os_linux.ly");
+const PRELUDE: &str = include_str!("../std/prelude.lyc");
+const OS_WINDOWS: &str = include_str!("../std/os_windows.lyc");
+const OS_LINUX: &str = include_str!("../std/os_linux.lyc");
 const STD: &[(&str, &str)] = &[
-    ("std/http", include_str!("../std/http.ly")),
-    ("std/fs", include_str!("../std/fs.ly")),
-    ("std/json", include_str!("../std/json.ly")),
-    ("std/math", include_str!("../std/math.ly")),
-    ("std/time", include_str!("../std/time.ly")),
-    ("std/encoding", include_str!("../std/encoding.ly")),
-    ("std/hash", include_str!("../std/hash.ly")),
-    ("std/csv", include_str!("../std/csv.ly")),
-    ("std/regex", include_str!("../std/regex.ly")),
-    ("std/template", include_str!("../std/template.ly")),
-    ("std/url", include_str!("../std/url.ly")),
+    ("std/http", include_str!("../std/http.lyc")),
+    ("std/fs", include_str!("../std/fs.lyc")),
+    ("std/json", include_str!("../std/json.lyc")),
+    ("std/math", include_str!("../std/math.lyc")),
+    ("std/time", include_str!("../std/time.lyc")),
+    ("std/encoding", include_str!("../std/encoding.lyc")),
+    ("std/hash", include_str!("../std/hash.lyc")),
+    ("std/csv", include_str!("../std/csv.lyc")),
+    ("std/regex", include_str!("../std/regex.lyc")),
+    ("std/template", include_str!("../std/template.lyc")),
+    ("std/url", include_str!("../std/url.lyc")),
 ];
 const SPEC: &str = include_str!("../SPEC.md");
 const REFERENCE: &str = include_str!("../docs/REFERENCE.md");
 
-const USAGE: &str = "lychee <command> [file.ly] [options]
+const USAGE: &str = "lychee <command> [file.lyc] [options]
   build <file> [-o out]       compile to a native executable
   run <file> [args...]        compile and run
   test <file...>              compile and run the test blocks
@@ -111,7 +111,7 @@ impl Loader {
     }
 
     fn import(&mut self, path: &str, pos: Pos, dir: Option<&Path>) -> Result<(), Vec<Diag>> {
-        let key = path.trim_end_matches(".ly");
+        let key = path.trim_end_matches(".lyc");
         if let Some((name, src)) = STD.iter().find(|s| s.0 == key) {
             if !self.seen.iter().any(|s| s == name) {
                 self.seen.push(name.to_string());
@@ -125,7 +125,7 @@ impl Loader {
         }
         let mut full: PathBuf = dir.unwrap_or(Path::new(".")).join(path);
         if full.extension().is_none() {
-            full.set_extension("ly");
+            full.set_extension("lyc");
         }
         let id = full.canonicalize().unwrap_or(full.clone()).to_string_lossy().to_string();
         if self.seen.contains(&id) {
@@ -257,7 +257,7 @@ fn report(f: &Failure, json: bool) {
 fn summary(path: &str) -> Result<String, Failure> {
     let files = vec![path.replace('\\', "/")];
     // Standard modules are embedded: `lychee summary std/http`, `lychee summary core`.
-    let key = path.trim_end_matches(".ly");
+    let key = path.trim_end_matches(".lyc");
     let embedded = if key == "core" || key == "std/prelude" { Some(PRELUDE) } else { STD.iter().find(|s| s.0 == key).map(|s| s.1) };
     let src = match embedded {
         Some(s) => s.to_string(),
@@ -439,7 +439,7 @@ fn main() {
         }
         return;
     }
-    // `lychee test a.ly b.ly` handles several files in one call.
+    // `lychee test a.lyc b.lyc` handles several files in one call.
     if (cmd == "test" || cmd == "check") && args.len() > 2 {
         use std::io::Write;
         let mut failed = false;

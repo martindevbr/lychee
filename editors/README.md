@@ -43,7 +43,7 @@ With a plugin manager, point it at the `editors/vim` directory of this repositor
 
 Files:
 
-- `ftdetect/lychee.vim` sets the filetype to `lychee` for `*.ly`.
+- `ftdetect/lychee.vim` sets the filetype to `lychee` for `*.lyc`.
 - `syntax/lychee.vim` does the highlighting, including `${ }` interpolation as code.
 - `ftplugin/lychee.vim` sets `commentstring` to `//` and tabs for indentation.
 

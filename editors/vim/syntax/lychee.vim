@@ -1,5 +1,5 @@
 " Vim syntax file
-" Language:   Lychee (.ly)
+" Language:   Lychee (.lyc)
 " Maintainer: martindevbr
 " License:    MIT
 

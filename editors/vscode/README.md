@@ -1,6 +1,6 @@
 # Lychee for Visual Studio Code
 
-Language support for [Lychee](https://github.com/martindevbr/lychee), files ending in `.ly`. There is no build step and no runtime code: the extension is only JSON files.
+Language support for [Lychee](https://github.com/martindevbr/lychee), files ending in `.lyc`. There is no build step and no runtime code: the extension is only JSON files.
 
 ## What it provides
 
@@ -70,7 +70,7 @@ Copy `examples/tasks.json` to `.vscode/tasks.json` in your project (or merge its
 
 ## Tests
 
-`test/test_grammar.py` compiles every regular expression in the grammar with Python's `re`, runs a small TextMate-style tokenizer over sample lines, and tokenizes every `.ly` file in the repository. Run it from the repository root:
+`test/test_grammar.py` compiles every regular expression in the grammar with Python's `re`, runs a small TextMate-style tokenizer over sample lines, and tokenizes every `.lyc` file in the repository. Run it from the repository root:
 
 ```
 python editors/vscode/test/test_grammar.py

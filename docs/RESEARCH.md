@@ -65,7 +65,7 @@ Measured effect on the repository benchmark: 0.41 s to 0.31 s. Optimized Rust ta
 - `append(xs, v)` written alone now changes the list. Before, it compiled and silently lost the result.
 - Any two values of the same type compare with `==`, and failed assertions print both values, since the review found that most remaining failures are logic and test-expectation errors.
 - The specification went from about 3,100 to about 1,650 tokens.
-- `lychee test a.ly b.ly` checks several files in one step.
+- `lychee test a.lyc b.lyc` checks several files in one step.
 
 **Not done yet:** `lychee fix`, which would rewrite accepted foreign forms into the canonical one on disk; a write-time check for agent harnesses; the experimental protocol below.
 

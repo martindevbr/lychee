@@ -94,7 +94,7 @@ This long form describes the canonical language. Since 0.3 the compiler also acc
 | `println(a, b)` | values separated by spaces |
 | a struct literal with fields left out | those fields are zero, empty or `none` (struct and enum fields must be given) |
 
-Also new: `==` and `!=` compare any two values of the same type by content, `contains(list_or_text, value)`, and `lychee test a.ly b.ly` with several files.
+Also new: `==` and `!=` compare any two values of the same type by content, `contains(list_or_text, value)`, and `lychee test a.lyc b.lyc` with several files.
 
 ## Complete example
 
@@ -326,7 +326,7 @@ while true {
 }
 ```
 
-`import "other.ly"` loads a file relative to the importing file.
+`import "other.lyc"` loads a file relative to the importing file.
 
 Calling a Windows DLL directly: `extern "kernel32.dll" fn Sleep(ms int)`. Parameter types are `int` or `ptr` (a str or list passes the address of its data); the return type is `int`, `i32` or nothing.
 
@@ -337,11 +337,11 @@ Calling a Windows DLL directly: `extern "kernel32.dll" fn Sleep(ms int)`. Parame
 ## Commands
 
 ```
-lychee run file.ly        compile and run
-lychee test file.ly       run the test blocks; prints failures and a summary line
-lychee check file.ly      errors only
-lychee build file.ly      write file.exe
-lychee summary file.ly    signatures of a file without bodies
+lychee run file.lyc        compile and run
+lychee test file.lyc       run the test blocks; prints failures and a summary line
+lychee check file.lyc      errors only
+lychee build file.lyc      write file.exe
+lychee summary file.lyc    signatures of a file without bodies
 lychee summary std/http    signatures of a standard module: std/http, std/fs, core
 ```
 

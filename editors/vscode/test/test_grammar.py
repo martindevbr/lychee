@@ -5,7 +5,7 @@
    Oniguruma constructs that `re` lacks are skipped and listed, not failed.
 2. A small TextMate-style tokenizer (begin/end rules, includes, captures)
    runs the grammar over sample lines and checks the scope of chosen tokens.
-3. The same tokenizer runs over every .ly file in the repository and checks
+3. The same tokenizer runs over every .lyc file in the repository and checks
    that no line produces an `invalid.illegal` token and that no string or
    block rule is left open at the end of a file.
 
@@ -415,7 +415,7 @@ def run_files(tk):
             continue
         for root, _, files in os.walk(d):
             for fn in sorted(files):
-                if not fn.endswith(".ly"):
+                if not fn.endswith(".lyc"):
                     continue
                 p = os.path.join(root, fn)
                 with open(p, encoding="utf-8") as f:

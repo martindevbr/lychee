@@ -153,7 +153,7 @@ Three environment variables are read by the compiler. They are for work on the c
 `LYCHEE_IR=name` prints, for the function with that name, the IR after lowering, the IR after the passes, the home of every register, and the machine code in hexadecimal. `LYCHEE_IR=*` prints every function.
 
 ```
-$ LYCHEE_IR=fib lychee build docs/bench/numbers.ly
+$ LYCHEE_IR=fib lychee build docs/bench/numbers.lyc
 ; lowered
 fn fib(v0) {
 b0:
@@ -174,7 +174,7 @@ To read the machine code, write the bytes to a file and give it to a disassemble
 
 `cargo test` runs the unit tests of the passes and of the allocator: the reciprocal multipliers are compared with real division on several thousand values, and each pass has a small function it must rewrite in a given way.
 
-Memory errors show up as crashes or as a `leaked: N objects` line in `lychee test`. `tests/memory.ly`, `tests/lists.ly` and `tests/functions.ly` check that memory is freed.
+Memory errors show up as crashes or as a `leaked: N objects` line in `lychee test`. `tests/memory.lyc`, `tests/lists.lyc` and `tests/functions.lyc` check that memory is freed.
 
 ## Measurements
 
@@ -182,11 +182,11 @@ One laptop, Windows 11. Run times are the median of 9 to 11 runs of the executab
 
 | Program | Before | IR and allocator, passes off | All passes |
 |---|---|---|---|
-| `docs/bench/numbers.ly` | 0.279 s | 0.221 s | 0.166 s |
-| `docs/bench/trees.ly` | 0.078 s | 0.056 s | 0.055 s |
-| `docs/bench/words.ly` | 0.194 s | 0.142 s | 0.123 s |
+| `docs/bench/numbers.lyc` | 0.279 s | 0.221 s | 0.166 s |
+| `docs/bench/trees.lyc` | 0.078 s | 0.056 s | 0.055 s |
+| `docs/bench/words.lyc` | 0.194 s | 0.142 s | 0.123 s |
 
-Taken apart, `fib(38)` alone went from 0.200 s to 0.110 s, and the two list loops of `numbers.ly` from 0.082 s to 0.062 s. The summing loop is four instructions per element and is now limited by reading 800 MB of memory.
+Taken apart, `fib(38)` alone went from 0.200 s to 0.110 s, and the two list loops of `numbers.lyc` from 0.082 s to 0.062 s. The summing loop is four instructions per element and is now limited by reading 800 MB of memory.
 
 What each pass is worth: the run time with that one pass turned off, minus the run time with all on. The noise between two measurements is about 0.005 s, so smaller figures mean "no visible effect on this program".
 
@@ -202,33 +202,33 @@ What each pass is worth: the run time with that one pass turned off, minus the r
 | local rewrites | 0 | 0 | +0.005 s |
 | early return | +0.005 s | 0 | 0 |
 
-Most of the gain comes from the allocator and the leaner calling sequence (no frame pointer, no stack traffic for temporaries, release paths out of line). On `numbers.ly` the rest is the one-level expansion of `fib` into itself and the reciprocal multiplication for `% 1000`. The three programs have few field chains, so the removal of count pairs does not show in them.
+Most of the gain comes from the allocator and the leaner calling sequence (no frame pointer, no stack traffic for temporaries, release paths out of line). On `numbers.lyc` the rest is the one-level expansion of `fib` into itself and the reciprocal multiplication for `% 1000`. The three programs have few field chains, so the removal of count pairs does not show in them.
 
 After lists became objects with a separate address for their elements (medians of 15 pinned runs with `docs/bench/measure.py`, same machine, both compilers measured in the same session):
 
 | Program | One block per list | Stable list object |
 |---|---|---|
-| `docs/bench/numbers.ly` | 0.166 s | 0.171 s |
-| `docs/bench/trees.ly` | 0.059 s | 0.055 s |
-| `docs/bench/words.ly` | 0.127 s | 0.124 s |
+| `docs/bench/numbers.lyc` | 0.166 s | 0.171 s |
+| `docs/bench/trees.lyc` | 0.059 s | 0.055 s |
+| `docs/bench/words.lyc` | 0.127 s | 0.124 s |
 
-The summing loop of `numbers.ly` keeps the address of the elements in a register and no longer reads the length on each iteration; its filling loop (`xs[i] = ...` in a range loop) pays one more load per element. `words.ly` allocates one block per string as before, compares map keys through raw addresses, and no longer counts a reference up and down for each `append`.
+The summing loop of `numbers.lyc` keeps the address of the elements in a register and no longer reads the length on each iteration; its filling loop (`xs[i] = ...` in a range loop) pays one more load per element. `words.lyc` allocates one block per string as before, compares map keys through raw addresses, and no longer counts a reference up and down for each `append`.
 
 Executable sizes:
 
 | Program | Before | After |
 |---|---|---|
-| `examples/hello.ly` | 8,704 bytes | 4,608 bytes |
-| `examples/site.ly` | 46,080 bytes | 24,576 bytes |
+| `examples/hello.lyc` | 8,704 bytes | 4,608 bytes |
+| `examples/site.lyc` | 46,080 bytes | 24,576 bytes |
 
 Compile time, measured inside the compiler with `LYCHEE_TIME=1`, best of 25 runs:
 
 | Program | Checker | Old generator | New back end |
 |---|---|---|---|
-| `examples/site.ly` | 0.9 ms | 0.3 ms | 2.1 ms |
-| `examples/api.ly` | 1.2 ms | 0.5 ms | 3.3 ms |
+| `examples/site.lyc` | 0.9 ms | 0.3 ms | 2.1 ms |
+| `examples/api.lyc` | 1.2 ms | 0.5 ms | 3.3 ms |
 
-The back end is about seven times slower than the generator it replaced, and a whole compilation about 2.4 times slower when only the work inside the compiler is counted. Of the 2.1 ms for `site.ly`, lowering takes 0.5 ms, the passes 0.85 ms, allocation 0.25 ms and the two emissions 0.5 ms. Seen from the command line, where starting the process and writing the file cost several milliseconds, `lychee check` plus `lychee build` took the same time before and after within the noise.
+The back end is about seven times slower than the generator it replaced, and a whole compilation about 2.4 times slower when only the work inside the compiler is counted. Of the 2.1 ms for `site.lyc`, lowering takes 0.5 ms, the passes 0.85 ms, allocation 0.25 ms and the two emissions 0.5 ms. Seen from the command line, where starting the process and writing the file cost several milliseconds, `lychee check` plus `lychee build` took the same time before and after within the noise.
 
 ## Things to know
 
