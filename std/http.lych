@@ -181,3 +181,423 @@ fn html_escape(s str) str {
 fn http_json(conn int, status int, body str) {
 	http_send(conn, status, "application/json", body)
 }
+
+// ---- parallel server with keep-alive ----
+// http_serve answers every request with handler, on one worker thread per processor. Each
+// worker serves many connections at once with HTTP/1.1 keep-alive. On Linux every worker
+// has its own listening socket on the port (SO_REUSEPORT, the kernel spreads connections
+// over them) and waits on all its sockets with epoll. Where the system layer has no event
+// loop (__os_events() is false), a worker accepts one connection, serves it until the
+// client closes it and accepts the next; a worker that takes the last waiting place starts
+// another, so a connection never waits for a busy worker. Workers share nothing: the
+// handler runs on many threads and reaches other threads only through channels.
+// http_serve(port, handler, state) passes each worker its own copy of state, a value of any
+// type, as the second argument of handler(req, state); channels inside it stay shared.
+
+struct Response {
+	status int
+	body str
+	// Content-Type; "text/plain" when left out.
+	type str
+	// More header lines, for example Location or Set-Cookie.
+	headers ?map[str]str
+}
+
+struct HttpWorker {
+	port int
+	// The shared listening socket, or -1 when each worker opens its own.
+	server int
+	// Shared word: number of workers waiting in accept (blocking mode).
+	idle int
+	handler fn(Request) Response
+	// The form with a state: the handler, and the packed state with its descriptor and
+	// layouts (shared memory and static text), copied into each worker. 0 when absent.
+	handler2 fn(Request, int) Response
+	state int
+	d int
+	defs int
+}
+
+// One connection: the raw receive buffer with its unread bytes [start, end), where the
+// search for the end of the next request head resumes, and the responses not sent yet.
+struct HttpConn {
+	fd int
+	buf int
+	cap int
+	start int
+	end int
+	scan int
+	out []byte
+	sent int
+	keep bool
+	// Waiting until the socket can take more output.
+	waiting bool
+}
+
+// Serves forever on port, calling handler for each request. Fails only when the port
+// cannot be opened.
+fn http_serve(port int, handler fn(Request) Response) ! {
+	__http_start(HttpWorker{port: port, server: -1, handler: handler, handler2: __http_none2})?
+}
+
+// http_serve(port, handler, state), as the compiler calls it.
+fn __http_serve_with(port int, handler fn(Request, int) Response, state int, d str, defs str) ! {
+	d0 := __buf(__addr(d))
+	s0 := __buf(__addr(defs))
+	__http_start(HttpWorker{port: port, server: -1, handler: __http_none, handler2: handler, state: __pack_node(state, d0, s0), d: d0, defs: s0})?
+}
+
+fn __http_none(req Request) Response {
+	return Response{status: 500}
+}
+
+fn __http_none2(req Request, state int) Response {
+	return Response{status: 500}
+}
+
+fn __http_call(w HttpWorker, state int, req Request) Response {
+	if w.state != 0 { return w.handler2(req, state) }
+	return w.handler(req)
+}
+
+fn __http_start(w HttpWorker) ! {
+	if !__os_net_start() { fail "network startup failed" }
+	events := __os_events()
+	port := w.port
+	n := cpus()
+	w.idle = __salloc(8)
+	__st(w.idle, n)
+	// One socket for all workers, unless each opens its own (SO_REUSEPORT).
+	first := __http_bind(port, events)?
+	if !events || !__os_reuseport(first) {
+		w.server = first
+	}
+	for i in 0..n - 1 { spawn(__http_worker, w) }
+	if w.server == -1 { w.server = first }
+	__http_worker(w)
+}
+
+// A listening socket on port. Non-blocking when the worker polls it.
+fn __http_bind(port int, nonblock bool) !int {
+	s := __os_socket()
+	if s == -1 { fail "cannot create socket" }
+	if nonblock { __os_reuseport(s) }
+	addr := make([]byte, 16)
+	addr[0] = 2
+	addr[2] = byte(port >> 8)
+	addr[3] = byte(port)
+	if !__os_bind(s, addr) { fail "cannot bind port ${port}" }
+	if !__os_listen(s) { fail "cannot listen on port ${port}" }
+	if nonblock { __os_nonblock(s) }
+	return s
+}
+
+fn __http_worker(w HttpWorker) {
+	// This worker's copy of the state, kept for its whole life.
+	state := 0
+	if w.state != 0 { state = __unpack_node(w.state, w.d, w.defs) }
+	if __os_events() {
+		s := w.server
+		if s == -1 {
+			s = __http_bind(w.port, true) catch e {
+				__eprint("http_serve: ${e}\n")
+				return
+			}
+		}
+		__http_loop(s, w, state)
+		return
+	}
+	while true {
+		flush()
+		c := __os_accept(w.server)
+		if c == -1 { continue }
+		if __xadd(w.idle, -1) == 1 {
+			__xadd(w.idle, 1)
+			spawn(__http_worker, w)
+		}
+		__os_nodelay(c)
+		cn := __http_conn_new(c)
+		while true {
+			ok := __http_step(cn, w, state)
+			if __http_flush(cn) < 0 || !ok || !__http_room(cn) { break }
+			k := __os_recv(c, cn.buf + cn.end, cn.cap - cn.end)
+			if k <= 0 { break }
+			cn.end += k
+		}
+		__http_conn_free(cn)
+		__xadd(w.idle, 1)
+	}
+}
+
+// The event loop of one worker: its listening socket and all its connections.
+fn __http_loop(server int, w HttpWorker, state int) {
+	poll := __os_poll_new()
+	__os_poll_add(poll, server)
+	conns := make(map[int]HttpConn)
+	max_ev := 256
+	ev := __raw(max_ev * 16)
+	while true {
+		flush()
+		n := __os_poll_wait(poll, ev, max_ev)
+		for i in 0..n {
+			fd := __ld(ev + i * 16)
+			flags := __ld(ev + i * 16 + 8)
+			if fd == server {
+				while true {
+					c := __os_accept_nb(server)
+					if c < 0 { break }
+					__os_nodelay(c)
+					conns[c] = __http_conn_new(c)
+					__os_poll_add(poll, c)
+				}
+				continue
+			}
+			if !has(conns, fd) { continue }
+			cn := conns[fd]
+			alive := true
+			if flags & 2 != 0 && cn.waiting {
+				st := __http_flush(cn)
+				if st < 0 || (st == 1 && !cn.keep) { alive = false }
+				if st == 1 && alive {
+					cn.waiting = false
+					__os_poll_out(poll, fd, false)
+				}
+			}
+			if flags & 1 != 0 && alive {
+				while alive {
+					if !__http_room(cn) {
+						alive = false
+						break
+					}
+					want := cn.cap - cn.end
+					k := __os_recv_nb(fd, cn.buf + cn.end, want)
+					if k == -2 { break }
+					if k <= 0 {
+						alive = false
+						break
+					}
+					cn.end += k
+					// A short read took everything there was; the poll reports any more.
+					if k < want { break }
+				}
+				if alive {
+					ok := __http_step(cn, w, state)
+					st := __http_flush(cn)
+					if st < 0 || (st == 1 && !ok) { alive = false }
+					if st == 0 && !cn.waiting {
+						cn.waiting = true
+						__os_poll_out(poll, fd, true)
+					}
+				}
+			}
+			if !alive {
+				__os_poll_del(poll, fd)
+				delete(conns, fd)
+				__http_conn_free(cn)
+			}
+		}
+	}
+}
+
+fn __http_conn_new(fd int) HttpConn {
+	return HttpConn{fd: fd, buf: __raw(16384), cap: 16384, out: make([]byte, 0), keep: true}
+}
+
+fn __http_conn_free(cn HttpConn) {
+	__rawfree(cn.buf)
+	__os_shutdown(cn.fd)
+	__os_sock_close(cn.fd)
+}
+
+// Makes room to receive after the unread bytes. False when a request would be too large.
+fn __http_room(cn HttpConn) bool {
+	if cn.end < cn.cap { return true }
+	if cn.start > 0 {
+		__copy(cn.buf, cn.buf + cn.start, cn.end - cn.start)
+		cn.end -= cn.start
+		cn.scan = max(cn.scan - cn.start, 0)
+		cn.start = 0
+		return true
+	}
+	if cn.cap > 16777216 { return false }
+	__http_grow(cn, cn.cap * 2)
+	return true
+}
+
+fn __http_grow(cn HttpConn, size int) {
+	nb := __raw(size)
+	__copy(nb, cn.buf + cn.start, cn.end - cn.start)
+	__rawfree(cn.buf)
+	cn.buf = nb
+	cn.cap = size
+	cn.end -= cn.start
+	cn.scan = max(cn.scan - cn.start, 0)
+	cn.start = 0
+}
+
+// Sends what is waiting in cn.out: 1 when all of it went, 0 when the socket is full
+// (non-blocking sockets only), -1 when the connection is broken.
+fn __http_flush(cn HttpConn) int {
+	n := len(cn.out)
+	p := __buf(__addr(cn.out))
+	while cn.sent < n {
+		k := __os_send_nb(cn.fd, p + cn.sent, n - cn.sent)
+		if k == -2 { return 0 }
+		if k <= 0 { return -1 }
+		cn.sent += k
+	}
+	// Reuse the buffer; the bytes past its length must be zero.
+	__fill(p, n, 0)
+	__st(__addr(cn.out), 0)
+	cn.sent = 0
+	return 1
+}
+
+// Position right after the first "\r\n\r\n" in [from, end) of the raw buffer b, or -1.
+fn __http_head_end(b int, from int, end int) int {
+	i := from
+	while i + 3 < end {
+		if __ldb(b + i + 3) == 10 && __ldb(b + i + 2) == 13 && __ldb(b + i + 1) == 10 && __ldb(b + i) == 13 { return i + 4 }
+		i += 1
+	}
+	return -1
+}
+
+// A str copied from n bytes at the raw address p.
+fn __http_str(p int, n int) str {
+	r := __mk(n, 1, "", 0)
+	__copy(r + 24, p, n)
+	return __take_str(r)
+}
+
+// The same in lower case, for header names.
+fn __http_lower(p int, n int) str {
+	r := __mk(n, 1, "", 0)
+	for i in 0..n {
+		c := __ldb(p + i)
+		if c >= 65 && c <= 90 { c += 32 }
+		__stb(r + 24 + i, c)
+	}
+	return __take_str(r)
+}
+
+fn __http_reason(status int) str {
+	if status == 200 { return "OK" }
+	if status == 201 { return "Created" }
+	if status == 204 { return "No Content" }
+	if status == 301 { return "Moved Permanently" }
+	if status == 302 { return "Found" }
+	if status == 303 { return "See Other" }
+	if status == 304 { return "Not Modified" }
+	if status == 400 { return "Bad Request" }
+	if status == 401 { return "Unauthorized" }
+	if status == 403 { return "Forbidden" }
+	if status == 404 { return "Not Found" }
+	if status == 405 { return "Method Not Allowed" }
+	if status == 413 { return "Content Too Large" }
+	if status == 500 { return "Internal Server Error" }
+	return "Status"
+}
+
+// Answers every complete request in the buffer, appending the responses to cn.out. False
+// when the connection must close once out is sent: the client asked for it, or sent a
+// request that is malformed or too large.
+fn __http_step(cn HttpConn, w HttpWorker, state int) bool {
+	while true {
+		b := cn.buf
+		head := __http_head_end(b, cn.scan, cn.end)
+		if head < 0 {
+			cn.scan = max(cn.start, cn.end - 3)
+			return cn.end - cn.start <= 65536
+		}
+		// Request line: method, target, version.
+		p := cn.start
+		while p < head && __ldb(b + p) != 32 { p += 1 }
+		method := __http_str(b + cn.start, p - cn.start)
+		p += 1
+		q := p
+		mark := -1
+		while q < head && __ldb(b + q) != 32 && __ldb(b + q) != 13 {
+			if __ldb(b + q) == 63 && mark < 0 { mark = q }
+			q += 1
+		}
+		path := ""
+		query := ""
+		if mark >= 0 {
+			path = __http_str(b + p, mark - p)
+			query = __http_str(b + mark + 1, q - mark - 1)
+		} else {
+			path = __http_str(b + p, q - p)
+		}
+		// HTTP/1.0 closes after each request unless it asks to keep the connection.
+		keep := !(q + 8 < head && __ldb(b + q + 8) == 48 && __ldb(b + q + 7) == 46)
+		while q < head && __ldb(b + q) != 10 { q += 1 }
+		q += 1
+		headers := make(map[str]str)
+		need := 0
+		while q + 2 < head {
+			e := q
+			while __ldb(b + e) != 13 { e += 1 }
+			colon := q
+			while colon < e && __ldb(b + colon) != 58 { colon += 1 }
+			if colon < e {
+				name := __http_lower(b + q, colon - q)
+				v := colon + 1
+				while v < e && (__ldb(b + v) == 32 || __ldb(b + v) == 9) { v += 1 }
+				ve := e
+				while ve > v && (__ldb(b + ve - 1) == 32 || __ldb(b + ve - 1) == 9) { ve -= 1 }
+				value := __http_str(b + v, ve - v)
+				if name == "content-length" { need = parse_int(value) or -1 }
+				if name == "connection" {
+					lv := lower(value)
+					if lv == "close" { keep = false }
+					if lv == "keep-alive" { keep = true }
+				}
+				headers[name] = value
+			}
+			q = e + 2
+		}
+		if need < 0 || need > 16777216 { return false }
+		if head + need > cn.end {
+			// The body has not all arrived: look at this request again when more comes.
+			cn.scan = cn.start
+			if head + need - cn.start > cn.cap { __http_grow(cn, head + need - cn.start) }
+			return true
+		}
+		body := ""
+		if need > 0 { body = __http_str(b + head, need) }
+		r := __http_call(w, state, Request{method: method, path: path, query: query, body: body, headers: headers})
+		ctype := r.type
+		if ctype == "" { ctype = "text/plain" }
+		out := cn.out
+		push(out, "HTTP/1.1 ")
+		push(out, __itoa(r.status))
+		push(out, " ")
+		push(out, __http_reason(r.status))
+		push(out, "\r\nContent-Type: ")
+		push(out, ctype)
+		push(out, "\r\nContent-Length: ")
+		push(out, __itoa(len(r.body)))
+		if !keep { push(out, "\r\nConnection: close") }
+		if hs := r.headers {
+			for k, v in hs {
+				push(out, "\r\n")
+				push(out, k)
+				push(out, ": ")
+				push(out, v)
+			}
+		}
+		push(out, "\r\n\r\n")
+		push(out, r.body)
+		cn.start = head + need
+		if cn.start == cn.end {
+			cn.start = 0
+			cn.end = 0
+		}
+		cn.scan = cn.start
+		if !keep {
+			cn.keep = false
+			return false
+		}
+	}
+}

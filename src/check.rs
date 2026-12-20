@@ -1631,6 +1631,31 @@ impl Checker {
                 let [d, defs] = d;
                 Some((EK::Call("__spawn".into(), vec![f, arg, int(kind, pos), d, defs]), Type::Int))
             }
+            // http_serve(port, handler, state) of std/http: each worker gets a copy of state.
+            "http_serve" if self.sigs.contains_key("__http_serve_with") => {
+                let mut state = args.pop().unwrap();
+                let f = args.pop().unwrap();
+                let port = args.pop().unwrap();
+                self.want(&port, &Type::Int, "port");
+                let req = Type::Struct("Request".into());
+                let resp = Type::Struct("Response".into());
+                let st = match &f.ty {
+                    Type::Fn(ps, r, false) if ps.len() == 2 && ps[0] == req && **r == resp => ps[1].clone(),
+                    Type::Err => return bad,
+                    t => {
+                        let t = t.show();
+                        self.error(pos, "E012", format!("http_serve with a state needs a handler fn(Request, T) Response, got {}", t), "write `fn handle(req Request, state T) Response` and call `http_serve(port, handle, state)`");
+                        return bad;
+                    }
+                };
+                lit_to_float(&mut state, &st);
+                self.want(&state, &st, "state passed to the workers");
+                if !fok {
+                    self.error(pos, "E020", "the error of 'http_serve' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `http_serve(...)?`");
+                }
+                let [d, defs] = self.copy_args(&st, pos);
+                Some((EK::Call("__http_serve_with".into(), vec![port, f, state, d, defs]), Type::Void))
+            }
             "wait" => {
                 if args.len() != 1 {
                     self.error(pos, "E013", format!("wait takes 1 argument(s), got {}", args.len()), "usage: wait(thread), with the number that spawn returned");
@@ -1728,7 +1753,7 @@ impl Checker {
             return (EK::Call("__list_has".into(), vec![xs, v, d, defs]), Type::Bool);
         }
         // Threads and channels. A program may define functions with these names; its own win.
-        if !known || name == "#recv" {
+        if !known || name == "#recv" || (name == "http_serve" && args.len() == 3) {
             if let Some(r) = self.thread_builtin(&name, &mut args, pos, fok) {
                 return r;
             }

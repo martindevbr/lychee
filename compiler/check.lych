@@ -1475,6 +1475,25 @@ fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
 		}
 		return te_call("__spawn", [f, arg, te_int(kind, pos), te_str(ck_desc(c, at), pos), te_str(ck_copy_defs(c, at), pos)], TY_INT, pos)
 	}
+	// http_serve(port, handler, state) of std/http: each worker gets a copy of state.
+	if name == "http_serve" && has(c.sigs, "__http_serve_with") {
+		ck_want(c, args[0], TY_INT, "port")
+		f := args[1]
+		if f.ty == TY_ERR { return ck_bad(pos) }
+		req := tt_named(tt, "Request")
+		resp := tt_named(tt, "Response")
+		ok := tt_is_fn(tt, f.ty) && !tt.fallible[f.ty] && len(tt.params[f.ty]) == 2 && tt.a[f.ty] == resp
+		if ok { ok = tt.params[f.ty][0] == req }
+		if !ok {
+			ck_error(c, pos, "E012", "http_serve with a state needs a handler fn(Request, T) Response, got ${ck_show(c, f.ty)}", "write `fn handle(req Request, state T) Response` and call `http_serve(port, handle, state)`")
+			return ck_bad(pos)
+		}
+		st := tt.params[f.ty][1]
+		state := ck_lit_to_float(c, args[2], st)
+		ck_want(c, state, st, "state passed to the workers")
+		if !fok { ck_error(c, pos, "E020", "the error of 'http_serve' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `http_serve(...)?`") }
+		return te_call("__http_serve_with", [args[0], f, state, te_str(ck_desc(c, st), pos), te_str(ck_copy_defs(c, st), pos)], TY_VOID, pos)
+	}
 	if name == "wait" {
 		if len(args) != 1 {
 			ck_error(c, pos, "E013", "wait takes 1 argument(s), got ${len(args)}", "usage: wait(thread), with the number that spawn returned")
@@ -1545,7 +1564,7 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 		return te_call("__list_has", [args[0], v, d, defs], TY_BOOL, pos)
 	}
 	// Threads and channels. A program may define functions with these names; its own win.
-	if !known || name == "#recv" {
+	if !known || name == "#recv" || (name == "http_serve" && len(args) == 3) {
 		if r := ck_thread_builtin(c, name, args, pos, fok) { return r }
 	}
 	if name == "print" || name == "println" {

@@ -224,7 +224,7 @@ fn __os_bind(s int, addr []byte) bool {
 }
 
 fn __os_listen(s int) bool {
-	return __syscall(50, s, 64, 0, 0, 0, 0) == 0
+	return __syscall(50, s, 1024, 0, 0, 0, 0) == 0
 }
 
 // The next connection, or -1.
@@ -358,4 +358,106 @@ fn __os_cpus() int {
 
 fn __os_unpages(p int, size int) {
 	__syscall(11, p, size, 0, 0, 0, 0)
+}
+
+// ---- server sockets, used by http_serve ----
+
+// Sends small writes at once instead of waiting to fill a packet (TCP_NODELAY).
+fn __os_nodelay(s int) {
+	one := __scratch()
+	__st(one, 1)
+	__syscall(54, s, 6, 1, one, 4, 0)
+}
+
+// Whether http_serve runs an event loop per worker (see std/http.lych): epoll here.
+fn __os_events() bool {
+	return true
+}
+
+// SO_REUSEPORT: every worker opens its own listening socket on the port.
+fn __os_reuseport(s int) bool {
+	one := __scratch()
+	__st(one, 1)
+	return __syscall(54, s, 1, 15, one, 4, 0) == 0
+}
+
+// O_NONBLOCK
+fn __os_nonblock(s int) {
+	__syscall(72, s, 4, 2048, 0, 0, 0)
+}
+
+// For non-blocking sockets: -2 when the call would wait. accept4 makes the new socket
+// non-blocking too.
+fn __os_accept_nb(s int) int {
+	while true {
+		c := __syscall(288, s, 0, 0, 2048, 0, 0)
+		if c == -4 { continue }
+		if c == -11 { return -2 }
+		if c < 0 { return -1 }
+		return c
+	}
+}
+
+fn __os_recv_nb(s int, p int, n int) int {
+	while true {
+		k := __syscall(45, s, p, n, 0, 0, 0)
+		if k == -11 { return -2 }
+		if k != -4 { return k }
+	}
+}
+
+fn __os_send_nb(s int, p int, n int) int {
+	while true {
+		k := __syscall(44, s, p, n, 16384, 0, 0)
+		if k == -11 { return -2 }
+		if k != -4 { return k }
+	}
+}
+
+// An epoll instance. Sockets are watched for reading (EPOLLIN | EPOLLRDHUP), and for
+// writing while __os_poll_out is on.
+fn __os_poll_new() int {
+	return __syscall(291, 0, 0, 0, 0, 0, 0)
+}
+
+fn __os_poll_ctl(p int, op int, fd int, events int) {
+	ev := __scratch()
+	// struct epoll_event is packed: 4 bytes of events, then the 8-byte data at offset 4.
+	__st(ev, events)
+	__st(ev + 4, fd)
+	__syscall(233, p, op, fd, ev, 0, 0)
+}
+
+fn __os_poll_add(p int, fd int) {
+	__os_poll_ctl(p, 1, fd, 8193)
+}
+
+fn __os_poll_out(p int, fd int, on bool) {
+	if on { __os_poll_ctl(p, 3, fd, 8197) } else { __os_poll_ctl(p, 3, fd, 8193) }
+}
+
+fn __os_poll_del(p int, fd int) {
+	__os_poll_ctl(p, 2, fd, 0)
+}
+
+// Waits until some socket is ready. Writes (socket, flags) pairs of words to ev: flags 1
+// readable or closed, 2 writable. Returns the number of pairs. The kernel's 12-byte records
+// land in the same block and are rewritten from the last one down, which never overwrites
+// a record not read yet.
+fn __os_poll_wait(p int, ev int, max int) int {
+	n := __syscall(232, p, ev, max, -1, 0, 0)
+	if n < 0 { return 0 }
+	i := n - 1
+	while i >= 0 {
+		e := __ld(ev + i * 12) & 4294967295
+		fd := __ld(ev + i * 12 + 4)
+		f := 0
+		// EPOLLIN EPOLLERR EPOLLHUP EPOLLRDHUP
+		if e & 8217 != 0 { f = 1 }
+		if e & 4 != 0 { f = f | 2 }
+		__st(ev + i * 16, fd)
+		__st(ev + i * 16 + 8, f)
+		i -= 1
+	}
+	return n
 }

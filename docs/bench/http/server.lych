@@ -1,0 +1,15 @@
+// The server of the HTTP benchmark: lychee build server.lych, then server [port].
+import "std/http"
+
+fn handle(req Request) Response {
+	if req.path == "/" { return Response{status: 200, body: "hello"} }
+	if req.path == "/json" { return Response{status: 200, type: "application/json", body: "{\"method\":\"${req.method}\",\"query\":\"${req.query}\"}"} }
+	return Response{status: 404, body: "no page ${req.path} (${len(req.headers)} headers, ${len(req.body)} bytes)"}
+}
+
+fn main() ! {
+	port := 8080
+	a := args()
+	if len(a) > 0 { port = parse_int(a[0])? }
+	http_serve(port, handle)?
+}

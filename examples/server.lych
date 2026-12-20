@@ -1,0 +1,54 @@
+// A web server that answers on every processor at once, with a visit counter.
+// Run: lychee run examples/server.lych [port], then open http://localhost:8080/
+//   curl localhost:8080/hello?name=Ada
+//   curl localhost:8080/count
+//
+// The handler runs on many threads at once and threads share nothing, so the counter
+// lives in one thread of its own. Handlers ask it through a channel and wait for the
+// answer on a channel of their own.
+
+import "std/http"
+
+struct Ask {
+	path str
+	reply chan int
+}
+
+struct App {
+	asks chan Ask
+}
+
+// The only thread that holds the counts.
+fn counter(asks chan Ask) {
+	counts := make(map[str]int)
+	for a in asks {
+		counts[a.path] = (counts[a.path] or 0) + 1
+		send(a.reply, counts[a.path])
+	}
+}
+
+fn handle(req Request, app App) Response {
+	if req.path == "/" {
+		return Response{status: 200, type: "text/html", body: "<h1>Hello from ${cpus()} processors</h1>"}
+	}
+	if req.path == "/hello" {
+		name := query_get(req.query, "name") or "world"
+		return Response{status: 200, body: "Hello, ${name}!"}
+	}
+	if req.path == "/count" {
+		reply := make(chan int)
+		send(app.asks, Ask{path: req.path, reply: reply})
+		n := recv(reply) or 0
+		return Response{status: 200, type: "application/json", body: "{\"visits\":${n}}"}
+	}
+	return Response{status: 404, body: "not found"}
+}
+
+fn main() ! {
+	port := 8080
+	if len(args()) > 0 { port = parse_int(args()[0])? }
+	asks := make(chan Ask)
+	spawn(counter, asks)
+	println("listening on http://localhost:${port}/")
+	http_serve(port, handle, App{asks: asks})?
+}

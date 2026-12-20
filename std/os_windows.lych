@@ -232,7 +232,7 @@ fn __os_bind(s int, addr []byte) bool {
 }
 
 fn __os_listen(s int) bool {
-	return __listen(s, 64) == 0
+	return __listen(s, 1024) == 0
 }
 
 // The next connection, or -1.
@@ -319,4 +319,118 @@ fn __os_cpus() int {
 // Gives back pages that __os_pages returned.
 fn __os_unpages(p int, size int) {
 	__virtual_free(p, 0, 32768)
+}
+
+// ---- server sockets, used by http_serve ----
+
+extern "ws2_32.dll" "setsockopt" fn __setsockopt(s int, level int, name int, value ptr, n int) i32
+
+// Sends small writes at once instead of waiting to fill a packet (TCP_NODELAY).
+fn __os_nodelay(s int) {
+	one := make([]int, 1)
+	one[0] = 1
+	__setsockopt(s, 6, 1, one, 4)
+}
+
+extern "ws2_32.dll" "ioctlsocket" fn __ioctlsocket(s int, cmd int, arg ptr) i32
+extern "ws2_32.dll" "WSAGetLastError" fn __wsa_error() i32
+extern "ws2_32.dll" "WSAPoll" fn __wsa_poll(fds int, n int, ms int) i32
+
+// Whether http_serve runs an event loop per worker (see std/http.lych). Not here: on this
+// system a thread per connection served more requests per second than WSAPoll.
+fn __os_events() bool {
+	return false
+}
+
+// Several sockets cannot share a port here: the workers share one listening socket.
+fn __os_reuseport(s int) bool {
+	return false
+}
+
+fn __os_nonblock(s int) {
+	one := make([]int, 1)
+	one[0] = 1
+	// FIONBIO
+	__ioctlsocket(s, 2147772030, one)
+}
+
+// For sockets made non-blocking with __os_nonblock: -2 when the call would wait.
+fn __os_accept_nb(s int) int {
+	c := __accept(s, 0, 0)
+	if c != -1 { return c }
+	if __wsa_error() == 10035 { return -2 }
+	return -1
+}
+
+fn __os_recv_nb(s int, p int, n int) int {
+	k := __recv(s, p, n, 0)
+	if k == -1 && __wsa_error() == 10035 { return -2 }
+	return k
+}
+
+fn __os_send_nb(s int, p int, n int) int {
+	k := __send(s, p, n, 0)
+	if k == -1 && __wsa_error() == 10035 { return -2 }
+	return k
+}
+
+// A poller is a raw block: the count, then WSAPOLLFD entries of 16 bytes (socket, events,
+// returned events) from offset 16.
+fn __os_poll_new() int {
+	p := __raw(16 + 64 * 16)
+	return p
+}
+
+fn __os_poll_add(p int, fd int) {
+	n := __ld(p)
+	if 16 + (n + 1) * 16 > __ld(p - 16) - 16 { __trap("http_serve: too many connections for one worker", "") }
+	e := p + 16 + n * 16
+	__st(e, fd)
+	// POLLRDNORM
+	__st(e + 8, 256)
+	__st(p, n + 1)
+}
+
+fn __os_poll_out(p int, fd int, on bool) {
+	for i in 0..__ld(p) {
+		e := p + 16 + i * 16
+		if __ld(e) == fd {
+			// POLLRDNORM, and POLLWRNORM when waiting to write
+			if on { __st(e + 8, 272) } else { __st(e + 8, 256) }
+		}
+	}
+}
+
+fn __os_poll_del(p int, fd int) {
+	n := __ld(p)
+	for i in 0..n {
+		e := p + 16 + i * 16
+		if __ld(e) == fd {
+			__copy(e, p + 16 + (n - 1) * 16, 16)
+			__st(p, n - 1)
+			return
+		}
+	}
+}
+
+// Waits until some socket is ready. Writes (socket, flags) pairs of words to ev: flags 1
+// readable or closed, 2 writable. Returns the number of pairs.
+fn __os_poll_wait(p int, ev int, max int) int {
+	n := __ld(p)
+	__wsa_poll(p + 16, n, -1)
+	k := 0
+	for i in 0..n {
+		e := p + 16 + i * 16
+		r := __ldb(e + 10) + __ldb(e + 11) * 256
+		if r != 0 && k < max {
+			f := 0
+			// POLLRDNORM POLLERR POLLHUP POLLNVAL
+			if r & 263 != 0 { f = 1 }
+			if r & 16 != 0 { f = f | 2 }
+			__st(ev + k * 16, __ld(e))
+			__st(ev + k * 16 + 8, f)
+			k += 1
+		}
+	}
+	return k
 }
