@@ -1,12 +1,12 @@
 # TODO
 
-Everything Lychee still lacks to reach its goals, as of version 0.10. The goals are four: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, and the same language runs everywhere, from microcontrollers to browsers and servers.
+Everything Lychee still lacks to reach its goals, as of version 0.10. The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
 
 Each item says what is missing in plain words, how it works underneath, why it matters, and how it could be done. Sizes are rough: **S** is a few days of work, **M** one to two weeks, **L** a month or more.
 
 Priorities:
 
-- **P1**: blocks one of the four goals.
+- **P1**: blocks one of the five goals.
 - **P2**: needed for serious use.
 - **P3**: improves things but nothing waits on it.
 
@@ -30,6 +30,7 @@ Priorities:
 16. [Distribution](#16-distribution)
 17. [Documentation and community](#17-documentation-and-community)
 18. [Math and heavy computation](#18-math-and-heavy-computation)
+19. [Security](#19-security)
 
 ---
 
@@ -782,3 +783,124 @@ Each solver should report failure through `!` (a singular matrix, no convergence
 - Benchmarks against C with OpenBLAS, NumPy, Julia and Rust (nalgebra and ndarray) on matrix multiply, solve, FFT and an ODE.
 - Accuracy tests against known solutions and reference results, such as the NIST statistical reference datasets.
 - Results go to the Scoreboard like every other measurement.
+
+---
+
+## 19. Security
+
+**Goal:** the safest language to write software in, with no loss of speed. Safety here means that whole classes of bugs cannot happen, not that programmers must be careful.
+
+What already holds in user code:
+- **No memory corruption.** There are no pointers, no manual `free`, and every index is checked.
+- **No null.** `?T` must be checked before use.
+- **Errors are explicit.** A failing call must be handled.
+- **No data races.** Threads share nothing.
+- **No SQL injection in `std/db`.** It has no query language.
+- **Escaping in templates.** `std/template` escapes HTML by default.
+- **Hardened executables.** They mark the stack and data as not executable (NX).
+
+The items below are what is still missing.
+
+### 19.1 Integer overflow (P1, S)
+
+**In short:** `9223372036854775807 + 1` silently becomes a large negative number. This class of bug leads to wrong sizes, wrong prices and security holes.
+
+**Underneath:** trap on overflow, with the line number, for `+ - *` on `int`, and offer explicit wrapping functions. The cost is one `jo` instruction after the operation, which the processor predicts as not taken. Range analysis (item 2.2) removes it where the result is provably in range, as Swift and checked Rust builds show.
+
+### 19.2 Clear stop on stack overflow (P2, S)
+
+**In short:** very deep recursion stops the program with no message (exit code 127 on Windows). Memory is protected by a guard page, so nothing is corrupted, but the user is not told what happened.
+
+**Underneath:** catch the fault on the guard page with a vectored exception handler on Windows, and with a signal handler on an alternate stack on Linux. Print "stack overflow in function f at line n", and give threads a configurable stack size.
+
+### 19.3 Address space randomization (ASLR) (P1, M)
+
+**In short:** programs are always loaded at the same address, which makes some attacks easier when another bug exists (for example in C code called through `extern`).
+
+**Underneath:**
+- Windows: emit base relocations and set the DYNAMIC_BASE and HIGH_ENTROPY_VA flags.
+- Linux: produce static position-independent executables (static-pie) that relocate themselves at startup.
+- The cost at run time is close to zero, since x86-64 code can address data relative to the instruction pointer.
+- Add control flow protection (Intel CET shadow stack and IBT, Windows CFG) for indirect calls.
+
+### 19.4 Safe boundaries for unsafe code (P1, M)
+
+**In short:** the standard library uses raw memory intrinsics (`__ld`, `__st`) and `extern` calls. A bug there breaks every guarantee above.
+
+**Underneath:**
+- Keep all raw access in a small, audited set of files.
+- Mark it with `unsafe` (item 13.3), so tools can list it.
+- Fuzz every parser that reads outside data: HTTP, JSON, TLS records, X.509, URL, CSV, the database file format.
+- Run the test suites under a checking mode where intrinsics verify their bounds.
+
+### 19.5 Cryptography and TLS audit (P1, M)
+
+**In short:** the TLS and crypto code is new. It passes official test vectors, but nobody has reviewed it for attacks.
+
+**Underneath:**
+- **Constant time:** check that secret data never decides a branch or a memory address. The AES tables are a known risk for cache timing attacks. AES-NI (item 2.5) removes it.
+- **Hostile input:** fuzz the handshake, certificate and record parsing with broken inputs.
+- **Known attacks:** test against suites of known TLS attacks.
+- **Rules:** verify the certificate checks against RFC 5280.
+- Until reviewed, document it as unaudited.
+
+### 19.6 Web safety by default (P1, M)
+
+**In short:** most real attacks hit web apps: injection, cross-site scripting, stolen sessions, forged requests. The standard library should make the safe way the shortest way.
+
+**Underneath:**
+- **Escaping by context.** Templates escape for HTML text, attributes, URLs and JavaScript, not just one context.
+- **Safe cookie defaults** (`HttpOnly`, `Secure`, `SameSite`), signed sessions and CSRF tokens built into forms.
+- **Security headers by default:** CSP, HSTS, X-Content-Type-Options.
+- **Limits on request size, header count and time,** against slow-request and memory attacks.
+- **Path checks** in static file serving, against `../` attacks.
+- **Safe process calls.** A `start` and `run` form that takes an argument list without a shell, so user input cannot inject commands.
+- **Password hashing** (Argon2id or scrypt) in `std/crypto`, so passwords are never stored with a fast hash.
+
+### 19.7 Denial of service (P2, M)
+
+**In short:** an attacker should not be able to stop a server with cheap requests.
+
+**Underneath:**
+- **Crashes:** one failing request must not stop the server (item 5.3).
+- **Map hashing:** maps hash keys with a random seed per process, so crafted keys cannot make lookups slow. Check the current hash.
+- **Leaks:** cycles must not leak memory in long-running servers (item 3.2).
+- **Regex:** `std/regex` must run in linear time (no catastrophic backtracking). Verify and document this.
+
+### 19.8 Capabilities and least privilege (P2, L)
+
+**In short:** a program, or a library inside it, should only be able to do what it was allowed to do.
+
+**Underneath:**
+- **The manifest declares what is allowed:** network, files and which paths, processes, environment.
+- **The compiler enforces it:** using `std/http` without the network permission is a compile error.
+- **The system enforces it too,** at run time: seccomp on Linux, an AppContainer or restricted token on Windows.
+- **Libraries** from the package manager get permissions separately, which blocks a whole class of supply chain attacks.
+
+### 19.9 Supply chain (P2, M)
+
+**In short:** code downloaded from others is the most common way attacks enter projects today.
+
+**Underneath:**
+- **Locking:** a lock file with content hashes, and no code run at install time.
+- **Reproducible builds:** the same source gives the same executable, byte for byte. Lychee has no dependencies and writes executables directly, which makes this easy.
+- **Signatures:** signed releases of the compiler.
+- **Audits:** `lychee audit`, which checks dependencies against a list of known problems.
+
+### 19.10 Proving the compiler correct (P3, L)
+
+**In short:** all guarantees depend on the compiler producing correct machine code.
+
+**Underneath:**
+- **Differential testing:** compile the same random programs with different optimization levels and with the self-hosted compiler, and compare the results.
+- **Translation validation for the optimization passes:** check, for each compiled function, that the optimized IR means the same as the original.
+- **A formal semantics** of the core language, in the long run.
+
+### 19.11 Measuring safety without loss (P1, S)
+
+**In short:** every safety check has a price in speed, and the goal is that the price is near zero.
+
+**Underneath:**
+- Measure each check (bounds, overflow, reference counts) on the benchmarks, with the check on and with it off.
+- Publish the difference in the Scoreboard.
+- A check that costs more than about 1% is a target for the optimizer (items 2.1, 2.2, 3.1), not for removal.
