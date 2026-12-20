@@ -1,0 +1,39 @@
+// Closures and generics: 2 million orders filtered, mapped, folded and sorted by key with
+// the generic helpers of the prelude and function literals that capture a local.
+
+struct Order {
+	id int
+	price int
+	qty int
+}
+
+struct Pair[A, B] {
+	a A
+	b B
+}
+
+fn best[T](xs []T, better fn(T, T) bool) T {
+	b := xs[0]
+	for x in xs {
+		if better(x, b) { b = x }
+	}
+	return b
+}
+
+fn main() {
+	n := 2000000
+	orders := make([]Order, 0)
+	seed := 7
+	for i in 0..n {
+		seed = (seed * 1103515245 + 12345) % 2147483648
+		append(orders, Order{id: i, price: seed % 1000, qty: seed / 1000 % 10})
+	}
+	limit := 500
+	big := filter(orders, o => o.price > limit)
+	totals := map(big, o => o.price * o.qty)
+	total := fold(totals, 0, (acc, t) => acc + t)
+	sort_by(big, o => o.price)
+	top := best(big, (x, y) => x.qty * x.price > y.qty * y.price)
+	p := Pair{a: len(big), b: total}
+	println(p.a, p.b, big[0].price, big[len(big) - 1].price, top.id)
+}

@@ -495,7 +495,7 @@ fn ck_builtins() []str {
 }
 
 fn ck_intrinsics() []str {
-	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__syscall"]
+	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__syscall", "__wide"]
 }
 
 fn ck_error(c PxCk, pos int, code str, msg str, fix str) {
@@ -2190,6 +2190,13 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			ck_error(c, pos, "E012", "sort needs a list and a function fn(${elem}, ${elem}) bool, got ${ck_show(c, xs.ty)} and ${ck_show(c, f.ty)}", "write `fn before(a ${elem}, b ${elem}) bool { return a.key < b.key }` and call `sort(list, before)`; for plain lists use sort_ints or sort_strs")
 			return ck_bad(pos)
 		}
+		// A merge sort compiled for this element type and this function.
+		if has(c.gfuncs, "__msort") && tt_is_list(tt, xs.ty) && !tt_has_err(tt, f.ty) && !tt_has_err(tt, xs.ty) {
+			tenv := make(map[str]int)
+			tenv[c.gfuncs["__msort"].tparams[0]] = tt.a[xs.ty]
+			inst := ck_instance(c, "__msort", tenv, [xs.ty, f.ty], TY_VOID, ["", ck_known_fn(c, f)], pos)
+			return te_call(inst, [xs, f], TY_VOID, pos)
+		}
 		return te_call("__sort_by", [xs, f], TY_VOID, pos)
 	}
 	if name == "remove" {
@@ -2284,7 +2291,7 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			return ck_bad(pos)
 		}
 		t := TY_VOID
-		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__tid" || name == "__call2" || name == "__syscall" {
+		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__tid" || name == "__call2" || name == "__syscall" || name == "__wide" {
 			t = TY_INT
 		} else if name == "__as_float" {
 			t = TY_FLOAT

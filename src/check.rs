@@ -58,7 +58,7 @@ struct Pending {
 }
 
 const BUILTINS: &[&str] = &["print", "println", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys", "sort"];
-const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__syscall"];
+const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__syscall", "__wide"];
 
 pub struct Checker {
     pub diags: Vec<Diag>,
@@ -2799,6 +2799,14 @@ impl Checker {
                     );
                     return bad;
                 }
+                // A merge sort compiled for this element type and this function.
+                if let (Some(g), Type::Slice(elem), false) = (self.gfuncs.get("__msort").cloned(), &xs.ty, f.ty.has_err() || xs.ty.has_err()) {
+                    let tenv: HashMap<String, Type> = [(g.tparams[0].clone(), (**elem).clone())].into_iter().collect();
+                    let ptys = vec![xs.ty.clone(), f.ty.clone()];
+                    let known = vec![None, self.known_fn(&f)];
+                    let inst = self.instance("__msort", &g, tenv, &ptys, &Type::Void, known, pos);
+                    return (EK::Call(inst, vec![xs, f]), Type::Void);
+                }
                 return (EK::Call("__sort_by".into(), vec![xs, f]), Type::Void);
             }
             "remove" => {
@@ -2926,7 +2934,7 @@ impl Checker {
                 return bad;
             }
             let t = match name.as_str() {
-                "__ld" | "__ldb" | "__addr" | "__tid" | "__call2" | "__syscall" => Type::Int,
+                "__ld" | "__ldb" | "__addr" | "__tid" | "__call2" | "__syscall" | "__wide" => Type::Int,
                 "__as_float" => Type::Float,
                 "__as_str" | "__take_str" => Type::Str,
                 "__as_bytes" | "__take_bytes" => Type::Slice(Box::new(Type::Byte)),

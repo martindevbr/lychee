@@ -683,37 +683,148 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 	if n < 2 { return }
 	ks := make([]K, 0)
 	for x in xs { append(ks, key(x)) }
-	idx := make([]int, n)
-	tmp := make([]int, n)
-	for i in 0..n { idx[i] = i }
-	width := 1
+	// Each key moves with a word of payload: the element itself, or its position in a list of
+	// bytes. Both lists of keys always hold the same keys, and the payload words are a copy
+	// of the elements, so words move without counting.
+	alt := ks[..]
+	ka := __ld(__addr(ks) + 16)
+	kb := __ld(__addr(alt) + 16)
+	pa := __raw(n * 8)
+	pb := __raw(n * 8)
+	xb := __ld(__addr(xs) + 16)
+	if __wide(xs) == 1 {
+		__copy(pa, xb, n * 8)
+	} else {
+		for i in 0..n { __st(pa + i * 8, i) }
+	}
+	lo := 0
+	while lo < n {
+		hi := min(lo + 16, n)
+		for i in lo..hi {
+			v := ks[i]
+			w := __ld(ka + i * 8)
+			pw := __ld(pa + i * 8)
+			j := i
+			while j > lo && v < ks[j - 1] {
+				__st(ka + j * 8, __ld(ka + (j - 1) * 8))
+				__st(pa + j * 8, __ld(pa + (j - 1) * 8))
+				j -= 1
+			}
+			__st(ka + j * 8, w)
+			__st(pa + j * 8, pw)
+		}
+		lo = hi
+	}
+	src := ks
+	dst := alt
+	width := 16
 	while width < n {
-		lo := 0
+		lo = 0
 		while lo < n {
 			mid := min(lo + width, n)
 			hi := min(lo + 2 * width, n)
 			a := lo
 			b := mid
 			k := lo
-			while k < hi {
-				if a < mid && (b >= hi || !(ks[idx[b]] < ks[idx[a]])) {
-					tmp[k] = idx[a]
-					a += 1
-				} else {
-					tmp[k] = idx[b]
+			while a < mid && b < hi {
+				if src[b] < src[a] {
+					__st(kb + k * 8, __ld(ka + b * 8))
+					__st(pb + k * 8, __ld(pa + b * 8))
 					b += 1
+				} else {
+					__st(kb + k * 8, __ld(ka + a * 8))
+					__st(pb + k * 8, __ld(pa + a * 8))
+					a += 1
 				}
 				k += 1
 			}
+			if a < mid {
+				__copy(kb + k * 8, ka + a * 8, (mid - a) * 8)
+				__copy(pb + k * 8, pa + a * 8, (mid - a) * 8)
+			}
+			if b < hi {
+				__copy(kb + k * 8, ka + b * 8, (hi - b) * 8)
+				__copy(pb + k * 8, pa + b * 8, (hi - b) * 8)
+			}
 			lo = hi
 		}
-		swap := idx
-		idx = tmp
-		tmp = swap
+		swap := src
+		src = dst
+		dst = swap
+		t := ka
+		ka = kb
+		kb = t
+		t = pa
+		pa = pb
+		pb = t
 		width = width * 2
 	}
-	old := xs[..]
-	for i in 0..n { xs[i] = old[idx[i]] }
+	if __wide(xs) == 1 {
+		__copy(xb, pa, n * 8)
+	} else {
+		old := xs[..]
+		for i in 0..n { xs[i] = old[__ld(pa + i * 8)] }
+	}
+	__rawfree(pa)
+	__rawfree(pb)
+}
+
+// sort(xs, before) for one element type and one function: a merge sort with before called
+// directly. Both lists always hold the same elements, so their words are moved without counting.
+fn __msort[T](xs []T, before fn(T, T) bool) {
+	n := len(xs)
+	if n < 2 { return }
+	src := xs[..]
+	dst := xs[..]
+	ea := __ld(__addr(src) + 16)
+	eb := __ld(__addr(dst) + 16)
+	lo := 0
+	while lo < n {
+		hi := min(lo + 16, n)
+		for i in lo + 1..hi {
+			v := src[i]
+			w := __ld(ea + i * 8)
+			j := i
+			while j > lo && before(v, src[j - 1]) {
+				__st(ea + j * 8, __ld(ea + (j - 1) * 8))
+				j -= 1
+			}
+			__st(ea + j * 8, w)
+		}
+		lo = hi
+	}
+	width := 16
+	while width < n {
+		lo = 0
+		while lo < n {
+			mid := min(lo + width, n)
+			hi := min(lo + 2 * width, n)
+			a := lo
+			b := mid
+			k := lo
+			while a < mid && b < hi {
+				if before(src[b], src[a]) {
+					__st(eb + k * 8, __ld(ea + b * 8))
+					b += 1
+				} else {
+					__st(eb + k * 8, __ld(ea + a * 8))
+					a += 1
+				}
+				k += 1
+			}
+			if a < mid { __copy(eb + k * 8, ea + a * 8, (mid - a) * 8) }
+			if b < hi { __copy(eb + k * 8, ea + b * 8, (hi - b) * 8) }
+			lo = hi
+		}
+		swap := src
+		src = dst
+		dst = swap
+		t := ea
+		ea = eb
+		eb = t
+		width = width * 2
+	}
+	__copy(__ld(__addr(xs) + 16), ea, n * 8)
 }
 
 // ---- maps: insertion-ordered hash table ----

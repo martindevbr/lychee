@@ -875,6 +875,8 @@ impl<'a, 'c> Lower<'a, 'c> {
                 self.emit(Inst::Call { dst: Some(d), err: None, f: Callee::Value(code), args: vec![a, b, f] });
                 Val::V(d)
             }
+            // 1 when the elements of a list are words, 0 for bytes; known at compile time.
+            "__wide" => Val::I(!is_bytes(&args[0].ty) as i64),
             "__i2f" | "__f2i" | "__sqrt" => {
                 let a = self.expr(&args[0]);
                 self.un(
