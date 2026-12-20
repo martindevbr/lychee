@@ -34,6 +34,11 @@ const STD: &[(&str, &str)] = &[
     ("std/template", include_str!("../std/template.lych")),
     ("std/url", include_str!("../std/url.lych")),
 ];
+/// Modules that other standard modules import and that `available:` does not list. std/tls
+/// has one source per target.
+const HIDDEN: &[(&str, &str)] = &[("std/http_client", include_str!("../std/http_client.lych"))];
+const TLS_WINDOWS: &str = include_str!("../std/tls_windows.lych");
+const TLS_LINUX: &str = include_str!("../std/tls_linux.lych");
 const SPEC: &str = include_str!("../SPEC.md");
 const REFERENCE: &str = include_str!("../docs/REFERENCE.md");
 
@@ -74,6 +79,7 @@ struct Loader {
     tests: Vec<String>,
     /// Public names of the standard library that are loaded.
     core: Vec<String>,
+    os: Os,
 }
 
 impl Loader {
@@ -112,7 +118,9 @@ impl Loader {
 
     fn import(&mut self, path: &str, pos: Pos, dir: Option<&Path>) -> Result<(), Vec<Diag>> {
         let key = path.trim_end_matches(".lych");
-        if let Some((name, src)) = STD.iter().find(|s| s.0 == key) {
+        let tls = ("std/tls", if self.os == Os::Linux { TLS_LINUX } else { TLS_WINDOWS });
+        let found = STD.iter().chain(HIDDEN.iter()).chain(std::iter::once(&tls)).find(|s| s.0 == key);
+        if let Some((name, src)) = found {
             if !self.seen.iter().any(|s| s == name) {
                 self.seen.push(name.to_string());
                 self.add(name, src, true, None)?;
@@ -151,6 +159,12 @@ fn entry_source(l: &Loader, mode: Mode) -> Result<String, Diag> {
         for (i, name) in l.tests.iter().enumerate() {
             s.push_str(&format!("\t__test_{}() catch e {{\n\t\tfailed += 1\n\t\tprintln(\"FAIL {}: ${{e}}\")\n\t}}\n", i, escape_source(name)));
         }
+        // Library state kept between calls (idle connections) is let go before counting.
+        for f in &l.prog.funcs {
+            if f.name.starts_with("__cleanup_") {
+                s.push_str(&format!("\t{}()\n", f.name));
+            }
+        }
         // Objects still alive after every test has returned were never released.
         s.push_str("\tif __live != 0 { println(\"leaked: ${__live} objects\") }\n");
         s.push_str(&format!("\tprintln(\"tests: ${{{} - failed}} passed, ${{failed}} failed\")\n", l.tests.len()));
@@ -184,7 +198,7 @@ struct Failure {
 }
 
 fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
-    let mut l = Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new() };
+    let mut l = Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new(), os };
     let fail = |l: &Loader, diags: Vec<Diag>| Failure { diags, files: l.prog.files.clone() };
     if let Err(d) = l.add("std/prelude", PRELUDE, true, None) {
         return Err(fail(&l, d));

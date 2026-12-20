@@ -256,3 +256,304 @@ fn __os_shutdown(s int) {
 fn __os_sock_close(s int) {
 	__syscall(3, s, 0, 0, 0, 0, 0)
 }
+
+// ---- network client, used by std/http_client ----
+// There is no libc, so names are resolved here: /etc/hosts first, then a DNS query over
+// UDP to each nameserver of /etc/resolv.conf, for A records and then AAAA records.
+
+// Reads a small system file whole, or "" when it is missing.
+fn __small_file(path str) str {
+	fd := __os_open(path, 0)
+	if fd == -1 { return "" }
+	out := make([]byte, 0)
+	chunk := make([]byte, 4096)
+	while len(out) < 1048576 {
+		n := __os_read(fd, __buf(__addr(chunk)), 4096)
+		if n <= 0 { break }
+		__pushs(out, __as_str(chunk[0..n]))
+	}
+	__os_close(fd)
+	return __as_str(out)
+}
+
+// A sockaddr_in for 4 address bytes.
+fn __sa4(ip []byte, port int) []byte {
+	a := make([]byte, 16)
+	a[0] = 2
+	a[2] = byte(port >> 8)
+	a[3] = byte(port)
+	for i in 0..4 { a[4 + i] = ip[i] }
+	return a
+}
+
+// A sockaddr_in6 for 16 address bytes.
+fn __sa6(ip []byte, port int) []byte {
+	a := make([]byte, 28)
+	a[0] = 10
+	a[2] = byte(port >> 8)
+	a[3] = byte(port)
+	for i in 0..16 { a[8 + i] = ip[i] }
+	return a
+}
+
+// The 4 bytes of a dotted IPv4 address, or none.
+fn __parse_ip4(s str) ?[]byte {
+	parts := split(s, ".")
+	if len(parts) != 4 { return none }
+	out := make([]byte, 4)
+	for i, p in parts {
+		if len(p) == 0 || len(p) > 3 { return none }
+		v := 0
+		for c in p {
+			if c < 48 || c > 57 { return none }
+			v = v * 10 + c - 48
+		}
+		if v > 255 { return none }
+		out[i] = byte(v)
+	}
+	return out
+}
+
+fn __hexval(c int) int {
+	if c >= 48 && c <= 57 { return c - 48 }
+	if c >= 97 && c <= 102 { return c - 87 }
+	if c >= 65 && c <= 70 { return c - 55 }
+	return -1
+}
+
+// The 16-bit groups of one side of an IPv6 address, appended to words. False when malformed.
+fn __ip6_groups(text str, words []int) bool {
+	if len(text) == 0 { return true }
+	for g in split(text, ":") {
+		if find(g, ".") >= 0 {
+			v4 := __parse_ip4(g) or []
+			if len(v4) != 4 { return false }
+			append(words, v4[0] * 256 + v4[1])
+			append(words, v4[2] * 256 + v4[3])
+			continue
+		}
+		if len(g) == 0 || len(g) > 4 { return false }
+		v := 0
+		for c in g {
+			h := __hexval(c)
+			if h < 0 { return false }
+			v = v * 16 + h
+		}
+		append(words, v)
+	}
+	return true
+}
+
+// The 16 bytes of an IPv6 address in text form (with :: and an IPv4 tail), or none.
+fn __parse_ip6(s str) ?[]byte {
+	if find(s, ":") < 0 { return none }
+	z := find(s, "%")
+	if z >= 0 { s = s[..z] }
+	words := make([]int, 0)
+	after := make([]int, 0)
+	gap := find(s, "::")
+	if gap >= 0 {
+		if !__ip6_groups(s[..gap], words) || !__ip6_groups(s[gap + 2..], after) { return none }
+		if len(words) + len(after) > 7 { return none }
+	} else {
+		if !__ip6_groups(s, words) || len(words) != 8 { return none }
+	}
+	while len(words) + len(after) < 8 { append(words, 0) }
+	for w in after { append(words, w) }
+	out := make([]byte, 16)
+	for i, w in words {
+		out[i * 2] = byte(w >> 8)
+		out[i * 2 + 1] = byte(w)
+	}
+	return out
+}
+
+// The words of a line of a system file, split at spaces and tabs.
+fn __words(line str) []str {
+	out := make([]str, 0)
+	for w in split(replace(trim(line), "\t", " "), " ") {
+		if len(w) > 0 { append(out, w) }
+	}
+	return out
+}
+
+// Skips a name in a DNS message, with compression. Returns the offset after it, or -1.
+fn __dns_skip(m []byte, at int) int {
+	while at < len(m) {
+		n := m[at]
+		if n == 0 { return at + 1 }
+		if n >= 192 { return at + 2 }
+		at += n + 1
+	}
+	return -1
+}
+
+// Sends one DNS question to a nameserver and collects the addresses of the answer.
+// Returns false when the server did not answer in time.
+fn __dns_ask(server []byte, host str, qtype int, port int, out [][]byte) bool {
+	// SOCK_DGRAM | SOCK_CLOEXEC
+	s := __syscall(41, server[0], 524290, 17, 0, 0, 0)
+	if s < 0 { return false }
+	if __syscall(42, s, __buf(__addr(server)), len(server), 0, 0, 0) != 0 {
+		__os_close(s)
+		return false
+	}
+	__os_sock_timeout(s, 2000)
+	id := random(65536)
+	q := make([]byte, 12)
+	q[0] = byte(id >> 8)
+	q[1] = byte(id)
+	q[2] = 1
+	q[5] = 1
+	for label in split(host, ".") {
+		if len(label) == 0 || len(label) > 63 { continue }
+		append(q, byte(len(label)))
+		__pushs(q, label)
+	}
+	append(q, 0)
+	append(q, 0)
+	append(q, byte(qtype))
+	append(q, 0)
+	append(q, 1)
+	ok := false
+	m := make([]byte, 4096)
+	tries := 0
+	while tries < 2 && !ok {
+		tries += 1
+		if __os_send(s, __buf(__addr(q)), len(q)) != len(q) { break }
+		while true {
+			n := __os_recv(s, __buf(__addr(m)), 4096)
+			if n < 12 { break }
+			// An answer with another id (a late one) is skipped.
+			if m[0] != byte(id >> 8) || m[1] != byte(id) || m[2] & 128 == 0 { continue }
+			ok = true
+			if m[3] & 15 != 0 { break }
+			qd := m[4] * 256 + m[5]
+			an := m[6] * 256 + m[7]
+			at := 12
+			for i in 0..qd {
+				if at < 0 { break }
+				at = __dns_skip(m, at)
+				if at >= 0 { at += 4 }
+			}
+			for i in 0..an {
+				if at < 0 { break }
+				at = __dns_skip(m, at)
+				if at < 0 || at + 10 > n { break }
+				t := m[at] * 256 + m[at + 1]
+				rl := m[at + 8] * 256 + m[at + 9]
+				at += 10
+				if at + rl > n { break }
+				if t == 1 && rl == 4 && qtype == 1 { append(out, __sa4(m[at..at + 4], port)) }
+				if t == 28 && rl == 16 && qtype == 28 { append(out, __sa6(m[at..at + 16], port)) }
+				at += rl
+			}
+			break
+		}
+	}
+	__os_close(s)
+	return ok
+}
+
+// Addresses of a host name or a literal address, each a sockaddr with the port set.
+// IPv4 addresses come first. Empty when the name cannot be resolved.
+fn __os_resolve(host str, port int) [][]byte {
+	out := make([][]byte, 0)
+	if starts_with(host, "[") && ends_with(host, "]") { host = host[1..len(host) - 1] }
+	if v4 := __parse_ip4(host) {
+		append(out, __sa4(v4, port))
+		return out
+	}
+	if v6 := __parse_ip6(host) {
+		append(out, __sa6(v6, port))
+		return out
+	}
+	name := lower(host)
+	if ends_with(name, ".") { name = name[..len(name) - 1] }
+	six := make([][]byte, 0)
+	for line in split(__small_file("/etc/hosts"), "\n") {
+		h := find(line, "#")
+		if h >= 0 { line = line[..h] }
+		words := __words(line)
+		hit := false
+		for i, w in words {
+			if i > 0 && lower(w) == name { hit = true }
+		}
+		if !hit { continue }
+		if v4 := __parse_ip4(words[0]) { append(out, __sa4(v4, port)) }
+		if v6 := __parse_ip6(words[0]) { append(six, __sa6(v6, port)) }
+	}
+	if len(out) == 0 && len(six) == 0 && (name == "localhost" || ends_with(name, ".localhost")) {
+		append(out, __sa4([127, 0, 0, 1], port))
+	}
+	if len(out) == 0 && len(six) == 0 {
+		servers := make([][]byte, 0)
+		for line in split(__small_file("/etc/resolv.conf"), "\n") {
+			words := __words(line)
+			if len(words) >= 2 && words[0] == "nameserver" {
+				w := trim(words[1])
+				if v4 := __parse_ip4(w) { append(servers, __sa4(v4, 53)) }
+				if v6 := __parse_ip6(w) { append(servers, __sa6(v6, 53)) }
+			}
+		}
+		if len(servers) == 0 { append(servers, __sa4([127, 0, 0, 1], 53)) }
+		for sv in servers {
+			if __dns_ask(sv, name, 1, port, out) {
+				if len(out) == 0 { __dns_ask(sv, name, 28, port, six) }
+				break
+			}
+		}
+	}
+	for a in six { append(out, a) }
+	return out
+}
+
+// A TCP connection to the address, or -1 when it is refused or fails, -2 after timeout_ms.
+fn __os_connect(addr []byte, timeout_ms int) int {
+	// SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC: connect without blocking, wait with a limit.
+	s := __syscall(41, addr[0], 526337, 6, 0, 0, 0)
+	if s < 0 { return -1 }
+	r := __syscall(42, s, __buf(__addr(addr)), len(addr), 0, 0, 0)
+	if r == -115 {
+		pfd := __scratch()
+		// struct pollfd: the descriptor, then POLLOUT in the events half.
+		__st(pfd, s + (4 << 32))
+		k := __syscall(7, pfd, 1, timeout_ms, 0, 0, 0)
+		while k == -4 { k = __syscall(7, pfd, 1, timeout_ms, 0, 0, 0) }
+		if k <= 0 {
+			__os_close(s)
+			if k == 0 { return -2 }
+			return -1
+		}
+		err := __scratch() + 16
+		__st(err, 0)
+		__st(err + 8, 4)
+		__syscall(55, s, 1, 4, err, err + 8, 0)
+		r = 0
+		if __ld(err) & 0xFFFFFFFF != 0 { r = -1 }
+	}
+	if r != 0 {
+		__os_close(s)
+		return -1
+	}
+	// Back to blocking (F_SETFL with O_RDWR only), then TCP_NODELAY.
+	__syscall(72, s, 4, 2, 0, 0, 0)
+	one := __scratch()
+	__st(one, 1)
+	__syscall(54, s, 6, 1, one, 4, 0)
+	return s
+}
+
+// Limits how long one receive or send may wait, in milliseconds; 0 waits for ever.
+fn __os_sock_timeout(s int, ms int) {
+	tv := __scratch()
+	__st(tv, ms / 1000)
+	__st(tv + 8, ms % 1000 * 1000)
+	__syscall(54, s, 1, 20, tv, 16, 0)
+	__syscall(54, s, 1, 21, tv, 16, 0)
+}
+
+// The error of the last failed receive was its time limit.
+fn __os_timed_out(r int) bool {
+	return r == -11
+}

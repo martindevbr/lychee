@@ -249,3 +249,115 @@ fn __os_shutdown(s int) {
 fn __os_sock_close(s int) {
 	__closesocket(s)
 }
+
+// ---- network client, used by std/http_client ----
+
+extern "ws2_32.dll" "connect" fn __connect(s int, addr ptr, n int) i32
+extern "ws2_32.dll" "getaddrinfo" fn __getaddrinfo(node ptr, service int, hints ptr, res ptr) i32
+extern "ws2_32.dll" "freeaddrinfo" fn __freeaddrinfo(ai int)
+extern "ws2_32.dll" "setsockopt" fn __setsockopt(s int, level int, opt int, val ptr, n int) i32
+extern "ws2_32.dll" "getsockopt" fn __getsockopt(s int, level int, opt int, val ptr, n ptr) i32
+extern "ws2_32.dll" "ioctlsocket" fn __ioctlsocket(s int, cmd int, arg ptr) i32
+extern "ws2_32.dll" "select" fn __select(n int, r int, w ptr, e ptr, t ptr) i32
+
+global __net_ready int
+
+// Addresses of a host name or a literal address, each a sockaddr with the port set.
+// IPv4 addresses come first. Empty when the name cannot be resolved.
+fn __os_resolve(host str, port int) [][]byte {
+	out := make([][]byte, 0)
+	if __net_ready == 0 {
+		if !__os_net_start() { return out }
+		__net_ready = 1
+	}
+	if starts_with(host, "[") && ends_with(host, "]") { host = host[1..len(host) - 1] }
+	hints := make([]byte, 48)
+	hints[8] = 1
+	res := make([]int, 1)
+	if __getaddrinfo(host, 0, hints, res) != 0 { return out }
+	six := make([][]byte, 0)
+	ai := res[0]
+	while ai != 0 {
+		fam := __ld(ai + 4) & 0xFFFFFFFF
+		n := __ld(ai + 16)
+		p := __ld(ai + 32)
+		if (fam == 2 || fam == 23) && p != 0 && n <= 128 {
+			a := make([]byte, n)
+			__copy(__buf(__addr(a)), p, n)
+			a[2] = byte(port >> 8)
+			a[3] = byte(port)
+			if fam == 2 { append(out, a) } else { append(six, a) }
+		}
+		ai = __ld(ai + 40)
+	}
+	__freeaddrinfo(res[0])
+	for a in six { append(out, a) }
+	return out
+}
+
+// A TCP connection to the address, or -1 when it is refused or fails, -2 after timeout_ms.
+fn __os_connect(addr []byte, timeout_ms int) int {
+	fam := addr[0] | (addr[1] << 8)
+	s := __socket(fam, 1, 6)
+	if s == -1 { return -1 }
+	mode := make([]int, 1)
+	mode[0] = 1
+	// FIONBIO: connect without blocking, then wait for it with a limit.
+	__ioctlsocket(s, 2147772030, mode)
+	r := __connect(s, addr, len(addr))
+	if r != 0 {
+		w := make([]int, 65)
+		e := make([]int, 65)
+		w[0] = 1
+		w[1] = s
+		e[0] = 1
+		e[1] = s
+		tv := make([]byte, 8)
+		__st32(tv, 0, timeout_ms / 1000)
+		__st32(tv, 4, timeout_ms % 1000 * 1000)
+		k := __select(0, 0, w, e, tv)
+		if k <= 0 || w[0] == 0 {
+			__closesocket(s)
+			if k == 0 { return -2 }
+			return -1
+		}
+		err := make([]int, 1)
+		n := make([]int, 1)
+		n[0] = 4
+		__getsockopt(s, 65535, 4103, err, n)
+		if err[0] & 0xFFFFFFFF != 0 {
+			__closesocket(s)
+			return -1
+		}
+	}
+	mode[0] = 0
+	__ioctlsocket(s, 2147772030, mode)
+	// TCP_NODELAY: a request leaves at once instead of waiting for more data.
+	one := make([]int, 1)
+	one[0] = 1
+	__setsockopt(s, 6, 1, one, 4)
+	return s
+}
+
+// Limits how long one receive or send may wait, in milliseconds; 0 waits for ever.
+fn __os_sock_timeout(s int, ms int) {
+	v := make([]int, 1)
+	v[0] = ms
+	__setsockopt(s, 65535, 4102, v, 4)
+	__setsockopt(s, 65535, 4101, v, 4)
+}
+
+// The error of the last failed receive was its time limit.
+fn __os_timed_out(r int) bool {
+	return __wsa_err() == 10060
+}
+
+extern "ws2_32.dll" "WSAGetLastError" fn __wsa_err() i32
+
+// Stores the low 32 bits of v at byte offset at of b, little-endian.
+fn __st32(b []byte, at int, v int) {
+	b[at] = byte(v)
+	b[at + 1] = byte(v >> 8)
+	b[at + 2] = byte(v >> 16)
+	b[at + 3] = byte(v >> 24)
+}

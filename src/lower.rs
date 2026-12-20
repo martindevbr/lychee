@@ -402,7 +402,15 @@ impl<'a, 'c> Lower<'a, 'c> {
                 }
                 EK::Global(i) => {
                     let v = self.expr(e);
-                    self.emit(Inst::StoreG(*i, v));
+                    if counted(&target.ty).is_some() {
+                        // A global of a counted type owns its reference, as a local does.
+                        let old = self.tmp();
+                        self.emit(Inst::LoadG(old, *i));
+                        self.emit(Inst::StoreG(*i, v));
+                        self.release(Val::V(old));
+                    } else {
+                        self.emit(Inst::StoreG(*i, v));
+                    }
                 }
                 EK::Field(obj, _, idx) => {
                     let (o, owned) = self.eval_ref(obj);
@@ -906,6 +914,10 @@ impl<'a, 'c> Lower<'a, 'c> {
             EK::Global(i) => {
                 let d = self.tmp();
                 self.emit(Inst::LoadG(d, *i));
+                // Reading a counted global gives an owned reference; it may still be empty.
+                if counted(&e.ty).is_some() {
+                    self.retain(Val::V(d), true);
+                }
                 Val::V(d)
             }
             EK::Call(name, args) => match self.intrinsic(name, args) {
