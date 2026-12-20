@@ -72,14 +72,15 @@ test "apply" {
 
 ## Rules
 
-- One statement per line, blocks in `{ }`, `//` comments. Top level: `fn struct enum const import extern test`. No globals, classes, closures, generics, exceptions or null.
+- One statement per line, blocks in `{ }`, `//` comments. Top level: `fn struct enum const import extern test`. No globals, classes, exceptions or null.
 - `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. `+= -= *= /=`. Fields left out of a struct literal are zero, empty or `none`.
 - Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` (optional; not for int, float, bool) and your structs and enums. Structs, enums, lists and maps are references: passing one does not copy it. Memory is freed automatically, except values that refer to each other in a cycle: link those by an index into a list.
 - Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& || !`. `==` compares any two values of the same type by content. Text `+` anything joins. An int becomes a float automatically where a float is expected; the other way needs `int(x)`, `floor(x)` or `round(x)`.
 - Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$ \x41`. `s[i]` is a byte, `'a'` is a byte value, `s[a..b]` `s[a..]` `s[..b]` are copies. Strings are immutable.
 - Control: `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for x in list { }`, `for i, x in list { }`, `for k, v in map { }`, `break`, `continue`. Conditions must be bool.
 - Lists and maps are shared: `append`, `remove` and element changes made inside a function are seen by the caller and by every variable holding the same list.
-- Functions are values: a parameter `f fn(int) int` receives a function passed by its name and is called as `f(x)`. There are no anonymous functions.
+- Functions are values: `f fn(int) int` takes a named function or a literal `x => x * 2`, `(a, b) => a < b`, `x => { ... }`, `fn(x int) int { ... }`, and is called as `f(x)`. Parameter types come from the expected type, or write them: `(x int) => x`. A literal copies the outer variables it uses: do not assign them inside it or after it; shared state goes in a struct or list. Recursion needs a named `fn`.
+- Generics: `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`, `enum Tree[T] { Leaf, Node(Tree[T], T, Tree[T]) }`. Type arguments are inferred (`first(xs)`, `Pair{a: 1, b: "x"}`); write them where nothing tells them: `var t Tree[int] = Leaf`, `Stack[int]{}`.
 - `match` works on enums only and needs an arm per variant or an `else { }` arm. `_` ignores a value: `Add(name, _) { }`. `if` and `match` are statements, not expressions.
 
 ## Errors and optionals
@@ -108,7 +109,8 @@ floor(x) ceil(x) round(x) int    fmt(x, decimals) str    random(n) int
 append(xs, v)   remove(xs, i)   contains(xs, v) bool
 make([]T, n)    [1, 2]    []    xs[i] = v    xs[a..b]
 sort_ints(xs)   sort_strs(xs)                 in place
-sort(xs, before)                              in place, stable; before is fn(T, T) bool
+sort(xs, (a, b) => a.age < b.age)   sort_by(xs, x => x.age)     in place, stable
+map(xs, f)   filter(xs, f)   fold(xs, init, (acc, x) => acc + x)   any(xs, f)   all(xs, f)   sum(ints)
 
 make(map[str]int)   m[k] = v   m[k]   m[k] or default   has(m, k)   delete(m, k)   keys(m) []K
 

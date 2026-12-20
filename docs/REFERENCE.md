@@ -2,6 +2,83 @@
 
 The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `lychee spec`. This long form is printed by `lychee spec full`.
 
+## Function literals (after 0.9)
+
+A function literal is a function written where it is used. The arrow form takes its types from where it is used:
+
+```
+map(xs, x => x * 2)                    // one parameter
+sort(users, (a, b) => a.age < b.age)   // several
+each := () => println("hi")            // no parameters
+apply(x => {                           // a block body; `return` gives the result
+	y := x * 2
+	return y + 1
+}, 3)
+```
+
+The parameter types come from the expected type: the parameter of the function called, the declared type of a variable (`var f fn(int) int = x => x + 1`), a struct field, a list element, the result type of the function being written, an assigned target. A parameter may have its type written, `(x int) => x * 2` or `(x: int) => x * 2`; then the literal needs no expected type. The result type is the expected one, or else the type of the first returned value. An arrow literal is fallible when the expected type is (`fn(str) !int`), and `?` and `fail` may then be used in it.
+
+The `fn` form writes every type and works anywhere: `fn(x int, y int) int { return x + y }`, `fn(s str) !int { return parse_int(s)? }`. `|x| x + 1` and `|a, b| { ... }`, the Rust spelling, are accepted and read as the arrow form.
+
+**Captures.** A literal may use the variables of the functions around it. Each one is copied into the literal when the literal is created. For a struct, list or map the copy is the same object, so changes made through it are shared both ways:
+
+```
+c := Counter{n: 0}
+inc := () => { c.n += 1 }      // changes the shared struct
+inc()
+assert c.n == 1
+```
+
+Because the literal has a copy, a captured variable cannot be assigned inside the literal (E019), nor in the enclosing function after the literal (E019): the literal would keep the old value. Appending to a captured list, or changing a captured struct's fields, is allowed. A literal cannot call itself through the variable it is assigned to (that variable does not exist yet); write a named function.
+
+**Cycles.** A literal stored inside a value it captures, as in `s.on_click = () => s.n` or `append(handlers, () => len(handlers))`, would keep that value alive forever, and is reported as E030. Pass the value as an argument instead.
+
+**Cost.** A literal that captures nothing is compiled as a plain function and costs nothing to create. One that captures allocates one object for its captured values when it is created. When a literal or a named function is passed directly to a generic function (such as `map`, `filter`, `sort` or `sort_by`), the generic function is compiled for that literal: the calls are direct and usually inlined, so `map(xs, x => x * 2)` runs as a plain loop.
+
+## Generics (after 0.9)
+
+Functions, structs and enums may take type parameters, written in brackets after the name:
+
+```
+fn first[T](xs []T) ?T {
+	if len(xs) == 0 { return none }
+	return xs[0]
+}
+
+struct Pair[A, B] {
+	a A
+	b B
+}
+
+enum Tree[T] {
+	Leaf
+	Node(Tree[T], T, Tree[T])
+}
+```
+
+**Inference.** The type arguments of a call come from the arguments: `first(["a"])` is `first` with `T = str`. Then from the expected type (`var xs []int = empty()`), then function literal arguments are checked with what is known: in `map(xs, x => x * 2)`, `T` comes from `xs` and `U` from the literal's result. A struct literal takes its type arguments from its fields (`Pair{a: 1, b: "x"}` is a `Pair[int, str]`), a variant from its values (`Node(Leaf, 5, Leaf)`); a variant without values, or a struct literal with fields left out, needs the type from where it is used or written: `var t Tree[int] = Leaf`, `Stack[int]{}`. When nothing determines a parameter, the error E018 says which.
+
+**Types.** A generic type is always used with its arguments: `Pair[int, str]`, `[]Tree[str]`, `?Pair[A, B]` inside a generic function. Inside its own definition the bare name is accepted too. The text form of a value shows the arguments: `Pair[int, str]{a: 1, b: "x"}`. `<T>` instead of `[T]`, and a constraint after a parameter (`T any`, `T: Ord`), are accepted and ignored.
+
+**Compilation.** Each set of type arguments gives a separate copy of the function, struct or enum, so generic code runs as fast as code written for the types, with no boxing. The body of a generic function is checked for each set of types it is used with: `fn largest[T](xs []T) T` that compares with `>` works for int, float and str, and calling it with a list of structs reports the comparison inside it. Errors inside a generic function of the standard library are reported at the program's call, with the function's name. A generic function that is never called is not checked beyond its signature.
+
+Optionals of a type parameter follow the rule for optionals: `?T` with `T = int` is an error at the call.
+
+**Helpers in the core library:**
+
+```
+map(xs []T, f fn(T) U) []U               a new list of f(x)
+filter(xs []T, keep fn(T) bool) []T      the elements for which keep is true
+fold(xs []T, init A, f fn(A, T) A) A     f(f(init, xs[0]), xs[1]) and so on
+any(xs []T, f fn(T) bool) bool           all(xs []T, f fn(T) bool) bool
+sum(xs []int) int
+sort_by(xs []T, key fn(T) K)             sorts in place by a key (int, float or str), stable
+sort(xs []T, before fn(T, T) bool)       sorts in place, stable
+```
+
+On large lists of structs, `sort_by` is several times faster than `sort` with a comparison, because each key is read once.
+
+
 ## Lists are shared objects (0.9)
 
 A list is one object for as long as it lives. `append(xs, v)`, `remove(xs, i)`, `push(buf, s)` and the sort functions change that object, and every variable, field or parameter holding it sees the change, including the caller of a function that received the list. `append(xs, v)` as a statement is the normal form; `xs = append(xs, v)` still works and `ys := append(xs, v)` makes `ys` the same list as `xs`. Use `xs[..]` to get an independent copy.
@@ -28,7 +105,7 @@ r.handler("x")                          // called through a field
 table := make(map[str]fn(str) str)      // in a map
 ```
 
-Function values compare with `==`. There are no anonymous functions and no captured variables: pass what the function needs as arguments. Library and `extern` functions whose names start with `__`, and builtins such as `len`, cannot be used as values.
+Function values compare with `==`: a named function is always the same value, and each evaluation of a capturing literal is a new one. Function literals are described at the top of this file. Library and `extern` functions whose names start with `__`, and builtins such as `len`, cannot be used as values.
 
 `sort(xs, before)` sorts any list in place and keeps the order of equal elements. `before` is a `fn(T, T) bool` that tells whether its first argument goes before the second.
 
@@ -152,7 +229,7 @@ test "total" {
 - Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. No global variables.
 - Declaration order does not matter. All names live in one namespace; `import` adds the names of another file.
 - `name := value` declares a variable (type inferred). `name = value` assigns. `var name Type = value` declares with an explicit type. Also `+= -= *= /=`.
-- No methods, classes, user generics, closures, macros, exceptions, null, pointers or inheritance. Call plain functions: `f(x)`, never `x.f()`.
+- No methods, classes, macros, exceptions, null, pointers or inheritance. Call plain functions: `f(x)`, never `x.f()`.
 
 ## Types
 
