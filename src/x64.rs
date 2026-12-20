@@ -26,6 +26,9 @@ pub struct Output {
     /// Words of the data section that hold the address of another place in it, as offsets:
     /// where the word is, and where it points. The file writers fill them in.
     pub data_ptrs: Vec<(usize, usize)>,
+    /// Words of the data section that hold the address of code: where the word is, and the
+    /// offset of the code. The static objects of named functions used as values.
+    pub code_ptrs: Vec<(usize, usize)>,
     pub imports: Vec<(String, String)>,
 }
 
@@ -294,6 +297,8 @@ struct Gen {
     data: Vec<u8>,
     fixups: Vec<(usize, Target)>,
     data_ptrs: Vec<(usize, usize)>,
+    /// Data words that hold the address of a function, by function index.
+    fn_ptrs: Vec<(usize, usize)>,
     /// Import slot for each extern function index.
     import_of: HashMap<usize, usize>,
     fn_off: Vec<usize>,
@@ -322,6 +327,7 @@ pub fn generate(prog: &Program) -> Output {
         data: Vec::new(),
         fixups: Vec::new(),
         data_ptrs: Vec::new(),
+        fn_ptrs: Vec::new(),
         import_of: HashMap::new(),
         fn_off: vec![0; prog.funcs.len()],
         calls: Vec::new(),
@@ -420,6 +426,11 @@ pub fn generate(prog: &Program) -> Output {
             for inst in &b.insts {
                 match inst {
                     Inst::Call { f: Callee::Func(c), .. } | Inst::FnAddr(_, c) => work.push(*c),
+                    Inst::Static(_, id) => {
+                        if let StaticObj::Func(c) = cx.statics.items[*id] {
+                            work.push(c);
+                        }
+                    }
                     Inst::TrapIf(..) => work.push(g.trap),
                     Inst::Release(..) => work.push(g.free),
                     _ => {}
@@ -461,7 +472,8 @@ pub fn generate(prog: &Program) -> Output {
     if std::env::var("LYCHEE_TIME").is_ok() {
         eprintln!("opt {} us, alloc {} us, alloc+emit {} us", (t2 - t1).as_micros(), ta.as_micros(), t2.elapsed().as_micros());
     }
-    Output { code: g.code, data: g.data, fixups: g.fixups, data_ptrs: g.data_ptrs, imports }
+    let code_ptrs = g.fn_ptrs.iter().map(|(at, f)| (*at, g.fn_off[*f])).collect();
+    Output { code: g.code, data: g.data, fixups: g.fixups, data_ptrs: g.data_ptrs, code_ptrs, imports }
 }
 
 fn home(l: Loc) -> String {
@@ -513,6 +525,10 @@ impl Gen {
                 self.data.push(0);
             }
             StaticObj::Tag(t) => self.data.extend_from_slice(&(*t as u64).to_le_bytes()),
+            StaticObj::Func(f) => {
+                self.fn_ptrs.push((off, *f));
+                self.data.extend_from_slice(&0u64.to_le_bytes());
+            }
         }
         self.static_off[id] = Some(off);
         off

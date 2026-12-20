@@ -25,8 +25,13 @@ pub enum Type {
     Map(Box<Type>, Box<Type>),
     /// A function value: parameter types, result type, whether it can fail.
     Fn(Vec<Type>, Box<Type>, bool),
-    /// A struct or an enum, by name.
+    /// A struct or an enum, by name. An instance of a generic one is named with its
+    /// type arguments: `Pair[int, str]`.
     Struct(String),
+    /// `Name[A, B]` as written, before the checker turns it into the name of its instance.
+    Gen(String, Vec<Type>),
+    /// A type parameter that a call has not determined yet, inside an expected type.
+    Var(String),
 }
 
 impl Type {
@@ -59,12 +64,41 @@ impl Type {
                 s
             }
             Type::Struct(n) => n.clone(),
+            Type::Gen(n, args) => {
+                let a: Vec<String> = args.iter().map(|t| t.show()).collect();
+                format!("{}[{}]", n, a.join(", "))
+            }
+            Type::Var(n) => n.clone(),
         }
     }
 
     /// Values stored as a pointer to heap data.
     pub fn is_ref(&self) -> bool {
-        matches!(self, Type::Str | Type::Slice(_) | Type::Struct(_) | Type::Map(..))
+        matches!(self, Type::Str | Type::Slice(_) | Type::Struct(_) | Type::Map(..) | Type::Fn(..))
+    }
+
+    /// True when the type mentions a parameter that is not determined yet.
+    pub fn has_var(&self) -> bool {
+        match self {
+            Type::Var(_) => true,
+            Type::Slice(t) | Type::Opt(t) => t.has_var(),
+            Type::Map(k, v) => k.has_var() || v.has_var(),
+            Type::Fn(ps, r, _) => r.has_var() || ps.iter().any(|p| p.has_var()),
+            Type::Gen(_, a) => a.iter().any(|t| t.has_var()),
+            _ => false,
+        }
+    }
+
+    /// True when the type contains the poison type of an earlier error.
+    pub fn has_err(&self) -> bool {
+        match self {
+            Type::Err => true,
+            Type::Slice(t) | Type::Opt(t) => t.has_err(),
+            Type::Map(k, v) => k.has_err() || v.has_err(),
+            Type::Fn(ps, r, _) => r.has_err() || ps.iter().any(|p| p.has_err()),
+            Type::Gen(_, a) => a.iter().any(|t| t.has_err()),
+            _ => false,
+        }
     }
 
     pub fn is_intlike(&self) -> bool {
@@ -106,8 +140,15 @@ pub enum EK {
     Local(usize),
     Global(usize),
     Call(String, Vec<Expr>),
-    /// The address of a named function, used as a value.
+    /// A named function used as a value: a static object that holds its address.
     FuncRef(String),
+    /// A function literal, before checking.
+    Lambda(Box<Lambda>),
+    /// A function literal that captures values: the lifted function, the struct of its
+    /// environment, and the captured values, read where the literal stands.
+    Closure(String, String, Vec<Expr>),
+    /// `Name[A, B]{...}`: a literal of a generic struct with its type arguments.
+    GenLit(Type, Vec<(String, usize, Expr)>),
     /// A call through a function value.
     CallValue(Box<Expr>, Vec<Expr>),
     /// `recv.name(args)`, lowered by the checker to `name(recv, args)`.
@@ -134,6 +175,22 @@ pub enum EK {
     Cast(Box<Expr>),
     /// Address of the first element of a str or slice, for `extern` calls.
     DataPtr(Box<Expr>),
+}
+
+/// A function literal: `x => x * 2`, `(a, b) => { ... }`, `fn(x int) int { ... }`.
+#[derive(Clone, Debug)]
+pub struct Lambda {
+    /// Parameters, with their type when it is written.
+    pub params: Vec<(String, Option<Type>)>,
+    /// Declared result type of the `fn(...) T { }` form; `None` to take it from the
+    /// expected type or from the body.
+    pub ret: Option<Type>,
+    pub fallible: bool,
+    /// Written as `fn(...) { }`, with every type given.
+    pub full: bool,
+    /// The arrow form with an expression instead of a block: the body is one `Expr` statement.
+    pub expr_body: bool,
+    pub body: Vec<Stmt>,
 }
 
 #[derive(Clone, Debug)]
@@ -176,6 +233,8 @@ pub struct Arm {
 #[derive(Clone, Debug)]
 pub struct Func {
     pub name: String,
+    /// Type parameters of a generic function: `fn map[T, U](...)`.
+    pub tparams: Vec<String>,
     pub params: Vec<(String, Type)>,
     pub ret: Type,
     pub fallible: bool,
@@ -197,6 +256,7 @@ pub struct Func {
 #[derive(Clone, Debug)]
 pub struct StructDef {
     pub name: String,
+    pub tparams: Vec<String>,
     pub fields: Vec<(String, Type)>,
     pub pos: Pos,
 }
@@ -204,6 +264,7 @@ pub struct StructDef {
 #[derive(Clone, Debug)]
 pub struct EnumDef {
     pub name: String,
+    pub tparams: Vec<String>,
     pub variants: Vec<(String, Vec<Type>)>,
     pub pos: Pos,
 }

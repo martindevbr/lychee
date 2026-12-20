@@ -109,6 +109,7 @@ Two programs were written in each language, in the usual style of that language,
 |---|---|---|---|---|---|
 | Inventory: structs, parsing, errors, optionals, one test | 304 | 344 | 411 | 444 | 441 |
 | HTTP server with three routes | 162 | 252 | not written | 206 | 491 |
+| Report: group, sort by key, top 3, filter, average (added with function literals) | 272 (387 without them) | 286 | not written | not written | 388 |
 
 Lychee is 12% to 32% shorter than the others on the first program. On the second the range is wider and partly reflects libraries: Go has a full HTTP server in its standard library and Rust has none.
 
@@ -204,4 +205,4 @@ The reviews and the decisions that followed are in [RESEARCH.md](RESEARCH.md).
 - Is silently accepting foreign spellings (for example `->`) cheaper overall than rejecting them with a fix, at the price of dialects?
 - The Python comparison should be repeated many times, with several models and with Rust and Go, to turn one observation into a measurement.
 - The specification is re-read on every step of a session. Would a 1,000-token core plus `lychee summary` on demand lower the total?
-- Enums with data came up as the largest missing feature in the JSON task and were added in 0.2. Generic functions are the next request of that kind. What is the smallest form that keeps the language regular?
+- Enums with data came up as the largest missing feature in the JSON task and were added in 0.2. Generic functions were the next request of that kind; they were added with function literals after 0.9 (see section 4 of [RESEARCH.md](RESEARCH.md)). Whether models write the arrow form and the generic helpers correctly from the specification alone has not been tried in a session yet.

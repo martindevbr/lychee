@@ -1,0 +1,50 @@
+struct Order {
+	name str
+	city str
+	amount int
+}
+
+struct CityTotal {
+	city str
+	total int
+}
+
+fn parse(line str) !Order {
+	p := split(line, ",")
+	if len(p) != 3 { fail "bad line: ${line}" }
+	return Order{name: p[0], city: p[1], amount: parse_int(p[2])?}
+}
+
+fn by_total(a CityTotal, b CityTotal) bool {
+	return a.total > b.total
+}
+
+fn by_amount(a Order, b Order) bool {
+	return a.amount > b.amount
+}
+
+fn main() {
+	text := "ann,paris,120\nbob,rome,80\ncid,paris,30\ndan,oslo,200\nbad line"
+	orders := make([]Order, 0)
+	for line in split(text, "\n") {
+		o := parse(line) catch e { continue }
+		append(orders, o)
+	}
+	by_city := make(map[str]int)
+	for o in orders { by_city[o.city] = (by_city[o.city] or 0) + o.amount }
+	totals := make([]CityTotal, 0)
+	for c, t in by_city { append(totals, CityTotal{city: c, total: t}) }
+	sort(totals, by_total)
+	cities := make([]str, 0)
+	for t in totals { append(cities, t.city) }
+	sort(orders, by_amount)
+	top := make([]str, 0)
+	for o in orders[..3] { append(top, o.name) }
+	big := 0
+	sum := 0
+	for o in orders {
+		if o.amount > 100 { big += 1 }
+		sum += o.amount
+	}
+	println(cities, top, big, sum / len(orders))
+}

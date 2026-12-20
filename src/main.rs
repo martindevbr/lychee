@@ -294,7 +294,7 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
         eprintln!("check {} us, generate {} us, code {} bytes", checked.as_micros(), (started.elapsed() - checked).as_micros(), out.code.len());
     }
     if os == Os::Windows {
-        return Ok(pe::build(out.code, out.data, &out.fixups, &out.data_ptrs, &out.imports));
+        return Ok(pe::build(out.code, out.data, &out.fixups, &out.data_ptrs, &out.code_ptrs, &out.imports));
     }
     // Linux has no DLLs: an `extern` function that the program reaches cannot be linked.
     let mut diags = Vec::new();
@@ -310,7 +310,7 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
     if mode == Mode::Check {
         return Ok(Vec::new());
     }
-    Ok(elf::build(out.code, out.data, &out.fixups, &out.data_ptrs))
+    Ok(elf::build(out.code, out.data, &out.fixups, &out.data_ptrs, &out.code_ptrs))
 }
 
 fn report(f: &Failure, json: bool) {
@@ -348,9 +348,10 @@ fn summary(path: &str) -> Result<String, Failure> {
         };
         out.push_str(&format!("const {} = {}\n", n, v));
     }
+    let tps = |t: &Vec<String>| if t.is_empty() { String::new() } else { format!("[{}]", t.join(", ")) };
     for s in &unit.structs {
         let fs: Vec<String> = s.fields.iter().map(|f| format!("{} {}", f.0, f.1.show())).collect();
-        out.push_str(&format!("struct {} {{ {} }}\n", s.name, fs.join(", ")));
+        out.push_str(&format!("struct {}{} {{ {} }}\n", s.name, tps(&s.tparams), fs.join(", ")));
     }
     for e in &unit.enums {
         let vs: Vec<String> = e
@@ -365,7 +366,7 @@ fn summary(path: &str) -> Result<String, Failure> {
                 }
             })
             .collect();
-        out.push_str(&format!("enum {} {{ {} }}\n", e.name, vs.join(", ")));
+        out.push_str(&format!("enum {}{} {{ {} }}\n", e.name, tps(&e.tparams), vs.join(", ")));
     }
     for f in &unit.funcs {
         if f.is_test {
@@ -388,7 +389,7 @@ fn summary(path: &str) -> Result<String, Failure> {
             Some(d) => format!("extern \"{}\" ", d),
             None => String::new(),
         };
-        out.push_str(&format!("{}fn {}({}){}\n", ext, f.name, ps.join(", "), ret));
+        out.push_str(&format!("{}fn {}{}({}){}\n", ext, f.name, tps(&f.tparams), ps.join(", "), ret));
     }
     // std/http lists its client too, which lives in a module of its own.
     for (p, _) in &unit.imports {

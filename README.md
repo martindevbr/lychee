@@ -42,12 +42,14 @@ Where Lychee stands against other languages, updated at each version. This table
 | Sessions finished with no failed run | 4 of 6 | 0 of 5 | not measured | ahead |
 | Tokens of the whole agent session | 83,792 | 75,364 | not measured | 11% more than Python, **goal not met** |
 | **Written by hand** | | | | |
-| Tokens of the same small program | 304 | 344 | 441 | shortest (Go 444, TypeScript 411) |
+| Tokens of the same small program | 296 | 344 | 441 | shortest (Go 444, TypeScript 411) |
 | Tokens of a blog backend with a database | 621 | 676 (sqlite3) | not written | 8% shorter than Python |
+| Tokens of a data report (group, sort by key, filter) | 272 | 286 | 388 | shortest; 387 without function literals |
 | **Speed** | | | | |
 | Calls and arithmetic | 0.17 s | not measured | 0.13 s | 1.4 times the Rust time, **goal not met** |
 | Allocation (building trees) | 0.06 s | not measured | 0.24 s | 4 times faster than Rust |
 | Text and maps | 0.13 s | 0.23 s | 0.15 s | faster than Rust and Python |
+| Closures and generics (filter, map, fold, sort by key) | 0.22 s | 2.1 s | 0.09 s | 2.4 times the Rust time, 9 times faster than Python |
 | Build of a small program | 0.05 to 0.2 s | none | 0.4 s | faster than Rust |
 | Hello world executable | 5 KB | none | 130 KB | 26 times smaller than Rust |
 | **Network** | | | | |
@@ -62,8 +64,9 @@ Where Lychee stands against other languages, updated at each version. This table
 | Rows with an indexed field, inserted in one transaction | 0.58 s | 0.48 s | not measured | 1.2 times slower |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
+| Language tests passing | 178 on each system | | | |
 | Language tests passing | 191 on each system | | | |
-| Compiler written in Lychee itself | lexer, parser, formatter and type checker (6,400 lines); code generator still in Rust | | | **goal not met** |
+| Compiler written in Lychee itself | lexer, parser, formatter and type checker (8,200 lines); code generator still in Rust | | | **goal not met** |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop. The database figures are medians of three runs on a laptop that was busy with other work; [Database](#database) has the details.
 
@@ -247,9 +250,35 @@ extern "kernel32.dll" fn Sleep(ms int)
 
 **Forms from other languages are accepted.** A model writes a new language by analogy with the ones it knows, and every rejected habit costs a full step of an agent session. So the compiler takes `let x = 1`, `fn f(a: int) -> int`, `xs.push(v)`, `s.len()`, `for cond { }`, `x++`, `nil`, `and`/`not`, `"n=" + n` and `Shape.Circle(1.0)` and treats them as their Lychee form. The specification teaches only the canonical form.
 
-**Functions are values.** A function is passed by its name, stored in a struct field, a list or a map, and called through the variable. `sort(users, by_age)` sorts any list with a comparison function.
+**Function literals.** A function is a value: passed by its name or written in place, stored in a struct field, a list or a map. The arrow form takes its types from where it is used, and a literal captures the values it uses from around it.
 
-**Things that do not exist, on purpose:** classes, methods, inheritance, user-defined generics, anonymous functions, macros, exceptions, operator overloading, implicit conversions between unrelated types, global variables and null.
+```
+limit := 100
+big := filter(orders, o => o.amount > limit)
+names := map(big, o => o.name)
+sort_by(orders, o => o.amount)
+sort(users, (a, b) => a.age < b.age)
+```
+
+**Generics.** Functions, structs and enums take type parameters, and calls infer them. Each use is compiled for its types, and a generic function that receives a literal is compiled for that literal, so `map(xs, x => x * 2)` runs as a plain loop.
+
+```
+struct Pair[A, B] {
+	a A
+	b B
+}
+
+fn swap[A, B](p Pair[A, B]) Pair[B, A] {
+	return Pair{a: p.b, b: p.a}
+}
+
+enum Tree[T] {
+	Leaf
+	Node(Tree[T], T, Tree[T])
+}
+```
+
+**Things that do not exist, on purpose:** classes, methods, interfaces, inheritance, macros, exceptions, operator overloading, implicit conversions between unrelated types, global variables and null. Why interfaces were left out is in [docs/RESEARCH.md](docs/RESEARCH.md).
 
 See [examples/site.lych](examples/site.lych) for a complete guestbook web application in about 80 lines, and [examples/shapes.lych](examples/shapes.lych) for enums, maps and floats together.
 
@@ -297,11 +326,14 @@ The same two programs were written in Lychee and in four popular languages, each
 
 | Program | Lychee | Python | TypeScript | Go | Rust |
 |---|---|---|---|---|---|
-| Inventory (structs, parsing, errors, optionals, a test) | 304 | 344 (1.13x) | 411 (1.35x) | 444 (1.46x) | 441 (1.45x) |
+| Inventory (structs, parsing, errors, optionals, a test) | 296 | 344 (1.16x) | 411 (1.39x) | 444 (1.50x) | 441 (1.49x) |
 | HTTP server with three routes | 162 | 252 (1.56x) | not written | 206 (1.27x) | 491 (3.03x) |
+| Report: group by city, sort by key, top 3, filter, average | 272 | 286 (1.05x) | not written | not written | 388 (1.43x) |
 | Blog backend: posts, comments, authors, on a database | 621 | 676 (1.09x) | not written | not written | not written |
 
 For the database the choice was between plain function calls and a small SQL subset. The same blog backend written against a SQL interface ([docs/tokens/blog_sql.txt](docs/tokens/blog_sql.txt), not implemented) takes 706 tokens, 14% more than with function calls, and its database lines alone take 381 tokens against 300 (27% more). SQL text is also checked only when the program runs, while a misspelled `Query` field or a wrong argument is a compile error with a fix. So std/db has no SQL.
+
+Function literals and the generic helpers shortened the Lychee programs: the inventory from 304 to 296 tokens (one summing loop became `sum(map(items, it => it.qty))`), and the report from 387 tokens in the style of version 0.9 (named comparison functions, a helper struct and loops, kept as [report-0.9.lych](docs/tokens/report-0.9.lych)) to 272. The server has no list processing and did not change. The specification grew from 2,035 to 2,263 tokens to describe them.
 
 Two caveats. The Rust server is long because Rust has no HTTP in its standard library, which is a library gap more than a language one. And the specification costs about 1,650 tokens of input per session, so the saving only pays off after the first couple of hundred lines of generated code.
 
@@ -339,10 +371,12 @@ Three programs, each also written in Rust and built with `rustc -C opt-level=3`.
 | `numbers`: recursive `fib(38)` plus 100 million list additions | 0.17 s | 0.28 s | 0.13 s | not measured |
 | `trees`: build and walk 40 binary trees of depth 16 | 0.06 s | 0.08 s | 0.24 s | not measured |
 | `words`: 300,000 lines of text split, counted in a map, upper-cased | 0.13 s | 0.19 s | 0.15 s | 0.23 s |
+| `pipeline`: 2 million structs filtered, mapped, folded and sorted by key with function literals | 0.22 s | cannot compile it | 0.09 s | 2.1 s |
 
 - **Calls and arithmetic** (`numbers`): Lychee takes 1.4 times the Rust time. Version 0.8 replaced the code generator with one that has an intermediate form, register allocation by linear scan, inlining and a few cheap passes, which cut this test by 40%. The remaining distance is loop optimization and vectorization, which the compiler does not do.
 - **Allocation** (`trees`): Lychee is about 4 times faster than Rust with `Box`. Its allocator takes and returns fixed-size blocks from free lists, and an enum variant without values (the tree's leaf) is a shared constant that is never allocated. This is a favorable case and not evidence about programs in general.
 - **Text and maps** (`words`): Lychee is slightly faster than Rust written in the plain way (`String`, `HashMap`, `format!`) and 1.8 times faster than Python.
+- **Closures and generics** (`pipeline`): Lychee takes about 2.4 times the Rust time and is about 9 times faster than CPython. The literals are inlined into the instances of `filter`, `map` and `fold`; what remains is allocation (each order is a heap object, where Rust stores them inline in the vector), and `sort_by`, which takes about 90 ms of the 0.22 s. With a comparison function instead of a key, the sort alone takes about 0.27 s, because each comparison reads two structs from scattered memory. Times varied between 0.21 and 0.24 s across sessions on this machine. The three programs that do not use function values compile to the same bytes as before function literals were added.
 
 | | Lychee | Rust |
 |---|---|---|
@@ -416,7 +450,7 @@ Crash safety was tested in two ways. The suite in [tests/db.lych](tests/db.lych)
 
 ## How the compiler works
 
-The compiler is about 8,700 lines of Rust with no external crates.
+The compiler is about 10,600 lines of Rust with no external crates.
 
 ```
 source.lych
@@ -462,6 +496,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Equality by content for any type, accepted forms from other languages, default field values | Working, covered by [tests/habits.lych](tests/habits.lych) |
 | Automatic memory release by reference counting, with a leak report in test runs and a compile error for certain cycles | Working, covered by [tests/memory.lych](tests/memory.lych) |
 | Functions as values, `sort` with a comparison function | Working, covered by [tests/functions.lych](tests/functions.lych) |
+| Function literals with captures, generic functions, structs and enums, `map` `filter` `fold` `any` `all` `sum` `sort_by` | Working, covered by [tests/closures.lych](tests/closures.lych) and [tests/generics.lych](tests/generics.lych) |
 | Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.lych](tests/text.lych) |
 | `std/fs`, `std/http`, `std/json`, direct DLL calls with `extern` | Working |
 | HTTP client: `http_get`, `http_post`, `http_fetch`, chunked bodies, redirects, kept connections, time limits | Working, covered by [tests/http_client.lych](tests/http_client.lych) against a local server |
@@ -482,7 +517,10 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **Counting is not optimized yet.** Every copy of a reference adjusts a count. Removing most of those operations is the next step in [docs/RESEARCH.md](docs/RESEARCH.md).
 - **Not faster than Rust in general.** Of three measured programs it is faster on two and takes 1.4 times as long on the one that is all calls and arithmetic. There is no loop optimization, no vectorization and no removal of bounds checks.
 - **Not shown to be cheaper than Python for a model.** Programs are about 25% shorter and failed runs are fewer, but the session total reported by the harness is about 8% higher, as measured above.
-- **No user-defined generics and no threads.** Lists and maps are the only generic containers. Sorting exists only for lists of `int` and `str`.
+- **No threads.**
+- **Function literals copy what they capture.** A captured variable cannot be assigned inside the literal or after it (keep changing state in a struct field or a list). A literal that captures allocates one object each time it is created. A literal cannot call itself, and a call result cannot be called directly (`f(x)(y)`); store it in a variable first.
+- **Generic bodies are checked per use.** The body of a generic function is checked for each set of types it is called with, so a function that is never called is checked only in its signature, and an error can appear when a new type is used. There are no interfaces or declared constraints. Each instance is a copy of the code.
+- **Sorting with a comparison is slower than in Rust on lists of structs**, because structs are references and the comparison reads each one from memory; `sort_by` with a key is the fast way.
 - **Floats are basic.** Arithmetic, comparison, `sqrt`, parsing and printing with up to six decimals. No formatting options and no math library yet.
 - **The HTTP server handles one connection at a time** and has no TLS.
 - **The HTTP client is HTTP/1.1 only**: no HTTP/2, no compression, no proxies, no cookies kept between requests. Requests are made one at a time.

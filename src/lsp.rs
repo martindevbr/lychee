@@ -779,7 +779,7 @@ impl Analysis {
     fn members(&self, file: u16, def: Pos) -> Vec<(String, Pos)> {
         let toks = self.toks(file);
         let Some(start) = self.index_of(file, def) else { return Vec::new() };
-        let Some(open) = (start..toks.len().min(start + 4)).find(|&k| is_sym(&toks[k], "{")) else { return Vec::new() };
+        let Some(open) = (start..toks.len().min(start + 40)).find(|&k| is_sym(&toks[k], "{")) else { return Vec::new() };
         let close = matching(&toks, open).unwrap_or(toks.len() - 1);
         let mut out = Vec::new();
         let mut depth = 0;

@@ -71,6 +71,24 @@ Measured effect on the repository benchmark: 0.41 s to 0.31 s. Optimized Rust ta
 
 **Protocol for a sound comparison:** five tasks, four languages (Lychee, Python, Go, Rust), five repetitions, one inexpensive model, then Lychee and Python again with a model from another vendor. Same harness and instructions, hidden tests deciding correctness, cost computed from the four usage fields, results paired by task with a confidence interval, and the threshold for "cheaper" fixed in advance.
 
+## 4. Function literals and generics
+
+Section 8 of [AI-STUDY.md](AI-STUDY.md) named generic functions as the next request after enums. Function literals and generics were added together, because the helpers that save the most tokens (`map`, `filter`, `sort_by`) need both.
+
+**Syntax.** The arrow form `x => x * 2`, `(a, b) => a < b` was chosen as the canonical literal. Measured with `o200k_base`, `x => x * 2` is 6 tokens, `|x| x * 2` and `fn(x) x * 2` are 7, and the Go-style `fn(x int) int { return x * 2 }` is 12. The arrow form is also the one most present in training data (JavaScript, TypeScript, C#, Java's `->` is close). The fully typed `fn(x int) int { }` form stays canonical for literals whose types cannot be inferred, since it mirrors the function declaration. The Rust spelling `|x|` is accepted and rewritten by the formatter. Type parameters use brackets, `fn map[T, U]`, like Go, because Lychee already writes `[]T` and `map[K]V`; `<T>` is accepted.
+
+**Captures.** A literal copies the variables it uses when it is created, as Java and C++ value captures do. For a struct, list or map the copy is the same object, so the reference semantics of the rest of the language hold. Go, JavaScript and Python share the variable instead, so a model coming from them can expect a later assignment to be seen. Rather than let that expectation fail silently, the checker rejects the two cases where the difference shows: assigning a captured variable inside the literal, and assigning it after the literal in the enclosing function. Both errors name the fix (a struct field or a list). A literal created in a loop sees the values of its iteration, which is what Go 1.22 changed its loop variables to give. Sharing variables through heap cells, as Go does, was considered and left out: it would remove the two errors at the cost of a rewrite pass over every function and its literals in both checkers.
+
+**Speed.** Function values became objects whose first word is the code address; a named function used as a value is a static object, so passing `double` costs nothing more than before, and a call through a value costs one load more. Generic functions are compiled once per set of type arguments and also once per known function argument, which turns `f(x)` inside `map` into a direct call that the inliner can expand. This is how Rust compiles `iter().map(|x| ...)`, and it is why `map(xs, x => x * 2)` is a plain loop. The price is code size, one instance per call site that passes a different literal.
+
+**Interfaces: not added.** The third item considered was an interface mechanism. It was left out for now:
+
+- Generic bodies are checked per instance, so a constraint is already structural and implicit: `fn largest[T](xs []T) T` that uses `>` works for every type that supports `>`, and a call with a type that does not gets the error at the comparison, reported at the program's call when the function is in the library. This covers the uses of `Ord`, `Comparable` and `Stringer` that small programs need, since `==` and the text form work on every type.
+- Dynamic dispatch is already possible with function values in struct fields and maps of functions, which the trials showed models write without help.
+- Methods would bring back the question "which function does `x.f()` call", which section 4 of [AI-STUDY.md](AI-STUDY.md) removed on purpose, and the compiler already reads `x.f(a)` as `f(x, a)`.
+
+No program in the trials or in this repository needed more. The decision should be revisited if model sessions start to fail on generic bodies whose errors appear only at instantiation.
+
 ## Sources
 
 - QBE: https://c9x.me/compile

@@ -16,18 +16,18 @@ lychee run compiler/lyc.lych dump file.lych      print the typed tree of the fil
 
 | File | Lines | Contents |
 |---|---|---|
-| `compiler/lexer.lych` | 439 | source text to tokens, `PxDiag` and its text form |
-| `compiler/ast.lych` | 221 | the syntax tree |
-| `compiler/parser.lych` | 1138 | tokens to tree, syntax errors, error recovery |
-| `compiler/printer.lych` | 474 | tree to canonical source |
+| `compiler/lexer.lych` | 440 | source text to tokens, `PxDiag` and its text form |
+| `compiler/ast.lych` | 257 | the syntax tree |
+| `compiler/parser.lych` | 1326 | tokens to tree, syntax errors, error recovery |
+| `compiler/printer.lych` | 523 | tree to canonical source |
 | `compiler/fmt.lych` | 27 | the formatter program |
-| `compiler/tests.lych` | 364 | front end tests |
-| `compiler/tast.lych` | 456 | type table, typed tree, its text form |
-| `compiler/check.lych` | 2367 | conversion to the Rust tree shape, name resolution, type checking, lowering |
+| `compiler/tests.lych` | 392 | front end tests |
+| `compiler/tast.lych` | 509 | type table, typed tree, its text form |
+| `compiler/check.lych` | 3752 | conversion to the Rust tree shape, name resolution, type checking, lowering |
 | `compiler/load.lych` | 293 | loader: prelude, system layer, imports, entry function |
 | `compiler/lyc.lych` | 54 | the `check` and `dump` driver |
 | `compiler/check_tests.lych` | 124 | checker tests |
-| `compiler/check_cases.lych` | 398 | erroneous programs and the Rust compiler's output for them |
+| `compiler/check_cases.lych` | 540 | erroneous programs and the Rust compiler's output for them |
 
 All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_` and `ckt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `lyc_` in the checker files), types with `Px`, constants with `TK_`, `PX_`, `TY_`, `TYK_` or `LD_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
 
@@ -113,7 +113,7 @@ Kept as written because the meaning depends on types: `a or b` between booleans 
 - every `.lych` file under `std/`, `examples/`, `tests/` and `docs/` (found with `list_dir`) lexes and parses;
 - for each of them, printing then parsing gives an equal tree (`==`) and the same number of nodes; formatting is idempotent; no comment is lost; canonical files come out unchanged (all but `tests/habits.lych`, which tests foreign forms, `std/math.lych`, which has two blank lines in a row, and the trial programs under `docs/`); the front end formats itself unchanged;
 - foreign forms, the rename exception, function types and calls through fields, layout rules with comments inside lists and `${ }`, literal spelling, lexer details and node positions;
-- 53 syntax errors, each compared with the exact output of the Rust compiler, including recovery over two items, and the limit of 10 errors;
+- 66 syntax errors, each compared with the exact output of the Rust compiler, including recovery over two items, and the limit of 10 errors;
 - parsing and printing the prelude three times, and three failing parses, leave `live_objects()` unchanged;
 - a timing of the prelude.
 
@@ -152,7 +152,7 @@ Checker state holds no parent pointers: scopes are a list of maps from name to s
 
 - Every `.lych` file under `examples/`, `tests/`, `docs/` and `compiler/` (63 files, found with `list_dir`) checks clean, as with `lychee check`.
 - The 14 files of `std/`, checked as user files, give exactly the diagnostics of `lychee check` (they use `__` names and globals, which only trusted files may).
-- 187 erroneous programs give exactly the output of `lychee check`, recorded once in `check_cases.lych`. They cover every diagnostic code of `src/check.rs` and of the loader (E002 E010 E011 E012 E013 E014 E015 E016 E017 E018 E019 E020 E021 E022 E023 E024 E030 E040 E050), every fix hint, the limit of 20 diagnostics, the foreign forms whose meaning depends on types, and the fixes listed below.
+- 253 erroneous programs give exactly the output of `lychee check`, recorded once in `check_cases.lych`. They cover every diagnostic code of `src/check.rs` and of the loader (E002 E010 E011 E012 E013 E014 E015 E016 E017 E018 E019 E020 E021 E022 E023 E024 E030 E040 E050), every fix hint, the limit of 20 diagnostics, the foreign forms whose meaning depends on types, and the fixes listed below.
 - The typed tree of a small program is compared with its expected text.
 - Checking `compiler/parser.lych` with its imports twice, and a failing check, leave `live_objects()` unchanged.
 
@@ -176,6 +176,12 @@ The port first reproduced these behaviors of `src/check.rs`; they are now fixed 
 
 - Two import paths that name the same file through a link, or in a way the lexical key does not catch, are told apart by Rust's `canonicalize` and not by the loader.
 - Only the Windows system layer is loaded; `--target linux` and its E051 check are not ported.
+
+### Function literals and generics
+
+Both were added to the Rust compiler and to this front end at the same time. The tree gains `ExLambda(PxLambda)`, `TyGen` for `Pair[int, str]`, type parameters on functions, structs and enums, and explicit type arguments on struct literals; the printer writes `|x|` and `(x) =>` as `x => ...`. The checker follows `src/check.rs` function by function: a frame per function literal with its captures (`PxFrame`, `ck_resolve_in`), the expected type of the next expression (`c.expect`), arguments that wait for it (`ck_deferrable`), generic definitions kept as patterns over the type table, where a type parameter is a named type that `ck_subst_with` replaces and `TYK_GEN` and `TYK_VAR` stand for `Name[A, B]` before instantiation and for a parameter not inferred yet, and instances checked after the plain functions in the order of their first call. The typed tree gains `TeClosure`, and the lifted literals, the instances and the environment structs are appended to the program.
+
+66 checker cases and 13 syntax errors with the new syntax were added, all recorded from `lychee check`. A throwaway differential script ran the same 66 programs through `lyc check` before they were recorded; they agreed after two fixes, one of an old difference that only showed now (a statement `push(s, v)` that calls a program's own `push` was read as a list change).
 
 ## Measurements of the front end
 

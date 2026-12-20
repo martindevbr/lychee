@@ -10,13 +10,13 @@ import tiktoken
 
 enc = tiktoken.get_encoding("o200k_base")
 here = pathlib.Path(__file__).parent
-names = {"lych": "Lychee", "py": "Python", "go": "Go", "ts": "TypeScript", "rs": "Rust"}
+names = {"lych": "Lychee", "0.9.lych": "Lychee 0.9", "py": "Python", "go": "Go", "ts": "TypeScript", "rs": "Rust"}
 # blog_sql.txt is the blog backend written against a SQL interface that std/db does not
 # have, to weigh the cost of SQL against plain function calls.
 extra = {"blog": [("blog_sql.txt", "Lychee+SQL")]}
-for task in ("inventory", "server", "blog"):
+for task in ("inventory", "server", "report", "blog"):
     rows = []
-    files = [(f"{task}.{ext}", lang) for ext, lang in names.items()] + extra.get(task, [])
+    files = [(f"{task}-{ext}" if ext.startswith("0.9") else f"{task}.{ext}", lang) for ext, lang in names.items()] + extra.get(task, [])
     for name, lang in files:
         f = here / name
         if f.exists():

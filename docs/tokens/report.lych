@@ -1,0 +1,29 @@
+struct Order {
+	name str
+	city str
+	amount int
+}
+
+fn parse(line str) !Order {
+	p := split(line, ",")
+	if len(p) != 3 { fail "bad line: ${line}" }
+	return Order{name: p[0], city: p[1], amount: parse_int(p[2])?}
+}
+
+fn main() {
+	text := "ann,paris,120\nbob,rome,80\ncid,paris,30\ndan,oslo,200\nbad line"
+	orders := make([]Order, 0)
+	for line in split(text, "\n") {
+		o := parse(line) catch e { continue }
+		append(orders, o)
+	}
+	by_city := make(map[str]int)
+	for o in orders { by_city[o.city] = (by_city[o.city] or 0) + o.amount }
+	cities := keys(by_city)
+	sort_by(cities, c => -by_city[c])
+	sort_by(orders, o => -o.amount)
+	top := map(orders[..3], o => o.name)
+	big := len(filter(orders, o => o.amount > 100))
+	avg := sum(map(orders, o => o.amount)) / len(orders)
+	println(cities, top, big, avg)
+}

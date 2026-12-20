@@ -27,8 +27,8 @@ Values live in virtual registers, written `v0`, `v1` and so on. Every value is o
 | `Un(op, d, a)` | `Neg`, `Not` (boolean), `FNeg`, `I2F`, `F2I`, `Sqrt`, `Sext32` |
 | `Load(d, mem, size)`, `Store(mem, a, size)` | memory at `base + index * scale + disp`; sizes are 8 bytes, 4 bytes (sign extended on load, used for type ids) and 1 byte (zero extended) |
 | `LoadG`, `StoreG` | a global of the standard library |
-| `Static(d, id)` | address of a static object: a string literal or the shared object of an enum variant without payload |
-| `FnAddr(d, f)` | address of a function, for function values |
+| `Static(d, id)` | address of a static object: a string literal, the shared object of an enum variant without payload, or a named function used as a value |
+| `FnAddr(d, f)` | address of a function's code, stored in the environment of a function literal |
 | `Retain(a, nullable)` | adds a reference; with the flag, zero is skipped |
 | `Release(a, nullable)` | drops a reference and frees the object when it was the last one |
 | `Call { dst, err, f, args }` | a call to a Lychee function, to a DLL import, or through a value; `err` receives the error of a fallible callee |
@@ -85,6 +85,22 @@ A `str` and a `[]byte` have the same layout with elements of one byte, so `__as_
 - A loop over a `str`, over the keys of a map or over a list created in the loop header is always of this kind.
 
 Indexed reads and writes outside a `for` over the list load the address of the elements each time.
+
+## Function values
+
+A function value is a reference to an object whose first word is the address of the code. It is counted like any other reference.
+
+- A named function used as a value, and a function literal that captures nothing, is a static object of one word (`StaticObj::Func`). Its word is filled in by the file writers like the address of a string's bytes (`Output::code_ptrs`), so creating such a value costs one `lea`.
+- A function literal that captures values is lifted by the checker into a function of its own, `__lambdaN`, with one more parameter at the end: its environment. The environment is a struct `__envN` with the code address in field 0 and the captured values after it, so the type table frees it like any struct. `EK::Closure` allocates it, stores `FnAddr` and the values, and inside the lifted function a captured name is a field read of the environment.
+- A call through a value loads the code address from the object and passes the object as a hidden last argument. A named function ignores that extra argument, so named functions need no wrapper. `__call2` of the prelude does the same.
+
+## Generic instances
+
+The checker compiles generic definitions by copying them. A generic struct or enum used with type arguments becomes a struct or enum named after them, `Pair[int, str]`, which the back end treats like any other. A call of a generic function becomes a call of an instance named after its type arguments, `map[Order, int]`, and the instance's body is checked as an ordinary function with the parameters replaced. The definitions themselves are removed from the program before lowering.
+
+An instance is also specialized on the function arguments that are known where it is called: a named function, a function literal, or a parameter of the calling instance that is itself bound to one. Such an instance is named with them, `map[Order, int](_, __lambda1)`, and a call through that parameter in its body becomes a direct call of the known function (with the environment as the last argument when it has one). The inliner then usually puts the body of the literal into the loop. For `map(big, o => o.price * o.qty)` the loop of the instance is one load of each element, a multiplication and the append.
+
+`sort(xs, before)` is checked as before and compiled as an instance of the prelude's generic merge sort `__msort`, specialized on `before`. `sort_by` merges the keys together with the element words in raw buffers, so its inner loop reads memory in order; `__wide(xs)`, folded to a constant by the lowering, tells a list of bytes from a list of words.
 
 The static objects a function mentions are entered in a table. They get a place in the data section only when the emitter meets an instruction that uses them, so literals of functions that were inlined everywhere and dropped cost nothing.
 

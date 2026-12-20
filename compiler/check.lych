@@ -14,6 +14,7 @@ import "tast.lych"
 
 struct PxPFunc {
 	name str
+	tparams []str
 	params []str
 	ptys []PxType
 	ret PxType
@@ -30,6 +31,7 @@ struct PxPFunc {
 
 struct PxPStruct {
 	name str
+	tparams []str
 	fields []str
 	ftys []PxType
 	file int
@@ -38,6 +40,7 @@ struct PxPStruct {
 
 struct PxPEnum {
 	name str
+	tparams []str
 	variants []str
 	vtys [][]PxType
 	file int
@@ -81,7 +84,10 @@ enum PxUk {
 	UField(PxU, str)
 	UIndex(PxU, PxU)
 	URange(PxU, PxU, ?PxU)
-	UStruct(str, []str, []PxU)
+	// name, field names, values, explicit type arguments
+	UStruct(str, []str, []PxU, []PxType)
+	// parameter names and types, full form, result, fallible, expression body, body
+	ULambda([]str, []?PxType, bool, PxType, bool, bool, []PxUS)
 	UList([]PxU)
 	UUnary(str, PxU)
 	UBinary(str, PxU, PxU)
@@ -228,14 +234,17 @@ fn cv_expr(cv PxConv, e PxExpr) PxU {
 			if x := hi { h = cv_expr(cv, x) }
 			k = URange(cv_expr(cv, o), l, h)
 		}
-		ExStruct(n, fields, lay) {
+		ExStruct(n, fields, lay, targs) {
 			names := make([]str, 0)
 			vals := make([]PxU, 0)
 			for f in fields {
 				append(names, f.name)
 				append(vals, cv_expr(cv, f.value))
 			}
-			k = UStruct(n, names, vals)
+			k = UStruct(n, names, vals, targs)
+		}
+		ExLambda(lam) {
+			k = ULambda(lam.names, lam.types, lam.full, lam.ret, lam.fallible, lam.expr_body, cv_block(cv, lam.body))
 		}
 		ExList(items, lay) { k = UList(cv_list(cv, items)) }
 		ExUnary(op, x) {
@@ -341,6 +350,51 @@ struct PxSig {
 	ret int
 	fallible bool
 	ext bool
+	// type parameters of a generic function; ptys and ret mention them
+	tparams []str
+}
+
+// The state of a function being checked. A function literal is checked in a frame of its
+// own while the frames of the functions around it wait in PxCk.outer.
+struct PxFrame {
+	scopes []map[str]int
+	nslots int
+	ret int
+	fallible bool
+	loops int
+	is_test bool
+	slot_types []int
+	assigned []int
+	slot_names []str
+	holder []int
+	held []int
+	edge_pos []int
+	tenv map[str]int
+	known map[int]str
+	// for a function literal: the slot of its environment (-1 for none) and its struct
+	env int
+	env_name str
+	cap_names []str
+	cap_tys []int
+	cap_vals []PxTE
+	captured []int
+	infer_ret bool
+	self_name str
+}
+
+// An instance of a generic function, waiting to be checked.
+struct PxPending {
+	name str
+	tmpl PxPFunc
+	ptys []int
+	ret int
+	tenv map[str]int
+	known map[int]str
+	depth int
+	ret_text str
+	// where a program first called a generic function of the standard library, or -1
+	site_pos int
+	site_file int
 }
 
 struct PxVariant {
@@ -387,6 +441,48 @@ struct PxCk {
 	edge_pos []int
 	defs str
 	has_defs bool
+	// set when ck_assign checks a statement such as `append(xs, v)`
+	stmt_form bool
+	// while an instance of a standard library function is checked for a program: the place
+	// of the program's call (-1 for none) and the function's name; errors point there
+	redirect_pos int
+	redirect_file int
+	redirect_name str
+	// type arguments of the instance being checked, by parameter name
+	tenv map[str]int
+	// parameters of an instance bound to a known function, by slot
+	known map[int]str
+	env int
+	env_name str
+	cap_names []str
+	cap_tys []int
+	cap_vals []PxTE
+	// slots of this function that a function literal has captured
+	captured []int
+	infer_ret bool
+	self_name str
+	outer []PxFrame
+	// the variable that the function literal checked next is bound to
+	binding str
+	// expected type of the expression checked next, or -1
+	expect int
+	gfuncs map[str]PxPFunc
+	g_ptys map[str][]int
+	g_ret map[str]int
+	gstructs map[str]PxPStruct
+	gs_ftys map[str][]int
+	genums map[str]PxPEnum
+	ge_vtys map[str][][]int
+	// instance name to its generic name and type arguments
+	inst_gen map[str]str
+	inst_args map[str][]int
+	pending []PxPending
+	depth int
+	new_funcs []PxTFunc
+	new_structs []PxTStruct
+	new_enums []PxTEnum
+	env_fns map[str]bool
+	nlambda int
 }
 
 struct PxCheckOut {
@@ -399,12 +495,18 @@ fn ck_builtins() []str {
 }
 
 fn ck_intrinsics() []str {
-	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__syscall", "__rotl32"]
+	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__syscall", "__wide", "__rotl32"]
 }
 
 fn ck_error(c PxCk, pos int, code str, msg str, fix str) {
 	if len(c.diags) >= 20 { return }
 	d := PxDiag{file: c.files[c.file], line: px_pos_line(pos), col: px_pos_col(pos), code: code, msg: msg, fix: fix}
+	if c.redirect_pos >= 0 && c.trusted[c.file] {
+		d.file = c.files[c.redirect_file]
+		d.line = px_pos_line(c.redirect_pos)
+		d.col = px_pos_col(c.redirect_pos)
+		d.msg = "${msg} in '${c.redirect_name}'"
+	}
 	// A node checked twice (the target of `x += v`, the list of a statement `append(xs, v)`)
 	// would report the same error twice.
 	for o in c.diags {
@@ -416,6 +518,8 @@ fn ck_error(c PxCk, pos int, code str, msg str, fix str) {
 // A function name as the program wrote it, without the `'` that marks a program's own
 // version of a library function.
 fn px_plain(name str) str {
+	at := find(name, "[")
+	if at >= 0 { name = name[..at] }
 	while ends_with(name, "'") { name = name[..len(name) - 1] }
 	return name
 }
@@ -484,6 +588,553 @@ fn ck_type(c PxCk, t PxType) int {
 			return tt_fn(c.tt, ids, ck_type(c, r), fallible)
 		}
 		TyVoid { return TY_VOID }
+		TyGen(n, args) {
+			ids := make([]int, 0)
+			for a in args { append(ids, ck_type(c, a)) }
+			return tt_gen(c.tt, n, ids)
+		}
+	}
+}
+
+// ---- frames of function literals ----
+
+fn ck_frame_new() PxFrame {
+	return PxFrame{scopes: [make(map[str]int)], nslots: 0, ret: TY_VOID, fallible: false, loops: 0, is_test: false, slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), infer_ret: false, self_name: ""}
+}
+
+fn ck_save(c PxCk) PxFrame {
+	return PxFrame{scopes: c.scopes, nslots: c.nslots, ret: c.ret, fallible: c.fallible, loops: c.loops, is_test: c.is_test, slot_types: c.slot_types, assigned: c.assigned, slot_names: c.slot_names, holder: c.holder, held: c.held, edge_pos: c.edge_pos, tenv: c.tenv, known: c.known, env: c.env, env_name: c.env_name, cap_names: c.cap_names, cap_tys: c.cap_tys, cap_vals: c.cap_vals, captured: c.captured, infer_ret: c.infer_ret, self_name: c.self_name}
+}
+
+fn ck_restore(c PxCk, f PxFrame) {
+	c.scopes = f.scopes
+	c.nslots = f.nslots
+	c.ret = f.ret
+	c.fallible = f.fallible
+	c.loops = f.loops
+	c.is_test = f.is_test
+	c.slot_types = f.slot_types
+	c.assigned = f.assigned
+	c.slot_names = f.slot_names
+	c.holder = f.holder
+	c.held = f.held
+	c.edge_pos = f.edge_pos
+	c.tenv = f.tenv
+	c.known = f.known
+	c.env = f.env
+	c.env_name = f.env_name
+	c.cap_names = f.cap_names
+	c.cap_tys = f.cap_tys
+	c.cap_vals = f.cap_vals
+	c.captured = f.captured
+	c.infer_ret = f.infer_ret
+	c.self_name = f.self_name
+}
+
+// The slot of a name in a list of scopes, innermost first, or -1.
+fn ck_scope_lookup(scopes []map[str]int, name str) int {
+	k := len(scopes) - 1
+	while k >= 0 {
+		s := scopes[k]
+		if has(s, name) { return s[name] }
+		k -= 1
+	}
+	return -1
+}
+
+fn ck_not_found(pos int) PxTE {
+	return PxTE{k: TeNone, ty: -1, pos: pos}
+}
+
+fn ck_env_field(c PxCk, f PxFrame, i int, name str, ty int, pos int) PxTE {
+	obj := te_at(TeLocal(f.env), tt_named(c.tt, f.env_name), pos)
+	return te_at(TeField(obj, name, i), ty, pos)
+}
+
+// Finds a variable for a function literal in frame k or the frames around it. A local of
+// an enclosing function is captured: every literal between it and frame k gets it in its
+// environment, and the expression reads it from there. ty is -1 when the name is not found.
+fn ck_resolve_in(c PxCk, frames []PxFrame, k int, name str, pos int) PxTE {
+	f := frames[k]
+	slot := ck_scope_lookup(f.scopes, name)
+	if slot >= 0 { return te_at(TeLocal(slot), f.slot_types[slot], pos) }
+	if f.env < 0 { return ck_not_found(pos) }
+	for i, n in f.cap_names {
+		if n == name { return ck_env_field(c, f, i + 1, name, f.cap_tys[i], pos) }
+	}
+	if k == 0 { return ck_not_found(pos) }
+	outer := ck_resolve_in(c, frames, k - 1, name, pos)
+	if outer.ty < 0 { return outer }
+	s := te_local(outer)
+	if s >= 0 { append(frames[k - 1].captured, s) }
+	append(f.cap_names, name)
+	append(f.cap_tys, outer.ty)
+	append(f.cap_vals, outer)
+	return ck_env_field(c, f, len(f.cap_names), name, outer.ty, pos)
+}
+
+// The type of a variable visible here: a local, or a local of an enclosing function that a
+// function literal would capture; -1 when there is none. Asking captures nothing.
+fn ck_var_type(c PxCk, name str) int {
+	slot := ck_lookup(c, name)
+	if slot >= 0 { return c.slot_types[slot] }
+	if c.env < 0 { return -1 }
+	for i, n in c.cap_names {
+		if n == name { return c.cap_tys[i] }
+	}
+	k := len(c.outer) - 1
+	while k >= 0 {
+		f := c.outer[k]
+		s := ck_scope_lookup(f.scopes, name)
+		if s >= 0 { return f.slot_types[s] }
+		if f.env < 0 { return -1 }
+		for i, n in f.cap_names {
+			if n == name { return f.cap_tys[i] }
+		}
+		k -= 1
+	}
+	return -1
+}
+
+// A variable as an expression: a local, or a value captured by the function literal.
+// ty is -1 when there is no such variable.
+fn ck_lookup_var(c PxCk, name str, pos int) PxTE {
+	slot := ck_lookup(c, name)
+	if slot >= 0 { return te_at(TeLocal(slot), c.slot_types[slot], pos) }
+	if c.env < 0 || ck_var_type(c, name) < 0 { return ck_not_found(pos) }
+	append(c.outer, ck_save(c))
+	k := len(c.outer) - 1
+	r := ck_resolve_in(c, c.outer, k, name, pos)
+	cur := c.outer[k]
+	remove(c.outer, k)
+	ck_restore(c, cur)
+	return r
+}
+
+// The names of every variable visible here, for "did you mean" hints.
+fn ck_visible_names(c PxCk) []str {
+	names := make([]str, 0)
+	for s in c.scopes {
+		for k in keys(s) { append(names, k) }
+	}
+	if c.env >= 0 {
+		k := len(c.outer) - 1
+		while k >= 0 {
+			f := c.outer[k]
+			for s in f.scopes {
+				for n in keys(s) { append(names, n) }
+			}
+			if f.env < 0 { break }
+			k -= 1
+		}
+	}
+	return names
+}
+
+// True when name is the variable that the function literal being checked is bound to.
+fn ck_is_self_name(c PxCk, name str) bool {
+	if c.self_name == name { return true }
+	if c.env < 0 { return false }
+	for f in c.outer {
+		if f.self_name == name { return true }
+	}
+	return false
+}
+
+// ---- generic types ----
+
+// Binds every type parameter of a generic definition to the poison type, so that its types
+// can be checked once for the names they use. The definition's own name stands for itself.
+fn ck_poison(name str, tparams []str) map[str]int {
+	env := make(map[str]int)
+	for t in tparams { env[t] = TY_ERR }
+	if len(tparams) > 0 && name != "" { env[name] = TY_ERR }
+	return env
+}
+
+// A type as written in the function being checked: type parameters replaced by the arguments
+// of the instance, generic types turned into their instances.
+fn ck_subst(c PxCk, t int, pos int) int {
+	return ck_subst_with(c, t, c.tenv, pos)
+}
+
+fn ck_subst_with(c PxCk, t int, env map[str]int, pos int) int {
+	tt := c.tt
+	k := tt.kind[t]
+	if k == TYK_NAMED {
+		n := tt.name[t]
+		if has(env, n) { return env[n] }
+		tps := make([]str, 0)
+		is_gen := false
+		if has(c.gstructs, n) {
+			tps = c.gstructs[n].tparams
+			is_gen = true
+		} else if has(c.genums, n) {
+			tps = c.genums[n].tparams
+			is_gen = true
+		}
+		if is_gen {
+			ck_error(c, pos, "E014", "'${n}' needs type arguments", "write them: `${n}[${join(tps, ", ")}]`")
+			return TY_ERR
+		}
+		return t
+	}
+	if k == TYK_LIST { return tt_list(tt, ck_subst_with(c, tt.a[t], env, pos)) }
+	if k == TYK_OPT { return tt_opt(tt, ck_subst_with(c, tt.a[t], env, pos)) }
+	if k == TYK_MAP {
+		mk := ck_subst_with(c, tt.a[t], env, pos)
+		return tt_map(tt, mk, ck_subst_with(c, tt.b[t], env, pos))
+	}
+	if k == TYK_FN {
+		ps := make([]int, 0)
+		for p in tt.params[t] { append(ps, ck_subst_with(c, p, env, pos)) }
+		return tt_fn(tt, ps, ck_subst_with(c, tt.a[t], env, pos), tt.fallible[t])
+	}
+	if k == TYK_GEN {
+		args := make([]int, 0)
+		for p in tt.params[t] { append(args, ck_subst_with(c, p, env, pos)) }
+		return ck_instantiate(c, tt.name[t], args, pos)
+	}
+	return t
+}
+
+// The instance of a generic struct or enum for these type arguments, made on first use.
+fn ck_instantiate(c PxCk, n str, args []int, pos int) int {
+	tt := c.tt
+	tparams := make([]str, 0)
+	is_struct := false
+	dpos := 0
+	dfile := 0
+	if has(c.gstructs, n) {
+		s := c.gstructs[n]
+		tparams = s.tparams
+		is_struct = true
+		dpos = s.pos
+		dfile = s.file
+	} else if has(c.genums, n) {
+		e := c.genums[n]
+		tparams = e.tparams
+		dpos = e.pos
+		dfile = e.file
+	} else {
+		if has(c.structs, n) || has(c.enums, n) { ck_error(c, pos, "E014", "'${n}' takes no type arguments", "write `${n}`") }
+		return tt_named(tt, n)
+	}
+	if len(args) != len(tparams) {
+		ck_error(c, pos, "E014", "'${n}' takes ${len(tparams)} type argument(s), got ${len(args)}", "write `${n}[${join(tparams, ", ")}]`")
+		return TY_ERR
+	}
+	for a in args {
+		if tt_has_err(tt, a) || tt_has_var(tt, a) { return TY_ERR }
+	}
+	shown := make([]str, 0)
+	for a in args { append(shown, ck_show(c, a)) }
+	inst := "${n}[${join(shown, ", ")}]"
+	if has(c.structs, inst) || has(c.enums, inst) { return tt_named(tt, inst) }
+	if len(inst) > 300 {
+		ck_error(c, pos, "E014", "the type '${n}' grows without end", "a generic type must not contain itself with larger and larger type arguments")
+		return TY_ERR
+	}
+	env := make(map[str]int)
+	for k, tp in tparams { env[tp] = args[k] }
+	env[n] = tt_named(tt, inst)
+	c.inst_gen[inst] = n
+	c.inst_args[inst] = args
+	c.has_defs = false
+	file := c.file
+	if is_struct {
+		idx := len(c.s_fields)
+		c.structs[inst] = idx
+		append(c.s_fields, make([]str, 0))
+		append(c.s_ftys, make([]int, 0))
+		c.file = dfile
+		ftys := make([]int, 0)
+		for t in c.gs_ftys[n] { append(ftys, ck_subst_with(c, t, env, dpos)) }
+		c.file = file
+		for t in ftys { ck_valid_inst(c, t, pos) }
+		c.s_fields[idx] = c.gstructs[n].fields
+		c.s_ftys[idx] = ftys
+		append(c.new_structs, PxTStruct{name: inst, fields: c.gstructs[n].fields, ftys: ftys, file: dfile, pos: dpos})
+	} else {
+		idx := len(c.e_names)
+		c.enums[inst] = idx
+		append(c.e_names, make([]str, 0))
+		append(c.e_tys, make([][]int, 0))
+		c.file = dfile
+		vtys := make([][]int, 0)
+		for tys in c.ge_vtys[n] {
+			ids := make([]int, 0)
+			for t in tys { append(ids, ck_subst_with(c, t, env, dpos)) }
+			append(vtys, ids)
+		}
+		c.file = file
+		for tys in vtys {
+			for t in tys { ck_valid_inst(c, t, pos) }
+		}
+		c.e_names[idx] = c.genums[n].variants
+		c.e_tys[idx] = vtys
+		append(c.new_enums, PxTEnum{name: inst, variants: c.genums[n].variants, vtys: vtys, file: dfile, pos: dpos})
+	}
+	c.has_defs = false
+	return tt_named(tt, inst)
+}
+
+// The rules a type argument can break: an optional of a value that is not a reference, a
+// map key that is not int or str.
+fn ck_valid_inst(c PxCk, t int, pos int) {
+	tt := c.tt
+	k := tt.kind[t]
+	if k == TYK_OPT {
+		e := tt.a[t]
+		if !tt_is_ref(tt, e) && e != TY_ERR {
+			ck_error(c, pos, "E014", "optional of ${ck_show(c, e)} is not supported", "optionals work for str, slices and structs; for numbers use a sentinel value or a fallible function")
+		} else {
+			ck_valid_inst(c, e, pos)
+		}
+	} else if k == TYK_LIST {
+		ck_valid_inst(c, tt.a[t], pos)
+	} else if k == TYK_MAP {
+		if tt.a[t] != TY_INT && tt.a[t] != TY_STR && tt.a[t] != TY_ERR { ck_error(c, pos, "E014", "map keys must be int or str, not ${ck_show(c, tt.a[t])}", "use `map[str]V` or `map[int]V`") }
+		ck_valid_inst(c, tt.b[t], pos)
+	} else if k == TYK_FN {
+		for p in tt.params[t] { ck_valid_inst(c, p, pos) }
+		ck_valid_inst(c, tt.a[t], pos)
+	}
+}
+
+// Binds type parameters by matching a type as written against the type of a value.
+fn ck_unify(c PxCk, pat int, act int, tps []str, b map[str]int) {
+	tt := c.tt
+	pk := tt.kind[pat]
+	ak := tt.kind[act]
+	if pk == TYK_NAMED && contains(tps, tt.name[pat]) {
+		n := tt.name[pat]
+		if !has(b, n) && act != TY_NONE && act != TY_EMPTY && act != TY_VOID && !tt_has_var(tt, act) && !tt_has_err(tt, act) { b[n] = act }
+		return
+	}
+	if (pk == TYK_LIST && ak == TYK_LIST) || (pk == TYK_OPT && ak == TYK_OPT) {
+		ck_unify(c, tt.a[pat], tt.a[act], tps, b)
+		return
+	}
+	if pk == TYK_OPT {
+		ck_unify(c, tt.a[pat], act, tps, b)
+		return
+	}
+	if pk == TYK_MAP && ak == TYK_MAP {
+		ck_unify(c, tt.a[pat], tt.a[act], tps, b)
+		ck_unify(c, tt.b[pat], tt.b[act], tps, b)
+		return
+	}
+	if pk == TYK_FN && ak == TYK_FN && len(tt.params[pat]) == len(tt.params[act]) {
+		for k, p in tt.params[pat] { ck_unify(c, p, tt.params[act][k], tps, b) }
+		ck_unify(c, tt.a[pat], tt.a[act], tps, b)
+		return
+	}
+	if pk == TYK_GEN && ak == TYK_NAMED && has(c.inst_gen, tt.name[act]) {
+		inst := tt.name[act]
+		aargs := c.inst_args[inst]
+		if c.inst_gen[inst] == tt.name[pat] && len(tt.params[pat]) == len(aargs) {
+			for k, p in tt.params[pat] { ck_unify(c, p, aargs[k], tps, b) }
+		}
+	}
+}
+
+// A type as written with the parameters bound so far; the others become variables.
+fn ck_subst_partial(c PxCk, t int, b map[str]int, tps []str, pos int) int {
+	tt := c.tt
+	k := tt.kind[t]
+	if k == TYK_NAMED && contains(tps, tt.name[t]) {
+		if has(b, tt.name[t]) { return b[tt.name[t]] }
+		return tt_var(tt, tt.name[t])
+	}
+	if k == TYK_LIST { return tt_list(tt, ck_subst_partial(c, tt.a[t], b, tps, pos)) }
+	if k == TYK_OPT { return tt_opt(tt, ck_subst_partial(c, tt.a[t], b, tps, pos)) }
+	if k == TYK_MAP {
+		mk := ck_subst_partial(c, tt.a[t], b, tps, pos)
+		return tt_map(tt, mk, ck_subst_partial(c, tt.b[t], b, tps, pos))
+	}
+	if k == TYK_FN {
+		ps := make([]int, 0)
+		for p in tt.params[t] { append(ps, ck_subst_partial(c, p, b, tps, pos)) }
+		return tt_fn(tt, ps, ck_subst_partial(c, tt.a[t], b, tps, pos), tt.fallible[t])
+	}
+	if k == TYK_GEN {
+		args := make([]int, 0)
+		vars := false
+		for p in tt.params[t] {
+			a := ck_subst_partial(c, p, b, tps, pos)
+			if tt_has_var(tt, a) { vars = true }
+			append(args, a)
+		}
+		if vars { return tt_gen(tt, tt.name[t], args) }
+		return ck_instantiate(c, tt.name[t], args, pos)
+	}
+	return t
+}
+
+// The generic pattern `Name[T, U]` of a generic definition.
+fn ck_gen_pattern(c PxCk, n str, tps []str) int {
+	args := make([]int, 0)
+	for t in tps { append(args, tt_named(c.tt, t)) }
+	return tt_gen(c.tt, n, args)
+}
+
+// The instance name of generic en that an expected type asks for, or "".
+fn ck_expected_inst(c PxCk, expect int, en str) str {
+	if expect < 0 { return "" }
+	tt := c.tt
+	t := expect
+	if tt_is_opt(tt, t) { t = tt.a[t] }
+	if tt_is_named(tt, t) && has(c.inst_gen, tt.name[t]) && c.inst_gen[tt.name[t]] == en { return tt.name[t] }
+	return ""
+}
+
+// Expressions that take their type from where they are used: function literals, the
+// variants without values of generic enums, and lists of them. In a call they are checked
+// after the other arguments, with the parameter type as the expected type.
+fn ck_deferrable(c PxCk, u PxU) bool {
+	match u.k {
+		ULambda(names, types, full, ret, fallible, expr_body, body) { return true }
+		UIdent(n) {
+			if ck_var_type(c, n) >= 0 || !has(c.variants, n) { return false }
+			v := c.variants[n]
+			return len(v.tys) == 0 && has(c.genums, v.en)
+		}
+		UList(items) {
+			for i in items {
+				if ck_deferrable(c, i) { return true }
+			}
+			return false
+		}
+		else { return false }
+	}
+}
+
+// The type that the call of name expects for argument i when the callee is not generic, or -1.
+fn ck_expect_arg(c PxCk, name str, args []PxTE, i int) int {
+	tt := c.tt
+	vt := ck_var_type(c, name)
+	if vt >= 0 && tt_is_fn(tt, vt) {
+		if i < len(tt.params[vt]) { return tt.params[vt][i] }
+		return -1
+	}
+	if i == 1 && len(args) > 0 && tt_is_list(tt, args[0].ty) {
+		e := tt.a[args[0].ty]
+		if name == "append" || name == "push" { return e }
+		if name == "sort" { return tt_fn(tt, [e, e], TY_BOOL, false) }
+	}
+	if has(c.variants, name) {
+		v := c.variants[name]
+		if i < len(v.tys) { return v.tys[i] }
+		return -1
+	}
+	fname := ck_resolve(c, name)
+	if has(c.sigs, fname) && i < len(c.sigs[fname].ptys) { return c.sigs[fname].ptys[i] }
+	return -1
+}
+
+// The function an argument certainly refers to: a named function, a function literal, or a
+// parameter of this instance that is bound to one; "" when unknown.
+fn ck_known_fn(c PxCk, e PxTE) str {
+	match e.k {
+		TeFuncRef(n) { return n }
+		TeClosure(n, env, vals) { return n }
+		TeLocal(s) {
+			if has(c.known, s) { return c.known[s] }
+			return ""
+		}
+		else { return "" }
+	}
+}
+
+// A call through a parameter bound to a known function becomes a direct call.
+fn ck_direct(c PxCk, r PxTE) PxTE {
+	match r.k {
+		TeCallValue(f, args) {
+			s := te_local(f)
+			if s >= 0 && has(c.known, s) {
+				target := c.known[s]
+				out := args[..]
+				if has(c.env_fns, target) { append(out, f) }
+				return te_at(TeCall(target, out), r.ty, r.pos)
+			}
+		}
+		else { }
+	}
+	return r
+}
+
+// The locals whose values end up inside the value of this expression when it is stored.
+fn ck_held_locals(e PxTE) []int {
+	out := make([]int, 0)
+	match e.k {
+		TeLocal(s) { append(out, s) }
+		TeClosure(n, env, vals) {
+			for v in vals {
+				s := te_local(v)
+				if s >= 0 { append(out, s) }
+			}
+		}
+		else { }
+	}
+	return out
+}
+
+// Records that value is stored inside the value of local holder, for the cycle check.
+// A function literal stored inside a value it captures is a cycle at once.
+fn ck_store_edges(c PxCk, holder int, value PxTE, pos int) {
+	if holder < 0 { return }
+	held := ck_held_locals(value)
+	closure := false
+	match value.k {
+		TeClosure(n, env, vals) { closure = true }
+		else { }
+	}
+	if closure && contains(held, holder) {
+		n := c.slot_names[holder]
+		ck_error(c, pos, "E030", "this stores a function literal that captures '${n}' inside '${n}': values in a cycle are never freed", "pass '${n}' to the function as an argument instead of capturing it")
+	}
+	for b in held { ck_edge(c, holder, b, pos) }
+}
+
+// True when the block assigns to the variable name, as written.
+fn px_assigns(b PxBlock, name str) bool {
+	for s in b.stmts {
+		if px_stmt_assigns(s, name) { return true }
+	}
+	return false
+}
+
+fn px_is_name(e PxExpr, name str) bool {
+	match e.k {
+		ExIdent(n) { return n == name }
+		ExParen(x) { return px_is_name(x, name) }
+		else { return false }
+	}
+}
+
+fn px_stmt_assigns(s PxStmt, name str) bool {
+	match s.k {
+		StAssign(t, v) { return px_is_name(t, name) }
+		StOpAssign(op, t, v) { return px_is_name(t, name) }
+		StIf(bind, cond, then, els) {
+			if px_assigns(then, name) { return true }
+			match els {
+				ElNone { return false }
+				ElBlock(x) { return px_assigns(x, name) }
+				ElIf(x) { return px_stmt_assigns(x, name) }
+			}
+		}
+		StWhile(cond, body) { return px_assigns(body, name) }
+		StForRange(n, lo, hi, body) { return px_assigns(body, name) }
+		StForEach(i, n, coll, body) { return px_assigns(body, name) }
+		StMatch(subject, arms, tail) {
+			for a in arms {
+				if px_assigns(a.body, name) { return true }
+			}
+			return false
+		}
+		else { return false }
 	}
 }
 
@@ -499,6 +1150,7 @@ fn ck_valid_type(c PxCk, t int, pos int, ext bool) {
 		ck_valid_type(c, tt.a[t], pos, false)
 	} else if k == TYK_OPT {
 		e := tt.a[t]
+		if e == TY_ERR { return }
 		if !tt_is_ref(tt, e) {
 			ck_error(c, pos, "E014", "optional of ${ck_show(c, e)} is not supported", "optionals work for str, slices and structs; for numbers use a sentinel value or a fallible function")
 		} else {
@@ -508,7 +1160,7 @@ fn ck_valid_type(c PxCk, t int, pos int, ext bool) {
 		for p in tt.params[t] { ck_valid_type(c, p, pos, false) }
 		if tt.a[t] != TY_VOID { ck_valid_type(c, tt.a[t], pos, false) }
 	} else if k == TYK_MAP {
-		if tt.a[t] != TY_INT && tt.a[t] != TY_STR { ck_error(c, pos, "E014", "map keys must be int or str, not ${ck_show(c, tt.a[t])}", "use `map[str]V` or `map[int]V`") }
+		if tt.a[t] != TY_INT && tt.a[t] != TY_STR && tt.a[t] != TY_ERR { ck_error(c, pos, "E014", "map keys must be int or str, not ${ck_show(c, tt.a[t])}", "use `map[str]V` or `map[int]V`") }
 		ck_valid_type(c, tt.b[t], pos, false)
 	} else if k == TYK_NAMED {
 		n := tt.name[t]
@@ -813,11 +1465,13 @@ fn ck_expr(c PxCk, u PxU) PxTE {
 	c.fok = false
 	discard := c.discard
 	c.discard = false
-	r := ck_kind(c, u, fok, discard)
+	expect := c.expect
+	c.expect = -1
+	r := ck_kind(c, u, fok, discard, expect)
 	return PxTE{k: r.k, ty: r.ty, pos: u.pos}
 }
 
-fn ck_kind(c PxCk, u PxU, fok bool, discard bool) PxTE {
+fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 	pos := u.pos
 	tt := c.tt
 	match u.k {
@@ -838,8 +1492,9 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool) PxTE {
 			}
 			return te_at(acc.k, TY_STR, pos)
 		}
-		UIdent(name) { return ck_ident(c, name, pos) }
-		UCall(name, args) { return ck_call(c, name, ck_list(c, args), pos, fok) }
+		UIdent(name) { return ck_ident(c, name, pos, expect) }
+		UCall(name, args) { return ck_call_u(c, name, args, pos, fok, expect) }
+		ULambda(names, types, full, ret, fallible, expr_body, body) { return ck_lambda(c, names, types, full, ret, fallible, expr_body, body, pos, expect) }
 		UMethod(recv, name, args) {
 			// `Enum.Variant(x)` is the variant; anything else is `name(recv, args...)`.
 			rn := ""
@@ -847,13 +1502,12 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool) PxTE {
 				UIdent(n) { rn = n }
 				else { }
 			}
-			if rn != "" && ck_lookup(c, rn) < 0 && has(c.enums, rn) { return ck_call(c, name, ck_list(c, args), pos, fok) }
+			if rn != "" && ck_var_type(c, rn) < 0 && (has(c.enums, rn) || has(c.genums, rn)) { return ck_call_u(c, name, args, pos, fok, expect) }
 			// `obj.handler(x)` calls a function stored in a field.
 			field_fn := false
 			if rn != "" {
-				slot := ck_lookup(c, rn)
-				if slot >= 0 {
-					st := c.slot_types[slot]
+				st := ck_var_type(c, rn)
+				if st >= 0 {
 					if tt_is_named(tt, st) && has(c.structs, tt.name[st]) {
 						i := c.structs[tt.name[st]]
 						for k, f in c.s_fields[i] {
@@ -864,14 +1518,21 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool) PxTE {
 			}
 			if field_fn {
 				callee := ck_expr(c, PxU{k: UField(recv, name), pos: pos})
-				return ck_call_value(c, callee, ck_list(c, args), pos, fok)
+				ps := make([]int, 0)
+				if tt_is_fn(tt, callee.ty) { ps = tt.params[callee.ty] }
+				vals := make([]PxTE, 0)
+				for k, a in args {
+					if ck_deferrable(c, a) && k < len(ps) { c.expect = ps[k] }
+					append(vals, ck_expr(c, a))
+				}
+				return ck_call_value(c, callee, vals, pos, fok)
 			}
 			all := [recv]
 			for a in args { append(all, a) }
-			return ck_call(c, name, ck_list(c, all), pos, fok)
+			return ck_call_u(c, name, all, pos, fok, expect)
 		}
-		UMake(ty, n) { return ck_make(c, ck_type(c, ty), n, pos) }
-		UField(obj, name) { return ck_field(c, obj, name, pos, fok, discard) }
+		UMake(ty, n) { return ck_make(c, ck_subst(c, ck_type(c, ty), pos), n, pos) }
+		UField(obj, name) { return ck_field(c, obj, name, pos, fok, discard, expect) }
 		UIndex(obj, idx) {
 			to := ck_expr(c, obj)
 			ti := ck_expr(c, idx)
@@ -919,13 +1580,48 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool) PxTE {
 			}
 			return te_call(f, [to, tl, th, here], t, pos)
 		}
-		UStruct(name, names, vals) { return ck_struct_lit(c, name, names, vals, pos) }
+		UStruct(name, names, vals, targs) {
+			if len(targs) > 0 {
+				ids := make([]int, 0)
+				for a in targs { append(ids, ck_type(c, a)) }
+				t := ck_subst(c, tt_gen(tt, name, ids), pos)
+				if tt_is_named(tt, t) && (has(c.structs, tt.name[t]) || !has(c.enums, tt.name[t])) { return ck_struct_lit(c, tt.name[t], names, vals, pos) }
+				if tt_is_named(tt, t) {
+					ck_error(c, pos, "E014", "'${tt.name[t]}' is an enum, not a struct", "write one of its variants")
+				}
+				return ck_bad(pos)
+			}
+			if has(c.gstructs, name) { return ck_generic_struct_lit(c, name, names, vals, pos, expect) }
+			return ck_struct_lit(c, name, names, vals, pos)
+		}
 		UList(items) {
 			if len(items) == 0 { return te_at(TeList([]), TY_EMPTY, pos) }
+			want_elem := -1
+			if expect >= 0 && tt_is_list(tt, expect) { want_elem = tt.a[expect] }
+			// A list that starts with a function literal takes its element type from the
+			// first element that has a type of its own.
+			first := -1
+			pre := te_bad()
+			if want_elem < 0 && ck_deferrable(c, items[0]) {
+				for j, it in items {
+					if first < 0 && !ck_deferrable(c, it) { first = j }
+				}
+				if first >= 0 {
+					pre = ck_expr(c, items[first])
+					want_elem = pre.ty
+				}
+			}
 			elem := TY_ERR
 			out := make([]PxTE, 0)
 			for i, item in items {
-				e := ck_expr(c, item)
+				if i == 0 || want_elem >= 0 {
+					c.expect = want_elem
+				} else {
+					c.expect = elem
+				}
+				e := pre
+				if first != i { e = ck_expr(c, item) }
+				c.expect = -1
 				if i == 0 {
 					elem = e.ty
 					if elem == TY_NONE || elem == TY_VOID {
@@ -952,7 +1648,11 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool) PxTE {
 			ck_want(c, e, t, what)
 			return te_at(TeUnary(op, e), t, pos)
 		}
-		UBinary(op, l, r) { return ck_binary(c, op, ck_expr(c, l), ck_expr(c, r), pos) }
+		UBinary(op, l, r) {
+			le := ck_expr(c, l)
+			if ck_deferrable(c, r) { c.expect = le.ty }
+			return ck_binary(c, op, le, ck_expr(c, r), pos)
+		}
 		UTry(inner) { return ck_try(c, inner, pos) }
 		UCatch(inner, name, body) {
 			c.fok = true
@@ -983,6 +1683,10 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool) PxTE {
 			c.fok = true
 			e := ck_expr(c, inner)
 			t := e.ty
+			if ck_deferrable(c, dflt) {
+				c.expect = t
+				if tt_is_opt(tt, t) { c.expect = tt.a[t] }
+			}
 			d := ck_expr(c, dflt)
 			match e.k {
 				TeCall(n, args) {
@@ -1035,9 +1739,9 @@ fn ck_try(c PxCk, inner PxU, pos int) PxTE {
 	return te_at(TeTry(e), t, pos)
 }
 
-fn ck_ident(c PxCk, name str, pos int) PxTE {
-	slot := ck_lookup(c, name)
-	if slot >= 0 { return te_at(TeLocal(slot), c.slot_types[slot], pos) }
+fn ck_ident(c PxCk, name str, pos int, expect int) PxTE {
+	found := ck_lookup_var(c, name, pos)
+	if found.ty >= 0 { return found }
 	if has(c.consts, name) {
 		v := c.consts[name]
 		return te_at(v.k, v.ty, pos)
@@ -1048,6 +1752,13 @@ fn ck_ident(c PxCk, name str, pos int) PxTE {
 	}
 	if has(c.variants, name) {
 		v := c.variants[name]
+		if len(v.tys) == 0 && has(c.genums, v.en) {
+			// A variant without values of a generic enum takes its type arguments from where it is used.
+			inst := ck_expected_inst(c, expect, v.en)
+			if inst != "" { return te_at(TeEnum(v.tag, []), tt_named(c.tt, inst), pos) }
+			ck_error(c, pos, "E018", "cannot infer the type of '${name}'", "give it a type: `var x ${v.en}[${join(c.genums[v.en].tparams, ", ")}] = ${name}`")
+			return te_at(TeInt(0), TY_ERR, pos)
+		}
 		if len(v.tys) == 0 { return te_at(TeEnum(v.tag, []), tt_named(c.tt, v.en), pos) }
 		shape := make([]str, 0)
 		for t in v.tys { append(shape, ck_show(c, t)) }
@@ -1058,19 +1769,19 @@ fn ck_ident(c PxCk, name str, pos int) PxTE {
 	fname := ck_resolve(c, name)
 	if has(c.sigs, fname) {
 		sig := c.sigs[fname]
+		if !sig.ext && !starts_with(fname, "__") && len(sig.tparams) > 0 { return ck_generic_ref(c, fname, pos, expect) }
 		if !sig.ext && !starts_with(fname, "__") {
 			ret := sig.ret
 			if ret == TY_I32 { ret = TY_INT }
 			return te_at(TeFuncRef(fname), tt_fn(c.tt, sig.ptys, ret, sig.fallible), pos)
 		}
 	}
-	names := make([]str, 0)
-	for s in c.scopes {
-		for k in keys(s) { append(names, k) }
-	}
+	names := ck_visible_names(c)
 	for k in keys(c.consts) { append(names, k) }
 	fix := ""
-	if name == "None" || name == "nullptr" || name == "undefined" {
+	if ck_is_self_name(c, name) {
+		fix = "a function literal cannot call itself; write a named function `fn ${name}(...)` instead"
+	} else if name == "None" || name == "nullptr" || name == "undefined" {
 		fix = "the empty optional is `none`"
 	} else if has(c.sigs, name) {
 		fix = "'${name}' is a function; call it: `${name}(...)`"
@@ -1121,12 +1832,12 @@ fn ck_make(c PxCk, t int, un PxU, pos int) PxTE {
 	return te_call("__mk", [n, te_int(size, pos), here, te_int(tid, pos)], t, pos)
 }
 
-fn ck_field(c PxCk, obj PxU, name str, pos int, fok bool, discard bool) PxTE {
+fn ck_field(c PxCk, obj PxU, name str, pos int, fok bool, discard bool, expect int) PxTE {
 	tt := c.tt
 	// `Enum.Variant` names the variant.
 	match obj.k {
 		UIdent(n) {
-			if ck_lookup(c, n) < 0 && has(c.enums, n) { return ck_kind(c, PxU{k: UIdent(name), pos: pos}, fok, discard) }
+			if ck_var_type(c, n) < 0 && (has(c.enums, n) || has(c.genums, n)) { return ck_kind(c, PxU{k: UIdent(name), pos: pos}, fok, discard, expect) }
 		}
 		else { }
 	}
@@ -1163,6 +1874,11 @@ fn ck_field(c PxCk, obj PxU, name str, pos int, fok bool, discard bool) PxTE {
 }
 
 fn ck_struct_lit(c PxCk, name str, names []str, uvals []PxU, pos int) PxTE {
+	return ck_struct_lit_v(c, name, names, uvals, [], false, pos)
+}
+
+// A struct literal of a known struct. With checked, vals holds the checked field values.
+fn ck_struct_lit_v(c PxCk, name str, names []str, uvals []PxU, pre []PxTE, checked bool, pos int) PxTE {
 	tt := c.tt
 	if !has(c.structs, name) {
 		s := px_nearest(name, keys(c.structs))
@@ -1178,10 +1894,16 @@ fn ck_struct_lit(c PxCk, name str, names []str, uvals []PxU, pos int) PxTE {
 	idx := make([]int, 0)
 	vals := make([]PxTE, 0)
 	for k, fname in names {
-		e := ck_expr(c, uvals[k])
 		at := -1
 		for j, d in def {
 			if d == fname && at < 0 { at = j }
+		}
+		e := te_bad()
+		if checked {
+			e = pre[k]
+		} else {
+			if at >= 0 { c.expect = dtys[at] }
+			e = ck_expr(c, uvals[k])
 		}
 		if at >= 0 {
 			e = ck_lit_to_float(c, e, dtys[at])
@@ -1468,6 +2190,13 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			ck_error(c, pos, "E012", "sort needs a list and a function fn(${elem}, ${elem}) bool, got ${ck_show(c, xs.ty)} and ${ck_show(c, f.ty)}", "write `fn before(a ${elem}, b ${elem}) bool { return a.key < b.key }` and call `sort(list, before)`; for plain lists use sort_ints or sort_strs")
 			return ck_bad(pos)
 		}
+		// A merge sort compiled for this element type and this function.
+		if has(c.gfuncs, "__msort") && tt_is_list(tt, xs.ty) && !tt_has_err(tt, f.ty) && !tt_has_err(tt, xs.ty) {
+			tenv := make(map[str]int)
+			tenv[c.gfuncs["__msort"].tparams[0]] = tt.a[xs.ty]
+			inst := ck_instance(c, "__msort", tenv, [xs.ty, f.ty], TY_VOID, ["", ck_known_fn(c, f)], pos)
+			return te_call(inst, [xs, f], TY_VOID, pos)
+		}
 		return te_call("__sort_by", [xs, f], TY_VOID, pos)
 	}
 	if name == "remove" {
@@ -1562,7 +2291,7 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			return ck_bad(pos)
 		}
 		t := TY_VOID
-		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__tid" || name == "__call2" || name == "__syscall" || name == "__rotl32" {
+		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__tid" || name == "__call2" || name == "__syscall" || name == "__wide" || name == "__rotl32" {
 			t = TY_INT
 		} else if name == "__as_float" {
 			t = TY_FLOAT
@@ -1600,12 +2329,14 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			fix = "read a map with `m[key] or default`"
 		} else if name == "panic" || name == "abort" || name == "die" {
 			fix = "use `fail \"message\"` in a fallible function, or `exit(1)`"
-		} else if ck_lookup(c, name) >= 0 {
+		} else if ck_is_self_name(c, name) {
+			fix = "a function literal cannot call itself; write a named function `fn ${name}(...)` instead"
+		} else if ck_var_type(c, name) >= 0 {
 			fix = "'${name}' is a variable, not a function"
 		} else {
 			cands := make([]str, 0)
 			for k in keys(c.sigs) {
-				if !starts_with(k, "__") { append(cands, px_plain(k)) }
+				if !starts_with(k, "__") && find(k, "[") < 0 { append(cands, px_plain(k)) }
 			}
 			s := px_nearest(name, cands)
 			if s != "" {
@@ -1640,6 +2371,410 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 		}
 	}
 	return te_call(name, out, ret, pos)
+}
+
+// ---- function literals and generic calls ----
+
+// Checks a function literal. Its body becomes a function of its own; what it reads from the
+// functions around it is captured by value into an environment object that is created where
+// the literal stands. A literal that captures nothing is a plain function.
+fn ck_lambda(c PxCk, names []str, types []?PxType, full bool, ret_t PxType, fallible bool, expr_body bool, body []PxUS, pos int, expect int) PxTE {
+	tt := c.tt
+	has_want := expect >= 0 && tt_is_fn(tt, expect)
+	wps := make([]int, 0)
+	wr := TY_ERR
+	wf := false
+	if has_want {
+		wps = tt.params[expect]
+		wr = tt.a[expect]
+		wf = tt.fallible[expect]
+	}
+	untyped := false
+	for t in types {
+		if t == none { untyped = true }
+	}
+	arity_ok := true
+	if has_want && len(wps) != len(names) && untyped {
+		arity_ok = false
+		shape := "x => ..."
+		if len(wps) != 1 {
+			ls := make([]str, 0)
+			for k in 0..len(wps) { append(ls, chr('a' + k)) }
+			shape = "(${join(ls, ", ")}) => ..."
+		}
+		ck_error(c, pos, "E013", "this function literal takes ${len(names)} parameter(s), but ${ck_show(c, expect)} is expected", "write `${shape}`")
+	}
+	ptys := make([]int, 0)
+	for k, name in names {
+		ty := TY_ERR
+		if t := types[k] {
+			ty = ck_subst(c, ck_type(c, t), pos)
+			ck_valid_type(c, ty, pos, false)
+		} else if has_want && arity_ok && !tt_has_var(tt, wps[k]) {
+			ty = wps[k]
+		} else if !(has_want && !arity_ok) {
+			ck_error(c, pos, "E018", "cannot infer the type of parameter '${name}'", "write its type: `(${name} int) => ...`")
+		}
+		append(ptys, ty)
+	}
+	ret := TY_ERR
+	fl := false
+	infer := true
+	if full {
+		ret = ck_subst(c, ck_type(c, ret_t), pos)
+		if ret != TY_VOID { ck_valid_type(c, ret, pos, false) }
+		fl = fallible
+		infer = false
+	} else if has_want && !tt_has_var(tt, wr) {
+		ret = wr
+		fl = wf
+		infer = false
+	} else if has_want {
+		fl = wf
+	}
+	self_name := c.binding
+	c.binding = ""
+	tenv := c.tenv
+	append(c.outer, ck_save(c))
+	fr := ck_frame_new()
+	fr.ret = ret
+	fr.fallible = fl
+	fr.tenv = tenv
+	fr.infer_ret = infer
+	fr.self_name = self_name
+	ck_restore(c, fr)
+	for k, name in names { ck_declare(c, name, ptys[k], pos) }
+	id := c.nlambda
+	c.nlambda += 1
+	lifted := "__lambda${id}"
+	env_name := "__env${id}"
+	env_slot := ck_fresh(c)
+	c.slot_types[env_slot] = tt_named(tt, env_name)
+	c.env = env_slot
+	c.env_name = env_name
+	b := make([]PxTS, 0)
+	if expr_body {
+		st := body[0]
+		match st.k {
+			UsExpr(u) {
+				if !infer && ret == TY_VOID {
+					append(b, ck_stmt(c, st))
+				} else {
+					append(b, ck_stmt(c, PxUS{k: UsReturn(u), pos: st.pos}))
+				}
+			}
+			else { }
+		}
+	} else {
+		b = ck_block_noscope(c, body)
+	}
+	fret := c.ret
+	if c.infer_ret { fret = TY_VOID }
+	if fret != TY_VOID && fret != TY_ERR && !ck_diverges(b) { ck_error(c, pos, "E030", "this function literal must return ${ck_show(c, fret)} on every path", "end it with `return value`") }
+	ck_cycles(c)
+	inner := ck_save(c)
+	k := len(c.outer) - 1
+	cur := c.outer[k]
+	remove(c.outer, k)
+	ck_restore(c, cur)
+	has_env := len(inner.cap_names) > 0
+	pnames := names[..]
+	fptys := ptys[..]
+	if has_env {
+		append(pnames, "__env")
+		append(fptys, tt_named(tt, env_name))
+	}
+	c.sigs[lifted] = PxSig{pnames: names, ptys: ptys, ret: fret, fallible: fl, ext: false, tparams: []}
+	append(c.new_funcs, PxTFunc{name: lifted, params: pnames, ptys: fptys, ret: fret, fallible: fl, body: b, file: c.file, pos: pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: lifted, nslots: inner.nslots, slot_types: inner.slot_types, assigned: inner.assigned})
+	// A literal whose parameters could not be typed was reported already.
+	fty := tt_fn(tt, ptys, fret, fl)
+	if contains(ptys, TY_ERR) { fty = TY_ERR }
+	if !has_env { return te_at(TeFuncRef(lifted), fty, pos) }
+	c.env_fns[lifted] = true
+	fnames := ["__code"]
+	ftys := [TY_INT]
+	for i, n in inner.cap_names {
+		append(fnames, n)
+		append(ftys, inner.cap_tys[i])
+	}
+	append(c.new_structs, PxTStruct{name: env_name, fields: fnames, ftys: ftys, file: c.file, pos: pos})
+	return te_at(TeClosure(lifted, env_name, inner.cap_vals), fty, pos)
+}
+
+// A call: function literals and the variants of generic enums take their type from the
+// parameter, so they are checked after the other arguments.
+fn ck_call_u(c PxCk, name str, us []PxU, pos int, fok bool, expect int) PxTE {
+	tt := c.tt
+	deferred := make([]bool, 0)
+	args := make([]PxTE, 0)
+	for u in us {
+		d := ck_deferrable(c, u)
+		append(deferred, d)
+		if d {
+			append(args, te_bad())
+		} else {
+			append(args, ck_expr(c, u))
+		}
+	}
+	// A variable holding a function is called like a function.
+	vt := ck_var_type(c, name)
+	if vt >= 0 && tt_is_fn(tt, vt) {
+		callee := ck_lookup_var(c, name, pos)
+		ps := tt.params[vt]
+		for k, u in us {
+			if deferred[k] {
+				if k < len(ps) { c.expect = ps[k] }
+				args[k] = ck_expr(c, u)
+			}
+		}
+		return ck_direct(c, ck_call_value(c, callee, args, pos, fok))
+	}
+	// Generic functions and the variants of generic enums infer their type arguments.
+	rname := ck_resolve(c, name)
+	if has(c.gfuncs, rname) { return ck_generic_call(c, rname, us, args, deferred, pos, fok, expect) }
+	if has(c.variants, name) && has(c.genums, c.variants[name].en) { return ck_generic_variant(c, name, us, args, deferred, pos, expect) }
+	for k, u in us {
+		if deferred[k] {
+			c.expect = ck_expect_arg(c, name, args, k)
+			args[k] = ck_expr(c, u)
+		}
+	}
+	return ck_call(c, name, args, pos, fok)
+}
+
+// The type parameters still missing from b.
+fn ck_missing(tps []str, b map[str]int) []str {
+	out := make([]str, 0)
+	for t in tps {
+		if !has(b, t) { append(out, t) }
+	}
+	return out
+}
+
+fn ck_any_err(c PxCk, es []PxTE) bool {
+	for e in es {
+		if tt_has_err(c.tt, e.ty) { return true }
+	}
+	return false
+}
+
+// A call of a generic function: its type arguments come from the arguments, then from the
+// expected type; function literals and other deferred arguments are checked last, with
+// what is known by then.
+fn ck_generic_call(c PxCk, gname str, us []PxU, args []PxTE, deferred []bool, pos int, fok bool, expect int) PxTE {
+	g := c.gfuncs[gname]
+	gp := c.g_ptys[gname]
+	gr := c.g_ret[gname]
+	name := px_plain(gname)
+	if g.fallible && !fok { ck_error(c, pos, "E020", "the error of '${name}' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `${name}(...)?`") }
+	if len(us) != len(gp) {
+		ps := make([]str, 0)
+		for k, p in g.params { append(ps, "${p} ${ck_show(c, gp[k])}") }
+		ck_error(c, pos, "E013", "${name} takes ${len(gp)} argument(s), got ${len(us)}", "signature: fn ${name}[${join(g.tparams, ", ")}](${join(ps, ", ")})")
+		return ck_bad(pos)
+	}
+	tps := g.tparams
+	b := make(map[str]int)
+	for k, a in args {
+		if !deferred[k] { ck_unify(c, gp[k], a.ty, tps, b) }
+	}
+	if expect >= 0 { ck_unify(c, gr, expect, tps, b) }
+	for k, u in us {
+		if deferred[k] {
+			c.expect = ck_subst_partial(c, gp[k], b, tps, pos)
+			args[k] = ck_expr(c, u)
+			ck_unify(c, gp[k], args[k].ty, tps, b)
+		}
+	}
+	missing := ck_missing(tps, b)
+	if len(missing) > 0 {
+		if ck_any_err(c, args) { return ck_bad(pos) }
+		r := ck_subst_partial(c, gr, b, tps, pos)
+		ck_error(c, pos, "E018", "cannot infer ${join(missing, ", ")} for '${name}'", "declare the result with its type: `var x ${ck_show(c, r)} = ${name}(...)`")
+		return ck_bad(pos)
+	}
+	ptys := make([]int, 0)
+	for p in gp { append(ptys, ck_subst_with(c, p, b, pos)) }
+	ret := ck_subst_with(c, gr, b, pos)
+	for t in ptys { ck_valid_inst(c, t, pos) }
+	ck_valid_inst(c, ret, pos)
+	out := make([]PxTE, 0)
+	for k, a in args {
+		a = ck_lit_to_float(c, a, ptys[k])
+		ck_want(c, a, ptys[k], "argument '${g.params[k]}' of ${name}")
+		append(out, a)
+	}
+	known := make([]str, 0)
+	for k, a in out {
+		kn := ""
+		if tt_is_fn(c.tt, ptys[k]) && !px_assigns(g.body, g.params[k]) { kn = ck_known_fn(c, a) }
+		append(known, kn)
+	}
+	inst := ck_instance(c, gname, b, ptys, ret, known, pos)
+	return te_call(inst, out, ret, pos)
+}
+
+// A generic function used as a value where a function type is expected.
+fn ck_generic_ref(c PxCk, gname str, pos int, expect int) PxTE {
+	g := c.gfuncs[gname]
+	gp := c.g_ptys[gname]
+	gr := c.g_ret[gname]
+	tps := g.tparams
+	b := make(map[str]int)
+	if expect >= 0 { ck_unify(c, tt_fn(c.tt, gp, gr, g.fallible), expect, tps, b) }
+	if len(ck_missing(tps, b)) > 0 {
+		n := px_plain(gname)
+		ck_error(c, pos, "E018", "cannot infer the types of '${n}' used as a value", "use it where its function type is known, or wrap it: `x => ${n}(x)`")
+		return ck_bad(pos)
+	}
+	ptys := make([]int, 0)
+	known := make([]str, 0)
+	for p in gp {
+		append(ptys, ck_subst_with(c, p, b, pos))
+		append(known, "")
+	}
+	ret := ck_subst_with(c, gr, b, pos)
+	inst := ck_instance(c, gname, b, ptys, ret, known, pos)
+	return te_at(TeFuncRef(inst), tt_fn(c.tt, ptys, ret, g.fallible), pos)
+}
+
+// The instance of generic function gname for these type arguments and known function
+// arguments, queued for checking on first use.
+fn ck_instance(c PxCk, gname str, tenv map[str]int, ptys []int, ret int, known []str, pos int) str {
+	g := c.gfuncs[gname]
+	targs := make([]str, 0)
+	for t in g.tparams { append(targs, ck_show(c, tenv[t])) }
+	name := "${gname}[${join(targs, ", ")}]"
+	any_known := false
+	ks := make([]str, 0)
+	for k in known {
+		if k != "" {
+			any_known = true
+			append(ks, k)
+		} else {
+			append(ks, "_")
+		}
+	}
+	if any_known { name = "${name}(${join(ks, ", ")})" }
+	if has(c.sigs, name) { return name }
+	if c.depth >= 50 {
+		ck_error(c, pos, "E018", "too many nested instances of '${px_plain(gname)}'", "a generic function must not call itself with larger and larger types")
+		return name
+	}
+	c.sigs[name] = PxSig{pnames: g.params, ptys: ptys, ret: ret, fallible: g.fallible, ext: false, tparams: []}
+	kmap := make(map[int]str)
+	for k, x in known {
+		if x != "" { kmap[k] = x }
+	}
+	site_pos := -1
+	site_file := 0
+	if c.redirect_pos >= 0 {
+		site_pos = c.redirect_pos
+		site_file = c.redirect_file
+	} else if !ck_trusted(c) {
+		site_pos = pos
+		site_file = c.file
+	}
+	append(c.pending, PxPending{name: name, tmpl: g, ptys: ptys, ret: ret, tenv: tenv, known: kmap, depth: c.depth + 1, ret_text: ck_show(c, c.g_ret[gname]), site_pos: site_pos, site_file: site_file})
+	return name
+}
+
+// A variant with values of a generic enum: its type arguments come from the values and the
+// expected type.
+fn ck_generic_variant(c PxCk, vname str, us []PxU, args []PxTE, deferred []bool, pos int, expect int) PxTE {
+	v := c.variants[vname]
+	en := v.en
+	tys := v.tys
+	if len(us) != len(tys) {
+		shape := make([]str, 0)
+		for t in tys { append(shape, ck_show(c, t)) }
+		form := "`${vname}(${join(shape, ", ")})`"
+		if len(tys) == 0 { form = "`${vname}` without parentheses" }
+		ck_error(c, pos, "E013", "variant '${vname}' carries ${len(tys)} value(s), got ${len(us)}", "write ${form}")
+		return ck_bad(pos)
+	}
+	tps := c.genums[en].tparams
+	b := make(map[str]int)
+	for k, a in args {
+		if !deferred[k] { ck_unify(c, tys[k], a.ty, tps, b) }
+	}
+	inst := ck_expected_inst(c, expect, en)
+	if inst != "" { ck_unify(c, ck_gen_pattern(c, en, tps), tt_named(c.tt, inst), tps, b) }
+	for k, u in us {
+		if deferred[k] {
+			c.expect = ck_subst_partial(c, tys[k], b, tps, pos)
+			args[k] = ck_expr(c, u)
+			ck_unify(c, tys[k], args[k].ty, tps, b)
+		}
+	}
+	missing := ck_missing(tps, b)
+	if len(missing) > 0 {
+		if ck_any_err(c, args) { return ck_bad(pos) }
+		ck_error(c, pos, "E018", "cannot infer ${join(missing, ", ")} for '${vname}'", "give the value its type: `var x ${en}[${join(tps, ", ")}] = ${vname}(...)`")
+		return ck_bad(pos)
+	}
+	targs := make([]int, 0)
+	for t in tps { append(targs, b[t]) }
+	it := ck_instantiate(c, en, targs, pos)
+	if !tt_is_named(c.tt, it) { return ck_bad(pos) }
+	ptys := c.e_tys[c.enums[c.tt.name[it]]][v.tag]
+	out := make([]PxTE, 0)
+	for k, a in args {
+		a = ck_lit_to_float(c, a, ptys[k])
+		ck_want(c, a, ptys[k], "value of variant ${vname}")
+		append(out, a)
+	}
+	return te_at(TeEnum(v.tag, out), it, pos)
+}
+
+// A literal of a generic struct: the type arguments come from the field values and the
+// expected type.
+fn ck_generic_struct_lit(c PxCk, name str, names []str, uvals []PxU, pos int, expect int) PxTE {
+	def := c.gstructs[name]
+	pats := c.gs_ftys[name]
+	tps := def.tparams
+	deferred := make([]bool, 0)
+	vals := make([]PxTE, 0)
+	for u in uvals {
+		d := ck_deferrable(c, u)
+		append(deferred, d)
+		if d {
+			append(vals, te_bad())
+		} else {
+			append(vals, ck_expr(c, u))
+		}
+	}
+	b := make(map[str]int)
+	for k, fname in names {
+		at := -1
+		for j, d in def.fields {
+			if d == fname && at < 0 { at = j }
+		}
+		if !deferred[k] && at >= 0 { ck_unify(c, pats[at], vals[k].ty, tps, b) }
+	}
+	inst := ck_expected_inst(c, expect, name)
+	if inst != "" { ck_unify(c, ck_gen_pattern(c, name, tps), tt_named(c.tt, inst), tps, b) }
+	for k, fname in names {
+		if !deferred[k] { continue }
+		at := -1
+		for j, d in def.fields {
+			if d == fname && at < 0 { at = j }
+		}
+		if at >= 0 { c.expect = ck_subst_partial(c, pats[at], b, tps, pos) }
+		vals[k] = ck_expr(c, uvals[k])
+		if at >= 0 { ck_unify(c, pats[at], vals[k].ty, tps, b) }
+	}
+	missing := ck_missing(tps, b)
+	if len(missing) > 0 {
+		if ck_any_err(c, vals) { return ck_bad(pos) }
+		ck_error(c, pos, "E018", "cannot infer ${join(missing, ", ")} for '${name}'", "write them: `${name}[${join(tps, ", ")}]{...}`")
+		return ck_bad(pos)
+	}
+	targs := make([]int, 0)
+	for t in tps { append(targs, b[t]) }
+	it := ck_instantiate(c, name, targs, pos)
+	if !tt_is_named(c.tt, it) { return ck_bad(pos) }
+	return ck_struct_lit_v(c, c.tt.name[it], names, uvals, vals, true, pos)
 }
 
 // ---- statements ----
@@ -1685,10 +2820,19 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 	tt := c.tt
 	match s.k {
 		UsLet(name, annot, u) {
+			// The declared type is resolved first: the value may take its type from it.
+			at := -1
+			if a := annot { at = ck_subst(c, ck_type(c, a), pos) }
+			c.expect = at
+			match u.k {
+				ULambda(ns, ts, full, r, fl, eb, body) { c.binding = name }
+				else { }
+			}
 			e := ck_expr(c, u)
+			c.binding = ""
 			ty := e.ty
-			if a := annot {
-				ty = ck_type(c, a)
+			if at >= 0 {
+				ty = at
 				ck_valid_type(c, ty, pos, false)
 				e = ck_lit_to_float(c, e, ty)
 				ck_want(c, e, ty, "value of '${name}'")
@@ -1706,21 +2850,21 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 			match e.k {
 				TeStruct(n, names, idx, vals) {
 					for v in vals {
-						b := te_local(v)
-						if b >= 0 { ck_edge(c, slot, b, pos) }
+						for b in ck_held_locals(v) { ck_edge(c, slot, b, pos) }
 					}
 				}
 				TeEnum(tag, items) {
 					for v in items {
-						b := te_local(v)
-						if b >= 0 { ck_edge(c, slot, b, pos) }
+						for b in ck_held_locals(v) { ck_edge(c, slot, b, pos) }
 					}
 				}
 				TeList(items) {
 					for v in items {
-						b := te_local(v)
-						if b >= 0 { ck_edge(c, slot, b, pos) }
+						for b in ck_held_locals(v) { ck_edge(c, slot, b, pos) }
 					}
+				}
+				TeClosure(n, env, vals) {
+					for b in ck_held_locals(e) { ck_edge(c, slot, b, pos) }
 				}
 				else { }
 			}
@@ -1780,7 +2924,24 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 						else { }
 					}
 				}
+				if !c.infer_ret && c.ret != TY_VOID { c.expect = c.ret }
 				e := ck_expr(c, u)
+				if c.infer_ret {
+					// An arrow literal returns the type of its first returned value.
+					c.infer_ret = false
+					if e.ty == TY_VOID {
+						// The body is a call that returns nothing.
+						c.ret = TY_VOID
+						return PxTS{k: TsExpr(e), pos: pos}
+					}
+					if e.ty == TY_NONE || e.ty == TY_EMPTY {
+						ck_error(c, pos, "E018", "cannot infer the result type of this function literal", "write the literal with its types: `fn(x int) ?T { ... }`")
+						c.ret = TY_ERR
+						return PxTS{k: TsReturn(e), pos: pos}
+					}
+					c.ret = e.ty
+					return PxTS{k: TsReturn(e), pos: pos}
+				}
 				if c.ret == TY_VOID {
 					ck_error(c, pos, "E012", "this function returns nothing", "declare a return type: `fn f() int`")
 				} else {
@@ -1789,7 +2950,12 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 				}
 				return PxTS{k: TsReturn(e), pos: pos}
 			}
-			if c.ret != TY_VOID { ck_error(c, pos, "E012", "missing return value of type ${ck_show(c, c.ret)}", "write `return value`") }
+			if c.infer_ret {
+				c.infer_ret = false
+				c.ret = TY_VOID
+			} else if c.ret != TY_VOID {
+				ck_error(c, pos, "E012", "missing return value of type ${ck_show(c, c.ret)}", "write `return value`")
+			}
 			return PxTS{k: TsReturn(none), pos: pos}
 		}
 		UsFail(u) {
@@ -1838,9 +3004,9 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 			}
 			if t := target {
 				match t.k {
-					UIdent(n) { return ck_assign(c, t, u, pos) }
-					UField(o, n) { return ck_assign(c, t, u, pos) }
-					UIndex(o, i) { return ck_assign(c, t, u, pos) }
+					UIdent(n) { return ck_assign_stmt(c, t, u, pos) }
+					UField(o, n) { return ck_assign_stmt(c, t, u, pos) }
+					UIndex(o, i) { return ck_assign_stmt(c, t, u, pos) }
 					else { }
 				}
 			}
@@ -1851,7 +3017,16 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 	}
 }
 
+// `append(xs, v)`, `remove(xs, i)` or `push(buf, s)` alone: the list itself changes, as with
+// `xs = append(xs, v)`, when the call is one of those list functions.
+fn ck_assign_stmt(c PxCk, target PxU, value PxU, pos int) PxTS {
+	c.stmt_form = true
+	return ck_assign(c, target, value, pos)
+}
+
 fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
+	stmt := c.stmt_form
+	c.stmt_form = false
 	tt := c.tt
 	if ck_has_call(target) {
 		match value.k {
@@ -1861,10 +3036,16 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 			else { }
 		}
 	}
-	e := ck_expr(c, value)
+	// A function literal or a variant of a generic enum takes its type from the target,
+	// which is then checked first.
+	late := ck_deferrable(c, value)
+	e := te_bad()
+	if !late { e = ck_expr(c, value) }
+	if stmt && !ck_list_change(e) { return PxTS{k: TsExpr(e), pos: pos} }
 	match target.k {
 		UIdent(n) {
-			if ck_lookup(c, n) < 0 && has(c.consts, n) {
+			if ck_var_type(c, n) < 0 && has(c.consts, n) {
+				if late { e = ck_expr(c, value) }
 				ck_error(c, pos, "E019", "cannot assign to a const", "use a local variable")
 				return PxTS{k: TsExpr(e), pos: pos}
 			}
@@ -1875,11 +3056,29 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 	match target.k {
 		UIdent(n) {
 			t = ck_expr(c, target)
+			if late {
+				c.expect = t.ty
+				e = ck_expr(c, value)
+				late = false
+			}
 			s := te_local(t)
+			if !ck_in_place(e, t) {
+				// A function literal keeps the values it captured: they cannot change.
+				if ck_lookup(c, n) < 0 && ck_var_type(c, n) >= 0 { ck_error(c, pos, "E019", "cannot assign to '${n}' inside a function literal: the literal has a copy of it, taken when it was created", "keep the value in a struct field or a list, which the literal shares, or return the new value") }
+				if s >= 0 && contains(c.captured, s) {
+					sn := c.slot_names[s]
+					ck_error(c, pos, "E019", "cannot assign to '${sn}' after a function literal captured it: the literal keeps the value it had", "assign it before the literal, or keep the value in a struct field or a list, which the literal shares")
+				}
+			}
 			if s >= 0 { append(c.assigned, s) }
 		}
 		UField(o, n) {
 			t = ck_expr(c, target)
+			if late {
+				c.expect = t.ty
+				e = ck_expr(c, value)
+				late = false
+			}
 			s := te_local(t)
 			if s >= 0 { append(c.assigned, s) }
 		}
@@ -1887,14 +3086,22 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 			obj := ck_expr(c, uo)
 			idx := ck_expr(c, ui)
 			ot := obj.ty
+			if late {
+				c.expect = -1
+				if tt_is_map(tt, ot) {
+					c.expect = tt.b[ot]
+				} else if tt_is_list(tt, ot) {
+					c.expect = tt.a[ot]
+				}
+				e = ck_expr(c, value)
+				late = false
+			}
 			et := TY_ERR
 			if tt_is_map(tt, ot) {
 				ck_want(c, idx, tt.a[ot], "map key")
 				e = ck_lit_to_float(c, e, tt.b[ot])
 				ck_want(c, e, tt.b[ot], "assigned value")
-				a := te_base_local(obj)
-				b := te_local(e)
-				if a >= 0 && b >= 0 { ck_edge(c, a, b, pos) }
+				ck_store_edges(c, te_base_local(obj), e, pos)
 				return PxTS{k: TsExpr(te_call("__map_set", [obj, idx, e], TY_VOID, pos)), pos: pos}
 			} else if tt_is_list(tt, ot) {
 				ck_want(c, idx, TY_INT, "index")
@@ -1907,17 +3114,23 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 			t = te_at(TeIndex(obj, idx), et, target.pos)
 		}
 		else {
+			if late { e = ck_expr(c, value) }
 			ck_error(c, pos, "E019", "cannot assign to this expression", "assign to a variable, a field or an element")
 			return PxTS{k: TsExpr(e), pos: pos}
 		}
 	}
+	if late { e = ck_expr(c, value) }
 	e = ck_lit_to_float(c, e, t.ty)
 	ck_want(c, e, t.ty, "assigned value")
 	// Remember which local ends up stored inside which, for the cycle check.
-	appended := -1
+	appended := false
+	stored := e
 	match e.k {
 		TeCall(n, a) {
-			if starts_with(n, "__append") && len(a) == 2 { appended = te_local(a[1]) }
+			if starts_with(n, "__append") && len(a) == 2 {
+				appended = true
+				stored = a[1]
+			}
 		}
 		else { }
 	}
@@ -1926,14 +3139,51 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 		TeField(o, n, i) { holder = te_base_local(o) }
 		TeIndex(o, i) { holder = te_base_local(o) }
 		TeLocal(slot) {
-			if appended >= 0 { holder = slot }
+			if appended { holder = slot }
 		}
 		else { }
 	}
-	held := appended
-	if held < 0 { held = te_local(e) }
-	if holder >= 0 && held >= 0 { ck_edge(c, holder, held, pos) }
+	ck_store_edges(c, holder, stored, pos)
 	return PxTS{k: TsAssign(t, e), pos: pos}
+}
+
+// True for a call of the list functions that change their first argument.
+fn ck_list_change(e PxTE) bool {
+	match e.k {
+		TeCall(n, a) { return starts_with(n, "__append") || starts_with(n, "__remove") || n == "push" }
+		else { return false }
+	}
+}
+
+// True when the value is a statement-form list change of the target itself, as in
+// `xs = append(xs, v)`: the list stays where it is and nothing is assigned.
+fn ck_in_place(e PxTE, t PxTE) bool {
+	match e.k {
+		TeCall(n, a) {
+			if len(a) == 0 { return false }
+			if !(starts_with(n, "__append") || starts_with(n, "__remove") || n == "push") { return false }
+			return te_same_place(t, a[0])
+		}
+		else { return false }
+	}
+}
+
+fn te_same_place(a PxTE, b PxTE) bool {
+	match a.k {
+		TeLocal(x) {
+			match b.k {
+				TeLocal(y) { return x == y }
+				else { return false }
+			}
+		}
+		TeField(o, n, i) {
+			match b.k {
+				TeField(p, m, j) { return i == j && te_same_place(o, p) }
+				else { return false }
+			}
+		}
+		else { return false }
+	}
 }
 
 fn ck_for_each(c PxCk, idx str, var_name str, u PxU, body []PxUS, pos int) PxTS {
@@ -2220,7 +3470,32 @@ fn ck_upper(s str) bool {
 }
 
 fn ck_new(prog PxProgram) PxCk {
-	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: make([]map[str]int, 0), slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0)}
+	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: make([]map[str]int, 0), slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), outer: make([]PxFrame, 0), expect: -1, gfuncs: make(map[str]PxPFunc), g_ptys: make(map[str][]int), g_ret: make(map[str]int), gstructs: make(map[str]PxPStruct), redirect_pos: -1, gs_ftys: make(map[str][]int), genums: make(map[str]PxPEnum), ge_vtys: make(map[str][][]int), inst_gen: make(map[str]str), inst_args: make(map[str][]int), pending: make([]PxPending, 0), new_funcs: make([]PxTFunc, 0), new_structs: make([]PxTStruct, 0), new_enums: make([]PxTEnum, 0), env_fns: make(map[str]bool)}
+}
+
+// Registers or replaces the fields of a struct.
+fn ck_put_struct(c PxCk, name str, fields []str, ftys []int) {
+	if has(c.structs, name) {
+		i := c.structs[name]
+		c.s_fields[i] = fields
+		c.s_ftys[i] = ftys
+		return
+	}
+	c.structs[name] = len(c.s_fields)
+	append(c.s_fields, fields)
+	append(c.s_ftys, ftys)
+}
+
+fn ck_put_enum(c PxCk, name str, variants []str, vtys [][]int) {
+	if has(c.enums, name) {
+		i := c.enums[name]
+		c.e_names[i] = variants
+		c.e_tys[i] = vtys
+		return
+	}
+	c.enums[name] = len(c.e_names)
+	append(c.e_names, variants)
+	append(c.e_tys, vtys)
 }
 
 fn px_check(prog PxProgram) PxCheckOut {
@@ -2232,11 +3507,23 @@ fn px_check(prog PxProgram) PxCheckOut {
 		if !ck_upper(s.name) { ck_error(c, s.pos, "E014", "struct name '${s.name}' must start with an uppercase letter", "capitalize the name") }
 		ftys := make([]int, 0)
 		for t in s.ftys { append(ftys, ck_type(c, t)) }
-		append(out.structs, PxTStruct{name: s.name, fields: s.fields, ftys: ftys, file: s.file, pos: s.pos})
-		twice := has(c.structs, s.name)
-		c.structs[s.name] = len(c.s_fields)
-		append(c.s_fields, s.fields)
-		append(c.s_ftys, ftys)
+		twice := false
+		if len(s.tparams) == 0 {
+			twice = has(c.gstructs, s.name)
+			if !twice {
+				twice = has(c.structs, s.name)
+				c.structs[s.name] = len(c.s_fields)
+				append(c.s_fields, s.fields)
+				append(c.s_ftys, ftys)
+			}
+		} else {
+			twice = has(c.structs, s.name)
+			if !twice {
+				twice = has(c.gstructs, s.name)
+				c.gstructs[s.name] = s
+				c.gs_ftys[s.name] = ftys
+			}
+		}
 		if twice { ck_error(c, s.pos, "E015", "struct '${s.name}' is defined twice", "remove or rename one definition") }
 	}
 	for e in prog.enums {
@@ -2248,18 +3535,29 @@ fn px_check(prog PxProgram) PxCheckOut {
 			for t in tys { append(ids, ck_type(c, t)) }
 			append(vtys, ids)
 		}
-		append(out.enums, PxTEnum{name: e.name, variants: e.variants, vtys: vtys, file: e.file, pos: e.pos})
-		dup := has(c.structs, e.name)
+		dup := has(c.structs, e.name) || has(c.gstructs, e.name)
 		if !dup {
-			dup = has(c.enums, e.name)
-			c.enums[e.name] = len(c.e_names)
-			append(c.e_names, e.variants)
-			append(c.e_tys, vtys)
+			if len(e.tparams) == 0 {
+				dup = has(c.genums, e.name)
+				if !dup {
+					dup = has(c.enums, e.name)
+					c.enums[e.name] = len(c.e_names)
+					append(c.e_names, e.variants)
+					append(c.e_tys, vtys)
+				}
+			} else {
+				dup = has(c.enums, e.name)
+				if !dup {
+					dup = has(c.genums, e.name)
+					c.genums[e.name] = e
+					c.ge_vtys[e.name] = vtys
+				}
+			}
 		}
 		if dup { ck_error(c, e.pos, "E015", "type '${e.name}' is defined twice", "remove or rename one definition") }
 		for i, v in e.variants {
 			if !ck_upper(v) { ck_error(c, e.pos, "E014", "variant name '${v}' must start with an uppercase letter", "capitalize the name") }
-			vdup := has(c.structs, v)
+			vdup := has(c.structs, v) || has(c.gstructs, v)
 			if !vdup {
 				vdup = has(c.variants, v)
 				c.variants[v] = PxVariant{en: e.name, tag: i, tys: vtys[i]}
@@ -2267,16 +3565,47 @@ fn px_check(prog PxProgram) PxCheckOut {
 			if vdup { ck_error(c, e.pos, "E015", "the name '${v}' is already used by another variant or struct", "variant names are global; pick a distinct name") }
 		}
 	}
-	for s in out.structs {
+	// Field types are resolved where they are written: a generic type with arguments becomes
+	// the name of its instance. The fields of a generic definition are checked with its type
+	// parameters standing for any type.
+	for s in prog.structs {
 		c.file = s.file
-		for t in s.ftys { ck_valid_type(c, t, s.pos, false) }
-	}
-	for e in out.enums {
-		c.file = e.file
-		for tys in e.vtys {
-			for t in tys { ck_valid_type(c, t, e.pos, false) }
+		poison := ck_poison(s.name, s.tparams)
+		ftys := make([]int, 0)
+		for t in s.ftys {
+			id := ck_subst_with(c, ck_type(c, t), poison, s.pos)
+			ck_valid_type(c, id, s.pos, false)
+			append(ftys, id)
+		}
+		if len(s.tparams) == 0 {
+			ck_put_struct(c, s.name, s.fields, ftys)
+			append(out.structs, PxTStruct{name: s.name, fields: s.fields, ftys: ftys, file: s.file, pos: s.pos})
 		}
 	}
+	for e in prog.enums {
+		c.file = e.file
+		poison := ck_poison(e.name, e.tparams)
+		vtys := make([][]int, 0)
+		for tys in e.vtys {
+			ids := make([]int, 0)
+			for t in tys {
+				id := ck_subst_with(c, ck_type(c, t), poison, e.pos)
+				ck_valid_type(c, id, e.pos, false)
+				append(ids, id)
+			}
+			append(vtys, ids)
+		}
+		if len(e.tparams) == 0 {
+			if !has(c.structs, e.name) {
+				ck_put_enum(c, e.name, e.variants, vtys)
+				for i, v in e.variants {
+					if has(c.variants, v) && c.variants[v].en == e.name { c.variants[v] = PxVariant{en: e.name, tag: i, tys: vtys[i]} }
+				}
+			}
+			append(out.enums, PxTEnum{name: e.name, variants: e.variants, vtys: vtys, file: e.file, pos: e.pos})
+		}
+	}
+	c.has_defs = false
 	for i, name in prog.global_names {
 		t := ck_type(c, prog.global_tys[i])
 		c.globals[name] = i
@@ -2302,49 +3631,82 @@ fn px_check(prog PxProgram) PxCheckOut {
 		append(out.const_vals, v)
 	}
 	builtins := ck_builtins()
+	fptys := make([][]int, 0)
+	frets := make([]int, 0)
 	for f in prog.funcs {
 		c.file = f.file
 		if !ck_trusted(c) && starts_with(f.name, "__") && !f.is_test { ck_error(c, f.pos, "E050", "names starting with '__' are reserved for the standard library", "rename the function") }
 		if contains(builtins, f.name) { ck_error(c, f.pos, "E015", "'${f.name}' is a builtin and cannot be redefined", "rename the function") }
+		// The signature of a generic function keeps its type parameters; any other one is resolved.
+		poison := ck_poison("", f.tparams)
 		ptys := make([]int, 0)
+		raw := make([]int, 0)
 		for t in f.ptys {
-			id := ck_type(c, t)
+			r := ck_type(c, t)
+			id := ck_subst_with(c, r, poison, f.pos)
 			ck_valid_type(c, id, f.pos, f.is_ext)
 			append(ptys, id)
+			append(raw, r)
 		}
-		ret := ck_type(c, f.ret)
-		if ret != TY_VOID { ck_valid_type(c, ret, f.pos, f.is_ext) }
+		rret := ck_type(c, f.ret)
+		ret := rret
+		if ret != TY_VOID {
+			ret = ck_subst_with(c, rret, poison, f.pos)
+			ck_valid_type(c, ret, f.pos, f.is_ext)
+		}
+		if len(f.tparams) > 0 {
+			ptys = raw
+			ret = rret
+		}
+		append(fptys, ptys)
+		append(frets, ret)
 		twice := has(c.sigs, f.name)
-		c.sigs[f.name] = PxSig{pnames: f.params, ptys: ptys, ret: ret, fallible: f.fallible, ext: f.is_ext}
+		c.sigs[f.name] = PxSig{pnames: f.params, ptys: ptys, ret: ret, fallible: f.fallible, ext: f.is_ext, tparams: f.tparams}
 		if twice { ck_error(c, f.pos, "E015", "function '${replace(f.name, "'", "")}' is defined twice", "remove or rename one definition") }
+		if len(f.tparams) > 0 {
+			c.gfuncs[f.name] = f
+			c.g_ptys[f.name] = ptys
+			c.g_ret[f.name] = ret
+		}
 	}
-	for f in prog.funcs { append(out.funcs, ck_func(c, prog, f)) }
+	for k, f in prog.funcs {
+		if len(f.tparams) == 0 { append(out.funcs, ck_body(c, prog, f, f.name, fptys[k], frets[k], make(map[str]int), make(map[int]str), 0, ck_show(c, frets[k]))) }
+	}
+	// Instances of generic functions, in the order they were first called.
+	k := 0
+	while k < len(c.pending) {
+		p := c.pending[k]
+		c.redirect_pos = p.site_pos
+		c.redirect_file = p.site_file
+		c.redirect_name = px_plain(p.name)
+		append(out.funcs, ck_body(c, prog, p.tmpl, p.name, p.ptys, p.ret, p.tenv, p.known, p.depth, p.ret_text))
+		k += 1
+	}
+	for f in c.new_funcs { append(out.funcs, f) }
+	for s in c.new_structs { append(out.structs, s) }
+	for e in c.new_enums { append(out.enums, e) }
 	return PxCheckOut{prog: out, diags: c.diags}
 }
 
-fn ck_func(c PxCk, prog PxProgram, f PxPFunc) PxTFunc {
+// Checks the body of a function: a plain one, or an instance of a generic one with its type
+// arguments and the parameters bound to a known function.
+fn ck_body(c PxCk, prog PxProgram, f PxPFunc, name str, ptys []int, ret int, tenv map[str]int, known map[int]str, depth int, ret_text str) PxTFunc {
 	c.file = f.file
-	ptys := make([]int, 0)
-	for t in f.ptys { append(ptys, ck_type(c, t)) }
-	ret := ck_type(c, f.ret)
-	tf := PxTFunc{name: f.name, params: f.params, ptys: ptys, ret: ret, fallible: f.fallible, body: [], file: f.file, pos: f.pos, is_test: f.is_test, test_name: f.test_name, is_ext: f.is_ext, dll: f.dll, sym: f.sym, nslots: len(f.params), slot_types: ptys, assigned: []}
+	tf := PxTFunc{name: name, params: f.params, ptys: ptys, ret: ret, fallible: f.fallible, body: [], file: f.file, pos: f.pos, is_test: f.is_test, test_name: f.test_name, is_ext: f.is_ext, dll: f.dll, sym: f.sym, nslots: len(f.params), slot_types: ptys, assigned: []}
 	if f.is_ext { return tf }
-	c.scopes = [make(map[str]int)]
-	c.nslots = 0
-	c.slot_types = make([]int, 0)
-	c.assigned = make([]int, 0)
-	c.slot_names = make([]str, 0)
-	c.holder = make([]int, 0)
-	c.held = make([]int, 0)
-	c.edge_pos = make([]int, 0)
-	c.ret = ret
-	c.fallible = f.fallible
-	c.loops = 0
-	c.is_test = f.is_test
+	fr := ck_frame_new()
+	fr.ret = ret
+	fr.fallible = f.fallible
+	fr.is_test = f.is_test
+	fr.tenv = tenv
+	fr.known = known
+	ck_restore(c, fr)
+	c.outer = []
+	c.depth = depth
 	for k, p in f.params { ck_declare(c, p, ptys[k], f.pos) }
 	cv := PxConv{ids: prog.parses[f.file].ids, notes: prog.parses[f.file].notes}
 	body := ck_block_noscope(c, cv_block(cv, f.body))
-	if ret != TY_VOID && !ck_diverges(body) { ck_error(c, f.pos, "E030", "function '${px_plain(f.name)}' must return ${ck_show(c, ret)} on every path", "end the function with `return value` or `fail \"message\"`") }
+	if ret != TY_VOID && !ck_diverges(body) { ck_error(c, f.pos, "E030", "function '${px_plain(name)}' must return ${ret_text} on every path", "end the function with `return value` or `fail \"message\"`") }
 	ck_cycles(c)
 	c.scopes = []
 	tf.body = body

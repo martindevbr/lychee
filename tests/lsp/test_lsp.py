@@ -245,9 +245,11 @@ def main():
     comp = labels(c.request("textDocument/completion", {"textDocument": doc, "position": at(text, "Shape.", 6)}))
     check(set(comp) == {"Circle", "Square", "Dot"}, "completion of variants after an enum name")
     change(base.replace("\tprintln(len(text)", "\tx := it\n\tprintln(len(text)"))
-    comp = labels(c.request("textDocument/completion", {"textDocument": doc, "position": at(text, "x := it", 7)}))
+    raw = c.request("textDocument/completion", {"textDocument": doc, "position": at(text, "x := it", 7)})
+    comp = labels(raw)
+    local = {i["label"] for i in (raw["items"] if isinstance(raw, dict) else raw) if i["kind"] == 6}
     check("items" in comp and "n" in comp and "text" in comp, "completion of locals in scope")
-    check("sum" not in comp and "it" not in comp, "locals of other functions and closed blocks are left out")
+    check("sum" not in local and "it" not in local, "locals of other functions and closed blocks are left out")
     check("total" in comp and "double" in comp and "println" in comp and "while" in comp and "Item" in comp, "completion of functions, builtins, keywords, types")
     jp = comp.get("json_parse")
     check(jp and "import \"std/json\"" in jp["additionalTextEdits"][0]["newText"], "completion offers std functions with their import")
@@ -281,6 +283,42 @@ def main():
     check([d["code"] for d in diags] == ["E001"], "a broken function header does not make its callers report an unknown function")
     diags = change(base.replace("read_file(\"x.txt\")", "read_file(\"x.txt)"))
     check([d["code"] for d in diags] == ["E001"] and "fn total" in hover("total(items)"), "an unterminated string does not stop the analysis")
+
+    # Generic functions and function literals: their bodies are checked as instances and
+    # lifted functions, and the notes still point at the code as written.
+    gen = """
+struct Box[T] {
+	v T
+}
+
+fn pick[T](xs []T, k int) T {
+	head := xs[k]
+	return head
+}
+
+fn lits() int {
+	step := 3
+	ys := map([1, 2], y => y * step)
+	b := Box{v: pick(ys, 0)}
+	return pick(ys, 1) + b.v
+}
+"""
+    diags = change(base + gen)
+    check(diags == [], "generics and function literals have no diagnostics: %s" % [d["message"] for d in diags])
+    check("head int" in hover("head", 0, 1), "hover in a generic function shows the type of its first instance")
+    check("y int" in hover("y * step"), "hover on a parameter of a function literal")
+    check("step int" in hover("step)"), "hover on a captured local")
+    check("fn pick" in hover("pick(ys, 1)"), "hover on a call of a generic function")
+    d = definition("pick(ys, 1)")
+    check(d and d["range"]["start"] == at(text, "pick[T]"), "definition of a generic function")
+    d = definition("step)")
+    check(d and d["range"]["start"] == at(text, "step := 3"), "definition of a captured local")
+    d = definition("y * step")
+    check(d and d["range"]["start"]["line"] == at(text, "y => y")["line"], "definition of a literal's parameter")
+    d = definition("b.v", 2)
+    check(d and d["range"]["start"] == at(text, "v T"), "definition of a field of a generic struct")
+    names = [s["name"] for s in c.request("textDocument/documentSymbol", {"textDocument": doc})]
+    check(names == ["LIMIT", "Item", "Shape", "total", "area", "main", "Box", "pick", "lits"], "no instances or lifted literals in the symbols: %s" % names)
     change(base)
 
     # Editing an imported file updates the importer.

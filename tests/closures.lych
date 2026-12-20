@@ -1,0 +1,122 @@
+// Function literals: arrow and fn forms, captures, function values as objects.
+
+struct Counter {
+	n int
+}
+
+struct Button {
+	label str
+	click fn(int) int
+}
+
+fn apply(f fn(int) int, x int) int {
+	return f(x)
+}
+
+fn twice(f fn(int) int) fn(int) int {
+	return x => f(f(x))
+}
+
+fn adder(k int) fn(int) int {
+	return x => x + k
+}
+
+fn double(x int) int {
+	return x * 2
+}
+
+fn parse_all(xs []str, p fn(str) !int) ![]int {
+	out := make([]int, 0)
+	for x in xs { append(out, p(x)?) }
+	return out
+}
+
+test "arrow literals take their types from the parameter" {
+	assert apply(x => x + 1, 41) == 42
+	assert apply(x => x * 3, 5) == 15
+	assert apply(fn(x int) int { return x * x }, 9) == 81
+	assert apply((x int) => x + 100, 1) == 101
+}
+
+test "captures" {
+	k := 10
+	assert apply(x => x + k, 1) == 11
+	add5 := adder(5)
+	assert add5(1) == 6
+	six := twice(adder(3))
+	assert six(0) == 6
+	quad := twice(double)
+	assert quad(5) == 20
+	name := "lychee"
+	greet := () => "hello ${name}"
+	assert greet() == "hello lychee"
+}
+
+test "captured references are shared" {
+	c := Counter{n: 0}
+	inc := (by int) => { c.n += by }
+	inc(2)
+	inc(3)
+	assert c.n == 5
+	xs := [1]
+	push3 := () => { append(xs, 3) }
+	push3()
+	assert xs == [1, 3]
+}
+
+test "nested literals capture through each other" {
+	a := 1
+	f := (b int) => {
+		g := (c int) => a + b + c
+		return g(100)
+	}
+	assert f(10) == 111
+}
+
+test "function values in fields, lists and maps" {
+	base := 7
+	b := Button{label: "ok", click: x => x + base}
+	assert b.click(1) == 8
+	fs := [x => x + 1, double, x => x * base]
+	total := 0
+	for f in fs { total += f(2) }
+	assert total == 3 + 4 + 14
+	m := make(map[str]fn(int) int)
+	m["inc"] = x => x + 1
+	m["sq"] = x => x * x
+	sq := m["sq"]
+	inc := m["inc"]
+	assert sq(inc(2)) == 9
+	var g fn(int) int = x => x - base
+	assert g(10) == 3
+	assert double == double
+}
+
+test "fallible literals" {
+	assert parse_all(["1", "2"], s => parse_int(s))? == [1, 2]
+	r := parse_all(["1", "x"], s => parse_int(s)) or [0]
+	assert r == [0]
+	assert parse_all(["5"], fn(s str) !int { return parse_int(s)? * 2 })? == [10]
+}
+
+test "sort with a literal" {
+	xs := ["ccc", "a", "bb"]
+	sort(xs, (a, b) => len(a) < len(b))
+	assert xs == ["a", "bb", "ccc"]
+	limit := 2
+	ys := [5, 1, 4, 2]
+	sort(ys, (a, b) => (a > limit) && !(b > limit) || (a > limit) == (b > limit) && a < b)
+	assert ys == [4, 5, 1, 2]
+}
+
+test "closures free their environment" {
+	before := live_objects()
+	for i in 0..100 {
+		s := "v${i}"
+		f := () => len(s) + i
+		assert f() > 0
+		g := adder(i)
+		assert g(1) == i + 1
+	}
+	assert live_objects() == before
+}
