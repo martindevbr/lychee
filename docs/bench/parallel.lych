@@ -1,0 +1,46 @@
+// Counts the primes below 10 million by trial division, split over threads.
+// parallel [threads]: the default is one thread per processor.
+// The range is cut into 64 slices; thread t takes slices t, t + threads, ...
+// so that every thread gets small and large numbers alike.
+
+const LIMIT = 10000000
+const SLICES = 64
+
+struct Job {
+	first int
+	step int
+	out chan int
+}
+
+fn is_prime(n int) bool {
+	if n < 2 { return false }
+	if n % 2 == 0 { return n == 2 }
+	d := 3
+	while d * d <= n {
+		if n % d == 0 { return false }
+		d += 2
+	}
+	return true
+}
+
+fn work(j Job) {
+	count := 0
+	s := j.first
+	while s < SLICES {
+		for n in s * LIMIT / SLICES..(s + 1) * LIMIT / SLICES {
+			if is_prime(n) { count += 1 }
+		}
+		s += j.step
+	}
+	send(j.out, count)
+}
+
+fn main() ! {
+	threads := cpus()
+	if len(args()) > 0 { threads = parse_int(args()[0])? }
+	out := make(chan int)
+	for t in 0..threads { spawn(work, Job{first: t, step: threads, out: out}) }
+	total := 0
+	for t in 0..threads { total += recv(out)? }
+	println(total)
+}

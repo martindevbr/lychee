@@ -1592,9 +1592,22 @@ impl<'e> Emit<'e> {
                 if op == BinOp::MulH {
                     self.a.rr(true, &[0xF7], 5, rb);
                 } else {
+                    // When both operands fit in 32 bits and are not negative, a 32-bit
+                    // unsigned divide gives the same result and is several times faster.
+                    let slow = self.a.label();
+                    let done = self.a.label();
+                    self.a.mov_rr(S0, RAX);
+                    self.a.alu(0x09, S0, rb);
+                    self.a.shift_i(5, S0, 32);
+                    self.a.jcc(Cc::Ne, slow);
+                    self.a.rr(false, &[0x31], RDX, RDX);
+                    self.a.rr(false, &[0xF7], 6, rb);
+                    self.a.jmp(done);
+                    self.a.bind(slow);
                     self.a.b(0x48);
                     self.a.b(0x99);
                     self.a.rr(true, &[0xF7], 7, rb);
+                    self.a.bind(done);
                 }
                 self.fin(d, if op == BinOp::Div { RAX } else { RDX });
             }
