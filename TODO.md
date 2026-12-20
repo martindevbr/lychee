@@ -324,7 +324,18 @@ Because threads share nothing, a worker thread can be restarted safely. The open
 
 **Underneath:** let the compiler generate the conversion for any struct: `json_decode[User](text)` and `json_encode(user)`, with field names taken from the struct and optional fields mapped to `?T`. This is code generation from type information that the checker already has. The same idea serves database rows (`std/db`) and form data.
 
-### 6.6 Better error recovery in the compiler (P3, M)
+### 6.6 Modules fit for libraries: private names and namespaces (P1, M)
+
+**In short:** today `import "file.lych"` pastes all of a file's names into one shared namespace. Two libraries that both define `parse` cannot be used together (error E015), a library cannot hide its helper functions, and only the standard library may use the reserved `__` prefix for private names.
+
+**Underneath:**
+- **Private by default or by marker.** Names starting with `_` stay inside their file, so a library can change its internals without breaking users. The checker already knows each function's file, so this is a lookup rule plus a diagnostic.
+- **Namespaces with no extra tokens in the common case.** Keep plain names when they are unique, and resolve clashes with a prefix: `import "github.com/a/csv" as csv`, then `csv.parse(...)`. The compiler can suggest the prefix in the `fix:` of E015.
+- **A library manifest** (`lychee.mod`: name, version, minimum compiler version), read by the package manager (item 4.6).
+- **Documentation and tests travel with the library:** `lychee summary` and `lychee doc` (item 9.3) work on any library, so a model learns a library from its summary instead of reading its source. That is the cheapest way in tokens.
+- **Stable interfaces between versions:** a check that warns when a new version of a library removes or changes a public function.
+
+### 6.7 Better error recovery in the compiler (P3, M)
 
 **In short:** the compiler stops after one syntax error per function. The language server already recovers better.
 
