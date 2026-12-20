@@ -114,9 +114,14 @@ lychee build examples/site.lych     write examples/site.exe
 lychee check file.lych              report errors only
 lychee summary file.lych            signatures without bodies
 lychee spec                        print the language specification
+lychee lsp                         language server for editors
 ```
 
 Add `--json` right after the command to get diagnostics as JSON lines.
+
+### Editors
+
+`lychee lsp` is a language server built into the compiler. In an editor it shows errors as you type, with their fix, and gives hover with types and doc comments, go to definition (into imported files and the standard library too), completion, signature help, an outline, find references, rename and quick fixes. [editors/](editors) has a VS Code extension that starts it, the Neovim configuration, and highlighting for both. Setup is in [editors/README.md](editors/README.md).
 
 ### Using Lychee with an AI agent
 
@@ -377,6 +382,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Bounds checks, division checks, located runtime traps | Working |
 | Test blocks and `lychee test` | Working |
 | Diagnostics with fix hints, JSON output | Working |
+| Language server (`lychee lsp`): errors as you type, hover, definition, completion, signature help, outline, references, rename, quick fixes | Working, covered by [tests/lsp](tests/lsp) |
 | Core library: strings, lists, `remove`, `sort_ints`, `sort_strs`, conversion | Working |
 | Equality by content for any type, accepted forms from other languages, default field values | Working, covered by [tests/habits.lych](tests/habits.lych) |
 | Automatic memory release by reference counting, with a leak report in test runs and a compile error for certain cycles | Working, covered by [tests/memory.lych](tests/memory.lych) |
@@ -400,7 +406,8 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **Floats are basic.** Arithmetic, comparison, `sqrt`, parsing and printing with up to six decimals. No formatting options and no math library yet.
 - **The HTTP server handles one connection at a time** and has no TLS.
 - **Structs are always references.** There are no value structs or stack allocation of aggregates yet.
-- **Syntax errors are reported one per function or type**, up to ten per run. Type errors are reported in groups of up to twenty.
+- **Syntax errors are reported one per function or type**, up to ten per run. Type errors are reported in groups of up to twenty. The language server goes further: it skips a broken statement and checks the rest of the function.
+- **The language server is basic.** It rechecks the whole program on each change (about 3 ms for a small file, 20 to 40 ms for the 2,400 lines of `compiler/check.lych` with its imports), has no formatting, no workspace-wide symbol search, and finds references only in the files the open document loads. Completion after `.` reads the expression before the dot from the text, so it knows names, fields, calls and indexing but not every expression. The standard library opened through "go to definition" is a read-only copy in a temporary folder and is not checked.
 - **Small test surface.** The compiler is new and has seen only the programs in this repository and the model trials described above.
 
 ## Roadmap
@@ -418,8 +425,9 @@ src/                 the compiler (Rust, no dependencies)
 std/                 standard library, written in Lychee and embedded in the compiler
 examples/            hello.lych, primes.lych, shapes.lych, site.lych
 tests/               language test suites (core, types, text, habits, memory, library, functions)
+tests/lsp/           the language server driven over stdio with scripted requests
 docs/REFERENCE.md    long form of the specification, printed by `lychee spec full`
-editors/             syntax highlighting for VS Code and Vim, with a problem matcher for compiler errors
+editors/             VS Code extension with a client for `lychee lsp`, Vim and Neovim files, setup for other editors
 compiler/            the compiler being rewritten in Lychee: lexer, parser, formatter, type checker
 docs/MODULES.md      functions of the extra standard modules
 docs/LINUX.md        the Linux target: how to build and run, what differs

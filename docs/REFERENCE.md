@@ -343,6 +343,7 @@ lychee check file.lych      errors only
 lychee build file.lych      write file.exe
 lychee summary file.lych    signatures of a file without bodies
 lychee summary std/http    signatures of a standard module: std/http, std/fs, core
+lychee lsp                  language server for editors (LSP on stdin and stdout); setup in editors/README.md
 ```
 
 Errors come one per line as `file:line:col CODE message | fix: what to change`. Apply the fix text and run again.

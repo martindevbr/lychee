@@ -1,0 +1,41 @@
+import "lib.lych"
+import "std/fs"
+
+const LIMIT = 3
+
+// A thing to count.
+struct Item {
+	name str
+	qty int
+}
+
+enum Shape {
+	Circle(float)
+	Square(float, float)
+	Dot
+}
+
+// Total quantity of the items.
+fn total(items []Item) int {
+	sum := 0
+	for it in items {
+		sum += it.qty
+	}
+	return sum
+}
+
+fn area(s Shape) float {
+	match s {
+		Circle(r) { return 3.14 * r * r }
+		Square(w, h) { return w * h }
+		Dot { return 0.0 }
+	}
+}
+
+fn main() ! {
+	items := [Item{name: "nuts", qty: 4}]
+	n := total(items)
+	println(n, double(n), LIMIT)
+	text := read_file("x.txt") or ""
+	println(len(text), area(Circle(1.0)))
+}

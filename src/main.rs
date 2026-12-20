@@ -7,6 +7,7 @@ mod elf;
 mod ir;
 mod lexer;
 mod lower;
+mod lsp;
 mod opt;
 mod parser;
 mod pe;
@@ -44,6 +45,7 @@ const USAGE: &str = "lychee <command> [file.lych] [options]
   check <file...>             report errors without building
   summary <file|module>       print signatures only: a file, a std module, or core
   spec [full]                 print the short specification, or the long reference
+  lsp                         language server for editors, on stdin and stdout
   version                     print the compiler version
 options, right after the command:
   --json                      diagnostics as JSON lines
@@ -74,21 +76,64 @@ struct Loader {
     tests: Vec<String>,
     /// Public names of the standard library that are loaded.
     core: Vec<String>,
+    /// Set by the language server.
+    ide: Option<Ide>,
+}
+
+/// Loading for the language server: errors do not stop it, and open editor buffers replace
+/// the files on disk.
+#[derive(Default)]
+struct Ide {
+    /// Syntax errors and unreadable imports.
+    errors: Vec<Diag>,
+    /// Text of every loaded file, by file index.
+    sources: Vec<String>,
+    /// Unsaved editor text by canonical path.
+    open: Vec<(String, String)>,
 }
 
 impl Loader {
+    /// An error that stops loading, except for the language server, which notes it and goes on.
+    fn fail(&mut self, d: Vec<Diag>) -> Result<(), Vec<Diag>> {
+        match &mut self.ide {
+            Some(ide) => {
+                ide.errors.extend(d);
+                Ok(())
+            }
+            None => Err(d),
+        }
+    }
+
     fn add(&mut self, name: &str, src: &str, trusted: bool, dir: Option<&Path>) -> Result<(), Vec<Diag>> {
         let file = self.prog.files.len() as u16;
         self.prog.files.push(name.to_string());
         self.prog.trusted.push(trusted);
-        let tokens = lexer::lex(src.as_bytes(), file, 1, 1).map_err(|d| vec![d])?;
-        let unit = parser::parse(tokens)?;
+        if let Some(ide) = &mut self.ide {
+            ide.sources.push(src.to_string());
+        }
+        let tokens = if self.ide.is_some() {
+            let (t, d) = lsp::lex_lenient(src, file);
+            self.fail(d)?;
+            t
+        } else {
+            lexer::lex(src.as_bytes(), file, 1, 1).map_err(|d| vec![d])?
+        };
+        let unit = match &mut self.ide {
+            Some(ide) => {
+                let (unit, d) = parser::parse_partial(tokens);
+                ide.errors.extend(d);
+                unit
+            }
+            None => parser::parse(tokens)?,
+        };
         for (path, pos) in &unit.imports {
-            self.import(path, *pos, dir)?;
+            if let Err(d) = self.import(path, *pos, dir) {
+                self.fail(d)?;
+            }
         }
         if !trusted && !unit.globals.is_empty() {
             let pos = Pos { file, line: 1, col: 1 };
-            return Err(vec![Diag::new(pos, "E050", "`global` is reserved for the standard library", "pass state through parameters or struct fields")]);
+            self.fail(vec![Diag::new(pos, "E050", "`global` is reserved for the standard library", "pass state through parameters or struct fields")])?;
         }
         for mut f in unit.funcs {
             if f.is_test {
@@ -131,9 +176,13 @@ impl Loader {
         if self.seen.contains(&id) {
             return Ok(());
         }
+        let open = self.ide.as_ref().and_then(|ide| ide.open.iter().find(|o| o.0 == id)).map(|o| o.1.clone());
         self.seen.push(id);
-        let src = std::fs::read_to_string(&full)
-            .map_err(|_| vec![Diag::new(pos, "E002", format!("cannot read '{}'", full.display()), "import paths are relative to the importing file")])?;
+        let src = match open {
+            Some(s) => s,
+            None => std::fs::read_to_string(&full)
+                .map_err(|_| vec![Diag::new(pos, "E002", format!("cannot read '{}'", full.display()), "import paths are relative to the importing file")])?,
+        };
         let display = full.to_string_lossy().replace('\\', "/");
         let parent = full.parent().map(|p| p.to_path_buf());
         self.add(&display, &src, false, parent.as_deref())
@@ -184,7 +233,7 @@ struct Failure {
 }
 
 fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
-    let mut l = Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new() };
+    let mut l = Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new(), ide: None };
     let fail = |l: &Loader, diags: Vec<Diag>| Failure { diags, files: l.prog.files.clone() };
     if let Err(d) = l.add("std/prelude", PRELUDE, true, None) {
         return Err(fail(&l, d));
@@ -419,6 +468,7 @@ fn main() {
             print!("{}", if args.get(1).map(|a| a == "full").unwrap_or(false) { REFERENCE } else { SPEC });
             return;
         }
+        "lsp" => std::process::exit(lsp::run()),
         "build" | "run" | "test" | "check" | "summary" => {}
         _ => {
             eprintln!("{}", USAGE);

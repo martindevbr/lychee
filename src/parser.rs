@@ -11,12 +11,29 @@ pub struct Parser {
     i: usize,
     /// True while parsing an `if`/`while`/`for` header, where `Name {` starts the block.
     no_struct: bool,
+    /// Language server only: a broken statement is noted here and skipped, so the rest of
+    /// its function still parses.
+    skipped: Option<Vec<Diag>>,
 }
 
 /// Parses a file. After a syntax error, parsing resumes at the next top-level item,
 /// so one run reports one error per broken item instead of only the first.
 pub fn parse(tokens: Vec<Token>) -> Result<Unit, Vec<Diag>> {
-    let mut p = Parser { t: tokens, i: 0, no_struct: false };
+    let (u, diags) = parse_items(tokens, false);
+    if diags.is_empty() {
+        Ok(u)
+    } else {
+        Err(diags)
+    }
+}
+
+/// For the language server: keeps every item and statement that parsed, beside the errors.
+pub fn parse_partial(tokens: Vec<Token>) -> (Unit, Vec<Diag>) {
+    parse_items(tokens, true)
+}
+
+fn parse_items(tokens: Vec<Token>, recover: bool) -> (Unit, Vec<Diag>) {
+    let mut p = Parser { t: tokens, i: 0, no_struct: false, skipped: if recover { Some(Vec::new()) } else { None } };
     let mut u = Unit::default();
     let mut diags = Vec::new();
     loop {
@@ -39,11 +56,11 @@ pub fn parse(tokens: Vec<Token>) -> Result<Unit, Vec<Diag>> {
             }
         }
     }
-    if diags.is_empty() {
-        Ok(u)
-    } else {
-        Err(diags)
+    if let Some(skipped) = p.skipped.take() {
+        diags.extend(skipped);
+        diags.sort_by_key(|d| (d.pos.line, d.pos.col));
     }
+    (u, diags)
 }
 
 impl Parser {
@@ -339,13 +356,63 @@ impl Parser {
             if self.peek() == &Tok::Eof {
                 return self.err("missing '}'", "");
             }
-            out.push(self.stmt()?);
-            if !(self.peek() == &Tok::Newline || self.is_sym(";") || self.is_sym("}")) {
-                return self.err(format!("unexpected {} after statement", self.describe()), "put each statement on its own line");
+            if self.skipped.is_some() && self.at_item() {
+                // With recovery on, an item at the start of a line ends every block still open.
+                let pos = self.pos();
+                let skipped = self.skipped.as_mut().unwrap();
+                if !skipped.iter().any(|d| d.pos == pos) {
+                    skipped.push(Diag::new(pos, "E001", "missing '}'", "close the block that is still open above this line"));
+                }
+                self.no_struct = saved;
+                return Ok(out);
             }
+            let d = match self.stmt() {
+                Ok(s) => {
+                    out.push(s);
+                    if self.peek() == &Tok::Newline || self.is_sym(";") || self.is_sym("}") {
+                        continue;
+                    }
+                    Diag::new(self.pos(), "E001", format!("unexpected {} after statement", self.describe()), "put each statement on its own line")
+                }
+                Err(d) => d,
+            };
+            self.skip_stmt(d)?;
         }
         self.no_struct = saved;
         Ok(out)
+    }
+
+    /// A top-level keyword at the start of a line.
+    fn at_item(&self) -> bool {
+        matches!(self.peek(), Tok::Kw(k) if matches!(*k, "fn" | "struct" | "enum" | "const" | "import" | "extern" | "test")) && self.pos().col == 1
+    }
+
+    /// After a broken statement: without recovery this is the error; with it, the error is
+    /// noted and parsing goes on at the next statement of the same block.
+    fn skip_stmt(&mut self, d: Diag) -> R<()> {
+        if self.skipped.is_none() || self.peek() == &Tok::Eof {
+            return Err(d);
+        }
+        self.skipped.as_mut().unwrap().push(d);
+        self.no_struct = false;
+        let mut depth = 0;
+        loop {
+            if self.at_item() {
+                return Ok(());
+            }
+            match self.peek() {
+                Tok::Eof => return Ok(()),
+                Tok::Sym("{") => depth += 1,
+                Tok::Sym("}") if depth == 0 => return Ok(()),
+                Tok::Sym("}") => depth -= 1,
+                Tok::Newline if depth == 0 => {
+                    self.next();
+                    return Ok(());
+                }
+                _ => {}
+            }
+            self.next();
+        }
     }
 
     fn cond(&mut self) -> R<Expr> {
@@ -717,7 +784,7 @@ impl Parser {
                         match p {
                             Part::Lit(b) => out.push(Expr::new(EK::Str(b), pos)),
                             Part::Code(tokens) => {
-                                let mut sub = Parser { t: tokens, i: 0, no_struct: false };
+                                let mut sub = Parser { t: tokens, i: 0, no_struct: false, skipped: None };
                                 let e = sub.expr()?;
                                 if !matches!(sub.peek(), Tok::Newline | Tok::Eof) {
                                     return sub.err("unexpected text inside ${ }", "put a single expression inside ${ }");

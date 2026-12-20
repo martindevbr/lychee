@@ -45,9 +45,80 @@ pub struct Checker {
     slot_names: Vec<String>,
     /// (holder, held, where): the value in slot `held` was stored inside the value in slot `holder`.
     edges: Vec<(usize, usize, Pos)>,
+    /// Filled only for the language server.
+    rec: Option<Record>,
+    /// Index in `Program::funcs` of the function being checked.
+    func: usize,
+}
+
+/// What the language server learns from a check: every local declaration and every
+/// checked expression. Normal compiles do not record anything.
+#[derive(Default)]
+pub struct Record {
+    pub decls: Vec<Decl>,
+    pub notes: Vec<Note>,
+}
+
+/// A local variable or parameter. `pos` is where its statement starts.
+pub struct Decl {
+    pub func: usize,
+    pub slot: usize,
+    pub name: String,
+    pub ty: Type,
+    pub pos: Pos,
+}
+
+/// One checked expression: how it was written, its type and what its name refers to.
+pub struct Note {
+    pub pos: Pos,
+    pub func: usize,
+    pub written: Written,
+    pub ty: Type,
+    pub target: Target,
+}
+
+pub enum Written {
+    Expr,
+    Name(String),
+    Call(String),
+    /// `.name`; the position is that of the dot.
+    Field(String),
+    Method(String),
+    Struct(String),
+}
+
+pub enum Target {
+    None,
+    /// A slot of the function the note belongs to.
+    Local(usize),
+    Func(String),
+    /// Struct name and field index.
+    Field(String, usize),
+    Variant(String),
+}
+
+fn written(k: &EK) -> Written {
+    match k {
+        EK::Ident(n) => Written::Name(n.clone()),
+        EK::Call(n, _) => Written::Call(n.clone()),
+        EK::Field(_, n, _) => Written::Field(n.clone()),
+        EK::MethodCall(_, n, _) => Written::Method(n.clone()),
+        EK::StructLit(n, _) => Written::Struct(n.clone()),
+        _ => Written::Expr,
+    }
 }
 
 pub fn check(prog: &mut Program) -> Vec<Diag> {
+    run(prog, None).0
+}
+
+/// Like `check`, and also records declarations and expression types for the language server.
+pub fn check_recorded(prog: &mut Program) -> (Vec<Diag>, Record) {
+    let (diags, rec) = run(prog, Some(Record::default()));
+    (diags, rec.unwrap_or_default())
+}
+
+fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
     let mut c = Checker {
         diags: Vec::new(),
         sigs: HashMap::new(),
@@ -71,6 +142,8 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         touched: Vec::new(),
         slot_names: Vec::new(),
         edges: Vec::new(),
+        rec,
+        func: 0,
     };
     for s in &prog.structs {
         if !s.name.as_bytes()[0].is_ascii_uppercase() {
@@ -145,10 +218,11 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
             c.error(f.pos, "E015", format!("function '{}' is defined twice", f.name.trim_end_matches('\'')), "remove or rename one definition");
         }
     }
-    for f in prog.funcs.iter_mut() {
+    for (fi, f) in prog.funcs.iter_mut().enumerate() {
         if f.ext.is_some() {
             continue;
         }
+        c.func = fi;
         c.scopes = vec![HashMap::new()];
         c.nslots = 0;
         c.slot_types.clear();
@@ -204,7 +278,7 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         f.slot_types = c.slot_types.clone();
         f.assigned = c.assigned.clone();
     }
-    c.diags
+    (c.diags, c.rec)
 }
 
 /// True when control never continues past the end of the block.
@@ -408,8 +482,40 @@ impl Checker {
         self.nslots += 1;
         self.slot_types.push(ty.clone());
         self.slot_names.push(name.to_string());
+        if let Some(r) = &mut self.rec {
+            r.decls.push(Decl { func: self.func, slot, name: name.to_string(), ty: ty.clone(), pos });
+        }
         self.scopes.last_mut().unwrap().insert(name.to_string(), (slot, ty));
         slot
+    }
+
+    /// Records a checked expression for the language server.
+    fn note(&mut self, written: Written, e: &Expr) {
+        let name = match &written {
+            Written::Name(n) | Written::Call(n) | Written::Field(n) | Written::Method(n) => n.as_str(),
+            _ => "",
+        };
+        let field = |c: &Checker, o: &Expr, i: usize, want: &str| match &o.ty {
+            Type::Struct(s) if c.structs.get(s).map_or(false, |fs| fs.get(i).map_or(false, |f| want.is_empty() || f.0 == want)) => Target::Field(s.clone(), i),
+            _ => Target::None,
+        };
+        let target = match &e.kind {
+            EK::Local(s) if !name.is_empty() => Target::Local(*s),
+            EK::FuncRef(f) => Target::Func(f.clone()),
+            EK::Call(f, _) if !name.is_empty() && plain(f) == name && self.sigs.contains_key(f) => Target::Func(f.clone()),
+            EK::CallValue(callee, _) => match &callee.kind {
+                EK::Local(s) => Target::Local(*s),
+                EK::Field(o, _, i) => field(self, o, *i, ""),
+                _ => Target::None,
+            },
+            EK::Field(o, f, i) if f == name => field(self, o, *i, name),
+            EK::EnumLit(..) if self.variants.contains_key(name) => Target::Variant(name.to_string()),
+            _ => Target::None,
+        };
+        let func = self.func;
+        if let Some(r) = &mut self.rec {
+            r.notes.push(Note { pos: e.pos, func, written, ty: e.ty.clone(), target });
+        }
     }
 
     fn fresh(&mut self) -> usize {
@@ -900,9 +1006,13 @@ impl Checker {
         let discard = std::mem::replace(&mut self.discard, false);
         let pos = e.pos;
         let kind = std::mem::replace(&mut e.kind, EK::None);
+        let written = if self.rec.is_some() && !self.is_trusted(pos) { Some(written(&kind)) } else { None };
         let (k, t) = self.expr_kind(kind, pos, fok, &e.ty, discard);
         e.kind = k;
         e.ty = t.clone();
+        if let Some(w) = written {
+            self.note(w, e);
+        }
         t
     }
 

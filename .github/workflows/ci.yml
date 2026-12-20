@@ -26,6 +26,12 @@ jobs:
           for f in examples/*.lych docs/tokens/*.lych docs/trials/*/*.lych docs/bench/*.lych; do
             target/release/lychee.exe check "$f"
           done
+      - name: Language server
+        shell: bash
+        run: |
+          set -e
+          python tests/lsp/test_lsp.py target/release/lychee.exe
+          node editors/vscode/test/client_test.js target/release/lychee.exe
       - name: Run hello
         run: target/release/lychee.exe run examples/hello.lych
       - name: Linux output from Windows
@@ -67,3 +73,8 @@ jobs:
           kill $!
       - name: Windows output from Linux
         run: target/release/lychee build --target windows examples/hello.lych -o /tmp/hello.exe
+      - name: Language server
+        run: |
+          set -e
+          python3 tests/lsp/test_lsp.py target/release/lychee
+          node editors/vscode/test/client_test.js target/release/lychee

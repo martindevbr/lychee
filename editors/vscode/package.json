@@ -1,8 +1,8 @@
 {
 	"name": "lychee",
 	"displayName": "Lychee",
-	"description": "Syntax highlighting, snippets and compiler diagnostics for the Lychee language (.lych).",
-	"version": "0.1.0",
+	"description": "Lychee language (.lych): highlighting, snippets, and a language server client for errors as you type, hover, go to definition, completion and rename.",
+	"version": "0.2.0",
 	"publisher": "martindevbr",
 	"license": "MIT",
 	"repository": {
@@ -12,9 +12,32 @@
 	"engines": {
 		"vscode": "^1.60.0"
 	},
-	"categories": ["Programming Languages", "Snippets"],
+	"categories": ["Programming Languages", "Snippets", "Linters"],
 	"keywords": ["lychee", "lych"],
+	"main": "./extension.js",
+	"activationEvents": ["onLanguage:lychee"],
 	"contributes": {
+		"configuration": {
+			"title": "Lychee",
+			"properties": {
+				"lychee.path": {
+					"type": "string",
+					"default": "lychee",
+					"description": "The lychee compiler, which also runs the language server (`lychee lsp`). A full path, or a name found on PATH."
+				},
+				"lychee.server.enable": {
+					"type": "boolean",
+					"default": true,
+					"description": "Start the language server. Without it the extension only highlights."
+				}
+			}
+		},
+		"commands": [
+			{
+				"command": "lychee.restartServer",
+				"title": "Lychee: Restart Language Server"
+			}
+		],
 		"languages": [
 			{
 				"id": "lychee",
