@@ -15,6 +15,15 @@ extern "kernel32.dll" "GetEnvironmentVariableA" fn __getenv(name ptr, buf ptr, n
 
 global __scr int
 
+// ---- globals of a thread ----
+// Every `global` lives in a block per thread. The compiler reaches it through the
+// ArbitraryUserPointer word of the thread environment block, gs:[0x28], which holds the address
+// of the block. The system loader borrows that word while it maps a DLL and puts it back.
+// __setgb stores a block address there; the process entry calls it with the block of the
+// main thread. Its body is a placeholder: the compiler supplies the machine code.
+
+fn __setgb(block int) { }
+
 // Address of a small block that receives the byte counts of ReadFile and WriteFile.
 fn __scratch() int {
 	if __scr == 0 { __scr = __chunk(16) }

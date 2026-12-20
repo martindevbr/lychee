@@ -661,19 +661,42 @@ fn __map_keq(kind int, a int, b int) bool {
 	return __as_str(a) == __as_str(b)
 }
 
-// Address of the value stored for k, or 0 when the key is absent.
+// Address of the value stored for k, or 0 when the key is absent. Int keys probe without
+// any call, so the loop keeps its values in caller-saved registers.
 fn __map_slot(m int, k int) int {
-	kind := __ld(m + 48)
+	if __ld(m + 48) != 0 { return __map_slot_s(m, k) }
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
 	keys := __ld(m + 8)
-	i := __map_hash(kind, k) & mask
+	x := k * -7046029254386353131
+	i := (x ^ (x >> 29)) & mask
 	while true {
 		e := __ld(tab + i * 8)
 		if e == 0 { return 0 }
-		if __map_keq(kind, __ld(keys + (e - 1) * 8), k) { return __ld(m + 16) + (e - 1) * 8 }
+		if __ld(keys + (e - 1) * 8) == k { return __ld(m + 16) + (e - 1) * 8 }
 		i = (i + 1) & mask
 	}
+}
+
+// The same for str keys. Few values live across the comparison: the others are loaded again.
+fn __map_slot_s(m int, k int) int {
+	i := __map_hash(1, k) & (__ld(m + 40) - 1)
+	n := __ld(k)
+	while true {
+		e := __ld(__ld(m + 24) + i * 8)
+		if e == 0 { return 0 }
+		key := __ld(__ld(m + 8) + (e - 1) * 8)
+		if __ld(key) == n && __memeq(__ld(key + 16), __ld(k + 16), n) { return __ld(m + 16) + (e - 1) * 8 }
+		i = (i + 1) & (__ld(m + 40) - 1)
+	}
+}
+
+// True when the n bytes at p and at q are the same.
+fn __memeq(p int, q int, n int) bool {
+	for i in 0..n {
+		if __ldb(p + i) != __ldb(q + i) { return false }
+	}
+	return true
 }
 
 fn __map_get(m int, k int, where str) int {

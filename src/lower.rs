@@ -1257,7 +1257,7 @@ fn borrowed(e: &Expr) -> bool {
 /// Marks the functions the program can reach from its entry point.
 pub fn reachable(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
     let mut live = vec![false; prog.funcs.len()];
-    let mut work: Vec<usize> = ["__entry", "__trap", "__alloc", "__free"].iter().filter_map(|n| index.get(n).copied()).collect();
+    let mut work: Vec<usize> = ["__entry", "__trap", "__alloc", "__free", "__setgb"].iter().filter_map(|n| index.get(n).copied()).collect();
     while let Some(i) = work.pop() {
         if std::mem::replace(&mut live[i], true) {
             continue;

@@ -75,6 +75,8 @@ struct Asm {
     data_fix: Vec<(u32, usize)>,
     iat_fix: Vec<(u32, usize)>,
     call_fix: Vec<(u32, usize)>,
+    /// Offsets where padding to a 16-byte boundary was inserted before a loop.
+    aligns: Vec<u32>,
 }
 
 impl Asm {
@@ -269,8 +271,39 @@ impl Asm {
 
     /// Jumps that reach their target in one signed byte. Decided on a first pass where every
     /// jump is long; the second pass only makes code shorter, so the distances still fit.
+    /// Padding before a loop can grow by up to 15 bytes on the second pass, so each padding
+    /// between a jump and its target counts for that much.
     fn short_jumps(&self) -> Vec<bool> {
-        self.jumps.iter().map(|j| self.distance(j).abs() <= 120).collect()
+        self.jumps
+            .iter()
+            .map(|j| {
+                let (a, b) = (j.at.min(self.labels[j.label as usize]), j.at.max(self.labels[j.label as usize]));
+                let pads = self.aligns.iter().filter(|p| **p >= a && **p <= b).count() as i64;
+                self.distance(j).abs() + 15 * pads <= 120
+            })
+            .collect()
+    }
+
+    /// Pads with no-op instructions up to the next multiple of 16 bytes.
+    fn align16(&mut self) {
+        const NOPS: [&[u8]; 9] = [
+            &[0x90],
+            &[0x66, 0x90],
+            &[0x0F, 0x1F, 0x00],
+            &[0x0F, 0x1F, 0x40, 0x00],
+            &[0x0F, 0x1F, 0x44, 0x00, 0x00],
+            &[0x66, 0x0F, 0x1F, 0x44, 0x00, 0x00],
+            &[0x0F, 0x1F, 0x80, 0x00, 0x00, 0x00, 0x00],
+            &[0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+            &[0x66, 0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
+        ];
+        self.aligns.push(self.code.len() as u32);
+        let mut n = (16 - self.code.len() % 16) % 16;
+        while n > 0 {
+            let k = n.min(9);
+            self.code.extend_from_slice(NOPS[k - 1]);
+            n -= k;
+        }
     }
 
     fn resolve(&mut self) {
@@ -305,9 +338,11 @@ struct Gen {
     free: usize,
     /// Whether functions may return ahead of their prologue.
     early: bool,
+    /// Linux: globals through the FS base. Windows: through a TLS slot.
+    linux: bool,
 }
 
-pub fn generate(prog: &Program) -> Output {
+pub fn generate(prog: &Program, linux: bool) -> Output {
     let opts = opt::Opts::from_env();
     let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default(), resizes: Vec::new() };
     for (i, f) in prog.funcs.iter().enumerate() {
@@ -329,6 +364,7 @@ pub fn generate(prog: &Program) -> Output {
         global_off: Vec::new(),
         trap: cx.index["__trap"],
         free: cx.index["__free"],
+        linux,
     };
     let mut imports = Vec::new();
     for (i, f) in prog.funcs.iter().enumerate() {
@@ -337,6 +373,8 @@ pub fn generate(prog: &Program) -> Output {
             imports.push((dll.clone(), f.sym.clone()));
         }
     }
+    // The globals block of the main thread starts the data section; each thread made by
+    // `spawn` gets a zeroed copy of the same size.
     for _ in &prog.globals {
         g.global_off.push(g.data.len());
         g.data.extend([0u8; 8]);
@@ -368,8 +406,12 @@ pub fn generate(prog: &Program) -> Output {
         g.data.extend_from_slice(&w.to_le_bytes());
     }
 
-    // Process entry: publish the type table, align the stack and enter `__entry`, which never returns.
+    // Process entry: make the start of the data section the globals block of the main thread
+    // (`__setgb`), publish the type table, align the stack and enter
+    // `__entry`, which never returns. The calls happen before the stack is aligned for Lychee
+    // code; neither stub uses the stack.
     let mut a = Asm::default();
+    let mut boot = Vec::new();
     if let Some(i) = prog.globals.iter().position(|v| v.0 == "__types") {
         let at = a.rip(0x8D, RAX);
         a.data_fix.push((at, types_off));
@@ -384,6 +426,15 @@ pub fn generate(prog: &Program) -> Output {
         a.alu_i(5, RSP, 8);
     }
     a.alu_i(5, RSP, 0x28);
+    for name in ["__setgb"] {
+        let Some(&i) = cx.index.get(name) else { continue };
+        let at = a.rip(0x8D, RCX);
+        a.data_fix.push((at, 0));
+        a.b(0xE8);
+        a.d32(0);
+        a.call_fix.push((a.code.len() as u32 - 4, i));
+        boot.push(i);
+    }
     let entry = cx.index["__entry"];
     a.b(0xE8);
     a.d32(0);
@@ -403,6 +454,13 @@ pub fn generate(prog: &Program) -> Output {
             eprintln!("; lowered\n{}", ir::dump(f, &name_of));
         }
     }
+    // Functions whose machine code the compiler supplies: their Lychee body is a placeholder.
+    let stubs: Vec<Option<Asm>> = prog.funcs.iter().map(|f| stub_code(&f.name, prog.globals.len(), linux)).collect();
+    for (i, s) in stubs.iter().enumerate() {
+        if s.is_some() {
+            funcs[i] = None;
+        }
+    }
     let t1 = std::time::Instant::now();
     opt::run(&mut funcs, &opts);
     let t2 = std::time::Instant::now();
@@ -411,6 +469,7 @@ pub fn generate(prog: &Program) -> Output {
     // Inlining leaves some functions without callers: emit only what is still reached.
     let mut keep = vec![false; funcs.len()];
     let mut work = vec![entry];
+    work.extend(boot);
     while let Some(i) = work.pop() {
         if std::mem::replace(&mut keep[i], true) {
             continue;
@@ -428,6 +487,12 @@ pub fn generate(prog: &Program) -> Output {
         }
     }
     g.static_off = vec![None; cx.statics.items.len()];
+    for (i, s) in stubs.into_iter().enumerate() {
+        if let (true, Some(code)) = (keep[i], s) {
+            g.fn_off[i] = g.code.len();
+            g.append(code);
+        }
+    }
     for (i, f) in funcs.iter().enumerate() {
         let Some(f) = f else { continue };
         if !keep[i] {
@@ -462,6 +527,74 @@ pub fn generate(prog: &Program) -> Output {
         eprintln!("opt {} us, alloc {} us, alloc+emit {} us", (t2 - t1).as_micros(), ta.as_micros(), t2.elapsed().as_micros());
     }
     Output { code: g.code, data: g.data, fixups: g.fixups, data_ptrs: g.data_ptrs, imports }
+}
+
+/// Machine code of the primitives that Lychee cannot express: the globals block of a thread,
+/// atomic operations and the Linux thread start. They follow the Lychee calling convention
+/// (arguments in rcx, rdx, r8, r9, result in rax) and change no callee-saved register.
+fn stub_code(name: &str, nglobals: usize, linux: bool) -> Option<Asm> {
+    const RET: u8 = 0xC3;
+    let mut a = Asm::default();
+    let code: Vec<u8> = match name {
+        // Makes the block at rcx the globals of the running thread.
+        "__setgb" if linux => vec![
+            0x48, 0x89, 0xCE, // mov rsi, rcx
+            0xBF, 0x02, 0x10, 0, 0, // mov edi, ARCH_SET_FS
+            0xB8, 158, 0, 0, 0, // mov eax, arch_prctl
+            0x0F, 0x05, // syscall
+            RET,
+        ],
+        // mov gs:[0x28], rcx
+        "__setgb" => vec![0x65, 0x48, 0x89, 0x0C, 0x25, 0x28, 0, 0, 0, RET],
+        // mov eax, size of the globals block
+        "__gsize" => {
+            let mut v = vec![0xB8];
+            v.extend_from_slice(&((nglobals * 8) as u32).to_le_bytes());
+            v.push(RET);
+            v
+        }
+        // mov rax, rdx; xchg [rcx], rax
+        "__xchg" => vec![0x48, 0x89, 0xD0, 0x48, 0x87, 0x01, RET],
+        // mov rax, rdx; lock cmpxchg [rcx], r8: returns the value found
+        "__cas" => vec![0x48, 0x89, 0xD0, 0xF0, 0x4C, 0x0F, 0xB1, 0x01, RET],
+        // mov rax, rdx; lock xadd [rcx], rax: returns the value before the addition
+        "__xadd" => vec![0x48, 0x89, 0xD0, 0xF0, 0x48, 0x0F, 0xC1, 0x01, RET],
+        // pause
+        "__pause" => vec![0xF3, 0x90, RET],
+        // Linux clone(flags, stack, ptid, ctid, tls). The new thread starts on the given stack,
+        // whose first word is the thread record, and calls the entry function (r9) with it;
+        // that function never returns.
+        "__clone" if linux => vec![
+            0x48, 0x89, 0xCF, // mov rdi, rcx
+            0x48, 0x89, 0xD6, // mov rsi, rdx
+            0x4C, 0x89, 0xC2, // mov rdx, r8
+            0x4D, 0x89, 0xC2, // mov r10, r8
+            0x45, 0x31, 0xC0, // xor r8d, r8d
+            0xB8, 56, 0, 0, 0, // mov eax, 56
+            0x0F, 0x05, // syscall
+            0x48, 0x85, 0xC0, // test rax, rax
+            0x74, 0x01, // jz child
+            RET,
+            0x48, 0x8B, 0x0C, 0x24, // child: mov rcx, [rsp]
+            0x41, 0xFF, 0xD1, // call r9
+            0x0F, 0x0B, // ud2
+        ],
+        // Linux: munmap(rcx, rdx), the stack of the running thread, then exit(0). Nothing
+        // touches the stack in between.
+        "__exit_thread" if linux => vec![
+            0x48, 0x89, 0xCF, // mov rdi, rcx
+            0x48, 0x89, 0xD6, // mov rsi, rdx
+            0xB8, 11, 0, 0, 0, // mov eax, 11
+            0x0F, 0x05, // syscall
+            0x31, 0xFF, // xor edi, edi
+            0xB8, 60, 0, 0, 0, // mov eax, 60
+            0x0F, 0x05, // syscall
+            0x0F, 0x0B, // ud2
+        ],
+        _ => return None,
+    };
+    a.code.extend_from_slice(&code);
+    Some(a)
 }
 
 fn home(l: Loc) -> String {
@@ -967,8 +1100,23 @@ impl<'e> Emit<'e> {
             skip[0] = true;
             skip[exit] = preds[exit] == 1;
         }
+        // The first block of each loop, the target of a jump from further down, starts on a
+        // 16-byte boundary. Functions start on one too.
+        let mut loop_head = vec![false; f.blocks.len()];
+        for (bj, b) in f.blocks.iter().enumerate() {
+            if let Some(last) = b.insts.last() {
+                last.succs(&mut |t| {
+                    if t <= bj && f.blocks[t].depth > 0 && !f.blocks[t].cold {
+                        loop_head[t] = true;
+                    }
+                });
+            }
+        }
         let mut index = 0;
         for (bi, b) in f.blocks.iter().enumerate() {
+            if loop_head[bi] && !skip[bi] {
+                self.a.align16();
+            }
             self.a.bind(self.blocks[bi]);
             let next = (bi + 1..f.blocks.len()).find(|x| !skip[*x]).unwrap_or(usize::MAX);
             if skip[bi] {
@@ -1027,6 +1175,25 @@ impl<'e> Emit<'e> {
         let off = self.g.static_at(id, self.statics);
         let at = self.a.rip(0x8D, r);
         self.a.data_fix.push((at, off));
+    }
+
+    /// `op reg, [global g of the running thread]`. Linux: the FS base of each thread is its
+    /// globals block, so the global is `fs:[8 * g]`. Windows: the `ArbitraryUserPointer` word of
+    /// the thread environment block (`gs:[0x28]`) holds the address of the block, so the access
+    /// is `mov r11, gs:[0x28]` then `op reg, [r11 + 8 * g]`.
+    fn tls(&mut self, op: u8, reg: u8, g: usize) {
+        let disp = 8 * g as i32;
+        if self.g.linux {
+            self.a.b(0x64);
+            self.a.rex(true, reg, 0, 0, false);
+            self.a.b(op);
+            self.a.b((reg & 7) << 3 | 4);
+            self.a.b(0x25);
+            self.a.d32(disp);
+        } else {
+            self.a.code.extend_from_slice(&[0x65, 0x4C, 0x8B, 0x1C, 0x25, 0x28, 0, 0, 0]);
+            self.a.rm(true, &[op], reg, R11, None, disp);
+        }
     }
 
     fn call_fn(&mut self, idx: usize) {
@@ -1159,16 +1326,15 @@ impl<'e> Emit<'e> {
                     }
                 }
             }
+            // Globals live in a block per thread, reached through the thread's TLS (see `tls`).
             Inst::LoadG(d, g) => {
                 let rd = self.dreg(*d, S0);
-                let at = self.a.rip(0x8B, rd);
-                self.a.data_fix.push((at, self.g.global_off[*g]));
+                self.tls(0x8B, rd, *g);
                 self.fin(*d, rd);
             }
             Inst::StoreG(g, v) => {
                 let r = self.src(*v, S0);
-                let at = self.a.rip(0x89, r);
-                self.a.data_fix.push((at, self.g.global_off[*g]));
+                self.tls(0x89, r, *g);
             }
             Inst::Static(d, id) => {
                 let rd = self.dreg(*d, S0);
