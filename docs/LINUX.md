@@ -66,6 +66,7 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 - The chain must be complete: missing intermediates are not fetched, as Windows does. Revocation is not checked on either system.
 - `run` and `spawn` go through `/bin/sh -c`, with `fork` and `execve`. Standard output and standard error of `run` are read with `poll`, so neither can fill up and block the command. A spawned command gets its own process group; `kill` and the end of the program send `SIGKILL` to that group.
 - While `run_input` writes to the command, `SIGPIPE` is ignored, so a command that stops reading does not end the program.
+- `std/db` uses `pread64`, `pwrite64`, `fsync` and `ftruncate`, and takes an exclusive `flock` on the database and its log. On Windows it uses `ReadFile` and `WriteFile` with an offset, `FlushFileBuffers`, `SetEndOfFile` and a `LockFileEx` lock on one byte far past the end of each file. Either lock only keeps a second `db_open` out; other programs can still read the files. A new database file is not followed by an `fsync` of its directory, so after a power loss right after its creation the file itself may be missing.
 
 ## Known limits
 

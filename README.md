@@ -43,6 +43,7 @@ Where Lychee stands against other languages, updated at each version. This table
 | Tokens of the whole agent session | 83,792 | 75,364 | not measured | 11% more than Python, **goal not met** |
 | **Written by hand** | | | | |
 | Tokens of the same small program | 304 | 344 | 441 | shortest (Go 444, TypeScript 411) |
+| Tokens of a blog backend with a database | 621 | 676 (sqlite3) | not written | 8% shorter than Python |
 | **Speed** | | | | |
 | Calls and arithmetic | 0.17 s | not measured | 0.13 s | 1.4 times the Rust time, **goal not met** |
 | Allocation (building trees) | 0.06 s | not measured | 0.24 s | 4 times faster than Rust |
@@ -54,12 +55,17 @@ Where Lychee stands against other languages, updated at each version. This table
 | HTTPS handshake, Linux, local server | 6.6 ms | 2.3 ms | not measured | 3 times the Python (OpenSSL) time, **behind** |
 | ChaCha20-Poly1305, Linux | 213 MB/s | 1,169 MB/s | none in std | OpenSSL 5.5 times faster, **behind** |
 | AES-128-GCM, Linux | 96 MB/s | 2,863 MB/s | none in std | OpenSSL 30 times faster, **behind** |
+| **Database** (std/db against SQLite called from Python) | | | | |
+| 100,000 inserts in one transaction | 0.31 s | 1.5 s | not measured | 5 times faster |
+| 100,000 point reads | 0.11 s | 1.7 s | not measured | much faster, but Python's cost per call is included |
+| Commits per second, each synced to disk | 1,000 | 1,100 (WAL), 320 (default) | not measured | same as SQLite's WAL mode |
+| Rows with an indexed field, inserted in one transaction | 0.58 s | 0.48 s | not measured | 1.2 times slower |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
-| Language tests passing | 185 on each system | | | |
+| Language tests passing | 191 on each system | | | |
 | Compiler written in Lychee itself | lexer, parser, formatter and type checker (6,400 lines); code generator still in Rust | | | **goal not met** |
 
-The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop.
+The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop. The database figures are medians of three runs on a laptop that was busy with other work; [Database](#database) has the details.
 
 **About the source in this repository.** The compiler in `src/` is written in Rust for now, because a new language needs an existing one to build its first compiler. Everything in `std/`, `examples/` and `tests/` is Lychee (`.lych`), including the whole standard library. GitHub does not know the `.lych` extension yet, so its language bar shows only Rust. The plan is to rewrite the compiler in Lychee once the language can carry it.
 
@@ -293,6 +299,9 @@ The same two programs were written in Lychee and in four popular languages, each
 |---|---|---|---|---|---|
 | Inventory (structs, parsing, errors, optionals, a test) | 304 | 344 (1.13x) | 411 (1.35x) | 444 (1.46x) | 441 (1.45x) |
 | HTTP server with three routes | 162 | 252 (1.56x) | not written | 206 (1.27x) | 491 (3.03x) |
+| Blog backend: posts, comments, authors, on a database | 621 | 676 (1.09x) | not written | not written | not written |
+
+For the database the choice was between plain function calls and a small SQL subset. The same blog backend written against a SQL interface ([docs/tokens/blog_sql.txt](docs/tokens/blog_sql.txt), not implemented) takes 706 tokens, 14% more than with function calls, and its database lines alone take 381 tokens against 300 (27% more). SQL text is also checked only when the program runs, while a misspelled `Query` field or a wrong argument is a compile error with a fix. So std/db has no SQL.
 
 Two caveats. The Rust server is long because Rust has no HTTP in its standard library, which is a library gap more than a language one. And the specification costs about 1,650 tokens of input per session, so the saving only pays off after the first couple of hundred lines of generated code.
 
@@ -377,6 +386,33 @@ The primitives alone, on 16 KB messages ([crypto.lych](docs/bench/crypto.lych), 
 | X25519, one key | 0.66 ms | 0.57 ms | 1.2 times |
 
 Lychee loses here, and by a lot for AES: OpenSSL uses the processor's AES and carry-less multiply instructions and vector code, while Lychee's AES is table based and every operation is a 64-bit integer one. The client offers ChaCha20-Poly1305 first for that reason. A handshake spends most of its time checking two ECDSA signatures (about 2.5 ms each). The intrinsic `__rotl32`, added for this work, made ChaCha20 and SHA-256 about 1.5 times faster. The same programs ran 2 to 3 times slower natively on the busy Windows machine than in WSL, so these numbers are from Linux.
+### Database
+
+`std/db` was measured against SQLite 3.50.4 driven by Python 3.13's `sqlite3` module, on the same laptop and disk. Both sides wait for the disk on every commit (SQLite with `synchronous=FULL`). SQLite uses its default page cache of 2 MB and std/db its cache of 16 MB; SQLite reads run inside one transaction so that its cache stays valid between statements. The programs are [docs/bench/db.lych](docs/bench/db.lych) and [docs/bench/db_sqlite.py](docs/bench/db_sqlite.py). Keys are 10 bytes in a scrambled order, values about 25 bytes. Times are medians of three runs, in milliseconds; the machine was busy with other work and single runs varied by up to a factor of three.
+
+| 100,000 keys or rows | std/db | SQLite, WAL | SQLite, default journal |
+|---|---|---|---|
+| Insert in one transaction | 309 | 1,539 | 1,278 |
+| Point reads | 113 | 1,704 | 1,501 |
+| Full scan | 40 | 133 | 122 |
+| 1,000 scans of 100 keys | 31 | 118 | 126 |
+| 1,000 inserts, one commit each | 986 | 887 | 3,107 |
+| Rows with an indexed field, inserted in one transaction | 582 | 479 | 361 |
+| 1,000 queries on the indexed field, 100 rows each | 167 | 213 | 193 |
+| 10,000 rows read by id | 19 | 149 | 150 |
+| Query on a field without an index | 10 | 11 | 9 |
+
+With a million keys (one run each, WAL for SQLite): inserting in one transaction took 2.8 s against 26.6 s, point reads 8.2 s against 22.5 s, the indexed table insert 7.1 s against 21.5 s, 1,000 indexed queries of 1,000 rows 3.6 s against 9.2 s, and the query without an index 0.34 s against 0.12 s.
+
+What the numbers mean, and what they do not:
+
+- Every SQLite call goes through Python, which costs about 2.7 microseconds per statement on this machine (measured with `select ?`). Point reads and reads by id are dominated by it, so the distance to SQLite called from C or Rust is smaller than the table shows. No such comparison was made.
+- SQLite's default cache of 2 MB is smaller than these databases, which hurts its large inserts. With a 64 MB cache SQLite inserted the 100,000 keys in 0.63 s and read them in 1.0 s.
+- std/db keeps all pages changed by a transaction in memory: the million-key transaction peaked at 248 MB. Loading the same million keys in commits of 1,000 keys used 61 MB but took 77 s, because every commit of scattered keys rewrites about a thousand pages. SQLite took 17 to 18 s for 200,000 keys that way, std/db 12.7 s.
+- Inserting rows with an index is where SQLite is ahead: each row of std/db costs three tree updates (the row, the index entry, the table's id counter) on decoded pages.
+- Commit times depend on how fast the disk confirms a sync, which varied a lot between runs.
+
+Crash safety was tested in two ways. The suite in [tests/db.lych](tests/db.lych) restores the files to their state at chosen moments (log synced but main file not written, log cut at a dozen points, a byte of the log flipped, half-written pages in the main file, a log that is garbage) and checks that each transaction is fully there or fully absent. [docs/bench/db_crash.sh](docs/bench/db_crash.sh) kills a writer process ([db_crash.lych](docs/bench/db_crash.lych)) at random moments and checks after each kill that the database holds exactly the last committed transaction, its keys, its rows and its index. On Windows [docs/bench/db_crash.ps1](docs/bench/db_crash.ps1) does the same with `Stop-Process -Force`. Both passed 200 kills, on Windows and on Linux (WSL 2, ext4), in each of several runs. Power loss was not tested: it depends on the disk honoring the sync.
 
 ## How the compiler works
 
@@ -437,6 +473,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Native Windows x86-64 output without external tools | Working |
 | Native Linux x86-64 output: static ELF, system calls only, no libc | Working, same suites pass on both systems |
 | `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv`, `std/regex`, `std/template`, `std/url` | Working, see [docs/MODULES.md](docs/MODULES.md) |
+| `std/db`: a database in one file with a write-ahead log, crash recovery, transactions, tables of rows, indexes and queries | Working, covered by [tests/db.lych](tests/db.lych), including simulated crashes; see [docs/MODULES.md](docs/MODULES.md#stddb) |
 
 ## Limits you should know
 
@@ -451,6 +488,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **The HTTP client is HTTP/1.1 only**: no HTTP/2, no compression, no proxies, no cookies kept between requests. Requests are made one at a time.
 - **https on Linux needs TLS 1.3 and X25519.** Servers that offer only TLS 1.2 fail with a clear error; SChannel on Windows also speaks TLS 1.2. Linux does not fetch missing intermediate certificates and checks neither revocation nor name constraints; Windows does not check revocation either. See [docs/LINUX.md](docs/LINUX.md).
 - **Cryptography is slower than OpenSSL**: 5 times for ChaCha20-Poly1305, 30 times for AES-GCM, as measured above. A handshake takes about 3 times as long as with OpenSSL.
+- **The database is for one program at a time**, has no SQL and no joins, keeps the pages a transaction changes in memory until the commit, and never shrinks its file. Inserting rows with indexes is about 1.2 times slower than SQLite. See [docs/MODULES.md](docs/MODULES.md#limits).
 - **Structs are always references.** There are no value structs or stack allocation of aggregates yet.
 - **Syntax errors are reported one per function or type**, up to ten per run. Type errors are reported in groups of up to twenty. The language server goes further: it skips a broken statement and checks the rest of the function.
 - **The language server is basic.** It rechecks the whole program on each change (about 3 ms for a small file, 20 to 40 ms for the 2,400 lines of `compiler/check.lych` with its imports), has no formatting, no workspace-wide symbol search, and finds references only in the files the open document loads. Completion after `.` reads the expression before the dot from the text, so it knows names, fields, calls and indexing but not every expression. The standard library opened through "go to definition" is a read-only copy in a temporary folder and is not checked.
@@ -469,8 +507,8 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 SPEC.md              language specification, also printed by `lychee spec`
 src/                 the compiler (Rust, no dependencies)
 std/                 standard library, written in Lychee and embedded in the compiler
-examples/            hello.lych, primes.lych, shapes.lych, site.lych, api.lych, fetch.lych
-tests/               language and library test suites (core, types, memory, http_client, proc, crypto, x509, tls and more)
+examples/            hello.lych, primes.lych, shapes.lych, site.lych, api.lych, fetch.lych, notes.lych (web app on std/db)
+tests/               language and library test suites (core, types, memory, http_client, proc, crypto, x509, tls, db and more)
 tests/lsp/           the language server driven over stdio with scripted requests
 docs/REFERENCE.md    long form of the specification, printed by `lychee spec full`
 editors/             VS Code extension with a client for `lychee lsp`, Vim and Neovim files, setup for other editors
@@ -481,8 +519,8 @@ docs/BACKEND.md      the code generator: intermediate form, passes, register all
 docs/RESEARCH.md     literature reviews on code generation, memory and models, with the decisions taken
 docs/AI-STUDY.md     how models read and write code, and what that decided in the design
 docs/EMBEDDED.md     plan for ESP32-class boards
-docs/bench/          the speed tests in Lychee, Rust and Python, including the HTTP client and crypto
-docs/tokens/         equivalent programs in five languages and the token counting script
+docs/bench/          the speed tests in Lychee, Rust and Python, including the HTTP client, crypto, and std/db against SQLite
+docs/tokens/         equivalent programs in five languages, a blog backend three ways, and the token counting script
 docs/trials/         the same tasks written by a model in Lychee and in Python, with results
 ```
 

@@ -11,10 +11,14 @@ import tiktoken
 enc = tiktoken.get_encoding("o200k_base")
 here = pathlib.Path(__file__).parent
 names = {"lych": "Lychee", "py": "Python", "go": "Go", "ts": "TypeScript", "rs": "Rust"}
-for task in ("inventory", "server"):
+# blog_sql.txt is the blog backend written against a SQL interface that std/db does not
+# have, to weigh the cost of SQL against plain function calls.
+extra = {"blog": [("blog_sql.txt", "Lychee+SQL")]}
+for task in ("inventory", "server", "blog"):
     rows = []
-    for ext, lang in names.items():
-        f = here / f"{task}.{ext}"
+    files = [(f"{task}.{ext}", lang) for ext, lang in names.items()] + extra.get(task, [])
+    for name, lang in files:
+        f = here / name
         if f.exists():
             text = f.read_text(encoding="utf-8")
             rows.append((len(enc.encode(text)), lang, len(text), text.count("\n")))

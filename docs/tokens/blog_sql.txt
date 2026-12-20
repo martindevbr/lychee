@@ -1,0 +1,45 @@
+import "std/http"
+import "std/db"
+
+fn main() ! {
+	db := db_open("blog.db")?
+	db_exec(db, "create table if not exists posts (id integer primary key, title text, body text, author text)", [])?
+	db_exec(db, "create table if not exists comments (id integer primary key, post integer, text text)", [])?
+	db_exec(db, "create index if not exists posts_author on posts (author)", [])?
+	db_exec(db, "create index if not exists comments_post on comments (post)", [])?
+	server := http_listen(8080)?
+	while true {
+		conn := http_accept(server)?
+		req := http_read(conn) catch e { continue }
+		p := split(req.path, "/")
+		id := "0"
+		if len(p) > 2 { id = p[2] }
+		if req.method == "GET" && req.path == "/posts" {
+			http_json(conn, 200, db_json(db_query(db, "select * from posts order by id desc limit 20", [])?))
+		} else if req.method == "POST" && req.path == "/posts" {
+			new_id := db_exec(db, "insert into posts (title, body, author) values (?, ?, ?)", [query_get(req.body, "title") or "", query_get(req.body, "body") or "", query_get(req.body, "author") or ""])?
+			http_json(conn, 201, "{\"id\":${new_id}}")
+		} else if req.method == "GET" && len(p) == 3 && p[1] == "posts" {
+			posts := db_query(db, "select * from posts where id = ?", [id])?
+			if len(posts) > 0 {
+				comments := db_query(db, "select * from comments where post = ? order by id", [id])?
+				http_json(conn, 200, "{\"post\":${db_json(posts)},\"comments\":${db_json(comments)}}")
+			} else {
+				http_json(conn, 404, "{\"error\":\"no such post\"}")
+			}
+		} else if req.method == "POST" && len(p) == 4 && p[3] == "comments" {
+			db_exec(db, "insert into comments (post, text) values (?, ?)", [id, query_get(req.body, "text") or ""])?
+			http_json(conn, 201, "{\"ok\":true}")
+		} else if req.method == "POST" && len(p) == 4 && p[3] == "delete" {
+			db_exec(db, "begin", [])?
+			db_exec(db, "delete from posts where id = ?", [id])?
+			db_exec(db, "delete from comments where post = ?", [id])?
+			db_exec(db, "commit", [])?
+			http_json(conn, 200, "{\"ok\":true}")
+		} else if req.method == "GET" && len(p) == 3 && p[1] == "authors" {
+			http_json(conn, 200, db_json(db_query(db, "select * from posts where author = ? order by id desc", [p[2]])?))
+		} else {
+			http_json(conn, 404, "{\"error\":\"not found\"}")
+		}
+	}
+}
