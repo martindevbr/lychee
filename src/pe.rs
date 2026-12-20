@@ -25,12 +25,15 @@ fn put64(b: &mut [u8], at: usize, v: u64) {
     b[at..at + 8].copy_from_slice(&v.to_le_bytes());
 }
 
-pub fn build(mut code: Vec<u8>, mut data: Vec<u8>, fixups: &[(usize, Target)], data_ptrs: &[(usize, usize)], imports: &[(String, String)]) -> Vec<u8> {
+pub fn build(mut code: Vec<u8>, mut data: Vec<u8>, fixups: &[(usize, Target)], data_ptrs: &[(usize, usize)], code_ptrs: &[(usize, usize)], imports: &[(String, String)]) -> Vec<u8> {
     let data_rva = TEXT_RVA + align(code.len().max(1), 0x1000) as u32;
     // The image is always loaded at IMAGE_BASE (it has no relocations), so a word of the
-    // data section can hold the final address of another place in it.
+    // data section can hold the final address of another place in it, or of code.
     for (at, to) in data_ptrs {
         put64(&mut data, *at, IMAGE_BASE + data_rva as u64 + *to as u64);
+    }
+    for (at, to) in code_ptrs {
+        put64(&mut data, *at, IMAGE_BASE + TEXT_RVA as u64 + *to as u64);
     }
     while data.len() % 8 != 0 {
         data.push(0);

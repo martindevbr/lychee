@@ -3,7 +3,7 @@
 
 use crate::ast::*;
 use crate::diag::{nearest, Diag, Pos};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 #[derive(Clone)]
 pub struct Sig {
@@ -11,6 +11,48 @@ pub struct Sig {
     pub ret: Type,
     pub fallible: bool,
     pub ext: bool,
+    /// Type parameters of a generic function; its parameter and result types mention them.
+    pub tparams: Vec<String>,
+}
+
+/// The state of a function being checked. A function literal is checked in a frame of its
+/// own while the frames of the functions around it wait in `Checker::outer`.
+#[derive(Default)]
+struct Frame {
+    scopes: Vec<HashMap<String, (usize, Type)>>,
+    nslots: usize,
+    ret: Type,
+    fallible: bool,
+    loops: u32,
+    is_test: bool,
+    slot_types: Vec<Type>,
+    assigned: Vec<usize>,
+    touched: Vec<usize>,
+    slot_names: Vec<String>,
+    edges: Vec<(usize, usize, Pos)>,
+    tenv: HashMap<String, Type>,
+    known: HashMap<usize, String>,
+    env: Option<(usize, String)>,
+    captures: Vec<(String, Type, Expr)>,
+    captured: Vec<usize>,
+    infer_ret: bool,
+    self_name: Option<String>,
+}
+
+impl Default for Type {
+    fn default() -> Type {
+        Type::Void
+    }
+}
+
+/// An instance of a generic function, waiting to be checked.
+struct Pending {
+    func: Func,
+    tenv: HashMap<String, Type>,
+    known: HashMap<usize, String>,
+    depth: usize,
+    /// The result type as the generic function writes it, for messages.
+    ret_text: String,
 }
 
 const BUILTINS: &[&str] = &["print", "println", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys", "sort"];
@@ -45,6 +87,43 @@ pub struct Checker {
     slot_names: Vec<String>,
     /// (holder, held, where): the value in slot `held` was stored inside the value in slot `holder`.
     edges: Vec<(usize, usize, Pos)>,
+    /// Type arguments of the instance being checked, by parameter name.
+    tenv: HashMap<String, Type>,
+    /// Parameters of an instance that are bound to a known function: calls through them are direct.
+    known: HashMap<usize, String>,
+    /// For a function literal: the slot of its environment and the name of its struct.
+    env: Option<(usize, String)>,
+    /// What the function literal captures: name, type, and the value where it is created.
+    captures: Vec<(String, Type, Expr)>,
+    /// Slots of this function that a function literal has captured.
+    captured: Vec<usize>,
+    /// The result type of an arrow literal is taken from its first `return`.
+    infer_ret: bool,
+    /// The variable that a function literal is being bound to, for a better hint when it calls itself.
+    self_name: Option<String>,
+    /// Frames of the functions around the function literal being checked, outermost first.
+    outer: Vec<Frame>,
+    /// Name given to the variable whose value is the function literal checked next.
+    binding: Option<String>,
+    /// Expected type of the expression checked next, read by function literals, generic calls
+    /// and the variants of generic enums.
+    expect: Option<Type>,
+    /// Generic functions, structs and enums as written.
+    gfuncs: HashMap<String, Func>,
+    gstructs: HashMap<String, StructDef>,
+    genums: HashMap<String, EnumDef>,
+    /// Instance name to its generic name and type arguments.
+    inst_of: HashMap<String, (String, Vec<Type>)>,
+    pending: Vec<Pending>,
+    /// How many instances lie between the function being checked and a plain function.
+    depth: usize,
+    /// Functions, structs and enums created while checking: lifted literals, instances, environments.
+    new_funcs: Vec<Func>,
+    new_structs: Vec<StructDef>,
+    new_enums: Vec<EnumDef>,
+    /// Lifted literals whose last parameter is their environment.
+    env_fns: HashSet<String>,
+    nlambda: usize,
 }
 
 pub fn check(prog: &mut Program) -> Vec<Diag> {
@@ -71,12 +150,38 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         touched: Vec::new(),
         slot_names: Vec::new(),
         edges: Vec::new(),
+        tenv: HashMap::new(),
+        known: HashMap::new(),
+        env: None,
+        captures: Vec::new(),
+        captured: Vec::new(),
+        infer_ret: false,
+        self_name: None,
+        outer: Vec::new(),
+        binding: None,
+        expect: None,
+        gfuncs: HashMap::new(),
+        gstructs: HashMap::new(),
+        genums: HashMap::new(),
+        inst_of: HashMap::new(),
+        pending: Vec::new(),
+        depth: 0,
+        new_funcs: Vec::new(),
+        new_structs: Vec::new(),
+        new_enums: Vec::new(),
+        env_fns: HashSet::new(),
+        nlambda: 0,
     };
     for s in &prog.structs {
         if !s.name.as_bytes()[0].is_ascii_uppercase() {
             c.error(s.pos, "E014", format!("struct name '{}' must start with an uppercase letter", s.name), "capitalize the name");
         }
-        if c.structs.insert(s.name.clone(), s.fields.clone()).is_some() {
+        let twice = if s.tparams.is_empty() {
+            c.gstructs.contains_key(&s.name) || c.structs.insert(s.name.clone(), s.fields.clone()).is_some()
+        } else {
+            c.structs.contains_key(&s.name) || c.gstructs.insert(s.name.clone(), s.clone()).is_some()
+        };
+        if twice {
             c.error(s.pos, "E015", format!("struct '{}' is defined twice", s.name), "remove or rename one definition");
         }
     }
@@ -84,27 +189,56 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         if !e.name.as_bytes()[0].is_ascii_uppercase() {
             c.error(e.pos, "E014", format!("enum name '{}' must start with an uppercase letter", e.name), "capitalize the name");
         }
-        if c.structs.contains_key(&e.name) || c.enums.insert(e.name.clone(), e.variants.clone()).is_some() {
+        let dup = c.structs.contains_key(&e.name)
+            || c.gstructs.contains_key(&e.name)
+            || if e.tparams.is_empty() { c.genums.contains_key(&e.name) || c.enums.insert(e.name.clone(), e.variants.clone()).is_some() } else { c.enums.contains_key(&e.name) || c.genums.insert(e.name.clone(), e.clone()).is_some() };
+        if dup {
             c.error(e.pos, "E015", format!("type '{}' is defined twice", e.name), "remove or rename one definition");
         }
         for (i, (v, tys)) in e.variants.iter().enumerate() {
             if !v.as_bytes()[0].is_ascii_uppercase() {
                 c.error(e.pos, "E014", format!("variant name '{}' must start with an uppercase letter", v), "capitalize the name");
             }
-            if c.structs.contains_key(v) || c.variants.insert(v.clone(), (e.name.clone(), i, tys.clone())).is_some() {
+            if c.structs.contains_key(v) || c.gstructs.contains_key(v) || c.variants.insert(v.clone(), (e.name.clone(), i, tys.clone())).is_some() {
                 c.error(e.pos, "E015", format!("the name '{}' is already used by another variant or struct", v), "variant names are global; pick a distinct name");
             }
         }
     }
-    for s in &prog.structs {
-        for (_, t) in &s.fields {
-            c.valid_type(t, s.pos, false);
+    // Field types are resolved where they are written: a generic type with arguments becomes
+    // the name of its instance. The fields of a generic definition are checked with its type
+    // parameters standing for any type.
+    for s in prog.structs.iter_mut() {
+        let poison = poison_env(&s.name, &s.tparams);
+        for k in 0..s.fields.len() {
+            let t = c.subst_with(&s.fields[k].1, &poison, s.pos);
+            c.valid_type(&t, s.pos, false);
+            if s.tparams.is_empty() {
+                s.fields[k].1 = t;
+            }
+        }
+        if s.tparams.is_empty() {
+            c.structs.insert(s.name.clone(), s.fields.clone());
         }
     }
-    for e in &prog.enums {
-        for (_, tys) in &e.variants {
-            for t in tys {
-                c.valid_type(t, e.pos, false);
+    for e in prog.enums.iter_mut() {
+        let poison = poison_env(&e.name, &e.tparams);
+        for v in 0..e.variants.len() {
+            for k in 0..e.variants[v].1.len() {
+                let t = c.subst_with(&e.variants[v].1[k], &poison, e.pos);
+                c.valid_type(&t, e.pos, false);
+                if e.tparams.is_empty() {
+                    e.variants[v].1[k] = t;
+                }
+            }
+        }
+        if e.tparams.is_empty() && !c.structs.contains_key(&e.name) {
+            c.enums.insert(e.name.clone(), e.variants.clone());
+            for (i, (v, tys)) in e.variants.iter().enumerate() {
+                if let Some(x) = c.variants.get_mut(v) {
+                    if x.0 == e.name {
+                        *x = (e.name.clone(), i, tys.clone());
+                    }
+                }
             }
         }
     }
@@ -126,7 +260,7 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         e.ty = ty;
         c.consts.insert(name.clone(), e);
     }
-    for f in &prog.funcs {
+    for f in prog.funcs.iter_mut() {
         let trusted = c.trusted[f.pos.file as usize];
         if !trusted && f.name.starts_with("__") && !f.is_test {
             c.error(f.pos, "E050", "names starting with '__' are reserved for the standard library", "rename the function");
@@ -134,77 +268,129 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         if BUILTINS.contains(&f.name.as_str()) {
             c.error(f.pos, "E015", format!("'{}' is a builtin and cannot be redefined", f.name), "rename the function");
         }
-        for (_, t) in &f.params {
-            c.valid_type(t, f.pos, f.ext.is_some());
+        // The signature of a generic function keeps its type parameters; any other one is resolved.
+        let poison = poison_env("", &f.tparams);
+        for k in 0..f.params.len() {
+            let t = c.subst_with(&f.params[k].1, &poison, f.pos);
+            c.valid_type(&t, f.pos, f.ext.is_some());
+            if f.tparams.is_empty() {
+                f.params[k].1 = t;
+            }
         }
         if f.ret != Type::Void {
-            c.valid_type(&f.ret, f.pos, f.ext.is_some());
+            let t = c.subst_with(&f.ret, &poison, f.pos);
+            c.valid_type(&t, f.pos, f.ext.is_some());
+            if f.tparams.is_empty() {
+                f.ret = t;
+            }
         }
-        let sig = Sig { params: f.params.clone(), ret: f.ret.clone(), fallible: f.fallible, ext: f.ext.is_some() };
+        let sig = Sig { params: f.params.clone(), ret: f.ret.clone(), fallible: f.fallible, ext: f.ext.is_some(), tparams: f.tparams.clone() };
         if c.sigs.insert(f.name.clone(), sig).is_some() {
             c.error(f.pos, "E015", format!("function '{}' is defined twice", f.name.trim_end_matches('\'')), "remove or rename one definition");
         }
+        if !f.tparams.is_empty() {
+            c.gfuncs.insert(f.name.clone(), f.clone());
+        }
     }
     for f in prog.funcs.iter_mut() {
-        if f.ext.is_some() {
+        if f.ext.is_some() || !f.tparams.is_empty() {
             continue;
         }
-        c.scopes = vec![HashMap::new()];
-        c.nslots = 0;
-        c.slot_types.clear();
-        c.assigned.clear();
-        c.touched.clear();
-        c.slot_names.clear();
-        c.edges.clear();
-        c.ret = f.ret.clone();
-        c.fallible = f.fallible;
-        c.loops = 0;
-        c.is_test = f.is_test;
-        for (name, t) in &f.params {
-            c.declare(name, t.clone(), f.pos);
-        }
-        c.block_noscope(&mut f.body);
-        if f.ret != Type::Void && !diverges(&f.body) {
-            c.error(
-                f.pos,
-                "E030",
-                format!("function '{}' must return {} on every path", plain(&f.name), f.ret.show()),
-                "end the function with `return value` or `fail \"message\"`",
-            );
-        }
-        // Reference counting cannot free values that refer to each other. Report the cycles
-        // that are certain: two locals that are never reassigned, each stored inside the other.
-        let stable = |s: usize| !c.assigned.contains(&s) && !c.touched.contains(&s) && (c.slot_types[s].is_ref() || matches!(c.slot_types[s], Type::Opt(_)));
-        let edges: Vec<(usize, usize, Pos)> = c.edges.iter().filter(|e| e.0 != e.1 && stable(e.0) && stable(e.1)).cloned().collect();
-        let mut cycles = Vec::new();
-        for (i, (holder, held, pos)) in edges.iter().enumerate() {
-            let mut reached = vec![*held];
-            let mut k = 0;
-            while k < reached.len() {
-                for (a, b, _) in &edges[..i] {
-                    if *a == reached[k] && !reached.contains(b) {
-                        reached.push(*b);
-                    }
-                }
-                k += 1;
-            }
-            if reached.contains(holder) {
-                cycles.push((c.slot_names[*holder].clone(), c.slot_names[*held].clone(), *pos));
-            }
-        }
-        for (holder, held, pos) in cycles {
-            c.error(
-                pos,
-                "E030",
-                format!("this stores '{}' inside '{}', but '{}' is already stored inside '{}': values in a cycle are never freed", held, holder, holder, held),
-                "keep one direction as an index or an id (for example a field `parent_id int`) instead of a reference",
-            );
-        }
-        f.nslots = c.nslots;
-        f.slot_types = c.slot_types.clone();
-        f.assigned = c.assigned.clone();
+        let ret_text = f.ret.show();
+        c.check_func(f, HashMap::new(), HashMap::new(), 0, ret_text);
     }
+    // Instances of generic functions, in the order they were first called.
+    let mut k = 0;
+    while k < c.pending.len() {
+        let p = std::mem::replace(&mut c.pending[k], Pending { func: empty_func(), tenv: HashMap::new(), known: HashMap::new(), depth: 0, ret_text: String::new() });
+        let mut f = p.func;
+        c.check_func(&mut f, p.tenv, p.known, p.depth, p.ret_text);
+        prog.funcs.push(f);
+        k += 1;
+    }
+    // Only instances of generic definitions are compiled.
+    prog.funcs.retain(|f| f.tparams.is_empty());
+    prog.structs.retain(|s| s.tparams.is_empty());
+    prog.enums.retain(|e| e.tparams.is_empty());
+    prog.funcs.append(&mut c.new_funcs);
+    prog.structs.append(&mut c.new_structs);
+    prog.enums.append(&mut c.new_enums);
     c.diags
+}
+
+/// Finds a variable for a function literal in frame `k` or the frames around it. A local of an
+/// enclosing function is captured: every literal between it and frame `k` gets it in its
+/// environment, and the expression reads it from there.
+fn resolve_in(frames: &mut [Frame], k: usize, name: &str, pos: Pos) -> Option<(EK, Type)> {
+    if let Some((slot, ty)) = frames[k].scopes.iter().rev().find_map(|s| s.get(name).cloned()) {
+        return Some((EK::Local(slot), ty));
+    }
+    let (env, env_name) = frames[k].env.clone()?;
+    let at = |i: usize| {
+        let obj = Expr::typed(EK::Local(env), pos, Type::Struct(env_name.clone()));
+        EK::Field(Box::new(obj), name.to_string(), i)
+    };
+    if let Some(i) = frames[k].captures.iter().position(|c| c.0 == name) {
+        return Some((at(i + 1), frames[k].captures[i].1.clone()));
+    }
+    if k == 0 {
+        return None;
+    }
+    let (kind, ty) = resolve_in(frames, k - 1, name, pos)?;
+    if let EK::Local(s) = kind {
+        frames[k - 1].captured.push(s);
+    }
+    frames[k].captures.push((name.to_string(), ty.clone(), Expr::typed(kind, pos, ty.clone())));
+    Some((at(frames[k].captures.len()), ty))
+}
+
+/// The locals whose values end up inside the value of this expression when it is stored.
+fn held_locals(e: &Expr) -> Vec<usize> {
+    match &e.kind {
+        EK::Local(s) => vec![*s],
+        EK::Closure(_, _, vals) => vals.iter().filter_map(local_of).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// Binds every type parameter of a generic definition to the poison type, so that its types
+/// can be checked once for the names they use. The definition's own name stands for itself.
+fn poison_env(name: &str, tparams: &[String]) -> HashMap<String, Type> {
+    let mut env: HashMap<String, Type> = tparams.iter().map(|t| (t.clone(), Type::Err)).collect();
+    if !tparams.is_empty() && !name.is_empty() {
+        env.insert(name.to_string(), Type::Err);
+    }
+    env
+}
+
+fn empty_func() -> Func {
+    Func {
+        name: String::new(),
+        tparams: Vec::new(),
+        params: Vec::new(),
+        ret: Type::Void,
+        fallible: false,
+        body: Vec::new(),
+        pos: Pos::default(),
+        is_test: false,
+        test_name: String::new(),
+        ext: None,
+        sym: String::new(),
+        nslots: 0,
+        slot_types: Vec::new(),
+        assigned: Vec::new(),
+    }
+}
+
+/// True when the body assigns to the variable `name` (as written, before checking).
+fn assigns(body: &[Stmt], name: &str) -> bool {
+    body.iter().any(|s| match &s.kind {
+        SK::Assign(Expr { kind: EK::Ident(n), .. }, _) => n == name,
+        SK::If(_, a, b) | SK::IfLet(_, _, _, a, b) => assigns(a, name) || assigns(b, name),
+        SK::While(_, b) | SK::ForRange(_, _, _, _, _, b) | SK::ForEach(_, _, _, _, b) => assigns(b, name),
+        SK::Match(_, arms, els, _) => arms.iter().any(|a| assigns(&a.body, name)) || els.as_ref().map_or(false, |b| assigns(b, name)),
+        _ => false,
+    })
 }
 
 /// True when control never continues past the end of the block.
@@ -309,9 +495,9 @@ fn lit_to_float(e: &mut Expr, to: &Type) {
 }
 
 /// A function name as the program wrote it, without the `'` that marks a program's own
-/// version of a library function.
+/// version of a library function and without the type arguments of an instance.
 fn plain(name: &str) -> &str {
-    name.trim_end_matches('\'')
+    name.split('[').next().unwrap_or(name).trim_end_matches('\'')
 }
 
 fn int(v: i64, pos: Pos) -> Expr {
@@ -319,6 +505,770 @@ fn int(v: i64, pos: Pos) -> Expr {
 }
 
 impl Checker {
+    /// Checks the body of a function: a plain one, or an instance of a generic one with its
+    /// type arguments and the parameters that are bound to a known function.
+    fn check_func(&mut self, f: &mut Func, tenv: HashMap<String, Type>, known: HashMap<usize, String>, depth: usize, ret_text: String) {
+        self.restore_frame(Frame { scopes: vec![HashMap::new()], ret: f.ret.clone(), fallible: f.fallible, is_test: f.is_test, tenv, known, ..Default::default() });
+        self.outer.clear();
+        self.depth = depth;
+        for (name, t) in &f.params {
+            self.declare(name, t.clone(), f.pos);
+        }
+        self.block_noscope(&mut f.body);
+        if f.ret != Type::Void && !diverges(&f.body) {
+            self.error(f.pos, "E030", format!("function '{}' must return {} on every path", plain(&f.name), ret_text), "end the function with `return value` or `fail \"message\"`");
+        }
+        self.report_cycles();
+        f.nslots = self.nslots;
+        f.slot_types = self.slot_types.clone();
+        f.assigned = self.assigned.clone();
+    }
+
+    /// Reference counting cannot free values that refer to each other. Reports the cycles that
+    /// are certain: two locals that are never reassigned, each stored inside the other.
+    fn report_cycles(&mut self) {
+        let stable = |c: &Checker, s: usize| !c.assigned.contains(&s) && !c.touched.contains(&s) && (c.slot_types[s].is_ref() || matches!(c.slot_types[s], Type::Opt(_)));
+        let edges: Vec<(usize, usize, Pos)> = self.edges.iter().filter(|e| e.0 != e.1 && stable(self, e.0) && stable(self, e.1)).cloned().collect();
+        let mut cycles = Vec::new();
+        for (i, (holder, held, pos)) in edges.iter().enumerate() {
+            let mut reached = vec![*held];
+            let mut k = 0;
+            while k < reached.len() {
+                for (a, b, _) in &edges[..i] {
+                    if *a == reached[k] && !reached.contains(b) {
+                        reached.push(*b);
+                    }
+                }
+                k += 1;
+            }
+            if reached.contains(holder) {
+                cycles.push((self.slot_names[*holder].clone(), self.slot_names[*held].clone(), *pos));
+            }
+        }
+        for (holder, held, pos) in cycles {
+            self.error(
+                pos,
+                "E030",
+                format!("this stores '{}' inside '{}', but '{}' is already stored inside '{}': values in a cycle are never freed", held, holder, holder, held),
+                "keep one direction as an index or an id (for example a field `parent_id int`) instead of a reference",
+            );
+        }
+    }
+
+    /// Records that `value` is stored inside the value of local `holder`, for the cycle check.
+    /// A function literal stored inside a value it captures is a cycle at once.
+    fn store_edges(&mut self, holder: Option<usize>, value: &Expr, pos: Pos) {
+        let Some(a) = holder else { return };
+        let held = held_locals(value);
+        if matches!(value.kind, EK::Closure(..)) && held.contains(&a) {
+            let n = self.slot_names[a].clone();
+            self.error(
+                pos,
+                "E030",
+                format!("this stores a function literal that captures '{}' inside '{}': values in a cycle are never freed", n, n),
+                format!("pass '{}' to the function as an argument instead of capturing it", n),
+            );
+        }
+        for b in held {
+            self.edges.push((a, b, pos));
+        }
+    }
+
+    fn save_frame(&mut self) -> Frame {
+        Frame {
+            scopes: std::mem::take(&mut self.scopes),
+            nslots: self.nslots,
+            ret: std::mem::take(&mut self.ret),
+            fallible: self.fallible,
+            loops: self.loops,
+            is_test: self.is_test,
+            slot_types: std::mem::take(&mut self.slot_types),
+            assigned: std::mem::take(&mut self.assigned),
+            touched: std::mem::take(&mut self.touched),
+            slot_names: std::mem::take(&mut self.slot_names),
+            edges: std::mem::take(&mut self.edges),
+            tenv: std::mem::take(&mut self.tenv),
+            known: std::mem::take(&mut self.known),
+            env: self.env.take(),
+            captures: std::mem::take(&mut self.captures),
+            captured: std::mem::take(&mut self.captured),
+            infer_ret: self.infer_ret,
+            self_name: self.self_name.take(),
+        }
+    }
+
+    fn restore_frame(&mut self, f: Frame) {
+        self.scopes = f.scopes;
+        self.nslots = f.nslots;
+        self.ret = f.ret;
+        self.fallible = f.fallible;
+        self.loops = f.loops;
+        self.is_test = f.is_test;
+        self.slot_types = f.slot_types;
+        self.assigned = f.assigned;
+        self.touched = f.touched;
+        self.slot_names = f.slot_names;
+        self.edges = f.edges;
+        self.tenv = f.tenv;
+        self.known = f.known;
+        self.env = f.env;
+        self.captures = f.captures;
+        self.captured = f.captured;
+        self.infer_ret = f.infer_ret;
+        self.self_name = f.self_name;
+    }
+
+    /// The type of a variable visible here: a local, or a local of an enclosing function that a
+    /// function literal would capture. Asking captures nothing.
+    fn var_type(&self, name: &str) -> Option<Type> {
+        if let Some((_, t)) = self.lookup(name) {
+            return Some(t);
+        }
+        if self.env.is_none() {
+            return None;
+        }
+        if let Some(c) = self.captures.iter().find(|c| c.0 == name) {
+            return Some(c.1.clone());
+        }
+        for f in self.outer.iter().rev() {
+            if let Some(t) = f.scopes.iter().rev().find_map(|s| s.get(name).map(|x| x.1.clone())) {
+                return Some(t);
+            }
+            if f.env.is_none() {
+                return None;
+            }
+            if let Some(c) = f.captures.iter().find(|c| c.0 == name) {
+                return Some(c.1.clone());
+            }
+        }
+        None
+    }
+
+    /// A variable as an expression: a local, or a value captured by the function literal.
+    fn lookup_var(&mut self, name: &str, pos: Pos) -> Option<(EK, Type)> {
+        if let Some((slot, t)) = self.lookup(name) {
+            return Some((EK::Local(slot), t));
+        }
+        if self.env.is_none() || self.var_type(name).is_none() {
+            return None;
+        }
+        let cur = self.save_frame();
+        self.outer.push(cur);
+        let k = self.outer.len() - 1;
+        let r = resolve_in(&mut self.outer, k, name, pos);
+        let cur = self.outer.pop().unwrap();
+        self.restore_frame(cur);
+        r
+    }
+
+    /// The names of every variable visible here, for "did you mean" hints.
+    fn visible_names(&self) -> Vec<String> {
+        let mut names: Vec<String> = self.scopes.iter().flat_map(|s| s.keys().cloned()).collect();
+        if self.env.is_some() {
+            for f in self.outer.iter().rev() {
+                names.extend(f.scopes.iter().flat_map(|s| s.keys().cloned()));
+                if f.env.is_none() {
+                    break;
+                }
+            }
+        }
+        names
+    }
+
+    /// True when `name` is the variable that the function literal being checked is bound to.
+    fn is_self_name(&self, name: &str) -> bool {
+        self.self_name.as_deref() == Some(name) || (self.env.is_some() && self.outer.iter().any(|f| f.self_name.as_deref() == Some(name)))
+    }
+
+    /// A type as written in the function being checked: type parameters replaced by the
+    /// arguments of the instance, generic types turned into their instances.
+    fn subst(&mut self, t: &Type, pos: Pos) -> Type {
+        let tenv = std::mem::take(&mut self.tenv);
+        let r = self.subst_with(t, &tenv, pos);
+        self.tenv = tenv;
+        r
+    }
+
+    fn subst_with(&mut self, t: &Type, env: &HashMap<String, Type>, pos: Pos) -> Type {
+        match t {
+            Type::Struct(n) => {
+                if let Some(x) = env.get(n) {
+                    return x.clone();
+                }
+                let tps = self.gstructs.get(n).map(|s| s.tparams.clone()).or_else(|| self.genums.get(n).map(|e| e.tparams.clone()));
+                if let Some(tps) = tps {
+                    self.error(pos, "E014", format!("'{}' needs type arguments", n), format!("write them: `{}[{}]`", n, tps.join(", ")));
+                    return Type::Err;
+                }
+                t.clone()
+            }
+            Type::Slice(e) => Type::Slice(Box::new(self.subst_with(e, env, pos))),
+            Type::Opt(e) => Type::Opt(Box::new(self.subst_with(e, env, pos))),
+            Type::Map(k, v) => {
+                let k = self.subst_with(k, env, pos);
+                Type::Map(Box::new(k), Box::new(self.subst_with(v, env, pos)))
+            }
+            Type::Fn(ps, r, f) => {
+                let ps = ps.iter().map(|p| self.subst_with(p, env, pos)).collect();
+                Type::Fn(ps, Box::new(self.subst_with(r, env, pos)), *f)
+            }
+            Type::Gen(n, args) => {
+                let args: Vec<Type> = args.iter().map(|a| self.subst_with(a, env, pos)).collect();
+                self.instantiate(n, args, pos)
+            }
+            _ => t.clone(),
+        }
+    }
+
+    /// The instance of a generic struct or enum for these type arguments, made on first use.
+    fn instantiate(&mut self, n: &str, args: Vec<Type>, pos: Pos) -> Type {
+        let (tparams, is_struct, dpos) = match (self.gstructs.get(n), self.genums.get(n)) {
+            (Some(s), _) => (s.tparams.clone(), true, s.pos),
+            (None, Some(e)) => (e.tparams.clone(), false, e.pos),
+            _ => {
+                if self.structs.contains_key(n) || self.enums.contains_key(n) {
+                    self.error(pos, "E014", format!("'{}' takes no type arguments", n), format!("write `{}`", n));
+                }
+                return Type::Struct(n.to_string());
+            }
+        };
+        if args.len() != tparams.len() {
+            self.error(pos, "E014", format!("'{}' takes {} type argument(s), got {}", n, tparams.len(), args.len()), format!("write `{}[{}]`", n, tparams.join(", ")));
+            return Type::Err;
+        }
+        if args.iter().any(|a| a.has_err() || a.has_var()) {
+            return Type::Err;
+        }
+        let shown: Vec<String> = args.iter().map(|a| a.show()).collect();
+        let inst = format!("{}[{}]", n, shown.join(", "));
+        if self.structs.contains_key(&inst) || self.enums.contains_key(&inst) {
+            return Type::Struct(inst);
+        }
+        if inst.len() > 300 {
+            self.error(pos, "E014", format!("the type '{}' grows without end", n), "a generic type must not contain itself with larger and larger type arguments");
+            return Type::Err;
+        }
+        let mut env: HashMap<String, Type> = tparams.iter().cloned().zip(args.iter().cloned()).collect();
+        env.insert(n.to_string(), Type::Struct(inst.clone()));
+        self.inst_of.insert(inst.clone(), (n.to_string(), args));
+        if is_struct {
+            self.structs.insert(inst.clone(), Vec::new());
+            let def = self.gstructs[n].clone();
+            let fields: Vec<(String, Type)> = def.fields.iter().map(|(f, t)| (f.clone(), self.subst_with(t, &env, dpos))).collect();
+            for (_, t) in &fields {
+                self.valid_inst(t, pos);
+            }
+            self.structs.insert(inst.clone(), fields.clone());
+            self.new_structs.push(StructDef { name: inst.clone(), tparams: Vec::new(), fields, pos: dpos });
+        } else {
+            self.enums.insert(inst.clone(), Vec::new());
+            let def = self.genums[n].clone();
+            let mut variants = Vec::new();
+            for (v, tys) in &def.variants {
+                let tys: Vec<Type> = tys.iter().map(|t| self.subst_with(t, &env, dpos)).collect();
+                variants.push((v.clone(), tys));
+            }
+            for (_, tys) in &variants {
+                for t in tys {
+                    self.valid_inst(t, pos);
+                }
+            }
+            self.enums.insert(inst.clone(), variants.clone());
+            self.new_enums.push(EnumDef { name: inst.clone(), tparams: Vec::new(), variants, pos: dpos });
+        }
+        Type::Struct(inst)
+    }
+
+    /// The rules a type argument can break: an optional of a value that is not a reference,
+    /// a map key that is not int or str.
+    fn valid_inst(&mut self, t: &Type, pos: Pos) {
+        match t {
+            Type::Opt(e) => {
+                if !e.is_ref() && **e != Type::Err {
+                    self.error(
+                        pos,
+                        "E014",
+                        format!("optional of {} is not supported", e.show()),
+                        "optionals work for str, slices and structs; for numbers use a sentinel value or a fallible function",
+                    );
+                } else {
+                    self.valid_inst(e, pos);
+                }
+            }
+            Type::Slice(e) => self.valid_inst(e, pos),
+            Type::Map(k, v) => {
+                if !matches!(**k, Type::Int | Type::Str | Type::Err) {
+                    self.error(pos, "E014", format!("map keys must be int or str, not {}", k.show()), "use `map[str]V` or `map[int]V`");
+                }
+                self.valid_inst(v, pos);
+            }
+            Type::Fn(ps, r, _) => {
+                for p in ps {
+                    self.valid_inst(p, pos);
+                }
+                self.valid_inst(r, pos);
+            }
+            _ => {}
+        }
+    }
+
+    /// Binds type parameters by matching a type as written against the type of a value.
+    fn unify(&self, pat: &Type, act: &Type, tps: &[String], b: &mut HashMap<String, Type>) {
+        match (pat, act) {
+            (Type::Struct(n), a) if tps.contains(n) => {
+                if !b.contains_key(n) && !matches!(a, Type::NoneT | Type::EmptyList | Type::Void) && !a.has_var() && !a.has_err() {
+                    b.insert(n.clone(), a.clone());
+                }
+            }
+            (Type::Slice(p), Type::Slice(a)) | (Type::Opt(p), Type::Opt(a)) => self.unify(p, a, tps, b),
+            (Type::Opt(p), a) => self.unify(p, a, tps, b),
+            (Type::Map(pk, pv), Type::Map(ak, av)) => {
+                self.unify(pk, ak, tps, b);
+                self.unify(pv, av, tps, b);
+            }
+            (Type::Fn(pp, pr, _), Type::Fn(ap, ar, _)) if pp.len() == ap.len() => {
+                for (p, a) in pp.iter().zip(ap) {
+                    self.unify(p, a, tps, b);
+                }
+                self.unify(pr, ar, tps, b);
+            }
+            (Type::Gen(n, pargs), Type::Struct(inst)) => {
+                if let Some((g, aargs)) = self.inst_of.get(inst) {
+                    if g == n && pargs.len() == aargs.len() {
+                        for (p, a) in pargs.iter().zip(aargs) {
+                            self.unify(p, a, tps, b);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A type as written with the parameters bound so far; the others become `Var`.
+    fn subst_partial(&mut self, t: &Type, b: &HashMap<String, Type>, tps: &[String], pos: Pos) -> Type {
+        match t {
+            Type::Struct(n) if tps.contains(n) => b.get(n).cloned().unwrap_or(Type::Var(n.clone())),
+            Type::Slice(e) => Type::Slice(Box::new(self.subst_partial(e, b, tps, pos))),
+            Type::Opt(e) => Type::Opt(Box::new(self.subst_partial(e, b, tps, pos))),
+            Type::Map(k, v) => {
+                let k = self.subst_partial(k, b, tps, pos);
+                Type::Map(Box::new(k), Box::new(self.subst_partial(v, b, tps, pos)))
+            }
+            Type::Fn(ps, r, f) => {
+                let ps = ps.iter().map(|p| self.subst_partial(p, b, tps, pos)).collect();
+                Type::Fn(ps, Box::new(self.subst_partial(r, b, tps, pos)), *f)
+            }
+            Type::Gen(n, args) => {
+                let args: Vec<Type> = args.iter().map(|a| self.subst_partial(a, b, tps, pos)).collect();
+                if args.iter().any(|a| a.has_var()) {
+                    Type::Gen(n.clone(), args)
+                } else {
+                    self.instantiate(n, args, pos)
+                }
+            }
+            _ => t.clone(),
+        }
+    }
+
+    /// The instance name of generic `en` that an expected type asks for, if any.
+    fn expected_inst(&self, expect: &Option<Type>, en: &str) -> Option<String> {
+        let t = match expect {
+            Some(Type::Opt(t)) => &**t,
+            Some(t) => t,
+            None => return None,
+        };
+        match t {
+            Type::Struct(n) if self.inst_of.get(n).map_or(false, |x| x.0 == en) => Some(n.clone()),
+            _ => None,
+        }
+    }
+
+    /// Expressions that take their type from where they are used: function literals, the
+    /// variants without values of generic enums, and lists of them. In a call they are
+    /// checked after the other arguments, with the parameter type as the expected type.
+    fn deferrable(&self, e: &Expr) -> bool {
+        match &e.kind {
+            EK::Lambda(_) => true,
+            EK::Ident(n) => self.var_type(n).is_none() && self.variants.get(n).map_or(false, |v| v.2.is_empty() && self.genums.contains_key(&v.0)),
+            EK::ArrayLit(items) => items.iter().any(|i| self.deferrable(i)),
+            _ => false,
+        }
+    }
+
+    /// The type that the call of `name` expects for argument `i`, when the callee is not generic.
+    fn expect_arg(&self, name: &str, args: &[Expr], i: usize, pos: Pos) -> Option<Type> {
+        if let Some(Type::Fn(ps, _, _)) = self.var_type(name) {
+            return ps.get(i).cloned();
+        }
+        match (name, args.first().map(|a| &a.ty)) {
+            ("append" | "push", Some(Type::Slice(t))) if i == 1 => return Some((**t).clone()),
+            ("sort", Some(Type::Slice(t))) if i == 1 => return Some(Type::Fn(vec![(**t).clone(), (**t).clone()], Box::new(Type::Bool), false)),
+            _ => {}
+        }
+        if let Some((_, _, tys)) = self.variants.get(name) {
+            return tys.get(i).cloned();
+        }
+        self.sigs.get(&self.resolve(name, pos)).and_then(|s| s.params.get(i).map(|p| p.1.clone()))
+    }
+
+    /// The function an argument certainly refers to: a named function, a function literal, or
+    /// a parameter of this instance that is bound to one.
+    fn known_fn(&self, e: &Expr) -> Option<String> {
+        match &e.kind {
+            EK::FuncRef(n) | EK::Closure(n, _, _) => Some(n.clone()),
+            EK::Local(s) => self.known.get(s).cloned(),
+            _ => None,
+        }
+    }
+
+    /// A call through a parameter bound to a known function becomes a direct call.
+    fn direct(&self, k: EK, t: Type) -> (EK, Type) {
+        if let EK::CallValue(f, args) = &k {
+            if let EK::Local(s) = f.kind {
+                if let Some(target) = self.known.get(&s) {
+                    let mut args = args.clone();
+                    if self.env_fns.contains(target) {
+                        args.push((**f).clone());
+                    }
+                    return (EK::Call(target.clone(), args), t);
+                }
+            }
+        }
+        (k, t)
+    }
+
+    /// Checks a function literal. Its body becomes a function of its own; what it reads from the
+    /// functions around it is captured by value into an environment object that is created
+    /// where the literal stands. A literal that captures nothing is a plain function.
+    fn lambda(&mut self, lam: Lambda, pos: Pos, expect: Option<Type>) -> (EK, Type) {
+        let Lambda { params, ret, fallible, full, expr_body, mut body } = lam;
+        let want = match &expect {
+            Some(Type::Fn(ps, r, f)) => Some((ps.clone(), (**r).clone(), *f)),
+            _ => None,
+        };
+        let untyped = params.iter().any(|p| p.1.is_none());
+        let mut arity_ok = true;
+        if let Some((ps, _, _)) = &want {
+            if ps.len() != params.len() && untyped {
+                arity_ok = false;
+                let shape = match ps.len() {
+                    1 => "x => ...".to_string(),
+                    n => format!("({}) => ...", (0..n).map(|k| ((b'a' + k as u8) as char).to_string()).collect::<Vec<_>>().join(", ")),
+                };
+                let shown = expect.as_ref().unwrap().show();
+                self.error(pos, "E013", format!("this function literal takes {} parameter(s), but {} is expected", params.len(), shown), format!("write `{}`", shape));
+            }
+        }
+        let mut ptys = Vec::new();
+        for (i, (name, t)) in params.iter().enumerate() {
+            let ty = match t {
+                Some(t) => {
+                    let t = self.subst(t, pos);
+                    self.valid_type(&t, pos, false);
+                    t
+                }
+                None => match &want {
+                    Some((ps, _, _)) if arity_ok && !ps[i].has_var() => ps[i].clone(),
+                    Some(_) if !arity_ok => Type::Err,
+                    _ => {
+                        self.error(pos, "E018", format!("cannot infer the type of parameter '{}'", name), format!("write its type: `({} int) => ...`", name));
+                        Type::Err
+                    }
+                },
+            };
+            ptys.push(ty);
+        }
+        let (ret, fallible, infer) = if full {
+            let r = self.subst(ret.as_ref().unwrap(), pos);
+            if r != Type::Void {
+                self.valid_type(&r, pos, false);
+            }
+            (r, fallible, false)
+        } else {
+            match &want {
+                Some((_, r, f)) if !r.has_var() => (r.clone(), *f, false),
+                Some((_, _, f)) => (Type::Err, *f, true),
+                None => (Type::Err, false, true),
+            }
+        };
+        let self_name = self.binding.take();
+        let tenv = self.tenv.clone();
+        let saved = self.save_frame();
+        self.outer.push(saved);
+        self.restore_frame(Frame { scopes: vec![HashMap::new()], ret: ret.clone(), fallible, tenv, infer_ret: infer, self_name, ..Default::default() });
+        for (k, (name, _)) in params.iter().enumerate() {
+            self.declare(name, ptys[k].clone(), pos);
+        }
+        let id = self.nlambda;
+        self.nlambda += 1;
+        let lifted = format!("__lambda{}", id);
+        let env_name = format!("__env{}", id);
+        let env_slot = self.fresh();
+        self.slot_types[env_slot] = Type::Struct(env_name.clone());
+        self.env = Some((env_slot, env_name.clone()));
+        if expr_body {
+            let mut st = body.pop().unwrap();
+            let SK::Expr(e) = std::mem::replace(&mut st.kind, SK::Break) else { unreachable!() };
+            st.kind = if !infer && ret == Type::Void { SK::Expr(e) } else { SK::Return(Some(e)) };
+            self.stmt(&mut st);
+            body.push(st);
+        } else {
+            self.block_noscope(&mut body);
+        }
+        let ret = if self.infer_ret { Type::Void } else { self.ret.clone() };
+        if ret != Type::Void && ret != Type::Err && !diverges(&body) {
+            self.error(pos, "E030", format!("this function literal must return {} on every path", ret.show()), "end it with `return value`");
+        }
+        self.report_cycles();
+        let fr = self.save_frame();
+        let cur = self.outer.pop().unwrap();
+        self.restore_frame(cur);
+        let has_env = !fr.captures.is_empty();
+        let sig_params: Vec<(String, Type)> = params.iter().map(|p| p.0.clone()).zip(ptys.iter().cloned()).collect();
+        let mut fparams = sig_params.clone();
+        if has_env {
+            fparams.push(("__env".to_string(), Type::Struct(env_name.clone())));
+        }
+        self.sigs.insert(lifted.clone(), Sig { params: sig_params, ret: ret.clone(), fallible, ext: false, tparams: Vec::new() });
+        self.new_funcs.push(Func {
+            name: lifted.clone(),
+            tparams: Vec::new(),
+            params: fparams,
+            ret: ret.clone(),
+            fallible,
+            body,
+            pos,
+            is_test: false,
+            test_name: String::new(),
+            ext: None,
+            sym: lifted.clone(),
+            nslots: fr.nslots,
+            slot_types: fr.slot_types,
+            assigned: fr.assigned,
+        });
+        // A literal whose parameters could not be typed was reported already.
+        let fty = if ptys.contains(&Type::Err) { Type::Err } else { Type::Fn(ptys, Box::new(ret), fallible) };
+        if !has_env {
+            return (EK::FuncRef(lifted), fty);
+        }
+        self.env_fns.insert(lifted.clone());
+        let mut fields = vec![("__code".to_string(), Type::Int)];
+        let mut values = Vec::new();
+        for (name, t, v) in fr.captures {
+            fields.push((name, t));
+            values.push(v);
+        }
+        self.new_structs.push(StructDef { name: env_name.clone(), tparams: Vec::new(), fields, pos });
+        (EK::Closure(lifted, env_name, values), fty)
+    }
+
+    /// A call of a generic function: its type arguments come from the arguments, then from
+    /// the expected type; function literals and other deferred arguments are checked last,
+    /// with what is known by then.
+    fn generic_call(&mut self, gname: &str, mut args: Vec<Expr>, deferred: Vec<bool>, pos: Pos, fok: bool, expect: Option<Type>) -> (EK, Type) {
+        let g = self.gfuncs[gname].clone();
+        let name = plain(gname).to_string();
+        let bad = (EK::Int(0), Type::Err);
+        if g.fallible && !fok {
+            self.error(pos, "E020", format!("the error of '{}' is not handled", name), format!("add `?` to pass it up, `or default` for a fallback value, or `catch e {{ ... }}`: `{}(...)?`", name));
+        }
+        if args.len() != g.params.len() {
+            let ps: Vec<String> = g.params.iter().map(|p| format!("{} {}", p.0, p.1.show())).collect();
+            self.error(pos, "E013", format!("{} takes {} argument(s), got {}", name, g.params.len(), args.len()), format!("signature: fn {}[{}]({})", name, g.tparams.join(", "), ps.join(", ")));
+            return bad;
+        }
+        let tps = g.tparams.clone();
+        let mut b = HashMap::new();
+        for (i, a) in args.iter().enumerate() {
+            if !deferred[i] {
+                self.unify(&g.params[i].1, &a.ty, &tps, &mut b);
+            }
+        }
+        if let Some(x) = &expect {
+            self.unify(&g.ret, x, &tps, &mut b);
+        }
+        for i in 0..args.len() {
+            if deferred[i] {
+                self.expect = Some(self.subst_partial(&g.params[i].1, &b, &tps, pos));
+                self.expr(&mut args[i]);
+                let t = args[i].ty.clone();
+                self.unify(&g.params[i].1, &t, &tps, &mut b);
+            }
+        }
+        let missing: Vec<String> = tps.iter().filter(|t| !b.contains_key(*t)).cloned().collect();
+        if !missing.is_empty() {
+            if args.iter().any(|a| a.ty.has_err()) {
+                return bad;
+            }
+            let r = self.subst_partial(&g.ret, &b, &tps, pos);
+            self.error(pos, "E018", format!("cannot infer {} for '{}'", missing.join(", "), name), format!("declare the result with its type: `var x {} = {}(...)`", r.show(), name));
+            return bad;
+        }
+        let ptys: Vec<Type> = g.params.iter().map(|p| self.subst_with(&p.1, &b, pos)).collect();
+        let ret = self.subst_with(&g.ret, &b, pos);
+        for t in ptys.iter().chain(std::iter::once(&ret)) {
+            self.valid_inst(t, pos);
+        }
+        let mut out = Vec::new();
+        for (k, mut a) in args.into_iter().enumerate() {
+            lit_to_float(&mut a, &ptys[k]);
+            self.want(&a, &ptys[k], &format!("argument '{}' of {}", g.params[k].0, name));
+            out.push(a);
+        }
+        let known: Vec<Option<String>> = out.iter().enumerate().map(|(k, a)| if matches!(ptys[k], Type::Fn(..)) && !assigns(&g.body, &g.params[k].0) { self.known_fn(a) } else { None }).collect();
+        let inst = self.instance(gname, &g, b, &ptys, &ret, known, pos);
+        (EK::Call(inst, out), ret)
+    }
+
+    /// A generic function used as a value where a function type is expected.
+    fn generic_ref(&mut self, gname: &str, pos: Pos, expect: Option<Type>) -> (EK, Type) {
+        let g = self.gfuncs[gname].clone();
+        let tps = g.tparams.clone();
+        let mut b = HashMap::new();
+        if let Some(x) = &expect {
+            let pat = Type::Fn(g.params.iter().map(|p| p.1.clone()).collect(), Box::new(g.ret.clone()), g.fallible);
+            self.unify(&pat, x, &tps, &mut b);
+        }
+        if tps.iter().any(|t| !b.contains_key(t)) {
+            let n = plain(gname);
+            self.error(pos, "E018", format!("cannot infer the types of '{}' used as a value", n), format!("use it where its function type is known, or wrap it: `x => {}(x)`", n));
+            return (EK::Int(0), Type::Err);
+        }
+        let ptys: Vec<Type> = g.params.iter().map(|p| self.subst_with(&p.1, &b, pos)).collect();
+        let ret = self.subst_with(&g.ret, &b, pos);
+        let n = ptys.len();
+        let inst = self.instance(gname, &g, b, &ptys, &ret, vec![None; n], pos);
+        (EK::FuncRef(inst), Type::Fn(ptys, Box::new(ret), g.fallible))
+    }
+
+    /// The instance of generic function `gname` for these type arguments and known function
+    /// arguments, queued for checking on first use.
+    fn instance(&mut self, gname: &str, g: &Func, tenv: HashMap<String, Type>, ptys: &[Type], ret: &Type, known: Vec<Option<String>>, pos: Pos) -> String {
+        let targs: Vec<String> = g.tparams.iter().map(|t| tenv[t].show()).collect();
+        let mut name = format!("{}[{}]", gname, targs.join(", "));
+        if known.iter().any(|k| k.is_some()) {
+            let ks: Vec<&str> = known.iter().map(|k| k.as_deref().unwrap_or("_")).collect();
+            name.push_str(&format!("({})", ks.join(", ")));
+        }
+        if self.sigs.contains_key(&name) {
+            return name;
+        }
+        if self.depth >= 50 {
+            self.error(pos, "E018", format!("too many nested instances of '{}'", plain(gname)), "a generic function must not call itself with larger and larger types");
+            return name;
+        }
+        let mut f = g.clone();
+        f.name = name.clone();
+        f.tparams.clear();
+        for (k, p) in f.params.iter_mut().enumerate() {
+            p.1 = ptys[k].clone();
+        }
+        f.ret = ret.clone();
+        self.sigs.insert(name.clone(), Sig { params: f.params.clone(), ret: ret.clone(), fallible: f.fallible, ext: false, tparams: Vec::new() });
+        let known: HashMap<usize, String> = known.into_iter().enumerate().filter_map(|(k, x)| x.map(|x| (k, x))).collect();
+        self.pending.push(Pending { func: f, tenv, known, depth: self.depth + 1, ret_text: g.ret.show() });
+        name
+    }
+
+    /// A variant with values of a generic enum: its type arguments come from the values and
+    /// the expected type.
+    #[allow(clippy::too_many_arguments)]
+    fn generic_variant(&mut self, vname: &str, en: &str, tag: usize, tys: Vec<Type>, mut args: Vec<Expr>, deferred: Vec<bool>, pos: Pos, expect: Option<Type>) -> (EK, Type) {
+        let bad = (EK::Int(0), Type::Err);
+        if args.len() != tys.len() {
+            let shape: Vec<String> = tys.iter().map(|t| t.show()).collect();
+            let form = if tys.is_empty() { format!("`{}` without parentheses", vname) } else { format!("`{}({})`", vname, shape.join(", ")) };
+            self.error(pos, "E013", format!("variant '{}' carries {} value(s), got {}", vname, tys.len(), args.len()), format!("write {}", form));
+            return bad;
+        }
+        let tps = self.genums[en].tparams.clone();
+        let mut b = HashMap::new();
+        for (i, a) in args.iter().enumerate() {
+            if !deferred[i] {
+                self.unify(&tys[i], &a.ty, &tps, &mut b);
+            }
+        }
+        if let Some(inst) = self.expected_inst(&expect, en) {
+            let pat = Type::Gen(en.to_string(), tps.iter().map(|t| Type::Struct(t.clone())).collect());
+            self.unify(&pat, &Type::Struct(inst), &tps, &mut b);
+        }
+        for i in 0..args.len() {
+            if deferred[i] {
+                self.expect = Some(self.subst_partial(&tys[i], &b, &tps, pos));
+                self.expr(&mut args[i]);
+                let t = args[i].ty.clone();
+                self.unify(&tys[i], &t, &tps, &mut b);
+            }
+        }
+        let missing: Vec<String> = tps.iter().filter(|t| !b.contains_key(*t)).cloned().collect();
+        if !missing.is_empty() {
+            if args.iter().any(|a| a.ty.has_err()) {
+                return bad;
+            }
+            self.error(pos, "E018", format!("cannot infer {} for '{}'", missing.join(", "), vname), format!("give the value its type: `var x {}[{}] = {}(...)`", en, tps.join(", "), vname));
+            return bad;
+        }
+        let targs: Vec<Type> = tps.iter().map(|t| b[t].clone()).collect();
+        let Type::Struct(inst) = self.instantiate(en, targs, pos) else { return bad };
+        let ptys = self.enums[&inst][tag].1.clone();
+        for (a, t) in args.iter_mut().zip(ptys.iter()) {
+            lit_to_float(a, t);
+            self.want(a, t, &format!("value of variant {}", vname));
+        }
+        (EK::EnumLit(tag, args), Type::Struct(inst))
+    }
+
+    /// A literal of a generic struct: the type arguments come from the field values and the
+    /// expected type.
+    fn generic_struct_lit(&mut self, name: String, mut fields: Vec<(String, usize, Expr)>, pos: Pos, expect: Option<Type>) -> (EK, Type) {
+        let def = self.gstructs[&name].clone();
+        let tps = def.tparams.clone();
+        let pat_of = |f: &str| def.fields.iter().find(|x| x.0 == f).map(|x| x.1.clone());
+        let deferred: Vec<bool> = fields.iter().map(|f| self.deferrable(&f.2)).collect();
+        for (k, f) in fields.iter_mut().enumerate() {
+            if !deferred[k] {
+                self.expr(&mut f.2);
+            }
+        }
+        let mut b = HashMap::new();
+        for (k, f) in fields.iter().enumerate() {
+            if let (false, Some(p)) = (deferred[k], pat_of(&f.0)) {
+                self.unify(&p, &f.2.ty, &tps, &mut b);
+            }
+        }
+        if let Some(inst) = self.expected_inst(&expect, &name) {
+            let pat = Type::Gen(name.clone(), tps.iter().map(|t| Type::Struct(t.clone())).collect());
+            self.unify(&pat, &Type::Struct(inst), &tps, &mut b);
+        }
+        for k in 0..fields.len() {
+            if deferred[k] {
+                self.expect = match pat_of(&fields[k].0) {
+                    Some(p) => Some(self.subst_partial(&p, &b, &tps, pos)),
+                    None => None,
+                };
+                self.expr(&mut fields[k].2);
+                if let Some(p) = pat_of(&fields[k].0) {
+                    let t = fields[k].2.ty.clone();
+                    self.unify(&p, &t, &tps, &mut b);
+                }
+            }
+        }
+        let missing: Vec<String> = tps.iter().filter(|t| !b.contains_key(*t)).cloned().collect();
+        if !missing.is_empty() {
+            if fields.iter().any(|f| f.2.ty.has_err()) {
+                return (EK::Int(0), Type::Err);
+            }
+            self.error(pos, "E018", format!("cannot infer {} for '{}'", missing.join(", "), name), format!("write them: `{}[{}]{{...}}`", name, tps.join(", ")));
+            return (EK::Int(0), Type::Err);
+        }
+        let targs: Vec<Type> = tps.iter().map(|t| b[t].clone()).collect();
+        match self.instantiate(&name, targs, pos) {
+            Type::Struct(inst) => self.struct_lit(inst, fields, pos, true),
+            _ => (EK::Int(0), Type::Err),
+        }
+    }
+
     fn error(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>, fix: impl Into<String>) {
         let d = Diag::new(pos, code, msg, fix);
         // A node checked twice (the target of `x += v`, the list of a statement `append(xs, v)`)
@@ -347,6 +1297,9 @@ impl Checker {
                 self.valid_type(e, pos, false)
             }
             Type::Opt(e) => {
+                if **e == Type::Err {
+                    return;
+                }
                 if !e.is_ref() {
                     self.error(
                         pos,
@@ -481,16 +1434,16 @@ impl Checker {
             return;
         }
         // Remember which local ends up stored inside which, for the cycle check.
-        if n.starts_with("__append") && a.len() == 2 {
-            if let (Some(holder), Some(held)) = (base_local(&a[0]), local_of(&a[1])) {
-                self.edges.push((holder, held, pos));
-            }
-        }
+        let holder = if n.starts_with("__append") && a.len() == 2 { base_local(&a[0]) } else { None };
+        let value = if holder.is_some() { Some(a[1].clone()) } else { None };
         if let EK::Local(slot) = a[0].kind {
             self.touched.push(slot);
         }
         *n = form.to_string();
         e.ty = Type::Void;
+        if let Some(v) = value {
+            self.store_edges(holder, &v, pos);
+        }
     }
 
     fn block(&mut self, body: &mut Vec<Stmt>) {
@@ -514,10 +1467,16 @@ impl Checker {
         let pos = s.pos;
         match &mut s.kind {
             SK::Let(name, annot, e, slot) => {
+                // The declared type is resolved first: the value may take its type from it.
+                let annot = annot.as_ref().map(|t| self.subst(t, pos));
+                self.expect = annot.clone();
+                if matches!(e.kind, EK::Lambda(_)) {
+                    self.binding = Some(name.clone());
+                }
                 self.expr(e);
+                self.binding = None;
                 let ty = match annot {
                     Some(t) => {
-                        let t = t.clone();
                         self.valid_type(&t, pos, false);
                         lit_to_float(e, &t);
                         self.want(e, &t, &format!("value of '{}'", name));
@@ -541,8 +1500,9 @@ impl Checker {
                 };
                 *slot = self.declare(name, ty, pos);
                 let held: Vec<usize> = match &e.kind {
-                    EK::StructLit(_, fields) => fields.iter().filter_map(|f| local_of(&f.2)).collect(),
-                    EK::EnumLit(_, items) | EK::ArrayLit(items) => items.iter().filter_map(local_of).collect(),
+                    EK::StructLit(_, fields) => fields.iter().flat_map(|f| held_locals(&f.2)).collect(),
+                    EK::EnumLit(_, items) | EK::ArrayLit(items) => items.iter().flat_map(held_locals).collect(),
+                    EK::Closure(_, _, vals) => vals.iter().filter_map(local_of).collect(),
                     _ => Vec::new(),
                 };
                 for b in held {
@@ -553,15 +1513,32 @@ impl Checker {
                 if has_call(target) && matches!(&e.kind, EK::Binary(_, l, _) if has_call(l)) {
                     self.error(pos, "E019", "compound assignment target contains a call", "store the call result in a variable first");
                 }
-                self.expr(e);
-                let is_const = matches!(&target.kind, EK::Ident(n) if self.lookup(n).is_none() && self.consts.contains_key(n));
+                // A function literal or a variant of a generic enum takes its type from the
+                // target, which is then checked first.
+                let mut late = self.deferrable(e);
+                if !late {
+                    self.expr(e);
+                }
+                let is_const = matches!(&target.kind, EK::Ident(n) if self.var_type(n).is_none() && self.consts.contains_key(n));
                 if is_const {
+                    if late {
+                        self.expr(e);
+                    }
                     self.error(pos, "E019", "cannot assign to a const", "use a local variable");
                     return;
                 }
+                let tname = match &target.kind {
+                    EK::Ident(n) => Some(n.clone()),
+                    _ => None,
+                };
                 match &mut target.kind {
                     EK::Ident(_) | EK::Field(..) => {
                         self.expr(target);
+                        if late {
+                            self.expect = Some(target.ty.clone());
+                            self.expr(e);
+                            late = false;
+                        }
                         // `xs = append(xs, v)` stores the list where it already is. Only the
                         // call remains, in its statement form, and `xs` is not assigned.
                         if let EK::Call(n, a) = &e.kind {
@@ -575,21 +1552,50 @@ impl Checker {
                                 return;
                             }
                         }
+                        // A function literal keeps the values it captured: they cannot change.
+                        if let Some(n) = &tname {
+                            if self.lookup(n).is_none() && self.var_type(n).is_some() {
+                                self.error(
+                                    pos,
+                                    "E019",
+                                    format!("cannot assign to '{}' inside a function literal: the literal has a copy of it, taken when it was created", n),
+                                    "keep the value in a struct field or a list, which the literal shares, or return the new value",
+                                );
+                            }
+                        }
                         if let EK::Local(slot) = target.kind {
+                            if self.captured.contains(&slot) {
+                                let n = self.slot_names[slot].clone();
+                                self.error(
+                                    pos,
+                                    "E019",
+                                    format!("cannot assign to '{}' after a function literal captured it: the literal keeps the value it had", n),
+                                    "assign it before the literal, or keep the value in a struct field or a list, which the literal shares",
+                                );
+                            }
                             self.assigned.push(slot);
                         }
                     }
                     EK::Index(obj, idx) => {
                         let ot = self.expr(obj);
                         self.expr(idx);
+                        if late {
+                            self.expect = match &ot {
+                                Type::Map(_, v) => Some((**v).clone()),
+                                Type::Slice(t) => Some((**t).clone()),
+                                _ => None,
+                            };
+                            self.expr(e);
+                            late = false;
+                        }
                         match ot {
                             Type::Map(k, v) => {
                                 self.want(idx, &k, "map key");
                                 lit_to_float(e, &v);
                                 self.want(e, &v, "assigned value");
-                                if let (Some(a), Some(b)) = (base_local(obj), local_of(e)) {
-                                    self.edges.push((a, b, pos));
-                                }
+                                let holder = base_local(obj);
+                                let value = e.clone();
+                                self.store_edges(holder, &value, pos);
                                 let args = vec![(**obj).clone(), (**idx).clone(), e.clone()];
                                 s.kind = SK::Expr(call("__map_set", args, Type::Void, pos));
                                 return;
@@ -610,16 +1616,22 @@ impl Checker {
                         }
                     }
                     _ => {
+                        if late {
+                            self.expr(e);
+                        }
                         self.error(pos, "E019", "cannot assign to this expression", "assign to a variable, a field or an element");
                         return;
                     }
+                }
+                if late {
+                    self.expr(e);
                 }
                 let t = target.ty.clone();
                 lit_to_float(e, &t);
                 self.want(e, &t, "assigned value");
                 // Remember which local ends up stored inside which, for the cycle check.
                 let appended = match &e.kind {
-                    EK::Call(n, a) if n.starts_with("__append") && a.len() == 2 => local_of(&a[1]),
+                    EK::Call(n, a) if n.starts_with("__append") && a.len() == 2 => Some(a[1].clone()),
                     _ => None,
                 };
                 let holder = match &target.kind {
@@ -627,9 +1639,8 @@ impl Checker {
                     EK::Local(slot) if appended.is_some() => Some(*slot),
                     _ => None,
                 };
-                if let (Some(a), Some(b)) = (holder, appended.or_else(|| local_of(e))) {
-                    self.edges.push((a, b, pos));
-                }
+                let value = appended.unwrap_or_else(|| e.clone());
+                self.store_edges(holder, &value, pos);
             }
             SK::If(c, a, b) => {
                 self.cond(c);
@@ -738,7 +1749,31 @@ impl Checker {
                             let inner = std::mem::replace(e, int(0, pos));
                             *e = Expr::new(EK::Try(Box::new(inner)), pos);
                         }
+                        if !self.infer_ret && ret != Type::Void {
+                            self.expect = Some(ret.clone());
+                        }
                         self.expr(e);
+                        if self.infer_ret {
+                            // An arrow literal returns the type of its first returned value.
+                            self.infer_ret = false;
+                            match e.ty.clone() {
+                                Type::Void => {
+                                    // The body is a call that returns nothing.
+                                    self.ret = Type::Void;
+                                    let v = std::mem::replace(e, int(0, pos));
+                                    s.kind = SK::Expr(v);
+                                    if let SK::Expr(v) = &mut s.kind {
+                                        self.act_in_place(v, pos);
+                                    }
+                                }
+                                Type::NoneT | Type::EmptyList => {
+                                    self.error(pos, "E018", "cannot infer the result type of this function literal", "write the literal with its types: `fn(x int) ?T { ... }`");
+                                    self.ret = Type::Err;
+                                }
+                                t => self.ret = t,
+                            }
+                            return;
+                        }
                         if ret == Type::Void {
                             self.error(pos, "E012", "this function returns nothing", "declare a return type: `fn f() int`");
                         } else {
@@ -747,7 +1782,10 @@ impl Checker {
                         }
                     }
                     None => {
-                        if ret != Type::Void {
+                        if self.infer_ret {
+                            self.infer_ret = false;
+                            self.ret = Type::Void;
+                        } else if ret != Type::Void {
                             self.error(pos, "E012", format!("missing return value of type {}", ret.show()), "write `return value`");
                         }
                     }
@@ -898,9 +1936,10 @@ impl Checker {
     fn expr(&mut self, e: &mut Expr) -> Type {
         let fok = std::mem::replace(&mut self.fok, false);
         let discard = std::mem::replace(&mut self.discard, false);
+        let expect = self.expect.take();
         let pos = e.pos;
         let kind = std::mem::replace(&mut e.kind, EK::None);
-        let (k, t) = self.expr_kind(kind, pos, fok, &e.ty, discard);
+        let (k, t) = self.expr_kind(kind, pos, fok, &e.ty, discard, expect);
         e.kind = k;
         e.ty = t.clone();
         t
@@ -981,7 +2020,7 @@ impl Checker {
         }
     }
 
-    fn expr_kind(&mut self, kind: EK, pos: Pos, fok: bool, old_ty: &Type, discard: bool) -> (EK, Type) {
+    fn expr_kind(&mut self, kind: EK, pos: Pos, fok: bool, old_ty: &Type, discard: bool, expect: Option<Type>) -> (EK, Type) {
         match kind {
             EK::Int(v) => (EK::Int(v), Type::Int),
             EK::Float(v) => (EK::Float(v), Type::Float),
@@ -1001,8 +2040,8 @@ impl Checker {
                 (acc.unwrap().kind, Type::Str)
             }
             EK::Ident(name) => {
-                if let Some((slot, ty)) = self.lookup(&name) {
-                    return (EK::Local(slot), ty);
+                if let Some(r) = self.lookup_var(&name, pos) {
+                    return r;
                 }
                 if let Some(c) = self.consts.get(&name) {
                     return (c.kind.clone(), c.ty.clone());
@@ -1011,6 +2050,15 @@ impl Checker {
                     return (EK::Global(*i), ty.clone());
                 }
                 if let Some((en, tag, tys)) = self.variants.get(&name).cloned() {
+                    if tys.is_empty() && self.genums.contains_key(&en) {
+                        // A variant without values of a generic enum takes its type arguments from where it is used.
+                        if let Some(inst) = self.expected_inst(&expect, &en) {
+                            return (EK::EnumLit(tag, Vec::new()), Type::Struct(inst));
+                        }
+                        let tps = self.genums[&en].tparams.join(", ");
+                        self.error(pos, "E018", format!("cannot infer the type of '{}'", name), format!("give it a type: `var x {}[{}] = {}`", en, tps, name));
+                        return (EK::Int(0), Type::Err);
+                    }
                     if tys.is_empty() {
                         return (EK::EnumLit(tag, Vec::new()), Type::Struct(en));
                     }
@@ -1021,15 +2069,20 @@ impl Checker {
                 // A function named without a call is a value of its function type.
                 let fname = self.resolve(&name, pos);
                 if let Some(sig) = self.sigs.get(&fname).cloned() {
+                    if !sig.ext && !fname.starts_with("__") && !sig.tparams.is_empty() {
+                        return self.generic_ref(&fname, pos, expect);
+                    }
                     if !sig.ext && !fname.starts_with("__") {
                         let ret = if sig.ret == Type::I32 { Type::Int } else { sig.ret.clone() };
                         let params = sig.params.iter().map(|p| p.1.clone()).collect();
                         return (EK::FuncRef(fname), Type::Fn(params, Box::new(ret), sig.fallible));
                     }
                 }
-                let mut names: Vec<String> = self.scopes.iter().flat_map(|s| s.keys().cloned()).collect();
+                let mut names = self.visible_names();
                 names.extend(self.consts.keys().cloned());
-                let fix = if name == "None" || name == "nullptr" || name == "undefined" {
+                let fix = if self.is_self_name(&name) {
+                    format!("a function literal cannot call itself; write a named function `fn {}(...)` instead", name)
+                } else if name == "None" || name == "nullptr" || name == "undefined" {
                     "the empty optional is `none`".to_string()
                 } else if self.sigs.contains_key(&name) {
                     format!("'{}' is a function; call it: `{}(...)`", name, name)
@@ -1042,18 +2095,27 @@ impl Checker {
                 self.error(pos, "E010", format!("unknown name '{}'", name), fix);
                 (EK::Int(0), Type::Err)
             }
-            EK::Call(name, args) => self.call(name, args, pos, fok),
+            EK::Call(name, args) => self.call(name, args, pos, fok, expect),
+            EK::Lambda(lam) => self.lambda(*lam, pos, expect),
+            EK::GenLit(t, fields) => match self.subst(&t, pos) {
+                Type::Struct(n) if self.structs.contains_key(&n) || !self.enums.contains_key(&n) => self.struct_lit(n, fields, pos, false),
+                Type::Struct(n) => {
+                    self.error(pos, "E014", format!("'{}' is an enum, not a struct", n), "write one of its variants");
+                    (EK::Int(0), Type::Err)
+                }
+                _ => (EK::Int(0), Type::Err),
+            },
             EK::MethodCall(recv, name, args) => {
                 // `Enum.Variant(x)` is the variant; anything else is `name(recv, args...)`.
                 if let EK::Ident(n) = &recv.kind {
-                    if self.lookup(n).is_none() && self.enums.contains_key(n) {
-                        return self.call(name, args, pos, fok);
+                    if self.var_type(n).is_none() && (self.enums.contains_key(n) || self.genums.contains_key(n)) {
+                        return self.call(name, args, pos, fok, expect);
                     }
                 }
                 // `obj.handler(x)` calls a function stored in a field.
                 let field_fn = match &recv.kind {
-                    EK::Ident(n) => match self.lookup(n) {
-                        Some((_, Type::Struct(sn))) => self.structs.get(&sn).map_or(false, |fs| fs.iter().any(|f| f.0 == name && matches!(f.1, Type::Fn(..)))),
+                    EK::Ident(n) => match self.var_type(n) {
+                        Some(Type::Struct(sn)) => self.structs.get(&sn).map_or(false, |fs| fs.iter().any(|f| f.0 == name && matches!(f.1, Type::Fn(..)))),
                         _ => false,
                     },
                     _ => false,
@@ -1061,17 +2123,25 @@ impl Checker {
                 if field_fn {
                     let mut callee = Expr::new(EK::Field(recv, name, 0), pos);
                     self.expr(&mut callee);
+                    let ps = match &callee.ty {
+                        Type::Fn(ps, _, _) => ps.clone(),
+                        _ => Vec::new(),
+                    };
                     let mut args = args;
-                    for a in args.iter_mut() {
+                    for (i, a) in args.iter_mut().enumerate() {
+                        if self.deferrable(a) {
+                            self.expect = ps.get(i).cloned();
+                        }
                         self.expr(a);
                     }
                     return self.call_value(callee, args, pos, fok);
                 }
                 let mut all = vec![*recv];
                 all.extend(args);
-                self.call(name, all, pos, fok)
+                self.call(name, all, pos, fok, expect)
             }
             EK::Make(t, mut n) => {
+                let t = self.subst(&t, pos);
                 self.valid_type(&t, pos, false);
                 self.expr(&mut n);
                 self.want(&n, &Type::Int, "length");
@@ -1102,8 +2172,8 @@ impl Checker {
             EK::Field(mut obj, name, _) => {
                 // `Enum.Variant` names the variant.
                 if let EK::Ident(n) = &obj.kind {
-                    if self.lookup(n).is_none() && self.enums.contains_key(n) {
-                        return self.expr_kind(EK::Ident(name), pos, fok, old_ty, discard);
+                    if self.var_type(n).is_none() && (self.enums.contains_key(n) || self.genums.contains_key(n)) {
+                        return self.expr_kind(EK::Ident(name), pos, fok, old_ty, discard, expect);
                     }
                 }
                 let t = self.expr(&mut obj);
@@ -1184,7 +2254,131 @@ impl Checker {
                 };
                 (EK::Call(f.into(), vec![*obj, *lo, hi, here]), t)
             }
-            EK::StructLit(name, mut fields) => {
+            EK::StructLit(name, fields) => {
+                if self.gstructs.contains_key(&name) {
+                    return self.generic_struct_lit(name, fields, pos, expect);
+                }
+                self.struct_lit(name, fields, pos, false)
+            }
+            EK::ArrayLit(mut items) => {
+                if items.is_empty() {
+                    return (EK::ArrayLit(items), Type::EmptyList);
+                }
+                let mut want_elem = match &expect {
+                    Some(Type::Slice(t)) => Some((**t).clone()),
+                    _ => None,
+                };
+                // A list that starts with a function literal takes its element type from the
+                // first element that has a type of its own.
+                let mut first = None;
+                if want_elem.is_none() && self.deferrable(&items[0]) {
+                    if let Some(j) = items.iter().position(|i| !self.deferrable(i)) {
+                        self.expr(&mut items[j]);
+                        want_elem = Some(items[j].ty.clone());
+                        first = Some(j);
+                    }
+                }
+                let mut elem = Type::Err;
+                for (i, e) in items.iter_mut().enumerate() {
+                    self.expect = if i == 0 { want_elem.clone() } else { want_elem.clone().or_else(|| Some(elem.clone())) };
+                    if first != Some(i) {
+                        self.expr(e);
+                    }
+                    self.expect = None;
+                    if i == 0 {
+                        elem = e.ty.clone();
+                        if elem == Type::NoneT || elem == Type::Void {
+                            self.error(e.pos, "E018", "cannot infer the element type", "start from `make([]?Type, 0)` and append");
+                            elem = Type::Err;
+                        }
+                    } else {
+                        let t = elem.clone();
+                        lit_to_float(e, &t);
+                        self.want(e, &t, "list element");
+                    }
+                }
+                (EK::ArrayLit(items), Type::Slice(Box::new(elem)))
+            }
+            EK::Unary(op, mut e) => {
+                self.expr(&mut e);
+                if op == "-" && e.ty == Type::Float {
+                    return (EK::Unary(op, e), Type::Float);
+                }
+                let t = if op == "-" { Type::Int } else { Type::Bool };
+                self.want(&e, &t, if op == "-" { "operand of '-'" } else { "operand of '!'" });
+                (EK::Unary(op, e), t)
+            }
+            EK::Binary(op, mut l, mut r) => {
+                let lt = self.expr(&mut l);
+                if self.deferrable(&r) {
+                    self.expect = Some(lt.clone());
+                }
+                let rt = self.expr(&mut r);
+                self.binary(op, l, r, lt, rt, pos)
+            }
+            EK::Try(mut inner) => {
+                self.fok = true;
+                let t = self.expr(&mut inner);
+                if matches!(t, Type::Opt(_)) {
+                    self.error(pos, "E020", "'?' is for errors, and this value is an optional", "unwrap it with `if v := value { ... }` or `value or default`");
+                } else if t != Type::Err && !self.is_fallible_call(&inner) {
+                    self.error(pos, "E020", "'?' applies only to a call of a fallible function", "remove the '?'");
+                } else if !self.fallible {
+                    self.error(
+                        pos,
+                        "E021",
+                        "'?' needs a fallible function around it",
+                        "mark this function's return type with '!' (for example `fn main() !`), or handle the error with `or default` / `catch e { }`",
+                    );
+                }
+                (EK::Try(inner), t)
+            }
+            EK::Catch(mut inner, name, _, mut body) => {
+                self.fok = true;
+                let t = self.expr(&mut inner);
+                if t != Type::Err && !self.is_fallible_call(&inner) {
+                    self.error(pos, "E020", "`catch` applies only to a call of a fallible function", "remove the catch block");
+                }
+                self.scopes.push(HashMap::new());
+                let slot = self.declare(&name, Type::Str, pos);
+                self.block_noscope(&mut body);
+                self.scopes.pop();
+                // The block may finish with an expression of the call's type, which becomes the value.
+                if let Some(SK::Expr(v)) = body.last_mut().map(|s| &mut s.kind) {
+                    lit_to_float(v, &t);
+                }
+                let yields = matches!(body.last().map(|s| &s.kind), Some(SK::Expr(v)) if v.ty != Type::Void && self.assignable(v, &t));
+                if t != Type::Void && t != Type::Err && !discard && !yields && !diverges(&body) {
+                    self.error(
+                        pos,
+                        "E023",
+                        format!("this catch block must end with a value of type {}, or leave with return, fail, break, continue or exit(code)", t.show()),
+                        "for a plain fallback write `call() or default`; to keep the error text, assign it to a variable declared before the call",
+                    );
+                }
+                (EK::Catch(inner, name, slot, body), t)
+            }
+            EK::Or(mut inner, mut d, _) => {
+                self.fok = true;
+                let t = self.expr(&mut inner);
+                if self.deferrable(&d) {
+                    self.expect = Some(match &t {
+                        Type::Opt(u) => (**u).clone(),
+                        t => t.clone(),
+                    });
+                }
+                self.expr(&mut d);
+                self.or_tail(inner, d, t, pos)
+            }
+            // Nodes produced by this pass are already typed.
+            k => (k, old_ty.clone()),
+        }
+    }
+
+    /// A struct literal of a known struct. With `checked`, the field values are already checked.
+    fn struct_lit(&mut self, name: String, mut fields: Vec<(String, usize, Expr)>, pos: Pos, checked: bool) -> (EK, Type) {
+        {
+            {
                 let Some(def) = self.structs.get(&name).cloned() else {
                     let fix = match nearest(&name, self.structs.keys()) {
                         Some(s) => format!("did you mean `{}`?", s),
@@ -1194,7 +2388,10 @@ impl Checker {
                     return (EK::Int(0), Type::Err);
                 };
                 for (fname, idx, e) in fields.iter_mut() {
-                    self.expr(e);
+                    if !checked {
+                        self.expect = def.iter().find(|f| f.0 == *fname).map(|f| f.1.clone());
+                        self.expr(e);
+                    }
                     match def.iter().position(|f| f.0 == *fname) {
                         Some(i) => {
                             *idx = i;
@@ -1247,216 +2444,140 @@ impl Checker {
                 }
                 (EK::StructLit(name.clone(), fields), Type::Struct(name))
             }
-            EK::ArrayLit(mut items) => {
-                if items.is_empty() {
-                    return (EK::ArrayLit(items), Type::EmptyList);
+        }
+    }
+
+    fn binary(&mut self, op: &'static str, mut l: Box<Expr>, mut r: Box<Expr>, lt: Type, rt: Type, pos: Pos) -> (EK, Type) {
+        if lt == Type::Err || rt == Type::Err {
+            let t = if matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||") { Type::Bool } else { Type::Err };
+            return (EK::Binary(op, l, r), t);
+        }
+        if lt == Type::Float {
+            lit_to_float(&mut r, &Type::Float);
+        }
+        if rt == Type::Float {
+            lit_to_float(&mut l, &Type::Float);
+        }
+        let (lt, rt) = (l.ty.clone(), r.ty.clone());
+        if (lt == Type::Float || rt == Type::Float) && lt != Type::Str && rt != Type::Str {
+            let cmp = matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=");
+            let out = if cmp { Type::Bool } else { Type::Float };
+            if lt != rt {
+                self.error(pos, "E012", format!("cannot mix {} and {} in '{}'", lt.show(), rt.show(), op), "convert one side with `float(x)` or `int(x)`");
+            } else if !cmp && !matches!(op, "+" | "-" | "*" | "/") {
+                self.error(pos, "E012", format!("operator '{}' does not work on float", op), "floats support + - * / and comparisons");
+            }
+            return (EK::Binary(op, l, r), out);
+        }
+        if matches!(op, "==" | "!=") && lt == rt {
+            if let Type::Struct(n) = &lt {
+                if let Some(vs) = self.enums.get(n) {
+                    if vs.iter().all(|v| v.1.is_empty()) {
+                        // Variants without values compare by tag.
+                        let (lp, rp) = (l.pos, r.pos);
+                        let a = Expr::typed(EK::Len(l), lp, Type::Int);
+                        let b = Expr::typed(EK::Len(r), rp, Type::Int);
+                        return (EK::Binary(op, Box::new(a), Box::new(b)), Type::Bool);
+                    }
                 }
-                let mut elem = Type::Err;
-                for (i, e) in items.iter_mut().enumerate() {
-                    self.expr(e);
-                    if i == 0 {
-                        elem = e.ty.clone();
-                        if elem == Type::NoneT || elem == Type::Void {
-                            self.error(e.pos, "E018", "cannot infer the element type", "start from `make([]?Type, 0)` and append");
-                            elem = Type::Err;
-                        }
+            }
+        }
+        match op {
+            "+" if lt == Type::Str && rt == Type::Str => (EK::Call("__concat".into(), vec![*l, *r]), Type::Str),
+            "+" if lt == Type::Str || rt == Type::Str => {
+                // Text plus any value joins their text forms.
+                let a = self.to_str(*l);
+                let b = self.to_str(*r);
+                (EK::Call("__concat".into(), vec![a, b]), Type::Str)
+            }
+            "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" => {
+                self.want(&l, &Type::Int, &format!("left operand of '{}'", op));
+                self.want(&r, &Type::Int, &format!("right operand of '{}'", op));
+                (EK::Binary(op, l, r), Type::Int)
+            }
+            "==" | "!=" => {
+                let ok_opt = (matches!(lt, Type::Opt(_)) && rt == Type::NoneT) || (matches!(rt, Type::Opt(_)) && lt == Type::NoneT);
+                if lt == Type::Str && rt == Type::Str {
+                    let eq = call("__streq", vec![*l, *r], Type::Bool, pos);
+                    if op == "==" {
+                        (eq.kind, Type::Bool)
                     } else {
-                        let t = elem.clone();
-                        lit_to_float(e, &t);
-                        self.want(e, &t, "list element");
+                        (EK::Unary("!", Box::new(eq)), Type::Bool)
                     }
-                }
-                (EK::ArrayLit(items), Type::Slice(Box::new(elem)))
-            }
-            EK::Unary(op, mut e) => {
-                self.expr(&mut e);
-                if op == "-" && e.ty == Type::Float {
-                    return (EK::Unary(op, e), Type::Float);
-                }
-                let t = if op == "-" { Type::Int } else { Type::Bool };
-                self.want(&e, &t, if op == "-" { "operand of '-'" } else { "operand of '!'" });
-                (EK::Unary(op, e), t)
-            }
-            EK::Binary(op, mut l, mut r) => {
-                let lt = self.expr(&mut l);
-                let rt = self.expr(&mut r);
-                if lt == Type::Err || rt == Type::Err {
-                    let t = if matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||") { Type::Bool } else { Type::Err };
-                    return (EK::Binary(op, l, r), t);
-                }
-                if lt == Type::Float {
-                    lit_to_float(&mut r, &Type::Float);
-                }
-                if rt == Type::Float {
-                    lit_to_float(&mut l, &Type::Float);
-                }
-                let (lt, rt) = (l.ty.clone(), r.ty.clone());
-                if (lt == Type::Float || rt == Type::Float) && lt != Type::Str && rt != Type::Str {
-                    let cmp = matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=");
-                    let out = if cmp { Type::Bool } else { Type::Float };
-                    if lt != rt {
-                        self.error(pos, "E012", format!("cannot mix {} and {} in '{}'", lt.show(), rt.show(), op), "convert one side with `float(x)` or `int(x)`");
-                    } else if !cmp && !matches!(op, "+" | "-" | "*" | "/") {
-                        self.error(pos, "E012", format!("operator '{}' does not work on float", op), "floats support + - * / and comparisons");
-                    }
-                    return (EK::Binary(op, l, r), out);
-                }
-                if matches!(op, "==" | "!=") && lt == rt {
-                    if let Type::Struct(n) = &lt {
-                        if let Some(vs) = self.enums.get(n) {
-                            if vs.iter().all(|v| v.1.is_empty()) {
-                                // Variants without values compare by tag.
-                                let (lp, rp) = (l.pos, r.pos);
-                                let a = Expr::typed(EK::Len(l), lp, Type::Int);
-                                let b = Expr::typed(EK::Len(r), rp, Type::Int);
-                                return (EK::Binary(op, Box::new(a), Box::new(b)), Type::Bool);
-                            }
-                        }
-                    }
-                }
-                match op {
-                    "+" if lt == Type::Str && rt == Type::Str => (EK::Call("__concat".into(), vec![*l, *r]), Type::Str),
-                    "+" if lt == Type::Str || rt == Type::Str => {
-                        // Text plus any value joins their text forms.
-                        let a = self.to_str(*l);
-                        let b = self.to_str(*r);
-                        (EK::Call("__concat".into(), vec![a, b]), Type::Str)
-                    }
-                    "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" => {
-                        self.want(&l, &Type::Int, &format!("left operand of '{}'", op));
-                        self.want(&r, &Type::Int, &format!("right operand of '{}'", op));
-                        (EK::Binary(op, l, r), Type::Int)
-                    }
-                    "==" | "!=" => {
-                        let ok_opt = (matches!(lt, Type::Opt(_)) && rt == Type::NoneT) || (matches!(rt, Type::Opt(_)) && lt == Type::NoneT);
-                        if lt == Type::Str && rt == Type::Str {
-                            let eq = call("__streq", vec![*l, *r], Type::Bool, pos);
-                            if op == "==" {
-                                (eq.kind, Type::Bool)
-                            } else {
-                                (EK::Unary("!", Box::new(eq)), Type::Bool)
-                            }
-                        } else if ok_opt || (lt.is_intlike() && rt.is_intlike()) || (lt == Type::Bool && rt == Type::Bool) {
-                            (EK::Binary(op, l, r), Type::Bool)
-                        } else if (lt == Type::EmptyList && matches!(rt, Type::Slice(_))) || (rt == Type::EmptyList && matches!(lt, Type::Slice(_))) {
-                            let list = if lt == Type::EmptyList { r } else { l };
-                            let n = Expr::typed(EK::Len(list), pos, Type::Int);
-                            (EK::Binary(op, Box::new(n), Box::new(int(0, pos))), Type::Bool)
-                        } else if lt == rt || matches!(&lt, Type::Opt(t) if **t == rt) || matches!(&rt, Type::Opt(t) if **t == lt) {
-                            // Lists, maps, structs and enums compare by content.
-                            let wide = if matches!(rt, Type::Opt(_)) { rt.clone() } else { lt.clone() };
-                            let d = Expr::typed(EK::Str(self.desc(&wide).into_bytes()), pos, Type::Str);
-                            let defs = Expr::typed(EK::Str(self.defs().into_bytes()), pos, Type::Str);
-                            let eq = call("__eq", vec![*l, *r, d, int(0, pos), defs], Type::Bool, pos);
-                            if op == "==" {
-                                (eq.kind, Type::Bool)
-                            } else {
-                                (EK::Unary("!", Box::new(eq)), Type::Bool)
-                            }
-                        } else {
-                            self.error(pos, "E012", format!("cannot compare {} with {}", lt.show(), rt.show()), "both sides must have the same type");
-                            (EK::Binary(op, l, r), Type::Bool)
-                        }
-                    }
-                    "<" | "<=" | ">" | ">=" if lt == Type::Str && rt == Type::Str => {
-                        let cmp = call("__strcmp", vec![*l, *r], Type::Int, pos);
-                        (EK::Binary(op, Box::new(cmp), Box::new(int(0, pos))), Type::Bool)
-                    }
-                    "<" | "<=" | ">" | ">=" => {
-                        self.want(&l, &Type::Int, &format!("left operand of '{}'", op));
-                        self.want(&r, &Type::Int, &format!("right operand of '{}'", op));
-                        (EK::Binary(op, l, r), Type::Bool)
-                    }
-                    _ => {
-                        self.want(&l, &Type::Bool, &format!("left operand of '{}'", op));
-                        self.want(&r, &Type::Bool, &format!("right operand of '{}'", op));
-                        (EK::Binary(op, l, r), Type::Bool)
-                    }
-                }
-            }
-            EK::Try(mut inner) => {
-                self.fok = true;
-                let t = self.expr(&mut inner);
-                if matches!(t, Type::Opt(_)) {
-                    self.error(pos, "E020", "'?' is for errors, and this value is an optional", "unwrap it with `if v := value { ... }` or `value or default`");
-                } else if t != Type::Err && !self.is_fallible_call(&inner) {
-                    self.error(pos, "E020", "'?' applies only to a call of a fallible function", "remove the '?'");
-                } else if !self.fallible {
-                    self.error(
-                        pos,
-                        "E021",
-                        "'?' needs a fallible function around it",
-                        "mark this function's return type with '!' (for example `fn main() !`), or handle the error with `or default` / `catch e { }`",
-                    );
-                }
-                (EK::Try(inner), t)
-            }
-            EK::Catch(mut inner, name, _, mut body) => {
-                self.fok = true;
-                let t = self.expr(&mut inner);
-                if t != Type::Err && !self.is_fallible_call(&inner) {
-                    self.error(pos, "E020", "`catch` applies only to a call of a fallible function", "remove the catch block");
-                }
-                self.scopes.push(HashMap::new());
-                let slot = self.declare(&name, Type::Str, pos);
-                self.block_noscope(&mut body);
-                self.scopes.pop();
-                // The block may finish with an expression of the call's type, which becomes the value.
-                if let Some(SK::Expr(v)) = body.last_mut().map(|s| &mut s.kind) {
-                    lit_to_float(v, &t);
-                }
-                let yields = matches!(body.last().map(|s| &s.kind), Some(SK::Expr(v)) if v.ty != Type::Void && self.assignable(v, &t));
-                if t != Type::Void && t != Type::Err && !discard && !yields && !diverges(&body) {
-                    self.error(
-                        pos,
-                        "E023",
-                        format!("this catch block must end with a value of type {}, or leave with return, fail, break, continue or exit(code)", t.show()),
-                        "for a plain fallback write `call() or default`; to keep the error text, assign it to a variable declared before the call",
-                    );
-                }
-                (EK::Catch(inner, name, slot, body), t)
-            }
-            EK::Or(mut inner, mut d, _) => {
-                self.fok = true;
-                let t = self.expr(&mut inner);
-                self.expr(&mut d);
-                if let EK::Call(n, args) = &inner.kind {
-                    if n == "__map_get" {
-                        lit_to_float(&mut d, &t);
-                        self.want(&d, &t, "default value");
-                        let slot = call("__map_slot", vec![args[0].clone(), args[1].clone()], Type::Int, pos);
-                        return (EK::MapOr(Box::new(slot), d), t);
-                    }
-                }
-                if self.is_fallible_call(&inner) {
-                    if t == Type::Void {
-                        self.error(pos, "E020", "`or` needs a call that returns a value", "use `catch e { }` to handle the error of a call that returns nothing");
+                } else if ok_opt || (lt.is_intlike() && rt.is_intlike()) || (lt == Type::Bool && rt == Type::Bool) {
+                    (EK::Binary(op, l, r), Type::Bool)
+                } else if (lt == Type::EmptyList && matches!(rt, Type::Slice(_))) || (rt == Type::EmptyList && matches!(lt, Type::Slice(_))) {
+                    let list = if lt == Type::EmptyList { r } else { l };
+                    let n = Expr::typed(EK::Len(list), pos, Type::Int);
+                    (EK::Binary(op, Box::new(n), Box::new(int(0, pos))), Type::Bool)
+                } else if lt == rt || matches!(&lt, Type::Opt(t) if **t == rt) || matches!(&rt, Type::Opt(t) if **t == lt) {
+                    // Lists, maps, structs and enums compare by content.
+                    let wide = if matches!(rt, Type::Opt(_)) { rt.clone() } else { lt.clone() };
+                    let d = Expr::typed(EK::Str(self.desc(&wide).into_bytes()), pos, Type::Str);
+                    let defs = Expr::typed(EK::Str(self.defs().into_bytes()), pos, Type::Str);
+                    let eq = call("__eq", vec![*l, *r, d, int(0, pos), defs], Type::Bool, pos);
+                    if op == "==" {
+                        (eq.kind, Type::Bool)
                     } else {
-                        lit_to_float(&mut d, &t);
-                        self.want(&d, &t, "default value");
+                        (EK::Unary("!", Box::new(eq)), Type::Bool)
                     }
-                    return (EK::Or(inner, d, true), t);
-                }
-                match t {
-                    Type::Opt(u) => {
-                        lit_to_float(&mut d, &u);
-                        self.want(&d, &u, "default value");
-                        (EK::Or(inner, d, false), *u)
-                    }
-                    Type::Err => (EK::Or(inner, d, false), Type::Err),
-                    Type::Bool => {
-                        // `a or b` between booleans is `a || b`.
-                        self.want(&d, &Type::Bool, "right operand of 'or'");
-                        (EK::Binary("||", inner, d), Type::Bool)
-                    }
-                    t => {
-                        self.error(pos, "E020", format!("`or` needs an optional, a map lookup or a fallible call on its left, got {}", t.show()), "for booleans use `||`");
-                        (EK::Or(inner, d, false), t)
-                    }
+                } else {
+                    self.error(pos, "E012", format!("cannot compare {} with {}", lt.show(), rt.show()), "both sides must have the same type");
+                    (EK::Binary(op, l, r), Type::Bool)
                 }
             }
-            // Nodes produced by this pass are already typed.
-            k => (k, old_ty.clone()),
+            "<" | "<=" | ">" | ">=" if lt == Type::Str && rt == Type::Str => {
+                let cmp = call("__strcmp", vec![*l, *r], Type::Int, pos);
+                (EK::Binary(op, Box::new(cmp), Box::new(int(0, pos))), Type::Bool)
+            }
+            "<" | "<=" | ">" | ">=" => {
+                self.want(&l, &Type::Int, &format!("left operand of '{}'", op));
+                self.want(&r, &Type::Int, &format!("right operand of '{}'", op));
+                (EK::Binary(op, l, r), Type::Bool)
+            }
+            _ => {
+                self.want(&l, &Type::Bool, &format!("left operand of '{}'", op));
+                self.want(&r, &Type::Bool, &format!("right operand of '{}'", op));
+                (EK::Binary(op, l, r), Type::Bool)
+            }
+        }
+    }
+
+    /// `value or default`, with both sides checked.
+    fn or_tail(&mut self, inner: Box<Expr>, mut d: Box<Expr>, t: Type, pos: Pos) -> (EK, Type) {
+        if let EK::Call(n, args) = &inner.kind {
+            if n == "__map_get" {
+                lit_to_float(&mut d, &t);
+                self.want(&d, &t, "default value");
+                let slot = call("__map_slot", vec![args[0].clone(), args[1].clone()], Type::Int, pos);
+                return (EK::MapOr(Box::new(slot), d), t);
+            }
+        }
+        if self.is_fallible_call(&inner) {
+            if t == Type::Void {
+                self.error(pos, "E020", "`or` needs a call that returns a value", "use `catch e { }` to handle the error of a call that returns nothing");
+            } else {
+                lit_to_float(&mut d, &t);
+                self.want(&d, &t, "default value");
+            }
+            return (EK::Or(inner, d, true), t);
+        }
+        match t {
+            Type::Opt(u) => {
+                lit_to_float(&mut d, &u);
+                self.want(&d, &u, "default value");
+                (EK::Or(inner, d, false), *u)
+            }
+            Type::Err => (EK::Or(inner, d, false), Type::Err),
+            Type::Bool => {
+                // `a or b` between booleans is `a || b`.
+                self.want(&d, &Type::Bool, "right operand of 'or'");
+                (EK::Binary("||", inner, d), Type::Bool)
+            }
+            t => {
+                self.error(pos, "E020", format!("`or` needs an optional, a map lookup or a fallible call on its left, got {}", t.show()), "for booleans use `||`");
+                (EK::Or(inner, d, false), t)
+            }
         }
     }
 
@@ -1498,15 +2619,46 @@ impl Checker {
         true
     }
 
-    fn call(&mut self, name: String, mut args: Vec<Expr>, pos: Pos, fok: bool) -> (EK, Type) {
-        for a in args.iter_mut() {
-            self.expr(a);
+    fn call(&mut self, name: String, mut args: Vec<Expr>, pos: Pos, fok: bool, expect: Option<Type>) -> (EK, Type) {
+        // Function literals and the variants of generic enums take their type from the
+        // parameter, so they are checked after the other arguments.
+        let deferred: Vec<bool> = args.iter().map(|a| self.deferrable(a)).collect();
+        for (a, d) in args.iter_mut().zip(&deferred) {
+            if !*d {
+                self.expr(a);
+            }
         }
         let bad = (EK::Int(0), Type::Err);
-        // A local variable holding a function is called like a function.
-        if let Some((slot, fty @ Type::Fn(..))) = self.lookup(&name) {
-            let callee = Expr::typed(EK::Local(slot), pos, fty);
-            return self.call_value(callee, args, pos, fok);
+        // A variable holding a function is called like a function.
+        if let Some(fty @ Type::Fn(..)) = self.var_type(&name) {
+            let (kind, _) = self.lookup_var(&name, pos).unwrap();
+            if let Type::Fn(ps, _, _) = &fty {
+                for (i, a) in args.iter_mut().enumerate() {
+                    if deferred[i] {
+                        self.expect = ps.get(i).cloned();
+                        self.expr(a);
+                    }
+                }
+            }
+            let callee = Expr::typed(kind, pos, fty);
+            let (k, t) = self.call_value(callee, args, pos, fok);
+            return self.direct(k, t);
+        }
+        // Generic functions and the variants of generic enums infer their type arguments.
+        let rname = self.resolve(&name, pos);
+        if self.gfuncs.contains_key(&rname) {
+            return self.generic_call(&rname, args, deferred, pos, fok, expect);
+        }
+        if let Some((en, tag, tys)) = self.variants.get(&name).cloned() {
+            if self.genums.contains_key(&en) {
+                return self.generic_variant(&name, &en, tag, tys, args, deferred, pos, expect);
+            }
+        }
+        for i in 0..args.len() {
+            if deferred[i] {
+                self.expect = self.expect_arg(&name, &args, i, pos);
+                self.expr(&mut args[i]);
+            }
         }
         // Names carried over from other languages map onto the Lychee builtins.
         let first = args.first().map(|a| a.ty.clone());
@@ -1778,10 +2930,11 @@ impl Checker {
                 "index_of" | "indexOf" => "use `find(s, sub)`, which returns -1 when absent".to_string(),
                 "get" => "read a map with `m[key] or default`".to_string(),
                 "panic" | "abort" | "die" => "use `fail \"message\"` in a fallible function, or `exit(1)`".to_string(),
+                _ if self.is_self_name(&name) => format!("a function literal cannot call itself; write a named function `fn {}(...)` instead", name),
                 _ => {
-                    let hint = if self.lookup(&name).is_some() { Some(format!("'{}' is a variable, not a function", name)) } else { None };
+                    let hint = if self.var_type(&name).is_some() { Some(format!("'{}' is a variable, not a function", name)) } else { None };
                     hint.or_else(|| {
-                        let cands: Vec<String> = self.sigs.keys().filter(|k| !k.starts_with("__")).map(|k| plain(k).to_string()).collect();
+                        let cands: Vec<String> = self.sigs.keys().filter(|k| !k.starts_with("__") && !k.contains('[')).map(|k| plain(k).to_string()).collect();
                         nearest(&name, cands.iter()).map(|s| format!("did you mean `{}`?", s))
                     })
                         .unwrap_or_else(|| "define it with `fn`, or import the module that has it (see `lychee spec`)".to_string())

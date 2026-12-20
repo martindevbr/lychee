@@ -40,7 +40,7 @@ fn segment(h: &mut [u8], n: usize, kind: u32, flags: u32, off: usize, addr: u64,
     put64(h, p + 48, align as u64);
 }
 
-pub fn build(mut code: Vec<u8>, mut data: Vec<u8>, fixups: &[(usize, Target)], data_ptrs: &[(usize, usize)]) -> Vec<u8> {
+pub fn build(mut code: Vec<u8>, mut data: Vec<u8>, fixups: &[(usize, Target)], data_ptrs: &[(usize, usize)], code_ptrs: &[(usize, usize)]) -> Vec<u8> {
     let text_off = EHDR + SEGMENTS * PHDR;
     while (text_off + code.len()) % 8 != 0 {
         code.push(0xCC);
@@ -51,6 +51,9 @@ pub fn build(mut code: Vec<u8>, mut data: Vec<u8>, fixups: &[(usize, Target)], d
     // The file is not relocatable: a word of the data can hold the address of another place in it.
     for (at, to) in data_ptrs {
         put64(&mut data, *at, data_addr + *to as u64);
+    }
+    for (at, to) in code_ptrs {
+        put64(&mut data, *at, text_addr + *to as u64);
     }
 
     for (at, t) in fixups {

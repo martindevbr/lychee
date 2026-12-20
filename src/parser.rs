@@ -140,6 +140,7 @@ impl Parser {
             u.funcs.push(f);
         } else if self.eat_kw("struct") {
             let name = self.ident()?;
+            let tparams = self.tparams()?;
             self.expect_sym("{")?;
             let mut fields = Vec::new();
             loop {
@@ -153,9 +154,10 @@ impl Parser {
                 self.eat_sym(":");
                 fields.push((f, self.ty()?));
             }
-            u.structs.push(StructDef { name, fields, pos });
+            u.structs.push(StructDef { name, tparams, fields, pos });
         } else if self.eat_kw("enum") {
             let name = self.ident()?;
+            let tparams = self.tparams()?;
             self.expect_sym("{")?;
             let mut variants = Vec::new();
             loop {
@@ -183,7 +185,7 @@ impl Parser {
                 }
                 variants.push((v, payload));
             }
-            u.enums.push(EnumDef { name, variants, pos });
+            u.enums.push(EnumDef { name, tparams, variants, pos });
         } else if self.eat_kw("import") {
             let path = self.plain_string("a path, like import \"std/http\"")?;
             u.imports.push((path, pos));
@@ -201,6 +203,7 @@ impl Parser {
             let body = self.block()?;
             u.funcs.push(Func {
                 name: String::new(),
+                tparams: Vec::new(),
                 params: vec![],
                 ret: Type::Void,
                 fallible: true,
@@ -239,9 +242,34 @@ impl Parser {
         self.err(format!("expected {}", what), "")
     }
 
+    /// Type parameters after a function, struct or enum name: `[T, U]`. `<T, U>` is accepted
+    /// too, and a constraint after a name (`T any`, `T: Ord`) is skipped.
+    fn tparams(&mut self) -> R<Vec<String>> {
+        let close = if self.eat_sym("[") {
+            "]"
+        } else if self.eat_sym("<") {
+            ">"
+        } else {
+            return Ok(Vec::new());
+        };
+        let mut out = Vec::new();
+        loop {
+            out.push(self.ident()?);
+            while !self.is_sym(",") && !self.is_sym(close) && !matches!(self.peek(), Tok::Eof | Tok::Newline | Tok::Sym("{") | Tok::Sym("(")) {
+                self.next();
+            }
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        self.expect_sym(close)?;
+        Ok(out)
+    }
+
     /// Parses a function after `fn`: `name(a int, b str) !int { ... }`.
     fn func(&mut self, pos: Pos, ext: Option<String>) -> R<Func> {
         let name = self.ident()?;
+        let tparams = self.tparams()?;
         self.expect_sym("(")?;
         let mut params = Vec::new();
         while !self.is_sym(")") {
@@ -263,7 +291,7 @@ impl Parser {
         };
         let body = if ext.is_some() { Vec::new() } else { self.block()? };
         let sym = name.clone();
-        Ok(Func { name, params, ret, fallible, body, pos, is_test: false, test_name: String::new(), ext, sym, nslots: 0, slot_types: Vec::new(), assigned: Vec::new() })
+        Ok(Func { name, tparams, params, ret, fallible, body, pos, is_test: false, test_name: String::new(), ext, sym, nslots: 0, slot_types: Vec::new(), assigned: Vec::new() })
     }
 
     fn ty(&mut self) -> R<Type> {
@@ -307,6 +335,25 @@ impl Parser {
             let k = self.ty()?;
             self.expect_sym("]")?;
             return Ok(Type::Map(Box::new(k), Box::new(self.ty()?)));
+        }
+        // A generic type with its arguments: `Pair[int, str]`; `Pair<int, str>` is accepted too.
+        if self.is_sym("[") || self.is_sym("<") {
+            let close = if self.is_sym("[") { "]" } else { ">" };
+            self.next();
+            let mut args = Vec::new();
+            loop {
+                args.push(self.ty()?);
+                if !self.eat_sym(",") {
+                    break;
+                }
+            }
+            // `Box<Pair<int>>` ends with one `>>` token.
+            if close == ">" && self.is_sym(">>") {
+                self.t[self.i].tok = Tok::Sym(">");
+            } else {
+                self.expect_sym(close)?;
+            }
+            return Ok(Type::Gen(n, args));
         }
         Ok(match n.as_str() {
             "int" => Type::Int,
@@ -520,7 +567,7 @@ impl Parser {
                 }
                 self.expect_sym(")")?;
             }
-            if self.is_sym("=") || self.is_sym("->") || self.is_sym(":") {
+            if self.is_sym("=") || self.is_sym("->") || self.is_sym("=>") || self.is_sym(":") {
                 return self.err("no arrow or colon after the pattern", format!("write `{} {{ ... }}`", variant));
             }
             let body = self.block()?;
@@ -729,6 +776,17 @@ impl Parser {
                     EK::Interp(out)
                 }
             }
+            Tok::Sym("(") if self.arrow_after_paren() => {
+                let params = self.lambda_params(")")?;
+                self.expect_sym("=>")?;
+                return self.lambda_body(params, pos);
+            }
+            Tok::Sym("|") => {
+                let params = self.lambda_params("|")?;
+                return self.lambda_body(params, pos);
+            }
+            Tok::Sym("||") => return self.lambda_body(Vec::new(), pos),
+            Tok::Kw("fn") if self.is_sym("(") => return self.fn_literal(pos),
             Tok::Sym("(") => {
                 let saved = std::mem::replace(&mut self.no_struct, false);
                 let e = self.expr();
@@ -753,6 +811,24 @@ impl Parser {
                 self.no_struct = saved;
                 EK::ArrayLit(r?)
             }
+            Tok::Ident(name) if self.is_sym("=>") => {
+                self.next();
+                return self.lambda_body(vec![(name, None)], pos);
+            }
+            Tok::Ident(name) if self.is_sym("[") && !self.no_struct && name.as_bytes()[0].is_ascii_uppercase() && self.generic_literal_ahead() => {
+                self.next();
+                let mut args = Vec::new();
+                loop {
+                    args.push(self.ty()?);
+                    if !self.eat_sym(",") {
+                        break;
+                    }
+                }
+                self.expect_sym("]")?;
+                self.next();
+                let fields = self.struct_fields(&name)?;
+                EK::GenLit(Type::Gen(name, args), fields)
+            }
             Tok::Ident(name) => {
                 if name == "make" && self.is_sym("(") {
                     self.next();
@@ -764,20 +840,7 @@ impl Parser {
                     EK::Call(name, self.args()?)
                 } else if self.is_sym("{") && !self.no_struct && name.as_bytes()[0].is_ascii_uppercase() {
                     self.next();
-                    let mut fields = Vec::new();
-                    loop {
-                        while self.peek() == &Tok::Newline || self.is_sym(",") {
-                            self.next();
-                        }
-                        if self.eat_sym("}") {
-                            break;
-                        }
-                        let f = self.ident()?;
-                        if !self.eat_sym(":") {
-                            return self.err("struct fields are written `name: value`", format!("write `{}{{{}: value}}`", name, f));
-                        }
-                        fields.push((f, 0, self.expr()?));
-                    }
+                    let fields = self.struct_fields(&name)?;
                     EK::StructLit(name, fields)
                 } else if name == "null" || name == "nil" {
                     EK::None
@@ -798,7 +861,123 @@ impl Parser {
     }
 }
 
+impl Parser {
+    /// The fields of a struct literal, after its `{`.
+    fn struct_fields(&mut self, name: &str) -> R<Vec<(String, usize, Expr)>> {
+        let mut fields = Vec::new();
+        loop {
+            while self.peek() == &Tok::Newline || self.is_sym(",") {
+                self.next();
+            }
+            if self.eat_sym("}") {
+                break;
+            }
+            let f = self.ident()?;
+            if !self.eat_sym(":") {
+                return self.err("struct fields are written `name: value`", format!("write `{}{{{}: value}}`", name, f));
+            }
+            fields.push((f, 0, self.expr()?));
+        }
+        Ok(fields)
+    }
+
+    /// After a name, at `[`: true when brackets of types are followed by `{`, as in `Pair[int, str]{`.
+    fn generic_literal_ahead(&mut self) -> bool {
+        let save = self.i;
+        self.next();
+        let mut ok = true;
+        loop {
+            if self.ty().is_err() {
+                ok = false;
+                break;
+            }
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        ok = ok && self.eat_sym("]") && self.is_sym("{");
+        self.i = save;
+        ok
+    }
+
+    /// After `(`: true when the matching `)` is followed by `=>`, which makes the parentheses
+    /// the parameters of a function literal.
+    fn arrow_after_paren(&self) -> bool {
+        let mut depth = 1;
+        let mut j = self.i;
+        while j < self.t.len() {
+            match &self.t[j].tok {
+                Tok::Sym("(") => depth += 1,
+                Tok::Sym(")") => {
+                    depth -= 1;
+                    if depth == 0 {
+                        return matches!(self.t.get(j + 1).map(|t| &t.tok), Some(Tok::Sym("=>")));
+                    }
+                }
+                Tok::Eof => return false,
+                _ => {}
+            }
+            j += 1;
+        }
+        false
+    }
+
+    /// Parameters of a function literal up to `close`: `a`, `a int` or `a: int`, separated by commas.
+    fn lambda_params(&mut self, close: &str) -> R<Vec<(String, Option<Type>)>> {
+        let mut params = Vec::new();
+        while !self.is_sym(close) {
+            let name = self.ident()?;
+            self.eat_sym(":");
+            let t = if self.is_sym(",") || self.is_sym(close) { None } else { Some(self.ty()?) };
+            params.push((name, t));
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        self.expect_sym(close)?;
+        Ok(params)
+    }
+
+    /// The body of an arrow function literal: a block, or one expression.
+    fn lambda_body(&mut self, params: Vec<(String, Option<Type>)>, pos: Pos) -> R<Expr> {
+        let (body, expr_body) = if self.is_sym("{") {
+            (self.block()?, false)
+        } else {
+            let at = self.pos();
+            let e = self.expr()?;
+            (vec![Stmt { kind: SK::Expr(e), pos: at }], true)
+        };
+        let lam = Lambda { params, ret: None, fallible: false, full: false, expr_body, body };
+        Ok(Expr::new(EK::Lambda(Box::new(lam)), pos))
+    }
+
+    /// `fn(a int, b str) bool { ... }` after `fn`: a function literal with every type written.
+    fn fn_literal(&mut self, pos: Pos) -> R<Expr> {
+        self.expect_sym("(")?;
+        let mut params = Vec::new();
+        while !self.is_sym(")") {
+            let name = self.ident()?;
+            self.eat_sym(":");
+            if self.is_sym(",") || self.is_sym(")") {
+                return self.err(format!("parameter '{}' needs a type", name), format!("write `fn({} int) int {{ ... }}`, or the short form `{} => ...` where the type is known", name, name));
+            }
+            params.push((name, Some(self.ty()?)));
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        self.expect_sym(")")?;
+        self.eat_sym("->");
+        let fallible = self.eat_sym("!");
+        let ret = if self.is_sym("{") { Type::Void } else { self.ty()? };
+        let body = self.block()?;
+        let lam = Lambda { params, ret: Some(ret), fallible, full: true, expr_body: false, body };
+        Ok(Expr::new(EK::Lambda(Box::new(lam)), pos))
+    }
+}
+
 fn describe_tok(t: &Tok) -> String {
+
     match t {
         Tok::Int(v) => format!("number {}", v),
         Tok::Float(v) => format!("number {}", v),

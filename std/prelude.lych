@@ -630,6 +630,92 @@ fn sort_strs(xs []str) {
 	}
 }
 
+// ---- functions over lists ----
+// Generic: each call is compiled for its element types and for the function it receives,
+// which is then called directly and usually inlined.
+
+// A new list with f applied to each element.
+fn map[T, U](xs []T, f fn(T) U) []U {
+	out := make([]U, 0)
+	for x in xs { append(out, f(x)) }
+	return out
+}
+
+// A new list with the elements for which keep is true.
+fn filter[T](xs []T, keep fn(T) bool) []T {
+	out := make([]T, 0)
+	for x in xs {
+		if keep(x) { append(out, x) }
+	}
+	return out
+}
+
+// Combines the elements from the left: f(f(init, xs[0]), xs[1]) and so on.
+fn fold[T, A](xs []T, init A, f fn(A, T) A) A {
+	acc := init
+	for x in xs { acc = f(acc, x) }
+	return acc
+}
+
+fn any[T](xs []T, f fn(T) bool) bool {
+	for x in xs {
+		if f(x) { return true }
+	}
+	return false
+}
+
+fn all[T](xs []T, f fn(T) bool) bool {
+	for x in xs {
+		if !f(x) { return false }
+	}
+	return true
+}
+
+fn sum(xs []int) int {
+	s := 0
+	for x in xs { s += x }
+	return s
+}
+
+// Sorts in place by a key of each element (int, float or str), keeping the order of equal keys.
+fn sort_by[T, K](xs []T, key fn(T) K) {
+	n := len(xs)
+	if n < 2 { return }
+	ks := make([]K, 0)
+	for x in xs { append(ks, key(x)) }
+	idx := make([]int, n)
+	tmp := make([]int, n)
+	for i in 0..n { idx[i] = i }
+	width := 1
+	while width < n {
+		lo := 0
+		while lo < n {
+			mid := min(lo + width, n)
+			hi := min(lo + 2 * width, n)
+			a := lo
+			b := mid
+			k := lo
+			while k < hi {
+				if a < mid && (b >= hi || !(ks[idx[b]] < ks[idx[a]])) {
+					tmp[k] = idx[a]
+					a += 1
+				} else {
+					tmp[k] = idx[b]
+					b += 1
+				}
+				k += 1
+			}
+			lo = hi
+		}
+		swap := idx
+		idx = tmp
+		tmp = swap
+		width = width * 2
+	}
+	old := xs[..]
+	for i in 0..n { xs[i] = old[idx[i]] }
+}
+
 // ---- maps: insertion-ordered hash table ----
 // Header words: len, keys, vals, table, capacity, table capacity, key kind (0 int, 1 str).
 

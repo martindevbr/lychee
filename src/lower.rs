@@ -42,6 +42,8 @@ pub enum StaticObj {
     Str(Vec<u8>),
     /// The shared object of an enum variant without payload.
     Tag(usize),
+    /// A named function used as a value: one word, the address of its code.
+    Func(usize),
 }
 
 /// Static objects referenced by the IR. They get a place in the data section
@@ -51,6 +53,7 @@ pub struct Statics {
     pub items: Vec<StaticObj>,
     strs: HashMap<Vec<u8>, usize>,
     tags: HashMap<usize, usize>,
+    funcs: HashMap<usize, usize>,
     /// Text of a source position, by file and line.
     places: HashMap<(u16, u32), usize>,
 }
@@ -62,6 +65,14 @@ impl Statics {
         }
         self.items.push(StaticObj::Str(s.to_vec()));
         self.strs.insert(s.to_vec(), self.items.len() - 1);
+        self.items.len() - 1
+    }
+    pub fn func(&mut self, f: usize) -> usize {
+        if let Some(i) = self.funcs.get(&f) {
+            return *i;
+        }
+        self.items.push(StaticObj::Func(f));
+        self.funcs.insert(f, self.items.len() - 1);
         self.items.len() - 1
     }
     pub fn tag(&mut self, t: usize) -> usize {
@@ -710,12 +721,26 @@ impl<'a, 'c> Lower<'a, 'c> {
             (None, None) => panic!("internal: unresolved function {}", name),
         };
         let temps_mark = self.temps.len();
+        let mut vals = Vec::with_capacity(args.len() + 1);
+        let mut kept = Vec::new();
+        // A function value is an object whose first word is the address of the code. It is
+        // passed as a last, hidden argument: a function literal finds its captured values in
+        // it, and any other function ignores it.
+        let mut env = None;
         let target = match callee {
-            Some(f) => Callee::Value(self.expr(f)),
+            Some(f) => {
+                let (fv, owned) = self.eval_ref(f);
+                if owned {
+                    if let Val::V(x) = fv {
+                        self.temps.push(x);
+                        kept.push(fv);
+                    }
+                }
+                env = Some(fv);
+                Callee::Value(self.load(fv, 0, Sz::Q8))
+            }
             None => Callee::Func(idx.unwrap()),
         };
-        let mut vals = Vec::with_capacity(args.len());
-        let mut kept = Vec::new();
         for a in args {
             let (inner, is_ptr) = match &a.kind {
                 EK::DataPtr(x) => (&**x, true),
@@ -732,6 +757,9 @@ impl<'a, 'c> Lower<'a, 'c> {
                 v = self.load(v, LIST_BUF, Sz::Q8);
             }
             vals.push(v);
+        }
+        if let Some(fv) = env {
+            vals.push(fv);
         }
         let (ret, fallible) = match (idx, callee) {
             (Some(i), _) => (self.cx.prog.funcs[i].ret.clone(), self.cx.prog.funcs[i].fallible),
@@ -842,8 +870,9 @@ impl<'a, 'c> Lower<'a, 'c> {
                 let f = self.expr(&args[0]);
                 let a = self.expr(&args[1]);
                 let b = self.expr(&args[2]);
+                let code = self.load(f, 0, Sz::Q8);
                 let d = self.tmp();
-                self.emit(Inst::Call { dst: Some(d), err: None, f: Callee::Value(f), args: vec![a, b] });
+                self.emit(Inst::Call { dst: Some(d), err: None, f: Callee::Value(code), args: vec![a, b, f] });
                 Val::V(d)
             }
             "__i2f" | "__f2i" | "__sqrt" => {
@@ -914,9 +943,27 @@ impl<'a, 'c> Lower<'a, 'c> {
             },
             EK::FuncRef(name) => {
                 let idx = self.cx.index[name.as_str()];
+                let id = self.cx.statics.func(idx);
                 let d = self.tmp();
-                self.emit(Inst::FnAddr(d, idx));
+                self.emit(Inst::Static(d, id));
                 Val::V(d)
+            }
+            EK::Closure(name, env, vals) => {
+                // The environment: the address of the code, then the captured values.
+                let p = self.alloc_words(vals.len() as i64 + 1);
+                let tid = self.cx.tids[env.as_str()];
+                self.set_tid(p, tid);
+                let idx = self.cx.index[name.as_str()];
+                let code = self.tmp();
+                self.emit(Inst::FnAddr(code, idx));
+                self.store(p, 0, Val::V(code), Sz::Q8);
+                let mark = self.hold(p);
+                for (i, v) in vals.iter().enumerate() {
+                    let v = self.expr(v);
+                    self.store(p, 8 * (i as i32 + 1), v, Sz::Q8);
+                }
+                self.temps.truncate(mark);
+                p
             }
             EK::CallValue(f, args) => self.call("", args, None, Some(f)).0,
             EK::EnumLit(tag, args) => {
@@ -1146,7 +1193,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 self.place(ok);
                 Val::V(r)
             }
-            EK::Ident(_) | EK::Interp(_) | EK::Make(..) | EK::Range(..) | EK::MethodCall(..) => {
+            EK::Ident(_) | EK::Interp(_) | EK::Make(..) | EK::Range(..) | EK::MethodCall(..) | EK::Lambda(_) | EK::GenLit(..) => {
                 panic!("internal: unlowered expression at line {}", e.pos.line)
             }
         }
@@ -1264,7 +1311,7 @@ pub fn reachable(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
         }
         walk_stmts(&prog.funcs[i].body, &mut |n| {
             // A function used as a value may be called from anywhere, so it stays in the program.
-            if let Node::E(Expr { kind: EK::Call(name, _) | EK::FuncRef(name), .. }) = n {
+            if let Node::E(Expr { kind: EK::Call(name, _) | EK::FuncRef(name) | EK::Closure(name, _, _), .. }) = n {
                 work.extend(index.get(name.as_str()).copied());
             }
         });
@@ -1494,7 +1541,7 @@ fn walk_stmts<'a>(body: &'a [Stmt], f: &mut dyn FnMut(Node<'a>)) {
 fn walk_expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {
     f(Node::E(e));
     match &e.kind {
-        EK::Call(_, xs) | EK::Interp(xs) | EK::ArrayLit(xs) | EK::EnumLit(_, xs) => {
+        EK::Call(_, xs) | EK::Interp(xs) | EK::ArrayLit(xs) | EK::EnumLit(_, xs) | EK::Closure(_, _, xs) => {
             for x in xs {
                 walk_expr(x, f);
             }
@@ -1517,11 +1564,12 @@ fn walk_expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {
                 walk_expr(c, f);
             }
         }
-        EK::StructLit(_, fields) => {
+        EK::StructLit(_, fields) | EK::GenLit(_, fields) => {
             for field in fields {
                 walk_expr(&field.2, f);
             }
         }
+        EK::Lambda(_) => {}
         EK::Catch(x, _, _, body) => {
             walk_expr(x, f);
             walk_stmts(body, f);
