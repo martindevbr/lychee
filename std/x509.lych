@@ -1,0 +1,312 @@
+// X.509 certificates: DER parsing, signature checks and chain validation for https on
+// Linux (std/tls). import "std/x509"
+// Supported keys: RSA, ECDSA P-256 and P-384. Supported signatures: RSA PKCS #1 v1.5 and
+// ECDSA with SHA-256, SHA-384 or SHA-512.
+
+import "std/crypto"
+import "std/encoding"
+
+struct X509Cert {
+	der []byte
+	// The signed part, as it appears in der.
+	tbs []byte
+	// "rsa-sha256", "ecdsa-sha384", ... or "" when not supported.
+	sig_alg str
+	sig []byte
+	// Distinguished names, as DER, compared byte for byte.
+	issuer []byte
+	subject []byte
+	// Seconds since 1970.
+	not_before int
+	not_after int
+	// "rsa", "P-256", "P-384" or "".
+	key_alg str
+	// RSA modulus, or the uncompressed EC point.
+	key []byte
+	// RSA public exponent.
+	key_e []byte
+	is_ca bool
+	dns []str
+	ips [][]byte
+	// False when an extended key usage is present and does not allow TLS servers.
+	server_ok bool
+	// False when a key usage is present without certificate signing.
+	sign_ok bool
+}
+
+// One DER element: its tag, where its content starts and ends, where the element began.
+struct DerItem {
+	tag int
+	at int
+	end int
+	start int
+}
+
+fn __der(b []byte, at int, limit int) !DerItem {
+	if at + 2 > limit { fail "truncated DER" }
+	tag := b[at]
+	var n int = b[at + 1]
+	p := at + 2
+	if n >= 128 {
+		k := n - 128
+		if k == 0 || k > 3 || p + k > limit { fail "bad DER length" }
+		n = 0
+		for i in 0..k { n = n * 256 + b[p + i] }
+		p += k
+	}
+	if p + n > limit { fail "truncated DER" }
+	return DerItem{tag: tag, at: p, end: p + n, start: at}
+}
+
+fn __der_hex(b []byte, d DerItem) str {
+	return hex_encode(b[d.at..d.end])
+}
+
+// Seconds since 1970 of a UTCTime or GeneralizedTime in Z form.
+fn __der_time(b []byte, d DerItem) !int {
+	s := __as_str(b[d.at..d.end])
+	if d.tag == 0x17 {
+		if len(s) != 13 { fail "bad time" }
+		y := parse_int(s[0..2])?
+		if y < 50 { y += 2000 } else { y += 1900 }
+		s = "${y}${s[2..]}"
+	} else if d.tag != 0x18 || len(s) != 15 {
+		fail "bad time"
+	}
+	if s[14] != 'Z' { fail "bad time" }
+	y := parse_int(s[0..4])?
+	mo := parse_int(s[4..6])?
+	day := parse_int(s[6..8])?
+	h := parse_int(s[8..10])?
+	mi := parse_int(s[10..12])?
+	sec := parse_int(s[12..14])?
+	if mo < 1 || mo > 12 || day < 1 || day > 31 { fail "bad time" }
+	// Days from the civil date (H. Hinnant's algorithm).
+	yy := y
+	if mo <= 2 { yy -= 1 }
+	era := yy / 400
+	yoe := yy - era * 400
+	m3 := mo + 9
+	if mo > 2 { m3 = mo - 3 }
+	doy := (153 * m3 + 2) / 5 + day - 1
+	doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
+	days := era * 146097 + doe - 719468
+	return days * 86400 + h * 3600 + mi * 60 + sec
+}
+
+// An INTEGER's bytes without the leading zero byte of a positive value.
+fn __der_uint(b []byte, d DerItem) []byte {
+	at := d.at
+	while at + 1 < d.end && b[at] == 0 { at += 1 }
+	return b[at..d.end]
+}
+
+fn __sig_alg(oid str) str {
+	if oid == "2a864886f70d01010b" { return "rsa-sha256" }
+	if oid == "2a864886f70d01010c" { return "rsa-sha384" }
+	if oid == "2a864886f70d01010d" { return "rsa-sha512" }
+	if oid == "2a8648ce3d040302" { return "ecdsa-sha256" }
+	if oid == "2a8648ce3d040303" { return "ecdsa-sha384" }
+	if oid == "2a8648ce3d040304" { return "ecdsa-sha512" }
+	return ""
+}
+
+// Parses a certificate in DER form.
+fn x509_parse(der []byte) !X509Cert {
+	n := len(der)
+	top := __der(der, 0, n)?
+	if top.tag != 0x30 { fail "not a certificate" }
+	tbs := __der(der, top.at, top.end)?
+	alg := __der(der, tbs.end, top.end)?
+	sigbits := __der(der, alg.end, top.end)?
+	if tbs.tag != 0x30 || alg.tag != 0x30 || sigbits.tag != 3 || sigbits.end == sigbits.at { fail "not a certificate" }
+	c := X509Cert{der: der, tbs: der[tbs.start..tbs.end], sig: der[sigbits.at + 1..sigbits.end], server_ok: true, sign_ok: true}
+	oid := __der(der, alg.at, alg.end)?
+	c.sig_alg = __sig_alg(__der_hex(der, oid))
+	at := tbs.at
+	e := tbs.end
+	item := __der(der, at, e)?
+	// Version [0], then the serial number and the signature algorithm.
+	if item.tag == 0xa0 { item = __der(der, item.end, e)? }
+	item = __der(der, item.end, e)?
+	issuer := __der(der, item.end, e)?
+	c.issuer = der[issuer.start..issuer.end]
+	validity := __der(der, issuer.end, e)?
+	t1 := __der(der, validity.at, validity.end)?
+	t2 := __der(der, t1.end, validity.end)?
+	c.not_before = __der_time(der, t1)?
+	c.not_after = __der_time(der, t2)?
+	subject := __der(der, validity.end, e)?
+	c.subject = der[subject.start..subject.end]
+	spki := __der(der, subject.end, e)?
+	kalg := __der(der, spki.at, spki.end)?
+	kbits := __der(der, kalg.end, spki.end)?
+	koid := __der(der, kalg.at, kalg.end)?
+	kind := __der_hex(der, koid)
+	if kbits.tag != 3 || kbits.end == kbits.at { fail "bad public key" }
+	if kind == "2a864886f70d010101" {
+		seq := __der(der, kbits.at + 1, kbits.end)?
+		mod := __der(der, seq.at, seq.end)?
+		ex := __der(der, mod.end, seq.end)?
+		c.key_alg = "rsa"
+		c.key = __der_uint(der, mod)
+		c.key_e = __der_uint(der, ex)
+	} else if kind == "2a8648ce3d0201" {
+		curve := __der(der, koid.end, kalg.end)?
+		cv := __der_hex(der, curve)
+		if cv == "2a8648ce3d030107" { c.key_alg = "P-256" }
+		if cv == "2b81040022" { c.key_alg = "P-384" }
+		c.key = der[kbits.at + 1..kbits.end]
+	}
+	// Extensions in [3].
+	next := spki.end
+	while next < e {
+		x := __der(der, next, e)?
+		next = x.end
+		if x.tag != 0xa3 { continue }
+		list := __der(der, x.at, x.end)?
+		p := list.at
+		while p < list.end {
+			ext := __der(der, p, list.end)?
+			p = ext.end
+			id := __der(der, ext.at, ext.end)?
+			val := __der(der, id.end, ext.end)?
+			if val.tag == 1 { val = __der(der, val.end, ext.end)? }
+			__x509_ext(c, __der_hex(der, id), der, val)?
+		}
+	}
+	return c
+}
+
+fn __x509_ext(c X509Cert, id str, der []byte, val DerItem) ! {
+	if id == "551d11" {
+		names := __der(der, val.at, val.end)?
+		p := names.at
+		while p < names.end {
+			g := __der(der, p, names.end)?
+			p = g.end
+			if g.tag == 0x82 { append(c.dns, lower(__as_str(der[g.at..g.end]))) }
+			if g.tag == 0x87 { append(c.ips, der[g.at..g.end]) }
+		}
+	} else if id == "551d13" {
+		bc := __der(der, val.at, val.end)?
+		if bc.at < bc.end {
+			flag := __der(der, bc.at, bc.end)?
+			if flag.tag == 1 && flag.end > flag.at && der[flag.at] != 0 { c.is_ca = true }
+		}
+	} else if id == "551d0f" {
+		ku := __der(der, val.at, val.end)?
+		// Bit 5, keyCertSign, in the first byte after the count of unused bits.
+		if ku.end - ku.at >= 2 { c.sign_ok = der[ku.at + 1] & 4 != 0 }
+	} else if id == "551d25" {
+		eku := __der(der, val.at, val.end)?
+		ok := false
+		p := eku.at
+		while p < eku.end {
+			o := __der(der, p, eku.end)?
+			p = o.end
+			h := __der_hex(der, o)
+			if h == "2b06010505070301" || h == "551d2500" { ok = true }
+		}
+		c.server_ok = ok
+	}
+}
+
+// True when issuer's key made the signature of c.
+fn x509_signed_by(c X509Cert, issuer X509Cert) bool {
+	a := c.sig_alg
+	hash := "sha256"
+	if ends_with(a, "sha384") { hash = "sha384" }
+	if ends_with(a, "sha512") { hash = "sha512" }
+	digest := sha256(c.tbs)
+	if hash == "sha384" { digest = sha384(c.tbs) }
+	if hash == "sha512" { digest = sha512(c.tbs) }
+	if starts_with(a, "rsa-") && issuer.key_alg == "rsa" { return rsa_verify(issuer.key, issuer.key_e, hash, digest, c.sig) }
+	if starts_with(a, "ecdsa-") && (issuer.key_alg == "P-256" || issuer.key_alg == "P-384") { return ecdsa_verify(issuer.key_alg, issuer.key, digest, c.sig) }
+	return false
+}
+
+fn __ip4_bytes(s str) []byte {
+	parts := split(s, ".")
+	if len(parts) != 4 { return [] }
+	out := make([]byte, 0)
+	for p in parts {
+		v := parse_int(p) or -1
+		if v < 0 || v > 255 || len(p) == 0 { return [] }
+		append(out, byte(v))
+	}
+	return out
+}
+
+// True when the certificate names the host: a DNS name (with a leading *. matching one
+// label) or, for an IPv4 address, an IP address entry.
+fn x509_host_ok(c X509Cert, host str) bool {
+	h := lower(host)
+	ip := __ip4_bytes(h)
+	if len(ip) == 4 {
+		for a in c.ips {
+			if a == ip { return true }
+		}
+		return false
+	}
+	for name in c.dns {
+		if name == h { return true }
+		if starts_with(name, "*.") && find(name[2..], ".") > 0 {
+			dot := find(h, ".")
+			if dot > 0 && h[dot..] == name[1..] { return true }
+		}
+	}
+	return false
+}
+
+// Checks a chain as a server sent it (its own certificate first) against trusted roots at
+// time now. The error says what is wrong.
+fn x509_verify(chain []X509Cert, roots []X509Cert, host str, now int) ! {
+	if len(chain) == 0 { fail "no certificate" }
+	leaf := chain[0]
+	if now < leaf.not_before || now > leaf.not_after { fail "the certificate has expired or is not valid yet" }
+	if !x509_host_ok(leaf, host) { fail "the certificate is for another host name" }
+	if !leaf.server_ok { fail "the certificate is not meant for a server" }
+	cur := leaf
+	for depth in 0..10 {
+		for r in roots {
+			if r.subject == cur.issuer && x509_signed_by(cur, r) {
+				if now < r.not_before || now > r.not_after { fail "the root certificate has expired" }
+				return
+			}
+		}
+		found := false
+		for k, c in chain {
+			if k == 0 || c.subject != cur.issuer || !c.is_ca || !c.sign_ok { continue }
+			if !x509_signed_by(cur, c) { continue }
+			if now < c.not_before || now > c.not_after { fail "an intermediate certificate has expired" }
+			cur = c
+			found = true
+			break
+		}
+		if !found { fail "the certificate is not from a trusted authority" }
+	}
+	fail "the certificate chain is too long"
+}
+
+// The DER contents of the CERTIFICATE blocks of a PEM text.
+fn pem_certificates(text str) [][]byte {
+	out := make([][]byte, 0)
+	begin := "-----BEGIN CERTIFICATE-----"
+	end := "-----END CERTIFICATE-----"
+	at := 0
+	while true {
+		a := find_from(text, begin, at)
+		if a < 0 { break }
+		b := find_from(text, end, a)
+		if b < 0 { break }
+		body := make([]byte, 0)
+		for ch in text[a + len(begin)..b] {
+			if ch != '\n' && ch != '\r' && ch != ' ' && ch != '\t' { append(body, ch) }
+		}
+		der := base64_decode(__as_str(body)) or []
+		if len(der) > 0 { append(out, der) }
+		at = b + len(end)
+	}
+	return out
+}
