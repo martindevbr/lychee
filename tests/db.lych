@@ -124,6 +124,31 @@ test "100000 keys in scrambled order, then half deleted" {
 	cleanup(path)
 }
 
+test "a million keys in ten transactions" {
+	path := tmp_db("million")
+	db := db_open(path)?
+	for b in 0..10 {
+		db_begin(db)
+		for j in 0..100000 {
+			i := b * 100000 + j
+			db_put(db, "m${pad_left(str(i), 7)}", str(i * 3))?
+		}
+		db_commit(db)?
+	}
+	db_close(db)
+	db = db_open(path)?
+	for k in 0..20000 {
+		i := (k * 7919) % 1000000
+		assert (db_get(db, "m${pad_left(str(i), 7)}") or "") == str(i * 3)
+	}
+	assert db_get(db, "m1000000") == none
+	assert len(db_scan(db, "m", "", 0)) == 1000000
+	tail := db_scan(db, "m 999990", "", 0)
+	assert len(tail) == 10 && tail[9].value == str(999999 * 3)
+	db_close(db)
+	cleanup(path)
+}
+
 test "keys added in order fill the pages" {
 	path := tmp_db("ordered")
 	db := db_open(path)?
@@ -516,6 +541,11 @@ test "index entries for long values and zero bytes" {
 	assert titles(db_select(db, Query{table: "t", where: "v", eq: "a"})) == "plain"
 	assert titles(db_select(db, Query{table: "t", order: "v"})) == "plain,zero,one,two"
 	assert titles(db_select(db, Query{table: "t", where: "v", prefix: "a"})) == "zero,plain"
+	zeros := repeat("\x00", 990)
+	db_insert(db, "t", db_fields(["v", "${zeros}b", "title", "zb"]))?
+	db_insert(db, "t", db_fields(["v", "${zeros}a", "title", "za"]))?
+	assert titles(db_select(db, Query{table: "t", where: "v", eq: "${zeros}a"})) == "za"
+	assert titles(db_select(db, Query{table: "t", where: "v", min: zeros, max: "${zeros}z", order: "v"})) == "za,zb"
 	db_close(db)
 	cleanup(path)
 }
@@ -569,6 +599,28 @@ test "rows as json" {
 	assert db_json([r, db_fields(["id", "2"])]) == "[{\"id\":\"1\",\"title\":\"say \\\"hi\\\"\\u000a\",\"x\":\"a\\\\b\\u0001\"},{\"id\":\"2\"}]"
 	assert db_json([]) == "[]"
 	assert db_fields(["a", "1", "lonely"]) == db_fields(["a", "1"])
+}
+
+test "queries inside a transaction see its rows" {
+	path := tmp_db("txquery")
+	db := db_open(path)?
+	db_begin(db)
+	for i in 0..3000 { db_insert(db, "t", db_fields(["k", str(i % 10), "body", repeat("b", i % 1500)]))? }
+	assert db_count(db, Query{table: "t", where: "k", eq: "3"}) == 300
+	assert len(db_select(db, Query{table: "t", where: "body", prefix: "bbbbbbbbbb", desc: true, limit: 5})) == 5
+	db_rollback(db)
+	assert db_count(db, Query{table: "t"}) == 0
+	db_begin(db)
+	for i in 0..3000 { db_insert(db, "t", db_fields(["k", str(i % 10), "body", repeat("b", i % 1500)]))? }
+	db_commit(db)?
+	db_close(db)
+	db = db_open(path)?
+	assert db_count(db, Query{table: "t", where: "k", eq: "3"}) == 300
+	assert db_count(db, Query{table: "t", where: "k", min: "8"}) == 600
+	rows := db_select(db, Query{table: "t", where: "body", prefix: "bbbbbbbbbb", desc: true, limit: 5})
+	assert len(rows) == 5 && (rows[0]["id"] or "") == "3000" && len(rows[0]["body"] or "") == 2999 % 1500
+	db_close(db)
+	cleanup(path)
 }
 
 test "a failed operation inside a transaction leaves it usable" {

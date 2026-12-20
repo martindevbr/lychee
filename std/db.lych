@@ -960,7 +960,14 @@ fn __db_commit(db Db) ! {
 	db.snap = [db.root, db.npages, db.free]
 	__db_trim(db)
 	// The pages are in the log, which replays them on the next open.
-	if !ok { fail "db: cannot write ${db.path}; the log keeps the changes" }
+	if !ok {
+		// The frames may now differ from the file. The log holds the changes: close
+		// without touching it, so that the next db_open replays it.
+		__os_close(db.fd)
+		__os_close(db.wal)
+		db.open = false
+		fail "db: cannot write ${db.path}; the database is closed and db_open replays its log"
+	}
 	if db.walsize > __DB_LOG_LIMIT { __db_checkpoint(db)? }
 }
 
@@ -1197,11 +1204,14 @@ fn __db_uvar(db Db, b int, at int, n int) int {
 }
 
 fn __db_dec_row(db Db, id int, s str) map[str]str {
+	return __db_dec_row_at(db, id, __buf(__addr(s)), len(s))
+}
+
+// The row with this id from the n encoded bytes at b.
+fn __db_dec_row_at(db Db, id int, b int, n int) map[str]str {
 	row := make(map[str]str)
 	row["id"] = str(id)
 	at := 0
-	n := len(s)
-	b := __buf(__addr(s))
 	while at < n {
 		r := __db_uvar(db, b, at, n)
 		at = r & 4294967295
@@ -1215,11 +1225,10 @@ fn __db_dec_row(db Db, id int, s str) map[str]str {
 	return row
 }
 
-// The value of one field in an encoded row, "" when the row does not have it.
-fn __db_field(db Db, s str, name str) str {
+// Where one field's value lies in the n encoded bytes of a row at b, as
+// (offset << 32) | length, or -1 when the row does not have the field.
+fn __db_field_at(db Db, b int, n int, name str) int {
 	at := 0
-	n := len(s)
-	b := __buf(__addr(s))
 	nb := __buf(__addr(name))
 	while at < n {
 		r := __db_uvar(db, b, at, n)
@@ -1228,10 +1237,10 @@ fn __db_field(db Db, s str, name str) str {
 		r = __db_uvar(db, b, ks + kl, n)
 		at = r & 4294967295
 		vl := r >> 32
-		if __db_cmp(b + ks, kl, nb, len(name)) == 0 { return __db_str(b + at, vl) }
+		if __db_cmp(b + ks, kl, nb, len(name)) == 0 { return (at << 32) | vl }
 		at += vl
 	}
-	return ""
+	return -1
 }
 
 // True when s is an int written the way str(int) writes it.
@@ -1255,7 +1264,7 @@ fn __db_enc_val(v str) str {
 	return __db_enc(v, __DB_IDX_TEXT)
 }
 
-// The same, keeping `cut` bytes of text.
+// The same, with at most `cut` bytes of encoded text.
 fn __db_enc(v str, cut int) str {
 	if __db_is_int(v) {
 		n := parse_int(v) or 0
@@ -1263,7 +1272,8 @@ fn __db_enc(v str, cut int) str {
 	}
 	buf := make([]byte, 0)
 	append(buf, 2)
-	for c in v[..min(len(v), cut)] {
+	for c in v {
+		if len(buf) > cut { break }
 		append(buf, c)
 		if c == 0 { append(buf, 255) }
 	}
@@ -1415,6 +1425,158 @@ fn __db_match_value(q Query, v str) bool {
 	return true
 }
 
+// A scan of the rows of one table: the query, how many rows are enough (0: all), the
+// length of the key before the id, the rows found and room for a copy of a leaf.
+// With `index` the keys are index entries, which end with the id of their row.
+struct DbScan {
+	q Query
+	want int
+	pre int
+	rows []map[str]str
+	leaf []byte
+	index bool
+}
+
+// An index entry found: tests the row it points to.
+fn __db_scan_entry(db Db, s DbScan, id int) bool {
+	if v := __db_find(db, __db_rkey(s.q.table, id)) { return __db_scan_row(db, s, id, __buf(__addr(v)), len(v)) }
+	return false
+}
+
+// Tests one row, given as its id and the vn encoded bytes at vb, and keeps it when it
+// passes. Other fields than the id are tested before the row is decoded, and an equality
+// test without copying the value. Returns true when the scan has enough rows.
+fn __db_scan_row(db Db, s DbScan, id int, vb int, vn int) bool {
+	q := s.q
+	if q.where != "" && q.where != "id" {
+		f := __db_field_at(db, vb, vn, q.where)
+		ok := true
+		if f < 0 {
+			ok = __db_match_value(q, "")
+		} else if q.eq != none && q.min == none && q.max == none && q.prefix == none {
+			e := q.eq or ""
+			ok = __db_cmp(vb + (f >> 32), f & 4294967295, __buf(__addr(e)), len(e)) == 0
+		} else {
+			ok = __db_match_value(q, __db_str(vb + (f >> 32), f & 4294967295))
+		}
+		if !ok { return false }
+	}
+	row := __db_dec_row_at(db, id, vb, vn)
+	if q.where == "id" && !__db_match(q, row) { return false }
+	append(s.rows, row)
+	return s.want > 0 && len(s.rows) >= s.want
+}
+
+// The rows with lo <= key < hi under page p, in key order or in reverse. Leaves that are
+// not decoded are read where they lie, from a copy. Returns true when the scan is over.
+fn __db_walk_rows(db Db, p int, lo str, hi str, rev bool, s DbScan) bool {
+	c := DbNode{}
+	decoded := false
+	if d := __db_cached(db, p) {
+		c = d
+		decoded = true
+	} else {
+		a := __db_frame(db, p)
+		if __ldb(a) != 1 {
+			c = __db_decode(db, p, a)
+			decoded = true
+		} else {
+			__copy(__buf(__addr(s.leaf)), a, 4096)
+		}
+	}
+	if decoded && c.kind == 2 {
+		first := __db_upper(c.keys, lo)
+		last := len(c.keys)
+		if hi != "" { last = __db_upper(c.keys, hi) }
+		if rev {
+			k := last
+			while k >= first {
+				if __db_walk_rows(db, c.kids[k], lo, hi, rev, s) { return true }
+				k -= 1
+			}
+		} else {
+			for k in first..last + 1 {
+				if __db_walk_rows(db, c.kids[k], lo, hi, rev, s) { return true }
+			}
+		}
+		return false
+	}
+	if decoded {
+		count := len(c.keys)
+		i := __db_lower(c.keys, lo)
+		step := 1
+		if rev {
+			i = count - 1
+			if hi != "" { i = __db_lower(c.keys, hi) - 1 }
+			step = -1
+		}
+		while i >= 0 && i < count {
+			k := c.keys[i]
+			if rev && __strcmp(k, lo) < 0 { return true }
+			if !rev && hi != "" && __strcmp(k, hi) >= 0 { return true }
+			if len(k) < s.pre + 8 { __db_die(db, "damaged row key") }
+			if s.index {
+				if __db_scan_entry(db, s, __db_unbe64(k, len(k) - 8)) { return true }
+				i += step
+				continue
+			}
+			v := __db_value(db, c, i)
+			if __db_scan_row(db, s, __db_unbe64(k, s.pre), __buf(__addr(v)), len(v)) { return true }
+			i += step
+		}
+		return false
+	}
+	b := __buf(__addr(s.leaf))
+	count := __db_r16(b + 2)
+	i := __db_raw_lower(db, b, count, lo)
+	step := 1
+	if rev {
+		i = count - 1
+		if hi != "" { i = __db_raw_lower(db, b, count, hi) - 1 }
+		step = -1
+	}
+	lb := __buf(__addr(lo))
+	hb := __buf(__addr(hi))
+	while i >= 0 && i < count {
+		at := b + __db_cell(db, b, 8, i)
+		kl := __db_r16(at)
+		vl := __db_r32(at + 2)
+		if rev && __db_cmp(at + 6, kl, lb, len(lo)) < 0 { return true }
+		if !rev && hi != "" && __db_cmp(at + 6, kl, hb, len(hi)) >= 0 { return true }
+		if kl < s.pre + 8 || at - b + 6 + kl > 4096 { __db_die(db, "damaged page ${p}") }
+		id := 0
+		if s.index {
+			for j in 0..8 { id = (id << 8) | __ldb(at + 6 + kl - 8 + j) }
+			if __db_scan_entry(db, s, id) { return true }
+			i += step
+			continue
+		}
+		for j in 0..8 { id = (id << 8) | __ldb(at + 6 + s.pre + j) }
+		if vl & 2147483648 != 0 {
+			v := __db_ovf_read(db, (__db_r32(at + 6 + kl) << 32) | __db_r32(at + 10 + kl))
+			if __db_scan_row(db, s, id, __buf(__addr(v)), len(v)) { return true }
+		} else {
+			if at - b + 6 + kl + vl > 4096 { __db_die(db, "damaged page ${p}") }
+			if __db_scan_row(db, s, id, at + 6 + kl, vl) { return true }
+		}
+		i += step
+	}
+	return false
+}
+
+// In the image of a leaf at b with count cells, the index of the first key >= k.
+fn __db_raw_lower(db Db, b int, count int, k str) int {
+	kb := __buf(__addr(k))
+	lo := 0
+	hi := count
+	while lo < hi {
+		mid := (lo + hi) >> 1
+		at := b + __db_cell(db, b, 8, mid)
+		if __db_cmp(at + 6, __db_r16(at), kb, len(k)) < 0 { lo = mid + 1 } else { hi = mid }
+	}
+	return lo
+}
+
 // True when every digit-only text could start a whole number: such a prefix test cannot
 // use an index, where numbers are not stored as text.
 fn __db_numeric_prefix(p str) bool {
@@ -1443,8 +1605,8 @@ fn db_select(db Db, q Query) []map[str]str {
 	in_order := false
 	pre := "r${t}\x00"
 	if q.where == "id" || q.where == "" || !contains(__db_indexes(db, t), q.where) || (q.prefix != none && __db_numeric_prefix(q.prefix or "")) {
-		// A scan of the rows in id order, in batches, which can stop at the limit when
-		// the rows are wanted in id order.
+		// A scan of the rows in id order, which stops at the limit when the rows are
+		// wanted in id order.
 		lo := pre
 		hi := __db_after(pre)
 		if q.where == "id" {
@@ -1460,30 +1622,9 @@ fn db_select(db Db, q Query) []map[str]str {
 			}
 		}
 		in_order = order == "id"
-		rev := in_order && q.desc
-		done := false
-		while !done && __strcmp(lo, hi) < 0 {
-			batch := __db_range(db, lo, hi, rev, 256)
-			for it in batch {
-				// Other fields than the id are tested before the row is decoded.
-				pass := true
-				if q.where != "" && q.where != "id" { pass = __db_match_value(q, __db_field(db, it.value, q.where)) }
-				row := make(map[str]str)
-				if pass { row = __db_dec_row(db, __db_unbe64(it.key, len(pre)), it.value) }
-				if pass && __db_match(q, row) {
-					append(rows, row)
-					if in_order && want > 0 && len(rows) >= want {
-						done = true
-						break
-					}
-				}
-			}
-			if len(batch) < 256 { done = true }
-			if !done {
-				last := batch[len(batch) - 1].key
-				if rev { hi = last } else { lo = "${last}\x00" }
-			}
-		}
+		scan := DbScan{q: q, pre: len(pre), rows: rows, leaf: make([]byte, 4096)}
+		if in_order { scan.want = want }
+		if __strcmp(lo, hi) < 0 { __db_walk_rows(db, db.root, lo, hi, in_order && q.desc, scan) }
 	} else {
 		ip := "i${t}\x00${q.where}\x00"
 		lo := ip
@@ -1502,22 +1643,16 @@ fn db_select(db Db, q Query) []map[str]str {
 		}
 		// With an equality test the entries of the value come in id order.
 		in_order = q.eq != none && order == "id"
-		for it in __db_range(db, lo, hi, in_order && q.desc, 0) {
-			id := __db_unbe64(it.key, len(it.key) - 8)
-			if row := __db_get_row(db, t, id) {
-				if __db_match(q, row) {
-					append(rows, row)
-					if in_order && want > 0 && len(rows) >= want { break }
-				}
-			}
-		}
+		scan := DbScan{q: q, rows: rows, leaf: make([]byte, 4096), index: true}
+		if in_order { scan.want = want }
+		__db_walk_rows(db, db.root, lo, hi, in_order && q.desc, scan)
 	}
 	if !in_order {
 		// Sort keys: the value in query order, then the id, so no two rows share one.
 		by := make(map[str]map[str]str)
 		for r in rows {
 			k := __db_be64(parse_int(r["id"] or "0") or 0)
-			if order != "id" { k = "${__db_enc(r[order] or "", len(r[order] or ""))}${k}" }
+			if order != "id" { k = "${__db_enc(r[order] or "", 1 << 40)}${k}" }
 			by[k] = r
 		}
 		ks := keys(by)
