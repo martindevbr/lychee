@@ -1,6 +1,6 @@
 # Standard library modules
 
-Modules beyond the core. Each is written in Paxel, has no `extern` declarations and works on any operating system. Import one with `import "std/name"`. `paxel summary std/name` prints its signatures. Names starting with `__` inside a module are internal.
+Modules beyond the core. Each is written in Lychee, has no `extern` declarations and works on any operating system. Import one with `import "std/name"`. `lychee summary std/name` prints its signatures. Names starting with `__` inside a module are internal.
 
 ## std/math
 

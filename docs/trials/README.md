@@ -1,8 +1,8 @@
-# Paxel against Python, written by the same model
+# Lychee against Python, written by the same model
 
-The same three tasks were given to fresh sessions of one model (Claude Haiku). Some sessions had to write Paxel, a language the model had never seen, knowing only the output of `paxel spec`. The others wrote Python 3 with the standard library, the language these models know best. All were told that total token use was being measured.
+The same three tasks were given to fresh sessions of one model (Claude Haiku). Some sessions had to write Lychee, a language the model had never seen, knowing only the output of `lychee spec`. The others wrote Python 3 with the standard library, the language these models know best. All were told that total token use was being measured.
 
-Each folder here holds the three programs exactly as one session left them. `paxel-0.2-a` and `paxel-0.2-b` used compiler version 0.2. The `paxel-0.3-*` folders used version 0.3, which accepts many forms from other languages and has a specification half the size.
+Each folder here holds the three programs exactly as one session left them. `lychee-0.2-a` and `lychee-0.2-b` used compiler version 0.2. The `lychee-0.3-*` folders used version 0.3, which accepts many forms from other languages and has a specification half the size.
 
 ## Tasks
 
@@ -16,18 +16,18 @@ Rules for all: write each program in one go, run the tests, fix only what fails,
 
 | Session | Session tokens | Tool calls | Failed runs | Tokens of the finished programs | All working |
 |---|---|---|---|---|---|
-| Paxel 0.2, a | 77,352 | 13 | 2 | 3,544 | yes |
-| Paxel 0.2, b | 82,989 | 11 | 2 | 3,619 | yes |
-| Paxel 0.3, a | 77,689 | 9 | 0 | 3,380 | yes |
-| Paxel 0.3, b | 79,912 | 7 | 0 | 3,110 | yes |
-| Paxel 0.3, c | 83,090 | 18 | 2 | 3,256 | yes |
+| Lychee 0.2, a | 77,352 | 13 | 2 | 3,544 | yes |
+| Lychee 0.2, b | 82,989 | 11 | 2 | 3,619 | yes |
+| Lychee 0.3, a | 77,689 | 9 | 0 | 3,380 | yes |
+| Lychee 0.3, b | 79,912 | 7 | 0 | 3,110 | yes |
+| Lychee 0.3, c | 83,090 | 18 | 2 | 3,256 | yes |
 | Python, a | 75,095 | 9 | 2 | 4,194 | yes |
 | Python, b | 74,821 | 9 | 1 | 4,110 | yes |
 | Python, c | 73,153 | 12 | 2 | 4,769 | yes |
 
 Averages for the three runs of each current setup:
 
-| | Paxel 0.3 | Python |
+| | Lychee 0.3 | Python |
 |---|---|---|
 | Session tokens | 80,230 | 74,356 |
 | Failed runs | 0.7 | 1.7 |
@@ -35,17 +35,17 @@ Averages for the three runs of each current setup:
 
 ## What went wrong in each session
 
-- **Paxel 0.2, a.** Go-style `for condition { }` loops and `[]` as an empty list, both rejected at the time. Both are accepted since 0.3.
-- **Paxel 0.2, b.** `return parse_primary(p)` inside a fallible function without `?`. Accepted since 0.3.
-- **Paxel 0.3, a and b.** Nothing. All three programs passed on the first run.
-- **Paxel 0.3, c.** Struct literals that left out fields, expecting zero values as in Go. The compiler now fills in zero or empty values. The second failed run was a server left running by the shell, unrelated to the language.
+- **Lychee 0.2, a.** Go-style `for condition { }` loops and `[]` as an empty list, both rejected at the time. Both are accepted since 0.3.
+- **Lychee 0.2, b.** `return parse_primary(p)` inside a fallible function without `?`. Accepted since 0.3.
+- **Lychee 0.3, a and b.** Nothing. All three programs passed on the first run.
+- **Lychee 0.3, c.** Struct literals that left out fields, expecting zero values as in Go. The compiler now fills in zero or empty values. The second failed run was a server left running by the shell, unrelated to the language.
 - **Python, a, b and c.** Four of the five failed runs were wrong expectations in the model's own tests. One was a route that answered 501 where 404 was required.
 
 ## Conclusions
 
-1. **Programs in Paxel are about 25% shorter** in tokens than the Python ones (3,249 against 4,358 on average).
-2. **Paxel 0.3 produced fewer failed runs than Python** in this sample (2 in three sessions, one of them caused by the language, against 5 in three sessions). Two of the three Paxel sessions were flawless.
-3. **Session tokens are still about 8% higher for Paxel.** Halving the specification and removing the failed runs did not move this number. The reported total includes the fixed instructions of the agent harness, which are much larger than the programs, so it is a blunt instrument. The breakdown into cached and uncached input and output was not available, and without it the real cost in money cannot be computed.
+1. **Programs in Lychee are about 25% shorter** in tokens than the Python ones (3,249 against 4,358 on average).
+2. **Lychee 0.3 produced fewer failed runs than Python** in this sample (2 in three sessions, one of them caused by the language, against 5 in three sessions). Two of the three Lychee sessions were flawless.
+3. **Session tokens are still about 8% higher for Lychee.** Halving the specification and removing the failed runs did not move this number. The reported total includes the fixed instructions of the agent harness, which are much larger than the programs, so it is a blunt instrument. The breakdown into cached and uncached input and output was not available, and without it the real cost in money cannot be computed.
 4. Three runs per side is still a small sample. The differences in failed runs and in program size are consistent across runs. The difference in session tokens is small compared with the fixed part of the total.
 
 ## Second set of tasks
@@ -58,18 +58,18 @@ A second round used three new tasks with version 0.6 of the compiler, to check t
 
 | Session | Session tokens | Tool calls | Failed runs | Tokens of the finished programs | All working |
 |---|---|---|---|---|---|
-| Paxel 0.6, a | 91,375 | 13 | 2 | 3,696 | yes |
-| Paxel 0.6, b | 85,310 | 9 | 0 | 3,474 | yes |
-| Paxel 0.6, c | 85,376 | 11 | 0 | 3,565 | yes |
+| Lychee 0.6, a | 91,375 | 13 | 2 | 3,696 | yes |
+| Lychee 0.6, b | 85,310 | 9 | 0 | 3,474 | yes |
+| Lychee 0.6, c | 85,376 | 11 | 0 | 3,565 | yes |
 | Python, a | 79,547 | 12 | 1 | 4,839 | yes |
 | Python, b | 74,206 | 8 | 1 | 3,765 | yes |
 
-Of the two failed runs in Paxel session a, one came from the language: comparing a float with the int returned by `floor`. An int now becomes a float automatically where a float is expected. The other was a wrong expected string in the model's own test. Both Python failures were wrong expected values in the model's own tests.
+Of the two failed runs in Lychee session a, one came from the language: comparing a float with the int returned by `floor`. An int now becomes a float automatically where a float is expected. The other was a wrong expected string in the model's own test. Both Python failures were wrong expected values in the model's own tests.
 
-The picture is the same as in the first set. Paxel programs are shorter (3,578 tokens on average against 4,302), two of three Paxel sessions had no failed run at all, and the session total reported by the harness is higher for Paxel (87,354 against 76,877 on average).
+The picture is the same as in the first set. Lychee programs are shorter (3,578 tokens on average against 4,302), two of three Lychee sessions had no failed run at all, and the session total reported by the harness is higher for Lychee (87,354 against 76,877 on average).
 
 ## How to read this
 
 - Session tokens are the single figure reported by the agent harness for each session.
-- The programs were checked by the sessions' own tests and requests, and the Paxel ones are compiled again by this repository's CI with the current compiler.
+- The programs were checked by the sessions' own tests and requests, and the Lychee ones are compiled again by this repository's CI with the current compiler.
 - A sound comparison needs more tasks, more runs, hidden tests, several models and a cost computed from the separate usage fields. The protocol is described in [../RESEARCH.md](../RESEARCH.md).

@@ -1,4 +1,4 @@
-//! Paxel stage 0 compiler: one executable that checks, builds, runs and tests programs.
+//! Lychee stage 0 compiler: one executable that checks, builds, runs and tests programs.
 
 mod ast;
 mod check;
@@ -18,26 +18,26 @@ use diag::{Diag, Pos};
 use std::path::{Path, PathBuf};
 
 const VERSION: &str = "0.9.0";
-const PRELUDE: &str = include_str!("../std/prelude.pxl");
-const OS_WINDOWS: &str = include_str!("../std/os_windows.pxl");
-const OS_LINUX: &str = include_str!("../std/os_linux.pxl");
+const PRELUDE: &str = include_str!("../std/prelude.ly");
+const OS_WINDOWS: &str = include_str!("../std/os_windows.ly");
+const OS_LINUX: &str = include_str!("../std/os_linux.ly");
 const STD: &[(&str, &str)] = &[
-    ("std/http", include_str!("../std/http.pxl")),
-    ("std/fs", include_str!("../std/fs.pxl")),
-    ("std/json", include_str!("../std/json.pxl")),
-    ("std/math", include_str!("../std/math.pxl")),
-    ("std/time", include_str!("../std/time.pxl")),
-    ("std/encoding", include_str!("../std/encoding.pxl")),
-    ("std/hash", include_str!("../std/hash.pxl")),
-    ("std/csv", include_str!("../std/csv.pxl")),
-    ("std/regex", include_str!("../std/regex.pxl")),
-    ("std/template", include_str!("../std/template.pxl")),
-    ("std/url", include_str!("../std/url.pxl")),
+    ("std/http", include_str!("../std/http.ly")),
+    ("std/fs", include_str!("../std/fs.ly")),
+    ("std/json", include_str!("../std/json.ly")),
+    ("std/math", include_str!("../std/math.ly")),
+    ("std/time", include_str!("../std/time.ly")),
+    ("std/encoding", include_str!("../std/encoding.ly")),
+    ("std/hash", include_str!("../std/hash.ly")),
+    ("std/csv", include_str!("../std/csv.ly")),
+    ("std/regex", include_str!("../std/regex.ly")),
+    ("std/template", include_str!("../std/template.ly")),
+    ("std/url", include_str!("../std/url.ly")),
 ];
 const SPEC: &str = include_str!("../SPEC.md");
 const REFERENCE: &str = include_str!("../docs/REFERENCE.md");
 
-const USAGE: &str = "paxel <command> [file.pxl] [options]
+const USAGE: &str = "lychee <command> [file.ly] [options]
   build <file> [-o out]       compile to a native executable
   run <file> [args...]        compile and run
   test <file...>              compile and run the test blocks
@@ -111,7 +111,7 @@ impl Loader {
     }
 
     fn import(&mut self, path: &str, pos: Pos, dir: Option<&Path>) -> Result<(), Vec<Diag>> {
-        let key = path.trim_end_matches(".pxl");
+        let key = path.trim_end_matches(".ly");
         if let Some((name, src)) = STD.iter().find(|s| s.0 == key) {
             if !self.seen.iter().any(|s| s == name) {
                 self.seen.push(name.to_string());
@@ -125,7 +125,7 @@ impl Loader {
         }
         let mut full: PathBuf = dir.unwrap_or(Path::new(".")).join(path);
         if full.extension().is_none() {
-            full.set_extension("pxl");
+            full.set_extension("ly");
         }
         let id = full.canonicalize().unwrap_or(full.clone()).to_string_lossy().to_string();
         if self.seen.contains(&id) {
@@ -144,7 +144,7 @@ fn escape_source(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$").replace('\n', " ")
 }
 
-/// Generates the process entry function as Paxel source.
+/// Generates the process entry function as Lychee source.
 fn entry_source(l: &Loader, mode: Mode) -> Result<String, Diag> {
     if mode == Mode::Test {
         let mut s = String::from("fn __entry() {\n\t__memcheck = 1\n\tfailed := 0\n");
@@ -166,7 +166,7 @@ fn entry_source(l: &Loader, mode: Mode) -> Result<String, Diag> {
 }
 ".to_string());
         }
-        return Err(Diag::new(pos, "E040", "missing `fn main()`", "add `fn main() { ... }`, or use `paxel test` to run only the tests"));
+        return Err(Diag::new(pos, "E040", "missing `fn main()`", "add `fn main() { ... }`, or use `lychee test` to run only the tests"));
     };
     if !main.params.is_empty() || main.ret != Type::Void {
         return Err(Diag::new(main.pos, "E040", "main takes no parameters and returns nothing", "write `fn main() { ... }` or `fn main() ! { ... }`"));
@@ -224,8 +224,8 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
         return Ok(Vec::new());
     }
     let out = x64::generate(&prog);
-    // PAXEL_TIME=1 reports where the compile time goes.
-    if std::env::var("PAXEL_TIME").is_ok() {
+    // LYCHEE_TIME=1 reports where the compile time goes.
+    if std::env::var("LYCHEE_TIME").is_ok() {
         eprintln!("check {} us, generate {} us, code {} bytes", checked.as_micros(), (started.elapsed() - checked).as_micros(), out.code.len());
     }
     if os == Os::Windows {
@@ -256,8 +256,8 @@ fn report(f: &Failure, json: bool) {
 
 fn summary(path: &str) -> Result<String, Failure> {
     let files = vec![path.replace('\\', "/")];
-    // Standard modules are embedded: `paxel summary std/http`, `paxel summary core`.
-    let key = path.trim_end_matches(".pxl");
+    // Standard modules are embedded: `lychee summary std/http`, `lychee summary core`.
+    let key = path.trim_end_matches(".ly");
     let embedded = if key == "core" || key == "std/prelude" { Some(PRELUDE) } else { STD.iter().find(|s| s.0 == key).map(|s| s.1) };
     let src = match embedded {
         Some(s) => s.to_string(),
@@ -348,23 +348,23 @@ fn make_executable(p: &Path) {
 fn make_executable(_: &Path) {}
 
 /// Writes the program to a temporary file and runs it. A Linux program on a Windows host
-/// runs inside WSL, in the distribution named by PAXEL_WSL_DISTRO (default: parrot).
+/// runs inside WSL, in the distribution named by LYCHEE_WSL_DISTRO (default: parrot).
 fn run_exe(bytes: &[u8], args: &[String], os: Os) -> i32 {
     if os == Os::Windows && HOST != Os::Windows {
-        eprintln!("paxel: a Windows program cannot run on this system; use `paxel build --target windows` and copy the file");
+        eprintln!("lychee: a Windows program cannot run on this system; use `lychee build --target windows` and copy the file");
         return 1;
     }
-    let name = format!("paxel-{}{}", std::process::id(), if os == Os::Windows { ".exe" } else { "" });
+    let name = format!("lychee-{}{}", std::process::id(), if os == Os::Windows { ".exe" } else { "" });
     let exe = std::env::temp_dir().join(name);
     if let Err(e) = std::fs::write(&exe, bytes) {
-        eprintln!("paxel: cannot write {}: {}", exe.display(), e);
+        eprintln!("lychee: cannot write {}: {}", exe.display(), e);
         return 1;
     }
     make_executable(&exe);
     let mut cmd = if os == HOST {
         std::process::Command::new(&exe)
     } else {
-        let distro = std::env::var("PAXEL_WSL_DISTRO").unwrap_or_else(|_| "parrot".to_string());
+        let distro = std::env::var("LYCHEE_WSL_DISTRO").unwrap_or_else(|_| "parrot".to_string());
         let mut c = std::process::Command::new("wsl.exe");
         c.args(["-d", distro.as_str(), "--exec", wsl_path(&exe).as_str()]);
         c
@@ -374,7 +374,7 @@ fn run_exe(bytes: &[u8], args: &[String], os: Os) -> i32 {
     match status {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
-            eprintln!("paxel: cannot run {}: {}", exe.display(), e);
+            eprintln!("lychee: cannot run {}: {}", exe.display(), e);
             1
         }
     }
@@ -398,7 +398,7 @@ fn main() {
             "windows" => Os::Windows,
             "linux" => Os::Linux,
             _ => {
-                eprintln!("paxel: unknown target '{}'; use `--target windows` or `--target linux`", value);
+                eprintln!("lychee: unknown target '{}'; use `--target windows` or `--target linux`", value);
                 std::process::exit(1);
             }
         };
@@ -412,7 +412,7 @@ fn main() {
     let cmd = cmd.as_str();
     match cmd {
         "version" | "--version" => {
-            println!("paxel {}", VERSION);
+            println!("lychee {}", VERSION);
             return;
         }
         "spec" => {
@@ -426,7 +426,7 @@ fn main() {
         }
     }
     let Some(file) = args.get(1).cloned() else {
-        eprintln!("paxel: missing file\n{}", USAGE);
+        eprintln!("lychee: missing file\n{}", USAGE);
         std::process::exit(1);
     };
     if cmd == "summary" {
@@ -439,7 +439,7 @@ fn main() {
         }
         return;
     }
-    // `paxel test a.pxl b.pxl` handles several files in one call.
+    // `lychee test a.ly b.ly` handles several files in one call.
     if (cmd == "test" || cmd == "check") && args.len() > 2 {
         use std::io::Write;
         let mut failed = false;
@@ -483,7 +483,7 @@ fn main() {
                 _ => Path::new(&file).with_extension(if os == Os::Windows { "exe" } else { "" }),
             };
             if let Err(e) = std::fs::write(&out, &bytes) {
-                eprintln!("paxel: cannot write {}: {}", out.display(), e);
+                eprintln!("lychee: cannot write {}: {}", out.display(), e);
                 std::process::exit(1);
             }
             if os == Os::Linux {

@@ -1,35 +1,35 @@
-# Self-hosting Paxel: the front end and the checker in Paxel
+# Self-hosting Lychee: the front end and the checker in Lychee
 
-The directory `compiler/` holds the first part of a Paxel compiler written in Paxel: lexer, syntax tree, parser, printer, a formatter, the loader and the type checker. It accepts exactly the language of the Rust compiler in `src/` (stage 0), reports the same syntax and type errors with the same text and positions, prints any file back in one canonical form, and produces the typed, lowered program that the code generator will need.
+The directory `compiler/` holds the first part of a Lychee compiler written in Lychee: lexer, syntax tree, parser, printer, a formatter, the loader and the type checker. It accepts exactly the language of the Rust compiler in `src/` (stage 0), reports the same syntax and type errors with the same text and positions, prints any file back in one canonical form, and produces the typed, lowered program that the code generator will need.
 
 ```
-paxel test compiler/tests.pxl                 front end tests (from the repository root)
-paxel test compiler/check_tests.pxl           checker tests
-paxel run compiler/fmt.pxl file.pxl           print the formatted file, or the errors and exit code 1
-paxel run compiler/pxc.pxl check file.pxl     print ok, or the diagnostics and exit code 1
-paxel run compiler/pxc.pxl dump file.pxl      print the typed tree of the file's own functions
+lychee test compiler/tests.ly                 front end tests (from the repository root)
+lychee test compiler/check_tests.ly           checker tests
+lychee run compiler/fmt.ly file.ly           print the formatted file, or the errors and exit code 1
+lychee run compiler/lyc.ly check file.ly     print ok, or the diagnostics and exit code 1
+lychee run compiler/lyc.ly dump file.ly      print the typed tree of the file's own functions
 ```
 
-`pxc` reads the standard library from `std/` under the current directory, or from the directory named by `PAXEL_STD`. Like `paxel check`, it writes diagnostics to standard error and `ok` to standard output.
+`lyc` reads the standard library from `std/` under the current directory, or from the directory named by `LYCHEE_STD`. Like `lychee check`, it writes diagnostics to standard error and `ok` to standard output.
 
 ## Files
 
 | File | Lines | Contents |
 |---|---|---|
-| `compiler/lexer.pxl` | 439 | source text to tokens, `PxDiag` and its text form |
-| `compiler/ast.pxl` | 221 | the syntax tree |
-| `compiler/parser.pxl` | 1138 | tokens to tree, syntax errors, error recovery |
-| `compiler/printer.pxl` | 474 | tree to canonical source |
-| `compiler/fmt.pxl` | 27 | the formatter program |
-| `compiler/tests.pxl` | 364 | front end tests |
-| `compiler/tast.pxl` | 456 | type table, typed tree, its text form |
-| `compiler/check.pxl` | 2367 | conversion to the Rust tree shape, name resolution, type checking, lowering |
-| `compiler/load.pxl` | 293 | loader: prelude, system layer, imports, entry function |
-| `compiler/pxc.pxl` | 54 | the `check` and `dump` driver |
-| `compiler/check_tests.pxl` | 124 | checker tests |
-| `compiler/check_cases.pxl` | 398 | erroneous programs and the Rust compiler's output for them |
+| `compiler/lexer.ly` | 439 | source text to tokens, `PxDiag` and its text form |
+| `compiler/ast.ly` | 221 | the syntax tree |
+| `compiler/parser.ly` | 1138 | tokens to tree, syntax errors, error recovery |
+| `compiler/printer.ly` | 474 | tree to canonical source |
+| `compiler/fmt.ly` | 27 | the formatter program |
+| `compiler/tests.ly` | 364 | front end tests |
+| `compiler/tast.ly` | 456 | type table, typed tree, its text form |
+| `compiler/check.ly` | 2367 | conversion to the Rust tree shape, name resolution, type checking, lowering |
+| `compiler/load.ly` | 293 | loader: prelude, system layer, imports, entry function |
+| `compiler/lyc.ly` | 54 | the `check` and `dump` driver |
+| `compiler/check_tests.ly` | 124 | checker tests |
+| `compiler/check_cases.ly` | 398 | erroneous programs and the Rust compiler's output for them |
 
-All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_` and `ckt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `pxc_` in the checker files), types with `Px`, constants with `TK_`, `PX_`, `TY_`, `TYK_` or `LD_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
+All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_` and `ckt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `lyc_` in the checker files), types with `Px`, constants with `TK_`, `PX_`, `TY_`, `TYK_` or `LD_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
 
 ## Lexer
 
@@ -46,7 +46,7 @@ Differences from the Rust lexer, all for the formatter:
 
 ## Syntax tree
 
-`ast.pxl` defines enums and structs. The tree is the canonical program: foreign spellings are rewritten while parsing, so `let x = 1` and `x := 1` give equal trees. It also holds what only a formatter needs: literals as written, the parentheses that were written (`ExParen`), comments and blank lines (`lead` and `trail` on statements, items, arms, fields and variants; `open` and `tail` on blocks), whether a block was written on one line, and for each list, call, parameter list and struct literal a `PxItems` record: which items start a line, the comments above and after each item, and whether the closing bracket starts a line. A call written with method syntax has `method` set when it calls a function stored in a field. Function types are `TyFn`, and the comments inside `${ }` are kept with the expression.
+`ast.ly` defines enums and structs. The tree is the canonical program: foreign spellings are rewritten while parsing, so `let x = 1` and `x := 1` give equal trees. It also holds what only a formatter needs: literals as written, the parentheses that were written (`ExParen`), comments and blank lines (`lead` and `trail` on statements, items, arms, fields and variants; `open` and `tail` on blocks), whether a block was written on one line, and for each list, call, parameter list and struct literal a `PxItems` record: which items start a line, the comments above and after each item, and whether the closing bracket starts a line. A call written with method syntax has `method` set when it calls a function stored in a field. Function types are `TyFn`, and the comments inside `${ }` are kept with the expression.
 
 Positions are not stored in the nodes. Each expression, statement, arm and item has an `id`, an index into the position table `PxIds` of the parse. Ids are given in post-order, when a node is finished. This keeps `==` usable for comparing trees: a file and its formatted text give equal trees even though every column changed, while the table still gives a later type checker the position of every node. When a rewrite drops a node the user wrote (the enum name in `Shape.Dot`, parentheses around a method receiver, the name expression on the left of `:=`), `px_drop` removes its id, so the ids match those of the canonical text.
 
@@ -56,13 +56,13 @@ No node refers to its parent and there are no cycles, so reference counting free
 
 `px_parse(src, file)` returns a `PxParsed`: file name, tree, position table and diagnostics. It mirrors `src/parser.rs` function by function (`item`, `func`, `ty`, `block`, `stmt`, `if_stmt`, `match_stmt`, `for_stmt`, `expr`, `bin`, `unary`, `postfix`, `index`, `args`, `primary`), with the same precedence levels, the same `no_struct` rule for `if`, `while`, `for` and `match` headers, the same messages and fix hints, and the same recovery: after an error, skip to the next `fn struct enum const import extern test` in column 1, and stop after 10 errors. A diagnostic prints as `file:line:col E001 message | fix: hint`.
 
-Errors are values. Paxel's `fail` carries only a string, so a parse function that fails first records the position, message and hint in the parser state (`px_fail`) and then fails with the message; `px_parse` turns the recorded fields into a `PxDiag`.
+Errors are values. Lychee's `fail` carries only a string, so a parse function that fails first records the position, message and hint in the parser state (`px_fail`) and then fails with the message; `px_parse` turns the recorded fields into a `PxDiag`.
 
 The parser works on tokens without comments. Moving to the next token moves the comments in front of it to a pending list. Before a statement, item, arm, field or variant, the pending comments become its `lead` lines (with `""` for a blank line). After it, a pending comment that does not start its line becomes its `trail`. Before a closing brace or the end of the file they become the `tail`.
 
 ## Canonical form
 
-The printer writes the canonical form of a tree. Printing a tree and parsing the text gives an equal tree, and formatting twice gives the same text as formatting once. The repository's own files in `std/`, `examples/` and `tests/` (except `tests/habits.pxl`, which tests foreign forms) and the files of `compiler/` come out unchanged.
+The printer writes the canonical form of a tree. Printing a tree and parsing the text gives an equal tree, and formatting twice gives the same text as formatting once. The repository's own files in `std/`, `examples/` and `tests/` (except `tests/habits.ly`, which tests foreign forms) and the files of `compiler/` come out unchanged.
 
 Layout:
 
@@ -108,33 +108,33 @@ Kept as written because the meaning depends on types: `a or b` between booleans 
 
 ## Tests
 
-`compiler/tests.pxl` has 17 tests. They pass on both targets (`paxel test compiler/tests.pxl` and `paxel test --target linux compiler/tests.pxl`) with no leaked objects.
+`compiler/tests.ly` has 17 tests. They pass on both targets (`lychee test compiler/tests.ly` and `lychee test --target linux compiler/tests.ly`) with no leaked objects.
 
-- every `.pxl` file under `std/`, `examples/`, `tests/` and `docs/` (found with `list_dir`) lexes and parses;
-- for each of them, printing then parsing gives an equal tree (`==`) and the same number of nodes; formatting is idempotent; no comment is lost; canonical files come out unchanged (all but `tests/habits.pxl`, which tests foreign forms, `std/math.pxl`, which has two blank lines in a row, and the trial programs under `docs/`); the front end formats itself unchanged;
+- every `.ly` file under `std/`, `examples/`, `tests/` and `docs/` (found with `list_dir`) lexes and parses;
+- for each of them, printing then parsing gives an equal tree (`==`) and the same number of nodes; formatting is idempotent; no comment is lost; canonical files come out unchanged (all but `tests/habits.ly`, which tests foreign forms, `std/math.ly`, which has two blank lines in a row, and the trial programs under `docs/`); the front end formats itself unchanged;
 - foreign forms, the rename exception, function types and calls through fields, layout rules with comments inside lists and `${ }`, literal spelling, lexer details and node positions;
 - 53 syntax errors, each compared with the exact output of the Rust compiler, including recovery over two items, and the limit of 10 errors;
 - parsing and printing the prelude three times, and three failing parses, leave `live_objects()` unchanged;
 - a timing of the prelude.
 
-During development two checks were also run against the Rust compiler with throwaway scripts (not kept, since Paxel cannot start processes): 1500 random mutations of repository files (one to four bytes deleted, or a token inserted) gave the same syntax diagnostics from `paxel check` and from `compiler/fmt.pxl` in all 1500 cases; and for the 587 mutants that parsed, `paxel check` reported the same diagnostics (positions aside) before and after formatting, except 3 "did you mean" hints that differ between runs of the Rust checker itself (see below). After function types were added, the same check on 1200 new mutants (now also of `tests/functions.pxl`, `std/hash.pxl` and `std/regex.pxl`) gave 1200 identical syntax diagnostics, and all 473 mutants that parsed formatted idempotently with unchanged checker diagnostics. It found one bug, fixed since: a comment inside an argument's expression became that argument's trailing comment while the closing bracket stayed on the same line, which commented the bracket out.
+During development two checks were also run against the Rust compiler with throwaway scripts (not kept, since Lychee cannot start processes): 1500 random mutations of repository files (one to four bytes deleted, or a token inserted) gave the same syntax diagnostics from `lychee check` and from `compiler/fmt.ly` in all 1500 cases; and for the 587 mutants that parsed, `lychee check` reported the same diagnostics (positions aside) before and after formatting, except 3 "did you mean" hints that differ between runs of the Rust checker itself (see below). After function types were added, the same check on 1200 new mutants (now also of `tests/functions.ly`, `std/hash.ly` and `std/regex.ly`) gave 1200 identical syntax diagnostics, and all 473 mutants that parsed formatted idempotently with unchanged checker diagnostics. It found one bug, fixed since: a comment inside an argument's expression became that argument's trailing comment while the closing bracket stayed on the same line, which commented the bracket out.
 
 ## Type checker
 
-`px_load(path, mode, std_dir)` (load.pxl) builds the program as `src/main.rs` does, and `px_check(prog)` (check.pxl) checks it as `src/check.rs` does. The checker is a function-by-function port: the same passes in the same order, the same messages, fix hints and positions, the same limit of 20 diagnostics (and the same exception to it), the same lowering.
+`px_load(path, mode, std_dir)` (load.ly) builds the program as `src/main.rs` does, and `px_check(prog)` (check.ly) checks it as `src/check.rs` does. The checker is a function-by-function port: the same passes in the same order, the same messages, fix hints and positions, the same limit of 20 diagnostics (and the same exception to it), the same lowering.
 
 ### Loader
 
-The files of a program are, in order: `std/prelude`, `std/os_windows`, the main file, each import when first met, and `<entry>`. An import is loaded before the rest of the importing file, so its functions come first. Standard modules are read from `std_dir` by path; any other import is joined to the importing file's directory with a backslash, as Rust's `Path::join` does on Windows, which shows in the message of an import that cannot be read. Files are told apart by a lexical key (lower case, `.` and `..` resolved) where Rust uses `canonicalize`. The standard files and the entry are trusted: they may use globals and the `__` intrinsics, and their function names become library names. A program's own function with a library name is renamed with a trailing `'`, so that its files call its version and the library keeps the original. Test blocks become `__test_0`, `__test_1`, and so on. The entry function is generated as Paxel source for check, build and test modes, with the same E040 errors.
+The files of a program are, in order: `std/prelude`, `std/os_windows`, the main file, each import when first met, and `<entry>`. An import is loaded before the rest of the importing file, so its functions come first. Standard modules are read from `std_dir` by path; any other import is joined to the importing file's directory with a backslash, as Rust's `Path::join` does on Windows, which shows in the message of an import that cannot be read. Files are told apart by a lexical key (lower case, `.` and `..` resolved) where Rust uses `canonicalize`. The standard files and the entry are trusted: they may use globals and the `__` intrinsics, and their function names become library names. A program's own function with a library name is renamed with a trailing `'`, so that its files call its version and the library keeps the original. Test blocks become `__test_0`, `__test_1`, and so on. The entry function is generated as Lychee source for check, build and test modes, with the same E040 errors.
 
 ### From the parser's tree to the checker's
 
-The tree of parser.pxl is the canonical program, but the checker needs the program as the Rust parser builds it, because some rewrites depend on types. So each function body is first converted (the `cv_` functions) to a small untyped tree, `PxU` and `PxUS`, in the shape of `src/ast.rs` before checking:
+The tree of parser.ly is the canonical program, but the checker needs the program as the Rust parser builds it, because some rewrites depend on types. So each function body is first converted (the `cv_` functions) to a small untyped tree, `PxU` and `PxUS`, in the shape of `src/ast.rs` before checking:
 
 - parentheses are not nodes, and a minus before a number literal is folded into it;
 - `x += v` and `x++` become `x = x + v` with the binary node at the statement's position, so that, as in Rust, the target is checked twice;
 - `if v := opt` becomes an `IfLet`, `else if` a nested statement, and of several `else` arms of a `match` only the last is kept;
-- method syntax is restored from the parser notes. The parser now records, by node id, every call written as `x.name(a)` with the name as written, every `E.name(a)` whose enum name it dropped, and every `E.Dot` it read as `Dot`, with the position of the dropped name (`PxNote` in ast.pxl, `notes` in `PxParsed`). The tree and the formatter are unchanged.
+- method syntax is restored from the parser notes. The parser now records, by node id, every call written as `x.name(a)` with the name as written, every `E.name(a)` whose enum name it dropped, and every `E.Dot` it read as `Dot`, with the position of the dropped name (`PxNote` in ast.ly, `notes` in `PxParsed`). The tree and the formatter are unchanged.
 
 String escapes are decoded here. Float literals stay decimal text (`TeFloat(str)`) so that the code generator can convert them exactly, which `parse_float` does not.
 
@@ -142,27 +142,27 @@ String escapes are decoded here. Float literals stay decimal text (`TeFloat(str)
 
 Types are interned in a table (`PxTypes`): every type is an int, the eleven base types have fixed ids (`TY_INT` to `TY_ERR`), and lists, optionals, maps, function types and named types are added on first use under a text key. Comparing types is comparing ints, which keeps `==` on enums (a runtime walk) out of the hot paths.
 
-The typed tree (`PxTE`, `PxTS`, `PxTFunc`, `PxTProg` in tast.pxl) holds what `src/check.rs` leaves for `src/codegen.rs`: every expression with its type and position (packed as `line << 24 | col`; a function knows its file), locals as slots, globals as indexes, fields and variants with their index, and only lowered forms: `__concat`, `__streq`, `__strcmp`, `__eq` and `__show` with type descriptors and the definitions string, `__map_new`, `__map_get`, `__map_set`, `__map_slot` for `m[k] or d`, `__map_keys` for map loops, `__append1/8/r`, `__remove1/8/r`, `__substr`, `__subslice(r)`, `__mk`, `__i2f`, `__f2i`, `__list_has`, `__sort_by`, `__trap`, assertions as `if !cond { fail ... }` with the compared values, `return f()` of a fallible call as `return f()?`, method calls as calls or as calls through a field, foreign names mapped to builtins, struct literals with their default fields, enum literals as tag and payload, enums without payload compared by tag, function values, and `DataPtr` for `ptr` parameters of `extern` functions. Each function carries its slot count, slot types and assigned slots. `px_dump_func` prints a function in a stable text form, one statement per line, each expression as `(head children):type`.
+The typed tree (`PxTE`, `PxTS`, `PxTFunc`, `PxTProg` in tast.ly) holds what `src/check.rs` leaves for `src/codegen.rs`: every expression with its type and position (packed as `line << 24 | col`; a function knows its file), locals as slots, globals as indexes, fields and variants with their index, and only lowered forms: `__concat`, `__streq`, `__strcmp`, `__eq` and `__show` with type descriptors and the definitions string, `__map_new`, `__map_get`, `__map_set`, `__map_slot` for `m[k] or d`, `__map_keys` for map loops, `__append1/8/r`, `__remove1/8/r`, `__substr`, `__subslice(r)`, `__mk`, `__i2f`, `__f2i`, `__list_has`, `__sort_by`, `__trap`, assertions as `if !cond { fail ... }` with the compared values, `return f()` of a fallible call as `return f()?`, method calls as calls or as calls through a field, foreign names mapped to builtins, struct literals with their default fields, enum literals as tag and payload, enums without payload compared by tag, function values, and `DataPtr` for `ptr` parameters of `extern` functions. Each function carries its slot count, slot types and assigned slots. `px_dump_func` prints a function in a stable text form, one statement per line, each expression as `(head children):type`.
 
 Checker state holds no parent pointers: scopes are a list of maps from name to slot, the cycle check keeps its edges in three int lists, and struct and enum definitions are lists reached through maps by name.
 
 ### What is verified and how
 
-`compiler/check_tests.pxl` has 7 tests; they pass with no leaked objects.
+`compiler/check_tests.ly` has 7 tests; they pass with no leaked objects.
 
-- Every `.pxl` file under `examples/`, `tests/`, `docs/` and `compiler/` (63 files, found with `list_dir`) checks clean, as with `paxel check`.
-- The 14 files of `std/`, checked as user files, give exactly the diagnostics of `paxel check` (they use `__` names and globals, which only trusted files may).
-- 187 erroneous programs give exactly the output of `paxel check`, recorded once in `check_cases.pxl`. They cover every diagnostic code of `src/check.rs` and of the loader (E002 E010 E011 E012 E013 E014 E015 E016 E017 E018 E019 E020 E021 E022 E023 E024 E030 E040 E050), every fix hint, the limit of 20 diagnostics, the foreign forms whose meaning depends on types, and the fixes listed below.
+- Every `.ly` file under `examples/`, `tests/`, `docs/` and `compiler/` (63 files, found with `list_dir`) checks clean, as with `lychee check`.
+- The 14 files of `std/`, checked as user files, give exactly the diagnostics of `lychee check` (they use `__` names and globals, which only trusted files may).
+- 187 erroneous programs give exactly the output of `lychee check`, recorded once in `check_cases.ly`. They cover every diagnostic code of `src/check.rs` and of the loader (E002 E010 E011 E012 E013 E014 E015 E016 E017 E018 E019 E020 E021 E022 E023 E024 E030 E040 E050), every fix hint, the limit of 20 diagnostics, the foreign forms whose meaning depends on types, and the fixes listed below.
 - The typed tree of a small program is compared with its expected text.
-- Checking `compiler/parser.pxl` with its imports twice, and a failing check, leave `live_objects()` unchanged.
+- Checking `compiler/parser.ly` with its imports twice, and a failing check, leave `live_objects()` unchanged.
 
-During development a throwaway script also compared `pxc check` with `paxel check` on mutants of repository files (lines deleted, duplicated or swapped; tokens deleted, duplicated, swapped, or replaced by other names, literals, keywords and foreign forms; one to three mutations each). Two runs gave 18,944 mutants; of the 5,004 that parsed, 1,251 of the second run had type errors, and all 5,004 gave the same output from both checkers. The 13,940 mutants with syntax errors also gave the same diagnostics. No difference was left to fix. After the fixes above, a third run on both fixed checkers gave 9,472 mutants; all 2,508 that parsed (1,546 with type errors) and all 6,964 with syntax errors gave the same output.
+During development a throwaway script also compared `lyc check` with `lychee check` on mutants of repository files (lines deleted, duplicated or swapped; tokens deleted, duplicated, swapped, or replaced by other names, literals, keywords and foreign forms; one to three mutations each). Two runs gave 18,944 mutants; of the 5,004 that parsed, 1,251 of the second run had type errors, and all 5,004 gave the same output from both checkers. The 13,940 mutants with syntax errors also gave the same diagnostics. No difference was left to fix. After the fixes above, a third run on both fixed checkers gave 9,472 mutants; all 2,508 that parsed (1,546 with type errors) and all 6,964 with syntax errors gave the same output.
 
-Checking `compiler/parser.pxl` with the prelude, the system layer and its imports (about 3,700 lines), averaged over 20 runs of each executable: `paxel check` takes 60 ms and `pxc check` (built by stage 0) 71 ms, of which about 40 ms is starting the process (`paxel version` takes 41 ms). The checking itself is then about 20 ms in Rust and 30 ms in Paxel, 1.5 times as slow. Inside one process, the checker tests time 44 ms per check of the same file.
+Checking `compiler/parser.ly` with the prelude, the system layer and its imports (about 3,700 lines), averaged over 20 runs of each executable: `lychee check` takes 60 ms and `lyc check` (built by stage 0) 71 ms, of which about 40 ms is starting the process (`lychee version` takes 41 ms). The checking itself is then about 20 ms in Rust and 30 ms in Lychee, 1.5 times as slow. Inside one process, the checker tests time 44 ms per check of the same file.
 
 ### Checker findings, fixed in both checkers
 
-The port first reproduced these behaviors of `src/check.rs`; they are now fixed in `src/check.rs`, `src/parser.rs` and the Paxel port alike, with a case each in `check_cases.pxl` and the runtime behavior in `tests/checks.pxl`:
+The port first reproduced these behaviors of `src/check.rs`; they are now fixed in `src/check.rs`, `src/parser.rs` and the Lychee port alike, with a case each in `check_cases.ly` and the runtime behavior in `tests/checks.ly`:
 
 1. `assert f == g` on function values reported `E012 cannot convert fn(int) int to str` twice. Function values compare but have no text form, so the assertion message now leaves out their values.
 2. The target of a compound assignment, and the list of a statement-form `append`, `remove` or `push`, are checked twice, so `q += 1` gave the same E010 two times. A diagnostic with the same position, code and message as an earlier one is now dropped.
@@ -181,13 +181,13 @@ The port first reproduced these behaviors of `src/check.rs`; they are now fixed 
 
 On the development machine, averaged over 200 runs (`time_ms()` advances in steps of about 16 ms, so single runs read as 0):
 
-| std/prelude.pxl, 23110 bytes, 1073 lines | Paxel front end | Rust stage 0 |
+| std/prelude.ly, 23110 bytes, 1073 lines | Lychee front end | Rust stage 0 |
 |---|---|---|
 | lex | 1.1 ms (7658 tokens with comments) | 0.53 ms |
 | lex and parse | 3.1 ms (4203 nodes) | 1.8 ms |
 | print | 0.6 ms | |
 
-The Rust numbers come from a small benchmark that includes the unmodified `src/lexer.rs` and `src/parser.rs`. The Paxel code is about 1.7 to 2 times as slow, which is better than the 3 to 10 times I expected from reference counting, bounds checks and a two-object-per-node tree; part of the gap closes because the Rust parser clones every token it consumes. Time grows linearly: the prelude repeated 20 times (470 KB) parses in 62 ms, and expressions nested 5000 parentheses deep parse and print correctly.
+The Rust numbers come from a small benchmark that includes the unmodified `src/lexer.rs` and `src/parser.rs`. The Lychee code is about 1.7 to 2 times as slow, which is better than the 3 to 10 times I expected from reference counting, bounds checks and a two-object-per-node tree; part of the gap closes because the Rust parser clones every token it consumes. Time grows linearly: the prelude repeated 20 times (470 KB) parses in 62 ms, and expressions nested 5000 parentheses deep parse and print correctly.
 
 ## Findings about the language
 
@@ -214,7 +214,7 @@ Ordered by how much they cost during this work.
 3. **Testing for one enum variant needs a full `match` with `else { }`.** There is no `if ItFn(f) := item.k { }`. Most of the 7 `else { }` arms and several helper functions exist only for this.
 4. **Enum variant names are global and share the namespace with all imported files.** Every variant needs a prefix (`ExInt`, `StLet`, `ItFn`, ...), and the tests file sees every name of the four other files.
 5. **A node cannot carry common data without a wrapper struct.** Expressions are `PxExpr { id, k PxEk }` so that every variant has an id; this doubles the allocations and adds `.k` to every match.
-6. **`paxel check` needed `fn main()`.** Fixed since: a file without `main` now checks.
+6. **`lychee check` needed `fn main()`.** Fixed since: a file without `main` now checks.
 7. **The "did you mean" hint changed between runs.** Fixed since: candidates at the same distance are now ordered by name.
 8. **A failed `assert a == b` prints both values in full.** For two syntax trees that is over 20 KB on one line; a diff of the first difference would help.
 9. **`time_ms()` has a resolution of about 16 ms** (`GetTickCount64`), too coarse to time anything under a few hundred milliseconds without loops.
@@ -226,9 +226,9 @@ The checker port added these, also by cost:
 12. **`?int` is not allowed.** Every lookup that may fail returns -1 (`ck_lookup`, `te_local`, `te_base_local`), and the reader must remember which ints are sentinels.
 13. **`==` on enums is a runtime walk over type descriptors.** Comparing types structurally in the checker's hot paths would have been slow, so types are interned as ints in a table, which every type operation must receive.
 14. **Messages that contain `${x}` must escape it as `\${x}`.** Several Rust fix hints show interpolation; a missed backslash compiles and interpolates silently, or fails to lex when the braces hold quotes.
-15. **A program cannot write to standard error through the library.** `__eprint` is reserved for it, so `pxc` calls the Windows functions `WriteFile` and `GetStdHandle` that `std/os_windows.pxl` declares, which ties it to Windows.
+15. **A program cannot write to standard error through the library.** `__eprint` is reserved for it, so `lyc` calls the Windows functions `WriteFile` and `GetStdHandle` that `std/os_windows.ly` declares, which ties it to Windows.
 
-What worked well: equality by content made the round-trip tests one line each, printing any value made debugging fast, the code compiled and ran correctly on the first attempt for the lexer, parser and printer, and memory was freed without any work. The checker, a line-by-line port, type-checked on its first `paxel check` and matched the Rust output on all repository files and all 182 erroneous programs on its first test run.
+What worked well: equality by content made the round-trip tests one line each, printing any value made debugging fast, the code compiled and ran correctly on the first attempt for the lexer, parser and printer, and memory was freed without any work. The checker, a line-by-line port, type-checked on its first `lychee check` and matched the Rust output on all repository files and all 182 erroneous programs on its first test run.
 
 ## What remains for a self-hosted compiler
 
@@ -247,6 +247,6 @@ Executable writer (port of `src/pe.rs`, about 160 lines): PE headers, sections a
 
 Executable writer for Linux (port of `src/elf.rs`, about 90 lines), with the Linux system layer in the loader.
 
-Driver: the loader is done (`compiler/load.pxl`); `build`, `run` and `test` need the code generator, the executable writers, and starting the built program, which needs `CreateProcessA` through `extern`.
+Driver: the loader is done (`compiler/load.ly`); `build`, `run` and `test` need the code generator, the executable writers, and starting the built program, which needs `CreateProcessA` through `extern`.
 
-Then the bootstrap: stage 0 (Rust) builds the Paxel compiler (stage 1), stage 1 builds itself (stage 2), and stage 2 must build a byte-identical stage 3.
+Then the bootstrap: stage 0 (Rust) builds the Lychee compiler (stage 1), stage 1 builds itself (stage 2), and stage 2 must build a byte-identical stage 3.

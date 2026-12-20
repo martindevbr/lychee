@@ -1,26 +1,26 @@
-# Paxel for Visual Studio Code
+# Lychee for Visual Studio Code
 
-Language support for [Paxel](https://github.com/martindevbr/paxel), files ending in `.pxl`. There is no build step and no runtime code: the extension is only JSON files.
+Language support for [Lychee](https://github.com/martindevbr/lychee), files ending in `.ly`. There is no build step and no runtime code: the extension is only JSON files.
 
 ## What it provides
 
 - Syntax highlighting (TextMate grammar): keywords, built-in types, function definitions and calls, `struct` and `enum` definitions, variant names, numbers (decimal, hex, floats, `_` separators), strings with escapes, `${ }` interpolation highlighted as code (nested strings and braces included), character literals, `//` comments, operators, the `!` and `?` of fallible and optional types and error handling, and `test "name"` blocks.
 - Language configuration: line comment toggle, bracket matching, auto closing pairs, surrounding pairs, indentation rules.
 - Snippets: `fn`, `fnf` (fallible function), `struct`, `enum`, `match`, `for`, `foreach`, `fori`, `formap`, `while`, `ifelse`, `ifopt`, `catch`, `test`, `main`, `import`, `const` and `http` (server loop).
-- A problem matcher named `$paxel` for the compiler's diagnostic line format, so errors from `paxel check` show up in the Problems panel.
+- A problem matcher named `$lychee` for the compiler's diagnostic line format, so errors from `lychee check` show up in the Problems panel.
 
 ## Install
 
-Option 1, copy the folder. Copy this directory (`editors/vscode`) to the VS Code extensions directory under the name `martindevbr.paxel-0.1.0`, then restart VS Code.
+Option 1, copy the folder. Copy this directory (`editors/vscode`) to the VS Code extensions directory under the name `martindevbr.lychee-0.1.0`, then restart VS Code.
 
-- Windows: `%USERPROFILE%\.vscode\extensions\martindevbr.paxel-0.1.0`
-- Linux and macOS: `~/.vscode/extensions/martindevbr.paxel-0.1.0`
+- Windows: `%USERPROFILE%\.vscode\extensions\martindevbr.lychee-0.1.0`
+- Linux and macOS: `~/.vscode/extensions/martindevbr.lychee-0.1.0`
 
 Option 2, package it. From this directory:
 
 ```
 npx @vscode/vsce package
-code --install-extension paxel-0.1.0.vsix
+code --install-extension lychee-0.1.0.vsix
 ```
 
 The `.vscodeignore` file keeps `test/` and `examples/` out of the package.
@@ -33,32 +33,32 @@ The compiler prints one diagnostic per line:
 file:line:col CODE message | fix: hint
 ```
 
-The `$paxel` problem matcher turns each line into an error at that position. The text after the code, including the `fix:` hint, becomes the message.
+The `$lychee` problem matcher turns each line into an error at that position. The text after the code, including the `fix:` hint, becomes the message.
 
-Copy `examples/tasks.json` to `.vscode/tasks.json` in your project (or merge its tasks into yours). Then run the task `paxel check (current file)` from Terminal > Run Task, or bind it to a key. The file is:
+Copy `examples/tasks.json` to `.vscode/tasks.json` in your project (or merge its tasks into yours). Then run the task `lychee check (current file)` from Terminal > Run Task, or bind it to a key. The file is:
 
 ```json
 {
 	"version": "2.0.0",
 	"tasks": [
 		{
-			"label": "paxel check (current file)",
+			"label": "lychee check (current file)",
 			"type": "shell",
-			"command": "paxel",
+			"command": "lychee",
 			"args": ["check", "${relativeFile}"],
 			"group": "build",
 			"presentation": { "reveal": "silent", "clear": true },
-			"problemMatcher": "$paxel"
+			"problemMatcher": "$lychee"
 		}
 	]
 }
 ```
 
-`paxel` must be on your `PATH`. If you did not install the extension, put the matcher inline instead of `"$paxel"`:
+`lychee` must be on your `PATH`. If you did not install the extension, put the matcher inline instead of `"$lychee"`:
 
 ```json
 "problemMatcher": {
-	"owner": "paxel",
+	"owner": "lychee",
 	"fileLocation": ["autoDetect", "${workspaceFolder}"],
 	"severity": "error",
 	"pattern": {
@@ -70,7 +70,7 @@ Copy `examples/tasks.json` to `.vscode/tasks.json` in your project (or merge its
 
 ## Tests
 
-`test/test_grammar.py` compiles every regular expression in the grammar with Python's `re`, runs a small TextMate-style tokenizer over sample lines, and tokenizes every `.pxl` file in the repository. Run it from the repository root:
+`test/test_grammar.py` compiles every regular expression in the grammar with Python's `re`, runs a small TextMate-style tokenizer over sample lines, and tokenizes every `.ly` file in the repository. Run it from the repository root:
 
 ```
 python editors/vscode/test/test_grammar.py

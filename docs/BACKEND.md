@@ -1,4 +1,4 @@
-# The Paxel back end
+# The Lychee back end
 
 This file describes how the compiler turns the checked syntax tree into machine code: the intermediate representation, the optimization passes, the register allocator, the emitter and its calling convention, how to look inside, and what was measured.
 
@@ -31,7 +31,7 @@ Values live in virtual registers, written `v0`, `v1` and so on. Every value is o
 | `FnAddr(d, f)` | address of a function, for function values |
 | `Retain(a, nullable)` | adds a reference; with the flag, zero is skipped |
 | `Release(a, nullable)` | drops a reference and frees the object when it was the last one |
-| `Call { dst, err, f, args }` | a call to a Paxel function, to a DLL import, or through a value; `err` receives the error of a fallible callee |
+| `Call { dst, err, f, args }` | a call to a Lychee function, to a DLL import, or through a value; `err` receives the error of a fallible callee |
 | `TrapIf(cc, a, b, message, place)` | stops the program with a located message when the comparison holds |
 | `Copy`, `Fill`, `Syscall` | the `__copy`, `__fill` and `__syscall` primitives of the standard library |
 | `Jmp(b)`, `Br(cc, a, b, then, else)`, `Ret(value, error)` | terminators |
@@ -124,7 +124,7 @@ A `Release` is not a call for the allocator. Its common path is a decrement and 
 
 One emitter serves both systems. Only the file writers and the system layer of the standard library differ.
 
-**Calling convention between Paxel functions.** The first four arguments travel in `rcx`, `rdx`, `r8`, `r9`; further ones are stored by the caller at `[rsp + 8 * n]`. The result returns in `rax` and the error of a fallible function in `rdx`, zero for success. `rbx rsi rdi rbp r12 to r15` are preserved by the callee. `rsp` is a multiple of 16 at every call. There is no frame pointer and `rsp` does not move after the prologue, so the stack is never used for temporaries. A function that only calls Paxel functions with up to four arguments reserves no space for outgoing arguments.
+**Calling convention between Lychee functions.** The first four arguments travel in `rcx`, `rdx`, `r8`, `r9`; further ones are stored by the caller at `[rsp + 8 * n]`. The result returns in `rax` and the error of a fallible function in `rdx`, zero for success. `rbx rsi rdi rbp r12 to r15` are preserved by the callee. `rsp` is a multiple of 16 at every call. There is no frame pointer and `rsp` does not move after the prologue, so the stack is never used for temporaries. A function that only calls Lychee functions with up to four arguments reserves no space for outgoing arguments.
 
 **DLL functions** are called with the Windows x64 convention, which is the same register assignment plus 32 bytes of home space at the bottom of the caller's frame. An `i32` result is sign extended.
 
@@ -150,10 +150,10 @@ One emitter serves both systems. Only the file writers and the system layer of t
 
 Three environment variables are read by the compiler. They are for work on the compiler and are not part of the language.
 
-`PAXEL_IR=name` prints, for the function with that name, the IR after lowering, the IR after the passes, the home of every register, and the machine code in hexadecimal. `PAXEL_IR=*` prints every function.
+`LYCHEE_IR=name` prints, for the function with that name, the IR after lowering, the IR after the passes, the home of every register, and the machine code in hexadecimal. `LYCHEE_IR=*` prints every function.
 
 ```
-$ PAXEL_IR=fib paxel build docs/bench/numbers.pxl
+$ LYCHEE_IR=fib lychee build docs/bench/numbers.ly
 ; lowered
 fn fib(v0) {
 b0:
@@ -168,25 +168,25 @@ b2:
 
 To read the machine code, write the bytes to a file and give it to a disassembler, for example `objdump -D -b binary -mi386:x86-64 -Mintel code.bin`.
 
-`PAXEL_OPT` turns passes off. `PAXEL_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`. When a program misbehaves, `PAXEL_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
+`LYCHEE_OPT` turns passes off. `LYCHEE_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`. When a program misbehaves, `LYCHEE_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
 
-`PAXEL_TIME=1` prints the time spent in the checker and in the back end, and the size of the code.
+`LYCHEE_TIME=1` prints the time spent in the checker and in the back end, and the size of the code.
 
 `cargo test` runs the unit tests of the passes and of the allocator: the reciprocal multipliers are compared with real division on several thousand values, and each pass has a small function it must rewrite in a given way.
 
-Memory errors show up as crashes or as a `leaked: N objects` line in `paxel test`. `tests/memory.pxl`, `tests/lists.pxl` and `tests/functions.pxl` check that memory is freed.
+Memory errors show up as crashes or as a `leaked: N objects` line in `lychee test`. `tests/memory.ly`, `tests/lists.ly` and `tests/functions.ly` check that memory is freed.
 
 ## Measurements
 
-One laptop, Windows 11. Run times are the median of 9 to 11 runs of the executable built with `paxel build`, with the process pinned to one performance core, because unpinned runs on this machine move between fast and slow cores and vary by a factor of two. "Before" is the tree-walking generator at the commit before this work.
+One laptop, Windows 11. Run times are the median of 9 to 11 runs of the executable built with `lychee build`, with the process pinned to one performance core, because unpinned runs on this machine move between fast and slow cores and vary by a factor of two. "Before" is the tree-walking generator at the commit before this work.
 
 | Program | Before | IR and allocator, passes off | All passes |
 |---|---|---|---|
-| `docs/bench/numbers.pxl` | 0.279 s | 0.221 s | 0.166 s |
-| `docs/bench/trees.pxl` | 0.078 s | 0.056 s | 0.055 s |
-| `docs/bench/words.pxl` | 0.194 s | 0.142 s | 0.123 s |
+| `docs/bench/numbers.ly` | 0.279 s | 0.221 s | 0.166 s |
+| `docs/bench/trees.ly` | 0.078 s | 0.056 s | 0.055 s |
+| `docs/bench/words.ly` | 0.194 s | 0.142 s | 0.123 s |
 
-Taken apart, `fib(38)` alone went from 0.200 s to 0.110 s, and the two list loops of `numbers.pxl` from 0.082 s to 0.062 s. The summing loop is four instructions per element and is now limited by reading 800 MB of memory.
+Taken apart, `fib(38)` alone went from 0.200 s to 0.110 s, and the two list loops of `numbers.ly` from 0.082 s to 0.062 s. The summing loop is four instructions per element and is now limited by reading 800 MB of memory.
 
 What each pass is worth: the run time with that one pass turned off, minus the run time with all on. The noise between two measurements is about 0.005 s, so smaller figures mean "no visible effect on this program".
 
@@ -202,33 +202,33 @@ What each pass is worth: the run time with that one pass turned off, minus the r
 | local rewrites | 0 | 0 | +0.005 s |
 | early return | +0.005 s | 0 | 0 |
 
-Most of the gain comes from the allocator and the leaner calling sequence (no frame pointer, no stack traffic for temporaries, release paths out of line). On `numbers.pxl` the rest is the one-level expansion of `fib` into itself and the reciprocal multiplication for `% 1000`. The three programs have few field chains, so the removal of count pairs does not show in them.
+Most of the gain comes from the allocator and the leaner calling sequence (no frame pointer, no stack traffic for temporaries, release paths out of line). On `numbers.ly` the rest is the one-level expansion of `fib` into itself and the reciprocal multiplication for `% 1000`. The three programs have few field chains, so the removal of count pairs does not show in them.
 
 After lists became objects with a separate address for their elements (medians of 15 pinned runs with `docs/bench/measure.py`, same machine, both compilers measured in the same session):
 
 | Program | One block per list | Stable list object |
 |---|---|---|
-| `docs/bench/numbers.pxl` | 0.166 s | 0.171 s |
-| `docs/bench/trees.pxl` | 0.059 s | 0.055 s |
-| `docs/bench/words.pxl` | 0.127 s | 0.124 s |
+| `docs/bench/numbers.ly` | 0.166 s | 0.171 s |
+| `docs/bench/trees.ly` | 0.059 s | 0.055 s |
+| `docs/bench/words.ly` | 0.127 s | 0.124 s |
 
-The summing loop of `numbers.pxl` keeps the address of the elements in a register and no longer reads the length on each iteration; its filling loop (`xs[i] = ...` in a range loop) pays one more load per element. `words.pxl` allocates one block per string as before, compares map keys through raw addresses, and no longer counts a reference up and down for each `append`.
+The summing loop of `numbers.ly` keeps the address of the elements in a register and no longer reads the length on each iteration; its filling loop (`xs[i] = ...` in a range loop) pays one more load per element. `words.ly` allocates one block per string as before, compares map keys through raw addresses, and no longer counts a reference up and down for each `append`.
 
 Executable sizes:
 
 | Program | Before | After |
 |---|---|---|
-| `examples/hello.pxl` | 8,704 bytes | 4,608 bytes |
-| `examples/site.pxl` | 46,080 bytes | 24,576 bytes |
+| `examples/hello.ly` | 8,704 bytes | 4,608 bytes |
+| `examples/site.ly` | 46,080 bytes | 24,576 bytes |
 
-Compile time, measured inside the compiler with `PAXEL_TIME=1`, best of 25 runs:
+Compile time, measured inside the compiler with `LYCHEE_TIME=1`, best of 25 runs:
 
 | Program | Checker | Old generator | New back end |
 |---|---|---|---|
-| `examples/site.pxl` | 0.9 ms | 0.3 ms | 2.1 ms |
-| `examples/api.pxl` | 1.2 ms | 0.5 ms | 3.3 ms |
+| `examples/site.ly` | 0.9 ms | 0.3 ms | 2.1 ms |
+| `examples/api.ly` | 1.2 ms | 0.5 ms | 3.3 ms |
 
-The back end is about seven times slower than the generator it replaced, and a whole compilation about 2.4 times slower when only the work inside the compiler is counted. Of the 2.1 ms for `site.pxl`, lowering takes 0.5 ms, the passes 0.85 ms, allocation 0.25 ms and the two emissions 0.5 ms. Seen from the command line, where starting the process and writing the file cost several milliseconds, `paxel check` plus `paxel build` took the same time before and after within the noise.
+The back end is about seven times slower than the generator it replaced, and a whole compilation about 2.4 times slower when only the work inside the compiler is counted. Of the 2.1 ms for `site.ly`, lowering takes 0.5 ms, the passes 0.85 ms, allocation 0.25 ms and the two emissions 0.5 ms. Seen from the command line, where starting the process and writing the file cost several milliseconds, `lychee check` plus `lychee build` took the same time before and after within the noise.
 
 ## Things to know
 

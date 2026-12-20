@@ -1,6 +1,6 @@
 # Research notes behind the roadmap
 
-Three literature reviews were done in December 2026 to decide the next steps of Paxel: one on fast code generation in small compilers, one on memory management without a tracing collector, and one on what is known about models writing code in unfamiliar languages. This file records what was found, what was decided, and what is still unverified. Numbers are quoted from the sources named; estimates are marked as such.
+Three literature reviews were done in December 2026 to decide the next steps of Lychee: one on fast code generation in small compilers, one on memory management without a tracing collector, and one on what is known about models writing code in unfamiliar languages. This file records what was found, what was decided, and what is still unverified. Numbers are quoted from the sources named; estimates are marked as such.
 
 ## 1. Speed of the generated code
 
@@ -34,7 +34,7 @@ Measured effect on the repository benchmark: 0.41 s to 0.31 s. Optimized Rust ta
 - A server's state changes one entry at a time, while an arena frees a whole scope. Storing request data in a long-lived map either fails an escape check or is copied into an outer arena that grows as keys are overwritten.
 - The MLKit retrospective (Tofte and others) reports exactly this class of space leak for region inference, to the point that a region profiler and later a garbage collector were added.
 - Go put its arena package on hold because arenas "compose poorly with the language and standard library".
-- Rust-style ownership would break Paxel's shared references and would bring back the kind of compile error that models repair poorly. RustAssistant and SafeTrans report about 74% success on fixing borrow errors.
+- Rust-style ownership would break Lychee's shared references and would bring back the kind of compile error that models repair poorly. RustAssistant and SafeTrans report about 74% success on fixing borrow errors.
 
 **Decision: reference counting placed and mostly removed by the compiler**, in the style of Lobster and Perceus, with arenas kept only as a hidden optimization for values that never escape.
 
@@ -43,9 +43,9 @@ Measured effect on the repository benchmark: 0.41 s to 0.31 s. Optimized Rust ta
 - Lobster's author reports that this removes about 95% of count operations with no annotations. That figure is the author's own and has to be measured here.
 - Cycles are not freed. A store that provably creates a cycle is a compile error whose fix is to link by index, and test runs report leaked objects with their allocation site.
 
-**Done in 0.4:** the first step. Every object has a count, the compiler releases values at the end of blocks, on overwrite and on every early exit, the allocator reuses freed blocks, and `paxel test` reports objects that were never released. A server that used to grow without bound now stays at a constant size under load. No count operation is removed yet.
+**Done in 0.4:** the first step. Every object has a count, the compiler releases values at the end of blocks, on overwrite and on every early exit, the allocator reuses freed blocks, and `lychee test` reports objects that were never released. A server that used to grow without bound now stays at a constant size under load. No count operation is removed yet.
 
-**Order of work:** allocator with size classes, counts and free functions, with a leak count in `paxel test`; then removal of redundant counts; then cycle reporting; then hidden regions and reuse of freed blocks; then the microcontroller specifics (deferred frees, fixed pages, peak heap report).
+**Order of work:** allocator with size classes, counts and free functions, with a leak count in `lychee test`; then removal of redundant counts; then cycle reporting; then hidden regions and reuse of freed blocks; then the microcontroller specifics (deferred frees, fixed pages, peak heap report).
 
 ## 3. Models writing an unfamiliar language
 
@@ -65,11 +65,11 @@ Measured effect on the repository benchmark: 0.41 s to 0.31 s. Optimized Rust ta
 - `append(xs, v)` written alone now changes the list. Before, it compiled and silently lost the result.
 - Any two values of the same type compare with `==`, and failed assertions print both values, since the review found that most remaining failures are logic and test-expectation errors.
 - The specification went from about 3,100 to about 1,650 tokens.
-- `paxel test a.pxl b.pxl` checks several files in one step.
+- `lychee test a.ly b.ly` checks several files in one step.
 
-**Not done yet:** `paxel fix`, which would rewrite accepted foreign forms into the canonical one on disk; a write-time check for agent harnesses; the experimental protocol below.
+**Not done yet:** `lychee fix`, which would rewrite accepted foreign forms into the canonical one on disk; a write-time check for agent harnesses; the experimental protocol below.
 
-**Protocol for a sound comparison:** five tasks, four languages (Paxel, Python, Go, Rust), five repetitions, one inexpensive model, then Paxel and Python again with a model from another vendor. Same harness and instructions, hidden tests deciding correctness, cost computed from the four usage fields, results paired by task with a confidence interval, and the threshold for "cheaper" fixed in advance.
+**Protocol for a sound comparison:** five tasks, four languages (Lychee, Python, Go, Rust), five repetitions, one inexpensive model, then Lychee and Python again with a model from another vendor. Same harness and instructions, hidden tests deciding correctness, cost computed from the four usage fields, results paired by task with a confidence interval, and the threshold for "cheaper" fixed in advance.
 
 ## Sources
 

@@ -157,7 +157,7 @@ impl Mem {
 
 #[derive(Clone, Copy, PartialEq, Debug)]
 pub enum Callee {
-    /// Index in `Program::funcs`: a Paxel function or a DLL import.
+    /// Index in `Program::funcs`: a Lychee function or a DLL import.
     Func(usize),
     /// A function address held in a value.
     Value(Val),

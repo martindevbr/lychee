@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Checks the Paxel TextMate grammar without VS Code.
+"""Checks the Lychee TextMate grammar without VS Code.
 
 1. Every regular expression in the grammar is compiled with Python's `re`.
    Oniguruma constructs that `re` lacks are skipped and listed, not failed.
 2. A small TextMate-style tokenizer (begin/end rules, includes, captures)
    runs the grammar over sample lines and checks the scope of chosen tokens.
-3. The same tokenizer runs over every .pxl file in the repository and checks
+3. The same tokenizer runs over every .ly file in the repository and checks
    that no line produces an `invalid.illegal` token and that no string or
    block rule is left open at the end of a file.
 
@@ -18,7 +18,7 @@ import re
 import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-GRAMMAR = os.path.join(HERE, "..", "syntaxes", "paxel.tmLanguage.json")
+GRAMMAR = os.path.join(HERE, "..", "syntaxes", "lychee.tmLanguage.json")
 REPO_ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 
 # Oniguruma features that Python's `re` does not have. A regex that fails to
@@ -415,7 +415,7 @@ def run_files(tk):
             continue
         for root, _, files in os.walk(d):
             for fn in sorted(files):
-                if not fn.endswith(".pxl"):
+                if not fn.endswith(".ly"):
                     continue
                 p = os.path.join(root, fn)
                 with open(p, encoding="utf-8") as f:

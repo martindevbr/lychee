@@ -1,6 +1,6 @@
 //! IR to x86-64 machine code, the same for Windows and Linux.
 //!
-//! Calling convention between Paxel functions: the first four arguments travel in
+//! Calling convention between Lychee functions: the first four arguments travel in
 //! rcx, rdx, r8 and r9, the rest in the caller's frame at [rsp + 8 * n] as seen by
 //! the caller. The result comes back in rax and the error of a fallible function in
 //! rdx (zero means success). rbx, rbp, rsi, rdi and r12 to r15 are preserved by the
@@ -391,7 +391,7 @@ pub fn generate(prog: &Program) -> Output {
     a.b(0xCC);
     g.append(a);
 
-    let dump = std::env::var("PAXEL_IR").ok();
+    let dump = std::env::var("LYCHEE_IR").ok();
     let wanted = |name: &str| dump.as_ref().map_or(false, |d| d == "*" || d == name.trim_end_matches('\''));
     let name_of = |i: usize| prog.funcs[i].name.clone();
     let mut funcs: Vec<Option<ir::Func>> = Vec::with_capacity(prog.funcs.len());
@@ -458,7 +458,7 @@ pub fn generate(prog: &Program) -> Output {
         let rel = g.fn_off[f] as i64 - (at as i64 + 4);
         g.code[at..at + 4].copy_from_slice(&(rel as i32).to_le_bytes());
     }
-    if std::env::var("PAXEL_TIME").is_ok() {
+    if std::env::var("LYCHEE_TIME").is_ok() {
         eprintln!("opt {} us, alloc {} us, alloc+emit {} us", (t2 - t1).as_micros(), ta.as_micros(), t2.elapsed().as_micros());
     }
     Output { code: g.code, data: g.data, fixups: g.fixups, data_ptrs: g.data_ptrs, imports }

@@ -1,4 +1,4 @@
-# Paxel on microcontrollers: design plan
+# Lychee on microcontrollers: design plan
 
 Status: **design only**. Nothing in this document is implemented in version 0.1, which targets Windows x86-64. This file records the plan for ESP32-class boards and the reasoning behind it, so the work can be judged before it starts.
 
@@ -8,17 +8,17 @@ The target is a board like the ESP32-S3: two 240 MHz cores, about 512 KB of inte
 
 Before promising savings it helps to list what consumes RAM on these boards today:
 
-1. **Radio and network stacks.** Wi-Fi, Bluetooth, lwIP and TLS take tens of kilobytes each. They are closed binary libraries from the chip vendor. No language can shrink them, and Paxel will link against them like every other toolchain.
+1. **Radio and network stacks.** Wi-Fi, Bluetooth, lwIP and TLS take tens of kilobytes each. They are closed binary libraries from the chip vendor. No language can shrink them, and Lychee will link against them like every other toolchain.
 2. **Task stacks.** Every RTOS task reserves a fixed stack, usually 2 to 8 KB, sized by guesswork because nobody knows the real worst case. Ten tasks can waste more RAM than the whole application logic uses.
 3. **Heap fragmentation.** `malloc` and `free` of objects with different sizes and lifetimes (strings above all) leave holes. A board with 80 KB free can fail a 4 KB allocation after running for a week.
 4. **Language runtimes.** Interpreted options (MicroPython, Lua, JavaScript engines) add a garbage collector, a header on every object, and a copy of the program structure in RAM.
 5. **Constants copied to RAM.** Text, tables and web pages end up in RAM unless the programmer marks every one of them by hand.
 
-Points 2 to 5 are decided by the language and its compiler. That is where Paxel can do better.
+Points 2 to 5 are decided by the language and its compiler. That is where Lychee can do better.
 
 ## The strategy: let the compiler see everything
 
-Paxel has no function pointers, closures, dynamic dispatch, recursion through interfaces or runtime code loading in native code. That restriction was chosen so that an AI can reason about a function locally, and it has a second payoff on small devices: **the compiler knows the complete call graph and every allocation site of the program.** Five techniques follow from that single property.
+Lychee has no function pointers, closures, dynamic dispatch, recursion through interfaces or runtime code loading in native code. That restriction was chosen so that an AI can reason about a function locally, and it has a second payoff on small devices: **the compiler knows the complete call graph and every allocation site of the program.** Five techniques follow from that single property.
 
 ### 1. Exact stack sizes
 
@@ -26,7 +26,7 @@ With a complete call graph and no indirect calls, the worst-case stack depth of 
 
 ### 2. Tasks without stacks
 
-A task that waits (for a timer, a socket, a pin) can be compiled into a state machine whose memory is only the variables alive across the wait, often a few dozen bytes. Rust does this with `async`, at the cost of marking every function in the chain. Because Paxel sees the whole program, it can infer which functions may suspend and transform them automatically, with no annotation in the source. Hypothesis to measure: hundreds of concurrent tasks in a few kilobytes of RAM, where an RTOS design fits a dozen.
+A task that waits (for a timer, a socket, a pin) can be compiled into a state machine whose memory is only the variables alive across the wait, often a few dozen bytes. Rust does this with `async`, at the cost of marking every function in the chain. Because Lychee sees the whole program, it can infer which functions may suspend and transform them automatically, with no annotation in the source. Hypothesis to measure: hundreds of concurrent tasks in a few kilobytes of RAM, where an RTOS design fits a dozen.
 
 ### 3. One arena per event
 
@@ -41,7 +41,7 @@ This requires replacing the 0.1 memory model (a single allocator that never free
 Most of a firmware is cold code: setup, configuration, menus, error paths, protocol glue. A small part is hot: signal processing, drivers, inner loops.
 
 - **Hot functions** compile to native machine code.
-- **Cold functions** compile to a compact bytecode, executed directly from flash by an interpreter of a few kilobytes that is itself written in Paxel.
+- **Cold functions** compile to a compact bytecode, executed directly from flash by an interpreter of a few kilobytes that is itself written in Lychee.
 
 Bytecode for a typed language without a garbage collector needs no type tags and no object headers, so it can be considerably denser than native code for these CPUs. The expected gain is flash space, which matters because over-the-air updates keep two copies of the firmware. The size ratio has to be measured on real programs before any number is claimed.
 
@@ -51,13 +51,13 @@ The second benefit is the one that makes a complex system practical: **bytecode 
 
 `str` is immutable by definition, so every string literal, table and embedded file can stay in flash with no copy in RAM, automatically. Web assets can be compressed at build time and served straight from flash.
 
-## What Paxel does not carry
+## What Lychee does not carry
 
 No garbage collector, no object headers, no virtual tables, no exception tables, no runtime type information, no format-string interpreter (interpolation is compiled to direct appends). These are not optimizations to add later. They are absent from the language.
 
 ## Honest limits
 
-- **Radio libraries are closed.** Wi-Fi and Bluetooth on ESP32 need the vendor's binary libraries and their RTOS. Paxel firmware with networking will link against them. A firmware with no radio can be fully self-contained.
+- **Radio libraries are closed.** Wi-Fi and Bluetooth on ESP32 need the vendor's binary libraries and their RTOS. Lychee firmware with networking will link against them. A firmware with no radio can be fully self-contained.
 - **Two CPU families.** The ESP32-C3 and C6 are RISC-V. The ESP32-S3 is Xtensa LX7. Each needs its own code generator. RISC-V comes first because the instruction set is simpler and publicly specified.
 - **`int` is 64 bits.** On a 32-bit CPU that costs code and time. The plan is to keep the semantics and let the compiler narrow values whose range it can prove, with explicit sized types as the fallback. This is an open design question.
 - **The savings are hypotheses.** Every claim above comes with a measurement to run against the same program written with ESP-IDF in C, with Rust, and with MicroPython: free heap after boot, RAM per task, flash size, and behavior after days of uptime.

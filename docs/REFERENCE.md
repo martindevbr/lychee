@@ -1,6 +1,6 @@
-# Paxel reference (long form)
+# Lychee reference (long form)
 
-The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `paxel spec`. This long form is printed by `paxel spec full`.
+The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `lychee spec`. This long form is printed by `lychee spec full`.
 
 ## Lists are shared objects (0.9)
 
@@ -70,7 +70,7 @@ A program may define a function with the same name as a library function. Its ow
 
 ## Memory (0.4)
 
-Memory is freed automatically when the last reference to a value goes away. Nothing is written for it. Two values that refer to each other in a cycle are never freed, and `paxel test` reports them as `leaked: N objects`. Link such values by an index into a list instead of a direct reference. `live_objects()` returns the number of heap objects alive, for tests that check a piece of code frees what it allocates.
+Memory is freed automatically when the last reference to a value goes away. Nothing is written for it. Two values that refer to each other in a cycle are never freed, and `lychee test` reports them as `leaked: N objects`. Link such values by an index into a list instead of a direct reference. `live_objects()` returns the number of heap objects alive, for tests that check a piece of code frees what it allocates.
 
 ## Changes in 0.3
 
@@ -94,7 +94,7 @@ This long form describes the canonical language. Since 0.3 the compiler also acc
 | `println(a, b)` | values separated by spaces |
 | a struct literal with fields left out | those fields are zero, empty or `none` (struct and enum fields must be given) |
 
-Also new: `==` and `!=` compare any two values of the same type by content, `contains(list_or_text, value)`, and `paxel test a.pxl b.pxl` with several files.
+Also new: `==` and `!=` compare any two values of the same type by content, `contains(list_or_text, value)`, and `lychee test a.ly b.ly` with several files.
 
 ## Complete example
 
@@ -326,7 +326,7 @@ while true {
 }
 ```
 
-`import "other.pxl"` loads a file relative to the importing file.
+`import "other.ly"` loads a file relative to the importing file.
 
 Calling a Windows DLL directly: `extern "kernel32.dll" fn Sleep(ms int)`. Parameter types are `int` or `ptr` (a str or list passes the address of its data); the return type is `int`, `i32` or nothing.
 
@@ -337,12 +337,12 @@ Calling a Windows DLL directly: `extern "kernel32.dll" fn Sleep(ms int)`. Parame
 ## Commands
 
 ```
-paxel run file.pxl        compile and run
-paxel test file.pxl       run the test blocks; prints failures and a summary line
-paxel check file.pxl      errors only
-paxel build file.pxl      write file.exe
-paxel summary file.pxl    signatures of a file without bodies
-paxel summary std/http    signatures of a standard module: std/http, std/fs, core
+lychee run file.ly        compile and run
+lychee test file.ly       run the test blocks; prints failures and a summary line
+lychee check file.ly      errors only
+lychee build file.ly      write file.exe
+lychee summary file.ly    signatures of a file without bodies
+lychee summary std/http    signatures of a standard module: std/http, std/fs, core
 ```
 
 Errors come one per line as `file:line:col CODE message | fix: what to change`. Apply the fix text and run again.

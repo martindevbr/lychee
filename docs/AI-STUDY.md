@@ -1,6 +1,6 @@
-# How models read and write code, and what that decided in Paxel
+# How models read and write code, and what that decided in Lychee
 
-This study was done before and during the construction of Paxel 0.1. Its question: if the author of a program is a language model, what should the language look like so that the program costs fewer tokens and works more often on the first build?
+This study was done before and during the construction of Lychee 0.1. Its question: if the author of a program is a language model, what should the language look like so that the program costs fewer tokens and works more often on the first build?
 
 Some answers below were measured and some are reasoning. Each section says which.
 
@@ -26,9 +26,9 @@ Measured with the open `o200k_base` tokenizer (other tokenizers differ in detail
 
 Three conclusions:
 
-1. **Abbreviating keywords saves nothing.** `return` and `ret` cost the same. Cryptic short names would make the language harder to predict and buy no tokens. Paxel uses full, common English words.
-2. **The cost hides in punctuation and annotations.** Colons, arrows, semicolons, `mut`, angle brackets and explicit types are where the Rust signature spends its six extra tokens. Paxel drops the separators that carry no information and infers the types of locals.
-3. **Type names matter.** A sized name such as `i64` costs double the plain word `int`. Paxel's types are `int`, `byte`, `bool` and `str`.
+1. **Abbreviating keywords saves nothing.** `return` and `ret` cost the same. Cryptic short names would make the language harder to predict and buy no tokens. Lychee uses full, common English words.
+2. **The cost hides in punctuation and annotations.** Colons, arrows, semicolons, `mut`, angle brackets and explicit types are where the Rust signature spends its six extra tokens. Lychee drops the separators that carry no information and infers the types of locals.
+3. **Type names matter.** A sized name such as `i64` costs double the plain word `int`. Lychee's types are `int`, `byte`, `bool` and `str`.
 
 One measured saving was rejected. A positional struct literal, `User("a", 3)`, costs 7 tokens against 11 for `User{name: "a", age: 3}`. Named fields stayed, because swapping two fields of the same type is a silent bug that no compiler catches, and avoiding a wrong program is worth more than four tokens.
 
@@ -46,15 +46,15 @@ Output tokens are typically priced several times higher than input tokens, and r
 2. **Context.** Reading three files to change one function costs more than writing the change.
 3. **Code length.** Real, but the smallest of the three.
 
-This ordering is why Paxel spends more design effort on diagnostics and on local reasoning than on terseness.
+This ordering is why Lychee spends more design effort on diagnostics and on local reasoning than on terseness.
 
 ## 3. A model writes a new language by analogy
 
 A language with no public code has no place in a model's training. The model writes it by leaning on the nearest languages it knows and applying the differences it was told about. Consequences for the design:
 
-- **Stay inside a familiar family.** Paxel looks like Go and Rust: braces, `fn`, `struct`, `:=`, `for x in`. Nothing in it needs a new mental model.
+- **Stay inside a familiar family.** Lychee looks like Go and Rust: braces, `fn`, `struct`, `:=`, `for x in`. Nothing in it needs a new mental model.
 - **Keep the differences few and make each one a compile error.** A difference the compiler cannot detect becomes a silent bug. A difference it detects becomes a one-round fix.
-- **Expect habits.** Since version 0.3 most of the constructs below are simply accepted as their Paxel form. The table shows how the first versions answered them, which is still what happens for the ones without a single obvious meaning:
+- **Expect habits.** Since version 0.3 most of the constructs below are simply accepted as their Lychee form. The table shows how the first versions answered them, which is still what happens for the ones without a single obvious meaning:
 
 | Habit | Reply |
 |---|---|
@@ -72,7 +72,7 @@ A language with no public code has no place in a model's training. The model wri
 
 ## 4. Local reasoning
 
-Reasoning. Every feature that lets code act at a distance forces the model to read more before it can change anything safely. Paxel removes them:
+Reasoning. Every feature that lets code act at a distance forces the model to read more before it can change anything safely. Lychee removes them:
 
 | Removed | What the model no longer has to check |
 |---|---|
@@ -83,7 +83,7 @@ Reasoning. Every feature that lets code act at a distance forces the model to re
 | Implicit conversions, overloading, macros | what an expression really expands to |
 | Multiple ways to write the same thing | which style this file uses |
 
-The command `paxel summary file.pxl` prints the signatures of a file without bodies. Since a signature states the inputs, the result and whether the function can fail, that is often all the context a model needs about a file it is not editing.
+The command `lychee summary file.ly` prints the signatures of a file without bodies. Since a signature states the inputs, the result and whether the function can fail, that is often all the context a model needs about a file it is not editing.
 
 ## 5. Diagnostics as an interface
 
@@ -91,7 +91,7 @@ Measured. The same error in three shapes:
 
 | Shape | Tokens |
 |---|---|
-| Paxel line: `file:line:col CODE message \| fix: ...` | 31 |
+| Lychee line: `file:line:col CODE message \| fix: ...` | 31 |
 | The same content as a JSON object | 48 |
 | A multi-line diagnostic in the style of rustc, with source excerpt and notes | about 125 |
 
@@ -105,18 +105,18 @@ The `fix:` part matters more than the format. It is written as an instruction th
 
 Two programs were written in each language, in the usual style of that language, using only its standard library. Sources and script: [tokens/](tokens/).
 
-| Program | Paxel | Python | TypeScript | Go | Rust |
+| Program | Lychee | Python | TypeScript | Go | Rust |
 |---|---|---|---|---|---|
 | Inventory: structs, parsing, errors, optionals, one test | 304 | 344 | 411 | 444 | 441 |
 | HTTP server with three routes | 162 | 252 | not written | 206 | 491 |
 
-Paxel is 12% to 32% shorter than the others on the first program. On the second the range is wider and partly reflects libraries: Go has a full HTTP server in its standard library and Rust has none.
+Lychee is 12% to 32% shorter than the others on the first program. On the second the range is wider and partly reflects libraries: Go has a full HTTP server in its standard library and Rust has none.
 
-Validation of the comparison programs: the Paxel, Python and Rust versions were compiled or run. The Go and TypeScript versions were written carefully and not compiled, because those toolchains were not installed on the machine used.
+Validation of the comparison programs: the Lychee, Python and Rust versions were compiled or run. The Go and TypeScript versions were written carefully and not compiled, because those toolchains were not installed on the machine used.
 
-### 6.2 Models writing Paxel from the specification alone
+### 6.2 Models writing Lychee from the specification alone
 
-Two fresh agent sessions received only the output of `paxel spec` and the compiler. They were forbidden to read the repository. Each wrote three programs in one go and logged every error.
+Two fresh agent sessions received only the output of `lychee spec` and the compiler. They were forbidden to read the repository. Each wrote three programs in one go and logged every error.
 
 | Model | Programs | Lines | Builds that failed because of the language |
 |---|---|---|---|
@@ -137,11 +137,11 @@ The sessions also reported gaps, which were filled the same day: no way to remov
 
 Other failed builds in the second session came from the shell that the agent used to write files, which altered backslashes. They are not counted against the language, but they are a reminder that escape-heavy syntax is fragile in agent tooling.
 
-### 6.3 The same tasks in Paxel and in Python
+### 6.3 The same tasks in Lychee and in Python
 
-After version 0.2 added enums, maps and floats, three tasks (a log analyzer, an expression evaluator and an HTTP key-value store) were given to fresh sessions of the same model, Claude Haiku: one writing Paxel from the specification alone, one writing Python. Details and all programs are in [trials/](trials/).
+After version 0.2 added enums, maps and floats, three tasks (a log analyzer, an expression evaluator and an HTTP key-value store) were given to fresh sessions of the same model, Claude Haiku: one writing Lychee from the specification alone, one writing Python. Details and all programs are in [trials/](trials/).
 
-| | Paxel, first run | Paxel, second run | Python |
+| | Lychee, first run | Lychee, second run | Python |
 |---|---|---|---|
 | Tokens spent by the whole session | 77,352 | 82,989 | 75,095 |
 | Tool calls | 13 | 11 | 9 |
@@ -150,7 +150,7 @@ After version 0.2 added enums, maps and floats, three tasks (a log analyzer, an 
 | Lines of the three finished programs | 393 | 481 | 514 |
 | All three programs working | yes | yes | yes |
 
-Paxel did not come out cheaper in total. The sessions are within about 10% of each other, which is inside the variation between runs. The finished Paxel programs are 14% to 16% shorter, and the specification plus one or two extra steps consume that saving.
+Lychee did not come out cheaper in total. The sessions are within about 10% of each other, which is inside the variation between runs. The finished Lychee programs are 14% to 16% shorter, and the specification plus one or two extra steps consume that saving.
 
 Two readings of this result are both true. A language the model had never seen matched, in cost and correctness, the language it knows best. And the goal of being clearly cheaper than existing languages is not reached.
 
@@ -160,7 +160,7 @@ The runs also showed where the remaining cost is. Each failed run came from a ha
 
 Two literature reviews and the runs above pointed the same way: the cost of an agent session is driven by steps, and each failed run is a step. Version 0.3 therefore stopped rejecting forms that have one obvious meaning (`let`, `->`, method call syntax, `for cond`, `[]`, `x++`, `nil`, struct literals with fields left out, and more), made `append` written alone change the list, added equality by content, and cut the specification from about 3,100 to about 1,650 tokens. Three more sessions per side were run with the same tasks. Averages:
 
-| | Paxel 0.3 | Python |
+| | Lychee 0.3 | Python |
 |---|---|---|
 | Tokens of the finished programs | 3,249 | 4,358 |
 | Failed runs per session | 0.7 | 1.7 |
@@ -168,7 +168,7 @@ Two literature reviews and the runs above pointed the same way: the cost of an a
 
 What was learned:
 
-- **Failed runs went down as intended.** Two of three Paxel sessions had none. The one language-related failure (a struct literal with fields left out) was removed afterwards by giving fields zero or empty defaults.
+- **Failed runs went down as intended.** Two of three Lychee sessions had none. The one language-related failure (a struct literal with fields left out) was removed afterwards by giving fields zero or empty defaults.
 - **The session total did not move**, although the specification lost 1,450 tokens and the failed runs mostly disappeared. The total reported by the harness is dominated by its own fixed instructions, so it cannot resolve changes of this size, and the split into cached input, fresh input and output was not available. The claim "cheaper than Python" is therefore neither shown nor refuted by this number.
 - **Most Python failures were wrong expectations in the model's own tests**, the same class the literature reports as dominant. Printing both sides of a failed assertion and comparing any values with `==` are aimed at that class.
 
@@ -196,12 +196,12 @@ The reviews and the decisions that followed are in [RESEARCH.md](RESEARCH.md).
 | Specification of about 3,000 tokens, starting with an example | it is paid on every session | measured |
 | Accept a foreign habit when it has one obvious meaning (`[]`, `return f()`) | each rejected habit costs a full step | observed in the comparison |
 | Every value prints itself | no formatting code to write while debugging | reasoning |
-| `paxel summary` | signatures are enough context for untouched files | reasoning |
+| `lychee summary` | signatures are enough context for untouched files | reasoning |
 
 ## 8. Open questions
 
-- Would models write correct Paxel as reliably with a 500-token specification and rely on the compiler for the rest?
+- Would models write correct Lychee as reliably with a 500-token specification and rely on the compiler for the rest?
 - Is silently accepting foreign spellings (for example `->`) cheaper overall than rejecting them with a fix, at the price of dialects?
 - The Python comparison should be repeated many times, with several models and with Rust and Go, to turn one observation into a measurement.
-- The specification is re-read on every step of a session. Would a 1,000-token core plus `paxel summary` on demand lower the total?
+- The specification is re-read on every step of a session. Would a 1,000-token core plus `lychee summary` on demand lower the total?
 - Enums with data came up as the largest missing feature in the JSON task and were added in 0.2. Generic functions are the next request of that kind. What is the smallest form that keeps the language regular?

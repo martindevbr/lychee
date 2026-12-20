@@ -16,20 +16,20 @@ jobs:
         shell: bash
         run: |
           set -e
-          for f in tests/*.pxl compiler/tests.pxl compiler/check_tests.pxl; do
-            target/release/paxel.exe test "$f"
+          for f in tests/*.ly compiler/tests.ly compiler/check_tests.ly; do
+            target/release/lychee.exe test "$f"
           done
       - name: Check examples
         shell: bash
         run: |
           set -e
-          for f in examples/*.pxl docs/tokens/*.pxl docs/trials/*/*.pxl docs/bench/*.pxl; do
-            target/release/paxel.exe check "$f"
+          for f in examples/*.ly docs/tokens/*.ly docs/trials/*/*.ly docs/bench/*.ly; do
+            target/release/lychee.exe check "$f"
           done
       - name: Run hello
-        run: target/release/paxel.exe run examples/hello.pxl
+        run: target/release/lychee.exe run examples/hello.ly
       - name: Linux output from Windows
-        run: target/release/paxel.exe build --target linux examples/hello.pxl -o target/hello
+        run: target/release/lychee.exe build --target linux examples/hello.ly -o target/hello
 
   linux:
     runs-on: ubuntu-latest
@@ -40,25 +40,25 @@ jobs:
       - name: Language test suites
         run: |
           set -e
-          for f in tests/*.pxl compiler/tests.pxl; do
-            target/release/paxel test "$f"
+          for f in tests/*.ly compiler/tests.ly; do
+            target/release/lychee test "$f"
           done
       - name: Check examples
         run: |
           set -e
-          for f in examples/*.pxl docs/tokens/*.pxl docs/trials/*/*.pxl docs/bench/*.pxl; do
-            target/release/paxel check "$f"
+          for f in examples/*.ly docs/tokens/*.ly docs/trials/*/*.ly docs/bench/*.ly; do
+            target/release/lychee check "$f"
           done
       - name: Run the examples
         run: |
           set -e
-          target/release/paxel run examples/hello.pxl
-          target/release/paxel run examples/primes.pxl
-          target/release/paxel run examples/shapes.pxl
+          target/release/lychee run examples/hello.ly
+          target/release/lychee run examples/primes.ly
+          target/release/lychee run examples/shapes.ly
       - name: HTTP server
         run: |
           set -e
-          target/release/paxel build examples/api.pxl -o /tmp/api
+          target/release/lychee build examples/api.ly -o /tmp/api
           cd /tmp
           ./api 18090 &
           sleep 1
@@ -66,4 +66,4 @@ jobs:
           curl -sf http://127.0.0.1:18090/tasks | grep -q '"from CI"'
           kill $!
       - name: Windows output from Linux
-        run: target/release/paxel build --target windows examples/hello.pxl -o /tmp/hello.exe
+        run: target/release/lychee build --target windows examples/hello.ly -o /tmp/hello.exe

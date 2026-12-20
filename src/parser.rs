@@ -245,7 +245,7 @@ impl Parser {
         self.expect_sym("(")?;
         let mut params = Vec::new();
         while !self.is_sym(")") {
-            // `a int` is the Paxel form; `a: int` is accepted too.
+            // `a int` is the Lychee form; `a: int` is accepted too.
             let p = self.ident()?;
             self.eat_sym(":");
             params.push((p, self.ty()?));

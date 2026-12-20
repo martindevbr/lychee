@@ -30,11 +30,11 @@ impl Opts {
         Opts { consts: true, copies: true, dce: true, rc: true, inline: true, strength: true, addr: true, peep: true, early: true }
     }
 
-    /// `PAXEL_OPT=0` turns every pass off. Otherwise it is a comma separated list of
+    /// `LYCHEE_OPT=0` turns every pass off. Otherwise it is a comma separated list of
     /// passes to turn off: consts, copies, dce, rc, inline, strength, addr, peep, early.
     pub fn from_env() -> Opts {
         let mut o = Opts::all();
-        let Ok(v) = std::env::var("PAXEL_OPT") else { return o };
+        let Ok(v) = std::env::var("LYCHEE_OPT") else { return o };
         for name in v.split(',') {
             match name.trim() {
                 "0" | "none" => o = Opts { consts: false, copies: false, dce: false, rc: false, inline: false, strength: false, addr: false, peep: false, early: false },

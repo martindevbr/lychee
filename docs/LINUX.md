@@ -1,4 +1,4 @@
-# Paxel on Linux
+# Lychee on Linux
 
 The compiler can write a Linux x86-64 executable as well as a Windows one. The result is a static ELF64 file with no libc, no dynamic loader and no other file at run time: the program talks to the kernel through system calls only. A hello world is about 8 KB.
 
@@ -6,7 +6,7 @@ The compiler can write a Linux x86-64 executable as well as a Windows one. The r
 
 Everything the Windows target does:
 
-- The whole language and the core library, with reference counting and the leak report of `paxel test`.
+- The whole language and the core library, with reference counting and the leak report of `lychee test`.
 - `std/fs`, `std/json` and `std/http`, with the same functions and the same error messages.
 - `args()`, `read_line()`, `env()`, `time_ms()`, `unix_time()`, `sleep()`, `random()`, `exit()`.
 - Runtime traps with the file and line, and the same exit codes (1 for an error out of `main` or a failed test, 2 for a trap, 4 when the system gives no memory).
@@ -18,22 +18,22 @@ The six suites in `tests/` and the programs in `examples/` give the same results
 The compiler itself builds on Linux with `cargo build --release` and has no dependencies there either.
 
 ```
-paxel build prog.pxl                    for the system the compiler runs on
-paxel build --target linux prog.pxl     writes prog (no extension)
-paxel build --target windows prog.pxl   writes prog.exe
-paxel run --target linux prog.pxl a b
-paxel test --target linux tests/core.pxl tests/types.pxl
-paxel check --target linux prog.pxl
+lychee build prog.ly                    for the system the compiler runs on
+lychee build --target linux prog.ly     writes prog (no extension)
+lychee build --target windows prog.ly   writes prog.exe
+lychee run --target linux prog.ly a b
+lychee test --target linux tests/core.ly tests/types.ly
+lychee check --target linux prog.ly
 ```
 
-`--target` goes right after the command, before the file. `--target=linux` is accepted too. Without it the target is the system the compiler runs on, so on Linux every command works as the README describes, with `paxel` in place of `paxel.exe`.
+`--target` goes right after the command, before the file. `--target=linux` is accepted too. Without it the target is the system the compiler runs on, so on Linux every command works as the README describes, with `lychee` in place of `lychee.exe`.
 
 Building for the other system always works: the compiler writes either file format on either host.
 
 Running is different:
 
 - On Linux, `run` and `test` execute the program directly.
-- On Windows with `--target linux`, `run` and `test` execute the program inside WSL: `wsl.exe -d <distro> --exec /mnt/c/...`. The distribution name comes from the environment variable `PAXEL_WSL_DISTRO` and is `parrot` when the variable is not set. The program starts in the current directory, seen through `/mnt`.
+- On Windows with `--target linux`, `run` and `test` execute the program inside WSL: `wsl.exe -d <distro> --exec /mnt/c/...`. The distribution name comes from the environment variable `LYCHEE_WSL_DISTRO` and is `parrot` when the variable is not set. The program starts in the current directory, seen through `/mnt`.
 - On Linux with `--target windows`, `run` and `test` report that the program cannot run there. Use `build` and copy the file.
 
 `build` on Linux marks the output as executable. Built on Windows, the file has no permission bits of its own; WSL shows files under `/mnt/c` as executable, and after copying the file elsewhere `chmod +x prog` may be needed.
@@ -43,10 +43,10 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 ## How it is made
 
 - `src/elf.rs` writes the file: one read and execute segment with the headers and the code, one read and write segment with literals and globals, loaded at the fixed address `0x400000`. The code reaches the data relative to `rip`, so there are no relocations. The stack is marked as not executable.
-- Functions still call each other with the convention used on Windows (arguments in `rcx`, `rdx`, `r8`, `r9`, then the stack). Only Paxel code calls Paxel code, so nothing outside has to agree.
+- Functions still call each other with the convention used on Windows (arguments in `rcx`, `rdx`, `r8`, `r9`, then the stack). Only Lychee code calls Lychee code, so nothing outside has to agree.
 - The code generator has one more primitive for the library: `__syscall(number, a, b, c, d, e, f)`. It always takes the number and six arguments and returns what the kernel returned, which is a negative error number on failure.
 - The entry code stores the initial stack pointer in the library global `__sp0`. The arguments and the environment are read from there.
-- The part of the standard library that talks to the system lives in two files with the same functions: `std/os_windows.pxl` (DLL calls) and `std/os_linux.pxl` (system calls). The compiler loads one of them after `std/prelude.pxl`. `std/prelude.pxl`, `std/fs.pxl` and `std/http.pxl` call only the `__os_` functions and are the same for both systems.
+- The part of the standard library that talks to the system lives in two files with the same functions: `std/os_windows.ly` (DLL calls) and `std/os_linux.ly` (system calls). The compiler loads one of them after `std/prelude.ly`. `std/prelude.ly`, `std/fs.ly` and `std/http.ly` call only the `__os_` functions and are the same for both systems.
 
 ## What differs from Windows
 
@@ -67,5 +67,5 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 - No signal handling: Ctrl+C ends the program without flushing buffered output. Output to a terminal is flushed at every line, so this matters only for redirected output.
 - Memory comes from `mmap` in blocks of 1 MB or more and is never returned to the system, the same policy as on Windows.
 - Reading standard input takes one system call per byte, as on Windows.
-- The main thread stack is the 8 MB the system gives by default. Very deep recursion ends with a segmentation fault instead of a Paxel trap.
+- The main thread stack is the 8 MB the system gives by default. Very deep recursion ends with a segmentation fault instead of a Lychee trap.
 - So far the Linux programs were built on Windows and executed in WSL 2. The compiler running on a Linux host is exercised by the `linux` job of the continuous integration, which builds it and runs the suites natively.

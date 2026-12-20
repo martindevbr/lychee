@@ -1508,7 +1508,7 @@ impl Checker {
             let callee = Expr::typed(EK::Local(slot), pos, fty);
             return self.call_value(callee, args, pos, fok);
         }
-        // Names carried over from other languages map onto the Paxel builtins.
+        // Names carried over from other languages map onto the Lychee builtins.
         let first = args.first().map(|a| a.ty.clone());
         let known = self.sigs.contains_key(&name);
         let name = match (name.as_str(), &first) {
@@ -1784,7 +1784,7 @@ impl Checker {
                         let cands: Vec<String> = self.sigs.keys().filter(|k| !k.starts_with("__")).map(|k| plain(k).to_string()).collect();
                         nearest(&name, cands.iter()).map(|s| format!("did you mean `{}`?", s))
                     })
-                        .unwrap_or_else(|| "define it with `fn`, or import the module that has it (see `paxel spec`)".to_string())
+                        .unwrap_or_else(|| "define it with `fn`, or import the module that has it (see `lychee spec`)".to_string())
                 }
             };
             self.error(pos, "E011", format!("unknown function '{}'", name), fix);

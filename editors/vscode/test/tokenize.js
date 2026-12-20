@@ -1,8 +1,8 @@
 // Optional check with the real TextMate engine (the one VS Code uses).
 //
 // Install the two packages OUTSIDE this repository, then point NODE_PATH at them:
-//   mkdir /tmp/pxl-tm && cd /tmp/pxl-tm && npm init -y && npm i vscode-textmate vscode-oniguruma
-//   NODE_PATH=/tmp/pxl-tm/node_modules node editors/vscode/test/tokenize.js file.pxl [more.pxl]
+//   mkdir /tmp/lychee-tm && cd /tmp/lychee-tm && npm init -y && npm i vscode-textmate vscode-oniguruma
+//   NODE_PATH=/tmp/lychee-tm/node_modules node editors/vscode/test/tokenize.js file.ly [more.ly]
 //
 // Prints each token as: line:start-end  text  scopes. With --check it prints nothing
 // but a summary, and exits 1 if any token carries an invalid.illegal scope or a rule
@@ -16,7 +16,7 @@ const args = process.argv.slice(2);
 const check = args.includes("--check");
 const files = args.filter((a) => a !== "--check");
 if (files.length === 0) {
-	console.error("usage: node tokenize.js [--check] file.pxl ...");
+	console.error("usage: node tokenize.js [--check] file.ly ...");
 	process.exit(2);
 }
 
@@ -30,13 +30,13 @@ const onigLib = oniguruma.loadWASM(wasm).then(() => ({
 const registry = new textmate.Registry({
 	onigLib,
 	loadGrammar: async (scopeName) => {
-		if (scopeName !== "source.paxel") return null;
-		const p = path.join(__dirname, "..", "syntaxes", "paxel.tmLanguage.json");
+		if (scopeName !== "source.lychee") return null;
+		const p = path.join(__dirname, "..", "syntaxes", "lychee.tmLanguage.json");
 		return textmate.parseRawGrammar(fs.readFileSync(p, "utf8"), p);
 	},
 });
 
-registry.loadGrammar("source.paxel").then((grammar) => {
+registry.loadGrammar("source.lychee").then((grammar) => {
 	let problems = 0;
 	for (const file of files) {
 		const lines = fs.readFileSync(file, "utf8").split(/\r?\n/);

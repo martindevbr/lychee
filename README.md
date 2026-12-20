@@ -1,10 +1,10 @@
-# Paxel
+# Lychee Lang
 
-[![CI](https://github.com/martindevbr/paxel/actions/workflows/ci.yml/badge.svg)](https://github.com/martindevbr/paxel/actions/workflows/ci.yml)
+[![CI](https://github.com/martindevbr/lychee/actions/workflows/ci.yml/badge.svg)](https://github.com/martindevbr/lychee/actions/workflows/ci.yml)
 
-Paxel is a small compiled language designed to be written by AI coding agents. A model that has never seen it can read one short specification and produce working programs, and the compiler answers every mistake with the exact change to make.
+Lychee Lang (Lychee for short) is a small compiled language designed to be written by AI coding agents. A model that has never seen it can read one short specification and produce working programs, and the compiler answers every mistake with the exact change to make.
 
-The compiler turns `.pxl` source into a native Windows or Linux executable by itself. It writes the machine code and the executable file directly: there is no LLVM, no C compiler, no linker and no C runtime underneath. A web application with an HTTP server and file storage compiles in about 50 ms to a 24 KB `.exe`, and a hello world is 5 KB.
+The compiler turns `.ly` source into a native Windows or Linux executable by itself. It writes the machine code and the executable file directly: there is no LLVM, no C compiler, no linker and no C runtime underneath. A web application with an HTTP server and file storage compiles in about 50 ms to a 24 KB `.exe`, and a hello world is 5 KB.
 
 ```
 import "std/http"
@@ -32,9 +32,9 @@ fn main() ! {
 
 ## Scoreboard
 
-Where Paxel stands against other languages, updated at each version. This table is for version 0.9. Every number is measured with files in this repository; the sections under [Measurements](#measurements) explain each one and its limits.
+Where Lychee stands against other languages, updated at each version. This table is for version 0.9. Every number is measured with files in this repository; the sections under [Measurements](#measurements) explain each one and its limits.
 
-| Measure | Paxel | Python | Rust | Verdict |
+| Measure | Lychee | Python | Rust | Verdict |
 |---|---|---|---|---|
 | **Written by a model** | | | | |
 | Tokens of the finished programs, average per session | 3,414 | 4,336 | not measured | 21% shorter than Python |
@@ -52,11 +52,11 @@ Where Paxel stands against other languages, updated at each version. This table 
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
 | Language tests passing | 163 on each system | | | |
-| Compiler written in Paxel itself | lexer, parser, formatter and type checker (6,400 lines); code generator still in Rust | | | **goal not met** |
+| Compiler written in Lychee itself | lexer, parser, formatter and type checker (6,400 lines); code generator still in Rust | | | **goal not met** |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop.
 
-**About the source in this repository.** The compiler in `src/` is written in Rust for now, because a new language needs an existing one to build its first compiler. Everything in `std/`, `examples/` and `tests/` is Paxel (`.pxl`), including the whole standard library. GitHub does not know the `.pxl` extension yet, so its language bar shows only Rust. The plan is to rewrite the compiler in Paxel once the language can carry it.
+**About the source in this repository.** The compiler in `src/` is written in Rust for now, because a new language needs an existing one to build its first compiler. Everything in `std/`, `examples/` and `tests/` is Lychee (`.ly`), including the whole standard library. GitHub does not know the `.ly` extension yet, so its language bar shows only Rust. The plan is to rewrite the compiler in Lychee once the language can carry it.
 
 ## Contents
 
@@ -82,14 +82,14 @@ Languages were designed for people typing at a keyboard. When the author is a mo
 - **Context is the scarce resource.** To change one function safely, the model has to read whatever that function might affect.
 - **A new language has no training data.** It only works if it resembles what models already know and if its full description fits in the prompt.
 
-Paxel makes one decision for each of these:
+Lychee makes one decision for each of these:
 
 | Cost | Decision |
 |---|---|
 | Tokens written | No semicolons, no parentheses around conditions, type inference for locals, string interpolation, three short forms of error handling, no imports for the core library |
 | Failed builds | One canonical way to write each thing, while the forms that models bring from Go, Rust, Python and JavaScript are accepted when they have a single obvious meaning. Every remaining error carries a `fix:` line |
-| Context | No global variables, no methods, no hidden control flow. A signature shows what a function takes, what it returns and whether it can fail. `paxel summary` prints the signatures of a file without the bodies |
-| No training data | Familiar syntax built from common words. The whole language is described in [SPEC.md](SPEC.md), about 1,650 tokens, which the compiler prints with `paxel spec` |
+| Context | No global variables, no methods, no hidden control flow. A signature shows what a function takes, what it returns and whether it can fail. `lychee summary` prints the signatures of a file without the bodies |
+| No training data | Familiar syntax built from common words. The whole language is described in [SPEC.md](SPEC.md), about 1,650 tokens, which the compiler prints with `lychee spec` |
 
 The reasoning and the experiments behind these decisions are in [docs/AI-STUDY.md](docs/AI-STUDY.md).
 
@@ -100,31 +100,31 @@ Readability for humans was not a design goal, although the result reads much lik
 Requirements: Windows 10 or 11, or Linux, on x86-64, and a [Rust toolchain](https://rustup.rs) to build the compiler. The compiler has no dependencies besides the Rust standard library.
 
 ```
-git clone https://github.com/martindevbr/paxel
-cd paxel
+git clone https://github.com/martindevbr/lychee
+cd lychee
 cargo build --release
 ```
 
-The result is a single file, `target/release/paxel.exe`. Copy it anywhere on your `PATH`.
+The result is a single file, `target/release/lychee.exe`. Copy it anywhere on your `PATH`.
 
 ```
-paxel run examples/hello.pxl      compile and run
-paxel test tests/core.pxl         run the test blocks of a file
-paxel build examples/site.pxl     write examples/site.exe
-paxel check file.pxl              report errors only
-paxel summary file.pxl            signatures without bodies
-paxel spec                        print the language specification
+lychee run examples/hello.ly      compile and run
+lychee test tests/core.ly         run the test blocks of a file
+lychee build examples/site.ly     write examples/site.exe
+lychee check file.ly              report errors only
+lychee summary file.ly            signatures without bodies
+lychee spec                        print the language specification
 ```
 
 Add `--json` right after the command to get diagnostics as JSON lines.
 
-### Using Paxel with an AI agent
+### Using Lychee with an AI agent
 
 Give the agent the specification and the compiler. With a coding agent that can run commands, one instruction is enough:
 
 ```
-Run `paxel spec` and read it. Write the program in Paxel, then use
-`paxel test` and `paxel run` until it works. Apply the "fix:" text of each error.
+Run `lychee spec` and read it. Write the program in Lychee, then use
+`lychee test` and `lychee run` until it works. Apply the "fix:" text of each error.
 ```
 
 For a chat model without tools, paste the content of [SPEC.md](SPEC.md) before the request.
@@ -214,7 +214,7 @@ println(items)        // [Item{name: "nuts", qty: 4}, Item{name: "bolts", qty: 9
 println(count)        // {"to": 2, "be": 2}
 ```
 
-**Tests live next to the code** and run with `paxel test`.
+**Tests live next to the code** and run with `lychee test`.
 
 ```
 test "parse" {
@@ -229,13 +229,13 @@ test "parse" {
 extern "kernel32.dll" fn Sleep(ms int)
 ```
 
-**Forms from other languages are accepted.** A model writes a new language by analogy with the ones it knows, and every rejected habit costs a full step of an agent session. So the compiler takes `let x = 1`, `fn f(a: int) -> int`, `xs.push(v)`, `s.len()`, `for cond { }`, `x++`, `nil`, `and`/`not`, `"n=" + n` and `Shape.Circle(1.0)` and treats them as their Paxel form. The specification teaches only the canonical form.
+**Forms from other languages are accepted.** A model writes a new language by analogy with the ones it knows, and every rejected habit costs a full step of an agent session. So the compiler takes `let x = 1`, `fn f(a: int) -> int`, `xs.push(v)`, `s.len()`, `for cond { }`, `x++`, `nil`, `and`/`not`, `"n=" + n` and `Shape.Circle(1.0)` and treats them as their Lychee form. The specification teaches only the canonical form.
 
 **Functions are values.** A function is passed by its name, stored in a struct field, a list or a map, and called through the variable. `sort(users, by_age)` sorts any list with a comparison function.
 
 **Things that do not exist, on purpose:** classes, methods, inheritance, user-defined generics, anonymous functions, macros, exceptions, operator overloading, implicit conversions between unrelated types, global variables and null.
 
-See [examples/site.pxl](examples/site.pxl) for a complete guestbook web application in about 80 lines, and [examples/shapes.pxl](examples/shapes.pxl) for enums, maps and floats together.
+See [examples/site.ly](examples/site.ly) for a complete guestbook web application in about 80 lines, and [examples/shapes.ly](examples/shapes.ly) for enums, maps and floats together.
 
 ## Errors that say what to change
 
@@ -248,26 +248,26 @@ file:line:col CODE message | fix: what to change
 Real output for a file with eight mistakes:
 
 ```
-demo.pxl:10:2 E024 match does not cover: Rect, Dot | fix: add an arm for each, or a final `else { }` arm
-demo.pxl:17:11 E012 cannot read '.x' of an optional | fix: unwrap it first: `if v := x { v.field }`
-demo.pxl:19:2 E010 unknown name 'coutn' | fix: did you mean `count`?
-demo.pxl:20:5 E012 condition: expected bool, got int | fix: compare explicitly: `x != 0`
-demo.pxl:22:2 E017 'x' is already declared in this block | fix: use `x = value` to assign
-demo.pxl:23:7 E020 the error of 'parse_int' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `parse_int(...)?`
-demo.pxl:25:11 E022 P has no field 'y' | fix: fields: x
-demo.pxl:26:17 E012 cannot mix int and float in '+' | fix: convert one side with `float(x)` or `int(x)`
+demo.ly:10:2 E024 match does not cover: Rect, Dot | fix: add an arm for each, or a final `else { }` arm
+demo.ly:17:11 E012 cannot read '.x' of an optional | fix: unwrap it first: `if v := x { v.field }`
+demo.ly:19:2 E010 unknown name 'coutn' | fix: did you mean `count`?
+demo.ly:20:5 E012 condition: expected bool, got int | fix: compare explicitly: `x != 0`
+demo.ly:22:2 E017 'x' is already declared in this block | fix: use `x = value` to assign
+demo.ly:23:7 E020 the error of 'parse_int' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `parse_int(...)?`
+demo.ly:25:11 E022 P has no field 'y' | fix: fields: x
+demo.ly:26:17 E012 cannot mix int and float in '+' | fix: convert one side with `float(x)` or `int(x)`
 ```
 
 Runtime failures also name the place:
 
 ```
-trap: index out of bounds at demo.pxl:4
+trap: index out of bounds at demo.ly:4
 ```
 
 Test runs print only the failures, with the values that were compared, and one summary line:
 
 ```
-FAIL totals: assert failed at demo.pxl:2: 4 == 5
+FAIL totals: assert failed at demo.ly:2: 4 == 5
 tests: 11 passed, 1 failed
 ```
 
@@ -277,9 +277,9 @@ All numbers below come from this repository and can be reproduced. They were tak
 
 ### Tokens
 
-The same two programs were written in Paxel and in four popular languages, each in its usual style and using only its standard library. Sources and the counting script are in [docs/tokens](docs/tokens). The tokenizer is the open `o200k_base`; other models split text differently, so read these as relative sizes.
+The same two programs were written in Lychee and in four popular languages, each in its usual style and using only its standard library. Sources and the counting script are in [docs/tokens](docs/tokens). The tokenizer is the open `o200k_base`; other models split text differently, so read these as relative sizes.
 
-| Program | Paxel | Python | TypeScript | Go | Rust |
+| Program | Lychee | Python | TypeScript | Go | Rust |
 |---|---|---|---|---|---|
 | Inventory (structs, parsing, errors, optionals, a test) | 304 | 344 (1.13x) | 411 (1.35x) | 444 (1.46x) | 441 (1.45x) |
 | HTTP server with three routes | 162 | 252 (1.56x) | not written | 206 (1.27x) | 491 (3.03x) |
@@ -288,7 +288,7 @@ Two caveats. The Rust server is long because Rust has no HTTP in its standard li
 
 ### Programs written by models that had never seen the language
 
-Two fresh agent sessions received only the output of `paxel spec` and the compiler, with the repository off limits. Each wrote three programs in one go and logged every error.
+Two fresh agent sessions received only the output of `lychee spec` and the compiler, with the repository off limits. Each wrote three programs in one go and logged every error.
 
 | Model | Programs | Lines | Builds that failed because of the language |
 |---|---|---|---|
@@ -297,11 +297,11 @@ Two fresh agent sessions received only the output of `paxel spec` and the compil
 
 All six programs ended up working, and the servers were exercised with real requests. The three failures were a `?` applied to an optional, an ordering comparison between strings and a `catch` block used as a value. Each one led to a change in the compiler or the specification, described in [docs/AI-STUDY.md](docs/AI-STUDY.md). This is a small sample from one model family, and the same tasks were not run in other languages for comparison.
 
-### The same tasks in Paxel and in Python
+### The same tasks in Lychee and in Python
 
-Three tasks (a log analyzer, an expression evaluator and an HTTP key-value store) were given to fresh sessions of the same model, some writing Paxel from the specification alone and some writing Python. Every session and every program is in [docs/trials](docs/trials). Averages of three sessions per side:
+Three tasks (a log analyzer, an expression evaluator and an HTTP key-value store) were given to fresh sessions of the same model, some writing Lychee from the specification alone and some writing Python. Every session and every program is in [docs/trials](docs/trials). Averages of three sessions per side:
 
-| | Paxel 0.3 | Python |
+| | Lychee 0.3 | Python |
 |---|---|---|
 | Tokens of the finished programs | 3,249 | 4,358 |
 | Runs that reported an error or a failing test | 0.7 | 1.7 |
@@ -309,23 +309,23 @@ Three tasks (a log analyzer, an expression evaluator and an HTTP key-value store
 | Session tokens reported by the agent harness | 80,230 | 74,356 |
 | All programs working at the end | yes | yes |
 
-The Paxel programs are about 25% shorter and needed fewer corrections, for a language the model met a minute earlier. **The total reported for the session is still about 8% higher for Paxel**, and halving the specification did not change it. That total includes the fixed instructions of the agent harness, which are far larger than the programs, and its breakdown into cached input, fresh input and output was not available, so the cost in money is unknown. Three sessions per side is a small sample. The protocol for a proper comparison is in [docs/RESEARCH.md](docs/RESEARCH.md).
+The Lychee programs are about 25% shorter and needed fewer corrections, for a language the model met a minute earlier. **The total reported for the session is still about 8% higher for Lychee**, and halving the specification did not change it. That total includes the fixed instructions of the agent harness, which are far larger than the programs, and its breakdown into cached input, fresh input and output was not available, so the cost in money is unknown. Three sessions per side is a small sample. The protocol for a proper comparison is in [docs/RESEARCH.md](docs/RESEARCH.md).
 
 ### Speed, build time and size
 
 Three programs, each also written in Rust and built with `rustc -C opt-level=3`. Times are the median of 15 runs with the process pinned to one core, taken with [docs/bench/measure.py](docs/bench/measure.py). Sources are in [docs/bench](docs/bench).
 
-| Program | Paxel 0.9 | Paxel 0.7 | Rust | CPython 3.13 |
+| Program | Lychee 0.9 | Lychee 0.7 | Rust | CPython 3.13 |
 |---|---|---|---|---|
 | `numbers`: recursive `fib(38)` plus 100 million list additions | 0.17 s | 0.28 s | 0.13 s | not measured |
 | `trees`: build and walk 40 binary trees of depth 16 | 0.06 s | 0.08 s | 0.24 s | not measured |
 | `words`: 300,000 lines of text split, counted in a map, upper-cased | 0.13 s | 0.19 s | 0.15 s | 0.23 s |
 
-- **Calls and arithmetic** (`numbers`): Paxel takes 1.4 times the Rust time. Version 0.8 replaced the code generator with one that has an intermediate form, register allocation by linear scan, inlining and a few cheap passes, which cut this test by 40%. The remaining distance is loop optimization and vectorization, which the compiler does not do.
-- **Allocation** (`trees`): Paxel is about 4 times faster than Rust with `Box`. Its allocator takes and returns fixed-size blocks from free lists, and an enum variant without values (the tree's leaf) is a shared constant that is never allocated. This is a favorable case and not evidence about programs in general.
-- **Text and maps** (`words`): Paxel is slightly faster than Rust written in the plain way (`String`, `HashMap`, `format!`) and 1.8 times faster than Python.
+- **Calls and arithmetic** (`numbers`): Lychee takes 1.4 times the Rust time. Version 0.8 replaced the code generator with one that has an intermediate form, register allocation by linear scan, inlining and a few cheap passes, which cut this test by 40%. The remaining distance is loop optimization and vectorization, which the compiler does not do.
+- **Allocation** (`trees`): Lychee is about 4 times faster than Rust with `Box`. Its allocator takes and returns fixed-size blocks from free lists, and an enum variant without values (the tree's leaf) is a shared constant that is never allocated. This is a favorable case and not evidence about programs in general.
+- **Text and maps** (`words`): Lychee is slightly faster than Rust written in the plain way (`String`, `HashMap`, `format!`) and 1.8 times faster than Python.
 
-| | Paxel | Rust |
+| | Lychee | Rust |
 |---|---|---|
 | Build of a small program | about 0.05 to 0.2 s | about 0.4 s |
 | Hello world executable, Windows | 5 KB | 130 KB |
@@ -339,9 +339,9 @@ These are three small programs on one laptop. They show where the compiler stand
 The compiler is about 8,700 lines of Rust with no external crates.
 
 ```
-source.pxl
+source.ly
    |  lexer.rs      text to tokens; newlines end statements
-   |  parser.rs     tokens to syntax tree; recognizes foreign syntax and suggests the Paxel form;
+   |  parser.rs     tokens to syntax tree; recognizes foreign syntax and suggests the Lychee form;
    |                after an error it resumes at the next top-level item
    |  check.rs      names and types; lowers interpolation, string operators and builtins to calls
    |  lower.rs      typed tree to an intermediate form with explicit reference counting (ir.rs)
@@ -356,34 +356,34 @@ program.exe
 
 A few facts about the generated programs:
 
-- **No linker and no C runtime.** On Windows the executable imports only the system functions it calls (`kernel32.dll`, plus `ws2_32.dll` when `std/http` is used). On Linux it is a static ELF file that talks to the kernel with system calls. `paxel build --target linux` and `--target windows` work from either system.
+- **No linker and no C runtime.** On Windows the executable imports only the system functions it calls (`kernel32.dll`, plus `ws2_32.dll` when `std/http` is used). On Linux it is a static ELF file that talks to the kernel with system calls. `lychee build --target linux` and `--target windows` work from either system.
 - **Only reachable functions are emitted.** Code that the program never calls, including unused parts of the standard library, is left out of the executable.
-- **The standard library is written in Paxel.** `std/prelude.pxl`, `std/fs.pxl` and `std/http.pxl` are embedded in the compiler and compiled with each program. Only a handful of memory primitives are built into the code generator.
+- **The standard library is written in Lychee.** `std/prelude.ly`, `std/fs.ly` and `std/http.ly` are embedded in the compiler and compiled with each program. Only a handful of memory primitives are built into the code generator.
 - **One word per value.** Integers, floats, booleans and bytes are stored in 64-bit slots. Strings and lists are references to an object laid out as `[length][capacity][address of the elements]`, and structs to a sequence of fields. A list keeps its identity when it grows, so every variable holding it sees the change. Strings always carry a terminating zero byte, so they can be passed to C APIs unchanged.
 - **Memory safety without a collector.** There is no way to take the address of a local, no pointer arithmetic, no null, no uninitialized variable, and every index is checked. Every heap object carries a reference count, and the compiler inserts the code that releases a value when its last reference goes away: at the end of a block, on overwrite, and on every early exit including error propagation. The programmer writes nothing for this.
-- **A small allocator written in Paxel.** Blocks come in power-of-two sizes with one free list per size. `paxel test` counts live objects and reports any that were never released.
+- **A small allocator written in Lychee.** Blocks come in power-of-two sizes with one free list per size. `lychee test` counts live objects and reports any that were never released.
 - **Fallible functions cost one register.** The error string travels in `rdx` beside the normal result in `rax`. Checking it is a single test instruction.
 
-The Rust implementation is a bootstrap stage. Once the language can express its own compiler comfortably, the compiler will be rewritten in Paxel and the Rust code retired.
+The Rust implementation is a bootstrap stage. Once the language can express its own compiler comfortably, the compiler will be rewritten in Lychee and the Rust code retired.
 
 ## What works today
 
 | Area | State |
 |---|---|
-| Functions, structs, lists, strings, optionals, constants | Working, covered by [tests/core.pxl](tests/core.pxl) |
-| Enums with data, exhaustive `match`, maps, 64-bit floats | Working, covered by [tests/types.pxl](tests/types.pxl) |
+| Functions, structs, lists, strings, optionals, constants | Working, covered by [tests/core.ly](tests/core.ly) |
+| Enums with data, exhaustive `match`, maps, 64-bit floats | Working, covered by [tests/types.ly](tests/types.ly) |
 | Fallible functions with `?`, `or`, `catch`, `fail` | Working |
 | String interpolation, slicing, core string library | Working |
 | Bounds checks, division checks, located runtime traps | Working |
-| Test blocks and `paxel test` | Working |
+| Test blocks and `lychee test` | Working |
 | Diagnostics with fix hints, JSON output | Working |
 | Core library: strings, lists, `remove`, `sort_ints`, `sort_strs`, conversion | Working |
-| Equality by content for any type, accepted forms from other languages, default field values | Working, covered by [tests/habits.pxl](tests/habits.pxl) |
-| Automatic memory release by reference counting, with a leak report in test runs and a compile error for certain cycles | Working, covered by [tests/memory.pxl](tests/memory.pxl) |
-| Functions as values, `sort` with a comparison function | Working, covered by [tests/functions.pxl](tests/functions.pxl) |
-| Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.pxl](tests/text.pxl) |
+| Equality by content for any type, accepted forms from other languages, default field values | Working, covered by [tests/habits.ly](tests/habits.ly) |
+| Automatic memory release by reference counting, with a leak report in test runs and a compile error for certain cycles | Working, covered by [tests/memory.ly](tests/memory.ly) |
+| Functions as values, `sort` with a comparison function | Working, covered by [tests/functions.ly](tests/functions.ly) |
+| Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.ly](tests/text.ly) |
 | `std/fs`, `std/http`, `std/json`, direct DLL calls with `extern` | Working |
-| Arguments, standard input, environment, time, random numbers, number formatting | Working, covered by [tests/library.pxl](tests/library.pxl) |
+| Arguments, standard input, environment, time, random numbers, number formatting | Working, covered by [tests/library.ly](tests/library.ly) |
 | Multiple files with `import` | Working |
 | Native Windows x86-64 output without external tools | Working |
 | Native Linux x86-64 output: static ELF, system calls only, no libc | Working, same suites pass on both systems |
@@ -392,7 +392,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 ## Limits you should know
 
 - **x86-64 only.** Windows and Linux. No macOS, ARM or microcontroller output yet. The Linux target is new; see [docs/LINUX.md](docs/LINUX.md) for what differs.
-- **Cycles are not freed.** Memory is reclaimed by reference counting, so two values that refer to each other stay allocated. `paxel test` reports them as leaked objects. The usual fix is to link by an index into a list. Freed memory is reused by the program and never returned to the operating system.
+- **Cycles are not freed.** Memory is reclaimed by reference counting, so two values that refer to each other stay allocated. `lychee test` reports them as leaked objects. The usual fix is to link by an index into a list. Freed memory is reused by the program and never returned to the operating system.
 - **Counting is not optimized yet.** Every copy of a reference adjusts a count. Removing most of those operations is the next step in [docs/RESEARCH.md](docs/RESEARCH.md).
 - **Not faster than Rust in general.** Of three measured programs it is faster on two and takes 1.4 times as long on the one that is all calls and arithmetic. There is no loop optimization, no vectorization and no removal of bounds checks.
 - **Not shown to be cheaper than Python for a model.** Programs are about 25% shorter and failed runs are fewer, but the session total reported by the harness is about 8% higher, as measured above.
@@ -408,28 +408,28 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 1. Removing most reference count operations (borrowed values, moves at the last use) and reporting provable cycles at compile time.
 2. Loop optimizations and removal of bounds checks. The design of the code generator is in [docs/BACKEND.md](docs/BACKEND.md).
 3. Microcontrollers: RISC-V first (ESP32-C3), then Xtensa (ESP32-S3). The plan and its open questions are in [docs/EMBEDDED.md](docs/EMBEDDED.md).
-4. Rewriting the compiler in Paxel. The lexer, the parser, a source formatter and the type checker are already written in Paxel in [compiler/](compiler), and the checker gives the same diagnostics as the Rust one on every test and on 19,000 mutated programs. The code generator and the executable writers remain. See [docs/SELFHOST.md](docs/SELFHOST.md).
+4. Rewriting the compiler in Lychee. The lexer, the parser, a source formatter and the type checker are already written in Lychee in [compiler/](compiler), and the checker gives the same diagnostics as the Rust one on every test and on 19,000 mutated programs. The code generator and the executable writers remain. See [docs/SELFHOST.md](docs/SELFHOST.md).
 
 ## Repository layout
 
 ```
-SPEC.md              language specification, also printed by `paxel spec`
+SPEC.md              language specification, also printed by `lychee spec`
 src/                 the compiler (Rust, no dependencies)
-std/                 standard library, written in Paxel and embedded in the compiler
-examples/            hello.pxl, primes.pxl, shapes.pxl, site.pxl
+std/                 standard library, written in Lychee and embedded in the compiler
+examples/            hello.ly, primes.ly, shapes.ly, site.ly
 tests/               language test suites (core, types, text, habits, memory, library, functions)
-docs/REFERENCE.md    long form of the specification, printed by `paxel spec full`
+docs/REFERENCE.md    long form of the specification, printed by `lychee spec full`
 editors/             syntax highlighting for VS Code and Vim, with a problem matcher for compiler errors
-compiler/            the compiler being rewritten in Paxel: lexer, parser, formatter, type checker
+compiler/            the compiler being rewritten in Lychee: lexer, parser, formatter, type checker
 docs/MODULES.md      functions of the extra standard modules
 docs/LINUX.md        the Linux target: how to build and run, what differs
 docs/BACKEND.md      the code generator: intermediate form, passes, register allocation
 docs/RESEARCH.md     literature reviews on code generation, memory and models, with the decisions taken
 docs/AI-STUDY.md     how models read and write code, and what that decided in the design
 docs/EMBEDDED.md     plan for ESP32-class boards
-docs/bench/          the speed tests in Paxel and Rust
+docs/bench/          the speed tests in Lychee and Rust
 docs/tokens/         equivalent programs in five languages and the token counting script
-docs/trials/         the same tasks written by a model in Paxel and in Python, with results
+docs/trials/         the same tasks written by a model in Lychee and in Python, with results
 ```
 
 ## License

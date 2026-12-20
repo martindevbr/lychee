@@ -1,7 +1,7 @@
-# Paxel 0.9
+# Lychee Lang 0.9
 
-Statically typed, compiled to a native executable. Files end in `.pxl`.
-`paxel run f.pxl` runs it. `paxel test f.pxl g.pxl` runs the `test` blocks. `paxel check f.pxl` only reports errors, one per line, each with a `fix:` to apply.
+Statically typed, compiled to a native executable. Files end in `.ly`.
+`lychee run f.ly` runs it. `lychee test f.ly g.ly` runs the `test` blocks. `lychee check f.ly` only reports errors, one per line, each with a `fix:` to apply.
 
 ```
 import "std/fs"
@@ -146,6 +146,6 @@ while true {
 
 Also `query_get(text, key) ?str` (decoded value from `req.query` or a form `req.body`), `http_redirect(conn, url)`, `http_json(conn, status, body)`, `html_escape(s)`, `url_decode(s)`. `req.headers` is a map with lower-case names. One request per connection.
 
-Other modules: `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv`, `std/regex`, `std/template`, `std/url`. `paxel summary std/math` lists the functions of a module.
+Other modules: `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv`, `std/regex`, `std/template`, `std/url`. `lychee summary std/math` lists the functions of a module.
 
-`import "file.pxl"` adds another file's names. `test "name" { assert cond }` blocks sit beside the code. More detail: `paxel spec full`.
+`import "file.ly"` adds another file's names. `test "name" { assert cond }` blocks sit beside the code. More detail: `lychee spec full`.
