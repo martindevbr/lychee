@@ -1,0 +1,48 @@
+// Crash test of std/db, driven by db_crash.sh, which kills the writer at random moments.
+//   db_crash write <path>   commits transactions until it is killed
+//   db_crash check <path>   prints "ok" when the database holds exactly the state after its
+//                           last complete transaction, or fails
+import "std/db"
+
+// Each transaction n sets "n", adds key n with a value of 1 to 3000 parts, removes key
+// n - 50, and does the same with a row of the table "t".
+fn body(i int) str {
+	return repeat("${i};", 1 + (i * 37) % 3000)
+}
+
+fn name(i int) str {
+	return "k${pad_left(str(i), 9)}"
+}
+
+fn main() ! {
+	a := args()
+	db := db_open(a[1])?
+	n := parse_int(db_get(db, "n") or "0")?
+	if a[0] == "write" {
+		db_index(db, "t", "mod")?
+		while true {
+			n += 1
+			db_begin(db)
+			db_put(db, "n", str(n))?
+			db_put(db, name(n), body(n))?
+			if n > 50 { db_delete(db, name(n - 50))? }
+			db_insert(db, "t", db_fields(["n", str(n), "mod", str(n % 7)]))?
+			if n > 50 { db_remove_rows(db, Query{table: "t", where: "n", eq: str(n - 50)})? }
+			db_commit(db)?
+		}
+	}
+	want := min(n, 50)
+	items := db_prefix(db, "k", 0)
+	if len(items) != want { fail "n=${n}: ${len(items)} keys, want ${want}" }
+	for j, it in items {
+		k := n - want + 1 + j
+		if it.key != name(k) || it.value != body(k) { fail "n=${n}: bad key ${it.key}" }
+	}
+	rows := db_select(db, Query{table: "t"})
+	if len(rows) != want { fail "n=${n}: ${len(rows)} rows, want ${want}" }
+	by_index := 0
+	for m in 0..7 { by_index += db_count(db, Query{table: "t", where: "mod", eq: str(m)}) }
+	if by_index != want { fail "n=${n}: the index finds ${by_index} rows, want ${want}" }
+	println("ok n=${n} pages=${db.npages}")
+	db_close(db)
+}

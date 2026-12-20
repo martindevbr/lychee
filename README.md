@@ -57,7 +57,7 @@ Where Lychee stands against other languages, updated at each version. This table
 | Query on a field without an index, 100,000 rows | 41 ms | 10 ms | not measured | 4 times slower |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
-| Language tests passing | 189 on each system | | | |
+| Language tests passing | 191 on each system | | | |
 | Compiler written in Lychee itself | lexer, parser, formatter and type checker (6,400 lines); code generator still in Rust | | | **goal not met** |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop. The database figures are medians of three runs on a laptop that was busy with other work; [Database](#database) has the details.
@@ -369,7 +369,7 @@ What the numbers mean, and what they do not:
 - A query on a field without an index is where SQLite is clearly ahead: std/db builds a map for every row it keeps and reads its pages through decoded copies.
 - Commit times depend on how fast the disk confirms a sync, which varied a lot between runs.
 
-Crash safety was tested in two ways. The suite in [tests/db.lych](tests/db.lych) restores the files to their state at chosen moments (log synced but main file not written, log cut at a dozen points, a byte of the log flipped, half-written pages in the main file, a log that is garbage) and checks that each transaction is fully there or fully absent. A separate run killed a writer process at random moments 200 times on Windows and 200 times on Linux (WSL 2, ext4), checking after each kill that the database held exactly the last committed transaction; all 400 checks passed. Power loss was not tested: it depends on the disk honoring the sync.
+Crash safety was tested in two ways. The suite in [tests/db.lych](tests/db.lych) restores the files to their state at chosen moments (log synced but main file not written, log cut at a dozen points, a byte of the log flipped, half-written pages in the main file, a log that is garbage) and checks that each transaction is fully there or fully absent. [docs/bench/db_crash.sh](docs/bench/db_crash.sh) kills a writer process ([db_crash.lych](docs/bench/db_crash.lych)) at random moments and checks after each kill that the database holds exactly the last committed transaction, its keys, its rows and its index. It passed 200 kills on Windows and 200 on Linux (WSL 2, ext4) in each of several runs. Power loss was not tested: it depends on the disk honoring the sync.
 
 ## How the compiler works
 

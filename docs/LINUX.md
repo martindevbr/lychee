@@ -59,6 +59,7 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 - `std/http` sets `SO_REUSEADDR` on the listening socket, so a server can be restarted at once on the same port. A client that closes the connection early does not end the server: sending uses `MSG_NOSIGNAL`.
 - Writing to a closed pipe on standard output ends the program with `SIGPIPE`, as for any Linux command (`prog | head -1`).
 - `time_ms()` reads `CLOCK_MONOTONIC`. On both systems only differences are meaningful.
+- `std/db` uses `pread64`, `pwrite64`, `fsync` and `ftruncate`, and takes an exclusive `flock` on the database and its log. On Windows it uses `ReadFile` and `WriteFile` with an offset, `FlushFileBuffers`, `SetEndOfFile` and a `LockFileEx` lock on one byte far past the end of each file. Either lock only keeps a second `db_open` out; other programs can still read the files. A new database file is not followed by an `fsync` of its directory, so after a power loss right after its creation the file itself may be missing.
 
 ## Known limits
 
