@@ -1,0 +1,34 @@
+// Throughput of std/crypto on 16 KB messages (the size of a TLS record), in MB/s, and the
+// time of one X25519 exchange and of signature checks.
+//   lychee run docs/bench/crypto.lych
+
+import "std/crypto"
+import "std/hash"
+
+fn rate(name str, bytes int, ms int) {
+	println("${name}: ${fmt(float(bytes) / 1048576.0 / (float(max(ms, 1)) / 1000.0), 1)} MB/s")
+}
+
+fn main() {
+	msg := random_bytes(16384)
+	key := random_bytes(32)
+	nonce := random_bytes(12)
+	aad := random_bytes(13)
+	rounds := 640
+	t0 := time_ms()
+	for i in 0..rounds { chacha20_poly1305_seal(key, nonce, aad, msg) }
+	rate("chacha20-poly1305", rounds * 16384, time_ms() - t0)
+	t0 = time_ms()
+	for i in 0..rounds { aes_gcm_seal(key[..16], nonce, aad, msg) }
+	rate("aes-128-gcm", rounds * 16384, time_ms() - t0)
+	t0 = time_ms()
+	for i in 0..rounds { sha256(msg) }
+	rate("sha256", rounds * 16384, time_ms() - t0)
+	t0 = time_ms()
+	for i in 0..rounds / 2 { sha384(msg) }
+	rate("sha384", rounds / 2 * 16384, time_ms() - t0)
+	t0 = time_ms()
+	n := 50
+	for i in 0..n { x25519_base(random_bytes(32)) }
+	println("x25519: ${fmt(float(time_ms() - t0) / float(n), 2)} ms")
+}

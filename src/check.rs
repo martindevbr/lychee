@@ -14,7 +14,7 @@ pub struct Sig {
 }
 
 const BUILTINS: &[&str] = &["print", "println", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys", "sort"];
-const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__syscall"];
+const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__syscall", "__rotl32"];
 
 pub struct Checker {
     pub diags: Vec<Diag>,
@@ -1755,7 +1755,7 @@ impl Checker {
                 return bad;
             }
             let t = match name.as_str() {
-                "__ld" | "__ldb" | "__addr" | "__tid" | "__call2" | "__syscall" => Type::Int,
+                "__ld" | "__ldb" | "__addr" | "__tid" | "__call2" | "__syscall" | "__rotl32" => Type::Int,
                 "__as_float" => Type::Float,
                 "__as_str" | "__take_str" => Type::Str,
                 "__as_bytes" | "__take_bytes" => Type::Slice(Box::new(Type::Byte)),

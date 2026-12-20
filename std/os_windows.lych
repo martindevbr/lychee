@@ -271,6 +271,23 @@ fn __os_resolve(host str, port int) [][]byte {
 		__net_ready = 1
 	}
 	if starts_with(host, "[") && ends_with(host, "]") { host = host[1..len(host) - 1] }
+	// A dotted IPv4 address needs no lookup; getaddrinfo can take a timer tick even for it.
+	parts := split(host, ".")
+	if len(parts) == 4 {
+		a := make([]byte, 16)
+		a[0] = 2
+		a[2] = byte(port >> 8)
+		a[3] = byte(port)
+		ok := true
+		for i, p in parts {
+			v := parse_int(p) or -1
+			if v < 0 || v > 255 || len(p) == 0 || len(p) > 3 || p[0] == '-' || p[0] == '+' { ok = false } else { a[4 + i] = byte(v) }
+		}
+		if ok {
+			append(out, a)
+			return out
+		}
+	}
 	hints := make([]byte, 48)
 	hints[8] = 1
 	res := make([]int, 1)
@@ -302,8 +319,18 @@ fn __os_connect(addr []byte, timeout_ms int) int {
 	if s == -1 { return -1 }
 	mode := make([]int, 1)
 	mode[0] = 1
-	// FIONBIO: connect without blocking, then wait for it with a limit.
-	__ioctlsocket(s, 2147772030, mode)
+	// FIONBIO: connect without blocking, then wait for it with a limit. A connection to
+	// this machine (127.x.x.x) is made blocking: it cannot hang, and waiting for it with
+	// select often costs a timer tick of 15 ms on Windows.
+	if fam != 2 || addr[4] != 127 {
+		__ioctlsocket(s, 2147772030, mode)
+	} else {
+		// TCP_MAXRTMS bounds the retries of the handshake, which Windows repeats even on
+		// a refusal.
+		lim := make([]int, 1)
+		lim[0] = min(timeout_ms, 1000)
+		__setsockopt(s, 6, 14, lim, 4)
+	}
 	r := __connect(s, addr, len(addr))
 	if r != 0 {
 		w := make([]int, 65)

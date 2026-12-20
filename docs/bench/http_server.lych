@@ -1,0 +1,27 @@
+// Server for the client benchmarks: answers every request with a 1 KB body and keeps the
+// connection open, or closes it after each answer when started with `close`.
+//   lychee build docs/bench/http_server.lych
+//   docs/bench/http_server 8099 [close]
+
+import "std/http"
+
+fn main() ! {
+	a := args()
+	port := 8099
+	if len(a) > 0 { port = parse_int(a[0])? }
+	close := len(a) > 1 && a[1] == "close"
+	body := repeat("x", 1024)
+	head := "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: ${len(body)}\r\n"
+	server := http_listen(port)?
+	while true {
+		conn := http_accept(server)?
+		while true {
+			req := http_read(conn) catch e { break }
+			if close {
+				http_send(conn, 200, "text/plain", body)
+				break
+			}
+			http_write(conn, "${head}\r\n${body}")
+		}
+	}
+}

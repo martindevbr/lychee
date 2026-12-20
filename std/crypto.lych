@@ -208,10 +208,6 @@ fn hkdf_expand(prk []byte, info []byte, n int) []byte {
 
 // ---- ChaCha20 and Poly1305 (RFC 8439) ----
 
-fn __rotl32(x int, n int) int {
-	return ((x << n) | (x >> (32 - n))) & 0xFFFFFFFF
-}
-
 // XORs n bytes from address src with the ChaCha20 stream into dst (which may be src).
 // k holds the 8 key words and the 3 nonce words; the block counter starts at counter.
 fn __chacha_xor(k []int, counter int, src int, dst int, n int) {
@@ -236,72 +232,73 @@ fn __chacha_xor(k []int, counter int, src int, dst int, n int) {
 		x14 := k[9]
 		x15 := k[10]
 		for r in 0..10 {
-			x0 = (x0 + x4) & 0xFFFFFFFF
+			x0 = x0 + x4
 			x12 = __rotl32(x12 ^ x0, 16)
-			x8 = (x8 + x12) & 0xFFFFFFFF
+			x8 = x8 + x12
 			x4 = __rotl32(x4 ^ x8, 12)
-			x0 = (x0 + x4) & 0xFFFFFFFF
+			x0 = x0 + x4
 			x12 = __rotl32(x12 ^ x0, 8)
-			x8 = (x8 + x12) & 0xFFFFFFFF
+			x8 = x8 + x12
 			x4 = __rotl32(x4 ^ x8, 7)
-			x1 = (x1 + x5) & 0xFFFFFFFF
+			x1 = x1 + x5
 			x13 = __rotl32(x13 ^ x1, 16)
-			x9 = (x9 + x13) & 0xFFFFFFFF
+			x9 = x9 + x13
 			x5 = __rotl32(x5 ^ x9, 12)
-			x1 = (x1 + x5) & 0xFFFFFFFF
+			x1 = x1 + x5
 			x13 = __rotl32(x13 ^ x1, 8)
-			x9 = (x9 + x13) & 0xFFFFFFFF
+			x9 = x9 + x13
 			x5 = __rotl32(x5 ^ x9, 7)
-			x2 = (x2 + x6) & 0xFFFFFFFF
+			x2 = x2 + x6
 			x14 = __rotl32(x14 ^ x2, 16)
-			x10 = (x10 + x14) & 0xFFFFFFFF
+			x10 = x10 + x14
 			x6 = __rotl32(x6 ^ x10, 12)
-			x2 = (x2 + x6) & 0xFFFFFFFF
+			x2 = x2 + x6
 			x14 = __rotl32(x14 ^ x2, 8)
-			x10 = (x10 + x14) & 0xFFFFFFFF
+			x10 = x10 + x14
 			x6 = __rotl32(x6 ^ x10, 7)
-			x3 = (x3 + x7) & 0xFFFFFFFF
+			x3 = x3 + x7
 			x15 = __rotl32(x15 ^ x3, 16)
-			x11 = (x11 + x15) & 0xFFFFFFFF
+			x11 = x11 + x15
 			x7 = __rotl32(x7 ^ x11, 12)
-			x3 = (x3 + x7) & 0xFFFFFFFF
+			x3 = x3 + x7
 			x15 = __rotl32(x15 ^ x3, 8)
-			x11 = (x11 + x15) & 0xFFFFFFFF
+			x11 = x11 + x15
 			x7 = __rotl32(x7 ^ x11, 7)
-			x0 = (x0 + x5) & 0xFFFFFFFF
+			x0 = x0 + x5
 			x15 = __rotl32(x15 ^ x0, 16)
-			x10 = (x10 + x15) & 0xFFFFFFFF
+			x10 = x10 + x15
 			x5 = __rotl32(x5 ^ x10, 12)
-			x0 = (x0 + x5) & 0xFFFFFFFF
+			x0 = x0 + x5
 			x15 = __rotl32(x15 ^ x0, 8)
-			x10 = (x10 + x15) & 0xFFFFFFFF
+			x10 = x10 + x15
 			x5 = __rotl32(x5 ^ x10, 7)
-			x1 = (x1 + x6) & 0xFFFFFFFF
+			x1 = x1 + x6
 			x12 = __rotl32(x12 ^ x1, 16)
-			x11 = (x11 + x12) & 0xFFFFFFFF
+			x11 = x11 + x12
 			x6 = __rotl32(x6 ^ x11, 12)
-			x1 = (x1 + x6) & 0xFFFFFFFF
+			x1 = x1 + x6
 			x12 = __rotl32(x12 ^ x1, 8)
-			x11 = (x11 + x12) & 0xFFFFFFFF
+			x11 = x11 + x12
 			x6 = __rotl32(x6 ^ x11, 7)
-			x2 = (x2 + x7) & 0xFFFFFFFF
+			x2 = x2 + x7
 			x13 = __rotl32(x13 ^ x2, 16)
-			x8 = (x8 + x13) & 0xFFFFFFFF
+			x8 = x8 + x13
 			x7 = __rotl32(x7 ^ x8, 12)
-			x2 = (x2 + x7) & 0xFFFFFFFF
+			x2 = x2 + x7
 			x13 = __rotl32(x13 ^ x2, 8)
-			x8 = (x8 + x13) & 0xFFFFFFFF
+			x8 = x8 + x13
 			x7 = __rotl32(x7 ^ x8, 7)
-			x3 = (x3 + x4) & 0xFFFFFFFF
+			x3 = x3 + x4
 			x14 = __rotl32(x14 ^ x3, 16)
-			x9 = (x9 + x14) & 0xFFFFFFFF
+			x9 = x9 + x14
 			x4 = __rotl32(x4 ^ x9, 12)
-			x3 = (x3 + x4) & 0xFFFFFFFF
+			x3 = x3 + x4
 			x14 = __rotl32(x14 ^ x3, 8)
-			x9 = (x9 + x14) & 0xFFFFFFFF
+			x9 = x9 + x14
 			x4 = __rotl32(x4 ^ x9, 7)
 		}
-		// Words added to the input, two per 8-byte store, little-endian.
+		// Words added to the input, two per 8-byte store, little-endian. Inside the rounds
+		// only the low 32 bits of each word matter: __rotl32 reads no more.
 		__st(kp, ((x0 + 0x61707865) & 0xFFFFFFFF) | (((x1 + 0x3320646e) & 0xFFFFFFFF) << 32))
 		__st(kp + 8, ((x2 + 0x79622d32) & 0xFFFFFFFF) | (((x3 + 0x6b206574) & 0xFFFFFFFF) << 32))
 		__st(kp + 16, ((x4 + k[0]) & 0xFFFFFFFF) | (((x5 + k[1]) & 0xFFFFFFFF) << 32))
@@ -679,32 +676,35 @@ fn __gcm_last4() []int {
 	return [0x0000, 0x1c20, 0x3840, 0x2460, 0x7080, 0x6ca0, 0x48c0, 0x54e0, 0xe100, 0xfd20, 0xd940, 0xc560, 0x9180, 0x8da0, 0xa9c0, 0xb5e0]
 }
 
-// y = (y XOR the block at p) * H. y holds the high and the low half.
+// y = (y XOR the block at p) * H. y holds the high and the low half. The tables are read
+// through their addresses: the indexes are nibbles, always in range.
 fn __ghash(g GcmKey, y []int, last4 []int, p int) {
 	xh := y[0] ^ __cr_be64(p)
 	xl := y[1] ^ __cr_be64(p + 8)
-	hh := g.hh
-	hl := g.hl
-	lo := xl & 15
-	zh := hh[lo]
-	zl := hl[lo]
-	i := 15
-	while i >= 0 {
-		b := 0
-		if i >= 8 { b = (xl >> (8 * (15 - i))) & 255 } else { b = (xh >> (8 * (7 - i))) & 255 }
-		lo = b & 15
-		hi := b >> 4
-		if i != 15 {
-			rem := zl & 15
+	hh := __buf(__addr(g.hh))
+	hl := __buf(__addr(g.hl))
+	l4 := __buf(__addr(last4))
+	lo := (xl & 15) * 8
+	zh := __ld(hh + lo)
+	zl := __ld(hl + lo)
+	first := true
+	for half in 0..2 {
+		x := xl
+		if half == 1 { x = xh }
+		for k in 0..8 {
+			b := (x >> (8 * k)) & 255
+			if !first {
+				rem := (zl & 15) * 8
+				zl = (zh << 60) | ((zl >> 4) & 0x0FFFFFFFFFFFFFFF)
+				zh = ((zh >> 4) & 0x0FFFFFFFFFFFFFFF) ^ (__ld(l4 + rem) << 48) ^ __ld(hh + (b & 15) * 8)
+				zl = zl ^ __ld(hl + (b & 15) * 8)
+			}
+			first = false
+			rem := (zl & 15) * 8
 			zl = (zh << 60) | ((zl >> 4) & 0x0FFFFFFFFFFFFFFF)
-			zh = ((zh >> 4) & 0x0FFFFFFFFFFFFFFF) ^ (last4[rem] << 48) ^ hh[lo]
-			zl = zl ^ hl[lo]
+			zh = ((zh >> 4) & 0x0FFFFFFFFFFFFFFF) ^ (__ld(l4 + rem) << 48) ^ __ld(hh + (b >> 4) * 8)
+			zl = zl ^ __ld(hl + (b >> 4) * 8)
 		}
-		rem := zl & 15
-		zl = (zh << 60) | ((zl >> 4) & 0x0FFFFFFFFFFFFFFF)
-		zh = ((zh >> 4) & 0x0FFFFFFFFFFFFFFF) ^ (last4[rem] << 48) ^ hh[hi]
-		zl = zl ^ hl[hi]
-		i -= 1
 	}
 	y[0] = zh
 	y[1] = zl
@@ -834,15 +834,21 @@ fn __x_sub(o []int, a []int, b []int) {
 	for i in 0..16 { o[i] = a[i] - b[i] }
 }
 
-// o = a * b; t is room for 31 words. o may be a or b.
+// o = a * b; t is room for 31 words. o may be a or b. The lists have fixed lengths, so
+// the words are read and written through their addresses.
 fn __x_mul(o []int, a []int, b []int, t []int) {
-	for i in 0..31 { t[i] = 0 }
+	tp := __buf(__addr(t))
+	ap := __buf(__addr(a))
+	bp := __buf(__addr(b))
+	__fill(tp, 248, 0)
 	for i in 0..16 {
-		ai := a[i]
-		for j in 0..16 { t[i + j] += ai * b[j] }
+		ai := __ld(ap + i * 8)
+		q := tp + i * 8
+		for j in 0..16 { __st(q + j * 8, __ld(q + j * 8) + ai * __ld(bp + j * 8)) }
 	}
-	for i in 0..15 { t[i] += 38 * t[i + 16] }
-	for i in 0..16 { o[i] = t[i] }
+	op := __buf(__addr(o))
+	for i in 0..15 { __st(op + i * 8, __ld(tp + i * 8) + 38 * __ld(tp + i * 8 + 128)) }
+	__st(op + 120, __ld(tp + 120))
 	__x_car(o)
 	__x_car(o)
 }
@@ -1052,42 +1058,48 @@ fn __mont(n []int) Mont {
 	return Mont{n: n, k: k, ninv: (0 - x) & 0xFFFFFFFF, rr: r, t: make([]int, k + 2)}
 }
 
-// out = a * b / R mod n. out may be a or b.
+// out = a * b / R mod n. out may be a or b. Words are read through their addresses: every
+// list here has exactly k words (t has k + 2).
 fn __mont_mul(m Mont, a []int, b []int, out []int) {
 	k := m.k
-	n := m.n
-	t := m.t
-	for i in 0..k + 2 { t[i] = 0 }
+	np := __buf(__addr(m.n))
+	tp := __buf(__addr(m.t))
+	ap := __buf(__addr(a))
+	bp := __buf(__addr(b))
+	ninv := m.ninv
+	__fill(tp, (k + 2) * 8, 0)
 	for i in 0..k {
-		bi := b[i]
+		bi := __ld(bp + i * 8)
 		c := 0
 		for j in 0..k {
-			s := t[j] + a[j] * bi + c
-			t[j] = s & 0xFFFFFFFF
+			s := __ld(tp + j * 8) + __ld(ap + j * 8) * bi + c
+			__st(tp + j * 8, s & 0xFFFFFFFF)
 			c = (s >> 32) & 0xFFFFFFFF
 		}
-		s := t[k] + c
-		t[k] = s & 0xFFFFFFFF
-		t[k + 1] = (s >> 32) & 0xFFFFFFFF
-		q := (t[0] * m.ninv) & 0xFFFFFFFF
-		s = t[0] + q * n[0]
+		s := __ld(tp + k * 8) + c
+		__st(tp + k * 8, s & 0xFFFFFFFF)
+		__st(tp + k * 8 + 8, (s >> 32) & 0xFFFFFFFF)
+		q := (__ld(tp) * ninv) & 0xFFFFFFFF
+		s = __ld(tp) + q * __ld(np)
 		c = (s >> 32) & 0xFFFFFFFF
 		for j in 1..k {
-			s = t[j] + q * n[j] + c
-			t[j - 1] = s & 0xFFFFFFFF
+			s = __ld(tp + j * 8) + q * __ld(np + j * 8) + c
+			__st(tp + j * 8 - 8, s & 0xFFFFFFFF)
 			c = (s >> 32) & 0xFFFFFFFF
 		}
-		s = t[k] + c
-		t[k - 1] = s & 0xFFFFFFFF
-		t[k] = t[k + 1] + ((s >> 32) & 0xFFFFFFFF)
+		s = __ld(tp + k * 8) + c
+		__st(tp + k * 8 - 8, s & 0xFFFFFFFF)
+		__st(tp + k * 8, __ld(tp + k * 8 + 8) + ((s >> 32) & 0xFFFFFFFF))
 	}
-	big := t[k] != 0
+	big := __ld(tp + k * 8) != 0
 	if !big {
 		big = true
 		i := k - 1
 		while i >= 0 {
-			if t[i] != n[i] {
-				big = t[i] > n[i]
+			x := __ld(tp + i * 8)
+			y := __ld(np + i * 8)
+			if x != y {
+				big = x > y
 				break
 			}
 			i -= 1
@@ -1096,13 +1108,13 @@ fn __mont_mul(m Mont, a []int, b []int, out []int) {
 	if big {
 		borrow := 0
 		for i in 0..k {
-			d := t[i] - n[i] - borrow
+			d := __ld(tp + i * 8) - __ld(np + i * 8) - borrow
 			borrow = 0
 			if d < 0 { borrow = 1 }
-			t[i] = d & 0xFFFFFFFF
+			__st(tp + i * 8, d & 0xFFFFFFFF)
 		}
 	}
-	for i in 0..k { out[i] = t[i] }
+	__copy(__buf(__addr(out)), tp, k * 8)
 }
 
 fn __mont_in(m Mont, a []int) []int {

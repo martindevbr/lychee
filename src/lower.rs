@@ -865,6 +865,12 @@ impl<'a, 'c> Lower<'a, 'c> {
                     a,
                 )
             }
+            // Rotation of the low 32 bits: __rotl32(x, n).
+            "__rotl32" => {
+                let a = self.expr(&args[0]);
+                let b = self.expr(&args[1]);
+                self.bin(BinOp::Rol32, a, b)
+            }
             "__syscall" => {
                 let mut vals = [Val::I(0); 7];
                 for (i, a) in args[..7].iter().enumerate() {

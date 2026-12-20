@@ -37,6 +37,13 @@ struct HttpConn {
 
 global __http_pool ?[]HttpConn
 global __http_limit int
+// Resolved addresses per "host port", with the time they were looked up.
+global __http_names ?map[str]HttpAddrs
+
+struct HttpAddrs {
+	at int
+	addrs [][]byte
+}
 
 // Sets the time limit, in milliseconds, for connecting and for each wait for data.
 // 0 or less waits without a limit. The default is 30 seconds.
@@ -154,9 +161,24 @@ fn __hc_parse(url str) !HttpTarget {
 	return HttpTarget{secure: secure, host: lower(host), port: port, path: path, authority: authority}
 }
 
+// The addresses of a host, looked up again after a minute.
+fn __hc_resolve(t HttpTarget) [][]byte {
+	if __http_names == none { __http_names = make(map[str]HttpAddrs) }
+	names := __http_names or make(map[str]HttpAddrs)
+	key := "${t.host} ${t.port}"
+	now := time_ms()
+	if has(names, key) {
+		e := names[key]
+		if now - e.at < 60000 { return e.addrs }
+	}
+	addrs := __os_resolve(t.host, t.port)
+	if len(addrs) > 0 { names[key] = HttpAddrs{at: now, addrs: addrs} }
+	return addrs
+}
+
 // Opens a new connection, with TLS for https.
 fn __hc_connect(t HttpTarget, key str) !HttpConn {
-	addrs := __os_resolve(t.host, t.port)
+	addrs := __hc_resolve(t)
 	if len(addrs) == 0 { fail "cannot resolve host ${t.host}" }
 	limit := __hc_limit()
 	wait := limit
@@ -169,6 +191,7 @@ fn __hc_connect(t HttpTarget, key str) !HttpConn {
 		if sock == -2 { timed = true }
 	}
 	if sock < 0 {
+		if names := __http_names { delete(names, "${t.host} ${t.port}") }
 		if timed { fail "timed out connecting to ${t.host}:${t.port}" }
 		fail "cannot connect to ${t.host}:${t.port}"
 	}
@@ -225,6 +248,7 @@ fn __cleanup_http() {
 		for c in pool { __hc_close(c) }
 	}
 	__http_pool = none
+	__http_names = none
 }
 
 // Receives more bytes into c.buf. Returns the count, 0 at the end, negative on failure.
