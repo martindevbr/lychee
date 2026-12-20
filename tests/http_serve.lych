@@ -1,0 +1,191 @@
+// http_serve against the HTTP client. The server is this test program itself, started
+// again with `serve PORT` (http_serve with a state) or `plain PORT` (without one): the
+// first test turns into the server and never returns.
+
+import "std/http"
+
+struct App {
+	asks chan chan int
+}
+
+// The only thread that holds the count of /count requests.
+fn counter(asks chan chan int) {
+	n := 0
+	for reply in asks {
+		n += 1
+		send(reply, n)
+	}
+}
+
+fn handle(req Request, app App) Response {
+	if req.path == "/hello" {
+		return Response{status: 200, body: "hello ${query_get(req.query, "name") or "you"}"}
+	}
+	if req.path == "/json" {
+		return Response{status: 200, type: "application/json", body: "{\"ok\":true}"}
+	}
+	if req.path == "/echo" {
+		return Response{status: 200, body: "${req.method}|${req.body}|${req.headers["x-a"] or ""}"}
+	}
+	if req.path == "/headers" {
+		h := make(map[str]str)
+		h["X-Test"] = "yes"
+		h["Content-Type"] = "ignored/here"
+		return Response{status: 201, body: "made", headers: h}
+	}
+	if req.path == "/moved" {
+		h := make(map[str]str)
+		h["Location"] = "/hello?name=moved"
+		return Response{status: 302, headers: h}
+	}
+	if req.path == "/count" {
+		reply := make(chan int)
+		send(app.asks, reply)
+		return Response{status: 200, body: "${recv(reply) or 0}"}
+	}
+	if req.path == "/big" {
+		return Response{status: 200, body: repeat("0123456789", 100000)}
+	}
+	return Response{status: 404, body: "not found"}
+}
+
+fn plain(req Request) Response {
+	return Response{status: 200, body: "plain ${req.path}"}
+}
+
+test "server process" {
+	a := args()
+	if len(a) == 2 && a[0] == "serve" {
+		asks := make(chan chan int)
+		spawn(counter, asks)
+		http_serve(parse_int(a[1])?, handle, App{asks: asks}) catch e { exit(3) }
+		exit(0)
+	}
+	if len(a) == 2 && a[0] == "plain" {
+		http_serve(parse_int(a[1])?, plain) catch e { exit(3) }
+		exit(0)
+	}
+}
+
+struct Server {
+	pid int
+	base str
+}
+
+// Starts the server on a free port and waits until it answers.
+fn start_server(mode str) !Server {
+	for attempt in 0..5 {
+		port := 20000 + random(30000)
+		pid := start("\"${exe_path()}\" ${mode} ${port}")?
+		base := "http://127.0.0.1:${port}"
+		// A refused connection takes a second on Windows: give the server time to listen,
+		// and try with a short limit.
+		sleep(150)
+		http_timeout(250)
+		for k in 0..40 {
+			r := http_get("${base}/hello") catch e {
+				sleep(10)
+				continue
+			}
+			if r.status == 200 {
+				http_timeout(30000)
+				return Server{pid: pid, base: base}
+			}
+		}
+		http_timeout(30000)
+		kill(pid)
+	}
+	fail "the test server did not start"
+}
+
+fn stop_server(s Server) {
+	kill(s.pid)
+	wait_proc(s.pid)
+}
+
+test "status, body, content type and query" {
+	s := start_server("serve")?
+	r := http_get("${s.base}/hello?name=Ada")?
+	assert r.status == 200
+	assert r.body == "hello Ada"
+	assert r.type == "text/plain"
+	j := http_get("${s.base}/json")?
+	assert j.type == "application/json"
+	assert j.body == "{\"ok\":true}"
+	n := http_get("${s.base}/nowhere")?
+	assert n.status == 404
+	assert n.body == "not found"
+	stop_server(s)
+}
+
+test "request body and headers, response headers, redirects" {
+	s := start_server("serve")?
+	h := make(map[str]str)
+	h["X-A"] = "1"
+	r := http_fetch("PUT", "${s.base}/echo", h, "data")?
+	assert r.body == "PUT|data|1"
+	p := http_post("${s.base}/echo", "text/plain", "form")?
+	assert p.body == "POST|form|"
+	m := http_get("${s.base}/headers")?
+	assert m.status == 201
+	assert m.headers["x-test"] == "yes"
+	// The handler's own Content-Type line is dropped; the type field decides.
+	assert m.type == "text/plain"
+	assert m.body == "made"
+	moved := http_get("${s.base}/moved")?
+	assert moved.body == "hello moved"
+	stop_server(s)
+}
+
+test "keep-alive with large bodies" {
+	s := start_server("serve")?
+	for i in 0..20 {
+		r := http_get("${s.base}/big")?
+		assert len(r.body) == 1000000
+	}
+	stop_server(s)
+}
+
+struct Job {
+	base str
+	count int
+	out chan []int
+}
+
+// Each thread has its own idle connections in the client.
+fn fetch_counts(j Job) {
+	got := make([]int, 0)
+	for i in 0..j.count {
+		r := http_get("${j.base}/count") catch e {
+			append(got, -1)
+			continue
+		}
+		append(got, parse_int(r.body) or -1)
+	}
+	send(j.out, got)
+}
+
+test "many client threads, one state shared through a channel" {
+	s := start_server("serve")?
+	out := make(chan []int)
+	threads := 4
+	per := 25
+	ts := make([]int, 0)
+	for t in 0..threads { append(ts, spawn(fetch_counts, Job{base: s.base, count: per, out: out})) }
+	seen := make(map[int]bool)
+	for t in 0..threads {
+		for n in recv(out)? { seen[n] = true }
+	}
+	for t in ts { wait(t) }
+	// Every request was counted once, whichever worker answered it.
+	assert len(seen) == threads * per
+	for n in 1..threads * per + 1 { assert has(seen, n) }
+	stop_server(s)
+}
+
+test "http_serve without a state" {
+	s := start_server("plain")?
+	r := http_get("${s.base}/x/y")?
+	assert r.body == "plain /x/y"
+	stop_server(s)
+}

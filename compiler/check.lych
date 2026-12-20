@@ -495,7 +495,7 @@ fn ck_builtins() []str {
 }
 
 fn ck_intrinsics() []str {
-	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__syscall", "__wide", "__rotl32"]
+	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__callf", "__syscall", "__wide", "__rotl32"]
 }
 
 fn ck_error(c PxCk, pos int, code str, msg str, fix str) {
@@ -582,6 +582,7 @@ fn ck_type(c PxCk, t PxType) int {
 		TyList(e) { return tt_list(c.tt, ck_type(c, e)) }
 		TyOpt(e) { return tt_opt(c.tt, ck_type(c, e)) }
 		TyMap(k, v) { return tt_map(c.tt, ck_type(c, k), ck_type(c, v)) }
+		TyChan(e) { return tt_chan(c.tt, ck_type(c, e)) }
 		TyFn(ps, r, fallible) {
 			ids := make([]int, 0)
 			for p in ps { append(ids, ck_type(c, p)) }
@@ -781,6 +782,7 @@ fn ck_subst_with(c PxCk, t int, env map[str]int, pos int) int {
 	}
 	if k == TYK_LIST { return tt_list(tt, ck_subst_with(c, tt.a[t], env, pos)) }
 	if k == TYK_OPT { return tt_opt(tt, ck_subst_with(c, tt.a[t], env, pos)) }
+	if k == TYK_CHAN { return tt_chan(tt, ck_subst_with(c, tt.a[t], env, pos)) }
 	if k == TYK_MAP {
 		mk := ck_subst_with(c, tt.a[t], env, pos)
 		return tt_map(tt, mk, ck_subst_with(c, tt.b[t], env, pos))
@@ -912,7 +914,7 @@ fn ck_unify(c PxCk, pat int, act int, tps []str, b map[str]int) {
 		if !has(b, n) && act != TY_NONE && act != TY_EMPTY && act != TY_VOID && !tt_has_var(tt, act) && !tt_has_err(tt, act) { b[n] = act }
 		return
 	}
-	if (pk == TYK_LIST && ak == TYK_LIST) || (pk == TYK_OPT && ak == TYK_OPT) {
+	if (pk == TYK_LIST && ak == TYK_LIST) || (pk == TYK_OPT && ak == TYK_OPT) || (pk == TYK_CHAN && ak == TYK_CHAN) {
 		ck_unify(c, tt.a[pat], tt.a[act], tps, b)
 		return
 	}
@@ -949,6 +951,7 @@ fn ck_subst_partial(c PxCk, t int, b map[str]int, tps []str, pos int) int {
 	}
 	if k == TYK_LIST { return tt_list(tt, ck_subst_partial(c, tt.a[t], b, tps, pos)) }
 	if k == TYK_OPT { return tt_opt(tt, ck_subst_partial(c, tt.a[t], b, tps, pos)) }
+	if k == TYK_CHAN { return tt_chan(tt, ck_subst_partial(c, tt.a[t], b, tps, pos)) }
 	if k == TYK_MAP {
 		mk := ck_subst_partial(c, tt.a[t], b, tps, pos)
 		return tt_map(tt, mk, ck_subst_partial(c, tt.b[t], b, tps, pos))
@@ -1159,6 +1162,8 @@ fn ck_valid_type(c PxCk, t int, pos int, ext bool) {
 	} else if k == TYK_FN {
 		for p in tt.params[t] { ck_valid_type(c, p, pos, false) }
 		if tt.a[t] != TY_VOID { ck_valid_type(c, tt.a[t], pos, false) }
+	} else if k == TYK_CHAN {
+		ck_valid_type(c, tt.a[t], pos, false)
 	} else if k == TYK_MAP {
 		if tt.a[t] != TY_INT && tt.a[t] != TY_STR && tt.a[t] != TY_ERR { ck_error(c, pos, "E014", "map keys must be int or str, not ${ck_show(c, tt.a[t])}", "use `map[str]V` or `map[int]V`") }
 		ck_valid_type(c, tt.b[t], pos, false)
@@ -1390,7 +1395,54 @@ fn ck_desc(c PxCk, t int) str {
 	if k == TYK_MAP { return "{${ck_desc(c, tt.a[t])}${ck_desc(c, tt.b[t])}" }
 	if k == TYK_OPT { return "?${ck_desc(c, tt.a[t])}" }
 	if k == TYK_NAMED { return "@${tt.name[t]};" }
+	if k == TYK_CHAN { return "c" }
+	if k == TYK_FN { return "F" }
 	return "i"
+}
+
+// Layout of the structs and enums that a value of type t can contain, for the copies made
+// by `spawn` and `send`: "Name=S<type id>;T,T," or "Name=E<type id>;T,T,|T,|", one per line.
+// The code generator fills in the type ids.
+fn ck_copy_defs(c PxCk, t int) str {
+	tt := c.tt
+	seen := make([]str, 0)
+	work := [t]
+	out := make([]byte, 0)
+	append(out, 10)
+	while len(work) > 0 {
+		x := work[len(work) - 1]
+		remove(work, len(work) - 1)
+		k := tt.kind[x]
+		if k == TYK_LIST || k == TYK_OPT || k == TYK_CHAN {
+			append(work, tt.a[x])
+		} else if k == TYK_MAP {
+			append(work, tt.a[x])
+			append(work, tt.b[x])
+		} else if k == TYK_NAMED && !contains(seen, tt.name[x]) {
+			n := tt.name[x]
+			append(seen, n)
+			if has(c.structs, n) {
+				i := c.structs[n]
+				push(out, "${n}=S;")
+				for ft in c.s_ftys[i] {
+					push(out, "${ck_desc(c, ft)},")
+					append(work, ft)
+				}
+			} else if has(c.enums, n) {
+				i := c.enums[n]
+				push(out, "${n}=E;")
+				for tys in c.e_tys[i] {
+					for vt in tys {
+						push(out, "${ck_desc(c, vt)},")
+						append(work, vt)
+					}
+					push(out, "|")
+				}
+			}
+			append(out, 10)
+		}
+	}
+	return str(out)
 }
 
 // Layout of every struct and enum, one per line, for `__show`.
@@ -1433,7 +1485,7 @@ fn ck_to_str(c PxCk, e PxTE) PxTE {
 	if t == TY_BOOL { return te_call("__btoa", [e], TY_STR, pos) }
 	if t == TY_FLOAT { return te_call("__ftoa", [e], TY_STR, pos) }
 	if tt_is_list(tt, t) && tt.a[t] == TY_BYTE { return te_call("__bstr", [e], TY_STR, pos) }
-	if tt_is_list(tt, t) || tt_is_map(tt, t) || tt_is_opt(tt, t) || tt_is_named(tt, t) {
+	if tt_is_list(tt, t) || tt_is_map(tt, t) || tt_is_opt(tt, t) || tt_is_named(tt, t) || tt_is_chan(tt, t) {
 		// Any other value prints through a runtime walk guided by a type descriptor.
 		return te_call("__show", [e, te_str(ck_desc(c, t), pos), te_int(0, pos), te_str(ck_defs(c), pos)], TY_STR, pos)
 	}
@@ -1769,8 +1821,8 @@ fn ck_ident(c PxCk, name str, pos int, expect int) PxTE {
 	fname := ck_resolve(c, name)
 	if has(c.sigs, fname) {
 		sig := c.sigs[fname]
-		if !sig.ext && !starts_with(fname, "__") && len(sig.tparams) > 0 { return ck_generic_ref(c, fname, pos, expect) }
-		if !sig.ext && !starts_with(fname, "__") {
+		if !sig.ext && (!starts_with(fname, "__") || ck_trusted(c)) && len(sig.tparams) > 0 { return ck_generic_ref(c, fname, pos, expect) }
+		if !sig.ext && (!starts_with(fname, "__") || ck_trusted(c)) {
 			ret := sig.ret
 			if ret == TY_I32 { ret = TY_INT }
 			return te_at(TeFuncRef(fname), tt_fn(c.tt, sig.ptys, ret, sig.fallible), pos)
@@ -1802,6 +1854,7 @@ fn ck_make(c PxCk, t int, un PxU, pos int) PxTE {
 	ck_valid_type(c, t, pos, false)
 	n := ck_expr(c, un)
 	ck_want(c, n, TY_INT, "length")
+	if tt_is_chan(tt, t) { return te_call("__chan_new", [], t, pos) }
 	if tt_is_map(tt, t) {
 		kind := 0
 		if tt.a[t] == TY_STR { kind = 1 }
@@ -1813,7 +1866,7 @@ fn ck_make(c PxCk, t int, un PxU, pos int) PxTE {
 	if tt_is_list(tt, t) {
 		elem = tt.a[t]
 	} else {
-		ck_error(c, pos, "E012", "make needs a list or map type", "write `make([]int, n)` or `make(map[str]int)`")
+		ck_error(c, pos, "E012", "make needs a list, map or channel type", "write `make([]int, n)`, `make(map[str]int)` or `make(chan int)`")
 	}
 	zero := false
 	match n.k {
@@ -2102,6 +2155,117 @@ fn ck_list_fn(c PxCk, base str, e int) str {
 	return "${base}8"
 }
 
+// `spawn(f, value)`, `wait(t)`, `send(c, value)`, `recv(c)` and `close(c)`. The values cross
+// to another thread as copies, built by `__pack` and `__unpack` from a type descriptor.
+fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
+	tt := c.tt
+	if name == "spawn" {
+		if len(args) == 0 || len(args) > 2 {
+			ck_error(c, pos, "E013", "spawn takes a function and at most one value, got ${len(args)} argument(s)", "usage: spawn(f, value); put several values in a struct")
+			return ck_bad(pos)
+		}
+		f := args[0]
+		if f.ty == TY_ERR { return ck_bad(pos) }
+		// The captured values live in this thread's heap.
+		match f.k {
+			TeClosure(n, env, vals) {
+				ck_error(c, pos, "E012", "spawn needs a function that captures nothing, and this function literal captures values", "pass them as the argument instead: `spawn(f, value)`, with a struct for several values")
+				return ck_bad(pos)
+			}
+			else { }
+		}
+		if !tt_is_fn(tt, f.ty) {
+			// spawn starts a thread; another program is started with start.
+			fix := "pass a function by its name: `spawn(work, value)`"
+			if f.ty == TY_STR { fix = "spawn starts a thread; start another program with `start(cmd)?`" }
+			ck_error(c, pos, "E012", "spawn needs a function, got ${ck_show(c, f.ty)}", fix)
+			return ck_bad(pos)
+		}
+		if tt.a[f.ty] != TY_VOID {
+			ck_error(c, pos, "E012", "spawn needs a function that returns nothing, got ${ck_show(c, f.ty)}", "send the result back through a channel: pass a `chan T` to the function and call `send(c, result)`")
+			return ck_bad(pos)
+		}
+		ps := tt.params[f.ty]
+		if len(ps) != len(args) - 1 || len(ps) > 1 {
+			fix := "write `spawn(f, value)`"
+			if len(ps) > 1 {
+				fix = "give the function one parameter, a struct that holds the values"
+			} else if len(ps) == 0 {
+				fix = "write `spawn(f)` for a function without parameters"
+			}
+			ck_error(c, pos, "E013", "spawn passes ${len(args) - 1} value(s), but the function takes ${len(ps)}", fix)
+			return ck_bad(pos)
+		}
+		kind := 0
+		if tt.fallible[f.ty] { kind = 2 }
+		arg := te_int(0, pos)
+		at := TY_INT
+		if len(args) == 2 {
+			at = ps[0]
+			arg = ck_lit_to_float(c, args[1], at)
+			ck_want(c, arg, at, "value passed to the thread")
+			kind = kind | 1
+			if tt_counted(tt, at) { kind = kind | 4 }
+		}
+		return te_call("__spawn", [f, arg, te_int(kind, pos), te_str(ck_desc(c, at), pos), te_str(ck_copy_defs(c, at), pos)], TY_INT, pos)
+	}
+	// http_serve(port, handler, state) of std/http: each worker gets a copy of state.
+	if name == "http_serve" && has(c.sigs, "__http_serve_with") {
+		ck_want(c, args[0], TY_INT, "port")
+		f := args[1]
+		if f.ty == TY_ERR { return ck_bad(pos) }
+		req := tt_named(tt, "Request")
+		resp := tt_named(tt, "Response")
+		ok := tt_is_fn(tt, f.ty) && !tt.fallible[f.ty] && len(tt.params[f.ty]) == 2 && tt.a[f.ty] == resp
+		if ok { ok = tt.params[f.ty][0] == req }
+		if !ok {
+			ck_error(c, pos, "E012", "http_serve with a state needs a handler fn(Request, T) Response, got ${ck_show(c, f.ty)}", "write `fn handle(req Request, state T) Response` and call `http_serve(port, handle, state)`")
+			return ck_bad(pos)
+		}
+		st := tt.params[f.ty][1]
+		state := ck_lit_to_float(c, args[2], st)
+		ck_want(c, state, st, "state passed to the workers")
+		if !fok { ck_error(c, pos, "E020", "the error of 'http_serve' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `http_serve(...)?`") }
+		return te_call("__http_serve_with", [args[0], f, state, te_str(ck_desc(c, st), pos), te_str(ck_copy_defs(c, st), pos)], TY_VOID, pos)
+	}
+	if name == "wait" {
+		if len(args) != 1 {
+			ck_error(c, pos, "E013", "wait takes 1 argument(s), got ${len(args)}", "usage: wait(thread), with the number that spawn returned")
+			return ck_bad(pos)
+		}
+		ck_want(c, args[0], TY_INT, "thread")
+		return te_call("__wait", [args[0], ck_here(c, pos)], TY_VOID, pos)
+	}
+	if name != "send" && name != "recv" && name != "#recv" && name != "close" { return none }
+	n := 1
+	usage := "recv(channel)"
+	if name == "send" {
+		n = 2
+		usage = "send(channel, value)"
+	} else if name == "close" {
+		usage = "close(channel)"
+	}
+	if len(args) != n {
+		ck_error(c, pos, "E013", "${name} takes ${n} argument(s), got ${len(args)}", "usage: ${usage}")
+		return ck_bad(pos)
+	}
+	ch := args[0]
+	if ch.ty == TY_ERR { return ck_bad(pos) }
+	if !tt_is_chan(tt, ch.ty) {
+		ck_error(c, pos, "E012", "${name} needs a channel, got ${ck_show(c, ch.ty)}", "create one with `make(chan T)`")
+		return ck_bad(pos)
+	}
+	t := tt.a[ch.ty]
+	if name == "send" {
+		v := ck_lit_to_float(c, args[1], t)
+		ck_want(c, v, t, "value sent")
+		return te_call("__chan_send", [ch, v, te_str(ck_desc(c, t), pos), te_str(ck_copy_defs(c, t), pos), ck_here(c, pos)], TY_VOID, pos)
+	}
+	if name == "close" { return te_call("__chan_close", [ch], TY_VOID, pos) }
+	if !fok { ck_error(c, pos, "E020", "the error of 'recv' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `recv(...)?`") }
+	return te_call("__chan_recv", [ch, te_str(ck_desc(c, t), pos), te_str(ck_copy_defs(c, t), pos)], t, pos)
+}
+
 fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 	tt := c.tt
 	// A local variable holding a function is called like a function.
@@ -2132,6 +2296,10 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 		d := te_str(ck_desc(c, first), pos)
 		defs := te_str(ck_defs(c), pos)
 		return te_call("__list_has", [args[0], v, d, defs], TY_BOOL, pos)
+	}
+	// Threads and channels. A program may define functions with these names; its own win.
+	if !known || name == "#recv" || (name == "http_serve" && len(args) == 3) {
+		if r := ck_thread_builtin(c, name, args, pos, fok) { return r }
 	}
 	if name == "print" || name == "println" {
 		// Several values print separated by spaces; none prints an empty line.
@@ -2291,7 +2459,7 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			return ck_bad(pos)
 		}
 		t := TY_VOID
-		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__tid" || name == "__call2" || name == "__syscall" || name == "__wide" || name == "__rotl32" {
+		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__tid" || name == "__call2" || name == "__callf" || name == "__syscall" || name == "__wide" || name == "__rotl32" {
 			t = TY_INT
 		} else if name == "__as_float" {
 			t = TY_FLOAT
@@ -3189,6 +3357,18 @@ fn te_same_place(a PxTE, b PxTE) bool {
 fn ck_for_each(c PxCk, idx str, var_name str, u PxU, body []PxUS, pos int) PxTS {
 	tt := c.tt
 	e := ck_expr(c, u)
+	if tt_is_chan(tt, e.ty) {
+		// `for v in c { body }` receives until the channel is closed and empty:
+		// `if true { ch := c; while true { v := recv(ch) catch e { break }; body } }`.
+		if idx != "" { ck_error(c, pos, "E012", "a channel has no index", "write `for v in channel { }`") }
+		get := PxU{k: UCall("#recv", [PxU{k: UIdent("#ch"), pos: pos}]), pos: pos}
+		first := PxUS{k: UsLet(var_name, none, PxU{k: UCatch(get, "#e", [PxUS{k: UsBreak, pos: pos}]), pos: pos}), pos: pos}
+		inner := [first]
+		for st in body { append(inner, st) }
+		lp := PxUS{k: UsWhile(PxU{k: UBool(true), pos: pos}, inner), pos: pos}
+		bind := PxUS{k: UsLet("#ch", none, u), pos: pos}
+		return ck_stmt(c, PxUS{k: UsIf(PxU{k: UBool(true), pos: pos}, [bind, lp], []), pos: pos})
+	}
 	slots := [0, 0, 0]
 	if tt_is_map(tt, e.ty) {
 		k := tt.a[e.ty]

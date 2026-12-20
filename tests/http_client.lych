@@ -83,10 +83,10 @@ test "server process" {
 }
 
 // Starts the server on a free port and waits until it answers.
-fn start() !Server {
+fn start_server() !Server {
 	for attempt in 0..5 {
 		port := 20000 + random(30000)
-		pid := spawn("\"${exe_path()}\" serve ${port}")?
+		pid := start("\"${exe_path()}\" serve ${port}")?
 		base := "http://127.0.0.1:${port}"
 		// A refused connection takes a second on Windows: give the server time to listen,
 		// and try with a short limit.
@@ -108,13 +108,13 @@ fn start() !Server {
 	fail "the test server did not start"
 }
 
-fn stop(s Server) {
+fn stop_server(s Server) {
 	http_get("${s.base}/quit") catch e { }
-	wait(s.pid)
+	wait_proc(s.pid)
 }
 
 test "get, keep-alive and repeated headers" {
-	s := start()?
+	s := start_server()?
 	r := http_get("${s.base}/hello")?
 	assert r.status == 200
 	assert r.headers["x-test"] == "a, b"
@@ -125,21 +125,21 @@ test "get, keep-alive and repeated headers" {
 	// The same connection: the server counts the second request on it.
 	assert second[1] == first[1]
 	assert parse_int(second[2])? == parse_int(first[2])? + 1
-	stop(s)
+	stop_server(s)
 }
 
 test "chunked body, then the same connection again" {
-	s := start()?
+	s := start_server()?
 	r := http_get("${s.base}/chunked")?
 	assert r.body == "hello, world"
 	r2 := http_get("${s.base}/hello")?
 	assert starts_with(r2.body, "hello ")
 	assert split(r2.body, " ")[2] == "2"
-	stop(s)
+	stop_server(s)
 }
 
 test "body to the end of the connection, 100 Continue, HEAD, large body" {
-	s := start()?
+	s := start_server()?
 	assert http_get("${s.base}/eof")?.body == "until the end"
 	assert http_get("${s.base}/continue")?.body == "after 100"
 	h := http_fetch("HEAD", "${s.base}/head", make(map[str]str), "")?
@@ -147,31 +147,31 @@ test "body to the end of the connection, 100 Continue, HEAD, large body" {
 	big := http_get("${s.base}/big")?
 	assert len(big.body) == 1000000
 	assert big.body[999990..] == "0123456789"
-	stop(s)
+	stop_server(s)
 }
 
 test "a kept connection closed by the server is replaced" {
-	s := start()?
+	s := start_server()?
 	r := http_get("${s.base}/drop")?
 	assert starts_with(r.body, "dropped")
 	r2 := http_get("${s.base}/hello")?
 	assert r2.status == 200
-	stop(s)
+	stop_server(s)
 }
 
 test "post, put with headers, status codes" {
-	s := start()?
+	s := start_server()?
 	assert http_post("${s.base}/echo", "text/plain", "hi")?.body == "POST|hi||text/plain"
 	h := make(map[str]str)
 	h["X-A"] = "1"
 	assert http_fetch("put", "${s.base}/echo", h, "data")?.body == "PUT|data|1|"
 	nf := http_get("${s.base}/missing")?
 	assert nf.status == 404 && nf.body == "not found"
-	stop(s)
+	stop_server(s)
 }
 
 test "redirects" {
-	s := start()?
+	s := start_server()?
 	r := http_get("${s.base}/redirect")?
 	assert r.status == 200 && starts_with(r.body, "hello ")
 	assert http_get("${s.base}/deep/relative")?.body == "other x=1"
@@ -180,11 +180,11 @@ test "redirects" {
 	msg := ""
 	http_get("${s.base}/loop") catch e { msg = e }
 	assert starts_with(msg, "too many redirects")
-	stop(s)
+	stop_server(s)
 }
 
 test "time limit" {
-	s := start()?
+	s := start_server()?
 	http_timeout(300)
 	msg := ""
 	t0 := time_ms()
@@ -193,7 +193,7 @@ test "time limit" {
 	assert time_ms() - t0 < 1400
 	http_timeout(30000)
 	assert http_get("${s.base}/hello")?.status == 200
-	stop(s)
+	stop_server(s)
 }
 
 test "errors" {

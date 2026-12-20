@@ -11,16 +11,24 @@ global __free_lists int
 global __live int
 global __types int
 global __memcheck int
+// Linux: the stack pointer at process start, saved by the entry code (argc, argv, envp).
+global __sp0 int
+// The blocks of the system that hold this thread's heap, linked through their first word.
+global __chunks int
 
-// Raw zeroed pages from the system. They are never returned.
+// Raw zeroed pages from the system. The main thread never returns them; a thread made by
+// spawn returns all of them when it ends.
 fn __chunk(n int) int {
 	n = (n + 7) & -8
 	if __hp + n > __hend {
 		size := 1048576
-		if n > size { size = (n + 65535) & -65536 }
+		if n + 16 > size { size = (n + 16 + 65535) & -65536 }
 		p := __os_pages(size)
 		if p == 0 { __os_exit(4) }
-		__hp = p
+		__st(p, __chunks)
+		__st(p + 8, size)
+		__chunks = p
+		__hp = p + 16
 		__hend = p + size
 	}
 	r := __hp
@@ -129,7 +137,8 @@ fn __buf(p int) int {
 
 // Runs when the last reference to an object goes away: drops the references it holds,
 // then releases its block. Type ids: 0 is a string or a list of plain values, 1 is a list
-// of references, 2 is a map, 3 and above are structs and enums described in the type table.
+// of references, 2 is a map, 3 is a channel, 4 and above are structs and enums described
+// in the type table.
 fn __free(p int) {
 	// A static object has no block size. Its count starts very high, but a literal that is
 	// bound and dropped a thousand million times can still bring it to zero: start it again.
@@ -154,7 +163,9 @@ fn __free(p int) {
 		__release(keys)
 		__release(vals)
 		__release(__ld(p + 24))
-	} else if t >= 3 {
+	} else if t == 3 {
+		__chan_drop(__ld(p))
+	} else if t >= 4 {
 		d := __types + __ld(__types + t * 8) * 8
 		mask := __ld(d + 8)
 		i := 0
@@ -858,19 +869,42 @@ fn __map_keq(kind int, a int, b int) bool {
 	return __as_str(a) == __as_str(b)
 }
 
-// Address of the value stored for k, or 0 when the key is absent.
+// Address of the value stored for k, or 0 when the key is absent. Int keys probe without
+// any call, so the loop keeps its values in caller-saved registers.
 fn __map_slot(m int, k int) int {
-	kind := __ld(m + 48)
+	if __ld(m + 48) != 0 { return __map_slot_s(m, k) }
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
 	keys := __ld(m + 8)
-	i := __map_hash(kind, k) & mask
+	x := k * -7046029254386353131
+	i := (x ^ (x >> 29)) & mask
 	while true {
 		e := __ld(tab + i * 8)
 		if e == 0 { return 0 }
-		if __map_keq(kind, __ld(keys + (e - 1) * 8), k) { return __ld(m + 16) + (e - 1) * 8 }
+		if __ld(keys + (e - 1) * 8) == k { return __ld(m + 16) + (e - 1) * 8 }
 		i = (i + 1) & mask
 	}
+}
+
+// The same for str keys. Few values live across the comparison: the others are loaded again.
+fn __map_slot_s(m int, k int) int {
+	i := __map_hash(1, k) & (__ld(m + 40) - 1)
+	n := __ld(k)
+	while true {
+		e := __ld(__ld(m + 24) + i * 8)
+		if e == 0 { return 0 }
+		key := __ld(__ld(m + 8) + (e - 1) * 8)
+		if __ld(key) == n && __memeq(__ld(key + 16), __ld(k + 16), n) { return __ld(m + 16) + (e - 1) * 8 }
+		i = (i + 1) & (__ld(m + 40) - 1)
+	}
+}
+
+// True when the n bytes at p and at q are the same.
+fn __memeq(p int, q int, n int) bool {
+	for i in 0..n {
+		if __ldb(p + i) != __ldb(q + i) { return false }
+	}
+	return true
 }
 
 fn __map_get(m int, k int, where str) int {
@@ -1046,8 +1080,8 @@ fn parse_float(s str) !float {
 }
 
 // ---- text form of any value, for print and interpolation ----
-// The compiler passes a type descriptor: i int, f float, b bool, y byte, s str,
-// [T list, {KV map, ?T optional, @Name; struct or enum. `defs` describes every
+// The compiler passes a type descriptor: i int, f float, b bool, y byte, s str, c channel,
+// F function, [T list, {KV map, ?T optional, @Name; struct or enum. `defs` describes every
 // struct ("Name=Sfield:T,...") and enum ("Name=EVariant(T,T)|...") on its own line.
 
 fn __desc_end(d str, i int) int {
@@ -1064,6 +1098,8 @@ fn __show(v int, d str, i int, defs str) str {
 	if c == 'f' { return __ftoa(__as_float(v)) }
 	if c == 'b' { return __btoa(v != 0) }
 	if c == 's' { return "\"${__as_str(v)}\"" }
+	if c == 'c' { return "chan" }
+	if c == 'F' { return "fn" }
 	if c == '?' {
 		if v == 0 { return "none" }
 		return __show(v, d, i + 1, defs)
@@ -1122,9 +1158,10 @@ fn __show(v int, d str, i int, defs str) str {
 
 fn __eq(a int, b int, d str, i int, defs str) bool {
 	c := d[i]
-	if c == 'i' || c == 'y' || c == 'b' { return a == b }
+	if c == 'i' || c == 'y' || c == 'b' || c == 'F' { return a == b }
 	if c == 'f' { return __as_float(a) == __as_float(b) }
 	if c == 's' { return __as_str(a) == __as_str(b) }
+	if c == 'c' { return __ld(a) == __ld(b) }
 	if c == '?' {
 		if a == 0 || b == 0 { return a == b }
 		return __eq(a, b, d, i + 1, defs)
@@ -1402,8 +1439,8 @@ fn run_input(cmd str, input str) !RunResult {
 }
 
 // Starts a command line through the shell without waiting. It shares this program's input
-// and outputs. Returns a process number for wait and kill.
-fn spawn(cmd str) !int {
+// and outputs. Returns a process number for wait_proc and kill. (spawn and wait are for threads.)
+fn start(cmd str) !int {
 	flush()
 	p := __os_spawn(cmd)
 	if p == -1 { fail "cannot run ${cmd}" }
@@ -1411,7 +1448,7 @@ fn spawn(cmd str) !int {
 }
 
 // Waits for a started process to end and returns its exit code.
-fn wait(p int) int {
+fn wait_proc(p int) int {
 	return __os_wait(p)
 }
 
@@ -1423,4 +1460,555 @@ fn kill(p int) {
 // Path of the executable file of this program.
 fn exe_path() str {
 	return __os_exe()
+}
+
+// ---- threads and channels ----
+// Threads share nothing. Each has its own heap and its own copy of every `global`, so
+// reference counts and the allocator need no atomic operation and no lock. A value crosses
+// to another thread only as a copy: spawn copies its argument and send copies the value
+// into a block of shared memory, and the receiving thread builds its own objects from it.
+// The compiler passes a type descriptor (as for __show) and the layout of the structs and
+// enums involved ("Name=S<type id>;T,T," and "Name=E<type id>;T,|T,T,|", one per line).
+//
+// Shared memory is the process block (__proc) and the blocks of __salloc: thread records,
+// globals blocks, messages and channel cores. Only the functions of this section touch it,
+// under a lock or with an atomic instruction.
+
+// Bodies of these primitives are placeholders: the compiler supplies the machine code.
+fn __gsize() int { return 0 }
+fn __xchg(p int, v int) int { return 0 }
+fn __cas(p int, old int, new int) int { return 0 }
+fn __xadd(p int, v int) int { return 0 }
+
+// The process block: +0 lock, +16 and +24 the free space of the current chunk, +32 objects
+// leaked by threads that ended (test runs), +64 one free list per block size.
+global __proc int
+// Records of the threads this thread started and has not waited for yet.
+global __kids int
+global __nkids int
+// Packing buffer of this thread (a raw block), its capacity and the bytes used.
+global __pkb int
+global __pkc int
+global __pkn int
+// Layouts of the value being packed or unpacked, and the read position while unpacking.
+global __pkdefs int
+global __upc int
+
+fn __proc_block() int {
+	if __proc == 0 {
+		__proc = __os_pages(65536)
+		if __proc == 0 { __os_exit(4) }
+	}
+	return __proc
+}
+
+// A zeroed block of shared memory with room for n bytes. Blocks come in power-of-two sizes
+// and go back to a free list per size, under the lock of the process block.
+fn __salloc(n int) int {
+	size := 32
+	c := 0
+	while size < n + 16 {
+		size = size * 2
+		c += 1
+	}
+	p := __proc_block()
+	__os_lock(p)
+	slot := p + 64 + c * 8
+	b := __ld(slot)
+	if b != 0 {
+		__st(slot, __ld(b))
+	} else {
+		if __ld(p + 16) + size > __ld(p + 24) {
+			want := max(size, 1048576)
+			q := __os_pages(want)
+			if q == 0 { __os_exit(4) }
+			__st(p + 16, q)
+			__st(p + 24, q + want)
+		}
+		b = __ld(p + 16)
+		__st(p + 16, b + size)
+	}
+	__os_unlock(p)
+	__fill(b, size, 0)
+	__st(b, size)
+	return b + 16
+}
+
+fn __sfree(q int) {
+	b := q - 16
+	size := __ld(b)
+	c := 0
+	s := 32
+	while s < size {
+		s = s * 2
+		c += 1
+	}
+	p := __proc
+	__os_lock(p)
+	__st(b, __ld(p + 64 + c * 8))
+	__st(p + 64 + c * 8, b)
+	__os_unlock(p)
+}
+
+// Number of logical processors the program may run on.
+fn cpus() int {
+	return max(__os_cpus(), 1)
+}
+
+// ---- copies between threads ----
+
+fn __pk8(v int) {
+	__pkroom(8)
+	__st(__pkb + __pkn, v)
+	__pkn = __pkn + 8
+}
+
+fn __pkput(p int, n int) {
+	__pkroom(n)
+	__copy(__pkb + __pkn, p, n)
+	__pkn = __pkn + n
+}
+
+fn __pkroom(n int) {
+	if __pkn + n <= __pkc { return }
+	cap := max(max(__pkc * 2, __pkn + n), 4096)
+	nb := __raw(cap)
+	if __pkb != 0 {
+		__copy(nb, __pkb, __pkn)
+		__rawfree(__pkb)
+	}
+	__pkb = nb
+	__pkc = __ld(nb - 16) - 16
+}
+
+// Address right after the type descriptor that starts at the raw address d.
+fn __dend(d int) int {
+	c := __ldb(d)
+	// [ and ?
+	if c == 91 || c == 63 { return __dend(d + 1) }
+	// { key value: keys are one letter
+	if c == 123 { return __dend(d + 2) }
+	// @Name;
+	if c == 64 {
+		while __ldb(d) != 59 { d += 1 }
+		return d + 1
+	}
+	return d + 1
+}
+
+// True when values of the descriptor at d are counted references: s [ { ? @ c.
+fn __dref(d int) bool {
+	c := __ldb(d)
+	return c == 115 || c == 91 || c == 123 || c == 63 || c == 64 || c == 99
+}
+
+// The layout line of the struct or enum named by the descriptor at d ("@Name;"): the address
+// of its kind letter, S or E.
+fn __dlook(d int) int {
+	n := 0
+	while __ldb(d + 1 + n) != 59 { n += 1 }
+	p := __pkdefs
+	while __ldb(p) != 0 {
+		if __ldb(p) == 10 && __ldb(p + 1 + n) == 61 && __memeq(p + 1, d + 1, n) { return p + 2 + n }
+		p += 1
+	}
+	__trap("internal: unknown type in a copy", "")
+	return 0
+}
+
+fn __dtid(p int) int {
+	t := 0
+	q := p + 1
+	while __ldb(q) != 59 {
+		t = t * 10 + __ldb(q) - 48
+		q += 1
+	}
+	return t
+}
+
+// Address of the first field descriptor of a layout line.
+fn __dfields(p int) int {
+	q := p + 1
+	while __ldb(q) != 59 { q += 1 }
+	return q + 1
+}
+
+// Skips to the fields of variant `tag` of an enum layout.
+fn __dvariant(f int, tag int) int {
+	for t in 0..tag {
+		while __ldb(f) != 124 { f += 1 }
+		f += 1
+	}
+	return f
+}
+
+// Writes a copy of v, described by the descriptor at d, to the packing buffer.
+fn __pack(v int, d int) {
+	c := __ldb(d)
+	// s: length, bytes
+	if c == 115 {
+		n := __ld(v)
+		__pk8(n)
+		__pkput(__ld(v + 16), n)
+		return
+	}
+	// ?: 0 for none, else 1 and the value
+	if c == 63 {
+		if v == 0 {
+			__pk8(0)
+			return
+		}
+		__pk8(1)
+		__pack(v, d + 1)
+		return
+	}
+	// [: length, elements
+	if c == 91 {
+		n := __ld(v)
+		__pk8(n)
+		b := __ld(v + 16)
+		if __ldb(d + 1) == 121 {
+			__pkput(b, n)
+		} else if !__dref(d + 1) && __ldb(d + 1) != 70 {
+			__pkput(b, n * 8)
+		} else {
+			for k in 0..n { __pack(__ld(b + k * 8), d + 1) }
+		}
+		return
+	}
+	// {: length, then key and value of each entry in order
+	if c == 123 {
+		n := __ld(v)
+		__pk8(n)
+		for k in 0..n {
+			__pack(__ld(__ld(v + 8) + k * 8), d + 1)
+			__pack(__ld(__ld(v + 16) + k * 8), d + 2)
+		}
+		return
+	}
+	// F: a function travels as the address of its static object
+	if c == 70 {
+		__fn_alone(v)
+		__pk8(v)
+		return
+	}
+	// c: a channel travels as its core, with one more reference on it
+	if c == 99 {
+		core := __ld(v)
+		__xadd(core + 16, 1)
+		__pk8(core)
+		return
+	}
+	// @: the fields of a struct; the tag, then the fields, of an enum
+	if c == 64 {
+		p := __dlook(d)
+		f := __dfields(p)
+		i := 0
+		stop := 10
+		if __ldb(p) == 69 {
+			tag := __ld(v)
+			__pk8(tag)
+			f = __dvariant(f, tag)
+			i = 1
+			stop = 124
+		}
+		while __ldb(f) != stop {
+			__pack(__ld(v + i * 8), f)
+			f = __dend(f) + 1
+			i += 1
+		}
+		return
+	}
+	__pk8(v)
+}
+
+fn __un8() int {
+	v := __ld(__upc)
+	__upc = __upc + 8
+	return v
+}
+
+// Builds, in this thread's heap, the value that __pack wrote at __upc. The result holds one reference.
+fn __unpack(d int) int {
+	c := __ldb(d)
+	if c == 115 {
+		n := __un8()
+		p := __mk(n, 1, "", 0)
+		__copy(p + 24, __upc, n)
+		__upc = __upc + n
+		return p
+	}
+	if c == 63 {
+		if __un8() == 0 { return 0 }
+		return __unpack(d + 1)
+	}
+	if c == 91 {
+		n := __un8()
+		if __ldb(d + 1) == 121 {
+			p := __mk(n, 1, "", 0)
+			__copy(p + 24, __upc, n)
+			__upc = __upc + n
+			return p
+		}
+		if !__dref(d + 1) {
+			p := __mk(n, 8, "", 0)
+			__copy(p + 24, __upc, n * 8)
+			__upc = __upc + n * 8
+			return p
+		}
+		p := __mk(n, 8, "", 1)
+		for k in 0..n { __st(p + 24 + k * 8, __unpack(d + 1)) }
+		return p
+	}
+	if c == 123 {
+		n := __un8()
+		kind := 0
+		if __ldb(d + 1) == 115 { kind = 1 }
+		vr := 0
+		if __dref(d + 2) { vr = 1 }
+		m := __map_new(kind, vr)
+		for k in 0..n {
+			key := __unpack(d + 1)
+			val := __unpack(d + 2)
+			__map_set(m, key, val)
+			if kind == 1 { __dec(key) }
+			if vr == 1 { __dec(val) }
+		}
+		return m
+	}
+	if c == 99 {
+		w := __alloc(8)
+		__settid(w, 3)
+		__st(w, __un8())
+		return w
+	}
+	if c == 64 {
+		p := __dlook(d)
+		f := __dfields(p)
+		i := 0
+		stop := 10
+		tag := 0
+		if __ldb(p) == 69 {
+			tag = __un8()
+			f = __dvariant(f, tag)
+			i = 1
+			stop = 124
+		}
+		nf := 0
+		q := f
+		while __ldb(q) != stop {
+			q = __dend(q) + 1
+			nf += 1
+		}
+		o := __alloc((i + nf) * 8)
+		__settid(o, __dtid(p))
+		if i == 1 { __st(o, tag) }
+		while __ldb(f) != stop {
+			__st(o + i * 8, __unpack(f))
+			f = __dend(f) + 1
+			i += 1
+		}
+		return o
+	}
+	return __un8()
+}
+
+// A message: a shared block with the next message, the size, then the packed bytes.
+fn __pack_node(v int, d int, defs int) int {
+	__pkn = 0
+	__pkdefs = defs
+	__pack(v, d)
+	node := __salloc(16 + __pkn)
+	__st(node + 8, __pkn)
+	__copy(node + 16, __pkb, __pkn)
+	return node
+}
+
+fn __unpack_node(node int, d int, defs int) int {
+	__upc = node + 16
+	__pkdefs = defs
+	return __unpack(d)
+}
+
+// ---- spawn and wait ----
+// Thread record, in shared memory: +0 function, +8 kind (1 has an argument, 2 fallible,
+// 4 the argument is counted), +16 packed argument, +24 globals block, +32 to +64 globals
+// the new thread inherits, +72 descriptor, +80 system handle or thread id, +88 and +96
+// stack (Linux), +104 layouts.
+
+// A function literal that captures values keeps them in an object of this thread's heap,
+// which another thread must not touch. Named functions and literals that capture nothing
+// are static objects, with type id 0.
+fn __fn_alone(f int) {
+	if f != 0 && __ld(f - 8) >> 32 != 0 { __trap("a function literal that captures values cannot go to another thread; pass the values as the argument", "") }
+}
+
+fn __spawn(f int, arg int, kind int, d str, defs str) int {
+	__fn_alone(f)
+	__proc_block()
+	t := __salloc(112)
+	__st(t, f)
+	__st(t + 8, kind)
+	if kind & 1 != 0 { __st(t + 16, __pack_node(arg, __buf(__addr(d)), __buf(__addr(defs)))) }
+	__st(t + 24, __salloc(__gsize()))
+	__st(t + 32, __types)
+	__st(t + 40, __memcheck)
+	__st(t + 48, __tty)
+	__st(t + 56, __sp0)
+	__st(t + 64, __proc)
+	__st(t + 72, __buf(__addr(d)))
+	__st(t + 104, __buf(__addr(defs)))
+	// What this thread printed so far comes out before what the new one prints.
+	flush()
+	if !__os_thread(t) { __trap("the system cannot start another thread", "") }
+	if __kids == 0 || __nkids * 8 + 8 > __ld(__kids - 16) - 16 {
+		nb := __raw(max(64, __nkids * 16))
+		if __kids != 0 {
+			__copy(nb, __kids, __nkids * 8)
+			__rawfree(__kids)
+		}
+		__kids = nb
+	}
+	__st(__kids + __nkids * 8, t)
+	__nkids = __nkids + 1
+	return __nkids
+}
+
+fn __wait(id int, where str) {
+	if id < 1 || id > __nkids || __ld(__kids + (id - 1) * 8) == 0 { __trap("wait: ${id} is not a running thread started here", where) }
+	t := __ld(__kids + (id - 1) * 8)
+	__os_join(t)
+	__sfree(__ld(t + 24))
+	__sfree(t)
+	__st(__kids + (id - 1) * 8, 0)
+	while __nkids > 0 && __ld(__kids + (__nkids - 1) * 8) == 0 { __nkids = __nkids - 1 }
+}
+
+// Where a new thread starts, called by the system with its record. It must not read a
+// global before __setgb: that call makes the new block the thread's globals.
+fn __thread_entry(t int) {
+	__setgb(__ld(t + 24))
+	__thread_run(t)
+	__os_thread_end(t)
+}
+
+fn __thread_run(t int) {
+	__types = __ld(t + 32)
+	__memcheck = __ld(t + 40)
+	__tty = __ld(t + 48)
+	__sp0 = __ld(t + 56)
+	__proc = __ld(t + 64)
+	__seed = (t + __os_ticks()) * 6364136223846793005 + 1442695040888963407
+	kind := __ld(t + 8)
+	arg := 0
+	if kind & 1 != 0 {
+		node := __ld(t + 16)
+		arg = __unpack_node(node, __ld(t + 72), __ld(t + 104))
+		__sfree(node)
+	}
+	if kind & 2 != 0 {
+		e := __callf(__ld(t), arg)
+		if e != 0 {
+			msg := __as_str(e)
+			__eprint("error in thread: ${msg}\n")
+			__dec(e)
+		}
+	} else {
+		__call2(__ld(t), arg, 0)
+	}
+	if kind & 4 != 0 { __dec(arg) }
+	// Idle connections and other library state of this thread.
+	__cleanups()
+	flush()
+	if __memcheck != 0 && __live != 0 { __xadd(__proc + 32, __live) }
+	// Nothing of this thread's heap is reachable from another thread: give it all back.
+	p := __chunks
+	while p != 0 {
+		next := __ld(p)
+		__os_unpages(p, __ld(p + 8))
+		p = next
+	}
+}
+
+// Objects that threads which already ended never released (test runs).
+fn __thread_leaks() int {
+	if __proc == 0 { return 0 }
+	return __ld(__proc + 32)
+}
+
+// ---- channels ----
+// A channel value is an object of this thread (type id 3) holding the address of a core in
+// shared memory: +0 lock, +8 condition, +16 number of channel objects that refer to it (in
+// all threads), +24 first and +32 last message, +40 closed, +48 receivers waiting.
+
+fn __chan_new() int {
+	core := __salloc(56)
+	__st(core + 16, 1)
+	w := __alloc(8)
+	__settid(w, 3)
+	__st(w, core)
+	return w
+}
+
+fn __chan_send(w int, v int, d str, defs str, where str) {
+	core := __ld(w)
+	node := __pack_node(v, __buf(__addr(d)), __buf(__addr(defs)))
+	__os_lock(core)
+	if __ld(core + 40) != 0 {
+		__os_unlock(core)
+		__sfree(node)
+		__trap("send on a closed channel", where)
+	}
+	tail := __ld(core + 32)
+	if tail == 0 {
+		__st(core + 24, node)
+	} else {
+		__st(tail, node)
+	}
+	__st(core + 32, node)
+	wake := __ld(core + 48) > 0
+	__os_unlock(core)
+	if wake { __os_wake(core + 8) }
+}
+
+fn __chan_recv(w int, d str, defs str) !int {
+	core := __ld(w)
+	__os_lock(core)
+	while __ld(core + 24) == 0 {
+		if __ld(core + 40) != 0 {
+			__os_unlock(core)
+			fail "channel closed"
+		}
+		__st(core + 48, __ld(core + 48) + 1)
+		__os_cond_wait(core + 8, core)
+		__st(core + 48, __ld(core + 48) - 1)
+	}
+	node := __ld(core + 24)
+	next := __ld(node)
+	__st(core + 24, next)
+	if next == 0 { __st(core + 32, 0) }
+	__os_unlock(core)
+	v := __unpack_node(node, __buf(__addr(d)), __buf(__addr(defs)))
+	__sfree(node)
+	return v
+}
+
+fn __chan_close(w int) {
+	core := __ld(w)
+	__os_lock(core)
+	__st(core + 40, 1)
+	__os_unlock(core)
+	__os_wake_all(core + 8)
+}
+
+// The last channel object of a core went away, in any thread.
+fn __chan_drop(core int) {
+	if __xadd(core + 16, -1) != 1 { return }
+	node := __ld(core + 24)
+	while node != 0 {
+		next := __ld(node)
+		__sfree(node)
+		node = next
+	}
+	__sfree(core)
 }

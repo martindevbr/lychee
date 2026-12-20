@@ -1,4 +1,4 @@
-# Lychee Lang 0.9
+# Lychee Lang 0.10
 
 Statically typed, compiled to a native executable. Files end in `.lych`.
 `lychee run f.lych` runs it. `lychee test f.lych g.lych` runs the `test` blocks. `lychee check f.lych` only reports errors, one per line, each with a `fix:` to apply.
@@ -74,7 +74,7 @@ test "apply" {
 
 - One statement per line, blocks in `{ }`, `//` comments. Top level: `fn struct enum const import extern test`. No globals, classes, exceptions or null.
 - `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. `+= -= *= /=`. Fields left out of a struct literal are zero, empty or `none`.
-- Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` (optional; not for int, float, bool) and your structs and enums. Structs, enums, lists and maps are references: passing one does not copy it. Memory is freed automatically, except values that refer to each other in a cycle: link those by an index into a list.
+- Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` (optional; not for int, float, bool) `chan T` and your structs and enums. Structs, enums, lists and maps are references: passing one does not copy it. Memory is freed automatically, except values that refer to each other in a cycle: link those by an index into a list.
 - Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& || !`. `==` compares any two values of the same type by content. Text `+` anything joins. An int becomes a float automatically where a float is expected; the other way needs `int(x)`, `floor(x)` or `round(x)`.
 - Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$ \x41`. `s[i]` is a byte, `'a'` is a byte value, `s[a..b]` `s[a..]` `s[..b]` are copies. Strings are immutable.
 - Control: `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for x in list { }`, `for i, x in list { }`, `for k, v in map { }`, `break`, `continue`. Conditions must be bool.
@@ -120,8 +120,26 @@ starts_with(s, p)   ends_with(s, p)   contains(s, sub)   chr(b) str   bytes(s) [
 repeat(s, n)   pad_left(s, width)   pad_right(s, width)
 args() []str   read_line() ?str   env(name) ?str   time_ms()   unix_time()   sleep(ms)   exit(code)
 run(cmd) !RunResult    run_input(cmd, stdin) !RunResult    via the shell; r.code r.out r.err
-spawn(cmd) !int   wait(p) int   kill(p)   exe_path() str    started processes end with the program
+start(cmd) !int   wait_proc(p) int   kill(p)   exe_path() str    started processes end with the program
 ```
+
+## Threads
+
+Threads share nothing; values cross between them as deep copies, so there are no data races.
+
+```
+t := spawn(f, x)       // runs f(x) on a new thread; f returns nothing; x is copied; spawn(f) for fn()
+                       // f is a named function or a literal that captures nothing
+wait(t)                // waits for it to end
+c := make(chan int)    // channel; copies of the value inside it keep the same channel
+send(c, v)             // never waits
+v := recv(c)?          // waits for a value; fails once c is closed and empty
+close(c)
+for v in c { }         // until closed and empty
+cpus()                 // processors
+```
+
+Return results through a channel passed in `x` (put several values in a struct).
 
 `m[k]` stops the program when the key is missing; use `m[k] or default`. Indexing out of range and dividing by zero also stop it, with the line number.
 
@@ -153,12 +171,22 @@ Also `query_get(text, key) ?str` (decoded value from `req.query` or a form `req.
 Client, http and https:
 
 ```
-r := http_get(url)?                          // r.status r.body r.headers (lower-case names)
+r := http_get(url)?                          // r.status r.body r.type r.headers (lower-case names)
 r = http_post(url, "application/json", body)?
 r = http_fetch("PUT", url, headers, body)?   // headers map[str]str
 ```
 
 Any status is a result, not an error. Redirects are followed and connections reused. `http_timeout(ms)` sets the limit for each wait (default 30 s).
+
+Parallel server with keep-alive, one worker per processor:
+
+```
+fn handle(req Request) Response {
+	return Response{status: 200, type: "text/html", body: "<h1>hi</h1>"}   // type defaults to text/plain; also headers map[str]str
+}
+http_serve(8080, handle)?                 // never returns
+http_serve(8080, handle2, state)?         // handle2(req Request, s T) Response; each worker gets a copy of state
+```
 
 `import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). `db_begin(db)` ... `db_commit(db)?` writes many changes at once.
 

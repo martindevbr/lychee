@@ -31,11 +31,11 @@ test "run_input feeds standard input" {
 	assert len(clean(s.out)) > 300000
 }
 
-test "spawn, wait and kill" {
-	p := spawn("\"${exe_path()}\" exit 5")?
-	assert wait(p) == 5
+test "start, wait_proc and kill" {
+	p := start("\"${exe_path()}\" exit 5")?
+	assert wait_proc(p) == 5
 	t0 := time_ms()
-	q := spawn("\"${exe_path()}\" sleep")?
+	q := start("\"${exe_path()}\" sleep")?
 	kill(q)
 	assert time_ms() - t0 < 5000
 }

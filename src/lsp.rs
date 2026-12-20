@@ -601,9 +601,12 @@ fn analyze(path: &Path, text: &str, open: Vec<(String, String)>) -> Analysis {
     let _ = l.add(&display, text, false, path.parent());
     let ide = l.ide.take().unwrap_or_default();
     let mut syntax = ide.errors;
-    if let Err(d) = entry_source(&l, Mode::Check) {
+    // The entry also defines __cleanups, which the prelude calls.
+    let entry = entry_source(&l, Mode::Check).unwrap_or_else(|d| {
         syntax.push(d);
-    }
+        "fn __cleanups() {\n}\n".to_string()
+    });
+    let _ = l.add("<entry>", &entry, true, None);
     let deps = l.seen.clone();
     let mut prog = l.prog;
     let loaded = std::time::Instant::now();

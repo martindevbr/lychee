@@ -8,7 +8,7 @@ Everything the Windows target does:
 
 - The whole language and the core library, with reference counting and the leak report of `lychee test`.
 - `std/fs`, `std/json` and `std/http`, with the same functions and the same error messages, including the HTTP client and https.
-- `run`, `run_input`, `spawn`, `wait`, `kill` and `exe_path`.
+- `run`, `run_input`, `start`, `wait_proc`, `kill` and `exe_path`.
 - `args()`, `read_line()`, `env()`, `time_ms()`, `unix_time()`, `sleep()`, `random()`, `exit()`.
 - Runtime traps with the file and line, and the same exit codes (1 for an error out of `main` or a failed test, 2 for a trap, 4 when the system gives no memory).
 
@@ -58,13 +58,16 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 - Paths use `/` only. `\` is an ordinary character in a file name.
 - `write_file` and `append_file` create files with mode 644, and `make_dir` creates directories with mode 755, both reduced by the process umask.
 - `std/http` sets `SO_REUSEADDR` on the listening socket, so a server can be restarted at once on the same port. A client that closes the connection early does not end the server: sending uses `MSG_NOSIGNAL`.
+- Threads are made with the `clone` system call, each with an 8 MB stack mapped by the program and a guard page. The FS base of each thread points at its own copy of the library's globals. `exit()` from any thread ends the whole process (`exit_group`).
+- `http_serve` gives each worker its own listening socket with `SO_REUSEPORT` and an `epoll` loop; Windows uses a thread per connection instead. A handler that takes long therefore delays the other connections of its worker on Linux only.
+- `cpus()` counts the processors in the affinity mask of the process, so it follows `taskset`.
 - Writing to a closed pipe on standard output ends the program with `SIGPIPE`, as for any Linux command (`prog | head -1`).
 - `time_ms()` reads `CLOCK_MONOTONIC`. On both systems only differences are meaningful.
 - Names are resolved without libc: `/etc/hosts` first, then a DNS query over UDP to each `nameserver` of `/etc/resolv.conf` (127.0.0.1 when there is none), for A records and, when there are none, AAAA records. Each server gets two tries of 2 seconds. `search` and `options` lines are ignored, and an answer too long for UDP is not retried over TCP.
 - https uses a TLS 1.3 client written in Lychee (`std/tls_linux.lych`, with `std/crypto.lych` and `std/x509.lych`): X25519, ChaCha20-Poly1305 or AES-128-GCM, certificates with RSA, ECDSA P-256 or P-384 keys. The trusted roots come from the first of `/etc/ssl/certs/ca-certificates.crt`, `/etc/pki/tls/certs/ca-bundle.crt`, `/etc/ssl/ca-bundle.pem`, `/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem` and `/etc/ssl/cert.pem` that exists, or from the file named by `SSL_CERT_FILE`. They are read once per program.
 - A server that offers only TLS 1.2 or older fails with `TLS with host: no TLS version or cipher in common`. So does one that wants a key exchange other than X25519. Windows (SChannel) accepts TLS 1.2 as well.
 - The chain must be complete: missing intermediates are not fetched, as Windows does. Revocation is not checked on either system.
-- `run` and `spawn` go through `/bin/sh -c`, with `fork` and `execve`. Standard output and standard error of `run` are read with `poll`, so neither can fill up and block the command. A spawned command gets its own process group; `kill` and the end of the program send `SIGKILL` to that group.
+- `run` and `start` go through `/bin/sh -c`, with `fork` and `execve`. Standard output and standard error of `run` are read with `poll`, so neither can fill up and block the command. A started command gets its own process group; `kill` and the end of the program send `SIGKILL` to that group.
 - While `run_input` writes to the command, `SIGPIPE` is ignored, so a command that stops reading does not end the program.
 - `std/db` uses `pread64`, `pwrite64`, `fsync` and `ftruncate`, and takes an exclusive `flock` on the database and its log. On Windows it uses `ReadFile` and `WriteFile` with an offset, `FlushFileBuffers`, `SetEndOfFile` and a `LockFileEx` lock on one byte far past the end of each file. Either lock only keeps a second `db_open` out; other programs can still read the files. A new database file is not followed by an `fsync` of its directory, so after a power loss right after its creation the file itself may be missing.
 

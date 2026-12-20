@@ -15,6 +15,15 @@ extern "kernel32.dll" "GetEnvironmentVariableA" fn __getenv(name ptr, buf ptr, n
 
 global __scr int
 
+// ---- globals of a thread ----
+// Every `global` lives in a block per thread. The compiler reaches it through the
+// ArbitraryUserPointer word of the thread environment block, gs:[0x28], which holds the address
+// of the block. The system loader borrows that word while it maps a DLL and puts it back.
+// __setgb stores a block address there; the process entry calls it with the block of the
+// main thread. Its body is a placeholder: the compiler supplies the machine code.
+
+fn __setgb(block int) { }
+
 // Address of a small block that receives the byte counts of ReadFile and WriteFile.
 fn __scratch() int {
 	if __scr == 0 { __scr = __chunk(16) }
@@ -223,7 +232,7 @@ fn __os_bind(s int, addr []byte) bool {
 }
 
 fn __os_listen(s int) bool {
-	return __listen(s, 64) == 0
+	return __listen(s, 1024) == 0
 }
 
 // The next connection, or -1.
@@ -389,7 +398,7 @@ fn __st32(b []byte, at int, v int) {
 	b[at + 3] = byte(v >> 24)
 }
 
-// ---- other programs, used by run, spawn, wait and kill ----
+// ---- other programs, used by run, start, wait_proc and kill ----
 
 extern "kernel32.dll" "CreatePipe" fn __create_pipe(r ptr, w ptr, sa ptr, size int) int
 extern "kernel32.dll" "SetHandleInformation" fn __set_hinfo(h int, mask int, flags int) int
@@ -620,4 +629,178 @@ fn __os_sync(h int) bool {
 fn __os_truncate(h int, size int) bool {
 	if __seek_ex(h, size, 0, 0) == 0 { return false }
 	return __set_eof(h) != 0
+}
+
+// ---- threads, used by spawn, wait and channels in the prelude ----
+
+extern "kernel32.dll" "CreateThread" fn __create_thread(attr int, stack int, start fn(int), param int, flags int, id int) int
+extern "kernel32.dll" "ExitThread" fn __exit_thread(code int)
+extern "kernel32.dll" "WaitForSingleObject" fn __wait_handle(h int, ms int) i32
+extern "kernel32.dll" "AcquireSRWLockExclusive" fn __srw_lock(p int)
+extern "kernel32.dll" "ReleaseSRWLockExclusive" fn __srw_unlock(p int)
+extern "kernel32.dll" "SleepConditionVariableSRW" fn __cv_sleep(cv int, lock int, ms int, flags int) i32
+extern "kernel32.dll" "WakeConditionVariable" fn __cv_wake(cv int)
+extern "kernel32.dll" "WakeAllConditionVariable" fn __cv_wake_all(cv int)
+extern "kernel32.dll" "GetActiveProcessorCount" fn __cpu_count(group int) i32
+extern "kernel32.dll" "VirtualFree" fn __virtual_free(p int, size int, kind int) int
+
+// Starts a thread at __thread_entry with the record t. The stack is the size of the main
+// thread's (8 MB reserved, committed as it grows).
+fn __os_thread(t int) bool {
+	h := __create_thread(0, 0, __thread_entry, t, 0, 0)
+	__st(t + 80, h)
+	return h != 0
+}
+
+// Waits until the thread of record t has ended.
+fn __os_join(t int) {
+	__wait_handle(__ld(t + 80), -1)
+	__close_handle(__ld(t + 80))
+}
+
+fn __os_thread_end(t int) {
+	__exit_thread(0)
+}
+
+// A lock and a condition are one zeroed word each (SRWLOCK, CONDITION_VARIABLE).
+fn __os_lock(p int) {
+	__srw_lock(p)
+}
+
+fn __os_unlock(p int) {
+	__srw_unlock(p)
+}
+
+// Releases the lock, waits for a wake on cv, takes the lock again.
+fn __os_cond_wait(cv int, lock int) {
+	__cv_sleep(cv, lock, -1, 0)
+}
+
+fn __os_wake(cv int) {
+	__cv_wake(cv)
+}
+
+fn __os_wake_all(cv int) {
+	__cv_wake_all(cv)
+}
+
+fn __os_cpus() int {
+	return __cpu_count(65535)
+}
+
+// Gives back pages that __os_pages returned.
+fn __os_unpages(p int, size int) {
+	__virtual_free(p, 0, 32768)
+}
+
+// ---- server sockets, used by http_serve ----
+// __setsockopt and __ioctlsocket are declared with the network client above.
+
+// Sends small writes at once instead of waiting to fill a packet (TCP_NODELAY).
+fn __os_nodelay(s int) {
+	one := make([]int, 1)
+	one[0] = 1
+	__setsockopt(s, 6, 1, one, 4)
+}
+
+extern "ws2_32.dll" "WSAGetLastError" fn __wsa_error() i32
+extern "ws2_32.dll" "WSAPoll" fn __wsa_poll(fds int, n int, ms int) i32
+
+// Whether http_serve runs an event loop per worker (see std/http.lych). Not here: on this
+// system a thread per connection served more requests per second than WSAPoll.
+fn __os_events() bool {
+	return false
+}
+
+// Several sockets cannot share a port here: the workers share one listening socket.
+fn __os_reuseport(s int) bool {
+	return false
+}
+
+fn __os_nonblock(s int) {
+	one := make([]int, 1)
+	one[0] = 1
+	// FIONBIO
+	__ioctlsocket(s, 2147772030, one)
+}
+
+// For sockets made non-blocking with __os_nonblock: -2 when the call would wait.
+fn __os_accept_nb(s int) int {
+	c := __accept(s, 0, 0)
+	if c != -1 { return c }
+	if __wsa_error() == 10035 { return -2 }
+	return -1
+}
+
+fn __os_recv_nb(s int, p int, n int) int {
+	k := __recv(s, p, n, 0)
+	if k == -1 && __wsa_error() == 10035 { return -2 }
+	return k
+}
+
+fn __os_send_nb(s int, p int, n int) int {
+	k := __send(s, p, n, 0)
+	if k == -1 && __wsa_error() == 10035 { return -2 }
+	return k
+}
+
+// A poller is a raw block: the count, then WSAPOLLFD entries of 16 bytes (socket, events,
+// returned events) from offset 16.
+fn __os_poll_new() int {
+	p := __raw(16 + 64 * 16)
+	return p
+}
+
+fn __os_poll_add(p int, fd int) {
+	n := __ld(p)
+	if 16 + (n + 1) * 16 > __ld(p - 16) - 16 { __trap("http_serve: too many connections for one worker", "") }
+	e := p + 16 + n * 16
+	__st(e, fd)
+	// POLLRDNORM
+	__st(e + 8, 256)
+	__st(p, n + 1)
+}
+
+fn __os_poll_out(p int, fd int, on bool) {
+	for i in 0..__ld(p) {
+		e := p + 16 + i * 16
+		if __ld(e) == fd {
+			// POLLRDNORM, and POLLWRNORM when waiting to write
+			if on { __st(e + 8, 272) } else { __st(e + 8, 256) }
+		}
+	}
+}
+
+fn __os_poll_del(p int, fd int) {
+	n := __ld(p)
+	for i in 0..n {
+		e := p + 16 + i * 16
+		if __ld(e) == fd {
+			__copy(e, p + 16 + (n - 1) * 16, 16)
+			__st(p, n - 1)
+			return
+		}
+	}
+}
+
+// Waits until some socket is ready. Writes (socket, flags) pairs of words to ev: flags 1
+// readable or closed, 2 writable. Returns the number of pairs.
+fn __os_poll_wait(p int, ev int, max int) int {
+	n := __ld(p)
+	__wsa_poll(p + 16, n, -1)
+	k := 0
+	for i in 0..n {
+		e := p + 16 + i * 16
+		r := __ldb(e + 10) + __ldb(e + 11) * 256
+		if r != 0 && k < max {
+			f := 0
+			// POLLRDNORM POLLERR POLLHUP POLLNVAL
+			if r & 263 != 0 { f = 1 }
+			if r & 16 != 0 { f = f | 2 }
+			__st(ev + k * 16, __ld(e))
+			__st(ev + k * 16 + 8, f)
+			k += 1
+		}
+	}
+	return k
 }

@@ -32,6 +32,8 @@ pub enum Type {
     Gen(String, Vec<Type>),
     /// A type parameter that a call has not determined yet, inside an expected type.
     Var(String),
+    /// A channel between threads, carrying copies of values of the element type.
+    Chan(Box<Type>),
 }
 
 impl Type {
@@ -69,19 +71,20 @@ impl Type {
                 format!("{}[{}]", n, a.join(", "))
             }
             Type::Var(n) => n.clone(),
+            Type::Chan(t) => format!("chan {}", t.show()),
         }
     }
 
     /// Values stored as a pointer to heap data.
     pub fn is_ref(&self) -> bool {
-        matches!(self, Type::Str | Type::Slice(_) | Type::Struct(_) | Type::Map(..) | Type::Fn(..))
+        matches!(self, Type::Str | Type::Slice(_) | Type::Struct(_) | Type::Map(..) | Type::Fn(..) | Type::Chan(_))
     }
 
     /// True when the type mentions a parameter that is not determined yet.
     pub fn has_var(&self) -> bool {
         match self {
             Type::Var(_) => true,
-            Type::Slice(t) | Type::Opt(t) => t.has_var(),
+            Type::Slice(t) | Type::Opt(t) | Type::Chan(t) => t.has_var(),
             Type::Map(k, v) => k.has_var() || v.has_var(),
             Type::Fn(ps, r, _) => r.has_var() || ps.iter().any(|p| p.has_var()),
             Type::Gen(_, a) => a.iter().any(|t| t.has_var()),
@@ -93,7 +96,7 @@ impl Type {
     pub fn has_err(&self) -> bool {
         match self {
             Type::Err => true,
-            Type::Slice(t) | Type::Opt(t) => t.has_err(),
+            Type::Slice(t) | Type::Opt(t) | Type::Chan(t) => t.has_err(),
             Type::Map(k, v) => k.has_err() || v.has_err(),
             Type::Fn(ps, r, _) => r.has_err() || ps.iter().any(|p| p.has_err()),
             Type::Gen(_, a) => a.iter().any(|t| t.has_err()),
@@ -132,6 +135,9 @@ pub enum EK {
     Int(i64),
     Float(f64),
     Str(Vec<u8>),
+    /// Layouts of structs and enums for the copies between threads, a static string. Each
+    /// line starts with `Name=S` or `Name=E`; the code generator puts the type id after it.
+    Layouts(Vec<u8>),
     Bool(bool),
     None,
     /// String with `${expr}` parts, lowered to concatenation by the checker.

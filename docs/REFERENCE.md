@@ -9,7 +9,7 @@ The complete description of the language. The short form that models read is [SP
 `import "std/http"` also has a client for http and https URLs:
 
 ```
-struct Response { status int, body str, headers map[str]str }
+struct Response { status int, body str, type str, headers map[str]str }
 http_get(url str) !Response
 http_post(url str, content_type str, body str) !Response
 http_fetch(method str, url str, headers map[str]str, body str) !Response
@@ -26,7 +26,7 @@ r = http_fetch("DELETE", "https://api.example.com/items/7", h, "")?
 ```
 
 - Every status is a `Response`. The call fails only when there is no answer: the name cannot be resolved, the connection is refused or breaks, the time limit passes, the answer is not HTTP, or the TLS handshake or the certificate check fails. The message says which, for example `cannot resolve host example.invalid`, `cannot connect to 127.0.0.1:1`, `timed out waiting for example.com`, `TLS with example.com: the certificate has expired or is not valid yet`.
-- `headers` of the response has lower-case names. A header that appears more than once has its values joined with `, `.
+- `headers` of the response has lower-case names. A header that appears more than once has its values joined with `, `. `type` is the `Content-Type` header, `""` when there is none. The same struct is what an `http_serve` handler returns.
 - `http_fetch` takes the method in any case and header names in any case. The client adds `Host`, `User-Agent: lychee`, `Accept: */*` and `Content-Length` unless the map has them. `http_post` sets `Content-Type`.
 - Bodies come with `Content-Length`, chunked transfer encoding, or up to the end of the connection. `HEAD`, 204 and 304 answers have no body. 1xx answers before the real one are skipped.
 - Redirects (301, 302, 303, 307, 308) are followed up to 10 times; then the call fails with `too many redirects`. A 303, and a 301 or 302 answer to a POST, continue as a GET without a body. `Authorization` and `Cookie` are not sent to another host.
@@ -45,21 +45,21 @@ In the core library:
 struct RunResult { code int, out str, err str }
 run(cmd str) !RunResult                   runs a command line and waits for it
 run_input(cmd str, input str) !RunResult  the same with input on its standard input
-spawn(cmd str) !int                       starts it without waiting; returns a process number
-wait(p int) int                           waits for a started process; its exit code
+start(cmd str) !int                       starts it without waiting; returns a process number
+wait_proc(p int) int                      waits for a started process; its exit code
 kill(p int)                               ends it and the processes it started
 exe_path() str                            path of this program's executable
 ```
 
 The command line goes to the shell: `cmd.exe /d /s /c` on Windows, `/bin/sh -c` on Linux, so pipes, redirections and built-in commands work. `run` gives the command an empty standard input and collects standard output and standard error separately. The call fails only when the command cannot be started; a command that does not exist is exit code 127 on Linux (1 on Windows) with the shell's message in `err`. A process ended by a signal on Linux has code 128 plus the signal number.
 
-`spawn` shares this program's standard input and outputs. A started process and what it starts end when this program ends: Windows puts them in a job object, Linux in their own process group, which `exit` and `kill` end.
+`start` shares this program's standard input and outputs. A started process and what it starts end when this program ends: Windows puts them in a job object, Linux in their own process group, which `exit` and `kill` end.
 
 ```
 r := run("git rev-parse HEAD")?
 if r.code != 0 { fail r.err }
 commit := trim(r.out)
-server := spawn("\"${exe_path()}\" serve 8080")?
+server := start("\"${exe_path()}\" serve 8080")?
 ...
 kill(server)
 ```
@@ -144,6 +144,86 @@ sort(xs []T, before fn(T, T) bool)       sorts in place, stable
 
 On large lists of structs, `sort_by` is several times faster than `sort` with a comparison, because each key is read once.
 
+
+## Threads and channels
+
+A program can run functions on several threads at once. Threads share nothing: each one has its own memory, and a value goes from one thread to another only as a copy. Two threads can never change the same list, map or struct, so there are no data races and no locks to write.
+
+```
+spawn(f, value) int      runs f(value) on a new thread and returns its number; value is copied
+spawn(f) int             the same for a function without parameters
+wait(t)                  waits until thread t has finished
+make(chan T) chan T      a channel that carries values of type T
+send(c, value)           puts a copy of value into the channel; never waits
+recv(c) !T               takes the oldest value, waiting until there is one; fails "channel closed"
+                         once the channel is closed and empty
+close(c)                 no more sends; receivers get what is left, then the error
+for v in c { }           receives until the channel is closed and empty
+cpus() int               number of processors the program may use
+```
+
+- `f` must return nothing. It may be fallible: an error that leaves it is printed as `error in thread: ...` and ends only that thread. To get results back, pass a channel: `spawn(work, Job{lo: 0, hi: 100, out: results})`, then `recv(results)?`.
+- `f` takes at most one parameter. Pass several values in a struct.
+- The copy is deep: lists, maps, structs, enums, optionals and strings inside the value are copied too. Changing the copy never changes the original. Two references to the same list inside one value arrive as two separate lists.
+- A channel is the one thing threads share. Copying a value that contains a channel copies a handle to the same channel, so `send` on one side reaches `recv` on the other.
+- Named functions and function literals that capture nothing cross threads unchanged, as `f` and inside values. A literal that captures values keeps them in the memory of its thread and cannot cross: written in the `spawn` call it is a compile error, and reached through a variable or a value it stops the program. Pass the values as the argument instead.
+- `send` on a closed channel stops the program with a located message.
+- Channels have no capacity limit: `send` returns at once. A producer that is much faster than its consumers fills memory.
+- The process ends when `main` returns, even if other threads are still running. Their unflushed output is lost; `wait` for them first.
+- `wait` takes each number once. Waiting for a number that `spawn` did not return in this thread stops the program.
+- In `lychee test`, objects that a thread never freed are added to the `leaked:` count.
+- A thread costs a system thread and its own heap (1 MB of address space at first, given back when the thread ends). Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
+
+Splitting a computation:
+
+```
+struct Part {
+	lo int
+	hi int
+	out chan int
+}
+
+fn sum(p Part) {
+	total := 0
+	for i in p.lo..p.hi { total += i }
+	send(p.out, total)
+}
+
+fn main() ! {
+	out := make(chan int)
+	n := cpus()
+	for i in 0..n { spawn(sum, Part{lo: i * 1000000, hi: (i + 1) * 1000000, out: out}) }
+	total := 0
+	for i in 0..n { total += recv(out)? }
+	println(total)
+}
+```
+
+A pool of workers:
+
+```
+struct Work {
+	jobs chan str
+	results chan int
+}
+
+fn worker(w Work) {
+	for path in w.jobs { send(w.results, len(path)) }
+}
+
+fn main() ! {
+	w := Work{jobs: make(chan str), results: make(chan int)}
+	for i in 0..4 { spawn(worker, w) }
+	for p in ["a", "bb", "ccc"] { send(w.jobs, p) }
+	close(w.jobs)
+	total := 0
+	for i in 0..3 { total += recv(w.results)? }
+}
+```
+
+State that several threads need lives in one thread that owns it; the others send it requests on a channel and wait for the answer on a channel of their own (see `examples/server.lych`).
+
+`spawn`, `wait`, `send`, `recv` and `close` are builtins; a program may still define functions with these names, and its own then win. Other programs are started with `start` and waited for with `wait_proc` (see above).
 
 ## Lists are shared objects (0.9)
 
@@ -292,7 +372,7 @@ test "total" {
 ## Rules
 
 - One statement per line. No semicolons. Blocks always use `{ }`. Comments: `// text`.
-- Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. No global variables.
+- Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. No global variables (the standard library has `global` declarations; each thread has its own copy of them).
 - Declaration order does not matter. All names live in one namespace; `import` adds the names of another file.
 - `name := value` declares a variable (type inferred). `name = value` assigns. `var name Type = value` declares with an explicit type. Also `+= -= *= /=`.
 - No methods, classes, macros, exceptions, null, pointers or inheritance. Call plain functions: `f(x)`, never `x.f()`.
@@ -309,6 +389,7 @@ test "total" {
 | `[]T` | growable list | `[1, 2, 3]`, `[]` where the type is known, `make([]T, n)` |
 | `?T` | optional, only for str, lists and structs | `none` or a plain `T` value |
 | `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `make(map[str]int)` |
+| `chan T` | channel between threads, carries copies of `T` values | `make(chan T)` |
 | `Name` | struct, names start uppercase | `Name{field: value, ...}` all fields required |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
 
@@ -431,6 +512,7 @@ replace(s str, old str, new str) str
 min(a int, b int) int   max(a int, b int) int   abs(a int) int
 sort_ints(xs []int)   sort_strs(xs []str)      sort in place, ascending
 exit(code int)   flush()
+spawn(f, value) int   wait(t)   send(c, value)   recv(c) !T   close(c)   cpus() int     threads, see above
 ```
 
 Building long text: collect into `buf := make([]byte, 0)` with `push`, finish with `str(buf)`.
@@ -506,6 +588,31 @@ mine := db_select(db, Query{table: "posts", where: "author", eq: "ann"})
 db_update(db, "posts", id, db_fields(["title", "Hello again"]))?
 http_json(conn, 200, db_json(latest))
 ```
+
+`import "std/http"` also has a parallel server:
+
+```
+struct Response { status int, body str, type str, headers map[str]str }    the same struct as the client's; type defaults to "text/plain"
+http_serve(port int, handler fn(Request) Response) !
+http_serve(port int, handler fn(Request, T) Response, state T) !
+```
+
+`http_serve` never returns; it fails only when the port cannot be opened. It runs one worker thread per processor, answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument; channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
+
+```
+fn handle(req Request) Response {
+	if req.path == "/" { return Response{status: 200, type: "text/html", body: "<h1>hi</h1>"} }
+	return Response{status: 404, body: "not found"}
+}
+
+fn main() ! {
+	http_serve(8080, handle)?
+}
+```
+
+On Linux each worker has its own listening socket (SO_REUSEPORT) and serves all its connections from one epoll loop, so a handler that takes long (a `sleep`, a slow computation) delays the other connections of its worker. On Windows each worker serves one connection at a time, and a new worker starts when all are busy.
+
+The request body may be up to 16 MB and the request head up to 64 KB; a larger request closes the connection.
 
 `import "other.lych"` loads a file relative to the importing file.
 

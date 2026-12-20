@@ -348,6 +348,9 @@ impl Parser {
             return self.err(format!("expected a type, found {}", self.describe()), "types: int byte bool str []T ?T StructName");
         }
         let n = self.ident()?;
+        if n == "chan" && matches!(self.peek(), Tok::Ident(_) | Tok::Sym("[") | Tok::Sym("?") | Tok::Kw("fn")) {
+            return Ok(Type::Chan(Box::new(self.ty()?)));
+        }
         if n == "map" && self.eat_sym("[") {
             let k = self.ty()?;
             self.expect_sym("]")?;

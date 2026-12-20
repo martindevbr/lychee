@@ -162,6 +162,50 @@ One emitter serves both systems. Only the file writers and the system layer of t
 
 **Entry.** The process entry publishes the type table, keeps the initial `rsp` for the Linux library, aligns the stack and calls `__entry`.
 
+## Globals, threads and machine code stubs
+
+The standard library keeps its state in `global` variables: the heap pointers and free lists of the allocator, the live object count, the output buffer, the packing buffer of thread copies. Every thread has its own copy of all of them, so the allocator and the reference counts never need a lock or an atomic instruction.
+
+**Layout.** The globals form one block of `8 * n` bytes, one word per `global` in declaration order. The block of the main thread is the start of the data section. `spawn` gives each new thread a zeroed block of the same size (`__gsize()`) in shared memory, and the new thread copies the few values it inherits (the type table, the test flag, the terminal flag, the Linux stack pointer of the process, the address of the process block) from its thread record.
+
+**Access.** `LoadG` and `StoreG` reach the running thread's block through the thread's TLS, without a reserved register:
+
+- Linux: the FS base of each thread is its globals block, set with `arch_prctl(ARCH_SET_FS)`. A global is one instruction, `mov reg, fs:[8 * g]`.
+- Windows: the `ArbitraryUserPointer` word of the thread environment block, `gs:[0x28]`, holds the block address. A global is two instructions, `mov r11, gs:[0x28]` then `mov reg, [r11 + 8 * g]`. The system loader uses that word while it maps a DLL and restores it afterwards; Lychee code never runs inside the loader.
+
+`__setgb(block)` makes a block the globals of the running thread. The process entry calls it with the data section; `__thread_entry` calls it first thing in each new thread, before any global is read.
+
+**Measured alternatives** (medians of 31 to 41 runs pinned to one performance core, interleaved, against the commit before this work with the same prelude):
+
+| Scheme | numbers | trees | words |
+|---|---|---|---|
+| Before: globals at fixed addresses (`rip`-relative) | 172 ms | 57 ms | 123 ms |
+| r15 reserved for the block, `[r15 + 8 * g]` | +7% | 0 | +5% |
+| `gs:[TlsSlots]` through a data word holding the slot offset (3 instructions) | 0 | +4% | 0 |
+| `gs:[0x28]` (2 instructions), the scheme kept | 0 | 0 | 0 |
+
+Reserving a register cost one of the eight callee-saved registers: the hot map lookup and the main loop of `words` spilled a value more. The first slowdown measured for it on `numbers`, which reads no global in its loops, turned out to be code placement: inserting the base register changed the size of inlined code, which moved the loops. Functions and loop heads now start on 16-byte boundaries (multi-byte `nop` before a loop head, `int3` between functions); with that the numbers became stable, and `numbers` gained 5 to 8% over the old layout. The short jump decision allows 15 bytes of padding for each aligned label between a jump and its target.
+
+**Machine code stubs.** A few primitives cannot be written in Lychee. They are declared in the prelude or the system layer with a placeholder body, and `stub_code` in `x64.rs` supplies their bytes; such a function is never inlined.
+
+| Stub | Code |
+|---|---|
+| `__setgb(p)` | Linux: `arch_prctl(ARCH_SET_FS, p)`. Windows: `mov gs:[0x28], rcx` |
+| `__gsize()` | size of the globals block |
+| `__xchg(p, v)`, `__cas(p, old, new)`, `__xadd(p, v)` | `xchg`, `lock cmpxchg`, `lock xadd` on the word at `p`; return the old value |
+| `__clone(flags, stack, tid, entry)` | Linux `clone`; the new thread calls `entry` with the record found on its new stack |
+| `__exit_thread(stack, size)` | Linux: `munmap` of the thread's own stack, then `exit`, with no stack access in between |
+
+`__callf(f, a)` is an IR-level intrinsic: a call through a function value whose error register becomes the result, used to run a fallible thread function.
+
+**Threads.** A thread record in shared memory holds the function, the packed argument, the globals block and the inherited values. Windows starts it with `CreateThread` at `__thread_entry`, and `wait` uses `WaitForSingleObject`. Linux maps an 8 MB stack with a guard page and calls `clone` with `CLONE_VM | CLONE_FS | CLONE_FILES | CLONE_SIGHAND | CLONE_THREAD | CLONE_SYSVSEM | CLONE_PARENT_SETTID | CLONE_CHILD_CLEARTID`; the kernel clears the thread id in the record when the thread has ended and wakes the futex `wait` sleeps on. A thread that ends returns all the pages of its heap to the system.
+
+**Copies.** `spawn` and `send` pack a value into a byte buffer of the sending thread, guided by the type descriptor of `__show` and a layout string with the type id of every struct and enum the value can contain (the checker writes the layouts without ids, as `EK::Layouts`, because instances of generic types and the environments of function literals are numbered only after the check; the code generator fills them in), then copy it into a message block of shared memory. The receiver builds new objects in its own heap from the message (`__unpack`) and frees the block. Channel cores, messages, thread records and globals blocks come from a small allocator with power-of-two classes under one lock (`__salloc`). A channel value is a counted object of its thread (type id 3, which moved the first struct id to 4) that points at the shared core; the core counts the channel objects of all threads with `lock xadd` and is freed with the last one. Locks and conditions are `SRWLOCK` and `CONDITION_VARIABLE` on Windows and futex words on Linux.
+
+**Static objects are shared.** String literals and enum variants without payload live in the data section and every thread uses them. Their counts change without atomic instructions and can drift, which is harmless: a static object has no block size, so `__free` never releases it and only starts its count again.
+
+**Division.** A division or remainder by a variable now tests whether both operands fit in 32 bits without sign (`(a | b) >> 32 == 0`) and then uses the 32-bit unsigned divide, as LLVM does on x86-64. On the trial division benchmark this made Lychee as fast as Rust (1.28 s against 1.29 s on one thread, before 2.13 s).
+
 ## Debugging
 
 Three environment variables are read by the compiler. They are for work on the compiler and are not part of the language.

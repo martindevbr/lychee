@@ -17,7 +17,7 @@ use std::collections::HashMap;
 
 /// Type ids with a fixed meaning for the runtime's `__free`.
 pub const TID_REF_LIST: u32 = 1;
-pub const FIRST_USER_TID: usize = 3;
+pub const FIRST_USER_TID: usize = 4;
 
 /// Some(nullable) when values of this type are reference counted.
 pub fn counted(t: &Type) -> Option<bool> {
@@ -302,7 +302,7 @@ impl<'a, 'c> Lower<'a, 'c> {
     fn eval_ref(&mut self, e: &'a Expr) -> (Val, bool) {
         match &e.kind {
             EK::Local(slot) => (Val::V(*slot as V), false),
-            EK::Str(_) | EK::None => (self.expr(e), false),
+            EK::Str(_) | EK::Layouts(_) | EK::None => (self.expr(e), false),
             EK::EnumLit(_, args) if args.is_empty() => (self.expr(e), false),
             _ => {
                 let v = self.expr(e);
@@ -749,7 +749,16 @@ impl<'a, 'c> Lower<'a, 'c> {
             }
             None => Callee::Func(idx.unwrap()),
         };
+        // The system (and the machine code of __clone) starts a thread at the address of the
+        // code, not at a function object.
+        let native = idx.map_or(false, |i| self.cx.prog.funcs[i].ext.is_some() || name == "__clone");
         for a in args {
+            if let (true, EK::FuncRef(n)) = (native, &a.kind) {
+                let d = self.tmp();
+                self.emit(Inst::FnAddr(d, self.cx.index[n.as_str()]));
+                vals.push(Val::V(d));
+                continue;
+            }
             let (inner, is_ptr) = match &a.kind {
                 EK::DataPtr(x) => (&**x, true),
                 _ => (a, false),
@@ -873,7 +882,17 @@ impl<'a, 'c> Lower<'a, 'c> {
                 self.emit(if name == "__fill" { Inst::Fill(a, b, c) } else { Inst::Copy(a, b, c) });
                 Val::I(0)
             }
-            // Calls a function address with two word arguments: __call2(f, a, b).
+            // Calls a fallible function value with one word argument: __callf(f, a) returns the
+            // error, 0 when there is none.
+            "__callf" => {
+                let f = self.expr(&args[0]);
+                let a = self.expr(&args[1]);
+                let code = self.load(f, 0, Sz::Q8);
+                let e = self.tmp();
+                self.emit(Inst::Call { dst: None, err: Some(e), f: Callee::Value(code), args: vec![a, f] });
+                Val::V(e)
+            }
+            // Calls a function value with two word arguments: __call2(f, a, b).
             "__call2" => {
                 let f = self.expr(&args[0]);
                 let a = self.expr(&args[1]);
@@ -933,6 +952,23 @@ impl<'a, 'c> Lower<'a, 'c> {
             EK::None => Val::I(0),
             EK::Str(s) => {
                 let id = self.cx.statics.str(s);
+                let d = self.tmp();
+                self.emit(Inst::Static(d, id));
+                Val::V(d)
+            }
+            EK::Layouts(s) => {
+                let mut lines = Vec::new();
+                for line in s.split(|&b| b == b'\n') {
+                    let mut l = line.to_vec();
+                    if let Some(eq) = line.iter().position(|&b| b == b'=') {
+                        let name = std::str::from_utf8(&line[..eq]).unwrap_or("");
+                        let tid = self.cx.tids.get(name).copied().unwrap_or(0);
+                        l.splice(eq + 2..eq + 2, tid.to_string().into_bytes());
+                    }
+                    lines.push(l);
+                }
+                let out = lines.join(&b'\n');
+                let id = self.cx.statics.str(&out);
                 let d = self.tmp();
                 self.emit(Inst::Static(d, id));
                 Val::V(d)
@@ -1315,7 +1351,7 @@ fn int_cc(op: &str) -> Cc {
 /// Expressions whose value is not an owned reference: locals and static objects.
 fn borrowed(e: &Expr) -> bool {
     match &e.kind {
-        EK::Local(_) | EK::Str(_) | EK::None => true,
+        EK::Local(_) | EK::Str(_) | EK::Layouts(_) | EK::None => true,
         EK::EnumLit(_, a) => a.is_empty(),
         _ => false,
     }
@@ -1324,7 +1360,7 @@ fn borrowed(e: &Expr) -> bool {
 /// Marks the functions the program can reach from its entry point.
 pub fn reachable(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
     let mut live = vec![false; prog.funcs.len()];
-    let mut work: Vec<usize> = ["__entry", "__trap", "__alloc", "__free"].iter().filter_map(|n| index.get(n).copied()).collect();
+    let mut work: Vec<usize> = ["__entry", "__trap", "__alloc", "__free", "__setgb"].iter().filter_map(|n| index.get(n).copied()).collect();
     while let Some(i) = work.pop() {
         if std::mem::replace(&mut live[i], true) {
             continue;
@@ -1379,7 +1415,7 @@ fn effects(body: &[Stmt], index: &HashMap<&str, usize>, own: &dyn Fn(usize) -> b
                 if !matches!(args.first().map(|a| &a.kind), Some(EK::Local(s)) if own(*s)) {
                     fx.direct = true;
                 }
-            } else if name == "__call2" {
+            } else if name == "__call2" || name == "__callf" {
                 fx.unknown = true;
             } else if let Some(i) = index.get(name.as_str()) {
                 fx.calls.push(*i);
@@ -1594,6 +1630,6 @@ fn walk_expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {
             walk_expr(x, f);
             walk_stmts(body, f);
         }
-        EK::Int(_) | EK::Float(_) | EK::Str(_) | EK::Bool(_) | EK::None | EK::Ident(_) | EK::Local(_) | EK::Global(_) | EK::FuncRef(_) => {}
+        EK::Int(_) | EK::Float(_) | EK::Str(_) | EK::Layouts(_) | EK::Bool(_) | EK::None | EK::Ident(_) | EK::Local(_) | EK::Global(_) | EK::FuncRef(_) => {}
     }
 }

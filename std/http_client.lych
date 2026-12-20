@@ -5,10 +5,14 @@
 
 import "std/tls"
 
+// What a request got back, and what a handler of http_serve returns.
 struct Response {
 	status int
 	body str
-	// Header names in lower case. Repeated headers are joined with ", ".
+	// Content-Type. A server sends "text/plain" when it is left out.
+	type str
+	// The client gives header names in lower case, repeated headers joined with ", ". A
+	// handler adds header lines with it, for example Location or Set-Cookie.
 	headers map[str]str
 }
 
@@ -242,7 +246,8 @@ fn __hc_park(c HttpConn) {
 	append(pool, c)
 }
 
-// Closes the idle connections. The test runner calls it before counting live objects.
+// Closes the idle connections. The test runner calls it before counting live objects, and
+// every thread when it ends.
 fn __cleanup_http() {
 	if pool := __http_pool {
 		for c in pool { __hc_close(c) }
@@ -455,7 +460,7 @@ fn __hc_response(c HttpConn, method str, host str) !Response {
 		close = true
 	}
 	if close { headers["connection"] = "close" }
-	return Response{status: status, body: body, headers: headers}
+	return Response{status: status, body: body, type: headers["content-type"] or "", headers: headers}
 }
 
 // One request and its response on a pooled or new connection, without redirects.

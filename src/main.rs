@@ -18,7 +18,7 @@ use ast::*;
 use diag::{Diag, Pos};
 use std::path::{Path, PathBuf};
 
-const VERSION: &str = "0.9.0";
+const VERSION: &str = "0.10.0";
 const PRELUDE: &str = include_str!("../std/prelude.lych");
 const OS_WINDOWS: &str = include_str!("../std/os_windows.lych");
 const OS_LINUX: &str = include_str!("../std/os_linux.lych");
@@ -203,21 +203,31 @@ fn escape_source(s: &str) -> String {
     s.replace('\\', "\\\\").replace('"', "\\\"").replace('$', "\\$").replace('\n', " ")
 }
 
-/// Generates the process entry function as Lychee source.
+/// Generates the process entry function as Lychee source, and `__cleanups`, which lets go of
+/// the state that libraries keep between calls (idle connections). The test runner calls it
+/// before counting leaks, and every thread calls it when it ends.
 fn entry_source(l: &Loader, mode: Mode) -> Result<String, Diag> {
+    let mut cleanups = String::from("fn __cleanups() {\n");
+    for f in &l.prog.funcs {
+        if f.name.starts_with("__cleanup_") {
+            cleanups.push_str(&format!("\t{}()\n", f.name));
+        }
+    }
+    cleanups.push_str("}\n");
+    entry_main(l, mode).map(|s| s + &cleanups)
+}
+
+fn entry_main(l: &Loader, mode: Mode) -> Result<String, Diag> {
     if mode == Mode::Test {
         let mut s = String::from("fn __entry() {\n\t__memcheck = 1\n\tfailed := 0\n");
         for (i, name) in l.tests.iter().enumerate() {
             s.push_str(&format!("\t__test_{}() catch e {{\n\t\tfailed += 1\n\t\tprintln(\"FAIL {}: ${{e}}\")\n\t}}\n", i, escape_source(name)));
         }
-        // Library state kept between calls (idle connections) is let go before counting.
-        for f in &l.prog.funcs {
-            if f.name.starts_with("__cleanup_") {
-                s.push_str(&format!("\t{}()\n", f.name));
-            }
-        }
-        // Objects still alive after every test has returned were never released.
-        s.push_str("\tif __live != 0 { println(\"leaked: ${__live} objects\") }\n");
+        // Library state kept between calls is let go before counting.
+        s.push_str("\t__cleanups()\n");
+        // Objects still alive after every test has returned were never released, in this
+        // thread or in the threads the tests started.
+        s.push_str("\tleaked := __live + __thread_leaks()\n\tif leaked != 0 { println(\"leaked: ${leaked} objects\") }\n");
         s.push_str(&format!("\tprintln(\"tests: ${{{} - failed}} passed, ${{failed}} failed\")\n", l.tests.len()));
         s.push_str("\tif failed > 0 { exit(1) }\n\texit(0)\n}\n");
         return Ok(s);
@@ -288,7 +298,7 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
     if mode == Mode::Check && os == Os::Windows {
         return Ok(Vec::new());
     }
-    let out = x64::generate(&prog);
+    let out = x64::generate(&prog, os == Os::Linux);
     // LYCHEE_TIME=1 reports where the compile time goes.
     if std::env::var("LYCHEE_TIME").is_ok() {
         eprintln!("check {} us, generate {} us, code {} bytes", checked.as_micros(), (started.elapsed() - checked).as_micros(), out.code.len());

@@ -39,6 +39,8 @@ const TYK_NAMED = 5
 const TYK_GEN = 6
 // a type parameter not determined yet, inside an expected type
 const TYK_VAR = 7
+// a channel; a is the element
+const TYK_CHAN = 8
 
 struct PxTypes {
 	kind []int
@@ -89,6 +91,10 @@ fn tt_fn(tt PxTypes, ps []int, r int, fallible bool) int {
 	return tt_add(tt, key, TYK_FN, r, 0, fallible, ps, "")
 }
 
+fn tt_chan(tt PxTypes, e int) int {
+	return tt_add(tt, "C${e}", TYK_CHAN, e, 0, false, make([]int, 0), "")
+}
+
 fn tt_named(tt PxTypes, n str) int {
 	return tt_add(tt, "S${n}", TYK_NAMED, 0, 0, false, make([]int, 0), n)
 }
@@ -107,7 +113,7 @@ fn tt_var(tt PxTypes, n str) int {
 fn tt_has_var(tt PxTypes, t int) bool {
 	k := tt.kind[t]
 	if k == TYK_VAR { return true }
-	if k == TYK_LIST || k == TYK_OPT { return tt_has_var(tt, tt.a[t]) }
+	if k == TYK_LIST || k == TYK_OPT || k == TYK_CHAN { return tt_has_var(tt, tt.a[t]) }
 	if k == TYK_MAP { return tt_has_var(tt, tt.a[t]) || tt_has_var(tt, tt.b[t]) }
 	if k == TYK_FN && tt_has_var(tt, tt.a[t]) { return true }
 	if k == TYK_FN || k == TYK_GEN {
@@ -122,7 +128,7 @@ fn tt_has_var(tt PxTypes, t int) bool {
 fn tt_has_err(tt PxTypes, t int) bool {
 	if t == TY_ERR { return true }
 	k := tt.kind[t]
-	if k == TYK_LIST || k == TYK_OPT { return tt_has_err(tt, tt.a[t]) }
+	if k == TYK_LIST || k == TYK_OPT || k == TYK_CHAN { return tt_has_err(tt, tt.a[t]) }
 	if k == TYK_MAP { return tt_has_err(tt, tt.a[t]) || tt_has_err(tt, tt.b[t]) }
 	if k == TYK_FN && tt_has_err(tt, tt.a[t]) { return true }
 	if k == TYK_FN || k == TYK_GEN {
@@ -145,6 +151,7 @@ fn tt_show(tt PxTypes, t int) str {
 	if k == TYK_LIST { return "[]${tt_show(tt, tt.a[t])}" }
 	if k == TYK_OPT { return "?${tt_show(tt, tt.a[t])}" }
 	if k == TYK_MAP { return "map[${tt_show(tt, tt.a[t])}]${tt_show(tt, tt.b[t])}" }
+	if k == TYK_CHAN { return "chan ${tt_show(tt, tt.a[t])}" }
 	ps := make([]str, 0)
 	for p in tt.params[t] { append(ps, tt_show(tt, p)) }
 	s := "fn(${join(ps, ", ")})"
@@ -159,7 +166,11 @@ fn tt_show(tt PxTypes, t int) str {
 // Values stored as a pointer to heap data.
 fn tt_is_ref(tt PxTypes, t int) bool {
 	k := tt.kind[t]
-	return t == TY_STR || k == TYK_LIST || k == TYK_NAMED || k == TYK_MAP || k == TYK_FN
+	return t == TY_STR || k == TYK_LIST || k == TYK_NAMED || k == TYK_MAP || k == TYK_FN || k == TYK_CHAN
+}
+
+fn tt_is_chan(tt PxTypes, t int) bool {
+	return tt.kind[t] == TYK_CHAN
 }
 
 fn tt_is_list(tt PxTypes, t int) bool {

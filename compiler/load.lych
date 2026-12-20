@@ -223,17 +223,27 @@ fn ld_escape_source(s str) str {
 	return replace(replace(replace(replace(s, "\\", "\\\\"), "\"", "\\\""), "$", "\\$"), "\n", " ")
 }
 
-// The process entry function as Lychee source; "" with l.diags set on an error.
+// The process entry function as Lychee source, and __cleanups, which lets go of the state
+// that libraries keep between calls; "" with l.diags set on an error.
 fn ld_entry(l PxLoader, mode int) str {
+	s := ld_entry_main(l, mode)
+	if s == "" { return "" }
+	s = "${s}fn __cleanups() {\n"
+	for f in l.prog.funcs {
+		if starts_with(f.name, "__cleanup_") { s = "${s}\t${f.name}()\n" }
+	}
+	return "${s}}\n"
+}
+
+fn ld_entry_main(l PxLoader, mode int) str {
 	if mode == LD_TEST {
 		s := "fn __entry() {\n\t__memcheck = 1\n\tfailed := 0\n"
 		for i, name in l.tests { s = "${s}\t__test_${i}() catch e {\n\t\tfailed += 1\n\t\tprintln(\"FAIL ${ld_escape_source(name)}: \${e}\")\n\t}\n" }
-		// Library state kept between calls (idle connections) is let go before counting.
-		for f in l.prog.funcs {
-			if starts_with(f.name, "__cleanup_") { s = "${s}\t${f.name}()\n" }
-		}
-		// Objects still alive after every test has returned were never released.
-		s = "${s}\tif __live != 0 { println(\"leaked: \${__live} objects\") }\n"
+		// Library state kept between calls is let go before counting.
+		s = "${s}\t__cleanups()\n"
+		// Objects still alive after every test has returned were never released, in this
+		// thread or in the threads the tests started.
+		s = "${s}\tleaked := __live + __thread_leaks()\n\tif leaked != 0 { println(\"leaked: \${leaked} objects\") }\n"
 		s = "${s}\tprintln(\"tests: \${${len(l.tests)} - failed} passed, \${failed} failed\")\n"
 		return "${s}\tif failed > 0 { exit(1) }\n\texit(0)\n}\n"
 	}
