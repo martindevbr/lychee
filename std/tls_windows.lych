@@ -1,0 +1,275 @@
+// TLS for std/http_client on Windows, through SChannel. Loaded as std/tls when building for
+// Windows. The system checks the certificate chain against its trusted roots and the host
+// name against the certificate during the handshake.
+
+extern "secur32.dll" "AcquireCredentialsHandleA" fn __acquire_cred(principal int, package ptr, use int, logon int, auth ptr, getkey int, arg int, cred ptr, expiry ptr) i32
+extern "secur32.dll" "InitializeSecurityContextA" fn __init_ctx(cred ptr, ctx int, target ptr, flags int, r1 int, rep int, input int, r2 int, newctx int, output ptr, attr ptr, expiry ptr) i32
+extern "secur32.dll" "QueryContextAttributesA" fn __query_ctx(ctx ptr, attr int, buf ptr) i32
+extern "secur32.dll" "EncryptMessage" fn __encrypt(ctx ptr, qop int, desc ptr, seq int) i32
+extern "secur32.dll" "DecryptMessage" fn __decrypt(ctx ptr, desc ptr, seq int, qop int) i32
+extern "secur32.dll" "FreeContextBuffer" fn __free_ctx_buf(p int) i32
+extern "secur32.dll" "DeleteSecurityContext" fn __delete_ctx(ctx ptr) i32
+extern "secur32.dll" "ApplyControlToken" fn __apply_token(ctx ptr, desc ptr) i32
+
+struct TlsState {
+	on bool
+	// CtxtHandle of the connection.
+	ctx []byte
+	host str
+	// Received bytes not decrypted yet, from epos on.
+	enc []byte
+	epos int
+	header int
+	trailer int
+	max int
+	// Room for one encrypted record: header, data, trailer.
+	out []byte
+}
+
+// The credentials handle, shared by every connection of the program, so that SChannel can
+// resume earlier sessions. 0 until the first handshake.
+global __tls_cred int
+
+fn __tls_none() TlsState {
+	return TlsState{}
+}
+
+// Status codes, as unsigned 32-bit values.
+fn __sec(r int) int {
+	return r & 0xFFFFFFFF
+}
+
+fn __tls_credentials() !int {
+	if __tls_cred != 0 { return __tls_cred }
+	cred := __chunk(32)
+	expiry := make([]int, 1)
+	// SCH_CREDENTIALS, version 5: the system default protocols, TLS 1.3 included where the
+	// system has it. Flags: no default client certificate, automatic validation of the
+	// server certificate, strong ciphers only.
+	sc := make([]int, 9)
+	sc[0] = 5
+	sc[6] = (16 | 32 | 4194304) << 32
+	r := __acquire_cred(0, "Microsoft Unified Security Protocol Provider", 2, 0, sc, 0, 0, cred, expiry)
+	if r != 0 {
+		// Older systems know only SCHANNEL_CRED, version 4.
+		old := make([]int, 10)
+		old[0] = 4
+		old[8] = (16 | 32 | 4194304) << 32
+		r = __acquire_cred(0, "Microsoft Unified Security Protocol Provider", 2, 0, old, 0, 0, cred, expiry)
+	}
+	if r != 0 { fail "TLS: SChannel credentials unavailable (0x${__tls_hex(__sec(r))})" }
+	__tls_cred = cred
+	return cred
+}
+
+fn __tls_hex(n int) str {
+	d := "0123456789ABCDEF"
+	out := make([]byte, 8)
+	for i in 0..8 { out[7 - i] = d[(n >> (i * 4)) & 15] }
+	return __as_str(out)
+}
+
+fn __tls_error(host str, r int) str {
+	c := __sec(r)
+	what := "handshake failed (0x${__tls_hex(c)})"
+	if c == 0x80090325 || c == 0x800B0109 { what = "the certificate is not from a trusted authority" }
+	if c == 0x80090328 || c == 0x800B0101 { what = "the certificate has expired or is not valid yet" }
+	if c == 0x80090322 || c == 0x800B010F { what = "the certificate is for another host name" }
+	if c == 0x80090327 { what = "the certificate was not accepted" }
+	if c == 0x80090349 { what = "the certificate is not meant for a server" }
+	if c == 0x80090331 { what = "no TLS version or cipher in common" }
+	if c == 0x80090326 { what = "the server sent an invalid message" }
+	return "TLS with ${host}: ${what}"
+}
+
+// Runs the handshake from the bytes in t.enc on, until SChannel has a complete connection.
+// With first set it starts a new one. Leaves unused bytes in t.enc from t.epos on.
+fn __tls_handshake(t TlsState, sock int, first bool) ! {
+	cred := __tls_credentials()?
+	// SEQUENCE_DETECT, REPLAY_DETECT, CONFIDENTIALITY, ALLOCATE_MEMORY, EXTENDED_ERROR, STREAM.
+	flags := 8 | 4 | 16 | 256 | 16384 | 32768
+	outb := make([]int, 2)
+	odesc := make([]int, 2)
+	inb := make([]int, 4)
+	idesc := make([]int, 2)
+	attr := make([]int, 2)
+	expiry := make([]int, 1)
+	odesc[0] = 1 << 32
+	odesc[1] = __buf(__addr(outb))
+	idesc[0] = 2 << 32
+	idesc[1] = __buf(__addr(inb))
+	start := first
+	need_more := first == false && len(t.enc) - t.epos == 0
+	while true {
+		if need_more {
+			k := __recv_into(sock, t.enc, 32768)
+			if k == -2 { fail "TLS with ${t.host}: timed out" }
+			if k <= 0 { fail "TLS with ${t.host}: connection closed during the handshake" }
+		}
+		need_more = false
+		outb[0] = 2 << 32
+		outb[1] = 0
+		r := 0
+		fresh := start
+		if start {
+			r = __init_ctx(cred, 0, t.host, flags, 0, 0, 0, 0, __buf(__addr(t.ctx)), odesc, attr, expiry)
+			start = false
+		} else {
+			avail := len(t.enc) - t.epos
+			inb[0] = avail | (2 << 32)
+			inb[1] = __buf(__addr(t.enc)) + t.epos
+			inb[2] = 0
+			inb[3] = 0
+			r = __init_ctx(cred, __buf(__addr(t.ctx)), t.host, flags, 0, 0, __buf(__addr(idesc)), 0, 0, odesc, attr, expiry)
+		}
+		c := __sec(r)
+		if c == 0x80090318 {
+			// SEC_E_INCOMPLETE_MESSAGE: the record is not all here yet.
+			need_more = true
+			continue
+		}
+		if outb[1] != 0 {
+			n := outb[0] & 0xFFFFFFFF
+			ok := __send_raw(sock, outb[1], n)
+			__free_ctx_buf(outb[1])
+			if !ok { fail "TLS with ${t.host}: connection failed during the handshake" }
+		}
+		if c != 0 && c != 0x00090312 && c != 0x00090320 { fail __tls_error(t.host, r) }
+		// What SChannel did not use stays for the next step, or is application data.
+		// After SEC_I_INCOMPLETE_CREDENTIALS the same input is given again.
+		if !fresh && c != 0x00090320 {
+			t.epos = len(t.enc)
+			if (inb[2] >> 32) & 0xFFFFFFFF == 5 { t.epos = len(t.enc) - (inb[2] & 0xFFFFFFFF) }
+		}
+		if t.epos == len(t.enc) { __tls_reset(t) }
+		if c == 0 { return }
+		if c == 0x00090312 && len(t.enc) - t.epos == 0 { need_more = true }
+	}
+}
+
+// Empties t.enc, keeping its bytes zero past the length.
+fn __tls_reset(t TlsState) {
+	if len(t.enc) > 0 { __fill(__buf(__addr(t.enc)), len(t.enc), 0) }
+	__st(__addr(t.enc), 0)
+	t.epos = 0
+}
+
+fn __tls_open(sock int, host str) !TlsState {
+	t := TlsState{on: true, ctx: make([]byte, 16), host: host, enc: make([]byte, 0)}
+	__tls_handshake(t, sock, true)?
+	sizes := make([]int, 3)
+	r := __query_ctx(t.ctx, 4, sizes)
+	if r != 0 { fail "TLS with ${host}: no stream sizes" }
+	t.header = sizes[0] & 0xFFFFFFFF
+	t.trailer = sizes[0] >> 32
+	t.max = sizes[1] & 0xFFFFFFFF
+	t.out = make([]byte, t.header + t.max + t.trailer)
+	return t
+}
+
+// Encrypts and sends data in records of at most t.max bytes. False when the connection failed.
+fn __tls_send(t TlsState, sock int, data str) bool {
+	bufs := make([]int, 8)
+	desc := make([]int, 2)
+	desc[0] = 4 << 32
+	desc[1] = __buf(__addr(bufs))
+	p := __buf(__addr(t.out))
+	done := 0
+	while done < len(data) {
+		n := min(len(data) - done, t.max)
+		__copy(p + t.header, __buf(__addr(data)) + done, n)
+		bufs[0] = t.header | (7 << 32)
+		bufs[1] = p
+		bufs[2] = n | (1 << 32)
+		bufs[3] = p + t.header
+		bufs[4] = t.trailer | (6 << 32)
+		bufs[5] = p + t.header + n
+		bufs[6] = 0
+		bufs[7] = 0
+		if __encrypt(t.ctx, 0, desc, 0) != 0 { return false }
+		total := (bufs[0] & 0xFFFFFFFF) + (bufs[2] & 0xFFFFFFFF) + (bufs[4] & 0xFFFFFFFF)
+		if !__send_raw(sock, p, total) { return false }
+		done += n
+	}
+	return true
+}
+
+// Receives and decrypts. Appends the plain bytes to out and returns their count; 0 when
+// the server ended the connection, -1 on failure, -2 when the time limit passed.
+fn __tls_recv(t TlsState, sock int, out []byte) int {
+	bufs := make([]int, 8)
+	desc := make([]int, 2)
+	desc[0] = 4 << 32
+	desc[1] = __buf(__addr(bufs))
+	while true {
+		avail := len(t.enc) - t.epos
+		if avail > 0 {
+			bufs[0] = avail | (1 << 32)
+			bufs[1] = __buf(__addr(t.enc)) + t.epos
+			for i in 2..8 { bufs[i] = 0 }
+			r := __decrypt(t.ctx, desc, 0, 0)
+			c := __sec(r)
+			if c == 0 || c == 0x00090321 {
+				got := 0
+				extra := 0
+				for i in 0..4 {
+					kind := (bufs[i * 2] >> 32) & 0xFFFFFFFF
+					n := bufs[i * 2] & 0xFFFFFFFF
+					if kind == 1 && n > 0 {
+						b := __addr(out)
+						have := __ld(b)
+						if have + n > __ld(b + 8) { __grow(b, 1, max(have * 2, have + n)) }
+						__copy(__ld(b + 16) + have, bufs[i * 2 + 1], n)
+						__st(b, have + n)
+						got += n
+					}
+					if kind == 5 { extra = n }
+				}
+				t.epos = len(t.enc) - extra
+				if extra == 0 { __tls_reset(t) }
+				// TLS 1.3 messages after the handshake (session tickets) go back to SChannel.
+				if c == 0x00090321 {
+					__tls_handshake(t, sock, false) catch e { return -1 }
+				}
+				if got > 0 { return got }
+				continue
+			}
+			// SEC_I_CONTEXT_EXPIRED: the server sent close_notify.
+			if c == 0x00090317 { return 0 }
+			if c != 0x80090318 { return -1 }
+		}
+		k := __recv_into(sock, t.enc, 32768)
+		if k <= 0 { return k }
+	}
+	return -1
+}
+
+// Sends close_notify and frees the context.
+fn __tls_close(t TlsState, sock int) {
+	if !t.on { return }
+	t.on = false
+	tok := make([]int, 2)
+	tok[0] = 4 | (2 << 32)
+	kind := make([]int, 1)
+	kind[0] = 1
+	tok[1] = __buf(__addr(kind))
+	desc := make([]int, 2)
+	desc[0] = 1 << 32
+	desc[1] = __buf(__addr(tok))
+	if __apply_token(t.ctx, desc) == 0 && __tls_cred != 0 {
+		outb := make([]int, 2)
+		outb[0] = 2 << 32
+		odesc := make([]int, 2)
+		odesc[0] = 1 << 32
+		odesc[1] = __buf(__addr(outb))
+		attr := make([]int, 2)
+		expiry := make([]int, 1)
+		flags := 8 | 4 | 16 | 256 | 16384 | 32768
+		__init_ctx(__tls_cred, __buf(__addr(t.ctx)), t.host, flags, 0, 0, 0, 0, 0, odesc, attr, expiry)
+		if outb[1] != 0 {
+			__send_raw(sock, outb[1], outb[0] & 0xFFFFFFFF)
+			__free_ctx_buf(outb[1])
+		}
+	}
+	__delete_ctx(t.ctx)
+}

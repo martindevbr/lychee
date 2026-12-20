@@ -1,0 +1,18 @@
+// N sequential GET requests to one URL, printing the time per request and the bytes per
+// second. lychee run docs/bench/https_get.lych https://localhost:8443/ 200
+
+import "std/http"
+
+fn main() ! {
+	a := args()
+	url := a[0]
+	n := parse_int(a[1])?
+	t0 := time_ms()
+	total := 0
+	for i in 0..n {
+		r := http_get(url)?
+		total += len(r.body)
+	}
+	ms := max(time_ms() - t0, 1)
+	println("${n} requests, ${total} bytes, ${ms} ms, ${fmt(float(ms) / float(n), 2)} ms per request, ${fmt(float(total) / 1048576.0 / (float(ms) / 1000.0), 1)} MB/s")
+}

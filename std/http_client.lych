@@ -1,0 +1,537 @@
+// HTTP/1.1 client, loaded by import "std/http".
+// Idle connections are kept per scheme, host and port and used again by the next request
+// to the same place. https goes through std/tls, which is SChannel on Windows and a TLS 1.3
+// implementation in Lychee on Linux.
+
+import "std/tls"
+
+struct Response {
+	status int
+	body str
+	// Header names in lower case. Repeated headers are joined with ", ".
+	headers map[str]str
+}
+
+// Where a request goes, cut out of its URL.
+struct HttpTarget {
+	secure bool
+	host str
+	port int
+	// Path and query, as sent in the request line.
+	path str
+	// Value of the Host header.
+	authority str
+}
+
+// An open connection. buf holds received bytes from pos on that are not read yet.
+struct HttpConn {
+	key str
+	sock int
+	secure bool
+	tls TlsState
+	buf []byte
+	pos int
+	// Responses already read on this connection.
+	used int
+}
+
+global __http_pool ?[]HttpConn
+global __http_limit int
+// Resolved addresses per "host port", with the time they were looked up.
+global __http_names ?map[str]HttpAddrs
+
+struct HttpAddrs {
+	at int
+	addrs [][]byte
+}
+
+// Sets the time limit, in milliseconds, for connecting and for each wait for data.
+// 0 or less waits without a limit. The default is 30 seconds.
+fn http_timeout(ms int) {
+	__http_limit = ms
+	if ms <= 0 { __http_limit = -1 }
+}
+
+fn __hc_limit() int {
+	if __http_limit == 0 { return 30000 }
+	if __http_limit < 0 { return 0 }
+	return __http_limit
+}
+
+// GET a URL. Any status is a Response; errors are network failures and bad answers.
+fn http_get(url str) !Response {
+	return __hc_fetch("GET", url, make(map[str]str), "")
+}
+
+// POST a body with the given content type.
+fn http_post(url str, ctype str, body str) !Response {
+	h := make(map[str]str)
+	h["content-type"] = ctype
+	return __hc_fetch("POST", url, h, body)
+}
+
+// Any method, with extra request headers. Redirects are followed, up to 10.
+fn http_fetch(method str, url str, headers map[str]str, body str) !Response {
+	return __hc_fetch(upper(method), url, headers, body)
+}
+
+// Server side: sends raw bytes on a connection from http_accept and keeps it open, for
+// answers that http_send cannot give (streaming, chunks, several answers per connection).
+fn http_write(conn int, data str) {
+	__send_raw(conn, __buf(__addr(data)), len(data))
+}
+
+// Receives into the free room at the end of buf, growing it to room bytes free first.
+// Returns the count, 0 when the peer closed, -1 on failure, -2 when the time limit passed.
+fn __recv_into(sock int, buf []byte, room int) int {
+	b := __addr(buf)
+	n := __ld(b)
+	if n + room > __ld(b + 8) { __grow(b, 1, n + room) }
+	k := __os_recv(sock, __ld(b + 16) + n, room)
+	if k > 0 {
+		__st(b, n + k)
+		return k
+	}
+	if k == 0 { return 0 }
+	if __os_timed_out(k) { return -2 }
+	return -1
+}
+
+// Sends n bytes from address p. False when the connection failed.
+fn __send_raw(sock int, p int, n int) bool {
+	sent := 0
+	while sent < n {
+		k := __os_send(sock, p + sent, n - sent)
+		if k <= 0 { return false }
+		sent += k
+	}
+	return true
+}
+
+fn __hc_parse(url str) !HttpTarget {
+	i := find(url, "://")
+	if i < 0 { fail "bad URL '${url}': it must start with http:// or https://" }
+	scheme := lower(url[..i])
+	secure := scheme == "https"
+	port := 80
+	if secure {
+		port = 443
+	} else if scheme != "http" {
+		fail "unsupported URL scheme '${scheme}'"
+	}
+	rest := url[i + 3..]
+	cut := len(rest)
+	for k, c in rest {
+		if c == '/' || c == '?' || c == '#' {
+			cut = k
+			break
+		}
+	}
+	auth := rest[..cut]
+	path := rest[cut..]
+	hash := find(path, "#")
+	if hash >= 0 { path = path[..hash] }
+	if len(path) == 0 || path[0] == '?' { path = "/${path}" }
+	if find(path, " ") >= 0 { path = replace(path, " ", "%20") }
+	if find(auth, "@") >= 0 { fail "bad URL '${url}': user information is not supported" }
+	host := auth
+	port_text := ""
+	if starts_with(auth, "[") {
+		close := find(auth, "]")
+		if close < 0 { fail "bad URL '${url}'" }
+		host = auth[..close + 1]
+		if close + 1 < len(auth) {
+			if auth[close + 1] != ':' { fail "bad URL '${url}'" }
+			port_text = auth[close + 2..]
+		}
+	} else {
+		colon := find(auth, ":")
+		if colon >= 0 {
+			host = auth[..colon]
+			port_text = auth[colon + 1..]
+		}
+	}
+	if len(host) == 0 { fail "bad URL '${url}': no host" }
+	authority := host
+	if len(port_text) > 0 {
+		port = parse_int(port_text) catch e { fail "bad URL '${url}': bad port" }
+		if port <= 0 || port > 65535 { fail "bad URL '${url}': bad port" }
+		authority = "${host}:${port}"
+	}
+	return HttpTarget{secure: secure, host: lower(host), port: port, path: path, authority: authority}
+}
+
+// The addresses of a host, looked up again after a minute.
+fn __hc_resolve(t HttpTarget) [][]byte {
+	if __http_names == none { __http_names = make(map[str]HttpAddrs) }
+	names := __http_names or make(map[str]HttpAddrs)
+	key := "${t.host} ${t.port}"
+	now := time_ms()
+	if has(names, key) {
+		e := names[key]
+		if now - e.at < 60000 { return e.addrs }
+	}
+	addrs := __os_resolve(t.host, t.port)
+	if len(addrs) > 0 { names[key] = HttpAddrs{at: now, addrs: addrs} }
+	return addrs
+}
+
+// Opens a new connection, with TLS for https.
+fn __hc_connect(t HttpTarget, key str) !HttpConn {
+	addrs := __hc_resolve(t)
+	if len(addrs) == 0 { fail "cannot resolve host ${t.host}" }
+	limit := __hc_limit()
+	wait := limit
+	if wait == 0 { wait = 120000 }
+	sock := -1
+	timed := false
+	for a in addrs {
+		sock = __os_connect(a, wait)
+		if sock >= 0 { break }
+		if sock == -2 { timed = true }
+	}
+	if sock < 0 {
+		if names := __http_names { delete(names, "${t.host} ${t.port}") }
+		if timed { fail "timed out connecting to ${t.host}:${t.port}" }
+		fail "cannot connect to ${t.host}:${t.port}"
+	}
+	__os_sock_timeout(sock, limit)
+	c := HttpConn{key: key, sock: sock, secure: t.secure, tls: __tls_none(), buf: make([]byte, 0)}
+	if t.secure {
+		name := t.host
+		if starts_with(name, "[") { name = name[1..len(name) - 1] }
+		c.tls = __tls_open(sock, name) catch e {
+			__os_sock_close(sock)
+			fail e
+		}
+	}
+	return c
+}
+
+fn __hc_close(c HttpConn) {
+	if c.secure { __tls_close(c.tls, c.sock) }
+	__os_sock_close(c.sock)
+}
+
+// An idle connection to key from the pool, or a new one.
+fn __hc_take(t HttpTarget, key str) !HttpConn {
+	pool := __hc_pool()
+	for i, c in pool {
+		if c.key == key {
+			remove(pool, i)
+			return c
+		}
+	}
+	return __hc_connect(t, key)
+}
+
+fn __hc_pool() []HttpConn {
+	if have := __http_pool { return have }
+	pool := make([]HttpConn, 0)
+	__http_pool = pool
+	return pool
+}
+
+// Keeps a connection for the next request to the same place. At most 16 stay open.
+fn __hc_park(c HttpConn) {
+	pool := __hc_pool()
+	if len(pool) >= 16 {
+		__hc_close(pool[0])
+		remove(pool, 0)
+	}
+	append(pool, c)
+}
+
+// Closes the idle connections. The test runner calls it before counting live objects.
+fn __cleanup_http() {
+	if pool := __http_pool {
+		for c in pool { __hc_close(c) }
+	}
+	__http_pool = none
+	__http_names = none
+}
+
+// Receives more bytes into c.buf. Returns the count, 0 at the end, negative on failure.
+fn __hc_more(c HttpConn) int {
+	if c.secure { return __tls_recv(c.tls, c.sock, c.buf) }
+	return __recv_into(c.sock, c.buf, 65536)
+}
+
+fn __hc_send(c HttpConn, data str) bool {
+	if c.secure { return __tls_send(c.tls, c.sock, data) }
+	return __send_raw(c.sock, __buf(__addr(data)), len(data))
+}
+
+// The request as one buffer: request line, headers, then the body.
+fn __hc_request(method str, t HttpTarget, headers map[str]str, body str) str {
+	out := make([]byte, 0)
+	__pushs(out, method)
+	__pushs(out, " ")
+	__pushs(out, t.path)
+	__pushs(out, " HTTP/1.1\r\n")
+	if !has(headers, "host") {
+		__pushs(out, "Host: ")
+		__pushs(out, t.authority)
+		__pushs(out, "\r\n")
+	}
+	if !has(headers, "user-agent") { __pushs(out, "User-Agent: lychee\r\n") }
+	if !has(headers, "accept") { __pushs(out, "Accept: */*\r\n") }
+	if !has(headers, "content-length") && (len(body) > 0 || method == "POST" || method == "PUT" || method == "PATCH") {
+		__pushs(out, "Content-Length: ${len(body)}\r\n")
+	}
+	for k, v in headers {
+		__pushs(out, k)
+		__pushs(out, ": ")
+		__pushs(out, v)
+		__pushs(out, "\r\n")
+	}
+	__pushs(out, "\r\n")
+	__pushs(out, body)
+	return __as_str(out)
+}
+
+// Waits until c.buf holds at least n bytes from c.pos on. Fails on the end or a timeout.
+fn __hc_need(c HttpConn, n int, host str) ! {
+	while len(c.buf) - c.pos < n {
+		k := __hc_more(c)
+		if k == -2 { fail "timed out waiting for ${host}" }
+		if k <= 0 { fail "connection closed by ${host}" }
+	}
+}
+
+// Index of the next CRLF at or after c.pos, reading more as needed. Fails on the end.
+fn __hc_line(c HttpConn, host str) !int {
+	from := c.pos
+	while true {
+		i := find_from(__as_str(c.buf), "\r\n", from)
+		if i >= 0 { return i }
+		if len(c.buf) - c.pos > 65536 { fail "bad response from ${host}: line too long" }
+		from = max(c.pos, len(c.buf) - 1)
+		k := __hc_more(c)
+		if k == -2 { fail "timed out waiting for ${host}" }
+		if k <= 0 { fail "connection closed by ${host}" }
+	}
+	return -1
+}
+
+// Reads a body of exactly n bytes. The bytes go straight into the result.
+fn __hc_body_len(c HttpConn, n int, host str) !str {
+	have := min(len(c.buf) - c.pos, n)
+	if have == n {
+		body := __as_str(c.buf)[c.pos..c.pos + n]
+		c.pos += n
+		return body
+	}
+	body := make([]byte, have)
+	__copy(__buf(__addr(body)), __buf(__addr(c.buf)) + c.pos, have)
+	c.pos += have
+	while len(body) < n {
+		k := 0
+		if c.secure {
+			k = __tls_recv(c.tls, c.sock, body)
+		} else {
+			k = __recv_into(c.sock, body, min(n - len(body), 1048576))
+		}
+		if k == -2 { fail "timed out waiting for ${host}" }
+		if k <= 0 { fail "connection closed by ${host}" }
+	}
+	// TLS may deliver bytes past the body: they belong to the next response.
+	if len(body) > n {
+		extra := __as_str(body)[n..]
+		__hc_reset(c)
+		__pushs(c.buf, extra)
+		return __as_str(body)[..n]
+	}
+	return __as_str(body)
+}
+
+// Reads a chunked body.
+fn __hc_body_chunked(c HttpConn, host str) !str {
+	body := make([]byte, 0)
+	while true {
+		e := __hc_line(c, host)?
+		line := __as_str(c.buf)[c.pos..e]
+		semi := find(line, ";")
+		if semi >= 0 { line = line[..semi] }
+		size := 0
+		digits := 0
+		for ch in trim(line) {
+			v := __hc_hex(ch)
+			if v < 0 || digits >= 15 { fail "bad response from ${host}: bad chunk size" }
+			size = size * 16 + v
+			digits += 1
+		}
+		if digits == 0 { fail "bad response from ${host}: bad chunk size" }
+		c.pos = e + 2
+		if size == 0 { break }
+		__hc_need(c, size + 2, host)?
+		b := __addr(body)
+		if len(body) + size > __ld(b + 8) { __grow(b, 1, max(len(body) * 2, len(body) + size)) }
+		__copy(__ld(b + 16) + len(body), __buf(__addr(c.buf)) + c.pos, size)
+		__st(b, len(body) + size)
+		c.pos += size + 2
+	}
+	// Trailer fields, up to the empty line.
+	while true {
+		e := __hc_line(c, host)?
+		empty := e == c.pos
+		c.pos = e + 2
+		if empty { break }
+	}
+	return __as_str(body)
+}
+
+fn __hc_hex(c int) int {
+	if c >= 48 && c <= 57 { return c - 48 }
+	if c >= 97 && c <= 102 { return c - 87 }
+	if c >= 65 && c <= 70 { return c - 55 }
+	return -1
+}
+
+// Drops the bytes before c.pos.
+fn __hc_reset(c HttpConn) {
+	rest := __as_str(c.buf)[c.pos..]
+	c.buf = make([]byte, 0)
+	c.pos = 0
+	if len(rest) > 0 { __pushs(c.buf, rest) }
+}
+
+// Reads one response. When the connection cannot be used again, the headers of the
+// result say "connection: close".
+fn __hc_response(c HttpConn, method str, host str) !Response {
+	headers := make(map[str]str)
+	status := 0
+	ver := ""
+	while true {
+		e := __hc_line(c, host)?
+		line := __as_str(c.buf)[c.pos..e]
+		c.pos = e + 2
+		if !starts_with(line, "HTTP/") || len(line) < 12 { fail "bad response from ${host}" }
+		ver = line[5..8]
+		status = parse_int(line[9..12]) catch err { fail "bad response from ${host}" }
+		headers = make(map[str]str)
+		while true {
+			h := __hc_line(c, host)?
+			if h == c.pos {
+				c.pos = h + 2
+				break
+			}
+			field := __as_str(c.buf)[c.pos..h]
+			c.pos = h + 2
+			colon := find(field, ":")
+			if colon <= 0 { continue }
+			name := lower(trim(field[..colon]))
+			value := trim(field[colon + 1..])
+			if has(headers, name) {
+				headers[name] = "${headers[name]}, ${value}"
+			} else {
+				headers[name] = value
+			}
+		}
+		// 1xx answers come before the real one: 100 Continue, 103 Early Hints.
+		if status < 100 || status >= 200 || status == 101 { break }
+	}
+	conn := lower(headers["connection"] or "")
+	close := find(conn, "close") >= 0 || (ver == "1.0" && find(conn, "keep-alive") < 0)
+	body := ""
+	te := lower(headers["transfer-encoding"] or "")
+	if method == "HEAD" || status == 204 || status == 304 || (status >= 100 && status < 200) {
+		body = ""
+	} else if find(te, "chunked") >= 0 {
+		body = __hc_body_chunked(c, host)?
+	} else if has(headers, "content-length") {
+		n := parse_int(trim(headers["content-length"])) catch err { fail "bad response from ${host}: bad content-length" }
+		if n < 0 { fail "bad response from ${host}: bad content-length" }
+		body = __hc_body_len(c, n, host)?
+	} else {
+		// No length: the body runs to the end of the connection.
+		while true {
+			k := __hc_more(c)
+			if k == -2 { fail "timed out waiting for ${host}" }
+			if k <= 0 { break }
+		}
+		body = __as_str(c.buf)[c.pos..]
+		c.pos = len(c.buf)
+		close = true
+	}
+	if close { headers["connection"] = "close" }
+	return Response{status: status, body: body, headers: headers}
+}
+
+// One request and its response on a pooled or new connection, without redirects.
+fn __hc_once(method str, t HttpTarget, headers map[str]str, body str) !Response {
+	key := "${t.secure} ${t.host} ${t.port}"
+	req := __hc_request(method, t, headers, body)
+	attempt := 0
+	while true {
+		attempt += 1
+		c := __hc_take(t, key)?
+		reused := c.used > 0
+		if !__hc_send(c, req) {
+			__hc_close(c)
+			if reused && attempt == 1 { continue }
+			fail "connection to ${t.host} failed while sending"
+		}
+		got := len(c.buf)
+		res := __hc_response(c, method, t.host) catch e {
+			// A kept connection that the server had closed: try once more on a new one.
+			again := reused && attempt == 1 && len(c.buf) == got && c.pos == 0
+			__hc_close(c)
+			if again { continue }
+			fail e
+		}
+		c.used += 1
+		if (res.headers["connection"] or "") == "close" {
+			__hc_close(c)
+		} else {
+			if c.pos > 0 { __hc_reset(c) }
+			__hc_park(c)
+		}
+		return res
+	}
+	fail "unreachable"
+}
+
+// The URL that a Location header points to, seen from the current one.
+fn __hc_join(t HttpTarget, loc str) str {
+	if find(loc, "://") > 0 { return loc }
+	scheme := "http"
+	if t.secure { scheme = "https" }
+	if starts_with(loc, "//") { return "${scheme}:${loc}" }
+	base := "${scheme}://${t.authority}"
+	if starts_with(loc, "/") { return "${base}${loc}" }
+	dir := t.path
+	q := find(dir, "?")
+	if q >= 0 { dir = dir[..q] }
+	slash := len(dir) - 1
+	while slash > 0 && dir[slash] != '/' { slash -= 1 }
+	return "${base}${dir[..slash + 1]}${loc}"
+}
+
+fn __hc_fetch(method str, url str, headers map[str]str, body str) !Response {
+	hs := make(map[str]str)
+	for k, v in headers { hs[lower(k)] = v }
+	t := __hc_parse(url)?
+	hops := 0
+	while true {
+		res := __hc_once(method, t, hs, body)?
+		s := res.status
+		loc := res.headers["location"] or ""
+		if (s != 301 && s != 302 && s != 303 && s != 307 && s != 308) || loc == "" { return res }
+		hops += 1
+		if hops > 10 { fail "too many redirects, last to ${loc}" }
+		if s == 303 || ((s == 301 || s == 302) && method == "POST") {
+			if method != "HEAD" { method = "GET" }
+			body = ""
+			delete(hs, "content-type")
+			delete(hs, "content-length")
+		}
+		next := __hc_parse(__hc_join(t, loc))?
+		if next.host != t.host || next.port != t.port || next.secure != t.secure {
+			delete(hs, "authorization")
+			delete(hs, "cookie")
+		}
+		t = next
+	}
+	return Response{}
+}

@@ -249,3 +249,305 @@ fn __os_shutdown(s int) {
 fn __os_sock_close(s int) {
 	__closesocket(s)
 }
+
+// ---- network client, used by std/http_client ----
+
+extern "ws2_32.dll" "connect" fn __connect(s int, addr ptr, n int) i32
+extern "ws2_32.dll" "getaddrinfo" fn __getaddrinfo(node ptr, service int, hints ptr, res ptr) i32
+extern "ws2_32.dll" "freeaddrinfo" fn __freeaddrinfo(ai int)
+extern "ws2_32.dll" "setsockopt" fn __setsockopt(s int, level int, opt int, val ptr, n int) i32
+extern "ws2_32.dll" "getsockopt" fn __getsockopt(s int, level int, opt int, val ptr, n ptr) i32
+extern "ws2_32.dll" "ioctlsocket" fn __ioctlsocket(s int, cmd int, arg ptr) i32
+extern "ws2_32.dll" "select" fn __select(n int, r int, w ptr, e ptr, t ptr) i32
+
+global __net_ready int
+
+// Addresses of a host name or a literal address, each a sockaddr with the port set.
+// IPv4 addresses come first. Empty when the name cannot be resolved.
+fn __os_resolve(host str, port int) [][]byte {
+	out := make([][]byte, 0)
+	if __net_ready == 0 {
+		if !__os_net_start() { return out }
+		__net_ready = 1
+	}
+	if starts_with(host, "[") && ends_with(host, "]") { host = host[1..len(host) - 1] }
+	// A dotted IPv4 address needs no lookup; getaddrinfo can take a timer tick even for it.
+	parts := split(host, ".")
+	if len(parts) == 4 {
+		a := make([]byte, 16)
+		a[0] = 2
+		a[2] = byte(port >> 8)
+		a[3] = byte(port)
+		ok := true
+		for i, p in parts {
+			v := parse_int(p) or -1
+			if v < 0 || v > 255 || len(p) == 0 || len(p) > 3 || p[0] == '-' || p[0] == '+' { ok = false } else { a[4 + i] = byte(v) }
+		}
+		if ok {
+			append(out, a)
+			return out
+		}
+	}
+	hints := make([]byte, 48)
+	hints[8] = 1
+	res := make([]int, 1)
+	if __getaddrinfo(host, 0, hints, res) != 0 { return out }
+	six := make([][]byte, 0)
+	ai := res[0]
+	while ai != 0 {
+		fam := __ld(ai + 4) & 0xFFFFFFFF
+		n := __ld(ai + 16)
+		p := __ld(ai + 32)
+		if (fam == 2 || fam == 23) && p != 0 && n <= 128 {
+			a := make([]byte, n)
+			__copy(__buf(__addr(a)), p, n)
+			a[2] = byte(port >> 8)
+			a[3] = byte(port)
+			if fam == 2 { append(out, a) } else { append(six, a) }
+		}
+		ai = __ld(ai + 40)
+	}
+	__freeaddrinfo(res[0])
+	for a in six { append(out, a) }
+	return out
+}
+
+// A TCP connection to the address, or -1 when it is refused or fails, -2 after timeout_ms.
+fn __os_connect(addr []byte, timeout_ms int) int {
+	fam := addr[0] | (addr[1] << 8)
+	s := __socket(fam, 1, 6)
+	if s == -1 { return -1 }
+	mode := make([]int, 1)
+	mode[0] = 1
+	// FIONBIO: connect without blocking, then wait for it with a limit. A connection to
+	// this machine (127.x.x.x) is made blocking: it cannot hang, and waiting for it with
+	// select often costs a timer tick of 15 ms on Windows.
+	if fam != 2 || addr[4] != 127 {
+		__ioctlsocket(s, 2147772030, mode)
+	} else {
+		// TCP_MAXRTMS bounds the retries of the handshake, which Windows repeats even on
+		// a refusal.
+		lim := make([]int, 1)
+		lim[0] = min(timeout_ms, 1000)
+		__setsockopt(s, 6, 14, lim, 4)
+	}
+	r := __connect(s, addr, len(addr))
+	if r != 0 {
+		w := make([]int, 65)
+		e := make([]int, 65)
+		w[0] = 1
+		w[1] = s
+		e[0] = 1
+		e[1] = s
+		tv := make([]byte, 8)
+		__st32(tv, 0, timeout_ms / 1000)
+		__st32(tv, 4, timeout_ms % 1000 * 1000)
+		k := __select(0, 0, w, e, tv)
+		if k <= 0 || w[0] == 0 {
+			__closesocket(s)
+			if k == 0 { return -2 }
+			return -1
+		}
+		err := make([]int, 1)
+		n := make([]int, 1)
+		n[0] = 4
+		__getsockopt(s, 65535, 4103, err, n)
+		if err[0] & 0xFFFFFFFF != 0 {
+			__closesocket(s)
+			return -1
+		}
+	}
+	mode[0] = 0
+	__ioctlsocket(s, 2147772030, mode)
+	// TCP_NODELAY: a request leaves at once instead of waiting for more data.
+	one := make([]int, 1)
+	one[0] = 1
+	__setsockopt(s, 6, 1, one, 4)
+	return s
+}
+
+// Limits how long one receive or send may wait, in milliseconds; 0 waits for ever.
+fn __os_sock_timeout(s int, ms int) {
+	v := make([]int, 1)
+	v[0] = ms
+	__setsockopt(s, 65535, 4102, v, 4)
+	__setsockopt(s, 65535, 4101, v, 4)
+}
+
+// The error of the last failed receive was its time limit.
+fn __os_timed_out(r int) bool {
+	return __wsa_err() == 10060
+}
+
+extern "ws2_32.dll" "WSAGetLastError" fn __wsa_err() i32
+
+// Stores the low 32 bits of v at byte offset at of b, little-endian.
+fn __st32(b []byte, at int, v int) {
+	b[at] = byte(v)
+	b[at + 1] = byte(v >> 8)
+	b[at + 2] = byte(v >> 16)
+	b[at + 3] = byte(v >> 24)
+}
+
+// ---- other programs, used by run, spawn, wait and kill ----
+
+extern "kernel32.dll" "CreatePipe" fn __create_pipe(r ptr, w ptr, sa ptr, size int) int
+extern "kernel32.dll" "SetHandleInformation" fn __set_hinfo(h int, mask int, flags int) int
+extern "kernel32.dll" "CreateProcessA" fn __create_process(app int, cmd ptr, pa int, ta int, inherit int, flags int, env int, dir int, si ptr, pi ptr) int
+extern "kernel32.dll" "PeekNamedPipe" fn __peek_pipe(h int, buf int, n int, got int, avail ptr, left int) int
+extern "kernel32.dll" "WaitForSingleObject" fn __wait_one(h int, ms int) i32
+extern "kernel32.dll" "GetExitCodeProcess" fn __exit_code(h int, code ptr) int
+extern "kernel32.dll" "ResumeThread" fn __resume(h int) i32
+extern "kernel32.dll" "CreateJobObjectA" fn __create_job(sa int, name int) int
+extern "kernel32.dll" "AssignProcessToJobObject" fn __job_assign(job int, proc int) int
+extern "kernel32.dll" "TerminateJobObject" fn __job_kill(job int, code int) int
+extern "kernel32.dll" "SetInformationJobObject" fn __job_limit(job int, class int, info ptr, n int) int
+extern "kernel32.dll" "GetModuleFileNameA" fn __module_name(m int, buf ptr, n int) int
+
+// Starts cmd /c with the given standard handles (0 inherits). Fills pi: process, thread.
+fn __start(cmd str, sin int, sout int, serr int, flags int, pi []int) bool {
+	line := bytes("cmd.exe /d /s /c \"${cmd}\"")
+	si := make([]int, 13)
+	si[0] = 104
+	if sin != 0 {
+		// STARTF_USESTDHANDLES in dwFlags, the upper half of the eighth word.
+		si[7] = 256 << 32
+		si[10] = sin
+		si[11] = sout
+		si[12] = serr
+	}
+	return __create_process(0, line, 0, 0, 1, flags, 0, 0, si, pi) != 0
+}
+
+// A pipe whose end for this process is not inherited. Returns read and write handles.
+fn __pipe(size int, ours_is_read bool) []int {
+	r := make([]int, 1)
+	w := make([]int, 1)
+	sa := make([]int, 3)
+	sa[0] = 24
+	sa[2] = 1
+	if __create_pipe(r, w, sa, size) == 0 { return [] }
+	if ours_is_read { __set_hinfo(r[0], 1, 0) } else { __set_hinfo(w[0], 1, 0) }
+	return [r[0], w[0]]
+}
+
+// Moves what a pipe holds into out. Returns -1 when the pipe is closed, else the count.
+fn __drain(h int, out []byte) int {
+	avail := make([]int, 1)
+	if __peek_pipe(h, 0, 0, 0, avail, 0) == 0 { return -1 }
+	n := avail[0] & 0xFFFFFFFF
+	if n == 0 { return 0 }
+	b := __addr(out)
+	have := __ld(b)
+	if have + n > __ld(b + 8) { __grow(b, 1, max(have * 2, have + n)) }
+	got := __scratch()
+	if __read_file(h, __ld(b + 16) + have, n, got, 0) == 0 { return -1 }
+	k := __ld(got) & 0xFFFFFFFF
+	__st(b, have + k)
+	return k
+}
+
+// Runs cmd through the shell with input on its standard input, collecting its two outputs.
+// Returns the exit code, or -1 when the program cannot be started.
+fn __os_run(cmd str, input str, out []byte, err []byte) int {
+	pin := __pipe(len(input) + 4096, false)
+	pout := __pipe(1048576, true)
+	perr := __pipe(1048576, true)
+	if len(pin) == 0 || len(pout) == 0 || len(perr) == 0 { return -1 }
+	pi := make([]int, 3)
+	// CREATE_NO_WINDOW
+	ok := __start(cmd, pin[0], pout[1], perr[1], 134217728, pi)
+	__close_handle(pin[0])
+	__close_handle(pout[1])
+	__close_handle(perr[1])
+	if !ok {
+		__close_handle(pin[1])
+		__close_handle(pout[0])
+		__close_handle(perr[0])
+		return -1
+	}
+	__close_handle(pi[1])
+	if len(input) > 0 { WriteFile(pin[1], input, len(input), __scratch(), 0) }
+	__close_handle(pin[1])
+	open_out := true
+	open_err := true
+	exited := false
+	while open_out || open_err {
+		moved := 0
+		if open_out {
+			k := __drain(pout[0], out)
+			if k < 0 { open_out = false } else { moved += k }
+		}
+		if open_err {
+			k := __drain(perr[0], err)
+			if k < 0 { open_err = false } else { moved += k }
+		}
+		if moved == 0 {
+			// After the exit, what is left in the pipes is read once more; a program it
+			// started may keep them open.
+			if exited { break }
+			if __wait_one(pi[0], 1) == 0 { exited = true }
+		}
+	}
+	__wait_one(pi[0], -1)
+	code := make([]int, 1)
+	__exit_code(pi[0], code)
+	__close_handle(pi[0])
+	__close_handle(pout[0])
+	__close_handle(perr[0])
+	return code[0] & 0xFFFFFFFF
+}
+
+// Starts cmd through the shell with this program's standard handles. Returns a handle for
+// __os_wait and __os_kill, or -1. The program and what it starts share a job object that
+// ends them all when this program ends and its handle closes.
+fn __os_spawn(cmd str) int {
+	pi := make([]int, 3)
+	// CREATE_SUSPENDED until it is in the job.
+	if !__start(cmd, 0, 0, 0, 4, pi) { return -1 }
+	job := __create_job(0, 0)
+	if job != 0 {
+		// JOBOBJECT_EXTENDED_LIMIT_INFORMATION with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
+		info := make([]int, 18)
+		info[2] = 8192
+		__job_limit(job, 9, info, 144)
+		__job_assign(job, pi[0])
+	}
+	__resume(pi[1])
+	__close_handle(pi[1])
+	return (job << 32) | pi[0]
+}
+
+// Waits for a started program to end and returns its exit code.
+fn __os_wait(p int) int {
+	h := p & 0xFFFFFFFF
+	__wait_one(h, -1)
+	code := make([]int, 1)
+	__exit_code(h, code)
+	return code[0] & 0xFFFFFFFF
+}
+
+// Ends a started program and whatever it started.
+fn __os_kill(p int) {
+	job := p >> 32
+	h := p & 0xFFFFFFFF
+	if job != 0 { __job_kill(job, 1) }
+	__wait_one(h, 5000)
+}
+
+// Path of this program's executable file.
+fn __os_exe() str {
+	buf := make([]byte, 1024)
+	n := __module_name(0, buf, 1024)
+	return str(buf)[..n]
+}
+
+// ---- secure random bytes, used by std/crypto ----
+
+extern "bcrypt.dll" "BCryptGenRandom" fn __gen_random(alg int, buf int, n int, flags int) i32
+
+// Fills n bytes at p from the system generator. False on failure.
+fn __os_random(p int, n int) bool {
+	// BCRYPT_USE_SYSTEM_PREFERRED_RNG
+	return __gen_random(0, p, n, 2) == 0
+}

@@ -1,0 +1,499 @@
+// TLS 1.3 client for std/http_client on Linux, written in Lychee (RFC 8446). Loaded as
+// std/tls when building for Linux. Key exchange X25519; ciphers TLS_CHACHA20_POLY1305_SHA256
+// and TLS_AES_128_GCM_SHA256; the server's chain is checked against the system's roots
+// (/etc/ssl/certs and the other usual places, or the file named by SSL_CERT_FILE), with
+// the host name and the validity dates.
+
+import "std/crypto"
+import "std/x509"
+
+struct TlsState {
+	on bool
+	host str
+	// 0x1301 (AES-128-GCM) or 0x1303 (ChaCha20-Poly1305).
+	suite int
+	wsecret []byte
+	wkey []byte
+	wiv []byte
+	wseq int
+	wg ?GcmKey
+	rsecret []byte
+	rkey []byte
+	riv []byte
+	rseq int
+	rg ?GcmKey
+	// Received bytes from epos on, not yet taken as records.
+	enc []byte
+	epos int
+	// Handshake bytes waiting for the rest of their message.
+	hs []byte
+}
+
+global __tls_roots ?[]X509Cert
+
+fn __tls_none() TlsState {
+	return TlsState{}
+}
+
+// The trusted roots, read once from the system's bundle.
+fn __tls_trusted() []X509Cert {
+	if have := __tls_roots { return have }
+	roots := make([]X509Cert, 0)
+	files := ["/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/ca-bundle.pem", "/etc/pki/ca-trust/extracted/pem/tls-ca-bundle.pem", "/etc/ssl/cert.pem"]
+	if f := env("SSL_CERT_FILE") { files = [f] }
+	for f in files {
+		text := __small_file_any(f)
+		if len(text) == 0 { continue }
+		for der in pem_certificates(text) {
+			c := x509_parse(der) catch e { continue }
+			append(roots, c)
+		}
+		break
+	}
+	__tls_roots = roots
+	return roots
+}
+
+// A whole file, or "" when it cannot be read.
+fn __small_file_any(path str) str {
+	fd := __os_open(path, 0)
+	if fd == -1 { return "" }
+	out := make([]byte, 0)
+	while true {
+		k := __read_into(fd, out, 65536)
+		if k <= 0 { break }
+	}
+	__os_close(fd)
+	return __as_str(out)
+}
+
+fn __cleanup_tls() {
+	__tls_roots = none
+}
+
+// ---- key schedule (SHA-256) ----
+
+fn __tls_label(secret []byte, label str, ctx []byte, n int) []byte {
+	info := make([]byte, 0)
+	append(info, byte(n >> 8))
+	append(info, byte(n & 255))
+	append(info, byte(6 + len(label)))
+	__pushs(info, "tls13 ")
+	__pushs(info, label)
+	append(info, byte(len(ctx)))
+	for b in ctx { append(info, b) }
+	return hkdf_expand(secret, info, n)
+}
+
+// Installs traffic keys from a secret, for writing or for reading.
+fn __tls_keys(t TlsState, secret []byte, write bool) {
+	klen := 32
+	if t.suite == 0x1301 { klen = 16 }
+	key := __tls_label(secret, "key", [], klen)
+	iv := __tls_label(secret, "iv", [], 12)
+	if write {
+		t.wsecret = secret
+		t.wkey = key
+		t.wiv = iv
+		t.wseq = 0
+		if t.suite == 0x1301 { t.wg = __gcm_key(key) }
+	} else {
+		t.rsecret = secret
+		t.rkey = key
+		t.riv = iv
+		t.rseq = 0
+		if t.suite == 0x1301 { t.rg = __gcm_key(key) }
+	}
+}
+
+fn __tls_nonce(iv []byte, seq int) []byte {
+	n := iv[..]
+	for i in 0..8 { n[11 - i] = byte(n[11 - i] ^ ((seq >> (8 * i)) & 255)) }
+	return n
+}
+
+// ---- records ----
+
+fn __tls_put(out []byte, v int, n int) {
+	i := n - 1
+	while i >= 0 {
+		append(out, byte((v >> (8 * i)) & 255))
+		i -= 1
+	}
+}
+
+// Sends one record of a type, encrypted when keys are set.
+fn __tls_write(t TlsState, sock int, kind int, data []byte) bool {
+	if len(t.wkey) == 0 {
+		rec := make([]byte, 0)
+		append(rec, byte(kind))
+		__tls_put(rec, 0x0303, 2)
+		__tls_put(rec, len(data), 2)
+		for b in data { append(rec, b) }
+		return __send_raw(sock, __buf(__addr(rec)), len(rec))
+	}
+	inner := make([]byte, len(data) + 1)
+	__copy(__buf(__addr(inner)), __buf(__addr(data)), len(data))
+	inner[len(data)] = byte(kind)
+	aad := make([]byte, 0)
+	append(aad, 23)
+	__tls_put(aad, 0x0303, 2)
+	__tls_put(aad, len(inner) + 16, 2)
+	nonce := __tls_nonce(t.wiv, t.wseq)
+	t.wseq += 1
+	var sealed []byte = []
+	if g := t.wg {
+		sealed = __gcm_seal(g, nonce, aad, inner)
+	} else {
+		sealed = chacha20_poly1305_seal(t.wkey, nonce, aad, inner)
+	}
+	rec := make([]byte, 5 + len(sealed))
+	__copy(__buf(__addr(rec)), __buf(__addr(aad)), 5)
+	__copy(__buf(__addr(rec)) + 5, __buf(__addr(sealed)), len(sealed))
+	return __send_raw(sock, __buf(__addr(rec)), len(rec))
+}
+
+// Waits for a whole record in t.enc. Returns its type, 0 when the connection ended,
+// -1 on failure, -2 when the time limit passed. The content is t.enc[t.epos + 5..] for
+// the length in the header.
+fn __tls_next(t TlsState, sock int) int {
+	while true {
+		have := len(t.enc) - t.epos
+		if have >= 5 {
+			n := t.enc[t.epos + 3] * 256 + t.enc[t.epos + 4]
+			if n > 18432 { return -1 }
+			if have >= 5 + n { return t.enc[t.epos] }
+		}
+		if t.epos > 0 && t.epos == len(t.enc) {
+			__fill(__buf(__addr(t.enc)), len(t.enc), 0)
+			__st(__addr(t.enc), 0)
+			t.epos = 0
+		}
+		k := __recv_into(sock, t.enc, 32768)
+		if k <= 0 { return k }
+	}
+	return -1
+}
+
+// Takes the record __tls_next found and decrypts it when keys are set. Sets kind[0] to
+// the content type. Fails when it does not authenticate.
+fn __tls_take(t TlsState, kind []int) ![]byte {
+	at := t.epos
+	n := t.enc[at + 3] * 256 + t.enc[at + 4]
+	outer := t.enc[at]
+	body := t.enc[at + 5..at + 5 + n]
+	aad := t.enc[at..at + 5]
+	t.epos = at + 5 + n
+	kind[0] = outer
+	if len(t.rkey) == 0 || outer == 20 { return body }
+	if outer != 23 { fail "unexpected record" }
+	nonce := __tls_nonce(t.riv, t.rseq)
+	t.rseq += 1
+	var plain []byte = []
+	if g := t.rg {
+		plain = __gcm_open(g, nonce, aad, body)?
+	} else {
+		plain = chacha20_poly1305_open(t.rkey, nonce, aad, body)?
+	}
+	// The real type is the last byte that is not zero padding.
+	end := len(plain)
+	while end > 0 && plain[end - 1] == 0 { end -= 1 }
+	if end == 0 { fail "empty record" }
+	kind[0] = plain[end - 1]
+	if end - 1 < len(plain) {
+		__st(__addr(plain), end - 1)
+		__fill(__buf(__addr(plain)) + end - 1, len(plain) - end + 1, 0)
+	}
+	return plain
+}
+
+// The next complete handshake message (header included), reading records as needed.
+fn __tls_message(t TlsState, sock int) ![]byte {
+	kind := make([]int, 1)
+	while true {
+		if len(t.hs) >= 4 {
+			n := (t.hs[1] << 16) | (t.hs[2] << 8) | t.hs[3]
+			if len(t.hs) >= 4 + n {
+				msg := t.hs[..4 + n]
+				t.hs = t.hs[4 + n..]
+				return msg
+			}
+		}
+		r := __tls_next(t, sock)
+		if r == -2 { fail "timed out" }
+		if r <= 0 { fail "connection closed during the handshake" }
+		data := __tls_take(t, kind) catch e { fail "the server sent an invalid message" }
+		if kind[0] == 20 { continue }
+		if kind[0] == 21 {
+			if len(data) >= 2 && (data[1] == 40 || data[1] == 70 || data[1] == 71) { fail "no TLS version or cipher in common" }
+			if len(data) >= 2 { fail "the server sent alert ${data[1]}" }
+			fail "the server sent an alert"
+		}
+		if kind[0] != 22 { fail "the server sent an invalid message" }
+		for b in data { append(t.hs, b) }
+	}
+	fail "unreachable"
+}
+
+// ---- handshake ----
+
+fn __tls_hello(host str, random []byte, pub []byte) []byte {
+	b := make([]byte, 0)
+	__tls_put(b, 0x0303, 2)
+	for x in random { append(b, x) }
+	// A session id of 32 bytes, as middleboxes expect.
+	append(b, 32)
+	for x in random_bytes(32) { append(b, x) }
+	__tls_put(b, 4, 2)
+	__tls_put(b, 0x1303, 2)
+	__tls_put(b, 0x1301, 2)
+	append(b, 1)
+	append(b, 0)
+	ext := make([]byte, 0)
+	if len(__ip4_bytes(host)) != 4 && find(host, ":") < 0 {
+		__tls_put(ext, 0, 2)
+		__tls_put(ext, len(host) + 5, 2)
+		__tls_put(ext, len(host) + 3, 2)
+		append(ext, 0)
+		__tls_put(ext, len(host), 2)
+		__pushs(ext, host)
+	}
+	// supported_groups: x25519.
+	for v in [0x000a, 4, 2, 0x001d] { __tls_put(ext, v, 2) }
+	// signature_algorithms.
+	sigs := [0x0403, 0x0503, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601]
+	__tls_put(ext, 0x000d, 2)
+	__tls_put(ext, len(sigs) * 2 + 2, 2)
+	__tls_put(ext, len(sigs) * 2, 2)
+	for v in sigs { __tls_put(ext, v, 2) }
+	// supported_versions: TLS 1.3 only.
+	__tls_put(ext, 0x002b, 2)
+	__tls_put(ext, 3, 2)
+	append(ext, 2)
+	__tls_put(ext, 0x0304, 2)
+	// key_share: x25519.
+	__tls_put(ext, 0x0033, 2)
+	__tls_put(ext, 38, 2)
+	__tls_put(ext, 36, 2)
+	__tls_put(ext, 0x001d, 2)
+	__tls_put(ext, 32, 2)
+	for x in pub { append(ext, x) }
+	// ALPN: http/1.1.
+	__tls_put(ext, 0x0010, 2)
+	__tls_put(ext, 11, 2)
+	__tls_put(ext, 9, 2)
+	append(ext, 8)
+	__pushs(ext, "http/1.1")
+	__tls_put(b, len(ext), 2)
+	for x in ext { append(b, x) }
+	msg := make([]byte, 0)
+	append(msg, 1)
+	__tls_put(msg, len(b), 3)
+	for x in b { append(msg, x) }
+	return msg
+}
+
+fn __u16(b []byte, at int) int {
+	return b[at] * 256 + b[at + 1]
+}
+
+// The suite and the server's X25519 key from a ServerHello; fails on anything else.
+fn __tls_server_hello(t TlsState, m []byte) ![]byte {
+	if m[0] != 2 || len(m) < 44 { fail "the server sent an invalid message" }
+	// The random of a HelloRetryRequest is this fixed value.
+	if hex_encode(m[6..38]) == "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c" { fail "no key exchange in common (the server asks for another group)" }
+	at := 38
+	sid := m[at]
+	at += 1 + sid
+	t.suite = __u16(m, at)
+	if t.suite != 0x1301 && t.suite != 0x1303 { fail "no TLS version or cipher in common" }
+	at += 3
+	end := at + 2 + __u16(m, at)
+	at += 2
+	version := 0
+	key := make([]byte, 0)
+	while at + 4 <= end && end <= len(m) {
+		kind := __u16(m, at)
+		n := __u16(m, at + 2)
+		at += 4
+		if kind == 43 && n == 2 { version = __u16(m, at) }
+		if kind == 51 && n >= 4 && __u16(m, at) == 0x001d && __u16(m, at + 2) == 32 && n == 36 { key = m[at + 4..at + 36] }
+		at += n
+	}
+	if version != 0x0304 { fail "no TLS version or cipher in common (the server does not offer TLS 1.3)" }
+	if len(key) != 32 { fail "no key exchange in common" }
+	return key
+}
+
+// Checks the certificate chain and the CertificateVerify signature.
+fn __tls_check_cv(leaf X509Cert, alg int, sig []byte, transcript []byte) bool {
+	content := make([]byte, 0)
+	for i in 0..64 { append(content, 32) }
+	__pushs(content, "TLS 1.3, server CertificateVerify")
+	append(content, 0)
+	for b in sha256(transcript) { append(content, b) }
+	if alg == 0x0403 && leaf.key_alg == "P-256" { return ecdsa_verify("P-256", leaf.key, sha256(content), sig) }
+	if alg == 0x0503 && leaf.key_alg == "P-384" { return ecdsa_verify("P-384", leaf.key, sha384(content), sig) }
+	if leaf.key_alg == "rsa" {
+		if alg == 0x0804 { return rsa_pss_verify(leaf.key, leaf.key_e, "sha256", sha256(content), sig) }
+		if alg == 0x0805 { return rsa_pss_verify(leaf.key, leaf.key_e, "sha384", sha384(content), sig) }
+		if alg == 0x0806 { return rsa_pss_verify(leaf.key, leaf.key_e, "sha512", sha512(content), sig) }
+	}
+	return false
+}
+
+fn __tls_open(sock int, host str) !TlsState {
+	t := TlsState{on: true, host: host, enc: make([]byte, 0), hs: make([]byte, 0)}
+	__tls_handshake(t, sock) catch e { fail "TLS with ${host}: ${e}" }
+	return t
+}
+
+fn __tls_handshake(t TlsState, sock int) ! {
+	priv := random_bytes(32)
+	pub := x25519_base(priv)
+	hello := __tls_hello(t.host, random_bytes(32), pub)
+	tr := hello[..]
+	// The first record says TLS 1.0, as RFC 8446 recommends for compatibility.
+	var rec []byte = [22, 3, 1]
+	__tls_put(rec, len(hello), 2)
+	for b in hello { append(rec, b) }
+	if !__send_raw(sock, __buf(__addr(rec)), len(rec)) { fail "connection failed during the handshake" }
+	sh := __tls_message(t, sock)?
+	skey := __tls_server_hello(t, sh)?
+	for b in sh { append(tr, b) }
+	shared := x25519(priv, skey)
+	if shared == make([]byte, 32) { fail "the server sent an invalid key" }
+	zero := make([]byte, 32)
+	early := hkdf_extract(zero, zero)
+	empty := sha256([])
+	hsec := hkdf_extract(__tls_label(early, "derived", empty, 32), shared)
+	cs := __tls_label(hsec, "c hs traffic", sha256(tr), 32)
+	ss := __tls_label(hsec, "s hs traffic", sha256(tr), 32)
+	__tls_keys(t, ss, false)
+	chain := make([]X509Cert, 0)
+	requested := false
+	verified := false
+	while true {
+		m := __tls_message(t, sock)?
+		kind := m[0]
+		if kind == 8 {
+			for b in m { append(tr, b) }
+		} else if kind == 13 {
+			requested = true
+			for b in m { append(tr, b) }
+		} else if kind == 11 {
+			// Certificate: context, then entries of certificate and extensions.
+			at := 4 + 1 + m[4]
+			end := at + 3 + ((m[at] << 16) | (m[at + 1] << 8) | m[at + 2])
+			at += 3
+			if end > len(m) { fail "the server sent an invalid message" }
+			while at + 3 <= end {
+				n := (m[at] << 16) | (m[at + 1] << 8) | m[at + 2]
+				at += 3
+				if at + n + 2 > end { fail "the server sent an invalid message" }
+				c := x509_parse(m[at..at + n]) catch e { fail "the server sent a certificate that cannot be read" }
+				append(chain, c)
+				at += n
+				at += 2 + __u16(m, at)
+			}
+			x509_verify(chain, __tls_trusted(), t.host, unix_time())?
+			for b in m { append(tr, b) }
+		} else if kind == 15 {
+			if len(chain) == 0 || len(m) < 8 { fail "the server sent an invalid message" }
+			alg := __u16(m, 4)
+			n := __u16(m, 6)
+			if 8 + n > len(m) { fail "the server sent an invalid message" }
+			if !__tls_check_cv(chain[0], alg, m[8..8 + n], tr) { fail "the server's signature does not match its certificate" }
+			verified = true
+			for b in m { append(tr, b) }
+		} else if kind == 20 {
+			if !verified { fail "the server did not prove its identity" }
+			want := hmac_sha256(__tls_label(ss, "finished", [], 32), sha256(tr))
+			if len(m) != 36 || !__cr_same(m[4..], want) { fail "the server's Finished message is wrong" }
+			for b in m { append(tr, b) }
+			break
+		} else {
+			fail "the server sent an unexpected message"
+		}
+	}
+	msec := hkdf_extract(__tls_label(hsec, "derived", empty, 32), zero)
+	cap := __tls_label(msec, "c ap traffic", sha256(tr), 32)
+	sap := __tls_label(msec, "s ap traffic", sha256(tr), 32)
+	// change_cipher_spec for middleboxes, then the client's flight under handshake keys.
+	var ccs []byte = [20, 3, 3, 0, 1, 1]
+	if !__send_raw(sock, __buf(__addr(ccs)), 6) { fail "connection failed during the handshake" }
+	__tls_keys(t, cs, true)
+	if requested {
+		// No client certificate: an empty Certificate message.
+		var empty_cert []byte = [11, 0, 0, 4, 0, 0, 0, 0]
+		for b in empty_cert { append(tr, b) }
+		if !__tls_write(t, sock, 22, empty_cert) { fail "connection failed during the handshake" }
+	}
+	var fin []byte = [20, 0, 0, 32]
+	for b in hmac_sha256(__tls_label(cs, "finished", [], 32), sha256(tr)) { append(fin, b) }
+	if !__tls_write(t, sock, 22, fin) { fail "connection failed during the handshake" }
+	__tls_keys(t, cap, true)
+	__tls_keys(t, sap, false)
+}
+
+// Encrypts and sends data in records of at most 16384 bytes. False when the connection failed.
+fn __tls_send(t TlsState, sock int, data str) bool {
+	done := 0
+	n := len(data)
+	while done < n {
+		m := min(n - done, 16384)
+		if !__tls_write(t, sock, 23, __as_bytes(data[done..done + m])) { return false }
+		done += m
+	}
+	return true
+}
+
+// Receives and decrypts. Appends the plain bytes to out and returns their count; 0 when
+// the server ended the connection, -1 on failure, -2 when the time limit passed.
+fn __tls_recv(t TlsState, sock int, out []byte) int {
+	kind := make([]int, 1)
+	while true {
+		r := __tls_next(t, sock)
+		if r <= 0 { return r }
+		data := __tls_take(t, kind) catch e { return -1 }
+		k := kind[0]
+		if k == 23 {
+			if len(data) == 0 { continue }
+			__pushs(out, __as_str(data))
+			return len(data)
+		}
+		if k == 21 {
+			// close_notify ends the stream; any other alert is a failure.
+			if len(data) >= 2 && data[1] == 0 { return 0 }
+			return -1
+		}
+		if k == 22 {
+			for b in data { append(t.hs, b) }
+			while len(t.hs) >= 4 {
+				n := (t.hs[1] << 16) | (t.hs[2] << 8) | t.hs[3]
+				if len(t.hs) < 4 + n { break }
+				msg := t.hs[..4 + n]
+				t.hs = t.hs[4 + n..]
+				// KeyUpdate: new read keys, and new write keys when the server asks.
+				if msg[0] == 24 && n == 1 {
+					__tls_keys(t, __tls_label(t.rsecret, "traffic upd", [], 32), false)
+					if msg[4] == 1 {
+						if !__tls_write(t, sock, 22, [24, 0, 0, 1, 0]) { return -1 }
+						__tls_keys(t, __tls_label(t.wsecret, "traffic upd", [], 32), true)
+					}
+				}
+				// NewSessionTicket and others: sessions are not resumed, so they are dropped.
+			}
+			continue
+		}
+		if k != 20 { return -1 }
+	}
+	return -1
+}
+
+// Sends close_notify.
+fn __tls_close(t TlsState, sock int) {
+	if !t.on || len(t.wkey) == 0 { return }
+	t.on = false
+	__tls_write(t, sock, 21, [1, 0])
+}

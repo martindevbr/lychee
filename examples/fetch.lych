@@ -1,0 +1,19 @@
+// Fetches each URL given on the command line and prints the status, the size and the time.
+//   lychee run examples/fetch.lych https://example.com/ https://example.com/about
+// Requests to the same host reuse one connection.
+
+import "std/http"
+
+fn main() {
+	urls := args()
+	if len(urls) == 0 { urls = ["https://example.com/"] }
+	for u in urls {
+		t0 := time_ms()
+		r := http_get(u) catch e {
+			println("${u}: ${e}")
+			continue
+		}
+		kind := r.headers["content-type"] or "unknown type"
+		println("${u}: ${r.status}, ${len(r.body)} bytes of ${kind}, ${time_ms() - t0} ms")
+	}
+}

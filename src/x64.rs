@@ -1393,6 +1393,25 @@ impl<'e> Emit<'e> {
                 }
                 self.fin(d, rd);
             }
+            BinOp::Rol32 => {
+                // 32-bit forms of rol, which also clear the upper half.
+                if let Val::I(c) = b {
+                    let ra = self.src(a, S0);
+                    let rd = self.dreg(d, S0);
+                    self.a.rr(false, &[0x8B], rd, ra);
+                    if c & 31 != 0 {
+                        self.a.rr(false, &[0xC1], 0, rd);
+                        self.a.b((c & 31) as u8);
+                    }
+                    self.fin(d, rd);
+                } else {
+                    self.into(S0, a);
+                    self.into(RCX, b);
+                    self.a.rr(false, &[0x8B], S0, S0);
+                    self.a.rr(false, &[0xD3], 0, S0);
+                    self.fin(d, S0);
+                }
+            }
             BinOp::Shl | BinOp::Sar | BinOp::Shr => {
                 let ext = match op {
                     BinOp::Shl => 4,

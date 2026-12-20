@@ -16,74 +16,81 @@ fn __hash_k() []int {
 
 // Rotates a 32-bit value right.
 fn __hash_rotr(x int, n int) int {
-	return ((x >> n) | (x << (32 - n))) & 0xFFFFFFFF
+	return __rotl32(x, 32 - n)
 }
 
-// The SHA-256 digest of the bytes: 32 bytes.
+// One 64-byte block at address p into the state h. w is room for 64 words.
+fn __sha256_block(h []int, k []int, w []int, p int) {
+	for t in 0..16 {
+		j := p + t * 4
+		w[t] = (__ldb(j) << 24) | (__ldb(j + 1) << 16) | (__ldb(j + 2) << 8) | __ldb(j + 3)
+	}
+	for t in 16..64 {
+		x := w[t - 15]
+		y := w[t - 2]
+		s0 := __hash_rotr(x, 7) ^ __hash_rotr(x, 18) ^ (x >> 3)
+		s1 := __hash_rotr(y, 17) ^ __hash_rotr(y, 19) ^ (y >> 10)
+		w[t] = (w[t - 16] + s0 + w[t - 7] + s1) & 0xFFFFFFFF
+	}
+	a := h[0]
+	b := h[1]
+	c := h[2]
+	d := h[3]
+	e := h[4]
+	f := h[5]
+	g := h[6]
+	hh := h[7]
+	for t in 0..64 {
+		big1 := __hash_rotr(e, 6) ^ __hash_rotr(e, 11) ^ __hash_rotr(e, 25)
+		ch := (e & f) ^ ((e ^ 0xFFFFFFFF) & g)
+		t1 := (hh + big1 + ch + k[t] + w[t]) & 0xFFFFFFFF
+		big0 := __hash_rotr(a, 2) ^ __hash_rotr(a, 13) ^ __hash_rotr(a, 22)
+		maj := (a & b) ^ (a & c) ^ (b & c)
+		t2 := (big0 + maj) & 0xFFFFFFFF
+		hh = g
+		g = f
+		f = e
+		e = (d + t1) & 0xFFFFFFFF
+		d = c
+		c = b
+		b = a
+		a = (t1 + t2) & 0xFFFFFFFF
+	}
+	h[0] = (h[0] + a) & 0xFFFFFFFF
+	h[1] = (h[1] + b) & 0xFFFFFFFF
+	h[2] = (h[2] + c) & 0xFFFFFFFF
+	h[3] = (h[3] + d) & 0xFFFFFFFF
+	h[4] = (h[4] + e) & 0xFFFFFFFF
+	h[5] = (h[5] + f) & 0xFFFFFFFF
+	h[6] = (h[6] + g) & 0xFFFFFFFF
+	h[7] = (h[7] + hh) & 0xFFFFFFFF
+}
+
+// The SHA-256 digest of the bytes: 32 bytes. Whole blocks are read where they are; only
+// the last one or two, with the padding, are copied.
 fn sha256(data []byte) []byte {
 	n := len(data)
-	// Message, a 1 bit, zeros, then the bit length in 8 bytes; a whole number of 64-byte blocks.
-	total := ((n + 8) / 64 + 1) * 64
-	msg := make([]byte, 0)
-	for b in data { append(msg, b) }
-	append(msg, 128)
-	while len(msg) < total - 8 { append(msg, 0) }
-	bitlen := n * 8
-	for i in 0..8 { append(msg, byte((bitlen >> (56 - 8 * i)) & 255)) }
-
 	k := __hash_k()
 	h := [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
 	w := make([]int, 64)
-	block := 0
-	while block < total {
-		for t in 0..16 {
-			j := block + t * 4
-			w[t] = (msg[j] << 24) | (msg[j + 1] << 16) | (msg[j + 2] << 8) | msg[j + 3]
-		}
-		for t in 16..64 {
-			x := w[t - 15]
-			y := w[t - 2]
-			s0 := __hash_rotr(x, 7) ^ __hash_rotr(x, 18) ^ (x >> 3)
-			s1 := __hash_rotr(y, 17) ^ __hash_rotr(y, 19) ^ (y >> 10)
-			w[t] = (w[t - 16] + s0 + w[t - 7] + s1) & 0xFFFFFFFF
-		}
-		a := h[0]
-		b := h[1]
-		c := h[2]
-		d := h[3]
-		e := h[4]
-		f := h[5]
-		g := h[6]
-		hh := h[7]
-		for t in 0..64 {
-			big1 := __hash_rotr(e, 6) ^ __hash_rotr(e, 11) ^ __hash_rotr(e, 25)
-			ch := (e & f) ^ ((e ^ 0xFFFFFFFF) & g)
-			t1 := (hh + big1 + ch + k[t] + w[t]) & 0xFFFFFFFF
-			big0 := __hash_rotr(a, 2) ^ __hash_rotr(a, 13) ^ __hash_rotr(a, 22)
-			maj := (a & b) ^ (a & c) ^ (b & c)
-			t2 := (big0 + maj) & 0xFFFFFFFF
-			hh = g
-			g = f
-			f = e
-			e = (d + t1) & 0xFFFFFFFF
-			d = c
-			c = b
-			b = a
-			a = (t1 + t2) & 0xFFFFFFFF
-		}
-		h[0] = (h[0] + a) & 0xFFFFFFFF
-		h[1] = (h[1] + b) & 0xFFFFFFFF
-		h[2] = (h[2] + c) & 0xFFFFFFFF
-		h[3] = (h[3] + d) & 0xFFFFFFFF
-		h[4] = (h[4] + e) & 0xFFFFFFFF
-		h[5] = (h[5] + f) & 0xFFFFFFFF
-		h[6] = (h[6] + g) & 0xFFFFFFFF
-		h[7] = (h[7] + hh) & 0xFFFFFFFF
-		block += 64
-	}
-	out := make([]byte, 0)
-	for v in h {
-		for i in 0..4 { append(out, byte((v >> (24 - 8 * i)) & 255)) }
+	p := __buf(__addr(data))
+	full := n / 64
+	for i in 0..full { __sha256_block(h, k, w, p + i * 64) }
+	// The rest, a 1 bit, zeros, then the bit length in 8 bytes.
+	rest := n - full * 64
+	tail := make([]byte, 128)
+	tp := __buf(__addr(tail))
+	__copy(tp, p + full * 64, rest)
+	tail[rest] = 128
+	end := 64
+	if rest >= 56 { end = 128 }
+	bitlen := n * 8
+	for i in 0..8 { tail[end - 1 - i] = byte((bitlen >> (8 * i)) & 255) }
+	__sha256_block(h, k, w, tp)
+	if end == 128 { __sha256_block(h, k, w, tp + 64) }
+	out := make([]byte, 32)
+	for i, v in h {
+		for j in 0..4 { out[i * 4 + j] = byte((v >> (24 - 8 * j)) & 255) }
 	}
 	return out
 }

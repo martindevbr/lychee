@@ -1,6 +1,6 @@
 # Standard library modules
 
-Modules beyond the core. Each is written in Lychee, has no `extern` declarations and works on any operating system. Import one with `import "std/name"`. `lychee summary std/name` prints its signatures. Names starting with `__` inside a module are internal.
+Modules beyond the core. Each is written in Lychee, has no `extern` declarations and works on any operating system (std/crypto asks the system only for random bytes). Import one with `import "std/name"`. `lychee summary std/name` prints its signatures. Names starting with `__` inside a module are internal.
 
 ## std/math
 
@@ -60,6 +60,49 @@ sha256(data []byte) []byte              the 32-byte digest
 sha256_hex(s str) str                   digest of the text as 64 hex characters
 fnv1a(s str) int                        32-bit FNV-1a of the text bytes, from 0 to 4294967295
 ```
+
+## std/crypto
+
+Hashes, message authentication, encryption, key exchange and signature checks, written in Lychee. It is the cryptography under https on Linux. The code avoids branches on secret data in X25519, but it was not reviewed for side channels; it is meant for clients, not for keeping long-term secrets.
+
+```
+random_bytes(n int) []byte                       from the system: getrandom on Linux, BCryptGenRandom on Windows
+sha384(data []byte) []byte                       48 bytes
+sha512(data []byte) []byte                       64 bytes
+hmac_sha256(key []byte, data []byte) []byte      also hmac_sha384, hmac_sha512
+hkdf_extract(salt []byte, ikm []byte) []byte     HKDF with SHA-256 (RFC 5869)
+hkdf_expand(prk []byte, info []byte, n int) []byte
+chacha20(key []byte, nonce []byte, counter int, data []byte) []byte      32-byte key, 12-byte nonce
+poly1305(key []byte, msg []byte) []byte          16-byte tag under a one-time key
+chacha20_poly1305_seal(key, nonce, aad, plain []byte) []byte             ciphertext, then a 16-byte tag
+chacha20_poly1305_open(key, nonce, aad, sealed []byte) ![]byte           fails when anything was changed
+aes_gcm_seal(key, nonce, aad, plain []byte) []byte                       16- or 32-byte key, 12-byte nonce
+aes_gcm_open(key, nonce, aad, sealed []byte) ![]byte
+x25519(scalar []byte, point []byte) []byte       RFC 7748
+x25519_base(scalar []byte) []byte                public value of a private scalar
+rsa_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool        PKCS #1 v1.5
+rsa_pss_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool    PSS, MGF1, salt as long as the digest
+ecdsa_verify(curve str, key []byte, digest []byte, sig []byte) bool             "P-256" or "P-384"
+```
+
+`hash` is `"sha256"`, `"sha384"` or `"sha512"` and `digest` is the hash of the signed message. RSA keys are the big-endian modulus and exponent; an ECDSA key is the uncompressed point (`04`, x, y) and the signature is DER. SHA-256 itself is in std/hash. There is no signing and no key generation besides X25519.
+
+Speed, on 16 KB messages (see [README](../README.md#https-and-cryptography)): ChaCha20-Poly1305 about 200 MB/s, AES-128-GCM about 90 MB/s and SHA-256 about 150 MB/s on Linux, which is 5, 30 and 10 times slower than OpenSSL with its assembly. AES uses lookup tables, not the processor's AES instructions.
+
+## std/x509
+
+Certificates in DER form, for the TLS client of Linux. It works on Windows too.
+
+```
+struct X509Cert { der, tbs, sig_alg, sig, issuer, subject, not_before, not_after, key_alg, key, key_e, is_ca, dns, ips, server_ok, sign_ok }
+x509_parse(der []byte) !X509Cert
+x509_signed_by(c X509Cert, issuer X509Cert) bool
+x509_host_ok(c X509Cert, host str) bool          DNS names with a leading `*.` for one label, IPv4 addresses
+x509_verify(chain []X509Cert, roots []X509Cert, host str, now int) !
+pem_certificates(text str) [][]byte              the DER of each CERTIFICATE block
+```
+
+`x509_verify` takes the chain as a server sends it, its own certificate first, and fails with the reason: wrong host, expired, not meant for a server, not from a trusted authority. It checks every signature, the validity dates of each certificate, the CA flag and key usage of the issuers and the extended key usage of the server certificate. It does not check revocation or name constraints, and it does not fetch missing intermediates.
 
 ## std/csv
 

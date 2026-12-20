@@ -1,0 +1,19 @@
+// N sequential GET requests to a local server, reusing the connection when the server
+// allows it. lychee run docs/bench/http_get.lych 8099 10000
+
+import "std/http"
+
+fn main() ! {
+	a := args()
+	port := parse_int(a[0])?
+	n := parse_int(a[1])?
+	url := "http://127.0.0.1:${port}/"
+	t0 := time_ms()
+	total := 0
+	for i in 0..n {
+		r := http_get(url)?
+		total += len(r.body)
+	}
+	ms := time_ms() - t0
+	println("${n} requests, ${total} bytes, ${ms} ms, ${fmt(float(ms) * 1000.0 / float(n), 1)} us per request")
+}

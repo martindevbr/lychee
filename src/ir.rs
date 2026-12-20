@@ -108,6 +108,8 @@ pub enum BinOp {
     Rem,
     /// High 64 bits of the signed 128-bit product.
     MulH,
+    /// Rotation left of the low 32 bits; the result is zero-extended.
+    Rol32,
     /// 1 when the condition holds, else 0.
     Set(Cc),
     FAdd,

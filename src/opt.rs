@@ -296,6 +296,7 @@ fn eval_bin(op: BinOp, x: i64, y: i64) -> Option<i64> {
         BinOp::Shl => x.wrapping_shl((y & 63) as u32),
         BinOp::Sar => x.wrapping_shr((y & 63) as u32),
         BinOp::Shr => ((x as u64) >> (y & 63)) as i64,
+        BinOp::Rol32 => (x as u32).rotate_left((y & 31) as u32) as i64,
         BinOp::Div if y != 0 => x.wrapping_div(y),
         BinOp::Rem if y != 0 => x.wrapping_rem(y),
         BinOp::MulH => ((x as i128 * y as i128) >> 64) as i64,
@@ -967,6 +968,15 @@ mod tests {
 
     fn func(params: Vec<V>, nv: u32, blocks: Vec<Vec<Inst>>) -> Func {
         Func { name: "t".into(), params, nv, blocks: blocks.into_iter().map(|insts| Block { insts, depth: 0, cold: false }).collect() }
+    }
+
+    #[test]
+    fn rotation_of_32_bits_folds_like_the_machine() {
+        // rol on a 32-bit register ignores the upper half and clears it.
+        assert_eq!(eval_bin(BinOp::Rol32, 0x1_8000_0001, 1), Some(3));
+        assert_eq!(eval_bin(BinOp::Rol32, 0x1234_5678, 8), Some(0x3456_7812));
+        assert_eq!(eval_bin(BinOp::Rol32, -1, 7), Some(0xFFFF_FFFF));
+        assert_eq!(eval_bin(BinOp::Rol32, 0x8765_4321, 32), Some(0x8765_4321));
     }
 
     #[test]

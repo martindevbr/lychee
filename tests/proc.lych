@@ -1,0 +1,46 @@
+// Running other programs. Commands are written so that cmd.exe and /bin/sh agree on them.
+
+test "child process" {
+	a := args()
+	if len(a) == 1 && a[0] == "sleep" {
+		sleep(30000)
+		exit(0)
+	}
+	if len(a) == 2 && a[0] == "exit" { exit(parse_int(a[1])?) }
+}
+
+fn clean(s str) str {
+	return trim(replace(s, "\r", ""))
+}
+
+test "run collects output and the exit code" {
+	r := run("echo hello")?
+	assert clean(r.out) == "hello" && r.code == 0 && r.err == ""
+	e := run("echo oops 1>&2")?
+	assert clean(e.err) == "oops" && clean(e.out) == ""
+	assert run("exit 3")?.code == 3
+	self := run("\"${exe_path()}\" exit 7")?
+	assert self.code == 7
+}
+
+test "run_input feeds standard input" {
+	r := run_input("sort", "b\na\nc\n")?
+	assert split(clean(r.out), "\n") == ["a", "b", "c"]
+	big := repeat("0123456789abcdef\n", 20000)
+	s := run_input("sort", big)?
+	assert len(clean(s.out)) > 300000
+}
+
+test "spawn, wait and kill" {
+	p := spawn("\"${exe_path()}\" exit 5")?
+	assert wait(p) == 5
+	t0 := time_ms()
+	q := spawn("\"${exe_path()}\" sleep")?
+	kill(q)
+	assert time_ms() - t0 < 5000
+}
+
+test "exe_path names this program" {
+	assert len(exe_path()) > 0
+	assert run("\"${exe_path()}\" exit 0")?.code == 0
+}

@@ -80,7 +80,7 @@ pub fn clobbers(i: &Inst) -> u16 {
     match i {
         Inst::Call { .. } => CALLER_SAVED,
         Inst::Bin(BinOp::Div | BinOp::Rem | BinOp::MulH, ..) => bits(&[RAX, RDX]),
-        Inst::Bin(BinOp::Shl | BinOp::Sar | BinOp::Shr, _, _, Val::V(_)) => bits(&[RCX]),
+        Inst::Bin(BinOp::Shl | BinOp::Sar | BinOp::Shr | BinOp::Rol32, _, _, Val::V(_)) => bits(&[RCX]),
         Inst::Copy(..) => bits(&[RDI, RSI, RCX]),
         Inst::Fill(..) => bits(&[RDI, RCX, RAX]),
         Inst::Syscall(..) => bits(&[RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11]),

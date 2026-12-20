@@ -34,7 +34,13 @@ const STD: &[(&str, &str)] = &[
     ("std/regex", include_str!("../std/regex.lych")),
     ("std/template", include_str!("../std/template.lych")),
     ("std/url", include_str!("../std/url.lych")),
+    ("std/crypto", include_str!("../std/crypto.lych")),
 ];
+/// Modules that other standard modules import and that `available:` does not list. std/tls
+/// has one source per target.
+const HIDDEN: &[(&str, &str)] = &[("std/http_client", include_str!("../std/http_client.lych")), ("std/x509", include_str!("../std/x509.lych"))];
+const TLS_WINDOWS: &str = include_str!("../std/tls_windows.lych");
+const TLS_LINUX: &str = include_str!("../std/tls_linux.lych");
 const SPEC: &str = include_str!("../SPEC.md");
 const REFERENCE: &str = include_str!("../docs/REFERENCE.md");
 
@@ -78,6 +84,7 @@ struct Loader {
     core: Vec<String>,
     /// Set by the language server.
     ide: Option<Ide>,
+    os: Os,
 }
 
 /// Loading for the language server: errors do not stop it, and open editor buffers replace
@@ -157,7 +164,9 @@ impl Loader {
 
     fn import(&mut self, path: &str, pos: Pos, dir: Option<&Path>) -> Result<(), Vec<Diag>> {
         let key = path.trim_end_matches(".lych");
-        if let Some((name, src)) = STD.iter().find(|s| s.0 == key) {
+        let tls = ("std/tls", if self.os == Os::Linux { TLS_LINUX } else { TLS_WINDOWS });
+        let found = STD.iter().chain(HIDDEN.iter()).chain(std::iter::once(&tls)).find(|s| s.0 == key);
+        if let Some((name, src)) = found {
             if !self.seen.iter().any(|s| s == name) {
                 self.seen.push(name.to_string());
                 self.add(name, src, true, None)?;
@@ -200,6 +209,12 @@ fn entry_source(l: &Loader, mode: Mode) -> Result<String, Diag> {
         for (i, name) in l.tests.iter().enumerate() {
             s.push_str(&format!("\t__test_{}() catch e {{\n\t\tfailed += 1\n\t\tprintln(\"FAIL {}: ${{e}}\")\n\t}}\n", i, escape_source(name)));
         }
+        // Library state kept between calls (idle connections) is let go before counting.
+        for f in &l.prog.funcs {
+            if f.name.starts_with("__cleanup_") {
+                s.push_str(&format!("\t{}()\n", f.name));
+            }
+        }
         // Objects still alive after every test has returned were never released.
         s.push_str("\tif __live != 0 { println(\"leaked: ${__live} objects\") }\n");
         s.push_str(&format!("\tprintln(\"tests: ${{{} - failed}} passed, ${{failed}} failed\")\n", l.tests.len()));
@@ -233,7 +248,7 @@ struct Failure {
 }
 
 fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
-    let mut l = Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new(), ide: None };
+    let mut l = Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new(), ide: None, os };
     let fail = |l: &Loader, diags: Vec<Diag>| Failure { diags, files: l.prog.files.clone() };
     if let Err(d) = l.add("std/prelude", PRELUDE, true, None) {
         return Err(fail(&l, d));
@@ -307,7 +322,7 @@ fn summary(path: &str) -> Result<String, Failure> {
     let files = vec![path.replace('\\', "/")];
     // Standard modules are embedded: `lychee summary std/http`, `lychee summary core`.
     let key = path.trim_end_matches(".lych");
-    let embedded = if key == "core" || key == "std/prelude" { Some(PRELUDE) } else { STD.iter().find(|s| s.0 == key).map(|s| s.1) };
+    let embedded = if key == "core" || key == "std/prelude" { Some(PRELUDE) } else { STD.iter().chain(HIDDEN.iter()).find(|s| s.0 == key).map(|s| s.1) };
     let src = match embedded {
         Some(s) => s.to_string(),
         None => std::fs::read_to_string(path).map_err(|e| Failure {
@@ -373,6 +388,12 @@ fn summary(path: &str) -> Result<String, Failure> {
             None => String::new(),
         };
         out.push_str(&format!("{}fn {}({}){}\n", ext, f.name, ps.join(", "), ret));
+    }
+    // std/http lists its client too, which lives in a module of its own.
+    for (p, _) in &unit.imports {
+        if embedded.is_some() && p == "std/http_client" {
+            out.push_str(&summary(p)?);
+        }
     }
     Ok(out)
 }

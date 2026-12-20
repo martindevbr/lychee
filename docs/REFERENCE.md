@@ -2,6 +2,72 @@
 
 The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `lychee spec`. This long form is printed by `lychee spec full`.
 
+## HTTP client, other programs and cryptography
+
+### HTTP client
+
+`import "std/http"` also has a client for http and https URLs:
+
+```
+struct Response { status int, body str, headers map[str]str }
+http_get(url str) !Response
+http_post(url str, content_type str, body str) !Response
+http_fetch(method str, url str, headers map[str]str, body str) !Response
+http_timeout(ms int)                      limit for connecting and for each wait for data
+```
+
+```
+r := http_get("https://api.example.com/items")?
+if r.status != 200 { fail "status ${r.status}: ${r.body}" }
+items := json_parse(r.body)?
+h := make(map[str]str)
+h["authorization"] = "Bearer ${token}"
+r = http_fetch("DELETE", "https://api.example.com/items/7", h, "")?
+```
+
+- Every status is a `Response`. The call fails only when there is no answer: the name cannot be resolved, the connection is refused or breaks, the time limit passes, the answer is not HTTP, or the TLS handshake or the certificate check fails. The message says which, for example `cannot resolve host example.invalid`, `cannot connect to 127.0.0.1:1`, `timed out waiting for example.com`, `TLS with example.com: the certificate has expired or is not valid yet`.
+- `headers` of the response has lower-case names. A header that appears more than once has its values joined with `, `.
+- `http_fetch` takes the method in any case and header names in any case. The client adds `Host`, `User-Agent: lychee`, `Accept: */*` and `Content-Length` unless the map has them. `http_post` sets `Content-Type`.
+- Bodies come with `Content-Length`, chunked transfer encoding, or up to the end of the connection. `HEAD`, 204 and 304 answers have no body. 1xx answers before the real one are skipped.
+- Redirects (301, 302, 303, 307, 308) are followed up to 10 times; then the call fails with `too many redirects`. A 303, and a 301 or 302 answer to a POST, continue as a GET without a body. `Authorization` and `Cookie` are not sent to another host.
+- Connections are kept open after a response and used again by the next request to the same scheme, host and port; up to 16 stay open. A kept connection that the server closed in the meantime is replaced without an error. Resolved names are kept for a minute.
+- The default time limit is 30 seconds. `http_timeout(0)` waits without a limit.
+- `https` checks the server's certificate: on Windows SChannel does it against the system's trusted roots; on Linux the client in std/tls does it against the system's bundle (see [LINUX.md](LINUX.md)).
+- There is no HTTP/2, no compression and no proxy support. The body is returned whole, as text.
+
+Also for servers: `http_write(conn int, data str)` sends raw bytes on a connection from `http_accept` and leaves it open, for answers that `http_send` cannot give (streaming, chunked bodies, several answers on one connection).
+
+### Other programs
+
+In the core library:
+
+```
+struct RunResult { code int, out str, err str }
+run(cmd str) !RunResult                   runs a command line and waits for it
+run_input(cmd str, input str) !RunResult  the same with input on its standard input
+spawn(cmd str) !int                       starts it without waiting; returns a process number
+wait(p int) int                           waits for a started process; its exit code
+kill(p int)                               ends it and the processes it started
+exe_path() str                            path of this program's executable
+```
+
+The command line goes to the shell: `cmd.exe /d /s /c` on Windows, `/bin/sh -c` on Linux, so pipes, redirections and built-in commands work. `run` gives the command an empty standard input and collects standard output and standard error separately. The call fails only when the command cannot be started; a command that does not exist is exit code 127 on Linux (1 on Windows) with the shell's message in `err`. A process ended by a signal on Linux has code 128 plus the signal number.
+
+`spawn` shares this program's standard input and outputs. A started process and what it starts end when this program ends: Windows puts them in a job object, Linux in their own process group, which `exit` and `kill` end.
+
+```
+r := run("git rev-parse HEAD")?
+if r.code != 0 { fail r.err }
+commit := trim(r.out)
+server := spawn("\"${exe_path()}\" serve 8080")?
+...
+kill(server)
+```
+
+### Cryptography
+
+`import "std/crypto"`: SHA-384 and SHA-512, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, RSA and ECDSA signature checks and `random_bytes(n)`, all written in Lychee. The functions are listed in [MODULES.md](MODULES.md).
+
 ## Lists are shared objects (0.9)
 
 A list is one object for as long as it lives. `append(xs, v)`, `remove(xs, i)`, `push(buf, s)` and the sort functions change that object, and every variable, field or parameter holding it sees the change, including the caller of a function that received the list. `append(xs, v)` as a statement is the normal form; `xs = append(xs, v)` still works and `ys := append(xs, v)` makes `ys` the same list as `xs`. Use `xs[..]` to get an independent copy.
@@ -301,7 +367,7 @@ read_file(path str) !str      write_file(path str, data str) !
 file_exists(path str) bool    delete_file(path str) !
 ```
 
-`import "std/http"` (blocking server, one request per connection):
+`import "std/http"` (blocking server, one request per connection; the client is described above):
 
 ```
 struct Request { method str, path str, query str, body str }    path has no query string; query is the text after '?'

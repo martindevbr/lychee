@@ -117,6 +117,8 @@ find(s, sub) int      -1 if absent      find_from(s, sub, start)
 starts_with(s, p)   ends_with(s, p)   contains(s, sub)   chr(b) str   bytes(s) []byte
 repeat(s, n)   pad_left(s, width)   pad_right(s, width)
 args() []str   read_line() ?str   env(name) ?str   time_ms()   unix_time()   sleep(ms)   exit(code)
+run(cmd) !RunResult    run_input(cmd, stdin) !RunResult    via the shell; r.code r.out r.err
+spawn(cmd) !int   wait(p) int   kill(p)   exe_path() str    started processes end with the program
 ```
 
 `m[k]` stops the program when the key is missing; use `m[k] or default`. Indexing out of range and dividing by zero also stop it, with the line number.
@@ -146,6 +148,16 @@ while true {
 
 Also `query_get(text, key) ?str` (decoded value from `req.query` or a form `req.body`), `http_redirect(conn, url)`, `http_json(conn, status, body)`, `html_escape(s)`, `url_decode(s)`. `req.headers` is a map with lower-case names. One request per connection.
 
-Other modules: `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv`, `std/regex`, `std/template`, `std/url`. `lychee summary std/math` lists the functions of a module.
+Client, http and https:
+
+```
+r := http_get(url)?                          // r.status r.body r.headers (lower-case names)
+r = http_post(url, "application/json", body)?
+r = http_fetch("PUT", url, headers, body)?   // headers map[str]str
+```
+
+Any status is a result, not an error. Redirects are followed and connections reused. `http_timeout(ms)` sets the limit for each wait (default 30 s).
+
+Other modules: `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/crypto`, `std/csv`, `std/regex`, `std/template`, `std/url`. `lychee summary std/math` lists the functions of a module.
 
 `import "file.lych"` adds another file's names. `test "name" { assert cond }` blocks sit beside the code. More detail: `lychee spec full`.
