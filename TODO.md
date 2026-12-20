@@ -1,12 +1,12 @@
 # TODO
 
-Everything Lychee still lacks to reach its goals, as of version 0.10. The goals are three: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, and a model spends fewer tokens in Lychee than in any other language.
+Everything Lychee still lacks to reach its goals, as of version 0.10. The goals are four: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, and the same language runs everywhere, from microcontrollers to browsers and servers.
 
 Each item says what is missing in plain words, how it works underneath, why it matters, and how it could be done. Sizes are rough: **S** is a few days of work, **M** one to two weeks, **L** a month or more.
 
 Priorities:
 
-- **P1**: blocks one of the three goals.
+- **P1**: blocks one of the four goals.
 - **P2**: needed for serious use.
 - **P3**: improves things but nothing waits on it.
 
@@ -29,6 +29,7 @@ Priorities:
 15. [Working with AI agents](#15-working-with-ai-agents)
 16. [Distribution](#16-distribution)
 17. [Documentation and community](#17-documentation-and-community)
+18. [Math and heavy computation](#18-math-and-heavy-computation)
 
 ---
 
@@ -419,29 +420,88 @@ Each module should be measured in tokens: a short API a model guesses right beat
 
 ## 10. Platforms
 
-### 10.1 ESP32 and microcontrollers (P2, L)
+**Goal:** one language for every place code runs: microcontrollers, phones, browsers, desktops and servers. The same source should build for each target, and the compiler should say exactly which features a target lacks.
 
-**In short:** one goal was firmware for ESP32 boards with very little memory. The work was paused at a bytecode virtual machine prototype.
+Today Lychee runs on x86-64 Windows and x86-64 Linux only.
 
-**Underneath:** two paths. They can be combined: the VM first, native code later.
-- **(a)** A compact bytecode with a small interpreter in C on ESP-IDF. Programs stay small and can be loaded without flashing again.
-- **(b)** Native code for RISC-V (ESP32-C3) and Xtensa (ESP32-S3). This means new backends after the IR.
+### 10.1 A portable compiler architecture (P1, L)
 
-The plan is in `docs/EMBEDDED.md`.
+**In short:** before adding many targets, the compiler must be shaped so that a new target is a small, separate piece of work, not a rewrite.
 
-### 10.2 ARM64 and macOS (P2, L)
+**Underneath:** split the work into three layers.
 
-**In short:** Lychee runs only on x86-64 Windows and Linux. Apple computers, ARM servers and Raspberry Pi are not covered.
+- **Backends by instruction set**, below the IR. Each is an instruction selector, a register description and an encoder: x86-64 (done), ARM64, ARM Thumb-2, RISC-V (RV32 and RV64), Xtensa, WebAssembly, and later AVR.
+- **Object formats**: PE (done), ELF (done, static only), Mach-O, Wasm modules, raw binary and Intel HEX for chips.
+- **Runtime layers by system**, in Lychee, like `std/os_windows.lych` and `std/os_linux.lych` today. Each layer defines the same `__os_*` functions: Windows, Linux, macOS, the BSDs, Android, iOS, WASI, the browser, FreeRTOS/ESP-IDF, and bare metal with no system at all.
+
+Then a target is a triple such as `riscv32-esp32c3-baremetal` or `arm64-macos`, chosen with `--target`.
+
+**Also needed:**
+- **Capability checks.** A target declares what it has: files, threads, network, floats in hardware, heap size. Using `std/fs` on a chip without files must be a compile error with a clear `fix:`, not a crash.
+- **A portable intermediate.** Every backend shares the same optimizations, so speed work in section 2 helps every target at once.
+- **Testing every target in CI with emulators:** QEMU for ARM, RISC-V and Xtensa, Wasmtime for WASI, and a headless browser.
+
+### 10.2 Microcontrollers (P1, L)
+
+**In short:** run Lychee firmware on chips with a few hundred kilobytes of RAM or less. That covers the ESP32 family, STM32 and other Cortex-M boards, Raspberry Pi Pico (RP2040 and RP2350), nRF52 and nRF53, and even 8-bit AVR (Arduino Uno). The ESP32 work is paused at a bytecode virtual machine prototype.
 
 **Underneath:**
-- A new instruction encoder for ARM64.
-- A Mach-O file writer for macOS. macOS also requires code signing and has no stable system call interface, so it has to call `libSystem`.
+- **Two delivery forms.**
+  - Native code per chip, the fastest form.
+  - A compact bytecode with a tiny interpreter, for chips without a backend yet and for updating programs without reflashing.
+- **Instruction sets:** RISC-V RV32IMC (ESP32-C3/C6/H2, GD32V, CH32V), Xtensa LX6/LX7 (ESP32, ESP32-S3), ARM Thumb-2 (Cortex-M0+/M3/M4/M7/M33), and AVR as a stretch.
+- **Memory with no operating system:**
+  - a fixed heap given at link time, with reference counting kept, because it is deterministic, which suits firmware;
+  - stack and heap limits checked at compile time where possible;
+  - no allocation in interrupt handlers.
+- **Hardware access:**
+  - volatile register reads and writes (item 13.3);
+  - interrupts declared as functions;
+  - a small portable layer for GPIO, timers, I2C, SPI, UART, ADC and PWM, so the same program runs on different boards;
+  - board files that describe pins and peripherals.
+- **Vendor SDKs:** on ESP32, link with ESP-IDF to get Wi-Fi, Bluetooth and FreeRTOS tasks. Elsewhere, run bare metal or on Zephyr or FreeRTOS. Threads (section 5) map to RTOS tasks.
+- **Tooling:** `lychee flash` and `lychee monitor` for each board family, and a size report that shows flash and RAM used by each function.
+- **Low memory:** dead code removal (item 16.3), no runtime parts a program does not use, and integer types of exact width (item 6.3).
 
-### 10.3 WebAssembly (P3, M)
+The plan and its open questions are in `docs/EMBEDDED.md`.
 
-**In short:** run Lychee in the browser, next to the HTML a site serves.
+### 10.3 Web browsers (P1, M)
 
-**Underneath:** WebAssembly is a stack machine. The IR maps to it well, and memory is a single array, which fits the allocator.
+**In short:** run Lychee in the browser, so a site's front end and back end can be written in one language.
+
+**Underneath:**
+- **A WebAssembly backend.** Wasm is a stack machine with one linear memory, which fits the IR and the allocator. Tail calls and reference counting need care: Wasm has no stack scanning, but Lychee does not need it.
+- **A browser runtime layer:**
+  - DOM access, events, `fetch` and timers, through small JavaScript glue generated by the compiler;
+  - threads mapped to Web Workers, where the browser allows it.
+- **Output size matters on the web:** dead code removal and a size budget for "hello world" (a few kilobytes).
+- **A small UI library** for building pages: components, state and events. It should be designed by the same token measurements as the rest of the language.
+
+### 10.4 Servers and desktops (P2, L)
+
+**In short:** cover every common server and desktop system.
+
+**Underneath:**
+- **ARM64 on Linux and Windows:** cloud servers such as AWS Graviton, and Windows on ARM laptops.
+- **macOS on Intel and Apple Silicon:** a Mach-O writer, calls through `libSystem` (macOS has no stable system call interface), and ad-hoc code signing, which Apple Silicon requires.
+- **FreeBSD, OpenBSD and NetBSD:** small layers, since they are close to Linux.
+- **Containers:** a static Linux binary already runs in an empty container image. Document it and give a template.
+- **WASI:** WebAssembly outside the browser, for serverless platforms and sandboxes (Cloudflare Workers, Fastly, Wasmtime).
+
+### 10.5 Phones (P3, L)
+
+**In short:** Android and iOS apps.
+
+**Underneath:**
+- **Android:** ARM64 Linux with the Android system library (Bionic). An app needs a Java or Kotlin shell, so Lychee would produce a native library (item 13.2) called through JNI.
+- **iOS:** ARM64 Mach-O, a static library linked into an Xcode project, and Apple signing.
+- In both, the UI either stays native or uses a web view with the browser target (item 10.3).
+
+### 10.6 GPUs and accelerators (P3, L)
+
+**In short:** run number-heavy code on graphics cards.
+
+**Underneath:** compile a restricted subset of Lychee (no allocation, no strings) to SPIR-V for Vulkan or to WGSL for WebGPU, the same way other languages offer GPU kernels. This is far from the current goals and is listed so it is not forgotten.
 
 ---
 
@@ -609,3 +669,105 @@ The fewer tokens it takes to get started, the better the session cost in item 1.
 - `CONTRIBUTING.md` with how to build, test and propose changes.
 - Issue and pull request templates.
 - A short process for language changes that requires a measurement (tokens, first-try success, speed) for each change, as the project already does internally.
+
+---
+
+## 18. Math and heavy computation
+
+**Goal:** solving equations, simulations, statistics and other number-heavy work should be short to write and as fast as C with tuned libraries. Today `std/math` has the basic functions, floats print with up to six decimals, and there is no vector, matrix or solver type.
+
+### 18.1 Fast float arithmetic in the compiler (P1, M)
+
+**In short:** before any math library, the compiler itself must make float code fast.
+
+**Underneath:**
+- Keep floats in SSE/AVX registers across whole loops, and use fused multiply-add (FMA), which does `a * b + c` in one step and with one rounding.
+- Inline `sqrt`, `abs`, `floor`, `min` and `max` as single instructions.
+- An opt-in "fast math" block that allows reordering of float operations (which changes the last digits of results), so sums and dot products can be vectorized.
+- Vectorized `sin`, `cos`, `exp` and `log` with known error bounds, written in Lychee.
+
+### 18.2 Vectors and matrices (P1, L)
+
+**In short:** a matrix type with the usual operations, so `c := a * b` is one line and runs at the speed of tuned libraries such as OpenBLAS or Intel MKL.
+
+**Underneath:**
+- **Storage:** a dense `Mat` type with flat storage (one block of memory, rows and columns, a stride), plus small fixed vectors (`Vec2`, `Vec3`, `Vec4`) stored inline for graphics and physics.
+- **Operators:** this needs operator overloading for library types, or a few built-in operators on these types.
+- **Matrix multiply speed** comes from three techniques that libraries like OpenBLAS use:
+  - blocking the work into tiles that fit the processor caches;
+  - packing the tiles into contiguous memory;
+  - a hand-tuned inner kernel with SIMD and FMA.
+  This is about 30 times faster than the naive triple loop on large matrices.
+- **Threads:** large operations split across cores automatically, using the shared-nothing threads with read-only sharing (item 5.5).
+
+### 18.3 Equation solvers (P1, L)
+
+**In short:** ready, fast functions to solve equations, so a model calls `solve(a, b)` instead of writing (and getting wrong) a numerical method.
+
+**Underneath:**
+- **Linear systems:** LU decomposition with pivoting (`solve`, `inverse`, `det`), Cholesky for symmetric positive matrices, QR and least squares for fitting data. Sparse matrices with conjugate gradient for large systems such as physics meshes.
+- **Eigenvalues and SVD:** for statistics, principal component analysis, vibration analysis and recommendation systems.
+- **Nonlinear equations:**
+  - roots of one function: bisection, Brent, Newton;
+  - systems of equations: Newton with a line search;
+  - polynomial roots.
+- **Differential equations:** Runge-Kutta 4 and adaptive Dormand-Prince for ordinary differential equations, and an implicit method for stiff problems such as chemistry and circuits.
+- **Optimization:**
+  - minimizing a function: gradient descent, L-BFGS, Nelder-Mead;
+  - linear programming with simplex, for planning and scheduling problems.
+- **Integration and interpolation:** adaptive quadrature, splines.
+
+Each solver should report failure through `!` (a singular matrix, no convergence) instead of returning wrong numbers.
+
+### 18.4 Automatic differentiation (P2, M)
+
+**In short:** compute exact derivatives of a function written in normal code, without doing calculus by hand. Optimizers, physics and machine learning all need this.
+
+**Underneath:** forward mode with dual numbers is simple and works through generics: run the same function with a number type that carries its derivative. Reverse mode, which is what neural networks use, records operations and replays them backwards, and fits large problems better. Because the compiler sees the whole program, it could also generate derivative code at compile time, as Enzyme does for LLVM.
+
+### 18.5 Exact and big numbers (P2, M)
+
+**In short:** some problems need numbers larger than 64 bits or results without rounding: money, cryptography, number theory, exact fractions.
+
+**Underneath:**
+- `BigInt`, an arbitrary-precision integer with fast multiplication (Karatsuba, then FFT-based for huge numbers). The crypto module already has big-number code to start from.
+- `Rational` for exact fractions.
+- `Decimal` for money, with exact decimal rounding rules, so that `0.1 + 0.2` is exactly `0.3`.
+
+### 18.6 Symbolic math (P3, L)
+
+**In short:** work with formulas as formulas: simplify `2x + 3x` to `5x`, differentiate, solve `x^2 - 4 = 0` exactly to get `x = 2` or `x = -2`.
+
+**Underneath:** an expression tree with rewrite rules, polynomial arithmetic, and exact solving of linear and polynomial equations. A model can use it to check its own algebra. A smaller first step: a function that compiles a formula given as text into fast code at run time.
+
+### 18.7 Signals, statistics and random numbers (P2, M)
+
+**In short:** common building blocks of data and engineering work.
+
+**Underneath:**
+- **FFT** (fast Fourier transform) for audio, images and fast convolution. It is also used by big-number multiplication.
+- **Statistics:**
+  - mean, variance, percentiles, correlation and linear regression;
+  - histograms;
+  - common distributions (normal, Poisson, binomial), with sampling and their probability functions.
+- **Random numbers:** a fast, good generator such as xoshiro or PCG, separate from the cryptographic one, with seeds for reproducible results.
+
+### 18.8 The compiler helping with heavy computation (P2, L)
+
+**In short:** beyond libraries, the compiler can speed up math code that people write themselves.
+
+**Underneath:**
+- **Parallel loops:** a `for` marked as independent (`par for i in 0..n`) splits across cores. The compiler checks that iterations do not write to the same data.
+- **Memoization:** remember the results of a pure function for repeated arguments, as an opt-in marker.
+- **Tail calls:** recursive algorithms run without growing the stack.
+- **Specialization by constant:** a function called with a constant size (a 3x3 matrix, for example) is compiled for that size, with loops fully unrolled.
+- **GPU offload** for large array math, using the GPU backend of item 10.6.
+
+### 18.9 Measuring it (P1, S)
+
+**In short:** each piece above needs proof that it is fast and correct.
+
+**Underneath:**
+- Benchmarks against C with OpenBLAS, NumPy, Julia and Rust (nalgebra and ndarray) on matrix multiply, solve, FFT and an ODE.
+- Accuracy tests against known solutions and reference results, such as the NIST statistical reference datasets.
+- Results go to the Scoreboard like every other measurement.
