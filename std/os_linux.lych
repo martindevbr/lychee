@@ -732,3 +732,17 @@ fn __os_exe() str {
 	if n <= 0 { return "" }
 	return str(buf)[..n]
 }
+
+// ---- secure random bytes, used by std/crypto ----
+
+// Fills n bytes at p with getrandom. False on failure.
+fn __os_random(p int, n int) bool {
+	done := 0
+	while done < n {
+		k := __syscall(318, p + done, n - done, 0, 0, 0, 0)
+		if k == -4 { continue }
+		if k <= 0 { return false }
+		done += k
+	}
+	return true
+}

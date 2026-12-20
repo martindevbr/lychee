@@ -514,3 +514,13 @@ fn __os_exe() str {
 	n := __module_name(0, buf, 1024)
 	return str(buf)[..n]
 }
+
+// ---- secure random bytes, used by std/crypto ----
+
+extern "bcrypt.dll" "BCryptGenRandom" fn __gen_random(alg int, buf int, n int, flags int) i32
+
+// Fills n bytes at p from the system generator. False on failure.
+fn __os_random(p int, n int) bool {
+	// BCRYPT_USE_SYSTEM_PREFERRED_RNG
+	return __gen_random(0, p, n, 2) == 0
+}
