@@ -53,6 +53,8 @@ struct Pending {
     depth: usize,
     /// The result type as the generic function writes it, for messages.
     ret_text: String,
+    /// Where a program first called a generic function of the standard library.
+    site: Option<Pos>,
 }
 
 const BUILTINS: &[&str] = &["print", "println", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys", "sort"];
@@ -124,6 +126,9 @@ pub struct Checker {
     /// Lifted literals whose last parameter is their environment.
     env_fns: HashSet<String>,
     nlambda: usize,
+    /// While an instance of a standard library function is checked for a program: the place
+    /// of the program's call and the function's name. Errors in the library point there.
+    redirect: Option<(Pos, String)>,
 }
 
 pub fn check(prog: &mut Program) -> Vec<Diag> {
@@ -171,6 +176,7 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
         new_enums: Vec::new(),
         env_fns: HashSet::new(),
         nlambda: 0,
+        redirect: None,
     };
     for s in &prog.structs {
         if !s.name.as_bytes()[0].is_ascii_uppercase() {
@@ -297,13 +303,15 @@ pub fn check(prog: &mut Program) -> Vec<Diag> {
             continue;
         }
         let ret_text = f.ret.show();
+        c.redirect = None;
         c.check_func(f, HashMap::new(), HashMap::new(), 0, ret_text);
     }
     // Instances of generic functions, in the order they were first called.
     let mut k = 0;
     while k < c.pending.len() {
-        let p = std::mem::replace(&mut c.pending[k], Pending { func: empty_func(), tenv: HashMap::new(), known: HashMap::new(), depth: 0, ret_text: String::new() });
+        let p = std::mem::replace(&mut c.pending[k], Pending { func: empty_func(), tenv: HashMap::new(), known: HashMap::new(), depth: 0, ret_text: String::new(), site: None });
         let mut f = p.func;
+        c.redirect = p.site.map(|s| (s, plain(&f.name).to_string()));
         c.check_func(&mut f, p.tenv, p.known, p.depth, p.ret_text);
         prog.funcs.push(f);
         k += 1;
@@ -1167,7 +1175,12 @@ impl Checker {
         f.ret = ret.clone();
         self.sigs.insert(name.clone(), Sig { params: f.params.clone(), ret: ret.clone(), fallible: f.fallible, ext: false, tparams: Vec::new() });
         let known: HashMap<usize, String> = known.into_iter().enumerate().filter_map(|(k, x)| x.map(|x| (k, x))).collect();
-        self.pending.push(Pending { func: f, tenv, known, depth: self.depth + 1, ret_text: g.ret.show() });
+        let site = match &self.redirect {
+            Some((s, _)) => Some(*s),
+            None if !self.is_trusted(pos) => Some(pos),
+            None => None,
+        };
+        self.pending.push(Pending { func: f, tenv, known, depth: self.depth + 1, ret_text: g.ret.show(), site });
         name
     }
 
@@ -1270,7 +1283,13 @@ impl Checker {
     }
 
     fn error(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>, fix: impl Into<String>) {
-        let d = Diag::new(pos, code, msg, fix);
+        let mut d = Diag::new(pos, code, msg, fix);
+        if let Some((site, name)) = &self.redirect {
+            if self.trusted[pos.file as usize] {
+                d.pos = *site;
+                d.msg = format!("{} in '{}'", d.msg, name);
+            }
+        }
         // A node checked twice (the target of `x += v`, the list of a statement `append(xs, v)`)
         // would report the same error twice.
         if self.diags.len() < 20 && !self.diags.iter().any(|o| o.pos == d.pos && o.code == d.code && o.msg == d.msg) {
@@ -1320,7 +1339,7 @@ impl Checker {
                 }
             }
             Type::Map(k, v) => {
-                if !matches!(**k, Type::Int | Type::Str) {
+                if !matches!(**k, Type::Int | Type::Str | Type::Err) {
                     self.error(pos, "E014", format!("map keys must be int or str, not {}", k.show()), "use `map[str]V` or `map[int]V`");
                 }
                 self.valid_type(v, pos, false)

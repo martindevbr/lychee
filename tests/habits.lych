@@ -181,3 +181,24 @@ test "struct fields left out take zero or empty values" {
 	if inner := m.next { assert inner.items == [3] && inner.tags["a"] == 1 } else { fail "missing" }
 	assert Node{kind: "x"} == Node{kind: "x", value: 0}
 }
+
+fn habit_apply(f fn(int) int, x int) int {
+	return f(x)
+}
+
+struct Holder<T> {
+	v T
+}
+
+fn habit_id<T: Clone>(x T) T {
+	return x
+}
+
+test "function literals and generics written as in Rust and JavaScript" {
+	assert habit_apply(|x| x + 1, 1) == 2
+	assert habit_apply((x) => x * 3, 5) == 15
+	assert habit_apply(|x: int| x - 1, 1) == 0
+	assert habit_apply((x: int) => x, 7) == 7
+	var h Holder<int> = Holder{v: 3}
+	assert h.v == 3 && habit_id(4) == 4
+}

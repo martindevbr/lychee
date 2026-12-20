@@ -238,6 +238,19 @@ fn pxt_error_sources() []str {
 		"fn f() {\n\ts := \"a\\x4\"\n}\n",
 		"struct S {\n\tf fn(a: int)\n}\n\nfn g() {\n\tc := 'x'\n\td := '\\x41'\n}\n",
 		"fn f() {\n\tmatch x {\n\t\telse { }\n\t\telse { }\n\t}\n}\n",
+		"fn main() {\n\tf := fn(x) x * 2\n}\n",
+		"fn main() {\n\tf := fn(x int) int return x\n}\n",
+		"fn main() {\n\tf := |x x + 1\n}\n",
+		"fn main() {\n\tf := x =>\n}\n",
+		"fn id[T(x T) T {\n\treturn x\n}\n",
+		"fn id[](x int) int {\n\treturn x\n}\n",
+		"struct Pair[A, B {\n\ta A\n}\n",
+		"fn f(p Pair[int, str) {\n}\n",
+		"fn f(p Pair<int, Box<str>>) {\n}\nfn g(p Pair<int, str) {\n}\n",
+		"enum E[T] {\n\tA(T)\n}\nfn f(e E) {\n\tmatch e {\n\t\tA(x) => { }\n\t}\n}\n",
+		"fn main() {\n\tp := Pair[int, str]{a 1}\n}\n",
+		"fn main() {\n\tx := Grid[1]{\n}\n",
+		"fn main() {\n\tf := () => { x := 1 2 }\n}\n",
 	]
 }
 
@@ -299,6 +312,19 @@ fn pxt_error_texts() []str {
 		"t.lych:2:7 E001 \\x needs two hex digits | fix: write a byte as \\x41",
 		"t.lych:7:7 E001 unknown escape '\\x' | fix: valid escapes: \\n \\t \\r \\0 \\\\ \\\" \\' \\$",
 		"t.lych:4:3 E001 a match has only one `else` arm | fix: merge the two `else` blocks into one",
+		"t.lych:2:11 E001 parameter 'x' needs a type | fix: write `fn(x int) int { ... }`, or the short form `x => ...` where the type is known",
+		"t.lych:2:21 E001 expected '{', found keyword 'return' | fix: blocks always use braces",
+		"t.lych:2:12 E001 expected '|', found '+'",
+		"t.lych:3:1 E001 expected an expression, found '}'",
+		"t.lych:1:8 E001 expected ']', found '('",
+		"t.lych:1:7 E001 expected a name, found ']'",
+		"t.lych:1:18 E001 expected ']', found '{'",
+		"t.lych:1:21 E001 expected ']', found ')'",
+		"t.lych:3:21 E001 expected '>', found ')'",
+		"t.lych:6:8 E001 no arrow or colon after the pattern | fix: write `A { ... }`",
+		"t.lych:2:24 E001 struct fields are written `name: value` | fix: write `Pair{a: value}`",
+		"t.lych:2:14 E001 unexpected '{' after statement | fix: put each statement on its own line",
+		"t.lych:2:22 E001 unexpected number 2 after statement | fix: put each statement on its own line",
 	]
 }
 

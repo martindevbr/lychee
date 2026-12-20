@@ -21,6 +21,8 @@ enum PxType {
 	TyFn([]PxType, PxType, bool)
 	// no return value
 	TyVoid
+	// a generic struct or enum with its type arguments: Pair[int, str]
+	TyGen(str, []PxType)
 }
 
 struct PxExpr {
@@ -42,8 +44,10 @@ enum PxEk {
 	ExIndex(PxExpr, PxExpr)
 	// x[lo..hi], either bound may be left out
 	ExSlice(PxExpr, ?PxExpr, ?PxExpr)
-	// Name{field: value}
-	ExStruct(str, []PxFieldInit, PxItems)
+	// Name{field: value}, or Name[A, B]{field: value} with the type arguments
+	ExStruct(str, []PxFieldInit, PxItems, []PxType)
+	// a function literal
+	ExLambda(PxLambda)
 	// [a, b]
 	ExList([]PxExpr, PxItems)
 	// "-" or "!"
@@ -87,6 +91,21 @@ struct PxItems {
 enum PxPart {
 	PtLit(str)
 	PtCode(PxExpr, []str)
+}
+
+// A function literal: `x => x * 2`, `(a, b int) => { ... }`, `fn(a int) int { ... }`.
+// `|x| x * 2` is read as the arrow form.
+struct PxLambda {
+	names []str
+	// the type of each parameter, or none where it comes from the expected type
+	types []?PxType
+	// written `fn(...) T { }`, with every type given; ret and fallible are as written
+	full bool
+	ret PxType
+	fallible bool
+	// the arrow form with one expression: the body holds one StExpr statement
+	expr_body bool
+	body PxBlock
 }
 
 struct PxFieldInit {
@@ -161,6 +180,8 @@ struct PxParam {
 
 struct PxFunc {
 	name str
+	// type parameters of a generic function
+	tparams []str
 	params []PxParam
 	params_lay PxItems
 	ret PxType
@@ -190,9 +211,9 @@ struct PxItem {
 
 enum PxIk {
 	ItFn(PxFunc)
-	// name, fields, comments before the closing brace
-	ItStruct(str, []PxMember, []str)
-	ItEnum(str, []PxMember, []str)
+	// name, type parameters, fields, comments before the closing brace
+	ItStruct(str, []str, []PxMember, []str)
+	ItEnum(str, []str, []PxMember, []str)
 	// path as written between the quotes
 	ItImport(str)
 	ItConst(str, PxExpr)

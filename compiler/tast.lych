@@ -35,6 +35,10 @@ const TYK_MAP = 3
 const TYK_FN = 4
 // a struct or an enum, by name
 const TYK_NAMED = 5
+// `Name[A, B]` as written, before it becomes the name of its instance: name and params
+const TYK_GEN = 6
+// a type parameter not determined yet, inside an expected type
+const TYK_VAR = 7
 
 struct PxTypes {
 	kind []int
@@ -89,10 +93,55 @@ fn tt_named(tt PxTypes, n str) int {
 	return tt_add(tt, "S${n}", TYK_NAMED, 0, 0, false, make([]int, 0), n)
 }
 
+fn tt_gen(tt PxTypes, n str, args []int) int {
+	key := "G${n}"
+	for a in args { key = "${key},${a}" }
+	return tt_add(tt, key, TYK_GEN, 0, 0, false, args, n)
+}
+
+fn tt_var(tt PxTypes, n str) int {
+	return tt_add(tt, "V${n}", TYK_VAR, 0, 0, false, make([]int, 0), n)
+}
+
+// True when the type mentions a parameter that is not determined yet.
+fn tt_has_var(tt PxTypes, t int) bool {
+	k := tt.kind[t]
+	if k == TYK_VAR { return true }
+	if k == TYK_LIST || k == TYK_OPT { return tt_has_var(tt, tt.a[t]) }
+	if k == TYK_MAP { return tt_has_var(tt, tt.a[t]) || tt_has_var(tt, tt.b[t]) }
+	if k == TYK_FN && tt_has_var(tt, tt.a[t]) { return true }
+	if k == TYK_FN || k == TYK_GEN {
+		for p in tt.params[t] {
+			if tt_has_var(tt, p) { return true }
+		}
+	}
+	return false
+}
+
+// True when the type contains the poison type of an earlier error.
+fn tt_has_err(tt PxTypes, t int) bool {
+	if t == TY_ERR { return true }
+	k := tt.kind[t]
+	if k == TYK_LIST || k == TYK_OPT { return tt_has_err(tt, tt.a[t]) }
+	if k == TYK_MAP { return tt_has_err(tt, tt.a[t]) || tt_has_err(tt, tt.b[t]) }
+	if k == TYK_FN && tt_has_err(tt, tt.a[t]) { return true }
+	if k == TYK_FN || k == TYK_GEN {
+		for p in tt.params[t] {
+			if tt_has_err(tt, p) { return true }
+		}
+	}
+	return false
+}
+
 // The type as the Rust checker prints it in messages.
 fn tt_show(tt PxTypes, t int) str {
 	k := tt.kind[t]
-	if k == TYK_BASE || k == TYK_NAMED { return tt.name[t] }
+	if k == TYK_BASE || k == TYK_NAMED || k == TYK_VAR { return tt.name[t] }
+	if k == TYK_GEN {
+		gs := make([]str, 0)
+		for p in tt.params[t] { append(gs, tt_show(tt, p)) }
+		return "${tt.name[t]}[${join(gs, ", ")}]"
+	}
 	if k == TYK_LIST { return "[]${tt_show(tt, tt.a[t])}" }
 	if k == TYK_OPT { return "?${tt_show(tt, tt.a[t])}" }
 	if k == TYK_MAP { return "map[${tt_show(tt, tt.a[t])}]${tt_show(tt, tt.b[t])}" }
@@ -110,7 +159,7 @@ fn tt_show(tt PxTypes, t int) str {
 // Values stored as a pointer to heap data.
 fn tt_is_ref(tt PxTypes, t int) bool {
 	k := tt.kind[t]
-	return t == TY_STR || k == TYK_LIST || k == TYK_NAMED || k == TYK_MAP
+	return t == TY_STR || k == TYK_LIST || k == TYK_NAMED || k == TYK_MAP || k == TYK_FN
 }
 
 fn tt_is_list(tt PxTypes, t int) bool {
@@ -163,6 +212,9 @@ enum PxTk {
 	TeCall(str, []PxTE)
 	// a named function as a value
 	TeFuncRef(str)
+	// a function literal that captures values: the lifted function, its environment
+	// struct, and the captured values
+	TeClosure(str, str, []PxTE)
 	TeCallValue(PxTE, []PxTE)
 	// object, field name, field index
 	TeField(PxTE, str, int)
@@ -341,6 +393,7 @@ fn te_text(d PxDump, e PxTE) str {
 			s = "${s})"
 		}
 		TeFuncRef(n) { s = "(fnref ${n})" }
+		TeClosure(n, env, vals) { s = "(closure ${n} ${te_list_text(d, vals)})" }
 		TeCallValue(f, args) { s = "(callv ${te_text(d, f)} ${te_list_text(d, args)})" }
 		TeField(o, n, i) { s = "(field ${te_text(d, o)} ${n} ${i})" }
 		TeIndex(o, i) { s = "(index ${te_text(d, o)} ${te_text(d, i)})" }

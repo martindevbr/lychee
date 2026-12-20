@@ -89,12 +89,12 @@ fn ld_add(l PxLoader, name str, src str, trusted bool, dir str) bool {
 				if b := f.body { body = b }
 				sym := f.name
 				if f.sym != "" { sym = px_unescape(f.sym) }
-				append(prog.funcs, PxPFunc{name: fname, params: names, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: px_unescape(f.dll), sym: sym})
+				append(prog.funcs, PxPFunc{name: fname, tparams: f.tparams, params: names, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: px_unescape(f.dll), sym: sym})
 			}
 			ItTest(tname, body) {
 				fname := "__test_${len(l.tests)}"
 				append(l.tests, px_unescape(tname))
-				append(prog.funcs, PxPFunc{name: fname, params: [], ptys: [], ret: TyVoid, fallible: true, body: body, file: file, pos: pos, is_test: true, test_name: px_unescape(tname), is_ext: false, dll: "", sym: ""})
+				append(prog.funcs, PxPFunc{name: fname, tparams: [], params: [], ptys: [], ret: TyVoid, fallible: true, body: body, file: file, pos: pos, is_test: true, test_name: px_unescape(tname), is_ext: false, dll: "", sym: ""})
 			}
 			else { }
 		}
@@ -102,14 +102,14 @@ fn ld_add(l PxLoader, name str, src str, trusted bool, dir str) bool {
 	for it in r.unit.items {
 		pos := px_pos(r.ids.lines[it.id], r.ids.cols[it.id])
 		match it.k {
-			ItStruct(sname, ms, tail) {
+			ItStruct(sname, tps, ms, tail) {
 				names := make([]str, 0)
 				tys := make([]PxType, 0)
 				for m in ms {
 					append(names, m.name)
 					append(tys, m.types[0])
 				}
-				append(prog.structs, PxPStruct{name: sname, fields: names, ftys: tys, file: file, pos: pos})
+				append(prog.structs, PxPStruct{name: sname, tparams: tps, fields: names, ftys: tys, file: file, pos: pos})
 			}
 			else { }
 		}
@@ -117,14 +117,14 @@ fn ld_add(l PxLoader, name str, src str, trusted bool, dir str) bool {
 	for it in r.unit.items {
 		pos := px_pos(r.ids.lines[it.id], r.ids.cols[it.id])
 		match it.k {
-			ItEnum(ename, ms, tail) {
+			ItEnum(ename, tps, ms, tail) {
 				names := make([]str, 0)
 				tys := make([][]PxType, 0)
 				for m in ms {
 					append(names, m.name)
 					append(tys, m.types)
 				}
-				append(prog.enums, PxPEnum{name: ename, variants: names, vtys: tys, file: file, pos: pos})
+				append(prog.enums, PxPEnum{name: ename, tparams: tps, variants: names, vtys: tys, file: file, pos: pos})
 			}
 			else { }
 		}
