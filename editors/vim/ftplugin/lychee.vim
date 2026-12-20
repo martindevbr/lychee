@@ -1,5 +1,5 @@
 " Vim filetype plugin
-" Language: Lychee (.lyc)
+" Language: Lychee (.lych)
 
 if exists("b:did_ftplugin")
   finish

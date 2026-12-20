@@ -83,7 +83,7 @@ Reasoning. Every feature that lets code act at a distance forces the model to re
 | Implicit conversions, overloading, macros | what an expression really expands to |
 | Multiple ways to write the same thing | which style this file uses |
 
-The command `lychee summary file.lyc` prints the signatures of a file without bodies. Since a signature states the inputs, the result and whether the function can fail, that is often all the context a model needs about a file it is not editing.
+The command `lychee summary file.lych` prints the signatures of a file without bodies. Since a signature states the inputs, the result and whether the function can fail, that is often all the context a model needs about a file it is not editing.
 
 ## 5. Diagnostics as an interface
 

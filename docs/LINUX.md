@@ -18,12 +18,12 @@ The six suites in `tests/` and the programs in `examples/` give the same results
 The compiler itself builds on Linux with `cargo build --release` and has no dependencies there either.
 
 ```
-lychee build prog.lyc                    for the system the compiler runs on
-lychee build --target linux prog.lyc     writes prog (no extension)
-lychee build --target windows prog.lyc   writes prog.exe
-lychee run --target linux prog.lyc a b
-lychee test --target linux tests/core.lyc tests/types.lyc
-lychee check --target linux prog.lyc
+lychee build prog.lych                    for the system the compiler runs on
+lychee build --target linux prog.lych     writes prog (no extension)
+lychee build --target windows prog.lych   writes prog.exe
+lychee run --target linux prog.lych a b
+lychee test --target linux tests/core.lych tests/types.lych
+lychee check --target linux prog.lych
 ```
 
 `--target` goes right after the command, before the file. `--target=linux` is accepted too. Without it the target is the system the compiler runs on, so on Linux every command works as the README describes, with `lychee` in place of `lychee.exe`.
@@ -46,7 +46,7 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 - Functions still call each other with the convention used on Windows (arguments in `rcx`, `rdx`, `r8`, `r9`, then the stack). Only Lychee code calls Lychee code, so nothing outside has to agree.
 - The code generator has one more primitive for the library: `__syscall(number, a, b, c, d, e, f)`. It always takes the number and six arguments and returns what the kernel returned, which is a negative error number on failure.
 - The entry code stores the initial stack pointer in the library global `__sp0`. The arguments and the environment are read from there.
-- The part of the standard library that talks to the system lives in two files with the same functions: `std/os_windows.lyc` (DLL calls) and `std/os_linux.lyc` (system calls). The compiler loads one of them after `std/prelude.lyc`. `std/prelude.lyc`, `std/fs.lyc` and `std/http.lyc` call only the `__os_` functions and are the same for both systems.
+- The part of the standard library that talks to the system lives in two files with the same functions: `std/os_windows.lych` (DLL calls) and `std/os_linux.lych` (system calls). The compiler loads one of them after `std/prelude.lych`. `std/prelude.lych`, `std/fs.lych` and `std/http.lych` call only the `__os_` functions and are the same for both systems.
 
 ## What differs from Windows
 

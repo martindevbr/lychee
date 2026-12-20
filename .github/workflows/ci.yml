@@ -16,20 +16,20 @@ jobs:
         shell: bash
         run: |
           set -e
-          for f in tests/*.lyc compiler/tests.lyc compiler/check_tests.lyc; do
+          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych; do
             target/release/lychee.exe test "$f"
           done
       - name: Check examples
         shell: bash
         run: |
           set -e
-          for f in examples/*.lyc docs/tokens/*.lyc docs/trials/*/*.lyc docs/bench/*.lyc; do
+          for f in examples/*.lych docs/tokens/*.lych docs/trials/*/*.lych docs/bench/*.lych; do
             target/release/lychee.exe check "$f"
           done
       - name: Run hello
-        run: target/release/lychee.exe run examples/hello.lyc
+        run: target/release/lychee.exe run examples/hello.lych
       - name: Linux output from Windows
-        run: target/release/lychee.exe build --target linux examples/hello.lyc -o target/hello
+        run: target/release/lychee.exe build --target linux examples/hello.lych -o target/hello
 
   linux:
     runs-on: ubuntu-latest
@@ -40,25 +40,25 @@ jobs:
       - name: Language test suites
         run: |
           set -e
-          for f in tests/*.lyc compiler/tests.lyc; do
+          for f in tests/*.lych compiler/tests.lych; do
             target/release/lychee test "$f"
           done
       - name: Check examples
         run: |
           set -e
-          for f in examples/*.lyc docs/tokens/*.lyc docs/trials/*/*.lyc docs/bench/*.lyc; do
+          for f in examples/*.lych docs/tokens/*.lych docs/trials/*/*.lych docs/bench/*.lych; do
             target/release/lychee check "$f"
           done
       - name: Run the examples
         run: |
           set -e
-          target/release/lychee run examples/hello.lyc
-          target/release/lychee run examples/primes.lyc
-          target/release/lychee run examples/shapes.lyc
+          target/release/lychee run examples/hello.lych
+          target/release/lychee run examples/primes.lych
+          target/release/lychee run examples/shapes.lych
       - name: HTTP server
         run: |
           set -e
-          target/release/lychee build examples/api.lyc -o /tmp/api
+          target/release/lychee build examples/api.lych -o /tmp/api
           cd /tmp
           ./api 18090 &
           sleep 1
@@ -66,4 +66,4 @@ jobs:
           curl -sf http://127.0.0.1:18090/tasks | grep -q '"from CI"'
           kill $!
       - name: Windows output from Linux
-        run: target/release/lychee build --target windows examples/hello.lyc -o /tmp/hello.exe
+        run: target/release/lychee build --target windows examples/hello.lych -o /tmp/hello.exe

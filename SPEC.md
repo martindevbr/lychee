@@ -1,7 +1,7 @@
 # Lychee Lang 0.9
 
-Statically typed, compiled to a native executable. Files end in `.lyc`.
-`lychee run f.lyc` runs it. `lychee test f.lyc g.lyc` runs the `test` blocks. `lychee check f.lyc` only reports errors, one per line, each with a `fix:` to apply.
+Statically typed, compiled to a native executable. Files end in `.lych`.
+`lychee run f.lych` runs it. `lychee test f.lych g.lych` runs the `test` blocks. `lychee check f.lych` only reports errors, one per line, each with a `fix:` to apply.
 
 ```
 import "std/fs"
@@ -148,4 +148,4 @@ Also `query_get(text, key) ?str` (decoded value from `req.query` or a form `req.
 
 Other modules: `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv`, `std/regex`, `std/template`, `std/url`. `lychee summary std/math` lists the functions of a module.
 
-`import "file.lyc"` adds another file's names. `test "name" { assert cond }` blocks sit beside the code. More detail: `lychee spec full`.
+`import "file.lych"` adds another file's names. `test "name" { assert cond }` blocks sit beside the code. More detail: `lychee spec full`.

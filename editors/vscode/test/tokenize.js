@@ -2,7 +2,7 @@
 //
 // Install the two packages OUTSIDE this repository, then point NODE_PATH at them:
 //   mkdir /tmp/lychee-tm && cd /tmp/lychee-tm && npm init -y && npm i vscode-textmate vscode-oniguruma
-//   NODE_PATH=/tmp/lychee-tm/node_modules node editors/vscode/test/tokenize.js file.lyc [more.lyc]
+//   NODE_PATH=/tmp/lychee-tm/node_modules node editors/vscode/test/tokenize.js file.lych [more.lych]
 //
 // Prints each token as: line:start-end  text  scopes. With --check it prints nothing
 // but a summary, and exits 1 if any token carries an invalid.illegal scope or a rule
@@ -16,7 +16,7 @@ const args = process.argv.slice(2);
 const check = args.includes("--check");
 const files = args.filter((a) => a !== "--check");
 if (files.length === 0) {
-	console.error("usage: node tokenize.js [--check] file.lyc ...");
+	console.error("usage: node tokenize.js [--check] file.lych ...");
 	process.exit(2);
 }
 

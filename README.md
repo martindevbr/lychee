@@ -4,7 +4,7 @@
 
 Lychee Lang (Lychee for short) is a small compiled language designed to be written by AI coding agents. A model that has never seen it can read one short specification and produce working programs, and the compiler answers every mistake with the exact change to make.
 
-The compiler turns `.lyc` source into a native Windows or Linux executable by itself. It writes the machine code and the executable file directly: there is no LLVM, no C compiler, no linker and no C runtime underneath. A web application with an HTTP server and file storage compiles in about 50 ms to a 24 KB `.exe`, and a hello world is 5 KB.
+The compiler turns `.lych` source into a native Windows or Linux executable by itself. It writes the machine code and the executable file directly: there is no LLVM, no C compiler, no linker and no C runtime underneath. A web application with an HTTP server and file storage compiles in about 50 ms to a 24 KB `.exe`, and a hello world is 5 KB.
 
 ```
 import "std/http"
@@ -56,7 +56,7 @@ Where Lychee stands against other languages, updated at each version. This table
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop.
 
-**About the source in this repository.** The compiler in `src/` is written in Rust for now, because a new language needs an existing one to build its first compiler. Everything in `std/`, `examples/` and `tests/` is Lychee (`.lyc`), including the whole standard library. GitHub does not know the `.lyc` extension yet, so its language bar shows only Rust. The plan is to rewrite the compiler in Lychee once the language can carry it.
+**About the source in this repository.** The compiler in `src/` is written in Rust for now, because a new language needs an existing one to build its first compiler. Everything in `std/`, `examples/` and `tests/` is Lychee (`.lych`), including the whole standard library. GitHub does not know the `.lych` extension yet, so its language bar shows only Rust. The plan is to rewrite the compiler in Lychee once the language can carry it.
 
 ## Contents
 
@@ -108,11 +108,11 @@ cargo build --release
 The result is a single file, `target/release/lychee.exe`. Copy it anywhere on your `PATH`.
 
 ```
-lychee run examples/hello.lyc      compile and run
-lychee test tests/core.lyc         run the test blocks of a file
-lychee build examples/site.lyc     write examples/site.exe
-lychee check file.lyc              report errors only
-lychee summary file.lyc            signatures without bodies
+lychee run examples/hello.lych      compile and run
+lychee test tests/core.lych         run the test blocks of a file
+lychee build examples/site.lych     write examples/site.exe
+lychee check file.lych              report errors only
+lychee summary file.lych            signatures without bodies
 lychee spec                        print the language specification
 ```
 
@@ -235,7 +235,7 @@ extern "kernel32.dll" fn Sleep(ms int)
 
 **Things that do not exist, on purpose:** classes, methods, inheritance, user-defined generics, anonymous functions, macros, exceptions, operator overloading, implicit conversions between unrelated types, global variables and null.
 
-See [examples/site.lyc](examples/site.lyc) for a complete guestbook web application in about 80 lines, and [examples/shapes.lyc](examples/shapes.lyc) for enums, maps and floats together.
+See [examples/site.lych](examples/site.lych) for a complete guestbook web application in about 80 lines, and [examples/shapes.lych](examples/shapes.lych) for enums, maps and floats together.
 
 ## Errors that say what to change
 
@@ -248,26 +248,26 @@ file:line:col CODE message | fix: what to change
 Real output for a file with eight mistakes:
 
 ```
-demo.lyc:10:2 E024 match does not cover: Rect, Dot | fix: add an arm for each, or a final `else { }` arm
-demo.lyc:17:11 E012 cannot read '.x' of an optional | fix: unwrap it first: `if v := x { v.field }`
-demo.lyc:19:2 E010 unknown name 'coutn' | fix: did you mean `count`?
-demo.lyc:20:5 E012 condition: expected bool, got int | fix: compare explicitly: `x != 0`
-demo.lyc:22:2 E017 'x' is already declared in this block | fix: use `x = value` to assign
-demo.lyc:23:7 E020 the error of 'parse_int' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `parse_int(...)?`
-demo.lyc:25:11 E022 P has no field 'y' | fix: fields: x
-demo.lyc:26:17 E012 cannot mix int and float in '+' | fix: convert one side with `float(x)` or `int(x)`
+demo.lych:10:2 E024 match does not cover: Rect, Dot | fix: add an arm for each, or a final `else { }` arm
+demo.lych:17:11 E012 cannot read '.x' of an optional | fix: unwrap it first: `if v := x { v.field }`
+demo.lych:19:2 E010 unknown name 'coutn' | fix: did you mean `count`?
+demo.lych:20:5 E012 condition: expected bool, got int | fix: compare explicitly: `x != 0`
+demo.lych:22:2 E017 'x' is already declared in this block | fix: use `x = value` to assign
+demo.lych:23:7 E020 the error of 'parse_int' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `parse_int(...)?`
+demo.lych:25:11 E022 P has no field 'y' | fix: fields: x
+demo.lych:26:17 E012 cannot mix int and float in '+' | fix: convert one side with `float(x)` or `int(x)`
 ```
 
 Runtime failures also name the place:
 
 ```
-trap: index out of bounds at demo.lyc:4
+trap: index out of bounds at demo.lych:4
 ```
 
 Test runs print only the failures, with the values that were compared, and one summary line:
 
 ```
-FAIL totals: assert failed at demo.lyc:2: 4 == 5
+FAIL totals: assert failed at demo.lych:2: 4 == 5
 tests: 11 passed, 1 failed
 ```
 
@@ -339,7 +339,7 @@ These are three small programs on one laptop. They show where the compiler stand
 The compiler is about 8,700 lines of Rust with no external crates.
 
 ```
-source.lyc
+source.lych
    |  lexer.rs      text to tokens; newlines end statements
    |  parser.rs     tokens to syntax tree; recognizes foreign syntax and suggests the Lychee form;
    |                after an error it resumes at the next top-level item
@@ -358,7 +358,7 @@ A few facts about the generated programs:
 
 - **No linker and no C runtime.** On Windows the executable imports only the system functions it calls (`kernel32.dll`, plus `ws2_32.dll` when `std/http` is used). On Linux it is a static ELF file that talks to the kernel with system calls. `lychee build --target linux` and `--target windows` work from either system.
 - **Only reachable functions are emitted.** Code that the program never calls, including unused parts of the standard library, is left out of the executable.
-- **The standard library is written in Lychee.** `std/prelude.lyc`, `std/fs.lyc` and `std/http.lyc` are embedded in the compiler and compiled with each program. Only a handful of memory primitives are built into the code generator.
+- **The standard library is written in Lychee.** `std/prelude.lych`, `std/fs.lych` and `std/http.lych` are embedded in the compiler and compiled with each program. Only a handful of memory primitives are built into the code generator.
 - **One word per value.** Integers, floats, booleans and bytes are stored in 64-bit slots. Strings and lists are references to an object laid out as `[length][capacity][address of the elements]`, and structs to a sequence of fields. A list keeps its identity when it grows, so every variable holding it sees the change. Strings always carry a terminating zero byte, so they can be passed to C APIs unchanged.
 - **Memory safety without a collector.** There is no way to take the address of a local, no pointer arithmetic, no null, no uninitialized variable, and every index is checked. Every heap object carries a reference count, and the compiler inserts the code that releases a value when its last reference goes away: at the end of a block, on overwrite, and on every early exit including error propagation. The programmer writes nothing for this.
 - **A small allocator written in Lychee.** Blocks come in power-of-two sizes with one free list per size. `lychee test` counts live objects and reports any that were never released.
@@ -370,20 +370,20 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 
 | Area | State |
 |---|---|
-| Functions, structs, lists, strings, optionals, constants | Working, covered by [tests/core.lyc](tests/core.lyc) |
-| Enums with data, exhaustive `match`, maps, 64-bit floats | Working, covered by [tests/types.lyc](tests/types.lyc) |
+| Functions, structs, lists, strings, optionals, constants | Working, covered by [tests/core.lych](tests/core.lych) |
+| Enums with data, exhaustive `match`, maps, 64-bit floats | Working, covered by [tests/types.lych](tests/types.lych) |
 | Fallible functions with `?`, `or`, `catch`, `fail` | Working |
 | String interpolation, slicing, core string library | Working |
 | Bounds checks, division checks, located runtime traps | Working |
 | Test blocks and `lychee test` | Working |
 | Diagnostics with fix hints, JSON output | Working |
 | Core library: strings, lists, `remove`, `sort_ints`, `sort_strs`, conversion | Working |
-| Equality by content for any type, accepted forms from other languages, default field values | Working, covered by [tests/habits.lyc](tests/habits.lyc) |
-| Automatic memory release by reference counting, with a leak report in test runs and a compile error for certain cycles | Working, covered by [tests/memory.lyc](tests/memory.lyc) |
-| Functions as values, `sort` with a comparison function | Working, covered by [tests/functions.lyc](tests/functions.lyc) |
-| Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.lyc](tests/text.lyc) |
+| Equality by content for any type, accepted forms from other languages, default field values | Working, covered by [tests/habits.lych](tests/habits.lych) |
+| Automatic memory release by reference counting, with a leak report in test runs and a compile error for certain cycles | Working, covered by [tests/memory.lych](tests/memory.lych) |
+| Functions as values, `sort` with a comparison function | Working, covered by [tests/functions.lych](tests/functions.lych) |
+| Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.lych](tests/text.lych) |
 | `std/fs`, `std/http`, `std/json`, direct DLL calls with `extern` | Working |
-| Arguments, standard input, environment, time, random numbers, number formatting | Working, covered by [tests/library.lyc](tests/library.lyc) |
+| Arguments, standard input, environment, time, random numbers, number formatting | Working, covered by [tests/library.lych](tests/library.lych) |
 | Multiple files with `import` | Working |
 | Native Windows x86-64 output without external tools | Working |
 | Native Linux x86-64 output: static ELF, system calls only, no libc | Working, same suites pass on both systems |
@@ -416,7 +416,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 SPEC.md              language specification, also printed by `lychee spec`
 src/                 the compiler (Rust, no dependencies)
 std/                 standard library, written in Lychee and embedded in the compiler
-examples/            hello.lyc, primes.lyc, shapes.lyc, site.lyc
+examples/            hello.lych, primes.lych, shapes.lych, site.lych
 tests/               language test suites (core, types, text, habits, memory, library, functions)
 docs/REFERENCE.md    long form of the specification, printed by `lychee spec full`
 editors/             syntax highlighting for VS Code and Vim, with a problem matcher for compiler errors
