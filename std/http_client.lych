@@ -68,6 +68,12 @@ fn http_fetch(method str, url str, headers map[str]str, body str) !Response {
 	return __hc_fetch(upper(method), url, headers, body)
 }
 
+// Server side: sends raw bytes on a connection from http_accept and keeps it open, for
+// answers that http_send cannot give (streaming, chunks, several answers per connection).
+fn http_write(conn int, data str) {
+	__send_raw(conn, __buf(__addr(data)), len(data))
+}
+
 // Receives into the free room at the end of buf, growing it to room bytes free first.
 // Returns the count, 0 when the peer closed, -1 on failure, -2 when the time limit passed.
 fn __recv_into(sock int, buf []byte, room int) int {

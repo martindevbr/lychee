@@ -1178,3 +1178,52 @@ fn __clip(s str) str {
 	if len(s) > 300 { return s[..300] + "..." }
 	return s
 }
+
+// ---- other programs ----
+
+// What a finished command left: its exit code and everything it wrote.
+struct RunResult {
+	code int
+	out str
+	err str
+}
+
+// Runs a command line through the shell (cmd.exe /c on Windows, /bin/sh -c on Linux) with
+// an empty standard input and waits for it. Fails only when it cannot be started.
+fn run(cmd str) !RunResult {
+	return run_input(cmd, "")
+}
+
+// As run, with input on the command's standard input.
+fn run_input(cmd str, input str) !RunResult {
+	flush()
+	out := make([]byte, 0)
+	err := make([]byte, 0)
+	code := __os_run(cmd, input, out, err)
+	if code == -1 { fail "cannot run ${cmd}" }
+	return RunResult{code: code, out: __as_str(out), err: __as_str(err)}
+}
+
+// Starts a command line through the shell without waiting. It shares this program's input
+// and outputs. Returns a process number for wait and kill.
+fn spawn(cmd str) !int {
+	flush()
+	p := __os_spawn(cmd)
+	if p == -1 { fail "cannot run ${cmd}" }
+	return p
+}
+
+// Waits for a started process to end and returns its exit code.
+fn wait(p int) int {
+	return __os_wait(p)
+}
+
+// Ends a started process and the processes it started.
+fn kill(p int) {
+	__os_kill(p)
+}
+
+// Path of the executable file of this program.
+fn exe_path() str {
+	return __os_exe()
+}

@@ -1,0 +1,209 @@
+// The HTTP client against a local server. The server is this test program itself, started
+// again with `serve PORT`: the first test turns into the server and never returns.
+
+import "std/http"
+
+struct Server {
+	pid int
+	port int
+	base str
+}
+
+fn answer(conn int, status str, headers str, body str) {
+	http_write(conn, "HTTP/1.1 ${status}\r\nContent-Length: ${len(body)}\r\n${headers}\r\n${body}")
+}
+
+fn serve(port int) ! {
+	server := http_listen(port)?
+	conns := 0
+	while true {
+		conn := http_accept(server)?
+		conns += 1
+		reqs := 0
+		while true {
+			req := http_read(conn) catch e { break }
+			reqs += 1
+			p := req.path
+			if p == "/quit" {
+				http_send(conn, 200, "text/plain", "bye")
+				exit(0)
+			} else if p == "/hello" {
+				answer(conn, "200 OK", "X-Test: a\r\nX-Test: b\r\n", "hello ${conns} ${reqs}")
+			} else if p == "/chunked" {
+				http_write(conn, "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5\r\nhello\r\n7;x=1\r\n, world\r\n0\r\nTrailer: x\r\n\r\n")
+			} else if p == "/close" {
+				http_send(conn, 200, "text/plain", "closed")
+				break
+			} else if p == "/drop" {
+				// Answers as if the connection stays open, then closes it.
+				answer(conn, "200 OK", "", "dropped ${conns}")
+				http_close(conn)
+				break
+			} else if p == "/eof" {
+				http_write(conn, "HTTP/1.0 200 OK\r\n\r\nuntil the end")
+				http_close(conn)
+				break
+			} else if p == "/redirect" {
+				answer(conn, "302 Found", "Location: /hello\r\n", "")
+			} else if p == "/deep/relative" {
+				answer(conn, "301 Moved Permanently", "Location: other?x=1\r\n", "")
+			} else if p == "/deep/other" {
+				answer(conn, "200 OK", "", "other ${req.query}")
+			} else if p == "/see-other" {
+				answer(conn, "303 See Other", "Location: /echo\r\n", "")
+			} else if p == "/loop" {
+				answer(conn, "302 Found", "Location: /loop\r\n", "")
+			} else if p == "/echo" {
+				answer(conn, "200 OK", "", "${req.method}|${req.body}|${req.headers["x-a"] or ""}|${req.headers["content-type"] or ""}")
+			} else if p == "/slow" {
+				sleep(1500)
+				answer(conn, "200 OK", "", "late")
+			} else if p == "/big" {
+				answer(conn, "200 OK", "", repeat("0123456789", 100000))
+			} else if p == "/continue" {
+				http_write(conn, "HTTP/1.1 100 Continue\r\n\r\n")
+				answer(conn, "200 OK", "", "after 100")
+			} else if p == "/head" {
+				// The length of the body a GET would get, and no body.
+				http_write(conn, "HTTP/1.1 200 OK\r\nContent-Length: 17\r\n\r\n")
+			} else {
+				http_send(conn, 404, "text/plain", "not found")
+				break
+			}
+		}
+	}
+}
+
+test "server process" {
+	a := args()
+	if len(a) == 2 && a[0] == "serve" {
+		serve(parse_int(a[1])?) catch e { exit(3) }
+		exit(0)
+	}
+}
+
+// Starts the server on a free port and waits until it answers.
+fn start() !Server {
+	for attempt in 0..5 {
+		port := 20000 + random(30000)
+		pid := spawn("\"${exe_path()}\" serve ${port}")?
+		base := "http://127.0.0.1:${port}"
+		// A refused connection takes a second on Windows: give the server time to listen,
+		// and try with a short limit.
+		sleep(150)
+		http_timeout(250)
+		for k in 0..40 {
+			r := http_get("${base}/close") catch e {
+				sleep(10)
+				continue
+			}
+			if r.body == "closed" {
+				http_timeout(30000)
+				return Server{pid: pid, port: port, base: base}
+			}
+		}
+		http_timeout(30000)
+		kill(pid)
+	}
+	fail "the test server did not start"
+}
+
+fn stop(s Server) {
+	http_get("${s.base}/quit") catch e { }
+	wait(s.pid)
+}
+
+test "get, keep-alive and repeated headers" {
+	s := start()?
+	r := http_get("${s.base}/hello")?
+	assert r.status == 200
+	assert r.headers["x-test"] == "a, b"
+	assert r.headers["content-length"] == "${len(r.body)}"
+	first := split(r.body, " ")
+	r2 := http_get("${s.base}/hello")?
+	second := split(r2.body, " ")
+	// The same connection: the server counts the second request on it.
+	assert second[1] == first[1]
+	assert parse_int(second[2])? == parse_int(first[2])? + 1
+	stop(s)
+}
+
+test "chunked body, then the same connection again" {
+	s := start()?
+	r := http_get("${s.base}/chunked")?
+	assert r.body == "hello, world"
+	r2 := http_get("${s.base}/hello")?
+	assert starts_with(r2.body, "hello ")
+	assert split(r2.body, " ")[2] == "2"
+	stop(s)
+}
+
+test "body to the end of the connection, 100 Continue, HEAD, large body" {
+	s := start()?
+	assert http_get("${s.base}/eof")?.body == "until the end"
+	assert http_get("${s.base}/continue")?.body == "after 100"
+	h := http_fetch("HEAD", "${s.base}/head", make(map[str]str), "")?
+	assert h.status == 200 && h.body == ""
+	big := http_get("${s.base}/big")?
+	assert len(big.body) == 1000000
+	assert big.body[999990..] == "0123456789"
+	stop(s)
+}
+
+test "a kept connection closed by the server is replaced" {
+	s := start()?
+	r := http_get("${s.base}/drop")?
+	assert starts_with(r.body, "dropped")
+	r2 := http_get("${s.base}/hello")?
+	assert r2.status == 200
+	stop(s)
+}
+
+test "post, put with headers, status codes" {
+	s := start()?
+	assert http_post("${s.base}/echo", "text/plain", "hi")?.body == "POST|hi||text/plain"
+	h := make(map[str]str)
+	h["X-A"] = "1"
+	assert http_fetch("put", "${s.base}/echo", h, "data")?.body == "PUT|data|1|"
+	nf := http_get("${s.base}/missing")?
+	assert nf.status == 404 && nf.body == "not found"
+	stop(s)
+}
+
+test "redirects" {
+	s := start()?
+	r := http_get("${s.base}/redirect")?
+	assert r.status == 200 && starts_with(r.body, "hello ")
+	assert http_get("${s.base}/deep/relative")?.body == "other x=1"
+	// 303 turns a POST into a GET without a body.
+	assert http_post("${s.base}/see-other", "text/plain", "gone")?.body == "GET|||"
+	msg := ""
+	http_get("${s.base}/loop") catch e { msg = e }
+	assert starts_with(msg, "too many redirects")
+	stop(s)
+}
+
+test "time limit" {
+	s := start()?
+	http_timeout(300)
+	msg := ""
+	t0 := time_ms()
+	http_get("${s.base}/slow") catch e { msg = e }
+	assert msg == "timed out waiting for 127.0.0.1"
+	assert time_ms() - t0 < 1400
+	http_timeout(30000)
+	assert http_get("${s.base}/hello")?.status == 200
+	stop(s)
+}
+
+test "errors" {
+	msg := ""
+	http_get("ftp://example.com/") catch e { msg = e }
+	assert msg == "unsupported URL scheme 'ftp'"
+	http_get("example.com") catch e { msg = e }
+	assert msg == "bad URL 'example.com': it must start with http:// or https://"
+	http_get("http://127.0.0.1:1/") catch e { msg = e }
+	assert msg == "cannot connect to 127.0.0.1:1"
+	http_get("http://127.0.0.1:0x/") catch e { msg = e }
+	assert msg == "bad URL 'http://127.0.0.1:0x/': bad port"
+}
