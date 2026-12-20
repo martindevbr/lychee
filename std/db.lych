@@ -1179,29 +1179,38 @@ fn __db_enc_row(row map[str]str) str {
 	return __as_str(buf)
 }
 
+// Reads a length at b + at, in 7-bit groups, low first. Returns (length << 32) | the
+// position after it, and checks that the bytes it counts are inside the n bytes at b.
+fn __db_uvar(db Db, b int, at int, n int) int {
+	l := 0
+	shift := 0
+	while at < n && __ldb(b + at) >= 128 {
+		l = l | ((__ldb(b + at) & 127) << shift)
+		shift += 7
+		at += 1
+	}
+	if at >= n || shift > 28 { __db_die(db, "damaged row") }
+	l = l | (__ldb(b + at) << shift)
+	at += 1
+	if at + l > n { __db_die(db, "damaged row") }
+	return (l << 32) | at
+}
+
 fn __db_dec_row(db Db, id int, s str) map[str]str {
 	row := make(map[str]str)
 	row["id"] = str(id)
 	at := 0
 	n := len(s)
+	b := __buf(__addr(s))
 	while at < n {
-		parts := ["", ""]
-		for j in 0..2 {
-			l := 0
-			shift := 0
-			while at < n && s[at] >= 128 {
-				l = l | ((s[at] & 127) << shift)
-				shift += 7
-				at += 1
-			}
-			if at >= n { __db_die(db, "damaged row ${id}") }
-			l = l | (s[at] << shift)
-			at += 1
-			if at + l > n { __db_die(db, "damaged row ${id}") }
-			parts[j] = s[at..at + l]
-			at += l
-		}
-		row[parts[0]] = parts[1]
+		r := __db_uvar(db, b, at, n)
+		at = r & 4294967295
+		k := __db_str(b + at, r >> 32)
+		at += r >> 32
+		r = __db_uvar(db, b, at, n)
+		at = r & 4294967295
+		row[k] = __db_str(b + at, r >> 32)
+		at += r >> 32
 	}
 	return row
 }
@@ -1213,25 +1222,14 @@ fn __db_field(db Db, s str, name str) str {
 	b := __buf(__addr(s))
 	nb := __buf(__addr(name))
 	while at < n {
-		lens := [0, 0]
-		starts := [0, 0]
-		for j in 0..2 {
-			l := 0
-			shift := 0
-			while at < n && __ldb(b + at) >= 128 {
-				l = l | ((__ldb(b + at) & 127) << shift)
-				shift += 7
-				at += 1
-			}
-			if at >= n { __db_die(db, "damaged row") }
-			l = l | (__ldb(b + at) << shift)
-			at += 1
-			if at + l > n { __db_die(db, "damaged row") }
-			starts[j] = at
-			lens[j] = l
-			at += l
-		}
-		if __db_cmp(b + starts[0], lens[0], nb, len(name)) == 0 { return s[starts[1]..starts[1] + lens[1]] }
+		r := __db_uvar(db, b, at, n)
+		ks := r & 4294967295
+		kl := r >> 32
+		r = __db_uvar(db, b, ks + kl, n)
+		at = r & 4294967295
+		vl := r >> 32
+		if __db_cmp(b + ks, kl, nb, len(name)) == 0 { return __db_str(b + at, vl) }
+		at += vl
 	}
 	return ""
 }
@@ -1502,10 +1500,15 @@ fn db_select(db Db, q Query) []map[str]str {
 				hi = __db_after(lo)
 			}
 		}
-		for it in __db_range(db, lo, hi, false, 0) {
+		// With an equality test the entries of the value come in id order.
+		in_order = q.eq != none && order == "id"
+		for it in __db_range(db, lo, hi, in_order && q.desc, 0) {
 			id := __db_unbe64(it.key, len(it.key) - 8)
 			if row := __db_get_row(db, t, id) {
-				if __db_match(q, row) { append(rows, row) }
+				if __db_match(q, row) {
+					append(rows, row)
+					if in_order && want > 0 && len(rows) >= want { break }
+				}
 			}
 		}
 	}
