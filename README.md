@@ -591,6 +591,8 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 
 ## Roadmap
 
+The full list of what is still missing, explained item by item, is in [TODO.md](TODO.md).
+
 1. Removing most reference count operations (borrowed values, moves at the last use) and reporting provable cycles at compile time.
 2. Loop optimizations and removal of bounds checks. The design of the code generator is in [docs/BACKEND.md](docs/BACKEND.md).
 3. Microcontrollers: RISC-V first (ESP32-C3), then Xtensa (ESP32-S3). The plan and its open questions are in [docs/EMBEDDED.md](docs/EMBEDDED.md).
