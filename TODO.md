@@ -24,6 +24,11 @@ Priorities:
 10. [Platforms](#10-platforms)
 11. [Self-hosting](#11-self-hosting)
 12. [Quality and trust](#12-quality-and-trust)
+13. [Low level and interop](#13-low-level-and-interop)
+14. [Data and other services](#14-data-and-other-services)
+15. [Working with AI agents](#15-working-with-ai-agents)
+16. [Distribution](#16-distribution)
+17. [Documentation and community](#17-documentation-and-community)
 
 ---
 
@@ -207,7 +212,16 @@ On Windows, SChannel can also act as a server.
 
 **Underneath:** TLS 1.2 has a different handshake and key schedule. Supporting it safely means the ECDHE suites with AEAD ciphers only, no RSA key exchange and no CBC. Revocation (OCSP) and fetching missing intermediate certificates (AIA) are also absent. Windows does these through SChannel.
 
-### 4.5 Package manager (P2, L)
+### 4.5 Plain TCP and UDP for programs (P2, S)
+
+**In short:** sockets exist inside the standard library, but a program can only use them through HTTP. Writing a client for Redis, SMTP, MQTT or any custom protocol is not possible yet.
+
+**Underneath:**
+- A small public API: `tcp_connect(host, port) !Conn`, `read`, `write`, `close`, `tcp_listen`, and `udp_open`, `udp_send`, `udp_recv`.
+- TLS on the same connection for protocols that need it.
+- A server that listens on IPv6.
+
+### 4.6 Package manager (P2, L)
 
 **In short:** there is no way to download and reuse other people's Lychee code.
 
@@ -242,7 +256,28 @@ Under the hood this is a wait list per channel and a condition variable per wait
 - **(a)** Move slow handlers to a pool of threads.
 - **(b)** Green threads: many lightweight threads with their own small stacks, switched by the runtime when they would block. Go does this. It is the cleaner model for a programmer and for a model, but it is a large change to the runtime.
 
-### 5.3 Sharing large read-only data between threads (P3, M)
+### 5.3 A crash in one request must not stop the server (P1, M)
+
+**In short:** if a request handler divides by zero or reads past the end of a list, the whole program stops, and every other user of the site loses the connection.
+
+**Underneath:** a runtime error ends the process today. A server needs that error to end only the request:
+- answer 500;
+- log the message and the line;
+- free or abandon that request's memory;
+- keep serving.
+
+Because threads share nothing, a worker thread can be restarted safely. The open question is how to recover the memory the handler held.
+
+### 5.4 Graceful shutdown and signals (P2, S)
+
+**In short:** Ctrl+C or a stop from the system kills the program at once. A server should finish the requests in progress, close the database and then exit.
+
+**Underneath:**
+- Catch SIGINT and SIGTERM on Linux and the console control event on Windows.
+- Expose them as a channel the program can `recv` from.
+- Make `http_serve` stop accepting and drain its connections.
+
+### 5.5 Sharing large read-only data between threads (P3, M)
 
 **In short:** values cross threads only as copies, which is safe but costs time for big data.
 
@@ -268,7 +303,27 @@ Under the hood this is a wait list per channel and a condition variable per wait
 
 **How:** fix each one, or give it a precise `fix:` hint, guided by trial logs.
 
-### 6.3 Better error recovery in the compiler (P3, M)
+### 6.3 Integer types and overflow (P2, M)
+
+**In short:** the only integer types are `int` (64-bit, signed) and `byte`. There is no `u32`, `i16` or `u64`, and overflow wraps silently.
+
+**Underneath:**
+- Binary formats, network protocols, hashes and firmware registers all need exact widths and unsigned arithmetic. Today these are emulated with masks, which costs tokens and speed.
+- Silent wrapping hides bugs. Options: trap on overflow in tests and debug builds, or always, as Swift does. Add explicit `wrapping_add` style functions for code that wants wrapping.
+
+### 6.4 Compile-time evaluation and fixed-size arrays (P3, M)
+
+**In short:** tables computed once (CRC tables, lookup tables) are built at run time today, and there are no fixed-size arrays such as `[16]byte`.
+
+**Underneath:** evaluate `const` expressions and pure functions in the compiler and place the result in the data section. Fixed-size arrays can live inline in structs and on the stack, with no allocation and no length field.
+
+### 6.5 Typed JSON and data mapping (P1, M)
+
+**In short:** turning JSON into a struct, and a struct into JSON, is written by hand field by field. Every web API needs this, and it is where a model spends many tokens.
+
+**Underneath:** let the compiler generate the conversion for any struct: `json_decode[User](text)` and `json_encode(user)`, with field names taken from the struct and optional fields mapped to `?T`. This is code generation from type information that the checker already has. The same idea serves database rows (`std/db`) and form data.
+
+### 6.6 Better error recovery in the compiler (P3, M)
 
 **In short:** the compiler stops after one syntax error per function. The language server already recovers better.
 
@@ -336,7 +391,22 @@ Each module should be measured in tokens: a short API a model guesses right beat
 
 **Underneath:** sampling the instruction pointer with a timer and mapping it back to functions, or emitting perf maps on Linux. It also guides the speed work in section 2.
 
-### 9.3 Language server: formatting and workspace search (P3, M)
+### 9.3 `lychee fmt`, `lychee doc` and test tools (P2, M)
+
+**In short:** there is no formatter command, no generated documentation, and the test runner has no filters, coverage or benchmarks.
+
+**Underneath:**
+- `lychee fmt` from the formatter already written in `compiler/fmt.lych`.
+- `lychee doc`, which turns the `//` comments above functions into pages; `lychee summary` is already a start.
+- Test filters by name, code coverage, property-based tests (random inputs) and a `bench` block that times code the way `test` checks it.
+
+### 9.4 Compile speed for big projects (P3, M)
+
+**In short:** each build compiles everything from scratch. That is fast today because programs are small, but it will not scale.
+
+**Underneath:** cache the checked and lowered form of each module, keyed by a hash of its source and of what it imports, and rebuild only what changed. Parallel compilation of functions is possible because they are independent after checking.
+
+### 9.5 Language server: formatting and workspace search (P3, M)
 
 **In short:** the editor cannot format code or search symbols across the project.
 
@@ -420,3 +490,122 @@ The plan is in `docs/EMBEDDED.md`.
 **In short:** the language changes every version, so code written today may need edits later.
 
 **Underneath:** at 1.0, freeze the syntax and core library. Keep `lychee fix` rewrites for every later change, so models and users can update old code automatically.
+
+---
+
+## 13. Low level and interop
+
+### 13.1 Calling C libraries on Linux (P2, L)
+
+**In short:** on Windows a program can call any DLL with `extern`. On Linux it cannot call C libraries at all, because executables are static and do not load shared libraries.
+
+**Underneath:**
+- Either a dynamic ELF that loads `libc.so` and others through the system loader, with the System V calling convention for `extern` functions, or a small loader written in Lychee.
+- This opens SQLite, GPU drivers, image libraries and anything else written in C. It must stay optional, so simple programs keep their static, dependency-free form.
+
+### 13.2 Producing libraries (P3, M)
+
+**In short:** Lychee can only produce programs, not libraries that other languages can call.
+
+**Underneath:** write DLL and `.so` files with an export table, and a way to mark functions as exported with the C calling convention. This lets Lychee code be used from Python, Node or C.
+
+### 13.3 Raw memory and inline assembly for systems code (P3, M)
+
+**In short:** pointer access and special instructions exist only as intrinsics reserved for the standard library. Drivers, firmware and high-speed code need them in user programs too.
+
+**Underneath:** an explicit `unsafe` block that allows pointer reads and writes, volatile access (needed for hardware registers) and a small inline assembly form. Normal code stays safe, and the unsafe parts are easy to find and review.
+
+---
+
+## 14. Data and other services
+
+### 14.1 Clients for common databases and services (P2, L)
+
+**In short:** real systems often talk to PostgreSQL, MySQL, Redis or S3-style storage. Lychee has its own embedded database but no clients for these.
+
+**Underneath:** each is a wire protocol over TCP, sometimes with TLS. PostgreSQL's protocol is well documented, and Redis's protocol (RESP) is very small. They depend on item 4.5 (plain TCP) and benefit from item 6.5 (typed data mapping).
+
+### 14.2 Email, images, compression, archives (P3, M each)
+
+**In short:** sending email (SMTP), reading and resizing images (PNG, JPEG), gzip and zip files are common needs of websites and systems.
+
+**Underneath:** each is a self-contained module written in Lychee. Deflate is shared by gzip, zip and PNG, so it should come first.
+
+---
+
+## 15. Working with AI agents
+
+### 15.1 Ready-made setup for coding agents (P1, S)
+
+**In short:** the language is designed for AI agents, but an agent has to be told by hand where the specification is and how to run the compiler.
+
+**Underneath:**
+- A ready instruction file (`AGENTS.md`, `CLAUDE.md` and similar) that `lychee init` writes into a new project.
+- An `llms.txt` on the website.
+- An MCP server or plugin exposing `check`, `run`, `test` and `spec` as tools, with compact, structured output.
+
+The fewer tokens it takes to get started, the better the session cost in item 1.1.
+
+### 15.2 Machine-readable diagnostics (P2, S)
+
+**In short:** errors are lines of text. Agents and tools would read them more reliably as structured data.
+
+**Underneath:** a `--json` flag for `check`, `test` and `run` that prints code, position, message and a structured fix (text to insert or replace). An agent could then apply fixes without spending a model call. This is the same data the language server already uses for quick fixes.
+
+### 15.3 Project templates (P2, S)
+
+**In short:** `lychee new site`, `lychee new api` or `lychee new cli` would give a model a working skeleton instead of writing one.
+
+**Underneath:** templates embedded in the compiler, each tested in CI, each following the patterns that trials show models get right.
+
+---
+
+## 16. Distribution
+
+### 16.1 Releases and installation (P1, S)
+
+**In short:** to use Lychee today you need Rust installed and must build the compiler yourself.
+
+**Underneath:**
+- Tagged releases on GitHub with ready binaries for Windows and Linux, built by CI.
+- A one-line install script.
+- Later, packages for winget, Scoop, Homebrew and apt.
+- A `lychee upgrade` command.
+- A changelog with every release.
+
+### 16.2 Antivirus and code signing on Windows (P2, S)
+
+**In short:** executables written directly by a custom compiler are often flagged by antivirus programs and by SmartScreen, because they look unusual and are unsigned.
+
+**Underneath:**
+- Make the PE files look standard: correct checksum, a rich header is not needed, a version resource, a manifest.
+- Sign the compiler releases with a code-signing certificate.
+- Report false positives to the vendors. Test with Windows Defender in CI.
+
+### 16.3 Smaller executables (P3, S)
+
+**In short:** "hello world" is 5.5 KB, and a guestbook site is 27 KB. That is already small, but the runtime parts that a program does not use (threads, for example) are always included.
+
+**Underneath:** a reachability pass over the whole program that drops unused runtime and library functions, including those reached only through the thread machinery.
+
+---
+
+## 17. Documentation and community
+
+### 17.1 Website, tutorial and playground (P2, M)
+
+**In short:** documentation lives only in the repository. There is no website, no tutorial for people, and no way to try the language without installing it.
+
+**Underneath:**
+- A static site generated from `SPEC.md`, `docs/REFERENCE.md` and the module docs.
+- A tutorial that builds one small app step by step.
+- A playground: a server that compiles and runs code in a sandbox, or a browser version once WebAssembly exists (item 10.3).
+
+### 17.2 Contributing and governance (P3, S)
+
+**In short:** there is no guide for people who want to help, no issue templates and no stated rules for changes to the language.
+
+**Underneath:**
+- `CONTRIBUTING.md` with how to build, test and propose changes.
+- Issue and pull request templates.
+- A short process for language changes that requires a measurement (tokens, first-try success, speed) for each change, as the project already does internally.
