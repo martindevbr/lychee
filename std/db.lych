@@ -1446,6 +1446,9 @@ struct DbScan {
 	rows []map[str]str
 	leaf []byte
 	index bool
+	// For db_count: the rows that pass are counted, not decoded.
+	count_only bool
+	count int
 }
 
 // An index entry found: tests the row it points to.
@@ -1471,6 +1474,11 @@ fn __db_scan_row(db Db, s DbScan, id int, vb int, vn int) bool {
 			ok = __db_match_value(q, __db_str(vb + (f >> 32), f & 4294967295))
 		}
 		if !ok { return false }
+	}
+	if s.count_only {
+		if q.where == "id" && !__db_match_value(q, str(id)) { return false }
+		s.count += 1
+		return s.want > 0 && s.count >= s.want
 	}
 	row := __db_dec_row_at(db, id, vb, vn)
 	if q.where == "id" && !__db_match(q, row) { return false }
@@ -1604,15 +1612,13 @@ fn __db_numeric_prefix(p str) bool {
 // and starting with `prefix`, for those of them that are given. Whole numbers compare by
 // value and before any text; other text compares by bytes. A missing field is "".
 // A field with db_index, or "id", reads only the matching rows; any other field reads all.
-fn db_select(db Db, q Query) []map[str]str {
-	__db_check(db)
-	out := make([]map[str]str, 0)
+// Runs the scan of a query: by id, or through the index of the field it tests. `want` is
+// how many rows are enough (0: all), used when they come in the order asked for, or when
+// they are only counted. Returns true when the rows came in the order of the query.
+fn __db_select_scan(db Db, q Query, scan DbScan, want int) bool {
 	t := q.table
 	order := q.order
 	if order == "" { order = "id" }
-	want := 0
-	if q.limit > 0 { want = q.limit + max(q.offset, 0) }
-	rows := make([]map[str]str, 0)
 	in_order := false
 	pre := "r${t}\x00"
 	if q.where == "id" || q.where == "" || !contains(__db_indexes(db, t), q.where) || (q.prefix != none && __db_numeric_prefix(q.prefix or "")) {
@@ -1633,8 +1639,8 @@ fn db_select(db Db, q Query) []map[str]str {
 			}
 		}
 		in_order = order == "id"
-		scan := DbScan{q: q, pre: len(pre), rows: rows, leaf: make([]byte, 4096)}
-		if in_order { scan.want = want }
+		scan.pre = len(pre)
+		if in_order || scan.count_only { scan.want = want }
 		if __strcmp(lo, hi) < 0 { __db_walk_rows(db, db.root, lo, hi, in_order && q.desc, scan) }
 	} else {
 		ip := "i${t}\x00${q.where}\x00"
@@ -1654,10 +1660,23 @@ fn db_select(db Db, q Query) []map[str]str {
 		}
 		// With an equality test the entries of the value come in id order.
 		in_order = q.eq != none && order == "id"
-		scan := DbScan{q: q, rows: rows, leaf: make([]byte, 4096), index: true}
-		if in_order { scan.want = want }
+		scan.index = true
+		if in_order || scan.count_only { scan.want = want }
 		__db_walk_rows(db, db.root, lo, hi, in_order && q.desc, scan)
 	}
+	return in_order
+}
+
+// The rows that pass a query, in its order, after its offset and within its limit.
+fn db_select(db Db, q Query) []map[str]str {
+	__db_check(db)
+	out := make([]map[str]str, 0)
+	order := q.order
+	if order == "" { order = "id" }
+	want := 0
+	if q.limit > 0 { want = q.limit + max(q.offset, 0) }
+	rows := make([]map[str]str, 0)
+	in_order := __db_select_scan(db, q, DbScan{q: q, rows: rows, leaf: make([]byte, 4096)}, want)
 	if !in_order {
 		// Sort keys: the value in query order, then the id, so no two rows share one.
 		by := make(map[str]map[str]str)
@@ -1689,9 +1708,18 @@ fn db_select(db Db, q Query) []map[str]str {
 	return out
 }
 
-// Number of rows that pass the test of the query, after offset and limit.
+// Number of rows that pass the test of the query, after offset and limit. The rows are
+// counted where they lie: none is decoded or sorted.
 fn db_count(db Db, q Query) int {
-	return len(db_select(db, q))
+	__db_check(db)
+	skip := max(q.offset, 0)
+	want := 0
+	if q.limit > 0 { want = q.limit + skip }
+	scan := DbScan{q: q, rows: make([]map[str]str, 0), leaf: make([]byte, 4096), count_only: true}
+	__db_select_scan(db, q, scan, want)
+	n := max(scan.count - skip, 0)
+	if q.limit > 0 { n = min(n, q.limit) }
+	return n
 }
 
 // Removes the rows that pass the test of the query, within its offset and limit.

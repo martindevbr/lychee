@@ -168,3 +168,41 @@ test "encoding frees its memory" {
 	}
 	assert live_objects() == before
 }
+
+fn b64_error(s str) str {
+	msg := ""
+	base64_decode(s) catch e { msg = e }
+	return msg
+}
+
+fn hex_error(s str) str {
+	msg := ""
+	hex_decode(s) catch e { msg = e }
+	return msg
+}
+
+test "decode errors name the position of the bad character wherever it stands" {
+	assert b64_error("Zm9vYmFy*m9v") == "base64: bad character at position 8"
+	assert b64_error("Zm9vYmF*Zm9v") == "base64: bad character at position 7"
+	assert b64_error("*m9vYmFyZm9v") == "base64: bad character at position 0"
+	assert b64_error("Zm9vYmFyZm9*") == "base64: bad character at position 11"
+	assert b64_error("Zm9vYmFyZm\xff=") == "base64: bad character at position 10"
+	assert b64_error("Zm9vYmFyZh==") == "base64: non-zero trailing bits"
+	assert b64_error("Zm9v=mFy") == "base64: bad character at position 4"
+	assert hex_error("00112g") == "hex: bad character at position 5"
+	assert hex_error("0011g2") == "hex: bad character at position 4"
+	assert hex_error("\xff0") == "hex: bad character at position 0"
+	msg := ""
+	base64url_decode("Zm9vYmFy+m9v") catch e { msg = e }
+	assert msg == "base64: bad character at position 8"
+	// Every byte value through both alphabets, at each length that changes the padding.
+	all := make([]byte, 0)
+	for i in 0..259 {
+		assert base64_decode(base64_encode(all))? == all
+		assert base64url_decode(base64url_encode(all))? == all
+		assert hex_decode(hex_encode(all))? == all
+		assert len(base64_encode(all)) == (len(all) + 2) / 3 * 4
+		assert len(base64url_encode(all)) == (len(all) * 4 + 2) / 3
+		append(all, byte(i & 255))
+	}
+}

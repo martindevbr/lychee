@@ -578,6 +578,35 @@ test "a table of 20000 rows with an index" {
 	cleanup(path)
 }
 
+test "db_count agrees with db_select for every kind of query" {
+	path := tmp_db("counts")
+	db := db_open(path)?
+	db_index(db, "events", "day")?
+	db_begin(db)
+	for i in 0..3000 { db_insert(db, "events", db_fields(["day", str(i % 50), "n", str(i), "tag", "t${i % 7}"]))? }
+	db_commit(db)?
+	db_remove(db, "events", 17)?
+	qs := [Query{table: "events"}, Query{table: "none"}, Query{table: "events", limit: 10}, Query{table: "events", limit: 10, offset: 2995},
+		Query{table: "events", offset: 2990}, Query{table: "events", offset: 5000}, Query{table: "events", offset: -3, limit: 4},
+		Query{table: "events", where: "day", eq: "7"}, Query{table: "events", where: "day", eq: "7", limit: 5, offset: 58},
+		Query{table: "events", where: "day", min: "10", max: "19"}, Query{table: "events", where: "day", min: "45", desc: true, limit: 100},
+		Query{table: "events", where: "day", prefix: "4"}, Query{table: "events", where: "day", eq: "99"},
+		Query{table: "events", where: "tag", eq: "t3"}, Query{table: "events", where: "tag", eq: "t3", limit: 7, order: "n"},
+		Query{table: "events", where: "tag", prefix: "t", offset: 2000}, Query{table: "events", where: "tag", min: "t5"},
+		Query{table: "events", where: "missing", eq: ""}, Query{table: "events", where: "missing", eq: "x"},
+		Query{table: "events", where: "id", eq: "18"}, Query{table: "events", where: "id", eq: "17"}, Query{table: "events", where: "id", min: "2990"},
+		Query{table: "events", where: "id", max: "20", offset: 3}, Query{table: "events", where: "id", min: "10", max: "30", limit: 5},
+		Query{table: "events", where: "id", prefix: "29"}, Query{table: "events", where: "id", min: "abc"},
+		Query{table: "events", order: "day", desc: true, limit: 20, offset: 5}, Query{table: "events", where: "n", prefix: "12", order: "day"}]
+	for q in qs { assert db_count(db, q) == len(db_select(db, q)) }
+	assert db_count(db, Query{table: "events"}) == 2999
+	assert db_count(db, Query{table: "events", where: "day", eq: "7"}) == 60
+	assert db_count(db, Query{table: "events", where: "tag", eq: "t3"}) == 429
+	assert db_count(db, Query{table: "events", where: "id", prefix: "29"}) == 111
+	db_close(db)
+	cleanup(path)
+}
+
 test "removing the rows of a query" {
 	for indexed in [false, true] {
 		db := notes_db("removerows${indexed}", indexed)?

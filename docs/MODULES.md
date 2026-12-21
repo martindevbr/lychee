@@ -71,6 +71,10 @@ days_in_month(year int, month int) int  0 when month is not 1..12
 is_leap_year(year int) bool
 ```
 
+Every int is a valid time: `date_from_unix` works from the lowest int (year -292277022657) to the highest (year 292277026596), and `date_to_unix` gives the same number back. Years before 1 are counted the astronomical way, so year 0 is the year before year 1 and is a leap year. `date_iso` writes years with at least four digits, `-0001` for a negative year and five or more digits after 9999; `date_parse_iso` reads only the four-digit forms above, year `0000` included. In `date_to_unix` a month outside 1..12 moves the year, and a day, hour, minute or second outside its range, negative ones included, moves the date by that much. When the moment does not fit in 64 bits, or the time of day alone does not, the program stops with an integer overflow; it never returns a wrapped number.
+
+`tests/tools/diff_time.py` compares all of this with Python's `datetime` on random and edge inputs.
+
 ## std/encoding
 
 ```
@@ -82,6 +86,8 @@ base64url_encode(data []byte) str       alphabet with - and _, no padding
 base64url_decode(s str) ![]byte         fails on =, the standard + and / characters, bad length or non-zero trailing bits
 ```
 
+The decoders are strict: no whitespace, no padding in the middle, and the bits left over in the last character must be zero, so each byte string has exactly one text. Python's `binascii.a2b_base64` in strict mode accepts the same texts except for that last rule. `tests/tools/diff_encoding.py` compares all six functions with Python on every length from 0 to 70 and on damaged texts.
+
 ## std/hash
 
 ```
@@ -89,6 +95,8 @@ sha256(data []byte) []byte              the 32-byte digest
 sha256_hex(s str) str                   digest of the text as 64 hex characters
 fnv1a(s str) int                        32-bit FNV-1a of the text bytes, from 0 to 4294967295
 ```
+
+`tests/tools/diff_crypto.py` compares these and the functions of std/crypto with Python's `hashlib` and with Python integers, on every length around the block boundaries.
 
 ## std/crypto
 
@@ -121,6 +129,8 @@ same_text(a str, b str) bool
 ```
 
 **Passwords.** `password_hash` runs scrypt with N = 2^15, r = 8, p = 1 (32 MB of memory, about 0.2 s on a laptop) over a random 16-byte salt and returns text such as `$scrypt$ln=15,r=8,p=1$<salt>$<hash>`, the salt and the 32-byte hash in base64 without padding. Store that text; `password_check` reads the parameters back from it, so hashes made with other parameters keep working when the defaults change. It refuses hashes that ask for more than ln=20, r=32 or p=16, so a changed row in a database cannot make one check take minutes or gigabytes, and compares in constant time. scrypt was chosen over Argon2id because it needs only SHA-256 and Salsa20/8, both small, and it has official test vectors (RFC 7914), which tests/password.lych checks along with the PBKDF2 vectors of the same RFC. With 32 MB per check, a server that checks many logins at once needs that much memory for each.
+
+The signature checks read numbers leniently: an RSA signature may come without its leading zero bytes, and the two numbers of an ECDSA signature may have extra leading zeros or a wrong outer length byte as long as they fill the signature. Neither lets a signature pass for another key or message.
 
 `hash` is `"sha256"`, `"sha384"` or `"sha512"` and `digest` is the hash of the signed message. RSA keys are the big-endian modulus and exponent; an ECDSA key is the uncompressed point (`04`, x, y) and the signature is DER. SHA-256 itself is in std/hash. There is no signing and no key generation besides X25519.
 
@@ -194,7 +204,7 @@ csv_parse(text str) ![][]str            RFC 4180 rows of fields
 csv_text(rows [][]str) str              one row per line, LF line ends, quotes only where needed
 ```
 
-`csv_parse` accepts LF or CRLF, quoted fields with `""` for a quote, and commas and line breaks inside quotes. A final line break adds no row. An empty line is a row holding one empty field. It fails on an unterminated quote, text after a closing quote, and a quote inside an unquoted field. The error names the line.
+`csv_parse` accepts LF or CRLF, quoted fields with `""` for a quote, and commas and line breaks inside quotes. A final line break adds no row. An empty line is a row holding one empty field. A CR that is not followed by LF is data, as RFC 4180 has it, and a byte order mark at the start of a file is part of the first field. `csv_parse(csv_text(rows))` gives `rows` back whatever bytes the fields hold, except that a row with no field at all is written as an empty line and so comes back with one empty field. Python's `csv` module differs in three places: it reads an empty line as a row without fields, keeps a stray quote as data where `csv_parse` fails, and ends a row at a lone CR (`tests/tools/diff_csv.py` counts them). It fails on an unterminated quote, text after a closing quote, and a quote inside an unquoted field. The error names the line.
 
 ## std/regex
 
@@ -227,13 +237,17 @@ a|b                    alternation
 * + ?  {n}  {n,}  {n,m}   repeat; add ? after any of them to make it lazy: *? +? ?? {n,m}?
 ```
 
-In a class a leading `]` and a leading or trailing `-` are literal. A `{` that does not start a valid `{n}`, `{n,}` or `{n,m}` is a literal `{`. Not supported: back references, lookahead, flags and word boundaries. Matching is by bytes, so a quantifier after a multi-byte character applies to its last byte only; wrap the character in a group to repeat it.
+In a class a leading `]` and a leading or trailing `-` are literal, and so is a `-` after `\d`, `\w` or `\s` (`[\d-a]`). A `{` that does not start a valid `{n}`, `{n,}` or `{n,m}` is a literal `{`, which includes `{,3}`. A valid one with nothing before it (`{2}`, `a|{2}`) or right after another quantifier (`a{2}{3}`, `a*{2}`) is the error `nothing to repeat`, as `*` there is. A group holding only an anchor can be repeated (`(?:^)*`), a bare anchor cannot. Not supported: back references, lookahead, flags and word boundaries. Matching is by bytes, so a quantifier after a multi-byte character applies to its last byte only; wrap the character in a group to repeat it.
 
 In `regex_replace`, `$0` is the whole match, `$1` to `$9` are groups (nothing when the group does not exist or did not take part) and `$$` is a dollar sign. Every match is replaced, empty ones included: `a*` on `baac` with `-` gives `-b--c-`. `regex_find_all` moves on by one byte after an empty match. `regex_split` returns the text between matches and ignores empty matches.
 
 Compile errors: `regex: missing ) for the group opened at position 3`, `unmatched )`, `nothing to repeat` (a quantifier with nothing before it, after another quantifier, or after `^` or `$`), `missing ]`, `range out of order`, `bad range`, `unknown escape \q`, `trailing backslash`, `\x needs two hex digits`, `unsupported group syntax`, `repeat range out of order`, `repeat count too large (limit 1000)`, `groups nested too deeply` (limit 200) and `pattern too large` (limit 100000 instructions, for patterns like `((a{1000}){1000})`). Each ends with `at position N`, counted in bytes from 0.
 
-An empty iteration of a loop is cut off, so `(a*)*` on `b` leaves group 1 unset instead of empty.
+**Loops that can match nothing.** When the body of a loop can match the empty text, as in `(a*)*`, `(a|)+` or `(?:a??|b)+`, engines disagree on which of the possible matches to take: Python and Perl leave the loop after an iteration that used no text, JavaScript refuses such an iteration. std/regex cuts the empty iteration off, which gives a match that starts at the leftmost place and is one of the ways the pattern can match there, but its end and its groups can be those of either family or of neither: `(?:[a-c]??)+[^a]` on `acb` gives `acb` as JavaScript does where Python gives `ac`, and `(a*)*` on `b` leaves group 1 without text. Whether there is a match and where it starts are the same everywhere. Write the loop so that its body always uses text when the exact end matters.
+
+**Time.** One search reads the text once, jumps over the bytes no match can start with, and stops at once when the pattern can only match at the start of the text: `tests/tools/regex_linear.py` times `(a*)*b`, `(a|aa)+$`, `(a+)+$`, `(.*)*x` and others on 1000, 10000 and 100000 bytes and fails when the time grows faster than the text. Two things grow faster by nature. The cost of one byte is the size of the program, so a pattern that grows with the text (`a?a?a?...aaa` written out n times on n letters) takes n times n steps, up to the limit of 100000 instructions. And `regex_find_all`, `regex_replace` and `regex_split` start one search per match, each of which may read far ahead before it settles: `a*b|a` on a text of only `a` reads to the end for every single match. Patterns that look for an end marker which the text may lack are the ones to watch on long texts.
+
+`tests/tools/diff_regex.py` compares the five functions with Python's `re` on random patterns and texts.
 
 ## std/template
 
@@ -270,7 +284,7 @@ The reading of the HTML is simple: it follows tags, attribute names, quotes, `<s
 
 Spaces inside the braces are ignored: `{{ name }}`, `{{ url: name }}`. Inside a section the element's values are searched first, then those of the enclosing sections, then `values`. Sections can be nested and the same list can be used at several levels. A section whose list is missing renders nothing. Inserted values are never searched for tags. There is no way to write a literal `{{`.
 
-The whole template is checked before anything is rendered. Errors give the byte position of the tag: `template: unknown name 'x' at position 12`, `unclosed tag`, `empty name`, `section {{/b}} closes {{#a}} opened at position 0`, `section {{/a}} was never opened` and `section {{#a}} is never closed`. `template_render` is `template_render_list` with no lists.
+The whole template is checked before anything is rendered. A name that is in no scope is found while rendering, so one inside a section that is not rendered is not reported. Errors give the byte position of the tag: `template: unknown name 'x' at position 12`, `unclosed tag`, `empty name`, `bad tag` (a brace inside the name), `section {{/b}} closes {{#a}} opened at position 0`, `section {{/a}} was never opened` and `section {{#a}} is never closed`. `template_render` is `template_render_list` with no lists.
 
 ## std/url
 
@@ -283,13 +297,15 @@ query_parse(query str) map[str]str      decoded keys and values
 query_text(values map[str]str) str      encoded, in the map's order
 ```
 
-`url_parse` reads `scheme:[//host[:port]]path[?query][#fragment]`. The scheme is made lower case. The other parts are kept as written and not decoded; `query` and `fragment` do not include the `?` and `#`. `port` is 0 when absent. An IPv6 host keeps its brackets. A URL with no `//` after the scheme, such as `mailto:ann@example.com`, has an empty host and the rest in `path`. A relative URL, user information (`name:password@`), spaces and control characters are errors. A host is required except for `file:`. Errors name the position: `url: invalid port at position 9`.
+`url_parse` reads `scheme:[//host[:port]]path[?query][#fragment]`. The scheme is made lower case. The other parts are kept as written and not decoded; `query` and `fragment` do not include the `?` and `#`. `port` is 0 when absent. An IPv6 host keeps its brackets. A URL with no `//` after the scheme, such as `mailto:ann@example.com`, has an empty host and the rest in `path`. A relative URL, user information (`name:password@`), spaces and control characters are errors. A host is required except for `file:`. Between the brackets of an IPv6 host only hex digits, colons (at least one) and dots are accepted, then optionally `%` and a zone name; the address itself is not checked, so `[1:2]` passes. Errors name the position: `url: invalid port at position 9`.
 
-`url_text` writes `//` when there is a host or a port, or the scheme is `file`, and leaves out an empty query or fragment. For a parsed URL it returns the same text, except for the lower-case scheme and the empty parts it drops.
+`url_text` writes `//` when there is a host or a port, or the scheme is `file` and the path is empty or starts with `/`, and leaves out an empty query or fragment. For a parsed URL it returns the same text, except for the lower-case scheme, the empty parts it drops (an empty query, fragment or port), a port written with leading zeros, and `file:/path`, which comes back as `file:///path`. `file:a/b` stays `file:a/b`. It does not check a `Url` built by hand: a path that does not start with `/` after a host, or one that starts with `//` without a host, gives a text that reads back differently.
 
 `url_encode` writes `%XX` with capital hex digits and works byte by byte, so non-ASCII text becomes its UTF-8 bytes. A space is `%20`.
 
-`query_parse` ignores one leading `?` and empty pieces, turns `+` and `%XX` into the bytes they stand for (a `%` not followed by two hex digits stays), gives a key without `=` the value "", and keeps the first value of a repeated key, as `query_get` in std/http does. `url_decode` and `query_get` are in std/http.
+`tests/tools/diff_url.py` compares these functions with Python's `urllib.parse`, and `tests/tools/diff_template.py` checks std/template against a second implementation of the rules above.
+
+`query_parse` ignores one leading `?` and empty pieces, turns `+` and `%XX` into the bytes they stand for (a `%` not followed by two hex digits stays), gives a key without `=` the value "", and keeps the first value of a repeated key, as `query_get` in std/http does. `url_decode` and `query_get` are in std/http. The two differ on unusual keys: `query_get` compares the key as it is written in the query, before decoding it, and does not see a key without `=`, so for `first+name=x` or `flag&a=1` use `query_parse`.
 
 ## std/db
 
@@ -352,7 +368,7 @@ db_update(db Db, table str, id int, changes map[str]str) !bool   sets the given 
 db_remove(db Db, table str, id int) !bool           false when there was no such row
 db_index(db Db, table str, field str) !             keeps an index on a field; builds it from the rows there
 db_select(db Db, q Query) []map[str]str             the rows that pass a query
-db_count(db Db, q Query) int                        how many rows db_select would return
+db_count(db Db, q Query) int                        how many rows db_select would return, without decoding them
 db_remove_rows(db Db, q Query) !int                 removes the rows of a query, returns how many
 db_json(rows []map[str]str) str                     a JSON array of objects; every value is a JSON string
 db_select_as[T](db Db, q Query) ![]T                the rows of a query as structs
