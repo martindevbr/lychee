@@ -2368,6 +2368,20 @@ fn parse_float(s str) !float {
 
 // A struct, enum or variant name as written: a name defined in more than one file is
 // `Name@k` inside the compiler.
+// The value of a ?int, ?float, ?byte or ?bool (`box_of` in src/check.rs).
+struct __Int {
+	v int
+}
+struct __Float {
+	v float
+}
+struct __Byte {
+	v byte
+}
+struct __Bool {
+	v bool
+}
+
 fn __shown(s str) str {
 	at := find(s, "@")
 	if at < 0 { return s }
@@ -2423,6 +2437,8 @@ fn __show(v int, d str, i int, defs str) str {
 	p := find(defs, "\n${name}=") + len(name) + 2
 	if defs[p] == 'S' {
 		p += 1
+		// The box of an optional number shows as the number: its layout is "v:i,".
+		if name == "__Int" || name == "__Float" || name == "__Byte" || name == "__Bool" { return __show(__ld(v), defs, p + 2, defs) }
 		idx := 0
 		while defs[p] != '\n' {
 			colon := find_from(defs, ":", p)

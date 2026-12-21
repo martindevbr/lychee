@@ -326,7 +326,7 @@ enum Tree[T] {
 
 **Compilation.** Each set of type arguments gives a separate copy of the function, struct or enum, so generic code runs as fast as code written for the types, with no boxing. The body of a generic function is checked for each set of types it is used with: `fn largest[T](xs []T) T` that compares with `>` works for int, float and str, and calling it with a list of structs reports the comparison inside it. Errors inside a generic function of the standard library are reported at the program's call, with the function's name. A generic function that is never called is not checked beyond its signature.
 
-Optionals of a type parameter follow the rule for optionals: `?T` with `T = int` is an error at the call.
+Optionals of a type parameter work for every type argument: `first([1, 2])` with `fn first[T](xs []T) ?T` is a `?int`.
 
 **Helpers in the core library:**
 
@@ -627,7 +627,7 @@ test "total" {
 | `bool` | | `true` `false` |
 | `str` | immutable byte string (UTF-8 text) | `"text"`, may span lines |
 | `[]T` | growable list | `[1, 2, 3]`, `[]` where the type is known, `make([]T, n)` |
-| `?T` | optional, only for str, lists and structs | `none` or a plain `T` value |
+| `?T` | optional | `none` or a plain `T` value. For int, float, byte and bool the value is a small object of its own, so a long list of `?int` takes more memory than one of int |
 | `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `make(map[str]int)` |
 | `chan T` | channel between threads, carries copies of `T` values | `make(chan T)` |
 | `Name` | struct, names start uppercase | `Name{field: value, ...}` all fields required |

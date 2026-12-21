@@ -1257,8 +1257,8 @@ fn ck_valid_inst(c PxCk, t int, pos int) {
 	k := tt.kind[t]
 	if k == TYK_OPT {
 		e := tt.a[t]
-		if !tt_is_ref(tt, e) && e != TY_ERR {
-			ck_error(c, pos, "E014", "optional of ${ck_show(c, e)} is not supported", "optionals work for str, slices and structs; for numbers use a sentinel value or a fallible function")
+		if !tt_is_ref(tt, e) && e != TY_ERR && ck_box_of(e) == "" {
+			ck_error(c, pos, "E014", "optional of ${ck_show(c, e)} is not supported", "optionals work for numbers, bool, str, lists, maps, structs and enums")
 		} else {
 			ck_valid_inst(c, e, pos)
 		}
@@ -1554,9 +1554,9 @@ fn ck_valid_type(c PxCk, t int, pos int, ext bool) {
 		ck_valid_type(c, tt.a[t], pos, false)
 	} else if k == TYK_OPT {
 		e := tt.a[t]
-		if e == TY_ERR { return }
+		if e == TY_ERR || ck_box_of(e) != "" { return }
 		if !tt_is_ref(tt, e) {
-			ck_error(c, pos, "E014", "optional of ${ck_show(c, e)} is not supported", "optionals work for str, slices and structs; for numbers use a sentinel value or a fallible function")
+			ck_error(c, pos, "E014", "optional of ${ck_show(c, e)} is not supported", "optionals work for numbers, bool, str, lists, maps, structs and enums")
 		} else {
 			ck_valid_type(c, e, pos, false)
 		}
@@ -1723,7 +1723,8 @@ fn ck_assignable(c PxCk, from PxTE, to int) bool {
 	}
 	if f == TY_NONE && tt_is_opt(tt, to) { return true }
 	if f == TY_EMPTY && tt_is_list(tt, to) { return true }
-	if tt_is_opt(tt, to) { return f == tt.a[to] }
+	// A number or bool must be in its box by now (ck_lit_to_float).
+	if tt_is_opt(tt, to) { return f == tt.a[to] && ck_box_of(f) == "" }
 	if to == TY_PTR { return f == TY_INT || f == TY_BYTE || tt_is_ref(tt, f) }
 	return false
 }
@@ -1773,6 +1774,23 @@ fn ck_want(c PxCk, e PxTE, t int, what str) {
 // A value adapts to the type expected from it: an int becomes a float, and a list of
 // small int literals becomes a list of bytes.
 fn ck_lit_to_float(c PxCk, e PxTE, to int) PxTE {
+	if tt_is_opt(c.tt, to) {
+		t := c.tt.a[to]
+		box := ck_box_of(t)
+		if box != "" {
+			// A number or bool goes into a box where its optional is expected.
+			v := ck_lit_to_float(c, e, t)
+			fits := v.ty == t || (v.ty == TY_BYTE && t == TY_INT)
+			if t == TY_BYTE {
+				match v.k {
+					TeInt(n) { fits = fits || (n >= 0 && n <= 255) }
+					else { }
+				}
+			}
+			if !fits { return v }
+			return PxTE{k: TeStruct(box, ["v"], [0], [v]), ty: to, pos: v.pos}
+		}
+	}
 	if to == TY_FLOAT {
 		match e.k {
 			TeInt(v) { return PxTE{k: TeFloat("${v}"), ty: TY_FLOAT, pos: e.pos} }
@@ -1802,6 +1820,24 @@ fn ck_lit_to_float(c PxCk, e PxTE, to int) PxTE {
 	return e
 }
 
+// The struct of the prelude that holds the value of an optional number or bool, or "". An
+// optional is a reference or 0, and these values are not references: `?int` is a reference
+// to an `__Int`. Only the checker knows; to the code generator it is a struct like any other.
+fn ck_box_of(t int) str {
+	if t == TY_INT { return "__Int" }
+	if t == TY_FLOAT { return "__Float" }
+	if t == TY_BYTE { return "__Byte" }
+	if t == TY_BOOL { return "__Bool" }
+	return ""
+}
+
+// What the reference inside an optional of t points to.
+fn ck_held(c PxCk, t int) int {
+	box := ck_box_of(t)
+	if box == "" { return t }
+	return tt_named(c.tt, box)
+}
+
 // Type descriptor read by `__show` in the prelude.
 fn ck_desc(c PxCk, t int) str {
 	tt := c.tt
@@ -1812,7 +1848,7 @@ fn ck_desc(c PxCk, t int) str {
 	k := tt.kind[t]
 	if k == TYK_LIST { return "[${ck_desc(c, tt.a[t])}" }
 	if k == TYK_MAP { return "{${ck_desc(c, tt.a[t])}${ck_desc(c, tt.b[t])}" }
-	if k == TYK_OPT { return "?${ck_desc(c, tt.a[t])}" }
+	if k == TYK_OPT { return "?${ck_desc(c, ck_held(c, tt.a[t]))}" }
 	if k == TYK_NAMED { return "@${tt.name[t]};" }
 	if k == TYK_CHAN { return "c" }
 	if k == TYK_FN { return "F" }
@@ -1832,7 +1868,9 @@ fn ck_copy_defs(c PxCk, t int) str {
 		x := work[len(work) - 1]
 		remove(work, len(work) - 1)
 		k := tt.kind[x]
-		if k == TYK_LIST || k == TYK_OPT || k == TYK_CHAN {
+		if k == TYK_OPT {
+			append(work, ck_held(c, tt.a[x]))
+		} else if k == TYK_LIST || k == TYK_CHAN {
 			append(work, tt.a[x])
 		} else if k == TYK_MAP {
 			append(work, tt.a[x])
@@ -2106,7 +2144,12 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 				e := pre
 				if first != i { e = ck_expr(c, item) }
 				c.expect = -1
-				if i == 0 {
+				if i == 0 && want_elem >= 0 && tt_is_opt(tt, want_elem) {
+					// A list of optionals may start with a plain value or with none.
+					elem = want_elem
+					e = ck_lit_to_float(c, e, elem)
+					ck_want(c, e, elem, "list element")
+				} else if i == 0 {
 					elem = e.ty
 					if elem == TY_NONE || elem == TY_VOID {
 						ck_error(c, e.pos, "E018", "cannot infer the element type", "start from `make([]?Type, 0)` and append")
@@ -2134,7 +2177,14 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 		}
 		UBinary(op, l, r) {
 			le := ck_expr(c, l)
-			if ck_deferrable(c, r) { c.expect = le.ty }
+			optionals := false
+			if tt_is_list(tt, le.ty) && tt_is_opt(tt, tt.a[le.ty]) {
+				match r.k {
+					UList(items) { optionals = true }
+					else { }
+				}
+			}
+			if optionals || ck_deferrable(c, r) { c.expect = le.ty }
 			return ck_binary(c, op, le, ck_expr(c, r), pos)
 		}
 		UTry(inner) { return ck_try(c, inner, pos, expect) }
@@ -2197,6 +2247,12 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 			if tt_is_opt(tt, t) {
 				d = ck_lit_to_float(c, d, tt.a[t])
 				ck_want(c, d, tt.a[t], "default value")
+				if ck_box_of(tt.a[t]) != "" {
+					// The default goes into a box too, and the value is read from either.
+					d = ck_lit_to_float(c, d, t)
+					either := te_at(TeOr(e, d, false), ck_held(c, tt.a[t]), pos)
+					return te_at(TeField(either, "v", 0), tt.a[t], pos)
+				}
 				return te_at(TeOr(e, d, false), tt.a[t], pos)
 			}
 			if t == TY_ERR { return te_at(TeOr(e, d, false), TY_ERR, pos) }
@@ -2483,11 +2539,12 @@ fn ck_binary(c PxCk, op str, l PxTE, r PxTE, pos int) PxTE {
 		if ck_cmp_op(op) || op == "&&" || op == "||" { t = TY_BOOL }
 		return te_at(TeBinary(op, l, r), t, pos)
 	}
-	if l.ty == TY_FLOAT { r = ck_lit_to_float(c, r, TY_FLOAT) }
-	if r.ty == TY_FLOAT { l = ck_lit_to_float(c, l, TY_FLOAT) }
+	optional := tt_is_opt(tt, l.ty) || tt_is_opt(tt, r.ty)
+	if l.ty == TY_FLOAT && !optional { r = ck_lit_to_float(c, r, TY_FLOAT) }
+	if r.ty == TY_FLOAT && !optional { l = ck_lit_to_float(c, l, TY_FLOAT) }
 	lt := l.ty
 	rt := r.ty
-	if (lt == TY_FLOAT || rt == TY_FLOAT) && lt != TY_STR && rt != TY_STR {
+	if (lt == TY_FLOAT || rt == TY_FLOAT) && lt != TY_STR && rt != TY_STR && !(optional && (op == "==" || op == "!=")) {
 		cmp := ck_cmp_op(op)
 		out := TY_FLOAT
 		if cmp { out = TY_BOOL }
@@ -2523,6 +2580,14 @@ fn ck_binary(c PxCk, op str, l PxTE, r PxTE, pos int) PxTE {
 		return te_at(TeBinary(op, l, r), TY_INT, pos)
 	}
 	if op == "==" || op == "!=" {
+		// `x == 5` with an optional x compares two boxes.
+		if tt_is_opt(tt, lt) && ck_box_of(tt.a[lt]) != "" && !tt_is_opt(tt, rt) {
+			r = ck_lit_to_float(c, r, lt)
+			rt = r.ty
+		} else if tt_is_opt(tt, rt) && ck_box_of(tt.a[rt]) != "" && !tt_is_opt(tt, lt) {
+			l = ck_lit_to_float(c, l, rt)
+			lt = l.ty
+		}
 		ok_opt := (tt_is_opt(tt, lt) && rt == TY_NONE) || (tt_is_opt(tt, rt) && lt == TY_NONE)
 		if lt == TY_STR && rt == TY_STR {
 			eq := te_call("__streq", [l, r], TY_BOOL, pos)
@@ -3533,6 +3598,17 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 				ck_error(c, pos, "E012", "`if ${name} := ...` needs an optional value, got ${ck_show(c, e.ty)}", "use a plain `if condition { }`")
 			}
 			ck_push(c)
+			box := ck_box_of(inner)
+			if box != "" {
+				// The test gives the box; the name is the value in it.
+				held := ck_held(c, inner)
+				bslot := ck_declare(c, "", held, pos)
+				vslot := ck_declare(c, name, inner, pos)
+				body := [PxTS{k: TsLet(name, te_at(TeField(te_at(TeLocal(bslot), held, pos), "v", 0), inner, pos), vslot), pos: pos}]
+				for x in ck_block_noscope(c, a) { append(body, x) }
+				ck_pop(c)
+				return PxTS{k: TsIfLet(name, bslot, e, body, ck_block(c, b)), pos: pos}
+			}
 			slot := ck_declare(c, name, inner, pos)
 			then := ck_block_noscope(c, a)
 			ck_pop(c)

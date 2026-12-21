@@ -669,6 +669,19 @@ fn call(name: &str, args: Vec<Expr>, ty: Type, pos: Pos) -> Expr {
 /// A value adapts to the type expected from it: an int becomes a float, and a list
 /// of small int literals becomes a list of bytes.
 fn lit_to_float(e: &mut Expr, to: &Type) {
+    if let Type::Opt(t) = to {
+        if let Some(name) = box_of(t) {
+            // A number or bool goes into a box where its optional is expected.
+            lit_to_float(e, t);
+            let fits = e.ty == **t || (e.ty == Type::Byte && **t == Type::Int) || (**t == Type::Byte && matches!(e.kind, EK::Int(v) if (0..=255).contains(&v)));
+            if fits {
+                let pos = e.pos;
+                let v = std::mem::replace(e, int(0, pos));
+                *e = Expr::typed(EK::StructLit(name.into(), vec![("v".into(), 0, v)]), pos, to.clone());
+            }
+            return;
+        }
+    }
     if *to == Type::Float {
         if let EK::Int(v) = e.kind {
             e.kind = EK::Float(v as f64);
@@ -690,6 +703,24 @@ fn lit_to_float(e: &mut Expr, to: &Type) {
             }
         }
     }
+}
+
+/// The struct of the prelude that holds the value of an optional number or bool. An optional
+/// is a reference or 0, and these values are not references: `?int` is a reference to an
+/// `__Int`. Only the checker knows; to the code generator it is a struct like any other.
+fn box_of(t: &Type) -> Option<&'static str> {
+    match t {
+        Type::Int => Some("__Int"),
+        Type::Float => Some("__Float"),
+        Type::Byte => Some("__Byte"),
+        Type::Bool => Some("__Bool"),
+        _ => None,
+    }
+}
+
+/// What the reference inside an optional of `t` points to.
+fn held(t: &Type) -> Type {
+    box_of(t).map_or_else(|| t.clone(), |n| Type::Struct(n.into()))
 }
 
 /// What a name means in a file.
@@ -1028,12 +1059,12 @@ impl Checker {
     fn valid_inst(&mut self, t: &Type, pos: Pos) {
         match t {
             Type::Opt(e) => {
-                if !e.is_ref() && **e != Type::Err {
+                if !e.is_ref() && **e != Type::Err && box_of(e).is_none() {
                     self.error(
                         pos,
                         "E014",
                         format!("optional of {} is not supported", e.show()),
-                        "optionals work for str, slices and structs; for numbers use a sentinel value or a fallible function",
+                        "optionals work for numbers, bool, str, lists, maps, structs and enums",
                     );
                 } else {
                     self.valid_inst(e, pos);
@@ -1788,12 +1819,15 @@ impl Checker {
                 if **e == Type::Err {
                     return;
                 }
+                if box_of(e).is_some() {
+                    return;
+                }
                 if !e.is_ref() {
                     self.error(
                         pos,
                         "E014",
                         format!("optional of {} is not supported", e.show()),
-                        "optionals work for str, slices and structs; for numbers use a sentinel value or a fallible function",
+                        "optionals work for numbers, bool, str, lists, maps, structs and enums",
                     );
                 } else {
                     self.valid_type(e, pos, false)
@@ -1850,7 +1884,7 @@ impl Checker {
         self.nslots += 1;
         self.slot_types.push(ty.clone());
         self.slot_names.push(name.to_string());
-        if let (Some(r), false) = (&mut self.rec, self.quiet) {
+        if let (Some(r), false, false) = (&mut self.rec, self.quiet, name.is_empty()) {
             r.decls.push(Decl { func: self.func, slot, name: name.to_string(), ty: ty.clone(), pos });
         }
         self.scopes.last_mut().unwrap().insert(name.to_string(), (slot, ty));
@@ -1940,7 +1974,8 @@ impl Checker {
             (Type::Int, Type::Byte) => matches!(from.kind, EK::Int(v) if (0..=255).contains(&v)),
             (Type::NoneT, Type::Opt(_)) => true,
             (Type::EmptyList, Type::Slice(_)) => true,
-            (_, Type::Opt(t)) => f == &**t,
+            // A number or bool must be in its box by now (`lit_to_float`).
+            (_, Type::Opt(t)) => f == &**t && box_of(t).is_none(),
             (_, Type::Ptr) => matches!(f, Type::Int | Type::Byte) || f.is_ref(),
             _ => false,
         }
@@ -2210,8 +2245,18 @@ impl Checker {
                     }
                 };
                 self.scopes.push(HashMap::new());
-                *slot = self.declare(name, inner, pos);
-                self.block_noscope(a);
+                if let Some(boxed) = box_of(&inner) {
+                    // The test gives the box; the name is the value in it.
+                    let held = Type::Struct(boxed.into());
+                    *slot = self.declare("", held.clone(), pos);
+                    let v = self.declare(name, inner.clone(), pos);
+                    self.block_noscope(a);
+                    let get = EK::Field(Box::new(Expr::typed(EK::Local(*slot), pos, held)), "v".into(), 0);
+                    a.insert(0, Stmt { kind: SK::Let(name.clone(), None, Expr::typed(get, pos, inner), v), pos });
+                } else {
+                    *slot = self.declare(name, inner, pos);
+                    self.block_noscope(a);
+                }
                 self.scopes.pop();
                 self.block(b);
             }
@@ -2537,7 +2582,7 @@ impl Checker {
             Type::Str => "s".into(),
             Type::Slice(e) => format!("[{}", self.desc(e)),
             Type::Map(k, v) => format!("{{{}{}", self.desc(k), self.desc(v)),
-            Type::Opt(e) => format!("?{}", self.desc(e)),
+            Type::Opt(e) => format!("?{}", self.desc(&held(e))),
             Type::Struct(n) => format!("@{};", n),
             Type::Chan(_) => "c".into(),
             Type::Fn(..) => "F".into(),
@@ -2554,7 +2599,8 @@ impl Checker {
         let mut out = String::from("\n");
         while let Some(t) = work.pop() {
             match t {
-                Type::Slice(e) | Type::Opt(e) | Type::Chan(e) => work.push(*e),
+                Type::Opt(e) => work.push(held(&e)),
+                Type::Slice(e) | Type::Chan(e) => work.push(*e),
                 Type::Map(k, v) => {
                     work.push(*k);
                     work.push(*v);
@@ -2958,7 +3004,12 @@ impl Checker {
                         self.expr(e);
                     }
                     self.expect = None;
-                    if i == 0 {
+                    if let (0, Some(t @ Type::Opt(_))) = (i, &want_elem) {
+                        // A list of optionals may start with a plain value or with none.
+                        elem = t.clone();
+                        lit_to_float(e, t);
+                        self.want(e, &elem, "list element");
+                    } else if i == 0 {
                         elem = e.ty.clone();
                         if elem == Type::NoneT || elem == Type::Void {
                             self.error(e.pos, "E018", "cannot infer the element type", "start from `make([]?Type, 0)` and append");
@@ -2983,7 +3034,8 @@ impl Checker {
             }
             EK::Binary(op, mut l, mut r) => {
                 let lt = self.expr(&mut l);
-                if self.deferrable(&r) {
+                let optionals = matches!(&lt, Type::Slice(t) if matches!(**t, Type::Opt(_))) && matches!(r.kind, EK::ArrayLit(_));
+                if optionals || self.deferrable(&r) {
                     self.expect = Some(lt.clone());
                 }
                 let rt = self.expr(&mut r);
@@ -3128,14 +3180,15 @@ impl Checker {
             let t = if matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=" | "&&" | "||") { Type::Bool } else { Type::Err };
             return (EK::Binary(op, l, r), t);
         }
-        if lt == Type::Float {
+        let optional = matches!(lt, Type::Opt(_)) || matches!(rt, Type::Opt(_));
+        if lt == Type::Float && !optional {
             lit_to_float(&mut r, &Type::Float);
         }
-        if rt == Type::Float {
+        if rt == Type::Float && !optional {
             lit_to_float(&mut l, &Type::Float);
         }
         let (lt, rt) = (l.ty.clone(), r.ty.clone());
-        if (lt == Type::Float || rt == Type::Float) && lt != Type::Str && rt != Type::Str {
+        if (lt == Type::Float || rt == Type::Float) && lt != Type::Str && rt != Type::Str && !(optional && matches!(op, "==" | "!=")) {
             let cmp = matches!(op, "==" | "!=" | "<" | "<=" | ">" | ">=");
             let out = if cmp { Type::Bool } else { Type::Float };
             if lt != rt {
@@ -3172,6 +3225,15 @@ impl Checker {
                 (EK::Binary(op, l, r), Type::Int)
             }
             "==" | "!=" => {
+                // `x == 5` with an optional x compares two boxes.
+                let (mut lt, mut rt) = (lt, rt);
+                if matches!(&lt, Type::Opt(t) if box_of(t).is_some()) && !matches!(rt, Type::Opt(_)) {
+                    lit_to_float(&mut r, &lt);
+                    rt = r.ty.clone();
+                } else if matches!(&rt, Type::Opt(t) if box_of(t).is_some()) && !matches!(lt, Type::Opt(_)) {
+                    lit_to_float(&mut l, &rt);
+                    lt = l.ty.clone();
+                }
                 let ok_opt = (matches!(lt, Type::Opt(_)) && rt == Type::NoneT) || (matches!(rt, Type::Opt(_)) && lt == Type::NoneT);
                 if lt == Type::Str && rt == Type::Str {
                     let eq = call("__streq", vec![*l, *r], Type::Bool, pos);
@@ -3242,6 +3304,13 @@ impl Checker {
             Type::Opt(u) => {
                 lit_to_float(&mut d, &u);
                 self.want(&d, &u, "default value");
+                if box_of(&u).is_some() {
+                    // The default goes into a box too, and the value is read from either.
+                    let t = Type::Opt(u.clone());
+                    lit_to_float(&mut d, &t);
+                    let either = Expr::typed(EK::Or(inner, d, false), pos, held(&u));
+                    return (EK::Field(Box::new(either), "v".into(), 0), *u);
+                }
                 (EK::Or(inner, d, false), *u)
             }
             Type::Err => (EK::Or(inner, d, false), Type::Err),

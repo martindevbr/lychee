@@ -325,7 +325,6 @@ Because threads share nothing, a worker thread can be restarted safely. The open
   - No stepped or descending range: `for j in i * i..n step i` is a `while` loop of four lines.
   - No unary `~` (the message says `x ^ -1`), no `**`, and `str` is not a function value (`map(xs, str)`).
 - Found by the trials of 0.12 and while writing the playground examples:
-  - A generic `?T` fails with E014 as soon as it is used with `T = int`, far from where it was written. Optional numbers (item 6.5) would remove it; until then the message could name the generic and its type argument.
   - Reading standard input to the end takes four lines: `read_line() or break` is a syntax error (`expected an expression, found keyword 'break'`), and `catch` does not apply to an optional. Allowing `break`, `continue` and `return` after `or`, or `for line in stdin_lines()`, would make it one.
   - `println(sort_ints(xs))` says `cannot convert nothing to str`; the message could say that `sort_ints` sorts in place and returns nothing.
 
@@ -352,7 +351,7 @@ Because threads share nothing, a worker thread can be restarted safely. The open
 **Underneath:** let the compiler generate the conversion for any struct: `json_decode[User](text)` and `json_encode(user)`, with field names taken from the struct and optional fields mapped to `?T`. This is code generation from type information that the checker already has. The same idea serves database rows (`std/db`) and form data.
 
 **Progress:** done for JSON, forms and flat database rows. `json_decode[T]`, `json_encode`, `form_decode[T]`, `web_form[T]` in std/web, `db_insert` and `db_update` with a struct, `db_select_as[T]` and `db_row_as[T]`; calls may give type arguments explicitly; the conversions are written by the checker per type and mirrored in `compiler/check.lych`. Decisions and measurements in [docs/RESEARCH.md](docs/RESEARCH.md) section 6. Still open:
-- Optional numbers and bools (`?int`) do not exist, so a number that may be absent needs a `Json` field. Allowing `?int` in the language would close this.
+- Optional numbers and bools (`?int`, `?float`, `?byte`, `?bool`) exist since after 0.12, also in JSON, where `null` or a missing key gives `none`. Database rows and forms do not take them yet.
 - No way to rename a field; keys that are Lychee keywords need a `Json` field. Measured not to be worth a tag for now.
 - Database rows are flat; nested values have to be stored as JSON text by hand. Nested forms (`a[b]=1`, repeated keys as lists) are not read.
 

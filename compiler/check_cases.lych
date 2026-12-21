@@ -307,6 +307,8 @@ fn ckt_cases() []str {
 		"fn main() {\n\tx := ~5\n}\n",
 		"fn main() {\n\tm := make(map[str]int, 3, 0)\n}\n",
 		"fn main() {\n\th := 0\n\theap_push(h, 1, 2)\n\tx := gcd(4, 6)\n\txs := [1, 2]\n\txs[min(0, 1)] = xs[max(0, 1)] + 1\n\td := make([]int, 2, 7)\n\td[0] %= 2\n\ts := join(d, \",\")\n}\n",
+		"fn f(xs []int) ?int {\n\tif len(xs) > 0 { return xs[0] }\n\treturn none\n}\nfn main() {\n\tprintln(f([1]) + 1)\n\tvar b ?bool = 3\n\tif f([2]) { println(\"x\") }\n\tvar x int = f([])\n\tprintln(f([]) < 2)\n}\n",
+		"fn main() {\n\tvar xs []?int = [1, \"a\", none]\n\tvar f ?float = \"x\"\n\tvar p ?ptr = none\n\tprintln(xs, f == \"y\")\n}\n",
 	]
 }
 
@@ -321,7 +323,7 @@ fn ckt_expected() []str {
 		"t.lych:1:1 E014 struct name 'point' must start with an uppercase letter | fix: capitalize the name",
 		"t.lych:1:1 E014 enum name 'color' must start with an uppercase letter | fix: capitalize the name",
 		"t.lych:1:1 E014 variant name 'red' must start with an uppercase letter | fix: capitalize the name",
-		"t.lych:1:1 E014 optional of int is not supported | fix: optionals work for str, slices and structs; for numbers use a sentinel value or a fallible function",
+		"ok",
 		"t.lych:1:1 E014 map keys must be int or str, not float | fix: use `map[str]V` or `map[int]V`",
 		"t.lych:1:1 E014 unknown type 'i8' | fix: use `byte`",
 		"t.lych:1:1 E014 unknown type 'text' | fix: use `str`",
@@ -335,7 +337,7 @@ fn ckt_expected() []str {
 		"t.lych:1:1 E014 type 'i32' is only valid in extern declarations | fix: use `int`\nt.lych:2:10 E012 cannot convert i32 to str | fix: only int, float, byte, bool, str and []byte convert to str",
 		"t.lych:2:7 E014 unknown struct 'Pointt' | fix: did you mean `Point`?",
 		"t.lych:2:7 E014 unknown struct 'Qqq' | fix: define `struct Qqq { ... }`",
-		"t.lych:1:1 E014 optional of float is not supported | fix: optionals work for str, slices and structs; for numbers use a sentinel value or a fallible function\nt.lych:1:1 E014 unknown type 'Zzz' | fix: define `struct Zzz { ... }`",
+		"t.lych:1:1 E014 unknown type 'Zzz' | fix: define `struct Zzz { ... }`",
 		"t.lych:4:1 E015 struct 'P' is defined twice | fix: remove or rename one definition",
 		"t.lych:4:1 E015 type 'E' is defined twice | fix: remove or rename one definition",
 		"t.lych:4:1 E015 type 'E' is defined twice | fix: remove or rename one definition",
@@ -535,7 +537,7 @@ fn ckt_expected() []str {
 		"t.lych:7:7 E013 id takes 1 argument(s), got 0 | fix: signature: fn id[T](x T)",
 		"t.lych:5:15 E012 argument 'b' of pair: expected int, got str | fix: convert with `parse_int(s)?`",
 		"t.lych:5:8 E018 cannot infer T for 'empty' | fix: write the types: `empty[T](...)`, or declare the result with its type: `var x []T = empty(...)`",
-		"t.lych:5:7 E014 optional of int is not supported | fix: optionals work for str, slices and structs; for numbers use a sentinel value or a fallible function",
+		"ok",
 		"t.lych:4:6 E012 left operand of '>': expected int, got P\nt.lych:4:10 E012 right operand of '>': expected int, got P",
 		"t.lych:1:1 E030 function 'f' must return T on every path | fix: end the function with `return value` or `fail \"message\"`",
 		"t.lych:2:7 E010 unknown name 'undefined_name' | fix: declare it first: `undefined_name := value`",
@@ -550,7 +552,7 @@ fn ckt_expected() []str {
 		"t.lych:2:17 E018 cannot infer the type of parameter 'x' | fix: write its type: `(x int) => ...`\nt.lych:2:7 E011 unknown function 'mapp' | fix: did you mean `map`?\nt.lych:3:18 E018 cannot infer the type of parameter 'x' | fix: write its type: `(x int) => ...`\nt.lych:3:7 E011 unknown function 'filtr' | fix: did you mean `filter`?",
 		"t.lych:7:7 E018 cannot infer B for 'Pair' | fix: write them: `Pair[A, B]{...}`\nt.lych:8:31 E012 field 'b': expected str, got int | fix: convert with `str(x)` or interpolate: \"\${x}\"\nt.lych:9:7 E014 'Pair' takes 2 type argument(s), got 1 | fix: write `Pair[A, B]`\nt.lych:10:2 E014 'Pair' needs type arguments | fix: write them: `Pair[A, B]`",
 		"t.lych:1:1 E014 unknown type 'Tt' | fix: define `struct Tt { ... }`\nt.lych:6:7 E022 Box[int] literal needs a value for: w | fix: struct and enum fields have no default; numbers, text, lists, maps and optionals may be left out",
-		"t.lych:5:7 E014 optional of int is not supported | fix: optionals work for str, slices and structs; for numbers use a sentinel value or a fallible function",
+		"ok",
 		"t.lych:4:1 E015 struct 'Box' is defined twice | fix: remove or rename one definition",
 		"t.lych:6:8 E022 Box[int] has no field 'w' | fix: fields: v\nt.lych:8:25 E022 Box[int] has no field 'z' | fix: fields: v",
 		"t.lych:5:2 E014 'P' takes no type arguments | fix: write `P`\nt.lych:6:2 E014 unknown type 'Nope' | fix: define `struct Nope { ... }`",
@@ -616,6 +618,8 @@ fn ckt_expected() []str {
 		"t.lych:2:7 E001 unexpected character '~' | fix: bitwise not is `x ^ -1`",
 		"t.lych:2:30 E001 only a list is made with a value | fix: write `make([]int, n, 0)`",
 		"t.lych:3:2 E011 unknown function 'heap_push' | fix: add `import \"std/heap\"`: h := Heap[int, str]{}, heap_push(h, key, item), heap_pop(h)\nt.lych:4:7 E011 unknown function 'gcd' | fix: add `import \"std/math\"`",
+		"t.lych:6:10 E012 left operand of '+': expected int, got ?int | fix: unwrap the optional: `if v := x { ... }` or `x or default`\nt.lych:7:16 E012 value of 'b': expected ?bool, got int\nt.lych:8:5 E012 condition: expected bool, got ?int\nt.lych:9:14 E012 value of 'x': expected int, got ?int | fix: unwrap the optional: `if v := x { ... }` or `x or default`\nt.lych:10:10 E012 left operand of '<': expected int, got ?int | fix: unwrap the optional: `if v := x { ... }` or `x or default`",
+		"t.lych:2:22 E012 list element: expected ?int, got str\nt.lych:3:17 E012 value of 'f': expected ?float, got str\nt.lych:4:2 E014 optional of ptr is not supported | fix: optionals work for numbers, bool, str, lists, maps, structs and enums\nt.lych:5:16 E012 cannot compare ?float with str | fix: both sides must have the same type",
 	]
 }
 
