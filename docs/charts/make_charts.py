@@ -315,49 +315,154 @@ def db_chart(m, out):
         rows, d["notes"], out)
 
 
-def summary_chart(win, lin, counts, m, out):
-    rows = [("#Speed, Windows 11 (time; against the fastest other language measured)", 1, "")]
+# The summary chart: one row per comparison, grouped, read as a verdict.
+LEVEL = 1.10   # a ratio within 10% either way is drawn as level (docs/MEASUREMENTS.md: "read differences under about 10% as ties")
+CAP = 10.0     # bars stop at 10x; the text column always carries the exact ratio
 
-    def cpu(r, osname):
-        out_rows = []
-        names = {"numbers": "Calls and arithmetic (numbers)", "trees": "Allocation (trees)", "words": "Text and maps (words)",
-                 "pipeline": "Closures and generics (pipeline)", "hello": "Start-up (hello world)"}
+# Rows of measured.json "summary_extra": label there -> (group, short name, word if ahead, word if behind).
+SUMMARY_EXTRA = {
+    "HTTP server, Windows (requests/s)": ("net", "HTTP requests/s, Windows", "faster", "slower"),
+    "HTTP GET on a kept connection": ("net", "HTTP GET, kept connection", "faster", "slower"),
+    "HTTPS handshake, Linux": ("net", "HTTPS handshake, Linux", "faster", "slower"),
+    "ChaCha20-Poly1305, Linux": ("net", "ChaCha20-Poly1305, Linux", "faster", "slower"),
+    "AES-128-GCM, Linux": ("net", "AES-128-GCM, Linux", "faster", "slower"),
+    "Database: 100,000 inserts": ("db", "100,000 inserts", "faster", "slower"),
+    "Database: indexed rows insert": ("db", "Indexed rows insert", "faster", "slower"),
+    "Hello world executable size": ("size", "Hello world executable", "smaller", "larger"),
+}
+
+
+def verdict(r):
+    """r > 1 means Lychee is ahead by that factor."""
+    if 1 / LEVEL < r < LEVEL:
+        return "level"
+    return "ahead" if r > 1 else "behind"
+
+
+def times(f):
+    return f"{f:.2f}x" if f < 1.995 else f"{f:.1f}x"
+
+
+def summary_rows(win, lin, counts, m):
+    """[(group title, [(name, against, ratio, ahead word, behind word)])]"""
+    groups = []
+    names = {"numbers": "Calls and arithmetic", "trees": "Allocation", "words": "Text and maps",
+             "pipeline": "Closures and generics", "hello": "Start-up"}
+    for title, r in (("Speed on Windows 11", win), ("Speed on Linux (WSL 2)", lin)):
+        if not r:
+            continue
+        rows = []
         for b, label in names.items():
-            if not r or b not in r["bench"]:
-                continue
-            res = r["bench"][b]["results"]
+            res = r["bench"].get(b, {}).get("results", {})
             if "Lychee" not in res:
                 continue
             others = {k: v["median_ms"] for k, v in res.items() if k != "Lychee"}
             best = min(others, key=others.get)
-            out_rows.append((label, others[best] / res["Lychee"]["median_ms"], f"best other: {best}"))
-        if r and r.get("parallel") and "Lychee" in r["parallel"]:
+            rows.append((label, best, others[best] / res["Lychee"]["median_ms"], "faster", "slower"))
+        if r.get("parallel") and "Lychee" in r["parallel"]:
             others = {k: v["12"] for k, v in r["parallel"].items() if k != "Lychee" and "12" in v}
             best = min(others, key=others.get)
-            out_rows.append(("12 threads (primes)", others[best] / r["parallel"]["Lychee"]["12"], f"best other: {best}"))
-        return out_rows
-
-    rows += cpu(win, "Windows")
-    if lin:
-        rows.append(("#Speed, Linux (WSL 2)", 1, ""))
-        rows += cpu(lin, "Linux")
-    rows.append(("#Tokens to write the program (against the shortest other language)", 1, ""))
+            rows.append(("Primes, 12 threads", best, others[best] / r["parallel"]["Lychee"]["12"], "faster", "slower"))
+        groups.append((title, rows))
+    rows = []
     for task, label in (("inventory", "Inventory program"), ("server", "HTTP server"), ("report", "Data report")):
         t = counts["tasks"][task]
         others = {k: v for k, v in t.items() if k not in ("Lychee", "Lychee 0.9", "Lychee+SQL")}
         best = min(others, key=others.get)
-        rows.append((label, others[best] / t["Lychee"], f"shortest other: {best}"))
-    rows.append(("#Other measurements (from docs/MEASUREMENTS.md; against the named program)", 1, ""))
+        rows.append((label, best, others[best] / t["Lychee"], "fewer", "more"))
+    groups.append(("Tokens to write the same program", rows))
+    extra = {"net": [], "db": [], "size": []}
     for label, ratio, detail in m["summary_extra"]:
-        rows.append((label, ratio, detail))
-    ratio_chart(
-        "Where Lychee stands",
-        ["How many times better (right) or worse (left) Lychee is than the best other program measured. Log scale."],
-        rows,
-        ["Speed rows: medians from docs/bench/results; the comparison set is the languages measured on that system.",
-         "Other rows come from docs/charts/measured.json, which copies the measured figures of the sections of docs/MEASUREMENTS.md it names.",
-         "A bar to the left is a place where Lychee loses."],
-        out, "worse", "better")
+        if label not in SUMMARY_EXTRA:
+            raise SystemExit(f"summary_extra row {label!r} has no entry in SUMMARY_EXTRA in make_charts.py")
+        group, name, up, down = SUMMARY_EXTRA[label]
+        against = detail.split(":", 1)[0].removeprefix("vs ").strip()
+        extra[group].append((name, against, ratio, up, down))
+    groups.append(("Network and cryptography", extra["net"]))
+    groups.append(("Database, against SQLite", extra["db"]))
+    groups.append(("Executable size", extra["size"]))
+    return [(t, rows) for t, rows in groups if rows]
+
+
+def summary_chart(win, lin, counts, m, out):
+    groups = summary_rows(win, lin, counts, m)
+    width = 820
+    title = "Where Lychee stands"
+    cls_of = {"ahead": "vb", "level": "v", "behind": "vl"}
+    bar_of = {"ahead": "hi", "level": "bar", "behind": "lose"}
+    body = [text(16, 26, title, "t"),
+            text(16, 45, "Each row: Lychee against the best other language or library measured on it, named in the second column.", "s"),
+            '<text x="16" y="62" class="s">'
+            '<tspan class="vb">Blue</tspan>: Lychee ahead.  '
+            '<tspan class="h">Gray</tspan>: level, within 10%.  '
+            '<tspan class="vl">Orange</tspan>: Lychee behind.  '
+            'Bars on a log scale, cut at 10x.</text>']
+    x_name, x_against, x_verdict = 16, 192, 296
+    x0, x1 = 392, width - 16
+    x_mid = (x0 + x1) / 2
+    scale = (x_mid - x0) / math.log10(CAP)
+    ticks = (2, 5, 10)
+
+    def tick_labels(yy):
+        el = [text(x_mid, yy, "1", "s", "middle")]
+        for t in ticks:
+            d = math.log10(t) * scale
+            el.append(text(x_mid - d, yy, f"{t}x", "s", "middle" if t < CAP else "start"))
+            el.append(text(x_mid + d, yy, f"{t}x", "s", "middle" if t < CAP else "end"))
+        return el
+
+    y = 92
+    body.append(text(x_against, y, "against", "h"))
+    body.append(text(x_verdict, y, "Lychee is", "h"))
+    body.append(text(x_mid - 8, y, "behind", "h", "end"))
+    body.append(text(x_mid + 8, y, "ahead", "h"))
+    y += 16
+    body += tick_labels(y)
+    y += 8
+    top = y
+    bh, pitch = 12, 20
+    grid = []
+    for gtitle, rows in groups:
+        y += 8
+        grid.append(f'<line x1="16" y1="{y:.1f}" x2="{x1}" y2="{y:.1f}" class="grid"/>')
+        y += 20
+        body.append(text(x_name, y - 2, gtitle, "h"))
+        tally = {"ahead": 0, "level": 0, "behind": 0}
+        for row in rows:
+            tally[verdict(row[2])] += 1
+        parts = [f'<tspan class="{cls_of[k]}">{n} {k}</tspan>' for k, n in tally.items() if n]
+        body.append(f'<text x="{x1}" y="{y - 2:.1f}" class="s" text-anchor="end">{", ".join(parts)}</text>')
+        y += 6
+        for t in ticks:   # grid lines run beside the rows only, so the group headings stay clear
+            d = math.log10(t) * scale
+            for x in (x_mid - d, x_mid + d):
+                grid.append(f'<line x1="{x:.1f}" y1="{y - 4}" x2="{x:.1f}" y2="{y + len(rows) * pitch}" class="grid"/>')
+        for name, against, r, up, down in rows:
+            v = verdict(r)
+            f = r if r >= 1 else 1 / r
+            body.append(text(x_name, y + 11, name, "l"))
+            body.append(text(x_against, y + 11, against, "l"))
+            body.append(text(x_verdict, y + 11, "level" if v == "level" else f"{times(f)} {up if r > 1 else down}", cls_of[v]))
+            w = min(abs(math.log10(r)), math.log10(CAP)) * scale
+            sign = 1 if r >= 1 else -1
+            if f > CAP:   # cut bar: a gap 4 px before the end shows it goes on
+                body.append(bar(x_mid if sign > 0 else x_mid - w + 7, y, w - 7, bh, bar_of[v]))
+                body.append(bar(x_mid + w - 3 if sign > 0 else x_mid - w, y, 3, bh, bar_of[v]))
+            else:
+                body.append(bar(x_mid if sign > 0 else x_mid - w, y, w, bh, bar_of[v]))
+            y += pitch
+    y += 2
+    grid.append(f'<line x1="{x_mid:.1f}" y1="{top}" x2="{x_mid:.1f}" y2="{y}" class="axis"/>')
+    body = body[:1] + grid + body[1:]
+    y += 14
+    body += tick_labels(y)
+    el, y = footer([
+        "Speed: medians from docs/bench/results; each system compares the languages measured there (C on Linux only, Java on Windows only).",
+        "Tokens: docs/tokens/counts.json. Other rows: docs/charts/measured.json, copied from the sections of docs/MEASUREMENTS.md it names.",
+        "Level: within 10%, the run-to-run spread noted there. Every number, how it was taken and its limits: docs/MEASUREMENTS.md.",
+    ], y + 6)
+    body += el
+    (HERE / out).write_text(svg(width, y, body, title), encoding="utf-8", newline="\n")
 
 
 def main():

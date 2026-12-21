@@ -44,7 +44,7 @@ fn main() ! {
 
 ![Where Lychee stands](docs/charts/summary.svg)
 
-Each bar is Lychee against the best other language measured, for speed on Windows and Linux, tokens to write the same program, the HTTP server, cryptography, the database and executable size. Right of the center line Lychee is ahead, left it is behind; the scale is logarithmic. Every number, how it was taken and its limits: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
+Each row sets Lychee against the best other language or library measured for that task, named next to it: blue where Lychee is ahead, orange where it is behind, gray where the two are within 10%. Lychee needs fewer tokens than any other language for two of the three programs, inserts 100,000 rows five times faster than SQLite and builds a hello world 8.1 times smaller than Rust's, but it is slower than the best of Rust, Go and C on most single-threaded programs and far behind OpenSSL on cryptography. Every number, how it was taken and its limits: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 
 ## Install
 
