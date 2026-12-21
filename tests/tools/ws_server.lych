@@ -1,0 +1,77 @@
+// The server of tests/tools/ws_frames.py: ws_server PORT serves with http_serve, a second
+// argument with web_serve.
+import "std/web"
+import "std/ws"
+
+fn echo(ws Ws, n int) ! {
+	ws.max = n
+	while true {
+		m := ws_read(ws)?
+		if ws.binary { ws_send_binary(ws, m)? } else { ws_send(ws, m)? }
+	}
+}
+
+fn chat(ws Ws, name str) ! {
+	ws_join(ws, "chat")
+	while true { ws_broadcast("chat", "${name}: ${ws_read(ws)?}") }
+}
+
+fn tick(ws Ws, name str) ! {
+	i := 0
+	while true {
+		ws_send(ws, "${i}")?
+		i += 1
+		sleep(100)
+	}
+}
+
+fn crash(ws Ws, name str) ! {
+	xs := [1]
+	ws_send(ws, "${xs[len(ws_read(ws)?)]}")?
+}
+
+fn bad(ws Ws, name str) ! {
+	fail "oh no"
+}
+
+fn idle(ws Ws, name str) ! {
+	ws.timeout = 300
+	m := ws_read(ws) catch e { "none: ${e}" }
+	ws_send(ws, m)?
+	ws_close(ws, 4001, "enough")
+	ws_read(ws)?
+}
+
+fn flood(ws Ws, name str) ! {
+	for i in 0..200 { ws_send(ws, repeat("x", 1000000))? }
+}
+
+fn handle(req Request, w Web) Response {
+	c := web(req, w)
+	if r := c.stop { return r }
+	if req.path == "/echo" { return ws_accept(req, echo, 100000) }
+	if req.path == "/big" { return ws_accept(req, echo, 200000000) }
+	if req.path == "/chat" { return ws_accept(req, chat, c.query["name"] or "anon") }
+	if req.path == "/tick" { return ws_accept(req, tick, "") }
+	if req.path == "/crash" { return ws_accept(req, crash, "") }
+	if req.path == "/bad" { return ws_accept(req, bad, "") }
+	if req.path == "/idle" { return ws_accept(req, idle, "") }
+	if req.path == "/flood" { return ws_accept(req, flood, "") }
+	if req.path == "/count" { return web_text(c, 200, "${ws_count("chat")}") }
+	if req.path == "/drop" {
+		ws_accept(req, bad, "")
+		return web_text(c, 200, "changed my mind")
+	}
+	if req.path == "/file" { return web_file(c, "pub/big.bin") }
+	if req.path == "/raw" { return Response{status: 200, file: "pub/a.txt"} }
+	if req.path == "/gone" { return Response{status: 200, file: "pub/none"} }
+	if req.path == "/hello" { return web_text(c, 200, "hi") }
+	return web_text(c, 404, "no")
+}
+
+fn main() ! {
+	w := Web{key: bytes(repeat("k", 32)), files: "pub"}
+	port := parse_int(args()[0])?
+	if len(args()) > 1 { web_serve(port, handle, w)? } else { http_serve(port, handle, w)? }
+	println("bye")
+}

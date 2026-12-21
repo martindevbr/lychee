@@ -45,6 +45,7 @@ const STD: &[(&str, &str)] = &[
     ("std/crypto", include_str!("../std/crypto.lych")),
     ("std/db", include_str!("../std/db.lych")),
     ("std/web", include_str!("../std/web.lych")),
+    ("std/ws", include_str!("../std/ws.lych")),
     ("std/heap", include_str!("../std/heap.lych")),
     ("std/deque", include_str!("../std/deque.lych")),
 ];

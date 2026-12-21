@@ -216,6 +216,8 @@ http_serve(8080, handle, web_setup()?)?   // web_serve(port, handle, app): one t
 
 HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`. Template `{{x}}` escapes for its place in the HTML.
 
+`import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread. `Response{status: 200, file: path}` sends a file of any size.
+
 `import "std/math"`: `PI E pow(x, y) exp ln log2 log10 sin cos tan asin acos atan atan2(y, x) hypot` on floats; on ints `gcd lcm mod(a, m)` (never negative for m > 0) `ipow(b, e) isqrt pow_mod(b, e, m) inv_mod(a, m) is_prime choose(n, k) clamp(x, lo, hi)`.
 
 `import "std/heap"`: `h := Heap[int, str]{}` (key type, item type), `heap_push(h, key, item)`, `heap_pop(h)` gives the item with the smallest key, `heap_key(h)` that key, `heap_len(h)`. `import "std/deque"`: `d := Deque[int]{}`, `push_back push_front pop_back pop_front deque_len`.

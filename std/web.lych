@@ -520,10 +520,14 @@ fn web_redirect(c Ctx, path str) Response {
 	return web_done(c, Response{status: 303, headers: h})
 }
 
-// A file from disk with its content type, for downloads. 404 when it cannot be read.
+// A file from disk with its content type, for downloads of any size: it is sent in pieces,
+// and a Range request gets its part. 404 when it cannot be read.
 fn web_file(c Ctx, path str) Response {
-	data := read_file(path) catch e { return web_text(c, 404, "not found") }
-	return web_done(c, Response{status: 200, type: content_type(path), body: data})
+	h := __os_open(path, 0)
+	if h == -1 { return web_text(c, 404, "not found") }
+	headers := __web_validators(h)
+	__os_close(h)
+	return web_done(c, Response{status: 200, type: content_type(path), file: path, headers: headers})
 }
 
 // Adds the security headers and the cookies to an answer made by hand.
@@ -753,41 +757,7 @@ fn __web_file_name(s str) str {
 // The content type for a file name, by its extension. Text types say UTF-8. Unknown
 // extensions are application/octet-stream.
 fn content_type(path str) str {
-	dot := -1
-	for i, c in path {
-		if c == '.' { dot = i }
-		if c == '/' || c == '\\' { dot = -1 }
-	}
-	if dot < 0 { return "application/octet-stream" }
-	e := lower(path[dot + 1..])
-	if e == "html" || e == "htm" { return "text/html; charset=utf-8" }
-	if e == "css" { return "text/css; charset=utf-8" }
-	if e == "js" || e == "mjs" { return "text/javascript; charset=utf-8" }
-	if e == "json" || e == "map" { return "application/json" }
-	if e == "txt" { return "text/plain; charset=utf-8" }
-	if e == "csv" { return "text/csv; charset=utf-8" }
-	if e == "xml" { return "application/xml" }
-	if e == "md" { return "text/markdown; charset=utf-8" }
-	if e == "svg" { return "image/svg+xml" }
-	if e == "png" { return "image/png" }
-	if e == "jpg" || e == "jpeg" { return "image/jpeg" }
-	if e == "gif" { return "image/gif" }
-	if e == "webp" { return "image/webp" }
-	if e == "avif" { return "image/avif" }
-	if e == "ico" { return "image/x-icon" }
-	if e == "woff" { return "font/woff" }
-	if e == "woff2" { return "font/woff2" }
-	if e == "ttf" { return "font/ttf" }
-	if e == "otf" { return "font/otf" }
-	if e == "pdf" { return "application/pdf" }
-	if e == "wasm" { return "application/wasm" }
-	if e == "zip" { return "application/zip" }
-	if e == "mp3" { return "audio/mpeg" }
-	if e == "ogg" { return "audio/ogg" }
-	if e == "wav" { return "audio/wav" }
-	if e == "mp4" { return "video/mp4" }
-	if e == "webm" { return "video/webm" }
-	return "application/octet-stream"
+	return __http_type(path)
 }
 
 // The file below dir that a URL path names, or none when the path could leave dir or
@@ -828,7 +798,17 @@ fn __web_http_date(t int) str {
 	return "${weekday_name(d.weekday)[..3]}, ${__web_two(d.day)} ${month_name(d.month)[..3]} ${d.year} ${__web_two(d.hour)}:${__web_two(d.minute)}:${__web_two(d.second)} GMT"
 }
 
-// Answers a GET or HEAD for a file under w.files: 200 with the file, or 304 when the
+// ETag and Last-Modified of an open file.
+fn __web_validators(h int) map[str]str {
+	mtime := __os_mtime(h)
+	headers := make(map[str]str)
+	headers["ETag"] = "\"${__os_size(h)}-${mtime}\""
+	headers["Last-Modified"] = __web_http_date(mtime)
+	return headers
+}
+
+// Answers a GET or HEAD for a file under w.files: 200 with the file (206 with a part of it,
+// when std/http finds a Range header), or 304 when the
 // browser's copy (If-None-Match, If-Modified-Since) is current. none when there is no
 // such file, so the handler answers.
 fn __web_static(c Ctx) ?Response {
@@ -837,14 +817,10 @@ fn __web_static(c Ctx) ?Response {
 	if full == "" { return none }
 	h := __os_open(full, 0)
 	if h == -1 { return none }
-	size := __os_size(h)
-	mtime := __os_mtime(h)
+	headers := __web_validators(h)
 	__os_close(h)
-	etag := "\"${size}-${mtime}\""
-	modified := __web_http_date(mtime)
-	headers := make(map[str]str)
-	headers["ETag"] = etag
-	headers["Last-Modified"] = modified
+	etag := headers["ETag"]
+	modified := headers["Last-Modified"]
 	if w.cache > 0 {
 		headers["Cache-Control"] = "public, max-age=${w.cache}"
 	} else {
@@ -855,8 +831,7 @@ fn __web_static(c Ctx) ?Response {
 	if (inm != "" && contains(inm, etag)) || (inm == "" && ims == modified) {
 		return __web_finish(c, Response{status: 304, headers: headers}, true)
 	}
-	data := read_file(full) catch e { return none }
-	return __web_finish(c, Response{status: 200, type: content_type(full), body: data, headers: headers}, true)
+	return __web_finish(c, Response{status: 200, type: content_type(full), file: full, headers: headers}, true)
 }
 
 // ---- one thread for the handler ----
@@ -881,14 +856,15 @@ fn __web_forward(req Request, p WebPipe) Response {
 fn __web_io(p WebPipe) {
 	http_serve(p.port, __web_forward, p) catch e {
 		send(p.failed, e)
-		close(p.jobs)
 	}
+	close(p.jobs)
+	close(p.failed)
 }
 
 // Serves on port like http_serve, but every request is answered by handler on this one
 // thread, in order, while the workers of http_serve read and write the connections. So
-// state is never copied and may hold a Db or anything else. Fails when the port cannot
-// be opened.
+// state is never copied and may hold a Db or anything else. Returns after Ctrl+C or SIGTERM,
+// as http_serve does. Fails when the port cannot be opened.
 fn web_serve[T](port int, handler fn(Request, T) Response, state T) ! {
 	jobs := make(chan WebJob)
 	failed := make(chan str)
@@ -896,6 +872,6 @@ fn web_serve[T](port int, handler fn(Request, T) Response, state T) ! {
 	for job in jobs {
 		send(job.reply, handler(job.req, state))
 	}
-	e := recv(failed) or "the server stopped"
-	fail e
+	e := recv(failed) or ""
+	if e != "" { fail e }
 }

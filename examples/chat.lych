@@ -1,0 +1,76 @@
+// A chat page over WebSockets: what one visitor writes, everyone sees at once.
+// Run: lychee run examples/chat.lych [port], then open http://localhost:8080/ in two windows.
+
+import "std/ws"
+
+const PAGE = "<!doctype html>
+<html lang=\"en\"><head><meta charset=\"utf-8\"><title>Chat</title>
+<meta name=\"viewport\" content=\"width=device-width\">
+<style>
+body { font: 16px system-ui; max-width: 36rem; margin: 2rem auto; padding: 0 1rem }
+#log { height: 60vh; overflow: auto; border: 1px solid #999; border-radius: 6px; padding: 0.5rem }
+#log p { margin: 0.2rem 0; overflow-wrap: anywhere }
+form { display: flex; gap: 0.5rem; margin-top: 0.5rem }
+input { flex: 1; min-width: 0; font: inherit; padding: 0.4rem }
+button { font: inherit; padding: 0.4rem 1rem }
+</style></head><body>
+<div id=\"log\" role=\"log\"></div>
+<form><input aria-label=\"Message\" autocomplete=\"off\" autofocus><button>Send</button></form>
+<script>
+const log = document.querySelector('#log'), input = document.querySelector('input');
+const name = prompt('Your name') || 'guest';
+const ws = new WebSocket(location.origin.replace('http', 'ws') + '/ws?name=' + encodeURIComponent(name));
+function show(text) {
+  const p = document.createElement('p');
+  p.textContent = text;
+  log.append(p);
+  log.scrollTop = log.scrollHeight;
+}
+ws.onmessage = e => show(e.data);
+ws.onclose = () => show('Disconnected. Reload to come back.');
+document.querySelector('form').onsubmit = e => {
+  e.preventDefault();
+  if (input.value) ws.send(input.value);
+  input.value = '';
+};
+</script></body></html>"
+
+// Runs on a thread of its own for each visitor.
+fn chat(ws Ws, name str) ! {
+	ws_join(ws, "chat")
+	ws_broadcast("chat", "${name} joined, ${ws_count("chat")} here")
+	while true {
+		text := ws_read(ws) catch e { break }
+		ws_broadcast("chat", "${name}: ${text}")
+	}
+	ws_leave(ws, "chat")
+	ws_broadcast("chat", "${name} left")
+}
+
+fn handle(req Request) Response {
+	if req.path == "/ws" { return ws_accept(req, chat, query_get(req.query, "name") or "guest") }
+	if req.path == "/" { return Response{status: 200, type: "text/html; charset=utf-8", body: PAGE} }
+	return Response{status: 404, body: "not found"}
+}
+
+fn main() ! {
+	port := 8080
+	if len(args()) > 0 { port = parse_int(args()[0])? }
+	println("chat on http://localhost:${port}")
+	http_serve(port, handle)?
+}
+
+test "what one writes, the other reads" {
+	port := 20000 + random(30000)
+	spawn((p int) => { http_serve(p, handle) catch e { println(e) } }, port)
+	sleep(300)
+	ann := ws_connect("ws://127.0.0.1:${port}/ws?name=ann")?
+	assert ws_read(ann)? == "ann joined, 1 here"
+	bob := ws_connect("ws://127.0.0.1:${port}/ws?name=bob")?
+	assert ws_read(ann)? == "bob joined, 2 here"
+	ws_send(bob, "hello")?
+	assert ws_read(ann)? == "bob: hello"
+	ws_close(bob, 1000, "")
+	assert ws_read(ann)? == "bob left"
+	ws_close(ann, 1000, "")
+}

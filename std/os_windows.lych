@@ -990,3 +990,17 @@ fn __os_poll_wait(p int, ev int, max int, ms int) int {
 	}
 	return k
 }
+
+// Waits up to ms until one socket can be read, or written when out is set. Flags: 1 readable
+// or closed, 2 writable, 0 neither.
+fn __os_poll_fd(fd int, out bool, ms int) int {
+	e := __scratch()
+	__st(e, fd)
+	if out { __st(e + 8, 272) } else { __st(e + 8, 256) }
+	if __wsa_poll(e, 1, ms) <= 0 { return 0 }
+	r := __ldb(e + 10) + __ldb(e + 11) * 256
+	f := 0
+	if r & 263 != 0 { f = 1 }
+	if r & 16 != 0 { f = f | 2 }
+	return f
+}

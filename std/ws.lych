@@ -1,0 +1,1087 @@
+// WebSockets (RFC 6455): the server side on top of http_serve, and a small client for ws://.
+// import "std/ws"
+//
+//	fn chat(ws Ws, name str) ! {
+//		ws_join(ws, "chat")
+//		while true { ws_broadcast("chat", "${name}: ${ws_read(ws)?}") }
+//	}
+//	fn handle(req Request) Response {
+//		if req.path == "/ws" { return ws_accept(req, chat, "ann") }
+//		...
+//
+// ws_accept checks the handshake and answers 101; the connection then leaves the workers of
+// http_serve and chat runs on a thread of its own until it returns or the client goes away.
+// Pings, pongs, fragments, close frames, dead clients and the end of the program are handled
+// inside ws_read and ws_send. A Ws may be sent to other threads, which may use ws_send and
+// ws_close on it; only the thread of the connection reads.
+
+import "std/http"
+import "std/encoding"
+
+struct Ws {
+	// The request that opened the connection: ws.req.query, ws.req.headers.
+	req Request
+	// Whether the last message of ws_read was binary (its bytes are in the str).
+	binary bool
+	// Largest message accepted, in bytes. 0 is 1 MB. A larger one closes the connection.
+	max int
+	// Milliseconds that ws_read waits for a message before it fails with the text
+	// "websocket: no message"; the connection stays open. 0 waits for ever.
+	timeout int
+	// Inside: the connection in shared memory, counted like a channel.
+	link chan int
+}
+
+// A connection is a channel core (see the prelude) with more fields, so that every copy of a
+// Ws, in any thread, keeps it alive: +0 lock, +16 references, then +56 socket or -1, +64
+// state (0 open, 1 a close frame was sent, 2 over), +72 first and +80 last frame waiting to
+// go out, +88 bytes waiting, +96 bytes sent of the first, +104 time of the last progress,
+// +112 input that came with the request, +120 its length, +128 word that counts the workers
+// of http_serve, +136 first output, +144 and +152 used while parked in std/http, +160 thread
+// record, +168 rooms joined, +176 owner thread, +184 reader, +192 1 for a client, +200 close
+// code.
+//
+// The reader, a raw block of the owner thread: +0 buffer, +8 its size, +16 first and +24 end
+// of the unread bytes, +32 time of the last input (0: since the last look), +40 1 while a
+// ping waits for its answer, -1 when the input can no longer be read as frames, -2 after the
+// close frame of the other side, +48 time limit of the close (0: not closing), +56 when
+// ws_read began.
+
+const __WS_MAX = 1048576
+// A client that lets this much wait, sent by other threads, is dropped.
+const __WS_QUEUE = 4194304
+// Bytes that may wait before ws_send, in the connection's own thread, waits for the client.
+const __WS_AHEAD = 1048576
+// A silent client gets a ping after the first time and is dropped after the second.
+const __WS_PING_MS = 30000
+const __WS_DEAD_MS = 60000
+const __WS_IDLE = "websocket: no message"
+
+// ---- the handshake ----
+
+struct WsJob[T] {
+	ws Ws
+	handler fn(Ws, T) !
+	state T
+	failed str
+}
+
+// Answers a WebSocket handshake in a handler of http_serve or web_serve, and runs
+// handler(ws, state) on a new thread, with a copy of state, once the answer is sent. When
+// handler ends, the connection closes. 426 when the request is not a WebSocket handshake;
+// 403 when a page of another site sent it (its Origin is not the Host): to accept other
+// sites, check req.headers["origin"] and delete it before the call.
+fn ws_accept[T](req Request, handler fn(Ws, T) !, state T) Response {
+	if r := __ws_refusal(req) { return r }
+	ws := __ws_new(Request{method: req.method, path: req.path, query: req.query, headers: req.headers})
+	core := __ws_core(ws)
+	__ws_reap()
+	// The thread is made now, while the types are known, and started by the worker that
+	// sends the answer.
+	var run fn(WsJob[T]) = __ws_main
+	__park = 1
+	spawn(run, WsJob{ws: ws, handler: handler, state: state})
+	__st(core + 160, __park)
+	__park = 0
+	h := make(map[str]str)
+	h["Sec-WebSocket-Accept"] = __ws_accept_key(req.headers["sec-websocket-key"] or "")
+	return Response{status: 101, headers: h, upgrade: __http_park(core)}
+}
+
+// The answer to a request that cannot become a WebSocket.
+fn __ws_refusal(req Request) ?Response {
+	h := req.headers
+	if req.method != "GET" || !__ws_has_token(h["upgrade"] or "", "websocket") || !__ws_has_token(h["connection"] or "", "upgrade") || (h["sec-websocket-version"] or "") != "13" {
+		out := make(map[str]str)
+		out["Upgrade"] = "websocket"
+		out["Sec-WebSocket-Version"] = "13"
+		return Response{status: 426, body: "this address speaks WebSocket (version 13)\n", headers: out}
+	}
+	key := base64_decode(h["sec-websocket-key"] or "") or []
+	if len(key) != 16 { return Response{status: 400, body: "bad Sec-WebSocket-Key\n"} }
+	// Browsers send cookies with a WebSocket from any site and apply no same-origin rule, so
+	// the server must look at Origin. Programs that are not browsers send none.
+	if has(h, "origin") {
+		origin := lower(h["origin"])
+		cut := find(origin, "://")
+		host := ""
+		if cut >= 0 { host = origin[cut + 3..] }
+		if host == "" || (host != lower(h["host"] or "") && host != lower(h["x-forwarded-host"] or "")) {
+			return Response{status: 403, body: "cross-site WebSocket refused\n"}
+		}
+	}
+	return none
+}
+
+fn __ws_has_token(list str, token str) bool {
+	for t in split(list, ",") {
+		if lower(trim(t)) == token { return true }
+	}
+	return false
+}
+
+fn __ws_accept_key(key str) str {
+	return base64_encode(__ws_sha1(bytes(key + "258EAFA5-E914-47DA-95CA-C5AB0DC85B11")))
+}
+
+// SHA-1, which the handshake asks for as a checksum. It protects nothing: do not use it for
+// anything else.
+fn __ws_sha1(data []byte) []byte {
+	m := data[..]
+	append(m, 128)
+	while len(m) % 64 != 56 { append(m, 0) }
+	for i in 0..8 { append(m, byte((len(data) * 8) >> (56 - i * 8))) }
+	mask := 0xFFFFFFFF
+	h := [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476, 0xC3D2E1F0]
+	w := make([]int, 80)
+	at := 0
+	while at < len(m) {
+		for i in 0..80 {
+			if i < 16 {
+				p := at + i * 4
+				w[i] = (m[p] << 24) | (m[p + 1] << 16) | (m[p + 2] << 8) | m[p + 3]
+			} else {
+				x := w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16]
+				w[i] = ((x << 1) | (x >> 31)) & mask
+			}
+		}
+		a := h[0]
+		b := h[1]
+		c := h[2]
+		d := h[3]
+		e := h[4]
+		for i in 0..80 {
+			f := b ^ c ^ d
+			k := 0xCA62C1D6
+			if i < 20 {
+				f = (b & c) | ((b ^ mask) & d)
+				k = 0x5A827999
+			} else if i < 40 {
+				k = 0x6ED9EBA1
+			} else if i < 60 {
+				f = (b & c) | (b & d) | (c & d)
+				k = 0x8F1BBCDC
+			}
+			t := ((((a << 5) | (a >> 27)) & mask) + f + e + k + w[i]) & mask
+			e = d
+			d = c
+			c = ((b << 30) | (b >> 2)) & mask
+			b = a
+			a = t
+		}
+		h[0] = (h[0] + a) & mask
+		h[1] = (h[1] + b) & mask
+		h[2] = (h[2] + c) & mask
+		h[3] = (h[3] + d) & mask
+		h[4] = (h[4] + e) & mask
+		at += 64
+	}
+	out := make([]byte, 0)
+	for x in h {
+		for i in 0..4 { append(out, byte(x >> (24 - i * 8))) }
+	}
+	return out
+}
+
+fn __ws_new(req Request) Ws {
+	ws := Ws{req: req, link: make(chan int)}
+	// The channel gets a larger core.
+	core := __salloc(240)
+	__st(core + 16, 1)
+	__st(core + 56, -1)
+	w := __addr(ws.link)
+	__sfree(__ld(w))
+	__st(w, core)
+	return ws
+}
+
+fn __ws_core(ws Ws) int {
+	return __ld(__addr(ws.link))
+}
+
+// Makes the calling thread the owner of the connection, the one that reads.
+fn __ws_own(core int) {
+	rd := __raw(64)
+	__st(rd, __raw(8176))
+	__st(rd + 8, 8176)
+	__st(rd + 32, time_ms())
+	__st(core + 184, rd)
+	__st(core + 104, time_ms())
+	// The heap of a thread is its own, so this address names the thread.
+	__st(core + 176, __free_lists)
+}
+
+fn __ws_is_mine(core int) bool {
+	return __ld(core + 176) == __free_lists && __ld(core + 184) != 0
+}
+
+// ---- the thread of a connection ----
+
+fn __ws_main[T](job WsJob[T]) {
+	core := __ws_core(job.ws)
+	__os_nonblock(__ld(core + 56))
+	__os_nodelay(__ld(core + 56))
+	__ws_own(core)
+	// What the worker had left: the rest of the output, and the first input.
+	out := __ld(core + 136)
+	__ws_put(core, out, false, true)
+	__ws_drop(out)
+	n := __ld(core + 120)
+	rd := __ld(core + 184)
+	if n > __ld(rd + 8) { __ws_buffer(rd, n) }
+	__copy(__ld(rd), __ld(core + 112), n)
+	__st(rd + 24, n)
+	__sfree(__ld(core + 112))
+	__ws_flush(core)
+
+	var call fn(WsJob[T]) int = __ws_call
+	failed := __try(call, job)
+	if failed == "" { failed = job.failed }
+	code := 1000
+	if failed != "" && __ld(core + 64) == 0 && failed != __WS_IDLE {
+		// An error of the program, not the end of the connection.
+		if !ends_with(failed, "\n") { failed = failed + "\n" }
+		__eprint("websocket: ${job.ws.req.path}: ${failed}")
+		code = 1011
+	}
+	__ws_finish(job.ws, code, "")
+	t := __ld(core + 160)
+	__xadd(__ld(core + 128), -1)
+	// The record of this thread waits for __ws_reap.
+	hub := __ws_hub()
+	__os_lock(hub)
+	__st(t + 16, __ld(hub + 8))
+	__st(hub + 8, t)
+	__os_unlock(hub)
+}
+
+fn __ws_call[T](job WsJob[T]) int {
+	h := job.handler
+	h(job.ws, job.state) catch e { job.failed = e }
+	return 0
+}
+
+// Frees the records of the connection threads that have ended.
+fn __ws_reap() {
+	hub := __ws_hub()
+	__os_lock(hub)
+	t := __ld(hub + 8)
+	__st(hub + 8, 0)
+	__os_unlock(hub)
+	while t != 0 {
+		next := __ld(t + 16)
+		__os_join(t)
+		__sfree(__ld(t + 24))
+		__sfree(t)
+		t = next
+	}
+}
+
+// ---- output ----
+// A frame on its way is a block of shared memory: references, length, bytes. One frame sent
+// to a room is one block for all its connections.
+
+// A frame with n bytes at p. The client masks what it sends.
+fn __ws_frame(op int, p int, n int, client bool) int {
+	head := 2
+	if n > 65535 {
+		head = 10
+	} else if n > 125 {
+		head = 4
+	}
+	bit := 0
+	if client {
+		head += 4
+		bit = 128
+	}
+	f := __salloc(16 + head + n)
+	__st(f, 1)
+	__st(f + 8, head + n)
+	b := f + 16
+	__stb(b, 128 | op)
+	if n > 65535 {
+		__stb(b + 1, bit | 127)
+		for i in 0..8 { __stb(b + 2 + i, (n >> (56 - i * 8)) & 255) }
+	} else if n > 125 {
+		__stb(b + 1, bit | 126)
+		__stb(b + 2, n >> 8)
+		__stb(b + 3, n & 255)
+	} else {
+		__stb(b + 1, bit | n)
+	}
+	__copy(b + head, p, n)
+	if client {
+		// Not predictable, so that nobody can choose the bytes that go over the wire.
+		if !__os_random(b + head - 4, 4) { __trap("the system gives no random bytes", "std/ws") }
+		__ws_unmask(b + head, n, __ws_key(b + head - 4))
+	}
+	return f
+}
+
+fn __ws_drop(f int) {
+	if __xadd(f, -1) == 1 { __sfree(f) }
+}
+
+// Puts a frame in the queue of a connection. False when the connection is over, or when a
+// client does not take what other threads send it (own is false). closing marks the last.
+fn __ws_put(core int, f int, closing bool, own bool) bool {
+	node := __salloc(16)
+	__os_lock(core)
+	ok := __ld(core + 64) == 0
+	if ok && !own && __ld(core + 88) > __WS_QUEUE {
+		__ws_kill(core)
+		ok = false
+	}
+	if !ok {
+		__os_unlock(core)
+		__sfree(node)
+		return false
+	}
+	if closing { __st(core + 64, 1) }
+	__xadd(f, 1)
+	__st(node + 8, f)
+	if __ld(core + 72) == 0 {
+		__st(core + 72, node)
+		__st(core + 104, time_ms())
+	} else {
+		__st(__ld(core + 80), node)
+	}
+	__st(core + 80, node)
+	__st(core + 88, __ld(core + 88) + __ld(f + 8))
+	__os_unlock(core)
+	return true
+}
+
+// Sends what the socket takes: 1 when nothing waits any more, 0 when the socket is full, -1
+// when the connection is over. Any thread may call it.
+fn __ws_flush(core int) int {
+	__os_lock(core)
+	r := 1
+	while true {
+		if __ld(core + 64) == 2 {
+			r = -1
+			break
+		}
+		node := __ld(core + 72)
+		if node == 0 { break }
+		f := __ld(node + 8)
+		sent := __ld(core + 96)
+		k := __os_send_nb(__ld(core + 56), f + 16 + sent, __ld(f + 8) - sent)
+		if k == -2 {
+			r = 0
+			break
+		}
+		if k <= 0 {
+			__ws_kill(core)
+			r = -1
+			break
+		}
+		__st(core + 104, time_ms())
+		__st(core + 88, __ld(core + 88) - k)
+		if sent + k < __ld(f + 8) {
+			__st(core + 96, sent + k)
+			continue
+		}
+		__st(core + 96, 0)
+		__st(core + 72, __ld(node))
+		__sfree(node)
+		__ws_drop(f)
+	}
+	__os_unlock(core)
+	return r
+}
+
+// Ends a connection at once, under its lock. The owner, waiting on the socket, wakes up and
+// closes it; until then its number cannot go to another connection.
+fn __ws_kill(core int) {
+	if __ld(core + 64) == 2 { return }
+	__st(core + 64, 2)
+	if __ld(core + 200) == 0 { __st(core + 200, 1006) }
+	__ws_clear(core)
+	if __ld(core + 56) != -1 { __os_shutdown_both(__ld(core + 56)) }
+}
+
+fn __ws_clear(core int) {
+	node := __ld(core + 72)
+	while node != 0 {
+		next := __ld(node)
+		__ws_drop(__ld(node + 8))
+		__sfree(node)
+		node = next
+	}
+	__st(core + 72, 0)
+	__st(core + 88, 0)
+	__st(core + 96, 0)
+}
+
+fn __ws_end(core int) {
+	__os_lock(core)
+	__ws_kill(core)
+	__os_unlock(core)
+}
+
+fn __ws_over(core int) str {
+	return "websocket closed (${__ld(core + 200)})"
+}
+
+// Sends one text message. Fails once the connection is closed, which ends a loop that only
+// sends. It waits while the client is slow, up to 30 seconds without progress. From another
+// thread it never waits: a client with more than 4 MB waiting is dropped.
+fn ws_send(ws Ws, text str) ! {
+	if !__ws_utf8(__buf(__addr(text)), len(text)) { fail "ws_send: the text is not UTF-8; use ws_send_binary" }
+	__ws_send(ws, 1, text)?
+}
+
+// Sends one binary message: the bytes of data, as read_file returns them.
+fn ws_send_binary(ws Ws, data str) ! {
+	__ws_send(ws, 2, data)?
+}
+
+fn __ws_send(ws Ws, op int, data str) ! {
+	core := __ws_core(ws)
+	own := __ws_is_mine(core)
+	// Pings and a close from the client are seen here too, for a handler that never reads.
+	if own { __ws_look(core) }
+	f := __ws_frame(op, __buf(__addr(data)), len(data), __ld(core + 192) == 1)
+	ok := __ws_put(core, f, false, own)
+	__ws_drop(f)
+	if !ok || __ws_flush(core) < 0 { fail __ws_over(core) }
+	while own && __ld(core + 88) > __WS_AHEAD {
+		if time_ms() - __ld(core + 104) > __WS_PING_MS || __ws_stop(core) { __ws_end(core) }
+		if __ld(core + 64) == 2 { fail __ws_over(core) }
+		__os_poll_fd(__ld(core + 56), true, 250)
+		__ws_flush(core)
+	}
+}
+
+// Closes the connection with a code (1000 for a normal end, 3000 to 4999 for your own) and a
+// short reason. After it ws_read and ws_send fail. A handler that returns closes with 1000.
+fn ws_close(ws Ws, code int, reason str) {
+	core := __ws_core(ws)
+	// The thread that opened it with ws_connect waits here for the server's close.
+	if __ld(core + 192) == 1 && __ws_is_mine(core) {
+		__ws_finish(ws, code, reason)
+		return
+	}
+	__ws_say_close(core, code, reason)
+	__ws_flush(core)
+}
+
+// Queues a close frame. The first one counts.
+fn __ws_say_close(core int, code int, reason str) {
+	if !__ws_code_ok(code) { __trap("ws_close: the code must be 1000 to 1014 (not 1004 to 1006) or 3000 to 4999, got ${code}", "std/ws") }
+	text := reason
+	// A control frame has at most 125 bytes, and the reason is UTF-8.
+	if len(text) > 123 {
+		n := 123
+		while n > 0 && (text[n] & 192) == 128 { n -= 1 }
+		text = text[..n]
+	}
+	if !__ws_utf8(__buf(__addr(text)), len(text)) { text = "" }
+	body := chr(code >> 8) + chr(code & 255) + text
+	f := __ws_frame(8, __buf(__addr(body)), len(body), __ld(core + 192) == 1)
+	if __ws_put(core, f, true, true) && __ld(core + 200) == 0 { __st(core + 200, code) }
+	__ws_drop(f)
+}
+
+// Codes that may travel in a close frame.
+fn __ws_code_ok(code int) bool {
+	return (code >= 1000 && code <= 1014 && code != 1004 && code != 1005 && code != 1006) || (code >= 3000 && code <= 4999)
+}
+
+// ---- rooms ----
+// The hub, one block for the program: +0 lock, +8 records of ended threads, then 1024 lists
+// of rooms by the hash of their name. A room: +0 next, +8 hash, +16 name (a frame block), +24
+// list of connections, +32 their count, +40 room in the list. A joined room in a connection:
+// +0 next, +8 room.
+
+fn __ws_hub() int {
+	p := __proc_block()
+	if __ld(p + 2072) == 0 {
+		hub := __salloc(16 + 1024 * 8)
+		if __cas(p + 2072, 0, hub) != 0 { __sfree(hub) }
+	}
+	return __ld(p + 2072)
+}
+
+fn __ws_hash(name str) int {
+	h := 7
+	for c in name { h = (h * 31 + c) & 0xFFFFFFFFFFFF }
+	return h
+}
+
+// The word that points to a room, under the lock of the hub; its value is 0 when there is no
+// such room and the word is the end of the list.
+fn __ws_find(hub int, h int, name str) int {
+	at := hub + 16 + (h & 1023) * 8
+	while true {
+		room := __ld(at)
+		if room == 0 { return at }
+		if __ld(room + 8) == h {
+			nm := __ld(room + 16)
+			if __ld(nm + 8) == len(name) && __memeq(nm + 16, __buf(__addr(name)), len(name)) { return at }
+		}
+		at = room
+	}
+}
+
+// Puts the connection in a room: a name that ws_broadcast sends to. A room exists while a
+// connection is in it, and a connection that ends leaves its rooms.
+fn ws_join(ws Ws, room str) {
+	core := __ws_core(ws)
+	if __ld(core + 192) == 1 { __trap("ws_join: rooms are for connections of ws_accept", "std/ws") }
+	hub := __ws_hub()
+	h := __ws_hash(room)
+	__os_lock(hub)
+	at := __ws_find(hub, h, room)
+	r := __ld(at)
+	list := 0
+	n := 0
+	known := false
+	if r != 0 {
+		list = __ld(r + 24)
+		n = __ld(r + 32)
+		for i in 0..n {
+			if __ld(list + i * 8) == core { known = true }
+		}
+	}
+	// A connection that is over has left its rooms already.
+	if known || __ld(core + 64) == 2 {
+		__os_unlock(hub)
+		return
+	}
+	if r == 0 {
+		r = __salloc(48)
+		nm := __salloc(16 + len(room))
+		__st(nm + 8, len(room))
+		__copy(nm + 16, __buf(__addr(room)), len(room))
+		list = __salloc(64)
+		__st(r + 8, h)
+		__st(r + 16, nm)
+		__st(r + 24, list)
+		__st(r + 40, 8)
+		__st(at, r)
+	}
+	if n == __ld(r + 40) {
+		more := __salloc(n * 16)
+		__copy(more, list, n * 8)
+		__sfree(list)
+		list = more
+		__st(r + 24, more)
+		__st(r + 40, n * 2)
+	}
+	__st(list + n * 8, core)
+	__st(r + 32, n + 1)
+	link := __salloc(16)
+	__st(link, __ld(core + 168))
+	__st(link + 8, r)
+	__st(core + 168, link)
+	__os_unlock(hub)
+}
+
+// Takes the connection out of a room.
+fn ws_leave(ws Ws, room str) {
+	core := __ws_core(ws)
+	hub := __ws_hub()
+	__os_lock(hub)
+	r := __ld(__ws_find(hub, __ws_hash(room), room))
+	at := core + 168
+	while r != 0 && __ld(at) != 0 {
+		link := __ld(at)
+		if __ld(link + 8) == r {
+			__st(at, __ld(link))
+			__sfree(link)
+			__ws_part(hub, r, core)
+			break
+		}
+		at = link
+	}
+	__os_unlock(hub)
+}
+
+fn __ws_leave_all(core int) {
+	hub := __ws_hub()
+	__os_lock(hub)
+	link := __ld(core + 168)
+	__st(core + 168, 0)
+	while link != 0 {
+		next := __ld(link)
+		__ws_part(hub, __ld(link + 8), core)
+		__sfree(link)
+		link = next
+	}
+	__os_unlock(hub)
+}
+
+// Removes a connection from a room, and the room when it was the last, under the lock.
+fn __ws_part(hub int, r int, core int) {
+	list := __ld(r + 24)
+	n := __ld(r + 32)
+	i := 0
+	while i < n && __ld(list + i * 8) != core { i += 1 }
+	if i < n {
+		n -= 1
+		__st(list + i * 8, __ld(list + n * 8))
+		__st(r + 32, n)
+	}
+	if n > 0 { return }
+	at := hub + 16 + (__ld(r + 8) & 1023) * 8
+	while __ld(at) != r { at = __ld(at) }
+	__st(at, __ld(r))
+	__sfree(__ld(r + 16))
+	__sfree(list)
+	__sfree(r)
+}
+
+// Number of connections in a room.
+fn ws_count(room str) int {
+	hub := __ws_hub()
+	__os_lock(hub)
+	r := __ld(__ws_find(hub, __ws_hash(room), room))
+	n := 0
+	if r != 0 { n = __ld(r + 32) }
+	__os_unlock(hub)
+	return n
+}
+
+// Sends one text message to every connection in a room, from any thread. Everyone in the room
+// gets the messages in the same order. It never waits: a client with more than 4 MB waiting
+// is dropped.
+fn ws_broadcast(room str, text str) {
+	if !__ws_utf8(__buf(__addr(text)), len(text)) { __trap("ws_broadcast: the text is not UTF-8; use ws_broadcast_binary", "std/ws") }
+	__ws_cast(room, 1, text)
+}
+
+// The same with a binary message.
+fn ws_broadcast_binary(room str, data str) {
+	__ws_cast(room, 2, data)
+}
+
+fn __ws_cast(room str, op int, data str) {
+	f := __ws_frame(op, __buf(__addr(data)), len(data), false)
+	hub := __ws_hub()
+	// Under the lock of the hub the frame only enters the queues, which gives every member the
+	// same order; the sockets come after it.
+	__os_lock(hub)
+	r := __ld(__ws_find(hub, __ws_hash(room), room))
+	n := 0
+	cores := 0
+	if r != 0 {
+		n = __ld(r + 32)
+		list := __ld(r + 24)
+		cores = __raw(n * 8)
+		for i in 0..n {
+			core := __ld(list + i * 8)
+			// Keeps the connection while this thread sends to it.
+			__xadd(core + 16, 1)
+			__st(cores + i * 8, core)
+			__ws_put(core, f, false, false)
+		}
+	}
+	__os_unlock(hub)
+	for i in 0..n {
+		core := __ld(cores + i * 8)
+		__ws_flush(core)
+		__chan_drop(core)
+	}
+	if cores != 0 { __rawfree(cores) }
+	__ws_drop(f)
+}
+
+// ---- input ----
+
+// Waits for the next message and returns it: text, checked to be UTF-8, or bytes with
+// ws.binary true. Fails when the connection is over, with the close code in the message; a
+// handler lets that error pass with ? and ends. With ws.timeout it also fails when no
+// message comes in time.
+fn ws_read(ws Ws) !str {
+	core := __ws_core(ws)
+	if __ld(core + 64) != 0 { fail __ws_over(core) }
+	if !__ws_is_mine(core) { __trap("ws_read: only the thread of the connection reads; other threads may use ws_send", "std/ws") }
+	rd := __ld(core + 184)
+	if ws.timeout > 0 { __st(rd + 56, time_ms()) }
+	msg := make([]byte, 0)
+	op := __ws_message(ws, core, rd, msg)?
+	ws.binary = op == 2
+	return __as_str(msg)
+}
+
+// Reads one whole message into msg and returns its kind, 1 text or 2 binary. Control frames
+// between and inside messages are answered here. While the connection closes, messages are
+// read and dropped until the close frame of the other side.
+fn __ws_message(ws Ws, core int, rd int, msg []byte) !int {
+	limit := ws.max
+	if limit <= 0 { limit = __WS_MAX }
+	closing := __ld(rd + 48) != 0
+	client := __ld(core + 192) == 1
+	op := 0
+	while true {
+		__ws_need(ws, core, rd, 2, op == 0)?
+		p := __ld(rd) + __ld(rd + 16)
+		b0 := __ldb(p)
+		b1 := __ldb(p + 1)
+		code := b0 & 15
+		n := b1 & 127
+		if (b0 & 112) != 0 { __ws_refuse(core, 1002, "reserved bits set")? }
+		if (b1 >= 128) == client { __ws_refuse(core, 1002, "wrong masking")? }
+		if code > 10 || (code > 2 && code < 8) { __ws_refuse(core, 1002, "unknown opcode")? }
+		if code >= 8 && (n > 125 || b0 < 128) { __ws_refuse(core, 1002, "bad control frame")? }
+		if !closing && code == 0 && op == 0 { __ws_refuse(core, 1002, "nothing to continue")? }
+		if (code == 1 || code == 2) && op != 0 { __ws_refuse(core, 1002, "message inside a message")? }
+		size := 2
+		if n == 126 { size = 4 }
+		if n == 127 { size = 10 }
+		head := size
+		if !client { head += 4 }
+		__ws_need(ws, core, rd, head, false)?
+		p = __ld(rd) + __ld(rd + 16)
+		if size > 2 {
+			// The top bit of a 64-bit length must be 0.
+			if size == 10 && __ldb(p + 2) > 127 { __ws_refuse(core, 1002, "bad length")? }
+			n = 0
+			for i in 2..size { n = (n << 8) | __ldb(p + i) }
+			if n < 126 || (size == 10 && n < 65536) { __ws_refuse(core, 1002, "length not in its shortest form")? }
+		}
+		if code >= 8 {
+			__ws_need(ws, core, rd, head + n, false)?
+			p = __ld(rd) + __ld(rd + 16) + head
+			if !client { __ws_unmask(p, n, __ws_key(p - 4)) }
+			__st(rd + 16, __ld(rd + 16) + head + n)
+			__ws_control(core, code, p, n)?
+			continue
+		}
+		// The length is refused before any of the data is read.
+		if !closing && n > limit - len(msg) { __ws_refuse(core, 1009, "message larger than ${limit} bytes")? }
+		if code != 0 { op = code }
+		mask := 0
+		if !client { mask = __ws_key(p + head - 4) }
+		__st(rd + 16, __ld(rd + 16) + head)
+		done := 0
+		while done < n {
+			if __ld(rd + 16) == __ld(rd + 24) {
+				if n - done > __ld(rd + 8) && __ld(rd + 8) < 65520 { __ws_buffer(rd, 65520) }
+				__ws_fill(ws, core, rd, false)?
+			}
+			k := min(__ld(rd + 24) - __ld(rd + 16), n - done)
+			if !closing {
+				p = __ld(rd) + __ld(rd + 16)
+				if !client { __ws_unmask(p, k, __ws_turn(mask, done & 3)) }
+				// The list grows with what arrives, not with the length announced.
+				m := __addr(msg)
+				if len(msg) + k > __ld(m + 8) { __grow(m, 1, (len(msg) + k) * 2) }
+				__copy(__buf(m) + len(msg), p, k)
+				__st(m, len(msg) + k)
+			}
+			__st(rd + 16, __ld(rd + 16) + k)
+			done += k
+		}
+		if closing {
+			op = 0
+			continue
+		}
+		if b0 < 128 { continue }
+		if op == 1 && !__ws_utf8(__buf(__addr(msg)), len(msg)) { __ws_refuse(core, 1007, "text is not UTF-8")? }
+		return op
+	}
+}
+
+// Answers a control frame. Fails after a close frame.
+fn __ws_control(core int, code int, p int, n int) ! {
+	if code == 10 { return }
+	if code == 9 {
+		// Counted as sent by another thread: a client that only sends pings and never reads the
+		// answers is dropped.
+		f := __ws_frame(10, p, n, __ld(core + 192) == 1)
+		__ws_put(core, f, false, false)
+		__ws_drop(f)
+		__ws_flush(core)
+		return
+	}
+	if n == 1 { __ws_refuse(core, 1002, "bad close frame")? }
+	c := 1000
+	why := ""
+	if n > 1 {
+		c = (__ldb(p) << 8) | __ldb(p + 1)
+		if !__ws_code_ok(c) { __ws_refuse(core, 1002, "bad close code")? }
+		if !__ws_utf8(p + 2, n - 2) { __ws_refuse(core, 1007, "close reason is not UTF-8")? }
+		if n > 2 { why = " " + __http_str(p + 2, n - 2) }
+	}
+	// Nothing when this side closed first: then this is the answer.
+	__ws_say_close(core, c, "")
+	__ws_flush(core)
+	__st(__ld(core + 184) + 40, -2)
+	if n == 0 { c = 1005 }
+	fail "websocket closed (${c}${why})"
+}
+
+// Ends a connection whose other side broke the protocol: a close frame with the code, and no
+// more reading.
+fn __ws_refuse(core int, code int, why str) ! {
+	__ws_say_close(core, code, why)
+	__st(__ld(core + 184) + 40, -1)
+	fail "websocket closed (${code} ${why})"
+}
+
+// Whether the program is stopping and the connection, of a server, should end.
+fn __ws_stop(core int) bool {
+	return __ld(core + 192) == 0 && stopping()
+}
+
+// Waits until n unread bytes are in the buffer. first: they begin a message, the only place
+// where ws.timeout applies.
+fn __ws_need(ws Ws, core int, rd int, n int, first bool) ! {
+	while __ld(rd + 24) - __ld(rd + 16) < n {
+		__ws_fill(ws, core, rd, first && __ld(rd + 24) == __ld(rd + 16))?
+	}
+}
+
+// A larger buffer with the unread bytes at its start.
+fn __ws_buffer(rd int, size int) {
+	b := __raw(size)
+	n := __ld(rd + 24) - __ld(rd + 16)
+	__copy(b, __ld(rd) + __ld(rd + 16), n)
+	__rawfree(__ld(rd))
+	__st(rd, b)
+	__st(rd + 8, size)
+	__st(rd + 16, 0)
+	__st(rd + 24, n)
+}
+
+// Receives at least one byte. While it waits it does the rest of the work of a connection:
+// frames that other threads left waiting, pings, clients that went away, the end of the
+// program. idle: no message has begun.
+fn __ws_fill(ws Ws, core int, rd int, idle bool) ! {
+	if __ld(rd + 16) == __ld(rd + 24) {
+		__st(rd + 16, 0)
+		__st(rd + 24, 0)
+	} else if __ld(rd + 24) == __ld(rd + 8) {
+		n := __ld(rd + 24) - __ld(rd + 16)
+		__copy(__ld(rd), __ld(rd) + __ld(rd + 16), n)
+		__st(rd + 16, 0)
+		__st(rd + 24, n)
+	}
+	closing := __ld(rd + 48) != 0
+	while true {
+		if !closing && __ws_stop(core) { __ws_say_close(core, 1001, "server stopping") }
+		state := __ld(core + 64)
+		if state == 2 || (state == 1 && !closing) {
+			// Cut inside a message, the rest of the input has no frame at its start.
+			if !idle { __st(rd + 40, -1) }
+			fail __ws_over(core)
+		}
+		k := __os_recv_nb(__ld(core + 56), __ld(rd) + __ld(rd + 24), __ld(rd + 8) - __ld(rd + 24))
+		if k > 0 {
+			__st(rd + 24, __ld(rd + 24) + k)
+			__st(rd + 32, 0)
+			__st(rd + 40, 0)
+			return
+		}
+		if k != -2 {
+			__ws_end(core)
+			continue
+		}
+		wait := 250
+		now := time_ms()
+		waiting := __ld(core + 88) > 0
+		if closing {
+			if now > __ld(rd + 48) { __ws_end(core) }
+		} else {
+			if __ld(rd + 32) == 0 { __st(rd + 32, now) }
+			quiet := now - __ld(rd + 32)
+			if quiet > __WS_DEAD_MS || (waiting && now - __ld(core + 104) > __WS_PING_MS) {
+				__ws_end(core)
+				continue
+			}
+			if quiet > __WS_PING_MS && __ld(rd + 40) == 0 {
+				__st(rd + 40, 1)
+				f := __ws_frame(9, 0, 0, __ld(core + 192) == 1)
+				__ws_put(core, f, false, true)
+				__ws_drop(f)
+				__ws_flush(core)
+			}
+			if idle && ws.timeout > 0 {
+				left := ws.timeout - (now - __ld(rd + 56))
+				if left <= 0 { fail __WS_IDLE }
+				wait = min(wait, left)
+			}
+		}
+		if (__os_poll_fd(__ld(core + 56), waiting, wait) & 2) != 0 { __ws_flush(core) }
+	}
+}
+
+// For a handler that sends and does not read: answers the control frames at the front of the
+// input, without waiting. A message there stays for ws_read.
+fn __ws_look(core int) {
+	rd := __ld(core + 184)
+	if __ws_stop(core) { __ws_say_close(core, 1001, "server stopping") }
+	if __ld(core + 64) != 0 || __ld(rd + 40) < 0 { return }
+	if __ld(rd + 24) == __ld(rd + 16) {
+		k := __os_recv_nb(__ld(core + 56), __ld(rd), __ld(rd + 8))
+		if k == -2 { return }
+		if k <= 0 {
+			__ws_end(core)
+			return
+		}
+		__st(rd + 16, 0)
+		__st(rd + 24, k)
+		__st(rd + 32, 0)
+		__st(rd + 40, 0)
+	}
+	client := __ld(core + 192) == 1
+	while true {
+		p := __ld(rd) + __ld(rd + 16)
+		have := __ld(rd + 24) - __ld(rd + 16)
+		if have < 2 { return }
+		code := __ldb(p) - 128
+		n := __ldb(p + 1) & 127
+		// Anything unusual is left for ws_read, which refuses it.
+		if code < 8 || code > 10 || (__ldb(p + 1) >= 128) == client || n > 125 { return }
+		head := 2
+		if !client { head = 6 }
+		if have < head + n { return }
+		p += head
+		if !client { __ws_unmask(p, n, __ws_key(p - 4)) }
+		__st(rd + 16, __ld(rd + 16) + head + n)
+		__ws_control(core, code, p, n) catch e { return }
+	}
+}
+
+// Ends the connection in the thread that owns it: a close frame when none was sent, the
+// frames still waiting, the other side's close frame, each for a few seconds at most.
+fn __ws_finish(ws Ws, code int, reason str) {
+	core := __ws_core(ws)
+	rd := __ld(core + 184)
+	fd := __ld(core + 56)
+	__ws_say_close(core, code, reason)
+	limit := time_ms() + 5000
+	while __ws_flush(core) == 0 && time_ms() < limit { __os_poll_fd(fd, true, 100) }
+	if __ld(core + 64) != 2 && __ld(rd + 40) != -2 {
+		limit = time_ms() + 2000
+		if __ld(rd + 40) == -1 {
+			// Broken input cannot be read as frames. It is dropped for a moment, because closing
+			// with input unread would reset the connection and lose the close frame.
+			__os_shutdown(fd)
+			while time_ms() < limit {
+				k := __os_recv_nb(fd, __ld(rd), __ld(rd + 8))
+				if k == -2 {
+					__os_poll_fd(fd, false, 100)
+				} else if k <= 0 {
+					break
+				}
+			}
+		} else {
+			__st(rd + 48, limit)
+			__ws_message(ws, core, rd, make([]byte, 0)) or 0
+		}
+	}
+	__ws_leave_all(core)
+	__os_lock(core)
+	__st(core + 64, 2)
+	__ws_clear(core)
+	__os_shutdown(fd)
+	__os_sock_close(fd)
+	__st(core + 56, -1)
+	__st(core + 184, 0)
+	__os_unlock(core)
+	__rawfree(__ld(rd))
+	__rawfree(rd)
+}
+
+// The four mask bytes at p, twice in a word.
+fn __ws_key(p int) int {
+	k := __ldb(p) | (__ldb(p + 1) << 8) | (__ldb(p + 2) << 16) | (__ldb(p + 3) << 24)
+	return k | (k << 32)
+}
+
+// The mask turned for data that goes on at byte `at` (0 to 3) of its cycle.
+fn __ws_turn(key int, at int) int {
+	low := key & 0xFFFFFFFF
+	k := ((low >> (at * 8)) | (low << (32 - at * 8))) & 0xFFFFFFFF
+	return k | (k << 32)
+}
+
+fn __ws_unmask(p int, n int, key int) {
+	i := 0
+	while i + 8 <= n {
+		__st(p + i, __ld(p + i) ^ key)
+		i += 8
+	}
+	while i < n {
+		__stb(p + i, __ldb(p + i) ^ ((key >> ((i & 7) * 8)) & 255))
+		i += 1
+	}
+}
+
+// Whether n bytes are UTF-8: no overlong forms, no surrogates, nothing above U+10FFFF.
+fn __ws_utf8(p int, n int) bool {
+	i := 0
+	while i < n {
+		// Eight bytes of ASCII at a time: the high bit of each is 0.
+		while i + 8 <= n && (__ld(p + i) & -9187201950435737472) == 0 { i += 8 }
+		if i >= n { return true }
+		c := __ldb(p + i)
+		i += 1
+		if c < 128 { continue }
+		more := 1
+		lo := 128
+		hi := 191
+		if c < 0xC2 || c > 0xF4 { return false }
+		if c >= 0xF0 {
+			more = 3
+			if c == 0xF0 { lo = 0x90 }
+			if c == 0xF4 { hi = 0x8F }
+		} else if c >= 0xE0 {
+			more = 2
+			if c == 0xE0 { lo = 0xA0 }
+			if c == 0xED { hi = 0x9F }
+		}
+		if i + more > n { return false }
+		for k in 0..more {
+			b := __ldb(p + i)
+			if b < lo || b > hi { return false }
+			lo = 128
+			hi = 191
+			i += 1
+		}
+	}
+	return true
+}
+
+// ---- the client ----
+
+// Opens a connection to a ws:// address, for programs and tests that talk to a WebSocket
+// server. The calling thread reads; end with ws_close. There is no wss:// yet.
+fn ws_connect(url str) !Ws {
+	if !starts_with(lower(url), "ws://") { fail "ws_connect: the address must start with ws:// (wss:// is not supported yet): ${url}" }
+	t := __hc_parse("http" + url[2..])?
+	c := __hc_connect(t, "")?
+	fd := c.sock
+	ws := __ws_new(Request{method: "GET", path: t.path, headers: make(map[str]str)})
+	core := __ws_core(ws)
+	__st(core + 192, 1)
+	__ws_own(core)
+	rd := __ld(core + 184)
+	raw := make([]byte, 16)
+	if !__os_random(__buf(__addr(raw)), 16) { __trap("the system gives no random bytes", "std/ws") }
+	key := base64_encode(raw)
+	__send_all(fd, "GET ${t.path} HTTP/1.1\r\nHost: ${t.authority}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
+	head := -1
+	while head < 0 {
+		k := __os_recv(fd, __ld(rd) + __ld(rd + 24), __ld(rd + 8) - __ld(rd + 24))
+		if k <= 0 {
+			__os_sock_close(fd)
+			fail "ws_connect: no answer to the handshake"
+		}
+		__st(rd + 24, __ld(rd + 24) + k)
+		head = __http_head_end(__ld(rd), 0, __ld(rd + 24))
+	}
+	answer := __http_str(__ld(rd), head)
+	if !starts_with(answer, "HTTP/1.1 101") || !contains(answer, __ws_accept_key(key)) {
+		__os_sock_close(fd)
+		fail "ws_connect: refused: ${answer[..find(answer, "\r\n")]}"
+	}
+	__st(rd + 16, head)
+	__st(core + 56, fd)
+	__os_nonblock(fd)
+	return ws
+}

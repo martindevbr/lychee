@@ -514,7 +514,7 @@ web_page_list(c, template, values, lists) Response
 web_json(c, status int, body str) Response
 web_text(c, status int, text str) Response              text/plain; also for errors
 web_redirect(c, path str) Response                      303 to a path of this site
-web_file(c, path str) Response                          a file with its content type; 404 when unreadable
+web_file(c, path str) Response                          a file of any size with its content type; 404 when unreadable
 web_done(c, r Response) Response                        the same headers and cookies on an answer made by hand
 csrf_field(c) str                                       <input type="hidden" name="csrf" value="...">
 content_type(path str) str                              by extension; text types say charset=utf-8
@@ -558,7 +558,7 @@ The zero values are the safe ones: `script: true` leaves out HttpOnly, `same_sit
 
 ### Static files
 
-With `w.files` set, a GET or HEAD whose path names a file below that directory is answered by `web()`: the content type from the extension, `ETag` (size and time of the last change), `Last-Modified`, `Cache-Control` (`no-cache`, or `public, max-age=N` with `w.cache`) and 304 when `If-None-Match` or `If-Modified-Since` shows the browser's copy is current. Other paths reach the handler, so a missing file becomes its 404.
+With `w.files` set, a GET or HEAD whose path names a file below that directory is answered by `web()`. The file is sent in pieces of 128 KB, so its size does not matter, and `Range` requests get their part (see [Files in answers](#files-in-answers)). The answer has the content type from the extension, `ETag` (size and time of the last change), `Last-Modified`, `Cache-Control` (`no-cache`, or `public, max-age=N` with `w.cache`) and 304 when `If-None-Match` or `If-Modified-Since` shows the browser's copy is current. Other paths reach the handler, so a missing file becomes its 404.
 
 ```
 web_safe_path(dir str, url_path str) ?str      the file a path names, or none
@@ -566,13 +566,23 @@ web_safe_path(dir str, url_path str) ?str      the file a path names, or none
 
 The path is percent-decoded once and then refused when any part is empty, `.` or `..` or starts with a dot (`.env`, `.git`), ends with a dot or a space, or holds a backslash, a colon (drive letters and alternate streams), a control byte, `* ? " < > |`, or a `%` (double encoding such as `%252e`); and when a part is a Windows device name (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, with any extension). Directories are never listed: a path to one opens nothing and goes to the handler. Symbolic links inside the directory are followed, so do not put links to other places there.
 
+### Files in answers
+
+```
+Response{status: 200, file: "videos/intro.mp4"}
+```
+
+A `Response` with `file` sends that file instead of `body`, from any handler of `http_serve` or `web_serve`; `web_file` and the static files of std/web use it. The worker reads and sends 128 KB at a time and holds no more than that of the file. The content type comes from the extension unless `type` is set. A file that cannot be opened answers 404. The path is opened as given: for a path that comes from a request, use `web_safe_path` or `w.files`.
+
+A GET with a `Range` header gets `206 Partial Content` for one range (`bytes=0-99`, `bytes=100-`, `bytes=-100`), and `416` with `Content-Range: bytes */SIZE` when the range starts after the end. Several ranges, other units and malformed headers get the whole file, which the standard allows. `If-Range` is compared with the `ETag` (exactly; a weak one never matches) and the `Last-Modified` of the answer, so a download interrupted before the file changed starts again; `web_file` and static files set both. On Windows a file being sent cannot be deleted, renamed or opened by `write_file` until the client has it. A handler called directly, as in a test, returns `file` and an empty `body`.
+
 ### One thread for the handler
 
 ```
 web_serve(port int, handler fn(Request, T) Response, state T) !
 ```
 
-Like `http_serve(port, handler, state)`, but the handler runs on the calling thread, one request after the other, and `state` is never copied, so it may hold a `Db`. The workers of `http_serve` still read and write the connections, so a slow client holds a worker, not the handler. The price is that requests are answered one at a time. It fails when the port cannot be opened.
+Like `http_serve(port, handler, state)`, but the handler runs on the calling thread, one request after the other, and `state` is never copied, so it may hold a `Db`. It returns after Ctrl+C or SIGTERM, as `http_serve` does: close the database after it. The workers of `http_serve` still read and write the connections, so a slow client holds a worker, not the handler. The price is that requests are answered one at a time. It fails when the port cannot be opened.
 
 ```
 struct App {
@@ -596,12 +606,87 @@ std/http enforces these for every server, and std/web adds the body limit of `ma
 | Header lines | 100 | 100 |
 | Body | 16 MB | 16 MB |
 | `Transfer-Encoding` in a request, two different `Content-Length` | connection closed | refused |
-| Time a client may stay silent | 30 s on Windows; no limit on Linux yet (see below) | 30 s per wait |
+| Time a client may stay silent | 30 s (60 s for a WebSocket, which gets a ping first) | 30 s per wait |
 
 A request over a limit closes the connection without an answer. Answer headers cannot carry line breaks: a value with `\n` is sent as several header lines with the same name (that is how several `Set-Cookie` go out), CR and NUL are dropped, and characters that may not appear in a header name are removed from it. A HEAD request gets the headers of the GET answer without its body.
 
-Not done yet: on Linux, `http_serve` serves many connections from one event loop and closes none for being idle, so a client that opens many connections and sends slowly keeps them; a proxy in front (nginx, Caddy) handles this today. There is no limit per client address and no rate limit on logins.
+Not done yet: a client that sends one byte of a request every few seconds is not silent and keeps its connection; a proxy in front (nginx, Caddy) handles this today. There is no limit per client address and no rate limit on logins.
 
 ### Tests
 
 [tests/web.lych](../tests/web.lych) starts the test program again as a server and talks to it with the HTTP client: escaping of an XSS payload in each place of a page, the security headers, CSRF with the token missing, wrong, empty, from another session, without the cookie, and with a foreign `Origin` or `Sec-Fetch-Site`; sessions with one byte changed, another key, a forged payload, an expired cookie, login and logout, and the database store with a replayed cookie after logout; uploads, a body over `max_body` and one over 16 MB; static files with content types, ETag, 304 and HEAD, and sixteen paths over the network that try to list a directory, read a dot file or leave the directory (with more cases tested on `web_safe_path` directly); CR and LF in a header, a cookie value and a redirect; 120 header lines and a chunked request. [tests/template_ctx.lych](../tests/template_ctx.lych) has the escaping of each context and [tests/password.lych](../tests/password.lych) the RFC 7914 vectors.
+
+## std/ws
+
+WebSockets (RFC 6455) on the port of `http_serve` or `web_serve`. It imports std/http. A chat with its page is [examples/chat.lych](../examples/chat.lych).
+
+```
+import "std/ws"
+
+fn chat(ws Ws, name str) ! {
+	ws_join(ws, "chat")
+	while true { ws_broadcast("chat", "${name}: ${ws_read(ws)?}") }
+}
+
+fn handle(req Request) Response {
+	if req.path == "/ws" { return ws_accept(req, chat, query_get(req.query, "name") or "guest") }
+	return Response{status: 200, type: "text/html", body: PAGE}
+}
+
+fn main() ! {
+	http_serve(8080, handle)?
+}
+```
+
+```
+ws_accept(req Request, handler fn(Ws, T) !, state T) Response    return it from the request handler
+ws_read(ws Ws) !str                  the next message; fails when the connection is over
+ws_send(ws Ws, text str) !           fails when the connection is over
+ws_send_binary(ws Ws, data str) !    the bytes of data, as read_file returns them
+ws_close(ws Ws, code int, reason str)
+ws_join(ws Ws, room str)             a room is a name; it exists while a connection is in it
+ws_leave(ws Ws, room str)            a connection that ends leaves its rooms
+ws_broadcast(room str, text str)     to every connection in the room, from any thread
+ws_broadcast_binary(room str, data str)
+ws_count(room str) int               connections in the room
+ws_connect(url str) !Ws              a client for ws://, for tests and programs
+
+struct Ws {
+	req Request      the request that opened it: ws.req.query, ws.req.headers
+	binary bool      whether the last message read was binary
+	max int          largest message in bytes; 0 is 1 MB
+	timeout int      ms that ws_read waits for a message; 0 waits for ever
+	...              link: internal
+}
+```
+
+### The life of a connection
+
+`ws_accept` checks the handshake and returns the answer: 101; 426 when the request is not a WebSocket handshake of version 13; 400 for a bad key; 403 for another site (below). Once the 101 is sent the connection leaves the workers of `http_serve`, and `handler(ws, state)` runs on a new thread with a copy of `state`, like `spawn`. `state` can be a name, a struct, a channel to the thread that owns the database; pass `0` when there is nothing to pass.
+
+The connection closes when the handler returns (code 1000) or fails. `ws_read` and `ws_send` fail once the connection is over, so `?` on them ends the handler, and that error is not printed. To do something at the end, catch it: `text := ws_read(ws) catch e { break }`. The error text has the close code and reason, `websocket closed (1001 going away)`; 1006 means the connection was lost, 1005 a close without a code. Any other error, and a runtime error, is printed to stderr with the path and closes with 1011; the server goes on.
+
+`ws_read` and `ws_send` do the rest by themselves: fragments are joined, pings answered, a close frame answered with its code. A client silent for 30 seconds gets a ping, and after 60 seconds of silence it is dropped. A handler that only sends sees pings and the close when it sends. With `ws.timeout` set, `ws_read` fails with exactly `websocket: no message` when none comes in time and the connection stays open, for a handler that has something to do in between.
+
+When the program is asked to stop, every connection gets a close frame with code 1001, and `http_serve` waits for the handlers as it does for requests, 10 seconds at most.
+
+### Other threads
+
+A `Ws` can be passed to `spawn` or sent on a channel. Any thread may use `ws_send` and `ws_close` on it; only the thread of the connection reads. `ws_broadcast` needs no `Ws` at all, so a thread that watches something can tell every visitor: `ws_broadcast("prices", json_encode(p))`. All members of a room get its messages in the same order.
+
+A slow client holds up only itself. From its own thread `ws_send` waits for it when more than 1 MB is waiting, up to 30 seconds without progress. From other threads, and in a broadcast, nothing ever waits: a client that has more than 4 MB waiting is dropped. A broadcast message is stored once for the whole room.
+
+### Safety
+
+- **Other sites.** Browsers let any page open a WebSocket to any server, with the visitor's cookies, and CSRF tokens do not cover it. `ws_accept` answers 403 when `Origin` is not the `Host` (or the `X-Forwarded-Host` of a proxy). Programs that are not browsers send no `Origin` and pass. To allow another site, check `req.headers["origin"]` yourself and `delete(req.headers, "origin")` before `ws_accept`.
+- **Who it is.** With std/web, call `web(req, w)` first and pass `c.session["user"]` as the state; refuse before `ws_accept` when nobody is logged in.
+- **Broken input** closes the connection: 1002 for frames without a mask, reserved bits, unknown opcodes, control frames over 125 bytes or in fragments, a continuation of nothing, a message inside a message, lengths not in the shortest form, bad close codes; 1007 for text that is not UTF-8; 1009 for a message over `ws.max`, refused from its length before the data is read. Memory grows with the bytes that arrive, not with the length announced.
+- **Text.** Messages come from strangers: show them with `textContent`, not `innerHTML`. `ws_send` refuses text that is not UTF-8, because the browser would close the connection.
+
+### Limits
+
+One thread per connection. 1,000 open connections took 28 MB of memory on Windows (208 MB reserved) and 17 MB on Linux, and 3 to 6% of one core while idle; there is no limit on their number, so put one in front (a proxy) on a public server. No compression (`permessage-deflate`) and no HTTP/2. `ws_connect` has no TLS (`wss://`), and a connection it opened stays open until `ws_close`; servers get TLS from a proxy, which passes `ws://` on. For a subprotocol, set it on the answer: `r := ws_accept(...)`, `r.headers["Sec-WebSocket-Protocol"] = "x"`.
+
+### Tests
+
+[tests/ws.lych](../tests/ws.lych) runs a server on a thread and talks to it with `ws_connect`, which is also the way to test your own handlers. [tests/tools/ws_frames.py](../tests/tools/ws_frames.py) sends raw bytes with Python's `socket`: 13 handshakes, every illegal frame above, ill-formed UTF-8, a character cut across fragments, 60 random splits of a message, bytes one by one, 200 connections of random bytes, a chat of 20 clients checked for order, a member that does not read, 200 MB to one client, the stop with a connection open, and Range requests with pipelining and stuck downloads.
