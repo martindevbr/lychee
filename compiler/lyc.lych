@@ -240,16 +240,16 @@ fn lyc_path_hash(path str) int {
 // on Windows runs inside WSL, in the distribution named by LYCHEE_WSL_DISTRO (default:
 // parrot). `stable` is the source file of `lyc run`, or "".
 fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) int {
-	here := lyc_on_windows()
-	if !linux && !here {
-		lyc_error("a Windows program cannot run on this system; use `lychee build --target windows` and copy the file")
-		return 1
-	}
 	// LYCHEE_EXE=file writes the program there instead of running it, for tools that compare.
 	keep := env("LYCHEE_EXE") or ""
 	if keep != "" {
 		write_file(keep, str(bytes)) catch e { return 1 }
 		return 0
+	}
+	here := lyc_on_windows()
+	if !linux && !here {
+		lyc_error("a Windows program cannot run on this system; use `lychee build --target windows` and copy the file")
+		return 1
 	}
 	ext := ".exe"
 	if linux { ext = "" }

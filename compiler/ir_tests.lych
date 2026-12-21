@@ -1,4 +1,4 @@
-// Tests of the lowering, the optimizer and the register allocator written in Lychee. Run from
+// Tests of the back end written in Lychee, from the lowering to the executable files. Run from
 // the repository root:
 //   lychee test compiler/ir_tests.lych
 // tests/ir/*.ir and *.opt are what the Rust compiler gives for the functions of
@@ -7,7 +7,8 @@
 
 import "std/fs"
 import "load.lych"
-import "back.lych"
+import "pe.lych"
+import "elf.lych"
 
 // Lowers a program, or stops the test with its diagnostics.
 fn irt_lower(r PxLoaded) !LwCx {
@@ -200,6 +201,83 @@ test "the whole back end leaves no objects" {
 		cx := irt_lower(px_load("tests/ir/calls.lych", mode, "std"))?
 		p := bk_optimize(cx, lw_program(cx), linux)
 		assert len(bk_text(p, bk_allocate(p), [])) > 10000
+	}
+	assert live_objects() == before
+}
+
+fn irt_bytes(f fn(XmAsm)) str {
+	a := xm_asm([])
+	f(a)
+	return xm_hex_text(a.code)
+}
+
+test "machine code of single instructions" {
+	assert irt_bytes(a => xm_mov(a, RA_RAX, RA_R9)) == "49 8b c1"
+	assert irt_bytes(a => xm_mov_i(a, RA_R8, 0)) == "45 31 c0"
+	assert irt_bytes(a => xm_mov_i(a, RA_RCX, 4294967295)) == "b9 ff ff ff ff"
+	assert irt_bytes(a => xm_mov_i(a, RA_RCX, -2)) == "48 c7 c1 fe ff ff ff"
+	assert irt_bytes(a => xm_mov_i(a, RA_RBX, 1 << 40)) == "48 bb 00 00 00 00 00 01 00 00"
+	// rsp and r12 as base need a second byte, rbp and r13 a displacement.
+	assert irt_bytes(a => xm_load(a, RA_RAX, RA_RSP, 8)) == "48 8b 44 24 08"
+	assert irt_bytes(a => xm_load(a, RA_RAX, 13, 0)) == "49 8b 45 00"
+	assert irt_bytes(a => xm_store(a, 12, 300, RA_RDI)) == "49 89 bc 24 2c 01 00 00"
+	assert irt_bytes(a => xm_rm(a, 1, 0x8B, RA_RDX, RA_RCX, RA_R9, 8, 16)) == "4a 8b 54 c9 10"
+	assert irt_bytes(a => xm_alu_i(a, 5, RA_RSP, 0x28)) == "48 83 ec 28"
+	assert irt_bytes(a => xm_alu_i(a, 7, RA_RAX, 1000)) == "48 81 f8 e8 03 00 00"
+	assert irt_bytes(a => xm_rr8(a, 0x0F94, 0, RA_RSI)) == "40 0f 94 c6"
+	assert irt_bytes(a => xm_push(a, 15)) == "41 57"
+	assert irt_bytes(a => xm_sse(a, 0xF2, 0x58, 2, 9)) == "f2 41 0f 58 d1"
+}
+
+test "jumps get their short form when the target is near" {
+	a := xm_asm([])
+	near := xm_label(a)
+	far := xm_label(a)
+	xm_jcc(a, CC_LT, near)
+	xm_jmp(a, far)
+	xm_bind(a, near)
+	xm_zeros(a.code, 200)
+	xm_bind(a, far)
+	assert xm_short_jumps(a) == [true, false]
+	xm_resolve(a)
+	assert starts_with(xm_hex_text(a.code), "0f 8c 05 00 00 00 e9 c8 00 00 00 00")
+	xm_align_loop(a)
+	assert len(a.code) % 32 == 0
+}
+
+test "relocations are grouped by page" {
+	r := make([]byte, 0)
+	pe_relocations(r, [0x3010, 0x5000, 0x3008, 0x3ff8])
+	assert xm_hex_text(r) == "00 30 00 00 10 00 00 00 08 a0 10 a0 f8 af 00 00 00 50 00 00 0c 00 00 00 00 a0 00 00"
+	r = []
+	pe_relocations(r, [])
+	assert xm_hex_text(r) == "00 10 00 00 0c 00 00 00 00 00 00 00"
+}
+
+// The executable of a program, for Windows or Linux.
+fn irt_build(path str, linux bool) ![]byte {
+	mode := LD_BUILD
+	if linux { mode += LD_LINUX }
+	cx := irt_lower(px_load(path, mode, "std"))?
+	out := xm_generate(bk_optimize(cx, lw_program(cx), linux), false).out
+	if linux { return el_build(out) }
+	return pe_build(out)
+}
+
+test "a program built here runs, and building leaves no objects" {
+	before := live_objects()
+	windows := contains(exe_path(), ":")
+	for linux in [false, true] {
+		bytes := irt_build("tests/ir/calls.lych", linux)?
+		assert len(bytes) > 10000
+		if linux == windows { continue }
+		file := "${exe_path()}.built.exe"
+		write_file(file, str(bytes))?
+		if linux { run("chmod 755 '${file}'")? }
+		r := run("\"${file}\"")?
+		delete_file(file)?
+		assert r.code == 0
+		assert replace(r.out, "\r", "") == "6 2 5 9\nc\ndid 3\nodd 3\n"
 	}
 	assert live_objects() == before
 }

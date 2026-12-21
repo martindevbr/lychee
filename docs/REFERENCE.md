@@ -775,6 +775,7 @@ Building long text: collect into `buf := make([]byte, 0)` with `push`, finish wi
 ```
 read_file(path str) !str      write_file(path str, data str) !
 file_exists(path str) bool    delete_file(path str) !
+print_err(text str)           to standard error, as it is, without a line break
 ```
 
 `import "std/http"` (blocking server, one request per connection; the client is described above):

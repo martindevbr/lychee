@@ -223,7 +223,7 @@ Reserving a register cost one of the eight callee-saved registers: the hot map l
 
 Three environment variables are read by the compiler. They are for work on the compiler and are not part of the language.
 
-`LYCHEE_IR=name` prints, for the function with that name, the IR after lowering, the IR after the passes, the home of every register, and the machine code in hexadecimal. `LYCHEE_IR=*` prints every function. `LYCHEE_IR_ONLY=lowered`, `optimized` or `homes` prints only the first, only the second, or the second and third of these, and writes no file.
+`LYCHEE_IR=name` prints, for the function with that name, the IR after lowering, the IR after the passes, the home of every register, and the machine code in hexadecimal. `LYCHEE_IR=*` prints every function. `LYCHEE_IR_ONLY=lowered`, `optimized` or `homes` prints only the first, only the second, or the second and third of these, and writes no file. `LYCHEE_EXE=file` makes `run` and `test` write the program to that file instead of running it.
 
 ```
 $ LYCHEE_IR=fib lychee build docs/bench/numbers.lych

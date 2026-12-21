@@ -145,7 +145,7 @@ Return results through a channel passed in `x` (put several values in a struct).
 
 `m[k]` stops the program when the key is missing; use `m[k] or default`. Indexing out of range, dividing by zero, int overflow, a failed `assert` and a stack overflow also stop it (exit code 2), printing the line and the calls that led there. An error that `main() !` does not handle prints the same way (exit code 1).
 
-`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `list_dir(path) ![]str`, `make_dir(path) !`.
+`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `list_dir(path) ![]str`, `make_dir(path) !`, `print_err(text)` (standard error).
 
 `import "std/json"`:
 

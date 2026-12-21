@@ -40,6 +40,12 @@ jobs:
             "$lychee" test main.lych
             cd - > /dev/null
           done
+      - name: The compiler in Lychee writes the same files and builds itself
+        shell: bash
+        run: |
+          set -e
+          python tests/tools/compare_ir.py --only file
+          python tests/tools/bootstrap.py --no-wsl
       - name: Language server
         shell: bash
         run: |
@@ -145,6 +151,11 @@ jobs:
         run: sh tests/install/test_install.sh target/release/lychee
       - name: Windows output from Linux
         run: target/release/lychee build --target windows examples/hello.lych -o /tmp/hello.exe
+      - name: The compiler in Lychee writes the same files and builds itself
+        run: |
+          set -e
+          python3 tests/tools/compare_ir.py --only file --target linux
+          python3 tests/tools/bootstrap.py
       - name: Language server
         run: |
           set -e

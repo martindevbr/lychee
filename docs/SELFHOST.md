@@ -1,21 +1,24 @@
-# Self-hosting Lychee: from source text to register allocation in Lychee
+# Self-hosting Lychee: the compiler in Lychee
 
-The directory `compiler/` holds the first part of a Lychee compiler written in Lychee: lexer, syntax tree, parser, printer, a formatter, the loader, the type checker, the lowering to the intermediate form, the optimizer and the register allocator. It accepts exactly the language of the Rust compiler in `src/` (stage 0), reports the same syntax and type errors with the same text and positions, prints any file back in one canonical form, produces the same typed program, and gives the same intermediate form, the same optimized form and the same home for every register as the back end in Rust. Only machine code and the executable files are missing.
+The directory `compiler/` holds a Lychee compiler written in Lychee, from the source text to the executable file: lexer, syntax tree, parser, printer, a formatter, the loader, the type checker, the lowering to the intermediate form, the optimizer, the register allocator, the emitter of machine code and the writers of Windows and Linux executables. It builds programs, and itself. It accepts exactly the language of the Rust compiler in `src/` (stage 0), reports the same syntax and type errors with the same text and positions, prints any file back in one canonical form, produces the same typed program, and writes the same executable files, byte by byte. The other commands of `lychee` (language server, packages, projects and so on) are still only in Rust; see [What remains](#what-remains).
 
 ```
 lychee test compiler/tests.lych                 front end tests (from the repository root)
 lychee test compiler/check_tests.lych           checker tests
 lychee test compiler/ir_tests.lych              back end tests
 lychee run compiler/fmt.lych file.lych           print the formatted file, or the errors and exit code 1
-lychee run compiler/lyc.lych check file.lych     print ok, or the diagnostics and exit code 1
-lychee run compiler/lyc.lych dump file.lych      print the typed tree of the file's own functions
-lychee run compiler/lyc.lych ir file.lych        print the lowered form of every function the program reaches
-lychee run compiler/lyc.lych opt file.lych       print the optimized form of every function that is kept
-lychee run compiler/lyc.lych homes file.lych     print that and the home of every register
-python tests/tools/compare_ir.py                 compare that with the Rust compiler
+lychee build compiler/lyc.lych -o lyc.exe        build the compiler; then, as with lychee:
+lyc build file.lych -o out                       compile to an executable
+lyc run file.lych args                           compile and run
+lyc test file.lych                               compile and run the test blocks
+lyc check file.lych                              print ok, or the diagnostics and exit code 1
+lyc dump|ir|opt|homes|code file.lych             print the typed tree, the lowered form, the optimized
+                                                 form, that with the homes of registers, or with the code
+python tests/tools/compare_ir.py                 compare forms and files with the Rust compiler
+python tests/tools/bootstrap.py --suite          lyc builds itself, and then runs the test suite
 ```
 
-`lyc` takes the options `--target linux` and, for `ir`, `opt` and `homes`, `--test` for the program that runs the file's tests. `LYCHEE_OPT` and `LYCHEE_OVF` work as in the Rust compiler. It reads the standard library from `std/` under the current directory, or from the directory named by `LYCHEE_STD`. Like `lychee check`, it writes diagnostics to standard error and `ok` to standard output.
+`lyc` takes `--target windows|linux` right after the command, and for `ir` to `code` `--test`, for the program that runs the file's tests. It runs on both systems and builds for both from either. `LYCHEE_OPT`, `LYCHEE_OVF` and `LYCHEE_TIME` work as in the Rust compiler. It reads the standard library from the directory named by `LYCHEE_STD`, or from `std/` under the current directory, beside the executable, or beside the directory of the executable. Like `lychee check`, it writes diagnostics to standard error and `ok` to standard output.
 
 ## Files
 
@@ -28,19 +31,23 @@ python tests/tools/compare_ir.py                 compare that with the Rust comp
 | `compiler/fmt.lych` | 27 | the formatter program |
 | `compiler/tests.lych` | 392 | front end tests |
 | `compiler/tast.lych` | 524 | type table, typed tree, its text form |
-| `compiler/check.lych` | 4857 | conversion to the Rust tree shape, name resolution, type checking, sugar to plain calls |
+| `compiler/check.lych` | 4933 | conversion to the Rust tree shape, name resolution, type checking, sugar to plain calls |
 | `compiler/load.lych` | 708 | loader: prelude, system layer, imports, entry function |
 | `compiler/ir.lych` | 345 | the intermediate form: instructions, what they read and write, text form |
 | `compiler/lower.lych` | 2007 | typed tree to intermediate form |
 | `compiler/opt.lych` | 2260 | the passes over the intermediate form |
 | `compiler/regalloc.lych` | 488 | liveness, intervals, linear scan |
-| `compiler/back.lych` | 117 | the order of the back end, and which functions are kept |
-| `compiler/lyc.lych` | 155 | the driver |
+| `compiler/back.lych` | 121 | the order of the back end, and which functions are kept |
+| `compiler/x64.lych` | 2150 | machine code: encoding, emitter, type table, stack trace table |
+| `compiler/crypto_code.lych` | 314 | machine code of the crypto primitives, written by `src/stubs/gen.py` |
+| `compiler/pe.lych` | 231 | Windows executables |
+| `compiler/elf.lych` | 98 | Linux executables |
+| `compiler/lyc.lych` | 430 | the command line |
 | `compiler/check_tests.lych` | 169 | checker tests |
-| `compiler/ir_tests.lych` | 218 | back end tests, with the cases in `tests/ir/` |
-| `compiler/check_cases.lych` | 644 | erroneous programs and the Rust compiler's output for them |
+| `compiler/ir_tests.lych` | 296 | back end tests, with the cases in `tests/ir/` |
+| `compiler/check_cases.lych` | 649 | erroneous programs and the Rust compiler's output for them |
 
-All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_`, `ckt_` and `irt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `lyc_` in the checker files, `ir_`, `lw_`, `op_`, `ra_` and `bk_` in the back end), types with `Px`, `Ir`, `Lw`, `Op`, `Ra` or `Bk`, constants with `TK_`, `PX_`, `TY_`, `TYK_`, `LD_`, `IR_`, `CC_`, `IB_`, `IU_`, `IS_`, `LW_`, `LI_`, `LF_`, `LS_`, `OP_` or `RA_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
+All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_`, `ckt_` and `irt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `lyc_` in the checker files, `ir_`, `lw_`, `op_`, `ra_`, `bk_`, `xm_`, `xe_`, `pe_` and `el_` in the back end), types with `Px`, `Ir`, `Lw`, `Op`, `Ra`, `Bk`, `Xm` or `Pe`, constants with `TK_`, `PX_`, `TY_`, `TYK_`, `LD_`, `IR_`, `CC_`, `IB_`, `IU_`, `IS_`, `LW_`, `LI_`, `LF_`, `LS_`, `OP_`, `RA_`, `XM_`, `XF_`, `XS_`, `XT_`, `XC_`, `PE_` or `EL_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
 
 ## Lexer
 
@@ -241,9 +248,24 @@ What is written differently:
 - The range search has a budget and a depth limit, and what it has found stays known, so its answers depend on the order of the questions. `op_result`, `op_narrowed` and `op_less` ask in exactly the order of the Rust code.
 - A home is an int: a machine register, `RA_XMM + n` or `RA_STACK + n`.
 
+## Machine code and files
+
+`x64.lych` ports `src/x64.rs`, `pe.lych` ports `src/pe.rs` and `elf.lych` ports `src/elf.rs`, all as of 5e62773. `xm_generate` gives the code, the data and the places to fill in, which `pe_build` or `el_build` turn into the bytes of the file. The names again follow the Rust code: `Asm::rm` is `xm_rm`, `Emit::cmp` is `xe_cmp`, `Emit::early_return` is `xe_early_return`.
+
+What is written differently:
+
+- An opcode is an int, `0x0FAF` for two bytes. A memory operand in registers and the place of an operand are fields of the emitter (`e.base`, `e.idx`, `e.scale`, `e.disp`; `e.kind`, `e.val`), valid until the next one is asked for.
+- What both passes over a function need (counts of reads and writes, jumps into each block, loop heads) is computed once, in `xm_info`.
+- The primitives that are machine code are written in hexadecimal. Those of std/crypto come from `src/stubs/gen.py`, which writes `src/stubs/crypto.rs` and `compiler/crypto_code.lych` from the same bytes.
+- `lyc run` and `lyc test` start the program through the shell, the only way the library has, with every argument quoted for it.
+
+## The bootstrap
+
+`tests/tools/bootstrap.py` builds lyc1 from `compiler/lyc.lych` with `lychee`, lyc2 with lyc1 and lyc3 with lyc2. The three are the same file, on Windows and on Linux, and lyc2 on either system writes the same compiler for the other. With `--suite` it then runs every test file of `tests/` and `compiler/` with lyc2 on both systems (41 files; 440 tests pass on Windows and 444 on Linux, with no leaked objects) and checks 91 other programs, which give the output and exit code of `lychee check`. CI runs the bootstrap on both systems.
+
 ## What is verified in the back end
 
-`LYCHEE_IR='*' LYCHEE_IR_ONLY=lowered lychee build file.lych` prints the lowered form in the Rust compiler and stops; `optimized` prints the optimized form, and `homes` that and the homes. `tests/tools/compare_ir.py` compares `lyc ir` and `lyc homes` with them, byte by byte, for every file of `docs/bench`, `examples`, `tests`, `tests/ir` and `compiler`, as a program and as a test program. Everything is identical (a function counts once lowered and, when it is kept, once optimized):
+`LYCHEE_IR='*' LYCHEE_IR_ONLY=lowered lychee build file.lych` prints the lowered form in the Rust compiler and stops; `optimized` prints the optimized form, and `homes` that and the homes. `tests/tools/compare_ir.py` compares `lyc ir` and `lyc homes` with them, byte by byte, for every file of `docs/bench`, `examples`, `tests`, `tests/ir` and `compiler`, as a program and as a test program. Since machine code was added it also compares the files that `lyc build` and `lychee build` write, and for test programs the files that `test` would run (`LYCHEE_EXE=file` makes both write that program instead of running it). Everything is identical (a function counts once lowered and, when it is kept, once optimized):
 
 | Programs | Functions compared |
 |---|---|
@@ -253,6 +275,13 @@ What is written differently:
 | the same for Linux, optimized form and homes | 151,695 |
 | 1,500 random programs of `fuzz_loops`, `fuzz_floats`, `fuzz_refs` and `difftest` (`--fuzz 250`) | 304,118 |
 | 150 more with every setting of `--opt each`, optimized form and homes | 194,179 |
+
+| Executable files | Files compared |
+|---|---|
+| 79 programs and test programs of the folders above, for Windows and for Linux | 158 |
+| the same with the 16 settings of `--opt each`, for both | 2,528 |
+| the same with `LYCHEE_OVF=0` and `LYCHEE_OVF=log`, for Windows | 158 |
+| random programs: 360 for Windows, 240 for Linux, 72 with every setting | 1,752 |
 
 So are the programs under `docs/problems`, `docs/tokens`, `docs/trials`, `site` and `templates`, all files with `LYCHEE_OVF=0` and `LYCHEE_OVF=log`, and generated programs whose `main` has up to 3,000 statements, where the range search runs out of its budget.
 
@@ -270,6 +299,15 @@ So are the programs under `docs/problems`, `docs/tokens`, `docs/trials`, `site` 
 | one function of 3,000 statements | 9.7 (9.1) | 11 (9) | 64.5 (63.1) | 91 (88) | 40.9 (39.9) | 32 (31) |
 
 Lychee's clock counts whole milliseconds. The Lychee code keeps up because it looks names up once, walks each loop body once in the lowering where `src/lower.rs` walks it twice, clones no types, and allocates nothing for operands.
+
+Whole commands, `build` of one file from start to end, in ms (median and fastest of 15 runs; a test program for `tests.lych`):
+
+| | lychee | lyc |
+|---|---|---|
+| `examples/hello.lych` | 35 (31) | 46 (39) |
+| `examples/app.lych` | 185 (134) | 239 (172) |
+| `compiler/tests.lych` | 227 (123) | 235 (217) |
+| `compiler/lyc.lych` | 320 (303) | 338 (301) |
 
 ## Measurements of the front end
 
@@ -320,7 +358,7 @@ The checker port added these, also by cost:
 12. **`?int` is not allowed.** Every lookup that may fail returns -1 (`ck_lookup`, `te_local`, `te_base_local`), and the reader must remember which ints are sentinels.
 13. **`==` on enums is a runtime walk over type descriptors.** Comparing types structurally in the checker's hot paths would have been slow, so types are interned as ints in a table, which every type operation must receive.
 14. **Messages that contain `${x}` must escape it as `\${x}`.** Several Rust fix hints show interpolation; a missed backslash compiles and interpolates silently, or fails to lex when the braces hold quotes.
-15. **A program cannot write to standard error through the library.** `__eprint` is reserved for it, so `lyc` calls the Windows functions `WriteFile` and `GetStdHandle` that `std/os_windows.lych` declares, which ties it to Windows.
+15. **A program could not write to standard error through the library.** `lyc` called Windows functions for it. Fixed since: `print_err(text)` in std/fs.
 
 The lowering added these:
 
@@ -339,27 +377,37 @@ The optimizer and the register allocator added these:
 25. **No unsigned arithmetic:** unsigned comparison, division and shift, and the high half of a product, are functions of ten lines each (`op_below`, `op_udiv`, `op_shr`, `op_mulh`). The machine has an instruction for each of them.
 26. **`make([][]T, n)` is an error** for lists of lists. The message gives the way out, `[]?[]T`, which costs an `if v := xs[i]` at each use.
 
+The emitter and the driver added these:
+
+27. **A constant cannot name another:** `const XM_S0 = RA_R10` is E016.
+28. **A program is started only through the shell** (`start`, `run`). `lyc run` has to quote arguments for `cmd.exe` and for `sh`, and there is no way to set an environment variable for the program or to set the permission bits of a file but a shell command.
+29. **A program cannot ask which system it runs on.** `lyc` looks for a drive letter in `exe_path()`.
+30. **Errors of the system are lost:** `write_file` fails with `cannot create x`, without the reason that the Rust compiler prints.
+
 What worked well: equality by content made the round-trip tests one line each, printing any value made debugging fast, the code compiled and ran correctly on the first attempt for the lexer, parser and printer, and memory was freed without any work. The checker, a line-by-line port, type-checked on its first `lychee check` and matched the Rust output on all repository files and all 182 erroneous programs on its first test run.
 
-## What remains for a self-hosted compiler
+## What remains
 
-Front end:
+The compiler is complete. What `lychee` has beyond it, with the size of the Rust code:
 
+| Part | Lines of Rust | What a port needs |
+|---|---|---|
+| language server (`lsp.rs`) | 2,613 | a loader that goes on after errors and reads unsaved text, positions of names; `std/json` is there |
+| `--json` diagnostics with fixes as edits | about 60 in `diag.rs` and `main.rs` | the quick fixes of the language server (`quick_fix`, in its count) |
+| packages, `add` and `get` (`pkg.rs`) | 782 | reading packages is in `load.lych`; downloading runs git |
+| interpreter (`interp.rs`), `LYCHEE_INTERP=1` | 1,437 | byte-addressed memory and threads by turns |
+| playground (`site/`, the interpreter as WebAssembly) | none of its own | a back end for WebAssembly, since `lyc` only makes x86-64 code |
+| `mcp` (`mcp.rs`) | 362 | |
+| `upgrade` (`upgrade.rs`) | 271 | replacing the running file |
+| `summary` (in `main.rs`) | about 170 | |
+| `new` (`new.rs`), `spec`, `version` | 78 and about 20 | |
+| standard library, templates and documents inside the executable (`include_str!`) | | a way to put files into a program at compile time |
+| unit tests | 26 tests | most have a counterpart in `compiler/*_tests.lych` |
+
+Smaller differences:
+
+- The text of `cannot read file` and `cannot write` comes from the operating system in Rust, in its language.
+- `lyc run` of a Linux program that a signal ends gives 128 plus the signal; `lychee run` gives 1.
 - A comment in the middle of an expression that is not between list items (`a + // note` then `b` on the next line) moves to the end of the item or statement. Several comments inside one `${ }` end up after its expression.
 - Whether `x.f(a)` calls a field of a struct declared in another file is only known to the checker; the formatter keeps method syntax in that case (see the canonical rules).
-- The tree keeps start positions only; error messages that point at the end of a construct need end positions too.
 - `describe` of a float literal reproduces Rust's value printing from the literal's digits, which is exact up to 15 significant digits.
-
-Type checker: done, for both targets.
-
-Lowering, optimizer and register allocator: done. They match the Rust code as long as `compare_ir.py` says so.
-
-The rest of the back end: the emitter with the type table and the stack trace table (`src/x64.rs`, about 2,200 lines), which needs a byte buffer with little-endian writes. It can be compared the same way: `LYCHEE_IR='*'` also prints the machine code of each function.
-
-Executable writer (port of `src/pe.rs`, about 240 lines): PE headers, sections and the import table, written with `write_file(path, str(buf))`.
-
-Executable writer for Linux (port of `src/elf.rs`, about 130 lines).
-
-Driver: the loader is done (`compiler/load.lych`); `build`, `run` and `test` need the rest of the back end, the executable writers, and starting the built program, which needs `CreateProcessA` through `extern`.
-
-Then the bootstrap: stage 0 (Rust) builds the Lychee compiler (stage 1), stage 1 builds itself (stage 2), and stage 2 must build a byte-identical stage 3.
