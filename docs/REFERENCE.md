@@ -790,7 +790,7 @@ read_file(path str) !str      write_file(path str, data str) !
 file_exists(path str) bool    delete_file(path str) !
 is_dir(path str) bool         false for a link to a directory     delete_dir(path str) !   an empty one
 full_path(path str) !str      with links and `..` resolved
-chmod(path str, mode int) !   permission bits on Linux (493 is rwxr-xr-x); changes nothing on Windows
+chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
 last_error() str              why the call that just failed did, in the system's words: "Permission denied (os error 13)"
 print_err(text str)           to standard error, as it is, without a line break
 ```

@@ -22,17 +22,28 @@ import "std/process"
 import "load.lych"
 import "pe.lych"
 import "elf.lych"
+import "new.lych"
+import "summary.lych"
 
 fn lyc_usage() str {
-	return "lyc <command> [file.lych] [options]
+	return "lychee <command> [file.lych] [options]
   build <file> [-o out]       compile to a native executable
   run <file> [args...]        compile and run
   test <file...>              compile and run the test blocks
   check <file...>             report errors without building
-  dump|ir|opt|homes|code <file>  print a form between source and machine code
+  summary <file|module>       print public signatures only: a file, a package, a std module, or core
+  add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
+                              --from <git url or directory> when it is not https://<path>.git
+  get                         download the packages that lychee.lock pins (builds stay offline)
+  spec [full]                 print the short specification, or the long reference
+  lsp                         language server for editors, on stdin and stdout
+  mcp                         the compiler as tools for a coding agent (Model Context Protocol)
+  version                     print the compiler version
+  new <template> <dir>        start a project: site, api, cli or worker
+  upgrade [--force]           replace this lychee with the latest release
 options, right after the command:
-  --target windows|linux      system the program is built for; default: this one
-  --test                      dump to code: the program that runs the test blocks"
+  --json                      diagnostics as JSON lines
+  --target windows|linux      system the program is built for; default: this one"
 }
 
 // ---- where things are ----
@@ -182,11 +193,6 @@ fn lyc_make_executable(path str) {
 	chmod(path, 493) catch e { }
 }
 
-fn lyc_temp_dir() str {
-	if os_name() == "windows" { return env("TEMP") or (env("TMP") or ".") }
-	return env("TMPDIR") or "/tmp"
-}
-
 // A number for a path, the same in every run.
 fn lyc_path_hash(path str) int {
 	h := 1469598103934665603
@@ -211,14 +217,14 @@ fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) 
 	}
 	ext := ".exe"
 	if linux { ext = "" }
-	exe := "${lyc_temp_dir()}/lychee-${unix_time()}-${random(1000000000)}${ext}"
+	exe := "${px_temp_name("lychee")}${ext}"
 	data := str(bytes)
 	written := false
 	// `run` of one source file always uses the same path, so the Windows firewall asks about
 	// a server once and remembers the answer. A second run at the same time finds the file in
 	// use and takes the other name.
 	if stable != "" {
-		fixed := "${lyc_temp_dir()}/lychee-run-${lyc_path_hash(stable)}${ext}"
+		fixed := px_join(px_temp_dir(), "lychee-run-${lyc_path_hash(stable)}${ext}")
 		written = true
 		write_file(fixed, data) catch e { written = false }
 		if written { exe = fixed }
@@ -328,9 +334,30 @@ fn lyc_test_file(o LycArgs, path str, mode int, many bool) int {
 	return 1
 }
 
+fn lyc_summary(path str) int {
+	s := SmState{}
+	text := sm_summary(s, path)
+	if len(s.diags) == 0 {
+		print(text)
+		return 0
+	}
+	for d in s.diags { print_err("${px_diag_text(d)}\n") }
+	return 1
+}
+
 // The exit code of the command.
 fn lyc_main(o LycArgs) int {
-	if !contains(["build", "run", "test", "check", "dump", "ir", "opt", "homes", "code"], o.cmd) {
+	if o.cmd == "version" || o.cmd == "--version" {
+		println("lychee ${px_version()}")
+		return 0
+	}
+	if o.cmd == "spec" {
+		if len(o.rest) > 0 && o.rest[0] == "full" { print(embed("../docs/REFERENCE.md")) } else { print(embed("../SPEC.md")) }
+		return 0
+	}
+	if o.cmd == "new" { return nw_command(o.rest) }
+	if o.cmd == "add" || o.cmd == "get" { return pk_command(o.cmd, o.rest) }
+	if !contains(["build", "run", "test", "check", "summary", "dump", "ir", "opt", "homes", "code"], o.cmd) {
 		print_err("${lyc_usage()}\n")
 		if o.cmd == "" || o.cmd == "help" || o.cmd == "--help" { return 0 }
 		return 1
@@ -340,6 +367,7 @@ fn lyc_main(o LycArgs) int {
 		return 1
 	}
 	path := o.rest[0]
+	if o.cmd == "summary" { return lyc_summary(path) }
 	target := 0
 	if o.linux { target = LD_LINUX }
 	if o.cmd == "build" { return lyc_build(o, LD_BUILD + target) }

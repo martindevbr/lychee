@@ -92,6 +92,12 @@ test "directories, full paths and reasons" {
 	assert !is_dir("${d}/a.txt")
 	delete_dir(d) catch e { assert e == "cannot delete directory ${d}" }
 	assert is_dir(d)
+	chmod("${d}/a.txt", 256)?
+	if env("USER") != "root" && os_name() == "windows" {
+		refused := false
+		write_file("${d}/a.txt", "y") catch e { refused = true }
+		assert refused
+	}
 	chmod("${d}/a.txt", 420)?
 	full := replace(full_path("${d}/../files_test/./a.txt")?, "\\", "/")
 	assert ends_with(full, "/target/files_test/a.txt") && len(full) > 25

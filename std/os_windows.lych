@@ -373,6 +373,7 @@ extern "kernel32.dll" "GetLastError" fn __last_err() i32
 extern "kernel32.dll" "SetLastError" fn __set_last_err(code int)
 extern "kernel32.dll" "FormatMessageW" fn __format_msg(flags int, src int, id int, lang int, buf int, n int, args int) i32
 extern "kernel32.dll" "GetFileAttributesA" fn __attributes(path ptr) i32
+extern "kernel32.dll" "SetFileAttributesA" fn __set_attributes(path ptr, a int) i32
 extern "kernel32.dll" "RemoveDirectoryA" fn __remove_dir(path ptr) int
 extern "kernel32.dll" "GetFinalPathNameByHandleA" fn __final_path(h int, buf ptr, n int, flags int) i32
 
@@ -401,9 +402,11 @@ fn __os_rmdir(path str) bool {
 	return __remove_dir(path) != 0
 }
 
-// Windows runs a file by its name; there are no permission bits to change.
+// Of the permission bits, Windows has whether a file may be written: the owner's bit 128.
 fn __os_chmod(path str, mode int) bool {
-	return true
+	// FILE_ATTRIBUTE_NORMAL or FILE_ATTRIBUTE_READONLY
+	if mode & 128 != 0 { return __set_attributes(path, 128) != 0 }
+	return __set_attributes(path, 1) != 0
 }
 
 // The full path with links and `..` resolved, or "".

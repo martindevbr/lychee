@@ -1,0 +1,134 @@
+"""Compares the commands of the compiler in Lychee with those of the compiler in Rust: what
+they print, their exit codes and the files they write.
+
+    python tests/tools/compare_cli.py [-k] [--only NAME] [-v]
+
+Builds compiler/lyc.lych with target/release/lychee (-k keeps the one in target/lyc-ir.exe).
+Every case runs once with each compiler, in a directory that is made anew with the same path,
+so paths in messages are the same. `build`, `run`, `test` and the executables themselves are
+compared by compare_ir.py; the language server and `mcp` have their own tests.
+"""
+import argparse
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+EXE = ".exe" if os.name == "nt" else ""
+LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
+LYC = os.path.join(ROOT, "target", "lyc-ir" + EXE)
+
+FILES = {
+    "main.lych": 'import "lib.lych"\nimport "sub/more"\n\nfn main() {\n\tprintln(args(), twice(4), more())\n\tif len(args()) > 2 { exit(9) }\n}\n\ntest "twice" { assert twice(2) == 4 }\n',
+    "lib.lych": "// Twice.\nfn twice(n int) int { return n * 2 }\nfn _hidden() {}\n",
+    "sub/more.lych": 'import "../lib"\nstruct Pair[A] { a A  b ?str }\nenum Shape { Dot, Many([]Shape, map[str]float) }\nfn more() int { return twice(1) }\n',
+    "names.lych": 'const A = -5\nconst B = 1.5\nconst C = "x\\n\\"é\\x01\\\\"\nconst D = true\nconst _P = 1\nconst E = \'a\'\nextern "user32.dll" fn MessageBeep(k int) i32\nfn g[A, B](x A, f fn(A) !B) !B { return f(x)? }\nfn k(c chan int) ! {}\ntest "a \\"b\\"" {}\n',
+    "syntax.lych": "fn main() {\n\tx := (1\n}\n",
+    "trap.lych": "fn main() {\n\txs := [1]\n\tprintln(xs[len(xs)])\n}\n",
+    "fails.lych": 'fn main() ! { fail "no" }\ntest "bad" { assert 1 == 2 }\n',
+    "sp ace.lych": "fn main() { println(args()) }\n",
+    "bad8.lych": b'fn main() { println("\xff") }\n',
+    "full/x.txt": "x",
+}
+STD = "core std/http std/http_client std/x509 std/fs std/fs.lych std/json std/math std/time std/encoding std/hash std/csv std/regex std/template std/url std/crypto std/db std/web std/ws std/heap std/deque std/linalg std/solve std/process std/tls std/nothing".split()
+ODD = ["x y", 'a"b', "%PATH%", "a&b|c", "\\", "end\\", "^", "", "$HOME", "ç日本"]
+
+CASES = {
+    "version": [["version"], ["--version"], ["help"], ["--help"], ["nothing"], []],
+    "spec": [["spec"], ["spec", "full"], ["spec", "x"]],
+    "summary": [["summary", m] for m in STD + ["main.lych", "names.lych", "sub/more.lych", "syntax.lych", "bad8.lych", "none.lych", "full", "example.com/a/b"]] + [["summary"]],
+    "new": [["new"], ["new", "site"], ["new", "zoo", "z"], ["new", "site", "full"], ["new", "site", "lib.lych"]] + [["new", t, "made/%s" % t] for t in ["site", "api", "cli", "worker"]],
+    "check": [["check", f] for f in ["main.lych", "syntax.lych", "bad8.lych", "none.lych", "full"]] + [["check", "main.lych", "syntax.lych", "lib.lych"], ["check"], ["check", "--target", "mac", "main.lych"], ["check", "--target=linux", "names.lych"]],
+    "build": [["build", "main.lych"], ["build", "--target", "linux", "main.lych"], ["build", "main.lych", "-o", "out.bin"], ["build", "main.lych", "-o", "no/dir/x"], ["build", "main.lych", "x", "y"], ["build", "syntax.lych"], ["build", "lib.lych"]],
+    "run": [["run", "main.lych"], ["run", "main.lych", "a"], ["run", "sp ace.lych"] + ODD, ["run", "main.lych", "a", "b", "c"], ["run", "trap.lych"], ["run", "fails.lych"], ["run", "syntax.lych"]],
+    "test": [["test", "main.lych"], ["test", "fails.lych"], ["test", "main.lych", "syntax.lych", "fails.lych"], ["test", "none.lych"]],
+}
+
+
+def write(root, files):
+    for name, text in files.items():
+        p = os.path.join(root, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
+
+
+def tree(root, skip=()):
+    out = {}
+    for d, _, files in os.walk(root):
+        rel = os.path.relpath(d, root).replace("\\", "/")
+        if any(rel == s or rel.startswith(s + "/") for s in skip):
+            continue
+        out[rel + "/"] = None
+        for f in files:
+            with open(os.path.join(d, f), "rb") as h:
+                out[rel + "/" + f] = h.read()
+    return out
+
+
+def run(exe, args, cwd, **env):
+    r = subprocess.run([exe, *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, timeout=300, env=dict(os.environ, **env))
+    return r.returncode, r.stdout, r.stderr
+
+
+def in_fresh(work, step):
+    """Runs step(directory) for both compilers, each in a new directory of the same name."""
+    results = []
+    for exe in (LYCHEE, LYC):
+        shutil.rmtree(work, onerror=lambda f, p, e: (os.chmod(p, 0o700), f(p)))
+        os.makedirs(work)
+        results.append(step(exe, work))
+    return results
+
+
+def report(name, rust, lyc, verbose):
+    if rust == lyc:
+        if verbose:
+            print("same       %s (exit code %s)" % (name, rust[0] if isinstance(rust, tuple) else "-"))
+        return True
+    print("DIFFERENT  " + name)
+    for part, a, b in zip(["exit code", "stdout", "stderr", "files"], rust, lyc):
+        if a == b:
+            continue
+        if isinstance(a, dict):
+            for k in sorted(set(a) | set(b)):
+                if a.get(k, b"(missing)") != b.get(k, b"(missing)"):
+                    print("  file %s\n    rust: %.300r\n    lyc:  %.300r" % (k, a.get(k, "(missing)"), b.get(k, "(missing)")))
+        else:
+            print("  %s\n    rust: %.700r\n    lyc:  %.700r" % (part, a, b))
+    return False
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-k", action="store_true")
+    ap.add_argument("-v", action="store_true")
+    ap.add_argument("--only")
+    a = ap.parse_args()
+    if not a.k or not os.path.exists(LYC):
+        subprocess.run([LYCHEE, "build", "compiler/lyc.lych", "-o", LYC], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+    same = total = 0
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        work = os.path.join(d, "work")
+        os.makedirs(work)
+
+        def one(args):
+            def step(exe, at):
+                write(at, FILES)
+                return run(exe, args, at) + (tree(at),)
+
+            return step
+
+        for group, cases in CASES.items():
+            if a.only and a.only != group:
+                continue
+            for args in cases:
+                total += 1
+                same += report(" ".join(args) or "(no arguments)", *in_fresh(work, one(args)), a.v)
+    print("%d of %d commands the same" % (same, total))
+    sys.exit(0 if same == total else 1)
+
+
+main()

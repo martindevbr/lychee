@@ -8,6 +8,7 @@
 // converted to that shape (PxU, below) using the parser notes, then checked.
 
 import "std/fs"
+import "paths.lych"
 import "parser.lych"
 import "tast.lych"
 
@@ -2739,10 +2740,7 @@ fn ck_embed(c PxCk, args []PxTE, pos int) PxTE {
 	match args[0].k {
 		TeStr(path) {
 			// Relative to the source file, as an import is.
-			full := path
-			dir := px_dir(c.files[c.file])
-			if dir != "" && !px_absolute(path) { full = "${dir}/${path}" }
-			text := read_file(full) catch e {
+			text := read_file(px_join(px_dir(c.files[c.file]), path)) catch e {
 				ck_error(c, pos, "E002", "cannot read '${path}'", "embed paths are relative to the source file")
 				return ck_bad(pos)
 			}
