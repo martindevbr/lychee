@@ -448,3 +448,20 @@ fn px_lex_string(lx PxLexer, line int, col int) ![]PxLexPart {
 	if raw != "" || len(parts) == 0 { append(parts, PxLexPart{code: false, raw: raw}) }
 	return parts
 }
+
+// ---- paths ----
+
+// The directory part of a path, "" when there is none.
+fn px_dir(path str) str {
+	k := len(path) - 1
+	while k >= 0 {
+		if path[k] == '/' || path[k] == '\\' { return path[..k] }
+		k -= 1
+	}
+	return ""
+}
+
+fn px_absolute(p str) bool {
+	if starts_with(p, "/") || starts_with(p, "\\") { return true }
+	return len(p) >= 2 && p[1] == ':'
+}

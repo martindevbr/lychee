@@ -525,6 +525,7 @@ const BUILTINS: &[Builtin] = &[
     Builtin { name: "has", params: &["m map[K]V", "key K"], ret: "bool", doc: "True when the map has the key." },
     Builtin { name: "delete", params: &["m map[K]V", "key K"], ret: "", doc: "Removes the key from the map." },
     Builtin { name: "keys", params: &["m map[K]V"], ret: "[]K", doc: "The keys of the map, as a new list." },
+    Builtin { name: "embed", params: &["file str"], ret: "str", doc: "The contents of a file, read when the program is compiled and carried in the executable. The path is plain text in quotes, relative to the source file." },
     Builtin { name: "sort", params: &["xs []T", "before fn(T, T) bool"], ret: "", doc: "Sorts the list in place, keeping equal items in order. `before(a, b)` is true when `a` goes first." },
 ];
 
@@ -545,7 +546,7 @@ fn builtin_methods(t: &Type) -> &'static [&'static str] {
 fn builtin_ret(name: &str, recv: Option<&Type>) -> Option<Type> {
     Some(match name {
         "len" => Type::Int,
-        "str" => Type::Str,
+        "str" | "embed" => Type::Str,
         "int" => Type::Int,
         "float" | "sqrt" => Type::Float,
         "byte" => Type::Byte,

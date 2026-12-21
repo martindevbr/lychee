@@ -222,6 +222,14 @@ server := start("\"${exe_path()}\" serve 8080")?
 kill(server)
 ```
 
+### Files inside the program
+
+```
+page := embed("page.html")                the contents of the file, as a str
+```
+
+`embed("path")` is read by the compiler and the text is part of the executable, so the program needs no file beside it. The path is plain text in quotes, relative to the source file that has the call; a file that cannot be read is error E002. The value is a literal like any other: it costs nothing at run time, and any bytes are kept as they are (`bytes(embed("logo.png"))` for a list). Compile again after changing the file. A program's own function named `embed` wins over it.
+
 ### Cryptography
 
 `import "std/crypto"`: SHA-384 and SHA-512, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, RSA and ECDSA signature checks, `random_bytes(n)`, and password hashing with scrypt, all written in Lychee. The functions are listed in [MODULES.md](MODULES.md).

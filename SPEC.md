@@ -123,6 +123,7 @@ args() []str   read_line() ?str   env(name) ?str   time_ms()   unix_time()   sle
 stopping() bool    true after Ctrl+C or SIGTERM; the first call takes them over, so the program ends itself
 run(cmd) !RunResult    run_input(cmd, stdin) !RunResult    via the shell; r.code r.out r.err
 start(cmd) !int   wait_proc(p) int   kill(p)   exe_path() str    started processes end with the program
+embed("file.txt") str    contents of a file, read when the program is compiled; relative to the source file
 ```
 
 ## Threads

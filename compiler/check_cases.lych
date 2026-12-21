@@ -317,6 +317,9 @@ fn ckt_cases() []str {
 		"fn f(x int) int { return x }\nfn main() {\n\txs := [1, 2]\n\tprintln(xs[0](3))\n\tprintln(f(1)(2))\n\tfs := [f]\n\tprintln(fs[0](), fs[0](\"a\"))\n}\n",
 		"fn f(x []float, y [][]float) { }\n\nfn main() {\n\tv := 2.5\n\tf([1, v], [[1], [2, v]])\n\tf([1, \"a\"], [[\"b\"], [2]])\n\tvar n []int = [1, v]\n\txs := [v, 1]\n\txs = [1, true]\n\tprintln(xs == [1, 2], xs == [\"a\"], n)\n}\n",
 		"fn main() {\n\tx := solve([[1.0]], [2.0])\n\ty := inverse(x)\n\tz := brentq(t => t, 0, 1)\n}\n",
+		"fn main() {\n\tprintln(embed(\"no/such.txt\"), embed(), embed(\"a\", \"b\"))\n}\n",
+		"fn main() {\n\tp := \"x\"\n\tprintln(embed(p), embed(\"\${p}.txt\"), embed(3))\n\tx := embed(\"LICENSE\") + 1\n\tvar n int = embed(\"LICENSE\")\n}\n",
+		"fn embed(n int) int { return n * 2 }\nfn main() {\n\tprintln(embed(4), embed(\"a\"))\n}\n",
 	]
 }
 
@@ -636,6 +639,9 @@ fn ckt_expected() []str {
 		"t.lych:4:15 E012 cannot call a value of type int | fix: only functions can be called\nt.lych:5:14 E012 cannot call a value of type int | fix: only functions can be called\nt.lych:7:15 E013 this function takes 1 argument(s), got 0 | fix: its type is fn(int) int\nt.lych:7:25 E012 argument: expected int, got str | fix: convert with `parse_int(s)?`",
 		"t.lych:6:8 E012 list element: expected float, got str | fix: convert with `parse_float(s)?`\nt.lych:6:22 E012 list element: expected []str, got []float\nt.lych:6:14 E012 argument 'y' of f: expected [][]float, got [][]str\nt.lych:7:20 E012 list element: expected int, got float | fix: convert with `int(x)` (drops the fraction)\nt.lych:9:11 E012 list element: expected float, got bool\nt.lych:10:27 E012 cannot compare []float with []str | fix: both sides must have the same type",
 		"t.lych:2:7 E011 unknown function 'solve' | fix: add `import \"std/linalg\"`: a := mat([[2, 1], [1, 3]]), solve(a, b)?, matmul(a, b), inv(a)?\nt.lych:3:7 E011 unknown function 'inverse' | fix: add `import \"std/linalg\"`: a := mat([[2, 1], [1, 3]]), solve(a, b)?, matmul(a, b), inv(a)?\nt.lych:4:14 E018 cannot infer the type of parameter 't' | fix: write its type: `(t int) => ...`\nt.lych:4:7 E011 unknown function 'brentq' | fix: add `import \"std/solve\"`, which has brentq newton fsolve roots quad solve_ivp minimize minimize_scalar",
+		"t.lych:2:10 E002 cannot read 'no/such.txt' | fix: embed paths are relative to the source file\nt.lych:2:32 E013 embed takes 1 argument(s), got 0 | fix: usage: embed(\"file\")\nt.lych:2:41 E013 embed takes 1 argument(s), got 2 | fix: usage: embed(\"file\")",
+		"t.lych:3:10 E012 embed needs the path as plain text in quotes | fix: the file is read when the program is compiled: write `embed(\"file.txt\")`\nt.lych:3:20 E012 embed needs the path as plain text in quotes | fix: the file is read when the program is compiled: write `embed(\"file.txt\")`\nt.lych:3:39 E012 embed needs the path as plain text in quotes | fix: the file is read when the program is compiled: write `embed(\"file.txt\")`\nt.lych:5:14 E012 value of 'n': expected int, got str | fix: convert with `parse_int(s)?`",
+		"t.lych:3:26 E012 argument 'n' of embed: expected int, got str | fix: convert with `parse_int(s)?`",
 	]
 }
 

@@ -1,6 +1,5 @@
-// The Lychee compiler written in Lychee. It reads the standard library from the directory
-// named by LYCHEE_STD, or from std/ under the current directory, beside its own file, or
-// beside the directory of that.
+// The Lychee compiler written in Lychee. The standard library, the documents and the templates
+// are inside the executable; LYCHEE_STD names a directory to read the library from instead.
 //
 //   lychee build compiler/lyc.lych -o lyc.exe
 //   lyc build <file> [-o out]   compile to a native executable
@@ -43,16 +42,9 @@ fn lyc_on_windows() bool {
 	return len(p) > 1 && (p[1] == ':' || p[0] == '\\')
 }
 
-// The directory of the standard library.
+// The directory of the standard library, or "" for the one inside this program.
 fn lyc_std() str {
-	d := env("LYCHEE_STD") or ""
-	if d != "" { return d }
-	if file_exists("std/prelude.lych") { return "std" }
-	here := ld_dir(exe_path())
-	for x in ["${here}/std", "${ld_dir(here)}/std"] {
-		if file_exists("${x}/prelude.lych") { return x }
-	}
-	return "std"
+	return env("LYCHEE_STD") or ""
 }
 
 fn lyc_error(text str) {
@@ -339,7 +331,7 @@ fn lyc_args() LycArgs {
 
 // The name of the executable of a source file: another extension, or none for Linux.
 fn lyc_out_name(path str, linux bool) str {
-	at := len(ld_dir(path))
+	at := len(px_dir(path))
 	name := path[at..]
 	dot := len(name) - 1
 	while dot > 1 && name[dot] != '.' { dot -= 1 }

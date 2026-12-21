@@ -11,6 +11,7 @@
 import "std/fs"
 import "std/hash"
 import "check.lych"
+import "std_files.lych"
 
 const LD_BUILD = 0
 const LD_TEST = 1
@@ -26,7 +27,7 @@ struct PxLoader {
 	tests []str
 	// public names of the standard library loaded so far
 	core map[str]bool
-	// directory of the standard library files
+	// directory of the standard library files, or "" for the ones inside this program
 	std_dir str
 	linux bool
 	diags []PxDiag
@@ -191,21 +192,6 @@ fn ld_add(l PxLoader, name str, src str, trusted bool, dir str) bool {
 	return true
 }
 
-// The directory part of a path, "" when there is none.
-fn ld_dir(path str) str {
-	k := len(path) - 1
-	while k >= 0 {
-		if path[k] == '/' || path[k] == '\\' { return path[..k] }
-		k -= 1
-	}
-	return ""
-}
-
-fn ld_absolute(p str) bool {
-	if starts_with(p, "/") || starts_with(p, "\\") { return true }
-	return len(p) >= 2 && p[1] == ':'
-}
-
 // A path without "." and ".." parts, with forward slashes and in lower case, to tell
 // whether two import paths name the same file.
 fn ld_key(p str) str {
@@ -220,6 +206,12 @@ fn ld_key(p str) str {
 		append(out, s)
 	}
 	return join(out, "/")
+}
+
+// The source of a standard file, by its name without the extension.
+fn ld_std_text(l PxLoader, name str) !str {
+	if l.std_dir != "" { return read_file("${l.std_dir}/${name}.lych")? }
+	return px_std_source(name)
 }
 
 // Loads an import unless it is loaded already: the file index of a user file, -1 for a
@@ -241,7 +233,7 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 				file = "tls_windows"
 				if l.linux { file = "tls_linux" }
 			}
-			src := read_file("${l.std_dir}/${file}.lych") catch e {
+			src := ld_std_text(l, file) catch e {
 				ld_diag(l, from, pos, "E002", "cannot read the standard module '${key}' from ${l.std_dir}", "run from the repository root")
 				return -2
 			}
@@ -258,10 +250,10 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 	if ld_is_package(path) {
 		full = ld_package_file(l, path, from, pos)
 		if full == "" { return -2 }
-	} else if dir != "" && !ld_absolute(path) {
+	} else if dir != "" && !px_absolute(path) {
 		full = "${dir}/${path}"
 	}
-	base := full[len(ld_dir(full))..]
+	base := full[len(px_dir(full))..]
 	if find(base, ".") <= 0 { full = "${full}.lych" }
 	id := ld_key(full)
 	if has(l.user_ids, id) { return l.user_ids[id] }
@@ -272,7 +264,7 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 	}
 	file := len(l.prog.files)
 	l.user_ids[id] = file
-	if !ld_add(l, replace(full, "\\", "/"), src, false, ld_dir(full)) { return -2 }
+	if !ld_add(l, replace(full, "\\", "/"), src, false, px_dir(full)) { return -2 }
 	return file
 }
 
@@ -450,7 +442,7 @@ fn ld_words(line str) []str {
 fn ld_parent(d str) str {
 	if d == "" || d == "." { return ".." }
 	if d == ".." || ends_with(d, "/..") { return "${d}/.." }
-	return ld_dir(d)
+	return px_dir(d)
 }
 
 fn ld_join(d str, name str) str {
@@ -598,7 +590,7 @@ fn ld_package_file(l PxLoader, path str, from str, pos int) str {
 	name := path[len(lpath)..]
 	while starts_with(name, "/") { name = name[1..] }
 	if name == "" { name = "lib.lych" }
-	if find(name[len(ld_dir(name))..], ".") <= 0 { name = "${name}.lych" }
+	if find(name[len(px_dir(name))..], ".") <= 0 { name = "${name}.lych" }
 	file := "${dir}/${name}"
 	if !file_exists(file) { return ld_pkg_fail(l, from, pos, "package '${lpath}' ${lver} has no file '${name}'", "the path after the package names a file in its repository") }
 	return file
@@ -655,7 +647,7 @@ fn ld_start(std_dir str, mode int) PxLoader {
 	layer := "os_windows"
 	if l.linux { layer = "os_linux" }
 	for name in ["prelude", layer] {
-		src := read_file("${std_dir}/${name}.lych") catch e {
+		src := ld_std_text(l, name) catch e {
 			ld_diag(l, "std/${name}", px_pos(1, 1), "E002", "cannot read ${std_dir}/${name}.lych", "run from the repository root")
 			return l
 		}
@@ -698,8 +690,8 @@ fn px_load_source_in(path str, src str, mode int, std_dir str, cache str) PxLoad
 
 fn ld_main(l PxLoader, path str, src str, mode int) PxLoaded {
 	prog := l.prog
-	l.pkg.main_dir = ld_dir(path)
-	if !ld_add(l, replace(path, "\\", "/"), src, false, ld_dir(path)) { return PxLoaded{prog: prog, diags: l.diags} }
+	l.pkg.main_dir = px_dir(path)
+	if !ld_add(l, replace(path, "\\", "/"), src, false, px_dir(path)) { return PxLoaded{prog: prog, diags: l.diags} }
 	ld_finish(l)
 	entry := ld_entry(l, mode & 3)
 	if entry == "" { return PxLoaded{prog: prog, diags: l.diags} }
