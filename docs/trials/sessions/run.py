@@ -287,7 +287,9 @@ def session(lang, task, rep, model, keep):
             m = json.loads(line)
         except ValueError:
             continue
-        for c in (m.get("message") or {}).get("content") or [] if isinstance((m.get("message") or {}).get("content"), list) else []:
+        # Some system events carry a plain text as their message.
+        content = m["message"].get("content") if isinstance(m.get("message"), dict) else None
+        for c in content if isinstance(content, list) else []:
             calls += c.get("type") == "tool_use"
             failed += c.get("type") == "tool_result" and bool(c.get("is_error"))
         if m.get("type") == "result":
