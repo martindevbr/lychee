@@ -605,6 +605,11 @@ fn make_executable(_: &Path) {}
 /// Writes the program to a temporary file and runs it. A Linux program on a Windows host
 /// runs inside WSL, in the distribution named by LYCHEE_WSL_DISTRO (default: parrot).
 fn run_exe(bytes: &[u8], args: &[String], os: Os, loopback: bool, stable: Option<u64>) -> i32 {
+    // LYCHEE_EXE=file writes the program there instead of running it, so that tools can
+    // compare the program that `test` builds.
+    if let Some(p) = std::env::var_os("LYCHEE_EXE") {
+        return std::fs::write(p, bytes).is_err() as i32;
+    }
     if os == Os::Windows && HOST != Os::Windows {
         eprintln!("lychee: a Windows program cannot run on this system; use `lychee build --target windows` and copy the file");
         return 1;

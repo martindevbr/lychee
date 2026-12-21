@@ -1,56 +1,90 @@
-// The Lychee compiler written in Lychee, so far up to machine code. Run from the
-// repository root, which holds the std/ directory (or set LYCHEE_STD to it):
-//   lychee run compiler/lyc.lych check <file.lych>    prints ok, or the diagnostics on standard error and exits with 1
-//   lychee run compiler/lyc.lych dump <file.lych>     prints the typed tree of the file's own functions
-//   lychee run compiler/lyc.lych ir <file.lych>       prints the lowered form of every function the program reaches
-//   lychee run compiler/lyc.lych opt <file.lych>      prints the optimized form of every function that is kept
-//   lychee run compiler/lyc.lych homes <file.lych>    prints that and the home of every register
-// Options: --target linux, and --test for the program that runs the file's tests.
+// The Lychee compiler written in Lychee. It reads the standard library from the directory
+// named by LYCHEE_STD, or from std/ under the current directory, beside its own file, or
+// beside the directory of that.
+//
+//   lychee build compiler/lyc.lych -o lyc.exe
+//   lyc build <file> [-o out]   compile to a native executable
+//   lyc run <file> [args...]    compile and run
+//   lyc test <file...>          compile and run the test blocks
+//   lyc check <file...>         report errors without building
+// Forms between source and machine code, for tests/tools/compare_ir.py:
+//   lyc dump <file>             the typed tree of the file's own functions
+//   lyc ir <file>               the lowered form of every function the program reaches
+//   lyc opt <file>              the optimized form of every function that is kept
+//   lyc homes <file>            that and the home of every register
+//   lyc code <file>             that and the machine code
+// Options, right after the command: --target windows|linux, and for the forms --test, for the
+// program that runs the file's tests.
 // LYCHEE_TIME=1 reports where the time goes, on standard error. LYCHEE_OPT and LYCHEE_OVF
 // work as in the Rust compiler.
 
+import "std/fs"
 import "load.lych"
-import "back.lych"
+import "pe.lych"
+import "elf.lych"
 
-// The directory of the standard library: $LYCHEE_STD, or std/ under the current directory.
+fn lyc_usage() str {
+	return "lyc <command> [file.lych] [options]
+  build <file> [-o out]       compile to a native executable
+  run <file> [args...]        compile and run
+  test <file...>              compile and run the test blocks
+  check <file...>             report errors without building
+  dump|ir|opt|homes|code <file>  print a form between source and machine code
+options, right after the command:
+  --target windows|linux      system the program is built for; default: this one
+  --test                      dump to code: the program that runs the test blocks"
+}
+
+// ---- where things are ----
+
+// True when this compiler runs on Windows, where its own path starts with a drive.
+fn lyc_on_windows() bool {
+	p := exe_path()
+	return len(p) > 1 && (p[1] == ':' || p[0] == '\\')
+}
+
+// The directory of the standard library.
 fn lyc_std() str {
-	return env("LYCHEE_STD") or "std"
+	d := env("LYCHEE_STD") or ""
+	if d != "" { return d }
+	if file_exists("std/prelude.lych") { return "std" }
+	here := ld_dir(exe_path())
+	for x in ["${here}/std", "${ld_dir(here)}/std"] {
+		if file_exists("${x}/prelude.lych") { return x }
+	}
+	return "std"
 }
 
-// The diagnostics of `lychee check` for a file, one per line, or "ok".
-fn lyc_check_text(path str, mode int) str {
-	r := px_load(path, mode, lyc_std())
-	lines := make([]str, 0)
-	for d in r.diags { append(lines, px_diag_text(d)) }
-	if len(r.diags) == 0 {
-		out := px_check(r.prog)
-		for d in out.diags { append(lines, px_diag_text(d)) }
-		if len(lines) == 0 && mode & LD_LINUX != 0 {
-			for d in lyc_linux_diags(out.prog) { append(lines, px_diag_text(d)) }
-		}
-	}
-	if len(lines) == 0 { return "ok" }
-	return join(lines, "\n")
+fn lyc_error(text str) {
+	print_err("lychee: ${text}\n")
 }
 
-fn lyc_dump_text(path str) str {
-	r := px_load(path, LD_CHECK, lyc_std())
-	lines := make([]str, 0)
-	for d in r.diags { append(lines, px_diag_text(d)) }
-	if len(lines) > 0 { return join(lines, "\n") }
-	out := px_check(r.prog)
-	for d in out.diags { append(lines, px_diag_text(d)) }
-	p := out.prog
-	for f in p.funcs {
-		if !p.trusted[f.file] { append(lines, px_dump_func(p.types, f)) }
-	}
-	return join(lines, "\n")
+// ---- compiling ----
+
+// The time of each step of a compilation, for LYCHEE_TIME.
+struct LycClock {
+	last int
+	steps []str
+}
+
+fn lyc_clock() LycClock {
+	return LycClock{last: time_ms()}
+}
+
+fn lyc_step(c LycClock, name str) {
+	now := time_ms()
+	append(c.steps, "${name} ${now - c.last} ms")
+	c.last = now
+}
+
+fn lyc_report_time(c LycClock) {
+	if (env("LYCHEE_TIME") or "") != "" { print_err("${join(c.steps, ", ")}\n") }
 }
 
 // Extern functions that a program for Linux reaches: there are no DLLs to link them from.
-fn lyc_linux_diags(prog PxTProg) []PxDiag {
+fn lyc_linux_diags(cx LwCx) []PxDiag {
 	diags := make([]PxDiag, 0)
-	cx := lw_new(prog)
+	prog := cx.prog
 	for i, f in prog.funcs {
 		if !cx.live[i] || !f.is_ext { continue }
 		for g in prog.funcs {
@@ -63,93 +97,334 @@ fn lyc_linux_diags(prog PxTProg) []PxDiag {
 	return diags
 }
 
-// Prints a form of a program: "ir" the lowered one, "opt" the optimized one, "homes" that and
-// the homes of its registers. Or prints its diagnostics and returns false.
-fn lyc_forms(what str, path str, mode int) bool {
-	t0 := time_ms()
+// Loads and checks a program and gathers what the back end needs to know about it. Reports
+// its errors on standard error and returns none when it has any.
+fn lyc_front(path str, mode int, clock LycClock) ?LwCx {
 	r := px_load(path, mode, lyc_std())
-	t1 := time_ms()
+	lyc_step(clock, "load")
 	diags := r.diags
 	if len(diags) == 0 {
 		out := px_check(r.prog)
+		lyc_step(clock, "check")
 		diags = out.diags
 		if len(diags) == 0 {
-			t2 := time_ms()
+			// A check for Windows has nothing left to find.
+			if mode == LD_CHECK { return LwCx{prog: out.prog, index: make(map[str]int), tids: make(map[str]int), statics: lw_statics()} }
 			cx := lw_new(out.prog)
-			funcs := lw_program(cx)
-			t3 := time_ms()
-			times := "load ${t1 - t0} ms, check ${t2 - t1} ms, lower ${t3 - t2} ms"
-			text := ""
-			if what == "ir" {
-				text = lw_text(cx, funcs)
-			} else {
-				p := bk_optimize(cx, funcs, mode & LD_LINUX != 0)
-				t4 := time_ms()
-				homes := make([]?RaAlloc, len(funcs))
-				if what == "homes" { homes = bk_allocate(p) }
-				t5 := time_ms()
-				times = "${times}, opt ${t4 - t3} ms, alloc ${t5 - t4} ms"
-				t3 = t5
-				text = bk_text(p, homes)
-			}
-			print(text)
-			if (env("LYCHEE_TIME") or "") != "" { lyc_eprintln("${times}, print ${time_ms() - t3} ms") }
-			return true
+			if mode & LD_LINUX != 0 { diags = lyc_linux_diags(cx) }
+			if len(diags) == 0 { return cx }
 		}
 	}
-	for d in diags { lyc_eprintln(px_diag_text(d)) }
+	for d in diags { print_err("${px_diag_text(d)}\n") }
+	return none
+}
+
+// The bytes of the executable of a program, or none after reporting its errors.
+fn lyc_compile(path str, mode int) ?[]byte {
+	clock := lyc_clock()
+	linux := mode & LD_LINUX != 0
+	if cx := lyc_front(path, mode, clock) {
+		funcs := lw_program(cx)
+		lyc_step(clock, "lower")
+		p := bk_optimize(cx, funcs, linux)
+		lyc_step(clock, "opt")
+		g := xm_generate(p, false)
+		lyc_step(clock, "alloc and emit")
+		var bytes []byte = []
+		if linux { bytes = el_build(g.out) } else { bytes = pe_build(g.out) }
+		lyc_step(clock, "file")
+		lyc_report_time(clock)
+		return bytes
+	}
+	return none
+}
+
+fn lyc_check(path str, mode int) bool {
+	if cx := lyc_front(path, mode, lyc_clock()) { return true }
 	return false
 }
 
-// Writes a line to standard error, as `lychee check` does with diagnostics. It calls the
-// Windows functions that std/os_windows.lych declares, so lyc is a Windows program.
-fn lyc_eprintln(text str) {
-	line := "${text}\n"
-	written := make([]byte, 8)
-	WriteFile(GetStdHandle(-12), line, len(line), written, 0)
+// Prints the typed tree of the file's own functions; false when it has errors.
+fn lyc_dump(path str) bool {
+	if cx := lyc_front(path, LD_CHECK, lyc_clock()) {
+		p := cx.prog
+		for f in p.funcs {
+			if !p.trusted[f.file] { print("${px_dump_func(p.types, f)}\n") }
+		}
+		return true
+	}
+	return false
+}
+
+// Prints a form of a program: "ir" the lowered one, "opt" the optimized one, "homes" that and
+// the homes of its registers, "code" that and the machine code. False when it has errors.
+fn lyc_form(what str, path str, mode int) bool {
+	clock := lyc_clock()
+	if cx := lyc_front(path, mode, clock) {
+		funcs := lw_program(cx)
+		lyc_step(clock, "lower")
+		if what == "ir" {
+			print(lw_text(cx, funcs))
+		} else {
+			p := bk_optimize(cx, funcs, mode & LD_LINUX != 0)
+			lyc_step(clock, "opt")
+			homes := make([]?RaAlloc, len(funcs))
+			if what != "opt" { homes = bk_allocate(p) }
+			lyc_step(clock, "alloc")
+			listing := make([]str, 0)
+			if what == "code" { listing = xm_generate(p, true).listing }
+			print(bk_text(p, homes, listing))
+		}
+		lyc_step(clock, "print")
+		lyc_report_time(clock)
+		return true
+	}
+	return false
+}
+
+// ---- running ----
+
+// A word of a command line for the shell of this system, which passes it on unchanged.
+fn lyc_quote(s str) str {
+	if !lyc_on_windows() { return "'${replace(s, "'", "'\\''")}'" }
+	// First as a program splits its command line: in quotes, a quote as \", and the
+	// backslashes before a quote doubled. Then every character that cmd.exe acts on gets a ^.
+	word := make([]byte, 0)
+	append(word, '"')
+	slashes := 0
+	for c in s {
+		if c == '\\' {
+			slashes += 1
+			continue
+		}
+		if c == '"' { slashes = slashes * 2 + 1 }
+		push(word, repeat("\\", slashes))
+		slashes = 0
+		append(word, c)
+	}
+	push(word, repeat("\\", slashes * 2))
+	append(word, '"')
+	out := make([]byte, 0)
+	for c in word {
+		if contains("()%!^\"<>&|", chr(c)) { append(out, '^') }
+		append(out, c)
+	}
+	return str(out)
+}
+
+// Path of a Windows file as the Linux side of WSL sees it: C:\x\y becomes /mnt/c/x/y.
+fn lyc_wsl_path(p str) str {
+	s := replace(p, "\\", "/")
+	if len(s) > 2 && s[1] == ':' && s[2] == '/' { return "/mnt/${lower(s[..1])}${s[2..]}" }
+	return s
+}
+
+fn lyc_make_executable(path str) {
+	if lyc_on_windows() { return }
+	run("chmod 755 ${lyc_quote(path)}") catch e { }
+}
+
+fn lyc_temp_dir() str {
+	if lyc_on_windows() { return env("TEMP") or (env("TMP") or ".") }
+	return env("TMPDIR") or "/tmp"
+}
+
+// A number for a path, the same in every run.
+fn lyc_path_hash(path str) int {
+	h := 1469598103934665603
+	for c in ld_key(path) { h = wrapping_mul(h ^ c, 1099511628211) }
+	return h & 9223372036854775807
+}
+
+// Writes the program to a temporary file, runs it and returns its exit code. A Linux program
+// on Windows runs inside WSL, in the distribution named by LYCHEE_WSL_DISTRO (default:
+// parrot). `stable` is the source file of `lyc run`, or "".
+fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) int {
+	// LYCHEE_EXE=file writes the program there instead of running it, for tools that compare.
+	keep := env("LYCHEE_EXE") or ""
+	if keep != "" {
+		write_file(keep, str(bytes)) catch e { return 1 }
+		return 0
+	}
+	here := lyc_on_windows()
+	if !linux && !here {
+		lyc_error("a Windows program cannot run on this system; use `lychee build --target windows` and copy the file")
+		return 1
+	}
+	ext := ".exe"
+	if linux { ext = "" }
+	exe := "${lyc_temp_dir()}/lychee-${unix_time()}-${random(1000000000)}${ext}"
+	data := str(bytes)
+	written := false
+	// `run` of one source file always uses the same path, so the Windows firewall asks about
+	// a server once and remembers the answer. A second run at the same time finds the file in
+	// use and takes the other name.
+	if stable != "" {
+		fixed := "${lyc_temp_dir()}/lychee-run-${lyc_path_hash(stable)}${ext}"
+		written = true
+		write_file(fixed, data) catch e { written = false }
+		if written { exe = fixed }
+	}
+	if !written {
+		write_file(exe, data) catch e {
+			lyc_error(e)
+			return 1
+		}
+	}
+	lyc_make_executable(exe)
+	line := ""
+	if linux && here {
+		line = "wsl.exe -d ${env("LYCHEE_WSL_DISTRO") or "parrot"} --exec ${lyc_quote(lyc_wsl_path(exe))}"
+	} else if here {
+		line = lyc_quote(replace(exe, "/", "\\"))
+	} else {
+		line = "exec ${lyc_quote(exe)}"
+	}
+	for a in args { line = "${line} ${lyc_quote(a)}" }
+	if loopback && env("LYCHEE_HOST") == none {
+		// Test servers listen on this machine only, so the system firewall never asks.
+		if here { line = "set LYCHEE_HOST=127.0.0.1&& ${line}" } else { line = "export LYCHEE_HOST=127.0.0.1; ${line}" }
+	}
+	code := 1
+	p := start(line) catch e {
+		lyc_error(e)
+		-1
+	}
+	if p != -1 { code = wait_proc(p) }
+	delete_file(exe) catch e { }
+	return code
+}
+
+// ---- the command line ----
+
+struct LycArgs {
+	cmd str
+	linux bool
+	tests bool
+	// the file and what follows it
+	rest []str
+}
+
+// Options stand right after the command: after the file, a word belongs to the program run.
+fn lyc_args() LycArgs {
+	all := args()
+	o := LycArgs{linux: !lyc_on_windows()}
+	if len(all) == 0 { return o }
+	o.cmd = all[0]
+	k := 1
+	while k < len(all) {
+		value := ""
+		if all[k] == "--test" && contains(["ir", "opt", "homes", "code"], o.cmd) {
+			o.tests = true
+			k += 1
+			continue
+		} else if all[k] == "--target" {
+			if k + 1 < len(all) { value = all[k + 1] }
+			k += 2
+		} else if starts_with(all[k], "--target=") {
+			value = all[k][9..]
+			k += 1
+		} else {
+			break
+		}
+		if value != "windows" && value != "linux" {
+			lyc_error("unknown target '${value}'; use `--target windows` or `--target linux`")
+			exit(1)
+		}
+		o.linux = value == "linux"
+	}
+	if k < len(all) { o.rest = all[k..] }
+	return o
+}
+
+// The name of the executable of a source file: another extension, or none for Linux.
+fn lyc_out_name(path str, linux bool) str {
+	at := len(ld_dir(path))
+	name := path[at..]
+	dot := len(name) - 1
+	while dot > 1 && name[dot] != '.' { dot -= 1 }
+	if dot > 1 { name = name[..dot] }
+	if !linux { name = "${name}.exe" }
+	return path[..at] + name
+}
+
+fn lyc_build(o LycArgs, mode int) int {
+	path := o.rest[0]
+	out := lyc_out_name(path, o.linux)
+	if len(o.rest) == 3 && o.rest[1] == "-o" {
+		out = o.rest[2]
+	} else if len(o.rest) > 1 {
+		lyc_error("unexpected arguments after the file: ${join(o.rest[1..], " ")}; options such as --target go before it: lychee build --target linux ${path} -o out")
+		return 1
+	}
+	if bytes := lyc_compile(path, mode) {
+		write_file(out, str(bytes)) catch e {
+			lyc_error(e)
+			return 1
+		}
+		if o.linux { lyc_make_executable(out) }
+		println("${replace(out, "\\", "/")} (${len(bytes)} bytes)")
+		return 0
+	}
+	return 1
+}
+
+fn lyc_test_file(o LycArgs, path str, mode int, many bool) int {
+	if bytes := lyc_compile(path, mode) { return lyc_run_exe(bytes, [], o.linux, true, "") }
+	if many { println("errors") }
+	return 1
+}
+
+// The exit code of the command.
+fn lyc_main(o LycArgs) int {
+	if !contains(["build", "run", "test", "check", "dump", "ir", "opt", "homes", "code"], o.cmd) {
+		print_err("${lyc_usage()}\n")
+		if o.cmd == "" || o.cmd == "help" || o.cmd == "--help" { return 0 }
+		return 1
+	}
+	if len(o.rest) == 0 {
+		lyc_error("missing file\n${lyc_usage()}")
+		return 1
+	}
+	path := o.rest[0]
+	target := 0
+	if o.linux { target = LD_LINUX }
+	if o.cmd == "build" { return lyc_build(o, LD_BUILD + target) }
+	if o.cmd == "run" {
+		if bytes := lyc_compile(path, LD_BUILD + target) { return lyc_run_exe(bytes, o.rest[1..], o.linux, false, path) }
+		return 1
+	}
+	if o.cmd == "test" || o.cmd == "check" {
+		// Several files are handled in one call.
+		many := len(o.rest) > 1
+		failed := 0
+		for f in o.rest {
+			if many {
+				print("${replace(f, "\\", "/")}: ")
+				flush()
+			}
+			code := 0
+			if o.cmd == "test" {
+				code = lyc_test_file(o, f, LD_TEST + target, many)
+			} else if lyc_check(f, LD_CHECK + target) {
+				println("ok")
+			} else {
+				if many { println("errors") }
+				code = 1
+			}
+			if !many { return code }
+			if code != 0 { failed = 1 }
+		}
+		return failed
+	}
+	ok := false
+	mode := LD_BUILD
+	if o.tests { mode = LD_TEST }
+	if o.cmd == "dump" { ok = lyc_dump(path) } else { ok = lyc_form(o.cmd, path, mode + target) }
+	if ok { return 0 }
+	return 1
 }
 
 fn main() {
-	cmd := ""
-	path := ""
-	mode := LD_BUILD
-	linux := 0
-	bad := false
-	a := args()
-	k := 0
-	while k < len(a) {
-		if a[k] == "--test" {
-			mode = LD_TEST
-		} else if a[k] == "--target" && k + 1 < len(a) && (a[k + 1] == "linux" || a[k + 1] == "windows") {
-			linux = 0
-			if a[k + 1] == "linux" { linux = LD_LINUX }
-			k += 1
-		} else if cmd == "" {
-			cmd = a[k]
-		} else if path == "" {
-			path = a[k]
-		} else {
-			bad = true
-		}
-		k += 1
-	}
-	if bad || path == "" || !contains(["check", "dump", "ir", "opt", "homes"], cmd) {
-		println("usage: lychee run compiler/lyc.lych check|dump|ir|opt|homes [--test] [--target linux] <file.lych>")
-		exit(2)
-	}
-	if cmd == "dump" {
-		print(lyc_dump_text(path))
-		return
-	}
-	if cmd != "check" {
-		if !lyc_forms(cmd, path, mode + linux) { exit(1) }
-		return
-	}
-	text := lyc_check_text(path, LD_CHECK + linux)
-	if text == "ok" {
-		println(text)
-	} else {
-		lyc_eprintln(text)
-		exit(1)
-	}
+	exit(lyc_main(lyc_args()))
 }

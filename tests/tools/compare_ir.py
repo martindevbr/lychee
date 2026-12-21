@@ -6,8 +6,13 @@ function by function and byte by byte:
     lyc ir file       with  LYCHEE_IR='*' LYCHEE_IR_ONLY=lowered lychee build file
     lyc homes file    with  LYCHEE_IR='*' LYCHEE_IR_ONLY=homes lychee build file
 
-that is, the lowered form, and the optimized form with the home of every register. Run after
-`cargo build --release`:
+that is, the lowered form, and the optimized form with the home of every register; and the
+executable files as a whole:
+
+    lyc build file    with  lychee build file
+
+When two files differ, the machine code of their functions is compared (`lyc code`), then the
+sections of the file. Run after `cargo build --release`:
 
     python tests/tools/compare_ir.py                 examples, docs/bench, tests, compiler
     python tests/tools/compare_ir.py a.lych b.lych   these files only
@@ -21,7 +26,7 @@ that is, the lowered form, and the optimized form with the home of every registe
              -v               shows the first differing line of every function, not of three
              --target linux   programs for Linux
              --opt LIST       with LYCHEE_OPT=LIST; `--opt each` turns each pass off in turn
-             --only ir|homes  one of the two comparisons
+             --only ir|homes|file  one of the three comparisons
 
 A file with `fn main` is compared as a program, and one with `test` blocks as its test
 program as well (`lyc ... --test`, `lychee test`).
@@ -40,8 +45,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
 LYC = os.path.join(ROOT, "target", "lyc-ir" + EXE)
-PASSES = ["", "0", "consts", "copies", "dce", "rc", "inline", "strength", "addr", "peep", "ranges", "reuse", "borrow", "consts,copies", "reuse,ranges"]
-STAGES = {"ir": "lowered", "homes": "homes"}
+PASSES = ["", "0", "consts", "copies", "dce", "rc", "inline", "strength", "addr", "peep", "early", "ranges", "reuse", "borrow", "consts,copies", "reuse,ranges"]
+STAGES = {"ir": "lowered", "homes": "homes", "file": None}
 
 
 def run(cmd, **env):
@@ -65,18 +70,64 @@ def functions(text):
     return out
 
 
+def built(compiler, path, tests, target, opt, out):
+    """The executable that a compiler makes of a program, or its errors."""
+    cmd = [compiler, "test" if tests else "build", "--target", target, path] + ([] if tests else ["-o", out])
+    env = {"LYCHEE_OPT": opt}
+    if tests:
+        env["LYCHEE_EXE"] = out
+    code, _, err = run(cmd, **env)
+    if code != 0:
+        return None, err
+    with open(out, "rb") as f:
+        data = f.read()
+    os.remove(out)
+    return data, err
+
+
+def compare_files(path, tests, target, opt, verbose):
+    label = "%s%s file" % (path, " (tests)" if tests else "")
+    with tempfile.TemporaryDirectory() as d:
+        out = os.path.join(d, "x" + EXE)
+        want, err = built(LYCHEE, path, tests, target, opt, out)
+        got, err2 = built(LYC, path, tests, target, opt, out)
+    if want is None and got is None:
+        same = err.strip() == err2.strip()
+        return 0, int(not same), "%-52s no program%s" % (label, "" if same else ", with different errors:\n%s\n%s" % (err.decode(), err2.decode()))
+    if want == got:
+        return 1, 1, "%-52s %d bytes identical" % (label, len(want))
+    if want is None or got is None:
+        return 0, 1, "%-52s only one compiler builds it: %s%s" % (label, err.decode("utf-8", "replace")[:500], err2.decode("utf-8", "replace")[:500])
+    lines = ["%-52s DIFFERENT: %d and %d bytes, first at %s" % (label, len(want), len(got), next((hex(i) for i, (x, y) in enumerate(zip(want, got)) if x != y), "the end"))]
+    _, _, text = run([LYCHEE, "test" if tests else "build", "--target", target, path] + ([] if tests else ["-o", os.path.join(tempfile.gettempdir(), "compare_ir_unused" + EXE)]), LYCHEE_IR="*", LYCHEE_OPT=opt, LYCHEE_EXE=os.path.join(tempfile.gettempdir(), "compare_ir_unused" + EXE))
+    text = text[text.find(b"; optimized\n") :]
+    mine = dict(functions(run([LYC, "code", "--target", target] + (["--test"] if tests else []) + [path], LYCHEE_OPT=opt)[1]))
+    shown = 0
+    for name, part in functions(text):
+        if mine.get(name, b"").strip() != part.strip() and (shown < 3 or verbose):
+            shown += 1
+            n, x, y = first_difference(part.strip(), mine.get(name, b"").strip())
+            k = next((i for i, (p, q) in enumerate(zip(x, y)) if p != q), 0)
+            lines.append("  %s: line %d, column %d\n    rust: %s\n    lyc:  %s" % (name, n, k, x[max(0, k - 60) : k + 60], y[max(0, k - 60) : k + 60]))
+    if not shown:
+        lines.append("  the code of every function is identical")
+    return 0, 1, "\n".join(lines)
+
+
 def first_difference(a, b):
     la, lb = a.split(b"\n"), b.split(b"\n")
     for i in range(max(len(la), len(lb))):
         x = la[i] if i < len(la) else b"(end)"
         y = lb[i] if i < len(lb) else b"(end)"
         if x != y:
-            return i + 1, x.decode("utf-8", "replace")[:300], y.decode("utf-8", "replace")[:300]
+            return i + 1, x.decode("utf-8", "replace"), y.decode("utf-8", "replace")
     return 0, "", ""
 
 
 def compare(path, tests, stage, target, opt, verbose):
     """Returns (identical, total, what to print)."""
+    if stage == "file":
+        return compare_files(path, tests, target, opt, verbose)
     label = "%s%s %s" % (path, " (tests)" if tests else "", stage)
     err = rust(path, tests, stage, target, opt)
     want = functions(err)
@@ -101,7 +152,7 @@ def compare(path, tests, stage, target, opt, verbose):
             if name not in theirs:
                 lines.append("  %s: missing in lyc" % name)
             else:
-                lines.append("  %s: line %d\n    rust: %s\n    lyc:  %s" % ((name,) + first_difference(text, theirs[name])))
+                lines.append("  %s: line %s\n    rust: %s\n    lyc:  %s" % ((name,) + tuple(str(x)[:300] for x in first_difference(text, theirs[name]))))
     extra = [n for n, _ in got if n not in names]
     if extra:
         lines.append("  only in lyc: %s" % ", ".join(extra[:10]))
