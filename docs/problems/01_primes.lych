@@ -1,0 +1,30 @@
+// Primes below a limit with a sieve: count, sum and the 10,001st prime.
+
+fn primes_below(n int) []int {
+	composite := make([]bool, n)
+	primes := make([]int, 0)
+	for i in 2..n {
+		if composite[i] { continue }
+		append(primes, i)
+		j := i * i
+		while j < n {
+			composite[j] = true
+			j += i
+		}
+	}
+	return primes
+}
+
+fn main() {
+	primes := primes_below(2000000)
+	println("primes below 2000000: ${len(primes)}")
+	println("sum: ${sum(primes)}")
+	println("prime 10001: ${primes[10000]}")
+}
+
+test "small primes" {
+	assert primes_below(30) == [2, 3, 5, 7, 11, 13, 17, 19, 23, 29]
+	assert len(primes_below(2)) == 0
+	assert len(primes_below(100)) == 25
+	assert sum(primes_below(10)) == 17
+}

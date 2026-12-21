@@ -59,7 +59,7 @@ struct Pending {
 }
 
 const BUILTINS: &[&str] = &["print", "println", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys", "sort"];
-const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__callf", "__syscall", "__wide", "__rotl32", "__wadd", "__wsub", "__wmul"];
+const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__float_bits", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__callf", "__syscall", "__wide", "__ints", "__rotl32", "__wadd", "__wsub", "__wmul"];
 
 pub struct Checker {
     pub diags: Vec<Diag>,
@@ -598,6 +598,19 @@ fn has_break(body: &[Stmt]) -> bool {
         SK::Match(_, arms, els, _) => arms.iter().any(|a| has_break(&a.body)) || els.as_ref().map_or(false, |b| has_break(b)),
         _ => false,
     })
+}
+
+/// `a` followed by `b` as one text. A chain of joins becomes one call of up to four parts,
+/// which allocates once: "${a} ${b}" is `__concat3(a, " ", b)`.
+fn concat(a: Expr, b: Expr, pos: Pos) -> Expr {
+    match a.kind {
+        EK::Call(n, mut args) if (n == "__concat" || n == "__concat3") && args.len() < 4 => {
+            args.push(b);
+            let name = if args.len() == 3 { "__concat3" } else { "__concat4" };
+            call(name, args, Type::Str, pos)
+        }
+        kind => call("__concat", vec![Expr { kind, pos: a.pos, ty: a.ty }, b], Type::Str, pos),
+    }
 }
 
 fn has_call(e: &Expr) -> bool {
@@ -2047,7 +2060,8 @@ impl Checker {
                 }
             }
             SK::Assign(target, e) => {
-                if has_call(target) && matches!(&e.kind, EK::Binary(_, l, _) if has_call(l)) {
+                // `xs[f()] += 1` arrives as `xs[f()] = xs[f()] + 1` with the target copied, position included.
+                if has_call(target) && matches!(&e.kind, EK::Binary(_, l, _) if has_call(l) && l.pos == target.pos) {
                     self.error(pos, "E019", "compound assignment target contains a call", "store the call result in a variable first");
                 }
                 // A function literal or a variant of a generic enum takes its type from the
@@ -2648,7 +2662,7 @@ impl Checker {
                     let s = self.to_str(p);
                     acc = Some(match acc {
                         None => s,
-                        Some(a) => call("__concat", vec![a, s], Type::Str, pos),
+                        Some(a) => concat(a, s, pos),
                     });
                 }
                 (acc.unwrap().kind, Type::Str)
@@ -3145,12 +3159,12 @@ impl Checker {
             }
         }
         match op {
-            "+" if lt == Type::Str && rt == Type::Str => (EK::Call("__concat".into(), vec![*l, *r]), Type::Str),
+            "+" if lt == Type::Str && rt == Type::Str => (concat(*l, *r, pos).kind, Type::Str),
             "+" if lt == Type::Str || rt == Type::Str => {
                 // Text plus any value joins their text forms.
                 let a = self.to_str(*l);
                 let b = self.to_str(*r);
-                (EK::Call("__concat".into(), vec![a, b]), Type::Str)
+                (concat(a, b, pos).kind, Type::Str)
             }
             "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" => {
                 self.want(&l, &Type::Int, &format!("left operand of '{}'", op));
@@ -3751,7 +3765,7 @@ impl Checker {
                 return bad;
             }
             let t = match name.as_str() {
-                "__ld" | "__ldb" | "__addr" | "__tid" | "__call2" | "__callf" | "__syscall" | "__wide" | "__rotl32" | "__wadd" | "__wsub" | "__wmul" => Type::Int,
+                "__ld" | "__ldb" | "__addr" | "__tid" | "__call2" | "__callf" | "__syscall" | "__wide" | "__ints" | "__rotl32" | "__wadd" | "__wsub" | "__wmul" | "__float_bits" => Type::Int,
                 "__as_float" => Type::Float,
                 "__as_str" | "__take_str" => Type::Str,
                 "__as_bytes" | "__take_bytes" => Type::Slice(Box::new(Type::Byte)),
@@ -3767,7 +3781,8 @@ impl Checker {
                 "add" | "insert" | "push_back" => "use `xs = append(xs, value)`".to_string(),
                 "pop" | "erase" | "splice" => "use `xs = remove(xs, index)`".to_string(),
                 "contains_key" | "has_key" | "exists" => "use `has(m, key)`".to_string(),
-                "pow" | "floor" | "ceil" | "round" => "not in the core library yet; write the loop or use int(x) to drop the fraction".to_string(),
+                "pow" | "exp" | "ln" | "log2" | "log10" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "hypot" | "cbrt" | "gcd" | "lcm" | "ipow" | "isqrt" | "pow_mod" | "is_prime" | "choose" | "clamp" => "add `import \"std/math\"`".to_string(),
+                "heap_push" | "heap_pop" | "heappush" | "heappop" => "add `import \"std/heap\"`: h := Heap[int, str]{}, heap_push(h, key, item), heap_pop(h)".to_string(),
                 "sorted" | "sort_by" => "use `sort(xs, less)` with a function fn(T, T) bool, or `sort_ints(xs)` / `sort_strs(xs)`".to_string(),
                 "length" | "size" | "count" => "use `len(x)`".to_string(),
                 "index_of" | "indexOf" => "use `find(s, sub)`, which returns -1 when absent".to_string(),

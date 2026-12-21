@@ -351,7 +351,8 @@ impl Parser {
             return self.err("'!' is only allowed on a function return type", "write `fn f() !int`");
         }
         if !matches!(self.peek(), Tok::Ident(_)) {
-            return self.err(format!("expected a type, found {}", self.describe()), "types: int byte bool str []T ?T StructName");
+            let fix = if self.is_sym("(") { "a function returns one value: return a struct or a list" } else { "types: int byte bool str []T ?T StructName" };
+            return self.err(format!("expected a type, found {}", self.describe()), fix);
         }
         let mut n = self.ident()?;
         // `csv.Row`: a type of a file imported with `import "..." as csv`.
@@ -433,7 +434,8 @@ impl Parser {
                     if self.peek() == &Tok::Newline || self.is_sym(";") || self.is_sym("}") {
                         continue;
                     }
-                    Diag::new(self.pos(), "E001", format!("unexpected {} after statement", self.describe()), "put each statement on its own line")
+                    let fix = if self.is_sym(",") { "one assignment per line; exchange two values through a third, or two elements with `swap(xs, i, j)`" } else { "put each statement on its own line" };
+                    Diag::new(self.pos(), "E001", format!("unexpected {} after statement", self.describe()), fix)
                 }
                 Err(d) => d,
             };
@@ -555,12 +557,13 @@ impl Parser {
                 SK::Let(name, None, self.expr()?, 0)
             } else if self.eat_sym("=") {
                 SK::Assign(e, self.expr()?)
-            } else if let Some(op) = ["+=", "-=", "*=", "/="].iter().find(|s| self.is_sym(s)) {
+            } else if let Some(op) = ["+=", "-=", "*=", "/=", "%="].iter().find(|s| self.is_sym(s)) {
                 self.next();
                 let op: &'static str = match *op {
                     "+=" => "+",
                     "-=" => "-",
                     "*=" => "*",
+                    "%=" => "%",
                     _ => "/",
                 };
                 let rhs = self.expr()?;
@@ -847,9 +850,10 @@ impl Parser {
     }
 
     fn index(&mut self, obj: Expr, pos: Pos) -> R<Expr> {
-        let lo = if self.is_sym("..") { Expr::new(EK::Int(0), pos) } else { self.bin(0)? };
+        // A whole expression, so that `m[parse_int(k) or 0]` is an index like any other.
+        let lo = if self.is_sym("..") { Expr::new(EK::Int(0), pos) } else { self.expr()? };
         let e = if self.eat_sym("..") {
-            let hi = if self.is_sym("]") { None } else { Some(Box::new(self.bin(0)?)) };
+            let hi = if self.is_sym("]") { None } else { Some(Box::new(self.expr()?)) };
             Expr::new(EK::Range(Box::new(obj), Box::new(lo), hi), pos)
         } else if self.is_sym(":") {
             return self.err("slices use '..'", "write `s[a..b]`");
@@ -978,6 +982,13 @@ impl Parser {
                     self.next();
                     let t = self.ty()?;
                     let n = if self.eat_sym(",") { self.expr()? } else { Expr::new(EK::Int(0), pos) };
+                    if self.eat_sym(",") {
+                        // make([]T, n, value): n elements, each the value.
+                        let v = self.expr()?;
+                        self.expect_sym(")")?;
+                        let Type::Slice(e) = t else { return self.err("only a list is made with a value", "write `make([]int, n, 0)`") };
+                        return Ok(Expr::new(EK::GenCall("__filled".into(), vec![*e], vec![n, v]), pos));
+                    }
                     self.expect_sym(")")?;
                     EK::Make(t, Box::new(n))
                 } else if self.eat_sym("(") {

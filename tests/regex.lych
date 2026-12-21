@@ -346,6 +346,70 @@ test "braces that are not quantifiers are literals" {
 	assert found("a{1", "a{1") == "a{1"
 	assert found("}", "a}") == "}"
 	assert found("a{2}}", "aa}") == "aa}"
+	assert found("{", "a{") == "{"
+	assert found("{a}", "{a}") == "{a}"
+	assert found("(?:{,2})", "{,2}") == "{,2}"
+}
+
+test "a valid {n} with nothing to repeat is an error, as * is" {
+	assert compile_error("{2}") == "regex: nothing to repeat at position 0"
+	assert compile_error("a{2}{3}") == "regex: nothing to repeat at position 4"
+	assert compile_error("x*{2}") == "regex: nothing to repeat at position 2"
+	assert compile_error("a|{1,2}") == "regex: nothing to repeat at position 2"
+	assert compile_error("({2,})") == "regex: nothing to repeat at position 1"
+	assert compile_error("a{2}?{3}") == "regex: nothing to repeat at position 5"
+}
+
+test "a group holding only an anchor can be repeated" {
+	assert compile_error("(?:^)*a") == ""
+	assert found("(?:^)+a", "ba a") == "<none>"
+	assert found("(?:^)+a", "ab") == "a"
+	assert found("(?:^){2}a", "ab") == "a"
+	assert found("a(?:$){0,}?", "ba") == "a"
+	assert found("(^)*a", "ba") == "a"
+	assert found("(?:$)+", "ab") == ""
+	assert fm(re("(?:$)+"), "ab").start == 2
+	assert compile_error("^*") == "regex: nothing to repeat at position 1"
+}
+
+// Where the body of a loop can match nothing, engines differ on which match they take.
+// These hold in all of them.
+test "loops whose body can match nothing" {
+	assert found("(?:|a)+b", "aab") == "aab"
+	assert found("(a|)+", "aa") == "aa"
+	assert found("(?:a??|b)+c", "abbc") == "abbc"
+	assert found("(a*)*b", "aab") == "aab"
+	assert found("(?:a?)*?b", "aab") == "aab"
+	m := fm(re("(a*)*"), "b")
+	assert m.start == 0 && m.end == 0 && m.groups == [""]
+	assert fm(re("(a??)+c"), "xaac").start == 1
+	assert !regex_match(re("(?:a?|b??)*c"), repeat("ab", 5000))
+	assert regex_match(re("^(?:a?|b??)*$"), repeat("ab", 5000))
+}
+
+// The search jumps over bytes no match can start with, and stops at once when the
+// pattern can only match at the start of the text.
+test "skipping to where a match can start" {
+	assert all_texts(".$|[a\\s]|a", " b\n\n_ \\x") == [" ", "\n", "\n", " ", "x"]
+	assert all_texts("a|\\D{2}?", "xa\nb b") == ["xa", "\nb", " b"]
+	assert all_texts("\\d+", "ab 12 cd 345 e6") == ["12", "345", "6"]
+	assert all_texts("^ab", "ababab") == ["ab"]
+	assert all_texts("^", "abc") == [""]
+	assert all_texts("^|c", "abc") == ["", "c"]
+	assert all_texts("(?:^a|b)", "abab") == ["a", "b", "b"]
+	assert all_texts("$", "ab") == [""]
+	assert all_texts("b$", "abab") == ["b"]
+	assert all_texts("x*", "ab") == ["", "", ""]
+	assert all_texts("[^\\n]\\n|\\n", "a\n\nb") == ["a\n", "\n"]
+	assert found("needle", repeat("hay ", 5000) + "needle") == "needle"
+	assert fm(re("needle"), repeat("hay ", 5000) + "needle").start == 20000
+	assert !regex_match(re("^b"), "ab")
+	assert regex_match(re("^b|c"), "abc")
+	assert !regex_match(re("z"), repeat("ab\n", 1000))
+	assert regex_match(re("\\n$"), "ab\n")
+	assert pieces("\\s*,\\s*", "a , b,c") == ["a", "b", "c"]
+	assert replaced("^", "ab", ">") == ">ab"
+	assert replaced("^a", "aaa", "-") == "-aa"
 }
 
 test "nesting and program size limits" {

@@ -301,10 +301,16 @@ fn cv_expr(cv PxConv, e PxExpr) PxU {
 		ExTry(x) { k = UTry(cv_expr(cv, x)) }
 		ExOr(x, d) { k = UOr(cv_expr(cv, x), cv_expr(cv, d)) }
 		ExCatch(x, n, b) { k = UCatch(cv_expr(cv, x), n, cv_block(cv, b)) }
-		ExMake(t, n) {
+		ExMake(t, n, fill) {
 			u := PxU{k: UInt(0), pos: pos}
 			if x := n { u = cv_expr(cv, x) }
 			k = UMake(t, u)
+			if x := fill {
+				match t {
+					TyList(e) { k = UGenCall("__filled", [e], [u, cv_expr(cv, x)]) }
+					else { }
+				}
+			}
 		}
 		ExParen(x) { }
 	}
@@ -555,7 +561,7 @@ fn ck_builtins() []str {
 }
 
 fn ck_intrinsics() []str {
-	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__callf", "__syscall", "__wide", "__rotl32", "__wadd", "__wsub", "__wmul"]
+	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__float_bits", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__callf", "__syscall", "__wide", "__ints", "__rotl32", "__wadd", "__wsub", "__wmul"]
 }
 
 fn ck_error(c PxCk, pos int, code str, msg str, fix str) {
@@ -1655,7 +1661,20 @@ fn te_bad() PxTE {
 	return PxTE{k: TeInt(0), ty: TY_ERR, pos: 0}
 }
 
+// A chain of joins becomes one call of up to four parts: "${a} ${b}" is __concat3(a, " ", b).
 fn te_concat(a PxTE, b PxTE, pos int) PxTE {
+	match a.k {
+		TeCall(n, args) {
+			if (n == "__concat" || n == "__concat3") && len(args) < 4 {
+				more := args[..]
+				append(more, b)
+				name := "__concat4"
+				if len(more) == 3 { name = "__concat3" }
+				return te_call(name, more, TY_STR, pos)
+			}
+		}
+		else { }
+	}
 	return te_call("__concat", [a, b], TY_STR, pos)
 }
 
@@ -2484,12 +2503,12 @@ fn ck_binary(c PxCk, op str, l PxTE, r PxTE, pos int) PxTE {
 			return te_at(TeBinary(op, a, b), TY_BOOL, pos)
 		}
 	}
-	if op == "+" && lt == TY_STR && rt == TY_STR { return te_call("__concat", [l, r], TY_STR, pos) }
+	if op == "+" && lt == TY_STR && rt == TY_STR { return te_concat(l, r, pos) }
 	if op == "+" && (lt == TY_STR || rt == TY_STR) {
 		// Text plus any value joins their text forms.
 		a := ck_to_str(c, l)
 		b := ck_to_str(c, r)
-		return te_call("__concat", [a, b], TY_STR, pos)
+		return te_concat(a, b, pos)
 	}
 	if op == "+" || op == "-" || op == "*" || op == "/" || op == "%" || op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>" {
 		ck_want(c, l, TY_INT, "left operand of '${op}'")
@@ -2895,7 +2914,7 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			return ck_bad(pos)
 		}
 		t := TY_VOID
-		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__tid" || name == "__call2" || name == "__callf" || name == "__syscall" || name == "__wide" || name == "__rotl32" || name == "__wadd" || name == "__wsub" || name == "__wmul" {
+		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__tid" || name == "__call2" || name == "__callf" || name == "__syscall" || name == "__wide" || name == "__ints" || name == "__rotl32" || name == "__wadd" || name == "__wsub" || name == "__wmul" || name == "__float_bits" {
 			t = TY_INT
 		} else if name == "__as_float" {
 			t = TY_FLOAT
@@ -2920,8 +2939,10 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			fix = "use `xs = remove(xs, index)`"
 		} else if name == "contains_key" || name == "has_key" || name == "exists" {
 			fix = "use `has(m, key)`"
-		} else if name == "pow" || name == "floor" || name == "ceil" || name == "round" {
-			fix = "not in the core library yet; write the loop or use int(x) to drop the fraction"
+		} else if contains(["pow", "exp", "ln", "log2", "log10", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "hypot", "cbrt", "gcd", "lcm", "ipow", "isqrt", "pow_mod", "is_prime", "choose", "clamp"], name) {
+			fix = "add `import \"std/math\"`"
+		} else if contains(["heap_push", "heap_pop", "heappush", "heappop"], name) {
+			fix = "add `import \"std/heap\"`: h := Heap[int, str]{}, heap_push(h, key, item), heap_pop(h)"
 		} else if name == "sorted" || name == "sort_by" {
 			fix = "use `sort(xs, less)` with a function fn(T, T) bool, or `sort_ints(xs)` / `sort_strs(xs)`"
 		} else if name == "length" || name == "size" || name == "count" {
@@ -3656,7 +3677,7 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 	if ck_has_call(target) {
 		match value.k {
 			UBinary(op, l, r) {
-				if ck_has_call(l) { ck_error(c, pos, "E019", "compound assignment target contains a call", "store the call result in a variable first") }
+				if ck_has_call(l) && l.pos == target.pos { ck_error(c, pos, "E019", "compound assignment target contains a call", "store the call result in a variable first") }
 			}
 			else { }
 		}

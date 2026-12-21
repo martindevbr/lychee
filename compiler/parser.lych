@@ -340,6 +340,11 @@ fn px_float_text(raw str) str {
 }
 
 // Records an error at the current token and returns its message, for `fail px_fail(...)`.
+fn px_after_fix(p PxParser) str {
+	if px_is_sym(p, ",") { return "one assignment per line; exchange two values through a third, or two elements with `swap(xs, i, j)`" }
+	return "put each statement on its own line"
+}
+
 fn px_fail(p PxParser, msg str, fix str) str {
 	t := p.toks[p.i]
 	return px_fail_at(p, t.line, t.col, msg, fix)
@@ -625,6 +630,7 @@ fn px_type(p PxParser) !PxType {
 	if px_eat_sym(p, "?") { return TyOpt(px_type(p)?) }
 	if px_is_sym(p, "&") || px_is_sym(p, "*") { fail px_fail(p, "no pointer or borrow types", "struct, slice and str values are already references; write the plain type") }
 	if px_is_sym(p, "!") { fail px_fail(p, "'!' is only allowed on a function return type", "write `fn f() !int`") }
+	if px_is_sym(p, "(") { fail px_fail(p, "expected a type, found ${px_describe(px_tok(p))}", "a function returns one value: return a struct or a list") }
 	if px_kind(p) != TK_IDENT { fail px_fail(p, "expected a type, found ${px_describe(px_tok(p))}", "types: int byte bool str []T ?T StructName") }
 	n := px_ident(p)?
 	// `csv.Row`: a type of a file imported with `import "..." as csv`.
@@ -687,7 +693,7 @@ fn px_block(p PxParser) !PxBlock {
 		s.trail = px_take_trail(p)
 		if len(lead) > 0 || s.trail != "" { b.inline = false }
 		append(b.stmts, s)
-		if !(px_kind(p) == TK_NL || px_is_sym(p, ";") || px_is_sym(p, "}")) { fail px_fail(p, "unexpected ${px_describe(px_tok(p))} after statement", "put each statement on its own line") }
+		if !(px_kind(p) == TK_NL || px_is_sym(p, ";") || px_is_sym(p, "}")) { fail px_fail(p, "unexpected ${px_describe(px_tok(p))} after statement", px_after_fix(p)) }
 	}
 	if len(b.tail) > 0 { b.inline = false }
 	if len(b.stmts) == 0 && len(b.tail) == 0 && b.open == "" { b.inline = true }
@@ -782,7 +788,7 @@ fn px_stmt_kind(p PxParser) !PxSk {
 	}
 	if px_eat_sym(p, "=") { return StAssign(e, px_expr(p)?) }
 	t := px_tok(p)
-	if t.kind == TK_SYM && (t.text == "+=" || t.text == "-=" || t.text == "*=" || t.text == "/=") {
+	if t.kind == TK_SYM && (t.text == "+=" || t.text == "-=" || t.text == "*=" || t.text == "/=" || t.text == "%=") {
 		px_next(p)
 		return StOpAssign(t.text[0..1], e, px_expr(p)?)
 	}
@@ -1138,11 +1144,11 @@ fn px_postfix(p PxParser) !PxExpr {
 
 fn px_index(p PxParser, obj PxExpr, t PxTok) !PxExpr {
 	var lo ?PxExpr = none
-	if !px_is_sym(p, "..") { lo = px_bin(p, 0)? }
+	if !px_is_sym(p, "..") { lo = px_expr(p)? }
 	var e ?PxExpr = none
 	if px_eat_sym(p, "..") {
 		var hi ?PxExpr = none
-		if !px_is_sym(p, "]") { hi = px_bin(p, 0)? }
+		if !px_is_sym(p, "]") { hi = px_expr(p)? }
 		e = px_node(p, t, ExSlice(obj, lo, hi))
 	} else if px_is_sym(p, ":") {
 		fail px_fail(p, "slices use '..'", "write `s[a..b]`")
@@ -1285,8 +1291,16 @@ fn px_primary(p PxParser) !PxExpr {
 			ty := px_type(p)?
 			var n ?PxExpr = none
 			if px_eat_sym(p, ",") { n = px_expr(p)? }
+			var fill ?PxExpr = none
+			if px_eat_sym(p, ",") { fill = px_expr(p)? }
 			px_expect_sym(p, ")")?
-			return px_node(p, t, ExMake(ty, n))
+			if fill != none {
+				match ty {
+					TyList(e) { }
+					else { fail px_fail(p, "only a list is made with a value", "write `make([]int, n, 0)`") }
+				}
+			}
+			return px_node(p, t, ExMake(ty, n, fill))
 		}
 		if px_eat_sym(p, "(") {
 			c := px_args(p)?

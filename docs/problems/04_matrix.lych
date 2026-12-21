@@ -1,0 +1,66 @@
+// Matrix product of two 200x200 float matrices, and an exact int matrix power.
+
+fn mat_mul[T](a [][]T, b [][]T) [][]T {
+	c := make([][]T, 0)
+	for arow in a {
+		row := make([]T, len(b[0]))
+		for k, x in arow {
+			for j, y in b[k] { row[j] += x * y }
+		}
+		append(c, row)
+	}
+	return c
+}
+
+fn mat_pow(m [][]int, e int) [][]int {
+	r := make([][]int, 0)
+	for i in 0..len(m) {
+		row := make([]int, len(m))
+		row[i] = 1
+		append(r, row)
+	}
+	while e > 0 {
+		if e & 1 == 1 { r = mat_mul(r, m) }
+		m = mat_mul(m, m)
+		e = e >> 1
+	}
+	return r
+}
+
+fn main() {
+	n := 200
+	a := make([][]float, 0)
+	b := make([][]float, 0)
+	for i in 0..n {
+		ra := make([]float, n)
+		rb := make([]float, n)
+		for j in 0..n {
+			ra[j] = float((i * 31 + j * 17) % 101) / 100.0
+			rb[j] = float((i * 13 + j * 7) % 97) / 50.0 - 1.0
+		}
+		append(a, ra)
+		append(b, rb)
+	}
+	c := mat_mul(a, b)
+	trace := 0.0
+	total := 0.0
+	for i, row in c {
+		trace += row[i]
+		for x in row { total += x }
+	}
+	println("trace: ${fmt(trace, 6)}")
+	println("sum: ${fmt(total, 6)}")
+	println("c[17][133]: ${fmt(c[17][133], 6)}")
+	println("power 20:")
+	for row in mat_pow([[1, 2, 0], [0, 1, 3], [4, 0, 1]], 20) { println(join(row, " ")) }
+}
+
+test "product" {
+	assert mat_mul([[1, 2], [3, 4]], [[5, 6], [7, 8]]) == [[19, 22], [43, 50]]
+	assert mat_mul([[0.5, 0.0]], [[2.0], [9.0]]) == [[1.0]]
+}
+
+test "power" {
+	assert mat_pow([[1, 1], [1, 0]], 10) == [[89, 55], [55, 34]]
+	assert mat_pow([[2, 3], [4, 5]], 0) == [[1, 0], [0, 1]]
+}

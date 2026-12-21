@@ -106,3 +106,16 @@ test "csv frees its memory" {
 	}
 	assert live_objects() == before
 }
+
+test "quoted fields are kept whole, with or without a doubled quote" {
+	long := repeat("abc, def\n", 50)
+	assert csv_parse("\"${long}\",x\n")? == [[long, "x"]]
+	assert csv_parse("\"${long}\"\"tail\",x\n")? == [["${long}\"tail", "x"]]
+	assert csv_parse("\"\"\"${long}\"\"\"")? == [["\"${long}\""]]
+	assert csv_parse("\"a\"\"\"\"b\",\"\"\"\",\"\"")? == [["a\"\"b", "\"", ""]]
+	assert csv_parse("p,\"q\"\"\nr\",s\r\nt")? == [["p", "q\"\nr", "s"], ["t"]]
+	assert error_of("a\n\"b\nc\"\"\nd") == "csv: unterminated quote on line 4"
+	assert error_of("\"a\nb\"x") == "csv: text after closing quote on line 2"
+	assert csv_parse("a,b\r")? == [["a", "b\r"]]
+	assert csv_parse("a\rb,c")? == [["a\rb", "c"]]
+}

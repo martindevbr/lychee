@@ -171,3 +171,32 @@ test "time frees its memory" {
 	}
 	assert live_objects() == before
 }
+
+fn year_start(y int) Date {
+	return Date{year: y, month: 1, day: 1}
+}
+
+test "the ends of the 64-bit range" {
+	low := -9223372036854775807 - 1
+	d := date_from_unix(low)
+	assert d.year == -292277022657 && d.month == 1 && d.day == 27
+	assert d.hour == 8 && d.minute == 29 && d.second == 52 && d.weekday == 0
+	assert date_to_unix(d) == low
+	assert date_iso(d) == "-292277022657-01-27T08:29:52Z"
+	e := date_from_unix(9223372036854775807)
+	assert e.year == 292277026596 && e.month == 12 && e.day == 4
+	assert e.hour == 15 && e.minute == 30 && e.second == 7 && e.weekday == 0
+	assert date_to_unix(e) == 9223372036854775807
+	assert date_iso(date_from_unix(-62167219201)) == "-0001-12-31T23:59:59Z"
+	assert date_iso(date_from_unix(253402300800)) == "10000-01-01T00:00:00Z"
+	assert date_iso(Date{year: low, month: 1, day: 1}) == "-9223372036854775808-01-01T00:00:00Z"
+}
+
+test "a date beyond the 64-bit range stops instead of giving a wrong number" {
+	assert date_to_unix(year_start(292277026596)) == 9223372036825516800
+	// The day count of the second year wraps around 2^64 to a small number.
+	for y in [292277026597, 50505469855533107, 9223372036854775807, -9223372036854775807] {
+		d := year_start(y)
+		assert contains(__try(date_to_unix, d), "integer overflow")
+	}
+}

@@ -1,0 +1,26 @@
+// Number of ways to place n queens on an n x n board with none attacking another.
+
+// cols, left and right are the squares of this row attacked from the rows above.
+fn place(full int, cols int, left int, right int) int {
+	if cols == full { return 1 }
+	count := 0
+	free := full & ((cols | left | right) ^ -1)
+	while free != 0 {
+		bit := free & -free
+		free -= bit
+		count += place(full, cols | bit, (left | bit) << 1, (right | bit) >> 1)
+	}
+	return count
+}
+
+fn queens(n int) int {
+	return place((1 << n) - 1, 0, 0, 0)
+}
+
+fn main() {
+	for n in 4..13 { println("${n} queens: ${queens(n)}") }
+}
+
+test "known counts" {
+	assert map([1, 2, 3, 4, 5, 6, 8], queens) == [1, 0, 0, 2, 10, 4, 92]
+}

@@ -1040,23 +1040,41 @@ struct Mont {
 	t []int
 }
 
+// r = 2r mod n, for r below n.
+fn __bn_double(r []int, n []int) {
+	c := 0
+	for j in 0..len(r) {
+		v := (r[j] << 1) | c
+		c = (r[j] >> 31) & 1
+		r[j] = v & 0xFFFFFFFF
+	}
+	if c == 1 || __bn_cmp(r, n) >= 0 { __bn_sub(r, n) }
+}
+
+// n is odd and above 1. R mod n comes from the highest power of two below n, doubled up
+// to 2^(32k); R^2 mod n is then the Montgomery form of 2^(32k), reached by squaring and
+// doubling over the bits of 32k, which takes about a dozen multiplications where doubling
+// alone would take 32k more steps.
 fn __mont(n []int) Mont {
 	k := len(n)
 	x := 1
 	for i in 0..5 { x = __wmul(x, __wsub(2, __wmul(n[0], x))) & 0xFFFFFFFF }
+	top := __bn_bits(n) - 1
 	r := make([]int, k)
-	r[0] = 1
-	for i in 0..64 * k {
-		// r = 2r mod n
-		c := 0
-		for j in 0..k {
-			v := (r[j] << 1) | c
-			c = (r[j] >> 31) & 1
-			r[j] = v & 0xFFFFFFFF
-		}
-		if c == 1 || __bn_cmp(r, n) >= 0 { __bn_sub(r, n) }
+	r[top / 32] = 1 << (top % 32)
+	for i in 0..32 * k - top { __bn_double(r, n) }
+	m := Mont{n: n, k: k, ninv: (0 - x) & 0xFFFFFFFF, rr: r, t: make([]int, k + 2)}
+	acc := r[..]
+	e := 32 * k
+	i := 62
+	while (e >> i) & 1 == 0 { i -= 1 }
+	while i >= 0 {
+		__mont_mul(m, acc, acc, acc)
+		if (e >> i) & 1 == 1 { __bn_double(acc, n) }
+		i -= 1
 	}
-	return Mont{n: n, k: k, ninv: (0 - x) & 0xFFFFFFFF, rr: r, t: make([]int, k + 2)}
+	m.rr = acc
+	return m
 }
 
 // out = a * b / R mod n. out may be a or b. Words are read through their addresses: every

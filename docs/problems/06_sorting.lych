@@ -1,0 +1,78 @@
+// Sorting with ties: by score (highest first) then name, a stable sort by team, and ranks.
+
+struct Player {
+	id int
+	name str
+	score int
+	team int
+}
+
+fn next(s int) int {
+	return (s * 1103515245 + 12345) % 2147483648
+}
+
+fn by_score_then_name(ps []Player) {
+	sort(ps, (a, b) => a.score > b.score || a.score == b.score && a.name < b.name)
+}
+
+// Equal scores share a rank and the next rank skips: 1, 2, 2, 4.
+fn ranks(scores []int) []int {
+	out := make([]int, 0)
+	for i, s in scores {
+		if i > 0 && s == scores[i - 1] { append(out, out[i - 1]) } else { append(out, i + 1) }
+	}
+	return out
+}
+
+fn checksum(ps []Player) int {
+	total := 0
+	for i, p in ps { total += (i + 1) * p.id }
+	return total
+}
+
+fn show(p Player) str {
+	return "${p.name} ${p.score} team ${p.team}"
+}
+
+fn main() {
+	s := 7
+	ps := make([]Player, 0)
+	for id in 0..50000 {
+		a := next(s)
+		b := next(a)
+		s = next(b)
+		append(ps, Player{id: id, name: "p${(a >> 16) % 5000}", score: (b >> 16) % 1000, team: (s >> 16) % 8})
+	}
+
+	by_score_then_name(ps)
+	println("by score, then name:")
+	for p in ps[..5] { println("  ${show(p)}") }
+	println("  checksum ${checksum(ps)}")
+
+	r := ranks(map(ps, p => p.score))
+	println("ranks:")
+	for i in [0, 1, 2, 3, 4, 5, 6, 1000, 49999] { println("  ${r[i]} ${show(ps[i])}") }
+	println("  sum ${sum(r)}")
+
+	sort_by(ps, p => p.team)
+	println("by team, keeping the order inside each team:")
+	for p in ps[..5] { println("  ${show(p)}") }
+	println("  checksum ${checksum(ps)}")
+}
+
+test "score then name" {
+	ps := [Player{name: "bo", score: 5}, Player{name: "al", score: 5}, Player{name: "cy", score: 9}]
+	by_score_then_name(ps)
+	assert map(ps, p => p.name) == ["cy", "al", "bo"]
+}
+
+test "stable" {
+	ps := [Player{id: 1, team: 2}, Player{id: 2, team: 1}, Player{id: 3, team: 2}, Player{id: 4, team: 1}]
+	sort_by(ps, p => p.team)
+	assert map(ps, p => p.id) == [2, 4, 1, 3]
+}
+
+test "ranks" {
+	assert ranks([9, 7, 7, 7, 3, 3, 1]) == [1, 2, 2, 2, 5, 5, 7]
+	assert len(ranks([])) == 0
+}

@@ -1,0 +1,187 @@
+// The algorithms of the core library on inputs chosen to reach each of their paths.
+// tests/tools/diff_core.py compares the same functions with Python on random inputs.
+
+fn lcg(x int) int {
+	return wrapping_add(wrapping_mul(x, 6364136223846793005), 1442695040888963407)
+}
+
+struct Row {
+	key int
+	at int
+}
+
+test "find: every path gives the first place" {
+	// One byte, by words of eight.
+	s := repeat("abcdefgh", 50) + "X" + repeat("abcdefgh", 3) + "X"
+	assert find(s, "X") == 400 && find_from(s, "X", 401) == 425 && find_from(s, "X", 426) == -1
+	assert find(s, "Z") == -1 && find("", "a") == -1 && find("a", "a") == 0
+	// Two and three bytes in a long text.
+	assert find(s, "hX") == 399 && find(s, "ghX") == 398 && find(s, "hXa") == 399 && find(s, "XX") == -1
+	// A long sub in a long text: searched from its end.
+	t := repeat("word12 word34 ", 200) + "word99 word77" + repeat(" tail", 30)
+	assert find(t, "word99 word77") == 2800
+	assert find(t, "word99 word78") == -1
+	assert find(t, "word12 word34 word99") == 2786
+	assert find_from(t, "word12 word34", 1) == 14
+	// Short texts.
+	assert find("hello world", "o w") == 4 && find("hello", "hello!") == -1 && find("aab", "ab") == 1
+	// An empty sub is found wherever the search starts, up to the end.
+	assert find("abc", "") == 0 && find_from("abc", "", 3) == 3 && find_from("abc", "", 4) == -1
+	assert find_from("abc", "c", -5) == 2
+}
+
+test "find stays linear on a text built against it" {
+	// Almost-matches everywhere: a search that restarted at each one would take
+	// 200,000 * 100,000 steps.
+	text := repeat("a", 200000) + "b"
+	sub := repeat("a", 100000) + "b"
+	t := time_ms()
+	assert find(text, sub) == 100000
+	assert find(text, repeat("a", 100000) + "c") == -1
+	assert find(repeat("ab", 100000), repeat("ab", 20000) + "c") == -1
+	assert find(repeat("ba", 100000) + "b", repeat("ab", 30000) + "bb") == -1
+	assert time_ms() - t < 2000
+	assert len(split(repeat("aaaaaaab", 20000), "aaaaaaaab")) == 1
+	assert replace(repeat("aaaab", 3), "aab", "-") == "aa-aa-aa-"
+}
+
+test "text compare, case and split" {
+	a := repeat("x", 100) + "a"
+	b := repeat("x", 100) + "b"
+	assert a < b && b > a && a != b && a == repeat("x", 100) + "a" && a[..100] < a
+	assert "abcdefgh" < "abcdefgi" && "abcdefg" < "abcdefgh" && "" < "a" && !("b" < "a")
+	assert upper("abcxyz {`} ABC 019 é") == "ABCXYZ {`} ABC 019 é"
+	assert lower("ABCXYZ [@] abc 019 É") == "abcxyz [@] abc 019 É"
+	assert upper(repeat("az-AZ.", 9)) == repeat("AZ-AZ.", 9) && lower(repeat("az-AZ.", 9)) == repeat("az-az.", 9)
+	assert split("a,b,,c,", ",") == ["a", "b", "", "c", ""]
+	assert split("", ",") == [""] && split("abc", "") == ["abc"] && split(",", ",") == ["", ""]
+	assert split("a--b--c", "--") == ["a", "b", "c"]
+	assert starts_with(a, repeat("x", 100)) && !starts_with(a, b) && ends_with(b, "xb") && !ends_with("b", "xb")
+}
+
+test "str of ints" {
+	assert str(0) == "0" && str(-1) == "-1" && str(9) == "9" && str(10) == "10" && str(-10) == "-10"
+	assert str(9223372036854775807) == "9223372036854775807"
+	assert str(-9223372036854775807 - 1) == "-9223372036854775808"
+	assert str(1000000000000000000) == "1000000000000000000" && str(999999999999999999) == "999999999999999999"
+	n := 1
+	for d in 1..19 {
+		assert len(str(n)) == d && len(str(-n)) == d + 1 && parse_int(str(-n))? == -n
+		n = n * 10
+	}
+	assert "${1}-${22}-${333}-${4444}-${55555}" == "1-22-333-4444-55555"
+	assert "a" + 1 + "b" + 2.5 + "c" + true + [1] == "a1b2.5ctrue[1]"
+}
+
+test "sort_ints: short, long, negative, in order, reversed" {
+	for n in [0, 1, 2, 3, 50, 99, 100, 101, 1000, 30000] {
+		xs := make([]int, 0)
+		x := n + 1
+		for i in 0..n {
+			x = lcg(x)
+			append(xs, x >> (i % 60))
+		}
+		total := sum(map(xs, v => v & 1023))
+		sort_ints(xs)
+		for i in 1..n { assert xs[i - 1] <= xs[i] }
+		assert sum(map(xs, v => v & 1023)) == total
+		sort_ints(xs)
+		for i in 1..n { assert xs[i - 1] <= xs[i] }
+	}
+	ys := make([]int, 0)
+	for i in 0..500 { append(ys, 250 - i) }
+	sort_ints(ys)
+	assert ys[0] == -249 && ys[499] == 250 && ys[249] == 0
+	zs := [5, -9223372036854775807 - 1, 9223372036854775807, 0, -1, 5]
+	for i in 0..100 { append(zs, i % 3 - 1) }
+	sort_ints(zs)
+	assert zs[0] == -9223372036854775807 - 1 && zs[len(zs) - 1] == 9223372036854775807 && zs[1] == -1
+}
+
+test "sort_by and sort keep the order of equal keys, at every size" {
+	for n in [5, 99, 100, 257, 5000] {
+		rows := make([]Row, 0)
+		x := n
+		for i in 0..n {
+			x = lcg(x)
+			append(rows, Row{key: (x >> 33) % 7 - 3, at: i})
+		}
+		by := rows[..]
+		sort_by(by, r => r.key)
+		cmp := rows[..]
+		sort(cmp, (a, b) => a.key < b.key)
+		for i in 1..n {
+			assert by[i - 1].key < by[i].key || (by[i - 1].key == by[i].key && by[i - 1].at < by[i].at)
+			assert cmp[i].at == by[i].at
+		}
+	}
+	words := ["pear", "Apple", "fig", "apple", "", "figs", "fig"]
+	sort_strs(words)
+	assert words == ["", "Apple", "apple", "fig", "fig", "figs", "pear"]
+	big := make([]str, 0)
+	for i in 0..3000 { append(big, "w${(i * 7919) % 3000}") }
+	sort_strs(big)
+	for i in 1..3000 { assert big[i - 1] < big[i] }
+	fl := [2.5, -1.0, 1e300, 0.0, -1e300, 2.25]
+	sort_by(fl, v => v)
+	assert fl == [-1e300, -1.0, 0.0, 2.25, 2.5, 1e300]
+}
+
+test "map: delete keeps the order of what is left, and the room is used again" {
+	m := make(map[int]int)
+	for i in 0..1000 { m[i] = i * 2 }
+	for i in 0..1000 {
+		if i % 3 != 0 { delete(m, i) }
+	}
+	assert len(m) == 334
+	ks := keys(m)
+	for i, k in ks { assert k == i * 3 && m[k] == i * 6 }
+	m[1] = 11
+	m[0] = 5
+	ks = keys(m)
+	assert ks[0] == 0 && ks[len(ks) - 1] == 1 && m[0] == 5 && len(m) == 335
+	delete(m, 77)
+	assert len(m) == 335 && !has(m, 2) && has(m, 999)
+	for k in keys(m) { delete(m, k) }
+	assert len(m) == 0 && keys(m) == []
+	m[4] = 4
+	assert str(m) == "{4: 4}"
+}
+
+test "map: many inserts and deletes of text keys match a list" {
+	m := make(map[str]int)
+	live := make([]str, 0)
+	x := 99
+	for step in 0..20000 {
+		x = lcg(x)
+		k := "key${(x >> 40) % 300}"
+		if (x >> 20) % 3 == 0 {
+			delete(m, k)
+			for i, l in live {
+				if l == k {
+					remove(live, i)
+					break
+				}
+			}
+		} else {
+			if !has(m, k) { append(live, k) }
+			m[k] = step
+		}
+		if step % 997 == 0 { assert keys(m) == live }
+	}
+	assert keys(m) == live && len(m) == len(live)
+	copy := make(map[str]int)
+	for k, v in m { copy[k] = v }
+	assert copy == m
+}
+
+test "map: a queue of a million keys stays small" {
+	m := make(map[int]int)
+	before := live_objects()
+	for i in 0..1000000 {
+		m[i] = i
+		if i >= 50 { delete(m, i - 50) }
+	}
+	assert len(m) == 50 && keys(m)[0] == 999950
+	assert live_objects() == before
+}

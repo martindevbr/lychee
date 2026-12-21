@@ -73,9 +73,9 @@ test "apply" {
 ## Rules
 
 - One statement per line, blocks in `{ }`, `//` comments. Top level: `fn struct enum const import extern test`. No globals, classes, exceptions or null.
-- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. `+= -= *= /=`. Fields left out of a struct literal are zero, empty or `none`.
+- `x := v` declares, `x = v` assigns (one per line, no `a, b = b, a`), `var x T = v` declares with a type. `+= -= *= /= %=`. Fields left out of a struct literal are zero, empty or `none`.
 - Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` (optional; not for int, float, bool) `chan T` and your structs and enums. Structs, enums, lists and maps are references: passing one does not copy it. Memory is freed automatically, except values that refer to each other in a cycle: link those by an index into a list.
-- Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& || !`. `+ - *` on int stop the program on overflow; `wrapping_add(a, b)` `wrapping_sub` `wrapping_mul` wrap around instead. `==` compares any two values of the same type by content. Text `+` anything joins. An int becomes a float automatically where a float is expected; the other way needs `int(x)`, `floor(x)` or `round(x)`.
+- Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& || !`. On int, `+ - *` stop the program on overflow (`wrapping_add(a, b)` `wrapping_sub` `wrapping_mul` wrap instead), `/` rounds toward zero and `%` takes the sign of the left side. No `~` (`x ^ -1`) and no `**`. `==` compares any two values of the same type by content. Text `+` anything joins. An int becomes a float where a float is expected; the other way needs `int(x)`, `floor(x)`, `ceil(x)` or `round(x)`. A function returns one value: for two, a struct or a list.
 - Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$ \x41`. `s[i]` is a byte, `'a'` is a byte value, `s[a..b]` `s[a..]` `s[..b]` are copies. Strings are immutable.
 - Control: `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for x in list { }`, `for i, x in list { }`, `for k, v in map { }`, `break`, `continue`. Conditions must be bool.
 - Lists and maps are shared: `append`, `remove` and element changes made inside a function are seen by the caller and by every variable holding the same list.
@@ -103,18 +103,19 @@ print(a, b) println(a, b)    any values
 len(x)                        str, list, map
 str(x) int(x) float(x) byte(x)
 parse_int(s) !int    parse_float(s) !float    sqrt(x) float
-min(a, b) max(a, b) abs(a)    ints
-floor(x) ceil(x) round(x) int    fmt(x, decimals) str    random(n) int
+min(a, b) max(a, b) abs(a)    ints or floats    min_of(xs) max_of(xs)
+floor(x) ceil(x) round(x) int    fmt(x, decimals) str    random(n) int    random_float()
 
 append(xs, v)   remove(xs, i)   contains(xs, v) bool
-make([]T, n)    [1, 2]    []    xs[i] = v    xs[a..b]
-sort_ints(xs)   sort_strs(xs)                 in place
+make([]T, n)    make([]T, n, value)    [1, 2]    []    xs[i] = v    xs[a..b]    xs[..] copy
+sort_ints(xs)   sort_strs(xs)   reverse(xs)   swap(xs, i, j)     in place
 sort(xs, (a, b) => a.age < b.age)   sort_by(xs, x => x.age)     in place, stable
-map(xs, f)   filter(xs, f)   fold(xs, init, (acc, x) => acc + x)   any(xs, f)   all(xs, f)   sum(ints)
+map(xs, f)   filter(xs, f)   fold(xs, init, (acc, x) => acc + x)   any(xs, f)   all(xs, f)   sum(numbers)
+bisect(sorted, v) int    first position whose element is not below v
 
 make(map[str]int)   m[k] = v   m[k]   m[k] or default   has(m, k)   delete(m, k)   keys(m) []K
 
-split(s, sep) []str   join(xs, sep) str   trim(s)   lower(s)   upper(s)   replace(s, old, new)
+split(s, sep) []str   join(xs, sep) str (any elements)   trim(s)   lower(s)   upper(s)   replace(s, old, new)
 find(s, sub) int      -1 if absent      find_from(s, sub, start)
 starts_with(s, p)   ends_with(s, p)   contains(s, sub)   chr(b) str   bytes(s) []byte
 repeat(s, n)   pad_left(s, width)   pad_right(s, width)
@@ -215,7 +216,11 @@ http_serve(8080, handle, web_setup()?)?   // web_serve(port, handle, app): one t
 
 HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`. Template `{{x}}` escapes for its place in the HTML.
 
-Other modules: `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/crypto`, `std/db`, `std/csv`, `std/regex`, `std/template`, `std/url`, `std/web`. `lychee summary std/math` lists the functions of a module.
+`import "std/math"`: `PI E pow(x, y) exp ln log2 log10 sin cos tan asin acos atan atan2(y, x) hypot` on floats; on ints `gcd lcm mod(a, m)` (never negative for m > 0) `ipow(b, e) isqrt pow_mod(b, e, m) inv_mod(a, m) is_prime choose(n, k) clamp(x, lo, hi)`.
+
+`import "std/heap"`: `h := Heap[int, str]{}` (key type, item type), `heap_push(h, key, item)`, `heap_pop(h)` gives the item with the smallest key, `heap_key(h)` that key, `heap_len(h)`. `import "std/deque"`: `d := Deque[int]{}`, `push_back push_front pop_back pop_front deque_len`.
+
+Other modules: `std/time`, `std/encoding`, `std/hash`, `std/crypto`, `std/db`, `std/csv`, `std/regex`, `std/template`, `std/url`, `std/web`. `lychee summary std/math` lists the functions of a module.
 
 `import "file.lych"` adds the public names of a file and of the files it imports. `import "file.lych" as f` gives them only as `f.name`, `f.Type{...}`, `f.Variant`, `f.decode[f.Row](t)`. Names starting with `_` stay in their file. A file's own names win; a name that two imports define is an error where it is used: import one with `as`. `x.f()` also finds `f` in the file of x's type.
 

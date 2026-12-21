@@ -472,9 +472,13 @@ fn px_expr_text(pr PxPr, e PxExpr) {
 			px_w(pr, " catch ${name} ")
 			px_block_text(pr, body)
 		}
-		ExMake(t, n) {
+		ExMake(t, n, fill) {
 			px_w(pr, "make(${px_type_text(t)}")
 			if x := n {
+				push(pr.buf, ", ")
+				px_expr_text(pr, x)
+			}
+			if x := fill {
 				push(pr.buf, ", ")
 				px_expr_text(pr, x)
 			}

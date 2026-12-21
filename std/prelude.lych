@@ -51,7 +51,20 @@ fn __alloc(n int) int {
 	b := __ld(slot)
 	if b != 0 {
 		__st(slot, __ld(b))
-		__fill(b, size, 0)
+		// The two header words are written below. A small block is cleared word by word,
+		// which costs less than starting a fill.
+		if size <= 64 {
+			__st(b + 16, 0)
+			__st(b + 24, 0)
+			if size == 64 {
+				__st(b + 32, 0)
+				__st(b + 40, 0)
+				__st(b + 48, 0)
+				__st(b + 56, 0)
+			}
+		} else {
+			__fill(b + 16, size - 16, 0)
+		}
 	} else {
 		b = __chunk(size)
 	}
@@ -161,7 +174,8 @@ fn __free(p int) {
 	} else if t == 2 {
 		keys := __ld(p + 8)
 		vals := __ld(p + 16)
-		for k in 0..__ld(p) {
+		// Holes left by delete hold 0, which __dec ignores.
+		for k in 0..__ld(p + 64) {
 			if __ld(p + 48) == 1 { __dec(__ld(keys + k * 8)) }
 			if __ld(p + 56) != 0 { __dec(__ld(vals + k * 8)) }
 		}
@@ -520,22 +534,27 @@ fn __mk(n int, es int, where str, tid int) int {
 }
 
 fn __itoa(n int) str {
-	if n == 0 { return "0" }
-	b := make([]byte, 20)
-	i := 20
-	neg := n < 0
-	while n != 0 {
-		d := n % 10
-		if d < 0 { d = 0 - d }
-		i -= 1
-		b[i] = byte(48 + d)
-		n = n / 10
+	// The digits come out of -|n|, which exists for every int.
+	v := n
+	if n > 0 { v = 0 - n }
+	d := 1
+	p := -10
+	while d < 19 && v <= p {
+		p = p * 10
+		d += 1
 	}
-	if neg {
-		i -= 1
-		b[i] = 45
+	if n < 0 { d += 1 }
+	r := __mk(d, 1, "", 0)
+	at := r + 24 + d
+	while v <= -10 {
+		q := v / 10
+		at -= 1
+		__stb(at, 48 + q * 10 - v)
+		v = q
 	}
-	return __substr(__as_str(b), i, 20, "")
+	__stb(at - 1, 48 - v)
+	if n < 0 { __stb(r + 24, 45) }
+	return __take_str(r)
 }
 
 fn __btoa(b bool) str {
@@ -543,13 +562,33 @@ fn __btoa(b bool) str {
 	return "false"
 }
 
+// Copies n bytes that do not overlap. Short runs go word by word: starting the machine's
+// block copy costs more than a few loads and stores.
+fn __move(d int, s int, n int) {
+	if n > 32 {
+		__copy(d, s, n)
+		return
+	}
+	if n >= 8 {
+		i := 0
+		while i + 8 <= n {
+			__st(d + i, __ld(s + i))
+			i += 8
+		}
+		// The last word again, wherever it falls.
+		__st(d + n - 8, __ld(s + n - 8))
+		return
+	}
+	for i in 0..n { __stb(d + i, __ldb(s + i)) }
+}
+
 fn __substr(s str, lo int, hi int, where str) str {
 	n := len(s)
 	if hi == 9223372036854775807 { hi = n }
 	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
-	r := make([]byte, hi - lo)
-	__copy(__addr(r) + 24, __buf(__addr(s)) + lo, hi - lo)
-	return __as_str(r)
+	r := __mk(hi - lo, 1, where, 0)
+	__move(r + 24, __buf(__addr(s)) + lo, hi - lo)
+	return __take_str(r)
 }
 
 fn __subslice(xs int, lo int, hi int, where str) int {
@@ -573,21 +612,40 @@ fn __subslicer(xs int, lo int, hi int, where str) int {
 fn __concat(a str, b str) str {
 	n := len(a)
 	m := len(b)
-	r := make([]byte, n + m)
-	__copy(__addr(r) + 24, __buf(__addr(a)), n)
-	__copy(__addr(r) + 24 + n, __buf(__addr(b)), m)
-	return __as_str(r)
+	r := __mk(n + m, 1, "", 0)
+	__move(r + 24, __buf(__addr(a)), n)
+	__move(r + 24 + n, __buf(__addr(b)), m)
+	return __take_str(r)
+}
+
+fn __concat3(a str, b str, c str) str {
+	n := len(a)
+	m := len(b)
+	k := len(c)
+	r := __mk(n + m + k, 1, "", 0)
+	__move(r + 24, __buf(__addr(a)), n)
+	__move(r + 24 + n, __buf(__addr(b)), m)
+	__move(r + 24 + n + m, __buf(__addr(c)), k)
+	return __take_str(r)
+}
+
+fn __concat4(a str, b str, c str, d str) str {
+	n := len(a)
+	m := len(b)
+	k := len(c)
+	j := len(d)
+	r := __mk(n + m + k + j, 1, "", 0)
+	__move(r + 24, __buf(__addr(a)), n)
+	__move(r + 24 + n, __buf(__addr(b)), m)
+	__move(r + 24 + n + m, __buf(__addr(c)), k)
+	__move(r + 24 + n + m + k, __buf(__addr(d)), j)
+	return __take_str(r)
 }
 
 fn __streq(a str, b str) bool {
 	n := len(a)
 	if n != len(b) { return false }
-	p := __buf(__addr(a))
-	q := __buf(__addr(b))
-	for i in 0..n {
-		if __ldb(p + i) != __ldb(q + i) { return false }
-	}
-	return true
+	return __memeq(__buf(__addr(a)), __buf(__addr(b)), n)
 }
 
 fn __bstr(b []byte) str {
@@ -666,8 +724,11 @@ fn __strcmp(a str, b str) int {
 	n := min(len(a), len(b))
 	p := __buf(__addr(a))
 	q := __buf(__addr(b))
-	for i in 0..n {
+	i := 0
+	while i + 8 <= n && __ld(p + i) == __ld(q + i) { i += 8 }
+	while i < n {
 		if __ldb(p + i) != __ldb(q + i) { return __ldb(p + i) - __ldb(q + i) }
+		i += 1
 	}
 	return len(a) - len(b)
 }
@@ -748,33 +809,190 @@ fn push(buf []byte, s str) []byte {
 	return buf
 }
 
-fn min(a int, b int) int {
+// The smaller of two ints, two floats or two texts.
+fn min[T](a T, b T) T {
 	if a < b { return a }
 	return b
 }
 
-fn max(a int, b int) int {
+fn max[T](a T, b T) T {
 	if a > b { return a }
 	return b
 }
 
-fn abs(a int) int {
-	if a < 0 { return 0 - a }
+// The size of an int or a float without its sign.
+fn abs[T](a T) T {
+	if a < 0 { return -a }
 	return a
 }
 
-// Index of the first sub at or after start, or -1.
+// Exchanges two elements of a list.
+fn swap[T](xs []T, i int, j int) {
+	t := xs[i]
+	xs[i] = xs[j]
+	xs[j] = t
+}
+
+// Puts the elements of a list in the opposite order, in place.
+fn reverse[T](xs []T) {
+	i := 0
+	j := len(xs) - 1
+	while i < j {
+		swap(xs, i, j)
+		i += 1
+		j -= 1
+	}
+}
+
+// The smallest element of a list of ints, floats or texts. The list must not be empty.
+fn min_of[T](xs []T) T {
+	m := xs[0]
+	for x in xs {
+		if x < m { m = x }
+	}
+	return m
+}
+
+fn max_of[T](xs []T) T {
+	m := xs[0]
+	for x in xs {
+		if x > m { m = x }
+	}
+	return m
+}
+
+// In a sorted list: the first position whose element is not smaller than v (len(xs) when
+// every element is smaller). v is in the list when that position holds it.
+fn bisect[T](xs []T, v T) int {
+	lo := 0
+	hi := len(xs)
+	while lo < hi {
+		mid := lo + (hi - lo) / 2
+		if xs[mid] < v {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo
+}
+
+// The first position from i up to n (not included) where the byte at p is c, or n.
+// Eight bytes are tested at a time: a word with c in every byte is taken off, and a byte
+// that became zero shows in the high bits.
+fn __find_byte(p int, i int, n int, c int) int {
+	pat := c * 72340172838076673
+	while i + 8 <= n {
+		x := __ld(p + i) ^ pat
+		if (x - 72340172838076673) & (x ^ -1) & -9187201950435737472 != 0 { break }
+		i += 8
+	}
+	while i < n && __ldb(p + i) != c { i += 1 }
+	return i
+}
+
+// Index of the first sub at or after start, or -1. The time is linear in the two lengths.
+// A long sub in a long text is searched from the end of the sub, which lets most of the
+// text be skipped (Horspool); when that wastes more comparisons than the text passed so
+// far, the search goes on with a method that never looks back (Knuth, Morris and Pratt).
 fn find_from(s str, sub str, start int) int {
 	n := len(s)
 	m := len(sub)
 	i := max(start, 0)
-	while i + m <= n {
-		j := 0
-		while j < m && s[i + j] == sub[j] { j += 1 }
-		if j == m { return i }
+	if i + m > n { return -1 }
+	if m == 0 { return i }
+	p := __buf(__addr(s))
+	q := __buf(__addr(sub))
+	return __find(p, n, q, m, i)
+}
+
+fn __find(p int, n int, q int, m int, i int) int {
+	c := __ldb(q)
+	if m == 1 {
+		i = __find_byte(p, i, n, c)
+		if i == n { return -1 }
+		return i
+	}
+	stop := n - m + 1
+	last := __ldb(q + m - 1)
+	if n - i < 48 {
+		while i < stop {
+			if __ldb(p + i) == c && __ldb(p + i + m - 1) == last {
+				j := 1
+				while j < m && __ldb(p + i + j) == __ldb(q + j) { j += 1 }
+				if j == m { return i }
+			}
+			i += 1
+		}
+		return -1
+	}
+	if m >= 4 { return __find_long(p, n, q, m, i) }
+	while true {
+		i = __find_byte(p, i, stop, c)
+		if i >= stop { return -1 }
+		if __ldb(p + i + m - 1) == last && (m == 2 || __ldb(p + i + 1) == __ldb(q + 1)) { return i }
 		i += 1
 	}
 	return -1
+}
+
+fn __find_long(p int, n int, q int, m int, i int) int {
+	// For each byte value: how far sub can move when that byte is under its last place.
+	tab := __raw(256)
+	__fill(tab, 256, min(m, 255))
+	for j in max(m - 255, 0)..m - 1 { __stb(tab + __ldb(q + j), m - 1 - j) }
+	last := __ldb(q + m - 1)
+	stop := n - m + 1
+	wasted := 0
+	from := i
+	found := -1
+	slow := false
+	while i < stop {
+		c := __ldb(p + i + m - 1)
+		if c == last {
+			j := 0
+			while j < m - 1 && __ldb(p + i + j) == __ldb(q + j) { j += 1 }
+			if j == m - 1 {
+				found = i
+				break
+			}
+			wasted += j + 1
+			if wasted > 2 * (i - from) + 64 {
+				slow = true
+				break
+			}
+		}
+		i += __ldb(tab + c)
+	}
+	__rawfree(tab)
+	if slow { return __find_kmp(p, n, q, m, i) }
+	return found
+}
+
+// The search that never looks back: `fall` says, for each length of sub matched, the longest
+// shorter match that is still alive when the next byte differs.
+fn __find_kmp(p int, n int, q int, m int, i int) int {
+	fall := __raw(m * 8)
+	k := 0
+	for j in 1..m {
+		while k > 0 && __ldb(q + j) != __ldb(q + k) { k = __ld(fall + (k - 1) * 8) }
+		if __ldb(q + j) == __ldb(q + k) { k += 1 }
+		__st(fall + j * 8, k)
+	}
+	k = 0
+	found := -1
+	while i < n {
+		c := __ldb(p + i)
+		while k > 0 && c != __ldb(q + k) { k = __ld(fall + (k - 1) * 8) }
+		if c == __ldb(q + k) { k += 1 }
+		i += 1
+		if k == m {
+			found = i - m
+			break
+		}
+	}
+	__rawfree(fall)
+	return found
 }
 
 fn find(s str, sub str) int {
@@ -783,41 +1001,56 @@ fn find(s str, sub str) int {
 
 fn starts_with(s str, p str) bool {
 	if len(p) > len(s) { return false }
-	for i in 0..len(p) {
-		if s[i] != p[i] { return false }
-	}
-	return true
+	return __memeq(__buf(__addr(s)), __buf(__addr(p)), len(p))
 }
 
 fn ends_with(s str, p str) bool {
 	d := len(s) - len(p)
 	if d < 0 { return false }
-	for i in 0..len(p) {
-		if s[d + i] != p[i] { return false }
-	}
-	return true
+	return __memeq(__buf(__addr(s)) + d, __buf(__addr(p)), len(p))
 }
 
 fn split(s str, sep str) []str {
 	out := make([]str, 0)
-	if len(sep) == 0 { return append(out, s) }
+	m := len(sep)
+	if m == 0 { return append(out, s) }
+	n := len(s)
 	start := 0
-	while true {
-		i := find_from(s, sep, start)
-		if i < 0 { break }
-		out = append(out, s[start..i])
-		start = i + len(sep)
+	if m == 1 {
+		p := __buf(__addr(s))
+		c := sep[0]
+		while true {
+			i := __find_byte(p, start, n, c)
+			if i == n { break }
+			append(out, __substr(s, start, i, ""))
+			start = i + 1
+		}
+	} else {
+		while true {
+			i := find_from(s, sep, start)
+			if i < 0 { break }
+			append(out, __substr(s, start, i, ""))
+			start = i + m
+		}
 	}
-	return append(out, s[start..])
+	return append(out, __substr(s, start, n, ""))
 }
 
-fn join(xs []str, sep str) str {
+// The text of each element with sep between them. The elements may be of any type.
+fn join[T](xs []T, sep str) str {
 	buf := make([]byte, 0)
 	for i, x in xs {
-		if i > 0 { buf = push(buf, sep) }
-		buf = push(buf, x)
+		if i > 0 { __pushs(buf, sep) }
+		__pushs(buf, "${x}")
 	}
 	return __as_str(buf)
+}
+
+// make([]T, n, v): a list of n elements, each of them v.
+fn __filled[T](n int, v T) []T {
+	out := make([]T, 0)
+	for i in 0..n { append(out, v) }
+	return out
 }
 
 fn __is_space(c int) bool {
@@ -847,20 +1080,39 @@ fn replace(s str, old str, new str) str {
 	return __as_str(buf)
 }
 
-fn lower(s str) str {
-	r := bytes(s)
-	for i, c in r {
-		if c >= 65 && c <= 90 { r[i] = byte(c + 32) }
+// A copy of s with the 26 letters from `first` on moved to the other case. Eight bytes at
+// a time: a byte is one of those letters when adding 128 - first carries into its high bit
+// and adding 128 - first - 26 does not, and the letters then lose or gain bit 32.
+fn __recase(s str, first int) str {
+	n := len(s)
+	p := __buf(__addr(s))
+	r := __mk(n, 1, "", 0)
+	d := r + 24
+	lo := (128 - first) * 72340172838076673
+	hi := (102 - first) * 72340172838076673
+	i := 0
+	while i + 8 <= n {
+		w := __ld(p + i)
+		low7 := w & 9187201950435737471
+		hit := ((low7 + lo) ^ (low7 + hi)) & (w ^ -1) & -9187201950435737472
+		__st(d + i, w ^ (hit >> 2) & 2314885530818453536)
+		i += 8
 	}
-	return __as_str(r)
+	while i < n {
+		c := __ldb(p + i)
+		if c >= first && c < first + 26 { c = c ^ 32 }
+		__stb(d + i, c)
+		i += 1
+	}
+	return __take_str(r)
+}
+
+fn lower(s str) str {
+	return __recase(s, 65)
 }
 
 fn upper(s str) str {
-	r := bytes(s)
-	for i, c in r {
-		if c >= 97 && c <= 122 { r[i] = byte(c - 32) }
-	}
-	return __as_str(r)
+	return __recase(s, 97)
 }
 
 fn parse_int(s str) !int {
@@ -886,40 +1138,101 @@ fn parse_int(s str) !int {
 	return 0 - v
 }
 
-// Sorts in place, ascending.
+// Sorts the n words at ka as ints, ascending, and moves the n words at pa with them when
+// pa is not 0. Equal keys keep their order. A radix sort: the keys are dealt into 256
+// piles by one byte at a time, from the lowest byte up, and a byte that is the same in
+// every key costs nothing. The time grows with n, not with n log n.
+fn __radix(ka int, pa int, n int) {
+	cnt := __raw(16384)
+	for i in 0..n {
+		k := __ld(ka + i * 8)
+		for b in 0..8 {
+			slot := cnt + b * 2048 + ((k >> (b * 8)) & 255) * 8
+			__st(slot, __ld(slot) + 1)
+		}
+	}
+	kb := __raw(n * 8)
+	pb := 0
+	if pa != 0 { pb = __raw(n * 8) }
+	sk := ka
+	dk := kb
+	sp := pa
+	dp := pb
+	for b in 0..8 {
+		base := cnt + b * 2048
+		shift := b * 8
+		if __ld(base + (__ld(sk) >> shift & 255) * 8) == n { continue }
+		// Each pile's count becomes the place where it starts. In the top byte the
+		// negative numbers (128 to 255) come first.
+		sum := 0
+		for v in 0..256 {
+			j := v
+			if b == 7 { j = v ^ 128 }
+			c := __ld(base + j * 8)
+			__st(base + j * 8, sum)
+			sum += c
+		}
+		if pa == 0 {
+			for i in 0..n {
+				k := __ld(sk + i * 8)
+				slot := base + (k >> shift & 255) * 8
+				d := __ld(slot)
+				__st(slot, d + 1)
+				__st(dk + d * 8, k)
+			}
+		} else {
+			for i in 0..n {
+				k := __ld(sk + i * 8)
+				slot := base + (k >> shift & 255) * 8
+				d := __ld(slot)
+				__st(slot, d + 1)
+				__st(dk + d * 8, k)
+				__st(dp + d * 8, __ld(sp + i * 8))
+			}
+		}
+		t := sk
+		sk = dk
+		dk = t
+		t = sp
+		sp = dp
+		dp = t
+	}
+	if sk != ka {
+		__copy(ka, sk, n * 8)
+		if pa != 0 { __copy(pa, sp, n * 8) }
+	}
+	__rawfree(cnt)
+	__rawfree(kb)
+	if pb != 0 { __rawfree(pb) }
+}
+
+// Sorts in place, ascending. A list already in order is only read; a short one is sorted
+// by insertion and a long one by radix.
 fn sort_ints(xs []int) {
 	n := len(xs)
-	gap := n / 2
-	while gap > 0 {
-		for i in gap..n {
-			v := xs[i]
-			j := i
-			while j >= gap && xs[j - gap] > v {
-				xs[j] = xs[j - gap]
-				j -= gap
-			}
-			xs[j] = v
+	a := __buf(__addr(xs))
+	i := 1
+	while i < n && __ld(a + i * 8 - 8) <= __ld(a + i * 8) { i += 1 }
+	if i >= n { return }
+	if n >= 100 {
+		__radix(a, 0, n)
+		return
+	}
+	while i < n {
+		v := __ld(a + i * 8)
+		j := i
+		while j > 0 && __ld(a + j * 8 - 8) > v {
+			__st(a + j * 8, __ld(a + j * 8 - 8))
+			j -= 1
 		}
-		gap = gap / 2
+		__st(a + j * 8, v)
+		i += 1
 	}
 }
 
 // Sorts in place by byte order.
 fn sort_strs(xs []str) {
-	n := len(xs)
-	gap := n / 2
-	while gap > 0 {
-		for i in gap..n {
-			v := xs[i]
-			j := i
-			while j >= gap && xs[j - gap] > v {
-				xs[j] = xs[j - gap]
-				j -= gap
-			}
-			xs[j] = v
-		}
-		gap = gap / 2
-	}
+	__msort(xs, (a, b) => a < b)
 }
 
 // ---- functions over lists ----
@@ -963,8 +1276,10 @@ fn all[T](xs []T, f fn(T) bool) bool {
 	return true
 }
 
-fn sum(xs []int) int {
-	s := 0
+// The sum of a list of ints or of floats.
+fn sum[T](xs []T) T {
+	zero := make([]T, 1)
+	s := zero[0]
 	for x in xs { s += x }
 	return s
 }
@@ -990,6 +1305,12 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 		for i in 0..n { __st(__word(pa, i), i) }
 	}
 	lo := 0
+	sorted := false
+	if __ints(ks) == 1 && n >= 100 {
+		__radix(ka, pa, n)
+		lo = n
+		sorted = true
+	}
 	while lo < n {
 		hi := min(lo + 16, n)
 		for i in lo..hi {
@@ -1010,6 +1331,7 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 	src := ks
 	dst := alt
 	width := 16
+	if sorted { width = n }
 	while width < n {
 		lo = 0
 		while lo < n {
@@ -1018,6 +1340,13 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 			a := lo
 			b := mid
 			k := lo
+			// Two runs already in order are copied as they are.
+			if mid < hi && !(src[mid] < src[mid - 1]) {
+				__copy(__word(kb, lo), __word(ka, lo), (hi - lo) * 8)
+				__copy(__word(pb, lo), __word(pa, lo), (hi - lo) * 8)
+				lo = hi
+				continue
+			}
 			while a < mid && b < hi {
 				if src[b] < src[a] {
 					__st(__word(kb, k), __ld(__word(ka, b)))
@@ -1094,6 +1423,12 @@ fn __msort[T](xs []T, before fn(T, T) bool) {
 			a := lo
 			b := mid
 			k := lo
+			// Two runs already in order are copied as they are.
+			if mid < hi && !before(src[mid], src[mid - 1]) {
+				__copy(eb + lo * 8, ea + lo * 8, (hi - lo) * 8)
+				lo = hi
+				continue
+			}
 			while a < mid && b < hi {
 				if before(src[b], src[a]) {
 					__st(eb + k * 8, __ld(ea + b * 8))
@@ -1120,10 +1455,27 @@ fn __msort[T](xs []T, before fn(T, T) bool) {
 }
 
 // ---- maps: insertion-ordered hash table ----
-// Header words: len, keys, vals, table, capacity, table capacity, key kind (0 int, 1 str).
+// Header words: len, keys, vals, table, capacity, table capacity, key kind (0 int, 1 str),
+// whether the values are references, used. The entries sit in two arrays in insertion
+// order; the table holds entry numbers plus one and is searched by linear probing, at most
+// half full. delete leaves a hole in the arrays (key and value 0) and takes the entry out of
+// the table, so it costs the same as a lookup: `used` counts entries and holes, `len` the
+// entries. The holes are squeezed out before anything walks the arrays and when they fill up.
+
+// Mixed into every hash. It differs from run to run, so nobody can prepare keys that all
+// land in the same place of the table.
+global __hseed int
+
+fn __hash_seed() int {
+	x := __wmul(__os_ticks() ^ __hp ^ (__sp() << 20), 6364136223846793005) + unix_time()
+	x = x ^ ((x >> 31) & 8589934591)
+	x = __wmul(x, -7046029254386353131)
+	return x | 1
+}
 
 fn __map_new(kind int, valref int) int {
-	m := __alloc(64)
+	if __hseed == 0 { __hseed = __hash_seed() }
+	m := __alloc(72)
 	__st(m + 8, __alloc(64))
 	__st(m + 16, __alloc(64))
 	__st(m + 24, __alloc(128))
@@ -1135,19 +1487,47 @@ fn __map_new(kind int, valref int) int {
 	return m
 }
 
+// Hash of the text at k: eight bytes at a time, each word multiplied in and folded.
+fn __str_hash(k int) int {
+	n := __ld(k)
+	p := __ld(k + 16)
+	h := __hseed ^ n * -7046029254386353131
+	i := 0
+	while i + 8 <= n {
+		h = (h ^ __ld(p + i)) * -7046029254386353131
+		h = h ^ ((h >> 32) & 4294967295)
+		i += 8
+	}
+	if i < n {
+		// The last bytes: the final word of the text when it has one, else byte by byte.
+		w := 0
+		if n >= 8 {
+			w = __ld(p + n - 8)
+		} else {
+			j := n
+			while j > 0 {
+				j -= 1
+				w = w << 8 | __ldb(p + j)
+			}
+		}
+		h = (h ^ w) * -7046029254386353131
+		h = h ^ ((h >> 32) & 4294967295)
+	}
+	h = h * 0xD6E8FEB86659FD93
+	return h ^ ((h >> 32) & 4294967295)
+}
+
 fn __map_hash(kind int, k int) int {
 	if kind == 0 {
-		x := __wmul(k, -7046029254386353131)
+		x := __wmul(k ^ __hseed, -7046029254386353131)
 		return x ^ (x >> 29)
 	}
-	h := -3750763034362895579
-	for c in __as_str(k) { h = __wmul(h ^ c, 1099511628211) }
-	return h ^ (h >> 29)
+	return __str_hash(k)
 }
 
 fn __map_keq(kind int, a int, b int) bool {
 	if kind == 0 { return a == b }
-	return __as_str(a) == __as_str(b)
+	return __ld(a) == __ld(b) && __memeq(__ld(a + 16), __ld(b + 16), __ld(a))
 }
 
 // Address of the value stored for k, or 0 when the key is absent. Int keys probe without
@@ -1157,7 +1537,7 @@ fn __map_slot(m int, k int) int {
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
 	keys := __ld(m + 8)
-	x := __wmul(k, -7046029254386353131)
+	x := __wmul(k ^ __hseed, -7046029254386353131)
 	i := (x ^ (x >> 29)) & mask
 	while true {
 		e := __ld(tab + i * 8)
@@ -1169,7 +1549,7 @@ fn __map_slot(m int, k int) int {
 
 // The same for str keys. Few values live across the comparison: the others are loaded again.
 fn __map_slot_s(m int, k int) int {
-	i := __map_hash(1, k) & (__ld(m + 40) - 1)
+	i := __str_hash(k) & (__ld(m + 40) - 1)
 	n := __ld(k)
 	while true {
 		e := __ld(__ld(m + 24) + i * 8)
@@ -1182,8 +1562,14 @@ fn __map_slot_s(m int, k int) int {
 
 // True when the n bytes at p and at q are the same.
 fn __memeq(p int, q int, n int) bool {
-	for i in 0..n {
+	i := 0
+	while i + 8 <= n {
+		if __ld(p + i) != __ld(q + i) { return false }
+		i += 8
+	}
+	while i < n {
 		if __ldb(p + i) != __ldb(q + i) { return false }
+		i += 1
 	}
 	return true
 }
@@ -1200,6 +1586,7 @@ fn __map_has(m int, k int) bool {
 	return __map_slot(m, k) != 0
 }
 
+// Builds a table of tcap places for a map without holes.
 fn __map_rehash(m int, tcap int) {
 	old := __ld(m + 24)
 	tab := __alloc(tcap * 8)
@@ -1216,6 +1603,42 @@ fn __map_rehash(m int, tcap int) {
 	__release(old)
 }
 
+// Squeezes the holes out of the arrays, keeping the order, and renumbers the table. No key
+// is hashed again.
+fn __map_compact(m int) {
+	used := __ld(m + 64)
+	if used == __ld(m) { return }
+	keys := __ld(m + 8)
+	vals := __ld(m + 16)
+	tab := __ld(m + 24)
+	tcap := __ld(m + 40)
+	// For each entry the table names: its new number plus one.
+	to := __raw(used * 8)
+	for i in 0..tcap {
+		e := __ld(tab + i * 8)
+		if e != 0 { __st(to + (e - 1) * 8, 1) }
+	}
+	w := 0
+	for e in 0..used {
+		if __ld(to + e * 8) != 0 {
+			__st(keys + w * 8, __ld(keys + e * 8))
+			__st(vals + w * 8, __ld(vals + e * 8))
+			w += 1
+			__st(to + e * 8, w)
+		}
+	}
+	for e in w..used {
+		__st(keys + e * 8, 0)
+		__st(vals + e * 8, 0)
+	}
+	for i in 0..tcap {
+		e := __ld(tab + i * 8)
+		if e != 0 { __st(tab + i * 8, __ld(to + (e - 1) * 8)) }
+	}
+	__rawfree(to)
+	__st(m + 64, w)
+}
+
 // The map takes its own references on the key and the value it stores.
 fn __map_set(m int, k int, v int) {
 	valref := __ld(m + 56)
@@ -1227,25 +1650,31 @@ fn __map_set(m int, k int, v int) {
 		if valref != 0 { __dec(old) }
 		return
 	}
-	n := __ld(m)
+	n := __ld(m + 64)
 	room := __ld(m + 32)
 	if n == room {
-		nk := __alloc(room * 16)
-		nv := __alloc(room * 16)
-		__copy(nk, __ld(m + 8), n * 8)
-		__copy(nv, __ld(m + 16), n * 8)
-		__release(__ld(m + 8))
-		__release(__ld(m + 16))
-		__st(m + 8, nk)
-		__st(m + 16, nv)
-		__st(m + 32, room * 2)
-		__map_rehash(m, room * 4)
+		// Full: with half of it holes, squeezing them out is enough. Else twice the room.
+		__map_compact(m)
+		n = __ld(m)
+		if n * 2 > room {
+			nk := __alloc(room * 16)
+			nv := __alloc(room * 16)
+			__copy(nk, __ld(m + 8), n * 8)
+			__copy(nv, __ld(m + 16), n * 8)
+			__release(__ld(m + 8))
+			__release(__ld(m + 16))
+			__st(m + 8, nk)
+			__st(m + 16, nv)
+			__st(m + 32, room * 2)
+			__map_rehash(m, room * 4)
+		}
 	}
 	if __ld(m + 48) == 1 { __inc(k) }
 	if valref != 0 { __inc(v) }
 	__st(__ld(m + 8) + n * 8, k)
 	__st(__ld(m + 16) + n * 8, v)
-	__st(m, n + 1)
+	__st(m, __ld(m) + 1)
+	__st(m + 64, n + 1)
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
 	i := __map_hash(__ld(m + 48), k) & mask
@@ -1254,23 +1683,53 @@ fn __map_set(m int, k int, v int) {
 }
 
 fn __map_del(m int, k int) {
-	p := __map_slot(m, k)
-	if p == 0 { return }
+	kind := __ld(m + 48)
+	mask := __ld(m + 40) - 1
+	tab := __ld(m + 24)
 	keys := __ld(m + 8)
+	i := __map_hash(kind, k) & mask
+	e := 0
+	while true {
+		e = __ld(tab + i * 8)
+		if e == 0 { return }
+		if __map_keq(kind, __ld(keys + (e - 1) * 8), k) { break }
+		i = (i + 1) & mask
+	}
+	e -= 1
 	vals := __ld(m + 16)
-	e := (p - vals) / 8
 	key := __ld(keys + e * 8)
-	val := __ld(p)
-	n := __ld(m)
-	__copy(keys + e * 8, keys + e * 8 + 8, (n - e - 1) * 8)
-	__copy(vals + e * 8, vals + e * 8 + 8, (n - e - 1) * 8)
-	__st(m, n - 1)
-	__map_rehash(m, __ld(m + 40))
-	if __ld(m + 48) == 1 { __dec(key) }
+	val := __ld(vals + e * 8)
+	__st(keys + e * 8, 0)
+	__st(vals + e * 8, 0)
+	// Close the gap in the table: an entry further along the same run moves back into it
+	// unless its own place lies after the gap.
+	j := i
+	while true {
+		j = (j + 1) & mask
+		e2 := __ld(tab + j * 8)
+		if e2 == 0 { break }
+		h := __map_hash(kind, __ld(keys + (e2 - 1) * 8)) & mask
+		stays := false
+		if i <= j {
+			stays = i < h && h <= j
+		} else {
+			stays = i < h || h <= j
+		}
+		if !stays {
+			__st(tab + i * 8, e2)
+			i = j
+		}
+	}
+	__st(tab + i * 8, 0)
+	n := __ld(m) - 1
+	__st(m, n)
+	if n == 0 { __st(m + 64, 0) }
+	if kind == 1 { __dec(key) }
 	if __ld(m + 56) != 0 { __dec(val) }
 }
 
 fn __map_keys(m int) int {
+	__map_compact(m)
 	n := __ld(m)
 	p := __mk(n, 8, "", 0)
 	__copy(p + 24, __ld(m + 8), n * 8)
@@ -1282,82 +1741,603 @@ fn __map_keys(m int) int {
 }
 
 // ---- floats ----
+// Text and floats convert exactly: str(x) is the fewest digits that read back as x, and
+// parse_float gives the float nearest to the text. Where 64 bits are not enough both use
+// big integers: lists of base 10^9 digits, least significant first.
 
-fn __ftoa(x float) str {
-	if x != x { return "nan" }
-	sign := ""
-	if x < 0.0 {
-		sign = "-"
-		x = 0.0 - x
+const __BN = 1000000000
+
+fn __dec_of(n int) []int {
+	out := make([]int, 0)
+	append(out, n % __BN)
+	n = n / __BN
+	while n > 0 {
+		append(out, n % __BN)
+		n = n / __BN
 	}
-	if x - x != 0.0 { return sign + "inf" }
-	e := 0
-	if x != 0.0 && (x >= 1000000000000000.0 || x < 0.0001) {
-		while x >= 10.0 {
-			x = x / 10.0
-			e += 1
-		}
-		while x < 1.0 {
-			x = x * 10.0
-			e -= 1
-		}
-	}
-	whole := int(x)
-	frac := int((x - float(whole)) * 1000000.0 + 0.5)
-	if frac >= 1000000 {
-		whole += 1
-		frac -= 1000000
-	}
-	digits := str(frac)
-	while len(digits) < 6 { digits = "0" + digits }
-	n := 6
-	while n > 1 && digits[n - 1] == '0' { n -= 1 }
-	out := "${sign}${whole}.${digits[..n]}"
-	if e != 0 { out = "${out}e${e}" }
 	return out
 }
 
-fn parse_float(s str) !float {
-	n := len(s)
+fn __dec_copy(a []int) []int {
+	return a[..]
+}
+
+// a = a * k, for 0 <= k <= 10^9.
+fn __dec_mul(a []int, k int) {
+	carry := 0
+	for i in 0..len(a) {
+		t := a[i] * k + carry
+		a[i] = t % __BN
+		carry = t / __BN
+	}
+	while carry > 0 {
+		append(a, carry % __BN)
+		carry = carry / __BN
+	}
+}
+
+fn __dec_mul_pow2(a []int, e int) {
+	while e >= 29 {
+		__dec_mul(a, 536870912)
+		e -= 29
+	}
+	if e > 0 { __dec_mul(a, 1 << e) }
+}
+
+fn __dec_mul_pow5(a []int, e int) {
+	while e >= 12 {
+		__dec_mul(a, 244140625)
+		e -= 12
+	}
+	k := 1
+	for i in 0..e { k = k * 5 }
+	if k > 1 { __dec_mul(a, k) }
+}
+
+fn __dec_mul_pow10(a []int, e int) {
+	while e >= 9 {
+		__dec_mul(a, __BN)
+		e -= 9
+	}
+	k := 1
+	for i in 0..e { k = k * 10 }
+	if k > 1 { __dec_mul(a, k) }
+}
+
+fn __dec_top(a []int) int {
+	n := len(a)
+	while n > 0 && a[n - 1] == 0 { n -= 1 }
+	return n
+}
+
+fn __dec_cmp(a []int, b []int) int {
+	na := __dec_top(a)
+	nb := __dec_top(b)
+	if na != nb {
+		if na < nb { return -1 }
+		return 1
+	}
+	i := na - 1
+	while i >= 0 {
+		if a[i] != b[i] {
+			if a[i] < b[i] { return -1 }
+			return 1
+		}
+		i -= 1
+	}
+	return 0
+}
+
+// The sign of a + b - c.
+fn __dec_cmp_sum(a []int, b []int, c []int) int {
+	n := max(max(len(a), len(b)), len(c))
+	res := 0
+	carry := 0
+	for i in 0..n {
+		t := carry
+		if i < len(a) { t += a[i] }
+		if i < len(b) { t += b[i] }
+		carry = 0
+		if t >= __BN {
+			t -= __BN
+			carry = 1
+		}
+		ci := 0
+		if i < len(c) { ci = c[i] }
+		if t < ci { res = -1 }
+		if t > ci { res = 1 }
+	}
+	if carry > 0 { return 1 }
+	return res
+}
+
+fn __dec_add(a []int, b []int) []int {
+	out := make([]int, 0)
+	carry := 0
 	i := 0
+	while i < len(a) || i < len(b) || carry > 0 {
+		t := carry
+		if i < len(a) { t += a[i] }
+		if i < len(b) { t += b[i] }
+		append(out, t % __BN)
+		carry = t / __BN
+		i += 1
+	}
+	return out
+}
+
+// a = a - b, for a >= b.
+fn __dec_sub(a []int, b []int) {
+	borrow := 0
+	for i in 0..len(a) {
+		t := a[i] - borrow
+		if i < len(b) { t -= b[i] }
+		borrow = 0
+		if t < 0 {
+			t += __BN
+			borrow = 1
+		}
+		a[i] = t
+	}
+}
+
+// Appends the decimal digits of a, without leading zeros ("0" for zero).
+fn __dec_text(a []int, out []byte) {
+	n := __dec_top(a)
+	if n == 0 {
+		append(out, '0')
+		return
+	}
+	__pushs(out, __itoa(a[n - 1]))
+	i := n - 2
+	while i >= 0 {
+		s := __itoa(a[i])
+		for z in len(s)..9 { append(out, '0') }
+		__pushs(out, s)
+		i -= 1
+	}
+}
+
+fn __pow10(k int) float {
+	p := 1.0
+	while k > 22 {
+		p = p * 10000000000000000000000.0
+		k -= 22
+	}
+	for i in 0..k { p = p * 10.0 }
+	return p
+}
+
+// Appends the digits of n > 0 without its trailing zeros. Returns how many digits n has.
+fn __int_digits(n int, digits []byte) int {
+	s := __itoa(n)
+	k := len(s)
+	e := k
+	while e > 1 && s[e - 1] == '0' { e -= 1 }
+	for i in 0..e { append(digits, s[i]) }
+	return k
+}
+
+// The fewest digits that read back as x, for a finite x > 0, appended to `digits`. Returns
+// k, where x is 0.<digits> * 10^k. Of several shortest texts it gives the nearest to x.
+fn __float_digits(x float, digits []byte) int {
+	bits := __float_bits(x)
+	be := (bits >> 52) & 2047
+	f := bits & 4503599627370495
+	e := -1074
+	if be > 0 {
+		f = f | 4503599627370496
+		e = be - 1075
+	}
+	even := f % 2 == 0
+	if x < 1000000000000000.0 {
+		// Small whole numbers, the common case, need no big integers.
+		w := int(x)
+		if float(w) == x { return __int_digits(w, digits) }
+	}
+	if e < 0 && e >= -58 && f != 4503599627370496 && f & ((1 << (0 - e)) - 1) != 0 {
+		// From 1/64 up to 2^53 the whole work fits in 64 bits. x is f / 2^sh: the digits
+		// before the point are those of a whole number, and each digit after it comes out
+		// of the fraction multiplied by ten. `gap` is half the distance to the next float,
+		// in the same units: the digits stop as soon as what is left is inside that gap.
+		sh := 1 - e
+		whole := f >> (sh - 1)
+		k := 0
+		if whole > 0 {
+			t := __itoa(whole)
+			__pushs(digits, t)
+			k = len(t)
+		}
+		one := 1 << sh
+		rest := (f & ((one >> 1) - 1)) * 2
+		gap := 1
+		while true {
+			rest = rest * 10
+			gap = gap * 10
+			d := rest >> sh
+			rest = rest & (one - 1)
+			low := rest < gap || (even && rest == gap)
+			high := rest + gap > one || (even && rest + gap == one)
+			if !low && !high {
+				if d == 0 && len(digits) == 0 {
+					k -= 1
+				} else {
+					append(digits, byte(48 + d))
+				}
+				continue
+			}
+			if low && high {
+				if rest * 2 > one || (rest * 2 == one && d % 2 == 1) { d += 1 }
+			} else if high {
+				d += 1
+			}
+			append(digits, byte(48 + d))
+			break
+		}
+		return k
+	}
+	if x < 0.015625 && x >= 0.000001 {
+		// Few decimals, like 0.001: the fewest decimals d for which m / 10^d gives back x,
+		// with both exact as floats, so the division is correctly rounded.
+		p := 1.0
+		for d in 1..17 {
+			p = p * 10.0
+			y := x * p
+			if y >= 1000000000000000.0 { break }
+			m := int(y + 0.5)
+			if float(m) / p == x { return __int_digits(m, digits) - d }
+		}
+	}
+	// x = r/s, and the halfway points to the neighbouring floats are (r - mm)/s and (r + mp)/s.
+	r := __dec_of(f)
+	s := __dec_of(1)
+	mp := __dec_of(1)
+	mm := __dec_of(1)
+	if e >= 0 {
+		if f != 4503599627370496 {
+			__dec_mul_pow2(r, e + 1)
+			s = __dec_of(2)
+			__dec_mul_pow2(mp, e)
+			__dec_mul_pow2(mm, e)
+		} else {
+			__dec_mul_pow2(r, e + 2)
+			s = __dec_of(4)
+			__dec_mul_pow2(mp, e + 1)
+			__dec_mul_pow2(mm, e)
+		}
+	} else if be <= 1 || f != 4503599627370496 {
+		__dec_mul(r, 2)
+		__dec_mul_pow2(s, 1 - e)
+	} else {
+		__dec_mul(r, 4)
+		__dec_mul_pow2(s, 2 - e)
+		mp = __dec_of(2)
+	}
+	// k such that x < 10^k, estimated with floats and then made exact.
+	k := 0
+	y := x
+	while y >= 10000000000.0 {
+		y = y / 10000000000.0
+		k += 10
+	}
+	while y >= 10.0 {
+		y = y / 10.0
+		k += 1
+	}
+	while y < 0.0000000001 {
+		y = y * 10000000000.0
+		k -= 10
+	}
+	while y < 1.0 {
+		y = y * 10.0
+		k -= 1
+	}
+	k += 1
+	if k >= 0 {
+		__dec_mul_pow10(s, k)
+	} else {
+		__dec_mul_pow10(r, 0 - k)
+		__dec_mul_pow10(mp, 0 - k)
+		__dec_mul_pow10(mm, 0 - k)
+	}
+	while true {
+		c := __dec_cmp_sum(r, mp, s)
+		if c > 0 || (c == 0 && even) {
+			__dec_mul(s, 10)
+			k += 1
+			continue
+		}
+		t := __dec_add(r, mp)
+		__dec_mul(t, 10)
+		c = __dec_cmp(t, s)
+		if c < 0 || (c == 0 && !even) {
+			__dec_mul(r, 10)
+			__dec_mul(mp, 10)
+			__dec_mul(mm, 10)
+			k -= 1
+			continue
+		}
+		break
+	}
+	while true {
+		__dec_mul(r, 10)
+		__dec_mul(mp, 10)
+		__dec_mul(mm, 10)
+		d := 0
+		while __dec_cmp(r, s) >= 0 {
+			__dec_sub(r, s)
+			d += 1
+		}
+		cl := __dec_cmp(r, mm)
+		low := cl < 0 || (cl == 0 && even)
+		ch := __dec_cmp_sum(r, mp, s)
+		high := ch > 0 || (ch == 0 && even)
+		if !low && !high {
+			append(digits, byte(48 + d))
+			continue
+		}
+		if low && high {
+			c := __dec_cmp_sum(r, r, s)
+			if c > 0 || (c == 0 && d % 2 == 1) { d += 1 }
+		} else if high {
+			d += 1
+		}
+		append(digits, byte(48 + d))
+		break
+	}
+	return k
+}
+
+// str(x): the shortest text that reads back as x. Plain decimals from 0.0001 up to 10^15,
+// an exponent outside that; always with a decimal point, so the text is a float literal.
+fn __ftoa(x float) str {
+	if x != x { return "nan" }
+	out := make([]byte, 0)
+	if __float_bits(x) < 0 {
+		append(out, '-')
+		x = 0.0 - x
+	}
+	if x - x != 0.0 {
+		__pushs(out, "inf")
+		return __as_str(out)
+	}
+	if x == 0.0 {
+		__pushs(out, "0.0")
+		return __as_str(out)
+	}
+	digits := make([]byte, 0)
+	k := __float_digits(x, digits)
+	n := len(digits)
+	if k > 15 || k < -3 {
+		append(out, digits[0])
+		append(out, '.')
+		if n == 1 { append(out, '0') }
+		for i in 1..n { append(out, digits[i]) }
+		append(out, 'e')
+		__pushs(out, __itoa(k - 1))
+	} else if k <= 0 {
+		__pushs(out, "0.")
+		for i in k..0 { append(out, '0') }
+		__pushs(out, __as_str(digits))
+	} else if n <= k {
+		__pushs(out, __as_str(digits))
+		for i in n..k { append(out, '0') }
+		__pushs(out, ".0")
+	} else {
+		for i in 0..k { append(out, digits[i]) }
+		append(out, '.')
+		for i in k..n { append(out, digits[i]) }
+	}
+	return __as_str(out)
+}
+
+// The error of the float product p = a * b: a * b - p exactly (Dekker). The factors are
+// cut in two halves whose products need no rounding.
+fn __mul_err(a float, b float, p float) float {
+	c := 134217729.0 * a
+	ah := c - (c - a)
+	al := a - ah
+	c = 134217729.0 * b
+	bh := c - (c - b)
+	bl := b - bh
+	return ah * bh - p + ah * bl + al * bh + al * bl
+}
+
+// digits * 10^exp as the nearest float (ties to even), where digits has no leading zeros.
+// Too large gives inf.
+fn __digits_float(digits []byte, exp int) float {
+	n := len(digits)
+	while n > 0 && digits[n - 1] == '0' {
+		n -= 1
+		exp += 1
+	}
+	if n == 0 { return 0.0 }
+	if n + exp > 310 { return __as_float(9218868437227405312) }
+	if n + exp < -330 { return 0.0 }
+	m := 0
+	k := min(n, 18)
+	for j in 0..k { m = m * 10 + (digits[j] - 48) }
+	if n <= 15 && exp >= -22 && exp <= 22 {
+		if exp >= 0 { return float(m) * __pow10(exp) }
+		return float(m) / __pow10(0 - exp)
+	}
+	if n <= 18 && exp >= -22 && exp <= 22 {
+		// Up to 18 digits and a small power of ten: m * 10^exp or m / 10^-exp in floats of
+		// double length (a float and the error of its rounding), which is more than enough
+		// to round correctly unless the exact value lies almost on a halfway point.
+		if exp == 0 { return float(m) }
+		mh := float(m)
+		ml := float(m - int(mh))
+		d := __pow10(abs(exp))
+		q := 0.0
+		lo := 0.0
+		if exp > 0 {
+			q = mh * d
+			lo = __mul_err(mh, d, q) + ml * d
+		} else {
+			q = mh / d
+			lo = (mh - q * d - __mul_err(q, d, q * d) + ml) / d
+		}
+		z := q + lo
+		err := q - z + lo
+		if err < 0.0 { err = -err }
+		zb := __float_bits(z)
+		half := __as_float(((zb >> 52) - 53) << 52)
+		away := err - half
+		if away < 0.0 { away = -away }
+		if zb & 4503599627370495 != 0 && away > half * 0.000000000001 { return z }
+	}
+	// An estimate, then corrected one step at a time against the exact value.
+	e2 := exp + n - k
+	z := float(m)
+	if e2 >= 0 {
+		z = z * __pow10(e2)
+	} else if e2 > -300 {
+		z = z / __pow10(0 - e2)
+	} else {
+		z = z / __pow10(300) / __pow10(0 - e2 - 300)
+	}
+	if z - z != 0.0 { z = 1.7976931348623157e308 }
+	big := make([]int, 0)
+	j := n
+	while j > 0 {
+		s := max(j - 9, 0)
+		v := 0
+		for q in s..j { v = v * 10 + (digits[q] - 48) }
+		append(big, v)
+		j = s
+	}
+	bits := __float_bits(z)
+	for round in 0..200 {
+		be := (bits >> 52) & 2047
+		if be == 2047 { return __as_float(bits) }
+		mz := bits & 4503599627370495
+		ez := -1074
+		if be > 0 {
+			mz = mz | 4503599627370496
+			ez = be - 1075
+		}
+		// Compares the exact value with the halfway point to the next float up.
+		c := __dec_cmp_mid(big, exp, 2 * mz + 1, ez - 1)
+		if c > 0 || (c == 0 && mz % 2 == 1) {
+			bits += 1
+			continue
+		}
+		if bits == 0 { break }
+		lc := 0
+		if mz == 4503599627370496 && be > 1 {
+			lc = __dec_cmp_mid(big, exp, 4 * mz - 1, ez - 2)
+		} else {
+			lc = __dec_cmp_mid(big, exp, 2 * mz - 1, ez - 1)
+		}
+		if lc < 0 || (lc == 0 && mz % 2 == 1) {
+			bits -= 1
+			continue
+		}
+		break
+	}
+	return __as_float(bits)
+}
+
+// The sign of digits * 10^exp - m * 2^e.
+fn __dec_cmp_mid(digits []int, exp int, m int, e int) int {
+	left := __dec_copy(digits)
+	right := __dec_of(m)
+	if exp >= 0 {
+		__dec_mul_pow10(left, exp)
+	} else {
+		__dec_mul_pow10(right, 0 - exp)
+	}
+	if e >= 0 {
+		__dec_mul_pow2(right, e)
+	} else {
+		__dec_mul_pow2(left, 0 - e)
+	}
+	return __dec_cmp(left, right)
+}
+
+// The number text[a..b] as the nearest float: digits with an optional point and an optional
+// exponent. `strict` is the JSON form: no `+`, digits on both sides of the point, no inf or
+// nan. Fails with an empty message when the text is not a number.
+fn __float_scan(text str, a int, b int, strict bool) !float {
+	i := a
 	neg := false
-	if n > 0 && s[0] == '-' {
-		neg = true
-		i = 1
-	}
-	v := 0.0
-	digits := 0
-	while i < n && s[i] >= '0' && s[i] <= '9' {
-		v = v * 10.0 + float(s[i] - 48)
+	if i < b && (text[i] == '-' || (text[i] == '+' && !strict)) {
+		neg = text[i] == '-'
 		i += 1
-		digits += 1
 	}
-	if i < n && s[i] == '.' {
+	if !strict && b - i == 3 {
+		if text[i] == 'i' && text[i + 1] == 'n' && text[i + 2] == 'f' {
+			if neg { return __as_float(-4503599627370496) }
+			return __as_float(9218868437227405312)
+		}
+		if text[i] == 'n' && text[i + 1] == 'a' && text[i + 2] == 'n' { return __as_float(9221120237041090560) }
+	}
+	// More digits than these cannot change the result, beyond not being all zeros.
+	digits := make([]byte, 0)
+	exp := 0
+	seen := 0
+	more := false
+	while i < b && text[i] >= '0' && text[i] <= '9' {
+		if len(digits) >= 800 {
+			exp += 1
+			if text[i] != '0' { more = true }
+		} else if len(digits) > 0 || text[i] != '0' {
+			append(digits, text[i])
+		}
 		i += 1
-		scale := 0.1
-		while i < n && s[i] >= '0' && s[i] <= '9' {
-			v = v + float(s[i] - 48) * scale
-			scale = scale / 10.0
+		seen += 1
+	}
+	if strict && seen == 0 { fail "" }
+	if i < b && text[i] == '.' {
+		i += 1
+		fs := i
+		while i < b && text[i] >= '0' && text[i] <= '9' {
+			if len(digits) >= 800 {
+				if text[i] != '0' { more = true }
+			} else {
+				if len(digits) > 0 || text[i] != '0' { append(digits, text[i]) }
+				exp -= 1
+			}
 			i += 1
-			digits += 1
+			seen += 1
 		}
+		if strict && i == fs { fail "" }
 	}
-	if digits == 0 { fail "not a number: '${s}'" }
-	if i < n && (s[i] == 'e' || s[i] == 'E') {
-		ex := parse_int(s[i + 1..])?
-		while ex > 0 {
-			v = v * 10.0
-			ex -= 1
+	if seen == 0 { fail "" }
+	if i < b && (text[i] == 'e' || text[i] == 'E') {
+		i += 1
+		eneg := false
+		if i < b && (text[i] == '+' || text[i] == '-') {
+			eneg = text[i] == '-'
+			i += 1
 		}
-		while ex < 0 {
-			v = v / 10.0
-			ex += 1
+		es := i
+		ev := 0
+		while i < b && text[i] >= '0' && text[i] <= '9' {
+			if ev < 100000 { ev = ev * 10 + (text[i] - 48) }
+			i += 1
 		}
-		i = n
+		if i == es { fail "" }
+		if eneg { ev = 0 - ev }
+		exp += ev
 	}
-	if i != n { fail "not a number: '${s}'" }
-	if neg { return 0.0 - v }
-	return v
+	if i != b { fail "" }
+	if more {
+		append(digits, '1')
+		exp -= 1
+	}
+	x := __digits_float(digits, exp)
+	if neg { return -x }
+	return x
+}
+
+// The float nearest to the text: "12", "-1.5", ".5", "1e-9", "+2.5E3", "inf", "-inf", "nan".
+// A number too large for a float is inf.
+fn parse_float(s str) !float {
+	return __float_scan(s, 0, len(s), false) catch e {
+		fail "not a number: '${s}'"
+	}
 }
 
 // ---- text form of any value, for print and interpolation ----
@@ -1409,6 +2389,7 @@ fn __show(v int, d str, i int, defs str) str {
 		return "[${join(parts, ", ")}]"
 	}
 	if c == '{' {
+		__map_compact(v)
 		keys := __ld(v + 8)
 		vals := __ld(v + 16)
 		for k in 0..__ld(v) {
@@ -1476,6 +2457,7 @@ fn __eq(a int, b int, d str, i int, defs str) bool {
 	if c == '{' {
 		n := __ld(a)
 		if n != __ld(b) { return false }
+		__map_compact(a)
 		keys := __ld(a + 8)
 		vals := __ld(a + 16)
 		for k in 0..n {
@@ -1588,18 +2570,42 @@ fn sleep(ms int) {
 	__os_sleep(ms)
 }
 
-// A pseudo-random int from 0 to n-1. Not for cryptography.
-fn random(n int) int {
-	if n <= 0 { return 0 }
-	if __seed == 0 { __seed = __wadd(__wmul(__os_ticks() + unix_time(), 6364136223846793005), 1442695040888963407) }
+// The next 64 pseudo-random bits (xorshift64*). The first call takes a starting point
+// that differs from run to run and from thread to thread.
+fn __random_bits() int {
+	if __seed == 0 { __seed = __hash_seed() }
 	x := __seed
 	x = x ^ (x << 13)
 	x = x ^ ((x >> 7) & 0x01FFFFFFFFFFFFFF)
 	x = x ^ (x << 17)
 	__seed = x
-	r := x % n
-	if r < 0 { r += n }
-	return r
+	return __wmul(x, 2685821657736338717)
+}
+
+// A pseudo-random int from 0 to n-1, each as likely as the others. Not for cryptography.
+fn random(n int) int {
+	if n <= 0 { return 0 }
+	while true {
+		v := (__random_bits() >> 1) & 9223372036854775807
+		r := v % n
+		// The values past the last whole multiple of n would favour the small results.
+		if v - r <= 9223372036854775807 - (n - 1) { return r }
+	}
+	return 0
+}
+
+// A pseudo-random float from 0.0 up to, not including, 1.0.
+fn random_float() float {
+	return float((__random_bits() >> 11) & 9007199254740991) / 9007199254740992.0
+}
+
+// Starts random() and random_float() again from a known point: the same seed gives the
+// same numbers, in this thread.
+fn random_seed(seed int) {
+	x := __wmul(seed ^ 6364136223846793005, -7046029254386353131)
+	x = x ^ ((x >> 32) & 4294967295)
+	if x == 0 { x = 1 }
+	__seed = x
 }
 
 // Value of an environment variable, or none.
@@ -1621,30 +2627,107 @@ fn ceil(x float) int {
 	return i
 }
 
+// The nearest int; a half goes away from zero: round(2.5) is 3 and round(-2.5) is -3.
 fn round(x float) int {
-	return floor(x + 0.5)
+	i := int(x)
+	d := x - float(i)
+	if d >= 0.5 { return i + 1 }
+	if d <= -0.5 { return i - 1 }
+	return i
 }
 
-// A float with a fixed number of decimals: fmt(3.14159, 2) is "3.14".
+// A float with a fixed number of decimals: fmt(3.14159, 2) is "3.14". The exact value of x
+// is rounded to the nearest; a tie goes away from zero, so fmt(0.125, 2) is "0.13".
 fn fmt(x float, decimals int) str {
-	scale := 1
-	for i in 0..decimals { scale = scale * 10 }
+	if x != x || x - x != 0.0 { return str(x) }
+	d := max(decimals, 0)
 	neg := x < 0.0
-	if neg { x = 0.0 - x }
-	// Too large for fixed decimals in 64 bits: fall back to the general form.
-	if x * float(scale) > 9000000000000000000.0 {
-		if neg { return "-" + str(x) }
-		return str(x)
+	if neg { x = -x }
+	// t: the digits of x * 10^d rounded to a whole number.
+	t := make([]byte, 0)
+	done := false
+	if d <= 15 {
+		// Float arithmetic decides when x * 10^d is not close to a tie.
+		y := x * __pow10(d)
+		if y < 4503599627370496.0 {
+			w := int(y)
+			fr := y - float(w)
+			gap := fr - 0.5
+			if gap < 0.0 { gap = -gap }
+			if gap > y * 0.000000000000001 {
+				if fr > 0.5 { w += 1 }
+				__pushs(t, __itoa(w))
+				done = true
+			}
+		}
 	}
-	v := int(x * float(scale) + 0.5)
-	out := str(v / scale)
-	if decimals > 0 {
-		frac := str(v % scale)
-		while len(frac) < decimals { frac = "0" + frac }
-		out = "${out}.${frac}"
+	if !done { t = __fmt_exact(x, d) }
+	nonzero := false
+	for c in t {
+		if c != '0' { nonzero = true }
 	}
-	if neg && v != 0 { out = "-" + out }
-	return out
+	out := make([]byte, 0)
+	if neg && nonzero { append(out, '-') }
+	n := len(t)
+	// The digits before the point: all but the last d, or a zero.
+	if n <= d { append(out, '0') }
+	for i in 0..n - d { append(out, t[i]) }
+	if d > 0 {
+		append(out, '.')
+		for i in n..d { append(out, '0') }
+		for i in max(n - d, 0)..n { append(out, t[i]) }
+	}
+	return __as_str(out)
+}
+
+// The digits of x * 10^d rounded to a whole number, a tie going up, for a finite x >= 0.
+fn __fmt_exact(x float, d int) []byte {
+	bits := __float_bits(x)
+	be := (bits >> 52) & 2047
+	f := bits & 4503599627370495
+	e := -1074
+	if be > 0 {
+		f = f | 4503599627370496
+		e = be - 1075
+	}
+	t := make([]byte, 0)
+	if f == 0 { return t }
+	while e < 0 && f % 2 == 0 {
+		f = f / 2
+		e += 1
+	}
+	// x is f * 2^e. With e < 0 that is f * 5^-e / 10^-e: a whole number with s = -e decimals.
+	big := __dec_of(f)
+	s := 0
+	if e >= 0 {
+		__dec_mul_pow2(big, e)
+	} else {
+		s = 0 - e
+		__dec_mul_pow5(big, s)
+	}
+	__dec_text(big, t)
+	if s <= d {
+		for i in s..d { append(t, '0') }
+		return t
+	}
+	keep := len(t) - (s - d)
+	if keep < 0 { return make([]byte, 0) }
+	up := t[keep] >= '5'
+	u := t[..keep]
+	if !up { return u }
+	j := keep - 1
+	while j >= 0 && u[j] == '9' {
+		u[j] = '0'
+		j -= 1
+	}
+	if j >= 0 {
+		u[j] = byte(u[j] + 1)
+		return u
+	}
+	v := make([]byte, 0)
+	append(v, '1')
+	__pushs(v, __as_str(u))
+	return v
 }
 
 fn repeat(s str, n int) str {
@@ -1988,6 +3071,7 @@ fn __pack(v int, d int) {
 	}
 	// {: length, then key and value of each entry in order
 	if c == 123 {
+		__map_compact(v)
 		n := __ld(v)
 		__pk8(n)
 		for k in 0..n {

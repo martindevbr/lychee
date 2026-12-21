@@ -429,9 +429,50 @@ A list is one object for as long as it lives. `append(xs, v)`, `remove(xs, i)`, 
 
 `for x in xs` visits the positions the list had when the loop began: elements appended during the loop are not visited, and the loop stops early if the list becomes shorter than the position reached. The function given to `sort` must not change the list.
 
-## Numbers (0.7)
+## Numbers
 
-An int value becomes a float automatically wherever a float is expected: in arithmetic and comparisons with a float, as an argument, in an assignment, in a return. Going from float to int is always explicit, with `int(x)` (drops the fraction), `floor(x)`, `ceil(x)` or `round(x)`. Float constants are allowed: `const RATE = 0.25`. A list literal of small numbers is a `[]byte` where one is expected: `hex_encode([0, 255])`.
+The exact rules. `tests/numbers.lych` holds one test for each, and `tests/tools/difftest.py` compares random expressions and programs with a Python model of these rules.
+
+**int** is a 64-bit signed whole number, from -9223372036854775808 to 9223372036854775807. The smallest one cannot be written as a literal: write `-9223372036854775807 - 1`. Hex literals fill the 64 bits, so `0xFFFFFFFFFFFFFFFF` is -1. Digits may be grouped with `_`.
+
+| Operation | Result |
+|---|---|
+| `a + b` `a - b` `a * b` `-a` | exact, or the program stops with `integer overflow` |
+| `a / b` | the quotient rounded toward zero: `-7 / 2` is -3. `b == 0` stops with `division by zero`; the smallest int divided by -1 stops with `integer overflow` |
+| `a % b` | the remainder of that division, with the sign of `a`: `-7 % 2` is -1, `7 % -2` is 1. `a == a / b * b + a % b` always holds. The smallest int `% -1` is 0 |
+| `a << n` | bits moved left, those that leave the 64 are lost: `1 << 63` is the smallest int. A count below 0 or above 63 stops with `shift count out of range` |
+| `a >> n` | bits moved right, the sign kept: `-8 >> 1` is -4. Same limits on the count |
+| `a & b` `a \| b` `a ^ b` | bit by bit on the 64 bits |
+| `wrapping_add(a, b)` `wrapping_sub` `wrapping_mul` | the low 64 bits of the result, never stopping |
+| `abs(a)` | stops with `integer overflow` for the smallest int |
+| `byte(n)` | the low 8 bits: `byte(300)` is 44, `byte(-1)` is 255 |
+| `parse_int(s)` | optional `-`, then decimal digits only; fails on anything else and on a number outside the range |
+
+`mod(a, m)` in std/math is the remainder that takes the sign of `m` (what Python's `%` gives). A constant expression follows the same rules as one computed at run time: the compiler folds `2 + 3`, and leaves `9223372036854775807 + 1` to stop the program when it is reached.
+
+The compiler removes an overflow check where it can prove the result fits (see [Integer overflow](#integer-overflow)), and for a left side that is never negative it divides by a power of two with one shift.
+
+**float** is a 64-bit IEEE 754 number. `+ - * /` round to the nearest float; dividing by zero gives `inf`, `-inf` or `nan` and never stops the program. Comparisons with `nan` are false, except `!=`, which is true. `-0.0 == 0.0`.
+
+| Operation | Result |
+|---|---|
+| int where a float is expected | converted, rounding to the nearest float above 2^53 |
+| `int(x)` | the fraction dropped: `int(-2.7)` is -2. `nan` and values outside the int range stop with `integer overflow` |
+| `floor(x)` `ceil(x)` | the whole number below or above, as an int; same stop |
+| `round(x)` | the nearest whole number, a half going away from zero: `round(2.5)` is 3, `round(-2.5)` is -3 |
+| `sqrt(x)` | correctly rounded; `nan` for a negative x |
+| `str(x)`, `"${x}"`, `println(x)` | the shortest text that reads back as the same float: `0.1 + 0.2` prints `0.30000000000000004`. Always with a point: `3.0`. Plain decimals from 0.0001 up to 10^15, and an exponent outside that: `1.0e21`, `2.5e-7`. `inf`, `-inf`, `nan`, `-0.0` |
+| `fmt(x, d)` | d decimals, from the exact value of x, a tie going away from zero: `fmt(0.125, 2)` is `0.13`, `fmt(2.5, 0)` is `3`, and `fmt(1.005, 2)` is `1.00` because the float nearest to 1.005 is below it. No minus sign on a result of zero |
+| `parse_float(s)` | the float nearest to the text, ties to the even one. Accepts a sign, digits with an optional point, an exponent (`1e-9`, `2.5E+3`), `inf` and `nan`; no spaces, no `_`. A number too large gives `inf` |
+| `min(a, b)` `max(a, b)` | by `<`; with a `nan` the result depends on the order of the arguments |
+
+`json_encode` writes floats with the same shortest digits (in JavaScript's layout: `1e21`, `3` for 3.0) and `json_decode` reads them with the same correct rounding.
+
+A float is not a map key. `==` on floats is exact: compare with a tolerance where rounding matters.
+
+`random(n)` gives each int from 0 to n-1 with the same probability (0 for n <= 0), from xorshift64* started differently in each run and in each thread; `random_seed(s)` makes the sequence repeat; `random_float()` is in [0, 1). None of it is for secrets: use `random_bytes` of std/crypto.
+
+An int value becomes a float automatically wherever a float is expected: in arithmetic and comparisons with a float, as an argument, in an assignment, in a return. Going from float to int is always explicit. Float constants are allowed: `const RATE = 0.25`. A list literal of small numbers is a `[]byte` where one is expected: `hex_encode([0, 255])`.
 
 ## Functions as values (0.6)
 
@@ -580,7 +621,7 @@ test "total" {
 
 | Type | Meaning | Literals |
 |---|---|---|
-| `int` | 64-bit signed integer, wraps on overflow | `42` `-7` `0xFF` `1_000` `'a'` (byte value) |
+| `int` | 64-bit signed integer; `+ - *` stop the program on overflow | `42` `-7` `0xFF` `1_000` `'a'` (byte value) |
 | `float` | 64-bit floating point | `1.5` `2.0` `1e9` |
 | `byte` | 0..255, converts to `int` automatically | `byte(n)` to convert from int |
 | `bool` | | `true` `false` |
@@ -600,7 +641,7 @@ String escapes: `\n \t \r \0 \\ \" \$`. Character literals take the same escapes
 
 Arithmetic `+ - * / %`, bitwise `& | ^ << >>`, comparison `== != < <= > >=`, logic `&& || !`. `+` also joins two `str`. `==` and `!=` work on int, byte, bool, str (by content) and on an optional against `none`. `< <= > >=` work on int, byte and str (byte order). Structs and lists have no `==`. Division by zero, out-of-range indexes and int overflow stop the program with a message, the line number and the calls that led there; `wrapping_add`, `wrapping_sub` and `wrapping_mul` wrap around instead (see [Runtime errors](#runtime-errors-overflow-and-stopping-after-010)).
 
-Floats support `+ - * /` and comparisons. Int and float do not mix: convert with `float(n)` or `int(x)` (drops the fraction). An int literal next to a float is accepted: `x * 2`.
+Floats support `+ - * /` and comparisons. An int next to a float becomes a float: `x * 2`, `x + n`. `/` on ints rounds toward zero and `%` takes the sign of its left side; [Numbers](#numbers) has every rule.
 
 Indexing: `xs[i]`, `s[i]` (a byte). Assigning: `xs[i] = v`, `p.field = v`, `xs[i].field += 1`. Copies of a range: `xs[a..b]`, `s[a..]`, `s[..b]`.
 
@@ -697,6 +738,9 @@ make([]T, n) []T                    n items set to 0 / false / none; for str, li
 str(x) str                          text form of any value ([]byte becomes its text)
 int(x) int   byte(x) byte   float(x) float      conversions
 sqrt(x float) float   parse_float(s str) !float
+floor(x float) int   ceil(x float) int   round(x float) int     round: a half goes away from zero
+fmt(x float, decimals int) str      fixed decimals: fmt(3.14159, 2) is "3.14"
+random(n int) int                   0 to n-1, each as likely     random_float() float in [0, 1)     random_seed(n int)
 has(m, key) bool   delete(m, key)   keys(m) []K     maps
 bytes(s str) []byte                 mutable copy of a string
 chr(b int) str                      one-byte string
@@ -708,8 +752,12 @@ starts_with(s str, p str) bool      ends_with(s str, p str) bool
 split(s str, sep str) []str         join(xs []str, sep str) str
 trim(s str) str   lower(s str) str   upper(s str) str
 replace(s str, old str, new str) str
-min(a int, b int) int   max(a int, b int) int   abs(a int) int
+min(a, b)   max(a, b)   abs(a)          two ints or two floats (min and max: also two texts)
+min_of(xs) max_of(xs)               smallest and largest element of a list of ints, floats or texts; the list must not be empty
 sort_ints(xs []int)   sort_strs(xs []str)      sort in place, ascending
+sort(xs, (a, b) => a.n < b.n)       stable, in place     sort_by(xs, x => x.n)     stable, by an int, float or str key
+reverse(xs)   swap(xs, i, j)        in place
+bisect(sorted, v) int               in a sorted list, the first position whose element is not smaller than v
 exit(code int)   flush()
 spawn(f, value) int   wait(t)   send(c, value)   recv(c) !T   close(c)   cpus() int     threads, see above
 ```

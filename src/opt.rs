@@ -1290,12 +1290,20 @@ fn dominators(f: &Func, preds: &[Vec<usize>]) -> Vec<usize> {
     idom
 }
 
+/// A division or remainder by a power of two, at least 2: what the range pass can turn into
+/// a shift or a mask when the left side is never negative.
+fn pow2_div(i: &Inst) -> bool {
+    matches!(i, Inst::Bin(BinOp::Div | BinOp::Rem, _, _, Val::I(c)) if *c >= 2 && c & (c - 1) == 0)
+}
+
 /// Turns checked `+ - *` into plain ones where the operands cannot make the result overflow:
 /// constants, values that come from bytes, masks, shifts and remainders, loop counters, and
 /// values bounded by the test of the loop or `if` they sit under, such as `i + 1` below
-/// `while i < n`.
+/// `while i < n`. A value that is never negative is also divided by a power of two with one
+/// shift, and its remainder taken with one mask, instead of the five instructions that round
+/// a negative value toward zero.
 pub fn ranges(f: &mut Func) -> bool {
-    if !f.blocks.iter().any(|b| b.insts.iter().any(|i| matches!(i, Inst::Bin(op, ..) if op.checked().is_some()))) {
+    if !f.blocks.iter().any(|b| b.insts.iter().any(|i| pow2_div(i) || matches!(i, Inst::Bin(op, ..) if op.checked().is_some()))) {
         return false;
     }
     let n = f.blocks.len();
@@ -1318,11 +1326,18 @@ pub fn ranges(f: &mut Func) -> bool {
     }
     let nv = f.nv as usize;
     let mut plain = Vec::new();
+    let mut shifts = Vec::new();
     {
         let mut rs = Ranges { f, preds, idom, defs, base: vec![None; nv], busy: vec![false; nv], budget: 200_000, depth: 0 };
         for b in 0..n {
             for k in 0..rs.f.blocks[b].insts.len() {
                 let Inst::Bin(op, _, a, c) = rs.f.blocks[b].insts[k] else { continue };
+                if pow2_div(&rs.f.blocks[b].insts[k]) {
+                    if rs.at(a, b, k).lo >= 0 {
+                        shifts.push((b, k));
+                    }
+                    continue;
+                }
                 let Some((p, _)) = op.checked() else { continue };
                 let (ra, rc) = (rs.at(a, b, k), rs.at(c, b, k));
                 let (lo, hi) = arith_bounds(p, ra, rc);
@@ -1337,7 +1352,19 @@ pub fn ranges(f: &mut Func) -> bool {
             *op = *p;
         }
     }
-    !plain.is_empty()
+    for (b, k) in &shifts {
+        if let Inst::Bin(op, _, _, c) = &mut f.blocks[*b].insts[*k] {
+            let Val::I(d) = *c else { continue };
+            if *op == BinOp::Div {
+                *op = BinOp::Shr;
+                *c = Val::I(d.trailing_zeros() as i64);
+            } else {
+                *op = BinOp::And;
+                *c = Val::I(d - 1);
+            }
+        }
+    }
+    !plain.is_empty() || !shifts.is_empty()
 }
 
 // ---- inlining ----
@@ -1455,6 +1482,30 @@ mod tests {
         assert!(!ranges(&mut g));
         assert_eq!(eval_bin(BinOp::AddO(0), i64::MAX, 1), None);
         assert_eq!(eval_bin(BinOp::MulO(0), 1 << 31, 1 << 31), Some(1 << 62));
+    }
+
+    #[test]
+    fn a_value_that_is_never_negative_divides_by_a_shift() {
+        // b is a byte, n a parameter: b / 8, b % 8 and n % 8; then n % 8 under `if n >= 0`.
+        let mut f = func(
+            vec![0],
+            6,
+            vec![
+                vec![
+                    Inst::Load(1, Mem::at(Val::V(0), 0), Sz::B1),
+                    Inst::Bin(BinOp::Div, 2, Val::V(1), Val::I(8)),
+                    Inst::Bin(BinOp::Rem, 3, Val::V(1), Val::I(8)),
+                    Inst::Bin(BinOp::Rem, 4, Val::V(0), Val::I(8)),
+                    Inst::Br(Cc::Ge, Val::V(0), Val::I(0), 1, 2),
+                ],
+                vec![Inst::Bin(BinOp::Rem, 5, Val::V(0), Val::I(8)), Inst::Bin(BinOp::Div, 5, Val::V(0), Val::I(6)), Inst::Jmp(2)],
+                vec![Inst::Ret(None, None)],
+            ],
+        );
+        assert!(ranges(&mut f));
+        let ops = |f: &Func, b: usize| -> Vec<(BinOp, Val)> { f.blocks[b].insts.iter().filter_map(|i| if let Inst::Bin(op, _, _, c) = i { Some((*op, *c)) } else { None }).collect() };
+        assert_eq!(ops(&f, 0), vec![(BinOp::Shr, Val::I(3)), (BinOp::And, Val::I(7)), (BinOp::Rem, Val::I(8))]);
+        assert_eq!(ops(&f, 1), vec![(BinOp::And, Val::I(7)), (BinOp::Div, Val::I(6))]);
     }
 
     #[test]

@@ -23,25 +23,15 @@ fn __time_mod(a int, b int) int {
 	return a - __time_div(a, b) * b
 }
 
-// Days from 1970-01-01 to the given civil date. month may be outside 1..12.
-fn __time_days(year int, month int, day int) int {
-	y := year + __time_div(month - 1, 12)
-	m := __time_mod(month - 1, 12) + 1
-	if m <= 2 { y -= 1 }
-	era := __time_div(y, 400)
-	yoe := y - era * 400
-	mp := m - 3
-	if m <= 2 { mp = m + 9 }
-	doy := (153 * mp + 2) / 5 + day - 1
-	doe := yoe * 365 + yoe / 4 - yoe / 100 + doy
-	return era * 146097 + doe - 719468
-}
-
 fn __time_pad(n int, width int) str {
 	s := str(n)
-	if n < 0 { return "-" + __time_pad(-n, width) }
-	while len(s) < width { s = "0" + s }
-	return s
+	if n < 0 { return "-" + __time_pad_text(s[1..], width) }
+	return __time_pad_text(s, width)
+}
+
+fn __time_pad_text(s str, width int) str {
+	if len(s) >= width { return s }
+	return repeat("0", width - len(s)) + s
 }
 
 // True for leap years: divisible by 4, except centuries not divisible by 400.
@@ -77,7 +67,7 @@ fn month_name(month int) str {
 // Breaks seconds since 1970-01-01 00:00:00 UTC into calendar fields. Negative times work.
 fn date_from_unix(t int) Date {
 	days := __time_div(t, 86400)
-	rest := t - days * 86400
+	rest := __time_mod(t, 86400)
 	z := days + 719468
 	era := __time_div(z, 146097)
 	doe := z - era * 146097
@@ -101,14 +91,58 @@ fn date_from_unix(t int) Date {
 }
 
 // Seconds since 1970-01-01 00:00:00 UTC. The weekday field is ignored. Fields out of
-// range carry over, so day 32 of January is February 1.
+// range carry over, so day 32 of January is February 1. A moment that does not fit in
+// 64 bits stops the program with an integer overflow, as any int arithmetic does.
 fn date_to_unix(d Date) int {
-	return __time_days(d.year, d.month, d.day) * 86400 + d.hour * 3600 + d.minute * 60 + d.second
+	// Every step here is checked, so a huge field cannot wrap around to a wrong result.
+	m0 := d.month - 1
+	y := d.year + __time_div(m0, 12)
+	m := __time_mod(m0, 12) + 1
+	if m <= 2 { y -= 1 }
+	era := __time_div(y, 400)
+	yoe := y - era * 400
+	mp := m - 3
+	if m <= 2 { mp = m + 9 }
+	doe := yoe * 365 + yoe / 4 - yoe / 100 + (153 * mp + 2) / 5
+	days := era * 146097 + (doe - 719468) + (d.day - 1)
+	secs := d.hour * 3600 + d.minute * 60 + d.second
+	// Before 1970 the sum is taken from the next midnight, so the lowest int is reached
+	// without passing below it.
+	if days < 0 { return (days + 1) * 86400 + (secs - 86400) }
+	return days * 86400 + secs
+}
+
+// Appends n with at least `width` digits. The usual case, a field that fits its width,
+// writes the digits straight into the buffer.
+fn __time_put(buf []byte, n int, width int) {
+	if n < 0 || n > 9999 || (width == 2 && n > 99) {
+		push(buf, __time_pad(n, width))
+		return
+	}
+	if width == 4 {
+		append(buf, byte(48 + n / 1000))
+		append(buf, byte(48 + (n / 100) % 10))
+	}
+	append(buf, byte(48 + (n / 10) % 10))
+	append(buf, byte(48 + n % 10))
 }
 
 // Text such as 2026-12-18T20:43:56Z.
 fn date_iso(d Date) str {
-	return "${__time_pad(d.year, 4)}-${__time_pad(d.month, 2)}-${__time_pad(d.day, 2)}T${__time_pad(d.hour, 2)}:${__time_pad(d.minute, 2)}:${__time_pad(d.second, 2)}Z"
+	buf := make([]byte, 0)
+	__time_put(buf, d.year, 4)
+	append(buf, '-')
+	__time_put(buf, d.month, 2)
+	append(buf, '-')
+	__time_put(buf, d.day, 2)
+	append(buf, 'T')
+	__time_put(buf, d.hour, 2)
+	append(buf, ':')
+	__time_put(buf, d.minute, 2)
+	append(buf, ':')
+	__time_put(buf, d.second, 2)
+	append(buf, 'Z')
+	return str(buf)
 }
 
 // Reads exactly `width` digits at position `at`, or -1.
@@ -146,6 +180,6 @@ fn date_parse_iso(s str) !Date {
 		if n == 20 && s[19] != 'Z' { fail "date: expected Z at the end of '${s}'" }
 		if hour > 23 || minute > 59 || second > 59 { fail "date: time out of range in '${s}'" }
 	}
-	days := __time_days(year, month, day)
+	days := __time_div(date_to_unix(Date{year: year, month: month, day: day}), 86400)
 	return Date{year: year, month: month, day: day, hour: hour, minute: minute, second: second, weekday: __time_mod(days + 4, 7)}
 }
