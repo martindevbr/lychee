@@ -1655,7 +1655,20 @@ fn te_bad() PxTE {
 	return PxTE{k: TeInt(0), ty: TY_ERR, pos: 0}
 }
 
+// A chain of joins becomes one call of up to four parts: "${a} ${b}" is __concat3(a, " ", b).
 fn te_concat(a PxTE, b PxTE, pos int) PxTE {
+	match a.k {
+		TeCall(n, args) {
+			if (n == "__concat" || n == "__concat3") && len(args) < 4 {
+				more := args[..]
+				append(more, b)
+				name := "__concat4"
+				if len(more) == 3 { name = "__concat3" }
+				return te_call(name, more, TY_STR, pos)
+			}
+		}
+		else { }
+	}
 	return te_call("__concat", [a, b], TY_STR, pos)
 }
 
@@ -2484,12 +2497,12 @@ fn ck_binary(c PxCk, op str, l PxTE, r PxTE, pos int) PxTE {
 			return te_at(TeBinary(op, a, b), TY_BOOL, pos)
 		}
 	}
-	if op == "+" && lt == TY_STR && rt == TY_STR { return te_call("__concat", [l, r], TY_STR, pos) }
+	if op == "+" && lt == TY_STR && rt == TY_STR { return te_concat(l, r, pos) }
 	if op == "+" && (lt == TY_STR || rt == TY_STR) {
 		// Text plus any value joins their text forms.
 		a := ck_to_str(c, l)
 		b := ck_to_str(c, r)
-		return te_call("__concat", [a, b], TY_STR, pos)
+		return te_concat(a, b, pos)
 	}
 	if op == "+" || op == "-" || op == "*" || op == "/" || op == "%" || op == "&" || op == "|" || op == "^" || op == "<<" || op == ">>" {
 		ck_want(c, l, TY_INT, "left operand of '${op}'")

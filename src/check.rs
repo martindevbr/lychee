@@ -600,6 +600,19 @@ fn has_break(body: &[Stmt]) -> bool {
     })
 }
 
+/// `a` followed by `b` as one text. A chain of joins becomes one call of up to four parts,
+/// which allocates once: "${a} ${b}" is `__concat3(a, " ", b)`.
+fn concat(a: Expr, b: Expr, pos: Pos) -> Expr {
+    match a.kind {
+        EK::Call(n, mut args) if (n == "__concat" || n == "__concat3") && args.len() < 4 => {
+            args.push(b);
+            let name = if args.len() == 3 { "__concat3" } else { "__concat4" };
+            call(name, args, Type::Str, pos)
+        }
+        kind => call("__concat", vec![Expr { kind, pos: a.pos, ty: a.ty }, b], Type::Str, pos),
+    }
+}
+
 fn has_call(e: &Expr) -> bool {
     match &e.kind {
         EK::Call(..) | EK::MethodCall(..) => true,
@@ -2649,7 +2662,7 @@ impl Checker {
                     let s = self.to_str(p);
                     acc = Some(match acc {
                         None => s,
-                        Some(a) => call("__concat", vec![a, s], Type::Str, pos),
+                        Some(a) => concat(a, s, pos),
                     });
                 }
                 (acc.unwrap().kind, Type::Str)
@@ -3146,12 +3159,12 @@ impl Checker {
             }
         }
         match op {
-            "+" if lt == Type::Str && rt == Type::Str => (EK::Call("__concat".into(), vec![*l, *r]), Type::Str),
+            "+" if lt == Type::Str && rt == Type::Str => (concat(*l, *r, pos).kind, Type::Str),
             "+" if lt == Type::Str || rt == Type::Str => {
                 // Text plus any value joins their text forms.
                 let a = self.to_str(*l);
                 let b = self.to_str(*r);
-                (EK::Call("__concat".into(), vec![a, b]), Type::Str)
+                (concat(a, b, pos).kind, Type::Str)
             }
             "+" | "-" | "*" | "/" | "%" | "&" | "|" | "^" | "<<" | ">>" => {
                 self.want(&l, &Type::Int, &format!("left operand of '{}'", op));

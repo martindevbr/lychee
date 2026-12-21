@@ -145,7 +145,7 @@ test "the typed tree of a small program" {
 	for f in out.prog.funcs {
 		if f.name == "main" { text = px_dump_func(out.prog.types, f) }
 	}
-	want := "fn main()  slots[[]int, map[str]int] assigned[0]\n\tlet xs=$0 (list 1:int 2:int):[]int  @2:2\n\tset $0:[]int (__append8 $0:[]int 3:int):[]int  @3:2\n\tlet m=$1 (__map_new 1:int 0:int):map[str]int  @4:2\n\t(__map_set $1:map[str]int \"a\":str (len $0:[]int):int):nothing  @5:2\n\t(__println (__concat (__concat (__concat \"n=\":str (__itoa (mapor (__map_slot $1:map[str]int \"a\":str):int 0:int):int):str):str \" \":str):str (__ftoa (* 2.5f:float 2f:float):float):str):str):nothing  @6:2\n"
+	want := "fn main()  slots[[]int, map[str]int] assigned[0]\n\tlet xs=$0 (list 1:int 2:int):[]int  @2:2\n\tset $0:[]int (__append8 $0:[]int 3:int):[]int  @3:2\n\tlet m=$1 (__map_new 1:int 0:int):map[str]int  @4:2\n\t(__map_set $1:map[str]int \"a\":str (len $0:[]int):int):nothing  @5:2\n\t(__println (__concat4 \"n=\":str (__itoa (mapor (__map_slot $1:map[str]int \"a\":str):int 0:int):int):str \" \":str (__ftoa (* 2.5f:float 2f:float):float):str):str):nothing  @6:2\n"
 	if text != want { println(text) }
 	assert text == want
 }

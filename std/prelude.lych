@@ -51,7 +51,20 @@ fn __alloc(n int) int {
 	b := __ld(slot)
 	if b != 0 {
 		__st(slot, __ld(b))
-		__fill(b, size, 0)
+		// The two header words are written below. A small block is cleared word by word,
+		// which costs less than starting a fill.
+		if size <= 64 {
+			__st(b + 16, 0)
+			__st(b + 24, 0)
+			if size == 64 {
+				__st(b + 32, 0)
+				__st(b + 40, 0)
+				__st(b + 48, 0)
+				__st(b + 56, 0)
+			}
+		} else {
+			__fill(b + 16, size - 16, 0)
+		}
 	} else {
 		b = __chunk(size)
 	}
@@ -161,7 +174,8 @@ fn __free(p int) {
 	} else if t == 2 {
 		keys := __ld(p + 8)
 		vals := __ld(p + 16)
-		for k in 0..__ld(p) {
+		// Holes left by delete hold 0, which __dec ignores.
+		for k in 0..__ld(p + 64) {
 			if __ld(p + 48) == 1 { __dec(__ld(keys + k * 8)) }
 			if __ld(p + 56) != 0 { __dec(__ld(vals + k * 8)) }
 		}
@@ -511,22 +525,27 @@ fn __mk(n int, es int, where str, tid int) int {
 }
 
 fn __itoa(n int) str {
-	if n == 0 { return "0" }
-	b := make([]byte, 20)
-	i := 20
-	neg := n < 0
-	while n != 0 {
-		d := n % 10
-		if d < 0 { d = 0 - d }
-		i -= 1
-		b[i] = byte(48 + d)
-		n = n / 10
+	// The digits come out of -|n|, which exists for every int.
+	v := n
+	if n > 0 { v = 0 - n }
+	d := 1
+	p := -10
+	while d < 19 && v <= p {
+		p = p * 10
+		d += 1
 	}
-	if neg {
-		i -= 1
-		b[i] = 45
+	if n < 0 { d += 1 }
+	r := __mk(d, 1, "", 0)
+	at := r + 24 + d
+	while v <= -10 {
+		q := v / 10
+		at -= 1
+		__stb(at, 48 + q * 10 - v)
+		v = q
 	}
-	return __substr(__as_str(b), i, 20, "")
+	__stb(at - 1, 48 - v)
+	if n < 0 { __stb(r + 24, 45) }
+	return __take_str(r)
 }
 
 fn __btoa(b bool) str {
@@ -534,13 +553,33 @@ fn __btoa(b bool) str {
 	return "false"
 }
 
+// Copies n bytes that do not overlap. Short runs go word by word: starting the machine's
+// block copy costs more than a few loads and stores.
+fn __move(d int, s int, n int) {
+	if n > 32 {
+		__copy(d, s, n)
+		return
+	}
+	if n >= 8 {
+		i := 0
+		while i + 8 <= n {
+			__st(d + i, __ld(s + i))
+			i += 8
+		}
+		// The last word again, wherever it falls.
+		__st(d + n - 8, __ld(s + n - 8))
+		return
+	}
+	for i in 0..n { __stb(d + i, __ldb(s + i)) }
+}
+
 fn __substr(s str, lo int, hi int, where str) str {
 	n := len(s)
 	if hi == 9223372036854775807 { hi = n }
 	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
-	r := make([]byte, hi - lo)
-	__copy(__addr(r) + 24, __buf(__addr(s)) + lo, hi - lo)
-	return __as_str(r)
+	r := __mk(hi - lo, 1, where, 0)
+	__move(r + 24, __buf(__addr(s)) + lo, hi - lo)
+	return __take_str(r)
 }
 
 fn __subslice(xs int, lo int, hi int, where str) int {
@@ -564,21 +603,40 @@ fn __subslicer(xs int, lo int, hi int, where str) int {
 fn __concat(a str, b str) str {
 	n := len(a)
 	m := len(b)
-	r := make([]byte, n + m)
-	__copy(__addr(r) + 24, __buf(__addr(a)), n)
-	__copy(__addr(r) + 24 + n, __buf(__addr(b)), m)
-	return __as_str(r)
+	r := __mk(n + m, 1, "", 0)
+	__move(r + 24, __buf(__addr(a)), n)
+	__move(r + 24 + n, __buf(__addr(b)), m)
+	return __take_str(r)
+}
+
+fn __concat3(a str, b str, c str) str {
+	n := len(a)
+	m := len(b)
+	k := len(c)
+	r := __mk(n + m + k, 1, "", 0)
+	__move(r + 24, __buf(__addr(a)), n)
+	__move(r + 24 + n, __buf(__addr(b)), m)
+	__move(r + 24 + n + m, __buf(__addr(c)), k)
+	return __take_str(r)
+}
+
+fn __concat4(a str, b str, c str, d str) str {
+	n := len(a)
+	m := len(b)
+	k := len(c)
+	j := len(d)
+	r := __mk(n + m + k + j, 1, "", 0)
+	__move(r + 24, __buf(__addr(a)), n)
+	__move(r + 24 + n, __buf(__addr(b)), m)
+	__move(r + 24 + n + m, __buf(__addr(c)), k)
+	__move(r + 24 + n + m + k, __buf(__addr(d)), j)
+	return __take_str(r)
 }
 
 fn __streq(a str, b str) bool {
 	n := len(a)
 	if n != len(b) { return false }
-	p := __buf(__addr(a))
-	q := __buf(__addr(b))
-	for i in 0..n {
-		if __ldb(p + i) != __ldb(q + i) { return false }
-	}
-	return true
+	return __memeq(__buf(__addr(a)), __buf(__addr(b)), n)
 }
 
 fn __bstr(b []byte) str {
@@ -657,8 +715,11 @@ fn __strcmp(a str, b str) int {
 	n := min(len(a), len(b))
 	p := __buf(__addr(a))
 	q := __buf(__addr(b))
-	for i in 0..n {
+	i := 0
+	while i + 8 <= n && __ld(p + i) == __ld(q + i) { i += 8 }
+	while i < n {
 		if __ldb(p + i) != __ldb(q + i) { return __ldb(p + i) - __ldb(q + i) }
+		i += 1
 	}
 	return len(a) - len(b)
 }
@@ -754,18 +815,122 @@ fn abs(a int) int {
 	return a
 }
 
-// Index of the first sub at or after start, or -1.
+// The first position from i up to n (not included) where the byte at p is c, or n.
+// Eight bytes are tested at a time: a word with c in every byte is taken off, and a byte
+// that became zero shows in the high bits.
+fn __find_byte(p int, i int, n int, c int) int {
+	pat := c * 72340172838076673
+	while i + 8 <= n {
+		x := __ld(p + i) ^ pat
+		if (x - 72340172838076673) & (x ^ -1) & -9187201950435737472 != 0 { break }
+		i += 8
+	}
+	while i < n && __ldb(p + i) != c { i += 1 }
+	return i
+}
+
+// Index of the first sub at or after start, or -1. The time is linear in the two lengths.
+// A long sub in a long text is searched from the end of the sub, which lets most of the
+// text be skipped (Horspool); when that wastes more comparisons than the text passed so
+// far, the search goes on with a method that never looks back (Knuth, Morris and Pratt).
 fn find_from(s str, sub str, start int) int {
 	n := len(s)
 	m := len(sub)
 	i := max(start, 0)
-	while i + m <= n {
-		j := 0
-		while j < m && s[i + j] == sub[j] { j += 1 }
-		if j == m { return i }
+	if i + m > n { return -1 }
+	if m == 0 { return i }
+	p := __buf(__addr(s))
+	q := __buf(__addr(sub))
+	return __find(p, n, q, m, i)
+}
+
+fn __find(p int, n int, q int, m int, i int) int {
+	c := __ldb(q)
+	if m == 1 {
+		i = __find_byte(p, i, n, c)
+		if i == n { return -1 }
+		return i
+	}
+	stop := n - m + 1
+	last := __ldb(q + m - 1)
+	if n - i < 48 {
+		while i < stop {
+			if __ldb(p + i) == c && __ldb(p + i + m - 1) == last {
+				j := 1
+				while j < m && __ldb(p + i + j) == __ldb(q + j) { j += 1 }
+				if j == m { return i }
+			}
+			i += 1
+		}
+		return -1
+	}
+	if m >= 4 { return __find_long(p, n, q, m, i) }
+	while true {
+		i = __find_byte(p, i, stop, c)
+		if i >= stop { return -1 }
+		if __ldb(p + i + m - 1) == last && (m == 2 || __ldb(p + i + 1) == __ldb(q + 1)) { return i }
 		i += 1
 	}
 	return -1
+}
+
+fn __find_long(p int, n int, q int, m int, i int) int {
+	// For each byte value: how far sub can move when that byte is under its last place.
+	tab := __raw(256)
+	__fill(tab, 256, min(m, 255))
+	for j in max(m - 255, 0)..m - 1 { __stb(tab + __ldb(q + j), m - 1 - j) }
+	last := __ldb(q + m - 1)
+	stop := n - m + 1
+	wasted := 0
+	from := i
+	found := -1
+	slow := false
+	while i < stop {
+		c := __ldb(p + i + m - 1)
+		if c == last {
+			j := 0
+			while j < m - 1 && __ldb(p + i + j) == __ldb(q + j) { j += 1 }
+			if j == m - 1 {
+				found = i
+				break
+			}
+			wasted += j + 1
+			if wasted > 2 * (i - from) + 64 {
+				slow = true
+				break
+			}
+		}
+		i += __ldb(tab + c)
+	}
+	__rawfree(tab)
+	if slow { return __find_kmp(p, n, q, m, i) }
+	return found
+}
+
+// The search that never looks back: `fall` says, for each length of sub matched, the longest
+// shorter match that is still alive when the next byte differs.
+fn __find_kmp(p int, n int, q int, m int, i int) int {
+	fall := __raw(m * 8)
+	k := 0
+	for j in 1..m {
+		while k > 0 && __ldb(q + j) != __ldb(q + k) { k = __ld(fall + (k - 1) * 8) }
+		if __ldb(q + j) == __ldb(q + k) { k += 1 }
+		__st(fall + j * 8, k)
+	}
+	k = 0
+	found := -1
+	while i < n {
+		c := __ldb(p + i)
+		while k > 0 && c != __ldb(q + k) { k = __ld(fall + (k - 1) * 8) }
+		if c == __ldb(q + k) { k += 1 }
+		i += 1
+		if k == m {
+			found = i - m
+			break
+		}
+	}
+	__rawfree(fall)
+	return found
 }
 
 fn find(s str, sub str) int {
@@ -774,32 +939,39 @@ fn find(s str, sub str) int {
 
 fn starts_with(s str, p str) bool {
 	if len(p) > len(s) { return false }
-	for i in 0..len(p) {
-		if s[i] != p[i] { return false }
-	}
-	return true
+	return __memeq(__buf(__addr(s)), __buf(__addr(p)), len(p))
 }
 
 fn ends_with(s str, p str) bool {
 	d := len(s) - len(p)
 	if d < 0 { return false }
-	for i in 0..len(p) {
-		if s[d + i] != p[i] { return false }
-	}
-	return true
+	return __memeq(__buf(__addr(s)) + d, __buf(__addr(p)), len(p))
 }
 
 fn split(s str, sep str) []str {
 	out := make([]str, 0)
-	if len(sep) == 0 { return append(out, s) }
+	m := len(sep)
+	if m == 0 { return append(out, s) }
+	n := len(s)
 	start := 0
-	while true {
-		i := find_from(s, sep, start)
-		if i < 0 { break }
-		out = append(out, s[start..i])
-		start = i + len(sep)
+	if m == 1 {
+		p := __buf(__addr(s))
+		c := sep[0]
+		while true {
+			i := __find_byte(p, start, n, c)
+			if i == n { break }
+			append(out, __substr(s, start, i, ""))
+			start = i + 1
+		}
+	} else {
+		while true {
+			i := find_from(s, sep, start)
+			if i < 0 { break }
+			append(out, __substr(s, start, i, ""))
+			start = i + m
+		}
 	}
-	return append(out, s[start..])
+	return append(out, __substr(s, start, n, ""))
 }
 
 fn join(xs []str, sep str) str {
@@ -838,20 +1010,39 @@ fn replace(s str, old str, new str) str {
 	return __as_str(buf)
 }
 
-fn lower(s str) str {
-	r := bytes(s)
-	for i, c in r {
-		if c >= 65 && c <= 90 { r[i] = byte(c + 32) }
+// A copy of s with the 26 letters from `first` on moved to the other case. Eight bytes at
+// a time: a byte is one of those letters when adding 128 - first carries into its high bit
+// and adding 128 - first - 26 does not, and the letters then lose or gain bit 32.
+fn __recase(s str, first int) str {
+	n := len(s)
+	p := __buf(__addr(s))
+	r := __mk(n, 1, "", 0)
+	d := r + 24
+	lo := (128 - first) * 72340172838076673
+	hi := (102 - first) * 72340172838076673
+	i := 0
+	while i + 8 <= n {
+		w := __ld(p + i)
+		low7 := w & 9187201950435737471
+		hit := ((low7 + lo) ^ (low7 + hi)) & (w ^ -1) & -9187201950435737472
+		__st(d + i, w ^ (hit >> 2) & 2314885530818453536)
+		i += 8
 	}
-	return __as_str(r)
+	while i < n {
+		c := __ldb(p + i)
+		if c >= first && c < first + 26 { c = c ^ 32 }
+		__stb(d + i, c)
+		i += 1
+	}
+	return __take_str(r)
+}
+
+fn lower(s str) str {
+	return __recase(s, 65)
 }
 
 fn upper(s str) str {
-	r := bytes(s)
-	for i, c in r {
-		if c >= 97 && c <= 122 { r[i] = byte(c - 32) }
-	}
-	return __as_str(r)
+	return __recase(s, 97)
 }
 
 fn parse_int(s str) !int {
@@ -1111,10 +1302,27 @@ fn __msort[T](xs []T, before fn(T, T) bool) {
 }
 
 // ---- maps: insertion-ordered hash table ----
-// Header words: len, keys, vals, table, capacity, table capacity, key kind (0 int, 1 str).
+// Header words: len, keys, vals, table, capacity, table capacity, key kind (0 int, 1 str),
+// whether the values are references, used. The entries sit in two arrays in insertion
+// order; the table holds entry numbers plus one and is searched by linear probing, at most
+// half full. delete leaves a hole in the arrays (key and value 0) and takes the entry out of
+// the table, so it costs the same as a lookup: `used` counts entries and holes, `len` the
+// entries. The holes are squeezed out before anything walks the arrays and when they fill up.
+
+// Mixed into every hash. It differs from run to run, so nobody can prepare keys that all
+// land in the same place of the table.
+global __hseed int
+
+fn __hash_seed() int {
+	x := __wmul(__os_ticks() ^ __hp ^ (__sp() << 20), 6364136223846793005) + unix_time()
+	x = x ^ ((x >> 31) & 8589934591)
+	x = __wmul(x, -7046029254386353131)
+	return x | 1
+}
 
 fn __map_new(kind int, valref int) int {
-	m := __alloc(64)
+	if __hseed == 0 { __hseed = __hash_seed() }
+	m := __alloc(72)
 	__st(m + 8, __alloc(64))
 	__st(m + 16, __alloc(64))
 	__st(m + 24, __alloc(128))
@@ -1126,19 +1334,47 @@ fn __map_new(kind int, valref int) int {
 	return m
 }
 
+// Hash of the text at k: eight bytes at a time, each word multiplied in and folded.
+fn __str_hash(k int) int {
+	n := __ld(k)
+	p := __ld(k + 16)
+	h := __hseed ^ n * -7046029254386353131
+	i := 0
+	while i + 8 <= n {
+		h = (h ^ __ld(p + i)) * -7046029254386353131
+		h = h ^ ((h >> 32) & 4294967295)
+		i += 8
+	}
+	if i < n {
+		// The last bytes: the final word of the text when it has one, else byte by byte.
+		w := 0
+		if n >= 8 {
+			w = __ld(p + n - 8)
+		} else {
+			j := n
+			while j > 0 {
+				j -= 1
+				w = w << 8 | __ldb(p + j)
+			}
+		}
+		h = (h ^ w) * -7046029254386353131
+		h = h ^ ((h >> 32) & 4294967295)
+	}
+	h = h * 0xD6E8FEB86659FD93
+	return h ^ ((h >> 32) & 4294967295)
+}
+
 fn __map_hash(kind int, k int) int {
 	if kind == 0 {
-		x := __wmul(k, -7046029254386353131)
+		x := __wmul(k ^ __hseed, -7046029254386353131)
 		return x ^ (x >> 29)
 	}
-	h := -3750763034362895579
-	for c in __as_str(k) { h = __wmul(h ^ c, 1099511628211) }
-	return h ^ (h >> 29)
+	return __str_hash(k)
 }
 
 fn __map_keq(kind int, a int, b int) bool {
 	if kind == 0 { return a == b }
-	return __as_str(a) == __as_str(b)
+	return __ld(a) == __ld(b) && __memeq(__ld(a + 16), __ld(b + 16), __ld(a))
 }
 
 // Address of the value stored for k, or 0 when the key is absent. Int keys probe without
@@ -1148,7 +1384,7 @@ fn __map_slot(m int, k int) int {
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
 	keys := __ld(m + 8)
-	x := __wmul(k, -7046029254386353131)
+	x := __wmul(k ^ __hseed, -7046029254386353131)
 	i := (x ^ (x >> 29)) & mask
 	while true {
 		e := __ld(tab + i * 8)
@@ -1160,7 +1396,7 @@ fn __map_slot(m int, k int) int {
 
 // The same for str keys. Few values live across the comparison: the others are loaded again.
 fn __map_slot_s(m int, k int) int {
-	i := __map_hash(1, k) & (__ld(m + 40) - 1)
+	i := __str_hash(k) & (__ld(m + 40) - 1)
 	n := __ld(k)
 	while true {
 		e := __ld(__ld(m + 24) + i * 8)
@@ -1173,8 +1409,14 @@ fn __map_slot_s(m int, k int) int {
 
 // True when the n bytes at p and at q are the same.
 fn __memeq(p int, q int, n int) bool {
-	for i in 0..n {
+	i := 0
+	while i + 8 <= n {
+		if __ld(p + i) != __ld(q + i) { return false }
+		i += 8
+	}
+	while i < n {
 		if __ldb(p + i) != __ldb(q + i) { return false }
+		i += 1
 	}
 	return true
 }
@@ -1191,6 +1433,7 @@ fn __map_has(m int, k int) bool {
 	return __map_slot(m, k) != 0
 }
 
+// Builds a table of tcap places for a map without holes.
 fn __map_rehash(m int, tcap int) {
 	old := __ld(m + 24)
 	tab := __alloc(tcap * 8)
@@ -1207,6 +1450,42 @@ fn __map_rehash(m int, tcap int) {
 	__release(old)
 }
 
+// Squeezes the holes out of the arrays, keeping the order, and renumbers the table. No key
+// is hashed again.
+fn __map_compact(m int) {
+	used := __ld(m + 64)
+	if used == __ld(m) { return }
+	keys := __ld(m + 8)
+	vals := __ld(m + 16)
+	tab := __ld(m + 24)
+	tcap := __ld(m + 40)
+	// For each entry the table names: its new number plus one.
+	to := __raw(used * 8)
+	for i in 0..tcap {
+		e := __ld(tab + i * 8)
+		if e != 0 { __st(to + (e - 1) * 8, 1) }
+	}
+	w := 0
+	for e in 0..used {
+		if __ld(to + e * 8) != 0 {
+			__st(keys + w * 8, __ld(keys + e * 8))
+			__st(vals + w * 8, __ld(vals + e * 8))
+			w += 1
+			__st(to + e * 8, w)
+		}
+	}
+	for e in w..used {
+		__st(keys + e * 8, 0)
+		__st(vals + e * 8, 0)
+	}
+	for i in 0..tcap {
+		e := __ld(tab + i * 8)
+		if e != 0 { __st(tab + i * 8, __ld(to + (e - 1) * 8)) }
+	}
+	__rawfree(to)
+	__st(m + 64, w)
+}
+
 // The map takes its own references on the key and the value it stores.
 fn __map_set(m int, k int, v int) {
 	valref := __ld(m + 56)
@@ -1218,25 +1497,31 @@ fn __map_set(m int, k int, v int) {
 		if valref != 0 { __dec(old) }
 		return
 	}
-	n := __ld(m)
+	n := __ld(m + 64)
 	room := __ld(m + 32)
 	if n == room {
-		nk := __alloc(room * 16)
-		nv := __alloc(room * 16)
-		__copy(nk, __ld(m + 8), n * 8)
-		__copy(nv, __ld(m + 16), n * 8)
-		__release(__ld(m + 8))
-		__release(__ld(m + 16))
-		__st(m + 8, nk)
-		__st(m + 16, nv)
-		__st(m + 32, room * 2)
-		__map_rehash(m, room * 4)
+		// Full: with half of it holes, squeezing them out is enough. Else twice the room.
+		__map_compact(m)
+		n = __ld(m)
+		if n * 2 > room {
+			nk := __alloc(room * 16)
+			nv := __alloc(room * 16)
+			__copy(nk, __ld(m + 8), n * 8)
+			__copy(nv, __ld(m + 16), n * 8)
+			__release(__ld(m + 8))
+			__release(__ld(m + 16))
+			__st(m + 8, nk)
+			__st(m + 16, nv)
+			__st(m + 32, room * 2)
+			__map_rehash(m, room * 4)
+		}
 	}
 	if __ld(m + 48) == 1 { __inc(k) }
 	if valref != 0 { __inc(v) }
 	__st(__ld(m + 8) + n * 8, k)
 	__st(__ld(m + 16) + n * 8, v)
-	__st(m, n + 1)
+	__st(m, __ld(m) + 1)
+	__st(m + 64, n + 1)
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
 	i := __map_hash(__ld(m + 48), k) & mask
@@ -1245,23 +1530,53 @@ fn __map_set(m int, k int, v int) {
 }
 
 fn __map_del(m int, k int) {
-	p := __map_slot(m, k)
-	if p == 0 { return }
+	kind := __ld(m + 48)
+	mask := __ld(m + 40) - 1
+	tab := __ld(m + 24)
 	keys := __ld(m + 8)
+	i := __map_hash(kind, k) & mask
+	e := 0
+	while true {
+		e = __ld(tab + i * 8)
+		if e == 0 { return }
+		if __map_keq(kind, __ld(keys + (e - 1) * 8), k) { break }
+		i = (i + 1) & mask
+	}
+	e -= 1
 	vals := __ld(m + 16)
-	e := (p - vals) / 8
 	key := __ld(keys + e * 8)
-	val := __ld(p)
-	n := __ld(m)
-	__copy(keys + e * 8, keys + e * 8 + 8, (n - e - 1) * 8)
-	__copy(vals + e * 8, vals + e * 8 + 8, (n - e - 1) * 8)
-	__st(m, n - 1)
-	__map_rehash(m, __ld(m + 40))
-	if __ld(m + 48) == 1 { __dec(key) }
+	val := __ld(vals + e * 8)
+	__st(keys + e * 8, 0)
+	__st(vals + e * 8, 0)
+	// Close the gap in the table: an entry further along the same run moves back into it
+	// unless its own place lies after the gap.
+	j := i
+	while true {
+		j = (j + 1) & mask
+		e2 := __ld(tab + j * 8)
+		if e2 == 0 { break }
+		h := __map_hash(kind, __ld(keys + (e2 - 1) * 8)) & mask
+		stays := false
+		if i <= j {
+			stays = i < h && h <= j
+		} else {
+			stays = i < h || h <= j
+		}
+		if !stays {
+			__st(tab + i * 8, e2)
+			i = j
+		}
+	}
+	__st(tab + i * 8, 0)
+	n := __ld(m) - 1
+	__st(m, n)
+	if n == 0 { __st(m + 64, 0) }
+	if kind == 1 { __dec(key) }
 	if __ld(m + 56) != 0 { __dec(val) }
 }
 
 fn __map_keys(m int) int {
+	__map_compact(m)
 	n := __ld(m)
 	p := __mk(n, 8, "", 0)
 	__copy(p + 24, __ld(m + 8), n * 8)
@@ -1842,6 +2157,7 @@ fn __show(v int, d str, i int, defs str) str {
 		return "[${join(parts, ", ")}]"
 	}
 	if c == '{' {
+		__map_compact(v)
 		keys := __ld(v + 8)
 		vals := __ld(v + 16)
 		for k in 0..__ld(v) {
@@ -1909,6 +2225,7 @@ fn __eq(a int, b int, d str, i int, defs str) bool {
 	if c == '{' {
 		n := __ld(a)
 		if n != __ld(b) { return false }
+		__map_compact(a)
 		keys := __ld(a + 8)
 		vals := __ld(a + 16)
 		for k in 0..n {
@@ -2498,6 +2815,7 @@ fn __pack(v int, d int) {
 	}
 	// {: length, then key and value of each entry in order
 	if c == 123 {
+		__map_compact(v)
 		n := __ld(v)
 		__pk8(n)
 		for k in 0..n {

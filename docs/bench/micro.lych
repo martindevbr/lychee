@@ -1,0 +1,252 @@
+// Small timings of the core library, one line each, in milliseconds.
+// lychee run docs/bench/micro.lych          (an argument selects the lines whose name contains it)
+
+fn lcg(x int) int {
+	return wrapping_add(wrapping_mul(x, 6364136223846793005), 1442695040888963407)
+}
+
+fn show(name str, t0 int, check int) {
+	println("${pad_right(name, 22)} ${pad_left(str(time_ms() - t0), 6)} ms   ${check}")
+}
+
+fn wanted(name str) bool {
+	a := args()
+	if len(a) < 2 { return true }
+	return contains(name, a[len(a) - 1])
+}
+
+fn text(lines int) str {
+	buf := make([]byte, 0)
+	x := 7
+	for i in 0..lines {
+		for w in 0..9 {
+			x = lcg(x)
+			push(buf, "word")
+			push(buf, str((x >> 40) & 1023))
+			append(buf, ' ')
+		}
+		append(buf, '\n')
+	}
+	return str(buf)
+}
+
+fn main() {
+	t := 0
+	big := text(100000)
+	if wanted("find rare") {
+		t = time_ms()
+		n := 0
+		for i in 0..40 { n += find(big, "word1023 word1022 word7") }
+		show("find rare", t, n)
+	}
+	if wanted("find byte") {
+		t = time_ms()
+		n := 0
+		for i in 0..40 { n += find(big, "@") }
+		show("find byte", t, n)
+	}
+	if wanted("find near miss") {
+		// Many partial matches: the pattern's first bytes are everywhere.
+		hay := repeat("aaaaaaaaaaaaaaab", 60000)
+		t = time_ms()
+		n := 0
+		for i in 0..10 { n += find(hay, "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaac") }
+		show("find near miss", t, n)
+	}
+	if wanted("split lines") {
+		t = time_ms()
+		n := 0
+		for i in 0..5 { n += len(split(big, "\n")) }
+		show("split lines", t, n)
+	}
+	if wanted("split words") {
+		t = time_ms()
+		n := 0
+		for line in split(big, "\n") { n += len(split(line, " ")) }
+		show("split words", t, n)
+	}
+	if wanted("replace") {
+		t = time_ms()
+		n := 0
+		for i in 0..5 { n += len(replace(big, "word1", "W")) }
+		show("replace", t, n)
+	}
+	if wanted("contains short") {
+		words := split(big[..200000], " ")
+		t = time_ms()
+		n := 0
+		for i in 0..20 {
+			for w in words {
+				if contains(w, "99") { n += 1 }
+			}
+		}
+		show("contains short", t, n)
+	}
+	if wanted("upper lower") {
+		t = time_ms()
+		n := 0
+		for i in 0..10 { n += len(lower(upper(big))) }
+		show("upper lower", t, n)
+	}
+	if wanted("str equal") {
+		a := big[..]
+		t = time_ms()
+		n := 0
+		for i in 0..100 {
+			if a == big { n += 1 }
+		}
+		show("str equal", t, n)
+	}
+	if wanted("map int insert") {
+		t = time_ms()
+		m := make(map[int]int)
+		x := 1
+		for i in 0..1000000 {
+			x = lcg(x)
+			m[x >> 20] = i
+		}
+		show("map int insert", t, len(m))
+		t = time_ms()
+		x = 1
+		n := 0
+		for i in 0..1000000 {
+			x = lcg(x)
+			n += m[x >> 20] or 0
+			if has(m, i) { n += 1 }
+		}
+		show("map int lookup", t, n)
+	}
+	if wanted("map seq keys") {
+		t = time_ms()
+		m := make(map[int]int)
+		for i in 0..1000000 { m[i * 1024] = i }
+		n := 0
+		for i in 0..1000000 { n += m[i * 1024] or 0 }
+		show("map seq keys", t, n)
+	}
+	if wanted("map str") {
+		keys := make([]str, 0)
+		for i in 0..200000 { append(keys, "key-${i * 7919 % 200000}") }
+		t = time_ms()
+		m := make(map[str]int)
+		for r in 0..3 {
+			for k in keys { m[k] = (m[k] or 0) + 1 }
+		}
+		show("map str", t, len(m))
+	}
+	if wanted("map delete") {
+		m := make(map[int]int)
+		for i in 0..20000 { m[i] = i }
+		t = time_ms()
+		for i in 0..10000 { delete(m, i * 2) }
+		show("map delete 10k of 20k", t, len(m))
+	}
+	if wanted("map churn") {
+		// A queue: insert at one end, delete at the other.
+		m := make(map[int]int)
+		t = time_ms()
+		for i in 0..30000 {
+			m[i] = i
+			if i >= 100 { delete(m, i - 100) }
+		}
+		show("map churn 30k", t, len(m))
+	}
+	if wanted("sort ints") {
+		xs := make([]int, 0)
+		x := 3
+		for i in 0..1000000 {
+			x = lcg(x)
+			append(xs, x >> 16)
+		}
+		t = time_ms()
+		sort_ints(xs)
+		show("sort ints random 1M", t, xs[500000])
+		t = time_ms()
+		sort_ints(xs)
+		show("sort ints sorted 1M", t, xs[500000])
+		ys := make([]int, 0)
+		for i in 0..1000000 { append(ys, (i * 7919) % 1000) }
+		t = time_ms()
+		sort_ints(ys)
+		show("sort ints few keys 1M", t, ys[500000])
+	}
+	if wanted("sort strs") {
+		ws := split(big[..2000000], " ")
+		t = time_ms()
+		sort_strs(ws)
+		show("sort strs", t, len(ws))
+	}
+	if wanted("sort by") {
+		xs := make([]int, 0)
+		x := 3
+		for i in 0..1000000 {
+			x = lcg(x)
+			append(xs, x >> 16)
+		}
+		t = time_ms()
+		sort_by(xs, v => v)
+		show("sort_by int key 1M", t, xs[500000])
+		t = time_ms()
+		sort(xs, (a, b) => a > b)
+		show("sort cmp 1M", t, xs[500000])
+	}
+	if wanted("int text") {
+		t = time_ms()
+		n := 0
+		x := 5
+		for i in 0..3000000 {
+			x = lcg(x)
+			n += len(str(x >> (i & 63)))
+		}
+		show("str(int) 3M", t, n)
+		t = time_ms()
+		n = 0
+		for i in 0..3000000 { n += parse_int("123456789012") or 0 }
+		show("parse_int 3M", t, n)
+	}
+	if wanted("float text") {
+		fs := make([]float, 0)
+		x := 5
+		for i in 0..200000 {
+			x = lcg(x)
+			append(fs, float(x >> 11) / 9007199254740992.0 * 1000.0)
+		}
+		t = time_ms()
+		n := 0
+		texts := make([]str, 0)
+		for f in fs { append(texts, str(f)) }
+		show("str(float) 200k", t, len(texts))
+		t = time_ms()
+		for s in texts {
+			if (parse_float(s) or 0.0) > 500.0 { n += 1 }
+		}
+		show("parse_float 200k", t, n)
+		t = time_ms()
+		n = 0
+		for f in fs { n += len(fmt(f, 2)) }
+		show("fmt(x, 2) 200k", t, n)
+		t = time_ms()
+		n = 0
+		for i in 0..200000 { n += len(str(float(i) * 0.25)) }
+		show("str(short float) 200k", t, n)
+	}
+	if wanted("build text") {
+		t = time_ms()
+		buf := make([]byte, 0)
+		for i in 0..2000000 { push(buf, "item ") }
+		s := str(buf)
+		show("push 2M", t, len(s))
+		t = time_ms()
+		parts := make([]str, 0)
+		for i in 0..1000000 { append(parts, "item") }
+		show("join 1M", t, len(join(parts, ", ")))
+		t = time_ms()
+		acc := ""
+		for i in 0..20000 { acc = acc + "item " }
+		show("s = s + x 20k", t, len(acc))
+		t = time_ms()
+		n := 0
+		for i in 0..1000000 { n += len("row ${i}: ${i * 2} of ${n}") }
+		show("interpolate 1M", t, n)
+	}
+}
