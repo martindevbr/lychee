@@ -212,7 +212,7 @@ impl Vm {
                 let i = self.ok(a, 4)?;
                 i32::from_le_bytes(self.mem[i..i + 4].try_into().unwrap()) as i64
             }
-            Sz::Q8 | Sz::Len => {
+            Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj => {
                 let i = self.ok(a, 8)?;
                 i64::from_le_bytes(self.mem[i..i + 8].try_into().unwrap())
             }
@@ -229,7 +229,7 @@ impl Vm {
                 let i = self.ok(a, 4)?;
                 self.mem[i..i + 4].copy_from_slice(&(v as i32).to_le_bytes());
             }
-            Sz::Q8 | Sz::Len => {
+            Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj => {
                 let i = self.ok(a, 8)?;
                 self.mem[i..i + 8].copy_from_slice(&v.to_le_bytes());
             }

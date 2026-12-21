@@ -23,23 +23,25 @@ pub struct Opts {
     pub peep: bool,
     /// Return ahead of the prologue on a leading test (done by the emitter).
     pub early: bool,
-    /// Removal of overflow checks that the values make unnecessary.
+    /// Removal of overflow and bounds checks that the values make unnecessary.
     pub ranges: bool,
+    /// Reuse of values already computed or loaded, and moving them out of loops.
+    pub reuse: bool,
 }
 
 impl Opts {
     pub fn all() -> Opts {
-        Opts { consts: true, copies: true, dce: true, rc: true, inline: true, strength: true, addr: true, peep: true, early: true, ranges: true }
+        Opts { consts: true, copies: true, dce: true, rc: true, inline: true, strength: true, addr: true, peep: true, early: true, ranges: true, reuse: true }
     }
 
     /// `LYCHEE_OPT=0` turns every pass off. Otherwise it is a comma separated list of
-    /// passes to turn off: consts, copies, dce, rc, inline, strength, addr, peep, early, ranges.
+    /// passes to turn off: consts, copies, dce, rc, inline, strength, addr, peep, early, ranges, reuse.
     pub fn from_env() -> Opts {
         let mut o = Opts::all();
         let Ok(v) = std::env::var("LYCHEE_OPT") else { return o };
         for name in v.split(',') {
             match name.trim() {
-                "0" | "none" => o = Opts { consts: false, copies: false, dce: false, rc: false, inline: false, strength: false, addr: false, peep: false, early: false, ranges: false },
+                "0" | "none" => o = Opts { consts: false, copies: false, dce: false, rc: false, inline: false, strength: false, addr: false, peep: false, early: false, ranges: false, reuse: false },
                 "consts" => o.consts = false,
                 "copies" => o.copies = false,
                 "dce" => o.dce = false,
@@ -50,6 +52,7 @@ impl Opts {
                 "peep" => o.peep = false,
                 "early" => o.early = false,
                 "ranges" => o.ranges = false,
+                "reuse" => o.reuse = false,
                 _ => {}
             }
         }
@@ -132,6 +135,16 @@ fn simplify(f: &mut Func, o: &Opts) {
             break;
         }
         cleanup(f);
+    }
+    if o.reuse {
+        if reuse(f) {
+            propagate(f, o.consts, o.copies);
+            dce(f);
+        }
+        if hoist(f) && reuse(f) {
+            propagate(f, o.consts, o.copies);
+            dce(f);
+        }
     }
     if o.ranges && ranges(f) && o.consts {
         propagate(f, o.consts, o.copies);
@@ -941,7 +954,257 @@ pub fn fuse(f: &mut Func) -> bool {
     changed
 }
 
-// ---- overflow checks that the values prove unnecessary ----
+// ---- values already at hand ----
+
+/// Registers that hold the element address of a list, and nothing else.
+fn buffers(f: &Func) -> Vec<bool> {
+    let ndef = def_counts(f);
+    let mut buf = vec![false; f.nv as usize];
+    for i in f.blocks.iter().flat_map(|b| &b.insts) {
+        if let Inst::Load(d, _, Sz::Buf) = i {
+            buf[*d as usize] = ndef[*d as usize] == 1;
+        }
+    }
+    buf
+}
+
+/// True when the instruction may change a length or an element address that some register
+/// was loaded from. Releases do not: what they free is not reachable any more.
+fn changes_lists(i: &Inst, buf: &[bool]) -> bool {
+    match i {
+        Inst::Store(_, _, Sz::Obj) => false,
+        Inst::Store(m, ..) => !matches!(m.base, Val::V(b) if buf[b as usize]),
+        Inst::Call { .. } | Inst::Copy(..) | Inst::Fill(..) | Inst::Syscall(..) => true,
+        _ => false,
+    }
+}
+
+/// Inside a block and the blocks only it leads to: a value computed or loaded before, with
+/// nothing in between that could change it, is taken from the register that has it, and a
+/// test that already passed is not made again. Calls forget everything, so that no value is
+/// kept across one for this alone.
+pub fn reuse(f: &mut Func) -> bool {
+    #[derive(Clone)]
+    enum Known {
+        /// The instruction, writing register 0, and the operand with its result.
+        Value(Inst, Val),
+        /// This condition did not stop the program.
+        Passed(Cc, Val, Val),
+    }
+    const MOST: usize = 48;
+    let n = f.blocks.len();
+    let buf = buffers(f);
+    let mut npred = vec![0u32; n];
+    let mut pred = vec![usize::MAX; n];
+    for (b, blk) in f.blocks.iter().enumerate() {
+        blk.insts.last().unwrap().succs(&mut |t| {
+            npred[t] += 1;
+            pred[t] = b;
+        });
+    }
+    let mut after: Vec<Option<Vec<Known>>> = vec![None; n];
+    let mut changed = false;
+    // Blocks with one way in come after the block before them, whatever the layout.
+    let mut order: Vec<usize> = (0..n).filter(|b| *b == 0 || npred[*b] != 1).collect();
+    let mut next = 0;
+    while next < order.len() {
+        let b = order[next];
+        next += 1;
+        f.blocks[b].insts.last().unwrap().succs(&mut |t| {
+            if t != 0 && npred[t] == 1 {
+                order.push(t)
+            }
+        });
+        let mut known: Vec<Known> = if b != 0 && npred[b] == 1 { after[pred[b]].clone().unwrap_or_default() } else { Vec::new() };
+        let mut out = Vec::with_capacity(f.blocks[b].insts.len());
+        for mut inst in std::mem::take(&mut f.blocks[b].insts) {
+            let shared = match &inst {
+                Inst::Load(..) | Inst::Un(..) => true,
+                Inst::Bin(op, ..) => !matches!(op, BinOp::Set(_) | BinOp::FSet(_)),
+                _ => false,
+            };
+            let mut found = None;
+            let mut key = None;
+            if shared {
+                let mut k = inst.clone();
+                *k.def_mut().unwrap() = 0;
+                // The same checked operation on another line gives the same value here.
+                if let Inst::Bin(op, ..) = &mut k {
+                    match op {
+                        BinOp::AddO(at) | BinOp::SubO(at) | BinOp::MulO(at) => *at = 0,
+                        _ => {}
+                    }
+                }
+                found = known.iter().find_map(|e| match e {
+                    Known::Value(i, v) if *i == k => Some(*v),
+                    _ => None,
+                });
+                key = Some(k);
+            }
+            if let Inst::TrapIf(cc, x, y, ..) = inst {
+                if known.iter().any(|e| matches!(e, Known::Passed(c, a, b) if (*c, *a, *b) == (cc, x, y))) {
+                    changed = true;
+                    continue;
+                }
+                known.push(Known::Passed(cc, x, y));
+            }
+            if let Some(v) = found {
+                inst = Inst::Mov(inst.defs().0.unwrap(), v);
+                changed = true;
+            }
+            // What this instruction makes stale.
+            if matches!(inst, Inst::Call { .. } | Inst::Syscall(..)) {
+                known.clear();
+            } else if matches!(inst, Inst::Store(..) | Inst::Copy(..) | Inst::Fill(..) | Inst::Release(..) | Inst::Retain(..)) {
+                let lists = changes_lists(&inst, &buf);
+                known.retain(|e| match e {
+                    Known::Value(Inst::Load(_, _, Sz::Len | Sz::Buf), _) => !lists,
+                    Known::Value(Inst::Load(..), _) => false,
+                    _ => true,
+                });
+            }
+            let (d, e) = inst.defs();
+            for d in [d, e].into_iter().flatten() {
+                known.retain(|e| match e {
+                    Known::Value(i, v) => {
+                        let mut reads = *v == Val::V(d);
+                        i.uses(&mut |u| reads |= u == d);
+                        !reads
+                    }
+                    Known::Passed(_, a, b) => *a != Val::V(d) && *b != Val::V(d),
+                });
+            }
+            if let (None, Some(k), Some(d)) = (found, key, d) {
+                let mut own = false;
+                k.uses(&mut |u| own |= u == d);
+                if !own {
+                    known.push(Known::Value(k, Val::V(d)));
+                }
+            }
+            if known.len() > MOST {
+                known.remove(0);
+            }
+            out.push(inst);
+        }
+        f.blocks[b].insts = out;
+        after[b] = Some(known);
+    }
+    changed
+}
+
+/// Moves out of a loop what gives the same result in every turn: lengths and element
+/// addresses of lists the loop does not change, and multiplications and float operations on
+/// values from outside. Inner loops go first, so that a value can leave several loops.
+///
+/// A load may run once although the loop makes no turn, so it must be one that every turn
+/// makes before the loop can end elsewhere: its list then exists before the loop too.
+/// Checked operations stay, since they can stop the program.
+pub fn hoist(f: &mut Func) -> bool {
+    let n = f.blocks.len();
+    let mut preds = vec![Vec::new(); n];
+    for (b, blk) in f.blocks.iter().enumerate() {
+        blk.insts.last().unwrap().succs(&mut |t| preds[t].push(b));
+    }
+    if !preds.iter().enumerate().any(|(b, ps)| ps.iter().any(|p| *p >= b)) {
+        return false;
+    }
+    let idom = dominators(f, &preds);
+    let dom = |a: usize, mut b: usize| loop {
+        if a == b {
+            return true;
+        }
+        if idom[b] == b {
+            return false;
+        }
+        b = idom[b];
+    };
+    // Loops by their first block: the blocks from which it can be reached again.
+    let mut loops: Vec<(usize, Vec<usize>, Vec<bool>)> = Vec::new();
+    for h in 0..n {
+        let latches: Vec<usize> = preds[h].iter().copied().filter(|p| dom(h, *p)).collect();
+        if latches.is_empty() {
+            continue;
+        }
+        let mut inside = vec![false; n];
+        inside[h] = true;
+        let mut work = latches.clone();
+        while let Some(b) = work.pop() {
+            if !std::mem::replace(&mut inside[b], true) {
+                work.extend(preds[b].iter().copied());
+            }
+        }
+        loops.push((h, latches, inside));
+    }
+    loops.sort_by_key(|l| l.2.iter().filter(|x| **x).count());
+    let ndef = def_counts(f);
+    let buf = buffers(f);
+    let mut changed = false;
+    for (h, latches, inside) in &loops {
+        let outer: Vec<usize> = preds[*h].iter().copied().filter(|p| !inside[*p]).collect();
+        let [before] = outer[..] else { continue };
+        if !matches!(f.blocks[before].insts.last(), Some(Inst::Jmp(_))) {
+            continue;
+        }
+        let body: Vec<usize> = (0..n).filter(|b| inside[*b]).collect();
+        let mut written = vec![false; f.nv as usize];
+        let mut lists = false;
+        let mut leaves = Vec::new();
+        for &b in &body {
+            for i in &f.blocks[b].insts {
+                let (d, e) = i.defs();
+                for d in [d, e].into_iter().flatten() {
+                    written[d as usize] = true;
+                }
+                lists |= changes_lists(i, &buf);
+            }
+            let last = f.blocks[b].insts.last().unwrap();
+            let mut out = matches!(last, Inst::Ret(..));
+            last.succs(&mut |t| out |= !inside[t]);
+            if out && b != *h {
+                leaves.push(b);
+            }
+        }
+        let mut moved = Vec::new();
+        loop {
+            let from = moved.len();
+            for &b in &body {
+                let always = latches.iter().all(|l| dom(b, *l)) && leaves.iter().all(|l| dom(b, *l));
+                let mut k = 0;
+                while k < f.blocks[b].insts.len() {
+                    let i = &f.blocks[b].insts[k];
+                    let fits = match i {
+                        Inst::Load(_, _, Sz::Len | Sz::Buf) => always && !lists,
+                        Inst::Bin(op, ..) => matches!(op, BinOp::Mul | BinOp::MulH | BinOp::FAdd | BinOp::FSub | BinOp::FMul | BinOp::FDiv),
+                        Inst::Un(op, ..) => matches!(op, UnOp::I2F | UnOp::Sqrt),
+                        _ => false,
+                    };
+                    let mut fixed = fits;
+                    if fits {
+                        i.uses(&mut |v| fixed &= !written[v as usize]);
+                    }
+                    match i.defs().0 {
+                        Some(d) if fixed && ndef[d as usize] == 1 => {
+                            written[d as usize] = false;
+                            moved.push(f.blocks[b].insts.remove(k));
+                        }
+                        _ => k += 1,
+                    }
+                }
+            }
+            if moved.len() == from {
+                break;
+            }
+        }
+        if !moved.is_empty() {
+            changed = true;
+            let at = f.blocks[before].insts.len() - 1;
+            f.blocks[before].insts.splice(at..at, moved);
+        }
+    }
+    changed
+}
+
+// ---- overflow and bounds checks that the values prove unnecessary ----
 
 /// The values a register may hold, both ends included.
 #[derive(Clone, Copy, PartialEq, Debug)]
@@ -1250,6 +1513,134 @@ impl<'f> Ranges<'f> {
     }
 }
 
+impl<'f> Ranges<'f> {
+    fn dominates(&self, a: usize, mut b: usize) -> bool {
+        loop {
+            if a == b {
+                return true;
+            }
+            if self.idom[b] == b {
+                return false;
+            }
+            b = self.idom[b];
+        }
+    }
+
+    /// True when `x + off < len` for the value `x` has at instruction `k` of block `b`. The
+    /// register `len` is written once, and that write comes before every place looked at, so
+    /// it means the same value in all of them.
+    fn below(&mut self, x: Val, off: i64, len: V, b: usize, k: usize, fuel: u32) -> bool {
+        if off.abs() > 1 << 32 || self.budget == 0 || fuel == 0 {
+            return false;
+        }
+        self.budget -= 1;
+        let (lb, lk) = self.defs[len as usize][0];
+        if !(if lb == b { lk < k as i64 } else { self.dominates(lb, b) }) {
+            return false;
+        }
+        if x == Val::V(len) {
+            return off < 0;
+        }
+        let (r, l) = (self.at(x, b, k), self.at(Val::V(len), b, k));
+        if r.hi as i128 + (off as i128) < l.lo as i128 {
+            return true;
+        }
+        let Val::V(v) = x else { return false };
+        // Through the one place that computes it.
+        if let [(db, dk)] = self.defs[v as usize][..] {
+            if dk >= 0 {
+                let f = self.f;
+                let dk = dk as usize;
+                match &f.blocks[db].insts[dk] {
+                    Inst::Mov(_, s) => {
+                        if self.below(*s, off, len, db, dk, fuel - 1) {
+                            return true;
+                        }
+                    }
+                    Inst::Bin(op, _, s, c) => {
+                        let plain = op.checked().map_or(*op, |p| p.0);
+                        let (rs, rc) = (self.at(*s, db, dk), self.at(*c, db, dk));
+                        let next = match plain {
+                            BinOp::Add if rc.lo == rc.hi => off.checked_add(rc.lo),
+                            BinOp::Add if rs.lo == rs.hi => None,
+                            BinOp::Sub if rc.lo == rc.hi => off.checked_sub(rc.lo),
+                            // Taking away something that is not negative.
+                            BinOp::Sub if rc.lo >= 0 => Some(off),
+                            BinOp::Sar | BinOp::Shr | BinOp::Div if rs.lo >= 0 && rc.lo == rc.hi && (1..63).contains(&rc.lo) => Some(off),
+                            _ => None,
+                        };
+                        // A plain operation must not wrap around.
+                        let exact = op.checked().is_some() || !matches!(plain, BinOp::Add | BinOp::Sub) || {
+                            let (lo, hi) = arith_bounds(plain, rs, rc);
+                            Rng::of(lo, hi).is_some()
+                        };
+                        if let Some(o) = next.filter(|_| exact) {
+                            if self.below(*s, o, len, db, dk, fuel - 1) {
+                                return true;
+                            }
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+        // Through the tests on the way here.
+        let mut t = b;
+        for _ in 0..32 {
+            let end = if t == b { k } else { self.f.blocks[t].insts.len() };
+            for j in (0..end).rev() {
+                let Inst::TrapIf(Cc::Uge, a, c, ..) = self.f.blocks[t].insts[j] else { continue };
+                if a != x || c == x {
+                    continue;
+                }
+                let kept = if t == b {
+                    !self.defs[v as usize].iter().any(|d| d.0 == b && d.1 > j as i64 && d.1 < k as i64)
+                } else {
+                    !self.writes(v, t) && self.unchanged(v, t, b, k)
+                };
+                if kept && self.at(c, t, j).lo >= 0 && self.below(c, off - 1, len, t, j, fuel - 1) {
+                    return true;
+                }
+            }
+            if self.preds[t].len() == 1 {
+                let p = self.preds[t][0];
+                let last = self.f.blocks[p].insts.len() - 1;
+                if let Inst::Br(cc, a, c, yes, no) = self.f.blocks[p].insts[last] {
+                    let cc = if yes == t { cc } else { cc.negate() };
+                    let fact = if yes == no {
+                        None
+                    } else if a == x {
+                        Some((cc, c))
+                    } else if c == x {
+                        Some((cc.swap(), a))
+                    } else {
+                        None
+                    };
+                    if let Some((cc, other)) = fact {
+                        let next = match cc {
+                            Cc::Lt => Some(off - 1),
+                            Cc::Le | Cc::Eq => Some(off),
+                            Cc::Ult if self.at(other, p, last).lo >= 0 => Some(off - 1),
+                            Cc::Ule if self.at(other, p, last).lo >= 0 => Some(off),
+                            _ => None,
+                        };
+                        if let Some(o) = next {
+                            if self.unchanged(v, t, b, k) && self.below(other, o, len, p, last, fuel - 1) {
+                                return true;
+                            }
+                        }
+                    }
+                }
+            }
+            if t == 0 || self.idom[t] == t {
+                break;
+            }
+            t = self.idom[t];
+        }
+        false
+    }
+}
+
 /// Immediate dominator of each reachable block (Cooper, Harvey and Kennedy). The entry is its
 /// own, and so is a block that cannot be reached.
 fn dominators(f: &Func, preds: &[Vec<usize>]) -> Vec<usize> {
@@ -1330,7 +1721,7 @@ fn pow2_div(i: &Inst) -> bool {
 /// shift, and its remainder taken with one mask, instead of the five instructions that round
 /// a negative value toward zero.
 pub fn ranges(f: &mut Func) -> bool {
-    if !f.blocks.iter().any(|b| b.insts.iter().any(|i| pow2_div(i) || matches!(i, Inst::Bin(op, ..) if op.checked().is_some()))) {
+    if !f.blocks.iter().any(|b| b.insts.iter().any(|i| pow2_div(i) || matches!(i, Inst::TrapIf(Cc::Uge, ..)) || matches!(i, Inst::Bin(op, ..) if op.checked().is_some()))) {
         return false;
     }
     let n = f.blocks.len();
@@ -1354,10 +1745,17 @@ pub fn ranges(f: &mut Func) -> bool {
     let nv = f.nv as usize;
     let mut plain = Vec::new();
     let mut shifts = Vec::new();
+    let mut inside = Vec::new();
     {
         let mut rs = Ranges { f, preds, idom, defs, base: vec![None; nv], busy: vec![false; nv], budget: 200_000, depth: 0 };
         for b in 0..n {
             for k in 0..rs.f.blocks[b].insts.len() {
+                if let Inst::TrapIf(Cc::Uge, a, Val::V(len), ..) = rs.f.blocks[b].insts[k] {
+                    if rs.defs[len as usize].len() == 1 && rs.at(a, b, k).lo >= 0 && rs.below(a, 0, len, b, k, 8) {
+                        inside.push((b, k));
+                    }
+                    continue;
+                }
                 let Inst::Bin(op, _, a, c) = rs.f.blocks[b].insts[k] else { continue };
                 if pow2_div(&rs.f.blocks[b].insts[k]) {
                     if rs.at(a, b, k).lo >= 0 {
@@ -1391,7 +1789,10 @@ pub fn ranges(f: &mut Func) -> bool {
             }
         }
     }
-    !plain.is_empty() || !shifts.is_empty()
+    for (b, k) in inside.iter().rev() {
+        f.blocks[*b].insts.remove(*k);
+    }
+    !plain.is_empty() || !shifts.is_empty() || !inside.is_empty()
 }
 
 // ---- inlining ----

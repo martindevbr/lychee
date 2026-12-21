@@ -91,13 +91,15 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 
 **Why:** this is most of the remaining gap on `numbers`.
 
-**Done so far** (after 0.11): division and remainder by a power of two of a value the range pass shows is never negative are one shift and one mask (a loop of `i % 8` and `i / 16` went from 399 to 145 ms). Division by other constants was already a multiplication. Still missing: everything in the list above.
+**Done so far** (after 0.11): division and remainder by a power of two of a value the range pass shows is never negative are one shift and one mask (a loop of `i % 8` and `i / 16` went from 399 to 145 ms). Division by other constants was already a multiplication. After 0.12: lengths and element addresses, multiplications and float operations that do not change leave the loop (`opt::hoist`), and values at hand are reused (`opt::reuse`). Still missing: checked operations such as `i * n` in the inner loop of a matrix product, running sums in place of `k * n`, and unrolling. Floats live in integer registers between operations, which costs more than all of these in float loops (item 18.1).
 
 ### 2.2 Bounds check removal (P1, M)
 
 **In short:** every `xs[i]` checks that `i` is inside the list. When the compiler can prove it, the check is wasted work.
 
 **Underneath:** in `for i in 0..len(xs)` the index is always valid, as long as the list's length does not change inside the loop. A range analysis can track the known minimum and maximum of each integer and drop the check when it is proven safe. A check can also be hoisted out of a loop by checking the largest index once.
+
+**Done** (after 0.12) for an index bounded by a loop or an `if` against the length of the same list, also through additions, subtractions and halving (`Ranges::below` in `src/opt.rs`). Not yet: a list whose length the loop may change through a call or `append`, a length kept in another variable than the list was made with (`make([]bool, n + 1)` and `j <= n`), and checking the largest index once before the loop.
 
 ### 2.3 Function literals without overhead (P1, M)
 

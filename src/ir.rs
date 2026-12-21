@@ -159,6 +159,11 @@ pub enum Sz {
     Q8,
     /// Eight bytes that hold a length, or the tag of an enum: from 0 to 2^48.
     Len,
+    /// Load only: the address of the elements of a list or of the bytes of a text. A store
+    /// through it writes an element, so it leaves every length and element address alone.
+    Buf,
+    /// Store only: a field of a struct, which leaves them alone too.
+    Obj,
 }
 
 /// A memory operand: `base + idx * scale + disp`.
@@ -491,6 +496,8 @@ pub fn dump(f: &Func, name_of: &dyn Fn(usize) -> String) -> String {
 
 fn size(sz: Sz) -> &'static str {
     match sz {
+        Sz::Buf => " buf",
+        Sz::Obj => " field",
         Sz::B1 => "8",
         Sz::D4 => "32",
         Sz::Q8 => "",

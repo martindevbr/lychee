@@ -481,10 +481,10 @@ impl<'a, 'c> Lower<'a, 'c> {
                     let disp = 8 * *idx as i32;
                     if counted(&target.ty).is_some() {
                         let old = self.load(o, disp, Sz::Q8);
-                        self.store(o, disp, v, Sz::Q8);
+                        self.store(o, disp, v, Sz::Obj);
                         self.release(old);
                     } else {
-                        self.store(o, disp, v, Sz::Q8);
+                        self.store(o, disp, v, Sz::Obj);
                     }
                     if owned {
                         self.release(o);
@@ -501,7 +501,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                     self.temps.truncate(mark);
                     let len = self.load(o, LIST_LEN, Sz::Len);
                     self.trap_if(Cc::Uge, i, len, "index out of bounds", s.pos);
-                    let buf = self.load(o, LIST_BUF, Sz::Q8);
+                    let buf = self.load(o, LIST_BUF, Sz::Buf);
                     if is_bytes(&obj.ty) {
                         self.emit(Inst::Store(Mem { base: buf, idx: i, scale: 1, disp: 0 }, v, Sz::B1));
                     } else {
@@ -618,7 +618,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 let fixed = e.ty == Type::Str || private(e) || !self.body_resizes(e, body);
                 let buf = self.tmp();
                 if fixed {
-                    self.emit(Inst::Load(buf, Mem::at(Val::V(coll as V), LIST_BUF), Sz::Q8));
+                    self.emit(Inst::Load(buf, Mem::at(Val::V(coll as V), LIST_BUF), Sz::Buf));
                 }
                 let exit = self.new_block();
                 self.depth += 1;
@@ -628,7 +628,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 self.jmp(test);
                 self.place(top);
                 if !fixed {
-                    self.emit(Inst::Load(buf, Mem::at(Val::V(coll as V), LIST_BUF), Sz::Q8));
+                    self.emit(Inst::Load(buf, Mem::at(Val::V(coll as V), LIST_BUF), Sz::Buf));
                 }
                 let elem = self.tmp();
                 let bytes = is_bytes(&e.ty);
@@ -1190,7 +1190,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 let len = self.load(o, LIST_LEN, Sz::Len);
                 self.trap_if(Cc::Uge, i, len, "index out of bounds", e.pos);
                 let bytes = is_bytes(&obj.ty);
-                let buf = self.load(o, LIST_BUF, Sz::Q8);
+                let buf = self.load(o, LIST_BUF, Sz::Buf);
                 let x = self.tmp();
                 let m = Mem { base: buf, idx: i, scale: if bytes { 1 } else { 8 }, disp: 0 };
                 self.emit(Inst::Load(x, m, if bytes { Sz::B1 } else { Sz::Q8 }));

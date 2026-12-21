@@ -288,13 +288,14 @@ impl Asm {
             .map(|j| {
                 let (a, b) = (j.at.min(self.labels[j.label as usize]), j.at.max(self.labels[j.label as usize]));
                 let pads = self.aligns.iter().filter(|p| **p >= a && **p <= b).count() as i64;
-                self.distance(j).abs() + 15 * pads <= 120
+                self.distance(j).abs() + 31 * pads <= 120
             })
             .collect()
     }
 
-    /// Pads with no-op instructions up to the next multiple of 16 bytes.
-    fn align16(&mut self) {
+    /// Pads with no-op instructions up to the next multiple of 32 bytes, the unit in which processors fetch
+    /// decoded instructions: a short loop across two of them can take half as long again.
+    fn align_loop(&mut self) {
         const NOPS: [&[u8]; 9] = [
             &[0x90],
             &[0x66, 0x90],
@@ -307,7 +308,7 @@ impl Asm {
             &[0x66, 0x0F, 0x1F, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00],
         ];
         self.aligns.push(self.code.len() as u32);
-        let mut n = (16 - self.code.len() % 16) % 16;
+        let mut n = (32 - self.code.len() % 32) % 32;
         while n > 0 {
             let k = n.min(9);
             self.code.extend_from_slice(NOPS[k - 1]);
@@ -584,6 +585,13 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
             eprintln!("; optimized\n{}", ir::dump(f, &name_of));
             let homes: Vec<String> = al.intervals.iter().map(|iv| format!("v{}={}", iv.v, home(al.loc[iv.v as usize]))).collect();
             eprintln!("; homes: {}\n; stack slots: {}\n", homes.join(" "), al.nslots);
+        }
+        // Loops are aligned from the start of their function, so that must be aligned as well.
+        // Functions without one are left packed, which keeps small programs small.
+        if f.blocks.iter().any(|b| b.depth > 0 && !b.cold) {
+            while g.code.len() % 32 != 0 {
+                g.code.push(0xCC);
+            }
         }
         g.fn_off[i] = g.code.len();
         let (mut asm, mut depth) = Emit::new(&mut g, &cx.statics, f, &al, Vec::new()).run();
@@ -1335,7 +1343,7 @@ impl<'e> Emit<'e> {
             skip[exit] = preds[exit] == 1;
         }
         // The first block of each loop, the target of a jump from further down, starts on a
-        // 16-byte boundary. Functions start on one too.
+        // 32-byte boundary, as does a function with a loop.
         let mut loop_head = vec![false; f.blocks.len()];
         for (bj, b) in f.blocks.iter().enumerate() {
             if let Some(last) = b.insts.last() {
@@ -1349,7 +1357,7 @@ impl<'e> Emit<'e> {
         let mut index = 0;
         for (bi, b) in f.blocks.iter().enumerate() {
             if loop_head[bi] && !skip[bi] {
-                self.a.align16();
+                self.a.align_loop();
             }
             self.a.bind(self.blocks[bi]);
             let next = (bi + 1..f.blocks.len()).find(|x| !skip[*x]).unwrap_or(usize::MAX);
@@ -1366,7 +1374,7 @@ impl<'e> Emit<'e> {
             while k < b.insts.len() {
                 let inst = &b.insts[k];
                 match inst {
-                    Inst::Load(t, m, Sz::Q8 | Sz::Len) if k + 1 < b.insts.len() && self.fusable(*t, m, &b.insts[k + 1]) => self.pending = Some((*t, *m)),
+                    Inst::Load(t, m, Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj) if k + 1 < b.insts.len() && self.fusable(*t, m, &b.insts[k + 1]) => self.pending = Some((*t, *m)),
                     _ => self.inst(inst, regalloc::pos_of(index), next),
                 }
                 k += 1;
@@ -1536,7 +1544,7 @@ impl<'e> Emit<'e> {
                 let (base, idx, disp) = self.mem(m);
                 let rd = self.dreg(*d, S0);
                 match sz {
-                    Sz::Q8 | Sz::Len => self.a.rm(true, &[0x8B], rd, base, idx, disp),
+                    Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj => self.a.rm(true, &[0x8B], rd, base, idx, disp),
                     Sz::B1 => self.a.rm(false, &[0x0F, 0xB6], rd, base, idx, disp),
                     Sz::D4 => self.a.rm(true, &[0x63], rd, base, idx, disp),
                 }
@@ -1568,10 +1576,10 @@ impl<'e> Emit<'e> {
                     Some(self.src(*v, S1))
                 };
                 match (sz, reg) {
-                    (Sz::Q8 | Sz::Len, Some(r)) => self.a.rm(true, &[0x89], r, base, idx, disp),
+                    (Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj, Some(r)) => self.a.rm(true, &[0x89], r, base, idx, disp),
                     (Sz::D4, Some(r)) => self.a.rm(false, &[0x89], r, base, idx, disp),
                     (Sz::B1, Some(r)) => self.a.rmf(false, (4..8).contains(&r), &[0x88], r, base, idx, disp),
-                    (Sz::Q8 | Sz::Len, None) => {
+                    (Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj, None) => {
                         self.a.rm(true, &[0xC7], 0, base, idx, disp);
                         self.a.d32(imm.unwrap());
                     }
