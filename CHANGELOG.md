@@ -6,7 +6,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 - Windows: a second stack overflow in an `http_serve` handler on the same worker could end the server process. After a recovered overflow the stack is reset as the C runtime's `_resetstkoflw` does, so every later overflow has the room of the first one. Building the trace of a stack overflow takes about 15 ms instead of about 100 ms.
 - The HTTP client gives a kept connection the time limit of the request that uses it, not the one it was opened with, and no longer sends a request again after its time limit ran out.
-- Windows: `kill` returns once every process of the started command has ended, so their files can be deleted right away.
+- Windows: `kill` returns once every process of the started command has ended, not only the shell that ran it.
 
 ## 0.11.0 (2026-12-21)
 

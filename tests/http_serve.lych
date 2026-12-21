@@ -212,6 +212,21 @@ test "many client threads, one state shared through a channel" {
 	stop_server(s)
 }
 
+// Reads and deletes a server's log. On Windows a file that a killed process wrote can stay
+// locked for some milliseconds after the process has ended: try again for up to 2 seconds.
+fn take_log(log str) !str {
+	text := replace(read_file(log)?, "\r", "")
+	for i in 0..200 {
+		delete_file(log) catch e {
+			sleep(10)
+			continue
+		}
+		return text
+	}
+	delete_file(log)?
+	return text
+}
+
 // A GET that, when it fails, prints what the server wrote to its log.
 fn logged_get(s Server, log str, path str) !Response {
 	r := http_get("${s.base}${path}") catch e {
@@ -239,12 +254,50 @@ test "a runtime error in a handler answers 500 and the server goes on" {
 	n := logged_get(s, log, "/count")?
 	assert n.status == 200 && n.body == "1"
 	stop_server(s)
-	text := replace(read_file(log)?, "\r", "")
-	delete_file(log)?
+	text := take_log(log)?
 	assert find(text, "http_serve: GET /crash: trap: index out of bounds at tests/http_serve.lych:52\n  at handle (tests/http_serve.lych:52)\n") >= 0
 	assert find(text, "http_serve: GET /divide: trap: division by zero at tests/http_serve.lych:55\n") >= 0
 	assert find(text, "http_serve: GET /deep: trap: stack overflow in sink\n") >= 0
 	assert len(split(text, "http_serve: GET /crash")) == 4
+}
+
+// On Windows the system commits the whole stack on an overflow and guards nothing; the
+// recover point puts the guard page back where the next overflow leaves the room of
+// SetThreadStackGuarantee. With the guard at the end of the stack instead, the second
+// overflow on a worker had about 1.5 KB left: the report stops then with "no stack left".
+test "stack overflows in a row on one worker are each reported and recovered" {
+	log := "lychee-test-http-deep.txt"
+	s := start_logged("serve", log, "")?
+	// One keep-alive connection: the same worker answers every request.
+	for i in 0..5 {
+		deep := logged_get(s, log, "/deep")?
+		assert deep.status == 500
+		ok := logged_get(s, log, "/hello?name=d${i}")?
+		assert ok.status == 200 && ok.body == "hello d${i}"
+	}
+	stop_server(s)
+	text := take_log(log)?
+	assert find(text, "no stack left") < 0
+	assert len(split(text, "http_serve: GET /deep: trap: stack overflow in sink\n")) == 6
+}
+
+// A kept connection used to keep the time limit it was opened with: a request on it waited
+// for that one, and after it ran out, the client sent the request again on a new connection.
+test "a kept connection takes the time limit of each request" {
+	s := start_server("serve")?
+	// Empty the pool: start_server's connection was opened under a limit of 250 ms.
+	http_timeout(250)
+	first := http_get("${s.base}/slow") catch e { Response{status: -1, body: e} }
+	assert first.status == -1
+	// A new connection under a long limit, kept.
+	http_timeout(30000)
+	ok := http_get("${s.base}/hello?name=k")?
+	assert ok.body == "hello k"
+	http_timeout(250)
+	r := http_get("${s.base}/slow") catch e { Response{status: -1, body: e} }
+	http_timeout(30000)
+	assert r.status == -1 && starts_with(r.body, "timed out")
+	stop_server(s)
 }
 
 struct Slow {

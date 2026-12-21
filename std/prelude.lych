@@ -448,7 +448,9 @@ fn __tr_more(out []byte, n int, what str) {
 // The lines "  at f (file:line)" of the calls that led to the frame whose stack pointer is
 // sp, innermost first. pc is a return address in that frame's function, or with fault, the
 // instruction that faulted, which may sit in the middle of the prologue. Frames of one line
-// that repeat, as in a deep recursion, are counted instead of listed.
+// that repeat, as in a deep recursion, are counted instead of listed. A frame with the
+// same function and call as the one before reuses its line, so that the half a million
+// frames of a stack overflow are walked without building a string for each.
 fn __trace(sp int, pc int, fault bool) str {
 	t := __trace_table()
 	base := __code_start()
@@ -458,6 +460,9 @@ fn __trace(sp int, pc int, fault bool) str {
 	shown := 0
 	hidden := 0
 	first := fault
+	line := ""
+	le := 0
+	lw := -2
 	for k in 0..16777216 {
 		e := __tr_func(t, pc - base)
 		if e == 0 { break }
@@ -471,7 +476,11 @@ fn __trace(sp int, pc int, fault bool) str {
 			if w >= 0 { depth += ((w >> 24) & 255) * 8 }
 		}
 		first = false
-		line := __tr_line(t, e, w)
+		if e != le || w != lw {
+			line = __tr_line(t, e, w)
+			le = e
+			lw = w
+		}
 		if line == "" {
 			// A function of the runtime.
 		} else if shown == 40 {

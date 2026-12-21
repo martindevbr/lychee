@@ -217,12 +217,14 @@ fn __hc_close(c HttpConn) {
 	__os_sock_close(c.sock)
 }
 
-// An idle connection to key from the pool, or a new one.
+// An idle connection to key from the pool, or a new one. A kept connection takes the time
+// limit of now, not the one it was opened with.
 fn __hc_take(t HttpTarget, key str) !HttpConn {
 	pool := __hc_pool()
 	for i, c in pool {
 		if c.key == key {
 			remove(pool, i)
+			__os_sock_timeout(c.sock, __hc_limit())
 			return c
 		}
 	}
@@ -479,8 +481,9 @@ fn __hc_once(method str, t HttpTarget, headers map[str]str, body str) !Response 
 		}
 		got := len(c.buf)
 		res := __hc_response(c, method, t.host) catch e {
-			// A kept connection that the server had closed: try once more on a new one.
-			again := reused && attempt == 1 && len(c.buf) == got && c.pos == 0
+			// A kept connection that the server had closed: try once more on a new one. Not
+			// after a time limit: the server may be working on the request.
+			again := reused && attempt == 1 && len(c.buf) == got && c.pos == 0 && !starts_with(e, "timed out")
 			__hc_close(c)
 			if again { continue }
 			fail e

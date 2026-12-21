@@ -16,6 +16,8 @@ extern "kernel32.dll" "GetEnvironmentVariableA" fn __getenv(name ptr, buf ptr, n
 extern "kernel32.dll" "AddVectoredExceptionHandler" fn __add_veh(first int, handler fn(int) int) int
 extern "kernel32.dll" "SetThreadStackGuarantee" fn __stack_guarantee(size int) int
 extern "kernel32.dll" "VirtualProtect" fn __vprotect(p int, n int, prot int, old int) int
+extern "kernel32.dll" "VirtualQuery" fn __vquery(p int, info int, n int) int
+extern "kernel32.dll" "TerminateProcess" fn __terminate(h int, code int) int
 extern "kernel32.dll" "SetConsoleCtrlHandler" fn __ctrl_handler(f fn(int) int, add int) int
 
 global __scr int
@@ -46,15 +48,35 @@ fn __os_guard(main bool) {
 	__stack_guarantee(__scratch())
 }
 
-// The lowest committed address of this thread's stack (machine code from the compiler).
+// The lowest committed address of this thread's stack, StackLimit in the TEB, and its
+// setter (machine code from the compiler).
 fn __stack_limit() int { return 0 }
+fn __set_stack_limit(p int) { }
 
-// After a stack overflow that a recover point caught, the system no longer guards the end of
-// the stack: make its lowest committed page a guard page again (PAGE_READWRITE | PAGE_GUARD),
-// so that the next overflow is reported too.
+// After a stack overflow, the system has committed the whole stack down to its last page and
+// guards nothing: the next overflow would fault with no room left for __os_fault, and the
+// process would die. Called after __unwind, on the stack of the recover point, this does what
+// the C runtime's _resetstkoflw does: it gives back the pages below this frame
+// (MEM_DECOMMIT), keeps 64 KB committed under it for the calls made from here, makes the
+// page below those a guard page (PAGE_READWRITE | PAGE_GUARD) and moves StackLimit above
+// it, as if the stack had only ever grown to here. The next overflow then finds the room that
+// SetThreadStackGuarantee asked for, as the first one did.
 fn __os_restack() {
-	__vprotect(__stack_limit(), 4096, 260, __scratch() + 8)
+	info := __raw(48)
+	__vquery(__stack_limit(), info, 48)
+	// AllocationBase: the bottom of the stack's reservation, whose last page stays reserved.
+	low := __ld(info + 8) + 4096
+	__rawfree(info)
+	g := (__sp() & -4096) - 65536
+	if g < low + 2 * 65536 { return }
+	__virtual_free(low, g - low, 16384)
+	__vprotect(g, 4096, 260, __scratch() + 8)
+	__set_stack_limit(g + 4096)
 }
+
+// Below this many bytes between the stack pointer of __os_fault and the end of the stack, a
+// stack overflow cannot be reported: the guard page was not put back where it belongs.
+const __OS_FAULT_ROOM = 32768
 
 // p is an EXCEPTION_POINTERS: the exception record (code at 0) and the CONTEXT (Rsp at 0x98,
 // Rip at 0xF8). Other exceptions go on to the next handler (EXCEPTION_CONTINUE_SEARCH).
@@ -64,7 +86,16 @@ fn __os_fault(p int) int {
 	sp := __ld(ctx + 152)
 	pc := __ld(ctx + 248)
 	// STATUS_STACK_OVERFLOW
-	if code == 3221225725 { __fault("stack overflow", sp, pc) }
+	if code == 3221225725 {
+		// Stop at once, before the report runs out of stack and the system ends the process
+		// without a word.
+		if __sp() - __stack_limit() < __OS_FAULT_ROOM {
+			s := "trap: stack overflow, with no stack left to report it\n"
+			__os_write(2, __buf(__addr(s)), len(s))
+			__terminate(-1, 2)
+		}
+		__fault("stack overflow", sp, pc)
+	}
 	// STATUS_ACCESS_VIOLATION in the program's own code
 	if code == 3221225477 && __in_code(pc) { __fault("invalid memory access", sp, pc) }
 	return 0
@@ -485,6 +516,7 @@ extern "kernel32.dll" "CreateJobObjectA" fn __create_job(sa int, name int) int
 extern "kernel32.dll" "AssignProcessToJobObject" fn __job_assign(job int, proc int) int
 extern "kernel32.dll" "TerminateJobObject" fn __job_kill(job int, code int) int
 extern "kernel32.dll" "SetInformationJobObject" fn __job_limit(job int, class int, info ptr, n int) int
+extern "kernel32.dll" "QueryInformationJobObject" fn __job_query(job int, class int, info ptr, n int, got int) int
 extern "kernel32.dll" "GetModuleFileNameA" fn __module_name(m int, buf ptr, n int) int
 
 // Starts cmd /c with the given standard handles (0 inherits). Fills pi: process, thread.
@@ -614,7 +646,17 @@ fn __os_wait(p int) int {
 fn __os_kill(p int) {
 	job := p >> 32
 	h := p & 0xFFFFFFFF
-	if job != 0 { __job_kill(job, 1) }
+	if job != 0 {
+		__job_kill(job, 1)
+		// The processes of the job end one after another: wait until none is left
+		// (ActiveProcesses of JOBOBJECT_BASIC_ACCOUNTING_INFORMATION), not only the shell,
+		// so that what the command started no longer runs when kill returns. 5 seconds at most.
+		info := make([]int, 6)
+		for i in 0..500 {
+			if __job_query(job, 1, info, 48, 0) == 0 || info[5] & 0xFFFFFFFF == 0 { break }
+			__sleep(10)
+		}
+	}
 	__wait_one(h, 5000)
 }
 

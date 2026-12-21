@@ -746,6 +746,8 @@ fn stub_code(name: &str, nglobals: usize, linux: bool) -> Option<Asm> {
         ],
         // Windows: the lowest committed address of the thread's stack, StackLimit in the TEB.
         "__stack_limit" if !linux => vec![0x65, 0x48, 0x8B, 0x04, 0x25, 0x10, 0, 0, 0, RET],
+        // Windows: sets StackLimit in the TEB to rcx: mov gs:[0x10], rcx
+        "__set_stack_limit" if !linux => vec![0x65, 0x48, 0x89, 0x0C, 0x25, 0x10, 0, 0, 0, RET],
         // Linux rt_sigreturn: the return from a signal handler.
         "__sigreturn" if linux => vec![0xB8, 15, 0, 0, 0, 0x0F, 0x05],
         // The stack pointer of the caller's body: lea rax, [rsp + 8]
