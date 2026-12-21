@@ -236,6 +236,37 @@
 
   // ---- node ----
 
+  // fd_readdir, which node's WASI does not have on Windows. It gives a descriptor and not a
+  // path, so path_open notes the path of every directory it opens.
+  function listing(wasi, fs, roots) {
+    const dirs = new Map();
+    return {
+      path_open(dir, flags, p, n, oflags, rights, inherit, fdflags, out) {
+        const path = decoder.decode(bytes(p, n));
+        const r = wasi.path_open(dir, flags, p, n, oflags, rights, inherit, fdflags, out);
+        if (r === 0 && oflags & 2) dirs.set(mem().getUint32(out, true), roots[dir - 3] + "/" + path);
+        return r;
+      },
+      fd_readdir(fd, p, size, cookie, out) {
+        const list = fs.readdirSync(dirs.get(fd), { withFileTypes: true });
+        const all = new Uint8Array(size + 4096), view = new DataView(all.buffer);
+        let at = 0;
+        for (let k = Number(cookie); k < list.length && at < size; k++) {
+          const name = encoder.encode(list[k].name);
+          view.setBigUint64(at, BigInt(k + 1), true);
+          view.setUint32(at + 16, name.length, true);
+          all[at + 20] = list[k].isDirectory() ? 3 : 4;
+          all.set(name, at + 24);
+          at += 24 + name.length;
+        }
+        at = Math.min(at, size);
+        bytes(p, at).set(all.subarray(0, at));
+        mem().setUint32(out, at, true);
+        return 0;
+      },
+    };
+  }
+
   async function inNode() {
     const fs = await import("node:fs");
     const path = await import("node:path");
@@ -248,7 +279,7 @@
     const args = process.argv.slice(2);
     // The program sees the files of the computer, as a native one does. On Windows there is one
     // directory at the top for each drive that is named somewhere.
-    const preopens = { ".": process.cwd() };
+    const calls = {}, preopens = { ".": process.cwd() };
     if (process.platform === "win32") {
       for (const p of [process.cwd(), os.tmpdir(), os.homedir(), ...args]) {
         if (/^[a-z]:/i.test(p)) preopens[p[0].toUpperCase() + ":/"] = p[0].toUpperCase() + ":/";
@@ -257,10 +288,11 @@
       preopens["/"] = "/";
     }
     const wasi = new WASI({ version: "preview1", args: [path.basename(file), ...args], env: process.env, preopens });
+    if (process.platform === "win32") Object.assign(calls, listing(wasi.wasiImport, fs, Object.values(preopens)));
     report = s => fs.writeSync(2, s);
     const module = await WebAssembly.compile(fs.readFileSync(file));
     info = sections(module);
-    const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: { ...wasi.wasiImport, proc_exit: exit }, lychee: js, ...own.imports });
+    const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: { ...wasi.wasiImport, ...calls, proc_exit: exit }, lychee: js, ...own.imports });
     exports = instance.exports;
     // The program goes on while something of js_on may still call it.
     own.finish = code => { if (ended) process.exit(code); process.exitCode = code; };

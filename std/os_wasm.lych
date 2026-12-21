@@ -535,7 +535,11 @@ fn __os_dir(path str) ?[]str {
 	cookie := 0
 	while true {
 		__st(v, 0)
-		if __wasi_readdir(fd, b, size, cookie, v) != 0 { break }
+		if __wasi_readdir(fd, b, size, cookie, v) != 0 {
+			__rawfree(b)
+			__os_close(fd)
+			return none
+		}
 		used := __ld(v)
 		// Each record: the cookie of the next one, the inode, the length of the name (4 bytes at
 		// 16), the kind, and the name from byte 24. The last may be cut off.

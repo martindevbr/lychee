@@ -386,6 +386,11 @@ fn lyc_write_wasm(bytes []byte, out str) ! {
 // Runs a module with node, from a temporary file, and returns its exit code. The stack is the
 // largest that is safe on every system, near that of a native program.
 fn lyc_run_wasm(bytes []byte, args []str) int {
+	keep := env("LYCHEE_EXE") or ""
+	if keep != "" {
+		lyc_write_wasm(bytes, keep) catch e { return 1 }
+		return 0
+	}
 	base := "${lyc_temp_dir()}/lychee-${unix_time()}-${random(1000000000)}"
 	lyc_write_wasm(bytes, "${base}.wasm") catch e {
 		lyc_error(e)
