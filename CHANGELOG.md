@@ -2,7 +2,7 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `Cargo.toml`.
 
-## Unreleased
+## 0.11.0 (2026-12-21)
 
 - Releases: tagged versions are built by GitHub Actions for Windows and Linux (x86-64), with SHA-256 sums.
 - Install scripts: `install.ps1` for Windows (no administrator rights) and `install.sh` for Linux, both checking the SHA-256 sum.
