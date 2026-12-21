@@ -80,7 +80,7 @@ test "apply" {
 - Control: `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for x in list { }`, `for i, x in list { }`, `for k, v in map { }`, `break`, `continue`. Conditions must be bool.
 - Lists and maps are shared: `append`, `remove` and element changes made inside a function are seen by the caller and by every variable holding the same list.
 - Functions are values: `f fn(int) int` takes a named function or a literal `x => x * 2`, `(a, b) => a < b`, `x => { ... }`, `fn(x int) int { ... }`, and is called as `f(x)`. Parameter types come from the expected type, or write them: `(x int) => x`. A literal copies the outer variables it uses: do not assign them inside it or after it; shared state goes in a struct or list. Recursion needs a named `fn`.
-- Generics: `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`, `enum Tree[T] { Leaf, Node(Tree[T], T, Tree[T]) }`. Type arguments are inferred (`first(xs)`, `Pair{a: 1, b: "x"}`); write them where nothing tells them: `var t Tree[int] = Leaf`, `Stack[int]{}`.
+- Generics: `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`, `enum Tree[T] { Leaf, Node(Tree[T], T, Tree[T]) }`. Type arguments are inferred (`first(xs)`, `Pair{a: 1, b: "x"}`); write them where nothing tells them: `empty[int]()`, `var t Tree[int] = Leaf`, `Stack[int]{}`.
 - `match` works on enums only and needs an arm per variant or an `else { }` arm. `_` ignores a value: `Add(name, _) { }`. `if` and `match` are statements, not expressions.
 
 ## Errors and optionals
@@ -145,7 +145,15 @@ Return results through a channel passed in `x` (put several values in a struct).
 
 `import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `list_dir(path) ![]str`, `make_dir(path) !`.
 
-`import "std/json"`: `json_parse(text) !Json`, `json_text(j) str`, `json_get(j, key) ?Json`, `json_quote(s) str`, with
+`import "std/json"`:
+
+```
+u := json_decode[User](text)?     // any type; keys are field names, unknown keys skipped, a missing field fails unless ?T
+text := json_encode(u)            // structs, lists, maps, none as null, enums as "Name" or {"Name": value}
+f := form_decode[Signup](req.body)?   // form text into a struct; numbers and bools read from text, missing fields zero
+```
+
+Errors name the field: `field "user.age": expected int, found string`. Untyped: `json_parse(text) !Json`, `json_text(j) str`, `json_get(j, key) ?Json`, `json_quote(s) str`, with
 
 ```
 enum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }
@@ -188,7 +196,7 @@ http_serve(8080, handle)?                 // never returns
 http_serve(8080, handle2, state)?         // handle2(req Request, s T) Response; each worker gets a copy of state
 ```
 
-`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). `db_begin(db)` ... `db_commit(db)?` writes many changes at once.
+`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). Structs of int, float, bool, str and ?str fields work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_begin(db)` ... `db_commit(db)?` writes many changes at once.
 
 Other modules: `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/crypto`, `std/db`, `std/csv`, `std/regex`, `std/template`, `std/url`. `lychee summary std/math` lists the functions of a module.
 

@@ -325,6 +325,13 @@ Because threads share nothing, a worker thread can be restarted safely. The open
 
 **Underneath:** let the compiler generate the conversion for any struct: `json_decode[User](text)` and `json_encode(user)`, with field names taken from the struct and optional fields mapped to `?T`. This is code generation from type information that the checker already has. The same idea serves database rows (`std/db`) and form data.
 
+**Progress:** done for JSON, forms and flat database rows. `json_decode[T]`, `json_encode`, `form_decode[T]`, `db_insert` and `db_update` with a struct, `db_select_as[T]` and `db_row_as[T]`; calls may give type arguments explicitly; the conversions are written by the checker per type and mirrored in `compiler/check.lych`. Decisions and measurements in [docs/RESEARCH.md](docs/RESEARCH.md) section 6. Still open:
+- Optional numbers and bools (`?int`) do not exist, so a number that may be absent needs a `Json` field. Allowing `?int` in the language would close this.
+- No way to rename a field; keys that are Lychee keywords need a `Json` field. Measured not to be worth a tag for now.
+- Database rows are flat; nested values have to be stored as JSON text by hand. Nested forms (`a[b]=1`, repeated keys as lists) are not read.
+- The web module (`std/web`) should call `form_decode` for its request bodies.
+- The backend frees only the first 64 fields of a struct (the mask in `src/x64.rs`); a struct with more reference fields leaks. `compiler/check.lych` keeps its checker struct under that limit by hand.
+
 ### 6.6 Modules fit for libraries: private names and namespaces (P1, M)
 
 **In short:** today `import "file.lych"` pastes all of a file's names into one shared namespace. Two libraries that both define `parse` cannot be used together (error E015), a library cannot hide its helper functions, and only the standard library may use the reserved `__` prefix for private names.
