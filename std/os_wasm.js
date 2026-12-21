@@ -1,0 +1,274 @@
+// Runs a WebAssembly program made by Lychee, in a browser and in node. `lyc build --target
+// wasm` writes this file next to the program: name.wasm and name.js.
+//
+//   <script src="name.js"></script>      in a page; output goes to the element with the id
+//                                        "output" if there is one, else to the console
+//   node name.js arguments               on a computer, with files, through node:wasi
+//
+// Before the script, a page or a worker may set LYCHEE = { wasm, args, env, stdin, write, exit }:
+// the address or the bytes of the module, a list of texts, an object, a text, a function
+// (fd, text) for output, and a function (code) called when the program ends.
+"use strict";
+(() => {
+  const node = typeof process === "object" && !!process.versions && !!process.versions.node;
+  const own = globalThis.LYCHEE || {};
+  const decoder = new TextDecoder();
+  const encoder = new TextEncoder();
+  // What proc_exit throws to leave the program.
+  class Exit { constructor(code) { this.code = code; } }
+
+  let exports, info, callbacks = 0, ended = false, report;
+  const mem = () => new DataView(exports.memory.buffer);
+  const bytes = (p, n) => new Uint8Array(exports.memory.buffer, p >>> 0, n >>> 0);
+
+  // ---- stack traces ----
+  // The engine knows the calls that led to an error, as numbers of functions and offsets in the
+  // module. The compiler wrote the names and the lines into two custom sections.
+
+  function reader(buffer) {
+    const b = new Uint8Array(buffer);
+    let at = 0;
+    const num = () => {
+      let v = 0, scale = 1, c;
+      do { c = b[at++]; v += (c & 127) * scale; scale *= 128; } while (c > 127);
+      return v;
+    };
+    const text = () => { const n = num(); at += n; return decoder.decode(b.subarray(at - n, at)); };
+    return { num, text, byte: () => b[at++] };
+  }
+
+  function sections(module) {
+    const names = new Map(), places = new Map();
+    const [n] = WebAssembly.Module.customSections(module, "name");
+    if (n) {
+      const r = reader(n);
+      r.byte(); r.num();
+      for (let k = r.num(); k > 0; k--) { const f = r.num(); names.set(f, r.text()); }
+    }
+    const [s] = WebAssembly.Module.customSections(module, "lychee");
+    if (s) {
+      const r = reader(s);
+      const files = Array.from({ length: r.num() }, r.text);
+      for (let k = r.num(); k > 0; k--) {
+        r.num();
+        let at = 0;
+        for (let c = r.num(); c > 0; c--) { at += r.num(); const f = files[r.num()]; places.set(at, f + ":" + r.num()); }
+      }
+    }
+    return { names, places };
+  }
+
+  // The functions of the program in the text of a stack, innermost first: [name, offset].
+  function frames(stack) {
+    const out = [];
+    for (const m of String(stack).matchAll(/wasm-function\[(\d+)\](?::0x([0-9a-f]+))?/g)) {
+      out.push([info.names.get(+m[1]) || "?", m[2] ? parseInt(m[2], 16) : -1]);
+    }
+    return out;
+  }
+
+  // The lines that __trace of the prelude writes in a native program.
+  function trace(list) {
+    let out = "", last = "", same = 0, shown = 0, hidden = 0;
+    const more = (n, what) => { if (n) out += "  ... " + n + what; };
+    for (const [name, at] of list) {
+      let line = "  at " + name.split("(")[0].replace(/'/g, "");
+      if (name.startsWith("__lambda")) line = "  at function literal";
+      else if (name.startsWith("__test_")) line = "  at test";
+      else if (name.startsWith("__")) continue;
+      if (info.places.has(at)) line += " (" + info.places.get(at) + ")";
+      if (shown === 40) hidden++;
+      else if (line === last) same++;
+      else {
+        more(same, " more frames of the line above\n");
+        same = 0;
+        last = line;
+        out += line + "\n";
+        shown++;
+      }
+    }
+    more(same, " more frames of the line above\n");
+    more(hidden, " more frames\n");
+    return out;
+  }
+
+  // The program ends itself. After the report of an error comes the stack, which it cannot see.
+  function exit(code) {
+    const limit = Error.stackTraceLimit;
+    Error.stackTraceLimit = Infinity;
+    const list = code ? frames(new Error().stack) : [];
+    Error.stackTraceLimit = limit;
+    if (list.some(f => f[0] === "__trap" || f[0] === "__main_failed")) report(trace(list));
+    ended = code !== 0 || callbacks === 0;
+    throw new Exit(code);
+  }
+
+  // Runs something that enters the program. The code it ended with, or undefined when it is
+  // still there.
+  function enter(f) {
+    try {
+      f();
+    } catch (e) {
+      if (e instanceof Exit) return e.code;
+      ended = true;
+      const list = frames(e && e.stack);
+      let what = e instanceof RangeError ? "stack overflow" : "invalid memory access";
+      if (!(e instanceof RangeError) && !(e instanceof WebAssembly.RuntimeError)) what = "JavaScript: " + e;
+      try { exports.flush(); } catch { }
+      const inner = trace(list.slice(0, 1)) || trace(list);
+      report("trap: " + what + (inner ? " in " + inner.slice(5).split(/[\n ]/)[0] : "") + "\n" + trace(list));
+      return 2;
+    }
+  }
+
+  // ---- std/js ----
+
+  const compiled = new Map();
+  let answer = new Uint8Array(0);
+  const keep = v => {
+    if (v === undefined || v === null) v = "";
+    answer = encoder.encode(typeof v === "object" ? JSON.stringify(v) : String(v));
+    return answer.length;
+  };
+  const js = {
+    // Runs JavaScript as the body of a function of (a, back): a has the texts, back(text)
+    // calls the Lychee function of js_on. The result waits in `answer` for take.
+    run(code, size, args, count, entry, handler) {
+      const src = decoder.decode(bytes(code, size));
+      const a = [];
+      for (let k = 0; k < count; k++) a.push(decoder.decode(bytes(mem().getUint32(args + k * 16, true), mem().getUint32(args + k * 16 + 8, true))));
+      let f = compiled.get(src);
+      if (!f) compiled.set(src, f = new Function("a", "back", src));
+      let back;
+      if (entry) {
+        callbacks++;
+        back = v => {
+          if (ended) return;
+          const n = keep(v);
+          const code = enter(() => exports.table.get(entry)(BigInt(handler), BigInt(n), 0n));
+          if (code !== undefined) own.finish(code);
+        };
+      }
+      return keep(f(a, back));
+    },
+    take(p) { bytes(p, answer.length).set(answer); },
+  };
+
+  // ---- a browser ----
+
+  // The part of WASI that a page can answer. There are no files: opening one fails.
+  function browser() {
+    const args = ["main", ...(own.args || [])].map(s => encoder.encode(s + "\0"));
+    const env = Object.entries(own.env || {}).map(([k, v]) => encoder.encode(k + "=" + v + "\0"));
+    const input = encoder.encode(own.stdin || "");
+    let read = 0;
+    const text = [new TextDecoder(), new TextDecoder(), new TextDecoder()];
+    let line = "";
+    const write = own.write || ((fd, s) => {
+      const box = typeof document === "object" && document.getElementById("output");
+      if (box) { box.append(s); return; }
+      line += s;
+      const n = line.lastIndexOf("\n");
+      if (n >= 0) { (fd === 2 ? console.error : console.log)(line.slice(0, n)); line = line.slice(n + 1); }
+    });
+    report = s => write(2, s);
+    const sizes = list => (count, size) => {
+      mem().setUint32(count, list.length, true);
+      mem().setUint32(size, list.reduce((n, s) => n + s.length, 0), true);
+      return 0;
+    };
+    const fill = list => (at, p) => {
+      for (const s of list) { mem().setUint32(at, p, true); bytes(p, s.length).set(s); at += 4; p += s.length; }
+      return 0;
+    };
+    const now = id => BigInt(Math.round((id === 0 ? Date.now() : performance.now()) * 1000)) * 1000n;
+    const EBADF = 8, ENOSYS = 52;
+    const wasi = {
+      args_sizes_get: sizes(args), args_get: fill(args),
+      environ_sizes_get: sizes(env), environ_get: fill(env),
+      clock_time_get(id, _, p) { mem().setBigUint64(p, now(id), true); return 0; },
+      random_get(p, n) { crypto.getRandomValues(bytes(p, n)); return 0; },
+      proc_exit: exit,
+      fd_write(fd, iov, n, out) {
+        if (fd !== 1 && fd !== 2) return EBADF;
+        let done = 0;
+        for (let k = 0; k < n; k++) {
+          const size = mem().getUint32(iov + k * 8 + 4, true);
+          write(fd, text[fd].decode(bytes(mem().getUint32(iov + k * 8, true), size).slice(), { stream: true }));
+          done += size;
+        }
+        mem().setUint32(out, done, true);
+        return 0;
+      },
+      fd_read(fd, iov, n, out) {
+        if (fd !== 0) return EBADF;
+        const part = input.subarray(read, read + mem().getUint32(iov + 4, true));
+        bytes(mem().getUint32(iov, true), part.length).set(part);
+        read += part.length;
+        mem().setUint32(out, part.length, true);
+        return 0;
+      },
+      // A page cannot wait without keeping the processor busy. A worker can.
+      poll_oneoff(sub, _, n, out) {
+        const ms = Number(mem().getBigUint64(sub + 24, true)) / 1e6;
+        const end = performance.now() + ms;
+        try { Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms); } catch { }
+        while (performance.now() < end) { }
+        mem().setUint32(out, 1, true);
+        return 0;
+      },
+    };
+    for (const n of ["fd_prestat_get", "fd_prestat_dir_name", "fd_close", "fd_fdstat_get", "fd_filestat_get", "fd_seek", "fd_sync", "fd_pread", "fd_pwrite", "fd_readdir", "fd_filestat_set_size"]) wasi[n] = () => EBADF;
+    for (const n of ["path_open", "path_unlink_file", "path_create_directory", "path_rename"]) wasi[n] = () => ENOSYS;
+    return wasi;
+  }
+
+  async function inBrowser(here) {
+    let source = own.wasm || here.replace(/\.js([?#].*)?$/, ".wasm");
+    if (typeof source === "string" || source instanceof URL) source = await (await fetch(source)).arrayBuffer();
+    const module = await WebAssembly.compile(source);
+    info = sections(module);
+    const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: browser(), lychee: js, ...own.imports });
+    exports = instance.exports;
+    own.finish = code => { if (own.exit) own.exit(code); };
+    own.finish(enter(() => exports._start()) || 0);
+  }
+
+  // ---- node ----
+
+  async function inNode() {
+    const fs = await import("node:fs");
+    const path = await import("node:path");
+    const os = await import("node:os");
+    // node warns that its WASI is experimental.
+    const warn = process.emitWarning;
+    process.emitWarning = (w, ...rest) => { if (!String(w).includes("WASI")) warn.call(process, w, ...rest); };
+    const { WASI } = await import("node:wasi");
+    const file = process.argv[1].replace(/\.js$/, "") + ".wasm";
+    const args = process.argv.slice(2);
+    // The program sees the files of the computer, as a native one does. On Windows there is one
+    // directory at the top for each drive that is named somewhere.
+    const preopens = { ".": process.cwd() };
+    if (process.platform === "win32") {
+      for (const p of [process.cwd(), os.tmpdir(), os.homedir(), ...args]) {
+        if (/^[a-z]:/i.test(p)) preopens[p[0].toUpperCase() + ":/"] = p[0].toUpperCase() + ":/";
+      }
+    } else {
+      preopens["/"] = "/";
+    }
+    const wasi = new WASI({ version: "preview1", args: [path.basename(file), ...args], env: process.env, preopens });
+    report = s => fs.writeSync(2, s);
+    const module = await WebAssembly.compile(fs.readFileSync(file));
+    info = sections(module);
+    const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: { ...wasi.wasiImport, proc_exit: exit }, lychee: js, ...own.imports });
+    exports = instance.exports;
+    // The program goes on while something of js_on may still call it.
+    own.finish = code => { if (ended) process.exit(code); process.exitCode = code; };
+    own.finish(enter(() => wasi.start(instance)) || 0);
+  }
+
+  // The number of calls in the stack of an error, for the engine's own errors.
+  Error.stackTraceLimit = Infinity;
+  if (node) inNode();
+  else inBrowser(typeof document === "object" && document.currentScript ? document.currentScript.src : String(globalThis.location));
+})();

@@ -1,0 +1,120 @@
+// What the compiler knows about each system it builds for, besides the code generator itself.
+// docs/BACKEND.md, "Adding a target", says what a new one must supply.
+
+import "lexer.lych"
+import "check.lych"
+import "lower.lych"
+
+// Something a system does not have. A program that can reach one of the functions of the
+// system layer named here does not compile: tg_missing reports each place in the user's files
+// that leads to it.
+struct PxLack {
+	// "threads", for "'spawn' needs threads"
+	what str
+	fix str
+	funcs []str
+}
+
+struct PxTarget {
+	// as in --target
+	name str
+	// in messages
+	system str
+	// files of std/: the system layer, and what std/tls stands for
+	layer str
+	tls str
+	// std/js can be imported
+	js bool
+	// DLLs can be called with `extern`
+	dlls bool
+	lacks []PxLack
+}
+
+// The target of a mode of px_load (LD_LINUX and LD_WASM of load.lych).
+fn tg_of(mode int) PxTarget {
+	if mode & 8 != 0 {
+		native := "or build a native program with `--target windows` or `--target linux`"
+		return PxTarget{name: "wasm", system: "WebAssembly", layer: "os_wasm", tls: "tls_wasm", js: true, dlls: false, lacks: [
+			PxLack{what: "threads", fix: "do the work in this thread, ${native}", funcs: ["__os_thread"]},
+			PxLack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_spawn", "__os_wait", "__os_kill"]},
+			PxLack{what: "sockets", fix: "in a browser use `fetch` through std/js, ${native}", funcs: ["__os_socket", "__os_net_start", "__os_accept", "__os_resolve", "__os_connect", "__os_poll_new"]},
+		]}
+	}
+	if mode & 4 != 0 { return PxTarget{name: "linux", system: "Linux", layer: "os_linux", tls: "tls_linux", js: false, dlls: false, lacks: []} }
+	return PxTarget{name: "windows", system: "Windows", layer: "os_windows", tls: "tls_windows", js: false, dlls: true, lacks: []}
+}
+
+// The functions that a function names, in calls and as values, with the places.
+struct TgUses {
+	names []str
+	poss []int
+}
+
+fn tg_expr(u TgUses, e PxTE) {
+	match e.k {
+		TeCall(n, _) {
+			append(u.names, n)
+			append(u.poss, e.pos)
+		}
+		TeFuncRef(n) {
+			append(u.names, n)
+			append(u.poss, e.pos)
+		}
+		TeClosure(n, _, _) {
+			append(u.names, n)
+			append(u.poss, e.pos)
+		}
+		else { }
+	}
+}
+
+// The places of the user's files where the program reaches something the target lacks.
+fn tg_missing(cx LwCx, t PxTarget) []PxDiag {
+	diags := make([]PxDiag, 0)
+	if len(t.lacks) == 0 { return diags }
+	prog := cx.prog
+	n := len(prog.funcs)
+	uses := make([]TgUses, 0)
+	for i, f in prog.funcs {
+		u := TgUses{names: [], poss: []}
+		if cx.live[i] { lw_walk(u, f.body, (c, s) => { }, tg_expr) }
+		append(uses, u)
+	}
+	for lack in t.lacks {
+		// Library functions that lead to one of lack.funcs through the library alone.
+		bad := make([]bool, n)
+		for f in lack.funcs {
+			i := cx.index[f] or -1
+			if i >= 0 { bad[i] = true }
+		}
+		changed := true
+		while changed {
+			changed = false
+			for i, f in prog.funcs {
+				if bad[i] || !cx.live[i] || !prog.trusted[f.file] { continue }
+				for name in uses[i].names {
+					k := cx.index[name] or -1
+					if k >= 0 && bad[k] {
+						bad[i] = true
+						changed = true
+						break
+					}
+				}
+			}
+		}
+		for i, f in prog.funcs {
+			if !cx.live[i] || prog.trusted[f.file] { continue }
+			for j, name in uses[i].names {
+				k := cx.index[name] or -1
+				if k < 0 || !bad[k] { continue }
+				shown := px_plain(name)
+				if shown == "__spawn" { shown = "spawn" }
+				pos := uses[i].poss[j]
+				if pos == 0 { pos = f.pos }
+				d := PxDiag{file: prog.files[f.file], line: px_pos_line(pos), col: px_pos_col(pos), code: "E051", msg: "'${shown}' needs ${lack.what}, which a program for ${t.system} does not have", fix: lack.fix}
+				if !any(diags, (o PxDiag) => o == d) { append(diags, d) }
+			}
+		}
+	}
+	return diags
+}

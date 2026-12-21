@@ -23,6 +23,8 @@ struct OpOpts {
 	inline bool
 	// multiplication and division by constants
 	strength bool
+	// division by constants too; off for a target whose own compiler does it better
+	divide bool
 	// folding of address arithmetic into memory operands
 	addr bool
 	// small local rewrites: results written straight to their destination, compare and branch
@@ -36,7 +38,7 @@ struct OpOpts {
 }
 
 fn op_all(on bool) OpOpts {
-	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, addr: on, peep: on, early: on, ranges: on, reuse: on}
+	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -146,7 +148,7 @@ fn op_simplify(f IrFunc, o OpOpts) {
 		}
 	}
 	if o.ranges && op_ranges(f) && o.consts { op_propagate(f, o.consts, o.copies) }
-	if o.strength { op_strength(f) }
+	if o.strength { op_strength(f, o.divide) }
 	if o.addr { op_addr(f) }
 	if o.rc { op_rc(f) }
 	if o.peep {
@@ -973,25 +975,25 @@ fn op_new(o OpOut) int {
 
 // Rewrites multiplication by a power of two as a shift, and division and remainder by a
 // constant as shifts, or as a multiplication by a precomputed reciprocal.
-fn op_strength(f IrFunc) bool {
+fn op_strength(f IrFunc, divide bool) bool {
 	changed := false
 	for b in f.blocks {
 		found := false
 		for i in b.insts {
-			if op_strong(i) { found = true }
+			if op_strong(i, divide) { found = true }
 		}
 		if !found { continue }
 		o := OpOut{f: f, insts: []}
 		for i in b.insts {
-			if !op_strong(i) || !op_reduce(o, i) { append(o.insts, i) } else { changed = true }
+			if !op_strong(i, divide) || !op_reduce(o, i) { append(o.insts, i) } else { changed = true }
 		}
 		b.insts = o.insts
 	}
 	return changed
 }
 
-fn op_strong(i IrInst) bool {
-	return i.op == IR_BIN && (i.sub == IB_MUL || i.sub == IB_DIV || i.sub == IB_REM) && !ir_is_reg(i.b) && i.b >= 2
+fn op_strong(i IrInst, divide bool) bool {
+	return i.op == IR_BIN && (i.sub == IB_MUL || (divide && (i.sub == IB_DIV || i.sub == IB_REM))) && !ir_is_reg(i.b) && i.b >= 2
 }
 
 // Appends the cheaper form of one instruction; false when it has none.

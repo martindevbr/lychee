@@ -353,6 +353,12 @@ fn lw_reachable(cx LwCx) []bool {
 	for n in ["__entry", "__trap", "__alloc", "__free", "__setgb", "__ovf_note", "__main_failed"] {
 		if has(cx.index, n) { append(r.work, cx.index[n]) }
 	}
+	// Functions of a system layer that the compiler calls by itself (see wasm.lych).
+	if has(cx.index, "__wasm_copy") {
+		for i, n in cx.names {
+			if starts_with(n, "__wasm_") { append(r.work, i) }
+		}
+	}
 	while len(r.work) > 0 {
 		i := r.work[len(r.work) - 1]
 		remove(r.work, len(r.work) - 1)

@@ -13,7 +13,15 @@ struct BkProg {
 	funcs []?IrFunc
 	// functions that are still reached after inlining
 	keep []bool
+	// Functions of the system layer that the generator calls for IR_COPY, IR_FILL, IB_MULH and
+	// IB_MULO, in this order (BK_), or empty when it has code for them.
+	helpers []int
 }
+
+const BK_COPY = 0
+const BK_FILL = 1
+const BK_MULH = 2
+const BK_MULO = 3
 
 // The functions whose machine code the compiler supplies: their Lychee body is a placeholder.
 fn bk_is_stub(name str, linux bool) bool {
@@ -28,7 +36,7 @@ fn bk_is_stub(name str, linux bool) bool {
 
 // Optimizes the functions of a lowered program (`lw_program`) in place.
 fn bk_optimize(cx LwCx, lowered []?IrFunc, linux bool) BkProg {
-	p := BkProg{cx: cx, linux: linux, funcs: lowered, keep: []}
+	p := BkProg{cx: cx, linux: linux, funcs: lowered, keep: [], helpers: []}
 	for i, f in cx.prog.funcs {
 		if bk_is_stub(f.name, linux) { p.funcs[i] = none }
 	}
@@ -37,16 +45,31 @@ fn bk_optimize(cx LwCx, lowered []?IrFunc, linux bool) BkProg {
 	// A `main` used as a value can be called from anywhere.
 	if main >= 0 && !has(cx.statics.funcs, main) { op_exit_releases(p.funcs, entry, main) }
 	op_run(p.funcs, op_opts(env("LYCHEE_OPT") or ""))
-	p.keep = bk_reached(p, entry)
+	roots := [entry]
+	if has(cx.index, "__setgb") { append(roots, cx.index["__setgb"]) }
+	p.keep = bk_reached(p, roots)
 	return p
 }
 
+// The function of the system layer that an instruction needs, or -1.
+fn bk_helper(p BkProg, i IrInst) int {
+	if len(p.helpers) == 0 { return -1 }
+	if i.op == IR_COPY { return p.helpers[BK_COPY] }
+	if i.op == IR_FILL { return p.helpers[BK_FILL] }
+	if i.op == IR_BIN && i.sub == IB_MULH { return p.helpers[BK_MULH] }
+	if i.op == IR_BIN && i.sub == IB_MULO {
+		// A small constant is checked with comparisons.
+		if (!ir_is_reg(i.a) && i.a >= -1) || (!ir_is_reg(i.b) && i.b >= -1) { return -1 }
+		return p.helpers[BK_MULO]
+	}
+	return -1
+}
+
 // Inlining leaves some functions without callers: marks the ones that are still reached.
-fn bk_reached(p BkProg, entry int) []bool {
+fn bk_reached(p BkProg, roots []int) []bool {
 	cx := p.cx
 	keep := make([]bool, len(p.funcs))
-	work := [entry]
-	if has(cx.index, "__setgb") { append(work, cx.index["__setgb"]) }
+	work := roots[..]
 	trap := cx.index["__trap"]
 	free := cx.index["__free"]
 	note := -1
@@ -74,6 +97,8 @@ fn bk_reached(p BkProg, entry int) []bool {
 						if note >= 0 && !keep[note] { append(work, note) }
 					}
 					if to >= 0 && !keep[to] { append(work, to) }
+					helper := bk_helper(p, i)
+					if helper >= 0 && !keep[helper] { append(work, helper) }
 				}
 			}
 		}

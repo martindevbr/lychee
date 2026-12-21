@@ -1,0 +1,681 @@
+// Operating system layer for WebAssembly, over WASI preview 1 (wasi_snapshot_preview1).
+// std/os_windows.lych and std/os_linux.lych define the same __os_ functions with the same
+// signatures. What WASI does not have (threads, other programs, sockets) is listed in
+// compiler/target.lych: a program that reaches one of those functions does not compile, so
+// their bodies here never run.
+//
+// In an `extern` declaration for this target a `ptr` parameter is an i32 (an address, a
+// descriptor or any small number), an `int` is an i64. Every WASI call returns 0 or an errno.
+
+extern "wasi_snapshot_preview1" "fd_write" fn __wasi_write(fd ptr, iovs ptr, n ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_read" fn __wasi_read(fd ptr, iovs ptr, n ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_pwrite" fn __wasi_pwrite(fd ptr, iovs ptr, n ptr, off int, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_pread" fn __wasi_pread(fd ptr, iovs ptr, n ptr, off int, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_close" fn __wasi_close(fd ptr) i32
+extern "wasi_snapshot_preview1" "fd_sync" fn __wasi_sync(fd ptr) i32
+extern "wasi_snapshot_preview1" "fd_seek" fn __wasi_seek(fd ptr, off int, whence ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_fdstat_get" fn __wasi_fdstat(fd ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_filestat_get" fn __wasi_filestat(fd ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_filestat_set_size" fn __wasi_set_size(fd ptr, size int) i32
+extern "wasi_snapshot_preview1" "fd_prestat_get" fn __wasi_prestat(fd ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_prestat_dir_name" fn __wasi_prestat_name(fd ptr, p ptr, n ptr) i32
+extern "wasi_snapshot_preview1" "fd_readdir" fn __wasi_readdir(fd ptr, buf ptr, n ptr, cookie int, out ptr) i32
+extern "wasi_snapshot_preview1" "path_open" fn __wasi_path_open(dir ptr, dirflags ptr, p ptr, n ptr, oflags ptr, rights int, inherit int, fdflags ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "path_unlink_file" fn __wasi_unlink(dir ptr, p ptr, n ptr) i32
+extern "wasi_snapshot_preview1" "path_create_directory" fn __wasi_mkdir(dir ptr, p ptr, n ptr) i32
+extern "wasi_snapshot_preview1" "path_rename" fn __wasi_rename(dir ptr, p ptr, n ptr, dir2 ptr, p2 ptr, n2 ptr) i32
+extern "wasi_snapshot_preview1" "clock_time_get" fn __wasi_clock(id ptr, precision int, out ptr) i32
+extern "wasi_snapshot_preview1" "random_get" fn __wasi_random(p ptr, n ptr) i32
+extern "wasi_snapshot_preview1" "args_sizes_get" fn __wasi_args_sizes(count ptr, size ptr) i32
+extern "wasi_snapshot_preview1" "args_get" fn __wasi_args(argv ptr, buf ptr) i32
+extern "wasi_snapshot_preview1" "environ_sizes_get" fn __wasi_env_sizes(count ptr, size ptr) i32
+extern "wasi_snapshot_preview1" "environ_get" fn __wasi_env(envp ptr, buf ptr) i32
+extern "wasi_snapshot_preview1" "poll_oneoff" fn __wasi_poll(subs ptr, events ptr, n ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "proc_exit" fn __wasi_exit(code ptr)
+
+// ---- primitives ----
+// The compiler puts the function __wasm_NAME in the place of the prelude's __NAME, whose body
+// is a placeholder. There is one thread, so an atomic operation is a plain one.
+
+// The globals of a thread: there is one block.
+fn __setgb(block int) { }
+
+fn __wasm_xchg(p int, v int) int {
+	old := __ld(p)
+	__st(p, v)
+	return old
+}
+
+fn __wasm_cas(p int, old int, new int) int {
+	v := __ld(p)
+	if v == old { __st(p, new) }
+	return v
+}
+
+fn __wasm_xadd(p int, v int) int {
+	old := __ld(p)
+	__st(p, old + v)
+	return old
+}
+
+global __wasm_stop int
+
+fn __wasm_stop_word() int {
+	if __wasm_stop == 0 { __wasm_stop = __chunk(16) }
+	return __wasm_stop
+}
+
+// A program cannot see its own stack. The host can: the loader (std/os_wasm.js) adds the
+// calls to the report of an error, with the table of call sites that the compiler puts in the
+// custom section "lychee".
+fn __wasm_trace(sp int, pc int, fault bool) str {
+	return ""
+}
+
+// Asks for more memory, in pages of 64 KB. Returns the number of pages before, or -1. The
+// body is a placeholder: the compiler supplies the code.
+fn __mem_grow(pages int) int { return 0 }
+
+// ---- operations that WebAssembly does not have ----
+// The compiler calls these for some instructions of the intermediate form.
+
+// The high 64 bits of the signed 128-bit product.
+fn __wasm_mulh(a int, b int) int {
+	al := a & 4294967295
+	ah := a >> 32
+	bl := b & 4294967295
+	bh := b >> 32
+	t := ah * bl + (((al * bl) >> 32) & 4294967295)
+	u := al * bh + (t & 4294967295)
+	return ah * bh + (t >> 32) + (u >> 32)
+}
+
+// Whether a * b does not fit in 64 bits.
+fn __wasm_mulo(a int, b int) bool {
+	return __wasm_mulh(a, b) != (a * b) >> 63
+}
+
+// Copies n bytes. The engine's own copy has a high fixed cost, so short ones go word by word.
+// Inside this function __copy is the instruction memory.copy.
+fn __wasm_copy(d int, s int, n int) {
+	if d > s && d < s + n {
+		// Forward, byte by byte, as `rep movsb` does.
+		for i in 0..n { __stb(d + i, __ldb(s + i)) }
+		return
+	}
+	if n > 128 {
+		__copy(d, s, n)
+		return
+	}
+	if n >= 8 {
+		// The last word first: it may overlap the ones before it, and s may overlap d.
+		last := __ld(s + n - 8)
+		i := 0
+		while i < n - 8 {
+			__st(d + i, __ld(s + i))
+			i += 8
+		}
+		__st(d + n - 8, last)
+		return
+	}
+	i := 0
+	while i < n {
+		__stb(d + i, __ldb(s + i))
+		i += 1
+	}
+}
+
+// Fills n bytes, as above.
+fn __wasm_fill(d int, n int, v int) {
+	if n > 256 || n & 7 != 0 || v != 0 {
+		__fill(d, n, v)
+		return
+	}
+	i := 0
+	while i < n {
+		__st(d + i, 0)
+		i += 8
+	}
+}
+
+// ---- process ----
+
+global __scr int
+
+// Address of a small block that receives structures filled by the system.
+fn __scratch() int {
+	if __scr == 0 { __scr = __chunk(256) }
+	return __scr
+}
+
+// Zeroed pages, or 0. Memory only grows, and the new part is zero.
+fn __os_pages(size int) int {
+	old := __mem_grow((size + 65535) >> 16)
+	if old < 0 { return 0 }
+	return old << 16
+}
+
+fn __os_unpages(p int, size int) { }
+
+// No signals and no faults reach the program: the host stops it.
+fn __os_guard(main bool) { }
+fn __os_on_stop() { }
+fn __os_restack() { }
+
+fn __os_exit(code int) {
+	__wasi_exit(code)
+}
+
+// The 32-bit word at p.
+fn __ld32(p int) int {
+	return __ldb(p) | (__ldb(p + 1) << 8) | (__ldb(p + 2) << 16) | (__ldb(p + 3) << 24)
+}
+
+// The place of a buffer as WASI wants it: the address and the length, 4 bytes each. After it,
+// at +8, the call leaves the count.
+fn __iovec(p int, n int) int {
+	v := __scratch()
+	__st(v, p | (n << 32))
+	__st(v + 8, 0)
+	return v
+}
+
+// Writes n bytes to a descriptor. Returns the count written, or -1.
+fn __write_all(fd int, p int, n int) int {
+	done := 0
+	while done < n {
+		v := __iovec(p + done, min(n - done, 1073741824))
+		if __wasi_write(fd, v, 1, v + 8) != 0 { return -1 }
+		k := __ld(v + 8)
+		if k == 0 { return -1 }
+		done += k
+	}
+	return done
+}
+
+fn __os_write(fd int, p int, n int) {
+	__write_all(fd, p, n)
+}
+
+// True when standard output is a terminal: a character device that cannot seek or tell.
+fn __os_tty() bool {
+	v := __scratch()
+	if __wasi_fdstat(1, v) != 0 { return false }
+	return __ldb(v) == 2 && __ld(v + 8) & 36 == 0
+}
+
+// Copies a zero-terminated string of the system into a str.
+fn __cstr(p int) str {
+	n := 0
+	while __ldb(p + n) != 0 { n += 1 }
+	return __str_at(p, n)
+}
+
+// The addresses of the environment (0) or the arguments (1), as i32 words: a raw block, with
+// the texts after them. Kept for the life of the program.
+global __wasm_envp int
+global __wasm_envn int
+
+// Command line arguments, without the program name.
+fn __os_args() []str {
+	out := make([]str, 0)
+	v := __scratch()
+	__st(v, 0)
+	__st(v + 8, 0)
+	if __wasi_args_sizes(v, v + 8) != 0 { return out }
+	n := __ld(v)
+	size := __ld(v + 8)
+	b := __raw(n * 4 + size + 8)
+	if __wasi_args(b, b + n * 4) == 0 {
+		for i in 1..n { append(out, __cstr(__ld32(b + i * 4))) }
+	}
+	__rawfree(b)
+	return out
+}
+
+fn __os_env(name str) ?str {
+	if __wasm_envp == 0 {
+		v := __scratch()
+		__st(v, 0)
+		__st(v + 8, 0)
+		if __wasi_env_sizes(v, v + 8) != 0 { return none }
+		n := __ld(v)
+		size := __ld(v + 8)
+		b := __chunk(n * 4 + size + 8)
+		if __wasi_env(b, b + n * 4) != 0 { return none }
+		__wasm_envp = b
+		__wasm_envn = n
+	}
+	n := len(name)
+	for k in 0..__wasm_envn {
+		e := __ld32(__wasm_envp + k * 4)
+		i := 0
+		while i < n && __ldb(e + i) == name[i] { i += 1 }
+		if i == n && __ldb(e + n) == 61 { return __cstr(e + n + 1) }
+	}
+	return none
+}
+
+// Reads up to n bytes from standard input. Returns the count, 0 at the end of input.
+fn __os_stdin(p int, n int) int {
+	return __os_read(0, p, n)
+}
+
+fn __wasm_clock(id int) int {
+	v := __scratch()
+	__st(v, 0)
+	__wasi_clock(id, 1000, v)
+	return __ld(v)
+}
+
+// Milliseconds on a clock that never goes back.
+fn __os_ticks() int {
+	return __wasm_clock(1) / 1000000
+}
+
+// Seconds since 1970-01-01 UTC.
+fn __os_unix_time() int {
+	return __wasm_clock(0) / 1000000000
+}
+
+fn __os_sleep(ms int) {
+	if ms <= 0 { return }
+	// One subscription: user data, the kind (0, a clock), the clock (1, monotonic), the
+	// nanoseconds, the precision and the flags (0, from now on). The event goes after it.
+	v := __scratch()
+	__fill(v, 96, 0)
+	__st(v + 16, 1)
+	__st(v + 24, ms * 1000000)
+	__wasi_poll(v, v + 48, 1, v + 88)
+}
+
+fn __os_random(p int, n int) bool {
+	done := 0
+	while done < n {
+		k := min(n - done, 65536)
+		if __wasi_random(p + done, k) != 0 { return false }
+		done += k
+	}
+	return true
+}
+
+fn __os_pid() int {
+	return 1
+}
+
+fn __os_alive(pid int) bool {
+	return pid == 1
+}
+
+// A module has no file of its own that it can name.
+fn __os_exe() str {
+	return ""
+}
+
+// ---- files, used by std/fs and std/db ----
+// WASI opens a path only relative to a directory the host gave the program at the start (a
+// preopen, descriptor 3 and on), each with a name: "." or "/" or "C:/". A path goes to the
+// preopen whose name is the longest one it starts with.
+
+// Raw table of the preopens: [descriptor][address of the name][length of the name], and what
+// the last __wasm_at found.
+global __wasm_dirs int
+global __wasm_ndirs int
+global __wasm_dir int
+global __wasm_path int
+global __wasm_plen int
+
+fn __wasm_preopens() {
+	t := __chunk(64 * 24)
+	__wasm_dirs = t
+	v := __scratch()
+	n := 0
+	fd := 3
+	while n < 64 {
+		if __wasi_prestat(fd, v) != 0 { break }
+		size := __ld32(v + 4)
+		if __ldb(v) == 0 {
+			p := __chunk(size + 1)
+			if __wasi_prestat_name(fd, p, size) == 0 {
+				// A zero at the end is not part of the name, nor is "." or a slash.
+				while size > 0 && __ldb(p + size - 1) == 0 { size -= 1 }
+				for i in 0..size {
+					if __ldb(p + i) == '\\' { __stb(p + i, '/') }
+				}
+				if size == 1 && __ldb(p) == '.' { size = 0 }
+				__st(t + n * 24, fd)
+				__st(t + n * 24 + 8, p)
+				__st(t + n * 24 + 16, size)
+				n += 1
+			}
+		}
+		fd += 1
+	}
+	__wasm_ndirs = n
+}
+
+fn __wasm_lower(c int) int {
+	if c >= 'A' && c <= 'Z' { return c + 32 }
+	return c
+}
+
+// Whether the path of n bytes at p starts with the directory name of size bytes at q.
+fn __wasm_under(p int, n int, q int, size int, drive bool) bool {
+	if size == 0 { return !(n > 0 && __ldb(p) == '/') && !drive }
+	if n < size { return false }
+	for i in 0..size {
+		a := __ldb(p + i)
+		b := __ldb(q + i)
+		if a != b && !(drive && __wasm_lower(a) == __wasm_lower(b)) { return false }
+	}
+	return n == size || __ldb(p + size) == '/' || __ldb(q + size - 1) == '/'
+}
+
+// Finds the preopen of a path: its descriptor in __wasm_dir, and the rest of the path. False
+// when no directory of the program holds it. `text` receives the path with forward slashes and
+// must live as long as the result is used.
+fn __wasm_at(path str, text []byte) bool {
+	if __wasm_dirs == 0 { __wasm_preopens() }
+	drive := len(path) >= 2 && path[1] == ':'
+	for c in path {
+		if c == '\\' && drive { append(text, '/') } else { append(text, c) }
+	}
+	p := __buf(__addr(text))
+	n := len(text)
+	best := -1
+	for k in 0..__wasm_ndirs {
+		e := __wasm_dirs + k * 24
+		size := __ld(e + 16)
+		if __wasm_under(p, n, __ld(e + 8), size, drive) && size > best {
+			best = size
+			__wasm_dir = __ld(e)
+		}
+	}
+	if best < 0 || n == 0 { return false }
+	p += best
+	n -= best
+	while n > 0 && __ldb(p) == '/' {
+		p += 1
+		n -= 1
+	}
+	if n == 0 {
+		// The directory itself.
+		append(text, '.')
+		p = __buf(__addr(text)) + len(text) - 1
+		n = 1
+	}
+	__wasm_path = p
+	__wasm_plen = n
+	return true
+}
+
+// Opens a path and returns its descriptor, or -1. oflags: 1 create, 2 directory, 4 fail when
+// it exists, 8 truncate.
+fn __wasm_open(path str, oflags int, rights int, fdflags int) int {
+	text := make([]byte, 0)
+	if !__wasm_at(path, text) { return -1 }
+	v := __scratch()
+	__st(v, 0)
+	if __wasi_path_open(__wasm_dir, 1, __wasm_path, __wasm_plen, oflags, rights, 0, fdflags, v) != 0 { return -1 }
+	return __ld(v)
+}
+
+// Rights: read, seek, tell, fstat; and for writing sync, write, allocate, truncate.
+const __WASM_READ = 2097190
+const __WASM_WRITE = 6291829
+
+// Opens a file and returns its descriptor, or -1. Mode 0 reads, 1 creates or truncates
+// for writing, 2 writes at the end and creates the file when missing.
+fn __os_open(path str, mode int) int {
+	if mode == 1 { return __wasm_open(path, 9, __WASM_WRITE, 0) }
+	if mode == 2 { return __wasm_open(path, 1, __WASM_WRITE, 1) }
+	fd := __wasm_open(path, 0, __WASM_READ, 0)
+	if fd < 0 { return -1 }
+	// The kind of a directory is 3.
+	v := __scratch()
+	if __wasi_filestat(fd, v) != 0 || __ldb(v + 16) == 3 {
+		__os_close(fd)
+		return -1
+	}
+	return fd
+}
+
+fn __os_create(path str) int {
+	return __wasm_open(path, 5, __WASM_WRITE, 0)
+}
+
+fn __os_size(h int) int {
+	v := __scratch()
+	if __wasi_filestat(h, v) != 0 { return 0 }
+	return __ld(v + 32)
+}
+
+// Time of the last change of an open file, in seconds since 1970, or 0.
+fn __os_mtime(h int) int {
+	v := __scratch()
+	if __wasi_filestat(h, v) != 0 { return 0 }
+	return __ld(v + 48) / 1000000000
+}
+
+// WASI has no permissions of files.
+fn __os_private(path str) { }
+
+// Reads up to n bytes. Returns the count, 0 at the end of the file or on failure.
+fn __os_read(h int, p int, n int) int {
+	v := __iovec(p, min(n, 1073741824))
+	if __wasi_read(h, v, 1, v + 8) != 0 { return 0 }
+	return __ld(v + 8)
+}
+
+// Writes n bytes. Returns the count written, or -1.
+fn __os_put(h int, p int, n int) int {
+	return __write_all(h, p, n)
+}
+
+// The files opened by __os_open_excl: a raw table of 32 entries [descriptor + 1][device][inode].
+global __wasm_locks int
+
+fn __os_close(h int) {
+	if __wasm_locks != 0 {
+		for k in 0..32 {
+			if __ld(__wasm_locks + k * 24) == h + 1 { __st(__wasm_locks + k * 24, 0) }
+		}
+	}
+	__wasi_close(h)
+}
+
+// True when path is a file that can be opened for reading.
+fn __os_exists(path str) bool {
+	fd := __os_open(path, 0)
+	if fd == -1 { return false }
+	__os_close(fd)
+	return true
+}
+
+fn __os_delete(path str) bool {
+	text := make([]byte, 0)
+	return __wasm_at(path, text) && __wasi_unlink(__wasm_dir, __wasm_path, __wasm_plen) == 0
+}
+
+fn __os_mkdir(path str) bool {
+	text := make([]byte, 0)
+	return __wasm_at(path, text) && __wasi_mkdir(__wasm_dir, __wasm_path, __wasm_plen) == 0
+}
+
+fn __os_mkdir_private(path str) {
+	__os_mkdir(path)
+}
+
+// Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2
+// when the two places are on different disks.
+fn __os_rename(from str, to str) int {
+	a := make([]byte, 0)
+	b := make([]byte, 0)
+	if !__wasm_at(from, a) { return -1 }
+	dir := __wasm_dir
+	p := __wasm_path
+	n := __wasm_plen
+	if !__wasm_at(to, b) { return -1 }
+	r := __wasi_rename(dir, p, n, __wasm_dir, __wasm_path, __wasm_plen)
+	if r == 0 { return 0 }
+	// EXDEV
+	if r == 75 { return -2 }
+	return -1
+}
+
+// Names of the entries of a directory in system order, or none when it cannot be listed.
+fn __os_dir(path str) ?[]str {
+	// The right to list a directory.
+	fd := __wasm_open(path, 2, 16384, 0)
+	if fd < 0 { return none }
+	out := make([]str, 0)
+	size := 8192
+	b := __raw(size)
+	v := __scratch()
+	cookie := 0
+	while true {
+		__st(v, 0)
+		if __wasi_readdir(fd, b, size, cookie, v) != 0 { break }
+		used := __ld(v)
+		// Each record: the cookie of the next one, the inode, the length of the name (4 bytes at
+		// 16), the kind, and the name from byte 24. The last may be cut off.
+		at := 0
+		while at + 24 <= used {
+			n := __ld32(b + at + 16)
+			if at + 24 + n > used { break }
+			cookie = __ld(b + at)
+			s := __str_at(b + at + 24, n)
+			if s != "." && s != ".." { append(out, s) }
+			at += 24 + n
+		}
+		if used < size { break }
+		if at == 0 {
+			__rawfree(b)
+			size *= 2
+			b = __raw(size)
+		}
+	}
+	__rawfree(b)
+	__os_close(fd)
+	return out
+}
+
+// Opens a file for reading and writing, creating it when missing, so that this program cannot
+// open it the same way again. WASI has no locks between programs.
+fn __os_open_excl(path str) int {
+	fd := __wasm_open(path, 1, __WASM_READ | __WASM_WRITE, 0)
+	if fd < 0 { return -1 }
+	if __wasm_locks == 0 { __wasm_locks = __chunk(32 * 24) }
+	v := __scratch()
+	__fill(v, 16, 0)
+	__wasi_filestat(fd, v)
+	dev := __ld(v)
+	ino := __ld(v + 8)
+	free := -1
+	for k in 0..32 {
+		e := __wasm_locks + k * 24
+		if __ld(e) == 0 {
+			free = e
+		} else if __ld(e + 8) == dev && __ld(e + 16) == ino {
+			__wasi_close(fd)
+			return -1
+		}
+	}
+	if free != -1 {
+		__st(free, fd + 1)
+		__st(free + 8, dev)
+		__st(free + 16, ino)
+	}
+	return fd
+}
+
+// Reads up to n bytes at offset off. Returns the count, less at the end of the file.
+fn __os_pread(h int, p int, n int, off int) int {
+	done := 0
+	while done < n {
+		v := __iovec(p + done, n - done)
+		if __wasi_pread(h, v, 1, off + done, v + 8) != 0 { return done }
+		k := __ld(v + 8)
+		if k == 0 { return done }
+		done += k
+	}
+	return done
+}
+
+// Writes n bytes at offset off. Returns true when all were written.
+fn __os_pwrite(h int, p int, n int, off int) bool {
+	done := 0
+	while done < n {
+		v := __iovec(p + done, n - done)
+		if __wasi_pwrite(h, v, 1, off + done, v + 8) != 0 { return false }
+		k := __ld(v + 8)
+		if k == 0 { return false }
+		done += k
+	}
+	return true
+}
+
+fn __os_sync(h int) bool {
+	return __wasi_sync(h) == 0
+}
+
+fn __os_truncate(h int, size int) bool {
+	return __wasi_set_size(h, size) == 0
+}
+
+// ---- one thread ----
+// A channel works inside it: what is sent waits until it is received.
+
+fn __os_lock(p int) { }
+fn __os_unlock(p int) { }
+fn __os_wake(cv int) { }
+fn __os_wake_all(cv int) { }
+
+fn __os_cond_wait(cv int, lock int) {
+	__eprint("trap: every thread is waiting for another one (deadlock)\n")
+	__os_exit(2)
+}
+
+fn __os_cpus() int {
+	return 1
+}
+
+// ---- what this target lacks (compiler/target.lych) ----
+
+fn __os_thread(t int) bool { return false }
+fn __os_join(t int) { }
+fn __os_thread_end(t int) { }
+fn __os_run(cmd str, input str, out []byte, err []byte) int { return -1 }
+fn __os_spawn(cmd str) int { return -1 }
+fn __os_wait(p int) int { return -1 }
+fn __os_kill(p int) { }
+fn __os_net_start() bool { return false }
+fn __os_socket() int { return -1 }
+fn __os_bind(s int, addr []byte) bool { return false }
+fn __os_listen(s int) bool { return false }
+fn __os_accept(s int) int { return -1 }
+fn __os_recv(s int, p int, n int) int { return -1 }
+fn __os_send(s int, p int, n int) int { return -1 }
+fn __os_shutdown(s int) { }
+fn __os_shutdown_both(s int) { }
+fn __os_sock_close(s int) { }
+fn __os_resolve(host str, port int) [][]byte { return [] }
+fn __os_connect(addr []byte, timeout_ms int) int { return -1 }
+fn __os_sock_timeout(s int, ms int) { }
+fn __os_timed_out(r int) bool { return false }
+fn __os_nodelay(s int) { }
+fn __os_events() bool { return false }
+fn __os_reuseport(s int) bool { return false }
+fn __os_nonblock(s int) { }
+fn __os_accept_nb(s int) int { return -1 }
+fn __os_recv_nb(s int, p int, n int) int { return -1 }
+fn __os_send_nb(s int, p int, n int) int { return -1 }
+fn __os_poll_new() int { return -1 }
+fn __os_poll_add(p int, fd int) { }
+fn __os_poll_out(p int, fd int, on bool) { }
+fn __os_poll_del(p int, fd int) { }
+fn __os_poll_close(p int) { }
+fn __os_poll_wait(p int, ev int, max int, ms int) int { return 0 }
+fn __os_poll_fd(fd int, out bool, ms int) int { return 0 }
+fn __os_room(n int) int { return n }
+fn __os_conns() int { return 0 }

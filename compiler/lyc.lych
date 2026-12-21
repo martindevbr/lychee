@@ -3,7 +3,7 @@
 // beside the directory of that.
 //
 //   lychee build compiler/lyc.lych -o lyc.exe
-//   lyc build <file> [-o out]   compile to a native executable
+//   lyc build <file> [-o out]   compile to a native executable, or to WebAssembly
 //   lyc run <file> [args...]    compile and run
 //   lyc test <file...>          compile and run the test blocks
 //   lyc check <file...>         report errors without building
@@ -13,7 +13,7 @@
 //   lyc opt <file>              the optimized form of every function that is kept
 //   lyc homes <file>            that and the home of every register
 //   lyc code <file>             that and the machine code
-// Options, right after the command: --target windows|linux, and for the forms --test, for the
+// Options, right after the command: --target windows|linux|wasm, and for the forms --test, for the
 // program that runs the file's tests.
 // LYCHEE_TIME=1 reports where the time goes, on standard error. LYCHEE_OPT and LYCHEE_OVF
 // work as in the Rust compiler.
@@ -22,6 +22,7 @@ import "std/fs"
 import "load.lych"
 import "pe.lych"
 import "elf.lych"
+import "wasm.lych"
 
 fn lyc_usage() str {
 	return "lyc <command> [file.lych] [options]
@@ -31,7 +32,7 @@ fn lyc_usage() str {
   check <file...>             report errors without building
   dump|ir|opt|homes|code <file>  print a form between source and machine code
 options, right after the command:
-  --target windows|linux      system the program is built for; default: this one
+  --target windows|linux|wasm  system the program is built for; default: this one
   --test                      dump to code: the program that runs the test blocks"
 }
 
@@ -112,6 +113,7 @@ fn lyc_front(path str, mode int, clock LycClock) ?LwCx {
 			if mode == LD_CHECK { return LwCx{prog: out.prog, index: make(map[str]int), tids: make(map[str]int), statics: lw_statics()} }
 			cx := lw_new(out.prog)
 			if mode & LD_LINUX != 0 { diags = lyc_linux_diags(cx) }
+			if mode & LD_WASM != 0 { diags = tg_missing(cx, tg_of(mode)) }
 			if len(diags) == 0 { return cx }
 		}
 	}
@@ -126,6 +128,14 @@ fn lyc_compile(path str, mode int) ?[]byte {
 	if cx := lyc_front(path, mode, clock) {
 		funcs := lw_program(cx)
 		lyc_step(clock, "lower")
+		if mode & LD_WASM != 0 {
+			p := wm_prepare(cx, funcs)
+			lyc_step(clock, "opt")
+			module := wm_generate(p)
+			lyc_step(clock, "emit")
+			lyc_report_time(clock)
+			return module
+		}
 		p := bk_optimize(cx, funcs, linux)
 		lyc_step(clock, "opt")
 		g := xm_generate(p, false)
@@ -166,6 +176,14 @@ fn lyc_form(what str, path str, mode int) bool {
 		if what == "ir" {
 			print(lw_text(cx, funcs))
 		} else {
+			if mode & LD_WASM != 0 {
+				if what != "opt" {
+					lyc_error("a program for WebAssembly has no homes and no machine code; use `ir` or `opt`")
+					return false
+				}
+				print(bk_text(wm_prepare(cx, funcs), make([]?RaAlloc, len(funcs)), []))
+				return true
+			}
 			p := bk_optimize(cx, funcs, mode & LD_LINUX != 0)
 			lyc_step(clock, "opt")
 			homes := make([]?RaAlloc, len(funcs))
@@ -300,6 +318,7 @@ fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) 
 struct LycArgs {
 	cmd str
 	linux bool
+	wasm bool
 	tests bool
 	// the file and what follows it
 	rest []str
@@ -327,11 +346,12 @@ fn lyc_args() LycArgs {
 		} else {
 			break
 		}
-		if value != "windows" && value != "linux" {
-			lyc_error("unknown target '${value}'; use `--target windows` or `--target linux`")
+		if value != "windows" && value != "linux" && value != "wasm" {
+			lyc_error("unknown target '${value}'; use `--target windows`, `--target linux` or `--target wasm`")
 			exit(1)
 		}
 		o.linux = value == "linux"
+		o.wasm = value == "wasm"
 	}
 	if k < len(all) { o.rest = all[k..] }
 	return o
@@ -348,6 +368,42 @@ fn lyc_out_name(path str, linux bool) str {
 	return path[..at] + name
 }
 
+// ---- WebAssembly ----
+
+// The name of the loader of a module: next to it, with the extension .js.
+fn lyc_loader_name(out str) str {
+	if ends_with(out, ".wasm") { return "${out[..len(out) - 5]}.js" }
+	return "${out}.js"
+}
+
+// Writes a module and its loader, which is the same for every program.
+fn lyc_write_wasm(bytes []byte, out str) ! {
+	loader := read_file("${lyc_std()}/os_wasm.js")?
+	write_file(out, str(bytes))?
+	write_file(lyc_loader_name(out), loader)?
+}
+
+// Runs a module with node, from a temporary file, and returns its exit code. The stack is the
+// largest that is safe on every system, near that of a native program.
+fn lyc_run_wasm(bytes []byte, args []str) int {
+	base := "${lyc_temp_dir()}/lychee-${unix_time()}-${random(1000000000)}"
+	lyc_write_wasm(bytes, "${base}.wasm") catch e {
+		lyc_error(e)
+		return 1
+	}
+	line := "node --stack-size=3900 ${lyc_quote(replace("${base}.js", "\\", "/"))}"
+	for a in args { line = "${line} ${lyc_quote(a)}" }
+	code := 1
+	p := start(line) catch e {
+		lyc_error(e)
+		-1
+	}
+	if p != -1 { code = wait_proc(p) }
+	delete_file("${base}.wasm") catch e { }
+	delete_file("${base}.js") catch e { }
+	return code
+}
+
 fn lyc_build(o LycArgs, mode int) int {
 	path := o.rest[0]
 	out := lyc_out_name(path, o.linux)
@@ -357,7 +413,16 @@ fn lyc_build(o LycArgs, mode int) int {
 		lyc_error("unexpected arguments after the file: ${join(o.rest[1..], " ")}; options such as --target go before it: lychee build --target linux ${path} -o out")
 		return 1
 	}
+	if o.wasm && !(len(o.rest) == 3) { out = "${lyc_out_name(path, true)}.wasm" }
 	if bytes := lyc_compile(path, mode) {
+		if o.wasm {
+			lyc_write_wasm(bytes, out) catch e {
+				lyc_error(e)
+				return 1
+			}
+			println("${replace(out, "\\", "/")} (${len(bytes)} bytes) and its loader ${replace(lyc_loader_name(out), "\\", "/")}")
+			return 0
+		}
 		write_file(out, str(bytes)) catch e {
 			lyc_error(e)
 			return 1
@@ -370,7 +435,10 @@ fn lyc_build(o LycArgs, mode int) int {
 }
 
 fn lyc_test_file(o LycArgs, path str, mode int, many bool) int {
-	if bytes := lyc_compile(path, mode) { return lyc_run_exe(bytes, [], o.linux, true, "") }
+	if bytes := lyc_compile(path, mode) {
+		if o.wasm { return lyc_run_wasm(bytes, []) }
+		return lyc_run_exe(bytes, [], o.linux, true, "")
+	}
 	if many { println("errors") }
 	return 1
 }
@@ -389,9 +457,13 @@ fn lyc_main(o LycArgs) int {
 	path := o.rest[0]
 	target := 0
 	if o.linux { target = LD_LINUX }
+	if o.wasm { target = LD_WASM }
 	if o.cmd == "build" { return lyc_build(o, LD_BUILD + target) }
 	if o.cmd == "run" {
-		if bytes := lyc_compile(path, LD_BUILD + target) { return lyc_run_exe(bytes, o.rest[1..], o.linux, false, path) }
+		if bytes := lyc_compile(path, LD_BUILD + target) {
+			if o.wasm { return lyc_run_wasm(bytes, o.rest[1..]) }
+			return lyc_run_exe(bytes, o.rest[1..], o.linux, false, path)
+		}
 		return 1
 	}
 	if o.cmd == "test" || o.cmd == "check" {

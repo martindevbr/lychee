@@ -2,8 +2,8 @@
 // system layer and every import, and combines them into one program with the generated
 // entry function. Standard modules are read from the repository's std/ directory.
 //
-// The files of a program, in order: std/prelude, std/os_windows (std/os_linux for
-// Linux), the main file, then
+// The files of a program, in order: std/prelude, the system layer of the target
+// (target.lych), the main file, then
 // each import when first met (an import is loaded before the rest of the importing
 // file), and last "<entry>". The standard files and the entry are trusted: they may use
 // the `__` intrinsics and globals.
@@ -11,12 +11,15 @@
 import "std/fs"
 import "std/hash"
 import "check.lych"
+import "target.lych"
 
 const LD_BUILD = 0
 const LD_TEST = 1
 const LD_CHECK = 2
 // added to a mode: the program is for Linux
 const LD_LINUX = 4
+// the program is for WebAssembly
+const LD_WASM = 8
 
 struct PxLoader {
 	prog PxProgram
@@ -28,7 +31,7 @@ struct PxLoader {
 	core map[str]bool
 	// directory of the standard library files
 	std_dir str
-	linux bool
+	target PxTarget
 	diags []PxDiag
 	// per file: its imports of user files
 	links [][]PxLink
@@ -228,8 +231,12 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 	key := path
 	while ends_with(key, ".lych") { key = key[..len(key) - 4] }
 	mods := ld_std_modules()
+	if key == "std/js" && !l.target.js {
+		ld_diag(l, from, pos, "E002", "std/js calls the JavaScript around the program, which a program for ${l.target.system} does not have", "build it for a browser: lyc build --target wasm")
+		return -2
+	}
 	// Modules imported by other standard modules and not listed; std/tls has one file per target.
-	if contains(mods, key) || key == "std/http_client" || key == "std/x509" || key == "std/tls" {
+	if contains(mods, key) || key == "std/http_client" || key == "std/x509" || key == "std/tls" || key == "std/js" {
 		if aliased {
 			ld_diag(l, from, pos, "E002", "a standard module cannot be imported with `as`", "write `import \"${key}\"`; standard names are visible in every file")
 			return -2
@@ -237,10 +244,7 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 		if !contains(l.seen, key) {
 			append(l.seen, key)
 			file := key[4..]
-			if key == "std/tls" {
-				file = "tls_windows"
-				if l.linux { file = "tls_linux" }
-			}
+			if key == "std/tls" { file = l.target.tls }
 			src := read_file("${l.std_dir}/${file}.lych") catch e {
 				ld_diag(l, from, pos, "E002", "cannot read the standard module '${key}' from ${l.std_dir}", "run from the repository root")
 				return -2
@@ -651,10 +655,8 @@ fn ld_entry_main(l PxLoader, mode int) str {
 // The loader with the prelude and the operating system layer added.
 fn ld_start(std_dir str, mode int) PxLoader {
 	prog := PxProgram{funcs: make([]PxPFunc, 0), structs: make([]PxPStruct, 0), enums: make([]PxPEnum, 0), const_names: make([]str, 0), const_vals: make([]PxExpr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]PxType, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]PxParsed, 0), scopes: make([]PxScope, 0), exports: make([]map[str][]str, 0), homes: make(map[str][]PxHome)}
-	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, linux: mode & LD_LINUX != 0, diags: make([]PxDiag, 0), links: make([][]PxLink, 0), user_ids: make(map[str]int), pkg: PxPkg{req_paths: make([]str, 0), req_versions: make([]str, 0), lock_paths: make([]str, 0), lock_versions: make([]str, 0), lock_commits: make([]str, 0), lock_hashes: make([]str, 0), verified: make([]str, 0)}}
-	layer := "os_windows"
-	if l.linux { layer = "os_linux" }
-	for name in ["prelude", layer] {
+	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, target: tg_of(mode), diags: make([]PxDiag, 0), links: make([][]PxLink, 0), user_ids: make(map[str]int), pkg: PxPkg{req_paths: make([]str, 0), req_versions: make([]str, 0), lock_paths: make([]str, 0), lock_versions: make([]str, 0), lock_commits: make([]str, 0), lock_hashes: make([]str, 0), verified: make([]str, 0)}}
+	for name in ["prelude", l.target.layer] {
 		src := read_file("${std_dir}/${name}.lych") catch e {
 			ld_diag(l, "std/${name}", px_pos(1, 1), "E002", "cannot read ${std_dir}/${name}.lych", "run from the repository root")
 			return l
