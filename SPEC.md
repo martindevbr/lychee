@@ -73,7 +73,7 @@ test "apply" {
 ## Rules
 
 - One statement per line, blocks in `{ }`, `//` comments. Top level: `fn struct enum const import extern test`. No globals, classes, exceptions or null.
-- `x := v` declares, `x = v` assigns (one per line, no `a, b = b, a`), `var x T = v` declares with a type. `+= -= *= /= %=`. Fields left out of a struct literal are zero, empty or `none`. A plain value goes where a `?T` is expected.
+- `x := v` declares, `x = v` assigns (one per line, no `a, b = b, a`), `var x T = v` declares with a type. `+= -= *= /= %=`. Fields left out of a struct literal are zero, empty or `none`; one that is a struct or an enum must be given. A plain value goes where a `?T` is expected.
 - Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` (optional: `none` or a value) `chan T` and your structs and enums. Structs, enums, lists and maps are references: passing one does not copy it. Memory is freed automatically, except values that refer to each other in a cycle: link those by an index into a list.
 - Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& ||` (the right side only when needed) `!`. On int, `+ - *` stop the program on overflow (`wrapping_add(a, b)` `wrapping_sub` `wrapping_mul` wrap instead), `/` rounds toward zero and `%` takes the sign of the left side. No `~` (`x ^ -1`) and no `**`. `==` compares any two values of the same type by content. Text `+` anything joins. An int becomes a float where a float is expected or compared; the other way needs `int(x)`, `floor(x)`, `ceil(x)` or `round(x)`. A function returns one value: for two, a struct or a list.
 - Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$ \x41`. Text is UTF-8 and `s[i]` is a byte, compared like a number: `s[i] >= '0' && s[i] <= '9'`. `s[a..b]` (b not included) `s[a..]` `s[..b]` are copies. Strings are immutable.
@@ -119,7 +119,7 @@ make(map[str]int)   m[k] = v   m[k]   m[k] or default   has(m, k)   delete(m, k)
 split(s, sep) []str    keeps empty pieces     join(xs, sep) str    any elements     trim(s)    spaces and line endings
 lower(s)   upper(s)    accents too     replace(s, old, new)     repeat(s, n)   pad_left(s, width)   pad_right(s, width)
 contains(s, sub)   starts_with(s, p)   ends_with(s, p)   find(s, sub) int    -1 if absent     find_from(s, sub, start)
-chr(b) str   bytes(s) []byte     time_ms()   unix_time()   sleep(ms)
+chr(b) str   bytes(s) []byte   push(buf, s)    adds text to a []byte; str(buf) at the end, for long texts     time_ms()   unix_time()   sleep(ms)
 run(cmd) !RunResult    through the shell; r.code r.out r.err     run_input(cmd, stdin) !RunResult
 start(cmd) !int   wait_proc(p) int   kill(p)   exe_path() str    started processes end with the program
 stopping() bool    true after Ctrl+C or SIGTERM; the first call takes them over, so the program ends itself

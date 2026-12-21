@@ -91,7 +91,7 @@ jobs:
         # The suites below need neither the network nor child processes (docs/PLAYGROUND.md).
         run: |
           set -e
-          for t in algorithms checks closures values optnum collections core crypto csv db encoding functions generics habits hash json lists math memory modules numbers regex template template_ctx text time types url x509; do
+          for t in algorithms checks closures values optnum collections core crypto csv db encoding functions generics habits hash json lists math memory modules numbers regex template template_ctx text text_case time types url x509; do
             LYCHEE_INTERP=1 target/release/lychee test "tests/$t.lych"
           done
       - name: The playground examples run the same in the interpreter
@@ -126,6 +126,8 @@ jobs:
           for f in examples/*.lych docs/tokens/*.lych docs/trials/*/*.lych docs/bench/*.lych; do
             target/release/lychee check "$f"
           done
+      - name: The programs, commands and links of the skill
+        run: python3 tests/tools/check_skill.py target/release/lychee
       - name: Project templates
         run: |
           set -e

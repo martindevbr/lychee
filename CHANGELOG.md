@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- [SKILLS/lychee](SKILLS/lychee): a skill in the open Agent Skills format that teaches an AI agent how to work with the language. With it in the prompt, a session of Claude Haiku costs 21% less ([docs/trials](docs/trials/README.md)).
 - `select(a, b, ms)` waits for the first of several channels that can receive, or gives -1 when the time is over; `recv(c, ms)?` fails with "timeout"; `make(chan T, n)` makes `send` wait while n values are waiting (before, `n` was accepted and ignored). `ws_messages(ws)` gives the messages of a WebSocket as a channel.
 - `db_transaction(db, () => { ... })?` keeps all of its changes or none. Before, an error between `db_begin` and `db_commit` lost every later write. A `Db` used in another thread stops with a message; before, it was copied without a word and could damage the file.
 - Templates accept `{{#error}}...{{/error}}` for a plain value. `unix_ms()` in std/time. An unknown function names the import that has it, and a failed `assert contains(...)` shows both texts.

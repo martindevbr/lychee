@@ -62,6 +62,8 @@ Priorities:
 
 **Progress** (0.13): `lychee spec` prints the language and the core library (3,150 tokens, from 4,450), and `lychee spec http` the section of a module. Sessions cost 16% less. Most of the remaining cost is reasoning and extra steps, not the text of the specification.
 
+The skill in `SKILLS/lychee` lowers the cost by another 21% (0.90 to 0.70 US cents, against 0.31 in Python).
+
 **How:** measure the first-try success rate and the total session tokens for each version of the specification, and keep the cheapest version that does not lower success.
 
 ### 1.3 Trials of the new features by models (P1, S)
