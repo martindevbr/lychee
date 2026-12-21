@@ -35,9 +35,11 @@ os.environ["LYCHEE_HOST"] = "127.0.0.1"
 LYCHEE = os.environ.get("TRIAL_LYCHEE") or os.path.join(ROOT, "target", "release", "lychee" + EXE)
 
 SETUP = ""
-SYSTEM = "You are a programmer. Work in the current directory with the tools you have. Do the task, check that it works, and stop. Stop any server you start, by its own process id and never by name: other programs run here. End with one short sentence."
+# The directory is named because Git Bash shows a folder under TEMP as /tmp/..., which the Write
+# tool takes for another place: sessions lost several turns looking for the file they had written.
+SYSTEM = "You are a programmer. Work in the current directory, {dir}, with the tools you have. Do the task, check that it works, and stop. Stop any server you start, by its own process id and never by name: other programs run here. End with one short sentence."
 LANGS = {
-    "lychee": "Write it in Lychee, in the file main.lych. Lychee is a small compiled language that you have not seen before: run `lychee spec` first and read it. `lychee check main.lych`, `lychee test main.lych` and `lychee run main.lych [args]` are the commands; every compiler error ends with the fix to make.",
+    "lychee": "Write it in Lychee, in the file main.lych. Lychee is a small compiled language that you have not seen before: run `lychee spec` first and read it. The command is `lychee run main.lych [args]`.",
     "python": "Write it in Python 3 with the standard library only, in the file main.py. The command is `python main.py [args]`.",
 }
 
@@ -69,6 +71,13 @@ An item is {"id": 1, "name": "bolt", "qty": 3}. All answers with a body are JSON
 - `GET /items/ID` answers 200 with the item, `PUT /items/ID` with a body as for POST replaces its name and qty and answers 200 with it, `DELETE /items/ID` removes it and answers 204 without a body. For an id that does not exist answer 404 with {"error": "not found"}.
 - Any other path answers 404 with {"error": "not found"}.""",
 }
+
+
+import more
+FIRST = list(TASKS)
+TASKS.update(more.TASKS)
+# Tasks that begin with a program: a folder here with main.lych and main.py.
+GIVEN = {"fix"}
 
 
 # ---- hidden tests: each returns the list of what failed ----
@@ -233,6 +242,20 @@ def judge_api(cmd, d):
     return bad
 
 
+def leftovers(d):
+    """Stops, by process id, what a session left running: programs in its own folder, and those
+    these started. A server left behind answers on the port that a later session picks."""
+    if os.name != "nt":
+        return 0
+    ps = "Get-CimInstance Win32_Process | ForEach-Object { '{0}|{1}|{2}' -f $_.ProcessId, $_.ParentProcessId, $_.ExecutablePath }"
+    rows = [l.split("|", 2) for l in subprocess.run(["powershell", "-NoProfile", "-Command", ps], capture_output=True, text=True, errors="replace").stdout.splitlines() if l.count("|") == 2]
+    ids = {p for p, _, exe in rows if os.path.normcase(exe).startswith(os.path.normcase(d) + os.sep)}
+    ids |= {p for p, up, exe in rows if up in ids and "lychee-" in exe}
+    for p in ids:
+        subprocess.run(["taskkill", "/F", "/PID", p], capture_output=True)
+    return len(ids)
+
+
 def session(lang, task, rep, model, keep):
     d = tempfile.mkdtemp(prefix=f"trial-{lang}-{task}-")
     tools = os.path.join(d, "bin")
@@ -240,11 +263,14 @@ def session(lang, task, rep, model, keep):
     shutil.copy(LYCHEE, os.path.join(tools, "lychee" + EXE))
     work = os.path.join(d, "work")
     os.mkdir(work)
+    ext = "lych" if lang == "lychee" else "py"
+    if task in GIVEN:
+        shutil.copy(os.path.join(HERE, task, "main." + ext), work)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "LYCHEE", "ZAPHEXOR"))}
     env["PATH"] = tools + os.pathsep + env["PATH"]
     env["PYTHONUTF8"] = "1"
     env["LYCHEE_HOST"] = "127.0.0.1"
-    cmd = [shutil.which("claude"), "-p", TASKS[task] + "\n\n" + LANGS[lang], "--model", model, "--system-prompt", SYSTEM, "--setting-sources", "project", "--strict-mcp-config", "--disable-slash-commands",
+    cmd = [shutil.which("claude"), "-p", TASKS[task] + "\n\n" + (LANGS[lang].replace("Write it", "It is written") if task in GIVEN else LANGS[lang]), "--model", model, "--system-prompt", SYSTEM.replace("{dir}", work.replace(os.sep, "/")), "--setting-sources", "project", "--strict-mcp-config", "--disable-slash-commands",
            "--tools", "Bash,Read,Write,Edit", "--allowedTools", "Bash,Read,Write,Edit",
            # A session once stopped every python on the machine, this script included.
            "--disallowedTools", "Bash(taskkill *),Bash(pkill *),Bash(killall *),Bash(*Stop-Process*),Bash(*taskkill*),Bash(*pkill*),Bash(*killall*)", "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
@@ -253,11 +279,13 @@ def session(lang, task, rep, model, keep):
     try:
         p = subprocess.run(cmd, cwd=work, env=env, stdin=subprocess.DEVNULL, capture_output=True, timeout=900)
     except subprocess.TimeoutExpired:
+        leftovers(d)
         return {**row, "error": "time"}
+    row["left"] = leftovers(d)
     if keep:
         raw = os.path.join(ROOT, "target", "trials")
         os.makedirs(raw, exist_ok=True)
-        with open(os.path.join(raw, f"{lang}-{task}-{rep}.jsonl"), "wb") as f:
+        with open(os.path.join(raw, f"{SETUP.replace(' ', '-') or 'trial'}-{lang}-{task}-{rep}.jsonl"), "wb") as f:
             f.write(p.stdout)
     calls = failed = 0
     end = None
@@ -276,8 +304,8 @@ def session(lang, task, rep, model, keep):
     if not end:
         return {**row, "error": (p.stderr or p.stdout).decode("utf-8", "replace")[-300:]}
     u = end["usage"]
-    row.update(turns=end["num_turns"], calls=calls, failed_calls=failed, seconds=round(time.time() - t0), out=u["output_tokens"], new=u["input_tokens"] + u.get("cache_creation_input_tokens", 0), cached=u.get("cache_read_input_tokens", 0), usd=round(end["total_cost_usd"], 5), result=end.get("subtype"))
-    main = os.path.join(work, "main.lych" if lang == "lychee" else "main.py")
+    row.update(turns=end["num_turns"], calls=calls, failed_calls=failed, seconds=round(time.time() - t0), out=u["output_tokens"], think=(u.get("output_tokens_details") or {}).get("thinking_tokens"), new=u["input_tokens"] + u.get("cache_creation_input_tokens", 0), cached=u.get("cache_read_input_tokens", 0), usd=round(end["total_cost_usd"], 5), result=end.get("subtype"))
+    main = os.path.join(work, "main." + ext)
     row["bad"] = ["no program"]
     if os.path.exists(main):
         with open(main, encoding="utf-8", errors="replace") as f:
@@ -297,15 +325,15 @@ def session(lang, task, rep, model, keep):
             prog = [sys.executable, main]
         if prog:
             try:
-                row["bad"] = globals()["judge_" + task](prog, clean)
+                row["bad"] = (globals().get("judge_" + task) or getattr(more, "judge_" + task))(prog, clean)
             except (OSError, subprocess.TimeoutExpired) as e:
                 row["bad"] = [type(e).__name__]
         else:
             row["bad"] = ["does not compile"]
         if keep:
-            out = os.path.join(HERE, "programs")
+            out = os.path.join(raw, "programs")
             os.makedirs(out, exist_ok=True)
-            shutil.copy(main, os.path.join(out, f"{task}-{rep}{os.path.splitext(main)[1]}"))
+            shutil.copy(main, os.path.join(out, f"{SETUP.replace(' ', '-') or 'trial'}-{task}-{rep}{os.path.splitext(main)[1]}"))
     shutil.rmtree(d, ignore_errors=True)
     return row
 
@@ -315,7 +343,7 @@ def main():
     ap.add_argument("--reps", type=int, default=1)
     ap.add_argument("--first", type=int, default=1, help="number of the first repetition")
     ap.add_argument("--model", default="haiku")
-    ap.add_argument("--tasks", default=",".join(TASKS))
+    ap.add_argument("--tasks", default=",".join(FIRST), help="names of tasks; those of more.py are " + ",".join(more.TASKS))
     ap.add_argument("--langs", default=",".join(LANGS))
     ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--out", default=os.path.join(HERE, "results.jsonl"))
