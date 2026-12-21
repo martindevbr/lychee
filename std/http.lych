@@ -632,9 +632,24 @@ fn __http_header_ok(headers map[str]str, name str, value str, count int) bool {
 // Set-Cookie headers are sent), and bytes that may not appear in a header name are dropped
 // from it. A text from the request cannot start a header or a body of its own.
 fn __http_put_header(out []byte, name str, value str) {
+	// The usual case, a clean name and a value of one line, is written without copies.
+	ok := len(name) > 0
+	for c in name {
+		if !__http_tchar(c) { ok = false }
+	}
+	for c in value {
+		if c == 13 || c == 10 || c == 0 { ok = false }
+	}
+	if ok {
+		push(out, "\r\n")
+		push(out, name)
+		push(out, ": ")
+		push(out, value)
+		return
+	}
 	clean := make([]byte, 0)
 	for c in name {
-		if c > 32 && c < 127 && c != ':' && c != '(' && c != ')' && c != ',' && c != '/' && c != ';' && c != '<' && c != '>' && c != '=' && c != '?' && c != '@' && c != '[' && c != ']' && c != '{' && c != '}' && c != '"' && c != '\\' { append(clean, c) }
+		if __http_tchar(c) { append(clean, c) }
 	}
 	if len(clean) == 0 { return }
 	n := str(clean)
@@ -646,6 +661,11 @@ fn __http_put_header(out []byte, name str, value str) {
 			if c != 13 && c != 0 { append(out, c) }
 		}
 	}
+}
+
+// A byte that may appear in a header name.
+fn __http_tchar(c int) bool {
+	return c > 32 && c < 127 && c != ':' && c != '(' && c != ')' && c != ',' && c != '/' && c != ';' && c != '<' && c != '>' && c != '=' && c != '?' && c != '@' && c != '[' && c != ']' && c != '{' && c != '}' && c != '"' && c != '\\'
 }
 
 // The text without CR, LF and NUL, for a header value.
