@@ -184,3 +184,19 @@ test "whole number helpers of std/math" {
 	assert choose(5, 2) == 10 && choose(0, 0) == 1 && choose(10, 0) == 1 && choose(4, 5) == 0 && choose(4, -1) == 0
 	assert choose(52, 5) == 2598960 && choose(66, 33) == 7219428434016265740 && what(choose_big, 68) == "integer overflow"
 }
+
+test "make with a value, join and sum of any numbers, %=" {
+	inf := 1000000
+	d := make([]int, 4, inf)
+	d[1] = 0
+	assert d == [1000000, 0, 1000000, 1000000] && make([]float, 2, 1) == [1.0, 1.0] && make([]str, 2, "-") == ["-", "-"]
+	assert len(make([]int, 0, 7)) == 0 && make([]bool, 3, true) == [true, true, true]
+	assert join([1, 2, 3], " ") == "1 2 3" && join([1.5, 2.0], ",") == "1.5,2.0" && join(["a", "b"], "") == "ab" && join([true], "") == "true"
+	assert sum([1, 2, 3]) == 6 && sum([1.5, 2.5]) == 4.0 && sum(make([]int, 0)) == 0
+	x := 17
+	x %= 5
+	assert x == 2
+	assert inv_mod(3, 7) == 5 && inv_mod(-3, 7) == 2 && inv_mod(2, 4) == 0 && inv_mod(1, 2) == 1
+	assert mul_mod(inv_mod(123456789, 1000000007), 123456789, 1000000007) == 1
+	assert mul_mod(inv_mod(987654321987, 2305843009213693951), 987654321987, 2305843009213693951) == 1
+}

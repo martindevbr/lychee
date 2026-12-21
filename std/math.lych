@@ -1009,6 +1009,26 @@ fn pow_mod(base int, exp int, m int) int {
 	return r
 }
 
+// The x from 0 to m-1 with a * x mod m == 1, or 0 when there is none (a and m share a
+// factor). m must be above 1.
+fn inv_mod(a int, m int) int {
+	r0 := m
+	r1 := mod(a, m)
+	t0 := 0
+	t1 := 1
+	while r1 != 0 {
+		q := r0 / r1
+		r2 := r0 - q * r1
+		r0 = r1
+		r1 = r2
+		t2 := t0 - q * t1
+		t0 = t1
+		t1 = t2
+	}
+	if r0 != 1 { return 0 }
+	return mod(t0, m)
+}
+
 // True when n is a prime number. Exact for every int (Miller-Rabin with the bases that
 // decide all numbers below 2^64).
 fn is_prime(n int) bool {

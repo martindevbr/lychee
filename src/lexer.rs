@@ -33,7 +33,7 @@ const KWS: &[&str] = &[
 
 // Longest symbols first so that `:=` wins over `:`.
 const SYMS: &[&str] = &[
-    "++", "--", ":=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=", "..", "->", "=>", "+", "-", "*",
+    "++", "--", ":=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "+=", "-=", "*=", "/=", "%=", "..", "->", "=>", "+", "-", "*",
     "/", "%", "<", ">", "=", "!", "&", "|", "^", "(", ")", "[", "]", "{", "}", ",", ".", ":", ";", "?",
 ];
 
@@ -175,7 +175,8 @@ fn lex_with(src: &[u8], file: u16, line: u32, col: u32, internal: bool) -> Resul
                 out.push(Token { tok: Tok::Sym(s), pos });
             }
             None => {
-                return Err(Diag::new(pos, "E001", format!("unexpected character '{}'", c as char), ""));
+                let fix = if c == b'~' { "bitwise not is `x ^ -1`" } else { "" };
+                return Err(Diag::new(pos, "E001", format!("unexpected character '{}'", c as char), fix));
             }
         }
     }

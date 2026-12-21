@@ -301,10 +301,16 @@ fn cv_expr(cv PxConv, e PxExpr) PxU {
 		ExTry(x) { k = UTry(cv_expr(cv, x)) }
 		ExOr(x, d) { k = UOr(cv_expr(cv, x), cv_expr(cv, d)) }
 		ExCatch(x, n, b) { k = UCatch(cv_expr(cv, x), n, cv_block(cv, b)) }
-		ExMake(t, n) {
+		ExMake(t, n, fill) {
 			u := PxU{k: UInt(0), pos: pos}
 			if x := n { u = cv_expr(cv, x) }
 			k = UMake(t, u)
+			if x := fill {
+				match t {
+					TyList(e) { k = UGenCall("__filled", [e], [u, cv_expr(cv, x)]) }
+					else { }
+				}
+			}
 		}
 		ExParen(x) { }
 	}

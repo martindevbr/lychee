@@ -1027,13 +1027,21 @@ fn split(s str, sep str) []str {
 	return append(out, __substr(s, start, n, ""))
 }
 
-fn join(xs []str, sep str) str {
+// The text of each element with sep between them. The elements may be of any type.
+fn join[T](xs []T, sep str) str {
 	buf := make([]byte, 0)
 	for i, x in xs {
-		if i > 0 { buf = push(buf, sep) }
-		buf = push(buf, x)
+		if i > 0 { __pushs(buf, sep) }
+		__pushs(buf, "${x}")
 	}
 	return __as_str(buf)
+}
+
+// make([]T, n, v): a list of n elements, each of them v.
+fn __filled[T](n int, v T) []T {
+	out := make([]T, 0)
+	for i in 0..n { append(out, v) }
+	return out
 }
 
 fn __is_space(c int) bool {
@@ -1259,8 +1267,10 @@ fn all[T](xs []T, f fn(T) bool) bool {
 	return true
 }
 
-fn sum(xs []int) int {
-	s := 0
+// The sum of a list of ints or of floats.
+fn sum[T](xs []T) T {
+	zero := make([]T, 1)
+	s := zero[0]
 	for x in xs { s += x }
 	return s
 }

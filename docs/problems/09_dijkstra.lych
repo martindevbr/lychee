@@ -18,7 +18,7 @@ fn next(s int) int {
 }
 
 fn dijkstra(graph [][]Edge, source int) Paths {
-	dist := map(graph, g => INF)
+	dist := make([]int, len(graph), INF)
 	prev := map(graph, g => -1)
 	dist[source] = 0
 	h := Heap[int, int]{}
@@ -69,7 +69,7 @@ fn main() {
 	for v in [1, 100, 5000, 10000, 19999] { println("distance to ${v}: ${p.dist[v]}") }
 	println("farthest: ${max_of(p.dist)}")
 	path := path_to(p.prev, 19999)
-	println("path to 19999 (${len(path) - 1} edges): ${join(map(path, v => str(v)), " ")}")
+	println("path to 19999 (${len(path) - 1} edges): ${join(path, " ")}")
 }
 
 test "small graph" {
