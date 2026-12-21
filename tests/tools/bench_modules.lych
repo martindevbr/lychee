@@ -11,6 +11,8 @@ import "std/hash"
 import "std/crypto"
 import "std/time"
 import "std/http"
+import "std/db"
+import "std/fs"
 
 struct Bench {
 	filter str
@@ -393,6 +395,38 @@ fn bench_time(b Bench) {
 	report("time unix, iso, parse x100000", best, n)
 }
 
+fn bench_db(b Bench) {
+	if !wanted(b, "db count") { return }
+	path := "target/bench_modules.db"
+	delete_file(path) catch e { }
+	db := db_open(path) catch e {
+		println("db: ${e}")
+		return
+	}
+	db_index(db, "events", "day") catch e { }
+	db_begin(db)
+	for i in 0..100000 { db_insert(db, "events", db_fields(["day", str(i % 365), "n", str(i), "note", "a row of ordinary length for a table"])) catch e { } }
+	db_commit(db) catch e { }
+	qs := [Query{table: "events"}, Query{table: "events", where: "day", eq: "100"}, Query{table: "events", where: "n", prefix: "12"}, Query{table: "events", where: "day", min: "100", max: "199"}]
+	names := ["db count all 100000", "db count by index, 274 rows x100", "db count no index, 1111 of 100000", "db count index range, 27400 rows"]
+	for k, q in qs {
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			if k == 1 {
+				for j in 0..100 { n = db_count(db, q) }
+			} else {
+				n = db_count(db, q)
+			}
+			best = min(best, time_ms() - t)
+		}
+		report(names[k], best, n)
+	}
+	db_close(db)
+	delete_file(path) catch e { }
+}
+
 fn main() {
 	a := args()
 	b := Bench{filter: ""}
@@ -405,4 +439,5 @@ fn main() {
 	bench_hash(b)
 	bench_crypto(b)
 	bench_time(b)
+	bench_db(b)
 }

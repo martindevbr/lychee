@@ -57,6 +57,8 @@ base64url_encode(data []byte) str       alphabet with - and _, no padding
 base64url_decode(s str) ![]byte         fails on =, the standard + and / characters, bad length or non-zero trailing bits
 ```
 
+The decoders are strict: no whitespace, no padding in the middle, and the bits left over in the last character must be zero, so each byte string has exactly one text. Python's `binascii.a2b_base64` in strict mode accepts the same texts except for that last rule. `tests/tools/diff_encoding.py` compares all six functions with Python on every length from 0 to 70 and on damaged texts.
+
 ## std/hash
 
 ```
@@ -64,6 +66,8 @@ sha256(data []byte) []byte              the 32-byte digest
 sha256_hex(s str) str                   digest of the text as 64 hex characters
 fnv1a(s str) int                        32-bit FNV-1a of the text bytes, from 0 to 4294967295
 ```
+
+`tests/tools/diff_crypto.py` compares these and the functions of std/crypto with Python's `hashlib` and with Python integers, on every length around the block boundaries.
 
 ## std/crypto
 
@@ -96,6 +100,8 @@ same_text(a str, b str) bool
 ```
 
 **Passwords.** `password_hash` runs scrypt with N = 2^15, r = 8, p = 1 (32 MB of memory, about 0.2 s on a laptop) over a random 16-byte salt and returns text such as `$scrypt$ln=15,r=8,p=1$<salt>$<hash>`, the salt and the 32-byte hash in base64 without padding. Store that text; `password_check` reads the parameters back from it, so hashes made with other parameters keep working when the defaults change. It refuses hashes that ask for more than ln=20, r=32 or p=16, so a changed row in a database cannot make one check take minutes or gigabytes, and compares in constant time. scrypt was chosen over Argon2id because it needs only SHA-256 and Salsa20/8, both small, and it has official test vectors (RFC 7914), which tests/password.lych checks along with the PBKDF2 vectors of the same RFC. With 32 MB per check, a server that checks many logins at once needs that much memory for each.
+
+The signature checks read numbers leniently: an RSA signature may come without its leading zero bytes, and the two numbers of an ECDSA signature may have extra leading zeros or a wrong outer length byte as long as they fill the signature. Neither lets a signature pass for another key or message.
 
 `hash` is `"sha256"`, `"sha384"` or `"sha512"` and `digest` is the hash of the signed message. RSA keys are the big-endian modulus and exponent; an ECDSA key is the uncompressed point (`04`, x, y) and the signature is DER. SHA-256 itself is in std/hash. There is no signing and no key generation besides X25519.
 
@@ -164,7 +170,7 @@ Compile errors: `regex: missing ) for the group opened at position 3`, `unmatche
 
 **Loops that can match nothing.** When the body of a loop can match the empty text, as in `(a*)*`, `(a|)+` or `(?:a??|b)+`, engines disagree on which of the possible matches to take: Python and Perl leave the loop after an iteration that used no text, JavaScript refuses such an iteration. std/regex cuts the empty iteration off, which gives a match that starts at the leftmost place and is one of the ways the pattern can match there, but its end and its groups can be those of either family or of neither: `(?:[a-c]??)+[^a]` on `acb` gives `acb` as JavaScript does where Python gives `ac`, and `(a*)*` on `b` leaves group 1 without text. Whether there is a match and where it starts are the same everywhere. Write the loop so that its body always uses text when the exact end matters.
 
-**Time.** One search reads the text once: `tests/tools/regex_linear.py` times `(a*)*b`, `(a|aa)+$`, `(a+)+$`, `(.*)*x` and others on 1000, 10000 and 100000 bytes and fails when the time grows faster than the text. Two things grow faster by nature. The cost of one byte is the size of the program, so a pattern that grows with the text (`a?a?a?...aaa` written out n times on n letters) takes n times n steps, up to the limit of 100000 instructions. And `regex_find_all`, `regex_replace` and `regex_split` start one search per match, each of which may read far ahead before it settles: `a*b|a` on a text of only `a` reads to the end for every single match. Patterns that look for an end marker which the text may lack are the ones to watch on long texts.
+**Time.** One search reads the text once, jumps over the bytes no match can start with, and stops at once when the pattern can only match at the start of the text: `tests/tools/regex_linear.py` times `(a*)*b`, `(a|aa)+$`, `(a+)+$`, `(.*)*x` and others on 1000, 10000 and 100000 bytes and fails when the time grows faster than the text. Two things grow faster by nature. The cost of one byte is the size of the program, so a pattern that grows with the text (`a?a?a?...aaa` written out n times on n letters) takes n times n steps, up to the limit of 100000 instructions. And `regex_find_all`, `regex_replace` and `regex_split` start one search per match, each of which may read far ahead before it settles: `a*b|a` on a text of only `a` reads to the end for every single match. Patterns that look for an end marker which the text may lack are the ones to watch on long texts.
 
 `tests/tools/diff_regex.py` compares the five functions with Python's `re` on random patterns and texts.
 
@@ -222,7 +228,9 @@ query_text(values map[str]str) str      encoded, in the map's order
 
 `url_encode` writes `%XX` with capital hex digits and works byte by byte, so non-ASCII text becomes its UTF-8 bytes. A space is `%20`.
 
-`query_parse` ignores one leading `?` and empty pieces, turns `+` and `%XX` into the bytes they stand for (a `%` not followed by two hex digits stays), gives a key without `=` the value "", and keeps the first value of a repeated key, as `query_get` in std/http does. `url_decode` and `query_get` are in std/http.
+`tests/tools/diff_url.py` compares these functions with Python's `urllib.parse`, and `tests/tools/diff_template.py` checks std/template against a second implementation of the rules above.
+
+`query_parse` ignores one leading `?` and empty pieces, turns `+` and `%XX` into the bytes they stand for (a `%` not followed by two hex digits stays), gives a key without `=` the value "", and keeps the first value of a repeated key, as `query_get` in std/http does. `url_decode` and `query_get` are in std/http. The two differ on unusual keys: `query_get` compares the key as it is written in the query, before decoding it, and does not see a key without `=`, so for `first+name=x` or `flag&a=1` use `query_parse`.
 
 ## std/db
 
@@ -285,7 +293,7 @@ db_update(db Db, table str, id int, changes map[str]str) !bool   sets the given 
 db_remove(db Db, table str, id int) !bool           false when there was no such row
 db_index(db Db, table str, field str) !             keeps an index on a field; builds it from the rows there
 db_select(db Db, q Query) []map[str]str             the rows that pass a query
-db_count(db Db, q Query) int                        how many rows db_select would return
+db_count(db Db, q Query) int                        how many rows db_select would return, without decoding them
 db_remove_rows(db Db, q Query) !int                 removes the rows of a query, returns how many
 db_json(rows []map[str]str) str                     a JSON array of objects; every value is a JSON string
 db_select_as[T](db Db, q Query) ![]T                the rows of a query as structs
