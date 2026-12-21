@@ -14,6 +14,11 @@ struct Response {
 	// The client gives header names in lower case, repeated headers joined with ", ". A
 	// handler adds header lines with it, for example Location or Set-Cookie.
 	headers map[str]str
+	// A server sends this file instead of body, in pieces, and answers Range requests for
+	// parts of it. 404 when it cannot be opened.
+	file str
+	// Inside: the WebSocket that takes over the connection (ws_accept of std/ws).
+	upgrade int
 }
 
 // Where a request goes, cut out of its URL.

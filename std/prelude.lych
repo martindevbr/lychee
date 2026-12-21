@@ -15,6 +15,8 @@ global __memcheck int
 global __sp0 int
 // The blocks of the system that hold this thread's heap, linked through their first word.
 global __chunks int
+// Size of those blocks: 0 is 1 MB. A thread that waits on one connection asks for less.
+global __hsize int
 
 // Raw zeroed pages from the system. The main thread never returns them; a thread made by
 // spawn returns all of them when it ends.
@@ -22,6 +24,7 @@ fn __chunk(n int) int {
 	n = (n + 7) & -8
 	if __hp + n > __hend {
 		size := 1048576
+		if __hsize != 0 { size = __hsize }
 		if n + 16 > size { size = (n + 16 + 65535) & -65536 }
 		p := __os_pages(size)
 		if p == 0 { __os_exit(4) }
@@ -2911,6 +2914,9 @@ global __proc int
 // Records of the threads this thread started and has not waited for yet.
 global __kids int
 global __nkids int
+// 1 while std/ws makes a thread that starts later: __spawn leaves the record here instead
+// of starting it.
+global __park int
 // Packing buffer of this thread (a raw block), its capacity and the bytes used.
 global __pkb int
 global __pkc int
@@ -3258,7 +3264,7 @@ fn __unpack_node(node int, d int, defs int) int {
 
 // ---- spawn and wait ----
 // Thread record, in shared memory: +0 function, +8 kind (1 has an argument, 2 fallible,
-// 4 the argument is counted), +16 packed argument, +24 globals block, +32 to +64 globals
+// 4 the argument is counted, 8 a small heap), +16 packed argument, +24 globals block, +32 to +64 globals
 // the new thread inherits, +72 descriptor, +80 system handle or thread id, +88 and +96
 // stack (Linux), +104 layouts.
 
@@ -3270,6 +3276,8 @@ fn __fn_alone(f int) {
 }
 
 fn __spawn(f int, arg int, kind int, d str, defs str) int {
+	park := __park
+	__park = 0
 	__fn_alone(f)
 	__proc_block()
 	t := __salloc(112)
@@ -3284,6 +3292,11 @@ fn __spawn(f int, arg int, kind int, d str, defs str) int {
 	__st(t + 64, __proc)
 	__st(t + 72, __buf(__addr(d)))
 	__st(t + 104, __buf(__addr(defs)))
+	if park != 0 {
+		__st(t + 8, kind | 8)
+		__park = t
+		return 0
+	}
 	// What this thread printed so far comes out before what the new one prints.
 	flush()
 	if !__os_thread(t) { __trap("the system cannot start another thread", "") }
@@ -3314,6 +3327,7 @@ fn __wait(id int, where str) {
 // global before __setgb: that call makes the new block the thread's globals.
 fn __thread_entry(t int) {
 	__setgb(__ld(t + 24))
+	if __ld(t + 8) & 8 != 0 { __hsize = 65536 }
 	__os_guard(false)
 	__thread_run(t)
 	__os_thread_end(t)

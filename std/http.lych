@@ -254,6 +254,18 @@ struct HttpServerConn {
 	waiting bool
 	// time_ms() of the last bytes read or written; a connection silent for __HTTP_READ_MS closes
 	last int
+	// The file being sent after out, or -1: its next byte and its end, then the raw block with
+	// the piece on its way and the part of that piece still to send.
+	file int
+	pos int
+	stop int
+	piece int
+	at int
+	size int
+	// Requests in the buffer wait until the file is sent.
+	again bool
+	// The WebSocket that takes the connection over (Response.upgrade).
+	up int
 }
 
 // Serves forever on port, calling handler for each request. Fails only when the port
@@ -395,8 +407,9 @@ fn __http_worker(w HttpWorker) {
 		__os_sock_timeout(c, __HTTP_READ_MS)
 		cn := __http_conn_new(c)
 		while true {
-			ok := __http_step(cn, w, state)
-			if __http_flush(cn) < 0 || !ok || !__http_room(cn) || stopping() { break }
+			st := __http_go(cn, w, state)
+			if cn.up != 0 { __http_upgrade(cn, w) }
+			if st < 0 || !__http_room(cn) || stopping() { break }
 			idle := slot != 0 && cn.end == cn.start
 			if idle { __st(slot, c) }
 			n := __os_recv(c, cn.buf + cn.end, cn.cap - cn.end)
@@ -509,8 +522,9 @@ fn __http_loop(server int, w HttpWorker, state int) {
 			alive := true
 			if flags & 2 != 0 && cn.waiting {
 				cn.last = now
-				st := __http_flush(cn)
-				if st < 0 || (st == 1 && !cn.keep) { alive = false }
+				cn.again = cn.again || cn.file == -1 && cn.up == 0 && false
+				st := __http_send(cn, w, state)
+				if st < 0 { alive = false }
 				if st == 1 && alive {
 					cn.waiting = false
 					__os_poll_out(poll, fd, false)
@@ -535,9 +549,8 @@ fn __http_loop(server int, w HttpWorker, state int) {
 					if k < want { break }
 				}
 				if alive {
-					ok := __http_step(cn, w, state)
-					st := __http_flush(cn)
-					if st < 0 || (st == 1 && !ok) { alive = false }
+					st := __http_go(cn, w, state)
+					if st < 0 { alive = false }
 					if st == 0 && !cn.waiting {
 						cn.waiting = true
 						__os_poll_out(poll, fd, true)
@@ -547,6 +560,7 @@ fn __http_loop(server int, w HttpWorker, state int) {
 			if !alive {
 				__os_poll_del(poll, fd)
 				delete(conns, fd)
+				if cn.up != 0 { __http_upgrade(cn, w) }
 				__http_conn_free(cn)
 			}
 		}
@@ -556,11 +570,12 @@ fn __http_loop(server int, w HttpWorker, state int) {
 }
 
 fn __http_conn_new(fd int) HttpServerConn {
-	return HttpServerConn{fd: fd, buf: __raw(16384), cap: 16384, out: make([]byte, 0), keep: true, last: time_ms()}
+	return HttpServerConn{fd: fd, buf: __raw(16384), cap: 16384, out: make([]byte, 0), keep: true, last: time_ms(), file: -1}
 }
 
 fn __http_conn_free(cn HttpServerConn) {
 	__rawfree(cn.buf)
+	__http_file_end(cn)
 	if cn.fd == -1 { return }
 	__os_shutdown(cn.fd)
 	__os_sock_close(cn.fd)
@@ -592,7 +607,27 @@ fn __http_grow(cn HttpServerConn, size int) {
 	cn.start = 0
 }
 
-// Sends what is waiting in cn.out: 1 when all of it went, 0 when the socket is full
+// Answers the requests in the buffer and sends the answers, as __http_send.
+fn __http_go(cn HttpServerConn, w HttpWorker, state int) int {
+	if cn.file == -1 && !__http_step(cn, w, state) { cn.keep = false }
+	return __http_send(cn, w, state)
+}
+
+// Sends what waits, then answers the requests that a file held back: 1 when everything went,
+// 0 when the rest must wait (non-blocking sockets only), -1 when the connection is over.
+fn __http_send(cn HttpServerConn, w HttpWorker, state int) int {
+	while true {
+		if cn.up != 0 { return -1 }
+		st := __http_flush(cn)
+		if st != 1 { return st }
+		if !cn.keep { return -1 }
+		if !cn.again { return 1 }
+		cn.again = false
+		if !__http_step(cn, w, state) { cn.keep = false }
+	}
+}
+
+// Sends cn.out and then the file: 1 when all of it went, 0 when the socket is full
 // (non-blocking sockets only), -1 when the connection is broken.
 fn __http_flush(cn HttpServerConn) int {
 	n := len(cn.out)
@@ -607,7 +642,105 @@ fn __http_flush(cn HttpServerConn) int {
 	__fill(p, n, 0)
 	__st(__addr(cn.out), 0)
 	cn.sent = 0
+	if cn.file != -1 { return __http_flush_file(cn) }
 	return 1
+}
+
+// Sends the open file piece by piece, so that a file of any size takes one piece of memory.
+// An event loop stops after a few pieces and goes on at the next event: a fast client does
+// not hold up the other connections.
+fn __http_flush_file(cn HttpServerConn) int {
+	if cn.piece == 0 { cn.piece = __raw(__HTTP_PIECE) }
+	turns := 0
+	while true {
+		if cn.at == cn.size {
+			n := min(cn.stop - cn.pos, __HTTP_PIECE)
+			if n == 0 {
+				__http_file_end(cn)
+				return 1
+			}
+			if turns == 8 && __os_events() { return 0 }
+			turns += 1
+			// A file that became shorter cannot fill the length announced: give up.
+			if __os_pread(cn.file, cn.piece, n, cn.pos) != n { return -1 }
+			cn.pos += n
+			cn.at = 0
+			cn.size = n
+		}
+		k := __os_send_nb(cn.fd, cn.piece + cn.at, cn.size - cn.at)
+		if k == -2 { return 0 }
+		if k <= 0 { return -1 }
+		cn.at += k
+	}
+}
+
+fn __http_file_end(cn HttpServerConn) {
+	if cn.file != -1 { __os_close(cn.file) }
+	if cn.piece != 0 { __rawfree(cn.piece) }
+	cn.file = -1
+	cn.piece = 0
+	cn.at = 0
+	cn.size = 0
+}
+
+// Gives the connection to the thread of its WebSocket: the socket, the output not sent yet
+// (the 101 answer at its end) and the input that came after the request. The connection
+// record keeps no socket.
+fn __http_upgrade(cn HttpServerConn, w HttpWorker) {
+	core := __http_parked(cn.up)
+	if core == 0 { return }
+	n := len(cn.out) - cn.sent
+	out := __salloc(16 + n)
+	__st(out, 1)
+	__st(out + 8, n)
+	__copy(out + 16, __buf(__addr(cn.out)) + cn.sent, n)
+	n = cn.end - cn.start
+	input := __salloc(n)
+	__copy(input, cn.buf + cn.start, n)
+	__st(core + 56, cn.fd)
+	__st(core + 112, input)
+	__st(core + 120, n)
+	__st(core + 128, w.ctl)
+	__st(core + 136, out)
+	fd := cn.fd
+	cn.fd = -1
+	// Counted like a worker: http_serve waits for it when the program stops.
+	__xadd(w.ctl, 1)
+	if !__os_thread(__ld(core + 160)) {
+		__xadd(w.ctl, -1)
+		__eprint("http_serve: the system cannot start a thread for a WebSocket\n")
+		__os_sock_close(fd)
+	}
+}
+
+// WebSockets between ws_accept and the worker that sends the answer: a list in the process
+// block (+2048 lock, +2056 first, +2064 last number given). Response.upgrade is a number and
+// not an address, so an answer sent twice, or never, does no harm.
+fn __http_park(core int) int {
+	p := __proc_block()
+	__os_lock(p + 2048)
+	id := __ld(p + 2064) + 1
+	__st(p + 2064, id)
+	__st(core + 144, id)
+	__st(core + 152, __ld(p + 2056))
+	__st(p + 2056, core)
+	__os_unlock(p + 2048)
+	return id
+}
+
+// Takes a parked WebSocket out of the list, or 0.
+fn __http_parked(id int) int {
+	p := __proc_block()
+	__os_lock(p + 2048)
+	at := p + 2056
+	core := __ld(at)
+	while core != 0 && __ld(core + 144) != id {
+		at = core + 152
+		core = __ld(at)
+	}
+	if core != 0 { __st(at, __ld(core + 152)) }
+	__os_unlock(p + 2048)
+	return core
 }
 
 // Position right after the first "\r\n\r\n" in [from, end) of the raw buffer b, or -1.
@@ -640,8 +773,10 @@ fn __http_lower(p int, n int) str {
 
 fn __http_reason(status int) str {
 	if status == 200 { return "OK" }
+	if status == 101 { return "Switching Protocols" }
 	if status == 201 { return "Created" }
 	if status == 204 { return "No Content" }
+	if status == 206 { return "Partial Content" }
 	if status == 301 { return "Moved Permanently" }
 	if status == 302 { return "Found" }
 	if status == 303 { return "See Other" }
@@ -652,7 +787,14 @@ fn __http_reason(status int) str {
 	if status == 404 { return "Not Found" }
 	if status == 405 { return "Method Not Allowed" }
 	if status == 413 { return "Content Too Large" }
+	if status == 409 { return "Conflict" }
+	if status == 415 { return "Unsupported Media Type" }
+	if status == 416 { return "Range Not Satisfiable" }
+	if status == 422 { return "Unprocessable Content" }
+	if status == 426 { return "Upgrade Required" }
+	if status == 429 { return "Too Many Requests" }
 	if status == 500 { return "Internal Server Error" }
+	if status == 503 { return "Service Unavailable" }
 	return "Status"
 }
 
@@ -730,17 +872,22 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 		// A worker that failed requests have left too much behind hands over to a new one:
 		// this connection closes after the answer.
 		if w.lost > __http_lost_max() { keep = false }
-		ctype := r.type
-		if ctype == "" { ctype = "text/plain" }
+		if len(r.file) > 0 { r = __http_file(cn, method, headers, r) }
 		out := cn.out
 		push(out, "HTTP/1.1 ")
 		push(out, __itoa(r.status))
 		push(out, " ")
 		push(out, __http_reason(r.status))
-		__http_put_header(out, "Content-Type", ctype)
-		push(out, "\r\nContent-Length: ")
-		push(out, __itoa(len(r.body)))
-		if !keep { push(out, "\r\nConnection: close") }
+		if r.upgrade != 0 {
+			push(out, "\r\nUpgrade: websocket\r\nConnection: Upgrade")
+		} else {
+			ctype := r.type
+			if ctype == "" { ctype = "text/plain" }
+			__http_put_header(out, "Content-Type", ctype)
+			push(out, "\r\nContent-Length: ")
+			if cn.file == -1 { push(out, __itoa(len(r.body))) } else { push(out, __itoa(cn.stop - cn.pos)) }
+			if !keep { push(out, "\r\nConnection: close") }
+		}
 		for k, v in r.headers {
 			// Written above already; a response passed on from the client has them too.
 			lk := lower(k)
@@ -749,18 +896,162 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 		}
 		push(out, "\r\n\r\n")
 		// A HEAD request gets the headers of a GET without the body.
-		if method != "HEAD" { push(out, r.body) }
+		if method == "HEAD" {
+			__http_file_end(cn)
+		} else if cn.file == -1 {
+			push(out, r.body)
+		} else if cn.stop - cn.pos <= __HTTP_PIECE {
+			// A small file goes out together with its headers.
+			n := cn.stop - cn.pos
+			o := __addr(out)
+			if len(out) + n > __ld(o + 8) { __grow(o, 1, (len(out) + n) * 2) }
+			got := __os_pread(cn.file, __buf(o) + len(out), n, cn.pos)
+			__st(o, len(out) + got)
+			if got != n { keep = false }
+			__http_file_end(cn)
+		}
 		cn.start = head + need
 		if cn.start == cn.end {
 			cn.start = 0
 			cn.end = 0
 		}
 		cn.scan = cn.start
+		if r.upgrade != 0 {
+			cn.up = r.upgrade
+			return true
+		}
 		if !keep {
 			cn.keep = false
 			return false
 		}
+		if cn.file != -1 {
+			cn.again = true
+			return true
+		}
 	}
+}
+
+// ---- files ----
+
+// Bytes of a file read and sent at a time.
+const __HTTP_PIECE = 131072
+
+// Opens the file of an answer into cn.file, with the part to send in cn.pos and cn.stop, and
+// returns the answer with the status and headers of that part: 206 for a Range request, 416
+// when the file has no such part, 404 when it cannot be opened. The handler's Response is
+// left as it is, because it may keep it.
+fn __http_file(cn HttpServerConn, method str, headers map[str]str, r Response) Response {
+	h := __os_open(r.file, 0)
+	if h == -1 { return Response{status: 404, body: "not found\n"} }
+	size := __os_size(h)
+	cn.file = h
+	cn.pos = 0
+	cn.stop = size
+	out := Response{status: r.status, type: r.type, headers: make(map[str]str)}
+	if out.type == "" { out.type = __http_type(r.file) }
+	etag := ""
+	modified := ""
+	for k, v in r.headers {
+		lk := lower(k)
+		if lk == "etag" { etag = v }
+		if lk == "last-modified" { modified = v }
+		out.headers[k] = v
+	}
+	if r.status != 200 { return out }
+	out.headers["Accept-Ranges"] = "bytes"
+	range := headers["range"] or ""
+	if method != "GET" || range == "" { return out }
+	// If-Range: the part is good only when the client's copy is of this same file.
+	if has(headers, "if-range") {
+		v := headers["if-range"]
+		if v == "" || starts_with(v, "W/") || (v != etag && v != modified) { return out }
+	}
+	part := __http_range(range, size)
+	if len(part) == 0 { return out }
+	if part[0] < 0 {
+		__http_file_end(cn)
+		out.status = 416
+		out.headers["Content-Range"] = "bytes */${size}"
+		return out
+	}
+	cn.pos = part[0]
+	cn.stop = part[1]
+	out.status = 206
+	out.headers["Content-Range"] = "bytes ${part[0]}-${part[1] - 1}/${size}"
+	return out
+}
+
+// The part of a file of size bytes that a Range header names: [first, end), [-1] when the
+// file has no such part, [] when the whole file answers it (a malformed header, another
+// unit, or several parts, which a server may ignore).
+fn __http_range(v str, size int) []int {
+	if !starts_with(lower(v), "bytes=") { return [] }
+	spec := trim(v[6..])
+	dash := find(spec, "-")
+	if dash < 0 { return [] }
+	a := __http_digits(trim(spec[..dash]))
+	b := __http_digits(trim(spec[dash + 1..]))
+	if a == -2 || b == -2 || (a == -1 && b == -1) { return [] }
+	if a == -1 {
+		// The last b bytes.
+		if b == 0 || size == 0 { return [-1] }
+		return [max(size - b, 0), size]
+	}
+	if b != -1 && b < a { return [] }
+	if a >= size { return [-1] }
+	if b == -1 || b >= size { return [a, size] }
+	return [a, b + 1]
+}
+
+// A number of digits only: -1 for no text, -2 for anything else. Huge ones stop growing.
+fn __http_digits(s str) int {
+	if s == "" { return -1 }
+	n := 0
+	for c in s {
+		if c < '0' || c > '9' { return -2 }
+		n = min(n * 10 + c - '0', 1 << 60)
+		if n == 1 << 60 { n = 1 << 58 }
+	}
+	return n
+}
+
+// The content type for a file name, by its extension (content_type of std/web).
+fn __http_type(path str) str {
+	dot := -1
+	for i, c in path {
+		if c == '.' { dot = i }
+		if c == '/' || c == '\\' { dot = -1 }
+	}
+	if dot < 0 { return "application/octet-stream" }
+	e := lower(path[dot + 1..])
+	if e == "html" || e == "htm" { return "text/html; charset=utf-8" }
+	if e == "css" { return "text/css; charset=utf-8" }
+	if e == "js" || e == "mjs" { return "text/javascript; charset=utf-8" }
+	if e == "json" || e == "map" { return "application/json" }
+	if e == "txt" { return "text/plain; charset=utf-8" }
+	if e == "csv" { return "text/csv; charset=utf-8" }
+	if e == "xml" { return "application/xml" }
+	if e == "md" { return "text/markdown; charset=utf-8" }
+	if e == "svg" { return "image/svg+xml" }
+	if e == "png" { return "image/png" }
+	if e == "jpg" || e == "jpeg" { return "image/jpeg" }
+	if e == "gif" { return "image/gif" }
+	if e == "webp" { return "image/webp" }
+	if e == "avif" { return "image/avif" }
+	if e == "ico" { return "image/x-icon" }
+	if e == "woff" { return "font/woff" }
+	if e == "woff2" { return "font/woff2" }
+	if e == "ttf" { return "font/ttf" }
+	if e == "otf" { return "font/otf" }
+	if e == "pdf" { return "application/pdf" }
+	if e == "wasm" { return "application/wasm" }
+	if e == "zip" { return "application/zip" }
+	if e == "mp3" { return "audio/mpeg" }
+	if e == "ogg" { return "audio/ogg" }
+	if e == "wav" { return "audio/wav" }
+	if e == "mp4" { return "video/mp4" }
+	if e == "webm" { return "video/webm" }
+	return "application/octet-stream"
 }
 
 // ---- request limits and header safety ----

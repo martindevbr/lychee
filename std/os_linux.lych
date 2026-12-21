@@ -1089,3 +1089,20 @@ fn __os_poll_wait(p int, ev int, max int, ms int) int {
 	}
 	return n
 }
+
+// Waits up to ms until one socket can be read, or written when out is set. Flags: 1 readable
+// or closed, 2 writable, 0 neither.
+fn __os_poll_fd(fd int, out bool, ms int) int {
+	// struct pollfd: the descriptor, the events wanted and the events that came.
+	e := __scratch()
+	want := 8193
+	if out { want = 8197 }
+	__st(e, fd | want << 32)
+	if __syscall(7, e, 1, ms, 0, 0, 0) <= 0 { return 0 }
+	r := __ldb(e + 6) + __ldb(e + 7) * 256
+	f := 0
+	// POLLIN POLLERR POLLHUP POLLNVAL POLLRDHUP
+	if r & 8249 != 0 { f = 1 }
+	if r & 4 != 0 { f = f | 2 }
+	return f
+}
