@@ -33,6 +33,7 @@ DOCS = [
         ("modules", "docs/MODULES.md", "Standard modules", "std/math, time, encoding, hash, csv, regex, template, url, db, web and the rest."),
     ]),
     ("Using it", [
+        ("tutorial", "docs/TUTORIAL.md", "Tutorial", "A shared shopping list, step by step: accounts, a database, a live page and photos."),
         ("playground", "docs/PLAYGROUND.md", "The playground", "How the browser runs Lychee, and what it cannot do."),
         ("editors", "editors/README.md", "Editors", "VS Code, Vim, Neovim and any editor that speaks the language server protocol."),
         ("linux", "docs/LINUX.md", "The Linux target", "Static executables with system calls only: what differs from Windows."),
