@@ -1,0 +1,2150 @@
+// Intermediate form to x86-64 machine code, the same for Windows and Linux: a port of
+// src/x64.rs.
+//
+// Calling convention between Lychee functions: the first four arguments travel in rcx, rdx,
+// r8 and r9, the rest in the caller's frame at [rsp + 8 * n] as seen by the caller. The
+// result comes back in rax and the error of a fallible function in rdx (zero means success).
+// rbx, rbp, rsi, rdi and r12 to r15 are preserved by the callee. rsp is a multiple of 16 at
+// every call. DLL functions are called the same way, with the 32 bytes of home space the
+// Windows convention asks for.
+//
+// A function addresses its frame from rsp, which does not move after the prologue. r10 and
+// r11 never hold a value across instructions: the emitter uses them to load spilled operands
+// and to shuffle registers.
+
+import "back.lych"
+import "crypto_code.lych"
+
+// Scratch registers of the emitter.
+// r10
+const XM_S0 = 10
+// r11
+const XM_S1 = 11
+
+// Count of a static object: large enough never to reach zero.
+const XM_IMMORTAL = 0x40000000
+
+// What a fixup of the code points to: an offset in the data section, or the import address
+// table slot of the n-th imported function.
+const XF_DATA = 0
+const XF_IAT = 1
+
+// The program as the file writers take it.
+struct XmOutput {
+	code []byte
+	data []byte
+	// four bytes of the code to fill in with a distance: where, XF_ kind, and what to
+	fix_at []int
+	fix_kind []int
+	fix_to []int
+	// Words of the data section that hold the address of another place in it, as offsets:
+	// where the word is, and where it points. The file writers fill them in.
+	data_at []int
+	data_to []int
+	// Words of the data section that hold the address of code: where the word is, and the
+	// offset of the code. The static objects of named functions used as values.
+	code_at []int
+	code_to []int
+	// imported functions: DLL and symbol
+	dlls []str
+	syms []str
+}
+
+// ---- assembler ----
+
+struct XmAsm {
+	code []byte
+	// offset of each label, once bound
+	labels []int
+	// jumps: offset of the displacement, label, and whether it has one byte
+	jump_at []int
+	jump_to []int
+	jump_short []bool
+	// Which jumps, in order of emission, may use the two-byte form. Empty on the first pass.
+	short []bool
+	// places to fill in: with the offset of data, an import slot, or a function
+	data_at []int
+	data_to []int
+	iat_at []int
+	iat_to []int
+	call_at []int
+	call_to []int
+	// offsets where padding to a 32-byte boundary was inserted before a loop
+	aligns []int
+	// calls: offset of the return address, packed source place, and words pushed below the
+	// frame at that call (by a release stub)
+	site_ret []int
+	site_place []int
+	site_extra []int
+	// the prologue: offset after each instruction that moves rsp, and the bytes between rsp
+	// and the return address from there on
+	bound_at []int
+	bound_depth []int
+}
+
+fn xm_asm(short []bool) XmAsm {
+	return XmAsm{short: short}
+}
+
+fn xm_b(a XmAsm, v int) {
+	append(a.code, byte(v & 255))
+}
+
+// Appends the low `n` bytes of v, the lowest first.
+fn xm_le(out []byte, v int, n int) {
+	for _ in 0..n {
+		append(out, byte(v & 255))
+		v = v >> 8
+	}
+}
+
+// Writes the low `n` bytes of v at a place that exists.
+fn xm_put(out []byte, at int, v int, n int) {
+	for k in 0..n {
+		out[at + k] = byte(v & 255)
+		v = v >> 8
+	}
+}
+
+fn xm_d32(a XmAsm, v int) {
+	xm_le(a.code, v, 4)
+}
+
+fn xm_small(v int) bool {
+	return v >= -128 && v <= 127
+}
+
+// An opcode of one byte, or of two bytes that start with 0F.
+fn xm_op(a XmAsm, op int) {
+	if op > 255 { xm_b(a, op >> 8) }
+	xm_b(a, op)
+}
+
+fn xm_rex(a XmAsm, w int, reg int, idx int, rm int, force bool) {
+	r := (w << 3) | ((reg >> 3) << 2) | ((idx >> 3) << 1) | (rm >> 3)
+	if r != 0 || force { xm_b(a, 64 | r) }
+}
+
+// An instruction with two register operands; w is 1 for 64 bits.
+fn xm_rr(a XmAsm, w int, op int, reg int, rm int) {
+	xm_rex(a, w, reg, 0, rm, false)
+	xm_op(a, op)
+	xm_b(a, 192 | ((reg & 7) << 3) | (rm & 7))
+}
+
+fn xm_needs_rex(r int) bool {
+	return r >= 4 && r < 8
+}
+
+// The same for byte registers, where sil, dil and bpl need a prefix to be named.
+fn xm_rr8(a XmAsm, op int, reg int, rm int) {
+	xm_rex(a, 0, reg, 0, rm, xm_needs_rex(reg) || xm_needs_rex(rm))
+	xm_op(a, op)
+	xm_b(a, 192 | ((reg & 7) << 3) | (rm & 7))
+}
+
+// An instruction with a register and a memory operand [base + idx * scale + disp]; idx is -1
+// for none.
+fn xm_rm(a XmAsm, w int, op int, reg int, base int, idx int, scale int, disp int) {
+	xm_rmf(a, w, false, op, reg, base, idx, scale, disp)
+}
+
+fn xm_rmf(a XmAsm, w int, force bool, op int, reg int, base int, idx int, scale int, disp int) {
+	xm_rex(a, w, reg, max(idx, 0), base, force)
+	xm_op(a, op)
+	low := base & 7
+	md := 2
+	if disp == 0 && low != 5 {
+		md = 0
+	} else if xm_small(disp) {
+		md = 1
+	}
+	if idx >= 0 || low == 4 {
+		xm_b(a, (md << 6) | ((reg & 7) << 3) | 4)
+		if idx >= 0 { xm_b(a, (op_ctz(scale) << 6) | ((idx & 7) << 3) | low) } else { xm_b(a, 32 | low) }
+	} else {
+		xm_b(a, (md << 6) | ((reg & 7) << 3) | low)
+	}
+	if md == 1 { xm_b(a, disp) }
+	if md == 2 { xm_d32(a, disp) }
+}
+
+// An instruction with a register and an operand relative to rip. Returns the offset of the
+// displacement, which must be the last four bytes of the instruction.
+fn xm_rip(a XmAsm, op int, reg int) int {
+	xm_rex(a, 1, reg, 0, 0, false)
+	xm_b(a, op)
+	xm_b(a, ((reg & 7) << 3) | 5)
+	xm_d32(a, 0)
+	return len(a.code) - 4
+}
+
+fn xm_mov(a XmAsm, d int, s int) {
+	if d != s { xm_rr(a, 1, 0x8B, d, s) }
+}
+
+fn xm_load(a XmAsm, d int, base int, disp int) {
+	xm_rm(a, 1, 0x8B, d, base, -1, 1, disp)
+}
+
+fn xm_store(a XmAsm, base int, disp int, s int) {
+	xm_rm(a, 1, 0x89, s, base, -1, 1, disp)
+}
+
+fn xm_mov_i(a XmAsm, d int, v int) {
+	if v == 0 {
+		xm_rr(a, 0, 0x31, d, d)
+	} else if v > 0 && v <= 4294967295 {
+		xm_rex(a, 0, 0, 0, d, false)
+		xm_b(a, 0xB8 | (d & 7))
+		xm_d32(a, v)
+	} else if op_fits32(v) {
+		xm_rex(a, 1, 0, 0, d, false)
+		xm_b(a, 0xC7)
+		xm_b(a, 0xC0 | (d & 7))
+		xm_d32(a, v)
+	} else {
+		xm_rex(a, 1, 0, 0, d, false)
+		xm_b(a, 0xB8 | (d & 7))
+		xm_le(a.code, v, 8)
+	}
+}
+
+// `op d, s` for add (01), or (09), and (21), sub (29), xor (31), cmp (39), test (85).
+fn xm_alu(a XmAsm, op int, d int, s int) {
+	xm_rr(a, 1, op, s, d)
+}
+
+// `op d, imm` by extension digit: add 0, or 1, and 4, sub 5, xor 6, cmp 7.
+fn xm_alu_i(a XmAsm, ext int, d int, v int) {
+	xm_rex(a, 1, 0, 0, d, false)
+	if xm_small(v) {
+		xm_b(a, 0x83)
+		xm_b(a, 0xC0 | (ext << 3) | (d & 7))
+		xm_b(a, v)
+	} else {
+		xm_b(a, 0x81)
+		xm_b(a, 0xC0 | (ext << 3) | (d & 7))
+		xm_d32(a, v)
+	}
+}
+
+fn xm_add_i(a XmAsm, d int, v int) {
+	if v == 1 {
+		xm_rr(a, 1, 0xFF, 0, d)
+	} else if v == -1 {
+		xm_rr(a, 1, 0xFF, 1, d)
+	} else if v != 0 {
+		xm_alu_i(a, 0, d, v)
+	}
+}
+
+// Shift by a constant, by extension digit: shl 4, shr 5, sar 7.
+fn xm_shift_i(a XmAsm, ext int, d int, n int) {
+	if n != 0 {
+		xm_rr(a, 1, 0xC1, ext, d)
+		xm_b(a, n)
+	}
+}
+
+fn xm_push(a XmAsm, r int) {
+	xm_rex(a, 0, 0, 0, r, false)
+	xm_b(a, 0x50 | (r & 7))
+}
+
+fn xm_pop(a XmAsm, r int) {
+	xm_rex(a, 0, 0, 0, r, false)
+	xm_b(a, 0x58 | (r & 7))
+}
+
+// movq xmm, r64
+fn xm_movq_xr(a XmAsm, x int, r int) {
+	xm_b(a, 0x66)
+	xm_rr(a, 1, 0x0F6E, x, r)
+}
+
+// movq r64, xmm
+fn xm_movq_rx(a XmAsm, r int, x int) {
+	xm_b(a, 0x66)
+	xm_rr(a, 1, 0x0F7E, x, r)
+}
+
+// A scalar double instruction between xmm registers.
+fn xm_sse(a XmAsm, prefix int, op int, x int, y int) {
+	xm_b(a, prefix)
+	xm_rr(a, 0, 0x0F00 | op, x, y)
+}
+
+// movaps between xmm registers.
+fn xm_movaps(a XmAsm, d int, s int) {
+	if d != s { xm_rr(a, 0, 0x0F28, d, s) }
+}
+
+// movsd xmm, [base + idx * scale + disp]
+fn xm_load_x(a XmAsm, x int, base int, idx int, scale int, disp int) {
+	xm_b(a, 0xF2)
+	xm_rm(a, 0, 0x0F10, x, base, idx, scale, disp)
+}
+
+// movsd [base + idx * scale + disp], xmm
+fn xm_store_x(a XmAsm, x int, base int, idx int, scale int, disp int) {
+	xm_b(a, 0xF2)
+	xm_rm(a, 0, 0x0F11, x, base, idx, scale, disp)
+}
+
+fn xm_label(a XmAsm) int {
+	append(a.labels, -1)
+	return len(a.labels) - 1
+}
+
+fn xm_bind(a XmAsm, l int) {
+	a.labels[l] = len(a.code)
+}
+
+// The code of a condition in jcc and setcc.
+fn xm_cc(cc int) int {
+	return "\x04\x05\x0C\x0E\x0F\x0D\x02\x06\x07\x03"[cc]
+}
+
+// A jump by its long opcode of one or two bytes and its short one.
+fn xm_jump(a XmAsm, long int, short_op int, l int) {
+	n := len(a.jump_at)
+	short := n < len(a.short) && a.short[n]
+	if short {
+		xm_b(a, short_op)
+		xm_b(a, 0)
+		append(a.jump_at, len(a.code) - 1)
+	} else {
+		xm_op(a, long)
+		xm_d32(a, 0)
+		append(a.jump_at, len(a.code) - 4)
+	}
+	append(a.jump_to, l)
+	append(a.jump_short, short)
+}
+
+fn xm_jmp(a XmAsm, l int) {
+	xm_jump(a, 0xE9, 0xEB, l)
+}
+
+fn xm_jcc(a XmAsm, cc int, l int) {
+	c := xm_cc(cc)
+	xm_jump(a, 0x0F80 | c, 0x70 | c, l)
+}
+
+fn xm_distance(a XmAsm, k int) int {
+	size := 4
+	if a.jump_short[k] { size = 1 }
+	return a.labels[a.jump_to[k]] - (a.jump_at[k] + size)
+}
+
+// Jumps that reach their target in one signed byte. Decided on a first pass where every jump
+// is long; the second pass only makes code shorter, so the distances still fit. Padding
+// before a loop can grow on the second pass, so each padding between a jump and its target
+// counts for that much.
+fn xm_short_jumps(a XmAsm) []bool {
+	out := make([]bool, len(a.jump_at))
+	for k, at in a.jump_at {
+		d := abs(xm_distance(a, k))
+		if d > 120 { continue }
+		to := a.labels[a.jump_to[k]]
+		for p in a.aligns {
+			if p >= min(at, to) && p <= max(at, to) { d += 31 }
+		}
+		out[k] = d <= 120
+	}
+	return out
+}
+
+// Pads with no-op instructions up to the next multiple of 32 bytes, the unit in which
+// processors fetch decoded instructions: a short loop across two of them can take half as
+// long again.
+fn xm_align_loop(a XmAsm) {
+	append(a.aligns, len(a.code))
+	n := (32 - len(a.code) % 32) % 32
+	while n > 0 {
+		k := min(n, 9)
+		xm_hex(a.code, ["90", "6690", "0F1F00", "0F1F4000", "0F1F440000", "660F1F440000", "0F1F8000000000", "0F1F840000000000", "660F1F840000000000"][k - 1])
+		n -= k
+	}
+}
+
+fn xm_resolve(a XmAsm) {
+	for k, at in a.jump_at {
+		rel := xm_distance(a, k)
+		if a.jump_short[k] {
+			assert xm_small(rel)
+			xm_put(a.code, at, rel, 1)
+		} else {
+			xm_put(a.code, at, rel, 4)
+		}
+	}
+}
+
+// Appends bytes written in hexadecimal; spaces and line breaks between them are skipped.
+fn xm_hex(out []byte, text str) {
+	high := -1
+	for c in text {
+		v := -1
+		if c >= '0' && c <= '9' {
+			v = c - '0'
+		} else if c >= 'a' && c <= 'f' {
+			v = c - 'a' + 10
+		} else if c >= 'A' && c <= 'F' {
+			v = c - 'A' + 10
+		}
+		if v < 0 { continue }
+		if high < 0 {
+			high = v
+		} else {
+			append(out, byte(high * 16 + v))
+			high = -1
+		}
+	}
+}
+
+// ---- program ----
+
+// What the stack trace table says about one function: its index, code range, bytes between
+// its rsp and its return address in the body; the call sites and the prologue are in asm.
+struct XmFrame {
+	func int
+	start int
+	end int
+	depth int
+	asm XmAsm
+}
+
+struct XmGen {
+	p BkProg
+	out XmOutput
+	// import slot of each function, or -1
+	import_of []int
+	fn_off []int
+	// calls to fill in: where in the code, and which function
+	call_at []int
+	call_to []int
+	// data words that hold the address of a function, and which function
+	fn_at []int
+	fn_to []int
+	// data offset of each static object that some emitted instruction uses, or -1
+	static_off []int
+	trap int
+	free int
+	// static string "integer overflow", the message of the checked operations
+	ovf_msg int
+	// LYCHEE_OVF=log: an overflow prints its place and the program goes on with the wrapped
+	// result, to find every place in a program that relies on wrapping; the function that
+	// prints, or -1
+	ovf_log int
+	// whether functions may return ahead of their prologue
+	early bool
+	frames []XmFrame
+	// machine code of each kept function, when it is wanted as text
+	listing []str
+}
+
+fn xm_align_data(g XmGen) {
+	while len(g.out.data) % 8 != 0 { append(g.out.data, 0) }
+}
+
+// Adds finished code to the program and turns its local references into program ones.
+fn xm_append(g XmGen, a XmAsm) {
+	base := len(g.out.code)
+	for k, at in a.data_at { xm_fix(g, base + at, XF_DATA, a.data_to[k]) }
+	for k, at in a.iat_at { xm_fix(g, base + at, XF_IAT, a.iat_to[k]) }
+	for k, at in a.call_at {
+		append(g.call_at, base + at)
+		append(g.call_to, a.call_to[k])
+	}
+	push(g.out.code, str(a.code))
+}
+
+fn xm_fix(g XmGen, at int, kind int, to int) {
+	append(g.out.fix_at, at)
+	append(g.out.fix_kind, kind)
+	append(g.out.fix_to, to)
+}
+
+// Places a static object in the data section on first use: a header that is never freed,
+// then the payload. Returns the offset of the payload.
+fn xm_static_at(g XmGen, id int) int {
+	if g.static_off[id] >= 0 { return g.static_off[id] }
+	st := g.p.cx.statics
+	data := g.out.data
+	xm_align_data(g)
+	xm_le(data, 0, 8)
+	xm_le(data, XM_IMMORTAL, 8)
+	off := len(data)
+	if st.kinds[id] == LS_STR {
+		// Length, capacity, the address of the bytes, then the bytes themselves.
+		s := st.texts[id]
+		xm_le(data, len(s), 8)
+		xm_le(data, len(s), 8)
+		append(g.out.data_at, off + 16)
+		append(g.out.data_to, off + 24)
+		xm_le(data, 0, 8)
+		push(data, s)
+		append(data, 0)
+	} else if st.kinds[id] == LS_TAG {
+		xm_le(data, st.nums[id], 8)
+	} else {
+		append(g.fn_at, off)
+		append(g.fn_to, st.nums[id])
+		xm_le(data, 0, 8)
+	}
+	g.static_off[id] = off
+	return off
+}
+
+// The words of a mask, [n][n words]: bit j of word w is set when field 64 * w + j is counted.
+fn xm_masks(table []int, counts []int, tys []int) {
+	words := [0]
+	for j, t in tys {
+		if len(words) <= j / 64 { append(words, 0) }
+		if counts[t] != LW_PLAIN { words[j / 64] = words[j / 64] | (1 << (j % 64)) }
+	}
+	while len(words) > 1 && words[len(words) - 1] == 0 { remove(words, len(words) - 1) }
+	append(table, len(words))
+	for w in words { append(table, w) }
+}
+
+// Type table read by `__free`: an index by type id, then one descriptor per type. Struct:
+// [2][masks]. Enum: [3][index of the masks of each variant's payload].
+fn xm_type_table(cx LwCx) []int {
+	prog := cx.prog
+	table := make([]int, LW_FIRST_TID + len(prog.structs) + len(prog.enums))
+	for i, s in prog.structs {
+		table[LW_FIRST_TID + i] = len(table)
+		append(table, 2)
+		xm_masks(table, cx.counts, s.ftys)
+	}
+	for i, e in prog.enums {
+		table[LW_FIRST_TID + len(prog.structs) + i] = len(table)
+		append(table, 3)
+		at := len(table)
+		for _ in e.vtys { append(table, 0) }
+		for v, tys in e.vtys {
+			table[at + v] = len(table)
+			xm_masks(table, cx.counts, tys)
+		}
+	}
+	return table
+}
+
+fn xm_global(prog PxTProg, name str) int {
+	for i, n in prog.global_names {
+		if n == name { return i }
+	}
+	return -1
+}
+
+fn xm_data_ref(a XmAsm, at int, off int) {
+	append(a.data_at, at)
+	append(a.data_to, off)
+}
+
+fn xm_call_ref(a XmAsm, f int) {
+	xm_b(a, 0xE8)
+	xm_d32(a, 0)
+	append(a.call_at, len(a.code) - 4)
+	append(a.call_to, f)
+}
+
+// Process entry: make the start of the data section the globals block of the main thread
+// (`__setgb`), publish the type table, align the stack and enter `__entry`, which never
+// returns. The calls happen before the stack is aligned for Lychee code; neither stub uses
+// the stack.
+fn xm_entry(g XmGen, types_off int) XmAsm {
+	cx := g.p.cx
+	a := xm_asm([])
+	i := xm_global(cx.prog, "__types")
+	if i >= 0 {
+		xm_data_ref(a, xm_rip(a, 0x8D, RA_RAX), types_off)
+		xm_data_ref(a, xm_rip(a, 0x89, RA_RAX), 8 * i)
+	}
+	// A Linux process starts with argc, argv and envp at rsp, which is a multiple of 16
+	// there. Keep that address for the library, then match the alignment of a Windows entry.
+	i = xm_global(cx.prog, "__sp0")
+	if g.p.linux && i >= 0 {
+		xm_data_ref(a, xm_rip(a, 0x89, RA_RSP), 8 * i)
+		xm_alu_i(a, 5, RA_RSP, 8)
+	}
+	xm_alu_i(a, 5, RA_RSP, 0x28)
+	if has(cx.index, "__setgb") {
+		xm_data_ref(a, xm_rip(a, 0x8D, RA_RCX), 0)
+		xm_call_ref(a, cx.index["__setgb"])
+	}
+	xm_call_ref(a, cx.index["__entry"])
+	xm_b(a, 0xCC)
+	return a
+}
+
+// Machine code of a whole program, optimized by `bk_optimize`. With `listing`, g.listing
+// gets the code of each function as text, in the order of the functions.
+fn xm_generate(p BkProg, listing bool) XmGen {
+	cx := p.cx
+	prog := cx.prog
+	n := len(prog.funcs)
+	out := XmOutput{}
+	log := -1
+	if (env("LYCHEE_OVF") or "") == "log" { log = cx.index["__ovf_note"] or -1 }
+	g := XmGen{p: p, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lw_static_str(cx.statics, "integer overflow"), ovf_log: log, early: op_opts(env("LYCHEE_OPT") or "").early}
+	g.static_off = make([]int, len(cx.statics.kinds), -1)
+	for i, f in prog.funcs {
+		if cx.live[i] && f.is_ext {
+			g.import_of[i] = len(out.dlls)
+			append(out.dlls, f.dll)
+			append(out.syms, f.sym)
+		}
+	}
+	// The globals block of the main thread starts the data section; each thread made by
+	// `spawn` gets a zeroed copy of the same size.
+	xm_zeros(out.data, 8 * len(prog.global_names))
+	types_off := len(out.data)
+	for w in xm_type_table(cx) { xm_le(out.data, w, 8) }
+	xm_append(g, xm_entry(g, types_off))
+
+	table_at := -1
+	stop_at := -1
+	for i, f in prog.funcs {
+		if !p.keep[i] || !bk_is_stub(f.name, p.linux) { continue }
+		at := len(out.code)
+		g.fn_off[i] = at
+		xm_hex(out.code, xm_stub(f.name, len(prog.global_names), p.linux))
+		// lea rax, [rip - (offset + 7)]: the start of the code.
+		if f.name == "__code_start" { xm_put(out.code, at + 3, -(at + 7), 4) }
+		if f.name == "__trace_table" { table_at = at + 3 }
+		if f.name == "__stop_word" { stop_at = at + 3 }
+	}
+	for i in 0..n {
+		if !p.keep[i] { continue }
+		if f := p.funcs[i] { xm_function(g, i, f, listing) }
+	}
+	for k, at in g.call_at { xm_put(out.code, at, g.fn_off[g.call_to[k]] - (at + 4), 4) }
+	if stop_at >= 0 {
+		xm_align_data(g)
+		xm_fix(g, stop_at, XF_DATA, len(out.data))
+		xm_zeros(out.data, 16)
+	}
+	if table_at >= 0 { xm_fix(g, table_at, XF_DATA, xm_trace_table(g)) }
+	for k, at in g.fn_at {
+		append(out.code_at, at)
+		append(out.code_to, g.fn_off[g.fn_to[k]])
+	}
+	return g
+}
+
+fn xm_zeros(out []byte, n int) {
+	for _ in 0..n { append(out, 0) }
+}
+
+// Emits one function: twice, the second time with the jumps that turned out to be short.
+fn xm_function(g XmGen, i int, f IrFunc, listing bool) {
+	al := ra_allocate(f)
+	code := g.out.code
+	// Loops are aligned from the start of their function, so that must be aligned as well.
+	// Functions without one are left packed, which keeps small programs small.
+	loops := false
+	for b in f.blocks {
+		if b.depth > 0 && !b.cold { loops = true }
+	}
+	if loops {
+		while len(code) % 32 != 0 { append(code, 0xCC) }
+	}
+	start := len(code)
+	g.fn_off[i] = start
+	info := xm_info(g, f)
+	e := xm_emit(g, f, al, info, [])
+	short := xm_short_jumps(e.a)
+	if op_any(short) { e = xm_emit(g, f, al, info, short) }
+	a := e.a
+	// A function can end with a call that never returns, the report of an error. Its return
+	// address must still lie inside the function, or the stack trace takes it for the next.
+	if contains(a.site_ret, len(a.code)) { xm_b(a, 0xCC) }
+	append(g.frames, XmFrame{func: i, start: start, end: start + len(a.code), depth: 8 * len(e.pushed) + e.frame, asm: a})
+	xm_resolve(a)
+	if listing { append(g.listing, xm_hex_text(a.code)) }
+	xm_append(g, a)
+}
+
+fn xm_hex_text(code []byte) str {
+	digits := "0123456789abcdef"
+	out := make([]byte, 0)
+	for k, c in code {
+		if k > 0 { append(out, ' ') }
+		append(out, digits[c >> 4])
+		append(out, digits[c & 15])
+	}
+	return str(out)
+}
+
+// Appends [length][bytes, 8 to a word] to a table and returns its word index.
+fn xm_text(t []int, s str) int {
+	at := len(t)
+	append(t, len(s))
+	k := 0
+	while k < len(s) {
+		w := 0
+		for j in 0..min(8, len(s) - k) { w = w | (int(s[k + j]) << (8 * j)) }
+		append(t, w)
+		k += 8
+	}
+	return at
+}
+
+// Writes the stack trace table to the data section and returns its offset. All words are 8
+// bytes; `__trace` in the prelude reads it.
+//
+//   [number of functions] [word index of the file table]
+//   per function, by address: [start | end << 32] [depth | name << 32] [sites | prologue << 32]
+//     start, end: offsets in the code; depth: bytes from rsp to the return address in the body;
+//     name: word index of [length][bytes]; sites: word index of [n][site...];
+//     prologue: word index of [n][offset << 32 | depth ...], offsets from start
+//   site: return address - start (24 bits) | words pushed below the frame << 24 |
+//         file << 32 | line << 44
+//   file table: [n][word index of each name]
+fn xm_trace_table(g XmGen) int {
+	prog := g.p.cx.prog
+	// A function that calls nothing and has no frame is never on the way up from an error.
+	frames := filter(g.frames, f => len(f.asm.site_ret) > 0 || len(f.asm.bound_at) > 0)
+	t := [len(frames), 0]
+	head := len(t)
+	for _ in 0..3 * len(frames) { append(t, 0) }
+	for k, f in frames {
+		a := f.asm
+		name := xm_text(t, prog.funcs[f.func].name)
+		sites := len(t)
+		append(t, len(a.site_ret))
+		// The sites are in the order of the code already.
+		for j, ret in a.site_ret {
+			at := a.site_place[j]
+			append(t, (ret & 0xFFFFFF) | (a.site_extra[j] << 24) | ((at >> 20) << 32) | ((at & 0xFFFFF) << 44))
+		}
+		bounds := len(t)
+		append(t, len(a.bound_at))
+		for j, off in a.bound_at { append(t, (off << 32) | a.bound_depth[j]) }
+		t[head + 3 * k] = f.start | (f.end << 32)
+		t[head + 3 * k + 1] = f.depth | (name << 32)
+		t[head + 3 * k + 2] = sites | (bounds << 32)
+	}
+	t[1] = len(t)
+	append(t, len(prog.files))
+	names := len(t)
+	for _ in prog.files { append(t, 0) }
+	for i, f in prog.files { t[names + i] = xm_text(t, f) }
+	xm_align_data(g)
+	off := len(g.out.data)
+	for w in t { xm_le(g.out.data, w, 8) }
+	return off
+}
+
+// Machine code, in hexadecimal, of the primitives that Lychee cannot express: the globals
+// block of a thread, atomic operations and the Linux thread start. They follow the Lychee
+// calling convention (arguments in rcx, rdx, r8, r9, result in rax) and change no
+// callee-saved register. The names are those of `bk_is_stub`.
+fn xm_stub(name str, nglobals int, linux bool) str {
+	// A generic stub has the same code for every instance.
+	at := find(name, "[")
+	if at >= 0 { name = name[..at] }
+	pops := "415F 415E 415D 415C 5D 5F 5E 5B C3"
+	if name == "__setgb" {
+		// Makes the block at rcx the globals of the running thread: mov gs:[0x28], rcx
+		if !linux { return "65 48890C25 28000000 C3" }
+		// mov rsi, rcx; mov edi, ARCH_SET_FS; mov eax, arch_prctl; syscall
+		return "4889CE BF02100000 B89E000000 0F05 C3"
+	}
+	// mov eax, size of the globals block
+	if name == "__gsize" {
+		size := make([]byte, 0)
+		xm_le(size, nglobals * 8, 4)
+		return "B8 ${xm_hex_text(size)} C3"
+	}
+	// mov rax, rdx; xchg [rcx], rax
+	if name == "__xchg" { return "4889D0 488701 C3" }
+	// mov rax, rdx; lock cmpxchg [rcx], r8: returns the value found
+	if name == "__cas" { return "4889D0 F04C0FB101 C3" }
+	// mov rax, rdx; lock xadd [rcx], rax: returns the value before the addition
+	if name == "__xadd" { return "4889D0 F0480FC101 C3" }
+	// pause
+	if name == "__pause" { return "F390 C3" }
+	// __guard(rec, f, a): saves the callee-saved registers and rec on the stack, the stack
+	// pointer in rec[0], then calls f(a) (f in rdx is the hidden last argument). A normal
+	// return sets rec[8] to 0. __unwind(rec) goes back to that point from anywhere deeper in
+	// the same thread: rec[8] = 1 and the result 0.
+	// push rbx rsi rdi rbp r12 r13 r14 r15 rcx; mov [rcx], rsp; mov rcx, r8; call [rdx];
+	// pop rcx; mov qword [rcx + 8], 0; pop r15 ... rbx
+	if name == "__guard" { return "53 56 57 55 4154 4155 4156 4157 51 488921 4C89C1 FF12 59 48C7410800000000 ${pops}" }
+	// mov rsp, [rcx]; pop rcx; mov qword [rcx + 8], 1; xor eax, eax; pop r15 ... rbx
+	if name == "__unwind" { return "488B21 59 48C7410801000000 31C0 ${pops}" }
+	// The lowest committed address of the thread's stack, StackLimit in the TEB, and setting it.
+	if name == "__stack_limit" { return "65 488B0425 10000000 C3" }
+	if name == "__set_stack_limit" { return "65 48890C25 10000000 C3" }
+	// Linux rt_sigreturn: the return from a signal handler.
+	if name == "__sigreturn" { return "B80F000000 0F05" }
+	// The stack pointer of the caller's body: lea rax, [rsp + 8]
+	if name == "__sp" { return "488D442408 C3" }
+	// The return address of this call, an address in the caller: mov rax, [rsp]
+	if name == "__pc" { return "488B0424 C3" }
+	// lea rax, [rip + ...]: the start of the code, the stack trace table and the word of
+	// `stopping`, filled in by `xm_generate`.
+	if name == "__code_start" || name == "__trace_table" || name == "__stop_word" { return "488D05 00000000 C3" }
+	// Linux clone(flags, stack, ptid, ctid, tls). The new thread starts on the given stack,
+	// whose first word is the thread record, and calls the entry function (r9) with it; that
+	// function never returns.
+	// mov rdi, rcx; mov rsi, rdx; mov rdx, r8; mov r10, r8; xor r8d, r8d; mov eax, 56;
+	// syscall; test rax, rax; jz child; ret; child: mov rcx, [rsp]; call r9; ud2
+	if name == "__clone" { return "4889CF 4889D6 4C89C2 4D89C2 4531C0 B838000000 0F05 4885C0 7401 C3 488B0C24 41FFD1 0F0B" }
+	// Linux: munmap(rcx, rdx), the stack of the running thread, then exit(0). Nothing touches
+	// the stack in between.
+	// mov rdi, rcx; mov rsi, rdx; mov eax, 11; syscall; xor edi, edi; mov eax, 60; syscall; ud2
+	if name == "__exit_thread" { return "4889CF 4889D6 B80B000000 0F05 31FF B83C000000 0F05 0F0B" }
+	// Crypto with the instructions made for it, written by src/stubs/gen.py. The Lychee side
+	// asks __cpu_crypto first and has code of its own for older processors.
+	if name == "__cpu_crypto" { return XC_CPU_CRYPTO }
+	if name == "__aes_ctr_hw" { return XC_AES_CTR }
+	if name == "__ghash_hw" { return XC_GHASH }
+	if name == "__sha256_hw" { return XC_SHA256 }
+	if name == "__chacha_hw" { return XC_CHACHA20 }
+	if name == "__poly_hw" { return XC_POLY1305 }
+	// The bodies of these in std/crypto are the same operations in Lychee.
+	if name == "__mont_mul" { return XC_MONT_MUL }
+	if name == "__mod_add" { return XC_MOD_ADD }
+	if name == "__mod_sub" { return XC_MOD_SUB }
+	if name == "__x25519" { return XC_X25519 }
+	assert name == "__sha512_blocks"
+	return XC_SHA512
+}
+
+// ---- one function ----
+
+// Where an operand is: in a machine register, at an offset from rsp, in an xmm register, or
+// nowhere because it is a constant.
+const XS_REG = 0
+const XS_SLOT = 1
+const XS_XMM = 2
+const XS_IMM = 3
+
+// Code placed after the function.
+// frees the object in `reg`, keeping the caller-saved registers in `saved`
+const XT_RELEASE = 0
+// stops the program
+const XT_TRAP = 1
+// LYCHEE_OVF=log: reports an overflow and goes back
+const XT_NOTE = 2
+
+struct XmStub {
+	kind int
+	entry int
+	back int
+	reg int
+	saved int
+	msg int
+	place int
+}
+
+// What both passes over a function need to know about it.
+struct XmInfo {
+	// number of reads and writes of each register
+	nuse []int
+	ndef []int
+	// jumps into each block
+	preds []int
+	loop_head []bool
+	calls bool
+	// words at the bottom of the frame for outgoing arguments
+	out_words int
+}
+
+struct XmEmit {
+	g XmGen
+	f IrFunc
+	al RaAlloc
+	info XmInfo
+	a XmAsm
+	// bytes at the bottom of the frame for outgoing arguments
+	out_area int
+	frame int
+	pushed []int
+	// label of each block
+	blocks []int
+	stubs []XmStub
+	// label of the trap for a message and a place, by message << 32 | place
+	traps map[int]int
+	// sweep over the intervals, for the registers that are live across a release: the next
+	// interval, and the end and register of those that go on
+	next_iv int
+	across []int
+	// homes that replace the allocator's while the early return is emitted
+	over_v []int
+	over_l []int
+	// a load that the next instruction takes as a memory operand
+	pending ?IrInst
+	// the operand that xe_where looked up: XS_ kind, and register, offset or constant
+	kind int
+	val int
+	// the memory operand that xe_mem put in registers
+	base int
+	idx int
+	scale int
+	disp int
+	// a set of register writes to perform at once
+	to []int
+	from_kind []int
+	from_val []int
+	// the returning block of the early return and the one where the other side continues
+	exit int
+	other int
+}
+
+fn xm_info(g XmGen, f IrFunc) XmInfo {
+	n := len(f.blocks)
+	q := XmInfo{nuse: op_use_counts(f), ndef: op_def_counts(f), preds: make([]int, n), loop_head: make([]bool, n)}
+	for bi, b in f.blocks {
+		for i in b.insts {
+			op := i.op
+			if op == IR_CALL {
+				q.calls = true
+				count := 0
+				if args := i.args { count = len(args) }
+				if count > 4 || (i.x >= 0 && g.import_of[i.x] >= 0) { q.out_words = max(q.out_words, max(count, 4)) }
+			} else if op == IR_RELEASE || op == IR_TRAP || op_checked(i) {
+				q.calls = true
+			}
+		}
+		last := op_last(b)
+		for k in 0..2 {
+			t := op_succ(last, k)
+			if t < 0 { continue }
+			q.preds[t] += 1
+			// The first block of each loop, the target of a jump from further down.
+			if t <= bi && f.blocks[t].depth > 0 && !f.blocks[t].cold { q.loop_head[t] = true }
+		}
+	}
+	return q
+}
+
+fn xe_loc(e XmEmit, v int) int {
+	for k, x in e.over_v {
+		if x == v { return e.over_l[k] }
+	}
+	return e.al.loc[v]
+}
+
+// The machine register that is the home of an operand, or -1.
+fn xe_reg_of(e XmEmit, v int) int {
+	if !ir_is_reg(v) { return -1 }
+	l := xe_loc(e, ir_num(v))
+	if l < RA_XMM { return l }
+	return -1
+}
+
+// The offset from rsp of a home on the stack.
+fn xe_slot(e XmEmit, l int) int {
+	return e.out_area + 8 * (l - RA_STACK)
+}
+
+// Finds an operand, into e.kind and e.val.
+fn xe_where(e XmEmit, v int) {
+	e.kind = XS_IMM
+	e.val = v
+	if !ir_is_reg(v) { return }
+	l := xe_loc(e, ir_num(v))
+	e.val = l
+	if l < 0 {
+		e.val = 0
+	} else if l < RA_XMM {
+		e.kind = XS_REG
+	} else if l < RA_STACK {
+		e.kind = XS_XMM
+		e.val = l - RA_XMM
+	} else {
+		e.kind = XS_SLOT
+		e.val = xe_slot(e, l)
+	}
+}
+
+// Moves what xe_where found into a given register.
+fn xe_fetch(e XmEmit, r int, kind int, val int) {
+	if kind == XS_REG {
+		xm_mov(e.a, r, val)
+	} else if kind == XS_SLOT {
+		xm_load(e.a, r, RA_RSP, val)
+	} else if kind == XS_XMM {
+		xm_movq_rx(e.a, r, val)
+	} else {
+		xm_mov_i(e.a, r, val)
+	}
+}
+
+fn xe_into(e XmEmit, r int, v int) {
+	xe_where(e, v)
+	xe_fetch(e, r, e.kind, e.val)
+}
+
+// A register holding the operand: its home, or the scratch register after loading it.
+fn xe_src(e XmEmit, v int, scratch int) int {
+	if ir_is_reg(v) {
+		l := xe_loc(e, ir_num(v))
+		if l < 0 { return scratch }
+		if l < RA_XMM { return l }
+	}
+	xe_into(e, scratch, v)
+	return scratch
+}
+
+// A float register holding the operand: its home, or the scratch register given (0 or 1).
+fn xe_src_x(e XmEmit, v int, scratch int) int {
+	xe_where(e, v)
+	if e.kind == XS_XMM { return e.val }
+	if e.kind == XS_REG {
+		xm_movq_xr(e.a, scratch, e.val)
+	} else if e.kind == XS_SLOT {
+		xm_load_x(e.a, scratch, RA_RSP, -1, 1, e.val)
+	} else if e.val == 0 {
+		xm_rr(e.a, 0, 0x0F57, scratch, scratch)
+	} else {
+		xm_mov_i(e.a, XM_S1, e.val)
+		xm_movq_xr(e.a, scratch, XM_S1)
+	}
+	return scratch
+}
+
+// The register a result is computed in: its home, or the scratch register when that is not a
+// machine register.
+fn xe_dreg(e XmEmit, d int, scratch int) int {
+	l := xe_loc(e, d)
+	if l >= 0 && l < RA_XMM { return l }
+	return scratch
+}
+
+// Stores a result computed in r when its home is another.
+fn xe_fin(e XmEmit, d int, r int) {
+	l := xe_loc(e, d)
+	if l < 0 { return }
+	if l < RA_XMM {
+		xm_mov(e.a, l, r)
+	} else if l < RA_STACK {
+		xm_movq_xr(e.a, l - RA_XMM, r)
+	} else {
+		xm_store(e.a, RA_RSP, xe_slot(e, l), r)
+	}
+}
+
+// The float register a result is computed in: its home, or xmm0.
+fn xe_dreg_x(e XmEmit, d int) int {
+	l := xe_loc(e, d)
+	if l >= RA_XMM && l < RA_STACK { return l - RA_XMM }
+	return 0
+}
+
+// Stores a float result computed in x.
+fn xe_fin_x(e XmEmit, d int, x int) {
+	l := xe_loc(e, d)
+	if l < 0 { return }
+	if l < RA_XMM {
+		xm_movq_rx(e.a, l, x)
+	} else if l < RA_STACK {
+		xm_movaps(e.a, l - RA_XMM, x)
+	} else {
+		xm_store_x(e.a, x, RA_RSP, -1, 1, xe_slot(e, l))
+	}
+}
+
+// ---- register writes at once ----
+
+// Adds the write of operand v to register r to the set.
+fn xe_move(e XmEmit, r int, v int) {
+	xe_where(e, v)
+	xe_move_from(e, r, e.kind, e.val)
+}
+
+fn xe_move_from(e XmEmit, r int, kind int, val int) {
+	if kind == XS_REG && val == r { return }
+	append(e.to, r)
+	append(e.from_kind, kind)
+	append(e.from_val, val)
+}
+
+fn xe_move_drop(e XmEmit, k int) {
+	remove(e.to, k)
+	remove(e.from_kind, k)
+	remove(e.from_val, k)
+}
+
+// True when a write other than k reads the register that k writes.
+fn xe_move_waits(e XmEmit, k int) bool {
+	r := e.to[k]
+	for j, v in e.from_val {
+		if v == r && j != k && e.from_kind[j] == XS_REG { return true }
+	}
+	return false
+}
+
+// Performs the set of register writes as if all happened at once, and empties it.
+fn xe_pmove(e XmEmit) {
+	while len(e.to) > 0 {
+		k := 0
+		while k < len(e.to) && xe_move_waits(e, k) { k += 1 }
+		if k < len(e.to) {
+			xe_fetch(e, e.to[k], e.from_kind[k], e.from_val[k])
+			xe_move_drop(e, k)
+			continue
+		}
+		// Every target is still needed as a source: registers form a cycle. Swap one pair.
+		k = 0
+		while e.from_kind[k] != XS_REG { k += 1 }
+		d := e.to[k]
+		s := e.from_val[k]
+		xe_move_drop(e, k)
+		xm_rr(e.a, 1, 0x87, d, s)
+		j := 0
+		while j < len(e.to) {
+			if e.from_kind[j] == XS_REG {
+				if e.from_val[j] == d {
+					e.from_val[j] = s
+				} else if e.from_val[j] == s {
+					e.from_val[j] = d
+				}
+				if e.from_val[j] == e.to[j] {
+					xe_move_drop(e, j)
+					continue
+				}
+			}
+			j += 1
+		}
+	}
+}
+
+// ---- operands ----
+
+// Operands of a memory access in registers: into e.base, e.idx with e.scale, and e.disp.
+fn xe_mem(e XmEmit, m IrInst) {
+	disp := m.y
+	idx := -1
+	scale := m.x
+	if ir_is_reg(m.b) {
+		idx = xe_src(e, m.b, XM_S1)
+	} else {
+		disp = wrapping_add(disp, wrapping_mul(m.b, m.x))
+	}
+	base := xe_src(e, m.a, XM_S0)
+	if !op_fits32(disp) {
+		xm_mov_i(e.a, XM_S1, disp)
+		idx = XM_S1
+		scale = 1
+		disp = 0
+	}
+	e.base = base
+	e.idx = idx
+	e.scale = scale
+	e.disp = disp
+}
+
+// An instruction with a register and the memory operand of xe_mem.
+fn xe_rm(e XmEmit, w int, op int, reg int) {
+	xm_rm(e.a, w, op, reg, e.base, e.idx, e.scale, e.disp)
+}
+
+// Compares two operands, leaving the flags for a jump or a set.
+fn xe_cmp(e XmEmit, a int, b int) {
+	if m := e.pending {
+		e.pending = none
+		xe_mem(e, m)
+		if b == ir_reg(m.d) {
+			xe_rm(e, 1, 0x3B, xe_reg_of(e, a))
+		} else if ir_is_reg(b) {
+			xe_rm(e, 1, 0x39, xe_reg_of(e, b))
+		} else if xm_small(b) {
+			xe_rm(e, 1, 0x83, 7)
+			xm_b(e.a, b)
+		} else {
+			xe_rm(e, 1, 0x81, 7)
+			xm_d32(e.a, b)
+		}
+		return
+	}
+	ra := xe_src(e, a, XM_S0)
+	if b == 0 {
+		xm_alu(e.a, 0x85, ra, ra)
+	} else if !ir_is_reg(b) && op_fits32(b) {
+		xm_alu_i(e.a, 7, ra, b)
+	} else {
+		xm_alu(e.a, 0x39, ra, xe_src(e, b, XM_S1))
+	}
+}
+
+// Caller-saved registers holding a value that is live across the instruction at `pos`.
+fn xe_live_across(e XmEmit, pos int) int {
+	al := e.al
+	while e.next_iv < len(al.order) {
+		v := al.order[e.next_iv]
+		if al.start[v] > pos { break }
+		r := xe_loc(e, v)
+		if r >= 0 && r < RA_XMM && (RA_CALLER_SAVED >> r) & 1 != 0 { append(e.across, v) }
+		e.next_iv += 1
+	}
+	w := 0
+	set := 0
+	for k in 0..len(e.across) {
+		v := e.across[k]
+		if al.end[v] < pos + 2 { continue }
+		e.across[w] = v
+		w += 1
+		set = set | (1 << xe_loc(e, v))
+	}
+	lw_truncate(e.across, w)
+	return set
+}
+
+// True when the 64-bit load m can become a memory operand of the instruction after it: its
+// register has no other use, and every register involved has a machine register as home.
+fn xe_fusable(e XmEmit, m IrInst, next IrInst) bool {
+	if e.info.nuse[m.d] != 1 || e.info.ndef[m.d] != 1 { return false }
+	t := ir_reg(m.d)
+	if m.a == t || m.b == t { return false }
+	base := xe_reg_of(e, m.a)
+	idx := xe_reg_of(e, m.b)
+	if base < 0 || (idx < 0 && ir_is_reg(m.b)) { return false }
+	if next.op == IR_BIN {
+		s := next.sub
+		subtracts := s == IB_SUB || s == IB_SUBO
+		if !(subtracts || s == IB_ADD || s == IB_AND || s == IB_OR || s == IB_XOR || s == IB_ADDO) { return false }
+		a := next.a
+		if next.b != t {
+			if next.a != t || subtracts { return false }
+			a = next.b
+		}
+		if a == t { return false }
+		ra := xe_reg_of(e, a)
+		rd := xe_reg_of(e, ir_reg(next.d))
+		return ra >= 0 && rd >= 0 && (rd == ra || (rd != base && rd != idx))
+	}
+	if next.op == IR_BR || next.op == IR_TRAP {
+		if next.b == t { return next.a != t && xe_reg_of(e, next.a) >= 0 }
+		if next.a != t { return false }
+		if !ir_is_reg(next.b) { return op_fits32(next.b) }
+		return xe_reg_of(e, next.b) >= 0
+	}
+	return false
+}
+
+// ---- return ahead of the prologue ----
+
+// True for a constant, and for one of the first four parameters that is never written again.
+fn xe_plain(e XmEmit, v int) bool {
+	if !ir_is_reg(v) { return true }
+	x := ir_num(v)
+	for k, p in e.f.params {
+		if k < 4 && p == x { return e.info.ndef[x] == 1 }
+	}
+	return false
+}
+
+// True for a block that only returns: plain values, or a static object.
+fn xe_leaves(e XmEmit, b int) bool {
+	insts := e.f.blocks[b].insts
+	last := insts[len(insts) - 1]
+	if last.op != IR_RET { return false }
+	if len(insts) == 1 { return xe_plain(e, last.a) && xe_plain(e, last.b) }
+	return len(insts) == 2 && insts[0].op == IR_STATIC && last.x == 1 && last.a == ir_reg(insts[0].d) && !ir_is_reg(last.b)
+}
+
+fn xe_known(e XmEmit, v int) bool {
+	return !ir_is_reg(v) || contains(e.over_v, ir_num(v))
+}
+
+// Gives the values of the entry block to registers that hold no parameter, in e.over_v and
+// e.over_l. False when that cannot be done.
+fn xe_early_homes(e XmEmit, insts []IrInst) bool {
+	regs := ra_arg_regs()
+	for k, p in e.f.params {
+		if k < 4 {
+			append(e.over_v, p)
+			append(e.over_l, regs[k])
+		}
+	}
+	spare := regs[len(e.over_v)..]
+	append(spare, RA_RAX)
+	n := len(insts)
+	last := ra_pos(n - 1)
+	for k in 0..n - 1 {
+		i := insts[k]
+		fine := false
+		if i.op == IR_LOAD {
+			fine = ir_is_reg(i.a)
+		} else if i.op == IR_BIN {
+			fine = ir_is_reg(i.a) && (i.sub == IB_ADD || i.sub == IB_SUB || i.sub == IB_AND || i.sub == IB_OR || i.sub == IB_XOR)
+		} else {
+			fine = i.op == IR_MOV
+		}
+		if !fine || !xe_known(e, i.a) || !xe_known(e, i.b) { return false }
+		d := i.d
+		// Its interval ends in this block, and it has one.
+		if e.info.ndef[d] != 1 || e.al.start[d] > last || e.al.end[d] > last || contains(e.over_v, d) || len(spare) == 0 { return false }
+		append(e.over_v, d)
+		append(e.over_l, spare[len(spare) - 1])
+		remove(spare, len(spare) - 1)
+	}
+	br := insts[n - 1]
+	return ir_is_reg(br.a) && xe_known(e, br.a) && xe_known(e, br.b)
+}
+
+// Emits a return ahead of the prologue for functions that start with a test and leave at
+// once on one side of it, like the base case of a recursion: that path then pays for no
+// saved register and no frame. The entry block may compute up to a few values without
+// effects. Sets e.exit to the block that returns and e.other to the block where the other
+// side continues; false when the function is not like that.
+fn xe_early_return(e XmEmit) bool {
+	insts := e.f.blocks[0].insts
+	n := len(insts)
+	br := insts[n - 1]
+	if n > 3 || br.op != IR_BR { return false }
+	cc := br.sub
+	if br.x != 0 && xe_leaves(e, br.x) {
+		e.exit = br.x
+		e.other = br.y
+	} else if br.y != 0 && xe_leaves(e, br.y) {
+		e.exit = br.y
+		e.other = br.x
+		cc = ir_negate(cc)
+	} else {
+		return false
+	}
+	if !xe_early_homes(e, insts) {
+		e.over_v = []
+		e.over_l = []
+		return false
+	}
+	for k in 0..n - 1 { xe_inst(e, insts[k], 0, -1) }
+	xe_cmp(e, br.a, br.b)
+	slow := xm_label(e.a)
+	xm_jcc(e.a, ir_negate(cc), slow)
+	leave := e.f.blocks[e.exit].insts
+	ret := leave[len(leave) - 1]
+	if len(leave) == 2 {
+		xe_static_addr(e, RA_RAX, leave[0].x)
+	} else if ret.x == 1 {
+		xe_move(e, RA_RAX, ret.a)
+	}
+	if ret.y == 1 { xe_move(e, RA_RDX, ret.b) }
+	xe_pmove(e)
+	xm_b(e.a, 0xC3)
+	xm_bind(e.a, slow)
+	e.over_v = []
+	e.over_l = []
+	return true
+}
+
+// ---- the function as a whole ----
+
+fn xe_bound(e XmEmit, depth int) {
+	append(e.a.bound_at, len(e.a.code))
+	append(e.a.bound_depth, depth)
+}
+
+fn xe_prologue(e XmEmit) {
+	depth := 0
+	for r in e.pushed {
+		xm_push(e.a, r)
+		depth += 8
+		xe_bound(e, depth)
+	}
+	// Windows grows the stack one page at a time: touch every page of a large frame.
+	left := e.frame
+	while left >= 4096 {
+		xm_alu_i(e.a, 5, RA_RSP, 4096)
+		depth += 4096
+		xe_bound(e, depth)
+		xm_store(e.a, RA_RSP, 0, RA_RAX)
+		left -= 4096
+	}
+	if left > 0 {
+		xm_alu_i(e.a, 5, RA_RSP, left)
+		xe_bound(e, depth + left)
+	}
+}
+
+// Moves the parameters from the argument registers and the caller's frame to their homes.
+fn xe_params(e XmEmit) {
+	regs := ra_arg_regs()
+	for k, p in e.f.params {
+		if k >= 4 { break }
+		l := xe_loc(e, p)
+		if l < 0 { continue }
+		if l < RA_XMM {
+			xe_move_from(e, l, XS_REG, regs[k])
+		} else if l < RA_STACK {
+			xm_movq_xr(e.a, l - RA_XMM, regs[k])
+		} else {
+			xm_store(e.a, RA_RSP, xe_slot(e, l), regs[k])
+		}
+	}
+	xe_pmove(e)
+	for k, p in e.f.params {
+		if k < 4 { continue }
+		from := e.frame + 8 * len(e.pushed) + 8 + 8 * k
+		l := xe_loc(e, p)
+		if l < 0 { continue }
+		if l < RA_XMM {
+			xm_load(e.a, l, RA_RSP, from)
+		} else if l < RA_STACK {
+			xm_load_x(e.a, l - RA_XMM, RA_RSP, -1, 1, from)
+		} else {
+			xm_load(e.a, XM_S0, RA_RSP, from)
+			xm_store(e.a, RA_RSP, xe_slot(e, l), XM_S0)
+		}
+	}
+}
+
+fn xm_emit(g XmGen, f IrFunc, al RaAlloc, info XmInfo, short []bool) XmEmit {
+	n := len(f.blocks)
+	a := xm_asm(short)
+	e := XmEmit{g: g, f: f, al: al, info: info, a: a, traps: make(map[int]int)}
+	// Frame: outgoing arguments at the bottom, then the stack slots of spilled values.
+	e.out_area = 8 * info.out_words
+	for r in ra_callee_order() {
+		if (al.used >> r) & 1 != 0 { append(e.pushed, r) }
+	}
+	e.frame = e.out_area + 8 * al.nslots
+	if info.calls && (8 + 8 * len(e.pushed) + e.frame) % 16 != 0 { e.frame += 8 }
+	for _ in 0..n { append(e.blocks, xm_label(a)) }
+	resumes := (len(e.pushed) > 0 || e.frame != 0) && g.early && xe_early_return(e)
+	xe_prologue(e)
+	xe_params(e)
+	// When nothing jumps back to the entry block, the early return has replaced it, and the
+	// returning block with it unless some other block reaches that one too.
+	skip := make([]bool, n)
+	if resumes && info.preds[0] == 0 {
+		skip[0] = true
+		skip[e.exit] = info.preds[e.exit] == 1
+	}
+	index := 0
+	for bi, b in f.blocks {
+		if info.loop_head[bi] && !skip[bi] { xm_align_loop(a) }
+		xm_bind(a, e.blocks[bi])
+		next := bi + 1
+		while next < n && skip[next] { next += 1 }
+		if next == n { next = -1 }
+		if skip[bi] {
+			index += len(b.insts)
+			if bi == 0 && e.other != next { xm_jmp(a, e.blocks[e.other]) }
+			continue
+		}
+		insts := b.insts
+		k := 0
+		while k < len(insts) {
+			i := insts[k]
+			if k + 1 < len(insts) {
+				j := insts[k + 1]
+				if i.op == IR_BIN && i.sub == IB_FSET && i.x > CC_NE && j.op == IR_BR && j.sub <= CC_NE && j.b == 0 && j.a == ir_reg(i.d) && info.nuse[i.d] == 1 {
+					if j.sub == CC_NE { xe_float_branch(e, i, j.x, j.y, next) } else { xe_float_branch(e, i, j.y, j.x, next) }
+					k += 2
+					index += 2
+					continue
+				}
+				if i.op == IR_LOAD && i.sub >= IS_Q8 && xe_fusable(e, i, j) {
+					e.pending = i
+					k += 1
+					index += 1
+					continue
+				}
+			}
+			xe_inst(e, i, ra_pos(index), next)
+			k += 1
+			index += 1
+		}
+	}
+	for s in e.stubs { xe_stub(e, s) }
+	return e
+}
+
+fn xe_stub(e XmEmit, s XmStub) {
+	a := e.a
+	xm_bind(a, s.entry)
+	if s.kind == XT_RELEASE {
+		regs := make([]int, 0)
+		for r in ra_caller_order() {
+			if (s.saved >> r) & 1 != 0 { append(regs, r) }
+		}
+		for r in regs { xm_push(a, r) }
+		xm_mov(a, RA_RCX, s.reg)
+		odd := len(regs) % 2
+		if odd == 1 { xm_alu_i(a, 5, RA_RSP, 8) }
+		xe_call(e, e.g.free)
+		xe_site(e, 0, len(regs) + odd)
+		if odd == 1 { xm_alu_i(a, 0, RA_RSP, 8) }
+		reverse(regs)
+		for r in regs { xm_pop(a, r) }
+		xm_jmp(a, s.back)
+	} else if s.kind == XT_NOTE {
+		regs := [RA_RAX, RA_RCX, RA_RDX, RA_R8, RA_R9, RA_R10, RA_R11]
+		for r in regs { xm_push(a, r) }
+		xm_alu_i(a, 5, RA_RSP, 8)
+		xe_static_addr(e, RA_RCX, s.place)
+		xe_call(e, e.g.ovf_log)
+		xe_site(e, e.g.p.cx.statics.place_pos[s.place] or 0, 8)
+		xm_alu_i(a, 0, RA_RSP, 8)
+		reverse(regs)
+		for r in regs { xm_pop(a, r) }
+		xm_jmp(a, s.back)
+	} else {
+		xe_static_addr(e, RA_RCX, s.msg)
+		xe_static_addr(e, RA_RDX, s.place)
+		xe_call(e, e.g.trap)
+		xe_site(e, e.g.p.cx.statics.place_pos[s.place] or 0, 0)
+	}
+}
+
+// Records the call just emitted for the stack trace table.
+fn xe_site(e XmEmit, place int, extra int) {
+	append(e.a.site_ret, len(e.a.code))
+	append(e.a.site_place, place)
+	append(e.a.site_extra, extra)
+}
+
+fn xe_static_addr(e XmEmit, r int, id int) {
+	off := xm_static_at(e.g, id)
+	xm_data_ref(e.a, xm_rip(e.a, 0x8D, r), off)
+}
+
+// `op reg, [global g of the running thread]`. Linux: the FS base of each thread is its
+// globals block, so the global is fs:[8 * g]. Windows: the ArbitraryUserPointer word of the
+// thread environment block (gs:[0x28]) holds the address of the block, so the access is
+// `mov r11, gs:[0x28]` then `op reg, [r11 + 8 * g]`.
+fn xe_tls(e XmEmit, op int, reg int, g int) {
+	a := e.a
+	if e.g.p.linux {
+		xm_b(a, 0x64)
+		xm_rex(a, 1, reg, 0, 0, false)
+		xm_b(a, op)
+		xm_b(a, ((reg & 7) << 3) | 4)
+		xm_b(a, 0x25)
+		xm_d32(a, 8 * g)
+	} else {
+		xm_hex(a.code, "65 4C8B1C25 28000000")
+		xm_rm(a, 1, op, reg, RA_R11, -1, 1, 8 * g)
+	}
+}
+
+fn xe_call(e XmEmit, f int) {
+	slot := e.g.import_of[f]
+	if slot < 0 {
+		xm_call_ref(e.a, f)
+		return
+	}
+	xm_b(e.a, 0xFF)
+	xm_b(e.a, 0x15)
+	xm_d32(e.a, 0)
+	append(e.a.iat_at, len(e.a.code) - 4)
+	append(e.a.iat_to, slot)
+}
+
+fn xe_epilogue(e XmEmit) {
+	if e.frame != 0 { xm_alu_i(e.a, 0, RA_RSP, e.frame) }
+	k := len(e.pushed) - 1
+	while k >= 0 {
+		xm_pop(e.a, e.pushed[k])
+		k -= 1
+	}
+	xm_b(e.a, 0xC3)
+}
+
+// ---- instructions ----
+
+// Emits one instruction. pos is its position in the intervals, next the block placed after
+// this one, or -1.
+fn xe_inst(e XmEmit, i IrInst, pos int, next int) {
+	a := e.a
+	op := i.op
+	if op == IR_MOV {
+		xe_inst_mov(e, i.d, i.a)
+	} else if op == IR_BIN {
+		xe_bin(e, i)
+	} else if op == IR_LOAD {
+		xe_mem(e, i)
+		l := xe_loc(e, i.d)
+		if i.sub == IS_Q8 && l >= RA_XMM && l < RA_STACK {
+			xm_load_x(a, l - RA_XMM, e.base, e.idx, e.scale, e.disp)
+			return
+		}
+		rd := xe_dreg(e, i.d, XM_S0)
+		if i.sub == IS_B1 {
+			xe_rm(e, 0, 0x0FB6, rd)
+		} else if i.sub == IS_D4 {
+			xe_rm(e, 1, 0x63, rd)
+		} else {
+			xe_rm(e, 1, 0x8B, rd)
+		}
+		xe_fin(e, i.d, rd)
+	} else if op == IR_STORE {
+		xe_inst_store(e, i)
+	} else if op == IR_CALL {
+		xe_inst_call(e, i)
+	} else if op == IR_BR {
+		if !ir_is_reg(i.a) && !ir_is_reg(i.b) {
+			to := i.y
+			if ir_eval(i.sub, i.a, i.b) { to = i.x }
+			if to != next { xm_jmp(a, e.blocks[to]) }
+			return
+		}
+		xe_cmp(e, i.a, i.b)
+		if i.y == next {
+			xm_jcc(a, i.sub, e.blocks[i.x])
+		} else if i.x == next {
+			xm_jcc(a, ir_negate(i.sub), e.blocks[i.y])
+		} else {
+			xm_jcc(a, i.sub, e.blocks[i.x])
+			xm_jmp(a, e.blocks[i.y])
+		}
+	} else if op == IR_JMP {
+		if i.x != next { xm_jmp(a, e.blocks[i.x]) }
+	} else if op == IR_TRAP {
+		if !ir_is_reg(i.a) && !ir_is_reg(i.b) && !ir_eval(i.sub, i.a, i.b) { return }
+		xe_cmp(e, i.a, i.b)
+		xm_jcc(a, i.sub, xe_trap_entry(e, i.x, i.y))
+	} else if op == IR_RETAIN {
+		r := xe_src(e, i.a, XM_S1)
+		skip := xm_label(a)
+		if i.sub == 1 {
+			xm_alu(a, 0x85, r, r)
+			xm_jcc(a, CC_EQ, skip)
+		}
+		xm_rm(a, 0, 0xFF, 0, r, -1, 1, -8)
+		xm_bind(a, skip)
+	} else if op == IR_RELEASE {
+		r := xe_src(e, i.a, XM_S1)
+		back := xm_label(a)
+		entry := xm_label(a)
+		if i.sub == 1 {
+			xm_alu(a, 0x85, r, r)
+			xm_jcc(a, CC_EQ, back)
+		}
+		xm_rm(a, 0, 0xFF, 1, r, -1, 1, -8)
+		xm_jcc(a, CC_EQ, entry)
+		xm_bind(a, back)
+		append(e.stubs, XmStub{kind: XT_RELEASE, entry: entry, back: back, reg: r, saved: xe_live_across(e, pos)})
+	} else if op == IR_RET {
+		if i.x == 1 { xe_move(e, RA_RAX, i.a) }
+		if i.y == 1 { xe_move(e, RA_RDX, i.b) }
+		xe_pmove(e)
+		xe_epilogue(e)
+	} else if op == IR_UN {
+		xe_inst_un(e, i)
+	} else if op == IR_LOADG {
+		// Globals live in a block per thread (see xe_tls).
+		rd := xe_dreg(e, i.d, XM_S0)
+		xe_tls(e, 0x8B, rd, i.x)
+		xe_fin(e, i.d, rd)
+	} else if op == IR_STOREG {
+		xe_tls(e, 0x89, xe_src(e, i.a, XM_S0), i.x)
+	} else if op == IR_STATIC {
+		rd := xe_dreg(e, i.d, XM_S0)
+		xe_static_addr(e, rd, i.x)
+		xe_fin(e, i.d, rd)
+	} else if op == IR_FNADDR {
+		rd := xe_dreg(e, i.d, XM_S0)
+		append(a.call_at, xm_rip(a, 0x8D, rd))
+		append(a.call_to, i.x)
+		xe_fin(e, i.d, rd)
+	} else if op == IR_COPY {
+		// rep movsb
+		xe_move(e, RA_RDI, i.a)
+		xe_move(e, RA_RSI, i.b)
+		xe_move(e, RA_RCX, i.c)
+		xe_pmove(e)
+		xm_b(a, 0xF3)
+		xm_b(a, 0xA4)
+	} else if op == IR_FILL {
+		// rep stosb
+		xe_move(e, RA_RDI, i.a)
+		xe_move(e, RA_RCX, i.b)
+		xe_move(e, RA_RAX, i.c)
+		xe_pmove(e)
+		xm_b(a, 0xF3)
+		xm_b(a, 0xAA)
+	} else {
+		assert op == IR_SYSCALL
+		// Number in rax, arguments in rdi, rsi, rdx, r10, r8, r9. The kernel changes rcx and r11.
+		args := i.args or []
+		for k, r in [RA_RAX, RA_RDI, RA_RSI, RA_RDX, RA_R10, RA_R8, RA_R9] { xe_move(e, r, args[k]) }
+		xe_pmove(e)
+		xm_b(a, 0x0F)
+		xm_b(a, 0x05)
+		xe_fin(e, i.d, RA_RAX)
+	}
+}
+
+fn xe_inst_mov(e XmEmit, d int, v int) {
+	l := xe_loc(e, d)
+	if l < 0 { return }
+	if l < RA_XMM {
+		xe_into(e, l, v)
+	} else if l < RA_STACK {
+		x := l - RA_XMM
+		xm_movaps(e.a, x, xe_src_x(e, v, x))
+	} else if !ir_is_reg(v) && op_fits32(v) {
+		xm_rm(e.a, 1, 0xC7, 0, RA_RSP, -1, 1, xe_slot(e, l))
+		xm_d32(e.a, v)
+	} else {
+		r := xe_src(e, v, XM_S0)
+		xm_store(e.a, RA_RSP, xe_slot(e, l), r)
+	}
+}
+
+fn xe_inst_un(e XmEmit, i IrInst) {
+	a := e.a
+	op := i.sub
+	if op == IU_I2F {
+		ra := xe_src(e, i.a, XM_S0)
+		x := xe_dreg_x(e, i.d)
+		// The conversion keeps the upper half of its target: clear it first, so that it does
+		// not wait for whatever was there.
+		xm_rr(a, 0, 0x0F57, x, x)
+		xm_b(a, 0xF2)
+		xm_rr(a, 1, 0x0F2A, x, ra)
+		xe_fin_x(e, i.d, x)
+		return
+	}
+	if op == IU_F2I {
+		x := xe_src_x(e, i.a, 0)
+		rd := xe_dreg(e, i.d, XM_S0)
+		xm_b(a, 0xF2)
+		xm_rr(a, 1, 0x0F2C, rd, x)
+		xe_fin(e, i.d, rd)
+		return
+	}
+	if op == IU_SQRT {
+		y := xe_src_x(e, i.a, 0)
+		x := xe_dreg_x(e, i.d)
+		xm_sse(a, 0xF2, 0x51, x, y)
+		xe_fin_x(e, i.d, x)
+		return
+	}
+	l := xe_loc(e, i.d)
+	if op == IU_FNEG && l >= RA_XMM && l < RA_STACK {
+		// Flip the sign bit.
+		y := xe_src_x(e, i.a, 0)
+		x := l - RA_XMM
+		xm_mov_i(a, XM_S1, OP_MIN)
+		xm_movq_xr(a, 1, XM_S1)
+		xm_movaps(a, x, y)
+		xm_rr(a, 0, 0x0F57, x, 1)
+		return
+	}
+	ra := xe_src(e, i.a, XM_S0)
+	rd := xe_dreg(e, i.d, XM_S0)
+	if op == IU_NEG {
+		xm_mov(a, rd, ra)
+		xm_rr(a, 1, 0xF7, 3, rd)
+	} else if op == IU_NOT {
+		xm_mov(a, rd, ra)
+		xm_alu_i(a, 6, rd, 1)
+	} else if op == IU_FNEG {
+		xm_mov_i(a, XM_S1, OP_MIN)
+		xm_mov(a, rd, ra)
+		xm_alu(a, 0x31, rd, XM_S1)
+	} else {
+		xm_rr(a, 1, 0x63, rd, ra)
+	}
+	xe_fin(e, i.d, rd)
+}
+
+fn xe_inst_store(e XmEmit, i IrInst) {
+	a := e.a
+	v := i.c
+	xe_mem(e, i)
+	wide := i.sub != IS_B1 && i.sub != IS_D4
+	r := -1
+	if ir_is_reg(v) {
+		l := xe_loc(e, ir_num(v))
+		if (i.sub == IS_Q8 || i.sub == IS_OBJ) && l >= RA_XMM && l < RA_STACK {
+			xm_store_x(a, l - RA_XMM, e.base, e.idx, e.scale, e.disp)
+			return
+		}
+		if l < RA_XMM { r = l }
+	}
+	if r < 0 && (ir_is_reg(v) || !op_fits32(v)) {
+		// The value needs a scratch register too: fold the address into one first.
+		if e.idx == XM_S1 {
+			xe_rm(e, 1, 0x8D, XM_S0)
+			e.base = XM_S0
+			e.idx = -1
+			e.disp = 0
+		}
+		r = xe_src(e, v, XM_S1)
+	}
+	if r >= 0 {
+		if wide {
+			xe_rm(e, 1, 0x89, r)
+		} else if i.sub == IS_D4 {
+			xe_rm(e, 0, 0x89, r)
+		} else {
+			xm_rmf(a, 0, xm_needs_rex(r), 0x88, r, e.base, e.idx, e.scale, e.disp)
+		}
+	} else if wide {
+		xe_rm(e, 1, 0xC7, 0)
+		xm_d32(a, v)
+	} else if i.sub == IS_D4 {
+		xe_rm(e, 0, 0xC7, 0)
+		xm_d32(a, v)
+	} else {
+		xe_rm(e, 0, 0xC6, 0)
+		xm_b(a, v)
+	}
+}
+
+fn xe_inst_call(e XmEmit, i IrInst) {
+	a := e.a
+	if args := i.args {
+		for k in 4..len(args) {
+			v := args[k]
+			if !ir_is_reg(v) && op_fits32(v) {
+				xm_rm(a, 1, 0xC7, 0, RA_RSP, -1, 1, 8 * k)
+				xm_d32(a, v)
+			} else {
+				r := xe_src(e, v, XM_S0)
+				xm_store(a, RA_RSP, 8 * k, r)
+			}
+		}
+		for k, r in ra_arg_regs() {
+			if k < len(args) { xe_move(e, r, args[k]) }
+		}
+	}
+	if i.x >= 0 {
+		xe_pmove(e)
+		xe_call(e, i.x)
+	} else {
+		xe_move(e, XM_S0, i.a)
+		xe_pmove(e)
+		xm_rr(a, 0, 0xFF, 2, XM_S0)
+	}
+	xe_site(e, i.sub, 0)
+	if i.d >= 0 { xe_result(e, i.d, RA_RAX) }
+	if i.y >= 0 { xe_result(e, i.y, RA_RDX) }
+	xe_pmove(e)
+}
+
+// A result of a call, in register r: stored in its home, or added to the set of writes.
+fn xe_result(e XmEmit, v int, r int) {
+	l := xe_loc(e, v)
+	if l < 0 { return }
+	if l < RA_XMM {
+		xe_move_from(e, l, XS_REG, r)
+	} else if l < RA_STACK {
+		xm_movq_xr(e.a, l - RA_XMM, r)
+	} else {
+		xm_store(e.a, RA_RSP, xe_slot(e, l), r)
+	}
+}
+
+// Compares the two floats of i and jumps. `ja` and `jae` are not taken when either is NaN,
+// and their opposites are, so a comparison with NaN is false both ways round.
+fn xe_float_branch(e XmEmit, i IrInst, yes int, no int, next int) {
+	xa := xe_src_x(e, i.a, 0)
+	xb := xe_src_x(e, i.b, 1)
+	if i.x == CC_LT || i.x == CC_LE { xm_sse(e.a, 0x66, 0x2E, xb, xa) } else { xm_sse(e.a, 0x66, 0x2E, xa, xb) }
+	cc := CC_UGE
+	if i.x == CC_LT || i.x == CC_GT { cc = CC_UGT }
+	if yes == next {
+		xm_jcc(e.a, ir_negate(cc), e.blocks[no])
+	} else {
+		xm_jcc(e.a, cc, e.blocks[yes])
+		if no != next { xm_jmp(e.a, e.blocks[no]) }
+	}
+}
+
+// The label of the stub that stops the program with this message and place, shared by every
+// check of the function that has both.
+fn xe_trap_entry(e XmEmit, msg int, place int) int {
+	key := (msg << 32) | place
+	if has(e.traps, key) { return e.traps[key] }
+	l := xm_label(e.a)
+	e.traps[key] = l
+	append(e.stubs, XmStub{kind: XT_TRAP, entry: l, msg: msg, place: place})
+	return l
+}
+
+// `jo` to the overflow stub of the place.
+fn xe_jo(e XmEmit, place int) {
+	if e.g.ovf_log >= 0 {
+		entry := xm_label(e.a)
+		back := xm_label(e.a)
+		xm_jump(e.a, 0x0F80, 0x70, entry)
+		xm_bind(e.a, back)
+		append(e.stubs, XmStub{kind: XT_NOTE, entry: entry, back: back, place: place})
+		return
+	}
+	xm_jump(e.a, 0x0F80, 0x70, xe_trap_entry(e, e.g.ovf_msg, place))
+}
+
+// The opcode of `op d, s`.
+fn xm_alu_op(op int) int {
+	if op == IB_ADD { return 0x01 }
+	if op == IB_OR { return 0x09 }
+	if op == IB_AND { return 0x21 }
+	if op == IB_SUB { return 0x29 }
+	return 0x31
+}
+
+// The extension digit of `op d, imm`.
+fn xm_alu_ext(op int) int {
+	if op == IB_ADD { return 0 }
+	if op == IB_OR { return 1 }
+	if op == IB_AND { return 4 }
+	if op == IB_SUB { return 5 }
+	return 6
+}
+
+fn xe_imul_i(e XmEmit, d int, s int, c int) {
+	if xm_small(c) {
+		xm_rr(e.a, 1, 0x6B, d, s)
+		xm_b(e.a, c)
+	} else {
+		xm_rr(e.a, 1, 0x69, d, s)
+		xm_d32(e.a, c)
+	}
+}
+
+// True for a constant that `add`, `sub` and the like take as an immediate.
+fn xm_imm(v int) bool {
+	return !ir_is_reg(v) && op_fits32(v) && v != -2147483648
+}
+
+// `+ - *` that stop the program when the signed result does not fit. The result is computed
+// with instructions that set the overflow flag (no `lea`, no `neg`), then `jo`.
+fn xe_checked(e XmEmit, op int, place int, d int, x int, y int) {
+	a := e.a
+	commutes := op != IB_SUB
+	if commutes && !ir_is_reg(x) {
+		t := x
+		x = y
+		y = t
+	}
+	ra := xe_src(e, x, XM_S0)
+	rd := xe_dreg(e, d, XM_S0)
+	// The register the result is computed in, then moved to rd after the jump.
+	w := rd
+	if xm_imm(y) {
+		if op == IB_MUL {
+			xe_imul_i(e, rd, ra, y)
+		} else {
+			xm_mov(a, rd, ra)
+			xm_alu_i(a, xm_alu_ext(op), rd, y)
+		}
+	} else {
+		rb := xe_src(e, y, XM_S1)
+		if rd == rb && rd != ra {
+			if op == IB_MUL {
+				xm_rr(a, 1, 0x0FAF, rd, ra)
+			} else if commutes {
+				xm_rr(a, 1, 0x03, rd, ra)
+			} else {
+				// d = a - d: work in the scratch register.
+				w = XM_S0
+				xm_mov(a, XM_S0, ra)
+				xm_alu(a, 0x29, XM_S0, rb)
+			}
+		} else {
+			xm_mov(a, rd, ra)
+			if op == IB_MUL { xm_rr(a, 1, 0x0FAF, rd, rb) } else { xm_alu(a, xm_alu_op(op), rd, rb) }
+		}
+	}
+	xe_jo(e, place)
+	xm_mov(a, rd, w)
+	xe_fin(e, d, rd)
+}
+
+fn xe_bin(e XmEmit, i IrInst) {
+	a := e.a
+	op := i.sub
+	d := i.d
+	plain := op
+	checked := op_checked(i)
+	if checked { plain = ir_unchecked(op) }
+	if m := e.pending {
+		// `d = a op [memory]`
+		e.pending = none
+		x := i.a
+		if i.b != ir_reg(m.d) { x = i.b }
+		rd := xe_reg_of(e, ir_reg(d))
+		xe_mem(e, m)
+		xm_mov(a, rd, xe_reg_of(e, x))
+		xe_rm(e, 1, xm_alu_op(plain) + 2, rd)
+		if checked { xe_jo(e, i.x) }
+		return
+	}
+	if checked {
+		xe_checked(e, plain, i.x, d, i.a, i.b)
+	} else if op <= IB_XOR {
+		xe_arith(e, op, d, i.a, i.b)
+	} else if op == IB_SHL || op == IB_SAR || op == IB_SHR {
+		ext := 7
+		if op == IB_SHL { ext = 4 }
+		if op == IB_SHR { ext = 5 }
+		if !ir_is_reg(i.b) {
+			ra := xe_src(e, i.a, XM_S0)
+			rd := xe_dreg(e, d, XM_S0)
+			xm_mov(a, rd, ra)
+			xm_shift_i(a, ext, rd, i.b & 63)
+			xe_fin(e, d, rd)
+		} else {
+			// The count goes in cl. Work in a scratch register, since the result may live in rcx.
+			xe_into(e, XM_S0, i.a)
+			xe_into(e, RA_RCX, i.b)
+			xm_rr(a, 1, 0xD3, ext, XM_S0)
+			xe_fin(e, d, XM_S0)
+		}
+	} else if op == IB_SET {
+		xe_cmp(e, i.a, i.b)
+		rd := xe_dreg(e, d, XM_S0)
+		xm_rr8(a, 0x0F90 | xm_cc(i.x), 0, rd)
+		xm_rr8(a, 0x0FB6, rd, rd)
+		xe_fin(e, d, rd)
+	} else if op == IB_DIV || op == IB_REM || op == IB_MULH {
+		xe_divide(e, op, d, i.a, i.b)
+	} else if op == IB_ROL32 {
+		// 32-bit forms of rol, which also clear the upper half.
+		if !ir_is_reg(i.b) {
+			ra := xe_src(e, i.a, XM_S0)
+			rd := xe_dreg(e, d, XM_S0)
+			xm_rr(a, 0, 0x8B, rd, ra)
+			if i.b & 31 != 0 {
+				xm_rr(a, 0, 0xC1, 0, rd)
+				xm_b(a, i.b & 31)
+			}
+			xe_fin(e, d, rd)
+		} else {
+			xe_into(e, XM_S0, i.a)
+			xe_into(e, RA_RCX, i.b)
+			xm_rr(a, 0, 0x8B, XM_S0, XM_S0)
+			xm_rr(a, 0, 0xD3, 0, XM_S0)
+			xe_fin(e, d, XM_S0)
+		}
+	} else if op == IB_FSET {
+		xe_float_set(e, i)
+	} else {
+		xe_float(e, op, d, i.a, i.b)
+	}
+}
+
+// Plain + - * & | ^.
+fn xe_arith(e XmEmit, op int, d int, x int, y int) {
+	a := e.a
+	commutes := op != IB_SUB
+	if commutes && !ir_is_reg(x) {
+		t := x
+		x = y
+		y = t
+	}
+	ra := xe_src(e, x, XM_S0)
+	rd := xe_dreg(e, d, XM_S0)
+	if xm_imm(y) {
+		if op == IB_ADD || op == IB_SUB {
+			c := y
+			if op == IB_SUB { c = -c }
+			if rd == ra { xm_add_i(a, rd, c) } else { xm_rm(a, 1, 0x8D, rd, ra, -1, 1, c) }
+		} else if op == IB_MUL {
+			xe_imul_i(e, rd, ra, y)
+		} else {
+			xm_mov(a, rd, ra)
+			xm_alu_i(a, xm_alu_ext(op), rd, y)
+		}
+	} else {
+		rb := xe_src(e, y, XM_S1)
+		if op == IB_ADD && rd != ra && rd != rb {
+			xm_rm(a, 1, 0x8D, rd, ra, rb, 1, 0)
+		} else if op == IB_SUB && rd == rb && rd != ra {
+			// d = a - d
+			xm_rr(a, 1, 0xF7, 3, rd)
+			xm_alu(a, 0x01, rd, ra)
+		} else {
+			from := rb
+			if rd == rb && commutes { from = ra } else { xm_mov(a, rd, ra) }
+			if op == IB_MUL { xm_rr(a, 1, 0x0FAF, rd, from) } else { xm_alu(a, xm_alu_op(op), rd, from) }
+		}
+	}
+	xe_fin(e, d, rd)
+}
+
+fn xe_divide(e XmEmit, op int, d int, x int, y int) {
+	a := e.a
+	// rdx:rax is fixed. Keep the second operand away from both.
+	xe_where(e, y)
+	rb := e.val
+	if e.kind != XS_REG || rb == RA_RAX || rb == RA_RDX {
+		xe_fetch(e, XM_S1, e.kind, e.val)
+		rb = XM_S1
+	}
+	xe_into(e, RA_RAX, x)
+	if op == IB_MULH {
+		xm_rr(a, 1, 0xF7, 5, rb)
+	} else {
+		// When both operands fit in 32 bits and are not negative, a 32-bit unsigned divide
+		// gives the same result and is several times faster.
+		slow := xm_label(a)
+		done := xm_label(a)
+		xm_mov(a, XM_S0, RA_RAX)
+		xm_alu(a, 0x09, XM_S0, rb)
+		xm_shift_i(a, 5, XM_S0, 32)
+		xm_jcc(a, CC_NE, slow)
+		xm_rr(a, 0, 0x31, RA_RDX, RA_RDX)
+		xm_rr(a, 0, 0xF7, 6, rb)
+		xm_jmp(a, done)
+		xm_bind(a, slow)
+		xm_b(a, 0x48)
+		xm_b(a, 0x99)
+		xm_rr(a, 1, 0xF7, 7, rb)
+		xm_bind(a, done)
+	}
+	if op == IB_DIV { xe_fin(e, d, RA_RAX) } else { xe_fin(e, d, RA_RDX) }
+}
+
+fn xe_float(e XmEmit, op int, d int, x int, y int) {
+	a := e.a
+	xa := xe_src_x(e, x, 0)
+	xb := xe_src_x(e, y, 1)
+	xd := xe_dreg_x(e, d)
+	code := 0x5E
+	if op == IB_FADD { code = 0x58 }
+	if op == IB_FSUB { code = 0x5C }
+	if op == IB_FMUL { code = 0x59 }
+	if xd == xb && xd != xa {
+		if op == IB_FADD || op == IB_FMUL {
+			xm_sse(a, 0xF2, code, xd, xa)
+		} else {
+			xm_movaps(a, 0, xa)
+			xm_sse(a, 0xF2, code, 0, xb)
+			xm_movaps(a, xd, 0)
+		}
+	} else {
+		xm_movaps(a, xd, xa)
+		xm_sse(a, 0xF2, code, xd, xb)
+	}
+	xe_fin_x(e, d, xd)
+}
+
+// Comparisons are false when either side is NaN, except `!=`.
+fn xe_float_set(e XmEmit, i IrInst) {
+	a := e.a
+	x := xe_src_x(e, i.a, 0)
+	y := xe_src_x(e, i.b, 1)
+	rd := xe_dreg(e, i.d, XM_S0)
+	cc := i.x
+	if cc == CC_LT || cc == CC_LE { xm_sse(a, 0x66, 0x2E, y, x) } else { xm_sse(a, 0x66, 0x2E, x, y) }
+	set := 0x0F93
+	if cc == CC_LT || cc == CC_GT { set = 0x0F97 }
+	if cc == CC_EQ { set = 0x0F94 }
+	if cc == CC_NE { set = 0x0F95 }
+	xm_rr8(a, set, 0, XM_S0)
+	// Equal and ordered, or different or unordered.
+	if cc == CC_EQ {
+		xm_rr8(a, 0x0F9B, 0, XM_S1)
+		xm_rr8(a, 0x20, XM_S1, XM_S0)
+	} else if cc == CC_NE {
+		xm_rr8(a, 0x0F9A, 0, XM_S1)
+		xm_rr8(a, 0x08, XM_S1, XM_S0)
+	}
+	xm_rr8(a, 0x0FB6, rd, XM_S0)
+	xe_fin(e, i.d, rd)
+}

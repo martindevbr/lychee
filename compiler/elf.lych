@@ -1,0 +1,98 @@
+// Writes a static Linux x86-64 executable (ELF64) directly, without a linker: a port of
+// src/elf.rs.
+//
+// Layout: headers and code in one read+execute segment, then the data (literals and globals)
+// in a read+write segment. The file is packed: the data follows the code at once, and its
+// address is one page further so that both keep the same offset inside a page, which is what
+// the kernel requires to map them. There is no libc and no dynamic section. The file is
+// position independent and the kernel loads it at a random address: the code reaches the data
+// relative to rip, and the words of the data that hold an address (string literals, function
+// values) are corrected by a few instructions that run first.
+
+import "x64.lych"
+
+const EL_PAGE = 0x1000
+const EL_EHDR = 64
+const EL_PHDR = 56
+const EL_SEGMENTS = 3
+// size of the instructions of el_relocate
+const EL_STUB = 39
+
+// One program header: type, flags, file offset, address, size and alignment.
+fn el_segment(h []byte, n int, kind int, flags int, off int, addr int, size int, align int) {
+	p := EL_EHDR + n * EL_PHDR
+	xm_put(h, p, kind, 4)
+	xm_put(h, p + 4, flags, 4)
+	xm_put(h, p + 8, off, 8)
+	xm_put(h, p + 16, addr, 8)
+	xm_put(h, p + 24, addr, 8)
+	xm_put(h, p + 32, size, 8)
+	xm_put(h, p + 40, size, 8)
+	xm_put(h, p + 48, align, 8)
+}
+
+// Appends what runs before the program: adds the address of the image to each of the `count`
+// words listed after it, then jumps to the first byte of the code. `at` is the file offset of
+// this stub, which is also its address in the image. It leaves the stack as the kernel made it.
+fn el_relocate(s []byte, at int, entry int, count int) {
+	// lea rdi, [rip + image]
+	xm_hex(s, "488D3D")
+	xm_le(s, -(at + 7), 4)
+	// lea rsi, [rip + words]
+	xm_hex(s, "488D35")
+	xm_le(s, EL_STUB - 14, 4)
+	// mov ecx, count; jrcxz done
+	xm_hex(s, "B9")
+	xm_le(s, count, 4)
+	xm_hex(s, "E30D")
+	// next: mov eax, [rsi]; add [rdi + rax], rdi; add rsi, 4; loop next; nop
+	xm_hex(s, "8B06 48013C07 4883C604 E2F4 90")
+	// done: jmp entry
+	xm_hex(s, "E9")
+	xm_le(s, entry - (at + EL_STUB), 4)
+}
+
+// The bytes of the executable. Uses up the code and data of p, which has no imports: the
+// driver reports those for this target before it gets here.
+fn el_build(p XmOutput) []byte {
+	code := p.code
+	data := p.data
+	text_off := EL_EHDR + EL_SEGMENTS * EL_PHDR
+	// The code, the relocating stub with one 32-bit word per address, then the data.
+	start := text_off + len(code)
+	words := len(p.data_at) + len(p.code_at)
+	data_off := (start + EL_STUB + 4 * words + 7) / 8 * 8
+	data_addr := data_off + EL_PAGE
+	for k, at in p.data_at { xm_put(data, at, data_addr + p.data_to[k], 8) }
+	for k, at in p.code_at { xm_put(data, at, text_off + p.code_to[k], 8) }
+	for k, at in p.fix_at {
+		assert p.fix_kind[k] == XF_DATA
+		xm_put(code, at, data_addr + p.fix_to[k] - (text_off + at + 4), 4)
+	}
+	el_relocate(code, start, text_off, words)
+	for at in p.data_at { xm_le(code, data_addr + at, 4) }
+	for at in p.code_at { xm_le(code, data_addr + at, 4) }
+	while len(code) < data_off - text_off { append(code, 0xCC) }
+
+	h := make([]byte, text_off)
+	// 64-bit, little endian, version 1, System V.
+	for k, c in "\x7FELF\x02\x01\x01" { h[k] = c }
+	// Position independent (ET_DYN) for x86-64, entered at the relocating stub.
+	xm_put(h, 16, 3, 2)
+	xm_put(h, 18, 0x3E, 2)
+	xm_put(h, 20, 1, 4)
+	xm_put(h, 24, start, 8)
+	xm_put(h, 32, EL_EHDR, 8)
+	xm_put(h, 52, EL_EHDR, 2)
+	xm_put(h, 54, EL_PHDR, 2)
+	xm_put(h, 56, EL_SEGMENTS, 2)
+	xm_put(h, 58, 64, 2)
+	// Loaded segments: read+execute from the start of the file, then read+write data.
+	el_segment(h, 0, 1, 5, 0, 0, data_off, EL_PAGE)
+	el_segment(h, 1, 1, 6, data_off, data_addr, len(data), EL_PAGE)
+	// PT_GNU_STACK: the stack is not executable.
+	el_segment(h, 2, 0x6474E551, 6, 0, 0, 0, 16)
+	push(h, str(code))
+	push(h, str(data))
+	return h
+}

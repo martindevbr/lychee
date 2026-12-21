@@ -609,6 +609,11 @@ fn run_exe(bytes: &[u8], args: &[String], os: Os, loopback: bool, stable: Option
         eprintln!("lychee: a Windows program cannot run on this system; use `lychee build --target windows` and copy the file");
         return 1;
     }
+    // LYCHEE_EXE=file writes the program there instead of running it, so that tools can
+    // compare the program that `test` builds.
+    if let Some(p) = std::env::var_os("LYCHEE_EXE") {
+        return std::fs::write(p, bytes).is_err() as i32;
+    }
     let ext = if os == Os::Windows { ".exe" } else { "" };
     let mut exe = std::env::temp_dir().join(format!("lychee-{}{}", std::process::id(), ext));
     // `lychee run` of one source file always uses the same path, so the Windows firewall

@@ -1,4 +1,5 @@
-"""Writes src/stubs/crypto.rs: the machine code of the crypto primitives of std.
+"""Writes src/stubs/crypto.rs, for the compiler in Rust, and compiler/crypto_code.lych, for the
+one in Lychee: the machine code of the crypto primitives of std.
 
     python src/stubs/gen.py        (needs rustc for x86-64, used only as an assembler)
 
@@ -851,14 +852,18 @@ fn main() {{ unsafe {{ {dump} }} }}
         subprocess.run(["rustc", "-O", str(t / "a.rs"), "-o", str(exe)], check=True)
         out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
     r = ["//! Written by src/stubs/gen.py; do not edit. Machine code of the crypto primitives, in hex.\n"]
+    # A Lychee const is one literal, which may span lines; `xm_hex` skips the line breaks.
+    ly = ["// Written by src/stubs/gen.py; do not edit. Machine code of the crypto primitives, in hex."]
     for line in out.splitlines():
         n, h = line.split()
         r.append(f"/// {DOC[n]}")
         r.append(f"pub const {n.upper()}: &str = concat!(")
         r += [f'    "{h[i:i + 128]}",' for i in range(0, len(h), 128)]
         r.append(");\n")
+        ly += ["", f"// {DOC[n]}", f'const XC_{n.upper()} = "' + "\n".join(h[i:i + 128] for i in range(0, len(h), 128)) + '"']
         print(n, len(h) // 2, "bytes")
     (HERE / "crypto.rs").write_text("\n".join(r), encoding="utf-8", newline="\n")
+    (HERE.parent.parent / "compiler" / "crypto_code.lych").write_text("\n".join(ly) + "\n", encoding="utf-8", newline="\n")
 
 
 main()

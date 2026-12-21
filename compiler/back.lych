@@ -21,7 +21,7 @@ fn bk_is_stub(name str, linux bool) bool {
 	// A generic stub has the same code for every instance.
 	at := find(name, "[")
 	if at >= 0 { name = name[..at] }
-	if contains(["__setgb", "__gsize", "__xchg", "__cas", "__xadd", "__pause", "__guard", "__unwind", "__sp", "__pc", "__code_start", "__trace_table", "__stop_word", "__cpu_crypto", "__aes_ctr_hw", "__ghash_hw", "__sha256_hw", "__chacha_hw", "__poly_hw"], name) { return true }
+	if contains(["__setgb", "__gsize", "__xchg", "__cas", "__xadd", "__pause", "__guard", "__unwind", "__sp", "__pc", "__code_start", "__trace_table", "__stop_word", "__cpu_crypto", "__aes_ctr_hw", "__ghash_hw", "__sha256_hw", "__chacha_hw", "__poly_hw", "__mont_mul", "__mod_add", "__mod_sub", "__x25519", "__sha512_blocks"], name) { return true }
 	if linux { return contains(["__sigreturn", "__clone", "__exit_thread"], name) }
 	return contains(["__stack_limit", "__set_stack_limit"], name)
 }
@@ -98,9 +98,11 @@ fn bk_homes(a RaAlloc) str {
 	return "; homes: ${join(parts, " ")}\n; stack slots: ${a.nslots}\n"
 }
 
-// The functions that are kept, as `LYCHEE_IR='*'` prints them.
-fn bk_text(p BkProg, homes []?RaAlloc) str {
+// The functions that are kept, as `LYCHEE_IR='*'` prints them. `code` has the machine code of
+// each in hexadecimal, or nothing to leave it out.
+fn bk_text(p BkProg, homes []?RaAlloc, code []str) str {
 	out := make([]byte, 0)
+	n := 0
 	for i, of in p.funcs {
 		if f := of {
 			if !p.keep[i] { continue }
@@ -111,6 +113,8 @@ fn bk_text(p BkProg, homes []?RaAlloc) str {
 				push(out, bk_homes(a))
 				push(out, "\n")
 			}
+			if n < len(code) { push(out, "; code: ${code[n]}\n\n") }
+			n += 1
 		}
 	}
 	return str(out)
