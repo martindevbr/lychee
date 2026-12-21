@@ -908,7 +908,7 @@ The items below are what is still missing.
 - **Crashes:** one failing request must not stop the server (item 5.3).
 - **Map hashing:** done after 0.11. Every hash mixes in a number that differs in each run and each thread (clock, heap and stack addresses), and text is hashed a word at a time. It is not SipHash: it stops keys prepared in advance, not an attacker who can time many requests against one process.
 - **Leaks:** cycles must not leak memory in long-running servers (item 3.2).
-- **Regex:** `std/regex` must run in linear time (no catastrophic backtracking). Verify and document this.
+- **Regex:** verified after 0.11. One search takes time in line with the text on `(a*)*b`, `(a|aa)+$`, `(a+)+$`, `(.*)*x` and twenty more (`tests/tools/regex_linear.py`: 3 to 10 ms for 100,000 bytes). Still quadratic: `regex_find_all` when each of n matches reads to the end of the text (`a*b|a` on a run of `a`), and a pattern that grows with the text, which the limit of 100,000 instructions refuses.
 - **Requests:** done for size (head, header count, body) and, where a worker serves one connection (Windows), for silent clients. Missing: an idle and slow-request timeout in the Linux event loop, and a cap on connections per client address. `password_check` refuses hashes that ask for more than ln=20, r=32 or p=16, so stored text cannot make a login take minutes.
 
 ### 19.8 Capabilities and least privilege (P2, L)

@@ -313,6 +313,8 @@ Nothing was found in the optimizer: 110,000 random programs and 100,000 random e
 | s = s + x 20k | 39 ms | 38 ms |
 | interpolate 1M | 167 ms | 103 ms |
 
+**The standard modules** went through the same treatment, one script each. std/time, std/encoding, std/csv, std/url and the digests agreed with Python except for six bugs (two in dates at the ends of the int range, two in the regex parser, two in URLs). std/regex is a Pike machine, so one search is linear in the text; it was measured on 24 patterns built to defeat backtracking, and made about 3 times faster by giving a search one working memory and by skipping to the bytes a match can start with. Where a loop's body can match nothing, as in `(a*)*`, it gives a correct leftmost match that is not always the one Python or JavaScript pick (229 of 131,392 pairs); following either exactly would mean splitting states, and the difference is documented instead.
+
 **Not done.** Substrings that share the text they come from: `split` still allocates each piece, and that is most of what separates `words` from C. Removal of bounds checks. One lookup instead of two for `m[k] = (m[k] or 0) + 1`. Float arithmetic in SSE registers, which is what std/math now waits for.
 
 ## Sources

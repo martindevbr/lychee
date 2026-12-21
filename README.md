@@ -109,7 +109,7 @@ Where Lychee stands against other languages, updated at each version. This table
 | Rows with an indexed field, inserted in one transaction | 0.58 s | 0.48 s | not measured | 1.2 times slower |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
-| Language tests passing | 360 on each system (335 language and library, 25 of the compiler in Lychee) | | | |
+| Language tests passing | 411 on each system (386 language and library, 25 of the compiler in Lychee) | | | |
 | Compiler written in Lychee itself | lexer, parser, formatter and type checker (10,000 lines); code generator still in Rust | | | **goal not met** |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop. The database figures are medians of three runs on a laptop that was busy with other work; [Database](#database) has the details.
@@ -696,6 +696,7 @@ python docs/problems/run.py                  ten problems in Lychee and Python: 
 
 `find rare` looks 40 times for a 23-byte pattern that is not in 7 MB of text, `find near miss` is a pattern whose first 15 bytes match everywhere, `map delete` removes every second key of 20,000, `str(float)` prints floats of 16 and 17 digits (which the old code cut to six decimals). `parse_float` is slower than before on such text because it now rounds correctly; on short numbers it is the same.
 
+- **Standard modules.** Seven more scripts (`tests/tools/diff_time.py` and the others of that name) compare std/time, std/encoding, std/hash, std/crypto, std/csv, std/url, std/template and std/regex with Python on a million cases in all. They found six bugs, listed in the changelog. `tests/tools/regex_linear.py` times one search on patterns that defeat backtracking engines: `(a*)*b`, `(a|aa)+$`, `(a+)+$` and `(.*)*x` take 3 to 4 ms on 100,000 bytes and ten times less on 10,000. The regex engine is about 3 times faster than in 0.11, `hex_encode` and `base64_encode` 5 to 9 times, RSA-2048 verification 3 times (27 to 9 ms for 50).
 - **Ten problems** (primes, gcd and fractions, Fibonacci with big values, matrices, binary search, sorting with ties, n-queens, knapsack, Dijkstra, modular arithmetic), each solved in both languages with the same output: 5,554 tokens in Lychee against 4,739 in Python, and 0.22 s against 2.7 s for all ten. Lychee is shorter or equal on two of the ten. The rest of the difference is named in [docs/problems/README.md](docs/problems/README.md).
 
 ### Database
