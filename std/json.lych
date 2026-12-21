@@ -1110,6 +1110,30 @@ fn __json_put_float(buf []byte, x float) {
 		push(buf, __itoa(int(x)))
 		return
 	}
+	// Few decimals, like prices: the fewest decimals d for which m / 10^d gives back x, with
+	// both exact as floats, so the division is correctly rounded.
+	if x >= 0.000001 && x < 1000000000000000.0 {
+		p := 1.0
+		for d in 1..17 {
+			p = p * 10.0
+			y := x * p
+			if y >= 9007199254740992.0 { break }
+			m := int(y + 0.5)
+			if float(m) / p == x {
+				s := __itoa(m)
+				if len(s) <= d {
+					push(buf, "0.")
+					for i in len(s)..d { append(buf, '0') }
+					push(buf, s)
+				} else {
+					push(buf, s[..len(s) - d])
+					append(buf, '.')
+					push(buf, s[len(s) - d..])
+				}
+				return
+			}
+		}
+	}
 	bits := __json_bits(x)
 	be := (bits >> 52) & 2047
 	f := bits & 4503599627370495
