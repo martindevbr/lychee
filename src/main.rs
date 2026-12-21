@@ -563,13 +563,22 @@ fn make_executable(_: &Path) {}
 
 /// Writes the program to a temporary file and runs it. A Linux program on a Windows host
 /// runs inside WSL, in the distribution named by LYCHEE_WSL_DISTRO (default: parrot).
-fn run_exe(bytes: &[u8], args: &[String], os: Os) -> i32 {
+fn run_exe(bytes: &[u8], args: &[String], os: Os, loopback: bool, stable: Option<u64>) -> i32 {
     if os == Os::Windows && HOST != Os::Windows {
         eprintln!("lychee: a Windows program cannot run on this system; use `lychee build --target windows` and copy the file");
         return 1;
     }
-    let name = format!("lychee-{}{}", std::process::id(), if os == Os::Windows { ".exe" } else { "" });
-    let exe = std::env::temp_dir().join(name);
+    let ext = if os == Os::Windows { ".exe" } else { "" };
+    let mut exe = std::env::temp_dir().join(format!("lychee-{}{}", std::process::id(), ext));
+    // `lychee run` of one source file always uses the same path, so the Windows firewall
+    // asks about a server once and remembers the answer. A second run at the same time
+    // finds the file in use and takes the name with the process id.
+    if let Some(key) = stable {
+        let fixed = std::env::temp_dir().join(format!("lychee-run-{:016x}{}", key, ext));
+        if std::fs::write(&fixed, bytes).is_ok() {
+            exe = fixed;
+        }
+    }
     if let Err(e) = std::fs::write(&exe, bytes) {
         eprintln!("lychee: cannot write {}: {}", exe.display(), e);
         return 1;
@@ -583,6 +592,10 @@ fn run_exe(bytes: &[u8], args: &[String], os: Os) -> i32 {
         c.args(["-d", distro.as_str(), "--exec", wsl_path(&exe).as_str()]);
         c
     };
+    if loopback && std::env::var_os("LYCHEE_HOST").is_none() {
+        // Test servers listen on this machine only, so the system firewall never asks.
+        cmd.env("LYCHEE_HOST", "127.0.0.1");
+    }
     let status = cmd.args(args).status();
     let _ = std::fs::remove_file(&exe);
     match status {
@@ -668,7 +681,7 @@ fn main() {
                 Ok(bytes) => {
                     if cmd == "check" {
                         println!("ok");
-                    } else if run_exe(&bytes, &[], os) != 0 {
+                    } else if run_exe(&bytes, &[], os, true, None) != 0 {
                         failed = true;
                     }
                 }
@@ -710,7 +723,15 @@ fn main() {
             println!("{} ({} bytes)", out.display().to_string().replace('\\', "/"), bytes.len());
         }
         _ => {
-            let code = run_exe(&bytes, &args[2..], os);
+            let stable = if cmd == "run" {
+                use std::hash::{Hash, Hasher};
+                let mut h = std::collections::hash_map::DefaultHasher::new();
+                std::fs::canonicalize(&file).unwrap_or_else(|_| PathBuf::from(&file)).hash(&mut h);
+                Some(h.finish())
+            } else {
+                None
+            };
+            let code = run_exe(&bytes, &args[2..], os, cmd == "test", stable);
             std::process::exit(code);
         }
     }

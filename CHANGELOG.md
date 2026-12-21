@@ -2,8 +2,15 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `Cargo.toml`.
 
+## Unreleased
+
+- Windows: a second stack overflow in an `http_serve` handler on the same worker could end the server process. After a recovered overflow the stack is reset as the C runtime's `_resetstkoflw` does, so every later overflow has the room of the first one. Building the trace of a stack overflow takes about 15 ms instead of about 100 ms.
+- The HTTP client gives a kept connection the time limit of the request that uses it, not the one it was opened with, and no longer sends a request again after its time limit ran out.
+- Windows: `kill` returns once every process of the started command has ended, so their files can be deleted right away.
+
 ## 0.11.0 (2026-12-21)
 
+- Servers started by `lychee test` listen on 127.0.0.1 only, so the system firewall does not ask about them; `LYCHEE_HOST` sets the address a server listens on. `lychee run` uses one executable path per source file, so the Windows firewall asks about a server once.
 - Releases: tagged versions are built by GitHub Actions for Windows and Linux (x86-64), with SHA-256 sums.
 - Install scripts: `install.ps1` for Windows (no administrator rights) and `install.sh` for Linux, both checking the SHA-256 sum.
 - `lychee upgrade` replaces the compiler with the latest release, after checking its sum.
