@@ -384,16 +384,7 @@ test "form fields as a struct" {
 	r.body = "age=many"
 	assert (web_form[Signup](web(r, w)) catch e { Signup{name: "failed"} }).name == "failed"
 	r.headers["content-type"] = "multipart/form-data; boundary=x7"
-	r.body = "--x7
-Content-Disposition: form-data; name=\"name\"
-
-Cy
---x7
-Content-Disposition: form-data; name=\"age\"
-
-9
---x7--
-"
+	r.body = "--x7\r\nContent-Disposition: form-data; name=\"name\"\r\n\r\nCy\r\n--x7\r\nContent-Disposition: form-data; name=\"age\"\r\n\r\n9\r\n--x7--\r\n"
 	s = web_form[Signup](web(r, w)) catch e { Signup{} }
 	assert s.name == "Cy" && s.age == 9
 }
