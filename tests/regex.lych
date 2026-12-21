@@ -346,6 +346,45 @@ test "braces that are not quantifiers are literals" {
 	assert found("a{1", "a{1") == "a{1"
 	assert found("}", "a}") == "}"
 	assert found("a{2}}", "aa}") == "aa}"
+	assert found("{", "a{") == "{"
+	assert found("{a}", "{a}") == "{a}"
+	assert found("(?:{,2})", "{,2}") == "{,2}"
+}
+
+test "a valid {n} with nothing to repeat is an error, as * is" {
+	assert compile_error("{2}") == "regex: nothing to repeat at position 0"
+	assert compile_error("a{2}{3}") == "regex: nothing to repeat at position 4"
+	assert compile_error("x*{2}") == "regex: nothing to repeat at position 2"
+	assert compile_error("a|{1,2}") == "regex: nothing to repeat at position 2"
+	assert compile_error("({2,})") == "regex: nothing to repeat at position 1"
+	assert compile_error("a{2}?{3}") == "regex: nothing to repeat at position 5"
+}
+
+test "a group holding only an anchor can be repeated" {
+	assert compile_error("(?:^)*a") == ""
+	assert found("(?:^)+a", "ba a") == "<none>"
+	assert found("(?:^)+a", "ab") == "a"
+	assert found("(?:^){2}a", "ab") == "a"
+	assert found("a(?:$){0,}?", "ba") == "a"
+	assert found("(^)*a", "ba") == "a"
+	assert found("(?:$)+", "ab") == ""
+	assert fm(re("(?:$)+"), "ab").start == 2
+	assert compile_error("^*") == "regex: nothing to repeat at position 1"
+}
+
+// Where the body of a loop can match nothing, engines differ on which match they take.
+// These hold in all of them.
+test "loops whose body can match nothing" {
+	assert found("(?:|a)+b", "aab") == "aab"
+	assert found("(a|)+", "aa") == "aa"
+	assert found("(?:a??|b)+c", "abbc") == "abbc"
+	assert found("(a*)*b", "aab") == "aab"
+	assert found("(?:a?)*?b", "aab") == "aab"
+	m := fm(re("(a*)*"), "b")
+	assert m.start == 0 && m.end == 0 && m.groups == [""]
+	assert fm(re("(a??)+c"), "xaac").start == 1
+	assert !regex_match(re("(?:a?|b??)*c"), repeat("ab", 5000))
+	assert regex_match(re("^(?:a?|b??)*$"), repeat("ab", 5000))
 }
 
 test "nesting and program size limits" {

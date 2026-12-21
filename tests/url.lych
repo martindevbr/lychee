@@ -155,6 +155,31 @@ test "round trips" {
 	assert url_text(url_parse("http://h/x?#")?) == "http://h/x"
 }
 
+test "a file URL without // keeps its path" {
+	// Writing file://a/b for file:a/b would turn the first part of the path into a host.
+	assert url_text(url_parse("file:a/b")?) == "file:a/b"
+	assert url_text(url_parse("file:+/a-b.c:8080/x")?) == "file:+/a-b.c:8080/x"
+	assert url_parse(url_text(url_parse("file:a/b")?))?.path == "a/b"
+	assert url_parse(url_text(url_parse("file:a/b")?))?.host == ""
+	assert url_text(url_parse("file:///etc/hosts")?) == "file:///etc/hosts"
+	assert url_text(url_parse("file:/etc/hosts")?) == "file:///etc/hosts"
+	assert url_text(url_parse("file://")?) == "file://"
+	assert url_text(url_parse("file://server/share")?) == "file://server/share"
+}
+
+test "an IPv6 host holds only the characters of an address" {
+	assert parse_error("http://[200-db8::1]/") == "url: invalid host at position 7"
+	assert parse_error("http://[\\::1]:80/") == "url: invalid host at position 7"
+	assert parse_error("http://[a b]/") == "url: invalid character at position 9"
+	assert parse_error("http://[example.com]/") == "url: invalid host at position 7"
+	assert parse_error("http://[1234]/") == "url: invalid host at position 7"
+	assert parse_error("http://[::g]/") == "url: invalid host at position 7"
+	assert url_parse("http://[::1]/")?.host == "[::1]"
+	assert url_parse("http://[2001:DB8::ff]:8080/")?.host == "[2001:DB8::ff]"
+	assert url_parse("http://[::ffff:192.0.2.1]/")?.host == "[::ffff:192.0.2.1]"
+	assert url_parse("http://[fe80::1%25eth0]/")?.host == "[fe80::1%25eth0]"
+}
+
 test "percent encoding" {
 	assert url_encode("") == ""
 	assert url_encode("abcXYZ019-_.~") == "abcXYZ019-_.~"

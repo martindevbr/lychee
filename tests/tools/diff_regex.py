@@ -17,17 +17,25 @@ What is compared with what:
   - regex_replace and regex_split with the documented rules applied to those
     matches.
 
-Differences by design, counted apart and not failures:
-  - groups inside a loop whose body can match nothing, such as (a*)*: std/regex
-    cuts the empty iteration off and may leave the group unset or holding an
-    earlier iteration;
+Loops whose body can match nothing, such as (a*)* or (?:a??|b)+, are where
+engines disagree on which of the possible matches to take (Python leaves the
+loop after an iteration that used no text, JavaScript refuses that iteration).
+std/regex promises a leftmost match there, not the same one. So for those
+patterns, where Python's answer differs, a weaker thing is checked: each match
+starts where Python's search finds the leftmost start, and the matched text is
+one of the ways the pattern can match at that place. The count is reported.
+
+Other differences by design, counted apart and not failures:
   - patterns Python accepts and std/regex rejects: possessive quantifiers
-    (a*+), {,n};
+    (a*+), a{1001} (the limit is 1000), inline flags, the escapes \\b, \\a
+    and back references;
+  - {,n}, a literal in std/regex and in JavaScript, a quantifier in Python;
   - patterns std/regex accepts and Python rejects: a class escape at the low
-    end of a range ([\\d-a], where the - is then a literal).
+    end of a range ([\\d-a], where the - is then a literal, as in JavaScript).
 Texts never end in a line break, because Python's $ also matches before a
 final one and std/regex's does not.
 """
+import multiprocessing
 import random
 import re
 import warnings
@@ -249,12 +257,100 @@ def by_design(pattern, lychee_ok, python_ok):
             return "possessive quantifier"
         if "{," in pattern:
             return "{,n}"
-        if "\\b" in pattern or "\\1" in pattern:
-            return "\\b or back reference"
+        if re.search(r"\{\d{4,}", pattern):
+            return "repeat count over 1000"
+        if "(?i)" in pattern:
+            return "inline flags"
+        if re.search(r"\\[A-Za-z0-9]", pattern):
+            return "an escape std/regex does not have (\\b, \\1, \\a)"
     if lychee_ok and not python_ok:
+        if "{," in pattern:
+            return "{,n}"
         if "[\\d-" in pattern:
             return "class escape at the low end of a range"
     return None
+
+
+def valid_matches(pat, rx, tb, line):
+    """True when the matches std/regex lists are leftmost and possible for the pattern."""
+    spans = [tuple(int(v) for v in x.split(":")[:2]) for x in line.split(" ")[2][1:-1].split(";") if x]
+    first = line.split(" ")[1]
+    if (first == "-") != (not spans) or (spans and first.split(":")[:2] != [str(spans[0][0]), str(spans[0][1])]):
+        return False
+    if (line.split(" ")[0] == "true") != bool(spans):
+        return False
+    pos = 0
+    for start, end in spans:
+        m = rx.search(tb, pos)
+        if m is None or m.start() != start:
+            return False
+        exact = re.compile(b"(?:" + pat + b")(?=[\\s\\S]{%d}\\Z)" % (len(tb) - end))
+        if exact.match(tb, start) is None:
+            return False
+        pos = end if end > start else end + 1
+    return pos > len(tb) or rx.search(tb, pos) is None
+
+
+def oracle(items):
+    """What Python says for each (pattern, replacement, texts, result lines): None when the
+    pattern does not compile, else (groups, [(expected line, finditer differs, verdict)])."""
+    warnings.simplefilter("ignore")
+    out = []
+    for pat, repl, texts, lines in items:
+        try:
+            rx = re.compile(pat.encode("latin-1"))
+            loop = nullable_loop(pat.encode("latin-1"))
+        except (re.error, RecursionError, OverflowError):
+            out.append(None)
+            continue
+        rows = []
+        for t, line in zip(texts, lines):
+            tb = t.encode("latin-1")
+            native = [(m.start(), m.end()) for m in rx.finditer(tb)]
+            want = want_line(rx, tb, repl.encode("latin-1"))
+            verdict = "same"
+            if line != want:
+                verdict = "other"
+                if loop and line.startswith(("true ", "false ")):
+                    verdict = "valid" if valid_matches(pat.encode("latin-1"), rx, tb, line) else "invalid"
+            rows.append((want, native != [(m.start(), m.end()) for m in all_matches(rx, tb)], verdict))
+        out.append((rx.groups, rows))
+    return out
+
+
+class Oracle:
+    """Runs `oracle` in another process, so that a pattern on which Python's backtracking
+    takes forever can be given up on."""
+
+    def __init__(self):
+        self.pool = multiprocessing.Pool(1)
+        self.slow = 0
+
+    def ask(self, items, timeout):
+        try:
+            return self.pool.apply_async(oracle, (items,)).get(timeout)
+        except multiprocessing.TimeoutError:
+            self.pool.terminate()
+            self.pool = multiprocessing.Pool(1)
+            return None
+
+    def run(self, items):
+        out = []
+        for i in range(0, len(items), 500):
+            chunk = items[i:i + 500]
+            res = self.ask(chunk, 30)
+            if res is None:
+                res = []
+                for it in chunk:
+                    one = self.ask([it], 3)
+                    if one is None:
+                        self.slow += 1
+                        res.append("slow")
+                    else:
+                        res.append(one[0])
+            out += res
+        self.pool.terminate()
+        return out
 
 
 def main():
@@ -273,63 +369,64 @@ def main():
         kinds.append("soup")
 
     lines = []
-    cases = []
+    items = []
     for pat in pats:
         repl = rng.choice(REPLS)
         texts = [text_of(rng) for _ in range(4)]
+        items.append((pat, repl, texts))
         lines.append("P %s %s" % (lychdiff.hx(pat), lychdiff.hx(repl)))
-        cases.append((pat, repl, None))
         for t in texts:
             lines.append("T " + lychdiff.hx(t))
-            cases.append((pat, repl, t))
     got = lychdiff.run_lychee(args.lychee, "regex", PROGRAM, lines)
     assert len(got) == len(lines), "result lines"
+    judge = Oracle()
+    it = iter(got)
+    asked = []
+    heads = []
+    for pat, repl, texts in items:
+        heads.append(next(it))
+        asked.append((pat, repl, texts, [next(it) for _ in texts]))
+    answers = judge.run(asked)
 
     design = {}
     errors = {}
-    group_only = 0
+    loops = 0
     finditer_differs = 0
     compared = 0
-    rx = None
-    lychee_ok = False
-    loop = False
-    for (pat, repl, text), g in zip(cases, got):
-        if text is None:
-            try:
-                rx = re.compile(pat.encode("latin-1"))
-                loop = nullable_loop(pat.encode("latin-1"))
-            except (re.error, RecursionError, OverflowError):
-                rx = None
-            lychee_ok = g.startswith("ok")
-            if not lychee_ok:
-                msg = g[2:].split(" at position")[0]
-                errors[msg] = errors.get(msg, 0) + 1
-            if lychee_ok != (rx is not None):
-                why = by_design(pat, lychee_ok, rx is not None)
-                if why:
-                    design[why] = design.get(why, 0) + 1
-                else:
-                    rep.check("which patterns compile", repr(pat), g, "ok" if rx else "an error")
-            elif lychee_ok:
-                rep.check("number of groups", repr(pat), g, "ok %d" % rx.groups)
+    for (pat, repl, texts, rows), g, ans in zip(asked, heads, answers):
+        lychee_ok = g.startswith("ok")
+        if not lychee_ok:
+            msg = g[2:].split(" at position")[0]
+            errors[msg] = errors.get(msg, 0) + 1
+        if ans == "slow":
             continue
-        if rx is None or not lychee_ok:
+        if lychee_ok != (ans is not None):
+            why = by_design(pat, lychee_ok, ans is not None)
+            if why:
+                design[why] = design.get(why, 0) + 1
+            else:
+                rep.check("which patterns compile", repr(pat), g, "ok" if ans else "an error")
             continue
-        if "{," in pat:
+        if not lychee_ok or "{," in pat:
             continue
-        tb = text.encode("latin-1")
-        w = want_line(rx, tb, repl.encode("latin-1"))
-        compared += 1
-        if g != w and loop and spans_only(g) == spans_only(w):
-            group_only += 1
-            rep.total += 1
-            continue
-        rep.check("match, find, find_all, replace, split", "pattern %r text %r replacement %r" % (pat, text, repl), g, w)
-        native = [(m.start(), m.end()) for m in rx.finditer(tb)]
-        if native != [(m.start(), m.end()) for m in all_matches(rx, tb)]:
-            finditer_differs += 1
+        groups, wants = ans
+        rep.check("number of groups", repr(pat), g, "ok %d" % groups)
+        for text, g, (w, differs, verdict) in zip(texts, rows, wants):
+            compared += 1
+            case = "pattern %r text %r replacement %r" % (pat, text, repl)
+            if verdict == "valid":
+                loops += 1
+                rep.total += 1
+            elif verdict == "invalid":
+                rep.check("a loop that can match nothing: leftmost and possible matches", case, g, "another match is fine, this one is not: Python gives " + w)
+            else:
+                rep.check("match, find, find_all, replace, split", case, g, w)
+            if differs:
+                finditer_differs += 1
+    if judge.slow:
+        rep.note("%d patterns skipped: Python's backtracking did not finish them in 3 seconds" % judge.slow)
     rep.note("%d patterns (%d from the grammar, %d token soups), %d pattern and text pairs compared" % (len(pats), kinds.count("grammar"), kinds.count("soup"), compared))
-    rep.note("%d pairs differ only in the groups of a loop that can match nothing (by design)" % group_only)
+    rep.note("%d pairs with a loop that can match nothing where Python takes another match: checked to be leftmost and possible (by design)" % loops)
     rep.note("%d pairs where Python's finditer gives other matches after an empty match (by design)" % finditer_differs)
     for why, c in sorted(design.items()):
         rep.note("%d patterns accepted by one side only, by design: %s" % (c, why))

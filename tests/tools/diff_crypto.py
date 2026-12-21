@@ -405,13 +405,16 @@ def is_prime(n, rng):
 
 
 def rsa_key(bits, e, rng):
+    def prime(nbits):
+        while True:
+            x = rng.getrandbits(nbits) | (3 << (nbits - 2)) | 1
+            if (x - 1) % e and is_prime(x, rng):
+                return x
+
     while True:
-        pb = bits // 2
-        p = rng.getrandbits(pb) | (1 << (pb - 1)) | 1
-        q = rng.getrandbits(bits - pb) | (1 << (bits - pb - 1)) | 1
-        if p == q or (p - 1) % e == 0 or (q - 1) % e == 0 or (p * q).bit_length() != bits:
-            continue
-        if is_prime(p, rng) and is_prime(q, rng):
+        p = prime(bits // 2)
+        q = prime(bits - bits // 2)
+        if p != q and (p * q).bit_length() == bits:
             return p * q, pow(e, -1, (p - 1) * (q - 1))
 
 
@@ -648,8 +651,10 @@ def main():
             ev = rng.choice(digests) if i % 5 else rng.randrange(top)
             pt = ec_mul(c, kk, g)
             r = pt[0] % q
+            if r == 0:
+                continue
             dpriv = (kk * s - ev) * pow(r, -1, q) % q
-            if r == 0 or dpriv == 0:
+            if dpriv == 0:
                 continue
             pub = ec_mul(c, dpriv, g)
             key = b"" + pub[0].to_bytes(size, "big") + pub[1].to_bytes(size, "big")

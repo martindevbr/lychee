@@ -4,7 +4,8 @@
 // simulation: all threads advance together one byte at a time, kept in priority order, so
 // the time is at most (text length * program size) and the result is the one a backtracking
 // engine would give (leftmost start, greedy and lazy quantifiers and alternation order
-// respected). Byte oriented. See docs/MODULES.md for the syntax.
+// respected), except in loops whose body can match nothing, where engines differ among
+// themselves. Byte oriented. See docs/MODULES.md for the syntax.
 
 struct Regex {
 	pattern str
@@ -234,6 +235,8 @@ fn __rx_parse_atom(p RxParse, depth int) !RxNode {
 		if p.at >= len(p.pat) || p.pat[p.at] != ')' { fail __rx_err(pos, "missing ) for the group opened") }
 		p.at += 1
 		if capture { return RxGroup(inner, idx) }
+		// (?:^) is a group: unlike a bare ^ it may be repeated, as (^) may.
+		if !__rx_repeatable(inner) { return RxCat([inner]) }
 		return inner
 	}
 	if c == '[' {
@@ -254,6 +257,8 @@ fn __rx_parse_atom(p RxParse, depth int) !RxNode {
 	}
 	if c == '\\' { return __rx_parse_escape(p) }
 	if c == '*' || c == '+' || c == '?' { fail __rx_err(pos, "nothing to repeat") }
+	// A valid {n} where there is nothing before it, or right after another quantifier.
+	if c == '{' && len(__rx_brace(p)) > 0 { fail __rx_err(pos, "nothing to repeat") }
 	p.at += 1
 	return RxChar(c)
 }
