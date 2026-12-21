@@ -54,7 +54,8 @@ Where Lychee stands against other languages, updated at each version. This table
 | HTTP server, same, Linux (WSL 2) | 81k to 92k requests/s | 1.4k | 75k to 81k | ahead of Rust, load generator is the limit |
 | CPU-parallel (primes, 12 threads) | 0.24 s | not measured | 0.25 s | same as Rust |
 | Build of a small program | 0.05 to 0.2 s | none | 0.4 s | faster than Rust |
-| Hello world executable | 5.5 KB | none | 130 KB | 24 times smaller than Rust |
+| Hello world executable | 16 KB | none | 130 KB | 8 times smaller than Rust; 5.5 KB before stack traces and overflow reports |
+| Safety cost: overflow checks on `+ - *` | 0 to 1% on four benchmarks, 3 to 4% on calls and arithmetic | | | Rust release builds do not check; **goal of under 2% not met on one program** |
 | **Network** | | | | |
 | HTTP GET on a kept local connection | 60 us | 290 us | 53 us | 1.1 times the Rust time, 5 times faster than Python |
 | HTTPS handshake, Linux, local server | 6.6 ms | 2.3 ms | not measured | 3 times the Python (OpenSSL) time, **behind** |
@@ -67,7 +68,7 @@ Where Lychee stands against other languages, updated at each version. This table
 | Rows with an indexed field, inserted in one transaction | 0.58 s | 0.48 s | not measured | 1.2 times slower |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
-| Language tests passing | 283 on each system (259 language and library, 24 of the compiler in Lychee) | | | |
+| Language tests passing | 293 on each system (269 language and library, 24 of the compiler in Lychee) | | | |
 | Compiler written in Lychee itself | lexer, parser, formatter and type checker (8,500 lines); code generator still in Rust | | | **goal not met** |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop. The database figures are medians of three runs on a laptop that was busy with other work; [Database](#database) has the details.
@@ -436,9 +437,23 @@ Four programs, each also written in Rust and built with `rustc -C opt-level=3`. 
 | | Lychee | Rust |
 |---|---|---|
 | Build of a small program | about 0.05 to 0.2 s | about 0.4 s |
-| Hello world executable, Windows | 5.5 KB | 130 KB |
-| Hello world executable, Linux | 4.6 KB | not measured |
-| Guestbook web application | 27 KB | not written |
+| Hello world executable, Windows | 16 KB | 130 KB |
+| Hello world executable, Linux | 15 KB | not measured |
+| Guestbook web application | 44 KB | not written |
+
+The executables grew after 0.10 (5.5 KB, 4.6 KB and 27 KB before) with the stack trace table, the code that prints traces, and the handlers for stack overflow and stop requests.
+
+**Safety cost.** Integer overflow stops the program (after 0.10). The same compiler built each program with the checks and without them (`LYCHEE_OVF=0`), and both were timed interleaved, pinned to one core, 31 runs each:
+
+| Program | Without checks | With checks | Cost |
+|---|---|---|---|
+| `numbers` | 172 ms | 179 ms | +3 to +4% |
+| `trees` | 80 ms | 83 ms | 0 to +2% |
+| `words` | 131 ms | 130 ms | none visible |
+| `pipeline` | 195 ms | 197 ms | +1% |
+| `crypto` (std/crypto, mostly unchecked internals) | 278 ms | 279 ms | +0.5% |
+
+Medians in wall time; the counts of processor cycles gave the same picture (+3.1%, 0, -1.3%, +0.8%, +0.7%). The range pass removes most checks: loop counters, indexes below a length, bytes, masks. What is left in `numbers` is `fib(n - 1) + fib(n - 2)`, an addition of two call results that nothing can bound, one `jo` per call, and `total += x` in the summing loop. Against the compiler before this work, which also lacked the stack traces, the five programs moved by -0.5% to +3.7%, and the HTTP server benchmark measured 211k to 214k requests/s against 213k to 222k, within its noise.
 
 These are three small programs on one laptop. They show where the compiler stands, not how every program will behave.
 
@@ -544,6 +559,8 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Fallible functions with `?`, `or`, `catch`, `fail` | Working |
 | String interpolation, slicing, core string library | Working |
 | Bounds checks, division checks, located runtime traps | Working |
+| Integer overflow checks with `wrapping_add`, `wrapping_sub`, `wrapping_mul`; stack traces on every runtime error; a reported stack overflow | Working, covered by [tests/errors.lych](tests/errors.lych) on both systems |
+| `http_serve`: a runtime error answers 500 and the server goes on; `stopping()` and a graceful stop on Ctrl+C or SIGTERM | Working, covered by [tests/http_serve.lych](tests/http_serve.lych) (the signal test on Linux) |
 | Test blocks and `lychee test` | Working |
 | Diagnostics with fix hints, JSON output | Working |
 | Language server (`lychee lsp`): errors as you type, hover, definition, completion, signature help, outline, references, rename, quick fixes | Working, covered by [tests/lsp](tests/lsp) |
@@ -574,7 +591,9 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **Not faster than Rust in general.** Of four measured programs it is faster on two, takes 1.25 times as long on the one that is all calls and arithmetic, and 2.3 times as long on the pipeline of function literals. There is no loop optimization, no vectorization and no removal of bounds checks.
 - **Not shown to be cheaper than Python for a model.** Programs are about 25% shorter and failed runs are fewer, but the session total reported by the harness is about 8% higher, as measured above.
 - **Threads share nothing, on purpose.** Values cross threads only as copies, which costs time proportional to their size; a value with a cycle cannot be sent, two references to one list inside a value arrive as two lists, and a function literal that captures values cannot go to another thread. Channels have no capacity limit, there is no `select` over several channels and no timeout on `recv`. Starting a thread costs a system thread and a heap of its own.
-- **`http_serve` handlers run on many threads**, and on Linux many connections share one worker: a handler that is slow delays the other connections of its worker. State that handlers share must live in a thread of its own, reached through a channel.
+- **`http_serve` handlers run on many threads**, and on Linux many connections share one worker: a handler that is slow delays the other connections of its worker. State that handlers share must live in a thread of its own, reached through a channel. A runtime error in a handler answers 500, but what the handler had allocated is abandoned, not freed (a worker that has abandoned too much is replaced, which bounds the memory); the blocking API (`http_accept`, `http_read`) has no such protection.
+- **Overflow checks cost something on arithmetic between call results**: 3 to 4% on the calls-and-arithmetic benchmark. The internal functions of the standard library (names starting with `__`) are not checked. A stack trace names an inlined function by its caller, with the inlined line, and a recursion expanded into itself shows one frame for two levels.
+- **`stopping()` is polled**: there is no way to block until a stop request arrives, and the first call is what takes Ctrl+C over from the system.
 - **Function literals copy what they capture.** A captured variable cannot be assigned inside the literal or after it (keep changing state in a struct field or a list). A literal that captures allocates one object each time it is created. A literal cannot call itself, and a call result cannot be called directly (`f(x)(y)`); store it in a variable first.
 - **Generic bodies are checked per use.** The body of a generic function is checked for each set of types it is called with, so a function that is never called is checked only in its signature, and an error can appear when a new type is used. There are no interfaces or declared constraints. Each instance is a copy of the code.
 - **Sorting with a comparison is slower than in Rust on lists of structs**, because structs are references and the comparison reads each one from memory; `sort_by` with a key is the fast way.
