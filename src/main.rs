@@ -286,7 +286,7 @@ fn entry_source(l: &Loader, mode: Mode) -> Result<String, Diag> {
 
 fn entry_main(l: &Loader, mode: Mode) -> Result<String, Diag> {
     if mode == Mode::Test {
-        let mut s = String::from("fn __entry() {\n\t__memcheck = 1\n\tfailed := 0\n");
+        let mut s = String::from("fn __entry() {\n\t__os_guard(true)\n\t__memcheck = 1\n\tfailed := 0\n");
         for (i, name) in l.tests.iter().enumerate() {
             s.push_str(&format!("\t__test_{}() catch e {{\n\t\tfailed += 1\n\t\tprintln(\"FAIL {}: ${{e}}\")\n\t}}\n", i, escape_source(name)));
         }
@@ -314,9 +314,9 @@ fn entry_main(l: &Loader, mode: Mode) -> Result<String, Diag> {
         return Err(Diag::new(main.pos, "E040", "main takes no parameters and returns nothing", "write `fn main() { ... }` or `fn main() ! { ... }`"));
     }
     Ok(if main.fallible {
-        "fn __entry() {\n\tmain() catch e {\n\t\t__eprint(\"error: ${e}\\n\")\n\t\texit(1)\n\t}\n\texit(0)\n}\n".to_string()
+        "fn __entry() {\n\t__os_guard(true)\n\tmain() catch e {\n\t\t__eprint(\"error: ${e}\\n\")\n\t\texit(1)\n\t}\n\texit(0)\n}\n".to_string()
     } else {
-        "fn __entry() {\n\tmain()\n\texit(0)\n}\n".to_string()
+        "fn __entry() {\n\t__os_guard(true)\n\tmain()\n\texit(0)\n}\n".to_string()
     })
 }
 

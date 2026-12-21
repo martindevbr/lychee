@@ -130,6 +130,11 @@ fn __rawfree(p int) {
 // that already exists. The compiler relies on it (`mutator` in src/lower.rs) to keep the
 // length and the buffer of a `for` loop in registers when the body can reach none of them.
 
+// Address of word i of the block at p.
+fn __word(p int, i int) int {
+	return p + i * 8
+}
+
 // Address of the elements of the list or string at p.
 fn __buf(p int) int {
 	return __ld(p + 16)
@@ -228,15 +233,273 @@ fn exit(code int) {
 	__os_exit(code)
 }
 
+// + - * on int stop the program on overflow. These wrap around instead, for hashes,
+// random numbers and checksums.
+fn wrapping_add(a int, b int) int {
+	return __wadd(a, b)
+}
+
+fn wrapping_sub(a int, b int) int {
+	return __wsub(a, b)
+}
+
+fn wrapping_mul(a int, b int) int {
+	return __wmul(a, b)
+}
+
+// LYCHEE_OVF=log builds call this at each overflow instead of stopping.
+fn __ovf_note(where str) {
+	__eprint("overflow at ${where}
+")
+}
+
 fn __trap(msg str, where str) {
-	__eprint("trap: ${msg} at ${where}\n")
+	// Under a recover point the report goes straight to __gerr, so that no local of this
+	// frame, which __unwind abandons, holds a reference to it.
+	if __grec != 0 {
+		__gerr = "trap: ${msg} at ${where}\n${__trace(__sp(), __pc(), false)}"
+		__unwind(__grec)
+	}
+	__eprint("trap: ${msg} at ${where}\n${__trace(__sp(), __pc(), false)}")
 	__os_exit(2)
+}
+
+// ---- recover points ----
+// __try(f, a) runs f(a) and returns "". When a runtime error stops f (an index, a division,
+// an overflow, a missing map key, an assert, a stack overflow), its report comes back
+// instead and the program goes on: __trap and __fault jump back with __unwind, which
+// restores the stack pointer and the registers that __guard saved. The objects that the
+// abandoned frames held are not freed. http_serve runs each request this way.
+
+global __grec int
+global __gerr ?str
+global __gso int
+
+// Machine code from the compiler (stub_code in src/x64.rs), the same for every T.
+fn __guard[T](rec int, f fn(T) int, a T) int { return 0 }
+fn __unwind(rec int) { }
+
+fn __try[T](f fn(T) int, a T) str {
+	rec := __raw(16)
+	prev := __grec
+	__grec = rec
+	__guard(rec, f, a)
+	__grec = prev
+	failed := __ld(rec + 8) != 0
+	__rawfree(rec)
+	if !failed { return "" }
+	if __gso != 0 {
+		__gso = 0
+		__os_restack()
+	}
+	e := __gerr or "runtime error"
+	__gerr = none
+	return e
+}
+
+// A stack overflow, or a read or write of memory that does not exist, reported by the
+// system layer (__os_fault) with the stack pointer and the instruction that faulted.
+fn __fault(what str, sp int, pc int) {
+	if __grec != 0 {
+		if what == "stack overflow" { __gso = 1 }
+		__gerr = __fault_text(what, sp, pc)
+		__unwind(__grec)
+	}
+	__eprint(__fault_text(what, sp, pc))
+	__os_exit(2)
+}
+
+fn __fault_text(what str, sp int, pc int) str {
+	t := __trace(sp, pc, true)
+	// The innermost function of the program, from the first line "  at f (...)".
+	name := "?"
+	if starts_with(t, "  at ") {
+		e := 5
+		while e < len(t) && t[e] != 10 && t[e] != 32 { e += 1 }
+		name = t[5..e]
+	}
+	return "trap: ${what} in ${name}\n${t}"
+}
+
+// True when pc is an address in the code of the program.
+fn __in_code(pc int) bool {
+	return __tr_func(__trace_table(), pc - __code_start()) != 0
+}
+
+// A failed `?` or `fail` in main: the error, the place and the calls that led there.
+fn __main_failed(e str) {
+	__eprint("error: ${e}\n${__trace(__sp(), __pc(), false)}")
+	exit(1)
+}
+
+// ---- stack traces ----
+// When a program stops on an error, __trace lists the calls that led there. It walks the
+// stack with a table the compiler writes into every program (trace_table in src/x64.rs):
+// for each function, its code, the bytes between its stack pointer and its return address,
+// and the line of each call. Running code never reads the table.
+
+// Machine code from the compiler (stub_code in src/x64.rs): the stack pointer and the
+// return address of the caller, the start of the code and the table.
+fn __sp() int { return 0 }
+fn __pc() int { return 0 }
+fn __code_start() int { return 0 }
+fn __trace_table() int { return 0 }
+
+// A str copied from n bytes at the raw address p.
+fn __str_at(p int, n int) str {
+	r := __mk(n, 1, "", 0)
+	__copy(r + 24, p, n)
+	return __take_str(r)
+}
+
+// The entry of the function whose code holds offset off, or 0.
+fn __tr_func(t int, off int) int {
+	lo := 0
+	hi := __ld(t) - 1
+	while lo <= hi {
+		mid := (lo + hi) / 2
+		e := t + 16 + mid * 24
+		if off < __ld(e) & 4294967295 {
+			hi = mid - 1
+		} else if off >= __ld(e) >> 32 {
+			lo = mid + 1
+		} else {
+			return e
+		}
+	}
+	return 0
+}
+
+// The site word of the call that returns to offset rel of the function at entry e, or -1.
+fn __tr_site(t int, e int, rel int) int {
+	s := t + (__ld(e + 16) & 4294967295) * 8
+	lo := 0
+	hi := __ld(s) - 1
+	while lo <= hi {
+		mid := (lo + hi) / 2
+		w := __ld(s + 8 + mid * 8)
+		at := w & 16777215
+		if rel < at {
+			hi = mid - 1
+		} else if rel > at {
+			lo = mid + 1
+		} else {
+			return w
+		}
+	}
+	return -1
+}
+
+// Bytes between rsp and the return address at offset rel of the function, for a fault:
+// inside the prologue only the instructions done so far count.
+fn __tr_depth(t int, e int, rel int) int {
+	b := t + (__ld(e + 16) >> 32) * 8
+	d := 0
+	for i in 0..__ld(b) {
+		w := __ld(b + 8 + i * 8)
+		if (w >> 32) & 4294967295 <= rel { d = w & 4294967295 }
+	}
+	return d
+}
+
+fn __tr_text(t int, w int) str {
+	p := t + w * 8
+	return __str_at(p + 8, __ld(p))
+}
+
+// "  at f (file:line)" for the function at entry e and the call of site word w, or "" for a
+// function of the runtime.
+fn __tr_line(t int, e int, w int) str {
+	n := __tr_text(t, __ld(e + 8) >> 32)
+	if starts_with(n, "__lambda") {
+		n = "function literal"
+	} else if starts_with(n, "__test_") {
+		n = "test"
+	} else if starts_with(n, "__") {
+		return ""
+	}
+	b := make([]byte, 0)
+	push(b, "  at ")
+	// Instances of generic functions carry their arguments; a quote marks a renamed function.
+	for c in n {
+		if c == 40 { break }
+		if c != 39 { append(b, c) }
+	}
+	line := (w >> 44) & 1048575
+	files := t + __ld(t + 8) * 8
+	f := (w >> 32) & 4095
+	if w >= 0 && line != 0 && f < __ld(files) {
+		push(b, " (")
+		push(b, __tr_text(t, __ld(files + 8 + f * 8)))
+		push(b, ":")
+		push(b, __itoa(line))
+		push(b, ")")
+	}
+	return str(b)
+}
+
+fn __tr_more(out []byte, n int, what str) {
+	if n == 0 { return }
+	push(out, "  ... ")
+	push(out, __itoa(n))
+	push(out, what)
+}
+
+// The lines "  at f (file:line)" of the calls that led to the frame whose stack pointer is
+// sp, innermost first. pc is a return address in that frame's function, or with fault, the
+// instruction that faulted, which may sit in the middle of the prologue. Frames of one line
+// that repeat, as in a deep recursion, are counted instead of listed.
+fn __trace(sp int, pc int, fault bool) str {
+	t := __trace_table()
+	base := __code_start()
+	out := make([]byte, 0)
+	last := ""
+	same := 0
+	shown := 0
+	hidden := 0
+	first := fault
+	for k in 0..16777216 {
+		e := __tr_func(t, pc - base)
+		if e == 0 { break }
+		rel := pc - base - (__ld(e) & 4294967295)
+		depth := __ld(e + 8) & 4294967295
+		w := -1
+		if first {
+			depth = __tr_depth(t, e, rel)
+		} else {
+			w = __tr_site(t, e, rel)
+			if w >= 0 { depth += ((w >> 24) & 255) * 8 }
+		}
+		first = false
+		line := __tr_line(t, e, w)
+		if line == "" {
+			// A function of the runtime.
+		} else if shown == 40 {
+			hidden += 1
+		} else if line == last {
+			same += 1
+		} else {
+			__tr_more(out, same, " more frames of the line above\n")
+			same = 0
+			last = line
+			push(out, line)
+			push(out, "\n")
+			shown += 1
+		}
+		pc = __ld(sp + depth)
+		sp = sp + depth + 8
+	}
+	__tr_more(out, same, " more frames of the line above\n")
+	__tr_more(out, hidden, " more frames\n")
+	return str(out)
 }
 
 // A new list of n zero elements of es bytes each, with its elements inside the object.
 // The capacity is whatever the block has room for, so a short list never needs a buffer.
 fn __mk(n int, es int, where str, tid int) int {
 	if n < 0 { __trap("negative length", where) }
+	// The arithmetic of __ functions is not checked: keep the size far from overflow.
+	if n > 1 << 44 { __trap("length too large", where) }
 	p := __alloc(24 + n * es + 1)
 	room := __ld(p - 16) - 40
 	if es == 8 { room = room >> 3 } else { room -= 1 }
@@ -600,15 +863,18 @@ fn parse_int(s str) !int {
 		i = 1
 	}
 	if i == n { fail "not a number: '${s}'" }
+	// Built as a negative number, which reaches the smallest int too.
 	v := 0
 	while i < n {
 		c := s[i]
 		if c < 48 || c > 57 { fail "not a number: '${s}'" }
-		v = v * 10 + (c - 48)
+		if v < (-9223372036854775807 - 1 + (c - 48)) / 10 { fail "number out of range: '${s}'" }
+		v = v * 10 - (c - 48)
 		i += 1
 	}
-	if neg { return 0 - v }
-	return v
+	if neg { return v }
+	if v == -9223372036854775807 - 1 { fail "number out of range: '${s}'" }
+	return 0 - v
 }
 
 // Sorts in place, ascending.
@@ -712,23 +978,23 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 	if __wide(xs) == 1 {
 		__copy(pa, xb, n * 8)
 	} else {
-		for i in 0..n { __st(pa + i * 8, i) }
+		for i in 0..n { __st(__word(pa, i), i) }
 	}
 	lo := 0
 	while lo < n {
 		hi := min(lo + 16, n)
 		for i in lo..hi {
 			v := ks[i]
-			w := __ld(ka + i * 8)
-			pw := __ld(pa + i * 8)
+			w := __ld(__word(ka, i))
+			pw := __ld(__word(pa, i))
 			j := i
 			while j > lo && v < ks[j - 1] {
-				__st(ka + j * 8, __ld(ka + (j - 1) * 8))
-				__st(pa + j * 8, __ld(pa + (j - 1) * 8))
+				__st(__word(ka, j), __ld(__word(ka, j - 1)))
+				__st(__word(pa, j), __ld(__word(pa, j - 1)))
 				j -= 1
 			}
-			__st(ka + j * 8, w)
-			__st(pa + j * 8, pw)
+			__st(__word(ka, j), w)
+			__st(__word(pa, j), pw)
 		}
 		lo = hi
 	}
@@ -745,23 +1011,23 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 			k := lo
 			while a < mid && b < hi {
 				if src[b] < src[a] {
-					__st(kb + k * 8, __ld(ka + b * 8))
-					__st(pb + k * 8, __ld(pa + b * 8))
+					__st(__word(kb, k), __ld(__word(ka, b)))
+					__st(__word(pb, k), __ld(__word(pa, b)))
 					b += 1
 				} else {
-					__st(kb + k * 8, __ld(ka + a * 8))
-					__st(pb + k * 8, __ld(pa + a * 8))
+					__st(__word(kb, k), __ld(__word(ka, a)))
+					__st(__word(pb, k), __ld(__word(pa, a)))
 					a += 1
 				}
 				k += 1
 			}
 			if a < mid {
-				__copy(kb + k * 8, ka + a * 8, (mid - a) * 8)
-				__copy(pb + k * 8, pa + a * 8, (mid - a) * 8)
+				__copy(__word(kb, k), __word(ka, a), (mid - a) * 8)
+				__copy(__word(pb, k), __word(pa, a), (mid - a) * 8)
 			}
 			if b < hi {
-				__copy(kb + k * 8, ka + b * 8, (hi - b) * 8)
-				__copy(pb + k * 8, pa + b * 8, (hi - b) * 8)
+				__copy(__word(kb, k), __word(ka, b), (hi - b) * 8)
+				__copy(__word(pb, k), __word(pa, b), (hi - b) * 8)
 			}
 			lo = hi
 		}
@@ -780,7 +1046,7 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 		__copy(xb, pa, n * 8)
 	} else {
 		old := xs[..]
-		for i in 0..n { xs[i] = old[__ld(pa + i * 8)] }
+		for i in 0..n { xs[i] = old[__ld(__word(pa, i))] }
 	}
 	__rawfree(pa)
 	__rawfree(pb)
@@ -862,11 +1128,11 @@ fn __map_new(kind int, valref int) int {
 
 fn __map_hash(kind int, k int) int {
 	if kind == 0 {
-		x := k * -7046029254386353131
+		x := __wmul(k, -7046029254386353131)
 		return x ^ (x >> 29)
 	}
 	h := -3750763034362895579
-	for c in __as_str(k) { h = (h ^ c) * 1099511628211 }
+	for c in __as_str(k) { h = __wmul(h ^ c, 1099511628211) }
 	return h ^ (h >> 29)
 }
 
@@ -882,7 +1148,7 @@ fn __map_slot(m int, k int) int {
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
 	keys := __ld(m + 8)
-	x := k * -7046029254386353131
+	x := __wmul(k, -7046029254386353131)
 	i := (x ^ (x >> 29)) & mask
 	while true {
 		e := __ld(tab + i * 8)
@@ -1291,6 +1557,23 @@ fn unix_time() int {
 	return __os_unix_time()
 }
 
+// True once the program has been asked to stop: Ctrl+C, SIGTERM or SIGHUP on Linux, Ctrl+C,
+// Ctrl+Break or closing the console window on Windows. The first call takes these over from
+// the system, which would otherwise end the program at once: a program that calls it
+// decides when to stop. http_serve calls it and returns when asked to stop.
+fn stopping() bool {
+	w := __stop_word()
+	if __ld(w + 8) == 0 {
+		__st(w + 8, 1)
+		__os_on_stop()
+	}
+	return __ld(w) != 0
+}
+
+// Two words in the data section, shared by every thread: set when asked to stop, and set
+// once the handlers are in place (machine code from the compiler).
+fn __stop_word() int { return 0 }
+
 fn sleep(ms int) {
 	flush()
 	__os_sleep(ms)
@@ -1299,7 +1582,7 @@ fn sleep(ms int) {
 // A pseudo-random int from 0 to n-1. Not for cryptography.
 fn random(n int) int {
 	if n <= 0 { return 0 }
-	if __seed == 0 { __seed = (__os_ticks() + unix_time()) * 6364136223846793005 + 1442695040888963407 }
+	if __seed == 0 { __seed = __wadd(__wmul(__os_ticks() + unix_time(), 6364136223846793005), 1442695040888963407) }
 	x := __seed
 	x = x ^ (x << 13)
 	x = x ^ ((x >> 7) & 0x01FFFFFFFFFFFFFF)
@@ -1496,6 +1779,7 @@ fn __gsize() int { return 0 }
 fn __xchg(p int, v int) int { return 0 }
 fn __cas(p int, old int, new int) int { return 0 }
 fn __xadd(p int, v int) int { return 0 }
+fn __pause() { }
 
 // The process block: +0 lock, +16 and +24 the free space of the current chunk, +32 objects
 // leaked by threads that ended (test runs), +64 one free list per block size.
@@ -1905,6 +2189,7 @@ fn __wait(id int, where str) {
 // global before __setgb: that call makes the new block the thread's globals.
 fn __thread_entry(t int) {
 	__setgb(__ld(t + 24))
+	__os_guard(false)
 	__thread_run(t)
 	__os_thread_end(t)
 }
@@ -1915,7 +2200,7 @@ fn __thread_run(t int) {
 	__tty = __ld(t + 48)
 	__sp0 = __ld(t + 56)
 	__proc = __ld(t + 64)
-	__seed = (t + __os_ticks()) * 6364136223846793005 + 1442695040888963407
+	__seed = __wadd(__wmul(t + __os_ticks(), 6364136223846793005), 1442695040888963407)
 	kind := __ld(t + 8)
 	arg := 0
 	if kind & 1 != 0 {

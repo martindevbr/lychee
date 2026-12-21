@@ -15,10 +15,13 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 - std/db: `db_insert` and `db_update` take a struct; `db_select_as[T]` and `db_row_as[T]` read rows as structs.
 - std/web: routes, cookies, signed sessions, CSRF checks, forms (`web_form[T]`), uploads, static files and security headers.
 - std/template escapes each value for its place in the HTML. std/crypto has scrypt, PBKDF2, `password_hash` and `password_check`.
-- std/http limits request size and header count, closes silent connections on Windows and refuses unsafe response headers.
+- std/http limits request size and header count, closes connections that stay silent for 30 seconds and refuses unsafe response headers.
 - Modules: names starting with `_` are private to their file, `import "x.lych" as x` gives names only as `x.name`, and a name defined in two imports is an error only where it is used.
 - Packages: `lychee add` pins a package from a git repository in `lychee.mod` and `lychee.lock`, `lychee get` downloads what the lock file pins, and `lychee summary` works on packages.
 - Structs and enum variants with more than 64 fields no longer leak.
+- Integer overflow stops the program instead of wrapping; `wrapping_add`, `wrapping_sub` and `wrapping_mul` wrap on purpose. `LYCHEE_OVF=log` reports each overflow and goes on.
+- Runtime errors and stack overflows print a stack trace. `parse_int` fails on numbers outside 64 bits.
+- A runtime error in an `http_serve` handler answers 500 and the server goes on. `stopping()` reports Ctrl+C or SIGTERM, and `http_serve` then finishes the requests under way and returns.
 
 ## 0.10.0 (2026-12-20)
 

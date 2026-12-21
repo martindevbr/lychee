@@ -56,6 +56,14 @@ pub struct Statics {
     funcs: HashMap<usize, usize>,
     /// Text of a source position, by file and line.
     places: HashMap<(u16, u32), usize>,
+    /// The packed position (`pack`) of each of those texts.
+    pub place_pos: HashMap<usize, u32>,
+}
+
+/// A source position in one word for the stack trace table: the file in the upper 12 bits,
+/// the line in the lower 20.
+pub fn pack(pos: Pos) -> u32 {
+    (pos.file as u32 & 0xFFF) << 20 | pos.line.min(0xFFFFF)
 }
 
 impl Statics {
@@ -95,6 +103,9 @@ pub struct Cx<'a> {
     /// Per function: true when calling it may change the length or the buffer of a list
     /// that existed before the call (see `resizers`).
     pub resizes: Vec<bool>,
+    /// Integer `+ - *` stop the program on overflow (`LYCHEE_OVF=0` turns the checks off, to
+    /// measure what they cost).
+    pub ovf: bool,
 }
 
 /// Offsets inside a list or string object: the length, the capacity, the address of the
@@ -135,10 +146,20 @@ struct Lower<'a, 'c> {
     last_err: Option<V>,
     /// Slots whose lists nothing but the local itself can reach (see `alone_slots`).
     alone: Vec<bool>,
+    /// Integer `+ - *` stop on overflow. Off in the internal functions of the standard
+    /// library (`__` names), whose arithmetic is on addresses and sizes of objects that exist.
+    ovf: bool,
+    /// Packed position of the statement or call being lowered, given to calls.
+    at: u32,
+    /// The program's own `main`: a failed `?` or `fail` stops the program from here, with
+    /// the line, instead of returning the error.
+    main: bool,
 }
 
 /// Lowers one function. Slot `n` of the checked tree becomes register `n`.
 pub fn lower<'a>(cx: &mut Cx<'a>, f: &'a Func) -> ir::Func {
+    let cx_trusted = cx.prog.trusted[f.pos.file as usize];
+    let ovf = cx.ovf && !(cx.prog.trusted[f.pos.file as usize] && (f.name.starts_with("__") || std::env::var("LYCHEE_OVF").map_or(false, |v| v == "user")));
     let mut l = Lower {
         cx,
         f: ir::Func { name: f.name.clone(), params: (0..f.params.len() as V).collect(), blocks: Vec::new(), nv: f.nslots as V },
@@ -154,6 +175,9 @@ pub fn lower<'a>(cx: &mut Cx<'a>, f: &'a Func) -> ir::Func {
         loops: Vec::new(),
         last_err: None,
         alone: alone_slots(f),
+        ovf,
+        at: pack(f.pos),
+        main: f.name == "main" && f.fallible && !cx_trusted,
     };
     let entry = l.new_block();
     l.order.push(entry);
@@ -322,6 +346,7 @@ impl<'a, 'c> Lower<'a, 'c> {
         let s = format!("{}:{}", self.cx.prog.files[pos.file as usize], pos.line);
         let id = self.cx.statics.str(s.as_bytes());
         self.cx.statics.places.insert((pos.file, pos.line), id);
+        self.cx.statics.place_pos.insert(id, pack(pos));
         id
     }
 
@@ -330,6 +355,27 @@ impl<'a, 'c> Lower<'a, 'c> {
         let m = self.cx.statics.str(msg.as_bytes());
         let w = self.where_id(pos);
         self.emit(Inst::TrapIf(cc, a, b, m, w));
+    }
+
+    /// `+ - *` on int: checked unless the checks are turned off.
+    fn arith(&mut self, op: BinOp, a: Val, b: Val, pos: Pos) -> Val {
+        if !self.ovf {
+            return self.bin(op, a, b);
+        }
+        let w = self.where_id(pos);
+        let op = match op {
+            BinOp::Add => BinOp::AddO(w),
+            BinOp::Sub => BinOp::SubO(w),
+            _ => BinOp::MulO(w),
+        };
+        self.bin(op, a, b)
+    }
+
+    /// In `main`: prints the error with the place and the calls that led there, and exits.
+    fn main_failed(&mut self, err: Val) {
+        if let Some(&i) = self.cx.index.get("__main_failed") {
+            self.emit(Inst::Call { dst: None, err: None, f: Callee::Func(i), args: vec![err], at: self.at });
+        }
     }
 
     /// Leaves the function with a value, or with an error when the flag is set.
@@ -390,6 +436,7 @@ impl<'a, 'c> Lower<'a, 'c> {
     }
 
     fn stmt(&mut self, s: &'a Stmt) {
+        self.at = pack(s.pos);
         match &s.kind {
             SK::Let(_, _, e, slot) => {
                 let v = self.expr(e);
@@ -452,7 +499,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                     let i = self.expr(idx);
                     let v = self.expr(e);
                     self.temps.truncate(mark);
-                    let len = self.load(o, LIST_LEN, Sz::Q8);
+                    let len = self.load(o, LIST_LEN, Sz::Len);
                     self.trap_if(Cc::Uge, i, len, "index out of bounds", s.pos);
                     let buf = self.load(o, LIST_BUF, Sz::Q8);
                     if is_bytes(&obj.ty) {
@@ -543,7 +590,10 @@ impl<'a, 'c> Lower<'a, 'c> {
                 self.block(body);
                 self.loops.pop();
                 self.place(next);
-                self.emit(Inst::Bin(BinOp::Add, *slot as V, Val::V(*slot as V), Val::I(1)));
+                // Checked, so that the optimizer knows the variable only grows; the loop test
+                // proves the check away (`opt::ranges`).
+                let inc = if self.ovf { BinOp::AddO(self.where_id(s.pos)) } else { BinOp::Add };
+                self.emit(Inst::Bin(inc, *slot as V, Val::V(*slot as V), Val::I(1)));
                 self.place(test);
                 self.br(Cc::Lt, Val::V(*slot as V), Val::V(*hislot as V), top, exit);
                 self.depth -= 1;
@@ -562,7 +612,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 // The loop visits the positions the list had when it started: elements that
                 // the body appends are not visited, and the loop stops early when the body
                 // made the list shorter than the position it has reached.
-                let count = self.load(Val::V(coll as V), LIST_LEN, Sz::Q8);
+                let count = self.load(Val::V(coll as V), LIST_LEN, Sz::Len);
                 // When nothing the body can reach changes the length or the buffer of a list,
                 // both stay in registers for the whole loop.
                 let fixed = e.ty == Type::Str || private(e) || !self.body_resizes(e, body);
@@ -610,7 +660,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                     let more = self.new_block();
                     self.br(Cc::Ult, Val::V(idx as V), count, more, exit);
                     self.place(more);
-                    let len = self.load(Val::V(coll as V), LIST_LEN, Sz::Q8);
+                    let len = self.load(Val::V(coll as V), LIST_LEN, Sz::Len);
                     self.br(Cc::Ult, Val::V(idx as V), len, top, exit);
                 }
                 self.depth -= 1;
@@ -648,6 +698,10 @@ impl<'a, 'c> Lower<'a, 'c> {
             }
             SK::Fail(e) => {
                 let v = self.expr(e);
+                if self.main {
+                    self.at = pack(s.pos);
+                    self.main_failed(v);
+                }
                 self.leave(Some(v), true);
             }
             SK::Break => self.exit_loop(true),
@@ -728,6 +782,7 @@ impl<'a, 'c> Lower<'a, 'c> {
             (None, Some(i)) => Some(*i),
             (None, None) => panic!("internal: unresolved function {}", name),
         };
+        let at = self.at;
         let temps_mark = self.temps.len();
         let mut vals = Vec::with_capacity(args.len() + 1);
         let mut kept = Vec::new();
@@ -788,7 +843,7 @@ impl<'a, 'c> Lower<'a, 'c> {
         };
         let dst = if ret != Type::Void { Some(self.tmp()) } else { None };
         let err = if fallible { Some(self.tmp()) } else { None };
-        self.emit(Inst::Call { dst, err, f: target, args: vals });
+        self.emit(Inst::Call { dst, err, f: target, args: vals, at });
         let mut res = dst.map(Val::V).unwrap_or(Val::I(0));
         if ret == Type::I32 {
             res = self.un(UnOp::Sext32, res);
@@ -817,7 +872,7 @@ impl<'a, 'c> Lower<'a, 'c> {
         (res, addr)
     }
 
-    fn intrinsic(&mut self, name: &str, args: &'a [Expr]) -> Option<Val> {
+    fn intrinsic(&mut self, name: &str, args: &'a [Expr], pos: Pos) -> Option<Val> {
         let v = match name {
             "__ld" => {
                 let a = self.expr(&args[0]);
@@ -889,7 +944,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 let a = self.expr(&args[1]);
                 let code = self.load(f, 0, Sz::Q8);
                 let e = self.tmp();
-                self.emit(Inst::Call { dst: None, err: Some(e), f: Callee::Value(code), args: vec![a, f] });
+                self.emit(Inst::Call { dst: None, err: Some(e), f: Callee::Value(code), args: vec![a, f], at: self.at });
                 Val::V(e)
             }
             // Calls a function value with two word arguments: __call2(f, a, b).
@@ -899,21 +954,37 @@ impl<'a, 'c> Lower<'a, 'c> {
                 let b = self.expr(&args[2]);
                 let code = self.load(f, 0, Sz::Q8);
                 let d = self.tmp();
-                self.emit(Inst::Call { dst: Some(d), err: None, f: Callee::Value(code), args: vec![a, b, f] });
+                self.emit(Inst::Call { dst: Some(d), err: None, f: Callee::Value(code), args: vec![a, b, f], at: self.at });
                 Val::V(d)
             }
             // 1 when the elements of a list are words, 0 for bytes; known at compile time.
             "__wide" => Val::I(!is_bytes(&args[0].ty) as i64),
+            // Arithmetic that wraps around instead of stopping on overflow.
+            "__wadd" | "__wsub" | "__wmul" => {
+                let a = self.expr(&args[0]);
+                let b = self.expr(&args[1]);
+                let op = match name {
+                    "__wadd" => BinOp::Add,
+                    "__wsub" => BinOp::Sub,
+                    _ => BinOp::Mul,
+                };
+                self.bin(op, a, b)
+            }
             "__i2f" | "__f2i" | "__sqrt" => {
                 let a = self.expr(&args[0]);
-                self.un(
+                let r = self.un(
                     match name {
                         "__i2f" => UnOp::I2F,
                         "__f2i" => UnOp::F2I,
                         _ => UnOp::Sqrt,
                     },
                     a,
-                )
+                );
+                // The machine answers the smallest int for NaN and for floats out of range.
+                if name == "__f2i" && self.ovf {
+                    self.trap_if(Cc::Eq, r, Val::I(i64::MIN), "integer overflow", pos);
+                }
+                r
             }
             // Rotation of the low 32 bits: __rotl32(x, n).
             "__rotl32" => {
@@ -939,7 +1010,7 @@ impl<'a, 'c> Lower<'a, 'c> {
     fn alloc_words(&mut self, words: i64) -> Val {
         let idx = self.cx.index["__alloc"];
         let d = self.tmp();
-        self.emit(Inst::Call { dst: Some(d), err: None, f: Callee::Func(idx), args: vec![Val::I(words * 8)] });
+        self.emit(Inst::Call { dst: Some(d), err: None, f: Callee::Func(idx), args: vec![Val::I(words * 8)], at: self.at });
         Val::V(d)
     }
 
@@ -993,10 +1064,13 @@ impl<'a, 'c> Lower<'a, 'c> {
                 }
                 Val::V(d)
             }
-            EK::Call(name, args) => match self.intrinsic(name, args) {
-                Some(v) => v,
-                None => self.call(name, args, None, None).0,
-            },
+            EK::Call(name, args) => {
+                self.at = pack(e.pos);
+                match self.intrinsic(name, args, e.pos) {
+                    Some(v) => v,
+                    None => self.call(name, args, None, None).0,
+                }
+            }
             EK::FuncRef(name) => {
                 let idx = self.cx.index[name.as_str()];
                 let id = self.cx.statics.func(idx);
@@ -1021,7 +1095,10 @@ impl<'a, 'c> Lower<'a, 'c> {
                 self.temps.truncate(mark);
                 p
             }
-            EK::CallValue(f, args) => self.call("", args, None, Some(f)).0,
+            EK::CallValue(f, args) => {
+                self.at = pack(e.pos);
+                self.call("", args, None, Some(f)).0
+            }
             EK::EnumLit(tag, args) => {
                 if args.is_empty() {
                     let id = self.cx.statics.tag(*tag);
@@ -1046,6 +1123,7 @@ impl<'a, 'c> Lower<'a, 'c> {
             }
             EK::MapOr(slot, d) => {
                 let EK::Call(name, args) = &slot.kind else { unreachable!() };
+                self.at = pack(e.pos);
                 let value = counted(&e.ty);
                 if Self::lends(args) {
                     // The value is read before the lent arguments are released, because one
@@ -1100,7 +1178,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 }
                 let i = self.expr(idx);
                 self.temps.truncate(mark);
-                let len = self.load(o, LIST_LEN, Sz::Q8);
+                let len = self.load(o, LIST_LEN, Sz::Len);
                 self.trap_if(Cc::Uge, i, len, "index out of bounds", e.pos);
                 let bytes = is_bytes(&obj.ty);
                 let buf = self.load(o, LIST_BUF, Sz::Q8);
@@ -1117,7 +1195,7 @@ impl<'a, 'c> Lower<'a, 'c> {
             }
             EK::Len(x) => {
                 let (o, owned) = self.eval_ref(x);
-                let n = self.load(o, 0, Sz::Q8);
+                let n = self.load(o, 0, Sz::Len);
                 if owned {
                     self.release(o);
                 }
@@ -1176,6 +1254,9 @@ impl<'a, 'c> Lower<'a, 'c> {
                 let v = self.expr(x);
                 if *op == "-" && x.ty == Type::Float {
                     self.un(UnOp::FNeg, v)
+                } else if *op == "-" && self.ovf {
+                    // The negation of the smallest int does not fit.
+                    self.arith(BinOp::Sub, Val::I(0), v, e.pos)
                 } else if *op == "-" {
                     self.un(UnOp::Neg, v)
                 } else {
@@ -1192,6 +1273,10 @@ impl<'a, 'c> Lower<'a, 'c> {
                 self.br(Cc::Eq, Val::V(err), Val::I(0), ok, bad);
                 // Pass the error up.
                 self.place(bad);
+                if self.main {
+                    self.at = pack(e.pos);
+                    self.main_failed(Val::V(err));
+                }
                 self.leave(Some(Val::V(err)), true);
                 self.place(ok);
                 v
@@ -1298,14 +1383,19 @@ impl<'a, 'c> Lower<'a, 'c> {
             return self.bin(fop, a, b);
         }
         match op {
-            "+" => self.bin(BinOp::Add, a, b),
-            "-" => self.bin(BinOp::Sub, a, b),
-            "*" => self.bin(BinOp::Mul, a, b),
+            "+" => self.arith(BinOp::Add, a, b, pos),
+            "-" => self.arith(BinOp::Sub, a, b, pos),
+            "*" => self.arith(BinOp::Mul, a, b, pos),
             "&" => self.bin(BinOp::And, a, b),
             "|" => self.bin(BinOp::Or, a, b),
             "^" => self.bin(BinOp::Xor, a, b),
-            "<<" => self.bin(BinOp::Shl, a, b),
-            ">>" => self.bin(BinOp::Sar, a, b),
+            "<<" | ">>" => {
+                // The machine would take the count modulo 64.
+                if self.ovf && !matches!(b, Val::I(0..=63)) {
+                    self.trap_if(Cc::Uge, b, Val::I(64), "shift count out of range", pos);
+                }
+                self.bin(if op == "<<" { BinOp::Shl } else { BinOp::Sar }, a, b)
+            }
             "/" | "%" => {
                 let div = if op == "/" { BinOp::Div } else { BinOp::Rem };
                 // A constant divisor needs no zero or overflow check.
@@ -1360,7 +1450,7 @@ fn borrowed(e: &Expr) -> bool {
 /// Marks the functions the program can reach from its entry point.
 pub fn reachable(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
     let mut live = vec![false; prog.funcs.len()];
-    let mut work: Vec<usize> = ["__entry", "__trap", "__alloc", "__free", "__setgb"].iter().filter_map(|n| index.get(n).copied()).collect();
+    let mut work: Vec<usize> = ["__entry", "__trap", "__alloc", "__free", "__setgb", "__ovf_note", "__main_failed"].iter().filter_map(|n| index.get(n).copied()).collect();
     while let Some(i) = work.pop() {
         if std::mem::replace(&mut live[i], true) {
             continue;

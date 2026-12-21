@@ -13,6 +13,11 @@ extern "kernel32.dll" "GetSystemTimeAsFileTime" fn __filetime(out ptr)
 extern "kernel32.dll" "Sleep" fn __sleep(ms int)
 extern "kernel32.dll" "GetEnvironmentVariableA" fn __getenv(name ptr, buf ptr, n int) int
 
+extern "kernel32.dll" "AddVectoredExceptionHandler" fn __add_veh(first int, handler fn(int) int) int
+extern "kernel32.dll" "SetThreadStackGuarantee" fn __stack_guarantee(size int) int
+extern "kernel32.dll" "VirtualProtect" fn __vprotect(p int, n int, prot int, old int) int
+extern "kernel32.dll" "SetConsoleCtrlHandler" fn __ctrl_handler(f fn(int) int, add int) int
+
 global __scr int
 
 // ---- globals of a thread ----
@@ -28,6 +33,57 @@ fn __setgb(block int) { }
 fn __scratch() int {
 	if __scr == 0 { __scr = __chunk(16) }
 	return __scr
+}
+
+// ---- faults ----
+// A stack overflow, or an access to memory that does not exist from the program's code, runs
+// __os_fault on the thread that faulted, before any other handler. On a stack overflow it
+// runs on the room SetThreadStackGuarantee keeps at the end of each thread's stack.
+
+fn __os_guard(main bool) {
+	if main { __add_veh(1, __os_fault) }
+	__st(__scratch(), 65536)
+	__stack_guarantee(__scratch())
+}
+
+// The lowest committed address of this thread's stack (machine code from the compiler).
+fn __stack_limit() int { return 0 }
+
+// After a stack overflow that a recover point caught, the system no longer guards the end of
+// the stack: make its lowest committed page a guard page again (PAGE_READWRITE | PAGE_GUARD),
+// so that the next overflow is reported too.
+fn __os_restack() {
+	__vprotect(__stack_limit(), 4096, 260, __scratch() + 8)
+}
+
+// p is an EXCEPTION_POINTERS: the exception record (code at 0) and the CONTEXT (Rsp at 0x98,
+// Rip at 0xF8). Other exceptions go on to the next handler (EXCEPTION_CONTINUE_SEARCH).
+fn __os_fault(p int) int {
+	code := __ld(__ld(p)) & 4294967295
+	ctx := __ld(p + 8)
+	sp := __ld(ctx + 152)
+	pc := __ld(ctx + 248)
+	// STATUS_STACK_OVERFLOW
+	if code == 3221225725 { __fault("stack overflow", sp, pc) }
+	// STATUS_ACCESS_VIOLATION in the program's own code
+	if code == 3221225477 && __in_code(pc) { __fault("invalid memory access", sp, pc) }
+	return 0
+}
+
+// ---- stop requests ----
+// The system runs the console control handler on a thread of its own, which has no globals
+// block: __os_on_ctrl must not read a global, allocate or print.
+
+fn __os_on_stop() {
+	__ctrl_handler(__os_on_ctrl, 1)
+}
+
+fn __os_on_ctrl(kind int) int {
+	__st(__stop_word(), 1)
+	// Closing the window, logging off and shutting down end the process when the handler
+	// returns: wait, so that the program can finish first (the system waits 5 seconds at most).
+	if kind >= 2 { __sleep(10000) }
+	return 1
 }
 
 // ---- process ----
@@ -266,6 +322,11 @@ fn __os_send(s int, p int, n int) int {
 // Ends the sending side of a connection.
 fn __os_shutdown(s int) {
 	__shutdown(s, 1)
+}
+
+// Ends both directions: a recv waiting on the socket in another thread returns.
+fn __os_shutdown_both(s int) {
+	__shutdown(s, 2)
 }
 
 fn __os_sock_close(s int) {
@@ -757,6 +818,10 @@ fn __os_send_nb(s int, p int, n int) int {
 	return k
 }
 
+fn __os_poll_close(p int) {
+	__rawfree(p)
+}
+
 // A poller is a raw block: the count, then WSAPOLLFD entries of 16 bytes (socket, events,
 // returned events) from offset 16.
 fn __os_poll_new() int {
@@ -798,9 +863,9 @@ fn __os_poll_del(p int, fd int) {
 
 // Waits until some socket is ready. Writes (socket, flags) pairs of words to ev: flags 1
 // readable or closed, 2 writable. Returns the number of pairs.
-fn __os_poll_wait(p int, ev int, max int) int {
+fn __os_poll_wait(p int, ev int, max int, ms int) int {
 	n := __ld(p)
-	__wsa_poll(p + 16, n, -1)
+	__wsa_poll(p + 16, n, ms)
 	k := 0
 	for i in 0..n {
 		e := p + 16 + i * 16

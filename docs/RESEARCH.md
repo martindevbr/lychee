@@ -89,6 +89,35 @@ Section 8 of [AI-STUDY.md](AI-STUDY.md) named generic functions as the next requ
 
 No program in the trials or in this repository needed more. The decision should be revisited if model sessions start to fail on generic bodies whose errors appear only at instantiation.
 
+## 5. Concurrency
+
+**Question.** How to let one program use every processor, and serve many connections at once, without data races, without slowing down single-threaded code, and in a form a model gets right the first time.
+
+**Options considered.**
+
+- Shared memory with locks (C, Java, Go with `sync`). Fast when right, but data races are the classic bug that no test finds reliably, and models write them too. It would also force atomic reference counts on every object, which Swift and Rust's `Arc` show cost a lot on code that does not share.
+- Ownership transfer (Rust's `Send`, Pony's isolated references). No copies, but needs a type system for uniqueness; the review in section 2 already rejected borrow-style errors for this language.
+- Shared-nothing threads that talk only through channels with copies (Erlang processes, Go's advice "share memory by communicating", Web Workers with structured clone). Every object stays private to one thread, so the non-atomic counts and the lock-free allocator stay exactly as they are.
+
+**Decision: shared-nothing threads.** Each thread gets its own heap and its own copy of every `global`; `spawn(f, x)` and `send(c, x)` deep-copy the value. Copying costs time proportional to the message, which is the price of having no races by construction. The API borrows Go's names (`make(chan T)`, `close`, `for v in c`) and Python's `wait`-style join, since models know those best, and stays at seven names. `spawn` takes a function and one value; the checker refuses a function that returns something, with the fix to send the result through a channel. A function literal that captures values keeps them in the heap of the thread that created it, so it cannot go to another thread: the checker refuses one written in the call, and `spawn` and the copies stop the program with a message for one that arrives in a variable. Named functions and literals that capture nothing are static objects and cross freely.
+
+**Thread-local globals.** Measured in [BACKEND.md](BACKEND.md): reaching the globals block through `fs` (Linux) and the TEB word `gs:[0x28]` (Windows) costs nothing visible on the three benchmarks, while reserving a register cost up to 7%.
+
+**The server.** `http_serve(port, handler)` runs one worker per processor. What serves best differs by system, so it was measured on this laptop (12 logical processors; server on 4, load generator on the other 8; 64 keep-alive connections; tiny response):
+
+| Server design | Windows | Linux (WSL 2) |
+|---|---|---|
+| A thread per connection: workers accept and serve one connection each, the pool grows | 244,000 requests/s | 86,000 |
+| One event loop per worker (`WSAPoll` on Windows, `epoll` plus `SO_REUSEPORT` on Linux) | 230,000 | 89,000 to 92,000 |
+
+On Windows the thread per connection won, so `http_serve` uses it there; `WSAPoll` is a level-triggered scan of all sockets on every call. On Linux epoll won by a few percent with fewer threads, and it does not need a thread per open connection, so 10,000 idle keep-alive clients cost buffers rather than threads; Linux uses it. IOCP was not tried: it needs overlapped buffers owned by the kernel during a call, which is a large change for a few percent that the numbers above do not promise. The figures under WSL 2 vary by 20% from run to run and the load generator is the limit there; see the README.
+
+A load generator that drove several non-blocking connections per thread was tried and was slower on both systems (a read that finds nothing still costs a system call), so the benchmark uses one blocking thread per connection.
+
+**Not done.** Channels have no capacity limit (no back pressure). There is no `select` over several channels and no timeout on `recv`. A slow handler in the Linux event loop delays the other connections of its worker. Copies do not preserve sharing inside a value, and a cyclic value cannot be sent.
+
+**Names for threads and for other programs.** The process functions that came with the HTTP client were called `spawn(cmd)` and `wait(p)`, the same names the threads wanted. Overloading by argument type works for `spawn` (a string against a function) but not for `wait`, whose argument is an int in both cases, and a thread number passed to the process `wait` would fail at run time, not at compile time. Threads got the short names because they are the more common use in a program and because `spawn` is the thread call of Rust (`thread::spawn`) and many other languages. Processes became `start(cmd) !int` (one token, Go's `cmd.Start()`), `wait_proc(p) int` and `kill(p)`. A model that writes `spawn("cmd")` from habit gets `spawn needs a function, got str` with the fix `start another program with start(cmd)?`, so the old name costs one compile.
+
 ## 6. Typed JSON and data mapping
 
 Before this, a program that read JSON walked a `Json` tree with `match` and wrote the copy into its structs by hand. The [API client sample](tokens/api-0.10.lych) spends four helper functions and a nested `field(field(it, "user"), "login")` on it, and a missing or mistyped field silently becomes `""` or `0`.
@@ -133,36 +162,7 @@ Serde was not measured: Lychee has no access to crates.
 
 **Forms and database rows.** Both are text, so the same conversion runs in a loose mode: strings are read as numbers and bools, and missing fields are zero (an unchecked checkbox is false, a field added to a struct later is empty in old rows). `form_decode[T](body)` is in std/json so that a web module can call it. `db_insert` and `db_update` take a struct as well as a `map[str]str`, and `db_select_as[T]` and `db_row_as[T]` read rows as structs. Rows stay flat: the checker accepts only structs of int, float, bool, byte, str and ?str fields there, and says so at compile time.
 
-## 7. Concurrency
-
-**Question.** How to let one program use every processor, and serve many connections at once, without data races, without slowing down single-threaded code, and in a form a model gets right the first time.
-
-**Options considered.**
-
-- Shared memory with locks (C, Java, Go with `sync`). Fast when right, but data races are the classic bug that no test finds reliably, and models write them too. It would also force atomic reference counts on every object, which Swift and Rust's `Arc` show cost a lot on code that does not share.
-- Ownership transfer (Rust's `Send`, Pony's isolated references). No copies, but needs a type system for uniqueness; the review in section 2 already rejected borrow-style errors for this language.
-- Shared-nothing threads that talk only through channels with copies (Erlang processes, Go's advice "share memory by communicating", Web Workers with structured clone). Every object stays private to one thread, so the non-atomic counts and the lock-free allocator stay exactly as they are.
-
-**Decision: shared-nothing threads.** Each thread gets its own heap and its own copy of every `global`; `spawn(f, x)` and `send(c, x)` deep-copy the value. Copying costs time proportional to the message, which is the price of having no races by construction. The API borrows Go's names (`make(chan T)`, `close`, `for v in c`) and Python's `wait`-style join, since models know those best, and stays at seven names. `spawn` takes a function and one value; the checker refuses a function that returns something, with the fix to send the result through a channel. A function literal that captures values keeps them in the heap of the thread that created it, so it cannot go to another thread: the checker refuses one written in the call, and `spawn` and the copies stop the program with a message for one that arrives in a variable. Named functions and literals that capture nothing are static objects and cross freely.
-
-**Thread-local globals.** Measured in [BACKEND.md](BACKEND.md): reaching the globals block through `fs` (Linux) and the TEB word `gs:[0x28]` (Windows) costs nothing visible on the three benchmarks, while reserving a register cost up to 7%.
-
-**The server.** `http_serve(port, handler)` runs one worker per processor. What serves best differs by system, so it was measured on this laptop (12 logical processors; server on 4, load generator on the other 8; 64 keep-alive connections; tiny response):
-
-| Server design | Windows | Linux (WSL 2) |
-|---|---|---|
-| A thread per connection: workers accept and serve one connection each, the pool grows | 244,000 requests/s | 86,000 |
-| One event loop per worker (`WSAPoll` on Windows, `epoll` plus `SO_REUSEPORT` on Linux) | 230,000 | 89,000 to 92,000 |
-
-On Windows the thread per connection won, so `http_serve` uses it there; `WSAPoll` is a level-triggered scan of all sockets on every call. On Linux epoll won by a few percent with fewer threads, and it does not need a thread per open connection, so 10,000 idle keep-alive clients cost buffers rather than threads; Linux uses it. IOCP was not tried: it needs overlapped buffers owned by the kernel during a call, which is a large change for a few percent that the numbers above do not promise. The figures under WSL 2 vary by 20% from run to run and the load generator is the limit there; see the README.
-
-A load generator that drove several non-blocking connections per thread was tried and was slower on both systems (a read that finds nothing still costs a system call), so the benchmark uses one blocking thread per connection.
-
-**Not done.** Channels have no capacity limit (no back pressure). There is no `select` over several channels and no timeout on `recv`. A slow handler in the Linux event loop delays the other connections of its worker. Copies do not preserve sharing inside a value, and a cyclic value cannot be sent.
-
-**Names for threads and for other programs.** The process functions that came with the HTTP client were called `spawn(cmd)` and `wait(p)`, the same names the threads wanted. Overloading by argument type works for `spawn` (a string against a function) but not for `wait`, whose argument is an int in both cases, and a thread number passed to the process `wait` would fail at run time, not at compile time. Threads got the short names because they are the more common use in a program and because `spawn` is the thread call of Rust (`thread::spawn`) and many other languages. Processes became `start(cmd) !int` (one token, Go's `cmd.Start()`), `wait_proc(p) int` and `kill(p)`. A model that writes `spawn("cmd")` from habit gets `spawn needs a function, got str` with the fix `start another program with start(cmd)?`, so the old name costs one compile.
-
-## 6. Modules and packages
+## 7. Modules and packages
 
 **The problem.** Until 0.10 an import pasted every name of a file into one namespace. Two libraries that both defined `parse` could not be used together (E015), a library could not hide its helpers, and only the standard library had private names (`__`). The rules below were chosen for two things: what a model expects without reading documentation, and how few tokens the common case costs.
 
@@ -198,6 +198,36 @@ A load generator that drove several non-blocking connections per thread was trie
 - **Downloads use tools already on the machine.** `git` when installed; for github.com without git, the archive over HTTPS with curl, or PowerShell on old Windows, and `tar`. The compiler stays free of network and archive code.
 
 **Not done.** `lychee remove` and pruning of packages no longer needed, a check that warns when a new version removes or changes a public function (TODO 6.6), `lychee audit` (TODO 19.9), and signatures of releases.
+
+## 8. A runtime error inside a server
+
+**Question.** A request handler that reads past the end of a list, divides by zero, overflows or recurses without end used to stop the whole process, and every other user of the site lost their connection. How should such an error end only its request?
+
+**Options considered.**
+
+- **Let the worker thread die and start another.** Threads share nothing, so a dead worker cannot leave another thread's data half changed, and a thread that ends gives all the pages of its heap back to the system: nothing leaks. But on Linux one worker serves many connections from one event loop, and all of them would be cut; each thread start also costs a system thread and a fresh heap.
+- **A recover point per request** (`setjmp`/`longjmp`). The worker saves its registers before calling the handler; a runtime error jumps back there. Other connections of the worker go on untouched and the cost is a few instructions per request. The price is memory: the frames that the jump abandons held references, and the objects behind them are never released.
+- **Unwinding** (C++, Rust panics): run the cleanup of every abandoned frame. It frees everything, but needs unwind tables and landing pads in every function, which costs code size and compile time, and the cleanup itself can fail.
+- **Tracing what the request allocated** and freeing it after a failure. Unsafe here: the handler can store objects in places that outlive the request (a cache, a connection pool, the copy of the state), and freeing those would leave dangling references.
+
+**Decision: a recover point per request, and a worker that has leaked too much hands over to a fresh one.** `__guard` (machine code) saves the callee-saved registers and the stack pointer, then calls the handler. `__trap` and the fault handlers check the thread's current recover point and, when there is one, put their report in a global and jump back with `__unwind`. The objects the abandoned frames held stay allocated: reference counts only ever err upward this way, so nothing is freed twice and no memory is corrupted. Each worker counts the objects its failed requests left behind (the growth of its live object count across the failed call); past 100,000 it answers that request with `Connection: close`, starts a new worker on the same listening socket, finishes its own connections and ends, which returns its whole heap to the system. No connection is cut and memory stays bounded.
+
+Locks are not a concern: the runtime never traps while it holds one (`send` on a closed channel unlocks first), and shared-nothing threads keep no other locks.
+
+**Measured** on a server whose handler splits and joins a few strings and then reads past the end of a list, 100,000 failing requests on one keep-alive connection from Python's `http.client`, Windows 11, private bytes of the server process:
+
+| | after 1,000 good requests | 1,000 failing | 10,000 failing | 100,000 failing |
+|---|---|---|---|---|
+| Leaking, no hand-over | 16.9 MB | 17.9 MB | 35.9 MB | 212 MB |
+| With the hand-over | 16.7 MB | 17.7 MB | 21.8 MB | 20.8 MB |
+
+A failed request of that handler leaves about 2 KB behind: its own lists and strings, and the request, whose fields the abandoned frames still counted. With the hand-over the server stays near 21 MB however many requests fail. Five stack overflows in handlers add 8 MB, the stack pages they committed, and the server goes on serving. The recover point costs a 16-byte block, one small struct and the save of eight registers per request.
+
+**Stack overflow.** On Linux the SIGSEGV handler runs on an alternate stack and is installed with `SA_NODEFER`, so jumping out of it leaves the signal unblocked. On Windows the system does not guard the end of the stack again after an overflow; after a recovered overflow the lowest committed page of the stack becomes a guard page again (`VirtualProtect` with `PAGE_GUARD`, as the C runtime's `_resetstkoflw` does), and five overflows in a row on one worker were each reported and recovered.
+
+**Not done.** The blocking API (`http_accept`, `http_read`, a handler the program calls itself) has no recover point: there is no handler call to guard, and exposing recover points to programs would be a language feature of its own (Go's `recover`), not a library change.
+
+**Shutdown.** `stopping()` reads a word in the data section that a signal handler (Linux: SIGINT, SIGTERM, SIGHUP with `SA_RESTART`) or the console control handler (Windows) sets. The Windows handler runs on a thread the system creates, which has no globals block, so it only writes that word; for closing the window it then waits, since the system ends the process when it returns. The handlers are installed by the first call, so a program that never asks keeps the default (Ctrl+C ends it at once). `http_serve` calls it: the calling thread only watches, the event loops wait at most 250 ms at a time and then check the word, blocking workers are woken by closing the shared listening socket and the idle keep-alive connections they wait on, requests under way are answered, and `http_serve` returns within 10 seconds.
 
 ## Sources
 

@@ -207,7 +207,7 @@ pub fn allocate(f: &Func) -> Alloc {
                 Inst::Bin(_, d, Val::V(a), _) | Inst::Un(_, d, Val::V(a)) => {
                     hint_v[*d as usize].get_or_insert(*a);
                 }
-                Inst::Call { dst, err, args, f: callee } => {
+                Inst::Call { dst, err, args, f: callee, .. } => {
                     for (k, a) in args.iter().take(4).enumerate() {
                         if let Val::V(a) = a {
                             hint_reg[*a as usize].get_or_insert(ARG_REGS[k]);
@@ -372,7 +372,7 @@ mod tests {
             vec![0],
             3,
             vec![vec![
-                Inst::Call { dst: Some(1), err: None, f: Callee::Func(0), args: vec![Val::V(0)] },
+                Inst::Call { dst: Some(1), err: None, f: Callee::Func(0), args: vec![Val::V(0)], at: 0 },
                 Inst::Bin(BinOp::Add, 2, Val::V(0), Val::V(1)),
                 Inst::Ret(Some(Val::V(2)), None),
             ]],

@@ -235,7 +235,7 @@ On Windows, SChannel can also act as a server.
 
 The HTTP client now exists, so this is possible. Simplicity matters more than features here, because every concept costs model tokens.
 
-**Progress:** done in its minimal form. `lychee add github.com/user/repo@v1.2.0` downloads with git (or, for github.com without git, the archive over HTTPS with curl or PowerShell), writes `lychee.mod` and `lychee.lock` (exact commit and SHA-256 of the files) and locks the packages it needs; `lychee get` fills the cache from the lock; builds read only the cache and check the hash. Rules and reasons are in [docs/REFERENCE.md](docs/REFERENCE.md#packages) and [docs/RESEARCH.md](docs/RESEARCH.md#6-modules-and-packages). **Still open:** `lychee remove` and pruning of packages no longer needed, a registry or search, mirrors.
+**Progress:** done in its minimal form. `lychee add github.com/user/repo@v1.2.0` downloads with git (or, for github.com without git, the archive over HTTPS with curl or PowerShell), writes `lychee.mod` and `lychee.lock` (exact commit and SHA-256 of the files) and locks the packages it needs; `lychee get` fills the cache from the lock; builds read only the cache and check the hash. Rules and reasons are in [docs/REFERENCE.md](docs/REFERENCE.md#packages) and [docs/RESEARCH.md](docs/RESEARCH.md#7-modules-and-packages). **Still open:** `lychee remove` and pruning of packages no longer needed, a registry or search, mirrors.
 
 ---
 
@@ -272,6 +272,8 @@ Under the hood this is a wait list per channel and a condition variable per wait
 
 Because threads share nothing, a worker thread can be restarted safely. The open question is how to recover the memory the handler held.
 
+**Done** (after 0.10). Each request runs under a recover point: a runtime error answers 500, goes to stderr with the request, the place and the trace, and the worker goes on. The objects the failed handler held are abandoned; a worker whose failures have left more than 100,000 objects behind hands its socket to a new worker and ends, which returns its heap. 100,000 failing requests leave the server at 21 MB instead of 212 MB. Still open: the blocking API (`http_accept`, `http_read`) has no recover point. See [docs/RESEARCH.md](docs/RESEARCH.md#8-a-runtime-error-inside-a-server).
+
 ### 5.4 Graceful shutdown and signals (P2, S)
 
 **In short:** Ctrl+C or a stop from the system kills the program at once. A server should finish the requests in progress, close the database and then exit.
@@ -280,6 +282,8 @@ Because threads share nothing, a worker thread can be restarted safely. The open
 - Catch SIGINT and SIGTERM on Linux and the console control event on Windows.
 - Expose them as a channel the program can `recv` from.
 - Make `http_serve` stop accepting and drain its connections.
+
+**Done** (after 0.10), as `stopping() bool` rather than a channel: a signal handler cannot allocate or take a lock, and the Windows handler runs on a thread without globals, so both only set a word that `stopping()` reads. The first call takes over Ctrl+C, SIGTERM, SIGHUP and closing the console. `http_serve` stops accepting, answers the requests under way, closes idle connections and returns within 10 seconds; a program closes its database after it. Still open: a way to wait for the stop without polling (a channel fed by a watcher thread would do).
 
 ### 5.5 Sharing large read-only data between threads (P3, M)
 
@@ -313,7 +317,7 @@ Because threads share nothing, a worker thread can be restarted safely. The open
 
 **Underneath:**
 - Binary formats, network protocols, hashes and firmware registers all need exact widths and unsigned arithmetic. Today these are emulated with masks, which costs tokens and speed.
-- Silent wrapping hides bugs. Options: trap on overflow in tests and debug builds, or always, as Swift does. Add explicit `wrapping_add` style functions for code that wants wrapping.
+- Silent wrapping hides bugs. Options: trap on overflow in tests and debug builds, or always, as Swift does. Add explicit `wrapping_add` style functions for code that wants wrapping. **Done** (after 0.10): always, see item 19.1.
 
 ### 6.4 Compile-time evaluation and fixed-size arrays (P3, M)
 
@@ -406,6 +410,8 @@ Each module should be measured in tokens: a short API a model guesses right beat
 **Underneath:**
 - Emit debug information: PDB or CodeView for Windows, DWARF for Linux. Then standard debuggers (WinDbg, Visual Studio, gdb, lldb) can show source lines, variables and stacks.
 - A first step is stack traces with function names and lines when the program stops on an error.
+
+**First step done** (after 0.10). Every executable carries a table of its functions (code range, frame size, prologue, the line of each call), and a runtime error prints the calls that led to it, read from that table with no cost while the program runs. Functions that were inlined show under their caller's name. Debug information for debuggers (PDB, DWARF) is still to do.
 
 ### 9.2 Profiler (P3, M)
 
@@ -824,11 +830,15 @@ The items below are what is still missing.
 
 **Underneath:** trap on overflow, with the line number, for `+ - *` on `int`, and offer explicit wrapping functions. The cost is one `jo` instruction after the operation, which the processor predicts as not taken. Range analysis (item 2.2) removes it where the result is provably in range, as Swift and checked Rust builds show.
 
+**Done** (after 0.10). `+ - *`, the compound assignments, negation, `int(float)` out of range and shifts by 64 or more stop the program; `wrapping_add`, `wrapping_sub` and `wrapping_mul` wrap. A range pass (`opt::ranges`) removes the checks that constants, bytes, lengths, masks, loop counters and loop tests make unnecessary. The internal `__` functions of the standard library are not checked. Measured cost: 0 to 1% on four of the five benchmarks, 3 to 4% on `numbers`, where `fib(n - 1) + fib(n - 2)` adds two call results that cannot be bounded; see the README Scoreboard.
+
 ### 19.2 Clear stop on stack overflow (P2, S)
 
 **In short:** very deep recursion stops the program with no message (exit code 127 on Windows). Memory is protected by a guard page, so nothing is corrupted, but the user is not told what happened.
 
 **Underneath:** catch the fault on the guard page with a vectored exception handler on Windows, and with a signal handler on an alternate stack on Linux. Print "stack overflow in function f at line n", and give threads a configurable stack size.
+
+**Done** (after 0.10), except the configurable stack size. Every thread reports `stack overflow in f` with the trace (a vectored handler and `SetThreadStackGuarantee` on Windows, `sigaltstack` and SIGSEGV on Linux); an access to memory that does not exist from the program's code is reported the same way. Inside an `http_serve` handler the overflow is recovered like any runtime error.
 
 ### 19.3 Address space randomization (ASLR) (P1, M)
 
@@ -869,12 +879,12 @@ The items below are what is still missing.
 - **Escaping by context.** std/template escapes each value for HTML text, attributes, the start of URLs (blocking `javascript:`), JavaScript strings and values, event attributes, CSS and unquoted attributes, with prefixes to choose by hand.
 - **Safe cookie defaults** (`HttpOnly`, `Secure`, `SameSite=Lax`, `__Host-` prefix over https), signed sessions with a new id at login, and CSRF tokens added to POST forms and checked with the Origin on every unsafe request (std/web).
 - **Security headers by default:** CSP, HSTS, X-Content-Type-Options, X-Frame-Options, Referrer-Policy.
+- **Silent connections close after 30 seconds** on Windows and Linux.
 - **Limits on request size and header count** in std/http (64 KB head, 100 header lines, 16 MB body, no `Transfer-Encoding` or conflicting `Content-Length`) and a body limit per site in std/web; header values cannot carry line breaks into the answer.
 - **Path checks** in static file serving: `..`, encoded and double-encoded forms, backslashes, drive letters, dot files and Windows device names.
 - **Password hashing** with scrypt in std/crypto (`password_hash`, `password_check`), with the RFC 7914 vectors.
 
 **Still missing:**
-- **Time limits on Linux.** The event loop of `http_serve` closes no connection for being idle or slow; Windows closes a silent connection after 30 seconds. Needs a timer in the loop (shared with graceful shutdown, item 5.4).
 - **Safe process calls.** A `start` and `run` form that takes an argument list without a shell, so user input cannot inject commands.
 - **Rate limits** for logins and per client address.
 - **Encrypted sessions** for data the visitor should not read (the session cookie is signed, not encrypted), with ChaCha20-Poly1305 from std/crypto.
@@ -927,5 +937,5 @@ The items below are what is still missing.
 
 **Underneath:**
 - Measure each check (bounds, overflow, reference counts) on the benchmarks, with the check on and with it off.
-- Publish the difference in the Scoreboard.
+- Publish the difference in the Scoreboard. **Done for the overflow checks** (the "safety cost" row); bounds checks and reference counts are not measured separately yet.
 - A check that costs more than about 1% is a target for the optimizer (items 2.1, 2.2, 3.1), not for removal.
