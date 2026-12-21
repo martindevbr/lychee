@@ -114,6 +114,99 @@ def talk(exe, at):
     return r.returncode, out, r.stderr, tree(at)
 
 
+def git(at, *args):
+    who = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+    subprocess.run(["git", "-c", "core.autocrlf=false", *args], cwd=at, env=dict(os.environ, **who), check=True, capture_output=True)
+
+
+def repo(at, files, tag):
+    if not os.path.exists(os.path.join(at, ".git")):
+        os.makedirs(at)
+        git(at, "init", "-q", ".")
+    write(at, files)
+    git(at, "add", ".")
+    git(at, "commit", "-q", "-m", tag)
+    git(at, "tag", tag)
+
+
+def packages(exe, at):
+    """`add`, `get` and builds with packages from git repositories in this directory, whose
+    commits are the same each time. Every step's output, and the files at the end of each."""
+    util, csv, proj, cache = (os.path.join(at, *p) for p in [("repos", "util"), ("repos", "csv"), ("proj",), ("cache",)])
+    repo(util, {"lib.lych": 'fn shout(s str) str {\n\treturn upper(s) + "!"\n}\n'}, "v0.1.0")
+    needs = "name example.com/acme/csv\nversion 1.0.0\nlychee 0.10\nrequire example.com/acme/util v0.1.0 from file://%s\n" % util.replace("\\", "/")
+    lib = 'import "example.com/acme/util"\n\nfn parse(line str) []str { return split(line, ",") }\nfn loud(s str) str { return shout(s) }\nfn _own() {}\n'
+    repo(csv, {"lib.lych": lib, "extra/more.lych": "fn count(s str) int { return len(s) }\n", "lychee.mod": needs, "bin.dat": b"\x00\xff\r\n"}, "v1.0.0")
+    write(proj, {
+        "main.lych": 'import "example.com/acme/csv" as csv\nimport "example.com/acme/csv/extra/more"\nfn main() { println(csv.parse("a,b"), csv.loud("hi"), count("abc")) }\n',
+        "bad.lych": 'import "example.com/acme/csv"\nimport "example.com/nobody/x"\nfn main() { _own() }\n',
+        "own.lych": 'import "example.com/acme/csv"\nfn main() { _own(); shouted() }\n',
+    })
+    out = []
+
+    def do(*args, cwd=proj):
+        code, o, e = run(exe, args, cwd, LYCHEE_PKG=cache)
+        out.append((args, code, o, e, tree(proj), {k: v for k, v in tree(cache).items() if ".tmp-" not in k} if os.path.exists(cache) else None))
+
+    source = ["--from", "../repos/csv"]
+    do("check", "main.lych")
+    do("get")
+    do("add")
+    do("add", "example.com/acme/csv", *source)
+    do("add", "../evil@v1")
+    do("add", "example.com/acme/csv@-x", *source)
+    do("add", "example.com/acme/csv@v9.9.9", *source)
+    do("add", "example.com/acme/csv@v1.0.0", "--from", "../repos/none")
+    do("add", "example.com/acme/csv@v1.0.0", *source)
+    lock = tree(proj).get("./lychee.lock", b"").decode()
+    kept = [l.split()[2] for l in lock.splitlines() if not l.startswith("//")]
+    for f in ["main.lych", "bad.lych", "own.lych"]:
+        do("check", f)
+        do("check", "--json", f)
+    do("run", "main.lych")
+    do("summary", "example.com/acme/csv")
+    do("summary", "main.lych")
+    do("summary", "example.com/acme/csv/extra/none")
+    do("get")
+    if len(kept) == 2:
+        # A changed file and a missing package are downloaded again.
+        write(os.path.join(cache, "example.com", "acme", "csv@" + kept[0]), {"lib.lych": lib + "// changed\n"})
+        do("check", "main.lych")
+        do("get")
+        shutil.rmtree(os.path.join(cache, "example.com", "acme", "util@" + kept[1]))
+        do("check", "main.lych")
+        do("get")
+        do("check", "main.lych")
+    # A newer version that needs a newer version of the other one, then an older one again.
+    repo(util, {"lib.lych": 'fn shout(s str) str { return upper(s) + "!!" }\n'}, "v0.2.0")
+    repo(csv, {"lychee.mod": needs.replace("v0.1.0", "v0.2.0")}, "v1.10.0")
+    do("add", "example.com/acme/csv@v1.10.0", "--from=../repos/csv")
+    do("run", "main.lych")
+    do("add", "example.com/acme/csv@v1.0.0", *source)
+    repo(csv, {"lychee.mod": "name example.com/acme/csv\nversion 2.0.0\nlychee 99.0\n"}, "v2.0.0")
+    do("add", "example.com/acme/csv@v2.0.0", *source)
+    repo(csv, {"lychee.mod": "nonsense here\n"}, "v3.0.0")
+    do("add", "example.com/acme/csv@v3.0.0", *source)
+    # Files written by hand.
+    good = tree(proj)["./lychee.lock"]
+    write(proj, {"lychee.lock": good.replace(b"v1.0.0", b"v0.9.0")})
+    do("check", "main.lych")
+    do("get")
+    write(proj, {"lychee.lock": re.sub(rb"sha256-....", b"sha256-0000", good)})
+    do("get")
+    write(proj, {"lychee.lock": b"one two\n"})
+    do("check", "main.lych")
+    do("get")
+    write(proj, {"lychee.lock": b""})
+    do("check", "main.lych")
+    do("get")
+    write(proj, {"lychee.mod": b"name x\nrequire a\n"})
+    do("check", "main.lych")
+    do("summary", "main.lych")
+    do("get")
+    return out
+
+
 def in_fresh(work, step):
     """Runs step(directory) for both compilers, each in a new directory of the same name."""
     results = []
@@ -168,6 +261,12 @@ def main():
             for args in cases:
                 total += 1
                 same += report(" ".join(args) or "(no arguments)", *in_fresh(work, one(args)), a.v)
+        if a.only in (None, "packages") and shutil.which("git"):
+            rust, lyc = in_fresh(work, packages)
+            for x, y in zip(rust, lyc):
+                total += 1
+                files = [dict(z[4], **{"cache/" + k: v for k, v in (z[5] or {}).items()}) for z in (x, y)]
+                same += report("packages: " + " ".join(x[0]), x[1:4] + (files[0],), y[1:4] + (files[1],), a.v)
         if a.only in (None, "mcp"):
             rust, lyc = in_fresh(work, talk)
             total += 1
