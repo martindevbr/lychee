@@ -1,4 +1,4 @@
-# Lychee Lang 0.12
+# Lychee Lang 0.13
 
 Statically typed, compiled to a native executable. Files end in `.lych`.
 `lychee run f.lych a b` compiles and runs it with the arguments `a b`. `lychee test f.lych` runs its `test` blocks. Errors come one per line, each with a `fix:` to apply; `lychee check f.lych` only reports them.

@@ -510,6 +510,8 @@ Core, always available:
 ```
 args() []str                  command line arguments, without the program name
 read_line() ?str              one line of standard input, none at the end
+read_all() str                all that is left of standard input
+eprintln(a, b)                like println, to standard error
 env(name str) ?str            environment variable
 time_ms() int                 milliseconds since system start, for measuring
 unix_time() int               seconds since 1970-01-01 UTC

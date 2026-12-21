@@ -90,6 +90,10 @@ What the sessions ran into:
 - **threads**: no compiler error at all. The model never called `wait`, because the specification did not say what `spawn` returns; it now says that the result is an int.
 - **notes**: no compiler error, but a bug the compiler cannot see. `db_update` given a struct with only `id` and `done` set wrote the empty `text` over the stored one. The model found it with a test. docs/MODULES.md now says that a struct writes every field.
 
+## Whole sessions with hidden tests
+
+[sessions/run.py](sessions/run.py) runs whole sessions in both languages without the instructions of a larger harness and judges the programs with tests the session never saw. [sessions/results.jsonl](sessions/results.jsonl) has a row per session, [sessions/table.py](sessions/table.py) summarizes them, and [MEASUREMENTS.md](../MEASUREMENTS.md#whole-sessions-of-a-model) explains the result. It corrects the session totals of the sets above.
+
 ## How to read this
 
 - Session tokens are the single figure reported by the agent harness for each session.
