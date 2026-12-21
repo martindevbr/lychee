@@ -10,8 +10,13 @@ was trained on the language; nothing else is given to them.
 The finished program is judged by hidden tests here, which the task text describes but the
 model does not see. Everything counts: tokens written, tokens read (new, and again from the
 cache), the price at the list prices, and the turns. One JSON line per session goes to
-docs/trials/sessions/results.jsonl, and the program to a folder beside it with --keep (which also
-leaves the transcripts in target/trials).
+docs/trials/sessions/results.jsonl, or to the file given with --out; --keep copies the programs to
+the folder `programs` beside that file and leaves the transcripts in target/trials.
+
+--skill gives the Lychee sessions the skill of SKILLS/lychee, copied to skills/lychee in the
+working directory: `prompt` also puts the text of SKILL.md in the prompt, as an agent does once it
+has loaded the skill, and `folder` only names the file in one line. The instruction to run
+`lychee spec` is then left out of the prompt, since the skill has to give it.
 """
 import argparse
 import concurrent.futures
@@ -31,7 +36,14 @@ ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
 LYCHEE = os.environ.get("TRIAL_LYCHEE") or os.path.join(ROOT, "target", "release", "lychee" + EXE)
 
+# Servers started by the sessions and by the judges listen on this machine only: on Windows, the
+# firewall asks the user about every new program that listens on all interfaces.
+os.environ["LYCHEE_HOST"] = "127.0.0.1"
+
 SETUP = ""
+SKILL = ""
+PROGRAMS = os.path.join(HERE, "programs")
+SKILL_DIR = os.path.join(ROOT, "SKILLS", "lychee")
 SYSTEM = "You are a programmer. Work in the current directory with the tools you have. Do the task, check that it works, and stop. Stop any server you start, by its own process id and never by name: other programs run here. End with one short sentence."
 LANGS = {
     "lychee": "Write it in Lychee, in the file main.lych. Lychee is a small compiled language that you have not seen before: run `lychee spec` first and read it. `lychee check main.lych`, `lychee test main.lych` and `lychee run main.lych [args]` are the commands; every compiler error ends with the fix to make.",
@@ -230,6 +242,18 @@ def judge_api(cmd, d):
     return bad
 
 
+def instructions(lang, work):
+    if lang != "lychee" or not SKILL:
+        return LANGS[lang]
+    shutil.copytree(SKILL_DIR, os.path.join(work, "skills", "lychee"))
+    task = "Write it in Lychee, in the file main.lych."
+    if SKILL == "folder":
+        return task + " For this language there is a skill: read skills/lychee/SKILL.md first and follow it."
+    with open(os.path.join(SKILL_DIR, "SKILL.md"), encoding="utf-8") as f:
+        text = f.read().split("---\n", 2)[2].strip()
+    return task + " This skill applies; its files are in skills/lychee.\n\n<skill name=\"lychee\">\n" + text + "\n</skill>"
+
+
 def session(lang, task, rep, model, keep):
     d = tempfile.mkdtemp(prefix=f"trial-{lang}-{task}-")
     tools = os.path.join(d, "bin")
@@ -238,9 +262,10 @@ def session(lang, task, rep, model, keep):
     work = os.path.join(d, "work")
     os.mkdir(work)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "LYCHEE", "ZAPHEXOR"))}
+    env["LYCHEE_HOST"] = os.environ["LYCHEE_HOST"]
     env["PATH"] = tools + os.pathsep + env["PATH"]
     env["PYTHONUTF8"] = "1"
-    cmd = [shutil.which("claude"), "-p", TASKS[task] + "\n\n" + LANGS[lang], "--model", model, "--system-prompt", SYSTEM, "--setting-sources", "project", "--strict-mcp-config", "--disable-slash-commands",
+    cmd = [shutil.which("claude"), "-p", TASKS[task] + "\n\n" + instructions(lang, work), "--model", model, "--system-prompt", SYSTEM, "--setting-sources", "project", "--strict-mcp-config", "--disable-slash-commands",
            "--tools", "Bash,Read,Write,Edit", "--allowedTools", "Bash,Read,Write,Edit",
            # A session once stopped every python on the machine, this script included.
            "--disallowedTools", "Bash(taskkill *),Bash(pkill *),Bash(killall *),Bash(*Stop-Process*),Bash(*taskkill*),Bash(*pkill*),Bash(*killall*)", "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
@@ -253,7 +278,7 @@ def session(lang, task, rep, model, keep):
     if keep:
         raw = os.path.join(ROOT, "target", "trials")
         os.makedirs(raw, exist_ok=True)
-        with open(os.path.join(raw, f"{lang}-{task}-{rep}.jsonl"), "wb") as f:
+        with open(os.path.join(raw, "-".join([x for x in (SETUP, lang) if x] + [task, f"{rep}.jsonl"])), "wb") as f:
             f.write(p.stdout)
     calls = failed = 0
     end = None
@@ -297,9 +322,8 @@ def session(lang, task, rep, model, keep):
         else:
             row["bad"] = ["does not compile"]
         if keep:
-            out = os.path.join(HERE, "programs")
-            os.makedirs(out, exist_ok=True)
-            shutil.copy(main, os.path.join(out, f"{task}-{rep}{os.path.splitext(main)[1]}"))
+            os.makedirs(PROGRAMS, exist_ok=True)
+            shutil.copy(main, os.path.join(PROGRAMS, f"{task}-{rep}{os.path.splitext(main)[1]}"))
     shutil.rmtree(d, ignore_errors=True)
     return row
 
@@ -315,9 +339,12 @@ def main():
     ap.add_argument("--out", default=os.path.join(HERE, "results.jsonl"))
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--setup", default="", help="a name for what is being tried, kept in every row")
+    ap.add_argument("--skill", default="", choices=["", "prompt", "folder"], help="give the Lychee sessions the skill of SKILLS/lychee")
     a = ap.parse_args()
-    global SETUP
-    SETUP = a.setup
+    global SETUP, SKILL, PROGRAMS
+    SETUP = a.setup or ("skill " + a.skill if a.skill else "")
+    SKILL = a.skill
+    PROGRAMS = os.path.join(os.path.dirname(os.path.abspath(a.out)), "programs")
     jobs = [(l, t, r, a.model, a.keep) for r in range(a.first, a.first + a.reps) for t in a.tasks.split(",") for l in a.langs.split(",")]
     with concurrent.futures.ThreadPoolExecutor(a.jobs) as ex, open(a.out, "a", encoding="utf-8", newline="\n") as f:
         for row in ex.map(lambda j: session(*j), jobs):
