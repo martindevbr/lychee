@@ -38,7 +38,7 @@ Where Lychee stands against other languages, updated at each version. This table
 | The same ten problems, run time | 0.22 s | 2.7 s | not written | 12 times faster than Python |
 | **Network** | | | | |
 | HTTP GET on a kept local connection | 60 us | 290 us | 53 us | 1.1 times the Rust time, 5 times faster than Python |
-| HTTPS handshake, Linux, local server | 6.6 ms | 2.3 ms | not measured | 3 times the Python (OpenSSL) time, **behind** |
+| HTTPS request with a new TLS 1.3 handshake, Linux, local server | 0.88 ms | 1.34 ms | not measured | 1.5 times faster than Python with OpenSSL; it was 3 times slower |
 | ChaCha20-Poly1305, Linux | 1,950 MB/s | 2,990 MB/s | none in std | raw OpenSSL 1.5 times faster, **behind**; it was 5.5 times before the AVX2 code |
 | AES-128-GCM, Linux | 3,230 MB/s | 5,440 MB/s | none in std | raw OpenSSL 1.7 times faster, **behind**; it was 30 times before the AES instructions |
 | **Database** (std/db against SQLite called from Python) | | | | |

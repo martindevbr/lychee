@@ -121,13 +121,13 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 
 ### 2.5 Faster cryptography (P2, M)
 
-**In short:** the ciphers are now within 1.7 times of OpenSSL, but the handshake takes about 3 times as long, and SHA-384 and X25519 are 3 to 7 times slower.
+**In short:** the ciphers and the checks of the handshake are now within 1.7 times of OpenSSL, except RSA (4 times).
 
 **Done** (after 0.12): AES-GCM, ChaCha20-Poly1305 and SHA-256 with AES, PCLMULQDQ, SHA and AVX2 instructions, chosen with CPUID, with the code in Lychee as fallback (`src/stubs/gen.py`).
 
 **How:**
-- SHA-512 and SHA-384 with AVX2, X25519 with 64-bit limbs and `mul`.
-- Speed up ECDSA verification (about 2.5 ms each) with better field arithmetic: Montgomery form and fixed windows.
+- **Done** (after 0.12): Montgomery products of 64-bit words, windows for ECDSA, X25519 and SHA-512 in machine code. A whole HTTPS request with a new handshake takes 0.88 ms, less than Python with OpenSSL.
+- Left: `mulx` and `adx`, a squaring of its own for RSA, SHA-512 with AVX2.
 
 ### 2.6 Better register allocation and instruction choice (P3, M)
 
@@ -206,9 +206,9 @@ On Windows, SChannel can also act as a server.
 **Done in std/web:** cookies with safe defaults, signed session cookies (or sessions in std/db), CSRF tokens, urlencoded and `multipart/form-data` forms, static files with content types, ETag, Last-Modified and 304, routes with `:name` parts, and `web_serve` to run a handler with a database on one thread. See [docs/MODULES.md](docs/MODULES.md#stdweb) and [examples/app.lych](examples/app.lych).
 
 **Still missing:**
-- WebSocket: the upgrade handshake, frames and masking.
-- Streaming large uploads and downloads: today a body is read whole (up to 16 MB) and a static file is read whole into memory.
-- Range requests for static files, and compression (item 4.3).
+- **Done** (after 0.12): WebSocket servers in `std/ws`, files sent in pieces, Range requests.
+- Streaming large uploads: a body is still read whole, up to 16 MB.
+- A limit on the number of WebSocket connections, `wss://` in `ws_connect`, and compression (item 4.3).
 
 ### 4.3 Compression and HTTP/2 (P3, L)
 
@@ -561,7 +561,7 @@ The plan and its open questions are in `docs/EMBEDDED.md`.
 
 **Underneath:** port `src/lower.rs`, `opt.rs`, `regalloc.rs`, `x64.rs`, `pe.rs` and `elf.rs`, about 5,000 lines. Then build the compiler with itself, and check that two generations produce identical executables. A partial port exists in a paused branch.
 
-**Progress** (after 0.12): `src/ir.rs` and `src/lower.rs` are ported (`compiler/ir.lych`, `compiler/lower.lych`) and give the same result byte by byte. Next: `opt.rs` and `regalloc.rs`, then `x64.rs`, `pe.rs` and `elf.rs`, then the commands. A change in `src/lower.rs` must be made in `compiler/lower.lych` too; CI compares recorded cases.
+**Progress** (after 0.12): `src/ir.rs` and `src/lower.rs` are ported (`compiler/ir.lych`, `compiler/lower.lych`) and give the same result byte by byte. So are `src/opt.rs` and `src/regalloc.rs`. Next: `x64.rs`, `pe.rs` and `elf.rs`, then the commands. A change in one of the ported files must be made in both; CI compares recorded cases.
 
 **Why:** it proves the language can carry large programs, and it is the best test of the compiler. Users get nothing directly from it.
 
