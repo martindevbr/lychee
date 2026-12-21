@@ -1,0 +1,61 @@
+// Errors, function values, generics and threads. See compiler/ir_tests.lych.
+
+struct Job {
+	n int
+	out chan str
+}
+
+fn half(n int) !int {
+	if n % 2 != 0 { fail "odd ${n}" }
+	return n / 2
+}
+
+fn quarter(n int) !int {
+	h := half(n)?
+	return half(h)
+}
+
+fn tries(n int) int {
+	a := half(n) or 0
+	b := quarter(n) catch e {
+		println(e)
+		-1
+	}
+	c := half(b) catch e { return a }
+	return a + b + c
+}
+
+fn twice(f fn(int) int, x int) int {
+	return f(f(x))
+}
+
+fn inc(x int) int {
+	return x + 1
+}
+
+fn adder(n int) fn(int) int {
+	return x => x + n
+}
+
+fn largest[T](xs []T, before fn(T, T) bool) ?T {
+	if len(xs) == 0 { return none }
+	top := xs[0]
+	for x in xs {
+		if before(top, x) { top = x }
+	}
+	return top
+}
+
+fn work(j Job) {
+	send(j.out, "did ${j.n}")
+}
+
+fn main() ! {
+	println(tries(12), quarter(8)?, twice(inc, 3), twice(adder(4), 1))
+	println(largest(["b", "c", "a"], (a, b) => a < b) or "")
+	out := make(chan str)
+	t := spawn(work, Job{n: 3, out: out})
+	println(recv(out)?)
+	wait(t)
+	if tries(3) == 4 { fail "no" }
+}

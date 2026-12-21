@@ -1,0 +1,132 @@
+// Tests of the lowering written in Lychee. Run from the repository root:
+//   lychee test compiler/ir_tests.lych
+// tests/ir/*.ir is what the Rust compiler gives for the functions of tests/ir/*.lych, recorded
+// by `python tests/tools/compare_ir.py --record`. That script without an argument compares
+// every function of every program of the repository.
+
+import "std/fs"
+import "load.lych"
+import "lower.lych"
+
+// Lowers a program, or stops the test with its diagnostics.
+fn irt_lower(r PxLoaded) !LwCx {
+	diags := r.diags
+	if len(diags) == 0 {
+		out := px_check(r.prog)
+		diags = out.diags
+		if len(diags) == 0 { return lw_new(out.prog) }
+	}
+	fail px_diag_text(diags[0])
+}
+
+// The number of a static object by its first use in the function.
+fn irt_number(ids map[int]int, id int) int {
+	if !has(ids, id) { ids[id] = len(ids) }
+	return ids[id]
+}
+
+// The text form with the static objects numbered by their first use, because the real numbers
+// change with every edit of the standard library.
+fn irt_text(f IrFunc, names []str) str {
+	ids := make(map[int]int)
+	for b in f.blocks {
+		for i in b.insts {
+			if i.op == IR_STATIC || i.op == IR_TRAP || (i.op == IR_BIN && ir_unchecked(i.sub) >= 0) { i.x = irt_number(ids, i.x) }
+			if i.op == IR_TRAP { i.y = irt_number(ids, i.y) }
+		}
+	}
+	out := make([]byte, 0)
+	ir_dump(f, names, out)
+	return str(out)
+}
+
+test "the functions of tests/ir lower as in the Rust compiler" {
+	cases := 0
+	for name in list_dir("tests/ir")? {
+		if !ends_with(name, ".lych") { continue }
+		cases += 1
+		cx := irt_lower(px_load("tests/ir/${name}", LD_BUILD, "std"))?
+		// by the first line, which has the name and the parameters
+		got := make(map[str]str)
+		for f in lw_program(cx) {
+			text := irt_text(f, cx.names)
+			got[text[..find(text, "\n")]] = trim(text)
+		}
+		want := read_file("tests/ir/${name[..len(name) - 5]}.ir")?
+		texts := split(replace(want, "\r\n", "\n"), "\n\n")
+		assert len(texts) >= 7
+		for text in texts {
+			if text == "" { continue }
+			mine := got[text[..find(text, "\n")]] or "missing"
+			if mine != trim(text) { println("${name}\n--- want\n${text}\n--- got\n${mine}") }
+			assert mine == trim(text)
+		}
+	}
+	assert cases >= 3
+}
+
+fn irt_source(src str) !IrFunc {
+	cx := irt_lower(px_load_source("t.lych", src, LD_BUILD, "std"))?
+	for i, f in cx.prog.funcs {
+		if f.name == "f" { return lw_func(cx, i) }
+	}
+	fail "no function f"
+}
+
+test "a constant that looks like a register is put together" {
+	// 0x7FF5A5A500000007
+	f := irt_source("fn f() int { return 9220457940199145479 }\nfn main() { println(f()) }\n")?
+	i := f.blocks[0].insts[0]
+	assert i.op == IR_BIN && i.sub == IB_ADD
+	assert !ir_is_reg(i.a) && !ir_is_reg(i.b)
+	assert i.a + i.b == (IR_TAG << 32) + 7
+	g := irt_source("fn f() float { return -0.0 }\nfn main() { println(f()) }\n")?
+	assert g.blocks[0].insts[0].a == 1 << 63
+}
+
+test "conditions" {
+	for cc in CC_EQ..CC_UGE + 1 {
+		assert ir_negate(ir_negate(cc)) == cc
+		assert ir_swap(ir_swap(cc)) == cc
+		for a in [-2, -1, 0, 1, 1 << 63] {
+			for b in [-2, -1, 0, 1, 1 << 63] {
+				assert ir_eval(cc, a, b) != ir_eval(ir_negate(cc), a, b)
+				assert ir_eval(cc, a, b) == ir_eval(ir_swap(cc), b, a)
+			}
+		}
+	}
+	assert ir_eval(CC_LT, -1, 1) && ir_eval(CC_UGT, -1, 1) && ir_eval(CC_ULE, 1, 1)
+}
+
+test "what instructions read, write and reach" {
+	v := ir_reg(3)
+	w := ir_reg(0)
+	uses := make([]int, 0)
+	ir_uses(IrInst{op: IR_STORE, d: -1, a: v, b: 5, c: w, x: 1}, uses)
+	ir_uses(IrInst{op: IR_CALL, d: 1, a: w, x: -1, y: 2, args: [v, 9]}, uses)
+	ir_uses(IrInst{op: IR_RET, d: -1, b: v, y: 1}, uses)
+	ir_uses(IrInst{op: IR_STATIC, d: 7, x: 3}, uses)
+	assert uses == [3, 0, 0, 3, 3]
+	assert ir_err(IrInst{op: IR_CALL, d: -1, x: 4, y: 2}) == 2
+	assert ir_err(IrInst{op: IR_LOAD, d: 1, x: 1, y: 8}) == -1
+	succs := make([]int, 0)
+	ir_succs(IrInst{op: IR_BR, d: -1, x: 4, y: 5}, succs)
+	ir_succs(IrInst{op: IR_JMP, d: -1, x: 6}, succs)
+	assert succs == [4, 5, 6]
+	assert ir_pure(IrInst{op: IR_BIN, sub: IB_ADD, d: 1})
+	assert !ir_pure(IrInst{op: IR_BIN, sub: IB_ADDO, d: 1})
+	assert !ir_pure(IrInst{op: IR_RELEASE, d: -1})
+}
+
+test "lowering a large file frees its memory" {
+	before := live_objects()
+	for k in 0..2 {
+		cx := irt_lower(px_load("compiler/parser.lych", LD_CHECK, "std"))?
+		funcs := make([]IrFunc, 0)
+		for i, f in cx.prog.funcs {
+			if !f.is_ext { append(funcs, lw_func(cx, i)) }
+		}
+		assert len(funcs) > 300
+	}
+	assert live_objects() == before
+}

@@ -1,0 +1,96 @@
+// Strings, structs, lists, enums, optionals and maps. See compiler/ir_tests.lych.
+
+struct Item {
+	name str
+	qty int
+	tag ?str
+}
+
+enum Shape {
+	Dot
+	Circle(float)
+	Group([]Shape, str)
+}
+
+fn label(it Item) str {
+	if t := it.tag { return "${it.name}:${t}" }
+	return it.name
+}
+
+fn vowels(s str) int {
+	n := 0
+	for c in s {
+		if c == 'a' || c == 'e' { n += 1 }
+	}
+	return n
+}
+
+// The element variable borrows from the list here.
+fn total(items []Item) int {
+	n := 0
+	for i, it in items { n += it.qty * i }
+	first := items[0]
+	return n + first.qty
+}
+
+// The body takes elements out, so the variable has its own reference.
+fn prune(items []Item) {
+	for i, it in items {
+		if it.qty == 0 { remove(items, i) }
+	}
+}
+
+fn build(n int) []Item {
+	out := make([]Item, 0)
+	for i in 0..n { append(out, Item{name: str(i), qty: i}) }
+	out[0] = Item{name: "zero", tag: "z"}
+	out[0].qty += 2
+	return out
+}
+
+fn area(s Shape) float {
+	match s {
+		Dot { return 0.0 }
+		Circle(r) { return r * r }
+		Group(parts, _) {
+			sum := 0.0
+			for p in parts { sum = sum + area(p) }
+			return sum
+		}
+	}
+}
+
+fn swap_name(it Item, name str) str {
+	old := it.name
+	it.name = name
+	name = name + "!"
+	return old + name
+}
+
+fn count(words []str) map[str]int {
+	m := make(map[str]int)
+	for w in words { m[w] = (m[w] or 0) + 1 }
+	return m
+}
+
+fn best(m map[str]int) ?str {
+	var top ?str = none
+	for k, v in m {
+		if top == none || v > 1 { top = k }
+	}
+	return top
+}
+
+fn raw() []byte {
+	b := [1, 2, 3]
+	var bs []byte = [7, 8, 9]
+	bs[1] = byte(b[2])
+	return bs[..2]
+}
+
+fn main() {
+	items := build(4)
+	prune(items)
+	println(label(items[0]), vowels("banane"), total(items), swap_name(items[1], "x"))
+	println(area(Group([Dot, Circle(2.0)], "g")), best(count(split("a b a", " "))) or "none", raw())
+}

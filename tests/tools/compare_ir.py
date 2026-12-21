@@ -6,6 +6,9 @@ any optimization, function by function and byte by byte. Run after `cargo build 
 
     python tests/tools/compare_ir.py                 examples, docs/bench, tests, compiler
     python tests/tools/compare_ir.py a.lych b.lych   these files only
+    python tests/tools/compare_ir.py --record        writes tests/ir/*.ir, what the Rust compiler
+                                                     gives for tests/ir/*.lych, which
+                                                     compiler/ir_tests.lych compares without Python
     options: -k keeps the built lyc in target/lyc-ir.exe instead of building it again
              -v shows the first differing line of every function, not of the first three
 
@@ -87,16 +90,42 @@ def compare(path, tests, verbose):
     return same, len(want)
 
 
+def renumber(text):
+    """Numbers the static objects of one function by their first use, because the real numbers
+    change with every edit of the standard library."""
+    ids = {}
+
+    def new(m):
+        return re.sub(r"\d+", lambda d: str(ids.setdefault(d.group(0), len(ids))), m.group(0))
+
+    return re.sub(r"\(static \d+, \d+\)|= static \d+$|(?<= (?:add|sub|mul)o)\(\d+\)", new, text, flags=re.M)
+
+
+def record():
+    """Records the functions that each case defines itself."""
+    for path in sorted(glob.glob("tests/ir/*.lych", root_dir=ROOT)):
+        path = path.replace("\\", "/")
+        source = open(os.path.join(ROOT, path), encoding="utf-8").read()
+        own = set(re.findall(r"^fn (\w+)", source, re.M))
+        _, _, err = run([LYCHEE, "build", path], LYCHEE_IR="*", LYCHEE_IR_ONLY="lowered")
+        out = [renumber(text.decode("utf-8")) for name, text in functions(err) if name.split("[")[0] in own or name.startswith("__lambda")]
+        with open(os.path.join(ROOT, path[:-5] + ".ir"), "w", encoding="utf-8", newline="\n") as f:
+            f.write("".join(out))
+        print("%s: %d functions" % (path[:-5] + ".ir", len(out)))
+
+
 def main():
     args = [a for a in sys.argv[1:] if not a.startswith("-")]
     opts = [a for a in sys.argv[1:] if a.startswith("-")]
+    if "--record" in opts:
+        return record()
     if "-k" not in opts or not os.path.exists(LYC):
         code, out, err = run([LYCHEE, "build", "compiler/lyc.lych", "-o", LYC])
         if code != 0:
             sys.exit((out + err).decode("utf-8", "replace"))
     files = args
     if not files:
-        for d in ["docs/bench", "examples", "tests", "compiler"]:
+        for d in ["docs/bench", "examples", "tests", "tests/ir", "compiler"]:
             files += sorted(p.replace("\\", "/") for p in glob.glob(d + "/*.lych", root_dir=ROOT))
     same = total = 0
     for f in files:

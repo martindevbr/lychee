@@ -1,13 +1,17 @@
-# Self-hosting Lychee: the front end and the checker in Lychee
+# Self-hosting Lychee: from source text to the intermediate form in Lychee
 
-The directory `compiler/` holds the first part of a Lychee compiler written in Lychee: lexer, syntax tree, parser, printer, a formatter, the loader and the type checker. It accepts exactly the language of the Rust compiler in `src/` (stage 0), reports the same syntax and type errors with the same text and positions, prints any file back in one canonical form, and produces the typed, lowered program that the code generator will need.
+The directory `compiler/` holds the first part of a Lychee compiler written in Lychee: lexer, syntax tree, parser, printer, a formatter, the loader, the type checker and the lowering to the intermediate form. It accepts exactly the language of the Rust compiler in `src/` (stage 0), reports the same syntax and type errors with the same text and positions, prints any file back in one canonical form, produces the same typed program, and lowers it to the same intermediate form as `src/lower.rs`.
 
 ```
 lychee test compiler/tests.lych                 front end tests (from the repository root)
 lychee test compiler/check_tests.lych           checker tests
+lychee test compiler/ir_tests.lych              lowering tests
 lychee run compiler/fmt.lych file.lych           print the formatted file, or the errors and exit code 1
 lychee run compiler/lyc.lych check file.lych     print ok, or the diagnostics and exit code 1
 lychee run compiler/lyc.lych dump file.lych      print the typed tree of the file's own functions
+lychee run compiler/lyc.lych ir file.lych        print the lowered form of every function the program reaches
+lychee run compiler/lyc.lych ir-test file.lych   the same for the program that runs the file's tests
+python tests/tools/compare_ir.py                 compare that with the Rust compiler
 ```
 
 `lyc` reads the standard library from `std/` under the current directory, or from the directory named by `LYCHEE_STD`. Like `lychee check`, it writes diagnostics to standard error and `ok` to standard output.
@@ -16,20 +20,23 @@ lychee run compiler/lyc.lych dump file.lych      print the typed tree of the fil
 
 | File | Lines | Contents |
 |---|---|---|
-| `compiler/lexer.lych` | 440 | source text to tokens, `PxDiag` and its text form |
-| `compiler/ast.lych` | 257 | the syntax tree |
-| `compiler/parser.lych` | 1326 | tokens to tree, syntax errors, error recovery |
-| `compiler/printer.lych` | 523 | tree to canonical source |
+| `compiler/lexer.lych` | 449 | source text to tokens, `PxDiag` and its text form |
+| `compiler/ast.lych` | 262 | the syntax tree |
+| `compiler/parser.lych` | 1458 | tokens to tree, syntax errors, error recovery |
+| `compiler/printer.lych` | 537 | tree to canonical source |
 | `compiler/fmt.lych` | 27 | the formatter program |
 | `compiler/tests.lych` | 392 | front end tests |
-| `compiler/tast.lych` | 509 | type table, typed tree, its text form |
-| `compiler/check.lych` | 3752 | conversion to the Rust tree shape, name resolution, type checking, lowering |
-| `compiler/load.lych` | 293 | loader: prelude, system layer, imports, entry function |
-| `compiler/lyc.lych` | 54 | the `check` and `dump` driver |
-| `compiler/check_tests.lych` | 124 | checker tests |
-| `compiler/check_cases.lych` | 540 | erroneous programs and the Rust compiler's output for them |
+| `compiler/tast.lych` | 524 | type table, typed tree, its text form |
+| `compiler/check.lych` | 4857 | conversion to the Rust tree shape, name resolution, type checking, sugar to plain calls |
+| `compiler/load.lych` | 699 | loader: prelude, system layer, imports, entry function |
+| `compiler/ir.lych` | 358 | the intermediate form: instructions, what they read and write, text form |
+| `compiler/lower.lych` | 2004 | typed tree to intermediate form |
+| `compiler/lyc.lych` | 99 | the `check`, `dump` and `ir` driver |
+| `compiler/check_tests.lych` | 169 | checker tests |
+| `compiler/ir_tests.lych` | 132 | lowering tests, with the cases in `tests/ir/` |
+| `compiler/check_cases.lych` | 644 | erroneous programs and the Rust compiler's output for them |
 
-All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_` and `ckt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `lyc_` in the checker files), types with `Px`, constants with `TK_`, `PX_`, `TY_`, `TYK_` or `LD_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
+All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_`, `ckt_` and `irt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `lyc_` in the checker files, `ir_` and `lw_` in the lowering), types with `Px`, `Ir` or `Lw`, constants with `TK_`, `PX_`, `TY_`, `TYK_`, `LD_`, `IR_`, `CC_`, `IB_`, `IU_`, `IS_`, `LW_`, `LI_`, `LF_` or `LS_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
 
 ## Lexer
 
@@ -142,13 +149,13 @@ String escapes are decoded here. Float literals stay decimal text (`TeFloat(str)
 
 Types are interned in a table (`PxTypes`): every type is an int, the eleven base types have fixed ids (`TY_INT` to `TY_ERR`), and lists, optionals, maps, function types and named types are added on first use under a text key. Comparing types is comparing ints, which keeps `==` on enums (a runtime walk) out of the hot paths.
 
-The typed tree (`PxTE`, `PxTS`, `PxTFunc`, `PxTProg` in tast.lych) holds what `src/check.rs` leaves for `src/codegen.rs`: every expression with its type and position (packed as `line << 24 | col`; a function knows its file), locals as slots, globals as indexes, fields and variants with their index, and only lowered forms: `__concat`, `__streq`, `__strcmp`, `__eq` and `__show` with type descriptors and the definitions string, `__map_new`, `__map_get`, `__map_set`, `__map_slot` for `m[k] or d`, `__map_keys` for map loops, `__append1/8/r`, `__remove1/8/r`, `__substr`, `__subslice(r)`, `__mk`, `__i2f`, `__f2i`, `__list_has`, `__sort_by`, `__trap`, assertions as `if !cond { fail ... }` with the compared values, `return f()` of a fallible call as `return f()?`, method calls as calls or as calls through a field, foreign names mapped to builtins, struct literals with their default fields, enum literals as tag and payload, enums without payload compared by tag, function values, and `DataPtr` for `ptr` parameters of `extern` functions. Each function carries its slot count, slot types and assigned slots. `px_dump_func` prints a function in a stable text form, one statement per line, each expression as `(head children):type`.
+The typed tree (`PxTE`, `PxTS`, `PxTFunc`, `PxTProg` in tast.lych) holds what `src/check.rs` leaves for `src/lower.rs`: every expression with its type and position (packed as `line << 24 | col`; a function knows its file), locals as slots, globals as indexes, fields and variants with their index, and only lowered forms: `__concat` (and `__concat3`, `__concat4`), `__streq`, `__strcmp`, `__eq` and `__show` with type descriptors and the definitions string, `__map_new`, `__map_get`, `__map_set`, `__map_slot` for `m[k] or d`, `__map_keys` for map loops, `__append1/8/r`, `__remove1/8/r` and their statement forms `__put1/8/r`, `__del1/8/r`, `__pushs`, the layouts that `spawn` and `send` copy by (`TeLayouts`), `__substr`, `__subslice(r)`, `__mk`, `__i2f`, `__f2i`, `__list_has`, `__sort_by`, `__trap`, assertions as `if !cond { fail ... }` with the compared values, `return f()` of a fallible call as `return f()?`, method calls as calls or as calls through a field, foreign names mapped to builtins, struct literals with their default fields, enum literals as tag and payload, enums without payload compared by tag, function values, and `DataPtr` for `ptr` parameters of `extern` functions. Each function carries its slot count, slot types and assigned slots. `px_dump_func` prints a function in a stable text form, one statement per line, each expression as `(head children):type`.
 
 Checker state holds no parent pointers: scopes are a list of maps from name to slot, the cycle check keeps its edges in three int lists, and struct and enum definitions are lists reached through maps by name.
 
 ### What is verified and how
 
-`compiler/check_tests.lych` has 7 tests; they pass with no leaked objects.
+`compiler/check_tests.lych` has 8 tests; they pass with no leaked objects.
 
 - Every `.lych` file under `examples/`, `tests/`, `docs/` and `compiler/` (63 files, found with `list_dir`) checks clean, as with `lychee check`.
 - The 14 files of `std/`, checked as user files, give exactly the diagnostics of `lychee check` (they use `__` names and globals, which only trusted files may).
@@ -182,6 +189,53 @@ The port first reproduced these behaviors of `src/check.rs`; they are now fixed 
 Both were added to the Rust compiler and to this front end at the same time. The tree gains `ExLambda(PxLambda)`, `TyGen` for `Pair[int, str]`, type parameters on functions, structs and enums, and explicit type arguments on struct literals; the printer writes `|x|` and `(x) =>` as `x => ...`. The checker follows `src/check.rs` function by function: a frame per function literal with its captures (`PxFrame`, `ck_resolve_in`), the expected type of the next expression (`c.expect`), arguments that wait for it (`ck_deferrable`), generic definitions kept as patterns over the type table, where a type parameter is a named type that `ck_subst_with` replaces and `TYK_GEN` and `TYK_VAR` stand for `Name[A, B]` before instantiation and for a parameter not inferred yet, and instances checked after the plain functions in the order of their first call. The typed tree gains `TeClosure`, and the lifted literals, the instances and the environment structs are appended to the program.
 
 66 checker cases and 13 syntax errors with the new syntax were added, all recorded from `lychee check`. A throwaway differential script ran the same 66 programs through `lyc check` before they were recorded; they agreed after two fixes, one of an old difference that only showed now (a statement `push(s, v)` that calls a program's own `push` was read as a list change).
+
+## Lowering
+
+`lw_new(prog)` (lower.lych) collects what is known about the whole program, `lw_func(cx, i)` lowers one function, and `lw_program(cx)` all that the program reaches. It is a port of `src/lower.rs` as of commit 5e98a59, function by function and in the same order, so a later change there has one place here: `lower::stmt` is `lw_stmt`, `lower::call` is `lw_call`, `alone_slots` is `lw_alone_slots`, and so on. The long arms of the Rust `match` for `for`, `return`, `match`, assignments, lists, `catch` and `m[k] or d` are functions of their own.
+
+### The form
+
+`ir.lych` holds the instructions of `src/ir.rs` in another shape, chosen for the passes that will change them in place:
+
+- An instruction is one `IrInst` struct of ints: `op`, `sub`, the register written `d`, the operands `a`, `b`, `c`, two more numbers `x`, `y`, and `args` for calls. The comment at each `IR_` constant says what its fields mean. An enum with a payload per instruction would read more like the Rust code, but payloads cannot be assigned, so each pass would have to build new objects.
+- An operand is one int. A constant stands for itself, and register `n` is `(0x7FF5A5A5 << 32) + n`, a range of NaN bit patterns that no computation gives. As an enum every operand would be an allocation. A program can write such a number as an int literal; `lw_const` then adds it up from two others. That is the one case where the output differs from the Rust compiler's on purpose. A pass that folds constants must ask `ir_is_reg` about its results in the same way.
+- Conditions, operations and sizes are `CC_`, `IB_`, `IU_` and `IS_` constants.
+
+### Differences in how, not in what
+
+- `LwCx.index` gives the index of a function or, below -1, the number of an intrinsic, and `LwCx.flags` has a bit for each list of names in the Rust code (`mutator`, `only_reads`, `private`, ...). A call looks its name up once instead of comparing it with up to 30 texts.
+- Whether a type is counted and whether it is a text or byte list are tables by type id.
+- Functions return one value, so `lw_eval_ref` leaves its flag in `l.fresh` and `lw_call` the address in `l.addr`.
+- `alone_slots` in Rust collects the addresses of the expressions that may mention a local. Lychee has no identity of objects, so `lw_alone_slots` counts: every mention of a local adds 1, every allowed one takes 1 back, and a local is alone when its sum is 0. A `return` takes back all that is inside it.
+- `lw_walk` is one generic walk over the tree; the functions given to it are compiled into a copy of the walk each, so it costs no calls through values.
+
+### What is verified and how
+
+`LYCHEE_IR='*' LYCHEE_IR_ONLY=lowered lychee build file.lych` prints the lowered form in the Rust compiler and stops. `tests/tools/compare_ir.py` compares it with `lyc ir`, byte by byte, for every file of `docs/bench`, `examples`, `tests` and `compiler`, and with `lyc ir-test` for those with tests: 76 programs, 13,158 functions, all identical, `compiler/lyc.lych` itself (592 functions) included. So were the 13,389 functions of the programs under `docs/problems`, `docs/tokens`, `docs/trials`, `site` and `templates`, 240 random programs of the generators in `fuzz_refs.py` and `fuzz_loops.py`, 3,600 random float literals, and samples with `LYCHEE_OVF=0` and `LYCHEE_OPT=borrow`.
+
+`compiler/ir_tests.lych` needs no Python: it compares the functions of `tests/ir/*.lych` with `tests/ir/*.ir`, recorded from the Rust compiler by `compare_ir.py --record`. Static objects are numbered there by their first use in the function, because their real numbers change with every edit of the prelude. Record again when `src/lower.rs` changes. The other tests cover the helpers of `ir.lych`, the constants that look like registers, and that lowering leaves no objects behind.
+
+The comparison found where the checker had fallen behind `src/check.rs`, which no diagnostic shows. All of it is fixed:
+
+- `append`, `remove` and `push` as statements were still assignments of the returned list, not the statement forms, and the lists they change were not left out of the cycle check;
+- the layouts given to `spawn`, `send`, `recv` and `http_serve` were plain texts, so the type ids would have been missing;
+- the generated entry function did not call `__os_guard`;
+- `println` of several values and assertion messages were joined with `__concat3` and `__concat4`, where the Rust checker joins two at a time. The longer joins would be the better code; both checkers should change together.
+
+1,200 mutants of repository files gave the same diagnostics from both checkers after these changes.
+
+### Time
+
+`LYCHEE_TIME=1` prints the time of each step in both compilers. Median of 25 runs, fastest in brackets, in ms, with other work on the machine:
+
+| Lowering of | functions | Rust | Lychee |
+|---|---|---|---|
+| `compiler/lyc.lych` | 592 | 30.5 (17.5) | 25 (14) |
+| `examples/app.lych` | 438 | 15.0 (8.3) | 12 (6) |
+| `examples/hello.lych` | 64 | 1.9 (1.6) | 2 (1) |
+
+Lychee's clock counts whole milliseconds. The Lychee code is not slower than the Rust code here because it looks names up once, walks each loop body once where `src/lower.rs` walks it twice, and clones no types.
 
 ## Measurements of the front end
 
@@ -234,6 +288,16 @@ The checker port added these, also by cost:
 14. **Messages that contain `${x}` must escape it as `\${x}`.** Several Rust fix hints show interpolation; a missed backslash compiles and interpolates silently, or fails to lex when the braces hold quotes.
 15. **A program cannot write to standard error through the library.** `__eprint` is reserved for it, so `lyc` calls the Windows functions `WriteFile` and `GetStdHandle` that `std/os_windows.lych` declares, which ties it to Windows.
 
+The lowering added these:
+
+16. **Enum payloads cannot be assigned, and every payload is an allocation.** Instructions and operands are flat ints for that reason, and the reader has to look up what `x` and `y` mean.
+17. **One result per function.** Two results that belong together become fields of the state (`l.fresh`, `l.addr`) that must be read before the next call.
+18. **Objects have no identity.** "Is this the same expression?" cannot be asked; it needs an id in the node or another method, as in `lw_alone_slots`.
+19. **There are no groups of constants.** The 109 constants of `ir.lych` and `lower.lych` are one line each with numbers written by hand, and nothing reports a number used twice.
+20. **The bits of a float are only in `std/math`,** which brings 1,000 lines into every compile for `float_bits`.
+21. **An element cannot be called:** with `fs []fn(int) int`, `fs[1](4)` is `E001 expected ')', found '('`. It needs `h := fs[1]` first.
+22. **`or` groups to the left:** `f() or g() or 4` with fallible `f` and `g` reports that the error of `g` is not handled and that the left side is an int. It needs `f() or (g() or 4)`; the fix hint does not say so.
+
 What worked well: equality by content made the round-trip tests one line each, printing any value made debugging fast, the code compiled and ran correctly on the first attempt for the lexer, parser and printer, and memory was freed without any work. The checker, a line-by-line port, type-checked on its first `lychee check` and matched the Rust output on all repository files and all 182 erroneous programs on its first test run.
 
 ## What remains for a self-hosted compiler
@@ -245,14 +309,16 @@ Front end:
 - The tree keeps start positions only; error messages that point at the end of a construct need end positions too.
 - `describe` of a float literal reproduces Rust's value printing from the literal's digits, which is exact up to 15 significant digits.
 
-Type checker: done, except the Linux system layer and its E051 check (see the type checker section). The code generator can take `PxTProg` as it is.
+Type checker: done, except the Linux system layer and its E051 check (see the type checker section).
 
-Code generator (port of `src/codegen.rs`, about 1700 lines): x86-64 machine code for every node, reference counting, the type table for freeing, and string data. It needs a byte buffer with little-endian writes of 8, 16, 32 and 64-bit values, which `[]byte` and `byte(x)` can express.
+Lowering: done. It matches `src/lower.rs` as long as `compare_ir.py` says so.
+
+The rest of the back end: the optimizer (port of `src/opt.rs`, about 2,100 lines), the register allocator (`src/regalloc.rs`, 480) and the emitter with the type table and the stack trace table (`src/x64.rs`, 2,200), which needs a byte buffer with little-endian writes. Each can be compared the same way: `LYCHEE_IR='*'` also prints the optimized form, the homes of the registers and the machine code.
 
 Executable writer (port of `src/pe.rs`, about 160 lines): PE headers, sections and the import table, written with `write_file(path, str(buf))`.
 
 Executable writer for Linux (port of `src/elf.rs`, about 90 lines), with the Linux system layer in the loader.
 
-Driver: the loader is done (`compiler/load.lych`); `build`, `run` and `test` need the code generator, the executable writers, and starting the built program, which needs `CreateProcessA` through `extern`.
+Driver: the loader is done (`compiler/load.lych`); `build`, `run` and `test` need the rest of the back end, the executable writers, and starting the built program, which needs `CreateProcessA` through `extern`.
 
 Then the bootstrap: stage 0 (Rust) builds the Lychee compiler (stage 1), stage 1 builds itself (stage 2), and stage 2 must build a byte-identical stage 3.
