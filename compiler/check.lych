@@ -1019,8 +1019,38 @@ fn ck_deferrable(c PxCk, u PxU) bool {
 			}
 			return false
 		}
+		UTry(x) { return ck_deferrable(c, x) }
+		UCatch(x, n, b) { return ck_deferrable(c, x) }
+		UCall(n, args) {
+			// A generic function whose result has a type parameter that no parameter has.
+			g := ck_resolve(c, n)
+			if ck_var_type(c, n) >= 0 || !has(c.gfuncs, g) { return false }
+			for t in c.gfuncs[g].tparams {
+				found := false
+				for p in c.g_ptys[g] {
+					if ck_mentions(c.tt, p, t) { found = true }
+				}
+				if !found { return true }
+			}
+			return false
+		}
 		else { return false }
 	}
+}
+
+// True when type t mentions the type parameter n.
+fn ck_mentions(tt PxTypes, t int, n str) bool {
+	k := tt.kind[t]
+	if k == TYK_NAMED || k == TYK_VAR { return tt.name[t] == n }
+	if k == TYK_LIST || k == TYK_OPT || k == TYK_CHAN { return ck_mentions(tt, tt.a[t], n) }
+	if k == TYK_MAP { return ck_mentions(tt, tt.a[t], n) || ck_mentions(tt, tt.b[t], n) }
+	if k == TYK_FN && ck_mentions(tt, tt.a[t], n) { return true }
+	if k == TYK_FN || k == TYK_GEN {
+		for p in tt.params[t] {
+			if ck_mentions(tt, p, n) { return true }
+		}
+	}
+	return false
 }
 
 // The type that the call of name expects for argument i when the callee is not generic, or -1.

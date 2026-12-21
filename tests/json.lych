@@ -1,0 +1,339 @@
+// Typed JSON: json_encode, json_decode[T] and form_decode[T].
+import "std/json"
+
+struct Addr {
+	city str
+	zip ?str
+}
+
+struct User {
+	name str
+	age int
+	score float
+	admin bool
+	tags []str
+	addr Addr
+	extra map[str]int
+	nick ?str
+}
+
+enum Shape {
+	Circle(float)
+	Rect(float, float)
+	Empty
+}
+
+struct Page[T] {
+	items []T
+	total int
+	next ?str
+}
+
+enum Tree[T] {
+	Leaf
+	Node(Tree[T], T, Tree[T])
+}
+
+struct Dir {
+	name str
+	kids []Dir
+}
+
+struct Raw {
+	id int
+	data Json
+	bytes []byte
+	small byte
+	ids map[int]str
+}
+
+struct Nothing { }
+
+struct Signup {
+	name str
+	age int
+	agree bool
+	height float
+	note ?str
+}
+
+fn ann() User {
+	u := User{name: "Ann", age: 31, score: 4.5, admin: true, tags: ["a", "b"], addr: Addr{city: "Rio", zip: "20000"}, extra: make(map[str]int), nick: none}
+	u.extra["visits"] = 12
+	return u
+}
+
+fn decode_error(text str) str {
+	json_decode[User](text) catch e { return e }
+	return "no error"
+}
+
+test "a struct round trips with fields in order" {
+	u := ann()
+	text := json_encode(u)
+	assert text == "{\"name\":\"Ann\",\"age\":31,\"score\":4.5,\"admin\":true,\"tags\":[\"a\",\"b\"],\"addr\":{\"city\":\"Rio\",\"zip\":\"20000\"},\"extra\":{\"visits\":12},\"nick\":null}"
+	assert json_decode[User](text)? == u
+}
+
+test "the type can come from where the value goes" {
+	text := json_encode(ann())
+	var u User = json_decode(text)?
+	assert u.name == "Ann"
+	users := make([]User, 0)
+	append(users, json_decode(text)?)
+	assert len(users) == 1
+}
+
+fn load(text str) !User {
+	return json_decode(text)
+}
+
+test "a function result gives the type" {
+	assert load(json_encode(ann()))?.age == 31
+}
+
+test "keys in any order, unknown keys skipped, spaces anywhere" {
+	text := " { \"nick\" : \"A\" , \"unused\": {\"deep\": [1, {\"x\": null}, \"s\\\"q\"]}, \"addr\": {\"zip\": null, \"city\": \"X\", \"more\": true},\n\t\"extra\": {}, \"tags\": [], \"admin\": false, \"score\": 1, \"age\": -3, \"name\": \"B\" } "
+	u := json_decode[User](text)?
+	assert u.name == "B" && u.age == -3 && u.score == 1.0 && !u.admin
+	assert u.nick == "A" && u.addr.city == "X" && u.addr.zip == none
+	assert len(u.tags) == 0 && len(u.extra) == 0
+}
+
+test "optional fields may be missing or null; others may not" {
+	a := json_decode[Addr]("{\"city\": \"Rio\"}")?
+	assert a.zip == none
+	assert json_decode[Addr]("{\"city\": \"Rio\", \"zip\": null}")?.zip == none
+	assert decode_error("{\"name\": \"x\"}") == "field \"age\": missing"
+	msg := ""
+	json_decode[Addr]("{\"zip\": \"1\"}") catch e { msg = e }
+	assert msg == "field \"city\": missing"
+}
+
+test "errors name the path" {
+	assert decode_error("{\"name\": \"x\", \"age\": \"old\"}") == "field \"age\": expected int, found string"
+	assert decode_error("{\"name\": 5}") == "field \"name\": expected str, found number 5"
+	assert decode_error("{\"name\": \"x\", \"age\": 1, \"score\": 1, \"admin\": true, \"tags\": [\"a\", 2]}") == "field \"tags[1]\": expected str, found number 2"
+	assert decode_error("{\"name\": \"x\", \"age\": 1, \"score\": 1, \"admin\": true, \"tags\": [], \"addr\": {\"city\": null}}") == "field \"addr.city\": expected str, found null"
+	assert decode_error("{\"name\": \"x\", \"age\": 1, \"score\": 1, \"admin\": true, \"tags\": [], \"addr\": {\"city\": \"c\"}, \"extra\": {\"k\": true}}") == "field \"extra.k\": expected int, found bool"
+	assert decode_error("[]") == "json: expected an object, found list"
+	assert decode_error("") == "json: expected an object, found the end of the text"
+	msg := ""
+	json_decode[Page[User]]("{\"items\": [{\"name\": \"x\", \"age\": 1.5}], \"total\": 1}") catch e { msg = e }
+	assert msg == "field \"items[0].age\": expected int, found number 1.5"
+	json_decode[[]int]("[1, 2, x]") catch e { msg = e }
+	assert msg == "field \"[2]\": expected int, found 'x' at position 7"
+}
+
+test "syntax errors give the position" {
+	assert decode_error("{\"name\": \"x\",}") == "json: expected a key at position 13"
+	assert decode_error("{\"name\" \"x\"}") == "json: expected ':' at position 8"
+	assert decode_error("{\"name\": \"x\"") == "json: expected ',' or '}' at position 12"
+	assert decode_error("{\"name\": \"x") == "field \"name\": unterminated string at position 11"
+	msg := ""
+	json_decode[int]("1 2") catch e { msg = e }
+	assert msg == "json: unexpected text after the value at position 2"
+	json_decode[[]int]("[1 2]") catch e { msg = e }
+	assert msg == "json: expected ',' or ']' at position 3"
+}
+
+test "lists, maps and nesting" {
+	users := [ann(), ann()]
+	users[1].name = "Bo"
+	text := json_encode(users)
+	back := json_decode[[]User](text)?
+	assert back == users
+	m := make(map[str][]int)
+	m["a"] = [1, 2]
+	m["b"] = []
+	assert json_encode(m) == "{\"a\":[1,2],\"b\":[]}"
+	assert json_decode[map[str][]int]("{\"a\":[1,2],\"b\":[]}")? == m
+	grid := [[1, 2], [3]]
+	assert json_decode[[][]int](json_encode(grid))? == grid
+	assert json_decode[[]int](" [ ] ")? == []
+}
+
+test "enums are a name or an object with the values" {
+	shapes := [Circle(1.5), Rect(2.0, 3.0), Empty]
+	text := json_encode(shapes)
+	assert text == "[{\"Circle\":1.5},{\"Rect\":[2,3]},\"Empty\"]"
+	assert json_decode[[]Shape](text)? == shapes
+	assert json_decode[Shape]("{\"Empty\": null}")? == Empty
+	msg := ""
+	json_decode[Shape]("\"Square\"") catch e { msg = e }
+	assert msg == "json: unknown variant \"Square\", expected one of Circle, Rect, Empty"
+	json_decode[Shape]("{\"Rect\": [1]}") catch e { msg = e }
+	assert msg == "field \"Rect\": expected ',' at position 11"
+	json_decode[Shape]("{\"Circle\": \"big\"}") catch e { msg = e }
+	assert msg == "field \"Circle\": expected float, found string"
+	json_decode[Shape]("3") catch e { msg = e }
+	assert msg == "json: expected a string or an object, found number 3"
+}
+
+test "generic structs and enums" {
+	p := Page{items: [ann()], total: 1, next: "/p/2"}
+	text := json_encode(p)
+	assert json_decode[Page[User]](text)? == p
+	var t Tree[int] = Node(Node(Leaf, 1, Leaf), 2, Leaf)
+	tt := json_encode(t)
+	assert tt == "{\"Node\":[{\"Node\":[\"Leaf\",1,\"Leaf\"]},2,\"Leaf\"]}"
+	assert json_decode[Tree[int]](tt)? == t
+	ps := Page{items: ["x", "y"], total: 2}
+	assert json_decode[Page[str]](json_encode(ps))? == ps
+}
+
+test "recursive structs" {
+	d := Dir{name: "/", kids: [Dir{name: "a", kids: []}, Dir{name: "b", kids: [Dir{name: "c", kids: []}]}]}
+	assert json_decode[Dir](json_encode(d))? == d
+}
+
+test "Json fields, bytes, int keys and empty structs" {
+	r := json_decode[Raw]("{\"id\": 7, \"data\": {\"any\": [1, \"two\", null]}, \"bytes\": [104, 105], \"small\": 255, \"ids\": {\"3\": \"c\", \"-1\": \"m\"}}")?
+	assert r.id == 7 && json_get(r.data, "any") != none
+	assert str(r.bytes) == "hi" && r.small == 255
+	assert r.ids[3] == "c" && r.ids[-1] == "m"
+	assert json_encode(r) == "{\"id\":7,\"data\":{\"any\":[1,\"two\",null]},\"bytes\":[104,105],\"small\":255,\"ids\":{\"3\":\"c\",\"-1\":\"m\"}}"
+	msg := ""
+	json_decode[Raw]("{\"id\": 7, \"data\": 1, \"bytes\": [256]}") catch e { msg = e }
+	assert msg == "field \"bytes[0]\": expected byte, found number 256"
+	json_decode[map[int]str]("{\"x\": \"1\"}") catch e { msg = e }
+	assert msg == "field \"x\": expected an int key"
+	assert json_encode(Nothing{}) == "{}"
+	assert json_decode[Nothing]("{\"a\": [1, 2]}")? == Nothing{}
+	assert json_decode[Json]("[true]")? == JList([JBool(true)])
+}
+
+test "strings: escapes, unicode and control characters" {
+	s := "quote \" back \\ slash / tab \t nl \n cr \r bell \x07 é 😀"
+	text := json_encode(s)
+	assert text == "\"quote \\\" back \\\\ slash / tab \\t nl \\n cr \\r bell \\u0007 é 😀\""
+	assert json_decode[str](text)? == s
+	assert json_decode[str]("\"\\u00e9\\u4e2d\\ud83d\\ude00\\/\\b\\f\"")? == "é中😀/\x08\x0c"
+	// A lone surrogate becomes U+FFFD.
+	assert json_decode[str]("\"a\\ud800b\"")? == "a\xef\xbf\xbdb"
+	assert json_decode[str]("\"\\udc00\"")? == "\xef\xbf\xbd"
+	msg := ""
+	json_decode[str]("\"\\u12\"") catch e { msg = e }
+	assert msg == "json: bad unicode escape at position 3"
+	// Keys with escapes match field names too.
+	assert json_decode[Addr]("{\"c\\u0069ty\": \"Rio\"}")?.city == "Rio"
+}
+
+test "integers to the limits of 64 bits" {
+	assert json_decode[int]("9223372036854775807")? == 9223372036854775807
+	assert json_decode[int]("-9223372036854775808")? == -9223372036854775807 - 1
+	assert json_encode(-9223372036854775807 - 1) == "-9223372036854775808"
+	msg := ""
+	json_decode[int]("9223372036854775808") catch e { msg = e }
+	assert msg == "json: number 9223372036854775808 is too large for int"
+	json_decode[int]("-9223372036854775809") catch e { msg = e }
+	assert msg == "json: number -9223372036854775809 is too large for int"
+	json_decode[int]("1e3") catch e { msg = e }
+	assert msg == "json: expected int, found number 1e3"
+	json_decode[int]("-") catch e { msg = e }
+	assert msg == "json: expected int, found number -"
+	// A float field takes an integer.
+	assert json_decode[float]("12")? == 12.0
+}
+
+test "floats are read exactly and written with the fewest digits" {
+	cases := ["0.1", "0.30000000000000004", "1e21", "1.7976931348623157e308", "5e-324", "2.2250738585072014e-308", "123.456", "-0.000001", "1e-7", "4.35", "100", "1234567890123456800", "9007199254740993", "0.1e1", "1E2", "6.02214076e23"]
+	want := ["0.1", "0.30000000000000004", "1e21", "1.7976931348623157e308", "5e-324", "2.2250738585072014e-308", "123.456", "-0.000001", "1e-7", "4.35", "100", "1234567890123456800", "9007199254740992", "1", "100", "6.02214076e23"]
+	for i, c in cases {
+		x := json_decode[float](c)?
+		if json_encode(x) != want[i] { println("${c}: ${json_encode(x)}") }
+		assert json_encode(x) == want[i]
+	}
+	assert json_decode[float]("0.1")? + json_decode[float]("0.2")? == json_decode[float]("0.30000000000000004")?
+	assert json_decode[float]("2.5e-3")? == 0.0025
+	assert json_decode[float]("-0")? == 0.0
+	big := json_decode[float]("1e400") catch e { -1.0 }
+	assert big == -1.0
+	assert json_decode[float]("1e-400")? == 0.0
+	assert json_encode([sqrt(-1.0)]) == "[null]"
+	// Many values: what is written reads back as the same float.
+	x := 1.0
+	for k in 0..300 {
+		x = x * 1.37 + 0.000123
+		y := 1.0 / x
+		assert json_decode[float](json_encode(x))? == x
+		assert json_decode[float](json_encode(y))? == y
+	}
+}
+
+test "Json values are written with exact floats" {
+	assert json_text(JNum(0.1)) == "0.1"
+	assert json_text(JList([JNum(2.0), JNum(-1.5e300)])) == "[2,-1.5e300]"
+	assert json_parse("[0.30000000000000004]")? == JList([JNum(0.1 + 0.2)])
+}
+
+test "deep nesting fails instead of crashing" {
+	deep := repeat("[", 100000)
+	msg := ""
+	json_decode[[]int](deep) catch e { msg = e }
+	assert msg == "field \"[0]\": expected int, found list"
+	json_decode[Json](deep) catch e { msg = e }
+	assert msg == "json: too deeply nested at position 500"
+	json_parse(deep) catch e { msg = e }
+	assert msg == "json: too deeply nested at position 500"
+	json_decode[Nothing]("{\"a\": ${deep}}") catch e { msg = e }
+	assert ends_with(msg, "too deeply nested at position 505")
+}
+
+test "malformed input never crashes" {
+	good := json_encode([ann(), ann()])
+	alphabet := "{}[]\",:0123456789.eE+-tfnul\\ ax"
+	ok := 0
+	for round in 0..3000 {
+		b := bytes(good)
+		for k in 0..1 + random(3) {
+			if len(b) == 0 { break }
+			i := random(len(b))
+			op := random(3)
+			if op == 0 {
+				b[i] = alphabet[random(len(alphabet))]
+			} else if op == 1 {
+				remove(b, i)
+			} else {
+				b = b[..i]
+			}
+		}
+		text := str(b)
+		json_parse(text) catch e { }
+		users := json_decode[[]User](text) catch e { continue }
+		ok += len(users)
+	}
+	assert ok >= 0
+	for text in ["", " ", "{", "}", "[", "]", "\"", "\\", "nul", "tru", "-", "1.", ".5", "1e", "{\"a\"", "{\"a\":", "[1,", "[,]", "{,}", "\"\\u", "\"\\ud800\\u"] {
+		json_decode[[]User](text) catch e { }
+		json_decode[User](text) catch e { }
+		json_decode[map[str]Json](text) catch e { }
+		json_decode[Shape](text) catch e { }
+		json_parse(text) catch e { }
+	}
+}
+
+test "form values decode into a struct" {
+	s := form_decode[Signup]("name=Ann+Lee&age=31&agree=on&height=1.72&note=hi%21")?
+	assert s == Signup{name: "Ann Lee", age: 31, agree: true, height: 1.72, note: "hi!"}
+	t := form_decode[Signup]("name=Bo&age=")?
+	assert t.age == 0 && !t.agree && t.note == none && t.height == 0.0
+	msg := ""
+	form_decode[Signup]("age=old") catch e { msg = e }
+	assert msg == "field \"age\": expected int, found \"old\""
+	form_decode[Signup]("agree=maybe") catch e { msg = e }
+	assert msg == "field \"agree\": expected bool, found \"maybe\""
+	assert form_decode[Signup]("")?.name == ""
+}
+
+test "conversion frees its memory" {
+	before := live_objects()
+	for i in 0..20 {
+		text := json_encode([ann()])
+		back := json_decode[[]User](text)?
+		assert len(back) == 1
+		json_decode[User]("{\"name\": 1}") catch e { }
+		json_decode[Tree[int]]("{\"Node\": [\"Leaf\", 1, {\"Node\": [\"Leaf\", \"x\"") catch e { }
+	}
+	assert live_objects() == before
+}

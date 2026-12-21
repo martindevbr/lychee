@@ -626,6 +626,18 @@ fn generic_name(name: &str) -> String {
     name.split('[').next().unwrap_or(name).to_string()
 }
 
+/// True when type `t` mentions the type parameter `n`.
+fn mentions(t: &Type, n: &str) -> bool {
+    match t {
+        Type::Struct(s) | Type::Var(s) => s == n,
+        Type::Slice(e) | Type::Opt(e) | Type::Chan(e) => mentions(e, n),
+        Type::Map(k, v) => mentions(k, n) || mentions(v, n),
+        Type::Fn(ps, r, _) => mentions(r, n) || ps.iter().any(|p| mentions(p, n)),
+        Type::Gen(_, a) => a.iter().any(|x| mentions(x, n)),
+        _ => false,
+    }
+}
+
 fn int(v: i64, pos: Pos) -> Expr {
     Expr::typed(EK::Int(v), pos, Type::Int)
 }
@@ -1020,6 +1032,9 @@ impl Checker {
             EK::Lambda(_) => true,
             EK::Ident(n) => self.var_type(n).is_none() && self.variants.get(n).map_or(false, |v| v.2.is_empty() && self.genums.contains_key(&v.0)),
             EK::ArrayLit(items) => items.iter().any(|i| self.deferrable(i)),
+            EK::Try(x) | EK::Catch(x, _, _, _) => self.deferrable(x),
+            // A generic function whose result has a type parameter that no parameter has.
+            EK::Call(n, _) => self.var_type(n).is_none() && self.gfuncs.get(&self.resolve(n, e.pos)).map_or(false, |g| g.tparams.iter().any(|t| !g.params.iter().any(|p| mentions(&p.1, t)))),
             _ => false,
         }
     }

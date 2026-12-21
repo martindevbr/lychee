@@ -28,8 +28,9 @@ fn __json_ws(r JsonReader) {
 	while r.at < len(r.text) && __is_space(r.text[r.at]) { r.at += 1 }
 }
 
+// A syntax error. json_parse and json_decode put "json: " in front.
 fn __json_fail(r JsonReader, what str) str {
-	return "json: ${what} at position ${r.at}"
+	return "${what} at position ${r.at}"
 }
 
 fn __json_hex(c int) int {
@@ -229,9 +230,9 @@ fn __json_value(r JsonReader) !Json {
 // Parses a JSON document. Errors name the position.
 fn json_parse(text str) !Json {
 	r := JsonReader{text: text, at: 0}
-	v := __json_value(r)?
+	v := __json_value(r) catch e { fail "json: ${e}" }
 	__json_ws(r)
-	if r.at != len(text) { fail __json_fail(r, "unexpected text") }
+	if r.at != len(text) { fail "json: ${__json_fail(r, "unexpected text")}" }
 	return v
 }
 
@@ -333,7 +334,7 @@ fn json_encode[T](v T) str {
 fn json_decode[T](text str) !T {
 	r := JsonReader{text: text, at: 0}
 	v := __json_dec[T](r) catch e { fail __json_error(e) }
-	if __json_peek(r) >= 0 { fail __json_error(__json_syntax(r, "unexpected text after the value")) }
+	if __json_peek(r) >= 0 { fail __json_error(__json_fail(r, "unexpected text after the value")) }
 	return v
 }
 
@@ -368,7 +369,7 @@ fn form_decode[T](text str) !T {
 fn __json_decode_loose[T](text str) !T {
 	r := JsonReader{text: text, at: 0, loose: true}
 	v := __json_dec[T](r) catch e { fail __json_error(e) }
-	if __json_peek(r) >= 0 { fail __json_error(__json_syntax(r, "unexpected text after the value")) }
+	if __json_peek(r) >= 0 { fail __json_error(__json_fail(r, "unexpected text after the value")) }
 	return v
 }
 
@@ -408,10 +409,6 @@ fn __json_at(seg str, e str) str {
 
 fn __json_missing(seg str) str {
 	return "${seg}\x01missing"
-}
-
-fn __json_syntax(r JsonReader, what str) str {
-	return "${what} at position ${r.at}"
 }
 
 // The next byte after spaces, or -1 at the end of the text.
@@ -465,7 +462,7 @@ fn __json_expected(r JsonReader, what str) str {
 // Opens a list or an object.
 fn __json_open(r JsonReader, c int, what str) ! {
 	if __json_peek(r) != c { fail __json_expected(r, what) }
-	if r.depth >= __JSON_DEPTH { fail __json_syntax(r, "too deeply nested") }
+	if r.depth >= __JSON_DEPTH { fail __json_fail(r, "too deeply nested") }
 	r.depth += 1
 	r.at += 1
 }
@@ -490,23 +487,23 @@ fn __json_next(r JsonReader, close int) !bool {
 		r.depth -= 1
 		return false
 	}
-	fail __json_syntax(r, "expected ',' or '${chr(close)}'")
+	fail __json_fail(r, "expected ',' or '${chr(close)}'")
 }
 
 fn __json_comma(r JsonReader) ! {
-	if __json_peek(r) != ',' { fail __json_syntax(r, "expected ','") }
+	if __json_peek(r) != ',' { fail __json_fail(r, "expected ','") }
 	r.at += 1
 }
 
 fn __json_close(r JsonReader, close int) ! {
-	if __json_peek(r) != close { fail __json_syntax(r, "expected '${chr(close)}'") }
+	if __json_peek(r) != close { fail __json_fail(r, "expected '${chr(close)}'") }
 	r.at += 1
 	r.depth -= 1
 }
 
 // Reads a string into the key slot, without allocating when it has no escapes.
 fn __json_tag(r JsonReader) ! {
-	if __json_peek(r) != '"' { fail __json_syntax(r, "expected a key") }
+	if __json_peek(r) != '"' { fail __json_fail(r, "expected a key") }
 	text := r.text
 	n := len(text)
 	i := r.at + 1
@@ -525,7 +522,7 @@ fn __json_tag(r JsonReader) ! {
 // Reads an object key and its ':'.
 fn __json_key(r JsonReader) ! {
 	__json_tag(r)?
-	if __json_peek(r) != ':' { fail __json_syntax(r, "expected ':'") }
+	if __json_peek(r) != ':' { fail __json_fail(r, "expected ':'") }
 	r.at += 1
 }
 
@@ -585,7 +582,7 @@ fn __json_skip(r JsonReader) ! {
 			i += 1
 		}
 		r.at = n
-		fail __json_syntax(r, "unterminated string")
+		fail __json_fail(r, "unterminated string")
 	}
 	if c == '{' || c == '[' {
 		close := ']'
@@ -606,12 +603,12 @@ fn __json_skip(r JsonReader) ! {
 	if r.at > start {
 		__json_float(r.text, start, r.at) catch e {
 			r.at = start
-			fail __json_syntax(r, e)
+			fail __json_fail(r, e)
 		}
 		return
 	}
-	if c < 0 { fail __json_syntax(r, "unexpected end") }
-	fail __json_syntax(r, "unexpected character '${chr(c)}'")
+	if c < 0 { fail __json_fail(r, "unexpected end") }
+	fail __json_fail(r, "unexpected character '${chr(c)}'")
 }
 
 // In loose mode: the string at r.at, for a number or a bool.
@@ -694,7 +691,7 @@ fn __json_dec_float(r JsonReader) !float {
 	__json_number_end(r)
 	return __json_float(r.text, start, r.at) catch e {
 		r.at = start
-		fail __json_syntax(r, e)
+		fail __json_fail(r, e)
 	}
 }
 
