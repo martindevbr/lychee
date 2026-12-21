@@ -4,24 +4,53 @@ Modules beyond the core. Each is written in Lychee, has no `extern` declarations
 
 ## std/math
 
-Float functions. Angles are in radians. Absolute error is below 1e-12 on ordinary inputs. Overflow gives `inf` and a domain error gives `nan`. `sqrt`, `floor`, `ceil`, `round`, `min`, `max` and `abs` are in the core.
+Float functions and whole-number helpers. Angles are in radians. `sqrt`, `floor`, `ceil`, `round`, `min`, `max` and `abs` are in the core.
 
 ```
-PI                                  3.141592653589793 (constant)
-E                                   2.718281828459045 (constant)
-pow(x float, y float) float         x to the power y; a negative x needs a whole y, else nan
-exp(x float) float                  e to the power x
-ln(x float) float                   natural logarithm; 0 gives -inf, negative gives nan
-log10(x float) float                base 10 logarithm; exact for powers of ten
-sin(x float) float                  cos(x float) float      tan(x float) float
+PI   E                              3.141592653589793 and 2.718281828459045 (constants)
+pow(x float, y float) float         x to the power y; pow(x, 0.0) is 1; a negative x needs a whole y, else nan
+exp(x float) float                  e to the power x          expm1(x) is exp(x) - 1, accurate near 0
+ln(x float) float                   natural logarithm; 0 gives -inf, a negative number gives nan
+log2(x float) float                 log10(x float) float      exact for powers of two and of ten
+sin(x) cos(x) tan(x)                any size of x: 1e22 is reduced as exactly as 1.0
+asin(x) acos(x)                     nan outside -1..1
 atan(x float) float                 in (-pi/2, pi/2)
-atan2(y float, x float) float       angle of the point (x, y), in (-pi, pi]; y comes first
-gcd(a int, b int) int               greatest common divisor, never negative; gcd(0, 0) is 0
-clamp(x int, lo int, hi int) int    x limited to lo..hi
+atan2(y float, x float) float       angle of the point (x, y), in [-pi, pi]; y comes first
+sinh(x) cosh(x) tanh(x)
+hypot(x float, y float) float       sqrt(x*x + y*y) without overflow in the middle
+cbrt(x float) float                 cube root, also of negative numbers
+is_nan(x float) bool                is_inf(x float) bool
+float_bits(x float) int             the 64 bits of the float; float_from_bits(b int) float is the inverse
 clamp_float(x float, lo float, hi float) float
+
+gcd(a int, b int) int               greatest common divisor, never negative; gcd(0, 0) is 0
+lcm(a int, b int) int               least common multiple, never negative
+mod(a int, m int) int               remainder with the sign of m: mod(-7, 3) is 2 (-7 % 3 is -1)
+ipow(base int, exp int) int         whole power; stops the program on overflow like `*`
+isqrt(n int) int                    largest r with r*r <= n; 0 for a negative n
+mul_mod(a int, b int, m int) int    (a * b) mod m without overflow, for any ints and m > 0
+pow_mod(base int, exp int, m int) int   (base ^ exp) mod m, for exp >= 0 and m > 0
+is_prime(n int) bool                exact for every int
+choose(n int, k int) int            ways to choose k out of n; stops on overflow
+clamp(x int, lo int, hi int) int    x limited to lo..hi
 ```
 
-The constants are functions because the compiler accepts only int, text and bool in `const`. `sin`, `cos` and `tan` lose accuracy beyond about a million radians.
+**Accuracy.** The float functions follow the methods of FreeBSD's msun (fdlibm). `tests/tools/math_accuracy.py` runs each one on 50,000 random inputs over its whole domain, and on edge inputs, and compares the bits with mpmath:
+
+| Function | Largest error, in units of the last place |
+|---|---|
+| `sqrt` | 0.50 (correctly rounded) |
+| `exp` `expm1` `ln` `log2` `log10` `pow` | 0.82 0.79 0.73 0.62 0.55 0.81 |
+| `sin` `cos` `tan` | 0.74 0.75 0.78, including arguments up to 1.8e308 |
+| `asin` `acos` `atan` `atan2` | 0.78 0.87 0.74 1.28 |
+| `sinh` `cosh` `tanh` | 1.62 1.22 1.95 |
+| `hypot` `cbrt` | 0.96 0.66 |
+
+An error of 0.5 is the best possible; below 1.0 the result is one of the two floats around the exact value. Zeros keep their sign (`sin(-0.0)` is `-0.0`), an overflow gives `inf`, a domain error gives `nan`, and `nan` goes through every function except `pow(nan, 0.0)` and `pow(1.0, nan)`, which are 1 as in C and Python.
+
+**Speed.** A call takes about 30 to 60 ns for `exp`, `ln`, `sin`, `cos` and `atan`, and about 150 ns for `pow` (`docs/bench/math_bench.lych`, pinned to one core). That is several times the cost in C: the compiler still moves floats through general registers.
+
+`is_prime` is the Miller-Rabin test with the twelve bases that decide every number below 2^64. For numbers above about 3e9, `mul_mod` works by doubling, 63 steps a product, so one `is_prime` of a large number costs tens of microseconds.
 
 ## std/time
 
@@ -111,6 +140,52 @@ pem_certificates(text str) [][]byte              the DER of each CERTIFICATE blo
 ```
 
 `x509_verify` takes the chain as a server sends it, its own certificate first, and fails with the reason: wrong host, expired, not meant for a server, not from a trusted authority. It checks every signature, the validity dates of each certificate, the CA flag and key usage of the issuers and the extended key usage of the server certificate. It does not check revocation or name constraints, and it does not fetch missing intermediates.
+
+## std/heap
+
+A priority queue: items come out smallest key first. Keys are ints, floats or texts, items are anything.
+
+```
+h := Heap[int, str]{}               key type, then item type
+heap_push(h, key, item)
+heap_pop(h) T                       takes out the item with the smallest key and returns it
+heap_key(h) K                       the smallest key          heap_peek(h) T   its item, left in place
+heap_len(h) int
+```
+
+`heap_pop`, `heap_key` and `heap_peek` need a heap that is not empty (an empty one stops the program with `index out of bounds`): test `heap_len(h) > 0` first. Push and pop take a number of steps that grows with the logarithm of the size. Items with equal keys come out in no particular order. For the largest first, push the negated key.
+
+```
+import "std/heap"
+
+fn shortest(adj [][]Edge, from int) []int {
+	dist := make([]int, len(adj))
+	for i in 0..len(adj) { dist[i] = -1 }
+	h := Heap[int, int]{}
+	heap_push(h, 0, from)
+	while heap_len(h) > 0 {
+		d := heap_key(h)
+		u := heap_pop(h)
+		if dist[u] >= 0 { continue }
+		dist[u] = d
+		for e in adj[u] {
+			if dist[e.to] < 0 { heap_push(h, d + e.cost, e.to) }
+		}
+	}
+	return dist
+}
+```
+
+## std/deque
+
+A queue with two ends. `remove(xs, 0)` on a list moves every element; these take a constant number of steps on average.
+
+```
+d := Deque[int]{}
+push_back(d, x)    push_front(d, x)
+pop_back(d) T      pop_front(d) T      the deque must not be empty
+deque_len(d) int   deque_get(d, i) T   the element at position i from the front
+```
 
 ## std/csv
 
