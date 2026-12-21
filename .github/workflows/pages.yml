@@ -20,14 +20,15 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
       - name: Rust target for the playground
         run: rustup target add wasm32-wasip1
-      - name: Build the compiler, native and WebAssembly
-        run: |
-          cargo build --release
-          cargo build --release --target wasm32-wasip1
+      - name: Build the compiler
+        run: cargo build --release
+      - name: Build the compiler for WebAssembly
+        run: cargo build --release --target wasm32-wasip1
       - name: The playground examples run the same in the interpreter
         run: |
           set -e
