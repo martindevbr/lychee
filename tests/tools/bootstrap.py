@@ -27,6 +27,8 @@ import sys
 import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+# Servers of the programs run here listen on this machine only: the firewall never asks.
+os.environ.setdefault("LYCHEE_HOST", "127.0.0.1")
 WINDOWS = os.name == "nt"
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee.exe" if WINDOWS else "lychee")
 DIR = "target/bootstrap"

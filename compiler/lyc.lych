@@ -22,6 +22,7 @@ import "std/process"
 import "load.lych"
 import "pe.lych"
 import "elf.lych"
+import "fixes.lych"
 import "new.lych"
 import "summary.lych"
 
@@ -95,9 +96,29 @@ fn lyc_linux_diags(cx LwCx) []PxDiag {
 	return diags
 }
 
+// Writes diagnostics to standard error, one per line, or one JSON object per line.
+fn lyc_report(diags []PxDiag, json bool) {
+	if json {
+		print_err(fx_json_lines(diags))
+		return
+	}
+	for d in diags { print_err("${px_diag_text(d)}\n") }
+}
+
+// What a command does with a program.
+struct LycJob {
+	// LD_ constants
+	mode int
+	// diagnostics as JSON
+	json bool
+	// one of several files: "errors" stands on its line before they are reported
+	many bool
+}
+
 // Loads and checks a program and gathers what the back end needs to know about it. Reports
 // its errors on standard error and returns none when it has any.
-fn lyc_front(path str, mode int, clock LycClock) ?LwCx {
+fn lyc_front(path str, job LycJob, clock LycClock) ?LwCx {
+	mode := job.mode
 	r := px_load(path, mode, lyc_std())
 	lyc_step(clock, "load")
 	diags := r.diags
@@ -113,15 +134,16 @@ fn lyc_front(path str, mode int, clock LycClock) ?LwCx {
 			if len(diags) == 0 { return cx }
 		}
 	}
-	for d in diags { print_err("${px_diag_text(d)}\n") }
+	if job.many { println("errors") }
+	lyc_report(diags, job.json)
 	return none
 }
 
 // The bytes of the executable of a program, or none after reporting its errors.
-fn lyc_compile(path str, mode int) ?[]byte {
+fn lyc_compile(path str, job LycJob) ?[]byte {
 	clock := lyc_clock()
-	linux := mode & LD_LINUX != 0
-	if cx := lyc_front(path, mode, clock) {
+	linux := job.mode & LD_LINUX != 0
+	if cx := lyc_front(path, job, clock) {
 		funcs := lw_program(cx)
 		lyc_step(clock, "lower")
 		p := bk_optimize(cx, funcs, linux)
@@ -137,14 +159,14 @@ fn lyc_compile(path str, mode int) ?[]byte {
 	return none
 }
 
-fn lyc_check(path str, mode int) bool {
-	if cx := lyc_front(path, mode, lyc_clock()) { return true }
+fn lyc_check(path str, job LycJob) bool {
+	if cx := lyc_front(path, job, lyc_clock()) { return true }
 	return false
 }
 
 // Prints the typed tree of the file's own functions; false when it has errors.
 fn lyc_dump(path str) bool {
-	if cx := lyc_front(path, LD_CHECK, lyc_clock()) {
+	if cx := lyc_front(path, LycJob{mode: LD_CHECK}, lyc_clock()) {
 		p := cx.prog
 		for f in p.funcs {
 			if !p.trusted[f.file] { print("${px_dump_func(p.types, f)}\n") }
@@ -158,7 +180,7 @@ fn lyc_dump(path str) bool {
 // the homes of its registers, "code" that and the machine code. False when it has errors.
 fn lyc_form(what str, path str, mode int) bool {
 	clock := lyc_clock()
-	if cx := lyc_front(path, mode, clock) {
+	if cx := lyc_front(path, LycJob{mode: mode}, clock) {
 		funcs := lw_program(cx)
 		lyc_step(clock, "lower")
 		if what == "ir" {
@@ -259,6 +281,7 @@ fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) 
 struct LycArgs {
 	cmd str
 	linux bool
+	json bool
 	tests bool
 	// the file and what follows it
 	rest []str
@@ -268,32 +291,46 @@ struct LycArgs {
 fn lyc_args() LycArgs {
 	all := args()
 	o := LycArgs{linux: os_name() == "linux"}
-	if len(all) == 0 { return o }
-	o.cmd = all[0]
+	// `--json` may stand before or after the command, and before `--target`.
 	k := 1
-	while k < len(all) {
+	if len(all) > 0 && all[0] == "--json" { k += 1 }
+	if len(all) > k && all[k] == "--json" { k += 1 }
+	if k < len(all) && (all[k] == "--target" || starts_with(all[k], "--target=")) {
 		value := ""
-		if all[k] == "--test" && contains(["ir", "opt", "homes", "code"], o.cmd) {
-			o.tests = true
-			k += 1
-			continue
-		} else if all[k] == "--target" {
-			if k + 1 < len(all) { value = all[k + 1] }
-			k += 2
-		} else if starts_with(all[k], "--target=") {
+		if all[k] != "--target" {
 			value = all[k][9..]
-			k += 1
-		} else {
-			break
+		} else if k + 1 < len(all) {
+			value = all[k + 1]
+			remove(all, k + 1)
 		}
+		remove(all, k)
 		if value != "windows" && value != "linux" {
 			lyc_error("unknown target '${value}'; use `--target windows` or `--target linux`")
 			exit(1)
 		}
 		o.linux = value == "linux"
 	}
-	if k < len(all) { o.rest = all[k..] }
+	for i in 0..min(3, len(all)) {
+		if all[i] == "--json" {
+			o.json = true
+			remove(all, i)
+			break
+		}
+	}
+	if len(all) == 0 { return o }
+	o.cmd = all[0]
+	o.rest = all[1..]
+	if len(o.rest) > 0 && o.rest[0] == "--test" && contains(["ir", "opt", "homes", "code"], o.cmd) {
+		o.tests = true
+		o.rest = o.rest[1..]
+	}
 	return o
+}
+
+// The job of a command with its options.
+fn lyc_job(o LycArgs, mode int) LycJob {
+	if o.linux { mode += LD_LINUX }
+	return LycJob{mode: mode, json: o.json}
 }
 
 // The name of the executable of a source file: another extension, or none for Linux.
@@ -307,7 +344,7 @@ fn lyc_out_name(path str, linux bool) str {
 	return path[..at] + name
 }
 
-fn lyc_build(o LycArgs, mode int) int {
+fn lyc_build(o LycArgs) int {
 	path := o.rest[0]
 	out := lyc_out_name(path, o.linux)
 	if len(o.rest) == 3 && o.rest[1] == "-o" {
@@ -316,7 +353,7 @@ fn lyc_build(o LycArgs, mode int) int {
 		lyc_error("unexpected arguments after the file: ${join(o.rest[1..], " ")}; options such as --target go before it: lychee build --target linux ${path} -o out")
 		return 1
 	}
-	if bytes := lyc_compile(path, mode) {
+	if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) {
 		write_file(out, str(bytes)) catch e {
 			lyc_error("cannot write ${out}: ${last_error()}")
 			return 1
@@ -328,20 +365,19 @@ fn lyc_build(o LycArgs, mode int) int {
 	return 1
 }
 
-fn lyc_test_file(o LycArgs, path str, mode int, many bool) int {
-	if bytes := lyc_compile(path, mode) { return lyc_run_exe(bytes, [], o.linux, true, "") }
-	if many { println("errors") }
+fn lyc_test_file(o LycArgs, path str, job LycJob) int {
+	if bytes := lyc_compile(path, job) { return lyc_run_exe(bytes, [], o.linux, true, "") }
 	return 1
 }
 
-fn lyc_summary(path str) int {
+fn lyc_summary(o LycArgs, path str) int {
 	s := SmState{}
 	text := sm_summary(s, path)
 	if len(s.diags) == 0 {
 		print(text)
 		return 0
 	}
-	for d in s.diags { print_err("${px_diag_text(d)}\n") }
+	lyc_report(s.diags, o.json)
 	return 1
 }
 
@@ -367,12 +403,10 @@ fn lyc_main(o LycArgs) int {
 		return 1
 	}
 	path := o.rest[0]
-	if o.cmd == "summary" { return lyc_summary(path) }
-	target := 0
-	if o.linux { target = LD_LINUX }
-	if o.cmd == "build" { return lyc_build(o, LD_BUILD + target) }
+	if o.cmd == "summary" { return lyc_summary(o, path) }
+	if o.cmd == "build" { return lyc_build(o) }
 	if o.cmd == "run" {
-		if bytes := lyc_compile(path, LD_BUILD + target) { return lyc_run_exe(bytes, o.rest[1..], o.linux, false, path) }
+		if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) { return lyc_run_exe(bytes, o.rest[1..], o.linux, false, path) }
 		return 1
 	}
 	if o.cmd == "test" || o.cmd == "check" {
@@ -384,14 +418,16 @@ fn lyc_main(o LycArgs) int {
 				print("${replace(f, "\\", "/")}: ")
 				flush()
 			}
-			code := 0
+			mode := LD_CHECK
+			if o.cmd == "test" { mode = LD_TEST }
+			job := lyc_job(o, mode)
+			job.many = many
+			code := 1
 			if o.cmd == "test" {
-				code = lyc_test_file(o, f, LD_TEST + target, many)
-			} else if lyc_check(f, LD_CHECK + target) {
+				code = lyc_test_file(o, f, job)
+			} else if lyc_check(f, job) {
 				println("ok")
-			} else {
-				if many { println("errors") }
-				code = 1
+				code = 0
 			}
 			if !many { return code }
 			if code != 0 { failed = 1 }
@@ -401,7 +437,7 @@ fn lyc_main(o LycArgs) int {
 	ok := false
 	mode := LD_BUILD
 	if o.tests { mode = LD_TEST }
-	if o.cmd == "dump" { ok = lyc_dump(path) } else { ok = lyc_form(o.cmd, path, mode + target) }
+	if o.cmd == "dump" { ok = lyc_dump(path) } else { ok = lyc_form(o.cmd, path, lyc_job(o, mode).mode) }
 	if ok { return 0 }
 	return 1
 }

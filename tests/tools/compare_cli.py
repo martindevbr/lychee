@@ -16,6 +16,8 @@ import sys
 import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+# Servers of the programs run here listen on this machine only: the firewall never asks.
+os.environ.setdefault("LYCHEE_HOST", "127.0.0.1")
 EXE = ".exe" if os.name == "nt" else ""
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
 LYC = os.path.join(ROOT, "target", "lyc-ir" + EXE)
@@ -31,11 +33,19 @@ FILES = {
     "sp ace.lych": "fn main() { println(args()) }\n",
     "bad8.lych": b'fn main() { println("\xff") }\n',
     "full/x.txt": "x",
+    # Every kind of fix that is an edit, and errors in an imported file.
+    "fix.lych": 'import "fixlib.lych"\nstruct low { a int }\nenum Kind { dot, Big }\nfn half(n int) !int { return n / 2 }\n\nfn main() {\n\tcount := 4\n\tx := half(count)\n\ty := half(cout) + "é ${cuont} ${half(1)}"\n\tcount := 5\n\tz := len(count)?\n\tvar t string = "a"\n\tvar u Kinf = Big\n\tprintln("é", cuont, x, y); printn(count.lenght)\n}\n',
+    "fixlib.lych": "fn helper(n int) int {\n\tvalue := n\n\treturn valu + nope(1)\n}\n",
+    "fix2.lych": "pub fn main() {\n\tprintln(1)\n}\nstatic fn b() {}\n",
+    "fix3.lych": 'fn main() {\n\tif true { println(1) } elif false { println("${x") }\n}\nfn b() { x := "\\q" }\n',
 }
 STD = "core std/http std/http_client std/x509 std/fs std/fs.lych std/json std/math std/time std/encoding std/hash std/csv std/regex std/template std/url std/crypto std/db std/web std/ws std/heap std/deque std/linalg std/solve std/process std/tls std/nothing".split()
 ODD = ["x y", 'a"b', "%PATH%", "a&b|c", "\\", "end\\", "^", "", "$HOME", "ç日本"]
 
+FIXES = ["fix.lych", "fix2.lych", "fix3.lych", "syntax.lych", "bad8.lych", "none.lych", "main.lych"]
+
 CASES = {
+    "json": [["check", "--json", f] for f in FIXES] + [["check", f] for f in FIXES[:3]] + [["--json", "check", "fix.lych"], ["build", "--json", "--target", "linux", "fix.lych"], ["test", "--json", "fix2.lych", "fails.lych"], ["summary", "--json", "syntax.lych"], ["check", "fix.lych", "--json"], ["run", "main.lych", "--json"], ["--json"]],
     "version": [["version"], ["--version"], ["help"], ["--help"], ["nothing"], []],
     "spec": [["spec"], ["spec", "full"], ["spec", "x"]],
     "summary": [["summary", m] for m in STD + ["main.lych", "names.lych", "sub/more.lych", "syntax.lych", "bad8.lych", "none.lych", "full", "example.com/a/b"]] + [["summary"]],
