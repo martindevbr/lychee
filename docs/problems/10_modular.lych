@@ -1,0 +1,93 @@
+// Modular arithmetic: powers, inverses, and n choose k modulo a prime.
+import "std/math"
+
+const P = 1000000007
+const BIG = 2305843009213693951
+
+fn next(s int) int {
+	return (s * 1103515245 + 12345) % 2147483648
+}
+
+// The x with a * x = 1 modulo m, for a and m without a common divisor.
+fn inverse(a int, m int) int {
+	r0 := mod(a, m)
+	r1 := m
+	x0 := 1
+	x1 := 0
+	while r1 != 0 {
+		q := r0 / r1
+		r2 := r0 - q * r1
+		r0 = r1
+		r1 = r2
+		x2 := x0 - q * x1
+		x0 = x1
+		x1 = x2
+	}
+	return mod(x0, m)
+}
+
+fn factorials(n int) []int {
+	fact := make([]int, n + 1)
+	fact[0] = 1
+	for i in 1..n + 1 { fact[i] = fact[i - 1] * i % P }
+	return fact
+}
+
+fn inverse_factorials(fact []int) []int {
+	n := len(fact) - 1
+	inv := make([]int, n + 1)
+	inv[n] = pow_mod(fact[n], P - 2, P)
+	i := n
+	while i > 0 {
+		inv[i - 1] = inv[i] * i % P
+		i -= 1
+	}
+	return inv
+}
+
+fn ncr(fact []int, inv []int, n int, k int) int {
+	if k < 0 || k > n { return 0 }
+	return fact[n] * inv[k] % P * inv[n - k] % P
+}
+
+fn main() {
+	println("3^200 mod ${P} = ${pow_mod(3, 200, P)}")
+	println("2^(10^18) mod ${P} = ${pow_mod(2, 1000000000000000000, P)}")
+	a := 123456789012345678
+	b := 987654321098765432
+	println("${a}^${b} mod ${BIG} = ${pow_mod(a, b, BIG)}")
+	println("inverse of 17 mod 3120 = ${inverse(17, 3120)}")
+	println("inverse of 123456789 mod ${P} = ${inverse(123456789, P)}, by power ${pow_mod(123456789, P - 2, P)}")
+	x := inverse(a, BIG)
+	println("inverse of ${a} mod ${BIG} = ${x}, check ${mul_mod(a, x, BIG)}")
+
+	fact := factorials(1000000)
+	inv := inverse_factorials(fact)
+	println("C(10, 3) = ${ncr(fact, inv, 10, 3)}")
+	println("C(1000000, 500000) mod ${P} = ${ncr(fact, inv, 1000000, 500000)}")
+	s := 5
+	total := 0
+	for i in 0..200000 {
+		s = next(s)
+		n := (s >> 8) % 1000001
+		s = next(s)
+		total = (total + ncr(fact, inv, n, (s >> 8) % (n + 1))) % P
+	}
+	println("sum of 200000 random C(n, k) mod ${P} = ${total}")
+}
+
+test "inverse" {
+	assert inverse(3, 7) == 5
+	assert inverse(17, 3120) == 2753
+	assert inverse(-1, 10) == 9
+	for a in 1..50 { assert a * inverse(a, P) % P == 1 }
+}
+
+test "choose" {
+	fact := factorials(60)
+	inv := inverse_factorials(fact)
+	assert fact[..6] == [1, 1, 2, 6, 24, 120]
+	assert ncr(fact, inv, 5, 2) == 10
+	assert ncr(fact, inv, 5, 6) == 0
+	assert ncr(fact, inv, 60, 30) == choose(60, 30) % P
+}

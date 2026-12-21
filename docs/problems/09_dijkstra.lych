@@ -1,0 +1,81 @@
+// Shortest paths from one node with a priority queue, on a generated graph.
+import "std/heap"
+
+const INF = 1000000000000000000
+
+struct Edge {
+	to int
+	cost int
+}
+
+struct Paths {
+	dist []int
+	prev []int
+}
+
+fn next(s int) int {
+	return (s * 1103515245 + 12345) % 2147483648
+}
+
+fn dijkstra(graph [][]Edge, source int) Paths {
+	dist := map(graph, g => INF)
+	prev := map(graph, g => -1)
+	dist[source] = 0
+	h := Heap[int, int]{}
+	heap_push(h, 0, source)
+	while heap_len(h) > 0 {
+		d := heap_key(h)
+		u := heap_pop(h)
+		if d > dist[u] { continue }
+		for e in graph[u] {
+			nd := d + e.cost
+			if nd < dist[e.to] {
+				dist[e.to] = nd
+				prev[e.to] = u
+				heap_push(h, nd, e.to)
+			}
+		}
+	}
+	return Paths{dist: dist, prev: prev}
+}
+
+fn path_to(prev []int, target int) []int {
+	path := make([]int, 0)
+	v := target
+	while v != -1 {
+		append(path, v)
+		v = prev[v]
+	}
+	reverse(path)
+	return path
+}
+
+fn main() {
+	n := 20000
+	graph := make([][]Edge, 0)
+	s := 99
+	// A ring keeps every node reachable; the other 80,000 edges are random.
+	for i in 0..n {
+		s = next(s)
+		append(graph, [Edge{to: (i + 1) % n, cost: (s >> 8) % 1000000 + 1}])
+	}
+	for i in 0..80000 {
+		a := next(s)
+		b := next(a)
+		s = next(b)
+		append(graph[(a >> 8) % n], Edge{to: (b >> 8) % n, cost: (s >> 8) % 1000000 + 1})
+	}
+	p := dijkstra(graph, 0)
+	for v in [1, 100, 5000, 10000, 19999] { println("distance to ${v}: ${p.dist[v]}") }
+	println("farthest: ${max_of(p.dist)}")
+	path := path_to(p.prev, 19999)
+	println("path to 19999 (${len(path) - 1} edges): ${join(map(path, v => str(v)), " ")}")
+}
+
+test "small graph" {
+	g := [[Edge{to: 1, cost: 7}, Edge{to: 2, cost: 2}], [Edge{to: 3, cost: 1}], [Edge{to: 1, cost: 3}], [], []]
+	p := dijkstra(g, 0)
+	assert p.dist == [0, 5, 2, 6, INF]
+	assert path_to(p.prev, 3) == [0, 2, 1, 3]
+	assert path_to(p.prev, 0) == [0]
+}
