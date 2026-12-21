@@ -16,7 +16,7 @@ The [playground](https://martindevbr.github.io/lychee/play/) runs Lychee in the 
 - **No network.** `std/http`, `std/web` and the HTTP client fail when they open a socket: the browser gives a page no sockets.
 - **No other programs.** `run`, `start` and friends fail.
 - **No environment variables**, and `args()` is empty.
-- **Slower.** On the benchmark programs of `docs/bench` the interpreter takes 25 to 70 times as long as the native executable (`numbers`: 8.6 s against 0.13 s; `pipeline`: 3.3 s against 0.13 s), which is about the speed of Python. The output is the same. Most test files of the repository still finish in under a second, and checking takes as long as native.
+- **Slower.** On the benchmark programs of `docs/bench` the interpreter takes 25 to 70 times as long as the native executable (`numbers`: 8.6 s against 0.13 s; `pipeline`: 3.3 s against 0.13 s), which is slower than Python: about the same on `numbers`, 3 times slower on `trees` and 25 times on `words`. The output is the same. Most test files of the repository still finish in under a second, and checking takes as long as native.
 - `sleep` waits by spinning, which keeps one processor core busy.
 - Standard input is the text of the stdin box, given in full when the program starts; a program cannot wait for typing.
 

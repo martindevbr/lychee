@@ -5,6 +5,8 @@ mod check;
 mod diag;
 mod elf;
 mod interp;
+#[path = "stubs/crypto.rs"]
+mod crypto_code;
 mod ir;
 mod lexer;
 mod lower;

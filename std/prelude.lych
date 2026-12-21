@@ -38,13 +38,19 @@ fn __chunk(n int) int {
 
 // Allocates an object with n bytes of payload: zeroed, one reference, type id 0.
 // Before the payload sits a header: the block size, then the count and the type id.
-// Blocks come in power-of-two sizes and return to a free list per size.
+// Blocks come in power-of-two sizes from 32 bytes, plus 48 for structs of three or four
+// words, and return to a free list per size.
 fn __alloc(n int) int {
-	size := 32
-	c := 0
-	while size < n + 16 {
-		size = size * 2
-		c += 1
+	c := (n + 15) >> 4
+	if c == 0 { c = 1 }
+	size := 16 + c * 16
+	if size > 64 {
+		size = 128
+		c = 4
+		while size < n + 16 {
+			size = size * 2
+			c += 1
+		}
 	}
 	if __free_lists == 0 { __free_lists = __chunk(512) }
 	slot := __free_lists + c * 8
@@ -52,16 +58,18 @@ fn __alloc(n int) int {
 	if b != 0 {
 		__st(slot, __ld(b))
 		// The two header words are written below. A small block is cleared word by word,
-		// which costs less than starting a fill.
+		// which costs less than starting a fill: the first, the middle and the last two words
+		// cover 32, 48 and 64 bytes without a branch on the size, which is hard to predict
+		// for short strings.
 		if size <= 64 {
+			m := b + (size >> 1)
+			e := b + size
 			__st(b + 16, 0)
 			__st(b + 24, 0)
-			if size == 64 {
-				__st(b + 32, 0)
-				__st(b + 40, 0)
-				__st(b + 48, 0)
-				__st(b + 56, 0)
-			}
+			__st(m, 0)
+			__st(m + 8, 0)
+			__st(e - 16, 0)
+			__st(e - 8, 0)
 		} else {
 			__fill(b + 16, size - 16, 0)
 		}
@@ -78,11 +86,14 @@ fn __alloc(n int) int {
 fn __release(p int) {
 	b := p - 16
 	size := __ld(b)
-	c := 0
-	s := 32
-	while s < size {
-		s = s * 2
-		c += 1
+	c := (size - 16) >> 4
+	if size > 64 {
+		c = 4
+		s := 128
+		while s < size {
+			s = s * 2
+			c += 1
+		}
 	}
 	if __memcheck != 0 { __fill(b, size, 221) }
 	slot := __free_lists + c * 8
@@ -95,11 +106,16 @@ fn __release(p int) {
 // It is not an object: it has no count and live_objects() does not see it. The block
 // size sits 16 bytes before it, as in an object, and the same free lists serve both.
 fn __raw(n int) int {
-	size := 32
-	c := 0
-	while size < n + 16 {
-		size = size * 2
-		c += 1
+	c := (n + 15) >> 4
+	if c == 0 { c = 1 }
+	size := 16 + c * 16
+	if size > 64 {
+		size = 128
+		c = 4
+		while size < n + 16 {
+			size = size * 2
+			c += 1
+		}
 	}
 	if __free_lists == 0 { __free_lists = __chunk(512) }
 	slot := __free_lists + c * 8
@@ -117,11 +133,14 @@ fn __raw(n int) int {
 fn __rawfree(p int) {
 	b := p - 16
 	size := __ld(b)
-	c := 0
-	s := 32
-	while s < size {
-		s = s * 2
-		c += 1
+	c := (size - 16) >> 4
+	if size > 64 {
+		c = 4
+		s := 128
+		while s < size {
+			s = s * 2
+			c += 1
+		}
 	}
 	if __memcheck != 0 { __fill(b, size, 221) }
 	slot := __free_lists + c * 8
@@ -523,7 +542,9 @@ fn __mk(n int, es int, where str, tid int) int {
 	if n < 0 { __trap("negative length", where) }
 	// The arithmetic of __ functions is not checked: keep the size far from overflow.
 	if n > 1 << 44 { __trap("length too large", where) }
-	p := __alloc(24 + n * es + 1)
+	// Texts of up to 7 bytes would fit 48 bytes, but take 64 like the others: the class is
+	// then the same for nearly every short text and the data does not cross a cache line.
+	p := __alloc(max(24 + n * es + 1, 33))
 	room := __ld(p - 16) - 40
 	if es == 8 { room = room >> 3 } else { room -= 1 }
 	__st(p, n)
@@ -2872,6 +2893,17 @@ fn __xchg(p int, v int) int { return 0 }
 fn __cas(p int, old int, new int) int { return 0 }
 fn __xadd(p int, v int) int { return 0 }
 fn __pause() { }
+
+// What the processor has for std/hash and std/crypto: 1 AES and carry-less multiplication,
+// 2 SHA-256, 4 AVX2, 8 the machine code routines are there (src/stubs/gen.py). 16 marks the
+// answer as known. In the interpreter __cpu_crypto is this body, and the routines, which
+// have no code there, are never called.
+global __cpu_bits int
+fn __cpu_crypto() int { return 0 }
+fn __cpu() int {
+	if __cpu_bits == 0 { __cpu_bits = __cpu_crypto() | 16 }
+	return __cpu_bits
+}
 
 // The process block: +0 lock, +16 and +24 the free space of the current chunk, +32 objects
 // leaked by threads that ended (test runs), +64 one free list per block size.

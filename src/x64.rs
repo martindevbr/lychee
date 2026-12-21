@@ -517,6 +517,11 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
         }
     }
     let t1 = std::time::Instant::now();
+    if let Some(&m) = cx.index.get("main") {
+        if !cx.statics.items.iter().any(|s| matches!(s, StaticObj::Func(f) if *f == m)) {
+            opt::exit_releases(&mut funcs, cx.index["__entry"], m);
+        }
+    }
     opt::run(&mut funcs, &opts);
     let t2 = std::time::Instant::now();
     let mut ta = std::time::Duration::ZERO;
@@ -777,6 +782,14 @@ fn stub_code(name: &str, nglobals: usize, linux: bool) -> Option<Asm> {
         ],
         // Linux: munmap(rcx, rdx), the stack of the running thread, then exit(0). Nothing
         // touches the stack in between.
+        // Crypto with the instructions made for it, written by src/stubs/gen.py. The Lychee
+        // side asks __cpu_crypto first and has code of its own for older processors.
+        "__cpu_crypto" => unhex(crate::crypto_code::CPU_CRYPTO),
+        "__aes_ctr_hw" => unhex(crate::crypto_code::AES_CTR),
+        "__ghash_hw" => unhex(crate::crypto_code::GHASH),
+        "__sha256_hw" => unhex(crate::crypto_code::SHA256),
+        "__chacha_hw" => unhex(crate::crypto_code::CHACHA20),
+        "__poly_hw" => unhex(crate::crypto_code::POLY1305),
         "__exit_thread" if linux => vec![
             0x48, 0x89, 0xCF, // mov rdi, rcx
             0x48, 0x89, 0xD6, // mov rsi, rdx
@@ -791,6 +804,10 @@ fn stub_code(name: &str, nglobals: usize, linux: bool) -> Option<Asm> {
     };
     a.code.extend_from_slice(&code);
     Some(a)
+}
+
+fn unhex(s: &str) -> Vec<u8> {
+    (0..s.len() / 2).map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap()).collect()
 }
 
 fn home(l: Loc) -> String {

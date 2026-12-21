@@ -66,16 +66,40 @@ fn __sha256_block(h []int, k []int, w []int, p int) {
 	h[7] = (h[7] + hh) & 0xFFFFFFFF
 }
 
+// Placeholder for machine code; see __cpu in the prelude.
+fn __sha256_hw(st int, p int, n int) { }
+
+// Adds n blocks of 64 bytes at p to the state h.
+fn __sha256_blocks(h []int, p int, n int) {
+	if __cpu() & 2 != 0 {
+		st := make([]byte, 32)
+		sp := __buf(__addr(st))
+		for i in 0..4 { __st(sp + i * 8, h[i * 2] | (h[i * 2 + 1] << 32)) }
+		__sha256_hw(sp, p, n)
+		for i in 0..4 {
+			v := __ld(sp + i * 8)
+			h[i * 2] = v & 0xFFFFFFFF
+			h[i * 2 + 1] = (v >> 32) & 0xFFFFFFFF
+		}
+		return
+	}
+	k := __hash_k()
+	w := make([]int, 64)
+	for i in 0..n { __sha256_block(h, k, w, p + i * 64) }
+}
+
+fn __sha256_start() []int {
+	return [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
+}
+
 // The SHA-256 digest of the bytes: 32 bytes. Whole blocks are read where they are; only
 // the last one or two, with the padding, are copied.
 fn sha256(data []byte) []byte {
 	n := len(data)
-	k := __hash_k()
-	h := [0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19]
-	w := make([]int, 64)
+	h := __sha256_start()
 	p := __buf(__addr(data))
 	full := n / 64
-	for i in 0..full { __sha256_block(h, k, w, p + i * 64) }
+	__sha256_blocks(h, p, full)
 	// The rest, a 1 bit, zeros, then the bit length in 8 bytes.
 	rest := n - full * 64
 	tail := make([]byte, 128)
@@ -86,8 +110,7 @@ fn sha256(data []byte) []byte {
 	if rest >= 56 { end = 128 }
 	bitlen := n * 8
 	for i in 0..8 { tail[end - 1 - i] = byte((bitlen >> (8 * i)) & 255) }
-	__sha256_block(h, k, w, tp)
-	if end == 128 { __sha256_block(h, k, w, tp + 64) }
+	__sha256_blocks(h, tp, end / 64)
 	out := make([]byte, 32)
 	for i, v in h {
 		for j in 0..4 { out[i * 4 + j] = byte((v >> (24 - 8 * j)) & 255) }

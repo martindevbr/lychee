@@ -209,12 +209,30 @@ fn hkdf_expand(prk []byte, info []byte, n int) []byte {
 
 // ---- ChaCha20 and Poly1305 (RFC 8439) ----
 
+// Placeholders for machine code; see __cpu in the prelude.
+fn __aes_ctr_hw(args int) { }
+fn __ghash_hw(y int, powers int, p int, n int) { }
+fn __chacha_hw(st int, src int, dst int, n int) { }
+fn __poly_hw(st int, p int, n int, whole int) { }
+
 // XORs n bytes from address src with the ChaCha20 stream into dst (which may be src).
 // k holds the 8 key words and the 3 nonce words; the block counter starts at counter.
 fn __chacha_xor(k []int, counter int, src int, dst int, n int) {
 	ks := make([]byte, 64)
 	kp := __cr_p(ks)
 	done := 0
+	if n >= 512 && __cpu() & 4 != 0 {
+		// Eight blocks at a time; the loop below does the rest.
+		groups := n / 512
+		__st(kp, 0x3320646e61707865)
+		__st(kp + 8, 0x6b20657479622d32)
+		for i in 0..4 { __st(kp + 16 + i * 8, k[i * 2] | (k[i * 2 + 1] << 32)) }
+		__st(kp + 48, (counter & 0xFFFFFFFF) | (k[8] << 32))
+		__st(kp + 56, k[9] | (k[10] << 32))
+		__chacha_hw(kp, src, dst, groups)
+		done = groups * 512
+		counter += groups * 8
+	}
 	while done < n {
 		x0 := 0x61707865
 		x1 := 0x3320646e
@@ -339,7 +357,10 @@ fn chacha20(key []byte, nonce []byte, counter int, data []byte) []byte {
 // Poly1305 state: r0..r4, s1..s4, h0..h4, then the 4 words of the pad.
 fn __poly_init(key []byte) []int {
 	p := __cr_p(key)
-	st := make([]int, 18)
+	// st[18] and st[19]: r as two 64-bit words, for __poly_hw.
+	st := make([]int, 20)
+	st[18] = __ld(p) & 0x0ffffffc0fffffff
+	st[19] = __ld(p + 8) & 0x0ffffffc0ffffffc
 	st[0] = __cr_le32(p) & 0x3ffffff
 	st[1] = (__cr_le32(p + 3) >> 2) & 0x3ffff03
 	st[2] = (__cr_le32(p + 6) >> 4) & 0x3ffc0ff
@@ -353,6 +374,26 @@ fn __poly_init(key []byte) []int {
 // Adds nb 16-byte blocks at address p. hibit is 1 << 24 for whole blocks, 0 for the last
 // short block of a plain Poly1305 message, which carries its own 1 byte.
 fn __poly_blocks(st []int, p int, nb int, hibit int) {
+	if nb >= 4 && __cpu() & 8 != 0 {
+		// The value of the five limbs, which may be a little over 26 bits each, in 64-bit words.
+		a0 := st[9]
+		a1 := st[10] + (a0 >> 26)
+		a2 := st[11] + (a1 >> 26)
+		a3 := st[12] + (a2 >> 26)
+		a4 := st[13] + (a3 >> 26)
+		a0 = a0 & 0x3ffffff
+		a1 = a1 & 0x3ffffff
+		a2 = a2 & 0x3ffffff
+		a3 = a3 & 0x3ffffff
+		s := [a0 | (a1 << 26) | (a2 << 52), (a2 >> 12) | (a3 << 14) | (a4 << 40), a4 >> 24, st[18], st[19]]
+		__poly_hw(__buf(__addr(s)), p, nb, hibit >> 24)
+		st[9] = s[0] & 0x3ffffff
+		st[10] = (s[0] >> 26) & 0x3ffffff
+		st[11] = ((s[0] >> 52) & 0xfff) | ((s[1] & 0x3fff) << 12)
+		st[12] = (s[1] >> 14) & 0x3ffffff
+		st[13] = ((s[1] >> 40) & 0xffffff) | (s[2] << 24)
+		return
+	}
 	r0 := st[0]
 	r1 := st[1]
 	r2 := st[2]
@@ -641,6 +682,37 @@ struct GcmKey {
 	rk []int
 	hh []int
 	hl []int
+	// With the AES instructions, in place of the tables: the round keys in 240 bytes, then
+	// H to H^4 times x, 16 bytes each. Empty without them.
+	hw []byte
+}
+
+// hw of a key: h is the encrypted zero block.
+fn __gcm_hw(rk []int, vh int, vl int) []byte {
+	hw := make([]byte, 304)
+	p := __cr_p(hw)
+	for i in 0..len(rk) / 2 { __cr_put_be64(p + i * 8, (rk[i * 2] << 32) | rk[i * 2 + 1]) }
+	// H times x: one bit to the left, reduced without a branch on the bit that falls out.
+	top := vh >> 63
+	h1 := ((vh << 1) | ((vl >> 63) & 1)) ^ (top & (0xC2 << 56))
+	h0 := (vl << 1) ^ (top & 1)
+	__st(p + 240, h0)
+	__st(p + 248, h1)
+	// Each next power is the last one times H.
+	y := make([]byte, 16)
+	b := make([]byte, 16)
+	yp := __cr_p(y)
+	bp := __cr_p(b)
+	for i in 1..4 {
+		__st(yp, 0)
+		__st(yp + 8, 0)
+		__cr_put_be64(bp, __ld(p + 232 + i * 16))
+		__cr_put_be64(bp + 8, __ld(p + 224 + i * 16))
+		__ghash_hw(yp, p + 240, bp, 1)
+		__st(p + 240 + i * 16, __cr_be64(yp + 8))
+		__st(p + 248 + i * 16, __cr_be64(yp))
+	}
+	return hw
 }
 
 fn __gcm_key(key []byte) GcmKey {
@@ -649,6 +721,7 @@ fn __gcm_key(key []byte) GcmKey {
 	__aes_block(rk, __cr_p(z), __cr_p(z))
 	vh := __cr_be64(__cr_p(z))
 	vl := __cr_be64(__cr_p(z) + 8)
+	if __cpu() & 1 != 0 { return GcmKey{rk: rk, hh: [], hl: [], hw: __gcm_hw(rk, vh, vl)} }
 	hh := make([]int, 16)
 	hl := make([]int, 16)
 	hh[8] = vh
@@ -670,7 +743,7 @@ fn __gcm_key(key []byte) GcmKey {
 		}
 		i = i * 2
 	}
-	return GcmKey{rk: rk, hh: hh, hl: hl}
+	return GcmKey{rk: rk, hh: hh, hl: hl, hw: []}
 }
 
 fn __gcm_last4() []int {
@@ -714,13 +787,23 @@ fn __ghash(g GcmKey, y []int, last4 []int, p int) {
 // GHASH over n bytes at p, the last block filled with zeros.
 fn __ghash_padded(g GcmKey, y []int, last4 []int, p int, n int) {
 	full := n / 16
-	for i in 0..full { __ghash(g, y, last4, p + i * 16) }
 	rest := n - full * 16
-	if rest > 0 {
-		b := make([]byte, 16)
-		__copy(__cr_p(b), p + full * 16, rest)
-		__ghash(g, y, last4, __cr_p(b))
+	b := make([]byte, 16)
+	if rest > 0 { __copy(__cr_p(b), p + full * 16, rest) }
+	if len(g.hw) > 0 {
+		t := make([]byte, 16)
+		tp := __cr_p(t)
+		__cr_put_be64(tp, y[0])
+		__cr_put_be64(tp + 8, y[1])
+		powers := __cr_p(g.hw) + 240
+		__ghash_hw(tp, powers, p, full)
+		if rest > 0 { __ghash_hw(tp, powers, __cr_p(b), 1) }
+		y[0] = __cr_be64(tp)
+		y[1] = __cr_be64(tp + 8)
+		return
 	}
+	for i in 0..full { __ghash(g, y, last4, p + i * 16) }
+	if rest > 0 { __ghash(g, y, last4, __cr_p(b)) }
 }
 
 // Counter mode from the block after j0: XORs n bytes from src into dst.
@@ -731,6 +814,23 @@ fn __gcm_ctr(g GcmKey, j0 []byte, src int, dst int, n int) {
 	kp := __cr_p(ks)
 	c := __cr_be32(cp + 12)
 	done := 0
+	if len(g.hw) > 0 {
+		__cr_put_be64(cp + 8, (__cr_be32(cp + 8) << 32) | ((c + 1) & 0xFFFFFFFF))
+		full := n / 16
+		args := [__cr_p(g.hw), len(g.rk) / 4 - 1, cp, src, dst, full]
+		__aes_ctr_hw(__buf(__addr(args)))
+		rest := n - full * 16
+		if rest > 0 {
+			__cr_put_be64(cp + 8, (__cr_be32(cp + 8) << 32) | ((c + 1 + full) & 0xFFFFFFFF))
+			__copy(kp, src + full * 16, rest)
+			args[3] = kp
+			args[4] = kp
+			args[5] = 1
+			__aes_ctr_hw(__buf(__addr(args)))
+			__copy(dst + full * 16, kp, rest)
+		}
+		return
+	}
 	while done < n {
 		c = (c + 1) & 0xFFFFFFFF
 		__stb(cp + 12, c >> 24)
@@ -758,7 +858,7 @@ fn __gcm_tag(g GcmKey, j0 []byte, aad []byte, c int, n int) []byte {
 	lens := make([]byte, 16)
 	__cr_put_be64(__cr_p(lens), len(aad) * 8)
 	__cr_put_be64(__cr_p(lens) + 8, n * 8)
-	__ghash(g, y, last4, __cr_p(lens))
+	__ghash_padded(g, y, last4, __cr_p(lens), 16)
 	tag := make([]byte, 16)
 	__aes_block(g.rk, __cr_p(j0), __cr_p(tag))
 	s := make([]byte, 16)
@@ -1518,22 +1618,34 @@ fn pbkdf2_sha256(password []byte, salt []byte, iter int, n int) []byte {
 		ipad[i] = byte(v ^ 0x36)
 		opad[i] = byte(v ^ 0x5c)
 	}
-	inner := make([]byte, 96)
-	outer := make([]byte, 96)
-	__copy(__cr_p(inner), __cr_p(ipad), 64)
-	__copy(__cr_p(outer), __cr_p(opad), 64)
+	// The states after the padded keys, which every HMAC below starts from, and one block
+	// with a 32-byte text and its padding: each HMAC is then two blocks of SHA-256.
+	hi := __sha256_start()
+	ho := __sha256_start()
+	__sha256_blocks(hi, __cr_p(ipad), 1)
+	__sha256_blocks(ho, __cr_p(opad), 1)
+	buf := make([]byte, 64)
+	bp := __cr_p(buf)
+	buf[32] = 128
+	__cr_put_be64(bp + 56, 768)
+	h := make([]int, 8)
 	block := 1
 	while len(out) < n {
 		msg := __cr_cat(salt, [byte(block >> 24), byte(block >> 16), byte(block >> 8), byte(block)])
 		u := hmac_sha256(password, msg)
 		t := __cr_cat(u, [])
+		tp := __cr_p(t)
+		__copy(bp, __cr_p(u), 32)
 		for i in 1..iter {
-			// HMAC of the 32-byte u, with the padded keys made once.
-			__copy(__cr_p(inner) + 64, __cr_p(u), 32)
-			ih := sha256(inner)
-			__copy(__cr_p(outer) + 64, __cr_p(ih), 32)
-			u = sha256(outer)
-			for j in 0..32 { t[j] = byte(t[j] ^ u[j]) }
+			for j in 0..8 { h[j] = hi[j] }
+			__sha256_blocks(h, bp, 1)
+			for j in 0..4 { __cr_put_be64(bp + j * 8, (h[j * 2] << 32) | h[j * 2 + 1]) }
+			for j in 0..8 { h[j] = ho[j] }
+			__sha256_blocks(h, bp, 1)
+			for j in 0..4 {
+				__cr_put_be64(bp + j * 8, (h[j * 2] << 32) | h[j * 2 + 1])
+				__st(tp + j * 8, __ld(tp + j * 8) ^ __ld(bp + j * 8))
+			}
 		}
 		for b in t {
 			if len(out) < n { append(out, b) }

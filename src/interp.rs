@@ -415,6 +415,11 @@ pub fn run(prog: &Program, args: &[String]) -> i32 {
         funcs.push(if live[i] && f.ext.is_none() && natives[i] == Native::None { Some(lower::lower(&mut cx, f)) } else { None });
     }
     let ovf_msg = cx.statics.str(b"integer overflow");
+    if let Some(&m) = cx.index.get("main") {
+        if !cx.statics.items.iter().any(|s| matches!(s, StaticObj::Func(f) if *f == m)) {
+            opt::exit_releases(&mut funcs, cx.index["__entry"], m);
+        }
+    }
     opt::run(&mut funcs, &opts);
 
     // Data: the globals block of the main thread, the type table, the static objects.

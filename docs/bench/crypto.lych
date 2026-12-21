@@ -14,7 +14,8 @@ fn main() {
 	key := random_bytes(32)
 	nonce := random_bytes(12)
 	aad := random_bytes(13)
-	rounds := 640
+	// Enough rounds for the millisecond clock, now that the ciphers run at gigabytes per second.
+	rounds := 25600
 	t0 := time_ms()
 	for i in 0..rounds { chacha20_poly1305_seal(key, nonce, aad, msg) }
 	rate("chacha20-poly1305", rounds * 16384, time_ms() - t0)
@@ -25,8 +26,8 @@ fn main() {
 	for i in 0..rounds { sha256(msg) }
 	rate("sha256", rounds * 16384, time_ms() - t0)
 	t0 = time_ms()
-	for i in 0..rounds / 2 { sha384(msg) }
-	rate("sha384", rounds / 2 * 16384, time_ms() - t0)
+	for i in 0..rounds / 20 { sha384(msg) }
+	rate("sha384", rounds / 20 * 16384, time_ms() - t0)
 	t0 = time_ms()
 	n := 50
 	for i in 0..n { x25519_base(random_bytes(32)) }

@@ -85,6 +85,33 @@ pub fn run(funcs: &mut [Option<Func>], o: &Opts) {
     }
 }
 
+/// The program ends when `main` returns, so what `main` releases last goes back to the system
+/// at once with the rest of the memory. Drops the releases right before its returns, unless
+/// something besides `entry` can call it. Objects have no finalizers, so nothing is skipped
+/// but the work of freeing them one by one.
+pub fn exit_releases(funcs: &mut [Option<Func>], entry: usize, main: usize) {
+    let mut from_entry = false;
+    for (i, f) in funcs.iter().enumerate() {
+        let Some(f) = f else { continue };
+        for inst in f.blocks.iter().flat_map(|b| &b.insts) {
+            if matches!(inst, Inst::Call { f: Callee::Func(c), .. } | Inst::FnAddr(_, c) if *c == main) {
+                if i != entry {
+                    return;
+                }
+                from_entry = true;
+            }
+        }
+    }
+    let Some(f) = funcs[main].as_mut().filter(|_| from_entry) else { return };
+    for b in &mut f.blocks {
+        if matches!(b.insts.last(), Some(Inst::Ret(..))) {
+            let end = b.insts.len() - 1;
+            let keep = b.insts[..end].iter().rposition(|i| !matches!(i, Inst::Release(..))).map_or(0, |i| i + 1);
+            b.insts.drain(keep..end);
+        }
+    }
+}
+
 pub fn optimize(f: &mut Func, o: &Opts, funcs: &[Option<Func>], inlinable: &[bool]) {
     cleanup(f);
     if o.inline {
