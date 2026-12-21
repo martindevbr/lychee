@@ -132,21 +132,6 @@ jobs:
       - name: The playground examples run the same in the interpreter
         timeout-minutes: 5
         run: |
-          ulimit -v 4000000
-          for f in site/examples/*.lych; do
-            case "$f" in *mistakes*) continue;; esac
-            echo "$f"
-            native=$(cd "$RUNNER_TEMP" && timeout -s KILL 60 "$GITHUB_WORKSPACE/target/release/lychee" run "$GITHUB_WORKSPACE/$f" < /dev/null 2>&1; echo "exit $?")
-            interp=$(cd "$RUNNER_TEMP" && LYCHEE_INTERP=1 timeout -s KILL 60 "$GITHUB_WORKSPACE/target/release/lychee" run "$GITHUB_WORKSPACE/$f" < /dev/null 2>&1; echo "exit $?")
-            if [ "$native" != "$interp" ]; then
-              echo "::error file=$f::the interpreter and the native program differ"
-              diff <(echo "$native") <(echo "$interp") || true
-              exit 1
-            fi
-          done
-      - name: The playground examples run the same in the interpreter
-        timeout-minutes: 5
-        run: |
           for f in site/examples/*.lych; do
             case "$f" in *mistakes*) continue;; esac
             echo "$f"
