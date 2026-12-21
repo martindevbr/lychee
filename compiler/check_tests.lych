@@ -77,6 +77,51 @@ test "erroneous programs give the diagnostics of the Rust checker" {
 	assert failed == 0
 }
 
+// Packages of the fixture project tests/pkgproj, whose cache is tests/pkgproj/cache. The
+// expected texts are the output of `lychee check` with LYCHEE_PKG=tests/pkgproj/cache.
+fn ckt_pkg_cases() [][]str {
+	return [
+		["tests/pkgproj/t.lych", "import \"example.com/acme/good\" as good\nimport \"example.com/acme/good/sub/more\"\nimport \"example.com/acme/dep\"\n\nfn main() {\n\tprintln(good.greet(\"ana\"), shout(\"x\"), helper())\n}\n"],
+		["tests/pkgproj/t.lych", "import \"example.com/acme/good\"\n\nfn main() {\n\tprintln(_polite(\"x\"))\n}\n"],
+		["tests/pkgproj/t.lych", "import \"example.com/acme/bad\"\n\nfn main() {\n}\n"],
+		["tests/pkgproj/t.lych", "import \"example.com/acme/gone\"\n\nfn main() {\n}\n"],
+		["tests/pkgproj/t.lych", "import \"example.com/acme/old\"\n\nfn main() {\n}\n"],
+		["tests/pkgproj/t.lych", "import \"example.com/acme/nolock\"\n\nfn main() {\n}\n"],
+		["tests/pkgproj/t.lych", "import \"example.com/nobody/thing/x\"\n\nfn main() {\n}\n"],
+		["tests/pkgproj/t.lych", "import \"example.com/acme/good/nope\"\n\nfn main() {\n}\n"],
+		["t.lych", "import \"github.com/user/repo\"\n\nfn main() {\n}\n"],
+	]
+}
+
+fn ckt_pkg_expected() []str {
+	return [
+		"ok",
+		"tests/pkgproj/t.lych:4:10 E052 '_polite' is private to \"example.com/acme/good\" | fix: names starting with `_` are seen only in their own file; use a public name of \"example.com/acme/good\", or rename it there without `_`",
+		"tests/pkgproj/t.lych:1:1 E002 package 'example.com/acme/bad' v1.0.0 in the cache does not match lychee.lock | fix: run `lychee get` to download it again",
+		"tests/pkgproj/t.lych:1:1 E002 package 'example.com/acme/gone' v1.0.0 is not downloaded | fix: run `lychee get`",
+		"tests/pkgproj/t.lych:1:1 E002 lychee.lock has example.com/acme/old v1.0.0 but lychee.mod asks for v2.0.0 | fix: run `lychee get`",
+		"tests/pkgproj/t.lych:1:1 E002 package 'example.com/acme/nolock' is not in lychee.lock | fix: run `lychee get`",
+		"tests/pkgproj/t.lych:1:1 E002 package 'example.com/nobody/thing/x' is not in lychee.mod | fix: run `lychee add example.com/nobody/thing@<version>`",
+		"tests/pkgproj/t.lych:1:1 E002 package 'example.com/acme/good' v1.0.0 has no file 'nope.lych' | fix: the path after the package names a file in its repository",
+		"t.lych:1:1 E002 package 'github.com/user/repo' needs a lychee.mod in the project's directory | fix: run `lychee add github.com/user/repo@<version>` there",
+	]
+}
+
+test "packages load from the cache as the Rust loader loads them" {
+	srcs := ckt_pkg_cases()
+	want := ckt_pkg_expected()
+	assert len(srcs) == len(want)
+	failed := 0
+	for k, c in srcs {
+		got := ckt_text(px_load_source_in(c[0], c[1], LD_CHECK, "std", "tests/pkgproj/cache"))
+		if got != want[k] {
+			println("package case ${k}:\n${c[1]}--- want\n${want[k]}\n--- got\n${got}")
+			failed += 1
+		}
+	}
+	assert failed == 0
+}
+
 test "every diagnostic code is covered" {
 	seen := make(map[str]bool)
 	for t in ckt_expected() {

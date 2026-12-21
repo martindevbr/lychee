@@ -600,6 +600,7 @@ fn analyze(path: &Path, text: &str, open: Vec<(String, String)>) -> Analysis {
     let layer = if HOST == Os::Linux { ("std/os_linux", OS_LINUX) } else { ("std/os_windows", OS_WINDOWS) };
     let _ = l.add(layer.0, layer.1, true, None);
     let display = path.to_string_lossy().replace('\\', "/");
+    l.main_dir = Some(path.parent().map(|p| p.to_path_buf()).unwrap_or_default());
     let _ = l.add(&display, text, false, path.parent());
     l.finish();
     let ide = l.ide.take().unwrap_or_default();

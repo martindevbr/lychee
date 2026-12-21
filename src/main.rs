@@ -11,6 +11,7 @@ mod lsp;
 mod opt;
 mod parser;
 mod pe;
+mod pkg;
 mod regalloc;
 mod scope;
 mod x64;
@@ -51,7 +52,10 @@ const USAGE: &str = "lychee <command> [file.lych] [options]
   run <file> [args...]        compile and run
   test <file...>              compile and run the test blocks
   check <file...>             report errors without building
-  summary <file|module>       print signatures only: a file, a std module, or core
+  summary <file|module>       print public signatures only: a file, a package, a std module, or core
+  add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
+                              --from <git url or directory> when it is not https://<path>.git
+  get                         download the packages that lychee.lock pins (builds stay offline)
   spec [full]                 print the short specification, or the long reference
   lsp                         language server for editors, on stdin and stdout
   version                     print the compiler version
@@ -91,6 +95,12 @@ struct Loader {
     links: Vec<Vec<(u16, String, Option<String>)>>,
     /// Canonical path and file index of every user file loaded.
     user_files: Vec<(String, u16)>,
+    /// Directory of the main file, where the search for lychee.mod starts.
+    main_dir: Option<PathBuf>,
+    /// The project of the main file, read at the first package import.
+    project: Option<Option<pkg::Project>>,
+    /// Packages whose hash was checked in this build.
+    verified: Vec<String>,
 }
 
 /// Loading for the language server: errors do not stop it, and open editor buffers replace
@@ -107,7 +117,20 @@ struct Ide {
 
 impl Loader {
     fn new(ide: Option<Ide>, os: Os) -> Loader {
-        Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new(), ide, os, links: Vec::new(), user_files: Vec::new() }
+        Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new(), ide, os, links: Vec::new(), user_files: Vec::new(), main_dir: None, project: None, verified: Vec::new() }
+    }
+
+    /// The file of a package import, from the cache, checked against lychee.lock.
+    fn package_file(&mut self, path: &str) -> Result<PathBuf, (String, String)> {
+        if self.project.is_none() {
+            let root = self.main_dir.as_deref().and_then(pkg::find_root);
+            let p = match root {
+                Some(r) => Some(pkg::load_project(&r).map_err(|e| (e, format!("fix {}", pkg::MANIFEST)))?),
+                None => None,
+            };
+            self.project = Some(p);
+        }
+        pkg::resolve(self.project.as_ref().and_then(|p| p.as_ref()), &pkg::cache_dir(), path, &mut self.verified)
     }
 
     /// Settles which names each file sees, once every file is loaded.
@@ -210,7 +233,11 @@ impl Loader {
             let list: Vec<&str> = STD.iter().map(|s| s.0).collect();
             return Err(vec![Diag::new(pos, "E002", format!("unknown standard module '{}'", path), format!("available: {}", list.join(", ")))]);
         }
-        let mut full: PathBuf = dir.unwrap_or(Path::new(".")).join(path);
+        let mut full: PathBuf = if pkg::is_package(path) {
+            self.package_file(path).map_err(|(m, f)| vec![Diag::new(pos, "E002", m, f)])?
+        } else {
+            dir.unwrap_or(Path::new(".")).join(path)
+        };
         if full.extension().is_none() {
             full.set_extension("lych");
         }
@@ -312,6 +339,7 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
         }
     };
     let dir = Path::new(path).parent().map(|p| p.to_path_buf());
+    l.main_dir = Some(dir.clone().unwrap_or_default());
     let display = path.replace('\\', "/");
     if let Err(d) = l.add(&display, &src, false, dir.as_deref()) {
         return Err(fail(&l, d));
@@ -365,7 +393,25 @@ fn report(f: &Failure, json: bool) {
     }
 }
 
+/// The public signatures of a file, a package, a standard module or the core library. A
+/// file's summary includes the names it passes on: those of the files it imports without `as`.
 fn summary(path: &str) -> Result<String, Failure> {
+    let fail = |m: String, f: String| Failure { diags: vec![Diag::new(Pos { file: 0, line: 1, col: 1 }, "E002", m, f)], files: vec![path.to_string()] };
+    // Packages come from the project of the current directory.
+    let project = match pkg::find_root(Path::new(".")) {
+        Some(r) => Some(pkg::load_project(&r).map_err(|e| fail(e, String::new()))?),
+        None => None,
+    };
+    if pkg::is_package(path) && !Path::new(path).exists() {
+        let file = pkg::resolve(project.as_ref(), &pkg::cache_dir(), path, &mut Vec::new()).map_err(|(m, f)| fail(m, f))?;
+        return summary_file(&file.to_string_lossy(), &mut Vec::new(), project.as_ref());
+    }
+    summary_file(path, &mut Vec::new(), project.as_ref())
+}
+
+fn summary_file(path: &str, seen: &mut Vec<String>, project: Option<&pkg::Project>) -> Result<String, Failure> {
+    let top = seen.is_empty();
+    seen.push(Path::new(path).canonicalize().map_or(path.to_string(), |p| p.to_string_lossy().to_string()));
     let files = vec![path.replace('\\', "/")];
     // Standard modules are embedded: `lychee summary std/http`, `lychee summary core`.
     let key = path.trim_end_matches(".lych");
@@ -382,11 +428,36 @@ fn summary(path: &str) -> Result<String, Failure> {
         .and_then(parser::parse)
         .map_err(|diags| Failure { diags, files: files.clone() })?;
     let mut out = String::new();
+    // Private names stay out, and so do the internal names of the standard library.
+    let hidden = |n: &str| scope::is_private(n);
+    let mut passed = String::new();
     for imp in &unit.imports {
         let p = &imp.path;
-        out.push_str(&format!("import \"{}\"\n", p));
+        if embedded.is_some() || p.starts_with("std/") {
+            out.push_str(&format!("import \"{}\"\n", p));
+            continue;
+        }
+        if imp.alias.is_some() {
+            continue;
+        }
+        let file = if pkg::is_package(p) {
+            match pkg::resolve(project, &pkg::cache_dir(), p, &mut Vec::new()) {
+                Ok(f) => f,
+                Err(_) => continue,
+            }
+        } else {
+            let mut f = Path::new(path).parent().unwrap_or(Path::new(".")).join(p);
+            if f.extension().is_none() {
+                f.set_extension("lych");
+            }
+            f
+        };
+        let id = file.canonicalize().map_or(file.to_string_lossy().to_string(), |p| p.to_string_lossy().to_string());
+        if !seen.contains(&id) {
+            passed.push_str(&summary_file(&file.to_string_lossy(), seen, project)?);
+        }
     }
-    for (n, e) in &unit.consts {
+    for (n, e) in unit.consts.iter().filter(|c| !hidden(&c.0)) {
         let v = match &e.kind {
             EK::Int(v) => v.to_string(),
             EK::Bool(b) => b.to_string(),
@@ -396,11 +467,11 @@ fn summary(path: &str) -> Result<String, Failure> {
         out.push_str(&format!("const {} = {}\n", n, v));
     }
     let tps = |t: &Vec<String>| if t.is_empty() { String::new() } else { format!("[{}]", t.join(", ")) };
-    for s in &unit.structs {
+    for s in unit.structs.iter().filter(|s| !hidden(&s.name)) {
         let fs: Vec<String> = s.fields.iter().map(|f| format!("{} {}", f.0, f.1.show())).collect();
         out.push_str(&format!("struct {}{} {{ {} }}\n", s.name, tps(&s.tparams), fs.join(", ")));
     }
-    for e in &unit.enums {
+    for e in unit.enums.iter().filter(|e| !hidden(&e.name)) {
         let vs: Vec<String> = e
             .variants
             .iter()
@@ -417,10 +488,12 @@ fn summary(path: &str) -> Result<String, Failure> {
     }
     for f in &unit.funcs {
         if f.is_test {
-            out.push_str(&format!("test \"{}\"\n", f.test_name));
+            if top {
+                out.push_str(&format!("test \"{}\"\n", f.test_name));
+            }
             continue;
         }
-        if embedded.is_some() && (f.name.starts_with("__") || f.ext.is_some()) {
+        if hidden(&f.name) || (embedded.is_some() && f.ext.is_some()) {
             continue;
         }
         let ps: Vec<String> = f.params.iter().map(|p| format!("{} {}", p.0, p.1.show())).collect();
@@ -444,6 +517,7 @@ fn summary(path: &str) -> Result<String, Failure> {
             out.push_str(&summary(&imp.path)?);
         }
     }
+    out.push_str(&passed);
     Ok(out)
 }
 
@@ -539,6 +613,7 @@ fn main() {
             return;
         }
         "lsp" => std::process::exit(lsp::run()),
+        "add" | "get" => std::process::exit(pkg::command(&args)),
         "build" | "run" | "test" | "check" | "summary" => {}
         _ => {
             eprintln!("{}", USAGE);
