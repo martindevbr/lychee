@@ -26,6 +26,7 @@ import "fixes.lych"
 import "mcp.lych"
 import "new.lych"
 import "summary.lych"
+import "upgrade.lych"
 
 fn lyc_usage() str {
 	return "lychee <command> [file.lych] [options]
@@ -393,6 +394,7 @@ fn lyc_main(o LycArgs) int {
 		return 0
 	}
 	if o.cmd == "mcp" { return mc_run() }
+	if o.cmd == "upgrade" { return up_command(o.rest) }
 	if o.cmd == "new" { return nw_command(o.rest) }
 	if o.cmd == "add" || o.cmd == "get" { return pk_command(o.cmd, o.rest) }
 	if !contains(["build", "run", "test", "check", "summary", "dump", "ir", "opt", "homes", "code"], o.cmd) {

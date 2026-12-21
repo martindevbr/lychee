@@ -9,6 +9,9 @@ so paths in messages are the same. `build`, `run`, `test` and the executables th
 compared by compare_ir.py; the language server and `mcp` have tests of their own too.
 """
 import argparse
+import functools
+import hashlib
+import http.server
 import json
 import os
 import re
@@ -16,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # Servers of the programs run here listen on this machine only: the firewall never asks.
@@ -23,6 +27,7 @@ os.environ.setdefault("LYCHEE_HOST", "127.0.0.1")
 EXE = ".exe" if os.name == "nt" else ""
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
 LYC = os.path.join(ROOT, "target", "lyc-ir" + EXE)
+UPGRADE_PORT = 47800 + os.getpid() % 1000
 
 FILES = {
     "main.lych": 'import "lib.lych"\nimport "sub/more"\n\nfn main() {\n\tprintln(args(), twice(4), more())\n\tif len(args()) > 2 { exit(9) }\n}\n\ntest "twice" { assert twice(2) == 4 }\n',
@@ -207,6 +212,34 @@ def packages(exe, at):
     return out
 
 
+def upgrades(exe, at):
+    """`upgrade` as far as it goes without replacing anything: from a server on this machine
+    that has the files given. tests/install tests the rest."""
+    release = os.path.join(at, "release")
+    os.makedirs(release)
+    handler = functools.partial(type("Quiet", (http.server.SimpleHTTPRequestHandler,), {"log_message": lambda *a: None}), directory=release)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", UPGRADE_PORT), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # The upgrade is asked of a copy, in case it does replace it.
+    copy = os.path.join(at, "lychee" + EXE)
+    shutil.copy(exe, copy)
+    before = open(copy, "rb").read()
+    out = []
+    asset = "lychee-windows-x86_64.zip" if os.name == "nt" else "lychee-linux-x86_64.tar.gz"
+    try:
+        for files, args in [({}, []), ({}, ["--now"]), ({"VERSION": "<html>"}, []), ({"VERSION": "0.0.1\n"}, []), ({"VERSION": "99.0.0"}, []), ({"SHA256SUMS": "ab  x\n"}, []),
+                            ({"SHA256SUMS": "AB" * 32 + " *" + asset + "\n"}, []), ({asset: "not an archive"}, []),
+                            ({"SHA256SUMS": hashlib.sha256(b"not an archive").hexdigest() + "  " + asset + "\n"}, []), ({"VERSION": "0.0.1"}, ["--force"])]:
+            write(release, files)
+            code, o, e = run(copy, ["upgrade"] + args, at, LYCHEE_RELEASE_URL="http://127.0.0.1:%d/" % UPGRADE_PORT)
+            e = re.sub(rb"lychee-upgrade-[0-9-]+", b"(temp)", e)
+            out.append((" ".join(list(files) + args), code, o, e, {"same executable": open(copy, "rb").read() == before}))
+    finally:
+        server.shutdown()
+        server.server_close()
+    return out
+
+
 def in_fresh(work, step):
     """Runs step(directory) for both compilers, each in a new directory of the same name."""
     results = []
@@ -267,6 +300,10 @@ def main():
                 total += 1
                 files = [dict(z[4], **{"cache/" + k: v for k, v in (z[5] or {}).items()}) for z in (x, y)]
                 same += report("packages: " + " ".join(x[0]), x[1:4] + (files[0],), y[1:4] + (files[1],), a.v)
+        if a.only in (None, "upgrade"):
+            for x, y in zip(*in_fresh(work, upgrades)):
+                total += 1
+                same += report("upgrade: " + x[0], x[1:], y[1:], a.v)
         if a.only in (None, "mcp"):
             rust, lyc = in_fresh(work, talk)
             total += 1
