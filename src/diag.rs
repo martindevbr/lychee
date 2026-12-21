@@ -31,18 +31,37 @@ impl Diag {
         s
     }
 
-    pub fn json(&self, files: &[String]) -> String {
+    /// One JSON object. `edits` is the fix as text replacements when it is mechanical; the
+    /// `edits` member is left out otherwise.
+    pub fn json(&self, files: &[String], edits: &[Edit]) -> String {
         let f = files.get(self.pos.file as usize).map(|s| s.as_str()).unwrap_or("?");
-        format!(
-            "{{\"file\":{},\"line\":{},\"col\":{},\"code\":\"{}\",\"msg\":{},\"fix\":{}}}",
+        let mut s = format!(
+            "{{\"file\":{},\"line\":{},\"col\":{},\"code\":\"{}\",\"message\":{},\"fix\":{}",
             quote(f),
             self.pos.line,
             self.pos.col,
             self.code,
             quote(&self.msg),
             quote(&self.fix)
-        )
+        );
+        if !edits.is_empty() {
+            let es: Vec<String> = edits
+                .iter()
+                .map(|e| format!("{{\"line\":{},\"col\":{},\"end_line\":{},\"end_col\":{},\"text\":{}}}", e.pos.line, e.pos.col, e.pos.line, e.pos.col + e.len, quote(&e.text)))
+                .collect();
+            s.push_str(&format!(",\"edits\":[{}]", es.join(",")));
+        }
+        s.push('}');
+        s
     }
+}
+
+/// A replacement of `len` bytes at `pos`, on one line, by `text`. An empty `text` deletes;
+/// a `len` of 0 inserts.
+pub struct Edit {
+    pub pos: Pos,
+    pub len: u32,
+    pub text: String,
 }
 
 fn quote(s: &str) -> String {

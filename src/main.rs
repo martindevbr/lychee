@@ -324,9 +324,25 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
 }
 
 fn report(f: &Failure, json: bool) {
-    for d in &f.diags {
-        eprintln!("{}", if json { d.json(&f.files) } else { d.text(&f.files) });
+    if json {
+        for line in json_lines(f) {
+            eprintln!("{}", line);
+        }
+        return;
     }
+    for d in &f.diags {
+        eprintln!("{}", d.text(&f.files));
+    }
+}
+
+/// `--json`: one object per diagnostic, with the fix as text edits where the language
+/// server has a quick fix for it.
+fn json_lines(f: &Failure) -> Vec<String> {
+    let edits = match f.files.get(MAIN_FILE as usize) {
+        Some(main) => lsp::fix_edits(main, &f.diags, &f.files),
+        None => Vec::new(),
+    };
+    f.diags.iter().enumerate().map(|(i, d)| d.json(&f.files, edits.get(i).map_or(&[][..], |e| &e[..]))).collect()
 }
 
 fn summary(path: &str) -> Result<String, Failure> {

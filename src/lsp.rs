@@ -6,7 +6,7 @@
 
 use crate::ast::*;
 use crate::check::{self, Decl, Note, Record, Target, Written};
-use crate::diag::{Diag, Pos};
+use crate::diag::{Diag, Edit, Pos};
 use crate::lexer::{self, Part, Tok, Token};
 use crate::{entry_source, Ide, Loader, Mode, Os, HOST, MAIN_FILE, OS_LINUX, OS_WINDOWS, PRELUDE, STD, VERSION};
 use std::cell::RefCell;
@@ -1691,7 +1691,8 @@ impl Server {
                 let mut out = Vec::new();
                 for d in an.diags.iter().filter(|d| d.pos.file == MAIN_FILE && d.pos.line >= a + 1 && d.pos.line <= b + 1) {
                     let Some((title, edits)) = quick_fix(&an, d) else { continue };
-                    let edits: Vec<Json> = edits.into_iter().map(|(r, t)| obj(vec![("range", r), ("newText", js(t))])).collect();
+                    let t = an.text(d.pos.file);
+                    let edits: Vec<Json> = edits.into_iter().map(|e| obj(vec![("range", t.range(e.pos, e.len)), ("newText", js(e.text))])).collect();
                     out.push(obj(vec![
                         ("title", js(title)),
                         ("kind", js("quickfix")),
@@ -1999,15 +2000,37 @@ fn lsp_diag(an: &Analysis, d: &Diag) -> Json {
     obj(vec![("range", range), ("severity", num(1)), ("code", js(d.code)), ("source", js("lychee")), ("message", js(msg))])
 }
 
+/// The mechanical edits for the diagnostics of a failed compile, for `--json`. `files` are
+/// the file names of that compile. Each result belongs to the diagnostic at the same index
+/// and is empty when its fix is not mechanical.
+pub fn fix_edits(path: &str, diags: &[Diag], files: &[String]) -> Vec<Vec<Edit>> {
+    let none = || diags.iter().map(|_| Vec::new()).collect();
+    let Ok(src) = std::fs::read_to_string(path) else { return none() };
+    let Ok(an) = catch_unwind(AssertUnwindSafe(|| analyze(Path::new(path), &src, Vec::new()))) else { return none() };
+    diags
+        .iter()
+        .map(|d| {
+            // The analysis loads the same files; each is found by name to be sure.
+            let name = files.get(d.pos.file as usize);
+            let Some(file) = an.prog.files.iter().position(|f| Some(f) == name) else { return Vec::new() };
+            if !an.is_user(file as u16) {
+                return Vec::new();
+            }
+            let d = Diag { pos: Pos { file: file as u16, ..d.pos }, ..d.clone() };
+            quick_fix(&an, &d).map(|q| q.1).unwrap_or_default()
+        })
+        .collect()
+}
+
 /// The edit a diagnostic's fix describes, when it is mechanical.
-fn quick_fix(an: &Analysis, d: &Diag) -> Option<(String, Vec<(Json, String)>)> {
+fn quick_fix(an: &Analysis, d: &Diag) -> Option<(String, Vec<Edit>)> {
     let file = d.pos.file;
     let t = an.text(file);
     let toks = an.toks(file);
     let at = an.index_of(file, d.pos);
     let quoted = between(&d.msg, '\'', '\'');
     let fix = d.fix.as_str();
-    let replace = |pos: Pos, len: u32, new: &str| (t.range(pos, len), new.to_string());
+    let replace = |pos: Pos, len: u32, new: &str| Edit { pos, len, text: new.to_string() };
     let named = |name: &str| an.name_after(file, d.pos, name).map(|p| (p, name.len() as u32));
     let word = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'_');
     if let Some(w) = fix.strip_prefix("did you mean `").and_then(|r| r.strip_suffix("`?")) {
@@ -2383,6 +2406,24 @@ mod tests {
         } else {
             assert_eq!(uri_to_path("file:///tmp/x%20y/a.lych"), PathBuf::from("/tmp/x y/a.lych"));
             assert_eq!(path_to_uri("/tmp/x y/a.lych"), "file:///tmp/x%20y/a.lych");
+        }
+    }
+
+    #[test]
+    fn json_diagnostics_carry_edits() {
+        let dir = std::env::temp_dir().join(format!("lychee-json-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("a.lych").to_string_lossy().replace('\\', "/");
+        std::fs::write(&path, "fn main() {\n\tcount := 1\n\tprintln(cout)\n\tx := parse_int(\"3\")\n\tcount := x\n}\n").unwrap();
+        let Err(f) = crate::compile(&path, Mode::Check, HOST) else { panic!("expected errors") };
+        let lines = crate::json_lines(&f);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(lines.len(), 3);
+        assert!(lines[0].contains("\"code\":\"E010\"") && lines[0].ends_with("\"edits\":[{\"line\":3,\"col\":10,\"end_line\":3,\"end_col\":14,\"text\":\"count\"}]}"), "{}", lines[0]);
+        assert!(lines[1].contains("\"edits\":[{\"line\":4,\"col\":21,\"end_line\":4,\"end_col\":21,\"text\":\"?\"}]"), "{}", lines[1]);
+        assert!(lines[2].contains("\"edits\":[{\"line\":5,\"col\":8,\"end_line\":5,\"end_col\":10,\"text\":\"=\"}]"), "{}", lines[2]);
+        for l in &lines {
+            assert!(parse_json(l).is_ok(), "{}", l);
         }
     }
 

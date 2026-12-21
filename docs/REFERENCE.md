@@ -636,6 +636,24 @@ lychee lsp                  language server for editors (LSP on stdin and stdout
 
 Errors come one per line as `file:line:col CODE message | fix: what to change`. Apply the fix text and run again.
 
+### JSON diagnostics
+
+`--json` right after the command (`lychee check --json file.lych`, also for `test` and `run`) writes each compile error to standard error as one JSON object per line:
+
+```
+{"file":"a.lych","line":3,"col":10,"code":"E010","message":"unknown name 'cout'","fix":"did you mean `count`?","edits":[{"line":3,"col":10,"end_line":3,"end_col":14,"text":"count"}]}
+```
+
+| Member | Meaning |
+|---|---|
+| `file`, `line`, `col` | where the error is; lines and columns count from 1, columns in bytes |
+| `code` | the error code, such as `E010` |
+| `message` | what is wrong |
+| `fix` | what to change, as text; may be empty |
+| `edits` | present only when the fix is mechanical: replace the text from `line:col` up to `end_line:end_col` (exclusive) with `text`. An empty `text` deletes, and equal start and end inserts. Edits of one error do not overlap and refer to the file as it was read |
+
+The edits are the quick fixes of the language server: a "did you mean" name, a missing `?`, a stray `?`, `elif`, a second `:=`, a type name like `number`, a lowercase struct name and a visibility word. Apply the edits of several errors from the last one in the file to the first, so earlier positions stay valid. Everything else is printed as without `--json`: the `ok` of `check`, the test results and the output of the program.
+
 ## Common mistakes
 
 | Wrong | Right |
