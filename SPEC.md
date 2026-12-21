@@ -222,6 +222,10 @@ HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the fo
 
 `import "std/heap"`: `h := Heap[int, str]{}` (key type, item type), `heap_push(h, key, item)`, `heap_pop(h)` gives the item with the smallest key, `heap_key(h)` that key, `heap_len(h)`. `import "std/deque"`: `d := Deque[int]{}`, `push_back push_front pop_back pop_front deque_len`.
 
+`import "std/linalg"`, NumPy's names: `a := mat([[2, 1], [1, 3]])` is a `Mat{rows, cols, data}`, a vector is a `[]float`; `a.get(i, j)`, `a.set(i, j, v)`, `matmul(a, b)`, `matvec(a, x)`, `transpose(a)`, `dot(x, y)`, `norm(x)`, `solve(a, b)?`, `inv(a)?`, `lstsq(a, b)?`.
+
+`import "std/solve"`, SciPy's names: `brentq(f, lo, hi)?`, `fsolve(f, x0)?`, `roots([1, -3, 2])?`, `quad(f, a, b)?`, `minimize(f, x0)?`, `solve_ivp((t, y) => [-y[0]], [0, 5, 10], y0, 1e-6)?` (y at each time).
+
 Other modules: `std/time`, `std/encoding`, `std/hash`, `std/crypto`, `std/db`, `std/csv`, `std/regex`, `std/template`, `std/url`, `std/web`. `lychee summary std/math` lists the functions of a module.
 
 `import "file.lych"` adds the public names of a file and of the files it imports. `import "file.lych" as f` gives them only as `f.name`, `f.Type{...}`, `f.Variant`, `f.decode[f.Row](t)`. Names starting with `_` stay in their file. A file's own names win; a name that two imports define is an error where it is used: import one with `as`. `x.f()` also finds `f` in the file of x's type.

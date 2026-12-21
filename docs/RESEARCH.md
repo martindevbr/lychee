@@ -331,6 +331,20 @@ Since threads share nothing, a chat needs help to reach the other connections. R
 
 The chat of docs/MODULES.md with its page in a file is 113 tokens. The same written for FastAPI is 158 and for the `websockets` library 208 (o200k_base; the Python versions were counted, not run).
 
+## 11. Matrices and equation solvers
+
+**Names.** A model that writes Lychee has read far more NumPy and SciPy than any other code of this kind. `solve(a, b)`, `lstsq`, `eigh`, `brentq(f, a, b)` and `quad(f, a, b)` therefore have the names and the order of the arguments that it will write without looking, and one line of the specification can say so instead of listing signatures. Departures: `solve_ivp` takes the tolerance as an argument, since no good default exists, and returns y at the times it is given, which replaces `t_eval`, `sol.y[:, -1]` and the transposed result; `newton` needs the derivative.
+
+**No operators.** The language has no operator for user types, and `matmul(a, b)` costs about three tokens more than `a @ b`. Adding `*` for matrices alone would have to choose between the two products, which is a known source of mistakes in MATLAB and NumPy.
+
+**What stops and what fails.** `matmul` could return `!Mat`. Every product would then need `?`, nested products two of them, for a mistake that no program handles: it stops the program with both sizes in the message, as an index out of range does. A singular matrix comes from the data, so it is an error.
+
+**When is a matrix singular?** Testing for a zero pivot finds almost none of them. LAPACK's drivers warn when the condition number passes 2^53, but the usual one depends on the units: diag(1, 1e-20) looks singular. `std/linalg` estimates Skeel's condition number, which does not change when a row is multiplied by a number, after dividing the columns by their largest element, with Higham's version of Hager's estimator (a few triangular solves, up to a third of the time of `solve` for 100 rows and little for 1000). For `lstsq` rows must not be scaled: there a small last row of R is the sign of dependent columns.
+
+**One kernel.** The machine code is 0.9 KB: the 4x12 kernel of the matrix product, dot product, `y += s x`, and the rotation of two rows. LU and the triangular solves are written as recursive halves, so that nearly all their work is matrix products; `qr`, `cholesky`, `eigh` and `svd` walk along rows and use the other three. A is not packed when its rows are close together and B always is, which keeps small products cheap. Against the Lychee version of the same blocked loops the kernel is 6 times faster at 100 to 1000 rows, and 25 times faster than the plain triple loop at 1000.
+
+**Left out.** An SVD by bidiagonalization and a blocked QR (more code; NumPy is 5 to 9 times faster at the SVD of 100 to 300 rows and 2 times at the QR of 500); eigenvalues of matrices that are not symmetric; sparse matrices; stiff differential equations; constrained and linear programming; splines; threads, which would copy both matrices to each worker as long as threads share nothing.
+
 ## Sources
 
 - QBE: https://c9x.me/compile
@@ -348,6 +362,11 @@ The chat of docs/MODULES.md with its page in a file is 113 tokens. The same writ
 - FreeBSD msun (fdlibm), the methods of std/math: https://github.com/freebsd/freebsd-src/tree/main/lib/msun/src
 - Steele and White, How to Print Floating-Point Numbers Accurately: https://dl.acm.org/doi/10.1145/93542.93559
 - Dekker, A Floating-Point Technique for Extending the Available Precision: https://doi.org/10.1007/BF01397083
+- Goto and van de Geijn, Anatomy of High-Performance Matrix Multiplication: https://doi.org/10.1145/1356052.1356053
+- Higham, Accuracy and Stability of Numerical Algorithms (condition estimation, refinement): https://doi.org/10.1137/1.9780898718027
+- Toledo, Locality of Reference in LU Decomposition with Partial Pivoting: https://doi.org/10.1137/S0895479896297744
+- Bini, Numerical Computation of Polynomial Zeros by Means of Aberth's Method: https://doi.org/10.1007/BF02207694
+- Hairer, Norsett and Wanner, Solving Ordinary Differential Equations I: https://doi.org/10.1007/978-3-540-78862-1
 - RFC 6455, The WebSocket Protocol: https://www.rfc-editor.org/rfc/rfc6455
 - RFC 9110, HTTP Semantics (section 14, Range Requests): https://www.rfc-editor.org/rfc/rfc9110
 - Horspool, Practical Fast Searching in Strings: https://doi.org/10.1002/spe.4380100608
