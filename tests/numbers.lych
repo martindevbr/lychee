@@ -271,3 +271,48 @@ test "an element is assigned from other elements chosen by calls" {
 	xs[min(1, 2)] = xs[max(0, 1)] + 10
 	assert xs == [1, 12, 3, 4]
 }
+
+test "random: every result as likely as the others" {
+	// With a plain remainder of 64 random bits, the first third of this range would come
+	// up 3 times in 8 instead of 1 in 3.
+	n := 3 << 61
+	low := 0
+	for i in 0..30000 {
+		r := random(n)
+		assert r >= 0 && r < n
+		if r < 1 << 61 { low += 1 }
+	}
+	assert low > 9500 && low < 10500
+	counts := make([]int, 10)
+	for i in 0..100000 {
+		k := random(10)
+		counts[k] += 1
+	}
+	for c in counts { assert c > 9500 && c < 10500 }
+	bits := make([]int, 62)
+	for i in 0..20000 {
+		r := random(1 << 62)
+		for b in 0..62 { bits[b] += (r >> b) & 1 }
+	}
+	for c in bits { assert c > 9500 && c < 10500 }
+	assert random(1) == 0 && random(0) == 0 && random(-5) == 0
+	for i in 0..1000 { assert random(9223372036854775807) >= 0 }
+}
+
+test "random_seed repeats a sequence, random_float stays below 1" {
+	random_seed(42)
+	a := [random(1000000), random(1000000), random(1000000)]
+	x := random_float()
+	random_seed(42)
+	assert a == [random(1000000), random(1000000), random(1000000)]
+	assert random_float() == x
+	random_seed(43)
+	assert a != [random(1000000), random(1000000), random(1000000)]
+	total := 0.0
+	for i in 0..100000 {
+		f := random_float()
+		assert f >= 0.0 && f < 1.0
+		total += f
+	}
+	assert total > 49000.0 && total < 51000.0
+}

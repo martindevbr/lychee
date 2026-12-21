@@ -2498,18 +2498,42 @@ fn sleep(ms int) {
 	__os_sleep(ms)
 }
 
-// A pseudo-random int from 0 to n-1. Not for cryptography.
-fn random(n int) int {
-	if n <= 0 { return 0 }
-	if __seed == 0 { __seed = __wadd(__wmul(__os_ticks() + unix_time(), 6364136223846793005), 1442695040888963407) }
+// The next 64 pseudo-random bits (xorshift64*). The first call takes a starting point
+// that differs from run to run and from thread to thread.
+fn __random_bits() int {
+	if __seed == 0 { __seed = __hash_seed() }
 	x := __seed
 	x = x ^ (x << 13)
 	x = x ^ ((x >> 7) & 0x01FFFFFFFFFFFFFF)
 	x = x ^ (x << 17)
 	__seed = x
-	r := x % n
-	if r < 0 { r += n }
-	return r
+	return __wmul(x, 2685821657736338717)
+}
+
+// A pseudo-random int from 0 to n-1, each as likely as the others. Not for cryptography.
+fn random(n int) int {
+	if n <= 0 { return 0 }
+	while true {
+		v := (__random_bits() >> 1) & 9223372036854775807
+		r := v % n
+		// The values past the last whole multiple of n would favour the small results.
+		if v - r <= 9223372036854775807 - (n - 1) { return r }
+	}
+	return 0
+}
+
+// A pseudo-random float from 0.0 up to, not including, 1.0.
+fn random_float() float {
+	return float((__random_bits() >> 11) & 9007199254740991) / 9007199254740992.0
+}
+
+// Starts random() and random_float() again from a known point: the same seed gives the
+// same numbers, in this thread.
+fn random_seed(seed int) {
+	x := __wmul(seed ^ 6364136223846793005, -7046029254386353131)
+	x = x ^ ((x >> 32) & 4294967295)
+	if x == 0 { x = 1 }
+	__seed = x
 }
 
 // Value of an environment variable, or none.
