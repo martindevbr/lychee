@@ -10,6 +10,8 @@
 
 [![CI](https://github.com/martindevbr/lychee/actions/workflows/ci.yml/badge.svg)](https://github.com/martindevbr/lychee/actions/workflows/ci.yml)
 
+**[Try it in the browser](https://martindevbr.github.io/lychee/play/)** · [Website and documentation](https://martindevbr.github.io/lychee/)
+
 Lychee Lang (Lychee for short) is a small compiled language designed to be written by AI coding agents. A model that has never seen it can read one short specification and produce working programs, and the compiler answers every mistake with the exact change to make.
 
 The compiler turns `.lych` source into a native Windows or Linux executable by itself. It writes the machine code and the executable file directly: there is no LLVM, no C compiler, no linker and no C runtime underneath. A web application with an HTTP server and file storage compiles in about 50 ms to a 27 KB `.exe`, and a hello world is 5.5 KB.
@@ -39,6 +41,8 @@ fn main() ! {
 > **Status: version 0.12, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is faster than Rust on some programs and slower on others, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
 
 ## Install
+
+To try the language without installing anything, use the [playground](https://martindevbr.github.io/lychee/play/): it runs the real compiler in the browser, built for WebAssembly, with an interpreter in place of the machine code ([docs/PLAYGROUND.md](docs/PLAYGROUND.md) says what it can and cannot do).
 
 Windows (PowerShell, no administrator rights; installs to `%LOCALAPPDATA%\Programs\lychee` and adds it to your user `PATH`):
 
@@ -747,6 +751,8 @@ source.lych
 program.exe
 ```
 
+In the [playground](https://martindevbr.github.io/lychee/play/) the compiler is built for WebAssembly, and `interp.rs` runs the optimized intermediate form instead of `regalloc.rs` and `x64.rs`. `LYCHEE_INTERP=1 lychee run` does the same on any system; see [docs/PLAYGROUND.md](docs/PLAYGROUND.md).
+
 A few facts about the generated programs:
 
 - **No linker and no C runtime.** On Windows the executable imports only the system functions it calls (`kernel32.dll`, plus `ws2_32.dll` when `std/http` is used and `secur32.dll` for https). On Linux it is a static ELF file that talks to the kernel with system calls. `lychee build --target linux` and `--target windows` work from either system.
@@ -851,6 +857,8 @@ examples/            hello.lych, primes.lych, shapes.lych, site.lych, api.lych, 
 tests/               language and library test suites (core, types, memory, closures, generics, threads, http_client, http_serve, proc, crypto, x509, tls, db and more)
 tests/lsp/           the language server driven over stdio with scripted requests
 docs/REFERENCE.md    long form of the specification, printed by `lychee spec full`
+docs/PLAYGROUND.md   the playground in the browser and the interpreter behind it
+site/                the website: build.py makes it from the repository; static/ has the editor and the WASI host, examples/ the playground examples
 editors/             VS Code extension with a client for `lychee lsp`, Vim and Neovim files, setup for other editors
 compiler/            the compiler being rewritten in Lychee: lexer, parser, formatter, type checker
 docs/MODULES.md      functions of the extra standard modules

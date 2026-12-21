@@ -1,0 +1,41 @@
+// Errors are values. A function whose return type starts with ! can fail,
+// and every caller decides what to do: pass it up with ?, use a default
+// with `or`, or handle it with `catch`.
+
+struct Order {
+	item str
+	qty int
+}
+
+fn parse_order(line str) !Order {
+	parts := split(trim(line), ",")
+	if len(parts) != 2 { fail "expected 'item,qty', got '${line}'" }
+	qty := parse_int(trim(parts[1]))?
+	if qty <= 0 { fail "quantity must be positive: ${qty}" }
+	return Order{item: trim(parts[0]), qty: qty}
+}
+
+fn find(orders []Order, item str) ?Order {
+	for o in orders {
+		if o.item == item { return o }
+	}
+	return none
+}
+
+fn main() {
+	lines := ["nuts, 4", "bolts,x", "washers, 12", "oops", "gears, -1"]
+	orders := make([]Order, 0)
+	for line in lines {
+		o := parse_order(line) catch e {
+			println("skipped: ${e}")
+			continue
+		}
+		append(orders, o)
+	}
+	println(orders)
+	if o := find(orders, "washers") {
+		println("washers: ${o.qty}")
+	}
+	total := (find(orders, "gears") or Order{item: "gears"}).qty
+	println("gears: ${total}")
+}

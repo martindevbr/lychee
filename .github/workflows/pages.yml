@@ -1,0 +1,63 @@
+name: Site
+
+# Builds the website (home page, playground, documentation) from the repository and
+# publishes it to GitHub Pages: https://martindevbr.github.io/lychee/
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+concurrency:
+  group: pages
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Rust target for the playground
+        run: rustup target add wasm32-wasip1
+      - name: Build the compiler, native and WebAssembly
+        run: |
+          cargo build --release
+          cargo build --release --target wasm32-wasip1
+      - name: The playground examples run the same in the interpreter
+        run: |
+          set -e
+          for f in site/examples/*.lych; do
+            case "$f" in *mistakes*) continue;; esac
+            native=$(cd "$RUNNER_TEMP" && "$GITHUB_WORKSPACE/target/release/lychee" run "$GITHUB_WORKSPACE/$f" < /dev/null 2>&1; echo "exit $?")
+            interp=$(cd "$RUNNER_TEMP" && LYCHEE_INTERP=1 "$GITHUB_WORKSPACE/target/release/lychee" run "$GITHUB_WORKSPACE/$f" < /dev/null 2>&1; echo "exit $?")
+            if [ "$native" != "$interp" ]; then
+              echo "::error file=$f::the interpreter and the native program differ"
+              diff <(echo "$native") <(echo "$interp") || true
+              exit 1
+            fi
+          done
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Build the site
+        run: |
+          pip install markdown==3.7
+          python site/build.py --lychee target/release/lychee --wasm target/wasm32-wasip1/release/lychee.wasm --out _site
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: _site
+
+  deploy:
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

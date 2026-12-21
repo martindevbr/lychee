@@ -174,10 +174,14 @@ fn replace(exe: &Path, new: &Path) -> Result<(), String> {
 /// it in one step; the running process keeps the old file until it exits.
 #[cfg(not(windows))]
 fn replace(exe: &Path, new: &Path) -> Result<(), String> {
-    use std::os::unix::fs::PermissionsExt;
     let tmp: PathBuf = exe.with_file_name(format!(".lychee-new-{}", std::process::id()));
     std::fs::copy(new, &tmp).map_err(|e| format!("cannot write {}: {}", tmp.display(), e))?;
-    let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+    // The WebAssembly build of the playground has no permission bits.
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let _ = std::fs::set_permissions(&tmp, std::fs::Permissions::from_mode(0o755));
+    }
     std::fs::rename(&tmp, exe).map_err(|e| {
         let _ = std::fs::remove_file(&tmp);
         format!("cannot replace {}: {}", exe.display(), e)

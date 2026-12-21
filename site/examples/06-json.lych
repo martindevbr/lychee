@@ -1,0 +1,33 @@
+// Typed JSON: the compiler writes the decoder for each type.
+import "std/json"
+
+struct Author {
+	name str
+	email ?str
+}
+
+struct Post {
+	id int
+	title str
+	tags []str
+	author Author
+}
+
+fn main() ! {
+	text := "[
+		{\"id\": 1, \"title\": \"Hello\", \"tags\": [\"intro\"], \"author\": {\"name\": \"Ana\"}},
+		{\"id\": 2, \"title\": \"Lists\", \"tags\": [\"lists\", \"memory\"], \"author\": {\"name\": \"Rui\", \"email\": \"rui@example.com\"}}
+	]"
+	posts := json_decode[[]Post](text)?
+	for p in posts {
+		println("#${p.id} ${p.title} by ${p.author.name} (${p.author.email or "no email"}) ${p.tags}")
+	}
+	println(json_encode(posts[1].author))
+
+	// A wrong type is an error that names the field.
+	bad := json_decode[Post]("{\"id\": \"7\", \"title\": \"x\", \"tags\": [], \"author\": {\"name\": \"x\"}}") catch e {
+		println("error: ${e}")
+		return
+	}
+	println(bad)
+}

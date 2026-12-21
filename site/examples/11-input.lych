@@ -1,0 +1,23 @@
+// Reads standard input line by line. Open "stdin" in the toolbar to change
+// the text that the program receives.
+
+fn main() {
+	counts := make(map[str]int)
+	order := make([]str, 0)
+	lines := 0
+	while true {
+		line := ""
+		if l := read_line() { line = l } else { break }
+		lines += 1
+		for w in split(lower(line), " ") {
+			if w == "" { continue }
+			if !has(counts, w) { append(order, w) }
+			counts[w] = (counts[w] or 0) + 1
+		}
+	}
+	sort_by(order, w => -counts[w])
+	println("${lines} lines, ${len(order)} different words")
+	for w in order[..min(5, len(order))] {
+		println("${pad_left(str(counts[w]), 3)}  ${w}")
+	}
+}

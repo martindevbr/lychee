@@ -1,0 +1,36 @@
+// Function literals, generics and the list helpers.
+
+struct City {
+	name str
+	country str
+	people int
+}
+
+fn top[T](xs []T, n int) []T {
+	if len(xs) <= n { return xs }
+	return xs[..n]
+}
+
+fn main() {
+	cities := [
+		City{name: "Lagos", country: "NG", people: 15388000},
+		City{name: "Porto Alegre", country: "BR", people: 1332570},
+		City{name: "Osaka", country: "JP", people: 19059856},
+		City{name: "São Paulo", country: "BR", people: 22430000},
+		City{name: "Kyoto", country: "JP", people: 1463723},
+	]
+	big := filter(cities, c => c.people > 10000000)
+	sort_by(big, c => -c.people)
+	println(map(big, c => c.name))
+
+	by_country := make(map[str]int)
+	for c in cities {
+		by_country[c.country] = (by_country[c.country] or 0) + c.people
+	}
+	println(by_country)
+
+	total := fold(cities, 0, (acc, c) => acc + c.people)
+	println("total: ${total}")
+	println(top(map(cities, c => len(c.name)), 3))
+	println(any(cities, c => c.country == "BR"), all(cities, c => c.people > 1000000))
+}

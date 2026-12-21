@@ -2,6 +2,11 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `Cargo.toml`.
 
+## Unreleased
+
+- A website with the documentation and a playground: https://martindevbr.github.io/lychee/. The playground runs the real compiler in the browser, built for `wasm32-wasip1`, and interprets the optimized intermediate form in place of the machine code (`src/interp.rs`). Diagnostics, runtime errors with their trace, test blocks, threads and channels, and `std/fs` on files in memory work as in a native program; the network and other programs do not. `LYCHEE_INTERP=1 lychee run` and `lychee test` use the interpreter on any system, and CI runs 27 test suites with it. See `docs/PLAYGROUND.md`.
+- The site is made by `site/build.py` from the Markdown files of the repository and published by `.github/workflows/pages.yml` on every push to `main`.
+
 ## 0.12.0 (2026-12-21)
 
 - Numbers were checked against Python on 400,000 random cases (`tests/tools/difftest.py`) and the differences fixed. `str(x)` of a float is now the shortest text that reads back as the same float (`0.1 + 0.2` prints `0.30000000000000004`; it was six decimals), `parse_float` gives the nearest float and accepts `1e+5`, `inf` and `nan`, and `fmt(x, d)` rounds the exact value, a tie going away from zero. `round` also sends a half away from zero: `round(-2.5)` is -3, it was -2. The smallest int divided by -1 stops the program instead of wrapping. `docs/REFERENCE.md` has a Numbers section with every rule.

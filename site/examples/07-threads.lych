@@ -1,0 +1,40 @@
+// Threads share nothing: values are copied into them and results come back
+// through a channel. In the playground the threads take turns on one core.
+
+struct Job {
+	from int
+	to int
+	out chan int
+}
+
+fn count_primes(j Job) {
+	n := 0
+	for i in j.from..j.to {
+		if i < 2 { continue }
+		prime := true
+		d := 2
+		while d * d <= i {
+			if i % d == 0 {
+				prime = false
+				break
+			}
+			d += 1
+		}
+		if prime { n += 1 }
+	}
+	send(j.out, n)
+}
+
+fn main() {
+	results := make(chan int)
+	threads := make([]int, 0)
+	for k in 0..4 {
+		append(threads, spawn(count_primes, Job{from: k * 25000, to: (k + 1) * 25000, out: results}))
+	}
+	total := 0
+	for k in 0..4 {
+		total += recv(results) or 0
+	}
+	for t in threads { wait(t) }
+	println("primes below 100000: ${total}")
+}

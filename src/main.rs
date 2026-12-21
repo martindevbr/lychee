@@ -4,6 +4,7 @@ mod ast;
 mod check;
 mod diag;
 mod elf;
+mod interp;
 mod ir;
 mod lexer;
 mod lower;
@@ -327,7 +328,25 @@ struct Failure {
     files: Vec<String>,
 }
 
+/// True when programs run in the interpreter instead of as native executables: always in
+/// the WebAssembly build of the playground, and with `LYCHEE_INTERP=1`.
+fn interpreted() -> bool {
+    cfg!(target_family = "wasm") || std::env::var("LYCHEE_INTERP").map_or(false, |v| v != "0")
+}
+
+/// Checks a program for the Linux target and runs it in the interpreter.
+fn interpret(path: &str, mode: Mode, args: &[String]) -> Result<i32, Failure> {
+    let prog = front(path, mode, Os::Linux)?;
+    Ok(interp::run(&prog, args))
+}
+
 fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
+    let prog = front(path, mode, os)?;
+    back(prog, mode, os)
+}
+
+/// Loads and checks a program.
+fn front(path: &str, mode: Mode, os: Os) -> Result<Program, Failure> {
     let mut l = Loader::new(None, os);
     let fail = |l: &Loader, diags: Vec<Diag>| Failure { diags, files: l.prog.files.clone() };
     if let Err(d) = l.add("std/prelude", PRELUDE, true, None) {
@@ -366,13 +385,23 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
     if !diags.is_empty() {
         return Err(Failure { diags, files: prog.files });
     }
+    // LYCHEE_TIME=1 reports where the compile time goes.
+    if std::env::var("LYCHEE_TIME").is_ok() {
+        eprintln!("check {} us", checked.as_micros());
+    }
+    Ok(prog)
+}
+
+/// Generates the executable of a checked program.
+fn back(prog: Program, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
+    let started = std::time::Instant::now();
     if mode == Mode::Check && os == Os::Windows {
         return Ok(Vec::new());
     }
     let out = x64::generate(&prog, os == Os::Linux);
     // LYCHEE_TIME=1 reports where the compile time goes.
     if std::env::var("LYCHEE_TIME").is_ok() {
-        eprintln!("check {} us, generate {} us, code {} bytes", checked.as_micros(), (started.elapsed() - checked).as_micros(), out.code.len());
+        eprintln!("generate {} us, code {} bytes", started.elapsed().as_micros(), out.code.len());
     }
     if os == Os::Windows {
         return Ok(pe::build(out.code, out.data, &out.fixups, &out.data_ptrs, &out.code_ptrs, &out.imports));
@@ -679,6 +708,17 @@ fn main() {
         for f in &args[1..] {
             print!("{}: ", f.replace('\\', "/"));
             let _ = std::io::stdout().flush();
+            if cmd == "test" && interpreted() {
+                match interpret(f, Mode::Test, &[]) {
+                    Ok(code) => failed |= code != 0,
+                    Err(e) => {
+                        println!("errors");
+                        report(&e, json);
+                        failed = true;
+                    }
+                }
+                continue;
+            }
             match compile(f, if cmd == "test" { Mode::Test } else { Mode::Check }, os) {
                 Ok(bytes) => {
                     if cmd == "check" {
@@ -701,6 +741,15 @@ fn main() {
         "check" => Mode::Check,
         _ => Mode::Build,
     };
+    if (cmd == "run" || cmd == "test") && interpreted() {
+        match interpret(&file, mode, &args[2..]) {
+            Ok(code) => std::process::exit(code),
+            Err(f) => {
+                report(&f, json);
+                std::process::exit(1);
+            }
+        }
+    }
     let bytes = match compile(&file, mode, os) {
         Ok(b) => b,
         Err(f) => {

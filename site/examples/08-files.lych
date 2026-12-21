@@ -1,0 +1,16 @@
+// std/fs works in the playground too: the files live in memory for one run.
+import "std/fs"
+
+fn main() ! {
+	make_dir("notes")?
+	write_file("notes/a.txt", "first line\n")?
+	append_file("notes/a.txt", "second line\n")?
+	write_file("notes/b.txt", "another file")?
+	for name in list_dir("notes")? {
+		text := read_file("notes/${name}")?
+		println("${name}: ${len(split(trim(text), "\n"))} lines")
+	}
+	delete_file("notes/b.txt")?
+	println(file_exists("notes/b.txt"))
+	read_file("missing.txt")?
+}
