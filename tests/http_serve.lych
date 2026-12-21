@@ -212,22 +212,31 @@ test "many client threads, one state shared through a channel" {
 	stop_server(s)
 }
 
+// A GET that, when it fails, prints what the server wrote to its log.
+fn logged_get(s Server, log str, path str) !Response {
+	r := http_get("${s.base}${path}") catch e {
+		text := read_file(log) catch x { "" }
+		fail "GET ${path}: ${e}; server log: ${text}"
+	}
+	return r
+}
+
 test "a runtime error in a handler answers 500 and the server goes on" {
 	log := "lychee-test-http-crash.txt"
 	s := start_logged("serve", log, "")?
 	for i in 0..3 {
-		c := http_get("${s.base}/crash")?
+		c := logged_get(s, log, "/crash")?
 		assert c.status == 500
-		ok := http_get("${s.base}/hello?name=x${i}")?
+		ok := logged_get(s, log, "/hello?name=x${i}")?
 		assert ok.status == 200 && ok.body == "hello x${i}"
 	}
-	d := http_get("${s.base}/divide")?
+	d := logged_get(s, log, "/divide")?
 	assert d.status == 500
 	for i in 0..2 {
-		deep := http_get("${s.base}/deep")?
+		deep := logged_get(s, log, "/deep")?
 		assert deep.status == 500
 	}
-	n := http_get("${s.base}/count")?
+	n := logged_get(s, log, "/count")?
 	assert n.status == 200 && n.body == "1"
 	stop_server(s)
 	text := replace(read_file(log)?, "\r", "")
