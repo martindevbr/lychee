@@ -23,6 +23,7 @@ import "load.lych"
 import "pe.lych"
 import "elf.lych"
 import "fixes.lych"
+import "mcp.lych"
 import "new.lych"
 import "summary.lych"
 
@@ -391,6 +392,7 @@ fn lyc_main(o LycArgs) int {
 		if len(o.rest) > 0 && o.rest[0] == "full" { print(embed("../docs/REFERENCE.md")) } else { print(embed("../SPEC.md")) }
 		return 0
 	}
+	if o.cmd == "mcp" { return mc_run() }
 	if o.cmd == "new" { return nw_command(o.rest) }
 	if o.cmd == "add" || o.cmd == "get" { return pk_command(o.cmd, o.rest) }
 	if !contains(["build", "run", "test", "check", "summary", "dump", "ir", "opt", "homes", "code"], o.cmd) {

@@ -6,10 +6,12 @@ they print, their exit codes and the files they write.
 Builds compiler/lyc.lych with target/release/lychee (-k keeps the one in target/lyc-ir.exe).
 Every case runs once with each compiler, in a directory that is made anew with the same path,
 so paths in messages are the same. `build`, `run`, `test` and the executables themselves are
-compared by compare_ir.py; the language server and `mcp` have their own tests.
+compared by compare_ir.py; the language server and `mcp` have tests of their own too.
 """
 import argparse
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -57,6 +59,27 @@ CASES = {
 }
 
 
+def rpc(method, id=1, **params):
+    return json.dumps({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+
+
+def tool(name, **args):
+    return rpc("tools/call", name=name, arguments=args)
+
+
+# Messages for `mcp`, one conversation.
+MCP = [
+    rpc("initialize", protocolVersion="2025-06-18"), rpc("initialize", id="é", protocolVersion="1"), rpc("ping", id=1.5), rpc("ping", id=None), rpc("tools/list"), rpc("nothing/here"),
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}', '{"id":7}', "{}", "[]", "3", "not json", "", '[{"id":1,"method":"ping"},{"method":"x"},{"id":2,"method":"y"}]', '{"id":1,"method":"tools/call"}',
+    tool("spec"), tool("spec", full=True), tool("summary", module="std/json"), tool("summary", module="names.lych"), tool("summary", module="none.lych"), tool("summary"), tool("nothing"), tool("check"),
+    tool("check", file="a", source="b"), tool("check", source="x", fix=True), tool("check", source="fn main() { println(1) }"), tool("check", file="syntax.lych"), tool("check", file="fix.lych"), tool("check", file="none.lych"),
+    tool("check", file="fix.lych", fix=True), tool("check", file="fix2.lych", fix=True), tool("check", file="fix3.lych", fix=True), tool("check", file="main.lych", fix=True), tool("check", file="bad8.lych", fix=True), tool("check", file="fix.lych"),
+    tool("test", file="main.lych"), tool("test", file="fails.lych"), tool("test", file="syntax.lych"), tool("test", source="fn f() {}"), tool("run", file="main.lych", args=["a", 'b "c"', "ç", 4]), tool("run", file="trap.lych"), tool("run", file="fails.lych"),
+    tool("run", file="lib.lych"), tool("run", source='fn main() { println(read_line() or "none"); println(read_line() or "none") }', stdin="one\ntwo"), tool("run", source="fn main() { exit(3) }"), tool("run", source="fn main() { }"),
+    tool("run", source='fn main() { print(repeat("é", 9000)) }'), tool("run", source="fn main() { print(str([byte(255), 65, byte(226), byte(130)])) }"), tool("run", source="fn main() { sleep(60000) }", timeout=0.5),
+]
+
+
 def write(root, files):
     for name, text in files.items():
         p = os.path.join(root, name)
@@ -81,6 +104,14 @@ def tree(root, skip=()):
 def run(exe, args, cwd, **env):
     r = subprocess.run([exe, *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, timeout=300, env=dict(os.environ, **env))
     return r.returncode, r.stdout, r.stderr
+
+
+def talk(exe, at):
+    write(at, FILES)
+    r = subprocess.run([exe, "mcp"], cwd=at, input="\n".join(MCP).encode() + b"\n", capture_output=True, timeout=300)
+    # The directory of a program given as text is in its messages, with a name made up each time.
+    out = [re.sub(rb"[^ \"]*lychee-mcp-[0-9-]+(\\\\|/)", b"(temp)/", x) for x in r.stdout.split(b"\n")]
+    return r.returncode, out, r.stderr, tree(at)
 
 
 def in_fresh(work, step):
@@ -137,6 +168,13 @@ def main():
             for args in cases:
                 total += 1
                 same += report(" ".join(args) or "(no arguments)", *in_fresh(work, one(args)), a.v)
+        if a.only in (None, "mcp"):
+            rust, lyc = in_fresh(work, talk)
+            total += 1
+            same += report("mcp: %d messages, exit code and files" % len(MCP), rust[:1] + (len(rust[1]),) + rust[2:], lyc[:1] + (len(lyc[1]),) + lyc[2:], a.v)
+            for k, (x, y) in enumerate(zip(rust[1], lyc[1])):
+                total += 1
+                same += report("mcp: answer %d" % k, (0, x), (0, y), False)
     print("%d of %d commands the same" % (same, total))
     sys.exit(0 if same == total else 1)
 
