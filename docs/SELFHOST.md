@@ -408,10 +408,10 @@ It gives a `str` because `bytes(...)` turns that into a list, and it takes only 
 
 | Commands | Compared | Runs |
 |---|---|---|
-| `version`, `spec`, `summary`, `new`, `check`, `build`, `run`, `test`, usage | output, errors, exit code, files | 80 |
+| `version`, `spec`, `summary`, `new`, `check`, `build`, `run`, `test`, usage | output, errors, exit code, files | 89 |
 | `--json`, with every fix that is an edit | the same | 17 |
 | `add`, `get` and builds with packages from local git repositories | the same, `lychee.mod`, `lychee.lock` and the cache included | 40 |
-| `mcp` | 46 messages, byte by byte, and the files that `fix` changed | 1 |
+| `mcp` | 50 messages, byte by byte, and the files that `fix` changed | 1 |
 | `upgrade`, refusals and failures | output, errors, exit code | 10 |
 
 `tests/mcp/test_mcp.py` and the install tests, where `upgrade` replaces the running file with one from a local server, pass with `lyc` on both systems. `fuzz_check.py --lyc` compares the diagnostics of broken programs, plain and as JSON.

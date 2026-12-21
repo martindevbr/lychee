@@ -513,6 +513,7 @@ struct Builtin {
 const BUILTINS: &[Builtin] = &[
     Builtin { name: "print", params: &["values..."], ret: "", doc: "Prints the values separated by spaces, without a line break. Any value prints: structs, enums, lists and maps in literal form." },
     Builtin { name: "println", params: &["values..."], ret: "", doc: "Prints the values separated by spaces, then a line break. With no values it prints an empty line." },
+    Builtin { name: "eprintln", params: &["values..."], ret: "", doc: "Prints like println, to standard error." },
     Builtin { name: "len", params: &["x"], ret: "int", doc: "Length of a str (in bytes), a list or a map." },
     Builtin { name: "append", params: &["xs []T", "v T"], ret: "[]T", doc: "Adds `v` at the end of the list. Lists are shared, so `append(xs, v)` as a statement changes `xs` itself." },
     Builtin { name: "remove", params: &["xs []T", "i int"], ret: "[]T", doc: "Removes the item at index `i`, in place." },

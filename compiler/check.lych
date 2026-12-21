@@ -562,7 +562,7 @@ struct PxCheckOut {
 }
 
 fn ck_builtins() []str {
-	return ["print", "println", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys", "sort"]
+	return ["print", "println", "eprintln", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys", "sort"]
 }
 
 fn ck_intrinsics() []str {
@@ -2913,7 +2913,7 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 	}
 	// A program's own function of this name wins here too.
 	if !known && name == "embed" { return ck_embed(c, args, pos) }
-	if name == "print" || name == "println" {
+	if name == "print" || name == "println" || name == "eprintln" {
 		// Several values print separated by spaces; none prints an empty line.
 		acc := te_str("", pos)
 		for i, a in args {
@@ -2926,6 +2926,7 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 		}
 		f := "__println"
 		if name == "print" { f = "__print" }
+		if name == "eprintln" { f = "__eprintln" }
 		return te_call(f, [acc], TY_VOID, pos)
 	}
 	if name == "str" {

@@ -1,0 +1,200 @@
+import "std/fs"
+
+// Tasks are kept in todo.txt in the current directory.
+// File format: a line "next N" (the next number to hand out), then one line
+// per task: "<number> <1 if done, else 0> <encoded text>".
+const FILE = "todo.txt"
+
+struct Task {
+	id int
+	done bool
+	text str
+}
+
+struct State {
+	next int
+	tasks []Task
+}
+
+// Escape "%", newline and carriage return so that each task fits on one line.
+fn encode(s str) str {
+	return replace(replace(replace(s, "%", "%25"), "\n", "%0A"), "\r", "%0D")
+}
+
+fn decode(s str) str {
+	return replace(replace(replace(s, "%0A", "\n"), "%0D", "\r"), "%25", "%")
+}
+
+// Lower case for search: ASCII letters and accented Latin-1 capitals (É -> é).
+fn fold(s str) str {
+	ups := ["À", "Á", "Â", "Ã", "Ä", "Å", "Æ", "Ç", "È", "É", "Ê", "Ë", "Ì", "Í", "Î", "Ï", "Ð", "Ñ", "Ò", "Ó", "Ô", "Õ", "Ö", "Ø", "Ù", "Ú", "Û", "Ü", "Ý", "Þ", "Ÿ"]
+	los := ["à", "á", "â", "ã", "ä", "å", "æ", "ç", "è", "é", "ê", "ë", "ì", "í", "î", "ï", "ð", "ñ", "ò", "ó", "ô", "õ", "ö", "ø", "ù", "ú", "û", "ü", "ý", "þ", "ÿ"]
+	out := lower(s)
+	for i in 0..len(ups) {
+		out = replace(out, ups[i], los[i])
+	}
+	return out
+}
+
+fn fail_exit(msg str, code int) {
+	print_err(msg)
+	flush()
+	exit(code)
+}
+
+fn usage() {
+	fail_exit("usage: todo add TEXT | list | done N | rm N | find WORD\n", 2)
+}
+
+fn load() State {
+	st := State{next: 1, tasks: make([]Task, 0)}
+	text := read_file(FILE) or ""
+	for line in split(text, "\n") {
+		if len(line) == 0 {
+			continue
+		}
+		if starts_with(line, "next ") {
+			st.next = parse_int(line[5..]) or 1
+			continue
+		}
+		sp := find(line, " ")
+		if sp < 0 {
+			continue
+		}
+		id := parse_int(line[0..sp]) or 0
+		rest := line[sp + 1..]
+		if len(rest) < 2 {
+			continue
+		}
+		t := Task{id: id, done: rest[0] == '1', text: decode(rest[2..])}
+		append(st.tasks, t)
+	}
+	return st
+}
+
+fn save(st State) {
+	out := "next ${st.next}\n"
+	for t in st.tasks {
+		mark := "0"
+		if t.done {
+			mark = "1"
+		}
+		out += "${t.id} ${mark} ${encode(t.text)}\n"
+	}
+	write_file(FILE, out) catch e {
+		fail_exit("error: cannot write ${FILE}: ${e}\n", 1)
+	}
+}
+
+fn show(t Task) str {
+	box := "[ ]"
+	if t.done {
+		box = "[x]"
+	}
+	return "${box} ${t.id} ${t.text}"
+}
+
+// Returns the task number in s, or -1 when s is not a plain positive-looking number.
+fn number(s str) int {
+	if len(s) == 0 {
+		return -1
+	}
+	for i in 0..len(s) {
+		c := s[i]
+		if c < '0' || c > '9' {
+			return -1
+		}
+	}
+	return parse_int(s) or -1
+}
+
+// Returns the position of task n in st.tasks, or -1.
+fn position(st State, n int) int {
+	for i, t in st.tasks {
+		if t.id == n {
+			return i
+		}
+	}
+	return -1
+}
+
+fn main() {
+	a := args()
+	if len(a) == 0 {
+		usage()
+	}
+	cmd := a[0]
+	st := load()
+
+	if cmd == "list" {
+		if len(a) != 1 {
+			usage()
+		}
+		for t in st.tasks {
+			println(show(t))
+		}
+		return
+	}
+
+	if cmd == "add" {
+		if len(a) != 2 || len(a[1]) == 0 {
+			usage()
+		}
+		t := Task{id: st.next, done: false, text: a[1]}
+		st.next += 1
+		append(st.tasks, t)
+		save(st)
+		println(t.id)
+		return
+	}
+
+	if cmd == "done" || cmd == "rm" {
+		if len(a) != 2 {
+			usage()
+		}
+		n := number(a[1])
+		if n < 0 {
+			usage()
+		}
+		i := position(st, n)
+		if i < 0 {
+			fail_exit("error: no task ${n}\n", 1)
+		}
+		if cmd == "done" {
+			st.tasks[i].done = true
+		} else {
+			remove(st.tasks, i)
+		}
+		save(st)
+		return
+	}
+
+	if cmd == "find" {
+		if len(a) != 2 || len(a[1]) == 0 {
+			usage()
+		}
+		word := fold(a[1])
+		for t in st.tasks {
+			if contains(fold(t.text), word) {
+				println(show(t))
+			}
+		}
+		return
+	}
+
+	usage()
+}
+
+test "encode and decode round trip" {
+	s := "50% off,\t\"café\"\nline two\r\\n"
+	assert decode(encode(s)) == s
+	assert encode("a\nb") == "a%0Ab"
+	assert decode("%250A") == "%0A"
+}
+
+test "number" {
+	assert number("12") == 12
+	assert number("") == -1
+	assert number("-1") == -1
+	assert number("1x") == -1
+}

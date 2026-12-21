@@ -1,7 +1,7 @@
-# Lychee Lang 0.12
+# Lychee Lang 0.13
 
 Statically typed, compiled to a native executable. Files end in `.lych`.
-`lychee run f.lych` runs it. `lychee test f.lych g.lych` runs the `test` blocks. `lychee check f.lych` only reports errors, one per line, each with a `fix:` to apply.
+`lychee run f.lych a b` compiles and runs it with the arguments `a b`. `lychee test f.lych` runs its `test` blocks. Errors come one per line, each with a `fix:` to apply; `lychee check f.lych` only reports them.
 
 ```
 import "std/fs"
@@ -73,24 +73,24 @@ test "apply" {
 ## Rules
 
 - One statement per line, blocks in `{ }`, `//` comments. Top level: `fn struct enum const import extern test`. No globals, classes, exceptions or null.
-- `x := v` declares, `x = v` assigns (one per line, no `a, b = b, a`), `var x T = v` declares with a type. `+= -= *= /= %=`. Fields left out of a struct literal are zero, empty or `none`.
+- `x := v` declares, `x = v` assigns (one per line, no `a, b = b, a`), `var x T = v` declares with a type. `+= -= *= /= %=`. Fields left out of a struct literal are zero, empty or `none`. A plain value goes where a `?T` is expected.
 - Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` (optional: `none` or a value) `chan T` and your structs and enums. Structs, enums, lists and maps are references: passing one does not copy it. Memory is freed automatically, except values that refer to each other in a cycle: link those by an index into a list.
-- Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& || !`. On int, `+ - *` stop the program on overflow (`wrapping_add(a, b)` `wrapping_sub` `wrapping_mul` wrap instead), `/` rounds toward zero and `%` takes the sign of the left side. No `~` (`x ^ -1`) and no `**`. `==` compares any two values of the same type by content. Text `+` anything joins. An int becomes a float where a float is expected; the other way needs `int(x)`, `floor(x)`, `ceil(x)` or `round(x)`. A function returns one value: for two, a struct or a list.
-- Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$ \x41`. `s[i]` is a byte, `'a'` is a byte value, `s[a..b]` `s[a..]` `s[..b]` are copies. Strings are immutable.
-- Control: `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for x in list { }`, `for i, x in list { }`, `for k, v in map { }`, `break`, `continue`. Conditions must be bool.
-- Lists and maps are shared: `append`, `remove` and element changes made inside a function are seen by the caller and by every variable holding the same list.
+- Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& ||` (the right side only when needed) `!`. On int, `+ - *` stop the program on overflow (`wrapping_add(a, b)` `wrapping_sub` `wrapping_mul` wrap instead), `/` rounds toward zero and `%` takes the sign of the left side. No `~` (`x ^ -1`) and no `**`. `==` compares any two values of the same type by content. Text `+` anything joins. An int becomes a float where a float is expected or compared; the other way needs `int(x)`, `floor(x)`, `ceil(x)` or `round(x)`. A function returns one value: for two, a struct or a list.
+- Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$ \x41`. Text is UTF-8 and `s[i]` is a byte, compared like a number: `s[i] >= '0' && s[i] <= '9'`. `s[a..b]` (b not included) `s[a..]` `s[..b]` are copies. Strings are immutable.
+- Control: `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }` (n not included), `for x in list { }`, `for i, x in list { }`, `for k, v in map { }`, `break`, `continue`. Conditions must be bool.
+- Lists, maps and structs are shared: after `t := tasks[i]`, `t.done = true` changes the one in the list, and what a function appends to a list or changes in it, its caller sees.
 - Functions are values: `f fn(int) int` takes a named function or a literal `x => x * 2`, `(a, b) => a < b`, `x => { ... }`, `fn(x int) int { ... }`, and is called as `f(x)`. Parameter types come from the expected type, or write them: `(x int) => x`. A literal copies the outer variables it uses: do not assign them inside it or after it; shared state goes in a struct or list. Recursion needs a named `fn`.
 - Generics: `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`, `enum Tree[T] { Leaf, Node(Tree[T], T, Tree[T]) }`. Type arguments are inferred (`first(xs)`, `Pair{a: 1, b: "x"}`); write them where nothing tells them: `empty[int]()`, `var t Tree[int] = Leaf`, `Stack[int]{}`.
-- `match` works on enums only and needs an arm per variant or an `else { }` arm. `_` ignores a value: `Add(name, _) { }`. `if` and `match` are statements, not expressions.
+- `match` works on enums only and needs an arm per variant or an `else { }` arm. `_` ignores a value: `Add(name, _) { }`. `if` and `match` are statements, not expressions. For text or numbers use `if`/`else if`.
 
 ## Errors and optionals
 
-A function whose return type starts with `!` can `fail "message"`. Every call to it must handle the error:
+A function whose return type starts with `!` can `fail "message"`; `return v` is its success. Every call to it must handle the error:
 
 ```
 v := f()?                    // pass the error up; allowed in fallible functions, main() ! and tests
 v := f() or 0                // default value
-v := f() catch e { return }  // e is the message; the block leaves, or ends with a value
+v := f() catch e { return }  // e is the message; the block leaves (return, fail, continue, exit) or ends with a value
 f() catch e { println(e) }   // value unused
 ```
 
@@ -99,30 +99,30 @@ A `?T` is a `T` or `none`: `if v := maybe { use(v) } else { }`, `maybe or defaul
 ## Core functions
 
 ```
-print(a, b) println(a, b)    any values
-len(x)                        str, list, map
-str(x) int(x) float(x) byte(x)
-parse_int(s) !int    parse_float(s) !float    sqrt(x) float
-min(a, b) max(a, b) abs(a)    ints or floats    min_of(xs) max_of(xs)
-floor(x) ceil(x) round(x) int    fmt(x, decimals) str    random(n) int    random_float()
+print(a, b)   println(a, b)   eprintln(a, b)    any values, a space between; eprintln to standard error
+read_line() ?str    without the line ending; none at the end     read_all() str    all of standard input
+args() []str    without the program name     env(name) ?str     exit(code)    never returns
 
-append(xs, v)   remove(xs, i)   contains(xs, v) bool
-make([]T, n)    make([]T, n, value)    [1, 2]    []    xs[i] = v    xs[a..b]    xs[..] copy
-sort_ints(xs)   sort_strs(xs)   reverse(xs)   swap(xs, i, j)     in place
-sort(xs, (a, b) => a.age < b.age)   sort_by(xs, x => x.age)     in place, stable
-map(xs, f)   filter(xs, f)   fold(xs, init, (acc, x) => acc + x)   any(xs, f)   all(xs, f)   sum(numbers)
+len(x)    str (bytes), list, map     str(x) int(x) float(x) byte(x)
+parse_int(s) !int    only digits and a leading -     parse_float(s) !float     fmt(x, decimals) str
+min(a, b) max(a, b) abs(a)    ints or floats     min_of(xs) max_of(xs) sum(xs)
+floor(x) ceil(x) round(x) int     sqrt(x) float     random(n) int     random_float()
+
+append(xs, v)   remove(xs, i)   reverse(xs)   swap(xs, i, j)   sort_ints(xs)   sort_strs(xs)     change xs, return nothing
+sort(xs, (a, b) => a.age < b.age)   sort_by(xs, x => x.age)     the same, stable
+make([]T, n)    make([]T, n, value)    [1, 2]    []    xs[i] = v    xs[a..b]    xs[..] copy    contains(xs, v) bool
+map(xs, f)   filter(xs, f)   fold(xs, init, (acc, x) => acc + x)   any(xs, f)   all(xs, f)
 bisect(sorted, v) int    first position whose element is not below v
 
-make(map[str]int)   m[k] = v   m[k]   m[k] or default   has(m, k)   delete(m, k)   keys(m) []K
+make(map[str]int)   m[k] = v   m[k]   m[k] or default   has(m, k)   delete(m, k)   keys(m) []K    in order of insertion
 
-split(s, sep) []str   join(xs, sep) str (any elements)   trim(s)   lower(s)   upper(s)   replace(s, old, new)
-find(s, sub) int      -1 if absent      find_from(s, sub, start)
-starts_with(s, p)   ends_with(s, p)   contains(s, sub)   chr(b) str   bytes(s) []byte
-repeat(s, n)   pad_left(s, width)   pad_right(s, width)
-args() []str   read_line() ?str   env(name) ?str   time_ms()   unix_time()   sleep(ms)   exit(code)
-stopping() bool    true after Ctrl+C or SIGTERM; the first call takes them over, so the program ends itself
-run(cmd) !RunResult    run_input(cmd, stdin) !RunResult    via the shell; r.code r.out r.err
+split(s, sep) []str    keeps empty pieces     join(xs, sep) str    any elements     trim(s)    spaces and line endings
+lower(s)   upper(s)    accents too     replace(s, old, new)     repeat(s, n)   pad_left(s, width)   pad_right(s, width)
+contains(s, sub)   starts_with(s, p)   ends_with(s, p)   find(s, sub) int    -1 if absent     find_from(s, sub, start)
+chr(b) str   bytes(s) []byte     time_ms()   unix_time()   sleep(ms)
+run(cmd) !RunResult    through the shell; r.code r.out r.err     run_input(cmd, stdin) !RunResult
 start(cmd) !int   wait_proc(p) int   kill(p)   exe_path() str    started processes end with the program
+stopping() bool    true after Ctrl+C or SIGTERM; the first call takes them over, so the program ends itself
 import "std/process": exec(["prog", "arg"], Exec{timeout: 5000})!    without the shell; r.code r.out r.err
 embed("file.txt") str    contents of a file, read when the program is compiled; relative to the source file
 ```
@@ -147,29 +147,49 @@ Return results through a channel passed in `x` (put several values in a struct).
 
 `m[k]` stops the program when the key is missing; use `m[k] or default`. Indexing out of range, dividing by zero, int overflow, a failed `assert` and a stack overflow also stop it (exit code 2), printing the line and the calls that led there. An error that `main() !` does not handle prints the same way (exit code 1).
 
-`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `move_file(from, to) !`, `list_dir(path) ![]str`, `make_dir(path) !`, `is_dir(path) bool`, `print_err(text)` (standard error).
+`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `move_file(from, to) !`, `list_dir(path) ![]str`, `make_dir(path) !`, `is_dir(path) bool`.
 
 `import "std/json"`:
 
 ```
-u := json_decode[User](text)?     // any type; keys are field names, unknown keys skipped, a missing field fails unless ?T
-text := json_encode(u)            // structs, lists, maps, none as null, enums as "Name" or {"Name": value}
+u := json_decode[User](text)?     // any type, also []User; keys are field names, unknown keys skipped; null or a missing field fails unless ?T;
+                                  // an int field takes whole numbers only
+text := json_encode(u)            // compact, fields in order, [] when empty, none as null, enums as "Name" or {"Name": value}
 f := form_decode[Signup](req.body)?   // form text into a struct; numbers and bools read from text, missing fields zero
 ```
 
-Errors name the field: `field "user.age": expected int, found string`. Untyped: `json_parse(text) !Json`, `json_text(j) str`, `json_get(j, key) ?Json`, `json_quote(s) str`, with
+Errors name the field: `field "user.age": expected int, found string`. Untyped: `json_parse(text) !Json`, `json_text(j) str`, `json_get(j, key) ?Json` (none too when j is not an object), `json_quote(s) str`, with
 
 ```
 enum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }
 ```
 
-`import "std/http"`:
+## More modules
+
+`lychee spec http` prints the section of a module, also several: `lychee spec http db`.
+
+- `http`: servers and clients. `web`: websites with sessions, forms, uploads. `ws`: WebSockets. `db`: a crash-safe database in one file.
+- `math`, `linalg` (matrices), `solve` (equations, integrals), `heap`, `deque`.
+
+Others: `std/time`, `std/encoding`, `std/hash`, `std/crypto`, `std/csv`, `std/regex`, `std/template`, `std/url`; `lychee summary std/time` lists the functions of any module.
+
+`import "file.lych"` adds the public names of a file and of the files it imports. `import "file.lych" as f` gives them only as `f.name`, `f.Type{...}`, `f.Variant`, `f.decode[f.Row](t)`. Names starting with `_` stay in their file. A file's own names win; a name that two imports define is an error where it is used: import one with `as`. `x.f()` also finds `f` in the file of x's type.
+
+Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and `lychee.lock`; then `import "github.com/user/repo"` loads its `lib.lych`, `"github.com/user/repo/x"` its `x.lych`. `lychee summary github.com/user/repo` prints its public signatures.
+
+`test "name" { assert cond }` blocks sit beside the code. More detail: `lychee spec full`.
+
+## Modules
+
+### std/http
+
+Servers and clients. `import "std/http"`:
 
 ```
 server := http_listen(8080)?
 while true {
 	conn := http_accept(server)?
-	req := http_read(conn) catch e { continue }      // req.method req.path req.query req.body req.headers
+	req := http_read(conn) catch e { continue }      // req.method req.path (without the query) req.query ("" if none) req.body req.headers
 	if req.method == "GET" && req.path == "/" {
 		http_send(conn, 200, "text/html", "<h1>hi</h1>")   // sends and closes
 	} else {
@@ -202,7 +222,11 @@ http_serve(8080, handle2, state)?         // handle2(req Request, s T) Response;
 
 A runtime error in a handler answers 500, logs the error and its trace to stderr, and the server goes on. The code after `http_serve` is the shutdown path: close the channel of a thread that owns a database, which then calls `db_close(db)`, and `wait` for it.
 
+### std/db
+
 `import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_begin(db)` ... `db_commit(db)?` writes many changes at once.
+
+### std/web
 
 `import "std/web"` (has std/http, std/db, std/template, std/crypto):
 
@@ -220,20 +244,26 @@ HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the fo
 
 An upload is `f := c.files["photo"]` (`f.name f.type f.size`); `web_save(f, "photos/${id}")?` keeps it. Bodies above 1 MB need `http_max_body("/upload", 500 * 1048576)` before the server starts.
 
+### std/ws
+
 `import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread. `Response{status: 200, file: path}` sends a file of any size.
+
+### std/math
 
 `import "std/math"`: `PI E pow(x, y) exp ln log2 log10 sin cos tan asin acos atan atan2(y, x) hypot` on floats; on ints `gcd lcm mod(a, m)` (never negative for m > 0) `ipow(b, e) isqrt pow_mod(b, e, m) inv_mod(a, m) is_prime choose(n, k) clamp(x, lo, hi)`.
 
-`import "std/heap"`: `h := Heap[int, str]{}` (key type, item type), `heap_push(h, key, item)`, `heap_pop(h)` gives the item with the smallest key, `heap_key(h)` that key, `heap_len(h)`. `import "std/deque"`: `d := Deque[int]{}`, `push_back push_front pop_back pop_front deque_len`.
+### std/heap
+
+`import "std/heap"`: `h := Heap[int, str]{}` (key type, item type), `heap_push(h, key, item)`, `heap_pop(h)` gives the item with the smallest key, `heap_key(h)` that key, `heap_len(h)`. 
+
+### std/deque
+
+`import "std/deque"`: `d := Deque[int]{}`, `push_back push_front pop_back pop_front deque_len`.
+
+### std/linalg
 
 `import "std/linalg"`, NumPy's names: `a := mat([[2, 1], [1, 3]])` is a `Mat{rows, cols, data}`, a vector is a `[]float`; `a.get(i, j)`, `a.set(i, j, v)`, `matmul(a, b)`, `matvec(a, x)`, `transpose(a)`, `dot(x, y)`, `norm(x)`, `solve(a, b)?`, `inv(a)?`, `lstsq(a, b)?`.
 
+### std/solve
+
 `import "std/solve"`, SciPy's names: `brentq(f, lo, hi)?`, `fsolve(f, x0)?`, `roots([1, -3, 2])?`, `quad(f, a, b)?`, `minimize(f, x0)?`, `solve_ivp((t, y) => [-y[0]], [0, 5, 10], y0, 1e-6)?` (y at each time).
-
-Other modules: `std/time`, `std/encoding`, `std/hash`, `std/crypto`, `std/db`, `std/csv`, `std/regex`, `std/template`, `std/url`, `std/web`. `lychee summary std/math` lists the functions of a module.
-
-`import "file.lych"` adds the public names of a file and of the files it imports. `import "file.lych" as f` gives them only as `f.name`, `f.Type{...}`, `f.Variant`, `f.decode[f.Row](t)`. Names starting with `_` stay in their file. A file's own names win; a name that two imports define is an error where it is used: import one with `as`. `x.f()` also finds `f` in the file of x's type.
-
-Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and `lychee.lock`; then `import "github.com/user/repo"` loads its `lib.lych`, `"github.com/user/repo/x"` its `x.lych`. `lychee summary github.com/user/repo` prints its public signatures.
-
-`test "name" { assert cond }` blocks sit beside the code. More detail: `lychee spec full`.

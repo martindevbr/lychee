@@ -54,7 +54,7 @@ FIXES = ["fix.lych", "fix2.lych", "fix3.lych", "syntax.lych", "bad8.lych", "none
 CASES = {
     "json": [["check", "--json", f] for f in FIXES] + [["check", f] for f in FIXES[:3]] + [["--json", "check", "fix.lych"], ["build", "--json", "--target", "linux", "fix.lych"], ["test", "--json", "fix2.lych", "fails.lych"], ["summary", "--json", "syntax.lych"], ["check", "fix.lych", "--json"], ["run", "main.lych", "--json"], ["--json"]],
     "version": [["version"], ["--version"], ["help"], ["--help"], ["nothing"], []],
-    "spec": [["spec"], ["spec", "full"], ["spec", "x"]],
+    "spec": [["spec"], ["spec", "full"], ["spec", "all"], ["spec", "x"], ["spec", "http"], ["spec", "std/http", "db"], ["spec", "json"], ["spec", "heap", "x"], ["spec", "full", "http"], ["spec", "std/std/ws", "fs", "solve"], ["spec", "http_client"], ["spec", ""]],
     "summary": [["summary", m] for m in STD + ["main.lych", "names.lych", "sub/more.lych", "syntax.lych", "bad8.lych", "none.lych", "full", "example.com/a/b"]] + [["summary"]],
     "new": [["new"], ["new", "site"], ["new", "zoo", "z"], ["new", "site", "full"], ["new", "site", "lib.lych"]] + [["new", t, "made/%s" % t] for t in ["site", "api", "cli", "worker"]],
     "check": [["check", f] for f in ["main.lych", "syntax.lych", "bad8.lych", "none.lych", "full"]] + [["check", "main.lych", "syntax.lych", "lib.lych"], ["check"], ["check", "--target", "mac", "main.lych"], ["check", "--target=linux", "names.lych"]],
@@ -76,7 +76,7 @@ def tool(name, **args):
 MCP = [
     rpc("initialize", protocolVersion="2025-06-18"), rpc("initialize", id="é", protocolVersion="1"), rpc("ping", id=1.5), rpc("ping", id=None), rpc("tools/list"), rpc("nothing/here"),
     '{"jsonrpc":"2.0","method":"notifications/initialized"}', '{"id":7}', "{}", "[]", "3", "not json", "", '[{"id":1,"method":"ping"},{"method":"x"},{"id":2,"method":"y"}]', '{"id":1,"method":"tools/call"}',
-    tool("spec"), tool("spec", full=True), tool("summary", module="std/json"), tool("summary", module="names.lych"), tool("summary", module="none.lych"), tool("summary"), tool("nothing"), tool("check"),
+    tool("spec"), tool("spec", topic="full"), tool("spec", topic="http, db"), tool("spec", topic="x"), tool("spec", topic=3), tool("spec", topic=" "), tool("summary", module="std/json"), tool("summary", module="names.lych"), tool("summary", module="none.lych"), tool("summary"), tool("nothing"), tool("check"),
     tool("check", file="a", source="b"), tool("check", source="x", fix=True), tool("check", source="fn main() { println(1) }"), tool("check", file="syntax.lych"), tool("check", file="fix.lych"), tool("check", file="none.lych"),
     tool("check", file="fix.lych", fix=True), tool("check", file="fix2.lych", fix=True), tool("check", file="fix3.lych", fix=True), tool("check", file="main.lych", fix=True), tool("check", file="bad8.lych", fix=True), tool("check", file="fix.lych"),
     tool("test", file="main.lych"), tool("test", file="fails.lych"), tool("test", file="syntax.lych"), tool("test", source="fn f() {}"), tool("run", file="main.lych", args=["a", 'b "c"', "ç", 4]), tool("run", file="trap.lych"), tool("run", file="fails.lych"),

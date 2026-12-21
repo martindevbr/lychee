@@ -180,3 +180,52 @@ fn sm_file(s SmState, path str) str {
 	push(out, str(passed))
 	return str(out)
 }
+
+// ---- the specification ----
+
+fn sm_trim_end(s str) str {
+	n := len(s)
+	while n > 0 && (s[n - 1] == ' ' || (s[n - 1] >= 9 && s[n - 1] <= 13)) { n -= 1 }
+	return s[..n]
+}
+
+// What `lychee spec` prints: the language and the core library; with names of modules, their
+// sections; with `all`, the whole of SPEC.md; with `full`, the reference.
+fn sm_spec(words []str) !str {
+	spec := embed("../SPEC.md")
+	if len(words) == 1 && words[0] == "full" { return embed("../docs/REFERENCE.md") }
+	if len(words) == 1 && words[0] == "all" { return spec }
+	mark := "\n## Modules\n"
+	at := find(spec, mark)
+	core := spec
+	modules := ""
+	if at >= 0 {
+		core = spec[..at]
+		modules = spec[at + len(mark)..]
+	}
+	if len(words) == 0 { return sm_trim_end(core) + "\n" }
+	names := make([]str, 0)
+	texts := make([]str, 0)
+	for i, part in split(modules, "\n### std/") {
+		end := find(part, "\n")
+		if i > 0 && end >= 0 {
+			append(names, part[..end])
+			append(texts, part[end + 1..])
+		}
+	}
+	out := ""
+	for w in words {
+		name := w
+		while starts_with(name, "std/") { name = name[4..] }
+		k := 0
+		while k < len(names) && names[k] != name { k += 1 }
+		if k < len(names) {
+			out += "### std/${name}\n${sm_trim_end(texts[k])}\n\n"
+		} else if contains(ld_std_modules(), "std/${name}") {
+			out += "std/${name} has no section: `lychee summary std/${name}` lists its functions\n\n"
+		} else {
+			fail "no module '${w}'; sections: ${join(names, ", ")}, also `all` and `full`"
+		}
+	}
+	return sm_trim_end(out) + "\n"
+}

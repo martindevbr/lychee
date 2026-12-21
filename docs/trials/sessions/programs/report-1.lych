@@ -1,0 +1,101 @@
+struct Entry {
+	level str
+	comp str
+	ms int
+}
+
+struct Stat {
+	name str
+	count int
+	total int
+}
+
+fn is_digits(s str) bool {
+	if len(s) == 0 { return false }
+	for i in 0..len(s) {
+		if s[i] < '0' || s[i] > '9' { return false }
+	}
+	return true
+}
+
+fn days_in(y int, m int) int {
+	if m == 2 {
+		if (y % 4 == 0 && y % 100 != 0) || y % 400 == 0 { return 29 }
+		return 28
+	}
+	if m == 4 || m == 6 || m == 9 || m == 11 { return 30 }
+	return 31
+}
+
+fn valid_date(s str) bool {
+	if len(s) != 10 { return false }
+	if s[4] != '-' || s[7] != '-' { return false }
+	if !is_digits(s[0..4]) || !is_digits(s[5..7]) || !is_digits(s[8..10]) { return false }
+	y := parse_int(s[0..4]) or 0
+	m := parse_int(s[5..7]) or 0
+	d := parse_int(s[8..10]) or 0
+	if m < 1 || m > 12 { return false }
+	return d >= 1 && d <= days_in(y, m)
+}
+
+fn parse_line(line str) ?Entry {
+	f := split(line, " ")
+	if len(f) != 4 { return none }
+	if !valid_date(f[0]) { return none }
+	if f[1] != "DEBUG" && f[1] != "INFO" && f[1] != "WARN" && f[1] != "ERROR" { return none }
+	if len(f[2]) == 0 { return none }
+	if !is_digits(f[3]) { return none }
+	ms := parse_int(f[3]) or -1
+	if ms < 0 { return none }
+	return Entry{level: f[1], comp: f[2], ms: ms}
+}
+
+fn main() {
+	invalid := 0
+	levels := make(map[str]int)
+	counts := make(map[str]int)
+	totals := make(map[str]int)
+	while true {
+		l := read_line()
+		if l == none { break }
+		line := l or ""
+		if line == "" { continue }
+		if e := parse_line(line) {
+			levels[e.level] = (levels[e.level] or 0) + 1
+			counts[e.comp] = (counts[e.comp] or 0) + 1
+			totals[e.comp] = (totals[e.comp] or 0) + e.ms
+		} else {
+			invalid += 1
+		}
+	}
+	println("invalid ${invalid}")
+	for lv in ["DEBUG", "INFO", "WARN", "ERROR"] {
+		n := levels[lv] or 0
+		if n > 0 { println("${lv} ${n}") }
+	}
+	stats := make([]Stat, 0)
+	for name in keys(counts) {
+		append(stats, Stat{name: name, count: counts[name], total: totals[name]})
+	}
+	sort(stats, (a, b) => a.total * b.count > b.total * a.count || (a.total * b.count == b.total * a.count && a.name < b.name))
+	for s in stats {
+		avg := float(s.total) / float(s.count)
+		println("${s.name} ${s.count} ${s.total} ${fmt(avg, 2)}")
+	}
+}
+
+test "valid lines" {
+	e := parse_line("2026-01-05 WARN db 120") or Entry{level: "", comp: "", ms: -1}
+	assert e.level == "WARN"
+	assert e.comp == "db"
+	assert e.ms == 120
+}
+
+test "invalid lines" {
+	assert parse_line("2026-02-30 INFO db 1") == none
+	assert parse_line("2026-01-05 TRACE db 1") == none
+	assert parse_line("2026-01-05 INFO db -1") == none
+	assert parse_line("2026-01-05  INFO db 1") == none
+	assert parse_line("2026-01-05 INFO db 1 x") == none
+	assert parse_line("2026-01-05 INFO db 1.5") == none
+}

@@ -2,9 +2,13 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `Cargo.toml`.
 
-## Unreleased
+## 0.13.0
 
 - **Linux, serious:** a program that had used `spawn` sent SIGKILL to other processes of the same user when it ended, often to all of them. The table of threads and the table of child process groups were two globals with one name. Versions 0.11.0 and 0.12.0 have it; programs built for Linux with them should be built again. Windows programs are not affected.
+- `lychee spec` prints the language and the core library in 3,150 tokens instead of 4,450, and `lychee spec http db` the sections of the modules named; `lychee spec all` prints everything, and the `spec` tool of `lychee mcp` takes a `topic` in place of `full`. The rules that models had doubts about are stated.
+- `eprintln(a, b)` prints like `println` to standard error, and `read_all()` gives all of standard input.
+- `lower` and `upper` change letters with accents and Greek, Cyrillic and Armenian ones, where they left everything beyond ASCII as it was.
+- Whole sessions of a model are measured against Python with hidden tests ([docs/trials/sessions](docs/trials/sessions)): one in Lychee costs 2.7 times as much. The earlier figure of 11% more came from a harness whose own instructions hid the difference.
 - AES-GCM, ChaCha20-Poly1305 and SHA-256 use the instructions of the processor made for them (AES, PCLMULQDQ, SHA, AVX2) where it has them, found with CPUID, and the code in Lychee elsewhere. On a Ryzen 5 5600GT, in 16 KB messages: AES-128-GCM from 74 to 3,250 MB/s, ChaCha20-Poly1305 from 156 to 1,950, SHA-256 from 119 to 2,070. With the instructions AES and GHASH also read no tables, so their time does not depend on the key. The machine code is made by `src/stubs/gen.py`; 38,240 cases of `tests/tools/diff_crypto.py` agree with Python and OpenSSL.
 - Floats stay in the float registers of the processor between operations, and a comparison of floats jumps directly. Before, every operation moved its operands from general registers and its result back. A matrix product went from 290 to 109 ms, a simulation of five bodies from 107 to 31, the Mandelbrot set from 110 to 32, and `exp`, `ln`, `pow`, `sin` and `atan` take less than half the time. `tests/tools/fuzz_floats.py` compares random float programs with the interpreter.
 - New modules `std/linalg` (matrices: product, `solve`, `inv`, `det`, LU, Cholesky, QR, least squares, symmetric eigenvalues, SVD) and `std/solve` (roots of equations, systems and polynomials, integrals, differential equations, minima), with the names of NumPy and SciPy. A product of two 1000 x 1000 matrices takes 35 ms, 33 in NumPy on one thread.

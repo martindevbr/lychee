@@ -1,0 +1,208 @@
+import "std/fs"
+
+// Tasks are kept in FILE in the current directory. The first line is the
+// next task number; every other line is "id<TAB>x-or-space<TAB>text".
+// Text is escaped so that a task always fits on one line.
+const FILE = "todo.txt"
+
+struct Task {
+	id int
+	done bool
+	text str
+}
+
+struct Store {
+	next int
+	tasks []Task
+}
+
+fn usage() {
+	print_err("usage: todo add TEXT | todo list | todo done N | todo rm N | todo find WORD")
+	exit(2)
+}
+
+// escape doubles backslashes and turns tabs and newlines into \t and \n
+fn escape(s str) str {
+	t := replace(s, "\\", "\\\\")
+	t = replace(t, "\t", "\\t")
+	return replace(t, "\n", "\\n")
+}
+
+// unescape reverses escape; a backslash before any other byte keeps that byte
+fn unescape(s str) str {
+	out := ""
+	start := 0
+	i := 0
+	while i < len(s) {
+		if s[i] == byte(92) && i + 1 < len(s) {
+			out += s[start..i]
+			c := s[i + 1]
+			if c == byte(116) {
+				out += "\t"
+			} else if c == byte(110) {
+				out += "\n"
+			} else {
+				out += s[i + 1..i + 2]
+			}
+			i += 2
+			start = i
+		} else {
+			i += 1
+		}
+	}
+	return out + s[start..]
+}
+
+fn load() Store {
+	store := Store{next: 1, tasks: make([]Task, 0)}
+	text := read_file(FILE) or ""
+	lines := split(text, "\n")
+	for i, line in lines {
+		if line == "" {
+			continue
+		}
+		if i == 0 {
+			store.next = parse_int(line) or 1
+			continue
+		}
+		p := split(line, "\t")
+		if len(p) != 3 {
+			continue
+		}
+		append(store.tasks, Task{id: parse_int(p[0]) or 0, done: p[1] == "x", text: unescape(p[2])})
+	}
+	return store
+}
+
+fn save(store Store) ! {
+	out := str(store.next) + "\n"
+	for t in store.tasks {
+		flag := " "
+		if t.done {
+			flag = "x"
+		}
+		out += "${t.id}\t${flag}\t${escape(t.text)}\n"
+	}
+	write_file(FILE, out)?
+}
+
+fn show(t Task) {
+	if t.done {
+		println("[x] ${t.id} ${t.text}")
+	} else {
+		println("[ ] ${t.id} ${t.text}")
+	}
+}
+
+// index_of gives the position of task id in the list, or -1
+fn index_of(store Store, id int) int {
+	for i, t in store.tasks {
+		if t.id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+// number reads the one numeric argument of done and rm
+fn number(a []str) int {
+	if len(a) != 2 {
+		usage()
+	}
+	n := parse_int(a[1]) catch e {
+		usage()
+		return 0
+	}
+	return n
+}
+
+// fold lower-cases text for find: ASCII, and the Latin-1 capitals (lower() skips them)
+fn fold(s str) str {
+	t := lower(s)
+	pairs := ["À", "à", "Á", "á", "Â", "â", "Ã", "ã", "Ä", "ä", "Å", "å", "Æ", "æ", "Ç", "ç",
+		"È", "è", "É", "é", "Ê", "ê", "Ë", "ë", "Ì", "ì", "Í", "í", "Î", "î", "Ï", "ï",
+		"Ð", "ð", "Ñ", "ñ", "Ò", "ò", "Ó", "ó", "Ô", "ô", "Õ", "õ", "Ö", "ö", "Ø", "ø",
+		"Ù", "ù", "Ú", "ú", "Û", "û", "Ü", "ü", "Ý", "ý", "Þ", "þ"]
+	i := 0
+	while i < len(pairs) {
+		t = replace(t, pairs[i], pairs[i + 1])
+		i += 2
+	}
+	return t
+}
+
+fn no_task(n int) {
+	print_err("error: no task ${n}")
+	exit(1)
+}
+
+fn main() ! {
+	a := args()
+	if len(a) == 0 {
+		usage()
+	}
+	cmd := a[0]
+	if cmd == "add" {
+		if len(a) != 2 {
+			usage()
+		}
+		if a[1] == "" {
+			usage()
+		}
+		store := load()
+		id := store.next
+		store.next += 1
+		append(store.tasks, Task{id: id, done: false, text: a[1]})
+		save(store)?
+		println(id)
+	} else if cmd == "list" {
+		if len(a) != 1 {
+			usage()
+		}
+		store := load()
+		for t in store.tasks {
+			show(t)
+		}
+	} else if cmd == "done" {
+		n := number(a)
+		store := load()
+		i := index_of(store, n)
+		if i < 0 {
+			no_task(n)
+		}
+		t := store.tasks[i]
+		t.done = true
+		save(store)?
+	} else if cmd == "rm" {
+		n := number(a)
+		store := load()
+		i := index_of(store, n)
+		if i < 0 {
+			no_task(n)
+		}
+		remove(store.tasks, i)
+		save(store)?
+	} else if cmd == "find" {
+		if len(a) != 2 {
+			usage()
+		}
+		word := fold(a[1])
+		store := load()
+		for t in store.tasks {
+			if contains(fold(t.text), word) {
+				show(t)
+			}
+		}
+	} else {
+		usage()
+	}
+}
+
+test "escape round trip" {
+	samples := ["plain", "tab\there", "two\nlines", "back\\slash", "\\t not a tab", "trailing\\", "café, \"quoted\""]
+	for s in samples {
+		assert unescape(escape(s)) == s
+		assert !contains(escape(s), "\n")
+		assert !contains(escape(s), "\t")
+	}
+}

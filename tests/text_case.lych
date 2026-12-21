@@ -1,0 +1,20 @@
+// lower and upper beyond ASCII, read_all and eprintln.
+
+test "letters with accents and other alphabets" {
+	assert lower("CAFÉ AÇÃO ÑANDÚ ÜBER") == "café ação ñandú über"
+	assert upper("café ação ñandú über ÿ") == "CAFÉ AÇÃO ÑANDÚ ÜBER Ÿ"
+	assert lower("ΆΛΦΑ ΣΟΦΌΣ ЁЖ МОСКВА") == "άλφα σοφόσ ёж москва"
+	assert upper("άλφα σοφός ёж москва") == "ΆΛΦΑ ΣΟΦΌΣ ЁЖ МОСКВА"
+	assert upper("łódź őű žť ứng") == "ŁÓDŹ ŐŰ ŽŤ ỨNG"
+	assert lower("ŁÓDŹ ŐŰ ŽŤ ỨNG") == "łódź őű žť ứng"
+}
+
+test "what has no other case stays" {
+	for s in ["", "1 + 2", "日本語 🍒 ×÷", "ß"] {
+		assert lower(s) == s
+		assert upper(s) == s
+	}
+	broken := str([byte(0xC3), byte(65), byte(0xE1), byte(0x80), byte(0xFF)])
+	assert upper(broken) == broken
+	assert lower("A\xC3") == "a\xC3"
+}

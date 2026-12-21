@@ -1,0 +1,139 @@
+import "std/json"
+
+struct Row {
+	name str
+	orders int
+	spent int
+}
+
+struct Report {
+	total int
+	customers []Row
+	invalid []int
+}
+
+fn read_all() str {
+	lines := make([]str, 0)
+	while true {
+		if l := read_line() {
+			lines = append(lines, l)
+		} else {
+			break
+		}
+	}
+	return join(lines, "\n")
+}
+
+fn is_obj(j Json) bool {
+	match j {
+		JObj(_) { return true }
+		else { return false }
+	}
+}
+
+fn parse_orders(text str) ![]Json {
+	root := json_parse(text)?
+	match root {
+		JList(xs) {
+			for x in xs {
+				if !is_obj(x) { fail "an order is not a JSON object" }
+			}
+			return xs
+		}
+		else { fail "input is not a JSON array of orders" }
+	}
+}
+
+fn num_of(j Json) ?int {
+	match j {
+		JNum(f) { return int(f) }
+		else { return none }
+	}
+}
+
+fn str_of(j Json) ?str {
+	match j {
+		JStr(s) { return s }
+		else { return none }
+	}
+}
+
+fn field_int(o Json, key str) int {
+	if v := json_get(o, key) {
+		if n := num_of(v) { return n }
+	}
+	return 0
+}
+
+fn field_str(o Json, key str) ?str {
+	if v := json_get(o, key) {
+		return str_of(v)
+	}
+	return none
+}
+
+fn customer_name(o Json) str {
+	if c := json_get(o, "customer") {
+		if n := field_str(c, "name") { return n }
+	}
+	return ""
+}
+
+fn items_of(o Json) []Json {
+	if v := json_get(o, "items") {
+		match v {
+			JList(xs) { return xs }
+			else { return make([]Json, 0) }
+		}
+	}
+	return make([]Json, 0)
+}
+
+// The value after the coupon, or none when the order is invalid.
+fn order_value(o Json) ?int {
+	items := items_of(o)
+	if len(items) == 0 { return none }
+	sum := 0
+	for it in items {
+		qty := field_int(it, "qty")
+		if qty < 1 { return none }
+		sum += qty * field_int(it, "price")
+	}
+	coupon := field_str(o, "coupon") or ""
+	if coupon == "TEN" { return sum - sum / 10 }
+	if coupon == "FIVE" { return max(0, sum - 500) }
+	return sum
+}
+
+fn main() ! {
+	orders := parse_orders(read_all())?
+	total := 0
+	spent := make(map[str]int)
+	n_orders := make(map[str]int)
+	names := make([]str, 0)
+	invalid := make([]int, 0)
+	for o in orders {
+		id := field_int(o, "id")
+		if val := order_value(o) {
+			name := customer_name(o)
+			if (n_orders[name] or 0) == 0 { names = append(names, name) }
+			spent[name] = (spent[name] or 0) + val
+			n_orders[name] = (n_orders[name] or 0) + 1
+			total += val
+		} else {
+			invalid = append(invalid, id)
+		}
+	}
+	rows := make([]Row, 0)
+	for n in names {
+		rows = append(rows, Row{name: n, orders: n_orders[n], spent: spent[n]})
+	}
+	sort(rows, (a, b) => a.spent > b.spent || (a.spent == b.spent && a.name < b.name))
+	println(json_encode(Report{total: total, customers: rows, invalid: invalid}))
+}
+
+test "coupons" {
+	o := json_parse("{\"id\": 1, \"items\": [{\"sku\": \"p\", \"qty\": 2, \"price\": 1250}], \"coupon\": \"TEN\"}")?
+	v := order_value(o) or 0
+	assert v == 2250
+}
