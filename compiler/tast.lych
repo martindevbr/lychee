@@ -216,6 +216,9 @@ enum PxTk {
 	// decimal text of the value, as written without '_', or an int's digits
 	TeFloat(str)
 	TeStr(str)
+	// layouts of structs and enums for the copies between threads, a static string; each
+	// line starts with `Name=S` or `Name=E`, and the lowering puts the type id after it
+	TeLayouts(str)
 	TeBool(bool)
 	TeNone
 	TeLocal(int)
@@ -394,6 +397,7 @@ fn te_text(d PxDump, e PxTE) str {
 		TeInt(v) { s = "${v}" }
 		TeFloat(v) { s = "${v}f" }
 		TeStr(v) { s = px_quote(v) }
+		TeLayouts(v) { s = px_quote(v) }
 		TeBool(v) { s = "${v}" }
 		TeNone { s = "none" }
 		TeLocal(slot) { s = "$${slot}" }

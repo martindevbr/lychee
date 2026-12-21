@@ -390,6 +390,7 @@ struct Gen {
 
 pub fn generate(prog: &Program, linux: bool) -> Output {
     let opts = opt::Opts::from_env();
+    let t0 = std::time::Instant::now();
     let ovf = std::env::var("LYCHEE_OVF").map_or(true, |v| v != "0");
     let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default(), resizes: Vec::new(), drops: Vec::new(), ovf };
     for (i, f) in prog.funcs.iter().enumerate() {
@@ -521,11 +522,18 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
     for (i, f) in prog.funcs.iter().enumerate() {
         funcs.push(if live[i] && f.ext.is_none() { Some(lower::lower(&mut cx, f)) } else { None });
     }
+    if std::env::var("LYCHEE_TIME").is_ok() {
+        eprintln!("lower {} us", t0.elapsed().as_micros());
+    }
     g.ovf_msg = cx.statics.str(b"integer overflow");
     for f in funcs.iter().flatten() {
         if wanted(&f.name) {
             eprintln!("; lowered\n{}", ir::dump(f, &name_of));
         }
+    }
+    // LYCHEE_IR_ONLY=lowered stops here: tests/tools/compare_ir.py compares this much.
+    if dump.is_some() && std::env::var("LYCHEE_IR_ONLY").map_or(false, |v| v == "lowered") {
+        std::process::exit(0);
     }
     // Functions whose machine code the compiler supplies: their Lychee body is a placeholder.
     let stubs: Vec<Option<Asm>> = prog.funcs.iter().map(|f| stub_code(&f.name, prog.globals.len(), linux)).collect();

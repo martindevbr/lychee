@@ -420,6 +420,7 @@ struct PxFrame {
 	cap_tys []int
 	cap_vals []PxTE
 	captured []int
+	touched []int
 	infer_ret bool
 	self_name str
 }
@@ -483,8 +484,8 @@ struct PxCk {
 	edge_pos []int
 	defs str
 	has_defs bool
-	// set when ck_assign checks a statement such as `append(xs, v)`
-	stmt_form bool
+	// slots of the lists that a statement such as `append(xs, v)` changes
+	touched []int
 	// while an instance of a standard library function is checked for a program: the place
 	// of the program's call (-1 for none) and the function's name; errors point there
 	redirect_pos int
@@ -967,11 +968,11 @@ fn ck_type(c PxCk, t PxType) int {
 // ---- frames of function literals ----
 
 fn ck_frame_new() PxFrame {
-	return PxFrame{scopes: [make(map[str]int)], nslots: 0, ret: TY_VOID, fallible: false, loops: 0, is_test: false, slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), infer_ret: false, self_name: ""}
+	return PxFrame{scopes: [make(map[str]int)], nslots: 0, ret: TY_VOID, fallible: false, loops: 0, is_test: false, slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), touched: make([]int, 0), infer_ret: false, self_name: ""}
 }
 
 fn ck_save(c PxCk) PxFrame {
-	return PxFrame{scopes: c.scopes, nslots: c.nslots, ret: c.ret, fallible: c.fallible, loops: c.loops, is_test: c.is_test, slot_types: c.slot_types, assigned: c.assigned, slot_names: c.slot_names, holder: c.holder, held: c.held, edge_pos: c.edge_pos, tenv: c.tenv, known: c.known, env: c.env, env_name: c.env_name, cap_names: c.cap_names, cap_tys: c.cap_tys, cap_vals: c.cap_vals, captured: c.captured, infer_ret: c.infer_ret, self_name: c.self_name}
+	return PxFrame{scopes: c.scopes, nslots: c.nslots, ret: c.ret, fallible: c.fallible, loops: c.loops, is_test: c.is_test, slot_types: c.slot_types, assigned: c.assigned, slot_names: c.slot_names, holder: c.holder, held: c.held, edge_pos: c.edge_pos, tenv: c.tenv, known: c.known, env: c.env, env_name: c.env_name, cap_names: c.cap_names, cap_tys: c.cap_tys, cap_vals: c.cap_vals, captured: c.captured, touched: c.touched, infer_ret: c.infer_ret, self_name: c.self_name}
 }
 
 fn ck_restore(c PxCk, f PxFrame) {
@@ -995,6 +996,7 @@ fn ck_restore(c PxCk, f PxFrame) {
 	c.cap_tys = f.cap_tys
 	c.cap_vals = f.cap_vals
 	c.captured = f.captured
+	c.touched = f.touched
 	c.infer_ret = f.infer_ret
 	c.self_name = f.self_name
 }
@@ -1675,6 +1677,11 @@ fn te_concat(a PxTE, b PxTE, pos int) PxTE {
 		}
 		else { }
 	}
+	return te_call("__concat", [a, b], TY_STR, pos)
+}
+
+// One join as its own call: println of several values and the messages of assertions.
+fn te_join(a PxTE, b PxTE, pos int) PxTE {
 	return te_call("__concat", [a, b], TY_STR, pos)
 }
 
@@ -2650,7 +2657,7 @@ fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
 			kind = kind | 1
 			if tt_counted(tt, at) { kind = kind | 4 }
 		}
-		return te_call("__spawn", [f, arg, te_int(kind, pos), te_str(ck_desc(c, at), pos), te_str(ck_copy_defs(c, at), pos)], TY_INT, pos)
+		return te_call("__spawn", [f, arg, te_int(kind, pos), te_str(ck_desc(c, at), pos), te_at(TeLayouts(ck_copy_defs(c, at)), TY_STR, pos)], TY_INT, pos)
 	}
 	// http_serve(port, handler, state) of std/http: each worker gets a copy of state.
 	if name == "http_serve" && has(c.sigs, "__http_serve_with") {
@@ -2669,7 +2676,7 @@ fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
 		state := ck_lit_to_float(c, args[2], st)
 		ck_want(c, state, st, "state passed to the workers")
 		if !fok { ck_error(c, pos, "E020", "the error of 'http_serve' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `http_serve(...)?`") }
-		return te_call("__http_serve_with", [args[0], f, state, te_str(ck_desc(c, st), pos), te_str(ck_copy_defs(c, st), pos)], TY_VOID, pos)
+		return te_call("__http_serve_with", [args[0], f, state, te_str(ck_desc(c, st), pos), te_at(TeLayouts(ck_copy_defs(c, st)), TY_STR, pos)], TY_VOID, pos)
 	}
 	if name == "wait" {
 		if len(args) != 1 {
@@ -2702,11 +2709,11 @@ fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
 	if name == "send" {
 		v := ck_lit_to_float(c, args[1], t)
 		ck_want(c, v, t, "value sent")
-		return te_call("__chan_send", [ch, v, te_str(ck_desc(c, t), pos), te_str(ck_copy_defs(c, t), pos), ck_here(c, pos)], TY_VOID, pos)
+		return te_call("__chan_send", [ch, v, te_str(ck_desc(c, t), pos), te_at(TeLayouts(ck_copy_defs(c, t)), TY_STR, pos), ck_here(c, pos)], TY_VOID, pos)
 	}
 	if name == "close" { return te_call("__chan_close", [ch], TY_VOID, pos) }
 	if !fok { ck_error(c, pos, "E020", "the error of 'recv' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `recv(...)?`") }
-	return te_call("__chan_recv", [ch, te_str(ck_desc(c, t), pos), te_str(ck_copy_defs(c, t), pos)], t, pos)
+	return te_call("__chan_recv", [ch, te_str(ck_desc(c, t), pos), te_at(TeLayouts(ck_copy_defs(c, t)), TY_STR, pos)], t, pos)
 }
 
 fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
@@ -2764,7 +2771,7 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			if i == 0 {
 				acc = s
 			} else {
-				acc = te_concat(te_concat(acc, te_str(" ", pos), pos), s, pos)
+				acc = te_join(te_join(acc, te_str(" ", pos), pos), s, pos)
 			}
 		}
 		f := "__println"
@@ -3578,7 +3585,7 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 					if e.ty == TY_VOID {
 						// The body is a call that returns nothing.
 						c.ret = TY_VOID
-						return PxTS{k: TsExpr(e), pos: pos}
+						return PxTS{k: TsExpr(ck_act_in_place(c, e, pos)), pos: pos}
 					}
 					if e.ty == TY_NONE || e.ty == TY_EMPTY {
 						ck_error(c, pos, "E018", "cannot infer the result type of this function literal", "write the literal with its types: `fn(x int) ?T { ... }`")
@@ -3625,54 +3632,58 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 			here := ck_here(c, pos)
 			failure := TsBreak
 			if c.is_test {
-				msg := te_concat(te_str("assert failed at ", pos), here, pos)
-				if d := detail { msg = te_concat(msg, d, pos) }
+				msg := te_join(te_str("assert failed at ", pos), here, pos)
+				if d := detail { msg = te_join(msg, d, pos) }
 				failure = TsFail(msg)
 			} else {
 				msg := te_str("assert failed", pos)
-				if d := detail { msg = te_concat(msg, d, pos) }
+				if d := detail { msg = te_join(msg, d, pos) }
 				failure = TsExpr(te_call("__trap", [msg, here], TY_VOID, pos))
 			}
 			negated := te_at(TeUnary("!", cond), TY_BOOL, pos)
 			return PxTS{k: TsIf(negated, [PxTS{k: failure, pos: pos}], []), pos: pos}
 		}
 		UsExpr(u) {
-			// `append(xs, v)` alone would lose its result: treat it as `xs = append(xs, v)`.
-			var target ?PxU = none
-			match u.k {
-				UCall(n, a) {
-					if (n == "append" || n == "remove" || n == "push") && len(a) > 0 { target = a[0] }
-				}
-				UMethod(r, n, a) {
-					if n == "append" || n == "remove" || n == "push" { target = r }
-				}
-				else { }
-			}
-			if t := target {
-				match t.k {
-					UIdent(n) { return ck_assign_stmt(c, t, u, pos) }
-					UField(o, n) { return ck_assign_stmt(c, t, u, pos) }
-					UIndex(o, i) { return ck_assign_stmt(c, t, u, pos) }
-					else { }
-				}
-			}
+			// `append(xs, v)`, `remove(xs, i)` and `push(buf, s)` change the list itself, so as
+			// statements they need no result: they become calls that return nothing.
 			c.discard = true
-			return PxTS{k: TsExpr(ck_expr(c, u)), pos: pos}
+			return PxTS{k: TsExpr(ck_act_in_place(c, ck_expr(c, u), pos)), pos: pos}
 		}
 		UsMatch(u, arms, has_else, els) { return ck_match(c, u, arms, has_else, els, pos) }
 	}
 }
 
-// `append(xs, v)`, `remove(xs, i)` or `push(buf, s)` alone: the list itself changes, as with
-// `xs = append(xs, v)`, when the call is one of those list functions.
-fn ck_assign_stmt(c PxCk, target PxU, value PxU, pos int) PxTS {
-	c.stmt_form = true
-	return ck_assign(c, target, value, pos)
+// The statement form of a call that changes a list and returns it: the same work without
+// the returned reference. "" for any other function.
+fn ck_in_place(name str) str {
+	if name == "__append8" { return "__put8" }
+	if name == "__appendr" { return "__putr" }
+	if name == "__append1" { return "__put1" }
+	if name == "__remove8" { return "__del8" }
+	if name == "__remover" { return "__delr" }
+	if name == "__remove1" { return "__del1" }
+	if name == "push" { return "__pushs" }
+	return ""
+}
+
+// Turns a checked `append`, `remove` or `push` whose result is not used into its statement
+// form.
+fn ck_act_in_place(c PxCk, e PxTE, pos int) PxTE {
+	match e.k {
+		TeCall(n, a) {
+			form := ck_in_place(n)
+			if form == "" || len(a) == 0 { return e }
+			s := te_local(a[0])
+			if s >= 0 { append(c.touched, s) }
+			// Remember which local ends up stored inside which, for the cycle check.
+			if starts_with(n, "__append") && len(a) == 2 { ck_store_edges(c, te_base_local(a[0]), a[1], pos) }
+			return PxTE{k: TeCall(form, a), ty: TY_VOID, pos: e.pos}
+		}
+		else { return e }
+	}
 }
 
 fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
-	stmt := c.stmt_form
-	c.stmt_form = false
 	tt := c.tt
 	if ck_has_call(target) {
 		match value.k {
@@ -3687,7 +3698,6 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 	late := ck_deferrable(c, value)
 	e := te_bad()
 	if !late { e = ck_expr(c, value) }
-	if stmt && !ck_list_change(e) { return PxTS{k: TsExpr(e), pos: pos} }
 	match target.k {
 		UIdent(n) {
 			if ck_var_type(c, n) < 0 && has(c.consts, n) {
@@ -3707,14 +3717,16 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 				e = ck_expr(c, value)
 				late = false
 			}
+			if ck_same_change(e, t) {
+				ck_want(c, e, t.ty, "assigned value")
+				return PxTS{k: TsExpr(ck_act_in_place(c, e, pos)), pos: pos}
+			}
+			// A function literal keeps the values it captured: they cannot change.
+			if ck_lookup(c, n) < 0 && ck_var_type(c, n) >= 0 { ck_error(c, pos, "E019", "cannot assign to '${n}' inside a function literal: the literal has a copy of it, taken when it was created", "keep the value in a struct field or a list, which the literal shares, or return the new value") }
 			s := te_local(t)
-			if !ck_in_place(e, t) {
-				// A function literal keeps the values it captured: they cannot change.
-				if ck_lookup(c, n) < 0 && ck_var_type(c, n) >= 0 { ck_error(c, pos, "E019", "cannot assign to '${n}' inside a function literal: the literal has a copy of it, taken when it was created", "keep the value in a struct field or a list, which the literal shares, or return the new value") }
-				if s >= 0 && contains(c.captured, s) {
-					sn := c.slot_names[s]
-					ck_error(c, pos, "E019", "cannot assign to '${sn}' after a function literal captured it: the literal keeps the value it had", "assign it before the literal, or keep the value in a struct field or a list, which the literal shares")
-				}
+			if s >= 0 && contains(c.captured, s) {
+				sn := c.slot_names[s]
+				ck_error(c, pos, "E019", "cannot assign to '${sn}' after a function literal captured it: the literal keeps the value it had", "assign it before the literal, or keep the value in a struct field or a list, which the literal shares")
 			}
 			if s >= 0 { append(c.assigned, s) }
 		}
@@ -3724,6 +3736,10 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 				c.expect = t.ty
 				e = ck_expr(c, value)
 				late = false
+			}
+			if ck_same_change(e, t) {
+				ck_want(c, e, t.ty, "assigned value")
+				return PxTS{k: TsExpr(ck_act_in_place(c, e, pos)), pos: pos}
 			}
 			s := te_local(t)
 			if s >= 0 { append(c.assigned, s) }
@@ -3793,23 +3809,12 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 	return PxTS{k: TsAssign(t, e), pos: pos}
 }
 
-// True for a call of the list functions that change their first argument.
-fn ck_list_change(e PxTE) bool {
+// True when the value is a list change of the target itself, as in `xs = append(xs, v)`: the
+// list is stored where it already is. Only the call remains, in its statement form, and `xs`
+// is not assigned.
+fn ck_same_change(e PxTE, t PxTE) bool {
 	match e.k {
-		TeCall(n, a) { return starts_with(n, "__append") || starts_with(n, "__remove") || n == "push" }
-		else { return false }
-	}
-}
-
-// True when the value is a statement-form list change of the target itself, as in
-// `xs = append(xs, v)`: the list stays where it is and nothing is assigned.
-fn ck_in_place(e PxTE, t PxTE) bool {
-	match e.k {
-		TeCall(n, a) {
-			if len(a) == 0 { return false }
-			if !(starts_with(n, "__append") || starts_with(n, "__remove") || n == "push") { return false }
-			return te_same_place(t, a[0])
-		}
+		TeCall(n, a) { return ck_in_place(n) != "" && len(a) > 0 && te_same_place(t, a[0]) }
 		else { return false }
 	}
 }
@@ -4048,9 +4053,9 @@ fn ck_assert_detail(c PxCk, cond PxTE) ?PxTE {
 	if !ck_printable(c, l.ty) || !ck_printable(c, r.ty) { return none }
 	left := ck_assert_show(c, l, pos)
 	right := ck_assert_show(c, r, pos)
-	msg := te_concat(te_str(": ", pos), left, pos)
-	msg = te_concat(msg, te_str(" ${op} ", pos), pos)
-	return te_concat(msg, right, pos)
+	msg := te_join(te_str(": ", pos), left, pos)
+	msg = te_join(msg, te_str(" ${op} ", pos), pos)
+	return te_join(msg, right, pos)
 }
 
 // Function values compare but have no text form.
@@ -4062,7 +4067,7 @@ fn ck_assert_show(c PxCk, e PxTE, pos int) PxTE {
 	quoted := e.ty == TY_STR
 	// Long values are cut so that one failed assertion stays readable.
 	s := te_call("__clip", [ck_to_str(c, e)], TY_STR, pos)
-	if quoted { return te_concat(te_concat(te_str("\"", pos), s, pos), te_str("\"", pos), pos) }
+	if quoted { return te_join(te_join(te_str("\"", pos), s, pos), te_str("\"", pos), pos) }
 	return s
 }
 
@@ -4128,7 +4133,7 @@ fn ck_upper(s str) bool {
 }
 
 fn ck_new(prog PxProgram) PxCk {
-	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: make([]map[str]int, 0), slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), outer: make([]PxFrame, 0), expect: -1, gfuncs: make(map[str]PxPFunc), g_ptys: make(map[str][]int), g_ret: make(map[str]int), gstructs: make(map[str]PxPStruct), redirect_pos: -1, gs_ftys: make(map[str][]int), genums: make(map[str]PxPEnum), ge_vtys: make(map[str][][]int), inst_gen: make(map[str]str), inst_args: make(map[str][]int), pending: make([]PxPending, 0), new_funcs: make([]PxTFunc, 0), new_structs: make([]PxTStruct, 0), new_enums: make([]PxTEnum, 0), env_fns: make(map[str]bool), parses: prog.parses, json_ok: make(map[str]bool), m: PxNames{fscopes: prog.scopes, exports: prog.exports, homes: prog.homes, std_names: make(map[str]bool), type_files: make(map[str]int)}}
+	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: make([]map[str]int, 0), slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), touched: make([]int, 0), outer: make([]PxFrame, 0), expect: -1, gfuncs: make(map[str]PxPFunc), g_ptys: make(map[str][]int), g_ret: make(map[str]int), gstructs: make(map[str]PxPStruct), redirect_pos: -1, gs_ftys: make(map[str][]int), genums: make(map[str]PxPEnum), ge_vtys: make(map[str][][]int), inst_gen: make(map[str]str), inst_args: make(map[str][]int), pending: make([]PxPending, 0), new_funcs: make([]PxTFunc, 0), new_structs: make([]PxTStruct, 0), new_enums: make([]PxTEnum, 0), env_fns: make(map[str]bool), parses: prog.parses, json_ok: make(map[str]bool), m: PxNames{fscopes: prog.scopes, exports: prog.exports, homes: prog.homes, std_names: make(map[str]bool), type_files: make(map[str]int)}}
 }
 
 // Registers or replaces the fields of a struct.
@@ -4409,7 +4414,7 @@ fn ck_body(c PxCk, prog PxProgram, f PxPFunc, name str, ptys []int, ret int, ten
 }
 
 fn ck_stable(c PxCk, s int) bool {
-	return !contains(c.assigned, s) && tt_counted(c.tt, c.slot_types[s])
+	return !contains(c.assigned, s) && !contains(c.touched, s) && tt_counted(c.tt, c.slot_types[s])
 }
 
 // Reference counting cannot free values that refer to each other. Report the cycles that

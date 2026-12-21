@@ -616,7 +616,7 @@ fn ld_entry(l PxLoader, mode int) str {
 
 fn ld_entry_main(l PxLoader, mode int) str {
 	if mode == LD_TEST {
-		s := "fn __entry() {\n\t__memcheck = 1\n\tfailed := 0\n"
+		s := "fn __entry() {\n\t__os_guard(true)\n\t__memcheck = 1\n\tfailed := 0\n"
 		for i, name in l.tests { s = "${s}\t__test_${i}() catch e {\n\t\tfailed += 1\n\t\tprintln(\"FAIL ${ld_escape_source(name)}: \${e}\")\n\t}\n" }
 		// Library state kept between calls is let go before counting.
 		s = "${s}\t__cleanups()\n"
@@ -632,8 +632,8 @@ fn ld_entry_main(l PxLoader, mode int) str {
 				ld_diag(l, l.prog.files[f.file], f.pos, "E040", "main takes no parameters and returns nothing", "write `fn main() { ... }` or `fn main() ! { ... }`")
 				return ""
 			}
-			if f.fallible { return "fn __entry() {\n\tmain() catch e {\n\t\t__eprint(\"error: \${e}\\n\")\n\t\texit(1)\n\t}\n\texit(0)\n}\n" }
-			return "fn __entry() {\n\tmain()\n\texit(0)\n}\n"
+			if f.fallible { return "fn __entry() {\n\t__os_guard(true)\n\tmain() catch e {\n\t\t__eprint(\"error: \${e}\\n\")\n\t\texit(1)\n\t}\n\texit(0)\n}\n" }
+			return "fn __entry() {\n\t__os_guard(true)\n\tmain()\n\texit(0)\n}\n"
 		}
 	}
 	// A file of functions for other files to import can be checked without a main.
