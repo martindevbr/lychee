@@ -1,0 +1,46 @@
+{
+ "_about": "Figures measured earlier and published in the README, copied here so that the charts can draw them. Each block names the README section it comes from. Edit them together.",
+ "http_server": {
+  "source": "README, Measurements, Threads and the HTTP server",
+  "systems": {
+   "Windows 11": {"Lychee": [176000, 244000], "Rust (std threads)": [134000, 213000], "Python 3.13": [16000, 16000]},
+   "Linux (WSL 2)": {"Lychee": [81000, 92000], "Rust (std threads)": [75000, 81000], "Python 3.13": [1400, 1400]}
+  },
+  "notes": [
+   "12th Gen Intel Core i5-12450HX laptop; server pinned to 4 logical processors, load generator (docs/bench/http/load.rs) to the other 8.",
+   "Bars: lowest of two to four 10-second runs; thin line: up to the highest. In every pair of runs taken one after the other, Lychee was ahead of Rust.",
+   "Under WSL 2 the load generator is the limit, so the Linux figures understate both servers. Go, Java and Node were not measured with this load generator."
+  ]
+ },
+ "database": {
+  "source": "README, Measurements, Database",
+  "rows": {
+   "Insert in one transaction": [309, 1539, 1278],
+   "Point reads": [113, 1704, 1501],
+   "Full scan": [40, 133, 122],
+   "1,000 scans of 100 keys": [31, 118, 126],
+   "1,000 inserts, one commit each": [986, 887, 3107],
+   "Indexed rows, one transaction": [582, 479, 361],
+   "1,000 indexed queries, 100 rows": [167, 213, 193],
+   "10,000 rows read by id": [19, 149, 150],
+   "Query on a field without index": [10, 11, 9]
+  },
+  "row_format": "[std/db ms, SQLite WAL ms, SQLite default journal ms]",
+  "notes": [
+   "12th Gen Intel Core i5-12450HX laptop, Windows 11, SQLite 3.50.4 through Python 3.13's sqlite3; medians of three runs on a busy machine.",
+   "Every SQLite call pays about 2.7 us of Python, which dominates point reads; SQLite called from C would be closer. No such comparison was made.",
+   "Both sides sync the disk at every commit. Sources: docs/bench/db.lych and docs/bench/db_sqlite.py."
+  ]
+ },
+ "summary_extra": [
+  ["HTTP server, Windows (requests/s)", 1.090, "vs Rust: 212k-223k against 196k-203k"],
+  ["HTTP GET on a kept connection", 0.883, "vs Rust: 60 us against 53 us"],
+  ["HTTPS handshake, Linux", 0.348, "vs Python+OpenSSL: 6.6 ms against 2.3 ms"],
+  ["ChaCha20-Poly1305, Linux", 0.182, "vs OpenSSL: 213 against 1,169 MB/s"],
+  ["AES-128-GCM, Linux", 0.0335, "vs OpenSSL: 96 against 2,863 MB/s"],
+  ["Database: 100,000 inserts", 4.98, "vs SQLite WAL: 309 against 1,539 ms"],
+  ["Database: indexed rows insert", 0.823, "vs SQLite WAL: 582 against 479 ms"],
+  ["Hello world executable size", 8.1, "vs Rust: 16 KB against 130 KB (5.5 KB before stack traces and overflow reports)"]
+ ],
+ "summary_extra_source": "README Scoreboard and Measurements (HTTP: the 0.10 session where both servers ran one after the other; ratios are of the midpoints of the ranges)"
+}

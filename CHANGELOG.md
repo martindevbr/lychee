@@ -10,6 +10,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 - `lychee new <template> <dir>` starts a project from the `site`, `api`, `cli` or `worker` template. Each comes with tests, an `AGENTS.md` for coding agents and a `CLAUDE.md` that points to it.
 - `--json` diagnostics use `message` instead of `msg` and carry `edits`: the fix as text replacements when it is mechanical, the same as the quick fixes of the language server.
 - `llms.txt` at the repository root lists the documents a model should read.
+- Benchmarks and token counts against C, Go, Java and JavaScript, with SVG charts in the README.
 - Typed JSON: `json_decode[T]` and `json_encode` convert structs, lists, maps, optionals and enums, with errors that name the field. `form_decode[T]` reads form text into a struct. Floats print exactly.
 - Any generic call may give its type arguments: `f[T](...)`. `?` works on fallible calls that return optionals.
 - std/db: `db_insert` and `db_update` take a struct; `db_select_as[T]` and `db_row_as[T]` read rows as structs.

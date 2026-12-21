@@ -67,20 +67,20 @@ Where Lychee stands against other languages, updated at each version. This table
 | Sessions finished with no failed run | 4 of 6 | 0 of 5 | not measured | ahead |
 | Tokens of the whole agent session | 83,792 | 75,364 | not measured | 11% more than Python, **goal not met** |
 | **Written by hand** | | | | |
-| Tokens of the same small program | 296 | 344 | 441 | shortest (Go 444, TypeScript 411) |
+| Tokens of the same small program | 296 | 344 | 441 | shortest of eight languages (JavaScript 377, Java 415, Go 444, C 753) |
 | Tokens of a blog backend with a database | 643 | 676 (sqlite3) | not written | 5% shorter than Python (621 with untyped rows) |
-| Tokens of a data report (group, sort by key, filter) | 272 | 286 | 388 | shortest; 387 without function literals |
+| Tokens of a data report (group, sort by key, filter) | 272 | 286 | 388 | shortest of eight languages; 387 without function literals |
 | Tokens of an API client decoding nested JSON | 338 | 227 (dicts, unchecked) | not written | 20% fewer than with the Json tree (422), **50% more than Python** |
 | Tokens of a web app: accounts, sessions, CSRF, uploads, static files, database | 1,476 | 2,934 (standard library only) | not written | half of Python |
-| **Speed** | | | | |
-| Calls and arithmetic | 0.16 s | not measured | 0.13 s | 1.25 times the Rust time, **goal not met** |
-| Allocation (building trees) | 0.06 s | not measured | 0.24 s | 4 times faster than Rust |
-| Text and maps | 0.13 s | 0.23 s | 0.15 s | faster than Rust and Python |
+| **Speed** (Windows, measured before the overflow checks; C and more languages in the table below) | | | | |
+| Calls and arithmetic | 0.17 s | 5.7 s | 0.14 s | 1.2 times the Rust time, **goal not met** |
+| Allocation (building trees) | 0.06 s | 0.71 s | 0.27 s | 4.7 times faster than Rust, same as Go |
+| Text and maps | 0.13 s | 0.23 s | 0.15 s | faster than Rust and Python, Go is 1.15 times faster |
 | JSON into structs, 5.3 MB | 0.04 s | 0.83 s (json + dataclasses) | not measured | 20 times faster than Python, 6 times faster than the Json tree |
-| Closures and generics (filter, map, fold, sort by key) | 0.20 s | 2.1 s | 0.09 s | 2.3 times the Rust time, 10 times faster than Python |
+| Closures and generics (filter, map, fold, sort by key) | 0.21 s | 2.0 s | 0.10 s | 2.2 times the Rust time, 10 times faster than Python |
 | HTTP server, 64 keep-alive connections, Windows | 176k to 244k requests/s | 16k | 134k to 213k | ahead of Rust in every paired run |
 | HTTP server, same, Linux (WSL 2) | 81k to 92k requests/s | 1.4k | 75k to 81k | ahead of Rust, load generator is the limit |
-| CPU-parallel (primes, 12 threads) | 0.24 s | not measured | 0.25 s | same as Rust |
+| CPU-parallel (primes, 12 threads) | 0.25 s | 30 s (processes) | 0.31 s | ahead of Rust on Windows, 1.26 times the Rust time on Linux |
 | Build of a small program | 0.05 to 0.2 s | none | 0.4 s | faster than Rust |
 | Hello world executable | 16 KB | none | 130 KB | 8 times smaller than Rust; 5.5 KB before stack traces and overflow reports |
 | Safety cost: overflow checks on `+ - *` | 0 to 1% on four benchmarks, 3 to 4% on calls and arithmetic | | | Rust release builds do not check; **goal of under 2% not met on one program** |
@@ -96,10 +96,73 @@ Where Lychee stands against other languages, updated at each version. This table
 | Rows with an indexed field, inserted in one transaction | 0.58 s | 0.48 s | not measured | 1.2 times slower |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
-| Language tests passing | 304 on each system (280 language and library, 24 of the compiler in Lychee) | | | |
-| Compiler written in Lychee itself | lexer, parser, formatter and type checker (8,500 lines); code generator still in Rust | | | **goal not met** |
+| Language tests passing | 360 on each system (335 language and library, 25 of the compiler in Lychee) | | | |
+| Compiler written in Lychee itself | lexer, parser, formatter and type checker (10,000 lines); code generator still in Rust | | | **goal not met** |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop. The database figures are medians of three runs on a laptop that was busy with other work; [Database](#database) has the details.
+
+**Speed against more languages.** The same five programs in every language available on the laptop, as median times of 21 runs of the whole process on one core (start-up included); the fastest of each row is in bold. Windows has no C compiler here and the Linux side (WSL 2) has no Java compiler, so those cells are empty. [Speed against more languages](#speed-against-more-languages) has the method.
+
+| Program | System | Lychee | C (gcc) | C (clang) | Rust | Go | Java | JavaScript | Python |
+|---|---|---|---|---|---|---|---|---|---|
+| `numbers` | Windows | 167 ms |  |  | **135 ms** | 217 ms | 250 ms | 483 ms | 5.7 s |
+| `numbers` | Linux | 172 ms | **88 ms** | 142 ms | 149 ms | 226 ms |  | 565 ms | 4.9 s |
+| `trees` | Windows | 58 ms |  |  | 271 ms | **58 ms** | 97 ms | 126 ms | 712 ms |
+| `trees` | Linux | 56 ms | **38 ms** | 40 ms | 80 ms | 58 ms |  | 168 ms | 645 ms |
+| `words` | Windows | 127 ms |  |  | 150 ms | **110 ms** | 272 ms | 227 ms | 231 ms |
+| `words` | Linux | 122 ms | 40 ms | **39 ms** | 68 ms | 102 ms |  | 223 ms | 179 ms |
+| `pipeline` | Windows | 211 ms |  |  | **96 ms** | 344 ms | 659 ms | 529 ms | 2.0 s |
+| `pipeline` | Linux | 247 ms | 168 ms | 167 ms | **77 ms** | 360 ms |  | 595 ms | 1.9 s |
+| `hello` (start-up) | Windows | 19 ms |  |  | **17 ms** | 26 ms | 145 ms | 128 ms | 36 ms |
+| `hello` (start-up) | Linux | **1.3 ms** | 1.3 ms | **1.3 ms** | 1.4 ms | 1.7 ms |  | 75 ms | 11 ms |
+| primes, 12 threads | Windows | **249 ms** |  |  | 312 ms | 373 ms | 467 ms | 339 ms | 29.9 s |
+| primes, 12 threads | Linux | 323 ms | 493 ms | **256 ms** | 257 ms | 370 ms |  | 401 ms | 7.2 s |
+
+Lychee is ahead of Rust on allocation on both systems and on text on Windows, and ahead of Go in 9 of the 12 rows. It is behind C on every Linux program but start-up, by 3 times on `words`, where it is the slowest of the compiled languages, and behind Rust on `numbers` and `pipeline` on both systems.
+
+### Charts
+
+Each chart is drawn from the result files in this repository by [docs/charts/make_charts.py](docs/charts/make_charts.py); a language that was not measured is left out, never estimated. How each figure was taken is under [Measurements](#measurements).
+
+![Where Lychee stands](docs/charts/summary.svg)
+
+How many times better or worse Lychee does than the best other language measured, for each speed test, token count and other measurement; bars to the left are where it loses.
+
+![Calls and arithmetic](docs/charts/numbers.svg)
+
+Recursive calls and a loop over a list: Lychee takes 1.2 times the Rust time and twice the time of C built by gcc.
+
+![Allocation](docs/charts/trees.svg)
+
+Building and dropping millions of small tree nodes: Lychee is level with Go, takes 1.5 times the time of C with `malloc`, and is 1.4 to 4.7 times faster than Rust with `Box`.
+
+![Text and maps](docs/charts/words.svg)
+
+Formatting, splitting and counting strings in a hash map: Lychee beats Rust, Java, JavaScript and Python on Windows, and C is 3 times faster than Lychee on Linux.
+
+![Closures and generics](docs/charts/pipeline.svg)
+
+Filter, map, fold and sort with function literals: Rust is 2.2 to 3.2 times faster than Lychee and C 1.5 times, while Lychee is ahead of Go, Java, JavaScript and Python.
+
+![Start-up](docs/charts/hello.svg)
+
+The time to run a program that prints one line, which every other speed figure includes: native programs start in about a millisecond on Linux, while Java and Node take 75 to 145 ms.
+
+![CPU-parallel](docs/charts/parallel.svg)
+
+Counting primes on 1 and 12 threads: Lychee, Rust and C built by clang are close; Go, Java and C built by gcc are slower, most likely because they use the 64-bit divide where LLVM and Lychee switch to the 32-bit one when the numbers fit.
+
+![Tokens](docs/charts/tokens.svg)
+
+Tokens of the same three programs in eight languages: Lychee is the shortest in each, Python is next on two of them.
+
+![HTTP server](docs/charts/http.svg)
+
+Requests per second of a small HTTP server: Lychee is ahead of a Rust server written with the standard library on both systems.
+
+![Database](docs/charts/database.svg)
+
+std/db against SQLite driven from Python: faster on most operations, slower on commits one by one and on inserting indexed rows.
 
 **About the source in this repository.** The compiler in `src/` is written in Rust for now, because a new language needs an existing one to build its first compiler. Everything in `std/`, `examples/` and `tests/` is Lychee (`.lych`), including the whole standard library. GitHub does not know the `.lych` extension yet, so its language bar shows only Rust. The plan is to rewrite the compiler in Lychee once the language can carry it.
 
@@ -135,7 +198,7 @@ Lychee makes one decision for each of these:
 | Tokens written | No semicolons, no parentheses around conditions, type inference for locals, string interpolation, three short forms of error handling, no imports for the core library |
 | Failed builds | One canonical way to write each thing, while the forms that models bring from Go, Rust, Python and JavaScript are accepted when they have a single obvious meaning. Every remaining error carries a `fix:` line |
 | Context | No global variables, no methods, no hidden control flow. A signature shows what a function takes, what it returns and whether it can fail. `lychee summary` prints the signatures of a file without the bodies |
-| No training data | Familiar syntax built from common words. The whole language is described in [SPEC.md](SPEC.md), about 3,100 tokens, which the compiler prints with `lychee spec` |
+| No training data | Familiar syntax built from common words. The whole language is described in [SPEC.md](SPEC.md), about 3,700 tokens, which the compiler prints with `lychee spec` |
 
 The reasoning and the experiments behind these decisions are in [docs/AI-STUDY.md](docs/AI-STUDY.md).
 
@@ -386,24 +449,26 @@ All numbers below come from this repository and can be reproduced. They were tak
 
 ### Tokens
 
-The same two programs were written in Lychee and in four popular languages, each in its usual style and using only its standard library. Sources and the counting script are in [docs/tokens](docs/tokens). The tokenizer is the open `o200k_base`; other models split text differently, so read these as relative sizes.
+The same programs were written in Lychee and in seven popular languages, each in its usual style and using only its standard library. Sources and the counting script are in [docs/tokens](docs/tokens). The tokenizer is the open `o200k_base`; other models split text differently, so read these as relative sizes.
 
-| Program | Lychee | Python | TypeScript | Go | Rust |
-|---|---|---|---|---|---|
-| Inventory (structs, parsing, errors, optionals, a test) | 296 | 344 (1.16x) | 411 (1.39x) | 444 (1.50x) | 441 (1.49x) |
-| HTTP server with three routes | 162 | 252 (1.56x) | not written | 206 (1.27x) | 491 (3.03x) |
-| Report: group by city, sort by key, top 3, filter, average | 272 | 286 (1.05x) | not written | not written | 388 (1.43x) |
-| Blog backend: posts, comments, authors, on a database | 643 | 676 (1.05x) | not written | not written | not written |
-| API client: fetch, decode nested JSON, post JSON | 338 | 227 (0.67x) | not written | not written | not written |
-| Web app: accounts, sessions, CSRF, uploads, static files, database | 1,476 | 2,934 (1.99x) | not written | not written | not written |
+| Program | Lychee | Python | JavaScript | TypeScript | Java | Go | Rust | C |
+|---|---|---|---|---|---|---|---|---|
+| Inventory (structs, parsing, errors, optionals, a test) | 296 | 344 (1.16x) | 377 (1.27x) | 411 (1.39x) | 415 (1.40x) | 444 (1.50x) | 441 (1.49x) | 753 (2.54x) |
+| HTTP server with three routes | 162 | 252 (1.56x) | 229 (1.41x) | 246 (1.52x) | 470 (2.90x) | 206 (1.27x) | 491 (3.03x) | not written |
+| Report: group by city, sort by key, top 3, filter, average | 272 | 286 (1.05x) | 333 (1.22x) | 363 (1.33x) | 370 (1.36x) | 402 (1.48x) | 388 (1.43x) | 681 (2.50x) |
+| Blog backend: posts, comments, authors, on a database | 643 | 676 (1.05x) | not written | not written | not written | not written | not written | not written |
+| API client: fetch, decode nested JSON, post JSON | 338 | 227 (0.67x) | not written | not written | not written | not written | not written | not written |
+| Web app: accounts, sessions, CSRF, uploads, static files, database | 1,476 | 2,934 (1.99x) | not written | not written | not written | not written | not written | not written |
+
+Java has no test framework in its standard library, so its inventory test is a method with `assert` statements, and C's is a function with `assert`. C has no map, so its report searches an array of cities.
 
 For the database the choice was between plain function calls and a small SQL subset. The same blog backend written against a SQL interface ([docs/tokens/blog_sql.txt](docs/tokens/blog_sql.txt), not implemented) takes 706 tokens, 14% more than with function calls on maps ([blog-0.10.lych](docs/tokens/blog-0.10.lych), 621), and its database lines alone take 381 tokens against 300 (27% more). SQL text is also checked only when the program runs, while a misspelled `Query` field or a wrong argument is a compile error with a fix. So std/db has no SQL.
 
-Function literals and the generic helpers shortened the Lychee programs: the inventory from 304 to 296 tokens (one summing loop became `sum(map(items, it => it.qty))`), and the report from 387 tokens in the style of version 0.9 (named comparison functions, a helper struct and loops, kept as [report-0.9.lych](docs/tokens/report-0.9.lych)) to 272. The server has no list processing and did not change. The specification grew from 2,035 to 2,263 tokens to describe them, to 2,940 with the HTTP client, the database, threads and `http_serve`, to 3,119 with typed JSON, and to 3,348 with std/web.
+Function literals and the generic helpers shortened the Lychee programs: the inventory from 304 to 296 tokens (one summing loop became `sum(map(items, it => it.qty))`), and the report from 387 tokens in the style of version 0.9 (named comparison functions, a helper struct and loops, kept as [report-0.9.lych](docs/tokens/report-0.9.lych)) to 272. The server has no list processing and did not change. The specification grew from 2,035 to 2,263 tokens to describe them, to 2,940 with the HTTP client, the database, threads and `http_serve`, to 3,119 with typed JSON, to 3,348 with std/web, to 3,542 with modules and packages, and to 3,724 with overflow checks, stack traces and shutdown.
 
-The web app is [examples/app.lych](examples/app.lych) without its test ([docs/tokens/app.lych](docs/tokens/app.lych)) against [docs/tokens/app.py](docs/tokens/app.py), which does the same with Python's standard library only: `http.server`, `sqlite3`, `hashlib.scrypt`, `hmac`, `http.cookies` and `email` for the uploads. Both hash passwords with scrypt, sign the session cookie, check a CSRF token and the Origin on every POST, send the same security headers, serve the static files with ETag and path checks and send attachments as downloads. The Python side is long mostly because its standard library has no web framework: the session, CSRF and static file code that std/web provides is written out there. Against Flask or Django the gap would be much smaller; those are outside the standard library and were not measured. The routing helper alone: a handler with six routes takes 179 tokens with `route(c, "GET", "/users/:id")` and 292 with the same tests written as `if` conditions on the split path ([routes.lych](docs/tokens/routes.lych), [routes-if.lych](docs/tokens/routes-if.lych)).
+The web app is [examples/app.lych](examples/app.lych) without its test ([docs/tokens/app.lych](docs/tokens/app.lych)) against [docs/tokens/app.py](docs/tokens/app.py), which does the same with Python's standard library only: `http.server`, `sqlite3`, `hashlib.scrypt`, `hmac`, `http.cookies` and `email` for the uploads. Both hash passwords with scrypt, sign the session cookie, check a CSRF token and the Origin on every POST, send the same security headers, serve the static files with ETag and path checks and send attachments as downloads. The Python side is long mostly because its standard library has no web framework: the session, CSRF and static file code that std/web provides is written out there. Against Flask or Django the gap would be much smaller; those are outside the standard library and were not measured. The routing helper alone: a handler with six routes takes 206 tokens with `route(c, "GET", "/users/:id")` and 319 with the same tests written as `if` conditions on the split path ([routes.lych](docs/tokens/routes.lych), [routes-if.lych](docs/tokens/routes-if.lych)).
 
-Two caveats. The Rust server is long because Rust has no HTTP in its standard library, which is a library gap more than a language one. And the specification costs about 3,100 tokens of input per session, so the saving only pays off after the first couple of hundred lines of generated code.
+Two caveats. The Rust server is long because Rust has no HTTP in its standard library, which is a library gap more than a language one; C has none either, and its server was not written. The Java server uses the JDK's `com.sun.net.httpserver` and parses the query by hand. And the specification costs about 3,700 tokens of input per session, so the saving only pays off after the first couple of hundred lines of generated code.
 
 ### Programs written by models that had never seen the language
 
@@ -447,7 +512,7 @@ In tokens, an API client that fetches issues with nested users, labels and an op
 
 ### Threads and the HTTP server
 
-**HTTP throughput.** The same small server (`/` answers `hello`) in Lychee ([server.lych](docs/bench/http/server.lych), `http_serve`), Rust with the standard library only ([server.rs](docs/bench/http/server.rs), a pool of 128 threads accepting on one socket, built with `rustc -C opt-level=3`) and Python ([server.py](docs/bench/http/server.py), `ThreadingHTTPServer`). The load generator is written in Rust with the standard library ([load.rs](docs/bench/http/load.rs)): 64 keep-alive connections, one request in flight on each, 10 seconds after one second of warm-up. Server pinned to logical processors 0 to 3 (two performance cores with hyper-threading), load generator to 4 to 11, with [run.py](docs/bench/http/run.py) on Windows and [run_linux.sh](docs/bench/http/run_linux.sh) under WSL 2. Go is not installed on this machine and was not measured.
+**HTTP throughput.** The same small server (`/` answers `hello`) in Lychee ([server.lych](docs/bench/http/server.lych), `http_serve`), Rust with the standard library only ([server.rs](docs/bench/http/server.rs), a pool of 128 threads accepting on one socket, built with `rustc -C opt-level=3`) and Python ([server.py](docs/bench/http/server.py), `ThreadingHTTPServer`). The load generator is written in Rust with the standard library ([load.rs](docs/bench/http/load.rs)): 64 keep-alive connections, one request in flight on each, 10 seconds after one second of warm-up. Server pinned to logical processors 0 to 3 (two performance cores with hyper-threading), load generator to 4 to 11, with [run.py](docs/bench/http/run.py) on Windows and [run_linux.sh](docs/bench/http/run_linux.sh) under WSL 2. Go, Java and Node were not measured with this load generator.
 
 | Server | Windows 11 | Linux (WSL 2) |
 |---|---|---|
@@ -510,6 +575,29 @@ The executables grew after 0.10 (5.5 KB, 4.6 KB and 27 KB before) with the stack
 Medians in wall time; the counts of processor cycles gave the same picture (+3.1%, 0, -1.3%, +0.8%, +0.7%). The range pass removes most checks: loop counters, indexes below a length, bytes, masks. What is left in `numbers` is `fib(n - 1) + fib(n - 2)`, an addition of two call results that nothing can bound, one `jo` per call, and `total += x` in the summing loop. Against the compiler before this work, which also lacked the stack traces, the five programs moved by -0.5% to +3.7%, and the HTTP server benchmark measured 211k to 214k requests/s against 213k to 222k, within its noise.
 
 These are three small programs on one laptop. They show where the compiler stands, not how every program will behave.
+
+### Speed against more languages
+
+The four programs above, the primes of [CPU-parallel work](#threads-and-the-http-server) and a hello world were also written in C, Go, Java, JavaScript and Python, next to the Rust versions, all in [docs/bench](docs/bench): the same algorithm in each, in the usual style of the language, with its standard library only. The results are in the [Scoreboard](#scoreboard) and the [charts](#charts), and the raw medians with the versions of every tool are in [docs/bench/results](docs/bench/results).
+
+To run them again, from the repository root, on Windows or Linux:
+
+```
+cargo build --release
+python docs/bench/compare.py            all programs, 15 runs each; --runs 21 was used
+```
+
+The script finds the compilers on `PATH` (or in the variables `LYCHEE`, `RUSTC`, `GO`, `GCC`, `CLANG`, `JAVA`, `JAVAC`, `NODE`, `PYTHON`), builds each program, checks that every language prints the same output as Lychee, and writes `docs/bench/results/windows.json` or `linux.json`. Then `python docs/charts/make_charts.py` redraws the charts.
+
+How the numbers were taken, on 20 December 2026:
+
+- One laptop, 12th Gen Intel Core i5-12450HX (8 performance threads, 4 efficiency cores), which was on battery power for at least part of the runs and also running other work. Windows 11 for one set; WSL 2 with Parrot 7.1 (kernel 6.6) on the same laptop for the other.
+- Each run is the whole process from start to exit, so it includes the start-up of the JVM, Node and the Python interpreter, and the JIT warm-up of Java and JavaScript. The `hello` row shows that cost alone. No run is discarded as warm-up.
+- Each process is confined to one logical processor before it starts (on Windows it is created suspended, given its affinity and high priority, then resumed; on Linux the affinity is set before `exec`), so the runtimes see one core. The languages take turns run by run, so that a change in clock speed hits all of them alike. Figures are medians of 21 runs; the primes are medians of 5 runs with 1 to 12 threads.
+- Compilers and flags: Lychee 0.10; Rust 1.99.1 with `-C opt-level=3` (on Linux, installed for the user under WSL); Go 1.27.5 (a portable copy, default flags); gcc 14.2 and clang 19.1 with `-O2`, on Linux only, as Windows has no C compiler here; OpenJDK 25.0.1 on Windows only, as WSL has no `javac`; Node 24.11 on Windows and 20.19 on Linux; CPython 3.13.
+- Where a language lacks something, the version says so in a comment: C has no map, so `words.c` carries a small hash table, and its `qsort` is not stable, so `pipeline.c` breaks ties by id; JavaScript cannot hold the 64-bit seed product of `pipeline` in a double and computes it modulo 2^32 with `Math.imul`, which gives the same numbers; Python runs the primes in processes, as its threads share one lock. In `trees` the leaf is a shared value or a null pointer in every language except Rust, which boxes each leaf as before.
+
+The spread between runs was wide on this laptop (the best run was often 10 to 20% under the median), so read differences under about 10% as ties. The Windows start-up times in particular varied from 8 to over 40 ms between runs.
 
 ### HTTP client
 
