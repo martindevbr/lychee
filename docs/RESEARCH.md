@@ -317,6 +317,20 @@ Nothing was found in the optimizer: 110,000 random programs and 100,000 random e
 
 **Not done.** Substrings that share the text they come from: `split` still allocates each piece, and that is most of what separates `words` from C. Removal of bounds checks. One lookup instead of two for `m[k] = (m[k] or 0) + 1`. Float arithmetic in SSE registers, which is what std/math now waits for.
 
+## 10. WebSockets
+
+Three shapes were weighed for std/ws:
+
+- **Callbacks** (`on_message`, `on_close`, as in the browser and Node). Every connection's data must live somewhere between calls, which in Lychee means a map in the one thread that runs them, and there is no place to write a conversation in order.
+- **A channel per connection.** It fits the language, but channels have no capacity, so a fast client could fill memory, and a chat needs one thread that owns the list of members, with messages to join, leave and speak: about 30 lines that every program would repeat.
+- **A function per connection that reads in a loop**, as in Python's `websockets`, FastAPI and Go. Chosen: it is the shape models write, `?` ends it when the client leaves, and the variables of the function are the state of the connection.
+
+The function needs a thread, because Lychee has no green threads (TODO 5.2). With 64 KB heap blocks for these threads, 1,000 idle connections take 17 to 28 MB.
+
+Since threads share nothing, a chat needs help to reach the other connections. Rooms by name (Socket.IO's idea) take no setup and no state passed around, and any thread can broadcast. A `Ws` is also a value that can be sent through a channel, for programs that want their own list.
+
+The chat of docs/MODULES.md with its page in a file is 113 tokens. The same written for FastAPI is 158 and for the `websockets` library 208 (o200k_base; the Python versions were counted, not run).
+
 ## Sources
 
 - QBE: https://c9x.me/compile
@@ -334,6 +348,8 @@ Nothing was found in the optimizer: 110,000 random programs and 100,000 random e
 - FreeBSD msun (fdlibm), the methods of std/math: https://github.com/freebsd/freebsd-src/tree/main/lib/msun/src
 - Steele and White, How to Print Floating-Point Numbers Accurately: https://dl.acm.org/doi/10.1145/93542.93559
 - Dekker, A Floating-Point Technique for Extending the Available Precision: https://doi.org/10.1007/BF01397083
+- RFC 6455, The WebSocket Protocol: https://www.rfc-editor.org/rfc/rfc6455
+- RFC 9110, HTTP Semantics (section 14, Range Requests): https://www.rfc-editor.org/rfc/rfc9110
 - Horspool, Practical Fast Searching in Strings: https://doi.org/10.1002/spe.4380100608
 
 These reviews were not independently re-checked line by line. Figures attributed to a source should be confirmed there before being repeated.

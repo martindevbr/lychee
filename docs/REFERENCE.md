@@ -232,6 +232,10 @@ if password_check(pw, h) { }        // constant-time; false for a malformed hash
 same_text(a, b) bool                 // compare secrets in constant time; same_bytes for []byte
 ```
 
+## Files and WebSockets
+
+`Response{status: 200, file: "intro.mp4"}` from a handler of `http_serve` or `web_serve` sends the file in pieces, with its content type and `Range` requests. `import "std/ws"` adds WebSockets on the same port: `return ws_accept(req, chat, state)` runs `fn chat(ws Ws, state T) !` on a thread of its own, with `ws_read`, `ws_send` and rooms for `ws_broadcast`. Both are described in [MODULES.md](MODULES.md#stdws); a chat with its page is [examples/chat.lych](../examples/chat.lych).
+
 ## Websites: std/web
 
 `import "std/web"` builds on std/http and makes the safe way the short way: cookies, signed sessions, CSRF protection, forms and uploads, static files and security headers. It also brings std/template, std/crypto, std/db and std/url. The full description, the settings and the limits are in [MODULES.md](MODULES.md#stdweb); a complete app is [examples/app.lych](../examples/app.lych).

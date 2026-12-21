@@ -1,0 +1,269 @@
+// std/ws with real connections: the server runs on a thread of this program and ws_connect
+// talks to it. Broken frames, which ws_connect cannot send, are in tests/tools/ws_frames.py.
+
+import "std/ws"
+import "std/web"
+
+const FILES = "web-test-ws"
+
+fn echo(ws Ws, max int) ! {
+	ws.max = max
+	while true {
+		m := ws_read(ws)?
+		if ws.binary { ws_send_binary(ws, m)? } else { ws_send(ws, m)? }
+	}
+}
+
+fn room(ws Ws, name str) ! {
+	ws_join(ws, "room")
+	ws_send(ws, "in")?
+	while true {
+		m := ws_read(ws)?
+		if m == "/leave" { ws_leave(ws, "room") } else { ws_broadcast("room", "${name}: ${m}") }
+	}
+}
+
+// What the handler sees when the client goes away, sent back through its state.
+fn watched(ws Ws, left chan str) ! {
+	ws_send(ws, "${ws.req.path} ${query_get(ws.req.query, "q") or ""}")?
+	ws_read(ws) catch e {
+		send(left, e)
+		ws_send(ws, "late") catch e2 { send(left, e2) }
+		return
+	}
+}
+
+// Another thread writes on the connection while this one reads.
+fn pushed(ws Ws, n int) ! {
+	spawn(pusher, ws)
+	ws_read(ws)?
+	ws_close(ws, 4000, "done")
+}
+
+fn pusher(ws Ws) ! {
+	i := 0
+	while true {
+		ws_send(ws, "push ${i}") catch e { return }
+		i += 1
+		sleep(5)
+	}
+}
+
+fn patient(ws Ws, n int) ! {
+	ws.timeout = 50
+	while true {
+		m := ws_read(ws) catch e {
+			if e != "websocket: no message" { fail e }
+			"tick"
+		}
+		ws_send(ws, m)?
+	}
+}
+
+struct App {
+	left chan str
+}
+
+fn handle(req Request, app App) Response {
+	if req.path == "/echo" { return ws_accept(req, echo, 0) }
+	if req.path == "/small" { return ws_accept(req, echo, 10) }
+	if req.path == "/room" { return ws_accept(req, room, query_get(req.query, "name") or "") }
+	if req.path == "/watched" { return ws_accept(req, watched, app.left) }
+	if req.path == "/pushed" { return ws_accept(req, pushed, 0) }
+	if req.path == "/patient" { return ws_accept(req, patient, 0) }
+	return Response{status: 200, body: "plain"}
+}
+
+struct Start {
+	port int
+	app App
+}
+
+fn serve(s Start) {
+	http_serve(s.port, handle, s.app) catch e { println(e) }
+}
+
+// Starts a server and gives the address without its scheme.
+fn start_server(left chan str) str {
+	port := 20000 + random(30000)
+	spawn(serve, Start{port: port, app: App{left: left}})
+	base := "127.0.0.1:${port}"
+	http_timeout(250)
+	for i in 0..100 {
+		if (http_get("http://${base}/") or Response{}).status == 200 { break }
+		sleep(20)
+	}
+	http_timeout(30000)
+	return base
+}
+
+test "messages of every size, text and binary" {
+	base := start_server(make(chan str))
+	ws := ws_connect("ws://${base}/echo")?
+	for n in [0, 1, 125, 126, 65535, 65536, 1000000] {
+		data := repeat("a", n)
+		ws_send(ws, data)?
+		assert ws_read(ws)? == data
+		assert !ws.binary
+	}
+	ws_send(ws, "aé€😀")?
+	assert ws_read(ws)? == "aé€😀"
+	ws_send_binary(ws, "\xff\x00\xfe")?
+	assert ws_read(ws)? == "\xff\x00\xfe"
+	assert ws.binary
+	bad := ""
+	ws_send(ws, "\xff") catch e { bad = e }
+	assert contains(bad, "ws_send_binary")
+	// Many without waiting for the answers.
+	for i in 0..1000 { ws_send(ws, str(i))? }
+	for i in 0..1000 { assert ws_read(ws)? == str(i) }
+	ws_close(ws, 1000, "")
+	e := ws_read(ws) catch e { e }
+	assert e == "websocket closed (1000)"
+}
+
+test "a message over the limit" {
+	base := start_server(make(chan str))
+	ws := ws_connect("ws://${base}/small")?
+	ws_send(ws, "0123456789")?
+	assert ws_read(ws)? == "0123456789"
+	ws_send(ws, "0123456789a")?
+	e := ws_read(ws) catch e { e }
+	assert e == "websocket closed (1009 message larger than 10 bytes)"
+	ws_close(ws, 1000, "")
+}
+
+test "rooms" {
+	base := start_server(make(chan str))
+	a := ws_connect("ws://${base}/room?name=a")?
+	b := ws_connect("ws://${base}/room?name=b")?
+	assert ws_read(a)? == "in" && ws_read(b)? == "in"
+	assert ws_count("room") == 2
+	ws_send(a, "hi")?
+	assert ws_read(a)? == "a: hi" && ws_read(b)? == "a: hi"
+	// From a thread that has no connection.
+	ws_broadcast("room", "news")
+	assert ws_read(a)? == "news" && ws_read(b)? == "news"
+	ws_broadcast_binary("room", "\xff")
+	assert ws_read(a)? == "\xff" && a.binary && ws_read(b)? == "\xff"
+	ws_send(a, "/leave")?
+	ws_send(b, "alone")?
+	assert ws_read(b)? == "b: alone"
+	assert ws_count("room") == 1
+	ws_close(b, 1000, "")
+	for i in 0..100 {
+		if ws_count("room") == 0 { break }
+		sleep(10)
+	}
+	assert ws_count("room") == 0
+	ws_broadcast("room", "nobody")
+	ws_close(a, 1000, "")
+}
+
+test "the handler sees its request, its state and the end" {
+	left := make(chan str)
+	base := start_server(left)
+	ws := ws_connect("ws://${base}/watched?q=42")?
+	assert ws_read(ws)? == "/watched 42"
+	ws_close(ws, 3005, "bye")
+	assert recv(left)? == "websocket closed (3005 bye)"
+	assert recv(left)? == "websocket closed (3005)"
+}
+
+test "another thread sends, and ws_close" {
+	base := start_server(make(chan str))
+	ws := ws_connect("ws://${base}/pushed")?
+	for i in 0..20 { assert ws_read(ws)? == "push ${i}" }
+	ws_send(ws, "stop")?
+	e := ""
+	while e == "" { ws_read(ws) catch x { e = x; "" } }
+	assert e == "websocket closed (4000 done)"
+	ws_close(ws, 1000, "")
+}
+
+test "ws.timeout" {
+	base := start_server(make(chan str))
+	ws := ws_connect("ws://${base}/patient")?
+	assert ws_read(ws)? == "tick"
+	ws_send(ws, "mine")?
+	m := ws_read(ws)?
+	while m == "tick" { m = ws_read(ws)? }
+	assert m == "mine"
+	ws.timeout = 1
+	e := ws_read(ws) catch e { e }
+	assert e == "websocket: no message"
+	ws.timeout = 0
+	assert ws_read(ws)? == "tick"
+	ws_close(ws, 1000, "")
+}
+
+fn upgrade(origin str) Request {
+	h := make(map[str]str)
+	h["host"] = "site.example"
+	h["upgrade"] = "websocket"
+	h["connection"] = "Upgrade"
+	h["sec-websocket-version"] = "13"
+	h["sec-websocket-key"] = "dGhlIHNhbXBsZSBub25jZQ=="
+	if origin != "" { h["origin"] = origin }
+	return Request{method: "GET", path: "/ws", headers: h}
+}
+
+test "the handshake" {
+	r := ws_accept(upgrade("https://site.example"), echo, 0)
+	assert r.status == 101
+	// The key and the answer of RFC 6455, section 1.3.
+	assert r.headers["Sec-WebSocket-Accept"] == "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
+	assert ws_accept(upgrade(""), echo, 0).status == 101
+	assert ws_accept(upgrade("https://evil.example"), echo, 0).status == 403
+	assert ws_accept(upgrade("null"), echo, 0).status == 403
+	plain := ws_accept(Request{method: "GET", path: "/ws", headers: make(map[str]str)}, echo, 0)
+	assert plain.status == 426 && plain.headers["Upgrade"] == "websocket"
+}
+
+test "addresses that ws_connect refuses" {
+	base := start_server(make(chan str))
+	for url in ["ws://${base}/plain", "wss://${base}/echo", "http://${base}/echo"] {
+		ok := true
+		ws_connect(url) catch e {
+			ok = false
+			continue
+		}
+		assert !ok
+	}
+}
+
+fn files(req Request, w Web) Response {
+	c := web(req, w)
+	if r := c.stop { return r }
+	return web_text(c, 404, "no")
+}
+
+fn serve_files(port int) {
+	http_serve(port, files, Web{key: bytes(repeat("k", 32)), files: FILES}) catch e { println(e) }
+}
+
+fn part(url str, spec str) !Response {
+	h := make(map[str]str)
+	h["Range"] = spec
+	return http_fetch("GET", url, h, "")
+}
+
+test "parts of a static file" {
+	make_dir(FILES) catch e { }
+	data := repeat("0123456789", 50000)
+	write_file(FILES + "/big.txt", data)?
+	port := 20000 + random(30000)
+	spawn(serve_files, port)
+	sleep(300)
+	url := "http://127.0.0.1:${port}/big.txt"
+	assert http_get(url)?.body == data
+	r := part(url, "bytes=5-9")?
+	assert r.status == 206 && r.body == "56789"
+	assert r.headers["content-range"] == "bytes 5-9/500000"
+	assert part(url, "bytes=100000-")?.body == data[100000..]
+	assert part(url, "bytes=-3")?.body == "789"
+	r = part(url, "bytes=500000-")?
+	assert r.status == 416 && r.headers["content-range"] == "bytes */500000"
+	assert part(url, "bytes=1-2,5-6")?.status == 200
+	delete_file(FILES + "/big.txt") catch e { }
+}
