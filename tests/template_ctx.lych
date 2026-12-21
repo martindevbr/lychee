@@ -1,0 +1,110 @@
+// std/template: escaping by the place of a value in the HTML, with XSS payloads.
+import "std/template"
+
+fn vals(pairs [][]str) map[str]str {
+	m := make(map[str]str)
+	for p in pairs { m[p[0]] = p[1] }
+	return m
+}
+
+fn render(src str, v map[str]str) str {
+	return template_render(src, v) catch e { "ERROR: ${e}" }
+}
+
+test "text and quoted attributes" {
+	v := vals([["x", "<script>alert('x')</script>"], ["s", "\";alert(1)//"]])
+	assert render("<p>{{x}}</p>", v) == "<p>&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;</p>"
+	assert render("<input value=\"{{s}}\">", v) == "<input value=\"&quot;;alert(1)//\">"
+	assert render("<input value='{{x}}'>", v) == "<input value='&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;'>"
+	assert render("<textarea>{{x}}</textarea>", v) == "<textarea>&lt;script&gt;alert(&#39;x&#39;)&lt;/script&gt;</textarea>"
+}
+
+test "the start of a URL attribute blocks unsafe schemes" {
+	v := vals([["u", "javascript:alert(1)"]])
+	assert render("<a href=\"{{u}}\">", v) == "<a href=\"#blocked\">"
+	assert render("<a HREF = '{{u}}'>", v) == "<a HREF = '#blocked'>"
+	assert render("<form action=\"{{u}}\">", v) == "<form action=\"#blocked\">"
+	assert render("<img src=\"{{u}}\">", vals([["u", " JaVa\tScRiPt:alert(1)"]])) == "<img src=\"#blocked\">"
+	assert render("<img src=\"{{u}}\">", vals([["u", "java\nscript:alert(1)"]])) == "<img src=\"#blocked\">"
+	assert render("<a href=\"{{u}}\">", vals([["u", "data:text/html,<b>"]])) == "<a href=\"#blocked\">"
+	assert render("<a href=\"{{u}}\">", vals([["u", "vbscript:x"]])) == "<a href=\"#blocked\">"
+	assert render("<a href=\"{{u}}\">", vals([["u", "https://example.com/?a=1&b=2"]])) == "<a href=\"https://example.com/?a=1&amp;b=2\">"
+	assert render("<a href=\"{{u}}\">", vals([["u", "/notes/7"]])) == "<a href=\"/notes/7\">"
+	assert render("<a href=\"{{u}}\">", vals([["u", "mailto:a@b.c"]])) == "<a href=\"mailto:a@b.c\">"
+	assert render("<a href=\"{{u}}\">", vals([["u", "\"><script>x</script>"]])) == "<a href=\"&quot;&gt;&lt;script&gt;x&lt;/script&gt;\">"
+	// Later in the value the URL already has its start.
+	assert render("<a href=\"/x/{{u}}\">", v) == "<a href=\"/x/javascript:alert(1)\">"
+	assert render("<a href=\"{{a}}{{u}}\">", vals([["a", "/p/"], ["u", "javascript:1"]])) == "<a href=\"/p/javascript:1\">"
+}
+
+test "unquoted attributes and the inside of a tag escape every sign" {
+	v := vals([["q", "a b&c"], ["u", "javascript:1"]])
+	assert render("<input value={{q}}>", v) == "<input value=a&#32;b&#38;c>"
+	assert render("<input value={{q}} name=x>", vals([["q", "x onfocus=alert(1)"]])) == "<input value=x&#32;onfocus&#61;alert&#40;1&#41; name=x>"
+	assert render("<a href={{u}}>", v) == "<a href=&#35;blocked>"
+	assert render("<div {{q}}>", v) == "<div a&#32;b&#38;c>"
+	assert render("<div class=x {{q}}>", v) == "<div class=x a&#32;b&#38;c>"
+}
+
+test "scripts" {
+	v := vals([["s", "\";alert(1)//"], ["t", "</script><script>alert(1)</script>"], ["n", "1;alert(1)"]])
+	// In a string: JavaScript escapes, and </script> cannot end the element.
+	assert render("<script>var a = \"{{s}}\";</script>", v) == "<script>var a = \"\\x22;alert(1)\\x2F\\x2F\";</script>"
+	assert render("<script>var a = '{{t}}';</script>", v) == "<script>var a = '\\x3C\\x2Fscript\\x3E\\x3Cscript\\x3Ealert(1)\\x3C\\x2Fscript\\x3E';</script>"
+	assert render("<script>var a = `{{t}}`;</script>", vals([["t", "\${alert(1)}"]])) == "<script>var a = `\\x24{alert(1)}`;</script>"
+	// Outside a string a value becomes a quoted string, so it cannot run as code.
+	assert render("<script>var n = {{n}};</script>", v) == "<script>var n = \"1;alert(1)\";</script>"
+	assert render("<SCRIPT>f('a\\'', {{n}})</SCRIPT><p>{{n}}</p>", v) == "<SCRIPT>f('a\\'', \"1;alert(1)\")</SCRIPT><p>1;alert(1)</p>"
+	// After the element the text is HTML again.
+	assert render("<script>x()</script>{{t}}", v) == "<script>x()</script>&lt;/script&gt;&lt;script&gt;alert(1)&lt;/script&gt;"
+	// U+2028 and U+2029 cannot end a JavaScript line.
+	assert render("<script>'{{l}}'</script>", vals([["l", "a\xE2\x80\xA8b\xE2\x80\xA9"]])) == "<script>'a\\u2028b\\u2029'</script>"
+}
+
+test "event attributes and styles" {
+	v := vals([["s", "');alert(1)//"], ["n", "1);alert(1"], ["c", "red;background:url(x)"]])
+	assert render("<button onclick=\"go('{{s}}')\">", v) == "<button onclick=\"go('&#92;x27&#41;&#59;alert&#40;1&#41;&#92;x2F&#92;x2F')\">"
+	assert render("<button onclick=\"go({{n}})\">", v) == "<button onclick=\"go(&#34;1&#41;&#59;alert&#40;1&#34;)\">"
+	assert render("<button onclick='go({{n}})'>", v) == "<button onclick='go(&#34;1&#41;&#59;alert&#40;1&#34;)'>"
+	assert render("<button onclick=go({{n}})>", v) == "<button onclick=go(&#34;1&#41;&#59;alert&#40;1&#34;)>"
+	assert render("<p style=\"color: {{c}}\">", v) == "<p style=\"color: red\\3B background\\3A url\\28 x\\29 \">"
+	assert render("<style>p { color: {{c}} }</style><p>{{c}}</p>", v) == "<style>p { color: red\\3B background\\3A url\\28 x\\29  }</style><p>red;background:url(x)</p>"
+}
+
+test "comments and declarations" {
+	v := vals([["n", "<b>"]])
+	assert render("<!doctype html><!-- <script> --><p>{{n}}</p>", v) == "<!doctype html><!-- <script> --><p>&lt;b&gt;</p>"
+	assert render("<!-- {{n}} -->", v) == "<!-- &lt;b&gt; -->"
+}
+
+test "escaping chosen by hand" {
+	v := vals([["q", "a b&c/d"], ["u", "javascript:x"], ["s", "it's"]])
+	assert render("<a href=\"/find?q={{enc:q}}\">", v) == "<a href=\"/find?q=a%20b%26c%2Fd\">"
+	assert render("{{url:u}}", v) == "#blocked"
+	assert render("{{ js: s }}", v) == "it\\x27s"
+	assert render("{{attr:q}}", v) == "a&#32;b&#38;c&#47;d"
+	assert render("{{css:q}}", v) == "a\\20 b\\26 c\\2F d"
+	assert render("<script>{{html:q}}</script>", v) == "<script>a b&amp;c/d</script>"
+	assert render("<input value={{enc:q}}>", v) == "<input value=a%20b%26c%2Fd>"
+	// A colon after another word is part of the name, as before.
+	assert render("{{a:b}}", vals([["a:b", "<"]])) == "&lt;"
+	assert render("{{url:nope}}", v) == "ERROR: template: unknown name 'nope' at position 0"
+	assert render("{{url:}}", v) == "ERROR: template: empty name at position 0"
+}
+
+test "values in sections are escaped by the place of the tag" {
+	lists := make(map[str][]map[str]str)
+	lists["links"] = [vals([["h", "javascript:1"]]), vals([["h", "/ok"]])]
+	out := template_render_list("{{#links}}<a href=\"{{h}}\">{{h}}</a>{{/links}}", make(map[str]str), lists) or "fail"
+	assert out == "<a href=\"#blocked\">javascript:1</a><a href=\"/ok\">/ok</a>"
+}
+
+test "helpers" {
+	assert escape_js("a\"b'c</script>") == "a\\x22b\\x27c\\x3C\\x2Fscript\\x3E"
+	assert escape_attr("a b\"é") == "a&#32;b&#34;é"
+	assert safe_url("javascript:alert(1)") == "#blocked"
+	assert safe_url("https://x.org") == "https://x.org"
+	assert safe_url("page?a=b:c") == "page?a=b:c"
+	assert safe_url("//cdn.example/x.js") == "//cdn.example/x.js"
+	assert safe_url("") == ""
+}
