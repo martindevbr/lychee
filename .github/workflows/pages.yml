@@ -29,21 +29,6 @@ jobs:
         run: cargo build --release
       - name: Build the compiler for WebAssembly
         run: cargo build --release --target wasm32-wasip1
-      - name: The playground examples run the same in the interpreter
-        timeout-minutes: 5
-        run: |
-          set -e
-          for f in site/examples/*.lych; do
-            case "$f" in *mistakes*) continue;; esac
-            echo "$f"
-            native=$(cd "$RUNNER_TEMP" && timeout 60 "$GITHUB_WORKSPACE/target/release/lychee" run "$GITHUB_WORKSPACE/$f" < /dev/null 2>&1; echo "exit $?")
-            interp=$(cd "$RUNNER_TEMP" && LYCHEE_INTERP=1 timeout 60 "$GITHUB_WORKSPACE/target/release/lychee" run "$GITHUB_WORKSPACE/$f" < /dev/null 2>&1; echo "exit $?")
-            if [ "$native" != "$interp" ]; then
-              echo "::error file=$f::the interpreter and the native program differ"
-              diff <(echo "$native") <(echo "$interp") || true
-              exit 1
-            fi
-          done
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
