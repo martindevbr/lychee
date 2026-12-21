@@ -313,7 +313,7 @@ fn px_lex_number(lx PxLexer, line int, col int) ! {
 			digits += 1
 			if digits > 16 {
 				lx.col += lx.i - start
-				fail px_lex_fail(lx, line, col, "integer literal does not fit in 64 bits", "")
+				fail px_lex_fail(lx, line, col, "integer literal does not fit in 64 bits", "the largest int is 9223372036854775807; write the smallest as 0x8000000000000000")
 			}
 			u = wrapping_add(wrapping_mul(u, 16), px_hex(c))
 		}
@@ -347,12 +347,13 @@ fn px_lex_number(lx PxLexer, line int, col int) ! {
 			while lx.i < n && px_is_digit(src[lx.i]) { lx.i += 1 }
 		}
 		lx.col += lx.i - start
+		if (parse_float(replace(src[start..lx.i], "_", "")) or 0.0) > 1.7976931348623157e308 { fail px_lex_fail(lx, line, col, "float literal is too large", "the largest float is about 1.8e308; `parse_float(\"inf\")` gives infinity") }
 		px_push(lx, PxTok{kind: TK_FLOAT, text: src[start..lx.i], line: line, col: col})
 		return
 	}
 	lx.col += lx.i - start
 	text := src[start..lx.i]
-	if over { fail px_lex_fail(lx, line, col, "integer literal does not fit in 64 bits", "") }
+	if over { fail px_lex_fail(lx, line, col, "integer literal does not fit in 64 bits", "the largest int is 9223372036854775807; write the smallest as 0x8000000000000000") }
 	px_push(lx, PxTok{kind: TK_INT, text: text, val: v, line: line, col: col})
 }
 

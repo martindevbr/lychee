@@ -381,8 +381,10 @@ fn px_expr_text(pr PxPr, e PxExpr) {
 		ExCall(c) {
 			if c.method {
 				// A call through a function stored in a field: `x.f(a)`.
+				// Without a name, a call of the value itself: `fs[0](a)`.
 				px_expr_text(pr, c.args[0])
-				px_w(pr, ".${c.name}(")
+				if c.name != "" { px_w(pr, ".${c.name}") }
+				px_w(pr, "(")
 				rest := c.args[1..]
 				lay := PxItems{breaks: c.lay.breaks[1..], leads: c.lay.leads[1..], trails: c.lay.trails[1..], tail: c.lay.tail, close_nl: c.lay.close_nl}
 				px_list_text(pr, rest, lay)

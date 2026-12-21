@@ -246,7 +246,9 @@ fn cv_expr(cv PxConv, e PxExpr) PxU {
 		ExCall(c) {
 			args := cv_list(cv, c.args)
 			k = UCall(c.name, args)
-			if len(c.targs) > 0 {
+			if c.name == "" {
+				k = UMethod(args[0], "", args[1..])
+			} else if len(c.targs) > 0 {
 				k = UGenCall(c.name, c.targs, args)
 			} else if has(cv.notes, e.id) {
 				note := cv.notes[e.id]
@@ -2006,6 +2008,22 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 		UGenCall(name, targs, args) { return ck_gen_call(c, name, targs, args, pos, fok, expect) }
 		ULambda(names, types, full, ret, fallible, expr_body, body) { return ck_lambda(c, names, types, full, ret, fallible, expr_body, body, pos, expect) }
 		UMethod(recv, name, args) {
+			if name == "" {
+				// `fs[0](x)`, `f(x)(y)`: a call of the function that the value is.
+				callee := ck_expr(c, recv)
+				ps := make([]int, 0)
+				if tt_is_fn(tt, callee.ty) {
+					ps = tt.params[callee.ty]
+				} else if callee.ty != TY_ERR {
+					ck_error(c, pos, "E012", "cannot call a value of type ${ck_show(c, callee.ty)}", "only functions can be called")
+				}
+				vals := make([]PxTE, 0)
+				for k, a in args {
+					if ck_deferrable(c, a) && k < len(ps) { c.expect = ps[k] }
+					append(vals, ck_expr(c, a))
+				}
+				return ck_call_value(c, callee, vals, pos, fok)
+			}
 			// `csv.parse(x)` calls a function of the file imported as csv; `Enum.Variant(x)`
 			// is the variant; anything else is `name(recv, args...)`.
 			rn := ""
@@ -4527,8 +4545,42 @@ fn ck_cycles(c PxCk) {
 
 // `name[A, B](args)`: a generic function with its type arguments written, or the JSON decoder
 // of a type inside std/json.
+// The expression that was read as a type in `fs[i](x)`: a name, `a.b` or `xs[i]`.
+fn ck_index_written(t PxType, pos int) ?PxU {
+	n := ""
+	inner := make([]PxType, 0)
+	match t {
+		TyName(x) {
+			if contains(["int", "float", "byte", "bool", "str", "ptr", "i32"], x) { return none }
+			n = x
+		}
+		TyGen(x, args) {
+			if len(args) != 1 { return none }
+			n = x
+			inner = args
+		}
+		else { return none }
+	}
+	e := PxU{k: UIdent(""), pos: pos}
+	for k, part in split(n, ".") {
+		if k == 0 { e = PxU{k: UIdent(part), pos: pos} } else { e = PxU{k: UField(e, part), pos: pos} }
+	}
+	if len(inner) == 0 { return e }
+	if i := ck_index_written(inner[0], pos) { return PxU{k: UIndex(e, i), pos: pos} }
+	return none
+}
+
 fn ck_gen_call(c PxCk, name str, ptargs []PxType, us []PxU, pos int, fok bool, expect int) PxTE {
 	tt := c.tt
+	// `fs[i](x)` looks like a call with a type argument, but fs is a variable.
+	if len(ptargs) == 1 && ck_var_type(c, name) >= 0 {
+		if i := ck_index_written(ptargs[0], pos) {
+			callee := PxU{k: UIndex(PxU{k: UIdent(name), pos: pos}, i), pos: pos}
+			c.fok = fok
+			c.expect = expect
+			return ck_expr(c, PxU{k: UMethod(callee, "", us), pos: pos})
+		}
+	}
 	targs := make([]int, 0)
 	for a in ptargs { append(targs, ck_type_written(c, a, pos)) }
 	// `csv.decode[T](x)` names a function of the file imported as csv; `v.f[T](x)` on a
@@ -4651,6 +4703,7 @@ fn ck_json_check(c PxCk, t int, pos int) bool {
 	key := ck_show(c, t)
 	if has(c.json_ok, key) { return true }
 	if b := ck_json_bad(c, t, make([]str, 0)) {
+		if b.what == "" { return false }
 		msg := "cannot convert ${key} to JSON"
 		if b.inside { msg = "${msg}: ${b.what}" }
 		ck_error(c, pos, "E012", msg, "JSON holds int, float, bool, byte, str, lists, maps with str or int keys, optionals, structs and enums; leave the other values out of the type")
@@ -4669,8 +4722,12 @@ fn ck_json_bad(c PxCk, t int, seen []str) ?PxJsonBad {
 		n := tt.name[t]
 		if contains(seen, n) { return none }
 		append(seen, n)
+		// An unknown type, reported where it is written: nothing to add.
+		if !ck_has_type(c, n) { return PxJsonBad{what: "", inside: true} }
 		if has(c.structs, n) {
 			i := c.structs[n]
+			// Its reader has one `else if` for each field (PX_CHAIN).
+			if len(c.s_fields[i]) > 900 { return PxJsonBad{what: "${n} has more than 900 fields", inside: true} }
 			for k, f in c.s_fields[i] {
 				ft := c.s_ftys[i][k]
 				if b := ck_json_bad(c, ft, seen) {

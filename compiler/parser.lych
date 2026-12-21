@@ -65,7 +65,66 @@ fn px_parser_new(toks []PxTok, file str, ids PxIds, enums map[str]bool, notes ma
 	return p
 }
 
+// Most brackets open at once, and most operators in one expression or `else` in one chain.
+// The parser and the checker call themselves for each: more would end their stack.
+const PX_DEPTH = 200
+const PX_CHAIN = 1000
+
+fn px_deep(t PxTok, file str) PxDiag {
+	return PxDiag{file: file, line: t.line, col: t.col, code: "E001", msg: "nested more than ${PX_DEPTH} levels deep", fix: "move the inner part into a function or a variable"}
+}
+
+fn px_long(t PxTok, file str, what str) PxDiag {
+	return PxDiag{file: file, line: t.line, col: t.col, code: "E001", msg: "more than ${PX_CHAIN} ${what}", fix: "split it with variables, a list or a function"}
+}
+
+// The first place where the program is nested too deeply, or an expression too long.
+fn px_too_deep(toks []PxTok, file str, outside int) ?PxDiag {
+	elses := make([]int, PX_DEPTH + 2)
+	depth := outside
+	run := 0
+	for k, t in toks {
+		if t.kind == TK_SYM {
+			s := t.text
+			if s == "(" || s == "[" || s == "{" {
+				depth += 1
+				if depth > PX_DEPTH { return px_deep(t, file) }
+				elses[depth] = 0
+			} else if s == ")" || s == "]" || s == "}" {
+				depth = max(depth - 1, outside)
+			}
+			if s == "," || s == ";" || s == "{" || s == "}" || s == "=" || s == ":=" {
+				run = 0
+			} else if s != ")" && s != "]" && s != ":" {
+				run += 1
+			}
+		} else if t.kind == TK_KW {
+			if t.text == "or" || t.text == "catch" { run += 1 }
+			if t.text == "else" {
+				elses[depth] = elses[depth] + 1
+				if elses[depth] > PX_CHAIN { return px_long(t, file, "`else` in one chain") }
+			}
+		} else if t.kind == TK_NL {
+			run = 0
+			j := k + 1
+			while j < len(toks) && toks[j].kind == TK_COMMENT { j += 1 }
+			if j >= len(toks) || !(toks[j].kind == TK_NL || (toks[j].kind == TK_KW && toks[j].text == "else")) { elses[depth] = 0 }
+		} else if t.kind == TK_STR {
+			if len(t.parts) > 2 * PX_CHAIN { return px_long(t, file, "values in one text") }
+			for p in t.parts {
+				if p.code {
+					if depth >= PX_DEPTH { return px_deep(t, file) }
+					if d := px_too_deep(p.toks, file, depth + 1) { return d }
+				}
+			}
+		}
+		if run > PX_CHAIN { return px_long(t, file, "operators in one expression") }
+	}
+	return none
+}
+
 fn px_parse_tokens(toks []PxTok, file str) PxParsed {
+	if d := px_too_deep(toks, file, 0) { return PxParsed{file: file, unit: PxUnit{items: [], tail: []}, ids: PxIds{lines: [], cols: []}, diags: [d]} }
 	enums := make(map[str]bool)
 	for k, t in toks {
 		if t.kind == TK_KW && t.text == "enum" && k + 1 < len(toks) && toks[k + 1].kind == TK_IDENT { enums[toks[k + 1].text] = true }
@@ -285,58 +344,12 @@ fn px_skip_nl(p PxParser) int {
 fn px_describe(t PxTok) str {
 	k := t.kind
 	if k == TK_INT || k == TK_CHAR { return "number ${t.val}" }
-	if k == TK_FLOAT { return "number ${px_float_text(t.text)}" }
+	if k == TK_FLOAT { return "a float" }
 	if k == TK_STR { return "string" }
 	if k == TK_IDENT || k == TK_SYM { return "'${t.text}'" }
 	if k == TK_KW { return "keyword '${t.text}'" }
 	if k == TK_NL { return "end of line" }
 	return "end of file"
-}
-
-// A float literal as Rust prints its value: plain decimal digits, no exponent, no
-// trailing zeros (1.50 is 1.5, 2.0 is 2, 1e3 is 1000). Exact for literals of up to 15
-// significant digits, where the shortest round-trip form is the literal itself.
-fn px_float_text(raw str) str {
-	digits := make([]byte, 0)
-	point := -1
-	exp := 0
-	k := 0
-	while k < len(raw) {
-		c := raw[k]
-		if c == 'e' || c == 'E' {
-			exp = parse_int(raw[k + 1..]) or 0
-			break
-		}
-		if c == '.' {
-			point = len(digits)
-		} else if c != '_' {
-			append(digits, c)
-		}
-		k += 1
-	}
-	if point < 0 { point = len(digits) }
-	point += exp
-	// Integer part: digits before the point, padded with zeros.
-	out := make([]byte, 0)
-	for j in 0..max(point, 0) {
-		if j < len(digits) {
-			append(out, digits[j])
-		} else {
-			append(out, '0')
-		}
-	}
-	frac := make([]byte, 0)
-	for j in min(point, 0)..0 { append(frac, '0') }
-	for j in max(point, 0)..len(digits) { append(frac, digits[j]) }
-	// Drop leading zeros of the integer part and trailing zeros of the fraction.
-	a := 0
-	while a < len(out) - 1 && out[a] == '0' { a += 1 }
-	b := len(frac)
-	while b > 0 && frac[b - 1] == '0' { b -= 1 }
-	text := str(out)[a..]
-	if text == "" { text = "0" }
-	if b > 0 { text = "${text}.${str(frac)[..b]}" }
-	return text
 }
 
 // Records an error at the current token and returns its message, for `fail px_fail(...)`.
@@ -1061,18 +1074,7 @@ fn px_postfix(p PxParser) !PxExpr {
 				for a in c.args { append(args, a) }
 				c.args = args
 				// The receiver becomes the first item, on the line of '('.
-				lay := c.lay
-				breaks := [false]
-				leads := [make([]str, 0)]
-				trails := [""]
-				for k in 0..len(lay.breaks) {
-					append(breaks, lay.breaks[k])
-					append(leads, lay.leads[k])
-					append(trails, lay.trails[k])
-				}
-				lay.breaks = breaks
-				lay.leads = leads
-				lay.trails = trails
+				px_lay_first(c.lay)
 				c.name = px_method_name(name, len(args))
 				append(p.methods, c)
 				append(p.method_names, name)
@@ -1136,10 +1138,48 @@ fn px_postfix(p PxParser) !PxExpr {
 			p.no_struct = saved
 		} else if px_eat_sym(p, "?") {
 			e = px_node(p, t, ExTry(e))
+		} else if px_is_sym(p, "(") && px_callable(e) {
+			// `fs[0](x)`, `f(x)(y)`: a call of the value on the left, which is kept as the
+			// first argument of a call without a name.
+			px_next(p)
+			c := px_args(p)?
+			args := [e]
+			for a in c.args { append(args, a) }
+			c.args = args
+			px_lay_first(c.lay)
+			c.method = true
+			e = px_node(p, t, ExCall(c))
 		} else {
 			return e
 		}
 	}
+}
+
+// What `(` after it calls: not a number, a text or an operation in parentheses.
+fn px_callable(e PxExpr) bool {
+	match e.k {
+		ExParen(x) { return px_callable(x) }
+		ExIndex(x, i) { return true }
+		ExCall(c) { return true }
+		ExIdent(n) { return true }
+		ExField(x, n) { return true }
+		else { return false }
+	}
+}
+
+// Makes room for a first item, on the line of `(`.
+fn px_lay_first(lay PxItems) {
+	breaks := [false]
+	leads := [make([]str, 0)]
+	trails := [""]
+	for k in 0..len(lay.breaks) {
+		append(breaks, lay.breaks[k])
+		append(leads, lay.leads[k])
+		append(trails, lay.trails[k])
+	}
+	lay.breaks = breaks
+	lay.leads = leads
+	lay.trails = trails
 }
 
 fn px_index(p PxParser, obj PxExpr, t PxTok) !PxExpr {

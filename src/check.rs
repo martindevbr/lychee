@@ -705,6 +705,20 @@ fn lit_to_float(e: &mut Expr, to: &Type) {
     }
 }
 
+/// The expression that was read as a type in `fs[i](x)`: a name, `a.b` or `xs[i]`.
+fn index_written(t: &Type, pos: Pos) -> Option<Expr> {
+    let name = |n: &str| {
+        let mut parts = n.split('.');
+        let first = Expr::new(EK::Ident(parts.next().unwrap_or("").to_string()), pos);
+        parts.fold(first, |e, f| Expr::new(EK::Field(Box::new(e), f.to_string(), 0), pos))
+    };
+    match t {
+        Type::Struct(n) => Some(name(n)),
+        Type::Gen(n, args) if args.len() == 1 => Some(Expr::new(EK::Index(Box::new(name(n)), Box::new(index_written(&args[0], pos)?)), pos)),
+        _ => None,
+    }
+}
+
 /// The struct of the prelude that holds the value of an optional number or bool. An optional
 /// is a reference or 0, and these values are not references: `?int` is a reference to an
 /// `__Int`. Only the checker knows; to the code generator it is a struct like any other.
@@ -2796,6 +2810,26 @@ impl Checker {
                 }
                 _ => (EK::Int(0), Type::Err),
             },
+            EK::MethodCall(mut callee, name, mut args) if name.is_empty() => {
+                // `fs[0](x)`, `f(x)(y)`: a call of the function that the value is.
+                let t = self.expr(&mut callee);
+                let ps = match &t {
+                    Type::Fn(ps, _, _) => ps.clone(),
+                    Type::Err => Vec::new(),
+                    t => {
+                        let t = t.show();
+                        self.error(pos, "E012", format!("cannot call a value of type {}", t), "only functions can be called");
+                        Vec::new()
+                    }
+                };
+                for (i, a) in args.iter_mut().enumerate() {
+                    if self.deferrable(a) {
+                        self.expect = ps.get(i).cloned();
+                    }
+                    self.expr(a);
+                }
+                self.call_value(*callee, args, pos, fok)
+            }
             EK::MethodCall(recv, name, args) => {
                 // `csv.parse(x)` calls a function of the file imported as csv; `Enum.Variant(x)`
                 // is the variant; anything else is `name(recv, args...)`.
@@ -3909,6 +3943,19 @@ impl Checker {
     /// decoder of a type inside std/json.
     fn gen_call(&mut self, name: String, targs: Vec<Type>, mut args: Vec<Expr>, pos: Pos, fok: bool, expect: Option<Type>) -> (EK, Type) {
         let bad = (EK::Int(0), Type::Err);
+        // `fs[i](x)` looks like a call with a type argument, but fs is a variable.
+        if let [t] = &targs[..] {
+            if self.var_type(&name).is_some() {
+                if let Some(i) = index_written(t, pos) {
+                    let callee = Expr::new(EK::Index(Box::new(Expr::new(EK::Ident(name), pos)), Box::new(i)), pos);
+                    let mut e = Expr::new(EK::MethodCall(Box::new(callee), String::new(), args), pos);
+                    self.fok = fok;
+                    self.expect = expect;
+                    let t = self.expr(&mut e);
+                    return (e.kind, t);
+                }
+            }
+        }
         let targs: Vec<Type> = targs.iter().map(|t| self.subst_written(t, pos)).collect();
         // `csv.decode[T](x)` names a function of the file imported as csv; `v.f[T](x)` on a
         // variable is `f[T](v, x)`.
@@ -4042,6 +4089,7 @@ impl Checker {
                 self.json_ok.insert(key);
                 true
             }
+            Some((what, _)) if what.is_empty() => false,
             Some((what, inside)) => {
                 let msg = if inside { format!("cannot convert {} to JSON: {}", key, what) } else { format!("cannot convert {} to JSON", key) };
                 self.error(pos, "E012", msg, "JSON holds int, float, bool, byte, str, lists, maps with str or int keys, optionals, structs and enums; leave the other values out of the type");
@@ -4062,6 +4110,10 @@ impl Checker {
                 }
                 seen.push(n.clone());
                 if let Some(fs) = self.structs.get(n) {
+                    // Its reader has one `else if` for each field (`parser::CHAIN`).
+                    if fs.len() > 900 {
+                        return Some((format!("{} has more than 900 fields", n), true));
+                    }
                     for (f, ft) in fs {
                         if let Some((what, inside)) = self.json_bad(ft, seen) {
                             return Some(if inside { (what, true) } else { (format!("field '{}' of {} is {}", f, n, ft.show()), true) });
@@ -4075,6 +4127,10 @@ impl Checker {
                             }
                         }
                     }
+                }
+                if !self.structs.contains_key(n) && !self.enums.contains_key(n) {
+                    // An unknown type, reported where it is written: nothing to add.
+                    return Some((String::new(), true));
                 }
                 None
             }
@@ -4135,7 +4191,12 @@ impl Checker {
         self.trusted.push(true);
         self.gen_files += 1;
         let tokens = crate::lexer::lex_internal(src.as_bytes(), file).unwrap_or_else(|_| panic!("internal: generated JSON code does not lex:\n{}", src));
-        let unit = crate::parser::parse(tokens).unwrap_or_else(|_| panic!("internal: generated JSON code does not parse:\n{}", src));
+        let unit = match crate::parser::parse(tokens) {
+            Ok(u) => u,
+            // A field with an unknown type, reported already: its name can be anything.
+            Err(_) if !self.diags.is_empty() => return name,
+            Err(_) => panic!("internal: generated JSON code does not parse:\n{}", src),
+        };
         let mut f = unit.funcs.into_iter().next().unwrap();
         f.name = name.clone();
         f.params = params;

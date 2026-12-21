@@ -32,7 +32,79 @@ pub fn parse_partial(tokens: Vec<Token>) -> (Unit, Vec<Diag>) {
     parse_items(tokens, true)
 }
 
+/// Most brackets open at once, and most operators in one expression or `else` in one chain.
+/// The parser and the checker call themselves for each: more would end their stack.
+const DEPTH: usize = 200;
+const CHAIN: usize = 1000;
+
+/// The first place where the program is nested too deeply, or an expression too long.
+fn too_deep(toks: &[Token], outside: usize) -> Option<Diag> {
+    let deep = |pos| Diag::new(pos, "E001", format!("nested more than {} levels deep", DEPTH), "move the inner part into a function or a variable");
+    let long = |pos, what| Diag::new(pos, "E001", format!("more than {} {}", CHAIN, what), "split it with variables, a list or a function");
+    let mut elses = vec![0usize; DEPTH + 2];
+    let mut depth = outside;
+    let mut run = 0;
+    for (k, t) in toks.iter().enumerate() {
+        match &t.tok {
+            Tok::Sym(s) => {
+                match *s {
+                    "(" | "[" | "{" => {
+                        depth += 1;
+                        if depth > DEPTH {
+                            return Some(deep(t.pos));
+                        }
+                        elses[depth] = 0;
+                    }
+                    ")" | "]" | "}" => depth = depth.saturating_sub(1).max(outside),
+                    _ => {}
+                }
+                match *s {
+                    "," | ";" | "{" | "}" | "=" | ":=" => run = 0,
+                    ")" | "]" | ":" => {}
+                    _ => run += 1,
+                }
+            }
+            Tok::Kw("or") | Tok::Kw("catch") => run += 1,
+            Tok::Kw("else") => {
+                elses[depth] += 1;
+                if elses[depth] > CHAIN {
+                    return Some(long(t.pos, "`else` in one chain"));
+                }
+            }
+            Tok::Newline => {
+                run = 0;
+                if !matches!(toks.get(k + 1).map(|n| &n.tok), Some(Tok::Newline | Tok::Kw("else"))) {
+                    elses[depth] = 0;
+                }
+            }
+            Tok::Str(parts) => {
+                if parts.len() > 2 * CHAIN {
+                    return Some(long(t.pos, "values in one text"));
+                }
+                for p in parts {
+                    if let Part::Code(inner) = p {
+                        if depth >= DEPTH {
+                            return Some(deep(t.pos));
+                        }
+                        if let Some(d) = too_deep(inner, depth + 1) {
+                            return Some(d);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+        if run > CHAIN {
+            return Some(long(t.pos, "operators in one expression"));
+        }
+    }
+    None
+}
+
 fn parse_items(tokens: Vec<Token>, recover: bool) -> (Unit, Vec<Diag>) {
+    if let Some(d) = too_deep(&tokens, 0) {
+        return (Unit::default(), vec![d]);
+    }
     let mut p = Parser { t: tokens, i: 0, no_struct: false, skipped: if recover { Some(Vec::new()) } else { None } };
     let mut u = Unit::default();
     let mut diags = Vec::new();
@@ -111,7 +183,7 @@ impl Parser {
     fn describe(&self) -> String {
         match self.peek() {
             Tok::Int(v) => format!("number {}", v),
-            Tok::Float(v) => format!("number {}", v),
+            Tok::Float(_) => "a float".to_string(),
             Tok::Str(_) => "string".into(),
             Tok::Ident(s) => format!("'{}'", s),
             Tok::Kw(s) => format!("keyword '{}'", s),
@@ -843,6 +915,11 @@ impl Parser {
                 e = r?;
             } else if self.eat_sym("?") {
                 e = Expr::new(EK::Try(Box::new(e)), pos);
+            } else if self.is_sym("(") && matches!(e.kind, EK::Index(..) | EK::Call(..) | EK::MethodCall(..) | EK::GenCall(..) | EK::Ident(_) | EK::Field(..)) {
+                // `fs[0](x)`, `f(x)(y)`: a call of the value on the left, a method call without
+                // a name. A name followed by `(` never gets here, unless it is in parentheses.
+                self.next();
+                e = Expr::new(EK::MethodCall(Box::new(e), String::new(), self.args()?), pos);
             } else {
                 return Ok(e);
             }
@@ -1163,7 +1240,7 @@ fn describe_tok(t: &Tok) -> String {
 
     match t {
         Tok::Int(v) => format!("number {}", v),
-        Tok::Float(v) => format!("number {}", v),
+        Tok::Float(_) => "a float".to_string(),
         Tok::Str(_) => "string".into(),
         Tok::Ident(s) => format!("'{}'", s),
         Tok::Kw(s) => format!("keyword '{}'", s),

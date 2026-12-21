@@ -1,0 +1,68 @@
+// Calls of function values that are not plain names: elements, results, fields.
+
+struct Op {
+	name str
+	run fn(int, int) int
+}
+
+struct Table {
+	ops []Op
+	at int
+}
+
+fn adder(n int) fn(int) int { return x => x + n }
+
+fn compose(f fn(int) int, g fn(int) int) fn(int) int { return x => g(f(x)) }
+
+fn check(limit int) fn(int) !int {
+	return n => {
+		if n > limit { fail "above ${limit}" }
+		return n
+	}
+}
+
+fn say(out []str) fn(str) { return fn(s str) { append(out, s) } }
+
+fn id[T](x T) T { return x }
+
+test "elements of lists and maps" {
+	fs := [adder(1), adder(10), x => x * x]
+	assert fs[0](5) == 6
+	i := 1
+	assert fs[i](5) == 15
+	assert fs[i + 1](5) == 25
+	assert fs[len(fs) - 1](7) == 49
+	t := Table{ops: [Op{name: "add", run: (a, b) => a + b}, Op{name: "sub", run: (a, b) => a - b}], at: 1}
+	order := [1, 0]
+	assert (t.ops[t.at].run)(7, 2) == 5
+	assert fs[t.at](1) == 11
+	assert fs[order[i]](1) == 2
+	m := make(map[str]fn(int) int)
+	m["inc"] = adder(1)
+	assert m["inc"](1) == 2
+	total := 0
+	for k in 0..3 { total += fs[k](k) }
+	assert total == 1 + 11 + 4
+}
+
+test "results of calls" {
+	assert adder(3)(4) == 7
+	assert compose(adder(1), adder(2))(10) == 13
+	assert id(adder(2))(2) == 4
+	assert (adder(5))(1) == 6
+	out := make([]str, 0)
+	say(out)("a")
+	say(out)("b")
+	assert out == ["a", "b"]
+	assert map([1, 2], adder(1)) == [2, 3]
+}
+
+test "errors" {
+	assert check(5)(3)? == 3
+	assert (check(5)(9) or -1) == -1
+	hs := [check(1), check(100)]
+	assert hs[1](50)? == 50
+	e := ""
+	hs[0](50) catch m { e = m }
+	assert e == "above 1"
+}

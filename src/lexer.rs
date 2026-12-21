@@ -192,7 +192,7 @@ fn number(lx: &mut Lexer, pos: Pos) -> Result<Tok, Diag> {
     let start = lx.i;
     let mut v: i64 = 0;
     let mut over = false;
-    let overflow = || Diag::new(pos, "E001", "integer literal does not fit in 64 bits", "");
+    let overflow = || Diag::new(pos, "E001", "integer literal does not fit in 64 bits", "the largest int is 9223372036854775807; write the smallest as 0x8000000000000000");
     if lx.peek(0) == b'0' && (lx.peek(1) == b'x' || lx.peek(1) == b'X') {
         lx.bump();
         lx.bump();
@@ -242,7 +242,11 @@ fn number(lx: &mut Lexer, pos: Pos) -> Result<Tok, Diag> {
             }
         }
         let text: String = lx.s[start..lx.i].iter().filter(|c| **c != b'_').map(|c| *c as char).collect();
-        return text.parse::<f64>().map(Tok::Float).map_err(|_| Diag::new(pos, "E001", "malformed number", ""));
+        let v = text.parse::<f64>().map_err(|_| Diag::new(pos, "E001", "malformed number", ""))?;
+        if v.is_infinite() {
+            return Err(Diag::new(pos, "E001", "float literal is too large", "the largest float is about 1.8e308; `parse_float(\"inf\")` gives infinity"));
+        }
+        return Ok(Tok::Float(v));
     }
     if over {
         return Err(overflow());

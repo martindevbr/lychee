@@ -648,7 +648,22 @@ fn run_exe(bytes: &[u8], args: &[String], os: Os, loopback: bool, stable: Option
     }
 }
 
+/// The compiler works through nested code by calling itself, so it runs on a thread with
+/// more stack than the main thread of Windows has. The system commits only what is used.
+#[cfg(not(target_family = "wasm"))]
 fn main() {
+    let t = std::thread::Builder::new().stack_size(256 << 20).spawn(command).expect("cannot start a thread");
+    if t.join().is_err() {
+        std::process::exit(101);
+    }
+}
+
+#[cfg(target_family = "wasm")]
+fn main() {
+    command();
+}
+
+fn command() {
     let mut args: Vec<String> = std::env::args().skip(1).collect();
     // `--target` is read only before the file: after it, the word belongs to the program being run.
     let mut os = HOST;
