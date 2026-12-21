@@ -190,6 +190,7 @@ fn lex_with(src: &[u8], file: u16, line: u32, col: u32, internal: bool) -> Resul
 fn number(lx: &mut Lexer, pos: Pos) -> Result<Tok, Diag> {
     let start = lx.i;
     let mut v: i64 = 0;
+    let mut over = false;
     let overflow = || Diag::new(pos, "E001", "integer literal does not fit in 64 bits", "");
     if lx.peek(0) == b'0' && (lx.peek(1) == b'x' || lx.peek(1) == b'X') {
         lx.bump();
@@ -214,7 +215,10 @@ fn number(lx: &mut Lexer, pos: Pos) -> Result<Tok, Diag> {
         if c == b'_' {
             continue;
         }
-        v = v.checked_mul(10).and_then(|v| v.checked_add((c - b'0') as i64)).unwrap_or(i64::MAX);
+        v = v.checked_mul(10).and_then(|v| v.checked_add((c - b'0') as i64)).unwrap_or_else(|| {
+            over = true;
+            i64::MAX
+        });
     }
     // A fraction needs a digit after the dot, so that `0..n` stays a range.
     let fraction = lx.peek(0) == b'.' && lx.peek(1).is_ascii_digit();
@@ -239,7 +243,7 @@ fn number(lx: &mut Lexer, pos: Pos) -> Result<Tok, Diag> {
         let text: String = lx.s[start..lx.i].iter().filter(|c| **c != b'_').map(|c| *c as char).collect();
         return text.parse::<f64>().map(Tok::Float).map_err(|_| Diag::new(pos, "E001", "malformed number", ""));
     }
-    if v == i64::MAX && lx.s[start..lx.i] != *b"9223372036854775807" {
+    if over {
         return Err(overflow());
     }
     Ok(Tok::Int(v))

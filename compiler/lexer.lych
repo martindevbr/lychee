@@ -318,6 +318,7 @@ fn px_lex_number(lx PxLexer, line int, col int) ! {
 		return
 	}
 	v := 0
+	over := false
 	while lx.i < n && (px_is_digit(src[lx.i]) || src[lx.i] == '_') {
 		c := src[lx.i]
 		lx.i += 1
@@ -325,6 +326,7 @@ fn px_lex_number(lx PxLexer, line int, col int) ! {
 		d := c - '0'
 		if v > 922337203685477580 || (v == 922337203685477580 && d > 7) {
 			v = PX_INT_MAX
+			over = true
 		} else {
 			v = v * 10 + d
 		}
@@ -346,7 +348,7 @@ fn px_lex_number(lx PxLexer, line int, col int) ! {
 	}
 	lx.col += lx.i - start
 	text := src[start..lx.i]
-	if v == PX_INT_MAX && text != "9223372036854775807" { fail px_lex_fail(lx, line, col, "integer literal does not fit in 64 bits", "") }
+	if over { fail px_lex_fail(lx, line, col, "integer literal does not fit in 64 bits", "") }
 	px_push(lx, PxTok{kind: TK_INT, text: text, val: v, line: line, col: col})
 }
 
