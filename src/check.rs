@@ -666,8 +666,13 @@ fn call(name: &str, args: Vec<Expr>, ty: Type, pos: Pos) -> Expr {
     Expr::typed(EK::Call(name.to_string(), args), pos, ty)
 }
 
-/// A value adapts to the type expected from it: an int becomes a float, and a list
-/// of small int literals becomes a list of bytes.
+/// A list of floats, or of lists of floats.
+fn is_float_list(t: &Type) -> bool {
+    matches!(t, Type::Slice(e) if **e == Type::Float || is_float_list(e))
+}
+
+/// A value adapts to the type expected from it: an int becomes a float, also inside a list
+/// literal, and a list of small int literals becomes a list of bytes.
 fn lit_to_float(e: &mut Expr, to: &Type) {
     if let Type::Opt(t) = to {
         if let Some(name) = box_of(t) {
@@ -691,6 +696,16 @@ fn lit_to_float(e: &mut Expr, to: &Type) {
             let pos = e.pos;
             let inner = std::mem::replace(e, int(0, pos));
             *e = Expr::typed(EK::Call("__i2f".into(), vec![inner]), pos, Type::Float);
+        }
+    }
+    if let (Type::Slice(t), true) = (to, is_float_list(to)) {
+        if let EK::ArrayLit(items) = &mut e.kind {
+            for i in items.iter_mut() {
+                lit_to_float(i, t);
+            }
+            if items.iter().all(|i| i.ty == **t || i.ty == Type::EmptyList) {
+                e.ty = to.clone();
+            }
         }
     }
     if matches!(to, Type::Slice(t) if **t == Type::Byte) {
@@ -1173,6 +1188,12 @@ impl Checker {
             EK::Call(n, _) => self.var_type(n).is_none() && self.gfuncs.get(&self.resolve(n, e.pos)).map_or(false, |g| g.tparams.iter().any(|t| !g.params.iter().any(|p| mentions(&p.1, t)))),
             _ => false,
         }
+    }
+
+    /// A list literal used where a list of floats is expected: its ints are floats, so it is
+    /// checked with that type in mind, like the expressions above.
+    fn takes_floats(&self, e: &Expr, t: Option<&Type>) -> bool {
+        matches!(&e.kind, EK::ArrayLit(items) if !items.is_empty()) && t.map_or(false, is_float_list)
     }
 
     /// The type that the call of `name` expects for argument `i`, when the callee is not generic.
@@ -2101,7 +2122,7 @@ impl Checker {
                 }
                 // A function literal or a variant of a generic enum takes its type from the
                 // target, which is then checked first.
-                let mut late = self.deferrable(e);
+                let mut late = self.deferrable(e) || matches!(&target.kind, EK::Ident(n) if self.takes_floats(e, self.var_type(n).as_ref()));
                 if !late {
                     self.expr(e);
                 }
@@ -2831,7 +2852,7 @@ impl Checker {
                     };
                     let mut args = args;
                     for (i, a) in args.iter_mut().enumerate() {
-                        if self.deferrable(a) {
+                        if self.deferrable(a) || self.takes_floats(a, ps.get(i)) {
                             self.expect = ps.get(i).cloned();
                         }
                         self.expr(a);
@@ -3010,6 +3031,10 @@ impl Checker {
                         lit_to_float(e, t);
                         self.want(e, &elem, "list element");
                     } else if i == 0 {
+                        // Where a list of floats is expected, `[1, 2.5]` is one.
+                        if want_elem == Some(Type::Float) {
+                            lit_to_float(e, &Type::Float);
+                        }
                         elem = e.ty.clone();
                         if elem == Type::NoneT || elem == Type::Void {
                             self.error(e.pos, "E018", "cannot infer the element type", "start from `make([]?Type, 0)` and append");
@@ -3035,7 +3060,7 @@ impl Checker {
             EK::Binary(op, mut l, mut r) => {
                 let lt = self.expr(&mut l);
                 let optionals = matches!(&lt, Type::Slice(t) if matches!(**t, Type::Opt(_))) && matches!(r.kind, EK::ArrayLit(_));
-                if optionals || self.deferrable(&r) {
+                if optionals || self.deferrable(&r) || self.takes_floats(&r, Some(&lt)) {
                     self.expect = Some(lt.clone());
                 }
                 let rt = self.expr(&mut r);
@@ -3231,6 +3256,12 @@ impl Checker {
                     lit_to_float(&mut r, &lt);
                     rt = r.ty.clone();
                 } else if matches!(&rt, Type::Opt(t) if box_of(t).is_some()) && !matches!(lt, Type::Opt(_)) {
+                    lit_to_float(&mut l, &rt);
+                    lt = l.ty.clone();
+                } else if is_float_list(&lt) {
+                    lit_to_float(&mut r, &lt);
+                    rt = r.ty.clone();
+                } else if is_float_list(&rt) {
                     lit_to_float(&mut l, &rt);
                     lt = l.ty.clone();
                 }
@@ -3498,7 +3529,7 @@ impl Checker {
         let via_method = std::mem::take(&mut self.via_method);
         // Function literals and the variants of generic enums take their type from the
         // parameter, so they are checked after the other arguments.
-        let deferred: Vec<bool> = args.iter().map(|a| self.deferrable(a)).collect();
+        let deferred: Vec<bool> = (0..args.len()).map(|i| self.deferrable(&args[i]) || self.takes_floats(&args[i], self.expect_arg(&name, &args, i, pos).as_ref())).collect();
         for (a, d) in args.iter_mut().zip(&deferred) {
             if !*d {
                 self.expr(a);

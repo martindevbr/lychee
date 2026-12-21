@@ -325,3 +325,36 @@ test "an index may hold `or`" {
 	xs := [1, 2, 3, 4]
 	assert xs[parse_int("1") or 0..parse_int("?") or 3] == [2, 3]
 }
+
+struct Weights {
+	w []float
+	n int
+}
+fn first_of(x []float) float { return x[0] }
+fn corner(x [][]float) float { return x[1][1] }
+fn one_and(v float) []float { return [1, v] }
+fn apply_to(q fn([]float) []float, x []float) []float { return q(x) }
+fn rows_of(x [][]float, i int) [][]float {
+	x = [[i], [2.5, i]]
+	return x
+}
+
+test "ints in a list of floats" {
+	var a []float = [1, 2]
+	a = [3, 4]
+	k := 7
+	v := 2.5
+	assert a == [3, 4] && [3, 4] == a && a != [3, 4.5]
+	assert first_of([1, 2.5]) == 1 && first_of([k, v]) == 7.0 && corner([[1, 2], [3, 4.5]]) == 4.5
+	p := Weights{w: [k, v], n: 2}
+	assert p.w == [7, 2.5]
+	p.w = [5, 6]
+	assert p.w == [5, 6]
+	ys := make([][]float, 0)
+	append(ys, [1, 2])
+	assert ys == [[1, 2]]
+	q := (x []float) => [x[0] + 1, 2]
+	assert q([1, 2]) == [2, 2]
+	assert one_and(v) == [1, 2.5] && apply_to(x => [0, x[0]], [k, v]) == [0, 7]
+	assert rows_of([[1]], 2) == [[2], [2.5, 2]]
+}
