@@ -92,6 +92,18 @@ jobs:
           for t in algorithms checks closures values optnum collections core crypto csv db encoding functions generics habits hash json lists math memory modules numbers regex template template_ctx text time types url x509; do
             LYCHEE_INTERP=1 target/release/lychee test "tests/$t.lych"
           done
+      - name: Every test suite with each access to memory checked
+        timeout-minutes: 20
+        # docs/PLAYGROUND.md, "Checking memory".
+        env:
+          LYCHEE_HOST: 127.0.0.1
+        run: |
+          set -e
+          python3 tests/tools/memory_check.py target/release/lychee
+          for f in tests/*.lych; do
+            echo "$f"
+            LYCHEE_INTERP=check target/release/lychee test "$f"
+          done
       - name: The playground examples run the same in the interpreter
         timeout-minutes: 5
         run: |

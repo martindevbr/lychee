@@ -15,11 +15,17 @@
 //! so the runtime in the prelude (the allocator, `__free`, the leak count) runs unchanged.
 //! Function addresses are made up (`FN_BASE + 16 * index`): nothing but a call reads them.
 //! Stack traces come from the interpreter's own frames, in the format of `__trace`.
+//!
+//! `LYCHEE_INTERP=check` also looks up every access to memory in a map of what the program
+//! may touch (src/shadow.rs) and stops with exit code 3 at the first one outside a live
+//! block. On Linux the system calls then go to the real system (src/host.rs), so that programs
+//! with sockets, files and child processes can be checked too. docs/PLAYGROUND.md describes it.
 
 use crate::ast::Program;
 use crate::ir::{self, BinOp, Callee, FCc, Inst, Mem, Sz, UnOp, Val, V};
 use crate::lower::{self, counted, Cx, StaticObj, Statics, FIRST_USER_TID};
 use crate::opt;
+use crate::shadow::{self, Block, Kind, Shadow, Use, Who};
 use std::collections::{HashMap, HashSet};
 use std::io::{Read, Write};
 
@@ -35,6 +41,12 @@ const MAX_FRAMES: usize = 100_000;
 const SLICE: u32 = 20_000;
 /// Most memory the program may have, in bytes.
 const MAX_MEM: usize = 1 << 30;
+/// The same in the checking mode, where freed blocks are not used again at once.
+const MAX_MEM_CHECK: usize = if cfg!(target_pointer_width = "64") { 3usize.wrapping_shl(30) } else { 1 << 30 };
+/// Exit code of a program that the checking mode stopped.
+const BAD_ACCESS: i32 = 3;
+/// System calls of the checking mode go to the real system.
+const HOST: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
 
 #[derive(Clone, Copy, PartialEq)]
 enum Native {
@@ -52,9 +64,24 @@ enum Native {
     Clone,
     ExitThread,
     Trace,
+    /// The allocator, replaced in the checking mode only.
+    New(Kind),
+    Drop(Kind),
 }
 
-fn native_of(name: &str) -> Native {
+fn native_of(name: &str, check: bool) -> Native {
+    if check {
+        match name {
+            "__alloc" => return Native::New(Kind::Object),
+            "__raw" => return Native::New(Kind::Raw),
+            "__salloc" => return Native::New(Kind::Shared),
+            "__chunk" => return Native::New(Kind::Chunk),
+            "__release" => return Native::Drop(Kind::Object),
+            "__rawfree" => return Native::Drop(Kind::Raw),
+            "__sfree" => return Native::Drop(Kind::Shared),
+            _ => {}
+        }
+    }
     match name.split('[').next().unwrap_or(name) {
         "__setgb" => Native::Setgb,
         "__gsize" => Native::Gsize,
@@ -88,6 +115,9 @@ struct Code<'p> {
     ovf_msg: usize,
     stop_word: i64,
     nglobals: usize,
+    /// Globals of the prelude that the checking allocator keeps up to date.
+    live_count: usize,
+    free_lists: usize,
 }
 
 struct Frame {
@@ -114,6 +144,16 @@ struct Thread {
     ctid: i64,
     done: bool,
     overflow: bool,
+    /// The last thing the thread did was a system call that has to wait (checking mode).
+    blocked: bool,
+    /// When that call was first tried.
+    since: Option<std::time::Instant>,
+}
+
+impl Thread {
+    fn new(gb: i64, ctid: i64) -> Thread {
+        Thread { frames: Vec::new(), gb, wait: None, ctid, done: false, overflow: false, blocked: false, since: None }
+    }
 }
 
 enum OpenFile {
@@ -179,10 +219,22 @@ struct Vm {
     unmapped: Vec<(i64, usize)>,
     /// Paths locked with flock, and the descriptor that holds each lock.
     locks: HashMap<String, i64>,
+    /// The checking mode: what each byte may be used for.
+    shadow: Option<Box<Shadow>>,
+    /// Limits set with SO_RCVTIMEO and SO_SNDTIMEO, in milliseconds, by descriptor.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    limits: HashMap<(i64, bool), i64>,
+    /// Command that runs this program again, and the script made of it for `exe_path`.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    again: String,
+    script: Option<String>,
 }
 
 enum Stop {
     Exit(i32),
+    /// The system call has to wait: run the other threads, then make it again.
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
+    Again,
 }
 
 fn now_unix() -> (i64, i64) {
@@ -205,15 +257,38 @@ impl Vm {
         Some(i)
     }
 
+    /// Index of the n bytes at a when the program may use them this way.
+    #[inline]
+    fn may(&self, a: i64, n: usize, how: Use) -> Option<usize> {
+        let i = self.ok(a, n);
+        let Some(sh) = &self.shadow else { return i };
+        if n == 0 {
+            return Some(0);
+        }
+        match i {
+            Some(i) if sh.allows(i, n, how) => Some(i),
+            _ => {
+                sh.bad.set(Some((a, n, how)));
+                None
+            }
+        }
+    }
+
+    fn mark(&mut self, a: i64, n: usize, state: u8) {
+        if let Some(sh) = &mut self.shadow {
+            sh.mark((a - BASE) as usize, n, state);
+        }
+    }
+
     fn ld(&self, a: i64, sz: Sz) -> Option<i64> {
         Some(match sz {
-            Sz::B1 => self.mem[self.ok(a, 1)?] as i64,
+            Sz::B1 => self.mem[self.may(a, 1, Use::ReadMany)?] as i64,
             Sz::D4 => {
-                let i = self.ok(a, 4)?;
+                let i = self.may(a, 4, Use::Read)?;
                 i32::from_le_bytes(self.mem[i..i + 4].try_into().unwrap()) as i64
             }
             Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj => {
-                let i = self.ok(a, 8)?;
+                let i = self.may(a, 8, Use::Read)?;
                 i64::from_le_bytes(self.mem[i..i + 8].try_into().unwrap())
             }
         })
@@ -222,15 +297,15 @@ impl Vm {
     fn st(&mut self, a: i64, v: i64, sz: Sz) -> Option<()> {
         match sz {
             Sz::B1 => {
-                let i = self.ok(a, 1)?;
+                let i = self.may(a, 1, Use::WriteMany)?;
                 self.mem[i] = v as u8;
             }
             Sz::D4 => {
-                let i = self.ok(a, 4)?;
+                let i = self.may(a, 4, Use::Write)?;
                 self.mem[i..i + 4].copy_from_slice(&(v as i32).to_le_bytes());
             }
             Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj => {
-                let i = self.ok(a, 8)?;
+                let i = self.may(a, 8, Use::Write)?;
                 self.mem[i..i + 8].copy_from_slice(&v.to_le_bytes());
             }
         }
@@ -238,12 +313,12 @@ impl Vm {
     }
 
     fn ld32(&self, a: i64) -> Option<u32> {
-        let i = self.ok(a, 4)?;
+        let i = self.may(a, 4, Use::Read)?;
         Some(u32::from_le_bytes(self.mem[i..i + 4].try_into().unwrap()))
     }
 
     fn st32(&mut self, a: i64, v: u32) -> Option<()> {
-        let i = self.ok(a, 4)?;
+        let i = self.may(a, 4, Use::Write)?;
         self.mem[i..i + 4].copy_from_slice(&v.to_le_bytes());
         Some(())
     }
@@ -252,13 +327,14 @@ impl Vm {
         if n < 0 {
             return None;
         }
-        let i = self.ok(a, n as usize)?;
+        let i = self.may(a, n as usize, Use::ReadMany)?;
         Some(&self.mem[i..i + n as usize])
     }
 
     fn cstr(&self, a: i64) -> Option<String> {
-        let i = self.ok(a, 1)?;
+        let i = self.may(a, 1, Use::ReadMany)?;
         let n = self.mem[i..].iter().position(|b| *b == 0)?;
+        self.may(a, n + 1, Use::ReadMany)?;
         Some(String::from_utf8_lossy(&self.mem[i..i + n]).to_string())
     }
 
@@ -269,15 +345,19 @@ impl Vm {
             let (p, _) = self.unmapped.swap_remove(k);
             let i = (p - BASE) as usize;
             self.mem[i..i + n].fill(0);
+            self.mark(p, n, shadow::RW);
             return Some(p);
         }
-        self.grow(n)
+        let p = self.grow(n)?;
+        self.mark(p, n, shadow::RW);
+        Some(p)
     }
 
     fn unmap(&mut self, p: i64, n: usize) {
         let n = (n + 4095) & !4095;
         if p >= BASE && p % 4096 == 0 && self.ok(p, n).is_some() && n > 4096 {
             self.unmapped.push((p, n));
+            self.mark(p, n, shadow::FREED);
         }
     }
 
@@ -285,7 +365,7 @@ impl Vm {
     fn grow(&mut self, n: usize) -> Option<i64> {
         let at = (self.mem.len() + 4095) & !4095;
         let end = at.checked_add((n + 4095) & !4095)?;
-        if end > MAX_MEM {
+        if end > if self.shadow.is_some() { MAX_MEM_CHECK } else { MAX_MEM } {
             return None;
         }
         self.mem.resize(end, 0);
@@ -296,13 +376,88 @@ impl Vm {
     fn immortal_str(&mut self, s: &[u8]) -> i64 {
         let Some(p) = self.grow(16 + 24 + s.len() + 1) else { return 0 };
         let o = p + 16;
+        self.mark(p, 16, shadow::HEAD);
+        self.mark(o, 24 + s.len() + 1, shadow::RW);
         let _ = self.st32(o - 8, IMMORTAL);
         let _ = self.st(o, s.len() as i64, Sz::Q8);
         let _ = self.st(o + 8, s.len() as i64, Sz::Q8);
         let _ = self.st(o + 16, o + 24, Sz::Q8);
         let i = (o + 24 - BASE) as usize;
         self.mem[i..i + s.len()].copy_from_slice(s);
+        self.mark(o, 24 + s.len() + 1, shadow::RO);
         o
+    }
+
+    /// Makes a block of n zeroed bytes in the checking mode. The size word in front of it
+    /// counts the header, as in the allocators of the prelude, but no rounding: a list or a
+    /// text whose capacity comes from it has no room beyond the block.
+    fn new_block(&mut self, n: i64, kind: Kind, owner: i64, made: Who) -> Option<i64> {
+        let n = usize::try_from(n.max(1)).ok()?;
+        if n > MAX_MEM_CHECK {
+            return None;
+        }
+        let total = Shadow::total(n);
+        let sh = self.shadow.as_mut().unwrap();
+        let p = match sh.reuse(total) {
+            Some(p) => p,
+            None => {
+                if sh.end - sh.next < total as i64 {
+                    let want = total.max(1 << 20);
+                    let at = self.grow(want)?;
+                    let sh = self.shadow.as_mut().unwrap();
+                    sh.next = at;
+                    sh.end = at + want as i64;
+                }
+                let sh = self.shadow.as_mut().unwrap();
+                sh.next += total as i64;
+                sh.next - total as i64 + 16
+            }
+        };
+        let i = (p - BASE) as usize;
+        self.mem[i - 16..i - 16 + total].fill(0);
+        let sh = self.shadow.as_mut().unwrap();
+        sh.mark(i - 16, total, shadow::NONE);
+        if kind != Kind::Chunk {
+            sh.mark(i - 16, 16, shadow::HEAD);
+        }
+        sh.mark(i, n, shadow::RW);
+        sh.blocks.insert(p, Block { n, kind, owner, live: true, made, freed: [0; 6] });
+        if kind != Kind::Chunk {
+            let _ = self.st(p - 16, n as i64 + 16, Sz::Q8);
+        }
+        if kind == Kind::Object {
+            let _ = self.st32(p - 8, 1);
+        }
+        Some(p)
+    }
+
+    /// Gives a block back in the checking mode, or says what is wrong with doing that.
+    fn end_block(&mut self, p: i64, kind: Kind, freed: Who) -> Result<(), String> {
+        let sh = self.shadow.as_mut().unwrap();
+        let Some(b) = sh.blocks.get_mut(&p) else { return Err(format!("free of {:#x}, where no block starts", p)) };
+        if !b.live {
+            return Err("free of a block that was freed before".to_string());
+        }
+        if b.kind != kind {
+            return Err(format!("a block from {} given to {}", b.kind.maker(), kind.freer()));
+        }
+        b.live = false;
+        b.freed = freed;
+        let n = b.n;
+        let i = (p - BASE) as usize;
+        sh.mark(i - 16, n + 16, shadow::FREED);
+        sh.retire(p, n);
+        self.mem[i - 16..i + n].fill(0xDD);
+        Ok(())
+    }
+
+    /// The blocks of a thread that ended go away with it.
+    fn end_heap(&mut self, owner: i64) {
+        let Some(sh) = &mut self.shadow else { return };
+        let mine: Vec<(i64, Kind)> = sh.blocks.iter().filter(|(_, b)| b.live && b.owner == owner).map(|(p, b)| (*p, b.kind)).collect();
+        for (p, kind) in mine {
+            let _ = self.end_block(p, kind, [0; 6]);
+        }
     }
 
     fn random(&mut self) -> u64 {
@@ -316,7 +471,8 @@ impl Vm {
 }
 
 /// Text of the trace of the running thread, as `__trace` in the prelude writes it.
-fn trace(code: &Code, th: &Thread) -> String {
+/// With `all`, the functions of the runtime are listed too.
+fn trace(code: &Code, th: &Thread, all: bool) -> String {
     let mut out = String::new();
     let (mut last, mut same, mut shown, mut hidden) = (String::new(), 0, 0, 0);
     let more = |out: &mut String, n: usize, what: &str| {
@@ -330,7 +486,7 @@ fn trace(code: &Code, th: &Thread) -> String {
             "function literal".to_string()
         } else if n.starts_with("__test_") {
             "test".to_string()
-        } else if n.starts_with("__") {
+        } else if n.starts_with("__") && !all {
             continue;
         } else {
             n.split('(').next().unwrap_or(n).replace('\'', "")
@@ -358,8 +514,56 @@ fn trace(code: &Code, th: &Thread) -> String {
     out
 }
 
-/// Runs the program and returns its exit code.
-pub fn run(prog: &Program, args: &[String]) -> i32 {
+/// The innermost functions of the running thread, for the history of a block.
+fn who(vm: &Vm) -> Who {
+    let mut w = [0; 6];
+    for (slot, fr) in w.iter_mut().zip(vm.threads[vm.cur].frames.iter().rev()) {
+        *slot = fr.f + 1;
+    }
+    w
+}
+
+/// Ends a program that the checking mode caught, with what it did and where.
+fn stop_bad(vm: &Vm, code: &Code, what: &str, about: Option<&Block>) -> ! {
+    let _ = std::io::stdout().flush();
+    let names = |w: &Who| {
+        let v: Vec<&str> = w.iter().filter(|f| **f != 0).map(|f| code.prog.funcs[*f as usize - 1].name.as_str()).collect();
+        v.join(" < ")
+    };
+    eprintln!("memory check: {}", what);
+    eprint!("{}", trace(code, &vm.threads[vm.cur], true));
+    if let Some(b) = about {
+        eprintln!("  the block was made in {}", names(&b.made));
+        if !b.live {
+            eprintln!("  and freed in {}", if b.freed[0] == 0 { "the end of its thread".to_string() } else { names(&b.freed) });
+        }
+    }
+    let _ = std::io::stderr().flush();
+    std::process::exit(BAD_ACCESS)
+}
+
+/// Ends the program when the checking mode refused its last access.
+fn check_bad(vm: &Vm, code: &Code) {
+    let Some(sh) = &vm.shadow else { return };
+    let Some((a, n, how)) = sh.bad.take() else { return };
+    let verb = if matches!(how, Use::Write | Use::WriteMany) { "write" } else { "read" };
+    // The first byte that is not allowed says more than the first byte of the access.
+    let state = |k: i64| vm.ok(a.wrapping_add(k), 1).and_then(|i| sh.map.get(i).copied());
+    let first = (0..n as i64).find(|k| state(*k).map_or(true, |_| !sh.allows((a + k - BASE) as usize, 1, how))).unwrap_or(0);
+    let (place, block) = sh.describe(a.wrapping_add(first));
+    let place = match state(first) {
+        Some(shadow::RO) => "constant data of the program".to_string(),
+        Some(shadow::HEAD) => format!("the header of a block; {}", place),
+        _ => place,
+    };
+    stop_bad(vm, code, &format!("{} of {} bytes at {:#x}, where byte {} is not allowed: {}", verb, n, a, first, place), block)
+}
+
+/// Runs the program and returns its exit code. `check` turns the checking mode on; it is the
+/// shell command that runs the same program again.
+pub fn run(prog: &Program, args: &[String], check: Option<String>) -> i32 {
+    let again = check.clone().unwrap_or_default();
+    let check = check.is_some();
     let opts = opt::Opts::from_env();
     let ovf = std::env::var("LYCHEE_OVF").map_or(true, |v| v != "0");
     let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default(), resizes: Vec::new(), drops: Vec::new(), ovf };
@@ -410,7 +614,7 @@ pub fn run(prog: &Program, args: &[String]) -> i32 {
         }
     }
 
-    let natives: Vec<Native> = prog.funcs.iter().map(|f| native_of(&f.name)).collect();
+    let natives: Vec<Native> = prog.funcs.iter().map(|f| native_of(&f.name, check)).collect();
     let mut funcs: Vec<Option<ir::Func>> = Vec::with_capacity(prog.funcs.len());
     for (i, f) in prog.funcs.iter().enumerate() {
         funcs.push(if live[i] && f.ext.is_none() && natives[i] == Native::None { Some(lower::lower(&mut cx, f)) } else { None });
@@ -429,6 +633,9 @@ pub fn run(prog: &Program, args: &[String]) -> i32 {
     for w in &table {
         data.extend_from_slice(&w.to_le_bytes());
     }
+    let types_end = data.len();
+    // Where each static object starts and ends.
+    let mut spans = Vec::new();
     let mut statics = Vec::with_capacity(cx.statics.items.len());
     let mut fn_words = Vec::new();
     for s in &cx.statics.items {
@@ -454,6 +661,7 @@ pub fn run(prog: &Program, args: &[String]) -> i32 {
                 data.extend_from_slice(&(FN_BASE + 16 * *f as i64).to_le_bytes());
             }
         }
+        spans.push((off, data.len()));
     }
     while data.len() % 8 != 0 {
         data.push(0);
@@ -461,10 +669,11 @@ pub fn run(prog: &Program, args: &[String]) -> i32 {
     let stop_word = BASE + data.len() as i64;
     data.extend([0u8; 16]);
     // What a Linux process finds at its stack pointer: argc, argv, a zero, the environment
-    // (empty here), a zero.
+    // (empty unless the program meets the real system), a zero.
     let sp0 = BASE + data.len() as i64;
     let argv: Vec<String> = std::iter::once("main".to_string()).chain(args.iter().cloned()).collect();
-    let words = 1 + argv.len() + 1 + 1;
+    let envs: Vec<String> = if check && HOST { std::env::vars_os().map(|(k, v)| format!("{}={}", k.to_string_lossy(), v.to_string_lossy())).collect() } else { Vec::new() };
+    let words = 1 + argv.len() + 1 + envs.len() + 1;
     let mut text_at = data.len() + words * 8;
     let mut block = Vec::new();
     let mut texts = Vec::new();
@@ -476,6 +685,12 @@ pub fn run(prog: &Program, args: &[String]) -> i32 {
         text_at += a.len() + 1;
     }
     block.extend_from_slice(&0u64.to_le_bytes());
+    for e in &envs {
+        block.extend_from_slice(&(BASE + text_at as i64).to_le_bytes());
+        texts.extend_from_slice(e.as_bytes());
+        texts.push(0);
+        text_at += e.len() + 1;
+    }
     block.extend_from_slice(&0u64.to_le_bytes());
     data.extend(block);
     data.extend(texts);
@@ -506,20 +721,41 @@ pub fn run(prog: &Program, args: &[String]) -> i32 {
         ovf_msg,
         stop_word,
         nglobals: prog.globals.len(),
+        live_count: g("__live").unwrap_or(0),
+        free_lists: g("__free_lists").unwrap_or(0),
     };
-    let mut vm = Vm { mem: data, threads: Vec::new(), cur: 0, next_tid: 2, vfs: Vfs::new(), start: std::time::Instant::now(), rng: seed, stdin_done: false, unmapped: Vec::new(), locks: HashMap::new() };
+    let shadow = check.then(|| {
+        let mut sh = Box::new(Shadow::new());
+        sh.mark(0, types_off, shadow::RW);
+        sh.mark(types_off, types_end - types_off, shadow::RO);
+        for (from, to) in spans {
+            sh.mark(from - 16, 16, shadow::HEAD);
+            sh.mark(from, to - from, shadow::RO);
+        }
+        sh.mark((stop_word - BASE) as usize, 16, shadow::RW);
+        let at = (sp0 - BASE) as usize;
+        sh.mark(at, data.len() - at, shadow::RO);
+        sh
+    });
+    let mut vm = Vm { mem: data, threads: Vec::new(), cur: 0, next_tid: 2, vfs: Vfs::new(), start: std::time::Instant::now(), rng: seed, stdin_done: false, unmapped: Vec::new(), locks: HashMap::new(), shadow, limits: HashMap::new(), again, script: None };
     let entry = cx.index["__entry"];
-    let main = Thread { frames: Vec::new(), gb: BASE, wait: None, ctid: 0, done: false, overflow: false };
+    let main = Thread::new(BASE, 0);
     vm.threads.push(main);
     call(&mut vm, &code, entry, &[], None, None, 0);
     let code = match schedule(&mut vm, &code) {
         Stop::Exit(c) => c,
+        Stop::Again => 0,
     };
     let _ = std::io::stdout().flush();
+    if let Some(p) = &vm.script {
+        let _ = std::fs::remove_file(p);
+    }
     code
 }
 
 fn schedule(vm: &mut Vm, code: &Code) -> Stop {
+    // Turns in a row that ended in a system call that has to wait.
+    let mut idle = 0;
     loop {
         let n = vm.threads.len();
         let mut found = false;
@@ -540,6 +776,11 @@ fn schedule(vm: &mut Vm, code: &Code) -> Stop {
         }
         if let Some(s) = slice(vm, code) {
             return s;
+        }
+        idle = if std::mem::take(&mut vm.threads[vm.cur].blocked) { idle + 1 } else { 0 };
+        if idle > 0 && idle >= vm.threads.iter().filter(|t| !t.done && t.wait.is_none()).count() {
+            std::thread::sleep(std::time::Duration::from_micros(300));
+            idle = 0;
         }
         vm.cur = (vm.cur + 1) % vm.threads.len();
     }
@@ -598,7 +839,7 @@ fn call(vm: &mut Vm, code: &Code, f: usize, args: &[i64], dst: Option<V>, err: O
         Native::Zero => return set(vm, 0),
         Native::StopWord => return set(vm, code.stop_word),
         Native::Trace => {
-            let t = trace(code, &vm.threads[vm.cur]);
+            let t = trace(code, &vm.threads[vm.cur], false);
             let s = vm.immortal_str(t.as_bytes());
             return set(vm, s);
         }
@@ -639,7 +880,7 @@ fn call(vm: &mut Vm, code: &Code, f: usize, args: &[i64], dst: Option<V>, err: O
             let tid = vm.next_tid;
             vm.next_tid += 1;
             let _ = vm.st32(ptid, tid as u32);
-            let th = Thread { frames: Vec::new(), gb: 0, wait: None, ctid: ptid, done: false, overflow: false };
+            let th = Thread::new(0, ptid);
             vm.threads.push(th);
             let me = vm.cur;
             vm.cur = vm.threads.len() - 1;
@@ -647,7 +888,40 @@ fn call(vm: &mut Vm, code: &Code, f: usize, args: &[i64], dst: Option<V>, err: O
             vm.cur = me;
             return set(vm, tid);
         }
+        Native::New(kind) => {
+            let gb = vm.threads[vm.cur].gb;
+            // The address of the free lists tells threads apart (std/ws.lych).
+            let lists = gb + 8 * code.free_lists as i64;
+            if kind != Kind::Chunk && vm.ld(lists, Sz::Q8) == Some(0) {
+                let l = vm.new_block(512, Kind::Chunk, gb, who(vm)).unwrap_or(0);
+                let _ = vm.st(lists, l, Sz::Q8);
+            }
+            let w = who(vm);
+            let Some(p) = vm.new_block(arg(0), kind, if kind == Kind::Shared { 0 } else { gb }, w) else {
+                stop_bad(vm, code, &format!("no memory for a block of {} bytes", arg(0)), None);
+            };
+            if kind == Kind::Object {
+                let live = gb + 8 * code.live_count as i64;
+                let n = vm.ld(live, Sz::Q8).unwrap_or(0);
+                let _ = vm.st(live, n + 1, Sz::Q8);
+            }
+            return set(vm, p);
+        }
+        Native::Drop(kind) => {
+            let w = who(vm);
+            if let Err(e) = vm.end_block(arg(0), kind, w) {
+                let about = vm.shadow.as_ref().and_then(|s| s.blocks.get(&arg(0)));
+                stop_bad(vm, code, &e, about);
+            }
+            if kind == Kind::Object {
+                let live = vm.threads[vm.cur].gb + 8 * code.live_count as i64;
+                let n = vm.ld(live, Sz::Q8).unwrap_or(0);
+                let _ = vm.st(live, n - 1, Sz::Q8);
+            }
+            return;
+        }
         Native::ExitThread => {
+            vm.end_heap(vm.threads[vm.cur].gb);
             vm.unmap(arg(0), arg(1).max(0) as usize);
             end_thread(vm);
             return;
@@ -661,6 +935,8 @@ fn call(vm: &mut Vm, code: &Code, f: usize, args: &[i64], dst: Option<V>, err: O
     let th = &mut vm.threads[vm.cur];
     if th.frames.len() >= MAX_FRAMES && !th.overflow {
         th.overflow = true;
+        // The function that did not fit is the first line of the trace, as in native programs.
+        th.frames.push(Frame { f: f as u32, block: 0, ip: 0, regs: vec![0; func.nv as usize], dst, err, at: 0, guard });
         return fault(vm, code, "stack overflow");
     }
     if th.frames.len() >= MAX_FRAMES + 10_000 {
@@ -722,6 +998,7 @@ fn trap_text(vm: &mut Vm, code: &Code, msg: &str) {
 
 /// A fault the hardware would raise: `__fault(what, sp, pc)`.
 fn fault(vm: &mut Vm, code: &Code, what: &str) {
+    check_bad(vm, code);
     let m = vm.immortal_str(what.as_bytes());
     call(vm, code, code.fault, &[m, 0, 0], None, None, 0);
 }
@@ -941,7 +1218,7 @@ fn slice(vm: &mut Vm, code: &Code) -> Option<Stop> {
                 if n <= 0 {
                     continue;
                 }
-                match (vm.ok(d, n as usize), vm.ok(s, n as usize)) {
+                match (vm.may(d, n as usize, Use::WriteMany), vm.may(s, n as usize, Use::ReadMany)) {
                     (Some(di), Some(si)) => {
                         let n = n as usize;
                         if di > si && di < si + n {
@@ -961,7 +1238,7 @@ fn slice(vm: &mut Vm, code: &Code) -> Option<Stop> {
                 if n <= 0 {
                     continue;
                 }
-                match vm.ok(d, n as usize) {
+                match vm.may(d, n as usize, Use::WriteMany) {
                     Some(di) => vm.mem[di..di + n as usize].fill(v as u8),
                     None => fault(vm, code, "invalid memory access"),
                 }
@@ -969,8 +1246,18 @@ fn slice(vm: &mut Vm, code: &Code) -> Option<Stop> {
             Inst::Syscall(d, a) => {
                 let d = *d;
                 let w: [i64; 7] = [val(r, a[0]), val(r, a[1]), val(r, a[2]), val(r, a[3]), val(r, a[4]), val(r, a[5]), val(r, a[6])];
-                match syscall(vm, code, w) {
+                let done = if HOST && vm.shadow.is_some() { real_syscall(vm, code, w) } else { syscall(vm, code, w) };
+                check_bad(vm, code);
+                match done {
+                    Err(Stop::Again) => {
+                        let th = &mut vm.threads[me];
+                        th.blocked = true;
+                        th.since.get_or_insert_with(std::time::Instant::now);
+                        th.frames.last_mut().unwrap().ip -= 1;
+                        return None;
+                    }
                     Ok(v) => {
+                        vm.threads[me].since = None;
                         if let Some(fr) = vm.threads[me].frames.last_mut() {
                             fr.regs[d as usize] = v;
                         }
@@ -1156,7 +1443,7 @@ fn syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
             if a[1] < s.len() as i64 {
                 return Ok(-34);
             }
-            match vm.ok(a[0], s.len()) {
+            match vm.may(a[0], s.len(), Use::WriteMany) {
                 Some(i) => {
                     vm.mem[i..i + s.len()].copy_from_slice(s);
                     s.len() as i64
@@ -1252,7 +1539,7 @@ fn syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
         // getrandom
         318 => {
             let (p, n) = (a[0], a[1].max(0));
-            let Some(i) = vm.ok(p, n as usize) else { return Ok(EFAULT) };
+            let Some(i) = vm.may(p, n as usize, Use::WriteMany) else { return Ok(EFAULT) };
             for k in 0..n as usize {
                 let b = vm.random() as u8;
                 vm.mem[i + k] = b;
@@ -1263,11 +1550,226 @@ fn syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
     })
 }
 
+#[cfg(not(all(target_os = "linux", target_arch = "x86_64")))]
+fn real_syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
+    syscall(vm, code, w)
+}
+
+/// Makes a system call of the program for real, in the checking mode. Every buffer the kernel
+/// reads or fills is checked first, and its address in the program becomes the real one.
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+fn real_syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
+    use crate::host::{self, sys};
+    let n = w[0];
+    let mut a = [w[1], w[2], w[3], w[4], w[5], w[6]];
+    if host::asked_to_stop() {
+        let _ = vm.st(code.stop_word, 1, Sz::Q8);
+    }
+    // Whether the call has waited for as long as it may; -1 is for ever.
+    let late = |vm: &Vm, ms: i64| ms >= 0 && vm.threads[vm.cur].since.map_or(ms == 0, |s| s.elapsed().as_millis() as i64 >= ms);
+    macro_rules! ptr {
+        ($k:expr, $n:expr, $how:expr) => {{
+            let size: i64 = $n;
+            let Some(i) = (if size < 0 { None } else { vm.may(a[$k], size as usize, $how) }) else { return Ok(EFAULT) };
+            a[$k] = unsafe { vm.mem.as_mut_ptr().add(i) } as i64;
+        }};
+    }
+    macro_rules! text {
+        ($k:expr) => {{
+            if vm.cstr(a[$k]).is_none() {
+                return Ok(EFAULT);
+            }
+            a[$k] = unsafe { vm.mem.as_mut_ptr().add((a[$k] - BASE) as usize) } as i64;
+        }};
+    }
+    // Waiting for a descriptor, up to the limit of its socket.
+    macro_rules! wait_fd {
+        ($write:expr) => {
+            if !host::ready(a[0], $write) {
+                if late(vm, vm.limits.get(&(a[0], $write)).copied().unwrap_or(-1)) {
+                    return Ok(EAGAIN);
+                }
+                return Err(Stop::Again);
+            }
+        };
+    }
+    match n {
+        // Memory, threads and signal stacks belong to the interpreter.
+        9 | 10 | 11 | 14 | 28 | 131 | 158 | 202 => return syscall(vm, code, w),
+        // rt_sigaction: the stop signals are caught for the program, the rest left alone
+        13 => {
+            if a[1] != 0 && vm.may(a[1], 32, Use::ReadMany).is_some() && matches!(a[0], 1 | 2 | 15) {
+                host::catch(a[0]);
+            }
+            if a[2] != 0 {
+                if let Some(i) = vm.may(a[2], 32, Use::WriteMany) {
+                    vm.mem[i..i + 32].fill(0);
+                }
+            }
+            return Ok(0);
+        }
+        60 | 231 => return Err(Stop::Exit(a[0] as i32)),
+        // read, recvfrom
+        0 | 45 => {
+            ptr!(1, a[2], Use::WriteMany);
+            wait_fd!(false);
+        }
+        // write, sendto
+        1 | 44 => {
+            ptr!(1, a[2], Use::ReadMany);
+            wait_fd!(true);
+        }
+        // accept, accept4
+        43 | 288 => wait_fd!(false),
+        17 => ptr!(1, a[2], Use::WriteMany),
+        18 => ptr!(1, a[2], Use::ReadMany),
+        // open, mkdir, rmdir, unlink, chmod
+        2 | 83 | 84 | 87 | 90 => text!(0),
+        82 => {
+            text!(0);
+            text!(1);
+        }
+        89 => {
+            // The executable is the interpreter: exe_path gives a script that runs the program.
+            if vm.cstr(a[0]).as_deref() == Some("/proc/self/exe") {
+                use std::os::unix::fs::PermissionsExt;
+                if vm.script.is_none() {
+                    let p = std::env::temp_dir().join(format!("lychee-check-{}", std::process::id())).to_string_lossy().to_string();
+                    let made = std::fs::write(&p, format!("#!/bin/sh\nexec {} \"$@\"\n", vm.again));
+                    if made.and_then(|_| std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755))).is_err() {
+                        return Ok(ENOENT);
+                    }
+                    vm.script = Some(p);
+                }
+                let p = vm.script.clone().unwrap().into_bytes();
+                let len = p.len().min(a[2].max(0) as usize);
+                let Some(i) = vm.may(a[1], len, Use::WriteMany) else { return Ok(EFAULT) };
+                vm.mem[i..i + len].copy_from_slice(&p[..len]);
+                return Ok(len as i64);
+            }
+            text!(0);
+            ptr!(1, a[2], Use::WriteMany);
+        }
+        5 => ptr!(1, 144, Use::WriteMany),
+        16 => ptr!(2, 60, Use::WriteMany),
+        // connect, bind
+        42 | 49 => ptr!(1, a[2], Use::ReadMany),
+        // setsockopt; SO_RCVTIMEO and SO_SNDTIMEO are kept here, since no call waits in the kernel
+        54 => {
+            if a[1] == 1 && (a[2] == 20 || a[2] == 21) {
+                let ms = vm.ld(a[3], Sz::Q8).unwrap_or(0) * 1000 + vm.ld(a[3] + 8, Sz::Q8).unwrap_or(0) / 1000;
+                vm.limits.insert((a[0], a[2] == 21), if ms == 0 { -1 } else { ms });
+            }
+            ptr!(3, a[4], Use::ReadMany);
+        }
+        55 => {
+            let len = vm.ld32(a[4]).unwrap_or(0) as i64;
+            ptr!(3, len, Use::WriteMany);
+            ptr!(4, 4, Use::WriteMany);
+        }
+        3 => {
+            vm.limits.remove(&(a[0], false));
+            vm.limits.remove(&(a[0], true));
+        }
+        // poll, epoll_wait
+        7 | 232 => {
+            let k = if n == 7 { 2 } else { 3 };
+            if n == 7 {
+                ptr!(0, a[1] * 8, Use::WriteMany);
+            } else {
+                ptr!(1, a[2] * 12, Use::WriteMany);
+            }
+            let ms = std::mem::replace(&mut a[k], 0);
+            let r = sys(n, a);
+            if r != 0 || late(vm, ms) {
+                return Ok(r);
+            }
+            return Err(Stop::Again);
+        }
+        233 => ptr!(3, 12, Use::ReadMany),
+        // nanosleep
+        35 => {
+            let ms = vm.ld(a[0], Sz::Q8).unwrap_or(0) * 1000 + vm.ld(a[0] + 8, Sz::Q8).unwrap_or(0) / 1_000_000;
+            return if late(vm, ms) { Ok(0) } else { Err(Stop::Again) };
+        }
+        // wait4: WNOHANG
+        61 => {
+            if a[1] != 0 {
+                ptr!(1, 4, Use::WriteMany);
+            }
+            a[2] |= 1;
+            let r = sys(n, a);
+            return if r == 0 { Err(Stop::Again) } else { Ok(r) };
+        }
+        // fork: only the thread that calls it goes on in the child
+        57 => {
+            let r = sys(n, a);
+            if r == 0 {
+                vm.script = None;
+                let me = vm.cur;
+                for (k, t) in vm.threads.iter_mut().enumerate() {
+                    t.done |= k != me;
+                }
+            }
+            return Ok(r);
+        }
+        // execve: the two arrays of addresses are made again with the real ones
+        59 => {
+            text!(0);
+            let mut lists: [Vec<i64>; 2] = [Vec::new(), Vec::new()];
+            for (k, list) in lists.iter_mut().enumerate() {
+                let mut at = a[1 + k];
+                loop {
+                    let Some(p) = vm.ld(at, Sz::Q8) else { return Ok(EFAULT) };
+                    if p == 0 {
+                        break;
+                    }
+                    if vm.cstr(p).is_none() {
+                        return Ok(EFAULT);
+                    }
+                    list.push(unsafe { vm.mem.as_ptr().add((p - BASE) as usize) } as i64);
+                    at += 8;
+                }
+                list.push(0);
+            }
+            a[1] = lists[0].as_ptr() as i64;
+            a[2] = lists[1].as_ptr() as i64;
+            return Ok(sys(n, a));
+        }
+        293 => ptr!(0, 8, Use::WriteMany),
+        79 => ptr!(0, a[1], Use::WriteMany),
+        // sched_getaffinity: two processors, so that servers start two workers
+        204 => {
+            let _ = vm.st(a[2], 3, Sz::Q8);
+            return Ok(8);
+        }
+        217 => ptr!(1, a[2], Use::WriteMany),
+        228 => ptr!(1, 16, Use::WriteMany),
+        302 => {
+            if a[2] != 0 {
+                ptr!(2, 16, Use::ReadMany);
+            }
+            if a[3] != 0 {
+                ptr!(3, 16, Use::WriteMany);
+            }
+        }
+        318 => ptr!(0, a[1], Use::WriteMany),
+        // No addresses: lseek, dup2, getpid, socket, shutdown, listen, kill, fcntl, flock, fsync,
+        // fdatasync, ftruncate, setpgid, prctl, epoll_create1
+        8 | 33 | 39 | 41 | 48 | 50 | 62 | 72 | 73 | 74 | 75 | 77 | 109 | 157 | 291 => {}
+        _ => {
+            eprintln!("memory check: system call {} is not known to src/interp.rs", n);
+            return Err(Stop::Exit(BAD_ACCESS));
+        }
+    }
+    Ok(sys(n, a))
+}
+
 fn sys_read(vm: &mut Vm, fd: i64, p: i64, n: i64, at: Option<i64>) -> i64 {
     if n < 0 {
         return EINVAL;
     }
-    let Some(i) = vm.ok(p, n as usize) else { return EFAULT };
+    let Some(i) = vm.may(p, n as usize, Use::WriteMany) else { return EFAULT };
     let n = n as usize;
     match vm.vfs.fds.get_mut(fd as usize) {
         Some(Some(OpenFile::Std(0))) => {
@@ -1385,7 +1887,7 @@ fn sys_fstat(vm: &mut Vm, fd: i64, st: i64) -> i64 {
         },
         _ => return EBADF,
     };
-    let Some(i) = vm.ok(st, 144) else { return EFAULT };
+    let Some(i) = vm.may(st, 144, Use::WriteMany) else { return EFAULT };
     vm.mem[i..i + 144].fill(0);
     let _ = vm.st32(st + 24, mode as u32);
     let _ = vm.st(st + 48, size, Sz::Q8);
@@ -1431,7 +1933,7 @@ fn sys_getdents(vm: &mut Vm, fd: i64, p: i64, n: i64) -> i64 {
     if out.len() as i64 > n {
         return EINVAL;
     }
-    let Some(i) = vm.ok(p, out.len()) else { return EFAULT };
+    let Some(i) = vm.may(p, out.len(), Use::WriteMany) else { return EFAULT };
     vm.mem[i..i + out.len()].copy_from_slice(&out);
     out.len() as i64
 }
