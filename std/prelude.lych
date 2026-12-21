@@ -166,17 +166,23 @@ fn __free(p int) {
 	} else if t == 3 {
 		__chan_drop(__ld(p))
 	} else if t >= 4 {
+		// The masks of the counted fields (see src/x64.rs): [n][n words of 64 fields].
 		d := __types + __ld(__types + t * 8) * 8
-		mask := __ld(d + 8)
 		i := 0
 		if __ld(d) == 3 {
-			mask = __ld(d + 8 + __ld(p) * 8)
+			d = __types + __ld(d + 8 + __ld(p) * 8) * 8
 			i = 1
+		} else {
+			d = d + 8
 		}
-		while mask != 0 {
-			if mask & 1 == 1 { __dec(__ld(p + i * 8)) }
-			mask = (mask >> 1) & 9223372036854775807
-			i += 1
+		for w in 0..__ld(d) {
+			mask := __ld(d + 8 + w * 8)
+			k := i + w * 64
+			while mask != 0 {
+				if mask & 1 == 1 { __dec(__ld(p + k * 8)) }
+				mask = (mask >> 1) & 9223372036854775807
+				k += 1
+			}
 		}
 	}
 	__release(p)

@@ -11,7 +11,7 @@
 //! r10 and r11 never hold a value across instructions: the emitter uses them to load
 //! spilled operands and to shuffle registers.
 
-use crate::ast::Program;
+use crate::ast::{Program, Type};
 use crate::ir::{self, BinOp, Callee, Cc, FCc, Inst, Mem, Sz, UnOp, Val, V};
 use crate::lower::{self, counted, Cx, StaticObj, Statics, FIRST_USER_TID};
 use crate::opt;
@@ -387,24 +387,44 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
     }
 
     // Type table read by `__free`: an index by type id, then one descriptor per type.
-    // Struct: [2][mask of counted fields]. Enum: [3][mask of counted payload fields per variant].
+    // Struct: [2][masks]. Enum: [3][index of the masks of each variant's payload]. Masks are
+    // [n][n words], bit j of word w for field 64 * w + j, so any number of fields is freed.
+    fn masks<'t>(tys: impl Iterator<Item = &'t Type>) -> Vec<u64> {
+        let mut words = vec![0u64];
+        for (j, t) in tys.enumerate() {
+            if words.len() <= j / 64 {
+                words.push(0);
+            }
+            if counted(t).is_some() {
+                words[j / 64] |= 1 << (j % 64);
+            }
+        }
+        while words.len() > 1 && words[words.len() - 1] == 0 {
+            words.pop();
+        }
+        let mut out = vec![words.len() as u64];
+        out.extend(words);
+        out
+    }
     let ntypes = FIRST_USER_TID + prog.structs.len() + prog.enums.len();
     let mut table: Vec<u64> = vec![0; ntypes];
     for (i, s) in prog.structs.iter().enumerate() {
         let tid = FIRST_USER_TID + i;
         cx.tids.insert(&s.name, tid as u32);
         table[tid] = table.len() as u64;
-        let mask = s.fields.iter().enumerate().fold(0u64, |m, (j, f)| if counted(&f.1).is_some() && j < 64 { m | (1 << j) } else { m });
-        table.extend([2, mask]);
+        table.push(2);
+        table.extend(masks(s.fields.iter().map(|f| &f.1)));
     }
     for (i, e) in prog.enums.iter().enumerate() {
         let tid = FIRST_USER_TID + prog.structs.len() + i;
         cx.tids.insert(&e.name, tid as u32);
         table[tid] = table.len() as u64;
         table.push(3);
-        for (_, tys) in &e.variants {
-            let mask = tys.iter().enumerate().fold(0u64, |m, (j, t)| if counted(t).is_some() && j < 64 { m | (1 << j) } else { m });
-            table.push(mask);
+        let at = table.len();
+        table.extend(std::iter::repeat(0).take(e.variants.len()));
+        for (v, (_, tys)) in e.variants.iter().enumerate() {
+            table[at + v] = table.len() as u64;
+            table.extend(masks(tys.iter()));
         }
     }
     let types_off = g.data.len();
