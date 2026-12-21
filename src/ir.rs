@@ -108,6 +108,11 @@ pub enum BinOp {
     Rem,
     /// High 64 bits of the signed 128-bit product.
     MulH,
+    /// `Add`, `Sub` and `Mul` that stop the program with "integer overflow" when the signed
+    /// result does not fit, with the place (a static string) given.
+    AddO(usize),
+    SubO(usize),
+    MulO(usize),
     /// Rotation left of the low 32 bits; the result is zero-extended.
     Rol32,
     /// 1 when the condition holds, else 0.
@@ -117,6 +122,18 @@ pub enum BinOp {
     FMul,
     FDiv,
     FSet(FCc),
+}
+
+impl BinOp {
+    /// For an operation that traps on overflow: the plain operation and the place.
+    pub fn checked(self) -> Option<(BinOp, usize)> {
+        match self {
+            BinOp::AddO(p) => Some((BinOp::Add, p)),
+            BinOp::SubO(p) => Some((BinOp::Sub, p)),
+            BinOp::MulO(p) => Some((BinOp::Mul, p)),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
@@ -140,6 +157,8 @@ pub enum Sz {
     /// Four bytes, sign extended on load.
     D4,
     Q8,
+    /// Eight bytes that hold a length, or the tag of an enum: from 0 to 2^48.
+    Len,
 }
 
 /// A memory operand: `base + idx * scale + disp`.
@@ -337,7 +356,7 @@ impl Inst {
 
     /// True when the instruction can be removed once its result is unused.
     pub fn pure(&self) -> bool {
-        matches!(self, Inst::Mov(..) | Inst::Bin(..) | Inst::Un(..) | Inst::Load(..) | Inst::LoadG(..) | Inst::Static(..) | Inst::FnAddr(..))
+        matches!(self, Inst::Mov(..) | Inst::Un(..) | Inst::Load(..) | Inst::LoadG(..) | Inst::Static(..) | Inst::FnAddr(..)) || matches!(self, Inst::Bin(op, ..) if op.checked().is_none())
     }
 
     pub fn succs(&self, f: &mut dyn FnMut(usize)) {
@@ -474,5 +493,6 @@ fn size(sz: Sz) -> &'static str {
         Sz::B1 => "8",
         Sz::D4 => "32",
         Sz::Q8 => "",
+        Sz::Len => " len",
     }
 }

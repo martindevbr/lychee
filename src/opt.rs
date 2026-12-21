@@ -1,7 +1,7 @@
 //! Optimization passes over the IR. Each one is a function from a `Func` to a
 //! changed `Func` and can be switched off on its own (see `Opts::from_env`).
 
-use crate::ir::{BinOp, Block, Callee, Cc, Func, Inst, Mem, UnOp, Val, V};
+use crate::ir::{BinOp, Block, Callee, Cc, Func, Inst, Mem, Sz, UnOp, Val, V};
 
 #[derive(Clone, Copy, Debug)]
 pub struct Opts {
@@ -23,21 +23,23 @@ pub struct Opts {
     pub peep: bool,
     /// Return ahead of the prologue on a leading test (done by the emitter).
     pub early: bool,
+    /// Removal of overflow checks that the values make unnecessary.
+    pub ranges: bool,
 }
 
 impl Opts {
     pub fn all() -> Opts {
-        Opts { consts: true, copies: true, dce: true, rc: true, inline: true, strength: true, addr: true, peep: true, early: true }
+        Opts { consts: true, copies: true, dce: true, rc: true, inline: true, strength: true, addr: true, peep: true, early: true, ranges: true }
     }
 
     /// `LYCHEE_OPT=0` turns every pass off. Otherwise it is a comma separated list of
-    /// passes to turn off: consts, copies, dce, rc, inline, strength, addr, peep, early.
+    /// passes to turn off: consts, copies, dce, rc, inline, strength, addr, peep, early, ranges.
     pub fn from_env() -> Opts {
         let mut o = Opts::all();
         let Ok(v) = std::env::var("LYCHEE_OPT") else { return o };
         for name in v.split(',') {
             match name.trim() {
-                "0" | "none" => o = Opts { consts: false, copies: false, dce: false, rc: false, inline: false, strength: false, addr: false, peep: false, early: false },
+                "0" | "none" => o = Opts { consts: false, copies: false, dce: false, rc: false, inline: false, strength: false, addr: false, peep: false, early: false, ranges: false },
                 "consts" => o.consts = false,
                 "copies" => o.copies = false,
                 "dce" => o.dce = false,
@@ -47,6 +49,7 @@ impl Opts {
                 "addr" => o.addr = false,
                 "peep" => o.peep = false,
                 "early" => o.early = false,
+                "ranges" => o.ranges = false,
                 _ => {}
             }
         }
@@ -102,6 +105,9 @@ fn simplify(f: &mut Func, o: &Opts) {
             break;
         }
         cleanup(f);
+    }
+    if o.ranges && ranges(f) && o.consts {
+        propagate(f, o.consts, o.copies);
     }
     if o.strength {
         strength(f);
@@ -301,6 +307,10 @@ fn eval_bin(op: BinOp, x: i64, y: i64) -> Option<i64> {
         BinOp::Rem if y != 0 => x.wrapping_rem(y),
         BinOp::MulH => ((x as i128 * y as i128) >> 64) as i64,
         BinOp::Set(cc) => cc.eval(x, y) as i64,
+        // A checked operation on constants that overflows stays, and stops the program.
+        BinOp::AddO(_) => x.checked_add(y)?,
+        BinOp::SubO(_) => x.checked_sub(y)?,
+        BinOp::MulO(_) => x.checked_mul(y)?,
         _ => return None,
     })
 }
@@ -321,7 +331,7 @@ fn fold(i: &mut Inst) -> Fold {
             if let (Val::I(_), Val::V(_)) = (*a, *b) {
                 // Constants go to the right, where the machine takes immediates.
                 match op {
-                    BinOp::Add | BinOp::Mul | BinOp::And | BinOp::Or | BinOp::Xor => {
+                    BinOp::Add | BinOp::Mul | BinOp::And | BinOp::Or | BinOp::Xor | BinOp::AddO(_) | BinOp::MulO(_) => {
                         std::mem::swap(a, b);
                         res = Fold::Changed;
                     }
@@ -350,6 +360,19 @@ fn fold(i: &mut Inst) -> Fold {
                     }
                     (BinOp::Sub, c) if c != i64::MIN => {
                         *op = BinOp::Add;
+                        *b = Val::I(-c);
+                        res = Fold::Changed;
+                    }
+                    (BinOp::AddO(_) | BinOp::SubO(_), 0) | (BinOp::MulO(_), 1) => {
+                        *i = Inst::Mov(*d, *a);
+                        res = Fold::Changed;
+                    }
+                    (BinOp::MulO(_), 0) => {
+                        *i = Inst::Mov(*d, Val::I(0));
+                        res = Fold::Changed;
+                    }
+                    (BinOp::SubO(p), c) if c != i64::MIN => {
+                        *op = BinOp::AddO(p);
                         *b = Val::I(-c);
                         res = Fold::Changed;
                     }
@@ -891,6 +914,432 @@ pub fn fuse(f: &mut Func) -> bool {
     changed
 }
 
+// ---- overflow checks that the values prove unnecessary ----
+
+/// The values a register may hold, both ends included.
+#[derive(Clone, Copy, PartialEq, Debug)]
+pub struct Rng {
+    pub lo: i64,
+    pub hi: i64,
+}
+
+const FULL: Rng = Rng { lo: i64::MIN, hi: i64::MAX };
+
+impl Rng {
+    fn of(lo: i128, hi: i128) -> Option<Rng> {
+        if lo >= i64::MIN as i128 && hi <= i64::MAX as i128 {
+            Some(Rng { lo: lo as i64, hi: hi as i64 })
+        } else {
+            None
+        }
+    }
+    fn union(self, o: Rng) -> Rng {
+        Rng { lo: self.lo.min(o.lo), hi: self.hi.max(o.hi) }
+    }
+    fn meet(self, o: Rng) -> Rng {
+        // An empty meet means the code cannot run: any answer is right.
+        let lo = self.lo.max(o.lo);
+        Rng { lo, hi: self.hi.min(o.hi).max(lo) }
+    }
+}
+
+/// Exact bounds of `a op b` for + - *, which may not fit in 64 bits.
+fn arith_bounds(op: BinOp, a: Rng, b: Rng) -> (i128, i128) {
+    let (al, ah, bl, bh) = (a.lo as i128, a.hi as i128, b.lo as i128, b.hi as i128);
+    match op {
+        BinOp::Add => (al + bl, ah + bh),
+        BinOp::Sub => (al - bh, ah - bl),
+        _ => {
+            let p = [al * bl, al * bh, ah * bl, ah * bh];
+            (*p.iter().min().unwrap(), *p.iter().max().unwrap())
+        }
+    }
+}
+
+struct Ranges<'f> {
+    f: &'f Func,
+    preds: Vec<Vec<usize>>,
+    idom: Vec<usize>,
+    /// Where each register is written: (block, index); parameters at (0, -1).
+    defs: Vec<Vec<(usize, i64)>>,
+    /// Range of each register from its writes alone, valid everywhere.
+    base: Vec<Option<Rng>>,
+    busy: Vec<bool>,
+    /// Work left for the path searches, so that huge functions stay fast to compile.
+    budget: usize,
+    /// Nesting of `at` and `base_of`, kept small for the compiler's own stack.
+    depth: u32,
+}
+
+impl<'f> Ranges<'f> {
+    fn val(&mut self, v: Val) -> Rng {
+        match v {
+            Val::I(c) => Rng { lo: c, hi: c },
+            Val::V(x) => self.base_of(x),
+        }
+    }
+
+    fn base_of(&mut self, x: V) -> Rng {
+        if let Some(r) = self.base[x as usize] {
+            return r;
+        }
+        if self.busy[x as usize] {
+            return FULL;
+        }
+        self.busy[x as usize] = true;
+        let defs = self.defs[x as usize].clone();
+        // A register that only grows from its other writes by checked additions of a
+        // constant (a loop counter) keeps the lowest of them as lower bound, and the
+        // reverse for one that only shrinks.
+        let mut up = false;
+        let mut down = false;
+        let mut r: Option<Rng> = None;
+        for (b, k) in defs {
+            if k < 0 {
+                r = Some(FULL);
+                break;
+            }
+            let f = self.f;
+            let inst = &f.blocks[b].insts[k as usize];
+            let k = k as usize;
+            if let Inst::Bin(BinOp::AddO(_), _, Val::V(s), Val::I(c)) = inst {
+                if *s == x {
+                    if *c >= 0 {
+                        up = true;
+                    } else {
+                        down = true;
+                    }
+                    continue;
+                }
+            }
+            let one = self.eval(inst, b, k);
+            r = Some(r.map_or(one, |r| r.union(one)));
+        }
+        let mut r = r.unwrap_or(FULL);
+        if up && down {
+            r = FULL;
+        } else if up {
+            r.hi = i64::MAX;
+        } else if down {
+            r.lo = i64::MIN;
+        }
+        self.busy[x as usize] = false;
+        self.base[x as usize] = Some(r);
+        r
+    }
+
+    /// Range of the result of instruction `k` of block `b` from the ranges of its operands
+    /// there.
+    fn eval(&mut self, inst: &Inst, b: usize, k: usize) -> Rng {
+        match inst {
+            Inst::Mov(_, v) => self.at(*v, b, k),
+            Inst::Load(_, _, Sz::B1) => Rng { lo: 0, hi: 255 },
+            Inst::Load(_, _, Sz::Len) => Rng { lo: 0, hi: 1 << 48 },
+            Inst::Load(_, _, Sz::D4) | Inst::Un(UnOp::Sext32, ..) => Rng { lo: i32::MIN as i64, hi: i32::MAX as i64 },
+            Inst::Un(UnOp::Not, _, a) => {
+                let a = self.at(*a, b, k);
+                if a.lo >= 0 && a.hi <= 1 {
+                    Rng { lo: 0, hi: 1 }
+                } else {
+                    FULL
+                }
+            }
+            Inst::Un(UnOp::Neg, _, a) => {
+                let a = self.at(*a, b, k);
+                if a.lo > i64::MIN {
+                    Rng { lo: -a.hi, hi: -a.lo }
+                } else {
+                    FULL
+                }
+            }
+            Inst::Bin(op, _, x, y) => {
+                let (ra, rb) = (self.at(*x, b, k), self.at(*y, b, k));
+                let konst = if rb.lo == rb.hi { Some(rb.lo) } else { None };
+                match *op {
+                    BinOp::Add | BinOp::Sub | BinOp::Mul => {
+                        let (lo, hi) = arith_bounds(*op, ra, rb);
+                        Rng::of(lo, hi).unwrap_or(FULL)
+                    }
+                    // A checked result that would not fit stops the program.
+                    BinOp::AddO(_) | BinOp::SubO(_) | BinOp::MulO(_) => {
+                        let (lo, hi) = arith_bounds(op.checked().unwrap().0, ra, rb);
+                        Rng { lo: lo.max(i64::MIN as i128) as i64, hi: hi.min(i64::MAX as i128) as i64 }
+                    }
+                    BinOp::And => {
+                        if ra.lo >= 0 && rb.lo >= 0 {
+                            Rng { lo: 0, hi: ra.hi.min(rb.hi) }
+                        } else if ra.lo >= 0 {
+                            Rng { lo: 0, hi: ra.hi }
+                        } else if rb.lo >= 0 {
+                            Rng { lo: 0, hi: rb.hi }
+                        } else {
+                            FULL
+                        }
+                    }
+                    BinOp::Or | BinOp::Xor if ra.lo >= 0 && rb.lo >= 0 => {
+                        let m = ra.hi.max(rb.hi) as u64;
+                        let top = if m == 0 { 0 } else { u64::MAX >> m.leading_zeros() };
+                        Rng { lo: 0, hi: top as i64 }
+                    }
+                    BinOp::Shr => match konst {
+                        Some(k) if (1..=63).contains(&k) => {
+                            if ra.lo >= 0 {
+                                Rng { lo: ra.lo >> k, hi: ra.hi >> k }
+                            } else {
+                                Rng { lo: 0, hi: (u64::MAX >> k) as i64 }
+                            }
+                        }
+                        _ => FULL,
+                    },
+                    BinOp::Sar => match konst {
+                        Some(k) if (0..=63).contains(&k) => Rng { lo: ra.lo >> k, hi: ra.hi >> k },
+                        _ => FULL,
+                    },
+                    BinOp::Shl => match konst {
+                        Some(k) if (0..=62).contains(&k) => Rng::of((ra.lo as i128) << k, (ra.hi as i128) << k).unwrap_or(FULL),
+                        _ => FULL,
+                    },
+                    BinOp::Div => match konst {
+                        Some(c) if c > 0 => Rng { lo: ra.lo / c, hi: ra.hi / c },
+                        _ => FULL,
+                    },
+                    BinOp::Rem => match konst {
+                        Some(c) if c != 0 && c != i64::MIN => {
+                            let m = c.abs() - 1;
+                            if ra.lo >= 0 {
+                                Rng { lo: 0, hi: m.min(ra.hi) }
+                            } else if ra.hi <= 0 {
+                                Rng { lo: -m, hi: 0 }
+                            } else {
+                                Rng { lo: -m, hi: m }
+                            }
+                        }
+                        _ => FULL,
+                    },
+                    BinOp::Set(_) | BinOp::FSet(_) => Rng { lo: 0, hi: 1 },
+                    BinOp::Rol32 => Rng { lo: 0, hi: u32::MAX as i64 },
+                    _ => FULL,
+                }
+            }
+            _ => FULL,
+        }
+    }
+
+    fn writes(&self, x: V, b: usize) -> bool {
+        self.defs[x as usize].iter().any(|d| d.0 == b && d.1 >= 0)
+    }
+
+    /// True when no write of `x` lies on a path from the entry of `t` to instruction `k` of
+    /// block `b` that does not enter `t` again: the value tested on the edge into `t` is
+    /// then still the value read there.
+    fn unchanged(&mut self, x: V, t: usize, b: usize, k: usize) -> bool {
+        if self.defs[x as usize].iter().any(|d| d.0 == b && d.1 >= 0 && (d.1 as usize) < k) {
+            return false;
+        }
+        if t == b {
+            return true;
+        }
+        let mut seen = vec![false; self.f.blocks.len()];
+        let mut work: Vec<usize> = self.preds[b].clone();
+        while let Some(q) = work.pop() {
+            if std::mem::replace(&mut seen[q], true) {
+                continue;
+            }
+            if self.budget == 0 {
+                return false;
+            }
+            self.budget -= 1;
+            if self.writes(x, q) {
+                return false;
+            }
+            if q == t {
+                continue;
+            }
+            if q == 0 {
+                return false;
+            }
+            work.extend(self.preds[q].iter().copied());
+        }
+        true
+    }
+
+    /// Range of `v` where instruction `k` of block `b` reads it: what its writes allow,
+    /// narrowed by the tests on the way there.
+    fn at(&mut self, v: Val, b: usize, k: usize) -> Rng {
+        let Val::V(x) = v else { return self.val(v) };
+        if self.depth > 48 {
+            return FULL;
+        }
+        self.depth += 1;
+        let r = self.at_inner(x, b, k);
+        self.depth -= 1;
+        r
+    }
+
+    fn at_inner(&mut self, x: V, b: usize, k: usize) -> Rng {
+        let mut r = self.base_of(x);
+        let mut t = b;
+        for _ in 0..32 {
+            if self.preds[t].len() == 1 {
+                let p = self.preds[t][0];
+                if let Some(Inst::Br(cc, a, c, yes, no)) = self.f.blocks[p].insts.last() {
+                    let (cc, a, c, yes, no) = (*cc, *a, *c, *yes, *no);
+                    let fact = if yes == no {
+                        None
+                    } else {
+                        let cc = if yes == t { cc } else { cc.negate() };
+                        if a == Val::V(x) {
+                            Some((cc, c))
+                        } else if c == Val::V(x) {
+                            Some((cc.swap(), a))
+                        } else {
+                            None
+                        }
+                    };
+                    if let Some((cc, other)) = fact {
+                        if self.unchanged(x, t, b, k) {
+                            let o = self.val(other);
+                            let narrow = match cc {
+                                Cc::Lt if o.hi > i64::MIN => Rng { lo: i64::MIN, hi: o.hi - 1 },
+                                Cc::Le => Rng { lo: i64::MIN, hi: o.hi },
+                                Cc::Gt if o.lo < i64::MAX => Rng { lo: o.lo + 1, hi: i64::MAX },
+                                Cc::Ge => Rng { lo: o.lo, hi: i64::MAX },
+                                Cc::Eq => o,
+                                Cc::Ult if o.lo >= 0 && o.hi > 0 => Rng { lo: 0, hi: o.hi - 1 },
+                                Cc::Ule if o.lo >= 0 => Rng { lo: 0, hi: o.hi },
+                                _ => FULL,
+                            };
+                            r = r.meet(narrow);
+                        }
+                    }
+                }
+            }
+            if t == 0 || self.idom[t] == t {
+                break;
+            }
+            t = self.idom[t];
+        }
+        r
+    }
+}
+
+/// Immediate dominator of each reachable block (Cooper, Harvey and Kennedy). The entry is its
+/// own, and so is a block that cannot be reached.
+fn dominators(f: &Func, preds: &[Vec<usize>]) -> Vec<usize> {
+    let n = f.blocks.len();
+    let mut order = Vec::with_capacity(n);
+    let mut seen = vec![false; n];
+    let mut stack = vec![(0usize, 0usize)];
+    seen[0] = true;
+    while let Some((b, i)) = stack.pop() {
+        let mut succs = Vec::new();
+        f.blocks[b].insts.last().unwrap().succs(&mut |t| succs.push(t));
+        if i < succs.len() {
+            stack.push((b, i + 1));
+            let t = succs[i];
+            if !seen[t] {
+                seen[t] = true;
+                stack.push((t, 0));
+            }
+        } else {
+            order.push(b);
+        }
+    }
+    order.reverse();
+    let mut rpo = vec![usize::MAX; n];
+    for (i, b) in order.iter().enumerate() {
+        rpo[*b] = i;
+    }
+    let mut idom = vec![usize::MAX; n];
+    idom[0] = 0;
+    let mut changed = true;
+    while changed {
+        changed = false;
+        for &b in order.iter().skip(1) {
+            let mut new = usize::MAX;
+            for &p in &preds[b] {
+                if idom[p] == usize::MAX {
+                    continue;
+                }
+                if new == usize::MAX {
+                    new = p;
+                    continue;
+                }
+                let (mut x, mut y) = (p, new);
+                while x != y {
+                    while rpo[x] > rpo[y] {
+                        x = idom[x];
+                    }
+                    while rpo[y] > rpo[x] {
+                        y = idom[y];
+                    }
+                }
+                new = x;
+            }
+            if new != usize::MAX && idom[b] != new {
+                idom[b] = new;
+                changed = true;
+            }
+        }
+    }
+    for (b, d) in idom.iter_mut().enumerate() {
+        if *d == usize::MAX {
+            *d = b;
+        }
+    }
+    idom
+}
+
+/// Turns checked `+ - *` into plain ones where the operands cannot make the result overflow:
+/// constants, values that come from bytes, masks, shifts and remainders, loop counters, and
+/// values bounded by the test of the loop or `if` they sit under, such as `i + 1` below
+/// `while i < n`.
+pub fn ranges(f: &mut Func) -> bool {
+    if !f.blocks.iter().any(|b| b.insts.iter().any(|i| matches!(i, Inst::Bin(op, ..) if op.checked().is_some()))) {
+        return false;
+    }
+    let n = f.blocks.len();
+    let mut preds = vec![Vec::new(); n];
+    for (b, blk) in f.blocks.iter().enumerate() {
+        blk.insts.last().unwrap().succs(&mut |t| preds[t].push(b));
+    }
+    let idom = dominators(f, &preds);
+    let mut defs = vec![Vec::new(); f.nv as usize];
+    for p in &f.params {
+        defs[*p as usize].push((0, -1));
+    }
+    for (b, blk) in f.blocks.iter().enumerate() {
+        for (k, inst) in blk.insts.iter().enumerate() {
+            let (d, e) = inst.defs();
+            for d in [d, e].into_iter().flatten() {
+                defs[d as usize].push((b, k as i64));
+            }
+        }
+    }
+    let nv = f.nv as usize;
+    let mut plain = Vec::new();
+    {
+        let mut rs = Ranges { f, preds, idom, defs, base: vec![None; nv], busy: vec![false; nv], budget: 200_000, depth: 0 };
+        for b in 0..n {
+            for k in 0..rs.f.blocks[b].insts.len() {
+                let Inst::Bin(op, _, a, c) = rs.f.blocks[b].insts[k] else { continue };
+                let Some((p, _)) = op.checked() else { continue };
+                let (ra, rc) = (rs.at(a, b, k), rs.at(c, b, k));
+                let (lo, hi) = arith_bounds(p, ra, rc);
+                if Rng::of(lo, hi).is_some() {
+                    plain.push((b, k, p));
+                }
+            }
+        }
+    }
+    for (b, k, p) in &plain {
+        if let Inst::Bin(op, ..) = &mut f.blocks[*b].insts[*k] {
+            *op = *p;
+        }
+    }
+    !plain.is_empty()
+}
+
 // ---- inlining ----
 
 /// Replaces calls to small finished functions by a copy of their body. The callee's registers
@@ -968,6 +1417,44 @@ mod tests {
 
     fn func(params: Vec<V>, nv: u32, blocks: Vec<Vec<Inst>>) -> Func {
         Func { name: "t".into(), params, nv, blocks: blocks.into_iter().map(|insts| Block { insts, depth: 0, cold: false }).collect() }
+    }
+
+    #[test]
+    fn overflow_checks_go_where_the_values_fit() {
+        // i = 0; while i < n { i = i + 1; x = b * 3; y = n + 1 }, with b a byte and n a parameter.
+        let mut f = func(
+            vec![0],
+            5,
+            vec![
+                vec![Inst::Mov(1, Val::I(0)), Inst::Jmp(2)],
+                vec![
+                    Inst::Bin(BinOp::AddO(0), 1, Val::V(1), Val::I(1)),
+                    Inst::Load(2, Mem::at(Val::V(0), 0), Sz::B1),
+                    Inst::Bin(BinOp::MulO(0), 3, Val::V(2), Val::I(3)),
+                    Inst::Bin(BinOp::AddO(0), 4, Val::V(0), Val::I(1)),
+                    Inst::Jmp(2),
+                ],
+                vec![Inst::Br(Cc::Lt, Val::V(1), Val::V(0), 1, 3)],
+                vec![Inst::Ret(None, None)],
+            ],
+        );
+        assert!(ranges(&mut f));
+        let ops: Vec<BinOp> = f.blocks[1].insts.iter().filter_map(|i| if let Inst::Bin(op, ..) = i { Some(*op) } else { None }).collect();
+        assert_eq!(ops, vec![BinOp::Add, BinOp::Mul, BinOp::AddO(0)]);
+        // A second write of i inside the loop, after the test, keeps the check.
+        let mut g = func(
+            vec![0],
+            2,
+            vec![
+                vec![Inst::Mov(1, Val::I(0)), Inst::Jmp(2)],
+                vec![Inst::Mov(1, Val::V(0)), Inst::Bin(BinOp::AddO(0), 1, Val::V(1), Val::I(1)), Inst::Jmp(2)],
+                vec![Inst::Br(Cc::Lt, Val::V(1), Val::V(0), 1, 3)],
+                vec![Inst::Ret(None, None)],
+            ],
+        );
+        assert!(!ranges(&mut g));
+        assert_eq!(eval_bin(BinOp::AddO(0), i64::MAX, 1), None);
+        assert_eq!(eval_bin(BinOp::MulO(0), 1 << 31, 1 << 31), Some(1 << 62));
     }
 
     #[test]

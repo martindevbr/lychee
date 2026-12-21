@@ -1,0 +1,86 @@
+// Runtime errors: what a program prints when it stops. The tests run this file's own
+// executable again with an argument that picks the error, and read its stderr.
+
+fn big() int {
+	return 9223372036854775807
+}
+
+fn small() int {
+	return 0 - big() - 1
+}
+
+fn crash(what str) {
+	x := big()
+	if what == "add" { println(x + 1) }
+	if what == "sub" { println(small() - 1) }
+	if what == "mul" { println(x * 2) }
+	if what == "neg" { println(-small()) }
+	if what == "inc" {
+		y := x
+		y += 1
+		println(y)
+	}
+	if what == "float" { println(int(float(x) * 4.0)) }
+	if what == "shift" { println(1 << (x - 9223372036854775700)) }
+}
+
+test "child process" {
+	a := args()
+	if len(a) == 1 {
+		crash(a[0])
+		exit(0)
+	}
+}
+
+// The first line of what the child printed to stderr, and its exit code.
+fn stop(what str) !str {
+	r := run("\"${exe_path()}\" ${what}")?
+	assert r.code == 2
+	return trim(split(replace(r.err, "\r", ""), "\n")[0])
+}
+
+test "integer overflow stops the program with its line" {
+	assert stop("add")? == "trap: integer overflow at tests/errors.lych:14"
+	assert stop("sub")? == "trap: integer overflow at tests/errors.lych:15"
+	assert stop("mul")? == "trap: integer overflow at tests/errors.lych:16"
+	assert stop("neg")? == "trap: integer overflow at tests/errors.lych:17"
+	assert stop("inc")? == "trap: integer overflow at tests/errors.lych:20"
+	assert stop("float")? == "trap: integer overflow at tests/errors.lych:23"
+	assert stop("shift")? == "trap: shift count out of range at tests/errors.lych:24"
+}
+
+test "wrapping arithmetic" {
+	x := big()
+	assert wrapping_add(x, 1) == small()
+	assert wrapping_sub(small(), 1) == x
+	assert wrapping_mul(x, 2) == -2
+	assert wrapping_mul(1099511628211, 1099511628211) == 956575116354345
+	assert x - 1 + 1 == x
+	assert small() + 1 - 1 == small()
+}
+
+test "arithmetic near the limits that fits" {
+	x := big()
+	assert x - x == 0
+	assert small() + x == -1
+	assert -x == small() + 1
+	assert x / -1 == small() + 1
+	assert int(9.0e18) == 9000000000000000000
+	assert 1 << 62 == 4611686018427387904
+	n := 0
+	for i in 0..10 { n += i * 1000000000000000 }
+	assert n == 45000000000000000
+}
+
+test "parse_int refuses numbers out of range" {
+	assert parse_int("9223372036854775807")? == big()
+	assert parse_int("-9223372036854775808")? == small()
+	assert parse_error("9223372036854775808") == "number out of range: '9223372036854775808'"
+	assert parse_error("-9223372036854775809") == "number out of range: '-9223372036854775809'"
+	assert starts_with(parse_error("123456789012345678901234567890"), "number out of range")
+}
+
+fn parse_error(s str) str {
+	parse_int(s) catch e { return e }
+	return ""
+}

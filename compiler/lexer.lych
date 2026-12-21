@@ -308,7 +308,7 @@ fn px_lex_number(lx PxLexer, line int, col int) ! {
 				lx.col += lx.i - start
 				fail px_lex_fail(lx, line, col, "integer literal does not fit in 64 bits", "")
 			}
-			u = u * 16 + px_hex(c)
+			u = wrapping_add(wrapping_mul(u, 16), px_hex(c))
 		}
 		lx.col += lx.i - start
 		px_push(lx, PxTok{kind: TK_INT, text: src[start..lx.i], val: u, line: line, col: col})

@@ -130,6 +130,11 @@ fn __rawfree(p int) {
 // that already exists. The compiler relies on it (`mutator` in src/lower.rs) to keep the
 // length and the buffer of a `for` loop in registers when the body can reach none of them.
 
+// Address of word i of the block at p.
+fn __word(p int, i int) int {
+	return p + i * 8
+}
+
 // Address of the elements of the list or string at p.
 fn __buf(p int) int {
 	return __ld(p + 16)
@@ -222,6 +227,26 @@ fn exit(code int) {
 	__os_exit(code)
 }
 
+// + - * on int stop the program on overflow. These wrap around instead, for hashes,
+// random numbers and checksums.
+fn wrapping_add(a int, b int) int {
+	return __wadd(a, b)
+}
+
+fn wrapping_sub(a int, b int) int {
+	return __wsub(a, b)
+}
+
+fn wrapping_mul(a int, b int) int {
+	return __wmul(a, b)
+}
+
+// LYCHEE_OVF=log builds call this at each overflow instead of stopping.
+fn __ovf_note(where str) {
+	__eprint("overflow at ${where}
+")
+}
+
 fn __trap(msg str, where str) {
 	__eprint("trap: ${msg} at ${where}\n")
 	__os_exit(2)
@@ -231,6 +256,8 @@ fn __trap(msg str, where str) {
 // The capacity is whatever the block has room for, so a short list never needs a buffer.
 fn __mk(n int, es int, where str, tid int) int {
 	if n < 0 { __trap("negative length", where) }
+	// The arithmetic of __ functions is not checked: keep the size far from overflow.
+	if n > 1 << 44 { __trap("length too large", where) }
 	p := __alloc(24 + n * es + 1)
 	room := __ld(p - 16) - 40
 	if es == 8 { room = room >> 3 } else { room -= 1 }
@@ -594,15 +621,18 @@ fn parse_int(s str) !int {
 		i = 1
 	}
 	if i == n { fail "not a number: '${s}'" }
+	// Built as a negative number, which reaches the smallest int too.
 	v := 0
 	while i < n {
 		c := s[i]
 		if c < 48 || c > 57 { fail "not a number: '${s}'" }
-		v = v * 10 + (c - 48)
+		if v < (-9223372036854775807 - 1 + (c - 48)) / 10 { fail "number out of range: '${s}'" }
+		v = v * 10 - (c - 48)
 		i += 1
 	}
-	if neg { return 0 - v }
-	return v
+	if neg { return v }
+	if v == -9223372036854775807 - 1 { fail "number out of range: '${s}'" }
+	return 0 - v
 }
 
 // Sorts in place, ascending.
@@ -706,23 +736,23 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 	if __wide(xs) == 1 {
 		__copy(pa, xb, n * 8)
 	} else {
-		for i in 0..n { __st(pa + i * 8, i) }
+		for i in 0..n { __st(__word(pa, i), i) }
 	}
 	lo := 0
 	while lo < n {
 		hi := min(lo + 16, n)
 		for i in lo..hi {
 			v := ks[i]
-			w := __ld(ka + i * 8)
-			pw := __ld(pa + i * 8)
+			w := __ld(__word(ka, i))
+			pw := __ld(__word(pa, i))
 			j := i
 			while j > lo && v < ks[j - 1] {
-				__st(ka + j * 8, __ld(ka + (j - 1) * 8))
-				__st(pa + j * 8, __ld(pa + (j - 1) * 8))
+				__st(__word(ka, j), __ld(__word(ka, j - 1)))
+				__st(__word(pa, j), __ld(__word(pa, j - 1)))
 				j -= 1
 			}
-			__st(ka + j * 8, w)
-			__st(pa + j * 8, pw)
+			__st(__word(ka, j), w)
+			__st(__word(pa, j), pw)
 		}
 		lo = hi
 	}
@@ -739,23 +769,23 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 			k := lo
 			while a < mid && b < hi {
 				if src[b] < src[a] {
-					__st(kb + k * 8, __ld(ka + b * 8))
-					__st(pb + k * 8, __ld(pa + b * 8))
+					__st(__word(kb, k), __ld(__word(ka, b)))
+					__st(__word(pb, k), __ld(__word(pa, b)))
 					b += 1
 				} else {
-					__st(kb + k * 8, __ld(ka + a * 8))
-					__st(pb + k * 8, __ld(pa + a * 8))
+					__st(__word(kb, k), __ld(__word(ka, a)))
+					__st(__word(pb, k), __ld(__word(pa, a)))
 					a += 1
 				}
 				k += 1
 			}
 			if a < mid {
-				__copy(kb + k * 8, ka + a * 8, (mid - a) * 8)
-				__copy(pb + k * 8, pa + a * 8, (mid - a) * 8)
+				__copy(__word(kb, k), __word(ka, a), (mid - a) * 8)
+				__copy(__word(pb, k), __word(pa, a), (mid - a) * 8)
 			}
 			if b < hi {
-				__copy(kb + k * 8, ka + b * 8, (hi - b) * 8)
-				__copy(pb + k * 8, pa + b * 8, (hi - b) * 8)
+				__copy(__word(kb, k), __word(ka, b), (hi - b) * 8)
+				__copy(__word(pb, k), __word(pa, b), (hi - b) * 8)
 			}
 			lo = hi
 		}
@@ -774,7 +804,7 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 		__copy(xb, pa, n * 8)
 	} else {
 		old := xs[..]
-		for i in 0..n { xs[i] = old[__ld(pa + i * 8)] }
+		for i in 0..n { xs[i] = old[__ld(__word(pa, i))] }
 	}
 	__rawfree(pa)
 	__rawfree(pb)
@@ -856,11 +886,11 @@ fn __map_new(kind int, valref int) int {
 
 fn __map_hash(kind int, k int) int {
 	if kind == 0 {
-		x := k * -7046029254386353131
+		x := __wmul(k, -7046029254386353131)
 		return x ^ (x >> 29)
 	}
 	h := -3750763034362895579
-	for c in __as_str(k) { h = (h ^ c) * 1099511628211 }
+	for c in __as_str(k) { h = __wmul(h ^ c, 1099511628211) }
 	return h ^ (h >> 29)
 }
 
@@ -876,7 +906,7 @@ fn __map_slot(m int, k int) int {
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
 	keys := __ld(m + 8)
-	x := k * -7046029254386353131
+	x := __wmul(k, -7046029254386353131)
 	i := (x ^ (x >> 29)) & mask
 	while true {
 		e := __ld(tab + i * 8)
@@ -1282,7 +1312,7 @@ fn sleep(ms int) {
 // A pseudo-random int from 0 to n-1. Not for cryptography.
 fn random(n int) int {
 	if n <= 0 { return 0 }
-	if __seed == 0 { __seed = (__os_ticks() + unix_time()) * 6364136223846793005 + 1442695040888963407 }
+	if __seed == 0 { __seed = __wadd(__wmul(__os_ticks() + unix_time(), 6364136223846793005), 1442695040888963407) }
 	x := __seed
 	x = x ^ (x << 13)
 	x = x ^ ((x >> 7) & 0x01FFFFFFFFFFFFFF)
@@ -1898,7 +1928,7 @@ fn __thread_run(t int) {
 	__tty = __ld(t + 48)
 	__sp0 = __ld(t + 56)
 	__proc = __ld(t + 64)
-	__seed = (t + __os_ticks()) * 6364136223846793005 + 1442695040888963407
+	__seed = __wadd(__wmul(t + __os_ticks(), 6364136223846793005), 1442695040888963407)
 	kind := __ld(t + 8)
 	arg := 0
 	if kind & 1 != 0 {

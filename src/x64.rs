@@ -341,6 +341,11 @@ struct Gen {
     global_off: Vec<usize>,
     trap: usize,
     free: usize,
+    /// Static string "integer overflow", the message of the checked operations.
+    ovf_msg: usize,
+    /// `LYCHEE_OVF=log`: an overflow prints its place and the program goes on with the
+    /// wrapped result, to find every place in a program that relies on wrapping.
+    ovf_log: Option<usize>,
     /// Whether functions may return ahead of their prologue.
     early: bool,
     /// Linux: globals through the FS base. Windows: through a TLS slot.
@@ -349,7 +354,8 @@ struct Gen {
 
 pub fn generate(prog: &Program, linux: bool) -> Output {
     let opts = opt::Opts::from_env();
-    let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default(), resizes: Vec::new() };
+    let ovf = std::env::var("LYCHEE_OVF").map_or(true, |v| v != "0");
+    let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default(), resizes: Vec::new(), ovf };
     for (i, f) in prog.funcs.iter().enumerate() {
         cx.index.insert(&f.name, i);
     }
@@ -370,6 +376,8 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
         global_off: Vec::new(),
         trap: cx.index["__trap"],
         free: cx.index["__free"],
+        ovf_msg: 0,
+        ovf_log: if std::env::var("LYCHEE_OVF").map_or(false, |v| v == "log") { cx.index.get("__ovf_note").copied() } else { None },
         linux,
     };
     let mut imports = Vec::new();
@@ -455,6 +463,7 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
     for (i, f) in prog.funcs.iter().enumerate() {
         funcs.push(if live[i] && f.ext.is_none() { Some(lower::lower(&mut cx, f)) } else { None });
     }
+    g.ovf_msg = cx.statics.str(b"integer overflow");
     for f in funcs.iter().flatten() {
         if wanted(&f.name) {
             eprintln!("; lowered\n{}", ir::dump(f, &name_of));
@@ -491,6 +500,10 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
                         }
                     }
                     Inst::TrapIf(..) => work.push(g.trap),
+                    Inst::Bin(op, ..) if op.checked().is_some() => {
+                        work.push(g.trap);
+                        work.extend(g.ovf_log);
+                    }
                     Inst::Release(..) => work.push(g.free),
                     _ => {}
                 }
@@ -682,6 +695,8 @@ enum Stub {
     /// Frees the object in `reg`, keeping the caller-saved registers in `saved`.
     Release { entry: u32, back: u32, reg: u8, saved: u16 },
     Trap { entry: u32, msg: usize, place: usize },
+    /// `LYCHEE_OVF=log`: reports an overflow and goes back.
+    Note { entry: u32, back: u32, place: usize },
 }
 
 struct Emit<'e> {
@@ -908,10 +923,10 @@ impl<'e> Emit<'e> {
             },
         };
         match next {
-            Inst::Bin(op @ (BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor), d, a, b) => {
+            Inst::Bin(op @ (BinOp::Add | BinOp::Sub | BinOp::And | BinOp::Or | BinOp::Xor | BinOp::AddO(_) | BinOp::SubO(_)), d, a, b) => {
                 let a = if *b == Val::V(t) {
                     *a
-                } else if *a == Val::V(t) && *op != BinOp::Sub {
+                } else if *a == Val::V(t) && !matches!(op, BinOp::Sub | BinOp::SubO(_)) {
                     *b
                 } else {
                     return false;
@@ -1056,6 +1071,7 @@ impl<'e> Emit<'e> {
                         }
                     }
                     Inst::Release(..) | Inst::TrapIf(..) => calls = true,
+                    Inst::Bin(op, ..) if op.checked().is_some() => calls = true,
                     _ => {}
                 }
             }
@@ -1148,7 +1164,7 @@ impl<'e> Emit<'e> {
             while k < b.insts.len() {
                 let inst = &b.insts[k];
                 match inst {
-                    Inst::Load(t, m, Sz::Q8) if k + 1 < b.insts.len() && self.fusable(*t, m, &b.insts[k + 1]) => self.pending = Some((*t, *m)),
+                    Inst::Load(t, m, Sz::Q8 | Sz::Len) if k + 1 < b.insts.len() && self.fusable(*t, m, &b.insts[k + 1]) => self.pending = Some((*t, *m)),
                     _ => self.inst(inst, regalloc::pos_of(index), next),
                 }
                 k += 1;
@@ -1171,6 +1187,21 @@ impl<'e> Emit<'e> {
                     if regs.len() % 2 == 1 {
                         self.a.alu_i(0, RSP, 8);
                     }
+                    for r in regs.iter().rev() {
+                        self.a.pop(*r);
+                    }
+                    self.a.jmp(back);
+                }
+                Stub::Note { entry, back, place } => {
+                    self.a.bind(entry);
+                    let regs = [RAX, RCX, RDX, R8, R9, R10, R11];
+                    for r in regs {
+                        self.a.push(r);
+                    }
+                    self.a.alu_i(5, RSP, 8);
+                    self.static_addr(RCX, place);
+                    self.call_fn(self.g.ovf_log.unwrap());
+                    self.a.alu_i(0, RSP, 8);
                     for r in regs.iter().rev() {
                         self.a.pop(*r);
                     }
@@ -1293,7 +1324,7 @@ impl<'e> Emit<'e> {
                 let (base, idx, disp) = self.mem(m);
                 let rd = self.dreg(*d, S0);
                 match sz {
-                    Sz::Q8 => self.a.rm(true, &[0x8B], rd, base, idx, disp),
+                    Sz::Q8 | Sz::Len => self.a.rm(true, &[0x8B], rd, base, idx, disp),
                     Sz::B1 => self.a.rm(false, &[0x0F, 0xB6], rd, base, idx, disp),
                     Sz::D4 => self.a.rm(true, &[0x63], rd, base, idx, disp),
                 }
@@ -1325,10 +1356,10 @@ impl<'e> Emit<'e> {
                     Some(self.src(*v, S1))
                 };
                 match (sz, reg) {
-                    (Sz::Q8, Some(r)) => self.a.rm(true, &[0x89], r, base, idx, disp),
+                    (Sz::Q8 | Sz::Len, Some(r)) => self.a.rm(true, &[0x89], r, base, idx, disp),
                     (Sz::D4, Some(r)) => self.a.rm(false, &[0x89], r, base, idx, disp),
                     (Sz::B1, Some(r)) => self.a.rmf(false, (4..8).contains(&r), &[0x88], r, base, idx, disp),
-                    (Sz::Q8, None) => {
+                    (Sz::Q8 | Sz::Len, None) => {
                         self.a.rm(true, &[0xC7], 0, base, idx, disp);
                         self.a.d32(imm.unwrap());
                     }
@@ -1434,15 +1465,7 @@ impl<'e> Emit<'e> {
                     }
                 }
                 self.cmp(*a, *b);
-                let entry = match self.traps.get(&(*msg, *place)) {
-                    Some(l) => *l,
-                    None => {
-                        let l = self.a.label();
-                        self.traps.insert((*msg, *place), l);
-                        self.stubs.push(Stub::Trap { entry: l, msg: *msg, place: *place });
-                        l
-                    }
-                };
+                let entry = self.trap_entry(*msg, *place);
                 self.a.jcc(*cc, entry);
             }
             Inst::Copy(d, s, n) => {
@@ -1505,6 +1528,84 @@ impl<'e> Emit<'e> {
         }
     }
 
+    /// The label of the stub that stops the program with this message and place, shared by
+    /// every check of the function that has both.
+    fn trap_entry(&mut self, msg: usize, place: usize) -> u32 {
+        if let Some(l) = self.traps.get(&(msg, place)) {
+            return *l;
+        }
+        let l = self.a.label();
+        self.traps.insert((msg, place), l);
+        self.stubs.push(Stub::Trap { entry: l, msg, place });
+        l
+    }
+
+    /// `jo` to the overflow stub of the place.
+    fn jo(&mut self, place: usize) {
+        if self.g.ovf_log.is_some() {
+            let (entry, back) = (self.a.label(), self.a.label());
+            self.a.jump(&[0x0F, 0x80], 0x70, entry);
+            self.a.bind(back);
+            self.stubs.push(Stub::Note { entry, back, place });
+            return;
+        }
+        let entry = self.trap_entry(self.g.ovf_msg, place);
+        self.a.jump(&[0x0F, 0x80], 0x70, entry);
+    }
+
+    /// `+ - *` that stop the program when the signed result does not fit. The result is
+    /// computed with instructions that set the overflow flag (no `lea`, no `neg`), then `jo`.
+    fn checked(&mut self, op: BinOp, place: usize, d: V, a: Val, b: Val) {
+        let commutes = op != BinOp::Sub;
+        let (a, b) = if commutes && matches!(a, Val::I(_)) { (b, a) } else { (a, b) };
+        let ra = self.src(a, S0);
+        let rd = self.dreg(d, S0);
+        let imm = match b {
+            Val::I(c) if fits32(c) && c != i32::MIN as i64 => Some(c as i32),
+            _ => None,
+        };
+        // The register the result is computed in, then moved to rd after the jump.
+        let mut w = rd;
+        if let Some(c) = imm {
+            match op {
+                BinOp::Mul => {
+                    self.a.rr(true, if (-128..=127).contains(&c) { &[0x6B] } else { &[0x69] }, rd, ra);
+                    if (-128..=127).contains(&c) {
+                        self.a.b(c as u8);
+                    } else {
+                        self.a.d32(c);
+                    }
+                }
+                _ => {
+                    self.a.mov_rr(rd, ra);
+                    self.a.alu_i(if op == BinOp::Add { 0 } else { 5 }, rd, c);
+                }
+            }
+        } else {
+            let rb = self.src(b, S1);
+            if rd == rb && rd != ra {
+                if commutes {
+                    self.a.rr(true, if op == BinOp::Mul { &[0x0F, 0xAF] } else { &[0x03] }, rd, ra);
+                } else {
+                    // d = a - d: work in the scratch register.
+                    w = S0;
+                    self.a.mov_rr(S0, ra);
+                    self.a.alu(0x29, S0, rb);
+                }
+            } else {
+                self.a.mov_rr(rd, ra);
+                if op == BinOp::Mul {
+                    self.a.rr(true, &[0x0F, 0xAF], rd, rb);
+                } else {
+                    self.a.alu(alu_op(op), rd, rb);
+                }
+            }
+        }
+        self.jo(place);
+        self.a.mov_rr(rd, w);
+        self.fin(d, rd);
+    }
+
     fn bin(&mut self, op: BinOp, d: V, a: Val, b: Val) {
         if let Some((t, m)) = self.pending.take() {
             // `d = a op [memory]`
@@ -1512,7 +1613,15 @@ impl<'e> Emit<'e> {
             let (ra, rd) = (self.reg_of(a).unwrap(), self.reg_of(Val::V(d)).unwrap());
             let (base, idx, disp) = self.mem(&m);
             self.a.mov_rr(rd, ra);
-            self.a.rm(true, &[alu_op(op) + 2], rd, base, idx, disp);
+            let plain = op.checked().map_or(op, |c| c.0);
+            self.a.rm(true, &[alu_op(plain) + 2], rd, base, idx, disp);
+            if let Some((_, place)) = op.checked() {
+                self.jo(place);
+            }
+            return;
+        }
+        if let Some((plain, place)) = op.checked() {
+            self.checked(plain, place, d, a, b);
             return;
         }
         match op {
@@ -1646,6 +1755,7 @@ impl<'e> Emit<'e> {
                 }
                 self.fin(d, if op == BinOp::Div { RAX } else { RDX });
             }
+            BinOp::AddO(_) | BinOp::SubO(_) | BinOp::MulO(_) => unreachable!(),
             BinOp::Set(cc) => {
                 self.cmp(a, b);
                 let rd = self.dreg(d, S0);

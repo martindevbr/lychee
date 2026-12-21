@@ -77,7 +77,7 @@ fn __sha512_k() []int {
 
 // Rotates a 64-bit value right by n (0 < n < 64).
 fn __rotr64(x int, n int) int {
-	return ((x >> n) & ((1 << (64 - n)) - 1)) | (x << (64 - n))
+	return ((x >> n) & __wsub(1 << (64 - n), 1)) | (x << (64 - n))
 }
 
 // One 128-byte block at address p into the state h.
@@ -88,7 +88,7 @@ fn __sha512_block(h []int, k []int, w []int, p int) {
 		y := w[t - 2]
 		s0 := __rotr64(x, 1) ^ __rotr64(x, 8) ^ ((x >> 7) & 0x01FFFFFFFFFFFFFF)
 		s1 := __rotr64(y, 19) ^ __rotr64(y, 61) ^ ((y >> 6) & 0x03FFFFFFFFFFFFFF)
-		w[t] = w[t - 16] + s0 + w[t - 7] + s1
+		w[t] = __wadd(__wadd(w[t - 16], s0), __wadd(w[t - 7], s1))
 	}
 	a := h[0]
 	b := h[1]
@@ -101,27 +101,27 @@ fn __sha512_block(h []int, k []int, w []int, p int) {
 	for t in 0..80 {
 		big1 := __rotr64(e, 14) ^ __rotr64(e, 18) ^ __rotr64(e, 41)
 		ch := (e & f) ^ ((e ^ -1) & g)
-		t1 := hh + big1 + ch + k[t] + w[t]
+		t1 := __wadd(__wadd(__wadd(hh, big1), __wadd(ch, k[t])), w[t])
 		big0 := __rotr64(a, 28) ^ __rotr64(a, 34) ^ __rotr64(a, 39)
 		maj := (a & b) ^ (a & c) ^ (b & c)
-		t2 := big0 + maj
+		t2 := __wadd(big0, maj)
 		hh = g
 		g = f
 		f = e
-		e = d + t1
+		e = __wadd(d, t1)
 		d = c
 		c = b
 		b = a
-		a = t1 + t2
+		a = __wadd(t1, t2)
 	}
-	h[0] += a
-	h[1] += b
-	h[2] += c
-	h[3] += d
-	h[4] += e
-	h[5] += f
-	h[6] += g
-	h[7] += hh
+	h[0] = __wadd(h[0], a)
+	h[1] = __wadd(h[1], b)
+	h[2] = __wadd(h[2], c)
+	h[3] = __wadd(h[3], d)
+	h[4] = __wadd(h[4], e)
+	h[5] = __wadd(h[5], f)
+	h[6] = __wadd(h[6], g)
+	h[7] = __wadd(h[7], hh)
 }
 
 fn __sha512_run(data []byte, h []int, outlen int) []byte {
@@ -1042,7 +1042,7 @@ struct Mont {
 fn __mont(n []int) Mont {
 	k := len(n)
 	x := 1
-	for i in 0..5 { x = (x * (2 - n[0] * x)) & 0xFFFFFFFF }
+	for i in 0..5 { x = __wmul(x, __wsub(2, __wmul(n[0], x))) & 0xFFFFFFFF }
 	r := make([]int, k)
 	r[0] = 1
 	for i in 0..64 * k {
@@ -1072,18 +1072,18 @@ fn __mont_mul(m Mont, a []int, b []int, out []int) {
 		bi := __ld(bp + i * 8)
 		c := 0
 		for j in 0..k {
-			s := __ld(tp + j * 8) + __ld(ap + j * 8) * bi + c
+			s := __wadd(__wadd(__ld(tp + j * 8), __wmul(__ld(ap + j * 8), bi)), c)
 			__st(tp + j * 8, s & 0xFFFFFFFF)
 			c = (s >> 32) & 0xFFFFFFFF
 		}
 		s := __ld(tp + k * 8) + c
 		__st(tp + k * 8, s & 0xFFFFFFFF)
 		__st(tp + k * 8 + 8, (s >> 32) & 0xFFFFFFFF)
-		q := (__ld(tp) * ninv) & 0xFFFFFFFF
-		s = __ld(tp) + q * __ld(np)
+		q := __wmul(__ld(tp), ninv) & 0xFFFFFFFF
+		s = __wadd(__ld(tp), __wmul(q, __ld(np)))
 		c = (s >> 32) & 0xFFFFFFFF
 		for j in 1..k {
-			s = __ld(tp + j * 8) + q * __ld(np + j * 8) + c
+			s = __wadd(__wadd(__ld(tp + j * 8), __wmul(q, __ld(np + j * 8))), c)
 			__st(tp + j * 8 - 8, s & 0xFFFFFFFF)
 			c = (s >> 32) & 0xFFFFFFFF
 		}
