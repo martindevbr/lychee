@@ -14,6 +14,10 @@ struct Regex {
 	ys []int
 	classes [][]bool
 	groups int
+	// The bytes a match can start with (256 entries), or empty when a match can be empty.
+	first []bool
+	// True when a match can only start at the start of the text.
+	anchored bool
 }
 
 struct Match {
@@ -444,6 +448,49 @@ fn __rx_comp(pr RxProg, node RxNode) ! {
 	}
 }
 
+// What the threads that start at instruction 0 wait for, following the empty moves: the
+// bytes they accept go into `first`. Returns 1 when the end of the program is reached
+// without a byte, plus 2 when some byte is waited for. `^` lets a thread pass only when
+// `bol` is set; `$` always does.
+fn __rx_start(pr RxProg, classes [][]bool, bol bool, first []bool) int {
+	seen := make([]bool, len(pr.ops))
+	stack := [0]
+	found := 0
+	while len(stack) > 0 {
+		last := len(stack) - 1
+		pc := stack[last]
+		remove(stack, last)
+		if seen[pc] { continue }
+		seen[pc] = true
+		op := pr.ops[pc]
+		if op == __RX_JMP {
+			append(stack, pr.xs[pc])
+		} else if op == __RX_SPLIT {
+			append(stack, pr.xs[pc])
+			append(stack, pr.ys[pc])
+		} else if op == __RX_SAVE || op == __RX_EOL || (op == __RX_BOL && bol) {
+			append(stack, pc + 1)
+		} else if op == __RX_MATCH {
+			found = found | 1
+		} else if op != __RX_BOL {
+			found = found | 2
+			if op == __RX_CHAR {
+				first[pr.xs[pc]] = true
+			} else if op == __RX_ANY {
+				for c in 0..256 {
+					if c != 10 { first[c] = true }
+				}
+			} else {
+				set := classes[pr.xs[pc]]
+				for c in 0..256 {
+					if set[c] { first[c] = true }
+				}
+			}
+		}
+	}
+	return found
+}
+
 // Compiles a pattern. Errors name the position in the pattern.
 fn regex_compile(pattern str) !Regex {
 	p := RxParse{pat: pattern, at: 0, groups: 0, classes: make([][]bool, 0)}
@@ -454,17 +501,23 @@ fn regex_compile(pattern str) !Regex {
 	__rx_comp(pr, node)?
 	__rx_add(pr, __RX_SAVE, 1, 0)
 	__rx_add(pr, __RX_MATCH, 0, 0)
-	return Regex{pattern: pattern, ops: pr.ops, xs: pr.xs, ys: pr.ys, classes: p.classes, groups: p.groups}
+	first := make([]bool, 256)
+	if __rx_start(pr, p.classes, true, first) & 1 != 0 { first = make([]bool, 0) }
+	anchored := __rx_start(pr, p.classes, false, make([]bool, 256)) == 0
+	return Regex{pattern: pattern, ops: pr.ops, xs: pr.xs, ys: pr.ys, classes: p.classes, groups: p.groups, first: first, anchored: anchored}
 }
 
-fn __rx_run(re Regex) RxRun {
+// `slots` is false for regex_match, which keeps no capture slots.
+fn __rx_run(re Regex, slots bool) RxRun {
 	n := len(re.ops)
 	empty := make([]int, 0)
 	caps := make([][]int, 0)
 	ncaps := make([][]int, 0)
-	for i in 0..n {
-		append(caps, empty)
-		append(ncaps, empty)
+	if slots {
+		for i in 0..n {
+			append(caps, empty)
+			append(ncaps, empty)
+		}
 	}
 	return RxRun{mark: make([]int, n), gen: 0, stack: make([]int, 0), scaps: make([][]int, 0), pcs: make([]int, n), caps: caps, npcs: make([]int, n), ncaps: ncaps}
 }
@@ -547,7 +600,21 @@ fn __rx_search(re Regex, run RxRun, text str, from int, first bool) []int {
 	count := 0
 	p := from
 	run.gen += 1
+	starts := re.first
 	while true {
+		if count == 0 && !matched {
+			// No thread is alive: move to the next place where a match can start.
+			if p > 0 && re.anchored { break }
+			if len(starts) == 256 {
+				q := p
+				while q < n && !starts[text[q]] { q += 1 }
+				if q >= n { break }
+				if q != p {
+					p = q
+					run.gen += 1
+				}
+			}
+		}
 		// The thread that starts a match here has the lowest priority of this list.
 		if !matched { count = __rx_follow(re, run, n, p, run.pcs, run.caps, count, 0, c0) }
 		if count == 0 && (matched || p >= n) { break }
@@ -589,6 +656,110 @@ fn __rx_search(re Regex, run RxRun, text str, from int, first bool) []int {
 	return best
 }
 
+// __rx_follow without the capture slots, for regex_match.
+fn __rx_follow0(re Regex, run RxRun, n int, pos int, pcs []int, count int, pc0 int) int {
+	ops := re.ops
+	xs := re.xs
+	ys := re.ys
+	mark := run.mark
+	gen := run.gen
+	stack := run.stack
+	pc := pc0
+	while true {
+		alive := mark[pc] != gen
+		if alive {
+			mark[pc] = gen
+			op := ops[pc]
+			if op == __RX_JMP {
+				pc = xs[pc]
+				continue
+			}
+			if op == __RX_SPLIT {
+				append(stack, ys[pc])
+				pc = xs[pc]
+				continue
+			}
+			if op == __RX_SAVE {
+				pc += 1
+				continue
+			}
+			if op == __RX_BOL {
+				if pos == 0 {
+					pc += 1
+					continue
+				}
+			} else if op == __RX_EOL {
+				if pos == n {
+					pc += 1
+					continue
+				}
+			} else {
+				pcs[count] = pc
+				count += 1
+			}
+		}
+		last := len(stack) - 1
+		if last < 0 { break }
+		pc = stack[last]
+		remove(stack, last)
+	}
+	return count
+}
+
+// True when the pattern matches somewhere: __rx_search without the capture slots, which
+// stops at the first thread that reaches the end of the program.
+fn __rx_test(re Regex, run RxRun, text str) bool {
+	n := len(text)
+	ops := re.ops
+	xs := re.xs
+	classes := re.classes
+	first := re.first
+	count := 0
+	p := 0
+	run.gen += 1
+	while true {
+		if count == 0 {
+			if p > 0 && re.anchored { return false }
+			if len(first) == 256 {
+				q := p
+				while q < n && !first[text[q]] { q += 1 }
+				if q >= n { return false }
+				if q != p {
+					p = q
+					run.gen += 1
+				}
+			}
+		}
+		count = __rx_follow0(re, run, n, p, run.pcs, count, 0)
+		pcs := run.pcs
+		npcs := run.npcs
+		run.gen += 1
+		next := 0
+		c := 256
+		if p < n { c = text[p] }
+		for i in 0..count {
+			pc := pcs[i]
+			op := ops[pc]
+			if op == __RX_MATCH { return true }
+			ok := false
+			if op == __RX_CHAR {
+				ok = c == xs[pc]
+			} else if op == __RX_ANY {
+				ok = c != 10 && c != 256
+			} else if c != 256 {
+				ok = classes[xs[pc]][c]
+			}
+			if ok { next = __rx_follow0(re, run, n, p + 1, npcs, next, pc + 1) }
+		}
+		if p >= n { return false }
+		run.pcs = npcs
+		run.npcs = pcs
+		count = next
+		p += 1
+	}
+	return false
+}
+
 fn __rx_to_match(re Regex, text str, caps []int) Match {
 	groups := make([]str, 0)
 	for g in 1..re.groups + 1 {
@@ -605,12 +776,12 @@ fn __rx_to_match(re Regex, text str, caps []int) Match {
 
 // True when the pattern matches anywhere in the text.
 fn regex_match(re Regex, text str) bool {
-	return len(__rx_search(re, __rx_run(re), text, 0, true)) > 0
+	return __rx_test(re, __rx_run(re, false), text)
 }
 
 // The leftmost match, or none. `groups[0]` is group 1; a group that did not take part is "".
 fn regex_find(re Regex, text str) ?Match {
-	caps := __rx_search(re, __rx_run(re), text, 0, false)
+	caps := __rx_search(re, __rx_run(re, true), text, 0, false)
 	if len(caps) == 0 { return none }
 	return __rx_to_match(re, text, caps)
 }
@@ -619,7 +790,7 @@ fn regex_find(re Regex, text str) ?Match {
 // on by one byte.
 fn regex_find_all(re Regex, text str) []Match {
 	out := make([]Match, 0)
-	run := __rx_run(re)
+	run := __rx_run(re, true)
 	pos := 0
 	while pos <= len(text) {
 		caps := __rx_search(re, run, text, pos, false)
