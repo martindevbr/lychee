@@ -1,0 +1,32 @@
+// std/solve: microseconds per call. solve.py times the same with SciPy.
+import "std/solve"
+
+fn bench(name str, reps int, f fn() float) {
+	best := 1e18
+	for r in 0..7 {
+		t := time_ms()
+		for i in 0..reps { f() }
+		best = min(best, float(time_ms() - t) * 1000.0 / float(reps))
+	}
+	println("${name} ${fmt(best, 2)}")
+}
+
+fn lorenz(t float, y []float) []float {
+	return [10 * (y[1] - y[0]), y[0] * (28 - y[2]) - y[1], y[0] * y[1] - 8.0 / 3.0 * y[2]]
+}
+
+fn rosen(v []float) float {
+	a := v[1] - v[0] * v[0]
+	return 100 * a * a + (1 - v[0]) * (1 - v[0])
+}
+
+fn main() {
+	poly := [1.0]
+	for i in 0..20 { append(poly, float((i * 7) % 11) - 5.0) }
+	bench("solve_ivp(Lorenz to 20, tol 1e-9)", 5, () => (solve_ivp(lorenz, [0, 20], [1, 1, 1], 1e-9) or [[0]])[0][0])
+	bench("quad(exp(-x*x), 0, 2)", 20000, () => quad(x => exp(-x * x), 0, 2) or 0)
+	bench("brentq(cos(x) - x)", 100000, () => brentq(x => cos(x) - x, 0, 1) or 0)
+	bench("fsolve(2 equations)", 10000, () => (fsolve(v => [v[0] * v[0] + v[1] * v[1] - 4, v[0] * v[1] - 1], [2, 0]) or [0])[0])
+	bench("roots(degree 20)", 2000, () => (roots(poly) or [])[0].re)
+	bench("minimize(Rosenbrock)", 2000, () => (minimize(rosen, [-1.2, 1]) or [0])[0])
+}
