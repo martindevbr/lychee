@@ -1,0 +1,74 @@
+// Fibonacci three ways: exact in an int, modulo a prime by fast doubling, and as decimal text.
+
+const M = 1000000007
+
+fn fib(n int) int {
+	a := 0
+	b := 1
+	for i in 0..n {
+		t := a + b
+		a = b
+		b = t
+	}
+	return a
+}
+
+// F(n) and F(n + 1) modulo M.
+fn fib_pair(n int) []int {
+	if n == 0 { return [0, 1] }
+	p := fib_pair(n / 2)
+	a := p[0]
+	b := p[1]
+	c := a * ((2 * b - a + M) % M) % M
+	d := (a * a + b * b) % M
+	if n % 2 == 0 { return [c, d] }
+	return [d, (c + d) % M]
+}
+
+// Sum of two numbers written as decimal digits, lowest digit first.
+fn add_digits(a []int, b []int) []int {
+	out := make([]int, 0)
+	carry := 0
+	for i in 0..max(len(a), len(b)) {
+		s := carry
+		if i < len(a) { s += a[i] }
+		if i < len(b) { s += b[i] }
+		append(out, s % 10)
+		carry = s / 10
+	}
+	if carry > 0 { append(out, carry) }
+	return out
+}
+
+fn fib_text(n int) str {
+	a := [0]
+	b := [1]
+	for i in 0..n {
+		t := add_digits(a, b)
+		a = b
+		b = t
+	}
+	reverse(a)
+	return join(map(a, d => str(d)), "")
+}
+
+fn main() {
+	println("F(90) = ${fib(90)}")
+	println("F(10^18) mod ${M} = ${fib_pair(1000000000000000000)[0]}")
+	println("F(1000) = ${fib_text(1000)}")
+}
+
+test "small values" {
+	assert map([0, 1, 2, 3, 10, 20], fib) == [0, 1, 1, 2, 55, 6765]
+	assert fib_text(10) == "55"
+	assert fib_text(90) == str(fib(90))
+}
+
+test "fast doubling agrees" {
+	for n in 0..80 { assert fib_pair(n)[0] == fib(n) % M }
+}
+
+test "digit addition" {
+	assert add_digits([9, 9], [1]) == [0, 0, 1]
+	assert add_digits([0], [0]) == [0]
+}
