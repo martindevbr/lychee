@@ -61,33 +61,32 @@ One JSON file is enough for a small tool. A struct holds the whole state, so esc
 import "std/fs"
 import "std/json"
 
-struct Task {
-	id int
-	text str
-	done bool
+struct Score {
+	player str
+	points int
 }
 
-struct Data {
-	next int
-	tasks []Task
+struct Game {
+	rounds int
+	best []Score
 }
 
-fn load(path str) !Data {
-	if !file_exists(path) { return Data{next: 1} }
-	return json_decode[Data](read_file(path)?)
+fn load(path str) !Game {
+	if !file_exists(path) { return Game{} }
+	return json_decode[Game](read_file(path)?)
 }
 
-fn save(path str, d Data) ! {
-	write_file(path + ".tmp", json_encode(d))?
+fn save(path str, g Game) ! {
+	write_file(path + ".tmp", json_encode(g))?
 	move_file(path + ".tmp", path)?
 }
 
 test "save and load" {
-	d := load("skill-test.json")?
-	append(d.tasks, Task{id: d.next, text: "say \"hi\""})
-	d.next += 1
-	save("skill-test.json", d)?
-	assert load("skill-test.json")? == d
+	g := load("skill-test.json")?
+	g.rounds += 1
+	append(g.best, Score{player: "say \"hi\"", points: 7})
+	save("skill-test.json", g)?
+	assert load("skill-test.json")? == g
 	delete_file("skill-test.json")?
 }
 ```

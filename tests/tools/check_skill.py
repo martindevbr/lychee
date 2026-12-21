@@ -18,7 +18,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), 
 SKILL = os.path.join(ROOT, "SKILLS", "lychee")
 EXE = ".exe" if os.name == "nt" else ""
 # SKILL.md is in the context of every session that uses the skill; the others are read on demand.
-LIMITS = {"SKILL.md": 900, "servers.md": 2600, None: 1500}
+LIMITS = {"SKILL.md": 900, None: 1500}
 
 # Servers started by the tests listen on this machine only.
 os.environ["LYCHEE_HOST"] = "127.0.0.1"

@@ -26,7 +26,7 @@ cp -r SKILLS/lychee myproject/.agents/skills/
 For Lychee code (.lych), read skills/lychee/SKILL.md first and follow it.
 ```
 
-**A chat model without tools.** Paste [SKILL.md](lychee/SKILL.md) and [SPEC.md](../SPEC.md), which is what `lychee spec` prints, before the request; add [servers.md](lychee/servers.md) or [programs.md](lychee/programs.md) when the task is of that kind. Then run what it writes and paste back the errors with their `fix:`.
+**A chat model without tools.** Paste [SKILL.md](lychee/SKILL.md) and [SPEC.md](../SPEC.md), which is what `lychee spec` prints, before the request; add the file of the folder that fits the task, such as [servers.md](lychee/servers.md). Then run what it writes and paste back the errors with their `fix:`.
 
 ## Changing it
 

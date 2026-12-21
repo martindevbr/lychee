@@ -1,92 +1,64 @@
-# Servers: JSON services, state, websites, WebSockets
+# Servers: JSON services, shared state, WebSockets
 
 Which one:
 
 | Need | Use |
 |---|---|
-| Items in memory or a database, moderate traffic | `web_serve(port, handle, state)`: one thread runs the handler, so `state` is an ordinary shared struct and may hold a `Db` |
+| State in memory or a database, moderate traffic | `web_serve(port, handle, state)` of std/web: one thread runs the handler, so `state` is an ordinary shared struct and may hold a `Db` |
 | No state, or much computation per request | `http_serve(port, handle)`: the handler runs on every processor |
 | Both | `http_serve`, and one thread that has the state and is asked through a channel |
 
 With `http_serve(port, handle, state)` every worker gets its own copy of `state`: a map changed in the handler is changed for that worker only. This is the usual silent bug.
 
+A page with forms or sessions: [websites.md](websites.md).
+
 `LYCHEE_HOST=127.0.0.1` in the environment makes a server listen on this machine only; set it while you try one, or the Windows firewall asks the user.
 
 ## JSON service
 
-Keep `handle` a function of a `Request`, and test it without a network.
+`handle` takes a `Request` and gives a `Response`, so tests call it without a network. A handler that never calls `web(req, w)` has no CSRF check, which is right here.
 
 ```lychee
 import "std/web"
 
-struct Item {
-	id int
-	name str
-	qty int
+struct NewLink {
+	url str
 }
 
-struct NewItem {
-	name str
-	qty int
+struct Links {
+	urls []str
 }
 
-struct Shop {
-	items map[int]Item
-	next int
+fn error(status int, msg str) Response {
+	return Response{status: status, type: "application/json", body: "{\"error\":${json_quote(msg)}}"}
 }
 
-fn reply(status int, body str) Response {
-	return Response{status: status, type: "application/json", body: body}
-}
-
-fn error(status int, msg str) Response { return reply(status, "{\"error\":${json_quote(msg)}}") }
-
-fn read_item(body str) !NewItem {
-	n := json_decode[NewItem](body)?
-	if n.name == "" || n.qty < 0 { fail "name must not be empty, qty not negative" }
-	return n
-}
-
-fn handle(req Request, s Shop) Response {
-	p := split(req.path, "/")
-	if p[1] != "items" || len(p) > 3 { return error(404, "not found") }
-	if len(p) == 2 {
-		if req.method == "GET" {
-			all := make([]Item, 0)
-			for id, it in s.items { append(all, it) }
-			return reply(200, json_encode(all))
-		}
-		if req.method != "POST" { return error(405, "method not allowed") }
-		n := read_item(req.body) catch e { return error(400, e) }
-		it := Item{id: s.next, name: n.name, qty: n.qty}
-		s.items[it.id] = it
-		s.next += 1
-		return reply(201, json_encode(it))
+fn handle(req Request, s Links) Response {
+	if req.method == "POST" && req.path == "/links" {
+		link := json_decode[NewLink](req.body) catch e { return error(400, e) }
+		append(s.urls, link.url)
+		return Response{status: 201, type: "application/json", body: "{\"code\":${len(s.urls)}}"}
 	}
-	id := parse_int(p[2]) or 0
-	if !has(s.items, id) { return error(404, "not found") }
-	if req.method == "DELETE" {
-		delete(s.items, id)
-		return Response{status: 204}
-	}
-	return reply(200, json_encode(s.items[id]))
+	code := parse_int(req.path[1..]) or 0
+	if code < 1 || code > len(s.urls) { return error(404, "not found") }
+	h := make(map[str]str)
+	h["Location"] = s.urls[code - 1]
+	return Response{status: 302, headers: h}
 }
 
 fn main() ! {
-	web_serve(8080, handle, Shop{next: 1})?
+	web_serve(8080, handle, Links{})?
 }
 
-test "items" {
-	s := Shop{next: 1}
-	assert handle(Request{method: "POST", path: "/items", body: "{\"name\":\"nut\",\"qty\":2}"}, s).status == 201
-	assert handle(Request{method: "GET", path: "/items/1"}, s).body == "{\"id\":1,\"name\":\"nut\",\"qty\":2}"
-	assert handle(Request{method: "POST", path: "/items", body: "{}"}, s).status == 400
+test "links" {
+	s := Links{}
+	assert handle(Request{method: "POST", path: "/links", body: "{\"url\":\"https://a.example\"}"}, s).status == 201
+	assert handle(Request{method: "GET", path: "/1"}, s).headers["Location"] == "https://a.example"
+	assert handle(Request{method: "POST", path: "/links", body: "{}"}, s).status == 400
 }
 ```
 
-`std/web` brings std/http, std/json, std/db, std/template and std/crypto. A handler that never calls `web(req, w)` has no CSRF check, which is right for a JSON service.
-
-For one real request, in one command: `LYCHEE_HOST=127.0.0.1 lychee run main.lych & p=$!; sleep 1; curl -s localhost:8080/items; kill $p`.
+One round of real requests, in one command: `LYCHEE_HOST=127.0.0.1 lychee run main.lych & p=$!; sleep 2; curl -s -i localhost:8080/1; kill $p`. Killing `lychee run` ends the server too.
 
 ## A database behind `http_serve`
 
@@ -142,62 +114,6 @@ test "store" {
 ```
 
 `db_update` with a struct writes every field, the empty ones too: to change one field, pass `db_fields(["done", "1"])`. Many writes at once go between `db_begin(db)` and `db_commit(db)?`, or each waits for the disk.
-
-## Website
-
-```lychee
-import "std/web"
-
-const PAGE = "<h1>Notes of {{user}}</h1>
-<form method=\"post\" action=\"/add\"><input name=\"text\"><button>Add</button></form>
-<ul>{{#notes}}<li>{{text}}</li>{{/notes}}</ul>
-{{^notes}}<p>Nothing yet.</p>{{/notes}}"
-
-struct App {
-	web Web
-	db Db
-}
-
-fn handle(req Request, app App) Response {
-	c := web(req, app.web)
-	if r := c.stop { return r }
-	user := c.session["user"] or "guest"
-	if route(c, "GET", "/") {
-		lists := make(map[str][]map[str]str)
-		lists["notes"] = db_select(app.db, Query{table: "notes", where: "user", eq: user, desc: true, limit: 50})
-		return web_page_list(c, PAGE, db_fields(["user", user]), lists)
-	}
-	if route(c, "POST", "/add") {
-		db_insert(app.db, "notes", db_fields(["user", user, "text", c.form["text"] or ""])) catch e { return web_text(c, 500, "not saved") }
-		return web_redirect(c, "/")
-	}
-	return web_text(c, 404, "not found")
-}
-
-fn main() ! {
-	db := db_open("site.db")?
-	db_index(db, "notes", "user")?
-	w := web_setup()?            // writes web.key: keep it out of git
-	w.files = "public"
-	web_serve(8080, handle, App{web: w, db: db})?
-	db_close(db)
-}
-
-test "add a note" {
-	db := db_open("skill-test.db")?
-	app := App{web: Web{key: bytes(repeat("k", 32))}, db: db}
-	cookie := handle(Request{method: "GET", path: "/"}, app).headers["Set-Cookie"]
-	h := db_fields(["cookie", cookie[..find(cookie, ";")], "content-type", "application/x-www-form-urlencoded"])
-	token := web(Request{method: "GET", path: "/", headers: h}, app.web).csrf
-	assert handle(Request{method: "POST", path: "/add", headers: h, body: "text=hi"}, app).status == 403
-	assert handle(Request{method: "POST", path: "/add", headers: h, body: "text=<b>&csrf=${token}"}, app).status == 303
-	assert contains(handle(Request{method: "GET", path: "/", headers: h}, app).body, "<li>&lt;b&gt;</li>")
-	db_close(db)
-	delete_file("skill-test.db")?
-}
-```
-
-A POST that answers 403 lacks the CSRF token: `curl` and `fetch` must send it as the field `csrf` or the header `X-CSRF-Token`. Answer with the `web_` functions, or the session is not saved.
 
 ## WebSockets
 
