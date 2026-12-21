@@ -134,8 +134,9 @@ t := spawn(f, x)       // an int; runs f(x) on a new thread; f returns nothing; 
                        // f is a named function or a literal that captures nothing
 wait(t)                // waits for it to end
 c := make(chan int)    // channel; copies of the value inside it keep the same channel
-send(c, v)             // never waits
-v := recv(c)?          // waits for a value; fails once c is closed and empty
+send(c, v)             // never waits, unless c is make(chan int, 100) and 100 are waiting
+v := recv(c)?          // waits for a value; fails once c is closed and empty; recv(c, ms) also after ms milliseconds
+i := select(a, b, ms)  // waits until channel a (0) or b (1) can recv; -1 after ms, which may be left out
 close(c)
 for v in c { }         // until closed and empty
 cpus()                 // processors
@@ -200,7 +201,7 @@ http_serve(8080, handle2, state)?         // handle2(req Request, s T) Response;
 
 A runtime error in a handler answers 500, logs the error and its trace to stderr, and the server goes on. The code after `http_serve` is the shutdown path: close the channel of a thread that owns a database, which then calls `db_close(db)`, and `wait` for it.
 
-`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_begin(db)` ... `db_commit(db)?` writes many changes at once.
+`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none.
 
 `import "std/web"` (has std/http, std/db, std/template, std/crypto):
 
@@ -218,7 +219,7 @@ HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the fo
 
 An upload is `f := c.files["photo"]` (`f.name f.type f.size`); `web_save(f, "photos/${id}")?` keeps it. Bodies above 1 MB need `http_max_body("/upload", 500 * 1048576)` before the server starts.
 
-`import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread. `Response{status: 200, file: path}` sends a file of any size.
+`import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread; `ws_messages(ws)` is its messages as a channel, for `select`. `Response{status: 200, file: path}` sends a file of any size.
 
 `import "std/math"`: `PI E pow(x, y) exp ln log2 log10 sin cos tan asin acos atan atan2(y, x) hypot` on floats; on ints `gcd lcm mod(a, m)` (never negative for m > 0) `ipow(b, e) isqrt pow_mod(b, e, m) inv_mod(a, m) is_prime choose(n, k) clamp(x, lo, hi)`.
 

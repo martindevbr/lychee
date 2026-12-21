@@ -1110,6 +1110,30 @@ fn db_rollback(db Db) {
 	db.idx = make(map[str][]str)
 }
 
+// Runs f as one change: everything it writes is saved together when it returns, and nothing of
+// it when it fails. The value of f is the result. Inside another transaction it is part of
+// that one.
+//
+//	id := db_transaction(db, () => {
+//		id := db_insert(db, "orders", order)?
+//		db_update(db, "stock", item, left)?
+//		return id
+//	})?
+fn db_transaction[T](db Db, f fn() !T) !T {
+	if db.depth > 0 { return f()? }
+	db_begin(db)
+	v := f() catch e {
+		db_rollback(db)
+		fail e
+	}
+	if db.depth != 1 {
+		db_rollback(db)
+		fail "db: db_begin and db_commit do not match inside db_transaction"
+	}
+	db_commit(db)?
+	return v
+}
+
 // ---- public: keys and values ----
 
 fn __db_ukey(key str) !str {

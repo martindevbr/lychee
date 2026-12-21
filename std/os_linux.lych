@@ -157,6 +157,12 @@ fn __os_unix_time() int {
 	return __ld(ts)
 }
 
+fn __os_unix_ms() int {
+	ts := __scratch()
+	__syscall(228, 0, ts, 0, 0, 0, 0)
+	return __ld(ts) * 1000 + __ld(ts + 8) / 1000000
+}
+
 fn __os_sleep(ms int) {
 	if ms <= 0 { return }
 	ts := __scratch()
@@ -948,6 +954,21 @@ fn __os_cond_wait(cv int, lock int) {
 	seq := __ld(cv) & 4294967295
 	__os_unlock(lock)
 	__syscall(202, cv, 128, seq, 0, 0, 0)
+	c := __xchg(lock, 2)
+	while c != 0 {
+		__syscall(202, lock, 128, 2, 0, 0, 0)
+		c = __xchg(lock, 2)
+	}
+}
+
+// The same, for ms at most.
+fn __os_cond_wait_ms(cv int, lock int, ms int) {
+	seq := __ld(cv) & 4294967295
+	tv := __scratch()
+	__st(tv, ms / 1000)
+	__st(tv + 8, ms % 1000 * 1000000)
+	__os_unlock(lock)
+	__syscall(202, cv, 128, seq, tv, 0, 0)
 	c := __xchg(lock, 2)
 	while c != 0 {
 		__syscall(202, lock, 128, 2, 0, 0, 0)
