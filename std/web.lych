@@ -1,0 +1,881 @@
+// Websites on top of std/http, safe by default. import "std/web"
+//
+// web(req, w) turns a request into a Ctx: cookies, a signed session, the form (urlencoded
+// or multipart with files), the query, a CSRF check for every unsafe method, and static
+// files. The answer helpers (web_html, web_page, web_json, web_text, web_redirect,
+// web_file, web_done) add security headers and the session cookie. route matches paths
+// with :name parts. web_serve runs a handler on one thread, so its state may hold a Db.
+
+import "std/http"
+import "std/crypto"
+import "std/encoding"
+import "std/template"
+import "std/url"
+import "std/fs"
+import "std/db"
+import "std/time"
+
+// The settings of a site, made once with web_setup and passed to every request.
+struct Web {
+	// Key that signs session cookies and CSRF tokens.
+	key []byte
+	// Set when visitors reach the site over https, also through a proxy that does TLS:
+	// cookies get Secure (the session cookie the __Host- name) and answers get HSTS.
+	https bool
+	// Directory of static files, served at their path: "public" serves public/app.css at
+	// /app.css. "" serves none.
+	files str
+	// max-age of static files in seconds. 0 makes browsers check each time (with ETag).
+	cache int
+	// Largest request body accepted, in bytes. 0 is 1 MB. The server reads at most 16 MB.
+	max_body int
+	// Session lifetime in seconds. 0 is 7 days.
+	max_age int
+	// Content-Security-Policy of HTML answers. "" is web_csp().
+	csp str
+	// Headers added to every answer; they replace the defaults, and "" removes one.
+	headers map[str]str
+	// Path prefixes whose unsafe requests skip the CSRF check, such as "/api/" for clients
+	// that send their own token.
+	no_csrf []str
+	// Sessions are kept in this database instead of in the cookie. Only with web_serve or a
+	// loop of your own: a Db cannot go to the threads of http_serve.
+	store ?Db
+}
+
+// An uploaded file.
+struct Upload {
+	// The file name from the browser without folders, control characters or leading dots.
+	// Do not use it as a path on disk; make your own name.
+	name str
+	type str
+	data str
+}
+
+// A cookie with its options. The zero values are the safe ones.
+struct Cookie {
+	name str
+	value str
+	// Seconds until it expires; 0 lasts until the browser closes, -1 deletes it.
+	max_age int
+	// Readable by scripts (no HttpOnly).
+	script bool
+	// "Lax" when empty; "Strict" or "None".
+	same_site str
+	// "/" when empty.
+	path str
+	domain str
+}
+
+// One request and what goes back with its answer.
+struct Ctx {
+	req Request
+	web Web
+	method str
+	path str
+	// The query string, decoded.
+	query map[str]str
+	// Fields of a urlencoded or multipart form.
+	form map[str]str
+	// Files of a multipart form, by field name.
+	files map[str]Upload
+	cookies map[str]str
+	// Data of the visitor's session. Changes are saved with the answer.
+	session map[str]str
+	// Parts of the path matched by route: "/notes/:id" sets params["id"].
+	params map[str]str
+	// The session's token against cross-site requests, for scripts (X-CSRF-Token header).
+	// Forms in HTML answers get it as a hidden field by themselves.
+	csrf str
+	// An answer already decided by web(): a static file, or a refusal (400, 403, 413).
+	// Return it first: if r := c.stop { return r }
+	stop ?Response
+	// Inside: session id, the session as loaded, its end, the id to drop, cookies to set.
+	sid str
+	saved str
+	exp int
+	old_sid str
+	out_cookies []str
+}
+
+const __WEB_MB = 1048576
+
+// The default Content-Security-Policy: scripts, styles, images, fonts and forms only from
+// the site itself (inline styles allowed, inline scripts not), no plugins, no framing.
+fn web_csp() str {
+	return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+}
+
+// The settings with the signing key: from the WEB_KEY environment variable (at least 32
+// characters), else from the file web.key, made with 32 random bytes on the first run
+// (owner-only on Linux). Keep the key secret; a new key logs everyone out.
+fn web_setup() !Web {
+	if s := env("WEB_KEY") {
+		if len(s) < 32 { fail "WEB_KEY must have at least 32 characters" }
+		return Web{key: sha256(bytes(s))}
+	}
+	path := "web.key"
+	if file_exists(path) {
+		k := hex_decode(trim(read_file(path)?)) catch e { fail "web.key is not a key; delete it to make a new one" }
+		if len(k) < 32 { fail "web.key is too short; delete it to make a new one" }
+		return Web{key: k}
+	}
+	k := random_bytes(32)
+	write_file(path, hex_encode(k) + "\n")?
+	__os_private(path)
+	return Web{key: k}
+}
+
+// ---- the request ----
+
+// Reads a request: cookies, session, query, form and files. Sets c.stop when web() answers
+// by itself: a static file under w.files; 413 for a body above w.max_body; 400 for a
+// broken multipart form; 403 for a POST, PUT, PATCH or DELETE from another site or without
+// the session's CSRF token (form field csrf or header X-CSRF-Token).
+fn web(req Request, w Web) Ctx {
+	if len(w.key) < 16 { __trap("web: the Web has no key; make it with web_setup()", "std/web") }
+	c := Ctx{req: req, web: w, method: req.method, path: req.path}
+	c.query = query_parse(req.query)
+	c.form = make(map[str]str)
+	c.files = make(map[str]Upload)
+	c.cookies = web_cookies(req.headers["cookie"] or "")
+	c.params = make(map[str]str)
+	c.out_cookies = make([]str, 0)
+	__web_load_session(c)
+	if w.files != "" && (req.method == "GET" || req.method == "HEAD") {
+		if r := __web_static(c) {
+			c.stop = r
+			return c
+		}
+	}
+	limit := w.max_body
+	if limit <= 0 { limit = __WEB_MB }
+	if len(req.body) > limit {
+		c.stop = web_text(c, 413, "request too large")
+		return c
+	}
+	ctype := lower(req.headers["content-type"] or "")
+	if starts_with(ctype, "application/x-www-form-urlencoded") {
+		c.form = query_parse(req.body)
+	} else if starts_with(ctype, "multipart/form-data") {
+		__web_multipart(c, req.headers["content-type"] or "", req.body) catch e {
+			c.stop = web_text(c, 400, e)
+			return c
+		}
+	}
+	m := req.method
+	if m != "GET" && m != "HEAD" && m != "OPTIONS" && m != "TRACE" && !__web_skip_csrf(w, req.path) {
+		why := __web_csrf_error(c)
+		if why != "" {
+			c.stop = web_text(c, 403, why)
+			return c
+		}
+	}
+	return c
+}
+
+fn __web_skip_csrf(w Web, path str) bool {
+	for p in w.no_csrf {
+		if starts_with(path, p) { return true }
+	}
+	return false
+}
+
+// Why an unsafe request is refused, or "".
+fn __web_csrf_error(c Ctx) str {
+	h := c.req.headers
+	if (h["sec-fetch-site"] or "") == "cross-site" { return "cross-site request refused" }
+	if has(h, "origin") {
+		origin := h["origin"] or ""
+		host := h["host"] or ""
+		o := origin
+		cut := find(o, "://")
+		if cut >= 0 { o = o[cut + 3..] }
+		if origin == "null" || cut < 0 || o != host { return "cross-site request refused" }
+	}
+	token := c.form["csrf"] or (h["x-csrf-token"] or "")
+	if token == "" || !same_text(token, c.csrf) { return "missing or wrong CSRF token; reload the page" }
+	return ""
+}
+
+// Cookies of a Cookie header, decoded. The first of two with one name wins.
+fn web_cookies(header str) map[str]str {
+	out := make(map[str]str)
+	for part in split(header, ";") {
+		p := trim(part)
+		eq := find(p, "=")
+		if eq <= 0 { continue }
+		name := trim(p[..eq])
+		v := trim(p[eq + 1..])
+		if len(v) >= 2 && v[0] == '"' && v[len(v) - 1] == '"' { v = v[1..len(v) - 1] }
+		if !has(out, name) { out[name] = __web_unpercent(v) }
+	}
+	return out
+}
+
+fn __web_unpercent(s str) str {
+	if !contains(s, "%") { return s }
+	out := make([]byte, 0)
+	n := len(s)
+	i := 0
+	while i < n {
+		c := s[i]
+		if c == '%' && i + 2 < n && __hex(s[i + 1]) >= 0 && __hex(s[i + 2]) >= 0 {
+			append(out, byte(__hex(s[i + 1]) * 16 + __hex(s[i + 2])))
+			i += 3
+			continue
+		}
+		append(out, c)
+		i += 1
+	}
+	return str(out)
+}
+
+// ---- routes ----
+
+// True when the request has this method and its path matches the pattern. A part ":name"
+// matches one segment and "*name" at the end the rest of the path; both go to c.params,
+// decoded. GET also matches HEAD. A trailing slash on the path is ignored.
+fn route(c Ctx, method str, pattern str) bool {
+	if c.method != method && !(method == "GET" && c.method == "HEAD") { return false }
+	path := c.path
+	if len(path) > 1 && ends_with(path, "/") { path = path[..len(path) - 1] }
+	got := split(path, "/")
+	want := split(pattern, "/")
+	params := make(map[str]str)
+	for i, w in want {
+		if starts_with(w, "*") {
+			rest := join(got[min(i, len(got))..], "/")
+			params[w[1..]] = __web_unpercent(rest)
+					c.params = params
+			return true
+		}
+		if i >= len(got) { return false }
+		if starts_with(w, ":") {
+			if got[i] == "" { return false }
+			params[w[1..]] = __web_unpercent(got[i])
+		} else if w != got[i] {
+			return false
+		}
+	}
+	if len(got) != len(want) { return false }
+	c.params = params
+	return true
+}
+
+// ---- sessions ----
+
+fn __web_cookie_name(w Web) str {
+	if w.https { return "__Host-session" }
+	return "session"
+}
+
+fn __web_max_age(w Web) int {
+	if w.max_age > 0 { return w.max_age }
+	return 7 * 86400
+}
+
+fn __web_new_id() str {
+	return base64url_encode(random_bytes(18))
+}
+
+fn __web_sign(key []byte, text str) str {
+	return base64url_encode(hmac_sha256(key, bytes("session|" + text)))
+}
+
+// The session as text: its keys in order, so two equal sessions give the same text.
+fn __web_session_text(s map[str]str) str {
+	ks := keys(s)
+	sort_strs(ks)
+	out := make([]byte, 0)
+	for k in ks {
+		if len(out) > 0 { append(out, '&') }
+		push(out, url_encode(k))
+		append(out, '=')
+		push(out, url_encode(s[k] or ""))
+	}
+	return str(out)
+}
+
+// Reads the session cookie: base64url of the data, a dot, and its HMAC-SHA256. A cookie
+// that is changed, signed with another key or past its end gives a new, empty session.
+fn __web_load_session(c Ctx) {
+	w := c.web
+	c.session = make(map[str]str)
+	c.sid = ""
+	now := unix_time()
+	v := c.cookies[__web_cookie_name(w)] or ""
+	if v != "" {
+		dot := find(v, ".")
+		if dot > 0 && same_text(__web_sign(w.key, v[..dot]), v[dot + 1..]) {
+			data := base64url_decode(v[..dot]) or []
+			m := query_parse(str(data))
+			exp := parse_int(m["_exp"] or "") or 0
+			sid := m["_sid"] or ""
+			if exp > now && len(sid) >= 16 {
+				delete(m, "_exp")
+				delete(m, "_sid")
+				if db := w.store {
+					m = query_parse(db_get(db, "session:" + sid) or "_gone=1")
+					if has(m, "_gone") || (parse_int(m["_exp"] or "") or 0) <= now {
+						m = make(map[str]str)
+						sid = ""
+					}
+					delete(m, "_exp")
+				}
+				if sid != "" {
+					c.session = m
+					c.sid = sid
+					c.exp = exp
+				}
+			}
+		}
+	}
+	if c.sid == "" {
+		c.sid = __web_new_id()
+		// A new session is sent with the first answer that is not a static file.
+		c.saved = "\x00new"
+	} else {
+		c.saved = __web_session_text(c.session)
+	}
+	c.csrf = __web_csrf_token(w, c.sid)
+}
+
+fn __web_csrf_token(w Web, sid str) str {
+	return base64url_encode(hmac_sha256(w.key, bytes("csrf|" + sid)))
+}
+
+// Starts a new session for a user who just logged in: a new id and CSRF token, so an id
+// known before the login is worth nothing, and session["user"] = user.
+fn web_login(c Ctx, user str) {
+	__web_rotate(c)
+	c.session["user"] = user
+}
+
+// Ends the session: its data is dropped and a new, empty one starts.
+fn web_logout(c Ctx) {
+	__web_rotate(c)
+	c.session = make(map[str]str)
+}
+
+fn __web_rotate(c Ctx) {
+	if c.old_sid == "" { c.old_sid = c.sid }
+	c.sid = __web_new_id()
+	c.csrf = __web_csrf_token(c.web, c.sid)
+	c.saved = "\x00new"
+}
+
+// The Set-Cookie line of the session, or "" when nothing changed.
+fn __web_session_cookie(c Ctx) str {
+	w := c.web
+	text := __web_session_text(c.session)
+	age := __web_max_age(w)
+	now := unix_time()
+	// Sent again when it changed, and when less than half of its life is left.
+	if text == c.saved && c.exp - now > age / 2 { return "" }
+	exp := now + age
+	if db := w.store {
+		if c.old_sid != "" {
+			db_delete(db, "session:" + c.old_sid) catch e { __eprint("web: session store: ${e}\n") }
+		}
+		db_put(db, "session:" + c.sid, text + "&_exp=${exp}") catch e { __eprint("web: session store: ${e}\n") }
+		text = ""
+	}
+	if len(text) > 0 { text = text + "&" }
+	payload := base64url_encode(bytes(text + "_exp=${exp}&_sid=${c.sid}"))
+	value := payload + "." + __web_sign(w.key, payload)
+	c.saved = __web_session_text(c.session)
+	c.exp = exp
+	return __web_cookie_line(w, Cookie{name: __web_cookie_name(w), value: value, max_age: age})
+}
+
+// ---- cookies ----
+
+// Sets a cookie with the safe options: HttpOnly, SameSite=Lax, Path=/, and Secure when
+// w.https. It lasts until the browser closes.
+fn set_cookie(c Ctx, name str, value str) {
+	set_cookie_with(c, Cookie{name: name, value: value})
+}
+
+// Sets a cookie with options of your own.
+fn set_cookie_with(c Ctx, k Cookie) {
+	append(c.out_cookies, __web_cookie_line(c.web, k))
+}
+
+// Tells the browser to drop a cookie.
+fn delete_cookie(c Ctx, name str) {
+	set_cookie_with(c, Cookie{name: name, max_age: -1})
+}
+
+// The value of a Set-Cookie header. The name keeps only the bytes a cookie name may have;
+// the value has every byte that a cookie may not hold (and %) written as %XX, so it
+// cannot end the cookie or the header.
+fn __web_cookie_line(w Web, k Cookie) str {
+	out := make([]byte, 0)
+	for c in k.name {
+		if c > 32 && c < 127 && c != '=' && c != ';' && c != ',' && c != '"' && c != '\\' && c != '(' && c != ')' && c != '<' && c != '>' && c != '@' && c != ':' && c != '/' && c != '[' && c != ']' && c != '?' && c != '{' && c != '}' { append(out, c) }
+	}
+	append(out, '=')
+	for c in k.value {
+		ok := c == 0x21 || (c >= 0x23 && c <= 0x2B && c != 0x25) || (c >= 0x2D && c <= 0x3A) || (c >= 0x3C && c <= 0x5B) || (c >= 0x5D && c <= 0x7E)
+		if ok {
+			append(out, c)
+		} else {
+			push(out, "%")
+			push(out, __web_hex2(c))
+		}
+	}
+	path := __http_clean(k.path)
+	if path == "" || contains(path, ";") { path = "/" }
+	push(out, "; Path=${path}")
+	if k.domain != "" && !contains(k.domain, ";") { push(out, "; Domain=${__http_clean(k.domain)}") }
+	if k.max_age > 0 { push(out, "; Max-Age=${k.max_age}") }
+	if k.max_age < 0 { push(out, "; Max-Age=0") }
+	if !k.script { push(out, "; HttpOnly") }
+	ss := lower(k.same_site)
+	if ss == "strict" {
+		push(out, "; SameSite=Strict")
+	} else if ss == "none" {
+		// Browsers accept SameSite=None only with Secure.
+		push(out, "; SameSite=None; Secure")
+	} else {
+		push(out, "; SameSite=Lax")
+	}
+	if w.https && ss != "none" { push(out, "; Secure") }
+	return str(out)
+}
+
+fn __web_hex2(c int) str {
+	digits := "0123456789ABCDEF"
+	return chr(digits[(c >> 4) & 15]) + chr(digits[c & 15])
+}
+
+// ---- answers ----
+
+// The hidden form field with the CSRF token. HTML answers add it to their POST forms by
+// themselves; this is for forms built some other way.
+fn csrf_field(c Ctx) str {
+	return "<input type=\"hidden\" name=\"csrf\" value=\"${c.csrf}\">"
+}
+
+// An HTML page (200). Every <form method="post"> that sends to this site gets the hidden
+// csrf field.
+fn web_html(c Ctx, html str) Response {
+	return web_done(c, Response{status: 200, type: "text/html; charset=utf-8", body: __web_inject(html, csrf_field(c))})
+}
+
+// A page from a std/template template. The values also have "csrf", the token. A template
+// error answers 500 and is printed on standard error.
+fn web_page(c Ctx, template str, values map[str]str) Response {
+	return web_page_list(c, template, values, make(map[str][]map[str]str))
+}
+
+// The same with lists for {{#name}} sections.
+fn web_page_list(c Ctx, template str, values map[str]str, lists map[str][]map[str]str) Response {
+	if !has(values, "csrf") { values["csrf"] = c.csrf }
+	html := template_render_list(template, values, lists) catch e {
+		__eprint("web: ${e}\n")
+		return web_text(c, 500, "internal error")
+	}
+	return web_html(c, html)
+}
+
+// A JSON answer.
+fn web_json(c Ctx, status int, body str) Response {
+	return web_done(c, Response{status: status, type: "application/json", body: body})
+}
+
+// A plain text answer, for errors too: web_text(c, 404, "not found").
+fn web_text(c Ctx, status int, text str) Response {
+	return web_done(c, Response{status: status, type: "text/plain; charset=utf-8", body: text})
+}
+
+// A redirect (303 See Other) to a path of this site. Anything else, such as
+// //evil.example or https://evil.example from a ?next= value, goes to "/" instead.
+fn web_redirect(c Ctx, path str) Response {
+	to := path
+	if !starts_with(to, "/") || starts_with(to, "//") || starts_with(to, "/\\") || contains(to, "\r") || contains(to, "\n") { to = "/" }
+	h := make(map[str]str)
+	h["Location"] = to
+	return web_done(c, Response{status: 303, headers: h})
+}
+
+// A file from disk with its content type, for downloads. 404 when it cannot be read.
+fn web_file(c Ctx, path str) Response {
+	data := read_file(path) catch e { return web_text(c, 404, "not found") }
+	return web_done(c, Response{status: 200, type: content_type(path), body: data})
+}
+
+// Adds the security headers and the cookies to an answer made by hand.
+fn web_done(c Ctx, r Response) Response {
+	return __web_finish(c, r, false)
+}
+
+fn __web_set_default(h map[str]str, name str, value str) {
+	for k, v in h {
+		if lower(k) == lower(name) { return }
+	}
+	h[name] = value
+}
+
+fn __web_finish(c Ctx, r Response, static bool) Response {
+	w := c.web
+	h := r.headers
+	// The settings first: they replace the defaults below.
+	for k, v in w.headers { h[k] = v }
+	html := starts_with(lower(r.type), "text/html")
+	__web_set_default(h, "X-Content-Type-Options", "nosniff")
+	if html {
+		csp := w.csp
+		if csp == "" { csp = web_csp() }
+		__web_set_default(h, "Content-Security-Policy", csp)
+		__web_set_default(h, "X-Frame-Options", "DENY")
+		__web_set_default(h, "Referrer-Policy", "strict-origin-when-cross-origin")
+		__web_set_default(h, "Cross-Origin-Opener-Policy", "same-origin")
+	}
+	if w.https { __web_set_default(h, "Strict-Transport-Security", "max-age=31536000") }
+	if !static { __web_set_default(h, "Cache-Control", "no-store") }
+	// Several cookies go in one value, one per line: std/http sends each as its own
+	// Set-Cookie header.
+	lines := make([]str, 0)
+	if !static {
+		s := __web_session_cookie(c)
+		if s != "" { append(lines, s) }
+	}
+	for k in c.out_cookies { append(lines, k) }
+	c.out_cookies = make([]str, 0)
+	if len(lines) > 0 {
+		if has(h, "Set-Cookie") { lines = [h["Set-Cookie"] or "", join(lines, "\n")] }
+		h["Set-Cookie"] = join(lines, "\n")
+	}
+	// A header set to "" is left out.
+	for k in keys(h) {
+		if (h[k] or "") == "" { delete(h, k) }
+	}
+	r.headers = h
+	return r
+}
+
+// Adds the hidden csrf field after each <form ...> tag whose method is post and whose
+// action stays on this site, unless the page already has a field named csrf.
+fn __web_inject(html str, field str) str {
+	if contains(html, "name=\"csrf\"") { return html }
+	low := lower(html)
+	if !contains(low, "<form") { return html }
+	out := make([]byte, 0)
+	i := 0
+	while true {
+		at := find_from(low, "<form", i)
+		if at < 0 { break }
+		after := at + 5
+		if after >= len(low) { break }
+		c := low[after]
+		if c != ' ' && c != '>' && c != '\t' && c != '\n' && c != '\r' {
+			push(out, html[i..after])
+			i = after
+			continue
+		}
+		end := find_from(low, ">", at)
+		if end < 0 { break }
+		push(out, html[i..end + 1])
+		tag := low[at..end]
+		if __web_attr(tag, "method") == "post" {
+			action := __web_attr(tag, "action")
+			if !contains(action, ":") && !starts_with(action, "//") && !starts_with(action, "/\\") { push(out, field) }
+		}
+		i = end + 1
+	}
+	push(out, html[i..])
+	return str(out)
+}
+
+// The value of an attribute in the text of a tag (lower case), or "".
+fn __web_attr(tag str, name str) str {
+	at := 0
+	while true {
+		k := find_from(tag, name, at)
+		if k < 0 { return "" }
+		at = k + len(name)
+		before := tag[k - 1]
+		if before != ' ' && before != '\t' && before != '\n' && before != '\r' { continue }
+		j := at
+		while j < len(tag) && tag[j] == ' ' { j += 1 }
+		if j >= len(tag) || tag[j] != '=' { continue }
+		j += 1
+		while j < len(tag) && tag[j] == ' ' { j += 1 }
+		if j >= len(tag) { return "" }
+		q := tag[j]
+		if q == '"' || q == 39 {
+			e := find_from(tag, chr(q), j + 1)
+			if e < 0 { return tag[j + 1..] }
+			return trim(tag[j + 1..e])
+		}
+		e := j
+		while e < len(tag) && tag[e] != ' ' && tag[e] != '\t' && tag[e] != '/' { e += 1 }
+		return tag[j..e]
+	}
+	return ""
+}
+
+// ---- forms with files ----
+
+// Reads a multipart/form-data body into c.form and c.files. A file field sent without a
+// file is skipped. At most 1000 parts.
+fn __web_multipart(c Ctx, ctype str, body str) ! {
+	boundary := ""
+	for part in split(ctype, ";") {
+		p := trim(part)
+		if starts_with(lower(p), "boundary=") {
+			boundary = p[9..]
+			if len(boundary) >= 2 && boundary[0] == '"' && boundary[len(boundary) - 1] == '"' { boundary = boundary[1..len(boundary) - 1] }
+		}
+	}
+	if boundary == "" || len(boundary) > 70 { fail "multipart form without a boundary" }
+	delim := "--" + boundary
+	at := find(body, delim)
+	if at < 0 { fail "multipart form without parts" }
+	count := 0
+	while true {
+		at += len(delim)
+		if at + 2 > len(body) { fail "multipart form cut short" }
+		if body[at..at + 2] == "--" { return }
+		if body[at..at + 2] != "\r\n" { fail "bad multipart boundary line" }
+		at += 2
+		head_end := find_from(body, "\r\n\r\n", at)
+		if head_end < 0 || head_end - at > 8192 { fail "bad multipart part headers" }
+		next := find_from(body, "\r\n" + delim, head_end + 4)
+		if next < 0 { fail "multipart form cut short" }
+		count += 1
+		if count > 1000 { fail "too many parts in a multipart form" }
+		name := ""
+		file := ""
+		has_file := false
+		ptype := "application/octet-stream"
+		for line in split(body[at..head_end], "\r\n") {
+			colon := find(line, ":")
+			if colon < 0 { continue }
+			hn := lower(trim(line[..colon]))
+			hv := trim(line[colon + 1..])
+			if hn == "content-disposition" {
+				name = __web_param(hv, "name") or ""
+				if f := __web_param(hv, "filename") {
+					file = f
+					has_file = true
+				}
+			} else if hn == "content-type" {
+				ptype = hv
+			}
+		}
+		if name == "" { fail "multipart part without a name" }
+		data := body[head_end + 4..next]
+		if has_file {
+			if (file != "" || len(data) > 0) && !has(c.files, name) { c.files[name] = Upload{name: __web_file_name(file), type: __http_clean(ptype), data: data} }
+		} else if !has(c.form, name) {
+			c.form[name] = data
+		}
+		at = next + 2
+	}
+}
+
+// The value of a parameter such as name="x" in a header value like
+// `form-data; name="a"; filename="b.txt"`. Quotes and \ escapes are undone.
+fn __web_param(v str, key str) ?str {
+	n := len(v)
+	i := find(v, ";")
+	if i < 0 { return none }
+	i += 1
+	while i < n {
+		while i < n && (v[i] == ' ' || v[i] == '\t' || v[i] == ';') { i += 1 }
+		s := i
+		while i < n && v[i] != '=' && v[i] != ';' { i += 1 }
+		name := lower(trim(v[s..i]))
+		value := make([]byte, 0)
+		if i < n && v[i] == '=' {
+			i += 1
+			if i < n && v[i] == '"' {
+				i += 1
+				while i < n && v[i] != '"' {
+					if v[i] == '\\' && i + 1 < n { i += 1 }
+					append(value, v[i])
+					i += 1
+				}
+				i += 1
+			} else {
+				while i < n && v[i] != ';' {
+					append(value, v[i])
+					i += 1
+				}
+			}
+		}
+		if name == key { return trim(str(value)) }
+	}
+	return none
+}
+
+// A file name without folders, control characters, leading dots and spaces, at most 200
+// bytes.
+fn __web_file_name(s str) str {
+	base := s
+	for i, c in s {
+		if c == '/' || c == '\\' { base = s[i + 1..] }
+	}
+	out := make([]byte, 0)
+	for c in base {
+		if c < 32 || c == 127 || c == ':' || c == '"' || c == '<' || c == '>' || c == '|' || c == '*' || c == '?' { continue }
+		if len(out) == 0 && (c == '.' || c == ' ') { continue }
+		if len(out) < 200 { append(out, c) }
+	}
+	return str(out)
+}
+
+// ---- static files ----
+
+// The content type for a file name, by its extension. Text types say UTF-8. Unknown
+// extensions are application/octet-stream.
+fn content_type(path str) str {
+	dot := -1
+	for i, c in path {
+		if c == '.' { dot = i }
+		if c == '/' || c == '\\' { dot = -1 }
+	}
+	if dot < 0 { return "application/octet-stream" }
+	e := lower(path[dot + 1..])
+	if e == "html" || e == "htm" { return "text/html; charset=utf-8" }
+	if e == "css" { return "text/css; charset=utf-8" }
+	if e == "js" || e == "mjs" { return "text/javascript; charset=utf-8" }
+	if e == "json" || e == "map" { return "application/json" }
+	if e == "txt" { return "text/plain; charset=utf-8" }
+	if e == "csv" { return "text/csv; charset=utf-8" }
+	if e == "xml" { return "application/xml" }
+	if e == "md" { return "text/markdown; charset=utf-8" }
+	if e == "svg" { return "image/svg+xml" }
+	if e == "png" { return "image/png" }
+	if e == "jpg" || e == "jpeg" { return "image/jpeg" }
+	if e == "gif" { return "image/gif" }
+	if e == "webp" { return "image/webp" }
+	if e == "avif" { return "image/avif" }
+	if e == "ico" { return "image/x-icon" }
+	if e == "woff" { return "font/woff" }
+	if e == "woff2" { return "font/woff2" }
+	if e == "ttf" { return "font/ttf" }
+	if e == "otf" { return "font/otf" }
+	if e == "pdf" { return "application/pdf" }
+	if e == "wasm" { return "application/wasm" }
+	if e == "zip" { return "application/zip" }
+	if e == "mp3" { return "audio/mpeg" }
+	if e == "ogg" { return "audio/ogg" }
+	if e == "wav" { return "audio/wav" }
+	if e == "mp4" { return "video/mp4" }
+	if e == "webm" { return "video/webm" }
+	return "application/octet-stream"
+}
+
+// The file below dir that a URL path names, or none when the path could leave dir or
+// name something that is not a plain file name: .. and . parts, empty parts, backslashes,
+// colons (drive letters, alternate data streams), control bytes, a % left after decoding
+// (double encoding), names that start with a dot (.env, .git) or end with a dot or space,
+// and the Windows device names (CON, NUL, COM1...). The path is decoded once first, so
+// %2e%2e and %2f are caught too.
+fn web_safe_path(dir str, url_path str) ?str {
+	if !starts_with(url_path, "/") { return none }
+	p := __web_unpercent(url_path[1..])
+	if p == "" || contains(p, "%") { return none }
+	for part in split(p, "/") {
+		if part == "" || part[0] == '.' { return none }
+		last := part[len(part) - 1]
+		if last == '.' || last == ' ' { return none }
+		for c in part {
+			if c < 32 || c == 127 || c == '\\' || c == ':' || c == '*' || c == '?' || c == '"' || c == '<' || c == '>' || c == '|' { return none }
+		}
+		stem := upper(part)
+		dot := find(stem, ".")
+		if dot >= 0 { stem = stem[..dot] }
+		stem = trim(stem)
+		if stem == "CON" || stem == "PRN" || stem == "AUX" || stem == "NUL" || stem == "CONIN$" || stem == "CONOUT$" { return none }
+		if len(stem) == 4 && (starts_with(stem, "COM") || starts_with(stem, "LPT")) && stem[3] >= '0' && stem[3] <= '9' { return none }
+	}
+	return dir + "/" + p
+}
+
+fn __web_two(n int) str {
+	if n < 10 { return "0${n}" }
+	return "${n}"
+}
+
+// A time as HTTP writes it: Sun, 06 Nov 1994 08:49:37 GMT.
+fn __web_http_date(t int) str {
+	d := date_from_unix(t)
+	return "${weekday_name(d.weekday)[..3]}, ${__web_two(d.day)} ${month_name(d.month)[..3]} ${d.year} ${__web_two(d.hour)}:${__web_two(d.minute)}:${__web_two(d.second)} GMT"
+}
+
+// Answers a GET or HEAD for a file under w.files: 200 with the file, or 304 when the
+// browser's copy (If-None-Match, If-Modified-Since) is current. none when there is no
+// such file, so the handler answers.
+fn __web_static(c Ctx) ?Response {
+	w := c.web
+	full := web_safe_path(w.files, c.path) or ""
+	if full == "" { return none }
+	h := __os_open(full, 0)
+	if h == -1 { return none }
+	size := __os_size(h)
+	mtime := __os_mtime(h)
+	__os_close(h)
+	etag := "\"${size}-${mtime}\""
+	modified := __web_http_date(mtime)
+	headers := make(map[str]str)
+	headers["ETag"] = etag
+	headers["Last-Modified"] = modified
+	if w.cache > 0 {
+		headers["Cache-Control"] = "public, max-age=${w.cache}"
+	} else {
+		headers["Cache-Control"] = "no-cache"
+	}
+	inm := c.req.headers["if-none-match"] or ""
+	ims := c.req.headers["if-modified-since"] or ""
+	if (inm != "" && contains(inm, etag)) || (inm == "" && ims == modified) {
+		return __web_finish(c, Response{status: 304, headers: headers}, true)
+	}
+	data := read_file(full) catch e { return none }
+	return __web_finish(c, Response{status: 200, type: content_type(full), body: data, headers: headers}, true)
+}
+
+// ---- one thread for the handler ----
+
+struct WebJob {
+	req Request
+	reply chan Response
+}
+
+struct WebPipe {
+	port int
+	jobs chan WebJob
+	failed chan str
+}
+
+fn __web_forward(req Request, p WebPipe) Response {
+	reply := make(chan Response)
+	send(p.jobs, WebJob{req: req, reply: reply})
+	return recv(reply) or Response{status: 503, body: "stopping"}
+}
+
+fn __web_io(p WebPipe) {
+	http_serve(p.port, __web_forward, p) catch e {
+		send(p.failed, e)
+		close(p.jobs)
+	}
+}
+
+// Serves on port like http_serve, but every request is answered by handler on this one
+// thread, in order, while the workers of http_serve read and write the connections. So
+// state is never copied and may hold a Db or anything else. Fails when the port cannot
+// be opened.
+fn web_serve[T](port int, handler fn(Request, T) Response, state T) ! {
+	jobs := make(chan WebJob)
+	failed := make(chan str)
+	spawn(__web_io, WebPipe{port: port, jobs: jobs, failed: failed})
+	for job in jobs {
+		send(job.reply, handler(job.req, state))
+	}
+	e := recv(failed) or "the server stopped"
+	fail e
+}

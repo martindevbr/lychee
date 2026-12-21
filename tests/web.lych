@@ -1,0 +1,609 @@
+// std/web: routes, cookies, sessions, CSRF, forms and uploads, static files and security
+// headers, with attacks on each. Most tests talk to a server: this test program started
+// again with `serve PORT`, `https PORT` or `store PORT`; the first test turns into it.
+
+import "std/web"
+import "std/fs"
+
+const FILES = "web-test-files"
+
+fn test_web() Web {
+	h := make(map[str]str)
+	return Web{key: bytes("0123456789abcdef0123456789abcdef"), files: FILES, max_body: 100000, no_csrf: ["/api/"], headers: h}
+}
+
+const PAGE = "<!doctype html><html><body><p>Hi {{name}}</p><a href=\"{{link}}\">link</a><form method=\"post\" action=\"/note\"><input name=\"text\"></form><script>var n = {{name}};</script></body></html>"
+
+fn handle(req Request, w Web) Response {
+	c := web(req, w)
+	if r := c.stop { return r }
+	if route(c, "GET", "/") {
+		v := make(map[str]str)
+		v["name"] = c.query["name"] or "you"
+		v["link"] = c.query["link"] or "/"
+		return web_page(c, PAGE, v)
+	}
+	if route(c, "POST", "/login") {
+		web_login(c, c.form["user"] or "")
+		return web_text(c, 200, "hello")
+	}
+	if route(c, "GET", "/me") { return web_text(c, 200, "user=${c.session["user"] or ""} csrf=${c.csrf}") }
+	if route(c, "POST", "/logout") {
+		web_logout(c)
+		return web_text(c, 200, "bye")
+	}
+	if route(c, "POST", "/count") {
+		n := (parse_int(c.session["n"] or "0") or 0) + 1
+		c.session["n"] = str(n)
+		return web_text(c, 200, "${n}")
+	}
+	if route(c, "POST", "/note") { return web_text(c, 200, "note ${c.form["text"] or ""}") }
+	if route(c, "PUT", "/note/:id") { return web_text(c, 200, "put ${c.params["id"] or ""}") }
+	if route(c, "POST", "/upload") {
+		out := "title=${c.form["title"] or ""}"
+		for name, f in c.files { out = out + "|${name}:${f.name}:${f.type}:${len(f.data)}:${f.data}" }
+		return web_text(c, 200, out)
+	}
+	if route(c, "POST", "/api/ping") { return web_json(c, 200, "{\"pong\":true}") }
+	if route(c, "GET", "/cookie") {
+		set_cookie(c, "pref", c.query["v"] or "")
+		set_cookie_with(c, Cookie{name: "js", value: "1", max_age: 60, script: true, same_site: "Strict"})
+		return web_text(c, 200, "ok")
+	}
+	if route(c, "GET", "/header") {
+		h := make(map[str]str)
+		h["X-Note"] = c.query["v"] or ""
+		h["Bad\r\nName"] = "x"
+		return web_done(c, Response{status: 200, body: "x", headers: h})
+	}
+	if route(c, "GET", "/go") { return web_redirect(c, c.query["next"] or "/") }
+	if route(c, "GET", "/csp") {
+		r := web_html(c, "<p>x</p>")
+		r.headers["Content-Security-Policy"] = "default-src 'none'"
+		return r
+	}
+	return web_text(c, 404, "not found")
+}
+
+struct App {
+	web Web
+	db Db
+}
+
+fn handle_store(req Request, app App) Response {
+	return handle(req, app.web)
+}
+
+test "server process" {
+	a := args()
+	if len(a) == 2 && (a[0] == "serve" || a[0] == "https") {
+		w := test_web()
+		w.https = a[0] == "https"
+		http_serve(parse_int(a[1])?, handle, w) catch e { exit(3) }
+		exit(0)
+	}
+	if len(a) == 2 && a[0] == "store" {
+		path := "web-test-${a[1]}.db"
+		delete_file(path) catch e { }
+		db := db_open(path)?
+		w := test_web()
+		w.store = db
+		web_serve(parse_int(a[1])?, handle_store, App{web: w, db: db}) catch e { exit(3) }
+		exit(0)
+	}
+}
+
+struct Server {
+	pid int
+	base str
+	port int
+}
+
+fn start_server(mode str) !Server {
+	make_files()?
+	for attempt in 0..5 {
+		port := 20000 + random(30000)
+		pid := start("\"${exe_path()}\" ${mode} ${port}")?
+		base := "http://127.0.0.1:${port}"
+		sleep(150)
+		http_timeout(250)
+		for k in 0..40 {
+			r := http_get("${base}/me") catch e {
+				sleep(10)
+				continue
+			}
+			if r.status == 200 {
+				http_timeout(30000)
+				return Server{pid: pid, base: base, port: port}
+			}
+		}
+		http_timeout(30000)
+		kill(pid)
+	}
+	fail "the test server did not start"
+}
+
+fn stop_server(s Server) {
+	kill(s.pid)
+	wait_proc(s.pid)
+	delete_file("web-test-${s.port}.db") catch e { }
+	delete_file("web-test-${s.port}.db-wal") catch e { }
+}
+
+fn make_files() ! {
+	if !file_exists(FILES + "/app.css") {
+		make_dir(FILES) catch e { }
+		make_dir(FILES + "/sub") catch e { }
+		write_file(FILES + "/app.css", "body { color: red }")?
+		write_file(FILES + "/page.html", "<p>static</p>")?
+		write_file(FILES + "/sub/data.json", "{\"a\":1}")?
+		write_file(FILES + "/.secret", "hidden")?
+		write_file(FILES + "/logo.png", "\x89PNG")?
+		write_file(FILES + "/a b.txt", "space")?
+	}
+	write_file("web-test-secret.txt", "outside")?
+}
+
+// "name=value" of a cookie the answer sets, or "".
+fn cookie_of(r Response, name str) str {
+	for part in split(r.headers["set-cookie"] or "", ", ") {
+		if starts_with(part, name + "=") {
+			semi := find(part, ";")
+			if semi < 0 { return part }
+			return part[..semi]
+		}
+	}
+	return ""
+}
+
+// The whole Set-Cookie line of a cookie, or "".
+fn cookie_line(r Response, name str) str {
+	for part in split(r.headers["set-cookie"] or "", ", ") {
+		if starts_with(part, name + "=") { return part }
+	}
+	return ""
+}
+
+fn hdrs(pairs []str) map[str]str {
+	h := make(map[str]str)
+	i := 0
+	while i + 1 < len(pairs) {
+		h[pairs[i]] = pairs[i + 1]
+		i += 2
+	}
+	return h
+}
+
+fn form_post(base str, path str, cookie str, body str) !Response {
+	return http_fetch("POST", base + path, hdrs(["Cookie", cookie, "Content-Type", "application/x-www-form-urlencoded"]), body)
+}
+
+// A session cookie and its CSRF token, from a fresh visit.
+struct Visit {
+	cookie str
+	csrf str
+}
+
+fn visit(base str) !Visit {
+	r := http_get("${base}/me")?
+	cookie := cookie_of(r, "session")
+	if cookie == "" { cookie = cookie_of(r, "__Host-session") }
+	csrf := r.body[find(r.body, "csrf=") + 5..]
+	return Visit{cookie: cookie, csrf: csrf}
+}
+
+// ---- without a server ----
+
+fn req(method str, path str) Request {
+	return Request{method: method, path: path, headers: make(map[str]str)}
+}
+
+test "routes" {
+	w := test_web()
+	c := web(req("GET", "/notes/42"), w)
+	assert route(c, "GET", "/notes/:id")
+	assert c.params["id"] == "42"
+	assert !route(c, "POST", "/notes/:id")
+	assert !route(c, "GET", "/notes")
+	assert !route(c, "GET", "/notes/:id/edit")
+	c = web(req("HEAD", "/notes/a%20b/"), w)
+	assert route(c, "GET", "/notes/:id")
+	assert c.params["id"] == "a b"
+	c = web(req("GET", "/"), w)
+	assert route(c, "GET", "/")
+	assert !route(c, "GET", "/:x")
+	c = web(req("GET", "/files/a/b/c.txt"), w)
+	assert route(c, "GET", "/files/*rest")
+	assert c.params["rest"] == "a/b/c.txt"
+	assert route(c, "GET", "/*all")
+	assert c.params["all"] == "files/a/b/c.txt"
+	c = web(req("GET", "/users/7/posts/9"), w)
+	assert route(c, "GET", "/users/:u/posts/:p")
+	assert c.params["u"] == "7" && c.params["p"] == "9"
+	c = web(req("GET", "/notes//x"), w)
+	assert !route(c, "GET", "/notes/:id/x")
+}
+
+test "cookie header parsing" {
+	m := web_cookies("a=1; b = two ; c=\"q\"; a=again; d=x%3By; bad; =e")
+	assert m["a"] == "1"
+	assert m["b"] == "two"
+	assert m["c"] == "q"
+	assert m["d"] == "x;y"
+	assert len(m) == 4
+	assert len(web_cookies("")) == 0
+}
+
+test "path checks for static files" {
+	assert (web_safe_path("pub", "/app.css") or "") == "pub/app.css"
+	assert (web_safe_path("pub", "/sub/data.json") or "") == "pub/sub/data.json"
+	assert (web_safe_path("pub", "/a%20b.txt") or "") == "pub/a b.txt"
+	bad := ["/", "", "app.css", "/../secret", "/sub/../../secret", "/..", "/.", "/sub/./x", "/%2e%2e/secret", "/%2E%2E%2Fsecret", "/..%2fsecret", "/sub%2f..%2f..%2fsecret", "/%252e%252e/secret", "/..\\secret", "/sub%5c..%5c..%5csecret", "/C:/Windows/win.ini", "/c%3a%5cwindows", "//etc/passwd", "/sub//x", "/.env", "/.git/config", "/sub/.htaccess", "/x%00.css", "/x\x01", "/file.txt.", "/file.txt ", "/CON", "/nul.txt", "/com1", "/LPT9.log", "/a::\$DATA", "/a*b", "/a?b"]
+	for p in bad {
+		if web_safe_path("pub", p) != none {
+			println("accepted: ${p}")
+			assert false
+		}
+	}
+	assert (web_safe_path("pub", "/console.txt") or "") == "pub/console.txt"
+	assert (web_safe_path("pub", "/com10.txt") or "") == "pub/com10.txt"
+}
+
+test "content types" {
+	assert content_type("a/b.html") == "text/html; charset=utf-8"
+	assert content_type("x.CSS") == "text/css; charset=utf-8"
+	assert content_type("x.js") == "text/javascript; charset=utf-8"
+	assert content_type("x.svg") == "image/svg+xml"
+	assert content_type("x.woff2") == "font/woff2"
+	assert content_type("x.unknown") == "application/octet-stream"
+	assert content_type("noext") == "application/octet-stream"
+	assert content_type("dir.d/noext") == "application/octet-stream"
+}
+
+test "redirects stay on the site" {
+	w := test_web()
+	c := web(req("GET", "/"), w)
+	assert web_redirect(c, "/notes?x=1").headers["Location"] == "/notes?x=1"
+	assert web_redirect(c, "//evil.example/x").headers["Location"] == "/"
+	assert web_redirect(c, "/\\evil.example").headers["Location"] == "/"
+	assert web_redirect(c, "https://evil.example").headers["Location"] == "/"
+	assert web_redirect(c, "javascript:alert(1)").headers["Location"] == "/"
+	assert web_redirect(c, "/ok\r\nSet-Cookie: x=1").headers["Location"] == "/"
+	assert web_redirect(c, "/a").status == 303
+}
+
+test "cookies are written safely" {
+	w := test_web()
+	c := web(req("GET", "/"), w)
+	set_cookie(c, "pref", "a b;c\r\nSet-Cookie: evil=1")
+	set_cookie_with(c, Cookie{name: "x=y;z", value: "%", max_age: 10, script: true, same_site: "strict", path: "/app"})
+	delete_cookie(c, "old")
+	r := web_text(c, 200, "ok")
+	lines := split(r.headers["Set-Cookie"], "\n")
+	assert len(lines) == 4
+	assert contains(lines[0], "session=")
+	assert lines[1] == "pref=a%20b%3Bc%0D%0ASet-Cookie:%20evil=1; Path=/; HttpOnly; SameSite=Lax"
+	assert lines[2] == "xyz=%25; Path=/app; Max-Age=10; SameSite=Strict"
+	assert lines[3] == "old=; Path=/; Max-Age=0; HttpOnly; SameSite=Lax"
+	w.https = true
+	c = web(req("GET", "/"), w)
+	set_cookie(c, "p", "1")
+	set_cookie_with(c, Cookie{name: "t", value: "1", same_site: "None"})
+	lines = split(web_text(c, 200, "ok").headers["Set-Cookie"], "\n")
+	assert starts_with(lines[0], "__Host-session=") && ends_with(lines[0], "; Secure")
+	assert lines[1] == "p=1; Path=/; HttpOnly; SameSite=Lax; Secure"
+	assert lines[2] == "t=1; Path=/; HttpOnly; SameSite=None; Secure"
+}
+
+test "forms get the csrf field" {
+	w := test_web()
+	c := web(req("GET", "/"), w)
+	f := "<input type=\"hidden\" name=\"csrf\" value=\"${c.csrf}\">"
+	assert web_html(c, "<form method=\"post\" action=\"/a\"></form>").body == "<form method=\"post\" action=\"/a\">${f}</form>"
+	assert web_html(c, "<FORM Method=POST>x</FORM>").body == "<FORM Method=POST>${f}x</FORM>"
+	assert web_html(c, "<form action='/a' method = 'post' >").body == "<form action='/a' method = 'post' >${f}"
+	// GET forms, forms to other sites and pages that have the field already are left alone.
+	assert web_html(c, "<form method=\"get\"></form>").body == "<form method=\"get\"></form>"
+	assert web_html(c, "<form method=\"post\" action=\"https://other.example/x\"></form>").body == "<form method=\"post\" action=\"https://other.example/x\"></form>"
+	assert web_html(c, "<form method=\"post\" action=\"//other.example/x\"></form>").body == "<form method=\"post\" action=\"//other.example/x\"></form>"
+	assert web_html(c, "<formation>").body == "<formation>"
+	assert web_html(c, "<form method=post>${csrf_field(c)}</form>").body == "<form method=post>${f}</form>"
+	assert len(c.csrf) == 43
+}
+
+test "multipart parsing" {
+	w := test_web()
+	b := "x7"
+	body := "--x7\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nMy; \"title\"\r\n--x7\r\nContent-Disposition: form-data; name=\"doc\"; filename=\"../../etc/pa\\\"ss.txt\"\r\nContent-Type: text/plain\r\n\r\nline1\r\nline2\r\n--x7\r\nContent-Disposition: form-data; name=\"none\"; filename=\"\"\r\nContent-Type: application/octet-stream\r\n\r\n\r\n--x7--\r\n"
+	r := req("POST", "/upload")
+	r.headers["content-type"] = "multipart/form-data; boundary=${b}"
+	r.body = body
+	c := web(r, w)
+	assert c.form["title"] == "My; \"title\""
+	f := c.files["doc"]
+	assert f.name == "pass.txt"
+	assert f.type == "text/plain"
+	assert f.data == "line1\r\nline2"
+	assert !has(c.files, "none")
+	// Broken bodies answer 400 without reaching the handler.
+	for bad in ["--x7\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nno end", "nothing", "--x7\r\nContent-Disposition: form-data\r\n\r\nv\r\n--x7--", "--x7junk"] {
+		r.body = bad
+		s := web(r, w).stop or Response{}
+		assert s.status == 400
+	}
+	r.headers["content-type"] = "multipart/form-data"
+	r.body = body
+	assert (web(r, w).stop or Response{}).status == 400
+	// Quoted boundary, and file names without folders on Windows either.
+	r.headers["content-type"] = "multipart/form-data; boundary=\"x7\""
+	r.body = "--x7\r\nContent-Disposition: form-data; name=\"f\"; filename=\"C:\\\\Users\\\\me\\\\..hidden.png\"\r\n\r\nPNG\r\n--x7--\r\n"
+	c = web(r, w)
+	assert c.files["f"].name == "hidden.png"
+}
+
+test "security headers" {
+	w := test_web()
+	c := web(req("GET", "/"), w)
+	h := web_html(c, "<p>x</p>").headers
+	assert h["Content-Security-Policy"] == web_csp()
+	assert h["X-Content-Type-Options"] == "nosniff"
+	assert h["X-Frame-Options"] == "DENY"
+	assert h["Referrer-Policy"] == "strict-origin-when-cross-origin"
+	assert h["Cache-Control"] == "no-store"
+	assert !has(h, "Strict-Transport-Security")
+	j := web_json(c, 200, "{}").headers
+	assert j["X-Content-Type-Options"] == "nosniff"
+	assert !has(j, "Content-Security-Policy")
+	w.https = true
+	w.csp = "default-src 'self'"
+	w.headers["X-Frame-Options"] = ""
+	w.headers["Permissions-Policy"] = "camera=()"
+	c = web(req("GET", "/"), w)
+	h = web_html(c, "<p>x</p>").headers
+	assert h["Strict-Transport-Security"] == "max-age=31536000"
+	assert h["Content-Security-Policy"] == "default-src 'self'"
+	assert !has(h, "X-Frame-Options")
+	assert h["Permissions-Policy"] == "camera=()"
+}
+
+test "sessions are signed" {
+	w := test_web()
+	c := web(req("GET", "/"), w)
+	c.session["user"] = "ann"
+	set := web_text(c, 200, "ok").headers["Set-Cookie"]
+	cookie := set[..find(set, ";")]
+	r := req("GET", "/")
+	r.headers["cookie"] = cookie
+	assert web(r, w).session["user"] == "ann"
+	// One changed byte, another key, or the signature of another cookie: a new session.
+	value := cookie[8..]
+	dot := find(value, ".")
+	for v in [value[..dot - 1] + "A" + value[dot - 1..], value[..dot] + ".AAAA", value[..dot], "x." + value[dot + 1..], ""] {
+		r.headers["cookie"] = "session=${v}"
+		assert len(web(r, w).session) == 0
+	}
+	w2 := test_web()
+	w2.key = bytes("another key that is long enough!")
+	r.headers["cookie"] = cookie
+	assert len(web(r, w2).session) == 0
+	// An unchanged session is not sent again.
+	c = web(r, w)
+	assert !has(web_text(c, 200, "ok").headers, "Set-Cookie")
+}
+
+// ---- with a server ----
+
+test "pages: escaping, headers and the csrf field" {
+	s := start_server("serve")?
+	r := http_get("${s.base}/?name=%3Cscript%3Ealert(1)%3C/script%3E&link=javascript:alert(1)")?
+	assert r.status == 200
+	assert r.type == "text/html; charset=utf-8"
+	assert contains(r.body, "<p>Hi &lt;script&gt;alert(1)&lt;/script&gt;</p>")
+	assert contains(r.body, "<a href=\"#blocked\">")
+	assert contains(r.body, "var n = \"\\x3Cscript\\x3Ealert(1)\\x3C\\x2Fscript\\x3E\";")
+	assert contains(r.body, "name=\"csrf\" value=\"")
+	assert r.headers["content-security-policy"] == web_csp()
+	assert r.headers["x-frame-options"] == "DENY"
+	assert r.headers["x-content-type-options"] == "nosniff"
+	assert cookie_of(r, "session") != ""
+	assert contains(cookie_line(r, "session"), "; HttpOnly; SameSite=Lax")
+	c := http_get("${s.base}/csp")?
+	assert c.headers["content-security-policy"] == "default-src 'none'"
+	n := http_get("${s.base}/nowhere")?
+	assert n.status == 404
+	stop_server(s)
+}
+
+test "csrf: forms need the token of their session" {
+	s := start_server("serve")?
+	v := visit(s.base)?
+	assert v.cookie != "" && len(v.csrf) == 43
+	ok := form_post(s.base, "/note", v.cookie, "text=hi&csrf=${v.csrf}")?
+	assert ok.status == 200 && ok.body == "note hi"
+	// Missing, wrong, empty, or from another session.
+	assert form_post(s.base, "/note", v.cookie, "text=hi")?.status == 403
+	assert form_post(s.base, "/note", v.cookie, "text=hi&csrf=${v.csrf}x")?.status == 403
+	assert form_post(s.base, "/note", v.cookie, "text=hi&csrf=")?.status == 403
+	other := visit(s.base)?
+	assert form_post(s.base, "/note", v.cookie, "text=hi&csrf=${other.csrf}")?.status == 403
+	// The token without the cookie: the request has no session, so no token fits.
+	assert form_post(s.base, "/note", "", "text=hi&csrf=${v.csrf}")?.status == 403
+	// The header form, for scripts.
+	h := http_fetch("PUT", "${s.base}/note/7", hdrs(["Cookie", v.cookie, "X-CSRF-Token", v.csrf]), "")?
+	assert h.body == "put 7"
+	assert http_fetch("PUT", "${s.base}/note/7", hdrs(["Cookie", v.cookie]), "")?.status == 403
+	assert http_fetch("DELETE", "${s.base}/note/7", hdrs(["Cookie", v.cookie]), "")?.status == 403
+	// Another site's page, even with a stolen token.
+	o := http_fetch("POST", "${s.base}/note", hdrs(["Cookie", v.cookie, "Content-Type", "application/x-www-form-urlencoded", "Origin", "https://evil.example"]), "text=hi&csrf=${v.csrf}")?
+	assert o.status == 403
+	o = http_fetch("POST", "${s.base}/note", hdrs(["Cookie", v.cookie, "Content-Type", "application/x-www-form-urlencoded", "Origin", "null"]), "text=hi&csrf=${v.csrf}")?
+	assert o.status == 403
+	o = http_fetch("POST", "${s.base}/note", hdrs(["Cookie", v.cookie, "Content-Type", "application/x-www-form-urlencoded", "Sec-Fetch-Site", "cross-site"]), "text=hi&csrf=${v.csrf}")?
+	assert o.status == 403
+	o = http_fetch("POST", "${s.base}/note", hdrs(["Cookie", v.cookie, "Content-Type", "application/x-www-form-urlencoded", "Origin", "http://127.0.0.1:${s.port}"]), "text=same&csrf=${v.csrf}")?
+	assert o.body == "note same"
+	// Paths left out of the check.
+	assert http_post("${s.base}/api/ping", "application/json", "{}")?.body == "{\"pong\":true}"
+	stop_server(s)
+}
+
+test "sessions: login, data, logout and tampering" {
+	s := start_server("serve")?
+	v := visit(s.base)?
+	r := form_post(s.base, "/login", v.cookie, "user=ann&csrf=${v.csrf}")?
+	assert r.body == "hello"
+	// The login gives a new session id, so the old cookie and token are worth nothing.
+	cookie := cookie_of(r, "session")
+	assert cookie != "" && cookie != v.cookie
+	me := http_fetch("GET", "${s.base}/me", hdrs(["Cookie", cookie]), "")?
+	assert starts_with(me.body, "user=ann ")
+	csrf := me.body[find(me.body, "csrf=") + 5..]
+	assert csrf != v.csrf
+	assert form_post(s.base, "/note", cookie, "csrf=${v.csrf}")?.status == 403
+	// Session data changes come back as a new cookie.
+	c1 := form_post(s.base, "/count", cookie, "csrf=${csrf}")?
+	assert c1.body == "1"
+	cookie = cookie_of(c1, "session")
+	c2 := form_post(s.base, "/count", cookie, "csrf=${csrf}")?
+	assert c2.body == "2"
+	// A tampered cookie: the value of user changed by hand.
+	value := cookie[8..]
+	dot := find(value, ".")
+	forged := "session=" + base64url_encode(bytes("_exp=9999999999&_sid=AAAAAAAAAAAAAAAAAAAAAAAA&user=admin")) + value[dot..]
+	assert starts_with(http_fetch("GET", "${s.base}/me", hdrs(["Cookie", forged]), "")?.body, "user= ")
+	// Signed with the right key but past its end.
+	old := base64url_encode(bytes("_exp=1000&_sid=AAAAAAAAAAAAAAAAAAAAAAAA&user=ann"))
+	expired := "session=${old}." + base64url_encode(hmac_sha256(test_web().key, bytes("session|" + old)))
+	assert starts_with(http_fetch("GET", "${s.base}/me", hdrs(["Cookie", expired]), "")?.body, "user= ")
+	// Logout.
+	out := form_post(s.base, "/logout", cookie, "csrf=${csrf}")?
+	assert out.body == "bye"
+	after := cookie_of(out, "session")
+	assert starts_with(http_fetch("GET", "${s.base}/me", hdrs(["Cookie", after]), "")?.body, "user= ")
+	stop_server(s)
+}
+
+test "sessions in a database, with web_serve" {
+	s := start_server("store")?
+	v := visit(s.base)?
+	r := form_post(s.base, "/login", v.cookie, "user=bob&csrf=${v.csrf}")?
+	cookie := cookie_of(r, "session")
+	// The cookie holds only the id and the end time.
+	data := str(base64url_decode(cookie[8..find(cookie, ".")]) or [])
+	assert !contains(data, "bob")
+	me := http_fetch("GET", "${s.base}/me", hdrs(["Cookie", cookie]), "")?
+	assert starts_with(me.body, "user=bob ")
+	csrf := me.body[find(me.body, "csrf=") + 5..]
+	out := form_post(s.base, "/logout", cookie, "csrf=${csrf}")?
+	assert out.body == "bye"
+	// After the logout the old cookie, though validly signed, finds no session.
+	assert starts_with(http_fetch("GET", "${s.base}/me", hdrs(["Cookie", cookie]), "")?.body, "user= ")
+	stop_server(s)
+}
+
+test "https settings" {
+	s := start_server("https")?
+	r := http_get("${s.base}/me")?
+	line := cookie_line(r, "__Host-session")
+	assert line != ""
+	assert contains(line, "; Secure")
+	assert r.headers["strict-transport-security"] == "max-age=31536000"
+	c := http_get("${s.base}/cookie?v=1")?
+	assert cookie_line(c, "pref") == "pref=1; Path=/; HttpOnly; SameSite=Lax; Secure"
+	assert cookie_line(c, "js") == "js=1; Path=/; Max-Age=60; SameSite=Strict; Secure"
+	stop_server(s)
+}
+
+test "uploads and limits" {
+	s := start_server("serve")?
+	v := visit(s.base)?
+	body := "--b0\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n${v.csrf}\r\n--b0\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nPhoto\r\n--b0\r\nContent-Disposition: form-data; name=\"pic\"; filename=\"..\\\\..\\\\x.png\"\r\nContent-Type: image/png\r\n\r\n\x00\x01\x02\r\n--b0--\r\n"
+	r := http_fetch("POST", "${s.base}/upload", hdrs(["Cookie", v.cookie, "Content-Type", "multipart/form-data; boundary=b0"]), body)?
+	assert r.body == "title=Photo|pic:x.png:image/png:3:\x00\x01\x02"
+	// Without the token, the upload is refused like any form.
+	nt := replace(body, v.csrf, "nope")
+	assert http_fetch("POST", "${s.base}/upload", hdrs(["Cookie", v.cookie, "Content-Type", "multipart/form-data; boundary=b0"]), nt)?.status == 403
+	// Larger than max_body (100000 here): 413.
+	big := replace(body, "Photo", repeat("x", 100001))
+	assert http_fetch("POST", "${s.base}/upload", hdrs(["Cookie", v.cookie, "Content-Type", "multipart/form-data; boundary=b0"]), big)?.status == 413
+	// Larger than the server reads at all (16 MB): the connection is closed.
+	huge := http_fetch("POST", "${s.base}/note", hdrs(["Cookie", v.cookie]), repeat("x", 16777217)) catch e { Response{status: -1} }
+	assert huge.status == -1
+	stop_server(s)
+}
+
+test "static files" {
+	s := start_server("serve")?
+	css := http_get("${s.base}/app.css")?
+	assert css.status == 200 && css.body == "body { color: red }"
+	assert css.type == "text/css; charset=utf-8"
+	assert css.headers["cache-control"] == "no-cache"
+	assert css.headers["x-content-type-options"] == "nosniff"
+	assert cookie_of(css, "session") == ""
+	etag := css.headers["etag"] or ""
+	assert starts_with(etag, "\"19-")
+	modified := css.headers["last-modified"] or ""
+	assert ends_with(modified, " GMT")
+	assert http_get("${s.base}/sub/data.json")?.type == "application/json"
+	assert http_get("${s.base}/logo.png")?.type == "image/png"
+	assert http_get("${s.base}/a%20b.txt")?.body == "space"
+	html := http_get("${s.base}/page.html")?
+	assert html.headers["content-security-policy"] == web_csp()
+	// The browser's copy is current: 304 without a body.
+	n := http_fetch("GET", "${s.base}/app.css", hdrs(["If-None-Match", etag]), "")?
+	assert n.status == 304 && n.body == ""
+	m := http_fetch("GET", "${s.base}/app.css", hdrs(["If-Modified-Since", modified]), "")?
+	assert m.status == 304
+	changed := http_fetch("GET", "${s.base}/app.css", hdrs(["If-None-Match", "\"other\""]), "")?
+	assert changed.status == 200
+	// HEAD: the headers of GET, no body.
+	head := http_fetch("HEAD", "${s.base}/app.css", make(map[str]str), "")?
+	assert head.status == 200 && head.body == ""
+	// No directory listings, no hidden files, nothing outside the directory.
+	for p in ["/sub", "/sub/", "/.secret", "/%2esecret", "/../web-test-secret.txt", "/%2e%2e/web-test-secret.txt", "/%2e%2e%2fweb-test-secret.txt", "/sub/..%2f..%2fweb-test-secret.txt", "/%252e%252e/web-test-secret.txt", "/..%5cweb-test-secret.txt", "/sub%5c..%5c..%5cweb-test-secret.txt", "/C:%5cWindows%5cwin.ini", "/%2fetc%2fpasswd", "/app.css%00.png", "/app.css.", "/nul"] {
+		r := http_get(s.base + p) catch e { Response{status: 404} }
+		if r.status != 404 || contains(r.body, "outside") || contains(r.body, "hidden") {
+			println("served: ${p} ${r.status}")
+			assert false
+		}
+	}
+	stop_server(s)
+}
+
+test "header and cookie injection" {
+	s := start_server("serve")?
+	r := http_get("${s.base}/header?v=a%0D%0AX-Evil:%201%0D%0A%0D%0A<script>")?
+	assert r.status == 200 && r.body == "x"
+	assert !has(r.headers, "x-evil")
+	assert !has(r.headers, "bad")
+	assert r.headers["badname"] == "x"
+	c := http_get("${s.base}/cookie?v=1%0D%0ASet-Cookie:%20evil=1;%20x")?
+	assert cookie_of(c, "evil") == ""
+	assert starts_with(cookie_line(c, "pref"), "pref=1%0D%0ASet-Cookie:%20evil=1%3B%20x; Path=/")
+	// A redirect to another site goes home instead (the client follows it).
+	g := http_get("${s.base}/go?next=//evil.example/steal")?
+	assert g.status == 200 && contains(g.body, "<p>Hi you</p>")
+	g = http_get("${s.base}/go?next=%2F%5Cevil.example")?
+	assert g.status == 200
+	stop_server(s)
+}
+
+test "request limits in the server" {
+	s := start_server("serve")?
+	// More than 100 header lines: the connection is closed.
+	many := make(map[str]str)
+	for i in 0..120 { many["X-H${i}"] = "v" }
+	r := http_fetch("GET", "${s.base}/me", many, "") catch e { Response{status: -1} }
+	assert r.status == -1
+	// Request bodies with Transfer-Encoding are refused.
+	t := http_fetch("POST", "${s.base}/api/ping", hdrs(["Transfer-Encoding", "chunked"]), "0\r\n\r\n") catch e { Response{status: -1} }
+	assert t.status == -1
+	// The server still answers.
+	assert http_get("${s.base}/me")?.status == 200
+	stop_server(s)
+}
+
+test "clean up" {
+	delete_file("web-test-secret.txt") catch e { }
+	for f in ["app.css", "page.html", "sub/data.json", ".secret", "logo.png", "a b.txt"] { delete_file(FILES + "/" + f) catch e { } }
+}

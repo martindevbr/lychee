@@ -29,6 +29,7 @@ fn http_accept(server int) !int {
 	flush()
 	c := __os_accept(server)
 	if c == -1 { fail "accept failed" }
+	__os_sock_timeout(c, __HTTP_READ_MS)
 	return c
 }
 
@@ -39,7 +40,7 @@ fn http_read(conn int) !Request {
 	head := -1
 	while head < 0 {
 		n := __os_recv(conn, __buf(__addr(chunk)), 4096)
-		if n <= 0 || len(buf) > 1048576 {
+		if n <= 0 || len(buf) > 65536 + 4096 {
 			__os_sock_close(conn)
 			fail "bad request"
 		}
@@ -80,9 +81,19 @@ fn http_read(conn int) !Request {
 	body := ""
 	if need > 0 { body = str(buf)[start..start + need] }
 	headers := make(map[str]str)
+	count := 0
 	for line in split(text[0..head], "\r\n") {
 		colon := find(line, ":")
-		if colon > 0 { headers[lower(trim(line[..colon]))] = trim(line[colon + 1..]) }
+		if colon > 0 {
+			name := lower(trim(line[..colon]))
+			value := trim(line[colon + 1..])
+			count += 1
+			if !__http_header_ok(headers, name, value, count) {
+				__os_sock_close(conn)
+				fail "bad request"
+			}
+			headers[name] = value
+		}
 	}
 	return Request{method: parts[0], path: path, query: query, body: body, headers: headers}
 }
@@ -105,7 +116,7 @@ fn http_send(conn int, status int, ctype str, body str) {
 	if status == 400 { reason = "Bad Request" }
 	if status == 404 { reason = "Not Found" }
 	if status == 500 { reason = "Internal Server Error" }
-	__send_all(conn, "HTTP/1.1 ${status} ${reason}\r\nContent-Type: ${ctype}\r\nContent-Length: ${len(body)}\r\nConnection: close\r\n\r\n")
+	__send_all(conn, "HTTP/1.1 ${status} ${reason}\r\nContent-Type: ${__http_clean(ctype)}\r\nContent-Length: ${len(body)}\r\nConnection: close\r\n\r\n")
 	__send_all(conn, body)
 	__os_shutdown(conn)
 	__os_sock_close(conn)
@@ -113,7 +124,7 @@ fn http_send(conn int, status int, ctype str, body str) {
 
 // Answers with a redirect (303) to url and closes the connection.
 fn http_redirect(conn int, url str) {
-	__send_all(conn, "HTTP/1.1 303 See Other\r\nLocation: ${url}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+	__send_all(conn, "HTTP/1.1 303 See Other\r\nLocation: ${__http_clean(url)}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
 	__os_shutdown(conn)
 	__os_sock_close(conn)
 }
@@ -310,6 +321,8 @@ fn __http_worker(w HttpWorker) {
 			spawn(__http_worker, w)
 		}
 		__os_nodelay(c)
+		// A client that sends nothing for this long loses its connection and its worker.
+		__os_sock_timeout(c, __HTTP_READ_MS)
 		cn := __http_conn_new(c)
 		while true {
 			ok := __http_step(cn, w, state)
@@ -529,6 +542,7 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 		q += 1
 		headers := make(map[str]str)
 		need := 0
+		count := 0
 		while q + 2 < head {
 			e := q
 			while __ldb(b + e) != 13 { e += 1 }
@@ -541,6 +555,8 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 				ve := e
 				while ve > v && (__ldb(b + ve - 1) == 32 || __ldb(b + ve - 1) == 9) { ve -= 1 }
 				value := __http_str(b + v, ve - v)
+				count += 1
+				if !__http_header_ok(headers, name, value, count) { return false }
 				if name == "content-length" { need = parse_int(value) or -1 }
 				if name == "connection" {
 					lv := lower(value)
@@ -568,8 +584,7 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 		push(out, __itoa(r.status))
 		push(out, " ")
 		push(out, __http_reason(r.status))
-		push(out, "\r\nContent-Type: ")
-		push(out, ctype)
+		__http_put_header(out, "Content-Type", ctype)
 		push(out, "\r\nContent-Length: ")
 		push(out, __itoa(len(r.body)))
 		if !keep { push(out, "\r\nConnection: close") }
@@ -577,13 +592,11 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 			// Written above already; a response passed on from the client has them too.
 			lk := lower(k)
 			if lk == "content-type" || lk == "content-length" || lk == "connection" || lk == "transfer-encoding" { continue }
-			push(out, "\r\n")
-			push(out, k)
-			push(out, ": ")
-			push(out, v)
+			__http_put_header(out, k, v)
 		}
 		push(out, "\r\n\r\n")
-		push(out, r.body)
+		// A HEAD request gets the headers of a GET without the body.
+		if method != "HEAD" { push(out, r.body) }
 		cn.start = head + need
 		if cn.start == cn.end {
 			cn.start = 0
@@ -595,4 +608,51 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 			return false
 		}
 	}
+}
+
+// ---- request limits and header safety ----
+// A request may have up to 100 header lines. Transfer-Encoding (chunked request bodies) is
+// refused, and so are two Content-Length headers that disagree: a proxy in front could
+// read the body differently and pass a hidden request through.
+
+const __HTTP_MAX_HEADERS = 100
+// Time limit for each wait for data on a connection of http_accept, and of http_serve
+// where it has no event loop.
+const __HTTP_READ_MS = 30000
+
+fn __http_header_ok(headers map[str]str, name str, value str, count int) bool {
+	if count > __HTTP_MAX_HEADERS { return false }
+	if name == "transfer-encoding" { return false }
+	if name == "content-length" && has(headers, name) && headers[name] != value { return false }
+	return true
+}
+
+// Appends "\r\nName: value" to out. CR, LF and NUL cannot reach the wire: a value with line
+// breaks is sent as one header line per line, each with the same name (how several
+// Set-Cookie headers are sent), and bytes that may not appear in a header name are dropped
+// from it. A text from the request cannot start a header or a body of its own.
+fn __http_put_header(out []byte, name str, value str) {
+	clean := make([]byte, 0)
+	for c in name {
+		if c > 32 && c < 127 && c != ':' && c != '(' && c != ')' && c != ',' && c != '/' && c != ';' && c != '<' && c != '>' && c != '=' && c != '?' && c != '@' && c != '[' && c != ']' && c != '{' && c != '}' && c != '"' && c != '\\' { append(clean, c) }
+	}
+	if len(clean) == 0 { return }
+	n := str(clean)
+	for line in split(value, "\n") {
+		push(out, "\r\n")
+		push(out, n)
+		push(out, ": ")
+		for c in line {
+			if c != 13 && c != 0 { append(out, c) }
+		}
+	}
+}
+
+// The text without CR, LF and NUL, for a header value.
+fn __http_clean(s str) str {
+	out := make([]byte, 0)
+	for c in s {
+		if c != 13 && c != 10 && c != 0 { append(out, c) }
+	}
+	return str(out)
 }
