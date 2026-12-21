@@ -909,7 +909,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 }
             }
             // Hands over a freshly allocated raw block as a typed object, with its first reference.
-            "__take_str" | "__take_bytes" | "__as_float" => self.expr(&args[0]),
+            "__take_str" | "__take_bytes" | "__as_float" | "__float_bits" => self.expr(&args[0]),
             "__inc" => {
                 let v = self.expr(&args[0]);
                 self.retain(v, true);
