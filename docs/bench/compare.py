@@ -240,7 +240,7 @@ def main():
             print(f"{b:9} {name:11} median {statistics.median(ts):9.1f} ms   best {min(ts):9.1f} ms", flush=True)
         result["bench"][b] = {"output": expected, "results": row}
         out_path.parent.mkdir(parents=True, exist_ok=True)
-        out_path.write_text(json.dumps(result, indent=1) + "\n")
+        out_path.write_text(json.dumps(result, indent=1) + "\n", newline="\n")
 
     if "parallel" in only:
         expected = None
@@ -261,7 +261,7 @@ def main():
             result["parallel"][name] = row
         result["parallel_output"] = expected
         result["parallel_runs"] = a.par_runs
-        out_path.write_text(json.dumps(result, indent=1) + "\n")
+        out_path.write_text(json.dumps(result, indent=1) + "\n", newline="\n")
     print(f"wrote {out_path}")
 
 

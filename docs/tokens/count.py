@@ -41,4 +41,4 @@ for task in ("inventory", "server", "report", "blog"):
 spec = (here / ".." / ".." / "SPEC.md").read_text(encoding="utf-8")
 result["spec_tokens"] = len(enc.encode(spec))
 print(f"SPEC.md: {result['spec_tokens']} tokens")
-(here / "counts.json").write_text(json.dumps(result, indent=1) + "\n")
+(here / "counts.json").write_text(json.dumps(result, indent=1) + "\n", newline="\n")

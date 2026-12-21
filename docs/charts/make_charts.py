@@ -153,7 +153,7 @@ def cpu_chart(bench, title, what, results, out):
     notes.append("No C compiler on the Windows side and no javac under WSL, so C is measured on Linux only and Java on Windows only.")
     el, y = footer(notes, y)
     body += el
-    (HERE / out).write_text(svg(width, y, body, title), encoding="utf-8")
+    (HERE / out).write_text(svg(width, y, body, title), encoding="utf-8", newline="\n")
 
 
 def parallel_chart(results, out):
@@ -185,7 +185,7 @@ def parallel_chart(results, out):
     notes.append("process starts a new interpreter (spawn), which adds to its time there.")
     el, y = footer(notes, y)
     body += el
-    (HERE / out).write_text(svg(width, y, body, title), encoding="utf-8")
+    (HERE / out).write_text(svg(width, y, body, title), encoding="utf-8", newline="\n")
 
 
 def tokens_chart(out):
@@ -218,7 +218,7 @@ def tokens_chart(out):
     ]
     el, y = footer(notes, y)
     body += el
-    (HERE / out).write_text(svg(width, y, body, title), encoding="utf-8")
+    (HERE / out).write_text(svg(width, y, body, title), encoding="utf-8", newline="\n")
 
 
 def http_chart(m, out):
@@ -249,7 +249,7 @@ def http_chart(m, out):
     y += max(heights) + 4
     el, y = footer(m["http_server"]["notes"], y)
     body += el
-    (HERE / out).write_text(svg(width, y, body, title), encoding="utf-8")
+    (HERE / out).write_text(svg(width, y, body, title), encoding="utf-8", newline="\n")
 
 
 def ratio_chart(title, subtitle, rows, notes, out, left_word="slower", right_word="faster"):
@@ -301,7 +301,7 @@ def ratio_chart(title, subtitle, rows, notes, out, left_word="slower", right_wor
     y += 18
     el, y = footer(notes, y)
     body += el
-    (HERE / out).write_text(svg(width, y, body, title), encoding="utf-8")
+    (HERE / out).write_text(svg(width, y, body, title), encoding="utf-8", newline="\n")
 
 
 def db_chart(m, out):
