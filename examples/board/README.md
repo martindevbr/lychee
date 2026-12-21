@@ -86,12 +86,12 @@ filter(rows_of[Card](db, "cards", "board", board)?, k => k.column == column)
 
 **A room knows how many are in it, not who.** Showing the names took a thread, a channel and an enum: `presence` in `live.lych`, 35 lines.
 
-**A test cannot ask a server when it is ready or let it choose a port.** The tests take a random port and sleep.
+**A test cannot ask a server when it is ready or let it choose a port.** The tests take a random port and try until it answers.
 
 ```
 port := 20000 + random(30000)
 spawn(serve, port)
-sleep(300)
+ws := first_connection("ws://127.0.0.1:${port}/")?
 ```
 
 **A deleted database can come back.** The log of a program that was killed is replayed into the new file, unless `board.db-wal` is deleted too. Deleting it for the user could lose data after a power failure, so it is not done.

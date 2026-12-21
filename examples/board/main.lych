@@ -270,12 +270,22 @@ fn serve_live(w Watcher) {
 	http_serve(w.port, accept_live, w) catch e { println(e) }
 }
 
+// Tries for some seconds: the server may need a moment to start.
+fn first_connection(url str) !Ws {
+	for i in 0..100 {
+		return ws_connect(url) catch e {
+			sleep(50)
+			continue
+		}
+	}
+	return ws_connect(url)
+}
+
 test "who is looking, and news" {
 	w := Watcher{port: 20000 + random(30000), looks: make(chan Look)}
 	spawn(presence, w.looks)
 	spawn(serve_live, w)
-	sleep(300)
-	ann := ws_connect("ws://127.0.0.1:${w.port}/?ann")?
+	ann := first_connection("ws://127.0.0.1:${w.port}/?ann")?
 	assert ws_read(ann)? == "{\"changed\":false,\"here\":[\"ann\"]}"
 	bob := ws_connect("ws://127.0.0.1:${w.port}/?bob")?
 	assert json_decode[News](ws_read(ann)?)?.here == ["ann", "bob"]
