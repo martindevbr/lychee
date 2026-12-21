@@ -67,6 +67,13 @@ jobs:
           for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych; do
             target/release/lychee test "$f"
           done
+      - name: A program with threads leaves other processes alone
+        timeout-minutes: 2
+        # In 0.11 and 0.12 such a program killed every process of the user when it ended. It
+        # runs in its own PID namespace, next to a process that must survive it.
+        run: |
+          target/release/lychee build site/examples/07-threads.lych -o "$RUNNER_TEMP/threads"
+          sudo unshare --pid --fork bash -c 'sleep 60 & w=$!; "$0" && kill -0 $w && kill $w' "$RUNNER_TEMP/threads"
       - name: Interpreter of the playground against the language test suites
         timeout-minutes: 10
         # The suites below need neither the network nor child processes (docs/PLAYGROUND.md).

@@ -118,9 +118,9 @@ fn __os_write(fd int, p int, n int) {
 
 fn __os_exit(code int) {
 	// Process groups started by spawn end with this program.
-	if __kids != 0 {
+	if __groups != 0 {
 		for i in 0..64 {
-			if __ld(__kids + i * 8) > 0 { __syscall(62, 0 - __ld(__kids + i * 8), 9, 0, 0, 0, 0) }
+			if __ld(__groups + i * 8) > 0 { __syscall(62, 0 - __ld(__groups + i * 8), 9, 0, 0, 0, 0) }
 		}
 	}
 	__syscall(231, code, 0, 0, 0, 0, 0)
@@ -762,16 +762,17 @@ fn __os_run(cmd str, input str, out []byte, err []byte) int {
 	return __wait_pid(pid)
 }
 
-// Raw table of 64 process groups started by spawn, ended by __os_exit. Not an object, so
+// Raw table of 64 process groups started by __os_spawn, ended by __os_exit. Its name must
+// not be used in the prelude: the two files share one namespace of globals. Not an object, so
 // the leak report of tests does not count it.
-global __kids int
+global __groups int
 
 // Replaces the entry old of the table with new (0 is a free entry).
 fn __kid(old int, new int) {
-	if __kids == 0 { __kids = __chunk(512) }
+	if __groups == 0 { __groups = __chunk(512) }
 	for i in 0..64 {
-		if __ld(__kids + i * 8) == old {
-			__st(__kids + i * 8, new)
+		if __ld(__groups + i * 8) == old {
+			__st(__groups + i * 8, new)
 			return
 		}
 	}

@@ -750,6 +750,14 @@ fn main() {
             }
         }
     }
+    if cmd == "build" {
+        let rest = &args[2..];
+        let known = rest.is_empty() || (rest.len() == 2 && rest[0] == "-o");
+        if !known {
+            eprintln!("lychee: unexpected arguments after the file: {}; options such as --target go before it: lychee build --target linux {} -o out", rest.join(" "), file);
+            std::process::exit(1);
+        }
+    }
     let bytes = match compile(&file, mode, os) {
         Ok(b) => b,
         Err(f) => {
@@ -784,6 +792,35 @@ fn main() {
             };
             let code = run_exe(&bytes, &args[2..], os, cmd == "test", stable);
             std::process::exit(code);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    /// The prelude, the system layer and the modules share one namespace of globals, and a
+    /// second declaration silently becomes the same variable. In 0.11 and 0.12 the table of
+    /// threads and the table of child process groups were one, so a Linux program that had
+    /// used spawn sent SIGKILL to other processes when it ended.
+    #[test]
+    fn std_globals_have_one_owner() {
+        for skip in ["os_windows.lych", "os_linux.lych"] {
+            let mut owner = std::collections::HashMap::new();
+            for e in std::fs::read_dir("std").unwrap() {
+                let path = e.unwrap().path();
+                let name = path.file_name().unwrap().to_string_lossy().to_string();
+                if name == skip || !name.ends_with(".lych") {
+                    continue;
+                }
+                for line in std::fs::read_to_string(&path).unwrap().lines() {
+                    if let Some(g) = line.strip_prefix("global ").and_then(|r| r.split_whitespace().next()) {
+                        if let Some(first) = owner.insert(g.to_string(), name.clone()) {
+                            panic!("global {} is declared in {} and in {}", g, first, name);
+                        }
+                    }
+                }
+            }
+            assert!(owner.len() > 10);
         }
     }
 }

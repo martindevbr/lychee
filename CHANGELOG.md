@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **Linux, serious:** a program that had used `spawn` sent SIGKILL to other processes of the same user when it ended, often to all of them. The table of threads and the table of child process groups were two globals with one name. Versions 0.11.0 and 0.12.0 have it; programs built for Linux with them should be built again. Windows programs are not affected.
+- `lychee build` reports arguments it does not know after the file; `lychee build app.lych --target linux` ignored the target and built for the current system.
 - A website with the documentation and a playground: https://martindevbr.github.io/lychee/. The playground runs the real compiler in the browser, built for `wasm32-wasip1`, and interprets the optimized intermediate form in place of the machine code (`src/interp.rs`). Diagnostics, runtime errors with their trace, test blocks, threads and channels, and `std/fs` on files in memory work as in a native program; the network and other programs do not. `LYCHEE_INTERP=1 lychee run` and `lychee test` use the interpreter on any system, and CI runs 27 test suites with it. See `docs/PLAYGROUND.md`.
 - The site is made by `site/build.py` from the Markdown files of the repository and published by `.github/workflows/pages.yml` on every push to `main`.
 
