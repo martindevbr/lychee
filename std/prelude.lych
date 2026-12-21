@@ -800,19 +800,72 @@ fn push(buf []byte, s str) []byte {
 	return buf
 }
 
-fn min(a int, b int) int {
+// The smaller of two ints, two floats or two texts.
+fn min[T](a T, b T) T {
 	if a < b { return a }
 	return b
 }
 
-fn max(a int, b int) int {
+fn max[T](a T, b T) T {
 	if a > b { return a }
 	return b
 }
 
-fn abs(a int) int {
-	if a < 0 { return 0 - a }
+// The size of an int or a float without its sign.
+fn abs[T](a T) T {
+	if a < 0 { return -a }
 	return a
+}
+
+// Exchanges two elements of a list.
+fn swap[T](xs []T, i int, j int) {
+	t := xs[i]
+	xs[i] = xs[j]
+	xs[j] = t
+}
+
+// Puts the elements of a list in the opposite order, in place.
+fn reverse[T](xs []T) {
+	i := 0
+	j := len(xs) - 1
+	while i < j {
+		swap(xs, i, j)
+		i += 1
+		j -= 1
+	}
+}
+
+// The smallest element of a list of ints, floats or texts. The list must not be empty.
+fn min_of[T](xs []T) T {
+	m := xs[0]
+	for x in xs {
+		if x < m { m = x }
+	}
+	return m
+}
+
+fn max_of[T](xs []T) T {
+	m := xs[0]
+	for x in xs {
+		if x > m { m = x }
+	}
+	return m
+}
+
+// In a sorted list: the first position whose element is not smaller than v (len(xs) when
+// every element is smaller). v is in the list when that position holds it.
+fn bisect[T](xs []T, v T) int {
+	lo := 0
+	hi := len(xs)
+	while lo < hi {
+		mid := lo + (hi - lo) / 2
+		if xs[mid] < v {
+			lo = mid + 1
+		} else {
+			hi = mid
+		}
+	}
+	return lo
 }
 
 // The first position from i up to n (not included) where the byte at p is c, or n.

@@ -1,0 +1,186 @@
+// std/heap, std/deque and the list helpers of the core. Run with: lychee test tests/collections.lych
+import "std/heap"
+import "std/deque"
+import "std/math"
+
+fn lcg(x int) int {
+	return wrapping_add(wrapping_mul(x, 6364136223846793005), 1442695040888963407)
+}
+
+struct Job {
+	name str
+	cost float
+}
+
+test "heap: items come out by key" {
+	h := Heap[int, str]{}
+	assert heap_len(h) == 0
+	heap_push(h, 5, "e")
+	heap_push(h, 1, "a")
+	heap_push(h, 3, "c")
+	assert heap_len(h) == 3 && heap_key(h) == 1 && heap_peek(h) == "a"
+	assert heap_pop(h) == "a" && heap_pop(h) == "c" && heap_key(h) == 5 && heap_pop(h) == "e"
+	assert heap_len(h) == 0
+}
+
+test "heap: ten thousand random keys come out sorted, with pushes in between" {
+	h := Heap[int, int]{}
+	want := make([]int, 0)
+	x := 17
+	for i in 0..10000 {
+		x = lcg(x)
+		k := (x >> 30) % 1000
+		heap_push(h, k, k * 2)
+		append(want, k)
+	}
+	sort_ints(want)
+	for i in 0..5000 {
+		assert heap_key(h) == want[i]
+		assert heap_pop(h) == want[i] * 2
+	}
+	heap_push(h, -1, -2)
+	assert heap_pop(h) == -2
+	for i in 5000..10000 { assert heap_pop(h) == want[i] * 2 }
+	assert heap_len(h) == 0
+}
+
+test "heap: float and text keys, struct items, no leak" {
+	before := live_objects()
+	h := Heap[float, Job]{}
+	for j in [Job{name: "paint", cost: 2.5}, Job{name: "cut", cost: 0.25}, Job{name: "glue", cost: 1.0}] { heap_push(h, j.cost, j) }
+	assert heap_pop(h).name == "cut" && heap_pop(h).name == "glue" && heap_pop(h).cost == 2.5
+	w := Heap[str, int]{}
+	for i, s in ["pear", "apple", "fig"] { heap_push(w, s, i) }
+	assert heap_pop(w) == 1 && heap_pop(w) == 2 && heap_pop(w) == 0
+	assert heap_len(h) == 0 && heap_len(w) == 0
+	assert live_objects() == before + 6
+}
+
+test "deque: both ends" {
+	d := Deque[int]{}
+	push_back(d, 2)
+	push_back(d, 3)
+	push_front(d, 1)
+	push_front(d, 0)
+	assert deque_len(d) == 4
+	for i in 0..4 { assert deque_get(d, i) == i }
+	assert pop_front(d) == 0 && pop_back(d) == 3 && pop_back(d) == 2 && pop_back(d) == 1
+	assert deque_len(d) == 0
+	push_back(d, 7)
+	assert pop_front(d) == 7
+	push_front(d, 8)
+	assert pop_back(d) == 8
+}
+
+test "deque: random operations match a list" {
+	d := Deque[str]{}
+	model := make([]str, 0)
+	x := 5
+	for step in 0..20000 {
+		x = lcg(x)
+		op := (x >> 40) % 5
+		if op == 0 {
+			push_back(d, "s${step}")
+			append(model, "s${step}")
+		} else if op == 1 {
+			push_front(d, "s${step}")
+			grown := ["s${step}"]
+			for m in model { append(grown, m) }
+			model = grown
+		} else if len(model) > 0 {
+			if op == 2 || (op == 4 && len(model) > 30) {
+				assert pop_back(d) == model[len(model) - 1]
+				remove(model, len(model) - 1)
+			} else {
+				assert pop_front(d) == model[0]
+				remove(model, 0)
+			}
+		}
+		assert deque_len(d) == len(model)
+		if step % 500 == 0 {
+			for i, m in model { assert deque_get(d, i) == m }
+		}
+	}
+}
+
+test "deque: a long queue costs a constant per step" {
+	d := Deque[int]{}
+	t := time_ms()
+	total := 0
+	for i in 0..1000000 {
+		push_back(d, i)
+		if i % 3 != 0 { total += pop_front(d) }
+	}
+	while deque_len(d) > 0 { total += pop_front(d) }
+	assert total == 499999500000
+	assert time_ms() - t < 3000
+}
+
+test "min, max and abs take ints, floats and texts" {
+	assert min(3, -4) == -4 && max(3, -4) == 3 && abs(-5) == 5
+	assert min(2.5, -1.0) == -1.0 && max(2.5, 7) == 7.0 && abs(-2.5) == 2.5 && abs(2.5) == 2.5
+	assert min("pear", "fig") == "fig" && max("pear", "fig") == "pear"
+	assert min_of([4, -2, 9]) == -2 && max_of([4, -2, 9]) == 9 && max_of([0.5, 2.5]) == 2.5 && min_of(["b", "a"]) == "a"
+}
+
+test "reverse, swap and bisect" {
+	xs := [1, 2, 3, 4, 5]
+	reverse(xs)
+	assert xs == [5, 4, 3, 2, 1]
+	swap(xs, 0, 4)
+	assert xs == [1, 4, 3, 2, 5]
+	ws := ["a", "b"]
+	reverse(ws)
+	assert ws == ["b", "a"]
+	var empty []int = []
+	reverse(empty)
+	assert empty == [] && bisect(empty, 3) == 0
+	s := [1, 3, 3, 3, 8, 20]
+	assert bisect(s, 0) == 0 && bisect(s, 1) == 0 && bisect(s, 2) == 1 && bisect(s, 3) == 1
+	assert bisect(s, 4) == 4 && bisect(s, 20) == 5 && bisect(s, 21) == 6
+	assert bisect(["ant", "bee", "cat"], "bee") == 1 && bisect([0.5, 1.5], 1.0) == 1
+}
+
+fn pow_big(n int) int {
+	return ipow(3, n)
+}
+
+fn choose_big(n int) int {
+	return choose(n, n / 2)
+}
+
+fn what(f fn(int) int, x int) str {
+	e := __try(f, x)
+	if e == "" { return "" }
+	return e[6..find(e, " at ")]
+}
+
+test "whole number helpers of std/math" {
+	assert gcd(12, -18) == 6 && lcm(4, 6) == 12 && lcm(-4, 6) == 12 && lcm(0, 5) == 0
+	assert mod(-7, 3) == 2 && mod(7, 3) == 1 && mod(7, -3) == -2 && mod(-7, -3) == -1 && mod(6, 3) == 0 && mod(-6, 3) == 0
+	assert ipow(2, 10) == 1024 && ipow(-3, 3) == -27 && ipow(7, 0) == 1 && ipow(0, 0) == 1 && ipow(2, 62) == 4611686018427387904
+	assert ipow(10, 18) == 1000000000000000000 && ipow(2, -1) == 0 && ipow(-1, -3) == -1 && ipow(1, -5) == 1
+	assert ipow(3, 39) == 4052555153018976267 && what(pow_big, 40) == "integer overflow"
+	assert isqrt(0) == 0 && isqrt(1) == 1 && isqrt(15) == 3 && isqrt(16) == 4 && isqrt(-9) == 0
+	assert isqrt(9223372036854775807) == 3037000499 && isqrt(9223372030926249001) == 3037000499 && isqrt(9223372030926249000) == 3037000498
+	assert isqrt(4503599761588225) == 67108865 && isqrt(4503599761588224) == 67108864
+	assert mul_mod(3, 4, 5) == 2 && mul_mod(-3, 4, 5) == 3
+	assert mul_mod(9223372036854775806, 9223372036854775806, 9223372036854775807) == 1
+	assert mul_mod(4611686018427387904, 6, 9223372036854775807) == 3
+	assert pow_mod(2, 10, 1000) == 24 && pow_mod(3, 0, 7) == 1 && pow_mod(5, 3, 1) == 0 && pow_mod(-2, 3, 7) == 6
+	assert pow_mod(2, 2305843009213693950, 2305843009213693951) == 1 && pow_mod(7, 1000000006, 1000000007) == 1
+	primes := make([]int, 0)
+	for n in 0..60 {
+		if is_prime(n) { append(primes, n) }
+	}
+	assert primes == [2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37, 41, 43, 47, 53, 59]
+	assert is_prime(1000000007) && is_prime(9223372036854775783) && is_prime(2305843009213693951) && !is_prime(-7)
+	assert !is_prime(1000000007 * 998244353) && !is_prime(3215031751) && !is_prime(3825123056546413051) && !is_prime(1369) && !is_prime(1373 * 1381)
+	count := 0
+	for n in 0..10000 {
+		if is_prime(n) { count += 1 }
+	}
+	assert count == 1229
+	assert choose(5, 2) == 10 && choose(0, 0) == 1 && choose(10, 0) == 1 && choose(4, 5) == 0 && choose(4, -1) == 0
+	assert choose(52, 5) == 2598960 && choose(66, 33) == 7219428434016265740 && what(choose_big, 68) == "integer overflow"
+}

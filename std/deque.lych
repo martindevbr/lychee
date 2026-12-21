@@ -1,0 +1,65 @@
+// A queue with two ends: push and pop at the front and at the back. import "std/deque"
+//
+//	d := Deque[int]{}
+//	push_back(d, 2)
+//	push_front(d, 1)
+//	pop_front(d)                   1
+//	pop_back(d)                    2
+//	deque_len(d)                   0
+//
+// Each operation takes a constant number of steps on average. `remove(xs, 0)` on a list
+// moves every element; this does not.
+
+// The elements are the list `front` read backwards, then the list `back`.
+struct Deque[T] {
+	front []T
+	back []T
+}
+
+fn deque_len[T](d Deque[T]) int {
+	return len(d.front) + len(d.back)
+}
+
+fn push_back[T](d Deque[T], x T) {
+	append(d.back, x)
+}
+
+fn push_front[T](d Deque[T], x T) {
+	append(d.front, x)
+}
+
+// Moves the first half (rounded up) of `from`, reversed, to the empty list `to`.
+fn __deque_split[T](from []T, to []T) []T {
+	h := (len(from) + 1) / 2
+	i := h - 1
+	while i >= 0 {
+		append(to, from[i])
+		i -= 1
+	}
+	return from[h..]
+}
+
+// Takes out the last element and returns it. The deque must not be empty.
+fn pop_back[T](d Deque[T]) T {
+	if len(d.back) == 0 { d.front = __deque_split(d.front, d.back) }
+	n := len(d.back) - 1
+	x := d.back[n]
+	remove(d.back, n)
+	return x
+}
+
+// Takes out the first element and returns it. The deque must not be empty.
+fn pop_front[T](d Deque[T]) T {
+	if len(d.front) == 0 { d.back = __deque_split(d.back, d.front) }
+	n := len(d.front) - 1
+	x := d.front[n]
+	remove(d.front, n)
+	return x
+}
+
+// The element at position i, counted from the front.
+fn deque_get[T](d Deque[T], i int) T {
+	n := len(d.front)
+	if i < n { return d.front[n - 1 - i] }
+	return d.back[i - n]
+}

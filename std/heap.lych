@@ -1,0 +1,66 @@
+// A priority queue: items come out smallest key first. import "std/heap"
+//
+//	h := Heap[int, str]{}          keys are int, float or str; items are anything
+//	heap_push(h, 5, "later")
+//	heap_push(h, 1, "first")
+//	heap_key(h)                    1, the smallest key
+//	heap_pop(h)                    "first"
+//	heap_len(h)                    1
+//
+// Push and pop take a number of steps that grows with the logarithm of the size. Items with
+// equal keys come out in no particular order. For the largest first, push the negated key.
+
+struct Heap[K, T] {
+	keys []K
+	items []T
+}
+
+fn heap_len[K, T](h Heap[K, T]) int {
+	return len(h.keys)
+}
+
+fn heap_push[K, T](h Heap[K, T], key K, item T) {
+	append(h.keys, key)
+	append(h.items, item)
+	// The new entry climbs while its key is smaller than its parent's.
+	i := len(h.keys) - 1
+	while i > 0 {
+		p := (i - 1) / 2
+		if !(h.keys[i] < h.keys[p]) { break }
+		swap(h.keys, i, p)
+		swap(h.items, i, p)
+		i = p
+	}
+}
+
+// The smallest key. The heap must not be empty.
+fn heap_key[K, T](h Heap[K, T]) K {
+	return h.keys[0]
+}
+
+// The item with the smallest key, without taking it out. The heap must not be empty.
+fn heap_peek[K, T](h Heap[K, T]) T {
+	return h.items[0]
+}
+
+// Takes out the item with the smallest key and returns it. The heap must not be empty.
+fn heap_pop[K, T](h Heap[K, T]) T {
+	top := h.items[0]
+	n := len(h.keys) - 1
+	swap(h.keys, 0, n)
+	swap(h.items, 0, n)
+	remove(h.keys, n)
+	remove(h.items, n)
+	// The entry now on top sinks below the smaller of its children.
+	i := 0
+	while true {
+		c := 2 * i + 1
+		if c >= n { break }
+		if c + 1 < n && h.keys[c + 1] < h.keys[c] { c += 1 }
+		if !(h.keys[c] < h.keys[i]) { break }
+		swap(h.keys, i, c)
+		swap(h.items, i, c)
+		i = c
+	}
+	return top
+}
