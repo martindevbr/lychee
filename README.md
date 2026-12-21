@@ -45,6 +45,7 @@ Where Lychee stands against other languages, updated at each version. This table
 | Tokens of the same small program | 296 | 344 | 441 | shortest (Go 444, TypeScript 411) |
 | Tokens of a blog backend with a database | 621 | 676 (sqlite3) | not written | 8% shorter than Python |
 | Tokens of a data report (group, sort by key, filter) | 272 | 286 | 388 | shortest; 387 without function literals |
+| Tokens of a web app: accounts, sessions, CSRF, uploads, static files, database | 1,476 | 2,934 (standard library only) | not written | half of Python |
 | **Speed** | | | | |
 | Calls and arithmetic | 0.16 s | not measured | 0.13 s | 1.25 times the Rust time, **goal not met** |
 | Allocation (building trees) | 0.06 s | not measured | 0.24 s | 4 times faster than Rust |
@@ -358,10 +359,13 @@ The same two programs were written in Lychee and in four popular languages, each
 | HTTP server with three routes | 162 | 252 (1.56x) | not written | 206 (1.27x) | 491 (3.03x) |
 | Report: group by city, sort by key, top 3, filter, average | 272 | 286 (1.05x) | not written | not written | 388 (1.43x) |
 | Blog backend: posts, comments, authors, on a database | 621 | 676 (1.09x) | not written | not written | not written |
+| Web app: accounts, sessions, CSRF, uploads, static files, database | 1,476 | 2,934 (1.99x) | not written | not written | not written |
 
 For the database the choice was between plain function calls and a small SQL subset. The same blog backend written against a SQL interface ([docs/tokens/blog_sql.txt](docs/tokens/blog_sql.txt), not implemented) takes 706 tokens, 14% more than with function calls, and its database lines alone take 381 tokens against 300 (27% more). SQL text is also checked only when the program runs, while a misspelled `Query` field or a wrong argument is a compile error with a fix. So std/db has no SQL.
 
-Function literals and the generic helpers shortened the Lychee programs: the inventory from 304 to 296 tokens (one summing loop became `sum(map(items, it => it.qty))`), and the report from 387 tokens in the style of version 0.9 (named comparison functions, a helper struct and loops, kept as [report-0.9.lych](docs/tokens/report-0.9.lych)) to 272. The server has no list processing and did not change. The specification grew from 2,035 to 2,263 tokens to describe them, and to 2,940 with the HTTP client, the database, threads and `http_serve`.
+Function literals and the generic helpers shortened the Lychee programs: the inventory from 304 to 296 tokens (one summing loop became `sum(map(items, it => it.qty))`), and the report from 387 tokens in the style of version 0.9 (named comparison functions, a helper struct and loops, kept as [report-0.9.lych](docs/tokens/report-0.9.lych)) to 272. The server has no list processing and did not change. The specification grew from 2,035 to 2,263 tokens to describe them, to 2,940 with the HTTP client, the database, threads and `http_serve`, and to 3,169 with std/web.
+
+The web app is [examples/app.lych](examples/app.lych) without its test ([docs/tokens/app.lych](docs/tokens/app.lych)) against [docs/tokens/app.py](docs/tokens/app.py), which does the same with Python's standard library only: `http.server`, `sqlite3`, `hashlib.scrypt`, `hmac`, `http.cookies` and `email` for the uploads. Both hash passwords with scrypt, sign the session cookie, check a CSRF token and the Origin on every POST, send the same security headers, serve the static files with ETag and path checks and send attachments as downloads. The Python side is long mostly because its standard library has no web framework: the session, CSRF and static file code that std/web provides is written out there. Against Flask or Django the gap would be much smaller; those are outside the standard library and were not measured. The routing helper alone: a handler with six routes takes 179 tokens with `route(c, "GET", "/users/:id")` and 292 with the same tests written as `if` conditions on the split path ([routes.lych](docs/tokens/routes.lych), [routes-if.lych](docs/tokens/routes-if.lych)).
 
 Two caveats. The Rust server is long because Rust has no HTTP in its standard library, which is a library gap more than a language one. And the specification costs about 2,900 tokens of input per session, so the saving only pays off after the first couple of hundred lines of generated code.
 
@@ -559,6 +563,9 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | https: SChannel on Windows, a TLS 1.3 client in Lychee with certificate checks on Linux | Working, covered by [tests/x509.lych](tests/x509.lych) and, on Linux, [tests/tls.lych](tests/tls.lych) against `openssl s_server` |
 | Other programs: `run`, `run_input`, `start`, `wait_proc`, `kill` | Working, covered by [tests/proc.lych](tests/proc.lych) |
 | `std/crypto`: SHA-2, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, RSA and ECDSA checks | Working, covered by [tests/crypto.lych](tests/crypto.lych) with the published test vectors |
+| Password hashing: scrypt, PBKDF2-HMAC-SHA256, `password_hash` and `password_check`, constant-time comparison | Working, covered by [tests/password.lych](tests/password.lych) with the RFC 7914 vectors |
+| `std/web`: routes, cookies, signed sessions (in the cookie or in std/db), CSRF checks with the field added to forms, urlencoded and multipart forms, static files with ETag and path checks, security headers, `web_serve` | Working, covered by [tests/web.lych](tests/web.lych) against a local server, with attack cases; see [docs/MODULES.md](docs/MODULES.md#stdweb) |
+| Templates that escape each value for its place in the HTML: text, attributes, URLs, scripts, event attributes, styles | Working, covered by [tests/template_ctx.lych](tests/template_ctx.lych) |
 | Arguments, standard input, environment, time, random numbers, number formatting | Working, covered by [tests/library.lych](tests/library.lych) |
 | Multiple files with `import` | Working |
 | Native Windows x86-64 output without external tools | Working |
@@ -579,7 +586,9 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **Generic bodies are checked per use.** The body of a generic function is checked for each set of types it is called with, so a function that is never called is checked only in its signature, and an error can appear when a new type is used. There are no interfaces or declared constraints. Each instance is a copy of the code.
 - **Sorting with a comparison is slower than in Rust on lists of structs**, because structs are references and the comparison reads each one from memory; `sort_by` with a key is the fast way.
 - **Floats are basic.** Arithmetic, comparison, `sqrt`, parsing and printing with up to six decimals. No formatting options and no math library yet.
-- **The HTTP server has no TLS.** The blocking form (`http_accept`, `http_read`) handles one connection at a time; `http_serve` handles many.
+- **The HTTP server has no TLS.** The blocking form (`http_accept`, `http_read`) handles one connection at a time; `http_serve` handles many. Put a proxy such as Caddy or nginx in front of a public site, and set `https` in std/web's settings.
+- **Slow clients on Linux.** Requests have limits on size and header count, and on Windows a silent connection is closed after 30 seconds, but the Linux event loop of `http_serve` closes no connection for being idle yet. There is no limit per client address and no rate limit on logins.
+- **std/web sessions live in a signed cookie** unless a database is given: the visitor can read the data (it is signed, not encrypted), and browsers keep about 4 KB per cookie. `web_serve` answers requests one at a time on one thread.
 - **The HTTP client is HTTP/1.1 only**: no HTTP/2, no compression, no proxies, no cookies kept between requests. Requests are made one at a time.
 - **https on Linux needs TLS 1.3 and X25519.** Servers that offer only TLS 1.2 fail with a clear error; SChannel on Windows also speaks TLS 1.2. Linux does not fetch missing intermediate certificates and checks neither revocation nor name constraints; Windows does not check revocation either. See [docs/LINUX.md](docs/LINUX.md).
 - **Cryptography is slower than OpenSSL**: 5 times for ChaCha20-Poly1305, 30 times for AES-GCM, as measured above. A handshake takes about 3 times as long as with OpenSSL.
@@ -604,7 +613,7 @@ The full list of what is still missing, explained item by item, is in [TODO.md](
 SPEC.md              language specification, also printed by `lychee spec`
 src/                 the compiler (Rust, no dependencies)
 std/                 standard library, written in Lychee and embedded in the compiler
-examples/            hello.lych, primes.lych, shapes.lych, site.lych, api.lych, fetch.lych, notes.lych (web app on std/db), server.lych (http_serve)
+examples/            hello.lych, primes.lych, shapes.lych, site.lych, api.lych, fetch.lych, notes.lych (web app on std/db), server.lych (http_serve), app.lych (std/web: accounts, sessions, uploads, static files in public/)
 tests/               language and library test suites (core, types, memory, closures, generics, threads, http_client, http_serve, proc, crypto, x509, tls, db and more)
 tests/lsp/           the language server driven over stdio with scripted requests
 docs/REFERENCE.md    long form of the specification, printed by `lychee spec full`
@@ -617,7 +626,7 @@ docs/RESEARCH.md     literature reviews on code generation, memory and models, w
 docs/AI-STUDY.md     how models read and write code, and what that decided in the design
 docs/EMBEDDED.md     plan for ESP32-class boards
 docs/bench/          the speed tests in Lychee, Rust and Python, including the HTTP client, crypto, and std/db against SQLite; http/ has the server benchmark and its load generator
-docs/tokens/         equivalent programs in five languages, a blog backend three ways, and the token counting script
+docs/tokens/         equivalent programs in five languages, a blog backend three ways, a web app in Lychee and Python, and the token counting script
 docs/trials/         the same tasks written by a model in Lychee and in Python, with results
 ```
 

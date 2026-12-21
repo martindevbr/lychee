@@ -66,7 +66,46 @@ kill(server)
 
 ### Cryptography
 
-`import "std/crypto"`: SHA-384 and SHA-512, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, RSA and ECDSA signature checks and `random_bytes(n)`, all written in Lychee. The functions are listed in [MODULES.md](MODULES.md).
+`import "std/crypto"`: SHA-384 and SHA-512, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, RSA and ECDSA signature checks, `random_bytes(n)`, and password hashing with scrypt, all written in Lychee. The functions are listed in [MODULES.md](MODULES.md).
+
+```
+h := password_hash(pw)              // store h: "$scrypt$ln=15,r=8,p=1$<salt>$<hash>"
+if password_check(pw, h) { }        // constant-time; false for a malformed hash
+same_text(a, b) bool                 // compare secrets in constant time; same_bytes for []byte
+```
+
+## Websites: std/web
+
+`import "std/web"` builds on std/http and makes the safe way the short way: cookies, signed sessions, CSRF protection, forms and uploads, static files and security headers. It also brings std/template, std/crypto, std/db and std/url. The full description, the settings and the limits are in [MODULES.md](MODULES.md#stdweb); a complete app is [examples/app.lych](../examples/app.lych).
+
+```
+fn handle(req Request, w Web) Response {
+	c := web(req, w)                    // cookies, session, query, form, files, checks, static files
+	if r := c.stop { return r }         // the answer web() decided: a file, 304, 400, 403, 413
+	if route(c, "GET", "/notes/:id") { return web_page(c, NOTE, db_fields(["id", c.params["id"]])) }
+	if route(c, "POST", "/login") {
+		user := c.form["name"] or ""
+		if password_check(c.form["password"] or "", hash_of(user)) { web_login(c, user) }
+		return web_redirect(c, "/")
+	}
+	if route(c, "POST", "/upload") { f := c.files["photo"]  ... }   // Upload{name, type, data}
+	return web_text(c, 404, "not found")
+}
+
+fn main() ! {
+	w := web_setup()?                   // key from WEB_KEY or the file web.key
+	w.files = "public"                  // static files: public/app.css is /app.css
+	http_serve(8080, handle, w)?        // web_serve(8080, handle, app): one handler thread, app may hold a Db
+}
+```
+
+- `web(req, w)` refuses every POST, PUT, PATCH and DELETE that lacks the session's CSRF token (form field `csrf` or header `X-CSRF-Token`) or comes from another site, with 403 in `c.stop`. HTML answers add the hidden field to their POST forms, so forms need nothing written. `w.no_csrf` lists path prefixes to skip, for APIs with their own tokens.
+- Answers: `web_html(c, html)`, `web_page(c, template, values)`, `web_page_list`, `web_json(c, status, body)`, `web_text(c, status, text)`, `web_redirect(c, path)` (paths of this site only), `web_file(c, path)`, and `web_done(c, r)` for a `Response` made by hand. They add `X-Content-Type-Options`, for HTML a `Content-Security-Policy`, `X-Frame-Options` and `Referrer-Policy`, HSTS with `w.https`, `Cache-Control: no-store`, and the cookies. Return them, not a bare `Response`, or the session changes are lost.
+- `route(c, method, pattern)`: `:name` is one path segment, `*name` the rest; both go to `c.params`. GET also matches HEAD.
+- `c.session` is a `map[str]str` kept in a signed cookie (or in a Db with `w.store`); `web_login(c, user)` starts a new session for the user, `web_logout(c)` ends it. `set_cookie(c, name, value)` sets HttpOnly, SameSite=Lax and Path=/ by itself.
+- Static files under `w.files` get their content type, ETag, Last-Modified and 304, and paths with `..`, encoded dots or slashes, backslashes, drive letters, dot files or device names never reach the disk.
+
+std/template escapes each `{{value}}` for its place in the HTML: text and attributes, the start of a URL (`javascript:` is blocked), script strings, event attributes, styles and unquoted attributes. `{{url:x}}`, `{{js:x}}`, `{{attr:x}}`, `{{css:x}}`, `{{enc:x}}` and `{{html:x}}` choose by hand. Details in [MODULES.md](MODULES.md#stdtemplate).
 
 ## Function literals (after 0.9)
 
@@ -535,7 +574,7 @@ http_accept(server int) !int                    connection handle
 http_read(conn int) !Request                    on failure the connection is already closed
 http_send(conn int, status int, content_type str, body str)    sends and closes
 http_redirect(conn int, url str)                303 redirect, closes
-http_close(conn int)                            closes without answering
+http_close(conn int)                            closes without answering; every wait for data on a connection ends after 30 s
 query_get(query str, key str) ?str              value already URL-decoded; works on req.query and on a form body
 url_decode(s str) str    html_escape(s str) str
 ```
@@ -612,7 +651,7 @@ fn main() ! {
 
 On Linux each worker has its own listening socket (SO_REUSEPORT) and serves all its connections from one epoll loop, so a handler that takes long (a `sleep`, a slow computation) delays the other connections of its worker. On Windows each worker serves one connection at a time, and a new worker starts when all are busy.
 
-The request body may be up to 16 MB and the request head up to 64 KB; a larger request closes the connection.
+The request body may be up to 16 MB, the request head up to 64 KB with at most 100 header lines; a larger request, a request with `Transfer-Encoding` or with two different `Content-Length` headers closes the connection. Where a worker serves one connection at a time (Windows), a connection that sends nothing for 30 seconds is closed. Header values of a `Response` cannot break the answer: a value with line breaks becomes several header lines with the same name (several `Set-Cookie`), CR and NUL are dropped. A HEAD request gets the headers without the body.
 
 `import "other.lych"` loads a file relative to the importing file.
 

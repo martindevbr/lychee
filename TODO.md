@@ -193,12 +193,12 @@ On Windows, SChannel can also act as a server.
 
 **In short:** pieces almost every web app needs and that a model would otherwise write by hand, spending tokens and making mistakes.
 
-**Underneath:**
+**Done in std/web:** cookies with safe defaults, signed session cookies (or sessions in std/db), CSRF tokens, urlencoded and `multipart/form-data` forms, static files with content types, ETag, Last-Modified and 304, routes with `:name` parts, and `web_serve` to run a handler with a database on one thread. See [docs/MODULES.md](docs/MODULES.md#stdweb) and [examples/app.lych](examples/app.lych).
+
+**Still missing:**
 - WebSocket: the upgrade handshake, frames and masking.
-- Cookies: parsing and `Set-Cookie` with safe defaults.
-- Signed session cookies, with HMAC from `std/crypto`.
-- `multipart/form-data` parsing for uploads.
-- Static file serving with correct types and caching headers.
+- Streaming large uploads and downloads: today a body is read whole (up to 16 MB) and a static file is read whole into memory.
+- Range requests for static files, and compression (item 4.3).
 
 ### 4.3 Compression and HTTP/2 (P3, L)
 
@@ -796,7 +796,7 @@ What already holds in user code:
 - **Errors are explicit.** A failing call must be handled.
 - **No data races.** Threads share nothing.
 - **No SQL injection in `std/db`.** It has no query language.
-- **Escaping in templates.** `std/template` escapes HTML by default.
+- **Escaping in templates.** `std/template` escapes each value for its place in the HTML.
 - **Hardened executables.** They mark the stack and data as not executable (NX).
 
 The items below are what is still missing.
@@ -848,14 +848,19 @@ The items below are what is still missing.
 
 **In short:** most real attacks hit web apps: injection, cross-site scripting, stolen sessions, forged requests. The standard library should make the safe way the shortest way.
 
-**Underneath:**
-- **Escaping by context.** Templates escape for HTML text, attributes, URLs and JavaScript, not just one context.
-- **Safe cookie defaults** (`HttpOnly`, `Secure`, `SameSite`), signed sessions and CSRF tokens built into forms.
-- **Security headers by default:** CSP, HSTS, X-Content-Type-Options.
-- **Limits on request size, header count and time,** against slow-request and memory attacks.
-- **Path checks** in static file serving, against `../` attacks.
+**Done:**
+- **Escaping by context.** std/template escapes each value for HTML text, attributes, the start of URLs (blocking `javascript:`), JavaScript strings and values, event attributes, CSS and unquoted attributes, with prefixes to choose by hand.
+- **Safe cookie defaults** (`HttpOnly`, `Secure`, `SameSite=Lax`, `__Host-` prefix over https), signed sessions with a new id at login, and CSRF tokens added to POST forms and checked with the Origin on every unsafe request (std/web).
+- **Security headers by default:** CSP, HSTS, X-Content-Type-Options, X-Frame-Options, Referrer-Policy.
+- **Limits on request size and header count** in std/http (64 KB head, 100 header lines, 16 MB body, no `Transfer-Encoding` or conflicting `Content-Length`) and a body limit per site in std/web; header values cannot carry line breaks into the answer.
+- **Path checks** in static file serving: `..`, encoded and double-encoded forms, backslashes, drive letters, dot files and Windows device names.
+- **Password hashing** with scrypt in std/crypto (`password_hash`, `password_check`), with the RFC 7914 vectors.
+
+**Still missing:**
+- **Time limits on Linux.** The event loop of `http_serve` closes no connection for being idle or slow; Windows closes a silent connection after 30 seconds. Needs a timer in the loop (shared with graceful shutdown, item 5.4).
 - **Safe process calls.** A `start` and `run` form that takes an argument list without a shell, so user input cannot inject commands.
-- **Password hashing** (Argon2id or scrypt) in `std/crypto`, so passwords are never stored with a fast hash.
+- **Rate limits** for logins and per client address.
+- **Encrypted sessions** for data the visitor should not read (the session cookie is signed, not encrypted), with ChaCha20-Poly1305 from std/crypto.
 
 ### 19.7 Denial of service (P2, M)
 
@@ -866,6 +871,7 @@ The items below are what is still missing.
 - **Map hashing:** maps hash keys with a random seed per process, so crafted keys cannot make lookups slow. Check the current hash.
 - **Leaks:** cycles must not leak memory in long-running servers (item 3.2).
 - **Regex:** `std/regex` must run in linear time (no catastrophic backtracking). Verify and document this.
+- **Requests:** done for size (head, header count, body) and, where a worker serves one connection (Windows), for silent clients. Missing: an idle and slow-request timeout in the Linux event loop, and a cap on connections per client address. `password_check` refuses hashes that ask for more than ln=20, r=32 or p=16, so stored text cannot make a login take minutes.
 
 ### 19.8 Capabilities and least privilege (P2, L)
 
