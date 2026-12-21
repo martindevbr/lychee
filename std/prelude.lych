@@ -1273,82 +1273,524 @@ fn __map_keys(m int) int {
 }
 
 // ---- floats ----
+// Text and floats convert exactly: str(x) is the fewest digits that read back as x, and
+// parse_float gives the float nearest to the text. Where 64 bits are not enough both use
+// big integers: lists of base 10^9 digits, least significant first.
 
-fn __ftoa(x float) str {
-	if x != x { return "nan" }
-	sign := ""
-	if x < 0.0 {
-		sign = "-"
-		x = 0.0 - x
+const __BN = 1000000000
+
+fn __dec_of(n int) []int {
+	out := make([]int, 0)
+	append(out, n % __BN)
+	n = n / __BN
+	while n > 0 {
+		append(out, n % __BN)
+		n = n / __BN
 	}
-	if x - x != 0.0 { return sign + "inf" }
-	e := 0
-	if x != 0.0 && (x >= 1000000000000000.0 || x < 0.0001) {
-		while x >= 10.0 {
-			x = x / 10.0
-			e += 1
-		}
-		while x < 1.0 {
-			x = x * 10.0
-			e -= 1
-		}
-	}
-	whole := int(x)
-	frac := int((x - float(whole)) * 1000000.0 + 0.5)
-	if frac >= 1000000 {
-		whole += 1
-		frac -= 1000000
-	}
-	digits := str(frac)
-	while len(digits) < 6 { digits = "0" + digits }
-	n := 6
-	while n > 1 && digits[n - 1] == '0' { n -= 1 }
-	out := "${sign}${whole}.${digits[..n]}"
-	if e != 0 { out = "${out}e${e}" }
 	return out
 }
 
-fn parse_float(s str) !float {
-	n := len(s)
+fn __dec_copy(a []int) []int {
+	return a[..]
+}
+
+// a = a * k, for 0 <= k <= 10^9.
+fn __dec_mul(a []int, k int) {
+	carry := 0
+	for i in 0..len(a) {
+		t := a[i] * k + carry
+		a[i] = t % __BN
+		carry = t / __BN
+	}
+	while carry > 0 {
+		append(a, carry % __BN)
+		carry = carry / __BN
+	}
+}
+
+fn __dec_mul_pow2(a []int, e int) {
+	while e >= 29 {
+		__dec_mul(a, 536870912)
+		e -= 29
+	}
+	if e > 0 { __dec_mul(a, 1 << e) }
+}
+
+fn __dec_mul_pow5(a []int, e int) {
+	while e >= 12 {
+		__dec_mul(a, 244140625)
+		e -= 12
+	}
+	k := 1
+	for i in 0..e { k = k * 5 }
+	if k > 1 { __dec_mul(a, k) }
+}
+
+fn __dec_mul_pow10(a []int, e int) {
+	while e >= 9 {
+		__dec_mul(a, __BN)
+		e -= 9
+	}
+	k := 1
+	for i in 0..e { k = k * 10 }
+	if k > 1 { __dec_mul(a, k) }
+}
+
+fn __dec_top(a []int) int {
+	n := len(a)
+	while n > 0 && a[n - 1] == 0 { n -= 1 }
+	return n
+}
+
+fn __dec_cmp(a []int, b []int) int {
+	na := __dec_top(a)
+	nb := __dec_top(b)
+	if na != nb {
+		if na < nb { return -1 }
+		return 1
+	}
+	i := na - 1
+	while i >= 0 {
+		if a[i] != b[i] {
+			if a[i] < b[i] { return -1 }
+			return 1
+		}
+		i -= 1
+	}
+	return 0
+}
+
+// The sign of a + b - c.
+fn __dec_cmp_sum(a []int, b []int, c []int) int {
+	n := max(max(len(a), len(b)), len(c))
+	res := 0
+	carry := 0
+	for i in 0..n {
+		t := carry
+		if i < len(a) { t += a[i] }
+		if i < len(b) { t += b[i] }
+		carry = 0
+		if t >= __BN {
+			t -= __BN
+			carry = 1
+		}
+		ci := 0
+		if i < len(c) { ci = c[i] }
+		if t < ci { res = -1 }
+		if t > ci { res = 1 }
+	}
+	if carry > 0 { return 1 }
+	return res
+}
+
+fn __dec_add(a []int, b []int) []int {
+	out := make([]int, 0)
+	carry := 0
 	i := 0
+	while i < len(a) || i < len(b) || carry > 0 {
+		t := carry
+		if i < len(a) { t += a[i] }
+		if i < len(b) { t += b[i] }
+		append(out, t % __BN)
+		carry = t / __BN
+		i += 1
+	}
+	return out
+}
+
+// a = a - b, for a >= b.
+fn __dec_sub(a []int, b []int) {
+	borrow := 0
+	for i in 0..len(a) {
+		t := a[i] - borrow
+		if i < len(b) { t -= b[i] }
+		borrow = 0
+		if t < 0 {
+			t += __BN
+			borrow = 1
+		}
+		a[i] = t
+	}
+}
+
+// Appends the decimal digits of a, without leading zeros ("0" for zero).
+fn __dec_text(a []int, out []byte) {
+	n := __dec_top(a)
+	if n == 0 {
+		append(out, '0')
+		return
+	}
+	__pushs(out, __itoa(a[n - 1]))
+	i := n - 2
+	while i >= 0 {
+		s := __itoa(a[i])
+		for z in len(s)..9 { append(out, '0') }
+		__pushs(out, s)
+		i -= 1
+	}
+}
+
+fn __pow10(k int) float {
+	p := 1.0
+	while k > 22 {
+		p = p * 10000000000000000000000.0
+		k -= 22
+	}
+	for i in 0..k { p = p * 10.0 }
+	return p
+}
+
+// Appends the digits of n > 0 without its trailing zeros. Returns how many digits n has.
+fn __int_digits(n int, digits []byte) int {
+	s := __itoa(n)
+	k := len(s)
+	e := k
+	while e > 1 && s[e - 1] == '0' { e -= 1 }
+	for i in 0..e { append(digits, s[i]) }
+	return k
+}
+
+// The fewest digits that read back as x, for a finite x > 0, appended to `digits`. Returns
+// k, where x is 0.<digits> * 10^k. Of several shortest texts it gives the nearest to x.
+fn __float_digits(x float, digits []byte) int {
+	if x < 1000000000000000.0 {
+		// Small whole numbers, the common case, need no big integers.
+		w := int(x)
+		if float(w) == x { return __int_digits(w, digits) }
+		// Few decimals, like prices: the fewest decimals d for which m / 10^d gives back x,
+		// with both exact as floats, so the division is correctly rounded.
+		if x >= 0.000001 {
+			p := 1.0
+			for d in 1..17 {
+				p = p * 10.0
+				y := x * p
+				if y >= 9007199254740992.0 { break }
+				m := int(y + 0.5)
+				if float(m) / p == x { return __int_digits(m, digits) - d }
+			}
+		}
+	}
+	bits := __float_bits(x)
+	be := (bits >> 52) & 2047
+	f := bits & 4503599627370495
+	e := -1074
+	if be > 0 {
+		f = f | 4503599627370496
+		e = be - 1075
+	}
+	even := f % 2 == 0
+	// x = r/s, and the halfway points to the neighbouring floats are (r - mm)/s and (r + mp)/s.
+	r := __dec_of(f)
+	s := __dec_of(1)
+	mp := __dec_of(1)
+	mm := __dec_of(1)
+	if e >= 0 {
+		if f != 4503599627370496 {
+			__dec_mul_pow2(r, e + 1)
+			s = __dec_of(2)
+			__dec_mul_pow2(mp, e)
+			__dec_mul_pow2(mm, e)
+		} else {
+			__dec_mul_pow2(r, e + 2)
+			s = __dec_of(4)
+			__dec_mul_pow2(mp, e + 1)
+			__dec_mul_pow2(mm, e)
+		}
+	} else if be <= 1 || f != 4503599627370496 {
+		__dec_mul(r, 2)
+		__dec_mul_pow2(s, 1 - e)
+	} else {
+		__dec_mul(r, 4)
+		__dec_mul_pow2(s, 2 - e)
+		mp = __dec_of(2)
+	}
+	// k such that x < 10^k, estimated with floats and then made exact.
+	k := 0
+	y := x
+	while y >= 10000000000.0 {
+		y = y / 10000000000.0
+		k += 10
+	}
+	while y >= 10.0 {
+		y = y / 10.0
+		k += 1
+	}
+	while y < 0.0000000001 {
+		y = y * 10000000000.0
+		k -= 10
+	}
+	while y < 1.0 {
+		y = y * 10.0
+		k -= 1
+	}
+	k += 1
+	if k >= 0 {
+		__dec_mul_pow10(s, k)
+	} else {
+		__dec_mul_pow10(r, 0 - k)
+		__dec_mul_pow10(mp, 0 - k)
+		__dec_mul_pow10(mm, 0 - k)
+	}
+	while true {
+		c := __dec_cmp_sum(r, mp, s)
+		if c > 0 || (c == 0 && even) {
+			__dec_mul(s, 10)
+			k += 1
+			continue
+		}
+		t := __dec_add(r, mp)
+		__dec_mul(t, 10)
+		c = __dec_cmp(t, s)
+		if c < 0 || (c == 0 && !even) {
+			__dec_mul(r, 10)
+			__dec_mul(mp, 10)
+			__dec_mul(mm, 10)
+			k -= 1
+			continue
+		}
+		break
+	}
+	while true {
+		__dec_mul(r, 10)
+		__dec_mul(mp, 10)
+		__dec_mul(mm, 10)
+		d := 0
+		while __dec_cmp(r, s) >= 0 {
+			__dec_sub(r, s)
+			d += 1
+		}
+		cl := __dec_cmp(r, mm)
+		low := cl < 0 || (cl == 0 && even)
+		ch := __dec_cmp_sum(r, mp, s)
+		high := ch > 0 || (ch == 0 && even)
+		if !low && !high {
+			append(digits, byte(48 + d))
+			continue
+		}
+		if low && high {
+			c := __dec_cmp_sum(r, r, s)
+			if c > 0 || (c == 0 && d % 2 == 1) { d += 1 }
+		} else if high {
+			d += 1
+		}
+		append(digits, byte(48 + d))
+		break
+	}
+	return k
+}
+
+// str(x): the shortest text that reads back as x. Plain decimals from 0.0001 up to 10^15,
+// an exponent outside that; always with a decimal point, so the text is a float literal.
+fn __ftoa(x float) str {
+	if x != x { return "nan" }
+	out := make([]byte, 0)
+	if __float_bits(x) < 0 {
+		append(out, '-')
+		x = 0.0 - x
+	}
+	if x - x != 0.0 {
+		__pushs(out, "inf")
+		return __as_str(out)
+	}
+	if x == 0.0 {
+		__pushs(out, "0.0")
+		return __as_str(out)
+	}
+	digits := make([]byte, 0)
+	k := __float_digits(x, digits)
+	n := len(digits)
+	if k > 15 || k < -3 {
+		append(out, digits[0])
+		append(out, '.')
+		if n == 1 { append(out, '0') }
+		for i in 1..n { append(out, digits[i]) }
+		append(out, 'e')
+		__pushs(out, __itoa(k - 1))
+	} else if k <= 0 {
+		__pushs(out, "0.")
+		for i in k..0 { append(out, '0') }
+		__pushs(out, __as_str(digits))
+	} else if n <= k {
+		__pushs(out, __as_str(digits))
+		for i in n..k { append(out, '0') }
+		__pushs(out, ".0")
+	} else {
+		for i in 0..k { append(out, digits[i]) }
+		append(out, '.')
+		for i in k..n { append(out, digits[i]) }
+	}
+	return __as_str(out)
+}
+
+// digits * 10^exp as the nearest float (ties to even), where digits has no leading zeros.
+// Too large gives inf.
+fn __digits_float(digits []byte, exp int) float {
+	n := len(digits)
+	while n > 0 && digits[n - 1] == '0' {
+		n -= 1
+		exp += 1
+	}
+	if n == 0 { return 0.0 }
+	if n + exp > 310 { return __as_float(9218868437227405312) }
+	if n + exp < -330 { return 0.0 }
+	m := 0
+	k := min(n, 18)
+	for j in 0..k { m = m * 10 + (digits[j] - 48) }
+	if n <= 15 && exp >= -22 && exp <= 22 {
+		if exp >= 0 { return float(m) * __pow10(exp) }
+		return float(m) / __pow10(0 - exp)
+	}
+	// An estimate, then corrected one step at a time against the exact value.
+	e2 := exp + n - k
+	z := float(m)
+	if e2 >= 0 {
+		z = z * __pow10(e2)
+	} else if e2 > -300 {
+		z = z / __pow10(0 - e2)
+	} else {
+		z = z / __pow10(300) / __pow10(0 - e2 - 300)
+	}
+	if z - z != 0.0 { z = 1.7976931348623157e308 }
+	big := make([]int, 0)
+	j := n
+	while j > 0 {
+		s := max(j - 9, 0)
+		v := 0
+		for q in s..j { v = v * 10 + (digits[q] - 48) }
+		append(big, v)
+		j = s
+	}
+	bits := __float_bits(z)
+	for round in 0..200 {
+		be := (bits >> 52) & 2047
+		if be == 2047 { return __as_float(bits) }
+		mz := bits & 4503599627370495
+		ez := -1074
+		if be > 0 {
+			mz = mz | 4503599627370496
+			ez = be - 1075
+		}
+		// Compares the exact value with the halfway point to the next float up.
+		c := __dec_cmp_mid(big, exp, 2 * mz + 1, ez - 1)
+		if c > 0 || (c == 0 && mz % 2 == 1) {
+			bits += 1
+			continue
+		}
+		if bits == 0 { break }
+		lc := 0
+		if mz == 4503599627370496 && be > 1 {
+			lc = __dec_cmp_mid(big, exp, 4 * mz - 1, ez - 2)
+		} else {
+			lc = __dec_cmp_mid(big, exp, 2 * mz - 1, ez - 1)
+		}
+		if lc < 0 || (lc == 0 && mz % 2 == 1) {
+			bits -= 1
+			continue
+		}
+		break
+	}
+	return __as_float(bits)
+}
+
+// The sign of digits * 10^exp - m * 2^e.
+fn __dec_cmp_mid(digits []int, exp int, m int, e int) int {
+	left := __dec_copy(digits)
+	right := __dec_of(m)
+	if exp >= 0 {
+		__dec_mul_pow10(left, exp)
+	} else {
+		__dec_mul_pow10(right, 0 - exp)
+	}
+	if e >= 0 {
+		__dec_mul_pow2(right, e)
+	} else {
+		__dec_mul_pow2(left, 0 - e)
+	}
+	return __dec_cmp(left, right)
+}
+
+// The number text[a..b] as the nearest float: digits with an optional point and an optional
+// exponent. `strict` is the JSON form: no `+`, digits on both sides of the point, no inf or
+// nan. Fails with an empty message when the text is not a number.
+fn __float_scan(text str, a int, b int, strict bool) !float {
+	i := a
 	neg := false
-	if n > 0 && s[0] == '-' {
-		neg = true
-		i = 1
-	}
-	v := 0.0
-	digits := 0
-	while i < n && s[i] >= '0' && s[i] <= '9' {
-		v = v * 10.0 + float(s[i] - 48)
+	if i < b && (text[i] == '-' || (text[i] == '+' && !strict)) {
+		neg = text[i] == '-'
 		i += 1
-		digits += 1
 	}
-	if i < n && s[i] == '.' {
+	if !strict && b - i == 3 {
+		if text[i] == 'i' && text[i + 1] == 'n' && text[i + 2] == 'f' {
+			if neg { return __as_float(-4503599627370496) }
+			return __as_float(9218868437227405312)
+		}
+		if text[i] == 'n' && text[i + 1] == 'a' && text[i + 2] == 'n' { return __as_float(9221120237041090560) }
+	}
+	// More digits than these cannot change the result, beyond not being all zeros.
+	digits := make([]byte, 0)
+	exp := 0
+	seen := 0
+	more := false
+	while i < b && text[i] >= '0' && text[i] <= '9' {
+		if len(digits) >= 800 {
+			exp += 1
+			if text[i] != '0' { more = true }
+		} else if len(digits) > 0 || text[i] != '0' {
+			append(digits, text[i])
+		}
 		i += 1
-		scale := 0.1
-		while i < n && s[i] >= '0' && s[i] <= '9' {
-			v = v + float(s[i] - 48) * scale
-			scale = scale / 10.0
+		seen += 1
+	}
+	if strict && seen == 0 { fail "" }
+	if i < b && text[i] == '.' {
+		i += 1
+		fs := i
+		while i < b && text[i] >= '0' && text[i] <= '9' {
+			if len(digits) >= 800 {
+				if text[i] != '0' { more = true }
+			} else {
+				if len(digits) > 0 || text[i] != '0' { append(digits, text[i]) }
+				exp -= 1
+			}
 			i += 1
-			digits += 1
+			seen += 1
 		}
+		if strict && i == fs { fail "" }
 	}
-	if digits == 0 { fail "not a number: '${s}'" }
-	if i < n && (s[i] == 'e' || s[i] == 'E') {
-		ex := parse_int(s[i + 1..])?
-		while ex > 0 {
-			v = v * 10.0
-			ex -= 1
+	if seen == 0 { fail "" }
+	if i < b && (text[i] == 'e' || text[i] == 'E') {
+		i += 1
+		eneg := false
+		if i < b && (text[i] == '+' || text[i] == '-') {
+			eneg = text[i] == '-'
+			i += 1
 		}
-		while ex < 0 {
-			v = v / 10.0
-			ex += 1
+		es := i
+		ev := 0
+		while i < b && text[i] >= '0' && text[i] <= '9' {
+			if ev < 100000 { ev = ev * 10 + (text[i] - 48) }
+			i += 1
 		}
-		i = n
+		if i == es { fail "" }
+		if eneg { ev = 0 - ev }
+		exp += ev
 	}
-	if i != n { fail "not a number: '${s}'" }
-	if neg { return 0.0 - v }
-	return v
+	if i != b { fail "" }
+	if more {
+		append(digits, '1')
+		exp -= 1
+	}
+	x := __digits_float(digits, exp)
+	if neg { return -x }
+	return x
+}
+
+// The float nearest to the text: "12", "-1.5", ".5", "1e-9", "+2.5E3", "inf", "-inf", "nan".
+// A number too large for a float is inf.
+fn parse_float(s str) !float {
+	return __float_scan(s, 0, len(s), false) catch e {
+		fail "not a number: '${s}'"
+	}
 }
 
 // ---- text form of any value, for print and interpolation ----
@@ -1612,30 +2054,107 @@ fn ceil(x float) int {
 	return i
 }
 
+// The nearest int; a half goes away from zero: round(2.5) is 3 and round(-2.5) is -3.
 fn round(x float) int {
-	return floor(x + 0.5)
+	i := int(x)
+	d := x - float(i)
+	if d >= 0.5 { return i + 1 }
+	if d <= -0.5 { return i - 1 }
+	return i
 }
 
-// A float with a fixed number of decimals: fmt(3.14159, 2) is "3.14".
+// A float with a fixed number of decimals: fmt(3.14159, 2) is "3.14". The exact value of x
+// is rounded to the nearest; a tie goes away from zero, so fmt(0.125, 2) is "0.13".
 fn fmt(x float, decimals int) str {
-	scale := 1
-	for i in 0..decimals { scale = scale * 10 }
+	if x != x || x - x != 0.0 { return str(x) }
+	d := max(decimals, 0)
 	neg := x < 0.0
-	if neg { x = 0.0 - x }
-	// Too large for fixed decimals in 64 bits: fall back to the general form.
-	if x * float(scale) > 9000000000000000000.0 {
-		if neg { return "-" + str(x) }
-		return str(x)
+	if neg { x = -x }
+	// t: the digits of x * 10^d rounded to a whole number.
+	t := make([]byte, 0)
+	done := false
+	if d <= 15 {
+		// Float arithmetic decides when x * 10^d is not close to a tie.
+		y := x * __pow10(d)
+		if y < 4503599627370496.0 {
+			w := int(y)
+			fr := y - float(w)
+			gap := fr - 0.5
+			if gap < 0.0 { gap = -gap }
+			if gap > y * 0.000000000000001 {
+				if fr > 0.5 { w += 1 }
+				__pushs(t, __itoa(w))
+				done = true
+			}
+		}
 	}
-	v := int(x * float(scale) + 0.5)
-	out := str(v / scale)
-	if decimals > 0 {
-		frac := str(v % scale)
-		while len(frac) < decimals { frac = "0" + frac }
-		out = "${out}.${frac}"
+	if !done { t = __fmt_exact(x, d) }
+	nonzero := false
+	for c in t {
+		if c != '0' { nonzero = true }
 	}
-	if neg && v != 0 { out = "-" + out }
-	return out
+	out := make([]byte, 0)
+	if neg && nonzero { append(out, '-') }
+	n := len(t)
+	// The digits before the point: all but the last d, or a zero.
+	if n <= d { append(out, '0') }
+	for i in 0..n - d { append(out, t[i]) }
+	if d > 0 {
+		append(out, '.')
+		for i in n..d { append(out, '0') }
+		for i in max(n - d, 0)..n { append(out, t[i]) }
+	}
+	return __as_str(out)
+}
+
+// The digits of x * 10^d rounded to a whole number, a tie going up, for a finite x >= 0.
+fn __fmt_exact(x float, d int) []byte {
+	bits := __float_bits(x)
+	be := (bits >> 52) & 2047
+	f := bits & 4503599627370495
+	e := -1074
+	if be > 0 {
+		f = f | 4503599627370496
+		e = be - 1075
+	}
+	t := make([]byte, 0)
+	if f == 0 { return t }
+	while e < 0 && f % 2 == 0 {
+		f = f / 2
+		e += 1
+	}
+	// x is f * 2^e. With e < 0 that is f * 5^-e / 10^-e: a whole number with s = -e decimals.
+	big := __dec_of(f)
+	s := 0
+	if e >= 0 {
+		__dec_mul_pow2(big, e)
+	} else {
+		s = 0 - e
+		__dec_mul_pow5(big, s)
+	}
+	__dec_text(big, t)
+	if s <= d {
+		for i in s..d { append(t, '0') }
+		return t
+	}
+	keep := len(t) - (s - d)
+	if keep < 0 { return make([]byte, 0) }
+	up := t[keep] >= '5'
+	u := t[..keep]
+	if !up { return u }
+	j := keep - 1
+	while j >= 0 && u[j] == '9' {
+		u[j] = '0'
+		j -= 1
+	}
+	if j >= 0 {
+		u[j] = byte(u[j] + 1)
+		return u
+	}
+	v := make([]byte, 0)
+	append(v, '1')
+	__pushs(v, __as_str(u))
+	return v
 }
 
 fn repeat(s str, n int) str {

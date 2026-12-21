@@ -980,9 +980,16 @@ impl<'a, 'c> Lower<'a, 'c> {
                     },
                     a,
                 );
-                // The machine answers the smallest int for NaN and for floats out of range.
+                // The machine answers the smallest int for NaN and for floats out of range,
+                // and for -2^63 itself, the one float that really converts to it.
                 if name == "__f2i" && self.ovf {
-                    self.trap_if(Cc::Eq, r, Val::I(i64::MIN), "integer overflow", pos);
+                    let rare = self.new_block();
+                    let end = self.new_block();
+                    self.br(Cc::Eq, r, Val::I(i64::MIN), rare, end);
+                    self.place(rare);
+                    self.trap_if(Cc::Ne, a, Val::I(0xC3E0_0000_0000_0000u64 as i64), "integer overflow", pos);
+                    self.jmp(end);
+                    self.place(end);
                 }
                 r
             }
@@ -1403,7 +1410,8 @@ impl<'a, 'c> Lower<'a, 'c> {
                     return self.bin(div, a, b);
                 }
                 self.trap_if(Cc::Eq, b, Val::I(0), "division by zero", pos);
-                // Dividing by -1 would overflow for the minimum int; define it as wrapping.
+                // The machine faults on the smallest int divided by -1. Negating says the same:
+                // an overflow for that one value, checked like any other negation.
                 let res = self.tmp();
                 let normal = self.new_block();
                 let minus = self.new_block();
@@ -1411,7 +1419,10 @@ impl<'a, 'c> Lower<'a, 'c> {
                 self.f.blocks[minus].cold = true;
                 self.br(Cc::Eq, b, Val::I(-1), minus, normal);
                 self.place(minus);
-                if op == "/" {
+                if op == "/" && self.ovf {
+                    let n = self.arith(BinOp::Sub, Val::I(0), a, pos);
+                    self.mov(res, n);
+                } else if op == "/" {
                     self.emit(Inst::Un(UnOp::Neg, res, a));
                 } else {
                     self.mov(res, Val::I(0));
