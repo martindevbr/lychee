@@ -130,7 +130,7 @@ start(cmd) !int   wait_proc(p) int   kill(p)   exe_path() str    started process
 Threads share nothing; values cross between them as deep copies, so there are no data races.
 
 ```
-t := spawn(f, x)       // runs f(x) on a new thread; f returns nothing; x is copied; spawn(f) for fn()
+t := spawn(f, x)       // an int; runs f(x) on a new thread; f returns nothing; x is copied; spawn(f) for fn()
                        // f is a named function or a literal that captures nothing
 wait(t)                // waits for it to end
 c := make(chan int)    // channel; copies of the value inside it keep the same channel

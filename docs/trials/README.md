@@ -68,6 +68,28 @@ Of the two failed runs in Lychee session a, one came from the language: comparin
 
 The picture is the same as in the first set. Lychee programs are shorter (3,578 tokens on average against 4,302), two of three Lychee sessions had no failed run at all, and the session total reported by the harness is higher for Lychee (87,354 against 76,877 on average).
 
+## Third set: function literals, generics, threads and the database (0.12)
+
+Item 1.3 of the [roadmap](../../TODO.md) noted that no model had yet written function literals, generics, threads or database code in Lychee. On 21 December 2026 three fresh sessions of Claude Haiku, run as sub-agents of Claude Code on Windows, each got one task that needs those features, the output of `lychee spec` and the compiler 0.12, and nothing else. Every compiler call went through a script that logged it. There was no Python counterpart this time, so the set says how well the features are learned from the specification, not how Lychee compares. The programs are in `set3-lychee-0.12`.
+
+1. **cache**: a generic least-recently-used cache `Lru[K, V]` with tests for int and str keys, eviction order and updates, using a function literal.
+2. **threads**: word counts of eight generated documents, one thread per document, results through a channel, merged and checked.
+3. **notes**: a command-line notes program on std/db with add, list, done, delete and search, clear errors with exit code 1, and tests on their own database file.
+
+| Session | Session tokens | Tool calls | Compiler calls | Failed runs | Tokens of the finished program | Working |
+|---|---|---|---|---|---|---|
+| cache | 63,766 | 7 | 5 | 1 | 992 | yes |
+| threads | 62,050 | 5 | 4 | 0 | 764 | yes |
+| notes | 67,805 | 14 | 24 | 0 | 1,170 | yes |
+
+Program tokens are counted with o200k_base, as in [../tokens](../tokens). Session tokens are the figure Claude Code reports for each sub-agent; that harness differs from the one of the first two sets, so they cannot be compared with them. Four of the 24 calls of the notes session exited with code 1 on purpose, to check its error messages; they are not counted as failures.
+
+What the sessions ran into:
+
+- **cache**: `?V` with `V = int` failed with `E014 optional of int is not supported`. The specification says optionals are not for int, float and bool, but the model wrote a generic `?V` and met the rule only when it used the cache with int values. It wrapped the value in a struct. Optional numbers would remove this (roadmap items 6.2 and 6.5).
+- **threads**: no compiler error at all. The model never called `wait`, because the specification did not say what `spawn` returns; it now says that the result is an int.
+- **notes**: no compiler error, but a bug the compiler cannot see. `db_update` given a struct with only `id` and `done` set wrote the empty `text` over the stored one. The model found it with a test. docs/MODULES.md now says that a struct writes every field.
+
 ## How to read this
 
 - Session tokens are the single figure reported by the agent harness for each session.

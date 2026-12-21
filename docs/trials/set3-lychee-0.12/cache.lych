@@ -1,0 +1,116 @@
+// Generic least-recently-used cache.
+// Entries are kept in a list from least recent (index 0) to most recent (last).
+
+struct Entry[K, V] {
+	key K
+	val V
+}
+
+// Hit wraps a value so that lru_get can return ?Hit[V] for any V (?int is not allowed).
+struct Hit[V] {
+	val V
+}
+
+struct Lru[K, V] {
+	cap int
+	items []Entry[K, V]
+}
+
+fn lru_new[K, V](cap int) Lru[K, V] {
+	return Lru[K, V]{cap: cap, items: make([]Entry[K, V], 0)}
+}
+
+fn find_index[K, V](c Lru[K, V], key K) int {
+	for i, e in c.items {
+		if e.key == key { return i }
+	}
+	return -1
+}
+
+fn lru_get[K, V](c Lru[K, V], key K) ?Hit[V] {
+	i := find_index(c, key)
+	if i < 0 { return none }
+	e := c.items[i]
+	remove(c.items, i)
+	append(c.items, e)
+	return Hit[V]{val: e.val}
+}
+
+// hit_or returns the value of a lookup, or dflt when the key was missing.
+fn hit_or[V](h ?Hit[V], dflt V) V {
+	if x := h { return x.val }
+	return dflt
+}
+
+fn lru_put[K, V](c Lru[K, V], key K, val V) {
+	if c.cap <= 0 { return }
+	i := find_index(c, key)
+	if i >= 0 {
+		remove(c.items, i)
+	} else if len(c.items) >= c.cap {
+		remove(c.items, 0)
+	}
+	append(c.items, Entry[K, V]{key: key, val: val})
+}
+
+fn lru_len[K, V](c Lru[K, V]) int {
+	return len(c.items)
+}
+
+// Keys from most to least recently used.
+fn lru_keys[K, V](c Lru[K, V]) []K {
+	ks := map(c.items, e => e.key)
+	reverse(ks)
+	return ks
+}
+
+test "int keys evict least recently used" {
+	c := lru_new[int, str](2)
+	lru_put(c, 1, "a")
+	lru_put(c, 2, "b")
+	assert hit_or(lru_get(c, 1), "") == "a"
+	lru_put(c, 3, "c")
+	assert lru_get(c, 2) == none
+	assert hit_or(lru_get(c, 3), "") == "c"
+	assert lru_len(c) == 2
+	assert lru_keys(c) == [3, 1]
+}
+
+test "updating an existing key does not evict" {
+	c := lru_new[str, int](2)
+	lru_put(c, "x", 1)
+	lru_put(c, "y", 2)
+	lru_put(c, "x", 10)
+	assert lru_len(c) == 2
+	assert hit_or(lru_get(c, "x"), 0) == 10
+	assert hit_or(lru_get(c, "y"), 0) == 2
+	assert lru_keys(c) == ["y", "x"]
+}
+
+test "str keys and key order" {
+	c := lru_new[str, int](3)
+	lru_put(c, "a", 1)
+	lru_put(c, "b", 2)
+	lru_put(c, "c", 3)
+	lru_get(c, "a")
+	assert lru_keys(c) == ["a", "c", "b"]
+	lru_put(c, "d", 4)
+	assert lru_get(c, "b") == none
+	assert lru_keys(c) == ["d", "a", "c"]
+}
+
+fn main() {
+	c := lru_new[str, int](2)
+	lru_put(c, "apples", 3)
+	lru_put(c, "pears", 5)
+	println("get apples:", hit_or(lru_get(c, "apples"), -1))
+	lru_put(c, "plums", 7)
+	println("get pears:", hit_or(lru_get(c, "pears"), -1))
+	println("keys:", lru_keys(c), "len:", lru_len(c))
+
+	n := lru_new[int, str](2)
+	lru_put(n, 10, "ten")
+	lru_put(n, 20, "twenty")
+	lru_put(n, 30, "thirty")
+	println("int keys:", lru_keys(n), "len:", lru_len(n))
+}

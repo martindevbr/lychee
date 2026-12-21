@@ -1,6 +1,6 @@
 # TODO
 
-Everything Lychee still lacks to reach its goals, as of version 0.10. The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
+Everything Lychee still lacks to reach its goals, as of version 0.12. The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
 
 Each item says what is missing in plain words, how it works underneath, why it matters, and how it could be done. Sizes are rough: **S** is a few days of work, **M** one to two weeks, **L** a month or more.
 
@@ -68,6 +68,8 @@ Priorities:
 - Give fresh models tasks that need these features, for example a parallel crawler, a typed cache, or a web app with persistence.
 - Log every error.
 - Turn each common mistake into a better `fix:` hint or into accepted alternative syntax, as was already done for habits from other languages.
+
+**Progress:** a first round on 0.12 ([docs/trials](docs/trials/README.md#third-set-function-literals-generics-threads-and-the-database-012)): three Haiku sessions wrote a generic cache with function literals, a program with threads and a channel, and a notes program on std/db. All three work, with one failed run in 33 compiler calls. What they hit: `?V` instantiated with int (E014, see item 6.2), the result of `spawn` not named in the specification (fixed), and `db_update` with a struct overwriting fields left empty (now documented in docs/MODULES.md). Still to do: more sessions per task, a Python counterpart, a web app with persistence.
 
 ---
 
@@ -317,6 +319,10 @@ Because threads share nothing, a worker thread can be restarted safely. The open
   - No big integers and no fractions (item 18.5): F(1000) and exact sums of fractions are written by hand, 250 tokens more than Python on one problem.
   - No stepped or descending range: `for j in i * i..n step i` is a `while` loop of four lines.
   - No unary `~` (the message says `x ^ -1`), no `**`, and `str` is not a function value (`map(xs, str)`).
+- Found by the trials of 0.12 and while writing the playground examples:
+  - A generic `?T` fails with E014 as soon as it is used with `T = int`, far from where it was written. Optional numbers (item 6.5) would remove it; until then the message could name the generic and its type argument.
+  - Reading standard input to the end takes four lines: `read_line() or break` is a syntax error (`expected an expression, found keyword 'break'`), and `catch` does not apply to an optional. Allowing `break`, `continue` and `return` after `or`, or `for line in stdin_lines()`, would make it one.
+  - `println(sort_ints(xs))` says `cannot convert nothing to str`; the message could say that `sort_ints` sorts in place and returns nothing.
 
 **How:** fix each one, or give it a precise `fix:` hint, guided by trial logs.
 
@@ -513,6 +519,8 @@ The plan and its open questions are in `docs/EMBEDDED.md`.
 - **Output size matters on the web:** dead code removal and a size budget for "hello world" (a few kilobytes).
 - **A small UI library** for building pages: components, state and events. It should be designed by the same token measurements as the rest of the language.
 
+**Progress:** the compiler itself runs in the browser (`wasm32-wasip1`), and `src/interp.rs` runs programs there by interpreting the optimized intermediate form against a flat memory with the native object layout. It is 25 to 70 times slower than native code and has no DOM access, so it is a playground, not this item. It does give a WebAssembly backend a reference to compare against: the same IR, the same memory layout, and 27 test suites that already pass on it.
+
 ### 10.4 Servers and desktops (P2, L)
 
 **In short:** cover every common server and desktop system.
@@ -675,7 +683,7 @@ The fewer tokens it takes to get started, the better the session cost in item 1.
 - A `lychee upgrade` command.
 - A changelog with every release.
 
-**Status:** done except the package managers. The release workflow, `install.ps1`, `install.sh`, `lychee upgrade` and CHANGELOG.md are in place; the first tagged release has not been made yet.
+**Status:** done except the package managers. The release workflow, `install.ps1`, `install.sh`, `lychee upgrade` and CHANGELOG.md are in place, and releases 0.11.0 and 0.12.0 are published with binaries for Windows and Linux.
 
 ### 16.2 Antivirus and code signing on Windows (P2, S)
 
@@ -704,6 +712,8 @@ The fewer tokens it takes to get started, the better the session cost in item 1.
 - A static site generated from `SPEC.md`, `docs/REFERENCE.md` and the module docs.
 - A tutorial that builds one small app step by step.
 - A playground: a server that compiles and runs code in a sandbox, or a browser version once WebAssembly exists (item 10.3).
+
+**Status:** the site and the playground are done: https://martindevbr.github.io/lychee/, made from the repository by `site/build.py` and published on every push. The playground runs the real compiler as WebAssembly with an interpreter of the intermediate form ([docs/PLAYGROUND.md](docs/PLAYGROUND.md)). Still missing: the tutorial that builds one app step by step, and a search over the documentation.
 
 ### 17.2 Contributing and governance (P3, S)
 

@@ -614,6 +614,8 @@ How the numbers were taken, on 20 December 2026:
 - Compilers and flags: Lychee 0.10; Rust 1.99.1 with `-C opt-level=3` (on Linux, installed for the user under WSL); Go 1.27.5 (a portable copy, default flags); gcc 14.2 and clang 19.1 with `-O2`, on Linux only, as Windows has no C compiler here; OpenJDK 25.0.1 on Windows only, as WSL has no `javac`; Node 24.11 on Windows and 20.19 on Linux; CPython 3.13.
 - Where a language lacks something, the version says so in a comment: C has no map, so `words.c` carries a small hash table, and its `qsort` is not stable, so `pipeline.c` breaks ties by id; JavaScript cannot hold the 64-bit seed product of `pipeline` in a double and computes it modulo 2^32 with `Math.imul`, which gives the same numbers; Python runs the primes in processes, as its threads share one lock. In `trees` the leaf is a shared value or a null pointer in every language except Rust, which boxes each leaf as before.
 
+A second Windows set was taken on 21 December 2026 on a desktop, AMD Ryzen 5 5600GT (6 cores, 12 threads), with Lychee 0.12, Rust 1.99, OpenJDK 21, Node and CPython, 11 runs each: [docs/bench/results/windows-desktop-ryzen5-5600gt.json](docs/bench/results/windows-desktop-ryzen5-5600gt.json). Lychee was the fastest in `trees` (60 ms against 123 ms for JavaScript and 261 ms for Rust) and `words` (98 ms against 185 ms for Rust), second to Rust in `numbers` (135 ms against 118 ms) and `pipeline` (132 ms against 65 ms), and within 2% of Rust on the primes with 1 to 12 threads.
+
 The spread between runs was wide on this laptop (the best run was often 10 to 20% under the median), so read differences under about 10% as ties. The Windows start-up times in particular varied from 8 to over 40 ms between runs.
 
 ### HTTP client

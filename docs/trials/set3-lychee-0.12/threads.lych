@@ -1,0 +1,108 @@
+const DOCS = 8
+const DOC_LEN = 2000
+
+struct Job {
+	seed int
+	out chan Result
+}
+
+struct Result {
+	counts map[str]int
+	n int
+}
+
+struct WordCount {
+	word str
+	n int
+}
+
+fn vocab() []str {
+	return ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot", "golf", "hotel", "india", "juliet", "kilo", "lima", "mike", "november", "oscar", "papa", "quebec", "romeo", "sierra", "tango", "uniform", "victor", "whiskey", "xray", "yankee", "zulu", "amber", "birch", "cedar", "dune"]
+}
+
+fn gen_doc(seed int) []str {
+	words := vocab()
+	state := seed
+	out := make([]str, 0)
+	for i in 0..DOC_LEN {
+		state = (state * 1103515245 + 12345) % 2147483648
+		k := (state / 65536) % 30
+		append(out, words[k])
+	}
+	return out
+}
+
+fn count_words(words []str) map[str]int {
+	counts := make(map[str]int)
+	for w in words {
+		counts[w] = (counts[w] or 0) + 1
+	}
+	return counts
+}
+
+fn merge(into map[str]int, from map[str]int) map[str]int {
+	for k, v in from {
+		into[k] = (into[k] or 0) + v
+	}
+	return into
+}
+
+fn total(counts map[str]int) int {
+	t := 0
+	for k, v in counts {
+		t += v
+	}
+	return t
+}
+
+fn worker(j Job) {
+	words := gen_doc(j.seed)
+	send(j.out, Result{counts: count_words(words), n: len(words)})
+}
+
+fn main() ! {
+	out := make(chan Result)
+	for d in 0..DOCS {
+		spawn(worker, Job{seed: d + 1, out: out})
+	}
+	merged := make(map[str]int)
+	grand := 0
+	for d in 0..DOCS {
+		r := recv(out)?
+		merge(merged, r.counts)
+		grand += r.n
+	}
+	items := make([]WordCount, 0)
+	for w, n in merged {
+		append(items, WordCount{word: w, n: n})
+	}
+	sort(items, (a, b) => a.n > b.n || (a.n == b.n && a.word < b.word))
+	println("top 5 words:")
+	for i in 0..5 {
+		println(items[i].word, items[i].n)
+	}
+	println("total:", total(merged))
+	if grand != DOCS * DOC_LEN || total(merged) != DOCS * DOC_LEN {
+		fail "count mismatch: ${grand}"
+	}
+}
+
+test "count words" {
+	c := count_words(["a", "b", "a"])
+	assert c["a"] == 2
+	assert c["b"] == 1
+	assert total(c) == 3
+}
+
+test "merge" {
+	a := count_words(["x"])
+	b := count_words(["x", "y"])
+	r := merge(a, b)
+	assert r["x"] == 2
+	assert r["y"] == 1
+	assert total(r) == 3
+}
+
+test "generated document size" {
+	assert len(gen_doc(1)) == DOC_LEN
+}
