@@ -261,7 +261,7 @@ What is written differently:
 
 ## The bootstrap
 
-`tests/tools/bootstrap.py` builds lyc1 from `compiler/lyc.lych` with `lychee`, lyc2 with lyc1 and lyc3 with lyc2. The three are the same file, on Windows and on Linux, and lyc2 on either system writes the same compiler for the other. With `--suite` it then runs every test file of `tests/` and `compiler/` with lyc2 on both systems (41 files; 440 tests pass on Windows and 444 on Linux, with no leaked objects) and checks 91 other programs, which give the output and exit code of `lychee check`. CI runs the bootstrap on both systems.
+`tests/tools/bootstrap.py` builds lyc1 from `compiler/lyc.lych` with `lychee`, lyc2 with lyc1 and lyc3 with lyc2. The three are the same file, on Windows and on Linux, and lyc2 on either system writes the same compiler for the other. With `--suite` it then runs every test file of `tests/` and `compiler/` with lyc2 on both systems (41 files; 444 tests pass on each, with no leaked objects) and checks 91 other programs, which give the output and exit code of `lychee check`. CI runs the bootstrap on both systems.
 
 ## What is verified in the back end
 
