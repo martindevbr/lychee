@@ -3,21 +3,32 @@
 Uses the open o200k_base tokenizer as a reference. Other models split text
 differently, so read the numbers as relative sizes, not exact costs.
 Run: pip install tiktoken && python count.py
+It also writes counts.json, which docs/charts/make_charts.py reads.
 """
+import json
 import pathlib
 
 import tiktoken
 
 enc = tiktoken.get_encoding("o200k_base")
 here = pathlib.Path(__file__).parent
-names = {"lych": "Lychee", "0.9.lych": "Lychee 0.9", "py": "Python", "go": "Go", "ts": "TypeScript", "rs": "Rust"}
+# extension -> language; Java files are named after their class (Inventory.java).
+names = {"lych": "Lychee", "0.9.lych": "Lychee 0.9", "py": "Python", "ts": "TypeScript", "js": "JavaScript", "go": "Go", "rs": "Rust", "java": "Java", "c": "C"}
 # blog_sql.txt is the blog backend written against a SQL interface that std/db does not
 # have, to weigh the cost of SQL against plain function calls.
 extra = {"blog": [("blog_sql.txt", "Lychee+SQL")]}
+result = {"tokenizer": "o200k_base", "tasks": {}}
 for task in ("inventory", "server", "report", "blog"):
     rows = []
-    files = [(f"{task}-{ext}" if ext.startswith("0.9") else f"{task}.{ext}", lang) for ext, lang in names.items()] + extra.get(task, [])
-    for name, lang in files:
+    files = []
+    for ext, lang in names.items():
+        if ext.startswith("0.9"):
+            files.append((f"{task}-{ext}", lang))
+        elif ext == "java":
+            files.append((f"{task.capitalize()}.java", lang))
+        else:
+            files.append((f"{task}.{ext}", lang))
+    for name, lang in files + extra.get(task, []):
         f = here / name
         if f.exists():
             text = f.read_text(encoding="utf-8")
@@ -26,5 +37,8 @@ for task in ("inventory", "server", "report", "blog"):
     print(task)
     for tokens, lang, chars, lines in sorted(rows):
         print(f"  {lang:<11} {tokens:>5} tokens  {chars:>5} chars  {lines:>3} lines  {tokens / base:.2f}x")
+    result["tasks"][task] = {lang: tokens for tokens, lang, chars, lines in rows}
 spec = (here / ".." / ".." / "SPEC.md").read_text(encoding="utf-8")
-print(f"SPEC.md: {len(enc.encode(spec))} tokens")
+result["spec_tokens"] = len(enc.encode(spec))
+print(f"SPEC.md: {result['spec_tokens']} tokens")
+(here / "counts.json").write_text(json.dumps(result, indent=1) + "\n")
