@@ -302,6 +302,11 @@ fn ckt_cases() []str {
 		"import \"tests/modules/csv_a.lych\" as a\nfn main() {\n\tr := a.parse(\"1\")\n\tn := r.cells.width()\n\tm := r.size()\n}\n",
 		"fn _helper() int {\n\treturn 1\n}\nstruct _Pt {\n\tx int\n}\nconst _N = 3\nfn main() {\n\tp := _Pt{x: _helper() + _N}\n}\n",
 		"import \"tests/modules/typed.lych\" as ty\nimport \"std/json\"\nfn main() {\n\tx := ty._peek[int](1)\n\ty := ty.nope[int](1)\n\tz := ty.decode[ty.Nope](\"1\") catch e { 0 }\n\tw := ty.decode[int, str](\"1\") catch e { 0 }\n\tv := json_decode[ty._Secret](\"{}\") catch e { 0 }\n}\n",
+		"fn main() {\n\ta := 1\n\tb := 2\n\ta, b = b, a\n}\n",
+		"fn pair() (int, int) {\n\treturn 1\n}\n",
+		"fn main() {\n\tx := ~5\n}\n",
+		"fn main() {\n\tm := make(map[str]int, 3, 0)\n}\n",
+		"fn main() {\n\th := 0\n\theap_push(h, 1, 2)\n\tx := gcd(4, 6)\n\txs := [1, 2]\n\txs[min(0, 1)] = xs[max(0, 1)] + 1\n\td := make([]int, 2, 7)\n\td[0] %= 2\n\ts := join(d, \",\")\n}\n",
 	]
 }
 
@@ -606,6 +611,11 @@ fn ckt_expected() []str {
 		"t.lych:4:14 E011 unknown function 'width' | fix: write `a.width`: \"tests/modules/csv_a.lych\" is imported as a\nt.lych:5:8 E011 unknown function 'size' | fix: use `len(x)`",
 		"ok",
 		"t.lych:4:9 E052 '_peek' is private to \"tests/modules/typed.lych\" | fix: names starting with `_` are seen only in their own file; use a public name of \"tests/modules/typed.lych\", or rename it there without `_`\nt.lych:5:9 E010 \"tests/modules/typed.lych\" has no public name 'nope' | fix: `lychee summary tests/modules/typed.lych` lists its public names\nt.lych:6:9 E010 \"tests/modules/typed.lych\" has no public name 'Nope' | fix: `lychee summary tests/modules/typed.lych` lists its public names\nt.lych:7:9 E013 ty.decode takes 1 type argument(s), got 2 | fix: write `ty.decode[T](...)`\nt.lych:8:7 E052 '_Secret' is private to \"tests/modules/typed.lych\" | fix: names starting with `_` are seen only in their own file; use a public name of \"tests/modules/typed.lych\", or rename it there without `_`",
+		"t.lych:4:3 E001 unexpected ',' after statement | fix: one assignment per line; exchange two values through a third, or two elements with `swap(xs, i, j)`",
+		"t.lych:1:11 E001 expected a type, found '(' | fix: a function returns one value: return a struct or a list",
+		"t.lych:2:7 E001 unexpected character '~' | fix: bitwise not is `x ^ -1`",
+		"t.lych:2:30 E001 only a list is made with a value | fix: write `make([]int, n, 0)`",
+		"t.lych:3:2 E011 unknown function 'heap_push' | fix: add `import \"std/heap\"`: h := Heap[int, str]{}, heap_push(h, key, item), heap_pop(h)\nt.lych:4:7 E011 unknown function 'gcd' | fix: add `import \"std/math\"`",
 	]
 }
 
