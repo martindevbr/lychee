@@ -56,7 +56,13 @@ fn __tpl_attr(buf []byte, s str) []byte {
 		if __tpl_alnum(c) || c >= 128 {
 			append(buf, c)
 		} else {
-			push(buf, "&#${c};")
+			// &#N; with N below 128, written digit by digit.
+			append(buf, '&')
+			append(buf, '#')
+			if c >= 100 { append(buf, '1') }
+			if c >= 10 { append(buf, byte(48 + (c / 10) % 10)) }
+			append(buf, byte(48 + c % 10))
+			append(buf, ';')
 		}
 	}
 	return buf
