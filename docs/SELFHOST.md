@@ -24,30 +24,31 @@ python tests/tools/bootstrap.py --suite          lyc builds itself, and then run
 
 | File | Lines | Contents |
 |---|---|---|
-| `compiler/lexer.lych` | 449 | source text to tokens, `PxDiag` and its text form |
+| `compiler/lexer.lych` | 450 | source text to tokens, `PxDiag` and its text form |
 | `compiler/ast.lych` | 262 | the syntax tree |
-| `compiler/parser.lych` | 1458 | tokens to tree, syntax errors, error recovery |
-| `compiler/printer.lych` | 537 | tree to canonical source |
+| `compiler/parser.lych` | 1498 | tokens to tree, syntax errors, error recovery |
+| `compiler/printer.lych` | 539 | tree to canonical source |
 | `compiler/fmt.lych` | 27 | the formatter program |
 | `compiler/tests.lych` | 392 | front end tests |
 | `compiler/tast.lych` | 524 | type table, typed tree, its text form |
-| `compiler/check.lych` | 4933 | conversion to the Rust tree shape, name resolution, type checking, sugar to plain calls |
+| `compiler/check.lych` | 5165 | conversion to the Rust tree shape, name resolution, type checking, sugar to plain calls |
 | `compiler/load.lych` | 708 | loader: prelude, system layer, imports, entry function |
 | `compiler/ir.lych` | 345 | the intermediate form: instructions, what they read and write, text form |
-| `compiler/lower.lych` | 2007 | typed tree to intermediate form |
+| `compiler/borrow.lych` | 433 | which references need no count of their own |
+| `compiler/lower.lych` | 2264 | typed tree to intermediate form |
 | `compiler/opt.lych` | 2260 | the passes over the intermediate form |
 | `compiler/regalloc.lych` | 488 | liveness, intervals, linear scan |
 | `compiler/back.lych` | 121 | the order of the back end, and which functions are kept |
-| `compiler/x64.lych` | 2150 | machine code: encoding, emitter, type table, stack trace table |
-| `compiler/crypto_code.lych` | 314 | machine code of the crypto primitives, written by `src/stubs/gen.py` |
+| `compiler/x64.lych` | 2154 | machine code: encoding, emitter, type table, stack trace table |
+| `compiler/crypto_code.lych` | 339 | machine code of the crypto primitives, written by `src/stubs/gen.py` |
 | `compiler/pe.lych` | 231 | Windows executables |
 | `compiler/elf.lych` | 98 | Linux executables |
 | `compiler/lyc.lych` | 430 | the command line |
 | `compiler/check_tests.lych` | 169 | checker tests |
 | `compiler/ir_tests.lych` | 296 | back end tests, with the cases in `tests/ir/` |
-| `compiler/check_cases.lych` | 649 | erroneous programs and the Rust compiler's output for them |
+| `compiler/check_cases.lych` | 671 | erroneous programs and the Rust compiler's output for them |
 
-All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_`, `ckt_` and `irt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `lyc_` in the checker files, `ir_`, `lw_`, `op_`, `ra_`, `bk_`, `xm_`, `xe_`, `pe_` and `el_` in the back end), types with `Px`, `Ir`, `Lw`, `Op`, `Ra`, `Bk`, `Xm` or `Pe`, constants with `TK_`, `PX_`, `TY_`, `TYK_`, `LD_`, `IR_`, `CC_`, `IB_`, `IU_`, `IS_`, `LW_`, `LI_`, `LF_`, `LS_`, `OP_`, `RA_`, `XM_`, `XF_`, `XS_`, `XT_`, `XC_`, `PE_` or `EL_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
+All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_`, `ckt_` and `irt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `lyc_` in the checker files, `ir_`, `bw_`, `lw_`, `op_`, `ra_`, `bk_`, `xm_`, `xe_`, `pe_` and `el_` in the back end), types with `Px`, `Ir`, `Bw`, `Lw`, `Op`, `Ra`, `Bk`, `Xm` or `Pe`, constants with `TK_`, `PX_`, `TY_`, `TYK_`, `LD_`, `IR_`, `CC_`, `IB_`, `IU_`, `IS_`, `LW_`, `LI_`, `LF_`, `LS_`, `OP_`, `RA_`, `XM_`, `XF_`, `XS_`, `XT_`, `XC_`, `PE_` or `EL_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
 
 ## Lexer
 

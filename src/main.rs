@@ -9,6 +9,7 @@ mod interp;
 mod crypto_code;
 mod ir;
 mod lexer;
+mod borrow;
 mod lower;
 mod lsp;
 mod mcp;

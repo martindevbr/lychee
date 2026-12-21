@@ -718,6 +718,16 @@ fn __putr(xs int, v int) {
 	__settid(xs, 1)
 }
 
+// The same for a reference that nobody else keeps, a new object or the last use of a local:
+// the list takes it over. The compiler calls this one in place of __putr.
+fn __putm(xs int, v int) {
+	n := __ld(xs)
+	if n == __ld(xs + 8) { __grow8(xs) }
+	__st(__ld(xs + 16) + n * 8, v)
+	__st(xs, n + 1)
+	__settid(xs, 1)
+}
+
 fn __put1(xs int, v int) {
 	n := __ld(xs)
 	if n == __ld(xs + 8) { __grow1(xs) }

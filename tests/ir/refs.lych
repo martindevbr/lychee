@@ -1,0 +1,66 @@
+// References that need no count of their own: chains and payloads that are only read, a new
+// object that goes into a list, last uses, and the places where a count stays.
+struct Item {
+	name str
+	next ?Item
+	tag str
+}
+
+enum Tree {
+	Leaf
+	Node(Tree, Item, Tree)
+}
+
+fn walk(first Item) int {
+	n := 0
+	var cur ?Item = first
+	while cur != none {
+		if c := cur {
+			n += len(c.name)
+			cur = c.next
+		}
+	}
+	return n
+}
+
+fn tags(t Tree) int {
+	match t {
+		Leaf { return 0 }
+		Node(l, item, r) { return tags(l) + len(item.tag) + tags(r) }
+	}
+}
+
+fn retag(item Item, tag str) str {
+	old := item.tag
+	item.tag = tag
+	return old
+}
+
+fn make_items(n int) []Item {
+	out := make([]Item, 0)
+	var last ?Item = none
+	for i in 0..n {
+		append(out, Item{name: "x", next: last, tag: "t"})
+		item := Item{name: "y", next: none, tag: "u"}
+		append(out, item)
+		last = out[i]
+	}
+	return out
+}
+
+fn pick(xs []Item, i int) Tree {
+	item := Item{name: xs[i].name, next: none, tag: ""}
+	if i > 3 { return Node(Leaf, item, Leaf) }
+	return Node(Node(Leaf, xs[i], Leaf), item, Leaf)
+}
+
+fn drop_first(xs []Item) str {
+	first := xs[0]
+	remove(xs, 0)
+	return first.name
+}
+
+fn main() {
+	xs := make_items(5)
+	println(walk(xs[8]), tags(pick(xs, 1)), tags(pick(xs, 4)), retag(xs[0], "new"), drop_first(xs), len(xs))
+}
