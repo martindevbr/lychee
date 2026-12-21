@@ -9,6 +9,7 @@ mod lexer;
 mod lower;
 mod lsp;
 mod new;
+mod upgrade;
 mod opt;
 mod parser;
 mod pe;
@@ -19,7 +20,7 @@ use ast::*;
 use diag::{Diag, Pos};
 use std::path::{Path, PathBuf};
 
-const VERSION: &str = "0.10.0";
+const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PRELUDE: &str = include_str!("../std/prelude.lych");
 const OS_WINDOWS: &str = include_str!("../std/os_windows.lych");
 const OS_LINUX: &str = include_str!("../std/os_linux.lych");
@@ -56,6 +57,7 @@ const USAGE: &str = "lychee <command> [file.lych] [options]
   lsp                         language server for editors, on stdin and stdout
   version                     print the compiler version
   new <template> <dir>        start a project: site, api, cli or worker
+  upgrade [--force]           replace this lychee with the latest release
 options, right after the command:
   --json                      diagnostics as JSON lines
   --target windows|linux      system the program is built for; default: this one";
@@ -521,6 +523,7 @@ fn main() {
         }
         "lsp" => std::process::exit(lsp::run()),
         "new" => std::process::exit(new::run(&args[1..])),
+        "upgrade" => std::process::exit(upgrade::run(&args[1..], VERSION)),
         "build" | "run" | "test" | "check" | "summary" => {}
         _ => {
             eprintln!("{}", USAGE);
