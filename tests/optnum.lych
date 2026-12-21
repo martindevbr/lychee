@@ -1,6 +1,8 @@
 // Optionals of numbers and bools: ?int, ?float, ?byte, ?bool.
 
 import "std/json"
+import "std/db"
+import "std/fs"
 
 struct Reading {
 	id int
@@ -175,4 +177,72 @@ test "function values" {
 	var k ?int = 10
 	g := () => k or 0
 	assert g() == 10
+}
+
+struct Visit {
+	name str
+	age ?int
+	score ?float
+	member ?bool
+	level ?byte
+	note ?str
+}
+
+test "optional numbers in database rows" {
+	path := "optnum-test.db"
+	delete_file(path) catch e { }
+	db := db_open(path)?
+	full := Visit{name: "ann", age: 0, score: -1.5, member: false, level: 255, note: ""}
+	db_insert(db, "visits", full)?
+	db_insert(db, "visits", Visit{name: "bob"})?
+	row := db_row(db, "visits", 1) or db_fields([])
+	assert row["age"] == "0" && row["score"] == "-1.5" && row["member"] == "false" && row["level"] == "255"
+	bare := db_row(db, "visits", 2) or db_fields([])
+	assert bare["name"] == "bob" && len(bare) == 2
+	assert db_select_as[Visit](db, Query{table: "visits"})? == [full, Visit{name: "bob"}]
+	// none leaves the field of the row as it is.
+	db_update(db, "visits", 1, Visit{name: "ann", age: 41})?
+	v := db_row_as[Visit](db, "visits", 1)? or Visit{}
+	assert v == Visit{name: "ann", age: 41, score: -1.5, member: false, level: 255, note: ""}
+	assert (db_row_as[Visit](db, "visits", 9)? or Visit{name: "x"}).name == "x"
+	// Rows written as text: an empty value is no number, and a wrong one names its field.
+	id := db_insert(db, "visits", db_fields(["name", "", "age", "", "score", " ", "note", ""]))?
+	assert (db_row_as[Visit](db, "visits", id)? or Visit{name: "x"}) == Visit{note: ""}
+	id = db_insert(db, "visits", db_fields(["level", "256"]))?
+	db_row_as[Visit](db, "visits", id) catch e {
+		assert e == "field \"level\": expected byte, found \"256\""
+		none
+	}
+	db_close(db)
+	delete_file(path)?
+}
+
+struct Inner {
+	n int
+	last int
+}
+
+struct Outer {
+	inner ?Inner
+}
+
+test "optional numbers in forms" {
+	v := form_decode[Visit]("name=ann&age=&score=2.50&member=on&level=7")?
+	assert v == Visit{name: "ann", score: 2.5, member: true, level: 7}
+	v = form_decode[Visit]("age=0&member=0&note=")?
+	assert v == Visit{age: 0, member: false, note: ""}
+	assert form_decode[Visit]("score=+&member=&level=")? == Visit{}
+	e := ""
+	form_decode[Visit]("age=ten") catch x {
+		e = x
+		Visit{}
+	}
+	assert e == "field \"age\": expected int, found \"ten\""
+	// Strict JSON does not take text for a number.
+	json_decode[Visit]("{\"name\":\"a\",\"age\":\"\"}") catch x {
+		e = x
+		Visit{}
+	}
+	assert e == "field \"age\": expected int, found string"
+	assert json_decode[Outer]("{\"inner\":{\"n\":1,\"last\":2}}")?.inner != none
 }

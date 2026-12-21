@@ -1336,8 +1336,8 @@ fn __db_get_row(db Db, table str, id int) ?map[str]str {
 // ---- public: tables ----
 
 // Adds a row to a table and returns its id: 1, 2, 3... in order. The row is a map[str]str,
-// or a struct whose fields are int, float, bool, byte, str or ?str (none leaves the field
-// out). The id is also set as row["id"]; an "id" given in the row is replaced.
+// or a struct whose fields are int, float, bool, byte or str, or optionals of these (none
+// leaves the field out). The id is also set as row["id"]; an "id" given in the row is replaced.
 fn db_insert[T](db Db, table str, row T) !int {
 	return __db_insert(db, table, __db_row(row))
 }
@@ -1361,7 +1361,8 @@ fn db_row(db Db, table str, id int) ?map[str]str {
 }
 
 // Sets the given fields of a row and keeps the others. Returns false when there is no
-// row with this id. Changes are a map[str]str or a struct, as for db_insert.
+// row with this id. Changes are a map[str]str or a struct, as for db_insert: a field that is
+// none keeps its value in the row.
 fn db_update[T](db Db, table str, id int, changes T) !bool {
 	return __db_update(db, table, id, __db_row(changes))
 }

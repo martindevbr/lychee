@@ -375,7 +375,7 @@ db_select_as[T](db Db, q Query) ![]T                the rows of a query as struc
 db_row_as[T](db Db, table str, id int) !?T          one row as a struct, or none
 ```
 
-`db_insert` and `db_update` also take a struct whose fields are int, float, bool, byte, str or ?str: each field becomes a row field, numbers and bools as their text, and a `none` field is left out. With a struct, `db_update` writes every field, zero values and empty texts included: to change only some fields, pass a map of them, or read the row with `db_row_as` first. `db_select_as` and `db_row_as` read rows back by field name, numbers and bools from their text; a field the row lacks is zero, and text that is not a number fails with the field's name. Other field types are a compile error; store a list as `json_encode(list)` in a str field.
+`db_insert` and `db_update` also take a struct whose fields are int, float, bool, byte or str, or optionals of these (`?int`): each field becomes a row field, numbers and bools as their text, and a `none` field is left out. With a struct, `db_update` writes every field that is not `none`, zero values and empty texts included: to change only some fields, pass a map of them, or read the row with `db_row_as` first. `db_select_as` and `db_row_as` read rows back by field name, numbers and bools from their text; a field the row lacks is zero, or `none` for an optional, and text that is not a number fails with the field's name. Other field types are a compile error; store a list as `json_encode(list)` in a str field.
 
 Tables need no declaration: a table exists once a row is inserted, and a query on a table without rows returns an empty list. Rows of one table may have different fields, and a missing field reads as `""`. Ids are never given twice in a table, even after a removal. An `"id"` in the row given to `db_insert` or in the changes of `db_update` is ignored. Table and field names must be non-empty, at most 200 bytes and free of zero bytes. Call `db_index` at start-up for the fields that queries test; it does nothing when the index exists.
 
@@ -493,7 +493,7 @@ struct Upload { name str, type str, data str }
 web_form[T](c Ctx) !T      the form fields as a struct: s := web_form[Signup](c)?
 ```
 
-`web_form` follows the rules of `form_decode` in std/json: numbers and bools are read from the text (`on`, `1`, `yes` and `true` are true), fields left out are zero, and fields that the struct does not have, such as `csrf`, are skipped.
+`web_form` follows the rules of `form_decode` in std/json: numbers and bools are read from the text (`on`, `1`, `yes` and `true` are true), fields left out are zero, and fields that the struct does not have, such as `csrf`, are skipped. An empty input for a number gives 0 in an `int` field and `none` in a `?int` field, so `age ?int` tells "not filled in" from 0; the same holds for `?float`, `?byte` and `?bool`.
 
 A form or file field that appears twice keeps its first value. An `Upload` keeps the browser's file name without folders, control characters, leading dots and spaces and the characters Windows forbids, cut to 200 bytes; still, store files under names of your own. The data is the bytes as sent.
 

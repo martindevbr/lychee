@@ -42,7 +42,7 @@ Reading skips keys the struct does not have and fails on a missing field whose t
 
 **Type arguments in calls.** Any generic function may be called with its type arguments written: `json_decode[User](t)`, `empty[int]()`. They must all be given. A call whose result type is not fixed by its arguments takes it from where its value goes: a declared variable, a `return`, an argument of a known type, `append`, an assignment.
 
-**Database rows.** `db_insert` and `db_update` take a struct as well as a `map[str]str`; `db_select_as[T](db, q) ![]T` and `db_row_as[T](db, table, id) !?T` read rows as structs. Fields are matched by name, numbers and bools are read from their text, and fields the row lacks are zero. Only structs of int, float, bool, byte, str and ?str fields can be rows; for a list, store `json_encode(list)` in a str field.
+**Database rows.** `db_insert` and `db_update` take a struct as well as a `map[str]str`; `db_select_as[T](db, q) ![]T` and `db_row_as[T](db, table, id) !?T` read rows as structs. Fields are matched by name, numbers and bools are read from their text, and fields the row lacks are zero, or `none` for an optional. Only structs of int, float, bool, byte and str fields, and optionals of these such as `?int`, can be rows; for a list, store `json_encode(list)` in a str field.
 
 ```
 struct Note {
