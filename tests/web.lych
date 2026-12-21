@@ -119,6 +119,8 @@ fn start_server(mode str) !Server {
 		}
 		http_timeout(30000)
 		kill(pid)
+		wait_proc(pid)
+		drop_db(port)
 	}
 	fail "the test server did not start"
 }
@@ -126,8 +128,17 @@ fn start_server(mode str) !Server {
 fn stop_server(s Server) {
 	kill(s.pid)
 	wait_proc(s.pid)
-	delete_file("web-test-${s.port}.db") catch e { }
-	delete_file("web-test-${s.port}.db-wal") catch e { }
+	drop_db(s.port)
+}
+
+// The database of a store server; Windows may hold the files a moment after the end.
+fn drop_db(port int) {
+	for f in ["web-test-${port}.db", "web-test-${port}.db-wal"] {
+		for i in 0..40 {
+			if !file_exists(f) { break }
+			delete_file(f) catch e { sleep(25) }
+		}
+	}
 }
 
 fn make_files() ! {
