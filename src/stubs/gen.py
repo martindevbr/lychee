@@ -1,5 +1,5 @@
 """Writes src/stubs/crypto.rs, for the compiler in Rust, and compiler/crypto_code.lych, for the
-one in Lychee: the machine code of the crypto primitives of std.
+one in Lychee: the machine code of the primitives of std/crypto and std/linalg.
 
     python src/stubs/gen.py        (needs rustc for x86-64, used only as an assembler)
 
@@ -25,7 +25,7 @@ def routine(name, doc, text):
     DOC[name] = doc
 
 
-routine("cpu_crypto", "() -> 1 AES and PCLMULQDQ, 2 SHA, 4 AVX2 (enabled by the system), 8 always", """
+routine("cpu_crypto", "() -> 1 AES and PCLMULQDQ, 2 SHA, 4 AVX2 (enabled by the system), 8 always, 32 AVX2 and FMA", """
     push rbx
     xor eax, eax
     cpuid
@@ -49,7 +49,10 @@ routine("cpu_crypto", "() -> 1 AES and PCLMULQDQ, 2 SHA, 4 AVX2 (enabled by the 
     and eax, 6
     cmp eax, 6
     jne 2f
-    mov r11d, 1
+    mov r11d, 4
+    bt r10d, 12
+    jnc 2f
+    mov r11d, 36
 2:  cmp r9d, 7
     jb 4f
     mov eax, 7
@@ -63,9 +66,7 @@ routine("cpu_crypto", "() -> 1 AES and PCLMULQDQ, 2 SHA, 4 AVX2 (enabled by the 
     or r8d, 2
 3:  bt ebx, 5
     jnc 4f
-    test r11d, r11d
-    jz 4f
-    or r8d, 4
+    or r8d, r11d
 4:  mov eax, r8d
     pop rbx
     ret
@@ -828,6 +829,168 @@ routine("sha512", "(state of 8 words of 64 bits, data, number of blocks)", f"""
 90: .quad {", ".join("0x" + k for k in K512)}
 """)
 
+# ---- std/linalg: doubles with AVX2 and FMA
+def gemm_row(i, body):
+    return nl.join(body.format(a=3 * i + j, j=j, at=32 * j, m=12 + j) for j in range(3))
+
+
+gemm_mem = ["", " + r8", " + 2*r8", " + r9"]
+gemm_c = ["", " + r11", " + 2*r11", " + rbp"]
+routine("gemm", """(args): C += A B, or C -= A B when sign is the bit pattern of -0.0, a block of four rows of A at a
+/// time. args = [k, A, bytes between rows of A, B in panels of 12 columns, bytes between panels,
+/// bytes between the rows of a panel, C, bytes between rows of C, panels, blocks, sign]""", f"""
+{PUSH}
+    mov r8, [rcx + 16]
+    lea r9, [r8 + 2*r8]
+    mov r10, [rcx + 40]
+    mov r11, [rcx + 56]
+    lea rbp, [r11 + 2*r11]
+    mov rbx, [rcx + 24]
+    mov r12, [rcx + 48]
+    mov r13, [rcx + 64]
+1:  test r13, r13
+    jz 9f
+    mov r14, [rcx + 72]
+    mov r15, [rcx + 8]
+    mov rdi, r12
+2:  test r14, r14
+    jz 8f
+    mov rax, r15
+    mov rsi, rbx
+    mov rdx, [rcx]
+{nl.join(f"    vxorpd xmm{i}, xmm{i}, xmm{i}" for i in range(12))}
+    test rdx, rdx
+    jz 5f
+    .p2align 4
+4:  vmovupd ymm12, [rsi]
+    vmovupd ymm13, [rsi + 32]
+    vmovupd ymm14, [rsi + 64]
+{nl.join(f"    vbroadcastsd ymm15, qword ptr [rax{gemm_mem[i]}]{nl}" + gemm_row(i, "    vfmadd231pd ymm{a}, ymm15, ymm{m}") for i in range(4))}
+    add rax, 8
+    add rsi, r10
+    dec rdx
+    jnz 4b
+5:  vbroadcastsd ymm15, qword ptr [rcx + 80]
+{nl.join(gemm_row(i, "    vxorpd ymm{a}, ymm{a}, ymm15" + nl + "    vaddpd ymm{a}, ymm{a}, [rdi" + gemm_c[i] + " + {at}]" + nl + "    vmovupd [rdi" + gemm_c[i] + " + {at}], ymm{a}") for i in range(4))}
+    lea r15, [r15 + 4*r8]
+    lea rdi, [rdi + 4*r11]
+    dec r14
+    jmp 2b
+8:  add rbx, [rcx + 32]
+    add r12, 96
+    dec r13
+    jmp 1b
+9:  vzeroupper
+{POP}
+    ret
+""")
+routine("dot", "(x, y, n) -> the sum of x[i] * y[i], as the bits of a double", f"""
+    vxorpd xmm0, xmm0, xmm0
+    vxorpd xmm1, xmm1, xmm1
+    vxorpd xmm2, xmm2, xmm2
+    vxorpd xmm3, xmm3, xmm3
+    sub r8, 16
+    jl 2f
+1:  vmovupd ymm4, [rcx]
+    vmovupd ymm5, [rcx + 32]
+    vfmadd231pd ymm0, ymm4, [rdx]
+    vfmadd231pd ymm1, ymm5, [rdx + 32]
+    vmovupd ymm4, [rcx + 64]
+    vmovupd ymm5, [rcx + 96]
+    vfmadd231pd ymm2, ymm4, [rdx + 64]
+    vfmadd231pd ymm3, ymm5, [rdx + 96]
+    add rcx, 128
+    add rdx, 128
+    sub r8, 16
+    jge 1b
+2:  vaddpd ymm0, ymm0, ymm1
+    vaddpd ymm2, ymm2, ymm3
+    vaddpd ymm0, ymm0, ymm2
+    add r8, 12
+    jl 4f
+3:  vmovupd ymm4, [rcx]
+    vfmadd231pd ymm0, ymm4, [rdx]
+    add rcx, 32
+    add rdx, 32
+    sub r8, 4
+    jge 3b
+4:  vextractf128 xmm1, ymm0, 1
+    vaddpd xmm0, xmm0, xmm1
+    vhaddpd xmm0, xmm0, xmm0
+    add r8, 4
+    jz 6f
+5:  vmovsd xmm4, qword ptr [rcx]
+    vfmadd231sd xmm0, xmm4, qword ptr [rdx]
+    add rcx, 8
+    add rdx, 8
+    dec r8
+    jnz 5b
+6:  vmovq rax, xmm0
+    vzeroupper
+    ret
+""")
+routine("axpy", "(y, x, n, s): y[i] += s * x[i], s as the bits of a double", f"""
+    vmovq xmm0, r9
+    vbroadcastsd ymm0, xmm0
+    sub r8, 8
+    jl 2f
+1:  vmovupd ymm1, [rcx]
+    vmovupd ymm2, [rcx + 32]
+    vfmadd231pd ymm1, ymm0, [rdx]
+    vfmadd231pd ymm2, ymm0, [rdx + 32]
+    vmovupd [rcx], ymm1
+    vmovupd [rcx + 32], ymm2
+    add rcx, 64
+    add rdx, 64
+    sub r8, 8
+    jge 1b
+2:  add r8, 8
+    jz 4f
+3:  vmovsd xmm1, qword ptr [rcx]
+    vfmadd231sd xmm1, xmm0, qword ptr [rdx]
+    vmovsd qword ptr [rcx], xmm1
+    add rcx, 8
+    add rdx, 8
+    dec r8
+    jnz 3b
+4:  vzeroupper
+    ret
+""")
+routine("rot", "(x, y, n, cs): the pair x[i], y[i] becomes c x - s y, s x + c y, for cs = [c, s]", f"""
+    vbroadcastsd ymm0, qword ptr [r9]
+    vbroadcastsd ymm1, qword ptr [r9 + 8]
+    sub r8, 4
+    jl 2f
+1:  vmovupd ymm2, [rcx]
+    vmovupd ymm3, [rdx]
+    vmulpd ymm4, ymm1, ymm3
+    vmulpd ymm5, ymm0, ymm3
+    vfmsub231pd ymm4, ymm0, ymm2
+    vfmadd231pd ymm5, ymm1, ymm2
+    vmovupd [rcx], ymm4
+    vmovupd [rdx], ymm5
+    add rcx, 32
+    add rdx, 32
+    sub r8, 4
+    jge 1b
+2:  add r8, 4
+    jz 4f
+3:  vmovsd xmm2, qword ptr [rcx]
+    vmovsd xmm3, qword ptr [rdx]
+    vmulsd xmm4, xmm1, xmm3
+    vmulsd xmm5, xmm0, xmm3
+    vfmsub231sd xmm4, xmm0, xmm2
+    vfmadd231sd xmm5, xmm1, xmm2
+    vmovsd qword ptr [rcx], xmm4
+    vmovsd qword ptr [rdx], xmm5
+    add rcx, 8
+    add rdx, 8
+    dec r8
+    jnz 3b
+4:  vzeroupper
+    ret
+""")
+
 
 def main():
     asm = [".text"]
@@ -851,9 +1014,9 @@ fn main() {{ unsafe {{ {dump} }} }}
         exe = t / ("a.exe" if sys.platform == "win32" else "a")
         subprocess.run(["rustc", "-O", str(t / "a.rs"), "-o", str(exe)], check=True)
         out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
-    r = ["//! Written by src/stubs/gen.py; do not edit. Machine code of the crypto primitives, in hex.\n"]
+    r = ["//! Written by src/stubs/gen.py; do not edit. Machine code of the crypto and linear algebra primitives, in hex.\n"]
     # A Lychee const is one literal, which may span lines; `xm_hex` skips the line breaks.
-    ly = ["// Written by src/stubs/gen.py; do not edit. Machine code of the crypto primitives, in hex."]
+    ly = ["// Written by src/stubs/gen.py; do not edit. Machine code of the crypto and linear algebra primitives, in hex."]
     for line in out.splitlines():
         n, h = line.split()
         r.append(f"/// {DOC[n]}")

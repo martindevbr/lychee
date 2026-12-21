@@ -85,6 +85,10 @@ fn quote(s: &str) -> String {
 pub fn nearest<'a>(name: &str, cands: impl Iterator<Item = &'a String>) -> Option<String> {
     let mut best: Option<(usize, &String)> = None;
     for c in cands {
+        // Values without a name of their own, such as the box of `if v := optional`.
+        if c.is_empty() {
+            continue;
+        }
         let d = distance(name, c);
         if d <= 2.max(name.len() / 3) && best.map_or(true, |b| d < b.0 || (d == b.0 && c < b.1)) {
             best = Some((d, c));

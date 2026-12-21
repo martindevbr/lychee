@@ -207,8 +207,8 @@ On Windows, SChannel can also act as a server.
 
 **Still missing:**
 - **Done** (after 0.12): WebSocket servers in `std/ws`, files sent in pieces, Range requests.
-- Streaming large uploads: a body is still read whole, up to 16 MB.
-- A limit on the number of WebSocket connections, `wss://` in `ws_connect`, and compression (item 4.3).
+- **Done** (after 0.12): uploads streamed to files under the paths of `http_max_body`.
+- A limit per client address, `wss://` in `ws_connect`, and compression (item 4.3).
 
 ### 4.3 Compression and HTTP/2 (P3, L)
 
@@ -315,7 +315,8 @@ Because threads share nothing, a worker thread can be restarted safely. The open
 
 **In short:** small things that surprise a model.
 - `send(c, Nothing)` with a generic enum cannot infer the type yet.
-- Calling a call result, `f(x)(y)`, or an element, `fs[0](x)`, is not supported; the second gives `E001 expected ')', found '('`, which does not say to use a local.
+- `f(x)(y)` and `fs[0](x)` work since after 0.12. A function in a field of something that is not a plain variable needs parentheses, `(t.ops[i].run)(a, b)`; without them the message speaks of a function named `run`.
+- `b := [1, 2.5]` is an error, and its hint suggests `int(x)`; `max(1, x)` with a float `x` is rejected; `[[], [1.0]]` fails even where the type is known.
 - `f() or g() or 4`, with fallible `f` and `g`, is an error because `or` groups to the left, and its message does not suggest `f() or (g() or 4)`.
 - A captured variable cannot be reassigned.
 - Floats lack formatting options beyond `fmt(x, decimals)`.
@@ -351,7 +352,7 @@ Because threads share nothing, a worker thread can be restarted safely. The open
 **Underneath:** let the compiler generate the conversion for any struct: `json_decode[User](text)` and `json_encode(user)`, with field names taken from the struct and optional fields mapped to `?T`. This is code generation from type information that the checker already has. The same idea serves database rows (`std/db`) and form data.
 
 **Progress:** done for JSON, forms and flat database rows. `json_decode[T]`, `json_encode`, `form_decode[T]`, `web_form[T]` in std/web, `db_insert` and `db_update` with a struct, `db_select_as[T]` and `db_row_as[T]`; calls may give type arguments explicitly; the conversions are written by the checker per type and mirrored in `compiler/check.lych`. Decisions and measurements in [docs/RESEARCH.md](docs/RESEARCH.md) section 6. Still open:
-- Optional numbers and bools (`?int`, `?float`, `?byte`, `?bool`) exist since after 0.12, also in JSON, where `null` or a missing key gives `none`. Database rows and forms do not take them yet.
+- Optional numbers and bools (`?int`, `?float`, `?byte`, `?bool`) exist since after 0.12, also in JSON, where `null` or a missing key gives `none`. Database rows and forms take them too.
 - No way to rename a field; keys that are Lychee keywords need a `Json` field. Measured not to be worth a tag for now.
 - Database rows are flat; nested values have to be stored as JSON text by hand. Nested forms (`a[b]=1`, repeated keys as lists) are not read.
 
@@ -561,7 +562,9 @@ The plan and its open questions are in `docs/EMBEDDED.md`.
 
 **Underneath:** port `src/lower.rs`, `opt.rs`, `regalloc.rs`, `x64.rs`, `pe.rs` and `elf.rs`, about 5,000 lines. Then build the compiler with itself, and check that two generations produce identical executables. A partial port exists in a paused branch.
 
-**Progress** (after 0.12): `src/ir.rs` and `src/lower.rs` are ported (`compiler/ir.lych`, `compiler/lower.lych`) and give the same result byte by byte. So are `src/opt.rs` and `src/regalloc.rs`. Next: `x64.rs`, `pe.rs` and `elf.rs`, then the commands. A change in one of the ported files must be made in both; CI compares recorded cases.
+**Done** (after 0.12): `compiler/` holds the whole compiler. lyc1 (built by the compiler in Rust), lyc2 (built by lyc1) and lyc3 (built by lyc2) are the same file on both systems, and lyc2 passes the test suite. A change in a ported file of `src/` must be made in both; CI compares executables.
+
+**To replace the compiler in Rust** these are still missing in Lychee: the language server (2,600 lines of Rust), the interpreter and a WebAssembly back end for the playground, packages (780), the MCP server (360), `upgrade` (270), `summary` (170), `new`, `spec` and `--json`; and a way to put files inside an executable, since `lyc` reads `std/` from the disk. A release would then be built by the release before it.
 
 **Why:** it proves the language can carry large programs, and it is the best test of the compiler. Users get nothing directly from it.
 
@@ -578,6 +581,8 @@ The plan and its open questions are in `docs/EMBEDDED.md`.
 - Differential testing against the self-hosted checker.
 - A corpus of larger example apps written by models.
 - Running every example on both systems in CI.
+
+**Progress** (after 0.12): `tests/tools/fuzz_check.py` damages the programs of the repository, half of them only in names, types and values, and compares the compilers in Rust and in Lychee. It found a stack overflow on nested code, a crash on JSON structs with an unknown field type, and differences between the compilers. CI runs 1,500 programs each time. Larger applications written by models are still missing.
 
 ### 12.2 Security review of TLS and crypto (P2, M)
 
@@ -764,6 +769,8 @@ The fewer tokens it takes to get started, the better the session cost in item 1.
   This is about 30 times faster than the naive triple loop on large matrices.
 - **Threads:** large operations split across cores automatically, using the shared-nothing threads with read-only sharing (item 5.5).
 
+**Done** (after 0.12) in `std/linalg`, with a kernel in machine code (AVX2 and FMA). Left: a faster SVD and blocked QR (2 to 10 times behind NumPy), eigenvalues of non-symmetric and sparse matrices.
+
 ### 18.3 Equation solvers (P1, L)
 
 **In short:** ready, fast functions to solve equations, so a model calls `solve(a, b)` instead of writing (and getting wrong) a numerical method.
@@ -782,6 +789,8 @@ The fewer tokens it takes to get started, the better the session cost in item 1.
 - **Integration and interpolation:** adaptive quadrature, splines.
 
 Each solver should report failure through `!` (a singular matrix, no convergence) instead of returning wrong numbers.
+
+**Done** (after 0.12) in `std/solve`. Left: stiff differential equations and linear programming.
 
 ### 18.4 Automatic differentiation (P2, M)
 

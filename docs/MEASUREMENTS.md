@@ -49,7 +49,7 @@ Where Lychee stands against other languages, updated at each version. This table
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
 | Language tests passing | 411 on each system (386 language and library, 25 of the compiler in Lychee) | | | |
-| Compiler written in Lychee itself | lexer, parser, formatter and type checker (10,000 lines); code generator still in Rust | | | **goal not met** |
+| Compiler written in Lychee itself | the whole compiler, which builds itself; the language server, packages and playground are still in Rust | | | met for the compiler |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop. The database figures are medians of three runs on a laptop that was busy with other work; [Database](#database) has the details.
 
@@ -370,6 +370,60 @@ python docs/problems/run.py                  ten problems in Lychee and Python: 
 
 - **Standard modules.** Seven more scripts (`tests/tools/diff_time.py` and the others of that name) compare std/time, std/encoding, std/hash, std/crypto, std/csv, std/url, std/template and std/regex with Python on a million cases in all. They found six bugs, listed in the changelog. `tests/tools/regex_linear.py` times one search on patterns that defeat backtracking engines: `(a*)*b`, `(a|aa)+$`, `(a+)+$` and `(.*)*x` take 3 to 4 ms on 100,000 bytes and ten times less on 10,000. The regex engine is about 3 times faster than in 0.11, `hex_encode` and `base64_encode` 5 to 9 times, RSA-2048 verification 3 times (27 to 9 ms for 50).
 - **Ten problems** (primes, gcd and fractions, Fibonacci with big values, matrices, binary search, sorting with ties, n-queens, knapsack, Dijkstra, modular arithmetic), each solved in both languages with the same output: 5,554 tokens in Lychee against 4,739 in Python, and 0.22 s against 2.7 s for all ten. Lychee is shorter or equal on two of the ten. The rest of the difference is named in [docs/problems/README.md](problems/README.md).
+
+## Linear algebra and solvers
+
+`python docs/bench/linalg.py` runs std/linalg and NumPy 2.4.6 (OpenBLAS held to one thread) in turns; the best of 3 rounds, on a Ryzen 5 5600GT with Windows 11 while other programs were running. The clock of the Lychee side counts milliseconds, so the largest sizes are rounded.
+
+| Operation | Size | std/linalg | NumPy | Lychee / NumPy |
+|---|---|---|---|---|
+| matmul | 4 | 0.072 us | 1.12 us | 0.06 |
+| matmul | 10 | 0.458 us | 1.28 us | 0.36 |
+| matmul | 30 | 1.95 us | 3 us | 0.65 |
+| matmul | 100 | 37.1 us | 38.4 us | 0.97 |
+| matmul | 300 | 906 us | 915 us | 0.99 |
+| matmul | 1000 | 35,000 us | 32,600 us | 1.07 |
+| dot | 100 | 0.012 us | 0.639 us | 0.02 |
+| dot | 1000 | 0.106 us | 0.726 us | 0.15 |
+| dot | 100000 | 13.7 us | 14.3 us | 0.95 |
+| solve | 4 | 1.53 us | 4.01 us | 0.38 |
+| solve | 30 | 12.2 us | 9.66 us | 1.26 |
+| solve | 100 | 102 us | 49.1 us | 2.09 |
+| solve | 300 | 1,078 us | 583 us | 1.85 |
+| solve | 1000 | 20,500 us | 15,340 us | 1.34 |
+| inv | 100 | 172 us | 122 us | 1.41 |
+| cholesky | 100 | 73.2 us | 29.1 us | 2.52 |
+| qr | 100 | 242 us | 260 us | 0.93 |
+| eigh | 100 | 719 us | 624 us | 1.15 |
+| inv | 500 | 8,500 us | 8,140 us | 1.04 |
+| cholesky | 500 | 4,188 us | 1,779 us | 2.35 |
+| qr | 500 | 25,000 us | 11,370 us | 2.20 |
+| eigh | 500 | 70,000 us | 22,140 us | 3.16 |
+| svd | 30 | 234 us | 97.1 us | 2.41 |
+| svd | 100 | 4,875 us | 1,047 us | 4.66 |
+| svd | 300 | 116,000 us | 12,240 us | 9.48 |
+
+Without the machine code (as on a processor without FMA) `matmul` of 1000 rows takes 228 ms and `solve` 116 ms. The plain triple loop written in Lychee takes 900 ms.
+
+`docs/bench/solve.lych` and `solve.py`, microseconds per call; the functions given to SciPy are Python, which is most of its time:
+
+| Call | std/solve | SciPy 1.17.1 |
+|---|---|---|
+| `solve_ivp`, Lorenz system from 0 to 20, tolerance 1e-9 | 2,000 | 110,000 |
+| `quad(exp(-x * x), 0, 2)` | 1.1 | 4.1 |
+| `brentq(cos(x) - x, 0, 1)` | 0.2 | 9.1 |
+| `fsolve`, two equations | 4.4 | 23 |
+| `roots`, degree 20 | 24 | 67 |
+| `minimize`, Rosenbrock's function | 17 | 5,300 |
+
+Tokens (o200k_base) of the same small program:
+
+| Program | Lychee | Python |
+|---|---|---|
+| Solve a 3x3 system, print x, the determinant and the residual | 80 | 77 |
+| Fit a line to five points | 95 | 97 |
+| A pendulum at three times | 72 | 92 |
+| A root, an integral and a minimum | 89 | 103 |
 
 ## Database
 

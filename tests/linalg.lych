@@ -1,0 +1,292 @@
+// std/linalg. Run with: lychee test tests/linalg.lych
+// tests/tools/diff_linalg.py compares it with NumPy and with exact fractions.
+import "std/linalg"
+
+fn rand(rows int, cols int) Mat {
+	m := zeros(rows, cols)
+	for i in 0..rows * cols { m.data[i] = random_float() * 2 - 1 }
+	return m
+}
+
+fn hilbert(n int) Mat {
+	m := zeros(n, n)
+	for i in 0..n {
+		for j in 0..n { set(m, i, j, 1.0 / float(i + j + 1)) }
+	}
+	return m
+}
+
+// The largest difference between two matrices or two vectors.
+fn far(a []float, b []float) float {
+	return max_of(append(map(vec_sub(a, b), x => abs(x)), 0))
+}
+
+fn away(a Mat, b Mat) float {
+	assert a.rows == b.rows && a.cols == b.cols
+	return far(a.data, b.data)
+}
+
+fn diag(v []float) Mat {
+	m := zeros(len(v), len(v))
+	for i, x in v { set(m, i, i, x) }
+	return m
+}
+
+// a b from the definition.
+fn slow(a Mat, b Mat) Mat {
+	c := zeros(a.rows, b.cols)
+	for i in 0..a.rows {
+		for j in 0..b.cols {
+			s := 0.0
+			for k in 0..a.cols { s += a.data[i * a.cols + k] * b.data[k * b.cols + j] }
+			c.data[i * c.cols + j] = s
+		}
+	}
+	return c
+}
+
+fn upper(m Mat) bool {
+	for i in 0..m.rows {
+		for j in 0..min(i, m.cols) {
+			if m.get(i, j) != 0.0 { return false }
+		}
+	}
+	return true
+}
+
+// The error of f, or "" when it has none.
+fn why[T](f fn() !T) str {
+	f() catch e { return e }
+	return ""
+}
+
+fn solve_error(a Mat, b []float) str {
+	return why(() => solve(a, b)?)
+}
+
+test "making, reading and changing a matrix" {
+	a := mat([[1, 2, 3], [4, 5, 6]])
+	assert a.rows == 2 && a.cols == 3 && a.data == [1, 2, 3, 4, 5, 6]
+	assert a.get(1, 2) == 6 && get(a, 0, 1) == 2 && a.row(1) == [4, 5, 6] && a.col(1) == [2, 5]
+	a.set(0, 1, -2)
+	assert to_rows(a) == [[1, -2, 3], [4, 5, 6]] && a == mat(to_rows(a))
+	r := a.row(0)
+	r[0] = 9
+	assert a.get(0, 0) == 1
+	assert transpose(a) == mat([[1, 4], [-2, 5], [3, 6]]) && eye(2) == mat([[1, 0], [0, 1]])
+	assert mat([]) == zeros(0, 0) && mat([[], []]) == zeros(2, 0) && transpose(zeros(0, 3)) == zeros(3, 0)
+}
+
+test "arithmetic" {
+	a := mat([[1, 2], [3, 4]])
+	b := mat([[5, 6], [7, 8]])
+	assert mat_add(a, b) == mat([[6, 8], [10, 12]]) && mat_sub(a, b) == mat([[-4, -4], [-4, -4]])
+	assert mat_scale(a, 0.5) == mat([[0.5, 1], [1.5, 2]]) && a == mat([[1, 2], [3, 4]])
+	assert matmul(a, b) == mat([[19, 22], [43, 50]]) && matvec(a, [1, -1]) == [-1, -1]
+	assert vec_add([1, 2], [3, 4]) == [4, 6] && vec_sub([1, 2], [3, 5]) == [-2, -3] && vec_scale([1, 2], 3) == [3, 6]
+	assert dot([1, 2, 3], [4, 5, 6]) == 32 && dot([], []) == 0
+	assert matmul(zeros(2, 0), zeros(0, 3)) == zeros(2, 3) && matmul(zeros(0, 4), zeros(4, 3)) == zeros(0, 3)
+	assert matvec(zeros(2, 0), []) == [0, 0]
+	assert norm([3, 4]) == 5 && norm([]) == 0 && norm([0, 0]) == 0 && norm(a.data) == sqrt(30)
+	assert abs(norm([3e200, 4e200]) / 5e200 - 1) < 1e-15 && abs(norm([3e-200, 4e-200]) / 5e-200 - 1) < 1e-15
+	nan := 0.0 / 0.0
+	assert norm([1, nan]) != norm([1, nan]) && norm([1, -1.0 / 0.0]) == 1.0 / 0.0
+}
+
+test "the product of every shape is the one of the definition" {
+	random_seed(3)
+	for m in [1, 2, 3, 4, 5, 7, 9] {
+		for n in [1, 5, 11, 12, 13, 24, 31] {
+			for k in [1, 2, 3, 4, 6, 40, 130] {
+				a := rand(m, k)
+				b := rand(k, n)
+				assert away(matmul(a, b), slow(a, b)) < 1e-13
+			}
+		}
+	}
+	// More than one block of each kind.
+	for s in [[97, 40, 300], [203, 61, 129], [6, 1550, 5], [130, 130, 130], [1, 200, 600], [300, 1, 300]] {
+		a := rand(s[0], s[2])
+		b := rand(s[2], s[1])
+		assert away(matmul(a, b), slow(a, b)) < 1e-12
+	}
+	for n in 0..70 {
+		x := rand(1, n)
+		y := rand(n, 1)
+		assert abs(dot(x.data, y.data) - slow(x, y).data[0]) < 1e-13
+	}
+}
+
+test "an infinite or nan element stays in its row and column" {
+	a := rand(10, 13)
+	b := rand(13, 14)
+	set(a, 9, 12, 1.0 / 0.0)
+	c := matmul(a, b)
+	for i in 0..9 { assert norm(c.row(i)) < 100 }
+	assert norm(c.row(9)) == 1.0 / 0.0
+}
+
+test "solve: known systems" {
+	assert far(solve(mat([[2, 1], [1, 3]]), [3, 5])?, [0.8, 1.4]) < 1e-15
+	assert solve(mat([[0, 1], [1, 0]]), [3, 5])? == [5, 3]
+	assert solve(mat([[4]]), [2])? == [0.5] && solve(mat([]), [])? == []
+	x := solve(mat([[3, 2, -1], [2, -2, 4], [-1, 0.5, -1]]), [1, -2, 0])?
+	assert far(x, [1, -2, -2]) < 1e-14
+	// Badly scaled, but not singular.
+	assert solve(mat([[1, 1e20], [1, 1]]), [1e20, 2])? == [1, 1]
+	assert solve(mat([[1, 0], [0, 1e-20]]), [1, 1])? == [1, 1e20]
+	assert far(solve(mat([[1e-200, 2e-200], [3e200, 4e200]]), [5e-200, 11e200])?, [1, 2]) < 1e-12
+}
+
+test "solve: random systems leave a residual of rounding size" {
+	random_seed(5)
+	for n in [1, 2, 3, 5, 8, 12, 13, 24, 25, 26, 50, 97, 130, 300] {
+		a := rand(n, n)
+		b := rand(1, n).data
+		kept := a.data[..]
+		x := solve(a, b)?
+		assert a.data == kept
+		assert norm(vec_sub(matvec(a, x), b)) < 1e-15 * float(n + 9) * (norm(a.data) * norm(x) + norm(b))
+		bs := rand(n, 3)
+		xs := solve_mat(a, bs)?
+		assert norm(mat_sub(matmul(a, xs), bs).data) < 1e-15 * float(n + 9) * norm(a.data) * norm(xs.data)
+		i := inv(a)?
+		assert norm(mat_sub(matmul(a, i), eye(n)).data) < 1e-15 * float(n + 9) * norm(a.data) * norm(i.data)
+		f := lu(a)?
+		p := matmul(f.l, f.u)
+		assert upper(f.u) && upper(transpose(f.l))
+		for r in 0..n { assert far(p.row(r), a.row(f.perm[r])) < 1e-15 * float(n + 9) }
+		assert far(lu_solve(f, b)?, x) < 1e-13 / f.rcond
+	}
+}
+
+test "solve: Hilbert matrices, until there is no digit left" {
+	for n in 1..12 {
+		h := hilbert(n)
+		x := solve(h, matvec(h, make([]float, n, 1)))?
+		f := lu(h)?
+		assert far(x, make([]float, n, 1)) < 1e-15 / f.rcond
+	}
+	for n in 13..20 { assert starts_with(solve_error(hilbert(n), make([]float, n, 1)), "solve: the matrix is singular (rcond ") }
+}
+
+test "solve: singular matrices and wrong sizes are errors" {
+	assert starts_with(solve_error(mat([[1, 2, 3], [4, 5, 6], [7, 8, 9]]), [1, 2, 3]), "solve: the matrix is singular (rcond ")
+	assert starts_with(solve_error(zeros(2, 2), [1, 2]), "solve: the matrix is singular (rcond 0.0)")
+	assert starts_with(solve_error(mat([[0]]), [1]), "solve: the matrix is singular")
+	random_seed(7)
+	for n in [2, 3, 7, 20, 90] {
+		for round in 0..20 {
+			a := matmul(rand(n, n - 1), rand(n - 1, n))
+			assert starts_with(solve_error(a, make([]float, n)), "solve: the matrix is singular")
+			// The same with rows of very different sizes.
+			for j in 0..n { set(a, 0, j, a.get(0, j) * 1e-30) }
+			assert starts_with(solve_error(a, make([]float, n)), "solve: the matrix is singular")
+		}
+	}
+	assert solve_error(eye(2), [1]) == "solve: a is 2x2 and b has 1 numbers; it needs one per row of a"
+	assert solve_error(zeros(2, 3), [1, 2]) == "solve: a is 2x3; it must be square (lstsq takes more rows than columns)"
+	assert solve_error(mat([[1, 0], [0.0 / 0.0, 1]]), [1, 2]) == "solve: data[2] is nan; every number must be finite"
+	assert why(() => inv(zeros(2, 3))?) == "inv: a is 2x3; only a square matrix has an inverse"
+	assert starts_with(why(() => inv(zeros(3, 3))?), "inv: the matrix is singular")
+	assert why(() => solve_mat(eye(2), eye(3))?) == "solve_mat: a is 2x2 and b is 3x3; they need the same number of rows"
+	f := lu(mat([[1, 2], [2, 4]]))?
+	assert f.rcond < 1e-16 && f.u.get(1, 1) == 0
+	assert starts_with(why(() => lu_solve(f, [1, 2])?), "lu_solve: the matrix is singular")
+	assert (lu_solve(f, [1]) or [7]) == [7]
+}
+
+test "det" {
+	assert det(mat([[1, 2], [3, 4]])) == -2 && det(eye(5)) == 1 && det(mat([])) == 1 && det(mat([[-3]])) == -3
+	assert det(mat([[0, 1, 0], [0, 0, 1], [1, 0, 0]])) == 1 && det(mat([[0, 1], [1, 0]])) == -1 && det(zeros(3, 3)) == 0
+	assert abs(det(hilbert(5)) / 3.7492951325150775e-12 - 1) < 1e-11
+	a := rand(40, 40)
+	b := rand(40, 40)
+	assert abs(det(matmul(a, b)) / (det(a) * det(b)) - 1) < 1e-9
+}
+
+test "cholesky" {
+	assert cholesky(mat([[4, 12, -16], [12, 37, -43], [-16, -43, 98]]))? == mat([[2, 0, 0], [6, 1, 0], [-8, 5, 3]])
+	for n in [0, 1, 2, 9, 40, 130] {
+		b := rand(n, n + 3)
+		a := matmul(b, transpose(b))
+		l := cholesky(a)?
+		assert upper(transpose(l)) && away(matmul(l, transpose(l)), a) < 1e-15 * float(n + 5) * float(n + 5)
+	}
+	assert why(() => cholesky(mat([[1, 2], [2, 1]]))?) == "cholesky: the matrix is not positive definite (at row 1); use solve for a system with it, or eigh to see its eigenvalues"
+	assert why(() => cholesky(mat([[1, 2], [3, 1]]))?) == "cholesky: a is not symmetric: (1, 0) is 3.0 and (0, 1) is 2.0"
+	assert (cholesky(zeros(1, 1)) or eye(3)) == eye(3)
+}
+
+test "qr of any shape" {
+	for s in [[1, 1], [3, 3], [5, 2], [2, 5], [40, 40], [130, 20], [20, 130], [0, 0], [3, 0], [0, 3]] {
+		a := rand(s[0], s[1])
+		f := qr(a)
+		k := min(s[0], s[1])
+		assert f.q.rows == s[0] && f.q.cols == k && f.r.rows == k && f.r.cols == s[1]
+		assert upper(f.r) && away(matmul(f.q, f.r), a) < 2e-14
+		assert away(matmul(transpose(f.q), f.q), eye(k)) < 2e-14
+	}
+	f := qr(zeros(3, 2))
+	assert f.r == zeros(2, 2) && matmul(transpose(f.q), f.q) == eye(2)
+}
+
+test "lstsq" {
+	// y = 1 + 2 x, exactly, then with noise.
+	line := mat([[1, 0], [1, 1], [1, 2], [1, 3]])
+	assert far(lstsq(line, [1, 3, 5, 7])?, [1, 2]) < 1e-14
+	assert far(lstsq(line, [1, 3, 5, 8])?, [0.8, 2.3]) < 1e-14
+	assert far(lstsq(mat([[2, 1], [1, 3]]), [3, 5])?, [0.8, 1.4]) < 1e-15
+	// What is left over is orthogonal to the columns.
+	a := rand(200, 9)
+	b := rand(1, 200).data
+	x := lstsq(a, b)?
+	assert norm(matvec(transpose(a), vec_sub(matvec(a, x), b))) < 1e-12
+	assert starts_with(why(() => lstsq(mat([[1, 2], [2, 4], [3, 6]]), [1, 2, 3])?), "lstsq: the columns of a depend on each other")
+	assert starts_with(why(() => lstsq(mat([[1, 2]]), [1])?), "lstsq: a is 1x2, fewer rows (equations) than columns (unknowns)")
+	assert (lstsq(line, [1]) or [7]) == [7]
+}
+
+test "eigh" {
+	e := eigh(mat([[2, 1], [1, 2]]))?
+	assert far(e.values, [1, 3]) < 1e-15
+	d := eigh(diag([3, -1, 2]))?
+	assert d.values == [-1, 2, 3] && map(d.vectors.data, x => abs(x)) == [0, 0, 1, 1, 0, 0, 0, 1, 0]
+	for n in [0, 1, 2, 3, 4, 10, 33, 120] {
+		b := rand(n, n)
+		a := mat_add(b, transpose(b))
+		r := eigh(a)?
+		v := r.vectors
+		assert away(matmul(transpose(v), v), eye(n)) < 1e-15 * float(n + 9)
+		assert away(matmul(a, v), matmul(v, diag(r.values))) < 1e-14 * float(n + 9)
+		for i in 1..n { assert r.values[i - 1] <= r.values[i] }
+	}
+	assert eigh(zeros(3, 3))?.values == [0, 0, 0]
+	// Equal eigenvalues, and numbers at the ends of the range.
+	ones := Mat{rows: 6, cols: 6, data: make([]float, 36, 1)}
+	assert far(eigh(ones)?.values, [0, 0, 0, 0, 0, 6]) < 1e-14
+	assert far(eigh(mat([[2e300, 1e300], [1e300, 2e300]]))?.values, [1e300, 3e300]) < 1e286
+	assert why(() => eigh(mat([[1, 2], [3, 4]]))?) == "eigh: a is not symmetric: (1, 0) is 3.0 and (0, 1) is 2.0" && why(() => eigh(zeros(1, 2))?) == "eigh: a is 1x2; it must be square and symmetric"
+}
+
+test "svd of any shape" {
+	assert far(svd(mat([[3, 0], [0, -4]]))?.s, [4, 3]) < 1e-15
+	for s in [[1, 1], [4, 4], [7, 3], [3, 7], [40, 40], [90, 12], [0, 0], [0, 3], [3, 0]] {
+		a := rand(s[0], s[1])
+		f := svd(a)?
+		k := min(s[0], s[1])
+		assert f.u.rows == s[0] && f.u.cols == k && len(f.s) == k && f.vt.rows == k && f.vt.cols == s[1]
+		assert away(matmul(f.u, matmul(diag(f.s), f.vt)), a) < 2e-14
+		assert away(matmul(transpose(f.u), f.u), eye(k)) < 2e-14 && away(matmul(f.vt, transpose(f.vt)), eye(k)) < 2e-14
+		for i in 1..k { assert f.s[i - 1] >= f.s[i] && f.s[i] >= 0 }
+	}
+	// Rank 1 and rank 0: the vectors stay orthonormal.
+	for a in [mat([[1, 2, 3], [2, 4, 6], [3, 6, 9]]), zeros(4, 3), diag([0, 5, 0])] {
+		f := svd(a)?
+		assert f.s[1] < 1e-14 && away(matmul(f.u, matmul(diag(f.s), f.vt)), a) < 1e-14
+		assert away(matmul(transpose(f.u), f.u), eye(3)) < 1e-14 && away(matmul(f.vt, transpose(f.vt)), eye(3)) < 1e-14
+	}
+	// Small singular values keep their digits.
+	h := svd(hilbert(8))?
+	assert abs(h.s[7] / 1.1115389663724332e-10 - 1) < 1e-5
+}

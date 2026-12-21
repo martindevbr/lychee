@@ -48,6 +48,8 @@ const STD: &[(&str, &str)] = &[
     ("std/ws", include_str!("../std/ws.lych")),
     ("std/heap", include_str!("../std/heap.lych")),
     ("std/deque", include_str!("../std/deque.lych")),
+    ("std/linalg", include_str!("../std/linalg.lych")),
+    ("std/solve", include_str!("../std/solve.lych")),
 ];
 /// Modules that other standard modules import and that `available:` does not list. std/tls
 /// has one source per target.
