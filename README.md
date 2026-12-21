@@ -128,7 +128,9 @@ lychee run examples/hello.lych      compile and run
 lychee test tests/core.lych         run the test blocks of a file
 lychee build examples/site.lych     write examples/site.exe
 lychee check file.lych              report errors only
-lychee summary file.lych            signatures without bodies
+lychee summary file.lych            public signatures without bodies (also a package or std module)
+lychee add github.com/u/repo@v1.0  download a package and pin it in lychee.mod and lychee.lock
+lychee get                         download the packages lychee.lock pins; builds never use the network
 lychee spec                        print the language specification
 lychee lsp                         language server for editors
 ```
@@ -560,7 +562,8 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Other programs: `run`, `run_input`, `start`, `wait_proc`, `kill` | Working, covered by [tests/proc.lych](tests/proc.lych) |
 | `std/crypto`: SHA-2, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, RSA and ECDSA checks | Working, covered by [tests/crypto.lych](tests/crypto.lych) with the published test vectors |
 | Arguments, standard input, environment, time, random numbers, number formatting | Working, covered by [tests/library.lych](tests/library.lych) |
-| Multiple files with `import` | Working |
+| Multiple files with `import`, private `_names`, `import "x" as x` with `x.name`, clashes reported where used | Working, covered by [tests/modules.lych](tests/modules.lych) and the checker cases |
+| Packages from git repositories: `lychee add`, `lychee get`, `lychee.lock` with commits and SHA-256, offline builds that check the hash | Working, covered by the Rust tests with local repositories and by [tests/pkgproj](tests/pkgproj) |
 | Native Windows x86-64 output without external tools | Working |
 | Native Linux x86-64 output: static ELF, system calls only, no libc | Working, same suites pass on both systems |
 | `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv`, `std/regex`, `std/template`, `std/url` | Working, see [docs/MODULES.md](docs/MODULES.md) |
@@ -587,6 +590,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **Structs are always references.** There are no value structs or stack allocation of aggregates yet.
 - **Syntax errors are reported one per function or type**, up to ten per run. Type errors are reported in groups of up to twenty. The language server goes further: it skips a broken statement and checks the rest of the function.
 - **The language server is basic.** It rechecks the whole program on each change (about 3 ms for a small file, 40 to 80 ms for the 3,900 lines of `compiler/check.lych` with its imports), has no formatting, no workspace-wide symbol search, and finds references only in the files the open document loads. Completion after `.` reads the expression before the dot from the text, so it knows names, fields, calls and indexing but not every expression. The standard library opened through "go to definition" is a read-only copy in a temporary folder and is not checked.
+- **Packages are minimal.** There is no registry, no search and no `lychee audit`; a package is found by its git URL and pinned by commit and hash. A package that is no longer needed stays in `lychee.lock` until it is removed by hand. Without git only github.com packages can be downloaded, and an archive from GitHub leaves out files that the repository marks `export-ignore`, so its hash can differ from a clone of the same commit.
 - **Small test surface.** The compiler is new and has seen only the programs in this repository and the model trials described above.
 
 ## Roadmap

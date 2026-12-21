@@ -192,4 +192,8 @@ http_serve(8080, handle2, state)?         // handle2(req Request, s T) Response;
 
 Other modules: `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/crypto`, `std/db`, `std/csv`, `std/regex`, `std/template`, `std/url`. `lychee summary std/math` lists the functions of a module.
 
-`import "file.lych"` adds another file's names. `test "name" { assert cond }` blocks sit beside the code. More detail: `lychee spec full`.
+`import "file.lych"` adds the public names of a file and of the files it imports. `import "file.lych" as f` gives them only as `f.name`, `f.Type{...}`, `f.Variant`. Names starting with `_` stay in their file. A file's own names win; a name that two imports define is an error where it is used: import one with `as`. `x.f()` also finds `f` in the file of x's type.
+
+Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and `lychee.lock`; then `import "github.com/user/repo"` loads its `lib.lych`, `"github.com/user/repo/x"` its `x.lych`. `lychee summary github.com/user/repo` prints its public signatures.
+
+`test "name" { assert cond }` blocks sit beside the code. More detail: `lychee spec full`.

@@ -373,7 +373,7 @@ test "total" {
 
 - One statement per line. No semicolons. Blocks always use `{ }`. Comments: `// text`.
 - Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. No global variables (the standard library has `global` declarations; each thread has its own copy of them).
-- Declaration order does not matter. All names live in one namespace; `import` adds the names of another file.
+- Declaration order does not matter. `import` adds the public names of another file; see [Files, imports and packages](#files-imports-and-packages).
 - `name := value` declares a variable (type inferred). `name = value` assigns. `var name Type = value` declares with an explicit type. Also `+= -= *= /=`.
 - No methods, classes, macros, exceptions, null, pointers or inheritance. Call plain functions: `f(x)`, never `x.f()`.
 
@@ -614,9 +614,84 @@ On Linux each worker has its own listening socket (SO_REUSEPORT) and serves all 
 
 The request body may be up to 16 MB and the request head up to 64 KB; a larger request closes the connection.
 
-`import "other.lych"` loads a file relative to the importing file.
-
 Calling a Windows DLL directly: `extern "kernel32.dll" fn Sleep(ms int)`. Parameter types are `int` or `ptr` (a str or list passes the address of its data); the return type is `int`, `i32` or nothing.
+
+## Files, imports and packages
+
+`import "other.lych"` loads a file; the path is relative to the importing file. A file is loaded once however many files import it.
+
+What a file sees:
+
+- Its own names, private ones included.
+- The public names of the files it imports, and the public names those files import in turn without `as`. A library split into several files therefore shows all of them through its main file.
+- Every name of the standard library, in every file.
+
+Private names: a function, struct, enum or const whose name starts with `_` is seen only in its own file (`fn _clean(s str) str`, `struct _Cursor { }`). Variants of a private enum are private too. Two files may each have their own `_clean`. Using one from another file gives E052 with the file that has it. `__` stays reserved for the standard library (E050).
+
+Aliases: `import "csv.lych" as csv` makes the public names of csv.lych available only as `csv.name`:
+
+```
+import "lib/csv.lych" as csv
+
+fn total(r csv.Row) int {                // a type
+	n := 0
+	for c in r.cells {
+		match c {
+			csv.Num(v) { n += v }        // or just Num(v): the subject decides the enum
+			else { }
+		}
+	}
+	return n
+}
+
+fn main() {
+	r := csv.parse("1,2")               // a function; generic ones too: csv.first(xs)
+	x := csv.Row{cells: [csv.Num(3)]}   // a struct literal and a variant; csv.Pair[int, str]{...}
+	f := csv.parse                      // a function as a value
+	println(total(r) + total(x), csv.SEP, r.width())
+}
+```
+
+`r.width()` calls `width(r)`. The name is looked for among this file's names first, then among the public functions of the file that defines the type of `r`, so methods of a type imported through an alias need no prefix. A standard module cannot be imported with `as`; two imports cannot share an alias (E015).
+
+Clashes:
+
+- A file's own definition wins over an imported name of the same spelling, as it does over a standard library name. The imported file keeps using its own.
+- When two imported files define the same name, using that name is an error (E015) that names both imports; the fix is to import one of them with `as`. Defining the same name in two files is not an error by itself, so a library that adds a name never breaks a program that does not use it.
+- A file imported through two paths (a imports c, b imports c) gives one definition, not a clash.
+- A name of a file that this file does not see (not imported, or imported only with `as`) gives E010, E011 or E014 with a fix that says `csv.name` or which file to import.
+
+Inside the compiler a name defined in several files is called `name@k` (k is the file number); messages and printed values show it as written.
+
+### Packages
+
+A package is a git repository of Lychee files. `import "github.com/user/repo"` loads `lib.lych` at the root of the repository; `import "github.com/user/repo/sub/x"` loads `sub/x.lych`. An import is a package when its first part is a host name (it contains a dot and does not end in `.lych`). The same rules apply: `as`, private names and clashes work as with any file, and the package's own imports of other packages are found the same way.
+
+```
+lychee add github.com/user/repo@v1.2.0                downloads it and pins it
+lychee add example.com/team/lib@v0.3.0 --from ../lib  a git URL or a local directory instead of https://<path>.git
+lychee get                                            downloads what lychee.lock pins, on a new machine
+lychee summary github.com/user/repo                  its public signatures
+```
+
+`lychee add` writes two files next to the main program:
+
+```
+lychee.mod
+	name example.com/me/app
+	version 0.1.0
+	lychee 0.10                                       the oldest compiler that builds it
+	require github.com/user/repo v1.2.0
+	require example.com/team/lib v0.3.0 from ../lib
+
+lychee.lock
+	github.com/user/repo v1.2.0 <commit> sha256-<hex>
+	example.com/other/dep v0.1.0 <commit> sha256-<hex>   a package that repo needs
+```
+
+The version is a tag, a branch or a commit; the lock records the exact commit and the SHA-256 of the files of the package (each file in path order: its path, a line break, its length, a line break and its bytes; `.git` left out). A package's own `lychee.mod` lists what it needs; those packages are added to the lock too, and when two packages need different versions of a third, the newer one is kept. A package that needs a newer compiler is refused.
+
+Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee/pkg` elsewhere, or `$LYCHEE_PKG`. Only `add` and `get` use the network: with `git` when it is installed, otherwise, for github.com, as an archive over HTTPS with curl or PowerShell. Nothing in a package runs when it is downloaded. A build reads only the cache and checks the hash of every package it imports, so it is the same on every machine; a package that is missing or was changed gives E002 with the fix `lychee get`.
 
 ## Tests
 
@@ -629,8 +704,11 @@ lychee run file.lych        compile and run
 lychee test file.lych       run the test blocks; prints failures and a summary line
 lychee check file.lych      errors only
 lychee build file.lych      write file.exe
-lychee summary file.lych    signatures of a file without bodies
+lychee summary file.lych    public signatures of a file without bodies, with the names it passes on
 lychee summary std/http    signatures of a standard module: std/http, std/fs, core
+lychee summary github.com/user/repo   public signatures of a package
+lychee add path@version     download a package and pin it in lychee.mod and lychee.lock
+lychee get                  download the packages lychee.lock pins
 lychee lsp                  language server for editors (LSP on stdin and stdout); setup in editors/README.md
 ```
 

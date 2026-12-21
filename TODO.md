@@ -235,6 +235,8 @@ On Windows, SChannel can also act as a server.
 
 The HTTP client now exists, so this is possible. Simplicity matters more than features here, because every concept costs model tokens.
 
+**Progress:** done in its minimal form. `lychee add github.com/user/repo@v1.2.0` downloads with git (or, for github.com without git, the archive over HTTPS with curl or PowerShell), writes `lychee.mod` and `lychee.lock` (exact commit and SHA-256 of the files) and locks the packages it needs; `lychee get` fills the cache from the lock; builds read only the cache and check the hash. Rules and reasons are in [docs/REFERENCE.md](docs/REFERENCE.md#packages) and [docs/RESEARCH.md](docs/RESEARCH.md#6-modules-and-packages). **Still open:** `lychee remove` and pruning of packages no longer needed, a registry or search, mirrors.
+
 ---
 
 ## 5. Concurrency
@@ -335,6 +337,8 @@ Because threads share nothing, a worker thread can be restarted safely. The open
 - **A library manifest** (`lychee.mod`: name, version, minimum compiler version), read by the package manager (item 4.6).
 - **Documentation and tests travel with the library:** `lychee summary` and `lychee doc` (item 9.3) work on any library, so a model learns a library from its summary instead of reading its source. That is the cheapest way in tokens.
 - **Stable interfaces between versions:** a check that warns when a new version of a library removes or changes a public function.
+
+**Progress:** private names (`_name`, seen only in their file, E052), `import "x" as a` with `a.name`, `a.Type`, `a.Type{...}`, `a.Variant` and `a.Variant(x)` arms, clashes reported where the name is used with a fix that suggests `as` (E015), a file's own names winning over imported ones, `x.f()` finding `f` in the file of x's type, `lychee.mod` and `lychee summary` of any file or package (public names only). The language server and the self-hosted checker follow the same rules. **Still open:** `lychee doc` and the interface check between versions.
 
 ### 6.7 Better error recovery in the compiler (P3, M)
 
@@ -886,6 +890,8 @@ The items below are what is still missing.
 - **Reproducible builds:** the same source gives the same executable, byte for byte. Lychee has no dependencies and writes executables directly, which makes this easy.
 - **Signatures:** signed releases of the compiler.
 - **Audits:** `lychee audit`, which checks dependencies against a list of known problems.
+
+**Progress:** locking is done: `lychee.lock` pins each package to a commit and the SHA-256 of its files, every build checks the hash, builds never use the network, and nothing in a package runs when it is downloaded (item 4.6). **Still open:** signed releases, `lychee audit`, and a test that two builds give the same executable byte for byte.
 
 ### 19.10 Proving the compiler correct (P3, L)
 
