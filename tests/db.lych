@@ -759,3 +759,21 @@ test "db_transaction keeps all or nothing" {
 	db_close(again)
 	cleanup(path)
 }
+
+fn child_other_thread(db Db) {
+	println(db_get(db, "a"))
+}
+
+test "child: a Db in another thread" {
+	if len(args()) != 1 || args()[0] != "db-thread" { return }
+	path := tmp_db("thread")
+	db := db_open(path)?
+	wait(spawn(child_other_thread, db))
+}
+
+test "a Db stays in its thread" {
+	r := run("\"${exe_path()}\" db-thread")?
+	assert r.code == 3
+	assert contains(r.err, "a Db works only in the thread that opened it")
+	cleanup(tmp_db("thread"))
+}

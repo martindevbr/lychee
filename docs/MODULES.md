@@ -452,6 +452,8 @@ id := db_transaction(db, () => {
 
 `f` has to return a value, `true` when there is nothing to tell. A `db_transaction` inside another is part of it.
 
+A `Db` works only in the thread that opened it. Used in another one it stops the program (in a handler of `http_serve`, the request) with a message: each copy would have a cache of its own over the same file.
+
 Outside a transaction each change is committed on its own, which means a wait for the disk. Put many changes between `db_begin` and `db_commit` to write them in one go: that is hundreds of times faster. Transactions nest: an inner `db_commit` does nothing, the outer one writes. `db_close` drops a transaction that was never committed. When the log cannot be written, for instance because the disk is full, `db_commit` fails, the transaction is rolled back and the database keeps its state before `db_begin`. Reads inside a transaction see its own changes.
 
 ### Tables

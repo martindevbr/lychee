@@ -86,6 +86,8 @@ struct Db {
 	idx map[str][]str
 	page []byte
 	open bool
+	// The thread that opened it, known by the address of its heap.
+	owner int
 }
 
 struct DbItem {
@@ -254,6 +256,9 @@ fn __db_die(db Db, what str) {
 
 fn __db_check(db Db) {
 	if !db.open { __db_die(db, "database used after db_close") }
+	// A copy in another thread has its own cache of the same file: the two would overwrite
+	// each other's pages.
+	if db.owner != __free_lists { __db_die(db, "a Db works only in the thread that opened it: open it there and let the others ask over a channel, or serve with web_serve, which runs the handler on one thread") }
 }
 
 // ---- the frame cache ----
@@ -1032,7 +1037,7 @@ fn db_open(path str) !Db {
 		__os_close(fd)
 		fail "db: cannot open ${path}-wal"
 	}
-	db := Db{path: path, fd: fd, wal: wal, nodes: make([]?DbNode, 0), dirty: make([]int, 0), snap: [0, 0, 0], fblocks: make([][]byte, 0), fpage: make([]int, 0), fslot: make([]int, 0), fref: make([]int, 0), idx: make(map[str][]str), page: make([]byte, 4096), open: true}
+	db := Db{path: path, fd: fd, wal: wal, nodes: make([]?DbNode, 0), dirty: make([]int, 0), snap: [0, 0, 0], fblocks: make([][]byte, 0), fpage: make([]int, 0), fslot: make([]int, 0), fref: make([]int, 0), idx: make(map[str][]str), page: make([]byte, 4096), open: true, owner: __free_lists}
 	__db_recover(db) catch e {
 		db_close(db)
 		fail e
