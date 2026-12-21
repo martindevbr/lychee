@@ -35,7 +35,7 @@ impl Opts {
     }
 
     /// `LYCHEE_OPT=0` turns every pass off. Otherwise it is a comma separated list of
-    /// passes to turn off: consts, copies, dce, rc, inline, strength, addr, peep, early, ranges, reuse.
+    /// passes to turn off: consts, copies, dce, rc, inline, strength, addr, peep, early, ranges, reuse. `borrow` is read by `lower`.
     pub fn from_env() -> Opts {
         let mut o = Opts::all();
         let Ok(v) = std::env::var("LYCHEE_OPT") else { return o };

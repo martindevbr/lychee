@@ -50,6 +50,7 @@ Lowering walks the checked tree once per function and reproduces the reference c
 
 - An expression of a counted type yields an owned reference. Reading a local copies it to a fresh register and retains the copy.
 - Parameters are borrowed. A parameter that the body assigns to is retained on entry and becomes an owned local.
+- The variable of `for x in xs` is borrowed from the list when the body does not assign to it and nothing it can reach makes a list give up an element: no assignment to `ys[i]`, no `remove`, no call through a function value, directly or in a function it calls (`droppers`). Lists that only a local of the function can reach do not count. `b := xs[i]` is borrowed when that holds for the whole function and neither local is assigned again. `LYCHEE_OPT=borrow` turns this off.
 - Call arguments are lent. A local, a literal or `none` is passed as it is. An owned temporary is kept until the call returns and released then.
 - A block releases the locals it declared when it ends. `return`, `fail`, `?`, `break` and `continue` release everything that is owned up to the point they leave, including temporaries of expressions that are still being evaluated.
 - An assignment reads the old value, stores the new one, then releases the old.

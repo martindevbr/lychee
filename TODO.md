@@ -109,7 +109,7 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 - Escape analysis: a literal that never outlives the call that receives it can keep its environment on the stack.
 - Inlining of small functions called through a known value.
 
-This is the 2.3 times gap on `pipeline`.
+**Measured** (after 0.12): the literals of `pipeline` are already copied into the loops of `map`, `filter` and `best`; its remaining gap (86 against 66 ms) is reference counts, objects of their own for each struct (item 3.3) and page faults, not calls. What is left here are the literals that are not copied: large ones, and those kept in variables.
 
 ### 2.4 Vector instructions (SIMD) (P2, L)
 
@@ -153,6 +153,8 @@ This is the 2.3 times gap on `pipeline`.
 - **Fusion:** cancel an increment followed by a decrement on the same value.
 
 Research such as Perceus (Koka) and Lean 4 shows this removes most count traffic. See `docs/RESEARCH.md`.
+
+**Progress** (after 0.12): parameters were already borrowed, and a returned local already moves. Loop variables and `b := xs[i]` now borrow from the list when no reachable code takes elements out of lists (`body_keeps` and `droppers` in `src/lower.rs`). Still missing: a local taken from a field (`n := node.next`) or a map, functions that change lists of another type than the one read, move at last use for arguments and for `append(xs, v)` of a new object, and calls through function values, which count as able to do anything.
 
 **Why:** it speeds up almost every program and helps reach Rust on `numbers`.
 

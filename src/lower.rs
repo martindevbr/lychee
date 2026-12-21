@@ -103,6 +103,8 @@ pub struct Cx<'a> {
     /// Per function: true when calling it may change the length or the buffer of a list
     /// that existed before the call (see `resizers`).
     pub resizes: Vec<bool>,
+    /// Per function: may make a list give up an element (`droppers`).
+    pub drops: Vec<bool>,
     /// Integer `+ - *` stop the program on overflow (`LYCHEE_OVF=0` turns the checks off, to
     /// measure what they cost).
     pub ovf: bool,
@@ -146,6 +148,10 @@ struct Lower<'a, 'c> {
     last_err: Option<V>,
     /// Slots whose lists nothing but the local itself can reach (see `alone_slots`).
     alone: Vec<bool>,
+    /// Nothing this function can reach takes an element out of a list.
+    keeps: bool,
+    /// Locals that are assigned after their declaration.
+    written: std::collections::HashSet<usize>,
     /// Integer `+ - *` stop on overflow. Off in the internal functions of the standard
     /// library (`__` names), whose arithmetic is on addresses and sizes of objects that exist.
     ovf: bool,
@@ -160,6 +166,14 @@ struct Lower<'a, 'c> {
 pub fn lower<'a>(cx: &mut Cx<'a>, f: &'a Func) -> ir::Func {
     let cx_trusted = cx.prog.trusted[f.pos.file as usize];
     let ovf = cx.ovf && !(cx.prog.trusted[f.pos.file as usize] && (f.name.starts_with("__") || std::env::var("LYCHEE_OVF").map_or(false, |v| v == "user")));
+    let fx = effects(&f.body, &cx.index, &|_| false);
+    let keeps = borrowing() && !fx.drops && !fx.unknown && !fx.calls.iter().any(|c| cx.drops[*c]);
+    let mut written = std::collections::HashSet::new();
+    walk_stmts(&f.body, &mut |n| {
+        if let Node::S(Stmt { kind: SK::Assign(Expr { kind: EK::Local(s), .. }, _), .. }) = n {
+            written.insert(*s);
+        }
+    });
     let mut l = Lower {
         cx,
         f: ir::Func { name: f.name.clone(), params: (0..f.params.len() as V).collect(), blocks: Vec::new(), nv: f.nslots as V },
@@ -175,6 +189,8 @@ pub fn lower<'a>(cx: &mut Cx<'a>, f: &'a Func) -> ir::Func {
         loops: Vec::new(),
         last_err: None,
         alone: alone_slots(f),
+        keeps,
+        written,
         ovf,
         at: pack(f.pos),
         main: f.name == "main" && f.fallible && !cx_trusted,
@@ -441,6 +457,17 @@ impl<'a, 'c> Lower<'a, 'c> {
             SK::Let(_, _, e, slot) => {
                 let v = self.expr(e);
                 self.mov(*slot as V, v);
+                // `b := xs[i]` uses the reference of the list, as the variable of a loop does,
+                // when no element leaves a list in this whole function and `xs` stays the same.
+                if let EK::Index(list, _) = &e.kind {
+                    if self.keeps && counted(&e.ty).is_some() && !self.written.contains(slot) && matches!(&list.kind, EK::Local(l) if !self.written.contains(l)) {
+                        let insts = &mut self.f.blocks[self.cur].insts;
+                        let at = insts.len() - 2;
+                        assert!(matches!(insts[at], Inst::Retain(x, _) if x == v), "internal: an element read without its reference");
+                        insts.remove(at);
+                        return;
+                    }
+                }
                 if counted(&self.slot_types[*slot]).is_some() {
                     self.owned.push(*slot);
                 }
@@ -634,7 +661,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 let bytes = is_bytes(&e.ty);
                 let m = Mem { base: Val::V(buf), idx: Val::V(idx as V), scale: if bytes { 1 } else { 8 }, disp: 0 };
                 self.emit(Inst::Load(elem, m, if bytes { Sz::B1 } else { Sz::Q8 }));
-                let var_counted = counted(&self.slot_types[var]);
+                let var_counted = counted(&self.slot_types[var]).filter(|_| !self.body_keeps(var, e, body));
                 if let Some(nullable) = var_counted {
                     self.retain(Val::V(elem), nullable);
                 }
@@ -1501,6 +1528,9 @@ fn private(e: &Expr) -> bool {
 struct Effects {
     /// Calls a mutator on a list that may be known elsewhere.
     direct: bool,
+    /// Takes an element out of a list that may be known elsewhere, or puts another in its
+    /// place: the list gives up its reference to the element.
+    drops: bool,
     /// Calls through a function value.
     unknown: bool,
     /// Functions called by name.
@@ -1517,14 +1547,18 @@ fn effects(body: &[Stmt], index: &HashMap<&str, usize>, own: &dyn Fn(usize) -> b
             if mutator(name) {
                 if !matches!(args.first().map(|a| &a.kind), Some(EK::Local(s)) if own(*s)) {
                     fx.direct = true;
+                    fx.drops |= matches!(name.as_str(), "__delr" | "__remover");
                 }
-            } else if name == "__call2" || name == "__callf" {
+            } else if matches!(name.as_str(), "__call2" | "__callf" | "__guard") {
                 fx.unknown = true;
             } else if let Some(i) = index.get(name.as_str()) {
                 fx.calls.push(*i);
             }
         }
         Node::E(Expr { kind: EK::CallValue(..), .. }) => fx.unknown = true,
+        Node::S(Stmt { kind: SK::Assign(Expr { kind: EK::Index(list, _), ty, .. }, _), .. }) if counted(ty).is_some() => {
+            fx.drops |= !matches!(&list.kind, EK::Local(s) if own(*s));
+        }
         _ => {}
     });
     fx
@@ -1534,17 +1568,27 @@ fn effects(body: &[Stmt], index: &HashMap<&str, usize>, own: &dyn Fn(usize) -> b
 /// existed before the call. A function that only appends to lists it created itself does not
 /// count: `split`, `join` and most functions that build a result are of that kind.
 pub fn resizers(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
+    reaching(prog, index, false)
+}
+
+/// Per function: true when a call to it may make a list that existed before the call give up
+/// an element (see `Effects::drops`).
+pub fn droppers(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
+    reaching(prog, index, true)
+}
+
+fn reaching(prog: &Program, index: &HashMap<&str, usize>, drops: bool) -> Vec<bool> {
     let n = prog.funcs.len();
     let mut out = vec![false; n];
     let mut calls: Vec<Vec<usize>> = vec![Vec::new(); n];
     for (i, f) in prog.funcs.iter().enumerate() {
         if mutator(&f.name) {
-            out[i] = true;
+            out[i] = !drops || matches!(f.name.as_str(), "__delr" | "__remover");
             continue;
         }
         let own = own_slots(f);
         let fx = effects(&f.body, index, &|s| own[s]);
-        out[i] = fx.direct || fx.unknown;
+        out[i] = fx.unknown || if drops { fx.drops } else { fx.direct };
         calls[i] = fx.calls;
     }
     loop {
@@ -1647,6 +1691,31 @@ impl<'a, 'c> Lower<'a, 'c> {
         let fx = effects(body, &self.cx.index, &|s| self.alone[s] && walked != Some(s));
         fx.direct || fx.unknown || fx.calls.iter().any(|c| self.cx.resizes[*c])
     }
+
+    /// True when the variable of a loop can use the reference that the list has: the loop
+    /// keeps the list, and nothing the body can reach takes an element out of a list or
+    /// assigns to the variable.
+    fn body_keeps(&self, var: usize, coll: &Expr, body: &[Stmt]) -> bool {
+        let walked = match coll.kind {
+            EK::Local(s) => Some(s),
+            _ => None,
+        };
+        let fx = effects(body, &self.cx.index, &|s| self.alone[s] && walked != Some(s));
+        borrowing() && !fx.drops && !fx.unknown && !fx.calls.iter().any(|c| self.cx.drops[*c]) && !assigns(body, var)
+    }
+}
+
+/// `LYCHEE_OPT=borrow` makes every local take its own reference, to compare with.
+fn borrowing() -> bool {
+    static ON: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *ON.get_or_init(|| !std::env::var("LYCHEE_OPT").map_or(false, |v| v.split(',').any(|p| matches!(p.trim(), "borrow" | "0" | "none"))))
+}
+
+/// True when the body assigns to the local.
+fn assigns(body: &[Stmt], slot: usize) -> bool {
+    let mut found = false;
+    walk_stmts(body, &mut |n| found |= matches!(n, Node::S(Stmt { kind: SK::Assign(Expr { kind: EK::Local(s), .. }, _), .. }) if *s == slot));
+    found
 }
 
 enum Node<'a> {
