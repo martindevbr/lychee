@@ -1,0 +1,73 @@
+# Changelog
+
+Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `Cargo.toml`.
+
+## Unreleased
+
+- Releases: tagged versions are built by GitHub Actions for Windows and Linux (x86-64), with SHA-256 sums.
+- Install scripts: `install.ps1` for Windows (no administrator rights) and `install.sh` for Linux, both checking the SHA-256 sum.
+- `lychee upgrade` replaces the compiler with the latest release, after checking its sum.
+- `lychee new <template> <dir>` starts a project from the `site`, `api`, `cli` or `worker` template. Each comes with tests, an `AGENTS.md` for coding agents and a `CLAUDE.md` that points to it.
+- `--json` diagnostics use `message` instead of `msg` and carry `edits`: the fix as text replacements when it is mechanical, the same as the quick fixes of the language server.
+- `llms.txt` at the repository root lists the documents a model should read.
+
+## 0.10.0 (2026-12-20)
+
+- The project is now Lychee Lang; source files end in `.lych`.
+- HTTP client with keep-alive, and HTTPS: SChannel on Windows, a TLS 1.3 client written in Lychee on Linux.
+- Run other programs: `run`, `run_input`, `start`, `wait_proc`, `kill`, `exe_path`.
+- `std/db`: a crash-safe B+tree database in one file, with a write-ahead log, tables, indexes and queries.
+- `std/crypto`: SHA-2, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, RSA and ECDSA checks.
+- Function literals with captures, and generic functions, structs and enums.
+- Threads and channels (`spawn`, `wait`, `send`, `recv`, `close`, `chan T`) and `http_serve`, a server with a worker on every processor.
+- A language server, `lychee lsp`, with setup for VS Code and Neovim.
+- Sort by key and by comparison function.
+
+## 0.9.0 (2026-12-18)
+
+- Lists are shared objects with a stable identity: changes made inside a function are seen by the caller.
+
+## 0.8.0 (2026-12-18)
+
+- A new back end: an intermediate form, optimization passes, linear scan register allocation and a new x86-64 emitter.
+- `std/regex`, `std/template` and `std/url`.
+- Editor support for VS Code and Vim.
+- A front end and type checker written in the language itself, tested against the Rust checker.
+
+## 0.7.0 (2026-12-18)
+
+- A Linux x86-64 target that writes a static ELF executable with no libc.
+- An int widens to a float wherever a float is expected.
+- Float constants, byte list literals and hex byte escapes.
+
+## 0.6.0 (2026-12-18)
+
+- Functions as values, and sorting with a comparison function.
+- `std/math`, `std/time`, `std/encoding`, `std/hash` and `std/csv`.
+
+## 0.5.0 (2026-12-18)
+
+- JSON, command line arguments, standard input, environment variables, time, random numbers, number formatting and directory functions.
+- A program may define a function with the name of a library function.
+
+## 0.4.0 (2026-12-18)
+
+- Memory is freed automatically by reference counting; `lychee test` reports leaks.
+- Some reference cycles are reported at compile time.
+
+## 0.3.0 (2026-12-18)
+
+- Common forms from Go, Rust, Python and JavaScript are accepted when they have one obvious meaning.
+- `==` compares any two values by content.
+- Locals and arguments are kept in registers; struct fields left out of a literal get default values.
+
+## 0.2.0 (2026-12-18)
+
+- Enums with `match`, maps and floats.
+- Several syntax errors reported in one run, and dead code removed.
+- `println` prints any value; `lychee summary` works on standard modules.
+
+## 0.1.0 (2026-12-18)
+
+- First version: the compiler, the standard library, the specification and the documentation.
+- Windows x86-64 executables written directly, with no linker or C runtime.

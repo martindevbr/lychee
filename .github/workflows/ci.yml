@@ -12,6 +12,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the compiler
         run: cargo build --release
+      - name: Compiler unit tests
+        run: cargo test --release
       - name: Language test suites
         shell: bash
         run: |
@@ -46,6 +48,8 @@ jobs:
           node editors/vscode/test/client_test.js target/release/lychee.exe
       - name: Run hello
         run: target/release/lychee.exe run examples/hello.lych
+      - name: Install script and upgrade, against a local fake release
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/install/test_install.ps1 target/release/lychee.exe
       - name: Linux output from Windows
         run: target/release/lychee.exe build --target linux examples/hello.lych -o target/hello
 
@@ -55,6 +59,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build the compiler
         run: cargo build --release
+      - name: Compiler unit tests
+        run: cargo test --release
       - name: Language test suites
         run: |
           set -e
@@ -94,6 +100,8 @@ jobs:
           curl -sf -d '{"title": "from CI"}' http://127.0.0.1:18090/tasks
           curl -sf http://127.0.0.1:18090/tasks | grep -q '"from CI"'
           kill $!
+      - name: Install script and upgrade, against a local fake release
+        run: sh tests/install/test_install.sh target/release/lychee
       - name: Windows output from Linux
         run: target/release/lychee build --target windows examples/hello.lych -o /tmp/hello.exe
       - name: Language server

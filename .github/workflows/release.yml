@@ -1,0 +1,118 @@
+name: Release
+
+# Pushing a tag such as v0.11.0 builds the compiler for Windows and Linux, packs each with
+# LICENSE and a README, and publishes a GitHub release whose notes are the section of that
+# version in CHANGELOG.md. The asset names do not carry the version, so the latest release
+# is always at https://github.com/martindevbr/lychee/releases/latest/download/<name>.
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build
+        shell: bash
+        env:
+          # Link the C runtime statically, so the exe needs no Visual C++ redistributable.
+          RUSTFLAGS: -C target-feature=+crt-static
+        run: cargo build --release --locked
+      - name: Test
+        shell: bash
+        run: |
+          set -e
+          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych; do
+            target/release/lychee.exe test "$f"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: target/release/lychee.exe
+
+  linux:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build a static executable
+        run: |
+          set -e
+          sudo apt-get update
+          sudo apt-get install -y musl-tools
+          rustup target add x86_64-unknown-linux-musl
+          cargo build --release --locked --target x86_64-unknown-linux-musl
+      - name: Test
+        run: |
+          set -e
+          lychee=target/x86_64-unknown-linux-musl/release/lychee
+          file "$lychee" | grep -Eq "static(ally|-pie) linked"
+          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych; do
+            "$lychee" test "$f"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: target/x86_64-unknown-linux-musl/release/lychee
+
+  publish:
+    needs: [windows, linux]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: bin
+      - name: Check the version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          if ! grep -q "^version = \"$version\"$" Cargo.toml; then
+            echo "the tag $GITHUB_REF_NAME does not match the version in Cargo.toml"
+            exit 1
+          fi
+          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Release notes from CHANGELOG.md
+        run: |
+          awk -v v="$VERSION" '/^## / { if (on) exit; on = ($2 == v); next } on' CHANGELOG.md > notes.md
+          if ! grep -q '[^[:space:]]' notes.md; then
+            echo "CHANGELOG.md has no section '## $VERSION'"
+            exit 1
+          fi
+      - name: Pack
+        run: |
+          set -e
+          mkdir -p dist pack/windows pack/linux
+          for os in windows linux; do
+            cp LICENSE pack/$os/
+            cat > pack/$os/README.txt <<EOF
+          Lychee $VERSION
+          https://github.com/martindevbr/lychee
+
+          Put the lychee executable in a directory on your PATH, then run:
+
+            lychee spec             the language, in about 3,000 tokens
+            lychee new cli hello    start a project from a template
+            lychee run main.lych    compile and run
+            lychee upgrade          replace this lychee with the latest release
+
+          The install scripts in the repository do this for you.
+          EOF
+          done
+          cp bin/windows/lychee.exe pack/windows/
+          cp bin/linux/lychee pack/linux/
+          chmod 755 pack/linux/lychee
+          (cd pack/windows && zip -9 ../../dist/lychee-windows-x86_64.zip lychee.exe LICENSE README.txt)
+          tar -czf dist/lychee-linux-x86_64.tar.gz --owner=0 --group=0 -C pack/linux lychee LICENSE README.txt
+          echo "$VERSION" > dist/VERSION
+          (cd dist && sha256sum lychee-windows-x86_64.zip lychee-linux-x86_64.tar.gz > SHA256SUMS)
+          printf '\n### SHA-256\n\n```\n%s\n```\n' "$(cat dist/SHA256SUMS)" >> notes.md
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --title "Lychee $VERSION" --notes-file notes.md --verify-tag
