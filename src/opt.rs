@@ -1364,7 +1364,7 @@ pub fn inline(f: &mut Func, funcs: &[Option<Func>], inlinable: &[bool]) -> bool 
                 cur.insts.push(inst);
                 continue;
             }
-            let Inst::Call { dst, err, f: Callee::Func(c), args } = inst else { unreachable!() };
+            let Inst::Call { dst, err, f: Callee::Func(c), args, .. } = inst else { unreachable!() };
             let callee = funcs[c].as_ref().unwrap();
             let base = f.nv;
             f.nv += callee.nv;
@@ -1553,7 +1553,7 @@ mod tests {
         assert!(rc(&mut f));
         assert_eq!(f.blocks[0].insts.len(), 2);
         // A call between the two keeps both.
-        let call = Inst::Call { dst: None, err: None, f: Callee::Func(0), args: vec![] };
+        let call = Inst::Call { dst: None, err: None, f: Callee::Func(0), args: vec![], at: 0 };
         let mut f = func(vec![0], 2, vec![vec![Inst::Retain(Val::V(0), false), call.clone(), Inst::Release(Val::V(0), true), Inst::Ret(None, None)]]);
         assert!(!rc(&mut f));
         // So does a store, and a release of something else.
@@ -1571,7 +1571,7 @@ mod tests {
     fn small_functions_are_inlined() {
         // callee(a, b): if a < b ret a else ret b
         let callee = func(vec![0, 1], 2, vec![vec![Inst::Br(Cc::Lt, Val::V(0), Val::V(1), 1, 2)], vec![Inst::Ret(Some(Val::V(0)), None)], vec![Inst::Ret(Some(Val::V(1)), None)]]);
-        let caller = func(vec![0], 2, vec![vec![Inst::Call { dst: Some(1), err: None, f: Callee::Func(0), args: vec![Val::V(0), Val::I(3)] }, Inst::Ret(Some(Val::V(1)), None)]]);
+        let caller = func(vec![0], 2, vec![vec![Inst::Call { dst: Some(1), err: None, f: Callee::Func(0), args: vec![Val::V(0), Val::I(3)], at: 0 }, Inst::Ret(Some(Val::V(1)), None)]]);
         let mut funcs = vec![Some(callee), Some(caller)];
         run(&mut funcs, &Opts::all());
         let f = funcs[1].as_ref().unwrap();

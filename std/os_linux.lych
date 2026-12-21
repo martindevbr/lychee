@@ -13,6 +13,43 @@ global __scr int
 
 fn __setgb(block int) { }
 
+// ---- faults ----
+// SIGSEGV runs __os_fault on an alternate stack of 64 KB per thread, so that a stack overflow
+// can be reported. The kernel needs a restorer (SA_RESTORER); __sigreturn is one, made of
+// machine code by the compiler.
+
+fn __sigreturn() { }
+
+fn __os_guard(main bool) {
+	ss := __chunk(24)
+	__st(ss, __chunk(65536))
+	__st(ss + 8, 0)
+	__st(ss + 16, 65536)
+	__syscall(131, ss, 0, 0, 0, 0, 0)
+	if main {
+		// struct sigaction: handler, flags (SA_SIGINFO | SA_ONSTACK | SA_RESTORER | SA_NODEFER),
+		// restorer, mask
+		act := __chunk(32)
+		__st(act, __ld(__addr(__os_fault)))
+		__st(act + 8, 1275068420)
+		__st(act + 16, __ld(__addr(__sigreturn)))
+		__st(act + 24, 0)
+		__syscall(13, 11, act, 0, 8, 0, 0)
+		__syscall(13, 7, act, 0, 8, 0, 0)
+	}
+}
+
+// The kernel calls the handler with (signal, siginfo, ucontext) in rdi, rsi and rdx; Lychee
+// reads its second argument from rdx, so uc is the ucontext. In it, the general registers
+// start at 40: rsp at 160, rip at 168, and the address that faulted (cr2) at 216.
+fn __os_fault(unused int, uc int) {
+	sp := __ld(uc + 160)
+	pc := __ld(uc + 168)
+	d := __ld(uc + 216) - sp
+	if d > -65536 && d < 65536 { __fault("stack overflow", sp, pc) }
+	__fault("invalid memory access", sp, pc)
+}
+
 // Address of a small block that receives structures filled by the kernel.
 fn __scratch() int {
 	if __scr == 0 { __scr = __chunk(256) }

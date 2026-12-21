@@ -200,7 +200,8 @@ pub enum Inst {
     Retain(Val, bool),
     /// Drops a reference and frees the object when it was the last one.
     Release(Val, bool),
-    Call { dst: Option<V>, err: Option<V>, f: Callee, args: Vec<Val> },
+    /// `at` is the place of the call in the source (`lower::pack`), for stack traces.
+    Call { dst: Option<V>, err: Option<V>, f: Callee, args: Vec<Val>, at: u32 },
     /// Stops the program with a message when the condition holds: (cond, a, b, message, location).
     TrapIf(Cc, Val, Val, usize, usize),
     /// Copies bytes: destination, source, count.
@@ -442,7 +443,7 @@ pub fn dump(f: &Func, name_of: &dyn Fn(usize) -> String) -> String {
                 Inst::FnAddr(d, i) => format!("v{} = fn {}", d, name_of(*i)),
                 Inst::Retain(v, n) => format!("retain{} {}", if *n { "?" } else { "" }, val(v)),
                 Inst::Release(v, n) => format!("release{} {}", if *n { "?" } else { "" }, val(v)),
-                Inst::Call { dst, err, f, args } => {
+                Inst::Call { dst, err, f, args, .. } => {
                     let mut l = String::new();
                     if let Some(d) = dst {
                         let _ = write!(l, "v{}", d);

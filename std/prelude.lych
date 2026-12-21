@@ -248,8 +248,196 @@ fn __ovf_note(where str) {
 }
 
 fn __trap(msg str, where str) {
-	__eprint("trap: ${msg} at ${where}\n")
+	__eprint("trap: ${msg} at ${where}\n${__trace(__sp(), __pc(), false)}")
 	__os_exit(2)
+}
+
+// A stack overflow, or a read or write of memory that does not exist, reported by the
+// system layer (__os_fault) with the stack pointer and the instruction that faulted.
+fn __fault(what str, sp int, pc int) {
+	t := __trace(sp, pc, true)
+	// The innermost function of the program, from the first line "  at f (...)".
+	name := "?"
+	if starts_with(t, "  at ") {
+		e := 5
+		while e < len(t) && t[e] != 10 && t[e] != 32 { e += 1 }
+		name = t[5..e]
+	}
+	__eprint("trap: ${what} in ${name}\n${t}")
+	__os_exit(2)
+}
+
+// True when pc is an address in the code of the program.
+fn __in_code(pc int) bool {
+	return __tr_func(__trace_table(), pc - __code_start()) != 0
+}
+
+// A failed `?` or `fail` in main: the error, the place and the calls that led there.
+fn __main_failed(e str) {
+	__eprint("error: ${e}\n${__trace(__sp(), __pc(), false)}")
+	exit(1)
+}
+
+// ---- stack traces ----
+// When a program stops on an error, __trace lists the calls that led there. It walks the
+// stack with a table the compiler writes into every program (trace_table in src/x64.rs):
+// for each function, its code, the bytes between its stack pointer and its return address,
+// and the line of each call. Running code never reads the table.
+
+// Machine code from the compiler (stub_code in src/x64.rs): the stack pointer and the
+// return address of the caller, the start of the code and the table.
+fn __sp() int { return 0 }
+fn __pc() int { return 0 }
+fn __code_start() int { return 0 }
+fn __trace_table() int { return 0 }
+
+// A str copied from n bytes at the raw address p.
+fn __str_at(p int, n int) str {
+	r := __mk(n, 1, "", 0)
+	__copy(r + 24, p, n)
+	return __take_str(r)
+}
+
+// The entry of the function whose code holds offset off, or 0.
+fn __tr_func(t int, off int) int {
+	lo := 0
+	hi := __ld(t) - 1
+	while lo <= hi {
+		mid := (lo + hi) / 2
+		e := t + 16 + mid * 24
+		if off < __ld(e) & 4294967295 {
+			hi = mid - 1
+		} else if off >= __ld(e) >> 32 {
+			lo = mid + 1
+		} else {
+			return e
+		}
+	}
+	return 0
+}
+
+// The site word of the call that returns to offset rel of the function at entry e, or -1.
+fn __tr_site(t int, e int, rel int) int {
+	s := t + (__ld(e + 16) & 4294967295) * 8
+	lo := 0
+	hi := __ld(s) - 1
+	while lo <= hi {
+		mid := (lo + hi) / 2
+		w := __ld(s + 8 + mid * 8)
+		at := w & 16777215
+		if rel < at {
+			hi = mid - 1
+		} else if rel > at {
+			lo = mid + 1
+		} else {
+			return w
+		}
+	}
+	return -1
+}
+
+// Bytes between rsp and the return address at offset rel of the function, for a fault:
+// inside the prologue only the instructions done so far count.
+fn __tr_depth(t int, e int, rel int) int {
+	b := t + (__ld(e + 16) >> 32) * 8
+	d := 0
+	for i in 0..__ld(b) {
+		w := __ld(b + 8 + i * 8)
+		if (w >> 32) & 4294967295 <= rel { d = w & 4294967295 }
+	}
+	return d
+}
+
+fn __tr_text(t int, w int) str {
+	p := t + w * 8
+	return __str_at(p + 8, __ld(p))
+}
+
+// "  at f (file:line)" for the function at entry e and the call of site word w, or "" for a
+// function of the runtime.
+fn __tr_line(t int, e int, w int) str {
+	n := __tr_text(t, __ld(e + 8) >> 32)
+	if starts_with(n, "__lambda") {
+		n = "function literal"
+	} else if starts_with(n, "__test_") {
+		n = "test"
+	} else if starts_with(n, "__") {
+		return ""
+	}
+	b := make([]byte, 0)
+	push(b, "  at ")
+	// Instances of generic functions carry their arguments; a quote marks a renamed function.
+	for c in n {
+		if c == 40 { break }
+		if c != 39 { append(b, c) }
+	}
+	line := (w >> 44) & 1048575
+	files := t + __ld(t + 8) * 8
+	f := (w >> 32) & 4095
+	if w >= 0 && line != 0 && f < __ld(files) {
+		push(b, " (")
+		push(b, __tr_text(t, __ld(files + 8 + f * 8)))
+		push(b, ":")
+		push(b, __itoa(line))
+		push(b, ")")
+	}
+	return str(b)
+}
+
+fn __tr_more(out []byte, n int, what str) {
+	if n == 0 { return }
+	push(out, "  ... ")
+	push(out, __itoa(n))
+	push(out, what)
+}
+
+// The lines "  at f (file:line)" of the calls that led to the frame whose stack pointer is
+// sp, innermost first. pc is a return address in that frame's function, or with fault, the
+// instruction that faulted, which may sit in the middle of the prologue. Frames of one line
+// that repeat, as in a deep recursion, are counted instead of listed.
+fn __trace(sp int, pc int, fault bool) str {
+	t := __trace_table()
+	base := __code_start()
+	out := make([]byte, 0)
+	last := ""
+	same := 0
+	shown := 0
+	hidden := 0
+	first := fault
+	for k in 0..16777216 {
+		e := __tr_func(t, pc - base)
+		if e == 0 { break }
+		rel := pc - base - (__ld(e) & 4294967295)
+		depth := __ld(e + 8) & 4294967295
+		w := -1
+		if first {
+			depth = __tr_depth(t, e, rel)
+		} else {
+			w = __tr_site(t, e, rel)
+			if w >= 0 { depth += ((w >> 24) & 255) * 8 }
+		}
+		first = false
+		line := __tr_line(t, e, w)
+		if line == "" {
+			// A function of the runtime.
+		} else if shown == 40 {
+			hidden += 1
+		} else if line == last {
+			same += 1
+		} else {
+			__tr_more(out, same, " more frames of the line above\n")
+			same = 0
+			last = line
+			push(out, line)
+			push(out, "\n")
+			shown += 1
+		}
+		pc = __ld(sp + depth)
+		sp = sp + depth + 8
+	}
+	__tr_more(out, same, " more frames of the line above\n")
+	__tr_more(out, hidden, " more frames\n")
+	return str(out)
 }
 
 // A new list of n zero elements of es bytes each, with its elements inside the object.
@@ -1918,6 +2106,7 @@ fn __wait(id int, where str) {
 // global before __setgb: that call makes the new block the thread's globals.
 fn __thread_entry(t int) {
 	__setgb(__ld(t + 24))
+	__os_guard(false)
 	__thread_run(t)
 	__os_thread_end(t)
 }

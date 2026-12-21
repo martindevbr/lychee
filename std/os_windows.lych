@@ -13,6 +13,9 @@ extern "kernel32.dll" "GetSystemTimeAsFileTime" fn __filetime(out ptr)
 extern "kernel32.dll" "Sleep" fn __sleep(ms int)
 extern "kernel32.dll" "GetEnvironmentVariableA" fn __getenv(name ptr, buf ptr, n int) int
 
+extern "kernel32.dll" "AddVectoredExceptionHandler" fn __add_veh(first int, handler fn(int) int) int
+extern "kernel32.dll" "SetThreadStackGuarantee" fn __stack_guarantee(size int) int
+
 global __scr int
 
 // ---- globals of a thread ----
@@ -28,6 +31,31 @@ fn __setgb(block int) { }
 fn __scratch() int {
 	if __scr == 0 { __scr = __chunk(16) }
 	return __scr
+}
+
+// ---- faults ----
+// A stack overflow, or an access to memory that does not exist from the program's code, runs
+// __os_fault on the thread that faulted, before any other handler. On a stack overflow it
+// runs on the room SetThreadStackGuarantee keeps at the end of each thread's stack.
+
+fn __os_guard(main bool) {
+	if main { __add_veh(1, __os_fault) }
+	__st(__scratch(), 65536)
+	__stack_guarantee(__scratch())
+}
+
+// p is an EXCEPTION_POINTERS: the exception record (code at 0) and the CONTEXT (Rsp at 0x98,
+// Rip at 0xF8). Other exceptions go on to the next handler (EXCEPTION_CONTINUE_SEARCH).
+fn __os_fault(p int) int {
+	code := __ld(__ld(p)) & 4294967295
+	ctx := __ld(p + 8)
+	sp := __ld(ctx + 152)
+	pc := __ld(ctx + 248)
+	// STATUS_STACK_OVERFLOW
+	if code == 3221225725 { __fault("stack overflow", sp, pc) }
+	// STATUS_ACCESS_VIOLATION in the program's own code
+	if code == 3221225477 && __in_code(pc) { __fault("invalid memory access", sp, pc) }
+	return 0
 }
 
 // ---- process ----

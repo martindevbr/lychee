@@ -22,6 +22,7 @@ fn crash(what str) {
 	}
 	if what == "float" { println(int(float(x) * 4.0)) }
 	if what == "shift" { println(1 << (x - 9223372036854775700)) }
+	crash2(what)
 }
 
 test "child process" {
@@ -83,4 +84,123 @@ test "parse_int refuses numbers out of range" {
 fn parse_error(s str) str {
 	parse_int(s) catch e { return e }
 	return ""
+}
+
+// ---- stack traces ----
+
+fn at(xs []int, i int) int {
+	return xs[i]
+}
+
+fn walk(xs []int, n int) int {
+	if n == 0 { return at(xs, 7) }
+	return walk(xs, n - 1) + 1
+}
+
+fn walk2(xs []int) {
+	println(walk(xs, 2))
+}
+
+fn need(name str) !int {
+	if name == "" { fail "empty name" }
+	return len(name)
+}
+
+fn main() ! {
+	println(need("a")?)
+	println(need("")?)
+}
+
+fn crash2(what str) {
+	if what == "trace" { println(walk([1, 2, 3], 50)) }
+	if what == "key" {
+		m := make(map[str]int)
+		println(m["missing"])
+	}
+	if what == "assert" {
+		n := len(args())
+		assert n == 5
+	}
+	if what == "main" { main() catch e { println(e) } }
+	if what == "thread" { wait(spawn(walk2, [4, 5])) }
+	if what == "deep" { println(down(1, "a")) }
+	if what == "deep thread" { wait(spawn(down2, 1)) }
+}
+
+// Recursion without end.
+fn down(n int, s str) int {
+	if n == 0 { return len(s) }
+	return down(n + 1, s) + 1
+}
+
+fn down2(n int) {
+	println(down(n, "b"))
+}
+
+// Everything the child printed to stderr, without carriage returns.
+fn stderr_of(what str, code int) !str {
+	r := run("\"${exe_path()}\" ${what}")?
+	assert r.code == code
+	return replace(r.err, "\r", "")
+}
+
+test "a runtime error prints the calls that led to it" {
+	e := stderr_of("trace", 2)?
+	// walk is expanded once into itself, so a frame holds two levels of the recursion.
+	want := "trap: index out of bounds at tests/errors.lych:92
+  at walk (tests/errors.lych:92)
+  at walk (tests/errors.lych:97)
+  ... 24 more frames of the line above
+  at crash2 (tests/errors.lych:115)
+  at crash (tests/errors.lych:25)
+  at test (tests/errors.lych:31)
+"
+	assert e == want
+}
+
+test "traces of a missing key, an assert, main and a thread" {
+	k := stderr_of("key", 2)?
+	assert k == "trap: key not found in map at tests/errors.lych:118
+  at crash2 (tests/errors.lych:118)
+  at crash (tests/errors.lych:25)
+  at test (tests/errors.lych:31)
+"
+	a := stderr_of("assert", 2)?
+	assert starts_with(a, "trap: assert failed") && find(a, "
+  at crash2 (tests/errors.lych:122)
+  at crash (tests/errors.lych:25)
+") > 0
+	m := stderr_of("main", 1)?
+	assert m == "error: empty name
+  at main (tests/errors.lych:111)
+  at crash2 (tests/errors.lych:124)
+  at crash (tests/errors.lych:25)
+  at test (tests/errors.lych:31)
+"
+	t := stderr_of("thread", 2)?
+	assert starts_with(t, "trap: index out of bounds at tests/errors.lych:92
+  at walk (tests/errors.lych:92)
+") && find(t, "  at walk2 (tests/errors.lych:101)
+") > 0
+}
+
+test "a stack overflow is reported with the function and the calls" {
+	d := stderr_of("deep", 2)?
+	assert starts_with(d, "trap: stack overflow in down
+  at down
+  at down (tests/errors.lych:133)
+  ... ")
+	assert ends_with(d, " more frames of the line above
+  at crash2 (tests/errors.lych:126)
+  at crash (tests/errors.lych:25)
+  at test (tests/errors.lych:31)
+")
+	t := stderr_of("\"deep thread\"", 2)?
+	assert starts_with(t, "trap: stack overflow in down
+  at down
+  at down (tests/errors.lych:133)
+  ... ")
+	assert ends_with(t, " more frames of the line above
+  at down2 (tests/errors.lych:137)
+")
 }

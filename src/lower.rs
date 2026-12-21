@@ -56,6 +56,14 @@ pub struct Statics {
     funcs: HashMap<usize, usize>,
     /// Text of a source position, by file and line.
     places: HashMap<(u16, u32), usize>,
+    /// The packed position (`pack`) of each of those texts.
+    pub place_pos: HashMap<usize, u32>,
+}
+
+/// A source position in one word for the stack trace table: the file in the upper 12 bits,
+/// the line in the lower 20.
+pub fn pack(pos: Pos) -> u32 {
+    (pos.file as u32 & 0xFFF) << 20 | pos.line.min(0xFFFFF)
 }
 
 impl Statics {
@@ -141,10 +149,16 @@ struct Lower<'a, 'c> {
     /// Integer `+ - *` stop on overflow. Off in the internal functions of the standard
     /// library (`__` names), whose arithmetic is on addresses and sizes of objects that exist.
     ovf: bool,
+    /// Packed position of the statement or call being lowered, given to calls.
+    at: u32,
+    /// The program's own `main`: a failed `?` or `fail` stops the program from here, with
+    /// the line, instead of returning the error.
+    main: bool,
 }
 
 /// Lowers one function. Slot `n` of the checked tree becomes register `n`.
 pub fn lower<'a>(cx: &mut Cx<'a>, f: &'a Func) -> ir::Func {
+    let cx_trusted = cx.prog.trusted[f.pos.file as usize];
     let ovf = cx.ovf && !(cx.prog.trusted[f.pos.file as usize] && (f.name.starts_with("__") || std::env::var("LYCHEE_OVF").map_or(false, |v| v == "user")));
     let mut l = Lower {
         cx,
@@ -162,6 +176,8 @@ pub fn lower<'a>(cx: &mut Cx<'a>, f: &'a Func) -> ir::Func {
         last_err: None,
         alone: alone_slots(f),
         ovf,
+        at: pack(f.pos),
+        main: f.name == "main" && f.fallible && !cx_trusted,
     };
     let entry = l.new_block();
     l.order.push(entry);
@@ -330,6 +346,7 @@ impl<'a, 'c> Lower<'a, 'c> {
         let s = format!("{}:{}", self.cx.prog.files[pos.file as usize], pos.line);
         let id = self.cx.statics.str(s.as_bytes());
         self.cx.statics.places.insert((pos.file, pos.line), id);
+        self.cx.statics.place_pos.insert(id, pack(pos));
         id
     }
 
@@ -352,6 +369,13 @@ impl<'a, 'c> Lower<'a, 'c> {
             _ => BinOp::MulO(w),
         };
         self.bin(op, a, b)
+    }
+
+    /// In `main`: prints the error with the place and the calls that led there, and exits.
+    fn main_failed(&mut self, err: Val) {
+        if let Some(&i) = self.cx.index.get("__main_failed") {
+            self.emit(Inst::Call { dst: None, err: None, f: Callee::Func(i), args: vec![err], at: self.at });
+        }
     }
 
     /// Leaves the function with a value, or with an error when the flag is set.
@@ -412,6 +436,7 @@ impl<'a, 'c> Lower<'a, 'c> {
     }
 
     fn stmt(&mut self, s: &'a Stmt) {
+        self.at = pack(s.pos);
         match &s.kind {
             SK::Let(_, _, e, slot) => {
                 let v = self.expr(e);
@@ -673,6 +698,10 @@ impl<'a, 'c> Lower<'a, 'c> {
             }
             SK::Fail(e) => {
                 let v = self.expr(e);
+                if self.main {
+                    self.at = pack(s.pos);
+                    self.main_failed(v);
+                }
                 self.leave(Some(v), true);
             }
             SK::Break => self.exit_loop(true),
@@ -753,6 +782,7 @@ impl<'a, 'c> Lower<'a, 'c> {
             (None, Some(i)) => Some(*i),
             (None, None) => panic!("internal: unresolved function {}", name),
         };
+        let at = self.at;
         let temps_mark = self.temps.len();
         let mut vals = Vec::with_capacity(args.len() + 1);
         let mut kept = Vec::new();
@@ -813,7 +843,7 @@ impl<'a, 'c> Lower<'a, 'c> {
         };
         let dst = if ret != Type::Void { Some(self.tmp()) } else { None };
         let err = if fallible { Some(self.tmp()) } else { None };
-        self.emit(Inst::Call { dst, err, f: target, args: vals });
+        self.emit(Inst::Call { dst, err, f: target, args: vals, at });
         let mut res = dst.map(Val::V).unwrap_or(Val::I(0));
         if ret == Type::I32 {
             res = self.un(UnOp::Sext32, res);
@@ -914,7 +944,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 let a = self.expr(&args[1]);
                 let code = self.load(f, 0, Sz::Q8);
                 let e = self.tmp();
-                self.emit(Inst::Call { dst: None, err: Some(e), f: Callee::Value(code), args: vec![a, f] });
+                self.emit(Inst::Call { dst: None, err: Some(e), f: Callee::Value(code), args: vec![a, f], at: self.at });
                 Val::V(e)
             }
             // Calls a function value with two word arguments: __call2(f, a, b).
@@ -924,7 +954,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 let b = self.expr(&args[2]);
                 let code = self.load(f, 0, Sz::Q8);
                 let d = self.tmp();
-                self.emit(Inst::Call { dst: Some(d), err: None, f: Callee::Value(code), args: vec![a, b, f] });
+                self.emit(Inst::Call { dst: Some(d), err: None, f: Callee::Value(code), args: vec![a, b, f], at: self.at });
                 Val::V(d)
             }
             // 1 when the elements of a list are words, 0 for bytes; known at compile time.
@@ -980,7 +1010,7 @@ impl<'a, 'c> Lower<'a, 'c> {
     fn alloc_words(&mut self, words: i64) -> Val {
         let idx = self.cx.index["__alloc"];
         let d = self.tmp();
-        self.emit(Inst::Call { dst: Some(d), err: None, f: Callee::Func(idx), args: vec![Val::I(words * 8)] });
+        self.emit(Inst::Call { dst: Some(d), err: None, f: Callee::Func(idx), args: vec![Val::I(words * 8)], at: self.at });
         Val::V(d)
     }
 
@@ -1034,10 +1064,13 @@ impl<'a, 'c> Lower<'a, 'c> {
                 }
                 Val::V(d)
             }
-            EK::Call(name, args) => match self.intrinsic(name, args, e.pos) {
-                Some(v) => v,
-                None => self.call(name, args, None, None).0,
-            },
+            EK::Call(name, args) => {
+                self.at = pack(e.pos);
+                match self.intrinsic(name, args, e.pos) {
+                    Some(v) => v,
+                    None => self.call(name, args, None, None).0,
+                }
+            }
             EK::FuncRef(name) => {
                 let idx = self.cx.index[name.as_str()];
                 let id = self.cx.statics.func(idx);
@@ -1062,7 +1095,10 @@ impl<'a, 'c> Lower<'a, 'c> {
                 self.temps.truncate(mark);
                 p
             }
-            EK::CallValue(f, args) => self.call("", args, None, Some(f)).0,
+            EK::CallValue(f, args) => {
+                self.at = pack(e.pos);
+                self.call("", args, None, Some(f)).0
+            }
             EK::EnumLit(tag, args) => {
                 if args.is_empty() {
                     let id = self.cx.statics.tag(*tag);
@@ -1087,6 +1123,7 @@ impl<'a, 'c> Lower<'a, 'c> {
             }
             EK::MapOr(slot, d) => {
                 let EK::Call(name, args) = &slot.kind else { unreachable!() };
+                self.at = pack(e.pos);
                 let value = counted(&e.ty);
                 if Self::lends(args) {
                     // The value is read before the lent arguments are released, because one
@@ -1236,6 +1273,10 @@ impl<'a, 'c> Lower<'a, 'c> {
                 self.br(Cc::Eq, Val::V(err), Val::I(0), ok, bad);
                 // Pass the error up.
                 self.place(bad);
+                if self.main {
+                    self.at = pack(e.pos);
+                    self.main_failed(Val::V(err));
+                }
                 self.leave(Some(Val::V(err)), true);
                 self.place(ok);
                 v
@@ -1409,7 +1450,7 @@ fn borrowed(e: &Expr) -> bool {
 /// Marks the functions the program can reach from its entry point.
 pub fn reachable(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
     let mut live = vec![false; prog.funcs.len()];
-    let mut work: Vec<usize> = ["__entry", "__trap", "__alloc", "__free", "__setgb", "__ovf_note"].iter().filter_map(|n| index.get(n).copied()).collect();
+    let mut work: Vec<usize> = ["__entry", "__trap", "__alloc", "__free", "__setgb", "__ovf_note", "__main_failed"].iter().filter_map(|n| index.get(n).copied()).collect();
     while let Some(i) = work.pop() {
         if std::mem::replace(&mut live[i], true) {
             continue;
