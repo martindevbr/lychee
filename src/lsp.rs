@@ -593,12 +593,13 @@ struct Analysis {
 }
 
 fn analyze(path: &Path, text: &str, open: Vec<(String, String)>) -> Analysis {
-    let mut l = Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new(), ide: Some(Ide { open, ..Ide::default() }), os: HOST };
+    let mut l = Loader::new(Some(Ide { open, ..Ide::default() }), HOST);
     let _ = l.add("std/prelude", PRELUDE, true, None);
     let layer = if HOST == Os::Linux { ("std/os_linux", OS_LINUX) } else { ("std/os_windows", OS_WINDOWS) };
     let _ = l.add(layer.0, layer.1, true, None);
     let display = path.to_string_lossy().replace('\\', "/");
     let _ = l.add(&display, text, false, path.parent());
+    l.finish();
     let ide = l.ide.take().unwrap_or_default();
     let mut syntax = ide.errors;
     // The entry also defines __cleanups, which the prelude calls.

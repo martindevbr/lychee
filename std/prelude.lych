@@ -1084,6 +1084,17 @@ fn parse_float(s str) !float {
 // F function, [T list, {KV map, ?T optional, @Name; struct or enum. `defs` describes every
 // struct ("Name=Sfield:T,...") and enum ("Name=EVariant(T,T)|...") on its own line.
 
+// A struct, enum or variant name as written: a name defined in more than one file is
+// `Name@k` inside the compiler.
+fn __shown(s str) str {
+	at := find(s, "@")
+	if at < 0 { return s }
+	out := s[..at]
+	k := at + 1
+	while k < len(s) && s[k] >= '0' && s[k] <= '9' { k += 1 }
+	return out + __shown(s[k..])
+}
+
 fn __desc_end(d str, i int) int {
 	c := d[i]
 	if c == '[' || c == '?' { return __desc_end(d, i + 1) }
@@ -1136,7 +1147,7 @@ fn __show(v int, d str, i int, defs str) str {
 			p = __desc_end(defs, colon + 1) + 1
 			idx += 1
 		}
-		return "${name}{${join(parts, ", ")}}"
+		return "${__shown(name)}{${join(parts, ", ")}}"
 	}
 	p += 1
 	for t in 0..__ld(v) { p = find_from(defs, "|", p) + 1 }
@@ -1150,8 +1161,8 @@ fn __show(v int, d str, i int, defs str) str {
 		if defs[p] == ',' { p += 1 }
 		idx += 1
 	}
-	if len(parts) == 0 { return variant }
-	return "${variant}(${join(parts, ", ")})"
+	if len(parts) == 0 { return __shown(variant) }
+	return "${__shown(variant)}(${join(parts, ", ")})"
 }
 
 // ---- equality by content, guided by the same type descriptors as __show ----

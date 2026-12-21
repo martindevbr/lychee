@@ -12,6 +12,7 @@ mod opt;
 mod parser;
 mod pe;
 mod regalloc;
+mod scope;
 mod x64;
 
 use ast::*;
@@ -86,6 +87,10 @@ struct Loader {
     /// Set by the language server.
     ide: Option<Ide>,
     os: Os,
+    /// Per file: its imports, as file index, path as written and alias.
+    links: Vec<Vec<(u16, String, Option<String>)>>,
+    /// Canonical path and file index of every user file loaded.
+    user_files: Vec<(String, u16)>,
 }
 
 /// Loading for the language server: errors do not stop it, and open editor buffers replace
@@ -101,6 +106,15 @@ struct Ide {
 }
 
 impl Loader {
+    fn new(ide: Option<Ide>, os: Os) -> Loader {
+        Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new(), ide, os, links: Vec::new(), user_files: Vec::new() }
+    }
+
+    /// Settles which names each file sees, once every file is loaded.
+    fn finish(&mut self) {
+        scope::build(&mut self.prog, &self.links, MAIN_FILE);
+    }
+
     /// An error that stops loading, except for the language server, which notes it and goes on.
     fn fail(&mut self, d: Vec<Diag>) -> Result<(), Vec<Diag>> {
         match &mut self.ide {
@@ -134,9 +148,21 @@ impl Loader {
             }
             None => parser::parse(tokens)?,
         };
-        for (path, pos) in &unit.imports {
-            if let Err(d) = self.import(path, *pos, dir) {
-                self.fail(d)?;
+        if self.links.len() <= file as usize {
+            self.links.resize(file as usize + 1, Vec::new());
+        }
+        for imp in &unit.imports {
+            if let Some(a) = &imp.alias {
+                if self.links[file as usize].iter().any(|l| l.2.as_ref() == Some(a)) {
+                    let d = Diag::new(imp.pos, "E015", format!("the name '{}' is used for two imports", a), "give each import its own name after `as`");
+                    self.fail(vec![d])?;
+                    continue;
+                }
+            }
+            match self.import(&imp.path, imp.pos, dir, imp.alias.is_some()) {
+                Ok(Some(g)) => self.links[file as usize].push((g, imp.path.clone(), imp.alias.clone())),
+                Ok(None) => {}
+                Err(d) => self.fail(d)?,
             }
         }
         if !trusted && !unit.globals.is_empty() {
@@ -163,16 +189,22 @@ impl Loader {
         Ok(())
     }
 
-    fn import(&mut self, path: &str, pos: Pos, dir: Option<&Path>) -> Result<(), Vec<Diag>> {
+    /// Loads an import unless it is loaded already: the file index of a user file, `None`
+    /// for a standard module.
+    fn import(&mut self, path: &str, pos: Pos, dir: Option<&Path>, aliased: bool) -> Result<Option<u16>, Vec<Diag>> {
         let key = path.trim_end_matches(".lych");
         let tls = ("std/tls", if self.os == Os::Linux { TLS_LINUX } else { TLS_WINDOWS });
         let found = STD.iter().chain(HIDDEN.iter()).chain(std::iter::once(&tls)).find(|s| s.0 == key);
         if let Some((name, src)) = found {
+            if aliased {
+                let fix = format!("write `import \"{}\"`; standard names are visible in every file", key);
+                return Err(vec![Diag::new(pos, "E002", "a standard module cannot be imported with `as`", fix)]);
+            }
             if !self.seen.iter().any(|s| s == name) {
                 self.seen.push(name.to_string());
                 self.add(name, src, true, None)?;
             }
-            return Ok(());
+            return Ok(None);
         }
         if key.starts_with("std/") {
             let list: Vec<&str> = STD.iter().map(|s| s.0).collect();
@@ -183,8 +215,8 @@ impl Loader {
             full.set_extension("lych");
         }
         let id = full.canonicalize().unwrap_or(full.clone()).to_string_lossy().to_string();
-        if self.seen.contains(&id) {
-            return Ok(());
+        if let Some(u) = self.user_files.iter().find(|u| u.0 == id) {
+            return Ok(Some(u.1));
         }
         let open = self.ide.as_ref().and_then(|ide| ide.open.iter().find(|o| o.0 == id)).map(|o| o.1.clone());
         self.seen.push(id);
@@ -195,7 +227,10 @@ impl Loader {
         };
         let display = full.to_string_lossy().replace('\\', "/");
         let parent = full.parent().map(|p| p.to_path_buf());
-        self.add(&display, &src, false, parent.as_deref())
+        let file = self.prog.files.len() as u16;
+        self.user_files.push((self.seen.last().cloned().unwrap_or_default(), file));
+        self.add(&display, &src, false, parent.as_deref())?;
+        Ok(Some(file))
     }
 }
 
@@ -259,7 +294,7 @@ struct Failure {
 }
 
 fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
-    let mut l = Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new(), ide: None, os };
+    let mut l = Loader::new(None, os);
     let fail = |l: &Loader, diags: Vec<Diag>| Failure { diags, files: l.prog.files.clone() };
     if let Err(d) = l.add("std/prelude", PRELUDE, true, None) {
         return Err(fail(&l, d));
@@ -281,6 +316,7 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
     if let Err(d) = l.add(&display, &src, false, dir.as_deref()) {
         return Err(fail(&l, d));
     }
+    l.finish();
     let entry = match entry_source(&l, mode) {
         Ok(s) => s,
         Err(d) => return Err(fail(&l, vec![d])),
@@ -346,7 +382,8 @@ fn summary(path: &str) -> Result<String, Failure> {
         .and_then(parser::parse)
         .map_err(|diags| Failure { diags, files: files.clone() })?;
     let mut out = String::new();
-    for (p, _) in &unit.imports {
+    for imp in &unit.imports {
+        let p = &imp.path;
         out.push_str(&format!("import \"{}\"\n", p));
     }
     for (n, e) in &unit.consts {
@@ -402,9 +439,9 @@ fn summary(path: &str) -> Result<String, Failure> {
         out.push_str(&format!("{}fn {}{}({}){}\n", ext, f.name, tps(&f.tparams), ps.join(", "), ret));
     }
     // std/http lists its client too, which lives in a module of its own.
-    for (p, _) in &unit.imports {
-        if embedded.is_some() && p == "std/http_client" {
-            out.push_str(&summary(p)?);
+    for imp in &unit.imports {
+        if embedded.is_some() && imp.path == "std/http_client" {
+            out.push_str(&summary(&imp.path)?);
         }
     }
     Ok(out)

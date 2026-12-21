@@ -1,6 +1,7 @@
 //! Syntax tree. The checker fills in types, slots and field indexes in place.
 
 use crate::diag::Pos;
+use std::collections::HashMap;
 
 #[derive(Clone, Debug, PartialEq)]
 pub enum Type {
@@ -282,7 +283,26 @@ pub struct Unit {
     pub structs: Vec<StructDef>,
     pub consts: Vec<(String, Expr)>,
     pub globals: Vec<(String, Type)>,
-    pub imports: Vec<(String, Pos)>,
+    pub imports: Vec<Import>,
+}
+
+/// `import "path"` or `import "path" as alias`.
+#[derive(Clone, Debug)]
+pub struct Import {
+    pub path: String,
+    pub pos: Pos,
+    pub alias: Option<String>,
+}
+
+/// The names one user file sees. Standard files have none: they share one namespace.
+#[derive(Clone, Debug, Default)]
+pub struct FileScope {
+    /// Name as written, to the internal names it may mean; more than one makes it ambiguous here.
+    pub names: HashMap<String, Vec<String>>,
+    /// `import "x" as a`: alias to the file index of x.
+    pub aliases: HashMap<String, u16>,
+    /// The imports of the file: file index, path as written, alias.
+    pub links: Vec<(u16, String, Option<String>)>,
 }
 
 #[derive(Default)]
@@ -295,4 +315,10 @@ pub struct Program {
     pub files: Vec<String>,
     /// Per file: true for the embedded standard library, which may use `__` intrinsics.
     pub trusted: Vec<bool>,
+    /// Per file: the names a user file sees; `None` for standard files.
+    pub scopes: Vec<Option<FileScope>>,
+    /// Per file: its public names and those of the files it imports without `as`.
+    pub exports: Vec<HashMap<String, Vec<String>>>,
+    /// Every definition of a user file, by the name as written: file index and internal name.
+    pub homes: HashMap<String, Vec<(u16, String)>>,
 }

@@ -205,7 +205,13 @@ impl Parser {
             u.enums.push(EnumDef { name, tparams, variants, pos });
         } else if self.eat_kw("import") {
             let path = self.plain_string("a path, like import \"std/http\"")?;
-            u.imports.push((path, pos));
+            let alias = if self.is_ident("as") {
+                self.next();
+                Some(self.ident()?)
+            } else {
+                None
+            };
+            u.imports.push(Import { path, pos, alias });
         } else if self.eat_kw("const") {
             let name = self.ident()?;
             self.expect_sym("=")?;
@@ -347,7 +353,12 @@ impl Parser {
         if !matches!(self.peek(), Tok::Ident(_)) {
             return self.err(format!("expected a type, found {}", self.describe()), "types: int byte bool str []T ?T StructName");
         }
-        let n = self.ident()?;
+        let mut n = self.ident()?;
+        // `csv.Row`: a type of a file imported with `import "..." as csv`.
+        if self.is_sym(".") && matches!(self.peek_at(1), Tok::Ident(_)) {
+            self.next();
+            n = format!("{}.{}", n, self.ident()?);
+        }
         if n == "chan" && matches!(self.peek(), Tok::Ident(_) | Tok::Sym("[") | Tok::Sym("?") | Tok::Kw("fn")) {
             return Ok(Type::Chan(Box::new(self.ty()?)));
         }
@@ -626,7 +637,11 @@ impl Parser {
             if self.is_ident("case") || self.is_ident("_") {
                 return self.err("arms are written `Variant(x) { ... }`", "remove `case`; the catch-all arm is `else { ... }`");
             }
-            let variant = self.ident()?;
+            let mut variant = self.ident()?;
+            // `csv.Add(x)`: the variant of an enum of a file imported with `as`.
+            if self.eat_sym(".") {
+                variant = self.ident()?;
+            }
             let mut binds = Vec::new();
             if self.eat_sym("(") {
                 while !self.is_sym(")") {
@@ -769,6 +784,33 @@ impl Parser {
                     let args = self.args()?;
                     e = Expr::new(EK::MethodCall(Box::new(e), name, args), pos);
                     continue;
+                }
+                // `csv.Row{...}` and `csv.Pair[int]{...}`: a struct of a file imported with `as`.
+                if let EK::Ident(alias) = &e.kind {
+                    if !self.no_struct && name.as_bytes()[0].is_ascii_uppercase() {
+                        let full = format!("{}.{}", alias, name);
+                        if self.is_sym("{") {
+                            self.next();
+                            let fields = self.struct_fields(&full)?;
+                            e = Expr::new(EK::StructLit(full, fields), e.pos);
+                            continue;
+                        }
+                        if self.is_sym("[") && self.generic_literal_ahead() {
+                            self.next();
+                            let mut args = Vec::new();
+                            loop {
+                                args.push(self.ty()?);
+                                if !self.eat_sym(",") {
+                                    break;
+                                }
+                            }
+                            self.expect_sym("]")?;
+                            self.next();
+                            let fields = self.struct_fields(&full)?;
+                            e = Expr::new(EK::GenLit(Type::Gen(full, args), fields), e.pos);
+                            continue;
+                        }
+                    }
                 }
                 e = Expr::new(EK::Field(Box::new(e), name, 0), pos);
             } else if self.is_sym("[") {
