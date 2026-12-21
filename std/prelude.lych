@@ -2948,9 +2948,11 @@ global __proc int
 // Records of the threads this thread started and has not waited for yet.
 global __kids int
 global __nkids int
-// 1 while std/ws makes a thread that starts later: __spawn leaves the record here instead
+// 1 while std/ws or std/http makes a thread that starts later: __spawn leaves the record here instead
 // of starting it.
 global __park int
+// The record of this thread, 0 in the main one.
+global __me int
 // Packing buffer of this thread (a raw block), its capacity and the bytes used.
 global __pkb int
 global __pkc int
@@ -3361,6 +3363,7 @@ fn __wait(id int, where str) {
 // global before __setgb: that call makes the new block the thread's globals.
 fn __thread_entry(t int) {
 	__setgb(__ld(t + 24))
+	__me = t
 	if __ld(t + 8) & 8 != 0 { __hsize = 65536 }
 	__os_guard(false)
 	__thread_run(t)

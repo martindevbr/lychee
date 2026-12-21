@@ -236,6 +236,8 @@ same_text(a, b) bool                 // compare secrets in constant time; same_b
 
 `Response{status: 200, file: "intro.mp4"}` from a handler of `http_serve` or `web_serve` sends the file in pieces, with its content type and `Range` requests. `import "std/ws"` adds WebSockets on the same port: `return ws_accept(req, chat, state)` runs `fn chat(ws Ws, state T) !` on a thread of its own, with `ws_read`, `ws_send` and rooms for `ws_broadcast`. Both are described in [MODULES.md](MODULES.md#stdws); a chat with its page is [examples/chat.lych](../examples/chat.lych).
 
+`http_max_body("/upload", 500 * 1048576)`, before the server starts, lets that path and those below it take larger bodies than the 16 MB of the others. The files of a form then go to disk while they arrive, and are deleted after the handler unless it keeps them. `http_max_conns(n)` changes how many connections may be open. See [MODULES.md](MODULES.md#large-uploads).
+
 ## Websites: std/web
 
 `import "std/web"` builds on std/http and makes the safe way the short way: cookies, signed sessions, CSRF protection, forms and uploads, static files and security headers. It also brings std/template, std/crypto, std/db and std/url. The full description, the settings and the limits are in [MODULES.md](MODULES.md#stdweb); a complete app is [examples/app.lych](../examples/app.lych).
@@ -250,7 +252,7 @@ fn handle(req Request, w Web) Response {
 		if password_check(c.form["password"] or "", hash_of(user)) { web_login(c, user) }
 		return web_redirect(c, "/")
 	}
-	if route(c, "POST", "/upload") { f := c.files["photo"]  ... }   // Upload{name, type, data}
+	if route(c, "POST", "/upload") { f := c.files["photo"]  ... }   // Upload{name, type, size, ...}; web_save(f, path)? keeps it
 	return web_text(c, 404, "not found")
 }
 
@@ -518,7 +520,7 @@ repeat(s str, n int) str      pad_left(s, width) str      pad_right(s, width) st
 live_objects() int            heap objects alive now
 ```
 
-`import "std/fs"` gained `append_file(path, data) !`, `make_dir(path) !` and `list_dir(path) ![]str` (sorted names).
+`import "std/fs"` gained `append_file(path, data) !`, `move_file(from, to) !` (replaces a file that is there, also from another disk), `make_dir(path) !` and `list_dir(path) ![]str` (sorted names).
 
 `import "std/http"`: `Request` gained `headers map[str]str` with lower-case names, and `http_json(conn, status, body)` sends a JSON body.
 

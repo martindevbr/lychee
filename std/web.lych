@@ -28,7 +28,8 @@ struct Web {
 	files str
 	// max-age of static files in seconds. 0 makes browsers check each time (with ETag).
 	cache int
-	// Largest request body accepted, in bytes. 0 is 1 MB. The server reads at most 16 MB.
+	// Largest request body accepted, in bytes: 0 is 1 MB, and 16 MB the most. For larger
+	// uploads call http_max_body("/path", bytes) before the server starts.
 	max_body int
 	// Session lifetime in seconds. 0 is 7 days.
 	max_age int
@@ -42,15 +43,6 @@ struct Web {
 	// Sessions are kept in this database instead of in the cookie. Only with web_serve or a
 	// loop of your own: a Db cannot go to the threads of http_serve.
 	store ?Db
-}
-
-// An uploaded file.
-struct Upload {
-	// The file name from the browser without folders, control characters or leading dots.
-	// Do not use it as a path on disk; make your own name.
-	name str
-	type str
-	data str
 }
 
 // A cookie with its options. The zero values are the safe ones.
@@ -151,7 +143,8 @@ fn web(req Request, w Web) Ctx {
 	}
 	limit := w.max_body
 	if limit <= 0 { limit = __WEB_MB }
-	if len(req.body) > limit {
+	if limit > __HTTP_BODY { __trap("web: max_body is above 16 MB; for larger uploads call http_max_body(\"/path\", bytes) before the server starts", "std/web") }
+	if len(req.body) > limit && __http_limit(req.path) < 0 {
 		c.stop = web_text(c, 413, "request too large")
 		return c
 	}
@@ -159,7 +152,7 @@ fn web(req Request, w Web) Ctx {
 	if starts_with(ctype, "application/x-www-form-urlencoded") {
 		c.form = query_parse(req.body)
 	} else if starts_with(ctype, "multipart/form-data") {
-		__web_multipart(c, req.headers["content-type"] or "", req.body) catch e {
+		__web_multipart(c, req.headers["content-type"] or "") catch e {
 			c.stop = web_text(c, 400, e)
 			return c
 		}
@@ -643,113 +636,25 @@ fn __web_attr(tag str, name str) str {
 
 // ---- forms with files ----
 
-// Reads a multipart/form-data body into c.form and c.files. A file field sent without a
-// file is skipped. At most 1000 parts.
-fn __web_multipart(c Ctx, ctype str, body str) ! {
-	boundary := ""
-	for part in split(ctype, ";") {
-		p := trim(part)
-		if starts_with(lower(p), "boundary=") {
-			boundary = p[9..]
-			if len(boundary) >= 2 && boundary[0] == '"' && boundary[len(boundary) - 1] == '"' { boundary = boundary[1..len(boundary) - 1] }
+// Puts the parts of a multipart/form-data body into c.form and c.files. http_serve has read
+// them already on the paths of http_max_body. A file field sent without a file is skipped.
+fn __web_multipart(c Ctx, ctype str) ! {
+	parts := c.req.parts
+	if c.req.body != "" { parts = __http_multipart(ctype, c.req.body)? }
+	if len(parts) == 0 { fail "multipart form without parts" }
+	for p in parts {
+		if !p.is_file {
+			if !has(c.form, p.field) { c.form[p.field] = p.data }
+		} else if (p.name != "" || p.size > 0) && !has(c.files, p.field) {
+			c.files[p.field] = p
 		}
-	}
-	if boundary == "" || len(boundary) > 70 { fail "multipart form without a boundary" }
-	delim := "--" + boundary
-	at := find(body, delim)
-	if at < 0 { fail "multipart form without parts" }
-	count := 0
-	while true {
-		at += len(delim)
-		if at + 2 > len(body) { fail "multipart form cut short" }
-		if body[at..at + 2] == "--" { return }
-		if body[at..at + 2] != "\r\n" { fail "bad multipart boundary line" }
-		at += 2
-		head_end := find_from(body, "\r\n\r\n", at)
-		if head_end < 0 || head_end - at > 8192 { fail "bad multipart part headers" }
-		next := find_from(body, "\r\n" + delim, head_end + 4)
-		if next < 0 { fail "multipart form cut short" }
-		count += 1
-		if count > 1000 { fail "too many parts in a multipart form" }
-		name := ""
-		file := ""
-		has_file := false
-		ptype := "application/octet-stream"
-		for line in split(body[at..head_end], "\r\n") {
-			colon := find(line, ":")
-			if colon < 0 { continue }
-			hn := lower(trim(line[..colon]))
-			hv := trim(line[colon + 1..])
-			if hn == "content-disposition" {
-				name = __web_param(hv, "name") or ""
-				if f := __web_param(hv, "filename") {
-					file = f
-					has_file = true
-				}
-			} else if hn == "content-type" {
-				ptype = hv
-			}
-		}
-		if name == "" { fail "multipart part without a name" }
-		data := body[head_end + 4..next]
-		if has_file {
-			if (file != "" || len(data) > 0) && !has(c.files, name) { c.files[name] = Upload{name: __web_file_name(file), type: __http_clean(ptype), data: data} }
-		} else if !has(c.form, name) {
-			c.form[name] = data
-		}
-		at = next + 2
 	}
 }
 
-// The value of a parameter such as name="x" in a header value like
-// `form-data; name="a"; filename="b.txt"`. Quotes and \ escapes are undone.
-fn __web_param(v str, key str) ?str {
-	n := len(v)
-	i := find(v, ";")
-	if i < 0 { return none }
-	i += 1
-	while i < n {
-		while i < n && (v[i] == ' ' || v[i] == '\t' || v[i] == ';') { i += 1 }
-		s := i
-		while i < n && v[i] != '=' && v[i] != ';' { i += 1 }
-		name := lower(trim(v[s..i]))
-		value := make([]byte, 0)
-		if i < n && v[i] == '=' {
-			i += 1
-			if i < n && v[i] == '"' {
-				i += 1
-				while i < n && v[i] != '"' {
-					if v[i] == '\\' && i + 1 < n { i += 1 }
-					append(value, v[i])
-					i += 1
-				}
-				i += 1
-			} else {
-				while i < n && v[i] != ';' {
-					append(value, v[i])
-					i += 1
-				}
-			}
-		}
-		if name == key { return trim(str(value)) }
-	}
-	return none
-}
-
-// A file name without folders, control characters, leading dots and spaces, at most 200
-// bytes.
-fn __web_file_name(s str) str {
-	base := s
-	for i, c in s {
-		if c == '/' || c == '\\' { base = s[i + 1..] }
-	}
-	out := make([]byte, 0)
-	for c in base {
-		if c < 32 || c == 127 || c == ':' || c == '"' || c == '<' || c == '>' || c == '|' || c == '*' || c == '?' { continue }
-		if len(out) == 0 && (c == '.' || c == ' ') { continue }
-		if len(out) < 200 { append(out, c) }
-	}
-	return str(out)
+// Keeps an uploaded file under a path of your own, never one made from f.name: ids make good
+// names. Works for a file in f.data and for one in f.path, which is moved, not copied.
+fn web_save(f Upload, path str) ! {
+	if f.path != "" { move_file(f.path, path)? } else { write_file(path, f.data)? }
 }
 
 // ---- static files ----

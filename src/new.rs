@@ -6,7 +6,7 @@ use std::path::Path;
 const AGENTS: &str = include_str!("../templates/AGENTS.md");
 /// Project configuration that Claude Code and other clients read; they ask before using it.
 const MCP: &str = "{\n  \"mcpServers\": {\n    \"lychee\": { \"command\": \"lychee\", \"args\": [\"mcp\"] }\n  }\n}\n";
-const GITIGNORE: &str = "*.exe\n*.db\n*.db-wal\n";
+const GITIGNORE: &str = "*.exe\n*.db\n*.db-wal\nweb.key\n.uploads\n";
 
 /// Name, one line about it, and the source of `main.lych`.
 const TEMPLATES: &[(&str, &str, &str)] = &[

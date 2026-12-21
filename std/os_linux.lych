@@ -1106,3 +1106,62 @@ fn __os_poll_fd(fd int, out bool, ms int) int {
 	if r & 4 != 0 { f = f | 2 }
 	return f
 }
+
+// ---- files of uploads, used by std/http ----
+
+// Creates a file that does not exist yet, for writing. Returns its descriptor, or -1.
+fn __os_create(path str) int {
+	// O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC
+	fd := __syscall(2, __buf(__addr(path)), 524481, 420, 0, 0, 0)
+	if fd < 0 { return -1 }
+	return fd
+}
+
+// Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2
+// when the two places are on different disks.
+fn __os_rename(from str, to str) int {
+	r := __syscall(82, __buf(__addr(from)), __buf(__addr(to)), 0, 0, 0, 0)
+	if r == 0 { return 0 }
+	// EXDEV
+	if r == -18 { return -2 }
+	return -1
+}
+
+// A directory that only this user can open (mode 700).
+fn __os_mkdir_private(path str) {
+	__syscall(83, __buf(__addr(path)), 448, 0, 0, 0, 0)
+}
+
+fn __os_pid() int {
+	return __syscall(39, 0, 0, 0, 0, 0, 0)
+}
+
+// Whether a process with this id is running.
+fn __os_alive(pid int) bool {
+	// ESRCH: no such process. Another user's process answers EPERM.
+	return __syscall(62, pid, 0, 0, 0, 0, 0) != -3
+}
+
+// Makes room for n open connections and returns how many the system allows: every one is a
+// file descriptor, and 64 are left for the rest of the program. A process may raise its own
+// limit (RLIMIT_NOFILE), often 1024, up to the hard one.
+fn __os_room(n int) int {
+	lim := __scratch()
+	__st(lim, 0)
+	if __syscall(302, 0, 7, 0, lim, 0, 0) != 0 { return n }
+	have := __ld(lim)
+	hard := __ld(lim + 8)
+	// -1 is no limit.
+	if have >= 0 && have < n + 64 {
+		if hard >= 0 { have = min(n + 64, hard) } else { have = n + 64 }
+		__st(lim, have)
+		__syscall(302, 0, 7, lim, 0, 0, 0)
+	}
+	if have < 0 { return n }
+	return max(min(n, have - 64), 16)
+}
+
+// Connections of a server unless http_max_conns says otherwise.
+fn __os_conns() int {
+	return 10000
+}

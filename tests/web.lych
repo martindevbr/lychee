@@ -44,6 +44,12 @@ fn handle(req Request, w Web) Response {
 		for name, f in c.files { out = out + "|${name}:${f.name}:${f.type}:${len(f.data)}:${f.data}" }
 		return web_text(c, 200, out)
 	}
+	if route(c, "POST", "/large/:name") {
+		if !has(c.files, "f") { return web_text(c, 200, "no file") }
+		f := c.files["f"]
+		if c.params["name"] == "keep" { web_save(f, "web-test-kept") catch e { return web_text(c, 500, e) } }
+		return web_text(c, 200, "${f.name} ${f.size} ${len(f.data)} ${file_exists(f.path)} ${c.form["title"] or ""}")
+	}
 	if route(c, "POST", "/api/ping") { return web_json(c, 200, "{\"pong\":true}") }
 	if route(c, "GET", "/cookie") {
 		set_cookie(c, "pref", c.query["v"] or "")
@@ -79,6 +85,8 @@ test "server process" {
 	if len(a) == 2 && (a[0] == "serve" || a[0] == "https") {
 		w := test_web()
 		w.https = a[0] == "https"
+		http_max_body("/large", 40000000)
+		http_max_body("/large/small", 1000)
 		http_serve(parse_int(a[1])?, handle, w) catch e { exit(3) }
 		exit(0)
 	}
@@ -577,10 +585,44 @@ test "uploads and limits" {
 	// Larger than max_body (100000 here): 413.
 	big := replace(body, "Photo", repeat("x", 100001))
 	assert http_fetch("POST", "${s.base}/upload", hdrs(["Cookie", v.cookie, "Content-Type", "multipart/form-data; boundary=b0"]), big)?.status == 413
-	// Larger than the server reads at all (16 MB): the connection is closed.
-	huge := http_fetch("POST", "${s.base}/note", hdrs(["Cookie", v.cookie]), repeat("x", 16777217)) catch e { Response{status: -1} }
-	assert huge.status == -1
+	// Larger than the server reads at all (16 MB): refused before it is read.
+	huge := http_fetch("POST", "${s.base}/note", hdrs(["Cookie", v.cookie]), repeat("x", 16777217))?
+	assert huge.status == 413
 	stop_server(s)
+}
+
+test "large uploads go to files" {
+	s := start_server("serve")?
+	v := visit(s.base)?
+	h := hdrs(["Cookie", v.cookie, "Content-Type", "multipart/form-data; boundary=b0"])
+	data := repeat("0123456789\r\n--c", 1500000)
+	body := "--b0\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\n${v.csrf}\r\n--b0\r\nContent-Disposition: form-data; name=\"f\"; filename=\"../a.bin\"\r\n\r\n${data}\r\n--b0\r\nContent-Disposition: form-data; name=\"title\"\r\n\r\nT\r\n--b0--\r\n"
+	// 22 MB, above max_body and above what other paths may send.
+	r := http_fetch("POST", "${s.base}/large/keep", h, body)?
+	assert r.body == "a.bin 22500000 0 false T"
+	assert read_file("web-test-kept")? == data
+	delete_file("web-test-kept")?
+	assert http_fetch("POST", "${s.base}/large/look", h, body)?.body == "a.bin 22500000 0 true T"
+	assert len(list_dir(".uploads")?) == 0
+	assert http_fetch("POST", "${s.base}/upload", h, body)?.status == 413
+	assert http_fetch("POST", "${s.base}/large/small", h, body)?.status == 413
+	// The check of the token comes before the handler, as for any form.
+	assert http_fetch("POST", "${s.base}/large/keep", h, replace(body, v.csrf, "x"))?.status == 403
+	assert !file_exists("web-test-kept") && len(list_dir(".uploads")?) == 0
+	stop_server(s)
+}
+
+test "web_save and move_file" {
+	web_save(Upload{data: "in memory", size: 9}, "web-test-a")?
+	assert read_file("web-test-a")? == "in memory"
+	write_file("web-test-b", "old")?
+	web_save(Upload{path: "web-test-a"}, "web-test-b")?
+	assert read_file("web-test-b")? == "in memory" && !file_exists("web-test-a")
+	e := ""
+	move_file("web-test-a", "web-test-b") catch x { e = x }
+	assert e == "cannot move web-test-a to web-test-b"
+	assert read_file("web-test-b")? == "in memory"
+	delete_file("web-test-b")?
 }
 
 test "static files" {
@@ -641,14 +683,14 @@ test "header and cookie injection" {
 
 test "request limits in the server" {
 	s := start_server("serve")?
-	// More than 100 header lines: the connection is closed.
+	// More than 100 header lines.
 	many := make(map[str]str)
 	for i in 0..120 { many["X-H${i}"] = "v" }
-	r := http_fetch("GET", "${s.base}/me", many, "") catch e { Response{status: -1} }
-	assert r.status == -1
+	r := http_fetch("GET", "${s.base}/me", many, "")?
+	assert r.status == 431
 	// Request bodies with Transfer-Encoding are refused.
-	t := http_fetch("POST", "${s.base}/api/ping", hdrs(["Transfer-Encoding", "chunked"]), "0\r\n\r\n") catch e { Response{status: -1} }
-	assert t.status == -1
+	t := http_fetch("POST", "${s.base}/api/ping", hdrs(["Transfer-Encoding", "chunked"]), "0\r\n\r\n")?
+	assert t.status == 411
 	// The server still answers.
 	assert http_get("${s.base}/me")?.status == 200
 	stop_server(s)

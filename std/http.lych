@@ -8,6 +8,28 @@ struct Request {
 	body str
 	// Header names in lower case.
 	headers map[str]str
+	// Under the paths of http_max_body: the parts of a multipart form, or one part with the
+	// body when it is neither a form, JSON nor text. body is then empty.
+	parts []Upload
+}
+
+// An uploaded file. Its bytes are in data, or in the file at path when the request is under a
+// path of http_max_body: that file is deleted once the handler returns, unless it was moved
+// (web_save of std/web, move_file of std/fs).
+struct Upload {
+	// File name given by the browser, without folders and control characters. Never store a
+	// file under it.
+	name str
+	// Content type given by the browser. Do not trust it.
+	type str
+	data str
+	path str
+	// Size in bytes.
+	size int
+	// The name of the field in the form.
+	field str
+	// False for the text fields of a form, whose value is in data.
+	is_file bool
 }
 
 // Opens a listening socket on all interfaces. Returns the server handle.
@@ -226,8 +248,9 @@ struct HttpWorker {
 	shared bool
 	// Objects that this worker's failed requests left behind (each worker has its own copy).
 	lost int
-	// Shared block: the number of running workers, then the next free slot and 4096 slots
-	// where blocking workers publish the connection they wait on between requests.
+	// Shared block: +0 the number of running workers and WebSockets, +8 open connections, +16
+	// how many may be open, +24 the number of slots, then the slots, two words each, where
+	// blocking workers publish the connection they wait on: the connection, and 1 when taken.
 	ctl int
 	handler fn(Request) Response
 	// The form with a state: the handler, and the packed state with its descriptor and
@@ -262,8 +285,21 @@ struct HttpServerConn {
 	piece int
 	at int
 	size int
-	// Requests in the buffer wait until the file is sent.
+	// Requests in the buffer wait until the output is sent.
 	again bool
+	// Bytes, from start, that the request being received needs, once its head has said so.
+	want int
+	// The bytes of the request received so far, and when they began to arrive.
+	got int
+	since int
+	// An upload on its way to files, and the files that end with its request.
+	load ?HttpLoad
+	temps []str
+	// 1 when the connection closes after an answer that the client may not expect; then the
+	// time until which its input is read and dropped, so that the answer is not lost.
+	linger int
+	// The control block of the server, 0 once a WebSocket has the connection.
+	ctl int
 	// The WebSocket that takes the connection over (Response.upgrade).
 	up int
 }
@@ -329,7 +365,14 @@ fn __http_start(w HttpWorker) ! {
 	n := cpus()
 	w.idle = __salloc(8)
 	__st(w.idle, n)
-	w.ctl = __salloc(16 + 4096 * 8)
+	most := __ld(__proc_block() + 2088)
+	if most == 0 { most = __os_conns() }
+	room := __os_room(most)
+	if room < most && __ld(__proc_block() + 2088) != 0 { __eprint("http_serve: the system allows ${room} connections, not ${most} (see ulimit -n)\n") }
+	slots := room + __HTTP_OVER + 2 * n
+	w.ctl = __salloc(32 + slots * 16)
+	__st(w.ctl + 16, room)
+	__st(w.ctl + 24, slots)
 	// From here on, Ctrl+C and SIGTERM ask the server to stop instead of ending the program.
 	stopping()
 	// One socket for all workers, unless each opens its own (SO_REUSEPORT).
@@ -386,11 +429,17 @@ fn __http_worker(w HttpWorker) {
 		__xadd(w.ctl, -1)
 		return
 	}
-	// The slot where this worker shows the connection it waits on between two requests:
-	// 0 none, a socket, -1 while the watcher shuts it down, -2 once it has.
-	k := __xadd(w.ctl + 8, 1)
+	// The slot where this worker shows the connection it waits on between two requests or for
+	// the rest of an upload: 0 none, a socket, -1 while the watcher shuts it down, -2 once it
+	// has.
 	slot := 0
-	if k < 4096 { slot = w.ctl + 16 + k * 8 }
+	for k in 0..__ld(w.ctl + 24) {
+		if __cas(w.ctl + 32 + k * 16 + 8, 0, 1) == 0 {
+			slot = w.ctl + 32 + k * 16
+			break
+		}
+	}
+	spare := max(4 * cpus(), 64)
 	while true {
 		flush()
 		c := __os_accept(w.server)
@@ -400,17 +449,19 @@ fn __http_worker(w HttpWorker) {
 		}
 		if __xadd(w.idle, -1) == 1 {
 			__xadd(w.idle, 1)
-			spawn(__http_worker, w)
+			// Without a new worker, connections wait until this one is free.
+			if !__http_spawn(w) { __xadd(w.idle, -1) }
 		}
 		__os_nodelay(c)
 		// A client that sends nothing for this long loses its connection and its worker.
 		__os_sock_timeout(c, __HTTP_READ_MS)
-		cn := __http_conn_new(c)
+		cn := __http_conn_new(c, w)
 		while true {
 			st := __http_go(cn, w, state)
 			if cn.up != 0 { __http_upgrade(cn, w) }
-			if st < 0 || !__http_room(cn) || stopping() { break }
-			idle := slot != 0 && cn.end == cn.start
+			if st == 2 { __http_linger(cn) }
+			if st < 0 || st == 2 || !__http_room(cn) || stopping() { break }
+			idle := slot != 0 && (cn.end == cn.start || cn.load != none)
 			if idle { __st(slot, c) }
 			n := __os_recv(c, cn.buf + cn.end, cn.cap - cn.end)
 			if idle && __cas(slot, c, 0) != c {
@@ -421,15 +472,77 @@ fn __http_worker(w HttpWorker) {
 			}
 			if n <= 0 { break }
 			cn.end += n
+			__http_pace(cn, n, time_ms())
 		}
 		__http_conn_free(cn)
-		__xadd(w.idle, 1)
 		if w.lost > __http_lost_max() && !stopping() {
-			spawn(__http_worker, w)
+			// The new worker takes the place of this one, unless the system has no thread for it.
+			__xadd(w.idle, 1)
+			if __http_spawn(w) { break }
+			continue
+		}
+		// Workers that a wave of connections needed end after it.
+		if __xadd(w.idle, 1) >= spare && !stopping() {
+			__xadd(w.idle, -1)
 			break
 		}
 	}
+	if slot != 0 { __st(slot + 8, 0) }
 	__xadd(w.ctl, -1)
+	__http_ended()
+}
+
+// Reads and drops what the client still sends, for two seconds at most, after the answer to a
+// request that was not read to its end. Closing with input unread would reset the connection,
+// and the client could lose the answer.
+fn __http_linger(cn HttpServerConn) {
+	__os_shutdown(cn.fd)
+	__os_sock_timeout(cn.fd, 500)
+	limit := time_ms() + __HTTP_LINGER_MS
+	while time_ms() < limit && !stopping() {
+		if __os_recv(cn.fd, cn.buf, cn.cap) <= 0 { return }
+	}
+}
+
+// Starts a worker whose record __http_reap frees after its end. False when the system has no
+// thread to give.
+fn __http_spawn(w HttpWorker) bool {
+	__http_reap()
+	__park = 1
+	spawn(__http_worker, w)
+	t := __park
+	__park = 0
+	if __os_thread(t) { return true }
+	__eprint("http_serve: the system cannot start another thread\n")
+	return false
+}
+
+// Called last by a thread started from a parked record (see __park in the prelude): leaves
+// the record in a list of the process block (+2096 lock, +2104 first).
+fn __http_ended() {
+	t := __me
+	if t == 0 || __ld(t + 8) & 8 == 0 { return }
+	p := __proc_block()
+	__os_lock(p + 2096)
+	__st(t + 16, __ld(p + 2104))
+	__st(p + 2104, t)
+	__os_unlock(p + 2096)
+}
+
+// Frees the records of the threads that have ended.
+fn __http_reap() {
+	p := __proc_block()
+	__os_lock(p + 2096)
+	t := __ld(p + 2104)
+	__st(p + 2104, 0)
+	__os_unlock(p + 2096)
+	while t != 0 {
+		next := __ld(t + 16)
+		__os_join(t)
+		__sfree(__ld(t + 24))
+		__sfree(t)
+		t = next
+	}
 }
 
 // Objects left behind by failed requests after which a worker hands over to a new one.
@@ -440,9 +553,8 @@ fn __http_lost_max() int {
 // Blocking workers wait in recv on idle keep-alive connections: close those, which ends the
 // wait, so that the workers notice the stop. The worker then leaves the socket alone.
 fn __http_wake(w HttpWorker) {
-	n := min(__ld(w.ctl + 8), 4096)
-	for k in 0..n {
-		slot := w.ctl + 16 + k * 8
+	for k in 0..__ld(w.ctl + 24) {
+		slot := w.ctl + 32 + k * 16
 		c := __ld(slot)
 		if c > 0 && __cas(slot, c, -1) == c {
 			__os_shutdown_both(c)
@@ -471,7 +583,7 @@ fn __http_loop(server int, w HttpWorker, state int) {
 			swept = now
 			silent := make([]int, 0)
 			for fd, cn in conns {
-				if now - cn.last > __HTTP_READ_MS { append(silent, fd) }
+				if now - cn.last > __HTTP_READ_MS || (cn.linger > 1 && now > cn.linger) { append(silent, fd) }
 			}
 			for fd in silent {
 				__os_poll_del(poll, fd)
@@ -492,10 +604,10 @@ fn __http_loop(server int, w HttpWorker, state int) {
 			n = 0
 		}
 		if draining {
-			// Connections with no request under way close now.
+			// Connections with no request under way close now, and uploads end where they are.
 			idle := make([]int, 0)
 			for fd, cn in conns {
-				if cn.end == cn.start && !cn.waiting { append(idle, fd) }
+				if (cn.end == cn.start && !cn.waiting) || cn.load != none || cn.linger > 1 { append(idle, fd) }
 			}
 			for fd in idle {
 				__os_poll_del(poll, fd)
@@ -510,9 +622,19 @@ fn __http_loop(server int, w HttpWorker, state int) {
 			if fd == server {
 				while true {
 					c := __os_accept_nb(server)
+					// No descriptor left: a moment for some to close, instead of trying in circles.
+					if c == -1 { sleep(5) }
 					if c < 0 { break }
 					__os_nodelay(c)
-					conns[c] = __http_conn_new(c)
+					cn := __http_conn_new(c, w)
+					st := 1
+					if !cn.keep { st = __http_send(cn, w, state) }
+					if st == 2 { __http_linger_nb(cn, now) }
+					if st < 0 {
+						__http_conn_free(cn)
+						continue
+					}
+					conns[c] = cn
 					__os_poll_add(poll, c)
 				}
 				continue
@@ -522,17 +644,22 @@ fn __http_loop(server int, w HttpWorker, state int) {
 			alive := true
 			if flags & 2 != 0 && cn.waiting {
 				cn.last = now
-				cn.again = cn.again || cn.file == -1 && cn.up == 0 && false
 				st := __http_send(cn, w, state)
 				if st < 0 { alive = false }
-				if st == 1 && alive {
+				if st > 0 {
 					cn.waiting = false
 					__os_poll_out(poll, fd, false)
 				}
+				if st == 2 { __http_linger_nb(cn, now) }
 			}
 			if flags & 1 != 0 && alive {
 				while alive {
-					if !__http_room(cn) {
+					if cn.linger > 1 {
+						cn.start = 0
+						cn.end = 0
+					}
+					// A client that does not take its answers may send a little more, not much.
+					if !__http_room(cn) || (cn.waiting && cn.end - cn.start > __HTTP_AHEAD) {
 						alive = false
 						break
 					}
@@ -545,12 +672,15 @@ fn __http_loop(server int, w HttpWorker, state int) {
 					}
 					cn.end += k
 					cn.last = now
-					// A short read took everything there was; the poll reports any more.
-					if k < want { break }
+					__http_pace(cn, k, now)
+					// A short read took everything there was; the poll reports any more. Enough for one
+					// turn is what the request needs, or a piece of an upload.
+					if k < want || cn.linger > 0 || cn.end - cn.start >= max(cn.want, 65536) { break }
 				}
-				if alive {
+				if alive && cn.linger < 2 {
 					st := __http_go(cn, w, state)
 					if st < 0 { alive = false }
+					if st == 2 { __http_linger_nb(cn, now) }
 					if st == 0 && !cn.waiting {
 						cn.waiting = true
 						__os_poll_out(poll, fd, true)
@@ -569,16 +699,64 @@ fn __http_loop(server int, w HttpWorker, state int) {
 	__os_poll_close(poll)
 }
 
-fn __http_conn_new(fd int) HttpServerConn {
-	return HttpServerConn{fd: fd, buf: __raw(16384), cap: 16384, out: make([]byte, 0), keep: true, last: time_ms(), file: -1}
+// __http_linger for the event loop: from now on the input is dropped, until the time is over.
+fn __http_linger_nb(cn HttpServerConn, now int) {
+	__os_shutdown(cn.fd)
+	cn.linger = now + __HTTP_LINGER_MS
+}
+
+// The record of a new connection. When too many are open it holds a 503 answer to send, and
+// keep is false.
+fn __http_conn_new(fd int, w HttpWorker) HttpServerConn {
+	cn := HttpServerConn{fd: fd, buf: __raw(__HTTP_BUF), cap: __HTTP_BUF, out: make([]byte, 0), keep: true, last: time_ms(), file: -1, ctl: w.ctl, temps: make([]str, 0)}
+	open := __xadd(w.ctl + 8, 1)
+	if open >= __ld(w.ctl + 16) {
+		__http_refuse(cn, 503)
+		cn.keep = false
+		// Far too many: not even the time to read the answer.
+		if open >= __ld(w.ctl + 16) + __HTTP_OVER { cn.linger = 0 }
+	}
+	return cn
 }
 
 fn __http_conn_free(cn HttpServerConn) {
 	__rawfree(cn.buf)
+	// Files are closed before they are deleted.
+	__http_load_end(cn)
 	__http_file_end(cn)
+	if cn.ctl != 0 { __xadd(cn.ctl + 8, -1) }
 	if cn.fd == -1 { return }
 	__os_shutdown(cn.fd)
 	__os_sock_close(cn.fd)
+}
+
+// Counts n bytes received. A request has 30 seconds, and one more for every 1,000 bytes that
+// have arrived: a client that sends a byte now and then is not silent, but holds the
+// connection just the same. Past the time the answer is 408.
+fn __http_pace(cn HttpServerConn, n int, now int) {
+	if cn.linger > 0 { return }
+	if cn.waiting { cn.got = 0 }
+	if cn.got == 0 { cn.since = now }
+	cn.got += n
+	if now - cn.since > __HTTP_READ_MS + cn.got { __http_refuse(cn, 408) }
+}
+
+// Answers a request that will not be read any further, or a connection, with an error. The
+// connection closes. Returns false, as __http_step does then.
+fn __http_refuse(cn HttpServerConn, status int) bool {
+	__http_load_end(cn)
+	why := lower(__http_reason(status)) + "\n"
+	if status == 411 { why = "send a Content-Length: chunked requests are not supported\n" }
+	push(cn.out, "HTTP/1.1 ${status} ${__http_reason(status)}\r\nContent-Type: text/plain\r\nContent-Length: ${len(why)}\r\nConnection: close\r\n")
+	if status == 503 { push(cn.out, "Retry-After: 5\r\n") }
+	push(cn.out, "\r\n")
+	push(cn.out, why)
+	cn.start = 0
+	cn.end = 0
+	cn.scan = 0
+	cn.keep = false
+	cn.linger = 1
+	return false
 }
 
 // Makes room to receive after the unread bytes. False when a request would be too large.
@@ -609,18 +787,26 @@ fn __http_grow(cn HttpServerConn, size int) {
 
 // Answers the requests in the buffer and sends the answers, as __http_send.
 fn __http_go(cn HttpServerConn, w HttpWorker, state int) int {
-	if cn.file == -1 && !__http_step(cn, w, state) { cn.keep = false }
+	if cn.waiting {
+		cn.again = true
+	} else if cn.file == -1 && cn.keep && !__http_step(cn, w, state) {
+		cn.keep = false
+	}
 	return __http_send(cn, w, state)
 }
 
-// Sends what waits, then answers the requests that a file held back: 1 when everything went,
-// 0 when the rest must wait (non-blocking sockets only), -1 when the connection is over.
+// Sends what waits, then answers the requests that it held back: 1 when everything went, 0
+// when the rest must wait (non-blocking sockets only), -1 when the connection is over, 2 when
+// it is over but its input should be read for a moment more.
 fn __http_send(cn HttpServerConn, w HttpWorker, state int) int {
 	while true {
 		if cn.up != 0 { return -1 }
 		st := __http_flush(cn)
 		if st != 1 { return st }
-		if !cn.keep { return -1 }
+		if !cn.keep {
+			if cn.linger == 1 { return 2 }
+			return -1
+		}
 		if !cn.again { return 1 }
 		cn.again = false
 		if !__http_step(cn, w, state) { cn.keep = false }
@@ -681,6 +867,7 @@ fn __http_file_end(cn HttpServerConn) {
 	cn.piece = 0
 	cn.at = 0
 	cn.size = 0
+	__http_drop_temps(cn)
 }
 
 // Gives the connection to the thread of its WebSocket: the socket, the output not sent yet
@@ -704,11 +891,18 @@ fn __http_upgrade(cn HttpServerConn, w HttpWorker) {
 	__st(core + 136, out)
 	fd := cn.fd
 	cn.fd = -1
-	// Counted like a worker: http_serve waits for it when the program stops.
+	// Counted like a worker: http_serve waits for it when the program stops. It also stays
+	// one of the open connections.
 	__xadd(w.ctl, 1)
+	cn.ctl = 0
 	if !__os_thread(__ld(core + 160)) {
 		__xadd(w.ctl, -1)
+		__xadd(w.ctl + 8, -1)
 		__eprint("http_serve: the system cannot start a thread for a WebSocket\n")
+		// The 101 has not gone out yet.
+		no := "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+		__os_send_nb(fd, __buf(__addr(no)), len(no))
+		__os_shutdown(fd)
 		__os_sock_close(fd)
 	}
 }
@@ -786,14 +980,18 @@ fn __http_reason(status int) str {
 	if status == 403 { return "Forbidden" }
 	if status == 404 { return "Not Found" }
 	if status == 405 { return "Method Not Allowed" }
+	if status == 411 { return "Length Required" }
 	if status == 413 { return "Content Too Large" }
+	if status == 408 { return "Request Timeout" }
 	if status == 409 { return "Conflict" }
 	if status == 415 { return "Unsupported Media Type" }
 	if status == 416 { return "Range Not Satisfiable" }
 	if status == 422 { return "Unprocessable Content" }
 	if status == 426 { return "Upgrade Required" }
 	if status == 429 { return "Too Many Requests" }
+	if status == 431 { return "Request Header Fields Too Large" }
 	if status == 500 { return "Internal Server Error" }
+	if status == 507 { return "Insufficient Storage" }
 	if status == 503 { return "Service Unavailable" }
 	return "Status"
 }
@@ -803,12 +1001,30 @@ fn __http_reason(status int) str {
 // request that is malformed or too large.
 fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 	while true {
+		if l := cn.load {
+			n := min(cn.end - cn.start, l.left)
+			l.left -= n
+			used := __http_load(l, cn, cn.buf + cn.start, n)
+			l.left += n - used
+			cn.start += used
+			if l.status > 1 { return __http_refuse(cn, l.status) }
+			if l.status == 0 { return true }
+			cn.load = none
+			cn.scan = cn.start
+			done := __http_respond(cn, w, state, l.req, l.keep)
+			if done == 0 { continue }
+			return done == 1
+		}
+		// The rest of the body is still on its way.
+		if cn.end - cn.start < cn.want { return true }
 		b := cn.buf
 		head := __http_head_end(b, cn.scan, cn.end)
 		if head < 0 {
 			cn.scan = max(cn.start, cn.end - 3)
-			return cn.end - cn.start <= 65536
+			if cn.end - cn.start > 65536 { return __http_refuse(cn, 431) }
+			return true
 		}
+		if head - cn.start > 65536 { return __http_refuse(cn, 431) }
 		// Request line: method, target, version.
 		p := cn.start
 		while p < head && __ldb(b + p) != 32 { p += 1 }
@@ -848,8 +1064,16 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 				while ve > v && (__ldb(b + ve - 1) == 32 || __ldb(b + ve - 1) == 9) { ve -= 1 }
 				value := __http_str(b + v, ve - v)
 				count += 1
-				if !__http_header_ok(headers, name, value, count) { return false }
-				if name == "content-length" { need = parse_int(value) or -1 }
+				if !__http_header_ok(headers, name, value, count) {
+					if name == "transfer-encoding" { return __http_refuse(cn, 411) }
+					if count > __HTTP_MAX_HEADERS { return __http_refuse(cn, 431) }
+					return __http_refuse(cn, 400)
+				}
+				if name == "content-length" {
+					// Digits only: another program on the way may read "+5" as something else.
+					need = __http_digits(value)
+					if need < 0 { return __http_refuse(cn, 400) }
+				}
 				if name == "connection" {
 					lv := lower(value)
 					if lv == "close" { keep = false }
@@ -859,82 +1083,506 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 			}
 			q = e + 2
 		}
-		if need < 0 || need > 16777216 { return false }
-		if head + need > cn.end {
-			// The body has not all arrived: look at this request again when more comes.
-			cn.scan = cn.start
-			if head + need - cn.start > cn.cap { __http_grow(cn, head + need - cn.start) }
-			return true
-		}
 		body := ""
-		if need > 0 { body = __http_str(b + head, need) }
-		r := __http_answer(w, state, Request{method: method, path: path, query: query, body: body, headers: headers})
-		// A worker that failed requests have left too much behind hands over to a new one:
-		// this connection closes after the answer.
-		if w.lost > __http_lost_max() { keep = false }
-		if len(r.file) > 0 { r = __http_file(cn, method, headers, r) }
-		out := cn.out
-		push(out, "HTTP/1.1 ")
-		push(out, __itoa(r.status))
-		push(out, " ")
-		push(out, __http_reason(r.status))
-		if r.upgrade != 0 {
-			push(out, "\r\nUpgrade: websocket\r\nConnection: Upgrade")
-		} else {
-			ctype := r.type
-			if ctype == "" { ctype = "text/plain" }
-			__http_put_header(out, "Content-Type", ctype)
-			push(out, "\r\nContent-Length: ")
-			if cn.file == -1 { push(out, __itoa(len(r.body))) } else { push(out, __itoa(cn.stop - cn.pos)) }
-			if !keep { push(out, "\r\nConnection: close") }
+		if need > 0 {
+			// The limit is known here, before any of the body is read.
+			limit := __http_limit(path)
+			files := false
+			if limit >= 0 { files = !__http_in_memory(headers["content-type"] or "") }
+			if limit < 0 || (!files && limit > __HTTP_BODY) { limit = __HTTP_BODY }
+			if need > limit { return __http_refuse(cn, 413) }
+			if head + need > cn.end && has(headers, "expect") && lower(headers["expect"]) == "100-continue" { push(cn.out, "HTTP/1.1 100 Continue\r\n\r\n") }
+			if files {
+				cn.load = __http_load_new(Request{method: method, path: path, query: query, headers: headers, parts: make([]Upload, 0)}, need, keep)
+				cn.start = head
+				if cn.cap < __HTTP_PIECE { __http_grow(cn, __HTTP_PIECE) }
+				continue
+			}
+			if head + need > cn.end {
+				// The body has not all arrived: look at this request again when it has.
+				cn.scan = cn.start
+				cn.want = head + need - cn.start
+				return true
+			}
+			body = __http_str(b + head, need)
 		}
-		for k, v in r.headers {
-			// Written above already; a response passed on from the client has them too.
-			lk := lower(k)
-			if lk == "content-type" || lk == "content-length" || lk == "connection" || lk == "transfer-encoding" { continue }
-			__http_put_header(out, k, v)
-		}
-		push(out, "\r\n\r\n")
-		// A HEAD request gets the headers of a GET without the body.
-		if method == "HEAD" {
-			__http_file_end(cn)
-		} else if cn.file == -1 {
-			push(out, r.body)
-		} else if cn.stop - cn.pos <= __HTTP_PIECE {
-			// A small file goes out together with its headers.
-			n := cn.stop - cn.pos
-			o := __addr(out)
-			if len(out) + n > __ld(o + 8) { __grow(o, 1, (len(out) + n) * 2) }
-			got := __os_pread(cn.file, __buf(o) + len(out), n, cn.pos)
-			__st(o, len(out) + got)
-			if got != n { keep = false }
-			__http_file_end(cn)
-		}
+		cn.want = 0
 		cn.start = head + need
-		if cn.start == cn.end {
-			cn.start = 0
-			cn.end = 0
-		}
 		cn.scan = cn.start
-		if r.upgrade != 0 {
-			cn.up = r.upgrade
-			return true
-		}
-		if !keep {
-			cn.keep = false
-			return false
-		}
-		if cn.file != -1 {
-			cn.again = true
-			return true
+		done := __http_respond(cn, w, state, Request{method: method, path: path, query: query, body: body, headers: headers}, keep)
+		if done != 0 { return done == 1 }
+	}
+}
+
+// Calls the handler with a request and appends its answer to cn.out. 0 when the next request
+// in the buffer may follow, 1 when it must wait, 2 when the connection closes.
+fn __http_respond(cn HttpServerConn, w HttpWorker, state int, req Request, keep bool) int {
+	r := __http_answer(w, state, req)
+	// A worker that failed requests have left too much behind hands over to a new one:
+	// this connection closes after the answer.
+	if w.lost > __http_lost_max() { keep = false }
+	if len(r.file) > 0 { r = __http_file(cn, req.method, req.headers, r) }
+	out := cn.out
+	push(out, "HTTP/1.1 ")
+	push(out, __itoa(r.status))
+	push(out, " ")
+	push(out, __http_reason(r.status))
+	if r.upgrade != 0 {
+		push(out, "\r\nUpgrade: websocket\r\nConnection: Upgrade")
+	} else {
+		ctype := r.type
+		if ctype == "" { ctype = "text/plain" }
+		__http_put_header(out, "Content-Type", ctype)
+		push(out, "\r\nContent-Length: ")
+		if cn.file == -1 { push(out, __itoa(len(r.body))) } else { push(out, __itoa(cn.stop - cn.pos)) }
+		if !keep { push(out, "\r\nConnection: close") }
+	}
+	for k, v in r.headers {
+		// Written above already; a response passed on from the client has them too.
+		lk := lower(k)
+		if lk == "content-type" || lk == "content-length" || lk == "connection" || lk == "transfer-encoding" { continue }
+		__http_put_header(out, k, v)
+	}
+	push(out, "\r\n\r\n")
+	// A HEAD request gets the headers of a GET without the body.
+	if req.method == "HEAD" {
+		__http_file_end(cn)
+	} else if cn.file == -1 {
+		push(out, r.body)
+	} else if cn.stop - cn.pos <= __HTTP_SMALL {
+		// A small file goes out together with its headers.
+		n := cn.stop - cn.pos
+		o := __addr(out)
+		if len(out) + n > __ld(o + 8) { __grow(o, 1, (len(out) + n) * 2) }
+		got := __os_pread(cn.file, __buf(o) + len(out), n, cn.pos)
+		__st(o, len(out) + got)
+		if got != n { keep = false }
+		__http_file_end(cn)
+	}
+	// Files of an upload that the handler did not move; one being sent goes after that.
+	if cn.file == -1 { __http_drop_temps(cn) }
+	cn.got = 0
+	if cn.start == cn.end {
+		cn.start = 0
+		cn.end = 0
+		cn.scan = 0
+		// The room of a large request is not kept while the connection waits for the next.
+		if cn.cap > 65536 {
+			__rawfree(cn.buf)
+			cn.buf = __raw(__HTTP_BUF)
+			cn.cap = __HTTP_BUF
 		}
 	}
+	if r.upgrade != 0 {
+		cn.up = r.upgrade
+		return 1
+	}
+	if !keep {
+		cn.keep = false
+		return 2
+	}
+	// The answers to many requests sent at once wait for the client to take the first ones.
+	if cn.file != -1 || len(out) > __HTTP_AHEAD {
+		cn.again = true
+		return 1
+	}
+	return 0
+}
+
+// ---- large uploads ----
+
+// Accepts request bodies of up to `bytes` bytes on this path and the paths below it ("/" is
+// every path); elsewhere the limit is 16 MB. The most specific path wins. Call it before the
+// server starts. A larger body answers 413 before it is read. On these paths the files of a
+// multipart form go to disk while they arrive, so an upload of any size takes little memory:
+// c.files["x"].path, or req.parts. So does a body that is not a form, JSON or text, as
+// req.parts[0].path. The files are deleted once the handler returns: keep one with web_save
+// or move_file. Forms, JSON and text stay in req.body, up to 16 MB.
+fn http_max_body(path str, bytes int) {
+	if !starts_with(path, "/") { __trap("http_max_body: the path must start with /, got ${path}", "std/http") }
+	p := __proc_block()
+	base := path
+	while ends_with(base, "/") { base = base[..len(base) - 1] }
+	// A list in the process block (+2080): next, limit, length and bytes of the path. Entries are
+	// only added, the newest first, so workers read it without a lock.
+	e := __salloc(24 + len(base))
+	__st(e + 8, max(bytes, 0))
+	__st(e + 16, len(base))
+	__copy(e + 24, __buf(__addr(base)), len(base))
+	while true {
+		first := __ld(p + 2080)
+		__st(e, first)
+		if __cas(p + 2080, first, e) == first { break }
+	}
+	__http_sweep()
+}
+
+// The most connections, WebSockets included, that http_serve keeps open; more get a 503. The
+// default is 10,000 on Linux, or what the limit of open files allows, and 2,000 on Windows,
+// where each one takes a thread. Call it before the server starts.
+fn http_max_conns(n int) {
+	__st(__proc_block() + 2088, max(n, 1))
+}
+
+// The limit set for a path, or -1.
+fn __http_limit(path str) int {
+	e := __ld(__proc_block() + 2080)
+	best := -1
+	limit := -1
+	while e != 0 {
+		n := __ld(e + 16)
+		if n > best && n <= len(path) && __memeq(e + 24, __buf(__addr(path)), n) && (n == len(path) || path[n] == '/') {
+			best = n
+			limit = __ld(e + 8)
+		}
+		e = __ld(e)
+	}
+	return limit
+}
+
+// Bodies that stay in memory also where files go to disk.
+fn __http_in_memory(ctype str) bool {
+	t := lower(ctype)
+	return starts_with(t, "application/x-www-form-urlencoded") || starts_with(t, "text/") || contains(t, "json")
+}
+
+// The directory of files on their way, below the current directory: on the same disk as the
+// data of the program, so that keeping a file only renames it. std/web never serves names
+// that start with a dot.
+const __HTTP_TEMP = ".uploads"
+
+// Deletes the files that a program killed in the middle of an upload left behind: those whose
+// process, the first part of their name, is gone. A file of this process id from before this
+// process (in a container every program is number 1) has not been written to for a while.
+fn __http_sweep() {
+	p := __proc_block()
+	if __xchg(p + 2112, 1) != 0 { return }
+	me := __os_pid()
+	now := unix_time()
+	names := __os_dir(__HTTP_TEMP) or []
+	for name in names {
+		pid := parse_int(split(name, "-")[0]) or 0
+		if pid <= 0 || !ends_with(name, ".part") { continue }
+		path := "${__HTTP_TEMP}/${name}"
+		if pid != me && __os_alive(pid) { continue }
+		if pid == me {
+			h := __os_open(path, 0)
+			if h == -1 { continue }
+			old := now - __os_mtime(h) > 600
+			__os_close(h)
+			if !old { continue }
+		}
+		__os_delete(path)
+	}
+}
+
+// Deletes the files of the last upload that the handler did not move.
+fn __http_drop_temps(cn HttpServerConn) {
+	if len(cn.temps) == 0 { return }
+	for p in cn.temps { __os_delete(p) }
+	cn.temps = make([]str, 0)
+}
+
+// Ends an upload that did not arrive whole, and deletes its files.
+fn __http_load_end(cn HttpServerConn) {
+	if l := cn.load {
+		if l.file != -1 { __os_close(l.file) }
+		l.file = -1
+		cn.load = none
+	}
+	if cn.file == -1 { __http_drop_temps(cn) }
+}
+
+// A body being read: a multipart form, or any other body that goes to one file.
+struct HttpLoad {
+	req Request
+	keep bool
+	// Bytes of the body still to come after those given to __http_load.
+	left int
+	// 0 while more is needed, 1 when complete, else the status of the answer, and why.
+	status int
+	why str
+	// What comes next: 0 the whole body is one file, 1 the first boundary, 2 the data of a part,
+	// 3 what follows a boundary, 4 the headers of a part, 5 nothing that matters.
+	state int
+	// "\r\n--boundary"
+	delim str
+	// Files go to disk; otherwise everything stays in memory.
+	disk bool
+	// The part being read (state 2): the bytes in memory, or the open file.
+	part Upload
+	text []byte
+	file int
+	parts int
+	// Bytes of text fields so far.
+	fields int
+}
+
+fn __http_load_new(req Request, need int, keep bool) HttpLoad {
+	l := HttpLoad{req: req, keep: keep, left: need, disk: true, part: Upload{}, file: -1, text: make([]byte, 0)}
+	ctype := req.headers["content-type"] or ""
+	if starts_with(lower(ctype), "multipart/form-data") {
+		__http_boundary(l, ctype)
+	} else {
+		l.part = Upload{type: __http_clean(ctype), is_file: true}
+	}
+	return l
+}
+
+fn __http_boundary(l HttpLoad, ctype str) {
+	boundary := __http_param(ctype, "boundary") or ""
+	if boundary == "" || len(boundary) > 70 {
+		__http_load_fail(l, 400, "multipart form without a boundary")
+		return
+	}
+	l.state = 1
+	l.delim = "\r\n--" + boundary
+}
+
+// The parts of a multipart body that is in memory.
+fn __http_multipart(ctype str, body str) ![]Upload {
+	l := HttpLoad{req: Request{parts: make([]Upload, 0)}, part: Upload{}, file: -1, text: make([]byte, 0)}
+	__http_boundary(l, ctype)
+	if l.status == 0 { __http_load(l, none, __buf(__addr(body)), len(body)) }
+	if l.status != 1 { fail l.why }
+	return l.req.parts
+}
+
+fn __http_load_fail(l HttpLoad, status int, why str) int {
+	l.status = status
+	l.why = why
+	return 0
+}
+
+// Reads the next n bytes of a body, at p, and returns how many it is done with: a boundary or
+// the headers of a part may be cut at the end, and come again with what follows. l.left says
+// how many bytes come after these.
+fn __http_load(l HttpLoad, cn ?HttpServerConn, p int, n int) int {
+	i := 0
+	last := l.left == 0
+	d := __buf(__addr(l.delim))
+	dn := len(l.delim)
+	while l.status == 0 {
+		have := n - i
+		if l.state == 0 {
+			if l.file == -1 && !__http_part_open(l, cn) { return i }
+			if !__http_part_data(l, p + i, have) { return i }
+			if last {
+				__http_part_end(l)
+				l.status = 1
+			}
+			return n
+		}
+		if l.state == 5 {
+			if last { l.status = 1 }
+			return n
+		}
+		if l.state == 1 {
+			// The first boundary has no line before it, unless some text comes first.
+			if have < dn - 2 && !last { return i }
+			if have >= dn - 2 && __memeq(p + i, d + 2, dn - 2) {
+				i += dn - 2
+				l.state = 3
+				continue
+			}
+			l.part = Upload{}
+			l.state = 2
+			continue
+		}
+		if l.state == 2 {
+			at := __find(p + i, have, d, dn, 0)
+			if at < 0 {
+				if last {
+					if l.parts == 0 { return __http_load_fail(l, 400, "multipart form without parts") }
+					return __http_load_fail(l, 400, "multipart form cut short")
+				}
+				// The end may be the start of a boundary.
+				k := max(have - dn + 1, 0)
+				if !__http_part_data(l, p + i, k) { return i }
+				return i + k
+			}
+			if !__http_part_data(l, p + i, at) { return i }
+			__http_part_end(l)
+			i += at + dn
+			l.state = 3
+			continue
+		}
+		if l.state == 3 {
+			if have < 2 {
+				if last { return __http_load_fail(l, 400, "multipart form cut short") }
+				return i
+			}
+			c := __ldb(p + i)
+			c2 := __ldb(p + i + 1)
+			if c == '-' && c2 == '-' {
+				l.state = 5
+			} else if c == 13 && c2 == 10 {
+				l.state = 4
+			} else {
+				return __http_load_fail(l, 400, "bad multipart boundary line")
+			}
+			i += 2
+			continue
+		}
+		head := __http_head_end(p, i, min(n, i + 8196))
+		if head < 0 {
+			if have > 8192 || last { return __http_load_fail(l, 400, "bad multipart part headers") }
+			return i
+		}
+		l.parts += 1
+		if l.parts > 1000 { return __http_load_fail(l, 400, "too many parts in a multipart form") }
+		l.part = __http_part_head(__http_str(p + i, head - 4 - i))
+		if l.part.field == "" { return __http_load_fail(l, 400, "multipart part without a name") }
+		if l.disk && l.part.is_file && !__http_part_open(l, cn) { return i }
+		i = head
+		l.state = 2
+	}
+	return i
+}
+
+// The headers of a part, as an Upload without its data.
+fn __http_part_head(text str) Upload {
+	u := Upload{}
+	for line in split(text, "\r\n") {
+		colon := find(line, ":")
+		if colon < 0 { continue }
+		name := lower(trim(line[..colon]))
+		v := trim(line[colon + 1..])
+		if name == "content-disposition" {
+			u.field = __http_param(v, "name") or ""
+			if f := __http_param(v, "filename") {
+				u.name = __http_file_name(f)
+				u.is_file = true
+			}
+		} else if name == "content-type" {
+			u.type = __http_clean(v)
+		}
+	}
+	if u.is_file && u.type == "" { u.type = "application/octet-stream" }
+	return u
+}
+
+// Opens a new file for the part. Its name is the process and random digits: nothing from the
+// client.
+fn __http_part_open(l HttpLoad, cn ?HttpServerConn) bool {
+	rnd := make([]byte, 16)
+	if !__os_random(__buf(__addr(rnd)), 16) { __trap("the system gives no random bytes", "std/http") }
+	name := make([]byte, 0)
+	for b in rnd {
+		append(name, "0123456789abcdef"[b >> 4])
+		append(name, "0123456789abcdef"[b & 15])
+	}
+	path := "${__HTTP_TEMP}/${__os_pid()}-${str(name)}.part"
+	h := __os_create(path)
+	if h == -1 {
+		__os_mkdir_private(__HTTP_TEMP)
+		h = __os_create(path)
+	}
+	if h == -1 {
+		__eprint("http_serve: cannot create ${path} for an upload\n")
+		__http_load_fail(l, 507, "cannot store the upload")
+		return false
+	}
+	if c := cn { append(c.temps, path) }
+	l.file = h
+	l.part.path = path
+	return true
+}
+
+// Takes n more bytes of the part.
+fn __http_part_data(l HttpLoad, p int, n int) bool {
+	if n == 0 || (l.state == 2 && l.part.field == "") { return true }
+	l.part.size += n
+	if l.file != -1 {
+		if __os_put(l.file, p, n) == n { return true }
+		__eprint("http_serve: cannot write ${l.part.path} for an upload; is the disk full?\n")
+		__http_load_fail(l, 507, "cannot store the upload")
+		return false
+	}
+	if l.disk {
+		// Text fields stay in memory, 1 MB in all.
+		l.fields += n
+		if l.fields > 1048576 {
+			__http_load_fail(l, 413, "form fields too large")
+			return false
+		}
+	}
+	b := __addr(l.text)
+	if len(l.text) + n > __ld(b + 8) { __grow(b, 1, len(l.text) + n) }
+	__copy(__buf(b) + len(l.text), p, n)
+	__st(b, len(l.text) + n)
+	return true
+}
+
+fn __http_part_end(l HttpLoad) {
+	if l.state == 2 && l.part.field == "" { return }
+	if l.file != -1 {
+		__os_close(l.file)
+		l.file = -1
+	} else {
+		l.part.data = __as_str(l.text)
+		l.text = make([]byte, 0)
+	}
+	append(l.req.parts, l.part)
+}
+
+// The value of a parameter such as name="x" in a header value like
+// `form-data; name="a"; filename="b.txt"`. Quotes and \ escapes are undone.
+fn __http_param(v str, key str) ?str {
+	n := len(v)
+	i := find(v, ";")
+	if i < 0 { return none }
+	i += 1
+	while i < n {
+		while i < n && (v[i] == ' ' || v[i] == '\t' || v[i] == ';') { i += 1 }
+		s := i
+		while i < n && v[i] != '=' && v[i] != ';' { i += 1 }
+		name := lower(trim(v[s..i]))
+		value := make([]byte, 0)
+		if i < n && v[i] == '=' {
+			i += 1
+			if i < n && v[i] == '"' {
+				i += 1
+				while i < n && v[i] != '"' {
+					if v[i] == '\\' && i + 1 < n { i += 1 }
+					append(value, v[i])
+					i += 1
+				}
+				i += 1
+			} else {
+				while i < n && v[i] != ';' {
+					append(value, v[i])
+					i += 1
+				}
+			}
+		}
+		if name == key { return trim(str(value)) }
+	}
+	return none
+}
+
+// A file name without folders, control characters, leading dots and spaces, at most 200
+// bytes.
+fn __http_file_name(s str) str {
+	base := s
+	for i, c in s {
+		if c == '/' || c == '\\' { base = s[i + 1..] }
+	}
+	out := make([]byte, 0)
+	for c in base {
+		if c < 32 || c == 127 || c == ':' || c == '"' || c == '<' || c == '>' || c == '|' || c == '*' || c == '?' { continue }
+		if len(out) == 0 && (c == '.' || c == ' ') { continue }
+		if len(out) < 200 { append(out, c) }
+	}
+	return str(out)
 }
 
 // ---- files ----
 
-// Bytes of a file read and sent at a time.
-const __HTTP_PIECE = 131072
+// Bytes of a file read and sent at a time (with the header of its block, 128 KB), and the
+// size up to which a file goes into the output with the headers.
+const __HTTP_PIECE = 131056
+const __HTTP_SMALL = 32768
 
 // Opens the file of an answer into cn.file, with the part to send in cn.pos and cn.stop, and
 // returns the answer with the status and headers of that part: 206 for a Range request, 416
@@ -1060,9 +1708,18 @@ fn __http_type(path str) str {
 // read the body differently and pass a hidden request through.
 
 const __HTTP_MAX_HEADERS = 100
-// Time limit for each wait for data on a connection of http_accept, and of http_serve
-// where it has no event loop.
+// Time limit for each wait for data on a connection.
 const __HTTP_READ_MS = 30000
+// How long the input of a refused request is read and dropped.
+const __HTTP_LINGER_MS = 2000
+// First size of the receive buffer of a connection.
+const __HTTP_BUF = 16368
+// Largest body kept in memory.
+const __HTTP_BODY = 16777216
+// Bytes of answers that may wait for a client before its next request is answered.
+const __HTTP_AHEAD = 1048576
+// Connections above the limit that get a 503 they can read; any more just close.
+const __HTTP_OVER = 256
 
 fn __http_header_ok(headers map[str]str, name str, value str, count int) bool {
 	if count > __HTTP_MAX_HEADERS { return false }
