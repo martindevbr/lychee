@@ -244,7 +244,23 @@ impl Asm {
     /// A scalar double instruction between xmm registers.
     fn sse(&mut self, prefix: u8, op: u8, x: u8, y: u8) {
         self.b(prefix);
-        self.code.extend_from_slice(&[0x0F, op, 0xC0 | x << 3 | y]);
+        self.rr(false, &[0x0F, op], x, y);
+    }
+    /// movaps between xmm registers.
+    fn movaps(&mut self, d: u8, s: u8) {
+        if d != s {
+            self.rr(false, &[0x0F, 0x28], d, s);
+        }
+    }
+    /// movsd xmm, [base + idx * scale + disp]
+    fn load_x(&mut self, x: u8, base: u8, idx: Option<(u8, u8)>, disp: i32) {
+        self.b(0xF2);
+        self.rm(false, &[0x0F, 0x10], x, base, idx, disp);
+    }
+    /// movsd [base + idx * scale + disp], xmm
+    fn store_x(&mut self, x: u8, base: u8, idx: Option<(u8, u8)>, disp: i32) {
+        self.b(0xF2);
+        self.rm(false, &[0x0F, 0x11], x, base, idx, disp);
     }
 
     fn label(&mut self) -> u32 {
@@ -828,6 +844,7 @@ fn home(l: Loc) -> String {
     match l {
         Loc::Reg(r) => NAMES[r as usize].to_string(),
         Loc::Stack(s) => format!("[{}]", s),
+        Loc::Xmm(x) => format!("xmm{}", x),
         Loc::None => "-".to_string(),
     }
 }
@@ -889,6 +906,7 @@ enum Src {
     Reg(u8),
     /// Offset from rsp.
     Slot(i32),
+    Xmm(u8),
     Imm(i64),
 }
 
@@ -968,6 +986,10 @@ impl<'e> Emit<'e> {
                     self.a.load(scratch, RSP, off);
                     scratch
                 }
+                Loc::Xmm(x) => {
+                    self.a.movq_rx(scratch, x);
+                    scratch
+                }
                 Loc::None => scratch,
             },
         }
@@ -979,6 +1001,7 @@ impl<'e> Emit<'e> {
             Val::V(x) => match self.loc(x) {
                 Loc::Reg(r) => Src::Reg(r),
                 Loc::Stack(s) => Src::Slot(self.slot(s)),
+                Loc::Xmm(x) => Src::Xmm(x),
                 Loc::None => Src::Imm(0),
             },
         }
@@ -989,7 +1012,44 @@ impl<'e> Emit<'e> {
         match self.val_src(v) {
             Src::Reg(s) => self.a.mov_rr(r, s),
             Src::Slot(off) => self.a.load(r, RSP, off),
+            Src::Xmm(x) => self.a.movq_rx(r, x),
             Src::Imm(c) => self.a.mov_ri(r, c),
+        }
+    }
+
+    /// A float register holding the operand: its home, or the scratch register given (0 or 1).
+    fn src_x(&mut self, v: Val, scratch: u8) -> u8 {
+        match self.val_src(v) {
+            Src::Xmm(x) => return x,
+            Src::Reg(r) => self.a.movq_xr(scratch, r),
+            Src::Slot(off) => self.a.load_x(scratch, RSP, None, off),
+            Src::Imm(0) => self.a.rr(false, &[0x0F, 0x57], scratch, scratch),
+            Src::Imm(c) => {
+                self.a.mov_ri(S1, c);
+                self.a.movq_xr(scratch, S1);
+            }
+        }
+        scratch
+    }
+
+    /// The float register a result is computed in: its home, or xmm0.
+    fn dreg_x(&self, d: V) -> u8 {
+        match self.loc(d) {
+            Loc::Xmm(x) => x,
+            _ => 0,
+        }
+    }
+
+    /// Stores a float result computed in `x`.
+    fn fin_x(&mut self, d: V, x: u8) {
+        match self.loc(d) {
+            Loc::Xmm(h) => self.a.movaps(h, x),
+            Loc::Reg(r) => self.a.movq_rx(r, x),
+            Loc::Stack(s) => {
+                let off = self.slot(s);
+                self.a.store_x(x, RSP, None, off);
+            }
+            Loc::None => {}
         }
     }
 
@@ -1009,6 +1069,7 @@ impl<'e> Emit<'e> {
                 let off = self.slot(s);
                 self.a.store(RSP, off, r);
             }
+            Loc::Xmm(x) => self.a.movq_xr(x, r),
             Loc::None => {}
         }
     }
@@ -1024,6 +1085,7 @@ impl<'e> Emit<'e> {
                     match s {
                         Src::Reg(s) => self.a.mov_rr(d, s),
                         Src::Slot(off) => self.a.load(d, RSP, off),
+                        Src::Xmm(x) => self.a.movq_rx(d, x),
                         Src::Imm(c) => self.a.mov_ri(d, c),
                     }
                 }
@@ -1319,6 +1381,7 @@ impl<'e> Emit<'e> {
                     let off = self.slot(s);
                     self.a.store(RSP, off, ARG_REGS[k]);
                 }
+                Loc::Xmm(x) => self.a.movq_xr(x, ARG_REGS[k]),
                 Loc::None => {}
             }
         }
@@ -1332,6 +1395,7 @@ impl<'e> Emit<'e> {
                     self.a.load(S0, RSP, from);
                     self.a.store(RSP, off, S0);
                 }
+                Loc::Xmm(x) => self.a.load_x(x, RSP, None, from),
                 Loc::None => {}
             }
         }
@@ -1373,6 +1437,15 @@ impl<'e> Emit<'e> {
             let mut k = 0;
             while k < b.insts.len() {
                 let inst = &b.insts[k];
+                if let (Inst::Bin(BinOp::FSet(cc), t, x, y), Some(Inst::Br(test @ (Cc::Ne | Cc::Eq), Val::V(u), Val::I(0), yes, no))) = (inst, b.insts.get(k + 1)) {
+                    if t == u && self.nuse[*t as usize] == 1 && !matches!(cc, FCc::Eq | FCc::Ne) {
+                        let (yes, no) = if *test == Cc::Ne { (*yes, *no) } else { (*no, *yes) };
+                        self.float_branch(*cc, *x, *y, yes, no, next);
+                        k += 2;
+                        index += 2;
+                        continue;
+                    }
+                }
                 match inst {
                     Inst::Load(t, m, Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj) if k + 1 < b.insts.len() && self.fusable(*t, m, &b.insts[k + 1]) => self.pending = Some((*t, *m)),
                     _ => self.inst(inst, regalloc::pos_of(index), next),
@@ -1490,6 +1563,10 @@ impl<'e> Emit<'e> {
         match inst {
             Inst::Mov(d, v) => match (self.loc(*d), *v) {
                 (Loc::Reg(r), v) => self.into(r, v),
+                (Loc::Xmm(x), v) => {
+                    let from = self.src_x(v, x);
+                    self.a.movaps(x, from);
+                }
                 (Loc::Stack(s), Val::I(c)) if fits32(c) => {
                     let off = self.slot(s);
                     self.a.rm(true, &[0xC7], 0, RSP, None, off);
@@ -1503,6 +1580,38 @@ impl<'e> Emit<'e> {
                 (Loc::None, _) => {}
             },
             Inst::Bin(op, d, a, b) => self.bin(*op, *d, *a, *b),
+            Inst::Un(UnOp::I2F, d, a) => {
+                let ra = self.src(*a, S0);
+                let x = self.dreg_x(*d);
+                // The conversion keeps the upper half of its target: clear it first, so that
+                // it does not wait for whatever was there.
+                self.a.rr(false, &[0x0F, 0x57], x, x);
+                self.a.b(0xF2);
+                self.a.rr(true, &[0x0F, 0x2A], x, ra);
+                self.fin_x(*d, x);
+            }
+            Inst::Un(UnOp::F2I, d, a) => {
+                let x = self.src_x(*a, 0);
+                let rd = self.dreg(*d, S0);
+                self.a.b(0xF2);
+                self.a.rr(true, &[0x0F, 0x2C], rd, x);
+                self.fin(*d, rd);
+            }
+            Inst::Un(UnOp::Sqrt, d, a) => {
+                let y = self.src_x(*a, 0);
+                let x = self.dreg_x(*d);
+                self.a.sse(0xF2, 0x51, x, y);
+                self.fin_x(*d, x);
+            }
+            Inst::Un(UnOp::FNeg, d, a) if matches!(self.loc(*d), Loc::Xmm(_)) => {
+                // Flip the sign bit.
+                let y = self.src_x(*a, 0);
+                let x = self.dreg_x(*d);
+                self.a.mov_ri(S1, i64::MIN);
+                self.a.movq_xr(1, S1);
+                self.a.movaps(x, y);
+                self.a.rr(false, &[0x0F, 0x57], x, 1);
+            }
             Inst::Un(op, d, a) => {
                 let ra = self.src(*a, S0);
                 let rd = self.dreg(*d, S0);
@@ -1521,27 +1630,17 @@ impl<'e> Emit<'e> {
                         self.a.mov_rr(rd, ra);
                         self.a.alu(0x31, rd, S1);
                     }
-                    UnOp::I2F => {
-                        self.a.b(0xF2);
-                        self.a.rr(true, &[0x0F, 0x2A], 0, ra);
-                        self.a.movq_rx(rd, 0);
-                    }
-                    UnOp::F2I => {
-                        self.a.movq_xr(0, ra);
-                        self.a.b(0xF2);
-                        self.a.rr(true, &[0x0F, 0x2C], rd, 0);
-                    }
-                    UnOp::Sqrt => {
-                        self.a.movq_xr(0, ra);
-                        self.a.sse(0xF2, 0x51, 0, 0);
-                        self.a.movq_rx(rd, 0);
-                    }
+                    UnOp::I2F | UnOp::F2I | UnOp::Sqrt => unreachable!(),
                     UnOp::Sext32 => self.a.rr(true, &[0x63], rd, ra),
                 }
                 self.fin(*d, rd);
             }
             Inst::Load(d, m, sz) => {
                 let (base, idx, disp) = self.mem(m);
+                if let (Loc::Xmm(x), Sz::Q8) = (self.loc(*d), sz) {
+                    self.a.load_x(x, base, idx, disp);
+                    return;
+                }
                 let rd = self.dreg(*d, S0);
                 match sz {
                     Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj => self.a.rm(true, &[0x8B], rd, base, idx, disp),
@@ -1563,6 +1662,12 @@ impl<'e> Emit<'e> {
                     _ => None,
                 };
                 let (mut base, mut idx, mut disp) = self.mem(m);
+                if let (Val::V(x), Sz::Q8 | Sz::Obj) = (v, sz) {
+                    if let Loc::Xmm(x) = self.loc(*x) {
+                        self.a.store_x(x, base, idx, disp);
+                        return;
+                    }
+                }
                 let reg = if home.is_some() {
                     home
                 } else if imm.is_some() {
@@ -1674,6 +1779,7 @@ impl<'e> Emit<'e> {
                             let off = self.slot(s);
                             self.a.store(RSP, off, r);
                         }
+                        Loc::Xmm(x) => self.a.movq_xr(x, r),
                         Loc::None => {}
                     }
                 }
@@ -1745,6 +1851,23 @@ impl<'e> Emit<'e> {
                 }
                 self.pmove(m);
                 self.epilogue();
+            }
+        }
+    }
+
+    /// Compares two floats and jumps. `ja` and `jae` are not taken when either is NaN, and
+    /// their opposites are, so a comparison with NaN is false both ways round.
+    fn float_branch(&mut self, cc: FCc, a: Val, b: Val, yes: usize, no: usize, next: usize) {
+        let (xa, xb) = (self.src_x(a, 0), self.src_x(b, 1));
+        let (x, y) = if matches!(cc, FCc::Lt | FCc::Le) { (xb, xa) } else { (xa, xb) };
+        let cc = if matches!(cc, FCc::Lt | FCc::Gt) { Cc::Ugt } else { Cc::Uge };
+        self.a.sse(0x66, 0x2E, x, y);
+        if yes == next {
+            self.a.jcc(cc.negate(), self.blocks[no]);
+        } else {
+            self.a.jcc(cc, self.blocks[yes]);
+            if no != next {
+                self.a.jmp(self.blocks[no]);
             }
         }
     }
@@ -1984,27 +2107,42 @@ impl<'e> Emit<'e> {
                 self.a.rr8(&[0x0F, 0xB6], rd, rd);
                 self.fin(d, rd);
             }
-            BinOp::FAdd | BinOp::FSub | BinOp::FMul | BinOp::FDiv | BinOp::FSet(_) => {
-                // Floats travel as bit patterns; compute in xmm0 (left) and xmm1 (right).
-                let ra = self.src(a, S0);
-                self.a.movq_xr(0, ra);
-                let rb = self.src(b, S1);
-                self.a.movq_xr(1, rb);
+            BinOp::FAdd | BinOp::FSub | BinOp::FMul | BinOp::FDiv => {
+                let (xa, xb) = (self.src_x(a, 0), self.src_x(b, 1));
+                let xd = self.dreg_x(d);
+                let code = match op {
+                    BinOp::FAdd => 0x58,
+                    BinOp::FSub => 0x5C,
+                    BinOp::FMul => 0x59,
+                    _ => 0x5E,
+                };
+                if xd == xb && xd != xa {
+                    if matches!(op, BinOp::FAdd | BinOp::FMul) {
+                        self.a.sse(0xF2, code, xd, xa);
+                    } else {
+                        self.a.movaps(0, xa);
+                        self.a.sse(0xF2, code, 0, xb);
+                        self.a.movaps(xd, 0);
+                    }
+                } else {
+                    self.a.movaps(xd, xa);
+                    self.a.sse(0xF2, code, xd, xb);
+                }
+                self.fin_x(d, xd);
+            }
+            BinOp::FSet(_) => {
+                let (xa, xb) = (self.src_x(a, 0), self.src_x(b, 1));
                 let rd = self.dreg(d, S0);
                 match op {
-                    BinOp::FAdd => self.a.sse(0xF2, 0x58, 0, 1),
-                    BinOp::FSub => self.a.sse(0xF2, 0x5C, 0, 1),
-                    BinOp::FMul => self.a.sse(0xF2, 0x59, 0, 1),
-                    BinOp::FDiv => self.a.sse(0xF2, 0x5E, 0, 1),
                     BinOp::FSet(cc) => {
                         // Comparisons are false when either side is NaN, except `!=`.
                         let (x, y, set, parity) = match cc {
-                            FCc::Lt => (1, 0, 0x97, None),
-                            FCc::Le => (1, 0, 0x93, None),
-                            FCc::Gt => (0, 1, 0x97, None),
-                            FCc::Ge => (0, 1, 0x93, None),
-                            FCc::Eq => (0, 1, 0x94, Some((0x9B, 0x20))),
-                            FCc::Ne => (0, 1, 0x95, Some((0x9A, 0x08))),
+                            FCc::Lt => (xb, xa, 0x97, None),
+                            FCc::Le => (xb, xa, 0x93, None),
+                            FCc::Gt => (xa, xb, 0x97, None),
+                            FCc::Ge => (xa, xb, 0x93, None),
+                            FCc::Eq => (xa, xb, 0x94, Some((0x9B, 0x20))),
+                            FCc::Ne => (xa, xb, 0x95, Some((0x9A, 0x08))),
                         };
                         self.a.sse(0x66, 0x2E, x, y);
                         self.a.rr8(&[0x0F, set], 0, S0);
@@ -2018,8 +2156,6 @@ impl<'e> Emit<'e> {
                     }
                     _ => unreachable!(),
                 }
-                self.a.movq_rx(rd, 0);
-                self.fin(d, rd);
             }
         }
     }

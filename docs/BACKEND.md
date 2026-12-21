@@ -142,6 +142,8 @@ Intervals are visited in order of start (linear scan, after Poletto and Sarkar):
 
 A `Release` is not a call for the allocator. Its common path is a decrement and a branch that is not taken; see below.
 
+**Float registers.** Results and operands of float operations, and their copies, get a home among xmm2 to xmm15 when they are not live across a call or a system call; xmm0 and xmm1 are scratch registers. Lychee code keeps no xmm register across a call, so there is nothing to save. A release does not count as a call: its slow path runs `__free`, which has no float code and must stay that way. Any instruction may read or write such a value, through a scratch register as for one on the stack, so floats still travel to calls and into objects as bit patterns.
+
 ## The emitter (`src/x64.rs`)
 
 One emitter serves both systems. Only the file writers and the system layer of the standard library differ.

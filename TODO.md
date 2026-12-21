@@ -91,7 +91,7 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 
 **Why:** this is most of the remaining gap on `numbers`.
 
-**Done so far** (after 0.11): division and remainder by a power of two of a value the range pass shows is never negative are one shift and one mask (a loop of `i % 8` and `i / 16` went from 399 to 145 ms). Division by other constants was already a multiplication. After 0.12: lengths and element addresses, multiplications and float operations that do not change leave the loop (`opt::hoist`), and values at hand are reused (`opt::reuse`). Still missing: checked operations such as `i * n` in the inner loop of a matrix product, running sums in place of `k * n`, and unrolling. Floats live in integer registers between operations, which costs more than all of these in float loops (item 18.1).
+**Done so far** (after 0.11): division and remainder by a power of two of a value the range pass shows is never negative are one shift and one mask (a loop of `i % 8` and `i / 16` went from 399 to 145 ms). Division by other constants was already a multiplication. After 0.12: lengths and element addresses, multiplications and float operations that do not change leave the loop (`opt::hoist`), and values at hand are reused (`opt::reuse`). Still missing: checked operations such as `i * n` in the inner loop of a matrix product, running sums in place of `k * n`, and unrolling.
 
 ### 2.2 Bounds check removal (P1, M)
 
@@ -743,6 +743,8 @@ The fewer tokens it takes to get started, the better the session cost in item 1.
 - Inline `sqrt`, `abs`, `floor`, `min` and `max` as single instructions.
 - An opt-in "fast math" block that allows reordering of float operations (which changes the last digits of results), so sums and dot products can be vectorized.
 - Vectorized `sin`, `cos`, `exp` and `log` with known error bounds, written in Lychee.
+
+**Progress** (after 0.12): floats live in xmm registers unless they are live across a call, `sqrt` is one instruction, and comparisons branch directly. `docs/bench/floats.lych` takes 1.3 times the time of Rust; it was 3.8. Still missing: FMA, `floor` and the others as instructions, float registers that survive calls, constants kept in registers inside loops, and everything vectorized.
 
 ### 18.2 Vectors and matrices (P1, L)
 

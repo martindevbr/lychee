@@ -5,7 +5,7 @@
 //! its whole life: a machine register or a stack slot. Values that are live across
 //! a call can only use callee-saved registers; the others prefer caller-saved ones.
 
-use crate::ir::{BinOp, Callee, Func, Inst, Val, V};
+use crate::ir::{BinOp, Callee, Func, Inst, UnOp, Val, V};
 
 pub const RAX: u8 = 0;
 pub const RCX: u8 = 1;
@@ -49,6 +49,9 @@ pub enum Loc {
     Reg(u8),
     /// Index of an 8-byte slot in the frame.
     Stack(u32),
+    /// A float register. Only for values that take part in float arithmetic and are not live
+    /// across a call, since calls may change all of them.
+    Xmm(u8),
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -86,6 +89,49 @@ pub fn clobbers(i: &Inst) -> u16 {
         Inst::Syscall(..) => bits(&[RAX, RCX, RDX, RSI, RDI, R8, R9, R10, R11]),
         _ => 0,
     }
+}
+
+/// Float registers for values. xmm0 and xmm1 are scratch registers of the emitter.
+const XMMS: u16 = !0b11;
+
+/// Values worth a float register: results and operands of float operations, and copies.
+fn floats(f: &Func) -> Vec<bool> {
+    let mut fl = vec![false; f.nv as usize];
+    let mut copies = Vec::new();
+    for i in f.blocks.iter().flat_map(|b| &b.insts) {
+        let mut mark = |v: &Val| {
+            if let Val::V(x) = v {
+                fl[*x as usize] = true;
+            }
+        };
+        match i {
+            Inst::Bin(BinOp::FAdd | BinOp::FSub | BinOp::FMul | BinOp::FDiv, d, a, b) => {
+                mark(&Val::V(*d));
+                mark(a);
+                mark(b);
+            }
+            Inst::Bin(BinOp::FSet(_), _, a, b) => {
+                mark(a);
+                mark(b);
+            }
+            Inst::Un(UnOp::I2F, d, _) => mark(&Val::V(*d)),
+            Inst::Un(UnOp::F2I, _, a) => mark(a),
+            Inst::Un(UnOp::Sqrt | UnOp::FNeg, d, a) => {
+                mark(&Val::V(*d));
+                mark(a);
+            }
+            Inst::Mov(d, Val::V(s)) => copies.push((*d as usize, *s as usize)),
+            _ => {}
+        }
+    }
+    for _ in 0..2 {
+        for (d, s) in &copies {
+            let either = fl[*d] || fl[*s];
+            fl[*d] = either;
+            fl[*s] = either;
+        }
+    }
+    fl
 }
 
 struct Bits {
@@ -274,6 +320,9 @@ pub fn allocate(f: &Func) -> Alloc {
     }
 
     let mut loc = vec![Loc::None; nv];
+    let fl = floats(f);
+    let mut free_x = XMMS;
+    let mut active_x: Vec<(u32, u8)> = Vec::new();
     let mut active: Vec<Interval> = Vec::new();
     let mut reg_of = vec![0u8; nv];
     let mut free = ALLOCATABLE;
@@ -299,6 +348,26 @@ pub fn allocate(f: &Func) -> Alloc {
                 true
             }
         });
+        // Only calls and system calls change r10: a value live across one stays out.
+        if fl[v] && avoid[v] >> R10 & 1 == 0 {
+            active_x.retain(|(end, x)| {
+                if *end < iv.start {
+                    free_x |= 1 << x;
+                }
+                *end >= iv.start
+            });
+            if free_x != 0 {
+                let near = hint_v[v].and_then(|u| match loc[u as usize] {
+                    Loc::Xmm(x) if free_x >> x & 1 != 0 => Some(x),
+                    _ => None,
+                });
+                let x = near.unwrap_or(free_x.trailing_zeros() as u8);
+                loc[v] = Loc::Xmm(x);
+                free_x &= !(1 << x);
+                active_x.push((iv.end, x));
+                continue;
+            }
+        }
         let allowed = free & !avoid[v];
         let mut pick = None;
         if allowed != 0 {

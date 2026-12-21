@@ -271,6 +271,8 @@ How the numbers were taken, on 20 December 2026:
 
 A second Windows set was taken on 21 December 2026 on a desktop, AMD Ryzen 5 5600GT (6 cores, 12 threads), with Lychee 0.12, Rust 1.99, OpenJDK 21, Node and CPython, 11 runs each: [docs/bench/results/windows-desktop-ryzen5-5600gt.json](bench/results/windows-desktop-ryzen5-5600gt.json). Lychee was the fastest in `trees` (60 ms against 123 ms for JavaScript and 261 ms for Rust) and `words` (98 ms against 185 ms for Rust), second to Rust in `numbers` (135 ms against 118 ms) and `pipeline` (132 ms against 65 ms), and within 2% of Rust on the primes with 1 to 12 threads.
 
+Float arithmetic has its own program, [floats.lych](bench/floats.lych) and [floats.rs](bench/floats.rs): five bodies under gravity, the Mandelbrot set and a matrix product, with the same printed results. On the same desktop, medians of 21 runs on one core: 177 ms in Lychee and 134 ms in Rust, 1.3 times. Before floats had registers of their own it took 511 ms. It is written in these two languages only, so it is not in the chart.
+
 The spread between runs was wide on this laptop (the best run was often 10 to 20% under the median), so read differences under about 10% as ties. The Windows start-up times in particular varied from 8 to over 40 ms between runs.
 
 ## HTTP client
