@@ -31,6 +31,8 @@
 //   overflow  kind 3, data length u16 at 2, next page u32 at 4, data from 8 (4088 bytes)
 //   free      kind 4, next free page u32 at 4
 
+import "std/json"
+
 const __DB_FRAMES = 4095
 const __DB_NODES = 1024
 const __DB_MAX_KEY = 1000
@@ -1333,9 +1335,14 @@ fn __db_get_row(db Db, table str, id int) ?map[str]str {
 
 // ---- public: tables ----
 
-// Adds a row to a table and returns its id: 1, 2, 3... in order. The id is also set as
-// row["id"]; an "id" given in the row is replaced.
-fn db_insert(db Db, table str, row map[str]str) !int {
+// Adds a row to a table and returns its id: 1, 2, 3... in order. The row is a map[str]str,
+// or a struct whose fields are int, float, bool, byte, str or ?str (none leaves the field
+// out). The id is also set as row["id"]; an "id" given in the row is replaced.
+fn db_insert[T](db Db, table str, row T) !int {
+	return __db_insert(db, table, __db_row(row))
+}
+
+fn __db_insert(db Db, table str, row map[str]str) !int {
 	__db_name("table", table)?
 	__db_begin(db)
 	sk := "mseq\x00${table}"
@@ -1354,8 +1361,12 @@ fn db_row(db Db, table str, id int) ?map[str]str {
 }
 
 // Sets the given fields of a row and keeps the others. Returns false when there is no
-// row with this id.
-fn db_update(db Db, table str, id int, changes map[str]str) !bool {
+// row with this id. Changes are a map[str]str or a struct, as for db_insert.
+fn db_update[T](db Db, table str, id int, changes T) !bool {
+	return __db_update(db, table, id, __db_row(changes))
+}
+
+fn __db_update(db Db, table str, id int, changes map[str]str) !bool {
 	__db_begin(db)
 	found := false
 	if row := __db_get_row(db, table, id) {
@@ -1711,6 +1722,61 @@ fn __db_quote(buf []byte, s str) {
 		}
 	}
 	append(buf, '"')
+}
+
+// The rows of a query as structs: `posts := db_select_as[Post](db, q)?`. Fields are read
+// from the row fields of the same name; numbers and bools from their text. Fields the
+// row does not have are zero.
+fn db_select_as[T](db Db, q Query) ![]T {
+	out := make([]T, 0)
+	for row in db_select(db, q) { append(out, __db_struct[T](row)?) }
+	return out
+}
+
+// The row with this id as a struct, or none.
+fn db_row_as[T](db Db, table str, id int) !?T {
+	if row := db_row(db, table, id) {
+		v := __db_struct[T](row)?
+		return v
+	}
+	return none
+}
+
+// The fields of a struct as a row: strings as they are, numbers and bools as JSON writes
+// them, and none left out.
+fn __db_row_of[T](v T) map[str]str {
+	row := make(map[str]str)
+	r := JsonReader{text: json_encode(v), at: 1}
+	if __json_empty(r, '}') { return row }
+	while true {
+		__json_key(r) catch e { break }
+		k := __json_key_text(r)
+		c := __json_peek(r)
+		if c == '"' {
+			row[k] = __json_string(r) or ""
+		} else {
+			at := r.at
+			__json_skip(r) catch e { break }
+			if c != 'n' { row[k] = r.text[at..r.at] }
+		}
+		if !(__json_next(r, '}') or false) { break }
+	}
+	return row
+}
+
+fn __db_from_row[T](row map[str]str) !T {
+	buf := make([]byte, 0)
+	append(buf, '{')
+	first := true
+	for k, v in row {
+		if !first { append(buf, ',') }
+		first = false
+		__json_quote(buf, k)
+		append(buf, ':')
+		__json_quote(buf, v)
+	}
+	append(buf, '}')
+	return __json_decode_loose[T](__as_str(buf))
 }
 
 // Rows as a JSON array of objects. Every value is a JSON string, the id too.

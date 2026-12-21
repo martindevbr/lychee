@@ -2613,7 +2613,7 @@ impl Checker {
                 self.fok = true;
                 self.expect = expect;
                 let t = self.expr(&mut inner);
-                if matches!(t, Type::Opt(_)) {
+                if matches!(t, Type::Opt(_)) && !self.is_fallible_call(&inner) {
                     self.error(pos, "E020", "'?' is for errors, and this value is an optional", "unwrap it with `if v := value { ... }` or `value or default`");
                 } else if t != Type::Err && !self.is_fallible_call(&inner) {
                     self.error(pos, "E020", "'?' applies only to a call of a fallible function", "remove the '?'");
@@ -3127,6 +3127,19 @@ impl Checker {
             let defs = Expr::typed(EK::Str(self.defs().into_bytes()), pos, Type::Str);
             return (EK::Call("__list_has".into(), vec![xs, v, d, defs]), Type::Bool);
         }
+        // A database row from a struct of plain fields, or from a map[str]str as it is.
+        if name == "__db_row" && args.len() == 1 && self.is_trusted(pos) {
+            let t = args[0].ty.clone();
+            if t.has_err() || !self.db_flat(&t, pos) {
+                return bad;
+            }
+            let a = args.pop().unwrap();
+            if matches!(&t, Type::Map(..)) {
+                return (a.kind, t);
+            }
+            let f = self.db_generic("__db_row_of", &t, pos);
+            return (EK::Call(f, vec![a]), Type::Map(Box::new(Type::Str), Box::new(Type::Str)));
+        }
         if name == "__json_enc" && args.len() == 2 && self.is_trusted(pos) {
             let t = args[1].ty.clone();
             if t.has_err() || !self.json_check(&t, pos) {
@@ -3457,6 +3470,21 @@ impl Checker {
             let f = self.json_fn(&t, true, pos);
             return (EK::Call(f, args), t);
         }
+        if name == "__db_struct" && targs.len() == 1 && self.is_trusted(pos) {
+            for a in args.iter_mut() {
+                self.expr(a);
+            }
+            let t = targs[0].clone();
+            if let Type::Map(..) = t {
+                self.error(pos, "E012", format!("rows read as {} need no conversion", t.show()), "use db_select or db_row, which give map[str]str rows");
+                return bad;
+            }
+            if t.has_err() || !self.db_flat(&t, pos) {
+                return bad;
+            }
+            let f = self.db_generic("__db_from_row", &t, pos);
+            return (EK::Call(f, args), t);
+        }
         let rname = self.resolve(&name, pos);
         if self.var_type(&name).is_some() || !self.gfuncs.contains_key(&rname) {
             if self.var_type(&name).is_none() && !self.sigs.contains_key(&rname) && !BUILTINS.contains(&name.as_str()) {
@@ -3490,6 +3518,38 @@ impl Checker {
             }
         }
         self.generic_call(&rname, args, deferred, pos, fok, expect, targs)
+    }
+
+    /// Reports a type that cannot be a database row: rows are map[str]str, or structs whose
+    /// fields are int, float, bool, byte, str or ?str.
+    fn db_flat(&mut self, t: &Type, pos: Pos) -> bool {
+        let plain = |t: &Type| matches!(t, Type::Int | Type::Float | Type::Bool | Type::Byte | Type::Str | Type::Err) || *t == Type::Opt(Box::new(Type::Str));
+        let fix = "store a list or a nested value as text in a str field, for example with json_encode";
+        match t {
+            Type::Map(k, v) if **k == Type::Str && **v == Type::Str => true,
+            Type::Struct(n) if self.structs.contains_key(n) => {
+                let fs = self.structs[n].clone();
+                for (f, ft) in &fs {
+                    if !plain(ft) {
+                        self.error(pos, "E012", format!("database rows hold int, float, bool, byte, str and ?str fields: field '{}' of {} is {}", f, n, ft.show()), fix);
+                        return false;
+                    }
+                }
+                true
+            }
+            _ => {
+                self.error(pos, "E012", format!("a database row is a struct or a map[str]str, not {}", t.show()), "pass a struct, or a map[str]str such as db_fields([\"name\", value])");
+                false
+            }
+        }
+    }
+
+    fn db_generic(&mut self, gname: &str, t: &Type, pos: Pos) -> String {
+        let g = self.gfuncs[gname].clone();
+        let tenv: HashMap<String, Type> = [(g.tparams[0].clone(), t.clone())].into_iter().collect();
+        let row = Type::Map(Box::new(Type::Str), Box::new(Type::Str));
+        let (ptys, ret) = if gname == "__db_row_of" { (vec![t.clone()], row) } else { (vec![row], t.clone()) };
+        self.instance(gname, &g, tenv, &ptys, &ret, vec![None], pos)
     }
 
     /// Reports a type that JSON cannot hold, once per type. True when `t` converts.
