@@ -591,6 +591,11 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
         if short.iter().any(|s| *s) {
             (asm, depth) = Emit::new(&mut g, &cx.statics, f, &al, short).run();
         }
+        // A function can end with a call that never returns, the report of an error. Its return
+        // address must still lie inside the function, or the stack trace takes it for the next.
+        if asm.sites.iter().any(|s| s.0 as usize == asm.code.len()) {
+            asm.b(0xCC);
+        }
         g.frames.push(Frame { func: i, start: g.code.len(), end: g.code.len() + asm.code.len(), depth, sites: std::mem::take(&mut asm.sites), bounds: std::mem::take(&mut asm.bounds) });
         asm.resolve();
         if wanted(&f.name) {
