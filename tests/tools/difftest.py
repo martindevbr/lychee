@@ -667,7 +667,30 @@ FLOAT_RE = re.compile(r"[+-]?((\d+\.?\d*|\.\d+)([eE][+-]?\d+)?|inf|nan)\Z")
 INT_RE = re.compile(r"-?\d+\Z")
 
 
+def moderate(rng):
+    """Numbers of ordinary size, where the fast paths of str and parse_float work: floats
+    from 2^-9 to 2^56 in full, halfway points cut to 17 or 18 digits, long whole numbers
+    with a small power of ten."""
+    r = rng.random()
+    x = from_bits((rng.randint(1023 - 9, 1023 + 56) << 52) | rng.getrandbits(52))
+    if r < 0.4:
+        return repr(x)
+    if r < 0.5:
+        return repr(float(rng.randint(10**14, 2**54)))
+    if r < 0.8:
+        mid = (Decimal(x) + Decimal(math.nextafter(x, math.inf))) / 2
+        nd = rng.choice([16, 17, 18, 19])
+        q = Decimal(1).scaleb(mid.adjusted() - nd + 1)
+        return format(mid.quantize(q, rounding=rng.choice(["ROUND_DOWN", "ROUND_UP", "ROUND_HALF_EVEN"])), rng.choice(["e", "f"]))
+    m = rng.randint(1, 10**rng.choice([16, 17, 18]))
+    if rng.random() < 0.3:
+        m = (2**53 + rng.randint(0, 2000)) * rng.choice([1, 5, 10, 25, 125])
+    return "%de%d" % (m, rng.randint(-25, 25))
+
+
 def hard_decimal(rng):
+    if rng.random() < 0.35:
+        return moderate(rng)
     r = rng.random()
     if r < 0.2:
         # The exact halfway point between two neighbouring floats, and its neighbours.
