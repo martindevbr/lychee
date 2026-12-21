@@ -2,7 +2,7 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `Cargo.toml`.
 
-## 0.11.0 (2026-12-21)
+## 0.12.0 (2026-12-21)
 
 - Numbers were checked against Python on 400,000 random cases (`tests/tools/difftest.py`) and the differences fixed. `str(x)` of a float is now the shortest text that reads back as the same float (`0.1 + 0.2` prints `0.30000000000000004`; it was six decimals), `parse_float` gives the nearest float and accepts `1e+5`, `inf` and `nan`, and `fmt(x, d)` rounds the exact value, a tie going away from zero. `round` also sends a half away from zero: `round(-2.5)` is -3, it was -2. The smallest int divided by -1 stops the program instead of wrapping. `docs/REFERENCE.md` has a Numbers section with every rule.
 - std/math is rewritten on the fdlibm methods: every function is within 1 unit in the last place of the exact result (2 for `sinh` and `tanh`), measured against mpmath by `tests/tools/math_accuracy.py`, and 2 to 3 times faster. `sin`, `cos` and `tan` are right for any size of argument. New: `expm1 log2 asin acos sinh cosh tanh hypot cbrt is_nan is_inf float_bits float_from_bits`, and for whole numbers `lcm mod ipow isqrt mul_mod pow_mod inv_mod is_prime choose`.
@@ -13,6 +13,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 - std/regex is about 3 times faster and skips to the bytes a match can start with; `hex_encode`, `base64_encode` and their decoders are 5 to 9 times faster, `date_iso` 3 times, RSA-2048 verification 3 times, `db_count` up to 20 times. `tests/tools/regex_linear.py` shows the time of one search growing in line with the text on patterns such as `(a*)*b` and `(a|aa)+$`.
 - The compiler divides a value that is never negative by a power of two with one shift, and takes its remainder with one mask.
 - Accepted now: `xs[f(a)] = xs[g(b)] + 1`, `m[parse_int(k) or 0]`, `9_223_372_036_854_775_807`. Clearer messages for `a, b = b, a`, a return type `(int, int)`, `~x`, and a math or heap function used without its import.
+
+## 0.11.0 (2026-12-21)
 
 - Windows: a second stack overflow in an `http_serve` handler on the same worker could end the server process. After a recovered overflow the stack is reset as the C runtime's `_resetstkoflw` does, so every later overflow has the room of the first one. Building the trace of a stack overflow takes about 15 ms instead of about 100 ms.
 - The HTTP client gives a kept connection the time limit of the request that uses it, not the one it was opened with, and no longer sends a request again after its time limit ran out.

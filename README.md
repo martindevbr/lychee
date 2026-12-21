@@ -36,7 +36,7 @@ fn main() ! {
 }
 ```
 
-> **Status: version 0.11, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is faster than Rust on some programs and slower on others, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
+> **Status: version 0.12, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is faster than Rust on some programs and slower on others, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
 
 ## Install
 
@@ -65,7 +65,7 @@ lychee run main.lych
 
 ## Scoreboard
 
-Where Lychee stands against other languages, updated at each version. This table is for version 0.11. Every number is measured with files in this repository; the sections under [Measurements](#measurements) explain each one and its limits.
+Where Lychee stands against other languages, updated at each version. This table is for version 0.12. Every number is measured with files in this repository; the sections under [Measurements](#measurements) explain each one and its limits.
 
 | Measure | Lychee | Python | Rust | Verdict |
 |---|---|---|---|---|
