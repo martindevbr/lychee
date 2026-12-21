@@ -562,6 +562,16 @@ impl Parser {
         let kind = if self.eat_kw("if") {
             self.if_stmt()?
         } else if self.eat_kw("while") {
+            // `while x := maybe { }` is `while true { if x := maybe { } else { break } }`.
+            if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Sym(":=")) {
+                let n = self.ident()?;
+                self.next();
+                let c = self.cond()?;
+                let body = self.block()?;
+                let stop = vec![Stmt { kind: SK::Break, pos }];
+                let get = Stmt { kind: SK::IfLet(n, 0, c, body, stop), pos };
+                return Ok(Stmt { kind: SK::While(Expr::new(EK::Bool(true), pos), vec![get]), pos });
+            }
             let c = self.cond()?;
             SK::While(c, self.block()?)
         } else if self.eat_kw("for") {

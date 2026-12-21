@@ -254,8 +254,9 @@ fn px_stmt_text(pr PxPr, k PxSk) {
 		}
 		StExpr(e) { px_expr_text(pr, e) }
 		StIf(bind, c, then, els) { px_if_text(pr, bind, c, then, els) }
-		StWhile(c, body) {
+		StWhile(bind, c, body) {
 			push(pr.buf, "while ")
+			if bind != "" { px_w(pr, "${bind} := ") }
 			px_expr_text(pr, c)
 			push(pr.buf, " ")
 			px_block_text(pr, body)

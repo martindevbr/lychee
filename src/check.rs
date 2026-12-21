@@ -63,6 +63,8 @@ const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__add
 
 pub struct Checker {
     pub diags: Vec<Diag>,
+    /// Functions such as `fn usage() { eprintln("usage: ..."); exit(2) }`: a call never returns.
+    nevers: HashSet<String>,
     sigs: HashMap<String, Sig>,
     structs: HashMap<String, Vec<(String, Type)>>,
     enums: HashMap<String, Vec<(String, Vec<Type>)>>,
@@ -290,6 +292,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
         type_files: HashMap::new(),
         qualified: false,
         via_method: false,
+        nevers: HashSet::new(),
     };
     // Names of the standard library, and the file of every type.
     for f in &prog.funcs {
@@ -454,6 +457,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
             c.gfuncs.insert(f.name.clone(), f.clone());
         }
     }
+    c.find_nevers(&prog.funcs);
     // The language server sees the functions as written: generic ones keep their place and
     // the notes of their first instance, and lifted literals are numbered past the end.
     let recording = c.rec.is_some();
@@ -578,17 +582,28 @@ fn assigns(body: &[Stmt], name: &str) -> bool {
     })
 }
 
-/// True when control never continues past the end of the block.
-pub fn diverges(body: &[Stmt]) -> bool {
+/// True when control never continues past the end of the block. `nevers` holds the program's own
+/// functions that always end in `exit`.
+fn diverges(body: &[Stmt], nevers: &HashSet<String>) -> bool {
     match body.last().map(|s| &s.kind) {
         Some(SK::Return(_)) | Some(SK::Fail(_)) | Some(SK::Break) | Some(SK::Continue) => true,
-        Some(SK::If(_, a, b)) | Some(SK::IfLet(_, _, _, a, b)) => !b.is_empty() && diverges(a) && diverges(b),
-        Some(SK::Expr(e)) => matches!(&e.kind, EK::Call(n, _) if n == "exit" || n == "__trap" || n == "ExitProcess"),
+        Some(SK::If(_, a, b)) | Some(SK::IfLet(_, _, _, a, b)) => !b.is_empty() && diverges(a, nevers) && diverges(b, nevers),
+        Some(SK::Expr(e)) => matches!(&e.kind, EK::Call(n, _) if n == "exit" || n == "__trap" || n == "ExitProcess" || nevers.contains(n)),
         Some(SK::While(c, b)) => matches!(c.kind, EK::Bool(true)) && !has_break(b),
         // Without `else` the checker has already required every variant.
-        Some(SK::Match(_, arms, els, _)) => arms.iter().all(|a| diverges(&a.body)) && els.as_ref().map_or(true, |b| diverges(b)),
+        Some(SK::Match(_, arms, els, _)) => arms.iter().all(|a| diverges(&a.body, nevers)) && els.as_ref().map_or(true, |b| diverges(b, nevers)),
         _ => false,
     }
+}
+
+fn has_return(body: &[Stmt]) -> bool {
+    body.iter().any(|s| match &s.kind {
+        SK::Return(_) => true,
+        SK::If(_, a, b) | SK::IfLet(_, _, _, a, b) => has_return(a) || has_return(b),
+        SK::While(_, b) | SK::ForRange(_, _, _, _, _, b) | SK::ForEach(_, _, _, _, b) => has_return(b),
+        SK::Match(_, arms, els, _) => arms.iter().any(|a| has_return(&a.body)) || els.as_ref().map_or(false, |b| has_return(b)),
+        _ => false,
+    })
 }
 
 fn has_break(body: &[Stmt]) -> bool {
@@ -808,6 +823,29 @@ fn int(v: i64, pos: Pos) -> Expr {
 }
 
 impl Checker {
+    /// Collects the functions without a result whose last statement is a call of `exit`, or of
+    /// another such function, and that hold no `return`.
+    fn find_nevers(&mut self, funcs: &[Func]) {
+        loop {
+            let mut found = Vec::new();
+            for f in funcs {
+                if f.ret != Type::Void || f.fallible || f.ext.is_some() || !f.tparams.is_empty() || self.nevers.contains(&f.name) || has_return(&f.body) {
+                    continue;
+                }
+                if let Some(Expr { kind: EK::Call(n, _), pos, .. }) = f.body.last().and_then(|s| if let SK::Expr(e) = &s.kind { Some(e) } else { None }) {
+                    let to = self.resolve(n, *pos);
+                    if to == "exit" || self.nevers.contains(&to) {
+                        found.push(f.name.clone());
+                    }
+                }
+            }
+            if found.is_empty() {
+                return;
+            }
+            self.nevers.extend(found);
+        }
+    }
+
     /// Checks the body of a function: a plain one, or an instance of a generic one with its
     /// type arguments and the parameters that are bound to a known function.
     fn check_func(&mut self, f: &mut Func, tenv: HashMap<String, Type>, known: HashMap<usize, String>, depth: usize, ret_text: String) {
@@ -818,7 +856,7 @@ impl Checker {
             self.declare(name, t.clone(), f.pos);
         }
         self.block_noscope(&mut f.body);
-        if f.ret != Type::Void && !diverges(&f.body) {
+        if f.ret != Type::Void && !diverges(&f.body, &self.nevers) {
             self.error(f.pos, "E030", format!("function '{}' must return {} on every path", plain(&f.name), ret_text), "end the function with `return value` or `fail \"message\"`");
         }
         self.report_cycles();
@@ -1335,7 +1373,7 @@ impl Checker {
             self.block_noscope(&mut body);
         }
         let ret = if self.infer_ret { Type::Void } else { self.ret.clone() };
-        if ret != Type::Void && ret != Type::Err && !diverges(&body) {
+        if ret != Type::Void && ret != Type::Err && !diverges(&body, &self.nevers) {
             self.error(pos, "E030", format!("this function literal must return {} on every path", ret.show()), "end it with `return value`");
         }
         self.report_cycles();
@@ -3134,7 +3172,7 @@ impl Checker {
                     lit_to_float(v, &t);
                 }
                 let yields = matches!(body.last().map(|s| &s.kind), Some(SK::Expr(v)) if v.ty != Type::Void && self.assignable(v, &t));
-                if t != Type::Void && t != Type::Err && !discard && !yields && !diverges(&body) {
+                if t != Type::Void && t != Type::Err && !discard && !yields && !diverges(&body, &self.nevers) {
                     self.error(
                         pos,
                         "E023",

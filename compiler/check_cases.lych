@@ -317,6 +317,7 @@ fn ckt_cases() []str {
 		"fn f(x int) int { return x }\nfn main() {\n\txs := [1, 2]\n\tprintln(xs[0](3))\n\tprintln(f(1)(2))\n\tfs := [f]\n\tprintln(fs[0](), fs[0](\"a\"))\n}\n",
 		"fn f(x []float, y [][]float) { }\n\nfn main() {\n\tv := 2.5\n\tf([1, v], [[1], [2, v]])\n\tf([1, \"a\"], [[\"b\"], [2]])\n\tvar n []int = [1, v]\n\txs := [v, 1]\n\txs = [1, true]\n\tprintln(xs == [1, 2], xs == [\"a\"], n)\n}\n",
 		"fn main() {\n\tx := solve([[1.0]], [2.0])\n\ty := inverse(x)\n\tz := brentq(t => t, 0, 1)\n}\n",
+		"fn usage() {\n\teprintln(\"usage\")\n\texit(2)\n}\n\nfn stop(msg str) {\n\tprintln(msg)\n\tusage()\n}\n\nfn maybe(n int) {\n\tif n > 0 { return }\n\tusage()\n}\n\nfn number(s str) int {\n\tn := parse_int(s) catch e { stop(e) }\n\tif n > 0 { return n }\n\tstop(\"negative\")\n}\n\nfn wrong(s str) int {\n\tn := parse_int(s) catch e { maybe(1) }\n\tmaybe(n)\n}\n\nfn main() {\n\twhile x := read_line() { println(number(x), wrong(x)) }\n\twhile y := 3 { println(y) }\n}\n",
 	]
 }
 
@@ -636,6 +637,7 @@ fn ckt_expected() []str {
 		"t.lych:4:15 E012 cannot call a value of type int | fix: only functions can be called\nt.lych:5:14 E012 cannot call a value of type int | fix: only functions can be called\nt.lych:7:15 E013 this function takes 1 argument(s), got 0 | fix: its type is fn(int) int\nt.lych:7:25 E012 argument: expected int, got str | fix: convert with `parse_int(s)?`",
 		"t.lych:6:8 E012 list element: expected float, got str | fix: convert with `parse_float(s)?`\nt.lych:6:22 E012 list element: expected []str, got []float\nt.lych:6:14 E012 argument 'y' of f: expected [][]float, got [][]str\nt.lych:7:20 E012 list element: expected int, got float | fix: convert with `int(x)` (drops the fraction)\nt.lych:9:11 E012 list element: expected float, got bool\nt.lych:10:27 E012 cannot compare []float with []str | fix: both sides must have the same type",
 		"t.lych:2:7 E011 unknown function 'solve' | fix: add `import \"std/linalg\"`: a := mat([[2, 1], [1, 3]]), solve(a, b)?, matmul(a, b), inv(a)?\nt.lych:3:7 E011 unknown function 'inverse' | fix: add `import \"std/linalg\"`: a := mat([[2, 1], [1, 3]]), solve(a, b)?, matmul(a, b), inv(a)?\nt.lych:4:14 E018 cannot infer the type of parameter 't' | fix: write its type: `(t int) => ...`\nt.lych:4:7 E011 unknown function 'brentq' | fix: add `import \"std/solve\"`, which has brentq newton fsolve roots quad solve_ivp minimize minimize_scalar",
+		"t.lych:23:20 E023 this catch block must end with a value of type int, or leave with return, fail, break, continue or exit(code) | fix: for a plain fallback write `call() or default`; to keep the error text, assign it to a variable declared before the call\nt.lych:22:1 E030 function 'wrong' must return int on every path | fix: end the function with `return value` or `fail \"message\"`\nt.lych:29:2 E012 `if y := ...` needs an optional value, got int | fix: use a plain `if condition { }`",
 	]
 }
 

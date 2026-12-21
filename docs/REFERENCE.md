@@ -657,6 +657,7 @@ Indexing: `xs[i]`, `s[i]` (a byte). Assigning: `xs[i] = v`, `p.field = v`, `xs[i
 ```
 if cond { } else if other { } else { }
 while cond { }
+while x := maybe { }                until the optional is none: while line := read_line() { }
 for i in 0..n { }          // i from 0 to n-1
 for x in list { }          // each element; for a str, each byte
 for i, x in list { }       // index and element
@@ -739,8 +740,8 @@ var cur ?Node = none
 ```
 print(x) println(x)                 any value; structs, enums, lists and maps print in literal form
 len(x)                              str, list or map
-append(xs, v) []T                   always write: xs = append(xs, v)
-remove(xs, i) []T                   removes the item at index i: xs = remove(xs, i)
+append(xs, v)                       adds v at the end, in place; xs = append(xs, v) works too
+remove(xs, i)                       removes the item at index i, in place
 make([]T, n) []T                    n items set to 0 / false / none; for str, list or struct items only n = 0
 str(x) str                          text form of any value ([]byte becomes its text)
 int(x) int   byte(x) byte   float(x) float      conversions
@@ -757,7 +758,10 @@ find(s str, sub str) int            index or -1
 find_from(s str, sub str, start int) int
 starts_with(s str, p str) bool      ends_with(s str, p str) bool
 split(s str, sep str) []str         join(xs []str, sep str) str
+lines(s str) []str                  the lines of a text without \n or \r\n; a final line ending adds no empty line
 trim(s str) str   lower(s str) str   upper(s str) str
+is_digits(s str) bool               one or more characters, all of them digits
+is_digit(c byte) bool   is_letter(c byte) bool (ASCII)   is_space(c byte) bool
 replace(s str, old str, new str) str
 min(a, b)   max(a, b)   abs(a)          two ints or two floats (min and max: also two texts)
 min_of(xs) max_of(xs)               smallest and largest element of a list of ints, floats or texts; the list must not be empty
