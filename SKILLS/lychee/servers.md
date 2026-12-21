@@ -58,7 +58,7 @@ test "links" {
 }
 ```
 
-One round of real requests, in one command: `LYCHEE_HOST=127.0.0.1 lychee run main.lych & p=$!; sleep 2; curl -s -i localhost:8080/1; kill $p`. Killing `lychee run` ends the server too.
+One round of real requests, in one command: `LYCHEE_HOST=127.0.0.1 lychee run main.lych & p=$!; sleep 2; curl -s -i localhost:8080/1; kill $p`. Killing `lychee run` ends the server too. If the answers look foreign, another program has the port: take another one.
 
 ## A database behind `http_serve`
 
