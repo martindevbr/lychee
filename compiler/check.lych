@@ -555,7 +555,7 @@ fn ck_builtins() []str {
 }
 
 fn ck_intrinsics() []str {
-	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__float_bits", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__callf", "__syscall", "__wide", "__rotl32", "__wadd", "__wsub", "__wmul"]
+	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__float_bits", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__callf", "__syscall", "__wide", "__ints", "__rotl32", "__wadd", "__wsub", "__wmul"]
 }
 
 fn ck_error(c PxCk, pos int, code str, msg str, fix str) {
@@ -2908,7 +2908,7 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			return ck_bad(pos)
 		}
 		t := TY_VOID
-		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__tid" || name == "__call2" || name == "__callf" || name == "__syscall" || name == "__wide" || name == "__rotl32" || name == "__wadd" || name == "__wsub" || name == "__wmul" || name == "__float_bits" {
+		if name == "__ld" || name == "__ldb" || name == "__addr" || name == "__tid" || name == "__call2" || name == "__callf" || name == "__syscall" || name == "__wide" || name == "__ints" || name == "__rotl32" || name == "__wadd" || name == "__wsub" || name == "__wmul" || name == "__float_bits" {
 			t = TY_INT
 		} else if name == "__as_float" {
 			t = TY_FLOAT

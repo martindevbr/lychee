@@ -959,6 +959,8 @@ impl<'a, 'c> Lower<'a, 'c> {
             }
             // 1 when the elements of a list are words, 0 for bytes; known at compile time.
             "__wide" => Val::I(!is_bytes(&args[0].ty) as i64),
+            // 1 when the argument is a list of int; known at compile time.
+            "__ints" => Val::I(matches!(&args[0].ty, Type::Slice(t) if **t == Type::Int) as i64),
             // Arithmetic that wraps around instead of stopping on overflow.
             "__wadd" | "__wsub" | "__wmul" => {
                 let a = self.expr(&args[0]);

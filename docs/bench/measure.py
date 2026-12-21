@@ -2,7 +2,10 @@
 
 Usage (Windows): build the programs first, then
     python measure.py name=path.exe name=path.exe ...
-Prints the median and the best of 15 runs for each, in milliseconds.
+    python measure.py --runs 31 old=a.exe new=b.exe
+Prints the median and the best of the runs (15 by default) for each, in milliseconds.
+The programs take turns, run by run, so that a change in the machine's load or clock
+speed during the measurement hits all of them alike.
 """
 import ctypes
 import os
@@ -14,19 +17,30 @@ import time
 kernel32 = ctypes.windll.kernel32
 
 
-def run(path, runs=15):
-    times = []
+def once(path):
+    start = time.perf_counter()
+    p = subprocess.Popen([os.path.abspath(path)], stdout=subprocess.DEVNULL)
+    kernel32.SetProcessAffinityMask(int(p._handle), 4)
+    kernel32.SetPriorityClass(int(p._handle), 0x80)
+    p.wait()
+    return (time.perf_counter() - start) * 1000
+
+
+def main():
+    args = sys.argv[1:]
+    runs = 15
+    if args and args[0] == "--runs":
+        runs = int(args[1])
+        args = args[2:]
+    progs = [a.split("=", 1) for a in args]
+    times = {name: [] for name, _ in progs}
     for _ in range(runs):
-        start = time.perf_counter()
-        p = subprocess.Popen([os.path.abspath(path)], stdout=subprocess.DEVNULL)
-        kernel32.SetProcessAffinityMask(int(p._handle), 4)
-        kernel32.SetPriorityClass(int(p._handle), 0x80)
-        p.wait()
-        times.append((time.perf_counter() - start) * 1000)
-    return statistics.median(times), min(times)
+        for name, path in progs:
+            times[name].append(once(path))
+    for name, _ in progs:
+        t = times[name]
+        print(f"{name:14} median {statistics.median(t):6.1f} ms   best {min(t):6.1f} ms")
 
 
-for arg in sys.argv[1:]:
-    name, path = arg.split("=", 1)
-    median, best = run(path)
-    print(f"{name:14} median {median:6.0f} ms   best {best:6.0f} ms")
+if __name__ == "__main__":
+    main()

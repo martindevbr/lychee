@@ -1068,40 +1068,101 @@ fn parse_int(s str) !int {
 	return 0 - v
 }
 
-// Sorts in place, ascending.
+// Sorts the n words at ka as ints, ascending, and moves the n words at pa with them when
+// pa is not 0. Equal keys keep their order. A radix sort: the keys are dealt into 256
+// piles by one byte at a time, from the lowest byte up, and a byte that is the same in
+// every key costs nothing. The time grows with n, not with n log n.
+fn __radix(ka int, pa int, n int) {
+	cnt := __raw(16384)
+	for i in 0..n {
+		k := __ld(ka + i * 8)
+		for b in 0..8 {
+			slot := cnt + b * 2048 + ((k >> (b * 8)) & 255) * 8
+			__st(slot, __ld(slot) + 1)
+		}
+	}
+	kb := __raw(n * 8)
+	pb := 0
+	if pa != 0 { pb = __raw(n * 8) }
+	sk := ka
+	dk := kb
+	sp := pa
+	dp := pb
+	for b in 0..8 {
+		base := cnt + b * 2048
+		shift := b * 8
+		if __ld(base + (__ld(sk) >> shift & 255) * 8) == n { continue }
+		// Each pile's count becomes the place where it starts. In the top byte the
+		// negative numbers (128 to 255) come first.
+		sum := 0
+		for v in 0..256 {
+			j := v
+			if b == 7 { j = v ^ 128 }
+			c := __ld(base + j * 8)
+			__st(base + j * 8, sum)
+			sum += c
+		}
+		if pa == 0 {
+			for i in 0..n {
+				k := __ld(sk + i * 8)
+				slot := base + (k >> shift & 255) * 8
+				d := __ld(slot)
+				__st(slot, d + 1)
+				__st(dk + d * 8, k)
+			}
+		} else {
+			for i in 0..n {
+				k := __ld(sk + i * 8)
+				slot := base + (k >> shift & 255) * 8
+				d := __ld(slot)
+				__st(slot, d + 1)
+				__st(dk + d * 8, k)
+				__st(dp + d * 8, __ld(sp + i * 8))
+			}
+		}
+		t := sk
+		sk = dk
+		dk = t
+		t = sp
+		sp = dp
+		dp = t
+	}
+	if sk != ka {
+		__copy(ka, sk, n * 8)
+		if pa != 0 { __copy(pa, sp, n * 8) }
+	}
+	__rawfree(cnt)
+	__rawfree(kb)
+	if pb != 0 { __rawfree(pb) }
+}
+
+// Sorts in place, ascending. A list already in order is only read; a short one is sorted
+// by insertion and a long one by radix.
 fn sort_ints(xs []int) {
 	n := len(xs)
-	gap := n / 2
-	while gap > 0 {
-		for i in gap..n {
-			v := xs[i]
-			j := i
-			while j >= gap && xs[j - gap] > v {
-				xs[j] = xs[j - gap]
-				j -= gap
-			}
-			xs[j] = v
+	a := __buf(__addr(xs))
+	i := 1
+	while i < n && __ld(a + i * 8 - 8) <= __ld(a + i * 8) { i += 1 }
+	if i >= n { return }
+	if n >= 100 {
+		__radix(a, 0, n)
+		return
+	}
+	while i < n {
+		v := __ld(a + i * 8)
+		j := i
+		while j > 0 && __ld(a + j * 8 - 8) > v {
+			__st(a + j * 8, __ld(a + j * 8 - 8))
+			j -= 1
 		}
-		gap = gap / 2
+		__st(a + j * 8, v)
+		i += 1
 	}
 }
 
 // Sorts in place by byte order.
 fn sort_strs(xs []str) {
-	n := len(xs)
-	gap := n / 2
-	while gap > 0 {
-		for i in gap..n {
-			v := xs[i]
-			j := i
-			while j >= gap && xs[j - gap] > v {
-				xs[j] = xs[j - gap]
-				j -= gap
-			}
-			xs[j] = v
-		}
-		gap = gap / 2
-	}
+	__msort(xs, (a, b) => a < b)
 }
 
 // ---- functions over lists ----
@@ -1172,6 +1233,12 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 		for i in 0..n { __st(__word(pa, i), i) }
 	}
 	lo := 0
+	sorted := false
+	if __ints(ks) == 1 && n >= 100 {
+		__radix(ka, pa, n)
+		lo = n
+		sorted = true
+	}
 	while lo < n {
 		hi := min(lo + 16, n)
 		for i in lo..hi {
@@ -1192,6 +1259,7 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 	src := ks
 	dst := alt
 	width := 16
+	if sorted { width = n }
 	while width < n {
 		lo = 0
 		while lo < n {
@@ -1200,6 +1268,13 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 			a := lo
 			b := mid
 			k := lo
+			// Two runs already in order are copied as they are.
+			if mid < hi && !(src[mid] < src[mid - 1]) {
+				__copy(__word(kb, lo), __word(ka, lo), (hi - lo) * 8)
+				__copy(__word(pb, lo), __word(pa, lo), (hi - lo) * 8)
+				lo = hi
+				continue
+			}
 			while a < mid && b < hi {
 				if src[b] < src[a] {
 					__st(__word(kb, k), __ld(__word(ka, b)))
@@ -1276,6 +1351,12 @@ fn __msort[T](xs []T, before fn(T, T) bool) {
 			a := lo
 			b := mid
 			k := lo
+			// Two runs already in order are copied as they are.
+			if mid < hi && !before(src[mid], src[mid - 1]) {
+				__copy(eb + lo * 8, ea + lo * 8, (hi - lo) * 8)
+				lo = hi
+				continue
+			}
 			while a < mid && b < hi {
 				if before(src[b], src[a]) {
 					__st(eb + k * 8, __ld(ea + b * 8))
