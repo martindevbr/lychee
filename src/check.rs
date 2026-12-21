@@ -4046,9 +4046,10 @@ impl Checker {
     }
 
     /// Reports a type that cannot be a database row: rows are map[str]str, or structs whose
-    /// fields are int, float, bool, byte, str or ?str.
+    /// fields are int, float, bool, byte or str, or optionals of these.
     fn db_flat(&mut self, t: &Type, pos: Pos) -> bool {
-        let plain = |t: &Type| matches!(t, Type::Int | Type::Float | Type::Bool | Type::Byte | Type::Str | Type::Err) || *t == Type::Opt(Box::new(Type::Str));
+        let simple = |t: &Type| matches!(t, Type::Int | Type::Float | Type::Bool | Type::Byte | Type::Str | Type::Err);
+        let plain = |t: &Type| simple(t) || matches!(t, Type::Opt(e) if simple(e));
         let fix = "store a list or a nested value as text in a str field, for example with json_encode";
         match t {
             Type::Map(k, v) if **k == Type::Str && **v == Type::Str => true,
@@ -4056,7 +4057,7 @@ impl Checker {
                 let fs = self.structs[n].clone();
                 for (f, ft) in &fs {
                     if !plain(ft) {
-                        self.error(pos, "E012", format!("database rows hold int, float, bool, byte, str and ?str fields: field '{}' of {} is {}", f, n, ft.show()), fix);
+                        self.error(pos, "E012", format!("database rows hold int, float, bool, byte and str fields, and their optionals: field '{}' of {} is {}", f, n, ft.show()), fix);
                         return false;
                     }
                 }

@@ -145,7 +145,7 @@ Return results through a channel passed in `x` (put several values in a struct).
 
 `m[k]` stops the program when the key is missing; use `m[k] or default`. Indexing out of range, dividing by zero, int overflow, a failed `assert` and a stack overflow also stop it (exit code 2), printing the line and the calls that led there. An error that `main() !` does not handle prints the same way (exit code 1).
 
-`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `list_dir(path) ![]str`, `make_dir(path) !`.
+`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `move_file(from, to) !`, `list_dir(path) ![]str`, `make_dir(path) !`.
 
 `import "std/json"`:
 
@@ -200,7 +200,7 @@ http_serve(8080, handle2, state)?         // handle2(req Request, s T) Response;
 
 A runtime error in a handler answers 500, logs the error and its trace to stderr, and the server goes on. The code after `http_serve` is the shutdown path: close the channel of a thread that owns a database, which then calls `db_close(db)`, and `wait` for it.
 
-`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). Structs of int, float, bool, str and ?str fields work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_begin(db)` ... `db_commit(db)?` writes many changes at once.
+`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_begin(db)` ... `db_commit(db)?` writes many changes at once.
 
 `import "std/web"` (has std/http, std/db, std/template, std/crypto):
 
@@ -215,6 +215,8 @@ http_serve(8080, handle, web_setup()?)?   // web_serve(port, handle, app): one t
 ```
 
 HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`. Template `{{x}}` escapes for its place in the HTML.
+
+An upload is `f := c.files["photo"]` (`f.name f.type f.size`); `web_save(f, "photos/${id}")?` keeps it. Bodies above 1 MB need `http_max_body("/upload", 500 * 1048576)` before the server starts.
 
 `import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread. `Response{status: 200, file: path}` sends a file of any size.
 

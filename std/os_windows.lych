@@ -1004,3 +1004,52 @@ fn __os_poll_fd(fd int, out bool, ms int) int {
 	if r & 16 != 0 { f = f | 2 }
 	return f
 }
+
+// ---- files of uploads, used by std/http ----
+
+extern "kernel32.dll" "MoveFileExA" fn __move_file(from ptr, to ptr, flags int) i32
+extern "kernel32.dll" "GetCurrentProcessId" fn __process_id() i32
+extern "kernel32.dll" "OpenProcess" fn __open_process(access int, inherit int, id int) int
+
+// Creates a file that does not exist yet, for writing. Returns its handle, or -1.
+fn __os_create(path str) int {
+	return __create_file(path, 0x40000000, 0, 0, 1, 128, 0)
+}
+
+// Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2
+// when the two places are on different disks (here the system copies the file itself).
+fn __os_rename(from str, to str) int {
+	// MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED
+	if __move_file(from, to, 3) != 0 { return 0 }
+	return -1
+}
+
+// A directory for this program only (see __os_private).
+fn __os_mkdir_private(path str) {
+	__create_dir(path, 0)
+}
+
+fn __os_pid() int {
+	return __process_id() & 0xFFFFFFFF
+}
+
+// Whether a process with this id is running.
+fn __os_alive(pid int) bool {
+	// PROCESS_QUERY_LIMITED_INFORMATION; an ended process may still be known, with a result.
+	h := __open_process(4096, 0, pid)
+	if h == 0 { return false }
+	code := make([]int, 1)
+	__exit_code(h, code)
+	__close_handle(h)
+	return code[0] == 259
+}
+
+// Makes room for n open connections and returns how many the system allows.
+fn __os_room(n int) int {
+	return n
+}
+
+// Connections of a server unless http_max_conns says otherwise. Each one takes a thread here.
+fn __os_conns() int {
+	return 2000
+}

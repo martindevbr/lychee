@@ -75,7 +75,7 @@ fn ws_accept[T](req Request, handler fn(Ws, T) !, state T) Response {
 	if r := __ws_refusal(req) { return r }
 	ws := __ws_new(Request{method: req.method, path: req.path, query: req.query, headers: req.headers})
 	core := __ws_core(ws)
-	__ws_reap()
+	__http_reap()
 	// The thread is made now, while the types are known, and started by the worker that
 	// sends the answer.
 	var run fn(WsJob[T]) = __ws_main
@@ -245,36 +245,15 @@ fn __ws_main[T](job WsJob[T]) {
 		code = 1011
 	}
 	__ws_finish(job.ws, code, "")
-	t := __ld(core + 160)
+	__xadd(__ld(core + 128) + 8, -1)
 	__xadd(__ld(core + 128), -1)
-	// The record of this thread waits for __ws_reap.
-	hub := __ws_hub()
-	__os_lock(hub)
-	__st(t + 16, __ld(hub + 8))
-	__st(hub + 8, t)
-	__os_unlock(hub)
+	__http_ended()
 }
 
 fn __ws_call[T](job WsJob[T]) int {
 	h := job.handler
 	h(job.ws, job.state) catch e { job.failed = e }
 	return 0
-}
-
-// Frees the records of the connection threads that have ended.
-fn __ws_reap() {
-	hub := __ws_hub()
-	__os_lock(hub)
-	t := __ld(hub + 8)
-	__st(hub + 8, 0)
-	__os_unlock(hub)
-	while t != 0 {
-		next := __ld(t + 16)
-		__os_join(t)
-		__sfree(__ld(t + 24))
-		__sfree(t)
-		t = next
-	}
 }
 
 // ---- output ----
@@ -490,7 +469,7 @@ fn __ws_code_ok(code int) bool {
 }
 
 // ---- rooms ----
-// The hub, one block for the program: +0 lock, +8 records of ended threads, then 1024 lists
+// The hub, one block for the program: +0 lock, then from +16 1024 lists
 // of rooms by the hash of their name. A room: +0 next, +8 hash, +16 name (a frame block), +24
 // list of connections, +32 their count, +40 room in the list. A joined room in a connection:
 // +0 next, +8 room.

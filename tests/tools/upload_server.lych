@@ -1,0 +1,49 @@
+// The server of tests/tools/http_limits.py: upload_server PORT CONNECTIONS serves with
+// http_serve, a third argument with web_serve. CONNECTIONS 0 keeps the default.
+import "std/web"
+import "std/ws"
+
+fn wait_close(ws Ws, n int) ! {
+	ws_read(ws)?
+}
+
+fn handle(req Request, w Web) Response {
+	if req.path == "/ws" { return ws_accept(req, wait_close, 0) }
+	if req.path == "/raw" {
+		if len(req.parts) != 1 { return Response{status: 200, body: "body ${len(req.body)}"} }
+		p := req.parts[0]
+		web_save(p, "kept/raw") catch e { return Response{status: 500, body: e} }
+		return Response{status: 200, body: "${p.size} ${p.type} ${p.name == ""}"}
+	}
+	c := web(req, w)
+	if r := c.stop { return r }
+	if req.path == "/up/crash" { return web_text(c, 200, "${1 / len(req.query)}") }
+	if req.path == "/up/slow" { sleep(1500) }
+	if req.path == "/up/back" { return web_done(c, Response{status: 200, type: "x/y", file: c.files["f"].path}) }
+	if starts_with(req.path, "/up") || req.path == "/small" {
+		out := "title=${c.form["title"] or ""}"
+		for name, f in c.files {
+			out = out + "|${name}:${f.name}:${f.type}:${f.size}:${f.path != ""}"
+			if has(c.query, "keep") {
+				web_save(f, "kept/${name}") catch e { return web_text(c, 500, e) }
+			}
+		}
+		return web_text(c, 200, out)
+	}
+	if req.path == "/big" { return Response{status: 200, body: repeat("0123456789", 100000)} }
+	if req.path == "/len" { return web_text(c, 200, "${len(req.body)}") }
+	return web_text(c, 200, "hi")
+}
+
+fn main() ! {
+	a := args()
+	make_dir("kept") catch e { }
+	w := Web{key: bytes(repeat("k", 32)), no_csrf: ["/"], files: "."}
+	http_max_body("/up", 2000 * 1048576)
+	http_max_body("/up/small", 5000)
+	http_max_body("/raw/", 2000 * 1048576)
+	if a[1] != "0" { http_max_conns(parse_int(a[1])?) }
+	port := parse_int(a[0])?
+	if len(a) > 2 { web_serve(port, handle, w)? } else { http_serve(port, handle, w)? }
+	println("bye")
+}

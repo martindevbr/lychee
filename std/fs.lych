@@ -42,6 +42,36 @@ fn append_file(path str, data str) ! {
 	if put != len(data) { fail "cannot write ${path}" }
 }
 
+// Moves or renames a file, replacing a file that is there.
+fn move_file(from str, to str) ! {
+	r := __os_rename(from, to)
+	if r == 0 { return }
+	if r == -1 { fail "cannot move ${from} to ${to}" }
+	// On another disk: copied piece by piece, then removed.
+	h := __os_open(from, 0)
+	if h == -1 { fail "cannot open ${from}" }
+	out := __os_open(to, 1)
+	if out == -1 {
+		__os_close(h)
+		fail "cannot create ${to}"
+	}
+	buf := make([]byte, 131072)
+	ok := true
+	while ok {
+		n := __os_read(h, __buf(__addr(buf)), len(buf))
+		if n == 0 { break }
+		ok = __os_put(out, __buf(__addr(buf)), n) == n
+	}
+	ok = ok && __os_size(out) == __os_size(h)
+	__os_close(h)
+	__os_close(out)
+	if !ok {
+		__os_delete(to)
+		fail "cannot write ${to}"
+	}
+	__os_delete(from)
+}
+
 fn make_dir(path str) ! {
 	if !__os_mkdir(path) { fail "cannot create directory ${path}" }
 }

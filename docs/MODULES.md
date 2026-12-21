@@ -375,7 +375,7 @@ db_select_as[T](db Db, q Query) ![]T                the rows of a query as struc
 db_row_as[T](db Db, table str, id int) !?T          one row as a struct, or none
 ```
 
-`db_insert` and `db_update` also take a struct whose fields are int, float, bool, byte, str or ?str: each field becomes a row field, numbers and bools as their text, and a `none` field is left out. With a struct, `db_update` writes every field, zero values and empty texts included: to change only some fields, pass a map of them, or read the row with `db_row_as` first. `db_select_as` and `db_row_as` read rows back by field name, numbers and bools from their text; a field the row lacks is zero, and text that is not a number fails with the field's name. Other field types are a compile error; store a list as `json_encode(list)` in a str field.
+`db_insert` and `db_update` also take a struct whose fields are int, float, bool, byte or str, or optionals of these (`?int`): each field becomes a row field, numbers and bools as their text, and a `none` field is left out. With a struct, `db_update` writes every field that is not `none`, zero values and empty texts included: to change only some fields, pass a map of them, or read the row with `db_row_as` first. `db_select_as` and `db_row_as` read rows back by field name, numbers and bools from their text; a field the row lacks is zero, or `none` for an optional, and text that is not a number fails with the field's name. Other field types are a compile error; store a list as `json_encode(list)` in a str field.
 
 Tables need no declaration: a table exists once a row is inserted, and a query on a table without rows returns an empty list. Rows of one table may have different fields, and a missing field reads as `""`. Ids are never given twice in a table, even after a removal. An `"id"` in the row given to `db_insert` or in the changes of `db_update` is ignored. Table and field names must be non-empty, at most 200 bytes and free of zero bytes. Call `db_index` at start-up for the fields that queries test; it does nothing when the index exists.
 
@@ -451,7 +451,7 @@ struct Web {
 	https bool             Secure cookies, the __Host-session name, HSTS; set it behind a TLS proxy too
 	files str              directory of static files served at their path, "" for none
 	cache int              max-age of static files in seconds; 0 sends no-cache (checked each time by ETag)
-	max_body int           largest request body; 0 is 1 MB
+	max_body int           largest request body; 0 is 1 MB, 16 MB the most (see Large uploads)
 	max_age int            session lifetime in seconds; 0 is 7 days
 	csp str                Content-Security-Policy of HTML answers; "" is web_csp()
 	headers map[str]str    added to every answer, replacing the defaults; a value "" removes one
@@ -479,13 +479,13 @@ struct Ctx {
 	stop ?Response             an answer web() already decided
 	...                        sid, saved, exp, old_sid, out_cookies: internal
 }
-struct Upload { name str, type str, data str }
+struct Upload { name str, type str, size int, data str, path str, field str, is_file bool }
 ```
 
 `web` reads the cookies, checks the session cookie, parses the query and the form and checks the request. It sets `c.stop`, which the handler returns first, when:
 
 - the request is a GET or HEAD for a file under `w.files` (the file, or 304);
-- the body is larger than `max_body`: 413;
+- the body is larger than `max_body`, or than what `http_max_body` allows on that path: 413;
 - a multipart body is malformed: 400 with the reason;
 - the method is not GET, HEAD, OPTIONS or TRACE and the path does not start with one of `no_csrf`, and the request comes from another site (`Sec-Fetch-Site: cross-site`, or an `Origin` that is `null` or not the `Host` or `X-Forwarded-Host`), or it lacks the session's CSRF token in the form field `csrf` or the header `X-CSRF-Token`: 403.
 
@@ -493,9 +493,42 @@ struct Upload { name str, type str, data str }
 web_form[T](c Ctx) !T      the form fields as a struct: s := web_form[Signup](c)?
 ```
 
-`web_form` follows the rules of `form_decode` in std/json: numbers and bools are read from the text (`on`, `1`, `yes` and `true` are true), fields left out are zero, and fields that the struct does not have, such as `csrf`, are skipped.
+`web_form` follows the rules of `form_decode` in std/json: numbers and bools are read from the text (`on`, `1`, `yes` and `true` are true), fields left out are zero, and fields that the struct does not have, such as `csrf`, are skipped. An empty input for a number gives 0 in an `int` field and `none` in a `?int` field, so `age ?int` tells "not filled in" from 0; the same holds for `?float`, `?byte` and `?bool`.
 
 A form or file field that appears twice keeps its first value. An `Upload` keeps the browser's file name without folders, control characters, leading dots and spaces and the characters Windows forbids, cut to 200 bytes; still, store files under names of your own. The data is the bytes as sent.
+
+### Large uploads
+
+```
+http_max_body(path str, bytes int)      largest body on this path and those below it; "/" is every path
+web_save(f Upload, path str) !          keeps an uploaded file, in memory or on disk, under a path of yours
+```
+
+```
+fn handle(req Request, w Web) Response {
+	c := web(req, w)
+	if r := c.stop { return r }
+	if route(c, "POST", "/videos") {
+		if !has(c.files, "video") { return web_text(c, 400, "no file") }
+		web_save(c.files["video"], "videos/${unix_time()}") catch e { return web_text(c, 500, "cannot save") }
+		return web_redirect(c, "/")
+	}
+	...
+}
+
+fn main() ! {
+	http_max_body("/videos", 2000 * 1048576)
+	http_serve(8080, handle, web_setup()?)?
+}
+```
+
+The limit has to be known before the body is read, which is before the handler runs, so it is not set in the handler but by path, before the server starts. The most specific path wins, and a limit may also be lower than the usual one. `/videos` covers `/videos` and `/videos/x`, not `/videos2`. `http_max_body` replaces `max_body` on its paths, and works with `http_serve` alone.
+
+On these paths each file of a multipart form is written to disk while it arrives: `f.path` names the temporary file, `f.size` its size, and `f.data` is empty. An upload takes 128 KB of memory, whatever its size. Text fields stay in memory (1 MB in all), and so do bodies that are a urlencoded form, JSON or text, up to 16 MB. Any other body, such as `curl -T movie.mp4`, becomes one file: `req.parts[0].path`. Without std/web, `req.parts` has every part of a form, with its `field`.
+
+The temporary files are in `.uploads` below the current directory, so that `web_save` renames instead of copying; the directory is open to its owner only (Linux) and std/web serves no name that starts with a dot. They have random names, and are deleted when the handler returns or fails, when the client goes away, and when the server stops. What a killed server leaves is deleted when the next one starts. So a handler that gives the work to another thread moves the file first, with `web_save` or `move_file` of std/fs.
+
+A body over the limit gets 413 before it is read, and a client that asks first (`Expect: 100-continue`, as curl does) never sends it. An upload may take as long as it needs at 1,000 bytes per second or more. When the disk is full the answer is 507. The files arrive before the handler, or `web()`, can look at the session: anyone may fill the disk up to the limit times the number of connections, for as long as the uploads last, so keep the limit near what the page needs.
 
 ### Routes
 
@@ -604,17 +637,24 @@ std/http enforces these for every server, and std/web adds the body limit of `ma
 |---|---|---|
 | Request head (request line and headers) | 64 KB | 64 KB |
 | Header lines | 100 | 100 |
-| Body | 16 MB | 16 MB |
-| `Transfer-Encoding` in a request, two different `Content-Length` | connection closed | refused |
+| Body | 16 MB, or `http_max_body` | 16 MB |
+| `Transfer-Encoding` in a request | 411 | refused |
+| Two different `Content-Length` | 400 | refused |
 | Time a client may stay silent | 30 s (60 s for a WebSocket, which gets a ping first) | 30 s per wait |
+| Time for a whole request | 30 s, and 1 s more per 1,000 bytes received: then 408 | none |
+| Open connections, WebSockets included | 10,000 on Linux, 2,000 on Windows: then 503 | none |
 
-A request over a limit closes the connection without an answer. Answer headers cannot carry line breaks: a value with `\n` is sent as several header lines with the same name (that is how several `Set-Cookie` go out), CR and NUL are dropped, and characters that may not appear in a header name are removed from it. A HEAD request gets the headers of the GET answer without its body.
+`http_serve` answers a request over a limit (431 for the head and the header lines, 413 for the body) before it reads the rest, and closes the connection. `http_max_conns(n)`, before the server starts, changes the number of open connections. On Linux the server raises its own limit of open files as far as the system lets it, and never accepts more connections than fit; on Windows each connection takes a thread.
 
-Not done yet: a client that sends one byte of a request every few seconds is not silent and keeps its connection; a proxy in front (nginx, Caddy) handles this today. There is no limit per client address and no rate limit on logins.
+Memory follows what a client sends, not the length it announces. A client that sends requests and takes no answers has its next requests wait after 1 MB of answers, and is closed when it sends more than 1 MB on top. The buffers of large requests, and on Windows the threads of a wave of connections, are given back after it.
+
+Answer headers cannot carry line breaks: a value with `\n` is sent as several header lines with the same name (that is how several `Set-Cookie` go out), CR and NUL are dropped, and characters that may not appear in a header name are removed from it. A HEAD request gets the headers of the GET answer without its body.
+
+Not done yet: there is no limit per client address, so one machine can take all the connections, and no rate limit on logins; a proxy in front (nginx, Caddy) can do both. With `web_serve` a runtime error in the handler ends the program, because the state that stays in use, such as a database in the middle of a transaction, may be half changed.
 
 ### Tests
 
-[tests/web.lych](../tests/web.lych) starts the test program again as a server and talks to it with the HTTP client: escaping of an XSS payload in each place of a page, the security headers, CSRF with the token missing, wrong, empty, from another session, without the cookie, and with a foreign `Origin` or `Sec-Fetch-Site`; sessions with one byte changed, another key, a forged payload, an expired cookie, login and logout, and the database store with a replayed cookie after logout; uploads, a body over `max_body` and one over 16 MB; static files with content types, ETag, 304 and HEAD, and sixteen paths over the network that try to list a directory, read a dot file or leave the directory (with more cases tested on `web_safe_path` directly); CR and LF in a header, a cookie value and a redirect; 120 header lines and a chunked request. [tests/template_ctx.lych](../tests/template_ctx.lych) has the escaping of each context and [tests/password.lych](../tests/password.lych) the RFC 7914 vectors.
+[tests/web.lych](../tests/web.lych) starts the test program again as a server and talks to it with the HTTP client: escaping of an XSS payload in each place of a page, the security headers, CSRF with the token missing, wrong, empty, from another session, without the cookie, and with a foreign `Origin` or `Sec-Fetch-Site`; sessions with one byte changed, another key, a forged payload, an expired cookie, login and logout, and the database store with a replayed cookie after logout; uploads, a body over `max_body` and one over 16 MB; static files with content types, ETag, 304 and HEAD, and sixteen paths over the network that try to list a directory, read a dot file or leave the directory (with more cases tested on `web_safe_path` directly); CR and LF in a header, a cookie value and a redirect; 120 header lines and a chunked request. [tests/tools/http_limits.py](../tests/tools/http_limits.py) works from raw sockets: uploads cut at every kind of place, temporary files after each way an upload can end, the memory of large uploads, and each limit of the table. [tests/template_ctx.lych](../tests/template_ctx.lych) has the escaping of each context and [tests/password.lych](../tests/password.lych) the RFC 7914 vectors.
 
 ## std/ws
 
@@ -685,7 +725,7 @@ A slow client holds up only itself. From its own thread `ws_send` waits for it w
 
 ### Limits
 
-One thread per connection. 1,000 open connections took 28 MB of memory on Windows (208 MB reserved) and 17 MB on Linux, and 3 to 6% of one core while idle; there is no limit on their number, so put one in front (a proxy) on a public server. No compression (`permessage-deflate`) and no HTTP/2. `ws_connect` has no TLS (`wss://`), and a connection it opened stays open until `ws_close`; servers get TLS from a proxy, which passes `ws://` on. For a subprotocol, set it on the answer: `r := ws_accept(...)`, `r.headers["Sec-WebSocket-Protocol"] = "x"`.
+One thread per connection. 1,000 open connections took 28 MB of memory on Windows (208 MB reserved) and 17 MB on Linux, and 3 to 6% of one core while idle; they count among the open connections of the server, which `http_max_conns` limits. No compression (`permessage-deflate`) and no HTTP/2. `ws_connect` has no TLS (`wss://`), and a connection it opened stays open until `ws_close`; servers get TLS from a proxy, which passes `ws://` on. For a subprotocol, set it on the answer: `r := ws_accept(...)`, `r.headers["Sec-WebSocket-Protocol"] = "x"`.
 
 ### Tests
 

@@ -20,6 +20,8 @@ struct JsonReader {
 	key str
 	// form and database values: strings stand for numbers and bools, and missing fields are zero
 	loose bool
+	// The last number or bool read in loose mode was an empty text.
+	blank bool
 }
 
 const __JSON_DEPTH = 500
@@ -340,7 +342,8 @@ fn json_decode[T](text str) !T {
 
 // Reads form or query text (`name=bob&age=42`) as a struct: values are decoded from the
 // text, numbers and bools are read from it ("on", "1" and "yes" are true), and fields left
-// out are zero, so an unchecked checkbox is false.
+// out are zero, so an unchecked checkbox is false. A field ?int, ?float, ?byte or ?bool is
+// none when it is left out or empty.
 fn form_decode[T](text str) !T {
 	buf := make([]byte, 0)
 	append(buf, '{')
@@ -613,7 +616,9 @@ fn __json_skip(r JsonReader) ! {
 
 // In loose mode: the string at r.at, for a number or a bool.
 fn __json_loose(r JsonReader) !str {
-	return trim(__json_string(r)?)
+	s := trim(__json_string(r)?)
+	r.blank = s == ""
+	return s
 }
 
 fn __json_dec_int(r JsonReader) !int {
@@ -757,7 +762,11 @@ fn __json_dec_imap[V](r JsonReader) !map[int]V {
 
 fn __json_dec_opt[E](r JsonReader) !?E {
 	if __json_null(r) { return none }
+	r.blank = false
+	text := __json_peek(r) == '"'
 	x := __json_dec[E](r)?
+	// An input left empty in a form is no number, not 0.
+	if text && r.blank { return none }
 	return x
 }
 

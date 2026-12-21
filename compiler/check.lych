@@ -4660,7 +4660,7 @@ fn ck_gen_call(c PxCk, name str, ptargs []PxType, us []PxU, pos int, fok bool, e
 }
 
 // Reports a type that cannot be a database row: rows are map[str]str, or structs whose fields
-// are int, float, bool, byte, str or ?str.
+// are int, float, bool, byte or str, or optionals of these.
 fn ck_db_flat(c PxCk, t int, pos int) bool {
 	tt := c.tt
 	fix := "store a list or a nested value as text in a str field, for example with json_encode"
@@ -4670,9 +4670,10 @@ fn ck_db_flat(c PxCk, t int, pos int) bool {
 		i := c.structs[n]
 		for k, f in c.s_fields[i] {
 			ft := c.s_ftys[i][k]
-			plain := ft == TY_INT || ft == TY_FLOAT || ft == TY_BOOL || ft == TY_BYTE || ft == TY_STR || ft == TY_ERR || (tt_is_opt(tt, ft) && tt.a[ft] == TY_STR)
-			if !plain {
-				ck_error(c, pos, "E012", "database rows hold int, float, bool, byte, str and ?str fields: field '${f}' of ${n} is ${ck_show(c, ft)}", fix)
+			e := ft
+			if tt_is_opt(tt, ft) { e = tt.a[ft] }
+			if e != TY_INT && e != TY_FLOAT && e != TY_BOOL && e != TY_BYTE && e != TY_STR && e != TY_ERR {
+				ck_error(c, pos, "E012", "database rows hold int, float, bool, byte and str fields, and their optionals: field '${f}' of ${n} is ${ck_show(c, ft)}", fix)
 				return false
 			}
 		}
