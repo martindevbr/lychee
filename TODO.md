@@ -75,7 +75,7 @@ Priorities:
 
 ## 2. Speed
 
-Current position (pinned to one core): Lychee is faster than Rust on allocation-heavy (`trees`) and text-and-map (`words`) programs. It is 1.25 times slower on pure calls and arithmetic (`numbers`) and 2.3 times slower on a pipeline of function literals.
+Current position (pinned to one core): Lychee is faster than Rust on allocation-heavy (`trees`) and text-and-map (`words`) programs. It is 1.25 times slower on pure calls and arithmetic (`numbers`) and 2.3 times slower on a pipeline of function literals. (After 0.12, on another machine: 1.2 and 1.5 times.)
 
 ### 2.1 Loop optimizations (P1, L)
 
@@ -119,12 +119,12 @@ This is the 2.3 times gap on `pipeline`.
 
 ### 2.5 Faster cryptography (P2, M)
 
-**In short:** HTTPS works, but encryption is 5 to 30 times slower than OpenSSL, and the handshake takes about 3 times as long.
+**In short:** the ciphers are now within 1.7 times of OpenSSL, but the handshake takes about 3 times as long, and SHA-384 and X25519 are 3 to 7 times slower.
 
-**Underneath:** OpenSSL uses dedicated processor instructions: AES-NI for AES, PCLMULQDQ for GCM, and SIMD for ChaCha20 and SHA. Lychee does it with tables and plain arithmetic.
+**Done** (after 0.12): AES-GCM, ChaCha20-Poly1305 and SHA-256 with AES, PCLMULQDQ, SHA and AVX2 instructions, chosen with CPUID, with the code in Lychee as fallback (`src/stubs/gen.py`).
 
 **How:**
-- Add these instructions as intrinsics in `src/x64.rs`, with detection through CPUID and a fallback.
+- SHA-512 and SHA-384 with AVX2, X25519 with 64-bit limbs and `mul`.
 - Speed up ECDSA verification (about 2.5 ms each) with better field arithmetic: Montgomery form and fixed windows.
 
 ### 2.6 Better register allocation and instruction choice (P3, M)

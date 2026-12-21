@@ -39,8 +39,8 @@ Where Lychee stands against other languages, updated at each version. This table
 | **Network** | | | | |
 | HTTP GET on a kept local connection | 60 us | 290 us | 53 us | 1.1 times the Rust time, 5 times faster than Python |
 | HTTPS handshake, Linux, local server | 6.6 ms | 2.3 ms | not measured | 3 times the Python (OpenSSL) time, **behind** |
-| ChaCha20-Poly1305, Linux | 213 MB/s | 1,169 MB/s | none in std | OpenSSL 5.5 times faster, **behind** |
-| AES-128-GCM, Linux | 96 MB/s | 2,863 MB/s | none in std | OpenSSL 30 times faster, **behind** |
+| ChaCha20-Poly1305, Linux | 1,950 MB/s | 2,990 MB/s | none in std | raw OpenSSL 1.5 times faster, **behind**; it was 5.5 times before the AVX2 code |
+| AES-128-GCM, Linux | 3,230 MB/s | 5,440 MB/s | none in std | raw OpenSSL 1.7 times faster, **behind**; it was 30 times before the AES instructions |
 | **Database** (std/db against SQLite called from Python) | | | | |
 | 100,000 inserts in one transaction | 0.31 s | 1.5 s | not measured | 5 times faster |
 | 100,000 point reads | 0.11 s | 1.7 s | not measured | much faster, but Python's cost per call is included |
@@ -119,7 +119,7 @@ std/db against SQLite driven from Python: faster on most operations, slower on c
 
 All numbers below come from this repository and can be reproduced. They were taken on one laptop and are indications, not a benchmark suite.
 
-#### Tokens
+## Tokens
 
 The same programs were written in Lychee and in seven popular languages, each in its usual style and using only its standard library. Sources and the counting script are in [docs/tokens](tokens). The tokenizer is the open `o200k_base`; other models split text differently, so read these as relative sizes.
 
@@ -142,7 +142,7 @@ The web app is [examples/app.lych](../examples/app.lych) without its test ([docs
 
 Two caveats. The Rust server is long because Rust has no HTTP in its standard library, which is a library gap more than a language one; C has none either, and its server was not written. The Java server uses the JDK's `com.sun.net.httpserver` and parses the query by hand. And the specification costs about 3,700 tokens of input per session, so the saving only pays off after the first couple of hundred lines of generated code.
 
-#### Programs written by models that had never seen the language
+## Programs written by models that had never seen the language
 
 Two fresh agent sessions received only the output of `lychee spec` and the compiler, with the repository off limits. Each wrote three programs in one go and logged every error.
 
@@ -153,7 +153,7 @@ Two fresh agent sessions received only the output of `lychee spec` and the compi
 
 All six programs ended up working, and the servers were exercised with real requests. The three failures were a `?` applied to an optional, an ordering comparison between strings and a `catch` block used as a value. Each one led to a change in the compiler or the specification, described in [docs/AI-STUDY.md](AI-STUDY.md). This is a small sample from one model family, and the same tasks were not run in other languages for comparison.
 
-#### The same tasks in Lychee and in Python
+## The same tasks in Lychee and in Python
 
 Three tasks (a log analyzer, an expression evaluator and an HTTP key-value store) were given to fresh sessions of the same model, some writing Lychee from the specification alone and some writing Python. Every session and every program is in [docs/trials](trials). Averages of three sessions per side:
 
@@ -167,7 +167,7 @@ Three tasks (a log analyzer, an expression evaluator and an HTTP key-value store
 
 The Lychee programs are about 25% shorter and needed fewer corrections, for a language the model met a minute earlier. **The total reported for the session is still about 8% higher for Lychee**, and halving the specification did not change it. That total includes the fixed instructions of the agent harness, which are far larger than the programs, and its breakdown into cached input, fresh input and output was not available, so the cost in money is unknown. Three sessions per side is a small sample. The protocol for a proper comparison is in [docs/RESEARCH.md](RESEARCH.md).
 
-#### Typed JSON
+## Typed JSON
 
 `json_decode[T]` and `json_encode` work on any type: the compiler writes an encoder and a decoder for each struct and enum, and decoding reads the text once, straight into the structs. On 20,000 orders of an API response (5.3 MB of nested objects and lists, [docs/bench/json_typed.lych](bench/json_typed.lych) and [json_typed.py](bench/json_typed.py)), one laptop, one session:
 
@@ -182,7 +182,7 @@ Floats are read with correct rounding and written with the fewest digits that re
 
 In tokens, an API client that fetches issues with nested users, labels and an optional milestone ([api.lych](tokens/api.lych)) is 338 tokens against 422 with the `Json` tree ([api-0.10.lych](tokens/api-0.10.lych)), but Python with plain dicts ([api.py](tokens/api.py)) is 227: Python declares no types and checks nothing, while the Lychee program fails with `field "user.login": missing` when the API does not match. The blog backend with forms and rows as structs is 643 tokens against 621 with maps. The choices behind the API are in [docs/RESEARCH.md](RESEARCH.md).
 
-#### Threads and the HTTP server
+## Threads and the HTTP server
 
 **HTTP throughput.** The same small server (`/` answers `hello`) in Lychee ([server.lych](bench/http/server.lych), `http_serve`), Rust with the standard library only ([server.rs](bench/http/server.rs), a pool of 128 threads accepting on one socket, built with `rustc -C opt-level=3`) and Python ([server.py](bench/http/server.py), `ThreadingHTTPServer`). The load generator is written in Rust with the standard library ([load.rs](bench/http/load.rs)): 64 keep-alive connections, one request in flight on each, 10 seconds after one second of warm-up. Server pinned to logical processors 0 to 3 (two performance cores with hyper-threading), load generator to 4 to 11, with [run.py](bench/http/run.py) on Windows and [run_linux.sh](bench/http/run_linux.sh) under WSL 2. Go, Java and Node were not measured with this load generator.
 
@@ -209,7 +209,7 @@ The work scales with the number of cores; hyper-threading adds nothing to a loop
 
 **After threads and function literals were combined** in 0.10, everything was measured again in one session, against the compilers of each feature alone: `numbers` 160 ms (162 with threads alone, 173 with function literals alone), `trees` 56 ms (59, 59), `words` 126 ms (124, 123), `pipeline` 195 ms (204 with function literals alone), the HTTP server 212,000 to 223,000 requests/s (214,000 to 220,000 with threads alone; Rust 196,000 to 203,000 in the same runs), and the primes on 12 threads 0.24 s (0.26 with threads alone, Rust 0.26). The executables grew with the threads support (16-byte alignment of functions and loop heads, globals reached through the thread): the guestbook from 25 to 27 KB, hello world from 5.0 to 5.5 KB.
 
-#### Speed, build time and size
+## Speed, build time and size
 
 Four programs, each also written in Rust and built with `rustc -C opt-level=3`. Times are the median of 15 runs with the process pinned to one core, taken with [docs/bench/measure.py](bench/measure.py). Sources are in [docs/bench](bench).
 
@@ -248,7 +248,7 @@ Medians in wall time; the counts of processor cycles gave the same picture (+3.1
 
 These are three small programs on one laptop. They show where the compiler stands, not how every program will behave.
 
-#### Speed against more languages
+## Speed against more languages
 
 The four programs above, the primes of [CPU-parallel work](#threads-and-the-http-server) and a hello world were also written in C, Go, Java, JavaScript and Python, next to the Rust versions, all in [docs/bench](bench): the same algorithm in each, in the usual style of the language, with its standard library only. The results are in the [Scoreboard](#scoreboard) and the [charts](#charts), and the raw medians with the versions of every tool are in [docs/bench/results](bench/results).
 
@@ -273,7 +273,7 @@ A second Windows set was taken on 21 December 2026 on a desktop, AMD Ryzen 5 560
 
 The spread between runs was wide on this laptop (the best run was often 10 to 20% under the median), so read differences under about 10% as ties. The Windows start-up times in particular varied from 8 to over 40 ms between runs.
 
-#### HTTP client
+## HTTP client
 
 A local server ([docs/bench/http_server.lych](bench/http_server.lych)) answers each GET with 1 KB. The clients make sequential requests to it: Lychee with `http_get` ([http_get.lych](bench/http_get.lych)), Rust with a minimal client over `std::net::TcpStream` written for the test, since its standard library has no HTTP client ([http_get.rs](bench/http_get.rs)), and Python with `http.client` ([http_get.py](bench/http_get.py)). Windows 11, median of five runs, on a machine that was busy with other work at the time, so the absolute times are high and only the ratios mean much.
 
@@ -284,7 +284,7 @@ A local server ([docs/bench/http_server.lych](bench/http_server.lych)) answers e
 
 Lychee is close to the hand-written Rust client and 3 to 5 times faster than Python. Its client does more than the Rust one: it parses the URL, builds the header map of every response and handles chunked bodies and redirects.
 
-#### HTTPS and cryptography
+## HTTPS and cryptography
 
 On Windows https goes through SChannel, the system's TLS, and costs what it costs any program there. On Linux it goes through the TLS 1.3 client written in Lychee, measured against `openssl s_server` on the same machine (WSL 2) with [docs/bench/tls_bench.sh](bench/tls_bench.sh). Python uses OpenSSL with its assembly code.
 
@@ -295,18 +295,21 @@ On Windows https goes through SChannel, the system's TLS, and costs what it cost
 | 20 MB download, ChaCha20-Poly1305 | 85 to 120 MB/s | 120 to 170 MB/s |
 | 20 MB download, AES-128-GCM | 51 to 63 MB/s | 135 to 160 MB/s |
 
-The primitives alone, on 16 KB messages ([crypto.lych](bench/crypto.lych), [crypto.py](bench/crypto.py)), Linux, best of three:
+The primitives alone, on 16 KB messages ([crypto.lych](bench/crypto.lych), [crypto.py](bench/crypto.py)), Linux (WSL 2) on a desktop with a Ryzen 5 5600GT, 21 December 2026, median of three:
 
-| | Lychee | OpenSSL | OpenSSL is faster by |
-|---|---|---|---|
-| ChaCha20-Poly1305 | 213 MB/s | 1,169 MB/s | 5.5 times |
-| AES-128-GCM | 96 MB/s | 2,863 MB/s | 30 times |
-| SHA-256 | 159 MB/s | 1,594 MB/s | 10 times |
-| SHA-384 | 179 MB/s | 771 MB/s | 4.3 times |
-| X25519, one key | 0.66 ms | 0.57 ms | 1.2 times |
+| | Lychee | OpenSSL 3.5 (`openssl speed`) | OpenSSL from Python | Raw OpenSSL is faster by |
+|---|---|---|---|---|
+| ChaCha20-Poly1305 | 1,950 MB/s | 2,990 MB/s | 1,530 MB/s | 1.5 times |
+| AES-128-GCM | 3,230 MB/s | 5,440 MB/s | 2,620 MB/s | 1.7 times |
+| SHA-256 | 2,090 MB/s | 2,130 MB/s | 2,000 MB/s | level |
+| SHA-384 | 134 MB/s | not measured | 960 MB/s | 7 times (Python's figure) |
+| X25519, one key | 0.76 ms | not measured | 0.26 ms | 2.9 times (Python's figure) |
 
-Lychee loses here, and by a lot for AES: OpenSSL uses the processor's AES and carry-less multiply instructions and vector code, while Lychee's AES is table based and every operation is a 64-bit integer one. The client offers ChaCha20-Poly1305 first for that reason. A handshake spends most of its time checking two ECDSA signatures (about 2.5 ms each). The intrinsic `__rotl32`, added for this work, made ChaCha20 and SHA-256 about 1.5 times faster. The same programs ran 2 to 3 times slower natively on the busy Windows machine than in WSL, so these numbers are from Linux.
-#### Numbers and algorithms
+`openssl speed` calls the cipher in a loop with the key already set up; the Lychee and Python figures include the key setup, the additional data and a new buffer for each message. Before this work, on another machine, Lychee did 213, 96 and 159 MB/s on the first three rows.
+
+The first three use the AES, PCLMULQDQ, SHA and AVX2 instructions through machine code made by [src/stubs/gen.py](../src/stubs/gen.py); without them, and for the last two rows, every operation is a 64-bit integer one. The TLS table above was taken before that and has not been measured again. A handshake spends most of its time checking two ECDSA signatures (about 2.5 ms each). The intrinsic `__rotl32`, added for this work, made ChaCha20 and SHA-256 about 1.5 times faster. The same programs ran 2 to 3 times slower natively on the busy Windows machine than in WSL, so the TLS numbers are from Linux.
+
+## Numbers and algorithms
 
 After 0.11 the numbers and the algorithms of the library were checked against Python and measured. [docs/RESEARCH.md](RESEARCH.md#9-numbers-and-the-algorithms-of-the-library) has what was wrong and what was decided; [docs/REFERENCE.md](REFERENCE.md#numbers) has the rules.
 
@@ -360,7 +363,7 @@ python docs/problems/run.py                  ten problems in Lychee and Python: 
 - **Standard modules.** Seven more scripts (`tests/tools/diff_time.py` and the others of that name) compare std/time, std/encoding, std/hash, std/crypto, std/csv, std/url, std/template and std/regex with Python on a million cases in all. They found six bugs, listed in the changelog. `tests/tools/regex_linear.py` times one search on patterns that defeat backtracking engines: `(a*)*b`, `(a|aa)+$`, `(a+)+$` and `(.*)*x` take 3 to 4 ms on 100,000 bytes and ten times less on 10,000. The regex engine is about 3 times faster than in 0.11, `hex_encode` and `base64_encode` 5 to 9 times, RSA-2048 verification 3 times (27 to 9 ms for 50).
 - **Ten problems** (primes, gcd and fractions, Fibonacci with big values, matrices, binary search, sorting with ties, n-queens, knapsack, Dijkstra, modular arithmetic), each solved in both languages with the same output: 5,554 tokens in Lychee against 4,739 in Python, and 0.22 s against 2.7 s for all ten. Lychee is shorter or equal on two of the ten. The rest of the difference is named in [docs/problems/README.md](problems/README.md).
 
-#### Database
+## Database
 
 `std/db` was measured against SQLite 3.50.4 driven by Python 3.13's `sqlite3` module, on the same laptop and disk. Both sides wait for the disk on every commit (SQLite with `synchronous=FULL`). SQLite uses its default page cache of 2 MB and std/db its cache of 16 MB; SQLite reads run inside one transaction so that its cache stays valid between statements. The programs are [docs/bench/db.lych](bench/db.lych) and [docs/bench/db_sqlite.py](bench/db_sqlite.py). Keys are 10 bytes in a scrambled order, values about 25 bytes. Times are medians of three runs, in milliseconds; the machine was busy with other work and single runs varied by up to a factor of three.
 

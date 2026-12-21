@@ -44,7 +44,7 @@ fn main() ! {
 
 ![Where Lychee stands](docs/charts/summary.svg)
 
-Each row sets Lychee against the best other language or library measured for that task, named next to it: blue where Lychee is ahead, orange where it is behind, gray where the two are within 10%. Lychee needs fewer tokens than any other language for two of the three programs, inserts 100,000 rows five times faster than SQLite and builds a hello world 8.1 times smaller than Rust's, but it is slower than the best of Rust, Go and C on most single-threaded programs and far behind OpenSSL on cryptography. Every number, how it was taken and its limits: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
+Each row sets Lychee against the best other language or library measured for that task, named next to it: blue where Lychee is ahead, orange where it is behind, gray where the two are within 10%. Lychee needs fewer tokens than any other language for two of the three programs, inserts 100,000 rows five times faster than SQLite and builds a hello world 8.1 times smaller than Rust's, but it is slower than the best of Rust, Go and C on most single-threaded programs and than OpenSSL on cryptography. Every number, how it was taken and its limits: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 
 ## Install
 
@@ -447,7 +447,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **std/web sessions live in a signed cookie** unless a database is given: the visitor can read the data (it is signed, not encrypted), and browsers keep about 4 KB per cookie. `web_serve` answers requests one at a time on one thread.
 - **The HTTP client is HTTP/1.1 only**: no HTTP/2, no compression, no proxies, no cookies kept between requests. Requests are made one at a time.
 - **https on Linux needs TLS 1.3 and X25519.** Servers that offer only TLS 1.2 fail with a clear error; SChannel on Windows also speaks TLS 1.2. Linux does not fetch missing intermediate certificates and checks neither revocation nor name constraints; Windows does not check revocation either. See [docs/LINUX.md](docs/LINUX.md).
-- **Cryptography is slower than OpenSSL**: 5 times for ChaCha20-Poly1305, 30 times for AES-GCM, as measured above. A handshake takes about 3 times as long as with OpenSSL.
+- **Cryptography is slower than OpenSSL**: 1.5 times for ChaCha20-Poly1305 and 1.7 for AES-GCM on processors with AES and AVX2, more on others ([measurements](docs/MEASUREMENTS.md#https-and-cryptography)). A handshake takes about 3 times as long as with OpenSSL.
 - **The database is for one program at a time**, has no SQL and no joins, keeps the pages a transaction changes in memory until the commit, and never shrinks its file. Inserting rows with indexes is about 1.2 times slower than SQLite. See [docs/MODULES.md](docs/MODULES.md#limits).
 - **Structs are always references.** There are no value structs or stack allocation of aggregates yet.
 - **Syntax errors are reported one per function or type**, up to ten per run. Type errors are reported in groups of up to twenty. The language server goes further: it skips a broken statement and checks the rest of the function.

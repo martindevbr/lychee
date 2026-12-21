@@ -457,7 +457,7 @@ def summary_chart(win, lin, counts, m, out):
     y += 14
     body += tick_labels(y)
     el, y = footer([
-        "Speed: medians from docs/bench/results; each system compares the languages measured there (C on Linux only, Java on Windows only).",
+        "Speed: Lychee 0.10 on a laptop, medians from docs/bench/results (C on Linux only, Java on Windows only); not yet measured again.",
         "Tokens: docs/tokens/counts.json. Other rows: docs/charts/measured.json, copied from the sections of docs/MEASUREMENTS.md it names.",
         "Level: within 10%, the run-to-run spread noted there. Every number, how it was taken and its limits: docs/MEASUREMENTS.md.",
     ], y + 6)
