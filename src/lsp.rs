@@ -494,8 +494,10 @@ fn between(s: &str, open: char, close: char) -> Option<&str> {
     Some(&s[a..b])
 }
 
+/// A name as written: without the `'` of a program's own version of a library function and
+/// without the `@k` of a name defined in several files.
 fn plain(name: &str) -> &str {
-    name.trim_end_matches('\'')
+    crate::scope::written(name)
 }
 
 // ---- builtins ----
@@ -754,6 +756,16 @@ impl Analysis {
                 }
                 t.pos
             }
+            // The arm `csv.Num(x)` is noted at `csv`.
+            Written::Name(_) => {
+                let toks = self.toks(n.pos.file);
+                let k = self.index_of(n.pos.file, n.pos)?;
+                match ident(&toks[k]) {
+                    Some(w) if w == name => n.pos,
+                    _ if toks.get(k + 1).map_or(false, |t| is_sym(t, ".")) && toks.get(k + 2).and_then(ident) == Some(name.as_str()) => toks[k + 2].pos,
+                    _ => return None,
+                }
+            }
             _ => n.pos,
         };
         Some((n.pos.file, pos, name.len() as u32))
@@ -763,9 +775,75 @@ impl Analysis {
         self.prog.funcs.iter().find(|f| f.name == name && !f.is_test)
     }
 
-    /// A function as a call from a program file finds it: its own version of a library name first.
-    fn func_called(&self, name: &str) -> Option<&Func> {
-        self.func_named(&format!("{}'", name)).or_else(|| self.func_named(name))
+    /// The function a call written in `file` finds.
+    fn func_called(&self, file: u16, name: &str) -> Option<&Func> {
+        self.func_named(&self.internal(file, name)).or_else(|| self.func_named(name))
+    }
+
+    /// The internal name of a name written in `file` (`Row`, or `csv.Row` through an alias),
+    /// or the name itself.
+    fn internal(&self, file: u16, name: &str) -> String {
+        if let Some((a, m)) = name.split_once('.') {
+            return self.member(file, a, m).unwrap_or_else(|| name.to_string());
+        }
+        match self.prog.scopes.get(file as usize).and_then(|s| s.as_ref()).and_then(|s| s.names.get(name)) {
+            Some(v) if v.len() == 1 => v[0].clone(),
+            _ => name.to_string(),
+        }
+    }
+
+    /// The file that `import "..." as a` names in `file`.
+    fn alias(&self, file: u16, a: &str) -> Option<u16> {
+        self.prog.scopes.get(file as usize)?.as_ref()?.aliases.get(a).copied()
+    }
+
+    /// The internal name of `a.name` written in `file`.
+    fn member(&self, file: u16, a: &str, name: &str) -> Option<String> {
+        let g = self.alias(file, a)?;
+        let v = self.prog.exports.get(g as usize)?.get(name)?;
+        if v.len() == 1 { Some(v[0].clone()) } else { None }
+    }
+
+    /// The import alias written at token `i` of `file`, unless a local has that name there.
+    fn alias_at(&self, file: u16, i: usize) -> Option<u16> {
+        let toks = self.toks(file);
+        let t = toks.get(i)?;
+        let a = ident(t)?;
+        if i > 0 && is_sym(&toks[i - 1], ".") || !toks.get(i + 1).map_or(false, |n| is_sym(n, ".")) {
+            return None;
+        }
+        if self.local_type(file, t.pos, a).is_some() {
+            return None;
+        }
+        self.alias(file, a)
+    }
+
+    /// What an internal name of the program is.
+    fn sym_of(&self, n: &str) -> Option<Sym> {
+        if self.func_named(n).is_some() {
+            return Some(Sym::Func(n.to_string()));
+        }
+        if self.struct_def(n).is_some() || self.enum_def(n).is_some() {
+            return Some(Sym::Type(n.to_string()));
+        }
+        if self.enum_of_variant(n).is_some() {
+            return Some(Sym::Variant(n.to_string()));
+        }
+        if self.prog.consts.iter().any(|c| c.0 == n) {
+            return Some(Sym::Const(n.to_string()));
+        }
+        None
+    }
+
+    /// True when a definition with this internal name is seen in `file` without a prefix:
+    /// always for the standard library.
+    fn visible_def(&self, file: u16, n: &str) -> bool {
+        let Some(Some(sc)) = self.prog.scopes.get(file as usize) else { return true };
+        let w = plain(n);
+        match sc.names.get(w) {
+            Some(v) => v.iter().any(|x| x == n),
+            None => !self.prog.homes.get(w).map_or(false, |d| d.iter().any(|x| x.1 == n)),
+        }
     }
 
     /// The function a position is in.
@@ -807,6 +885,7 @@ impl Analysis {
 
     /// The name token of a top-level `const`.
     fn const_def(&self, name: &str) -> Option<Spot> {
+        let w = plain(name);
         for (i, (_, e)) in self.prog.consts.iter().enumerate() {
             if self.prog.consts[i].0 != name {
                 continue;
@@ -814,8 +893,8 @@ impl Analysis {
             let file = e.pos.file;
             let toks = self.toks(file);
             for k in 1..toks.len() {
-                if ident(&toks[k]) == Some(name) && matches!(toks[k - 1].tok, Tok::Kw("const")) && toks[k - 1].pos.col == 1 {
-                    return Some((file, toks[k].pos, name.len() as u32));
+                if ident(&toks[k]) == Some(w) && matches!(toks[k - 1].tok, Tok::Kw("const")) && toks[k - 1].pos.col == 1 {
+                    return Some((file, toks[k].pos, w.len() as u32));
                 }
             }
         }
@@ -883,7 +962,11 @@ impl Analysis {
             } else if is_sym(t, "{") {
                 if depth == 0 {
                     let s = ident(toks.get(k.checked_sub(1)?)?)?;
-                    return self.struct_def(s).map(|d| d.name.clone());
+                    let s = match k >= 3 && is_sym(&toks[k - 2], ".") {
+                        true => format!("{}.{}", ident(&toks[k - 3]).unwrap_or(""), s),
+                        false => s.to_string(),
+                    };
+                    return self.struct_def(&self.internal(file, &s)).map(|d| d.name.clone());
                 }
                 depth -= 1;
             }
@@ -928,7 +1011,7 @@ impl Analysis {
             }
         }
         for s in self.prog.structs.iter().filter(|s| s.pos.file == file) {
-            if s.name == name && self.name_after(file, s.pos, name) == Some(t.pos) {
+            if plain(&s.name) == name && self.name_after(file, s.pos, name) == Some(t.pos) {
                 return Some(Sym::Type(s.name.clone()));
             }
             if self.members(file, s.pos).iter().any(|m| m.1 == t.pos) {
@@ -936,15 +1019,16 @@ impl Analysis {
             }
         }
         for e in self.prog.enums.iter().filter(|e| e.pos.file == file) {
-            if e.name == name && self.name_after(file, e.pos, name) == Some(t.pos) {
+            if plain(&e.name) == name && self.name_after(file, e.pos, name) == Some(t.pos) {
                 return Some(Sym::Type(e.name.clone()));
             }
             if self.members(file, e.pos).iter().any(|m| m.1 == t.pos) {
-                return Some(Sym::Variant(name.to_string()));
+                let v = e.variants.iter().find(|v| plain(&v.0) == name).map_or(name.to_string(), |v| v.0.clone());
+                return Some(Sym::Variant(v));
             }
         }
         if i > 0 && matches!(toks[i - 1].tok, Tok::Kw("const")) && toks[i - 1].pos.col == 1 {
-            return Some(Sym::Const(name.to_string()));
+            return Some(Sym::Const(self.internal(file, name)));
         }
         None
     }
@@ -955,6 +1039,16 @@ impl Analysis {
         let t = &toks[i];
         let name = ident(t)?;
         let after_dot = i > 0 && is_sym(&toks[i - 1], ".");
+        // `csv.parse`: a name of the file imported as csv; `csv` itself names that file.
+        if after_dot && i >= 2 {
+            if let Some(g) = self.alias_at(file, i - 2) {
+                let n = self.prog.exports.get(g as usize).and_then(|m| m.get(name)).filter(|v| v.len() == 1).map(|v| v[0].clone())?;
+                return self.sym_of(&n);
+            }
+        }
+        if let Some(g) = self.alias_at(file, i) {
+            return Some(Sym::Module(self.prog.files[g as usize].clone()));
+        }
         let at = if after_dot { toks[i - 1].pos } else { t.pos };
         let mut best: Option<&Note> = None;
         for n in self.rec.notes.iter().filter(|n| n.pos == at) {
@@ -997,19 +1091,20 @@ impl Analysis {
             if let Some(s) = self.literal_key(file, i) {
                 return Some(Sym::Field(s, name.to_string()));
             }
+            let n = self.internal(file, name);
             if self.arms(file).iter().any(|a| a.0 == t.pos) {
-                return Some(Sym::Variant(name.to_string()));
+                return Some(Sym::Variant(n));
             }
-            if self.struct_def(name).is_some() || self.enum_def(name).is_some() {
-                return Some(Sym::Type(name.to_string()));
+            if self.struct_def(&n).is_some() || self.enum_def(&n).is_some() {
+                return Some(Sym::Type(n));
             }
-            if self.enum_of_variant(name).is_some() {
-                return Some(Sym::Variant(name.to_string()));
+            if self.enum_of_variant(&n).is_some() {
+                return Some(Sym::Variant(n));
             }
-            if self.prog.consts.iter().any(|c| c.0 == name) {
-                return Some(Sym::Const(name.to_string()));
+            if self.prog.consts.iter().any(|c| c.0 == n) {
+                return Some(Sym::Const(n));
             }
-            if let Some(f) = self.func_called(name) {
+            if let Some(f) = self.func_called(file, name) {
                 return Some(Sym::Func(f.name.clone()));
             }
             if builtin(name).is_some() {
@@ -1061,12 +1156,18 @@ impl Analysis {
             }
             Sym::Variant(v) => {
                 let e = self.enum_of_variant(v)?;
-                let m = self.members(e.pos.file, e.pos).into_iter().find(|m| m.0 == *v)?;
-                Some((e.pos.file, m.1, v.len() as u32))
+                let w = plain(v);
+                let m = self.members(e.pos.file, e.pos).into_iter().find(|m| m.0 == w)?;
+                Some((e.pos.file, m.1, w.len() as u32))
             }
             Sym::Type(n) => {
                 let pos = self.struct_def(n).map(|s| s.pos).or_else(|| self.enum_def(n).map(|e| e.pos))?;
-                Some((pos.file, self.name_after(pos.file, pos, n)?, n.len() as u32))
+                let w = plain(n);
+                Some((pos.file, self.name_after(pos.file, pos, w)?, w.len() as u32))
+            }
+            Sym::Module(path) => {
+                let f = self.prog.files.iter().position(|f| f == path)?;
+                Some((f as u16, Pos { file: f as u16, line: 1, col: 1 }, 0))
             }
             Sym::Const(n) => self.const_def(n),
             _ => None,
@@ -1108,26 +1209,32 @@ impl Analysis {
                 }
             }
             Sym::Variant(v) => {
+                // Uses and match arms both have notes.
                 for n in self.rec.notes.iter().filter(|n| user(n.pos.file) && matches!(&n.target, Target::Variant(x) if x == v)) {
                     out.extend(self.note_name(n));
                 }
+                // `csv.Num` and the `Num` of an arm written `csv.Num(x)`.
+                let w = plain(v);
                 for file in (0..self.texts.len() as u16).filter(|f| user(*f)) {
-                    for (pos, name) in self.arms(file) {
-                        if name == *v {
-                            out.push((file, pos, v.len() as u32));
+                    let toks = self.toks(file);
+                    for k in 2..toks.len() {
+                        if ident(&toks[k]) == Some(w) && is_sym(&toks[k - 1], ".") && self.alias_at(file, k - 2).is_some() && self.sym_at(file, k).as_ref() == Some(sym) {
+                            out.push((file, toks[k].pos, w.len() as u32));
                         }
                     }
                 }
             }
             Sym::Type(name) | Sym::Const(name) => {
                 // Type names in annotations are not expressions; find them as tokens.
+                let w = plain(name);
                 for file in (0..self.texts.len() as u16).filter(|f| user(*f)) {
                     let toks = self.toks(file);
                     for (k, t) in toks.iter().enumerate() {
-                        if ident(t) == Some(name.as_str()) && !(k > 0 && is_sym(&toks[k - 1], ".")) {
+                        let qualified = k >= 2 && is_sym(&toks[k - 1], ".") && self.alias_at(file, k - 2).is_some();
+                        if ident(t) == Some(w) && (qualified || !(k > 0 && is_sym(&toks[k - 1], "."))) {
                             let local = self.rec.notes.iter().any(|n| n.pos == t.pos && matches!(n.target, Target::Local(_)));
-                            if !local {
-                                out.push((file, t.pos, name.len() as u32));
+                            if !local && (self.sym_at(file, k).as_ref() == Some(sym) || self.def_at(file, k).as_ref() == Some(sym)) {
+                                out.push((file, t.pos, w.len() as u32));
                             }
                         }
                     }
@@ -1188,21 +1295,21 @@ impl Analysis {
             Sym::Field(st, field) => {
                 let d = self.struct_def(st)?;
                 let ft = &d.fields.iter().find(|f| f.0 == *field)?.1;
-                code(&format!("{}.{} {}", st, field, ft.show()))
+                code(&format!("{}.{} {}", plain(st), field, ft.show()))
             }
             Sym::Variant(v) => {
                 let e = self.enum_of_variant(v)?;
                 let tys = &e.variants.iter().find(|x| x.0 == *v)?.1;
-                format!("{}\n\nVariant of enum `{}`.", code(&variant_label(v, tys)), e.name)
+                format!("{}\n\nVariant of enum `{}`{}.", code(&variant_label(plain(v), tys)), plain(&e.name), self.from_file(e.pos.file))
             }
             Sym::Type(n) => {
                 let (pos, body) = if let Some(s) = self.struct_def(n) {
                     let fs: Vec<String> = s.fields.iter().map(|f| format!("\t{} {}", f.0, f.1.show())).collect();
-                    (s.pos, format!("struct {} {{\n{}\n}}", n, fs.join("\n")))
+                    (s.pos, format!("struct {} {{\n{}\n}}", plain(n), fs.join("\n")))
                 } else {
                     let e = self.enum_def(n)?;
-                    let vs: Vec<String> = e.variants.iter().map(|v| format!("\t{}", variant_label(&v.0, &v.1))).collect();
-                    (e.pos, format!("enum {} {{\n{}\n}}", n, vs.join("\n")))
+                    let vs: Vec<String> = e.variants.iter().map(|v| format!("\t{}", variant_label(plain(&v.0), &v.1))).collect();
+                    (e.pos, format!("enum {} {{\n{}\n}}", plain(n), vs.join("\n")))
                 };
                 let doc = self.doc(pos.file, pos.line);
                 if doc.is_empty() {
@@ -1220,7 +1327,7 @@ impl Analysis {
                     EK::Str(s) => format!("{:?}", String::from_utf8_lossy(s)),
                     _ => "?".into(),
                 };
-                code(&format!("const {} = {}", n, v))
+                code(&format!("const {} = {}", plain(n), v))
             }
             Sym::Builtin(n) => {
                 let b = builtin(n)?;
@@ -1233,6 +1340,14 @@ impl Analysis {
                 code(s.trim_end())
             }
         })
+    }
+
+    /// For a hover: " in `lib.lych`" for a name of another user file, which may be private.
+    fn from_file(&self, file: u16) -> String {
+        if file == MAIN_FILE || !self.is_user(file) {
+            return String::new();
+        }
+        format!(" in `{}`", self.prog.files[file as usize].rsplit('/').next().unwrap_or(""))
     }
 
     /// Locals and parameters that can be named at a position, the innermost last.
@@ -1603,6 +1718,7 @@ impl Server {
                 let Some((sym, spot)) = an.resolve(MAIN_FILE, l + 1, t.col(l, c)) else { return Ok(Json::Null) };
                 let dir = self.docs[i].path.parent().map(|d| d.to_path_buf());
                 let Some(md) = an.hover(&sym, dir.as_deref()) else { return Ok(Json::Null) };
+                let md = crate::scope::shown(&md);
                 Ok(obj(vec![("contents", obj(vec![("kind", js("markdown")), ("value", js(md))])), ("range", t.range(spot.1, spot.2))]))
             }
             "textDocument/definition" => {
@@ -1660,8 +1776,17 @@ impl Server {
                 if matches!(sym, Sym::Type(_) | Sym::Variant(_)) && !type_like(&new) {
                     return Err((-32602, "struct, enum and variant names start with an uppercase letter".into()));
                 }
+                let refs = an.references(&sym);
+                // A name starting with `_` is seen only in its own file.
+                if new.starts_with('_') && !matches!(sym, Sym::Local(..) | Sym::Field(..)) {
+                    if let Some((home, _, _)) = an.definition(&sym) {
+                        if refs.iter().any(|r| r.0 != home) {
+                            return Err((-32602, format!("'{}' would be private to its file, but other files use it", new)));
+                        }
+                    }
+                }
                 let mut changes: Vec<(String, Json)> = Vec::new();
-                for (file, pos, len) in an.references(&sym) {
+                for (file, pos, len) in refs {
                     let u = self.uri_of(i, &an, file);
                     let edit = obj(vec![("range", an.text(file).range(pos, len)), ("newText", js(new.clone()))]);
                     match changes.iter_mut().find(|c| c.0 == u) {
@@ -1818,6 +1943,26 @@ impl Server {
         let word = upto.bytes().rev().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
         let before_word = &upto[..upto.len() - word];
         if let Some(recv) = before_word.strip_suffix('.') {
+            // `csv.`: the public names of the file imported as csv.
+            let alias = recv.bytes().rev().take_while(|b| b.is_ascii_alphanumeric() || *b == b'_').count();
+            let (head, a) = recv.split_at(recv.len() - alias);
+            if !a.is_empty() && !head.ends_with('.') && an.local_type(MAIN_FILE, at, a).is_none() {
+                if let Some(g) = an.alias(MAIN_FILE, a) {
+                    let mut names: Vec<(&String, &Vec<String>)> = an.prog.exports.get(g as usize).map(|m| m.iter().collect()).unwrap_or_default();
+                    names.sort();
+                    for (w, ns) in names {
+                        let Some(n) = ns.first().filter(|_| ns.len() == 1) else { continue };
+                        match an.sym_of(n) {
+                            Some(Sym::Func(_)) => out.push(item(w, 3, an.func_named(n).map(|f| sig_label(f).0).unwrap_or_default(), "0")),
+                            Some(Sym::Type(_)) => out.push(item(w, if an.struct_def(n).is_some() { 22 } else { 13 }, String::new(), "0")),
+                            Some(Sym::Variant(_)) => out.push(item(w, 20, String::new(), "0")),
+                            Some(Sym::Const(_)) => out.push(item(w, 21, String::new(), "0")),
+                            _ => {}
+                        }
+                    }
+                    return out;
+                }
+            }
             match receiver(an, at, recv) {
                 Some(Recv::Enum(e)) => {
                     if let Some(e) = an.enum_def(&e) {
@@ -1834,9 +1979,15 @@ impl Server {
                             }
                         }
                     }
-                    // `x.f(a)` calls `f(x, a)`: every function whose first parameter takes x.
+                    // `x.f(a)` calls `f(x, a)`: every function whose first parameter takes x,
+                    // seen in this file or public in the file that defines the type of x.
+                    let home = match &ty {
+                        Type::Struct(s) => an.struct_def(s).map(|d| d.pos.file).or_else(|| an.enum_def(s).map(|e| e.pos.file)),
+                        _ => None,
+                    };
+                    let reachable = |f: &Func| an.visible_def(MAIN_FILE, &f.name) || home.map_or(false, |h| an.prog.exports.get(h as usize).and_then(|m| m.get(plain(&f.name))).map_or(false, |v| v.contains(&f.name)));
                     let mut seen: Vec<&str> = Vec::new();
-                    for f in an.prog.funcs.iter().filter(|f| !f.is_test && !f.name.starts_with("__") && f.params.first().map_or(false, |p| p.1 == ty)) {
+                    for f in an.prog.funcs.iter().filter(|f| !f.is_test && !f.name.starts_with("__") && f.params.first().map_or(false, |p| p.1 == ty) && reachable(f)) {
                         let n = plain(&f.name);
                         if !seen.contains(&n) {
                             seen.push(n);
@@ -1853,7 +2004,7 @@ impl Server {
         }
         // A field name inside `Name{ }`.
         let offset = t.offset(line0, ch) - word;
-        if let Some(d) = literal_at(&t.src, offset).and_then(|s| an.struct_def(&s)) {
+        if let Some(d) = literal_at(&t.src, offset).and_then(|s| an.struct_def(&an.internal(MAIN_FILE, &s))) {
             for (f, ft) in &d.fields {
                 let mut it = item(f, 5, ft.show(), "0");
                 if let Json::Obj(m) = &mut it {
@@ -1866,7 +2017,7 @@ impl Server {
             out.push(item(&d.name, 6, d.ty.show(), "0"));
         }
         let mut seen: Vec<String> = Vec::new();
-        for f in an.prog.funcs.iter().filter(|f| !f.is_test && !f.name.starts_with("__")) {
+        for f in an.prog.funcs.iter().filter(|f| !f.is_test && !f.name.starts_with("__") && an.visible_def(MAIN_FILE, &f.name)) {
             let n = plain(&f.name).to_string();
             if !seen.contains(&n) {
                 out.push(item(&n, 3, sig_label(f).0, if an.is_user(f.pos.file) { "1" } else { "2" }));
@@ -1880,17 +2031,25 @@ impl Server {
             }
             out.push(it);
         }
-        for s in &an.prog.structs {
-            out.push(item(&s.name, 22, "struct".into(), "1"));
+        for s in an.prog.structs.iter().filter(|s| an.visible_def(MAIN_FILE, &s.name)) {
+            out.push(item(plain(&s.name), 22, "struct".into(), "1"));
         }
-        for e in &an.prog.enums {
-            out.push(item(&e.name, 13, "enum".into(), "1"));
+        for e in an.prog.enums.iter().filter(|e| an.visible_def(MAIN_FILE, &e.name)) {
+            out.push(item(plain(&e.name), 13, "enum".into(), "1"));
             for (v, tys) in &e.variants {
-                out.push(item(v, 20, format!("{} of {}", variant_label(v, tys), e.name), "1"));
+                out.push(item(plain(v), 20, format!("{} of {}", variant_label(plain(v), tys), plain(&e.name)), "1"));
             }
         }
-        for (n, e) in &an.prog.consts {
-            out.push(item(n, 21, format!("const {}", e.ty.show()), "1"));
+        for (n, e) in an.prog.consts.iter().filter(|c| an.visible_def(MAIN_FILE, &c.0)) {
+            out.push(item(plain(n), 21, format!("const {}", e.ty.show()), "1"));
+        }
+        // Import aliases.
+        if let Some(Some(sc)) = an.prog.scopes.get(MAIN_FILE as usize) {
+            for (_, path, alias) in &sc.links {
+                if let Some(a) = alias {
+                    out.push(item(a, 9, format!("import \"{}\"", path), "1"));
+                }
+            }
         }
         for k in KEYWORDS.iter().chain(TYPES) {
             out.push(item(k, 14, String::new(), "3"));
@@ -2130,12 +2289,12 @@ fn receiver(an: &Analysis, at: Pos, s: &str) -> Option<Recv> {
     let mut ty = match it.next()? {
         Seg::Name(n) => match an.local_type(at.file, at, &n) {
             Some(t) => t,
-            None if an.enum_def(&n).is_some() => return Some(Recv::Enum(n)),
-            None => an.prog.consts.iter().find(|c| c.0 == n)?.1.ty.clone(),
+            None if an.enum_def(&an.internal(at.file, &n)).is_some() => return Some(Recv::Enum(an.internal(at.file, &n))),
+            None => an.prog.consts.iter().find(|c| c.0 == an.internal(at.file, &n))?.1.ty.clone(),
         },
-        Seg::Call(n) => match an.func_called(&n) {
+        Seg::Call(n) => match an.func_called(at.file, &n) {
             Some(f) => f.ret.clone(),
-            None => match an.enum_of_variant(&n) {
+            None => match an.enum_of_variant(&an.internal(at.file, &n)) {
                 Some(e) => Type::Struct(e.name.clone()),
                 None => builtin_ret(&n, None)?,
             },
@@ -2148,7 +2307,7 @@ fn receiver(an: &Analysis, at: Pos, s: &str) -> Option<Recv> {
                 Type::Struct(s) => an.struct_def(s)?.fields.iter().find(|x| x.0 == f)?.1.clone(),
                 _ => return None,
             },
-            Seg::Call(m) => match an.func_called(&m) {
+            Seg::Call(m) => match an.func_called(at.file, &m) {
                 Some(f) => f.ret.clone(),
                 None => builtin_ret(&m, Some(&ty))?,
             },
@@ -2260,15 +2419,16 @@ fn signature_help(an: &Analysis, line0: u32, ch: u32) -> Option<Json> {
         let params: Vec<(String, Type)> = ps.iter().enumerate().map(|(k, p)| (format!("p{}", k + 1), p.clone())).collect();
         let (l, s) = sig_parts(&name, &params, &r, fallible);
         (l, s, String::new())
-    } else if let Some(f) = an.func_called(&name) {
+    } else if let Some(f) = an.func_called(MAIN_FILE, &name) {
         let (l, s) = sig_label(f);
         (l, s, an.doc(f.pos.file, f.pos.line))
     } else if let Some(b) = builtin(&name) {
         let (l, s) = builtin_label(b);
         (l, s, b.doc.to_string())
     } else {
-        let e = an.enum_of_variant(&name)?;
-        let tys = &e.variants.iter().find(|v| v.0 == name)?.1;
+        let v = an.internal(MAIN_FILE, &name);
+        let e = an.enum_of_variant(&v)?;
+        let tys = &e.variants.iter().find(|x| x.0 == v)?.1;
         let mut l = format!("{}(", name);
         let mut s = Vec::new();
         for (k, ty) in tys.iter().enumerate() {
@@ -2342,7 +2502,7 @@ fn outline(an: &Analysis, file: u16) -> Vec<Json> {
                     .map(|(m, p)| {
                         let r = t.range(p, m.len() as u32);
                         let detail = if is_struct {
-                            an.struct_def(n).and_then(|d| d.fields.iter().find(|f| f.0 == m)).map(|f| f.1.show()).unwrap_or_default()
+                            an.struct_def(&an.internal(file, n)).and_then(|d| d.fields.iter().find(|f| f.0 == m)).map(|f| f.1.show()).unwrap_or_default()
                         } else {
                             String::new()
                         };

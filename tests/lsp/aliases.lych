@@ -1,0 +1,22 @@
+// Imports with `as` and private names, for tests/lsp/test_lsp.py.
+import "../modules/csv_a.lych" as a
+import "../modules/csv_b.lych"
+
+fn _helper(r a.Row) int {
+	return r.width()
+}
+
+fn show(c a.Cell) str {
+	match c {
+		a.Num(n) { return "num" }
+		Text(s) { return s }
+		Empty { return "" }
+	}
+}
+
+fn main() {
+	r := a.parse("1, x")
+	n := _helper(r) + parse("p,q").n
+	k := a.SEP
+	println(show(r.cells[0]), n, k)
+}

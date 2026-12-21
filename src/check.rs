@@ -1830,7 +1830,13 @@ impl Checker {
                 _ => Target::None,
             },
             EK::Field(o, f, i) if f == name => field(self, o, *i, name),
-            EK::EnumLit(..) if self.variants.contains_key(name) => Target::Variant(name.to_string()),
+            EK::EnumLit(tag, _) => match &e.ty {
+                Type::Struct(en) => match self.enums.get(en).and_then(|vs| vs.get(*tag)) {
+                    Some(v) if written_name(&v.0) == name => Target::Variant(v.0.clone()),
+                    _ => Target::None,
+                },
+                _ => Target::None,
+            },
             _ => Target::None,
         };
         if let (Some(r), false) = (&mut self.rec, self.quiet) {
@@ -2363,6 +2369,11 @@ impl Checker {
                     match found {
                         Some(i) => {
                             arm.tag = i;
+                            // The language server finds the variant of an arm by its note.
+                            if let (Some(r), false) = (&mut self.rec, self.quiet) {
+                                let target = Target::Variant(variants[i].0.clone());
+                                r.notes.push(Note { pos: arm.pos, func: self.func, written: Written::Name(arm.variant.clone()), ty: t.clone(), target });
+                            }
                             if seen.contains(&arm.variant) {
                                 self.error(arm.pos, "E024", format!("variant '{}' appears twice in this match", arm.variant), "keep one arm");
                             }
