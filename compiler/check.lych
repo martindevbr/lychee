@@ -2415,7 +2415,7 @@ fn ck_make(c PxCk, t int, un PxU, pos int) PxTE {
 	ck_valid_type(c, t, pos, false)
 	n := ck_expr(c, un)
 	ck_want(c, n, TY_INT, "length")
-	if tt_is_chan(tt, t) { return te_call("__chan_new", [], t, pos) }
+	if tt_is_chan(tt, t) { return te_call("__chan_new", [n], t, pos) }
 	if tt_is_map(tt, t) {
 		kind := 0
 		if tt.a[t] == TY_STR { kind = 1 }
@@ -2732,7 +2732,7 @@ fn ck_list_fn(c PxCk, base str, e int) str {
 	return "${base}8"
 }
 
-// `spawn(f, value)`, `wait(t)`, `send(c, value)`, `recv(c)` and `close(c)`. The values cross
+// `spawn(f, value)`, `wait(t)`, `send(c, value)`, `recv(c)`, `select(a, b)` and `close(c)`. The values cross
 // to another thread as copies, built by `__pack` and `__unpack` from a type descriptor.
 fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
 	tt := c.tt
@@ -2813,16 +2813,41 @@ fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
 		ck_want(c, args[0], TY_INT, "thread")
 		return te_call("__wait", [args[0], ck_here(c, pos)], TY_VOID, pos)
 	}
+	// select(a, b, ms): the position of the first channel with something to receive.
+	if name == "select" {
+		usage := "usage: select(a, b) waits until channel a (0) or b (1) has a message or is closed; select(a, b, ms) gives -1 after ms milliseconds"
+		m := len(args)
+		ms := te_int(1 << 62, pos)
+		if m > 1 && args[m - 1].ty == TY_INT {
+			ms = args[m - 1]
+			m -= 1
+		}
+		if m == 0 {
+			ck_error(c, pos, "E013", "select needs a channel", usage)
+			return ck_bad(pos)
+		}
+		set := te_int(0, pos)
+		for i in 0..m {
+			ch := args[i]
+			if ch.ty == TY_ERR { return ck_bad(pos) }
+			if !tt_is_chan(tt, ch.ty) {
+				ck_error(c, pos, "E012", "select needs channels, got ${ck_show(c, ch.ty)}", usage)
+				return ck_bad(pos)
+			}
+			set = te_call("__sel_add", [set, ch], TY_INT, pos)
+		}
+		return te_call("__sel_wait", [set, ms], TY_INT, pos)
+	}
 	if name != "send" && name != "recv" && name != "#recv" && name != "close" { return none }
 	n := 1
-	usage := "recv(channel)"
+	usage := "recv(channel), or recv(channel, ms) to wait for ms milliseconds at most"
 	if name == "send" {
 		n = 2
 		usage = "send(channel, value)"
 	} else if name == "close" {
 		usage = "close(channel)"
 	}
-	if len(args) != n {
+	if len(args) != n && !(name == "recv" && len(args) == 2) {
 		ck_error(c, pos, "E013", "${name} takes ${n} argument(s), got ${len(args)}", "usage: ${usage}")
 		return ck_bad(pos)
 	}
@@ -2840,6 +2865,10 @@ fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
 	}
 	if name == "close" { return te_call("__chan_close", [ch], TY_VOID, pos) }
 	if !fok { ck_error(c, pos, "E020", "the error of 'recv' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `recv(...)?`") }
+	if len(args) == 2 {
+		ck_want(c, args[1], TY_INT, "milliseconds to wait")
+		return te_call("__chan_recv_ms", [ch, args[1], te_str(ck_desc(c, t), pos), te_at(TeLayouts(ck_copy_defs(c, t)), TY_STR, pos)], t, pos)
+	}
 	return te_call("__chan_recv", [ch, te_str(ck_desc(c, t), pos), te_at(TeLayouts(ck_copy_defs(c, t)), TY_STR, pos)], t, pos)
 }
 
@@ -3092,6 +3121,12 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			fix = "read a map with `m[key] or default`"
 		} else if name == "panic" || name == "abort" || name == "die" {
 			fix = "use `fail \"message\"` in a fallible function, or `exit(1)`"
+		} else if contains(["read_file", "write_file", "append_file", "file_exists", "delete_file", "move_file", "list_dir", "make_dir", "print_err"], name) && !has(c.sigs, "read_file") {
+			fix = "add `import \"std/fs\"`"
+		} else if contains(["json_encode", "json_decode", "json_parse", "json_text", "json_get", "json_quote", "form_decode"], name) && !has(c.sigs, "json_quote") {
+			fix = "add `import \"std/json\"`"
+		} else if ck_missing_module(c, name) != "" {
+			fix = "add `import \"${ck_missing_module(c, name)}\"`"
 		} else if ck_is_self_name(c, name) {
 			fix = "a function literal cannot call itself; write a named function `fn ${name}(...)` instead"
 		} else if ck_var_type(c, name) >= 0 {
@@ -4139,6 +4174,21 @@ fn ck_match(c PxCk, u PxU, arms []PxUArm, has_else bool, els []PxUS, pos int) Px
 
 // For `assert a == b` and friends: an expression producing ": <a> == <b>" from the
 // operands, which are evaluated a second time only when the assertion has failed.
+fn ck_is_zero(e PxTE) bool {
+	match e.k {
+		TeInt(n) { return n == 0 }
+		else { return false }
+	}
+}
+
+// The module whose functions start like this name, when the program does not import it.
+fn ck_missing_module(c PxCk, name str) str {
+	for m in [["db_", "db_open", "std/db"], ["web_", "web_setup", "std/web"], ["ws_", "ws_accept", "std/ws"], ["http_", "http_serve", "std/http"]] {
+		if starts_with(name, m[0]) && !has(c.sigs, m[1]) { return m[2] }
+	}
+	return ""
+}
+
 fn ck_assert_detail(c PxCk, cond PxTE) ?PxTE {
 	pos := cond.pos
 	op := ""
@@ -4174,6 +4224,12 @@ fn ck_assert_detail(c PxCk, cond PxTE) ?PxTE {
 				match bl.k {
 					TeCall(n, a) {
 						if n == "__strcmp" {
+							l = a[0]
+							r = a[1]
+						}
+						// contains(text, part) is find(text, part) >= 0; the position says nothing.
+						if n == "find" && o == ">=" && ck_is_zero(br) {
+							op = "contains"
 							l = a[0]
 							r = a[1]
 						}

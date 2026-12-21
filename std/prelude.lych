@@ -3494,12 +3494,17 @@ fn __thread_leaks() int {
 
 // ---- channels ----
 // A channel value is an object of this thread (type id 3) holding the address of a core in
-// shared memory: +0 lock, +8 condition, +16 number of channel objects that refer to it (in
-// all threads), +24 first and +32 last message, +40 closed, +48 receivers waiting.
+// shared memory: +0 lock, +8 condition of the receivers, +16 number of channel objects that
+// refer to it (in all threads), +24 first and +32 last message, +40 closed, +48 receivers
+// waiting, +56 most messages that may wait (0: any number), +64 messages waiting, +72
+// condition of the senders, +80 senders waiting, +88 selects waiting: a list of nodes in
+// shared memory, each with the next node and the block that its select sleeps on (lock,
+// condition, 1 once something has happened).
 
-fn __chan_new() int {
-	core := __salloc(56)
+fn __chan_new(cap int) int {
+	core := __salloc(96)
 	__st(core + 16, 1)
+	__st(core + 56, max(cap, 0))
 	w := __alloc(8)
 	__settid(w, 3)
 	__st(w, core)
@@ -3510,6 +3515,11 @@ fn __chan_send(w int, v int, d str, defs str, where str) {
 	core := __ld(w)
 	node := __pack_node(v, __buf(__addr(d)), __buf(__addr(defs)))
 	__os_lock(core)
+	while __ld(core + 56) > 0 && __ld(core + 64) >= __ld(core + 56) && __ld(core + 40) == 0 {
+		__st(core + 80, __ld(core + 80) + 1)
+		__os_cond_wait(core + 72, core)
+		__st(core + 80, __ld(core + 80) - 1)
+	}
 	if __ld(core + 40) != 0 {
 		__os_unlock(core)
 		__sfree(node)
@@ -3522,6 +3532,8 @@ fn __chan_send(w int, v int, d str, defs str, where str) {
 		__st(tail, node)
 	}
 	__st(core + 32, node)
+	__st(core + 64, __ld(core + 64) + 1)
+	if __ld(core + 88) != 0 { __sel_wake(core) }
 	wake := __ld(core + 48) > 0
 	__os_unlock(core)
 	if wake { __os_wake(core + 8) }
@@ -3539,11 +3551,41 @@ fn __chan_recv(w int, d str, defs str) !int {
 		__os_cond_wait(core + 8, core)
 		__st(core + 48, __ld(core + 48) - 1)
 	}
+	return __chan_take(core, d, defs)
+}
+
+// recv(c, ms): fails with "timeout" when nothing comes in time.
+fn __chan_recv_ms(w int, ms int, d str, defs str) !int {
+	core := __ld(w)
+	start := time_ms()
+	__os_lock(core)
+	while __ld(core + 24) == 0 {
+		if __ld(core + 40) != 0 {
+			__os_unlock(core)
+			fail "channel closed"
+		}
+		left := ms - (time_ms() - start)
+		if left <= 0 {
+			__os_unlock(core)
+			fail "timeout"
+		}
+		__st(core + 48, __ld(core + 48) + 1)
+		__os_cond_wait_ms(core + 8, core, left)
+		__st(core + 48, __ld(core + 48) - 1)
+	}
+	return __chan_take(core, d, defs)
+}
+
+// Takes the first message, under the lock of the core, and releases it.
+fn __chan_take(core int, d str, defs str) int {
 	node := __ld(core + 24)
 	next := __ld(node)
 	__st(core + 24, next)
 	if next == 0 { __st(core + 32, 0) }
+	__st(core + 64, __ld(core + 64) - 1)
+	wake := __ld(core + 80) > 0
 	__os_unlock(core)
+	if wake { __os_wake(core + 72) }
 	v := __unpack_node(node, __buf(__addr(d)), __buf(__addr(defs)))
 	__sfree(node)
 	return v
@@ -3553,8 +3595,125 @@ fn __chan_close(w int) {
 	core := __ld(w)
 	__os_lock(core)
 	__st(core + 40, 1)
+	if __ld(core + 88) != 0 { __sel_wake(core) }
 	__os_unlock(core)
 	__os_wake_all(core + 8)
+	__os_wake_all(core + 72)
+}
+
+// Whether a channel takes another message now or within ms.
+fn __chan_room(w int, ms int) bool {
+	core := __ld(w)
+	__os_lock(core)
+	full := __ld(core + 56) > 0 && __ld(core + 64) >= __ld(core + 56)
+	if full {
+		__st(core + 80, __ld(core + 80) + 1)
+		__os_cond_wait_ms(core + 72, core, ms)
+		__st(core + 80, __ld(core + 80) - 1)
+		full = __ld(core + 64) >= __ld(core + 56)
+	}
+	__os_unlock(core)
+	return !full
+}
+
+// select(a, b, ms) is __sel_wait(__sel_add(__sel_add(0, a), b), ms): a raw block with the
+// number of channels and their cores, each held by one more reference.
+fn __sel_add(set int, w int) int {
+	n := 0
+	if set != 0 { n = __ld(set) }
+	if set == 0 || n * 8 + 16 > __ld(set - 16) - 16 {
+		more := __raw(max(48, n * 16 + 16))
+		if set != 0 {
+			__copy(more, set, n * 8 + 8)
+			__rawfree(set)
+		}
+		set = more
+	}
+	core := __ld(w)
+	__xadd(core + 16, 1)
+	__st(set + 8 + n * 8, core)
+	__st(set, n + 1)
+	return set
+}
+
+// The position of the first channel, in the order written, that has a message or is closed,
+// waiting until there is one; -1 after ms. Without a time the compiler
+// passes 2^62.
+fn __sel_wait(set int, ms int) int {
+	n := __ld(set)
+	start := time_ms()
+	// The block to sleep on, then a node per channel.
+	b := 0
+	got := -1
+	while true {
+		for i in 0..n {
+			core := __ld(set + 8 + i * 8)
+			__os_lock(core)
+			if __ld(core + 24) != 0 || __ld(core + 40) != 0 {
+				got = i
+			} else if b != 0 {
+				node := b + 24 + i * 16
+				__st(node, __ld(core + 88))
+				__st(node + 8, b)
+				__st(core + 88, node)
+			}
+			__os_unlock(core)
+			if got >= 0 { break }
+		}
+		// The first look registers nothing: often something is ready.
+		if b != 0 {
+			__os_lock(b)
+			while got < 0 && __ld(b + 16) == 0 {
+				left := ms - (time_ms() - start)
+				if left <= 0 { break }
+				__os_cond_wait_ms(b + 8, b, left)
+			}
+			__st(b + 16, 0)
+			__os_unlock(b)
+			for i in 0..n { __sel_leave(__ld(set + 8 + i * 8), b) }
+		}
+		if got >= 0 { break }
+		if b == 0 {
+			if ms <= 0 { break }
+			b = __salloc(24 + n * 16)
+			continue
+		}
+		if time_ms() - start >= ms {
+			// A last look, for a message that came with the end of the time.
+			ms = 0
+			__sfree(b)
+			b = 0
+		}
+	}
+	if b != 0 { __sfree(b) }
+	for i in 0..n { __chan_drop(__ld(set + 8 + i * 8)) }
+	__rawfree(set)
+	return got
+}
+
+// Takes the nodes of a select out of the list of a core.
+fn __sel_leave(core int, b int) {
+	__os_lock(core)
+	at := core + 88
+	while __ld(at) != 0 {
+		node := __ld(at)
+		if __ld(node + 8) == b { __st(at, __ld(node)) } else { at = node }
+	}
+	__os_unlock(core)
+}
+
+// Wakes the selects that wait on a core, under its lock: a select takes its nodes out under
+// the same lock, so its block is still there.
+fn __sel_wake(core int) {
+	node := __ld(core + 88)
+	while node != 0 {
+		b := __ld(node + 8)
+		__os_lock(b)
+		__st(b + 16, 1)
+		__os_wake(b + 8)
+		__os_unlock(b)
+		node = __ld(node)
+	}
 }
 
 // The last channel object of a core went away, in any thread.

@@ -720,3 +720,60 @@ test "rows as structs" {
 	db_close(db)
 	cleanup(path)
 }
+
+fn transfer(db Db, amount int) !int {
+	return db_transaction(db, () => {
+		a := parse_int(db_get(db, "a") or "0")?
+		db_put(db, "a", str(a - amount))?
+		if amount > a { fail "not enough" }
+		db_put(db, "b", str(parse_int(db_get(db, "b") or "0")? + amount))?
+		return a - amount
+	})
+}
+
+test "db_transaction keeps all or nothing" {
+	path := tmp_db("transaction")
+	db := db_open(path)?
+	db_put(db, "a", "10")?
+	assert transfer(db, 4)? == 6
+	e := ""
+	transfer(db, 7) catch x {
+		e = x
+		0
+	}
+	assert e == "not enough" && db_get(db, "a") == "6" && db_get(db, "b") == "4"
+	// Two inside one: the failure of the second undoes the first.
+	db_transaction(db, () => {
+		transfer(db, 1)?
+		return transfer(db, 100)
+	}) catch x {
+		e = "both: ${x}"
+		0
+	}
+	assert e == "both: not enough" && db_get(db, "a") == "6"
+	// Writes after a failure are saved one by one again.
+	db_put(db, "c", "x")?
+	db_close(db)
+	again := db_open(path)?
+	assert db_get(again, "a") == "6" && db_get(again, "b") == "4" && db_get(again, "c") == "x"
+	db_close(again)
+	cleanup(path)
+}
+
+fn child_other_thread(db Db) {
+	println(db_get(db, "a"))
+}
+
+test "child: a Db in another thread" {
+	if len(args()) != 1 || args()[0] != "db-thread" { return }
+	path := tmp_db("thread")
+	db := db_open(path)?
+	wait(spawn(child_other_thread, db))
+}
+
+test "a Db stays in its thread" {
+	r := run("\"${exe_path()}\" db-thread")?
+	assert r.code == 3
+	assert contains(r.err, "a Db works only in the thread that opened it")
+	cleanup(tmp_db("thread"))
+}

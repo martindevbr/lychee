@@ -39,7 +39,7 @@ struct Ws {
 // +112 input that came with the request, +120 its length, +128 word that counts the workers
 // of http_serve, +136 first output, +144 and +152 used while parked in std/http, +160 thread
 // record, +168 rooms joined, +176 owner thread, +184 reader, +192 1 for a client, +200 close
-// code.
+// code, +208 the thread of ws_messages.
 //
 // The reader, a raw block of the owner thread: +0 buffer, +8 its size, +16 first and +24 end
 // of the unread bytes, +32 time of the last input (0: since the last look), +40 1 while a
@@ -211,6 +211,18 @@ fn __ws_own(core int) {
 	__st(core + 176, __free_lists)
 }
 
+// Becomes the owner, with the input that the owner before had not used.
+fn __ws_take(core int) {
+	__ws_own(core)
+	n := __ld(core + 120)
+	rd := __ld(core + 184)
+	if n > __ld(rd + 8) { __ws_buffer(rd, n) }
+	__copy(__ld(rd), __ld(core + 112), n)
+	__st(rd + 24, n)
+	__sfree(__ld(core + 112))
+	__st(core + 112, 0)
+}
+
 fn __ws_is_mine(core int) bool {
 	return __ld(core + 176) == __free_lists && __ld(core + 184) != 0
 }
@@ -221,17 +233,11 @@ fn __ws_main[T](job WsJob[T]) {
 	core := __ws_core(job.ws)
 	__os_nonblock(__ld(core + 56))
 	__os_nodelay(__ld(core + 56))
-	__ws_own(core)
 	// What the worker had left: the rest of the output, and the first input.
+	__ws_take(core)
 	out := __ld(core + 136)
 	__ws_put(core, out, false, true)
 	__ws_drop(out)
-	n := __ld(core + 120)
-	rd := __ld(core + 184)
-	if n > __ld(rd + 8) { __ws_buffer(rd, n) }
-	__copy(__ld(rd), __ld(core + 112), n)
-	__st(rd + 24, n)
-	__sfree(__ld(core + 112))
 	__ws_flush(core)
 
 	var call fn(WsJob[T]) int = __ws_call
@@ -244,7 +250,14 @@ fn __ws_main[T](job WsJob[T]) {
 		__eprint("websocket: ${job.ws.req.path}: ${failed}")
 		code = 1011
 	}
-	__ws_finish(job.ws, code, "")
+	if __ld(core + 208) != 0 {
+		// Another thread reads (ws_messages): it sees the close frame and ends the connection.
+		__ws_say_close(core, code, "")
+		__ws_flush(core)
+		wait(__ld(core + 208))
+	} else {
+		__ws_finish(job.ws, code, "")
+	}
 	__xadd(__ld(core + 128) + 8, -1)
 	__xadd(__ld(core + 128), -1)
 	__http_ended()
@@ -683,6 +696,60 @@ fn ws_read(ws Ws) !str {
 	op := __ws_message(ws, core, rd, msg)?
 	ws.binary = op == 2
 	return __as_str(msg)
+}
+
+struct WsPump {
+	ws Ws
+	out chan str
+}
+
+// The messages of the connection as a channel, for select: a handler that waits for its client
+// and for other threads at the same time.
+//
+//	msgs := ws_messages(ws)
+//	while true {
+//		if select(msgs, news) == 0 { answer(ws, recv(msgs)?) } else { ws_send(ws, recv(news)?)? }
+//	}
+//
+// The channel closes when the connection is over. A second thread reads from then on, so
+// ws_read may not be used any more, and ws_send does not wait for a slow client.
+fn ws_messages(ws Ws) chan str {
+	core := __ws_core(ws)
+	out := make(chan str, 16)
+	if __ld(core + 64) != 0 {
+		close(out)
+		return out
+	}
+	if !__ws_is_mine(core) { __trap("ws_messages: only the thread of the connection may call it, once", "std/ws") }
+	// The reader belongs to the heap of this thread: the other one gets the unread input.
+	rd := __ld(core + 184)
+	n := __ld(rd + 24) - __ld(rd + 16)
+	left := __salloc(n)
+	__copy(left, __ld(rd) + __ld(rd + 16), n)
+	__st(core + 112, left)
+	__st(core + 120, n)
+	__st(core + 176, 0)
+	__st(core + 184, 0)
+	__rawfree(__ld(rd))
+	__rawfree(rd)
+	__st(core + 208, spawn(__ws_pump, WsPump{ws: ws, out: out}))
+	return out
+}
+
+fn __ws_pump(p WsPump) {
+	core := __ws_core(p.ws)
+	__ws_take(core)
+	p.ws.timeout = 0
+	while true {
+		m := ws_read(p.ws) catch e { break }
+		// The handler is behind: wait for it, but not after the end.
+		while !__chan_room(__addr(p.out), 250) && __ld(core + 64) == 0 { }
+		if __ld(core + 64) == 2 { break }
+		if !__chan_room(__addr(p.out), 0) { break }
+		send(p.out, m)
+	}
+	close(p.out)
+	__ws_finish(p.ws, 1000, "")
 }
 
 // Reads one whole message into msg and returns its kind, 1 text or 2 binary. Control frames
