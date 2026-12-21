@@ -1983,22 +1983,25 @@ fn lw_binary(l LwLower, op str, x PxTE, y PxTE, pos int) int {
 
 // ---- the program ----
 
-// Lowers every function the program reaches, in the order of the program.
-fn lw_program(cx LwCx) []IrFunc {
-	funcs := make([]IrFunc, 0)
+// Lowers every function the program reaches, in the order of the program; none for the others
+// and for extern functions.
+fn lw_program(cx LwCx) []?IrFunc {
+	funcs := make([]?IrFunc, len(cx.prog.funcs))
 	for i, f in cx.prog.funcs {
-		if cx.live[i] && !f.is_ext { append(funcs, lw_func(cx, i)) }
+		if cx.live[i] && !f.is_ext { funcs[i] = lw_func(cx, i) }
 	}
 	return funcs
 }
 
 // The text of every function the program reaches, as `LYCHEE_IR='*'` prints them.
-fn lw_text(cx LwCx, funcs []IrFunc) str {
+fn lw_text(cx LwCx, funcs []?IrFunc) str {
 	out := make([]byte, 0)
-	for f in funcs {
-		push(out, "; lowered\n")
-		ir_dump(f, cx.names, out)
-		push(out, "\n")
+	for of in funcs {
+		if f := of {
+			push(out, "; lowered\n")
+			ir_dump(f, cx.names, out)
+			push(out, "\n")
+		}
 	}
 	return str(out)
 }
