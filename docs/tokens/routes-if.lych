@@ -1,0 +1,20 @@
+import "routes-pages.lych"
+
+fn handle(req Request, w Web) Response {
+	c := web(req, w)
+	if r := c.stop { return r }
+	p := split(c.path, "/")
+	m := c.method
+	n := len(p)
+	if m == "GET" && c.path == "/" { return home(c) }
+	if m == "GET" && n == 3 && p[1] == "users" && p[2] != "" { return user(c, url_decode(p[2])) }
+	if m == "POST" && n == 4 && p[1] == "users" && p[2] != "" && p[3] == "posts" { return add_post(c, url_decode(p[2])) }
+	if m == "GET" && n == 5 && p[1] == "users" && p[2] != "" && p[3] == "posts" && p[4] != "" { return post(c, url_decode(p[2]), url_decode(p[4])) }
+	if m == "DELETE" && n == 3 && p[1] == "posts" && p[2] != "" { return drop(c, url_decode(p[2])) }
+	if m == "GET" && starts_with(c.path, "/files/") { return file(c, url_decode(c.path[7..])) }
+	return web_text(c, 404, "not found")
+}
+
+fn main() ! {
+	http_serve(8080, handle, web_setup()?)?
+}

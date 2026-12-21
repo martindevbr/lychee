@@ -1,0 +1,17 @@
+import "routes-pages.lych"
+
+fn handle(req Request, w Web) Response {
+	c := web(req, w)
+	if r := c.stop { return r }
+	if route(c, "GET", "/") { return home(c) }
+	if route(c, "GET", "/users/:id") { return user(c, c.params["id"]) }
+	if route(c, "POST", "/users/:id/posts") { return add_post(c, c.params["id"]) }
+	if route(c, "GET", "/users/:id/posts/:post") { return post(c, c.params["id"], c.params["post"]) }
+	if route(c, "DELETE", "/posts/:post") { return drop(c, c.params["post"]) }
+	if route(c, "GET", "/files/*path") { return file(c, c.params["path"]) }
+	return web_text(c, 404, "not found")
+}
+
+fn main() ! {
+	http_serve(8080, handle, web_setup()?)?
+}
