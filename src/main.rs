@@ -8,6 +8,7 @@ mod ir;
 mod lexer;
 mod lower;
 mod lsp;
+mod new;
 mod opt;
 mod parser;
 mod pe;
@@ -54,6 +55,7 @@ const USAGE: &str = "lychee <command> [file.lych] [options]
   spec [full]                 print the short specification, or the long reference
   lsp                         language server for editors, on stdin and stdout
   version                     print the compiler version
+  new <template> <dir>        start a project: site, api, cli or worker
 options, right after the command:
   --json                      diagnostics as JSON lines
   --target windows|linux      system the program is built for; default: this one";
@@ -518,6 +520,7 @@ fn main() {
             return;
         }
         "lsp" => std::process::exit(lsp::run()),
+        "new" => std::process::exit(new::run(&args[1..])),
         "build" | "run" | "test" | "check" | "summary" => {}
         _ => {
             eprintln!("{}", USAGE);

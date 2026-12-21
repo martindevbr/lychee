@@ -26,6 +26,18 @@ jobs:
           for f in examples/*.lych docs/tokens/*.lych docs/trials/*/*.lych docs/bench/*.lych; do
             target/release/lychee.exe check "$f"
           done
+      - name: Project templates
+        shell: bash
+        run: |
+          set -e
+          lychee="$PWD/target/release/lychee.exe"
+          for t in site api cli worker; do
+            "$lychee" new $t "$RUNNER_TEMP/new-$t"
+            cd "$RUNNER_TEMP/new-$t"
+            "$lychee" check main.lych
+            "$lychee" test main.lych
+            cd - > /dev/null
+          done
       - name: Language server
         shell: bash
         run: |
@@ -54,6 +66,17 @@ jobs:
           set -e
           for f in examples/*.lych docs/tokens/*.lych docs/trials/*/*.lych docs/bench/*.lych; do
             target/release/lychee check "$f"
+          done
+      - name: Project templates
+        run: |
+          set -e
+          lychee="$PWD/target/release/lychee"
+          for t in site api cli worker; do
+            "$lychee" new $t "$RUNNER_TEMP/new-$t"
+            cd "$RUNNER_TEMP/new-$t"
+            "$lychee" check main.lych
+            "$lychee" test main.lych
+            cd - > /dev/null
           done
       - name: Run the examples
         run: |

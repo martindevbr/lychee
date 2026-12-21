@@ -1,0 +1,90 @@
+// A JSON API that keeps items in std/db.
+// Run: lychee run main.lych [port]   then:
+//   curl -d '{"name":"pen"}' localhost:8090/items
+//   curl localhost:8090/items
+//   curl localhost:8090/items/1
+//   curl -X DELETE localhost:8090/items/1
+import "std/http"
+import "std/json"
+import "std/db"
+import "std/fs"
+
+struct Reply {
+	status int
+	body str
+}
+
+fn error_reply(status int, msg str) Reply {
+	return Reply{status: status, body: "{\"error\":${json_quote(msg)}}"}
+}
+
+fn row_json(row map[str]str) str {
+	list := db_json([row])
+	return list[1..len(list) - 1]
+}
+
+// A non-empty text member of a JSON object.
+fn text_field(body str, key str) !str {
+	match (json_get(json_parse(body)?, key) or JNull) {
+		JStr(s) {
+			if trim(s) != "" { return trim(s) }
+		}
+		else { }
+	}
+	fail "the body needs a non-empty \"${key}\""
+}
+
+// Answers one request. It does not touch the network, so tests call it directly.
+fn route(db Db, method str, path str, body str) Reply {
+	if path == "/items" && method == "GET" {
+		return Reply{status: 200, body: db_json(db_select(db, Query{table: "items", limit: 100}))}
+	}
+	if path == "/items" && method == "POST" {
+		name := text_field(body, "name") catch e { return error_reply(400, e) }
+		id := db_insert(db, "items", db_fields(["name", name])) catch e { return error_reply(500, e) }
+		return Reply{status: 201, body: "{\"id\":${id}}"}
+	}
+	p := split(path, "/")
+	if len(p) != 3 || p[1] != "items" { return error_reply(404, "not found") }
+	id := parse_int(p[2]) catch e { return error_reply(404, "not found") }
+	if method == "GET" {
+		if row := db_row(db, "items", id) { return Reply{status: 200, body: row_json(row)} }
+		return error_reply(404, "no item ${id}")
+	}
+	if method == "DELETE" {
+		removed := db_remove(db, "items", id) catch e { return error_reply(500, e) }
+		if !removed { return error_reply(404, "no item ${id}") }
+		return Reply{status: 200, body: "{\"deleted\":${id}}"}
+	}
+	return error_reply(405, "method not allowed")
+}
+
+fn main() ! {
+	port := 8090
+	given := args()
+	if len(given) > 0 { port = parse_int(given[0])? }
+	db := db_open("api.db")?
+	server := http_listen(port)?
+	println("API on http://localhost:${port}/items")
+	while true {
+		conn := http_accept(server)?
+		req := http_read(conn) catch e { continue }
+		r := route(db, req.method, req.path, req.body)
+		http_json(conn, r.status, r.body)
+	}
+}
+
+test "create, read, list, delete" {
+	path := "api-test.db"
+	delete_file(path) catch e { }
+	db := db_open(path)?
+	assert route(db, "POST", "/items", "{\"name\": \"pen\"}") == Reply{status: 201, body: "{\"id\":1}"}
+	assert route(db, "POST", "/items", "{}").status == 400
+	assert route(db, "GET", "/items/1", "").body == "{\"id\":\"1\",\"name\":\"pen\"}"
+	assert contains(route(db, "GET", "/items", "").body, "\"pen\"")
+	assert route(db, "DELETE", "/items/1", "").status == 200
+	assert route(db, "GET", "/items/1", "").status == 404
+	assert route(db, "GET", "/nothing", "").status == 404
+	db_close(db)
+	delete_file(path)?
+}

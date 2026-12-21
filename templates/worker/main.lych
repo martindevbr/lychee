@@ -1,0 +1,68 @@
+// Work spread over threads: a pool of workers takes jobs from one channel and sends
+// results back on another. Threads share nothing; values cross as copies.
+// Run: lychee run main.lych [limit]
+struct Job {
+	lo int
+	hi int
+}
+
+struct Pool {
+	jobs chan Job
+	results chan int
+}
+
+fn is_prime(n int) bool {
+	if n < 2 { return false }
+	d := 2
+	while d * d <= n {
+		if n % d == 0 { return false }
+		d += 1
+	}
+	return true
+}
+
+fn count_primes(j Job) int {
+	n := 0
+	for i in j.lo..j.hi {
+		if is_prime(i) { n += 1 }
+	}
+	return n
+}
+
+fn worker(p Pool) {
+	for j in p.jobs { send(p.results, count_primes(j)) }
+}
+
+// Primes below limit, counted by `threads` workers in slices of `step`.
+fn run_pool(limit int, threads int, step int) !int {
+	p := Pool{jobs: make(chan Job), results: make(chan int)}
+	ids := make([]int, 0)
+	for i in 0..threads { append(ids, spawn(worker, p)) }
+	jobs := 0
+	lo := 0
+	while lo < limit {
+		send(p.jobs, Job{lo: lo, hi: min(lo + step, limit)})
+		jobs += 1
+		lo += step
+	}
+	close(p.jobs)
+	total := 0
+	for i in 0..jobs { total += recv(p.results)? }
+	for t in ids { wait(t) }
+	return total
+}
+
+fn main() ! {
+	limit := 2000000
+	given := args()
+	if len(given) > 0 { limit = parse_int(given[0])? }
+	started := time_ms()
+	total := run_pool(limit, cpus(), 50000)?
+	println("${total} primes below ${limit}, ${cpus()} threads, ${time_ms() - started} ms")
+}
+
+test "the pool gives the same count as one thread" {
+	assert count_primes(Job{lo: 0, hi: 1000}) == 168
+	assert run_pool(1000, 3, 64)? == 168
+	assert run_pool(10, 4, 100)? == 4
+}

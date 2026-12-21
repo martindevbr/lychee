@@ -1,0 +1,74 @@
+// A small website: one page with a form. Messages are kept in std/db and the HTML is
+// filled in by std/template, which escapes every value.
+// Run: lychee run main.lych [port]   then open http://localhost:8080
+import "std/http"
+import "std/db"
+import "std/template"
+import "std/fs"
+
+const PAGE = "<!doctype html>
+<html><head><meta charset=\"utf-8\"><title>{{title}}</title>
+<style>
+body { font-family: system-ui; max-width: 40rem; margin: 2rem auto; padding: 0 1rem }
+input, button { font: inherit; padding: .4rem; margin: .2rem 0 }
+</style></head><body>
+<h1>{{title}}</h1>
+<form method=\"post\" action=\"/add\">
+<input name=\"name\" placeholder=\"name\" required>
+<input name=\"text\" placeholder=\"message\" required>
+<button>Send</button>
+</form>
+<ul>{{#messages}}<li><b>{{name}}</b>: {{text}}</li>{{/messages}}</ul>
+{{^messages}}<p>No messages yet.</p>{{/messages}}
+</body></html>"
+
+fn home(db Db) !str {
+	lists := make(map[str][]map[str]str)
+	lists["messages"] = db_select(db, Query{table: "messages", desc: true, limit: 50})
+	return template_render_list(PAGE, db_fields(["title", "Messages"]), lists)
+}
+
+// Saves the form fields of a POST body.
+fn add(db Db, body str) ! {
+	name := trim(query_get(body, "name") or "")
+	text := trim(query_get(body, "text") or "")
+	if name == "" || text == "" { fail "name and message are required" }
+	db_insert(db, "messages", db_fields(["name", name, "text", text]))?
+}
+
+fn main() ! {
+	port := 8080
+	given := args()
+	if len(given) > 0 { port = parse_int(given[0])? }
+	db := db_open("site.db")?
+	server := http_listen(port)?
+	println("open http://localhost:${port}")
+	while true {
+		conn := http_accept(server)?
+		req := http_read(conn) catch e { continue }
+		if req.method == "POST" && req.path == "/add" {
+			add(db, req.body) catch e { println("not saved: ${e}") }
+			http_redirect(conn, "/")
+		} else if req.path == "/" {
+			html := home(db) catch e { "error: ${html_escape(e)}" }
+			http_send(conn, 200, "text/html; charset=utf-8", html)
+		} else {
+			http_send(conn, 404, "text/plain", "not found")
+		}
+	}
+}
+
+test "form and page" {
+	path := "site-test.db"
+	delete_file(path) catch e { }
+	db := db_open(path)?
+	add(db, "name=Ana&text=hi%20%3Cthere%3E")?
+	missing := false
+	add(db, "name=Bo") catch e { missing = true }
+	assert missing
+	html := home(db)?
+	assert contains(html, "<b>Ana</b>: hi &lt;there&gt;")
+	assert !contains(html, "No messages yet")
+	db_close(db)
+	delete_file(path)?
+}
