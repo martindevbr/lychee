@@ -1,0 +1,513 @@
+fn label(v0) {
+b0:
+    v2 = load [v0 + 16]
+    retain? v2
+    if v2 Ne 0 then b1 else b3
+b1:
+    v1 = v2
+    v3 = load [v0]
+    retain v3
+    v4 = static 0
+    v5 = call __concat3(v3, v4, v1)
+    release? v3
+    release? v1
+    ret v5
+b2:
+    release? v1
+    jmp b4
+b3:
+    jmp b4
+b4:
+    v6 = load [v0]
+    retain v6
+    ret v6
+b5:
+    ret
+}
+
+fn vowels(v0) {
+b0:
+    v1 = 0
+    v5 = v0
+    retain v5
+    v4 = v5
+    v2 = 0
+    v6 = load len [v4]
+    v7 = load buf [v4 + 16]
+    jmp b6
+b1:  ; depth 1
+    v8 = load8 [v7 + v2*1]
+    v3 = v8
+    if v3 Eq 97 then b3 else b2
+b2:  ; depth 1
+    if v3 Eq 101 then b3 else b4
+b3:  ; depth 1
+    v9 = addo(0) v1, 1
+    v1 = v9
+    jmp b4
+b4:  ; depth 1
+    jmp b5
+b5:  ; depth 1
+    v2 = add v2, 1
+    jmp b6
+b6:  ; depth 1
+    if v2 Ult v6 then b1 else b7
+b7:
+    release? v4
+    ret v1
+b8:
+    ret
+}
+
+fn total(v0) {
+b0:
+    v1 = 0
+    v6 = v0
+    retain v6
+    v4 = v6
+    v2 = 0
+    v7 = load len [v4]
+    v8 = load buf [v4 + 16]
+    jmp b3
+b1:  ; depth 1
+    v9 = load [v8 + v2*8]
+    v3 = v9
+    v10 = load [v3 + 8]
+    v11 = mulo(0) v10, v2
+    v12 = addo(0) v1, v11
+    v1 = v12
+    jmp b2
+b2:  ; depth 1
+    v2 = add v2, 1
+    jmp b3
+b3:  ; depth 1
+    if v2 Ult v7 then b1 else b4
+b4:
+    release? v4
+    v13 = load len [v0]
+    trap if 0 Uge v13 (static 1, 2)
+    v14 = load buf [v0 + 16]
+    v15 = load [v14]
+    v5 = v15
+    v16 = load [v5 + 8]
+    v17 = addo(3) v1, v16
+    ret v17
+b5:
+    ret
+}
+
+fn prune(v0) {
+b0:
+    v4 = v0
+    retain v4
+    v3 = v4
+    v1 = 0
+    v5 = load len [v3]
+    jmp b5
+b1:  ; depth 1
+    v6 = load buf [v3 + 16]
+    v7 = load [v6 + v1*8]
+    retain v7
+    v2 = v7
+    v8 = load [v2 + 8]
+    if v8 Eq 0 then b2 else b3
+b2:  ; depth 1
+    v9 = static 0
+    call __delr(v0, v1, v9)
+    jmp b3
+b3:  ; depth 1
+    jmp b4
+b4:  ; depth 1
+    release? v2
+    v1 = add v1, 1
+    jmp b5
+b5:  ; depth 1
+    if v1 Ult v5 then b6 else b7
+b6:  ; depth 1
+    v10 = load len [v3]
+    if v1 Ult v10 then b1 else b7
+b7:
+    release? v3
+    ret
+}
+
+fn build(v0) {
+b0:
+    v4 = static 0
+    v5 = call __mk(0, 8, v4, 1)
+    v1 = v5
+    v2 = 0
+    v3 = v0
+    jmp b3
+b1:  ; depth 1
+    v6 = call __alloc(24)
+    store32 [v6 - 4], 5
+    v7 = call __itoa(v2)
+    store [v6], v7
+    store [v6 + 8], v2
+    store [v6 + 16], 0
+    call __putr(v1, v6)
+    release? v6
+    jmp b2
+b2:  ; depth 1
+    v2 = addo(1) v2, 1
+    jmp b3
+b3:  ; depth 1
+    if v2 Lt v3 then b1 else b4
+b4:
+    v8 = call __alloc(24)
+    store32 [v8 - 4], 5
+    v9 = static 2
+    store [v8], v9
+    v10 = static 3
+    store [v8 + 16], v10
+    store [v8 + 8], 0
+    v11 = load len [v1]
+    trap if 0 Uge v11 (static 4, 5)
+    v12 = load buf [v1 + 16]
+    v13 = load [v12]
+    store [v12], v8
+    release? v13
+    v14 = load len [v1]
+    trap if 0 Uge v14 (static 4, 6)
+    v15 = load buf [v1 + 16]
+    v16 = load [v15]
+    retain v16
+    v17 = load len [v1]
+    trap if 0 Uge v17 (static 4, 6)
+    v18 = load buf [v1 + 16]
+    v19 = load [v18]
+    retain v19
+    v20 = load [v19 + 8]
+    release? v19
+    v21 = addo(6) v20, 2
+    store field [v16 + 8], v21
+    release? v16
+    ret v1
+b5:
+    release? v1
+    ret
+}
+
+fn area(v0) {
+b0:
+    v9 = v0
+    retain v9
+    v1 = v9
+    v10 = load [v1]
+    if v10 Eq 0 then b1 else b3
+b1:
+    release? v1
+    ret 0
+b2:
+    jmp b14
+b3:
+    v11 = load [v1]
+    if v11 Eq 1 then b4 else b6
+b4:
+    v12 = load [v1 + 8]
+    v2 = v12
+    v13 = fmul v2, v2
+    release? v1
+    ret v13
+b5:
+    jmp b14
+b6:
+    v14 = load [v1]
+    if v14 Eq 2 then b7 else b13
+b7:
+    v15 = load [v1 + 8]
+    retain v15
+    v3 = v15
+    v5 = 0
+    v16 = v3
+    retain v16
+    v8 = v16
+    v6 = 0
+    v17 = load len [v8]
+    v18 = load buf [v8 + 16]
+    jmp b10
+b8:  ; depth 1
+    v19 = load [v18 + v6*8]
+    v7 = v19
+    v20 = call area(v7)
+    v21 = fadd v5, v20
+    v5 = v21
+    jmp b9
+b9:  ; depth 1
+    v6 = add v6, 1
+    jmp b10
+b10:  ; depth 1
+    if v6 Ult v17 then b8 else b11
+b11:
+    release? v8
+    release? v3
+    release? v1
+    ret v5
+b12:
+    release? v3
+    jmp b14
+b13:
+    jmp b14
+b14:
+    release? v1
+    ret
+}
+
+fn swap_name(v0, v1) {
+b0:
+    retain? v1
+    v3 = load [v0]
+    retain v3
+    v2 = v3
+    v4 = v1
+    retain v4
+    v5 = load [v0]
+    store field [v0], v4
+    release? v5
+    v6 = static 0
+    v7 = call __concat(v1, v6)
+    v8 = v1
+    v1 = v7
+    release? v8
+    v9 = call __concat(v2, v1)
+    release? v2
+    release? v1
+    ret v9
+b1:
+    release? v2
+    release? v1
+    ret
+}
+
+fn count(v0) {
+b0:
+    v5 = call __map_new(1, 0)
+    v1 = v5
+    v6 = v0
+    retain v6
+    v4 = v6
+    v2 = 0
+    v7 = load len [v4]
+    v8 = load buf [v4 + 16]
+    jmp b6
+b1:  ; depth 1
+    v9 = load [v8 + v2*8]
+    v3 = v9
+    v10 = call __map_slot(v1, v3)
+    if v10 Ne 0 then b2 else b3
+b2:  ; depth 1
+    v12 = load [v10]
+    v11 = v12
+    jmp b4
+b3:  ; depth 1
+    v11 = 0
+    jmp b4
+b4:  ; depth 1
+    v13 = addo(0) v11, 1
+    call __map_set(v1, v3, v13)
+    jmp b5
+b5:  ; depth 1
+    v2 = add v2, 1
+    jmp b6
+b6:  ; depth 1
+    if v2 Ult v7 then b1 else b7
+b7:
+    release? v4
+    ret v1
+b8:
+    release? v1
+    ret
+}
+
+fn best(v0) {
+b0:
+    v1 = 0
+    v6 = call __map_keys(v0)
+    v3 = v6
+    v2 = 0
+    v7 = load len [v3]
+    v8 = load buf [v3 + 16]
+    jmp b6
+b1:  ; depth 1
+    v9 = load [v8 + v2*8]
+    v4 = v9
+    v10 = static 0
+    v11 = call __map_get(v0, v4, v10)
+    v5 = v11
+    v12 = set(eq) v1, 0
+    if v12 Ne 0 then b3 else b2
+b2:  ; depth 1
+    if v5 Gt 1 then b3 else b4
+b3:  ; depth 1
+    v13 = v4
+    retain v13
+    v14 = v1
+    v1 = v13
+    release? v14
+    jmp b4
+b4:  ; depth 1
+    jmp b5
+b5:  ; depth 1
+    v2 = add v2, 1
+    jmp b6
+b6:  ; depth 1
+    if v2 Ult v7 then b1 else b7
+b7:
+    release? v3
+    ret v1
+b8:
+    release? v1
+    ret
+}
+
+fn raw() {
+b0:
+    v2 = call __alloc(48)
+    store [v2], 3
+    v3 = load [v2 - 16]
+    v4 = sub v3, 40
+    v5 = shr v4, 3
+    store [v2 + 8], v5
+    v6 = add v2, 24
+    store [v2 + 16], v6
+    store [v2 + 24], 1
+    store [v2 + 32], 2
+    store [v2 + 40], 3
+    v0 = v2
+    v7 = call __alloc(32)
+    store [v7], 3
+    v8 = load [v7 - 16]
+    v9 = sub v8, 41
+    store [v7 + 8], v9
+    v10 = add v7, 24
+    store [v7 + 16], v10
+    store8 [v7 + 24], 7
+    store8 [v7 + 25], 8
+    store8 [v7 + 26], 9
+    v1 = v7
+    v11 = load len [v0]
+    trap if 2 Uge v11 (static 0, 1)
+    v12 = load buf [v0 + 16]
+    v13 = load [v12 + 2*8]
+    v14 = and v13, 255
+    v15 = load len [v1]
+    trap if 1 Uge v15 (static 0, 1)
+    v16 = load buf [v1 + 16]
+    store8 [v16 + 1*1], v14
+    v17 = static 2
+    v18 = call __substr(v1, 0, 2, v17)
+    release? v1
+    release? v0
+    ret v18
+b1:
+    release? v1
+    release? v0
+    ret
+}
+
+fn main() {
+b0:
+    v1 = call build(4)
+    v0 = v1
+    call prune(v0)
+    v2 = load len [v0]
+    trap if 0 Uge v2 (static 0, 1)
+    v3 = load buf [v0 + 16]
+    v4 = load [v3]
+    retain v4
+    v5 = call label(v4)
+    release? v4
+    v6 = static 2
+    v7 = call __concat(v5, v6)
+    release? v5
+    v8 = static 3
+    v9 = call vowels(v8)
+    v10 = call __itoa(v9)
+    v11 = call __concat(v7, v10)
+    release? v7
+    release? v10
+    v12 = static 2
+    v13 = call __concat(v11, v12)
+    release? v11
+    v14 = call total(v0)
+    v15 = call __itoa(v14)
+    v16 = call __concat(v13, v15)
+    release? v13
+    release? v15
+    v17 = static 2
+    v18 = call __concat(v16, v17)
+    release? v16
+    v19 = load len [v0]
+    trap if 1 Uge v19 (static 0, 1)
+    v20 = load buf [v0 + 16]
+    v21 = load [v20 + 1*8]
+    retain v21
+    v22 = static 4
+    v23 = call swap_name(v21, v22)
+    release? v21
+    v24 = call __concat(v18, v23)
+    release? v18
+    release? v23
+    call __println(v24)
+    release? v24
+    v25 = call __alloc(24)
+    store32 [v25 - 4], 6
+    store [v25], 2
+    v26 = call __alloc(40)
+    store32 [v26 - 4], 1
+    store [v26], 2
+    v27 = load [v26 - 16]
+    v28 = sub v27, 40
+    v29 = shr v28, 3
+    store [v26 + 8], v29
+    v30 = add v26, 24
+    store [v26 + 16], v30
+    v31 = static 5
+    store [v26 + 24], v31
+    v32 = call __alloc(16)
+    store32 [v32 - 4], 6
+    store [v32], 1
+    store [v32 + 8], 4611686018427387904
+    store [v26 + 32], v32
+    store [v25 + 8], v26
+    v33 = static 6
+    store [v25 + 16], v33
+    v34 = call area(v25)
+    release? v25
+    v35 = call __ftoa(v34)
+    v36 = static 2
+    v37 = call __concat(v35, v36)
+    release? v35
+    v38 = static 7
+    v39 = static 2
+    v40 = call split(v38, v39)
+    v41 = call count(v40)
+    release? v40
+    v42 = call best(v41)
+    release? v41
+    v43 = v42
+    if v43 Ne 0 then b2 else b1
+b1:
+    v44 = static 8
+    v43 = v44
+    jmp b2
+b2:
+    v45 = call __concat(v37, v43)
+    release? v37
+    release? v43
+    v46 = static 2
+    v47 = call __concat(v45, v46)
+    release? v45
+    v48 = call raw()
+    v49 = call __bstr(v48)
+    release? v48
+    v50 = call __concat(v47, v49)
+    release? v47
+    release? v49
+    call __println(v50)
+    release? v50
+    release? v0
+    ret
+}
+

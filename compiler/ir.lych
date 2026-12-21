@@ -1,0 +1,358 @@
+// The intermediate form between the typed tree and machine code, a port of src/ir.rs.
+//
+// A function is a list of basic blocks in layout order. Values live in virtual registers,
+// which may be assigned more than once (the form is not SSA). Every reference count
+// operation is an explicit IR_RETAIN or IR_RELEASE.
+//
+// An operand is one int, so that lowering and the passes after it allocate nothing for
+// operands and compare them with ==. A constant stands for itself; register n is
+// (IR_TAG << 32) + n. Those words are bit patterns of a NaN that no computation gives, but a
+// program may still write one as an int literal: whoever makes a constant from a value of
+// the program asks `ir_is_reg` first (see `lw_const`).
+
+// 0x7FF5A5A5
+const IR_TAG = 2146805157
+
+// Instructions, and the fields of IrInst each one uses. d is the register written, or -1.
+// a, b and c are operands. A memory operand is a (base) + b (index) * x (scale) + y.
+// d = a
+const IR_MOV = 0
+// d = a sub b; sub is an IB_ operation, x the condition of IB_SET and IB_FSET, or the place
+// (a static) of the operations that stop the program on overflow
+const IR_BIN = 1
+// d = sub a; sub is an IU_ operation
+const IR_UN = 2
+// d = memory; sub is the size (IS_)
+const IR_LOAD = 3
+// memory = c; sub is the size
+const IR_STORE = 4
+// d = global x
+const IR_LOADG = 5
+// global x = a
+const IR_STOREG = 6
+// d = address of static object x
+const IR_STATIC = 7
+// d = address of the code of function x
+const IR_FNADDR = 8
+// adds a reference to a; with sub == 1 a zero is skipped
+const IR_RETAIN = 9
+// drops a reference to a and frees the object when it was the last one; sub as above
+const IR_RELEASE = 10
+// d (or -1), y the register of the error (or -1) = function x, or the address in a when x
+// is -1, of args; sub is the place of the call (lw_pack), for stack traces
+const IR_CALL = 11
+// stops the program when a sub b holds (sub is a condition), with message x and place y
+const IR_TRAP = 12
+// copies bytes: a destination, b source, c count
+const IR_COPY = 13
+// fills bytes: a destination, b count, c byte value
+const IR_FILL = 14
+// d = Linux system call of the seven args: the number and six arguments
+const IR_SYSCALL = 15
+// to block x
+const IR_JMP = 16
+// to block x when a sub b holds (sub is a condition), else to block y
+const IR_BR = 17
+// returns a when x is 1, and the error b when y is 1 (zero for success)
+const IR_RET = 18
+
+// Integer conditions, signed and unsigned.
+const CC_EQ = 0
+const CC_NE = 1
+const CC_LT = 2
+const CC_LE = 3
+const CC_GT = 4
+const CC_GE = 5
+const CC_ULT = 6
+const CC_ULE = 7
+const CC_UGT = 8
+const CC_UGE = 9
+
+// Binary operations. The float conditions of IB_FSET are CC_EQ to CC_GE; all are false when
+// an operand is NaN, except CC_NE.
+const IB_ADD = 0
+const IB_SUB = 1
+const IB_MUL = 2
+const IB_AND = 3
+const IB_OR = 4
+const IB_XOR = 5
+const IB_SHL = 6
+// arithmetic shift right
+const IB_SAR = 7
+// logical shift right
+const IB_SHR = 8
+// signed division without checks: the divisor is never 0 or -1 here
+const IB_DIV = 9
+const IB_REM = 10
+// high 64 bits of the signed 128-bit product
+const IB_MULH = 11
+// these stop the program with "integer overflow" when the signed result does not fit
+const IB_ADDO = 12
+const IB_SUBO = 13
+const IB_MULO = 14
+// rotation left of the low 32 bits; the result is zero-extended
+const IB_ROL32 = 15
+// 1 when the condition holds, else 0
+const IB_SET = 16
+const IB_FADD = 17
+const IB_FSUB = 18
+const IB_FMUL = 19
+const IB_FDIV = 20
+const IB_FSET = 21
+
+const IU_NEG = 0
+// boolean not: flips bit 0
+const IU_NOT = 1
+const IU_FNEG = 2
+const IU_I2F = 3
+const IU_F2I = 4
+const IU_SQRT = 5
+// sign extension of the low 32 bits
+const IU_SEXT32 = 6
+
+// Width of a memory access.
+// one byte, zero extended on load
+const IS_B1 = 0
+// four bytes, sign extended on load
+const IS_D4 = 1
+const IS_Q8 = 2
+// eight bytes that hold a length, or the tag of an enum: from 0 to 2^48
+const IS_LEN = 3
+// load only: the address of the elements of a list or of the bytes of a text. A store
+// through it writes an element, so it leaves every length and element address alone
+const IS_BUF = 4
+// store only: a field of a struct, which leaves them alone too
+const IS_OBJ = 5
+
+struct IrInst {
+	op int
+	sub int
+	d int
+	a int
+	b int
+	c int
+	x int
+	y int
+	args ?[]int
+}
+
+struct IrBlock {
+	// the last instruction is the terminator
+	insts []IrInst
+	// loop nesting depth, used to weigh spill decisions
+	depth int
+	// rarely executed: placed after the other blocks
+	cold bool
+}
+
+struct IrFunc {
+	name str
+	// registers that hold the parameters on entry
+	params []int
+	// blocks in layout order; block 0 is the entry
+	blocks []IrBlock
+	// number of virtual registers
+	nv int
+}
+
+fn ir_reg(n int) int {
+	return (IR_TAG << 32) | n
+}
+
+fn ir_is_reg(v int) bool {
+	return v >> 32 == IR_TAG
+}
+
+// The register of an operand for which `ir_is_reg` holds.
+fn ir_num(v int) int {
+	return v & 4294967295
+}
+
+fn ir_negate(cc int) int {
+	if cc < 2 { return 1 - cc }
+	if cc < 6 { return 7 - cc }
+	return 15 - cc
+}
+
+// The condition on (b, a) that equals this one on (a, b).
+fn ir_swap(cc int) int {
+	if cc < 2 { return cc }
+	if cc < 4 || cc == CC_ULT || cc == CC_ULE { return cc + 2 }
+	return cc - 2
+}
+
+fn ir_eval(cc int, a int, b int) bool {
+	if cc == CC_EQ { return a == b }
+	if cc == CC_NE { return a != b }
+	if cc >= CC_ULT {
+		// Flipping the sign bit turns the unsigned order into the signed one.
+		sign := 1 << 63
+		a = a ^ sign
+		b = b ^ sign
+		cc -= CC_ULT - CC_LT
+	}
+	if cc == CC_LT { return a < b }
+	if cc == CC_LE { return a <= b }
+	if cc == CC_GT { return a > b }
+	return a >= b
+}
+
+// For an operation that stops on overflow, the plain one; -1 for any other.
+fn ir_unchecked(op int) int {
+	if op >= IB_ADDO && op <= IB_MULO { return op - IB_ADDO }
+	return -1
+}
+
+// How many of a, b and c an instruction reads; the args of a call come on top.
+fn ir_reads(i IrInst) int {
+	op := i.op
+	if op == IR_MOV || op == IR_UN || op == IR_STOREG || op == IR_RETAIN || op == IR_RELEASE { return 1 }
+	if op == IR_BIN || op == IR_LOAD || op == IR_TRAP || op == IR_BR { return 2 }
+	if op == IR_STORE || op == IR_COPY || op == IR_FILL { return 3 }
+	if op == IR_CALL && i.x < 0 { return 1 }
+	if op == IR_RET {
+		if i.y == 1 { return 2 }
+		return i.x
+	}
+	return 0
+}
+
+// Appends every register the instruction reads to out. The value that a `ret` lacks is a
+// constant, so it needs no case of its own.
+fn ir_uses(i IrInst, out []int) {
+	n := ir_reads(i)
+	if n > 0 && ir_is_reg(i.a) { append(out, ir_num(i.a)) }
+	if n > 1 && ir_is_reg(i.b) { append(out, ir_num(i.b)) }
+	if n > 2 && ir_is_reg(i.c) { append(out, ir_num(i.c)) }
+	if args := i.args {
+		for a in args {
+			if ir_is_reg(a) { append(out, ir_num(a)) }
+		}
+	}
+}
+
+// The error register of a call, or -1. The other register written is i.d, or -1.
+fn ir_err(i IrInst) int {
+	if i.op == IR_CALL { return i.y }
+	return -1
+}
+
+// True when the instruction can be removed once its result is unused.
+fn ir_pure(i IrInst) bool {
+	op := i.op
+	if op == IR_BIN { return ir_unchecked(i.sub) < 0 }
+	return op == IR_MOV || op == IR_UN || op == IR_LOAD || op == IR_LOADG || op == IR_STATIC || op == IR_FNADDR
+}
+
+// Appends the blocks a terminator goes to.
+fn ir_succs(i IrInst, out []int) {
+	if i.op == IR_JMP { append(out, i.x) }
+	if i.op == IR_BR {
+		append(out, i.x)
+		append(out, i.y)
+	}
+}
+
+// ---- text form ----
+
+fn ir_val(v int) str {
+	if ir_is_reg(v) { return "v${ir_num(v)}" }
+	return str(v)
+}
+
+fn ir_vals(vs []int) str {
+	parts := make([]str, 0)
+	for v in vs { append(parts, ir_val(v)) }
+	return join(parts, ", ")
+}
+
+fn ir_mem(i IrInst) str {
+	s := "[${ir_val(i.a)}"
+	if i.b != 0 { s = "${s} + ${ir_val(i.b)}*${i.x}" }
+	if i.y < 0 {
+		s = "${s} - ${-i.y}"
+	} else if i.y > 0 {
+		s = "${s} + ${i.y}"
+	}
+	return "${s}]"
+}
+
+fn ir_cc_name(cc int) str {
+	return ["Eq", "Ne", "Lt", "Le", "Gt", "Ge", "Ult", "Ule", "Ugt", "Uge"][cc]
+}
+
+fn ir_bin_name(i IrInst) str {
+	n := ["add", "sub", "mul", "and", "or", "xor", "shl", "sar", "shr", "div", "rem", "mulh", "addo", "subo", "mulo", "rol32", "set", "fadd", "fsub", "fmul", "fdiv", "fset"][i.sub]
+	if ir_unchecked(i.sub) >= 0 { return "${n}(${i.x})" }
+	if i.sub == IB_SET || i.sub == IB_FSET { return "${n}(${lower(ir_cc_name(i.x))})" }
+	return n
+}
+
+fn ir_un_name(op int) str {
+	return ["neg", "not", "fneg", "i2f", "f2i", "sqrt", "sext32"][op]
+}
+
+fn ir_size(sz int) str {
+	return ["8", "32", "", " len", " buf", " field"][sz]
+}
+
+fn ir_text(i IrInst, names []str) str {
+	op := i.op
+	if op == IR_MOV { return "v${i.d} = ${ir_val(i.a)}" }
+	if op == IR_BIN { return "v${i.d} = ${ir_bin_name(i)} ${ir_val(i.a)}, ${ir_val(i.b)}" }
+	if op == IR_UN { return "v${i.d} = ${ir_un_name(i.sub)} ${ir_val(i.a)}" }
+	if op == IR_LOAD { return "v${i.d} = load${ir_size(i.sub)} ${ir_mem(i)}" }
+	if op == IR_STORE { return "store${ir_size(i.sub)} ${ir_mem(i)}, ${ir_val(i.c)}" }
+	if op == IR_LOADG { return "v${i.d} = global ${i.x}" }
+	if op == IR_STOREG { return "global ${i.x} = ${ir_val(i.a)}" }
+	if op == IR_STATIC { return "v${i.d} = static ${i.x}" }
+	if op == IR_FNADDR { return "v${i.d} = fn ${names[i.x]}" }
+	if op == IR_RETAIN || op == IR_RELEASE {
+		n := "retain"
+		if op == IR_RELEASE { n = "release" }
+		if i.sub == 1 { n = "${n}?" }
+		return "${n} ${ir_val(i.a)}"
+	}
+	if op == IR_CALL {
+		s := ""
+		if i.d >= 0 { s = "v${i.d}" }
+		if i.y >= 0 {
+			if s != "" { s = "${s}, " }
+			s = "${s}err v${i.y}"
+		}
+		if s != "" { s = "${s} = " }
+		target := "(${ir_val(i.a)})"
+		if i.x >= 0 { target = names[i.x] }
+		return "${s}call ${target}(${ir_vals(i.args or [])})"
+	}
+	if op == IR_TRAP { return "trap if ${ir_val(i.a)} ${ir_cc_name(i.sub)} ${ir_val(i.b)} (static ${i.x}, ${i.y})" }
+	if op == IR_COPY { return "copy ${ir_vals([i.a, i.b, i.c])}" }
+	if op == IR_FILL { return "fill ${ir_vals([i.a, i.b, i.c])}" }
+	if op == IR_SYSCALL { return "v${i.d} = syscall ${ir_vals(i.args or [])}" }
+	if op == IR_JMP { return "jmp b${i.x}" }
+	if op == IR_BR { return "if ${ir_val(i.a)} ${ir_cc_name(i.sub)} ${ir_val(i.b)} then b${i.x} else b${i.y}" }
+	s := "ret"
+	if i.x == 1 { s = "${s} ${ir_val(i.a)}" }
+	if i.y == 1 { s = "${s} err ${ir_val(i.b)}" }
+	return s
+}
+
+// Writes the text form of a function to out, for debugging and tests. `names` holds the
+// name of every function of the program.
+fn ir_dump(f IrFunc, names []str, out []byte) {
+	ps := make([]str, 0)
+	for p in f.params { append(ps, "v${p}") }
+	push(out, "fn ${f.name}(${join(ps, ", ")}) {\n")
+	for k, b in f.blocks {
+		push(out, "b${k}:")
+		if b.depth > 0 { push(out, "  ; depth ${b.depth}") }
+		if b.cold { push(out, "  ; cold") }
+		push(out, "\n")
+		for i in b.insts {
+			push(out, "    ")
+			push(out, ir_text(i, names))
+			push(out, "\n")
+		}
+	}
+	push(out, "}\n")
+}

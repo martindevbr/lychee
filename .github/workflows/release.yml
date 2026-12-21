@@ -27,7 +27,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych; do
+          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych compiler/ir_tests.lych; do
             target/release/lychee.exe test "$f"
           done
       - uses: actions/upload-artifact@v4
@@ -51,7 +51,7 @@ jobs:
           set -e
           lychee=target/x86_64-unknown-linux-musl/release/lychee
           file "$lychee" | grep -Eq "static(ally|-pie) linked"
-          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych; do
+          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych compiler/ir_tests.lych; do
             "$lychee" test "$f"
           done
       - uses: actions/upload-artifact@v4
