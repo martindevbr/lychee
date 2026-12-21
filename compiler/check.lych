@@ -925,6 +925,8 @@ fn px_nearest(name str, cands []str) str {
 	bd := -1
 	limit := max(2, len(name) / 3)
 	for cand in cands {
+		// Values without a name of their own, such as the box of `if v := optional`.
+		if cand == "" { continue }
 		d := px_distance(name, cand)
 		if d <= limit && (bd < 0 || d < bd || (d == bd && cand < best)) {
 			best = cand
