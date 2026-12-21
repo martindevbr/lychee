@@ -1,23 +1,17 @@
 // Hex and base64 text encodings of bytes. import "std/encoding"
 
-fn __enc_hex_digit(n int) byte {
-	if n < 10 { return byte(48 + n) }
-	return byte(87 + n)
-}
-
-fn __enc_hex_value(c int) int {
-	if c >= '0' && c <= '9' { return c - '0' }
-	if c >= 'a' && c <= 'f' { return c - 'a' + 10 }
-	if c >= 'A' && c <= 'F' { return c - 'A' + 10 }
-	return -1
+// The value of each byte as a hex digit, 255 for the bytes that are not one.
+fn __enc_hex_table() str {
+	return "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\xff\xff\xff\xff\xff\xff\xff\x0a\x0b\x0c\x0d\x0e\x0f\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x0a\x0b\x0c\x0d\x0e\x0f\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"
 }
 
 // Lower-case hex text of the bytes, two characters per byte.
 fn hex_encode(data []byte) str {
-	out := make([]byte, 0)
-	for b in data {
-		append(out, __enc_hex_digit(b >> 4))
-		append(out, __enc_hex_digit(b & 15))
+	digits := "0123456789abcdef"
+	out := make([]byte, 2 * len(data))
+	for i, b in data {
+		out[2 * i] = digits[b >> 4]
+		out[2 * i + 1] = digits[b & 15]
 	}
 	return str(out)
 }
@@ -27,87 +21,100 @@ fn hex_encode(data []byte) str {
 fn hex_decode(s str) ![]byte {
 	n := len(s)
 	if n % 2 != 0 { fail "hex: odd length ${n}" }
-	out := make([]byte, 0)
+	out := make([]byte, n / 2)
+	values := __enc_hex_table()
 	i := 0
 	while i < n {
-		hi := __enc_hex_value(s[i])
-		lo := __enc_hex_value(s[i + 1])
-		if hi < 0 { fail "hex: bad character at position ${i}" }
-		if lo < 0 { fail "hex: bad character at position ${i + 1}" }
-		append(out, byte(hi * 16 + lo))
+		hi := values[s[i]]
+		lo := values[s[i + 1]]
+		if hi == 255 { fail "hex: bad character at position ${i}" }
+		if lo == 255 { fail "hex: bad character at position ${i + 1}" }
+		out[i / 2] = byte(hi * 16 + lo)
 		i += 2
 	}
 	return out
 }
 
-fn __enc_b64_char(n int, url bool) byte {
-	if n < 26 { return byte(65 + n) }
-	if n < 52 { return byte(97 + n - 26) }
-	if n < 62 { return byte(48 + n - 52) }
-	if n == 62 {
-		if url { return '-' }
-		return '+'
-	}
-	if url { return '_' }
-	return '/'
-}
-
-fn __enc_b64_value(c int, url bool) int {
-	if c >= 'A' && c <= 'Z' { return c - 'A' }
-	if c >= 'a' && c <= 'z' { return c - 'a' + 26 }
-	if c >= '0' && c <= '9' { return c - '0' + 52 }
-	if url {
-		if c == '-' { return 62 }
-		if c == '_' { return 63 }
-		return -1
-	}
-	if c == '+' { return 62 }
-	if c == '/' { return 63 }
-	return -1
+// The value of each byte as a base64 character, 255 for the bytes that are not one: the
+// standard alphabet, or the URL-safe one.
+fn __enc_b64_table(url bool) str {
+	if url { return "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x3e\xff\xff\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\xff\xff\xff\xff\xff\xff\xff\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\xff\xff\xff\xff\x3f\xff\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff" }
+	return "\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\x3e\xff\xff\xff\x3f\x34\x35\x36\x37\x38\x39\x3a\x3b\x3c\x3d\xff\xff\xff\xff\xff\xff\xff\x00\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\xff\xff\xff\xff\xff\xff\x1a\x1b\x1c\x1d\x1e\x1f\x20\x21\x22\x23\x24\x25\x26\x27\x28\x29\x2a\x2b\x2c\x2d\x2e\x2f\x30\x31\x32\x33\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff\xff"
 }
 
 fn __enc_b64_encode(data []byte, url bool, pad bool) str {
-	out := make([]byte, 0)
+	alphabet := "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"
+	if url { alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_" }
 	n := len(data)
+	rest := n % 3
+	size := n / 3 * 4
+	if rest > 0 {
+		size += rest + 1
+		if pad { size += 3 - rest }
+	}
+	out := make([]byte, size)
 	i := 0
+	o := 0
 	while i + 2 < n {
 		v := (data[i] << 16) | (data[i + 1] << 8) | data[i + 2]
-		append(out, __enc_b64_char((v >> 18) & 63, url))
-		append(out, __enc_b64_char((v >> 12) & 63, url))
-		append(out, __enc_b64_char((v >> 6) & 63, url))
-		append(out, __enc_b64_char(v & 63, url))
+		out[o] = alphabet[v >> 18]
+		out[o + 1] = alphabet[(v >> 12) & 63]
+		out[o + 2] = alphabet[(v >> 6) & 63]
+		out[o + 3] = alphabet[v & 63]
 		i += 3
+		o += 4
 	}
-	rest := n - i
 	if rest == 1 {
 		v := data[i] << 16
-		append(out, __enc_b64_char((v >> 18) & 63, url))
-		append(out, __enc_b64_char((v >> 12) & 63, url))
-		if pad { push(out, "==") }
+		out[o] = alphabet[v >> 18]
+		out[o + 1] = alphabet[(v >> 12) & 63]
+		if pad {
+			out[o + 2] = '='
+			out[o + 3] = '='
+		}
 	} else if rest == 2 {
 		v := (data[i] << 16) | (data[i + 1] << 8)
-		append(out, __enc_b64_char((v >> 18) & 63, url))
-		append(out, __enc_b64_char((v >> 12) & 63, url))
-		append(out, __enc_b64_char((v >> 6) & 63, url))
-		if pad { push(out, "=") }
+		out[o] = alphabet[v >> 18]
+		out[o + 1] = alphabet[(v >> 12) & 63]
+		out[o + 2] = alphabet[(v >> 6) & 63]
+		if pad { out[o + 3] = '=' }
 	}
 	return str(out)
 }
 
 // `count` is the number of data characters, without padding.
 fn __enc_b64_decode(s str, count int, url bool) ![]byte {
-	out := make([]byte, 0)
+	out := make([]byte, count * 6 / 8)
+	values := __enc_b64_table(url)
+	o := 0
+	i := 0
+	// Whole groups of four characters give three bytes.
+	while i + 3 < count {
+		a := values[s[i]]
+		b := values[s[i + 1]]
+		c := values[s[i + 2]]
+		d := values[s[i + 3]]
+		if (a | b | c | d) > 63 { break }
+		out[o] = byte((a << 2) | (b >> 4))
+		out[o + 1] = byte(((b & 15) << 4) | (c >> 2))
+		out[o + 2] = byte(((c & 3) << 6) | d)
+		i += 4
+		o += 3
+	}
+	// The last one to three characters, or the group that holds a bad character.
 	acc := 0
 	bits := 0
-	for i in 0..count {
-		v := __enc_b64_value(s[i], url)
-		if v < 0 { fail "base64: bad character at position ${i}" }
+	while i < count {
+		v := values[s[i]]
+		if v == 255 { fail "base64: bad character at position ${i}" }
 		acc = ((acc << 6) | v) & 0xFFFFFF
 		bits += 6
 		if bits >= 8 {
 			bits -= 8
-			append(out, byte((acc >> bits) & 255))
+			out[o] = byte((acc >> bits) & 255)
+			o += 1
 		}
+		i += 1
 	}
 	// Leftover bits must be zero, so every byte string has one text form.
 	if bits > 0 && (acc & ((1 << bits) - 1)) != 0 { fail "base64: non-zero trailing bits" }

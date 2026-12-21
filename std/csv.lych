@@ -18,36 +18,49 @@ fn csv_parse(text str) ![][]str {
 		row := make([]str, 0)
 		// One row: fields until a line break or the end of the text.
 		while true {
-			field := make([]byte, 0)
 			if i < n && text[i] == '"' {
 				i += 1
+				// A quoted field is a piece of the text unless it holds a doubled quote; only
+				// then it is built byte by byte.
+				start := i
+				field := make([]byte, 0)
+				built := false
 				while true {
 					if i >= n { fail __csv_fail(line, "unterminated quote") }
 					c := text[i]
 					if c == '"' {
 						if i + 1 < n && text[i + 1] == '"' {
+							if !built {
+								push(field, text[start..i])
+								built = true
+							}
 							append(field, '"')
 							i += 2
 							continue
 						}
-						i += 1
 						break
 					}
 					if c == 10 { line += 1 }
-					append(field, c)
+					if built { append(field, c) }
 					i += 1
 				}
+				if built {
+					append(row, str(field))
+				} else {
+					append(row, text[start..i])
+				}
+				i += 1
 				if i < n && text[i] != ',' && text[i] != 10 && !(text[i] == 13 && i + 1 < n && text[i + 1] == 10) {
 					fail __csv_fail(line, "text after closing quote")
 				}
 			} else {
+				start := i
 				while i < n && text[i] != ',' && text[i] != 10 && !(text[i] == 13 && i + 1 < n && text[i + 1] == 10) {
 					if text[i] == '"' { fail __csv_fail(line, "quote inside unquoted field") }
-					append(field, text[i])
 					i += 1
 				}
+				append(row, text[start..i])
 			}
-			append(row, str(field))
 			if i < n && text[i] == ',' {
 				i += 1
 				// A comma at the very end of the text still opens one last empty field.

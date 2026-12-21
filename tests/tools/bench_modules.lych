@@ -115,26 +115,28 @@ fn bench_regex(b Bench) {
 fn bench_csv(b Bench) {
 	plain := repeat("alpha,beta,gamma,12345,delta epsilon,zeta,eta,theta\n", 20000)
 	quoted := repeat("\"alpha\",\"be,ta\",\"gam\"\"ma\",12345,\"delta\nepsilon\",zeta,\"\",theta\r\n", 20000)
-	for c in [["csv parse plain 1 MB", plain], ["csv parse quoted 1.2 MB", quoted]] {
+	for c in [["csv parse plain 1 MB x5", plain], ["csv parse quoted 1.2 MB x5", quoted]] {
 		if !wanted(b, c[0]) { continue }
 		best := 1000000
 		n := 0
 		for round in 0..5 {
 			t := time_ms()
-			rows := csv_parse(c[1]) or []
-			n = len(rows)
+			for k in 0..5 {
+				rows := csv_parse(c[1]) or []
+				n = len(rows)
+			}
 			best = min(best, time_ms() - t)
 		}
 		report(c[0], best, n)
 	}
-	for c in [["csv text plain", plain], ["csv text quoted", quoted]] {
+	for c in [["csv text plain x5", plain], ["csv text quoted x5", quoted]] {
 		if !wanted(b, c[0]) { continue }
 		rows := csv_parse(c[1]) or []
 		best := 1000000
 		n := 0
 		for round in 0..5 {
 			t := time_ms()
-			n = len(csv_text(rows))
+			for k in 0..5 { n = len(csv_text(rows)) }
 			best = min(best, time_ms() - t)
 		}
 		report(c[0], best, n)
@@ -151,23 +153,25 @@ fn bench_encoding(b Bench) {
 	hex := hex_encode(data)
 	b64 := base64_encode(data)
 	b64u := base64url_encode(data)
-	names := ["hex_encode 1 MB", "hex_decode 1 MB", "base64_encode 1 MB", "base64_decode 1 MB", "base64url_decode 1 MB"]
+	names := ["hex_encode 1 MB x5", "hex_decode 1 MB x5", "base64_encode 1 MB x5", "base64_decode 1 MB x5", "base64url_decode 1 MB x5"]
 	for k, name in names {
 		if !wanted(b, name) { continue }
 		best := 1000000
 		n := 0
 		for round in 0..5 {
 			t := time_ms()
-			if k == 0 {
-				n = len(hex_encode(data))
-			} else if k == 1 {
-				n = len(hex_decode(hex) or [])
-			} else if k == 2 {
-				n = len(base64_encode(data))
-			} else if k == 3 {
-				n = len(base64_decode(b64) or [])
-			} else {
-				n = len(base64url_decode(b64u) or [])
+			for rep in 0..5 {
+				if k == 0 {
+					n = len(hex_encode(data))
+				} else if k == 1 {
+					n = len(hex_decode(hex) or [])
+				} else if k == 2 {
+					n = len(base64_encode(data))
+				} else if k == 3 {
+					n = len(base64_decode(b64) or [])
+				} else {
+					n = len(base64url_decode(b64u) or [])
+				}
 			}
 			best = min(best, time_ms() - t)
 		}
@@ -232,10 +236,10 @@ fn bench_url(b Bench) {
 		n := 0
 		for round in 0..5 {
 			t := time_ms()
-			n = len(url_encode(text))
+			for k in 0..5 { n = len(url_encode(text)) }
 			best = min(best, time_ms() - t)
 		}
-		report("url encode 1.1 MB", best, n)
+		report("url encode 1.1 MB x5", best, n)
 	}
 	if wanted(b, "url query") {
 		parts := make([]str, 0)

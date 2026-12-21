@@ -112,9 +112,37 @@ fn date_to_unix(d Date) int {
 	return days * 86400 + secs
 }
 
+// Appends n with at least `width` digits. The usual case, a field that fits its width,
+// writes the digits straight into the buffer.
+fn __time_put(buf []byte, n int, width int) {
+	if n < 0 || n > 9999 || (width == 2 && n > 99) {
+		push(buf, __time_pad(n, width))
+		return
+	}
+	if width == 4 {
+		append(buf, byte(48 + n / 1000))
+		append(buf, byte(48 + (n / 100) % 10))
+	}
+	append(buf, byte(48 + (n / 10) % 10))
+	append(buf, byte(48 + n % 10))
+}
+
 // Text such as 2026-12-18T20:43:56Z.
 fn date_iso(d Date) str {
-	return "${__time_pad(d.year, 4)}-${__time_pad(d.month, 2)}-${__time_pad(d.day, 2)}T${__time_pad(d.hour, 2)}:${__time_pad(d.minute, 2)}:${__time_pad(d.second, 2)}Z"
+	buf := make([]byte, 0)
+	__time_put(buf, d.year, 4)
+	append(buf, '-')
+	__time_put(buf, d.month, 2)
+	append(buf, '-')
+	__time_put(buf, d.day, 2)
+	append(buf, 'T')
+	__time_put(buf, d.hour, 2)
+	append(buf, ':')
+	__time_put(buf, d.minute, 2)
+	append(buf, ':')
+	__time_put(buf, d.second, 2)
+	append(buf, 'Z')
+	return str(buf)
 }
 
 // Reads exactly `width` digits at position `at`, or -1.
