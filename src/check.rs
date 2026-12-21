@@ -666,6 +666,25 @@ fn call(name: &str, args: Vec<Expr>, ty: Type, pos: Pos) -> Expr {
     Expr::typed(EK::Call(name.to_string(), args), pos, ty)
 }
 
+/// `t` with float in the place of int, for a number or a list of numbers at any depth.
+fn as_floats(t: &Type) -> Type {
+    match t {
+        Type::Int | Type::Byte => Type::Float,
+        Type::Slice(e) => Type::Slice(Box::new(as_floats(e))),
+        _ => t.clone(),
+    }
+}
+
+/// Whether `lit_to_float` can give `e` the type `to`, a float or a list of floats.
+fn fits_floats(e: &Expr, to: &Type) -> bool {
+    match (to, &e.kind) {
+        _ if e.ty == *to => true,
+        (Type::Float, _) => matches!(e.ty, Type::Int | Type::Byte),
+        (Type::Slice(t), EK::ArrayLit(items)) => items.iter().all(|i| fits_floats(i, t)),
+        _ => false,
+    }
+}
+
 /// A list of floats, or of lists of floats.
 fn is_float_list(t: &Type) -> bool {
     matches!(t, Type::Slice(e) if **e == Type::Float || is_float_list(e))
@@ -685,6 +704,9 @@ fn lit_to_float(e: &mut Expr, to: &Type) {
                 *e = Expr::typed(EK::StructLit(name.into(), vec![("v".into(), 0, v)]), pos, to.clone());
             }
             return;
+        }
+        if matches!(**t, Type::Slice(_)) {
+            return lit_to_float(e, t);
         }
     }
     if *to == Type::Float {
@@ -1149,6 +1171,37 @@ impl Checker {
         }
     }
 
+    /// `max(1, x)` with a float x: a type parameter that was bound to int by one value and to
+    /// float by another is float, when the ints can become floats. `more` holds types that
+    /// come from the place where the result goes.
+    fn widen(&self, pats: &[&Type], args: &[&Expr], more: &HashMap<String, Type>, tps: &[String], b: &mut HashMap<String, Type>) {
+        fn with(pat: &Type, n: &str, wide: &Type) -> Option<Type> {
+            match pat {
+                Type::Struct(m) if m == n => Some(wide.clone()),
+                Type::Slice(p) => with(p, n, wide).map(|t| Type::Slice(Box::new(t))),
+                _ => None,
+            }
+        }
+        for n in tps {
+            let Some(wide) = b.get(n).map(as_floats) else { continue };
+            let mut seen = more.get(n) == Some(&wide);
+            let mut fits = true;
+            for (pat, a) in pats.iter().zip(args) {
+                let mut own = HashMap::new();
+                self.unify(pat, &a.ty, tps, &mut own);
+                let Some(t) = own.get(n) else { continue };
+                if *t == wide {
+                    seen = true;
+                } else {
+                    fits = fits && with(pat, n, &wide).map_or(false, |to| fits_floats(a, &to));
+                }
+            }
+            if seen && fits {
+                b.insert(n.clone(), wide);
+            }
+        }
+    }
+
     /// A type as written with the parameters bound so far; the others become `Var`.
     fn subst_partial(&mut self, t: &Type, b: &HashMap<String, Type>, tps: &[String], pos: Pos) -> Type {
         match t {
@@ -1202,12 +1255,6 @@ impl Checker {
             EK::Call(n, _) => self.var_type(n).is_none() && self.gfuncs.get(&self.resolve(n, e.pos)).map_or(false, |g| g.tparams.iter().any(|t| !g.params.iter().any(|p| mentions(&p.1, t)))),
             _ => false,
         }
-    }
-
-    /// A list literal used where a list of floats is expected: its ints are floats, so it is
-    /// checked with that type in mind, like the expressions above.
-    fn takes_floats(&self, e: &Expr, t: Option<&Type>) -> bool {
-        matches!(&e.kind, EK::ArrayLit(items) if !items.is_empty()) && t.map_or(false, is_float_list)
     }
 
     /// The type that the call of `name` expects for argument `i`, when the callee is not generic.
@@ -1400,11 +1447,16 @@ impl Checker {
             return bad;
         }
         let tps = g.tparams.clone();
+        let given = !targs.is_empty();
         let mut b: HashMap<String, Type> = tps.iter().cloned().zip(targs).collect();
         for (i, a) in args.iter().enumerate() {
             if !deferred[i] {
                 self.unify(&g.params[i].1, &a.ty, &tps, &mut b);
             }
+        }
+        if !given {
+            let (pats, vals): (Vec<&Type>, Vec<&Expr>) = (0..args.len()).filter(|i| !deferred[*i]).map(|i| (&g.params[i].1, &args[i])).unzip();
+            self.widen(&pats, &vals, &HashMap::new(), &tps, &mut b);
         }
         if let Some(x) = &expect {
             self.unify(&g.ret, x, &tps, &mut b);
@@ -1412,7 +1464,16 @@ impl Checker {
         for i in 0..args.len() {
             if deferred[i] {
                 self.expect = Some(self.subst_partial(&g.params[i].1, &b, &tps, pos));
+                let before = self.diags.len();
                 self.expr(&mut args[i]);
+                // `fold(prices, 0, (acc, x) => acc + x)`: the 0 made the total an int.
+                if let Some(v) = args.iter().enumerate().find_map(|(k, a)| if let (false, EK::Int(v), Type::Struct(n)) = (deferred[k], &a.kind, &g.params[k].1) { if tps.contains(n) { Some(*v) } else { None } } else { None }) {
+                    for d in self.diags.iter_mut().skip(before) {
+                        if d.msg == "return value: expected int, got float" {
+                            d.fix = format!("start from `{}.0` instead of `{}`", v, v);
+                        }
+                    }
+                }
                 let t = args[i].ty.clone();
                 self.unify(&g.params[i].1, &t, &tps, &mut b);
             }
@@ -1510,6 +1571,7 @@ impl Checker {
         }
         let tps = self.genums[en].tparams.clone();
         let mut b = HashMap::new();
+        let mut more = HashMap::new();
         for (i, a) in args.iter().enumerate() {
             if !deferred[i] {
                 self.unify(&tys[i], &a.ty, &tps, &mut b);
@@ -1517,8 +1579,11 @@ impl Checker {
         }
         if let Some(inst) = self.expected_inst(&expect, en) {
             let pat = Type::Gen(en.to_string(), tps.iter().map(|t| Type::Struct(t.clone())).collect());
-            self.unify(&pat, &Type::Struct(inst), &tps, &mut b);
+            self.unify(&pat, &Type::Struct(inst.clone()), &tps, &mut b);
+            self.unify(&pat, &Type::Struct(inst), &tps, &mut more);
         }
+        let (pats, vals): (Vec<&Type>, Vec<&Expr>) = (0..args.len()).filter(|i| !deferred[*i]).map(|i| (&tys[i], &args[i])).unzip();
+        self.widen(&pats, &vals, &more, &tps, &mut b);
         for i in 0..args.len() {
             if deferred[i] {
                 self.expect = Some(self.subst_partial(&tys[i], &b, &tps, pos));
@@ -1558,6 +1623,7 @@ impl Checker {
             }
         }
         let mut b = HashMap::new();
+        let mut more = HashMap::new();
         for (k, f) in fields.iter().enumerate() {
             if let (false, Some(p)) = (deferred[k], pat_of(&f.0)) {
                 self.unify(&p, &f.2.ty, &tps, &mut b);
@@ -1565,8 +1631,12 @@ impl Checker {
         }
         if let Some(inst) = self.expected_inst(&expect, &name) {
             let pat = Type::Gen(name.clone(), tps.iter().map(|t| Type::Struct(t.clone())).collect());
-            self.unify(&pat, &Type::Struct(inst), &tps, &mut b);
+            self.unify(&pat, &Type::Struct(inst.clone()), &tps, &mut b);
+            self.unify(&pat, &Type::Struct(inst), &tps, &mut more);
         }
+        let known: Vec<(Type, &Expr)> = fields.iter().enumerate().filter(|(k, _)| !deferred[*k]).filter_map(|(_, f)| pat_of(&f.0).map(|p| (p, &f.2))).collect();
+        let (pats, vals): (Vec<&Type>, Vec<&Expr>) = known.iter().map(|(p, e)| (p, *e)).unzip();
+        self.widen(&pats, &vals, &more, &tps, &mut b);
         for k in 0..fields.len() {
             if deferred[k] {
                 self.expect = match pat_of(&fields[k].0) {
@@ -2025,6 +2095,8 @@ impl Checker {
             (Type::Int, Type::Byte) => "convert with `byte(x)`".to_string(),
             (Type::Int, Type::Float) | (Type::Byte, Type::Float) => "convert with `float(x)`, or write the literal with a decimal point: 2.0".to_string(),
             (Type::Float, Type::Int) => "convert with `int(x)` (drops the fraction)".to_string(),
+            (Type::Slice(a), Type::Slice(b)) if **a == Type::Int && **b == Type::Float => "convert with `map(xs, x => float(x))`".to_string(),
+            (Type::Slice(a), Type::Slice(b)) if **a == Type::Float && **b == Type::Int => "convert with `map(xs, x => int(x))` (drops the fractions), or make the other list a `[]float`".to_string(),
             (Type::Float, Type::Str) => "convert with `str(x)` or interpolate: \"${x}\"".to_string(),
             (Type::Str, Type::Float) => "convert with `parse_float(s)?`".to_string(),
             (Type::Opt(t), w) if **t == *w => "unwrap the optional: `if v := x { ... }` or `x or default`".to_string(),
@@ -2136,10 +2208,14 @@ impl Checker {
                 }
                 // A function literal or a variant of a generic enum takes its type from the
                 // target, which is then checked first.
-                let mut late = self.deferrable(e) || matches!(&target.kind, EK::Ident(n) if self.takes_floats(e, self.var_type(n).as_ref()));
+                let mut late = self.deferrable(e);
                 if !late {
                     self.expr(e);
                 }
+                let name = match &target.kind {
+                    EK::Ident(n) => Some(n.clone()),
+                    _ => None,
+                };
                 let is_const = matches!(&target.kind, EK::Ident(n) if self.var_type(n).is_none() && self.consts.contains_key(n));
                 if is_const {
                     if late {
@@ -2249,7 +2325,12 @@ impl Checker {
                 }
                 let t = target.ty.clone();
                 lit_to_float(e, &t);
-                self.want(e, &t, "assigned value");
+                match &name {
+                    Some(n) if t == Type::Int && e.ty == Type::Float => {
+                        self.error(e.pos, "E012", "assigned value: expected int, got float", format!("declare `{}` as a float, as in `{} := 0.0`, or convert with `int(x)` (drops the fraction)", n, n));
+                    }
+                    _ => self.want(e, &t, "assigned value"),
+                }
                 // Remember which local ends up stored inside which, for the cycle check.
                 let appended = match &e.kind {
                     EK::Call(n, a) if n.starts_with("__append") && a.len() == 2 => Some(a[1].clone()),
@@ -2886,7 +2967,7 @@ impl Checker {
                     };
                     let mut args = args;
                     for (i, a) in args.iter_mut().enumerate() {
-                        if self.deferrable(a) || self.takes_floats(a, ps.get(i)) {
+                        if self.deferrable(a) {
                             self.expect = ps.get(i).cloned();
                         }
                         self.expr(a);
@@ -3039,6 +3120,10 @@ impl Checker {
                     return (EK::ArrayLit(items), Type::EmptyList);
                 }
                 let mut want_elem = match &expect {
+                    Some(Type::Opt(o)) if matches!(**o, Type::Slice(_)) => match &**o {
+                        Type::Slice(t) => Some((**t).clone()),
+                        _ => None,
+                    },
                     Some(Type::Slice(t)) => Some((**t).clone()),
                     _ => None,
                 };
@@ -3053,8 +3138,10 @@ impl Checker {
                     }
                 }
                 let mut elem = Type::Err;
-                for (i, e) in items.iter_mut().enumerate() {
-                    self.expect = if i == 0 { want_elem.clone() } else { want_elem.clone().or_else(|| Some(elem.clone())) };
+                for i in 0..items.len() {
+                    let (before, rest) = items.split_at_mut(i);
+                    let e = &mut rest[0];
+                    self.expect = if i == 0 { want_elem.clone() } else { want_elem.clone().or_else(|| if as_floats(&elem) == elem { Some(elem.clone()) } else { None }) };
                     if first != Some(i) {
                         self.expr(e);
                     }
@@ -3075,6 +3162,16 @@ impl Checker {
                             elem = Type::Err;
                         }
                     } else {
+                        if elem == Type::EmptyList && matches!(e.ty, Type::Slice(_)) {
+                            // `[[], [1]]`: the first item that is not empty has the type.
+                            elem = e.ty.clone();
+                        } else if e.ty != elem && e.ty == as_floats(&elem) && want_elem.as_ref() != Some(&elem) && before.iter().all(|b| b.ty == Type::EmptyList || fits_floats(b, &e.ty)) {
+                            // One float makes floats of the ints before it: `[1, 2.5]`.
+                            for b in before.iter_mut() {
+                                lit_to_float(b, &e.ty);
+                            }
+                            elem = e.ty.clone();
+                        }
                         let t = elem.clone();
                         lit_to_float(e, &t);
                         self.want(e, &t, "list element");
@@ -3094,7 +3191,7 @@ impl Checker {
             EK::Binary(op, mut l, mut r) => {
                 let lt = self.expr(&mut l);
                 let optionals = matches!(&lt, Type::Slice(t) if matches!(**t, Type::Opt(_))) && matches!(r.kind, EK::ArrayLit(_));
-                if optionals || self.deferrable(&r) || self.takes_floats(&r, Some(&lt)) {
+                if optionals || self.deferrable(&r) {
                     self.expect = Some(lt.clone());
                 }
                 let rt = self.expr(&mut r);
@@ -3563,7 +3660,7 @@ impl Checker {
         let via_method = std::mem::take(&mut self.via_method);
         // Function literals and the variants of generic enums take their type from the
         // parameter, so they are checked after the other arguments.
-        let deferred: Vec<bool> = (0..args.len()).map(|i| self.deferrable(&args[i]) || self.takes_floats(&args[i], self.expect_arg(&name, &args, i, pos).as_ref())).collect();
+        let deferred: Vec<bool> = args.iter().map(|a| self.deferrable(a)).collect();
         for (a, d) in args.iter_mut().zip(&deferred) {
             if !*d {
                 self.expr(a);

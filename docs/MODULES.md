@@ -21,7 +21,6 @@ hypot(x float, y float) float       sqrt(x*x + y*y) without overflow in the midd
 cbrt(x float) float                 cube root, also of negative numbers
 is_nan(x float) bool                is_inf(x float) bool
 float_bits(x float) int             the 64 bits of the float; float_from_bits(b int) float is the inverse
-clamp_float(x float, lo float, hi float) float
 
 gcd(a int, b int) int               greatest common divisor, never negative; gcd(0, 0) is 0
 lcm(a int, b int) int               least common multiple, never negative
@@ -32,7 +31,7 @@ mul_mod(a int, b int, m int) int    (a * b) mod m without overflow, for any ints
 pow_mod(base int, exp int, m int) int   (base ^ exp) mod m, for exp >= 0 and m > 0
 is_prime(n int) bool                exact for every int
 choose(n int, k int) int            ways to choose k out of n; stops on overflow
-clamp(x int, lo int, hi int) int    x limited to lo..hi
+clamp(x T, lo T, hi T) T            x limited to lo..hi, ints or floats
 ```
 
 **Accuracy.** The float functions follow the methods of FreeBSD's msun (fdlibm). `tests/tools/math_accuracy.py` runs each one on 50,000 random inputs over its whole domain, and on edge inputs, and compares the bits with mpmath:
