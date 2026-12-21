@@ -1,131 +1,137 @@
 # Lychee Lang 0.12
 
-Statically typed, compiled to a native executable. Files end in `.lych`.
-`lychee run f.lych a b` compiles and runs it with the arguments `a b`. `lychee test f.lych` runs its `test` blocks. Errors come one per line, each with a `fix:` to apply; `lychee check f.lych` only reports them.
+A small compiled language, statically typed. It reads like Go without its ceremony: what is not described here works as you expect from Go. Files end in `.lych`. `lychee run f.lych a b` compiles and runs with the arguments `a b`; `lychee test f.lych` runs the `test` blocks.
+
+Do not draft or verify a program in your head: write the file straight away and run it. The compiler finds every slip at once, each with a `fix:` to apply, so a wrong guess costs one line.
 
 ```
 import "std/fs"
+import "std/json"
 
-const LIMIT = 3
+const FILE = "library.json"
 
-struct Item {
-	name str
-	qty int
+struct Reader { name str  phone ?str }
+
+struct Book {
+	id int
+	title str
+	pages int
+	reader ?Reader
 }
 
-enum Cmd {
-	Add(str, int)
-	Drop(str)
-	Clear
+struct Library { next int  books []Book }
+
+fn load() !Library {
+	if !file_exists(FILE) { return Library{next: 1} }    // fields left out are zero, "", [], none
+	return json_decode[Library](read_file(FILE)?)        // whole state in one call; json_encode writes it
 }
 
-fn parse(line str) !Cmd {
-	p := split(trim(line), " ")
-	if p[0] == "add" && len(p) == 3 { return Add(p[1], parse_int(p[2])?) }
-	if p[0] == "drop" && len(p) == 2 { return Drop(p[1]) }
-	if p[0] == "clear" { return Clear }
-	fail "bad command: ${line}"
-}
-
-fn lookup(items []Item, name str) ?Item {
-	for it in items {
-		if it.name == name { return it }
+fn lookup(lib Library, id int) !Book {
+	for b in lib.books {
+		if b.id == id { return b }
 	}
-	return none
-}
-
-fn apply(items []Item, c Cmd) []Item {
-	match c {
-		Add(name, n) {
-			if it := lookup(items, name) { it.qty += n } else { append(items, Item{name: name, qty: n}) }
-		}
-		Drop(name) {
-			for i, it in items {
-				if it.name == name { remove(items, i); break }
-			}
-		}
-		Clear { return [] }
-	}
-	return items
+	fail "no book ${id}"
 }
 
 fn main() ! {
-	items := make([]Item, 0)
-	totals := make(map[str]int)
-	for line in split(read_file("cmds.txt") or "add nuts 4\nadd bolts 9\noops", "\n") {
-		c := parse(line) catch e {
-			println("skipped: ${e}")
-			continue
+	lib := load()?
+	pages := make(map[str]int)
+	for line in lines(read_all()) {
+		w := split(trim(line), " ")
+		if w[0] == "add" && len(w) > 2 && is_digits(w[1]) {
+			append(lib.books, Book{id: lib.next, title: join(w[2..], " "), pages: parse_int(w[1])?})
+			lib.next += 1
+		} else if w[0] == "lend" && len(w) == 3 {
+			b := lookup(lib, parse_int(w[1]) or 0) catch e {
+				eprintln("error: ${e}")
+				exit(1)
+			}
+			b.reader = Reader{name: w[2]}                // changes the book in the list
+		} else {
+			println("skipped:", line)
 		}
-		items = apply(items, c)
 	}
-	for it in items { totals[it.name] = (totals[it.name] or 0) + it.qty }
-	println(items, totals, len(items) > LIMIT)
+	for b in lib.books {
+		name := "nobody"
+		if r := b.reader { name = r.name }
+		pages[name] = (pages[name] or 0) + b.pages
+	}
+	names := keys(pages)
+	sort_strs(names)
+	sort_by(names, n => -pages[n])                       // stable: most pages first, ties by name
+	for n in names { println("${n} ${pages[n]} ${fmt(float(pages[n]) / 7, 2)}") }
+	write_file(FILE, json_encode(lib))?
 }
 
-test "apply" {
-	items := apply([], parse("add nuts 4")?)
-	assert items == [Item{name: "nuts", qty: 4}]
-	assert (parse("jump") or Clear) == Clear
+test "lookup" {
+	lib := Library{next: 2, books: [Book{id: 1, title: "Emma"}]}
+	assert lookup(lib, 1)?.title == "Emma"
 }
 ```
 
-## Rules
+## Where it differs
 
-- One statement per line, blocks in `{ }`, `//` comments. Top level: `fn struct enum const import extern test`. No globals, classes, exceptions or null.
-- `x := v` declares, `x = v` assigns (one per line, no `a, b = b, a`), `var x T = v` declares with a type. `+= -= *= /= %=`. Fields left out of a struct literal are zero, empty or `none`. A plain value goes where a `?T` is expected.
-- Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` (optional: `none` or a value) `chan T` and your structs and enums. Structs, enums, lists and maps are references: passing one does not copy it. Memory is freed automatically, except values that refer to each other in a cycle: link those by an index into a list.
-- Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& ||` (the right side only when needed) `!`. On int, `+ - *` stop the program on overflow (`wrapping_add(a, b)` `wrapping_sub` `wrapping_mul` wrap instead), `/` rounds toward zero and `%` takes the sign of the left side. No `~` (`x ^ -1`) and no `**`. `==` compares any two values of the same type by content. Text `+` anything joins. An int becomes a float where a float is expected or compared; the other way needs `int(x)`, `floor(x)`, `ceil(x)` or `round(x)`. A function returns one value: for two, a struct or a list.
-- Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$ \x41`. Text is UTF-8 and `s[i]` is a byte, compared like a number: `s[i] >= '0' && s[i] <= '9'`. `s[a..b]` (b not included) `s[a..]` `s[..b]` are copies. Strings are immutable.
-- Control: `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }` (n not included), `for x in list { }`, `for i, x in list { }`, `for k, v in map { }`, `break`, `continue`. Conditions must be bool.
-- Lists, maps and structs are shared: after `t := tasks[i]`, `t.done = true` changes the one in the list, and what a function appends to a list or changes in it, its caller sees.
-- Functions are values: `f fn(int) int` takes a named function or a literal `x => x * 2`, `(a, b) => a < b`, `x => { ... }`, `fn(x int) int { ... }`, and is called as `f(x)`. Parameter types come from the expected type, or write them: `(x int) => x`. A literal copies the outer variables it uses: do not assign them inside it or after it; shared state goes in a struct or list. Recursion needs a named `fn`.
-- Generics: `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`, `enum Tree[T] { Leaf, Node(Tree[T], T, Tree[T]) }`. Type arguments are inferred (`first(xs)`, `Pair{a: 1, b: "x"}`); write them where nothing tells them: `empty[int]()`, `var t Tree[int] = Leaf`, `Stack[int]{}`.
-- `match` works on enums only and needs an arm per variant or an `else { }` arm. `_` ignores a value: `Add(name, _) { }`. `if` and `match` are statements, not expressions. For text or numbers use `if`/`else if`.
+- Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` `chan T`, structs, enums. No null, classes, exceptions, globals (only `const`), multiple return values, or `a, b = b, a`.
+- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type.
+- Structs, lists and maps are references: nothing is copied by assigning or passing them. `xs[..]` copies a list. Memory is freed automatically, except cycles of references: link those by index.
+- `if c { } else { }`, `while c { }`, `for i in 0..n { }` (n not included), `for x in xs { }`, `for i, x in xs { }`, `for k, v in m { }`, `break`, `continue`. `if` and `match` are statements, not values.
+- Strings are immutable UTF-8 and may span lines. `s[i]` is a byte: `s[i] == 'a'`, `'\n'`, `'\\'`. `s[a..b]`, `s[a..]`, `s[..b]` take a part (b not included). `"${expr}"` inserts any value, and `+` joins text with anything.
+- `==` compares any two values of the same type by content. `/` on int rounds toward zero. An int goes where a float is expected; back with `int(x)`, `floor(x)`, `ceil(x)`, `round(x)`.
+- A missing key in `m[k]`, an index out of range, division by zero, int overflow and a failed `assert` stop the program (exit code 2) with the line.
+- Functions are values: `x => x * 2`, `(a, b) => a < b`, `x => { ... }`, `fn(x int) int { ... }`; the type is `fn(int) int`. A literal copies the outer variables it uses; to change shared state, use a struct or a list.
+- Enums carry values: `enum Shape { Dot, Circle(float), Rect(float, float) }`, made with `Circle(2.0)`. `match s { Circle(r) { } Rect(w, _) { } else { } }`, for enums only.
+- Generics: `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`. Types are inferred; write them where nothing tells them: `Stack[int]{}`.
 
 ## Errors and optionals
 
-A function whose return type starts with `!` can `fail "message"`; `return v` is its success. Every call to it must handle the error:
+A function whose return type starts with `!` (`!int`, or `!` alone) can `fail "message"`. A call to it is always handled:
 
 ```
-v := f()?                    // pass the error up; allowed in fallible functions, main() ! and tests
-v := f() or 0                // default value
+v := f()?                    // pass the error up, in a function with `!` or a test
+v := f() or 0                // a default
 v := f() catch e { return }  // e is the message; the block leaves (return, fail, continue, exit) or ends with a value
-f() catch e { println(e) }   // value unused
 ```
 
-A `?T` is a `T` or `none`: `if v := maybe { use(v) } else { }`, `maybe or default`, `maybe == none`.
+An error that leaves `main() !` prints `error: message` to standard error with exit code 1. `?T` is a `T` or `none`: `if v := maybe { }`, `while v := maybe { }`, `maybe or default`, `maybe == none`. A plain value goes where a `?T` is expected.
 
 ## Core functions
 
 ```
-print(a, b)   println(a, b)   eprintln(a, b)    any values, a space between; eprintln to standard error
-read_line() ?str    without the line ending; none at the end     read_all() str    all of standard input
-args() []str    without the program name     env(name) ?str     exit(code)    never returns
+print(a, b)  println(a, b)  eprintln(a, b)    any values, a space between
+read_all() str    all of standard input       read_line() ?str
+lines(s) []str    of a text, without endings  args() []str    without the program name
+env(name) ?str    exit(code)
 
-len(x)    str (bytes), list, map     str(x) int(x) float(x) byte(x)
-parse_int(s) !int    only digits and a leading -     parse_float(s) !float     fmt(x, decimals) str
-min(a, b) max(a, b) abs(a)    ints or floats     min_of(xs) max_of(xs) sum(xs)
-floor(x) ceil(x) round(x) int     sqrt(x) float     random(n) int     random_float()
+len(x)  str(x)  int(x)  float(x)  byte(x)
+parse_int(s) !int    digits, perhaps after a -     parse_float(s) !float     fmt(x, decimals) str
+is_digits(s)    one or more digits, nothing else   is_digit(c) is_letter(c) is_space(c)    of a byte
+min(a, b) max(a, b) abs(a)    min_of(xs) max_of(xs) sum(xs)    sqrt(x)    random(n) int    random_float()
 
-append(xs, v)   remove(xs, i)   reverse(xs)   swap(xs, i, j)   sort_ints(xs)   sort_strs(xs)     change xs, return nothing
-sort(xs, (a, b) => a.age < b.age)   sort_by(xs, x => x.age)     the same, stable
-make([]T, n)    make([]T, n, value)    [1, 2]    []    xs[i] = v    xs[a..b]    xs[..] copy    contains(xs, v) bool
-map(xs, f)   filter(xs, f)   fold(xs, init, (acc, x) => acc + x)   any(xs, f)   all(xs, f)
-bisect(sorted, v) int    first position whose element is not below v
+append(xs, v)  remove(xs, i)  reverse(xs)  swap(xs, i, j)  sort_ints(xs)  sort_strs(xs)     change xs, return nothing
+sort_by(xs, x => x.age)   sort(xs, (a, b) => a.age < b.age)     the same, stable
+make([]T, 0)  make([]T, n, value)  [1, 2]  []  contains(xs, v)  bisect(sorted, v)
+map(xs, f)  filter(xs, f)  fold(xs, init, (acc, x) => acc + x)  any(xs, f)  all(xs, f)
 
-make(map[str]int)   m[k] = v   m[k]   m[k] or default   has(m, k)   delete(m, k)   keys(m) []K    in order of insertion
+make(map[str]int)  m[k] = v  m[k] or default  has(m, k)  delete(m, k)  keys(m)     in order of insertion
 
-split(s, sep) []str    keeps empty pieces     join(xs, sep) str    any elements     trim(s)    spaces and line endings
-lower(s)   upper(s)    accents too     replace(s, old, new)     repeat(s, n)   pad_left(s, width)   pad_right(s, width)
-contains(s, sub)   starts_with(s, p)   ends_with(s, p)   find(s, sub) int    -1 if absent     find_from(s, sub, start)
-chr(b) str   bytes(s) []byte     time_ms()   unix_time()   sleep(ms)
+split(s, sep)    keeps empty pieces     join(xs, sep)    any elements     trim(s)  lower(s)  upper(s)
+replace(s, old, new)  repeat(s, n)  pad_left(s, width)  pad_right(s, width)
+contains(s, sub)  starts_with(s, p)  ends_with(s, p)  find(s, sub) int    -1 if absent     find_from(s, sub, start)
+chr(b) str  bytes(s) []byte  time_ms()  unix_time()  sleep(ms)
 run(cmd) !RunResult    through the shell; r.code r.out r.err     run_input(cmd, stdin) !RunResult
-start(cmd) !int   wait_proc(p) int   kill(p)   exe_path() str    started processes end with the program
-stopping() bool    true after Ctrl+C or SIGTERM; the first call takes them over, so the program ends itself
 ```
 
-## Threads
+## Modules
+
+`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `move_file(from, to) !`, `list_dir(path) ![]str`, `make_dir(path) !`.
+
+`import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
+
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `db` (a database in one file), `time` (dates), `csv`, `regex`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, child processes, signals), `packages` (several files, packages). `lychee spec full` is the reference, rarely needed.
+
+## Modules in detail
+
+### threads
 
 Threads share nothing; values cross between them as deep copies, so there are no data races.
 
@@ -143,60 +149,87 @@ cpus()                 // processors
 
 Return results through a channel passed in `x` (put several values in a struct).
 
-`m[k]` stops the program when the key is missing; use `m[k] or default`. Indexing out of range, dividing by zero, int overflow, a failed `assert` and a stack overflow also stop it (exit code 2), printing the line and the calls that led there. An error that `main() !` does not handle prints the same way (exit code 1).
-
-`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `move_file(from, to) !`, `list_dir(path) ![]str`, `make_dir(path) !`.
-
-`import "std/json"`:
+Child processes, and an orderly end (no import needed):
 
 ```
-u := json_decode[User](text)?     // any type, also []User; keys are field names, unknown keys skipped; null or a missing field fails unless ?T;
-                                  // an int field takes whole numbers only
-text := json_encode(u)            // compact, fields in order, [] when empty, none as null, enums as "Name" or {"Name": value}
-f := form_decode[Signup](req.body)?   // form text into a struct; numbers and bools read from text, missing fields zero
+start(cmd) !int   wait_proc(p) int   kill(p)   exe_path() str    started processes end with the program
+stopping() bool    true after Ctrl+C or SIGTERM; the first call takes them over, so the program ends itself
 ```
 
-Errors name the field: `field "user.age": expected int, found string`. Untyped: `json_parse(text) !Json`, `json_text(j) str`, `json_get(j, key) ?Json` (none too when j is not an object), `json_quote(s) str`, with
-
-```
-enum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }
-```
-
-## More modules
-
-`lychee spec http` prints the section of a module, also several: `lychee spec http db`.
-
-- `http`: servers and clients. `web`: websites with sessions, forms, uploads. `ws`: WebSockets. `db`: a crash-safe database in one file.
-- `math`, `linalg` (matrices), `solve` (equations, integrals), `heap`, `deque`.
-
-Others: `std/time`, `std/encoding`, `std/hash`, `std/crypto`, `std/csv`, `std/regex`, `std/template`, `std/url`; `lychee summary std/time` lists the functions of any module.
+### packages
 
 `import "file.lych"` adds the public names of a file and of the files it imports. `import "file.lych" as f` gives them only as `f.name`, `f.Type{...}`, `f.Variant`, `f.decode[f.Row](t)`. Names starting with `_` stay in their file. A file's own names win; a name that two imports define is an error where it is used: import one with `as`. `x.f()` also finds `f` in the file of x's type.
 
 Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and `lychee.lock`; then `import "github.com/user/repo"` loads its `lib.lych`, `"github.com/user/repo/x"` its `x.lych`. `lychee summary github.com/user/repo` prints its public signatures.
 
-`test "name" { assert cond }` blocks sit beside the code. More detail: `lychee spec full`.
+### std/json
 
-## Modules
+For JSON of unknown shape; known shapes are read with `json_decode[T]`.
+
+```
+enum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }
+j := json_parse(text)?       // Json
+json_get(j, "key") ?Json     // none too when j is not an object
+json_text(j)   json_quote(s)
+match j { JObj(m) { for k, v in m { } } JList(xs) { } else { } }
+```
+
+Enums encode as `"Name"` or `{"Name": value}`. Errors name the field: `field "[0].age": expected int, found string`. `form_decode[T](body)?` reads form text into a struct: numbers and bools from text, missing fields zero.
+
+### std/time
+
+`import "std/time"`: `Date{year, month, day, hour, minute, second, weekday}` (weekday 0 is Sunday), `date_parse_iso("2026-01-05")?` (fails for a day that does not exist; also with a time), `date_iso(d) str`, `date_from_unix(t) Date`, `date_to_unix(d) int`, `days_in_month(year, month)`, `is_leap_year(year)`, `weekday_name(n)`, `month_name(n)`. Days between two dates: subtract their `date_to_unix` and divide by 86400.
+
+### std/csv
+
+`import "std/csv"`: `csv_parse(text) ![][]str`, rows of fields, quotes and line breaks handled; `csv_text(rows) str`.
+
+### std/regex
+
+`import "std/regex"`: `re := regex_compile("([a-z]+)=(\\d+)")?`, `regex_match(re, s) bool` (anywhere in s; anchor with `^$`), `regex_find(re, s) ?Match` (`m.text m.start m.end m.groups`), `regex_find_all(re, s) []Match`, `regex_replace(re, s, "$1")`, `regex_split(re, s)`.
 
 ### std/http
 
-Servers and clients. `import "std/http"`:
+`import "std/http"`. A server with state in memory, one request at a time:
 
 ```
-server := http_listen(8080)?
-while true {
-	conn := http_accept(server)?
-	req := http_read(conn) catch e { continue }      // req.method req.path (without the query) req.query ("" if none) req.body req.headers
-	if req.method == "GET" && req.path == "/" {
-		http_send(conn, 200, "text/html", "<h1>hi</h1>")   // sends and closes
+struct Note { id int  text str }
+struct Input { text str }
+struct Problem { error str }
+struct State { next int  notes []Note }
+
+fn reply(conn int, status int, json str) { http_send(conn, status, "application/json", json) }    // sends and closes
+
+fn handle(conn int, req Request, s State) {
+	if req.path == "/notes" && req.method == "POST" {
+		got := json_decode[Input](req.body) catch e {
+			reply(conn, 400, json_encode(Problem{error: e}))
+			return
+		}
+		note := Note{id: s.next, text: got.text}
+		append(s.notes, note)
+		s.next += 1
+		reply(conn, 201, json_encode(note))
+	} else if req.path == "/notes" && req.method == "GET" {
+		word := query_get(req.query, "word") or ""        // ?word=x, decoded
+		reply(conn, 200, json_encode(filter(s.notes, n => contains(n.text, word))))
 	} else {
-		http_send(conn, 404, "text/plain", "not found")
+		reply(conn, 404, json_encode(Problem{error: "not found"}))
+	}
+}
+
+fn main() ! {
+	server := http_listen(8080)?
+	s := State{next: 1}
+	while true {
+		conn := http_accept(server)?
+		req := http_read(conn) catch e { continue }
+		handle(conn, req, s)
 	}
 }
 ```
 
-Also `query_get(text, key) ?str` (decoded value from `req.query` or a form `req.body`), `http_redirect(conn, url)`, `http_json(conn, status, body)`, `html_escape(s)`, `url_decode(s)`. `req.headers` is a map with lower-case names. One request per connection.
+`req.method`, `req.path` (without the query), `req.query` (`""` if none), `req.body`, `req.headers` (a map with lower-case names). Also `http_redirect(conn, url)`, `html_escape(s)`, `url_decode(s)`, and `query_get` for a form body.
 
 Client, http and https:
 

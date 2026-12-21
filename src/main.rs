@@ -445,20 +445,23 @@ fn report(f: &Failure, json: bool) {
 /// What `lychee spec` prints: the language and the core library; with names of modules, their
 /// sections; with `all`, the whole of SPEC.md; with `full`, the reference.
 fn spec(words: &[String]) -> Result<String, String> {
-    let (core, modules) = SPEC.split_once("\n## Modules\n").unwrap_or((SPEC, ""));
+    let (core, modules) = SPEC.split_once("\n## Modules in detail\n").unwrap_or((SPEC, ""));
     match words {
         [] => return Ok(format!("{}\n", core.trim_end())),
         [w] if w == "full" => return Ok(REFERENCE.to_string()),
         [w] if w == "all" => return Ok(SPEC.to_string()),
         _ => {}
     }
-    let sections: Vec<(&str, &str)> = modules.split("\n### std/").skip(1).filter_map(|s| s.split_once('\n')).collect();
+    let sections: Vec<(&str, &str)> = modules.split("\n### ").skip(1).filter_map(|s| s.trim_start_matches("std/").split_once('\n')).collect();
     let mut out = String::new();
     for w in words {
         let name = w.trim_start_matches("std/");
         match sections.iter().find(|s| s.0 == name) {
-            Some((n, text)) => out.push_str(&format!("### std/{}\n{}\n\n", n, text.trim_end())),
-            None if STD.iter().any(|s| s.0 == format!("std/{}", name)) => out.push_str(&format!("std/{0} has no section: `lychee summary std/{0}` lists its functions\n\n", name)),
+            Some((n, text)) => out.push_str(&format!("### {}\n{}\n\n", n, text.trim_end())),
+            None if STD.iter().any(|s| s.0 == format!("std/{}", name)) => match summary(&format!("std/{}", name)) {
+                Ok(s) => out.push_str(&format!("### {}\n\n`import \"std/{}\"`:\n\n```\n{}\n```\n\n", name, name, s.trim_end())),
+                Err(_) => return Err(format!("no module '{}'", w)),
+            },
             None => return Err(format!("no module '{}'; sections: {}, also `all` and `full`", w, sections.iter().map(|s| s.0).collect::<Vec<_>>().join(", "))),
         }
     }
@@ -667,13 +670,53 @@ fn run_exe(bytes: &[u8], args: &[String], os: Os, loopback: bool, stable: Option
         // Test servers listen on this machine only, so the system firewall never asks.
         cmd.env("LYCHEE_HOST", "127.0.0.1");
     }
-    let status = cmd.args(args).status();
+    let status = cmd.args(args).spawn().and_then(|mut child| {
+        #[cfg(windows)]
+        job::tie(&child);
+        child.wait()
+    });
     let _ = std::fs::remove_file(&exe);
     match status {
         Ok(s) => s.code().unwrap_or(1),
         Err(e) => {
             eprintln!("lychee: cannot run {}: {}", exe.display(), e);
             1
+        }
+    }
+}
+
+/// Ties a program that `lychee run` started to this process. Stopping `lychee` by its process
+/// id, as scripts and agents do with a server they started, would otherwise leave the program
+/// running and its port taken.
+#[cfg(windows)]
+mod job {
+    use std::ffi::c_void;
+    use std::os::windows::io::AsRawHandle;
+
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateJobObjectW(security: *const c_void, name: *const u16) -> *mut c_void;
+        fn SetInformationJobObject(job: *mut c_void, class: i32, info: *const c_void, size: u32) -> i32;
+        fn AssignProcessToJobObject(job: *mut c_void, process: *mut c_void) -> i32;
+    }
+
+    const EXTENDED_LIMITS: i32 = 9;
+    // The program ends when the last handle of the job closes, which is when this process
+    // ends; what the program itself starts is not part of the job.
+    const KILL_ON_JOB_CLOSE: u32 = 0x2000;
+    const SILENT_BREAKAWAY_OK: u32 = 0x1000;
+
+    /// When a call fails the program just runs without the tie. The handle stays open on purpose.
+    pub fn tie(child: &std::process::Child) {
+        // JOBOBJECT_EXTENDED_LIMIT_INFORMATION is 144 bytes on x64, LimitFlags at offset 16.
+        let mut info = [0u64; 18];
+        info[2] = (KILL_ON_JOB_CLOSE | SILENT_BREAKAWAY_OK) as u64;
+        // SAFETY: plain system calls with a buffer of the documented size and live handles.
+        unsafe {
+            let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+            if !job.is_null() && SetInformationJobObject(job, EXTENDED_LIMITS, info.as_ptr().cast(), 144) != 0 {
+                AssignProcessToJobObject(job, child.as_raw_handle().cast());
+            }
         }
     }
 }
