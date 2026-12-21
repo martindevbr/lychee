@@ -111,17 +111,23 @@ fn px_core_names() map[str]bool {
 // - x is a plain name and some struct of the file has a function field f: a call
 //   through that field, printed `x.f(a)`;
 // - f is a function of the file: `f(x, a)`;
+// - x is an import alias: `csv.parse(a)` keeps its form;
 // - f is a builtin or core function, or a foreign name for one (`x.length()` is
-//   `len(x)`), or x is not a plain name: `f(x, a)`;
-// - otherwise x may hold a struct with a function field declared in another file, so
-//   the call keeps its method syntax.
+//   `len(x)`): `f(x, a)`;
+// - otherwise f may be a function of the file that defines the type of x, or x may hold
+//   a struct with a function field declared in another file, so the call keeps its
+//   method syntax.
 fn px_settle_methods(p PxParser, unit PxUnit) {
 	if len(p.methods) == 0 { return }
 	fns := make(map[str]bool)
 	fields := make(map[str]bool)
+	aliases := make(map[str]bool)
 	for it in unit.items {
 		match it.k {
 			ItFn(f) { fns[f.name] = true }
+			ItImport(path, alias) {
+				if alias != "" { aliases[alias] = true }
+			}
 			ItStruct(name, tps, ms, tail) {
 				for m in ms {
 					match m.types[0] {
@@ -141,12 +147,18 @@ fn px_settle_methods(p PxParser, unit PxUnit) {
 			ExIdent(n) { plain = true }
 			else { }
 		}
-		if plain && has(fields, written) {
+		alias := false
+		match c.args[0].k {
+			ExIdent(n) { alias = has(aliases, n) }
+			else { }
+		}
+		if alias || (plain && has(fields, written)) {
+			// `csv.parse(x)` keeps its form, as does a call through a function field.
 			c.name = written
 			c.method = true
 		} else if has(fns, written) {
 			c.name = written
-		} else if plain && !has(core, written) && c.name == written {
+		} else if !has(core, written) && c.name == written {
 			c.method = true
 		}
 	}
@@ -476,7 +488,15 @@ fn px_item(p PxParser) !PxIk {
 		}
 		return ItEnum(name, tparams, variants, tail)
 	}
-	if px_eat_kw(p, "import") { return ItImport(px_plain_string(p, "a path, like import \"std/http\"")?) }
+	if px_eat_kw(p, "import") {
+		path := px_plain_string(p, "a path, like import \"std/http\"")?
+		alias := ""
+		if px_is_ident(p, "as") {
+			px_next(p)
+			alias = px_ident(p)?
+		}
+		return ItImport(path, alias)
+	}
 	if px_eat_kw(p, "const") {
 		name := px_ident(p)?
 		px_expect_sym(p, "=")?
@@ -607,6 +627,11 @@ fn px_type(p PxParser) !PxType {
 	if px_is_sym(p, "!") { fail px_fail(p, "'!' is only allowed on a function return type", "write `fn f() !int`") }
 	if px_kind(p) != TK_IDENT { fail px_fail(p, "expected a type, found ${px_describe(px_tok(p))}", "types: int byte bool str []T ?T StructName") }
 	n := px_ident(p)?
+	// `csv.Row`: a type of a file imported with `import "..." as csv`.
+	if px_is_sym(p, ".") && px_peek_at(p, 1).kind == TK_IDENT {
+		px_next(p)
+		n = "${n}.${px_ident(p)?}"
+	}
 	if n == "chan" && (px_kind(p) == TK_IDENT || px_is_sym(p, "[") || px_is_sym(p, "?") || px_is_kw(p, "fn")) { return TyChan(px_type(p)?) }
 	if n == "map" && px_eat_sym(p, "[") {
 		k := px_type(p)?
@@ -820,6 +845,8 @@ fn px_match(p PxParser) !PxSk {
 		}
 		if px_is_ident(p, "case") || px_is_ident(p, "_") { fail px_fail(p, "arms are written `Variant(x) { ... }`", "remove `case`; the catch-all arm is `else { ... }`") }
 		variant := px_ident(p)?
+		// `csv.Add(x)`: the variant of an enum of a file imported with `as`, kept as written.
+		if px_eat_sym(p, ".") { variant = "${variant}.${px_ident(p)?}" }
 		binds := make([]str, 0)
 		if px_eat_sym(p, "(") {
 			while !px_is_sym(p, ")") {
@@ -948,6 +975,13 @@ fn px_upper(s str) bool {
 	return len(s) > 0 && s[0] >= 'A' && s[0] <= 'Z'
 }
 
+// A struct or enum name: an uppercase letter first, after the `_` of a private name.
+fn px_type_like(s str) bool {
+	k := 0
+	while k < len(s) && s[k] == '_' { k += 1 }
+	return k < len(s) && s[k] >= 'A' && s[k] <= 'Z'
+}
+
 // `Shape.Circle(1.0)`, `Shape.Dot`: the name before the dot is an enum of this file, or
 // looks like a type name (capitalized, not all capitals) in front of a capitalized variant.
 fn px_enum_prefix(p PxParser, e PxExpr, member str) bool {
@@ -1040,6 +1074,27 @@ fn px_postfix(p PxParser) !PxExpr {
 				p.notes[e.id] = PxNote{kind: 1, name: name, recv: "", line: 0, col: 0}
 				continue
 			}
+			// `csv.Row{...}` and `csv.Pair[int]{...}`: a struct of a file imported with `as`.
+			alias := ""
+			match e.k {
+				ExIdent(n) { alias = n }
+				else { }
+			}
+			if alias != "" && !p.no_struct && px_type_like(name) && (px_is_sym(p, "{") || (px_is_sym(p, "[") && px_generic_literal_ahead(p))) {
+				at := PxTok{kind: TK_IDENT, text: alias, val: 0, line: p.ids.lines[e.id], col: p.ids.cols[e.id]}
+				px_drop(p, e)
+				targs := make([]PxType, 0)
+				if px_eat_sym(p, "[") {
+					while true {
+						append(targs, px_type(p)?)
+						if !px_eat_sym(p, ",") { break }
+					}
+					px_expect_sym(p, "]")?
+				}
+				px_next(p)
+				e = px_struct_lit(p, at, "${alias}.${name}", targs)?
+				continue
+			}
 			if px_enum_prefix(p, e, name) {
 				note := px_recv_note(p, e, 3, name)
 				px_drop(p, e)
@@ -1125,6 +1180,11 @@ fn px_primary(p PxParser) !PxExpr {
 				px_fail(sub, "unexpected text inside \${ }", "put a single expression inside \${ }")
 				fail px_fail_at(p, sub.err_line, sub.err_col, sub.err_msg, sub.err_fix)
 			}
+			// Method calls inside the braces are settled with those of the file.
+			for k, mc in sub.methods {
+				append(p.methods, mc)
+				append(p.method_names, sub.method_names[k])
+			}
 			// Comments written inside the braces are kept, after the expression.
 			notes := make([]str, 0)
 			for c in part.toks {
@@ -1175,7 +1235,7 @@ fn px_primary(p PxParser) !PxExpr {
 		append(lam.types, none)
 		return px_lambda_body(p, lam, t)?
 	}
-	if k == TK_IDENT && px_is_sym(p, "[") && !p.no_struct && px_upper(t.text) && px_generic_literal_ahead(p) {
+	if k == TK_IDENT && px_is_sym(p, "[") && !p.no_struct && px_type_like(t.text) && px_generic_literal_ahead(p) {
 		px_next(p)
 		targs := make([]PxType, 0)
 		while true {
@@ -1201,7 +1261,7 @@ fn px_primary(p PxParser) !PxExpr {
 			c.name = name
 			return px_node(p, t, ExCall(c))
 		}
-		if px_is_sym(p, "{") && !p.no_struct && px_upper(name) {
+		if px_is_sym(p, "{") && !p.no_struct && px_type_like(name) {
 			px_next(p)
 			return px_struct_lit(p, t, name, [])?
 		}

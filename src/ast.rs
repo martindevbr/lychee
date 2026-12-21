@@ -37,6 +37,11 @@ pub enum Type {
     Chan(Box<Type>),
 }
 
+/// A struct or enum name: an uppercase letter first, after the `_` of a private name.
+pub fn type_like(name: &str) -> bool {
+    name.trim_start_matches('_').as_bytes().first().map_or(false, |c| c.is_ascii_uppercase())
+}
+
 impl Type {
     pub fn show(&self) -> String {
         match self {

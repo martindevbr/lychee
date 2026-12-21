@@ -1657,7 +1657,7 @@ impl Server {
                 if !valid {
                     return Err((-32602, format!("'{}' is not a valid name", new)));
                 }
-                if matches!(sym, Sym::Type(_) | Sym::Variant(_)) && !new.as_bytes()[0].is_ascii_uppercase() {
+                if matches!(sym, Sym::Type(_) | Sym::Variant(_)) && !type_like(&new) {
                     return Err((-32602, "struct, enum and variant names start with an uppercase letter".into()));
                 }
                 let mut changes: Vec<(String, Json)> = Vec::new();
@@ -2202,7 +2202,7 @@ fn literal_at(src: &str, offset: usize) -> Option<String> {
     if src[..i].trim_end().ends_with("struct") {
         return None;
     }
-    name.bytes().next().filter(|c| c.is_ascii_uppercase()).map(|_| name.to_string())
+    Some(name.to_string()).filter(|n| type_like(n))
 }
 
 /// The call around the cursor: function name, whether it uses method syntax, and how many

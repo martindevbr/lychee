@@ -787,7 +787,7 @@ impl Parser {
                 }
                 // `csv.Row{...}` and `csv.Pair[int]{...}`: a struct of a file imported with `as`.
                 if let EK::Ident(alias) = &e.kind {
-                    if !self.no_struct && name.as_bytes()[0].is_ascii_uppercase() {
+                    if !self.no_struct && type_like(&name) {
                         let full = format!("{}.{}", alias, name);
                         if self.is_sym("{") {
                             self.next();
@@ -927,7 +927,7 @@ impl Parser {
                 self.next();
                 return self.lambda_body(vec![(name, None)], pos);
             }
-            Tok::Ident(name) if self.is_sym("[") && !self.no_struct && name.as_bytes()[0].is_ascii_uppercase() && self.generic_literal_ahead() => {
+            Tok::Ident(name) if self.is_sym("[") && !self.no_struct && type_like(&name) && self.generic_literal_ahead() => {
                 self.next();
                 let mut args = Vec::new();
                 loop {
@@ -950,7 +950,7 @@ impl Parser {
                     EK::Make(t, Box::new(n))
                 } else if self.eat_sym("(") {
                     EK::Call(name, self.args()?)
-                } else if self.is_sym("{") && !self.no_struct && name.as_bytes()[0].is_ascii_uppercase() {
+                } else if self.is_sym("{") && !self.no_struct && type_like(&name) {
                     self.next();
                     let fields = self.struct_fields(&name)?;
                     EK::StructLit(name, fields)

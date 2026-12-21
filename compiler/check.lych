@@ -60,6 +60,34 @@ struct PxProgram {
 	trusted []bool
 	// per file: positions and notes of its parse
 	parses []PxParsed
+	// per file: the names it sees (see load.lych)
+	scopes []PxScope
+	// per file: its public names and those of the files it imports without `as`
+	exports []map[str][]str
+	// every definition of a user file by the name as written
+	homes map[str][]PxHome
+}
+
+// The names one file sees. A standard file has none: the standard library shares one
+// namespace.
+struct PxScope {
+	user bool
+	// name as written to the internal names it may mean; more than one makes it ambiguous
+	names map[str][]str
+	aliases map[str]int
+	links []PxLink
+}
+
+// An import of a user file: its index, the path as written and the name after `as` or "".
+struct PxLink {
+	file int
+	path str
+	alias str
+}
+
+struct PxHome {
+	file int
+	name str
 }
 
 // ---- untyped tree in the shape of the Rust parser's ----
@@ -322,7 +350,11 @@ fn cv_stmt(cv PxConv, s PxStmt) PxUS {
 					has_else = true
 					els = cv_block(cv, a.body)
 				} else {
-					append(out, PxUArm{variant: a.variant, binds: a.binds, body: cv_block(cv, a.body), pos: cv_pos(cv, a.id)})
+					// `csv.Add(x)` is the variant Add: the subject decides the enum.
+					v := a.variant
+					dot := find(v, ".")
+					if dot >= 0 { v = v[dot + 1..] }
+					append(out, PxUArm{variant: v, binds: a.binds, body: cv_block(cv, a.body), pos: cv_pos(cv, a.id)})
 				}
 			}
 			k = UsMatch(cv_expr(cv, e), out, has_else, els)
@@ -477,12 +509,33 @@ struct PxCk {
 	inst_gen map[str]str
 	inst_args map[str][]int
 	pending []PxPending
-	depth int
+	// the names each file sees; one field, as the code generator releases only the first 64
+	// fields of a struct (the fields after them hold no references)
+	m PxNames
 	new_funcs []PxTFunc
 	new_structs []PxTStruct
 	new_enums []PxTEnum
 	env_fns map[str]bool
 	nlambda int
+	depth int
+}
+
+struct PxNames {
+	// set by ck_scoped: 1 after a reported error, 2 for a name of a file not seen here
+	scope_err int
+	// per file: the names a user file sees (see load.lych)
+	fscopes []PxScope
+	exports []map[str][]str
+	homes map[str][]PxHome
+	// names defined by the standard library
+	std_names map[str]bool
+	// the file of each struct and enum, by internal name
+	type_files map[str]int
+	// set right before a name that was resolved already, through an import alias
+	qualified bool
+	// set by a call written `x.f(...)`: a name this file does not see is looked for among
+	// the public functions of the file that defines the type of x
+	via_method bool
 }
 
 struct PxCheckOut {
@@ -500,6 +553,9 @@ fn ck_intrinsics() []str {
 
 fn ck_error(c PxCk, pos int, code str, msg str, fix str) {
 	if len(c.diags) >= 20 { return }
+	// Internal names of clashing definitions are shown as written.
+	msg = px_shown(msg)
+	fix = px_shown(fix)
 	d := PxDiag{file: c.files[c.file], line: px_pos_line(pos), col: px_pos_col(pos), code: code, msg: msg, fix: fix}
 	if c.redirect_pos >= 0 && c.trusted[c.file] {
 		d.file = c.files[c.redirect_file]
@@ -520,8 +576,294 @@ fn ck_error(c PxCk, pos int, code str, msg str, fix str) {
 fn px_plain(name str) str {
 	at := find(name, "[")
 	if at >= 0 { name = name[..at] }
-	while ends_with(name, "'") { name = name[..len(name) - 1] }
-	return name
+	return px_written(name)
+}
+
+// The name as written of an internal name: no `@k`, no `'`.
+fn px_written(n str) str {
+	at := find(n, "@")
+	if at >= 0 { n = n[..at] }
+	while ends_with(n, "'") { n = n[..len(n) - 1] }
+	return n
+}
+
+// A text with every `@k` of an internal name left out.
+fn px_shown(s str) str {
+	at := find(s, "@")
+	if at < 0 { return s }
+	k := at + 1
+	if k >= len(s) || s[k] < '0' || s[k] > '9' { return s[..k] + px_shown(s[k..]) }
+	while k < len(s) && s[k] >= '0' && s[k] <= '9' { k += 1 }
+	return s[..at] + px_shown(s[k..])
+}
+
+// ---- the names a file sees, following src/check.rs ----
+
+enum PxSeen {
+	SeName(str)
+	// imported from several files
+	SeMany([]str)
+	// private to the file given
+	SePrivate(int)
+	// defined in a file that this one does not see
+	SeHidden
+}
+
+fn ck_user_scope(c PxCk, f int) bool {
+	return f < len(c.m.fscopes) && c.m.fscopes[f].user
+}
+
+// What a name written in file f means there, without reporting anything.
+fn ck_seen(c PxCk, name str, f int) PxSeen {
+	if !ck_user_scope(c, f) { return SeName(name) }
+	sc := c.m.fscopes[f]
+	if has(sc.names, name) {
+		v := sc.names[name]
+		if len(v) == 1 { return SeName(v[0]) }
+		return SeMany(v)
+	}
+	if !has(c.m.homes, name) { return SeName(name) }
+	if has(c.m.std_names, name) { return SeName(name) }
+	if starts_with(name, "_") { return SePrivate(c.m.homes[name][0].file) }
+	return SeHidden
+}
+
+// The internal name of a name written in the file being checked; "" with c.m.scope_err set to
+// 1 when an error was reported, 2 when the name belongs to a file that this one does not see.
+fn ck_scoped(c PxCk, name str, pos int) str {
+	c.m.scope_err = 0
+	match ck_seen(c, name, c.file) {
+		SeName(n) { return n }
+		SeMany(v) {
+			ck_ambiguous(c, name, v, pos)
+			c.m.scope_err = 1
+		}
+		SePrivate(f) {
+			ck_private_error(c, name, f, pos)
+			c.m.scope_err = 1
+		}
+		SeHidden { c.m.scope_err = 2 }
+	}
+	return ""
+}
+
+// The internal name of a name written in the file being checked, or the name itself; for hints.
+fn ck_resolve(c PxCk, name str) str {
+	match ck_seen(c, name, c.file) {
+		SeName(n) { return n }
+		else { return name }
+	}
+}
+
+// How file `from` names file f in messages: the import path it wrote, or the file name.
+fn ck_file_label(c PxCk, from int, f int) str {
+	if ck_user_scope(c, from) {
+		for l in c.m.fscopes[from].links {
+			if l.file == f { return l.path }
+		}
+	}
+	return c.files[f]
+}
+
+fn ck_exports_has(c PxCk, g int, name str, n str) bool {
+	if g >= len(c.m.exports) || !has(c.m.exports[g], name) { return false }
+	return contains(c.m.exports[g][name], n)
+}
+
+fn ck_ambiguous(c PxCk, name str, cands []str, pos int) {
+	links := c.m.fscopes[c.file].links
+	paths := make([]str, 0)
+	for n in cands {
+		p := ""
+		found := false
+		for l in links {
+			if !found && l.alias == "" && ck_exports_has(c, l.file, name, n) {
+				p = l.path
+				found = true
+			}
+		}
+		if !found {
+			for h in c.m.homes[name] {
+				if !found && h.name == n {
+					p = c.files[h.file]
+					found = true
+				}
+			}
+		}
+		if !contains(paths, p) { append(paths, p) }
+	}
+	last := ""
+	if len(paths) > 0 { last = paths[len(paths) - 1] }
+	a := px_alias_for(last)
+	quoted := make([]str, 0)
+	for p in paths { append(quoted, "\"${p}\"") }
+	ck_error(c, pos, "E015", "'${name}' is defined in ${join(quoted, " and ")}", "import one of them with a name: `import \"${last}\" as ${a}`, then write `${a}.${name}`")
+}
+
+fn ck_private_error(c PxCk, name str, f int, pos int) {
+	label := ck_file_label(c, c.file, f)
+	ck_error(c, pos, "E052", "'${name}' is private to \"${label}\"", "names starting with `_` are seen only in their own file; use a public name of \"${label}\", or rename it there without `_`")
+}
+
+// The fix for a name defined in a file that the file being checked does not see.
+fn ck_hidden_fix(c PxCk, name str) str {
+	if !has(c.m.homes, name) { return "" }
+	if ck_user_scope(c, c.file) {
+		for l in c.m.fscopes[c.file].links {
+			if l.alias != "" && l.file < len(c.m.exports) && has(c.m.exports[l.file], name) { return "write `${l.alias}.${name}`: \"${l.path}\" is imported as ${l.alias}" }
+		}
+	}
+	f := c.m.homes[name][0].file
+	return "'${name}' is defined in \"${px_rel_path(c.files[c.file], c.files[f])}\"; import that file"
+}
+
+// The file that alias a names in the file being checked, or -1.
+fn ck_alias_file(c PxCk, a str) int {
+	if !ck_user_scope(c, c.file) { return -1 }
+	sc := c.m.fscopes[c.file]
+	if has(sc.aliases, a) { return sc.aliases[a] }
+	return -1
+}
+
+// The internal name of `a.name`, where alias a names file g; "" after an error.
+fn ck_member(c PxCk, a str, g int, name str, pos int) str {
+	found := make([]str, 0)
+	if g < len(c.m.exports) && has(c.m.exports[g], name) { found = c.m.exports[g][name] }
+	if len(found) == 1 { return found[0] }
+	label := ck_file_label(c, c.file, g)
+	if len(found) > 1 {
+		ck_error(c, pos, "E015", "'${a}.${name}' is defined twice in the files of \"${label}\"", "rename one of them")
+		return ""
+	}
+	if has(c.m.homes, name) && starts_with(name, "_") {
+		for h in c.m.homes[name] {
+			if h.file == g {
+				ck_private_error(c, name, g, pos)
+				return ""
+			}
+		}
+	}
+	cands := make([]str, 0)
+	if g < len(c.m.exports) { cands = keys(c.m.exports[g]) }
+	s := px_nearest(name, cands)
+	fix := "`lychee summary ${label}` lists its public names"
+	if s != "" { fix = "did you mean `${a}.${s}`?" }
+	ck_error(c, pos, "E010", "\"${label}\" has no public name '${name}'", fix)
+	return ""
+}
+
+// The internal name of a struct or enum as written (`Row` or `csv.Row`); "" after an error.
+fn ck_type_name(c PxCk, n str, pos int, what str) str {
+	dot := find(n, ".")
+	if dot >= 0 {
+		a := n[..dot]
+		g := ck_alias_file(c, a)
+		if g < 0 {
+			ck_error(c, pos, "E014", "unknown ${what} '${n}'", "import the file as ${a}: `import \"...\" as ${a}`")
+			return ""
+		}
+		return ck_member(c, a, g, n[dot + 1..], pos)
+	}
+	x := ck_scoped(c, n, pos)
+	if c.m.scope_err == 2 { ck_error(c, pos, "E014", "unknown ${what} '${n}'", ck_hidden_fix(c, n)) }
+	return x
+}
+
+fn ck_base_type(n str) bool {
+	return n == "int" || n == "float" || n == "byte" || n == "bool" || n == "str" || n == "ptr" || n == "i32"
+}
+
+// A type as written in the file being checked with its struct and enum names made
+// internal; names in tps are type parameters. A name in error becomes "?".
+fn ck_tr(c PxCk, t PxType, pos int, tps []str) PxType {
+	if ck_trusted(c) { return t }
+	match t {
+		TyName(n) {
+			if ck_base_type(n) || contains(tps, n) { return t }
+			x := ck_type_name(c, n, pos, "type")
+			if x == "" { return TyName("?") }
+			return TyName(x)
+		}
+		TyGen(n, args) {
+			out := make([]PxType, 0)
+			for a in args { append(out, ck_tr(c, a, pos, tps)) }
+			x := ck_type_name(c, n, pos, "type")
+			if x == "" { return TyName("?") }
+			return TyGen(x, out)
+		}
+		TyList(e) { return TyList(ck_tr(c, e, pos, tps)) }
+		TyOpt(e) { return TyOpt(ck_tr(c, e, pos, tps)) }
+		TyChan(e) { return TyChan(ck_tr(c, e, pos, tps)) }
+		TyMap(k, v) {
+			kt := ck_tr(c, k, pos, tps)
+			return TyMap(kt, ck_tr(c, v, pos, tps))
+		}
+		TyFn(ps, r, fl) {
+			out := make([]PxType, 0)
+			for p in ps { append(out, ck_tr(c, p, pos, tps)) }
+			return TyFn(out, ck_tr(c, r, pos, tps), fl)
+		}
+		TyVoid { return t }
+	}
+}
+
+// A type written in a function body: internal names, then the type arguments of the instance.
+fn ck_type_written(c PxCk, t PxType, pos int) int {
+	return ck_subst(c, ck_type(c, ck_tr(c, t, pos, keys(c.tenv))), pos)
+}
+
+// A name that the file of a call `x.f(...)` does not see: a public function of the file that
+// defines the type of x, or "".
+fn ck_method_home(c PxCk, name str, recv int) str {
+	tt := c.tt
+	if !tt_is_named(tt, recv) { return "" }
+	n := tt.name[recv]
+	f := -1
+	if has(c.m.type_files, n) {
+		f = c.m.type_files[n]
+	} else if has(c.inst_gen, n) && has(c.m.type_files, c.inst_gen[n]) {
+		f = c.m.type_files[c.inst_gen[n]]
+	}
+	if f < 0 || f >= len(c.m.exports) || !has(c.m.exports[f], name) { return "" }
+	v := c.m.exports[f][name]
+	if len(v) == 1 { return v[0] }
+	return ""
+}
+
+// A short alias suggested for an import path: its last part, as a name.
+fn px_alias_for(path str) str {
+	p := path
+	while ends_with(p, "/") { p = p[..len(p) - 1] }
+	k := len(p) - 1
+	while k >= 0 && p[k] != '/' { k -= 1 }
+	last := p[k + 1..]
+	while ends_with(last, ".lych") { last = last[..len(last) - 5] }
+	s := ""
+	for b in bytes(last) {
+		if (b >= 'a' && b <= 'z') || (b >= '0' && b <= '9') || b == '_' {
+			s = s + chr(b)
+		} else if b >= 'A' && b <= 'Z' {
+			s = s + chr(b + 32)
+		} else {
+			s = s + "_"
+		}
+	}
+	if s == "" || (s[0] >= '0' && s[0] <= '9') { s = "m" + s }
+	return s
+}
+
+// Path of file `to` relative to the directory of file `from`, both as shown in messages.
+fn px_rel_path(from str, to str) str {
+	a := split(from, "/")
+	b := split(to, "/")
+	nd := len(a) - 1
+	k := 0
+	while k < nd && k + 1 < len(b) && a[k] == b[k] { k += 1 }
+	if k == 0 && (starts_with(to, "/") || contains(to, ":")) { return to }
+	out := make([]str, 0)
+	for j in 0..nd - k { append(out, "..") }
+	for j in k..len(b) { append(out, b[j]) }
+	return join(out, "/")
 }
 
 fn ck_trusted(c PxCk) bool {
@@ -570,6 +912,7 @@ fn px_nearest(name str, cands []str) str {
 fn ck_type(c PxCk, t PxType) int {
 	match t {
 		TyName(n) {
+			if n == "?" { return TY_ERR }
 			if n == "int" { return TY_INT }
 			if n == "float" { return TY_FLOAT }
 			if n == "byte" { return TY_BYTE }
@@ -999,8 +1342,10 @@ fn ck_deferrable(c PxCk, u PxU) bool {
 	match u.k {
 		ULambda(names, types, full, ret, fallible, expr_body, body) { return true }
 		UIdent(n) {
-			if ck_var_type(c, n) >= 0 || !has(c.variants, n) { return false }
-			v := c.variants[n]
+			if ck_var_type(c, n) >= 0 { return false }
+			vn := ck_resolve(c, n)
+			if !has(c.variants, vn) { return false }
+			v := c.variants[vn]
 			return len(v.tys) == 0 && has(c.genums, v.en)
 		}
 		UList(items) {
@@ -1548,13 +1893,24 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 		UCall(name, args) { return ck_call_u(c, name, args, pos, fok, expect) }
 		ULambda(names, types, full, ret, fallible, expr_body, body) { return ck_lambda(c, names, types, full, ret, fallible, expr_body, body, pos, expect) }
 		UMethod(recv, name, args) {
-			// `Enum.Variant(x)` is the variant; anything else is `name(recv, args...)`.
+			// `csv.parse(x)` calls a function of the file imported as csv; `Enum.Variant(x)`
+			// is the variant; anything else is `name(recv, args...)`.
 			rn := ""
 			match recv.k {
 				UIdent(n) { rn = n }
 				else { }
 			}
-			if rn != "" && ck_var_type(c, rn) < 0 && (has(c.enums, rn) || has(c.genums, rn)) { return ck_call_u(c, name, args, pos, fok, expect) }
+			if rn != "" && ck_var_type(c, rn) < 0 {
+				g := ck_alias_file(c, rn)
+				if g >= 0 {
+					iname := ck_member(c, rn, g, name, pos)
+					if iname == "" { return ck_bad(pos) }
+					c.m.qualified = true
+					return ck_call_u(c, iname, args, pos, fok, expect)
+				}
+				en := ck_resolve(c, rn)
+				if has(c.enums, en) || has(c.genums, en) { return ck_call_u(c, name, args, pos, fok, expect) }
+			}
 			// `obj.handler(x)` calls a function stored in a field.
 			field_fn := false
 			if rn != "" {
@@ -1581,9 +1937,10 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 			}
 			all := [recv]
 			for a in args { append(all, a) }
+			c.m.via_method = true
 			return ck_call_u(c, name, all, pos, fok, expect)
 		}
-		UMake(ty, n) { return ck_make(c, ck_subst(c, ck_type(c, ty), pos), n, pos) }
+		UMake(ty, n) { return ck_make(c, ck_type_written(c, ty, pos), n, pos) }
 		UField(obj, name) { return ck_field(c, obj, name, pos, fok, discard, expect) }
 		UIndex(obj, idx) {
 			to := ck_expr(c, obj)
@@ -1634,15 +1991,15 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 		}
 		UStruct(name, names, vals, targs) {
 			if len(targs) > 0 {
-				ids := make([]int, 0)
-				for a in targs { append(ids, ck_type(c, a)) }
-				t := ck_subst(c, tt_gen(tt, name, ids), pos)
+				t := ck_type_written(c, TyGen(name, targs), pos)
 				if tt_is_named(tt, t) && (has(c.structs, tt.name[t]) || !has(c.enums, tt.name[t])) { return ck_struct_lit(c, tt.name[t], names, vals, pos) }
 				if tt_is_named(tt, t) {
 					ck_error(c, pos, "E014", "'${tt.name[t]}' is an enum, not a struct", "write one of its variants")
 				}
 				return ck_bad(pos)
 			}
+			name = ck_type_name(c, name, pos, "struct")
+			if name == "" { return ck_bad(pos) }
 			if has(c.gstructs, name) { return ck_generic_struct_lit(c, name, names, vals, pos, expect) }
 			return ck_struct_lit(c, name, names, vals, pos)
 		}
@@ -1792,18 +2149,31 @@ fn ck_try(c PxCk, inner PxU, pos int) PxTE {
 }
 
 fn ck_ident(c PxCk, name str, pos int, expect int) PxTE {
-	found := ck_lookup_var(c, name, pos)
-	if found.ty >= 0 { return found }
-	if has(c.consts, name) {
-		v := c.consts[name]
+	qualified := c.m.qualified
+	c.m.qualified = false
+	if !qualified {
+		found := ck_lookup_var(c, name, pos)
+		if found.ty >= 0 { return found }
+	}
+	iname := name
+	if !qualified {
+		iname = ck_scoped(c, name, pos)
+		if c.m.scope_err == 1 { return te_at(TeInt(0), TY_ERR, pos) }
+		if c.m.scope_err == 2 {
+			ck_error(c, pos, "E010", "unknown name '${name}'", ck_hidden_fix(c, name))
+			return te_at(TeInt(0), TY_ERR, pos)
+		}
+	}
+	if has(c.consts, iname) {
+		v := c.consts[iname]
 		return te_at(v.k, v.ty, pos)
 	}
 	if has(c.globals, name) {
 		i := c.globals[name]
 		return te_at(TeGlobal(i), c.global_tys[i], pos)
 	}
-	if has(c.variants, name) {
-		v := c.variants[name]
+	if has(c.variants, iname) {
+		v := c.variants[iname]
 		if len(v.tys) == 0 && has(c.genums, v.en) {
 			// A variant without values of a generic enum takes its type arguments from where it is used.
 			inst := ck_expected_inst(c, expect, v.en)
@@ -1818,7 +2188,7 @@ fn ck_ident(c PxCk, name str, pos int, expect int) PxTE {
 		return te_at(TeInt(0), TY_ERR, pos)
 	}
 	// A function named without a call is a value of its function type.
-	fname := ck_resolve(c, name)
+	fname := iname
 	if has(c.sigs, fname) {
 		sig := c.sigs[fname]
 		if !sig.ext && (!starts_with(fname, "__") || ck_trusted(c)) && len(sig.tparams) > 0 { return ck_generic_ref(c, fname, pos, expect) }
@@ -1835,7 +2205,7 @@ fn ck_ident(c PxCk, name str, pos int, expect int) PxTE {
 		fix = "a function literal cannot call itself; write a named function `fn ${name}(...)` instead"
 	} else if name == "None" || name == "nullptr" || name == "undefined" {
 		fix = "the empty optional is `none`"
-	} else if has(c.sigs, name) {
+	} else if has(c.sigs, iname) {
 		fix = "'${name}' is a function; call it: `${name}(...)`"
 	} else {
 		s := px_nearest(name, names)
@@ -1887,10 +2257,20 @@ fn ck_make(c PxCk, t int, un PxU, pos int) PxTE {
 
 fn ck_field(c PxCk, obj PxU, name str, pos int, fok bool, discard bool, expect int) PxTE {
 	tt := c.tt
-	// `Enum.Variant` names the variant.
+	// `csv.LIMIT` names a name of the file imported as csv; `Enum.Variant` names the variant.
 	match obj.k {
 		UIdent(n) {
-			if ck_var_type(c, n) < 0 && (has(c.enums, n) || has(c.genums, n)) { return ck_kind(c, PxU{k: UIdent(name), pos: pos}, fok, discard, expect) }
+			if ck_var_type(c, n) < 0 {
+				g := ck_alias_file(c, n)
+				if g >= 0 {
+					iname := ck_member(c, n, g, name, pos)
+					if iname == "" { return ck_bad(pos) }
+					c.m.qualified = true
+					return ck_kind(c, PxU{k: UIdent(iname), pos: pos}, fok, discard, expect)
+				}
+				en := ck_resolve(c, n)
+				if has(c.enums, en) || has(c.genums, en) { return ck_kind(c, PxU{k: UIdent(name), pos: pos}, fok, discard, expect) }
+			}
 		}
 		else { }
 	}
@@ -2127,14 +2507,6 @@ fn ck_call_value(c PxCk, callee PxTE, args []PxTE, pos int, fok bool) PxTE {
 	return te_at(TeCallValue(callee, out), tt.a[ft], pos)
 }
 
-// The function a call refers to: a program's own version of a library name wins in its files.
-fn ck_resolve(c PxCk, name str) str {
-	if !ck_trusted(c) {
-		own := "${name}'"
-		if has(c.sigs, own) { return own }
-	}
-	return name
-}
 
 fn ck_arity(c PxCk, name str, args []PxTE, n int, usage str, pos int) bool {
 	if len(args) != n {
@@ -2470,7 +2842,6 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 		}
 		return te_call(name, args, t, pos)
 	}
-	name = ck_resolve(c, name)
 	if !has(c.sigs, name) {
 		fix := ""
 		if name == "printf" || name == "puts" || name == "echo" || name == "console" || name == "log" {
@@ -2576,7 +2947,7 @@ fn ck_lambda(c PxCk, names []str, types []?PxType, full bool, ret_t PxType, fall
 	for k, name in names {
 		ty := TY_ERR
 		if t := types[k] {
-			ty = ck_subst(c, ck_type(c, t), pos)
+			ty = ck_type_written(c, t, pos)
 			ck_valid_type(c, ty, pos, false)
 		} else if has_want && arity_ok && !tt_has_var(tt, wps[k]) {
 			ty = wps[k]
@@ -2589,7 +2960,7 @@ fn ck_lambda(c PxCk, names []str, types []?PxType, full bool, ret_t PxType, fall
 	fl := false
 	infer := true
 	if full {
-		ret = ck_subst(c, ck_type(c, ret_t), pos)
+		ret = ck_type_written(c, ret_t, pos)
 		if ret != TY_VOID { ck_valid_type(c, ret, pos, false) }
 		fl = fallible
 		infer = false
@@ -2673,6 +3044,10 @@ fn ck_lambda(c PxCk, names []str, types []?PxType, full bool, ret_t PxType, fall
 // parameter, so they are checked after the other arguments.
 fn ck_call_u(c PxCk, name str, us []PxU, pos int, fok bool, expect int) PxTE {
 	tt := c.tt
+	qualified := c.m.qualified
+	via_method := c.m.via_method
+	c.m.qualified = false
+	c.m.via_method = false
 	deferred := make([]bool, 0)
 	args := make([]PxTE, 0)
 	for u in us {
@@ -2685,7 +3060,8 @@ fn ck_call_u(c PxCk, name str, us []PxU, pos int, fok bool, expect int) PxTE {
 		}
 	}
 	// A variable holding a function is called like a function.
-	vt := ck_var_type(c, name)
+	vt := -1
+	if !qualified { vt = ck_var_type(c, name) }
 	if vt >= 0 && tt_is_fn(tt, vt) {
 		callee := ck_lookup_var(c, name, pos)
 		ps := tt.params[vt]
@@ -2697,9 +3073,21 @@ fn ck_call_u(c PxCk, name str, us []PxU, pos int, fok bool, expect int) PxTE {
 		}
 		return ck_direct(c, ck_call_value(c, callee, args, pos, fok))
 	}
+	// The name as this file sees it.
+	if !qualified {
+		written := name
+		name = ck_scoped(c, written, pos)
+		if c.m.scope_err == 1 { return ck_bad(pos) }
+		if c.m.scope_err == 2 {
+			if via_method && len(args) > 0 { name = ck_method_home(c, written, args[0].ty) }
+			if name == "" {
+				ck_error(c, pos, "E011", "unknown function '${written}'", ck_hidden_fix(c, written))
+				return ck_bad(pos)
+			}
+		}
+	}
 	// Generic functions and the variants of generic enums infer their type arguments.
-	rname := ck_resolve(c, name)
-	if has(c.gfuncs, rname) { return ck_generic_call(c, rname, us, args, deferred, pos, fok, expect) }
+	if has(c.gfuncs, name) { return ck_generic_call(c, name, us, args, deferred, pos, fok, expect) }
 	if has(c.variants, name) && has(c.genums, c.variants[name].en) { return ck_generic_variant(c, name, us, args, deferred, pos, expect) }
 	for k, u in us {
 		if deferred[k] {
@@ -2990,7 +3378,7 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 		UsLet(name, annot, u) {
 			// The declared type is resolved first: the value may take its type from it.
 			at := -1
-			if a := annot { at = ck_subst(c, ck_type(c, a), pos) }
+			if a := annot { at = ck_type_written(c, a, pos) }
 			c.expect = at
 			match u.k {
 				ULambda(ns, ts, full, r, fl, eb, body) { c.binding = name }
@@ -3459,7 +3847,7 @@ fn ck_match(c PxCk, u PxU, arms []PxUArm, has_else bool, els []PxUS, pos int) Px
 		ck_push(c)
 		found := -1
 		for k, v in vnames {
-			if v == arm.variant && found < 0 { found = k }
+			if px_written(v) == arm.variant && found < 0 { found = k }
 		}
 		tys := make([]int, 0)
 		tag := 0
@@ -3500,7 +3888,7 @@ fn ck_match(c PxCk, u PxU, arms []PxUArm, has_else bool, els []PxUS, pos int) Px
 	} else {
 		missing := make([]str, 0)
 		for v in vnames {
-			if !contains(seen, v) { append(missing, v) }
+			if !contains(seen, px_written(v)) { append(missing, v) }
 		}
 		if en != "" && len(missing) > 0 { ck_error(c, pos, "E024", "match does not cover: ${join(missing, ", ")}", "add an arm for each, or a final `else { }` arm") }
 	}
@@ -3650,7 +4038,7 @@ fn ck_upper(s str) bool {
 }
 
 fn ck_new(prog PxProgram) PxCk {
-	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: make([]map[str]int, 0), slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), outer: make([]PxFrame, 0), expect: -1, gfuncs: make(map[str]PxPFunc), g_ptys: make(map[str][]int), g_ret: make(map[str]int), gstructs: make(map[str]PxPStruct), redirect_pos: -1, gs_ftys: make(map[str][]int), genums: make(map[str]PxPEnum), ge_vtys: make(map[str][][]int), inst_gen: make(map[str]str), inst_args: make(map[str][]int), pending: make([]PxPending, 0), new_funcs: make([]PxTFunc, 0), new_structs: make([]PxTStruct, 0), new_enums: make([]PxTEnum, 0), env_fns: make(map[str]bool)}
+	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: make([]map[str]int, 0), slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), outer: make([]PxFrame, 0), expect: -1, gfuncs: make(map[str]PxPFunc), g_ptys: make(map[str][]int), g_ret: make(map[str]int), gstructs: make(map[str]PxPStruct), redirect_pos: -1, gs_ftys: make(map[str][]int), genums: make(map[str]PxPEnum), ge_vtys: make(map[str][][]int), inst_gen: make(map[str]str), inst_args: make(map[str][]int), pending: make([]PxPending, 0), new_funcs: make([]PxTFunc, 0), new_structs: make([]PxTStruct, 0), new_enums: make([]PxTEnum, 0), env_fns: make(map[str]bool), m: PxNames{fscopes: prog.scopes, exports: prog.exports, homes: prog.homes, std_names: make(map[str]bool), type_files: make(map[str]int)}}
 }
 
 // Registers or replaces the fields of a struct.
@@ -3682,9 +4070,43 @@ fn px_check(prog PxProgram) PxCheckOut {
 	c := ck_new(prog)
 	tt := c.tt
 	out := PxTProg{types: tt, funcs: make([]PxTFunc, 0), structs: make([]PxTStruct, 0), enums: make([]PxTEnum, 0), const_names: make([]str, 0), const_vals: make([]PxTE, 0), global_names: make([]str, 0), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted}
+	// Names of the standard library, and the file of every type.
+	for f in prog.funcs {
+		if prog.trusted[f.file] { c.m.std_names[f.name] = true }
+	}
+	for s in prog.structs {
+		c.m.type_files[s.name] = s.file
+		if prog.trusted[s.file] { c.m.std_names[s.name] = true }
+	}
+	for e in prog.enums {
+		c.m.type_files[e.name] = e.file
+		if prog.trusted[e.file] {
+			c.m.std_names[e.name] = true
+			for v in e.variants { c.m.std_names[v] = true }
+		}
+	}
+	for i, n in prog.const_names {
+		if prog.trusted[prog.const_files[i]] { c.m.std_names[n] = true }
+	}
+	// Types as written in the definitions of user files become internal names.
 	for s in prog.structs {
 		c.file = s.file
-		if !ck_upper(s.name) { ck_error(c, s.pos, "E014", "struct name '${s.name}' must start with an uppercase letter", "capitalize the name") }
+		for k in 0..len(s.ftys) { s.ftys[k] = ck_tr(c, s.ftys[k], s.pos, s.tparams) }
+	}
+	for e in prog.enums {
+		c.file = e.file
+		for v in 0..len(e.vtys) {
+			for k in 0..len(e.vtys[v]) { e.vtys[v][k] = ck_tr(c, e.vtys[v][k], e.pos, e.tparams) }
+		}
+	}
+	for f in prog.funcs {
+		c.file = f.file
+		for k in 0..len(f.ptys) { f.ptys[k] = ck_tr(c, f.ptys[k], f.pos, f.tparams) }
+		f.ret = ck_tr(c, f.ret, f.pos, f.tparams)
+	}
+	for s in prog.structs {
+		c.file = s.file
+		if !px_type_like(s.name) { ck_error(c, s.pos, "E014", "struct name '${s.name}' must start with an uppercase letter", "capitalize the name") }
 		ftys := make([]int, 0)
 		for t in s.ftys { append(ftys, ck_type(c, t)) }
 		twice := false
@@ -3708,7 +4130,7 @@ fn px_check(prog PxProgram) PxCheckOut {
 	}
 	for e in prog.enums {
 		c.file = e.file
-		if !ck_upper(e.name) { ck_error(c, e.pos, "E014", "enum name '${e.name}' must start with an uppercase letter", "capitalize the name") }
+		if !px_type_like(e.name) { ck_error(c, e.pos, "E014", "enum name '${e.name}' must start with an uppercase letter", "capitalize the name") }
 		vtys := make([][]int, 0)
 		for tys in e.vtys {
 			ids := make([]int, 0)
@@ -3816,7 +4238,7 @@ fn px_check(prog PxProgram) PxCheckOut {
 	for f in prog.funcs {
 		c.file = f.file
 		if !ck_trusted(c) && starts_with(f.name, "__") && !f.is_test { ck_error(c, f.pos, "E050", "names starting with '__' are reserved for the standard library", "rename the function") }
-		if contains(builtins, f.name) { ck_error(c, f.pos, "E015", "'${f.name}' is a builtin and cannot be redefined", "rename the function") }
+		if contains(builtins, px_plain(f.name)) { ck_error(c, f.pos, "E015", "'${f.name}' is a builtin and cannot be redefined", "rename the function") }
 		// The signature of a generic function keeps its type parameters; any other one is resolved.
 		poison := ck_poison("", f.tparams)
 		ptys := make([]int, 0)
@@ -3842,7 +4264,7 @@ fn px_check(prog PxProgram) PxCheckOut {
 		append(frets, ret)
 		twice := has(c.sigs, f.name)
 		c.sigs[f.name] = PxSig{pnames: f.params, ptys: ptys, ret: ret, fallible: f.fallible, ext: f.is_ext, tparams: f.tparams}
-		if twice { ck_error(c, f.pos, "E015", "function '${replace(f.name, "'", "")}' is defined twice", "remove or rename one definition") }
+		if twice { ck_error(c, f.pos, "E015", "function '${px_plain(f.name)}' is defined twice", "remove or rename one definition") }
 		if len(f.tparams) > 0 {
 			c.gfuncs[f.name] = f
 			c.g_ptys[f.name] = ptys

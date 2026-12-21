@@ -329,7 +329,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
         f.ret = c.tr_type_with(&f.ret, f.pos, &f.tparams);
     }
     for s in &prog.structs {
-        if !s.name.as_bytes()[0].is_ascii_uppercase() {
+        if !type_like(&s.name) {
             c.error(s.pos, "E014", format!("struct name '{}' must start with an uppercase letter", s.name), "capitalize the name");
         }
         let twice = if s.tparams.is_empty() {
@@ -342,7 +342,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
         }
     }
     for e in &prog.enums {
-        if !e.name.as_bytes()[0].is_ascii_uppercase() {
+        if !type_like(&e.name) {
             c.error(e.pos, "E014", format!("enum name '{}' must start with an uppercase letter", e.name), "capitalize the name");
         }
         let dup = c.structs.contains_key(&e.name)
@@ -442,7 +442,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
         }
         let sig = Sig { params: f.params.clone(), ret: f.ret.clone(), fallible: f.fallible, ext: f.ext.is_some(), tparams: f.tparams.clone() };
         if c.sigs.insert(f.name.clone(), sig).is_some() {
-            c.error(f.pos, "E015", format!("function '{}' is defined twice", f.name.trim_end_matches('\'')), "remove or rename one definition");
+            c.error(f.pos, "E015", format!("function '{}' is defined twice", plain(&f.name)), "remove or rename one definition");
         }
         if !f.tparams.is_empty() {
             c.gfuncs.insert(f.name.clone(), f.clone());
@@ -1099,7 +1099,7 @@ impl Checker {
     fn deferrable(&self, e: &Expr) -> bool {
         match &e.kind {
             EK::Lambda(_) => true,
-            EK::Ident(n) => self.var_type(n).is_none() && self.variants.get(n).map_or(false, |v| v.2.is_empty() && self.genums.contains_key(&v.0)),
+            EK::Ident(n) => self.var_type(n).is_none() && self.variants.get(&self.resolve(n, e.pos)).map_or(false, |v| v.2.is_empty() && self.genums.contains_key(&v.0)),
             EK::ArrayLit(items) => items.iter().any(|i| self.deferrable(i)),
             _ => false,
         }
@@ -1600,9 +1600,11 @@ impl Checker {
             return String::new();
         };
         if let Some(Some(sc)) = self.file_scopes.get(pos.file as usize) {
-            for (a, g) in &sc.aliases {
-                if self.exports.get(*g as usize).map_or(false, |m| m.contains_key(name)) {
-                    return format!("write `{}.{}`: \"{}\" is imported as {}", a, name, self.file_label(pos.file, *g), a);
+            for (g, path, alias) in &sc.links {
+                if let Some(a) = alias {
+                    if self.exports.get(*g as usize).map_or(false, |m| m.contains_key(name)) {
+                        return format!("write `{}.{}`: \"{}\" is imported as {}", a, name, path, a);
+                    }
                 }
             }
         }

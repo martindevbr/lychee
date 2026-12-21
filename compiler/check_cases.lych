@@ -277,6 +277,19 @@ fn ckt_cases() []str {
 		"import \"std/http\"\nfn h(r Request) Response {\n\treturn Response{status: 200, kind: 1}\n}\nfn main() ! {\n\thttp_serve(80, h)?\n}\n",
 		"fn main() {\n\tk := 1\n\tspawn((x int) => { println(x + k) }, 2)\n}\n",
 		"fn main() {\n\tspawn(\"echo hi\")\n}\n",
+		"import \"tests/modules/csv_a.lych\"\nimport \"tests/modules/csv_b.lych\"\nfn main() {\n\tr := parse(\"1\")\n\tvar c Cell = Empty\n}\n",
+		"import \"tests/modules/csv_a.lych\"\nfn main() {\n\tc := _cell(\"1\")\n\tf := _clean\n}\n",
+		"import \"tests/modules/csv_a.lych\" as a\nfn main() {\n\tc := a.pars(\"1\")\n\td := a._cell(\"x\")\n\tw := width(a.parse(\"\"))\n\tvar r Row = a.parse(\"\")\n\tx := Row{cells: []}\n\ty := a.Nope{}\n\tvar z b.Row = a.parse(\"\")\n\tk := SEP\n\tp := a.Pair[int, Zzz]{a: 1}\n}\n",
+		"import \"std/json\" as j\nfn main() {\n}\n",
+		"import \"tests/modules/csv_a.lych\" as a\nimport \"tests/modules/csv_b.lych\" as a\nfn main() {\n}\n",
+		"import \"tests/modules/csv_a.lych\"\nimport \"tests/modules/csv_b.lych\"\nstruct S {\n\tr Row\n}\nenum E {\n\tOne(Cell)\n}\nfn f(r Row) Cell {\n\treturn Empty\n}\n",
+		"import \"tests/modules/report.lych\"\nfn main() {\n\tr := parse(\"1\")\n\tn := width(row_of(\"1,2\"))\n\tt := _Totals{}\n\tprintln(report(\"1,a\"))\n}\n",
+		"import \"tests/modules/csv_b.lych\" as b\nfn main() {\n\tn := count_parts(\"a\")\n\tm := b.count_parts(\"a,b\")\n\tr := b.Row{n: m}\n\tprintln(r.n)\n}\n",
+		"import \"tests/modules/csv_a.lych\" as a\nfn total(c a.Cell) int {\n\tmatch c {\n\t\ta.Num(n) { return n }\n\t\ta.Text(s) { return 1 }\n\t\tBlank { return 0 }\n\t}\n\treturn 0\n}\nfn main() {\n\tprintln(total(a.Num(2)))\n}\n",
+		"import \"tests/modules/csv_a.lych\" as a\nfn count(c a.Cell) int {\n\tmatch c {\n\t\ta.Num(n) { return n }\n\t}\n\treturn 0\n}\n",
+		"import \"tests/modules/csv_a.lych\" as a\nimport \"tests/modules/csv_b.lych\"\nfn parse(s str) int {\n\treturn 7\n}\nfn main() {\n\tn := parse(\"x\")\n\tr := a.parse(\"1,2\")\n\tprintln(n + r.width() + len(a.first([\"x\"]) or \"\"))\n\tp := a.Pair{a: 1, b: \"x\"}\n\tg := a.first\n\tvar h fn([]str) ?str = a.first\n\tq := Row{n: 2}\n}\n",
+		"import \"tests/modules/csv_a.lych\" as a\nfn main() {\n\tr := a.parse(\"1\")\n\tn := r.cells.width()\n\tm := r.size()\n}\n",
+		"fn _helper() int {\n\treturn 1\n}\nstruct _Pt {\n\tx int\n}\nconst _N = 3\nfn main() {\n\tp := _Pt{x: _helper() + _N}\n}\n",
 	]
 }
 
@@ -556,6 +569,19 @@ fn ckt_expected() []str {
 		"t.lych:3:37 E022 Response has no field 'kind' | fix: fields: status, body, type, headers",
 		"t.lych:3:2 E012 spawn needs a function that captures nothing, and this function literal captures values | fix: pass them as the argument instead: `spawn(f, value)`, with a struct for several values",
 		"t.lych:2:2 E012 spawn needs a function, got str | fix: spawn starts a thread; start another program with `start(cmd)?`",
+		"t.lych:4:7 E015 'parse' is defined in \"tests/modules/csv_a.lych\" and \"tests/modules/csv_b.lych\" | fix: import one of them with a name: `import \"tests/modules/csv_b.lych\" as csv_b`, then write `csv_b.parse`\nt.lych:5:2 E015 'Cell' is defined in \"tests/modules/csv_a.lych\" and \"tests/modules/csv_b.lych\" | fix: import one of them with a name: `import \"tests/modules/csv_b.lych\" as csv_b`, then write `csv_b.Cell`\nt.lych:5:15 E015 'Empty' is defined in \"tests/modules/csv_a.lych\" and \"tests/modules/csv_b.lych\" | fix: import one of them with a name: `import \"tests/modules/csv_b.lych\" as csv_b`, then write `csv_b.Empty`",
+		"t.lych:3:7 E052 '_cell' is private to \"tests/modules/csv_a.lych\" | fix: names starting with `_` are seen only in their own file; use a public name of \"tests/modules/csv_a.lych\", or rename it there without `_`\nt.lych:4:7 E052 '_clean' is private to \"tests/modules/csv_a.lych\" | fix: names starting with `_` are seen only in their own file; use a public name of \"tests/modules/csv_a.lych\", or rename it there without `_`",
+		"t.lych:3:8 E010 \"tests/modules/csv_a.lych\" has no public name 'pars' | fix: did you mean `a.parse`?\nt.lych:4:8 E052 '_cell' is private to \"tests/modules/csv_a.lych\" | fix: names starting with `_` are seen only in their own file; use a public name of \"tests/modules/csv_a.lych\", or rename it there without `_`\nt.lych:5:7 E011 unknown function 'width' | fix: write `a.width`: \"tests/modules/csv_a.lych\" is imported as a\nt.lych:6:2 E014 unknown type 'Row' | fix: write `a.Row`: \"tests/modules/csv_a.lych\" is imported as a\nt.lych:7:7 E014 unknown struct 'Row' | fix: write `a.Row`: \"tests/modules/csv_a.lych\" is imported as a\nt.lych:8:7 E010 \"tests/modules/csv_a.lych\" has no public name 'Nope' | fix: `lychee summary tests/modules/csv_a.lych` lists its public names\nt.lych:9:2 E014 unknown type 'b.Row' | fix: import the file as b: `import \"...\" as b`\nt.lych:10:7 E010 unknown name 'SEP' | fix: write `a.SEP`: \"tests/modules/csv_a.lych\" is imported as a\nt.lych:11:7 E022 Pair[int, Zzz] literal needs a value for: b | fix: struct and enum fields have no default; numbers, text, lists, maps and optionals may be left out",
+		"t.lych:1:1 E002 a standard module cannot be imported with `as` | fix: write `import \"std/json\"`; standard names are visible in every file",
+		"t.lych:2:1 E015 the name 'a' is used for two imports | fix: give each import its own name after `as`",
+		"t.lych:3:1 E015 'Row' is defined in \"tests/modules/csv_a.lych\" and \"tests/modules/csv_b.lych\" | fix: import one of them with a name: `import \"tests/modules/csv_b.lych\" as csv_b`, then write `csv_b.Row`\nt.lych:6:1 E015 'Cell' is defined in \"tests/modules/csv_a.lych\" and \"tests/modules/csv_b.lych\" | fix: import one of them with a name: `import \"tests/modules/csv_b.lych\" as csv_b`, then write `csv_b.Cell`\nt.lych:9:1 E015 'Row' is defined in \"tests/modules/csv_a.lych\" and \"tests/modules/csv_b.lych\" | fix: import one of them with a name: `import \"tests/modules/csv_b.lych\" as csv_b`, then write `csv_b.Row`\nt.lych:9:1 E015 'Cell' is defined in \"tests/modules/csv_a.lych\" and \"tests/modules/csv_b.lych\" | fix: import one of them with a name: `import \"tests/modules/csv_b.lych\" as csv_b`, then write `csv_b.Cell`\nt.lych:10:9 E015 'Empty' is defined in \"tests/modules/csv_a.lych\" and \"tests/modules/csv_b.lych\" | fix: import one of them with a name: `import \"tests/modules/csv_b.lych\" as csv_b`, then write `csv_b.Empty`",
+		"t.lych:3:7 E011 unknown function 'parse' | fix: 'parse' is defined in \"tests/modules/csv_a.lych\"; import that file\nt.lych:4:7 E011 unknown function 'width' | fix: 'width' is defined in \"tests/modules/csv_a.lych\"; import that file\nt.lych:5:7 E052 '_Totals' is private to \"tests/modules/report.lych\" | fix: names starting with `_` are seen only in their own file; use a public name of \"tests/modules/report.lych\", or rename it there without `_`",
+		"t.lych:3:7 E011 unknown function 'count_parts' | fix: write `b.count_parts`: \"tests/modules/csv_b.lych\" is imported as b",
+		"t.lych:6:3 E022 enum Cell has no variant 'Blank' | fix: variants: Text, Num, Empty\nt.lych:3:2 E024 match does not cover: Empty | fix: add an arm for each, or a final `else { }` arm",
+		"t.lych:3:2 E024 match does not cover: Text, Empty | fix: add an arm for each, or a final `else { }` arm",
+		"t.lych:11:8 E018 cannot infer the types of 'first' used as a value | fix: use it where its function type is known, or wrap it: `x => first(x)`",
+		"t.lych:4:14 E011 unknown function 'width' | fix: write `a.width`: \"tests/modules/csv_a.lych\" is imported as a\nt.lych:5:8 E011 unknown function 'size' | fix: use `len(x)`",
+		"ok",
 	]
 }
 
