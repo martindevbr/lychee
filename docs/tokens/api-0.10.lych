@@ -1,0 +1,54 @@
+import "std/http"
+import "std/json"
+
+fn field(j Json, key str) Json {
+	return json_get(j, key) or JNull
+}
+
+fn text(j Json) str {
+	match j {
+		JStr(s) { return s }
+		else { return "" }
+	}
+}
+
+fn num(j Json) int {
+	match j {
+		JNum(x) { return int(x) }
+		else { return 0 }
+	}
+}
+
+fn items(j Json) []Json {
+	match j {
+		JList(xs) { return xs }
+		else { return [] }
+	}
+}
+
+fn main() ! {
+	url := "http://localhost:8080/repos/acme/app/issues"
+	r := http_get(url)?
+	if r.status != 200 { fail "status ${r.status}" }
+	issues := items(json_parse(r.body)?)
+	per_label := make(map[str]int)
+	comments := make(map[str]int)
+	for it in issues {
+		for l in items(field(it, "labels")) {
+			name := text(field(l, "name"))
+			per_label[name] = (per_label[name] or 0) + 1
+		}
+		login := text(field(field(it, "user"), "login"))
+		comments[login] = (comments[login] or 0) + num(field(it, "comments"))
+		if text(field(field(it, "milestone"), "title")) == "v1" { println("v1: ${text(field(it, "title"))}") }
+	}
+	println(per_label)
+	users := keys(comments)
+	sort(users, (a, b) => comments[a] > comments[b])
+	println(users[..min(3, len(users))])
+	body := "{\"title\":${json_quote("Crash on start")},\"labels\":[\"bug\"]}"
+	r = http_post(url, "application/json", body)?
+	if r.status != 201 { fail "status ${r.status}" }
+	created := json_parse(r.body)?
+	println("created #${num(field(created, "number"))}")
+}

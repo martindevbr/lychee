@@ -1,0 +1,108 @@
+// Typed JSON against the Json tree: 20,000 orders of an API response, decoded into structs
+// directly (json_decode), through json_parse and a copy written by hand, and encoded again.
+// Compare with json_typed.py. Run: lychee run docs/bench/json_typed.lych
+import "std/json"
+
+struct Customer {
+	name str
+	email str
+}
+
+struct Line {
+	sku str
+	qty int
+	price float
+}
+
+struct Order {
+	id int
+	customer Customer
+	lines []Line
+	status str
+	note ?str
+	tags []str
+}
+
+fn orders(n int) []Order {
+	out := make([]Order, 0)
+	for i in 0..n {
+		lines := make([]Line, 0)
+		for k in 0..3 { append(lines, Line{sku: "SKU-${i % 97}-${k}", qty: 1 + (i + k) % 5, price: float((i * 37 + k * 11) % 10000) / 100.0}) }
+		var note ?str = none
+		if i % 3 == 0 { note = "leave at the door, ring twice" }
+		append(out, Order{id: i, customer: Customer{name: "Customer ${i}", email: "c${i}@example.com"}, lines: lines, status: "shipped", note: note, tags: ["web", "promo"]})
+	}
+	return out
+}
+
+// The copy a program needed before json_decode existed.
+fn str_of(j Json, key str) !str {
+	match json_get(j, key) or JNull {
+		JStr(s) { return s }
+		else { fail "${key}: expected a string" }
+	}
+}
+
+fn num_of(j Json, key str) !float {
+	match json_get(j, key) or JNull {
+		JNum(x) { return x }
+		else { fail "${key}: expected a number" }
+	}
+}
+
+fn list_of(j Json, key str) ![]Json {
+	match json_get(j, key) or JNull {
+		JList(xs) { return xs }
+		else { fail "${key}: expected a list" }
+	}
+}
+
+fn by_hand(text str) ![]Order {
+	out := make([]Order, 0)
+	match json_parse(text)? {
+		JList(items) {
+			for j in items {
+				c := json_get(j, "customer") or JNull
+				lines := make([]Line, 0)
+				for l in list_of(j, "lines")? { append(lines, Line{sku: str_of(l, "sku")?, qty: int(num_of(l, "qty")?), price: num_of(l, "price")?}) }
+				var note ?str = none
+				match json_get(j, "note") or JNull {
+					JStr(s) { note = s }
+					else { }
+				}
+				tags := make([]str, 0)
+				for t in list_of(j, "tags")? {
+					match t {
+						JStr(s) { append(tags, s) }
+						else { fail "tags: expected strings" }
+					}
+				}
+				append(out, Order{id: int(num_of(j, "id")?), customer: Customer{name: str_of(c, "name")?, email: str_of(c, "email")?}, lines: lines, status: str_of(j, "status")?, note: note, tags: tags})
+			}
+		}
+		else { fail "expected a list" }
+	}
+	return out
+}
+
+fn main() ! {
+	data := orders(20000)
+	text := json_encode(data)
+	rounds := 5
+	t0 := time_ms()
+	for r in 0..rounds { json_decode[[]Order](text)? }
+	t1 := time_ms()
+	for r in 0..rounds { by_hand(text)? }
+	t2 := time_ms()
+	for r in 0..rounds { json_parse(text)? }
+	t3 := time_ms()
+	for r in 0..rounds { json_encode(data) }
+	t4 := time_ms()
+	assert json_decode[[]Order](text)? == data
+	assert by_hand(text)? == data
+	println("${len(text) / 1024} KB, ${len(data)} orders, ms per round:")
+	println("  json_decode[[]Order]        ${(t1 - t0) / rounds}")
+	println("  json_parse + copy by hand   ${(t2 - t1) / rounds}")
+	println("  json_parse alone            ${(t3 - t2) / rounds}")
+	println("  json_encode                 ${(t4 - t3) / rounds}")
+}

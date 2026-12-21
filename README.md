@@ -68,12 +68,14 @@ Where Lychee stands against other languages, updated at each version. This table
 | Tokens of the whole agent session | 83,792 | 75,364 | not measured | 11% more than Python, **goal not met** |
 | **Written by hand** | | | | |
 | Tokens of the same small program | 296 | 344 | 441 | shortest (Go 444, TypeScript 411) |
-| Tokens of a blog backend with a database | 621 | 676 (sqlite3) | not written | 8% shorter than Python |
+| Tokens of a blog backend with a database | 643 | 676 (sqlite3) | not written | 5% shorter than Python (621 with untyped rows) |
 | Tokens of a data report (group, sort by key, filter) | 272 | 286 | 388 | shortest; 387 without function literals |
+| Tokens of an API client decoding nested JSON | 338 | 227 (dicts, unchecked) | not written | 20% fewer than with the Json tree (422), **50% more than Python** |
 | **Speed** | | | | |
 | Calls and arithmetic | 0.16 s | not measured | 0.13 s | 1.25 times the Rust time, **goal not met** |
 | Allocation (building trees) | 0.06 s | not measured | 0.24 s | 4 times faster than Rust |
 | Text and maps | 0.13 s | 0.23 s | 0.15 s | faster than Rust and Python |
+| JSON into structs, 5.3 MB | 0.04 s | 0.83 s (json + dataclasses) | not measured | 20 times faster than Python, 6 times faster than the Json tree |
 | Closures and generics (filter, map, fold, sort by key) | 0.20 s | 2.1 s | 0.09 s | 2.3 times the Rust time, 10 times faster than Python |
 | HTTP server, 64 keep-alive connections, Windows | 176k to 244k requests/s | 16k | 134k to 213k | ahead of Rust in every paired run |
 | HTTP server, same, Linux (WSL 2) | 81k to 92k requests/s | 1.4k | 75k to 81k | ahead of Rust, load generator is the limit |
@@ -92,7 +94,7 @@ Where Lychee stands against other languages, updated at each version. This table
 | Rows with an indexed field, inserted in one transaction | 0.58 s | 0.48 s | not measured | 1.2 times slower |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
-| Language tests passing | 283 on each system (259 language and library, 24 of the compiler in Lychee) | | | |
+| Language tests passing | 304 on each system (280 language and library, 24 of the compiler in Lychee) | | | |
 | Compiler written in Lychee itself | lexer, parser, formatter and type checker (8,500 lines); code generator still in Rust | | | **goal not met** |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop. The database figures are medians of three runs on a laptop that was busy with other work; [Database](#database) has the details.
@@ -131,7 +133,7 @@ Lychee makes one decision for each of these:
 | Tokens written | No semicolons, no parentheses around conditions, type inference for locals, string interpolation, three short forms of error handling, no imports for the core library |
 | Failed builds | One canonical way to write each thing, while the forms that models bring from Go, Rust, Python and JavaScript are accepted when they have a single obvious meaning. Every remaining error carries a `fix:` line |
 | Context | No global variables, no methods, no hidden control flow. A signature shows what a function takes, what it returns and whether it can fail. `lychee summary` prints the signatures of a file without the bodies |
-| No training data | Familiar syntax built from common words. The whole language is described in [SPEC.md](SPEC.md), about 2,900 tokens, which the compiler prints with `lychee spec` |
+| No training data | Familiar syntax built from common words. The whole language is described in [SPEC.md](SPEC.md), about 3,100 tokens, which the compiler prints with `lychee spec` |
 
 The reasoning and the experiments behind these decisions are in [docs/AI-STUDY.md](docs/AI-STUDY.md).
 
@@ -274,7 +276,7 @@ test "parse" {
 }
 ```
 
-**Standard modules.** The core library (strings, lists, maps, conversion, formatting, arguments, time, random numbers, threads and channels) is always available. `std/fs` reads, writes and lists files. `std/json` parses and writes JSON. `std/http` is an HTTP server with headers, form and query parsing (a simple blocking form, and `http_serve`, which answers on every processor with keep-alive) and an HTTP client for http and https with redirects and connection reuse. `run` and `start` run other programs. `std/crypto` has hashes, ciphers and signature checks. Any function of a Windows DLL can be declared and called directly:
+**Standard modules.** The core library (strings, lists, maps, conversion, formatting, arguments, time, random numbers, threads and channels) is always available. `std/fs` reads, writes and lists files. `std/json` converts any value to JSON and back (`json_decode[User](text)?`, `json_encode(v)`), and reads form text into structs. `std/http` is an HTTP server with headers, form and query parsing (a simple blocking form, and `http_serve`, which answers on every processor with keep-alive) and an HTTP client for http and https with redirects and connection reuse. `run` and `start` run other programs. `std/crypto` has hashes, ciphers and signature checks. Any function of a Windows DLL can be declared and called directly:
 
 ```
 extern "kernel32.dll" fn Sleep(ms int)
@@ -387,13 +389,14 @@ The same two programs were written in Lychee and in four popular languages, each
 | Inventory (structs, parsing, errors, optionals, a test) | 296 | 344 (1.16x) | 411 (1.39x) | 444 (1.50x) | 441 (1.49x) |
 | HTTP server with three routes | 162 | 252 (1.56x) | not written | 206 (1.27x) | 491 (3.03x) |
 | Report: group by city, sort by key, top 3, filter, average | 272 | 286 (1.05x) | not written | not written | 388 (1.43x) |
-| Blog backend: posts, comments, authors, on a database | 621 | 676 (1.09x) | not written | not written | not written |
+| Blog backend: posts, comments, authors, on a database | 643 | 676 (1.05x) | not written | not written | not written |
+| API client: fetch, decode nested JSON, post JSON | 338 | 227 (0.67x) | not written | not written | not written |
 
-For the database the choice was between plain function calls and a small SQL subset. The same blog backend written against a SQL interface ([docs/tokens/blog_sql.txt](docs/tokens/blog_sql.txt), not implemented) takes 706 tokens, 14% more than with function calls, and its database lines alone take 381 tokens against 300 (27% more). SQL text is also checked only when the program runs, while a misspelled `Query` field or a wrong argument is a compile error with a fix. So std/db has no SQL.
+For the database the choice was between plain function calls and a small SQL subset. The same blog backend written against a SQL interface ([docs/tokens/blog_sql.txt](docs/tokens/blog_sql.txt), not implemented) takes 706 tokens, 14% more than with function calls on maps ([blog-0.10.lych](docs/tokens/blog-0.10.lych), 621), and its database lines alone take 381 tokens against 300 (27% more). SQL text is also checked only when the program runs, while a misspelled `Query` field or a wrong argument is a compile error with a fix. So std/db has no SQL.
 
-Function literals and the generic helpers shortened the Lychee programs: the inventory from 304 to 296 tokens (one summing loop became `sum(map(items, it => it.qty))`), and the report from 387 tokens in the style of version 0.9 (named comparison functions, a helper struct and loops, kept as [report-0.9.lych](docs/tokens/report-0.9.lych)) to 272. The server has no list processing and did not change. The specification grew from 2,035 to 2,263 tokens to describe them, and to 2,940 with the HTTP client, the database, threads and `http_serve`.
+Function literals and the generic helpers shortened the Lychee programs: the inventory from 304 to 296 tokens (one summing loop became `sum(map(items, it => it.qty))`), and the report from 387 tokens in the style of version 0.9 (named comparison functions, a helper struct and loops, kept as [report-0.9.lych](docs/tokens/report-0.9.lych)) to 272. The server has no list processing and did not change. The specification grew from 2,035 to 2,263 tokens to describe them, to 2,940 with the HTTP client, the database, threads and `http_serve`, and to 3,119 with typed JSON.
 
-Two caveats. The Rust server is long because Rust has no HTTP in its standard library, which is a library gap more than a language one. And the specification costs about 2,900 tokens of input per session, so the saving only pays off after the first couple of hundred lines of generated code.
+Two caveats. The Rust server is long because Rust has no HTTP in its standard library, which is a library gap more than a language one. And the specification costs about 3,100 tokens of input per session, so the saving only pays off after the first couple of hundred lines of generated code.
 
 ### Programs written by models that had never seen the language
 
@@ -419,6 +422,21 @@ Three tasks (a log analyzer, an expression evaluator and an HTTP key-value store
 | All programs working at the end | yes | yes |
 
 The Lychee programs are about 25% shorter and needed fewer corrections, for a language the model met a minute earlier. **The total reported for the session is still about 8% higher for Lychee**, and halving the specification did not change it. That total includes the fixed instructions of the agent harness, which are far larger than the programs, and its breakdown into cached input, fresh input and output was not available, so the cost in money is unknown. Three sessions per side is a small sample. The protocol for a proper comparison is in [docs/RESEARCH.md](docs/RESEARCH.md).
+
+### Typed JSON
+
+`json_decode[T]` and `json_encode` work on any type: the compiler writes an encoder and a decoder for each struct and enum, and decoding reads the text once, straight into the structs. On 20,000 orders of an API response (5.3 MB of nested objects and lists, [docs/bench/json_typed.lych](docs/bench/json_typed.lych) and [json_typed.py](docs/bench/json_typed.py)), one laptop, one session:
+
+| | Lychee | Python 3.13 |
+|---|---|---|
+| Into structs | 40 ms (`json_decode`) | 833 ms (`json.loads` and dataclasses) |
+| Through a tree, then copied by hand | 250 ms (`json_parse`) | |
+| Tree only | 220 ms | 363 ms (`json.loads`, C code) |
+| Encode | 32 ms | 556 ms (`asdict` and `json.dumps`) |
+
+Floats are read with correct rounding and written with the fewest digits that read back exactly; on 20,000 random doubles over the whole range the output matched Python's `repr`. Rust's serde could not be measured, since the compiler has no crates.
+
+In tokens, an API client that fetches issues with nested users, labels and an optional milestone ([api.lych](docs/tokens/api.lych)) is 338 tokens against 422 with the `Json` tree ([api-0.10.lych](docs/tokens/api-0.10.lych)), but Python with plain dicts ([api.py](docs/tokens/api.py)) is 227: Python declares no types and checks nothing, while the Lychee program fails with `field "user.login": missing` when the API does not match. The blog backend with forms and rows as structs is 643 tokens against 621 with maps. The choices behind the API are in [docs/RESEARCH.md](docs/RESEARCH.md).
 
 ### Threads and the HTTP server
 
@@ -584,6 +602,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Function literals with captures, generic functions, structs and enums, `map` `filter` `fold` `any` `all` `sum` `sort_by` | Working, covered by [tests/closures.lych](tests/closures.lych) and [tests/generics.lych](tests/generics.lych) |
 | Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.lych](tests/text.lych) |
 | `std/fs`, `std/http`, `std/json`, direct DLL calls with `extern` | Working |
+| Typed JSON (`json_decode[T]`, `json_encode`), forms into structs, database rows as structs, with the conversions written by the compiler for each type | Working, covered by [tests/json.lych](tests/json.lych) and [tests/db.lych](tests/db.lych) |
 | Threads, channels, `http_serve` with keep-alive on every processor | Working, covered by [tests/threads.lych](tests/threads.lych) and [tests/http_serve.lych](tests/http_serve.lych) on both systems |
 | HTTP client: `http_get`, `http_post`, `http_fetch`, chunked bodies, redirects, kept connections, time limits | Working, covered by [tests/http_client.lych](tests/http_client.lych) against a local server |
 | https: SChannel on Windows, a TLS 1.3 client in Lychee with certificate checks on Linux | Working, covered by [tests/x509.lych](tests/x509.lych) and, on Linux, [tests/tls.lych](tests/tls.lych) against `openssl s_server` |
@@ -608,7 +627,8 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **Function literals copy what they capture.** A captured variable cannot be assigned inside the literal or after it (keep changing state in a struct field or a list). A literal that captures allocates one object each time it is created. A literal cannot call itself, and a call result cannot be called directly (`f(x)(y)`); store it in a variable first.
 - **Generic bodies are checked per use.** The body of a generic function is checked for each set of types it is called with, so a function that is never called is checked only in its signature, and an error can appear when a new type is used. There are no interfaces or declared constraints. Each instance is a copy of the code.
 - **Sorting with a comparison is slower than in Rust on lists of structs**, because structs are references and the comparison reads each one from memory; `sort_by` with a key is the fast way.
-- **Floats are basic.** Arithmetic, comparison, `sqrt`, parsing and printing with up to six decimals. No formatting options and no math library yet.
+- **Floats are basic.** Arithmetic, comparison, `sqrt`, parsing and printing with up to six decimals (JSON reads and writes them exactly). No formatting options and no math library yet.
+- **Typed JSON has gaps.** Field names must equal the keys (keys that are Lychee keywords need a `Json` field), and int, float and bool cannot be optional, so a number that may be missing needs a `Json` field. Database rows as structs hold only int, float, bool, byte, str and ?str fields. Forms are flat.
 - **The HTTP server has no TLS.** The blocking form (`http_accept`, `http_read`) handles one connection at a time; `http_serve` handles many.
 - **The HTTP client is HTTP/1.1 only**: no HTTP/2, no compression, no proxies, no cookies kept between requests. Requests are made one at a time.
 - **https on Linux needs TLS 1.3 and X25519.** Servers that offer only TLS 1.2 fail with a clear error; SChannel on Windows also speaks TLS 1.2. Linux does not fetch missing intermediate certificates and checks neither revocation nor name constraints; Windows does not check revocation either. See [docs/LINUX.md](docs/LINUX.md).

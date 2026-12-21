@@ -654,3 +654,40 @@ test "memory is freed" {
 	assert live_objects() == before
 	cleanup(path)
 }
+
+struct Note {
+	id int
+	title str
+	user str
+	stars int
+	score float
+	done bool
+	tag ?str
+}
+
+test "rows as structs" {
+	path := tmp_db("structs")
+	db := db_open(path)?
+	db_index(db, "notes", "user")?
+	a := db_insert(db, "notes", Note{title: "first", user: "ann", stars: 3, score: 2.5, done: true, tag: "x"})?
+	b := db_insert(db, "notes", Note{title: "second", user: "bob", stars: -1})?
+	db_insert(db, "notes", db_fields(["title", "third", "user", "ann", "stars", "7"]))?
+	assert (db_row(db, "notes", a) or make(map[str]str)) == db_fields(["id", "1", "title", "first", "user", "ann", "stars", "3", "score", "2.5", "done", "true", "tag", "x"])
+	if n := db_row_as[Note](db, "notes", b)? {
+		assert n == Note{id: b, title: "second", user: "bob", stars: -1, score: 0.0, done: false, tag: none}
+	} else {
+		assert false
+	}
+	assert db_row_as[Note](db, "notes", 99)? == none
+	anns := db_select_as[Note](db, Query{table: "notes", where: "user", eq: "ann"})?
+	assert len(anns) == 2 && anns[0].title == "first" && anns[1].stars == 7 && anns[1].tag == none
+	db_update(db, "notes", a, Note{title: "changed", user: "ann", stars: 4})?
+	n := db_row_as[Note](db, "notes", a)? or Note{}
+	assert n.title == "changed" && n.stars == 4 && n.id == a && n.tag == "x"
+	db_insert(db, "notes", db_fields(["title", "bad", "stars", "many"]))?
+	msg := ""
+	db_select_as[Note](db, Query{table: "notes", where: "title", eq: "bad"}) catch e { msg = e }
+	assert msg == "field \"stars\": expected int, found \"many\""
+	db_close(db)
+	cleanup(path)
+}

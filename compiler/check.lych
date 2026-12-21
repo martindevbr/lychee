@@ -78,6 +78,8 @@ enum PxUk {
 	UInterp([]PxU)
 	UIdent(str)
 	UCall(str, []PxU)
+	// name, type arguments, arguments: `json_decode[User](text)`
+	UGenCall(str, []PxType, []PxU)
 	// receiver, name, arguments
 	UMethod(PxU, str, []PxU)
 	UMake(PxType, PxU)
@@ -216,7 +218,9 @@ fn cv_expr(cv PxConv, e PxExpr) PxU {
 		ExCall(c) {
 			args := cv_list(cv, c.args)
 			k = UCall(c.name, args)
-			if has(cv.notes, e.id) {
+			if len(c.targs) > 0 {
+				k = UGenCall(c.name, c.targs, args)
+			} else if has(cv.notes, e.id) {
 				note := cv.notes[e.id]
 				if note.kind == 2 {
 					k = UMethod(PxU{k: UIdent(note.recv), pos: px_pos(note.line, note.col)}, note.name, args)
@@ -464,8 +468,6 @@ struct PxCk {
 	outer []PxFrame
 	// the variable that the function literal checked next is bound to
 	binding str
-	// expected type of the expression checked next, or -1
-	expect int
 	gfuncs map[str]PxPFunc
 	g_ptys map[str][]int
 	g_ret map[str]int
@@ -477,12 +479,20 @@ struct PxCk {
 	inst_gen map[str]str
 	inst_args map[str][]int
 	pending []PxPending
-	depth int
 	new_funcs []PxTFunc
 	new_structs []PxTStruct
 	new_enums []PxTEnum
 	env_fns map[str]bool
+	// the parse of every file, shared with the program; generated code adds files
+	parses []PxParsed
+	// types already found convertible to JSON
+	json_ok map[str]bool
+	// The backend frees the values of the first 64 fields of a struct only: the fields
+	// from here on must be ints or bools.
 	nlambda int
+	depth int
+	// expected type of the expression checked next, or -1
+	expect int
 }
 
 struct PxCheckOut {
@@ -1009,8 +1019,38 @@ fn ck_deferrable(c PxCk, u PxU) bool {
 			}
 			return false
 		}
+		UTry(x) { return ck_deferrable(c, x) }
+		UCatch(x, n, b) { return ck_deferrable(c, x) }
+		UCall(n, args) {
+			// A generic function whose result has a type parameter that no parameter has.
+			g := ck_resolve(c, n)
+			if ck_var_type(c, n) >= 0 || !has(c.gfuncs, g) { return false }
+			for t in c.gfuncs[g].tparams {
+				found := false
+				for p in c.g_ptys[g] {
+					if ck_mentions(c.tt, p, t) { found = true }
+				}
+				if !found { return true }
+			}
+			return false
+		}
 		else { return false }
 	}
+}
+
+// True when type t mentions the type parameter n.
+fn ck_mentions(tt PxTypes, t int, n str) bool {
+	k := tt.kind[t]
+	if k == TYK_NAMED || k == TYK_VAR { return tt.name[t] == n }
+	if k == TYK_LIST || k == TYK_OPT || k == TYK_CHAN { return ck_mentions(tt, tt.a[t], n) }
+	if k == TYK_MAP { return ck_mentions(tt, tt.a[t], n) || ck_mentions(tt, tt.b[t], n) }
+	if k == TYK_FN && ck_mentions(tt, tt.a[t], n) { return true }
+	if k == TYK_FN || k == TYK_GEN {
+		for p in tt.params[t] {
+			if ck_mentions(tt, p, n) { return true }
+		}
+	}
+	return false
 }
 
 // The type that the call of name expects for argument i when the callee is not generic, or -1.
@@ -1546,6 +1586,7 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 		}
 		UIdent(name) { return ck_ident(c, name, pos, expect) }
 		UCall(name, args) { return ck_call_u(c, name, args, pos, fok, expect) }
+		UGenCall(name, targs, args) { return ck_gen_call(c, name, targs, args, pos, fok, expect) }
 		ULambda(names, types, full, ret, fallible, expr_body, body) { return ck_lambda(c, names, types, full, ret, fallible, expr_body, body, pos, expect) }
 		UMethod(recv, name, args) {
 			// `Enum.Variant(x)` is the variant; anything else is `name(recv, args...)`.
@@ -1705,9 +1746,10 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 			if ck_deferrable(c, r) { c.expect = le.ty }
 			return ck_binary(c, op, le, ck_expr(c, r), pos)
 		}
-		UTry(inner) { return ck_try(c, inner, pos) }
+		UTry(inner) { return ck_try(c, inner, pos, expect) }
 		UCatch(inner, name, body) {
 			c.fok = true
+			c.expect = expect
 			e := ck_expr(c, inner)
 			t := e.ty
 			if t != TY_ERR && !ck_is_fallible_call(c, e) { ck_error(c, pos, "E020", "`catch` applies only to a call of a fallible function", "remove the catch block") }
@@ -1733,6 +1775,7 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 		}
 		UOr(inner, dflt) {
 			c.fok = true
+			c.expect = expect
 			e := ck_expr(c, inner)
 			t := e.ty
 			if ck_deferrable(c, dflt) {
@@ -1777,11 +1820,12 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 	}
 }
 
-fn ck_try(c PxCk, inner PxU, pos int) PxTE {
+fn ck_try(c PxCk, inner PxU, pos int, expect int) PxTE {
 	c.fok = true
+	c.expect = expect
 	e := ck_expr(c, inner)
 	t := e.ty
-	if tt_is_opt(c.tt, t) {
+	if tt_is_opt(c.tt, t) && !ck_is_fallible_call(c, e) {
 		ck_error(c, pos, "E020", "'?' is for errors, and this value is an optional", "unwrap it with `if v := value { ... }` or `value or default`")
 	} else if t != TY_ERR && !ck_is_fallible_call(c, e) {
 		ck_error(c, pos, "E020", "'?' applies only to a call of a fallible function", "remove the '?'")
@@ -2297,6 +2341,18 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 		defs := te_str(ck_defs(c), pos)
 		return te_call("__list_has", [args[0], v, d, defs], TY_BOOL, pos)
 	}
+	// A database row from a struct of plain fields, or from a map[str]str as it is.
+	if name == "__db_row" && n == 1 && ck_trusted(c) {
+		t := args[0].ty
+		if tt_has_err(tt, t) || !ck_db_flat(c, t, pos) { return ck_bad(pos) }
+		if tt_is_map(tt, t) { return args[0] }
+		return te_call(ck_db_generic(c, "__db_row_of", t, pos), args, tt_map(tt, TY_STR, TY_STR), pos)
+	}
+	if name == "__json_enc" && n == 2 && ck_trusted(c) {
+		t := args[1].ty
+		if tt_has_err(tt, t) || !ck_json_check(c, t, pos) { return ck_bad(pos) }
+		return te_call(ck_json_fn(c, t, false, pos), args, TY_VOID, pos)
+	}
 	// Threads and channels. A program may define functions with these names; its own win.
 	if !known || name == "#recv" || (name == "http_serve" && len(args) == 3) {
 		if r := ck_thread_builtin(c, name, args, pos, fok) { return r }
@@ -2699,7 +2755,7 @@ fn ck_call_u(c PxCk, name str, us []PxU, pos int, fok bool, expect int) PxTE {
 	}
 	// Generic functions and the variants of generic enums infer their type arguments.
 	rname := ck_resolve(c, name)
-	if has(c.gfuncs, rname) { return ck_generic_call(c, rname, us, args, deferred, pos, fok, expect) }
+	if has(c.gfuncs, rname) { return ck_generic_call(c, rname, us, args, deferred, pos, fok, expect, []) }
 	if has(c.variants, name) && has(c.genums, c.variants[name].en) { return ck_generic_variant(c, name, us, args, deferred, pos, expect) }
 	for k, u in us {
 		if deferred[k] {
@@ -2729,7 +2785,7 @@ fn ck_any_err(c PxCk, es []PxTE) bool {
 // A call of a generic function: its type arguments come from the arguments, then from the
 // expected type; function literals and other deferred arguments are checked last, with
 // what is known by then.
-fn ck_generic_call(c PxCk, gname str, us []PxU, args []PxTE, deferred []bool, pos int, fok bool, expect int) PxTE {
+fn ck_generic_call(c PxCk, gname str, us []PxU, args []PxTE, deferred []bool, pos int, fok bool, expect int, targs []int) PxTE {
 	g := c.gfuncs[gname]
 	gp := c.g_ptys[gname]
 	gr := c.g_ret[gname]
@@ -2743,6 +2799,7 @@ fn ck_generic_call(c PxCk, gname str, us []PxU, args []PxTE, deferred []bool, po
 	}
 	tps := g.tparams
 	b := make(map[str]int)
+	for k, t in targs { b[tps[k]] = t }
 	for k, a in args {
 		if !deferred[k] { ck_unify(c, gp[k], a.ty, tps, b) }
 	}
@@ -2758,7 +2815,7 @@ fn ck_generic_call(c PxCk, gname str, us []PxU, args []PxTE, deferred []bool, po
 	if len(missing) > 0 {
 		if ck_any_err(c, args) { return ck_bad(pos) }
 		r := ck_subst_partial(c, gr, b, tps, pos)
-		ck_error(c, pos, "E018", "cannot infer ${join(missing, ", ")} for '${name}'", "declare the result with its type: `var x ${ck_show(c, r)} = ${name}(...)`")
+		ck_error(c, pos, "E018", "cannot infer ${join(missing, ", ")} for '${name}'", "write the types: `${name}[${join(tps, ", ")}](...)`, or declare the result with its type: `var x ${ck_show(c, r)} = ${name}(...)`")
 		return ck_bad(pos)
 	}
 	ptys := make([]int, 0)
@@ -3086,6 +3143,10 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 				if c.fallible {
 					match u.k {
 						UCall(n, args) {
+							fname := ck_resolve(c, n)
+							if has(c.sigs, fname) && c.sigs[fname].fallible { u = PxU{k: UTry(u), pos: pos} }
+						}
+						UGenCall(n, targs, args) {
 							fname := ck_resolve(c, n)
 							if has(c.sigs, fname) && c.sigs[fname].fallible { u = PxU{k: UTry(u), pos: pos} }
 						}
@@ -3650,7 +3711,7 @@ fn ck_upper(s str) bool {
 }
 
 fn ck_new(prog PxProgram) PxCk {
-	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: make([]map[str]int, 0), slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), outer: make([]PxFrame, 0), expect: -1, gfuncs: make(map[str]PxPFunc), g_ptys: make(map[str][]int), g_ret: make(map[str]int), gstructs: make(map[str]PxPStruct), redirect_pos: -1, gs_ftys: make(map[str][]int), genums: make(map[str]PxPEnum), ge_vtys: make(map[str][][]int), inst_gen: make(map[str]str), inst_args: make(map[str][]int), pending: make([]PxPending, 0), new_funcs: make([]PxTFunc, 0), new_structs: make([]PxTStruct, 0), new_enums: make([]PxTEnum, 0), env_fns: make(map[str]bool)}
+	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: make([]map[str]int, 0), slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), outer: make([]PxFrame, 0), expect: -1, gfuncs: make(map[str]PxPFunc), g_ptys: make(map[str][]int), g_ret: make(map[str]int), gstructs: make(map[str]PxPStruct), redirect_pos: -1, gs_ftys: make(map[str][]int), genums: make(map[str]PxPEnum), ge_vtys: make(map[str][][]int), inst_gen: make(map[str]str), inst_args: make(map[str][]int), pending: make([]PxPending, 0), new_funcs: make([]PxTFunc, 0), new_structs: make([]PxTStruct, 0), new_enums: make([]PxTEnum, 0), env_fns: make(map[str]bool), parses: prog.parses, json_ok: make(map[str]bool)}
 }
 
 // Registers or replaces the fields of a struct.
@@ -3929,4 +3990,391 @@ fn ck_cycles(c PxCk) {
 			ck_error(c, ps[i], "E030", "this stores '${b}' inside '${a}', but '${a}' is already stored inside '${b}': values in a cycle are never freed", "keep one direction as an index or an id (for example a field `parent_id int`) instead of a reference")
 		}
 	}
+}
+
+// ---- calls with type arguments, and the JSON conversions written for each type ----
+
+// `name[A, B](args)`: a generic function with its type arguments written, or the JSON decoder
+// of a type inside std/json.
+fn ck_gen_call(c PxCk, name str, ptargs []PxType, us []PxU, pos int, fok bool, expect int) PxTE {
+	tt := c.tt
+	targs := make([]int, 0)
+	for a in ptargs { append(targs, ck_subst(c, ck_type(c, a), pos)) }
+	// In the standard library the type arguments come from an instance, checked already.
+	if !ck_trusted(c) {
+		for t in targs { ck_valid_type(c, t, pos, false) }
+	}
+	if name == "__json_dec" && len(targs) == 1 && ck_trusted(c) {
+		args := ck_list(c, us)
+		t := targs[0]
+		if tt_has_err(tt, t) || !ck_json_check(c, t, pos) { return ck_bad(pos) }
+		return te_call(ck_json_fn(c, t, true, pos), args, t, pos)
+	}
+	if name == "__db_struct" && len(targs) == 1 && ck_trusted(c) {
+		args := ck_list(c, us)
+		t := targs[0]
+		if tt_is_map(tt, t) {
+			ck_error(c, pos, "E012", "rows read as ${ck_show(c, t)} need no conversion", "use db_select or db_row, which give map[str]str rows")
+			return ck_bad(pos)
+		}
+		if tt_has_err(tt, t) || !ck_db_flat(c, t, pos) { return ck_bad(pos) }
+		return te_call(ck_db_generic(c, "__db_from_row", t, pos), args, t, pos)
+	}
+	rname := ck_resolve(c, name)
+	if ck_var_type(c, name) >= 0 || !has(c.gfuncs, rname) {
+		// An unknown function: its own error says more.
+		if ck_var_type(c, name) < 0 && !has(c.sigs, rname) && !contains(ck_builtins(), name) { return ck_call_u(c, name, us, pos, fok, expect) }
+		ck_list(c, us)
+		ck_error(c, pos, "E013", "'${name}' takes no type arguments", "remove the brackets: `${name}(...)`")
+		return ck_bad(pos)
+	}
+	tps := c.gfuncs[rname].tparams
+	if len(targs) != len(tps) {
+		ck_list(c, us)
+		ck_error(c, pos, "E013", "${name} takes ${len(tps)} type argument(s), got ${len(targs)}", "write `${name}[${join(tps, ", ")}](...)`")
+		return ck_bad(pos)
+	}
+	for t in targs {
+		if tt_has_err(tt, t) {
+			ck_list(c, us)
+			return ck_bad(pos)
+		}
+	}
+	deferred := make([]bool, 0)
+	args := make([]PxTE, 0)
+	for u in us {
+		d := ck_deferrable(c, u)
+		append(deferred, d)
+		if d {
+			append(args, te_bad())
+		} else {
+			append(args, ck_expr(c, u))
+		}
+	}
+	return ck_generic_call(c, rname, us, args, deferred, pos, fok, expect, targs)
+}
+
+// Reports a type that cannot be a database row: rows are map[str]str, or structs whose fields
+// are int, float, bool, byte, str or ?str.
+fn ck_db_flat(c PxCk, t int, pos int) bool {
+	tt := c.tt
+	fix := "store a list or a nested value as text in a str field, for example with json_encode"
+	if tt_is_map(tt, t) && tt.a[t] == TY_STR && tt.b[t] == TY_STR { return true }
+	if tt_is_named(tt, t) && has(c.structs, tt.name[t]) {
+		n := tt.name[t]
+		i := c.structs[n]
+		for k, f in c.s_fields[i] {
+			ft := c.s_ftys[i][k]
+			plain := ft == TY_INT || ft == TY_FLOAT || ft == TY_BOOL || ft == TY_BYTE || ft == TY_STR || ft == TY_ERR || (tt_is_opt(tt, ft) && tt.a[ft] == TY_STR)
+			if !plain {
+				ck_error(c, pos, "E012", "database rows hold int, float, bool, byte, str and ?str fields: field '${f}' of ${n} is ${ck_show(c, ft)}", fix)
+				return false
+			}
+		}
+		return true
+	}
+	ck_error(c, pos, "E012", "a database row is a struct or a map[str]str, not ${ck_show(c, t)}", "pass a struct, or a map[str]str such as db_fields([\"name\", value])")
+	return false
+}
+
+fn ck_db_generic(c PxCk, gname str, t int, pos int) str {
+	g := c.gfuncs[gname]
+	tenv := make(map[str]int)
+	tenv[g.tparams[0]] = t
+	row := tt_map(c.tt, TY_STR, TY_STR)
+	if gname == "__db_row_of" { return ck_instance(c, gname, tenv, [t], row, [""], pos) }
+	return ck_instance(c, gname, tenv, [row], t, [""], pos)
+}
+
+// The part of a type that JSON cannot hold.
+struct PxJsonBad {
+	what str
+	// the description names a field or a variant
+	inside bool
+}
+
+// Reports a type that JSON cannot hold, once per type. True when t converts.
+fn ck_json_check(c PxCk, t int, pos int) bool {
+	key := ck_show(c, t)
+	if has(c.json_ok, key) { return true }
+	if b := ck_json_bad(c, t, make([]str, 0)) {
+		msg := "cannot convert ${key} to JSON"
+		if b.inside { msg = "${msg}: ${b.what}" }
+		ck_error(c, pos, "E012", msg, "JSON holds int, float, bool, byte, str, lists, maps with str or int keys, optionals, structs and enums; leave the other values out of the type")
+		return false
+	}
+	c.json_ok[key] = true
+	return true
+}
+
+fn ck_json_bad(c PxCk, t int, seen []str) ?PxJsonBad {
+	tt := c.tt
+	if t == TY_INT || t == TY_FLOAT || t == TY_BOOL || t == TY_BYTE || t == TY_STR || t == TY_ERR { return none }
+	if tt_is_list(tt, t) || tt_is_opt(tt, t) { return ck_json_bad(c, tt.a[t], seen) }
+	if tt_is_map(tt, t) { return ck_json_bad(c, tt.b[t], seen) }
+	if tt_is_named(tt, t) {
+		n := tt.name[t]
+		if contains(seen, n) { return none }
+		append(seen, n)
+		if has(c.structs, n) {
+			i := c.structs[n]
+			for k, f in c.s_fields[i] {
+				ft := c.s_ftys[i][k]
+				if b := ck_json_bad(c, ft, seen) {
+					if b.inside { return b }
+					return PxJsonBad{what: "field '${f}' of ${n} is ${ck_show(c, ft)}", inside: true}
+				}
+			}
+		} else if has(c.enums, n) {
+			i := c.enums[n]
+			for k, v in c.e_names[i] {
+				for vt in c.e_tys[i][k] {
+					if b := ck_json_bad(c, vt, seen) {
+						if b.inside { return b }
+						return PxJsonBad{what: "variant '${v}' of ${n} holds ${ck_show(c, vt)}", inside: true}
+					}
+				}
+			}
+		}
+		return none
+	}
+	return PxJsonBad{what: ck_show(c, t), inside: false}
+}
+
+// The function that writes (dec false) or reads (dec true) a value of type t as JSON: a
+// function of std/json for the basic types, an instance of one of its generic functions for
+// lists, maps and optionals, and a function written here for each struct and enum.
+fn ck_json_fn(c PxCk, t int, dec bool, pos int) str {
+	tt := c.tt
+	basic := "put"
+	if dec { basic = "dec" }
+	if t == TY_INT { return "__json_${basic}_int" }
+	if t == TY_FLOAT { return "__json_${basic}_float" }
+	if t == TY_BOOL { return "__json_${basic}_bool" }
+	if t == TY_BYTE { return "__json_${basic}_byte" }
+	if t == TY_STR { return "__json_${basic}_str" }
+	if tt_is_named(tt, t) && tt.name[t] == "Json" && has(c.enums, "Json") {
+		if dec { return "__json_value" }
+		return "__json_put_json"
+	}
+	if tt_is_list(tt, t) { return ck_json_generic(c, "list", tt.a[t], t, dec, pos) }
+	if tt_is_map(tt, t) {
+		if tt.a[t] == TY_INT { return ck_json_generic(c, "imap", tt.b[t], t, dec, pos) }
+		return ck_json_generic(c, "map", tt.b[t], t, dec, pos)
+	}
+	if tt_is_opt(tt, t) { return ck_json_generic(c, "opt", tt.a[t], t, dec, pos) }
+	if tt_is_named(tt, t) && (has(c.structs, tt.name[t]) || has(c.enums, tt.name[t])) { return ck_json_gen(c, tt.name[t], dec) }
+	// an unknown type, reported already
+	return "__json_${basic}_int"
+}
+
+fn ck_json_generic(c PxCk, kind str, arg int, whole int, dec bool, pos int) str {
+	gname := "__json_enc_${kind}"
+	if dec { gname = "__json_dec_${kind}" }
+	g := c.gfuncs[gname]
+	tenv := make(map[str]int)
+	tenv[g.tparams[0]] = arg
+	if dec { return ck_instance(c, gname, tenv, [tt_named(c.tt, "JsonReader")], whole, [""], pos) }
+	return ck_instance(c, gname, tenv, [tt_list(c.tt, TY_BYTE), whole], TY_VOID, ["", ""], pos)
+}
+
+// Writes the JSON function of struct or enum n as source text, parses it as a file of its own
+// and queues it for checking like an instance.
+fn ck_json_gen(c PxCk, n str, dec bool) str {
+	tt := c.tt
+	name := "__json_enc[${n}]"
+	if dec { name = "__json_dec[${n}]" }
+	if has(c.sigs, name) { return name }
+	ty := tt_named(tt, n)
+	pnames := ["buf", "v"]
+	ptys := [tt_list(tt, TY_BYTE), ty]
+	ret := TY_VOID
+	if dec {
+		pnames = ["r"]
+		ptys = [tt_named(tt, "JsonReader")]
+		ret = ty
+	}
+	c.sigs[name] = PxSig{pnames: pnames, ptys: ptys, ret: ret, fallible: dec, ext: false, tparams: []}
+	src := ""
+	if has(c.structs, n) {
+		i := c.structs[n]
+		src = ck_json_struct_src(c, n, c.s_fields[i], c.s_ftys[i], dec)
+	} else {
+		i := c.enums[n]
+		src = ck_json_enum_src(c, n, c.e_names[i], c.e_tys[i], dec)
+	}
+	file := len(c.files)
+	append(c.files, "<json>")
+	append(c.trusted, true)
+	r := px_parse(src, "<json>")
+	append(c.parses, r)
+	for it in r.unit.items {
+		match it.k {
+			ItFn(f) {
+				body := PxBlock{stmts: [], inline: true, open: "", tail: []}
+				if b := f.body { body = b }
+				pos := px_pos(r.ids.lines[it.id], r.ids.cols[it.id])
+				tmpl := PxPFunc{name: name, tparams: [], params: pnames, ptys: [], ret: TyVoid, fallible: dec, body: body, file: file, pos: pos, is_test: false, test_name: "", is_ext: false, dll: "", sym: name}
+				append(c.pending, PxPending{name: name, tmpl: tmpl, ptys: ptys, ret: ret, tenv: make(map[str]int), known: make(map[int]str), depth: c.depth + 1, ret_text: ck_show(c, ty), site_pos: c.redirect_pos, site_file: c.redirect_file})
+			}
+			else { }
+		}
+	}
+	return name
+}
+
+// A local holding the value of a field until the struct is built: zero, empty or none.
+// Structs and enums have no such value, so they wait in an optional.
+fn ck_json_zero(c PxCk, name str, t int) str {
+	tt := c.tt
+	ts := ck_show(c, t)
+	v := ""
+	if t == TY_INT {
+		v = "0"
+	} else if t == TY_FLOAT {
+		v = "0.0"
+	} else if t == TY_BOOL {
+		v = "false"
+	} else if t == TY_BYTE {
+		v = "byte(0)"
+	} else if t == TY_STR {
+		v = "\"\""
+	} else if tt_is_list(tt, t) {
+		v = "[]"
+	} else if tt_is_map(tt, t) {
+		return "\t${name} := make(${ts})\n"
+	} else if tt_is_opt(tt, t) {
+		v = "none"
+	} else {
+		return "\tvar ${name} ?${ts} = none\n"
+	}
+	return "\tvar ${name} ${ts} = ${v}\n"
+}
+
+// Source of __json_enc[S] or __json_dec[S] for struct S. Decoding reads the fields into
+// locals in any order, skips unknown keys, and builds the struct at the end.
+fn ck_json_struct_src(c PxCk, n str, fields []str, ftys []int, dec bool) str {
+	tt := c.tt
+	s := make([]byte, 0)
+	if !dec {
+		push(s, "fn __gen(buf []byte, v ${n}) {\n")
+		if len(fields) == 0 { push(s, "\tpush(buf, \"{}\")\n") }
+		for i, f in fields {
+			sep := ","
+			if i == 0 { sep = "{" }
+			push(s, "\tpush(buf, \"${sep}\\\"${f}\\\":\")\n\t__json_enc(buf, v.${f})\n")
+		}
+		if len(fields) > 0 { push(s, "\tappend(buf, '}')\n") }
+		push(s, "}\n")
+		return str(s)
+	}
+	push(s, "fn __gen(r JsonReader) !${n} {\n")
+	for i, t in ftys {
+		push(s, ck_json_zero(c, "f${i}", t))
+		if !tt_is_named(tt, t) && !tt_is_opt(tt, t) { push(s, "\ts${i} := false\n") }
+	}
+	push(s, "\t__json_open(r, '{', \"an object\")?\n\tif !__json_empty(r, '}') {\n\t\twhile true {\n\t\t\t__json_key(r)?\n")
+	for i, f in fields {
+		t := ftys[i]
+		kw := " else if"
+		if i == 0 { kw = "\t\t\tif" }
+		push(s, "${kw} __json_key_is(r, \"${f}\") {\n\t\t\t\tf${i} = __json_dec[${ck_show(c, t)}](r) catch e { fail __json_at(\".${f}\", e) }\n")
+		if !tt_is_named(tt, t) && !tt_is_opt(tt, t) { push(s, "\t\t\t\ts${i} = true\n") }
+		push(s, "\t\t\t}")
+	}
+	if len(fields) == 0 {
+		push(s, "\t\t\t__json_skip(r)?\n")
+	} else {
+		push(s, " else {\n\t\t\t\t__json_skip(r)?\n\t\t\t}\n")
+	}
+	push(s, "\t\t\tif !__json_next(r, '}')? { break }\n\t\t}\n\t}\n")
+	for i, f in fields {
+		t := ftys[i]
+		if tt_is_named(tt, t) {
+			push(s, "\tif f${i} == none { fail __json_missing(\".${f}\") }\n")
+		} else if !tt_is_opt(tt, t) {
+			push(s, "\tif !s${i} && !r.loose { fail __json_missing(\".${f}\") }\n")
+		}
+	}
+	open := 0
+	for i, t in ftys {
+		if tt_is_named(tt, t) {
+			push(s, "\tif u${i} := f${i} {\n")
+			open += 1
+		}
+	}
+	vals := make([]str, 0)
+	for i, f in fields {
+		if tt_is_named(tt, ftys[i]) {
+			append(vals, "${f}: u${i}")
+		} else {
+			append(vals, "${f}: f${i}")
+		}
+	}
+	push(s, "\treturn ${n}{${join(vals, ", ")}}\n")
+	for k in 0..open { push(s, "\t}\n") }
+	if open > 0 { push(s, "\tfail \"missing\"\n") }
+	push(s, "}\n")
+	return str(s)
+}
+
+// Source of __json_enc[E] or __json_dec[E] for enum E: a variant without values is "Name",
+// one with a value {"Name": value}, one with several {"Name": [a, b]}.
+fn ck_json_enum_src(c PxCk, n str, variants []str, vtys [][]int, dec bool) str {
+	s := make([]byte, 0)
+	if !dec {
+		push(s, "fn __gen(buf []byte, v ${n}) {\n\tmatch v {\n")
+		for k, v in variants {
+			tys := vtys[k]
+			if len(tys) == 0 {
+				push(s, "\t\t${v} { push(buf, \"\\\"${v}\\\"\") }\n")
+				continue
+			}
+			binds := make([]str, 0)
+			for j in 0..len(tys) { append(binds, "a${j}") }
+			push(s, "\t\t${v}(${join(binds, ", ")}) {\n")
+			open := "["
+			if len(tys) == 1 { open = "" }
+			push(s, "\t\t\tpush(buf, \"{\\\"${v}\\\":${open}\")\n")
+			for j in 0..len(tys) {
+				if j > 0 { push(s, "\t\t\tappend(buf, ',')\n") }
+				push(s, "\t\t\t__json_enc(buf, a${j})\n")
+			}
+			close := "]}"
+			if len(tys) == 1 { close = "}" }
+			push(s, "\t\t\tpush(buf, \"${close}\")\n\t\t}\n")
+		}
+		push(s, "\t}\n}\n")
+		return str(s)
+	}
+	names := join(variants, ", ")
+	push(s, "fn __gen(r JsonReader) !${n} {\n\tif __json_peek(r) == '\"' {\n\t\t__json_tag(r)?\n")
+	for k, v in variants {
+		if len(vtys[k]) == 0 { push(s, "\t\tif __json_key_is(r, \"${v}\") { return ${v} }\n") }
+	}
+	push(s, "\t\tfail __json_bad_tag(r, \"${names}\")\n\t}\n")
+	push(s, "\t__json_open(r, '{', \"a string or an object\")?\n\t__json_key(r)?\n")
+	for k, v in variants {
+		tys := vtys[k]
+		push(s, "\tif __json_key_is(r, \"${v}\") {\n")
+		if len(tys) == 0 {
+			push(s, "\t\t__json_skip(r)?\n\t\t__json_close(r, '}')?\n\t\treturn ${v}\n\t}\n")
+			continue
+		}
+		if len(tys) == 1 {
+			push(s, "\t\ta0 := __json_dec[${ck_show(c, tys[0])}](r) catch e { fail __json_at(\".${v}\", e) }\n")
+		} else {
+			push(s, "\t\t__json_open(r, '[', \"a list\") catch e { fail __json_at(\".${v}\", e) }\n")
+			for j, t in tys {
+				if j > 0 { push(s, "\t\t__json_comma(r) catch e { fail __json_at(\".${v}\", e) }\n") }
+				push(s, "\t\ta${j} := __json_dec[${ck_show(c, t)}](r) catch e { fail __json_at(\".${v}[${j}]\", e) }\n")
+			}
+			push(s, "\t\t__json_close(r, ']') catch e { fail __json_at(\".${v}\", e) }\n")
+		}
+		binds := make([]str, 0)
+		for j in 0..len(tys) { append(binds, "a${j}") }
+		push(s, "\t\t__json_close(r, '}')?\n\t\treturn ${v}(${join(binds, ", ")})\n\t}\n")
+	}
+	push(s, "\tfail __json_bad_tag(r, \"${names}\")\n}\n")
+	return str(s)
 }

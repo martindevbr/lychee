@@ -384,7 +384,13 @@ fn px_expr_text(pr PxPr, e PxExpr) {
 				lay := PxItems{breaks: c.lay.breaks[1..], leads: c.lay.leads[1..], trails: c.lay.trails[1..], tail: c.lay.tail, close_nl: c.lay.close_nl}
 				px_list_text(pr, rest, lay)
 			} else {
-				px_w(pr, "${c.name}(")
+				px_w(pr, c.name)
+				if len(c.targs) > 0 {
+					ts := make([]str, 0)
+					for a in c.targs { append(ts, px_type_text(a)) }
+					px_w(pr, "[${join(ts, ", ")}]")
+				}
+				px_w(pr, "(")
 				px_list_text(pr, c.args, c.lay)
 			}
 			push(pr.buf, ")")

@@ -885,6 +885,19 @@ impl Parser {
                 self.next();
                 return self.lambda_body(vec![(name, None)], pos);
             }
+            Tok::Ident(name) if self.is_sym("[") && self.generic_call_ahead() => {
+                self.next();
+                let mut targs = Vec::new();
+                loop {
+                    targs.push(self.ty()?);
+                    if !self.eat_sym(",") {
+                        break;
+                    }
+                }
+                self.expect_sym("]")?;
+                self.expect_sym("(")?;
+                EK::GenCall(name, targs, self.args()?)
+            }
             Tok::Ident(name) if self.is_sym("[") && !self.no_struct && name.as_bytes()[0].is_ascii_uppercase() && self.generic_literal_ahead() => {
                 self.next();
                 let mut args = Vec::new();
@@ -966,6 +979,32 @@ impl Parser {
             }
         }
         ok = ok && self.eat_sym("]") && self.is_sym("{");
+        self.i = save;
+        ok
+    }
+
+    /// After a name, at `[`: true when brackets of types are followed by `(`, as in
+    /// `json_decode[User](text)`. A lowercase name other than a builtin type starts an index,
+    /// so `fs[i](x)` still calls the function at index `i`.
+    fn generic_call_ahead(&mut self) -> bool {
+        if let Tok::Ident(n) = self.peek_at(1) {
+            if n.as_bytes()[0].is_ascii_lowercase() && !matches!(n.as_str(), "int" | "float" | "byte" | "bool" | "str" | "map" | "chan") {
+                return false;
+            }
+        }
+        let save = self.i;
+        self.next();
+        let mut ok = true;
+        loop {
+            if self.ty().is_err() {
+                ok = false;
+                break;
+            }
+            if !self.eat_sym(",") {
+                break;
+            }
+        }
+        ok = ok && self.eat_sym("]") && self.is_sym("(");
         self.i = save;
         ok
     }

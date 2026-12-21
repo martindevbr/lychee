@@ -255,7 +255,11 @@ db_select(db Db, q Query) []map[str]str             the rows that pass a query
 db_count(db Db, q Query) int                        how many rows db_select would return
 db_remove_rows(db Db, q Query) !int                 removes the rows of a query, returns how many
 db_json(rows []map[str]str) str                     a JSON array of objects; every value is a JSON string
+db_select_as[T](db Db, q Query) ![]T                the rows of a query as structs
+db_row_as[T](db Db, table str, id int) !?T          one row as a struct, or none
 ```
+
+`db_insert` and `db_update` also take a struct whose fields are int, float, bool, byte, str or ?str: each field becomes a row field, numbers and bools as their text, and a `none` field is left out. `db_select_as` and `db_row_as` read rows back by field name, numbers and bools from their text; a field the row lacks is zero, and text that is not a number fails with the field's name. Other field types are a compile error; store a list as `json_encode(list)` in a str field.
 
 Tables need no declaration: a table exists once a row is inserted, and a query on a table without rows returns an empty list. Rows of one table may have different fields, and a missing field reads as `""`. Ids are never given twice in a table, even after a removal. An `"id"` in the row given to `db_insert` or in the changes of `db_update` is ignored. Table and field names must be non-empty, at most 200 bytes and free of zero bytes. Call `db_index` at start-up for the fields that queries test; it does nothing when the index exists.
 

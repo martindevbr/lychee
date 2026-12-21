@@ -1175,6 +1175,20 @@ fn px_primary(p PxParser) !PxExpr {
 		append(lam.types, none)
 		return px_lambda_body(p, lam, t)?
 	}
+	if k == TK_IDENT && px_is_sym(p, "[") && px_generic_call_ahead(p) {
+		px_next(p)
+		targs := make([]PxType, 0)
+		while true {
+			append(targs, px_type(p)?)
+			if !px_eat_sym(p, ",") { break }
+		}
+		px_expect_sym(p, "]")?
+		px_expect_sym(p, "(")?
+		c := px_args(p)?
+		c.name = t.text
+		c.targs = targs
+		return px_node(p, t, ExCall(c))
+	}
 	if k == TK_IDENT && px_is_sym(p, "[") && !p.no_struct && px_upper(t.text) && px_generic_literal_ahead(p) {
 		px_next(p)
 		targs := make([]PxType, 0)
@@ -1247,6 +1261,28 @@ fn px_generic_literal_ahead(p PxParser) bool {
 		if !px_eat_sym(p, ",") { break }
 	}
 	ok = ok && px_eat_sym(p, "]") && px_is_sym(p, "{")
+	p.i = save
+	if len(p.pending) > npend { p.pending = p.pending[0..npend] }
+	return ok
+}
+
+// After a name, at `[`: true when brackets of types are followed by `(`, as in
+// `json_decode[User](text)`. A lowercase name other than a builtin type starts an index.
+fn px_generic_call_ahead(p PxParser) bool {
+	n := px_peek_at(p, 1)
+	if n.kind == TK_IDENT && n.text[0] >= 'a' && n.text[0] <= 'z' && !contains(["int", "float", "byte", "bool", "str", "map", "chan"], n.text) { return false }
+	save := p.i
+	npend := len(p.pending)
+	px_next(p)
+	ok := true
+	while true {
+		px_type(p) catch e {
+			ok = false
+			break
+		}
+		if !px_eat_sym(p, ",") { break }
+	}
+	ok = ok && px_eat_sym(p, "]") && px_is_sym(p, "(")
 	p.i = save
 	if len(p.pending) > npend { p.pending = p.pending[0..npend] }
 	return ok

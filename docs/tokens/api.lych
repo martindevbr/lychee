@@ -1,0 +1,53 @@
+import "std/http"
+import "std/json"
+
+struct User {
+	login str
+}
+
+struct Label {
+	name str
+}
+
+struct Milestone {
+	title str
+}
+
+struct Issue {
+	number int
+	title str
+	user User
+	labels []Label
+	comments int
+	milestone ?Milestone
+}
+
+struct NewIssue {
+	title str
+	labels []str
+}
+
+fn main() ! {
+	url := "http://localhost:8080/repos/acme/app/issues"
+	r := http_get(url)?
+	if r.status != 200 { fail "status ${r.status}" }
+	issues := json_decode[[]Issue](r.body)?
+	per_label := make(map[str]int)
+	comments := make(map[str]int)
+	for it in issues {
+		for l in it.labels { per_label[l.name] = (per_label[l.name] or 0) + 1 }
+		comments[it.user.login] = (comments[it.user.login] or 0) + it.comments
+		if m := it.milestone {
+			if m.title == "v1" { println("v1: ${it.title}") }
+		}
+	}
+	println(per_label)
+	users := keys(comments)
+	sort(users, (a, b) => comments[a] > comments[b])
+	println(users[..min(3, len(users))])
+	body := json_encode(NewIssue{title: "Crash on start", labels: ["bug"]})
+	r = http_post(url, "application/json", body)?
+	if r.status != 201 { fail "status ${r.status}" }
+	created := json_decode[Issue](r.body)?
+	println("created #${created.number}")
+}

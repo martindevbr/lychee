@@ -2,6 +2,62 @@
 
 The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `lychee spec`. This long form is printed by `lychee spec full`.
 
+## Typed JSON, forms and database rows (after 0.10)
+
+`import "std/json"` converts any value to JSON text and back, with no code written for it:
+
+```
+json_encode(v T) str
+json_decode[T](text str) !T
+form_decode[T](text str) !T          form or query text: name=Ann&age=31
+```
+
+```
+struct Issue {
+	number int
+	title str
+	labels []Label
+	milestone ?Milestone
+}
+
+issues := json_decode[[]Issue](r.body)?
+var first Issue = json_decode(text)?      // the type may come from where the value goes
+r = http_post(url, "application/json", json_encode(NewIssue{title: "Crash", labels: ["bug"]}))?
+```
+
+| Lychee | JSON |
+|---|---|
+| int, byte, float | number; floats are written with the fewest digits that read back exactly, NaN and infinities as null |
+| bool, str | true/false, string with escapes; `\u` escapes and surrogate pairs are read |
+| `[]T` | array (`[]byte` too) |
+| `map[str]V`, `map[int]V` | object; int keys are written as decimal text |
+| `?T` | null when none; reading accepts null or a missing key |
+| struct | object with the fields in order; keys match field names exactly |
+| enum | `"Variant"`, `{"Variant": value}`, `{"Variant": [a, b]}` |
+| `Json` | itself, for parts whose shape is not known |
+
+Reading skips keys the struct does not have and fails on a missing field whose type is not optional, on a value of the wrong kind, on an int outside 64 bits and on text after the value. The message names the field path: `field "items[2].price": expected float, found string`, `field "user.login": missing`, `json: expected ',' or '}' at position 41`. Generic types work (`json_decode[Page[User]](t)`), and so do recursive ones. Types that JSON cannot hold (functions, channels) are a compile error that names the field.
+
+`form_decode` reads `name=value&...` text (`req.body` of a form, or `req.query`) into a struct: values are URL-decoded, numbers and bools are read from the text (`on`, `1`, `yes` and `true` are true), and fields left out are zero, so an unchecked checkbox is false.
+
+**Type arguments in calls.** Any generic function may be called with its type arguments written: `json_decode[User](t)`, `empty[int]()`. They must all be given. A call whose result type is not fixed by its arguments takes it from where its value goes: a declared variable, a `return`, an argument of a known type, `append`, an assignment.
+
+**Database rows.** `db_insert` and `db_update` take a struct as well as a `map[str]str`; `db_select_as[T](db, q) ![]T` and `db_row_as[T](db, table, id) !?T` read rows as structs. Fields are matched by name, numbers and bools are read from their text, and fields the row lacks are zero. Only structs of int, float, bool, byte, str and ?str fields can be rows; for a list, store `json_encode(list)` in a str field.
+
+```
+struct Note {
+	id int
+	title str
+	stars int
+}
+
+id := db_insert(db, "notes", Note{title: "hi", stars: 3})?
+notes := db_select_as[Note](db, Query{table: "notes", desc: true})?
+if n := db_row_as[Note](db, "notes", id)? { println(n.stars) }
+```
+
+`?` also applies to a fallible call that returns an optional, as above.
+
 ## HTTP client, other programs and cryptography
 
 ### HTTP client
@@ -287,6 +343,7 @@ json_parse(text str) !Json    errors name the position
 json_text(j Json) str         compact text
 json_get(j Json, key str) ?Json
 json_quote(s str) str         a string as a JSON literal
+json_encode(v T) str    json_decode[T](text str) !T    form_decode[T](text str) !T    typed, see the first section
 ```
 
 A program may define a function with the same name as a library function. Its own code then calls its version, and the library keeps using the original.
@@ -564,9 +621,10 @@ db_prefix(db Db, prefix str, limit int) []DbItem        struct DbItem { key str,
 db_begin(db Db)    db_commit(db Db) !    db_rollback(db Db)     group changes; they nest, the outer commit writes
 
 db_fields(pairs []str) map[str]str                  db_fields(["title", t, "user", u])
-db_insert(db Db, table str, row map[str]str) !int   returns the new id (1, 2, 3...) and sets row["id"]
+db_insert(db Db, table str, row T) !int   row: map[str]str or a struct; returns the new id (1, 2, 3...) and sets row["id"]
 db_row(db Db, table str, id int) ?map[str]str
-db_update(db Db, table str, id int, changes map[str]str) !bool    false when there is no such row
+db_update(db Db, table str, id int, changes T) !bool    map or struct; false when there is no such row
+db_select_as[T](db Db, q Query) ![]T    db_row_as[T](db Db, table str, id int) !?T    rows as structs
 db_remove(db Db, table str, id int) !bool
 db_index(db Db, table str, field str) !             call at start for the fields that queries test
 db_select(db Db, q Query) []map[str]str
