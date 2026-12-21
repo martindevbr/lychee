@@ -1,0 +1,25 @@
+// Uses csv_a.lych through an alias: its names do not reach the files that import this one.
+
+import "csv_a.lych" as csv
+
+struct _Totals {
+	nums int
+	texts int
+}
+
+fn report(line str) str {
+	t := _Totals{}
+	r := csv.parse(line)
+	for c in r.cells {
+		match c {
+			csv.Num(n) { t.nums += 1 }
+			Text(s) { t.texts += 1 }
+			Empty { }
+		}
+	}
+	return "${t.nums} numbers, ${t.texts} texts, ${r.width()} cells"
+}
+
+fn row_of(line str) csv.Row {
+	return csv.parse(line)
+}

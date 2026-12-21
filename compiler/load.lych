@@ -8,6 +8,7 @@
 // the `__` intrinsics and globals.
 
 import "std/fs"
+import "std/hash"
 import "check.lych"
 
 const LD_BUILD = 0
@@ -25,6 +26,30 @@ struct PxLoader {
 	// directory of the standard library files
 	std_dir str
 	diags []PxDiag
+	// per file: its imports of user files
+	links [][]PxLink
+	// file index of every user file loaded, by its key
+	user_ids map[str]int
+	pkg PxPkg
+}
+
+// Packages, following src/pkg.rs: the project of the main file, read at the first package
+// import, and the cache.
+struct PxPkg {
+	// directory of the main file, where the search for lychee.mod starts
+	main_dir str
+	read bool
+	found bool
+	req_paths []str
+	req_versions []str
+	lock_paths []str
+	lock_versions []str
+	lock_commits []str
+	lock_hashes []str
+	// packages whose hash was checked
+	verified []str
+	// the cache directory, or "" for the one of the environment
+	cache str
 }
 
 struct PxLoaded {
@@ -48,6 +73,7 @@ fn ld_add(l PxLoader, name str, src str, trusted bool, dir str) bool {
 	append(prog.trusted, trusted)
 	r := px_parse(src, name)
 	append(prog.parses, r)
+	while len(l.links) <= file { append(l.links, make([]PxLink, 0)) }
 	if len(r.diags) > 0 {
 		l.diags = r.diags
 		return false
@@ -55,9 +81,19 @@ fn ld_add(l PxLoader, name str, src str, trusted bool, dir str) bool {
 	has_global := false
 	for it in r.unit.items {
 		match it.k {
-			ItImport(path) {
+			ItImport(path, alias) {
 				pos := px_pos(r.ids.lines[it.id], r.ids.cols[it.id])
-				if !ld_import(l, px_unescape(path), name, pos, dir) { return false }
+				if alias != "" {
+					for o in l.links[file] {
+						if o.alias == alias {
+							ld_diag(l, name, pos, "E015", "the name '${alias}' is used for two imports", "give each import its own name after `as`")
+							return false
+						}
+					}
+				}
+				g := ld_import(l, px_unescape(path), name, pos, dir, alias != "")
+				if g == -2 { return false }
+				if g >= 0 { append(l.links[file], PxLink{file: g, path: px_unescape(path), alias: alias}) }
 			}
 			ItGlobal(n, t) { has_global = true }
 			else { }
@@ -182,41 +218,384 @@ fn ld_key(p str) str {
 	return join(out, "/")
 }
 
-fn ld_import(l PxLoader, path str, from str, pos int, dir str) bool {
+// Loads an import unless it is loaded already: the file index of a user file, -1 for a
+// standard module, -2 after an error (then in l.diags).
+fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int {
 	key := path
 	while ends_with(key, ".lych") { key = key[..len(key) - 4] }
 	mods := ld_std_modules()
 	// Modules imported by other standard modules and not listed; std/tls has one file per target.
 	if contains(mods, key) || key == "std/http_client" || key == "std/x509" || key == "std/tls" {
+		if aliased {
+			ld_diag(l, from, pos, "E002", "a standard module cannot be imported with `as`", "write `import \"${key}\"`; standard names are visible in every file")
+			return -2
+		}
 		if !contains(l.seen, key) {
 			append(l.seen, key)
 			file := key[4..]
 			if key == "std/tls" { file = "tls_windows" }
 			src := read_file("${l.std_dir}/${file}.lych") catch e {
 				ld_diag(l, from, pos, "E002", "cannot read the standard module '${key}' from ${l.std_dir}", "run from the repository root")
-				return false
+				return -2
 			}
-			return ld_add(l, key, src, true, "")
+			if !ld_add(l, key, src, true, "") { return -2 }
 		}
-		return true
+		return -1
 	}
 	if starts_with(key, "std/") {
 		ld_diag(l, from, pos, "E002", "unknown standard module '${path}'", "available: ${join(mods, ", ")}")
-		return false
+		return -2
 	}
 	// A forward slash between the directory and the path works on both systems.
 	full := path
-	if dir != "" && !ld_absolute(path) { full = "${dir}/${path}" }
+	if ld_is_package(path) {
+		full = ld_package_file(l, path, from, pos)
+		if full == "" { return -2 }
+	} else if dir != "" && !ld_absolute(path) {
+		full = "${dir}/${path}"
+	}
 	base := full[len(ld_dir(full))..]
 	if find(base, ".") <= 0 { full = "${full}.lych" }
 	id := ld_key(full)
-	if contains(l.seen, id) { return true }
+	if has(l.user_ids, id) { return l.user_ids[id] }
 	append(l.seen, id)
 	src := read_file(full) catch e {
 		ld_diag(l, from, pos, "E002", "cannot read '${full}'", "import paths are relative to the importing file")
-		return false
+		return -2
 	}
-	return ld_add(l, replace(full, "\\", "/"), src, false, ld_dir(full))
+	file := len(l.prog.files)
+	l.user_ids[id] = file
+	if !ld_add(l, replace(full, "\\", "/"), src, false, ld_dir(full)) { return -2 }
+	return file
+}
+
+// ---- the names each file sees, following src/scope.rs ----
+
+fn ld_user(l PxLoader, f int) bool {
+	return f < len(l.prog.trusted) && !l.prog.trusted[f]
+}
+
+
+fn ld_note_def(files_of map[str][]int, n str, f int) {
+	w := px_written(n)
+	if !has(files_of, w) { files_of[w] = make([]int, 0) }
+	if !contains(files_of[w], f) { append(files_of[w], f) }
+}
+
+// The internal name of a definition in file f: name@f when several user files define it,
+// except in the main file.
+fn ld_rename(files_of map[str][]int, n str, f int) str {
+	if f != 2 && len(files_of[px_written(n)]) > 1 { return "${n}@${f}" }
+	return n
+}
+
+struct LdOwn {
+	ws []str
+	ns []str
+	has map[str]bool
+}
+
+fn ld_own_add(l PxLoader, own []LdOwn, n str, f int) {
+	w := px_written(n)
+	o := own[f]
+	append(o.ws, w)
+	append(o.ns, n)
+	o.has[w] = true
+	homes := l.prog.homes
+	if !has(homes, w) { homes[w] = make([]PxHome, 0) }
+	append(homes[w], PxHome{file: f, name: n})
+}
+
+fn ld_put(m map[str][]str, w str, n str) bool {
+	if !has(m, w) { m[w] = make([]str, 0) }
+	if contains(m[w], n) { return false }
+	append(m[w], n)
+	return true
+}
+
+// Gives clashing definitions their internal names and fills the scopes, exports and homes
+// of the program.
+fn ld_finish(l PxLoader) {
+	prog := l.prog
+	nfiles := len(prog.files)
+	while len(l.links) < nfiles { append(l.links, make([]PxLink, 0)) }
+	files_of := make(map[str][]int)
+	for f in prog.funcs {
+		if !f.is_test && ld_user(l, f.file) { ld_note_def(files_of, f.name, f.file) }
+	}
+	for s in prog.structs {
+		if ld_user(l, s.file) { ld_note_def(files_of, s.name, s.file) }
+	}
+	for e in prog.enums {
+		if ld_user(l, e.file) {
+			ld_note_def(files_of, e.name, e.file)
+			for v in e.variants { ld_note_def(files_of, v, e.file) }
+		}
+	}
+	for i, n in prog.const_names {
+		if ld_user(l, prog.const_files[i]) { ld_note_def(files_of, n, prog.const_files[i]) }
+	}
+	own := make([]LdOwn, 0)
+	for k in 0..nfiles { append(own, LdOwn{ws: make([]str, 0), ns: make([]str, 0), has: make(map[str]bool)}) }
+	for f in prog.funcs {
+		if f.is_test || !ld_user(l, f.file) { continue }
+		f.name = ld_rename(files_of, f.name, f.file)
+		ld_own_add(l, own, f.name, f.file)
+	}
+	for s in prog.structs {
+		if ld_user(l, s.file) {
+			s.name = ld_rename(files_of, s.name, s.file)
+			ld_own_add(l, own, s.name, s.file)
+		}
+	}
+	for e in prog.enums {
+		if ld_user(l, e.file) {
+			e.name = ld_rename(files_of, e.name, e.file)
+			ld_own_add(l, own, e.name, e.file)
+			for k in 0..len(e.variants) {
+				e.variants[k] = ld_rename(files_of, e.variants[k], e.file)
+				ld_own_add(l, own, e.variants[k], e.file)
+			}
+		}
+	}
+	for i in 0..len(prog.const_names) {
+		f := prog.const_files[i]
+		if ld_user(l, f) {
+			prog.const_names[i] = ld_rename(files_of, prog.const_names[i], f)
+			ld_own_add(l, own, prog.const_names[i], f)
+		}
+	}
+	// Exports grow until they stop changing, which also settles import cycles.
+	exports := prog.exports
+	for f in 0..nfiles {
+		m := make(map[str][]str)
+		for k, w in own[f].ws {
+			if !starts_with(w, "_") { ld_put(m, w, own[f].ns[k]) }
+		}
+		append(exports, m)
+	}
+	while true {
+		changed := false
+		for f in 0..nfiles {
+			for lk in l.links[f] {
+				g := lk.file
+				if lk.alias != "" || g == f || !ld_user(l, g) { continue }
+				ws := make([]str, 0)
+				ns := make([]str, 0)
+				eg := exports[g]
+				for w, vs in eg {
+					for n in vs {
+						append(ws, w)
+						append(ns, n)
+					}
+				}
+				for k, w in ws {
+					// A file's own name hides an imported one.
+					if has(own[f].has, w) { continue }
+					if ld_put(exports[f], w, ns[k]) { changed = true }
+				}
+			}
+		}
+		if !changed { break }
+	}
+	for f in 0..nfiles {
+		sc := PxScope{user: ld_user(l, f), names: make(map[str][]str), aliases: make(map[str]int), links: make([]PxLink, 0)}
+		append(prog.scopes, sc)
+		if !sc.user { continue }
+		for k, w in own[f].ws { sc.names[w] = [own[f].ns[k]] }
+		for lk in l.links[f] {
+			append(sc.links, lk)
+			if lk.alias != "" {
+				sc.aliases[lk.alias] = lk.file
+				continue
+			}
+			if !ld_user(l, lk.file) { continue }
+			el := exports[lk.file]
+			for w, vs in el {
+				if has(own[f].has, w) { continue }
+				if !has(sc.names, w) { sc.names[w] = make([]str, 0) }
+				for n in vs {
+					if !contains(sc.names[w], n) { append(sc.names[w], n) }
+				}
+			}
+		}
+	}
+}
+
+// ---- packages, following src/pkg.rs ----
+
+// True for an import of a package: its first part is a host name, as in github.com/user/repo.
+fn ld_is_package(path str) bool {
+	parts := split(path, "/")
+	first := parts[0]
+	return contains(first, ".") && !starts_with(first, ".") && !ends_with(first, ".lych") && len(parts) > 1 && parts[1] != ""
+}
+
+// The words of a line, split at spaces and tabs.
+fn ld_words(line str) []str {
+	out := make([]str, 0)
+	for w in split(replace(trim(line), "\t", " "), " ") {
+		if w != "" { append(out, w) }
+	}
+	return out
+}
+
+// The directory above, for a path that may be relative.
+fn ld_parent(d str) str {
+	if d == "" || d == "." { return ".." }
+	if d == ".." || ends_with(d, "/..") { return "${d}/.." }
+	return ld_dir(d)
+}
+
+fn ld_join(d str, name str) str {
+	if d == "" { return name }
+	return "${d}/${name}"
+}
+
+fn ld_cache_dir() str {
+	c := env("LYCHEE_PKG") or ""
+	if c != "" { return c }
+	la := env("LOCALAPPDATA") or ""
+	if la != "" { return "${la}/lychee/pkg" }
+	home := env("HOME") or (env("USERPROFILE") or ".")
+	return "${home}/.lychee/pkg"
+}
+
+fn ld_pkg_dir(cache str, path str, commit str) str {
+	return "${cache}/${path}@${commit}"
+}
+
+// Reads lychee.mod and lychee.lock of the project above the main file; "" or an error.
+fn ld_read_project(l PxLoader) str {
+	pk := l.pkg
+	pk.read = true
+	d := pk.main_dir
+	root := ""
+	for k in 0..40 {
+		if file_exists(ld_join(d, "lychee.mod")) {
+			root = d
+			pk.found = true
+			break
+		}
+		d = ld_parent(d)
+	}
+	if !pk.found { return "" }
+	text := read_file(ld_join(root, "lychee.mod")) catch e { return "cannot read lychee.mod: ${e}" }
+	for n, line in split(replace(text, "\r", ""), "\n") {
+		t := trim(line)
+		if t == "" || starts_with(t, "//") { continue }
+		w := ld_words(t)
+		if len(w) == 2 && (w[0] == "name" || w[0] == "version" || w[0] == "lychee") { continue }
+		if w[0] == "require" && (len(w) == 3 || (len(w) == 5 && w[3] == "from")) {
+			append(pk.req_paths, w[1])
+			append(pk.req_versions, w[2])
+			continue
+		}
+		pk.found = false
+		pk.read = false
+		return "lychee.mod: line ${n + 1}: expected `name x`, `version x`, `lychee x` or `require path version [from source]`"
+	}
+	lock := read_file(ld_join(root, "lychee.lock")) or ""
+	for n, line in split(replace(lock, "\r", ""), "\n") {
+		t := trim(line)
+		if t == "" || starts_with(t, "//") { continue }
+		w := ld_words(t)
+		if len(w) != 4 && !(len(w) == 6 && w[4] == "from") {
+			pk.found = false
+			pk.read = false
+			return "lychee.lock: line ${n + 1}: expected `path version commit hash [from url]`"
+		}
+		append(pk.lock_paths, w[0])
+		append(pk.lock_versions, w[1])
+		append(pk.lock_commits, w[2])
+		append(pk.lock_hashes, w[3])
+	}
+	return ""
+}
+
+// The files under dir, `.git` left out, as paths relative to it.
+fn ld_files_under(dir str, rel str, out []str) {
+	names := list_dir(dir) catch e { return }
+	for n in names {
+		if n == ".git" { continue }
+		r := n
+		if rel != "" { r = "${rel}/${n}" }
+		// Listing a file fails.
+		sub := list_dir("${dir}/${n}") catch e {
+			append(out, r)
+			continue
+		}
+		ld_files_under("${dir}/${n}", r, out)
+	}
+}
+
+// sha256-<hex> of the files under dir: for each in path order, its path, a line break, its
+// length in bytes, a line break and its bytes. "" when a file cannot be read.
+fn ld_hash_dir(dir str) str {
+	files := make([]str, 0)
+	ld_files_under(dir, "", files)
+	sort_strs(files)
+	parts := make([]str, 0)
+	for f in files {
+		c := read_file("${dir}/${f}") catch e { return "" }
+		append(parts, "${f}\n${len(c)}\n")
+		append(parts, c)
+	}
+	return "sha256-${sha256_hex(join(parts, ""))}"
+}
+
+fn ld_pkg_fail(l PxLoader, from str, pos int, msg str, fix str) str {
+	ld_diag(l, from, pos, "E002", msg, fix)
+	return ""
+}
+
+// The file of a package import, from the cache, checked against lychee.lock; "" after an error.
+fn ld_package_file(l PxLoader, path str, from str, pos int) str {
+	pk := l.pkg
+	if !pk.read {
+		err := ld_read_project(l)
+		if err != "" { return ld_pkg_fail(l, from, pos, err, "fix lychee.mod") }
+	}
+	parts := split(path, "/")
+	module := join(parts[..min(3, len(parts))], "/")
+	if !pk.found { return ld_pkg_fail(l, from, pos, "package '${path}' needs a lychee.mod in the project's directory", "run `lychee add ${module}@<version>` there") }
+	// The packages of the project and the ones they need, which only the lock lists.
+	req := -1
+	for k, p in pk.req_paths {
+		if (path == p || starts_with(path, "${p}/")) && (req < 0 || len(p) > len(pk.req_paths[req])) { req = k }
+	}
+	lk := -1
+	for k, p in pk.lock_paths {
+		if (path == p || starts_with(path, "${p}/")) && (lk < 0 || len(p) > len(pk.lock_paths[lk])) { lk = k }
+	}
+	if req < 0 && lk < 0 { return ld_pkg_fail(l, from, pos, "package '${path}' is not in lychee.mod", "run `lychee add ${module}@<version>`") }
+	if req >= 0 && (lk < 0 || len(pk.lock_paths[lk]) < len(pk.req_paths[req])) {
+		lk = -1
+		for k, p in pk.lock_paths {
+			if p == pk.req_paths[req] && lk < 0 { lk = k }
+		}
+		if lk < 0 { return ld_pkg_fail(l, from, pos, "package '${pk.req_paths[req]}' is not in lychee.lock", "run `lychee get`") }
+	}
+	lpath := pk.lock_paths[lk]
+	lver := pk.lock_versions[lk]
+	for k, p in pk.req_paths {
+		if p == lpath && pk.req_versions[k] != lver { return ld_pkg_fail(l, from, pos, "lychee.lock has ${lpath} ${lver} but lychee.mod asks for ${pk.req_versions[k]}", "run `lychee get`") }
+	}
+	cache := pk.cache
+	if cache == "" { cache = ld_cache_dir() }
+	dir := ld_pkg_dir(cache, lpath, pk.lock_commits[lk])
+	listing := list_dir(dir) catch e { return ld_pkg_fail(l, from, pos, "package '${lpath}' ${lver} is not downloaded", "run `lychee get`") }
+	if !contains(pk.verified, lpath) {
+		if ld_hash_dir(dir) != pk.lock_hashes[lk] { return ld_pkg_fail(l, from, pos, "package '${lpath}' ${lver} in the cache does not match lychee.lock", "run `lychee get` to download it again") }
+		append(pk.verified, lpath)
+	}
+	name := path[len(lpath)..]
+	while starts_with(name, "/") { name = name[1..] }
+	if name == "" { name = "lib.lych" }
+	if find(name[len(ld_dir(name))..], ".") <= 0 { name = "${name}.lych" }
+	file := "${dir}/${name}"
+	if !file_exists(file) { return ld_pkg_fail(l, from, pos, "package '${lpath}' ${lver} has no file '${name}'", "the path after the package names a file in its repository") }
+	return file
 }
 
 fn ld_escape_source(s str) str {
@@ -265,8 +644,8 @@ fn ld_entry_main(l PxLoader, mode int) str {
 
 // The loader with the prelude and the operating system layer added.
 fn ld_start(std_dir str) PxLoader {
-	prog := PxProgram{funcs: make([]PxPFunc, 0), structs: make([]PxPStruct, 0), enums: make([]PxPEnum, 0), const_names: make([]str, 0), const_vals: make([]PxExpr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]PxType, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]PxParsed, 0)}
-	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, diags: make([]PxDiag, 0)}
+	prog := PxProgram{funcs: make([]PxPFunc, 0), structs: make([]PxPStruct, 0), enums: make([]PxPEnum, 0), const_names: make([]str, 0), const_vals: make([]PxExpr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]PxType, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]PxParsed, 0), scopes: make([]PxScope, 0), exports: make([]map[str][]str, 0), homes: make(map[str][]PxHome)}
+	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, diags: make([]PxDiag, 0), links: make([][]PxLink, 0), user_ids: make(map[str]int), pkg: PxPkg{req_paths: make([]str, 0), req_versions: make([]str, 0), lock_paths: make([]str, 0), lock_versions: make([]str, 0), lock_commits: make([]str, 0), lock_hashes: make([]str, 0), verified: make([]str, 0)}}
 	for name in ["prelude", "os_windows"] {
 		src := read_file("${std_dir}/${name}.lych") catch e {
 			ld_diag(l, "std/${name}", px_pos(1, 1), "E002", "cannot read ${std_dir}/${name}.lych", "run from the repository root")
@@ -300,9 +679,20 @@ fn px_load_source(path str, src str, mode int, std_dir str) PxLoaded {
 	return ld_main(l, path, src, mode)
 }
 
+// Loads a program whose main file has the given text, with packages from the cache directory
+// given, as px_load_source does.
+fn px_load_source_in(path str, src str, mode int, std_dir str, cache str) PxLoaded {
+	l := ld_start(std_dir)
+	l.pkg.cache = cache
+	if len(l.diags) > 0 { return PxLoaded{prog: l.prog, diags: l.diags} }
+	return ld_main(l, path, src, mode)
+}
+
 fn ld_main(l PxLoader, path str, src str, mode int) PxLoaded {
 	prog := l.prog
+	l.pkg.main_dir = ld_dir(path)
 	if !ld_add(l, replace(path, "\\", "/"), src, false, ld_dir(path)) { return PxLoaded{prog: prog, diags: l.diags} }
+	ld_finish(l)
 	entry := ld_entry(l, mode)
 	if entry == "" { return PxLoaded{prog: prog, diags: l.diags} }
 	if !ld_add(l, "<entry>", entry, true, "") { return PxLoaded{prog: prog, diags: l.diags} }

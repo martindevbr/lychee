@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import unquote
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HERE = os.path.join(ROOT, "tests", "lsp")
@@ -142,6 +143,8 @@ def labels(result):
 
 def main():
     exe = sys.argv[1] if len(sys.argv) > 1 else default_exe()
+    # Packages of the fixture project tests/pkgproj come from its own cache.
+    os.environ["LYCHEE_PKG"] = os.path.join(ROOT, "tests", "pkgproj", "cache")
     c = Client(exe)
     init = c.request("initialize", {"processId": None, "rootUri": uri(ROOT), "capabilities": {}})
     caps = init["capabilities"]
@@ -320,6 +323,88 @@ fn lits() int {
     names = [s["name"] for s in c.request("textDocument/documentSymbol", {"textDocument": doc})]
     check(names == ["LIMIT", "Item", "Shape", "total", "area", "main", "Box", "pick", "lits"], "no instances or lifted literals in the symbols: %s" % names)
     change(base)
+
+    # Imports with `as` and private names.
+    al_path = os.path.join(HERE, "aliases.lych")
+    atext = open(al_path, encoding="utf-8").read().replace("\r\n", "\n")
+    au = uri(al_path)
+    adoc = {"uri": au}
+    c.notify("textDocument/didOpen", {"textDocument": {"uri": au, "languageId": "lychee", "version": 1, "text": atext}})
+    diags, _ = c.wait_diags(au)
+    check(diags == [], "a file with aliases has no diagnostics: %s" % [d["message"] for d in diags])
+
+    def ahover(needle, offset=0, nth=0):
+        r = c.request("textDocument/hover", {"textDocument": adoc, "position": at(atext, needle, offset, nth)})
+        return r["contents"]["value"] if r else ""
+
+    def adef(needle, offset=0, nth=0):
+        return c.request("textDocument/definition", {"textDocument": adoc, "position": at(atext, needle, offset, nth)})
+
+    csv_a = open(os.path.join(ROOT, "tests", "modules", "csv_a.lych"), encoding="utf-8").read().replace("\r\n", "\n")
+    h = ahover("a.parse", 2)
+    check("fn parse(line str) Row" in h and "@" not in h, "hover on a name through an alias: %r" % h)
+    check("struct Row" in ahover("a.Row) int", 2), "hover on a type through an alias")
+    check("fn parse" in ahover("a.parse"), "hover on an alias lists the module")
+    d = adef("a.parse", 2)
+    check(d and d["uri"].endswith("csv_a.lych") and d["range"]["start"] == at(csv_a, "parse(line"), "definition through an alias")
+    d = adef("a.parse")
+    check(d and d["uri"].endswith("csv_a.lych") and d["range"]["start"]["line"] == 0, "definition of an alias opens the file")
+    d = adef("Num(n)")
+    check(d and d["uri"].endswith("csv_a.lych") and d["range"]["start"] == at(csv_a, "Num(int)"), "definition of a qualified match arm")
+    d = adef("Text(s)")
+    check(d and d["uri"].endswith("csv_a.lych") and d["range"]["start"] == at(csv_a, "Text(str)"), "an arm is the variant of the subject's enum, not a plain import's")
+    h = ahover("a.first[", 2)
+    check("fn first(xs []T) ?T" in h, "hover on a generic function through an alias with type arguments: %r" % h)
+    d = adef("a.first[", 2)
+    check(d and d["uri"].endswith("csv_a.lych") and d["range"]["start"] == at(csv_a, "first[T]"), "definition of a generic function through an alias with type arguments")
+    check("enum Cell" in ahover("a.Cell](", 2), "hover on a type argument through an alias")
+    d = adef("parse(\"p,q\")")
+    check(d and d["uri"].endswith("csv_b.lych"), "definition of a plain import's name")
+    d = adef("width()")
+    check(d and d["uri"].endswith("csv_a.lych"), "definition of a method found in the receiver's file")
+    refs = c.request("textDocument/references", {"textDocument": adoc, "position": at(atext, "_helper(r"), "context": {"includeDeclaration": True}})
+    check(len(refs) == 2, "references of a private function: %d" % len(refs))
+    r = c.request("textDocument/rename", {"textDocument": adoc, "position": at(atext, "a.parse", 2), "newName": "read"})
+    ch = (r or {}).get("changes", {})
+    alias_edits = ch.get(au, [])
+    check(any(e["range"]["start"] == at(atext, "a.parse", 2) for e in alias_edits) and any(u.endswith("csv_a.lych") for u in ch), "rename through an alias edits both files")
+    r = c.request("textDocument/rename", {"textDocument": adoc, "position": at(atext, "width()"), "newName": "_width"})
+    check("error" in r, "a name used in other files cannot become private")
+
+    def acomplete(new_text, needle, offset):
+        nonlocal atext
+        atext = new_text
+        c.notify("textDocument/didChange", {"textDocument": {"uri": au, "version": 2}, "contentChanges": [{"text": atext}]})
+        c.wait_diags(au)
+        return labels(c.request("textDocument/completion", {"textDocument": adoc, "position": at(atext, needle, offset)}))
+
+    abase = atext
+    comp = acomplete(abase.replace("\tk := a.SEP", "\tk := a.\n\tj := a.SEP"), "k := a.", 7)
+    check("parse" in comp and "Row" in comp and "Num" in comp and "SEP" in comp and "first" in comp, "completion after an alias lists its public names")
+    check("_clean" not in comp and "_cell" not in comp and "count_parts" not in comp, "private names and other files' names are left out")
+    comp = acomplete(abase.replace("\tk := a.SEP", "\tk := r.\n\tj := a.SEP"), "k := r.", 7)
+    check("width" in comp and "cells" in comp, "method completion finds functions of the receiver's file")
+    comp = acomplete(abase.replace("\tk := a.SEP", "\tk := co\n\tj := a.SEP"), "k := co", 7)
+    check("count_parts" in comp and "_helper" in comp and "a" in comp, "plain completion: imported names, own private names and aliases")
+    check("_clean" not in comp and "width" not in comp, "plain completion leaves out others' private names and names behind an alias")
+    c.notify("textDocument/didClose", {"textDocument": {"uri": au}})
+
+    # A document of a project with packages; it exists only in the editor.
+    pu = uri(os.path.join(ROOT, "tests", "pkgproj", "editor.lych"))
+    pdoc = {"uri": pu}
+    ptext = 'import "example.com/acme/good" as good\n\nfn main() {\n\tprintln(good.greet("ana"))\n}\n'
+    c.notify("textDocument/didOpen", {"textDocument": {"uri": pu, "languageId": "lychee", "version": 1, "text": ptext}})
+    diags, _ = c.wait_diags(pu)
+    check(diags == [], "a package import has no diagnostics: %s" % [d["message"] for d in diags])
+    r = c.request("textDocument/hover", {"textDocument": pdoc, "position": at(ptext, "greet")})
+    check(r and "fn greet(name str) str" in r["contents"]["value"], "hover on a function of a package")
+    d = c.request("textDocument/definition", {"textDocument": pdoc, "position": at(ptext, "greet")})
+    check(d and "good@" in unquote(d["uri"]) and d["uri"].endswith("lib.lych"), "definition in a package opens its file in the cache")
+    d = c.request("textDocument/definition", {"textDocument": pdoc, "position": at(ptext, "example.com")})
+    check(d and "good@" in unquote(d["uri"]), "definition on a package import opens the package")
+    r = c.request("textDocument/hover", {"textDocument": pdoc, "position": at(ptext, "example.com")})
+    check(r and "fn greet" in r["contents"]["value"] and "_polite" not in r["contents"]["value"], "hover on a package import lists its public names")
+    c.notify("textDocument/didClose", {"textDocument": {"uri": pu}})
 
     # Editing an imported file updates the importer.
     lu = uri(lib_path)

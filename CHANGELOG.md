@@ -10,6 +10,15 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 - `lychee new <template> <dir>` starts a project from the `site`, `api`, `cli` or `worker` template. Each comes with tests, an `AGENTS.md` for coding agents and a `CLAUDE.md` that points to it.
 - `--json` diagnostics use `message` instead of `msg` and carry `edits`: the fix as text replacements when it is mechanical, the same as the quick fixes of the language server.
 - `llms.txt` at the repository root lists the documents a model should read.
+- Typed JSON: `json_decode[T]` and `json_encode` convert structs, lists, maps, optionals and enums, with errors that name the field. `form_decode[T]` reads form text into a struct. Floats print exactly.
+- Any generic call may give its type arguments: `f[T](...)`. `?` works on fallible calls that return optionals.
+- std/db: `db_insert` and `db_update` take a struct; `db_select_as[T]` and `db_row_as[T]` read rows as structs.
+- std/web: routes, cookies, signed sessions, CSRF checks, forms (`web_form[T]`), uploads, static files and security headers.
+- std/template escapes each value for its place in the HTML. std/crypto has scrypt, PBKDF2, `password_hash` and `password_check`.
+- std/http limits request size and header count, closes silent connections on Windows and refuses unsafe response headers.
+- Modules: names starting with `_` are private to their file, `import "x.lych" as x` gives names only as `x.name`, and a name defined in two imports is an error only where it is used.
+- Packages: `lychee add` pins a package from a git repository in `lychee.mod` and `lychee.lock`, `lychee get` downloads what the lock file pins, and `lychee summary` works on packages.
+- Structs and enum variants with more than 64 fields no longer leak.
 
 ## 0.10.0 (2026-12-20)
 

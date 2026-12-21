@@ -79,6 +79,8 @@ struct PxLexer {
 	err_col int
 	err_msg str
 	err_fix str
+	// Code written by the checker may name a definition by its internal name, `User@2`.
+	internal bool
 }
 
 struct PxLexOut {
@@ -99,6 +101,7 @@ fn px_lexer_new(src str, line int, col int, kws map[str]bool) PxLexer {
 // Lexes a whole file. On an error the token list is incomplete and diags holds one entry.
 fn px_lex(src str, file str) PxLexOut {
 	lx := px_lexer_new(src, 1, 1, px_keywords())
+	lx.internal = file == "<json>"
 	out := PxLexOut{toks: lx.toks, diags: make([]PxDiag, 0)}
 	px_lex_run(lx) catch e {
 		append(out.diags, PxDiag{file: file, line: lx.err_line, col: lx.err_col, code: "E001", msg: lx.err_msg, fix: lx.err_fix})
@@ -237,7 +240,7 @@ fn px_lex_run(lx PxLexer) ! {
 		}
 		if px_is_ident_start(c) {
 			start := lx.i
-			while lx.i < n && (px_is_ident_start(src[lx.i]) || px_is_digit(src[lx.i])) { lx.i += 1 }
+			while lx.i < n && (px_is_ident_start(src[lx.i]) || px_is_digit(src[lx.i]) || (lx.internal && src[lx.i] == '@' && lx.i + 1 < n && px_is_digit(src[lx.i + 1]))) { lx.i += 1 }
 			lx.col += lx.i - start
 			word := src[start..lx.i]
 			kind := TK_IDENT

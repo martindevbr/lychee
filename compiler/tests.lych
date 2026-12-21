@@ -119,7 +119,7 @@ test "a function of the file keeps its method-call name" {
 
 test "function types and calls through fields" {
 	src := "struct Counter {\n\tstep fn(int) -> int\n\tcheck fn(str) !int\n\tdone fn()\n}\n\nfn pick(name str) fn(int) int {\n\treturn double\n}\n\nfn own(c Counter) int {\n\treturn 1\n}\n\nfn g(c Counter, r Route, xs []int) {\n\tc.total = c.step(c.total)\n\tr.handler(\"ana\")\n\tn := xs.len() + c.own() + xs.size()\n\tm := routes[0].handler(\"x\")\n\ts := \"\\x41\\x7e\"\n}\n"
-	want := "struct Counter {\n\tstep fn(int) int\n\tcheck fn(str) !int\n\tdone fn()\n}\n\nfn pick(name str) fn(int) int {\n\treturn double\n}\n\nfn own(c Counter) int {\n\treturn 1\n}\n\nfn g(c Counter, r Route, xs []int) {\n\tc.total = c.step(c.total)\n\tr.handler(\"ana\")\n\tn := len(xs) + own(c) + len(xs)\n\tm := handler(routes[0], \"x\")\n\ts := \"\\x41\\x7e\"\n}\n"
+	want := "struct Counter {\n\tstep fn(int) int\n\tcheck fn(str) !int\n\tdone fn()\n}\n\nfn pick(name str) fn(int) int {\n\treturn double\n}\n\nfn own(c Counter) int {\n\treturn 1\n}\n\nfn g(c Counter, r Route, xs []int) {\n\tc.total = c.step(c.total)\n\tr.handler(\"ana\")\n\tn := len(xs) + own(c) + len(xs)\n\tm := routes[0].handler(\"x\")\n\ts := \"\\x41\\x7e\"\n}\n"
 	got := pxt_format(src, "f.lych")
 	if got != want { println(got) }
 	assert got == want

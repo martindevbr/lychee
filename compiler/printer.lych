@@ -60,7 +60,10 @@ fn px_item_text(pr PxPr, k PxIk) {
 			px_w(pr, "enum ${name}${px_tparams_text(tps)} ")
 			px_members(pr, variants, tail, false)
 		}
-		ItImport(path) { px_w(pr, "import \"${path}\"") }
+		ItImport(path, alias) {
+			px_w(pr, "import \"${path}\"")
+			if alias != "" { px_w(pr, " as ${alias}") }
+		}
 		ItConst(name, e) {
 			px_w(pr, "const ${name} = ")
 			px_expr_text(pr, e)

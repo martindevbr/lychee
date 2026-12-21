@@ -1,0 +1,107 @@
+// Imports with `as`, private names and clashes between files.
+// Run with: lychee test tests/modules.lych
+import "modules/csv_a.lych" as a
+import "modules/csv_b.lych"
+import "modules/count.lych"
+import "modules/report.lych"
+import "modules/typed.lych" as ty
+import "std/json"
+
+// Private: does not clash with the `_clean` of each imported file.
+fn _clean(s str) str {
+	return "mine"
+}
+
+// A file's own name wins over an imported one; csv_b.lych keeps calling count.lych's.
+fn count_parts(s str) int {
+	return -1
+}
+
+fn total(r a.Row) int {
+	n := 0
+	for c in r.cells {
+		match c {
+			a.Num(v) { n += v }
+			Text(s) { n += 100 }
+			Empty { }
+		}
+	}
+	return n
+}
+
+test "plain import" {
+	assert parse("1, 2,3").n == 3
+	r := Row{n: 2}
+	assert r.n == 2
+	assert str(r) == "Row{n: 2}"
+	var c Cell = Empty
+	assert str(c) == "Empty"
+}
+
+test "names through an alias" {
+	r := a.parse("1, x,")
+	assert len(r.cells) == 3
+	assert r.cells[1] == a.Text("x")
+	assert r.cells[2] == a.Empty
+	assert total(r) == 101
+	assert a.SEP == ","
+	assert str(r.cells[0]) == "Num(1)"
+	var w a.Row = a.Row{cells: [a.Num(5)]}
+	assert total(w) == 5
+}
+
+test "method style finds the function of the receiver's file" {
+	r := a.parse("1,2")
+	assert r.width() == 2
+}
+
+test "generics through an alias" {
+	assert (a.first(["4", "5"]) or "none") == "4"
+	p := a.Pair{a: 1, b: "x"}
+	assert p.b == "x"
+	q := a.Pair[int, str]{a: 2, b: "y"}
+	var t a.Pair[int, str] = q
+	assert t.a == 2
+	xs := ["p", "q"]
+	assert (a.first(xs) or "") == "p"
+}
+
+test "functions as values through an alias" {
+	f := a.parse
+	assert len(f("1,2,3").cells) == 3
+	g := a.width
+	assert g(a.parse("")) == 1
+}
+
+test "own names win, private names stay in their file" {
+	assert count_parts("a,b") == -1
+	assert parse("a,b,c").n == 3
+	assert _clean(" x ") == "mine"
+}
+
+test "a library that imports another with as" {
+	assert report("1, a,,2") == "2 numbers, 1 texts, 4 cells"
+	r := row_of("5")
+	assert total(r) == 5
+}
+
+// Private in this file and in typed.lych; JSON code is written for each.
+struct _Secret {
+	level int
+}
+
+test "typed JSON and type arguments through an alias" {
+	r := json_decode[ty.Row]("{\"id\":3,\"tags\":[\"a\"]}") catch e { ty.Row{} }
+	assert r.id == 3 && r.tags[0] == "a"
+	assert json_encode(r) == "{\"id\":3,\"tags\":[\"a\"],\"secret\":null}"
+	q := ty.decode[ty.Row]("{\"id\":4,\"tags\":[]}") catch e { ty.Row{} }
+	assert q.id == 4
+	b := ty.decode[Row]("{\"n\":9}") catch e { Row{} }
+	assert b.n == 9
+	assert len(ty.none_of[a.Row]()) == 0
+	assert (a.first[str](["x", "y"]) or "") == "x"
+	assert ty.reveal(ty.hide("k")) == "k"
+	s := json_decode[_Secret]("{\"level\":2}") catch e { _Secret{} }
+	assert s.level == 2
+	assert json_encode([s]) == "[{\"level\":2}]"
+}

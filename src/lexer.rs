@@ -43,6 +43,8 @@ struct Lexer<'a> {
     line: u32,
     col: u32,
     file: u16,
+    // Code written by the checker may name a definition by its internal name, `User@2`.
+    internal: bool,
 }
 
 impl<'a> Lexer<'a> {
@@ -82,7 +84,16 @@ fn is_ident_start(c: u8) -> bool {
 }
 
 pub fn lex(src: &[u8], file: u16, line: u32, col: u32) -> Result<Vec<Token>, Diag> {
-    let mut lx = Lexer { s: src, i: 0, line, col, file };
+    lex_with(src, file, line, col, false)
+}
+
+/// Lexes code written by the checker, whose names may be internal names such as `User@2`.
+pub fn lex_internal(src: &[u8], file: u16) -> Result<Vec<Token>, Diag> {
+    lex_with(src, file, 1, 1, true)
+}
+
+fn lex_with(src: &[u8], file: u16, line: u32, col: u32, internal: bool) -> Result<Vec<Token>, Diag> {
+    let mut lx = Lexer { s: src, i: 0, line, col, file, internal };
     let mut out: Vec<Token> = Vec::new();
     // Newlines inside ( ) and [ ] do not end a statement. Braces open a fresh context.
     let mut depth: Vec<i32> = vec![0];
@@ -112,7 +123,7 @@ pub fn lex(src: &[u8], file: u16, line: u32, col: u32) -> Result<Vec<Token>, Dia
         }
         if is_ident_start(c) {
             let start = lx.i;
-            while !lx.done() && (is_ident_start(lx.peek(0)) || lx.peek(0).is_ascii_digit()) {
+            while !lx.done() && (is_ident_start(lx.peek(0)) || lx.peek(0).is_ascii_digit() || (lx.internal && lx.peek(0) == b'@' && lx.peek(1).is_ascii_digit())) {
                 lx.bump();
             }
             let word = std::str::from_utf8(&src[start..lx.i]).unwrap();

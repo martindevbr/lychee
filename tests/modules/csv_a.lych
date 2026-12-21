@@ -1,0 +1,47 @@
+// A small library for tests/modules.lych. Its `parse`, `Row`, `Cell` and `_clean` have the
+// same names as those of csv_b.lych.
+
+const SEP = ","
+
+struct Row {
+	cells []Cell
+}
+
+enum Cell {
+	Text(str)
+	Num(int)
+	Empty
+}
+
+fn parse(line str) Row {
+	cells := make([]Cell, 0)
+	for part in split(line, SEP) {
+		append(cells, _cell(_clean(part)))
+	}
+	return Row{cells: cells}
+}
+
+// Method style: `row.width()`.
+fn width(r Row) int {
+	return len(r.cells)
+}
+
+fn first[T](xs []T) ?T {
+	if len(xs) == 0 { return none }
+	return xs[0]
+}
+
+struct Pair[A, B] {
+	a A
+	b B
+}
+
+fn _clean(s str) str {
+	return trim(s)
+}
+
+fn _cell(s str) Cell {
+	if s == "" { return Empty }
+	n := parse_int(s) catch e { return Text(s) }
+	return Num(n)
+}

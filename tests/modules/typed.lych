@@ -1,0 +1,36 @@
+// A library for tests/modules.lych with typed JSON: its `Row` has the name of the Row of
+// csv_a.lych and csv_b.lych, and its private `_Secret` that of a struct in tests/modules.lych.
+
+import "std/json"
+
+struct Row {
+	id int
+	tags []str
+	secret ?_Secret
+}
+
+struct _Secret {
+	code str
+}
+
+fn decode[T](text str) !T {
+	return json_decode[T](text)
+}
+
+fn none_of[T]() []T {
+	return []
+}
+
+fn hide(code str) str {
+	return json_encode(Row{id: 1, tags: [], secret: _Secret{code: code}})
+}
+
+fn reveal(text str) str {
+	r := json_decode[Row](text) catch e { return "bad" }
+	if s := r.secret { return s.code }
+	return "none"
+}
+
+fn _peek[T](x T) T {
+	return x
+}

@@ -3,6 +3,7 @@
 
 use crate::ast::*;
 use crate::diag::{nearest, Diag, Pos};
+use crate::scope::{alias_for, is_private, shown, written as written_name};
 use std::collections::{HashMap, HashSet};
 
 #[derive(Clone)]
@@ -129,6 +130,19 @@ pub struct Checker {
     /// While an instance of a standard library function is checked for a program: the place
     /// of the program's call and the function's name. Errors in the library point there.
     redirect: Option<(Pos, String)>,
+    /// Per file: the names a user file sees, see scope.rs.
+    file_scopes: Vec<Option<FileScope>>,
+    exports: Vec<HashMap<String, Vec<String>>>,
+    homes: HashMap<String, Vec<(u16, String)>>,
+    /// Names defined by the standard library.
+    std_names: HashSet<String>,
+    /// File of each struct and enum, by internal name.
+    type_files: HashMap<String, u16>,
+    /// Set right before a name that was resolved already, through an import alias.
+    qualified: bool,
+    /// Set by a call written `x.f(...)`: a name this file does not see is looked for among
+    /// the public functions of the file that defines the type of x.
+    via_method: bool,
     /// Filled only for the language server.
     rec: Option<Record>,
     /// Index in `Program::funcs` of the function being checked. A recorded check keeps the
@@ -269,9 +283,59 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
         redirect: None,
         json_ok: HashSet::new(),
         gen_files: 0,
+        file_scopes: prog.scopes.clone(),
+        exports: prog.exports.clone(),
+        homes: prog.homes.clone(),
+        std_names: HashSet::new(),
+        type_files: HashMap::new(),
+        qualified: false,
+        via_method: false,
     };
+    // Names of the standard library, and the file of every type.
+    for f in &prog.funcs {
+        if prog.trusted[f.pos.file as usize] {
+            c.std_names.insert(f.name.clone());
+        }
+    }
     for s in &prog.structs {
-        if !s.name.as_bytes()[0].is_ascii_uppercase() {
+        c.type_files.insert(s.name.clone(), s.pos.file);
+        if prog.trusted[s.pos.file as usize] {
+            c.std_names.insert(s.name.clone());
+        }
+    }
+    for e in &prog.enums {
+        c.type_files.insert(e.name.clone(), e.pos.file);
+        if prog.trusted[e.pos.file as usize] {
+            c.std_names.insert(e.name.clone());
+            c.std_names.extend(e.variants.iter().map(|v| v.0.clone()));
+        }
+    }
+    for (n, e) in &prog.consts {
+        if prog.trusted[e.pos.file as usize] {
+            c.std_names.insert(n.clone());
+        }
+    }
+    // Types as written in the definitions of user files become internal names.
+    for s in prog.structs.iter_mut() {
+        for k in 0..s.fields.len() {
+            s.fields[k].1 = c.tr_type_with(&s.fields[k].1, s.pos, &s.tparams);
+        }
+    }
+    for e in prog.enums.iter_mut() {
+        for v in 0..e.variants.len() {
+            for k in 0..e.variants[v].1.len() {
+                e.variants[v].1[k] = c.tr_type_with(&e.variants[v].1[k], e.pos, &e.tparams);
+            }
+        }
+    }
+    for f in prog.funcs.iter_mut() {
+        for k in 0..f.params.len() {
+            f.params[k].1 = c.tr_type_with(&f.params[k].1, f.pos, &f.tparams);
+        }
+        f.ret = c.tr_type_with(&f.ret, f.pos, &f.tparams);
+    }
+    for s in &prog.structs {
+        if !type_like(&s.name) {
             c.error(s.pos, "E014", format!("struct name '{}' must start with an uppercase letter", s.name), "capitalize the name");
         }
         let twice = if s.tparams.is_empty() {
@@ -284,7 +348,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
         }
     }
     for e in &prog.enums {
-        if !e.name.as_bytes()[0].is_ascii_uppercase() {
+        if !type_like(&e.name) {
             c.error(e.pos, "E014", format!("enum name '{}' must start with an uppercase letter", e.name), "capitalize the name");
         }
         let dup = c.structs.contains_key(&e.name)
@@ -363,7 +427,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
         if !trusted && f.name.starts_with("__") && !f.is_test {
             c.error(f.pos, "E050", "names starting with '__' are reserved for the standard library", "rename the function");
         }
-        if BUILTINS.contains(&f.name.as_str()) {
+        if BUILTINS.contains(&plain(&f.name)) {
             c.error(f.pos, "E015", format!("'{}' is a builtin and cannot be redefined", f.name), "rename the function");
         }
         // The signature of a generic function keeps its type parameters; any other one is resolved.
@@ -384,7 +448,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
         }
         let sig = Sig { params: f.params.clone(), ret: f.ret.clone(), fallible: f.fallible, ext: f.ext.is_some(), tparams: f.tparams.clone() };
         if c.sigs.insert(f.name.clone(), sig).is_some() {
-            c.error(f.pos, "E015", format!("function '{}' is defined twice", f.name.trim_end_matches('\'')), "remove or rename one definition");
+            c.error(f.pos, "E015", format!("function '{}' is defined twice", plain(&f.name)), "remove or rename one definition");
         }
         if !f.tparams.is_empty() {
             c.gfuncs.insert(f.name.clone(), f.clone());
@@ -615,10 +679,38 @@ fn lit_to_float(e: &mut Expr, to: &Type) {
     }
 }
 
+/// What a name means in a file.
+enum Seen {
+    Name(String),
+    /// Imported from several files.
+    Many(Vec<String>),
+    /// Private to this file.
+    Private(u16),
+    /// Defined in a file that this one does not see.
+    Hidden,
+}
+
+/// Path of file `to` relative to the directory of file `from`, both as shown in messages.
+fn rel_path(from: &str, to: &str) -> String {
+    let a: Vec<&str> = from.split('/').collect();
+    let b: Vec<&str> = to.split('/').collect();
+    let dir = &a[..a.len() - 1];
+    let mut k = 0;
+    while k < dir.len() && k + 1 < b.len() && dir[k] == b[k] {
+        k += 1;
+    }
+    if k == 0 && (to.starts_with('/') || to.contains(':')) {
+        return to.to_string();
+    }
+    let mut out: Vec<&str> = vec![".."; dir.len() - k];
+    out.extend(&b[k..]);
+    out.join("/")
+}
+
 /// A function name as the program wrote it, without the `'` that marks a program's own
 /// version of a library function and without the type arguments of an instance.
 fn plain(name: &str) -> &str {
-    name.split('[').next().unwrap_or(name).trim_end_matches('\'')
+    written_name(name.split('[').next().unwrap_or(name))
 }
 
 /// An instance's name without its type arguments: the generic function as written.
@@ -1030,7 +1122,7 @@ impl Checker {
     fn deferrable(&self, e: &Expr) -> bool {
         match &e.kind {
             EK::Lambda(_) => true,
-            EK::Ident(n) => self.var_type(n).is_none() && self.variants.get(n).map_or(false, |v| v.2.is_empty() && self.genums.contains_key(&v.0)),
+            EK::Ident(n) => self.var_type(n).is_none() && self.variants.get(&self.resolve(n, e.pos)).map_or(false, |v| v.2.is_empty() && self.genums.contains_key(&v.0)),
             EK::ArrayLit(items) => items.iter().any(|i| self.deferrable(i)),
             EK::Try(x) | EK::Catch(x, _, _, _) => self.deferrable(x),
             // A generic function whose result has a type parameter that no parameter has.
@@ -1107,7 +1199,7 @@ impl Checker {
         for (i, (name, t)) in params.iter().enumerate() {
             let ty = match t {
                 Some(t) => {
-                    let t = self.subst(t, pos);
+                    let t = self.subst_written(t, pos);
                     self.valid_type(&t, pos, false);
                     t
                 }
@@ -1123,7 +1215,7 @@ impl Checker {
             ptys.push(ty);
         }
         let (ret, fallible, infer) = if full {
-            let r = self.subst(ret.as_ref().unwrap(), pos);
+            let r = self.subst_written(ret.as_ref().unwrap(), pos);
             if r != Type::Void {
                 self.valid_type(&r, pos, false);
             }
@@ -1425,7 +1517,8 @@ impl Checker {
     }
 
     fn error(&mut self, pos: Pos, code: &'static str, msg: impl Into<String>, fix: impl Into<String>) {
-        let mut d = Diag::new(pos, code, msg, fix);
+        // Internal names of clashing definitions are shown as written.
+        let mut d = Diag::new(pos, code, shown(&msg.into()), shown(&fix.into()));
         if let Some((site, name)) = &self.redirect {
             if self.trusted[pos.file as usize] {
                 d.pos = *site;
@@ -1437,6 +1530,227 @@ impl Checker {
         if self.diags.len() < 20 && !self.diags.iter().any(|o| o.pos == d.pos && o.code == d.code && o.msg == d.msg) {
             self.diags.push(d);
         }
+    }
+
+    /// What a name written in `file` means there, without reporting anything.
+    fn seen(&self, name: &str, file: u16) -> Seen {
+        let Some(Some(sc)) = self.file_scopes.get(file as usize) else {
+            return Seen::Name(name.to_string());
+        };
+        if let Some(v) = sc.names.get(name) {
+            return if v.len() == 1 { Seen::Name(v[0].clone()) } else { Seen::Many(v.clone()) };
+        }
+        let Some(defs) = self.homes.get(name) else {
+            return Seen::Name(name.to_string());
+        };
+        if self.std_names.contains(name) {
+            return Seen::Name(name.to_string());
+        }
+        if is_private(name) {
+            return Seen::Private(defs[0].0);
+        }
+        Seen::Hidden
+    }
+
+    /// The internal name of a name written at `pos`. `Err(true)` when an error was reported,
+    /// `Err(false)` when the name belongs to a file that this one does not see.
+    fn scoped(&mut self, name: &str, pos: Pos) -> Result<String, bool> {
+        match self.seen(name, pos.file) {
+            Seen::Name(n) => Ok(n),
+            Seen::Many(v) => {
+                self.ambiguous(name, &v, pos);
+                Err(true)
+            }
+            Seen::Private(f) => {
+                self.private_error(name, f, pos);
+                Err(true)
+            }
+            Seen::Hidden => Err(false),
+        }
+    }
+
+    /// The internal name of a function as a call writes it, `f` or `csv.f`; for hints.
+    fn callee(&self, name: &str, pos: Pos) -> String {
+        if let Some((a, m)) = name.split_once('.') {
+            if let (None, Some(g)) = (self.var_type(a), self.alias_file(a, pos)) {
+                if let Some(v) = self.exports.get(g as usize).and_then(|x| x.get(m)) {
+                    if v.len() == 1 {
+                        return v[0].clone();
+                    }
+                }
+            }
+            return self.resolve(m, pos);
+        }
+        self.resolve(name, pos)
+    }
+
+    /// The internal name of a name written at `pos`, or the name itself; for hints.
+    fn resolve(&self, name: &str, pos: Pos) -> String {
+        match self.seen(name, pos.file) {
+            Seen::Name(n) => n,
+            _ => name.to_string(),
+        }
+    }
+
+    /// How file `from` names file `f` in messages: the import path it wrote, or the file name.
+    fn file_label(&self, from: u16, f: u16) -> String {
+        if let Some(Some(sc)) = self.file_scopes.get(from as usize) {
+            if let Some(l) = sc.links.iter().find(|l| l.0 == f) {
+                return l.1.clone();
+            }
+        }
+        self.files[f as usize].clone()
+    }
+
+    fn ambiguous(&mut self, name: &str, cands: &[String], pos: Pos) {
+        let links = self.file_scopes[pos.file as usize].as_ref().map(|s| s.links.clone()).unwrap_or_default();
+        let mut paths: Vec<String> = Vec::new();
+        for c in cands {
+            let via = links.iter().find(|l| l.2.is_none() && self.exports.get(l.0 as usize).and_then(|m| m.get(name)).map_or(false, |v| v.contains(c)));
+            let p = match via {
+                Some(l) => l.1.clone(),
+                None => self.homes.get(name).and_then(|d| d.iter().find(|x| &x.1 == c)).map(|x| self.files[x.0 as usize].clone()).unwrap_or_default(),
+            };
+            if !paths.contains(&p) {
+                paths.push(p);
+            }
+        }
+        let last = paths.last().cloned().unwrap_or_default();
+        let a = alias_for(&last);
+        let quoted: Vec<String> = paths.iter().map(|p| format!("\"{}\"", p)).collect();
+        self.error(
+            pos,
+            "E015",
+            format!("'{}' is defined in {}", name, quoted.join(" and ")),
+            format!("import one of them with a name: `import \"{}\" as {}`, then write `{}.{}`", last, a, a, name),
+        );
+    }
+
+    fn private_error(&mut self, name: &str, f: u16, pos: Pos) {
+        let label = self.file_label(pos.file, f);
+        self.error(
+            pos,
+            "E052",
+            format!("'{}' is private to \"{}\"", name, label),
+            format!("names starting with `_` are seen only in their own file; use a public name of \"{}\", or rename it there without `_`", label),
+        );
+    }
+
+    /// The fix for a name defined in a file that the file at `pos` does not see.
+    fn hidden_fix(&self, name: &str, pos: Pos) -> String {
+        let Some(defs) = self.homes.get(name) else {
+            return String::new();
+        };
+        if let Some(Some(sc)) = self.file_scopes.get(pos.file as usize) {
+            for (g, path, alias) in &sc.links {
+                if let Some(a) = alias {
+                    if self.exports.get(*g as usize).map_or(false, |m| m.contains_key(name)) {
+                        return format!("write `{}.{}`: \"{}\" is imported as {}", a, name, path, a);
+                    }
+                }
+            }
+        }
+        let f = defs[0].0;
+        format!("'{}' is defined in \"{}\"; import that file", name, rel_path(&self.files[pos.file as usize], &self.files[f as usize]))
+    }
+
+    /// `a.name` with `a` an alias of the file at `pos`: the file it names.
+    fn alias_file(&self, a: &str, pos: Pos) -> Option<u16> {
+        self.file_scopes.get(pos.file as usize)?.as_ref()?.aliases.get(a).copied()
+    }
+
+    /// The internal name of `a.name`, where alias `a` names file `g`; `None` after an error.
+    fn member(&mut self, a: &str, g: u16, name: &str, pos: Pos) -> Option<String> {
+        let found = self.exports.get(g as usize).and_then(|m| m.get(name)).cloned().unwrap_or_default();
+        if found.len() == 1 {
+            return Some(found[0].clone());
+        }
+        let label = self.file_label(pos.file, g);
+        if found.len() > 1 {
+            self.error(pos, "E015", format!("'{}.{}' is defined twice in the files of \"{}\"", a, name, label), "rename one of them");
+            return None;
+        }
+        if self.homes.get(name).map_or(false, |d| d.iter().any(|x| x.0 == g)) && is_private(name) {
+            self.private_error(name, g, pos);
+            return None;
+        }
+        let cands: Vec<String> = self.exports.get(g as usize).map(|m| m.keys().cloned().collect()).unwrap_or_default();
+        let fix = match nearest(name, cands.iter()) {
+            Some(s) => format!("did you mean `{}.{}`?", a, s),
+            None => format!("`lychee summary {}` lists its public names", label),
+        };
+        self.error(pos, "E010", format!("\"{}\" has no public name '{}'", label, name), fix);
+        None
+    }
+
+    /// The internal name of a struct or enum as written at `pos` (`Row` or `csv.Row`); `None` after an error.
+    fn type_name(&mut self, n: &str, pos: Pos, what: &str) -> Option<String> {
+        if let Some((a, m)) = n.split_once('.') {
+            let Some(g) = self.alias_file(a, pos) else {
+                let fix = format!("import the file as {}: `import \"...\" as {}`", a, a);
+                self.error(pos, "E014", format!("unknown {} '{}'", what, n), fix);
+                return None;
+            };
+            return self.member(a, g, m, pos);
+        }
+        match self.scoped(n, pos) {
+            Ok(x) => Some(x),
+            Err(true) => None,
+            Err(false) => {
+                let fix = self.hidden_fix(n, pos);
+                self.error(pos, "E014", format!("unknown {} '{}'", what, n), fix);
+                None
+            }
+        }
+    }
+
+    /// A type as written at `pos` with its struct and enum names made internal. Names in
+    /// `tps` are type parameters.
+    fn tr_type_with(&mut self, t: &Type, pos: Pos, tps: &[String]) -> Type {
+        if self.trusted.get(pos.file as usize).copied().unwrap_or(true) {
+            return t.clone();
+        }
+        match t {
+            Type::Struct(n) if !tps.contains(n) => match self.type_name(n, pos, "type") {
+                Some(x) => Type::Struct(x),
+                None => Type::Err,
+            },
+            Type::Gen(n, args) => {
+                let args = args.iter().map(|a| self.tr_type_with(a, pos, tps)).collect();
+                match self.type_name(n, pos, "type") {
+                    Some(x) => Type::Gen(x, args),
+                    None => Type::Err,
+                }
+            }
+            Type::Slice(e) => Type::Slice(Box::new(self.tr_type_with(e, pos, tps))),
+            Type::Opt(e) => Type::Opt(Box::new(self.tr_type_with(e, pos, tps))),
+            Type::Chan(e) => Type::Chan(Box::new(self.tr_type_with(e, pos, tps))),
+            Type::Map(k, v) => {
+                let k = self.tr_type_with(k, pos, tps);
+                Type::Map(Box::new(k), Box::new(self.tr_type_with(v, pos, tps)))
+            }
+            Type::Fn(ps, r, f) => {
+                let ps = ps.iter().map(|p| self.tr_type_with(p, pos, tps)).collect();
+                Type::Fn(ps, Box::new(self.tr_type_with(r, pos, tps)), *f)
+            }
+            _ => t.clone(),
+        }
+    }
+
+    /// A type written in a function body: internal names, then type arguments of the instance.
+    fn subst_written(&mut self, t: &Type, pos: Pos) -> Type {
+        let tps: Vec<String> = self.tenv.keys().cloned().collect();
+        let t = self.tr_type_with(t, pos, &tps);
+        self.subst(&t, pos)
+    }
+
+    /// A name that the file of a call `x.f(...)` does not see: a public function of the file
+    /// that defines the type of x.
+    fn method_home(&self, name: &str, recv: &Type) -> Option<String> {
+        let Type::Struct(n) = recv else { return None };
+        let f = self.type_files.get(n).or_else(|| self.inst_of.get(n).and_then(|g| self.type_files.get(&g.0)))?;
+        let v = self.exports.get(*f as usize)?.get(name)?;
+        if v.len() == 1 { Some(v[0].clone()) } else { None }
     }
 
     fn is_trusted(&self, pos: Pos) -> bool {
@@ -1558,7 +1872,13 @@ impl Checker {
                 _ => Target::None,
             },
             EK::Field(o, f, i) if f == name => field(self, o, *i, name),
-            EK::EnumLit(..) if self.variants.contains_key(name) => Target::Variant(name.to_string()),
+            EK::EnumLit(tag, _) => match &e.ty {
+                Type::Struct(en) => match self.enums.get(en).and_then(|vs| vs.get(*tag)) {
+                    Some(v) if written_name(&v.0) == name => Target::Variant(v.0.clone()),
+                    _ => Target::None,
+                },
+                _ => Target::None,
+            },
             _ => Target::None,
         };
         if let (Some(r), false) = (&mut self.rec, self.quiet) {
@@ -1685,7 +2005,7 @@ impl Checker {
         match &mut s.kind {
             SK::Let(name, annot, e, slot) => {
                 // The declared type is resolved first: the value may take its type from it.
-                let annot = annot.as_ref().map(|t| self.subst(t, pos));
+                let annot = annot.as_ref().map(|t| self.subst_written(t, pos));
                 self.expect = annot.clone();
                 if matches!(e.kind, EK::Lambda(_)) {
                     self.binding = Some(name.clone());
@@ -1981,7 +2301,7 @@ impl Checker {
                 match e {
                     Some(e) => {
                         // `return f()` with a fallible f passes the error up, like `return f()?`.
-                        if self.fallible && matches!(&e.kind, EK::Call(n, _) | EK::GenCall(n, _, _) if self.sigs.get(&self.resolve(n, pos)).map_or(false, |s| s.fallible)) {
+                        if self.fallible && matches!(&e.kind, EK::Call(n, _) | EK::GenCall(n, _, _) if self.sigs.get(&self.callee(n, pos)).map_or(false, |s| s.fallible)) {
                             let inner = std::mem::replace(e, int(0, pos));
                             *e = Expr::new(EK::Try(Box::new(inner)), pos);
                         }
@@ -2086,11 +2406,16 @@ impl Checker {
                 let mut seen: Vec<String> = Vec::new();
                 for arm in arms.iter_mut() {
                     self.scopes.push(HashMap::new());
-                    let found = variants.iter().position(|v| v.0 == arm.variant);
+                    let found = variants.iter().position(|v| written_name(&v.0) == arm.variant);
                     let tys: Vec<Type> = found.map(|i| variants[i].1.clone()).unwrap_or_default();
                     match found {
                         Some(i) => {
                             arm.tag = i;
+                            // The language server finds the variant of an arm by its note.
+                            if let (Some(r), false) = (&mut self.rec, self.quiet) {
+                                let target = Target::Variant(variants[i].0.clone());
+                                r.notes.push(Note { pos: arm.pos, func: self.func, written: Written::Name(arm.variant.clone()), ty: t.clone(), target });
+                            }
                             if seen.contains(&arm.variant) {
                                 self.error(arm.pos, "E024", format!("variant '{}' appears twice in this match", arm.variant), "keep one arm");
                             }
@@ -2117,7 +2442,7 @@ impl Checker {
                 match els {
                     Some(b) => self.block(b),
                     None => {
-                        let missing: Vec<&str> = variants.iter().filter(|v| !seen.contains(&v.0)).map(|v| v.0.as_str()).collect();
+                        let missing: Vec<&str> = variants.iter().filter(|v| !seen.iter().any(|s| s == written_name(&v.0))).map(|v| v.0.as_str()).collect();
                         if en.is_some() && !missing.is_empty() {
                             self.error(pos, "E024", format!("match does not cover: {}", missing.join(", ")), "add an arm for each, or a final `else { }` arm");
                         }
@@ -2329,16 +2654,32 @@ impl Checker {
                 (acc.unwrap().kind, Type::Str)
             }
             EK::Ident(name) => {
-                if let Some(r) = self.lookup_var(&name, pos) {
-                    return r;
+                let qualified = std::mem::take(&mut self.qualified);
+                if !qualified {
+                    if let Some(r) = self.lookup_var(&name, pos) {
+                        return r;
+                    }
                 }
-                if let Some(c) = self.consts.get(&name) {
+                let iname = if qualified {
+                    name.clone()
+                } else {
+                    match self.scoped(&name, pos) {
+                        Ok(n) => n,
+                        Err(true) => return (EK::Int(0), Type::Err),
+                        Err(false) => {
+                            let fix = self.hidden_fix(&name, pos);
+                            self.error(pos, "E010", format!("unknown name '{}'", name), fix);
+                            return (EK::Int(0), Type::Err);
+                        }
+                    }
+                };
+                if let Some(c) = self.consts.get(&iname) {
                     return (c.kind.clone(), c.ty.clone());
                 }
                 if let Some((i, ty)) = self.globals.get(&name) {
                     return (EK::Global(*i), ty.clone());
                 }
-                if let Some((en, tag, tys)) = self.variants.get(&name).cloned() {
+                if let Some((en, tag, tys)) = self.variants.get(&iname).cloned() {
                     if tys.is_empty() && self.genums.contains_key(&en) {
                         // A variant without values of a generic enum takes its type arguments from where it is used.
                         if let Some(inst) = self.expected_inst(&expect, &en) {
@@ -2356,7 +2697,7 @@ impl Checker {
                     return (EK::Int(0), Type::Err);
                 }
                 // A function named without a call is a value of its function type.
-                let fname = self.resolve(&name, pos);
+                let fname = iname.clone();
                 if let Some(sig) = self.sigs.get(&fname).cloned() {
                     if !sig.ext && (!fname.starts_with("__") || self.is_trusted(pos)) && !sig.tparams.is_empty() {
                         return self.generic_ref(&fname, pos, expect);
@@ -2373,7 +2714,7 @@ impl Checker {
                     format!("a function literal cannot call itself; write a named function `fn {}(...)` instead", name)
                 } else if name == "None" || name == "nullptr" || name == "undefined" {
                     "the empty optional is `none`".to_string()
-                } else if self.sigs.contains_key(&name) {
+                } else if self.sigs.contains_key(&iname) {
                     format!("'{}' is a function; call it: `{}(...)`", name, name)
                 } else {
                     match nearest(&name, names.iter()) {
@@ -2387,7 +2728,7 @@ impl Checker {
             EK::Call(name, args) => self.call(name, args, pos, fok, expect),
             EK::GenCall(name, targs, args) => self.gen_call(name, targs, args, pos, fok, expect),
             EK::Lambda(lam) => self.lambda(*lam, pos, expect),
-            EK::GenLit(t, fields) => match self.subst(&t, pos) {
+            EK::GenLit(t, fields) => match self.subst_written(&t, pos) {
                 Type::Struct(n) if self.structs.contains_key(&n) || !self.enums.contains_key(&n) => self.struct_lit(n, fields, pos, false),
                 Type::Struct(n) => {
                     self.error(pos, "E014", format!("'{}' is an enum, not a struct", n), "write one of its variants");
@@ -2396,10 +2737,21 @@ impl Checker {
                 _ => (EK::Int(0), Type::Err),
             },
             EK::MethodCall(recv, name, args) => {
-                // `Enum.Variant(x)` is the variant; anything else is `name(recv, args...)`.
+                // `csv.parse(x)` calls a function of the file imported as csv; `Enum.Variant(x)`
+                // is the variant; anything else is `name(recv, args...)`.
                 if let EK::Ident(n) = &recv.kind {
-                    if self.var_type(n).is_none() && (self.enums.contains_key(n) || self.genums.contains_key(n)) {
-                        return self.call(name, args, pos, fok, expect);
+                    if self.var_type(n).is_none() {
+                        if let Some(g) = self.alias_file(n, pos) {
+                            let Some(iname) = self.member(n, g, &name, pos) else {
+                                return (EK::Int(0), Type::Err);
+                            };
+                            self.qualified = true;
+                            return self.call(iname, args, pos, fok, expect);
+                        }
+                        let en = self.resolve(n, pos);
+                        if self.enums.contains_key(&en) || self.genums.contains_key(&en) {
+                            return self.call(name, args, pos, fok, expect);
+                        }
                     }
                 }
                 // `obj.handler(x)` calls a function stored in a field.
@@ -2428,10 +2780,11 @@ impl Checker {
                 }
                 let mut all = vec![*recv];
                 all.extend(args);
+                self.via_method = true;
                 self.call(name, all, pos, fok, expect)
             }
             EK::Make(t, mut n) => {
-                let t = self.subst(&t, pos);
+                let t = self.subst_written(&t, pos);
                 self.valid_type(&t, pos, false);
                 self.expr(&mut n);
                 self.want(&n, &Type::Int, "length");
@@ -2463,10 +2816,20 @@ impl Checker {
                 (EK::Call("__mk".into(), vec![*n, int(elem.elem_size(), pos), here, int(tid, pos)]), t)
             }
             EK::Field(mut obj, name, _) => {
-                // `Enum.Variant` names the variant.
+                // `csv.LIMIT` names a name of the file imported as csv; `Enum.Variant` names the variant.
                 if let EK::Ident(n) = &obj.kind {
-                    if self.var_type(n).is_none() && (self.enums.contains_key(n) || self.genums.contains_key(n)) {
-                        return self.expr_kind(EK::Ident(name), pos, fok, old_ty, discard, expect);
+                    if self.var_type(n).is_none() {
+                        if let Some(g) = self.alias_file(n, pos) {
+                            let Some(iname) = self.member(n, g, &name, pos) else {
+                                return (EK::Int(0), Type::Err);
+                            };
+                            self.qualified = true;
+                            return self.expr_kind(EK::Ident(iname), pos, fok, old_ty, discard, expect);
+                        }
+                        let en = self.resolve(n, pos);
+                        if self.enums.contains_key(&en) || self.genums.contains_key(&en) {
+                            return self.expr_kind(EK::Ident(name), pos, fok, old_ty, discard, expect);
+                        }
                     }
                 }
                 let t = self.expr(&mut obj);
@@ -2548,6 +2911,9 @@ impl Checker {
                 (EK::Call(f.into(), vec![*obj, *lo, hi, here]), t)
             }
             EK::StructLit(name, fields) => {
+                let Some(name) = self.type_name(&name, pos, "struct") else {
+                    return (EK::Int(0), Type::Err);
+                };
                 if self.gstructs.contains_key(&name) {
                     return self.generic_struct_lit(name, fields, pos, expect);
                 }
@@ -2896,16 +3262,6 @@ impl Checker {
         (EK::CallValue(Box::new(callee), args), *ret)
     }
 
-    /// The function a call refers to: a program's own version of a library name wins in its files.
-    fn resolve(&self, name: &str, pos: Pos) -> String {
-        if !self.is_trusted(pos) {
-            let own = format!("{}'", name);
-            if self.sigs.contains_key(&own) {
-                return own;
-            }
-        }
-        name.to_string()
-    }
 
     fn arity(&mut self, name: &str, args: &[Expr], n: usize, usage: &str, pos: Pos) -> bool {
         if args.len() != n {
@@ -3055,6 +3411,8 @@ impl Checker {
     }
 
     fn call(&mut self, name: String, mut args: Vec<Expr>, pos: Pos, fok: bool, expect: Option<Type>) -> (EK, Type) {
+        let qualified = std::mem::take(&mut self.qualified);
+        let via_method = std::mem::take(&mut self.via_method);
         // Function literals and the variants of generic enums take their type from the
         // parameter, so they are checked after the other arguments.
         let deferred: Vec<bool> = args.iter().map(|a| self.deferrable(a)).collect();
@@ -3065,7 +3423,7 @@ impl Checker {
         }
         let bad = (EK::Int(0), Type::Err);
         // A variable holding a function is called like a function.
-        if let Some(fty @ Type::Fn(..)) = self.var_type(&name) {
+        if let (false, Some(fty @ Type::Fn(..))) = (qualified, self.var_type(&name)) {
             let (kind, _) = self.lookup_var(&name, pos).unwrap();
             if let Type::Fn(ps, _, _) = &fty {
                 for (i, a) in args.iter_mut().enumerate() {
@@ -3079,10 +3437,26 @@ impl Checker {
             let (k, t) = self.call_value(callee, args, pos, fok);
             return self.direct(k, t);
         }
+        // The name as this file sees it.
+        let name = if qualified {
+            name
+        } else {
+            match self.scoped(&name, pos) {
+                Ok(n) => n,
+                Err(true) => return bad,
+                Err(false) => match args.first().and_then(|a| if via_method { self.method_home(&name, &a.ty) } else { None }) {
+                    Some(n) => n,
+                    None => {
+                        let fix = self.hidden_fix(&name, pos);
+                        self.error(pos, "E011", format!("unknown function '{}'", name), fix);
+                        return bad;
+                    }
+                },
+            }
+        };
         // Generic functions and the variants of generic enums infer their type arguments.
-        let rname = self.resolve(&name, pos);
-        if self.gfuncs.contains_key(&rname) {
-            return self.generic_call(&rname, args, deferred, pos, fok, expect, Vec::new());
+        if self.gfuncs.contains_key(&name) {
+            return self.generic_call(&name, args, deferred, pos, fok, expect, Vec::new());
         }
         if let Some((en, tag, tys)) = self.variants.get(&name).cloned() {
             if self.genums.contains_key(&en) {
@@ -3385,7 +3759,6 @@ impl Checker {
             };
             return (EK::Call(name, args), t);
         }
-        let name = self.resolve(&name, pos);
         let Some(sig) = self.sigs.get(&name).cloned() else {
             let fix = match name.as_str() {
                 "printf" | "puts" | "echo" | "console" | "log" => "use `println(value)` with interpolation: println(\"x=${x}\")".to_string(),
@@ -3452,7 +3825,28 @@ impl Checker {
     /// decoder of a type inside std/json.
     fn gen_call(&mut self, name: String, targs: Vec<Type>, mut args: Vec<Expr>, pos: Pos, fok: bool, expect: Option<Type>) -> (EK, Type) {
         let bad = (EK::Int(0), Type::Err);
-        let targs: Vec<Type> = targs.iter().map(|t| self.subst(t, pos)).collect();
+        let targs: Vec<Type> = targs.iter().map(|t| self.subst_written(t, pos)).collect();
+        // `csv.decode[T](x)` names a function of the file imported as csv; `v.f[T](x)` on a
+        // variable is `f[T](v, x)`.
+        let mut name = name;
+        let mut member: Option<String> = None;
+        if let Some((a, m)) = name.clone().split_once('.') {
+            match self.alias_file(a, pos) {
+                Some(g) if self.var_type(a).is_none() => {
+                    let Some(iname) = self.member(a, g, m, pos) else {
+                        for x in args.iter_mut() {
+                            self.expr(x);
+                        }
+                        return bad;
+                    };
+                    member = Some(iname);
+                }
+                _ => {
+                    args.insert(0, Expr::new(EK::Ident(a.to_string()), pos));
+                    name = m.to_string();
+                }
+            }
+        }
         // In the standard library the type arguments come from an instance, checked already.
         if !self.is_trusted(pos) {
             for t in &targs {
@@ -3485,10 +3879,10 @@ impl Checker {
             let f = self.db_generic("__db_from_row", &t, pos);
             return (EK::Call(f, args), t);
         }
-        let rname = self.resolve(&name, pos);
-        if self.var_type(&name).is_some() || !self.gfuncs.contains_key(&rname) {
-            if self.var_type(&name).is_none() && !self.sigs.contains_key(&rname) && !BUILTINS.contains(&name.as_str()) {
-                // An unknown function: its own error says more.
+        let rname = member.clone().unwrap_or_else(|| self.resolve(&name, pos));
+        if (member.is_none() && self.var_type(&name).is_some()) || !self.gfuncs.contains_key(&rname) {
+            if member.is_none() && self.var_type(&name).is_none() && !self.sigs.contains_key(&rname) && !BUILTINS.contains(&name.as_str()) {
+                // An unknown, private or ambiguous function: its own error says more.
                 return self.call(name, args, pos, fok, expect);
             }
             for a in args.iter_mut() {
@@ -3656,7 +4050,7 @@ impl Checker {
         self.files.push("<json>".to_string());
         self.trusted.push(true);
         self.gen_files += 1;
-        let tokens = crate::lexer::lex(src.as_bytes(), file, 1, 1).unwrap_or_else(|_| panic!("internal: generated JSON code does not lex:\n{}", src));
+        let tokens = crate::lexer::lex_internal(src.as_bytes(), file).unwrap_or_else(|_| panic!("internal: generated JSON code does not lex:\n{}", src));
         let unit = crate::parser::parse(tokens).unwrap_or_else(|_| panic!("internal: generated JSON code does not parse:\n{}", src));
         let mut f = unit.funcs.into_iter().next().unwrap();
         f.name = name.clone();
