@@ -83,15 +83,20 @@ Where Lychee stands against other languages, updated at each version. This table
 | **Speed** (Windows, measured before the overflow checks; C and more languages in the table below) | | | | |
 | Calls and arithmetic | 0.17 s | 5.7 s | 0.14 s | 1.2 times the Rust time, **goal not met** |
 | Allocation (building trees) | 0.06 s | 0.71 s | 0.27 s | 4.7 times faster than Rust, same as Go |
-| Text and maps | 0.13 s | 0.23 s | 0.15 s | faster than Rust and Python, Go is 1.15 times faster |
+| Text and maps | 0.11 s | 0.23 s | 0.15 s | faster than Rust and Python, level with Go (0.13 s before the search, hash and copy work) |
 | JSON into structs, 5.3 MB | 0.04 s | 0.83 s (json + dataclasses) | not measured | 20 times faster than Python, 6 times faster than the Json tree |
-| Closures and generics (filter, map, fold, sort by key) | 0.21 s | 2.0 s | 0.10 s | 2.2 times the Rust time, 10 times faster than Python |
+| Closures and generics (filter, map, fold, sort by key) | 0.15 s | 2.0 s | 0.10 s | 1.6 times the Rust time, 13 times faster than Python (0.21 s before the radix sort) |
 | HTTP server, 64 keep-alive connections, Windows | 176k to 244k requests/s | 16k | 134k to 213k | ahead of Rust in every paired run |
 | HTTP server, same, Linux (WSL 2) | 81k to 92k requests/s | 1.4k | 75k to 81k | ahead of Rust, load generator is the limit |
 | CPU-parallel (primes, 12 threads) | 0.25 s | 30 s (processes) | 0.31 s | ahead of Rust on Windows, 1.26 times the Rust time on Linux |
 | Build of a small program | 0.05 to 0.2 s | none | 0.4 s | faster than Rust |
 | Hello world executable | 16 KB | none | 130 KB | 8 times smaller than Rust; 5.5 KB before stack traces and overflow reports |
 | Safety cost: overflow checks on `+ - *` | 0 to 1% on four benchmarks, 3 to 4% on calls and arithmetic | | | Rust release builds do not check; **goal of under 2% not met on one program** |
+| **Numbers** | | | | |
+| Largest error of the math functions, in units of the last place | 0.5 to 0.9; 1.3 for `atan2`, 2.0 for `sinh` and `tanh` | 0.5 to 1 (C library) | 0.5 to 1 | level; it was up to 4, and wrong on large arguments |
+| Random expressions and programs giving the result of a Python model | 400,000 of 400,000 | | not measured | after the fixes listed under [Numbers and algorithms](#numbers-and-algorithms) |
+| Ten math and logic problems, tokens of the solutions | 5,554 | 4,739 | not written | 17% more than Python, **goal not met** |
+| The same ten problems, run time | 0.22 s | 2.7 s | not written | 12 times faster than Python |
 | **Network** | | | | |
 | HTTP GET on a kept local connection | 60 us | 290 us | 53 us | 1.1 times the Rust time, 5 times faster than Python |
 | HTTPS handshake, Linux, local server | 6.6 ms | 2.3 ms | not measured | 3 times the Python (OpenSSL) time, **behind** |
@@ -117,16 +122,16 @@ The model figures come from eleven sessions of one model (Claude Haiku) on six t
 | `numbers` | Linux | 172 ms | **88 ms** | 142 ms | 149 ms | 226 ms |  | 565 ms | 4.9 s |
 | `trees` | Windows | 58 ms |  |  | 271 ms | **58 ms** | 97 ms | 126 ms | 712 ms |
 | `trees` | Linux | 56 ms | **38 ms** | 40 ms | 80 ms | 58 ms |  | 168 ms | 645 ms |
-| `words` | Windows | 127 ms |  |  | 150 ms | **110 ms** | 272 ms | 227 ms | 231 ms |
-| `words` | Linux | 122 ms | 40 ms | **39 ms** | 68 ms | 102 ms |  | 223 ms | 179 ms |
-| `pipeline` | Windows | 211 ms |  |  | **96 ms** | 344 ms | 659 ms | 529 ms | 2.0 s |
-| `pipeline` | Linux | 247 ms | 168 ms | 167 ms | **77 ms** | 360 ms |  | 595 ms | 1.9 s |
+| `words` | Windows | 105 ms |  |  | 150 ms | **110 ms** | 272 ms | 227 ms | 231 ms |
+| `words` | Linux | 103 ms | 40 ms | **39 ms** | 68 ms | 102 ms |  | 223 ms | 179 ms |
+| `pipeline` | Windows | 153 ms |  |  | **96 ms** | 344 ms | 659 ms | 529 ms | 2.0 s |
+| `pipeline` | Linux | 181 ms | 168 ms | 167 ms | **77 ms** | 360 ms |  | 595 ms | 1.9 s |
 | `hello` (start-up) | Windows | 19 ms |  |  | **17 ms** | 26 ms | 145 ms | 128 ms | 36 ms |
 | `hello` (start-up) | Linux | **1.3 ms** | 1.3 ms | **1.3 ms** | 1.4 ms | 1.7 ms |  | 75 ms | 11 ms |
 | primes, 12 threads | Windows | **249 ms** |  |  | 312 ms | 373 ms | 467 ms | 339 ms | 29.9 s |
 | primes, 12 threads | Linux | 323 ms | 493 ms | **256 ms** | 257 ms | 370 ms |  | 401 ms | 7.2 s |
 
-Lychee is ahead of Rust on allocation on both systems and on text on Windows, and ahead of Go in 9 of the 12 rows. It is behind C on every Linux program but start-up, by 3 times on `words`, where it is the slowest of the compiled languages, and behind Rust on `numbers` and `pipeline` on both systems.
+Lychee is ahead of Rust on allocation on both systems and on text on Windows, and ahead of Go in 9 of the 12 rows. It is behind C on every Linux program but start-up, by 2.6 times on `words`, where it is now level with Go, and behind Rust on `numbers` and `pipeline` on both systems. The Lychee cells of `words` and `pipeline` were measured again after the work described under [Numbers and algorithms](#numbers-and-algorithms), in pairs against the compiler of 0.11 on the same core (Windows 132 to 108 ms and 198 to 153 ms, Linux 131 to 103 ms and 250 to 181 ms); the other languages and the charts are from the session of 20 December.
 
 ### Charts
 
@@ -640,6 +645,59 @@ The primitives alone, on 16 KB messages ([crypto.lych](docs/bench/crypto.lych), 
 | X25519, one key | 0.66 ms | 0.57 ms | 1.2 times |
 
 Lychee loses here, and by a lot for AES: OpenSSL uses the processor's AES and carry-less multiply instructions and vector code, while Lychee's AES is table based and every operation is a 64-bit integer one. The client offers ChaCha20-Poly1305 first for that reason. A handshake spends most of its time checking two ECDSA signatures (about 2.5 ms each). The intrinsic `__rotl32`, added for this work, made ChaCha20 and SHA-256 about 1.5 times faster. The same programs ran 2 to 3 times slower natively on the busy Windows machine than in WSL, so these numbers are from Linux.
+### Numbers and algorithms
+
+After 0.11 the numbers and the algorithms of the library were checked against Python and measured. [docs/RESEARCH.md](docs/RESEARCH.md#9-numbers-and-the-algorithms-of-the-library) has what was wrong and what was decided; [docs/REFERENCE.md](docs/REFERENCE.md#numbers) has the rules.
+
+```
+python tests/tools/difftest.py               random int and float expressions, small programs, text of numbers
+python tests/tools/diff_core.py              sorting, maps, text search
+python tests/tools/math_accuracy.py          std/math against mpmath (pip install mpmath)
+python docs/problems/run.py                  ten problems in Lychee and Python: output, tokens, time
+```
+
+- **Correctness.** `difftest.py` ran 400,000 cases over several seeds and `diff_core.py` 310,000 with no difference left. The first runs found the items now listed in the research notes: float text of six decimals, `parse_float` that added digits one by one, `round` and `fmt` rounding twice, the smallest int divided by -1, a biased `random`.
+- **Accuracy of std/math**, largest error in units of the last place over 50,000 random inputs per function: 0.5 for `sqrt`, 0.55 to 0.87 for `exp expm1 ln log2 log10 pow sin cos tan asin acos atan cbrt`, 0.96 for `hypot`, 1.28 for `atan2`, 1.22 to 1.95 for `cosh sinh tanh`. Before, `exp` reached 3.9, `ln` 2.6, `atan` 4.0, `pow` over 1,000 on large results, and `sin`, `cos` and `tan` gave `nan` above about 1e19. Time per call, before and after: `exp` 155 to 54 ns, `ln` 105 to 45, `pow` 215 to 140, `sin` 96 to 37, `atan` 88 to 42.
+- **Library speed**, `docs/bench/micro.lych` built with the compiler of 0.11 and with this one, median of three runs, pinned to one performance core (`docs/bench/pin.py`):
+
+| Operation | Before | After |
+|---|---|---|
+| find rare | 580 ms | 84 ms |
+| find byte | 333 ms | 18 ms |
+| find near miss | 63 ms | 9 ms |
+| split lines | 59 ms | 19 ms |
+| split words | 40 ms | 28 ms |
+| replace | 96 ms | 75 ms |
+| contains short | 6 ms | 5 ms |
+| upper lower | 138 ms | 26 ms |
+| str equal | 184 ms | 55 ms |
+| map int insert | 50 ms | 49 ms |
+| map int lookup | 51 ms | 57 ms |
+| map seq keys | 77 ms | 77 ms |
+| map str | 54 ms | 44 ms |
+| map delete 10k of 20k | 944 ms | 0 ms |
+| map churn 30k | 16 ms | 1 ms |
+| sort ints random 1M | 163 ms | 19 ms |
+| sort ints sorted 1M | 15 ms | 1 ms |
+| sort ints few keys 1M | 30 ms | 14 ms |
+| sort strs | 205 ms | 68 ms |
+| sort_by int key 1M | 95 ms | 40 ms |
+| sort cmp 1M | 21 ms | 21 ms |
+| str(int) 3M | 168 ms | 83 ms |
+| parse_int 3M | 52 ms | 56 ms |
+| str(float) 200k | 39 ms | 39 ms |
+| parse_float 200k | 16 ms | 31 ms |
+| fmt(x, 2) 200k | 20 ms | 14 ms |
+| str(short float) 200k | 28 ms | 10 ms |
+| push 2M | 13 ms | 16 ms |
+| join 1M | 12 ms | 14 ms |
+| s = s + x 20k | 39 ms | 38 ms |
+| interpolate 1M | 167 ms | 103 ms |
+
+`find rare` looks 40 times for a 23-byte pattern that is not in 7 MB of text, `find near miss` is a pattern whose first 15 bytes match everywhere, `map delete` removes every second key of 20,000, `str(float)` prints floats of 16 and 17 digits (which the old code cut to six decimals). `parse_float` is slower than before on such text because it now rounds correctly; on short numbers it is the same.
+
+- **Ten problems** (primes, gcd and fractions, Fibonacci with big values, matrices, binary search, sorting with ties, n-queens, knapsack, Dijkstra, modular arithmetic), each solved in both languages with the same output: 5,554 tokens in Lychee against 4,739 in Python, and 0.22 s against 2.7 s for all ten. Lychee is shorter or equal on two of the ten. The rest of the difference is named in [docs/problems/README.md](docs/problems/README.md).
+
 ### Database
 
 `std/db` was measured against SQLite 3.50.4 driven by Python 3.13's `sqlite3` module, on the same laptop and disk. Both sides wait for the disk on every commit (SQLite with `synchronous=FULL`). SQLite uses its default page cache of 2 MB and std/db its cache of 16 MB; SQLite reads run inside one transaction so that its cache stays valid between statements. The programs are [docs/bench/db.lych](docs/bench/db.lych) and [docs/bench/db_sqlite.py](docs/bench/db_sqlite.py). Keys are 10 bytes in a scrambled order, values about 25 bytes. Times are medians of three runs, in milliseconds; the machine was busy with other work and single runs varied by up to a factor of three.
@@ -735,7 +793,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 | Packages from git repositories: `lychee add`, `lychee get`, `lychee.lock` with commits and SHA-256, offline builds that check the hash | Working, covered by the Rust tests with local repositories and by [tests/pkgproj](tests/pkgproj) |
 | Native Windows x86-64 output without external tools | Working |
 | Native Linux x86-64 output: static ELF, system calls only, no libc | Working, same suites pass on both systems |
-| `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv`, `std/regex`, `std/template`, `std/url` | Working, see [docs/MODULES.md](docs/MODULES.md) |
+| `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv`, `std/regex`, `std/template`, `std/url`, `std/heap`, `std/deque` | Working, see [docs/MODULES.md](docs/MODULES.md) |
 | `std/db`: a database in one file with a write-ahead log, crash recovery, transactions, tables of rows, indexes and queries | Working, covered by [tests/db.lych](tests/db.lych), including simulated crashes; see [docs/MODULES.md](docs/MODULES.md#stddb) |
 
 ## Limits you should know
@@ -743,7 +801,7 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **x86-64 only.** Windows and Linux. No macOS, ARM or microcontroller output yet. The Linux target is new; see [docs/LINUX.md](docs/LINUX.md) for what differs.
 - **Cycles are not freed.** Memory is reclaimed by reference counting, so two values that refer to each other stay allocated. `lychee test` reports them as leaked objects. The usual fix is to link by an index into a list. Freed memory is reused by the program and never returned to the operating system.
 - **Counting is not optimized yet.** Every copy of a reference adjusts a count. Removing most of those operations is the next step in [docs/RESEARCH.md](docs/RESEARCH.md).
-- **Not faster than Rust in general.** Of four measured programs it is faster on two, takes 1.25 times as long on the one that is all calls and arithmetic, and 2.3 times as long on the pipeline of function literals. There is no loop optimization, no vectorization and no removal of bounds checks.
+- **Not faster than Rust in general.** Of four measured programs it is faster on two, takes 1.25 times as long on the one that is all calls and arithmetic, and 1.6 times as long on the pipeline of function literals. There is no loop optimization, no vectorization and no removal of bounds checks. `split` allocates every piece, which is most of the 2.6 times that separate `words` from C.
 - **Not shown to be cheaper than Python for a model.** Programs are about 25% shorter and failed runs are fewer, but the session total reported by the harness is about 8% higher, as measured above.
 - **Threads share nothing, on purpose.** Values cross threads only as copies, which costs time proportional to their size; a value with a cycle cannot be sent, two references to one list inside a value arrive as two lists, and a function literal that captures values cannot go to another thread. Channels have no capacity limit, there is no `select` over several channels and no timeout on `recv`. Starting a thread costs a system thread and a heap of its own.
 - **`http_serve` handlers run on many threads**, and on Linux many connections share one worker: a handler that is slow delays the other connections of its worker. State that handlers share must live in a thread of its own, reached through a channel. A runtime error in a handler answers 500, but what the handler had allocated is abandoned, not freed (a worker that has abandoned too much is replaced, which bounds the memory); the blocking API (`http_accept`, `http_read`) has no such protection.
@@ -752,7 +810,9 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **Function literals copy what they capture.** A captured variable cannot be assigned inside the literal or after it (keep changing state in a struct field or a list). A literal that captures allocates one object each time it is created. A literal cannot call itself, and a call result cannot be called directly (`f(x)(y)`); store it in a variable first.
 - **Generic bodies are checked per use.** The body of a generic function is checked for each set of types it is called with, so a function that is never called is checked only in its signature, and an error can appear when a new type is used. There are no interfaces or declared constraints. Each instance is a copy of the code.
 - **Sorting with a comparison is slower than in Rust on lists of structs**, because structs are references and the comparison reads each one from memory; `sort_by` with a key is the fast way.
-- **Floats are basic.** Arithmetic, comparison, `sqrt`, parsing and printing with up to six decimals (JSON reads and writes them exactly). No formatting options and no math library yet.
+- **Floats are exact but not fast.** Text and floats convert exactly and std/math is within one unit in the last place, but the compiler moves floats through general registers: a call of `sin` or `exp` costs 35 to 55 ns, several times C. The only formatting is `fmt(x, decimals)`. There are no big integers, fractions or decimals, no matrices and no solvers.
+- **One value per return and per assignment.** No `a, b = b, a`, no `fn f() (int, int)`, no stepped or descending `for` range, no `~`. On ten math problems this, with the missing big integers, made the Lychee solutions 17% longer than Python's ([docs/problems](docs/problems)).
+- **Map hashes are seeded, not cryptographic.** The seed differs in each run and comes from the clock and from addresses, and the hash is a multiplication per word. It stops keys prepared in advance; it is not SipHash.
 - **Typed JSON has gaps.** Field names must equal the keys (keys that are Lychee keywords need a `Json` field), and int, float and bool cannot be optional, so a number that may be missing needs a `Json` field. Database rows as structs hold only int, float, bool, byte, str and ?str fields. Forms are flat.
 - **The HTTP server has no TLS.** The blocking form (`http_accept`, `http_read`) handles one connection at a time; `http_serve` handles many. Put a proxy such as Caddy or nginx in front of a public site, and set `https` in std/web's settings.
 - **No rate limits.** Requests have limits on size and header count, and a connection silent for 30 seconds is closed, but there is no limit per client address and no rate limit on logins.
