@@ -149,6 +149,18 @@ fn __os_size(h int) int {
 	return __ld(st + 48)
 }
 
+// Time of the last change of an open file, in seconds since 1970, or 0.
+fn __os_mtime(h int) int {
+	st := __scratch()
+	if __syscall(5, h, st, 0, 0, 0, 0) != 0 { return 0 }
+	return __ld(st + 88)
+}
+
+// Makes a file readable and writable by its owner only (mode 600).
+fn __os_private(path str) {
+	__syscall(90, __buf(__addr(path)), 384, 0, 0, 0, 0)
+}
+
 // Reads up to n bytes. Returns the count, 0 at the end of the file or on failure.
 fn __os_read(h int, p int, n int) int {
 	while true {

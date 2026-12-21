@@ -83,7 +83,15 @@ x25519_base(scalar []byte) []byte                public value of a private scala
 rsa_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool        PKCS #1 v1.5
 rsa_pss_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool    PSS, MGF1, salt as long as the digest
 ecdsa_verify(curve str, key []byte, digest []byte, sig []byte) bool             "P-256" or "P-384"
+password_hash(password str) str                  scrypt, a random salt, the parameters in the text
+password_check(password str, hash str) bool      false for a wrong password or a malformed hash
+scrypt(password, salt []byte, n, r, p, klen int) []byte                  RFC 7914
+pbkdf2_sha256(password, salt []byte, iter int, n int) []byte             RFC 8018 with HMAC-SHA256
+same_bytes(a []byte, b []byte) bool              comparison in constant time
+same_text(a str, b str) bool
 ```
+
+**Passwords.** `password_hash` runs scrypt with N = 2^15, r = 8, p = 1 (32 MB of memory, about 0.2 s on a laptop) over a random 16-byte salt and returns text such as `$scrypt$ln=15,r=8,p=1$<salt>$<hash>`, the salt and the 32-byte hash in base64 without padding. Store that text; `password_check` reads the parameters back from it, so hashes made with other parameters keep working when the defaults change. It refuses hashes that ask for more than ln=20, r=32 or p=16, so a changed row in a database cannot make one check take minutes or gigabytes, and compares in constant time. scrypt was chosen over Argon2id because it needs only SHA-256 and Salsa20/8, both small, and it has official test vectors (RFC 7914), which tests/password.lych checks along with the PBKDF2 vectors of the same RFC. With 32 MB per check, a server that checks many logins at once needs that much memory for each.
 
 `hash` is `"sha256"`, `"sha384"` or `"sha512"` and `digest` is the hash of the signed message. RSA keys are the big-endian modulus and exponent; an ECDSA key is the uncompressed point (`04`, x, y) and the signature is DER. SHA-256 itself is in std/hash. There is no signing and no key generation besides X25519.
 
@@ -162,13 +170,30 @@ template_render_list(source str, values map[str]str, lists map[str][]map[str]str
 ```
 
 ```
-{{name}}                 the value, with & < > " and ' escaped
+{{name}}                 the value, escaped for the place where it stands (below)
 {{{name}}}               the value as it is
 {{#items}}...{{/items}}  the body once for each element of the list `items`
 {{^items}}...{{/items}}  the body when the list is empty or not in `lists`
+{{url:name}} {{js:name}} {{attr:name}} {{css:name}} {{enc:name}} {{html:name}}   escaping chosen by hand
 ```
 
-Spaces inside the braces are ignored: `{{ name }}`. Inside a section the element's values are searched first, then those of the enclosing sections, then `values`. Sections can be nested and the same list can be used at several levels. A section whose list is missing renders nothing. Inserted values are never searched for tags. There is no way to write a literal `{{`.
+**Escaping by context.** Before rendering, the template's own text is read as HTML to know where each `{{name}}` stands, and the value is escaped for that place:
+
+| Where | Example | Escaping |
+|---|---|---|
+| Text, quoted attribute value | `<p>{{x}}</p>`, `title="{{x}}"` | `& < > " '` become entities |
+| Start of a URL attribute (`href`, `src`, `action`, `formaction`, `poster`, `cite`, `data`, `srcset`...) | `href="{{x}}"` | as text, and a scheme other than http, https, mailto or tel (`javascript:`, `data:`, `vbscript:`) gives `#blocked`; tabs and line breaks inside the scheme do not hide it |
+| Inside a JavaScript string in a `<script>` element | `var s = "{{x}}";` | quotes, `\`, `<`, `>`, `&`, `$`, backquote, `/`, `=` and control bytes become `\xHH`, U+2028 and U+2029 become `\u2028` and `\u2029` |
+| JavaScript outside a string | `var n = {{x}};` | the same, inside double quotes, so the value is always a string |
+| Event attribute (`onclick`...) | `onclick="go('{{x}}')"` | JavaScript escaping, then every sign as an entity |
+| `<style>` element or `style` attribute | `color: {{x}}` | every sign as `\HH ` |
+| Unquoted attribute value, or inside a tag | `value={{x}}`, `<div {{x}}>` | every sign as `&#N;`, so a space cannot start another attribute |
+
+The prefixes choose by hand: `url` (the scheme check), `js` (inside a string), `attr` (every sign), `css`, `html` (the text escaping) and `enc` (percent-encoding, for a part of a URL: `href="/find?q={{enc:q}}"`). Text before a colon that is not one of these is part of the name, as before. The same functions are public: `escape_attr(s)`, `escape_js(s)` and `safe_url(s)`.
+
+The reading of the HTML is simple: it follows tags, attribute names, quotes, `<script>` and `<style>` elements, comments and the strings of scripts, not the whole HTML grammar. Templates whose HTML is balanced, with values in the places above, are escaped right. A value in a place the reader does not know, such as inside a JavaScript regular expression or comment, gets the escaping of the nearest place it knows. Templates written before 0.10 give the same output, except where a value stood in a script, a style, an event attribute, an unquoted attribute or at the start of a URL attribute, where it is now safe.
+
+Spaces inside the braces are ignored: `{{ name }}`, `{{ url: name }}`. Inside a section the element's values are searched first, then those of the enclosing sections, then `values`. Sections can be nested and the same list can be used at several levels. A section whose list is missing renders nothing. Inserted values are never searched for tags. There is no way to write a literal `{{`.
 
 The whole template is checked before anything is rendered. Errors give the byte position of the tag: `template: unknown name 'x' at position 12`, `unclosed tag`, `empty name`, `section {{/b}} closes {{#a}} opened at position 0`, `section {{/a}} was never opened` and `section {{#a}} is never closed`. `template_render` is `template_render_list` with no lists.
 
@@ -298,3 +323,194 @@ Keys of the tables live in the same tree as the keys of `db_put`, under a differ
 - An index keeps the first 400 bytes of a text value. Queries still compare whole values, but rows whose indexed values share their first 400 bytes come out of an index in id order.
 - A page that cannot be read or does not make sense stops the program with exit code 3 and a message naming the file (`db: damaged page 12 in app.db`). Writes report their errors through `!`.
 - No SQL, no joins, one field per index and one field per query test. Combine queries in code, or keep a field that joins the values you test.
+
+## std/web
+
+Websites on top of std/http, with the safe choice as the default and the shortest one. It imports std/http, std/crypto, std/template, std/url, std/encoding, std/fs, std/db, std/json and std/time, so their functions are available too. A complete app with accounts, sessions, uploads, static files and a database is [examples/app.lych](../examples/app.lych).
+
+```
+fn handle(req Request, w Web) Response {
+	c := web(req, w)
+	if r := c.stop { return r }
+	if route(c, "GET", "/") { return web_page(c, PAGE, db_fields(["user", c.session["user"] or ""])) }
+	if route(c, "GET", "/notes/:id") { return web_text(c, 200, "note ${c.params["id"]}") }
+	if route(c, "POST", "/login") {
+		if password_check(c.form["password"] or "", stored_hash) { web_login(c, c.form["name"] or "") }
+		return web_redirect(c, "/")
+	}
+	return web_text(c, 404, "not found")
+}
+
+fn main() ! {
+	w := web_setup()?
+	w.files = "public"
+	http_serve(8080, handle, w)?
+}
+```
+
+### Settings
+
+```
+web_setup() !Web           the key from WEB_KEY (32 characters or more), else from the file web.key,
+                           made with 32 random bytes on the first run (mode 600 on Linux)
+web_csp() str              the default Content-Security-Policy
+
+struct Web {
+	key []byte             signs session cookies and CSRF tokens; web() stops the program without one
+	https bool             Secure cookies, the __Host-session name, HSTS; set it behind a TLS proxy too
+	files str              directory of static files served at their path, "" for none
+	cache int              max-age of static files in seconds; 0 sends no-cache (checked each time by ETag)
+	max_body int           largest request body; 0 is 1 MB
+	max_age int            session lifetime in seconds; 0 is 7 days
+	csp str                Content-Security-Policy of HTML answers; "" is web_csp()
+	headers map[str]str    added to every answer, replacing the defaults; a value "" removes one
+	no_csrf []str          path prefixes whose unsafe requests skip the CSRF check, such as "/api/"
+	store ?Db              keep sessions in this database instead of in the cookie (web_serve only)
+}
+```
+
+Fields not given are zero, so `Web{key: k, files: "public"}` is enough. A new key logs everyone out. Keep `web.key` out of version control (this repository's `.gitignore` has it).
+
+### The request
+
+```
+web(req Request, w Web) Ctx
+
+struct Ctx {
+	req Request    method str    path str
+	query map[str]str          the query string, decoded
+	form map[str]str           fields of a urlencoded or multipart body
+	files map[str]Upload       files of a multipart body, by field name
+	cookies map[str]str
+	session map[str]str        the visitor's data; changes go out with the answer
+	params map[str]str         parts of the path matched by route
+	csrf str                   the session's CSRF token
+	stop ?Response             an answer web() already decided
+	...                        sid, saved, exp, old_sid, out_cookies: internal
+}
+struct Upload { name str, type str, data str }
+```
+
+`web` reads the cookies, checks the session cookie, parses the query and the form and checks the request. It sets `c.stop`, which the handler returns first, when:
+
+- the request is a GET or HEAD for a file under `w.files` (the file, or 304);
+- the body is larger than `max_body`: 413;
+- a multipart body is malformed: 400 with the reason;
+- the method is not GET, HEAD, OPTIONS or TRACE and the path does not start with one of `no_csrf`, and the request comes from another site (`Sec-Fetch-Site: cross-site`, or an `Origin` that is `null` or not the `Host` or `X-Forwarded-Host`), or it lacks the session's CSRF token in the form field `csrf` or the header `X-CSRF-Token`: 403.
+
+```
+web_form[T](c Ctx) !T      the form fields as a struct: s := web_form[Signup](c)?
+```
+
+`web_form` follows the rules of `form_decode` in std/json: numbers and bools are read from the text (`on`, `1`, `yes` and `true` are true), fields left out are zero, and fields that the struct does not have, such as `csrf`, are skipped.
+
+A form or file field that appears twice keeps its first value. An `Upload` keeps the browser's file name without folders, control characters, leading dots and spaces and the characters Windows forbids, cut to 200 bytes; still, store files under names of your own. The data is the bytes as sent.
+
+### Routes
+
+```
+route(c Ctx, method str, pattern str) bool
+```
+
+True when the method and path match. `:name` matches one non-empty segment and `*name` at the end matches the rest of the path, even empty; both land in `c.params`, percent-decoded. A GET route also answers HEAD (the server sends the headers without the body). One trailing slash on the path is ignored. Measured with [docs/tokens/count.py](tokens/count.py), a handler with six routes, three of them with parameters, takes 179 tokens with `route` and 292 with the same tests written by hand ([routes.lych](tokens/routes.lych), [routes-if.lych](tokens/routes-if.lych)).
+
+### Answers
+
+```
+web_html(c, html str) Response                          200, text/html
+web_page(c, template str, values map[str]str) Response  a std/template page; values also get "csrf"
+web_page_list(c, template, values, lists) Response
+web_json(c, status int, body str) Response
+web_text(c, status int, text str) Response              text/plain; also for errors
+web_redirect(c, path str) Response                      303 to a path of this site
+web_file(c, path str) Response                          a file with its content type; 404 when unreadable
+web_done(c, r Response) Response                        the same headers and cookies on an answer made by hand
+csrf_field(c) str                                       <input type="hidden" name="csrf" value="...">
+content_type(path str) str                              by extension; text types say charset=utf-8
+```
+
+Every answer made by these functions gets:
+
+- `X-Content-Type-Options: nosniff`;
+- for HTML, `Content-Security-Policy` (`web_csp()` or `w.csp`), `X-Frame-Options: DENY`, `Referrer-Policy: strict-origin-when-cross-origin` and `Cross-Origin-Opener-Policy: same-origin`;
+- with `w.https`, `Strict-Transport-Security: max-age=31536000`;
+- `Cache-Control: no-store`, except static files;
+- the session cookie when the session is new or changed, or less than half of its life is left, and the cookies set with `set_cookie`.
+
+A header already in the answer is kept, and `w.headers` replaces the defaults for the whole site; to change one answer, change `r.headers` after the call, with the names written as above. An HTML answer adds the hidden `csrf` field right after every `<form>` tag whose method is post and whose action stays on the site (no scheme, no `//`), unless the page has a field named `csrf` already, so forms need nothing written for it. `web_page` renders with std/template, so values are escaped by their place in the HTML; a template error answers 500 and is printed on standard error.
+
+`web_redirect` sends only to paths that start with one `/`: `//evil.example`, `/\evil.example`, `https://...`, `javascript:...` and anything with a line break go to `/`, so a `?next=` value cannot send visitors to another site.
+
+### Sessions
+
+The session cookie is `session` (`__Host-session` with `w.https`), HttpOnly, SameSite=Lax, Path=/, with Max-Age of the session lifetime. Its value is the session data, its end time and a random 144-bit id, in base64url, then a dot and an HMAC-SHA256 of it under the key. A cookie that was changed, signed with another key, cut or past its end gives a new, empty session, without an error. The CSRF token is an HMAC of the session id, so it is tied to the session and needs no storage.
+
+```
+web_login(c Ctx, user str)     new session id and CSRF token, then session["user"] = user
+web_logout(c Ctx)              drops the data and starts a new session
+```
+
+Call `web_login` after checking a password: the new id means that an id known before the login (session fixation) is worth nothing. Session data lives in the cookie by default: it is signed, not encrypted, so the visitor can read it, and a browser keeps at most about 4 KB per cookie. Keep ids and small values there. With `w.store` set to a Db, the cookie carries only the id and the end time and the data is kept under the key `session:<id>`; `web_logout` then deletes it, so an old cookie is refused even though its signature is good. Rows of sessions that expire without a logout stay in the database. A Db cannot go to the threads of `http_serve`, so use `store` with `web_serve` or a loop of your own.
+
+### Cookies
+
+```
+set_cookie(c, name str, value str)       HttpOnly, SameSite=Lax, Path=/, Secure with w.https, until the browser closes
+set_cookie_with(c, k Cookie)
+delete_cookie(c, name str)
+web_cookies(header str) map[str]str      the cookies of a Cookie header
+
+struct Cookie { name str, value str, max_age int, script bool, same_site str, path str, domain str }
+```
+
+The zero values are the safe ones: `script: true` leaves out HttpOnly, `same_site` is `"Strict"`, `"None"` (which adds Secure) or Lax when empty, `max_age` 0 lasts for the browser session and -1 deletes. A value is written with every byte a cookie may not hold (control bytes, space, `"`, `,`, `;`, `\` and `%`) as `%XX`, and `web()` decodes it again, so a value cannot end the cookie or the header. A name keeps only the bytes a cookie name may have.
+
+### Static files
+
+With `w.files` set, a GET or HEAD whose path names a file below that directory is answered by `web()`: the content type from the extension, `ETag` (size and time of the last change), `Last-Modified`, `Cache-Control` (`no-cache`, or `public, max-age=N` with `w.cache`) and 304 when `If-None-Match` or `If-Modified-Since` shows the browser's copy is current. Other paths reach the handler, so a missing file becomes its 404.
+
+```
+web_safe_path(dir str, url_path str) ?str      the file a path names, or none
+```
+
+The path is percent-decoded once and then refused when any part is empty, `.` or `..` or starts with a dot (`.env`, `.git`), ends with a dot or a space, or holds a backslash, a colon (drive letters and alternate streams), a control byte, `* ? " < > |`, or a `%` (double encoding such as `%252e`); and when a part is a Windows device name (CON, PRN, AUX, NUL, COM1 to COM9, LPT1 to LPT9, with any extension). Directories are never listed: a path to one opens nothing and goes to the handler. Symbolic links inside the directory are followed, so do not put links to other places there.
+
+### One thread for the handler
+
+```
+web_serve(port int, handler fn(Request, T) Response, state T) !
+```
+
+Like `http_serve(port, handler, state)`, but the handler runs on the calling thread, one request after the other, and `state` is never copied, so it may hold a `Db`. The workers of `http_serve` still read and write the connections, so a slow client holds a worker, not the handler. The price is that requests are answered one at a time. It fails when the port cannot be opened.
+
+```
+struct App {
+	web Web
+	db Db
+}
+
+fn main() ! {
+	app := App{web: web_setup()?, db: db_open("app.db")?}
+	web_serve(8080, handle, app)?
+}
+```
+
+### Limits of the server
+
+std/http enforces these for every server, and std/web adds the body limit of `max_body`:
+
+| | `http_serve` | `http_accept` and `http_read` |
+|---|---|---|
+| Request head (request line and headers) | 64 KB | 64 KB |
+| Header lines | 100 | 100 |
+| Body | 16 MB | 16 MB |
+| `Transfer-Encoding` in a request, two different `Content-Length` | connection closed | refused |
+| Time a client may stay silent | 30 s on Windows; no limit on Linux yet (see below) | 30 s per wait |
+
+A request over a limit closes the connection without an answer. Answer headers cannot carry line breaks: a value with `\n` is sent as several header lines with the same name (that is how several `Set-Cookie` go out), CR and NUL are dropped, and characters that may not appear in a header name are removed from it. A HEAD request gets the headers of the GET answer without its body.
+
+Not done yet: on Linux, `http_serve` serves many connections from one event loop and closes none for being idle, so a client that opens many connections and sends slowly keeps them; a proxy in front (nginx, Caddy) handles this today. There is no limit per client address and no rate limit on logins.
+
+### Tests
+
+[tests/web.lych](../tests/web.lych) starts the test program again as a server and talks to it with the HTTP client: escaping of an XSS payload in each place of a page, the security headers, CSRF with the token missing, wrong, empty, from another session, without the cookie, and with a foreign `Origin` or `Sec-Fetch-Site`; sessions with one byte changed, another key, a forged payload, an expired cookie, login and logout, and the database store with a replayed cookie after logout; uploads, a body over `max_body` and one over 16 MB; static files with content types, ETag, 304 and HEAD, and sixteen paths over the network that try to list a directory, read a dot file or leave the directory (with more cases tested on `web_safe_path` directly); CR and LF in a header, a cookie value and a redirect; 120 header lines and a chunked request. [tests/template_ctx.lych](../tests/template_ctx.lych) has the escaping of each context and [tests/password.lych](../tests/password.lych) the RFC 7914 vectors.

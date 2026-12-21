@@ -836,7 +836,7 @@ fn __json_enc_opt[E](buf []byte, v ?E) {
 
 const __BN = 1000000000
 
-fn __bn(n int) []int {
+fn __json_bn(n int) []int {
 	out := make([]int, 0)
 	append(out, n % __BN)
 	n = n / __BN
@@ -847,14 +847,14 @@ fn __bn(n int) []int {
 	return out
 }
 
-fn __bn_copy(a []int) []int {
+fn __json_bn_copy(a []int) []int {
 	out := make([]int, 0)
 	for x in a { append(out, x) }
 	return out
 }
 
 // a = a * k, for 0 <= k <= 10^9.
-fn __bn_mul(a []int, k int) {
+fn __json_bn_mul(a []int, k int) {
 	carry := 0
 	for i in 0..len(a) {
 		t := a[i] * k + carry
@@ -867,33 +867,33 @@ fn __bn_mul(a []int, k int) {
 	}
 }
 
-fn __bn_mul_pow2(a []int, e int) {
+fn __json_bn_mul_pow2(a []int, e int) {
 	while e >= 29 {
-		__bn_mul(a, 536870912)
+		__json_bn_mul(a, 536870912)
 		e -= 29
 	}
-	if e > 0 { __bn_mul(a, 1 << e) }
+	if e > 0 { __json_bn_mul(a, 1 << e) }
 }
 
-fn __bn_mul_pow10(a []int, e int) {
+fn __json_bn_mul_pow10(a []int, e int) {
 	while e >= 9 {
-		__bn_mul(a, __BN)
+		__json_bn_mul(a, __BN)
 		e -= 9
 	}
 	k := 1
 	for i in 0..e { k = k * 10 }
-	if k > 1 { __bn_mul(a, k) }
+	if k > 1 { __json_bn_mul(a, k) }
 }
 
-fn __bn_top(a []int) int {
+fn __json_bn_top(a []int) int {
 	n := len(a)
 	while n > 0 && a[n - 1] == 0 { n -= 1 }
 	return n
 }
 
-fn __bn_cmp(a []int, b []int) int {
-	na := __bn_top(a)
-	nb := __bn_top(b)
+fn __json_bn_cmp(a []int, b []int) int {
+	na := __json_bn_top(a)
+	nb := __json_bn_top(b)
 	if na != nb {
 		if na < nb { return -1 }
 		return 1
@@ -909,7 +909,7 @@ fn __bn_cmp(a []int, b []int) int {
 	return 0
 }
 
-fn __bn_add(a []int, b []int) []int {
+fn __json_bn_add(a []int, b []int) []int {
 	out := make([]int, 0)
 	carry := 0
 	i := 0
@@ -925,7 +925,7 @@ fn __bn_add(a []int, b []int) []int {
 }
 
 // a = a - b, for a >= b.
-fn __bn_sub(a []int, b []int) {
+fn __json_bn_sub(a []int, b []int) {
 	borrow := 0
 	for i in 0..len(a) {
 		t := a[i] - borrow
@@ -1076,19 +1076,19 @@ fn __json_digits_float(digits []byte, exp int) float {
 
 // The sign of digits * 10^exp - m * 2^e.
 fn __json_cmp_mid(digits []int, exp int, m int, e int) int {
-	left := __bn_copy(digits)
-	right := __bn(m)
+	left := __json_bn_copy(digits)
+	right := __json_bn(m)
 	if exp >= 0 {
-		__bn_mul_pow10(left, exp)
+		__json_bn_mul_pow10(left, exp)
 	} else {
-		__bn_mul_pow10(right, 0 - exp)
+		__json_bn_mul_pow10(right, 0 - exp)
 	}
 	if e >= 0 {
-		__bn_mul_pow2(right, e)
+		__json_bn_mul_pow2(right, e)
 	} else {
-		__bn_mul_pow2(left, 0 - e)
+		__json_bn_mul_pow2(left, 0 - e)
 	}
-	return __bn_cmp(left, right)
+	return __json_bn_cmp(left, right)
 }
 
 // The shortest text that reads back as x; null for NaN and the infinities.
@@ -1144,29 +1144,29 @@ fn __json_put_float(buf []byte, x float) {
 	}
 	even := f % 2 == 0
 	// x = r/s, and the halfway points to the neighbouring floats are (r - mm)/s and (r + mp)/s.
-	r := __bn(f)
-	s := __bn(1)
-	mp := __bn(1)
-	mm := __bn(1)
+	r := __json_bn(f)
+	s := __json_bn(1)
+	mp := __json_bn(1)
+	mm := __json_bn(1)
 	if e >= 0 {
 		if f != 4503599627370496 {
-			__bn_mul_pow2(r, e + 1)
-			s = __bn(2)
-			__bn_mul_pow2(mp, e)
-			__bn_mul_pow2(mm, e)
+			__json_bn_mul_pow2(r, e + 1)
+			s = __json_bn(2)
+			__json_bn_mul_pow2(mp, e)
+			__json_bn_mul_pow2(mm, e)
 		} else {
-			__bn_mul_pow2(r, e + 2)
-			s = __bn(4)
-			__bn_mul_pow2(mp, e + 1)
-			__bn_mul_pow2(mm, e)
+			__json_bn_mul_pow2(r, e + 2)
+			s = __json_bn(4)
+			__json_bn_mul_pow2(mp, e + 1)
+			__json_bn_mul_pow2(mm, e)
 		}
 	} else if be <= 1 || f != 4503599627370496 {
-		__bn_mul(r, 2)
-		__bn_mul_pow2(s, 1 - e)
+		__json_bn_mul(r, 2)
+		__json_bn_mul_pow2(s, 1 - e)
 	} else {
-		__bn_mul(r, 4)
-		__bn_mul_pow2(s, 2 - e)
-		mp = __bn(2)
+		__json_bn_mul(r, 4)
+		__json_bn_mul_pow2(s, 2 - e)
+		mp = __json_bn(2)
 	}
 	// k such that x < 10^k, estimated with floats and then made exact.
 	k := 0
@@ -1181,26 +1181,26 @@ fn __json_put_float(buf []byte, x float) {
 	}
 	k += 1
 	if k >= 0 {
-		__bn_mul_pow10(s, k)
+		__json_bn_mul_pow10(s, k)
 	} else {
-		__bn_mul_pow10(r, 0 - k)
-		__bn_mul_pow10(mp, 0 - k)
-		__bn_mul_pow10(mm, 0 - k)
+		__json_bn_mul_pow10(r, 0 - k)
+		__json_bn_mul_pow10(mp, 0 - k)
+		__json_bn_mul_pow10(mm, 0 - k)
 	}
 	while true {
-		c := __bn_cmp(__bn_add(r, mp), s)
+		c := __json_bn_cmp(__json_bn_add(r, mp), s)
 		if c > 0 || (c == 0 && even) {
-			__bn_mul(s, 10)
+			__json_bn_mul(s, 10)
 			k += 1
 			continue
 		}
-		t := __bn_add(r, mp)
-		__bn_mul(t, 10)
-		c = __bn_cmp(t, s)
+		t := __json_bn_add(r, mp)
+		__json_bn_mul(t, 10)
+		c = __json_bn_cmp(t, s)
 		if c < 0 || (c == 0 && !even) {
-			__bn_mul(r, 10)
-			__bn_mul(mp, 10)
-			__bn_mul(mm, 10)
+			__json_bn_mul(r, 10)
+			__json_bn_mul(mp, 10)
+			__json_bn_mul(mm, 10)
 			k -= 1
 			continue
 		}
@@ -1208,25 +1208,25 @@ fn __json_put_float(buf []byte, x float) {
 	}
 	digits := make([]byte, 0)
 	while true {
-		__bn_mul(r, 10)
-		__bn_mul(mp, 10)
-		__bn_mul(mm, 10)
+		__json_bn_mul(r, 10)
+		__json_bn_mul(mp, 10)
+		__json_bn_mul(mm, 10)
 		d := 0
-		while __bn_cmp(r, s) >= 0 {
-			__bn_sub(r, s)
+		while __json_bn_cmp(r, s) >= 0 {
+			__json_bn_sub(r, s)
 			d += 1
 		}
-		cl := __bn_cmp(r, mm)
+		cl := __json_bn_cmp(r, mm)
 		low := cl < 0 || (cl == 0 && even)
-		ch := __bn_cmp(__bn_add(r, mp), s)
+		ch := __json_bn_cmp(__json_bn_add(r, mp), s)
 		high := ch > 0 || (ch == 0 && even)
 		if !low && !high {
 			append(digits, byte(48 + d))
 			continue
 		}
 		if low && high {
-			r2 := __bn_add(r, r)
-			c := __bn_cmp(r2, s)
+			r2 := __json_bn_add(r, r)
+			c := __json_bn_cmp(r2, s)
 			if c > 0 || (c == 0 && d % 2 == 1) { d += 1 }
 		} else if high {
 			d += 1

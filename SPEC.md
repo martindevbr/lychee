@@ -198,6 +198,20 @@ http_serve(8080, handle2, state)?         // handle2(req Request, s T) Response;
 
 `import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). Structs of int, float, bool, str and ?str fields work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_begin(db)` ... `db_commit(db)?` writes many changes at once.
 
-Other modules: `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/crypto`, `std/db`, `std/csv`, `std/regex`, `std/template`, `std/url`. `lychee summary std/math` lists the functions of a module.
+`import "std/web"` (has std/http, std/db, std/template, std/crypto):
+
+```
+fn handle(req Request, w Web) Response {
+	c := web(req, w)              // c.form c.files c.query c.session; 403 for a POST without the CSRF token
+	if r := c.stop { return r }   // also static files under w.files
+	if route(c, "GET", "/n/:id") { return web_page(c, TPL, db_fields(["id", c.params["id"]])) }
+	return web_text(c, 404, "no")  // also web_html web_json web_redirect web_done(c, Response)
+}
+http_serve(8080, handle, web_setup()?)?   // web_serve(port, handle, app): one thread, app may hold a Db
+```
+
+HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`. Template `{{x}}` escapes for its place in the HTML.
+
+Other modules: `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/crypto`, `std/db`, `std/csv`, `std/regex`, `std/template`, `std/url`, `std/web`. `lychee summary std/math` lists the functions of a module.
 
 `import "file.lych"` adds another file's names. `test "name" { assert cond }` blocks sit beside the code. More detail: `lychee spec full`.

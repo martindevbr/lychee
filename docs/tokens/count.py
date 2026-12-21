@@ -13,8 +13,9 @@ here = pathlib.Path(__file__).parent
 names = {"lych": "Lychee", "0.9.lych": "Lychee 0.9", "0.10.lych": "Lychee 0.10", "py": "Python", "go": "Go", "ts": "TypeScript", "rs": "Rust"}
 # blog_sql.txt is the blog backend written against a SQL interface that std/db does not
 # have, to weigh the cost of SQL against plain function calls.
-extra = {"blog": [("blog_sql.txt", "Lychee+SQL")]}
-for task in ("inventory", "server", "report", "blog", "api"):
+# routes-if.lych is routes.lych with the paths tested by hand instead of with route.
+extra = {"blog": [("blog_sql.txt", "Lychee+SQL")], "routes": [("routes-if.lych", "Lychee if")]}
+for task in ("inventory", "server", "report", "blog", "api", "app", "routes"):
     rows = []
     files = [(f"{task}-{ext}" if ext.startswith("0.") else f"{task}.{ext}", lang) for ext, lang in names.items()] + extra.get(task, [])
     for name, lang in files:

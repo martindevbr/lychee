@@ -1,18 +1,353 @@
 // A small text template engine for HTML. import "std/template"
 //
-// {{name}} inserts a value with &, <, >, " and ' escaped. {{{name}}} inserts it as it is.
+// {{name}} inserts a value escaped for the place where it stands in the HTML: text and
+// quoted attributes get &, <, >, " and ' escaped; the start of a URL attribute (href, src,
+// action...) refuses javascript: and other unsafe schemes; script elements and on...
+// attributes get JavaScript string escapes; style gets CSS escapes; an unquoted attribute
+// gets every sign escaped. {{url:x}} {{js:x}} {{attr:x}} {{css:x}} {{enc:x}} {{html:x}}
+// choose the escaping by hand. {{{name}}} inserts the value as it is.
 // {{#items}}...{{/items}} repeats its body for each element of a list, and
 // {{^items}}...{{/items}} renders its body when the list is empty or missing.
 // A template is split into pieces first, so every error is found before any output.
 
 // One piece of a template. kind: 0 text, 1 escaped value, 2 raw value, 3 section,
 // 4 inverted section, 5 end of a section. For a section, `end` is the index of its
-// closing piece. `pos` is the byte offset in the source.
+// closing piece. `pos` is the byte offset in the source. `ctx` is how a value is escaped
+// (see __tpl_value); 16 is added when the template chose it with a prefix.
 struct TplPiece {
 	kind int
 	text str
 	pos int
 	end int
+	ctx int
+}
+
+// Escapes for a value: 0 HTML text, 1 start of a URL, 2 inside a JavaScript string,
+// 3 a JavaScript value (written as a quoted string), 4 attribute (every sign), 5 CSS,
+// 6 percent-encoding. 8 is added inside an unquoted attribute value.
+fn __tpl_prefix(name str) int {
+	if name == "html" { return 0 }
+	if name == "url" { return 1 }
+	if name == "js" { return 2 }
+	if name == "attr" { return 4 }
+	if name == "css" { return 5 }
+	if name == "enc" { return 6 }
+	return -1
+}
+
+fn __tpl_alnum(c int) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')
+}
+
+fn __tpl_hex2(buf []byte, c int) {
+	digits := "0123456789ABCDEF"
+	append(buf, digits[(c >> 4) & 15])
+	append(buf, digits[c & 15])
+}
+
+// Escapes text for an HTML attribute value, quoted or not: every ASCII byte except letters
+// and digits becomes &#N;. Bytes of UTF-8 characters are kept.
+fn escape_attr(s str) str {
+	return str(__tpl_attr(make([]byte, 0), s))
+}
+
+fn __tpl_attr(buf []byte, s str) []byte {
+	for c in s {
+		if __tpl_alnum(c) || c >= 128 {
+			append(buf, c)
+		} else {
+			push(buf, "&#${c};")
+		}
+	}
+	return buf
+}
+
+// Escapes text for the inside of a JavaScript string in any quotes, also inside an HTML
+// script element or event attribute: quotes, \, <, >, &, $, `, / and control characters
+// become \xHH, and U+2028 and U+2029 become   and  .
+fn escape_js(s str) str {
+	return str(__tpl_js(make([]byte, 0), s))
+}
+
+fn __tpl_js(buf []byte, s str) []byte {
+	n := len(s)
+	i := 0
+	while i < n {
+		c := s[i]
+		if c == 0xE2 && i + 2 < n && s[i + 1] == 0x80 && (s[i + 2] == 0xA8 || s[i + 2] == 0xA9) {
+			push(buf, "\\u202")
+			if s[i + 2] == 0xA8 { append(buf, '8') } else { append(buf, '9') }
+			i += 3
+			continue
+		}
+		if c < 32 || c == 127 || c == '"' || c == 39 || c == '\\' || c == '<' || c == '>' || c == '&' || c == '$' || c == '`' || c == '/' || c == '=' {
+			push(buf, "\\x")
+			__tpl_hex2(buf, c)
+		} else {
+			append(buf, c)
+		}
+		i += 1
+	}
+	return buf
+}
+
+// Escapes text for CSS: every ASCII byte except letters and digits becomes \HH followed
+// by a space.
+fn __tpl_css(buf []byte, s str) []byte {
+	for c in s {
+		if __tpl_alnum(c) || c >= 128 {
+			append(buf, c)
+		} else {
+			append(buf, '\\')
+			__tpl_hex2(buf, c)
+			append(buf, ' ')
+		}
+	}
+	return buf
+}
+
+// Percent-encodes every byte except letters, digits and - _ . ~ (as url_encode does).
+fn __tpl_enc(buf []byte, s str) []byte {
+	for c in s {
+		if __tpl_alnum(c) || c == '-' || c == '_' || c == '.' || c == '~' {
+			append(buf, c)
+		} else {
+			append(buf, '%')
+			__tpl_hex2(buf, c)
+		}
+	}
+	return buf
+}
+
+// The URL when its scheme is safe for a link: none (a relative URL), http, https, mailto
+// or tel. Any other, such as javascript: or data:, gives "#blocked". Tabs, line breaks and
+// other control bytes, which browsers drop from a URL, cannot hide a scheme.
+fn safe_url(s str) str {
+	scheme := make([]byte, 0)
+	for c in s {
+		if c == ':' {
+			sc := lower(str(scheme))
+			if sc == "http" || sc == "https" || sc == "mailto" || sc == "tel" { return s }
+			return "#blocked"
+		}
+		if c == '/' || c == '?' || c == '#' { return s }
+		if c > 32 { append(scheme, c) }
+	}
+	return s
+}
+
+// The state of the HTML around the values, followed through the text of the template.
+// mode: 0 text, 1 inside a tag, 2 after an attribute name, 3 before an attribute value,
+// 4 in an attribute value, 5 script element, 6 style element, 7 comment, 8 <!...>.
+struct TplHtml {
+	mode int
+	tag str
+	attr str
+	quote int
+	// Bytes of the attribute value so far, and the open quote of a JavaScript string.
+	vlen int
+	jsq int
+	close bool
+}
+
+fn __tpl_is_url_attr(a str) bool {
+	return a == "href" || a == "src" || a == "action" || a == "formaction" || a == "poster" || a == "cite" || a == "background" || a == "data" || a == "codebase" || a == "xlink:href" || a == "srcset" || a == "ping"
+}
+
+// The escaping for a value at the current state.
+fn __tpl_ctx_at(h TplHtml) int {
+	m := h.mode
+	if m == 1 || m == 2 || m == 3 { return 4 }
+	if m == 5 {
+		if h.jsq != 0 { return 2 }
+		return 3
+	}
+	if m == 6 { return 5 }
+	if m == 4 {
+		u := 0
+		if h.quote == 0 { u = 8 }
+		// Script in an attribute is escaped again for the attribute, quoted or not: the quotes
+		// a JavaScript value gets must not end the attribute.
+		if starts_with(h.attr, "on") {
+			if h.jsq != 0 { return 2 + 8 }
+			return 3 + 8
+		}
+		if h.attr == "style" { return 5 + u }
+		if __tpl_is_url_attr(h.attr) && h.vlen == 0 { return 1 + u }
+		if u != 0 { return 4 }
+		return 0
+	}
+	return 0
+}
+
+// Follows a JavaScript string's quotes over byte c. Returns the new open quote.
+fn __tpl_js_quote(q int, c int, esc []bool) int {
+	if esc[0] {
+		esc[0] = false
+		return q
+	}
+	if q == 0 {
+		if c == '"' || c == 39 || c == '`' { return c }
+		return 0
+	}
+	if c == '\\' {
+		esc[0] = true
+		return q
+	}
+	if c == q { return 0 }
+	return q
+}
+
+fn __tpl_name_byte(c int) bool {
+	return c > 32 && c != '>' && c != '/' && c != '=' && c != '"' && c != 39 && c != '<'
+}
+
+// Moves the state over a piece of template text.
+fn __tpl_follow(h TplHtml, t str) {
+	n := len(t)
+	esc := [false]
+	i := 0
+	while i < n {
+		c := t[i]
+		m := h.mode
+		if m == 0 {
+			if c == '<' && i + 3 < n && t[i + 1] == '!' && t[i + 2] == '-' && t[i + 3] == '-' {
+				h.mode = 7
+				i += 4
+				continue
+			}
+			if c == '<' && i + 1 < n && t[i + 1] == '!' {
+				h.mode = 8
+			} else if c == '<' && i + 1 < n && (__tpl_alnum(t[i + 1]) || t[i + 1] == '/') {
+				j := i + 1
+				h.close = t[j] == '/'
+				if h.close { j += 1 }
+				s := j
+				while j < n && __tpl_name_byte(t[j]) { j += 1 }
+				h.tag = lower(t[s..j])
+				h.mode = 1
+				i = j
+				continue
+			}
+		} else if m == 1 {
+			if c == '>' {
+				h.mode = 0
+				if !h.close && h.tag == "script" {
+					h.mode = 5
+					h.jsq = 0
+				}
+				if !h.close && h.tag == "style" { h.mode = 6 }
+			} else if __tpl_name_byte(c) {
+				j := i
+				while j < n && __tpl_name_byte(t[j]) { j += 1 }
+				h.attr = lower(t[i..j])
+				h.mode = 2
+				i = j
+				continue
+			}
+		} else if m == 2 {
+			if c == '=' {
+				h.mode = 3
+			} else if c > 32 {
+				h.mode = 1
+				continue
+			}
+		} else if m == 3 {
+			if c == '"' || c == 39 {
+				h.mode = 4
+				h.quote = c
+				h.vlen = 0
+				h.jsq = 0
+				esc[0] = false
+			} else if c == '>' {
+				h.mode = 1
+				continue
+			} else if c > 32 {
+				h.mode = 4
+				h.quote = 0
+				h.vlen = 0
+				h.jsq = 0
+				esc[0] = false
+				continue
+			}
+		} else if m == 4 {
+			if (h.quote != 0 && c == h.quote) || (h.quote == 0 && (c <= 32 || c == '>')) {
+				h.mode = 1
+				if c == '>' { continue }
+			} else {
+				h.vlen += 1
+				if starts_with(h.attr, "on") { h.jsq = __tpl_js_quote(h.jsq, c, esc) }
+			}
+		} else if m == 5 || m == 6 {
+			if c == '<' && i + 1 < n && t[i + 1] == '/' {
+				end := "</style"
+				if m == 5 { end = "</script" }
+				if i + len(end) <= n && lower(t[i..i + len(end)]) == end {
+					h.mode = 1
+					h.close = true
+					h.tag = end[2..]
+					i += len(end)
+					continue
+				}
+			}
+			if m == 5 { h.jsq = __tpl_js_quote(h.jsq, c, esc) }
+		} else if m == 7 {
+			if c == '>' && i >= 2 && t[i - 1] == '-' && t[i - 2] == '-' { h.mode = 0 }
+		} else if m == 8 {
+			if c == '>' { h.mode = 0 }
+		}
+		i += 1
+	}
+}
+
+// Chooses the escaping of every value from where it stands in the HTML.
+fn __tpl_contexts(pieces []TplPiece) {
+	h := TplHtml{}
+	for pc in pieces {
+		if pc.kind == 0 {
+			__tpl_follow(h, pc.text)
+		} else if pc.kind == 1 || pc.kind == 2 {
+			// Right after `name=`: the value starts an unquoted attribute value.
+			if h.mode == 3 {
+				h.mode = 4
+				h.quote = 0
+				h.vlen = 0
+				h.jsq = 0
+			}
+			if pc.ctx < 16 {
+				pc.ctx = __tpl_ctx_at(h)
+			} else if h.mode == 4 && h.quote == 0 {
+				pc.ctx = pc.ctx | 8
+			}
+			// The value is part of the attribute: what follows it is not the start of a URL.
+			if h.mode == 4 { h.vlen += 1 }
+		}
+	}
+}
+
+// Writes a value with the escaping ctx.
+fn __tpl_value(buf []byte, v str, ctx int) []byte {
+	c := ctx & 7
+	if c == 0 && (ctx & 8) == 0 { return __tpl_escape(buf, v) }
+	if c == 4 || c == 0 { return __tpl_attr(buf, v) }
+	if c == 6 { return __tpl_enc(buf, v) }
+	out := buf
+	// In an unquoted attribute the escaped text is escaped again for the attribute; the
+	// browser undoes that before it reads the URL, script or style.
+	if (ctx & 8) != 0 { out = make([]byte, 0) }
+	if c == 1 {
+		out = __tpl_escape(out, safe_url(v))
+	} else if c == 2 {
+		out = __tpl_js(out, v)
+	} else if c == 3 {
+		append(out, '"')
+		__tpl_js(out, v)
+		append(out, '"')
+	} else {
+		out = __tpl_css(out, v)
+	}
+	if (ctx & 8) != 0 { return __tpl_attr(buf, str(out)) }
+	return out
 }
 
 fn __tpl_err(pos int, what str) str {
@@ -56,6 +391,16 @@ fn __tpl_scan(src str) ![]TplPiece {
 			}
 			body = trim(body[1..])
 		}
+		// {{url:name}}: the escaping chosen by hand. Other text before a colon is part of the name.
+		ctx := 0
+		colon := find(body, ":")
+		if kind == 1 && colon > 0 {
+			p := __tpl_prefix(trim(body[..colon]))
+			if p >= 0 {
+				ctx = 16 + p
+				body = trim(body[colon + 1..])
+			}
+		}
 		if len(body) == 0 { fail __tpl_err(at, "empty name") }
 		if contains(body, "{") || contains(body, "}") { fail __tpl_err(at, "bad tag") }
 		if kind == 3 || kind == 4 {
@@ -69,7 +414,7 @@ fn __tpl_scan(src str) ![]TplPiece {
 			}
 			out[start].end = len(out)
 		}
-		out = append(out, TplPiece{kind: kind, text: body, pos: at, end: 0})
+		out = append(out, TplPiece{kind: kind, text: body, pos: at, end: 0, ctx: ctx})
 		i = next
 	}
 	if len(open) > 0 {
@@ -118,7 +463,7 @@ fn __tpl_run(pieces []TplPiece, from int, to int, scopes []map[str]str, lists ma
 		} else if pc.kind == 1 || pc.kind == 2 {
 			if v := __tpl_lookup(scopes, pc.text) {
 				if pc.kind == 1 {
-					buf = __tpl_escape(buf, v)
+					buf = __tpl_value(buf, v, pc.ctx)
 				} else {
 					buf = push(buf, v)
 				}
@@ -149,6 +494,7 @@ fn __tpl_run(pieces []TplPiece, from int, to int, scopes []map[str]str, lists ma
 // first, then the values of the enclosing sections, then `values`.
 fn template_render_list(source str, values map[str]str, lists map[str][]map[str]str) !str {
 	pieces := __tpl_scan(source)?
+	__tpl_contexts(pieces)
 	scopes := [values]
 	buf := __tpl_run(pieces, 0, len(pieces), scopes, lists, make([]byte, 0))?
 	return str(buf)

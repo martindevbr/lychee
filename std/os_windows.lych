@@ -148,6 +148,19 @@ fn __os_size(h int) int {
 	return size[0]
 }
 
+extern "kernel32.dll" "GetFileTime" fn __file_time(h int, made int, used int, written ptr) int
+
+// Time of the last change of an open file, in seconds since 1970, or 0.
+fn __os_mtime(h int) int {
+	t := make([]int, 1)
+	if __file_time(h, 0, 0, t) == 0 { return 0 }
+	return (t[0] - 116444736000000000) / 10000000
+}
+
+// Makes a file private to its owner. On Windows a new file takes the permissions of its
+// directory, which under the user's profile are already private; nothing to do.
+fn __os_private(path str) { }
+
 // Reads up to n bytes. Returns the count, 0 at the end of the file or on failure.
 fn __os_read(h int, p int, n int) int {
 	got := __scratch()
