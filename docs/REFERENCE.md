@@ -963,7 +963,7 @@ lychee version              print the version
 lychee upgrade              replace this lychee with the latest release
 ```
 
-`lychee new` writes `main.lych` (a working program with tests), `AGENTS.md` (how a coding agent should work on it, in about 150 tokens), `CLAUDE.md` (which points to `AGENTS.md`) and `.gitignore` into a new or empty directory. The templates: `site` is a page with a form stored in std/db and rendered with std/template; `api` is a JSON API over std/db; `cli` reads arguments and files; `worker` is a pool of threads fed by channels.
+`lychee new` writes `main.lych` (a working program with tests), `AGENTS.md` (how a coding agent should work on it, in about 150 tokens), `CLAUDE.md` (which points to `AGENTS.md`), `.mcp.json` (which offers `lychee mcp` to a client that reads it) and `.gitignore` into a new or empty directory. The templates: `site` is a page with a form stored in std/db and rendered with std/template; `api` is a JSON API over std/db; `cli` reads arguments and files; `worker` is a pool of threads fed by channels.
 
 Errors come one per line as `file:line:col CODE message | fix: what to change`. Apply the fix text and run again.
 

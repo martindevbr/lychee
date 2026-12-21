@@ -31,7 +31,7 @@ pub enum Json {
 static NULL: Json = Json::Null;
 
 impl Json {
-    fn get(&self, key: &str) -> &Json {
+    pub fn get(&self, key: &str) -> &Json {
         if let Json::Obj(m) = self {
             if let Some((_, v)) = m.iter().find(|(k, _)| k == key) {
                 return v;
@@ -40,10 +40,10 @@ impl Json {
         &NULL
     }
     /// A nested member: `j.at("position.line")`.
-    fn at(&self, path: &str) -> &Json {
+    pub fn at(&self, path: &str) -> &Json {
         path.split('.').fold(self, |j, k| j.get(k))
     }
-    fn str(&self) -> Option<&str> {
+    pub fn str(&self) -> Option<&str> {
         match self {
             Json::Str(s) => Some(s),
             _ => None,
@@ -58,7 +58,7 @@ impl Json {
     fn u32(&self) -> u32 {
         self.int().unwrap_or(0).max(0) as u32
     }
-    fn items(&self) -> &[Json] {
+    pub fn items(&self) -> &[Json] {
         match self {
             Json::Arr(a) => a,
             _ => &[],

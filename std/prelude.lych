@@ -2544,20 +2544,38 @@ fn args() []str {
 // One line from standard input without the line ending, or none at the end of input.
 fn read_line() ?str {
 	flush()
-	one := make([]byte, 1)
 	line := make([]byte, 0)
 	any := false
 	while true {
-		if __os_stdin(__buf(__addr(one)), 1) <= 0 { break }
+		if __ip == __ie {
+			if __ib == 0 { __ib = __chunk(65536) }
+			__ip = 0
+			__ie = max(__os_stdin(__ib, 65536), 0)
+			if __ie == 0 { break }
+		}
 		any = true
-		if one[0] == 10 { break }
-		append(line, one[0])
+		from := __ip
+		while __ip < __ie && __ldb(__ib + __ip) != 10 { __ip = __ip + 1 }
+		n := __ip - from
+		b := __addr(line)
+		if __ld(b) + n > __ld(b + 8) { __grow(b, 1, (__ld(b) + n) * 2) }
+		__copy(__ld(b + 16) + __ld(b), __ib + from, n)
+		__st(b, __ld(b) + n)
+		if __ip < __ie {
+			__ip = __ip + 1
+			break
+		}
 	}
 	if !any { return none }
 	n := len(line)
 	if n > 0 && line[n - 1] == 13 { return str(line)[..n - 1] }
 	return str(line)
 }
+
+// Standard input read ahead of read_line: the buffer, the next byte, the end of what is there.
+global __ib int
+global __ip int
+global __ie int
 
 // Milliseconds since the system started. Use differences to measure time.
 fn time_ms() int {

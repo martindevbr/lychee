@@ -4,6 +4,8 @@
 use std::path::Path;
 
 const AGENTS: &str = include_str!("../templates/AGENTS.md");
+/// Project configuration that Claude Code and other clients read; they ask before using it.
+const MCP: &str = "{\n  \"mcpServers\": {\n    \"lychee\": { \"command\": \"lychee\", \"args\": [\"mcp\"] }\n  }\n}\n";
 const GITIGNORE: &str = "*.exe\n*.db\n*.db-wal\n";
 
 /// Name, one line about it, and the source of `main.lych`.
@@ -22,6 +24,7 @@ pub fn files(template: &str) -> Option<Vec<(&'static str, String)>> {
         ("main.lych", main.to_string()),
         ("AGENTS.md", AGENTS.replace("{{about}}", &about)),
         ("CLAUDE.md", "@AGENTS.md\n".to_string()),
+        (".mcp.json", MCP.to_string()),
         (".gitignore", GITIGNORE.to_string()),
     ])
 }

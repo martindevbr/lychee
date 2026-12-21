@@ -11,6 +11,7 @@ mod ir;
 mod lexer;
 mod lower;
 mod lsp;
+mod mcp;
 mod new;
 mod upgrade;
 mod opt;
@@ -66,6 +67,7 @@ const USAGE: &str = "lychee <command> [file.lych] [options]
   get                         download the packages that lychee.lock pins (builds stay offline)
   spec [full]                 print the short specification, or the long reference
   lsp                         language server for editors, on stdin and stdout
+  mcp                         the compiler as tools for a coding agent (Model Context Protocol)
   version                     print the compiler version
   new <template> <dir>        start a project: site, api, cli or worker
   upgrade [--force]           replace this lychee with the latest release
@@ -437,13 +439,18 @@ fn report(f: &Failure, json: bool) {
     }
 }
 
+/// The mechanical edits for each diagnostic of a failure.
+fn fix_edits_of(f: &Failure) -> Vec<Vec<diag::Edit>> {
+    match f.files.get(MAIN_FILE as usize) {
+        Some(main) => lsp::fix_edits(main, &f.diags, &f.files),
+        None => Vec::new(),
+    }
+}
+
 /// `--json`: one object per diagnostic, with the fix as text edits where the language
 /// server has a quick fix for it.
 fn json_lines(f: &Failure) -> Vec<String> {
-    let edits = match f.files.get(MAIN_FILE as usize) {
-        Some(main) => lsp::fix_edits(main, &f.diags, &f.files),
-        None => Vec::new(),
-    };
+    let edits = fix_edits_of(f);
     f.diags.iter().enumerate().map(|(i, d)| d.json(&f.files, edits.get(i).map_or(&[][..], |e| &e[..]))).collect()
 }
 
@@ -680,6 +687,7 @@ fn main() {
             return;
         }
         "lsp" => std::process::exit(lsp::run()),
+        "mcp" => std::process::exit(mcp::run()),
         "new" => std::process::exit(new::run(&args[1..])),
         "upgrade" => std::process::exit(upgrade::run(&args[1..], VERSION)),
         "add" | "get" => std::process::exit(pkg::command(&args)),

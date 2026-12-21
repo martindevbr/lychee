@@ -25,6 +25,34 @@ fn put64(b: &mut [u8], at: usize, v: u64) {
     b[at..at + 8].copy_from_slice(&v.to_le_bytes());
 }
 
+/// Asks Windows (10 since version 1903, and 11) to take and give UTF-8 in the functions whose
+/// names end in A, which the library calls: file names, arguments, environment variables and
+/// command lines. Older versions ignore it and use the code page of the system.
+const MANIFEST: &str = concat!(
+    r#"<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0"><application><windowsSettings>"#,
+    r#"<activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>"#,
+    "</windowsSettings></application></assembly>"
+);
+
+/// The resource tree with the manifest alone (type 24, name 1, language 1033), to be placed
+/// at the given address.
+fn resources(at: u32) -> Vec<u8> {
+    let mut r = Vec::new();
+    for (level, id) in [24u32, 1, 1033].into_iter().enumerate() {
+        // A directory with one numbered entry.
+        r.extend([0u8; 14]);
+        r.extend(1u16.to_le_bytes());
+        r.extend(id.to_le_bytes());
+        let next = 24 * (level as u32 + 1);
+        r.extend((if level < 2 { next | 1 << 31 } else { next }).to_le_bytes());
+    }
+    r.extend((at + 88).to_le_bytes());
+    r.extend((MANIFEST.len() as u32).to_le_bytes());
+    r.extend([0u8; 8]);
+    r.extend(MANIFEST.bytes());
+    r
+}
+
 pub fn build(mut code: Vec<u8>, mut data: Vec<u8>, fixups: &[(usize, Target)], data_ptrs: &[(usize, usize)], code_ptrs: &[(usize, usize)], imports: &[(String, String)]) -> Vec<u8> {
     let data_rva = TEXT_RVA + align(code.len().max(1), 0x1000) as u32;
     // The image is always loaded at IMAGE_BASE (it has no relocations), so a word of the
@@ -82,6 +110,13 @@ pub fn build(mut code: Vec<u8>, mut data: Vec<u8>, fixups: &[(usize, Target)], d
     }
     data.resize(names_base, 0);
     data.extend(names);
+    while data.len() % 8 != 0 {
+        data.push(0);
+    }
+    let res_off = data.len();
+    let res = resources(data_rva + res_off as u32);
+    let res_size = res.len();
+    data.extend(res);
 
     let rva = |o: usize| data_rva + o as u32;
     let mut iat_slot = vec![0usize; imports.len()];
@@ -146,6 +181,8 @@ pub fn build(mut code: Vec<u8>, mut data: Vec<u8>, fixups: &[(usize, Target)], d
     let dirs = o + 112;
     put32(&mut h, dirs + 8, rva(dir_off));
     put32(&mut h, dirs + 12, dir_size as u32);
+    put32(&mut h, dirs + 16, rva(res_off));
+    put32(&mut h, dirs + 20, res_size as u32);
     put32(&mut h, dirs + 12 * 8, rva(iat_start));
     put32(&mut h, dirs + 12 * 8 + 4, (iat_end - iat_start) as u32);
 

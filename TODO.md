@@ -654,7 +654,7 @@ The plan and its open questions are in `docs/EMBEDDED.md`.
 
 The fewer tokens it takes to get started, the better the session cost in item 1.1.
 
-**Status:** partly done. `lychee new` writes `AGENTS.md` and a `CLAUDE.md` that points to it, and `llms.txt` is at the repository root. The MCP server is still missing.
+**Status:** partly done. `lychee new` writes `AGENTS.md` and a `CLAUDE.md` that points to it, and `llms.txt` is at the repository root. `lychee mcp` (after 0.12) serves `spec`, `summary`, `check`, `test` and `run` over the Model Context Protocol, and `lychee new` writes an `.mcp.json`. Still to do: measure a session with the tools against one with the command line (item 1.1).
 
 ### 15.2 Machine-readable diagnostics (P2, S)
 

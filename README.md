@@ -154,9 +154,17 @@ Run `lychee spec` and read it. Write the program in Lychee, then use
 `lychee test` and `lychee run` until it works. Apply the "fix:" text of each error.
 ```
 
+`lychee mcp` gives the same as tools, over the Model Context Protocol: `spec`, `summary`, `check` (which can apply the mechanical fixes itself), `test` and `run`, with a time limit and long output cut in the middle. In Claude Code:
+
+```
+claude mcp add lychee -- lychee mcp
+```
+
+Other clients take the command `lychee` with the argument `mcp`. The tools run the programs with your rights, so let the client ask before `run` and `test` where you do not trust the code.
+
 For a chat model without tools, paste the content of [SPEC.md](SPEC.md) before the request.
 
-A project made with `lychee new` already has this instruction in `AGENTS.md`, and a `CLAUDE.md` that points to it, so an agent opened in that directory needs no setup. [llms.txt](llms.txt) lists the documents for tools that read that format.
+A project made with `lychee new` already has this instruction in `AGENTS.md`, a `CLAUDE.md` that points to it and an `.mcp.json` for the tools, so an agent opened in that directory needs no setup. [llms.txt](llms.txt) lists the documents for tools that read that format.
 
 ## The language in five minutes
 
