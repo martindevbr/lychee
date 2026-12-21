@@ -39,6 +39,31 @@ fn __os_guard(main bool) {
 	}
 }
 
+// ---- stop requests ----
+// SIGHUP, SIGINT and SIGTERM set the stop word. SA_RESTART: system calls they interrupt
+// start again, except the waits that the caller checks (epoll_wait, nanosleep).
+
+fn __os_on_stop() {
+	act := __chunk(32)
+	__st(act, __ld(__addr(__os_on_signal)))
+	// SA_RESTORER | SA_ONSTACK | SA_RESTART
+	__st(act + 8, 469762048)
+	__st(act + 16, __ld(__addr(__sigreturn)))
+	__st(act + 24, 0)
+	__syscall(13, 1, act, 0, 8, 0, 0)
+	__syscall(13, 2, act, 0, 8, 0, 0)
+	__syscall(13, 15, act, 0, 8, 0, 0)
+}
+
+// Runs in whichever thread the signal reaches, between two instructions: it must not
+// allocate or print.
+fn __os_on_signal(unused int, uc int) {
+	__st(__stop_word(), 1)
+}
+
+// The guard page of a stack stays in place after a fault on Linux.
+fn __os_restack() { }
+
 // The kernel calls the handler with (signal, siginfo, ucontext) in rdi, rsi and rdx; Lychee
 // reads its second argument from rdx, so uc is the ucontext. In it, the general registers
 // start at 40: rsp at 160, rip at 168, and the address that faulted (cr2) at 216.
@@ -300,6 +325,11 @@ fn __os_send(s int, p int, n int) int {
 // Ends the sending side of a connection.
 fn __os_shutdown(s int) {
 	__syscall(48, s, 1, 0, 0, 0, 0)
+}
+
+// Ends both directions: a recv waiting on the socket in another thread returns.
+fn __os_shutdown_both(s int) {
+	__syscall(48, s, 2, 0, 0, 0, 0)
 }
 
 fn __os_sock_close(s int) {
@@ -1025,8 +1055,12 @@ fn __os_poll_del(p int, fd int) {
 // readable or closed, 2 writable. Returns the number of pairs. The kernel's 12-byte records
 // land in the same block and are rewritten from the last one down, which never overwrites
 // a record not read yet.
-fn __os_poll_wait(p int, ev int, max int) int {
-	n := __syscall(232, p, ev, max, -1, 0, 0)
+fn __os_poll_close(p int) {
+	__syscall(3, p, 0, 0, 0, 0, 0)
+}
+
+fn __os_poll_wait(p int, ev int, max int, ms int) int {
+	n := __syscall(232, p, ev, max, ms, 0, 0)
 	if n < 0 { return 0 }
 	i := n - 1
 	while i >= 0 {

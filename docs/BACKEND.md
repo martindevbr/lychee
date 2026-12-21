@@ -23,20 +23,22 @@ Values live in virtual registers, written `v0`, `v1` and so on. Every value is o
 | Instruction | Meaning |
 |---|---|
 | `Mov(d, a)` | copy or constant |
-| `Bin(op, d, a, b)` | `Add Sub Mul And Or Xor Shl Sar Shr`, unchecked `Div Rem`, `MulH` (high half of the signed product), `Set(cc)` (1 when the comparison holds), and the float forms `FAdd FSub FMul FDiv FSet(cc)` |
+| `Bin(op, d, a, b)` | `Add Sub Mul And Or Xor Shl Sar Shr`, unchecked `Div Rem`, `MulH` (high half of the signed product), `Set(cc)` (1 when the comparison holds), the float forms `FAdd FSub FMul FDiv FSet(cc)`, and `AddO SubO MulO`, which stop the program with "integer overflow" and their place when the result does not fit |
 | `Un(op, d, a)` | `Neg`, `Not` (boolean), `FNeg`, `I2F`, `F2I`, `Sqrt`, `Sext32` |
-| `Load(d, mem, size)`, `Store(mem, a, size)` | memory at `base + index * scale + disp`; sizes are 8 bytes, 4 bytes (sign extended on load, used for type ids) and 1 byte (zero extended) |
+| `Load(d, mem, size)`, `Store(mem, a, size)` | memory at `base + index * scale + disp`; sizes are 8 bytes, 4 bytes (sign extended on load, used for type ids), 1 byte (zero extended), and `Len`, 8 bytes known to hold a length or a tag (0 to 2^48) |
 | `LoadG`, `StoreG` | a global of the standard library |
 | `Static(d, id)` | address of a static object: a string literal, the shared object of an enum variant without payload, or a named function used as a value |
 | `FnAddr(d, f)` | address of a function's code, stored in the environment of a function literal |
 | `Retain(a, nullable)` | adds a reference; with the flag, zero is skipped |
 | `Release(a, nullable)` | drops a reference and frees the object when it was the last one |
-| `Call { dst, err, f, args }` | a call to a Lychee function, to a DLL import, or through a value; `err` receives the error of a fallible callee |
+| `Call { dst, err, f, args, at }` | a call to a Lychee function, to a DLL import, or through a value; `err` receives the error of a fallible callee; `at` is the file and line, for stack traces |
 | `TrapIf(cc, a, b, message, place)` | stops the program with a located message when the comparison holds |
 | `Copy`, `Fill`, `Syscall` | the `__copy`, `__fill` and `__syscall` primitives of the standard library |
 | `Jmp(b)`, `Br(cc, a, b, then, else)`, `Ret(value, error)` | terminators |
 
 Conditions are `Eq Ne Lt Le Gt Ge` and the unsigned `Ult Ule Ugt Uge`.
+
+**Overflow.** `+ - *` on `int` in user code and in the public functions of the standard library lower to `AddO SubO MulO`; negation is `0 - x` with `SubO`. The internal `__` functions of the library work on addresses and sizes and keep the plain forms; `wrapping_add` and its siblings lower to them too (`__wadd`). `int(x)` of a float is followed by a `TrapIf` on the smallest int (what the machine answers for NaN and out of range values), and a shift by a count that is not a constant from 0 to 63 by a `TrapIf` on `count >= 64` unsigned. The increment of `for i in a..b` is `AddO` too, so that the range pass sees a counter that only grows, and then removes that check.
 
 Bounds checks and division checks are not special instructions. An indexed read is a load of the length, a `TrapIf` with an unsigned comparison, a load of the address of the elements, and a load of the element. A division by a variable is a `TrapIf` for zero, a branch for the divisor -1 (the result is defined as wrapping), and an unchecked `Div`. Since `TrapIf` does not end a block, a check does not cut the block it is in.
 
@@ -115,9 +117,10 @@ Functions are optimized callees first. Each pass is a function over one `Func`, 
 5. **Strength reduction** (`strength`). Multiplication by a power of two becomes a shift. Division and remainder by a constant of 2 or more become shifts, or a multiplication by a precomputed reciprocal (`MulH`) with the correction steps from Hacker's Delight, chapter 10.
 6. **Address folding** (`addr`). Additions and scalings that only compute an address move into the memory operand: `t = p + 16 + k * 8; x = load [t]` becomes `x = load [p + k*8 + 16]`.
 7. **Reference counts** (`rc`). A retain and a later release of the same register in the same block are both removed when nothing in between can run other code, write memory or release anything: no call, no store, no other release, no copy, fill or system call. Loads, arithmetic, other retains and traps may sit in between. This removes the counting around `a.b.c`, `len(a.b)` and `a.b[i]`. Counts on a register that is known to hold a static object are removed too.
-8. **Local rewrites** (`forward`, `fuse`). `t = a + b; x = t` becomes `x = a + b`, which turns `total = total + x` into one instruction on `total`. A comparison whose only use is the branch after it becomes a compare-and-branch.
+8. **Overflow checks** (`ranges`), right after constant propagation. For each `AddO SubO MulO` it computes the range of both operands where they are read, and turns the instruction into the plain one when the exact result fits in 64 bits. The range of a register comes from all its writes: constants, byte and 4-byte loads, `Len` loads, `&` with a value that is not negative, shifts by constants, `%` and `/` by constants, comparisons, and the arithmetic of operands with known ranges (a checked result cannot leave the 64-bit range, since it would have stopped the program). A register whose only other write is `x = x + c` (checked, `c` constant) keeps the lowest of its other writes as lower bound: a loop counter. Then the tests on the way narrow it: walking up the dominator tree from the use, every block entered from a single branch on `x < y`, `x <= c`, `x > y`, `x >= c`, `x == c` or `x < len` unsigned adds that bound, as long as no write of `x` can reach the use from the start of that block without passing it again (a backward search that stops at the block). `i + 1` under `while i < n`, `n - 1` under `if n > 0`, `i * 8` with `i` below a length, `c - 48` of a byte and `seed * 1103515245` with `seed` a remainder by 2^31 all lose their check. A budget on the searches keeps huge functions fast to compile.
+9. **Local rewrites** (`forward`, `fuse`). `t = a + b; x = t` becomes `x = a + b`, which turns `total = total + x` into one instruction on `total`. A comparison whose only use is the branch after it becomes a compare-and-branch.
 
-What is not done: no common subexpression elimination, no hoisting out of loops, no removal of bounds checks, no removal of count operations across calls.
+What is not done: no common subexpression elimination, no hoisting out of loops, no removal of bounds checks, no removal of count operations across calls, and no range information across calls (`fib(n - 1) + fib(n - 2)` keeps its check).
 
 ## Register allocation (`src/regalloc.rs`)
 
@@ -150,7 +153,11 @@ One emitter serves both systems. Only the file writers and the system layer of t
 
 **Release.** The inline code is `test v, v` / `jz` / `dec dword [v-8]` / `jz stub`. The stub sits at the end of the function: it pushes the caller-saved registers that hold a live value at that point, calls `__free`, pops them and jumps back.
 
-**Traps.** `TrapIf` is a compare and a jump to a stub at the end of the function that loads the message and the place and calls `__trap`. Stubs with the same message and place are shared inside a function.
+**Traps.** `TrapIf` is a compare and a jump to a stub at the end of the function that loads the message and the place and calls `__trap`. Stubs with the same message and place are shared inside a function. A checked operation is computed with instructions that set the overflow flag (`add`, `sub`, `imul`, never `lea` or `neg`), followed by `jo` to the stub of "integer overflow" and its place; `d = a - d` goes through the scratch register.
+
+**Stack trace table.** While a function is emitted, the emitter records the return address of each call with its `at` (a trap stub's call takes the place of the trap; a release stub's call records the registers it pushed), and the offset after each instruction of the prologue that moves `rsp`. `trace_table` writes them all to the data section once the code is complete: per function, sorted by address, its code range, the bytes from `rsp` to its return address in the body, its name, its call sites (8 bytes each) and its prologue, then the file names. The stubs `__code_start` and `__trace_table` give their addresses. `__trace` in the prelude walks the stack with it: from a return address it finds the function by binary search and the call site, which gives the frame size and the line; the return address of the caller is at `rsp + frame size`. For a fault (a stack overflow) it starts at the faulting instruction and takes the frame size from the prologue entries. Functions that call nothing and have no frame are left out. The table is about 4 KB for a hello world and 10 KB for `examples/site.lych`; running code never reads it.
+
+**Recover points.** `__guard(rec, f, a)` pushes the callee-saved registers and `rec`, stores `rsp` in `rec`, and calls `f(a)`; `__unwind(rec)` restores `rsp` from `rec`, pops the registers and returns 0 from `__guard` with `rec[8] = 1`. `__try` of the prelude wraps them; `http_serve` runs each request through it.
 
 **Memory operands.** A 64-bit load whose only use is the next instruction becomes a memory operand of that instruction when it is an add, subtract, and, or, xor or a comparison: `cmp rdx, [rbx]`, `add rcx, [rbx+rdx*8+16]`.
 
@@ -228,9 +235,11 @@ b2:
 
 To read the machine code, write the bytes to a file and give it to a disassembler, for example `objdump -D -b binary -mi386:x86-64 -Mintel code.bin`.
 
-`LYCHEE_OPT` turns passes off. `LYCHEE_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`. When a program misbehaves, `LYCHEE_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
+`LYCHEE_OPT` turns passes off. `LYCHEE_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`, `ranges`. When a program misbehaves, `LYCHEE_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
 
-`LYCHEE_TIME=1` prints the time spent in the checker and in the back end, and the size of the code.
+`LYCHEE_TIME=1` prints the time spent in the checker and in the back end, the size of the code and of the stack trace table.
+
+`LYCHEE_OVF=0` builds without overflow checks, to measure what they cost. `LYCHEE_OVF=log` builds a program that prints `overflow at file:line` at each overflow and goes on with the wrapped result: the way the places in the standard library that relied on wrapping were found.
 
 `cargo test` runs the unit tests of the passes and of the allocator: the reciprocal multipliers are compared with real division on several thousand values, and each pass has a small function it must rewrite in a given way.
 
@@ -293,6 +302,6 @@ The back end is about seven times slower than the generator it replaced, and a w
 ## Things to know
 
 - **Static objects and counts.** A literal is not retained when it is bound to a local, but the local releases it when it goes out of scope, as in the old generator. The count of a static object starts at 2^30, so a loop that binds a literal a thousand million times used to bring it to zero and free static memory. `__free` now recognizes a static object by its missing block size and starts its count again.
-- **Deep recursion** ends with a stack overflow, as before. Frames are smaller than they were. The executables carry no unwind tables, and Windows may report the overflow as status `0xC0000409` instead of `0xC00000FD`.
+- **Deep recursion** ends with a stack overflow, reported as `stack overflow in f` with the trace: a vectored exception handler (Windows, with `SetThreadStackGuarantee` keeping 64 KB for it) or a SIGSEGV handler on an alternate stack (Linux) runs `__fault`. The executables carry no unwind tables.
 - **Evaluation order.** A plain local is read when the instruction that uses it runs, not when the expression mentions it. The only code that can tell the difference is an argument or operand whose `catch` block assigns to a local that an earlier operand of the same expression names.
 - **One interval per register.** A local that is used in a hot loop and also across a far call gets a callee-saved register for its whole life. Splitting intervals would do better.

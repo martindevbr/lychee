@@ -532,6 +532,7 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
     }
     g.static_off = vec![None; cx.statics.items.len()];
     let mut table_fix = None;
+    let mut stop_fix = None;
     for (i, s) in stubs.into_iter().enumerate() {
         if let (true, Some(code)) = (keep[i], s) {
             g.fn_off[i] = g.code.len();
@@ -541,6 +542,7 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
                 // lea rax, [rip - (offset + 7)]: the start of the code.
                 "__code_start" => g.code[at + 3..at + 7].copy_from_slice(&(-(at as i32 + 7)).to_le_bytes()),
                 "__trace_table" => table_fix = Some(at + 3),
+                "__stop_word" => stop_fix = Some(at + 3),
                 _ => {}
             }
         }
@@ -575,6 +577,13 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
     for (at, f) in std::mem::take(&mut g.calls) {
         let rel = g.fn_off[f] as i64 - (at as i64 + 4);
         g.code[at..at + 4].copy_from_slice(&(rel as i32).to_le_bytes());
+    }
+    if let Some(at) = stop_fix {
+        while g.data.len() % 8 != 0 {
+            g.data.push(0);
+        }
+        g.fixups.push((at, Target::Data(g.data.len())));
+        g.data.extend([0u8; 16]);
     }
     if let Some(at) = table_fix {
         let before = g.data.len();
@@ -664,6 +673,8 @@ fn trace_table(g: &mut Gen, prog: &Program) -> usize {
 fn stub_code(name: &str, nglobals: usize, linux: bool) -> Option<Asm> {
     const RET: u8 = 0xC3;
     let mut a = Asm::default();
+    // A generic stub has the same code for every instance.
+    let name = name.split('[').next().unwrap_or(name);
     let code: Vec<u8> = match name {
         // Makes the block at rcx the globals of the running thread.
         "__setgb" if linux => vec![
@@ -690,6 +701,31 @@ fn stub_code(name: &str, nglobals: usize, linux: bool) -> Option<Asm> {
         "__xadd" => vec![0x48, 0x89, 0xD0, 0xF0, 0x48, 0x0F, 0xC1, 0x01, RET],
         // pause
         "__pause" => vec![0xF3, 0x90, RET],
+        // __guard(rec, f, a): saves the callee-saved registers and rec on the stack, the stack
+        // pointer in rec[0], then calls f(a) (f in rdx is the hidden last argument). A normal
+        // return sets rec[8] to 0. __unwind(rec) goes back to that point from anywhere deeper
+        // in the same thread: rec[8] = 1 and the result 0.
+        "__guard" => vec![
+            0x53, 0x56, 0x57, 0x55, 0x41, 0x54, 0x41, 0x55, 0x41, 0x56, 0x41, 0x57, // push rbx rsi rdi rbp r12 r13 r14 r15
+            0x51, // push rcx
+            0x48, 0x89, 0x21, // mov [rcx], rsp
+            0x4C, 0x89, 0xC1, // mov rcx, r8
+            0xFF, 0x12, // call [rdx]
+            0x59, // pop rcx
+            0x48, 0xC7, 0x41, 0x08, 0, 0, 0, 0, // mov qword [rcx + 8], 0
+            0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5D, 0x5F, 0x5E, 0x5B, // pop r15 ... rbx
+            RET,
+        ],
+        "__unwind" => vec![
+            0x48, 0x8B, 0x21, // mov rsp, [rcx]
+            0x59, // pop rcx
+            0x48, 0xC7, 0x41, 0x08, 1, 0, 0, 0, // mov qword [rcx + 8], 1
+            0x31, 0xC0, // xor eax, eax
+            0x41, 0x5F, 0x41, 0x5E, 0x41, 0x5D, 0x41, 0x5C, 0x5D, 0x5F, 0x5E, 0x5B, // pop r15 ... rbx
+            RET,
+        ],
+        // Windows: the lowest committed address of the thread's stack, StackLimit in the TEB.
+        "__stack_limit" if !linux => vec![0x65, 0x48, 0x8B, 0x04, 0x25, 0x10, 0, 0, 0, RET],
         // Linux rt_sigreturn: the return from a signal handler.
         "__sigreturn" if linux => vec![0xB8, 15, 0, 0, 0, 0x0F, 0x05],
         // The stack pointer of the caller's body: lea rax, [rsp + 8]
@@ -698,7 +734,7 @@ fn stub_code(name: &str, nglobals: usize, linux: bool) -> Option<Asm> {
         "__pc" => vec![0x48, 0x8B, 0x04, 0x24, RET],
         // lea rax, [rip + ...]: the start of the code, and the stack trace table (filled in
         // by `generate`).
-        "__code_start" | "__trace_table" => vec![0x48, 0x8D, 0x05, 0, 0, 0, 0, RET],
+        "__code_start" | "__trace_table" | "__stop_word" => vec![0x48, 0x8D, 0x05, 0, 0, 0, 0, RET],
         // Linux clone(flags, stack, ptid, ctid, tls). The new thread starts on the given stack,
         // whose first word is the thread record, and calls the entry function (r9) with it;
         // that function never returns.

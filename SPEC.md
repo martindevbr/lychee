@@ -75,7 +75,7 @@ test "apply" {
 - One statement per line, blocks in `{ }`, `//` comments. Top level: `fn struct enum const import extern test`. No globals, classes, exceptions or null.
 - `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. `+= -= *= /=`. Fields left out of a struct literal are zero, empty or `none`.
 - Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` (optional; not for int, float, bool) `chan T` and your structs and enums. Structs, enums, lists and maps are references: passing one does not copy it. Memory is freed automatically, except values that refer to each other in a cycle: link those by an index into a list.
-- Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& || !`. `==` compares any two values of the same type by content. Text `+` anything joins. An int becomes a float automatically where a float is expected; the other way needs `int(x)`, `floor(x)` or `round(x)`.
+- Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& || !`. `+ - *` on int stop the program on overflow; `wrapping_add(a, b)` `wrapping_sub` `wrapping_mul` wrap around instead. `==` compares any two values of the same type by content. Text `+` anything joins. An int becomes a float automatically where a float is expected; the other way needs `int(x)`, `floor(x)` or `round(x)`.
 - Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$ \x41`. `s[i]` is a byte, `'a'` is a byte value, `s[a..b]` `s[a..]` `s[..b]` are copies. Strings are immutable.
 - Control: `if c { } else if d { } else { }`, `while c { }`, `for i in 0..n { }`, `for x in list { }`, `for i, x in list { }`, `for k, v in map { }`, `break`, `continue`. Conditions must be bool.
 - Lists and maps are shared: `append`, `remove` and element changes made inside a function are seen by the caller and by every variable holding the same list.
@@ -119,6 +119,7 @@ find(s, sub) int      -1 if absent      find_from(s, sub, start)
 starts_with(s, p)   ends_with(s, p)   contains(s, sub)   chr(b) str   bytes(s) []byte
 repeat(s, n)   pad_left(s, width)   pad_right(s, width)
 args() []str   read_line() ?str   env(name) ?str   time_ms()   unix_time()   sleep(ms)   exit(code)
+stopping() bool    true after Ctrl+C or SIGTERM; the first call takes them over, so the program ends itself
 run(cmd) !RunResult    run_input(cmd, stdin) !RunResult    via the shell; r.code r.out r.err
 start(cmd) !int   wait_proc(p) int   kill(p)   exe_path() str    started processes end with the program
 ```
@@ -141,7 +142,7 @@ cpus()                 // processors
 
 Return results through a channel passed in `x` (put several values in a struct).
 
-`m[k]` stops the program when the key is missing; use `m[k] or default`. Indexing out of range and dividing by zero also stop it, with the line number.
+`m[k]` stops the program when the key is missing; use `m[k] or default`. Indexing out of range, dividing by zero, int overflow, a failed `assert` and a stack overflow also stop it (exit code 2), printing the line and the calls that led there. An error that `main() !` does not handle prints the same way (exit code 1).
 
 `import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `list_dir(path) ![]str`, `make_dir(path) !`.
 
@@ -184,9 +185,11 @@ Parallel server with keep-alive, one worker per processor:
 fn handle(req Request) Response {
 	return Response{status: 200, type: "text/html", body: "<h1>hi</h1>"}   // type defaults to text/plain; also headers map[str]str
 }
-http_serve(8080, handle)?                 // never returns
+http_serve(8080, handle)?                 // returns after Ctrl+C or SIGTERM, once requests under way are answered
 http_serve(8080, handle2, state)?         // handle2(req Request, s T) Response; each worker gets a copy of state
 ```
+
+A runtime error in a handler answers 500, logs the error and its trace to stderr, and the server goes on. The code after `http_serve` is the shutdown path: close the channel of a thread that owns a database, which then calls `db_close(db)`, and `wait` for it.
 
 `import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). `db_begin(db)` ... `db_commit(db)?` writes many changes at once.
 

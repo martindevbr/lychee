@@ -248,13 +248,62 @@ fn __ovf_note(where str) {
 }
 
 fn __trap(msg str, where str) {
+	// Under a recover point the report goes straight to __gerr, so that no local of this
+	// frame, which __unwind abandons, holds a reference to it.
+	if __grec != 0 {
+		__gerr = "trap: ${msg} at ${where}\n${__trace(__sp(), __pc(), false)}"
+		__unwind(__grec)
+	}
 	__eprint("trap: ${msg} at ${where}\n${__trace(__sp(), __pc(), false)}")
 	__os_exit(2)
+}
+
+// ---- recover points ----
+// __try(f, a) runs f(a) and returns "". When a runtime error stops f (an index, a division,
+// an overflow, a missing map key, an assert, a stack overflow), its report comes back
+// instead and the program goes on: __trap and __fault jump back with __unwind, which
+// restores the stack pointer and the registers that __guard saved. The objects that the
+// abandoned frames held are not freed. http_serve runs each request this way.
+
+global __grec int
+global __gerr ?str
+global __gso int
+
+// Machine code from the compiler (stub_code in src/x64.rs), the same for every T.
+fn __guard[T](rec int, f fn(T) int, a T) int { return 0 }
+fn __unwind(rec int) { }
+
+fn __try[T](f fn(T) int, a T) str {
+	rec := __raw(16)
+	prev := __grec
+	__grec = rec
+	__guard(rec, f, a)
+	__grec = prev
+	failed := __ld(rec + 8) != 0
+	__rawfree(rec)
+	if !failed { return "" }
+	if __gso != 0 {
+		__gso = 0
+		__os_restack()
+	}
+	e := __gerr or "runtime error"
+	__gerr = none
+	return e
 }
 
 // A stack overflow, or a read or write of memory that does not exist, reported by the
 // system layer (__os_fault) with the stack pointer and the instruction that faulted.
 fn __fault(what str, sp int, pc int) {
+	if __grec != 0 {
+		if what == "stack overflow" { __gso = 1 }
+		__gerr = __fault_text(what, sp, pc)
+		__unwind(__grec)
+	}
+	__eprint(__fault_text(what, sp, pc))
+	__os_exit(2)
+}
+
+fn __fault_text(what str, sp int, pc int) str {
 	t := __trace(sp, pc, true)
 	// The innermost function of the program, from the first line "  at f (...)".
 	name := "?"
@@ -263,8 +312,7 @@ fn __fault(what str, sp int, pc int) {
 		while e < len(t) && t[e] != 10 && t[e] != 32 { e += 1 }
 		name = t[5..e]
 	}
-	__eprint("trap: ${what} in ${name}\n${t}")
-	__os_exit(2)
+	return "trap: ${what} in ${name}\n${t}"
 }
 
 // True when pc is an address in the code of the program.
@@ -1492,6 +1540,23 @@ fn unix_time() int {
 	return __os_unix_time()
 }
 
+// True once the program has been asked to stop: Ctrl+C, SIGTERM or SIGHUP on Linux, Ctrl+C,
+// Ctrl+Break or closing the console window on Windows. The first call takes these over from
+// the system, which would otherwise end the program at once: a program that calls it
+// decides when to stop. http_serve calls it and returns when asked to stop.
+fn stopping() bool {
+	w := __stop_word()
+	if __ld(w + 8) == 0 {
+		__st(w + 8, 1)
+		__os_on_stop()
+	}
+	return __ld(w) != 0
+}
+
+// Two words in the data section, shared by every thread: set when asked to stop, and set
+// once the handlers are in place (machine code from the compiler).
+fn __stop_word() int { return 0 }
+
 fn sleep(ms int) {
 	flush()
 	__os_sleep(ms)
@@ -1697,6 +1762,7 @@ fn __gsize() int { return 0 }
 fn __xchg(p int, v int) int { return 0 }
 fn __cas(p int, old int, new int) int { return 0 }
 fn __xadd(p int, v int) int { return 0 }
+fn __pause() { }
 
 // The process block: +0 lock, +16 and +24 the free space of the current chunk, +32 objects
 // leaked by threads that ended (test runs), +64 one free list per block size.

@@ -2,6 +2,106 @@
 
 The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `lychee spec`. This long form is printed by `lychee spec full`.
 
+## Runtime errors, overflow and stopping (after 0.10)
+
+### Integer overflow
+
+`+`, `-`, `*`, `+=`, `-=`, `*=`, `++`, `--` and the negation of an `int` stop the program when the result does not fit in 64 bits, like an index out of range:
+
+```
+trap: integer overflow at shop.lych:14
+  at total (shop.lych:14)
+  at main (shop.lych:30)
+```
+
+So do `int(x)` of a float that is NaN or out of the int range, and a shift `<<` or `>>` by a count below 0 or above 63. Code that wants arithmetic modulo 2^64 (hashes, checksums, random number generators) says so:
+
+```
+wrapping_add(a, b) int    wrapping_sub(a, b) int    wrapping_mul(a, b) int
+```
+
+Each check is one instruction after the operation, a jump that is never taken. The compiler leaves it out where the values prove the result fits: constants, bytes, lengths, masks with `&`, shifts, remainders, a loop counter of `for i in a..b`, and a value tested on the way, such as `i + 1` inside `while i < n`. The internal functions of the standard library (names starting with `__`) work on addresses and on the sizes of objects that exist, and are not checked; every public function is. `parse_int` fails with `number out of range` instead of wrapping.
+
+`LYCHEE_OVF=0` builds without the checks, to measure what they cost. `LYCHEE_OVF=log` builds a program that prints `overflow at file:line` at each overflow and goes on with the wrapped result, to find every place in old code that relies on wrapping.
+
+### What a stopped program prints
+
+Every runtime error prints its message and place, then the calls that led there, innermost first, and exits with code 2:
+
+```
+trap: index out of bounds at report.lych:8
+  at cell (report.lych:8)
+  at row (report.lych:15)
+  ... 3 more frames of the line above
+  at main (report.lych:40)
+```
+
+A function the compiler copied into its caller (inlining) has no frame of its own: its line appears under the caller's name. The functions of the runtime are left out, a function literal shows as `function literal` and a test as `test`. Frames that repeat one line are counted, and at most 40 lines are shown.
+
+A stack overflow names the function that overflowed:
+
+```
+trap: stack overflow in walk
+  at walk
+  at walk (tree.lych:12)
+  ... 524023 more frames of the line above
+  at main (tree.lych:30)
+```
+
+An error that `main() !` does not handle prints `error: message`, then where `main` received it, and exits with code 1. Assertions outside tests stop the program the same way.
+
+The trace costs nothing while the program runs. The compiler writes a table into the executable (function code ranges, frame sizes, the line of each call) that only the error path reads; it adds about 4 KB to a hello world.
+
+### Stopping
+
+```
+stopping() bool
+```
+
+is true once the program has been asked to stop: Ctrl+C, SIGTERM or SIGHUP on Linux, Ctrl+C, Ctrl+Break or closing the console window on Windows. The first call takes these over: until then they end the program at once, as usual; after it, the program decides when to end.
+
+```
+fn main() {
+	while !stopping() {
+		work()
+	}
+	save()
+}
+```
+
+`http_serve` calls it. When the program is asked to stop, the server stops accepting connections, answers the requests under way, closes idle keep-alive connections and returns, after 10 seconds at most. The shutdown path of a program is the code after `http_serve`. A database belongs to one thread, which handlers reach through a channel; closing the channel ends its loop, it closes the database, and `main` waits for it:
+
+```
+fn store(asks chan Ask) {
+	db := db_open("app.db") catch e { return }
+	for a in asks {
+		// read or write, answer on a.reply
+	}
+	// Every committed write is on disk; the file is closed.
+	db_close(db)
+}
+
+fn main() ! {
+	asks := make(chan Ask)
+	t := spawn(store, asks)
+	http_serve(8080, handle, App{asks: asks})?
+	close(asks)
+	wait(t)
+}
+```
+
+### A runtime error in a request handler
+
+A runtime error inside a handler of `http_serve` (index, division, overflow, missing key, assert, stack overflow) answers `500 Internal Server Error`, writes the request, the error and the trace to stderr, and the worker goes on with the next request:
+
+```
+http_serve: GET /report: trap: division by zero at app.lych:52
+  at report (app.lych:52)
+  at handle (app.lych:20)
+```
+
+What the failed handler had allocated stays allocated. A worker whose failed requests have left more than 100,000 objects behind starts a new worker on the same socket, finishes its connections and ends, which gives its memory back to the system. The blocking API (`http_accept`, `http_read`) has no such protection.
+
 ## HTTP client, other programs and cryptography
 
 ### HTTP client
@@ -399,7 +499,7 @@ String escapes: `\n \t \r \0 \\ \" \$`. Character literals take the same escapes
 
 ## Operators
 
-Arithmetic `+ - * / %`, bitwise `& | ^ << >>`, comparison `== != < <= > >=`, logic `&& || !`. `+` also joins two `str`. `==` and `!=` work on int, byte, bool, str (by content) and on an optional against `none`. `< <= > >=` work on int, byte and str (byte order). Structs and lists have no `==`. Division by zero and out-of-range indexes stop the program with a message and line number.
+Arithmetic `+ - * / %`, bitwise `& | ^ << >>`, comparison `== != < <= > >=`, logic `&& || !`. `+` also joins two `str`. `==` and `!=` work on int, byte, bool, str (by content) and on an optional against `none`. `< <= > >=` work on int, byte and str (byte order). Structs and lists have no `==`. Division by zero, out-of-range indexes and int overflow stop the program with a message, the line number and the calls that led there; `wrapping_add`, `wrapping_sub` and `wrapping_mul` wrap around instead (see [Runtime errors](#runtime-errors-overflow-and-stopping-after-010)).
 
 Floats support `+ - * /` and comparisons. Int and float do not mix: convert with `float(n)` or `int(x)` (drops the fraction). An int literal next to a float is accepted: `x * 2`.
 

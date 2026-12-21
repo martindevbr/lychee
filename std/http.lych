@@ -196,6 +196,14 @@ import "std/http_client"
 // handler runs on many threads and reaches other threads only through channels.
 // http_serve(port, handler, state) passes each worker its own copy of state, a value of any
 // type, as the second argument of handler(req, state); channels inside it stay shared.
+//
+// The thread that called http_serve only watches: when the program is asked to stop
+// (stopping()), the workers stop accepting, finish the requests in progress, close idle
+// connections and end, and http_serve returns, after 10 seconds at most.
+//
+// A runtime error in the handler answers 500 (__http_answer). A worker whose failed requests
+// have left more than __http_lost_max objects behind hands its listening socket to a new
+// worker, finishes its connections and ends, which returns its whole heap to the system.
 
 struct HttpWorker {
 	port int
@@ -203,6 +211,13 @@ struct HttpWorker {
 	server int
 	// Shared word: number of workers waiting in accept (blocking mode).
 	idle int
+	// True when every worker uses the one listening socket in server.
+	shared bool
+	// Objects that this worker's failed requests left behind (each worker has its own copy).
+	lost int
+	// Shared block: the number of running workers, then the next free slot and 4096 slots
+	// where blocking workers publish the connection they wait on between requests.
+	ctl int
 	handler fn(Request) Response
 	// The form with a state: the handler, and the packed state with its descriptor and
 	// layouts (shared memory and static text), copied into each worker. 0 when absent.
@@ -254,6 +269,34 @@ fn __http_call(w HttpWorker, state int, req Request) Response {
 	return w.handler(req)
 }
 
+// A request that __http_run answers under a recover point.
+struct HttpJob {
+	w HttpWorker
+	state int
+	req Request
+	resp ?Response
+}
+
+fn __http_run(j HttpJob) int {
+	j.resp = __http_call(j.w, j.state, j.req)
+	return 0
+}
+
+// Answers a request with the handler. A runtime error in the handler answers 500 and goes to
+// stderr with the request, the place and the calls that led there; the worker goes on with
+// the next request. What the failed handler had allocated stays allocated.
+fn __http_answer(w HttpWorker, state int, req Request) Response {
+	j := HttpJob{w: w, state: state, req: req}
+	live := __live
+	failed := __try(__http_run, j)
+	if failed != "" {
+		w.lost += max(__live - live, 0)
+		__eprint("http_serve: ${req.method} ${req.path}: ${failed}")
+		return Response{status: 500, body: "internal server error\n"}
+	}
+	return j.resp or Response{status: 500}
+}
+
 fn __http_start(w HttpWorker) ! {
 	if !__os_net_start() { fail "network startup failed" }
 	events := __os_events()
@@ -261,14 +304,30 @@ fn __http_start(w HttpWorker) ! {
 	n := cpus()
 	w.idle = __salloc(8)
 	__st(w.idle, n)
+	w.ctl = __salloc(16 + 4096 * 8)
+	// From here on, Ctrl+C and SIGTERM ask the server to stop instead of ending the program.
+	stopping()
 	// One socket for all workers, unless each opens its own (SO_REUSEPORT).
 	first := __http_bind(port, events)?
-	if !events || !__os_reuseport(first) {
-		w.server = first
+	shared := !events || !__os_reuseport(first)
+	w.shared = shared
+	if shared { w.server = first }
+	for i in 0..n {
+		if !shared {
+			// The first worker takes the socket opened here; the others open their own.
+			if i == 0 { w.server = first } else { w.server = -1 }
+		}
+		spawn(__http_worker, w)
 	}
-	for i in 0..n - 1 { spawn(__http_worker, w) }
-	if w.server == -1 { w.server = first }
-	__http_worker(w)
+	while !stopping() { sleep(50) }
+	// Blocking workers wait in accept on the shared socket: closing it ends the wait.
+	if shared && !events { __os_sock_close(first) }
+	t0 := time_ms()
+	while __ld(w.ctl) > 0 && time_ms() - t0 < 10000 {
+		if !events { __http_wake(w) }
+		sleep(10)
+	}
+	if shared && events { __os_sock_close(first) }
 }
 
 // A listening socket on port. Non-blocking when the worker polls it.
@@ -290,21 +349,30 @@ fn __http_worker(w HttpWorker) {
 	// This worker's copy of the state, kept for its whole life.
 	state := 0
 	if w.state != 0 { state = __unpack_node(w.state, w.d, w.defs) }
+	__xadd(w.ctl, 1)
 	if __os_events() {
 		s := w.server
+		if s == -1 { s = __http_bind(w.port, true) catch e { -1 } }
 		if s == -1 {
-			s = __http_bind(w.port, true) catch e {
-				__eprint("http_serve: ${e}\n")
-				return
-			}
+			__eprint("http_serve: cannot open port ${w.port}\n")
+		} else {
+			__http_loop(s, w, state)
 		}
-		__http_loop(s, w, state)
+		__xadd(w.ctl, -1)
 		return
 	}
+	// The slot where this worker shows the connection it waits on between two requests:
+	// 0 none, a socket, -1 while the watcher shuts it down, -2 once it has.
+	k := __xadd(w.ctl + 8, 1)
+	slot := 0
+	if k < 4096 { slot = w.ctl + 16 + k * 8 }
 	while true {
 		flush()
 		c := __os_accept(w.server)
-		if c == -1 { continue }
+		if c == -1 {
+			if stopping() { break }
+			continue
+		}
 		if __xadd(w.idle, -1) == 1 {
 			__xadd(w.idle, 1)
 			spawn(__http_worker, w)
@@ -313,13 +381,46 @@ fn __http_worker(w HttpWorker) {
 		cn := __http_conn_new(c)
 		while true {
 			ok := __http_step(cn, w, state)
-			if __http_flush(cn) < 0 || !ok || !__http_room(cn) { break }
-			k := __os_recv(c, cn.buf + cn.end, cn.cap - cn.end)
-			if k <= 0 { break }
-			cn.end += k
+			if __http_flush(cn) < 0 || !ok || !__http_room(cn) || stopping() { break }
+			idle := slot != 0 && cn.end == cn.start
+			if idle { __st(slot, c) }
+			n := __os_recv(c, cn.buf + cn.end, cn.cap - cn.end)
+			if idle && __cas(slot, c, 0) != c {
+				// The watcher has closed this connection: wait until it is done.
+				while __ld(slot) != -2 { __pause() }
+				__st(slot, 0)
+				cn.fd = -1
+			}
+			if n <= 0 { break }
+			cn.end += n
 		}
 		__http_conn_free(cn)
 		__xadd(w.idle, 1)
+		if w.lost > __http_lost_max() && !stopping() {
+			spawn(__http_worker, w)
+			break
+		}
+	}
+	__xadd(w.ctl, -1)
+}
+
+// Objects left behind by failed requests after which a worker hands over to a new one.
+fn __http_lost_max() int {
+	return 100000
+}
+
+// Blocking workers wait in recv on idle keep-alive connections: close those, which ends the
+// wait, so that the workers notice the stop. The worker then leaves the socket alone.
+fn __http_wake(w HttpWorker) {
+	n := min(__ld(w.ctl + 8), 4096)
+	for k in 0..n {
+		slot := w.ctl + 16 + k * 8
+		c := __ld(slot)
+		if c > 0 && __cas(slot, c, -1) == c {
+			__os_shutdown_both(c)
+			__os_sock_close(c)
+			__st(slot, -2)
+		}
 	}
 }
 
@@ -330,9 +431,36 @@ fn __http_loop(server int, w HttpWorker, state int) {
 	conns := make(map[int]HttpServerConn)
 	max_ev := 256
 	ev := __raw(max_ev * 16)
+	// Draining: no more connections are accepted, the loop ends with the last one.
+	draining := false
 	while true {
 		flush()
-		n := __os_poll_wait(poll, ev, max_ev)
+		n := __os_poll_wait(poll, ev, max_ev, 250)
+		if !draining && (stopping() || w.lost > __http_lost_max()) {
+			draining = true
+			__os_poll_del(poll, server)
+			if stopping() {
+				if !w.shared { __os_sock_close(server) }
+			} else {
+				// A new worker takes over the socket; this thread's heap goes back with it.
+				w.server = server
+				spawn(__http_worker, w)
+			}
+			n = 0
+		}
+		if draining {
+			// Connections with no request under way close now.
+			idle := make([]int, 0)
+			for fd, cn in conns {
+				if cn.end == cn.start && !cn.waiting { append(idle, fd) }
+			}
+			for fd in idle {
+				__os_poll_del(poll, fd)
+				__http_conn_free(conns[fd])
+				delete(conns, fd)
+			}
+			if len(conns) == 0 { break }
+		}
 		for i in 0..n {
 			fd := __ld(ev + i * 16)
 			flags := __ld(ev + i * 16 + 8)
@@ -391,6 +519,8 @@ fn __http_loop(server int, w HttpWorker, state int) {
 			}
 		}
 	}
+	__rawfree(ev)
+	__os_poll_close(poll)
 }
 
 fn __http_conn_new(fd int) HttpServerConn {
@@ -399,6 +529,7 @@ fn __http_conn_new(fd int) HttpServerConn {
 
 fn __http_conn_free(cn HttpServerConn) {
 	__rawfree(cn.buf)
+	if cn.fd == -1 { return }
 	__os_shutdown(cn.fd)
 	__os_sock_close(cn.fd)
 }
@@ -560,7 +691,10 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 		}
 		body := ""
 		if need > 0 { body = __http_str(b + head, need) }
-		r := __http_call(w, state, Request{method: method, path: path, query: query, body: body, headers: headers})
+		r := __http_answer(w, state, Request{method: method, path: path, query: query, body: body, headers: headers})
+		// A worker that failed requests have left too much behind hands over to a new one:
+		// this connection closes after the answer.
+		if w.lost > __http_lost_max() { keep = false }
 		ctype := r.type
 		if ctype == "" { ctype = "text/plain" }
 		out := cn.out

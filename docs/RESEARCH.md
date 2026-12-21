@@ -118,6 +118,36 @@ A load generator that drove several non-blocking connections per thread was trie
 
 **Names for threads and for other programs.** The process functions that came with the HTTP client were called `spawn(cmd)` and `wait(p)`, the same names the threads wanted. Overloading by argument type works for `spawn` (a string against a function) but not for `wait`, whose argument is an int in both cases, and a thread number passed to the process `wait` would fail at run time, not at compile time. Threads got the short names because they are the more common use in a program and because `spawn` is the thread call of Rust (`thread::spawn`) and many other languages. Processes became `start(cmd) !int` (one token, Go's `cmd.Start()`), `wait_proc(p) int` and `kill(p)`. A model that writes `spawn("cmd")` from habit gets `spawn needs a function, got str` with the fix `start another program with start(cmd)?`, so the old name costs one compile.
 
+## 6. A runtime error inside a server
+
+**Question.** A request handler that reads past the end of a list, divides by zero, overflows or recurses without end used to stop the whole process, and every other user of the site lost their connection. How should such an error end only its request?
+
+**Options considered.**
+
+- **Let the worker thread die and start another.** Threads share nothing, so a dead worker cannot leave another thread's data half changed, and a thread that ends gives all the pages of its heap back to the system: nothing leaks. But on Linux one worker serves many connections from one event loop, and all of them would be cut; each thread start also costs a system thread and a fresh heap.
+- **A recover point per request** (`setjmp`/`longjmp`). The worker saves its registers before calling the handler; a runtime error jumps back there. Other connections of the worker go on untouched and the cost is a few instructions per request. The price is memory: the frames that the jump abandons held references, and the objects behind them are never released.
+- **Unwinding** (C++, Rust panics): run the cleanup of every abandoned frame. It frees everything, but needs unwind tables and landing pads in every function, which costs code size and compile time, and the cleanup itself can fail.
+- **Tracing what the request allocated** and freeing it after a failure. Unsafe here: the handler can store objects in places that outlive the request (a cache, a connection pool, the copy of the state), and freeing those would leave dangling references.
+
+**Decision: a recover point per request, and a worker that has leaked too much hands over to a fresh one.** `__guard` (machine code) saves the callee-saved registers and the stack pointer, then calls the handler. `__trap` and the fault handlers check the thread's current recover point and, when there is one, put their report in a global and jump back with `__unwind`. The objects the abandoned frames held stay allocated: reference counts only ever err upward this way, so nothing is freed twice and no memory is corrupted. Each worker counts the objects its failed requests left behind (the growth of its live object count across the failed call); past 100,000 it answers that request with `Connection: close`, starts a new worker on the same listening socket, finishes its own connections and ends, which returns its whole heap to the system. No connection is cut and memory stays bounded.
+
+Locks are not a concern: the runtime never traps while it holds one (`send` on a closed channel unlocks first), and shared-nothing threads keep no other locks.
+
+**Measured** on a server whose handler splits and joins a few strings and then reads past the end of a list, 100,000 failing requests on one keep-alive connection from Python's `http.client`, Windows 11, private bytes of the server process:
+
+| | after 1,000 good requests | 1,000 failing | 10,000 failing | 100,000 failing |
+|---|---|---|---|---|
+| Leaking, no hand-over | 16.9 MB | 17.9 MB | 35.9 MB | 212 MB |
+| With the hand-over | 16.7 MB | 17.7 MB | 21.8 MB | 20.8 MB |
+
+A failed request of that handler leaves about 2 KB behind: its own lists and strings, and the request, whose fields the abandoned frames still counted. With the hand-over the server stays near 21 MB however many requests fail. Five stack overflows in handlers add 8 MB, the stack pages they committed, and the server goes on serving. The recover point costs a 16-byte block, one small struct and the save of eight registers per request.
+
+**Stack overflow.** On Linux the SIGSEGV handler runs on an alternate stack and is installed with `SA_NODEFER`, so jumping out of it leaves the signal unblocked. On Windows the system does not guard the end of the stack again after an overflow; after a recovered overflow the lowest committed page of the stack becomes a guard page again (`VirtualProtect` with `PAGE_GUARD`, as the C runtime's `_resetstkoflw` does), and five overflows in a row on one worker were each reported and recovered.
+
+**Not done.** The blocking API (`http_accept`, `http_read`, a handler the program calls itself) has no recover point: there is no handler call to guard, and exposing recover points to programs would be a language feature of its own (Go's `recover`), not a library change.
+
+**Shutdown.** `stopping()` reads a word in the data section that a signal handler (Linux: SIGINT, SIGTERM, SIGHUP with `SA_RESTART`) or the console control handler (Windows) sets. The Windows handler runs on a thread the system creates, which has no globals block, so it only writes that word; for closing the window it then waits, since the system ends the process when it returns. The handlers are installed by the first call, so a program that never asks keeps the default (Ctrl+C ends it at once). `http_serve` calls it: the calling thread only watches, the event loops wait at most 250 ms at a time and then check the word, blocking workers are woken by closing the shared listening socket and the idle keep-alive connections they wait on, requests under way are answered, and `http_serve` returns within 10 seconds.
+
 ## Sources
 
 - QBE: https://c9x.me/compile
