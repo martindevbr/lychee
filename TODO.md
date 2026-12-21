@@ -877,6 +877,8 @@ The items below are what is still missing.
 - The cost at run time is close to zero, since x86-64 code can address data relative to the instruction pointer.
 - Add control flow protection (Intel CET shadow stack and IBT, Windows CFG) for indirect calls.
 
+**Done** (after 0.12) for the first three: `tests/tools/check_aslr.py` checks on both systems that the address changes. Control flow protection is open; the recover points of `__guard`, which move the stack pointer back, would have to work with a shadow stack.
+
 ### 19.4 Safe boundaries for unsafe code (P1, M)
 
 **In short:** the standard library uses raw memory intrinsics (`__ld`, `__st`) and `extern` calls. A bug there breaks every guarantee above.

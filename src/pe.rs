@@ -53,10 +53,32 @@ fn resources(at: u32) -> Vec<u8> {
     r
 }
 
+/// The base relocations: per page of 4 KB, its address, the size of the block and a 16-bit
+/// entry (type 10, a 64-bit address) for each word to correct, padded to 4 bytes.
+fn relocations(mut at: Vec<u32>) -> Vec<u8> {
+    at.sort_unstable();
+    let mut r = Vec::new();
+    // Without any, one block that corrects nothing: an image without relocations stays put.
+    let pages: Vec<&[u32]> = if at.is_empty() { vec![&[]] } else { at.chunk_by(|a, b| a >> 12 == b >> 12).collect() };
+    for words in pages {
+        let n = (words.len() + 1) / 2 * 2;
+        r.extend(words.first().map_or(TEXT_RVA, |w| w & !0xFFF).to_le_bytes());
+        r.extend((8 + 2 * n.max(2) as u32).to_le_bytes());
+        for w in words {
+            r.extend((10u16 << 12 | (w & 0xFFF) as u16).to_le_bytes());
+        }
+        for _ in words.len()..n.max(2) {
+            r.extend([0u8; 2]);
+        }
+    }
+    r
+}
+
 pub fn build(mut code: Vec<u8>, mut data: Vec<u8>, fixups: &[(usize, Target)], data_ptrs: &[(usize, usize)], code_ptrs: &[(usize, usize)], imports: &[(String, String)]) -> Vec<u8> {
     let data_rva = TEXT_RVA + align(code.len().max(1), 0x1000) as u32;
-    // The image is always loaded at IMAGE_BASE (it has no relocations), so a word of the
-    // data section can hold the final address of another place in it, or of code.
+    // A word of the data section can hold the address of another place in it, or of code. It
+    // is written for IMAGE_BASE, and listed in the relocations: Windows loads the image at a
+    // random address and corrects these words. Everything else is relative to rip.
     for (at, to) in data_ptrs {
         put64(&mut data, *at, IMAGE_BASE + data_rva as u64 + *to as u64);
     }
@@ -117,6 +139,13 @@ pub fn build(mut code: Vec<u8>, mut data: Vec<u8>, fixups: &[(usize, Target)], d
     let res = resources(data_rva + res_off as u32);
     let res_size = res.len();
     data.extend(res);
+    while data.len() % 8 != 0 {
+        data.push(0);
+    }
+    let reloc_off = data.len();
+    let reloc = relocations(data_ptrs.iter().chain(code_ptrs).map(|(at, _)| data_rva + *at as u32).collect());
+    let reloc_size = reloc.len();
+    data.extend(reloc);
 
     let rva = |o: usize| data_rva + o as u32;
     let mut iat_slot = vec![0usize; imports.len()];
@@ -154,8 +183,8 @@ pub fn build(mut code: Vec<u8>, mut data: Vec<u8>, fixups: &[(usize, Target)], d
     h[c..c + 2].copy_from_slice(&0x8664u16.to_le_bytes());
     h[c + 2..c + 4].copy_from_slice(&2u16.to_le_bytes());
     h[c + 16..c + 18].copy_from_slice(&240u16.to_le_bytes());
-    // Relocations stripped, executable, large address aware.
-    h[c + 18..c + 20].copy_from_slice(&0x0023u16.to_le_bytes());
+    // Executable, large address aware.
+    h[c + 18..c + 20].copy_from_slice(&0x0022u16.to_le_bytes());
     let o = c + 20;
     h[o..o + 2].copy_from_slice(&0x20Bu16.to_le_bytes());
     h[o + 2] = 1;
@@ -170,9 +199,10 @@ pub fn build(mut code: Vec<u8>, mut data: Vec<u8>, fixups: &[(usize, Target)], d
     h[o + 48..o + 50].copy_from_slice(&6u16.to_le_bytes());
     put32(&mut h, o + 56, image_size as u32);
     put32(&mut h, o + 60, FILE_ALIGN as u32);
-    // Console subsystem; NX compatible, terminal server aware.
+    // Console subsystem; random base over the whole address space, NX compatible, terminal
+    // server aware.
     h[o + 68..o + 70].copy_from_slice(&3u16.to_le_bytes());
-    h[o + 70..o + 72].copy_from_slice(&0x8100u16.to_le_bytes());
+    h[o + 70..o + 72].copy_from_slice(&0x8160u16.to_le_bytes());
     put64(&mut h, o + 72, 0x80_0000);
     put64(&mut h, o + 80, 0x1_0000);
     put64(&mut h, o + 88, 0x10_0000);
@@ -183,6 +213,8 @@ pub fn build(mut code: Vec<u8>, mut data: Vec<u8>, fixups: &[(usize, Target)], d
     put32(&mut h, dirs + 12, dir_size as u32);
     put32(&mut h, dirs + 16, rva(res_off));
     put32(&mut h, dirs + 20, res_size as u32);
+    put32(&mut h, dirs + 40, rva(reloc_off));
+    put32(&mut h, dirs + 44, reloc_size as u32);
     put32(&mut h, dirs + 12 * 8, rva(iat_start));
     put32(&mut h, dirs + 12 * 8 + 4, (iat_end - iat_start) as u32);
 
