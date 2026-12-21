@@ -315,7 +315,8 @@ Because threads share nothing, a worker thread can be restarted safely. The open
 
 **In short:** small things that surprise a model.
 - `send(c, Nothing)` with a generic enum cannot infer the type yet.
-- Calling a call result, `f(x)(y)`, is not supported.
+- Calling a call result, `f(x)(y)`, or an element, `fs[0](x)`, is not supported; the second gives `E001 expected ')', found '('`, which does not say to use a local.
+- `f() or g() or 4`, with fallible `f` and `g`, is an error because `or` groups to the left, and its message does not suggest `f() or (g() or 4)`.
 - A captured variable cannot be reassigned.
 - Floats lack formatting options beyond `fmt(x, decimals)`.
 - Found while writing ten math problems in Lychee and Python ([docs/problems](docs/problems)), in the order of the tokens they cost:
@@ -560,6 +561,8 @@ The plan and its open questions are in `docs/EMBEDDED.md`.
 **In short:** the lexer, parser, formatter and type checker are already written in Lychee. The code generator is still in Rust.
 
 **Underneath:** port `src/lower.rs`, `opt.rs`, `regalloc.rs`, `x64.rs`, `pe.rs` and `elf.rs`, about 5,000 lines. Then build the compiler with itself, and check that two generations produce identical executables. A partial port exists in a paused branch.
+
+**Progress** (after 0.12): `src/ir.rs` and `src/lower.rs` are ported (`compiler/ir.lych`, `compiler/lower.lych`) and give the same result byte by byte. Next: `opt.rs` and `regalloc.rs`, then `x64.rs`, `pe.rs` and `elf.rs`, then the commands. A change in `src/lower.rs` must be made in `compiler/lower.lych` too; CI compares recorded cases.
 
 **Why:** it proves the language can carry large programs, and it is the best test of the compiler. Users get nothing directly from it.
 
