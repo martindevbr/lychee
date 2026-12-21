@@ -82,6 +82,18 @@ test "server process" {
 		http_serve(parse_int(a[1])?, handle, w) catch e { exit(3) }
 		exit(0)
 	}
+	if len(a) == 2 && a[0] == "blocking" {
+		server := http_listen(parse_int(a[1])?) catch e { exit(3) }
+		while true {
+			conn := http_accept(server)?
+			req := http_read(conn) catch e { continue }
+			if req.path == "/go" {
+				http_redirect(conn, "/me?x=1\r\nX-Evil: 1")
+			} else {
+				http_send(conn, 200, "text/plain\r\nX-Evil: 1", "user= csrf=blocking")
+			}
+		}
+	}
 	if len(a) == 2 && a[0] == "store" {
 		path := "web-test-${a[1]}.db"
 		delete_file(path) catch e { }
@@ -613,6 +625,24 @@ test "request limits in the server" {
 	t := http_fetch("POST", "${s.base}/api/ping", hdrs(["Transfer-Encoding", "chunked"]), "0\r\n\r\n") catch e { Response{status: -1} }
 	assert t.status == -1
 	// The server still answers.
+	assert http_get("${s.base}/me")?.status == 200
+	stop_server(s)
+}
+
+test "limits and header safety of the blocking server" {
+	s := start_server("blocking")?
+	r := http_get("${s.base}/me")?
+	assert r.body == "user= csrf=blocking"
+	assert !has(r.headers, "x-evil")
+	many := make(map[str]str)
+	for i in 0..120 { many["X-H${i}"] = "v" }
+	m := http_fetch("GET", "${s.base}/me", many, "") catch e { Response{status: -1} }
+	assert m.status == -1
+	t := http_fetch("POST", "${s.base}/me", hdrs(["Transfer-Encoding", "chunked"]), "0\r\n\r\n") catch e { Response{status: -1} }
+	assert t.status == -1
+	// The redirect's line break is dropped: the client lands on one path, with no extra header.
+	g := http_get("${s.base}/go")?
+	assert g.status == 200 && !has(g.headers, "x-evil")
 	assert http_get("${s.base}/me")?.status == 200
 	stop_server(s)
 }
