@@ -125,13 +125,25 @@ fn __sha512_block(h []int, k []int, w []int, p int) {
 	h[7] = __wadd(h[7], hh)
 }
 
-fn __sha512_run(data []byte, h []int, outlen int) []byte {
-	n := len(data)
+// Adds n blocks at p to the 8 words at st. In compiled programs machine code from
+// src/stubs/gen.py takes the place of this body, as for the other functions marked "machine
+// code" below; the interpreter runs the body.
+fn __sha512_blocks(st int, p int, n int) {
+	h := make([]int, 8)
+	hp := __buf(__addr(h))
+	__copy(hp, st, 64)
 	k := __sha512_k()
 	w := make([]int, 80)
+	for i in 0..n { __sha512_block(h, k, w, p + i * 128) }
+	__copy(st, hp, 64)
+}
+
+fn __sha512_run(data []byte, h []int, outlen int) []byte {
+	n := len(data)
+	hp := __buf(__addr(h))
 	p := __cr_p(data)
 	full := n / 128
-	for i in 0..full { __sha512_block(h, k, w, p + i * 128) }
+	__sha512_blocks(hp, p, full)
 	rest := n - full * 128
 	tail := make([]byte, 256)
 	tp := __cr_p(tail)
@@ -140,8 +152,7 @@ fn __sha512_run(data []byte, h []int, outlen int) []byte {
 	end := 128
 	if rest >= 112 { end = 256 }
 	__cr_put_be64(tp + end - 8, n * 8)
-	__sha512_block(h, k, w, tp)
-	if end == 256 { __sha512_block(h, k, w, tp + 128) }
+	__sha512_blocks(hp, tp, end / 128)
 	out := make([]byte, outlen)
 	for i in 0..outlen { out[i] = byte((h[i / 8] >> (56 - 8 * (i % 8))) & 255) }
 	return out
@@ -906,7 +917,7 @@ fn aes_gcm_open(key []byte, nonce []byte, aad []byte, sealed []byte) ![]byte {
 	return __gcm_open(__gcm_key(key), nonce, aad, sealed)
 }
 
-// ---- X25519 (RFC 7748), field elements as 16 limbs of 16 bits ----
+// ---- X25519 (RFC 7748). In Lychee, field elements are 16 limbs of 16 bits ----
 
 fn __x_car(o []int) {
 	for i in 0..16 {
@@ -981,12 +992,22 @@ fn __x_pack(n []int) []byte {
 
 // The shared value of a 32-byte scalar and a 32-byte u-coordinate.
 fn x25519(scalar []byte, point []byte) []byte {
-	z := scalar[..]
+	z := scalar[..32]
 	z[31] = byte((z[31] & 127) | 64)
 	z[0] = byte(z[0] & 248)
+	u := point[..32]
+	u[31] = byte(u[31] & 127)
+	out := make([]byte, 32)
+	__x25519(__cr_p(out), __cr_p(z), __cr_p(u))
+	__fill(__cr_p(z), 32, 0)
+	return out
+}
+
+// Writes the scalar at z times the point at u to out, 32 bytes each. Machine code; neither
+// form has a branch or an address that depends on the scalar.
+fn __x25519(out int, z int, u int) {
 	x := make([]int, 16)
-	for i in 0..16 { x[i] = point[2 * i] + (point[2 * i + 1] << 8) }
-	x[15] = x[15] & 0x7fff
+	for i in 0..16 { x[i] = __ldb(u + 2 * i) + (__ldb(u + 2 * i + 1) << 8) }
 	a := make([]int, 16)
 	b := x[..]
 	c := make([]int, 16)
@@ -1001,7 +1022,7 @@ fn x25519(scalar []byte, point []byte) []byte {
 	d[0] = 1
 	i := 254
 	while i >= 0 {
-		r := (z[i >> 3] >> (i & 7)) & 1
+		r := (__ldb(z + (i >> 3)) >> (i & 7)) & 1
 		__x_sel(a, b, r)
 		__x_sel(c, d, r)
 		__x_add(e, a, c)
@@ -1035,7 +1056,8 @@ fn x25519(scalar []byte, point []byte) []byte {
 		j -= 1
 	}
 	__x_mul(a, a, inv, t)
-	return __x_pack(a)
+	o := __x_pack(a)
+	__copy(out, __cr_p(o), 32)
 }
 
 // The public value of a 32-byte private scalar.
@@ -1045,15 +1067,15 @@ fn x25519_base(scalar []byte) []byte {
 	return x25519(scalar, g)
 }
 
-// ---- big numbers: little-endian lists of 32-bit limbs ----
+// ---- big numbers: little-endian words of 64 bits, in lists or at an address ----
 
-// A number from big-endian bytes, in k limbs. Bytes beyond k limbs must be zero.
+// A number from big-endian bytes, in k words. Bytes beyond k words must be zero.
 fn __bn(b []byte, k int) []int {
 	out := make([]int, k)
 	n := len(b)
 	for i in 0..n {
-		l := i / 4
-		if l < k { out[l] = out[l] | (b[n - 1 - i] << (8 * (i % 4))) }
+		l := i / 8
+		if l < k { out[l] = out[l] | (b[n - 1 - i] << (8 * (i % 8))) }
 	}
 	return out
 }
@@ -1062,52 +1084,55 @@ fn __bn(b []byte, k int) []int {
 fn __bn_bytes(a []int, n int) []byte {
 	out := make([]byte, n)
 	for i in 0..n {
-		l := i / 4
-		if l < len(a) { out[n - 1 - i] = byte((a[l] >> (8 * (i % 4))) & 255) }
+		l := i / 8
+		if l < len(a) { out[n - 1 - i] = byte((a[l] >> (8 * (i % 8))) & 255) }
 	}
 	return out
 }
 
-fn __bn_cmp(a []int, b []int) int {
-	i := len(a) - 1
-	while i >= 0 {
-		if a[i] != b[i] {
-			if a[i] < b[i] { return -1 }
-			return 1
-		}
-		i -= 1
-	}
-	return 0
+// a < b as unsigned words.
+fn __ult(a int, b int) bool {
+	return (a ^ (1 << 63)) < (b ^ (1 << 63))
 }
 
-// a -= b; returns the borrow.
-fn __bn_sub(a []int, b []int) int {
+// a < b, for numbers of the same length.
+fn __bn_less(a []int, b []int) bool {
+	i := len(a) - 1
+	while i >= 0 {
+		if a[i] != b[i] { return __ult(a[i], b[i]) }
+		i -= 1
+	}
+	return false
+}
+
+// a -= b, for b not above a.
+fn __bn_sub(a []int, b []int) {
 	borrow := 0
 	for i in 0..len(a) {
-		d := a[i] - b[i] - borrow
-		borrow = 0
-		if d < 0 { borrow = 1 }
-		a[i] = d & 0xFFFFFFFF
+		x := a[i]
+		d := __wsub(x, b[i])
+		out := 0
+		if __ult(x, b[i]) || (d == 0 && borrow == 1) { out = 1 }
+		a[i] = __wsub(d, borrow)
+		borrow = out
 	}
-	return borrow
 }
 
 // a += b; returns the carry.
 fn __bn_add(a []int, b []int) int {
 	c := 0
 	for i in 0..len(a) {
-		s := a[i] + b[i] + c
-		a[i] = s & 0xFFFFFFFF
-		c = s >> 32
+		s := __wadd(a[i], b[i])
+		out := 0
+		if __ult(s, b[i]) || (s == -1 && c == 1) { out = 1 }
+		a[i] = __wadd(s, c)
+		c = out
 	}
 	return c
 }
 
 fn __bn_zero(a []int) bool {
-	for x in a {
-		if x != 0 { return false }
-	}
-	return true
+	return __w_zero(__buf(__addr(a)), len(a))
 }
 
 // Bit count of the number.
@@ -1115,153 +1140,178 @@ fn __bn_bits(a []int) int {
 	i := len(a) - 1
 	while i >= 0 {
 		if a[i] != 0 {
-			b := 32
+			b := 64
 			while (a[i] >> (b - 1)) & 1 == 0 { b -= 1 }
-			return i * 32 + b
+			return i * 64 + b
 		}
 		i -= 1
 	}
 	return 0
 }
 
-fn __bn_bit(a []int, i int) int {
-	return (a[i / 32] >> (i % 32)) & 1
+// True when the k words at p are zero.
+fn __w_zero(p int, k int) bool {
+	d := 0
+	for i in 0..k { d = d | __ld(p + i * 8) }
+	return d == 0
 }
 
-// Arithmetic modulo an odd n in Montgomery form, R = 2^(32k).
-struct Mont {
-	n []int
-	k int
-	// -1/n modulo 2^32.
-	ninv int
-	// R^2 mod n, to enter the form.
-	rr []int
-	// Scratch room for a product.
-	t []int
+fn __w_same(p int, q int, k int) bool {
+	d := 0
+	for i in 0..k { d = d | (__ld(p + i * 8) ^ __ld(q + i * 8)) }
+	return d == 0
+}
+
+// Arithmetic modulo an odd n of k words in Montgomery form, R = 2^(64k). It is only for public
+// numbers, those of signatures: time and addresses may depend on them. What it needs sits at
+// one address m, in 5k + 7 words:
+//   -1/n modulo 2^64, k, 1 for the prime of P-256 (whose products take a shorter way), the
+//   address of the scratch room, 0
+//   n (at __m_n), R mod n, which is 1 in the form (__m_one), and R^2 mod n, to enter the
+//   form (__m_rr)
+//   scratch room for a product, 2k + 2 words
+fn __m_words(k int) int { return 5 * k + 7 }
+fn __m_n(m int) int { return m + 40 }
+fn __m_one(m int) int { return m + 40 + __ld(m + 8) * 8 }
+fn __m_rr(m int) int { return m + 40 + __ld(m + 8) * 16 }
+
+// Address of the words of a number.
+fn __wp(a []int) int {
+	return __buf(__addr(a))
 }
 
 // r = 2r mod n, for r below n.
 fn __bn_double(r []int, n []int) {
 	c := 0
 	for j in 0..len(r) {
-		v := (r[j] << 1) | c
-		c = (r[j] >> 31) & 1
-		r[j] = v & 0xFFFFFFFF
+		v := r[j]
+		r[j] = (v << 1) | c
+		c = (v >> 63) & 1
 	}
-	if c == 1 || __bn_cmp(r, n) >= 0 { __bn_sub(r, n) }
+	if c == 1 || !__bn_less(r, n) { __bn_sub(r, n) }
 }
 
-// n is odd and above 1. R mod n comes from the highest power of two below n, doubled up
-// to 2^(32k); R^2 mod n is then the Montgomery form of 2^(32k), reached by squaring and
-// doubling over the bits of 32k, which takes about a dozen multiplications where doubling
-// alone would take 32k more steps.
-fn __mont(n []int) Mont {
+// Fills the words at m for the modulus n: odd, of 2 words or more, the highest not 0. R mod n
+// comes from the highest power of two below n, doubled up to 2^(64k); R^2 mod n is then the
+// Montgomery form of 2^(64k), reached by squaring and doubling over the bits of 64k.
+fn __mont(m int, n []int) {
 	k := len(n)
 	x := 1
-	for i in 0..5 { x = __wmul(x, __wsub(2, __wmul(n[0], x))) & 0xFFFFFFFF }
+	for i in 0..6 { x = __wmul(x, __wsub(2, __wmul(n[0], x))) }
+	__st(m, __wsub(0, x))
+	__st(m + 8, k)
+	__st(m + 16, 0)
+	__st(m + 24, m + (5 + 3 * k) * 8)
+	__st(m + 32, 0)
+	__copy(__m_n(m), __wp(n), k * 8)
 	top := __bn_bits(n) - 1
 	r := make([]int, k)
-	r[top / 32] = 1 << (top % 32)
-	for i in 0..32 * k - top { __bn_double(r, n) }
-	m := Mont{n: n, k: k, ninv: (0 - x) & 0xFFFFFFFF, rr: r, t: make([]int, k + 2)}
-	acc := r[..]
-	e := 32 * k
+	r[top / 64] = 1 << (top % 64)
+	for i in 0..64 * k - top { __bn_double(r, n) }
+	__copy(__m_one(m), __wp(r), k * 8)
+	e := 64 * k
 	i := 62
 	while (e >> i) & 1 == 0 { i -= 1 }
 	while i >= 0 {
-		__mont_mul(m, acc, acc, acc)
-		if (e >> i) & 1 == 1 { __bn_double(acc, n) }
+		__mont_mul(__wp(r), __wp(r), __wp(r), m)
+		if (e >> i) & 1 == 1 { __bn_double(r, n) }
 		i -= 1
 	}
-	m.rr = acc
-	return m
+	__copy(__m_rr(m), __wp(r), k * 8)
 }
 
-// out = a * b / R mod n. out may be a or b. Words are read through their addresses: every
-// list here has exactly k words (t has k + 2).
-fn __mont_mul(m Mont, a []int, b []int, out []int) {
-	k := m.k
-	np := __buf(__addr(m.n))
-	tp := __buf(__addr(m.t))
-	ap := __buf(__addr(a))
-	bp := __buf(__addr(b))
-	ninv := m.ninv
+// Half j, of 32 bits, of the words at p.
+fn __half(p int, j int) int {
+	return (__ld(p + (j >> 1) * 8) >> (32 * (j & 1))) & 0xFFFFFFFF
+}
+
+// Writes a * b / R mod n to o; all are addresses, m from __mont, a and b below n. o may be a or
+// b. Machine code; this body works on halves of 32 bits.
+fn __mont_mul(o int, a int, b int, m int) {
+	k := __ld(m + 8) * 2
+	np := m + 40
+	ninv := __ld(m) & 0xFFFFFFFF
+	tp := __ld(m + 24)
 	__fill(tp, (k + 2) * 8, 0)
 	for i in 0..k {
-		bi := __ld(bp + i * 8)
+		bi := __half(b, i)
 		c := 0
 		for j in 0..k {
-			s := __wadd(__wadd(__ld(tp + j * 8), __wmul(__ld(ap + j * 8), bi)), c)
+			s := __wadd(__wadd(__ld(tp + j * 8), __wmul(__half(a, j), bi)), c)
 			__st(tp + j * 8, s & 0xFFFFFFFF)
 			c = (s >> 32) & 0xFFFFFFFF
 		}
 		s := __ld(tp + k * 8) + c
 		__st(tp + k * 8, s & 0xFFFFFFFF)
-		__st(tp + k * 8 + 8, (s >> 32) & 0xFFFFFFFF)
+		__st(tp + k * 8 + 8, s >> 32)
 		q := __wmul(__ld(tp), ninv) & 0xFFFFFFFF
-		s = __wadd(__ld(tp), __wmul(q, __ld(np)))
+		s = __wadd(__ld(tp), __wmul(q, __half(np, 0)))
 		c = (s >> 32) & 0xFFFFFFFF
 		for j in 1..k {
-			s = __wadd(__wadd(__ld(tp + j * 8), __wmul(q, __ld(np + j * 8))), c)
+			s = __wadd(__wadd(__ld(tp + j * 8), __wmul(q, __half(np, j))), c)
 			__st(tp + j * 8 - 8, s & 0xFFFFFFFF)
 			c = (s >> 32) & 0xFFFFFFFF
 		}
 		s = __ld(tp + k * 8) + c
 		__st(tp + k * 8 - 8, s & 0xFFFFFFFF)
-		__st(tp + k * 8, __ld(tp + k * 8 + 8) + ((s >> 32) & 0xFFFFFFFF))
+		__st(tp + k * 8, __ld(tp + k * 8 + 8) + (s >> 32))
 	}
-	big := __ld(tp + k * 8) != 0
-	if !big {
-		big = true
-		i := k - 1
-		while i >= 0 {
-			x := __ld(tp + i * 8)
-			y := __ld(np + i * 8)
-			if x != y {
-				big = x > y
-				break
-			}
-			i -= 1
-		}
-	}
-	if big {
-		borrow := 0
-		for i in 0..k {
-			d := __ld(tp + i * 8) - __ld(np + i * 8) - borrow
-			borrow = 0
-			if d < 0 { borrow = 1 }
-			__st(tp + i * 8, d & 0xFFFFFFFF)
-		}
-	}
-	__copy(__buf(__addr(out)), tp, k * 8)
+	for i in 0..k / 2 { __st(o + i * 8, __ld(tp + i * 16) | (__ld(tp + i * 16 + 8) << 32)) }
+	__mod_cut(o, __ld(tp + k * 8), m)
 }
 
-fn __mont_in(m Mont, a []int) []int {
-	out := make([]int, m.k)
-	__mont_mul(m, a, m.rr, out)
-	return out
-}
-
-fn __mont_out(m Mont, a []int) []int {
-	one := make([]int, m.k)
-	one[0] = 1
-	out := make([]int, m.k)
-	__mont_mul(m, a, one, out)
-	return out
-}
-
-// x to the power e, both in and out in Montgomery form; e is a number (limbs).
-fn __mont_pow(m Mont, x []int, e []int) []int {
-	one := make([]int, m.k)
-	one[0] = 1
-	acc := __mont_in(m, one)
-	i := __bn_bits(e) - 1
-	while i >= 0 {
-		__mont_mul(m, acc, acc, acc)
-		if __bn_bit(e, i) == 1 { __mont_mul(m, acc, x, acc) }
+// o -= n when the number at o, with the carry c above it, is not below n.
+fn __mod_cut(o int, c int, m int) {
+	k := __ld(m + 8)
+	i := k - 1
+	while c == 0 && i >= 0 {
+		x := __ld(o + i * 8)
+		y := __ld(m + 40 + i * 8)
+		if __ult(x, y) { return }
+		if x != y { break }
 		i -= 1
 	}
-	return acc
+	__w_sub(o, o, m + 40, k)
+}
+
+// o = a - b over k words; returns the borrow.
+fn __w_sub(o int, a int, b int, k int) int {
+	borrow := 0
+	for i in 0..2 * k {
+		d := __half(a, i) - __half(b, i) - borrow
+		borrow = (d >> 32) & 1
+		if i & 1 == 0 {
+			__st(o + i * 4, (__ld(o + i * 4) & (-1 << 32)) | (d & 0xFFFFFFFF))
+		} else {
+			__st(o + i * 4 - 4, (__ld(o + i * 4 - 4) & 0xFFFFFFFF) | (d << 32))
+		}
+	}
+	return borrow
+}
+
+// o = a + b mod n and o = a - b mod n, for k of 4 or 6. Machine code.
+fn __mod_add(o int, a int, b int, m int) {
+	k := __ld(m + 8)
+	c := 0
+	for i in 0..k {
+		x := __half(a, 2 * i) + __half(b, 2 * i) + c
+		y := __half(a, 2 * i + 1) + __half(b, 2 * i + 1) + (x >> 32)
+		__st(o + i * 8, (x & 0xFFFFFFFF) | (y << 32))
+		c = y >> 32
+	}
+	__mod_cut(o, c, m)
+}
+
+fn __mod_sub(o int, a int, b int, m int) {
+	k := __ld(m + 8)
+	if __w_sub(o, a, b, k) == 0 { return }
+	c := 0
+	for i in 0..k {
+		x := __half(o, 2 * i) + __half(m + 40, 2 * i) + c
+		y := __half(o, 2 * i + 1) + __half(m + 40, 2 * i + 1) + (x >> 32)
+		__st(o + i * 8, (x & 0xFFFFFFFF) | (y << 32))
+		c = y >> 32
+	}
 }
 
 // ---- RSA ----
@@ -1279,13 +1329,30 @@ fn __rsa_open(n []byte, e []byte, sig []byte) ?[]byte {
 	nb := n[at..]
 	size := len(nb)
 	if size < 64 || len(sig) > size || len(e) > 8 { return none }
-	k := (size + 3) / 4
+	k := (size + 7) / 8
 	nn := __bn(nb, k)
 	if nn[0] & 1 == 0 { return none }
 	s := __bn(sig, k)
-	if __bn_cmp(s, nn) >= 0 { return none }
-	m := __mont(nn)
-	r := __mont_out(m, __mont_pow(m, __mont_in(m, s), __bn(e, 2)))
+	if !__bn_less(s, nn) { return none }
+	room := make([]int, __m_words(k))
+	m := __wp(room)
+	__mont(m, nn)
+	x := make([]int, k)
+	__mont_mul(__wp(x), __wp(s), __m_rr(m), m)
+	// The exponent is short: one bit at a time.
+	ee := __bn(e, 1)
+	r := make([]int, k)
+	__copy(__wp(r), __m_one(m), k * 8)
+	i := __bn_bits(ee) - 1
+	while i >= 0 {
+		__mont_mul(__wp(r), __wp(r), __wp(r), m)
+		if (ee[0] >> i) & 1 == 1 { __mont_mul(__wp(r), __wp(r), __wp(x), m) }
+		i -= 1
+	}
+	// Out of the form: times 1.
+	__fill(__wp(x), k * 8, 0)
+	x[0] = 1
+	__mont_mul(__wp(r), __wp(r), __wp(x), m)
 	return __bn_bytes(r, size)
 }
 
@@ -1337,7 +1404,7 @@ fn rsa_pss_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool 
 	if len(full) == 0 { return false }
 	at := 0
 	while at < len(n) && n[at] == 0 { at += 1 }
-	bits := __bn_bits(__bn(n[at..], (len(n) - at + 3) / 4))
+	bits := __bn_bits(__bn(n[at..], (len(n) - at + 7) / 8))
 	embits := bits - 1
 	emlen := (embits + 7) / 8
 	em := full[len(full) - emlen..]
@@ -1364,17 +1431,17 @@ fn rsa_pss_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool 
 
 // ---- ECDSA on P-256 and P-384 ----
 
-struct Curve {
-	p Mont
-	q Mont
-	size int
-	// Curve constant b and the base point, in Montgomery form modulo p.
-	b []int
-	gx []int
-	gy []int
-	pm2 []int
-	qm2 []int
-}
+// A curve is one block of raw memory, made at the first use in each thread (it costs about a
+// tenth of a signature check) and kept: the words of __mont for p, at the start, those for the
+// order q, then b in Montgomery form, room for 22 numbers (10 for the point operations, then
+// 4 points), and the 16 odd multiples of the base point up to 31 times.
+global __curve_256 int
+global __curve_384 int
+
+fn __c_q(c int) int { return c + __m_words(__ld(c + 8)) * 8 }
+fn __c_b(c int) int { return c + __m_words(__ld(c + 8)) * 16 }
+fn __c_t(c int) int { return __c_b(c) + __ld(c + 8) * 8 }
+fn __c_g(c int) int { return __c_b(c) + __ld(c + 8) * 8 * 23 }
 
 fn __cr_hex_bytes(s str) []byte {
 	out := make([]byte, len(s) / 2)
@@ -1382,7 +1449,20 @@ fn __cr_hex_bytes(s str) []byte {
 	return out
 }
 
-fn __curve(name str) ?Curve {
+// The curve of a name, or 0.
+fn __curve(name str) int {
+	if name == "P-256" {
+		if __curve_256 == 0 { __curve_256 = __curve_make(name) }
+		return __curve_256
+	}
+	if name == "P-384" {
+		if __curve_384 == 0 { __curve_384 = __curve_make(name) }
+		return __curve_384
+	}
+	return 0
+}
+
+fn __curve_make(name str) int {
 	p := ""
 	q := ""
 	b := ""
@@ -1394,122 +1474,230 @@ fn __curve(name str) ?Curve {
 		b = "5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b"
 		gx = "6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296"
 		gy = "4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5"
-	} else if name == "P-384" {
+	} else {
 		p = "fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffeffffffff0000000000000000ffffffff"
 		q = "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973"
 		b = "b3312fa7e23ee7e4988e056be3f82d19181d9c6efe8141120314088f5013875ac656398d8a2ed19d2a85c8edd3ec2aef"
 		gx = "aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab7"
 		gy = "3617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f"
-	} else {
-		return none
 	}
-	size := len(p) / 2
-	k := size / 4
-	pn := __bn(__cr_hex_bytes(p), k)
-	qn := __bn(__cr_hex_bytes(q), k)
-	pm := __mont(pn)
+	k := len(p) / 16
+	c := __chunk((2 * __m_words(k) + (23 + 16 * 3) * k) * 8)
+	__mont(c, __bn(__cr_hex_bytes(p), k))
+	if name == "P-256" { __st(c + 16, 1) }
+	__mont(__c_q(c), __bn(__cr_hex_bytes(q), k))
+	rr := __m_rr(c)
+	g := __c_g(c)
+	// In variables: __wp does not keep a list alive.
+	bn := __bn(__cr_hex_bytes(b), k)
+	gxn := __bn(__cr_hex_bytes(gx), k)
+	gyn := __bn(__cr_hex_bytes(gy), k)
+	__mont_mul(__c_b(c), __wp(bn), rr, c)
+	__mont_mul(g, __wp(gxn), rr, c)
+	__mont_mul(g + k * 8, __wp(gyn), rr, c)
+	__copy(g + k * 16, __m_one(c), k * 8)
+	__ec_odd(c, g, 16)
+	return c
+}
+
+// A point is x, y and z one after the other, k words each: Jacobian coordinates in Montgomery
+// form modulo p. z zero is the point at infinity.
+
+// o = 2a. o may be a, and m is the curve.
+fn __ec_double(m int, o int, a int) {
+	s := __ld(m + 8) * 8
+	t := __c_t(m)
+	delta := t
+	gamma := t + s
+	beta := t + 2 * s
+	alpha := t + 3 * s
+	u := t + 4 * s
+	ay := a + s
+	az := a + 2 * s
+	__mont_mul(delta, az, az, m)
+	__mont_mul(gamma, ay, ay, m)
+	__mont_mul(beta, a, gamma, m)
+	// alpha = 3 (x - delta) (x + delta)
+	__mod_sub(u, a, delta, m)
+	__mod_add(alpha, a, delta, m)
+	__mont_mul(u, u, alpha, m)
+	__mod_add(alpha, u, u, m)
+	__mod_add(alpha, alpha, u, m)
+	// z = (y + z)^2 - gamma - delta
+	__mod_add(u, ay, az, m)
+	__mont_mul(u, u, u, m)
+	__mod_sub(u, u, gamma, m)
+	__mod_sub(o + 2 * s, u, delta, m)
+	// x = alpha^2 - 8 beta
+	__mod_add(beta, beta, beta, m)
+	__mod_add(beta, beta, beta, m)
+	__mont_mul(u, alpha, alpha, m)
+	__mod_sub(u, u, beta, m)
+	__mod_sub(o, u, beta, m)
+	// y = alpha (4 beta - x) - 8 gamma^2
+	__mod_sub(u, beta, o, m)
+	__mont_mul(u, u, alpha, m)
+	__mod_add(gamma, gamma, gamma, m)
+	__mont_mul(gamma, gamma, gamma, m)
+	__mod_add(gamma, gamma, gamma, m)
+	__mod_sub(o + s, u, gamma, m)
+}
+
+// o = a + b, or a - b when neg is true. o may be a.
+fn __ec_add(m int, o int, a int, b int, neg bool) {
+	k := __ld(m + 8)
+	s := k * 8
+	t := __c_t(m)
+	by := b + s
+	if neg {
+		by = t + 9 * s
+		__fill(by, s, 0)
+		__mod_sub(by, by, b + s, m)
+	}
+	if __w_zero(b + 2 * s, k) {
+		if o != a { __copy(o, a, 3 * s) }
+		return
+	}
+	if __w_zero(a + 2 * s, k) {
+		__copy(o, b, s)
+		__copy(o + s, by, s)
+		__copy(o + 2 * s, b + 2 * s, s)
+		return
+	}
+	az := a + 2 * s
+	bz := b + 2 * s
+	aa := t
+	bb := t + s
+	u1 := t + 2 * s
+	h := t + 3 * s
+	s1 := t + 4 * s
+	r := t + 5 * s
+	hh := t + 6 * s
+	v := t + 7 * s
+	w := t + 8 * s
+	__mont_mul(aa, az, az, m)
+	__mont_mul(bb, bz, bz, m)
+	__mont_mul(u1, a, bb, m)
+	__mont_mul(h, b, aa, m)
+	__mont_mul(bb, bb, bz, m)
+	__mont_mul(s1, a + s, bb, m)
+	__mont_mul(aa, aa, az, m)
+	__mont_mul(r, by, aa, m)
+	__mod_sub(h, h, u1, m)
+	__mod_sub(r, r, s1, m)
+	if __w_zero(h, k) {
+		if __w_zero(r, k) {
+			// The same point.
+			__ec_double(m, o, a)
+		} else {
+			__fill(o + 2 * s, s, 0)
+		}
+		return
+	}
+	__mont_mul(w, az, bz, m)
+	__mont_mul(o + 2 * s, w, h, m)
+	__mont_mul(hh, h, h, m)
+	__mont_mul(v, u1, hh, m)
+	__mont_mul(h, h, hh, m)
+	// x = r^2 - h^3 - 2v
+	__mont_mul(w, r, r, m)
+	__mod_sub(w, w, h, m)
+	__mod_sub(w, w, v, m)
+	__mod_sub(o, w, v, m)
+	// y = r (v - x) - s1 h^3
+	__mod_sub(v, v, o, m)
+	__mont_mul(v, v, r, m)
+	__mont_mul(s1, s1, h, m)
+	__mod_sub(o + s, v, s1, m)
+}
+
+// Fills the n points at tab with P, 3P, 5P and so on; the first is there already.
+fn __ec_odd(c int, tab int, n int) {
+	size := __ld(c + 8) * 24
+	two := __c_t(c) + __ld(c + 8) * 19 * 8
+	__ec_double(c, two, tab)
+	for i in 1..n { __ec_add(c, tab + i * size, tab + (i - 1) * size, two, false) }
+}
+
+// The digits of x by powers of two, each 0 or odd with an absolute value below 2^(w-1), and
+// at least w - 1 zeros after each one (the w-NAF): x has len(out) - 1 bits.
+fn __wnaf(x []int, w int, out []int) {
+	n := len(out)
+	c := 0
+	i := 0
+	while i < n {
+		if __bits_at(x, i, 1) == c {
+			i += 1
+			continue
+		}
+		d := __bits_at(x, i, w) + c
+		c = d >> (w - 1)
+		out[i] = d - (c << w)
+		i += w
+	}
+}
+
+// n bits of x from bit i on, 0 beyond the end.
+fn __bits_at(x []int, i int, n int) int {
+	l := i / 64
+	s := i % 64
+	if l >= len(x) { return 0 }
+	v := x[l] >> s
+	if s > 0 {
+		v = v & __wsub(1 << (64 - s), 1)
+		if l + 1 < len(x) { v = v | (x[l + 1] << (64 - s)) }
+	}
+	return v & ((1 << n) - 1)
+}
+
+// 1/x mod n for a prime n, in and out in Montgomery form: x^(n-2), four bits at a time.
+fn __mont_inv(m int, x []int) []int {
+	k := __ld(m + 8)
 	two := make([]int, k)
 	two[0] = 2
-	pm2 := pn[..]
-	__bn_sub(pm2, two)
-	qm2 := qn[..]
-	__bn_sub(qm2, two)
-	return Curve{p: pm, q: __mont(qn), size: size, b: __mont_in(pm, __bn(__cr_hex_bytes(b), k)), gx: __mont_in(pm, __bn(__cr_hex_bytes(gx), k)), gy: __mont_in(pm, __bn(__cr_hex_bytes(gy), k)), pm2: pm2, qm2: qm2}
-}
-
-// Field operations modulo p, on Montgomery forms. Each returns a new number.
-fn __fmul(c Curve, a []int, b []int) []int {
-	out := make([]int, c.p.k)
-	__mont_mul(c.p, a, b, out)
-	return out
-}
-
-fn __fadd(c Curve, a []int, b []int) []int {
-	out := a[..]
-	if __bn_add(out, b) == 1 || __bn_cmp(out, c.p.n) >= 0 { __bn_sub(out, c.p.n) }
-	return out
-}
-
-fn __fsub(c Curve, a []int, b []int) []int {
-	out := a[..]
-	if __bn_sub(out, b) == 1 { __bn_add(out, c.p.n) }
-	return out
-}
-
-// A point in Jacobian coordinates, Montgomery form; z zero is the point at infinity.
-struct EcPoint {
-	x []int
-	y []int
-	z []int
-}
-
-fn __ec_double(c Curve, a EcPoint) EcPoint {
-	if __bn_zero(a.z) { return a }
-	delta := __fmul(c, a.z, a.z)
-	gamma := __fmul(c, a.y, a.y)
-	beta := __fmul(c, a.x, gamma)
-	t := __fmul(c, __fsub(c, a.x, delta), __fadd(c, a.x, delta))
-	alpha := __fadd(c, __fadd(c, t, t), t)
-	b4 := __fadd(c, beta, beta)
-	b4 = __fadd(c, b4, b4)
-	b8 := __fadd(c, b4, b4)
-	x3 := __fsub(c, __fmul(c, alpha, alpha), b8)
-	yz := __fadd(c, a.y, a.z)
-	z3 := __fsub(c, __fsub(c, __fmul(c, yz, yz), gamma), delta)
-	g2 := __fmul(c, gamma, gamma)
-	g8 := __fadd(c, g2, g2)
-	g8 = __fadd(c, g8, g8)
-	g8 = __fadd(c, g8, g8)
-	y3 := __fsub(c, __fmul(c, alpha, __fsub(c, b4, x3)), g8)
-	return EcPoint{x: x3, y: y3, z: z3}
-}
-
-fn __ec_add(c Curve, a EcPoint, b EcPoint) EcPoint {
-	if __bn_zero(a.z) { return b }
-	if __bn_zero(b.z) { return a }
-	z1z1 := __fmul(c, a.z, a.z)
-	z2z2 := __fmul(c, b.z, b.z)
-	u1 := __fmul(c, a.x, z2z2)
-	u2 := __fmul(c, b.x, z1z1)
-	s1 := __fmul(c, __fmul(c, a.y, b.z), z2z2)
-	s2 := __fmul(c, __fmul(c, b.y, a.z), z1z1)
-	h := __fsub(c, u2, u1)
-	rr := __fsub(c, s2, s1)
-	if __bn_zero(h) {
-		if __bn_zero(rr) { return __ec_double(c, a) }
-		return EcPoint{x: h, y: h, z: make([]int, c.p.k)}
+	e := make([]int, k)
+	__copy(__wp(e), __m_n(m), k * 8)
+	__bn_sub(e, two)
+	tab := make([]int, 16 * k)
+	tp := __wp(tab)
+	__copy(tp, __m_one(m), k * 8)
+	for i in 1..16 { __mont_mul(tp + i * k * 8, tp + (i - 1) * k * 8, __wp(x), m) }
+	acc := make([]int, k)
+	ap := __wp(acc)
+	__copy(ap, tp, k * 8)
+	i := 64 * k - 4
+	while i >= 0 {
+		for j in 0..4 { __mont_mul(ap, ap, ap, m) }
+		d := __bits_at(e, i, 4)
+		if d != 0 { __mont_mul(ap, ap, tp + d * k * 8, m) }
+		i -= 4
 	}
-	h2 := __fadd(c, h, h)
-	i := __fmul(c, h2, h2)
-	j := __fmul(c, h, i)
-	r := __fadd(c, rr, rr)
-	v := __fmul(c, u1, i)
-	x3 := __fsub(c, __fsub(c, __fmul(c, r, r), j), __fadd(c, v, v))
-	sj := __fmul(c, s1, j)
-	y3 := __fsub(c, __fmul(c, r, __fsub(c, v, x3)), __fadd(c, sj, sj))
-	zz := __fadd(c, a.z, b.z)
-	z3 := __fmul(c, __fsub(c, __fsub(c, __fmul(c, zz, zz), z1z1), z2z2), h)
-	return EcPoint{x: x3, y: y3, z: z3}
+	return acc
 }
 
-// The point of an uncompressed key (04, x, y), checked to be on the curve, or none.
-fn __ec_point(c Curve, key []byte) ?EcPoint {
-	s := c.size
-	if len(key) != 2 * s + 1 || key[0] != 4 { return none }
-	k := c.p.k
+// Writes the point of an uncompressed key (04, x, y) to o. False when it is not on the curve.
+fn __ec_point(m int, key []byte, o int) bool {
+	k := __ld(m + 8)
+	s := k * 8
+	if len(key) != 2 * s + 1 || key[0] != 4 { return false }
 	x := __bn(key[1..s + 1], k)
 	y := __bn(key[s + 1..], k)
-	if __bn_cmp(x, c.p.n) >= 0 || __bn_cmp(y, c.p.n) >= 0 { return none }
-	xm := __mont_in(c.p, x)
-	ym := __mont_in(c.p, y)
+	p := make([]int, k)
+	__copy(__wp(p), __m_n(m), s)
+	if !__bn_less(x, p) || !__bn_less(y, p) { return false }
+	oy := o + k * 8
+	__mont_mul(o, __wp(x), __m_rr(m), m)
+	__mont_mul(oy, __wp(y), __m_rr(m), m)
+	__copy(oy + s, __m_one(m), s)
 	// y^2 = x^3 - 3x + b
-	rhs := __fmul(c, __fmul(c, xm, xm), xm)
-	x3 := __fadd(c, __fadd(c, xm, xm), xm)
-	rhs = __fadd(c, __fsub(c, rhs, x3), c.b)
-	if __bn_cmp(__fmul(c, ym, ym), rhs) != 0 { return none }
-	one := make([]int, k)
-	one[0] = 1
-	return EcPoint{x: xm, y: ym, z: __mont_in(c.p, one)}
+	l := __wp(x)
+	r := __wp(y)
+	__mont_mul(r, o, o, m)
+	__mont_mul(r, r, o, m)
+	for i in 0..3 { __mod_sub(r, r, o, m) }
+	__mod_add(r, r, __c_b(m), m)
+	__mont_mul(l, oy, oy, m)
+	return __w_same(l, r, k)
 }
 
 // Reads a DER INTEGER at b[at]: the value and the offset after it, or none.
@@ -1524,13 +1712,18 @@ fn __der_int(b []byte, at int, out []int) ?[]byte {
 // Checks an ECDSA signature (DER: SEQUENCE of r and s) over a digest. curve is "P-256" or
 // "P-384"; key is the uncompressed public point.
 fn ecdsa_verify(curve str, key []byte, digest []byte, sig []byte) bool {
-	if c := __curve(curve) { return __ecdsa(c, key, digest, sig) }
-	return false
+	c := __curve(curve)
+	return c != 0 && __ecdsa(c, key, digest, sig)
 }
 
-fn __ecdsa(c Curve, key []byte, digest []byte, sig []byte) bool {
-	q := __ec_point(c, key) or EcPoint{}
-	if len(q.x) == 0 { return false }
+fn __ecdsa(c int, key []byte, digest []byte, sig []byte) bool {
+	k := __ld(c + 8)
+	size := k * 8
+	// The odd multiples of the key, up to 15 times.
+	point := 3 * size
+	tab := make([]int, 8 * 3 * k)
+	qp := __wp(tab)
+	if !__ec_point(c, key, qp) { return false }
 	if len(sig) < 8 || sig[0] != 0x30 { return false }
 	body := 2
 	if sig[1] >= 128 {
@@ -1541,51 +1734,60 @@ fn __ecdsa(c Curve, key []byte, digest []byte, sig []byte) bool {
 	rb := __der_int(sig, body, next) or []
 	sb := __der_int(sig, next[0], next) or []
 	if len(rb) == 0 || len(sb) == 0 || next[0] != len(sig) { return false }
-	k := c.p.k
-	if len(rb) > c.size + 1 || len(sb) > c.size + 1 { return false }
+	if len(rb) > size + 1 || len(sb) > size + 1 { return false }
 	r := __bn(rb, k + 1)
 	s := __bn(sb, k + 1)
 	if r[k] != 0 || s[k] != 0 { return false }
 	r = r[..k]
 	s = s[..k]
-	qn := c.q.n
-	if __bn_zero(r) || __bn_zero(s) || __bn_cmp(r, qn) >= 0 || __bn_cmp(s, qn) >= 0 { return false }
+	qm := __c_q(c)
+	qn := make([]int, k)
+	__copy(__wp(qn), __m_n(qm), size)
+	if __bn_zero(r) || __bn_zero(s) || !__bn_less(r, qn) || !__bn_less(s, qn) { return false }
 	// The digest cut to the size of the order, reduced once.
 	d := digest
-	if len(d) > c.size { d = d[..c.size] }
+	if len(d) > size { d = d[..size] }
 	e := __bn(d, k)
-	if __bn_cmp(e, qn) >= 0 { __bn_sub(e, qn) }
-	w := __mont_pow(c.q, __mont_in(c.q, s), c.qm2)
-	u1 := make([]int, k)
+	if !__bn_less(e, qn) { __bn_sub(e, qn) }
+	// u1 = e / s and u2 = r / s: with 1/s times R, the products leave the form by themselves.
+	__mont_mul(__wp(s), __wp(s), __m_rr(qm), qm)
+	w := __mont_inv(qm, s)
+	__mont_mul(__wp(e), __wp(e), __wp(w), qm)
 	u2 := make([]int, k)
-	__mont_mul(c.q, __mont_in(c.q, e), w, u1)
-	__mont_mul(c.q, __mont_in(c.q, r), w, u2)
-	u1 = __mont_out(c.q, u1)
-	u2 = __mont_out(c.q, u2)
-	one := make([]int, k)
-	one[0] = 1
-	g := EcPoint{x: c.gx, y: c.gy, z: __mont_in(c.p, one)}
-	gq := __ec_add(c, g, q)
-	acc := EcPoint{x: one, y: one, z: make([]int, k)}
-	i := c.size * 8 - 1
+	__mont_mul(__wp(u2), __wp(r), __wp(w), qm)
+	// u1 G + u2 Q, both sums sharing the doublings.
+	n1 := make([]int, 64 * k + 1)
+	n2 := make([]int, 64 * k + 1)
+	__wnaf(e, 6, n1)
+	__wnaf(u2, 5, n2)
+	__ec_odd(c, qp, 8)
+	gp := __c_g(c)
+	acc := __c_t(c) + 10 * size
+	az := acc + 2 * size
+	__fill(acc, point, 0)
+	i := 64 * k
+	while i >= 0 && n1[i] == 0 && n2[i] == 0 { i -= 1 }
 	while i >= 0 {
-		acc = __ec_double(c, acc)
-		b1 := __bn_bit(u1, i)
-		b2 := __bn_bit(u2, i)
-		if b1 == 1 && b2 == 1 {
-			acc = __ec_add(c, acc, gq)
-		} else if b1 == 1 {
-			acc = __ec_add(c, acc, g)
-		} else if b2 == 1 {
-			acc = __ec_add(c, acc, q)
-		}
+		__ec_double(c, acc, acc)
+		d := n1[i]
+		if d != 0 { __ec_add(c, acc, acc, gp + (abs(d) >> 1) * point, d < 0) }
+		d = n2[i]
+		if d != 0 { __ec_add(c, acc, acc, qp + (abs(d) >> 1) * point, d < 0) }
 		i -= 1
 	}
-	if __bn_zero(acc.z) { return false }
-	zi := __mont_pow(c.p, acc.z, c.pm2)
-	x := __mont_out(c.p, __fmul(c, acc.x, __fmul(c, zi, zi)))
-	if __bn_cmp(x, qn) >= 0 { __bn_sub(x, qn) }
-	return __bn_cmp(x, r) == 0
+	if __w_zero(az, k) { return false }
+	// The x of the sum is X / Z^2, and it must be r modulo q: X must be r Z^2 or, as p is a
+	// little above q, (r + q) Z^2. This saves an inversion.
+	__mont_mul(az, az, az, c)
+	__mont_mul(az, az, __m_rr(c), c)
+	x := make([]int, k)
+	__mont_mul(__wp(x), __wp(r), az, c)
+	if __w_same(__wp(x), acc, k) { return true }
+	p := make([]int, k)
+	__copy(__wp(p), __m_n(c), size)
+	if __bn_add(r, qn) == 1 || !__bn_less(r, p) { return false }
+	__mont_mul(__wp(x), __wp(r), az, c)
+	return __w_same(__wp(x), acc, k)
 }
 
 // ---- password hashing: PBKDF2 (RFC 8018) and scrypt (RFC 7914) ----

@@ -1,0 +1,153 @@
+"""Differential test of the number routines in src/stubs/crypto.rs against Python ints.
+
+    python tests/tools/diff_stubs.py [--seed N] [--cases N]        (Windows, x86-64)
+
+Runs the machine code itself (mont_mul, mod_add, mod_sub, x25519, sha512) with ctypes, so the
+operands can be anything, which the public functions of std/crypto do not allow. Half of them
+have limbs of all zeros, all ones and the like, where carries go wrong. Also checks that no
+callee-saved register changes and that nothing is written past the result.
+"""
+import argparse
+import ctypes
+import hashlib
+import pathlib
+import random
+import re
+import sys
+
+from diff_crypto import CURVES, P25519, x25519
+
+M64 = (1 << 64) - 1
+GUARD = 0x5AA5C33C5AA5C33C
+SRC = (pathlib.Path(__file__).parents[2] / "src" / "stubs" / "crypto.rs").read_text(encoding="utf-8")
+
+
+def code_of(name):
+    body = re.search(r"pub const %s: &str = concat!\((.*?)\);" % name.upper(), SRC, re.S).group(1)
+    return bytes.fromhex("".join(re.findall(r'"([0-9a-f]*)"', body)))
+
+
+# f(regs): regs = [address, 4 arguments, 8 values for rbx rsi rdi rbp r12-r15]; calls the
+# routine with them and stores the registers back after it.
+CALLER = bytes.fromhex(
+    "53565755415441554156415751"  # push rbx rsi rdi rbp r12-r15 rcx
+    "488b5928488b7130488b7938488b69404c8b61484c8b69504c8b71584c8b7960"
+    "488b01488b51104c8b41184c8b4920488b4908ffd0"
+    "59488959284889713048897938488969404c8961484c8969504c8971584c897960"
+    "415f415e415d415c5d5f5e5bc3")
+
+
+def load():
+    k = ctypes.WinDLL("kernel32")
+    k.VirtualAlloc.restype = ctypes.c_void_p
+    k.VirtualAlloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+    base = k.VirtualAlloc(None, 1 << 16, 0x3000, 0x40)
+    at = {}
+    pos = 0
+    for n in ("caller", "mont_mul", "mod_add", "mod_sub", "x25519", "sha512"):
+        code = CALLER if n == "caller" else code_of(n)
+        ctypes.memmove(base + pos, code, len(code))
+        at[n] = base + pos
+        pos += (len(code) + 63) & ~63
+    call = ctypes.CFUNCTYPE(None, ctypes.c_void_p)(at["caller"])
+
+    def run(name, *args):
+        keep = [random.getrandbits(64) for _ in range(8)]
+        regs = (ctypes.c_uint64 * 13)(at[name], *(list(args) + [0] * (4 - len(args))), *keep)
+        call(ctypes.addressof(regs))
+        assert list(regs[5:]) == keep, name + " changed a callee-saved register"
+    return run
+
+
+def words(v, k):
+    return [(v >> (64 * i)) & M64 for i in range(k)]
+
+
+def num(ws):
+    return sum(w << (64 * i) for i, w in enumerate(ws))
+
+
+def operand(rng, k, n):
+    """A number below n: random, near the ends, or of extreme limbs."""
+    c = rng.randrange(8)
+    if c < 3:
+        return rng.randrange(n)
+    if c == 3:
+        return rng.choice([0, 1, 2, n - 1, n - 2, n >> 1, (n >> 1) + 1, (1 << (64 * k)) % n, (1 << (64 * k)) - 1 - n if 2 * n > 1 << (64 * k) else 3]) % n
+    if c == 4:
+        return (n - rng.getrandbits(rng.choice([8, 64, 65, 128]))) % n
+    return num([rng.choice([0, 1, M64, M64 - 1, 1 << 63, (1 << 63) - 1, 0xFFFFFFFF, M64 ^ 0xFFFFFFFF, rng.getrandbits(64)]) for _ in range(k)]) % n
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--seed", type=int, default=1)
+    ap.add_argument("--cases", type=int, default=100000)
+    a = ap.parse_args()
+    if sys.platform != "win32":
+        sys.exit("diff_stubs.py runs on Windows only")
+    rng = random.Random(a.seed)
+    run = load()
+    bad = 0
+
+    def check(what, got, want):
+        nonlocal bad
+        if got != want:
+            bad += 1
+            if bad <= 10:
+                print("DIFFERENT", what, "\n  got ", hex(got), "\n  want", hex(want))
+
+    fixed = [(4, CURVES["P-256"]["p"], 1), (4, CURVES["P-256"]["p"], 0), (4, CURVES["P-256"]["q"], 0), (6, CURVES["P-384"]["p"], 0), (6, CURVES["P-384"]["q"], 0)]
+    count = 0
+    for i in range(a.cases):
+        if i % 4:
+            k, n, kind = rng.choice(fixed)
+        else:
+            k = rng.choice([2, 3, 4, 5, 6, 7, 8, 9, 16, 17, 32, 33])
+            n = (num([rng.choice([0, 1, M64, 1 << 63, rng.getrandbits(64)]) for _ in range(k)]) | 1 | rng.choice([1 << (64 * k - 1), 1 << (64 * k - 64)]))
+            kind = 0
+        size = 5 + k + 2 * k + 2 + 1
+        m = (ctypes.c_uint64 * size)(pow(-n, -1, 1 << 64), k, kind, 0, 0, *words(n, k))
+        m[3] = ctypes.addressof(m) + 8 * (5 + k)
+        m[size - 1] = GUARD
+        x, y = operand(rng, k, n), operand(rng, k, n)
+        for name in ("mont_mul", "mod_add", "mod_sub") if k in (4, 6) else ("mont_mul",):
+            shape = rng.randrange(4)  # where the result goes: elsewhere, on a, on b; or a is b
+            yy = x if shape == 3 else y
+            ab = (ctypes.c_uint64 * k)(*words(x, k))
+            bb = ab if shape == 3 else (ctypes.c_uint64 * k)(*words(yy, k))
+            ob = ab if shape == 1 else bb if shape == 2 else (ctypes.c_uint64 * (k + 1))(*([GUARD] * (k + 1)))
+            run(name, *[ctypes.addressof(z) for z in (ob, ab, bb, m)])
+            want = x * yy * pow(1 << (64 * k), -1, n) % n if name == "mont_mul" else (x + yy) % n if name == "mod_add" else (x - yy) % n
+            check("%s k=%d kind=%d n=%x a=%x b=%x" % (name, k, kind, n, x, yy), num(ob[:k]), want)
+            assert shape in (1, 2) or ob[k] == GUARD
+            count += 1
+        assert m[size - 1] == GUARD and num(m[5:5 + k]) == n
+    for i in range(a.cases // 100):
+        s = bytearray(rng.choice([rng.randbytes(32), b"\xff" * 32, bytes(32), bytes([rng.choice([0, 255, 85]) for _ in range(32)])]))
+        s[0] &= 248
+        s[31] = s[31] & 127 | 64
+        u = rng.choice([rng.getrandbits(255), rng.randrange(20), P25519 + rng.randrange(-20, 19), (1 << 255) - 1 - rng.getrandbits(70), num([rng.choice([0, M64, 1, M64 - 1]) for _ in range(4)]) & ((1 << 255) - 1)])
+        out = (ctypes.c_uint64 * 5)(*([GUARD] * 5))
+        sb = (ctypes.c_uint8 * 32)(*s)
+        ub = (ctypes.c_uint64 * 4)(*words(u, 4))
+        run("x25519", *[ctypes.addressof(z) for z in (out, sb, ub)])
+        check("x25519 %s %x" % (s.hex(), u), num(out[:4]), int.from_bytes(x25519(s, u.to_bytes(32, "little")), "little"))
+        assert out[4] == GUARD
+        count += 1
+    iv = [0x6a09e667f3bcc908, 0xbb67ae8584caa73b, 0x3c6ef372fe94f82b, 0xa54ff53a5f1d36f1, 0x510e527fade682d1, 0x9b05688c2b3e6c1f, 0x1f83d9abfb41bd6b, 0x5be0cd19137e2179]
+    for i in range(a.cases // 100):
+        d = rng.randbytes(rng.randrange(600)) if i % 2 else bytes([rng.choice([0, 255])]) * rng.randrange(600)
+        msg = d + b"\x80" + bytes(-(len(d) + 17) % 128) + (8 * len(d)).to_bytes(16, "big")
+        st = (ctypes.c_uint64 * 9)(*iv, GUARD)
+        buf = ctypes.create_string_buffer(msg, len(msg))
+        run("sha512", ctypes.addressof(st), ctypes.addressof(buf), len(msg) // 128)
+        check("sha512 of %d bytes" % len(d), int.from_bytes(b"".join(w.to_bytes(8, "big") for w in st[:8]), "big"), int.from_bytes(hashlib.sha512(d).digest(), "big"))
+        assert st[8] == GUARD
+        count += 1
+    print("machine code routines, seed %d: %d cases, %d different" % (a.seed, count, bad))
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()
