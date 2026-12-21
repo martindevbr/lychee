@@ -89,6 +89,8 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 
 **Why:** this is most of the remaining gap on `numbers`.
 
+**Done so far** (after 0.11): division and remainder by a power of two of a value the range pass shows is never negative are one shift and one mask (a loop of `i % 8` and `i / 16` went from 399 to 145 ms). Division by other constants was already a multiplication. Still missing: everything in the list above.
+
 ### 2.2 Bounds check removal (P1, M)
 
 **In short:** every `xs[i]` checks that `i` is inside the list. When the compiler can prove it, the check is wasted work.
@@ -110,6 +112,8 @@ This is the 2.3 times gap on `pipeline`.
 **In short:** modern processors can add 4 to 16 numbers in one instruction. Lychee uses one number per instruction.
 
 **Underneath:** the cheapest wins come first. Byte searches (`find`, `split`, `contains`), copies and comparisons of strings can use SSE2 and AVX2 in the runtime, written by hand through new intrinsics. Then simple loop vectorization: loops with no dependency between iterations, over lists of int or float.
+
+**Done in the runtime, without SIMD** (after 0.11): one-byte search tests 8 bytes per step with word arithmetic, longer patterns use Horspool's skip table with a linear fallback, and comparison, `upper` and `lower` work a word at a time. `find` of a byte in 7 MB went from 8.3 to 0.45 ms, of a 23-byte pattern from 14 to 2.1 ms. SSE2 would roughly double these again.
 
 ### 2.5 Faster cryptography (P2, M)
 
@@ -307,7 +311,12 @@ Because threads share nothing, a worker thread can be restarted safely. The open
 - `send(c, Nothing)` with a generic enum cannot infer the type yet.
 - Calling a call result, `f(x)(y)`, is not supported.
 - A captured variable cannot be reassigned.
-- Floats lack formatting options.
+- Floats lack formatting options beyond `fmt(x, decimals)`.
+- Found while writing ten math problems in Lychee and Python ([docs/problems](docs/problems)), in the order of the tokens they cost:
+  - A function returns one value and an assignment sets one variable. `a, b = b, a + b` and `fn f() (int, int)` are the first thing a model writes; today each gets a message that says what to write instead. Two-value returns would also let `heap_pop` give the key with the item.
+  - No big integers and no fractions (item 18.5): F(1000) and exact sums of fractions are written by hand, 250 tokens more than Python on one problem.
+  - No stepped or descending range: `for j in i * i..n step i` is a `while` loop of four lines.
+  - No unary `~` (the message says `x ^ -1`), no `**`, and `str` is not a function value (`map(xs, str)`).
 
 **How:** fix each one, or give it a precise `fix:` hint, guided by trial logs.
 
@@ -711,6 +720,8 @@ The fewer tokens it takes to get started, the better the session cost in item 1.
 
 **Goal:** solving equations, simulations, statistics and other number-heavy work should be short to write and as fast as C with tuned libraries. Today `std/math` has the basic functions, floats print with up to six decimals, and there is no vector, matrix or solver type.
 
+**Done** (after 0.11): `std/math` follows fdlibm and is within 1 unit in the last place on every function (2 on `sinh` and `tanh`), with `tests/tools/math_accuracy.py` measuring it against mpmath; floats print as the shortest text that reads back and parse to the nearest float; the rules of every number operation are written down in docs/REFERENCE.md and tested against Python by `tests/tools/difftest.py`. Whole-number helpers (`ipow isqrt pow_mod inv_mod is_prime choose`), a priority queue and a deque exist. A call of `sin` or `exp` costs 35 to 55 ns, several times C, because of item 18.1.
+
 ### 18.1 Fast float arithmetic in the compiler (P1, M)
 
 **In short:** before any math library, the compiler itself must make float code fast.
@@ -785,7 +796,7 @@ Each solver should report failure through `!` (a singular matrix, no convergence
   - mean, variance, percentiles, correlation and linear regression;
   - histograms;
   - common distributions (normal, Poisson, binomial), with sampling and their probability functions.
-- **Random numbers:** a fast, good generator such as xoshiro or PCG, separate from the cryptographic one, with seeds for reproducible results.
+- **Random numbers:** a fast, good generator such as xoshiro or PCG, separate from the cryptographic one, with seeds for reproducible results. Partly done: `random(n)` is unbiased, `random_seed(n)` repeats a sequence and `random_float()` exists; the generator is still xorshift64*, and there are no distributions.
 
 ### 18.8 The compiler helping with heavy computation (P2, L)
 
@@ -895,7 +906,7 @@ The items below are what is still missing.
 
 **Underneath:**
 - **Crashes:** one failing request must not stop the server (item 5.3).
-- **Map hashing:** maps hash keys with a random seed per process, so crafted keys cannot make lookups slow. Check the current hash.
+- **Map hashing:** done after 0.11. Every hash mixes in a number that differs in each run and each thread (clock, heap and stack addresses), and text is hashed a word at a time. It is not SipHash: it stops keys prepared in advance, not an attacker who can time many requests against one process.
 - **Leaks:** cycles must not leak memory in long-running servers (item 3.2).
 - **Regex:** `std/regex` must run in linear time (no catastrophic backtracking). Verify and document this.
 - **Requests:** done for size (head, header count, body) and, where a worker serves one connection (Windows), for silent clients. Missing: an idle and slow-request timeout in the Linux event loop, and a cap on connections per client address. `password_check` refuses hashes that ask for more than ln=20, r=32 or p=16, so stored text cannot make a login take minutes.
