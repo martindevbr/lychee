@@ -1249,7 +1249,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 self.place(ok);
                 Val::V(r)
             }
-            EK::Ident(_) | EK::Interp(_) | EK::Make(..) | EK::Range(..) | EK::MethodCall(..) | EK::Lambda(_) | EK::GenLit(..) => {
+            EK::Ident(_) | EK::Interp(_) | EK::Make(..) | EK::Range(..) | EK::MethodCall(..) | EK::Lambda(_) | EK::GenLit(..) | EK::GenCall(..) => {
                 panic!("internal: unlowered expression at line {}", e.pos.line)
             }
         }
@@ -1597,7 +1597,7 @@ fn walk_stmts<'a>(body: &'a [Stmt], f: &mut dyn FnMut(Node<'a>)) {
 fn walk_expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {
     f(Node::E(e));
     match &e.kind {
-        EK::Call(_, xs) | EK::Interp(xs) | EK::ArrayLit(xs) | EK::EnumLit(_, xs) | EK::Closure(_, _, xs) => {
+        EK::Call(_, xs) | EK::GenCall(_, _, xs) | EK::Interp(xs) | EK::ArrayLit(xs) | EK::EnumLit(_, xs) | EK::Closure(_, _, xs) => {
             for x in xs {
                 walk_expr(x, f);
             }

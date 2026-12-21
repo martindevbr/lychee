@@ -142,6 +142,10 @@ pub struct Checker {
     recorded: HashSet<String>,
     /// Set while checking an instance or literal that the language server does not see.
     quiet: bool,
+    /// Types already found convertible to JSON.
+    json_ok: HashSet<String>,
+    /// Files of generated code, `<json>`, past the end of `Program::files`.
+    gen_files: usize,
 }
 
 /// What the language server learns from a check: every local declaration and every
@@ -193,7 +197,7 @@ pub enum Target {
 fn written(k: &EK) -> Written {
     match k {
         EK::Ident(n) => Written::Name(n.clone()),
-        EK::Call(n, _) => Written::Call(n.clone()),
+        EK::Call(n, _) | EK::GenCall(n, _, _) => Written::Call(n.clone()),
         EK::Field(_, n, _) => Written::Field(n.clone()),
         EK::MethodCall(_, n, _) => Written::Method(n.clone()),
         EK::StructLit(n, _) => Written::Struct(n.clone()),
@@ -263,6 +267,8 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
         env_fns: HashSet::new(),
         nlambda: 0,
         redirect: None,
+        json_ok: HashSet::new(),
+        gen_files: 0,
     };
     for s in &prog.structs {
         if !s.name.as_bytes()[0].is_ascii_uppercase() {
@@ -406,7 +412,8 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
         c.redirect = p.site.map(|s| (s, plain(&f.name).to_string()));
         if recording {
             let g = f.name.split('[').next().unwrap_or("").to_string();
-            c.quiet = !c.recorded.insert(g.clone());
+            // Generated functions (JSON conversions) have no place in the source.
+            c.quiet = !c.recorded.insert(g.clone()) || !gindex.contains_key(&g);
             c.func = gindex.get(&g).copied().unwrap_or(usize::MAX);
         }
         c.check_func(&mut f, p.tenv, p.known, p.depth, p.ret_text);
@@ -423,6 +430,10 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
     prog.structs.retain(|s| s.tparams.is_empty());
     prog.enums.retain(|e| e.tparams.is_empty());
     prog.funcs.append(&mut c.new_funcs);
+    for _ in 0..c.gen_files {
+        prog.files.push("<json>".to_string());
+        prog.trusted.push(true);
+    }
     prog.structs.append(&mut c.new_structs);
     prog.enums.append(&mut c.new_enums);
     (c.diags, c.rec)
@@ -1189,7 +1200,8 @@ impl Checker {
     /// A call of a generic function: its type arguments come from the arguments, then from
     /// the expected type; function literals and other deferred arguments are checked last,
     /// with what is known by then.
-    fn generic_call(&mut self, gname: &str, mut args: Vec<Expr>, deferred: Vec<bool>, pos: Pos, fok: bool, expect: Option<Type>) -> (EK, Type) {
+    #[allow(clippy::too_many_arguments)]
+    fn generic_call(&mut self, gname: &str, mut args: Vec<Expr>, deferred: Vec<bool>, pos: Pos, fok: bool, expect: Option<Type>, targs: Vec<Type>) -> (EK, Type) {
         let g = self.gfuncs[gname].clone();
         let name = plain(gname).to_string();
         let bad = (EK::Int(0), Type::Err);
@@ -1202,7 +1214,7 @@ impl Checker {
             return bad;
         }
         let tps = g.tparams.clone();
-        let mut b = HashMap::new();
+        let mut b: HashMap<String, Type> = tps.iter().cloned().zip(targs).collect();
         for (i, a) in args.iter().enumerate() {
             if !deferred[i] {
                 self.unify(&g.params[i].1, &a.ty, &tps, &mut b);
@@ -1225,7 +1237,7 @@ impl Checker {
                 return bad;
             }
             let r = self.subst_partial(&g.ret, &b, &tps, pos);
-            self.error(pos, "E018", format!("cannot infer {} for '{}'", missing.join(", "), name), format!("declare the result with its type: `var x {} = {}(...)`", r.show(), name));
+            self.error(pos, "E018", format!("cannot infer {} for '{}'", missing.join(", "), name), format!("write the types: `{}[{}](...)`, or declare the result with its type: `var x {} = {}(...)`", name, tps.join(", "), r.show(), name));
             return bad;
         }
         let ptys: Vec<Type> = g.params.iter().map(|p| self.subst_with(&p.1, &b, pos)).collect();
@@ -1954,7 +1966,7 @@ impl Checker {
                 match e {
                     Some(e) => {
                         // `return f()` with a fallible f passes the error up, like `return f()?`.
-                        if self.fallible && matches!(&e.kind, EK::Call(n, _) if self.sigs.get(&self.resolve(n, pos)).map_or(false, |s| s.fallible)) {
+                        if self.fallible && matches!(&e.kind, EK::Call(n, _) | EK::GenCall(n, _, _) if self.sigs.get(&self.resolve(n, pos)).map_or(false, |s| s.fallible)) {
                             let inner = std::mem::replace(e, int(0, pos));
                             *e = Expr::new(EK::Try(Box::new(inner)), pos);
                         }
@@ -2358,6 +2370,7 @@ impl Checker {
                 (EK::Int(0), Type::Err)
             }
             EK::Call(name, args) => self.call(name, args, pos, fok, expect),
+            EK::GenCall(name, targs, args) => self.gen_call(name, targs, args, pos, fok, expect),
             EK::Lambda(lam) => self.lambda(*lam, pos, expect),
             EK::GenLit(t, fields) => match self.subst(&t, pos) {
                 Type::Struct(n) if self.structs.contains_key(&n) || !self.enums.contains_key(&n) => self.struct_lit(n, fields, pos, false),
@@ -2583,6 +2596,7 @@ impl Checker {
             }
             EK::Try(mut inner) => {
                 self.fok = true;
+                self.expect = expect;
                 let t = self.expr(&mut inner);
                 if matches!(t, Type::Opt(_)) {
                     self.error(pos, "E020", "'?' is for errors, and this value is an optional", "unwrap it with `if v := value { ... }` or `value or default`");
@@ -2600,6 +2614,7 @@ impl Checker {
             }
             EK::Catch(mut inner, name, _, mut body) => {
                 self.fok = true;
+                self.expect = expect;
                 let t = self.expr(&mut inner);
                 if t != Type::Err && !self.is_fallible_call(&inner) {
                     self.error(pos, "E020", "`catch` applies only to a call of a fallible function", "remove the catch block");
@@ -2625,6 +2640,7 @@ impl Checker {
             }
             EK::Or(mut inner, mut d, _) => {
                 self.fok = true;
+                self.expect = expect;
                 let t = self.expr(&mut inner);
                 if self.deferrable(&d) {
                     self.expect = Some(match &t {
@@ -3051,7 +3067,7 @@ impl Checker {
         // Generic functions and the variants of generic enums infer their type arguments.
         let rname = self.resolve(&name, pos);
         if self.gfuncs.contains_key(&rname) {
-            return self.generic_call(&rname, args, deferred, pos, fok, expect);
+            return self.generic_call(&rname, args, deferred, pos, fok, expect, Vec::new());
         }
         if let Some((en, tag, tys)) = self.variants.get(&name).cloned() {
             if self.genums.contains_key(&en) {
@@ -3095,6 +3111,14 @@ impl Checker {
             let d = Expr::typed(EK::Str(self.desc(&xs.ty).into_bytes()), pos, Type::Str);
             let defs = Expr::typed(EK::Str(self.defs().into_bytes()), pos, Type::Str);
             return (EK::Call("__list_has".into(), vec![xs, v, d, defs]), Type::Bool);
+        }
+        if name == "__json_enc" && args.len() == 2 && self.is_trusted(pos) {
+            let t = args[1].ty.clone();
+            if t.has_err() || !self.json_check(&t, pos) {
+                return bad;
+            }
+            let f = self.json_fn(&t, false, pos);
+            return (EK::Call(f, args), Type::Void);
         }
         // Threads and channels. A program may define functions with these names; its own win.
         if !known || name == "#recv" || (name == "http_serve" && args.len() == 3) {
@@ -3391,4 +3415,331 @@ impl Checker {
         }
         (EK::Call(name, out), ret)
     }
+}
+
+// ---- calls with type arguments, and the JSON conversions written for each type ----
+
+impl Checker {
+    /// `name[A, B](args)`: a generic function with its type arguments written, or the JSON
+    /// decoder of a type inside std/json.
+    fn gen_call(&mut self, name: String, targs: Vec<Type>, mut args: Vec<Expr>, pos: Pos, fok: bool, expect: Option<Type>) -> (EK, Type) {
+        let bad = (EK::Int(0), Type::Err);
+        let targs: Vec<Type> = targs.iter().map(|t| self.subst(t, pos)).collect();
+        // In the standard library the type arguments come from an instance, checked already.
+        if !self.is_trusted(pos) {
+            for t in &targs {
+                self.valid_type(t, pos, false);
+            }
+        }
+        if name == "__json_dec" && targs.len() == 1 && self.is_trusted(pos) {
+            for a in args.iter_mut() {
+                self.expr(a);
+            }
+            let t = targs[0].clone();
+            if t.has_err() || !self.json_check(&t, pos) {
+                return bad;
+            }
+            let f = self.json_fn(&t, true, pos);
+            return (EK::Call(f, args), t);
+        }
+        let rname = self.resolve(&name, pos);
+        if self.var_type(&name).is_some() || !self.gfuncs.contains_key(&rname) {
+            if self.var_type(&name).is_none() && !self.sigs.contains_key(&rname) && !BUILTINS.contains(&name.as_str()) {
+                // An unknown function: its own error says more.
+                return self.call(name, args, pos, fok, expect);
+            }
+            for a in args.iter_mut() {
+                self.expr(a);
+            }
+            self.error(pos, "E013", format!("'{}' takes no type arguments", name), format!("remove the brackets: `{}(...)`", name));
+            return bad;
+        }
+        let tps = self.gfuncs[&rname].tparams.clone();
+        if targs.len() != tps.len() {
+            for a in args.iter_mut() {
+                self.expr(a);
+            }
+            self.error(pos, "E013", format!("{} takes {} type argument(s), got {}", name, tps.len(), targs.len()), format!("write `{}[{}](...)`", name, tps.join(", ")));
+            return bad;
+        }
+        if targs.iter().any(|t| t.has_err()) {
+            for a in args.iter_mut() {
+                self.expr(a);
+            }
+            return bad;
+        }
+        let deferred: Vec<bool> = args.iter().map(|a| self.deferrable(a)).collect();
+        for (a, d) in args.iter_mut().zip(&deferred) {
+            if !*d {
+                self.expr(a);
+            }
+        }
+        self.generic_call(&rname, args, deferred, pos, fok, expect, targs)
+    }
+
+    /// Reports a type that JSON cannot hold, once per type. True when `t` converts.
+    fn json_check(&mut self, t: &Type, pos: Pos) -> bool {
+        let key = t.show();
+        if self.json_ok.contains(&key) {
+            return true;
+        }
+        let mut seen = Vec::new();
+        match self.json_bad(t, &mut seen) {
+            None => {
+                self.json_ok.insert(key);
+                true
+            }
+            Some((what, inside)) => {
+                let msg = if inside { format!("cannot convert {} to JSON: {}", key, what) } else { format!("cannot convert {} to JSON", key) };
+                self.error(pos, "E012", msg, "JSON holds int, float, bool, byte, str, lists, maps with str or int keys, optionals, structs and enums; leave the other values out of the type");
+                false
+            }
+        }
+    }
+
+    /// The part of `t` that JSON cannot hold: a description, and whether it names a field or variant.
+    fn json_bad(&self, t: &Type, seen: &mut Vec<String>) -> Option<(String, bool)> {
+        match t {
+            Type::Int | Type::Float | Type::Bool | Type::Byte | Type::Str | Type::Err => None,
+            Type::Slice(e) | Type::Opt(e) => self.json_bad(e, seen),
+            Type::Map(_, v) => self.json_bad(v, seen),
+            Type::Struct(n) => {
+                if seen.contains(n) {
+                    return None;
+                }
+                seen.push(n.clone());
+                if let Some(fs) = self.structs.get(n) {
+                    for (f, ft) in fs {
+                        if let Some((what, inside)) = self.json_bad(ft, seen) {
+                            return Some(if inside { (what, true) } else { (format!("field '{}' of {} is {}", f, n, ft.show()), true) });
+                        }
+                    }
+                } else if let Some(vs) = self.enums.get(n) {
+                    for (v, tys) in vs {
+                        for vt in tys {
+                            if let Some((what, inside)) = self.json_bad(vt, seen) {
+                                return Some(if inside { (what, true) } else { (format!("variant '{}' of {} holds {}", v, n, vt.show()), true) });
+                            }
+                        }
+                    }
+                }
+                None
+            }
+            _ => Some((t.show(), false)),
+        }
+    }
+
+    /// The function that writes (`dec` false) or reads (`dec` true) a value of type `t` as JSON:
+    /// a function of std/json for the basic types, an instance of one of its generic functions
+    /// for lists, maps and optionals, and a function written here for each struct and enum.
+    fn json_fn(&mut self, t: &Type, dec: bool, pos: Pos) -> String {
+        let basic = |n: &str| format!("__json_{}_{}", if dec { "dec" } else { "put" }, n);
+        match t {
+            Type::Int => basic("int"),
+            Type::Float => basic("float"),
+            Type::Bool => basic("bool"),
+            Type::Byte => basic("byte"),
+            Type::Str => basic("str"),
+            Type::Struct(n) if n == "Json" && self.enums.contains_key(n) => (if dec { "__json_value" } else { "__json_put_json" }).to_string(),
+            Type::Slice(e) => self.json_generic("list", e, t, dec, pos),
+            Type::Map(k, v) => self.json_generic(if **k == Type::Int { "imap" } else { "map" }, v, t, dec, pos),
+            Type::Opt(e) => self.json_generic("opt", e, t, dec, pos),
+            Type::Struct(n) if self.structs.contains_key(n) || self.enums.contains_key(n) => self.json_gen(n, dec),
+            // An unknown type, reported already.
+            _ => basic("int"),
+        }
+    }
+
+    fn json_generic(&mut self, kind: &str, arg: &Type, whole: &Type, dec: bool, pos: Pos) -> String {
+        let gname = format!("__json_{}_{}", if dec { "dec" } else { "enc" }, kind);
+        let g = self.gfuncs[&gname].clone();
+        let tenv: HashMap<String, Type> = [(g.tparams[0].clone(), arg.clone())].into_iter().collect();
+        let (ptys, ret) = if dec { (vec![Type::Struct("JsonReader".into())], whole.clone()) } else { (vec![Type::Slice(Box::new(Type::Byte)), whole.clone()], Type::Void) };
+        let n = ptys.len();
+        self.instance(&gname, &g, tenv, &ptys, &ret, vec![None; n], pos)
+    }
+
+    /// Writes the JSON function of struct or enum `n` as source text, parses it as a file of
+    /// its own and queues it for checking like an instance.
+    fn json_gen(&mut self, n: &str, dec: bool) -> String {
+        let name = format!("__json_{}[{}]", if dec { "dec" } else { "enc" }, n);
+        if self.sigs.contains_key(&name) {
+            return name;
+        }
+        let ty = Type::Struct(n.to_string());
+        let (params, ret) = if dec {
+            (vec![("r".to_string(), Type::Struct("JsonReader".into()))], ty.clone())
+        } else {
+            (vec![("buf".to_string(), Type::Slice(Box::new(Type::Byte))), ("v".to_string(), ty.clone())], Type::Void)
+        };
+        self.sigs.insert(name.clone(), Sig { params: params.clone(), ret: ret.clone(), fallible: dec, ext: false, tparams: Vec::new() });
+        let src = match self.structs.get(n) {
+            Some(fs) => json_struct_src(n, fs, dec),
+            None => json_enum_src(n, &self.enums[n], dec),
+        };
+        let file = self.files.len() as u16;
+        self.files.push("<json>".to_string());
+        self.trusted.push(true);
+        self.gen_files += 1;
+        let tokens = crate::lexer::lex(src.as_bytes(), file, 1, 1).unwrap_or_else(|_| panic!("internal: generated JSON code does not lex:\n{}", src));
+        let unit = crate::parser::parse(tokens).unwrap_or_else(|_| panic!("internal: generated JSON code does not parse:\n{}", src));
+        let mut f = unit.funcs.into_iter().next().unwrap();
+        f.name = name.clone();
+        f.params = params;
+        f.ret = ret;
+        let site = self.redirect.as_ref().map(|r| r.0);
+        self.pending.push(Pending { func: f, tenv: HashMap::new(), known: HashMap::new(), depth: self.depth + 1, ret_text: ty.show(), site });
+        name
+    }
+}
+
+/// A local holding the value of a field until the struct is built: zero, empty or none.
+/// Structs and enums have no such value, so they wait in an optional.
+fn json_zero(name: &str, t: &Type) -> String {
+    let v = match t {
+        Type::Int => "0",
+        Type::Float => "0.0",
+        Type::Bool => "false",
+        Type::Byte => "byte(0)",
+        Type::Str => "\"\"",
+        Type::Slice(_) => "[]",
+        Type::Map(..) => return format!("\t{} := make({})\n", name, t.show()),
+        Type::Opt(_) => "none",
+        _ => return format!("\tvar {} ?{} = none\n", name, t.show()),
+    };
+    format!("\tvar {} {} = {}\n", name, t.show(), v)
+}
+
+/// Fields read into an optional local: structs and enums.
+fn json_held(t: &Type) -> bool {
+    matches!(t, Type::Struct(_))
+}
+
+/// Source of `__json_enc[S]` or `__json_dec[S]` for struct S. Decoding reads the fields into
+/// locals in any order, skips unknown keys, and builds the struct at the end.
+fn json_struct_src(n: &str, fs: &[(String, Type)], dec: bool) -> String {
+    let mut s = String::new();
+    if !dec {
+        s.push_str(&format!("fn __gen(buf []byte, v {}) {{\n", n));
+        if fs.is_empty() {
+            s.push_str("\tpush(buf, \"{}\")\n");
+        }
+        for (i, (f, _)) in fs.iter().enumerate() {
+            let sep = if i == 0 { "{" } else { "," };
+            s.push_str(&format!("\tpush(buf, \"{}\\\"{}\\\":\")\n\t__json_enc(buf, v.{})\n", sep, f, f));
+        }
+        if !fs.is_empty() {
+            s.push_str("\tappend(buf, '}')\n");
+        }
+        s.push_str("}\n");
+        return s;
+    }
+    s.push_str(&format!("fn __gen(r JsonReader) !{} {{\n", n));
+    for (i, (_, t)) in fs.iter().enumerate() {
+        s.push_str(&json_zero(&format!("f{}", i), t));
+        if !json_held(t) && !matches!(t, Type::Opt(_)) {
+            s.push_str(&format!("\ts{} := false\n", i));
+        }
+    }
+    s.push_str("\t__json_open(r, '{', \"an object\")?\n\tif !__json_empty(r, '}') {\n\t\twhile true {\n\t\t\t__json_key(r)?\n");
+    for (i, (f, t)) in fs.iter().enumerate() {
+        let kw = if i == 0 { "\t\t\tif" } else { " else if" };
+        s.push_str(&format!("{} __json_key_is(r, \"{}\") {{\n\t\t\t\tf{} = __json_dec[{}](r) catch e {{ fail __json_at(\".{}\", e) }}\n", kw, f, i, t.show(), f));
+        if !json_held(t) && !matches!(t, Type::Opt(_)) {
+            s.push_str(&format!("\t\t\t\ts{} = true\n", i));
+        }
+        s.push_str("\t\t\t}");
+    }
+    if fs.is_empty() {
+        s.push_str("\t\t\t__json_skip(r)?\n");
+    } else {
+        s.push_str(" else {\n\t\t\t\t__json_skip(r)?\n\t\t\t}\n");
+    }
+    s.push_str("\t\t\tif !__json_next(r, '}')? { break }\n\t\t}\n\t}\n");
+    for (i, (f, t)) in fs.iter().enumerate() {
+        if json_held(t) {
+            s.push_str(&format!("\tif f{} == none {{ fail __json_missing(\".{}\") }}\n", i, f));
+        } else if !matches!(t, Type::Opt(_)) {
+            s.push_str(&format!("\tif !s{} && !r.loose {{ fail __json_missing(\".{}\") }}\n", i, f));
+        }
+    }
+    let mut open = 0;
+    for (i, (_, t)) in fs.iter().enumerate() {
+        if json_held(t) {
+            s.push_str(&format!("\tif u{} := f{} {{\n", i, i));
+            open += 1;
+        }
+    }
+    let vals: Vec<String> = fs.iter().enumerate().map(|(i, (f, t))| if json_held(t) { format!("{}: u{}", f, i) } else { format!("{}: f{}", f, i) }).collect();
+    s.push_str(&format!("\treturn {}{{{}}}\n", n, vals.join(", ")));
+    for _ in 0..open {
+        s.push_str("\t}\n");
+    }
+    if open > 0 {
+        s.push_str("\tfail \"missing\"\n");
+    }
+    s.push_str("}\n");
+    s
+}
+
+/// Source of `__json_enc[E]` or `__json_dec[E]` for enum E: a variant without values is
+/// "Name", one with a value {"Name": value}, one with several {"Name": [a, b]}.
+fn json_enum_src(n: &str, vs: &[(String, Vec<Type>)], dec: bool) -> String {
+    let mut s = String::new();
+    if !dec {
+        s.push_str(&format!("fn __gen(buf []byte, v {}) {{\n\tmatch v {{\n", n));
+        for (v, tys) in vs {
+            if tys.is_empty() {
+                s.push_str(&format!("\t\t{} {{ push(buf, \"\\\"{}\\\"\") }}\n", v, v));
+                continue;
+            }
+            let binds: Vec<String> = (0..tys.len()).map(|k| format!("a{}", k)).collect();
+            s.push_str(&format!("\t\t{}({}) {{\n", v, binds.join(", ")));
+            let open = if tys.len() == 1 { "" } else { "[" };
+            s.push_str(&format!("\t\t\tpush(buf, \"{{\\\"{}\\\":{}\")\n", v, open));
+            for k in 0..tys.len() {
+                if k > 0 {
+                    s.push_str("\t\t\tappend(buf, ',')\n");
+                }
+                s.push_str(&format!("\t\t\t__json_enc(buf, a{})\n", k));
+            }
+            let close = if tys.len() == 1 { "}" } else { "]}" };
+            s.push_str(&format!("\t\t\tpush(buf, \"{}\")\n\t\t}}\n", close));
+        }
+        s.push_str("\t}\n}\n");
+        return s;
+    }
+    let names: Vec<&str> = vs.iter().map(|v| v.0.as_str()).collect();
+    let names = names.join(", ");
+    s.push_str(&format!("fn __gen(r JsonReader) !{} {{\n\tif __json_peek(r) == '\"' {{\n\t\t__json_tag(r)?\n", n));
+    for (v, tys) in vs {
+        if tys.is_empty() {
+            s.push_str(&format!("\t\tif __json_key_is(r, \"{}\") {{ return {} }}\n", v, v));
+        }
+    }
+    s.push_str(&format!("\t\tfail __json_bad_tag(r, \"{}\")\n\t}}\n", names));
+    s.push_str("\t__json_open(r, '{', \"a string or an object\")?\n\t__json_key(r)?\n");
+    for (v, tys) in vs {
+        s.push_str(&format!("\tif __json_key_is(r, \"{}\") {{\n", v));
+        if tys.is_empty() {
+            s.push_str(&format!("\t\t__json_skip(r)?\n\t\t__json_close(r, '}}')?\n\t\treturn {}\n\t}}\n", v));
+            continue;
+        }
+        if tys.len() == 1 {
+            s.push_str(&format!("\t\ta0 := __json_dec[{}](r) catch e {{ fail __json_at(\".{}\", e) }}\n", tys[0].show(), v));
+        } else {
+            s.push_str(&format!("\t\t__json_open(r, '[', \"a list\") catch e {{ fail __json_at(\".{}\", e) }}\n", v));
+            for (k, t) in tys.iter().enumerate() {
+                if k > 0 {
+                    s.push_str(&format!("\t\t__json_comma(r) catch e {{ fail __json_at(\".{}\", e) }}\n", v));
+                }
+                s.push_str(&format!("\t\ta{} := __json_dec[{}](r) catch e {{ fail __json_at(\".{}[{}]\", e) }}\n", k, t.show(), v, k));
+            }
+            s.push_str(&format!("\t\t__json_close(r, ']') catch e {{ fail __json_at(\".{}\", e) }}\n", v));
+        }
+        let binds: Vec<String> = (0..tys.len()).map(|k| format!("a{}", k)).collect();
+        s.push_str(&format!("\t\t__json_close(r, '}}')?\n\t\treturn {}({})\n\t}}\n", v, binds.join(", ")));
+    }
+    s.push_str(&format!("\tfail __json_bad_tag(r, \"{}\")\n}}\n", names));
+    s
 }

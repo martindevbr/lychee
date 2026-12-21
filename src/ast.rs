@@ -155,6 +155,8 @@ pub enum EK {
     Closure(String, String, Vec<Expr>),
     /// `Name[A, B]{...}`: a literal of a generic struct with its type arguments.
     GenLit(Type, Vec<(String, usize, Expr)>),
+    /// `name[A, B](args)`: a call with explicit type arguments, lowered by the checker to `Call`.
+    GenCall(String, Vec<Type>, Vec<Expr>),
     /// A call through a function value.
     CallValue(Box<Expr>, Vec<Expr>),
     /// `recv.name(args)`, lowered by the checker to `name(recv, args)`.
