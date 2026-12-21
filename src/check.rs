@@ -58,7 +58,7 @@ struct Pending {
     site: Option<Pos>,
 }
 
-const BUILTINS: &[&str] = &["print", "println", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys", "sort"];
+const BUILTINS: &[&str] = &["print", "println", "eprintln", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys", "sort"];
 const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__float_bits", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__callf", "__syscall", "__wide", "__ints", "__rotl32", "__wadd", "__wsub", "__wmul"];
 
 pub struct Checker {
@@ -3677,7 +3677,7 @@ impl Checker {
             }
         }
         match name.as_str() {
-            "print" | "println" => {
+            "print" | "println" | "eprintln" => {
                 // Several values print separated by spaces; none prints an empty line.
                 let mut acc = Expr::typed(EK::Str(Vec::new()), pos, Type::Str);
                 for (i, a) in args.into_iter().enumerate() {
@@ -3691,7 +3691,11 @@ impl Checker {
                     };
                 }
                 let s = acc;
-                let f = if name == "print" { "__print" } else { "__println" };
+                let f = match name.as_str() {
+                    "print" => "__print",
+                    "println" => "__println",
+                    _ => "__eprintln",
+                };
                 return (EK::Call(f.into(), vec![s]), Type::Void);
             }
             "str" => {

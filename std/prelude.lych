@@ -259,6 +259,10 @@ fn __println(s str) {
 	if __tty == 1 { flush() }
 }
 
+fn __eprintln(s str) {
+	__eprint(s + "\n")
+}
+
 fn __eprint(s str) {
 	flush()
 	__os_write(2, __buf(__addr(s)), len(s))
@@ -1131,12 +1135,67 @@ fn __recase(s str, first int) str {
 	return __take_str(r)
 }
 
+// The other case of code point c, or c. Letters in Latin (with its accents), Greek, Cyrillic
+// and Armenian; a letter whose other case is two letters, such as German sharp s, stays.
+fn __case(c int, up bool) int {
+	// first and last upper-case letter, distance to the lower-case one; 1: they alternate
+	t := [
+		0xC0, 0xD6, 32, 0xD8, 0xDE, 32, 0x100, 0x12E, 1, 0x132, 0x136, 1, 0x139, 0x147, 1, 0x14A, 0x176, 1, 0x178, 0x178, -121, 0x179, 0x17D, 1,
+		0x1A0, 0x1A0, 1, 0x1AF, 0x1AF, 1, 0x1CD, 0x1DB, 1, 0x1DE, 0x1EE, 1, 0x1F8, 0x21E, 1, 0x222, 0x232, 1,
+		0x386, 0x386, 38, 0x388, 0x38A, 37, 0x38C, 0x38C, 64, 0x38E, 0x38F, 63, 0x391, 0x3A1, 32, 0x3A3, 0x3AB, 32,
+		0x410, 0x42F, 32, 0x400, 0x40F, 80, 0x460, 0x480, 1, 0x48A, 0x4BE, 1, 0x4C1, 0x4CD, 1, 0x4D0, 0x52E, 1, 0x531, 0x556, 48,
+		0x1E00, 0x1E94, 1, 0x1EA0, 0x1EFE, 1,
+	]
+	if up && c == 0x3C2 { return 0x3A3 }
+	k := 0
+	while k < len(t) {
+		d := t[k + 2]
+		x := c
+		if up { x = c - d }
+		if x >= t[k] && x <= t[k + 1] && (d != 1 || (x - t[k]) & 1 == 0) {
+			if up { return x }
+			return c + d
+		}
+		k += 3
+	}
+	return c
+}
+
+// lower and upper beyond ASCII, whose letters are done already: s is valid UTF-8 or is
+// copied byte by byte where it is not.
+fn __recase_wide(s str, up bool) str {
+	n := len(s)
+	at := 0
+	while at < n && s[at] < 128 { at += 1 }
+	if at == n { return s }
+	out := bytes(s[..at])
+	while at < n {
+		b := int(s[at])
+		if b >= 0xC3 && b < 0xE0 && at + 1 < n && s[at + 1] & 192 == 128 {
+			c := __case(((b & 31) << 6) | (s[at + 1] & 63), up)
+			append(out, byte(192 | (c >> 6)))
+			append(out, byte(128 | (c & 63)))
+			at += 2
+		} else if b == 0xE1 && at + 2 < n && s[at + 1] & 192 == 128 && s[at + 2] & 192 == 128 {
+			c := __case(0x1000 | ((s[at + 1] & 63) << 6) | (s[at + 2] & 63), up)
+			append(out, byte(224 | (c >> 12)))
+			append(out, byte(128 | ((c >> 6) & 63)))
+			append(out, byte(128 | (c & 63)))
+			at += 3
+		} else {
+			append(out, s[at])
+			at += 1
+		}
+	}
+	return str(out)
+}
+
 fn lower(s str) str {
-	return __recase(s, 65)
+	return __recase_wide(__recase(s, 65), false)
 }
 
 fn upper(s str) str {
-	return __recase(s, 97)
+	return __recase_wide(__recase(s, 97), true)
 }
 
 fn parse_int(s str) !int {
@@ -2589,6 +2648,25 @@ fn read_line() ?str {
 	n := len(line)
 	if n > 0 && line[n - 1] == 13 { return str(line)[..n - 1] }
 	return str(line)
+}
+
+// All that is left of standard input.
+fn read_all() str {
+	flush()
+	out := make([]byte, 0)
+	b := __addr(out)
+	while true {
+		n := __ie - __ip
+		if n > 0 {
+			if __ld(b) + n > __ld(b + 8) { __grow(b, 1, (__ld(b) + n) * 2) }
+			__copy(__ld(b + 16) + __ld(b), __ib + __ip, n)
+			__st(b, __ld(b) + n)
+		}
+		if __ib == 0 { __ib = __chunk(65536) }
+		__ip = 0
+		__ie = max(__os_stdin(__ib, 65536), 0)
+		if __ie == 0 { return str(out) }
+	}
 }
 
 // Standard input read ahead of read_line: the buffer, the next byte, the end of what is there.

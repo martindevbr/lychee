@@ -8,7 +8,7 @@
 //! tokens.
 
 use crate::lsp::{parse_json, Json};
-use crate::{compile, fix_edits_of, make_executable, summary, Failure, Mode, HOST, REFERENCE, SPEC, VERSION};
+use crate::{compile, fix_edits_of, make_executable, spec, summary, Failure, Mode, HOST, VERSION};
 use std::io::{BufRead, Read, Write};
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -47,7 +47,7 @@ fn tools() -> Json {
         obj(vec![("name", text(name)), ("description", text(about)), ("inputSchema", obj(schema)), ("annotations", obj(vec![("readOnlyHint", Json::Bool(read_only))]))])
     };
     Json::Arr(vec![
-        tool("spec", "The Lychee specification: the whole language and the core library. Read it once before writing Lychee.", true, vec![("full", prop("boolean", "The long reference instead, about ten times longer"))], &[]),
+        tool("spec", "The Lychee specification: the whole language and the core library. Read it once before writing Lychee.", true, vec![("topic", prop("string", "Instead, the section of a module: http, web, ws, db, math, linalg, solve, heap or deque; or `full`, the long reference"))], &[]),
         tool("summary", "Public functions and types of a module or file: std/http, std/db, core, or a path.", true, vec![("module", prop("string", "Module name or path"))], &["module"]),
         tool("check", "Compile without running. Answers `ok` or one line per error, each with its fix.", false, vec![file.clone(), source.clone(), ("fix", prop("boolean", "Apply the mechanical fixes to the file, then check again"))], &[]),
         tool("test", "Compile and run the test blocks.", false, vec![file.clone(), source.clone(), seconds.clone()], &[]),
@@ -247,7 +247,10 @@ fn execute(exe: &Path, words: &[String], stdin: &str, limit: Duration, test: boo
 /// The answer of a tool, and whether it is an error.
 fn call(name: &str, args: &Json, dir: &Path) -> Result<(String, bool), String> {
     match name {
-        "spec" => Ok((if *args.get("full") == Json::Bool(true) { REFERENCE } else { SPEC }.to_string(), false)),
+        "spec" => {
+            let words: Vec<String> = args.get("topic").str().unwrap_or("").split([' ', ',']).filter(|w| !w.is_empty()).map(|w| w.to_string()).collect();
+            Ok(spec(&words).map_or_else(|e| (e, true), |s| (s, false)))
+        }
         "summary" => {
             let m = args.get("module").str().ok_or("give `module`, such as std/http")?;
             Ok(match summary(m) {

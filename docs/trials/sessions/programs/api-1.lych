@@ -1,0 +1,176 @@
+import "std/http"
+import "std/json"
+
+struct Item {
+	id int
+	name str
+	qty int
+}
+
+struct Draft {
+	name str
+	qty int
+}
+
+// Store is a reference type: every function that gets it changes the same items.
+struct Store {
+	items []Item
+	next int
+}
+
+fn parse_draft(body str) !Draft {
+	j := json_parse(body) catch e {
+		fail "body is not JSON"
+	}
+	nj := json_get(j, "name") or JNull
+	qj := json_get(j, "qty") or JNull
+	var name str = ""
+	match nj {
+		JStr(s) {
+			name = s
+		}
+		else {
+			fail "name must be a string"
+		}
+	}
+	if name == "" {
+		fail "name must not be empty"
+	}
+	var qty int = 0
+	match qj {
+		JNum(x) {
+			if x < 0.0 || x > 9e18 || x != float(floor(x)) {
+				fail "qty must be a whole number of 0 or more"
+			}
+			qty = int(x)
+		}
+		else {
+			fail "qty must be a whole number of 0 or more"
+		}
+	}
+	return Draft{name: name, qty: qty}
+}
+
+fn index_of(s Store, id int) int {
+	for i, it in s.items {
+		if it.id == id {
+			return i
+		}
+	}
+	return -1
+}
+
+fn not_found(conn int) {
+	http_send(conn, 404, "application/json", "{\"error\": \"not found\"}")
+}
+
+fn bad_request(conn int, msg str) {
+	http_send(conn, 400, "application/json", "{\"error\": " + json_quote(msg) + "}")
+}
+
+fn list_items(conn int, query str, s Store) {
+	shown := make([]Item, 0)
+	if v := query_get(query, "min") {
+		m := parse_int(v) catch e {
+			bad_request(conn, "min must be a whole number")
+			return
+		}
+		for it in s.items {
+			if it.qty >= m {
+				append(shown, it)
+			}
+		}
+	} else {
+		for it in s.items {
+			append(shown, it)
+		}
+	}
+	http_send(conn, 200, "application/json", json_encode(shown))
+}
+
+fn create_item(conn int, body str, s Store) {
+	d := parse_draft(body) catch e {
+		bad_request(conn, e)
+		return
+	}
+	it := Item{id: s.next, name: d.name, qty: d.qty}
+	s.next += 1
+	append(s.items, it)
+	http_send(conn, 201, "application/json", json_encode(it))
+}
+
+fn handle(conn int, req Request, s Store) {
+	if req.path == "/items" {
+		if req.method == "GET" {
+			list_items(conn, req.query, s)
+			return
+		}
+		if req.method == "POST" {
+			create_item(conn, req.body, s)
+			return
+		}
+	} else if starts_with(req.path, "/items/") {
+		id := parse_int(req.path[7..]) or 0
+		idx := index_of(s, id)
+		if idx < 0 {
+			not_found(conn)
+			return
+		}
+		if req.method == "GET" {
+			http_send(conn, 200, "application/json", json_encode(s.items[idx]))
+			return
+		}
+		if req.method == "PUT" {
+			d := parse_draft(req.body) catch e {
+				bad_request(conn, e)
+				return
+			}
+			it := s.items[idx]
+			it.name = d.name
+			it.qty = d.qty
+			http_send(conn, 200, "application/json", json_encode(it))
+			return
+		}
+		if req.method == "DELETE" {
+			s.items = remove(s.items, idx)
+			http_send(conn, 204, "application/json", "")
+			return
+		}
+	}
+	not_found(conn)
+}
+
+fn main() ! {
+	a := args()
+	if len(a) < 1 {
+		fail "usage: lychee run main.lych PORT"
+	}
+	port := parse_int(a[0])?
+	server := http_listen(port)?
+	s := Store{items: make([]Item, 0), next: 1}
+	while true {
+		conn := http_accept(server)?
+		req := http_read(conn) catch e {
+			continue
+		}
+		handle(conn, req, s)
+	}
+}
+
+test "parse draft" {
+	d := parse_draft("{\"name\": \"bolt\", \"qty\": 3}")?
+	assert d.name == "bolt" && d.qty == 3
+	d2 := parse_draft("{\"name\": \"nut\", \"qty\": 0}")?
+	assert d2.qty == 0
+}
+
+test "parse draft rejects bad input" {
+	bad := ["x", "[]", "{\"name\": 1, \"qty\": 1}", "{\"name\": \"\", \"qty\": 1}", "{\"name\": \"a\", \"qty\": -1}", "{\"name\": \"a\", \"qty\": 1.5}", "{\"name\": \"a\"}"]
+	for b in bad {
+		msg := ""
+		parse_draft(b) catch e {
+			msg = e
+		}
+		assert msg != ""
+	}
+}
