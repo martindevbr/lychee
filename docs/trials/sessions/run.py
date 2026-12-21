@@ -29,6 +29,9 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))
 ROOT = os.path.abspath(os.path.join(HERE, "..", "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
+# Sessions and judges start servers: on every interface, each new program would make the
+# Windows firewall ask the person at the computer for permission.
+os.environ["LYCHEE_HOST"] = "127.0.0.1"
 LYCHEE = os.environ.get("TRIAL_LYCHEE") or os.path.join(ROOT, "target", "release", "lychee" + EXE)
 
 SETUP = ""
@@ -240,6 +243,7 @@ def session(lang, task, rep, model, keep):
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "LYCHEE", "ZAPHEXOR"))}
     env["PATH"] = tools + os.pathsep + env["PATH"]
     env["PYTHONUTF8"] = "1"
+    env["LYCHEE_HOST"] = "127.0.0.1"
     cmd = [shutil.which("claude"), "-p", TASKS[task] + "\n\n" + LANGS[lang], "--model", model, "--system-prompt", SYSTEM, "--setting-sources", "project", "--strict-mcp-config", "--disable-slash-commands",
            "--tools", "Bash,Read,Write,Edit", "--allowedTools", "Bash,Read,Write,Edit",
            # A session once stopped every python on the machine, this script included.
