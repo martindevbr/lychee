@@ -30,6 +30,31 @@ fn main() ! {
 
 > **Status: version 0.10, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is faster than Rust on some programs and slower on others, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
 
+## Install
+
+Windows (PowerShell, no administrator rights; installs to `%LOCALAPPDATA%\Programs\lychee` and adds it to your user `PATH`):
+
+```
+irm https://raw.githubusercontent.com/martindevbr/lychee/main/install.ps1 | iex
+```
+
+Linux (installs to `~/.local/bin`):
+
+```
+curl -fsSL https://raw.githubusercontent.com/martindevbr/lychee/main/install.sh | sh
+```
+
+Both download the latest [release](https://github.com/martindevbr/lychee/releases) and check its SHA-256 sum before installing. Later, `lychee upgrade` does the same in place, and `lychee version` prints the version you have. Releases exist for x86-64 only; to build from source, see [Quick start](#quick-start).
+
+Then start a project:
+
+```
+lychee new site mysite      or api, cli, worker
+cd mysite
+lychee test main.lych
+lychee run main.lych
+```
+
 ## Scoreboard
 
 Where Lychee stands against other languages, updated at each version. This table is for version 0.10. Every number is measured with files in this repository; the sections under [Measurements](#measurements) explain each one and its limits.
@@ -76,6 +101,7 @@ The model figures come from eleven sessions of one model (Claude Haiku) on six t
 
 ## Contents
 
+- [Install](#install)
 - [Scoreboard](#scoreboard)
 - [Why another language](#why-another-language)
 - [Quick start](#quick-start)
@@ -113,7 +139,7 @@ Readability for humans was not a design goal, although the result reads much lik
 
 ## Quick start
 
-Requirements: Windows 10 or 11, or Linux, on x86-64, and a [Rust toolchain](https://rustup.rs) to build the compiler. The compiler has no dependencies besides the Rust standard library.
+The [install scripts](#install) give you a ready compiler. To build it yourself you need Windows 10 or 11, or Linux, on x86-64, and a [Rust toolchain](https://rustup.rs). The compiler has no dependencies besides the Rust standard library.
 
 ```
 git clone https://github.com/martindevbr/lychee
@@ -131,9 +157,11 @@ lychee check file.lych              report errors only
 lychee summary file.lych            signatures without bodies
 lychee spec                        print the language specification
 lychee lsp                         language server for editors
+lychee new api myapi               start a project: site, api, cli or worker
+lychee upgrade                     replace lychee with the latest release
 ```
 
-Add `--json` right after the command to get diagnostics as JSON lines.
+Add `--json` right after the command to get diagnostics as JSON lines. Where the fix is mechanical, each line also carries the edit to apply; the format is in [docs/REFERENCE.md](docs/REFERENCE.md#json-diagnostics).
 
 ### Editors
 
@@ -149,6 +177,8 @@ Run `lychee spec` and read it. Write the program in Lychee, then use
 ```
 
 For a chat model without tools, paste the content of [SPEC.md](SPEC.md) before the request.
+
+A project made with `lychee new` already has this instruction in `AGENTS.md`, and a `CLAUDE.md` that points to it, so an agent opened in that directory needs no setup. [llms.txt](llms.txt) lists the documents for tools that read that format.
 
 ## The language in five minutes
 
@@ -604,6 +634,10 @@ The full list of what is still missing, explained item by item, is in [TODO.md](
 SPEC.md              language specification, also printed by `lychee spec`
 src/                 the compiler (Rust, no dependencies)
 std/                 standard library, written in Lychee and embedded in the compiler
+templates/           the projects that `lychee new` writes, and their AGENTS.md
+install.ps1          installer for Windows; install.sh for Linux; tests/install/ tests both against a fake release
+CHANGELOG.md         what each version added; the release notes come from it
+llms.txt             the documents a model should read, in the llms.txt format
 examples/            hello.lych, primes.lych, shapes.lych, site.lych, api.lych, fetch.lych, notes.lych (web app on std/db), server.lych (http_serve)
 tests/               language and library test suites (core, types, memory, closures, generics, threads, http_client, http_serve, proc, crypto, x509, tls, db and more)
 tests/lsp/           the language server driven over stdio with scripted requests
