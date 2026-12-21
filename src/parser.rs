@@ -847,9 +847,10 @@ impl Parser {
     }
 
     fn index(&mut self, obj: Expr, pos: Pos) -> R<Expr> {
-        let lo = if self.is_sym("..") { Expr::new(EK::Int(0), pos) } else { self.bin(0)? };
+        // A whole expression, so that `m[parse_int(k) or 0]` is an index like any other.
+        let lo = if self.is_sym("..") { Expr::new(EK::Int(0), pos) } else { self.expr()? };
         let e = if self.eat_sym("..") {
-            let hi = if self.is_sym("]") { None } else { Some(Box::new(self.bin(0)?)) };
+            let hi = if self.is_sym("]") { None } else { Some(Box::new(self.expr()?)) };
             Expr::new(EK::Range(Box::new(obj), Box::new(lo), hi), pos)
         } else if self.is_sym(":") {
             return self.err("slices use '..'", "write `s[a..b]`");

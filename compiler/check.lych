@@ -2933,8 +2933,10 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			fix = "use `xs = remove(xs, index)`"
 		} else if name == "contains_key" || name == "has_key" || name == "exists" {
 			fix = "use `has(m, key)`"
-		} else if name == "pow" || name == "floor" || name == "ceil" || name == "round" {
-			fix = "not in the core library yet; write the loop or use int(x) to drop the fraction"
+		} else if contains(["pow", "exp", "ln", "log2", "log10", "sin", "cos", "tan", "asin", "acos", "atan", "atan2", "hypot", "cbrt", "gcd", "lcm", "ipow", "isqrt", "pow_mod", "is_prime", "choose", "clamp"], name) {
+			fix = "add `import \"std/math\"`"
+		} else if contains(["heap_push", "heap_pop", "heappush", "heappop"], name) {
+			fix = "add `import \"std/heap\"`: h := Heap[int, str]{}, heap_push(h, key, item), heap_pop(h)"
 		} else if name == "sorted" || name == "sort_by" {
 			fix = "use `sort(xs, less)` with a function fn(T, T) bool, or `sort_ints(xs)` / `sort_strs(xs)`"
 		} else if name == "length" || name == "size" || name == "count" {

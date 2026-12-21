@@ -316,3 +316,12 @@ test "random_seed repeats a sequence, random_float stays below 1" {
 	}
 	assert total > 49000.0 && total < 51000.0
 }
+
+test "an index may hold `or`" {
+	m := make(map[int]str)
+	m[parse_int("4") or 0] = "four"
+	m[parse_int("x") or 0] = "zero"
+	assert m[parse_int("4") or 9] == "four" && m[0] == "zero"
+	xs := [1, 2, 3, 4]
+	assert xs[parse_int("1") or 0..parse_int("?") or 3] == [2, 3]
+}

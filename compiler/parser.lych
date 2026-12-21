@@ -1138,11 +1138,11 @@ fn px_postfix(p PxParser) !PxExpr {
 
 fn px_index(p PxParser, obj PxExpr, t PxTok) !PxExpr {
 	var lo ?PxExpr = none
-	if !px_is_sym(p, "..") { lo = px_bin(p, 0)? }
+	if !px_is_sym(p, "..") { lo = px_expr(p)? }
 	var e ?PxExpr = none
 	if px_eat_sym(p, "..") {
 		var hi ?PxExpr = none
-		if !px_is_sym(p, "]") { hi = px_bin(p, 0)? }
+		if !px_is_sym(p, "]") { hi = px_expr(p)? }
 		e = px_node(p, t, ExSlice(obj, lo, hi))
 	} else if px_is_sym(p, ":") {
 		fail px_fail(p, "slices use '..'", "write `s[a..b]`")
