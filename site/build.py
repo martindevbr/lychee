@@ -45,6 +45,7 @@ DOCS = [
     ("Research", [
         ("ai-study", "docs/AI-STUDY.md", "How models write code", "What decided the design: how models read and write programs."),
         ("research", "docs/RESEARCH.md", "Literature reviews", "Code generation, memory management and models, with the decisions taken."),
+        ("measurements", "docs/MEASUREMENTS.md", "Measurements", "Every measured number: speed, tokens, network, database, with method and limits."),
         ("trials", "docs/trials/README.md", "Model trials", "The same tasks written by a model in Lychee and in Python."),
         ("problems", "docs/problems/README.md", "Ten problems", "Math and logic problems in Lychee and Python, measured."),
     ]),
@@ -138,7 +139,7 @@ SLUG_OF = {src: slug for _, slug, src, _, _ in doc_pages()}
 class Builder:
     def __init__(self, out, lychee, wasm):
         self.out = Path(out)
-        self.lychee = lychee
+        self.lychee = str(Path(lychee).resolve()) if lychee and (os.sep in lychee or "/" in lychee) else lychee
         self.wasm = wasm
         self.version = version()
         self.copied = set()
@@ -366,19 +367,19 @@ class Builder:
         return "".join(items)
 
     def scoreboard(self):
-        readme = (REPO / "README.md").read_text(encoding="utf-8")
+        readme = (REPO / "docs/MEASUREMENTS.md").read_text(encoding="utf-8")
         start = readme.index("## Scoreboard")
         end = readme.index("**Speed against more languages.**", start)
         part = readme[start:end]
         table = part[part.index("| Measure"):]
         table, _, after = table.partition("\n\n")
-        body, _ = self.md(table, "README.md")
+        body, _ = self.md(table, "docs/MEASUREMENTS.md")
         # Rows that only name a group, like "| **Speed** | | | | |", become headings of the table.
         body = re.sub(r"<tr>\s*<td><strong>(.*?)</strong></td>(\s*<td></td>)+\s*</tr>", lambda m: f'<tr class="group"><td colspan="5">{m.group(1)}</td></tr>', body, flags=re.S)
         body = body.replace("<strong>goal not met</strong>", '<strong class="miss">goal not met</strong>')
         body = re.sub(r"<strong>(behind[^<]*)</strong>", r'<strong class="miss">\1</strong>', body)
         body = body.replace("<table>", '<table class="board">')
-        note, _ = self.md(after.strip(), "README.md")
+        note, _ = self.md(after.strip(), "docs/MEASUREMENTS.md")
         return body, note
 
     def home(self):

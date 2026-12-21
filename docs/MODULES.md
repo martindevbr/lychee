@@ -134,7 +134,7 @@ The signature checks read numbers leniently: an RSA signature may come without i
 
 `hash` is `"sha256"`, `"sha384"` or `"sha512"` and `digest` is the hash of the signed message. RSA keys are the big-endian modulus and exponent; an ECDSA key is the uncompressed point (`04`, x, y) and the signature is DER. SHA-256 itself is in std/hash. There is no signing and no key generation besides X25519.
 
-Speed, on 16 KB messages (see [README](../README.md#https-and-cryptography)): ChaCha20-Poly1305 about 200 MB/s, AES-128-GCM about 90 MB/s and SHA-256 about 150 MB/s on Linux, which is 5, 30 and 10 times slower than OpenSSL with its assembly. AES uses lookup tables, not the processor's AES instructions.
+Speed, on 16 KB messages (see [Measurements](MEASUREMENTS.md#https-and-cryptography)): ChaCha20-Poly1305 about 200 MB/s, AES-128-GCM about 90 MB/s and SHA-256 about 150 MB/s on Linux, which is 5, 30 and 10 times slower than OpenSSL with its assembly. AES uses lookup tables, not the processor's AES instructions.
 
 ## std/x509
 

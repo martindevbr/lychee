@@ -1,4 +1,4 @@
-"""Draws the charts of the README as SVG files, with the Python standard library only.
+"""Draws the charts of the README and docs/MEASUREMENTS.md as SVG files, with the Python standard library only.
 
     python docs/charts/make_charts.py
 
@@ -6,7 +6,7 @@ Inputs, all in this repository:
   docs/bench/results/windows.json, linux.json   written by docs/bench/compare.py
   docs/tokens/counts.json                       written by docs/tokens/count.py
   docs/charts/measured.json                     figures measured earlier and published in
-                                                the README (HTTP, database, crypto, sizes),
+                                                docs/MEASUREMENTS.md (HTTP, database, crypto, sizes),
                                                 each with the section it comes from
 Every bar is a number from one of these files. A language that was not measured is left
 out of a chart, never estimated.
@@ -347,7 +347,7 @@ def summary_chart(win, lin, counts, m, out):
         others = {k: v for k, v in t.items() if k not in ("Lychee", "Lychee 0.9", "Lychee+SQL")}
         best = min(others, key=others.get)
         rows.append((label, others[best] / t["Lychee"], f"shortest other: {best}"))
-    rows.append(("#Other measurements (from the README; against the named program)", 1, ""))
+    rows.append(("#Other measurements (from docs/MEASUREMENTS.md; against the named program)", 1, ""))
     for label, ratio, detail in m["summary_extra"]:
         rows.append((label, ratio, detail))
     ratio_chart(
@@ -355,7 +355,7 @@ def summary_chart(win, lin, counts, m, out):
         ["How many times better (right) or worse (left) Lychee is than the best other program measured. Log scale."],
         rows,
         ["Speed rows: medians from docs/bench/results; the comparison set is the languages measured on that system.",
-         "Other rows come from docs/charts/measured.json, which copies the measured figures of the README sections it names.",
+         "Other rows come from docs/charts/measured.json, which copies the measured figures of the sections of docs/MEASUREMENTS.md it names.",
          "A bar to the left is a place where Lychee loses."],
         out, "worse", "better")
 
