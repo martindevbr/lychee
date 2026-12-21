@@ -1,7 +1,8 @@
 // Floating point math in pure Lychee. import "std/math"
-// Range reduction plus series. Absolute error is below 1e-12 on ordinary inputs.
-// Domain errors give nan, overflow gives inf, like the hardware does.
-
+// The methods are those of FreeBSD's msun (fdlibm): a reduction of the argument, then a
+// polynomial. Results are within one unit in the last place of the exact value
+// (tests/tools/math_accuracy.py measures it). A domain error gives nan and an overflow
+// gives inf, like the hardware does.
 
 // The ratio of a circle's circumference to its diameter.
 const PI = 3.141592653589793
@@ -9,243 +10,917 @@ const PI = 3.141592653589793
 // Euler's number, the base of the natural logarithm.
 const E = 2.718281828459045
 
-fn __m_ln2_hi() float { return 0.6931471803691238 }
-fn __m_ln2_lo() float { return 1.9082149292705877e-10 }
-fn __m_ln2() float { return 0.6931471805599453 }
-fn __m_ln10() float { return 2.302585092994046 }
-fn __m_pio2_1() float { return 1.5707963267341256 }
-fn __m_pio2_2() float { return 6.077100506303966e-11 }
-fn __m_pio2_3() float { return 2.0222662487959506e-21 }
-fn __m_two_over_pi() float { return 0.6366197723675814 }
+const __M_LN2_HI = 6.93147180369123816490e-01
+const __M_LN2_LO = 1.90821492927058770002e-10
+const __M_INV_LN2 = 1.44269504088896338700e+00
+const __M_P1 = 1.66666666666666019037e-01
+const __M_P2 = -2.77777777770155933842e-03
+const __M_P3 = 6.61375632143793436117e-05
+const __M_P4 = -1.65339022054652515390e-06
+const __M_P5 = 4.13813679705723846039e-08
+const __M_PIO2_HI = 1.57079632679489655800e+00
+const __M_PIO2_LO = 6.12323399573676603587e-17
 
-fn __m_nan() float {
-	z := 0.0
-	return z / z
+// The 64 bits of a float as an int (IEEE 754 double): float_bits(1.0) is 0x3FF0000000000000.
+fn float_bits(x float) int {
+	return __float_bits(x)
 }
 
-fn __m_inf() float {
-	z := 0.0
-	return 1.0 / z
+// The float whose 64 bits are b. The inverse of float_bits.
+fn float_from_bits(b int) float {
+	return __as_float(b)
 }
 
-fn __m_abs(x float) float {
-	if x < 0.0 { return -x }
-	return x
-}
-
-fn __m_is_nan(x float) bool {
+fn is_nan(x float) bool {
 	return x != x
 }
 
-// x * 2^k without overflowing in the middle.
-fn __m_scale2(x float, k int) float {
-	h := k / 2
-	return x * __m_ipow(2.0, h) * __m_ipow(2.0, k - h)
+// True for inf and -inf.
+fn is_inf(x float) bool {
+	return x - x != 0.0 && x == x
 }
 
-// x to a whole power by repeated squaring.
-fn __m_ipow(x float, n int) float {
-	if n < 0 { return 1.0 / __m_ipow(x, -n) }
-	result := 1.0
-	base := x
-	e := n
-	while e > 0 {
-		if e & 1 == 1 { result = result * base }
-		base = base * base
-		e = e >> 1
+fn __m_nan() float {
+	return __as_float(9221120237041090560)
+}
+
+fn __m_inf() float {
+	return __as_float(9218868437227405312)
+}
+
+fn __m_abs(x float) float {
+	return __as_float(__float_bits(x) & 9223372036854775807)
+}
+
+// The high 32 bits of x without its sign.
+fn __m_ix(x float) int {
+	return (__float_bits(x) >> 32) & 2147483647
+}
+
+// x with its low 32 bits cleared.
+fn __m_top(x float) float {
+	return __as_float(__float_bits(x) & -4294967296)
+}
+
+// 2^k for k from -1022 to 1023.
+fn __m_pow2(k int) float {
+	return __as_float((1023 + k) << 52)
+}
+
+// x * 2^n, rounding once when the result is subnormal.
+fn __m_scalbn(x float, n int) float {
+	if n > 1023 {
+		x = x * 8.98846567431158e307
+		n -= 1023
+		if n > 1023 {
+			x = x * 8.98846567431158e307
+			n -= 1023
+			if n > 1023 { n = 1023 }
+		}
+	} else if n < -1022 {
+		x = x * 2.004168360008973e-292
+		n += 969
+		if n < -1022 {
+			x = x * 2.004168360008973e-292
+			n += 969
+			if n < -1022 { n = -1022 }
+		}
 	}
-	return result
+	return x * __m_pow2(n)
 }
 
 // e raised to x.
 fn exp(x float) float {
-	if __m_is_nan(x) { return x }
+	if x != x { return x }
 	if x > 709.782712893384 { return __m_inf() }
-	if x < -745.2 { return 0.0 }
-	k := round(x / __m_ln2())
-	fk := float(k)
-	r := (x - fk * __m_ln2_hi()) - fk * __m_ln2_lo()
-	term := 1.0
-	sum := 1.0
-	for n in 1..18 {
-		term = term * r / float(n)
-		sum = sum + term
-	}
-	return __m_scale2(sum, k)
-}
-
-// Natural logarithm. 0 gives -inf, negative numbers give nan.
-fn ln(x float) float {
-	if __m_is_nan(x) { return x }
-	if x < 0.0 { return __m_nan() }
-	if x == 0.0 { return -__m_inf() }
-	if x > 1.7e308 { return __m_inf() }
-	m := x
+	if x < -745.1332191019411 { return 0.0 }
+	ax := __m_abs(x)
+	hi := x
+	lo := 0.0
 	k := 0
-	while m >= 4294967296.0 {
-		m = m / 4294967296.0
-		k += 32
+	if ax > 0.34657359027997264 {
+		if ax < 1.0397207708399179 {
+			k = 1
+			if x < 0.0 { k = -1 }
+		} else if x < 0.0 {
+			k = int(__M_INV_LN2 * x - 0.5)
+		} else {
+			k = int(__M_INV_LN2 * x + 0.5)
+		}
+		fk := float(k)
+		hi = x - fk * __M_LN2_HI
+		lo = fk * __M_LN2_LO
+		x = hi - lo
+	} else if ax < 3.725290298461914e-9 {
+		return 1.0 + x
 	}
-	while m < 2.3283064365386963e-10 {
-		m = m * 4294967296.0
-		k -= 32
-	}
-	while m >= 1.4142135623730951 {
-		m = m * 0.5
-		k += 1
-	}
-	while m < 0.7071067811865476 {
-		m = m * 2.0
-		k -= 1
-	}
-	s := (m - 1.0) / (m + 1.0)
-	s2 := s * s
-	term := s
-	sum := 0.0
-	for n in 0..16 {
-		sum = sum + term / float(2 * n + 1)
-		term = term * s2
-	}
-	fk := float(k)
-	return (fk * __m_ln2_hi() + 2.0 * sum) + fk * __m_ln2_lo()
+	t := x * x
+	c := x - t * (__M_P1 + t * (__M_P2 + t * (__M_P3 + t * (__M_P4 + t * __M_P5))))
+	if k == 0 { return 1.0 - (x * c / (c - 2.0) - x) }
+	y := 1.0 - (lo - x * c / (2.0 - c) - hi)
+	if k > -1021 && k < 1023 { return y * __m_pow2(k) }
+	return __m_scalbn(y, k)
 }
 
-// Base 10 logarithm. Exact powers of ten give whole numbers.
+// exp(x) - 1, accurate for x near 0.
+fn expm1(x float) float {
+	if x != x { return x }
+	ax := __m_abs(x)
+	neg := x < 0.0
+	if ax >= 38.816242111356935 {
+		if x > 709.782712893384 { return __m_inf() }
+		if neg { return -1.0 }
+	}
+	k := 0
+	c := 0.0
+	if ax > 0.34657359027997264 {
+		hi := 0.0
+		lo := 0.0
+		if ax < 1.0397207708399179 {
+			if neg {
+				hi = x + __M_LN2_HI
+				lo = -__M_LN2_LO
+				k = -1
+			} else {
+				hi = x - __M_LN2_HI
+				lo = __M_LN2_LO
+				k = 1
+			}
+		} else {
+			if neg {
+				k = int(__M_INV_LN2 * x - 0.5)
+			} else {
+				k = int(__M_INV_LN2 * x + 0.5)
+			}
+			t := float(k)
+			hi = x - t * __M_LN2_HI
+			lo = t * __M_LN2_LO
+		}
+		x = hi - lo
+		c = hi - x - lo
+	} else if ax < 5.551115123125783e-17 {
+		return x
+	}
+	hfx := 0.5 * x
+	hxs := x * hfx
+	r1 := 1.0 + hxs * (-3.33333333333331316428e-02 + hxs * (1.58730158725481460165e-03 + hxs * (-7.93650757867487942473e-05 + hxs * (4.00821782732936239552e-06 + hxs * -2.01099218183624371326e-07))))
+	t := 3.0 - r1 * hfx
+	e := hxs * ((r1 - t) / (6.0 - x * t))
+	if k == 0 { return x - (x * e - hxs) }
+	e = x * (e - c) - c
+	e = e - hxs
+	if k == -1 { return 0.5 * (x - e) - 0.5 }
+	if k == 1 {
+		if x < -0.25 { return -2.0 * (e - (x + 0.5)) }
+		return 1.0 + 2.0 * (x - e)
+	}
+	if k < 0 || k > 56 {
+		y := x - e + 1.0
+		if k == 1024 {
+			y = y * 2.0 * 8.98846567431158e307
+		} else {
+			y = y * __m_pow2(k)
+		}
+		return y - 1.0
+	}
+	uf := __m_pow2(-k)
+	if k < 20 { return (x - e + (1.0 - uf)) * __m_pow2(k) }
+	return (x - (e + uf) + 1.0) * __m_pow2(k)
+}
+
+// The logarithms share this: x = 2^k * (1 + f) with 1 + f between sqrt(2)/2 and sqrt(2).
+// __m_log_k gives k and __m_log_f gives f, for the bits of a positive normal x.
+fn __m_log_k(bits int) int {
+	return (((bits >> 32) + 614242) >> 20) - 1023
+}
+
+fn __m_log_f(bits int) float {
+	hx := (((bits >> 32) + 614242) & 1048575) + 1072079006
+	return __as_float(hx << 32 | bits & 4294967295) - 1.0
+}
+
+// s * (hfsq + R) for f, where log(1 + f) = f - hfsq + s * (hfsq + R).
+fn __m_log_r(f float) float {
+	s := f / (2.0 + f)
+	z := s * s
+	w := z * z
+	t1 := w * (3.999999999940941908e-01 + w * (2.222219843214978396e-01 + w * 1.531383769920937332e-01))
+	t2 := z * (6.666666666666735130e-01 + w * (2.857142874366239149e-01 + w * (1.818357216161805012e-01 + w * 1.479819860511658591e-01)))
+	return s * (0.5 * f * f + t2 + t1)
+}
+
+// Natural logarithm. 0 gives -inf, a negative number gives nan.
+fn ln(x float) float {
+	bits := __float_bits(x)
+	k := 0
+	if bits < 4503599627370496 {
+		if x == 0.0 { return -__m_inf() }
+		if bits < 0 { return __m_nan() }
+		bits = __float_bits(x * 18014398509481984.0)
+		k = -54
+	} else if bits >= 9218868437227405312 {
+		return x
+	}
+	k += __m_log_k(bits)
+	f := __m_log_f(bits)
+	dk := float(k)
+	return __m_log_r(f) + dk * __M_LN2_LO - 0.5 * f * f + f + dk * __M_LN2_HI
+}
+
+// Base 2 logarithm; exact for powers of two.
+fn log2(x float) float {
+	bits := __float_bits(x)
+	k := 0
+	if bits < 4503599627370496 {
+		if x == 0.0 { return -__m_inf() }
+		if bits < 0 { return __m_nan() }
+		bits = __float_bits(x * 18014398509481984.0)
+		k = -54
+	} else if bits >= 9218868437227405312 {
+		return x
+	}
+	k += __m_log_k(bits)
+	f := __m_log_f(bits)
+	hfsq := 0.5 * f * f
+	hi := __m_top(f - hfsq)
+	lo := f - hi - hfsq + __m_log_r(f)
+	val_hi := hi * 1.44269504072144627571e+00
+	val_lo := (lo + hi) * 1.67517131648865118353e-10 + lo * 1.44269504072144627571e+00
+	y := float(k)
+	w := y + val_hi
+	val_lo += y - w + val_hi
+	return val_lo + w
+}
+
+// Base 10 logarithm.
 fn log10(x float) float {
-	r := ln(x) / __m_ln10()
-	if __m_is_nan(r) || r > 400.0 || r < -400.0 { return r }
-	n := round(r)
-	if n >= -22 && n <= 22 && __m_ipow(10.0, n) == x { return float(n) }
-	return r
+	bits := __float_bits(x)
+	k := 0
+	if bits < 4503599627370496 {
+		if x == 0.0 { return -__m_inf() }
+		if bits < 0 { return __m_nan() }
+		bits = __float_bits(x * 18014398509481984.0)
+		k = -54
+	} else if bits >= 9218868437227405312 {
+		return x
+	}
+	k += __m_log_k(bits)
+	f := __m_log_f(bits)
+	hfsq := 0.5 * f * f
+	hi := __m_top(f - hfsq)
+	lo := f - hi - hfsq + __m_log_r(f)
+	val_hi := hi * 4.34294481878168880939e-01
+	dk := float(k)
+	y := dk * 3.01029995663611771306e-01
+	val_lo := dk * 3.69423907715893078616e-13 + (lo + hi) * 2.50829467116452752298e-11 + lo * 4.34294481878168880939e-01
+	w := y + val_hi
+	val_lo += y - w + val_hi
+	return val_lo + w
 }
 
-// x to the power y. A negative x needs a whole y, otherwise the result is nan.
+// x to the power y. pow(x, 0.0) is 1; a negative x needs a whole y, else nan.
 fn pow(x float, y float) float {
-	if y == 0.0 { return 1.0 }
-	if __m_is_nan(x) || __m_is_nan(y) { return __m_nan() }
-	whole := y > -1000000000.0 && y < 1000000000.0 && y == float(int(y))
-	if x == 0.0 {
-		if y > 0.0 { return 0.0 }
-		return __m_inf()
+	bx := __float_bits(x)
+	by := __float_bits(y)
+	hx := bx >> 32
+	lx := bx & 4294967295
+	hy := by >> 32
+	ly := by & 4294967295
+	ix := hx & 2147483647
+	iy := hy & 2147483647
+	if iy | ly == 0 { return 1.0 }
+	if x == 1.0 { return 1.0 }
+	if x != x || y != y { return __m_nan() }
+	// 0: y is not a whole number, 1: odd, 2: even. Only asked for a negative x.
+	yisint := 0
+	if hx < 0 {
+		if iy >= 1128267776 {
+			yisint = 2
+		} else if iy >= 1072693248 {
+			yi := int(y)
+			if float(yi) == y { yisint = 2 - (yi & 1) }
+		}
 	}
-	if whole && y >= -1024.0 && y <= 1024.0 { return __m_ipow(x, int(y)) }
-	if x < 0.0 {
-		if !whole { return __m_nan() }
-		r := exp(y * ln(-x))
-		if int(y) % 2 != 0 { return -r }
-		return r
+	if ly == 0 {
+		if iy == 2146435072 {
+			if ix - 1072693248 | lx == 0 { return 1.0 }
+			if ix >= 1072693248 {
+				if hy >= 0 { return y }
+				return 0.0
+			}
+			if hy >= 0 { return 0.0 }
+			return -y
+		}
+		if iy == 1072693248 {
+			if hy >= 0 { return x }
+			return 1.0 / x
+		}
+		if hy == 1073741824 { return x * x }
+		if hy == 1071644672 && hx >= 0 { return sqrt(x) }
 	}
-	return exp(y * ln(x))
-}
-
-// The remainder of x after removing whole quarter turns, in [-pi/4, pi/4].
-fn __m_reduce(x float, k int) float {
-	fk := float(k)
-	t := x - fk * __m_pio2_1()
-	t = t - fk * __m_pio2_2()
-	return t - fk * __m_pio2_3()
-}
-
-fn __m_sin_poly(r float) float {
-	r2 := r * r
-	term := r
-	sum := r
-	for n in 1..11 {
-		term = -term * r2 / float((2 * n) * (2 * n + 1))
-		sum = sum + term
+	ax := __m_abs(x)
+	if lx == 0 && (ix == 2146435072 || ix == 0 || ix == 1072693248) {
+		z := ax
+		if hy < 0 { z = 1.0 / z }
+		if hx < 0 {
+			if ix == 1072693248 && yisint == 0 { return __m_nan() }
+			if yisint == 1 { z = -z }
+		}
+		return z
 	}
-	return sum
-}
-
-fn __m_cos_poly(r float) float {
-	r2 := r * r
-	term := 1.0
-	sum := 1.0
-	for n in 1..11 {
-		term = -term * r2 / float((2 * n - 1) * (2 * n))
-		sum = sum + term
+	sn := 1.0
+	if hx < 0 {
+		if yisint == 0 { return __m_nan() }
+		if yisint == 1 { sn = -1.0 }
 	}
-	return sum
-}
-
-fn __m_quadrant(k int) int {
-	return ((k % 4) + 4) % 4
-}
-
-// Sine of x in radians. Accurate for |x| up to about a million; infinities give nan.
-fn sin(x float) float {
-	if __m_is_nan(x) || x > 1e15 || x < -1e15 { return __m_nan() }
-	k := round(x * __m_two_over_pi())
-	r := __m_reduce(x, k)
-	q := __m_quadrant(k)
-	if q == 0 { return __m_sin_poly(r) }
-	if q == 1 { return __m_cos_poly(r) }
-	if q == 2 { return -__m_sin_poly(r) }
-	return -__m_cos_poly(r)
-}
-
-// Cosine of x in radians.
-fn cos(x float) float {
-	if __m_is_nan(x) || x > 1e15 || x < -1e15 { return __m_nan() }
-	k := round(x * __m_two_over_pi())
-	r := __m_reduce(x, k)
-	q := __m_quadrant(k)
-	if q == 0 { return __m_cos_poly(r) }
-	if q == 1 { return -__m_sin_poly(r) }
-	if q == 2 { return -__m_cos_poly(r) }
-	return __m_sin_poly(r)
-}
-
-// Tangent of x in radians.
-fn tan(x float) float {
-	if __m_is_nan(x) || x > 1e15 || x < -1e15 { return __m_nan() }
-	k := round(x * __m_two_over_pi())
-	r := __m_reduce(x, k)
-	s := __m_sin_poly(r)
-	c := __m_cos_poly(r)
-	if __m_quadrant(k) % 2 == 0 { return s / c }
-	return -c / s
-}
-
-// Arc tangent, in (-pi/2, pi/2).
-fn atan(x float) float {
-	if __m_is_nan(x) { return x }
-	a := __m_abs(x)
-	inverted := a > 1.0
-	if inverted { a = 1.0 / a }
-	a = a / (1.0 + sqrt(1.0 + a * a))
-	a = a / (1.0 + sqrt(1.0 + a * a))
-	a2 := a * a
-	term := a
-	sum := 0.0
-	sign := 1.0
-	for n in 0..16 {
-		sum = sum + sign * term / float(2 * n + 1)
-		term = term * a2
-		sign = -sign
+	t1 := 0.0
+	t2 := 0.0
+	if iy > 1105199104 {
+		// |y| above 2^31: the result is 0 or inf unless x is very close to 1.
+		if ix < 1072693247 || (iy > 1139802112 && ix <= 1072693247) {
+			if hy < 0 { return sn * __m_inf() }
+			return sn * 0.0
+		}
+		if ix > 1072693248 || (iy > 1139802112 && ix >= 1072693248) {
+			if hy > 0 { return sn * __m_inf() }
+			return sn * 0.0
+		}
+		t := ax - 1.0
+		w := t * t * (0.5 - t * (0.3333333333333333 - t * 0.25))
+		u := 1.44269502162933349609e+00 * t
+		v := t * 1.92596299112661746302e-08 - w * __M_INV_LN2
+		t1 = __m_top(u + v)
+		t2 = v - (t1 - u)
+	} else {
+		n := 0
+		if ix < 1048576 {
+			ax = ax * 9007199254740992.0
+			n = -53
+			ix = __m_ix(ax)
+		}
+		n += (ix >> 20) - 1023
+		j := ix & 1048575
+		ix = j | 1072693248
+		k := 0
+		if j > 235662 {
+			if j < 767610 {
+				k = 1
+			} else {
+				n += 1
+				ix -= 1048576
+			}
+		}
+		ax = __as_float(ix << 32 | __float_bits(ax) & 4294967295)
+		bp := 1.0
+		dp_h := 0.0
+		dp_l := 0.0
+		if k == 1 {
+			bp = 1.5
+			dp_h = 5.84962487220764160156e-01
+			dp_l = 1.35003920212974897128e-08
+		}
+		u := ax - bp
+		v := 1.0 / (ax + bp)
+		ss := u * v
+		s_h := __m_top(ss)
+		t_h := __as_float(((ix >> 1 | 536870912) + 524288 + (k << 18)) << 32)
+		t_l := ax - (t_h - bp)
+		s_l := v * (u - s_h * t_h - s_h * t_l)
+		s2 := ss * ss
+		r := s2 * s2 * (5.99999999999994648725e-01 + s2 * (4.28571428578550184252e-01 + s2 * (3.33333329818377432918e-01 + s2 * (2.72728123808534006489e-01 + s2 * (2.30660745775561754067e-01 + s2 * 2.06975017800338417784e-01)))))
+		r += s_l * (s_h + ss)
+		s2 = s_h * s_h
+		t_h = __m_top(3.0 + s2 + r)
+		t_l = r - (t_h - 3.0 - s2)
+		u = s_h * t_h
+		v = s_l * t_h + t_l * ss
+		p_h := __m_top(u + v)
+		p_l := v - (p_h - u)
+		z_h := 9.61796700954437255859e-01 * p_h
+		z_l := -7.02846165095275826516e-09 * p_h + p_l * 9.61796693925975554329e-01 + dp_l
+		t := float(n)
+		t1 = __m_top(z_h + z_l + dp_h + t)
+		t2 = z_l - (t1 - t - dp_h - z_h)
 	}
-	r := 4.0 * sum
-	if inverted { r = PI / 2.0 - r }
-	if x < 0.0 { return -r }
+	// y * log2(x) as p_h + p_l, then 2 to that power.
+	y1 := __m_top(y)
+	p_l := (y - y1) * t1 + y * t2
+	p_h := y1 * t1
+	z := p_l + p_h
+	if z >= 1024.0 {
+		if z > 1024.0 || p_l + 8.0085662595372944372e-17 > z - p_h { return sn * __m_inf() }
+	} else if z <= -1075.0 {
+		if z < -1075.0 || p_l <= z - p_h { return sn * 0.0 }
+	}
+	n := 0
+	if z > 0.5 {
+		n = int(z + 0.5)
+	} else if z < -0.5 {
+		n = int(z - 0.5)
+	}
+	p_h = p_h - float(n)
+	t := __m_top(p_l + p_h)
+	u := t * 6.93147182464599609375e-01
+	v := (p_l - (t - p_h)) * 6.93147180559945286227e-01 + t * -1.90465429995776804525e-09
+	z = u + v
+	w := v - (z - u)
+	t = z * z
+	t1 = z - t * (__M_P1 + t * (__M_P2 + t * (__M_P3 + t * (__M_P4 + t * __M_P5))))
+	r := z * t1 / (t1 - 2.0) - (w + z * w)
+	z = 1.0 - (r - z)
+	return sn * __m_scalbn(z, n)
+}
+
+// sin of x + y for |x| up to pi/4, y being the tail of x. `tail` is false when y is 0.
+fn __m_ksin(x float, y float, tail bool) float {
+	z := x * x
+	w := z * z
+	r := 8.33333333332248946124e-03 + z * (-1.98412698298579493134e-04 + z * 2.75573137070700676789e-06) + z * w * (-2.50507602534068634195e-08 + z * 1.58969099521155010221e-10)
+	v := z * x
+	if !tail { return x + v * (-1.66666666666666324348e-01 + z * r) }
+	return x - (z * (0.5 * y - v * r) - y - v * -1.66666666666666324348e-01)
+}
+
+fn __m_kcos(x float, y float) float {
+	z := x * x
+	w := z * z
+	r := z * (4.16666666666666019037e-02 + z * (-1.38888888888741095749e-03 + z * 2.48015872894767294178e-05)) + w * w * (-2.75573143513906633035e-07 + z * (2.08757232129817482790e-09 + z * -1.13596475577881948265e-11))
+	hz := 0.5 * z
+	w = 1.0 - hz
+	return w + (1.0 - w - hz + (z * r - x * y))
+}
+
+// tan of x + y for |x| up to pi/4, or -1/tan when `odd`.
+fn __m_ktan(x float, y float, odd bool) float {
+	big := __m_ix(x) >= 1072010280
+	neg := x < 0.0
+	if big {
+		if neg {
+			x = -x
+			y = -y
+		}
+		x = 7.85398163397448278999e-01 - x + (3.06161699786838301793e-17 - y)
+		y = 0.0
+	}
+	z := x * x
+	w := z * z
+	r := 1.33333333333201242699e-01 + w * (2.18694882948595424599e-02 + w * (3.59207910759131235356e-03 + w * (5.88041240820264096874e-04 + w * (7.81794442939557092300e-05 + w * -1.85586374855275456654e-05))))
+	v := z * (5.39682539762260521377e-02 + w * (8.86323982359930005737e-03 + w * (1.45620945432529025516e-03 + w * (2.46463134818469906812e-04 + w * (7.14072491382608190305e-05 + w * 2.59073051863633712884e-05)))))
+	s := z * x
+	r = y + z * (s * (r + v) + y) + s * 3.33333333333334091986e-01
+	w = x + r
+	if big {
+		s = 1.0
+		if odd { s = -1.0 }
+		v = s - 2.0 * (x + (r - w * w / (w + s)))
+		if neg { return -v }
+		return v
+	}
+	if !odd { return w }
+	// -1 / (x + r), computed in two parts to keep the last bit.
+	w0 := __m_top(w)
+	v = r - (w0 - x)
+	a := -1.0 / w
+	a0 := __m_top(a)
+	return a0 + a * (1.0 + a0 * w0 + a0 * v)
+}
+
+// The digits of 2/pi after the point, 30 bits in each number.
+fn __m_two_over_pi() []int {
+	return [683565275, 618938706, 670080351, 301282525, 808900773, 429114425, 17299781, 598466235, 827878857, 115581988, 927694873, 154069513, 879003455, 568242635, 78028027, 679622133, 196006177, 244958978, 449936889, 20550102, 241226958, 524929093, 1043265508, 674963448, 637532033, 427884274, 1011232104, 174923629, 228570057, 1018207092, 1025047962, 509602349, 491384497, 1052663575, 754195687, 931811986, 983236311, 991033557, 874600460, 809958523, 451607603, 1002572207]
+}
+
+// n bits of the number in p (30 bits in each element, lowest first) from bit `at` up.
+fn __m_bits(p []int, at int, n int) int {
+	r := 0
+	for b in 0..n {
+		q := at + b
+		r = r | ((p[q / 30] >> (q % 30)) & 1) << b
+	}
 	return r
 }
 
-// The angle of the point (x, y) in (-pi, pi]. Note the order: y first.
+// For a large x: the quadrant n of x (x = n * pi/2 + r, |r| <= pi/4) as the result, and r
+// in out[0] + out[1]. x is multiplied by as many bits of 2/pi as the answer needs, in whole
+// numbers, so the result is as good for 1e300 as for 100.
+fn __m_rem_large(x float, out []float) int {
+	bits := __float_bits(x)
+	m := bits & 4503599627370495 | 4503599627370496
+	e := (bits >> 52 & 2047) - 1075
+	i0 := 0
+	if e > 2 { i0 = (e - 2) / 30 }
+	tab := __m_two_over_pi()
+	m0 := m & 1073741823
+	m1 := m >> 30
+	p := make([]int, 11)
+	carry := 0
+	for j in 0..8 {
+		t := tab[i0 + 7 - j] * m0 + carry
+		p[j] = t & 1073741823
+		carry = t >> 30
+	}
+	p[8] = carry
+	carry = 0
+	for j in 0..8 {
+		t := p[j + 1] + tab[i0 + 7 - j] * m1 + carry
+		p[j + 1] = t & 1073741823
+		carry = t >> 30
+	}
+	p[9] = p[9] + carry
+	// The product has `sh` bits after the point: two bits of quadrant, then the fraction.
+	sh := 30 * (i0 + 8) - e
+	q := __m_bits(p, sh, 2)
+	f0 := __m_bits(p, sh - 60, 60)
+	f1 := __m_bits(p, sh - 120, 60)
+	f2 := __m_bits(p, sh - 180, 60)
+	neg := false
+	if f0 >= 576460752303423488 {
+		// Above a half: the next quadrant, minus the rest.
+		q += 1
+		neg = true
+		borrow := 0
+		if f2 != 0 { borrow = 1 }
+		f2 = (0 - f2) & 1152921504606846975
+		b1 := borrow
+		if f1 != 0 { b1 = 1 }
+		f1 = (0 - f1 - borrow) & 1152921504606846975
+		f0 = 1152921504606846976 - f0 - b1
+	}
+	h := 0.0
+	l := 0.0
+	sc := 9.313225746154785e-10
+	for c in [f0 >> 30, f0 & 1073741823, f1 >> 30, f1 & 1073741823, f2 >> 30, f2 & 1073741823] {
+		v := float(c) * sc
+		s := h + v
+		bb := s - h
+		l += h - (s - bb) + (v - bb)
+		h = s
+		sc = sc * 9.313225746154785e-10
+	}
+	// (h + l) * pi/2, the product of the high parts taken exactly.
+	c1 := 134217729.0 * h
+	hh := c1 - (c1 - h)
+	hl := h - hh
+	c2 := 134217729.0 * __M_PIO2_HI
+	ph := c2 - (c2 - __M_PIO2_HI)
+	pl := __M_PIO2_HI - ph
+	pr := h * __M_PIO2_HI
+	er := hh * ph - pr + hh * pl + hl * ph + hl * pl
+	er += h * __M_PIO2_LO + l * __M_PIO2_HI
+	y0 := pr + er
+	y1 := pr - y0 + er
+	if neg != (bits < 0) {
+		y0 = -y0
+		y1 = -y1
+	}
+	out[0] = y0
+	out[1] = y1
+	if bits < 0 { return (0 - q) & 3 }
+	return q & 3
+}
+
+// sin (which 0), cos (1) or tan (2) of an x above pi/4 in size.
+fn __m_trig(x float, which int) float {
+	ix := __m_ix(x)
+	if ix >= 2146435072 { return __m_nan() }
+	n := 0
+	y0 := 0.0
+	y1 := 0.0
+	if ix < 1094263291 {
+		// Up to about 1.6 million: n * pi/2 is taken off in two or three exact steps.
+		fq := x * 6.36619772367581382433e-01 + 6755399441055744.0 - 6755399441055744.0
+		n = int(fq) & 3
+		r := x - fq * 1.57079632673412561417e+00
+		w := fq * 6.07710050650619224932e-11
+		y0 = r - w
+		ex := ix >> 20
+		if ex - (__m_ix(y0) >> 20) > 16 {
+			t := r
+			w = fq * 6.07710050630396597660e-11
+			r = t - w
+			w = fq * 2.02226624879595063154e-21 - (t - r - w)
+			y0 = r - w
+			if ex - (__m_ix(y0) >> 20) > 49 {
+				t = r
+				w = fq * 2.02226624871116645580e-21
+				r = t - w
+				w = fq * 8.47842766036889956997e-32 - (t - r - w)
+				y0 = r - w
+			}
+		}
+		y1 = r - y0 - w
+	} else {
+		out := [0.0, 0.0]
+		n = __m_rem_large(x, out)
+		y0 = out[0]
+		y1 = out[1]
+	}
+	if which == 2 { return __m_ktan(y0, y1, n & 1 == 1) }
+	// cos(x) is sin(x + pi/2): one quadrant further.
+	n = (n + which) & 3
+	if n == 0 { return __m_ksin(y0, y1, true) }
+	if n == 1 { return __m_kcos(y0, y1) }
+	if n == 2 { return -__m_ksin(y0, y1, true) }
+	return -__m_kcos(y0, y1)
+}
+
+// Sine of x radians.
+fn sin(x float) float {
+	ix := __m_ix(x)
+	if ix <= 1072243195 {
+		if ix < 1045430272 { return x }
+		return __m_ksin(x, 0.0, false)
+	}
+	return __m_trig(x, 0)
+}
+
+// Cosine of x radians.
+fn cos(x float) float {
+	ix := __m_ix(x)
+	if ix <= 1072243195 {
+		if ix < 1044816030 { return 1.0 }
+		return __m_kcos(x, 0.0)
+	}
+	return __m_trig(x, 1)
+}
+
+// Tangent of x radians.
+fn tan(x float) float {
+	ix := __m_ix(x)
+	if ix <= 1072243195 {
+		if ix < 1044381696 { return x }
+		return __m_ktan(x, 0.0, false)
+	}
+	return __m_trig(x, 2)
+}
+
+// Inverse tangent, in (-pi/2, pi/2).
+fn atan(x float) float {
+	if x != x { return x }
+	ix := __m_ix(x)
+	neg := x < 0.0
+	if ix >= 1141899264 {
+		if neg { return -__M_PIO2_HI }
+		return __M_PIO2_HI
+	}
+	hi := 0.0
+	lo := 0.0
+	id := -1
+	if ix < 1071382528 {
+		if ix < 1044381696 { return x }
+	} else {
+		x = __m_abs(x)
+		if ix < 1072889856 {
+			if ix < 1072037888 {
+				id = 0
+				hi = 4.63647609000806093515e-01
+				lo = 2.26987774529616870924e-17
+				x = (2.0 * x - 1.0) / (2.0 + x)
+			} else {
+				id = 1
+				hi = 7.85398163397448278999e-01
+				lo = 3.06161699786838301793e-17
+				x = (x - 1.0) / (x + 1.0)
+			}
+		} else if ix < 1073971200 {
+			id = 2
+			hi = 9.82793723247329054082e-01
+			lo = 1.39033110312309984516e-17
+			x = (x - 1.5) / (1.0 + 1.5 * x)
+		} else {
+			id = 3
+			hi = __M_PIO2_HI
+			lo = __M_PIO2_LO
+			x = -1.0 / x
+		}
+	}
+	z := x * x
+	w := z * z
+	s1 := z * (3.33333333333329318027e-01 + w * (1.42857142725034663711e-01 + w * (9.09088713343650656196e-02 + w * (6.66107313738753120669e-02 + w * (4.97687799461593236017e-02 + w * 1.62858201153657823623e-02)))))
+	s2 := w * (-1.99999999998764832476e-01 + w * (-1.11111104054623557880e-01 + w * (-7.69187620504482999495e-02 + w * (-5.83357013379057348645e-02 + w * -3.65315727442169155270e-02))))
+	if id < 0 { return x - x * (s1 + s2) }
+	z = hi - (x * (s1 + s2) - lo - x)
+	if neg { return -z }
+	return z
+}
+
+// The angle of the point (x, y) in [-pi, pi]. Note the order: y first.
 fn atan2(y float, x float) float {
-	if __m_is_nan(x) || __m_is_nan(y) { return __m_nan() }
-	if x == 0.0 {
-		if y > 0.0 { return PI / 2.0 }
-		if y < 0.0 { return -PI / 2.0 }
-		return 0.0
-	}
+	if x != x || y != y { return __m_nan() }
+	if x == 1.0 { return atan(y) }
+	ypos := __float_bits(y) >= 0
+	xpos := __float_bits(x) >= 0
+	pi := 3.1415926535897931160e+00
+	pi_lo := 1.2246467991473531772e-16
 	if y == 0.0 {
-		if x > 0.0 { return 0.0 }
-		return PI
+		if xpos { return y }
+		if ypos { return pi }
+		return -pi
 	}
-	a := atan(y / x)
-	if x > 0.0 { return a }
-	if y > 0.0 { return a + PI }
-	return a - PI
+	if x == 0.0 {
+		if ypos { return __M_PIO2_HI }
+		return -__M_PIO2_HI
+	}
+	ix := __m_ix(x)
+	iy := __m_ix(y)
+	if ix == 2146435072 {
+		z := 0.0
+		if iy == 2146435072 {
+			z = 7.85398163397448278999e-01
+			if !xpos { z = 3.0 * 7.85398163397448278999e-01 }
+		} else if !xpos {
+			z = pi
+		}
+		if ypos { return z }
+		return -z
+	}
+	if ix + 67108864 < iy || iy == 2146435072 {
+		if ypos { return __M_PIO2_HI }
+		return -__M_PIO2_HI
+	}
+	z := 0.0
+	if xpos || iy + 67108864 >= ix { z = atan(__m_abs(y / x)) }
+	if xpos {
+		if ypos { return z }
+		return -z
+	}
+	if ypos { return pi - (z - pi_lo) }
+	return z - pi_lo - pi
+}
+
+fn __m_asin_r(z float) float {
+	p := z * (1.66666666666666657415e-01 + z * (-3.25565818622400915405e-01 + z * (2.01212532134862925881e-01 + z * (-4.00555345006794114027e-02 + z * (7.91534994289814532176e-04 + z * 3.47933107596021167570e-05)))))
+	q := 1.0 + z * (-2.40339491173441421878e+00 + z * (2.02094576023350569471e+00 + z * (-6.88283971605453293030e-01 + z * 7.70381505559019352791e-02)))
+	return p / q
+}
+
+// Inverse sine, in [-pi/2, pi/2]. nan outside -1..1.
+fn asin(x float) float {
+	ax := __m_abs(x)
+	if !(ax <= 1.0) { return __m_nan() }
+	if ax == 1.0 { return x * __M_PIO2_HI }
+	if ax < 0.5 {
+		if ax < 7.450580596923828e-9 { return x }
+		return x + x * __m_asin_r(x * x)
+	}
+	z := (1.0 - ax) * 0.5
+	s := sqrt(z)
+	r := __m_asin_r(z)
+	v := 0.0
+	if ax >= 0.975 {
+		v = __M_PIO2_HI - (2.0 * (s + s * r) - __M_PIO2_LO)
+	} else {
+		f := __m_top(s)
+		c := (z - f * f) / (s + f)
+		v = 0.5 * __M_PIO2_HI - (2.0 * s * r - (__M_PIO2_LO - 2.0 * c) - (0.5 * __M_PIO2_HI - 2.0 * f))
+	}
+	if x < 0.0 { return -v }
+	return v
+}
+
+// Inverse cosine, in [0, pi]. nan outside -1..1.
+fn acos(x float) float {
+	ax := __m_abs(x)
+	if !(ax <= 1.0) { return __m_nan() }
+	if ax == 1.0 {
+		if x > 0.0 { return 0.0 }
+		return 2.0 * __M_PIO2_HI
+	}
+	if ax < 0.5 {
+		if ax < 6.938893903907228e-18 { return __M_PIO2_HI }
+		return __M_PIO2_HI - (x - (__M_PIO2_LO - x * __m_asin_r(x * x)))
+	}
+	if x < 0.0 {
+		z := (1.0 + x) * 0.5
+		s := sqrt(z)
+		w := __m_asin_r(z) * s - __M_PIO2_LO
+		return 2.0 * (__M_PIO2_HI - (s + w))
+	}
+	z := (1.0 - x) * 0.5
+	s := sqrt(z)
+	df := __m_top(s)
+	c := (z - df * df) / (s + df)
+	w := __m_asin_r(z) * s + c
+	return 2.0 * (df + w)
+}
+
+// Hyperbolic sine.
+fn sinh(x float) float {
+	if x != x { return x }
+	ax := __m_abs(x)
+	h := 0.5
+	if x < 0.0 { h = -0.5 }
+	if ax < 709.782712893384 {
+		t := expm1(ax)
+		if ax < 1.0 {
+			if ax < 1.4901161193847656e-8 { return x }
+			return h * (2.0 * t - t * t / (t + 1.0))
+		}
+		return h * (t + t / (t + 1.0))
+	}
+	t := exp(0.5 * ax)
+	return h * t * t
+}
+
+// Hyperbolic cosine.
+fn cosh(x float) float {
+	if x != x { return x }
+	ax := __m_abs(x)
+	if ax < 0.6931471805599453 {
+		if ax < 1.4901161193847656e-8 { return 1.0 }
+		t := expm1(ax)
+		return 1.0 + t * t / (2.0 * (1.0 + t))
+	}
+	if ax < 709.782712893384 {
+		t := exp(ax)
+		return 0.5 * (t + 1.0 / t)
+	}
+	t := exp(0.5 * ax)
+	return 0.5 * t * t
+}
+
+// Hyperbolic tangent, in [-1, 1].
+fn tanh(x float) float {
+	if x != x { return x }
+	ax := __m_abs(x)
+	t := ax
+	if ax > 0.5493061443340548 {
+		if ax > 20.0 {
+			t = 1.0
+		} else {
+			t = expm1(2.0 * ax)
+			t = 1.0 - 2.0 / (t + 2.0)
+		}
+	} else if ax > 0.25541281188299536 {
+		t = expm1(2.0 * ax)
+		t = t / (t + 2.0)
+	} else if ax >= 2.2250738585072014e-308 {
+		t = expm1(-2.0 * ax)
+		t = -t / (t + 2.0)
+	}
+	if __float_bits(x) < 0 { return -t }
+	return t
+}
+
+// sqrt(x*x + y*y) without overflow in the middle.
+fn hypot(x float, y float) float {
+	a := __m_abs(x)
+	b := __m_abs(y)
+	if is_inf(a) || is_inf(b) { return __m_inf() }
+	if a != a || b != b { return __m_nan() }
+	if a < b {
+		t := a
+		a = b
+		b = t
+	}
+	if b == 0.0 { return a }
+	ea := __m_ix(a) >> 20
+	eb := __m_ix(b) >> 20
+	if ea - eb > 64 { return a + b }
+	z := 1.0
+	if ea > 1533 {
+		z = 5.260135901548374e210
+		a = a * 1.90109156629516e-211
+		b = b * 1.90109156629516e-211
+	} else if eb < 573 {
+		z = 1.90109156629516e-211
+		a = a * 5.260135901548374e210
+		b = b * 5.260135901548374e210
+	}
+	// The two squares with their rounding errors.
+	c := a * 134217729.0
+	ah := a - c + c
+	al := a - ah
+	ha := a * a
+	la := ah * ah - ha + 2.0 * ah * al + al * al
+	c = b * 134217729.0
+	bh := b - c + c
+	bl := b - bh
+	hb := b * b
+	lb := bh * bh - hb + 2.0 * bh * bl + bl * bl
+	return z * sqrt(lb + la + hb + ha)
+}
+
+// Cube root; negative numbers have one.
+fn cbrt(x float) float {
+	if x != x || x == 0.0 || is_inf(x) { return x }
+	a := __m_abs(x)
+	sc := 1.0
+	if a < 2.2250738585072014e-308 {
+		a = a * 18014398509481984.0
+		sc = 3.814697265625e-6
+	}
+	t := exp(ln(a) / 3.0)
+	// One step of Newton's method from t rounded to 26 bits, whose square is exact.
+	c := t * 134217729.0
+	t = c - (c - t)
+	s := t * t
+	r := a / s
+	w := t + t
+	r = (r - t) / (w + r)
+	t = (t + t * r) * sc
+	if x < 0.0 { return -t }
+	return t
 }
 
 // Greatest common divisor of two ints. The result is never negative; gcd(0, 0) is 0.
