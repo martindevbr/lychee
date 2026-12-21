@@ -453,6 +453,9 @@ test "csrf: forms need the token of their session" {
 	assert o.status == 403
 	o = http_fetch("POST", "${s.base}/note", hdrs(["Cookie", v.cookie, "Content-Type", "application/x-www-form-urlencoded", "Origin", "http://127.0.0.1:${s.port}"]), "text=same&csrf=${v.csrf}")?
 	assert o.body == "note same"
+	// Behind a proxy that passes the browser's host on.
+	o = http_fetch("POST", "${s.base}/note", hdrs(["Cookie", v.cookie, "Content-Type", "application/x-www-form-urlencoded", "Origin", "https://notes.example", "X-Forwarded-Host", "notes.example"]), "text=proxy&csrf=${v.csrf}")?
+	assert o.body == "note proxy"
 	// Paths left out of the check.
 	assert http_post("${s.base}/api/ping", "application/json", "{}")?.body == "{\"pong\":true}"
 	stop_server(s)

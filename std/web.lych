@@ -187,11 +187,13 @@ fn __web_csrf_error(c Ctx) str {
 	if (h["sec-fetch-site"] or "") == "cross-site" { return "cross-site request refused" }
 	if has(h, "origin") {
 		origin := h["origin"] or ""
-		host := h["host"] or ""
 		o := origin
 		cut := find(o, "://")
 		if cut >= 0 { o = o[cut + 3..] }
-		if origin == "null" || cut < 0 || o != host { return "cross-site request refused" }
+		// A proxy in front may change Host and pass the browser's in X-Forwarded-Host; a page
+		// of another site cannot set that header.
+		same := o == (h["host"] or "") || o == (h["x-forwarded-host"] or "")
+		if origin == "null" || cut < 0 || !same { return "cross-site request refused" }
 	}
 	token := c.form["csrf"] or (h["x-csrf-token"] or "")
 	if token == "" || !same_text(token, c.csrf) { return "missing or wrong CSRF token; reload the page" }
