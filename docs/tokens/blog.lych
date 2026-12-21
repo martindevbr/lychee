@@ -1,6 +1,24 @@
 import "std/http"
 import "std/db"
 
+struct Post {
+	id int
+	title str
+	body str
+	author str
+}
+
+struct Comment {
+	id int
+	post int
+	text str
+}
+
+struct Thread {
+	post Post
+	comments []Comment
+}
+
 fn main() ! {
 	db := db_open("blog.db")?
 	db_index(db, "posts", "author")?
@@ -13,20 +31,22 @@ fn main() ! {
 		id := 0
 		if len(p) > 2 { id = parse_int(p[2]) or 0 }
 		if req.method == "GET" && req.path == "/posts" {
-			http_json(conn, 200, db_json(db_select(db, Query{table: "posts", desc: true, limit: 20})))
+			http_json(conn, 200, json_encode(db_select_as[Post](db, Query{table: "posts", desc: true, limit: 20})?))
 		} else if req.method == "POST" && req.path == "/posts" {
-			row := db_fields(["title", query_get(req.body, "title") or "", "body", query_get(req.body, "body") or "", "author", query_get(req.body, "author") or ""])
-			new_id := db_insert(db, "posts", row)?
+			post := form_decode[Post](req.body) or Post{}
+			new_id := db_insert(db, "posts", post)?
 			http_json(conn, 201, "{\"id\":${new_id}}")
 		} else if req.method == "GET" && len(p) == 3 && p[1] == "posts" {
-			if post := db_row(db, "posts", id) {
-				comments := db_select(db, Query{table: "comments", where: "post", eq: str(id)})
-				http_json(conn, 200, "{\"post\":${db_json([post])},\"comments\":${db_json(comments)}}")
+			if post := db_row_as[Post](db, "posts", id)? {
+				comments := db_select_as[Comment](db, Query{table: "comments", where: "post", eq: str(id)})?
+				http_json(conn, 200, json_encode(Thread{post: post, comments: comments}))
 			} else {
 				http_json(conn, 404, "{\"error\":\"no such post\"}")
 			}
 		} else if req.method == "POST" && len(p) == 4 && p[3] == "comments" {
-			db_insert(db, "comments", db_fields(["post", str(id), "text", query_get(req.body, "text") or ""]))?
+			c := form_decode[Comment](req.body) or Comment{}
+			c.post = id
+			db_insert(db, "comments", c)?
 			http_json(conn, 201, "{\"ok\":true}")
 		} else if req.method == "POST" && len(p) == 4 && p[3] == "delete" {
 			db_begin(db)
@@ -35,7 +55,7 @@ fn main() ! {
 			db_commit(db)?
 			http_json(conn, 200, "{\"ok\":true}")
 		} else if req.method == "GET" && len(p) == 3 && p[1] == "authors" {
-			http_json(conn, 200, db_json(db_select(db, Query{table: "posts", where: "author", eq: p[2], desc: true})))
+			http_json(conn, 200, json_encode(db_select_as[Post](db, Query{table: "posts", where: "author", eq: p[2], desc: true})?))
 		} else {
 			http_json(conn, 404, "{\"error\":\"not found\"}")
 		}
