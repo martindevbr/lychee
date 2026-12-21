@@ -3656,7 +3656,7 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 	if ck_has_call(target) {
 		match value.k {
 			UBinary(op, l, r) {
-				if ck_has_call(l) { ck_error(c, pos, "E019", "compound assignment target contains a call", "store the call result in a variable first") }
+				if ck_has_call(l) && l.pos == target.pos { ck_error(c, pos, "E019", "compound assignment target contains a call", "store the call result in a variable first") }
 			}
 			else { }
 		}

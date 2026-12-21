@@ -2047,7 +2047,8 @@ impl Checker {
                 }
             }
             SK::Assign(target, e) => {
-                if has_call(target) && matches!(&e.kind, EK::Binary(_, l, _) if has_call(l)) {
+                // `xs[f()] += 1` arrives as `xs[f()] = xs[f()] + 1` with the target copied, position included.
+                if has_call(target) && matches!(&e.kind, EK::Binary(_, l, _) if has_call(l) && l.pos == target.pos) {
                     self.error(pos, "E019", "compound assignment target contains a call", "store the call result in a variable first");
                 }
                 // A function literal or a variant of a generic enum takes its type from the

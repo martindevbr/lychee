@@ -1,0 +1,273 @@
+// The exact behaviour of numbers. Run with: lychee test tests/numbers.lych
+// tests/tools/difftest.py checks the same rules against Python on random cases.
+
+const MAXI = 9223372036854775807
+
+fn mini() int {
+	return -MAXI - 1
+}
+
+// What stops f(x): "" when nothing does, else the message without the place.
+fn stopped(f fn(int) int, x int) str {
+	e := __try(f, x)
+	if e == "" { return "" }
+	return e[6..find(e, " at ")]
+}
+
+fn div_by(x int) int {
+	return mini() / x
+}
+
+fn rem_by(x int) int {
+	return mini() % x
+}
+
+fn div_const(x int) int {
+	return (-9223372036854775807 - 1) / -1 + x
+}
+
+fn neg_of(x int) int {
+	return -x
+}
+
+fn abs_of(x int) int {
+	return abs(x)
+}
+
+fn shl_by(x int) int {
+	return 1 << x
+}
+
+fn shr_by(x int) int {
+	return -8 >> x
+}
+
+test "division rounds toward zero and the remainder takes the sign of the dividend" {
+	assert -7 / 2 == -3 && -7 % 2 == -1
+	assert 7 / -2 == -3 && 7 % -2 == 1
+	assert -7 / -2 == 3 && -7 % -2 == -1
+	a := [7, -7, 7, -7]
+	b := [2, 2, -2, -2]
+	for i in 0..4 { assert a[i] / b[i] * b[i] + a[i] % b[i] == a[i] }
+	assert a[1] / b[1] == -3 && a[1] % b[1] == -1
+}
+
+test "the smallest int divided by -1 is an overflow, its remainder is 0" {
+	assert stopped(div_by, -1) == "integer overflow"
+	assert stopped(div_const, 0) == "integer overflow"
+	assert stopped(rem_by, -1) == ""
+	assert rem_by(-1) == 0
+	assert div_by(1) == mini()
+	assert div_by(2) == -4611686018427387904
+	assert stopped(div_by, 0) == "division by zero"
+	assert stopped(rem_by, 0) == "division by zero"
+}
+
+test "negation and abs of the smallest int are overflows" {
+	assert stopped(neg_of, mini()) == "integer overflow"
+	assert stopped(abs_of, mini()) == "integer overflow"
+	assert abs(-MAXI) == MAXI
+	assert neg_of(MAXI) == -MAXI
+}
+
+test "shifts: counts from 0 to 63, bits shifted out are lost, >> keeps the sign" {
+	assert 1 << 63 == mini()
+	assert shl_by(63) == mini()
+	assert 3 << 62 == -4611686018427387904
+	assert stopped(shl_by, 64) == "shift count out of range"
+	assert stopped(shl_by, -1) == "shift count out of range"
+	assert stopped(shr_by, 64) == "shift count out of range"
+	assert shr_by(1) == -4 && shr_by(63) == -1
+	assert MAXI >> 62 == 1
+}
+
+test "hex literals fill 64 bits" {
+	assert 0x7FFFFFFFFFFFFFFF == MAXI
+	assert 0xFFFFFFFFFFFFFFFF == -1
+	assert 0x8000000000000000 == mini()
+	assert 0xFF == 255 && 0xff == 255
+}
+
+test "byte keeps the low 8 bits" {
+	n := 300
+	assert int(byte(n)) == 44
+	assert int(byte(-1)) == 255
+	assert int(byte(n - 301)) == 255
+}
+
+test "min, max, wrapping" {
+	assert min(mini(), MAXI) == mini() && max(mini(), MAXI) == MAXI
+	assert wrapping_add(MAXI, 1) == mini()
+	assert wrapping_sub(mini(), 1) == MAXI
+	assert wrapping_mul(MAXI, 2) == -2
+}
+
+test "parse_int covers the whole range and nothing else" {
+	assert parse_int("9223372036854775807")? == MAXI
+	assert parse_int("-9223372036854775808")? == mini()
+	assert (parse_int("9223372036854775808") or 7) == 7
+	assert (parse_int("-9223372036854775809") or 7) == 7
+	assert (parse_int("+5") or 7) == 7
+	assert (parse_int(" 5") or 7) == 7
+	assert (parse_int("0x10") or 7) == 7
+	assert (parse_int("") or 7) == 7
+	assert (parse_int("-") or 7) == 7
+	assert parse_int("-0")? == 0
+	assert parse_int("00012")? == 12
+	assert str(mini()) == "-9223372036854775808"
+}
+
+fn to_int(x float) int {
+	return int(x)
+}
+
+fn int_of_big(k int) int {
+	z := 0.0
+	x := 9223372036854775808.0
+	if k == 0 { x = z / z }
+	if k == 1 { x = 1.0 / z }
+	if k == 2 { x = -1.0 / z }
+	if k == 4 { x = -9223372036854777856.0 }
+	if k == 5 { x = 1e300 }
+	return int(x)
+}
+
+test "int of a float drops the fraction and stops outside the int range" {
+	assert int(2.7) == 2 && int(-2.7) == -2
+	assert to_int(-9223372036854775808.0) == mini()
+	assert to_int(9223372036854774784.0) == 9223372036854774784
+	for k in 0..6 { assert stopped(int_of_big, k) == "integer overflow" }
+}
+
+test "floor, ceil and round" {
+	assert floor(-2.5) == -3 && ceil(-2.5) == -2
+	assert floor(2.5) == 2 && ceil(2.5) == 3
+	assert floor(-0.0) == 0 && ceil(-0.5) == 0
+	assert round(2.5) == 3 && round(-2.5) == -3
+	assert round(0.5) == 1 && round(-0.5) == -1
+	assert round(1.5) == 2 && round(-1.5) == -2
+	assert round(2.4999) == 2 && round(-2.4999) == -2
+	assert round(0.49999999999999994) == 0
+	assert round(-0.49999999999999994) == 0
+	assert round(4503599627370497.0) == 4503599627370497
+	assert round(-4503599627370497.0) == -4503599627370497
+	assert round(9007199254740993.0) == 9007199254740992
+	assert floor(4503599627370496.5) == 4503599627370496
+}
+
+test "str of a float is the shortest text that reads back" {
+	assert str(0.1 + 0.2) == "0.30000000000000004"
+	assert str(1.0 / 3.0) == "0.3333333333333333"
+	assert str(0.1) == "0.1"
+	assert str(100.0) == "100.0"
+	assert str(1e15) == "1.0e15"
+	assert str(999999999999999.9) == "999999999999999.9"
+	assert str(123456789012345.0) == "123456789012345.0"
+	assert str(0.0001) == "0.0001"
+	assert str(0.00001) == "1.0e-5"
+	assert str(1.5e300) == "1.5e300"
+	assert str(5e-324) == "5.0e-324"
+	assert str(1.7976931348623157e308) == "1.7976931348623157e308"
+	assert str(2.2250738585072014e-308) == "2.2250738585072014e-308"
+	assert str(84510104.41548283) == "84510104.41548283"
+	assert str(9007199254740993.0) == "9.007199254740992e15"
+	assert str(-0.0) == "-0.0"
+	assert str(0.0) == "0.0"
+	z := 0.0
+	assert str(1.0 / z) == "inf" && str(-1.0 / z) == "-inf" && str(z / z) == "nan"
+	for x in [0.1, 1.0 / 3.0, 2.5e-7, 6.02214076e23, 1e22, 1e23, 123456.789e3, 4.35, 0.000123] {
+		assert parse_float(str(x))? == x
+	}
+}
+
+test "parse_float gives the nearest float" {
+	assert parse_float("0.3")? == 0.3
+	assert parse_float("0.1")? + parse_float("0.2")? == 0.30000000000000004
+	assert parse_float("1e+5")? == 100000.0
+	assert parse_float("1E5")? == 100000.0
+	assert parse_float("+2.5")? == 2.5
+	assert parse_float(".5")? == 0.5
+	assert parse_float("5.")? == 5.0
+	assert parse_float("1e23")? == 1e23
+	assert parse_float("9007199254740993")? == 9007199254740992.0
+	assert parse_float("9007199254740993.0000000000000000000001")? == 9007199254740994.0
+	assert parse_float("2.2250738585072011e-308")? == 2.225073858507201e-308
+	assert parse_float("4.9e-324")? == 5e-324
+	assert parse_float("2.4703282292062327e-324")? == 0.0
+	assert parse_float("2.4703282292062328e-324")? == 5e-324
+	assert parse_float("1.7976931348623157e308")? == 1.7976931348623157e308
+	assert str(parse_float("1e400")?) == "inf"
+	assert str(parse_float("-1e400")?) == "-inf"
+	assert parse_float("1e-400")? == 0.0
+	assert str(parse_float("-0")?) == "-0.0"
+	assert str(parse_float("inf")?) == "inf" && str(parse_float("-inf")?) == "-inf" && str(parse_float("nan")?) == "nan"
+	assert parse_float(repeat("9", 400) + "e-400")? == 1.0
+	assert parse_float("0." + repeat("0", 400) + "1e401")? == 1.0
+	for bad in ["", "-", ".", "e5", "1e", "1e+", "1_0", " 1", "1 ", "0x10", "1..2", "--1", "Infinity", "NaN"] {
+		assert (parse_float(bad) or -7.0) == -7.0
+	}
+}
+
+test "fmt rounds the exact value, a tie away from zero" {
+	assert fmt(3.14159, 2) == "3.14"
+	assert fmt(1.115, 2) == "1.11"
+	assert fmt(1.005, 2) == "1.00"
+	assert fmt(0.125, 2) == "0.13"
+	assert fmt(-0.125, 2) == "-0.13"
+	assert fmt(2.5, 0) == "3" && fmt(-2.5, 0) == "-3" && fmt(0.5, 0) == "1"
+	assert fmt(-0.001, 2) == "0.00"
+	assert fmt(0.0, 3) == "0.000"
+	assert fmt(1e20, 2) == "100000000000000000000.00"
+	assert fmt(1.5, 20) == "1.50000000000000000000"
+	assert fmt(0.1, 20) == "0.10000000000000000555"
+	assert fmt(1e22, 0) == "10000000000000000000000"
+	assert fmt(5e-324, 2) == "0.00"
+	assert fmt(999.9996, 3) == "1000.000"
+	assert fmt(2.0, -3) == "2"
+	z := 0.0
+	assert fmt(z / z, 2) == "nan" && fmt(1.0 / z, 2) == "inf" && fmt(-1.0 / z, 2) == "-inf"
+}
+
+test "floats compare and widen as IEEE says" {
+	z := 0.0
+	nan := z / z
+	assert nan != nan && !(nan == nan) && !(nan < 1.0) && !(nan > 1.0) && !(nan <= nan) && !(nan >= nan)
+	assert -0.0 == 0.0
+	assert 9007199254740993 + 0.0 == 9007199254740992.0
+	assert float(9007199254740995) == 9007199254740996.0
+	assert float(MAXI) == 9223372036854775808.0
+	assert sqrt(2.0) == 1.4142135623730951 && sqrt(-0.0) == 0.0
+	assert str(sqrt(-1.0)) == "nan"
+}
+
+fn near_max(n int) int {
+	s := 0
+	for i in MAXI - 5..MAXI {
+		s = i + 1
+		if n == 1 { s = i + 2 }
+	}
+	return s
+}
+
+fn counted(n int) int {
+	i := n
+	k := 0
+	while i < MAXI && k < 3 {
+		i += 2
+		k += 1
+	}
+	return i
+}
+
+test "checks stay where a value can reach the limit" {
+	assert near_max(0) == MAXI
+	assert stopped(near_max, 1) == "integer overflow"
+	assert counted(MAXI - 7) == MAXI - 1
+	assert stopped(counted, MAXI - 1) == "integer overflow"
+}
+
+test "an element is assigned from other elements chosen by calls" {
+	xs := [1, 2, 3, 4]
+	xs[min(1, 2)] = xs[max(0, 1)] + 10
+	assert xs == [1, 12, 3, 4]
+}
