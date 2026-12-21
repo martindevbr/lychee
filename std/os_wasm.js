@@ -52,7 +52,7 @@
       for (let k = r.num(); k > 0; k--) {
         r.num();
         let at = 0;
-        for (let c = r.num(); c > 0; c--) { at += r.num(); const f = files[r.num()]; places.set(at, f + ":" + r.num()); }
+        for (let c = r.num(); c > 0; c--) { at += r.num(); const f = files[r.num()], line = r.num(); places.set(at, line ? f + ":" + line : ""); }
       }
     }
     return { names, places };
@@ -72,6 +72,8 @@
     let out = "", last = "", same = 0, shown = 0, hidden = 0;
     const more = (n, what) => { if (n) out += "  ... " + n + what; };
     for (const [name, at] of list) {
+      // The call of a loop that the compiler made a function of its own.
+      if (info.places.get(at) === "") continue;
       let line = "  at " + name.split("(")[0].replace(/'/g, "");
       if (name.startsWith("__lambda")) line = "  at function literal";
       else if (name.startsWith("__test_")) line = "  at test";

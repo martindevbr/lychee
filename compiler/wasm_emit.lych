@@ -2,6 +2,7 @@
 
 import "x64.lych"
 import "wasm_cfg.lych"
+import "wasm_loops.lych"
 
 // Value types.
 const WT_I32 = 0x7F
@@ -19,6 +20,8 @@ struct WmShape {
 	// type of the result, 0 for none, and whether an error follows it
 	val int
 	err bool
+	// the results of a loop (wasm_loops.lych), which has no val and no err
+	rets []int
 	// Reached through the table: every parameter and both results are i64, whatever the
 	// function has, because the type of a call through a value must match exactly. One used as
 	// a value also takes the function value itself as a last parameter.
@@ -51,6 +54,10 @@ struct WmGen {
 	// code of each function, and the calls in it: offset in the function, packed place
 	bodies []str
 	sites [][]int
+	// loops that are functions of their own; the first one has the number after the last
+	// function of the program
+	loops []WlLoop
+	split bool
 }
 
 // ---- encoding ----
@@ -98,6 +105,7 @@ fn wm_type(g WmGen, params []int, results []int) int {
 }
 
 fn wm_results(s WmShape) []int {
+	if len(s.rets) > 0 { return s.rets }
 	out := make([]int, 0)
 	if s.val != 0 { append(out, s.val) }
 	if s.err { append(out, WT_I64) }
@@ -565,6 +573,7 @@ fn wx_inline(e WmEmit) {
 				if j.d >= 0 && contains(mine, j.d) { break }
 				er := ir_err(j)
 				if er >= 0 && contains(mine, er) { break }
+				if any(wx_outs(e.g, j), v => contains(mine, v)) { break }
 			}
 		}
 	}
@@ -761,7 +770,33 @@ fn wx_count(e WmEmit, i IrInst) {
 	if i.sub == 1 { wx_op(e, 0x0B) }
 }
 
+// The registers that the call of a loop writes, besides i.d.
+fn wx_outs(g WmGen, i IrInst) []int {
+	if i.op != IR_CALL || i.x < len(g.p.funcs) { return [] }
+	return g.loops[i.x - len(g.p.funcs)].outs
+}
+
+fn wx_call_loop(e WmEmit, i IrInst) {
+	s := e.g.shapes[i.x]
+	args := i.args or []
+	for k, a in args { wx_val(e, a, s.params[k]) }
+	append(e.sites, len(e.out))
+	append(e.sites, 0)
+	wx_op(e, 0x10)
+	wm_u(e.out, s.index)
+	wx_set(e, i.d, WT_I64, false)
+	outs := wx_outs(e.g, i)
+	for k in 0..len(outs) {
+		v := outs[len(outs) - 1 - k]
+		wx_set(e, v, e.types[v], false)
+	}
+}
+
 fn wx_call(e WmEmit, i IrInst) {
+	if i.x >= len(e.g.p.funcs) {
+		wx_call_loop(e, i)
+		return
+	}
 	args := i.args or []
 	s := WmShape{val: WT_I64, err: true, index: -1}
 	if i.x >= 0 { s = e.g.shapes[i.x] }
@@ -961,6 +996,9 @@ fn wx_block(e WmEmit, b int, fall int) {
 	}
 	if i.op == IR_RET {
 		s := e.g.shapes[e.me]
+		if args := i.args {
+			for k, a in args { wx_val(e, a, s.rets[k]) }
+		}
 		if s.val != 0 {
 			if i.x == 1 { wx_val(e, i.a, s.val) } else { wx_const(e, 0, s.val) }
 		}
@@ -1000,7 +1038,9 @@ fn wx_block(e WmEmit, b int, fall int) {
 
 fn wx_new(g WmGen, me int, f IrFunc) WmEmit {
 	shape := wc_shape(f)
-	types := g.shapes[me].types[..]
+	types := g.shapes[me].types
+	// A function and its loops share one list.
+	types = types[..min(len(types), f.nv)]
 	// wc_shape adds registers to a function whose loops have several entries.
 	while len(types) < f.nv { append(types, WT_I64) }
 	for t in [WT_I64, WT_I64, WT_I64, WT_I64, WT_I32, WT_I32] { append(types, t) }
@@ -1015,6 +1055,7 @@ fn wx_new(g WmGen, me int, f IrFunc) WmEmit {
 			if i.d >= 0 { e.defs[i.d] += 1 }
 			er := ir_err(i)
 			if er >= 0 { e.defs[er] += 1 }
+			for v in wx_outs(g, i) { e.defs[v] += 1 }
 			key := -1
 			if i.op == IR_TRAP { key = i.x << 32 | i.y }
 			if i.op == IR_BIN && ir_unchecked(i.sub) >= 0 { key = g.ovf_msg << 32 | i.x }

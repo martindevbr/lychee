@@ -74,6 +74,15 @@ def run(cmd, cwd, stdin="", timeout=300):
     return (r.returncode, r.stdout.decode("utf-8", "replace").replace("\r\n", "\n"), r.stderr.decode("utf-8", "replace").replace("\r\n", "\n"))
 
 
+def result(path, out, test=False):
+    """Compiles path and runs it, as subprocess.run gives it."""
+    err = build(path, out, test=test)
+    if err:
+        return subprocess.CompletedProcess([], 99, "", err)
+    code, text, errors = run(command(out), os.path.dirname(out))
+    return subprocess.CompletedProcess([], code, text, errors)
+
+
 def without(src, lines):
     """The source without the test blocks that hold one of the lines, or that call a function
     that does. Lines keep their numbers. Returns it and how many tests are gone."""

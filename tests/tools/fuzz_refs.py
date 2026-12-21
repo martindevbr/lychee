@@ -15,6 +15,8 @@ import subprocess
 import sys
 import tempfile
 
+import wasm
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee.exe" if os.name == "nt" else "lychee")
 
@@ -151,6 +153,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=random.randrange(1 << 30))
     ap.add_argument("--programs", type=int, default=100)
+    ap.add_argument("--wasm", action="store_true", help="native against WebAssembly in node")
     a = ap.parse_args()
     print("seed", a.seed, flush=True)
     r = random.Random(a.seed)
@@ -161,7 +164,9 @@ def main():
             path = os.path.join(d, "p.lych")
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(src)
-            got = [subprocess.run([LYCHEE, "test", path], capture_output=True, text=True, errors="replace", timeout=60, env={**os.environ, "LYCHEE_OPT": o}) for o in ("", "borrow")]
+            got = [subprocess.run([LYCHEE, "test", path], capture_output=True, text=True, errors="replace", timeout=60, env={**os.environ, "LYCHEE_OPT": o}) for o in ([""] if a.wasm else ["", "borrow"])]
+            if a.wasm:
+                got.append(wasm.result(path, os.path.join(d, "p.wasm"), test=True))
             if " E0" in got[1].stderr:
                 print(got[1].stderr[:1200])
                 sys.exit("the generator wrote a program that does not compile")
@@ -172,12 +177,12 @@ def main():
                     f.write(src)
                 for x, y in zip(got[0].stdout.splitlines(), got[1].stdout.splitlines()):
                     if x != y:
-                        print("borrowed:", ascii(x[:300]), "\nowned:   ", ascii(y[:300]))
+                        print("native:  " if a.wasm else "borrowed:", ascii(x[:300]), "\nwasm:     " if a.wasm else "\nowned:   ", ascii(y[:300]))
                         break
                 print(got[0].stdout[-200:], got[0].stderr[-300:])
                 sys.exit(f"{'DIFFERENT' if not same else 'BOTH FAIL'}, exit codes {got[0].returncode} and {got[1].returncode}, program in {keep}")
             lines += got[0].stdout.count("\n")
-    print(f"{a.programs} programs, {lines} lines: the same with and without borrowing, nothing lost or used after it was freed")
+    print(f"{a.programs} programs, {lines} lines: the same {'native and as WebAssembly' if a.wasm else 'with and without borrowing'}, nothing lost or used after it was freed")
 
 
 main()

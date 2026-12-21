@@ -6,7 +6,7 @@
 //                the table of call sites that std/os_wasm.js reads to print stack traces
 //
 // wasm_emit.lych has the code of one function, wasm_cfg.lych turns its jumps into blocks and
-// loops.
+// loops, wasm_loops.lych takes long loops out of functions that run once.
 //
 // A register is a local: f64 when the function uses it as a float, else i64. Addresses are 64
 // bits wide in the IR and 32 bits in memory instructions. Objects have the same layout in
@@ -14,6 +14,7 @@
 
 import "check.lych"
 import "wasm_emit.lych"
+import "wasm_loops.lych"
 
 fn wm_section(out []byte, id int, body []byte) {
 	if len(body) == 0 { return }
@@ -114,8 +115,10 @@ fn wm_types(f IrFunc) []int {
 }
 
 // The shape of a function with a body, before its uses as a value are known.
-fn wm_shape(f IrFunc) WmShape {
-	s := WmShape{index: -1, slot: -1, types: wm_types(f)}
+fn wm_shape(f IrFunc, types []int) WmShape {
+	s := WmShape{index: -1, slot: -1, types: types}
+	// wasm_loops.lych adds two registers.
+	while len(types) < f.nv { append(types, WT_I64) }
 	for v in f.params { append(s.params, s.types[v]) }
 	floats := 0
 	ints := 0
@@ -137,11 +140,15 @@ fn wm_shape(f IrFunc) WmShape {
 
 fn wm_shapes(g WmGen) {
 	cx := g.p.cx
+	n := len(cx.prog.funcs)
+	once := wl_once(g.p, cx.index["__entry"])
 	for i, f in cx.prog.funcs {
 		s := WmShape{index: -1, slot: -1}
 		if g.p.keep[i] {
 			if body := g.p.funcs[i] {
-				s = wm_shape(body)
+				types := wm_types(body)
+				if once[i] && g.split { wl_split(body, i, n, -1, g.loops) }
+				s = wm_shape(body, types)
 			} else {
 				for t in f.ptys {
 					if f.is_ext && (t == TY_PTR || t == TY_I32) { append(s.params, WT_I32) } else { append(s.params, WT_I64) }
@@ -154,6 +161,11 @@ fn wm_shapes(g WmGen) {
 			}
 		}
 		append(g.shapes, s)
+	}
+	for l in g.loops {
+		types := g.shapes[l.parent].types
+		while len(types) < l.f.nv { append(types, WT_I64) }
+		append(g.shapes, WmShape{params: map(l.f.params, v => types[v]), rets: append(map(l.outs, v => types[v]), WT_I64), index: -1, slot: -1, types: types})
 	}
 	// Functions that are values. Slot 0 of the table stays empty, so that no function has the
 	// address 0.
@@ -214,7 +226,7 @@ fn wm_stub(g WmGen, name str) {
 fn wm_new(p BkProg) WmGen {
 	cx := p.cx
 	ovf := lw_static_str(cx.statics, "integer overflow")
-	g := WmGen{p: p, shapes: [], types: make(map[str]int), type_list: [], data: [], static_at: make([]int, len(cx.statics.kinds), -1), globals: make([]int, len(cx.prog.global_names), -1), nglobals: 0, ovf_msg: ovf, trap: cx.index["__trap"], free: cx.index["__free"], tag: false, bodies: [], sites: []}
+	g := WmGen{p: p, shapes: [], types: make(map[str]int), type_list: [], data: [], static_at: make([]int, len(cx.statics.kinds), -1), globals: make([]int, len(cx.prog.global_names), -1), nglobals: 0, ovf_msg: ovf, trap: cx.index["__trap"], free: cx.index["__free"], tag: false, bodies: [], sites: [], loops: [], split: !contains(split(env("LYCHEE_OPT") or "", ","), "outline")}
 	wm_shapes(g)
 	return g
 }
@@ -237,6 +249,10 @@ fn wm_generate(p BkProg) []byte {
 	}
 	for k, i in imports { g.shapes[i].index = k }
 	for k, i in defined { g.shapes[i].index = len(imports) + k }
+	for k, l in g.loops {
+		append(defined, len(prog.funcs) + k)
+		g.shapes[len(prog.funcs) + k].index = len(imports) + len(defined) - 1
+	}
 
 	// The type table that __free reads; the global __types has its address.
 	for w in xm_type_table(cx) { wm_word(g.data, w, 8) }
@@ -247,7 +263,7 @@ fn wm_generate(p BkProg) []byte {
 	import_types := map(imports, i => wm_type(g, g.shapes[i].params, wm_results(g.shapes[i])))
 	func_types := map(defined, i => wm_type(g, wm_params(g.shapes[i]), wm_results(g.shapes[i])))
 	for i in defined {
-		if f := p.funcs[i] { wm_function(g, i, f) } else { wm_stub(g, px_plain(prog.funcs[i].name)) }
+		if i >= len(prog.funcs) { wm_function(g, i, g.loops[i - len(prog.funcs)].f) } else if f := p.funcs[i] { wm_function(g, i, f) } else { wm_stub(g, px_plain(prog.funcs[i].name)) }
 	}
 
 	out := make([]byte, 0)
@@ -363,6 +379,8 @@ fn wm_names(g WmGen, out []byte, imports []int, defined []int) {
 	for part in [imports, defined] {
 		for i in part {
 			wm_u(names, n)
+			// A loop has the name of its function.
+			if i >= len(g.p.funcs) { i = g.loops[i - len(g.p.funcs)].parent }
 			wm_text(names, g.p.cx.names[i])
 			n += 1
 		}
@@ -378,7 +396,8 @@ fn wm_names(g WmGen, out []byte, imports []int, defined []int) {
 // The custom section "lychee", for stack traces: the names of the source files that have
 // calls, then for each function with calls its number, how many there are, and for each its
 // distance in bytes from the one before (the first: from the start of the module), the file
-// and the line.
+// and the line. Line 0 is the call of a loop that wasm_loops.lych made a function: that frame
+// is not one of the program.
 fn wm_sites(g WmGen, out []byte, first int, starts []int) {
 	files := g.p.cx.prog.files
 	number := make([]int, len(files), -1)

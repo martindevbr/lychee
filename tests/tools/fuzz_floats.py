@@ -1,6 +1,6 @@
 """Random float programs, native against the interpreter (LYCHEE_INTERP=1).
 
-    python tests/tools/fuzz_floats.py [--seed N] [--programs N]
+    python tests/tools/fuzz_floats.py [--seed N] [--programs N] [--wasm]
 
 The interpreter runs the same intermediate form without machine registers, so a wrong
 register, a lost spill or a comparison with the operands exchanged shows as a difference.
@@ -13,6 +13,8 @@ import random
 import subprocess
 import sys
 import tempfile
+
+import wasm
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee.exe" if os.name == "nt" else "lychee")
@@ -113,6 +115,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=random.randrange(1 << 30))
     ap.add_argument("--programs", type=int, default=100)
+    ap.add_argument("--wasm", action="store_true", help="native against WebAssembly in node")
     a = ap.parse_args()
     print("seed", a.seed, flush=True)
     r = random.Random(a.seed)
@@ -123,7 +126,9 @@ def main():
             path = os.path.join(d, "p.lych")
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(src)
-            got = [subprocess.run([LYCHEE, "run", path], capture_output=True, text=True, env={**os.environ, "LYCHEE_INTERP": m}) for m in "01"]
+            got = [subprocess.run([LYCHEE, "run", path], capture_output=True, text=True, env={**os.environ, "LYCHEE_INTERP": m}) for m in ("0" if a.wasm else "01")]
+            if a.wasm:
+                got.append(wasm.result(path, os.path.join(d, "p.wasm")))
             if "E0" in got[0].stderr:
                 print(got[0].stderr[:800])
                 sys.exit("the generator wrote a program that does not compile")
@@ -133,7 +138,7 @@ def main():
                     f.write(src)
                 for x, y in zip(got[0].stdout.splitlines(), got[1].stdout.splitlines()):
                     if x != y:
-                        print("native:      ", x[:300], "\ninterpreter: ", y[:300])
+                        print("native:      ", x[:300], "\nwasm:        " if a.wasm else "\ninterpreter: ", y[:300])
                         break
                 sys.exit(f"DIFFERENT, exit codes {got[0].returncode} and {got[1].returncode}, program in {keep}")
             lines += got[0].stdout.count("\n")
