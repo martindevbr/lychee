@@ -209,6 +209,8 @@ kill(p int)                               ends it and the processes it started
 exe_path() str                            path of this program's executable
 ```
 
+To start a program directly, with its arguments as a list, use `exec` of [std/process](MODULES.md#stdprocess); it also sets environment variables, a time limit and a limit on the output. `os_name()` in the core gives `"windows"` or `"linux"`, the system the program was built for.
+
 The command line goes to the shell: `cmd.exe /d /s /c` on Windows, `/bin/sh -c` on Linux, so pipes, redirections and built-in commands work. `run` gives the command an empty standard input and collects standard output and standard error separately. The call fails only when the command cannot be started; a command that does not exist is exit code 127 on Linux (1 on Windows) with the shell's message in `err`. A process ended by a signal on Linux has code 128 plus the signal number.
 
 `start` shares this program's standard input and outputs. A started process and what it starts end when this program ends: Windows puts them in a job object, Linux in their own process group, which `exit` and `kill` end.
@@ -786,6 +788,10 @@ Building long text: collect into `buf := make([]byte, 0)` with `push`, finish wi
 ```
 read_file(path str) !str      write_file(path str, data str) !
 file_exists(path str) bool    delete_file(path str) !
+is_dir(path str) bool         false for a link to a directory     delete_dir(path str) !   an empty one
+full_path(path str) !str      with links and `..` resolved
+chmod(path str, mode int) !   permission bits on Linux (493 is rwxr-xr-x); changes nothing on Windows
+last_error() str              why the call that just failed did, in the system's words: "Permission denied (os error 13)"
 print_err(text str)           to standard error, as it is, without a line break
 ```
 

@@ -498,6 +498,38 @@ Keys of the tables live in the same tree as the keys of `db_put`, under a differ
 - A page that cannot be read or does not make sense stops the program with exit code 3 and a message naming the file (`db: damaged page 12 in app.db`). Writes report their errors through `!`.
 - No SQL, no joins, one field per index and one field per query test. Combine queries in code, or keep a field that joins the values you test.
 
+## std/process
+
+Other programs, started directly instead of through the shell. For a command line with pipes and redirections, `run` of the core is shorter.
+
+```
+exec(args []str, o Exec) !ExecResult      runs a program and waits for it
+
+struct Exec {                             every field may be left out
+	input str                             its standard input
+	env map[str]str                       variables added to its environment, or replaced
+	shared bool                           it uses this program's input and outputs; nothing is collected
+	timeout int                           milliseconds until it is stopped; 0 for no limit
+	keep int                              bytes of each output that are kept; 0 keeps all
+}
+struct ExecResult { code int, out str, err str, timed_out bool }
+```
+
+```
+r := exec(["git", "log", "-1", "--format=%s"], Exec{})?
+if r.code != 0 { fail r.err }
+vars := make(map[str]str)
+vars["PORT"] = "8080"
+code := exec(["server", "--name", "a \"b\" & c"], Exec{env: vars, shared: true})?.code
+```
+
+- `args[0]` is a path, or a name that the system looks up in `PATH`. Every other item arrives in the program as one argument, whatever characters it has; nothing is expanded.
+- `exec` fails only when the program cannot be started, with the reason of the system: `cannot run gti: No such file or directory (os error 2)`.
+- `code` is a signed 32-bit number. On Linux a program that a signal ended gives minus the number of the signal, so that it differs from every exit code.
+- At the time limit the program is stopped, with the programs it started when its outputs are collected (on Windows, always), and `timed_out` is true. What it had written by then is in `out` and `err`.
+- With `keep`, a longer output keeps its first three quarters of that many bytes and the last quarter, with the line `[... 1234 bytes left out ...]` between them. An endless program then costs no memory.
+- With `shared`, Ctrl+C reaches both programs, as with a program started from a script.
+
 ## std/web
 
 Websites on top of std/http, with the safe choice as the default and the shortest one. It imports std/http, std/crypto, std/template, std/url, std/encoding, std/fs, std/db, std/json and std/time, so their functions are available too. A complete app with accounts, sessions, uploads, static files and a database is [examples/app.lych](../examples/app.lych).

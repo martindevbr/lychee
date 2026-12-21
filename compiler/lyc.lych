@@ -18,6 +18,7 @@
 // work as in the Rust compiler.
 
 import "std/fs"
+import "std/process"
 import "load.lych"
 import "pe.lych"
 import "elf.lych"
@@ -35,12 +36,6 @@ options, right after the command:
 }
 
 // ---- where things are ----
-
-// True when this compiler runs on Windows, where its own path starts with a drive.
-fn lyc_on_windows() bool {
-	p := exe_path()
-	return len(p) > 1 && (p[1] == ':' || p[0] == '\\')
-}
 
 // The directory of the standard library, or "" for the one inside this program.
 fn lyc_std() str {
@@ -176,34 +171,6 @@ fn lyc_form(what str, path str, mode int) bool {
 
 // ---- running ----
 
-// A word of a command line for the shell of this system, which passes it on unchanged.
-fn lyc_quote(s str) str {
-	if !lyc_on_windows() { return "'${replace(s, "'", "'\\''")}'" }
-	// First as a program splits its command line: in quotes, a quote as \", and the
-	// backslashes before a quote doubled. Then every character that cmd.exe acts on gets a ^.
-	word := make([]byte, 0)
-	append(word, '"')
-	slashes := 0
-	for c in s {
-		if c == '\\' {
-			slashes += 1
-			continue
-		}
-		if c == '"' { slashes = slashes * 2 + 1 }
-		push(word, repeat("\\", slashes))
-		slashes = 0
-		append(word, c)
-	}
-	push(word, repeat("\\", slashes * 2))
-	append(word, '"')
-	out := make([]byte, 0)
-	for c in word {
-		if contains("()%!^\"<>&|", chr(c)) { append(out, '^') }
-		append(out, c)
-	}
-	return str(out)
-}
-
 // Path of a Windows file as the Linux side of WSL sees it: C:\x\y becomes /mnt/c/x/y.
 fn lyc_wsl_path(p str) str {
 	s := replace(p, "\\", "/")
@@ -212,12 +179,11 @@ fn lyc_wsl_path(p str) str {
 }
 
 fn lyc_make_executable(path str) {
-	if lyc_on_windows() { return }
-	run("chmod 755 ${lyc_quote(path)}") catch e { }
+	chmod(path, 493) catch e { }
 }
 
 fn lyc_temp_dir() str {
-	if lyc_on_windows() { return env("TEMP") or (env("TMP") or ".") }
+	if os_name() == "windows" { return env("TEMP") or (env("TMP") or ".") }
 	return env("TMPDIR") or "/tmp"
 }
 
@@ -238,7 +204,7 @@ fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) 
 		write_file(keep, str(bytes)) catch e { return 1 }
 		return 0
 	}
-	here := lyc_on_windows()
+	here := os_name() == "windows"
 	if !linux && !here {
 		lyc_error("a Windows program cannot run on this system; use `lychee build --target windows` and copy the file")
 		return 1
@@ -259,30 +225,25 @@ fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) 
 	}
 	if !written {
 		write_file(exe, data) catch e {
-			lyc_error(e)
+			lyc_error("cannot write ${exe}: ${last_error()}")
 			return 1
 		}
 	}
 	lyc_make_executable(exe)
-	line := ""
-	if linux && here {
-		line = "wsl.exe -d ${env("LYCHEE_WSL_DISTRO") or "parrot"} --exec ${lyc_quote(lyc_wsl_path(exe))}"
-	} else if here {
-		line = lyc_quote(replace(exe, "/", "\\"))
-	} else {
-		line = "exec ${lyc_quote(exe)}"
-	}
-	for a in args { line = "${line} ${lyc_quote(a)}" }
-	if loopback && env("LYCHEE_HOST") == none {
-		// Test servers listen on this machine only, so the system firewall never asks.
-		if here { line = "set LYCHEE_HOST=127.0.0.1&& ${line}" } else { line = "export LYCHEE_HOST=127.0.0.1; ${line}" }
-	}
+	line := [exe]
+	if linux && here { line = ["wsl.exe", "-d", env("LYCHEE_WSL_DISTRO") or "parrot", "--exec", lyc_wsl_path(exe)] }
+	for a in args { append(line, a) }
+	vars := make(map[str]str)
+	// Test servers listen on this machine only, so the system firewall never asks.
+	if loopback && env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
 	code := 1
-	p := start(line) catch e {
+	r := exec(line, Exec{env: vars, shared: true}) catch e {
 		lyc_error(e)
-		-1
+		ExecResult{code: 1}
 	}
-	if p != -1 { code = wait_proc(p) }
+	code = r.code
+	// A program that a signal ended has no exit code of its own.
+	if !here && code < 0 { code = 1 }
 	delete_file(exe) catch e { }
 	return code
 }
@@ -300,7 +261,7 @@ struct LycArgs {
 // Options stand right after the command: after the file, a word belongs to the program run.
 fn lyc_args() LycArgs {
 	all := args()
-	o := LycArgs{linux: !lyc_on_windows()}
+	o := LycArgs{linux: os_name() == "linux"}
 	if len(all) == 0 { return o }
 	o.cmd = all[0]
 	k := 1
@@ -351,7 +312,7 @@ fn lyc_build(o LycArgs, mode int) int {
 	}
 	if bytes := lyc_compile(path, mode) {
 		write_file(out, str(bytes)) catch e {
-			lyc_error(e)
+			lyc_error("cannot write ${out}: ${last_error()}")
 			return 1
 		}
 		if o.linux { lyc_make_executable(out) }

@@ -2883,9 +2883,25 @@ fn run_input(cmd str, input str) !RunResult {
 	flush()
 	out := make([]byte, 0)
 	err := make([]byte, 0)
-	code := __os_run(cmd, input, out, err)
-	if code == -1 { fail "cannot run ${cmd}" }
-	return RunResult{code: code, out: __as_str(out), err: __as_str(err)}
+	st := [0, 0, 0]
+	code := __os_run(__os_shell(cmd), [], input, out, err, 0, 0, false, st)
+	if st[2] != 0 { fail "cannot run ${cmd}" }
+	return RunResult{code: __os_shell_code(code), out: __as_str(out), err: __as_str(err)}
+}
+
+// Shortens a buffer of more than `most` bytes to `keep`: the first three quarters of them and
+// the last. Returns how many it took out of the middle.
+fn __cut(buf []byte, keep int, most int) int {
+	b := __addr(buf)
+	n := __ld(b)
+	if n <= most { return 0 }
+	p := __ld(b + 16)
+	tail := keep / 4
+	__copy(p + keep - tail, p + n - tail, tail)
+	// The bytes after the end stay zero.
+	__fill(p + keep, n - keep, 0)
+	__st(b, keep)
+	return n - keep
 }
 
 // Starts a command line through the shell without waiting. It shares this program's input
@@ -2910,6 +2926,11 @@ fn kill(p int) {
 // Path of the executable file of this program.
 fn exe_path() str {
 	return __os_exe()
+}
+
+// The system this program was built for: "windows" or "linux".
+fn os_name() str {
+	return __os_name()
 }
 
 // ---- threads and channels ----

@@ -123,6 +123,7 @@ args() []str   read_line() ?str   env(name) ?str   time_ms()   unix_time()   sle
 stopping() bool    true after Ctrl+C or SIGTERM; the first call takes them over, so the program ends itself
 run(cmd) !RunResult    run_input(cmd, stdin) !RunResult    via the shell; r.code r.out r.err
 start(cmd) !int   wait_proc(p) int   kill(p)   exe_path() str    started processes end with the program
+import "std/process": exec(["prog", "arg"], Exec{timeout: 5000})!    without the shell; r.code r.out r.err
 embed("file.txt") str    contents of a file, read when the program is compiled; relative to the source file
 ```
 
@@ -146,7 +147,7 @@ Return results through a channel passed in `x` (put several values in a struct).
 
 `m[k]` stops the program when the key is missing; use `m[k] or default`. Indexing out of range, dividing by zero, int overflow, a failed `assert` and a stack overflow also stop it (exit code 2), printing the line and the calls that led there. An error that `main() !` does not handle prints the same way (exit code 1).
 
-`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `move_file(from, to) !`, `list_dir(path) ![]str`, `make_dir(path) !`, `print_err(text)` (standard error).
+`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `move_file(from, to) !`, `list_dir(path) ![]str`, `make_dir(path) !`, `is_dir(path) bool`, `print_err(text)` (standard error).
 
 `import "std/json"`:
 
