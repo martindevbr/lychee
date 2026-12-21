@@ -1,12 +1,13 @@
-// Tests of the lowering written in Lychee. Run from the repository root:
+// Tests of the lowering, the optimizer and the register allocator written in Lychee. Run from
+// the repository root:
 //   lychee test compiler/ir_tests.lych
-// tests/ir/*.ir is what the Rust compiler gives for the functions of tests/ir/*.lych, recorded
-// by `python tests/tools/compare_ir.py --record`. That script without an argument compares
-// every function of every program of the repository.
+// tests/ir/*.ir and *.opt are what the Rust compiler gives for the functions of
+// tests/ir/*.lych, recorded by `python tests/tools/compare_ir.py --record`. That script
+// without an argument compares every function of every program of the repository.
 
 import "std/fs"
 import "load.lych"
-import "lower.lych"
+import "back.lych"
 
 // Lowers a program, or stops the test with its diagnostics.
 fn irt_lower(r PxLoaded) !LwCx {
@@ -40,29 +41,55 @@ fn irt_text(f IrFunc, names []str) str {
 	return str(out)
 }
 
-test "the functions of tests/ir lower as in the Rust compiler" {
+// The functions of a program by their first line, which has the name and the parameters:
+// lowered, or optimized with the homes of the registers.
+fn irt_program(path str, optimize bool) !map[str]str {
+	cx := irt_lower(px_load(path, LD_BUILD, "std"))?
+	funcs := lw_program(cx)
+	homes := make([]?RaAlloc, len(funcs))
+	if optimize {
+		p := bk_optimize(cx, funcs, false)
+		funcs = p.funcs
+		homes = bk_allocate(p)
+	}
+	got := make(map[str]str)
+	for i, of in funcs {
+		if f := of {
+			text := irt_text(f, cx.names)
+			if a := homes[i] { text = "${text}\n${bk_homes(a)}" }
+			got[text[..find(text, "\n")]] = trim(text)
+		}
+	}
+	return got
+}
+
+// Compares the programs of tests/ir with the recorded files that end in `ext`.
+fn irt_compare(ext str) ! {
 	cases := 0
 	for name in list_dir("tests/ir")? {
 		if !ends_with(name, ".lych") { continue }
 		cases += 1
-		cx := irt_lower(px_load("tests/ir/${name}", LD_BUILD, "std"))?
-		// by the first line, which has the name and the parameters
-		got := make(map[str]str)
-		for f in lw_program(cx) {
-			text := irt_text(f, cx.names)
-			got[text[..find(text, "\n")]] = trim(text)
-		}
-		want := read_file("tests/ir/${name[..len(name) - 5]}.ir")?
-		texts := split(replace(want, "\r\n", "\n"), "\n\n")
-		assert len(texts) >= 7
-		for text in texts {
-			if text == "" { continue }
+		got := irt_program("tests/ir/${name}", ext == ".opt")?
+		want := read_file("tests/ir/${name[..len(name) - 5]}${ext}")?
+		texts := split(replace("\n${want}", "\r\n", "\n"), "\nfn ")
+		assert len(texts) >= 5
+		for k, rest in texts {
+			if k == 0 { continue }
+			text := trim("fn ${rest}")
 			mine := got[text[..find(text, "\n")]] or "missing"
-			if mine != trim(text) { println("${name}\n--- want\n${text}\n--- got\n${mine}") }
-			assert mine == trim(text)
+			if mine != text { println("${name}\n--- want\n${text}\n--- got\n${mine}") }
+			assert mine == text
 		}
 	}
 	assert cases >= 3
+}
+
+test "the functions of tests/ir lower as in the Rust compiler" {
+	irt_compare(".ir")?
+}
+
+test "the functions of tests/ir are optimized and get homes as in the Rust compiler" {
+	irt_compare(".opt")?
 }
 
 fn irt_source(src str) !IrFunc {
@@ -79,7 +106,9 @@ test "a constant that looks like a register is put together" {
 	i := f.blocks[0].insts[0]
 	assert i.op == IR_BIN && i.sub == IB_ADD
 	assert !ir_is_reg(i.a) && !ir_is_reg(i.b)
-	assert i.a + i.b == (IR_TAG << 32) + 7
+	// The number comes from a list, so that it is not a constant of this program either.
+	seven := [7]
+	assert i.a + i.b == ir_reg(seven[0])
 	g := irt_source("fn f() float { return -0.0 }\nfn main() { println(f()) }\n")?
 	assert g.blocks[0].insts[0].a == 1 << 63
 }
@@ -99,8 +128,9 @@ test "conditions" {
 }
 
 test "what instructions read, write and reach" {
-	v := ir_reg(3)
-	w := ir_reg(0)
+	regs := [3, 0]
+	v := ir_reg(regs[0])
+	w := ir_reg(regs[1])
 	uses := make([]int, 0)
 	ir_uses(IrInst{op: IR_STORE, d: -1, a: v, b: 5, c: w, x: 1}, uses)
 	ir_uses(IrInst{op: IR_CALL, d: 1, a: w, x: -1, y: 2, args: [v, 9]}, uses)
@@ -116,6 +146,62 @@ test "what instructions read, write and reach" {
 	assert ir_pure(IrInst{op: IR_BIN, sub: IB_ADD, d: 1})
 	assert !ir_pure(IrInst{op: IR_BIN, sub: IB_ADDO, d: 1})
 	assert !ir_pure(IrInst{op: IR_RELEASE, d: -1})
+}
+
+// a / b rounded toward zero, by the sequence that op_strength writes for `m`.
+fn irt_by_magic(a int, m OpMagic) int {
+	q := op_mulh(a, m.m)
+	if m.m < 0 { q = wrapping_add(q, a) }
+	q = q >> m.s
+	return q + op_shr(q, 63)
+}
+
+test "arithmetic on constants" {
+	big := 9223372036854775807
+	small := 1 << 63
+	assert op_mulh(big, big) == 4611686018427387903
+	assert op_mulh(small, small) == 1 << 62
+	assert op_mulh(small, big) == -4611686018427387904
+	assert op_mulh(-1, 1) == -1 && op_mulh(-1, -1) == 0
+	assert op_mul_over(big, 2) && op_mul_over(small, -1) && !op_mul_over(1 << 31, 1 << 31)
+	assert op_mul_over(1 << 32, 1 << 31) && !op_mul_over(-(1 << 32), 1 << 31)
+	assert op_eval(IB_ROL32, 0, 0x180000001, 1) == 3
+	assert op_eval(IB_ROL32, 0, 0x87654321, 32) == 0x87654321
+	assert op_eval(IB_DIV, 0, small, -1) == small && op_eval(IB_REM, 0, small, -1) == 0
+	assert op_eval(IB_SHR, 0, -1, 60) == 15 && op_eval(IB_SAR, 0, -16, 66) == -4
+	// Not computed: overflow, division by zero, floats, and what looks like a register.
+	for op in [IB_ADDO, IB_MULO] { assert ir_is_reg(op_eval(op, 0, big, 2)) }
+	assert ir_is_reg(op_eval(IB_SUBO, 0, small, 1)) && ir_is_reg(op_eval(IB_DIV, 0, 1, 0))
+	assert ir_is_reg(op_eval(IB_FADD, 0, 1, 2)) && ir_is_reg(op_eval(IB_SHL, 0, IR_TAG, 32))
+	for k in 0..64 { assert op_ctz(1 << k) == k && op_ctz(-1 << k) == k }
+	for d in [3, 5, 7, 10, 11, 12, 25, 100, 625, 1000, 3600, 86400, 1000000007, big, big / 3] {
+		m := op_magic(d)
+		x := 0x1234567812345678
+		for k in 0..300 {
+			x = x ^ (x << 13)
+			x = x ^ op_shr(x, 7)
+			x = x ^ (x << 17)
+			for a in [x, x >> 20, x >> 40, k, -k, wrapping_mul(k, d), big - k, small + k] { assert irt_by_magic(a, m) == a / d }
+		}
+	}
+}
+
+test "passes can be turned off by name" {
+	o := op_opts("rc, ranges")
+	assert !o.rc && !o.ranges && o.dce && o.inline
+	assert op_opts("") == op_all(true) && op_opts("0") == op_all(false)
+}
+
+test "the whole back end leaves no objects" {
+	before := live_objects()
+	for linux in [false, true] {
+		mode := LD_BUILD
+		if linux { mode += LD_LINUX }
+		cx := irt_lower(px_load("tests/ir/calls.lych", mode, "std"))?
+		p := bk_optimize(cx, lw_program(cx), linux)
+		assert len(bk_text(p, bk_allocate(p))) > 10000
+	}
+	assert live_objects() == before
 }
 
 test "lowering a large file frees its memory" {

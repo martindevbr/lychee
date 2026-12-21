@@ -1,30 +1,47 @@
-"""Compares the lowered form of the compiler in Lychee with that of the compiler in Rust.
+"""Compares the back end of the compiler in Lychee with that of the compiler in Rust.
 
 Builds compiler/lyc.lych with target/release/lychee, then, for every program given, compares
-`lyc ir file` with what `LYCHEE_IR='*' LYCHEE_IR_ONLY=lowered lychee build file` prints before
-any optimization, function by function and byte by byte. Run after `cargo build --release`:
+function by function and byte by byte:
+
+    lyc ir file       with  LYCHEE_IR='*' LYCHEE_IR_ONLY=lowered lychee build file
+    lyc homes file    with  LYCHEE_IR='*' LYCHEE_IR_ONLY=homes lychee build file
+
+that is, the lowered form, and the optimized form with the home of every register. Run after
+`cargo build --release`:
 
     python tests/tools/compare_ir.py                 examples, docs/bench, tests, compiler
     python tests/tools/compare_ir.py a.lych b.lych   these files only
-    python tests/tools/compare_ir.py --record        writes tests/ir/*.ir, what the Rust compiler
-                                                     gives for tests/ir/*.lych, which
+    python tests/tools/compare_ir.py --fuzz 20       that many rounds of random programs from the
+                                                     generators of fuzz_loops, fuzz_floats,
+                                                     fuzz_refs and difftest (--seed N)
+    python tests/tools/compare_ir.py --record        writes tests/ir/*.ir and *.opt, what the Rust
+                                                     compiler gives for tests/ir/*.lych, which
                                                      compiler/ir_tests.lych compares without Python
-    options: -k keeps the built lyc in target/lyc-ir.exe instead of building it again
-             -v shows the first differing line of every function, not of the first three
+    options: -k               keeps the built lyc in target/lyc-ir.exe instead of building it again
+             -v               shows the first differing line of every function, not of three
+             --target linux   programs for Linux
+             --opt LIST       with LYCHEE_OPT=LIST; `--opt each` turns each pass off in turn
+             --only ir|homes  one of the two comparisons
 
 A file with `fn main` is compared as a program, and one with `test` blocks as its test
-program as well (`lyc ir-test`, `lychee test`).
+program as well (`lyc ... --test`, `lychee test`).
 """
+import argparse
+import concurrent.futures
 import glob
 import os
+import random
 import re
 import subprocess
 import sys
+import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
 LYC = os.path.join(ROOT, "target", "lyc-ir" + EXE)
+PASSES = ["", "0", "consts", "copies", "dce", "rc", "inline", "strength", "addr", "peep", "ranges", "reuse", "borrow", "consts,copies", "reuse,ranges"]
+STAGES = {"ir": "lowered", "homes": "homes"}
 
 
 def run(cmd, **env):
@@ -32,10 +49,17 @@ def run(cmd, **env):
     return r.returncode, r.stdout.replace(b"\r\n", b"\n"), r.stderr.replace(b"\r\n", b"\n")
 
 
+def rust(path, tests, stage, target="windows", opt=""):
+    cmd = [LYCHEE, "test" if tests else "build", "--target", target, path]
+    if not tests:
+        cmd += ["-o", os.path.join(tempfile.gettempdir(), "compare_ir_unused" + EXE)]
+    return run(cmd, LYCHEE_IR="*", LYCHEE_IR_ONLY=STAGES[stage], LYCHEE_OPT=opt)[2]
+
+
 def functions(text):
-    """The dumps in order, as (name, text)."""
+    """The dumps in order, as (name, text); the homes belong to the function before them."""
     out = []
-    for part in text.split(b"; lowered\n")[1:]:
+    for part in re.split(rb"^; (?:lowered|optimized)\n", text, flags=re.M)[1:]:
         m = re.match(rb"fn (.*)\(", part.split(b"\n", 1)[0])
         out.append((m.group(1).decode() if m else "?", part))
     return out
@@ -47,29 +71,27 @@ def first_difference(a, b):
         x = la[i] if i < len(la) else b"(end)"
         y = lb[i] if i < len(lb) else b"(end)"
         if x != y:
-            return i + 1, x.decode("utf-8", "replace"), y.decode("utf-8", "replace")
+            return i + 1, x.decode("utf-8", "replace")[:300], y.decode("utf-8", "replace")[:300]
     return 0, "", ""
 
 
-def compare(path, tests, verbose):
-    """Returns (identical, total), or None when the two compilers agree that it does not compile."""
-    label = path + (" (tests)" if tests else "")
-    code, _, err = run([LYCHEE, "test" if tests else "build", path] + ([] if tests else ["-o", os.path.join(ROOT, "target", "unused" + EXE)]), LYCHEE_IR="*", LYCHEE_IR_ONLY="lowered")
+def compare(path, tests, stage, target, opt, verbose):
+    """Returns (identical, total, what to print)."""
+    label = "%s%s %s" % (path, " (tests)" if tests else "", stage)
+    err = rust(path, tests, stage, target, opt)
     want = functions(err)
-    code2, out, err2 = run([LYC, "ir-test" if tests else "ir", path])
+    code2, out, err2 = run([LYC, stage, "--target", target] + (["--test"] if tests else []) + [path], LYCHEE_OPT=opt)
     got = functions(out)
     if not want and not got:
-        same = err.strip() == err2.strip()
-        print("%-44s no program%s" % (label, "" if same else ", with different errors:\n%s\n%s" % (err.decode(), err2.decode())))
-        return (0, 0) if same else (0, 1)
+        if err.strip() == err2.strip():
+            return 0, 0, "%-52s no program" % label
+        return 0, 1, "%-52s no program, with different errors:\n%s\n%s" % (label, err.decode(), err2.decode())
     if code2 != 0:
-        print("%-44s lyc failed (%d): %s" % (label, code2, err2.decode("utf-8", "replace")[:2000]))
-        return 0, len(want)
+        return 0, len(want), "%-52s lyc failed (%d): %s" % (label, code2, err2.decode("utf-8", "replace")[:2000])
     if out == err:
-        print("%-44s %5d / %d identical" % (label, len(want), len(want)))
-        return len(want), len(want)
+        return len(want), len(want), "%-52s %5d / %d identical" % (label, len(want), len(want))
     names, theirs = [n for n, _ in want], dict(got)
-    same, shown = 0, 0
+    same, shown, lines = 0, 0, []
     for name, text in want:
         if theirs.get(name) == text:
             same += 1
@@ -77,17 +99,17 @@ def compare(path, tests, verbose):
         if shown < 3 or verbose:
             shown += 1
             if name not in theirs:
-                print("  %s: missing in lyc" % name)
+                lines.append("  %s: missing in lyc" % name)
             else:
-                print("  %s: line %d\n    rust: %s\n    lyc:  %s" % ((name,) + first_difference(text, theirs[name])))
+                lines.append("  %s: line %d\n    rust: %s\n    lyc:  %s" % ((name,) + first_difference(text, theirs[name])))
     extra = [n for n, _ in got if n not in names]
     if extra:
-        print("  only in lyc: %s" % ", ".join(extra[:10]))
+        lines.append("  only in lyc: %s" % ", ".join(extra[:10]))
     elif same == len(want):
-        print("  the functions are equal but their order is not")
+        lines.append("  the functions are equal but their order is not")
         same -= 1
-    print("%-44s %5d / %d identical" % (label, same, len(want)))
-    return same, len(want)
+    lines.append("%-52s %5d / %d identical" % (label, same, len(want)))
+    return same, len(want), "\n".join(lines)
 
 
 def renumber(text):
@@ -107,38 +129,104 @@ def record():
         path = path.replace("\\", "/")
         source = open(os.path.join(ROOT, path), encoding="utf-8").read()
         own = set(re.findall(r"^fn (\w+)", source, re.M))
-        _, _, err = run([LYCHEE, "build", path], LYCHEE_IR="*", LYCHEE_IR_ONLY="lowered")
-        out = [renumber(text.decode("utf-8")) for name, text in functions(err) if name.split("[")[0] in own or name.startswith("__lambda")]
-        with open(os.path.join(ROOT, path[:-5] + ".ir"), "w", encoding="utf-8", newline="\n") as f:
-            f.write("".join(out))
-        print("%s: %d functions" % (path[:-5] + ".ir", len(out)))
+        for stage, ext in [("ir", ".ir"), ("homes", ".opt")]:
+            out = [renumber(text.decode("utf-8")) for name, text in functions(rust(path, False, stage)) if name.split("[")[0] in own or name.startswith("__lambda")]
+            with open(os.path.join(ROOT, path[:-5] + ext), "w", encoding="utf-8", newline="\n") as f:
+                f.write("".join(out))
+            print("%s: %d functions" % (path[:-5] + ext, len(out)))
+
+
+def generators():
+    """The generators of the other tools, as functions from a random source to a program and
+    whether it runs as tests."""
+
+    def load(name):
+        src = open(os.path.join(ROOT, "tests", "tools", name + ".py"), encoding="utf-8").read()
+        src = re.sub(r'^(main\(\)|if __name__ == "__main__":\n(?:    .*\n?)+)\s*\Z', "", src, flags=re.M)
+        space = {"__name__": name, "__file__": os.path.join(ROOT, "tests", "tools", name + ".py")}
+        exec(compile(src, name, "exec"), space)
+        return space
+
+    refs, loops, floats, diff = load("fuzz_refs"), load("fuzz_loops"), load("fuzz_floats"), load("difftest")
+
+    def difftest(kind):
+        return lambda r: diff["program"](diff[kind + "_cases"](r, 40), kind == "float")
+
+    return [
+        ("fuzz_refs", True, lambda r: refs["program"](r, 12)),
+        ("fuzz_loops", False, lambda r: loops["program"](r, 20)),
+        ("fuzz_floats", False, lambda r: floats["program"](r, 20)),
+        ("difftest_int", False, difftest("int")),
+        ("difftest_prog", False, difftest("prog")),
+        ("difftest_float", False, difftest("float")),
+    ]
+
+
+def jobs(files):
+    for f in files:
+        text = open(os.path.join(ROOT, f), encoding="utf-8").read()
+        if re.search(r"^fn main\(", text, re.M):
+            yield f, False
+        if re.search(r'^test "', text, re.M):
+            yield f, True
 
 
 def main():
-    args = [a for a in sys.argv[1:] if not a.startswith("-")]
-    opts = [a for a in sys.argv[1:] if a.startswith("-")]
-    if "--record" in opts:
+    ap = argparse.ArgumentParser()
+    ap.add_argument("files", nargs="*")
+    ap.add_argument("-k", action="store_true")
+    ap.add_argument("-v", action="store_true")
+    ap.add_argument("--record", action="store_true")
+    ap.add_argument("--target", default="windows")
+    ap.add_argument("--opt", default="")
+    ap.add_argument("--only", choices=list(STAGES))
+    ap.add_argument("--fuzz", type=int, default=0)
+    ap.add_argument("--seed", type=int, default=random.randrange(1 << 30))
+    a = ap.parse_args()
+    if a.record:
         return record()
-    if "-k" not in opts or not os.path.exists(LYC):
+    if not a.k or not os.path.exists(LYC):
         code, out, err = run([LYCHEE, "build", "compiler/lyc.lych", "-o", LYC])
         if code != 0:
             sys.exit((out + err).decode("utf-8", "replace"))
-    files = args
-    if not files:
-        for d in ["docs/bench", "examples", "tests", "tests/ir", "compiler"]:
-            files += sorted(p.replace("\\", "/") for p in glob.glob(d + "/*.lych", root_dir=ROOT))
+    stages = [a.only] if a.only else list(STAGES)
+    opts = PASSES if a.opt == "each" else [a.opt]
     same = total = 0
-    for f in files:
-        text = open(os.path.join(ROOT, f), encoding="utf-8").read()
-        modes = []
-        if re.search(r"^fn main\(", text, re.M):
-            modes.append(False)
-        if re.search(r'^test "', text, re.M):
-            modes.append(True)
-        for tests in modes:
-            s, t = compare(f, tests, "-v" in opts)
-            same += s
-            total += t
+    with tempfile.TemporaryDirectory() as d, concurrent.futures.ThreadPoolExecutor(max(1, (os.cpu_count() or 2) // 2)) as pool:
+        work = []
+        if a.fuzz:
+            print("seed", a.seed, flush=True)
+            r = random.Random(a.seed)
+            for k in range(a.fuzz):
+                for name, tests, make in generators():
+                    path = os.path.join(d, "%s_%d.lych" % (name, k))
+                    with open(path, "w", encoding="utf-8", newline="\n") as f:
+                        f.write(make(r))
+                    work.append((path, tests))
+        else:
+            files = a.files
+            if not files:
+                for x in ["docs/bench", "examples", "tests", "tests/ir", "compiler"]:
+                    files += sorted(p.replace("\\", "/") for p in glob.glob(x + "/*.lych", root_dir=ROOT))
+            work = list(jobs(files))
+        for opt in opts:
+            if len(opts) > 1:
+                print("LYCHEE_OPT=" + opt, flush=True)
+            before = same, total
+            # Turning passes off does not change the lowered form, but `borrow` and 0 do.
+            todo = [(p, t, s, a.target, opt, a.v) for p, t in work for s in stages]
+            for (path, tests, *_), (s, t, text) in zip(todo, pool.map(lambda x: compare(*x), todo)):
+                same += s
+                total += t
+                if s != t or (len(opts) == 1 and not a.fuzz):
+                    print(text, flush=True)
+                if s != t and a.fuzz:
+                    keep = os.path.join(ROOT, "target", "compare_ir_fail_" + os.path.basename(path))
+                    with open(path, encoding="utf-8") as i, open(keep, "w", encoding="utf-8", newline="\n") as o:
+                        o.write(i.read())
+                    print("  program kept in " + keep)
+            if len(opts) > 1:
+                print("  %d of %d functions identical" % (same - before[0], total - before[1]), flush=True)
     print("%d of %d functions identical" % (same, total))
     sys.exit(0 if same == total else 1)
 

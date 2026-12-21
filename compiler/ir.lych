@@ -14,7 +14,8 @@
 const IR_TAG = 2146805157
 
 // Instructions, and the fields of IrInst each one uses. d is the register written, or -1.
-// a, b and c are operands. A memory operand is a (base) + b (index) * x (scale) + y.
+// a, b and c are operands. A memory operand is a (base) + b (index) * x (scale) + y. Fields
+// that an instruction does not use are 0, so every register in a, b, c or args is read.
 // d = a
 const IR_MOV = 0
 // d = a sub b; sub is an IB_ operation, x the condition of IB_SET and IB_FSET, or the place
@@ -155,8 +156,10 @@ struct IrFunc {
 	nv int
 }
 
+// Register n as an operand. n >> 32 is 0; it keeps (IR_TAG << 32) from being a constant of the
+// compiler's own code, which no form with these operands can hold as it is.
 fn ir_reg(n int) int {
-	return (IR_TAG << 32) | n
+	return ((IR_TAG + (n >> 32)) << 32) | n
 }
 
 fn ir_is_reg(v int) bool {
@@ -203,27 +206,11 @@ fn ir_unchecked(op int) int {
 	return -1
 }
 
-// How many of a, b and c an instruction reads; the args of a call come on top.
-fn ir_reads(i IrInst) int {
-	op := i.op
-	if op == IR_MOV || op == IR_UN || op == IR_STOREG || op == IR_RETAIN || op == IR_RELEASE { return 1 }
-	if op == IR_BIN || op == IR_LOAD || op == IR_TRAP || op == IR_BR { return 2 }
-	if op == IR_STORE || op == IR_COPY || op == IR_FILL { return 3 }
-	if op == IR_CALL && i.x < 0 { return 1 }
-	if op == IR_RET {
-		if i.y == 1 { return 2 }
-		return i.x
-	}
-	return 0
-}
-
-// Appends every register the instruction reads to out. The value that a `ret` lacks is a
-// constant, so it needs no case of its own.
+// Appends every register the instruction reads to out.
 fn ir_uses(i IrInst, out []int) {
-	n := ir_reads(i)
-	if n > 0 && ir_is_reg(i.a) { append(out, ir_num(i.a)) }
-	if n > 1 && ir_is_reg(i.b) { append(out, ir_num(i.b)) }
-	if n > 2 && ir_is_reg(i.c) { append(out, ir_num(i.c)) }
+	if ir_is_reg(i.a) { append(out, ir_num(i.a)) }
+	if ir_is_reg(i.b) { append(out, ir_num(i.b)) }
+	if ir_is_reg(i.c) { append(out, ir_num(i.c)) }
 	if args := i.args {
 		for a in args {
 			if ir_is_reg(a) { append(out, ir_num(a)) }

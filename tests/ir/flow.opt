@@ -1,0 +1,181 @@
+fn math(v0, v1) {
+b0:
+    v4 = subo(0) v0, v1
+    v5 = mulo(0) v4, 3
+    trap if v1 Eq 0 (static 1, 0)
+    if v1 Eq -1 then b3 else b1
+b1:
+    v6 = div v5, v1
+    jmp b2
+b2:
+    v20 = mulh v6, 5270498306774157605
+    v21 = sar v20, 1
+    v22 = shr v21, 63
+    v19 = add v21, v22
+    v23 = mul v19, 7
+    v8 = sub v6, v23
+    v24 = sar v0, 63
+    v25 = shr v24, 62
+    v26 = add v0, v25
+    v9 = sar v26, 2
+    v28 = sar v0, 63
+    v29 = shr v28, 62
+    v30 = add v0, v29
+    v31 = and v30, -4
+    v10 = sub v0, v31
+    v11 = add v9, v10
+    v12 = subo(2) 0, v1
+    v13 = subo(2) v11, v12
+    v14 = shl v8, 2
+    trap if v1 Uge 64 (static 3, 4)
+    v15 = sar v13, v1
+    v16 = xor v14, v15
+    v17 = and v8, v13
+    v18 = or v16, v17
+    ret v18
+b3:  ; cold
+    v6 = subo(0) 0, v5
+    jmp b2
+}
+
+; homes: v0=r8 v1=r9 v4=rax v5=rbx v6=rsi v20=rax v21=rax v22=rcx v19=rax v23=rax v8=rax v24=rcx v25=rcx v26=rcx v9=rcx v28=rdx v29=rdx v30=rdx v31=rdx v10=rdx v11=rcx v12=rdx v13=rdx v14=rdi v15=rcx v16=rdi v17=rax v18=rax
+; stack slots: 0
+
+fn collatz(v0) {
+b0:
+    v1 = 0
+    jmp b5
+b1:  ; depth 1
+    v8 = sar v0, 63
+    v9 = shr v8, 63
+    v10 = add v0, v9
+    v11 = and v10, -2
+    v2 = sub v0, v11
+    if v2 Eq 0 then b2 else b3
+b2:  ; depth 1
+    v12 = sar v0, 63
+    v13 = shr v12, 63
+    v14 = add v0, v13
+    v0 = sar v14, 1
+    jmp b4
+b3:  ; depth 1
+    v4 = mulo(0) v0, 3
+    v0 = addo(0) v4, 1
+    jmp b4
+b4:  ; depth 1
+    v1 = add v1, 1
+    jmp b5
+b5:  ; depth 1
+    if v0 Ne 1 then b6 else b7
+b6:  ; depth 1
+    if v1 Lt 1000 then b1 else b7
+b7:
+    ret v1
+}
+
+; homes: v0=rcx v1=rax v8=rdx v9=rdx v10=rdx v11=rdx v2=rdx v12=rdx v13=rdx v14=rdx v4=rdx
+; stack slots: 0
+
+fn floats(v0, v1) {
+b0:
+    v3 = fmul v0, 4612811918334230528
+    v4 = i2f v1
+    v5 = fdiv v4, v0
+    v6 = fsub v3, v5
+    v7 = fset(lt) v6, 0
+    if v7 Ne 0 then b2 else b1
+b1:
+    v8 = fset(ne) v6, 4562254508917369340
+    if v8 Ne 0 then b3 else b2
+b2:
+    v9 = fneg v6
+    ret v9
+b3:
+    v10 = sqrt v6
+    v11 = f2i v6
+    if v11 Eq -9223372036854775808 then b4 else b5
+b4:
+    trap if v6 Ne -4332462841530417152 (static 0, 1)
+    jmp b5
+b5:
+    v12 = i2f v11
+    v13 = fadd v10, v12
+    ret v13
+}
+
+; homes: v1=rdx v0=xmm2 v3=xmm3 v4=xmm4 v5=xmm4 v6=xmm3 v7=rax v8=rax v9=xmm2 v10=xmm2 v11=rax v12=xmm3 v13=xmm2
+; stack slots: 0
+
+fn main() {
+b0:
+    v1 = call __itoa(3)
+    v2 = static 0
+    v3 = call __concat(v1, v2)
+    release? v1
+    v4 = call math(9, 2)
+    v5 = call __itoa(v4)
+    v6 = call __concat(v3, v5)
+    release? v3
+    release? v5
+    v7 = static 0
+    v8 = call __concat(v6, v7)
+    release? v6
+    v10 = call __itoa(-1)
+    v11 = call __concat(v8, v10)
+    release? v8
+    release? v10
+    v12 = static 0
+    v13 = call __concat(v11, v12)
+    release? v11
+    v14 = call collatz(27)
+    v15 = call __itoa(v14)
+    v16 = call __concat(v13, v15)
+    release? v13
+    release? v15
+    v17 = static 0
+    v18 = call __concat(v16, v17)
+    release? v16
+    v32 = 0
+    v33 = 0
+    jmp b8
+b1:  ; depth 1
+    v35 = v33
+    jmp b6
+b2:  ; depth 2
+    if v35 Eq 3 then b5 else b3
+b3:  ; depth 2
+    v37 = mulo(1) v33, v35
+    if v37 Gt 50 then b7 else b4
+b4:  ; depth 2
+    v32 = addo(2) v32, v35
+    jmp b5
+b5:  ; depth 2
+    v35 = add v35, 1
+    jmp b6
+b6:  ; depth 2
+    if v35 Lt 6 then b2 else b7
+b7:  ; depth 1
+    v33 = add v33, 1
+    jmp b8
+b8:  ; depth 1
+    if v33 Lt 6 then b1 else b9
+b9:
+    v20 = call __itoa(v32)
+    v21 = call __concat(v18, v20)
+    release? v18
+    release? v20
+    v22 = static 0
+    v23 = call __concat(v21, v22)
+    release? v21
+    v24 = call floats(4609434218613702656, 3)
+    v25 = call __ftoa(v24)
+    v26 = call __concat(v23, v25)
+    release? v23
+    release? v25
+    call __println(v26)
+    ret
+}
+
+; homes: v1=rbx v2=rdx v3=rsi v4=rax v5=rbx v6=rdi v7=rdx v8=rbx v10=rsi v11=rdi v12=rdx v13=rbx v14=rax v15=rsi v16=rdi v17=rdx v18=rbx v32=rcx v33=rax v35=rdx v37=r8 v20=rsi v21=rdi v22=rdx v23=rbx v24=rax v25=rsi v26=rax
+; stack slots: 0
+

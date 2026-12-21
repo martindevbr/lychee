@@ -1,0 +1,117 @@
+// From the lowered program to the homes of its registers: the part of `generate` in
+// src/x64.rs that comes before machine code.
+
+import "lower.lych"
+import "opt.lych"
+import "regalloc.lych"
+
+struct BkProg {
+	cx LwCx
+	linux bool
+	// per function of the program: its form, or none for one that is not lowered (not
+	// reached, or extern) or whose machine code the compiler supplies
+	funcs []?IrFunc
+	// functions that are still reached after inlining
+	keep []bool
+}
+
+// The functions whose machine code the compiler supplies: their Lychee body is a placeholder.
+fn bk_is_stub(name str, linux bool) bool {
+	if !starts_with(name, "__") { return false }
+	// A generic stub has the same code for every instance.
+	at := find(name, "[")
+	if at >= 0 { name = name[..at] }
+	if contains(["__setgb", "__gsize", "__xchg", "__cas", "__xadd", "__pause", "__guard", "__unwind", "__sp", "__pc", "__code_start", "__trace_table", "__stop_word", "__cpu_crypto", "__aes_ctr_hw", "__ghash_hw", "__sha256_hw", "__chacha_hw", "__poly_hw"], name) { return true }
+	if linux { return contains(["__sigreturn", "__clone", "__exit_thread"], name) }
+	return contains(["__stack_limit", "__set_stack_limit"], name)
+}
+
+// Optimizes the functions of a lowered program (`lw_program`) in place.
+fn bk_optimize(cx LwCx, lowered []?IrFunc, linux bool) BkProg {
+	p := BkProg{cx: cx, linux: linux, funcs: lowered, keep: []}
+	for i, f in cx.prog.funcs {
+		if bk_is_stub(f.name, linux) { p.funcs[i] = none }
+	}
+	entry := cx.index["__entry"]
+	main := cx.index["main"] or -1
+	// A `main` used as a value can be called from anywhere.
+	if main >= 0 && !has(cx.statics.funcs, main) { op_exit_releases(p.funcs, entry, main) }
+	op_run(p.funcs, op_opts(env("LYCHEE_OPT") or ""))
+	p.keep = bk_reached(p, entry)
+	return p
+}
+
+// Inlining leaves some functions without callers: marks the ones that are still reached.
+fn bk_reached(p BkProg, entry int) []bool {
+	cx := p.cx
+	keep := make([]bool, len(p.funcs))
+	work := [entry]
+	if has(cx.index, "__setgb") { append(work, cx.index["__setgb"]) }
+	trap := cx.index["__trap"]
+	free := cx.index["__free"]
+	note := -1
+	if (env("LYCHEE_OVF") or "") == "log" { note = cx.index["__ovf_note"] or -1 }
+	while len(work) > 0 {
+		n := work[len(work) - 1]
+		remove(work, len(work) - 1)
+		if keep[n] { continue }
+		keep[n] = true
+		if f := p.funcs[n] {
+			for b in f.blocks {
+				for i in b.insts {
+					op := i.op
+					to := -1
+					if op == IR_CALL || op == IR_FNADDR {
+						to = i.x
+					} else if op == IR_STATIC {
+						if cx.statics.kinds[i.x] == LS_FUNC { to = cx.statics.nums[i.x] }
+					} else if op == IR_TRAP {
+						to = trap
+					} else if op == IR_RELEASE {
+						to = free
+					} else if op_checked(i) {
+						to = trap
+						if note >= 0 && !keep[note] { append(work, note) }
+					}
+					if to >= 0 && !keep[to] { append(work, to) }
+				}
+			}
+		}
+	}
+	return keep
+}
+
+// The homes of the registers of every function that is kept; none for the others.
+fn bk_allocate(p BkProg) []?RaAlloc {
+	out := make([]?RaAlloc, len(p.funcs))
+	for i, of in p.funcs {
+		if f := of {
+			if p.keep[i] { out[i] = ra_allocate(f) }
+		}
+	}
+	return out
+}
+
+fn bk_homes(a RaAlloc) str {
+	parts := make([]str, 0)
+	for v in a.order { append(parts, "v${v}=${ra_home(a.loc[v])}") }
+	return "; homes: ${join(parts, " ")}\n; stack slots: ${a.nslots}\n"
+}
+
+// The functions that are kept, as `LYCHEE_IR='*'` prints them.
+fn bk_text(p BkProg, homes []?RaAlloc) str {
+	out := make([]byte, 0)
+	for i, of in p.funcs {
+		if f := of {
+			if !p.keep[i] { continue }
+			push(out, "; optimized\n")
+			ir_dump(f, p.cx.names, out)
+			push(out, "\n")
+			if a := homes[i] {
+				push(out, bk_homes(a))
+				push(out, "\n")
+			}
+		}
+	}
+	return str(out)
+}

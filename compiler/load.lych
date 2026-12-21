@@ -2,7 +2,8 @@
 // system layer and every import, and combines them into one program with the generated
 // entry function. Standard modules are read from the repository's std/ directory.
 //
-// The files of a program, in order: std/prelude, std/os_windows, the main file, then
+// The files of a program, in order: std/prelude, std/os_windows (std/os_linux for
+// Linux), the main file, then
 // each import when first met (an import is loaded before the rest of the importing
 // file), and last "<entry>". The standard files and the entry are trusted: they may use
 // the `__` intrinsics and globals.
@@ -14,6 +15,8 @@ import "check.lych"
 const LD_BUILD = 0
 const LD_TEST = 1
 const LD_CHECK = 2
+// added to a mode: the program is for Linux
+const LD_LINUX = 4
 
 struct PxLoader {
 	prog PxProgram
@@ -25,6 +28,7 @@ struct PxLoader {
 	core map[str]bool
 	// directory of the standard library files
 	std_dir str
+	linux bool
 	diags []PxDiag
 	// per file: its imports of user files
 	links [][]PxLink
@@ -233,7 +237,10 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 		if !contains(l.seen, key) {
 			append(l.seen, key)
 			file := key[4..]
-			if key == "std/tls" { file = "tls_windows" }
+			if key == "std/tls" {
+				file = "tls_windows"
+				if l.linux { file = "tls_linux" }
+			}
 			src := read_file("${l.std_dir}/${file}.lych") catch e {
 				ld_diag(l, from, pos, "E002", "cannot read the standard module '${key}' from ${l.std_dir}", "run from the repository root")
 				return -2
@@ -642,10 +649,12 @@ fn ld_entry_main(l PxLoader, mode int) str {
 }
 
 // The loader with the prelude and the operating system layer added.
-fn ld_start(std_dir str) PxLoader {
+fn ld_start(std_dir str, mode int) PxLoader {
 	prog := PxProgram{funcs: make([]PxPFunc, 0), structs: make([]PxPStruct, 0), enums: make([]PxPEnum, 0), const_names: make([]str, 0), const_vals: make([]PxExpr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]PxType, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]PxParsed, 0), scopes: make([]PxScope, 0), exports: make([]map[str][]str, 0), homes: make(map[str][]PxHome)}
-	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, diags: make([]PxDiag, 0), links: make([][]PxLink, 0), user_ids: make(map[str]int), pkg: PxPkg{req_paths: make([]str, 0), req_versions: make([]str, 0), lock_paths: make([]str, 0), lock_versions: make([]str, 0), lock_commits: make([]str, 0), lock_hashes: make([]str, 0), verified: make([]str, 0)}}
-	for name in ["prelude", "os_windows"] {
+	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, linux: mode & LD_LINUX != 0, diags: make([]PxDiag, 0), links: make([][]PxLink, 0), user_ids: make(map[str]int), pkg: PxPkg{req_paths: make([]str, 0), req_versions: make([]str, 0), lock_paths: make([]str, 0), lock_versions: make([]str, 0), lock_commits: make([]str, 0), lock_hashes: make([]str, 0), verified: make([]str, 0)}}
+	layer := "os_windows"
+	if l.linux { layer = "os_linux" }
+	for name in ["prelude", layer] {
 		src := read_file("${std_dir}/${name}.lych") catch e {
 			ld_diag(l, "std/${name}", px_pos(1, 1), "E002", "cannot read ${std_dir}/${name}.lych", "run from the repository root")
 			return l
@@ -658,7 +667,7 @@ fn ld_start(std_dir str) PxLoader {
 // Loads a program for checking or building. std_dir is the directory of the standard
 // library sources, normally "std" from the repository root.
 fn px_load(path str, mode int, std_dir str) PxLoaded {
-	l := ld_start(std_dir)
+	l := ld_start(std_dir, mode)
 	prog := l.prog
 	if len(l.diags) > 0 { return PxLoaded{prog: prog, diags: l.diags} }
 	src := read_file(path) catch e {
@@ -673,7 +682,7 @@ fn px_load(path str, mode int, std_dir str) PxLoaded {
 
 // Loads a program whose main file has the given text, as px_load does.
 fn px_load_source(path str, src str, mode int, std_dir str) PxLoaded {
-	l := ld_start(std_dir)
+	l := ld_start(std_dir, mode)
 	if len(l.diags) > 0 { return PxLoaded{prog: l.prog, diags: l.diags} }
 	return ld_main(l, path, src, mode)
 }
@@ -681,7 +690,7 @@ fn px_load_source(path str, src str, mode int, std_dir str) PxLoaded {
 // Loads a program whose main file has the given text, with packages from the cache directory
 // given, as px_load_source does.
 fn px_load_source_in(path str, src str, mode int, std_dir str, cache str) PxLoaded {
-	l := ld_start(std_dir)
+	l := ld_start(std_dir, mode)
 	l.pkg.cache = cache
 	if len(l.diags) > 0 { return PxLoaded{prog: l.prog, diags: l.diags} }
 	return ld_main(l, path, src, mode)
@@ -692,7 +701,7 @@ fn ld_main(l PxLoader, path str, src str, mode int) PxLoaded {
 	l.pkg.main_dir = ld_dir(path)
 	if !ld_add(l, replace(path, "\\", "/"), src, false, ld_dir(path)) { return PxLoaded{prog: prog, diags: l.diags} }
 	ld_finish(l)
-	entry := ld_entry(l, mode)
+	entry := ld_entry(l, mode & 3)
 	if entry == "" { return PxLoaded{prog: prog, diags: l.diags} }
 	if !ld_add(l, "<entry>", entry, true, "") { return PxLoaded{prog: prog, diags: l.diags} }
 	return PxLoaded{prog: prog, diags: l.diags}

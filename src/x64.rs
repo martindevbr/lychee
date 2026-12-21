@@ -526,13 +526,16 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
         eprintln!("lower {} us", t0.elapsed().as_micros());
     }
     g.ovf_msg = cx.statics.str(b"integer overflow");
+    // LYCHEE_IR_ONLY=lowered, optimized or homes prints that much and stops: what
+    // tests/tools/compare_ir.py compares. `homes` prints the optimized form as well.
+    let only = std::env::var("LYCHEE_IR_ONLY").ok().filter(|_| dump.is_some());
+    let only = only.as_deref();
     for f in funcs.iter().flatten() {
-        if wanted(&f.name) {
+        if wanted(&f.name) && only.map_or(true, |o| o == "lowered") {
             eprintln!("; lowered\n{}", ir::dump(f, &name_of));
         }
     }
-    // LYCHEE_IR_ONLY=lowered stops here: tests/tools/compare_ir.py compares this much.
-    if dump.is_some() && std::env::var("LYCHEE_IR_ONLY").map_or(false, |v| v == "lowered") {
+    if only == Some("lowered") {
         std::process::exit(0);
     }
     // Functions whose machine code the compiler supplies: their Lychee body is a placeholder.
@@ -609,7 +612,12 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
         if wanted(&f.name) {
             eprintln!("; optimized\n{}", ir::dump(f, &name_of));
             let homes: Vec<String> = al.intervals.iter().map(|iv| format!("v{}={}", iv.v, home(al.loc[iv.v as usize]))).collect();
-            eprintln!("; homes: {}\n; stack slots: {}\n", homes.join(" "), al.nslots);
+            if only != Some("optimized") {
+                eprintln!("; homes: {}\n; stack slots: {}\n", homes.join(" "), al.nslots);
+            }
+        }
+        if only.is_some() {
+            continue;
         }
         // Loops are aligned from the start of their function, so that must be aligned as well.
         // Functions without one are left packed, which keeps small programs small.
@@ -636,6 +644,12 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
             eprintln!("; code: {}\n", hex.join(" "));
         }
         g.append(asm);
+    }
+    if only.is_some() {
+        if std::env::var("LYCHEE_TIME").is_ok() {
+            eprintln!("opt {} us, alloc {} us", (t2 - t1).as_micros(), ta.as_micros());
+        }
+        std::process::exit(0);
     }
     for (at, f) in std::mem::take(&mut g.calls) {
         let rel = g.fn_off[f] as i64 - (at as i64 + 4);
