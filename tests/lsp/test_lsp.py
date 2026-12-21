@@ -15,6 +15,7 @@ import subprocess
 import sys
 import threading
 import time
+from urllib.parse import unquote
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 HERE = os.path.join(ROOT, "tests", "lsp")
@@ -142,6 +143,8 @@ def labels(result):
 
 def main():
     exe = sys.argv[1] if len(sys.argv) > 1 else default_exe()
+    # Packages of the fixture project tests/pkgproj come from its own cache.
+    os.environ["LYCHEE_PKG"] = os.path.join(ROOT, "tests", "pkgproj", "cache")
     c = Client(exe)
     init = c.request("initialize", {"processId": None, "rootUri": uri(ROOT), "capabilities": {}})
     caps = init["capabilities"]
@@ -380,6 +383,23 @@ fn lits() int {
     check("count_parts" in comp and "_helper" in comp and "a" in comp, "plain completion: imported names, own private names and aliases")
     check("_clean" not in comp and "width" not in comp, "plain completion leaves out others' private names and names behind an alias")
     c.notify("textDocument/didClose", {"textDocument": {"uri": au}})
+
+    # A document of a project with packages; it exists only in the editor.
+    pu = uri(os.path.join(ROOT, "tests", "pkgproj", "editor.lych"))
+    pdoc = {"uri": pu}
+    ptext = 'import "example.com/acme/good" as good\n\nfn main() {\n\tprintln(good.greet("ana"))\n}\n'
+    c.notify("textDocument/didOpen", {"textDocument": {"uri": pu, "languageId": "lychee", "version": 1, "text": ptext}})
+    diags, _ = c.wait_diags(pu)
+    check(diags == [], "a package import has no diagnostics: %s" % [d["message"] for d in diags])
+    r = c.request("textDocument/hover", {"textDocument": pdoc, "position": at(ptext, "greet")})
+    check(r and "fn greet(name str) str" in r["contents"]["value"], "hover on a function of a package")
+    d = c.request("textDocument/definition", {"textDocument": pdoc, "position": at(ptext, "greet")})
+    check(d and "good@" in unquote(d["uri"]) and d["uri"].endswith("lib.lych"), "definition in a package opens its file in the cache")
+    d = c.request("textDocument/definition", {"textDocument": pdoc, "position": at(ptext, "example.com")})
+    check(d and "good@" in unquote(d["uri"]), "definition on a package import opens the package")
+    r = c.request("textDocument/hover", {"textDocument": pdoc, "position": at(ptext, "example.com")})
+    check(r and "fn greet" in r["contents"]["value"] and "_polite" not in r["contents"]["value"], "hover on a package import lists its public names")
+    c.notify("textDocument/didClose", {"textDocument": {"uri": pu}})
 
     # Editing an imported file updates the importer.
     lu = uri(lib_path)

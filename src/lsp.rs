@@ -1336,7 +1336,13 @@ impl Analysis {
             }
             Sym::Value(t) => code(&t.show()),
             Sym::Module(path) => {
-                let key = if path.starts_with("std/") { path.clone() } else { main_dir.map_or(PathBuf::from(path), |d| d.join(path)).to_string_lossy().to_string() };
+                let key = if path.starts_with("std/") {
+                    path.clone()
+                } else if crate::pkg::is_package(path) {
+                    package_file(main_dir, path)?.to_string_lossy().to_string()
+                } else {
+                    main_dir.map_or(PathBuf::from(path), |d| d.join(path)).to_string_lossy().to_string()
+                };
                 let s = crate::summary(&key).ok()?;
                 code(s.trim_end())
             }
@@ -1730,6 +1736,8 @@ impl Server {
                 if let Sym::Module(path) = &sym {
                     let target = if path.starts_with("std/") {
                         std_file(path.trim_end_matches(".lych"))
+                    } else if crate::pkg::is_package(path) {
+                        package_file(self.docs[i].path.parent(), path)
                     } else {
                         let mut f = self.docs[i].path.parent().map_or(PathBuf::from(path), |d| d.join(path));
                         if f.extension().is_none() {
@@ -2119,6 +2127,13 @@ fn renameable(an: &Analysis, sym: &Sym) -> Result<(), (i64, String)> {
         Some(_) => Err((-32602, "names of the standard library cannot be renamed".into())),
         None => Err((-32602, "the definition of this name was not found".into())),
     }
+}
+
+/// The file of a package import, for a document in `dir`.
+fn package_file(dir: Option<&Path>, path: &str) -> Option<PathBuf> {
+    let root = crate::pkg::find_root(dir?)?;
+    let project = crate::pkg::load_project(&root).ok()?;
+    crate::pkg::resolve(Some(&project), &crate::pkg::cache_dir(), path, &mut Vec::new()).ok()
 }
 
 fn std_functions() -> Vec<(&'static str, Func)> {
