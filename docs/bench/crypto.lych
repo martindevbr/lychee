@@ -4,9 +4,43 @@
 
 import "std/crypto"
 import "std/hash"
+import "std/encoding"
 
 fn rate(name str, bytes int, ms int) {
 	println("${name}: ${fmt(float(bytes) / 1048576.0 / (float(max(ms, 1)) / 1000.0), 1)} MB/s")
+}
+
+// The mean time of n runs, in microseconds.
+fn each(name str, n int, ms int) {
+	println("${name}: ${fmt(float(ms) * 1000.0 / float(n), 1)} us")
+}
+
+fn hex(s str) []byte {
+	return hex_decode(s) or []
+}
+
+// One message and its signatures, made with OpenSSL.
+fn signatures() {
+	msg := bytes("a message signed for the benchmark")
+	d := sha256(msg)
+	d3 := sha384(msg)
+	k256 := hex("04e9f0e9d8b07b30f9f737f2af5c4552a6106f93c3666a90997268321dbc14d502629746eb9988d403e310da56503b994e903249d43a47b6f193d13bd1e0cc8edc")
+	s256 := hex("3044022001bb60d85674d9ffe73e6e3563b81dddf8b0fbfd340ff5ab08d6429d47787da002207298a5a4c92e8a92d73a2b185663d703741e4c26d7fbe9b1afae39ec0a61a0cb")
+	k384 := hex("0490e134d8296d61889b493ca40f84c4f2cdf698ba2006e01b5376d2ab58603ae9673e56540b7397ce3df2f038afa32966bee0da6f6e124ded208f74cd603cc8a8da747bdfeec308013413b881cb02c8a71646fcff1ba57987528a856158abe6d3")
+	s384 := hex("3066023100c31a1d5b9938c31291e30839fab2609a0a04e2af91ce4afae0aa44b665a28a3076b27268b3af33814fff9b0b7f51cd9e023100cf56d5e0cf2bec26a87812a741172f577366f61267003da8cb12c5223ff635446c1fd98226f4238869c3ed855e7c6baf")
+	rn := hex("b64578c5e823ee54859abeed071b05b581ba55cc043a36578fe203b45d9144389f2130d30f6022c9bd0c78d9a1489813dca65896b3f62aa2ce6e8d513e98dfee6ca3cfce913aaf95b25dc251a7c12d298eaf91c6b67ba80c73e55c05862a04d24673b62ed828361cb58065d7f4ab9a6836301edbe248530a0d891c874920a2130c8d7d00c8909f14a70d4cea6aee1c08a70c671e69632a7014871474682dfc91f158ae26aba9d1b06ab90103f1ebbbfda14a87b5b730131bbd6a8848ea7a4dfa5d56e4de09344b1371a2b3ed9ee03eaaacc33449267a1cd41bb040df9717e4429d634fcc8438eea6cc6b871eac67373423bcc1c434e6472006e29a8e75e0e663")
+	rs := hex("915b7477487d4a443a3bfd66eefacb123adcb30952a4fa7ac5bf3cc8cd2e3acde9cbbb8785c7f448c19d27486fb4df4c69b6d2724e5b4861ef91b8bbe06c3d6f579cffed34f8839f4c8fed0c95af99c9aef0ecd5a2cbf0208bcb6147a8c9fd78ca46855fa91bbbabd2d4df20721c89a8c408187837fc96a0b8fb1477c698591ab7ca5b5807a4227bb38cdec606ea56a6f99158e334089e9a0cf48f03586025d194249ed2c53a6abc5c09143d422d37db9d29d141906a471ffcb364c031831685b13cd687a100d3f102446a38c77dc05628e327f305ba6eae717e4fa2823a95e48c3b98e9cbc4220d5dc71a6a16836a9fa340f4bfdd9de73cfae28b936dcecbbe")
+	e := hex("010001")
+	n := 2000
+	t0 := time_ms()
+	for i in 0..n { assert ecdsa_verify("P-256", k256, d, s256) }
+	each("ecdsa p-256 check", n, time_ms() - t0)
+	t0 = time_ms()
+	for i in 0..n { assert ecdsa_verify("P-384", k384, d3, s384) }
+	each("ecdsa p-384 check", n, time_ms() - t0)
+	t0 = time_ms()
+	for i in 0..n { assert rsa_verify(rn, e, "sha256", d, rs) }
+	each("rsa 2048 check", n, time_ms() - t0)
 }
 
 fn main() {
@@ -26,10 +60,11 @@ fn main() {
 	for i in 0..rounds { sha256(msg) }
 	rate("sha256", rounds * 16384, time_ms() - t0)
 	t0 = time_ms()
-	for i in 0..rounds / 20 { sha384(msg) }
-	rate("sha384", rounds / 20 * 16384, time_ms() - t0)
+	for i in 0..rounds { sha384(msg) }
+	rate("sha384", rounds * 16384, time_ms() - t0)
 	t0 = time_ms()
-	n := 50
+	n := 2000
 	for i in 0..n { x25519_base(random_bytes(32)) }
-	println("x25519: ${fmt(float(time_ms() - t0) / float(n), 2)} ms")
+	each("x25519", n, time_ms() - t0)
+	signatures()
 }

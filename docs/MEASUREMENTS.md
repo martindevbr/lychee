@@ -290,26 +290,32 @@ Lychee is close to the hand-written Rust client and 3 to 5 times faster than Pyt
 
 On Windows https goes through SChannel, the system's TLS, and costs what it costs any program there. On Linux it goes through the TLS 1.3 client written in Lychee, measured against `openssl s_server` on the same machine (WSL 2) with [docs/bench/tls_bench.sh](bench/tls_bench.sh). Python uses OpenSSL with its assembly code.
 
-| Linux, local server | Lychee | Python 3.13 (OpenSSL) |
-|---|---|---|
-| New connection and TLS 1.3 handshake per request, P-256 server key | 6.6 ms | 2.3 ms |
-| The same with an RSA 2048 server key | 6.6 ms | 3.4 ms |
-| 20 MB download, ChaCha20-Poly1305 | 85 to 120 MB/s | 120 to 170 MB/s |
-| 20 MB download, AES-128-GCM | 51 to 63 MB/s | 135 to 160 MB/s |
+| Linux, local server | Lychee before | Lychee | Python 3.13 (OpenSSL 3.5) |
+|---|---|---|---|
+| New connection and TLS 1.3 handshake per request, P-256 server key | 5.6 ms | 0.95 ms | 1.5 ms |
+| The same with an RSA 2048 server key | 4.5 ms | 1.4 ms | 1.9 to 3 ms |
+| The same with a P-384 server key | 9.2 ms | 1.3 ms | 2.0 ms |
+| 20 MB download, ChaCha20-Poly1305 | not measured | 220 to 270 MB/s | 360 to 470 MB/s |
+| 20 MB download, AES-128-GCM | not measured | 240 to 320 MB/s | 430 to 520 MB/s |
 
-The primitives alone, on 16 KB messages ([crypto.lych](bench/crypto.lych), [crypto.py](bench/crypto.py)), Linux (WSL 2) on a desktop with a Ryzen 5 5600GT, 21 December 2026, median of three:
+Desktop with a Ryzen 5 5600GT, 21 December 2026, median of three runs of 200 requests in turns, the server limited to X25519 (`-groups X25519`) so that both clients do the same key exchange: without that, OpenSSL 3.5 adds ML-KEM. The time is that of a whole request and includes the server's part and, for Python, its interpreter, so it does not say that the cryptography is faster than OpenSSL's: the next table does not. "Before" is the version without the work on public keys described below.
 
-| | Lychee | OpenSSL 3.5 (`openssl speed`) | OpenSSL from Python | Raw OpenSSL is faster by |
+The primitives alone ([crypto.lych](bench/crypto.lych), [crypto.py](bench/crypto.py)), the first four on 16 KB messages, same machine and day, WSL 2, median of three:
+
+| | Lychee before | Lychee | OpenSSL 3.5 (`openssl speed`) | OpenSSL from Python |
 |---|---|---|---|---|
-| ChaCha20-Poly1305 | 1,950 MB/s | 2,990 MB/s | 1,530 MB/s | 1.5 times |
-| AES-128-GCM | 3,230 MB/s | 5,440 MB/s | 2,620 MB/s | 1.7 times |
-| SHA-256 | 2,090 MB/s | 2,130 MB/s | 2,000 MB/s | level |
-| SHA-384 | 134 MB/s | not measured | 960 MB/s | 7 times (Python's figure) |
-| X25519, one key | 0.76 ms | not measured | 0.26 ms | 2.9 times (Python's figure) |
+| ChaCha20-Poly1305 | the same | 1,950 MB/s | 2,990 MB/s | 1,530 MB/s |
+| AES-128-GCM | the same | 3,230 MB/s | 5,440 MB/s | 2,620 MB/s |
+| SHA-256 | the same | 2,090 MB/s | 2,130 MB/s | 2,000 MB/s |
+| SHA-384 | 155 to 260 MB/s | 666 MB/s | 550 MB/s (busy machine) | 800 to 960 MB/s |
+| X25519, one product | 0.8 ms | 0.047 ms | 0.027 ms | 0.030 ms |
+| ECDSA P-256, one check | 1.9 ms | 0.085 ms | 0.052 ms | 0.068 ms |
+| ECDSA P-384, one check | 4.9 ms | 0.29 ms | 0.47 ms | 0.55 ms |
+| RSA 2048, one check | 0.23 ms | 0.057 ms | 0.014 ms | 0.021 ms |
 
-`openssl speed` calls the cipher in a loop with the key already set up; the Lychee and Python figures include the key setup, the additional data and a new buffer for each message. Before this work, on another machine, Lychee did 213, 96 and 159 MB/s on the first three rows.
+`openssl speed` calls the cipher in a loop with the key already set up; the Lychee and Python figures include the key setup, the additional data and a new buffer for each message. Other programs were running, so figures move by a fifth from run to run.
 
-The first three use the AES, PCLMULQDQ, SHA and AVX2 instructions through machine code made by [src/stubs/gen.py](../src/stubs/gen.py); without them, and for the last two rows, every operation is a 64-bit integer one. The TLS table above was taken before that and has not been measured again. A handshake spends most of its time checking two ECDSA signatures (about 2.5 ms each). The intrinsic `__rotl32`, added for this work, made ChaCha20 and SHA-256 about 1.5 times faster. The same programs ran 2 to 3 times slower natively on the busy Windows machine than in WSL, so the TLS numbers are from Linux.
+The ciphers and hashes use the AES, PCLMULQDQ, SHA and AVX2 instructions, and the public-key part and SHA-512 use plain 64-bit code with `mul` and `adc`, all through machine code made by [src/stubs/gen.py](../src/stubs/gen.py). A check of an ECDSA signature takes about 3,500 products of 4 or 6 limbs. The code for P-256 and X25519 is still 1.6 to 1.7 times slower than OpenSSL's, which uses the `mulx`, `adcx` and `adox` instructions of newer processors and a large table of the base point; RSA is 4 times slower, as it has no squaring of its own and sets up the modulus for every check.
 
 ## Numbers and algorithms
 

@@ -134,7 +134,7 @@ The signature checks read numbers leniently: an RSA signature may come without i
 
 `hash` is `"sha256"`, `"sha384"` or `"sha512"` and `digest` is the hash of the signed message. RSA keys are the big-endian modulus and exponent; an ECDSA key is the uncompressed point (`04`, x, y) and the signature is DER. SHA-256 itself is in std/hash. There is no signing and no key generation besides X25519.
 
-Speed, on 16 KB messages (see [Measurements](MEASUREMENTS.md#https-and-cryptography)): ChaCha20-Poly1305 about 1,950 MB/s, AES-128-GCM about 3,200 MB/s and SHA-256 about 2,000 MB/s on a processor with the AES, SHA and AVX2 instructions. Without them they run at about 150, 75 and 120 MB/s, and AES reads lookup tables, so its time can depend on the key.
+Speed, on 16 KB messages (see [Measurements](MEASUREMENTS.md#https-and-cryptography)): ChaCha20-Poly1305 about 1,950 MB/s, AES-128-GCM about 3,200 MB/s and SHA-256 about 2,000 MB/s on a processor with the AES, SHA and AVX2 instructions. Without them they run at about 150, 75 and 120 MB/s, and AES reads lookup tables, so its time can depend on the key. SHA-384 and SHA-512 run at about 670 MB/s. One X25519 product takes about 0.05 ms, an ECDSA check 0.09 ms on P-256 and 0.29 ms on P-384, and an RSA 2048 check 0.06 ms; these need no special instructions. The first ECDSA check on a curve in each thread also makes a table that is kept (about 5 KB). The signature checks take a time that depends on the numbers, which are public; they must not be used as a base for signing.
 
 ## std/x509
 
