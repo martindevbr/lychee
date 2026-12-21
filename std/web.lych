@@ -20,8 +20,8 @@ import "std/time"
 struct Web {
 	// Key that signs session cookies and CSRF tokens.
 	key []byte
-	// Set when visitors reach the site over https, also through a proxy that does TLS:
-	// cookies get Secure (the session cookie the __Host- name) and answers get HSTS.
+	// Set when visitors reach the site over https through a proxy that does TLS; with http_tls
+	// it is set by itself: cookies get Secure (the session cookie the __Host- name) and answers get HSTS.
 	https bool
 	// Directory of static files, served at their path: "public" serves public/app.css at
 	// /app.css. "" serves none.
@@ -127,6 +127,7 @@ fn web_setup() !Web {
 // the session's CSRF token (form field csrf or header X-CSRF-Token).
 fn web(req Request, w Web) Ctx {
 	if len(w.key) < 16 { __trap("web: the Web has no key; make it with web_setup()", "std/web") }
+	if req.https { w.https = true }
 	c := Ctx{req: req, web: w, method: req.method, path: req.path}
 	c.query = query_parse(req.query)
 	c.form = make(map[str]str)

@@ -11,6 +11,8 @@ struct Request {
 	// Under the paths of http_max_body: the parts of a multipart form, or one part with the
 	// body when it is neither a form, JSON nor text. body is then empty.
 	parts []Upload
+	// The request came over https (http_tls).
+	https bool
 }
 
 // An uploaded file. Its bytes are in data, or in the file at path when the request is under a
@@ -217,6 +219,7 @@ fn http_json(conn int, status int, body str) {
 
 // The client: http_get, http_post, http_fetch, http_timeout and Response.
 import "std/http_client"
+import "std/tls13"
 
 // ---- parallel server with keep-alive ----
 // http_serve answers every request with handler, on one worker thread per processor. Each
@@ -240,6 +243,10 @@ import "std/http_client"
 
 struct HttpWorker {
 	port int
+	// Connections speak TLS.
+	tls bool
+	// The port of the https server that every request is sent to, or 0 (http_to_https).
+	to_https int
 	// The shared listening socket, or -1 when each worker opens its own.
 	server int
 	// Shared word: number of workers waiting in accept (blocking mode).
@@ -302,6 +309,12 @@ struct HttpServerConn {
 	ctl int
 	// The WebSocket that takes the connection over (Response.upgrade).
 	up int
+	// The TLS side, none for plain http, and HttpWorker.to_https.
+	tls ?TlsServer
+	to_https int
+	// Blocking workers: where __http_sock shows that it waits, and whether it should.
+	slot int
+	idle bool
 }
 
 // Serves forever on port, calling handler for each request. Fails only when the port
@@ -358,8 +371,178 @@ fn __http_answer(w HttpWorker, state int, req Request) Response {
 	return j.resp or Response{status: 500}
 }
 
+// ---- https ----
+
+// Makes the servers started after it speak https: http_serve and web_serve, with everything
+// they do. cert is a PEM file with the certificate and the ones that signed it (fullchain.pem),
+// key the private key, P-256 or P-384. TLS 1.3 only. A second call adds the certificate of
+// another site, chosen by the name that the client asks for. The files are looked at every few
+// seconds, and a renewed certificate is used without a restart.
+fn http_tls(cert str, key str) ! {
+	__ts_site(cert, key) catch e { fail "http_tls: ${e}" }
+	h := HttpTls{op: __ts_op, hs: __ts_handshake}
+	p := __proc_block()
+	__st(p + 2152, __ld(__addr(h)))
+	__st(p + 2160, __ld(__addr(h) + 8))
+}
+
+// Also listens on this port, with plain http, and sends every request to the https address of
+// the next server that starts: http_to_https(80) before http_serve(443, ...).
+fn http_to_https(port int) {
+	__st(__proc_block() + 2168, port)
+}
+
+// The two ways into std/tls13. They are reached only through the process block, where http_tls
+// puts them (+2152 and +2160), so that a server without https does not carry the TLS code.
+struct HttpTls {
+	op fn(int, int, int, int, int) int
+	hs fn(TlsServer) int
+}
+
+fn __http_no_op(op int, t int, fd int, p int, n int) int { return -1 }
+fn __http_no_hs(s TlsServer) int { return -1 }
+
+fn __http_ways() HttpTls {
+	h := HttpTls{op: __http_no_op, hs: __http_no_hs}
+	p := __proc_block()
+	if __ld(p + 2152) != 0 {
+		__st(__addr(h), __ld(p + 2152))
+		__st(__addr(h) + 8, __ld(p + 2160))
+	}
+	return h
+}
+
+// An operation of __ts_op.
+fn __http_tls(op int, t int, fd int, p int, n int) int {
+	h := __http_ways()
+	return h.op(op, t, fd, p, n)
+}
+
+// Receives from the socket. A blocking worker shows the connection in its slot while it waits
+// between two requests or for the rest of an upload, so that the end of the program can close it.
+fn __http_sock(cn HttpServerConn, p int, n int) int {
+	if cn.slot == 0 || !cn.idle { return __os_recv_nb(cn.fd, p, n) }
+	__st(cn.slot, cn.fd)
+	k := __os_recv_nb(cn.fd, p, n)
+	if __cas(cn.slot, cn.fd, 0) != cn.fd {
+		// The watcher has closed this connection: wait until it is done.
+		while __ld(cn.slot) != -2 { __pause() }
+		__st(cn.slot, 0)
+		cn.fd = -1
+		return 0
+	}
+	return k
+}
+
+// Receives up to n bytes of requests to p, decrypted: their count, 0 when the client has ended,
+// -1 on failure, -2 when none are here now, -4 when the connection has something to say and
+// then ends (cn.keep is false). dry takes only what is here already, without the socket.
+fn __http_recv(cn HttpServerConn, p int, n int, dry bool) int {
+	if s := cn.tls {
+		// What a client drops into a connection that is over is not read as TLS.
+		if cn.linger > 1 { return __http_sock(cn, p, n) }
+		turns := 0
+		while true {
+			k := -2
+			if s.step < 3 {
+				h := __http_ways()
+				k = h.hs(s)
+				// The first request has its own time.
+				if k == 1 { cn.got = 0 }
+			}
+			if s.step == 3 { k = __http_tls(1, s.t, 0, p, n) }
+			if k == -1 {
+				__http_tls(5, s.t, cn.fd, 0, 0)
+				cn.keep = false
+				cn.linger = 1
+				return -4
+			}
+			if k != -2 { return k }
+			if __http_tls(4, s.t, cn.fd, 0, 0) < 0 { return -1 }
+			// A client that sends records without data does not hold an event loop.
+			turns += 1
+			if dry || (turns > 4 && __os_events()) { return -2 }
+			q := __http_tls(2, s.t, 0, 0, 0)
+			k = __http_sock(cn, q, __ld(s.t + 840) - __ld(s.t + 856))
+			if k <= 0 { return k }
+			now := time_ms()
+			cn.last = now
+			if s.step == 0 && len(s.hs) == 0 && __ld(s.t + 856) == 0 && __ldb(q) >= 'A' && __ldb(q) <= 'Z' && k <= n {
+				// Plain http on the https port: it gets a redirect.
+				__copy(p, q, k)
+				__http_tls(6, s.t, 0, 0, 0)
+				cn.tls = none
+				__http_pace(cn, k, now)
+				return k
+			}
+			__st(s.t + 856, __ld(s.t + 856) + k)
+			__http_pace(cn, k, now)
+			if cn.linger > 0 { return -4 }
+		}
+	}
+	return __http_sock(cn, p, n)
+}
+
+// Whether input waits inside the TLS side, which the poll of the socket does not know.
+fn __http_left(cn HttpServerConn) bool {
+	if s := cn.tls {
+		if s.step < 3 || cn.linger > 0 { return false }
+		if __ld(s.t + 872) > 0 { return true }
+		n := __ld(s.t + 856) - __ld(s.t + 848)
+		if n < 5 { return false }
+		b := __ld(s.t + 832) + __ld(s.t + 848)
+		return n >= 5 + __ldb(b + 3) * 256 + __ldb(b + 4)
+	}
+	return false
+}
+
+// Sends bytes of answers, as __os_send_nb, encrypted for https.
+fn __http_put(cn HttpServerConn, p int, n int) int {
+	if s := cn.tls { return __http_tls(3, s.t, cn.fd, p, n) }
+	return __os_send_nb(cn.fd, p, n)
+}
+
+// Ends the sending side of the connection, with the last word of TLS before it.
+fn __http_bye(cn HttpServerConn) {
+	if s := cn.tls {
+		if !__os_events() { __os_sock_timeout(cn.fd, 500) }
+		__http_tls(5, s.t, cn.fd, 0, 0)
+	}
+	__os_shutdown(cn.fd)
+}
+
+// Answers a plain request with the https address of the same page. Returns false, as
+// __http_step does when the connection closes.
+fn __http_redirect_https(cn HttpServerConn, path str, query str, headers map[str]str) bool {
+	host := headers["host"] or ""
+	// Without the port: the text after the last colon, but not inside an IPv6 address.
+	end := len(host)
+	for i, c in host {
+		if c == ':' { end = i }
+		if c == ']' { end = len(host) }
+		if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '.' && c != '-' && c != '_' && c != ':' && c != '[' && c != ']' { return __http_refuse(cn, 400) }
+	}
+	host = host[..end]
+	if host == "" { return __http_refuse(cn, 400) }
+	to := "https://${host}"
+	if cn.to_https != 443 { to += ":${cn.to_https}" }
+	if !starts_with(path, "/") { path = "/" }
+	to += path
+	if query != "" { to += "?${query}" }
+	push(cn.out, "HTTP/1.1 308 Permanent Redirect\r\nLocation: ${__http_clean(to)}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+	cn.start = 0
+	cn.end = 0
+	cn.scan = 0
+	cn.keep = false
+	cn.linger = 1
+	return false
+}
+
 fn __http_start(w HttpWorker) ! {
 	if !__os_net_start() { fail "network startup failed" }
+	w.tls = __ld(__proc_block() + 2152) != 0
+	to_https := __xchg(__proc_block() + 2168, 0)
+	if to_https != 0 && !w.tls { fail "http_to_https: call http_tls(cert, key) before the server starts" }
 	events := __os_events()
 	port := w.port
 	n := cpus()
@@ -369,7 +552,7 @@ fn __http_start(w HttpWorker) ! {
 	if most == 0 { most = __os_conns() }
 	room := __os_room(most)
 	if room < most && __ld(__proc_block() + 2088) != 0 { __eprint("http_serve: the system allows ${room} connections, not ${most} (see ulimit -n)\n") }
-	slots := room + __HTTP_OVER + 2 * n
+	slots := room + __HTTP_OVER + 2 * n + 2
 	w.ctl = __salloc(32 + slots * 16)
 	__st(w.ctl + 16, room)
 	__st(w.ctl + 24, slots)
@@ -379,6 +562,19 @@ fn __http_start(w HttpWorker) ! {
 	first := __http_bind(port, events)?
 	shared := !events || !__os_reuseport(first)
 	w.shared = shared
+	// The plain port that sends everyone to https has a worker or two of its own.
+	plain := -1
+	if to_https != 0 {
+		plain = __http_bind(to_https, events) catch e {
+			__os_sock_close(first)
+			fail e
+		}
+		r := HttpWorker{port: to_https, to_https: w.port, server: plain, shared: shared, idle: __salloc(8), ctl: w.ctl, handler: __http_none, handler2: __http_none2}
+		more := 1
+		if !events { more = 2 }
+		__st(r.idle, more)
+		for i in 0..more { spawn(__http_worker, r) }
+	}
 	if shared { w.server = first }
 	for i in 0..n {
 		if !shared {
@@ -387,15 +583,28 @@ fn __http_start(w HttpWorker) ! {
 		}
 		spawn(__http_worker, w)
 	}
-	while !stopping() { sleep(50) }
+	looked := time_ms()
+	while !stopping() {
+		sleep(50)
+		if w.tls && time_ms() - looked >= __HTTP_CERT_MS {
+			__http_tls(7, 0, 0, 0, 0)
+			looked = time_ms()
+		}
+	}
 	// Blocking workers wait in accept on the shared socket: closing it ends the wait.
-	if shared && !events { __os_sock_close(first) }
+	if shared && !events {
+		__os_sock_close(first)
+		if plain != -1 { __os_sock_close(plain) }
+	}
 	t0 := time_ms()
 	while __ld(w.ctl) > 0 && time_ms() - t0 < 10000 {
 		if !events { __http_wake(w) }
 		sleep(10)
 	}
-	if shared && events { __os_sock_close(first) }
+	if shared && events {
+		__os_sock_close(first)
+		if plain != -1 { __os_sock_close(plain) }
+	}
 }
 
 // A listening socket on port. Non-blocking when the worker polls it.
@@ -456,23 +665,18 @@ fn __http_worker(w HttpWorker) {
 		// A client that sends nothing for this long loses its connection and its worker.
 		__os_sock_timeout(c, __HTTP_READ_MS)
 		cn := __http_conn_new(c, w)
+		cn.slot = slot
 		while true {
 			st := __http_go(cn, w, state)
 			if cn.up != 0 { __http_upgrade(cn, w) }
 			if st == 2 { __http_linger(cn) }
 			if st < 0 || st == 2 || !__http_room(cn) || stopping() { break }
-			idle := slot != 0 && (cn.end == cn.start || cn.load != none)
-			if idle { __st(slot, c) }
-			n := __os_recv(c, cn.buf + cn.end, cn.cap - cn.end)
-			if idle && __cas(slot, c, 0) != c {
-				// The watcher has closed this connection: wait until it is done.
-				while __ld(slot) != -2 { __pause() }
-				__st(slot, 0)
-				cn.fd = -1
-			}
+			cn.idle = cn.end == cn.start || cn.load != none
+			n := __http_recv(cn, cn.buf + cn.end, cn.cap - cn.end, false)
+			if n == -4 { continue }
 			if n <= 0 { break }
 			cn.end += n
-			__http_pace(cn, n, time_ms())
+			if cn.tls == none { __http_pace(cn, n, time_ms()) }
 		}
 		__http_conn_free(cn)
 		if w.lost > __http_lost_max() && !stopping() {
@@ -496,7 +700,7 @@ fn __http_worker(w HttpWorker) {
 // request that was not read to its end. Closing with input unread would reset the connection,
 // and the client could lose the answer.
 fn __http_linger(cn HttpServerConn) {
-	__os_shutdown(cn.fd)
+	__http_bye(cn)
 	__os_sock_timeout(cn.fd, 500)
 	limit := time_ms() + __HTTP_LINGER_MS
 	while time_ms() < limit && !stopping() {
@@ -652,7 +856,10 @@ fn __http_loop(server int, w HttpWorker, state int) {
 				}
 				if st == 2 { __http_linger_nb(cn, now) }
 			}
-			if flags & 1 != 0 && alive {
+			// Input that TLS holds back wakes nobody: it is looked at without the socket after
+			// each turn, and after the output that it waited for.
+			dry := flags & 1 == 0
+			while alive && (!dry || __http_left(cn)) {
 				while alive {
 					if cn.linger > 1 {
 						cn.start = 0
@@ -664,18 +871,18 @@ fn __http_loop(server int, w HttpWorker, state int) {
 						break
 					}
 					want := cn.cap - cn.end
-					k := __os_recv_nb(fd, cn.buf + cn.end, want)
-					if k == -2 { break }
+					k := __http_recv(cn, cn.buf + cn.end, want, dry)
+					if k == -2 || k == -4 { break }
 					if k <= 0 {
 						alive = false
 						break
 					}
 					cn.end += k
 					cn.last = now
-					__http_pace(cn, k, now)
+					if cn.tls == none { __http_pace(cn, k, now) }
 					// A short read took everything there was; the poll reports any more. Enough for one
 					// turn is what the request needs, or a piece of an upload.
-					if k < want || cn.linger > 0 || cn.end - cn.start >= max(cn.want, 65536) { break }
+					if (k < want && cn.tls == none) || cn.linger > 0 || cn.end - cn.start >= max(cn.want, 65536) { break }
 				}
 				if alive && cn.linger < 2 {
 					st := __http_go(cn, w, state)
@@ -686,6 +893,7 @@ fn __http_loop(server int, w HttpWorker, state int) {
 						__os_poll_out(poll, fd, true)
 					}
 				}
+				dry = true
 			}
 			if !alive {
 				__os_poll_del(poll, fd)
@@ -701,17 +909,22 @@ fn __http_loop(server int, w HttpWorker, state int) {
 
 // __http_linger for the event loop: from now on the input is dropped, until the time is over.
 fn __http_linger_nb(cn HttpServerConn, now int) {
-	__os_shutdown(cn.fd)
+	__http_bye(cn)
 	cn.linger = now + __HTTP_LINGER_MS
 }
 
 // The record of a new connection. When too many are open it holds a 503 answer to send, and
 // keep is false.
 fn __http_conn_new(fd int, w HttpWorker) HttpServerConn {
-	cn := HttpServerConn{fd: fd, buf: __raw(__HTTP_BUF), cap: __HTTP_BUF, out: make([]byte, 0), keep: true, last: time_ms(), file: -1, ctl: w.ctl, temps: make([]str, 0)}
+	cn := HttpServerConn{fd: fd, buf: __raw(__HTTP_BUF), cap: __HTTP_BUF, out: make([]byte, 0), keep: true, last: time_ms(), file: -1, ctl: w.ctl, temps: make([]str, 0), to_https: w.to_https}
+	if w.tls {
+		cn.tls = TlsServer{t: __http_tls(0, 0, 0, 0, 0), hs: make([]byte, 0), tr: make([]byte, 0)}
+		cn.to_https = w.port
+	}
 	open := __xadd(w.ctl + 8, 1)
 	if open >= __ld(w.ctl + 16) {
-		__http_refuse(cn, 503)
+		// Over https the answer would cost a handshake: the connection closes.
+		if !w.tls { __http_refuse(cn, 503) }
 		cn.keep = false
 		// Far too many: not even the time to read the answer.
 		if open >= __ld(w.ctl + 16) + __HTTP_OVER { cn.linger = 0 }
@@ -725,9 +938,11 @@ fn __http_conn_free(cn HttpServerConn) {
 	__http_load_end(cn)
 	__http_file_end(cn)
 	if cn.ctl != 0 { __xadd(cn.ctl + 8, -1) }
-	if cn.fd == -1 { return }
-	__os_shutdown(cn.fd)
-	__os_sock_close(cn.fd)
+	if cn.fd != -1 {
+		__http_bye(cn)
+		__os_sock_close(cn.fd)
+	}
+	if s := cn.tls { __http_tls(6, s.t, 0, 0, 0) }
 }
 
 // Counts n bytes received. A request has 30 seconds, and one more for every 1,000 bytes that
@@ -818,8 +1033,15 @@ fn __http_send(cn HttpServerConn, w HttpWorker, state int) int {
 fn __http_flush(cn HttpServerConn) int {
 	n := len(cn.out)
 	p := __buf(__addr(cn.out))
+	if n == 0 && cn.file == -1 {
+		// What a handshake has to say.
+		if s := cn.tls {
+			r := __http_tls(4, s.t, cn.fd, 0, 0)
+			if r != 1 { return r }
+		}
+	}
 	while cn.sent < n {
-		k := __os_send_nb(cn.fd, p + cn.sent, n - cn.sent)
+		k := __http_put(cn, p + cn.sent, n - cn.sent)
 		if k == -2 { return 0 }
 		if k <= 0 { return -1 }
 		cn.sent += k
@@ -853,7 +1075,7 @@ fn __http_flush_file(cn HttpServerConn) int {
 			cn.at = 0
 			cn.size = n
 		}
-		k := __os_send_nb(cn.fd, cn.piece + cn.at, cn.size - cn.at)
+		k := __http_put(cn, cn.piece + cn.at, cn.size - cn.at)
 		if k == -2 { return 0 }
 		if k <= 0 { return -1 }
 		cn.at += k
@@ -891,6 +1113,10 @@ fn __http_upgrade(cn HttpServerConn, w HttpWorker) {
 	__st(core + 136, out)
 	fd := cn.fd
 	cn.fd = -1
+	t := 0
+	if s := cn.tls { t = s.t }
+	cn.tls = none
+	__st(core + 208, t)
 	// Counted like a worker: http_serve waits for it when the program stops. It also stays
 	// one of the open connections.
 	__xadd(w.ctl, 1)
@@ -901,7 +1127,13 @@ fn __http_upgrade(cn HttpServerConn, w HttpWorker) {
 		__eprint("http_serve: the system cannot start a thread for a WebSocket\n")
 		// The 101 has not gone out yet.
 		no := "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-		__os_send_nb(fd, __buf(__addr(no)), len(no))
+		if t != 0 {
+			__http_tls(3, t, fd, __buf(__addr(no)), len(no))
+			__http_tls(5, t, fd, 0, 0)
+			__http_tls(6, t, 0, 0, 0)
+		} else {
+			__os_send_nb(fd, __buf(__addr(no)), len(no))
+		}
 		__os_shutdown(fd)
 		__os_sock_close(fd)
 	}
@@ -975,6 +1207,8 @@ fn __http_reason(status int) str {
 	if status == 302 { return "Found" }
 	if status == 303 { return "See Other" }
 	if status == 304 { return "Not Modified" }
+	if status == 307 { return "Temporary Redirect" }
+	if status == 308 { return "Permanent Redirect" }
 	if status == 400 { return "Bad Request" }
 	if status == 401 { return "Unauthorized" }
 	if status == 403 { return "Forbidden" }
@@ -1083,6 +1317,7 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 			}
 			q = e + 2
 		}
+		if cn.to_https != 0 && cn.tls == none { return __http_redirect_https(cn, path, query, headers) }
 		body := ""
 		if need > 0 {
 			// The limit is known here, before any of the body is read.
@@ -1093,7 +1328,7 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 			if need > limit { return __http_refuse(cn, 413) }
 			if head + need > cn.end && has(headers, "expect") && lower(headers["expect"]) == "100-continue" { push(cn.out, "HTTP/1.1 100 Continue\r\n\r\n") }
 			if files {
-				cn.load = __http_load_new(Request{method: method, path: path, query: query, headers: headers, parts: make([]Upload, 0)}, need, keep)
+				cn.load = __http_load_new(Request{method: method, path: path, query: query, headers: headers, parts: make([]Upload, 0), https: cn.tls != none}, need, keep)
 				cn.start = head
 				if cn.cap < __HTTP_PIECE { __http_grow(cn, __HTTP_PIECE) }
 				continue
@@ -1109,7 +1344,7 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 		cn.want = 0
 		cn.start = head + need
 		cn.scan = cn.start
-		done := __http_respond(cn, w, state, Request{method: method, path: path, query: query, body: body, headers: headers}, keep)
+		done := __http_respond(cn, w, state, Request{method: method, path: path, query: query, body: body, headers: headers, https: cn.tls != none}, keep)
 		if done != 0 { return done == 1 }
 	}
 }
@@ -1710,6 +1945,8 @@ fn __http_type(path str) str {
 const __HTTP_MAX_HEADERS = 100
 // Time limit for each wait for data on a connection.
 const __HTTP_READ_MS = 30000
+// Time between two looks at the certificate files.
+const __HTTP_CERT_MS = 5000
 // How long the input of a refused request is read and dropped.
 const __HTTP_LINGER_MS = 2000
 // First size of the receive buffer of a connection.

@@ -53,7 +53,7 @@ const STD: &[(&str, &str)] = &[
 ];
 /// Modules that other standard modules import and that `available:` does not list. std/tls
 /// has one source per target.
-const HIDDEN: &[(&str, &str)] = &[("std/http_client", include_str!("../std/http_client.lych")), ("std/x509", include_str!("../std/x509.lych"))];
+const HIDDEN: &[(&str, &str)] = &[("std/http_client", include_str!("../std/http_client.lych")), ("std/x509", include_str!("../std/x509.lych")), ("std/tls13", include_str!("../std/tls13.lych"))];
 const TLS_WINDOWS: &str = include_str!("../std/tls_windows.lych");
 const TLS_LINUX: &str = include_str!("../std/tls_linux.lych");
 const SPEC: &str = include_str!("../SPEC.md");

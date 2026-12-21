@@ -5,6 +5,7 @@
 // the host name and the validity dates.
 
 import "std/crypto"
+import "std/tls13"
 import "std/x509"
 
 struct TlsState {
@@ -73,18 +74,6 @@ fn __cleanup_tls() {
 
 // ---- key schedule (SHA-256) ----
 
-fn __tls_label(secret []byte, label str, ctx []byte, n int) []byte {
-	info := make([]byte, 0)
-	append(info, byte(n >> 8))
-	append(info, byte(n & 255))
-	append(info, byte(6 + len(label)))
-	__pushs(info, "tls13 ")
-	__pushs(info, label)
-	append(info, byte(len(ctx)))
-	for b in ctx { append(info, b) }
-	return hkdf_expand(secret, info, n)
-}
-
 // Installs traffic keys from a secret, for writing or for reading.
 fn __tls_keys(t TlsState, secret []byte, write bool) {
 	klen := 32
@@ -106,21 +95,7 @@ fn __tls_keys(t TlsState, secret []byte, write bool) {
 	}
 }
 
-fn __tls_nonce(iv []byte, seq int) []byte {
-	n := iv[..]
-	for i in 0..8 { n[11 - i] = byte(n[11 - i] ^ ((seq >> (8 * i)) & 255)) }
-	return n
-}
-
 // ---- records ----
-
-fn __tls_put(out []byte, v int, n int) {
-	i := n - 1
-	while i >= 0 {
-		append(out, byte((v >> (8 * i)) & 255))
-		i -= 1
-	}
-}
 
 // Sends one record of a type, encrypted when keys are set.
 fn __tls_write(t TlsState, sock int, kind int, data []byte) bool {
@@ -291,10 +266,6 @@ fn __tls_hello(host str, random []byte, pub []byte) []byte {
 	__tls_put(msg, len(b), 3)
 	for x in b { append(msg, x) }
 	return msg
-}
-
-fn __u16(b []byte, at int) int {
-	return b[at] * 256 + b[at + 1]
 }
 
 // The suite and the server's X25519 key from a ServerHello; fails on anything else.

@@ -39,7 +39,8 @@ struct Ws {
 // +112 input that came with the request, +120 its length, +128 word that counts the workers
 // of http_serve, +136 first output, +144 and +152 used while parked in std/http, +160 thread
 // record, +168 rooms joined, +176 owner thread, +184 reader, +192 1 for a client, +200 close
-// code.
+// code, +208 the TLS side of the connection (std/tls13), or 0. The owner reads from it; whatever
+// writes to it holds the lock.
 //
 // The reader, a raw block of the owner thread: +0 buffer, +8 its size, +16 first and +24 end
 // of the unread bytes, +32 time of the last input (0: since the last look), +40 1 while a
@@ -345,7 +346,12 @@ fn __ws_flush(core int) int {
 		if node == 0 { break }
 		f := __ld(node + 8)
 		sent := __ld(core + 96)
-		k := __os_send_nb(__ld(core + 56), f + 16 + sent, __ld(f + 8) - sent)
+		k := 0
+		if __ld(core + 208) != 0 {
+			k = __http_tls(3, __ld(core + 208), __ld(core + 56), f + 16 + sent, __ld(f + 8) - sent)
+		} else {
+			k = __os_send_nb(__ld(core + 56), f + 16 + sent, __ld(f + 8) - sent)
+		}
 		if k == -2 {
 			r = 0
 			break
@@ -378,6 +384,26 @@ fn __ws_kill(core int) {
 	if __ld(core + 200) == 0 { __st(core + 200, 1006) }
 	__ws_clear(core)
 	if __ld(core + 56) != -1 { __os_shutdown_both(__ld(core + 56)) }
+}
+
+// Receives up to n bytes to p, as __os_recv_nb, decrypted for wss.
+fn __ws_recv(core int, p int, n int) int {
+	t := __ld(core + 208)
+	fd := __ld(core + 56)
+	if t == 0 { return __os_recv_nb(fd, p, n) }
+	while true {
+		k := __http_tls(1, t, 0, p, n)
+		if k == -1 {
+			__os_lock(core)
+			__http_tls(5, t, fd, 0, 0)
+			__os_unlock(core)
+		}
+		if k != -2 { return k }
+		q := __http_tls(2, t, 0, 0, 0)
+		k = __os_recv_nb(fd, q, __ld(t + 840) - __ld(t + 856))
+		if k <= 0 { return k }
+		__st(t + 856, __ld(t + 856) + k)
+	}
 }
 
 fn __ws_clear(core int) {
@@ -848,7 +874,7 @@ fn __ws_fill(ws Ws, core int, rd int, idle bool) ! {
 			if !idle { __st(rd + 40, -1) }
 			fail __ws_over(core)
 		}
-		k := __os_recv_nb(__ld(core + 56), __ld(rd) + __ld(rd + 24), __ld(rd + 8) - __ld(rd + 24))
+		k := __ws_recv(core, __ld(rd) + __ld(rd + 24), __ld(rd + 8) - __ld(rd + 24))
 		if k > 0 {
 			__st(rd + 24, __ld(rd + 24) + k)
 			__st(rd + 32, 0)
@@ -895,7 +921,7 @@ fn __ws_look(core int) {
 	if __ws_stop(core) { __ws_say_close(core, 1001, "server stopping") }
 	if __ld(core + 64) != 0 || __ld(rd + 40) < 0 { return }
 	if __ld(rd + 24) == __ld(rd + 16) {
-		k := __os_recv_nb(__ld(core + 56), __ld(rd), __ld(rd + 8))
+		k := __ws_recv(core, __ld(rd), __ld(rd + 8))
 		if k == -2 { return }
 		if k <= 0 {
 			__ws_end(core)
@@ -939,7 +965,7 @@ fn __ws_finish(ws Ws, code int, reason str) {
 		if __ld(rd + 40) == -1 {
 			// Broken input cannot be read as frames. It is dropped for a moment, because closing
 			// with input unread would reset the connection and lose the close frame.
-			__os_shutdown(fd)
+			__ws_bye(core)
 			while time_ms() < limit {
 				k := __os_recv_nb(fd, __ld(rd), __ld(rd + 8))
 				if k == -2 {
@@ -957,6 +983,11 @@ fn __ws_finish(ws Ws, code int, reason str) {
 	__os_lock(core)
 	__st(core + 64, 2)
 	__ws_clear(core)
+	if __ld(core + 208) != 0 {
+		__http_tls(5, __ld(core + 208), fd, 0, 0)
+		__http_tls(6, __ld(core + 208), 0, 0, 0)
+		__st(core + 208, 0)
+	}
 	__os_shutdown(fd)
 	__os_sock_close(fd)
 	__st(core + 56, -1)
@@ -964,6 +995,14 @@ fn __ws_finish(ws Ws, code int, reason str) {
 	__os_unlock(core)
 	__rawfree(__ld(rd))
 	__rawfree(rd)
+}
+
+// Ends the sending side, with the close_notify of TLS before it.
+fn __ws_bye(core int) {
+	__os_lock(core)
+	if __ld(core + 208) != 0 { __http_tls(5, __ld(core + 208), __ld(core + 56), 0, 0) }
+	__os_unlock(core)
+	__os_shutdown(__ld(core + 56))
 }
 
 // The four mask bytes at p, twice in a word.

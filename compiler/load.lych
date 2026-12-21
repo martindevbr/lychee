@@ -229,7 +229,7 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 	while ends_with(key, ".lych") { key = key[..len(key) - 4] }
 	mods := ld_std_modules()
 	// Modules imported by other standard modules and not listed; std/tls has one file per target.
-	if contains(mods, key) || key == "std/http_client" || key == "std/x509" || key == "std/tls" {
+	if contains(mods, key) || key == "std/http_client" || key == "std/x509" || key == "std/tls13" || key == "std/tls" {
 		if aliased {
 			ld_diag(l, from, pos, "E002", "a standard module cannot be imported with `as`", "write `import \"${key}\"`; standard names are visible in every file")
 			return -2
