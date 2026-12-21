@@ -1,0 +1,1123 @@
+// Vectors and matrices of floats. import "std/linalg"
+//
+//	a := mat([[2, 1], [1, 3]])         a matrix from its rows
+//	x := solve(a, [3, 5])?             the x with a x = [3, 5]: a vector is a []float
+//	c := matmul(a, transpose(a))       functions, not operators
+//	println(c.get(0, 1), c.rows, x)
+//
+// The names are those of NumPy. What can fail because of the numbers (a singular matrix)
+// returns an error; adding or multiplying matrices whose sizes do not match stops the
+// program, like an index out of range.
+//
+// Products, and what is built on them, use AVX2 and FMA when the processor has them. The
+// code for other processors rounds in another order, so the last digits can differ.
+
+// A dense matrix, stored row by row: element (i, j) is data[i * cols + j].
+struct Mat {
+	rows int
+	cols int
+	data []float
+}
+
+// a = P L U: row i of l times u is row perm[i] of a. l has ones on its diagonal. rcond is
+// about 1 for a well behaved matrix and below 1e-15 for a singular one.
+struct Lu {
+	l Mat
+	u Mat
+	perm []int
+	rcond float
+}
+
+// a = q r, with orthonormal columns in q and r upper triangular.
+struct Qr {
+	q Mat
+	r Mat
+}
+
+// Column i of vectors belongs to values[i]; the values go up.
+struct Eigh {
+	values []float
+	vectors Mat
+}
+
+// a = u diag(s) vt, with s going down. The columns of u and the rows of vt are orthonormal.
+struct Svd {
+	u Mat
+	s []float
+	vt Mat
+}
+
+const __LA_EPS = 2.220446049250313e-16
+// The bits of a float without its sign compare like the absolute values, as ints. Unlike
+// abs, this has no branch that random signs would make the processor guess.
+const __LA_ABS = 0x7FFFFFFFFFFFFFFF
+
+fn __la_stop(msg str) {
+	__trap(msg, "std/linalg")
+}
+
+// Address of the numbers of a list.
+fn __la_p(xs []float) int {
+	return __buf(__addr(xs))
+}
+
+// Every function that reads the elements through addresses calls this first: the fields of
+// a Mat can be changed by anyone.
+fn __la_ok(m Mat, who str) {
+	if m.rows < 0 || m.cols < 0 || len(m.data) != m.rows * m.cols {
+		__la_stop("${who}: a Mat of ${m.rows} rows and ${m.cols} columns has ${len(m.data)} numbers in data; it needs rows * cols")
+	}
+}
+
+fn __la_size(m Mat) str {
+	return "${m.rows}x${m.cols}"
+}
+
+// ---- making and reading
+
+// The matrix with these rows: mat([[1, 2], [3, 4]]).
+fn mat(rows [][]float) Mat {
+	n := 0
+	if len(rows) > 0 { n = len(rows[0]) }
+	data := make([]float, len(rows) * n)
+	at := 0
+	for i, r in rows {
+		if len(r) != n { __la_stop("mat: row 0 has ${n} numbers and row ${i} has ${len(r)}") }
+		for x in r {
+			data[at] = x
+			at += 1
+		}
+	}
+	return Mat{rows: len(rows), cols: n, data: data}
+}
+
+fn zeros(rows int, cols int) Mat {
+	if rows < 0 || cols < 0 { __la_stop("zeros: negative size ${rows}x${cols}") }
+	return Mat{rows: rows, cols: cols, data: make([]float, rows * cols)}
+}
+
+// The identity matrix.
+fn eye(n int) Mat {
+	m := zeros(n, n)
+	for i in 0..n { m.data[i * n + i] = 1.0 }
+	return m
+}
+
+// The element in row i and column j, both from 0.
+fn get(m Mat, i int, j int) float {
+	if i < 0 || i >= m.rows || j < 0 || j >= m.cols { __la_stop("get: (${i}, ${j}) is outside a ${__la_size(m)} matrix") }
+	return m.data[i * m.cols + j]
+}
+
+fn set(m Mat, i int, j int, v float) {
+	if i < 0 || i >= m.rows || j < 0 || j >= m.cols { __la_stop("set: (${i}, ${j}) is outside a ${__la_size(m)} matrix") }
+	m.data[i * m.cols + j] = v
+}
+
+// A copy of row i.
+fn row(m Mat, i int) []float {
+	if i < 0 || i >= m.rows { __la_stop("row: ${i} is outside a ${__la_size(m)} matrix") }
+	return m.data[i * m.cols..(i + 1) * m.cols]
+}
+
+// A copy of column j.
+fn col(m Mat, j int) []float {
+	if j < 0 || j >= m.cols { __la_stop("col: ${j} is outside a ${__la_size(m)} matrix") }
+	out := make([]float, m.rows)
+	for i in 0..m.rows { out[i] = m.data[i * m.cols + j] }
+	return out
+}
+
+// The rows as lists, the inverse of mat.
+fn to_rows(m Mat) [][]float {
+	out := make([][]float, 0)
+	for i in 0..m.rows { append(out, row(m, i)) }
+	return out
+}
+
+// ---- the loops everything else is made of, on addresses
+
+// The sum of x[i] * y[i].
+fn __la_dot(x int, y int, n int) float {
+	if __cpu() & 32 != 0 { return __dot_hw(x, y, n) }
+	s := 0.0
+	for i in 0..n { s += __as_float(__ld(x + i * 8)) * __as_float(__ld(y + i * 8)) }
+	return s
+}
+
+// y[i] += s * x[i]
+fn __la_axpy(y int, x int, n int, s float) {
+	if __cpu() & 32 != 0 {
+		__axpy_hw(y, x, n, s)
+		return
+	}
+	for i in 0..n { __st(y + i * 8, __float_bits(__as_float(__ld(y + i * 8)) + s * __as_float(__ld(x + i * 8)))) }
+}
+
+// The pair x[i], y[i] becomes c x - s y, s x + c y.
+fn __la_rot(x int, y int, n int, c float, s float) {
+	if __cpu() & 32 != 0 {
+		cs := [c, s]
+		__rot_hw(x, y, n, __la_p(cs))
+		return
+	}
+	for i in 0..n {
+		a := __as_float(__ld(x + i * 8))
+		b := __as_float(__ld(y + i * 8))
+		__st(x + i * 8, __float_bits(c * a - s * b))
+		__st(y + i * 8, __float_bits(s * a + c * b))
+	}
+}
+
+// Machine code (src/stubs/gen.py) takes the place of these.
+fn __dot_hw(x int, y int, n int) float { return 0.0 }
+fn __axpy_hw(y int, x int, n int, s float) { }
+fn __rot_hw(x int, y int, n int, cs int) { }
+fn __gemm_hw(args int) { }
+
+// C += A B, or C -= A B when neg is true, for A of m rows and k columns and B of k rows and n
+// columns. la, lb and lc are the bytes from one row to the next. C overlaps neither A nor B.
+//
+// The method is that of GotoBLAS: B is cut into blocks of 256 rows, copied into panels of 12
+// columns, and A into blocks that fit the second level cache. The kernel then keeps 4x12
+// elements of C in registers.
+fn __la_mm(neg bool, m int, n int, k int, a int, la int, b int, lb int, c int, lc int) {
+	if m <= 0 || n <= 0 || k <= 0 { return }
+	if __cpu() & 32 == 0 || m * k * n < 800 {
+		__la_mm_plain(neg, m, n, k, a, la, b, lb, c, lc)
+		return
+	}
+	sign := 0.0
+	if neg { sign = -0.0 }
+	kc := min(k, 256)
+	nc := min(n, 1536)
+	mc := min(m, 96)
+	pack_b := make([]float, kc * ((nc + 11) / 12 * 12))
+	pb := __la_p(pack_b)
+	// Rows of A that are close to each other are read where they are.
+	near := la <= 1024 || m <= 4
+	pack_a := make([]float, 0)
+	if near { pack_a = make([]float, 4 * kc) } else { pack_a = make([]float, mc * kc) }
+	pa := __la_p(pack_a)
+	// The kernel writes whole 4x12 blocks; the edges go through here.
+	edge := make([]float, max(4 * ((nc + 11) / 12 * 12), (mc + 3) / 4 * 48))
+	pe := __la_p(edge)
+	args := make([]int, 11)
+	argp := __buf(__addr(args))
+	args[10] = __float_bits(sign)
+	jc := 0
+	while jc < n {
+		nb := min(nc, n - jc)
+		panels := (nb + 11) / 12
+		whole := nb / 12
+		rest := nb - whole * 12
+		pc := 0
+		while pc < k {
+			kb := min(kc, k - pc)
+			for j in 0..panels {
+				src := b + pc * lb + (jc + j * 12) * 8
+				dst := pb + j * kb * 96
+				for p in 0..kb {
+					if j < whole {
+						__st(dst, __ld(src))
+						__st(dst + 8, __ld(src + 8))
+						__st(dst + 16, __ld(src + 16))
+						__st(dst + 24, __ld(src + 24))
+						__st(dst + 32, __ld(src + 32))
+						__st(dst + 40, __ld(src + 40))
+						__st(dst + 48, __ld(src + 48))
+						__st(dst + 56, __ld(src + 56))
+						__st(dst + 64, __ld(src + 64))
+						__st(dst + 72, __ld(src + 72))
+						__st(dst + 80, __ld(src + 80))
+						__st(dst + 88, __ld(src + 88))
+					} else {
+						for q in 0..rest { __st(dst + q * 8, __ld(src + q * 8)) }
+						for q in rest..12 { __st(dst + q * 8, 0) }
+					}
+					src += lb
+					dst += 96
+				}
+			}
+			ic := 0
+			while ic < m {
+				mb := min(mc, m - ic)
+				blocks := mb / 4
+				ap := a + ic * la + pc * 8
+				lap := la
+				if !near {
+					lap = kb * 8
+					for i in 0..blocks * 4 { __copy(pa + i * lap, ap + i * la, lap) }
+					ap = pa
+				}
+				cp := c + ic * lc + jc * 8
+				args[0] = kb
+				args[1] = ap
+				args[2] = lap
+				args[3] = pb
+				args[4] = kb * 96
+				args[5] = 96
+				args[6] = cp
+				args[7] = lc
+				args[8] = whole
+				args[9] = blocks
+				__gemm_hw(argp)
+				if rest > 0 && blocks > 0 {
+					// The last columns, fewer than 12.
+					__fill(pe, blocks * 4 * 96, 0)
+					args[3] = pb + whole * kb * 96
+					args[6] = pe
+					args[7] = 96
+					args[8] = 1
+					__gemm_hw(argp)
+					__la_add(blocks * 4, rest, pe, 96, cp + whole * 96, lc)
+				}
+				left := mb - blocks * 4
+				if left > 0 {
+					// The last rows, fewer than 4.
+					lap = kb * 8
+					for i in 0..left { __copy(pa + i * lap, a + (ic + blocks * 4 + i) * la + pc * 8, lap) }
+					__fill(pa + left * lap, (4 - left) * lap, 0)
+					__fill(pe, 4 * panels * 96, 0)
+					args[1] = pa
+					args[2] = lap
+					args[3] = pb
+					args[6] = pe
+					args[7] = panels * 96
+					args[8] = panels
+					args[9] = 1
+					__gemm_hw(argp)
+					__la_add(left, nb, pe, panels * 96, cp + blocks * 4 * lc, lc)
+				}
+				ic += mc
+			}
+			pc += kc
+		}
+		jc += nc
+	}
+}
+
+// C += E, for m rows and n columns.
+fn __la_add(m int, n int, e int, le int, c int, lc int) {
+	for i in 0..m {
+		for j in 0..n {
+			q := c + i * lc + j * 8
+			__st(q, __float_bits(__as_float(__ld(q)) + __as_float(__ld(e + i * le + j * 8))))
+		}
+	}
+}
+
+// __la_mm for small sizes and for processors without FMA: four rows of B at a time.
+fn __la_mm_plain(neg bool, m int, n int, k int, a int, la int, b int, lb int, c int, lc int) {
+	s := 1.0
+	if neg { s = -1.0 }
+	pc := 0
+	while pc < k {
+		end := min(pc + 64, k)
+		for i in 0..m {
+			ai := a + i * la
+			ci := c + i * lc
+			p := pc
+			while p + 4 <= end {
+				a0 := s * __as_float(__ld(ai + p * 8))
+				a1 := s * __as_float(__ld(ai + p * 8 + 8))
+				a2 := s * __as_float(__ld(ai + p * 8 + 16))
+				a3 := s * __as_float(__ld(ai + p * 8 + 24))
+				b0 := b + p * lb
+				b1 := b0 + lb
+				b2 := b1 + lb
+				b3 := b2 + lb
+				for j in 0..n {
+					o := j * 8
+					t := a0 * __as_float(__ld(b0 + o)) + a1 * __as_float(__ld(b1 + o)) + a2 * __as_float(__ld(b2 + o)) + a3 * __as_float(__ld(b3 + o))
+					__st(ci + o, __float_bits(__as_float(__ld(ci + o)) + t))
+				}
+				p += 4
+			}
+			while p < end {
+				f := s * __as_float(__ld(ai + p * 8))
+				bp := b + p * lb
+				for j in 0..n { __st(ci + j * 8, __float_bits(__as_float(__ld(ci + j * 8)) + f * __as_float(__ld(bp + j * 8)))) }
+				p += 1
+			}
+		}
+		pc = end
+	}
+}
+
+// B becomes the X with T X = B, for the triangle in t: the lower one with ones on the
+// diagonal, or the upper one. Halving the triangle leaves the work to __la_mm.
+fn __la_trsm(lower bool, n int, nb int, t int, lt int, b int, lb int) {
+	if n > 24 {
+		h := n / 2
+		low := b + h * lb
+		t22 := t + h * lt + h * 8
+		if lower {
+			__la_trsm(lower, h, nb, t, lt, b, lb)
+			__la_mm(true, n - h, nb, h, t + h * lt, lt, b, lb, low, lb)
+			__la_trsm(lower, n - h, nb, t22, lt, low, lb)
+		} else {
+			__la_trsm(lower, n - h, nb, t22, lt, low, lb)
+			__la_mm(true, h, nb, n - h, t + h * 8, lt, low, lb, b, lb)
+			__la_trsm(lower, h, nb, t, lt, b, lb)
+		}
+		return
+	}
+	for r in 0..n {
+		i := r
+		if !lower { i = n - 1 - r }
+		bi := b + i * lb
+		if lower {
+			for p in 0..i { __la_axpy(bi, b + p * lb, nb, -__as_float(__ld(t + i * lt + p * 8))) }
+		} else {
+			for p in i + 1..n { __la_axpy(bi, b + p * lb, nb, -__as_float(__ld(t + i * lt + p * 8))) }
+			d := __as_float(__ld(t + i * lt + i * 8))
+			for j in 0..nb { __st(bi + j * 8, __float_bits(__as_float(__ld(bi + j * 8)) / d)) }
+		}
+	}
+}
+
+// ---- arithmetic
+
+// The sum of x[i] * y[i].
+fn dot(x []float, y []float) float {
+	__la_same(len(x), len(y), "dot")
+	return __la_dot(__la_p(x), __la_p(y), len(x))
+}
+
+// The length of a vector, sqrt(x[0]^2 + x[1]^2 + ...). norm(m.data) is the Frobenius norm.
+fn norm(x []float) float {
+	s := __la_dot(__la_p(x), __la_p(x), len(x))
+	if s > 1e-280 && s < 1e300 { return sqrt(s) }
+	// The squares left the range of a float (or x holds nan): divide by the largest first.
+	big := __la_max(x)
+	if !(big > 0.0) || big - big != 0.0 { return big }
+	t := 0.0
+	for v in x { t += (v / big) * (v / big) }
+	return big * sqrt(t)
+}
+
+// The largest absolute value; nan when there is one.
+fn __la_max(x []float) float {
+	return __as_float(__la_top(__la_p(x), len(x)))
+}
+
+fn __la_top(p int, n int) int {
+	big := 0
+	for i in 0..n {
+		v := __ld(p + i * 8) & __LA_ABS
+		if v > big { big = v }
+	}
+	return big
+}
+
+fn __la_same(x int, y int, who str) {
+	if x != y { __la_stop("${who}: the vectors have ${x} and ${y} numbers; they need the same length") }
+}
+
+fn vec_add(x []float, y []float) []float {
+	__la_same(len(x), len(y), "vec_add")
+	out := make([]float, len(x))
+	for i, v in x { out[i] = v + y[i] }
+	return out
+}
+
+fn vec_sub(x []float, y []float) []float {
+	__la_same(len(x), len(y), "vec_sub")
+	out := make([]float, len(x))
+	for i, v in x { out[i] = v - y[i] }
+	return out
+}
+
+fn vec_scale(x []float, s float) []float {
+	out := make([]float, len(x))
+	for i, v in x { out[i] = v * s }
+	return out
+}
+
+fn __la_pair(a Mat, b Mat, who str) {
+	__la_ok(a, who)
+	__la_ok(b, who)
+	if a.rows != b.rows || a.cols != b.cols { __la_stop("${who}: a is ${__la_size(a)} and b is ${__la_size(b)}; they need the same size") }
+}
+
+fn mat_add(a Mat, b Mat) Mat {
+	__la_pair(a, b, "mat_add")
+	return Mat{rows: a.rows, cols: a.cols, data: vec_add(a.data, b.data)}
+}
+
+fn mat_sub(a Mat, b Mat) Mat {
+	__la_pair(a, b, "mat_sub")
+	return Mat{rows: a.rows, cols: a.cols, data: vec_sub(a.data, b.data)}
+}
+
+fn mat_scale(a Mat, s float) Mat {
+	return Mat{rows: a.rows, cols: a.cols, data: vec_scale(a.data, s)}
+}
+
+fn transpose(m Mat) Mat {
+	__la_ok(m, "transpose")
+	t := zeros(m.cols, m.rows)
+	src := __la_p(m.data)
+	dst := __la_p(t.data)
+	w := m.cols * 8
+	h := m.rows * 8
+	// Squares of 16x16, so that few cache lines are in use at a time.
+	i0 := 0
+	while i0 < m.rows {
+		i1 := min(i0 + 16, m.rows)
+		j0 := 0
+		while j0 < m.cols {
+			j1 := min(j0 + 16, m.cols)
+			for i in i0..i1 {
+				for j in j0..j1 { __st(dst + i * 8 + j * h, __ld(src + i * w + j * 8)) }
+			}
+			j0 = j1
+		}
+		i0 = i1
+	}
+	return t
+}
+
+// The matrix product a b.
+fn matmul(a Mat, b Mat) Mat {
+	__la_ok(a, "matmul")
+	__la_ok(b, "matmul")
+	if a.cols != b.rows { __la_stop("matmul: a is ${__la_size(a)} and b is ${__la_size(b)}; a needs as many columns as b has rows") }
+	c := zeros(a.rows, b.cols)
+	__la_mm(false, a.rows, b.cols, a.cols, __la_p(a.data), a.cols * 8, __la_p(b.data), b.cols * 8, __la_p(c.data), c.cols * 8)
+	return c
+}
+
+// The product of a matrix and a vector.
+fn matvec(a Mat, x []float) []float {
+	__la_ok(a, "matvec")
+	if a.cols != len(x) { __la_stop("matvec: a is ${__la_size(a)} and x has ${len(x)} numbers; it needs one per column of a") }
+	out := make([]float, a.rows)
+	ap := __la_p(a.data)
+	xp := __la_p(x)
+	for i in 0..a.rows { out[i] = __la_dot(ap + i * a.cols * 8, xp, a.cols) }
+	return out
+}
+
+// ---- linear systems
+
+// The factors of a square matrix in one block: u on and above the diagonal, l below it.
+struct __LuFac {
+	n int
+	d []float
+	perm []int
+	sign float
+	rcond float
+}
+
+// Factors columns j0 to j0 + nc of the rows from j0 on; the left half first, then the rest
+// with a matrix product (Toledo's recursive LU).
+fn __la_lu_rec(f __LuFac, j0 int, nc int) {
+	n := f.n
+	d := __la_p(f.d)
+	ld := n * 8
+	if nc > 12 {
+		h := nc / 2
+		__la_lu_rec(f, j0, h)
+		j1 := j0 + h
+		a11 := d + j0 * ld + j0 * 8
+		a12 := a11 + h * 8
+		a21 := a11 + h * ld
+		__la_trsm(true, h, nc - h, a11, ld, a12, ld)
+		__la_mm(true, n - j1, nc - h, h, a21, ld, a12, ld, a21 + h * 8, ld)
+		__la_lu_rec(f, j1, nc - h)
+		return
+	}
+	end := j0 + nc
+	for j in j0..end {
+		best := j
+		big := __ld(d + j * ld + j * 8) & __LA_ABS
+		for i in j + 1..n {
+			v := __ld(d + i * ld + j * 8) & __LA_ABS
+			if v > big {
+				big = v
+				best = i
+			}
+		}
+		if big == 0 { continue }
+		if best != j {
+			x := d + j * ld
+			y := d + best * ld
+			for q in 0..n {
+				t := __ld(x + q * 8)
+				__st(x + q * 8, __ld(y + q * 8))
+				__st(y + q * 8, t)
+			}
+			swap(f.perm, j, best)
+			f.sign = -f.sign
+		}
+		top := d + j * ld
+		pivot := __as_float(__ld(top + j * 8))
+		for i in j + 1..n {
+			r := d + i * ld
+			q := __as_float(__ld(r + j * 8)) / pivot
+			__st(r + j * 8, __float_bits(q))
+			for c in j + 1..end { __st(r + c * 8, __float_bits(__as_float(__ld(r + c * 8)) - q * __as_float(__ld(top + c * 8)))) }
+		}
+	}
+}
+
+fn __la_no_factors(n int, d []float) __LuFac {
+	f := __LuFac{n: n, d: d, perm: make([]int, n), sign: 1.0, rcond: 0.0}
+	for i in 0..n { f.perm[i] = i }
+	return f
+}
+
+// Factors a, whose numbers must be finite. A singular matrix has rcond 0 or nearly.
+fn __la_lu(a Mat, who str) !__LuFac {
+	__la_ok(a, who)
+	if a.rows != a.cols { fail "${who}: a is ${__la_size(a)}; it must be square (lstsq takes more rows than columns)" }
+	__la_finite(a.data, who)?
+	f := __la_no_factors(a.rows, a.data[..])
+	__la_lu_rec(f, 0, f.n)
+	f.rcond = __la_rcond(a, f, true)
+	return f
+}
+
+fn __la_finite(x []float, who str) ! {
+	if __la_max(x) * 0.0 == 0.0 { return }
+	for i, v in x {
+		if v - v != 0.0 { fail "${who}: data[${i}] is ${v}; every number must be finite" }
+	}
+}
+
+// 1 over the condition number of a in the sense of Skeel, estimated: how much a relative
+// change of each element of a can change the solution. Unlike the usual condition number it
+// does not call diag(1, 1e-20) singular: rows are compared after dividing them by their
+// largest element, and then the columns.
+//
+// It is the norm of M = D^-1 A^-1 diag(w), with w the row sums of |A| D^-1, from Higham's
+// version of Hager's estimator, which needs a few products by M and by its transpose. The
+// diagonal D holds the largest elements of the columns.
+//
+// Without by_row the rows are not compared one by one: for the r of a least squares problem,
+// where a small last row does mean that the columns depend on each other.
+fn __la_rcond(a Mat, f __LuFac, by_row bool) float {
+	n := f.n
+	if n == 0 { return 1.0 }
+	for i in 0..n {
+		if f.d[i * n + i] == 0.0 { return 0.0 }
+	}
+	ap := __la_p(a.data)
+	line := make([]float, n)
+	lp := __la_p(line)
+	cols := make([]float, n)
+	for i in 0..n {
+		b := 1.0
+		if by_row { b = 1.0 / __as_float(__la_top(ap + i * n * 8, n)) }
+		for j in 0..n { __st(lp + j * 8, __ld(ap + (i * n + j) * 8) & __LA_ABS) }
+		for j, v in line {
+			if v * b > cols[j] { cols[j] = v * b }
+		}
+	}
+	over := make([]float, n)
+	for j, v in cols { over[j] = 1.0 / v }
+	w := make([]float, n)
+	for i in 0..n {
+		for j in 0..n { __st(lp + j * 8, __ld(ap + (i * n + j) * 8) & __LA_ABS) }
+		w[i] = __la_dot(lp, __la_p(over), n)
+	}
+	if !by_row { w = make([]float, n, max_of(w)) }
+	// The largest row sum of |M| is the largest column sum of |M^T|.
+	x := make([]float, n, 1.0 / float(n))
+	est := 0.0
+	last := -1
+	for step in 0..5 {
+		y := __la_mt(f, x, cols, w)
+		e := 0.0
+		for v in y { e += abs(v) }
+		if e != e { return 0.0 }
+		if e <= est { break }
+		est = e
+		for i, v in y {
+			if v < 0.0 { y[i] = -w[i] } else { y[i] = w[i] }
+		}
+		z := __la_lu_apply(f, y)
+		at := 0
+		for i in 0..n {
+			z[i] = abs(z[i] * cols[i])
+			if z[i] > z[at] { at = i }
+		}
+		if at == last { break }
+		last = at
+		x = make([]float, n)
+		x[at] = 1.0
+	}
+	for i in 0..n {
+		x[i] = 1.0 + float(i) / float(max(n - 1, 1))
+		if i % 2 == 1 { x[i] = -x[i] }
+	}
+	e := 0.0
+	for v in __la_mt(f, x, cols, w) { e += abs(v) }
+	est = max(est, 2.0 * e / (3.0 * float(n)))
+	if est - est != 0.0 { return 0.0 }
+	return 1.0 / est
+}
+
+// M^T x = diag(w) A^-T D x, for __la_rcond.
+fn __la_mt(f __LuFac, x []float, cols []float, w []float) []float {
+	n := f.n
+	d := __la_p(f.d)
+	y := make([]float, n)
+	yp := __la_p(y)
+	for i in 0..n { y[i] = x[i] * cols[i] }
+	for i in 0..n {
+		y[i] = y[i] / f.d[i * n + i]
+		__la_axpy(yp + (i + 1) * 8, d + (i * n + i + 1) * 8, n - i - 1, -y[i])
+	}
+	for r in 1..n {
+		i := n - r
+		__la_axpy(yp, d + i * n * 8, i, -y[i])
+	}
+	out := make([]float, n)
+	for i, p in f.perm { out[p] = y[i] * w[p] }
+	return out
+}
+
+// The solution of a x = b from the factors.
+fn __la_lu_apply(f __LuFac, b []float) []float {
+	d := __la_p(f.d)
+	x := make([]float, f.n)
+	for i, p in f.perm { x[i] = b[p] }
+	__la_tri(true, f.n, d, x)
+	__la_tri(false, f.n, d, x)
+	return x
+}
+
+// x becomes the solution of T y = x, for the triangle of __la_trsm.
+fn __la_tri(lower bool, n int, t int, x []float) {
+	xp := __la_p(x)
+	if lower {
+		for i in 1..n { x[i] -= __la_dot(t + i * n * 8, xp, i) }
+		return
+	}
+	for r in 0..n {
+		i := n - 1 - r
+		s := __la_dot(t + (i * n + i + 1) * 8, xp + (i + 1) * 8, r)
+		x[i] = (x[i] - s) / __as_float(__ld(t + (i * n + i) * 8))
+	}
+}
+
+fn __la_regular(rcond float, who str) ! {
+	if rcond < 2.0 * __LA_EPS {
+		fail "${who}: the matrix is singular (rcond ${rcond}): some row or column is a combination of the others, so there is no single solution; remove it, or use svd"
+	}
+}
+
+// The x with a x = b. Fails when a is singular, or so close to it that no digit of x would be
+// right.
+fn solve(a Mat, b []float) ![]float {
+	f := __la_lu(a, "solve")?
+	if len(b) != a.rows { fail "solve: a is ${__la_size(a)} and b has ${len(b)} numbers; it needs one per row of a" }
+	__la_regular(f.rcond, "solve")?
+	x := __la_lu_apply(f, b)
+	// Refinement repairs what badly scaled rows do to the pivots. One step is the rule; more
+	// follow while the correction is not small and shrinks.
+	before := 1.0 / 0.0
+	for step in 0..100 {
+		r := matvec(a, x)
+		for i, v in r { r[i] = b[i] - v }
+		d := __la_lu_apply(f, r)
+		size := __la_max(d)
+		if !(size < before) { break }
+		for i, v in d { x[i] += v }
+		if size <= 1e-13 * __la_max(x) { break }
+		before = size
+	}
+	return x
+}
+
+// The matrix x with a x = b: one system for each column of b.
+fn solve_mat(a Mat, b Mat) !Mat {
+	return __la_solve_mat(a, b, "solve_mat")?
+}
+
+fn __la_solve_mat(a Mat, b Mat, who str) !Mat {
+	__la_ok(b, who)
+	f := __la_lu(a, who)?
+	if b.rows != a.rows { fail "${who}: a is ${__la_size(a)} and b is ${__la_size(b)}; they need the same number of rows" }
+	__la_regular(f.rcond, who)?
+	x := zeros(b.rows, b.cols)
+	w := b.cols * 8
+	d := __la_p(f.d)
+	bp := __la_p(b.data)
+	xp := __la_p(x.data)
+	for i, p in f.perm { __copy(xp + i * w, bp + p * w, w) }
+	__la_trsm(true, f.n, b.cols, d, f.n * 8, xp, w)
+	__la_trsm(false, f.n, b.cols, d, f.n * 8, xp, w)
+	return x
+}
+
+// The inverse. To solve a x = b, solve(a, b) is faster and more exact.
+fn inv(a Mat) !Mat {
+	if a.rows != a.cols { fail "inv: a is ${__la_size(a)}; only a square matrix has an inverse" }
+	return __la_solve_mat(a, eye(a.rows), "inv")?
+}
+
+// The determinant. A small one does not mean that a is nearly singular: to know whether a
+// system can be solved, call solve and handle its error.
+fn det(a Mat) float {
+	__la_ok(a, "det")
+	if a.rows != a.cols { __la_stop("det: a is ${__la_size(a)}; only a square matrix has a determinant") }
+	f := __la_no_factors(a.rows, a.data[..])
+	__la_lu_rec(f, 0, f.n)
+	p := f.sign
+	for i in 0..f.n { p *= f.d[i * f.n + i] }
+	return p
+}
+
+// The factors of a square matrix, to solve many systems that come one after the other:
+// f := lu(a)?, then lu_solve(f, b)? for each b. A singular a has factors too.
+fn lu(a Mat) !Lu {
+	f := __la_lu(a, "lu")?
+	n := f.n
+	l := eye(n)
+	u := zeros(n, n)
+	for i in 0..n {
+		for j in 0..i { l.data[i * n + j] = f.d[i * n + j] }
+		for j in i..n { u.data[i * n + j] = f.d[i * n + j] }
+	}
+	return Lu{l: l, u: u, perm: f.perm, rcond: f.rcond}
+}
+
+fn lu_solve(f Lu, b []float) ![]float {
+	__la_pair(f.l, f.u, "lu_solve")
+	n := f.u.rows
+	if len(b) != n || f.u.cols != n { fail "lu_solve: the matrix has ${n} rows and b has ${len(b)} numbers; it needs one per row" }
+	__la_regular(f.rcond, "lu_solve")?
+	x := make([]float, n)
+	for i, p in f.perm { x[i] = b[p] }
+	__la_tri(true, n, __la_p(f.l.data), x)
+	__la_tri(false, n, __la_p(f.u.data), x)
+	return x
+}
+
+fn __la_symmetric(a Mat, who str) ! {
+	__la_ok(a, who)
+	if a.rows != a.cols { fail "${who}: a is ${__la_size(a)}; it must be square and symmetric" }
+	__la_finite(a.data, who)?
+	n := a.rows
+	tol := 1e-10 * __la_max(a.data)
+	for i in 0..n {
+		for j in 0..i {
+			x := a.data[i * n + j]
+			y := a.data[j * n + i]
+			if abs(x - y) > tol { fail "${who}: a is not symmetric: (${i}, ${j}) is ${x} and (${j}, ${i}) is ${y}" }
+		}
+	}
+}
+
+// The lower triangular l with a = l transpose(l), for a symmetric a that is positive
+// definite, such as a covariance matrix. It fails for the others, which makes it the test
+// for that property.
+fn cholesky(a Mat) !Mat {
+	__la_symmetric(a, "cholesky")?
+	n := a.rows
+	l := zeros(n, n)
+	lp := __la_p(l.data)
+	for i in 0..n {
+		li := lp + i * n * 8
+		for j in 0..i {
+			s := a.data[i * n + j] - __la_dot(li, lp + j * n * 8, j)
+			l.data[i * n + j] = s / l.data[j * n + j]
+		}
+		d := a.data[i * n + i] - __la_dot(li, li, i)
+		if !(d > 0.0) { fail "cholesky: the matrix is not positive definite (at row ${i}); use solve for a system with it, or eigh to see its eigenvalues" }
+		l.data[i * n + i] = sqrt(d)
+	}
+	return l
+}
+
+// ---- orthogonal factors
+
+// Turns the rows of w (the columns of the matrix to factor) into r and the reflections of
+// Householder: r goes on and before the diagonal of each row, the reflection after it, with
+// a first element of 1 that is not stored.
+fn __la_reflect(w Mat) []float {
+	m := w.cols
+	tau := make([]float, min(w.rows, m))
+	wp := __la_p(w.data)
+	for k in 0..len(tau) {
+		at := k * m + k
+		alpha := w.data[at]
+		tail := norm(w.data[at + 1..(k + 1) * m])
+		if tail == 0.0 { continue }
+		beta := norm([alpha, tail])
+		if alpha > 0.0 { beta = -beta }
+		tau[k] = (beta - alpha) / beta
+		for i in at + 1..(k + 1) * m { w.data[i] = w.data[i] / (alpha - beta) }
+		w.data[at] = 1.0
+		for j in k + 1..w.rows { __la_mirror(wp + at * 8, wp + (j * m + k) * 8, m - k, tau[k]) }
+		w.data[at] = beta
+	}
+	return tau
+}
+
+// x -= tau (v . x) v
+fn __la_mirror(v int, x int, n int, tau float) {
+	__la_axpy(x, v, n, -tau * __la_dot(v, x, n))
+}
+
+// a = q r: q is rows x k and r is k x cols, with k the smaller of rows and cols.
+fn qr(a Mat) Qr {
+	__la_ok(a, "qr")
+	w := transpose(a)
+	tau := __la_reflect(w)
+	m := a.rows
+	k := len(tau)
+	r := zeros(k, a.cols)
+	for i in 0..k {
+		for j in i..a.cols { r.data[i * a.cols + j] = w.data[j * m + i] }
+	}
+	// q is the product of the reflections, applied to the identity from the last to the first.
+	q := zeros(k, m)
+	wp := __la_p(w.data)
+	qp := __la_p(q.data)
+	for s in 0..k {
+		i := k - 1 - s
+		at := i * m + i
+		q.data[at] = 1.0
+		w.data[at] = 1.0
+		for j in i..k { __la_mirror(wp + at * 8, qp + (j * m + i) * 8, m - i, tau[i]) }
+	}
+	return Qr{q: transpose(q), r: r}
+}
+
+// The x that brings a x closest to b (least squares), for a with at least as many rows as
+// columns: the way to fit a line, or any formula that is linear in its coefficients.
+fn lstsq(a Mat, b []float) ![]float {
+	__la_ok(a, "lstsq")
+	m := a.rows
+	n := a.cols
+	if len(b) != m { fail "lstsq: a is ${__la_size(a)} and b has ${len(b)} numbers; it needs one per row of a" }
+	if m < n { fail "lstsq: a is ${__la_size(a)}, fewer rows (equations) than columns (unknowns), so many x fit; add rows or remove columns" }
+	__la_finite(a.data, "lstsq")?
+	w := transpose(a)
+	tau := __la_reflect(w)
+	y := b[..]
+	yp := __la_p(y)
+	wp := __la_p(w.data)
+	r := zeros(n, n)
+	for i in 0..n {
+		for j in i..n { r.data[i * n + j] = w.data[j * m + i] }
+	}
+	for i in 0..n {
+		w.data[i * m + i] = 1.0
+		__la_mirror(wp + (i * m + i) * 8, yp + i * 8, m - i, tau[i])
+	}
+	if __la_rcond(r, __la_no_factors(n, r.data), false) < 2.0 * __LA_EPS * sqrt(float(m)) { fail "lstsq: the columns of a depend on each other, so many x fit equally well; remove a column that is a combination of the others" }
+	x := y[..n]
+	__la_tri(false, n, __la_p(r.data), x)
+	return x
+}
+
+// ---- eigenvalues and singular values
+
+// The eigenvalues, smallest first, and eigenvectors of a symmetric matrix:
+// a = vectors diag(values) transpose(vectors).
+fn eigh(a Mat) !Eigh {
+	__la_symmetric(a, "eigh")?
+	n := a.rows
+	scale := __la_max(a.data)
+	if scale == 0.0 { return Eigh{values: make([]float, n), vectors: eye(n)} }
+	// Reflections turn a into a matrix with a diagonal d and a second one e beside it.
+	w := a.data[..]
+	for i, v in w { w[i] = v / scale }
+	wp := __la_p(w)
+	d := make([]float, n)
+	e := make([]float, n)
+	tau := make([]float, n)
+	p := make([]float, n)
+	pp := __la_p(p)
+	for k in 0..n - 2 {
+		at := k * n + k + 1
+		m := n - k - 1
+		vp := wp + at * 8
+		alpha := w[at]
+		tail := norm(w[at + 1..(k + 1) * n])
+		if tail == 0.0 {
+			e[k] = alpha
+			continue
+		}
+		beta := norm([alpha, tail])
+		if alpha > 0.0 { beta = -beta }
+		e[k] = beta
+		t := (beta - alpha) / beta
+		tau[k] = t
+		for i in at + 1..(k + 1) * n { w[i] = w[i] / (alpha - beta) }
+		w[at] = 1.0
+		for i in 0..m { p[i] = t * __la_dot(wp + ((k + 1 + i) * n + k + 1) * 8, vp, m) }
+		__la_axpy(pp, vp, m, -0.5 * t * __la_dot(pp, vp, m))
+		for i in 0..m {
+			r := wp + ((k + 1 + i) * n + k + 1) * 8
+			__la_axpy(r, pp, m, -w[at + i])
+			__la_axpy(r, vp, m, -p[i])
+		}
+	}
+	if n > 1 { e[n - 2] = w[(n - 2) * n + n - 1] }
+	for i in 0..n { d[i] = w[i * n + i] }
+	// The rows of z are the eigenvectors while the rotations are applied.
+	z := eye(n)
+	zp := __la_p(z.data)
+	for s in 2..n {
+		k := n - 1 - s
+		if tau[k] == 0.0 { continue }
+		for i in k + 1..n { __la_mirror(wp + (k * n + k + 1) * 8, zp + (i * n + k + 1) * 8, n - k - 1, tau[k]) }
+	}
+	__la_ql(d, e, zp)?
+	order := make([]int, n)
+	for i in 0..n { order[i] = i }
+	sort_by(order, i => d[i])
+	out := zeros(n, n)
+	values := make([]float, n)
+	for i, o in order {
+		values[i] = d[o] * scale
+		for j in 0..n { out.data[j * n + i] = z.data[o * n + j] }
+	}
+	return Eigh{values: values, vectors: out}
+}
+
+// The implicit QL method for a tridiagonal matrix; the rows at zp follow the rotations.
+fn __la_ql(d []float, e []float, zp int) ! {
+	n := len(d)
+	for l in 0..n {
+		turns := 0
+		while true {
+			m := l
+			while m < n - 1 && abs(e[m]) > __LA_EPS * (abs(d[m]) + abs(d[m + 1])) { m += 1 }
+			if m == l { break }
+			turns += 1
+			if turns > 80 { fail "eigh: no convergence" }
+			g := (d[l + 1] - d[l]) / (2.0 * e[l])
+			r := sqrt(g * g + 1.0)
+			if g < 0.0 { r = -r }
+			g = d[m] - d[l] + e[l] / (g + r)
+			s := 1.0
+			c := 1.0
+			q := 0.0
+			i := m - 1
+			while i >= l {
+				f := s * e[i]
+				b := c * e[i]
+				r = sqrt(f * f + g * g)
+				e[i + 1] = r
+				if r == 0.0 {
+					d[i + 1] -= q
+					e[m] = 0.0
+					break
+				}
+				s = f / r
+				c = g / r
+				g = d[i + 1] - q
+				r = (d[i] - g) * s + 2.0 * c * b
+				q = s * r
+				d[i + 1] = g + q
+				g = c * r - b
+				__la_rot(zp + i * n * 8, zp + (i + 1) * n * 8, n, c, s)
+				i -= 1
+			}
+			if i >= l { continue }
+			d[l] -= q
+			e[l] = g
+			e[m] = 0.0
+		}
+	}
+}
+
+// The singular values, largest first, and their vectors, for any size: u is rows x k, vt is
+// k x cols, with k the smaller of rows and cols. The rank is the number of values above
+// 1e-14 * s[0].
+fn svd(a Mat) !Svd {
+	__la_ok(a, "svd")
+	__la_finite(a.data, "svd")?
+	if a.rows < a.cols {
+		t := svd(transpose(a))?
+		return Svd{u: transpose(t.vt), s: t.s, vt: transpose(t.u)}
+	}
+	n := a.cols
+	scale := __la_max(a.data)
+	if scale == 0.0 { scale = 1.0 }
+	scaled := a.data[..]
+	for i, v in scaled { scaled[i] = v / scale }
+	f := qr(Mat{rows: a.rows, cols: n, data: scaled})
+	// Jacobi's method: rotations make the rows of r orthogonal, two at a time.
+	w := f.r.data
+	wp := __la_p(w)
+	turned := eye(n)
+	tp := __la_p(turned.data)
+	tol := __LA_EPS * sqrt(float(max(n, 4)))
+	turns := 0
+	moved := true
+	while moved {
+		moved = false
+		turns += 1
+		if turns > 60 { fail "svd: no convergence" }
+		for p in 0..n {
+			x := wp + p * n * 8
+			for q in p + 1..n {
+				y := wp + q * n * 8
+				g := __la_dot(x, y, n)
+				if g == 0.0 { continue }
+				aa := __la_dot(x, x, n)
+				bb := __la_dot(y, y, n)
+				// A row that shrinks to nothing (a is singular) never gets orthogonal.
+				if aa < 1e-290 { __fill(x, n * 8, 0) }
+				if bb < 1e-290 { __fill(y, n * 8, 0) }
+				if min(aa, bb) < 1e-290 { continue }
+				if abs(g) <= tol * sqrt(aa) * sqrt(bb) { continue }
+				moved = true
+				z := (bb - aa) / (2.0 * g)
+				t := 1.0 / (abs(z) + sqrt(1.0 + z * z))
+				if z < 0.0 { t = -t }
+				c := 1.0 / sqrt(1.0 + t * t)
+				__la_rot(x, y, n, c, c * t)
+				__la_rot(tp + p * n * 8, tp + q * n * 8, n, c, c * t)
+			}
+		}
+	}
+	size := make([]float, n)
+	order := make([]int, n)
+	for i in 0..n {
+		size[i] = norm(w[i * n..(i + 1) * n])
+		order[i] = i
+	}
+	sort_by(order, i => -size[i])
+	s := make([]float, n)
+	vt := zeros(n, n)
+	ut := zeros(n, n)
+	for i, o in order {
+		s[i] = size[o] * scale
+		for c in 0..n { ut.data[i * n + c] = turned.data[o * n + c] }
+		if size[o] > 0.0 {
+			for c in 0..n { vt.data[i * n + c] = w[o * n + c] / size[o] }
+		} else {
+			__la_complete(vt, i)
+		}
+	}
+	return Svd{u: matmul(f.q, transpose(ut)), s: s, vt: vt}
+}
+
+// Fills row i with a unit vector orthogonal to the rows before it.
+fn __la_complete(m Mat, i int) {
+	n := m.cols
+	p := __la_p(m.data)
+	for c in 0..n {
+		for k in 0..n { m.data[i * n + k] = 0.0 }
+		m.data[i * n + c] = 1.0
+		for pass in 0..2 {
+			for r in 0..i { __la_mirror(p + r * n * 8, p + i * n * 8, n, 1.0) }
+		}
+		size := norm(row(m, i))
+		// Some axis is at least this far from the space of the rows before.
+		if size * size * float(n) >= 0.5 {
+			for k in 0..n { m.data[i * n + k] /= size }
+			return
+		}
+	}
+}

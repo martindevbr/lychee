@@ -3057,6 +3057,10 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			fix = "add `import \"std/math\"`"
 		} else if contains(["heap_push", "heap_pop", "heappush", "heappop"], name) {
 			fix = "add `import \"std/heap\"`: h := Heap[int, str]{}, heap_push(h, key, item), heap_pop(h)"
+		} else if contains(["solve", "matmul", "matvec", "transpose", "det", "inv", "inverse", "lstsq", "cholesky", "eigh", "svd", "zeros", "eye"], name) {
+			fix = "add `import \"std/linalg\"`: a := mat([[2, 1], [1, 3]]), solve(a, b)?, matmul(a, b), inv(a)?"
+		} else if contains(["brentq", "newton", "fsolve", "roots", "quad", "solve_ivp", "odeint", "minimize", "minimize_scalar"], name) {
+			fix = "add `import \"std/solve\"`, which has brentq newton fsolve roots quad solve_ivp minimize minimize_scalar"
 		} else if name == "sorted" || name == "sort_by" {
 			fix = "use `sort(xs, less)` with a function fn(T, T) bool, or `sort_ints(xs)` / `sort_strs(xs)`"
 		} else if name == "length" || name == "size" || name == "count" {

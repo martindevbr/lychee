@@ -1,0 +1,211 @@
+// std/solve. Run with: lychee test tests/solve.lych
+// tests/tools/diff_linalg.py compares it with SciPy.
+import "std/solve"
+
+fn near(a float, b float, tol float) bool {
+	return abs(a - b) <= tol * max(1.0, abs(b))
+}
+
+fn all_near(a []float, b []float, tol float) bool {
+	if len(a) != len(b) { return false }
+	for i, x in a {
+		if !near(x, b[i], tol) { return false }
+	}
+	return true
+}
+
+// The error of f, or "" when it has none.
+fn why[T](f fn() !T) str {
+	f() catch e { return e }
+	return ""
+}
+
+// The coefficients of the polynomial with these real roots.
+fn from_roots(rs []float) []float {
+	c := [1.0]
+	for r in rs {
+		append(c, 0)
+		i := len(c) - 1
+		while i > 0 {
+			c[i] -= r * c[i - 1]
+			i -= 1
+		}
+	}
+	return c
+}
+
+test "brentq" {
+	assert near(brentq(x => cos(x) - x, 0, 1)?, 0.7390851332151607, 1e-15)
+	assert near(brentq(x => x * x * x - 2 * x - 5, 3, 2)?, 2.0945514815423265, 1e-15)
+	assert brentq(x => x, -1, 2)? == 0 || abs(brentq(x => x, -1, 2)?) < 1e-300
+	assert brentq(x => x - 1, 1, 5)? == 1 && brentq(x => x - 5, 1, 5)? == 5
+	// Flat at the root, steep, far away, and a jump.
+	assert abs(brentq(x => pow(x - 1, 9), 0, 3)? - 1) < 1e-4
+	assert near(brentq(x => exp(x) - 1e10, -100, 700)?, ln(1e10), 1e-14)
+	assert near(brentq(x => x - 1e-30, -1e30, 1e30)?, 1e-30, 1e-15)
+	assert near(brentq(x => atan(x - 1e6), -1e9, 1e9)?, 1e6, 1e-15)
+	calls := [0]
+	root := brentq(x => {
+		calls[0] += 1
+		return ln(x) - 1
+	}, 1, 10)?
+	assert near(root, E, 1e-15) && calls[0] < 15
+	assert why(() => brentq(x => x * x + 1, -1, 2)?) == "brentq: f(-1.0) = 2.0 and f(2.0) = 5.0 have the same sign; choose a and b on the two sides of the root"
+	assert contains(why(() => brentq(x => 1 / (x - 0.3), -1, 2)?), "a pole, not a root")
+	assert contains(why(() => brentq(x => ln(x), -1, 2)?), "must be finite")
+	assert contains(why(() => brentq(x => sqrt(x - 0.5) * 0 + x - 0.4, 0.5, 2)?), "same sign")
+}
+
+test "newton" {
+	assert near(newton(x => x * x - 2, 1, x => 2 * x)?, sqrt(2), 1e-15)
+	assert near(newton(x => cos(x) - x, 0.5, x => -sin(x) - 1)?, 0.7390851332151607, 1e-15)
+	// The plain method runs away from here.
+	assert abs(newton(x => atan(x), 3, x => 1 / (1 + x * x))?) < 1e-15
+	// A double root, where the values of f have half of the digits.
+	assert abs(newton(x => (x - 1) * (x - 1), 3, x => 2 * (x - 1))? - 1) < 1e-6
+	assert contains(why(() => newton(x => x * x + 1, 3, x => 2 * x)?), "start from another point")
+	assert contains(why(() => newton(x => x * x + 1, 0, x => 2 * x)?), "the derivative is 0.0 at 0.0, where f is 1.0")
+	assert contains(why(() => newton(x => ln(x), -1, x => 1 / x)?), "start where f is finite")
+}
+
+test "fsolve" {
+	assert all_near(fsolve(v => [v[0] * v[0] + v[1] * v[1] - 4, v[0] * v[1] - 1], [2, 0])?, [1.9318516525781366, 0.5176380902050415], 1e-14)
+	// Rosenbrock's function as a system, and Powell's badly scaled one.
+	assert all_near(fsolve(v => [10 * (v[1] - v[0] * v[0]), 1 - v[0]], [-1.2, 1])?, [1, 1], 1e-13)
+	x := fsolve(v => [1e4 * v[0] * v[1] - 1, exp(-v[0]) + exp(-v[1]) - 1.0001], [0, 1])?
+	assert near(x[1], 9.106146739866, 1e-9) && near(x[0] * x[1], 1e-4, 1e-15)
+	// Fifty unknowns: Broyden's tridiagonal function.
+	n := 50
+	f := (v []float) => {
+		out := make([]float, n)
+		for i in 0..n {
+			out[i] = (3 - 2 * v[i]) * v[i] + 1
+			if i > 0 { out[i] -= v[i - 1] }
+			if i < n - 1 { out[i] -= 2 * v[i + 1] }
+		}
+		return out
+	}
+	assert norm(f(fsolve(f, make([]float, n, -1))?)) < 1e-13
+	assert fsolve(v => [], [])? == [] && fsolve(v => v, [0, 0])? == [0, 0]
+	assert abs(fsolve(v => [exp(v[0]) - 1], [1])?[0]) < 1e-14
+	assert contains(why(() => fsolve(v => [v[0] * v[0] + 1], [1])?), "f gets no closer to 0")
+	assert contains(why(() => fsolve(v => [v[0] + v[1], v[0] + v[1] - 1], [1, 2])?), "the derivatives are singular at [1.0, 2.0]")
+	assert why(() => fsolve(v => [v[0]], [1, 2])?) == "fsolve: f returns 1 numbers for 2 unknowns; it needs one equation per unknown"
+	assert contains(why(() => fsolve(v => [ln(v[0])], [-1])?), "start where f is finite")
+}
+
+test "roots" {
+	assert map(roots([1, -3, 2])?, z => z.re) == [1, 2] && roots([2, -8])? == [Complex{re: 4, im: 0}]
+	assert roots([1, 0, 4])? == [Complex{re: 0, im: -2}, Complex{re: 0, im: 2}]
+	assert roots([5])? == [] && roots([0, 0, 3, 0, 0])? == [Complex{re: 0, im: 0}, Complex{re: 0, im: 0}]
+	// The small root of a quadratic with a large one keeps its digits.
+	assert near(roots([1, -1e9, 1])?[0].re * 1e9, 1, 1e-15)
+	z := roots([1, 0, 0, -1])?
+	assert len(z) == 3 && z[0].re == z[1].re && z[0].im == -z[1].im && near(z[1].im, sqrt(0.75), 1e-15) && z[2].im == 0
+	for n in 3..13 {
+		want := make([]float, 0)
+		for i in 0..n { append(want, i + 1) }
+		got := roots(from_roots(want))?
+		assert all(got, r => r.im == 0) && all_near(map(got, r => r.re), want, 1e-16 * pow(10, float(n) * 0.75))
+	}
+	// Sizes far apart, a high degree, and double roots.
+	assert all_near(map(roots(from_roots([1e-8, 1, 1e8]))?, r => r.re * 1e8), [1, 1e8, 1e16], 1e-14)
+	c := make([]float, 101)
+	c[0] = 1
+	c[100] = -1
+	unit := roots(c)?
+	assert len(unit) == 100 && all(unit, r => near(hypot(r.re, r.im), 1, 1e-14)) && len(filter(unit, r => r.im == 0)) == 2
+	twice := roots(from_roots([1, 1, 2, 2]))?
+	assert all_near(map(twice, r => r.re), [1, 1, 2, 2], 1e-6)
+}
+
+test "roots: errors" {
+	assert why(() => roots([0, 0])?) == "roots: every coefficient is 0, so every number is a root"
+	assert why(() => roots([1, 0.0 / 0.0])?) == "roots: coefficient 1 is nan"
+}
+
+test "quad" {
+	inf := 1.0 / 0.0
+	assert near(quad(x => x * x, 0, 3)?, 9, 1e-14) && near(quad(x => x * x, 3, 0)?, -9, 1e-14)
+	assert near(quad(x => sin(x), 0, PI)?, 2, 1e-14) && abs(quad(x => sin(x), -1, 1)?) < 1e-15
+	assert near(quad(x => exp(-x * x), -inf, inf)?, sqrt(PI), 1e-12)
+	assert near(quad(x => exp(-x), 0, inf)?, 1, 1e-12) && near(quad(x => exp(x), -inf, 1)?, E, 1e-12)
+	assert near(quad(x => 1 / (1 + x * x), inf, -inf)?, -PI, 1e-12)
+	// Endpoints without a value, a corner, a jump, a narrow peak and many waves.
+	assert near(quad(x => 1 / sqrt(x), 0, 1)?, 2, 1e-9) && near(quad(x => ln(x), 0, 1)?, -1, 1e-10)
+	assert near(quad(x => abs(x - 0.3), 0, 1)?, 0.29, 1e-12)
+	assert near(quad(x => clamp_float(floor(x * 3), 0, 9), 0, 1)?, 1, 1e-10)
+	assert near(quad(x => 1e-3 / (1e-6 + (x - 0.4) * (x - 0.4)), 0, 1)?, atan(600) + atan(400), 1e-10)
+	assert near(quad(x => cos(200 * x), 0, 1)?, sin(200) / 200, 1e-12)
+	assert quad(x => x, 2, 2)? == 0 && quad(x => 0, 0, 1)? == 0
+	assert near(quad(x => quad(y => x * y, 0, x) or 0, 0, 2)?, 2, 1e-12)
+	assert contains(why(() => quad(x => 1 / x, 0, 1)?), "quad:")
+	assert contains(why(() => quad(x => 1 / x, 1, inf)?), "quad:")
+	assert contains(why(() => quad(x => ln(x), -1, 1)?), "f is not finite")
+	assert contains(why(() => quad(x => x, 0, 0.0 / 0.0)?), "a limit is nan")
+}
+
+test "solve_ivp" {
+	// y' = -y, a pendulum without friction, and the same backwards.
+	assert near(solve_ivp((t, y) => [-y[0]], [0, 1], [1], 1e-10)?[1][0], exp(-1), 1e-9)
+	ts := [0.0, 0.5, 5, 20]
+	ys := solve_ivp((t, y) => [y[1], -y[0]], ts, [1, 0], 1e-10)?
+	assert len(ys) == 4 && ys[0] == [1, 0]
+	for i, t in ts { assert all_near(ys[i], [cos(t), -sin(t)], 1e-8) }
+	assert near(solve_ivp((t, y) => [2 * t], [3, 0], [9], 1e-8)?[1][0], 0, 1e-8)
+	// The error follows tol.
+	last := 1.0
+	for tol in [1e-3, 1e-6, 1e-9, 1e-12] {
+		y := solve_ivp((t, y) => [y[0] * cos(t)], [0, 10], [1], tol)?[1][0]
+		e := abs(y - exp(sin(10)))
+		assert e < 30 * tol && e < last
+		last = e
+	}
+	// An orbit with a high eccentricity comes back (Kepler, e = 0.6).
+	orbit := (t float, y []float) => {
+		r := hypot(y[0], y[1])
+		return [y[2], y[3], -y[0] / (r * r * r), -y[1] / (r * r * r)]
+	}
+	assert all_near(solve_ivp(orbit, [0, 2 * PI], [0.4, 0, 0, 2], 1e-11)?[1], [0.4, 0, 0, 2], 1e-8)
+	// Many times to report give the same end.
+	many := make([]float, 0)
+	for i in 0..1001 { append(many, float(i) / 100) }
+	end := solve_ivp((t, y) => [y[1], -y[0]], many, [1, 0], 1e-9)?
+	assert len(end) == 1001 && all_near(end[1000], [cos(10), -sin(10)], 1e-8)
+	assert solve_ivp((t, y) => [1], [], [1], 1e-6)? == [] && solve_ivp((t, y) => [1], [4], [1], 1e-6)? == [[1]]
+	assert solve_ivp((t, y) => [], [0, 1], [], 1e-6)? == [[], []] && solve_ivp((t, y) => [0], [0, 1, 1], [5], 1e-6)? == [[5], [5], [5]]
+}
+
+test "solve_ivp: errors" {
+	assert contains(why(() => solve_ivp((t, y) => [y[0] * y[0]], [0, 2], [1], 1e-6)?), "the steps became too small at t = 1.000")
+	assert contains(why(() => solve_ivp((t, y) => [-1e9 * (y[0] - cos(t))], [0, 10], [1], 1e-6)?), "the equations are stiff")
+	assert why(() => solve_ivp((t, y) => [1, 2], [0, 2], [1], 1e-6)?) == "solve_ivp: f returns 2 numbers and y has 1; it needs the rate of change of each"
+	assert contains(why(() => solve_ivp((t, y) => [1], [0, 2, 1], [1], 1e-6)?), "ts[2] is 1.0; the times must be finite and go in one direction")
+	assert contains(why(() => solve_ivp((t, y) => [1], [0, 1], [1], 0)?), "tol is 0.0")
+	assert contains(why(() => solve_ivp((t, y) => [1 / t], [0, 1], [1], 1e-6)?), "it must be finite")
+}
+
+test "minimize_scalar" {
+	assert near(minimize_scalar(x => (x - 2) * (x - 2), 0, 5)?, 2, 1e-8)
+	assert near(minimize_scalar(x => x * ln(x), 0.01, 3)?, exp(-1), 1e-7)
+	assert minimize_scalar(x => x, 1, 5)? < 1.0000001 && minimize_scalar(x => -x, 1, 5)? > 4.999999
+	assert near(minimize_scalar(x => abs(x - 0.7), 0, 1)?, 0.7, 1e-7) && minimize_scalar(x => x, 3, 3)? == 3
+	assert contains(why(() => minimize_scalar(x => x, 2, 1)?), "it must be finite and go up")
+	assert contains(why(() => minimize_scalar(x => sqrt(x), -3, -1)?), "is nan")
+}
+
+test "minimize" {
+	rosen := (v []float) => 100 * pow(v[1] - v[0] * v[0], 2) + pow(1 - v[0], 2)
+	assert all_near(minimize(rosen, [-1.2, 1])?, [1, 1], 1e-6)
+	beale := (v []float) => pow(1.5 - v[0] + v[0] * v[1], 2) + pow(2.25 - v[0] + v[0] * v[1] * v[1], 2) + pow(2.625 - v[0] + v[0] * v[1] * v[1] * v[1], 2)
+	assert all_near(minimize(beale, [1, 1])?, [3, 0.5], 1e-6)
+	// Variables of very different sizes, and a minimum that is not 0.
+	far := minimize(v => pow(v[0] / 1e6 - 3, 2) + pow(v[1] * 1e6 - 2, 2) - 7, [1e6, 1e-6])?
+	assert all_near([far[0] / 1e6, far[1] * 1e6], [3, 2], 1e-6)
+	wood := (v []float) => 100 * pow(v[1] - v[0] * v[0], 2) + pow(1 - v[0], 2) + 90 * pow(v[3] - v[2] * v[2], 2) + pow(1 - v[2], 2) + 10.1 * (pow(v[1] - 1, 2) + pow(v[3] - 1, 2)) + 19.8 * (v[1] - 1) * (v[3] - 1)
+	assert all_near(minimize(wood, [-3, -1, -3, -1])?, [1, 1, 1, 1], 1e-5)
+	assert minimize(v => 5, [1, 2])? == [1, 2] && minimize(v => 0, [])? == []
+	assert all_near(minimize(v => cosh(v[0] - 1) + v[1] * v[1], [0, 0])?, [1, 0], 1e-6)
+	assert contains(why(() => minimize(v => v[0], [1])?), "f goes down without end")
+	assert contains(why(() => minimize(v => ln(v[0]), [-1])?), "start where f is finite")
+}

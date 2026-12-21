@@ -834,8 +834,9 @@ fn stub_code(name: &str, nglobals: usize, linux: bool) -> Option<Asm> {
         ],
         // Linux: munmap(rcx, rdx), the stack of the running thread, then exit(0). Nothing
         // touches the stack in between.
-        // Crypto with the instructions made for it, written by src/stubs/gen.py. The Lychee
-        // side asks __cpu_crypto first and has code of its own for older processors.
+        // Crypto and linear algebra with the instructions made for them, written by
+        // src/stubs/gen.py. The Lychee side asks __cpu_crypto first and has code of its own
+        // for older processors.
         "__cpu_crypto" => unhex(crate::crypto_code::CPU_CRYPTO),
         "__aes_ctr_hw" => unhex(crate::crypto_code::AES_CTR),
         "__ghash_hw" => unhex(crate::crypto_code::GHASH),
@@ -848,6 +849,10 @@ fn stub_code(name: &str, nglobals: usize, linux: bool) -> Option<Asm> {
         "__mod_sub" => unhex(crate::crypto_code::MOD_SUB),
         "__x25519" => unhex(crate::crypto_code::X25519),
         "__sha512_blocks" => unhex(crate::crypto_code::SHA512),
+        "__gemm_hw" => unhex(crate::crypto_code::GEMM),
+        "__dot_hw" => unhex(crate::crypto_code::DOT),
+        "__axpy_hw" => unhex(crate::crypto_code::AXPY),
+        "__rot_hw" => unhex(crate::crypto_code::ROT),
         "__exit_thread" if linux => vec![
             0x48, 0x89, 0xCF, // mov rdi, rcx
             0x48, 0x89, 0xD6, // mov rsi, rdx

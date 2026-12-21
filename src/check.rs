@@ -3883,6 +3883,8 @@ impl Checker {
                 "contains_key" | "has_key" | "exists" => "use `has(m, key)`".to_string(),
                 "pow" | "exp" | "ln" | "log2" | "log10" | "sin" | "cos" | "tan" | "asin" | "acos" | "atan" | "atan2" | "hypot" | "cbrt" | "gcd" | "lcm" | "ipow" | "isqrt" | "pow_mod" | "is_prime" | "choose" | "clamp" => "add `import \"std/math\"`".to_string(),
                 "heap_push" | "heap_pop" | "heappush" | "heappop" => "add `import \"std/heap\"`: h := Heap[int, str]{}, heap_push(h, key, item), heap_pop(h)".to_string(),
+                "solve" | "matmul" | "matvec" | "transpose" | "det" | "inv" | "inverse" | "lstsq" | "cholesky" | "eigh" | "svd" | "zeros" | "eye" => "add `import \"std/linalg\"`: a := mat([[2, 1], [1, 3]]), solve(a, b)?, matmul(a, b), inv(a)?".to_string(),
+                "brentq" | "newton" | "fsolve" | "roots" | "quad" | "solve_ivp" | "odeint" | "minimize" | "minimize_scalar" => "add `import \"std/solve\"`, which has brentq newton fsolve roots quad solve_ivp minimize minimize_scalar".to_string(),
                 "sorted" | "sort_by" => "use `sort(xs, less)` with a function fn(T, T) bool, or `sort_ints(xs)` / `sort_strs(xs)`".to_string(),
                 "length" | "size" | "count" => "use `len(x)`".to_string(),
                 "index_of" | "indexOf" => "use `find(s, sub)`, which returns -1 when absent".to_string(),
