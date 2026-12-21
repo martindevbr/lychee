@@ -828,6 +828,12 @@ fn stub_code(name: &str, nglobals: usize, linux: bool) -> Option<Asm> {
         "__sha256_hw" => unhex(crate::crypto_code::SHA256),
         "__chacha_hw" => unhex(crate::crypto_code::CHACHA20),
         "__poly_hw" => unhex(crate::crypto_code::POLY1305),
+        // The bodies of these in std/crypto are the same operations in Lychee, for the interpreter.
+        "__mont_mul" => unhex(crate::crypto_code::MONT_MUL),
+        "__mod_add" => unhex(crate::crypto_code::MOD_ADD),
+        "__mod_sub" => unhex(crate::crypto_code::MOD_SUB),
+        "__x25519" => unhex(crate::crypto_code::X25519),
+        "__sha512_blocks" => unhex(crate::crypto_code::SHA512),
         "__exit_thread" if linux => vec![
             0x48, 0x89, 0xCF, // mov rdi, rcx
             0x48, 0x89, 0xD6, // mov rsi, rdx

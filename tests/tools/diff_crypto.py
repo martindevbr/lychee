@@ -8,8 +8,9 @@ here, and x25519, rsa_verify, rsa_pss_verify and ecdsa_verify against Python
 ints. When the `cryptography` package is installed the two AEADs are compared
 with it too.
 
-The big-number routines (__bn_*, __mont_*, __fadd, __fsub, the X25519 limbs)
-are internal: a program outside std cannot call them. They are reached through
+The big-number routines (__bn_*, __mont_*, __mod_*, the X25519 limbs) are
+internal: a program outside std cannot call them (diff_stubs.py calls their
+machine code directly). They are reached through
 the public functions with inputs built to put the edge values inside them:
   - RSA moduli of known factorisation and awkward shapes (Mersenne primes,
     whose limbs are all ones, primes just below and just above a power of two,
@@ -665,6 +666,36 @@ def main():
                 lines.append("ec %s %s %s %s" % (name, h(key), h(digest), h(sig)))
                 want.append(tf(ecdsa_ref(c, key, digest, sig)))
         assert made > 40
+        # The sum chosen, the key solved for: Q = (R - u1 G) / u2. An x of R from q to p - 1
+        # is r + q, which chance never gives; and u1 G = -u2 Q gives the point at infinity.
+        p = c["p"]
+        xs = []
+        for x0 in (q + 1, p - 60, rng.randrange(q, p - 60)):
+            for x in range(x0, x0 + 60):
+                yy = (x * x * x - 3 * x + c["b"]) % p
+                y = pow(yy, (p + 1) // 4, p)
+                if y * y % p == yy:
+                    xs.append((x, y))
+        assert len(xs) > 40
+        for x, y in xs:
+            u1, u2 = rng.randrange(1, q), rng.randrange(1, q)
+            minus = ec_mul(c, q - u1, g)
+            pub = ec_mul(c, pow(u2, -1, q), ec_add(c, (x, y), minus))
+            key = b"\x04" + pub[0].to_bytes(size, "big") + pub[1].to_bytes(size, "big")
+            r = x - q
+            s = r * pow(u2, -1, q) % q
+            digest = (u1 * s % q).to_bytes(size, "big")
+            assert ecdsa_ref(c, key, digest, der_sig(r, s)), "construction with x above q"
+            for sig in (der_sig(r, s), der_sig(x, s), der_sig(r + 1, s), der_sig(p - q, s), der_sig(p - q - 1, s)):
+                lines.append("ec %s %s %s %s" % (name, h(key), h(digest), h(sig)))
+                want.append(tf(ecdsa_ref(c, key, digest, sig)))
+        for _ in range(8):
+            dpriv, r, s = (rng.randrange(1, q) for _ in range(3))
+            pub = ec_mul(c, dpriv, g)
+            key = b"\x04" + pub[0].to_bytes(size, "big") + pub[1].to_bytes(size, "big")
+            digest = (-r * dpriv % q).to_bytes(size, "big")
+            lines.append("ec %s %s %s %s" % (name, h(key), h(digest), h(der_sig(r, s))))
+            want.append(tf(ecdsa_ref(c, key, digest, der_sig(r, s))))
         lines.append("ec P-521 %s %s %s" % (h(key), h(digest), h(der_sig(r, s))))
         want.append("false")
     got = lychdiff.run_lychee(args.lychee, "cr_ecdsa", PROGRAM, lines)
