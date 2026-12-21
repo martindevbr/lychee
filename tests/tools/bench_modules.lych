@@ -1,0 +1,404 @@
+// Timings of the library modules checked in tests/tools, for before and after
+// comparisons: lychee run tests/tools/bench_modules.lych [filter]
+// Each line is the best of several rounds, in milliseconds. The machine is
+// noisy: run it several times and treat differences under 5% as nothing.
+import "std/regex"
+import "std/csv"
+import "std/encoding"
+import "std/template"
+import "std/url"
+import "std/hash"
+import "std/crypto"
+import "std/time"
+import "std/http"
+
+struct Bench {
+	filter str
+	sink int
+}
+
+fn wanted(b Bench, name str) bool {
+	return b.filter == "" || contains(name, b.filter)
+}
+
+fn report(name str, best int, check int) {
+	println("${pad_right(name, 34)} ${pad_left(str(best), 6)} ms   (${check})")
+}
+
+fn rx(p str) Regex {
+	return regex_compile(p) catch e {
+		println("bad pattern ${p}: ${e}")
+		exit(1)
+		Regex{}
+	}
+}
+
+fn bench_regex(b Bench) {
+	letters := repeat("a", 100000)
+	prose := repeat("lorem ipsum 123 dolor sit amet, consectetur 4567 adipiscing elit; ", 3000)
+	mail := repeat("write to bob@example.com or to the office, not to ann@test.org please. ", 2000)
+	cases := [["match [a-z]+\\d, no match", "[a-z]+\\d", "m"], ["match (a|aa)+$", "(a|aa)+$", "m"], ["match (x+x+)+y, no x", "(x+x+)+y", "m"]]
+	for c in cases {
+		if !wanted(b, "regex " + c[0]) { continue }
+		re := rx(c[1])
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			if regex_match(re, letters) { n += 1 }
+			best = min(best, time_ms() - t)
+		}
+		report("regex " + c[0], best, n)
+	}
+	finds := [["find_all \\d+ in prose", "\\d+", prose], ["find_all \\w+ in prose", "\\w+", prose], ["find_all (\\w+)@(\\w+)\\.com", "(\\w+)@(\\w+)\\.com", mail], ["find_all needle, absent", "needle", prose], ["find_all ^lorem", "^lorem", prose], ["find_all [aeiou]{3}", "[aeiou]{3}", prose]]
+	for c in finds {
+		if !wanted(b, "regex " + c[0]) { continue }
+		re := rx(c[1])
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			n = len(regex_find_all(re, c[2]))
+			best = min(best, time_ms() - t)
+		}
+		report("regex " + c[0], best, n)
+	}
+	if wanted(b, "regex replace") {
+		re := rx("(\\w+)@(\\w+)\\.com")
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			n = len(regex_replace(re, mail, "<$2 at $1>"))
+			best = min(best, time_ms() - t)
+		}
+		report("regex replace emails", best, n)
+	}
+	if wanted(b, "regex split") {
+		re := rx(", ?")
+		text := repeat("ab, cd,", 30000)
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			n = len(regex_split(re, text))
+			best = min(best, time_ms() - t)
+		}
+		report("regex split", best, n)
+	}
+	if wanted(b, "regex short texts") {
+		re := rx("^[a-z0-9_.]+@[a-z0-9.]+\\.[a-z]{2,}$")
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			n = 0
+			for i in 0..20000 {
+				if regex_match(re, "some.user_${i}@mail.example.org") { n += 1 }
+			}
+			best = min(best, time_ms() - t)
+		}
+		report("regex short texts x20000", best, n)
+	}
+	if wanted(b, "regex compile") {
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			for i in 0..2000 { n += len(rx("^(?:[a-z0-9_.]+)@([a-z0-9.]+)\\.[a-z]{2,6}(?:\\?x=\\d+|#\\w*)?$").ops) }
+			best = min(best, time_ms() - t)
+		}
+		report("regex compile x2000", best, n)
+	}
+}
+
+fn bench_csv(b Bench) {
+	plain := repeat("alpha,beta,gamma,12345,delta epsilon,zeta,eta,theta\n", 20000)
+	quoted := repeat("\"alpha\",\"be,ta\",\"gam\"\"ma\",12345,\"delta\nepsilon\",zeta,\"\",theta\r\n", 20000)
+	for c in [["csv parse plain 1 MB", plain], ["csv parse quoted 1.2 MB", quoted]] {
+		if !wanted(b, c[0]) { continue }
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			rows := csv_parse(c[1]) or []
+			n = len(rows)
+			best = min(best, time_ms() - t)
+		}
+		report(c[0], best, n)
+	}
+	for c in [["csv text plain", plain], ["csv text quoted", quoted]] {
+		if !wanted(b, c[0]) { continue }
+		rows := csv_parse(c[1]) or []
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			n = len(csv_text(rows))
+			best = min(best, time_ms() - t)
+		}
+		report(c[0], best, n)
+	}
+}
+
+fn bench_encoding(b Bench) {
+	data := make([]byte, 0)
+	x := 12345
+	for i in 0..1000000 {
+		x = (x * 1103515245 + 12345) % 2147483648
+		append(data, byte((x >> 16) & 255))
+	}
+	hex := hex_encode(data)
+	b64 := base64_encode(data)
+	b64u := base64url_encode(data)
+	names := ["hex_encode 1 MB", "hex_decode 1 MB", "base64_encode 1 MB", "base64_decode 1 MB", "base64url_decode 1 MB"]
+	for k, name in names {
+		if !wanted(b, name) { continue }
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			if k == 0 {
+				n = len(hex_encode(data))
+			} else if k == 1 {
+				n = len(hex_decode(hex) or [])
+			} else if k == 2 {
+				n = len(base64_encode(data))
+			} else if k == 3 {
+				n = len(base64_decode(b64) or [])
+			} else {
+				n = len(base64url_decode(b64u) or [])
+			}
+			best = min(best, time_ms() - t)
+		}
+		report(name, best, n)
+	}
+}
+
+fn bench_template(b Bench) {
+	page := "<html><head><title>{{title}}</title></head><body><h1 class=\"{{cls}}\">{{title}}</h1><ul>{{#items}}<li><a href=\"{{link}}\" title=\"{{name}}\">{{name}}</a> {{note}} <span data-x={{code}}>{{code}}</span></li>{{/items}}</ul>{{^items}}<p>none</p>{{/items}}<script>var who = \"{{title}}\";</script></body></html>"
+	values := make(map[str]str)
+	values["title"] = "Tom & Jerry's <page>"
+	values["cls"] = "main wide"
+	items := make([]map[str]str, 0)
+	for i in 0..1000 {
+		it := make(map[str]str)
+		it["link"] = "https://example.com/item?id=${i}&x=1"
+		it["name"] = "Item <${i}> \"quoted\""
+		it["note"] = "plain text without anything to escape, a bit longer than the rest"
+		it["code"] = "a b=${i};"
+		append(items, it)
+	}
+	lists := make(map[str][]map[str]str)
+	lists["items"] = items
+	no_lists := make(map[str][]map[str]str)
+	if wanted(b, "template list of 1000") {
+		best := 1000000
+		n := 0
+		for round in 0..7 {
+			t := time_ms()
+			for k in 0..10 { n = len(template_render_list(page, values, lists) or "") }
+			best = min(best, time_ms() - t)
+		}
+		report("template list of 1000 x10", best, n)
+	}
+	if wanted(b, "template small page") {
+		best := 1000000
+		n := 0
+		for round in 0..7 {
+			t := time_ms()
+			for k in 0..5000 { n = len(template_render_list(page, values, no_lists) or "") }
+			best = min(best, time_ms() - t)
+		}
+		report("template small page x5000", best, n)
+	}
+	if wanted(b, "template escapes") {
+		text := repeat("a <b> & \"c\" 'd' = e/f; ", 20000)
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			n = len(escape_attr(text)) + len(escape_js(text)) + len(html_escape(text))
+			best = min(best, time_ms() - t)
+		}
+		report("template escapes 460 KB", best, n)
+	}
+}
+
+fn bench_url(b Bench) {
+	if wanted(b, "url encode") {
+		text := repeat("name=Tom & Jerry/2026 café? ", 40000)
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			n = len(url_encode(text))
+			best = min(best, time_ms() - t)
+		}
+		report("url encode 1.1 MB", best, n)
+	}
+	if wanted(b, "url query") {
+		parts := make([]str, 0)
+		for i in 0..1000 { append(parts, "key${i}=value+number%20${i}%21") }
+		q := join(parts, "&")
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			for k in 0..100 {
+				m := query_parse(q)
+				n = len(query_text(m))
+			}
+			best = min(best, time_ms() - t)
+		}
+		report("url query parse+text x100", best, n)
+	}
+	if wanted(b, "url parse") {
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			for k in 0..50000 {
+				u := url_parse("https://www.example.com:8443/a/b/c/index.html?x=1&y=two#frag") or Url{}
+				n += len(url_text(u))
+			}
+			best = min(best, time_ms() - t)
+		}
+		report("url parse+text x50000", best, n)
+	}
+}
+
+fn bench_hash(b Bench) {
+	data := bytes(repeat("0123456789abcdef", 250000))
+	text := str(data)
+	if wanted(b, "sha256") {
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			n = sha256(data)[0]
+			best = min(best, time_ms() - t)
+		}
+		report("sha256 4 MB", best, n)
+	}
+	if wanted(b, "sha512") {
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			n = sha512(data)[0]
+			best = min(best, time_ms() - t)
+		}
+		report("sha512 4 MB", best, n)
+	}
+	if wanted(b, "fnv1a") {
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			n = fnv1a(text)
+			best = min(best, time_ms() - t)
+		}
+		report("fnv1a 4 MB", best, n)
+	}
+	if wanted(b, "hmac") {
+		key := bytes("a key of ordinary length")
+		small := bytes("a short message to authenticate")
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			for k in 0..20000 { n += hmac_sha256(key, small)[0] }
+			best = min(best, time_ms() - t)
+		}
+		report("hmac_sha256 short x20000", best, n)
+	}
+}
+
+fn unhex(s str) []byte {
+	return hex_decode(s) or []
+}
+
+fn bench_crypto(b Bench) {
+	if wanted(b, "ecdsa") {
+		for curve in ["P-256", "P-384"] {
+			key := unhex("046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5")
+			sig := unhex("3044022012345678123456781234567812345678123456781234567812345678123456780220123456781234567812345678123456781234567812345678123456781234567f")
+			if curve == "P-384" {
+				key = unhex("04aa87ca22be8b05378eb1c71ef320ad746e1d3b628ba79b9859f741e082542a385502f25dbf55296c3a545e3872760ab73617de4a96262c6f5d9e98bf9292dc29f8f41dbd289a147ce9da3113b5f0b8c00a60b1ce1d7e819d7a431d7c90ea0e5f")
+			}
+			digest := sha256(key)
+			best := 1000000
+			n := 0
+			for round in 0..5 {
+				t := time_ms()
+				for k in 0..10 {
+					if ecdsa_verify(curve, key, digest, sig) { n += 1 }
+				}
+				best = min(best, time_ms() - t)
+			}
+			report("ecdsa_verify ${curve} x10", best, n)
+		}
+	}
+	if wanted(b, "rsa") {
+		n2048 := make([]byte, 256)
+		for i in 0..256 { n2048[i] = byte((i * 37 + 11) & 255) }
+		n2048[0] = 0xc1
+		n2048[255] = 0x0d
+		sig := make([]byte, 256)
+		for i in 0..256 { sig[i] = byte((i * 91 + 7) & 255) }
+		sig[0] = 1
+		digest := sha256(sig)
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			for k in 0..50 {
+				if rsa_verify(n2048, [byte(1), byte(0), byte(1)], "sha256", digest, sig) { n += 1 }
+			}
+			best = min(best, time_ms() - t)
+		}
+		report("rsa_verify 2048 e=65537 x50", best, n)
+	}
+	if wanted(b, "x25519") {
+		scalar := sha256(bytes("scalar"))
+		best := 1000000
+		n := 0
+		for round in 0..5 {
+			t := time_ms()
+			for k in 0..20 { n += x25519_base(scalar)[0] }
+			best = min(best, time_ms() - t)
+		}
+		report("x25519_base x20", best, n)
+	}
+}
+
+fn bench_time(b Bench) {
+	if !wanted(b, "time") { return }
+	best := 1000000
+	n := 0
+	for round in 0..5 {
+		t := time_ms()
+		for k in 0..100000 {
+			d := date_from_unix(k * 7919 - 300000000)
+			back := date_parse_iso(date_iso(d)) or d
+			n += date_to_unix(back) & 1
+		}
+		best = min(best, time_ms() - t)
+	}
+	report("time unix, iso, parse x100000", best, n)
+}
+
+fn main() {
+	a := args()
+	b := Bench{filter: ""}
+	if len(a) > 0 { b.filter = a[0] }
+	bench_regex(b)
+	bench_csv(b)
+	bench_encoding(b)
+	bench_template(b)
+	bench_url(b)
+	bench_hash(b)
+	bench_crypto(b)
+	bench_time(b)
+}

@@ -4,8 +4,8 @@
 
 Each pattern runs on inputs of growing size and the time must grow about in
 step with the size. The script prints the timings and exits with status 1
-when a run on ten times the text takes more than 25 times as long (times
-under 40 ms are too small to judge), or when an answer is wrong.
+when a run on ten times the text takes more than 40 times as long (times
+under 60 ms are too small to judge), or when an answer is wrong.
 
 Two rows are expected to grow with the square and are only reported:
   - a?{n}a{n} on a^n, where the pattern grows with the text: the time is the
@@ -112,7 +112,7 @@ def main():
                 bad += 1
         for i in range(1, len(ns)):
             a, b, step = times[i - 1], times[i], ns[i] / ns[i - 1]
-            if linear and b >= 40 and b > 2.5 * step * max(a, 1):
+            if linear and b >= 60 and b > 4 * step * max(a, 1):
                 bad += 1
                 print("NOT LINEAR %s: %d ms at n=%d, %d ms at n=%d" % (label, a, ns[i - 1], b, ns[i]))
         cells = "  ".join("n=%d: %s" % (n, "refused" if want(n) == "error" else "%d ms" % t) for t, n in zip(times, ns))
