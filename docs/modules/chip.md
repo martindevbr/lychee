@@ -1,12 +1,17 @@
 # std/chip
 
-Only for programs built with `lychee build --target esp32c3`, a microcontroller; see [EMBEDDED.md](../EMBEDDED.md#programs-for-the-esp32-c3).
+Only for programs built with `lychee build --target esp32c3` or `--target esp32s3`, microcontrollers; see [EMBEDDED.md](../EMBEDDED.md).
 
 ```
-pin_out(pin int)                  makes pin 0 to 21 an output
+pin_out(pin int)                  makes a pin an output: 0 to 21, on the ESP32-S3 also 33 to 48
 pin_in(pin int, up bool)          an input; with up, held high by the chip until something pulls it low
 pin_set(pin int, on bool)         3.3 V or 0 V
 pin_get(pin int) bool             the level at the pin, also of an output
+rgb_led(pin int, red int, green int, blue int)
+                                  the coloured light of many boards (WS2812), each colour 0 to 255
+time_us() int                     microseconds since the start of the chip
 reg_read(addr int) int            a register of 32 bits, read once
 reg_write(addr int, v int)        writes the low 32 bits of v, once
 ```
+
+The light is often at pin 48 or 38 of an ESP32-S3 and at pin 8 of an ESP32-C3. The pins that have another job on a board are for its papers to say.

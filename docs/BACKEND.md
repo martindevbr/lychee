@@ -325,13 +325,34 @@ Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user
 
 **Halves.** Register `v` becomes the values `32 + 2v` and `33 + 2v`. When its range is from 0 to 2^32 - 1 the upper half is `x0`, and when it is from -2^31 to 2^31 - 1 it is the sign of the lower one, made where somebody asks for it. Parameters and results that always fit travel in one register. The ranges must hold whatever the order of the calls, so the analysis starts from no value at all and only grows; a range that keeps growing goes to the next of a few sizes. Functions that are values, or that machine code calls, take any 64-bit numbers.
 
-**Checks.** The carry of a sum is `sltu`. An overflow shows in the signs: with a second operand of known sign two of them are enough, else three. `add`, `sub` and products of numbers that cannot leave 64 bits have none.
+**Checks.** The carry of a sum is `sltu`. When the sign of the second operand is known, one comparison of the upper halves shows an overflow (what should have grown is smaller); else the three signs do. `add`, `sub` and products of numbers that cannot leave 64 bits have none.
 
 **Counts of references and traps** are calls of three short functions with `jal t0`, so that `ra` stays and a function without other calls needs no frame. The object is in `t6`. After the call for a trap come the number of the message and the place, which the trap reads as data.
 
 **Traces.** Each frame has its size in the table, and the return address at its top; the start of each function makes the frame first of all, so the walk is right at any instruction where a load can fail.
 
 **Finding an error.** `lychee code` prints the second form with the registers. `tests/tools/chip.py FILE` compares a file with native, and the fuzzers with `--chip` keep the program that differs in `target/`.
+
+## Xtensa for the ESP32-S3
+
+`--target esp32s3` shares everything with RISC-V up to the second form: the ranges, the choice of instructions, the passes on them, the allocator (with other registers, `RvBank`), the table for traces and the system layer. What differs:
+
+| File | Contents |
+|---|---|
+| `compiler/xt.lych` | the layout of code and constants, the image for flash or RAM, what the board needs at the start |
+| `compiler/xt_legal.lych` | rewrites the second form for Xtensa |
+| `compiler/xt_emit.lych`, `xt_enc.lych`, `xt_stubs.lych` | frames, moves, jumps; encoding in 3 or 2 bytes; the start, exceptions and short helpers |
+| `compiler/xt_image.lych` | the file format of the boot code |
+| `compiler/xt_decode.lych`, `xt_sim.lych` | the simulator |
+| `std/os_chip_s3.lych` | the serial ports, pins and exceptions; `os_chip_c3.lych` has those of the other chip |
+
+**The second form for Xtensa.** There is no register that is always 0, no comparison that gives 0 or 1, and few instructions take a constant. So a carry becomes a branch over an addition (`XT_CARRY`), comparisons with one of sixteen constants become branches of their own, masks of low bits become `extui`, a shift by 1 to 3 before a sum becomes `addx`, and shifts of a pair use `src`, which takes 32 bits out of 64.
+
+**Calls** are the plain ones (`call0`) and not the windowed ones, which slide over 64 registers. The windowed kind saves stores in shallow calls, but it needs handlers that spill the window, the walk for a trace has to flush it, and leaving through several calls at once (`__unwind`) has to repair it. The plain kind keeps the walk and the allocator of RISC-V. What it costs shows in few registers: 2 to 7 for arguments and results, 10 and 11 between calls, 12 to 15 across them, 8 and 9 as scratch, and a0 as one more between calls in functions that save it anyway. The windowed kind comes back when the libraries for the radio are to be linked.
+
+**Constants** of more than 12 bits stand in a table before the code, because `l32r` reaches backwards only, 256 KB. All functions share one table until the code is longer than 200 KB, then the next group gets its own.
+
+**Traps** are the instruction `syscall` and the message and place behind it: an exception changes no register, so a function that calls nothing needs no frame for its traps. The exception table wants code at fixed distances from a multiple of 1,024; the layout puts it between two functions where such an address comes along.
 
 ## Adding a target
 
