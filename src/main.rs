@@ -997,7 +997,7 @@ mod tests {
     /// needs it is added here on purpose, and one that no longer does is taken out.
     #[test]
     fn raw_memory_stays_in_known_files() {
-        const RAW: &[&str] = &["crypto", "db", "fs", "hash", "http", "http_client", "js", "linalg", "os_linux", "os_wasm", "os_wasm_files", "os_windows", "prelude", "tls13", "tls_linux", "tls_windows", "ws"];
+        const RAW: &[&str] = &["crypto", "db", "fs", "hash", "http", "http_client", "js", "linalg", "os_chip", "os_chip_heap", "os_chip_math", "os_chip_text", "os_chip_trap", "os_linux", "os_wasm", "os_wasm_files", "os_windows", "prelude", "tls13", "tls_linux", "tls_windows", "ws"];
         // Intrinsics that take or give an address, and functions of the library that do.
         const NAMES: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__fill", "__addr", "__syscall", "__take_str", "__take_bytes", "__settid", "__call2", "__callf", "__buf", "__word", "__alloc", "__raw", "__rawfree", "__release", "__salloc", "__sfree", "__chunk", "__xchg", "__cas", "__xadd", "__move", "__memeq", "__mk", "__str_at"];
         let mut found = Vec::new();

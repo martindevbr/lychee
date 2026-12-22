@@ -137,7 +137,7 @@ Files that are long on purpose:
 | rv_select | 490 | From the optimized form to RISC-V instructions on halves of 32 bits: operands, control flow, memory and calls |
 | rv_sim | 350 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | rv_stubs | 300 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
-| rv_tests | 360 | Tests of the RISC-V back end for chips, and of its simulator |
+| rv_tests | 370 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | std_files | 50 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 240 | `summary <file\|module>`: the public signatures of a file, a package, a standard module or the core library |
@@ -177,7 +177,7 @@ Files that are long on purpose:
 | os_chip_heap | 190 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
 | os_chip_lacks | 60 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 160 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
-| os_chip_text | 50 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
+| os_chip_text | 60 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_linux | 1440 | Operating system layer for Linux x86-64 |
 | os_wasm | 400 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |

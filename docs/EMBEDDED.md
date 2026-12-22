@@ -39,11 +39,11 @@ Besides the traps of every program there are `out of memory`, `stack overflow`, 
 
 | | Flash | RAM: globals and heap | RAM: stack used |
 |---|---|---|---|
-| `examples/hello.lych` | 11,640 | 328 | 192 |
-| `examples/chip/blink.lych` | 11,828 | 64 | 48 |
-| `examples/chip/button.lych` | 12,688 | 232 | 144 |
-| `examples/chip/thermostat.lych`, floats and text | 30,596 | 968 | 384 |
-| `examples/chip/console.lych`, a map and parsing | 41,192 | 1,112 | 448 |
+| `examples/hello.lych` | 11,692 | 328 | 192 |
+| `examples/chip/blink.lych` | 11,880 | 64 | 48 |
+| `examples/chip/button.lych` | 12,996 | 232 | 144 |
+| `examples/chip/thermostat.lych`, floats and text | 31,008 | 968 | 384 |
+| `examples/chip/console.lych`, a map and parsing | 41,628 | 1,112 | 448 |
 
 Bytes; about 9 KB are the start, the heap, the traces and the serial port, which every program has. The stack gets 16 KB and the heap what is left of the 368 KB, 360 KB. `LYCHEE_STACK` and `LYCHEE_RAM` change the two when building.
 
@@ -56,10 +56,10 @@ Instructions, without the start of the program, for the pieces of `tests/tools/c
 | `crc`, 4,000 bytes bit by bit | 391,666 | 416,760 | 0.9 |
 | `sort`, insertion into 400 ints | 850,972 | 521,722 | 1.6 |
 | `sieve`, up to 20,000 | 701,705 | 411,773 | 1.7 |
-| `words`, 1,400 updates of a map | 1,851,841 | 1,033,786 | 1.8 |
+| `words`, 1,400 updates of a map | 1,504,717 | 609,888 | 2.5 |
 | `fib(18)` | 166,174 | 77,811 | 2.1 |
 | `trees`, 4,095 objects | 1,980,339 | 740,359 | 2.7 |
-| `texts`, numbers to text and back | 2,618,188 | 857,510 | 3.1 |
+| `texts`, numbers to text and back | 2,655,178 | 628,078 | 4.2 |
 | `floats`, 10,000 operations | 4,747,973 | 42,050 | 113 |
 
 A float sum or product takes about 220 instructions and a division 1,000. Instructions are not time: reading code from the flash memory, loads and jumps take several cycles on the chip, and nothing here measures that.
