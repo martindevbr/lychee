@@ -132,21 +132,23 @@ The static objects a function mentions are entered in a table. They get a place 
 Functions are optimized callees first. Each pass is a function over one `Func`, has unit tests at the end of the file, and can be turned off by name (see Debugging).
 
 1. **Control flow cleanup** (`cleanup`). Jumps to empty blocks are redirected, unreachable blocks are dropped, a block is joined to its only predecessor, and cold blocks move to the end. It runs between the other passes.
-2. **Inlining** (`inline`). A call to a small function that is already finished is replaced by a copy of its body: registers are renumbered above the caller's, parameters become copies of the arguments, each return becomes a copy into the call's results and a jump to the code after the call. Size is counted in instructions, where a call counts 5, a release 4 and a trap 3; the limit is 16. `min`, `max`, `abs`, `__is_space`, `__buf` and the fast paths of `append` are below it. For that purpose each `__put` function of the prelude is split in two: the case with room, and a `__grow` function that stays a call. A small function that calls itself (limit 24) receives one copy of its own body at each of those calls, so one level of the recursion runs without a call.
-3. **Constant and copy propagation with folding** (`propagate`). A register written exactly once is known everywhere it is read, because lowering never reads a register before the write that defines it. A register written several times is followed only inside one block, until it or its source is written again. Operations on constants are computed with the wrapping behavior of the machine, constants move to the right operand, identities such as `x + 0` and `x * 1` disappear, and a branch on constants becomes a jump. Floats are not folded.
+2. **Inlining** (`inline`). A call to a small function that is already finished is replaced by a copy of its body: registers are renumbered above the caller's, parameters become copies of the arguments, each return becomes a copy into the call's results and a jump to the code after the call. Size is counted in instructions, where a call counts 5, a release 4 and a trap 3; the limit is 16. `min`, `max`, `abs`, `__is_space`, `__buf` and the fast paths of `append` are below it. For that purpose each `__put` function of the prelude is split in two: the case with room, and a `__grow` function that stays a call. A small function that calls itself (limit 24) receives a copy of its own body at each of those calls, and again at the calls in the copies, up to three deep and up to a size of 180: `fib` becomes 15 copies with 16 calls. Raising the limit of 16 to 24 or 32 was measured on the compiler: no faster, and 4% and 12% larger. Which copy an instruction belongs to is kept above its place (`ir_copy`, `OpCopies`), for stack traces.
+3. **Constant and copy propagation with folding** (`propagate`). A register written exactly once is known everywhere it is read, because lowering never reads a register before the write that defines it. A register written several times is followed only inside one block, until it or its source is written again. Operations on constants are computed with the wrapping behavior of the machine, constants move to the right operand, identities such as `x + 0` and `x * 1` disappear, and a branch on constants becomes a jump. `(x + 1) + 2` becomes `x + 3` when both registers are written once, so that the arguments of an expanded recursion all come from one register. Floats are not folded.
 4. **Dead code elimination** (`dce`). Instructions without effects whose result is never read are removed.
 5. **Strength reduction** (`strength`). Multiplication by a power of two becomes a shift. Division and remainder by a constant of 2 or more become shifts, or a multiplication by a precomputed reciprocal (`MulH`) with the correction steps from Hacker's Delight, chapter 10.
 6. **Address folding** (`addr`). Additions and scalings that only compute an address move into the memory operand: `t = p + 16 + k * 8; x = load [t]` becomes `x = load [p + k*8 + 16]`.
 7. **Reference counts** (`rc`). A retain and a later release of the same register in the same block are both removed when nothing in between can run other code, write memory or release anything: no call, no store, no other release, no copy, fill or system call. Loads, arithmetic, other retains and traps may sit in between. This removes the counting around `a.b.c`, `len(a.b)` and `a.b[i]`. Counts on a register that is known to hold a static object are removed too.
 8. **Overflow checks** (`ranges`), right after constant propagation. For each `AddO SubO MulO` it computes the range of both operands where they are read, and turns the instruction into the plain one when the exact result fits in 64 bits. The range of a register comes from all its writes: constants, byte and 4-byte loads, `Len` loads, `&` with a value that is not negative, shifts by constants, `%` and `/` by constants, comparisons, and the arithmetic of operands with known ranges (a checked result cannot leave the 64-bit range, since it would have stopped the program). A register whose only other write is `x = x + c` (checked, `c` constant) keeps the lowest of its other writes as lower bound: a loop counter. Then the tests on the way narrow it: walking up the dominator tree from the use, every block entered from a single branch on `x < y`, `x <= c`, `x > y`, `x >= c`, `x == c` or `x < len` unsigned adds that bound, as long as no write of `x` can reach the use from the start of that block without passing it again (a backward search that stops at the block). `i + 1` under `while i < n`, `n - 1` under `if n > 0`, `i * 8` with `i` below a length, `c - 48` of a byte and `seed * 1103515245` with `seed` a remainder by 2^31 all lose their check. A budget on the searches keeps huge functions fast to compile. The same ranges turn `x / 2^k` and `x % 2^k` into one shift and one mask when `x` is never negative, where the general form needs five instructions to round a negative value toward zero.
 9. **Local rewrites** (`forward`, `fuse`). `t = a + b; x = t` becomes `x = a + b`, which turns `total = total + x` into one instruction on `total`. A comparison whose only use is the branch after it becomes a compare-and-branch.
-10. **Values at hand** (`reuse`), before the overflow checks. In a block, and in the blocks only it leads to, a computed or loaded value is taken from the register that has it, and a bounds check that already passed is dropped. What a store may change depends on the kinds of the two (`changes`): writing an element changes no length, no element address, no field and no reference; writing a reference changes only references; writing raw memory may change all. A call forgets everything.
+10. **Values at hand** (`reuse`), before the overflow checks. In a block, and in the blocks only it leads to, a computed or loaded value is taken from the register that has it, and a bounds check that already passed is dropped. What a store may change depends on the kinds of the two (`changes`): writing an element changes no length, no element address, no field and no reference; writing a reference changes only references; writing a plain field changes that field, by its offset, of any struct, and leaves the value stored at hand; writing raw memory may change all. A global that was read stays at hand until it is written or something is released. A call forgets everything.
 11. **Hoisting** (`hoist`), right after `reuse`. Lengths, element addresses and fields leave a loop that changes none of their kind, when every turn reads them before the loop can end elsewhere; multiplications and float operations leave it when their operands come from outside. Checked operations stay, since a loop that makes no turn must not stop the program.
 12. **Bounds checks** (`Ranges::below`, in `ranges`). The check of `xs[i]` goes away when `i` is never negative and `i < len` follows from the tests on the way there, through additions and subtractions that cannot wrap. `tests/tools/fuzz_loops.py` compares random programs with and without passes 8 and 10 to 14.
 13. **One look before a loop** (`guards`), after the bounds checks. See [below](#one-look-before-a-loop).
 14. **Values chosen without a jump** (`select`), after the local rewrites, which leave one instruction of `n += 1`. `if x < low { low = x }` and an inlined `min(a, b)` become `Min` or `Max`, which is a comparison and a conditional move. `if x > limit { n += 1 }` in a loop becomes `t = x > limit; n = n + t`, with the overflow check it had. An `if` with an `else`, as in a binary search, keeps its jump; gcc and Rust do the same there.
 
-What is not done: no unrolling and no vectors (see [Ordinary loops](#ordinary-loops)), no removal of count operations across calls, and no range information across calls (`fib(n - 1) + fib(n - 2)` keeps its check).
+15. **Sums of lists** (`sums`), once every function is finished, on x86-64 only. A loop that is nothing but `t += xs[i]` with a check gets a call to the routine `__sum_run` before it, for 48 numbers or more. See [Ordinary loops](#ordinary-loops).
+
+What is not done: no unrolling and no other vectors, no removal of count operations across calls, and no range information across calls (`fib(n - 1) + fib(n - 2)` keeps its check).
 
 ### One look before a loop
 
@@ -172,15 +174,15 @@ What is not done: no unrolling and no vectors (see [Ordinary loops](#ordinary-lo
 
 ## Register allocation (`compiler/regalloc.lych`)
 
-Liveness is computed per block with bit sets and iterated to a fixed point. Each register then gets one interval, from its first write to its last read, widened over every block where it is live. An interval gets one home for its whole life: a machine register or an 8-byte stack slot.
+Liveness is computed per block with bit sets and iterated to a fixed point. Each register then gets its ranges (`regalloc_live.lych`): the stretches of code between a write and the reads that need it. It has one home for its whole life, a machine register or an 8-byte stack slot, and two registers may share a home when their ranges do not meet, so one can live in the gaps of another.
 
-Intervals are visited in order of start (linear scan, after Poletto and Sarkar):
+Registers are visited in order of their first range (linear scan, after Poletto and Sarkar):
 
 - A value that is live across a call can only use a callee-saved register: `rbx rsi rdi rbp r12 r13 r14 r15`.
 - Other values take a caller-saved register first: `rax rcx rdx r8 r9`.
 - Instructions with fixed registers work the same way as calls, with a smaller set: a division or `MulH` overwrites `rax` and `rdx`, a shift by a variable overwrites `rcx`, `Copy` and `Fill` use `rdi rsi rcx rax`. A value that is live across such an instruction avoids those registers; the operands and results of the instruction itself may sit in them.
 - Hints reduce moves: a value passed as argument `n` prefers the register of argument `n`, a call result prefers `rax`, a returned value prefers `rax`, and the target of a copy prefers the register of its source.
-- When no register is free, the candidate with the lowest weight goes to the stack. The weight of a register is the number of its reads and writes, each multiplied by 8 per level of loop nesting.
+- When no machine register is free, the one whose holders weigh least in all is taken from them, and they go to the stack. The weight of a register is the number of its reads and writes, each multiplied by 8 per level of loop nesting.
 - Stack slots are reused once the interval that held them has ended.
 
 `r10` and `r11` are never allocated. The emitter uses them to load spilled operands and large constants.
@@ -203,15 +205,17 @@ One emitter serves both systems. Only the file writers and the system layer of t
 
 **Release.** The inline code is `test v, v` / `jz` / `dec dword [v-8]` / `jz stub`. The stub sits at the end of the function: it pushes the caller-saved registers that hold a live value at that point, calls `__free`, pops them and jumps back.
 
-**Traps.** `TrapIf` is a compare and a jump to a stub at the end of the function that loads the message and the place and calls `__trap`. Stubs with the same message and place are shared inside a function. A checked operation is computed with instructions that set the overflow flag (`add`, `sub`, `imul`, never `lea` or `neg`), followed by `jo` to the stub of "integer overflow" and its place; `d = a - d` goes through the scratch register.
+**Traps.** `TrapIf` is a compare and a jump to a stub at the end of the function that loads the message and the place and calls `__trap`. Stubs with the same message and place are shared inside a function; those of several copies of one check call a common piece of code that loads both and jumps to `__trap`, so each copy has a return address of its own. A checked operation is computed with instructions that set the overflow flag (`add`, `sub`, `imul`, never `lea` or `neg`), followed by `jo` to the stub of "integer overflow" and its place; `d = a - d` goes through the scratch register.
 
-**Stack trace table.** While a function is emitted, the emitter records the return address of each call with its `at` (a trap stub's call takes the place of the trap; a release stub's call records the registers it pushed), and the offset after each instruction of the prologue that moves `rsp`. `trace_table` writes them all to the data section once the code is complete: per function, sorted by address, its code range, the bytes from `rsp` to its return address in the body, its name, its call sites (8 bytes each) and its prologue, then the file names. The stubs `__code_start` and `__trace_table` give their addresses. `__trace` in the prelude walks the stack with it: from a return address it finds the function by binary search and the call site, which gives the frame size and the line; the return address of the caller is at `rsp + frame size`. For a fault (a stack overflow) it starts at the faulting instruction and takes the frame size from the prologue entries. Functions that call nothing and have no frame are left out. The table is about 4 KB for a hello world and 10 KB for `examples/site.lych`; running code never reads it.
+**Stack trace table.** While a function is emitted, the emitter records the return address of each call with its `at` (a trap stub's call takes the place of the trap; a release stub's call records the registers it pushed), and the offset after each instruction of the prologue that moves `rsp`. `trace_table` writes them all to the data section once the code is complete: per function, sorted by address, its code range, the bytes from `rsp` to its return address in the body, its name, its call sites (8 bytes each) and its prologue, then the file names. A function that holds copies of others also has a list with the copy of each call site; a copy says its name, the line of the call it replaced and the copy around it, so the trace shows every call as if nothing had been copied. Copies of runtime functions inside runtime functions are left out. The stubs `__code_start` and `__trace_table` give their addresses. `__trace` in the prelude walks the stack with it: from a return address it finds the function by binary search and the call site, which gives the frame size and the line; the return address of the caller is at `rsp + frame size`. For a fault (a stack overflow) it starts at the faulting instruction and takes the frame size from the prologue entries. Functions that call nothing and have no frame are left out. The table is about 4 KB for a hello world and 10 KB for `examples/site.lych`; running code never reads it.
 
 **Recover points.** `__guard(rec, f, a)` pushes the callee-saved registers and `rec`, stores `rsp` in `rec`, and calls `f(a)`; `__unwind(rec)` restores `rsp` from `rec`, pops the registers and returns 0 from `__guard` with `rec[8] = 1`. `__try` of the prelude wraps them; `http_serve` runs each request through it.
 
 **Memory operands.** A 64-bit load whose only use is the next instruction becomes a memory operand of that instruction when it is an add, subtract, and, or, xor or a comparison: `cmp rdx, [rbx]`, `add rcx, [rbx+rdx*8+16]`.
 
 **Fixed registers.** Arguments, results, `rep movsb`, `rep stosb` and `syscall` need values in given registers. The emitter performs these as parallel moves and breaks cycles with `xchg`.
+
+**Empty blocks.** A block of copies between registers that got the same home, and a jump, is not emitted: jumps to it go where it leads.
 
 **Jumps.** Each function is emitted twice. The first time every jump is long; jumps that span 120 bytes or less are then marked and the second emission uses the two-byte form for them. Code only gets shorter on the second pass, so the marked jumps still reach.
 
@@ -356,7 +360,7 @@ b2:
 
 To read the machine code, write the bytes to a file and give it to a disassembler, for example `objdump -D -b binary -mi386:x86-64 -Mintel code.bin`.
 
-`LYCHEE_OPT` turns passes off. `LYCHEE_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`, `ranges`, `reuse`, `guards`, `select`. When a program misbehaves, `LYCHEE_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
+`LYCHEE_OPT` turns passes off. `LYCHEE_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`, `ranges`, `reuse`, `guards`, `select`, `sums`. When a program misbehaves, `LYCHEE_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
 
 `LYCHEE_TIME=1` prints the time of each step of a build.
 
@@ -484,7 +488,7 @@ Measured on the same desktop, Linux as WSL 2, each process on one core, taking t
 
 | Loop | Before | Now | gcc -O2 | Rust | Rust, checked | What the others do that is not done here |
 |---|---|---|---|---|---|---|
-| sum of a list, two forms | 0.21 | 0.21 | 0.24 | 0.06 | 0.22 | Rust without checks uses vectors |
+| sum of a list, two forms | 0.21 | 0.13 | 0.24 | 0.06 | 0.22 | see *Sums* below |
 | smallest and largest | 0.64 | 0.43 | 0.43 | 0.25 | 0.28 | Rust: the same moves, several numbers in each turn |
 | count above a limit | 0.43 | 0.43 | 0.43 | 0.22 | 0.37 | Rust without checks: several numbers in each turn |
 | the same, numbers in no order | 2.73 | 0.43 | 0.43 | 0.23 | 2.71 | with checks, Rust jumps |
@@ -492,7 +496,7 @@ Measured on the same desktop, Linux as WSL 2, each process on one core, taking t
 | matrix product, `xs[i * n + j]` | 1.03 | 0.56 | 0.35 | 0.49 | 0.86 | no checks of the product and the sum |
 | binary search | 36 | 36 | 29 | 22 | 24 | all have jumps; what makes the difference was not found |
 | words of a text | 0.61 | 0.61 | 0.34 | 0.42 | 0.48 | Rust: vectors. gcc: the count without a jump |
-| sum of a grid, `g[i][j]` | 0.51 | 0.29 | 0.29 | 0.12 | 0.28 | Rust without checks uses vectors |
+| sum of a grid, `g[i][j]` | 0.51 | 0.19 | 0.29 | 0.12 | 0.28 | the same |
 | mean of four neighbors in a grid | 2.15 | 0.71 | 0.65 | 1.40 | 1.33 | |
 | product of two lists of float | 0.64 | 0.64 | 0.65 | 0.65 | 0.65 | |
 | `a[i] = a[i] + b[i]` | 0.61 | 0.47 | 0.40 | 0.27 | 0.41 | Rust without checks uses vectors |
@@ -503,9 +507,27 @@ Differences below 10% are the place of the code in memory: the same binary searc
 
 **Tried before anything was built.** Without any bounds check, `matmul` takes 0.81 and `blur` 1.71; reading rows once and running sums were worth as much again. Four additions per turn, written by hand, made the sum slower (0.38): each addition waits for the one before, and the checked sum already takes one per cycle.
 
-**`numbers` against C.** On Linux 129 ms against 81: `fib` 88 and 50, filling the list 6 and 15, summing it 35 and 16. gcc turns the 21 instructions of `fib` into 297 by expanding it into itself about ten levels deep; without that it takes 78, and Rust 70. The sum is made of vectors there, since the length is a constant. Rust takes 27 ms for it, and 34 with checks.
+**`numbers` against C.** It was 129 ms against 81 on Linux: `fib` 88 and 50, filling the list 6 and 15, summing it 35 and 16. gcc turns the 21 instructions of `fib` into 297 by expanding it into itself about ten levels deep; without that it takes 78, and Rust 70. What closed most of the gap, in `fib(42)`, the least of 7 runs in turns, in ms:
 
-**Vectors** are not worth it yet. A checked sum must stop at the first number where the sum so far overflows, and sums of every fourth number do not show that, so a loop with vectors needs a test that all numbers are small and the plain loop behind it. The most it could give is 19 of the 129 ms of `numbers`, and a factor of up to 4 only for plain sums of lists that fit in the cache.
+| | ms |
+|---|---:|
+| before | 724 to 813 |
+| arguments as `n - 3` instead of `(n - 1) - 2` | 777 |
+| homes shared in the gaps: 3 registers to save instead of 4 | 658 |
+| copies two deep | 555 |
+| three deep | 480 |
+| four deep, twice the code | 457 |
+| gcc -O2 | 427 |
+
+gcc also adds the results up in one register, which another order of the sums allows it; with a check of each sum the order is part of what the program does. With other options, or with checked additions, gcc notices that `fib` changes nothing and calls it once for the same argument: `fib(42)` then takes 2 ms. That was not built. It is the same trick for programs that ask a function without effects twice for the same thing, but nobody measured one, and the benchmark would no longer measure calls.
+
+**Sums.** A checked sum must stop at the first number where the sum so far overflows. The routine `__sum_run` takes 32 numbers at a time with SSE2: it adds 2^55 to each, collects the bits of the results, and adds them up. If no bit above 2^56 is set, every number lies between -2^55 and 2^55, and with a total between -2^62 and 2^62 before the block no sum on the way can overflow. Otherwise it leaves the block alone and the loop as it was written goes on, with its check for each number, and stops where it always did. So one pass both looks and adds. Nanoseconds for each number and each call: 0.13 instead of 0.23 in lists that fit in the cache, the same up to 47 numbers, 0.3 ns more for a call on a list of 0 or 1. A number above 2^55 anywhere makes the rest of the list as slow as before. Counting, products and the smallest number could go the same way; no program was found that needs it.
+
+**What costs the most now**, counted by instructions in three programs next to C and Rust:
+
+- **`words`: 3,270 instructions for a line, gcc 2,490.** A third of them make and free short texts, which the C program keeps on the stack; `upper` is 11%, the hash 8%. Jumping instead of calling at the end of runtime functions, and a `__free` without saved registers for texts, took away 3% of the instructions and no time that could be measured. Not kept.
+- **Five bodies (`floats`): 32 ms, Rust 20.** The instructions are the ones the formulas need. Rust has the bodies side by side in the list and works on two numbers at a time; here each is behind a reference. `sqrtsd` waited for the last value of its target register, which cost 5%.
+- **Loops over lists (`loops`):** the matrix product (0.6 ns, gcc 0.37 without checks, Rust with checks 0.9), counting words of a text (0.67, gcc 0.35: no jump there) and insertion sort (0.51, gcc 0.38: a loop that counts down keeps its checks).
 
 ### Structs inside lists: a design that was not built
 
@@ -534,4 +556,4 @@ A `[]Order` could hold the three words of each order side by side instead of the
 - **Static objects and counts.** A literal is not retained when it is bound to a local, but the local releases it when it goes out of scope, as in the old generator. The count of a static object starts at 2^30, so a loop that binds a literal a thousand million times used to bring it to zero and free static memory. `__free` now recognizes a static object by its missing block size and starts its count again.
 - **Deep recursion** ends with a stack overflow, reported as `stack overflow in f` with the trace: a vectored exception handler (Windows, with `SetThreadStackGuarantee` keeping 64 KB for it) or a SIGSEGV handler on an alternate stack (Linux) runs `__fault`. The executables carry no unwind tables.
 - **Evaluation order.** A plain local is read when the instruction that uses it runs, not when the expression mentions it. The only code that can tell the difference is an argument or operand whose `catch` block assigns to a local that an earlier operand of the same expression names.
-- **One interval per register.** A local that is used in a hot loop and also across a far call gets a callee-saved register for its whole life. Splitting intervals would do better.
+- **One home per register.** A local that is used in a hot loop and also across a far call gets a callee-saved register for its whole life, or a slot on the stack that every use reads again. `__recase` keeps its result there and loads it back right after storing it. Moving a value between homes would do better.
