@@ -21,6 +21,8 @@ import tempfile
 from concurrent.futures import ThreadPoolExecutor
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+# Servers of the programs run here listen on this machine only: the firewall never asks.
+os.environ.setdefault("LYCHEE_HOST", "127.0.0.1")
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee.exe" if os.name == "nt" else "lychee")
 TOKEN = re.compile(r'"(?:[^"\\\n]|\\.)*"|//[^\n]*|\w+|[^\w\s]|\n|[ \t]+')
 EXTRA = ["fn", "struct", "enum", "if", "else", "match", "for", "in", "while", "return", "break", "continue", "none", "true", "or", "catch", "?", "!", "(", ")", "[", "]", "{", "}",
@@ -119,9 +121,16 @@ def judge(path, lyc):
         if os.path.exists(path + ".out"):
             os.remove(path + ".out")
     if lyc:
-        c3, o3 = run([lyc, "check", name], d, {**os.environ, "LYCHEE_STD": os.path.join(ROOT, "std")})
+        c3, o3 = run([lyc, "check", name], d)
         if (c3, sorted(o3.split("\n"))) != (code, sorted(out.split("\n"))):
             return f"the compiler in Lychee differs ({c3}):\n--- rust\n{out[:700]}\n--- lychee\n{o3[:700]}", code
+        # The same with the fixes as edits.
+        if code == 1:
+            _, j1 = run([LYCHEE, "check", "--json", name], d)
+            _, j2 = run([lyc, "check", "--json", name], d)
+            if sorted(j1.split("\n")) != sorted(j2.split("\n")):
+                a, b = next(x for x in zip(sorted(j1.split("\n")) + [""], sorted(j2.split("\n")) + [""]) if x[0] != x[1])
+                return f"the JSON of the compiler in Lychee differs:\n--- rust\n{a[:700]}\n--- lychee\n{b[:700]}", code
     return None, code
 
 
@@ -132,6 +141,8 @@ def main():
     ap.add_argument("--lyc", help="also compare with this build of compiler/lyc.lych")
     ap.add_argument("--keep-going", action="store_true")
     a = ap.parse_args()
+    if a.lyc:
+        a.lyc = os.path.abspath(a.lyc)
     print("seed", a.seed, flush=True)
     r = random.Random(a.seed)
     texts = []

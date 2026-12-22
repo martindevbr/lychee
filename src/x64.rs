@@ -392,12 +392,11 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
     let opts = opt::Opts::from_env();
     let t0 = std::time::Instant::now();
     let ovf = std::env::var("LYCHEE_OVF").map_or(true, |v| v != "0");
-    let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default(), resizes: Vec::new(), drops: Vec::new(), ovf };
+    let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default(), resizes: Vec::new(), drops: Vec::new(), fields: Default::default(), sets: Vec::new(), ovf };
     for (i, f) in prog.funcs.iter().enumerate() {
         cx.index.insert(&f.name, i);
     }
-    cx.resizes = lower::resizers(prog, &cx.index);
-    cx.drops = lower::droppers(prog, &cx.index);
+    lower::summarize(&mut cx);
     // Keep only what the program can reach from its entry point.
     let live = lower::reachable(prog, &cx.index);
     let mut g = Gen {

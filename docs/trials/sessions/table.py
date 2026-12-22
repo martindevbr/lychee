@@ -27,7 +27,8 @@ def main():
     # Averages over the tasks, so that a task with more sessions does not weigh more.
     cost = {l: m([m([r["usd"] for r in rows if r["lang"] == l and r["task"] == t]) for t in tasks]) for l in langs}
     base = m([m([r["usd"] for r in rows if r["lang"].startswith("python") and r["task"] == t]) for t in tasks])
-    print("\nCost against Python, every task weighing the same: " + ", ".join(f"{l} {c / base:.2f}" for l, c in cost.items()))
+    if base:
+        print("\nCost against Python, every task weighing the same: " + ", ".join(f"{l} {c / base:.2f}" for l, c in cost.items()))
     for r in rows:
         if r["bad"]:
             print(f"{r['lang']} {r['task']} {r['rep']}: {r['bad']}")

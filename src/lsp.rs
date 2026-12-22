@@ -8,7 +8,7 @@ use crate::ast::*;
 use crate::check::{self, Decl, Note, Record, Target, Written};
 use crate::diag::{Diag, Edit, Pos};
 use crate::lexer::{self, Part, Tok, Token};
-use crate::{entry_source, Ide, Loader, Mode, Os, HOST, MAIN_FILE, OS_LINUX, OS_WINDOWS, PRELUDE, STD, VERSION};
+use crate::{base_files, entry_source, Ide, Loader, Mode, HIDDEN, HOST, MAIN_FILE, OS_LINUX, OS_WINDOWS, PRELUDE, STD, VERSION};
 use std::cell::RefCell;
 use std::collections::HashMap;
 use std::io::{BufRead, Write};
@@ -526,6 +526,7 @@ const BUILTINS: &[Builtin] = &[
     Builtin { name: "has", params: &["m map[K]V", "key K"], ret: "bool", doc: "True when the map has the key." },
     Builtin { name: "delete", params: &["m map[K]V", "key K"], ret: "", doc: "Removes the key from the map." },
     Builtin { name: "keys", params: &["m map[K]V"], ret: "[]K", doc: "The keys of the map, as a new list." },
+    Builtin { name: "embed", params: &["file str"], ret: "str", doc: "The contents of a file, read when the program is compiled and carried in the executable. The path is plain text in quotes, relative to the source file." },
     Builtin { name: "sort", params: &["xs []T", "before fn(T, T) bool"], ret: "", doc: "Sorts the list in place, keeping equal items in order. `before(a, b)` is true when `a` goes first." },
 ];
 
@@ -546,7 +547,7 @@ fn builtin_methods(t: &Type) -> &'static [&'static str] {
 fn builtin_ret(name: &str, recv: Option<&Type>) -> Option<Type> {
     Some(match name {
         "len" => Type::Int,
-        "str" => Type::Str,
+        "str" | "embed" => Type::Str,
         "int" => Type::Int,
         "float" | "sqrt" => Type::Float,
         "byte" => Type::Byte,
@@ -597,12 +598,10 @@ struct Analysis {
 
 fn analyze(path: &Path, text: &str, open: Vec<(String, String)>) -> Analysis {
     let mut l = Loader::new(Some(Ide { open, ..Ide::default() }), HOST);
-    let _ = l.add("std/prelude", PRELUDE, true, None);
-    let layer = if HOST == Os::Linux { ("std/os_linux", OS_LINUX) } else { ("std/os_windows", OS_WINDOWS) };
-    let _ = l.add(layer.0, layer.1, true, None);
-    let display = path.to_string_lossy().replace('\\', "/");
-    l.main_dir = Some(path.parent().map(|p| p.to_path_buf()).unwrap_or_default());
-    let _ = l.add(&display, text, false, path.parent());
+    for (name, src) in base_files(HOST) {
+        let _ = l.add(name, src, true, None);
+    }
+    let _ = l.add_main(path, text);
     l.finish();
     let ide = l.ide.take().unwrap_or_default();
     let mut syntax = ide.errors;
@@ -1266,7 +1265,7 @@ impl Analysis {
 
     fn module_of(&self, file: u16) -> String {
         let n = &self.prog.files[file as usize];
-        if n == "std/prelude" || n.starts_with("std/os_") {
+        if n.starts_with("std/prelude") || n.starts_with("std/os_") {
             "the core library".to_string()
         } else {
             format!("`{}`", n)
@@ -1527,12 +1526,7 @@ fn std_dir() -> PathBuf {
 }
 
 fn std_source(name: &str) -> Option<&'static str> {
-    match name {
-        "std/prelude" => Some(PRELUDE),
-        "std/os_windows" => Some(OS_WINDOWS),
-        "std/os_linux" => Some(OS_LINUX),
-        _ => STD.iter().find(|s| s.0 == name).map(|s| s.1),
-    }
+    [PRELUDE, OS_WINDOWS, OS_LINUX, STD, HIDDEN].into_iter().flatten().find(|s| s.0 == name).map(|s| s.1)
 }
 
 fn std_file(name: &str) -> Option<PathBuf> {

@@ -7,8 +7,11 @@
 // as written, since what they mean depends on types. So each function body is first
 // converted to that shape (PxU, below) using the parser notes, then checked.
 
+import "std/fs"
+import "paths.lych"
 import "parser.lych"
 import "tast.lych"
+import "lower.lych"
 
 // ---- the program before checking ----
 
@@ -20,6 +23,9 @@ struct PxPFunc {
 	ret PxType
 	fallible bool
 	body PxBlock
+	// a function of the library is parsed when the program reaches it: until then, where
+	// its body is
+	unread ?PxUnread
 	file int
 	pos int
 	is_test bool
@@ -1314,6 +1320,41 @@ fn ck_unify(c PxCk, pat int, act int, tps []str, b map[str]int) {
 	}
 }
 
+// pat with the type parameter n replaced, for a pattern that is n or a list of it, or -1.
+fn ck_with(tt PxTypes, pat int, n str, wide int) int {
+	if tt.kind[pat] == TYK_NAMED && tt.name[pat] == n { return wide }
+	if tt.kind[pat] != TYK_LIST { return -1 }
+	e := ck_with(tt, tt.a[pat], n, wide)
+	if e < 0 { return -1 }
+	return tt_list(tt, e)
+}
+
+// `max(1, x)` with a float x: a type parameter that was bound to int by one value and to float
+// by another is float, when the ints can become floats. pats holds the type of each argument,
+// or -1 for one to leave out, and more the types that come from the place where the result goes.
+fn ck_widen(c PxCk, pats []int, args []PxTE, more map[str]int, tps []str, b map[str]int) {
+	tt := c.tt
+	for n in tps {
+		if !has(b, n) { continue }
+		wide := ck_as_floats(tt, b[n])
+		seen := has(more, n) && more[n] == wide
+		fits := true
+		for k, pat in pats {
+			if pat < 0 { continue }
+			own := make(map[str]int)
+			ck_unify(c, pat, args[k].ty, tps, own)
+			if !has(own, n) { continue }
+			if own[n] == wide {
+				seen = true
+			} else {
+				to := ck_with(tt, pat, n, wide)
+				fits = fits && to >= 0 && ck_fits_floats(tt, args[k], to)
+			}
+		}
+		if seen && fits { b[n] = wide }
+	}
+}
+
 // A type as written with the parameters bound so far; the others become variables.
 fn ck_subst_partial(c PxCk, t int, b map[str]int, tps []str, pos int) int {
 	tt := c.tt
@@ -1416,16 +1457,6 @@ fn ck_mentions(tt PxTypes, t int, n str) bool {
 		}
 	}
 	return false
-}
-
-// A list literal used where a list of floats (type t, or -1) is expected: its ints are
-// floats, so it is checked with that type in mind, like the expressions of ck_deferrable.
-fn ck_takes_floats(c PxCk, u PxU, t int) bool {
-	if t < 0 || !ck_is_float_list(c.tt, t) { return false }
-	match u.k {
-		UList(items) { return len(items) > 0 }
-		else { return false }
-	}
 }
 
 // The type that the call of name expects for argument i when the callee is not generic, or -1.
@@ -1759,6 +1790,10 @@ fn ck_mismatch(c PxCk, e PxTE, want int, what str) {
 		fix = "convert with `float(x)`, or write the literal with a decimal point: 2.0"
 	} else if got == TY_FLOAT && want == TY_INT {
 		fix = "convert with `int(x)` (drops the fraction)"
+	} else if tt_is_list(tt, got) && tt_is_list(tt, want) && tt.a[got] == TY_INT && tt.a[want] == TY_FLOAT {
+		fix = "convert with `map(xs, x => float(x))`"
+	} else if tt_is_list(tt, got) && tt_is_list(tt, want) && tt.a[got] == TY_FLOAT && tt.a[want] == TY_INT {
+		fix = "convert with `map(xs, x => int(x))` (drops the fractions), or make the other list a `[]float`"
 	} else if got == TY_FLOAT && want == TY_STR {
 		fix = to_text
 	} else if got == TY_STR && want == TY_FLOAT {
@@ -1783,6 +1818,36 @@ fn ck_mismatch(c PxCk, e PxTE, want int, what str) {
 
 fn ck_want(c PxCk, e PxTE, t int, what str) {
 	if !ck_assignable(c, e, t) { ck_mismatch(c, e, t, what) }
+}
+
+// t with float in the place of int, for a number or a list of numbers at any depth.
+fn ck_as_floats(tt PxTypes, t int) int {
+	if t == TY_INT || t == TY_BYTE { return TY_FLOAT }
+	if tt_is_list(tt, t) { return tt_list(tt, ck_as_floats(tt, tt.a[t])) }
+	return t
+}
+
+fn ck_all_fit(tt PxTypes, items []PxTE, to int) bool {
+	for i in items {
+		if i.ty != TY_EMPTY && !ck_fits_floats(tt, i, to) { return false }
+	}
+	return true
+}
+
+// Whether ck_lit_to_float can give e the type to, a float or a list of floats.
+fn ck_fits_floats(tt PxTypes, e PxTE, to int) bool {
+	if e.ty == to { return true }
+	if to == TY_FLOAT { return e.ty == TY_INT || e.ty == TY_BYTE }
+	if !tt_is_list(tt, to) { return false }
+	match e.k {
+		TeList(items) {
+			for i in items {
+				if !ck_fits_floats(tt, i, tt.a[to]) { return false }
+			}
+			return true
+		}
+		else { return false }
+	}
 }
 
 // A list of floats, or of lists of floats.
@@ -1817,6 +1882,7 @@ fn ck_lit_to_float(c PxCk, e PxTE, to int) PxTE {
 			if !fits { return v }
 			return PxTE{k: TeStruct(box, ["v"], [0], [v]), ty: to, pos: v.pos}
 		}
+		if tt_is_list(c.tt, t) { return ck_lit_to_float(c, e, t) }
 	}
 	if to == TY_FLOAT {
 		match e.k {
@@ -2098,7 +2164,7 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 				if tt_is_fn(tt, callee.ty) { ps = tt.params[callee.ty] }
 				vals := make([]PxTE, 0)
 				for k, a in args {
-					if k < len(ps) && (ck_deferrable(c, a) || ck_takes_floats(c, a, ps[k])) { c.expect = ps[k] }
+					if ck_deferrable(c, a) && k < len(ps) { c.expect = ps[k] }
 					append(vals, ck_expr(c, a))
 				}
 				return ck_call_value(c, callee, vals, pos, fok)
@@ -2174,6 +2240,7 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 		UList(items) {
 			if len(items) == 0 { return te_at(TeList([]), TY_EMPTY, pos) }
 			want_elem := -1
+			if expect >= 0 && tt_is_opt(tt, expect) && tt_is_list(tt, tt.a[expect]) { expect = tt.a[expect] }
 			if expect >= 0 && tt_is_list(tt, expect) { want_elem = tt.a[expect] }
 			// A list that starts with a function literal takes its element type from the
 			// first element that has a type of its own.
@@ -2191,7 +2258,8 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 			elem := TY_ERR
 			out := make([]PxTE, 0)
 			for i, item in items {
-				if i == 0 || want_elem >= 0 {
+				// Ints ask nothing of the items after them, which may be floats.
+				if i == 0 || want_elem >= 0 || ck_as_floats(tt, elem) != elem {
 					c.expect = want_elem
 				} else {
 					c.expect = elem
@@ -2213,6 +2281,14 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 						elem = TY_ERR
 					}
 				} else {
+					if elem == TY_EMPTY && tt_is_list(tt, e.ty) {
+						// `[[], [1]]`: the first item that is not empty has the type.
+						elem = e.ty
+					} else if e.ty != elem && want_elem != elem && e.ty == ck_as_floats(tt, elem) && ck_all_fit(tt, out, e.ty) {
+						// One float makes floats of the ints before it: `[1, 2.5]`.
+						elem = e.ty
+						for k, b in out { out[k] = ck_lit_to_float(c, b, elem) }
+					}
 					e = ck_lit_to_float(c, e, elem)
 					ck_want(c, e, elem, "list element")
 				}
@@ -2241,7 +2317,7 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 					else { }
 				}
 			}
-			if optionals || ck_deferrable(c, r) || ck_takes_floats(c, r, le.ty) { c.expect = le.ty }
+			if optionals || ck_deferrable(c, r) { c.expect = le.ty }
 			return ck_binary(c, op, le, ck_expr(c, r), pos)
 		}
 		UTry(inner) { return ck_try(c, inner, pos, expect) }
@@ -2415,7 +2491,7 @@ fn ck_make(c PxCk, t int, un PxU, pos int) PxTE {
 	ck_valid_type(c, t, pos, false)
 	n := ck_expr(c, un)
 	ck_want(c, n, TY_INT, "length")
-	if tt_is_chan(tt, t) { return te_call("__chan_new", [], t, pos) }
+	if tt_is_chan(tt, t) { return te_call("__chan_new", [n], t, pos) }
 	if tt_is_map(tt, t) {
 		kind := 0
 		if tt.a[t] == TY_STR { kind = 1 }
@@ -2732,7 +2808,26 @@ fn ck_list_fn(c PxCk, base str, e int) str {
 	return "${base}8"
 }
 
-// `spawn(f, value)`, `wait(t)`, `send(c, value)`, `recv(c)` and `close(c)`. The values cross
+// `embed("file")`: the contents of a file as a text of the program.
+fn ck_embed(c PxCk, args []PxTE, pos int) PxTE {
+	if !ck_arity(c, "embed", args, 1, "embed(\"file\")", pos) { return ck_bad(pos) }
+	match args[0].k {
+		TeStr(path) {
+			// Relative to the source file, as an import is.
+			text := read_file(px_join(px_dir(c.files[c.file]), path)) catch e {
+				ck_error(c, pos, "E002", "cannot read '${path}'", "embed paths are relative to the source file")
+				return ck_bad(pos)
+			}
+			return te_at(TeStr(text), TY_STR, pos)
+		}
+		else {
+			ck_error(c, pos, "E012", "embed needs the path as plain text in quotes", "the file is read when the program is compiled: write `embed(\"file.txt\")`")
+			return ck_bad(pos)
+		}
+	}
+}
+
+// `spawn(f, value)`, `wait(t)`, `send(c, value)`, `recv(c)`, `select(a, b)` and `close(c)`. The values cross
 // to another thread as copies, built by `__pack` and `__unpack` from a type descriptor.
 fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
 	tt := c.tt
@@ -2813,16 +2908,41 @@ fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
 		ck_want(c, args[0], TY_INT, "thread")
 		return te_call("__wait", [args[0], ck_here(c, pos)], TY_VOID, pos)
 	}
+	// select(a, b, ms): the position of the first channel with something to receive.
+	if name == "select" {
+		usage := "usage: select(a, b) waits until channel a (0) or b (1) has a message or is closed; select(a, b, ms) gives -1 after ms milliseconds"
+		m := len(args)
+		ms := te_int(1 << 62, pos)
+		if m > 1 && args[m - 1].ty == TY_INT {
+			ms = args[m - 1]
+			m -= 1
+		}
+		if m == 0 {
+			ck_error(c, pos, "E013", "select needs a channel", usage)
+			return ck_bad(pos)
+		}
+		set := te_int(0, pos)
+		for i in 0..m {
+			ch := args[i]
+			if ch.ty == TY_ERR { return ck_bad(pos) }
+			if !tt_is_chan(tt, ch.ty) {
+				ck_error(c, pos, "E012", "select needs channels, got ${ck_show(c, ch.ty)}", usage)
+				return ck_bad(pos)
+			}
+			set = te_call("__sel_add", [set, ch], TY_INT, pos)
+		}
+		return te_call("__sel_wait", [set, ms], TY_INT, pos)
+	}
 	if name != "send" && name != "recv" && name != "#recv" && name != "close" { return none }
 	n := 1
-	usage := "recv(channel)"
+	usage := "recv(channel), or recv(channel, ms) to wait for ms milliseconds at most"
 	if name == "send" {
 		n = 2
 		usage = "send(channel, value)"
 	} else if name == "close" {
 		usage = "close(channel)"
 	}
-	if len(args) != n {
+	if len(args) != n && !(name == "recv" && len(args) == 2) {
 		ck_error(c, pos, "E013", "${name} takes ${n} argument(s), got ${len(args)}", "usage: ${usage}")
 		return ck_bad(pos)
 	}
@@ -2840,6 +2960,10 @@ fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
 	}
 	if name == "close" { return te_call("__chan_close", [ch], TY_VOID, pos) }
 	if !fok { ck_error(c, pos, "E020", "the error of 'recv' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `recv(...)?`") }
+	if len(args) == 2 {
+		ck_want(c, args[1], TY_INT, "milliseconds to wait")
+		return te_call("__chan_recv_ms", [ch, args[1], te_str(ck_desc(c, t), pos), te_at(TeLayouts(ck_copy_defs(c, t)), TY_STR, pos)], t, pos)
+	}
 	return te_call("__chan_recv", [ch, te_str(ck_desc(c, t), pos), te_at(TeLayouts(ck_copy_defs(c, t)), TY_STR, pos)], t, pos)
 }
 
@@ -2890,6 +3014,8 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 	if !known || name == "#recv" || (name == "http_serve" && len(args) == 3) {
 		if r := ck_thread_builtin(c, name, args, pos, fok) { return r }
 	}
+	// A program's own function of this name wins here too.
+	if !known && name == "embed" { return ck_embed(c, args, pos) }
 	if name == "print" || name == "println" || name == "eprintln" {
 		// Several values print separated by spaces; none prints an empty line.
 		acc := te_str("", pos)
@@ -3092,6 +3218,12 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			fix = "read a map with `m[key] or default`"
 		} else if name == "panic" || name == "abort" || name == "die" {
 			fix = "use `fail \"message\"` in a fallible function, or `exit(1)`"
+		} else if contains(["read_file", "write_file", "append_file", "file_exists", "delete_file", "move_file", "list_dir", "make_dir", "print_err"], name) && !has(c.sigs, "read_file") {
+			fix = "add `import \"std/fs\"`"
+		} else if contains(["json_encode", "json_decode", "json_parse", "json_text", "json_get", "json_quote", "form_decode"], name) && !has(c.sigs, "json_quote") {
+			fix = "add `import \"std/json\"`"
+		} else if ck_missing_module(c, name) != "" {
+			fix = "add `import \"${ck_missing_module(c, name)}\"`"
 		} else if ck_is_self_name(c, name) {
 			fix = "a function literal cannot call itself; write a named function `fn ${name}(...)` instead"
 		} else if ck_var_type(c, name) >= 0 {
@@ -3274,8 +3406,8 @@ fn ck_call_u(c PxCk, name str, us []PxU, pos int, fok bool, expect int) PxTE {
 	c.m.via_method = false
 	deferred := make([]bool, 0)
 	args := make([]PxTE, 0)
-	for k, u in us {
-		d := ck_deferrable(c, u) || ck_takes_floats(c, u, ck_expect_arg(c, name, [], k))
+	for u in us {
+		d := ck_deferrable(c, u)
 		append(deferred, d)
 		if d {
 			append(args, te_bad())
@@ -3343,6 +3475,7 @@ fn ck_any_err(c PxCk, es []PxTE) bool {
 // what is known by then.
 fn ck_generic_call(c PxCk, gname str, us []PxU, args []PxTE, deferred []bool, pos int, fok bool, expect int, targs []int) PxTE {
 	g := c.gfuncs[gname]
+	ck_read_body(c, g)
 	gp := c.g_ptys[gname]
 	gr := c.g_ret[gname]
 	name := px_plain(gname)
@@ -3359,11 +3492,20 @@ fn ck_generic_call(c PxCk, gname str, us []PxU, args []PxTE, deferred []bool, po
 	for k, a in args {
 		if !deferred[k] { ck_unify(c, gp[k], a.ty, tps, b) }
 	}
+	if len(targs) == 0 {
+		pats := gp[..]
+		for k, d in deferred {
+			if d { pats[k] = -1 }
+		}
+		ck_widen(c, pats, args, make(map[str]int), tps, b)
+	}
 	if expect >= 0 { ck_unify(c, gr, expect, tps, b) }
 	for k, u in us {
 		if deferred[k] {
 			c.expect = ck_subst_partial(c, gp[k], b, tps, pos)
+			before := len(c.diags)
 			args[k] = ck_expr(c, u)
+			if len(c.diags) > before { ck_start_from(c, before, gp, args, deferred, tps) }
 			ck_unify(c, gp[k], args[k].ty, tps, b)
 		}
 	}
@@ -3393,6 +3535,23 @@ fn ck_generic_call(c PxCk, gname str, us []PxU, args []PxTE, deferred []bool, po
 	}
 	inst := ck_instance(c, gname, b, ptys, ret, known, pos)
 	return te_call(inst, out, ret, pos)
+}
+
+// `fold(prices, 0, (acc, x) => acc + x)`: the 0 made the total an int. Says so in the errors
+// found since `before`.
+fn ck_start_from(c PxCk, before int, gp []int, args []PxTE, deferred []bool, tps []str) {
+	for k, a in args {
+		if deferred[k] || c.tt.kind[gp[k]] != TYK_NAMED || !contains(tps, c.tt.name[gp[k]]) { continue }
+		match a.k {
+			TeInt(v) {
+				for d in c.diags[before..] {
+					if d.msg == "return value: expected int, got float" { d.fix = "start from `${v}.0` instead of `${v}`" }
+				}
+				return
+			}
+			else { }
+		}
+	}
 }
 
 // A generic function used as a value where a function type is expected.
@@ -3480,7 +3639,16 @@ fn ck_generic_variant(c PxCk, vname str, us []PxU, args []PxTE, deferred []bool,
 		if !deferred[k] { ck_unify(c, tys[k], a.ty, tps, b) }
 	}
 	inst := ck_expected_inst(c, expect, en)
-	if inst != "" { ck_unify(c, ck_gen_pattern(c, en, tps), tt_named(c.tt, inst), tps, b) }
+	more := make(map[str]int)
+	if inst != "" {
+		ck_unify(c, ck_gen_pattern(c, en, tps), tt_named(c.tt, inst), tps, b)
+		ck_unify(c, ck_gen_pattern(c, en, tps), tt_named(c.tt, inst), tps, more)
+	}
+	known := tys[..]
+	for k, d in deferred {
+		if d { known[k] = -1 }
+	}
+	ck_widen(c, known, args, more, tps, b)
 	for k, u in us {
 		if deferred[k] {
 			c.expect = ck_subst_partial(c, tys[k], b, tps, pos)
@@ -3526,15 +3694,26 @@ fn ck_generic_struct_lit(c PxCk, name str, names []str, uvals []PxU, pos int, ex
 		}
 	}
 	b := make(map[str]int)
+	known := make([]int, 0)
 	for k, fname in names {
 		at := -1
 		for j, d in def.fields {
 			if d == fname && at < 0 { at = j }
 		}
-		if !deferred[k] && at >= 0 { ck_unify(c, pats[at], vals[k].ty, tps, b) }
+		if !deferred[k] && at >= 0 {
+			ck_unify(c, pats[at], vals[k].ty, tps, b)
+			append(known, pats[at])
+		} else {
+			append(known, -1)
+		}
 	}
 	inst := ck_expected_inst(c, expect, name)
-	if inst != "" { ck_unify(c, ck_gen_pattern(c, name, tps), tt_named(c.tt, inst), tps, b) }
+	more := make(map[str]int)
+	if inst != "" {
+		ck_unify(c, ck_gen_pattern(c, name, tps), tt_named(c.tt, inst), tps, b)
+		ck_unify(c, ck_gen_pattern(c, name, tps), tt_named(c.tt, inst), tps, more)
+	}
+	ck_widen(c, known, vals, more, tps, b)
 	for k, fname in names {
 		if !deferred[k] { continue }
 		at := -1
@@ -3839,10 +4018,6 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 	// A function literal or a variant of a generic enum takes its type from the target,
 	// which is then checked first.
 	late := ck_deferrable(c, value)
-	match target.k {
-		UIdent(n) { late = late || ck_takes_floats(c, value, ck_var_type(c, n)) }
-		else { }
-	}
 	e := te_bad()
 	if !late { e = ck_expr(c, value) }
 	match target.k {
@@ -3930,7 +4105,16 @@ fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
 	}
 	if late { e = ck_expr(c, value) }
 	e = ck_lit_to_float(c, e, t.ty)
-	ck_want(c, e, t.ty, "assigned value")
+	written := ""
+	match target.k {
+		UIdent(n) { written = n }
+		else { }
+	}
+	if written != "" && t.ty == TY_INT && e.ty == TY_FLOAT {
+		ck_error(c, e.pos, "E012", "assigned value: expected int, got float", "declare `${written}` as a float, as in `${written} := 0.0`, or convert with `int(x)` (drops the fraction)")
+	} else {
+		ck_want(c, e, t.ty, "assigned value")
+	}
 	// Remember which local ends up stored inside which, for the cycle check.
 	appended := false
 	stored := e
@@ -4139,6 +4323,21 @@ fn ck_match(c PxCk, u PxU, arms []PxUArm, has_else bool, els []PxUS, pos int) Px
 
 // For `assert a == b` and friends: an expression producing ": <a> == <b>" from the
 // operands, which are evaluated a second time only when the assertion has failed.
+fn ck_is_zero(e PxTE) bool {
+	match e.k {
+		TeInt(n) { return n == 0 }
+		else { return false }
+	}
+}
+
+// The module whose functions start like this name, when the program does not import it.
+fn ck_missing_module(c PxCk, name str) str {
+	for m in [["db_", "db_open", "std/db"], ["web_", "web_setup", "std/web"], ["ws_", "ws_accept", "std/ws"], ["http_", "http_serve", "std/http"]] {
+		if starts_with(name, m[0]) && !has(c.sigs, m[1]) { return m[2] }
+	}
+	return ""
+}
+
 fn ck_assert_detail(c PxCk, cond PxTE) ?PxTE {
 	pos := cond.pos
 	op := ""
@@ -4174,6 +4373,12 @@ fn ck_assert_detail(c PxCk, cond PxTE) ?PxTE {
 				match bl.k {
 					TeCall(n, a) {
 						if n == "__strcmp" {
+							l = a[0]
+							r = a[1]
+						}
+						// contains(text, part) is find(text, part) >= 0; the position says nothing.
+						if n == "find" && o == ">=" && ck_is_zero(br) {
+							op = "contains"
 							l = a[0]
 							r = a[1]
 						}
@@ -4513,23 +4718,83 @@ fn px_check(prog PxProgram) PxCheckOut {
 			c.g_ret[f.name] = ret
 		}
 	}
-	for k, f in prog.funcs {
-		if len(f.tparams) == 0 { append(out.funcs, ck_body(c, prog, f, f.name, fptys[k], frets[k], make(map[str]int), make(map[int]str), 0, ck_show(c, frets[k]))) }
+	// The functions of the program are all checked; of the library, the ones that the program
+	// reaches, each when a checked body first names it. LYCHEE_CHECK=all checks every function
+	// of the library, for those who work on it.
+	all := (env("LYCHEE_CHECK") or "") == "all"
+	r := CkReach{index: make(map[str]int), wanted: make([]bool, len(prog.funcs)), todo: []}
+	for i, f in prog.funcs { r.index[f.name] = i }
+	for i, f in prog.funcs {
+		if all || !prog.trusted[f.file] { ck_reach(r, i) }
 	}
-	// Instances of generic functions, in the order they were first called.
-	k := 0
-	while k < len(c.pending) {
-		p := c.pending[k]
-		c.redirect_pos = p.site_pos
-		c.redirect_file = p.site_file
-		c.redirect_name = px_plain(p.name)
-		append(out.funcs, ck_body(c, prog, p.tmpl, p.name, p.ptys, p.ret, p.tenv, p.known, p.depth, p.ret_text))
-		k += 1
+	for n in lw_roots() { ck_reach(r, r.index[n] or -1) }
+	bodies := make([]?PxTFunc, len(prog.funcs))
+	// Instances of generic functions come in the order they were first called.
+	insts := make([]PxTFunc, 0)
+	next := 0
+	lifted := 0
+	while true {
+		if next < len(r.todo) {
+			i := r.todo[next]
+			next += 1
+			f := prog.funcs[i]
+			if f.is_ext || len(f.tparams) > 0 { continue }
+			c.redirect_pos = -1
+			tf := ck_body(c, prog, f, f.name, fptys[i], frets[i], make(map[str]int), make(map[int]str), 0, ck_show(c, frets[i]))
+			bodies[i] = tf
+			lw_walk(r, tf.body, (x, s) => { }, ck_reach_expr)
+		} else if lifted < len(c.new_funcs) {
+			lw_walk(r, c.new_funcs[lifted].body, (x, s) => { }, ck_reach_expr)
+			lifted += 1
+		} else if len(insts) < len(c.pending) {
+			p := c.pending[len(insts)]
+			c.redirect_pos = p.site_pos
+			c.redirect_file = p.site_file
+			c.redirect_name = px_plain(p.name)
+			tf := ck_body(c, prog, p.tmpl, p.name, p.ptys, p.ret, p.tenv, p.known, p.depth, p.ret_text)
+			append(insts, tf)
+			lw_walk(r, tf.body, (x, s) => { }, ck_reach_expr)
+		} else {
+			break
+		}
 	}
+	// Extern functions have no body and are all kept.
+	for i, f in prog.funcs {
+		if f.is_ext { bodies[i] = ck_body(c, prog, f, f.name, fptys[i], frets[i], make(map[str]int), make(map[int]str), 0, "") }
+		if tf := bodies[i] { append(out.funcs, tf) }
+	}
+	for f in insts { append(out.funcs, f) }
 	for f in c.new_funcs { append(out.funcs, f) }
 	for s in c.new_structs { append(out.structs, s) }
 	for e in c.new_enums { append(out.enums, e) }
 	return PxCheckOut{prog: out, diags: c.diags}
+}
+
+// The functions of the program that a checked body names, in the order they were met.
+struct CkReach {
+	index map[str]int
+	wanted []bool
+	todo []int
+}
+
+fn ck_reach(r CkReach, i int) {
+	if i < 0 || r.wanted[i] { return }
+	r.wanted[i] = true
+	append(r.todo, i)
+}
+
+fn ck_reach_expr(r CkReach, e PxTE) {
+	n := lw_named(e)
+	if n != "" { ck_reach(r, r.index[n] or -1) }
+	if n == "__putr" { ck_reach(r, r.index["__putm"] or -1) }
+}
+
+// Parses the body of a function of the library that was left unread.
+fn ck_read_body(c PxCk, f PxPFunc) {
+	if u := f.unread {
+		f.unread = none
+		f.body = px_parse_body(c.parses[f.file], u, c.diags)
+	}
 }
 
 // Checks the body of a function: a plain one, or an instance of a generic one with its type
@@ -4548,6 +4813,7 @@ fn ck_body(c PxCk, prog PxProgram, f PxPFunc, name str, ptys []int, ret int, ten
 	c.outer = []
 	c.depth = depth
 	for k, p in f.params { ck_declare(c, p, ptys[k], f.pos) }
+	ck_read_body(c, f)
 	cv := PxConv{ids: prog.parses[f.file].ids, notes: prog.parses[f.file].notes}
 	body := ck_block_noscope(c, cv_block(cv, f.body))
 	if ret != TY_VOID && !ck_diverges(body) { ck_error(c, f.pos, "E030", "function '${px_plain(name)}' must return ${ret_text} on every path", "end the function with `return value` or `fail \"message\"`") }

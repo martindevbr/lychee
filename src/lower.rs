@@ -11,6 +11,7 @@
 //! instructions, so that later passes can see and remove them.
 
 use crate::ast::*;
+use crate::borrow::{self, FieldIds, Plan, Reach};
 use crate::diag::Pos;
 use crate::ir::{self, BinOp, Callee, Cc, FCc, Inst, Mem, Sz, UnOp, Val, V};
 use std::collections::HashMap;
@@ -105,6 +106,10 @@ pub struct Cx<'a> {
     pub resizes: Vec<bool>,
     /// Per function: may make a list give up an element (`droppers`).
     pub drops: Vec<bool>,
+    /// The fields that some assignment writes, and per function the ones that a call to it may
+    /// write, as bits.
+    pub fields: FieldIds,
+    pub sets: Vec<Vec<u64>>,
     /// Integer `+ - *` stop the program on overflow (`LYCHEE_OVF=0` turns the checks off, to
     /// measure what they cost).
     pub ovf: bool,
@@ -148,10 +153,8 @@ struct Lower<'a, 'c> {
     last_err: Option<V>,
     /// Slots whose lists nothing but the local itself can reach (see `alone_slots`).
     alone: Vec<bool>,
-    /// Nothing this function can reach takes an element out of a list.
-    keeps: bool,
-    /// Locals that are assigned after their declaration.
-    written: std::collections::HashSet<usize>,
+    /// The locals that hold no reference and the uses that hand one on.
+    plan: Plan,
     /// Integer `+ - *` stop on overflow. Off in the internal functions of the standard
     /// library (`__` names), whose arithmetic is on addresses and sizes of objects that exist.
     ovf: bool,
@@ -166,14 +169,14 @@ struct Lower<'a, 'c> {
 pub fn lower<'a>(cx: &mut Cx<'a>, f: &'a Func) -> ir::Func {
     let cx_trusted = cx.prog.trusted[f.pos.file as usize];
     let ovf = cx.ovf && !(cx.prog.trusted[f.pos.file as usize] && (f.name.starts_with("__") || std::env::var("LYCHEE_OVF").map_or(false, |v| v == "user")));
-    let fx = effects(&f.body, &cx.index, &|_| false);
-    let keeps = borrowing() && !fx.drops && !fx.unknown && !fx.calls.iter().any(|c| cx.drops[*c]);
-    let mut written = std::collections::HashSet::new();
-    walk_stmts(&f.body, &mut |n| {
-        if let Node::S(Stmt { kind: SK::Assign(Expr { kind: EK::Local(s), .. }, _), .. }) = n {
-            written.insert(*s);
-        }
-    });
+    let plan = if borrowing() {
+        let hidden = borrow::hidden_lists(f);
+        let mut fx = Effects::default();
+        effects(&mut fx, cx, From::Body(&f.body), &|s| hidden[s]);
+        borrow::plan(f, &reach(cx, &fx))
+    } else {
+        Plan::default()
+    };
     let mut l = Lower {
         cx,
         f: ir::Func { name: f.name.clone(), params: (0..f.params.len() as V).collect(), blocks: Vec::new(), nv: f.nslots as V },
@@ -189,8 +192,7 @@ pub fn lower<'a>(cx: &mut Cx<'a>, f: &'a Func) -> ir::Func {
         loops: Vec::new(),
         last_err: None,
         alone: alone_slots(f),
-        keeps,
-        written,
+        plan,
         ovf,
         at: pack(f.pos),
         main: f.name == "main" && f.fallible && !cx_trusted,
@@ -199,7 +201,7 @@ pub fn lower<'a>(cx: &mut Cx<'a>, f: &'a Func) -> ir::Func {
     l.order.push(entry);
     // Parameters are borrowed. One that the body assigns to becomes an owned local.
     for slot in 0..f.params.len() {
-        if f.assigned.contains(&slot) && counted(&f.params[slot].1).is_some() {
+        if f.assigned.contains(&slot) && counted(&f.params[slot].1).is_some() && !l.free(slot) {
             l.emit(Inst::Retain(Val::V(slot as V), true));
             l.owned.push(slot);
         }
@@ -455,24 +457,22 @@ impl<'a, 'c> Lower<'a, 'c> {
         self.at = pack(s.pos);
         match &s.kind {
             SK::Let(_, _, e, slot) => {
+                if self.free(*slot) {
+                    let v = self.lend(e);
+                    self.mov(*slot as V, v);
+                    return;
+                }
                 let v = self.expr(e);
                 self.mov(*slot as V, v);
-                // `b := xs[i]` uses the reference of the list, as the variable of a loop does,
-                // when no element leaves a list in this whole function and `xs` stays the same.
-                if let EK::Index(list, _) = &e.kind {
-                    if self.keeps && counted(&e.ty).is_some() && !self.written.contains(slot) && matches!(&list.kind, EK::Local(l) if !self.written.contains(l)) {
-                        let insts = &mut self.f.blocks[self.cur].insts;
-                        let at = insts.len() - 2;
-                        assert!(matches!(insts[at], Inst::Retain(x, _) if x == v), "internal: an element read without its reference");
-                        insts.remove(at);
-                        return;
-                    }
-                }
                 if counted(&self.slot_types[*slot]).is_some() {
                     self.owned.push(*slot);
                 }
             }
             SK::Assign(target, e) => match &target.kind {
+                EK::Local(slot) if self.free(*slot) => {
+                    let v = self.lend(e);
+                    self.mov(*slot as V, v);
+                }
                 EK::Local(slot) => {
                     let v = self.expr(e);
                     if counted(&self.slot_types[*slot]).is_some() {
@@ -567,17 +567,22 @@ impl<'a, 'c> Lower<'a, 'c> {
                 self.place(end);
             }
             SK::IfLet(_, slot, e, a, b) => {
-                let v = self.expr(e);
+                let lent = self.free(*slot) || self.keeps(e, From::Body(a), Some(*slot));
+                let v = if lent { self.lend(e) } else { self.expr(e) };
                 let then = self.new_block();
                 let els = self.new_block();
                 let end = self.new_block();
                 self.br(Cc::Ne, v, Val::I(0), then, els);
                 self.place(then);
                 self.mov(*slot as V, v);
-                self.owned.push(*slot);
+                if !lent {
+                    self.owned.push(*slot);
+                }
                 self.block(a);
-                self.release(Val::V(*slot as V));
-                self.owned.pop();
+                if !lent {
+                    self.release(Val::V(*slot as V));
+                    self.owned.pop();
+                }
                 self.jmp(end);
                 self.place(els);
                 self.block(b);
@@ -628,10 +633,12 @@ impl<'a, 'c> Lower<'a, 'c> {
             }
             SK::ForEach(_, _, e, slots, body) => {
                 let [idx, var, coll] = *slots;
-                // The loop holds its own reference to the collection.
-                let v = self.expr(e);
+                // The loop holds its own reference to the collection, unless the place it comes
+                // from does that.
+                let lent = self.free(coll) || self.keeps(e, From::Body(body), None);
+                let v = if lent { self.lend(e) } else { self.expr(e) };
                 self.mov(coll as V, v);
-                let coll_counted = counted(&e.ty).is_some();
+                let coll_counted = !lent && counted(&e.ty).is_some();
                 if coll_counted {
                     self.owned.push(coll);
                 }
@@ -661,7 +668,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 let bytes = is_bytes(&e.ty);
                 let m = Mem { base: Val::V(buf), idx: Val::V(idx as V), scale: if bytes { 1 } else { 8 }, disp: 0 };
                 self.emit(Inst::Load(elem, m, if bytes { Sz::B1 } else { Sz::Q8 }));
-                let var_counted = counted(&self.slot_types[var]).filter(|_| !self.body_keeps(var, e, body));
+                let var_counted = counted(&self.slot_types[var]).filter(|_| !self.free(var) && !self.body_keeps(var, e, body));
                 if let Some(nullable) = var_counted {
                     self.retain(Val::V(elem), nullable);
                 }
@@ -700,6 +707,7 @@ impl<'a, 'c> Lower<'a, 'c> {
             SK::Return(e) => {
                 // Returning a local that owns its value hands that reference to the caller,
                 // instead of taking a new one and releasing the local's.
+                let held = self.owned.clone();
                 let mut moved = None;
                 let mut value = None;
                 if let Some(e) = e {
@@ -710,26 +718,27 @@ impl<'a, 'c> Lower<'a, 'c> {
                     match (owner, &e.kind) {
                         (Some(k), EK::Local(slot)) => {
                             value = Some(Val::V(*slot as V));
-                            moved = Some((k, *slot));
+                            moved = Some(k);
                         }
                         _ => value = Some(self.expr(e)),
                     }
                 }
-                if let Some((k, _)) = moved {
+                if let Some(k) = moved {
                     self.owned.remove(k);
                 }
                 self.leave(value, false);
-                if let Some((k, slot)) = moved {
-                    self.owned.insert(k, slot);
-                }
+                // The code after the way out still owns what the value took over.
+                self.owned = held;
             }
             SK::Fail(e) => {
+                let held = self.owned.clone();
                 let v = self.expr(e);
                 if self.main {
                     self.at = pack(s.pos);
                     self.main_failed(v);
                 }
                 self.leave(Some(v), true);
+                self.owned = held;
             }
             SK::Break => self.exit_loop(true),
             SK::Continue => self.exit_loop(false),
@@ -742,9 +751,10 @@ impl<'a, 'c> Lower<'a, 'c> {
                 }
             }
             SK::Match(e, arms, els, tmp) => {
-                let v = self.expr(e);
+                let lent = self.free(*tmp) || self.keeps(e, From::Arms(arms, els), None);
+                let v = if lent { self.lend(e) } else { self.expr(e) };
                 self.mov(*tmp as V, v);
-                let subject_counted = counted(&e.ty).is_some();
+                let subject_counted = !lent && counted(&e.ty).is_some();
                 if subject_counted {
                     self.owned.push(*tmp);
                 }
@@ -761,7 +771,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                             continue;
                         }
                         let x = self.load(Val::V(*tmp as V), 8 * (i as i32 + 1), Sz::Q8);
-                        if let Some(nullable) = counted(&self.slot_types[*slot]) {
+                        if let Some(nullable) = counted(&self.slot_types[*slot]).filter(|_| !self.free(*slot)) {
                             self.retain(x, nullable);
                             self.owned.push(*slot);
                         }
@@ -834,7 +844,19 @@ impl<'a, 'c> Lower<'a, 'c> {
         // The system (and the machine code of __clone) starts a thread at the address of the
         // code, not at a function object.
         let native = idx.map_or(false, |i| self.cx.prog.funcs[i].ext.is_some() || name == "__clone");
-        for a in args {
+        // A new object, or the last use of a local, goes into the list with its reference.
+        let gives = name == "__putr" && borrowing() && (!borrowed(&args[1]) || self.moves(&args[1]).is_some());
+        for (k, a) in args.iter().enumerate() {
+            if gives && k == 1 {
+                let v = self.expr(a);
+                vals.push(v);
+                continue;
+            }
+            if counted(&a.ty).is_some() && !borrowed(a) && self.keeps(a, From::Call(idx, args), None) {
+                let v = self.lend(a);
+                vals.push(v);
+                continue;
+            }
             if let (true, EK::FuncRef(n)) = (native, &a.kind) {
                 let d = self.tmp();
                 self.emit(Inst::FnAddr(d, self.cx.index[n.as_str()]));
@@ -870,6 +892,7 @@ impl<'a, 'c> Lower<'a, 'c> {
         };
         let dst = if ret != Type::Void { Some(self.tmp()) } else { None };
         let err = if fallible { Some(self.tmp()) } else { None };
+        let target = if gives { Callee::Func(self.cx.index["__putm"]) } else { target };
         self.emit(Inst::Call { dst, err, f: target, args: vals, at });
         let mut res = dst.map(Val::V).unwrap_or(Val::I(0));
         if ret == Type::I32 {
@@ -1050,6 +1073,52 @@ impl<'a, 'c> Lower<'a, 'c> {
         Val::V(d)
     }
 
+    fn free(&self, slot: usize) -> bool {
+        self.plan.free.get(slot).copied().unwrap_or(false)
+    }
+
+    /// The place in `owned` of the local that `e` uses for the last time.
+    fn moves(&self, e: &Expr) -> Option<usize> {
+        match e.kind {
+            EK::Local(s) if self.plan.moves.contains(&(s, e.pos.line, e.pos.col)) => self.owned.iter().position(|o| *o == s),
+            _ => None,
+        }
+    }
+
+    /// Evaluates an expression that something else keeps alive, without taking a reference:
+    /// what `borrow::plan` or `keeps` allows.
+    fn lend(&mut self, e: &'a Expr) -> Val {
+        match &e.kind {
+            EK::Local(slot) => {
+                let t = self.tmp();
+                self.mov(t, Val::V(*slot as V));
+                Val::V(t)
+            }
+            EK::Field(obj, _, idx) => {
+                let o = self.lend(obj);
+                self.load(o, 8 * *idx as i32, Sz::Q8)
+            }
+            EK::Index(obj, idx) => {
+                let o = self.lend(obj);
+                self.element(o, obj, idx, e.pos)
+            }
+            _ => self.expr(e),
+        }
+    }
+
+    /// The element of a list, without a reference.
+    fn element(&mut self, o: Val, obj: &'a Expr, idx: &'a Expr, pos: Pos) -> Val {
+        let i = self.expr(idx);
+        let len = self.load(o, LIST_LEN, Sz::Len);
+        self.trap_if(Cc::Uge, i, len, "index out of bounds", pos);
+        let bytes = is_bytes(&obj.ty);
+        let buf = self.load(o, LIST_BUF, Sz::Buf);
+        let x = self.tmp();
+        let m = Mem { base: buf, idx: i, scale: if bytes { 1 } else { 8 }, disp: 0 };
+        self.emit(Inst::Load(x, m, if bytes { Sz::B1 } else { Sz::Q8 }));
+        Val::V(x)
+    }
+
     /// Evaluates an expression. A counted result is an owned reference.
     fn expr(&mut self, e: &'a Expr) -> Val {
         match &e.kind {
@@ -1081,6 +1150,13 @@ impl<'a, 'c> Lower<'a, 'c> {
                 Val::V(d)
             }
             EK::Local(slot) => match counted(&e.ty) {
+                Some(_) if self.moves(e).is_some() => {
+                    let k = self.moves(e).unwrap();
+                    self.owned.remove(k);
+                    let t = self.tmp();
+                    self.mov(t, Val::V(*slot as V));
+                    Val::V(t)
+                }
                 Some(nullable) => {
                     // A copy, so that the reference taken here stays tied to this value even
                     // when the local is assigned again before the copy is consumed.
@@ -1212,22 +1288,15 @@ impl<'a, 'c> Lower<'a, 'c> {
                 if owned {
                     self.hold(o);
                 }
-                let i = self.expr(idx);
+                let x = self.element(o, obj, idx, e.pos);
                 self.temps.truncate(mark);
-                let len = self.load(o, LIST_LEN, Sz::Len);
-                self.trap_if(Cc::Uge, i, len, "index out of bounds", e.pos);
-                let bytes = is_bytes(&obj.ty);
-                let buf = self.load(o, LIST_BUF, Sz::Buf);
-                let x = self.tmp();
-                let m = Mem { base: buf, idx: i, scale: if bytes { 1 } else { 8 }, disp: 0 };
-                self.emit(Inst::Load(x, m, if bytes { Sz::B1 } else { Sz::Q8 }));
                 if let Some(nullable) = counted(&e.ty) {
-                    self.retain(Val::V(x), nullable);
+                    self.retain(x, nullable);
                 }
                 if owned {
                     self.release(o);
                 }
-                Val::V(x)
+                x
             }
             EK::Len(x) => {
                 let (o, owned) = self.eval_ref(x);
@@ -1487,20 +1556,32 @@ fn borrowed(e: &Expr) -> bool {
     }
 }
 
+/// The functions that every program needs, whatever it calls.
+pub const ROOTS: [&str; 7] = ["__entry", "__trap", "__alloc", "__free", "__setgb", "__ovf_note", "__main_failed"];
+
+/// Gives the name of every function that a body names: calls, and functions used as a value,
+/// which may be called from anywhere.
+pub fn called(body: &[Stmt], f: &mut dyn FnMut(&str)) {
+    walk_stmts(body, &mut |n| {
+        if let Node::E(Expr { kind: EK::Call(name, _) | EK::FuncRef(name) | EK::Closure(name, _, _), .. }) = n {
+            f(name);
+            // Lowering calls the second where the list takes the reference over.
+            if name == "__putr" {
+                f("__putm");
+            }
+        }
+    });
+}
+
 /// Marks the functions the program can reach from its entry point.
 pub fn reachable(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
     let mut live = vec![false; prog.funcs.len()];
-    let mut work: Vec<usize> = ["__entry", "__trap", "__alloc", "__free", "__setgb", "__ovf_note", "__main_failed"].iter().filter_map(|n| index.get(n).copied()).collect();
+    let mut work: Vec<usize> = ROOTS.iter().filter_map(|n| index.get(n).copied()).collect();
     while let Some(i) = work.pop() {
         if std::mem::replace(&mut live[i], true) {
             continue;
         }
-        walk_stmts(&prog.funcs[i].body, &mut |n| {
-            // A function used as a value may be called from anywhere, so it stays in the program.
-            if let Node::E(Expr { kind: EK::Call(name, _) | EK::FuncRef(name) | EK::Closure(name, _, _), .. }) = n {
-                work.extend(index.get(name.as_str()).copied());
-            }
-        });
+        called(&prog.funcs[i].body, &mut |name| work.extend(index.get(name).copied()));
     }
     live
 }
@@ -1510,7 +1591,7 @@ pub fn reachable(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
 fn mutator(name: &str) -> bool {
     matches!(
         name,
-        "__put8" | "__putr" | "__put1" | "__del8" | "__delr" | "__del1" | "__append8" | "__appendr" | "__append1" | "__remove8" | "__remover" | "__remove1" | "__grow" | "__grow8" | "__grow1" | "__pushs" | "push"
+        "__put8" | "__putr" | "__putm" | "__put1" | "__del8" | "__delr" | "__del1" | "__append8" | "__appendr" | "__append1" | "__remove8" | "__remover" | "__remove1" | "__grow" | "__grow8" | "__grow1" | "__pushs" | "push"
     )
 }
 
@@ -1533,16 +1614,55 @@ struct Effects {
     drops: bool,
     /// Calls through a function value.
     unknown: bool,
+    /// The numbered fields it writes.
+    sets: Vec<usize>,
     /// Functions called by name.
     calls: Vec<usize>,
 }
 
-/// Collects the effects of a body. `own` says which locals only ever hold lists that this
+/// A piece of code whose effects matter to a reference that is only borrowed.
+#[derive(Clone, Copy)]
+enum From<'a> {
+    Body(&'a [Stmt]),
+    Arms(&'a [Arm], &'a Option<Vec<Stmt>>),
+    /// The arguments of a call and the function called, if it is known.
+    Call(Option<usize>, &'a [Expr]),
+    Expr(&'a Expr),
+}
+
+impl<'a> From<'a> {
+    fn walk(self, f: &mut dyn FnMut(Node<'a>)) {
+        match self {
+            From::Body(b) => walk_stmts(b, f),
+            From::Arms(arms, els) => {
+                for a in arms {
+                    walk_stmts(&a.body, f);
+                }
+                if let Some(b) = els {
+                    walk_stmts(b, f);
+                }
+            }
+            From::Call(_, args) => {
+                for a in args {
+                    walk_expr(a, f);
+                }
+            }
+            From::Expr(e) => walk_expr(e, f),
+        }
+    }
+}
+
+/// Adds the effects of a piece of code. `own` says which locals only ever hold lists that this
 /// activation of the function created: a mutator applied to one of them cannot touch a list
 /// that a loop of another function is walking.
-fn effects(body: &[Stmt], index: &HashMap<&str, usize>, own: &dyn Fn(usize) -> bool) -> Effects {
-    let mut fx = Effects::default();
-    walk_stmts(body, &mut |n| match n {
+fn effects(fx: &mut Effects, cx: &Cx, code: From, own: &dyn Fn(usize) -> bool) {
+    if let From::Call(f, _) = code {
+        match f {
+            Some(i) => fx.calls.push(i),
+            None => fx.unknown = true,
+        }
+    }
+    code.walk(&mut |n| match n {
         Node::E(Expr { kind: EK::Call(name, args), .. }) => {
             if mutator(name) {
                 if !matches!(args.first().map(|a| &a.kind), Some(EK::Local(s)) if own(*s)) {
@@ -1551,56 +1671,91 @@ fn effects(body: &[Stmt], index: &HashMap<&str, usize>, own: &dyn Fn(usize) -> b
                 }
             } else if matches!(name.as_str(), "__call2" | "__callf" | "__guard") {
                 fx.unknown = true;
-            } else if let Some(i) = index.get(name.as_str()) {
+            } else if let Some(i) = cx.index.get(name.as_str()) {
                 fx.calls.push(*i);
             }
         }
         Node::E(Expr { kind: EK::CallValue(..), .. }) => fx.unknown = true,
-        Node::S(Stmt { kind: SK::Assign(Expr { kind: EK::Index(list, _), ty, .. }, _), .. }) if counted(ty).is_some() => {
-            fx.drops |= !matches!(&list.kind, EK::Local(s) if own(*s));
-        }
+        Node::S(Stmt { kind: SK::Assign(target, _), .. }) if counted(&target.ty).is_some() => match &target.kind {
+            EK::Index(list, _) => fx.drops |= !matches!(&list.kind, EK::Local(s) if own(*s)),
+            EK::Field(..) => fx.sets.extend(borrow::field_key(target).and_then(|k| cx.fields.get(&k)).copied()),
+            _ => {}
+        },
         _ => {}
     });
-    fx
 }
 
-/// Per function: true when a call to it may change the length or the buffer of a list that
-/// existed before the call. A function that only appends to lists it created itself does not
-/// count: `split`, `join` and most functions that build a result are of that kind.
-pub fn resizers(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
-    reaching(prog, index, false)
-}
-
-/// Per function: true when a call to it may make a list that existed before the call give up
-/// an element (see `Effects::drops`).
-pub fn droppers(prog: &Program, index: &HashMap<&str, usize>) -> Vec<bool> {
-    reaching(prog, index, true)
-}
-
-fn reaching(prog: &Program, index: &HashMap<&str, usize>, drops: bool) -> Vec<bool> {
-    let n = prog.funcs.len();
-    let mut out = vec![false; n];
-    let mut calls: Vec<Vec<usize>> = vec![Vec::new(); n];
-    for (i, f) in prog.funcs.iter().enumerate() {
-        if mutator(&f.name) {
-            out[i] = !drops || matches!(f.name.as_str(), "__delr" | "__remover");
-            continue;
+/// The effects with those of the functions called.
+fn reach<'c>(cx: &'c Cx, fx: &Effects) -> Reach<'c> {
+    let mut sets = vec![fx.unknown; cx.fields.len()];
+    for s in &fx.sets {
+        sets[*s] = true;
+    }
+    for c in &fx.calls {
+        for (k, w) in cx.sets[*c].iter().enumerate() {
+            let mut w = *w;
+            while w != 0 {
+                sets[k * 64 + w.trailing_zeros() as usize] = true;
+                w &= w - 1;
+            }
         }
-        let own = own_slots(f);
-        let fx = effects(&f.body, index, &|s| own[s]);
-        out[i] = fx.unknown || if drops { fx.drops } else { fx.direct };
-        calls[i] = fx.calls;
+    }
+    Reach { drops: fx.drops || fx.unknown || fx.calls.iter().any(|c| cx.drops[*c]), sets, ids: &cx.fields }
+}
+
+/// Fills `resizes`, `drops` and `sets`, what a call to each function may do to values that
+/// existed before the call. A function that only appends to lists it created itself does not
+/// change the length or the buffer of an existing one: `split`, `join` and most functions that
+/// build a result are of that kind.
+pub fn summarize(cx: &mut Cx) {
+    let n = cx.prog.funcs.len();
+    cx.fields = borrow::field_ids(cx.prog);
+    let words = (cx.fields.len() + 63) / 64;
+    let mut calls: Vec<Vec<usize>> = Vec::with_capacity(n);
+    for f in &cx.prog.funcs {
+        let mut fx = Effects::default();
+        if mutator(&f.name) {
+            fx.direct = true;
+            fx.drops = matches!(f.name.as_str(), "__delr" | "__remover");
+        } else {
+            let own = own_slots(f);
+            effects(&mut fx, cx, From::Body(&f.body), &|s| own[s]);
+        }
+        cx.resizes.push(fx.unknown || fx.direct);
+        cx.drops.push(fx.unknown || fx.drops);
+        let mut sets = vec![if fx.unknown { u64::MAX } else { 0 }; words];
+        if let (true, Some(w)) = (cx.fields.len() % 64 != 0, sets.last_mut()) {
+            *w &= (1 << (cx.fields.len() % 64)) - 1;
+        }
+        for s in fx.sets {
+            sets[s / 64] |= 1 << (s % 64);
+        }
+        cx.sets.push(sets);
+        calls.push(fx.calls);
     }
     loop {
         let mut changed = false;
         for i in 0..n {
-            if !out[i] && calls[i].iter().any(|c| out[*c]) {
-                out[i] = true;
-                changed = true;
+            for &c in &calls[i] {
+                if cx.resizes[c] && !cx.resizes[i] {
+                    cx.resizes[i] = true;
+                    changed = true;
+                }
+                if cx.drops[c] && !cx.drops[i] {
+                    cx.drops[i] = true;
+                    changed = true;
+                }
+                for k in 0..words {
+                    let w = cx.sets[i][k] | cx.sets[c][k];
+                    if w != cx.sets[i][k] {
+                        cx.sets[i][k] = w;
+                        changed = true;
+                    }
+                }
             }
         }
         if !changed {
-            return out;
+            return;
         }
     }
 }
@@ -1641,7 +1796,7 @@ fn only_reads(name: &str) -> bool {
 /// The local may be indexed, measured, walked by a `for`, changed by `append`, `remove` or
 /// `push` as statements, given to a function that only reads it, and used in any way inside
 /// a `return`, after which this activation changes nothing any more.
-fn alone_slots(f: &Func) -> Vec<bool> {
+pub fn alone_slots(f: &Func) -> Vec<bool> {
     let mut alone = own_slots(f);
     let mut allowed: std::collections::HashSet<*const Expr> = std::collections::HashSet::new();
     walk_stmts(&f.body, &mut |node| match node {
@@ -1688,7 +1843,8 @@ impl<'a, 'c> Lower<'a, 'c> {
             EK::Local(s) => Some(s),
             _ => None,
         };
-        let fx = effects(body, &self.cx.index, &|s| self.alone[s] && walked != Some(s));
+        let mut fx = Effects::default();
+        effects(&mut fx, self.cx, From::Body(body), &|s| self.alone[s] && walked != Some(s));
         fx.direct || fx.unknown || fx.calls.iter().any(|c| self.cx.resizes[*c])
     }
 
@@ -1700,8 +1856,49 @@ impl<'a, 'c> Lower<'a, 'c> {
             EK::Local(s) => Some(s),
             _ => None,
         };
-        let fx = effects(body, &self.cx.index, &|s| self.alone[s] && walked != Some(s));
+        let mut fx = Effects::default();
+        effects(&mut fx, self.cx, From::Body(body), &|s| self.alone[s] && walked != Some(s));
         borrowing() && !fx.drops && !fx.unknown && !fx.calls.iter().any(|c| self.cx.drops[*c]) && !assigns(body, var)
+    }
+
+    /// True when the value of `e` stays alive while `code` runs, without a reference of its
+    /// own: it is read through fields and elements from a local, and nothing `code` can reach
+    /// assigns to that local or changes one of the places on the way. `var` is the local that
+    /// will receive the value; one that is assigned to needs its own reference.
+    fn keeps(&self, e: &Expr, code: From, var: Option<usize>) -> bool {
+        let mut root = e;
+        while let EK::Field(o, _, _) | EK::Index(o, _) = &root.kind {
+            root = o;
+        }
+        let EK::Local(r) = root.kind else { return false };
+        if !borrowing() || counted(&e.ty).is_none() || borrow::has_catch(e) {
+            return false;
+        }
+        let mut quiet = true;
+        code.walk(&mut |n| {
+            quiet &= match n {
+                Node::S(Stmt { kind: SK::Assign(Expr { kind: EK::Local(s), .. }, _), .. }) => (*s != r || self.free(r)) && Some(*s) != var,
+                // The block of a `catch` among the arguments could assign to it.
+                Node::E(Expr { kind: EK::Catch(..), .. }) => !matches!(code, From::Call(..)),
+                _ => true,
+            }
+        });
+        if !quiet {
+            return false;
+        }
+        let mut fx = Effects::default();
+        effects(&mut fx, self.cx, code, &|s| self.alone[s] && s != r);
+        effects(&mut fx, self.cx, From::Expr(e), &|_| false);
+        let reach = reach(self.cx, &fx);
+        let mut at = e;
+        loop {
+            at = match &at.kind {
+                EK::Field(o, _, _) if reach.keeps_field(at) => o,
+                EK::Index(o, _) if !reach.drops => o,
+                EK::Local(_) => return true,
+                _ => return false,
+            };
+        }
     }
 }
 
@@ -1718,13 +1915,13 @@ fn assigns(body: &[Stmt], slot: usize) -> bool {
     found
 }
 
-enum Node<'a> {
+pub enum Node<'a> {
     S(&'a Stmt),
     E(&'a Expr),
 }
 
 /// Calls `f` on every statement and every expression of a body, outer ones first.
-fn walk_stmts<'a>(body: &'a [Stmt], f: &mut dyn FnMut(Node<'a>)) {
+pub fn walk_stmts<'a>(body: &'a [Stmt], f: &mut dyn FnMut(Node<'a>)) {
     for s in body {
         f(Node::S(s));
         match &s.kind {
@@ -1766,7 +1963,7 @@ fn walk_stmts<'a>(body: &'a [Stmt], f: &mut dyn FnMut(Node<'a>)) {
     }
 }
 
-fn walk_expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {
+pub fn walk_expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {
     f(Node::E(e));
     match &e.kind {
         EK::Call(_, xs) | EK::GenCall(_, _, xs) | EK::Interp(xs) | EK::ArrayLit(xs) | EK::EnumLit(_, xs) | EK::Closure(_, _, xs) => {

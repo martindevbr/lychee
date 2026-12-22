@@ -90,6 +90,26 @@ What the sessions ran into:
 - **threads**: no compiler error at all. The model never called `wait`, because the specification did not say what `spawn` returns; it now says that the result is an int.
 - **notes**: no compiler error, but a bug the compiler cannot see. `db_update` given a struct with only `id` and `done` set wrote the empty `text` over the stored one. The model found it with a test. docs/MODULES.md now says that a struct writes every field.
 
+## Whole sessions with hidden tests
+
+[sessions/run.py](sessions/run.py) runs whole sessions in both languages without the instructions of a larger harness and judges the programs with tests the session never saw. [sessions/results.jsonl](sessions/results.jsonl) has a row per session, [sessions/table.py](sessions/table.py) summarizes them, and [MEASUREMENTS.md](../MEASUREMENTS.md#whole-sessions-of-a-model) explains the result. It corrects the session totals of the sets above.
+
+## Whole sessions with the skill (0.12)
+
+[SKILLS/lychee](../../SKILLS/lychee) teaches an agent how to work with the language. On 21 December 2026 the five tasks of [sessions/run.py](sessions/run.py), whose hidden tests the model does not see, were given to Claude Haiku with and without it, on the same compiler. Rows: [sessions/skill.jsonl](sessions/skill.jsonl). Averages, every task weighing the same:
+
+| | Sessions | Pass every hidden test | Cost, US cents | Tokens written | Tokens read, new | from cache | Tool calls |
+|---|---|---|---|---|---|---|---|
+| Told to read `lychee spec` | 15 | 15 | 0.90 | 9,582 | 16,956 | 76,700 | 5.4 |
+| SKILL.md in the prompt | 33 | 33 | 0.70 | 7,288 | 14,268 | 54,514 | 4.5 |
+| One line that points to SKILL.md | 10 | 10 | 0.82 | 8,331 | 16,716 | 73,300 | 6.1 |
+
+- **In the prompt it saves 21%** (15 to 27% in 95% of resamples of these sessions). Most comes from one task, `orders` (1.07 to 0.59 cents), where the model without the skill took JSON apart by hand; `todo` fell from 0.78 to 0.60, and `calc`, `report` and `api` by 8 to 14%, which is within the noise of single tasks.
+- **Behind a pointer it saves 8%, which these few sessions do not tell from nothing**: fetching the skill costs a turn and its tokens.
+- **It could not lower errors**: every program was right without it too.
+- Python cost 0.31 cents in the earlier sessions of `results.jsonl`, so Lychee with the skill still costs more than twice as much.
+- The text changed between rounds (`skill1`, `skill2`, `skill3 folder`, `skill4`). In `skill1` the example of a JSON service in servers.md was close to the task `api`; it was replaced before the later rounds. Three small rewordings came after the last round. A rule that quoted a wrong form of `catch` was copied by the model, so the skill shows only the right form.
+
 ## How to read this
 
 - Session tokens are the single figure reported by the agent harness for each session.

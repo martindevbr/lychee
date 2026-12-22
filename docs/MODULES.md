@@ -21,7 +21,6 @@ hypot(x float, y float) float       sqrt(x*x + y*y) without overflow in the midd
 cbrt(x float) float                 cube root, also of negative numbers
 is_nan(x float) bool                is_inf(x float) bool
 float_bits(x float) int             the 64 bits of the float; float_from_bits(b int) float is the inverse
-clamp_float(x float, lo float, hi float) float
 
 gcd(a int, b int) int               greatest common divisor, never negative; gcd(0, 0) is 0
 lcm(a int, b int) int               least common multiple, never negative
@@ -32,7 +31,7 @@ mul_mod(a int, b int, m int) int    (a * b) mod m without overflow, for any ints
 pow_mod(base int, exp int, m int) int   (base ^ exp) mod m, for exp >= 0 and m > 0
 is_prime(n int) bool                exact for every int
 choose(n int, k int) int            ways to choose k out of n; stops on overflow
-clamp(x int, lo int, hi int) int    x limited to lo..hi
+clamp(x T, lo T, hi T) T            x limited to lo..hi, ints or floats
 ```
 
 **Accuracy.** The float functions follow the methods of FreeBSD's msun (fdlibm). `tests/tools/math_accuracy.py` runs each one on 50,000 random inputs over its whole domain, and on edge inputs, and compares the bits with mpmath:
@@ -61,6 +60,7 @@ struct Date { year int, month int, day int, hour int, minute int, second int, we
 `weekday` is 0 for Sunday up to 6 for Saturday. All times are UTC in the proleptic Gregorian calendar.
 
 ```
+unix_ms() int                           milliseconds since 1970 now; unix_time() of the core gives seconds
 date_from_unix(t int) Date              seconds since 1970-01-01; negative values work
 date_to_unix(d Date) int                ignores weekday; fields out of range carry over
 date_iso(d Date) str                    2026-12-18T20:43:56Z
@@ -346,6 +346,7 @@ template_render_list(source str, values map[str]str, lists map[str][]map[str]str
 {{{name}}}               the value as it is
 {{#items}}...{{/items}}  the body once for each element of the list `items`
 {{^items}}...{{/items}}  the body when the list is empty or not in `lists`
+{{#error}}...{{/error}}  the same with the name of a value: the body when it is not empty, {{^error}} when it is
 {{url:name}} {{js:name}} {{attr:name}} {{css:name}} {{enc:name}} {{html:name}}   escaping chosen by hand
 ```
 
@@ -435,7 +436,22 @@ Keys and values are any bytes. Keys are ordered by their bytes, as `<` orders st
 db_begin(db Db)              starts a transaction
 db_commit(db Db) !           writes every change since db_begin, all of them or none
 db_rollback(db Db)           drops every change since the outermost db_begin
+db_transaction(db, f) !T     runs f, a fn() !T: commits when it returns, rolls back when it fails
 ```
+
+`db_transaction` is the one to use when a step in between can fail. After `db_begin`, a `?` that leaves the function skips `db_commit`, and everything written from then on waits for a commit that never comes and is lost when the program ends.
+
+```
+id := db_transaction(db, () => {
+	id := db_insert(db, "boards", board)?
+	db_insert(db, "members", Member{board: id, user: owner})?
+	return id
+})?
+```
+
+`f` has to return a value, `true` when there is nothing to tell. A `db_transaction` inside another is part of it.
+
+A `Db` works only in the thread that opened it. Used in another one it stops the program (in a handler of `http_serve`, the request) with a message: each copy would have a cache of its own over the same file.
 
 Outside a transaction each change is committed on its own, which means a wait for the disk. Put many changes between `db_begin` and `db_commit` to write them in one go: that is hundreds of times faster. Transactions nest: an inner `db_commit` does nothing, the outer one writes. `db_close` drops a transaction that was never committed. When the log cannot be written, for instance because the disk is full, `db_commit` fails, the transaction is rolled back and the database keeps its state before `db_begin`. Reads inside a transaction see its own changes.
 
@@ -506,6 +522,38 @@ Only for programs built with `lyc build --target wasm`; see [WASM.md](WASM.md#ja
 js(code str, args []str) str                  runs JavaScript, the body of a function of `a`, the list of texts; returns its result as text
 js_on(code str, args []str, f fn(str)) str    the same, and back(text) in the code, now or later, calls f(text)
 ```
+
+## std/process
+
+Other programs, started directly instead of through the shell. For a command line with pipes and redirections, `run` of the core is shorter.
+
+```
+exec(args []str, o Exec) !ExecResult      runs a program and waits for it
+
+struct Exec {                             every field may be left out
+	input str                             its standard input
+	env map[str]str                       variables added to its environment, or replaced
+	shared bool                           it uses this program's input and outputs; nothing is collected
+	timeout int                           milliseconds until it is stopped; 0 for no limit
+	keep int                              bytes of each output that are kept; 0 keeps all
+}
+struct ExecResult { code int, out str, err str, timed_out bool }
+```
+
+```
+r := exec(["git", "log", "-1", "--format=%s"], Exec{})?
+if r.code != 0 { fail r.err }
+vars := make(map[str]str)
+vars["PORT"] = "8080"
+code := exec(["server", "--name", "a \"b\" & c"], Exec{env: vars, shared: true})?.code
+```
+
+- `args[0]` is a path, or a name that the system looks up in `PATH`. Every other item arrives in the program as one argument, whatever characters it has; nothing is expanded.
+- `exec` fails only when the program cannot be started, with the reason of the system: `cannot run gti: No such file or directory (os error 2)`.
+- `code` is a signed 32-bit number. On Linux a program that a signal ended gives minus the number of the signal, so that it differs from every exit code.
+- At the time limit the program is stopped, with the programs it started when its outputs are collected (on Windows, always), and `timed_out` is true. What it had written by then is in `out` and `err`.
+- With `keep`, a longer output keeps its first three quarters of that many bytes and the last quarter, with the line `[... 1234 bytes left out ...]` between them. An endless program then costs no memory.
+- With `shared`, Ctrl+C reaches both programs, as with a program started from a script.
 
 ## std/web
 
@@ -781,6 +829,7 @@ ws_leave(ws Ws, room str)            a connection that ends leaves its rooms
 ws_broadcast(room str, text str)     to every connection in the room, from any thread
 ws_broadcast_binary(room str, data str)
 ws_count(room str) int               connections in the room
+ws_messages(ws Ws) chan str          the messages as a channel, to wait for other channels too
 ws_connect(url str) !Ws              a client for ws://, for tests and programs
 
 struct Ws {
@@ -805,6 +854,21 @@ When the program is asked to stop, every connection gets a close frame with code
 ### Other threads
 
 A `Ws` can be passed to `spawn` or sent on a channel. Any thread may use `ws_send` and `ws_close` on it; only the thread of the connection reads. `ws_broadcast` needs no `Ws` at all, so a thread that watches something can tell every visitor: `ws_broadcast("prices", json_encode(p))`. All members of a room get its messages in the same order.
+
+A handler that answers its client and also passes on what another thread sends waits for both with `select`:
+
+```
+fn board(ws Ws, news chan str) ! {
+	msgs := ws_messages(ws)
+	while true {
+		i := select(msgs, news, 30000)
+		if i == 0 { answer(ws, recv(msgs)?)? }
+		if i == 1 { ws_send(ws, recv(news)?)? }
+	}
+}
+```
+
+`ws_messages` starts a second thread that reads; `ws_read` may not be used after it. The channel holds 16 messages, then the client waits, and it closes when the connection is over, which ends the handler through `recv(msgs)?`. When a room is enough, `ws_broadcast` is simpler and needs no channel and no second thread.
 
 A slow client holds up only itself. From its own thread `ws_send` waits for it when more than 1 MB is waiting, up to 30 seconds without progress. From other threads, and in a broadcast, nothing ever waits: a client that has more than 4 MB waiting is dropped. A broadcast message is stored once for the whole room.
 

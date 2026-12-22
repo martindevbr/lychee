@@ -33,15 +33,17 @@ LYCHEE = os.environ.get("LYCHEE") or os.path.join(ROOT, "target", "release", "ly
 LYC = os.path.join(ROOT, "target", "lyc-wasm" + EXE)
 NODE = os.environ.get("NODE") or shutil.which("node") or "node"
 ENV = {**os.environ, "LYCHEE_HOST": "127.0.0.1"}
-# Suites about sockets, other programs and threads: too little is left without them.
-SKIP = {"http_client", "http_serve", "web", "ws", "tls", "proc", "threads", "errors"}
+# Suites about sockets, other programs and threads: too little is left without them. The files
+# part of process.lych is about the native systems; compiler/wasm_tests.lych has one for this.
+SKIP = {"process", "http_client", "http_serve", "web", "ws", "tls", "proc", "threads", "errors"}
 
 
 def lyc(sources="compiler", out=LYC):
     """The path of lyc, built again when a source is newer. LYC names another one."""
     if os.environ.get("LYC") and out == LYC:
         return os.environ["LYC"]
-    files = glob.glob(os.path.join(ROOT, sources, "*.lych"))
+    std = os.path.join(ROOT, sources, "..", "std")
+    files = glob.glob(os.path.join(ROOT, sources, "*.lych")) + glob.glob(os.path.join(std, "*"))
     if not os.path.exists(out) or any(os.path.getmtime(f) > os.path.getmtime(out) for f in files):
         r = subprocess.run([LYCHEE, "build", f"{sources}/lyc.lych", "-o", out], cwd=ROOT, capture_output=True, text=True)
         if r.returncode:
@@ -191,16 +193,16 @@ def check_all(files, compiler=None, quiet=False):
 
 # Errors for --plant: what, the file, the text and what takes its place.
 PLANTS = [
-    ("the overflow check of a sum with a constant looks the wrong way", "compiler/wasm_emit.lych", "up := (b > 0) == (op == IB_ADDO)", "up := (b > 0) != (op == IB_ADDO)"),
-    ("every second operand of a checked sum is taken as not negative", "compiler/wasm_emit.lych", "} else if signs & WS_B != 0 {", "} else if signs < 4 {"),
-    ("factors of 33 bits are taken as safe", "compiler/wasm_emit.lych", "wx_const(e, 2147483647, WT_I64)", "wx_const(e, 8589934591, WT_I64)"),
+    ("the overflow check of a sum with a constant looks the wrong way", "compiler/wasm_inst.lych", "up := (b > 0) == (op == IB_ADDO)", "up := (b > 0) != (op == IB_ADDO)"),
+    ("every second operand of a checked sum is taken as not negative", "compiler/wasm_inst.lych", "} else if signs & WS_B != 0 {", "} else if signs < 4 {"),
+    ("factors of 33 bits are taken as safe", "compiler/wasm_inst.lych", "wx_const(e, 2147483647, WT_I64)", "wx_const(e, 8589934591, WT_I64)"),
     ("a float out of range goes to the instruction that traps", "compiler/wasm_emit.lych", "wx_const(e, 0x43E0000000000000, WT_F64)", "wx_const(e, 0x7FF0000000000000, WT_F64)"),
     ("<= and > of floats change places", "compiler/wasm_emit.lych", "[0x61, 0x62, 0x63, 0x65, 0x64, 0x66]", "[0x61, 0x62, 0x63, 0x64, 0x65, 0x66]"),
-    ("a branch turned around keeps its condition", "compiler/wasm_emit.lych", "\t\tno = i.x\n\t\tcc = ir_negate(cc)", "\t\tno = i.x"),
-    ("a load moves past a call or a release", "compiler/wasm_emit.lych", "op == IR_SYSCALL { return 7 }", "op == IR_SYSCALL { return 0 }"),
-    ("a load moves past a store", "compiler/wasm_emit.lych", "if i.sub == IS_BUF || i.sub == IS_OBJ { return 2 }\n\t\treturn 3", "return 0"),
-    ("a value moves past a write of what it is made from", "compiler/wasm_emit.lych", "if j.d >= 0 && contains(mine, j.d) { break }", ""),
-    ("an object is freed at a count of 1", "compiler/wasm_emit.lych", "\t\twx_val(e, ir_reg(q), WT_I32)\n\t\twx_op(e, 0x45)", "\t\twx_val(e, ir_reg(q), WT_I32)\n\t\twx_const(e, 1, WT_I32)\n\t\twx_op(e, 0x46)"),
+    ("a branch turned around keeps its condition", "compiler/wasm_func.lych", "\t\tno = i.x\n\t\tcc = ir_negate(cc)", "\t\tno = i.x"),
+    ("a load moves past a call or a release", "compiler/wasm_func.lych", "op == IR_SYSCALL { return 7 }", "op == IR_SYSCALL { return 0 }"),
+    ("a load moves past a store", "compiler/wasm_func.lych", "if i.sub == IS_BUF || i.sub == IS_OBJ { return 2 }\n\t\treturn 3", "return 0"),
+    ("a value moves past a write of what it is made from", "compiler/wasm_func.lych", "if j.d >= 0 && contains(mine, j.d) { break }", ""),
+    ("an object is freed at a count of 1", "compiler/wasm_inst.lych", "\t\twx_val(e, ir_reg(q), WT_I32)\n\t\twx_op(e, 0x45)", "\t\twx_val(e, ir_reg(q), WT_I32)\n\t\twx_const(e, 1, WT_I32)\n\t\twx_op(e, 0x46)"),
     ("the shift to the right loses the sign", "compiler/wasm_emit.lych", "\treturn 0x86 + op - IB_SHL", "\tif op == IB_SAR { return 0x88 }\n\treturn 0x86 + op - IB_SHL"),
     ("a loop does not return what only the code after it reads", "compiler/wasm_loops.lych", "for t in exits { wanted = wanted || wl_has(live, t, v) }", ""),
     ("a loop loses a value that it writes in some turns only", "compiler/wasm_loops.lych", "(read[v] || written[v])", "read[v]"),

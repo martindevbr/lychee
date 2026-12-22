@@ -9,6 +9,7 @@ mod interp;
 mod crypto_code;
 mod ir;
 mod lexer;
+mod borrow;
 mod lower;
 mod lsp;
 mod mcp;
@@ -27,9 +28,15 @@ use diag::{Diag, Pos};
 use std::path::{Path, PathBuf};
 
 const VERSION: &str = env!("CARGO_PKG_VERSION");
-const PRELUDE: &str = include_str!("../std/prelude.lych");
-const OS_WINDOWS: &str = include_str!("../std/os_windows.lych");
-const OS_LINUX: &str = include_str!("../std/os_linux.lych");
+const PRELUDE: &[(&str, &str)] = &[
+    ("std/prelude", include_str!("../std/prelude.lych")),
+];
+const OS_WINDOWS: &[(&str, &str)] = &[
+    ("std/os_windows", include_str!("../std/os_windows.lych")),
+];
+const OS_LINUX: &[(&str, &str)] = &[
+    ("std/os_linux", include_str!("../std/os_linux.lych")),
+];
 const STD: &[(&str, &str)] = &[
     ("std/http", include_str!("../std/http.lych")),
     ("std/fs", include_str!("../std/fs.lych")),
@@ -50,10 +57,14 @@ const STD: &[(&str, &str)] = &[
     ("std/deque", include_str!("../std/deque.lych")),
     ("std/linalg", include_str!("../std/linalg.lych")),
     ("std/solve", include_str!("../std/solve.lych")),
+    ("std/process", include_str!("../std/process.lych")),
 ];
-/// Modules that other standard modules import and that `available:` does not list. std/tls
-/// has one source per target.
-const HIDDEN: &[(&str, &str)] = &[("std/http_client", include_str!("../std/http_client.lych")), ("std/x509", include_str!("../std/x509.lych"))];
+/// Modules that other standard modules import and that `available:` does not list: parts of a
+/// module, named module_part, and std/x509. std/tls has one source per target.
+const HIDDEN: &[(&str, &str)] = &[
+    ("std/http_client", include_str!("../std/http_client.lych")),
+    ("std/x509", include_str!("../std/x509.lych")),
+];
 const TLS_WINDOWS: &str = include_str!("../std/tls_windows.lych");
 const TLS_LINUX: &str = include_str!("../std/tls_linux.lych");
 const SPEC: &str = include_str!("../SPEC.md");
@@ -95,7 +106,23 @@ enum Os {
 const HOST: Os = if cfg!(windows) { Os::Windows } else { Os::Linux };
 
 /// Index in `Program::files` of the file named on the command line: it follows the prelude and the system layer.
-const MAIN_FILE: u16 = 2;
+const MAIN_FILE: u16 = (PRELUDE.len() + OS_WINDOWS.len()) as u16;
+const _: () = assert!(OS_WINDOWS.len() == OS_LINUX.len());
+
+/// The files that every program for a system starts with.
+fn base_files(os: Os) -> impl Iterator<Item = &'static (&'static str, &'static str)> {
+    PRELUDE.iter().chain(if os == Os::Linux { OS_LINUX } else { OS_WINDOWS })
+}
+
+/// The source of a standard module with that of its parts, or of the core library.
+fn std_text(key: &str) -> Option<String> {
+    if key == "core" || key == "std/prelude" {
+        return Some(PRELUDE.iter().map(|p| p.1).collect());
+    }
+    let parts = format!("{}_", key);
+    let main = STD.iter().chain(HIDDEN).find(|s| s.0 == key)?;
+    Some(std::iter::once(main).chain(HIDDEN.iter().filter(|s| s.0.starts_with(&parts))).map(|s| s.1).collect())
+}
 
 struct Loader {
     prog: Program,
@@ -110,6 +137,8 @@ struct Loader {
     links: Vec<Vec<(u16, String, Option<String>)>>,
     /// Canonical path and file index of every user file loaded.
     user_files: Vec<(String, u16)>,
+    /// The same by the path as joined, which spares asking the system for it again.
+    by_path: std::collections::HashMap<PathBuf, u16>,
     /// Directory of the main file, where the search for lychee.mod starts.
     main_dir: Option<PathBuf>,
     /// The project of the main file, read at the first package import.
@@ -132,7 +161,7 @@ struct Ide {
 
 impl Loader {
     fn new(ide: Option<Ide>, os: Os) -> Loader {
-        Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new(), ide, os, links: Vec::new(), user_files: Vec::new(), main_dir: None, project: None, verified: Vec::new() }
+        Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new(), ide, os, links: Vec::new(), user_files: Vec::new(), by_path: Default::default(), main_dir: None, project: None, verified: Vec::new() }
     }
 
     /// The file of a package import, from the cache, checked against lychee.lock.
@@ -146,6 +175,16 @@ impl Loader {
             self.project = Some(p);
         }
         pkg::resolve(self.project.as_ref().and_then(|p| p.as_ref()), &pkg::cache_dir(), path, &mut self.verified)
+    }
+
+    /// Adds the main file. It is known by its path like any other, so a file that it imports
+    /// can import it back.
+    fn add_main(&mut self, path: &Path, src: &str) -> Result<(), Vec<Diag>> {
+        let id = path.canonicalize().unwrap_or(path.to_path_buf()).to_string_lossy().to_string();
+        self.user_files.push((id, MAIN_FILE));
+        let dir = path.parent().map(|p| p.to_path_buf());
+        self.main_dir = Some(dir.clone().unwrap_or_default());
+        self.add(&path.to_string_lossy().replace('\\', "/"), src, false, dir.as_deref())
     }
 
     /// Settles which names each file sees, once every file is loaded.
@@ -164,20 +203,49 @@ impl Loader {
         }
     }
 
+    /// Adds a file of the standard library, without the bodies of its functions.
+    fn add_std(&mut self, name: &str, src: &'static str) -> Result<(), Vec<Diag>> {
+        if self.ide.is_some() || check::check_everything() {
+            return self.add(name, src, true, None);
+        }
+        let file = self.prog.files.len() as u16;
+        let (tokens, unread) = lexer::lex_outline(src, file).map_err(|d| vec![d])?;
+        let from = self.prog.funcs.len();
+        self.add_tokens(name, src, tokens, true, None)?;
+        let mut unread = unread.into_iter().peekable();
+        for f in &mut self.prog.funcs[from..] {
+            if f.pos.file == file && unread.peek().map_or(false, |u| u.fn_line == f.pos.line) {
+                f.unread = unread.next().map(|u| (&src[u.range], u.pos));
+            }
+        }
+        Ok(())
+    }
+
     fn add(&mut self, name: &str, src: &str, trusted: bool, dir: Option<&Path>) -> Result<(), Vec<Diag>> {
+        let file = self.prog.files.len() as u16;
+        let tokens = if self.ide.is_some() {
+            let (t, d) = lsp::lex_lenient(src, file);
+            self.fail(d)?;
+            t
+        } else {
+            match lexer::lex(src.as_bytes(), file, 1, 1) {
+                Ok(t) => t,
+                Err(d) => {
+                    self.prog.files.push(name.to_string());
+                    return Err(vec![d]);
+                }
+            }
+        };
+        self.add_tokens(name, src, tokens, trusted, dir)
+    }
+
+    fn add_tokens(&mut self, name: &str, src: &str, tokens: Vec<lexer::Token>, trusted: bool, dir: Option<&Path>) -> Result<(), Vec<Diag>> {
         let file = self.prog.files.len() as u16;
         self.prog.files.push(name.to_string());
         self.prog.trusted.push(trusted);
         if let Some(ide) = &mut self.ide {
             ide.sources.push(src.to_string());
         }
-        let tokens = if self.ide.is_some() {
-            let (t, d) = lsp::lex_lenient(src, file);
-            self.fail(d)?;
-            t
-        } else {
-            lexer::lex(src.as_bytes(), file, 1, 1).map_err(|d| vec![d])?
-        };
         let unit = match &mut self.ide {
             Some(ide) => {
                 let (unit, d) = parser::parse_partial(tokens);
@@ -240,7 +308,7 @@ impl Loader {
             }
             if !self.seen.iter().any(|s| s == name) {
                 self.seen.push(name.to_string());
-                self.add(name, src, true, None)?;
+                self.add_std(name, src)?;
             }
             return Ok(None);
         }
@@ -256,8 +324,12 @@ impl Loader {
         if full.extension().is_none() {
             full.set_extension("lych");
         }
+        if let Some(f) = self.by_path.get(&full) {
+            return Ok(Some(*f));
+        }
         let id = full.canonicalize().unwrap_or(full.clone()).to_string_lossy().to_string();
         if let Some(u) = self.user_files.iter().find(|u| u.0 == id) {
+            self.by_path.insert(full, u.1);
             return Ok(Some(u.1));
         }
         let open = self.ide.as_ref().and_then(|ide| ide.open.iter().find(|o| o.0 == id)).map(|o| o.1.clone());
@@ -271,6 +343,7 @@ impl Loader {
         let parent = full.parent().map(|p| p.to_path_buf());
         let file = self.prog.files.len() as u16;
         self.user_files.push((self.seen.last().cloned().unwrap_or_default(), file));
+        self.by_path.insert(full.clone(), file);
         self.add(&display, &src, false, parent.as_deref())?;
         Ok(Some(file))
     }
@@ -354,14 +427,13 @@ fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
 
 /// Loads and checks a program.
 fn front(path: &str, mode: Mode, os: Os) -> Result<Program, Failure> {
+    let loading = std::time::Instant::now();
     let mut l = Loader::new(None, os);
     let fail = |l: &Loader, diags: Vec<Diag>| Failure { diags, files: l.prog.files.clone() };
-    if let Err(d) = l.add("std/prelude", PRELUDE, true, None) {
-        return Err(fail(&l, d));
-    }
-    let layer = if os == Os::Linux { ("std/os_linux", OS_LINUX) } else { ("std/os_windows", OS_WINDOWS) };
-    if let Err(d) = l.add(layer.0, layer.1, true, None) {
-        return Err(fail(&l, d));
+    for (name, src) in base_files(os) {
+        if let Err(d) = l.add_std(name, src) {
+            return Err(fail(&l, d));
+        }
     }
     let src = match std::fs::read_to_string(path) {
         Ok(s) => s,
@@ -371,10 +443,7 @@ fn front(path: &str, mode: Mode, os: Os) -> Result<Program, Failure> {
             return Err(fail(&l, vec![d]));
         }
     };
-    let dir = Path::new(path).parent().map(|p| p.to_path_buf());
-    l.main_dir = Some(dir.clone().unwrap_or_default());
-    let display = path.replace('\\', "/");
-    if let Err(d) = l.add(&display, &src, false, dir.as_deref()) {
+    if let Err(d) = l.add_main(Path::new(path), &src) {
         return Err(fail(&l, d));
     }
     l.finish();
@@ -386,6 +455,7 @@ fn front(path: &str, mode: Mode, os: Os) -> Result<Program, Failure> {
         return Err(fail(&l, d));
     }
     let mut prog = l.prog;
+    let loaded = loading.elapsed();
     let started = std::time::Instant::now();
     let diags = check::check(&mut prog);
     let checked = started.elapsed();
@@ -394,7 +464,7 @@ fn front(path: &str, mode: Mode, os: Os) -> Result<Program, Failure> {
     }
     // LYCHEE_TIME=1 reports where the compile time goes.
     if std::env::var("LYCHEE_TIME").is_ok() {
-        eprintln!("check {} us", checked.as_micros());
+        eprintln!("load {} us, check {} us", loaded.as_micros(), checked.as_micros());
     }
     Ok(prog)
 }
@@ -502,9 +572,9 @@ fn summary_file(path: &str, seen: &mut Vec<String>, project: Option<&pkg::Projec
     let files = vec![path.replace('\\', "/")];
     // Standard modules are embedded: `lychee summary std/http`, `lychee summary core`.
     let key = path.trim_end_matches(".lych");
-    let embedded = if key == "core" || key == "std/prelude" { Some(PRELUDE) } else { STD.iter().chain(HIDDEN.iter()).find(|s| s.0 == key).map(|s| s.1) };
-    let src = match embedded {
-        Some(s) => s.to_string(),
+    let embedded = std_text(key);
+    let src = match &embedded {
+        Some(s) => s.clone(),
         None => std::fs::read_to_string(path).map_err(|e| Failure {
             diags: vec![Diag::new(Pos { file: 0, line: 1, col: 1 }, "E002", format!("cannot read file: {}", e), "")],
             files: files.clone(),
@@ -520,6 +590,9 @@ fn summary_file(path: &str, seen: &mut Vec<String>, project: Option<&pkg::Projec
     let mut passed = String::new();
     for imp in &unit.imports {
         let p = &imp.path;
+        if embedded.is_some() && p.starts_with(&format!("{}_", key)) {
+            continue;
+        }
         if embedded.is_some() || p.starts_with("std/") {
             out.push_str(&format!("import \"{}\"\n", p));
             continue;
@@ -597,12 +670,6 @@ fn summary_file(path: &str, seen: &mut Vec<String>, project: Option<&pkg::Projec
             None => String::new(),
         };
         out.push_str(&format!("{}fn {}{}({}){}\n", ext, f.name, tps(&f.tparams), ps.join(", "), ret));
-    }
-    // std/http lists its client too, which lives in a module of its own.
-    for imp in &unit.imports {
-        if embedded.is_some() && imp.path == "std/http_client" {
-            out.push_str(&summary(&imp.path)?);
-        }
     }
     out.push_str(&passed);
     Ok(out)
@@ -860,18 +927,65 @@ fn command() {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    fn std_files() -> Vec<&'static (&'static str, &'static str)> {
+        [PRELUDE, OS_WINDOWS, OS_LINUX, STD, HIDDEN].into_iter().flatten().collect()
+    }
+
+    /// Programs check only the library functions they reach, so an error in another one would
+    /// go unseen: this checks them all, for both systems.
+    #[test]
+    fn every_std_function_checks() {
+        std::env::set_var("LYCHEE_CHECK", "all");
+        let path = std::env::temp_dir().join(format!("lychee-std-{}.lych", std::process::id()));
+        let imports: String = STD.iter().map(|s| format!("import \"{}\"\n", s.0)).collect();
+        std::fs::write(&path, imports).unwrap();
+        for os in [Os::Windows, Os::Linux] {
+            if let Err(f) = front(&path.to_string_lossy(), Mode::Check, os) {
+                panic!("{}", f.diags.iter().map(|d| d.text(&f.files)).collect::<Vec<_>>().join("\n"));
+            }
+        }
+        std::fs::remove_file(&path).unwrap();
+        std::env::remove_var("LYCHEE_CHECK");
+    }
+
+    /// Reading the library without its function bodies, and the bodies later, gives the tree of
+    /// reading it whole.
+    #[test]
+    fn unread_bodies_are_the_same() {
+        let mut unread = 0;
+        for (name, src) in std_files() {
+            let whole = parser::parse(lexer::lex(src.as_bytes(), 0, 1, 1).unwrap()).unwrap();
+            let (tokens, bodies) = lexer::lex_outline(src, 0).unwrap();
+            let outline = parser::parse(tokens).unwrap();
+            assert_eq!(whole.funcs.len(), outline.funcs.len(), "{}", name);
+            let mut bodies = bodies.into_iter().peekable();
+            for (a, b) in whole.funcs.iter().zip(&outline.funcs) {
+                let mut body = b.body.clone();
+                if let Some(u) = bodies.next_if(|u| u.fn_line == b.pos.line) {
+                    body = parser::parse_body(&src[u.range], u.pos).unwrap();
+                    unread += 1;
+                }
+                assert_eq!(format!("{:?} {:?}", a.pos, a.body), format!("{:?} {:?}", b.pos, body), "{} in {}", a.name, name);
+            }
+            assert!(bodies.next().is_none());
+        }
+        assert!(unread > 1000);
+    }
+
     /// The prelude, the system layer and the modules share one namespace of globals, and a
     /// second declaration silently becomes the same variable. In 0.11 and 0.12 the table of
     /// threads and the table of child process groups were one, so a Linux program that had
     /// used spawn sent SIGKILL to other processes when it ended.
     #[test]
     fn std_globals_have_one_owner() {
-        for skip in ["os_windows.lych", "os_linux.lych"] {
+        for skip in ["os_windows", "os_linux"] {
             let mut owner = std::collections::HashMap::new();
             for e in std::fs::read_dir("std").unwrap() {
                 let path = e.unwrap().path();
                 let name = path.file_name().unwrap().to_string_lossy().to_string();
-                if name == skip || !name.ends_with(".lych") {
+                if name.starts_with(skip) || !name.ends_with(".lych") {
                     continue;
                 }
                 for line in std::fs::read_to_string(&path).unwrap().lines() {

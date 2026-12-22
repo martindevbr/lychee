@@ -1,0 +1,43 @@
+// What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node.
+
+import "std/fs"
+import "std/process"
+import "paths.lych"
+import "std_files.lych"
+import "wasm.lych"
+
+// The module of a lowered program.
+fn lyc_module(cx LwCx, funcs []?IrFunc) []byte {
+	return wm_generate(wm_prepare(cx, funcs))
+}
+
+// The name of the loader of a module: next to it, with the extension .js.
+fn lyc_loader_name(out str) str {
+	if ends_with(out, ".wasm") { return "${out[..len(out) - 5]}.js" }
+	return "${out}.js"
+}
+
+// Writes a module and its loader, which is the same for every program. Fails with the reason.
+fn lyc_write_wasm(bytes []byte, out str) ! {
+	write_file(out, str(bytes)) catch e { fail "cannot write ${out}: ${last_error()}" }
+	js := lyc_loader_name(out)
+	write_file(js, px_wasm_loader()) catch e { fail "cannot write ${js}: ${last_error()}" }
+}
+
+// Runs a module with node, from a temporary file, and returns its exit code. The stack is the
+// largest that is safe on every system. LYCHEE_EXE=file writes it there instead.
+fn lyc_run_wasm(bytes []byte, args []str) !int {
+	keep := env("LYCHEE_EXE") or ""
+	if keep != "" {
+		lyc_write_wasm(bytes, keep)?
+		return 0
+	}
+	base := px_temp_name("lychee")
+	lyc_write_wasm(bytes, "${base}.wasm")?
+	line := ["node", "--stack-size=3900", "${base}.js"]
+	for a in args { append(line, a) }
+	r := exec(line, Exec{shared: true}) catch e { fail "${e}; a WebAssembly program runs in node" }
+	delete_file("${base}.wasm") catch e { }
+	delete_file("${base}.js") catch e { }
+	return r.code
+}

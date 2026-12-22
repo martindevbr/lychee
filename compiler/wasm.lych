@@ -5,15 +5,16 @@
 //   wm_generate  the module: types, imports, functions, table, memory, globals, data, names and
 //                the table of call sites that std/os_wasm.js reads to print stack traces
 //
-// wasm_emit.lych has the code of one function, wasm_cfg.lych turns its jumps into blocks and
-// loops, wasm_loops.lych takes long loops out of functions that run once.
+// wasm_func.lych has the code of one function, with wasm_inst.lych and wasm_emit.lych;
+// wasm_cfg.lych turns its jumps into blocks and loops, and wasm_loops.lych takes long loops out
+// of functions that run once.
 //
 // A register is a local: f64 when the function uses it as a float, else i64. Addresses are 64
 // bits wide in the IR and 32 bits in memory instructions. Objects have the same layout in
 // memory as in native programs, so the prelude runs unchanged.
 
 import "check.lych"
-import "wasm_emit.lych"
+import "wasm_func.lych"
 import "wasm_loops.lych"
 
 fn wm_section(out []byte, id int, body []byte) {

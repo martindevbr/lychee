@@ -224,3 +224,59 @@ fn main() {
 ")?
 	assert wt_run(m)? == "2x\n{\"k\":[1,null]} true\nnow 1\nmain is over\nlater 2\nand again 3\n"
 }
+
+test "files, full paths and reasons, in the directory of the program" {
+	m := wt_module("import \"std/fs\"
+fn main() ! {
+	d := \"target/wasm_files_test\"
+	make_dir(\"target\") catch e { }
+	make_dir(d)?
+	println(os_name(), is_dir(d), file_exists(d), is_dir(\"\${d}/none\"))
+	write_file(\"\${d}/a.txt\", \"x\")?
+	delete_dir(d) catch e { println(e, last_error()) }
+	chmod(\"\${d}/a.txt\", 256) catch e { println(last_error()) }
+	println(full_path(\"\${d}/../wasm_files_test/./a.txt\")?)
+	read_file(\"\${d}/none\") catch e {
+		println(e, last_error())
+		\"\"
+	}
+	println(full_path(\"\${d}/none\") or \"nothing\")
+	delete_file(\"\${d}/a.txt\")?
+	delete_dir(d)?
+	println(is_dir(d))
+}
+")?
+	assert wt_run(m)? == "wasm true false false
+cannot delete directory target/wasm_files_test Directory not empty (os error 39)
+Function not implemented (os error 38)
+target/wasm_files_test/a.txt
+cannot open target/wasm_files_test/none No such file or directory (os error 2)
+nothing
+false
+"
+}
+
+test "channels of one thread: limits, select, times" {
+	m := wt_module("fn main() ! {
+	a := make(chan int, 2)
+	b := make(chan int)
+	send(a, 1)
+	send(b, 2)
+	println(select(a, b), recv(a)?, select(a, b), recv(b)?, select(a, b, 20))
+	recv(b, 5) catch e {
+		println(e)
+		0
+	}
+	close(b)
+	println(select(a, b))
+	send(a, 3)
+	send(a, 4)
+	send(a, 5)
+}
+")?
+	r := wt_run(m) catch e {
+		assert e == "exit code 2\n0 1 1 2 -1\ntimeout\n1\n\ntrap: every thread is waiting for another one (deadlock)\n"
+		return
+	}
+	assert r == ""
+}

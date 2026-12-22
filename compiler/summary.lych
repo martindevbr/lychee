@@ -1,0 +1,233 @@
+// `summary <file|module>`: the public signatures of a file, a package, a standard module or
+// the core library. A port of `summary` in src/main.rs.
+
+import "std/fs"
+import "load.lych"
+import "printer.lych"
+
+struct SmState {
+	// the files shown already, by their full path
+	seen []str
+	project ?PkProject
+	verified []str
+	// errors, when a file cannot be read or parsed
+	diags []PxDiag
+}
+
+// A summary, or "" with the errors in s.diags. The summary of a file includes the names it
+// passes on: those of the files it imports without `as`.
+fn sm_summary(s SmState, path str) str {
+	// Packages come from the project of the current directory.
+	root := pk_find_root(".")
+	if root != "" {
+		s.project = pk_load_project(root) catch e { return sm_fail(s, path, e, "") }
+	}
+	if pk_is_package(path) && !file_exists(path) && !is_dir(path) {
+		r := pk_resolve(s.project, pk_cache_dir(), path, s.verified)
+		if r.file == "" { return sm_fail(s, path, r.msg, r.fix) }
+		return sm_file(s, r.file)
+	}
+	return sm_file(s, path)
+}
+
+fn sm_fail(s SmState, path str, msg str, fix str) str {
+	append(s.diags, PxDiag{file: path, line: 1, col: 1, code: "E002", msg: msg, fix: fix})
+	return ""
+}
+
+// The source of a standard module with that of its parts, by its import path, or "" for any
+// other path.
+fn sm_std(key str) str {
+	if key == "core" || key == "std/prelude" { return px_std_source("prelude") }
+	if key == "std/tls" || !(contains(ld_std_modules(), key) || contains(ld_std_hidden(), key)) { return "" }
+	src := px_std_source(key[4..])
+	for h in ld_std_hidden() {
+		if starts_with(h, "${key}_") { src += px_std_source(h[4..]) }
+	}
+	return src
+}
+
+// A text as a literal, with the escapes of Rust's debug form.
+fn sm_quote(s str) str {
+	out := make([]byte, 0)
+	append(out, '"')
+	for c in px_lossy(s) {
+		if c == '"' || c == '\\' {
+			append(out, '\\')
+			append(out, c)
+		} else if c == '\n' {
+			push(out, "\\n")
+		} else if c == '\r' {
+			push(out, "\\r")
+		} else if c == '\t' {
+			push(out, "\\t")
+		} else if c == 0 {
+			push(out, "\\0")
+		} else if c < 32 || c == 127 {
+			hex := "0123456789abcdef"
+			push(out, "\\u{")
+			if c > 15 { append(out, hex[c >> 4]) }
+			append(out, hex[c & 15])
+			push(out, "}")
+		} else {
+			append(out, c)
+		}
+	}
+	append(out, '"')
+	return str(out)
+}
+
+fn sm_const(p PxParsed, e PxExpr) str {
+	u := cv_expr(PxConv{ids: p.ids, notes: p.notes}, e)
+	match u.k {
+		UInt(v) { return str(v) }
+		UBool(b) { return str(b) }
+		UStr(t) { return sm_quote(t) }
+		else { return "?" }
+	}
+}
+
+fn sm_function(f PxFunc) str {
+	ps := map(f.params, p => "${p.name} ${px_type_text(p.ty)}")
+	ext := ""
+	if f.is_extern { ext = "extern \"${px_unescape(f.dll)}\" " }
+	return "${ext}fn ${f.name}${px_tparams_text(f.tparams)}(${join(ps, ", ")})${px_result_text(f.ret, f.fallible)}\n"
+}
+
+fn sm_member(m PxMember) str {
+	if len(m.types) == 0 { return m.name }
+	return "${m.name}(${join(map(m.types, t => px_type_text(t)), ", ")})"
+}
+
+// The file of an import in the file at `path`, or "" for one that cannot be found.
+fn sm_import(s SmState, path str, import_path str) str {
+	if pk_is_package(import_path) { return pk_resolve(s.project, pk_cache_dir(), import_path, s.verified).file }
+	file := px_join(px_dir(path), import_path)
+	if find(px_base(file), ".") <= 0 { return "${file}.lych" }
+	return file
+}
+
+fn sm_file(s SmState, path str) str {
+	top := len(s.seen) == 0
+	append(s.seen, full_path(path) or path)
+	key := path
+	while ends_with(key, ".lych") { key = key[..len(key) - 5] }
+	src := sm_std(key)
+	standard := src != ""
+	name := replace(path, "\\", "/")
+	if !standard {
+		src = ld_read(path) catch e { return sm_fail(s, name, "cannot read file: ${e}", "") }
+	}
+	p := px_parse(src, name)
+	if len(p.diags) > 0 {
+		s.diags = p.diags
+		return ""
+	}
+	out := make([]byte, 0)
+	passed := make([]byte, 0)
+	for it in p.unit.items {
+		match it.k {
+			ItImport(text, alias) {
+				q := px_unescape(text)
+				if standard && starts_with(q, "${key}_") { continue }
+				if standard || starts_with(q, "std/") {
+					push(out, "import \"${q}\"\n")
+				} else if alias == "" {
+					file := sm_import(s, path, q)
+					if file != "" && !contains(s.seen, full_path(file) or file) {
+						push(passed, sm_file(s, file))
+						if len(s.diags) > 0 { return "" }
+					}
+				}
+			}
+			else { }
+		}
+	}
+	// Private names stay out, and so do the internal names of the standard library.
+	for it in p.unit.items {
+		match it.k {
+			ItConst(n, e) {
+				if !starts_with(n, "_") { push(out, "const ${n} = ${sm_const(p, e)}\n") }
+			}
+			else { }
+		}
+	}
+	for it in p.unit.items {
+		match it.k {
+			ItStruct(n, tps, ms, _) {
+				if !starts_with(n, "_") { push(out, "struct ${n}${px_tparams_text(tps)} { ${join(map(ms, m => "${m.name} ${px_type_text(m.types[0])}"), ", ")} }\n") }
+			}
+			else { }
+		}
+	}
+	for it in p.unit.items {
+		match it.k {
+			ItEnum(n, tps, ms, _) {
+				if !starts_with(n, "_") { push(out, "enum ${n}${px_tparams_text(tps)} { ${join(map(ms, m => sm_member(m)), ", ")} }\n") }
+			}
+			else { }
+		}
+	}
+	for it in p.unit.items {
+		match it.k {
+			ItTest(n, _) {
+				if top { push(out, "test \"${px_unescape(n)}\"\n") }
+			}
+			ItFn(f) {
+				if !starts_with(f.name, "_") && !(standard && f.is_extern) { push(out, sm_function(f)) }
+			}
+			else { }
+		}
+	}
+	push(out, str(passed))
+	return str(out)
+}
+
+// ---- the specification ----
+
+fn sm_trim_end(s str) str {
+	n := len(s)
+	while n > 0 && (s[n - 1] == ' ' || (s[n - 1] >= 9 && s[n - 1] <= 13)) { n -= 1 }
+	return s[..n]
+}
+
+// What `lychee spec` prints: the language and the core library; with names of modules, their
+// sections; with `all`, the whole of SPEC.md; with `full`, the reference.
+fn sm_spec(words []str) !str {
+	spec := embed("../SPEC.md")
+	if len(words) == 1 && words[0] == "full" { return embed("../docs/REFERENCE.md") }
+	if len(words) == 1 && words[0] == "all" { return spec }
+	mark := "\n## Modules\n"
+	at := find(spec, mark)
+	core := spec
+	modules := ""
+	if at >= 0 {
+		core = spec[..at]
+		modules = spec[at + len(mark)..]
+	}
+	if len(words) == 0 { return sm_trim_end(core) + "\n" }
+	names := make([]str, 0)
+	texts := make([]str, 0)
+	for i, part in split(modules, "\n### std/") {
+		end := find(part, "\n")
+		if i > 0 && end >= 0 {
+			append(names, part[..end])
+			append(texts, part[end + 1..])
+		}
+	}
+	out := ""
+	for w in words {
+		name := w
+		while starts_with(name, "std/") { name = name[4..] }
+		k := 0
+		while k < len(names) && names[k] != name { k += 1 }
+		if k < len(names) {
+			out += "### std/${name}\n${sm_trim_end(texts[k])}\n\n"
+		} else if contains(ld_std_modules(), "std/${name}") {
+			out += "std/${name} has no section: `lychee summary std/${name}` lists its functions\n\n"
+		} else {
+			fail "no module '${w}'; sections: ${join(names, ", ")}, also `all` and `full`"
+		}
+	}
+	return sm_trim_end(out) + "\n"
+}

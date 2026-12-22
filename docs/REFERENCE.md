@@ -209,6 +209,8 @@ kill(p int)                               ends it and the processes it started
 exe_path() str                            path of this program's executable
 ```
 
+To start a program directly, with its arguments as a list, use `exec` of [std/process](MODULES.md#stdprocess); it also sets environment variables, a time limit and a limit on the output. `os_name()` in the core gives `"windows"` or `"linux"`, the system the program was built for.
+
 The command line goes to the shell: `cmd.exe /d /s /c` on Windows, `/bin/sh -c` on Linux, so pipes, redirections and built-in commands work. `run` gives the command an empty standard input and collects standard output and standard error separately. The call fails only when the command cannot be started; a command that does not exist is exit code 127 on Linux (1 on Windows) with the shell's message in `err`. A process ended by a signal on Linux has code 128 plus the signal number.
 
 `start` shares this program's standard input and outputs. A started process and what it starts end when this program ends: Windows puts them in a job object, Linux in their own process group, which `exit` and `kill` end.
@@ -221,6 +223,14 @@ server := start("\"${exe_path()}\" serve 8080")?
 ...
 kill(server)
 ```
+
+### Files inside the program
+
+```
+page := embed("page.html")                the contents of the file, as a str
+```
+
+`embed("path")` is read by the compiler and the text is part of the executable, so the program needs no file beside it. The path is plain text in quotes, relative to the source file that has the call; a file that cannot be read is error E002. The value is a literal like any other: it costs nothing at run time, and any bytes are kept as they are (`bytes(embed("logo.png"))` for a list). Compile again after changing the file. A program's own function named `embed` wins over it.
 
 ### Cryptography
 
@@ -358,9 +368,14 @@ spawn(f, value) int      runs f(value) on a new thread and returns its number; v
 spawn(f) int             the same for a function without parameters
 wait(t)                  waits until thread t has finished
 make(chan T) chan T      a channel that carries values of type T
-send(c, value)           puts a copy of value into the channel; never waits
+make(chan T, n) chan T   the same with room for n values: send waits while n are waiting
+send(c, value)           puts a copy of value into the channel; does not wait without that n
 recv(c) !T               takes the oldest value, waiting until there is one; fails "channel closed"
                          once the channel is closed and empty
+recv(c, ms) !T           waits for ms milliseconds at most, then fails "timeout"; 0 only looks
+select(a, b, ...) int    waits until one of the channels has a value or is closed, and returns
+                         its position: 0 for the first; the first ready one in the order written
+select(a, b, ..., ms)    the same for ms milliseconds at most, then -1
 close(c)                 no more sends; receivers get what is left, then the error
 for v in c { }           receives until the channel is closed and empty
 cpus() int               number of processors the program may use
@@ -372,11 +387,25 @@ cpus() int               number of processors the program may use
 - A channel is the one thing threads share. Copying a value that contains a channel copies a handle to the same channel, so `send` on one side reaches `recv` on the other.
 - Named functions and function literals that capture nothing cross threads unchanged, as `f` and inside values. A literal that captures values keeps them in the memory of its thread and cannot cross: written in the `spawn` call it is a compile error, and reached through a variable or a value it stops the program. Pass the values as the argument instead.
 - `send` on a closed channel stops the program with a located message.
-- Channels have no capacity limit: `send` returns at once. A producer that is much faster than its consumers fills memory.
+- A channel made without a size takes any number of values, so a producer that is much faster than its consumers fills memory: give it a size, `make(chan T, 100)`. A thread that sends to its own full channel waits for ever.
+- `select` takes nothing out: call `recv` on the channel it names. The channels may carry different types. Where several threads receive from the same channel, another may be faster: use `recv(c, 0)` there, which does not wait.
 - The process ends when `main` returns, even if other threads are still running. Their unflushed output is lost; `wait` for them first.
 - `wait` takes each number once. Waiting for a number that `spawn` did not return in this thread stops the program.
 - In `lychee test`, objects that a thread never freed are added to the `leaked:` count.
 - A thread costs a system thread and its own heap (1 MB of address space at first, given back when the thread ends). Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
+
+Waiting for two things at once, with a time limit:
+
+```
+fn log(j Jobs) {
+	while true {
+		i := select(j.lines, j.stop, 5000)
+		if i == 0 { println(recv(j.lines) or "") }
+		if i == 1 { return }
+		if i == -1 { println("nothing for 5 seconds") }
+	}
+}
+```
 
 Splitting a computation:
 
@@ -478,7 +507,7 @@ A float is not a map key. `==` on floats is exact: compare with a tolerance wher
 
 `random(n)` gives each int from 0 to n-1 with the same probability (0 for n <= 0), from xorshift64* started differently in each run and in each thread; `random_seed(s)` makes the sequence repeat; `random_float()` is in [0, 1). None of it is for secrets: use `random_bytes` of std/crypto.
 
-An int value becomes a float automatically wherever a float is expected: in arithmetic and comparisons with a float, as an argument, in an assignment, in a return, inside a list literal where a list of floats is expected (`solve(a, [1, 2])`). Going from float to int is always explicit. Float constants are allowed: `const RATE = 0.25`. A list literal of small numbers is a `[]byte` where one is expected: `hex_encode([0, 255])`.
+An int value becomes a float automatically wherever a float is expected: in arithmetic and comparisons with a float, as an argument, in an assignment, in a return, inside a list literal where a list of floats is expected (`solve(a, [1, 2])`), beside a float in a list literal (`[1, 2.5]` is a `[]float`), and beside a float in a generic call (`max(1, x)`). A variable that holds a `[]int` does not change: `map(xs, x => float(x))`. Going from float to int is always explicit. Float constants are allowed: `const RATE = 0.25`. A list literal of small numbers is a `[]byte` where one is expected: `hex_encode([0, 255])`.
 
 ## Functions as values (0.6)
 
@@ -510,6 +539,8 @@ Core, always available:
 ```
 args() []str                  command line arguments, without the program name
 read_line() ?str              one line of standard input, none at the end
+read_all() str                all that is left of standard input
+eprintln(a, b)                like println, to standard error
 env(name str) ?str            environment variable
 time_ms() int                 milliseconds since system start, for measuring
 unix_time() int               seconds since 1970-01-01 UTC
@@ -766,7 +797,7 @@ sort(xs, (a, b) => a.n < b.n)       stable, in place     sort_by(xs, x => x.n)  
 reverse(xs)   swap(xs, i, j)        in place
 bisect(sorted, v) int               in a sorted list, the first position whose element is not smaller than v
 exit(code int)   flush()
-spawn(f, value) int   wait(t)   send(c, value)   recv(c) !T   close(c)   cpus() int     threads, see above
+spawn(f, value) int   wait(t)   send(c, value)   recv(c) !T   recv(c, ms) !T   select(a, b, ms) int   close(c)   cpus() int     threads, see above
 ```
 
 Building long text: collect into `buf := make([]byte, 0)` with `push`, finish with `str(buf)`.
@@ -778,6 +809,10 @@ Building long text: collect into `buf := make([]byte, 0)` with `push`, finish wi
 ```
 read_file(path str) !str      write_file(path str, data str) !
 file_exists(path str) bool    delete_file(path str) !
+is_dir(path str) bool         false for a link to a directory     delete_dir(path str) !   an empty one
+full_path(path str) !str      with links and `..` resolved
+chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
+last_error() str              why the call that just failed did, in the system's words: "Permission denied (os error 13)"
 print_err(text str)           to standard error, as it is, without a line break
 ```
 
@@ -817,6 +852,7 @@ db_delete(db Db, key str) !bool        false when absent
 db_scan(db Db, from str, to str, limit int) []DbItem     from <= key < to in byte order; to "" is no end; limit 0 is all
 db_prefix(db Db, prefix str, limit int) []DbItem        struct DbItem { key str, value str }
 db_begin(db Db)    db_commit(db Db) !    db_rollback(db Db)     group changes; they nest, the outer commit writes
+db_transaction(db, () => { ... return x }) !T     the same as one call: rolls back when a step fails
 
 db_fields(pairs []str) map[str]str                  db_fields(["title", t, "user", u])
 db_insert(db Db, table str, row T) !int   row: map[str]str or a struct; returns the new id (1, 2, 3...) and sets row["id"]

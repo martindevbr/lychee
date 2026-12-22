@@ -1,4 +1,4 @@
-# Lychee Lang 0.12
+# Lychee Lang 0.13
 
 Statically typed, compiled to a native executable. Files end in `.lych`.
 `lychee run f.lych a b` compiles and runs it with the arguments `a b`. `lychee test f.lych` runs its `test` blocks. Errors come one per line, each with a `fix:` to apply; `lychee check f.lych` only reports them.
@@ -73,7 +73,7 @@ test "apply" {
 ## Rules
 
 - One statement per line, blocks in `{ }`, `//` comments. Top level: `fn struct enum const import extern test`. No globals, classes, exceptions or null.
-- `x := v` declares, `x = v` assigns (one per line, no `a, b = b, a`), `var x T = v` declares with a type. `+= -= *= /= %=`. Fields left out of a struct literal are zero, empty or `none`. A plain value goes where a `?T` is expected.
+- `x := v` declares, `x = v` assigns (one per line, no `a, b = b, a`), `var x T = v` declares with a type. `+= -= *= /= %=`. Fields left out of a struct literal are zero, empty or `none`; one that is a struct or an enum must be given. A plain value goes where a `?T` is expected.
 - Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` (optional: `none` or a value) `chan T` and your structs and enums. Structs, enums, lists and maps are references: passing one does not copy it. Memory is freed automatically, except values that refer to each other in a cycle: link those by an index into a list.
 - Operators: `+ - * / %`, `& | ^ << >>`, `== != < <= > >=`, `&& ||` (the right side only when needed) `!`. On int, `+ - *` stop the program on overflow (`wrapping_add(a, b)` `wrapping_sub` `wrapping_mul` wrap instead), `/` rounds toward zero and `%` takes the sign of the left side. No `~` (`x ^ -1`) and no `**`. `==` compares any two values of the same type by content. Text `+` anything joins. An int becomes a float where a float is expected or compared; the other way needs `int(x)`, `floor(x)`, `ceil(x)` or `round(x)`. A function returns one value: for two, a struct or a list.
 - Strings: `"a ${expr} b"` interpolates any value, may span lines, escapes `\n \t \" \\ \$ \x41`. Text is UTF-8 and `s[i]` is a byte, compared like a number: `s[i] >= '0' && s[i] <= '9'`. `s[a..b]` (b not included) `s[a..]` `s[..b]` are copies. Strings are immutable.
@@ -119,10 +119,12 @@ make(map[str]int)   m[k] = v   m[k]   m[k] or default   has(m, k)   delete(m, k)
 split(s, sep) []str    keeps empty pieces     join(xs, sep) str    any elements     trim(s)    spaces and line endings
 lower(s)   upper(s)    accents too     replace(s, old, new)     repeat(s, n)   pad_left(s, width)   pad_right(s, width)
 contains(s, sub)   starts_with(s, p)   ends_with(s, p)   find(s, sub) int    -1 if absent     find_from(s, sub, start)
-chr(b) str   bytes(s) []byte     time_ms()   unix_time()   sleep(ms)
+chr(b) str   bytes(s) []byte   push(buf, s)    adds text to a []byte; str(buf) at the end, for long texts     time_ms()   unix_time()   sleep(ms)
 run(cmd) !RunResult    through the shell; r.code r.out r.err     run_input(cmd, stdin) !RunResult
 start(cmd) !int   wait_proc(p) int   kill(p)   exe_path() str    started processes end with the program
 stopping() bool    true after Ctrl+C or SIGTERM; the first call takes them over, so the program ends itself
+import "std/process": exec(["prog", "arg"], Exec{timeout: 5000})!    without the shell; r.code r.out r.err
+embed("file.txt") str    contents of a file, read when the program is compiled; relative to the source file
 ```
 
 ## Threads
@@ -134,8 +136,9 @@ t := spawn(f, x)       // an int; runs f(x) on a new thread; f returns nothing; 
                        // f is a named function or a literal that captures nothing
 wait(t)                // waits for it to end
 c := make(chan int)    // channel; copies of the value inside it keep the same channel
-send(c, v)             // never waits
-v := recv(c)?          // waits for a value; fails once c is closed and empty
+send(c, v)             // never waits, unless c is make(chan int, 100) and 100 are waiting
+v := recv(c)?          // waits for a value; fails once c is closed and empty; recv(c, ms) also after ms milliseconds
+i := select(a, b, ms)  // waits until channel a (0) or b (1) can recv; -1 after ms, which may be left out
 close(c)
 for v in c { }         // until closed and empty
 cpus()                 // processors
@@ -145,7 +148,7 @@ Return results through a channel passed in `x` (put several values in a struct).
 
 `m[k]` stops the program when the key is missing; use `m[k] or default`. Indexing out of range, dividing by zero, int overflow, a failed `assert` and a stack overflow also stop it (exit code 2), printing the line and the calls that led there. An error that `main() !` does not handle prints the same way (exit code 1).
 
-`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `move_file(from, to) !`, `list_dir(path) ![]str`, `make_dir(path) !`.
+`import "std/fs"`: `read_file(path) !str`, `write_file(path, data) !`, `append_file(path, data) !`, `file_exists(path) bool`, `delete_file(path) !`, `move_file(from, to) !`, `list_dir(path) ![]str`, `make_dir(path) !`, `is_dir(path) bool`.
 
 `import "std/json"`:
 
@@ -222,7 +225,7 @@ A runtime error in a handler answers 500, logs the error and its trace to stderr
 
 ### std/db
 
-`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_begin(db)` ... `db_commit(db)?` writes many changes at once.
+`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none.
 
 ### std/web
 
@@ -244,7 +247,7 @@ An upload is `f := c.files["photo"]` (`f.name f.type f.size`); `web_save(f, "pho
 
 ### std/ws
 
-`import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread. `Response{status: 200, file: path}` sends a file of any size.
+`import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread; `ws_messages(ws)` is its messages as a channel, for `select`. `Response{status: 200, file: path}` sends a file of any size.
 
 ### std/math
 

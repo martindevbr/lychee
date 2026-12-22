@@ -261,6 +261,12 @@ fn __os_unix_time() int {
 	return ft[0] / 10000000 - 11644473600
 }
 
+fn __os_unix_ms() int {
+	ft := make([]int, 1)
+	__filetime(ft)
+	return ft[0] / 10000 - 11644473600000
+}
+
 fn __os_sleep(ms int) {
 	__sleep(ms)
 }
@@ -367,6 +373,60 @@ fn __os_dir(path str) ?[]str {
 	}
 	__find_close(h)
 	return out
+}
+
+extern "kernel32.dll" "GetLastError" fn __last_err() i32
+extern "kernel32.dll" "SetLastError" fn __set_last_err(code int)
+extern "kernel32.dll" "FormatMessageW" fn __format_msg(flags int, src int, id int, lang int, buf int, n int, args int) i32
+extern "kernel32.dll" "GetFileAttributesA" fn __attributes(path ptr) i32
+extern "kernel32.dll" "SetFileAttributesA" fn __set_attributes(path ptr, a int) i32
+extern "kernel32.dll" "RemoveDirectoryA" fn __remove_dir(path ptr) int
+extern "kernel32.dll" "GetFinalPathNameByHandleA" fn __final_path(h int, buf ptr, n int, flags int) i32
+
+fn __os_name() str {
+	return "windows"
+}
+
+// The system's words for the last thing that failed in this thread, with its number.
+fn __os_error() str {
+	code := __last_err()
+	wide := make([]byte, 4096)
+	text := make([]byte, 6144)
+	// FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS
+	n := __format_msg(4608, 0, code, 0, __buf(__addr(wide)), 2048, 0)
+	k := __from_wide(65001, 0, __buf(__addr(wide)), n, __buf(__addr(text)), 6144, 0, 0)
+	return "${trim(str(text)[..max(k, 0)])} (os error ${code})"
+}
+
+// True for a directory itself; false for a link to one.
+fn __os_is_dir(path str) bool {
+	a := __attributes(path)
+	return a != -1 && a & 1040 == 16
+}
+
+fn __os_rmdir(path str) bool {
+	return __remove_dir(path) != 0
+}
+
+// Of the permission bits, Windows has whether a file may be written: the owner's bit 128.
+fn __os_chmod(path str, mode int) bool {
+	// FILE_ATTRIBUTE_NORMAL or FILE_ATTRIBUTE_READONLY
+	if mode & 128 != 0 { return __set_attributes(path, 128) != 0 }
+	return __set_attributes(path, 1) != 0
+}
+
+// The full path with links and `..` resolved, or "".
+fn __os_full(path str) str {
+	// FILE_FLAG_BACKUP_SEMANTICS opens directories too.
+	h := __create_file(path, 0, 7, 0, 3, 33554432, 0)
+	if h == -1 { return "" }
+	buf := make([]byte, 32768)
+	n := __final_path(h, buf, 32768, 0)
+	__close_handle(h)
+	if n <= 0 || n >= 32768 { return "" }
+	s := str(buf)[..n]
+	if starts_with(s, "\\\\?\\") && !starts_with(s, "\\\\?\\UNC") { return s[4..] }
+	return s
 }
 
 // ---- sockets, used by std/http ----
@@ -583,11 +643,75 @@ extern "kernel32.dll" "AssignProcessToJobObject" fn __job_assign(job int, proc i
 extern "kernel32.dll" "TerminateJobObject" fn __job_kill(job int, code int) int
 extern "kernel32.dll" "SetInformationJobObject" fn __job_limit(job int, class int, info ptr, n int) int
 extern "kernel32.dll" "QueryInformationJobObject" fn __job_query(job int, class int, info ptr, n int, got int) int
+extern "kernel32.dll" "GetEnvironmentStringsW" fn __environ() int
+extern "kernel32.dll" "FreeEnvironmentStringsW" fn __environ_free(p int) int
 extern "kernel32.dll" "GetModuleFileNameA" fn __module_name(m int, buf ptr, n int) int
 
-// Starts cmd /c with the given standard handles (0 inherits). Fills pi: process, thread.
-fn __start(cmd str, sin int, sout int, serr int, flags int, pi []int) bool {
-	line := bytes("cmd.exe /d /s /c \"${cmd}\"")
+// A program and its arguments as one command line, which the program takes apart again: each
+// word with a space in quotes (some programs, like wsl.exe, look for words without them), a
+// quote inside as \", and the backslashes before a quote doubled. With "" as the program, the
+// second word is a command line already.
+fn __line(argv []str) str {
+	if argv[0] == "" { return argv[1] }
+	line := make([]byte, 0)
+	for a in argv {
+		quoted := len(line) == 0 || a == "" || contains(a, " ") || contains(a, "\t")
+		if len(line) > 0 { append(line, ' ') }
+		if quoted { append(line, '"') }
+		slashes := 0
+		for c in a {
+			if c == '"' { push(line, repeat("\\", slashes + 1)) }
+			if c == '\\' { slashes += 1 } else { slashes = 0 }
+			append(line, c)
+		}
+		if quoted {
+			push(line, repeat("\\", slashes))
+			append(line, '"')
+		}
+	}
+	return str(line)
+}
+
+// The shell with a command line.
+fn __os_shell(cmd str) []str {
+	return ["", "cmd.exe /d /s /c \"${cmd}\""]
+}
+
+// The exit code of a command as `run` gives it.
+fn __os_shell_code(code int) int {
+	return code & 0xFFFFFFFF
+}
+
+// The environment of this program with the variables of env ("NAME=value") added or
+// replaced, as CreateProcess takes it: UTF-16, each ended by a zero, and one zero more.
+fn __env_block(env []str) []byte {
+	p := __environ()
+	n := 1
+	while __ldb(p + 2 * n - 2) | __ldb(p + 2 * n - 1) | __ldb(p + 2 * n) | __ldb(p + 2 * n + 1) != 0 { n += 1 }
+	text := make([]byte, 3 * n)
+	k := __from_wide(65001, 0, p, n, __buf(__addr(text)), 3 * n, 0, 0)
+	__environ_free(p)
+	vars := env[..]
+	for v in split(str(text)[..k], "\0") {
+		if v == "" { continue }
+		// A name may start with `=`: the current directory of a drive.
+		name := upper(v[..max(find_from(v, "=", 1), 0) + 1])
+		replaced := false
+		for e in env {
+			if upper(e[..min(len(name), len(e))]) == name { replaced = true }
+		}
+		if !replaced { append(vars, v) }
+	}
+	all := "${join(vars, "\0")}\0\0"
+	wide := make([]byte, 2 * len(all))
+	__to_wide(65001, 0, __buf(__addr(all)), len(all), __buf(__addr(wide)), len(all))
+	return wide
+}
+
+// Starts a program (see __line) with the given standard handles (0 inherits). Fills pi:
+// process, thread.
+fn __start(argv []str, env []str, sin int, sout int, serr int, flags int, pi []int) bool {
+	line := bytes(__line(argv))
 	si := make([]int, 13)
 	si[0] = 104
 	if sin != 0 {
@@ -597,7 +721,10 @@ fn __start(cmd str, sin int, sout int, serr int, flags int, pi []int) bool {
 		si[11] = sout
 		si[12] = serr
 	}
-	return __create_process(0, line, 0, 0, 1, flags, 0, 0, si, pi) != 0
+	if len(env) == 0 { return __create_process(0, line, 0, 0, 1, flags, 0, 0, si, pi) != 0 }
+	block := __env_block(env)
+	// CREATE_UNICODE_ENVIRONMENT
+	return __create_process(0, line, 0, 0, 1, flags | 1024, __buf(__addr(block)), 0, si, pi) != 0
 }
 
 // A pipe whose end for this process is not inherited. Returns read and write handles.
@@ -628,55 +755,113 @@ fn __drain(h int, out []byte) int {
 	return k
 }
 
-// Runs cmd through the shell with input on its standard input, collecting its two outputs.
-// Returns the exit code, or -1 when the program cannot be started.
-fn __os_run(cmd str, input str, out []byte, err []byte) int {
-	pin := __pipe(len(input) + 4096, false)
-	pout := __pipe(1048576, true)
-	perr := __pipe(1048576, true)
-	if len(pin) == 0 || len(pout) == 0 || len(perr) == 0 { return -1 }
+// Runs a program and waits for it. With `shared` it uses the standard handles of this one;
+// otherwise input is its standard input and its two outputs are collected. ms is a time
+// limit, 0 for none. With `keep`, each output keeps that many bytes (see __cut). st gets the
+// bytes left out of each output, and 1 when the program cannot be started or 2 when it was
+// stopped at the limit. Returns the exit code, a signed 32-bit number.
+fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, keep int, shared bool, st []int) int {
 	pi := make([]int, 3)
-	// CREATE_NO_WINDOW
-	ok := __start(cmd, pin[0], pout[1], perr[1], 134217728, pi)
-	__close_handle(pin[0])
-	__close_handle(pout[1])
-	__close_handle(perr[1])
+	pin := [0, 0]
+	pout := [0, 0]
+	perr := [0, 0]
+	flags := 0
+	if !shared {
+		pin = __pipe(len(input) + 4096, false)
+		pout = __pipe(1048576, true)
+		perr = __pipe(1048576, true)
+		if len(pin) == 0 || len(pout) == 0 || len(perr) == 0 {
+			st[2] = 1
+			return -1
+		}
+		// CREATE_NO_WINDOW
+		flags = 134217728
+	}
+	// CREATE_SUSPENDED until it is in the job, which ends all it started at the limit.
+	job := 0
+	if ms > 0 {
+		flags = flags | 4
+		job = __create_job(0, 0)
+	}
+	ok := __start(argv, env, pin[0], pout[1], perr[1], flags, pi)
+	why := 0
+	if !ok { why = __last_err() }
+	if !shared {
+		__close_handle(pin[0])
+		__close_handle(pout[1])
+		__close_handle(perr[1])
+	}
 	if !ok {
-		__close_handle(pin[1])
-		__close_handle(pout[0])
-		__close_handle(perr[0])
+		if job != 0 { __close_handle(job) }
+		if !shared {
+			__close_handle(pin[1])
+			__close_handle(pout[0])
+			__close_handle(perr[0])
+		}
+		__set_last_err(why)
+		st[2] = 1
 		return -1
 	}
+	if ms > 0 {
+		__job_assign(job, pi[0])
+		__resume(pi[1])
+	}
 	__close_handle(pi[1])
-	if len(input) > 0 { WriteFile(pin[1], input, len(input), __scratch(), 0) }
-	__close_handle(pin[1])
-	open_out := true
-	open_err := true
-	exited := false
-	while open_out || open_err {
-		moved := 0
-		if open_out {
-			k := __drain(pout[0], out)
-			if k < 0 { open_out = false } else { moved += k }
+	end := 0
+	if ms > 0 { end = __os_ticks() + ms }
+	if shared {
+		wait := -1
+		if ms > 0 { wait = ms }
+		// WAIT_TIMEOUT
+		if __wait_one(pi[0], wait) == 258 { st[2] = 2 }
+	} else {
+		if len(input) > 0 { WriteFile(pin[1], input, len(input), __scratch(), 0) }
+		__close_handle(pin[1])
+		open_out := true
+		open_err := true
+		exited := false
+		while open_out || open_err {
+			moved := 0
+			if open_out {
+				k := __drain(pout[0], out)
+				if k < 0 { open_out = false } else { moved += k }
+			}
+			if open_err {
+				k := __drain(perr[0], err)
+				if k < 0 { open_err = false } else { moved += k }
+			}
+			if keep > 0 {
+				st[0] += __cut(out, keep, keep + 1048576)
+				st[1] += __cut(err, keep, keep + 1048576)
+			}
+			if ms > 0 && __os_ticks() > end {
+				st[2] = 2
+				break
+			}
+			if moved == 0 {
+				// After the exit, what is left in the pipes is read once more; a program it
+				// started may keep them open.
+				if exited { break }
+				if __wait_one(pi[0], 1) == 0 { exited = true }
+			}
 		}
-		if open_err {
-			k := __drain(perr[0], err)
-			if k < 0 { open_err = false } else { moved += k }
-		}
-		if moved == 0 {
-			// After the exit, what is left in the pipes is read once more; a program it
-			// started may keep them open.
-			if exited { break }
-			if __wait_one(pi[0], 1) == 0 { exited = true }
+		if keep > 0 {
+			st[0] += __cut(out, keep, keep)
+			st[1] += __cut(err, keep, keep)
 		}
 	}
+	if st[2] == 0 && ms > 0 && __wait_one(pi[0], max(end - __os_ticks(), 0)) == 258 { st[2] = 2 }
+	if st[2] == 2 { __job_kill(job, 1) }
 	__wait_one(pi[0], -1)
 	code := make([]int, 1)
 	__exit_code(pi[0], code)
 	__close_handle(pi[0])
-	__close_handle(pout[0])
-	__close_handle(perr[0])
-	return code[0] & 0xFFFFFFFF
+	if job != 0 { __close_handle(job) }
+	if !shared {
+		__close_handle(pout[0])
+		__close_handle(perr[0])
+	}
+	return code[0] << 32 >> 32
 }
 
 // Starts cmd through the shell with this program's standard handles. Returns a handle for
@@ -685,7 +870,7 @@ fn __os_run(cmd str, input str, out []byte, err []byte) int {
 fn __os_spawn(cmd str) int {
 	pi := make([]int, 3)
 	// CREATE_SUSPENDED until it is in the job.
-	if !__start(cmd, 0, 0, 0, 4, pi) { return -1 }
+	if !__start(__os_shell(cmd), [], 0, 0, 0, 4, pi) { return -1 }
 	job := __create_job(0, 0)
 	if job != 0 {
 		// JOBOBJECT_EXTENDED_LIMIT_INFORMATION with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
@@ -856,6 +1041,11 @@ fn __os_unlock(p int) {
 // Releases the lock, waits for a wake on cv, takes the lock again.
 fn __os_cond_wait(cv int, lock int) {
 	__cv_sleep(cv, lock, -1, 0)
+}
+
+// The same, for ms at most.
+fn __os_cond_wait_ms(cv int, lock int, ms int) {
+	__cv_sleep(cv, lock, min(ms, 0x7FFFFFFF), 0)
 }
 
 fn __os_wake(cv int) {

@@ -1,0 +1,47 @@
+// Other programs, started directly instead of through the shell. import "std/process"
+// For a command line with pipes and redirections, `run` of the core library is shorter.
+
+// How exec runs a program. Every field may be left out.
+struct Exec {
+	// its standard input
+	input str
+	// variables added to its environment, or replaced there
+	env map[str]str
+	// it uses the standard input and outputs of this program, and nothing is collected
+	shared bool
+	// milliseconds after which it is stopped, with what it started; 0 for no limit
+	timeout int
+	// bytes of each output that are kept, the first three quarters and the last, with a line
+	// between them that says how many were left out; 0 keeps all
+	keep int
+}
+
+struct ExecResult {
+	// the exit code; on Linux, minus the number of the signal that ended the program
+	code int
+	out str
+	err str
+	timed_out bool
+}
+
+fn __left_out(text []byte, keep int, n int) str {
+	s := __as_str(text)
+	if n == 0 { return s }
+	at := keep - keep / 4
+	return "${s[..at]}\n[... ${n} bytes left out ...]\n${s[at..]}"
+}
+
+// Runs a program and waits for it. args[0] is its name or path, and every other item arrives
+// there as one argument, whatever characters it has.
+fn exec(args []str, o Exec) !ExecResult {
+	if len(args) == 0 || args[0] == "" { fail "exec needs the name of a program" }
+	flush()
+	env := make([]str, 0)
+	for k, v in o.env { append(env, "${k}=${v}") }
+	out := make([]byte, 0)
+	err := make([]byte, 0)
+	st := [0, 0, 0]
+	code := __os_run(args, env, o.input, out, err, o.timeout, o.keep, o.shared, st)
+	if st[2] == 1 { fail "cannot run ${args[0]}: ${__os_error()}" }
+	return ExecResult{code: code, out: __left_out(out, o.keep, st[0]), err: __left_out(err, o.keep, st[1]), timed_out: st[2] == 2}
+}

@@ -85,23 +85,21 @@ b0:
 
 fn work(v0) {
 b0:
-    v1 = load [v0 + 8]
-    retain v1
-    v2 = static 0
-    v3 = load [v0]
-    v4 = call __itoa(v3)
-    v5 = call __concat(v2, v4)
-    release? v4
-    v6 = static 1
-    v7 = static 2
-    v8 = static 3
-    call __chan_send(v1, v5, v6, v7, v8)
-    release? v1
+    v2 = load [v0 + 8]
+    v3 = static 0
+    v4 = load [v0]
+    v5 = call __itoa(v4)
+    v6 = call __concat(v3, v5)
     release? v5
+    v7 = static 1
+    v8 = static 2
+    v9 = static 3
+    call __chan_send(v2, v6, v7, v8, v9)
+    release? v6
     ret
 }
 
-; homes: v0=rcx v1=rbx v2=rsi v3=rcx v4=rdi v5=rsi v6=r8 v7=r9 v8=rax
+; homes: v0=rcx v2=rbx v3=rsi v4=rcx v5=rdi v6=rsi v7=r8 v8=r9 v9=rax
 ; stack slots: 0
 
 fn main() {
@@ -143,7 +141,7 @@ b4:
     release? v15
     v61 = call __alloc(16)
     store32 [v61 - 4], 10
-    v62 = fn __lambda1
+    v62 = fn __lambda0
     store [v61], v62
     store [v61 + 8], 4
     v65 = load [v61]
@@ -172,7 +170,7 @@ b4:
     v29 = static 4
     store [v22 + 40], v29
     v30 = static 5
-    v31 = call largest[str](_, __lambda2)(v22, v30)
+    v31 = call largest[str](_, __lambda1)(v22, v30)
     release? v22
     v32 = v31
     if v31 Ne 0 then b6 else b5
@@ -182,24 +180,20 @@ b5:
 b6:
     call __println(v32)
     release? v32
-    v71 = call __salloc(56)
-    store [v71 + 16], 1
-    v73 = call __alloc(8)
-    store32 [v73 - 4], 3
-    store [v73], v71
+    v34 = call __chan_new(0)
     v35 = static 7
     v36 = call __alloc(16)
     store32 [v36 - 4], 9
     store [v36], 3
-    retain v73
-    store [v36 + 8], v73
+    retain v34
+    store [v36 + 8], v34
     v38 = static 8
     v39 = static 9
     v40 = call __spawn(v35, v36, 5, v38, v39)
     release? v36
     v41 = static 10
     v42 = static 11
-    v43, err v44 = call __chan_recv(v73, v41, v42)
+    v43, err v44 = call __chan_recv(v34, v41, v42)
     if v44 Eq 0 then b7 else b13
 b7:
     call __println(v43)
@@ -230,10 +224,10 @@ b13:  ; cold
     ret err v44
 }
 
-; homes: v2=rax v3=rbx v4=rdx v5=rsi v50=rax v51=rbx v52=rax v53=rdi v6=rbp v7=r12 v8=r13 v9=r14 v10=rdx v11=r13 v12=r14 v56=r15 v58=rax v59=rax v14=r14 v15=r15 v16=rdx v17=r13 v61=r14 v62=rax v65=r15 v67=rax v68=rax v20=r14 v21=r15 v22=r13 v23=rax v24=rax v25=rax v26=rax v27=rax v28=rax v29=rax v30=rdx v31=rax v32=r13 v71=r13 v73=r14 v35=r13 v36=r15 v38=r9 v39=rax v40=r13 v41=rdx v42=r8 v43=r14 v44=r15 v45=rdx v46=rax v47=r13
+; homes: v2=rax v3=rbx v4=rdx v5=rsi v50=rax v51=rbx v52=rax v53=rdi v6=rbp v7=r12 v8=r13 v9=r14 v10=rdx v11=r13 v12=r14 v56=r15 v58=rax v59=rax v14=r14 v15=r15 v16=rdx v17=r13 v61=r14 v62=rax v65=r15 v67=rax v68=rax v20=r14 v21=r15 v22=r13 v23=rax v24=rax v25=rax v26=rax v27=rax v28=rax v29=rax v30=rdx v31=rax v32=r13 v34=r13 v35=r14 v36=r15 v38=r9 v39=rax v40=r14 v41=rdx v42=r8 v43=r13 v44=r15 v45=rdx v46=rax v47=r13
 ; stack slots: 0
 
-fn largest[str](_, __lambda2)(v0, v1) {
+fn largest[str](_, __lambda1)(v0, v1) {
 b0:
     v6 = load len [v0]
     if v6 Eq 0 then b1 else b2
@@ -241,22 +235,16 @@ b1:
     ret 0
 b2:
     trap if v6 Ule 0 (static 0, 1)
-    v8 = load buf [v0 + 16]
-    v9 = load [v8]
-    retain v9
-    v2 = v9
-    retain v0
+    v9 = load buf [v0 + 16]
+    v2 = load [v9]
     v3 = 0
     jmp b6
 b3:  ; depth 1
-    v13 = load [v8 + v3*8]
-    v20 = call __strcmp(v2, v13)
-    if v20 Lt 0 then b4 else b5
+    v14 = load [v9 + v3*8]
+    v21 = call __strcmp(v2, v14)
+    if v21 Lt 0 then b4 else b5
 b4:  ; depth 1
-    retain v13
-    v16 = v2
-    v2 = v13
-    release? v16
+    v2 = v14
     jmp b5
 b5:  ; depth 1
     v3 = add v3, 1
@@ -264,14 +252,14 @@ b5:  ; depth 1
 b6:  ; depth 1
     if v3 Ult v6 then b3 else b7
 b7:
-    release? v0
+    retain v2
     ret v2
 }
 
-; homes: v0=rbx v6=rsi v8=rdi v9=rax v2=rbp v3=r12 v13=r13 v20=rax v16=rax
+; homes: v0=rcx v6=rbx v9=rsi v2=rdi v3=rbp v14=r12 v21=rax
 ; stack slots: 0
 
-fn __lambda1(v0, v1) {
+fn __lambda0(v0, v1) {
 b0:
     v2 = load [v1 + 8]
     v3 = addo(0) v0, v2
@@ -281,7 +269,7 @@ b0:
 ; homes: v1=rdx v0=rcx v2=rax v3=rax
 ; stack slots: 0
 
-fn __lambda2(v0, v1) {
+fn __lambda1(v0, v1) {
 b0:
     v3 = call __strcmp(v0, v1)
     v4 = set(lt) v3, 0

@@ -21,7 +21,7 @@ struct PxTarget {
 	// in messages
 	system str
 	// files of std/: the system layer, and what std/tls stands for
-	layer str
+	layer []str
 	tls str
 	// std/js can be imported
 	js bool
@@ -34,14 +34,14 @@ struct PxTarget {
 fn tg_of(mode int) PxTarget {
 	if mode & 8 != 0 {
 		native := "or build a native program with `--target windows` or `--target linux`"
-		return PxTarget{name: "wasm", system: "WebAssembly", layer: "os_wasm", tls: "tls_wasm", js: true, dlls: false, lacks: [
+		return PxTarget{name: "wasm", system: "WebAssembly", layer: ["os_wasm", "os_wasm_files"], tls: "tls_wasm", js: true, dlls: false, lacks: [
 			PxLack{what: "threads", fix: "do the work in this thread, ${native}", funcs: ["__os_thread"]},
 			PxLack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_spawn", "__os_wait", "__os_kill"]},
 			PxLack{what: "sockets", fix: "in a browser use `fetch` through std/js, ${native}", funcs: ["__os_socket", "__os_net_start", "__os_accept", "__os_resolve", "__os_connect", "__os_poll_new"]},
 		]}
 	}
-	if mode & 4 != 0 { return PxTarget{name: "linux", system: "Linux", layer: "os_linux", tls: "tls_linux", js: false, dlls: false, lacks: []} }
-	return PxTarget{name: "windows", system: "Windows", layer: "os_windows", tls: "tls_windows", js: false, dlls: true, lacks: []}
+	if mode & 4 != 0 { return PxTarget{name: "linux", system: "Linux", layer: ["os_linux"], tls: "tls_linux", js: false, dlls: false, lacks: []} }
+	return PxTarget{name: "windows", system: "Windows", layer: ["os_windows"], tls: "tls_windows", js: false, dlls: true, lacks: []}
 }
 
 // The functions that a function names, in calls and as values, with the places.
