@@ -134,3 +134,30 @@ On 21 December 2026 the sessions were measured step by step while the specificat
 - **Lychee was cheaper in one task**, the HTTP API (0.83, and 0.72 in the setup before), where Python needs much more code. A longer program (`vm`, 1.64) or fixing an existing one (`fix`, 1.93) did not make it cheaper.
 
 The rows are in [results-first.jsonl](sessions/results-first.jsonl) and [results-second.jsonl](sessions/results-second.jsonl); [table.py](sessions/table.py) gives the tables, [where.py](sessions/where.py) where the tokens go. Go-style `range` loops and a better error for an unfinished `${` came out of the last group and were not measured.
+
+## Changing an existing program
+
+On 22 December 2026 the question was whether the ratio turns around when the cost of reading and of breaking a program that exists dominates. [projects/depot](projects/depot) is the back office of a rental shop, written twice with the same ten files, functions, commands, README and tests: 1,240 lines in Lychee, 1,290 in Python (standard library, type hints, pytest). 400 random scripts of commands get the same answers from both. Four [tasks](projects/tasks.py) change it: a feature across six files, three bugs known by their symptoms, amounts that get a currency everywhere, and prices that depend on the day. Hidden [checks](projects/judge.py) look at what is new and, with 24 random scripts and an old data file, at 44 kinds of answers that must not change. The prompts have the same words; the one for Lychee names `lychee summary`.
+
+76 sessions, 64 of Claude Haiku ($4.36 at list prices) and 12 of Claude Sonnet ($2.90). Lychee relative to Python, every task weighing the same; in brackets, where 90 in 100 resamples fall:
+
+| | Sessions, Lychee and Python | Cost | Tokens written |
+|---|---|---|---|
+| Haiku, 0.14.0 | 16 and 24 | 1.57 (1.16 to 2.16) | 1.22 (1.12 to 1.33) |
+| Haiku, after the changes below | 16 and 24 | 1.37 (0.99 to 1.86) | 1.20 (1.11 to 1.29) |
+| Haiku, with the skill as well | 8 and 24 | 1.64 (1.20 to 2.20) | 1.23 (1.14 to 1.33) |
+| Sonnet, after the changes | 6 and 6 | 1.13 | 1.11 |
+
+Sonnet has one or two sessions per task, too few for an interval; Lychee cost more in each of the six pairs, by 4 to 18%.
+
+- **Lychee does not win here either.** The gap is smaller than in small programs (1.5 to 2 times), but it does not turn around.
+- **No session broke anything that worked**, in either language: 0 of 76 had a regression, and the tests of the project passed in all. The advantage expected from a compiler that checks everything had nothing to catch at this size.
+- **What is new was wrong as often**: 6 of 46 Lychee sessions and 4 of 30 Python sessions missed a hidden check, all of them in the currency task.
+- **The larger model needs less help.** Sonnet reasons little in either language, so what remains of the gap is mostly the specification, about 3,000 to 6,000 tokens per session.
+- **`lychee summary` was hardly used.** At this size a session reads nearly all of the source, about 14,000 tokens in both languages.
+- **The skill saved nothing** on top of the present specification.
+- Cost has a wider spread than tokens because some sessions of the currency task grew past 100,000 tokens of context, where every further turn became much dearer.
+
+The transcripts led to map literals, `error_of(call)` for tests of failures, `for k, v in` over the result of a call, and clearer fixes. Errors of the compiler fell from 4.3 to 1.9 per session; the tokens did not change. After the last measurement `[]` was accepted where an optional list is expected.
+
+Three hidden checks were loosened after the first sessions, for both languages, because the task text could be read in two ways; all sessions were judged again with the final checks. The rows are in [results-haiku.jsonl](projects/results-haiku.jsonl) and [results-sonnet.jsonl](projects/results-sonnet.jsonl).
