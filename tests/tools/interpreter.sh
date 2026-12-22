@@ -28,7 +28,7 @@ fi
 step() { echo "== $1"; }
 
 step "the suites that need neither the network nor other programs"
-for t in algorithms checks closures values optnum collections core crypto csv db encoding functions generics habits hash json lists math memory modules numbers regex template template_ctx text text_case time types url x509; do
+for t in algorithms big checks closures values optnum collections core crypto csv db decimal encoding functions generics habits hash json lists math memory modules numbers regex template template_ctx text text_case time time_zone types url x509; do
 	LYCHEE_INTERP=1 "$lychee" test "tests/$t.lych"
 done
 

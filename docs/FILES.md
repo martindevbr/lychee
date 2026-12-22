@@ -110,7 +110,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_tests | 370 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 120 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| std_files | 130 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 240 | `summary <file\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 520 | The typed, lowered program that check.lych produces for the code generator |
@@ -135,6 +135,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `std/` | Lines | What it is |
 |---|---|---|
+| big | 220 | Whole numbers of any size, and exact fractions |
+| big_div | 270 | Part of std/big: division, square root and greatest common divisor of magnitudes |
+| big_frac | 170 | Part of std/big: exact fractions |
+| big_mod | 120 | Part of std/big: powers and inverses modulo a number |
+| big_mul | 400 | Part of std/big: sizes, sums and products of magnitudes |
+| big_ntt | 200 | Part of std/big: products of thousands of limbs by number-theoretic transforms |
+| big_text | 130 | Part of std/big: decimal text to magnitudes and back |
 | chip | 60 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 |
 | crypto | 120 | Cryptography |
 | crypto_aes | 260 | Part of std/crypto: the AES block cipher, in constant time without its instructions |
@@ -154,6 +161,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_rows | 170 | Part of std/db: rows to bytes and back |
 | db_tables | 540 | Part of std/db: tables, indexes and queries |
 | db_tree | 280 | Part of std/db: the tree of keys: find, set, split, unset, walk |
+| decimal | 300 | Exact decimal numbers, for money |
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
 | encoding | 150 | Hex and base64 text encodings of bytes |
 | fs | 120 | File access |
@@ -185,14 +193,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_text | 80 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_linux | 340 | Operating system layer for Linux x86-64 |
-| os_linux_files | 280 | Operating system layer for Linux: files |
+| os_linux_files | 290 | Operating system layer for Linux: files |
 | os_linux_net | 510 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_run | 310 | Operating system layer for Linux: running other programs |
 | os_wasm | 410 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
-| os_wasm_files | 400 | Operating system layer for WebAssembly: files, for std/fs and std/db |
+| os_wasm_files | 410 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 380 | Operating system layer for Windows |
-| os_windows_files | 270 | Operating system layer for Windows: files |
+| os_windows_files | 390 | Operating system layer for Windows: files |
 | os_windows_net | 350 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_run | 430 | Operating system layer for Windows: running other programs |
 | prelude | 370 | Lychee runtime and core library |
@@ -216,7 +224,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | solve_minima | 180 | Part of std/solve: minima of functions |
 | template | 270 | A small text template engine for HTML |
 | template_html | 350 | Part of std/template: the place of a value in the HTML, and how it is escaped there |
-| time | 190 | Calendar dates in UTC, proleptic Gregorian calendar |
+| time | 200 | Dates and time zones, proleptic Gregorian calendar |
+| time_dates | 80 | Part of std/time: sums, differences and weeks of dates |
+| time_text | 280 | Part of std/time: ISO 8601, RFC 2822, and dates in a form of your own |
+| time_zone | 100 | Part of std/time: time zones, and the calendar of a zone |
+| time_zone_data | 320 | Part of std/time: where the data of a time zone comes from |
 | tls13 | 310 | TLS 1.3 (RFC 8446): the server side for std/http, the same on both systems, and the pieces of the key schedule that the client for Linux (std/tls) shares |
 | tls13_handshake | 550 | Part of std/tls13: the handshake of the server, and session tickets |
 | tls13_records | 390 | Part of std/tls13: the block of a connection, and records in and out |
