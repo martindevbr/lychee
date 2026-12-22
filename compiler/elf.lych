@@ -14,6 +14,9 @@ const EL_PAGE = 0x1000
 const EL_EHDR = 64
 const EL_PHDR = 56
 const EL_SEGMENTS = 3
+// Where the code starts: after the headers, at a multiple of 32, since loops are aligned from
+// the start of the code (xm_align_loop) and a page starts at the address 0.
+const EL_TEXT = 256
 // size of the instructions of el_relocate
 const EL_STUB = 39
 
@@ -56,7 +59,7 @@ fn el_relocate(s []byte, at int, entry int, count int) {
 fn el_build(p XmOutput) []byte {
 	code := p.code
 	data := p.data
-	text_off := EL_EHDR + EL_SEGMENTS * EL_PHDR
+	text_off := EL_TEXT
 	// The code, the relocating stub with one 32-bit word per address, then the data.
 	start := text_off + len(code)
 	words := len(p.data_at) + len(p.code_at)

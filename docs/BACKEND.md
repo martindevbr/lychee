@@ -165,8 +165,10 @@ Functions are optimized callees first. Each pass is a function over one `Func`, 
 14. **Values chosen without a jump** (`select`), after the local rewrites, which leave one instruction of `n += 1`. `if x < low { low = x }` and an inlined `min(a, b)` become `Min` or `Max`, which is a comparison and a conditional move. `if x > limit { n += 1 }` in a loop becomes `t = x > limit; n = n + t`, with the overflow check it had. An `if` with an `else`, as in a binary search, keeps its jump; gcc and Rust do the same there.
 
 15. **Sums of lists** (`sums`), once every function is finished, on x86-64 only. A loop that is nothing but `t += xs[i]` with a check gets a call to the routine `__sum_run` before it, for 48 numbers or more. See [Ordinary loops](#ordinary-loops).
+16. **Vectors** (`vectors`), after it and also on x86-64 only. A loop whose turns do not depend on each other gets a second form before it that takes two or four elements at a time. See [Loops with vectors](#loops-with-vectors).
+17. **Constants at hand** (`floats`), last. Up to six float constants of a loop without calls are put into registers before it. On x86-64, `select` also turns the smaller and the larger of two floats and `abs` into `minsd` and `maxsd`; only comparisons with `<` and `>` allow that, since the instructions return the second operand for a NaN and for two zeros.
 
-What is not done: no unrolling and no other vectors, no removal of count operations across calls, and no range information across calls (`fib(n - 1) + fib(n - 2)` keeps its check).
+What is not done: no unrolling, no removal of count operations across calls, and no range information across calls (`fib(n - 1) + fib(n - 2)` keeps its check).
 
 ### One look before a loop
 
@@ -399,7 +401,7 @@ b2:
 
 To read the machine code, write the bytes to a file and give it to a disassembler, for example `objdump -D -b binary -mi386:x86-64 -Mintel code.bin`.
 
-`LYCHEE_OPT` turns passes off. `LYCHEE_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`, `ranges`, `reuse`, `guards`, `select`, `sums`. When a program misbehaves, `LYCHEE_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
+`LYCHEE_OPT` turns passes off. `LYCHEE_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`, `ranges`, `reuse`, `guards`, `select`, `sums`, `vectors`, `floats`; `avx` lets vectors use only the instructions that every x86-64 processor has. When a program misbehaves, `LYCHEE_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
 
 `LYCHEE_TIME=1` prints the time of each step of a build.
 
@@ -567,6 +569,35 @@ gcc also adds the results up in one register, which another order of the sums al
 - **`words`: 3,270 instructions for a line, gcc 2,490.** A third of them make and free short texts, which the C program keeps on the stack; `upper` is 11%, the hash 8%. Jumping instead of calling at the end of runtime functions, and a `__free` without saved registers for texts, took away 3% of the instructions and no time that could be measured. Not kept.
 - **Five bodies (`floats`): 32 ms, Rust 20.** The instructions are the ones the formulas need. Rust has the bodies side by side in the list and works on two numbers at a time; here each is behind a reference. `sqrtsd` waited for the last value of its target register, which cost 5%.
 - **Loops over lists (`loops`):** the matrix product (0.6 ns, gcc 0.37 without checks, Rust with checks 0.9), counting words of a text (0.67, gcc 0.35: no jump there) and insertion sort (0.51, gcc 0.38: a loop that counts down keeps its checks).
+
+### Loops with vectors
+
+`compiler/opt_vec.lych` looks at the innermost loops that count one index up by 1 and have no jump inside. Each value of a turn is followed as a formula of the index, and the loop becomes a small program of vector operations (`compiler/opt_vec_ops.lych`) that `compiler/x64_vec.lych` writes out twice, for AVX2 (four elements) and for SSE2 (two). Before the loop come the questions, asked once: are at least 8 turns left, do the lists that are written overlap the others, which instructions does the processor have. The loop as it was written stays behind the vectors and does the turns that are left, so an error stops at the same turn as before.
+
+**The results are the same bits.** Every element gets the operations of its turn, in their order. So a sum or a product of floats over a list is *not* done with vectors: another order of the additions gives another result. `dot` of `std/linalg` has an order of its own, which its documentation gives.
+
+What becomes vectors: loads and stores of `[]float` and `[]int` at the index plus a constant; `+ - * /` and `sqrt`, `min`, `max`, `abs` of floats; `+`, `-` of ints with their overflow check (a group with an overflow is left to the loop, before anything of it is stored), `& | ^` and shifts; the index itself, also as a float; the smallest, the largest and a count of ints, with AVX2 only; the smallest and largest of floats, where a group whose result is a zero or that has a NaN is left to the loop, which knows which zero came first. What does not: bytes and `[]bool`, products of ints, conversions of a list's numbers, `if` that stays a jump, steps other than 1, bodies with calls, fields of structs.
+
+Nanoseconds per step on Linux, lists of 4,000 numbers, the least of three rounds on a machine that was busy with other work, so differences below a fifth mean nothing:
+
+| Loop | Before | AVX2 | SSE2 | gcc -O2 | Rust |
+|---|---:|---:|---:|---:|---:|
+| `y[i] += a * x[i]` | 0.58 | 0.15 | 0.34 | 0.30 | 0.27 |
+| three neighbors with weights | 1.28 | 0.28 | 0.55 | 0.86 | 0.46 |
+| `sqrt(x * x + y * y)` | 1.95 | 0.49 | 1.04 | 2.09 | 1.06 |
+| matrix product by rows | 1.06 | 0.20 | 0.34 | 0.60 | 0.28 |
+| count above a limit | 0.55 | 0.07 | 0.55 | 0.50 | 0.32 |
+| smallest and largest | 0.58 | 0.47 | 0.56 | 0.60 | 0.48 |
+| `a[i] = a[i] + b[i]`, checked | 0.73 | 0.52 | 0.58 | 0.45 | 0.41 |
+| product of two lists, added up | 0.67 | the same | the same | 0.71 | 0.70 |
+
+Rust with `-O` uses SSE2 only. The five bodies of `floats` gain nothing: their numbers are fields of structs.
+
+**Where loops start.** The emitter aligns loops to 32 bytes from the start of the code, but on Linux the code used to start behind the headers, at 8 past a multiple of 32, so no loop was aligned. The same 28 bytes took 0.6 or 1.05 ns for a step, by chance. The code now starts at 256.
+
+`tests/tools/fuzz_vectors.py` writes random loops, with lists that overlap, numbers near the ends of the range, NaN and both zeros, and compares each with and without the pass, with SSE2 only, in the interpreter and as WebAssembly.
+
+**Other processors.** The program of an `OpVec` does not depend on x86. ARM64 needs its own `x64_vec.lych` with two lanes; `FMIN` and `FMAX` must be a comparison and a selection (`fcmgt`, `bsl`), since `fmin` treats NaN and zeros differently. The overflow test is made of `eor` and `and`, which it has.
 
 ### Structs inside lists: a design that was not built
 
