@@ -24,13 +24,16 @@ jobs:
           python tools/build.py --download --target both
           echo "sums=$(cd target/release && sha256sum -t lychee lychee.exe | tr -d '*' | tr -s ' \n' ' ')" >> "$GITHUB_OUTPUT"
       - name: Map of the files and their length
+        if: ${{ !cancelled() }}
         run: python tools/repo_map.py --check
       - name: Layout of the code, and that formatting changes no program
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           target/release/lychee.exe fmt --check compiler std examples templates
           python tests/tools/fmt_check.py --rounds 1
       - name: Language test suites
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -e
@@ -38,6 +41,7 @@ jobs:
             target/release/lychee.exe test "$f"
           done
       - name: Check examples
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -e
@@ -46,6 +50,7 @@ jobs:
           done
           (cd examples/shop && ../../target/release/lychee.exe test main.lych stock orders)
       - name: Project templates
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -e
@@ -58,6 +63,7 @@ jobs:
             cd - > /dev/null
           done
       - name: The compiler builds itself, and answers as recorded
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -e
@@ -67,6 +73,7 @@ jobs:
             python tests/tools/$t.py --lyc target/release/lychee.exe --other recorded
           done
       - name: Language server
+        if: ${{ !cancelled() }}
         shell: bash
         run: |
           set -e
@@ -87,10 +94,13 @@ jobs:
           python tests/tools/check_aslr.py target/release/lychee.exe
           node editors/vscode/test/client_test.js target/release/lychee.exe
       - name: Run hello
+        if: ${{ !cancelled() }}
         run: target/release/lychee.exe run examples/hello.lych
       - name: Install script and upgrade, against a local fake release
+        if: ${{ !cancelled() }}
         run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/install/test_install.ps1 target/release/lychee.exe
       - name: Linux output from Windows
+        if: ${{ !cancelled() }}
         run: target/release/lychee.exe build --target linux examples/hello.lych -o target/hello
 
   linux:
@@ -107,12 +117,14 @@ jobs:
           python3 tools/build.py --download --target both
           echo "sums=$(cd target/release && sha256sum -t lychee lychee.exe | tr -d '*' | tr -s ' \n' ' ')" >> "$GITHUB_OUTPUT"
       - name: Language test suites
+        if: ${{ !cancelled() }}
         run: |
           set -e
           for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
             target/release/lychee test "$f"
           done
       - name: A program with threads leaves other processes alone
+        if: ${{ !cancelled() }}
         timeout-minutes: 2
         # In 0.11 and 0.12 such a program killed every process of the user when it ended. It
         # runs in its own PID namespace, next to a process that must survive it.
@@ -120,24 +132,31 @@ jobs:
           target/release/lychee build site/examples/07-threads.lych -o "$RUNNER_TEMP/threads"
           sudo unshare --pid --fork bash -c 'sleep 60 & w=$!; "$0" && kill -0 $w && kill $w' "$RUNNER_TEMP/threads"
       - name: The rules of certificates and of TLS 1.3, one by one
+        if: ${{ !cancelled() }}
         timeout-minutes: 15
         run: python3 tests/tools/tls_rules.py target/release/lychee
       - name: The machine code of the primitives stays inside its buffers
+        if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: python3 tests/tools/stub_bounds.py
       - name: What the interpreter checks, memory and secrets above all
+        if: ${{ !cancelled() }}
         timeout-minutes: 45
         run: sh tests/tools/interpreter.sh target/release/lychee
       - name: Random loops with and without the loop passes
+        if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: python3 tests/tools/fuzz_loops.py --seed 12 --cases 200
       - name: Damaged programs get diagnostics
+        if: ${{ !cancelled() }}
         timeout-minutes: 8
         run: python3 tests/tools/fuzz_check.py --seed 12 --files 1500
       - name: Random programs over shared lists, with and without borrowed references
+        if: ${{ !cancelled() }}
         timeout-minutes: 5
         run: python3 tests/tools/fuzz_refs.py --seed 12 --programs 60
       - name: WebAssembly programs give what native ones give
+        if: ${{ !cancelled() }}
         timeout-minutes: 15
         # The compiler in Lychee builds them and node runs them (docs/WASM.md). The browser part
         # uses the Chrome of the runner.
@@ -151,6 +170,7 @@ jobs:
           python3 tests/tools/fuzz_waits.py --seed 12 --programs 40
           python3 tests/tools/wasm_browser.py
       - name: Programs for the ESP32-C3 give what native ones give, in the simulator
+        if: ${{ !cancelled() }}
         timeout-minutes: 15
         run: |
           set -e
@@ -160,6 +180,7 @@ jobs:
           python3 tests/tools/fuzz_floats.py --seed 12 --programs 40 --chip
           python3 tests/tools/fuzz_refs.py --seed 12 --programs 30 --chip
       - name: The same for the ESP32-S3
+        if: ${{ !cancelled() }}
         timeout-minutes: 15
         env:
           CHIP_TARGET: esp32s3
@@ -171,6 +192,7 @@ jobs:
           python3 tests/tools/fuzz_floats.py --seed 12 --programs 40 --chip
           python3 tests/tools/fuzz_refs.py --seed 12 --programs 30 --chip
       - name: Check examples
+        if: ${{ !cancelled() }}
         run: |
           set -e
           for f in examples/*.lych docs/tokens/*.lych docs/trials/*/*.lych docs/bench/*.lych; do
@@ -178,10 +200,13 @@ jobs:
           done
           (cd examples/shop && ../../target/release/lychee test main.lych stock orders)
       - name: The programs, commands and links of the skill
+        if: ${{ !cancelled() }}
         run: python3 tests/tools/check_skill.py target/release/lychee
       - name: The programs, claims, sizes and links of the documents
+        if: ${{ !cancelled() }}
         run: python3 tests/tools/check_docs.py target/release/lychee
       - name: Project templates
+        if: ${{ !cancelled() }}
         run: |
           set -e
           lychee="$PWD/target/release/lychee"
@@ -193,6 +218,7 @@ jobs:
             cd - > /dev/null
           done
       - name: Run the examples
+        if: ${{ !cancelled() }}
         run: |
           set -e
           target/release/lychee run examples/hello.lych
@@ -201,6 +227,7 @@ jobs:
           target/release/lychee test examples/totals.lych
           (cd "$RUNNER_TEMP" && "$OLDPWD/target/release/lychee" run "$OLDPWD/examples/totals.lych")
       - name: HTTP server
+        if: ${{ !cancelled() }}
         run: |
           set -e
           target/release/lychee build examples/api.lych -o /tmp/api
@@ -211,10 +238,13 @@ jobs:
           curl -sf http://127.0.0.1:18090/tasks | grep -q '"from CI"'
           kill $!
       - name: Install script and upgrade, against a local fake release
+        if: ${{ !cancelled() }}
         run: sh tests/install/test_install.sh target/release/lychee
       - name: Windows output from Linux
+        if: ${{ !cancelled() }}
         run: target/release/lychee build --target windows examples/hello.lych -o /tmp/hello.exe
       - name: The compiler builds itself, and answers as recorded
+        if: ${{ !cancelled() }}
         run: |
           set -e
           python3 tests/tools/bootstrap.py
@@ -223,6 +253,7 @@ jobs:
             python3 tests/tools/$t.py --lyc target/release/lychee --other recorded
           done
       - name: Language server
+        if: ${{ !cancelled() }}
         run: |
           set -e
           python3 tests/lsp/test_lsp.py target/release/lychee
