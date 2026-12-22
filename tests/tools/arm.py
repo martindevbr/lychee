@@ -225,6 +225,7 @@ PLANTS = [
     ("moves in a circle lose a value", "compiler/arm_emit.lych", "{ e.from_val[j] = AR_S1 }", "{ e.from_val[j] = AR_S0 }"),
     ("the ninth argument is read one word away", "compiler/arm_func.lych", "from := e.frame + 8 * (k - 8)", "from := e.frame + 8 * (k - 7)"),
     ("freeing an object forgets the registers from the tenth on", "compiler/arm_func.lych", "for r in 0..17 {", "for r in 0..9 {"),
+    ("a trap that copies share is reached by a call", "compiler/arm_func.lych", "0x14000000, 4)", "0x94000000, 4)"),
     ("the return address is looked for one word off", "compiler/arm.lych", "depth := e.frame - 8", "depth := e.frame"),
     ("the overflow of the stack is reported from a wrong place", "std/os_linux_arm64.lych", "__arm_link = __ld(uc + 424)", "__arm_link = __ld(uc + 416)"),
     ("poll waits seconds for milliseconds", "std/os_linux_arm64.lych", "__st(at, ms / 1000)", "__st(at, ms)"),
@@ -268,7 +269,7 @@ def plant(parts):
         for name, args in (("loops", ["--cases", "30"]), ("floats", ["--programs", "15"]), ("refs", ["--programs", "8"])):
             if subprocess.run([sys.executable, os.path.join(tools, f"fuzz_{name}.py"), "--arm", "--seed", "12", *args], capture_output=True, env=env).returncode:
                 found.append(name)
-        some = [os.path.join(ROOT, "tests", f) for f in ("core.lych", "numbers.lych", "functions.lych", "hash.lych", "library.lych", "proc.lych", "process.lych", "modules.lych")]
+        some = [os.path.join(ROOT, "tests", f) for f in ("core.lych", "numbers.lych", "functions.lych", "hash.lych", "library.lych", "proc.lych", "process.lych", "modules.lych", "errors.lych")]
         if check_all(EDGES + TRACES + some, "", True, broken) or check_all([os.path.join(ROOT, "tests", "threads.lych")], "weak", True, broken):
             found.append("suites")
         if what == "nothing":

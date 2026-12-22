@@ -146,7 +146,8 @@ fn am_generate(p BkProg, listing bool) XmGen {
 	for k, at in g.call_at {
 		to := g.fn_off[g.call_to[k]]
 		w := am_word(out.code, at)
-		if w == 0x94000000 { xm_put(out.code, at, w | (((to - at) >> 2) & 0x3FFFFFF), 4) } else { am_put_address(out.code, at, AM_TEXT + at, AM_TEXT + to) }
+		// A call or a jump; else the two instructions of an address.
+		if w == 0x94000000 || w == 0x14000000 { xm_put(out.code, at, w | (((to - at) >> 2) & 0x3FFFFFF), 4) } else { am_put_address(out.code, at, AM_TEXT + at, AM_TEXT + to) }
 	}
 	if code_at >= 0 { am_put_address(out.code, code_at, AM_TEXT + code_at, AM_TEXT) }
 	if stop_at >= 0 {
