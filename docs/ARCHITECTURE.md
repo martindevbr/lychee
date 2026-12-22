@@ -83,7 +83,7 @@ Files that are long on purpose:
 | ast | 270 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | back | 120 | From the lowered program to the homes of its registers: the part of `generate` in src/x64.rs that comes before machine code |
 | borrow | 430 | Which references need no count of their own, a port of src/borrow.rs |
-| check | 5430 | Name resolution and type checking, a port of src/check.rs |
+| check | 5460 | Name resolution and type checking, a port of src/check.rs |
 | check_cases | 700 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 180 | Tests of the type checker written in Lychee |
 | crypto_code | 340 | Written by src/stubs/gen.py; do not edit |
@@ -94,7 +94,7 @@ Files that are long on purpose:
 | ir_tests | 300 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | lexer | 500 | Source text to tokens, following src/lexer.rs |
 | load | 620 | The loader, following src/main.rs: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with ... |
-| lower | 2270 | Typed tree to intermediate form, a port of src/lower.rs, function by function |
+| lower | 2290 | Typed tree to intermediate form, a port of src/lower.rs, function by function |
 | lyc | 460 | The Lychee compiler written in Lychee |
 | mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
@@ -110,7 +110,7 @@ Files that are long on purpose:
 | tast | 520 | The typed, lowered program that check.lych produces for the code generator, following what src/check.rs leaves in the Rust syntax tree after checking |
 | tests | 400 | Tests of the Lychee front end written in Lychee |
 | upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
-| x64 | 2150 | Intermediate form to x86-64 machine code, the same for Windows and Linux: a port of src/x64.rs |
+| x64 | 2160 | Intermediate form to x86-64 machine code, the same for Windows and Linux: a port of src/x64.rs |
 
 | `std/` | Lines | What it is |
 |---|---|---|
@@ -122,14 +122,14 @@ Files that are long on purpose:
 | fs | 120 | File access |
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
-| http | 1810 | Minimal blocking HTTP/1.1 server |
+| http | 1830 | Minimal blocking HTTP/1.1 server |
 | http_client | 550 | HTTP/1.1 client, loaded by import "std/http" |
 | json | 890 | JSON values, parsing and writing, and typed conversion |
 | linalg | 1120 | Vectors and matrices of floats |
 | math | 1090 | Floating point math in pure Lychee |
-| os_linux | 1380 | Operating system layer for Linux x86-64 |
-| os_windows | 1250 | Operating system layer for Windows |
-| prelude | 3820 | Lychee runtime and core library |
+| os_linux | 1390 | Operating system layer for Linux x86-64 |
+| os_windows | 1260 | Operating system layer for Windows |
+| prelude | 3910 | Lychee runtime and core library |
 | process | 50 | Other programs, started directly instead of through the shell |
 | regex | 860 | Regular expressions without backtracking blowup |
 | solve | 820 | Equations, integrals, differential equations and minima |

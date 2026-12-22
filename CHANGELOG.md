@@ -4,6 +4,9 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- Objects have a header of one word instead of two: a struct of three fields takes 32 bytes instead of 48. `pipeline` takes 13% less time (Rust now takes 0.88 of it, from 0.78), `words` 9% and `trees` 8%, and `pipeline` uses 142 MB instead of 172. Recursive functions start on a 32-byte boundary, so their speed no longer depends on where they land.
+- A failed `assert a && b` says which part failed, with its values, and texts that differ only in what cannot be seen are shown with escapes.
+- `http_serve(0, ...)` and `web_serve(0, ...)` take a free port, and `http_port()?` waits until the server answers and gives it: tests of servers need no random port and no retries.
 - `lychee spec` is 2,375 tokens instead of 3,150: it starts from what a model knows of Go and says where Lychee differs. Threads, packages and every module are printed on demand, also those without a section (`lychee spec time`). With equal prompts, a session costs 1.5 to 2 times one in Python ([measurements](docs/MEASUREMENTS.md#whole-sessions-of-a-model)).
 - `while x := maybe { }`, and Go's `for i, x := range xs`. New in the core: `lines`, `is_digits`, `is_digit`, `is_letter`, `is_space`. A function that always ends in `exit` counts as leaving a `catch` block. Clearer errors for an unfinished `${` and for a `for` with a step.
 - Windows: a program started by `lychee run` ends when `lychee` is stopped, instead of living on and holding its port.

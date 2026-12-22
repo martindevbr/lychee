@@ -183,6 +183,8 @@ Option (a) keeps the language simple for models. Its cost is a pause, so it shou
 
 ### 3.3 Value structs and stack allocation (P2, L)
 
+**Measured** (after 0.13): memory layout is what separated `pipeline` from Rust; the same Rust program with each struct in an `Rc` takes 252 ms, against 73 with plain structs and 96 for Lychee then. A header of one word closed about half of the gap. Structs stored inside lists would gain about 8 of the remaining 75 ms, for structs that no code ever changes, and cost the lead in `filter` and `sort`: designed in docs/BACKEND.md, not built.
+
 **In short:** today every struct lives in the heap, even a small `Point { x, y }`.
 
 **Underneath:** small structs that never escape could live in registers or on the stack and be copied instead of counted. This needs escape analysis and a second struct representation in the backend. The behavior a program sees must not change: today structs are references, so a value struct must not be changed through two names.
