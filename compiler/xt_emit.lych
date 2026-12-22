@@ -123,8 +123,11 @@ fn xt_copy(e RvEmit, d int, v int) {
 	}
 }
 
-// The first instruction makes the upper part of the frame, so that the return address and the
-// saved registers are near.
+// The first instruction makes the frame, or 128 bytes of a larger one, so that the return
+// address is near. The chip watches the last 128 bytes of the stack for writes: there is no
+// other sign that it is full, because writing below its memory does nothing. Every 128 bytes
+// that the stack grows are therefore written once: by the return address, and in a large
+// frame by stores that have no other purpose.
 fn xt_top(frame int) int {
 	return min(frame, 128)
 }
@@ -134,15 +137,22 @@ fn xt_prologue(e RvEmit) {
 	top := xt_top(e.frame)
 	xe_addi(e.out, 1, 1, -top)
 	xe_mem(e.out, XE_S32I, 0, 1, top - 4)
-	for k, r in rv_saved_list(e.al) { xe_mem(e.out, XE_S32I, r, 1, top - 8 - 4 * k) }
-	if e.frame > top { xt_addi(e, 1, 1, top - e.frame) }
+	if e.frame > top {
+		xt_addi(e, 1, 1, top - e.frame)
+		at := e.frame - 4 - 128
+		while at >= 0 {
+			xt_store_frame(e, XT_A0, at)
+			at -= 128
+		}
+	}
+	for k, r in rv_saved_list(e.al) { xt_store_frame(e, r, e.frame - 8 - 4 * k) }
 }
 
 fn xt_epilogue(e RvEmit) {
 	if e.frame != 0 {
 		top := xt_top(e.frame)
+		for k, r in rv_saved_list(e.al) { xt_load_frame(e, r, e.frame - 8 - 4 * k) }
 		if e.frame > top { xt_addi(e, 1, 1, e.frame - top) }
-		for k, r in rv_saved_list(e.al) { xe_mem(e.out, XE_L32I, r, 1, top - 8 - 4 * k) }
 		xe_mem(e.out, XE_L32I, 0, 1, top - 4)
 		xt_addi(e, 1, 1, top)
 	}

@@ -6,6 +6,9 @@
 import "rv_stubs.lych"
 import "xt_emit.lych"
 
+// The RAM for data, from its first address on the stack.
+const XT_RAM = 0x3FC88000
+
 fn xs_sr_set(s RvStub, sr int, reg int) {
 	ru_raw(s, 0x130000 | (sr << 8) | ((reg & 15) << 4))
 }
@@ -40,6 +43,14 @@ fn xs_start(board [][]int, entry int, stop int, types int) RvStub {
 	ru_address(s, 1, RA_STACK_END)
 	ru_address(s, 4, RA_EXCEPTION)
 	xs_sr_set(s, XE_VECBASE, 4)
+	// Writes to the last 128 bytes of the stack, 64 for each of the two watches.
+	ru_li(s, 4, XT_RAM)
+	xs_sr_set(s, XE_DBREAKA, 4)
+	ru_imm(s, RV_ADDI, 4, 4, 64)
+	xs_sr_set(s, XE_DBREAKA + 1, 4)
+	ru_li(s, 4, 1 << 31)
+	xs_sr_set(s, XE_DBREAKC, 4)
+	xs_sr_set(s, XE_DBREAKC + 1, 4)
 	ru_raw(s, XE_RSYNC)
 	// [address, value], [address, bits to clear, bits to set], and [address, bits] with what
 	// follows only when one of the bits is set
@@ -91,11 +102,21 @@ fn xs_halt(s RvStub) {
 // The processor comes here on an exception, also on `syscall`, the end of a trap. Nothing goes
 // on after the report, so the stack for it is the end of the heap.
 fn xs_exception(report int) RvStub {
+	return xs_report(report, XE_EXCCAUSE, XE_EPC1)
+}
+
+// It comes here when the program writes to a watched address: the end of the stack.
+fn xs_watch(report int) RvStub {
+	return xs_report(report, 0, XE_EPC6)
+}
+
+// `cause` is the register of the cause, or 0 for a full stack.
+fn xs_report(report int, cause int, epc int) RvStub {
 	s := ru_new(0)
-	xs_sr_get(s, 2, XE_EXCCAUSE)
+	if cause != 0 { xs_sr_get(s, 2, cause) } else { ru_li(s, 2, 64) }
 	xs_sr_get(s, 3, XE_EXCVADDR)
 	xs_mov(s, 4, 1)
-	xs_sr_get(s, 5, XE_EPC1)
+	xs_sr_get(s, 5, epc)
 	xs_mov(s, 6, XT_A0)
 	ru_address(s, 1, RA_HEAP_END)
 	ru_li(s, 7, 0)

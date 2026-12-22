@@ -468,7 +468,7 @@ fn rs_sigs(p BkProg, r RrProg) []RvSig {
 				for k, v in ir.params {
 					cls := RW_WIDE
 					if !f.open { cls = rw_of(f.params[k]) }
-					if !f.open && !read[v] { cls = RW_NONE }
+					if !f.open && !f.pinned && !read[v] { cls = RW_NONE }
 					append(sig.params, cls)
 				}
 				if gives { sig.val = rw_of(f.ret) }
