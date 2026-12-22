@@ -1,0 +1,76 @@
+// Part of std/time: sums, differences and weeks of dates.
+
+// A year of the ISO calendar and its week, 1 to 53. The first days of January can belong to
+// the last week of the year before.
+struct IsoWeek {
+	year int
+	week int
+}
+
+// The day at midnight, with its weekday. Values out of range carry over, as in date_to_unix:
+// date_new(2026, 14, 1) is February 1 of 2027.
+fn date_new(year int, month int, day int) Date {
+	return date_from_unix(date_to_unix(Date{year: year, month: month, day: day}))
+}
+
+// 0 for Sunday up to 6 for Saturday, from the date alone.
+fn weekday_of(year int, month int, day int) int {
+	return __time_mod(__time_days(Date{year: year, month: month, day: day}) + 4, 7)
+}
+
+// Days since 1970-01-01, without the time of day.
+fn __time_days(d Date) int {
+	return __time_div(date_to_unix(Date{year: d.year, month: d.month, day: d.day}), 86400)
+}
+
+fn date_add_seconds(d Date, n int) Date {
+	return date_from_unix(date_to_unix(d) + n)
+}
+
+// The same time of day n days later, or earlier for n below 0.
+fn date_add_days(d Date, n int) Date {
+	return date_add_seconds(d, n * 86400)
+}
+
+// The same day n months later, or the last day of a shorter month: January 31 and one month
+// is February 28 or 29. A year is 12 months.
+fn date_add_months(d Date, n int) Date {
+	m := d.year * 12 + d.month - 1 + n
+	year := __time_div(m, 12)
+	month := __time_mod(m, 12) + 1
+	day := min(d.day, days_in_month(year, month))
+	return date_from_unix(date_to_unix(Date{year: year, month: month, day: day, hour: d.hour, minute: d.minute, second: d.second}))
+}
+
+// Calendar days from a to b, without looking at the time of day; below 0 when b is earlier.
+fn days_between(a Date, b Date) int {
+	return __time_days(b) - __time_days(a)
+}
+
+// Whole months from a to b: the largest n for which date_add_months(a, n) is not after b.
+// For b before a, minus those from b to a. An age in years is months_between(birth, day) / 12.
+fn months_between(a Date, b Date) int {
+	if date_to_unix(b) < date_to_unix(a) { return -months_between(b, a) }
+	n := (b.year - a.year) * 12 + b.month - a.month
+	if date_to_unix(date_add_months(a, n)) > date_to_unix(b) { n -= 1 }
+	return n
+}
+
+// 1 for January 1.
+fn day_of_year(d Date) int {
+	return days_between(Date{year: d.year, month: 1, day: 1}, d) + 1
+}
+
+// The week by ISO 8601: it starts on Monday, and week 1 has the first Thursday of the year.
+fn iso_week(d Date) IsoWeek {
+	days := __time_days(d)
+	thursday := date_from_unix((days - __time_mod(days + 3, 7) + 3) * 86400)
+	return IsoWeek{year: thursday.year, week: (day_of_year(thursday) - 1) / 7 + 1}
+}
+
+// The day of an ISO week; weekday is 0 for Sunday, which ends the week, up to 6 for Saturday.
+fn date_of_week(year int, week int, weekday int) Date {
+	first := __time_days(Date{year: year, month: 1, day: 4})
+	monday := first - __time_mod(first + 3, 7) + (week - 1) * 7
+	return date_from_unix((monday + __time_mod(weekday - 1, 7)) * 86400)
+}

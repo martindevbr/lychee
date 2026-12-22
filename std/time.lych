@@ -1,4 +1,18 @@
-// Calendar dates in UTC, proleptic Gregorian calendar. import "std/time"
+// Dates and time zones, proleptic Gregorian calendar. import "std/time"
+//
+//	z := zone_load("America/Sao_Paulo")?
+//	d := zone_date(z, unix_time())                 a Date: the clock and calendar there
+//	t := zone_unix(z, date_add_days(d, 1))         the same time of day tomorrow
+//	println(iso_text(t, z), date_format(d, "%d/%m/%Y"))
+//
+// A moment is an int, seconds since 1970-01-01 00:00:00 UTC, the same everywhere. A Date is
+// what a calendar and a clock show, and carries no zone: date_from_unix and date_to_unix are
+// for UTC, zone_date and zone_unix for a Zone. Seconds add to an int as a duration.
+
+import "std/time_dates"
+import "std/time_text"
+import "std/time_zone"
+import "std/time_zone_data"
 
 // A moment broken into calendar fields. month is 1..12, day is 1..31,
 // weekday is 0 for Sunday up to 6 for Saturday.

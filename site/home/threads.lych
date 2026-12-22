@@ -1,0 +1,28 @@
+struct Part { from int  step int  out chan int }
+
+fn count(p Part) {
+	n := 0
+	i := p.from
+	while i < 1500000 {
+		d := 3
+		while d * d <= i && i % d != 0 { d += 2 }
+		if d * d > i { n += 1 }
+		i += p.step
+	}
+	send(p.out, n)
+}
+
+fn main() ! {
+	for threads in [1, 2, 4] {
+		start := time_ms()
+		out := make(chan int)
+		for t in 0..threads {
+			part := Part{from: 3 + 2 * t, step: 2 * threads, out: out}
+			spawn(count, part)
+		}
+		primes := 1
+		for t in 0..threads { primes += recv(out)? }
+		ms := time_ms() - start
+		println("threads: ${threads}  primes: ${primes}  ms: ${ms}")
+	}
+}

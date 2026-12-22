@@ -35,7 +35,7 @@ Where Lychee stands against other languages, updated at each version. This table
 | **Numbers** | | | | |
 | Largest error of the math functions, in units of the last place | 0.5 to 0.9; 1.3 for `atan2`, 2.0 for `sinh` and `tanh` | 0.5 to 1 (C library) | 0.5 to 1 | level; it was up to 4, and wrong on large arguments |
 | Random expressions and programs giving the result of a Python model | 400,000 of 400,000 | | not measured | after the fixes listed under [Numbers and algorithms](measurements/numbers.md) |
-| Ten math and logic problems, tokens of the solutions | 5,554 | 4,739 | not written | 17% more than Python, **goal not met** |
+| Ten math and logic problems, tokens of the solutions | 5,243 | 4,719 | not written | 11% more than Python, **goal not met** |
 | The same ten problems, run time | 0.22 s | 2.7 s | not written | 12 times faster than Python |
 | **Network** | | | | |
 | HTTP GET on a kept local connection | 60 us | 290 us | 53 us | 1.1 times the Rust time, 5 times faster than Python |
@@ -137,5 +137,6 @@ Each part is a file of `docs/measurements/`; open only the one you need.
 | [HTTP client](measurements/http-client.md) | A local server (docs/bench/http_server.lych) answers each GET with 1 KB. |
 | [HTTPS and cryptography](measurements/crypto.md) | Ryzen 5 5600GT, 21 December 2026, while other programs used half of the machine or more, so rounds differ by up to a factor of 1.7 and only the direction is certain. |
 | [Numbers and algorithms](measurements/numbers.md) | After 0.11 the numbers and the algorithms of the library were checked against Python and measured. |
+| [Big integers, fractions, decimals and time zones](measurements/exact-numbers.md) | std/big, std/decimal and std/time against Python: differences found, speed, tokens. |
 | [Linear algebra and solvers](measurements/linalg.md) | Without the machine code (as on a processor without FMA) `matmul` of 1000 rows takes 228 ms and `solve` 116 ms. |
 | [Database](measurements/database.md) | With a million keys (one run each, WAL for SQLite) |

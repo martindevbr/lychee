@@ -1,0 +1,103 @@
+// Part of std/time: time zones, and the calendar of a zone.
+
+// The offsets of a place from UTC over time. offs[k] is in force, in seconds east of UTC, from
+// times[k - 1] (seconds since 1970) until times[k]; offs[0] before all of them. A zone_load
+// gives one, and zone_rule, zone_parse and zone_fixed.
+struct Zone {
+	name str
+	times []int
+	offs []int
+}
+
+// The tables end with this year. Later ones repeat the rules of the last: they depend only on
+// the weekday of January 1 and on leap years, which come back every 28 years from 2102 on.
+const __ZONE_LAST = 2137
+
+// The zone of a constant offset in seconds east of UTC: zone_fixed(-10800) for -03:00.
+// zone_fixed(0) is UTC.
+fn zone_fixed(seconds int) Zone {
+	name := "UTC"
+	if seconds != 0 { name = __zone_sign(seconds, ":") }
+	return Zone{name: name, offs: [seconds]}
+}
+
+// A whole number of 28-year steps, in seconds, that brings t among the years of the table.
+fn __zone_shift(t int) int {
+	// 2130-01-01, where the table still has seven years.
+	if t < 5049129600 { return 0 }
+	d := date_from_unix(t)
+	y := d.year
+	// 400 years are whole weeks, so any year has one like it in 2102 to 2129.
+	start := weekday_of(y, 1, 1)
+	for k in 2102..2130 {
+		if is_leap_year(k) == is_leap_year(y) && weekday_of(k, 1, 1) == start {
+			return date_to_unix(Date{year: y, month: 1, day: 1}) - date_to_unix(Date{year: k, month: 1, day: 1})
+		}
+	}
+	return 0
+}
+
+// The offset from UTC at the time t, in seconds, positive to the east: -10800 for -03:00.
+fn zone_offset(z Zone, t int) int {
+	if len(z.times) == 0 { return z.offs[0] }
+	return z.offs[bisect(z.times, t - __zone_shift(t) + 1)]
+}
+
+// The date and time of day in the zone at t, seconds since 1970.
+fn zone_date(z Zone, t int) Date {
+	return date_from_unix(t + zone_offset(z, t))
+}
+
+// The seconds since 1970 when clocks in the zone show d. An hour that clocks go through twice
+// gives the first time; one that they skip is read with the offset before the change, so
+// 02:30 of such a night becomes 03:30.
+fn zone_unix(z Zone, d Date) int {
+	found := zone_times(z, d)
+	if len(found) > 0 { return found[0] }
+	local := date_to_unix(d)
+	shift := __zone_shift(local)
+	at := local - shift
+	k := bisect(z.times, at - 93600)
+	while z.times[k] + z.offs[k + 1] <= at { k += 1 }
+	return local - z.offs[k]
+}
+
+// Every time when clocks in the zone show d: one, two when they are set back over it, none
+// when they skip it.
+fn zone_times(z Zone, d Date) []int {
+	local := date_to_unix(d)
+	shift := __zone_shift(local)
+	at := local - shift
+	out := make([]int, 0)
+	// No offset is as large as 26 hours.
+	k := bisect(z.times, at - 93600)
+	while true {
+		t := at - z.offs[k]
+		if (k == 0 || t >= z.times[k - 1]) && (k == len(z.times) || t < z.times[k]) { append(out, t + shift) }
+		if k == len(z.times) || z.times[k] > at + 93600 { break }
+		k += 1
+	}
+	return out
+}
+
+// "-03:00" for -10800, with seconds only when there are some.
+fn __zone_sign(off int, colon str) str {
+	sign := "+"
+	if off < 0 { sign = "-" }
+	a := abs(off)
+	s := "${sign}${__time_pad(a / 3600, 2)}${colon}${__time_pad(a / 60 % 60, 2)}"
+	if a % 60 != 0 { s += "${colon}${__time_pad(a % 60, 2)}" }
+	return s
+}
+
+// Adds a change, unless the offset stays the same; one at the time of the last takes its place.
+fn __zone_push(z Zone, t int, off int) {
+	n := len(z.times)
+	if n > 0 && z.times[n - 1] == t {
+		remove(z.times, n - 1)
+		remove(z.offs, n)
+	}
+	if z.offs[len(z.offs) - 1] == off { return }
+	append(z.times, t)
+	append(z.offs, off)
+}
