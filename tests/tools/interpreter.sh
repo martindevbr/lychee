@@ -55,12 +55,19 @@ python3 tests/tools/tls_check.py --check --cases 100 --seed 12
 step "secrets decide no branch and no address"
 python3 tests/tools/constant_time.py "$lychee"
 
+# What a program prints and how it ends, whichever way that is, with a variable set or without.
+ended() {
+	code=0
+	(cd "$work" && env ${2:+"$2"} timeout -s KILL 60 "$lychee" run "$root/$1" < /dev/null 2>&1) || code=$?
+	echo "exit $code"
+}
+
 step "the examples of the playground"
 for f in site/examples/*.lych; do
 	case "$f" in *mistakes*) continue ;; esac
 	echo "$f"
-	native="$(cd "$work" && timeout -s KILL 60 "$lychee" run "$root/$f" < /dev/null 2>&1; echo "exit $?")"
-	interp="$(cd "$work" && LYCHEE_INTERP=1 timeout -s KILL 60 "$lychee" run "$root/$f" < /dev/null 2>&1; echo "exit $?")"
+	native="$(ended "$f")"
+	interp="$(ended "$f" LYCHEE_INTERP=1)"
 	if [ "$native" != "$interp" ]; then
 		echo "$f: the interpreter and the native program differ"
 		printf '%s\n--- interpreter\n%s\n' "$native" "$interp"
