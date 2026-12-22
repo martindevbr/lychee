@@ -1,21 +1,30 @@
-"""Writes src/stubs/crypto.rs, for the compiler in Rust, and compiler/crypto_code.lych, for the
-one in Lychee: the machine code of the primitives of std/crypto and std/linalg.
+"""Writes compiler/crypto_code.lych, and src/stubs/crypto.rs while there is a compiler in Rust:
+the machine code of the primitives of std/crypto and std/linalg.
 
-    python src/stubs/gen.py        (needs rustc for x86-64, used only as an assembler)
+    python tools/gen_stubs.py             write them
+    python tools/gen_stubs.py --check     only say whether the code written there is this one
+    options: --cc COMMAND   another assembler than the clang of the PATH or, on Windows without
+                            one, of the WSL distribution named by LYCHEE_WSL_DISTRO (default:
+                            parrot). gcc works, but writes a few instructions in other bytes
 
-The assembly is below, in Intel syntax. It is built into a small program that prints the
-bytes between two labels of each routine, so the compiler needs no assembler. The code is
+Only this script needs an assembler, and only when the machine code changes. The
+assembly is below, in Intel syntax. The bytes between two labels of each routine are read from
+the object file, so the compiler needs no assembler. The code is
 position independent and carries its constants after the final `ret`.
 
 Convention of Lychee calls: arguments in rcx, rdx, r8, r9, result in rax; rbx, rsi, rdi, rbp
 and r12 to r15 are kept. Generated code holds no value in an xmm register across a call.
 """
+import argparse
+import os
 import pathlib
+import re
+import shutil
+import struct
 import subprocess
 import sys
-import tempfile
 
-HERE = pathlib.Path(__file__).parent
+ROOT = pathlib.Path(__file__).resolve().parent.parent
 S = {}
 DOC = {}
 
@@ -992,41 +1001,101 @@ routine("rot", "(x, y, n, cs): the pair x[i], y[i] becomes c x - s y, s x + c y,
 """)
 
 
+def assemblers(given):
+    """Commands that assemble, in the order they are tried."""
+    if given:
+        yield given.split()
+        return
+    if shutil.which("clang"):
+        yield ["clang"]
+    if sys.platform == "win32" and shutil.which("wsl.exe"):
+        yield ["wsl.exe", "-d", os.environ.get("LYCHEE_WSL_DISTRO", "parrot"), "--exec", "clang"]
+
+
+def assemble(cc, text):
+    """The object file (ELF) of an assembly text."""
+    # Read from standard input and written to the directory it runs in: no path has to mean the
+    # same to a program of Windows and to one of WSL.
+    args = ["-c", "-x", "assembler", "-", "-o", "stubs.o"]
+    if "clang" in pathlib.PurePath(cc[-1]).name:
+        args = ["--target=x86_64-unknown-linux-gnu"] + args
+    made = ROOT / "target" / "stubs.o"
+    made.unlink(missing_ok=True)
+    r = subprocess.run(cc + args, input=text.encode(), cwd=made.parent, capture_output=True)
+    if r.returncode != 0 or not made.exists():
+        return None, r.stderr.decode("utf-8", "replace")
+    obj = made.read_bytes()
+    made.unlink()
+    return obj, ""
+
+
+def symbols(obj):
+    """The code of the object and the place in it of every global label."""
+    if obj[:5] != b"\x7fELF\x02":
+        sys.exit("the assembler does not write ELF files of 64 bits: give one for Linux with --cc")
+    at, size, count = struct.unpack_from("<Q", obj, 0x28)[0], *struct.unpack_from("<HH", obj, 0x3A)
+    # Of each section: name, kind, flags, address, offset, size, link.
+    parts = [struct.unpack_from("<IIQQQQI", obj, at + k * size) for k in range(count)]
+    names = {}
+    text = next(k for k, p in enumerate(parts) if p[1] == 1 and p[2] & 4 and p[5] > 0)
+    if any(p[1] in (4, 9) and struct.unpack_from("<I", obj, at + k * size + 44)[0] == text for k, p in enumerate(parts)):
+        sys.exit("the assembler left addresses in the code for a linker")
+    for p in parts:
+        if p[1] != 2:
+            continue
+        strings = parts[p[6]][4]
+        for k in range(p[4], p[4] + p[5], 24):
+            name, _, _, _, value, _ = struct.unpack_from("<IBBHQQ", obj, k)
+            names[obj[strings + name : obj.index(b"\0", strings + name)].decode()] = value
+    return obj[parts[text][4] : parts[text][4] + parts[text][5]], names
+
+
+def written():
+    """The code in compiler/crypto_code.lych, by routine."""
+    text = (ROOT / "compiler/crypto_code.lych").read_text(encoding="utf-8")
+    return {n.lower(): h.replace("\n", "") for n, h in re.findall(r'^const XC_(\w+) = "([0-9a-f\n]+)"', text, re.M)}
+
+
 def main():
-    asm = [".text"]
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--cc")
+    a = ap.parse_args()
+    asm = [".intel_syntax noprefix", ".text"]
     for n, t in S.items():
         # Labels 90 and up are data; the assembler reads 0f and 1b as binary digits otherwise.
         asm += [f".globl s_{n}", f".globl e_{n}", f"s_{n}:", t, f"e_{n}:", "nop"]
-    decl = "".join(f"fn s_{n}(); fn e_{n}();" for n in S)
-    dump = "".join(f'd("{n}", s_{n} as *const u8, e_{n} as *const u8);' for n in S)
-    # {{ }} are not used in the text, so it can be a plain string for global_asm.
-    prog = f'''core::arch::global_asm!(r#"{nl.join(asm)}"#);
-extern "C" {{ {decl} }}
-unsafe fn d(n: &str, s: *const u8, e: *const u8) {{
-    let b = std::slice::from_raw_parts(s, e as usize - s as usize);
-    println!("{{}} {{}}", n, b.iter().map(|x| format!("{{:02x}}", x)).collect::<String>());
-}}
-fn main() {{ unsafe {{ {dump} }} }}
-'''
-    with tempfile.TemporaryDirectory() as t:
-        t = pathlib.Path(t)
-        (t / "a.rs").write_text(prog, encoding="utf-8")
-        exe = t / ("a.exe" if sys.platform == "win32" else "a")
-        subprocess.run(["rustc", "-O", str(t / "a.rs"), "-o", str(exe)], check=True)
-        out = subprocess.run([str(exe)], capture_output=True, text=True, check=True).stdout
-    r = ["//! Written by src/stubs/gen.py; do not edit. Machine code of the crypto and linear algebra primitives, in hex.\n"]
+    (ROOT / "target").mkdir(exist_ok=True)
+    obj, why = None, "there is no clang here; name an assembler with --cc"
+    for cc in assemblers(a.cc):
+        obj, why = assemble(cc, nl.join(asm) + nl)
+        if obj:
+            print("assembled by", " ".join(cc))
+            break
+    if not obj:
+        sys.exit(why)
+    code, at = symbols(obj)
+    out = {n: code[at["s_" + n] : at["e_" + n]].hex() for n in S}
+    before = written()
+    changed = [n for n in {**before, **out} if before.get(n) != out.get(n)]
+    print("%d routines, %d bytes; %s" % (len(out), sum(map(len, out.values())) // 2, "different from compiler/crypto_code.lych: " + ", ".join(changed) if changed else "the same as in compiler/crypto_code.lych"))
+    if a.check or not changed:
+        return 1 if changed else 0
+    note = "Written by tools/gen_stubs.py; do not edit. Machine code of the crypto and linear algebra primitives, in hex."
+    r = [f"//! {note}\n"]
     # A Lychee const is one literal, which may span lines; `xm_hex` skips the line breaks.
-    ly = ["// Written by src/stubs/gen.py; do not edit. Machine code of the crypto and linear algebra primitives, in hex."]
-    for line in out.splitlines():
-        n, h = line.split()
+    ly = [f"// {note}"]
+    for n, h in out.items():
         r.append(f"/// {DOC[n]}")
         r.append(f"pub const {n.upper()}: &str = concat!(")
         r += [f'    "{h[i:i + 128]}",' for i in range(0, len(h), 128)]
         r.append(");\n")
         ly += ["", f"// {DOC[n]}", f'const XC_{n.upper()} = "' + "\n".join(h[i:i + 128] for i in range(0, len(h), 128)) + '"']
-        print(n, len(h) // 2, "bytes")
-    (HERE / "crypto.rs").write_text("\n".join(r), encoding="utf-8", newline="\n")
-    (HERE.parent.parent / "compiler" / "crypto_code.lych").write_text("\n".join(ly) + "\n", encoding="utf-8", newline="\n")
+    (ROOT / "compiler/crypto_code.lych").write_text("\n".join(ly) + "\n", encoding="utf-8", newline="\n")
+    if (ROOT / "src/stubs").is_dir():
+        (ROOT / "src/stubs/crypto.rs").write_text("\n".join(r), encoding="utf-8", newline="\n")
+    return 0
 
 
-main()
+if __name__ == "__main__":
+    sys.exit(main())

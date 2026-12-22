@@ -1,4 +1,4 @@
-"""The machine code routines of src/stubs touch nothing outside the memory they are given.
+"""The machine code routines of compiler/crypto_code.lych touch nothing outside the memory they are given.
 
     python tests/tools/stub_bounds.py
 
@@ -15,7 +15,7 @@ import struct
 import subprocess
 import sys
 
-SRC = (pathlib.Path(__file__).parents[2] / "src" / "stubs" / "crypto.rs").read_text(encoding="utf-8")
+SRC = (pathlib.Path(__file__).parents[2] / "compiler" / "crypto_code.lych").read_text(encoding="utf-8")
 PAGE = 4096
 WINDOWS = sys.platform == "win32"
 # As in diff_stubs.py: loads the arguments and the kept registers from a block and calls. Linux
@@ -28,8 +28,7 @@ CALLER = bytes.fromhex(
 
 
 def code_of(name):
-    body = re.search(r"pub const %s: &str = concat!\((.*?)\);" % name.upper(), SRC, re.S).group(1)
-    return bytes.fromhex("".join(re.findall(r'"([0-9a-f]*)"', body)))
+    return bytes.fromhex(re.search(r'^const XC_%s = "([0-9a-f\n]+)"' % name.upper(), SRC, re.M).group(1))
 
 
 if WINDOWS:

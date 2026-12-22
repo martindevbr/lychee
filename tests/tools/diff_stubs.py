@@ -1,4 +1,4 @@
-"""Differential test of the number routines in src/stubs/crypto.rs against Python ints.
+"""Differential test of the number routines in compiler/crypto_code.lych against Python ints.
 
     python tests/tools/diff_stubs.py [--seed N] [--cases N]        (Windows, x86-64)
 
@@ -19,12 +19,11 @@ from diff_crypto import CURVES, P25519, x25519
 
 M64 = (1 << 64) - 1
 GUARD = 0x5AA5C33C5AA5C33C
-SRC = (pathlib.Path(__file__).parents[2] / "src" / "stubs" / "crypto.rs").read_text(encoding="utf-8")
+SRC = (pathlib.Path(__file__).parents[2] / "compiler" / "crypto_code.lych").read_text(encoding="utf-8")
 
 
 def code_of(name):
-    body = re.search(r"pub const %s: &str = concat!\((.*?)\);" % name.upper(), SRC, re.S).group(1)
-    return bytes.fromhex("".join(re.findall(r'"([0-9a-f]*)"', body)))
+    return bytes.fromhex(re.search(r'^const XC_%s = "([0-9a-f\n]+)"' % name.upper(), SRC, re.M).group(1))
 
 
 # f(regs): regs = [address, 4 arguments, 8 values for rbx rsi rdi rbp r12-r15]; calls the
