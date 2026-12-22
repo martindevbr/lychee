@@ -32,6 +32,8 @@ struct Entry {
 	// 0 when it waits for nothing.
 	want ?Lease
 	why ?str
+	// Seconds of work that it has left, and more when some of it is not known.
+	left ?int
 	since int
 }
 
@@ -83,6 +85,17 @@ fn entries(s Sys, home str, mine Entry) []Entry {
 	return out
 }
 
+fn _short(a Entry, b Entry) bool {
+	return (a.left or 0) * 4 < (b.left or 0)
+}
+
+// Who has the processors and the memory, for a run that waits.
+fn holders(others []Entry) str {
+	busy := filter(others, e => len(e.leases) > 0)
+	sort_by(busy, e => -_load(e))
+	return join(map(busy[..min(len(busy), 4)], e => "run ${e.run} (${e.system}, ${len(e.leases)} tasks, some ${(e.left or 0) / 60 + 1} min of work left)"), ", ")
+}
+
 fn _mem(e Entry) int {
 	return sum(map(e.leases, l => l.mem))
 }
@@ -110,6 +123,10 @@ fn refusal(mine Entry, others []Entry, need Lease, free int, cpus int, now int) 
 	for e in others {
 		want := e.want or Lease{}
 		if e.since == 0 { continue }
+		// A run of a few tasks goes before one of many, which goes on when the short one has what it
+		// needs.
+		if _short(mine, e) { continue }
+		if _short(e, mine) { return "run ${e.run} is short and goes first" }
 		older := e.since < mine.since || mine.since == 0
 		// Whoever has more running lets the others go first.
 		if _load(mine) > 0 && _load(e) + want.load <= _load(mine) { return "the turn of run ${e.run}" }

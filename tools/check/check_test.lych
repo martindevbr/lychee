@@ -89,6 +89,18 @@ test "runs take turns, and who waits long is not passed" {
 	assert refusal(me, [other], lease(500, 1), 14000, 10, 200) == "memory kept for run 2"
 }
 
+test "a run of a few tasks goes before one of many" {
+	long := entry("1", "linux", [lease(100, 1)], none, 0)
+	long.left = 900
+	short := entry("2", "linux", [], lease(100, 1), 90)
+	short.left = 20
+	assert refusal(long, [short], lease(100, 1), 14000, 10, 100) == "run 2 is short and goes first"
+	long.leases = []
+	long.since = 1
+	long.want = lease(9000, 1)
+	assert refusal(short, [long], lease(2000, 1), 14000, 10, 100) == ""
+}
+
 test "how a program ended" {
 	t := Task{name: "t", must: ["0 failed"], never: ["leaked"]}
 	assert verdict(t, [], 0, "3 passed, 0 failed", 0) == ""

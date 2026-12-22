@@ -113,6 +113,12 @@ fn need_of(t Task, p Past) Lease {
 	return Lease{task: t.name, mem: p.mem + p.mem / 4 + 50, load: max(p.load, 10)}
 }
 
+// What is not known counts as a minute.
+fn seconds_of(p Past) int {
+	if p.ms == 0 { return 60 }
+	return p.ms / 1000 + 1
+}
+
 // Why a program that ended did so: "" for a success, "killed: ..." or what is wrong.
 fn verdict(t Task, killed []str, code int, text str, ooms int) str {
 	if code == 0 {
@@ -198,6 +204,7 @@ fn _admit(d Side, waiting []Task, alone map[str]bool, number int) int {
 	s := d.s
 	count := [number]
 	with_lock(d.home, () => {
+		d.entry.left = sum(map(waiting, t => seconds_of(d.past[t.name] or Past{}))) + sum(map(d.live, l => seconds_of(d.past[l.task.name] or Past{})))
 		_beat(d)
 		others := entries(d.s, d.home, d.entry)
 		k := 0
@@ -220,7 +227,10 @@ fn _admit(d Side, waiting []Task, alone map[str]bool, number int) int {
 				continue
 			}
 			tries += 1
-			if tries == 1 { d.entry.why = why }
+			if tries == 1 {
+				d.entry.why = why
+				if len(d.live) == 0 { d.entry.why = "${why}; ${holders(others)}" }
+			}
 			if d.entry.since == 0 {
 				d.entry.since = unix_time()
 				d.entry.want = need
