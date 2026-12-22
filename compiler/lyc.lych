@@ -20,6 +20,7 @@ import "doc.lych"
 import "elf.lych"
 import "arm.lych"
 import "lyc_chip.lych"
+import "lyc_run.lych"
 import "lyc_test.lych"
 import "lyc_wasm.lych"
 import "fixes.lych"
@@ -124,13 +125,15 @@ struct LycJob {
 	many bool
 	// for `test`
 	tests ?ToOptions
+	// what the files of one command share
+	kept map[str]LdParse
 }
 
 // Loads and checks a program and gathers what the back end needs to know about it. Reports
 // its errors on standard error and returns none when it has any.
 fn lyc_front(path str, job LycJob, clock LycClock) ?LwCx {
 	mode := job.mode
-	r := px_load(path, mode, lyc_std())
+	r := px_load_kept(path, mode, lyc_std(), job.kept)
 	lyc_step(clock, "load")
 	diags := r.diags
 	if len(diags) == 0 {
@@ -142,16 +145,17 @@ fn lyc_front(path str, job LycJob, clock LycClock) ?LwCx {
 				return none
 			}
 		}
+		r.prog.errors_only = lyc_std() == "" && ld_errors_only(r.prog, mode)
 		out := px_check(r.prog)
 		lyc_step(clock, "check")
 		diags = out.diags
-		if mode & LD_PACKAGE == 0 && ld_needs_package(path, r.prog, diags) { return lyc_front(path, LycJob{mode: mode + LD_PACKAGE, json: job.json, many: job.many, tests: job.tests}, clock) }
+		if mode & LD_PACKAGE == 0 && ld_needs_package(path, r.prog, diags) { return lyc_front(path, LycJob{mode: mode + LD_PACKAGE, json: job.json, many: job.many, tests: job.tests, kept: job.kept}, clock) }
 		if len(diags) == 0 {
 			if o := job.tests {
 				if o.coverage { to_cover(r.prog, out.prog) }
 			}
-			// A check for Windows has nothing left to find.
-			if mode == LD_CHECK || mode == LD_CHECK + LD_PACKAGE { return LwCx{prog: out.prog, index: make(map[str]int), tids: make(map[str]int), statics: lw_statics()} }
+			// A check has nothing left to find, unless something may be missing on the target.
+			if r.prog.errors_only || mode == LD_CHECK || mode == LD_CHECK + LD_PACKAGE { return LwCx{prog: out.prog, index: make(map[str]int), tids: make(map[str]int), statics: lw_statics()} }
 			cx := lw_new(out.prog)
 			if mode & LD_LINUX != 0 { diags = lyc_linux_diags(cx) }
 			if mode & (LD_WASM + LD_CHIP) != 0 { diags = tg_missing(cx, tg_of(mode)) }
@@ -300,6 +304,7 @@ fn lyc_form(what str, path str, mode int) bool {
 	return false
 }
 
+<<<<<<< HEAD
 // ---- running ----
 
 // Path of a Windows file as the Linux side of WSL sees it: C:\x\y becomes /mnt/c/x/y.
@@ -375,6 +380,8 @@ fn lyc_run_exe(bytes []byte, args []str, linux bool, vars map[str]str, stable st
 	return code
 }
 
+=======
+>>>>>>> 9753ab1
 // ---- the command line ----
 
 struct LycArgs {
@@ -516,8 +523,8 @@ fn lyc_shell_quote(s str) str {
 }
 
 // Runs what lyc_compile made, as lyc_run_exe does.
-fn lyc_run_bytes(o LycArgs, bytes []byte, args []str, vars map[str]str, stable str) int {
-	if !o.wasm { return lyc_run_exe(bytes, args, o.linux, vars, stable) }
+fn lyc_run_bytes(o LycArgs, bytes []byte, args []str, vars map[str]str, source str) int {
+	if !o.wasm { return lyc_run_exe(bytes, args, o.linux, vars, source) }
 	return lyc_run_wasm(bytes, args) catch e {
 		lyc_error(e)
 		return 1

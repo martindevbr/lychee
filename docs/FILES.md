@@ -39,7 +39,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_scope | 330 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check_state | 360 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check_stmt | 440 | Checks statements: blocks, conditions and loops, and which of them end a function |
-| check_tests | 280 | Tests of the type checker written in Lychee |
+| check_tests | 300 | Tests of the type checker written in Lychee |
 | check_tree | 320 | The parser's tree to the untyped tree that the checker reads |
 | check_types | 530 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check_values | 470 | Typed nodes, and conversions between types |
@@ -64,15 +64,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ir_tests | 360 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 510 | Source text to tokens |
-| load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load | 560 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
 | load_dir | 180 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load_names | 310 | The names each file sees: private names, clashes, `import as` |
+| load_parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | lower | 150 | Typed tree to intermediate form |
 | lower_call | 320 | Lowers calls and intrinsics |
 | lower_emit | 270 | Writes blocks and instructions, and the reference counting of values |
 | lower_expr | 420 | Lowers expressions |
 | lower_facts | 360 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
-| lower_fields | 180 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
+| lower_fields | 190 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower_keep | 170 | References that a function may borrow, because something else keeps them alive |
 | lower_state | 220 | What the lowering works on: constants, the state of a function, static objects |
 | lower_stmt | 420 | Lowers statements |
@@ -84,8 +85,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lsp_show | 390 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | lsp_tests | 130 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
-| lyc | 590 | The Lychee compiler written in Lychee |
+| lyc | 600 | The Lychee compiler written in Lychee |
 | lyc_chip | 90 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
+| lyc_run | 100 | Part of lyc: runs a program that was just compiled, from a temporary file |
 | lyc_test | 90 | Part of lyc: `test` and `check`, for one file or directory or for several |
 | lyc_wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
