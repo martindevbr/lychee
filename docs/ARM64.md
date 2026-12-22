@@ -21,14 +21,14 @@ Bytes of the program, and instructions for the pieces of work in `tests/tools/ch
 | `lychee` itself, bytes | 3,840,600 | 3,779,360 | 1.02 |
 | `hello`, bytes | 20,688 | 19,944 | 1.04 |
 | `chip_bench`, bytes | 47,720 | 48,352 | 0.99 |
-| `crc` | 337,647 | 416,696 | 0.81 |
-| `words`, updates of a map | 533,906 | 609,775 | 0.88 |
-| `trees`, objects | 659,754 | 740,319 | 0.89 |
-| `texts` | 610,896 | 628,298 | 0.97 |
-| `floats` | 41,752 | 41,939 | 1.00 |
-| `sort` | 560,830 | 521,628 | 1.08 |
-| `sieve` | 380,897 | 343,274 | 1.11 |
-| `fib(18)` | 88,197 | 77,746 | 1.13 |
+| `crc` | 337,783 | 416,821 | 0.81 |
+| `words`, updates of a map | 538,064 | 618,317 | 0.87 |
+| `trees`, objects | 667,946 | 756,703 | 0.88 |
+| `texts` | 616,898 | 640,302 | 0.96 |
+| `floats` | 41,776 | 41,975 | 1.00 |
+| `sort` | 560,966 | 521,753 | 1.08 |
+| `sieve` | 380,896 | 363,312 | 1.05 |
+| `fib(18)` | 88,199 | 77,750 | 1.13 |
 
 Instructions are not time. How fast programs are on a real processor is not known yet.
 
@@ -95,7 +95,7 @@ What was run is in the list below. Times are not among it: the simulator says no
 - The suites of `tests/` give the native output: https, WebSockets, the database and child processes included. The slowest ones ran test by test. Tests that wait for something with a limit of a second or less may fail in the simulator, which is some fifty times slower than a processor.
 - `lychee` for ARM64 compiled itself and the one for x86-64, and both were byte for byte what x86-64 had made.
 - `compiler/tests.lych` and `compiler/check_tests.lych` take too long for the simulator and wait for the CI job.
-- 373,808 instructions of two programs are read the same by llvm-objdump 19 and by the simulator, which was written from the manual and not from the encoder.
+- 400,492 instructions of two programs are read the same by llvm-objdump 19 and by the simulator, which was written from the manual and not from the encoder.
 
 ## What is missing
 
