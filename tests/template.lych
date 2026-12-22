@@ -202,3 +202,44 @@ test "a section named like a value" {
 	lists["items"] = []
 	assert render_list("{{#items}}x{{/items}}{{^items}}empty{{/items}}", v, lists) == "empty"
 }
+
+struct Card {
+	title str
+	tags []str
+	who ?str
+	points int
+	done bool
+}
+
+struct Column {
+	name str
+	cards []Card
+}
+
+struct Board {
+	title str
+	columns []Column
+	owner Owner
+}
+
+struct Owner {
+	name str
+	age int
+}
+
+test "structs, and lists inside lists" {
+	b := Board{title: "<b>", owner: Owner{name: "ann", age: 41}, columns: [Column{name: "todo", cards: [Card{title: "Dig", tags: ["a", "<i>"], who: "bob", points: 3}, Card{title: "Rest", done: true}]}, Column{name: "done"}]}
+	src := "{{title}} {{owner.name}} {{owner.age}}{{#columns}}|{{name}}:{{#cards}} {{title}}{{#who}}({{who}}){{/who}}{{#tags}}[{{.}}]{{/tags}}{{#points}}{{points}}{{/points}}{{^points}}-{{/points}}{{#done}}!{{/done}}{{/cards}}{{^cards}} none{{/cards}}{{/columns}}"
+	assert template_render(src, b)? == "&lt;b&gt; ann 41|todo: Dig(bob)[a][&lt;i&gt;]3 Rest-!|done: none"
+	// A section over a struct has its fields; those outside are seen too.
+	assert template_render("{{#owner}}{{name}} of {{title}}{{/owner}}", b)? == "ann of &lt;b&gt;"
+	for bad in [["{{columns}}", "template: 'columns' is a list or has fields: write {{#columns}}...{{/columns}} at position 0"], ["{{owner.nope}}", "template: unknown name 'owner.nope' at position 0"], ["{{#columns}}{{nope}}{{/columns}}", "template: unknown name 'nope' at position 12"]] {
+		e := template_render(bad[0], b) catch x { x }
+		assert e == bad[1]
+	}
+	e := template_render("x", 5) catch x { x }
+	assert e == "template: the values must be a struct or a map"
+	// Large numbers keep every digit, and texts every byte.
+	assert template_render("{{age}}", Owner{age: 9007199254740993})? == "9007199254740993"
+	assert template_render("{{{name}}}", Owner{name: "\xff\x00\"\\\n"})? == "\xff\x00\"\\\n"
+}

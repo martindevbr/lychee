@@ -19,8 +19,10 @@ import os
 import queue
 import random
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 import threading
 import time
 
@@ -146,6 +148,16 @@ class Pair:
         self.ask("textDocument/codeAction", {"textDocument": {"uri": u}, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 100000, "character": 0}}, "context": {"diagnostics": []}})
 
 
+def write_library():
+    """The servers write the library out for "go to definition" when its files there are not
+    those they carry. Two that do so at the same time disturb each other, so it is done here."""
+    version = re.search(r'^version = "([^"]+)"', open(os.path.join(ROOT, "Cargo.toml"), encoding="utf-8").read(), re.M).group(1)
+    out = os.path.join(tempfile.gettempdir(), "lychee-" + version, "std")
+    os.makedirs(out, exist_ok=True)
+    for path in glob.glob(os.path.join(ROOT, "std", "*.lych")):
+        shutil.copyfile(path, os.path.join(out, os.path.basename(path)))
+
+
 def position(text, i):
     start = text.rfind("\n", 0, i) + 1
     return {"line": text.count("\n", 0, i), "character": len(text[start:i].encode("utf-16-le")) // 2}
@@ -265,6 +277,7 @@ def main():
     for pattern in FILES:
         for path in sorted(glob.glob(os.path.join(ROOT, pattern))):
             texts[os.path.relpath(path, ROOT).replace("\\", "/")] = open(path, encoding="utf-8").read()
+    write_library()
     pair = Pair(args)
     if not args.only:
         odd_messages(pair)

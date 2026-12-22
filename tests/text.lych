@@ -115,3 +115,24 @@ test "hex byte escapes" {
 	s := "A\x42\x00\xff"
 	assert len(s) == 4 && s[1] == 66 && s[2] == 0 && s[3] == 255
 }
+
+test "lines of a text" {
+	assert lines("a\r\nb\n\nc") == ["a", "b", "", "c"]
+	assert lines("a\n") == ["a"]
+	assert lines("a\n\n") == ["a", ""]
+	assert lines("") == []
+	assert lines("\r\n") == [""]
+	assert lines("a\rb") == ["a\rb"]
+	// A program may still call its own value that way.
+	lines := lines("x\ny")
+	assert len(lines) == 2
+}
+
+test "kinds of characters" {
+	assert is_digits("0123456789") && !is_digits("") && !is_digits("-1") && !is_digits("1.5") && !is_digits("٣")
+	assert is_digit('0') && is_digit('9') && !is_digit('/') && !is_digit(':')
+	assert is_letter('a') && is_letter('z') && is_letter('A') && is_letter('Z')
+	assert !is_letter('@') && !is_letter('[') && !is_letter('`') && !is_letter('{') && !is_letter("é"[0])
+	assert is_space(' ') && is_space('\t') && is_space('\n') && is_space('\r') && !is_space('_')
+	assert all(bytes("a1"), c => is_letter(c) || is_digit(c))
+}

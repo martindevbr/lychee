@@ -475,6 +475,10 @@ fn px_lex_string(lx PxLexer, line int, col int) ![]PxLexPart {
 							px_bump(lx)
 						} else if q == '"' {
 							break
+						} else if q == '\n' {
+							// `"unclosed ${"`: the quote meant to close the text opened another,
+							// and every quote after it would be misread.
+							fail px_lex_fail(lx, code_line, code_col - 2, "this `\${` has no `}`", "for the characters themselves write `\\\${`")
 						}
 					}
 				}

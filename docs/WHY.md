@@ -14,7 +14,7 @@ Lychee makes one decision for each of these:
 | Tokens written | No semicolons, no parentheses around conditions, type inference for locals, string interpolation, three short forms of error handling, no imports for the core library |
 | Failed builds | One canonical way to write each thing, while the forms that models bring from Go, Rust, Python and JavaScript are accepted when they have a single obvious meaning. Every remaining error carries a `fix:` line |
 | Context | No global variables, no methods, no hidden control flow. A signature shows what a function takes, what it returns and whether it can fail. `lychee summary` prints the signatures of a file without the bodies |
-| No training data | Familiar syntax built from common words. The whole language is described in [SPEC.md](../SPEC.md), about 3,150 tokens for the language and the core library, which the compiler prints with `lychee spec` |
+| No training data | Familiar syntax built from common words. The whole language is described in [SPEC.md](../SPEC.md), about 2,400 tokens for the language and the core library, which the compiler prints with `lychee spec` |
 
 The reasoning and the experiments behind these decisions are in [AI-STUDY.md](AI-STUDY.md).
 

@@ -777,11 +777,19 @@ fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, ke
 		// CREATE_NO_WINDOW
 		flags = 134217728
 	}
-	// CREATE_SUSPENDED until it is in the job, which ends all it started at the limit.
+	// CREATE_SUSPENDED until it is in the job, which ends all it started at the limit. Without
+	// a limit, a program that shares the console ends when this one is stopped: a server under
+	// `lyc run` would keep its port.
 	job := 0
-	if ms > 0 {
+	if ms > 0 || shared {
 		flags = flags | 4
 		job = __create_job(0, 0)
+		if ms == 0 {
+			// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE | JOB_OBJECT_LIMIT_SILENT_BREAKAWAY_OK
+			info := make([]int, 18)
+			info[2] = 12288
+			__job_limit(job, 9, info, 144)
+		}
 	}
 	ok := __start(argv, env, pin[0], pout[1], perr[1], flags, pi)
 	why := 0
@@ -802,10 +810,8 @@ fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, ke
 		st[2] = 1
 		return -1
 	}
-	if ms > 0 {
-		__job_assign(job, pi[0])
-		__resume(pi[1])
-	}
+	if job != 0 { __job_assign(job, pi[0]) }
+	if flags & 4 != 0 { __resume(pi[1]) }
 	__close_handle(pi[1])
 	end := 0
 	if ms > 0 { end = __os_ticks() + ms }
@@ -1243,3 +1249,6 @@ fn __os_room(n int) int {
 fn __os_conns() int {
 	return 2000
 }
+
+// The names in a directory are on the disk once a file in it is flushed.
+fn __os_sync_dir(path str) { }

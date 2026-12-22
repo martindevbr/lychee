@@ -1364,3 +1364,16 @@ fn __os_room(n int) int {
 fn __os_conns() int {
 	return 10000
 }
+
+// Waits until the names in the directory of a path are on the disk.
+fn __os_sync_dir(path str) {
+	at := len(path)
+	while at > 0 && path[at - 1] != '/' { at -= 1 }
+	dir := "."
+	if at > 0 { dir = path[..at] }
+	// O_RDONLY | O_DIRECTORY | O_CLOEXEC
+	fd := __syscall(2, __buf(__addr(dir)), 589824, 0, 0, 0, 0)
+	if fd < 0 { return }
+	__os_sync(fd)
+	__os_close(fd)
+}

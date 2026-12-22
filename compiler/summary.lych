@@ -201,7 +201,7 @@ fn sm_spec(words []str) !str {
 	spec := embed("../SPEC.md")
 	if len(words) == 1 && words[0] == "full" { return embed("../docs/REFERENCE.md") }
 	if len(words) == 1 && words[0] == "all" { return spec }
-	mark := "\n## Modules\n"
+	mark := "\n## Modules in detail\n"
 	at := find(spec, mark)
 	core := spec
 	modules := ""
@@ -212,10 +212,12 @@ fn sm_spec(words []str) !str {
 	if len(words) == 0 { return sm_trim_end(core) + "\n" }
 	names := make([]str, 0)
 	texts := make([]str, 0)
-	for i, part in split(modules, "\n### std/") {
+	for i, part in split(modules, "\n### ") {
 		end := find(part, "\n")
 		if i > 0 && end >= 0 {
-			append(names, part[..end])
+			name := part[..end]
+			if starts_with(name, "std/") { name = name[4..] }
+			append(names, name)
 			append(texts, part[end + 1..])
 		}
 	}
@@ -226,9 +228,10 @@ fn sm_spec(words []str) !str {
 		k := 0
 		while k < len(names) && names[k] != name { k += 1 }
 		if k < len(names) {
-			out += "### std/${name}\n${sm_trim_end(texts[k])}\n\n"
+			out += "### ${name}\n${sm_trim_end(texts[k])}\n\n"
 		} else if contains(ld_std_modules(), "std/${name}") {
-			out += "std/${name} has no section: `lychee summary std/${name}` lists its functions\n\n"
+			text := sm_file(SmState{}, "std/${name}")
+			out += "### ${name}\n\n`import \"std/${name}\"`:\n\n```\n${sm_trim_end(text)}\n```\n\n"
 		} else {
 			fail "no module '${w}'; sections: ${join(names, ", ")}, also `all` and `full`"
 		}
