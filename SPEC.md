@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `db` (a database in one file), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (a database in one file), `jobs` (work for later), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
 
 ## Modules in detail
 
@@ -341,6 +341,24 @@ Uploads: `web_save(c.files["photo"], "photos/${id}")?`. Bodies above 1 MB need `
 ### std/ws
 
 `import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread; `ws_connect("wss://...")?` is a client. `ws_messages(ws)` is a channel of messages for `select`. `Response{status: 200, file: path}` sends a file of any size.
+
+### std/log
+
+`import "std/log"`: `log_info("paid", {"order": "${id}"})` (or a struct, or `""`), `log_debug log_warn log_error`; `log_setup("debug", true)?` (level, JSON), `log_id(id)` per thread, `log_count("orders", "", 1)`, `log_time("mail", "", start)` with a `time_ms()`, `log_metrics()` for Prometheus.
+
+### std/jobs
+
+`work` can run twice for a job.
+
+```
+import "std/jobs"
+job_add(db, "mail", m)?
+fn work(job Job) !str { }  // no db; job.kind job_data[Mail](job)?
+fn done(db Db, job Job, out str) ! { }
+j := jobs_new(db, work, done)?
+jobs_daily(j, "tidy", "06:00", zone)?  jobs_every(j, "x", 60)?
+jobs_run(j)?  // jobs_serve(j, chan, on)?
+```
 
 ### std/net
 

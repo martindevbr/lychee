@@ -1,0 +1,408 @@
+// std/jobs: jobs done, tried again and given up, times that come again, clocks that jump, and
+// jobs in transactions. What a killed program leaves: tests/tools/jobs_kill.py.
+// Run with: lychee test tests/jobs.lych
+import "std/jobs"
+import "std/db"
+import "std/time"
+import "std/log"
+import "std/fs"
+
+struct Mail {
+	to str
+	n int
+}
+
+fn work(job Job) !str {
+	if job.kind == "none" { return "" }
+	m := job_data[Mail](job)?
+	if job.kind == "never" { fail "no luck" }
+	if job.kind == "third" && job.try < 3 { fail "not yet" }
+	if job.kind == "trap" { return "${[1][m.n]}" }
+	if job.kind == "slow" { sleep(m.n) }
+	return "${m.to}/${m.n}"
+}
+
+// Writes down what was done, in the database itself.
+fn done(db Db, job Job, out str) ! {
+	db_insert(db, "done", {"job": str(job.id), "kind": job.kind, "try": str(job.try), "out": out, "due": str(job.due)})?
+	if job.kind == "bad end" && job.try == 1 { fail "bad end" }
+	if job.kind == "trap end" && job.try == 1 { println([1][job.try]) }
+	if job.kind == "adds" && job.try < 3 { job_add(db, "none", 0)? }
+}
+
+fn fresh(name str) !Db {
+	log_setup("off", false)?
+	path := "${exe_path()}-${name}.db"
+	delete_file(path) catch e { }
+	delete_file("${path}-wal") catch e { }
+	return db_open(path)?
+}
+
+fn end(db Db) {
+	path := db.path
+	db_close(db)
+	delete_file(path) catch e { }
+}
+
+fn queue(db Db) !Jobs {
+	return jobs_new(db, work, done)?
+}
+
+// Steps until no job runs and none is due; the clock moves on by `seconds` first.
+fn settle(j Jobs, seconds int) ! {
+	j.shift += seconds
+	while true {
+		jobs_step(j)?
+		if j.running == 0 { return }
+		sleep(1)
+	}
+}
+
+fn outs(db Db) []str {
+	return map(db_select(db, Query{table: "done"}), r => "${r["kind"]} ${r["try"]} ${r["out"]}")
+}
+
+fn states(db Db) []str {
+	return map(db_select(db, Query{table: "jobs"}), r => "${r["kind"]} ${r["at"]}")
+}
+
+// Runtime errors leave objects behind, so this runs in a program of its own.
+fn traps() ! {
+	db := fresh("traps")?
+	j := queue(db)?
+	j.tries = 2
+	job_add(db, "trap", Mail{to: "x", n: 1})?
+	job_add(db, "trap end", Mail{to: "x", n: 1})?
+	job_add(db, "mail", Mail{to: "x", n: 1})?
+	settle(j, 0)?
+	println(contains(db_select(db, Query{table: "jobs"})[1]["error"], "index out of bounds"))
+	settle(j, 11)?
+	println(outs(db))
+	println(states(db))
+	end(db)
+}
+
+test "a runtime error is a failure like others" {
+	a := args()
+	if len(a) == 1 && a[0] == "traps" {
+		traps()?
+		exit(0)
+	}
+	if exe_path() == "" { return }
+	r := run([exe_path(), "traps"])?
+	assert lines(r.out) == ["true", "[\"mail 1 x/1\", \"trap end 2 x/1\"]", "[\"trap failed\"]"]
+}
+
+test "jobs are done in the order they are due" {
+	db := fresh("order")?
+	j := queue(db)?
+	now := unix_time()
+	job_add_at(db, "mail", Mail{to: "c", n: 3}, now - 1)?
+	job_add_at(db, "mail", Mail{to: "a", n: 1}, now - 100)?
+	job_add_at(db, "mail", Mail{to: "b", n: 2}, now - 50)?
+	job_add_at(db, "mail", Mail{to: "later", n: 9}, now + 1000)?
+	id := job_add(db, "mail", Mail{to: "d", n: 4})?
+	assert id == 5
+	settle(j, 0)?
+	assert outs(db) == ["mail 1 a/1", "mail 1 b/2", "mail 1 c/3", "mail 1 d/4"]
+	assert states(db) == ["mail ${now + 1000}"]
+	settle(j, 990)?
+	assert len(outs(db)) == 4
+	settle(j, 20)?
+	assert outs(db)[4] == "mail 1 later/9"
+	assert db_select(db, Query{table: "done"})[4]["due"] == str(now + 1000)
+	assert db_count(db, Query{table: "jobs"}) == 0
+	end(db)
+}
+
+test "failures: pauses, giving up and trying again" {
+	db := fresh("fail")?
+	j := queue(db)?
+	j.tries = 3
+	job_add(db, "third", Mail{to: "x", n: 1})?
+	job_add(db, "never", Mail{to: "y", n: 1})?
+	job_add(db, "mail", "not a Mail")?
+	settle(j, 0)?
+	assert outs(db) == []
+	rows := db_select(db, Query{table: "jobs"})
+	assert map(rows, r => r["try"]) == ["1", "1", "1"]
+	assert rows[1]["error"] == "no luck" && contains(rows[2]["error"], "json")
+	settle(j, 8)?
+	assert db_select(db, Query{table: "jobs"})[0]["try"] == "1"
+	settle(j, 3)?
+	assert db_select(db, Query{table: "jobs"})[0]["try"] == "2"
+	// The second pause is four times as long.
+	settle(j, 35)?
+	assert outs(db) == []
+	settle(j, 6)?
+	assert outs(db) == ["third 3 x/1"]
+	assert states(db) == ["never failed", "mail failed"]
+	settle(j, 1000000)?
+	assert states(db) == ["never failed", "mail failed"]
+	failed := db_select(db, Query{table: "jobs", where: "at", eq: "failed"})
+	id := parse_int(failed[0]["id"])?
+	db_update(db, "jobs", id, {"kind": "mail"})?
+	assert job_again(db, id)? && !job_again(db, id)? && !job_again(db, 999)?
+	settle(j, 0)?
+	assert outs(db)[1] == "mail 1 y/1"
+	end(db)
+}
+
+test "a pause is a day at most" {
+	db := fresh("pause")?
+	j := queue(db)?
+	j.tries = 100
+	job_add(db, "never", Mail{to: "y", n: 1})?
+	for i in 0..30 {
+		settle(j, 86401)?
+		assert db_select(db, Query{table: "jobs"})[0]["try"] == str(i + 1)
+	}
+	end(db)
+}
+
+test "the end of a job is one transaction" {
+	db := fresh("end")?
+	j := queue(db)?
+	for kind in ["bad end", "adds"] { job_add(db, kind, Mail{to: "x", n: 1})? }
+	settle(j, 0)?
+	// What a failed `done` had written is not there.
+	assert outs(db) == ["adds 1 x/1", "none 1 "]
+	settle(j, 11)?
+	assert outs(db) == ["adds 1 x/1", "none 1 ", "bad end 2 x/1"]
+	assert states(db) == []
+	end(db)
+}
+
+test "a job is kept or dropped with the transaction that adds it" {
+	db := fresh("tx")?
+	j := queue(db)?
+	e := error_of(db_transaction(db, () => {
+		db_insert(db, "orders", {"n": "1"})?
+		job_add(db, "mail", Mail{to: "no", n: 1})?
+		if true { fail "changed my mind" }
+		return 0
+	}))
+	assert e == "changed my mind"
+	settle(j, 0)?
+	assert outs(db) == [] && db_count(db, Query{table: "orders"}) == 0
+	db_transaction(db, () => {
+		db_insert(db, "orders", {"n": "1"})?
+		return job_add(db, "mail", Mail{to: "yes", n: 1})?
+	})?
+	settle(j, 0)?
+	assert outs(db) == ["mail 1 yes/1"] && db_count(db, Query{table: "orders"}) == 1
+	end(db)
+}
+
+test "several at once" {
+	db := fresh("many")?
+	j := queue(db)?
+	j.threads = 4
+	for i in 0..8 { job_add(db, "slow", Mail{to: "s", n: 100})? }
+	jobs_step(j)?
+	assert j.running == 4 && db_count(db, Query{table: "jobs", where: "at", eq: "running"}) == 4
+	settle(j, 0)?
+	assert len(outs(db)) == 8
+	end(db)
+}
+
+test "a job that ran when the program ended" {
+	db := fresh("crash")?
+	queue(db)?
+	id := job_add(db, "mail", Mail{to: "x", n: 1})?
+	last := job_add(db, "mail", Mail{to: "y", n: 1})?
+	db_update(db, "jobs", id, {"at": "running", "try": "1"})?
+	db_update(db, "jobs", last, {"at": "running", "try": "8"})?
+	j := queue(db)?
+	assert states(db)[1] == "mail failed"
+	settle(j, 5)?
+	assert outs(db) == []
+	settle(j, 6)?
+	assert outs(db) == ["mail 2 x/1"]
+	assert db_select(db, Query{table: "jobs", where: "at", eq: "failed"})[0]["error"] == "the program ended during the job"
+	end(db)
+}
+
+// ---- times ----
+
+fn at_time(j Jobs, t int) ! {
+	j.shift = t - unix_time()
+	settle(j, 0)?
+}
+
+fn dues(db Db) []int {
+	return map(db_select(db, Query{table: "done"}), r => parse_int(r["due"]) or 0)
+}
+
+test "every ten minutes" {
+	db := fresh("every")?
+	j := queue(db)?
+	t := date_to_unix(Date{year: 2027, month: 3, day: 1, hour: 12, minute: 5})
+	j.shift = t - unix_time()
+	jobs_every(j, "none", 600)?
+	at_time(j, t + 200)?
+	assert dues(db) == []
+	for i in 0..60 { at_time(j, t + 60 * i)? }
+	assert dues(db) == map([0, 1, 2, 3, 4, 5], i => t + 300 + i * 600)
+	// The program was off for hours: one job, not one for each time.
+	j = queue(db)?
+	at_time(j, t + 20000)?
+	assert len(dues(db)) == 6
+	jobs_every(j, "none", 600)?
+	at_time(j, t + 20000)?
+	at_time(j, t + 20001)?
+	assert len(dues(db)) == 7
+	assert error_of(jobs_every(j, "none", 0)) == "jobs: an interval of 0 seconds"
+	end(db)
+}
+
+test "a turn is left out while the one before is not done" {
+	db := fresh("pile")?
+	j := queue(db)?
+	t := date_to_unix(Date{year: 2027, month: 3, day: 1})
+	j.shift = t - unix_time()
+	j.pause = 1000
+	jobs_every(j, "never", 60)?
+	for i in 1..10 { at_time(j, t + 60 * i)? }
+	assert db_count(db, Query{table: "jobs"}) == 1
+	end(db)
+}
+
+// Runs from the start of `from` for some days, in steps of `step` seconds, and gives the times
+// of the jobs as clocks in the zone show them.
+fn daily(zone_name str, clock str, from Date, days int, step int) ![]str {
+	db := fresh("daily")?
+	j := queue(db)?
+	z := zone_load(zone_name)?
+	t := zone_unix(z, from)
+	j.shift = t - unix_time()
+	jobs_daily(j, "none", clock, z)?
+	for i in 0..days * 86400 / step + 1 { at_time(j, t + i * step)? }
+	out := map(dues(db), d => date_format(zone_date(z, d), "%d %H:%M"))
+	end(db)
+	return out
+}
+
+test "once a day, also when clocks change" {
+	// Berlin: 28 March 2027 has no 02:30, 31 October 2027 has two.
+	assert daily("Europe/Berlin", "02:30", Date{year: 2027, month: 3, day: 26}, 4, 1200)? == ["26 02:30", "27 02:30", "28 03:30", "29 02:30"]
+	assert daily("Europe/Berlin", "02:30", Date{year: 2027, month: 10, day: 29}, 4, 1200)? == ["29 02:30", "30 02:30", "31 02:30", "01 02:30"]
+	assert daily("America/New_York", "06:00", Date{year: 2027, month: 3, day: 13}, 3, 1200)? == ["13 06:00", "14 06:00", "15 06:00"]
+	// Midnight itself is skipped in Beirut.
+	assert daily("Asia/Beirut", "00:00", Date{year: 2027, month: 3, day: 26, hour: 12}, 3, 1200)? == ["27 00:00", "28 01:00", "29 00:00"]
+	db := fresh("clock")?
+	j := queue(db)?
+	for bad in ["6", "24:00", "12:60", "6:0", "", "a:00", "06:00:00", "-1:00"] {
+		assert error_of(jobs_daily(j, "none", bad, zone_fixed(0))) == "jobs: '${bad}' is not a time of day like 06:00"
+	}
+	end(db)
+}
+
+test "clocks that jump" {
+	db := fresh("jump")?
+	j := queue(db)?
+	t := date_to_unix(Date{year: 2027, month: 5, day: 3, hour: 5})
+	j.shift = t - unix_time()
+	jobs_daily(j, "none", "06:00", zone_fixed(0))?
+	at_time(j, t + 3600)?
+	assert len(dues(db)) == 1
+	// Back by an hour, and forward again: it has run today.
+	at_time(j, t + 1800)?
+	at_time(j, t + 3700)?
+	assert len(dues(db)) == 1
+	at_time(j, t + 86400 + 3600)?
+	assert len(dues(db)) == 2
+	// The clock shows 2099 for a moment, then the right time: one job too many, and then as before.
+	at_time(j, t + 72 * 365 * 86400)?
+	assert len(dues(db)) == 3
+	at_time(j, t + 2 * 86400)?
+	at_time(j, t + 2 * 86400 + 3600)?
+	at_time(j, t + 3 * 86400 + 3600)?
+	assert len(dues(db)) == 5
+	// Not set yet, as on a small computer without a battery: nothing runs, nothing is lost.
+	at_time(j, 1000)?
+	assert len(dues(db)) == 5
+	at_time(j, t + 3 * 86400 + 4000)?
+	assert len(dues(db)) == 5
+	at_time(j, t + 4 * 86400 + 3600)?
+	assert len(dues(db)) == 6
+	end(db)
+}
+
+test "a clock set back does not hold up a pause" {
+	db := fresh("back")?
+	j := queue(db)?
+	t := date_to_unix(Date{year: 2027, month: 5, day: 3, hour: 5})
+	job_add(db, "third", Mail{to: "x", n: 1})?
+	job_add_at(db, "mail", Mail{to: "at", n: 1}, t + 500)?
+	at_time(j, t)?
+	at_time(j, t - 1000000)?
+	assert db_select(db, Query{table: "jobs"})[0]["try"] == "1"
+	at_time(j, t - 1000000 + 11)?
+	assert db_select(db, Query{table: "jobs"})[0]["try"] == "2"
+	// The same when the program starts again with the clock set back.
+	db_update(db, "jobs", 1, {"at": str(unix_time() + 100000000 + 7), "set": str(unix_time() + 100000000)})?
+	j = queue(db)?
+	settle(j, 8)?
+	assert outs(db) == ["third 3 x/1"]
+	// A time that the program gave stays that time.
+	assert states(db) == ["mail ${t + 500}"]
+	end(db)
+}
+
+// ---- with other threads ----
+
+struct Ask {
+	what str
+	reply chan int
+}
+
+fn asking(inbox chan Ask) {
+	reply := make(chan int)
+	for i in 0..5 {
+		send(inbox, Ask{what: "add", reply: reply})
+		recv(reply) or 0
+	}
+	send(inbox, Ask{what: "bad", reply: reply})
+	send(inbox, Ask{what: "count", reply: reply})
+	recv(reply) or 0
+	close(inbox)
+}
+
+test "other threads add jobs through a channel" {
+	db := fresh("serve")?
+	j := queue(db)?
+	inbox := make(chan Ask)
+	t := spawn(asking, inbox)
+	jobs_serve(j, inbox, (db, m) => {
+		if m.what == "bad" { fail "bad message" }
+		n := 0
+		if m.what == "add" { n = job_add(db, "slow", Mail{to: "m", n: 20})? }
+		send(m.reply, n)
+	})?
+	wait(t)
+	// The channel was closed at once: the job in progress ended, the others wait.
+	assert j.running == 0
+	assert len(outs(db)) + len(states(db)) == 5 && !contains(states(db), "slow running")
+	end(db)
+}
+
+fn some_jobs() ! {
+	db := fresh("memory")?
+	j := queue(db)?
+	j.tries = 2
+	jobs_every(j, "none", 1)?
+	for i in 0..20 {
+		job_add(db, "mail", Mail{to: "x", n: 1})?
+		job_add(db, "never", Mail{to: "x", n: 1})?
+		settle(j, 5)?
+	}
+	end(db)
+}
+
+test "memory is given back" {
+	some_jobs()?
+	before := live_objects()
+	some_jobs()?
+	assert live_objects() == before
+}
