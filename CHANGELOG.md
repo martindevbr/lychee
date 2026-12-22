@@ -4,6 +4,9 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **std/db:** the log is tied to its database file by a number in both, so a log left behind no longer brings a deleted database back. Opening a database that failed to open could delete a log that was still needed, and a small file that is not a database was overwritten; both are fixed. `tests/tools/db_power.py` loses any part of the writes not yet synced, at thousands of moments, and finds no wrong state. Files of the previous version open as they are.
+- Request handlers may fail (`fn handle(req Request, app App) !Response`): the visitor gets a 500 without the text of the error, which goes to standard error. `http_serve` with a state takes a function literal.
+- Templates take a struct or a map, with lists inside lists at any depth. Queries take more conditions: `Query{table: "cards", where: "board", eq: id, also: Query{where: "column", eq: "todo"}}`.
 - The compiler in Lychee has every command of the one in Rust except the language server, with the same output, exit codes and files in 206 compared commands: packages, `new`, `summary`, `spec`, `--json`, `mcp` and `upgrade`.
 - `embed("file")` puts the contents of a file into the program when it is compiled. New module `std/process`: `exec(["prog", "arg"], Exec{...})` starts a program without a shell, with input, environment and a time limit. `is_dir`, `delete_dir`, `full_path`, `chmod` and `last_error` in std/fs; `os_name()`.
 - Far fewer reference counts: locals that read a field, an element or a value of a `match` borrow it, arguments are lent, and the last use of a value hands it over. In the compiler itself 73% of the count-ups are gone and the executable is 15% smaller. A program that reads many objects ([docs/bench/objects.lych](docs/bench/objects.lych)) takes 25% less time; `pipeline` hardly changes.
