@@ -27,7 +27,7 @@
 | Other programs: `run`, `run_input`, `start`, `wait_proc`, `kill` | Working, covered by [tests/proc.lych](../tests/proc.lych) |
 | `std/crypto`: SHA-2, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, ECDSA signatures, RSA and ECDSA checks | Working, covered by [tests/crypto.lych](../tests/crypto.lych) with the published test vectors |
 | Password hashing: scrypt, PBKDF2-HMAC-SHA256, `password_hash` and `password_check`, constant-time comparison | Working, covered by [tests/password.lych](../tests/password.lych) with the RFC 7914 vectors |
-| `std/web`: routes, cookies, encrypted sessions (in the cookie or in std/db), limits per client address, CSRF checks with the field added to forms, urlencoded and multipart forms, static files with ETag and path checks, security headers, `web_serve` | Working, covered by [tests/web.lych](../tests/web.lych) against a local server, with attack cases; see [MODULES.md](MODULES.md#stdweb) |
+| `std/web`: routes, cookies, encrypted sessions (in the cookie or in std/db), limits per client address, CSRF checks with the field added to forms, urlencoded and multipart forms, static files with ETag and path checks, security headers, `web_serve` | Working, covered by [tests/web.lych](../tests/web.lych) against a local server, with attack cases; see [MODULES.md](modules/web.md) |
 | Templates that escape each value for its place in the HTML: text, attributes, URLs, scripts, event attributes, styles | Working, covered by [tests/template_ctx.lych](../tests/template_ctx.lych) |
 | Arguments, standard input, environment, time, random numbers, number formatting | Working, covered by [tests/library.lych](../tests/library.lych) |
 | Multiple files with `import`, private `_names`, `import "x" as x` with `x.name`, clashes reported where used | Working, covered by [tests/modules.lych](../tests/modules.lych) and the checker cases |
@@ -35,7 +35,7 @@
 | Native Windows x86-64 output without external tools | Working |
 | Native Linux x86-64 output: static ELF, system calls only, no libc | Working, same suites pass on both systems |
 | `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv`, `std/regex`, `std/template`, `std/url`, `std/heap`, `std/deque` | Working, see [MODULES.md](MODULES.md) |
-| `std/db`: a database in one file with a write-ahead log, crash recovery, transactions, tables of rows, indexes and queries | Working, covered by [tests/db.lych](../tests/db.lych), including simulated crashes; see [MODULES.md](MODULES.md#stddb) |
+| `std/db`: a database in one file with a write-ahead log, crash recovery, transactions, tables of rows, indexes and queries | Working, covered by [tests/db.lych](../tests/db.lych), including simulated crashes; see [MODULES.md](modules/db.md) |
 
 ## Roadmap
 

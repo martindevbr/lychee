@@ -1,0 +1,114 @@
+// Pass: inlining.
+
+import "ir.lych"
+import "opt_flow.lych"
+
+fn op_moved(v int, by int) int {
+	if ir_is_reg(v) { return v + by }
+	return v
+}
+
+// A copy of an instruction with `by` added to its registers.
+fn op_copy_inst(i IrInst, by int) IrInst {
+	j := IrInst{op: i.op, sub: i.sub, d: i.d, a: op_moved(i.a, by), b: op_moved(i.b, by), c: op_moved(i.c, by), x: i.x, y: i.y}
+	if j.d >= 0 { j.d += by }
+	if j.op == IR_CALL && j.y >= 0 { j.y += by }
+	if args := i.args {
+		vs := make([]int, len(args))
+		for k, a in args { vs[k] = op_moved(a, by) }
+		j.args = vs
+	}
+	return j
+}
+
+fn op_copy(f IrFunc) IrFunc {
+	blocks := make([]IrBlock, 0)
+	for b in f.blocks {
+		insts := make([]IrInst, 0)
+		for i in b.insts { append(insts, op_copy_inst(i, 0)) }
+		append(blocks, IrBlock{insts: insts, depth: b.depth, cold: b.cold})
+	}
+	return IrFunc{name: f.name, params: f.params[..], blocks: blocks, nv: f.nv, kinds: f.kinds[..]}
+}
+
+fn op_wanted(i IrInst, inlinable []bool) bool {
+	return i.op == IR_CALL && i.x >= 0 && inlinable[i.x]
+}
+
+// Replaces calls to small finished functions by a copy of their body. The callee's registers
+// are renumbered above the caller's, its parameters become copies of the arguments, and each
+// of its returns becomes a copy into the call's results and a jump to the code after the call.
+fn op_inline(f IrFunc, funcs []?IrFunc, inlinable []bool) bool {
+	found := false
+	for b in f.blocks {
+		for i in b.insts {
+			if op_wanted(i, inlinable) { found = true }
+		}
+	}
+	if !found { return false }
+	out := make([]IrBlock, 0)
+	first := make([]int, 0)
+	// New blocks whose terminator still names blocks of the old numbering.
+	tails := make([]int, 0)
+	for b in f.blocks {
+		append(first, len(out))
+		cur := IrBlock{insts: [], depth: b.depth, cold: b.cold}
+		for i in b.insts {
+			if !op_wanted(i, inlinable) {
+				append(cur.insts, i)
+				continue
+			}
+			if callee := funcs[i.x] {
+				base := f.nv
+				f.nv += callee.nv
+				if len(callee.kinds) > 0 {
+					while len(f.kinds) < base { append(f.kinds, IK_ANY) }
+					for k in callee.kinds { append(f.kinds, k) }
+				}
+				if args := i.args {
+					for k, p in callee.params {
+						if k < len(args) { append(cur.insts, IrInst{op: IR_MOV, d: p + base, a: args[k]}) }
+					}
+				}
+				entry := len(out) + 1
+				after := entry + len(callee.blocks)
+				append(cur.insts, IrInst{op: IR_JMP, d: -1, x: entry})
+				append(out, cur)
+				for cb in callee.blocks { append(out, op_inline_block(cb, b, i, base, entry, after)) }
+				cur = IrBlock{insts: [], depth: b.depth, cold: b.cold}
+			}
+		}
+		append(tails, len(out))
+		append(out, cur)
+	}
+	for k in tails {
+		last := op_last(out[k])
+		if last.op == IR_JMP {
+			last.x = first[last.x]
+		} else if last.op == IR_BR {
+			last.x = first[last.x]
+			last.y = first[last.y]
+		}
+	}
+	f.blocks = out
+	return true
+}
+
+// A block of a callee as it stands in the caller, in place of `call` in block b.
+fn op_inline_block(cb IrBlock, b IrBlock, call IrInst, base int, entry int, after int) IrBlock {
+	insts := make([]IrInst, 0)
+	for i in cb.insts {
+		if i.op == IR_RET {
+			// A value that the return lacks is 0 there.
+			if call.d >= 0 { append(insts, IrInst{op: IR_MOV, d: call.d, a: op_moved(i.a, base)}) }
+			if call.y >= 0 { append(insts, IrInst{op: IR_MOV, d: call.y, a: op_moved(i.b, base)}) }
+			append(insts, IrInst{op: IR_JMP, d: -1, x: after})
+			continue
+		}
+		j := op_copy_inst(i, base)
+		if j.op == IR_JMP || j.op == IR_BR { j.x += entry }
+		if j.op == IR_BR { j.y += entry }
+		append(insts, j)
+	}
+	return IrBlock{insts: insts, depth: cb.depth + b.depth, cold: cb.cold || b.cold}
+}

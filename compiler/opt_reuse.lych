@@ -1,0 +1,384 @@
+// Passes: values already at hand, and work moved out of loops.
+
+import "ir.lych"
+import "opt_flow.lych"
+import "opt_fold.lych"
+
+// Registers that hold the element address of a list, and nothing else.
+fn op_buffers(f IrFunc) []bool {
+	ndef := op_def_counts(f)
+	buf := make([]bool, f.nv)
+	for b in f.blocks {
+		for i in b.insts {
+			if i.op == IR_LOAD && i.sub == IS_BUF { buf[i.d] = ndef[i.d] == 1 }
+		}
+	}
+	return buf
+}
+
+// True when the instruction may change a length or an element address that some register
+// was loaded from. Releases do not: what they free is not reachable any more.
+fn op_changes_lists(i IrInst, buf []bool) bool {
+	if i.op == IR_STORE { return i.sub != IS_OBJ && !(ir_is_reg(i.a) && buf[ir_num(i.a)]) }
+	return i.op == IR_CALL || i.op == IR_COPY || i.op == IR_FILL || i.op == IR_SYSCALL
+}
+
+// The blocks that a terminator goes to, by number: the k-th, or -1.
+fn op_succ(last IrInst, k int) int {
+	if last.op == IR_JMP && k == 0 { return last.x }
+	if last.op == IR_BR {
+		if k == 0 { return last.x }
+		if k == 1 { return last.y }
+	}
+	return -1
+}
+
+fn op_checked(i IrInst) bool {
+	return i.op == IR_BIN && i.sub >= IB_ADDO && i.sub <= IB_MULO
+}
+
+// The index of the known instruction that has the result of i already, or -1. The same
+// checked operation on another line gives the same value here.
+fn op_known(known []IrInst, i IrInst) int {
+	any_place := i.op == IR_TRAP || op_checked(i)
+	for k, e in known {
+		if e.a == i.a && e.b == i.b && e.op == i.op && e.sub == i.sub && (any_place || (e.x == i.x && e.y == i.y)) { return k }
+	}
+	return -1
+}
+
+// Forgets what reads or holds register d.
+fn op_unknow(known []IrInst, d int) {
+	v := ir_reg(d)
+	w := 0
+	for k in 0..len(known) {
+		e := known[k]
+		if e.d == d || e.a == v || e.b == v { continue }
+		if w != k { known[w] = e }
+		w += 1
+	}
+	op_cut(known, w)
+}
+
+// Forgets what was loaded from memory; lengths and element addresses only with `lists`.
+fn op_unload(known []IrInst, lists bool) {
+	w := 0
+	for k in 0..len(known) {
+		e := known[k]
+		if e.op == IR_LOAD && (lists || (e.sub != IS_LEN && e.sub != IS_BUF)) { continue }
+		if w != k { known[w] = e }
+		w += 1
+	}
+	op_cut(known, w)
+}
+
+// Values kept for reuse at most.
+const OP_MOST = 48
+
+// Inside a block and the blocks only it leads to: a value computed or loaded before, with
+// nothing in between that could change it, is taken from the register that has it, and a
+// test that already passed is not made again. Calls forget everything, so that no value is
+// kept across one for this alone.
+//
+// What is known is a list of instructions: a trap that did not stop the program, or an
+// instruction whose register still holds its result.
+fn op_reuse(f IrFunc) bool {
+	blocks := f.blocks
+	n := len(blocks)
+	buf := op_buffers(f)
+	npred := make([]int, n)
+	pred := make([]int, n)
+	for b, blk in blocks {
+		last := op_last(blk)
+		for k in 0..2 {
+			t := op_succ(last, k)
+			if t >= 0 {
+				npred[t] += 1
+				pred[t] = b
+			}
+		}
+	}
+	after := make([]?[]IrInst, n)
+	changed := false
+	// Blocks with one way in come after the block before them, whatever the layout.
+	order := make([]int, 0)
+	for b in 0..n {
+		if b == 0 || npred[b] != 1 { append(order, b) }
+	}
+	next := 0
+	while next < len(order) {
+		b := order[next]
+		next += 1
+		last := op_last(blocks[b])
+		leads := false
+		for k in 0..2 {
+			t := op_succ(last, k)
+			if t > 0 && npred[t] == 1 {
+				append(order, t)
+				leads = true
+			}
+		}
+		known := make([]IrInst, 0)
+		if b != 0 && npred[b] == 1 {
+			if before := after[pred[b]] { known = before[..] }
+		}
+		insts := blocks[b].insts
+		w := 0
+		for k in 0..len(insts) {
+			i := insts[k]
+			op := i.op
+			shared := op == IR_LOAD || op == IR_UN || (op == IR_BIN && i.sub != IB_SET && i.sub != IB_FSET)
+			if op == IR_TRAP {
+				if op_known(known, i) >= 0 {
+					changed = true
+					continue
+				}
+				append(known, i)
+			}
+			if shared {
+				at := op_known(known, i)
+				if at >= 0 {
+					op_to_mov(i, ir_reg(known[at].d))
+					changed = true
+					shared = false
+				}
+			}
+			// What this instruction makes stale.
+			if op == IR_CALL || op == IR_SYSCALL {
+				op_cut(known, 0)
+			} else if op == IR_STORE || op == IR_COPY || op == IR_FILL || op == IR_RELEASE || op == IR_RETAIN {
+				op_unload(known, op_changes_lists(i, buf))
+			}
+			d := i.d
+			if d >= 0 {
+				op_unknow(known, d)
+				v := ir_reg(d)
+				if shared && i.a != v && i.b != v { append(known, i) }
+			}
+			if op == IR_CALL && i.y >= 0 { op_unknow(known, i.y) }
+			if len(known) > OP_MOST { remove(known, 0) }
+			if w != k { insts[w] = i }
+			w += 1
+		}
+		op_cut(insts, w)
+		if leads { after[b] = known }
+	}
+	return changed
+}
+
+fn op_preds(f IrFunc) [][]int {
+	preds := make([][]int, 0)
+	for _ in f.blocks { append(preds, []) }
+	for b, blk in f.blocks {
+		last := op_last(blk)
+		if last.op == IR_JMP || last.op == IR_BR { append(preds[last.x], b) }
+		if last.op == IR_BR { append(preds[last.y], b) }
+	}
+	return preds
+}
+
+fn op_dominates(idom []int, a int, b int) bool {
+	while a != b {
+		if idom[b] == b { return false }
+		b = idom[b]
+	}
+	return true
+}
+
+struct OpLoop {
+	head int
+	latches []int
+	inside []bool
+	size int
+}
+
+// Moves out of a loop what gives the same result in every turn: lengths and element
+// addresses of lists the loop does not change, and multiplications and float operations on
+// values from outside. Inner loops go first, so that a value can leave several loops.
+//
+// A load may run once although the loop makes no turn, so it must be one that every turn
+// makes before the loop can end elsewhere: its list then exists before the loop too.
+// Checked operations stay, since they can stop the program.
+fn op_hoist(f IrFunc) bool {
+	n := len(f.blocks)
+	preds := op_preds(f)
+	back := false
+	for b, ps in preds {
+		for p in ps {
+			if p >= b { back = true }
+		}
+	}
+	if !back { return false }
+	idom := op_dominators(f, preds)
+	// Loops by their first block: the blocks from which it can be reached again.
+	loops := make([]OpLoop, 0)
+	for h in 0..n {
+		latches := make([]int, 0)
+		for p in preds[h] {
+			if op_dominates(idom, h, p) { append(latches, p) }
+		}
+		if len(latches) == 0 { continue }
+		inside := make([]bool, n)
+		inside[h] = true
+		size := 1
+		work := latches[..]
+		while len(work) > 0 {
+			b := work[len(work) - 1]
+			remove(work, len(work) - 1)
+			if inside[b] { continue }
+			inside[b] = true
+			size += 1
+			for p in preds[b] { append(work, p) }
+		}
+		append(loops, OpLoop{head: h, latches: latches, inside: inside, size: size})
+	}
+	sort_by(loops, l => l.size)
+	ndef := op_def_counts(f)
+	buf := op_buffers(f)
+	changed := false
+	for l in loops {
+		if op_hoist_loop(f, l, preds, idom, ndef, buf) { changed = true }
+	}
+	return changed
+}
+
+fn op_dominates_all(idom []int, b int, xs []int) bool {
+	for x in xs {
+		if !op_dominates(idom, b, x) { return false }
+	}
+	return true
+}
+
+fn op_hoist_loop(f IrFunc, l OpLoop, preds [][]int, idom []int, ndef []int, buf []bool) bool {
+	before := -1
+	for p in preds[l.head] {
+		if l.inside[p] { continue }
+		if before >= 0 { return false }
+		before = p
+	}
+	if before < 0 || op_last(f.blocks[before]).op != IR_JMP { return false }
+	written := make([]bool, f.nv)
+	lists := false
+	leaves := make([]int, 0)
+	for b, blk in f.blocks {
+		if !l.inside[b] { continue }
+		for i in blk.insts {
+			if i.d >= 0 { written[i.d] = true }
+			if i.op == IR_CALL && i.y >= 0 { written[i.y] = true }
+			if op_changes_lists(i, buf) { lists = true }
+		}
+		last := op_last(blk)
+		out := last.op == IR_RET
+		if last.op != IR_RET && !l.inside[last.x] { out = true }
+		if last.op == IR_BR && !l.inside[last.y] { out = true }
+		if out && b != l.head { append(leaves, b) }
+	}
+	moved := make([]IrInst, 0)
+	while true {
+		from := len(moved)
+		for b, blk in f.blocks {
+			if !l.inside[b] { continue }
+			always := !lists && op_dominates_all(idom, b, l.latches)
+			if always {
+				for x in leaves {
+					if !op_dominates(idom, b, x) { always = false }
+				}
+			}
+			k := 0
+			while k < len(blk.insts) {
+				i := blk.insts[k]
+				if op_movable(i, always) && ndef[i.d] == 1 && !op_in(written, i.a) && !op_in(written, i.b) {
+					written[i.d] = false
+					append(moved, i)
+					remove(blk.insts, k)
+				} else {
+					k += 1
+				}
+			}
+		}
+		if len(moved) == from { break }
+	}
+	if len(moved) == 0 { return false }
+	insts := f.blocks[before].insts
+	last := insts[len(insts) - 1]
+	remove(insts, len(insts) - 1)
+	for i in moved { append(insts, i) }
+	append(insts, last)
+	return true
+}
+
+fn op_in(set []bool, v int) bool {
+	return ir_is_reg(v) && set[ir_num(v)]
+}
+
+fn op_movable(i IrInst, loads bool) bool {
+	if i.op == IR_LOAD { return loads && (i.sub == IS_LEN || i.sub == IS_BUF) }
+	if i.op == IR_BIN {
+		s := i.sub
+		return s == IB_MUL || s == IB_MULH || (s >= IB_FADD && s <= IB_FDIV)
+	}
+	return i.op == IR_UN && (i.sub == IU_I2F || i.sub == IU_SQRT)
+}
+
+// Immediate dominator of each reachable block (Cooper, Harvey and Kennedy). The entry is its
+// own, and so is a block that cannot be reached.
+fn op_dominators(f IrFunc, preds [][]int) []int {
+	n := len(f.blocks)
+	order := make([]int, 0)
+	seen := make([]bool, n)
+	// blocks being visited, and the successor of each to go to next
+	stack := [0]
+	step := [0]
+	seen[0] = true
+	while len(stack) > 0 {
+		top := len(stack) - 1
+		t := op_succ(op_last(f.blocks[stack[top]]), step[top])
+		if t < 0 {
+			append(order, stack[top])
+			remove(stack, top)
+			remove(step, top)
+			continue
+		}
+		step[top] += 1
+		if !seen[t] {
+			seen[t] = true
+			append(stack, t)
+			append(step, 0)
+		}
+	}
+	reverse(order)
+	rpo := make([]int, n)
+	for i, b in order { rpo[b] = i }
+	idom := make([]int, n, -1)
+	idom[0] = 0
+	changed := true
+	while changed {
+		changed = false
+		for i, b in order {
+			if i == 0 { continue }
+			to := -1
+			for p in preds[b] {
+				if idom[p] < 0 { continue }
+				if to < 0 {
+					to = p
+					continue
+				}
+				x := p
+				y := to
+				while x != y {
+					while rpo[x] > rpo[y] { x = idom[x] }
+					while rpo[y] > rpo[x] { y = idom[y] }
+				}
+				to = x
+			}
+			if to >= 0 && idom[b] != to {
+				idom[b] = to
+				changed = true
+			}
+		}
+	}
+	for b in 0..n {
+		if idom[b] < 0 { idom[b] = b }
+	}
+	return idom
+}

@@ -285,7 +285,7 @@ fn main() ! {
 - **Ports.** On Linux, ports below 1024 need root or `sudo setcap cap_net_bind_service=+ep ./app` after each build.
 - **Not here:** getting certificates (ACME), TLS 1.2, HTTP/2, client certificates, and https for `http_listen` with `http_accept`.
 
-**The TLS code has not been audited.** It is written in Lychee for this library ([std/tls13](MODULES.md#stdtls13)) and tested against OpenSSL, SChannel, curl and damaged input, but no outside expert has reviewed it. Where a mistake would be costly, put a proxy with an established TLS library in front, such as Caddy or nginx.
+**The TLS code has not been audited.** It is written in Lychee for this library ([std/tls13](modules/tls13.md)) and tested against OpenSSL, SChannel, curl and damaged input, but no outside expert has reviewed it. Where a mistake would be costly, put a proxy with an established TLS library in front, such as Caddy or nginx.
 
 With certbot, take the first certificate before the server runs (`certbot certonly --standalone --key-type ecdsa -d example.com`), and for renewals answer the challenge in the handler and use `--webroot -w acme`:
 
@@ -299,13 +299,13 @@ if starts_with(req.path, "/.well-known/acme-challenge/") {
 
 ## Files and WebSockets
 
-`Response{status: 200, file: "intro.mp4"}` from a handler of `http_serve` or `web_serve` sends the file in pieces, with its content type and `Range` requests. `import "std/ws"` adds WebSockets on the same port: `return ws_accept(req, chat, state)` runs `fn chat(ws Ws, state T) !` on a thread of its own, with `ws_read`, `ws_send` and rooms for `ws_broadcast`. Both are described in [MODULES.md](MODULES.md#stdws); a chat with its page is [examples/chat.lych](../examples/chat.lych).
+`Response{status: 200, file: "intro.mp4"}` from a handler of `http_serve` or `web_serve` sends the file in pieces, with its content type and `Range` requests. `import "std/ws"` adds WebSockets on the same port: `return ws_accept(req, chat, state)` runs `fn chat(ws Ws, state T) !` on a thread of its own, with `ws_read`, `ws_send` and rooms for `ws_broadcast`. Both are described in [MODULES.md](modules/ws.md); a chat with its page is [examples/chat.lych](../examples/chat.lych).
 
-`http_max_body("/upload", 500 * 1048576)`, before the server starts, lets that path and those below it take larger bodies than the 16 MB of the others. The files of a form then go to disk while they arrive, and are deleted after the handler unless it keeps them. `http_max_conns(n)` changes how many connections may be open. See [MODULES.md](MODULES.md#large-uploads).
+`http_max_body("/upload", 500 * 1048576)`, before the server starts, lets that path and those below it take larger bodies than the 16 MB of the others. The files of a form then go to disk while they arrive, and are deleted after the handler unless it keeps them. `http_max_conns(n)` changes how many connections may be open. See [MODULES.md](modules/web.md#large-uploads).
 
 ## Websites: std/web
 
-`import "std/web"` builds on std/http and makes the safe way the short way: cookies, encrypted sessions, CSRF protection, forms and uploads, static files and security headers. It also brings std/template, std/crypto, std/db and std/url. The full description, the settings and the limits are in [MODULES.md](MODULES.md#stdweb); a complete app is [examples/app.lych](../examples/app.lych).
+`import "std/web"` builds on std/http and makes the safe way the short way: cookies, encrypted sessions, CSRF protection, forms and uploads, static files and security headers. It also brings std/template, std/crypto, std/db and std/url. The full description, the settings and the limits are in [MODULES.md](modules/web.md); a complete app is [examples/app.lych](../examples/app.lych).
 
 ```
 fn handle(req Request, w Web) !Response {
@@ -337,7 +337,7 @@ fn main() ! {
 - `web_limit(c, what, most, seconds)` counts one more `what` from this client address and is true above `most` in that time: call it before a password is checked. `w.rate` limits all requests of one address per minute. `c.ip` is that address, also behind a proxy.
 - Static files under `w.files` get their content type, ETag, Last-Modified and 304, and paths with `..`, encoded dots or slashes, backslashes, drive letters, dot files or device names never reach the disk.
 
-std/template escapes each `{{value}}` for its place in the HTML: text and attributes, the start of a URL (`javascript:` is blocked), script strings, event attributes, styles and unquoted attributes. `{{url:x}}`, `{{js:x}}`, `{{attr:x}}`, `{{css:x}}`, `{{enc:x}}` and `{{html:x}}` choose by hand. Details in [MODULES.md](MODULES.md#stdtemplate).
+std/template escapes each `{{value}}` for its place in the HTML: text and attributes, the start of a URL (`javascript:` is blocked), script strings, event attributes, styles and unquoted attributes. `{{url:x}}`, `{{js:x}}`, `{{attr:x}}`, `{{css:x}}`, `{{enc:x}}` and `{{html:x}}` choose by hand. Details in [MODULES.md](modules/template.md).
 
 ## Function literals (after 0.9)
 

@@ -1,0 +1,333 @@
+// What the checker works on: the program before checking, the state of the checker, and errors.
+
+import "ast.lych"
+import "check_record.lych"
+import "lexer.lych"
+import "tast.lych"
+
+// ---- the program before checking ----
+
+struct PxPFunc {
+	name str
+	tparams []str
+	params []str
+	ptys []PxType
+	ret PxType
+	fallible bool
+	body PxBlock
+	// a function of the library is parsed when the program reaches it: until then, where
+	// its body is
+	unread ?PxUnread
+	file int
+	pos int
+	is_test bool
+	test_name str
+	is_ext bool
+	dll str
+	sym str
+}
+
+struct PxPStruct {
+	name str
+	tparams []str
+	fields []str
+	ftys []PxType
+	file int
+	pos int
+}
+
+struct PxPEnum {
+	name str
+	tparams []str
+	variants []str
+	vtys [][]PxType
+	file int
+	pos int
+}
+
+struct PxProgram {
+	funcs []PxPFunc
+	structs []PxPStruct
+	enums []PxPEnum
+	const_names []str
+	const_vals []PxExpr
+	const_files []int
+	global_names []str
+	global_tys []PxType
+	files []str
+	trusted []bool
+	// per file: positions and notes of its parse
+	parses []PxParsed
+	// per file: the names it sees (see load.lych)
+	scopes []PxScope
+	// per file: its public names and those of the files it imports without `as`
+	exports []map[str][]str
+	// every definition of a user file by the name as written
+	homes map[str][]PxHome
+	// the functions of the library are all read and checked, not only those that are reached
+	check_all bool
+}
+
+// The names one file sees. A standard file has none: the standard library shares one
+// namespace.
+struct PxScope {
+	user bool
+	// name as written to the internal names it may mean; more than one makes it ambiguous
+	names map[str][]str
+	aliases map[str]int
+	links []PxLink
+}
+
+// An import of a user file: its index, the path as written and the name after `as` or "".
+struct PxLink {
+	file int
+	path str
+	alias str
+}
+
+struct PxHome {
+	file int
+	name str
+}
+
+// ---- checker state ----
+
+struct PxSig {
+	pnames []str
+	ptys []int
+	ret int
+	fallible bool
+	ext bool
+	// type parameters of a generic function; ptys and ret mention them
+	tparams []str
+}
+
+// The state of a function being checked. A function literal is checked in a frame of its
+// own while the frames of the functions around it wait in PxCk.outer.
+struct PxFrame {
+	scopes []map[str]int
+	nslots int
+	ret int
+	fallible bool
+	loops int
+	is_test bool
+	slot_types []int
+	assigned []int
+	slot_names []str
+	holder []int
+	held []int
+	edge_pos []int
+	tenv map[str]int
+	known map[int]str
+	// for a function literal: the slot of its environment (-1 for none) and its struct
+	env int
+	env_name str
+	cap_names []str
+	cap_tys []int
+	cap_vals []PxTE
+	captured []int
+	touched []int
+	infer_ret bool
+	self_name str
+}
+
+// An instance of a generic function, waiting to be checked.
+struct PxPending {
+	name str
+	tmpl PxPFunc
+	ptys []int
+	ret int
+	tenv map[str]int
+	known map[int]str
+	depth int
+	ret_text str
+	// where a program first called a generic function of the standard library, or -1
+	site_pos int
+	site_file int
+}
+
+struct PxVariant {
+	en str
+	tag int
+	tys []int
+}
+
+struct PxCk {
+	tt PxTypes
+	diags []PxDiag
+	// functions such as `fn usage() { eprintln("usage: ..."); exit(2) }`: a call never returns
+	nevers map[str]bool
+	sigs map[str]PxSig
+	// struct and enum definitions, by name, as indexes into the lists after them
+	structs map[str]int
+	s_fields [][]str
+	s_ftys [][]int
+	enums map[str]int
+	e_names [][]str
+	e_tys [][][]int
+	variants map[str]PxVariant
+	consts map[str]PxTE
+	globals map[str]int
+	global_tys []int
+	files []str
+	trusted []bool
+	// the file of the code being checked
+	file int
+	scopes []map[str]int
+	nslots int
+	ret int
+	fallible bool
+	loops int
+	is_test bool
+	// set right before checking the operand of `?`, `catch` or `or`
+	fok bool
+	// set when the expression is a whole statement, so its value is discarded
+	discard bool
+	slot_types []int
+	assigned []int
+	slot_names []str
+	// cycle check: the value in slot held[k] was stored inside the value in slot holder[k]
+	holder []int
+	held []int
+	edge_pos []int
+	defs str
+	has_defs bool
+	// slots of the lists that a statement such as `append(xs, v)` changes
+	touched []int
+	// while an instance of a standard library function is checked for a program: the place
+	// of the program's call (-1 for none) and the function's name; errors point there
+	redirect_pos int
+	redirect_file int
+	redirect_name str
+	// type arguments of the instance being checked, by parameter name
+	tenv map[str]int
+	// parameters of an instance bound to a known function, by slot
+	known map[int]str
+	env int
+	env_name str
+	cap_names []str
+	cap_tys []int
+	cap_vals []PxTE
+	// slots of this function that a function literal has captured
+	captured []int
+	infer_ret bool
+	self_name str
+	outer []PxFrame
+	// the variable that the function literal checked next is bound to
+	binding str
+	gfuncs map[str]PxPFunc
+	g_ptys map[str][]int
+	g_ret map[str]int
+	gstructs map[str]PxPStruct
+	gs_ftys map[str][]int
+	genums map[str]PxPEnum
+	ge_vtys map[str][][]int
+	// instance name to its generic name and type arguments
+	inst_gen map[str]str
+	inst_args map[str][]int
+	pending []PxPending
+	// the names each file sees
+	m PxNames
+	new_funcs []PxTFunc
+	new_structs []PxTStruct
+	new_enums []PxTEnum
+	env_fns map[str]bool
+	// the parse of every file, shared with the program; generated code adds files
+	parses []PxParsed
+	// types already found convertible to JSON
+	json_ok map[str]bool
+	nlambda int
+	depth int
+	// expected type of the expression checked next, or -1
+	expect int
+	// what the language server learns from the check; nothing is noted without `recording`
+	recording bool
+	rec CkRecord
+}
+
+struct PxNames {
+	// set by ck_scoped: 1 after a reported error, 2 for a name of a file not seen here
+	scope_err int
+	// per file: the names a user file sees (see load.lych)
+	fscopes []PxScope
+	exports []map[str][]str
+	homes map[str][]PxHome
+	// names defined by the standard library
+	std_names map[str]bool
+	// the file of each struct and enum, by internal name
+	type_files map[str]int
+	// set right before a name that was resolved already, through an import alias
+	qualified bool
+	// set by a call written `x.f(...)`: a name this file does not see is looked for among
+	// the public functions of the file that defines the type of x
+	via_method bool
+}
+
+struct PxCheckOut {
+	prog PxTProg
+	diags []PxDiag
+}
+
+fn ck_builtins() []str {
+	return ["print", "println", "eprintln", "len", "append", "remove", "make", "str", "int", "byte", "float", "sqrt", "has", "delete", "keys", "sort"]
+}
+
+fn ck_intrinsics() []str {
+	return ["__ld", "__st", "__ldb", "__stb", "__copy", "__addr", "__as_str", "__as_bytes", "__as_float", "__float_bits", "__take_str", "__take_bytes", "__inc", "__dec", "__tid", "__settid", "__fill", "__call2", "__callf", "__syscall", "__wide", "__ints", "__rotl32", "__wadd", "__wsub", "__wmul"]
+}
+
+fn ck_error(c PxCk, pos int, code str, msg str, fix str) {
+	if len(c.diags) >= 20 { return }
+	// Internal names of clashing definitions are shown as written.
+	msg = px_shown(msg)
+	fix = px_shown(fix)
+	d := PxDiag{file: c.files[c.file], line: px_pos_line(pos), col: px_pos_col(pos), code: code, msg: msg, fix: fix}
+	if c.redirect_pos >= 0 && c.trusted[c.file] {
+		d.file = c.files[c.redirect_file]
+		d.line = px_pos_line(c.redirect_pos)
+		d.col = px_pos_col(c.redirect_pos)
+		d.msg = "${msg} in '${c.redirect_name}'"
+	}
+	// A node checked twice (the target of `x += v`, the list of a statement `append(xs, v)`)
+	// would report the same error twice.
+	for o in c.diags {
+		if o.file == d.file && o.line == d.line && o.col == d.col && o.code == d.code && o.msg == d.msg { return }
+	}
+	append(c.diags, d)
+}
+
+// A function name as the program wrote it, without the `'` that marks a program's own
+// version of a library function.
+fn px_plain(name str) str {
+	at := find(name, "[")
+	if at >= 0 { name = name[..at] }
+	return px_written(name)
+}
+
+// The name as written of an internal name: no `@k`, no `'`.
+fn px_written(n str) str {
+	at := find(n, "@")
+	if at >= 0 { n = n[..at] }
+	while ends_with(n, "'") { n = n[..len(n) - 1] }
+	return n
+}
+
+// A text with every `@k` of an internal name left out.
+fn px_shown(s str) str {
+	at := find(s, "@")
+	if at < 0 { return s }
+	k := at + 1
+	if k >= len(s) || s[k] < '0' || s[k] > '9' { return s[..k] + px_shown(s[k..]) }
+	while k < len(s) && s[k] >= '0' && s[k] <= '9' { k += 1 }
+	return s[..at] + px_shown(s[k..])
+}
+
+// ---- the whole program ----
+
+fn ck_upper(s str) bool {
+	return len(s) > 0 && s[0] >= 'A' && s[0] <= 'Z'
+}
+
+fn ck_new(prog PxProgram) PxCk {
+	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), nevers: make(map[str]bool), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: make([]map[str]int, 0), slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), touched: make([]int, 0), outer: make([]PxFrame, 0), expect: -1, gfuncs: make(map[str]PxPFunc), g_ptys: make(map[str][]int), g_ret: make(map[str]int), gstructs: make(map[str]PxPStruct), redirect_pos: -1, gs_ftys: make(map[str][]int), genums: make(map[str]PxPEnum), ge_vtys: make(map[str][][]int), inst_gen: make(map[str]str), inst_args: make(map[str][]int), pending: make([]PxPending, 0), new_funcs: make([]PxTFunc, 0), new_structs: make([]PxTStruct, 0), new_enums: make([]PxTEnum, 0), env_fns: make(map[str]bool), parses: prog.parses, json_ok: make(map[str]bool), rec: ck_record_new(), m: PxNames{fscopes: prog.scopes, exports: prog.exports, homes: prog.homes, std_names: make(map[str]bool), type_files: make(map[str]int)}}
+}

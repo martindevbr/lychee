@@ -1,0 +1,310 @@
+// The parser's tree to the untyped tree that the checker reads, in the shape of the Rust
+// parser's.
+
+import "ast.lych"
+import "lexer.lych"
+import "tast.lych"
+
+// ---- untyped tree in the shape of the Rust parser's ----
+
+struct PxU {
+	k PxUk
+	pos int
+}
+
+enum PxUk {
+	UInt(int)
+	UFloat(str)
+	UStr(str)
+	UBool(bool)
+	UNone
+	UInterp([]PxU)
+	UIdent(str)
+	UCall(str, []PxU)
+	// name, type arguments, arguments: `json_decode[User](text)`
+	UGenCall(str, []PxType, []PxU)
+	// receiver, name, arguments
+	UMethod(PxU, str, []PxU)
+	UMake(PxType, PxU)
+	UField(PxU, str)
+	UIndex(PxU, PxU)
+	URange(PxU, PxU, ?PxU)
+	// name, field names, values, explicit type arguments
+	UStruct(str, []str, []PxU, []PxType)
+	// parameter names and types, full form, result, fallible, expression body, body
+	ULambda([]str, []?PxType, bool, PxType, bool, bool, []PxUS)
+	UList([]PxU)
+	UUnary(str, PxU)
+	UBinary(str, PxU, PxU)
+	UTry(PxU)
+	UCatch(PxU, str, []PxUS)
+	UOr(PxU, PxU)
+}
+
+struct PxUS {
+	k PxUsk
+	pos int
+}
+
+enum PxUsk {
+	UsLet(str, ?PxType, PxU)
+	UsAssign(PxU, PxU)
+	UsIf(PxU, []PxUS, []PxUS)
+	UsIfLet(str, PxU, []PxUS, []PxUS)
+	UsWhile(PxU, []PxUS)
+	UsForRange(str, PxU, PxU, []PxUS)
+	// index name or "", element name, collection, body
+	UsForEach(str, str, PxU, []PxUS)
+	UsReturn(?PxU)
+	UsFail(PxU)
+	UsBreak
+	UsContinue
+	UsAssert(PxU)
+	UsExpr(PxU)
+	// subject, arms, whether an else arm exists, the body of the last else arm
+	UsMatch(PxU, []PxUArm, bool, []PxUS)
+}
+
+struct PxUArm {
+	variant str
+	binds []str
+	body []PxUS
+	pos int
+}
+
+// ---- conversion from the parser's tree ----
+
+struct PxConv {
+	ids PxIds
+	notes map[int]PxNote
+}
+
+fn cv_pos(cv PxConv, id int) int {
+	return px_pos(cv.ids.lines[id], cv.ids.cols[id])
+}
+
+// The bytes a string literal stands for; its escapes were checked by the lexer.
+fn px_unescape(raw str) str {
+	if find(raw, "\\") < 0 { return raw }
+	out := make([]byte, 0)
+	i := 0
+	n := len(raw)
+	while i < n {
+		c := raw[i]
+		if c != '\\' || i + 1 >= n {
+			append(out, c)
+			i += 1
+			continue
+		}
+		e := raw[i + 1]
+		i += 2
+		if e == 'n' {
+			append(out, 10)
+		} else if e == 't' {
+			append(out, 9)
+		} else if e == 'r' {
+			append(out, 13)
+		} else if e == '0' {
+			append(out, 0)
+		} else if e == 'x' {
+			append(out, byte(px_hex(raw[i]) * 16 + px_hex(raw[i + 1])))
+			i += 2
+		} else {
+			append(out, e)
+		}
+	}
+	return str(out)
+}
+
+fn cv_list(cv PxConv, es []PxExpr) []PxU {
+	out := make([]PxU, 0)
+	for e in es { append(out, cv_expr(cv, e)) }
+	return out
+}
+
+fn cv_expr(cv PxConv, e PxExpr) PxU {
+	match e.k {
+		ExParen(x) { return cv_expr(cv, x) }
+		else { }
+	}
+	pos := cv_pos(cv, e.id)
+	k := UNone
+	match e.k {
+		ExInt(v, text) { k = UInt(v) }
+		ExFloat(text) { k = UFloat(replace(text, "_", "")) }
+		ExStr(parts) {
+			if len(parts) == 1 {
+				match parts[0] {
+					PtLit(raw) { return PxU{k: UStr(px_unescape(raw)), pos: pos} }
+					else { }
+				}
+			}
+			items := make([]PxU, 0)
+			for p in parts {
+				match p {
+					PtLit(raw) { append(items, PxU{k: UStr(px_unescape(raw)), pos: pos}) }
+					PtCode(x, notes) { append(items, cv_expr(cv, x)) }
+				}
+			}
+			k = UInterp(items)
+		}
+		ExBool(b) { k = UBool(b) }
+		ExNone { k = UNone }
+		ExIdent(n) {
+			k = UIdent(n)
+			if has(cv.notes, e.id) {
+				note := cv.notes[e.id]
+				recv := PxU{k: UIdent(note.recv), pos: px_pos(note.line, note.col)}
+				k = UField(recv, n)
+			}
+		}
+		ExCall(c) {
+			args := cv_list(cv, c.args)
+			k = UCall(c.name, args)
+			if c.name == "" {
+				k = UMethod(args[0], "", args[1..])
+			} else if len(c.targs) > 0 {
+				k = UGenCall(c.name, c.targs, args)
+			} else if has(cv.notes, e.id) {
+				note := cv.notes[e.id]
+				if note.kind == 2 {
+					k = UMethod(PxU{k: UIdent(note.recv), pos: px_pos(note.line, note.col)}, note.name, args)
+				} else {
+					k = UMethod(args[0], note.name, args[1..])
+				}
+			}
+		}
+		ExField(o, n) { k = UField(cv_expr(cv, o), n) }
+		ExIndex(o, i) { k = UIndex(cv_expr(cv, o), cv_expr(cv, i)) }
+		ExSlice(o, lo, hi) {
+			l := PxU{k: UInt(0), pos: pos}
+			if x := lo { l = cv_expr(cv, x) }
+			var h ?PxU = none
+			if x := hi { h = cv_expr(cv, x) }
+			k = URange(cv_expr(cv, o), l, h)
+		}
+		ExStruct(n, fields, lay, targs) {
+			names := make([]str, 0)
+			vals := make([]PxU, 0)
+			for f in fields {
+				append(names, f.name)
+				append(vals, cv_expr(cv, f.value))
+			}
+			k = UStruct(n, names, vals, targs)
+		}
+		ExLambda(lam) {
+			k = ULambda(lam.names, lam.types, lam.full, lam.ret, lam.fallible, lam.expr_body, cv_block(cv, lam.body))
+		}
+		ExList(items, lay) { k = UList(cv_list(cv, items)) }
+		ExUnary(op, x) {
+			u := cv_expr(cv, x)
+			k = UUnary(op, u)
+			if op == "-" {
+				// The Rust parser folds a minus into a number literal.
+				match u.k {
+					UInt(v) { k = UInt(-v) }
+					UFloat(t) {
+						if starts_with(t, "-") {
+							k = UFloat(t[1..])
+						} else {
+							k = UFloat("-${t}")
+						}
+					}
+					else { }
+				}
+			}
+		}
+		ExBinary(op, l, r) { k = UBinary(op, cv_expr(cv, l), cv_expr(cv, r)) }
+		ExTry(x) { k = UTry(cv_expr(cv, x)) }
+		ExOr(x, d) { k = UOr(cv_expr(cv, x), cv_expr(cv, d)) }
+		ExCatch(x, n, b) { k = UCatch(cv_expr(cv, x), n, cv_block(cv, b)) }
+		ExMake(t, n, fill) {
+			u := PxU{k: UInt(0), pos: pos}
+			if x := n { u = cv_expr(cv, x) }
+			k = UMake(t, u)
+			if x := fill {
+				match t {
+					TyList(e) { k = UGenCall("__filled", [e], [u, cv_expr(cv, x)]) }
+					else { }
+				}
+			}
+		}
+		ExParen(x) { }
+	}
+	return PxU{k: k, pos: pos}
+}
+
+fn cv_block(cv PxConv, b PxBlock) []PxUS {
+	out := make([]PxUS, 0)
+	for s in b.stmts { append(out, cv_stmt(cv, s)) }
+	return out
+}
+
+fn cv_stmt(cv PxConv, s PxStmt) PxUS {
+	pos := cv_pos(cv, s.id)
+	k := UsBreak
+	match s.k {
+		StLet(n, t, e) { k = UsLet(n, t, cv_expr(cv, e)) }
+		StAssign(t, e) { k = UsAssign(cv_expr(cv, t), cv_expr(cv, e)) }
+		StOpAssign(op, t, e) {
+			target := cv_expr(cv, t)
+			k = UsAssign(target, PxU{k: UBinary(op, target, cv_expr(cv, e)), pos: pos})
+		}
+		StExpr(e) { k = UsExpr(cv_expr(cv, e)) }
+		StIf(bind, c, then, els) {
+			b := make([]PxUS, 0)
+			match els {
+				ElNone { }
+				ElBlock(x) { b = cv_block(cv, x) }
+				ElIf(x) { append(b, cv_stmt(cv, x)) }
+			}
+			if bind == "" {
+				k = UsIf(cv_expr(cv, c), cv_block(cv, then), b)
+			} else {
+				k = UsIfLet(bind, cv_expr(cv, c), cv_block(cv, then), b)
+			}
+		}
+		StWhile(bind, c, b) {
+			if bind == "" {
+				k = UsWhile(cv_expr(cv, c), cv_block(cv, b))
+			} else {
+				// `while true { if x := maybe { } else { break } }`
+				get := UsIfLet(bind, cv_expr(cv, c), cv_block(cv, b), [PxUS{k: UsBreak, pos: pos}])
+				k = UsWhile(PxU{k: UBool(true), pos: pos}, [PxUS{k: get, pos: pos}])
+			}
+		}
+		StForRange(n, lo, hi, b) { k = UsForRange(n, cv_expr(cv, lo), cv_expr(cv, hi), cv_block(cv, b)) }
+		StForEach(i, n, e, b) { k = UsForEach(i, n, cv_expr(cv, e), cv_block(cv, b)) }
+		StMatch(e, arms, tail) {
+			out := make([]PxUArm, 0)
+			has_else := false
+			els := make([]PxUS, 0)
+			for a in arms {
+				if a.is_else {
+					// The parser allows one else arm.
+					has_else = true
+					els = cv_block(cv, a.body)
+				} else {
+					// `csv.Add(x)` is the variant Add: the subject decides the enum.
+					v := a.variant
+					dot := find(v, ".")
+					if dot >= 0 { v = v[dot + 1..] }
+					append(out, PxUArm{variant: v, binds: a.binds, body: cv_block(cv, a.body), pos: cv_pos(cv, a.id)})
+				}
+			}
+			k = UsMatch(cv_expr(cv, e), out, has_else, els)
+		}
+		StReturn(e) {
+			if x := e {
+				k = UsReturn(cv_expr(cv, x))
+			} else {
+				k = UsReturn(none)
+			}
+		}
+		StFail(e) { k = UsFail(cv_expr(cv, e)) }
+		StBreak { k = UsBreak }
+		StContinue { k = UsContinue }
+		StAssert(e) { k = UsAssert(cv_expr(cv, e)) }
+	}
+	return PxUS{k: k, pos: pos}
+}

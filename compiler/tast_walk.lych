@@ -1,0 +1,131 @@
+// Walks over the typed tree.
+
+import "tast.lych"
+
+// ---- walks over the tree ----
+
+// Calls on_s with every statement and on_e with every expression of a body, outer ones first.
+fn lw_walk[C](c C, body []PxTS, on_s fn(C, PxTS), on_e fn(C, PxTE)) {
+	for s in body {
+		on_s(c, s)
+		match s.k {
+			TsLet(_, e, _) { lw_walk_expr(c, e, on_s, on_e) }
+			TsFail(e) { lw_walk_expr(c, e, on_s, on_e) }
+			TsExpr(e) { lw_walk_expr(c, e, on_s, on_e) }
+			TsAssign(a, b) {
+				lw_walk_expr(c, a, on_s, on_e)
+				lw_walk_expr(c, b, on_s, on_e)
+			}
+			TsIf(x, a, b) {
+				lw_walk_expr(c, x, on_s, on_e)
+				lw_walk(c, a, on_s, on_e)
+				lw_walk(c, b, on_s, on_e)
+			}
+			TsIfLet(_, _, x, a, b) {
+				lw_walk_expr(c, x, on_s, on_e)
+				lw_walk(c, a, on_s, on_e)
+				lw_walk(c, b, on_s, on_e)
+			}
+			TsWhile(x, b) {
+				lw_walk_expr(c, x, on_s, on_e)
+				lw_walk(c, b, on_s, on_e)
+			}
+			TsForEach(_, _, x, _, b) {
+				lw_walk_expr(c, x, on_s, on_e)
+				lw_walk(c, b, on_s, on_e)
+			}
+			TsForRange(_, _, lo, hi, _, b) {
+				lw_walk_expr(c, lo, on_s, on_e)
+				lw_walk_expr(c, hi, on_s, on_e)
+				lw_walk(c, b, on_s, on_e)
+			}
+			TsReturn(r) {
+				if e := r { lw_walk_expr(c, e, on_s, on_e) }
+			}
+			TsMatch(e, arms, _, els, _) {
+				lw_walk_expr(c, e, on_s, on_e)
+				for a in arms { lw_walk(c, a.body, on_s, on_e) }
+				lw_walk(c, els, on_s, on_e)
+			}
+			TsBreak { }
+			TsContinue { }
+		}
+	}
+}
+
+fn lw_walk_list[C](c C, xs []PxTE, on_s fn(C, PxTS), on_e fn(C, PxTE)) {
+	for x in xs { lw_walk_expr(c, x, on_s, on_e) }
+}
+
+fn lw_walk_expr[C](c C, e PxTE, on_s fn(C, PxTS), on_e fn(C, PxTE)) {
+	on_e(c, e)
+	match e.k {
+		TeLocal(_) { }
+		TeInt(_) { }
+		TeCall(_, xs) { lw_walk_list(c, xs, on_s, on_e) }
+		TeField(x, _, _) { lw_walk_expr(c, x, on_s, on_e) }
+		TeIndex(a, b) {
+			lw_walk_expr(c, a, on_s, on_e)
+			lw_walk_expr(c, b, on_s, on_e)
+		}
+		TeBinary(_, a, b) {
+			lw_walk_expr(c, a, on_s, on_e)
+			lw_walk_expr(c, b, on_s, on_e)
+		}
+		TeOr(a, b, _) {
+			lw_walk_expr(c, a, on_s, on_e)
+			lw_walk_expr(c, b, on_s, on_e)
+		}
+		TeMapOr(a, b) {
+			lw_walk_expr(c, a, on_s, on_e)
+			lw_walk_expr(c, b, on_s, on_e)
+		}
+		TeUnary(_, x) { lw_walk_expr(c, x, on_s, on_e) }
+		TeTry(x) { lw_walk_expr(c, x, on_s, on_e) }
+		TeLen(x) { lw_walk_expr(c, x, on_s, on_e) }
+		TeCast(x) { lw_walk_expr(c, x, on_s, on_e) }
+		TeDataPtr(x) { lw_walk_expr(c, x, on_s, on_e) }
+		TeList(xs) { lw_walk_list(c, xs, on_s, on_e) }
+		TeEnum(_, xs) { lw_walk_list(c, xs, on_s, on_e) }
+		TeStruct(_, _, _, xs) { lw_walk_list(c, xs, on_s, on_e) }
+		TeClosure(_, _, xs) { lw_walk_list(c, xs, on_s, on_e) }
+		TeCallValue(f, xs) {
+			lw_walk_expr(c, f, on_s, on_e)
+			lw_walk_list(c, xs, on_s, on_e)
+		}
+		TeCatch(x, _, _, body) {
+			lw_walk_expr(c, x, on_s, on_e)
+			lw_walk(c, body, on_s, on_e)
+		}
+		else { }
+	}
+}
+
+// The slot of a local, or -1 for any other expression.
+fn lw_local(e PxTE) int {
+	match e.k {
+		TeLocal(s) { return s }
+		else { return -1 }
+	}
+}
+
+// ---- the program as a whole ----
+
+// The functions that every program needs, whatever it calls. The last ones are of the system
+// layers for WebAssembly and for chips, whose generators call them by themselves.
+fn lw_roots() []str {
+	return ["__entry", "__trap", "__alloc_as", "__new32", "__new48", "__free", "__setgb", "__ovf_note", "__main_failed", "__wasm_copy", "__wasm_fill", "__wasm_mulh", "__wasm_mulo",
+		"__chip_copy", "__chip_fill", "__chip_div", "__chip_rem", "__chip_mulo", "__chip_fadd", "__chip_fsub", "__chip_fmul", "__chip_fdiv", "__chip_fsqrt",
+		"__chip_feq", "__chip_flt", "__chip_fle", "__chip_i2f", "__chip_f2i", "__trap_at", "__chip_exception"]
+}
+
+// The function that an expression names, or "": a call, or a function used as a value, which
+// may be called from anywhere.
+fn lw_named(e PxTE) str {
+	match e.k {
+		TeCall(n, _) { return n }
+		TeFuncRef(n) { return n }
+		TeClosure(n, _, _) { return n }
+		else { return "" }
+	}
+}

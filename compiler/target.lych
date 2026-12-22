@@ -55,8 +55,8 @@ fn tg_of(mode int) PxTarget {
 			PxLack{what: "sockets", fix: "in a browser use `fetch` through std/js, ${native}", funcs: ["__os_socket", "__os_net_start", "__os_accept", "__os_resolve", "__os_connect", "__os_poll_new"]},
 		]}
 	}
-	if mode & 4 != 0 { return PxTarget{name: "linux", system: "Linux", layer: ["os_linux"], tls: "tls_linux", js: false, dlls: false, lacks: []} }
-	return PxTarget{name: "windows", system: "Windows", layer: ["os_windows"], tls: "tls_windows", js: false, dlls: true, lacks: []}
+	if mode & 4 != 0 { return PxTarget{name: "linux", system: "Linux", layer: ["os_linux", "os_linux_files", "os_linux_net", "os_linux_run"], tls: "tls_linux", js: false, dlls: false, lacks: []} }
+	return PxTarget{name: "windows", system: "Windows", layer: ["os_windows", "os_windows_files", "os_windows_net", "os_windows_run"], tls: "tls_windows", js: false, dlls: true, lacks: []}
 }
 
 // The functions that a function names, in calls and as values, with the places.

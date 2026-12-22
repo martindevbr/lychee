@@ -1,0 +1,351 @@
+// Operating system layer for Windows: sockets, for std/http and its client.
+
+// ---- sockets, used by std/http ----
+
+extern "ws2_32.dll" "WSAStartup" fn __wsa_startup(ver int, data ptr) i32
+extern "ws2_32.dll" "socket" fn __socket(af int, kind int, proto int) int
+extern "ws2_32.dll" "bind" fn __bind(s int, addr ptr, n int) i32
+extern "ws2_32.dll" "getsockname" fn __getsockname(s int, addr ptr, n ptr) i32
+extern "ws2_32.dll" "listen" fn __listen(s int, backlog int) i32
+extern "ws2_32.dll" "accept" fn __accept(s int, addr int, n int) int
+extern "ws2_32.dll" "getpeername" fn __getpeername(s int, addr ptr, n ptr) i32
+extern "ws2_32.dll" "recv" fn __recv(s int, buf int, n int, flags int) i32
+extern "ws2_32.dll" "send" fn __send(s int, buf int, n int, flags int) i32
+extern "ws2_32.dll" "shutdown" fn __shutdown(s int, how int) i32
+extern "ws2_32.dll" "closesocket" fn __closesocket(s int) i32
+
+// Prepares the network library. Returns false on failure.
+fn __os_net_start() bool {
+	wsa := make([]byte, 512)
+	return __wsa_startup(0x202, wsa) == 0
+}
+
+// A TCP socket, or -1.
+fn __os_socket() int {
+	return __socket(2, 1, 6)
+}
+
+// Binds to a 16-byte IPv4 address.
+fn __os_bind(s int, addr []byte) bool {
+	return __bind(s, addr, 16) == 0
+}
+
+// The port a socket is bound to, 0 when the system does not say.
+fn __os_sock_port(s int) int {
+	addr := make([]byte, 16)
+	n := make([]int, 1)
+	n[0] = 16
+	if __getsockname(s, addr, n) != 0 { return 0 }
+	return int(addr[2]) * 256 + int(addr[3])
+}
+
+fn __os_listen(s int) bool {
+	return __listen(s, 1024) == 0
+}
+
+// The next connection, or -1.
+fn __os_accept(s int) int {
+	return __accept(s, 0, 0)
+}
+
+// Receives up to n bytes. Returns the count, 0 when the peer closed, negative on failure.
+fn __os_recv(s int, p int, n int) int {
+	return __recv(s, p, n, 0)
+}
+
+// Sends up to n bytes. Returns the count sent, or a negative value.
+fn __os_send(s int, p int, n int) int {
+	return __send(s, p, n, 0)
+}
+
+// Ends the sending side of a connection.
+fn __os_shutdown(s int) {
+	__shutdown(s, 1)
+}
+
+// Ends both directions: a recv waiting on the socket in another thread returns.
+fn __os_shutdown_both(s int) {
+	__shutdown(s, 2)
+}
+
+fn __os_sock_close(s int) {
+	__closesocket(s)
+}
+
+// ---- network client, used by std/http_client ----
+
+// The IPv4 address of the other end of a connection as text, or "".
+fn __os_peer(s int) str {
+	a := make([]byte, 16)
+	n := make([]int, 1)
+	n[0] = 16
+	if __getpeername(s, a, n) != 0 || a[0] != 2 { return "" }
+	return "${int(a[4])}.${int(a[5])}.${int(a[6])}.${int(a[7])}"
+}
+
+extern "ws2_32.dll" "connect" fn __connect(s int, addr ptr, n int) i32
+extern "ws2_32.dll" "getaddrinfo" fn __getaddrinfo(node ptr, service int, hints ptr, res ptr) i32
+extern "ws2_32.dll" "freeaddrinfo" fn __freeaddrinfo(ai int)
+extern "ws2_32.dll" "setsockopt" fn __setsockopt(s int, level int, opt int, val ptr, n int) i32
+extern "ws2_32.dll" "getsockopt" fn __getsockopt(s int, level int, opt int, val ptr, n ptr) i32
+extern "ws2_32.dll" "ioctlsocket" fn __ioctlsocket(s int, cmd int, arg ptr) i32
+extern "ws2_32.dll" "select" fn __select(n int, r int, w ptr, e ptr, t ptr) i32
+
+global __net_ready int
+
+// Addresses of a host name or a literal address, each a sockaddr with the port set.
+// IPv4 addresses come first. Empty when the name cannot be resolved.
+fn __os_resolve(host str, port int) [][]byte {
+	out := make([][]byte, 0)
+	if __net_ready == 0 {
+		if !__os_net_start() { return out }
+		__net_ready = 1
+	}
+	if starts_with(host, "[") && ends_with(host, "]") { host = host[1..len(host) - 1] }
+	// A dotted IPv4 address needs no lookup; getaddrinfo can take a timer tick even for it.
+	parts := split(host, ".")
+	if len(parts) == 4 {
+		a := make([]byte, 16)
+		a[0] = 2
+		a[2] = byte(port >> 8)
+		a[3] = byte(port)
+		ok := true
+		for i, p in parts {
+			v := parse_int(p) or -1
+			if v < 0 || v > 255 || len(p) == 0 || len(p) > 3 || p[0] == '-' || p[0] == '+' { ok = false } else { a[4 + i] = byte(v) }
+		}
+		if ok {
+			append(out, a)
+			return out
+		}
+	}
+	hints := make([]byte, 48)
+	hints[8] = 1
+	res := make([]int, 1)
+	if __getaddrinfo(host, 0, hints, res) != 0 { return out }
+	six := make([][]byte, 0)
+	ai := res[0]
+	while ai != 0 {
+		fam := __ld(ai + 4) & 0xFFFFFFFF
+		n := __ld(ai + 16)
+		p := __ld(ai + 32)
+		if (fam == 2 || fam == 23) && p != 0 && n <= 128 {
+			a := make([]byte, n)
+			__copy(__buf(__addr(a)), p, n)
+			a[2] = byte(port >> 8)
+			a[3] = byte(port)
+			if fam == 2 { append(out, a) } else { append(six, a) }
+		}
+		ai = __ld(ai + 40)
+	}
+	__freeaddrinfo(res[0])
+	for a in six { append(out, a) }
+	return out
+}
+
+// A TCP connection to the address, or -1 when it is refused or fails, -2 after timeout_ms.
+fn __os_connect(addr []byte, timeout_ms int) int {
+	fam := addr[0] | (addr[1] << 8)
+	s := __socket(fam, 1, 6)
+	if s == -1 { return -1 }
+	mode := make([]int, 1)
+	mode[0] = 1
+	// FIONBIO: connect without blocking, then wait for it with a limit. A connection to
+	// this machine (127.x.x.x) is made blocking: it cannot hang, and waiting for it with
+	// select often costs a timer tick of 15 ms on Windows.
+	if fam != 2 || addr[4] != 127 {
+		__ioctlsocket(s, 2147772030, mode)
+	} else {
+		// TCP_MAXRTMS bounds the retries of the handshake, which Windows repeats even on
+		// a refusal.
+		lim := make([]int, 1)
+		lim[0] = min(timeout_ms, 1000)
+		__setsockopt(s, 6, 14, lim, 4)
+	}
+	r := __connect(s, addr, len(addr))
+	if r != 0 {
+		w := make([]int, 65)
+		e := make([]int, 65)
+		w[0] = 1
+		w[1] = s
+		e[0] = 1
+		e[1] = s
+		tv := make([]byte, 8)
+		__st32(tv, 0, timeout_ms / 1000)
+		__st32(tv, 4, timeout_ms % 1000 * 1000)
+		k := __select(0, 0, w, e, tv)
+		if k <= 0 || w[0] == 0 {
+			__closesocket(s)
+			if k == 0 { return -2 }
+			return -1
+		}
+		err := make([]int, 1)
+		n := make([]int, 1)
+		n[0] = 4
+		__getsockopt(s, 65535, 4103, err, n)
+		if err[0] & 0xFFFFFFFF != 0 {
+			__closesocket(s)
+			return -1
+		}
+	}
+	mode[0] = 0
+	__ioctlsocket(s, 2147772030, mode)
+	// TCP_NODELAY: a request leaves at once instead of waiting for more data.
+	one := make([]int, 1)
+	one[0] = 1
+	__setsockopt(s, 6, 1, one, 4)
+	return s
+}
+
+// Limits how long one receive or send may wait, in milliseconds; 0 waits for ever.
+fn __os_sock_timeout(s int, ms int) {
+	v := make([]int, 1)
+	v[0] = ms
+	__setsockopt(s, 65535, 4102, v, 4)
+	__setsockopt(s, 65535, 4101, v, 4)
+}
+
+// The error of the last failed receive was its time limit.
+fn __os_timed_out(r int) bool {
+	return __wsa_err() == 10060
+}
+
+extern "ws2_32.dll" "WSAGetLastError" fn __wsa_err() i32
+
+// Stores the low 32 bits of v at byte offset at of b, little-endian.
+fn __st32(b []byte, at int, v int) {
+	b[at] = byte(v)
+	b[at + 1] = byte(v >> 8)
+	b[at + 2] = byte(v >> 16)
+	b[at + 3] = byte(v >> 24)
+}
+
+// ---- server sockets, used by http_serve ----
+// __setsockopt and __ioctlsocket are declared with the network client above.
+
+// Sends small writes at once instead of waiting to fill a packet (TCP_NODELAY).
+fn __os_nodelay(s int) {
+	one := make([]int, 1)
+	one[0] = 1
+	__setsockopt(s, 6, 1, one, 4)
+}
+
+extern "ws2_32.dll" "WSAGetLastError" fn __wsa_error() i32
+extern "ws2_32.dll" "WSAPoll" fn __wsa_poll(fds int, n int, ms int) i32
+
+// Whether http_serve runs an event loop per worker (see std/http.lych). Not here: on this
+// system a thread per connection served more requests per second than WSAPoll.
+fn __os_events() bool {
+	return false
+}
+
+// Several sockets cannot share a port here: the workers share one listening socket.
+fn __os_reuseport(s int) bool {
+	return false
+}
+
+fn __os_nonblock(s int) {
+	one := make([]int, 1)
+	one[0] = 1
+	// FIONBIO
+	__ioctlsocket(s, 2147772030, one)
+}
+
+// For sockets made non-blocking with __os_nonblock: -2 when the call would wait.
+fn __os_accept_nb(s int) int {
+	c := __accept(s, 0, 0)
+	if c != -1 { return c }
+	if __wsa_error() == 10035 { return -2 }
+	return -1
+}
+
+fn __os_recv_nb(s int, p int, n int) int {
+	k := __recv(s, p, n, 0)
+	if k == -1 && __wsa_error() == 10035 { return -2 }
+	return k
+}
+
+fn __os_send_nb(s int, p int, n int) int {
+	k := __send(s, p, n, 0)
+	if k == -1 && __wsa_error() == 10035 { return -2 }
+	return k
+}
+
+fn __os_poll_close(p int) {
+	__rawfree(p)
+}
+
+// A poller is a raw block: the count, then WSAPOLLFD entries of 16 bytes (socket, events,
+// returned events) from offset 16.
+fn __os_poll_new() int {
+	p := __raw(16 + 64 * 16)
+	return p
+}
+
+fn __os_poll_add(p int, fd int) {
+	n := __ld(p)
+	if 16 + (n + 1) * 16 > __room(p) { __trap("http_serve: too many connections for one worker", "") }
+	e := p + 16 + n * 16
+	__st(e, fd)
+	// POLLRDNORM
+	__st(e + 8, 256)
+	__st(p, n + 1)
+}
+
+fn __os_poll_out(p int, fd int, on bool) {
+	for i in 0..__ld(p) {
+		e := p + 16 + i * 16
+		if __ld(e) == fd {
+			// POLLRDNORM, and POLLWRNORM when waiting to write
+			if on { __st(e + 8, 272) } else { __st(e + 8, 256) }
+		}
+	}
+}
+
+fn __os_poll_del(p int, fd int) {
+	n := __ld(p)
+	for i in 0..n {
+		e := p + 16 + i * 16
+		if __ld(e) == fd {
+			__copy(e, p + 16 + (n - 1) * 16, 16)
+			__st(p, n - 1)
+			return
+		}
+	}
+}
+
+// Waits until some socket is ready. Writes (socket, flags) pairs of words to ev: flags 1
+// readable or closed, 2 writable. Returns the number of pairs.
+fn __os_poll_wait(p int, ev int, max int, ms int) int {
+	n := __ld(p)
+	__wsa_poll(p + 16, n, ms)
+	k := 0
+	for i in 0..n {
+		e := p + 16 + i * 16
+		r := __ldb(e + 10) + __ldb(e + 11) * 256
+		if r != 0 && k < max {
+			f := 0
+			// POLLRDNORM POLLERR POLLHUP POLLNVAL
+			if r & 263 != 0 { f = 1 }
+			if r & 16 != 0 { f = f | 2 }
+			__st(ev + k * 16, __ld(e))
+			__st(ev + k * 16 + 8, f)
+			k += 1
+		}
+	}
+	return k
+}
+
+// Waits up to ms until one socket can be read, or written when out is set. Flags: 1 readable
+// or closed, 2 writable, 0 neither.
+fn __os_poll_fd(fd int, out bool, ms int) int {
+	e := __scratch()
+	__st(e, fd)
+	if out { __st(e + 8, 272) } else { __st(e + 8, 256) }
+	if __wsa_poll(e, 1, ms) <= 0 { return 0 }
+	r := __ldb(e + 10) + __ldb(e + 11) * 256
+	f := 0
+	if r & 263 != 0 { f = 1 }
+	if r & 16 != 0 { f = f | 2 }
+	return f
+}

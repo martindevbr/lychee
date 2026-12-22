@@ -1,0 +1,26 @@
+# Threads and the HTTP server
+
+**HTTP throughput.** The same small server (`/` answers `hello`) in Lychee ([server.lych](../bench/http/server.lych), `http_serve`), Rust with the standard library only ([server.rs](../bench/http/server.rs), a pool of 128 threads accepting on one socket, built with `rustc -C opt-level=3`) and Python ([server.py](../bench/http/server.py), `ThreadingHTTPServer`). The load generator is written in Rust with the standard library ([load.rs](../bench/http/load.rs)): 64 keep-alive connections, one request in flight on each, 10 seconds after one second of warm-up. Server pinned to logical processors 0 to 3 (two performance cores with hyper-threading), load generator to 4 to 11, with [run.py](../bench/http/run.py) on Windows and [run_linux.sh](../bench/http/run_linux.sh) under WSL 2. Go, Java and Node were not measured with this load generator.
+
+| Server | Windows 11 | Linux (WSL 2) |
+|---|---|---|
+| Lychee | 176,000 to 244,000 requests/s, p50 latency 32 to 46 us | 81,000 to 92,000 requests/s |
+| Rust (std threads) | 134,000 to 213,000, p50 39 to 44 us | 75,000 to 81,000 |
+| Python 3.13 | 16,000, p50 2.5 ms | 1,400 |
+
+Each figure is the range of two to four runs of 10 seconds; in every pair of runs taken one after the other, Lychee was ahead of Rust, by 5 to 30%. The machine is a laptop whose speed varies with temperature, so the ranges are wide. Both servers are limited by the system calls of the loopback connection more than by their own code: with the server on two processors instead of four, both fall by half. Under WSL 2 the load generator is the limit (the server used 2.5 of its 4 processors), so the Linux figures understate both servers. Lychee answers with one `send` per response and parses the request in place; the Rust server reads lines through a `BufReader`, which is the plain way to write it, not the fastest possible.
+
+**CPU-parallel work.** Counting the primes below 10 million by trial division, split over threads ([parallel.lych](../bench/parallel.lych), [parallel.rs](../bench/parallel.rs), timed by [par_time.py](../bench/par_time.py), high priority, up to 8 threads on the performance cores, median of 5 runs):
+
+| Threads | 1 | 2 | 4 | 8 | 12 |
+|---|---|---|---|---|---|
+| Lychee, Windows | 1.28 s | 0.66 s | 0.34 s | 0.34 s | 0.24 s |
+| Rust, Windows | 1.29 s | 0.66 s | 0.34 s | 0.34 s | 0.25 s |
+| Lychee, Linux | 1.29 s | | 0.46 s | | 0.25 s |
+| Rust, Linux | 1.28 s | | 0.41 s | | 0.24 s |
+
+The work scales with the number of cores; hyper-threading adds nothing to a loop of divisions, and the four efficiency cores add a little. Before this version Lychee took 2.13 s on one thread: a division by a variable now uses the 32-bit divide when both operands fit, as LLVM does.
+
+**Single-threaded code** did not get slower. Each thread having its own globals, reached through the thread's TLS, was measured against the previous version on the three benchmarks above (medians of 41 pinned runs): `numbers` 177 ms before, 163 ms after; `trees` 60 and 59 ms; `words` 127 and 126 ms. The gain on `numbers` comes from aligning loops, added while measuring. Details in [docs/BACKEND.md](../BACKEND.md).
+
+**After threads and function literals were combined** in 0.10, everything was measured again in one session, against the compilers of each feature alone: `numbers` 160 ms (162 with threads alone, 173 with function literals alone), `trees` 56 ms (59, 59), `words` 126 ms (124, 123), `pipeline` 195 ms (204 with function literals alone), the HTTP server 212,000 to 223,000 requests/s (214,000 to 220,000 with threads alone; Rust 196,000 to 203,000 in the same runs), and the primes on 12 threads 0.24 s (0.26 with threads alone, Rust 0.26). The executables grew with the threads support (16-byte alignment of functions and loop heads, globals reached through the thread): the guestbook from 25 to 27 KB, hello world from 5.0 to 5.5 KB.

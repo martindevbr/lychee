@@ -8,11 +8,18 @@
 // the `__` intrinsics and globals.
 
 import "std/fs"
-import "check.lych"
+import "ast.lych"
+import "check_state.lych"
+import "check_tree.lych"
 import "fixes.lych"
+import "lexer.lych"
+import "load_names.lych"
+import "parser.lych"
+import "paths.lych"
 import "pkg.lych"
-import "target.lych"
 import "std_files.lych"
+import "target.lych"
+import "tast.lych"
 
 const LD_BUILD = 0
 const LD_TEST = 1
@@ -82,11 +89,11 @@ struct PxLoaded {
 
 // Index of the main file in a program for Windows or Linux, which is what the language server
 // reads: it follows the files of ld_base. PxLoader.main_file has it for every target.
-const LD_MAIN_FILE = 2
+const LD_MAIN_FILE = 17
 
 // The files that every program for a system starts with: the prelude and the system layer.
 fn ld_base(t PxTarget) []str {
-	files := ["prelude"]
+	files := ["prelude", "prelude_copies", "prelude_decimals", "prelude_floats", "prelude_format", "prelude_lists", "prelude_maps", "prelude_show", "prelude_sort", "prelude_system", "prelude_text", "prelude_threads", "prelude_trace"]
 	for f in t.layer { append(files, f) }
 	return files
 }
@@ -95,7 +102,7 @@ fn ld_base(t PxTarget) []str {
 // module, named module_part, and std/x509. std/tls has one source per target. std/js is only for
 // programs that run inside JavaScript.
 fn ld_std_hidden() []str {
-	return ["std/http_client", "std/x509", "std/tls13", "std/tls", "std/js", "std/chip"]
+	return ["std/http_client", "std/x509", "std/tls13", "std/tls", "std/js", "std/chip", "std/http_serve", "std/http_tls", "std/http_conn", "std/http_upload", "std/http_file", "std/web_session", "std/web_answer", "std/ws_send", "std/ws_receive", "std/db_pages", "std/db_tree", "std/db_log", "std/db_rows", "std/db_tables", "std/json_typed", "std/crypto_sha512", "std/crypto_gcm", "std/crypto_chacha", "std/crypto_aes", "std/crypto_x25519", "std/crypto_bignum", "std/crypto_rsa", "std/crypto_ecdsa", "std/crypto_sign", "std/crypto_password", "std/x509_verify", "std/x509_pem", "std/tls13_records", "std/tls13_handshake", "std/template_html", "std/regex_parse", "std/regex_run", "std/math_trig", "std/math_int", "std/linalg_loops", "std/linalg_solve", "std/linalg_eigen", "std/solve_calculus", "std/solve_minima"]
 }
 
 fn ld_std_modules() []str {
@@ -357,213 +364,6 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 	l.user_ids[id] = file
 	if !ld_add(l, replace(full, "\\", "/"), src, false, px_dir(full)) { return -2 }
 	return file
-}
-
-// ---- the names each file sees, following src/scope.rs ----
-
-fn ld_user(l PxLoader, f int) bool {
-	return f < len(l.prog.trusted) && !l.prog.trusted[f]
-}
-
-fn ld_note_def(files_of map[str][]int, n str, f int) {
-	w := px_written(n)
-	if !has(files_of, w) { files_of[w] = make([]int, 0) }
-	if !contains(files_of[w], f) { append(files_of[w], f) }
-}
-
-// The internal name of a definition in file f: name@f when several user files define it,
-// except in the main file.
-fn ld_rename(l PxLoader, files_of map[str][]int, n str, f int) str {
-	if f != l.main_file && len(files_of[px_written(n)]) > 1 { return "${n}@${f}" }
-	return n
-}
-
-struct LdOwn {
-	ws []str
-	ns []str
-	has map[str]bool
-}
-
-fn ld_own_add(l PxLoader, own []LdOwn, n str, f int) {
-	w := px_written(n)
-	o := own[f]
-	append(o.ws, w)
-	append(o.ns, n)
-	o.has[w] = true
-	homes := l.prog.homes
-	if !has(homes, w) { homes[w] = make([]PxHome, 0) }
-	append(homes[w], PxHome{file: f, name: n})
-}
-
-fn ld_put(m map[str][]str, w str, n str) bool {
-	if !has(m, w) { m[w] = make([]str, 0) }
-	if contains(m[w], n) { return false }
-	append(m[w], n)
-	return true
-}
-
-// Gives clashing definitions their internal names and fills the scopes, exports and homes
-// of the program.
-fn ld_finish(l PxLoader) {
-	prog := l.prog
-	nfiles := len(prog.files)
-	while len(l.links) < nfiles { append(l.links, make([]PxLink, 0)) }
-	files_of := make(map[str][]int)
-	for f in prog.funcs {
-		if !f.is_test && ld_user(l, f.file) { ld_note_def(files_of, f.name, f.file) }
-	}
-	for s in prog.structs {
-		if ld_user(l, s.file) { ld_note_def(files_of, s.name, s.file) }
-	}
-	for e in prog.enums {
-		if ld_user(l, e.file) {
-			ld_note_def(files_of, e.name, e.file)
-			for v in e.variants { ld_note_def(files_of, v, e.file) }
-		}
-	}
-	for i, n in prog.const_names {
-		if ld_user(l, prog.const_files[i]) { ld_note_def(files_of, n, prog.const_files[i]) }
-	}
-	own := make([]LdOwn, 0)
-	for k in 0..nfiles { append(own, LdOwn{ws: make([]str, 0), ns: make([]str, 0), has: make(map[str]bool)}) }
-	for f in prog.funcs {
-		if f.is_test || !ld_user(l, f.file) { continue }
-		f.name = ld_rename(l, files_of, f.name, f.file)
-		ld_own_add(l, own, f.name, f.file)
-	}
-	for s in prog.structs {
-		if ld_user(l, s.file) {
-			s.name = ld_rename(l, files_of, s.name, s.file)
-			ld_own_add(l, own, s.name, s.file)
-		}
-	}
-	for e in prog.enums {
-		if ld_user(l, e.file) {
-			e.name = ld_rename(l, files_of, e.name, e.file)
-			ld_own_add(l, own, e.name, e.file)
-			for k in 0..len(e.variants) {
-				e.variants[k] = ld_rename(l, files_of, e.variants[k], e.file)
-				ld_own_add(l, own, e.variants[k], e.file)
-			}
-		}
-	}
-	for i in 0..len(prog.const_names) {
-		f := prog.const_files[i]
-		if ld_user(l, f) {
-			prog.const_names[i] = ld_rename(l, files_of, prog.const_names[i], f)
-			ld_own_add(l, own, prog.const_names[i], f)
-		}
-	}
-	// Files that import each other see the same names, unless two files define one name.
-	clash := false
-	for w, fs in files_of {
-		if len(fs) > 1 && !starts_with(w, "_") { clash = true }
-	}
-	for f in 0..nfiles { append(prog.scopes, PxScope{user: ld_user(l, f), names: make(map[str][]str), aliases: make(map[str]int), links: l.links[f]}) }
-	for sc in prog.scopes {
-		for lk in sc.links {
-			if lk.alias != "" { sc.aliases[lk.alias] = lk.file }
-		}
-	}
-	if clash { ld_by_growth(l, own) } else { ld_by_reach(l, own) }
-}
-
-// Marks the files whose names file f takes over: f, and what it imports without an alias.
-fn ld_reach(l PxLoader, f int, seen []bool) {
-	if seen[f] { return }
-	seen[f] = true
-	for lk in l.links[f] {
-		if lk.alias == "" && ld_user(l, lk.file) { ld_reach(l, lk.file, seen) }
-	}
-}
-
-// What each file exports and what it sees, when no two files define the same public name: the
-// names of every file it reaches. Files that reach the same ones share the table, so a
-// program of many files that import each other costs one table.
-fn ld_by_reach(l PxLoader, own []LdOwn) {
-	prog := l.prog
-	nfiles := len(prog.files)
-	shared := make(map[str]map[str][]str)
-	for f in 0..nfiles {
-		seen := make([]bool, nfiles)
-		ld_reach(l, f, seen)
-		key := str(seen)
-		if !has(shared, key) {
-			m := make(map[str][]str)
-			for g in 0..nfiles {
-				if !seen[g] { continue }
-				for k, w in own[g].ws {
-					if !starts_with(w, "_") { m[w] = [own[g].ns[k]] }
-				}
-			}
-			shared[key] = m
-		}
-		table := shared[key]
-		append(prog.exports, table)
-		private := any(own[f].ws, w => starts_with(w, "_"))
-		if !private {
-			prog.scopes[f].names = table
-			continue
-		}
-		names := prog.scopes[f].names
-		for w, ns in table { names[w] = ns }
-		for k, w in own[f].ws { names[w] = [own[f].ns[k]] }
-	}
-}
-
-// The same when a name has more than one definition: exports grow until they stop changing,
-// which also settles import cycles.
-fn ld_by_growth(l PxLoader, own []LdOwn) {
-	prog := l.prog
-	nfiles := len(prog.files)
-	exports := prog.exports
-	for f in 0..nfiles {
-		m := make(map[str][]str)
-		for k, w in own[f].ws {
-			if !starts_with(w, "_") { ld_put(m, w, own[f].ns[k]) }
-		}
-		append(exports, m)
-	}
-	while true {
-		changed := false
-		for f in 0..nfiles {
-			for lk in l.links[f] {
-				g := lk.file
-				if lk.alias != "" || g == f || !ld_user(l, g) { continue }
-				ws := make([]str, 0)
-				ns := make([]str, 0)
-				eg := exports[g]
-				for w, vs in eg {
-					for n in vs {
-						append(ws, w)
-						append(ns, n)
-					}
-				}
-				for k, w in ws {
-					// A file's own name hides an imported one.
-					if has(own[f].has, w) { continue }
-					if ld_put(exports[f], w, ns[k]) { changed = true }
-				}
-			}
-		}
-		if !changed { break }
-	}
-	for f in 0..nfiles {
-		sc := prog.scopes[f]
-		if !sc.user { continue }
-		for k, w in own[f].ws { sc.names[w] = [own[f].ns[k]] }
-		for lk in l.links[f] {
-			if lk.alias != "" || !ld_user(l, lk.file) { continue }
-			el := exports[lk.file]
-			for w, vs in el {
-				if has(own[f].has, w) { continue }
-				if !has(sc.names, w) { sc.names[w] = make([]str, 0) }
-				for n in vs {
-					if !contains(sc.names[w], n) { append(sc.names[w], n) }
-				}
-			}
-		}
-	}
 }
 
 // ---- packages ----

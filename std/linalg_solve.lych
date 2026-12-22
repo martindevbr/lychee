@@ -1,0 +1,418 @@
+// Part of std/linalg: linear systems, LU, Cholesky, QR and least squares.
+
+// ---- linear systems
+
+// The factors of a square matrix in one block: u on and above the diagonal, l below it.
+struct __LuFac {
+	n int
+	d []float
+	perm []int
+	sign float
+	rcond float
+}
+
+// Factors columns j0 to j0 + nc of the rows from j0 on; the left half first, then the rest
+// with a matrix product (Toledo's recursive LU).
+fn __la_lu_rec(f __LuFac, j0 int, nc int) {
+	n := f.n
+	d := __la_p(f.d)
+	ld := n * 8
+	if nc > 12 {
+		h := nc / 2
+		__la_lu_rec(f, j0, h)
+		j1 := j0 + h
+		a11 := d + j0 * ld + j0 * 8
+		a12 := a11 + h * 8
+		a21 := a11 + h * ld
+		__la_trsm(true, h, nc - h, a11, ld, a12, ld)
+		__la_mm(true, n - j1, nc - h, h, a21, ld, a12, ld, a21 + h * 8, ld)
+		__la_lu_rec(f, j1, nc - h)
+		return
+	}
+	end := j0 + nc
+	for j in j0..end {
+		best := j
+		big := __ld(d + j * ld + j * 8) & __LA_ABS
+		for i in j + 1..n {
+			v := __ld(d + i * ld + j * 8) & __LA_ABS
+			if v > big {
+				big = v
+				best = i
+			}
+		}
+		if big == 0 { continue }
+		if best != j {
+			x := d + j * ld
+			y := d + best * ld
+			for q in 0..n {
+				t := __ld(x + q * 8)
+				__st(x + q * 8, __ld(y + q * 8))
+				__st(y + q * 8, t)
+			}
+			swap(f.perm, j, best)
+			f.sign = -f.sign
+		}
+		top := d + j * ld
+		pivot := __as_float(__ld(top + j * 8))
+		for i in j + 1..n {
+			r := d + i * ld
+			q := __as_float(__ld(r + j * 8)) / pivot
+			__st(r + j * 8, __float_bits(q))
+			for c in j + 1..end { __st(r + c * 8, __float_bits(__as_float(__ld(r + c * 8)) - q * __as_float(__ld(top + c * 8)))) }
+		}
+	}
+}
+
+fn __la_no_factors(n int, d []float) __LuFac {
+	f := __LuFac{n: n, d: d, perm: make([]int, n), sign: 1.0, rcond: 0.0}
+	for i in 0..n { f.perm[i] = i }
+	return f
+}
+
+// Factors a, whose numbers must be finite. A singular matrix has rcond 0 or nearly.
+fn __la_lu(a Mat, who str) !__LuFac {
+	__la_ok(a, who)
+	if a.rows != a.cols { fail "${who}: a is ${__la_size(a)}; it must be square (lstsq takes more rows than columns)" }
+	__la_finite(a.data, who)?
+	f := __la_no_factors(a.rows, a.data[..])
+	__la_lu_rec(f, 0, f.n)
+	f.rcond = __la_rcond(a, f, true)
+	return f
+}
+
+fn __la_finite(x []float, who str) ! {
+	if __la_max(x) * 0.0 == 0.0 { return }
+	for i, v in x {
+		if v - v != 0.0 { fail "${who}: data[${i}] is ${v}; every number must be finite" }
+	}
+}
+
+// 1 over the condition number of a in the sense of Skeel, estimated: how much a relative
+// change of each element of a can change the solution. Unlike the usual condition number it
+// does not call diag(1, 1e-20) singular: rows are compared after dividing them by their
+// largest element, and then the columns.
+//
+// It is the norm of M = D^-1 A^-1 diag(w), with w the row sums of |A| D^-1, from Higham's
+// version of Hager's estimator, which needs a few products by M and by its transpose. The
+// diagonal D holds the largest elements of the columns.
+//
+// Without by_row the rows are not compared one by one: for the r of a least squares problem,
+// where a small last row does mean that the columns depend on each other.
+fn __la_rcond(a Mat, f __LuFac, by_row bool) float {
+	n := f.n
+	if n == 0 { return 1.0 }
+	for i in 0..n {
+		if f.d[i * n + i] == 0.0 { return 0.0 }
+	}
+	ap := __la_p(a.data)
+	line := make([]float, n)
+	lp := __la_p(line)
+	cols := make([]float, n)
+	for i in 0..n {
+		b := 1.0
+		if by_row { b = 1.0 / __as_float(__la_top(ap + i * n * 8, n)) }
+		for j in 0..n { __st(lp + j * 8, __ld(ap + (i * n + j) * 8) & __LA_ABS) }
+		for j, v in line {
+			if v * b > cols[j] { cols[j] = v * b }
+		}
+	}
+	over := make([]float, n)
+	for j, v in cols { over[j] = 1.0 / v }
+	w := make([]float, n)
+	for i in 0..n {
+		for j in 0..n { __st(lp + j * 8, __ld(ap + (i * n + j) * 8) & __LA_ABS) }
+		w[i] = __la_dot(lp, __la_p(over), n)
+	}
+	if !by_row { w = make([]float, n, max_of(w)) }
+	// The largest row sum of |M| is the largest column sum of |M^T|.
+	x := make([]float, n, 1.0 / float(n))
+	est := 0.0
+	last := -1
+	for step in 0..5 {
+		y := __la_mt(f, x, cols, w)
+		e := 0.0
+		for v in y { e += abs(v) }
+		if e != e { return 0.0 }
+		if e <= est { break }
+		est = e
+		for i, v in y {
+			if v < 0.0 { y[i] = -w[i] } else { y[i] = w[i] }
+		}
+		z := __la_lu_apply(f, y)
+		at := 0
+		for i in 0..n {
+			z[i] = abs(z[i] * cols[i])
+			if z[i] > z[at] { at = i }
+		}
+		if at == last { break }
+		last = at
+		x = make([]float, n)
+		x[at] = 1.0
+	}
+	for i in 0..n {
+		x[i] = 1.0 + float(i) / float(max(n - 1, 1))
+		if i % 2 == 1 { x[i] = -x[i] }
+	}
+	e := 0.0
+	for v in __la_mt(f, x, cols, w) { e += abs(v) }
+	est = max(est, 2.0 * e / (3.0 * float(n)))
+	if est - est != 0.0 { return 0.0 }
+	return 1.0 / est
+}
+
+// M^T x = diag(w) A^-T D x, for __la_rcond.
+fn __la_mt(f __LuFac, x []float, cols []float, w []float) []float {
+	n := f.n
+	d := __la_p(f.d)
+	y := make([]float, n)
+	yp := __la_p(y)
+	for i in 0..n { y[i] = x[i] * cols[i] }
+	for i in 0..n {
+		y[i] = y[i] / f.d[i * n + i]
+		__la_axpy(yp + (i + 1) * 8, d + (i * n + i + 1) * 8, n - i - 1, -y[i])
+	}
+	for r in 1..n {
+		i := n - r
+		__la_axpy(yp, d + i * n * 8, i, -y[i])
+	}
+	out := make([]float, n)
+	for i, p in f.perm { out[p] = y[i] * w[p] }
+	return out
+}
+
+// The solution of a x = b from the factors.
+fn __la_lu_apply(f __LuFac, b []float) []float {
+	d := __la_p(f.d)
+	x := make([]float, f.n)
+	for i, p in f.perm { x[i] = b[p] }
+	__la_tri(true, f.n, d, x)
+	__la_tri(false, f.n, d, x)
+	return x
+}
+
+// x becomes the solution of T y = x, for the triangle of __la_trsm.
+fn __la_tri(lower bool, n int, t int, x []float) {
+	xp := __la_p(x)
+	if lower {
+		for i in 1..n { x[i] -= __la_dot(t + i * n * 8, xp, i) }
+		return
+	}
+	for r in 0..n {
+		i := n - 1 - r
+		s := __la_dot(t + (i * n + i + 1) * 8, xp + (i + 1) * 8, r)
+		x[i] = (x[i] - s) / __as_float(__ld(t + (i * n + i) * 8))
+	}
+}
+
+fn __la_regular(rcond float, who str) ! {
+	if rcond < 2.0 * __LA_EPS {
+		fail "${who}: the matrix is singular (rcond ${rcond}): some row or column is a combination of the others, so there is no single solution; remove it, or use svd"
+	}
+}
+
+// The x with a x = b. Fails when a is singular, or so close to it that no digit of x would be
+// right.
+fn solve(a Mat, b []float) ![]float {
+	f := __la_lu(a, "solve")?
+	if len(b) != a.rows { fail "solve: a is ${__la_size(a)} and b has ${len(b)} numbers; it needs one per row of a" }
+	__la_regular(f.rcond, "solve")?
+	x := __la_lu_apply(f, b)
+	// Refinement repairs what badly scaled rows do to the pivots. One step is the rule; more
+	// follow while the correction is not small and shrinks.
+	before := 1.0 / 0.0
+	for step in 0..100 {
+		r := matvec(a, x)
+		for i, v in r { r[i] = b[i] - v }
+		d := __la_lu_apply(f, r)
+		size := __la_max(d)
+		if !(size < before) { break }
+		for i, v in d { x[i] += v }
+		if size <= 1e-13 * __la_max(x) { break }
+		before = size
+	}
+	return x
+}
+
+// The matrix x with a x = b: one system for each column of b.
+fn solve_mat(a Mat, b Mat) !Mat {
+	return __la_solve_mat(a, b, "solve_mat")?
+}
+
+fn __la_solve_mat(a Mat, b Mat, who str) !Mat {
+	__la_ok(b, who)
+	f := __la_lu(a, who)?
+	if b.rows != a.rows { fail "${who}: a is ${__la_size(a)} and b is ${__la_size(b)}; they need the same number of rows" }
+	__la_regular(f.rcond, who)?
+	x := zeros(b.rows, b.cols)
+	w := b.cols * 8
+	d := __la_p(f.d)
+	bp := __la_p(b.data)
+	xp := __la_p(x.data)
+	for i, p in f.perm { __copy(xp + i * w, bp + p * w, w) }
+	__la_trsm(true, f.n, b.cols, d, f.n * 8, xp, w)
+	__la_trsm(false, f.n, b.cols, d, f.n * 8, xp, w)
+	return x
+}
+
+// The inverse. To solve a x = b, solve(a, b) is faster and more exact.
+fn inv(a Mat) !Mat {
+	if a.rows != a.cols { fail "inv: a is ${__la_size(a)}; only a square matrix has an inverse" }
+	return __la_solve_mat(a, eye(a.rows), "inv")?
+}
+
+// The determinant. A small one does not mean that a is nearly singular: to know whether a
+// system can be solved, call solve and handle its error.
+fn det(a Mat) float {
+	__la_ok(a, "det")
+	if a.rows != a.cols { __la_stop("det: a is ${__la_size(a)}; only a square matrix has a determinant") }
+	f := __la_no_factors(a.rows, a.data[..])
+	__la_lu_rec(f, 0, f.n)
+	p := f.sign
+	for i in 0..f.n { p *= f.d[i * f.n + i] }
+	return p
+}
+
+// The factors of a square matrix, to solve many systems that come one after the other:
+// f := lu(a)?, then lu_solve(f, b)? for each b. A singular a has factors too.
+fn lu(a Mat) !Lu {
+	f := __la_lu(a, "lu")?
+	n := f.n
+	l := eye(n)
+	u := zeros(n, n)
+	for i in 0..n {
+		for j in 0..i { l.data[i * n + j] = f.d[i * n + j] }
+		for j in i..n { u.data[i * n + j] = f.d[i * n + j] }
+	}
+	return Lu{l: l, u: u, perm: f.perm, rcond: f.rcond}
+}
+
+fn lu_solve(f Lu, b []float) ![]float {
+	__la_pair(f.l, f.u, "lu_solve")
+	n := f.u.rows
+	if len(b) != n || f.u.cols != n { fail "lu_solve: the matrix has ${n} rows and b has ${len(b)} numbers; it needs one per row" }
+	__la_regular(f.rcond, "lu_solve")?
+	x := make([]float, n)
+	for i, p in f.perm { x[i] = b[p] }
+	__la_tri(true, n, __la_p(f.l.data), x)
+	__la_tri(false, n, __la_p(f.u.data), x)
+	return x
+}
+
+fn __la_symmetric(a Mat, who str) ! {
+	__la_ok(a, who)
+	if a.rows != a.cols { fail "${who}: a is ${__la_size(a)}; it must be square and symmetric" }
+	__la_finite(a.data, who)?
+	n := a.rows
+	tol := 1e-10 * __la_max(a.data)
+	for i in 0..n {
+		for j in 0..i {
+			x := a.data[i * n + j]
+			y := a.data[j * n + i]
+			if abs(x - y) > tol { fail "${who}: a is not symmetric: (${i}, ${j}) is ${x} and (${j}, ${i}) is ${y}" }
+		}
+	}
+}
+
+// The lower triangular l with a = l transpose(l), for a symmetric a that is positive
+// definite, such as a covariance matrix. It fails for the others, which makes it the test
+// for that property.
+fn cholesky(a Mat) !Mat {
+	__la_symmetric(a, "cholesky")?
+	n := a.rows
+	l := zeros(n, n)
+	lp := __la_p(l.data)
+	for i in 0..n {
+		li := lp + i * n * 8
+		for j in 0..i {
+			s := a.data[i * n + j] - __la_dot(li, lp + j * n * 8, j)
+			l.data[i * n + j] = s / l.data[j * n + j]
+		}
+		d := a.data[i * n + i] - __la_dot(li, li, i)
+		if !(d > 0.0) { fail "cholesky: the matrix is not positive definite (at row ${i}); use solve for a system with it, or eigh to see its eigenvalues" }
+		l.data[i * n + i] = sqrt(d)
+	}
+	return l
+}
+
+// ---- orthogonal factors
+
+// Turns the rows of w (the columns of the matrix to factor) into r and the reflections of
+// Householder: r goes on and before the diagonal of each row, the reflection after it, with
+// a first element of 1 that is not stored.
+fn __la_reflect(w Mat) []float {
+	m := w.cols
+	tau := make([]float, min(w.rows, m))
+	wp := __la_p(w.data)
+	for k in 0..len(tau) {
+		at := k * m + k
+		alpha := w.data[at]
+		tail := norm(w.data[at + 1..(k + 1) * m])
+		if tail == 0.0 { continue }
+		beta := norm([alpha, tail])
+		if alpha > 0.0 { beta = -beta }
+		tau[k] = (beta - alpha) / beta
+		for i in at + 1..(k + 1) * m { w.data[i] = w.data[i] / (alpha - beta) }
+		w.data[at] = 1.0
+		for j in k + 1..w.rows { __la_mirror(wp + at * 8, wp + (j * m + k) * 8, m - k, tau[k]) }
+		w.data[at] = beta
+	}
+	return tau
+}
+
+// x -= tau (v . x) v
+fn __la_mirror(v int, x int, n int, tau float) {
+	__la_axpy(x, v, n, -tau * __la_dot(v, x, n))
+}
+
+// a = q r: q is rows x k and r is k x cols, with k the smaller of rows and cols.
+fn qr(a Mat) Qr {
+	__la_ok(a, "qr")
+	w := transpose(a)
+	tau := __la_reflect(w)
+	m := a.rows
+	k := len(tau)
+	r := zeros(k, a.cols)
+	for i in 0..k {
+		for j in i..a.cols { r.data[i * a.cols + j] = w.data[j * m + i] }
+	}
+	// q is the product of the reflections, applied to the identity from the last to the first.
+	q := zeros(k, m)
+	wp := __la_p(w.data)
+	qp := __la_p(q.data)
+	for s in 0..k {
+		i := k - 1 - s
+		at := i * m + i
+		q.data[at] = 1.0
+		w.data[at] = 1.0
+		for j in i..k { __la_mirror(wp + at * 8, qp + (j * m + i) * 8, m - i, tau[i]) }
+	}
+	return Qr{q: transpose(q), r: r}
+}
+
+// The x that brings a x closest to b (least squares), for a with at least as many rows as
+// columns: the way to fit a line, or any formula that is linear in its coefficients.
+fn lstsq(a Mat, b []float) ![]float {
+	__la_ok(a, "lstsq")
+	m := a.rows
+	n := a.cols
+	if len(b) != m { fail "lstsq: a is ${__la_size(a)} and b has ${len(b)} numbers; it needs one per row of a" }
+	if m < n { fail "lstsq: a is ${__la_size(a)}, fewer rows (equations) than columns (unknowns), so many x fit; add rows or remove columns" }
+	__la_finite(a.data, "lstsq")?
+	w := transpose(a)
+	tau := __la_reflect(w)
+	y := b[..]
+	yp := __la_p(y)
+	wp := __la_p(w.data)
+	r := zeros(n, n)
+	for i in 0..n {
+		for j in i..n { r.data[i * n + j] = w.data[j * m + i] }
+	}
+	for i in 0..n {
+		w.data[i * m + i] = 1.0
+		__la_mirror(wp + (i * m + i) * 8, yp + i * 8, m - i, tau[i])
+	}
+	if __la_rcond(r, __la_no_factors(n, r.data), false) < 2.0 * __LA_EPS * sqrt(float(m)) { fail "lstsq: the columns of a depend on each other, so many x fit equally well; remove a column that is a combination of the others" }
+	x := y[..n]
+	__la_tri(false, n, __la_p(r.data), x)
+	return x
+}

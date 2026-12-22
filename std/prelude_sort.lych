@@ -1,0 +1,374 @@
+// Core library: map, filter, fold and sorting.
+
+// ---- public core API ----
+
+// Sorts the n words at ka as ints, ascending, and moves the n words at pa with them when
+// pa is not 0. Equal keys keep their order. A radix sort: the keys are dealt into 256
+// piles by one byte at a time, from the lowest byte up, and a byte that is the same in
+// every key costs nothing. The time grows with n, not with n log n.
+fn __radix(ka int, pa int, n int) {
+	cnt := __raw(16384)
+	for i in 0..n {
+		k := __ld(ka + i * 8)
+		for b in 0..8 {
+			slot := cnt + b * 2048 + ((k >> (b * 8)) & 255) * 8
+			__st(slot, __ld(slot) + 1)
+		}
+	}
+	kb := __raw(n * 8)
+	pb := 0
+	if pa != 0 { pb = __raw(n * 8) }
+	sk := ka
+	dk := kb
+	sp := pa
+	dp := pb
+	for b in 0..8 {
+		base := cnt + b * 2048
+		shift := b * 8
+		if __ld(base + (__ld(sk) >> shift & 255) * 8) == n { continue }
+		// Each pile's count becomes the place where it starts. In the top byte the
+		// negative numbers (128 to 255) come first.
+		sum := 0
+		for v in 0..256 {
+			j := v
+			if b == 7 { j = v ^ 128 }
+			c := __ld(base + j * 8)
+			__st(base + j * 8, sum)
+			sum += c
+		}
+		if pa == 0 {
+			for i in 0..n {
+				k := __ld(sk + i * 8)
+				slot := base + (k >> shift & 255) * 8
+				d := __ld(slot)
+				__st(slot, d + 1)
+				__st(dk + d * 8, k)
+			}
+		} else {
+			for i in 0..n {
+				k := __ld(sk + i * 8)
+				slot := base + (k >> shift & 255) * 8
+				d := __ld(slot)
+				__st(slot, d + 1)
+				__st(dk + d * 8, k)
+				__st(dp + d * 8, __ld(sp + i * 8))
+			}
+		}
+		t := sk
+		sk = dk
+		dk = t
+		t = sp
+		sp = dp
+		dp = t
+	}
+	if sk != ka {
+		__copy(ka, sk, n * 8)
+		if pa != 0 { __copy(pa, sp, n * 8) }
+	}
+	__rawfree(cnt)
+	__rawfree(kb)
+	if pb != 0 { __rawfree(pb) }
+}
+
+// Sorts in place, ascending. A list already in order is only read; a short one is sorted
+// by insertion and a long one by radix.
+fn sort_ints(xs []int) {
+	n := len(xs)
+	a := __buf(__addr(xs))
+	i := 1
+	while i < n && __ld(a + i * 8 - 8) <= __ld(a + i * 8) { i += 1 }
+	if i >= n { return }
+	if n >= 100 {
+		__radix(a, 0, n)
+		return
+	}
+	while i < n {
+		v := __ld(a + i * 8)
+		j := i
+		while j > 0 && __ld(a + j * 8 - 8) > v {
+			__st(a + j * 8, __ld(a + j * 8 - 8))
+			j -= 1
+		}
+		__st(a + j * 8, v)
+		i += 1
+	}
+}
+
+// Sorts in place by byte order.
+fn sort_strs(xs []str) {
+	__msort(xs, (a, b) => a < b)
+}
+
+// ---- functions over lists ----
+// Generic: each call is compiled for its element types and for the function it receives,
+// which is then called directly and usually inlined.
+
+// A new list with f applied to each element.
+fn map[T, U](xs []T, f fn(T) U) []U {
+	out := make([]U, 0)
+	for x in xs { append(out, f(x)) }
+	return out
+}
+
+// A new list with the elements for which keep is true.
+fn filter[T](xs []T, keep fn(T) bool) []T {
+	out := make([]T, 0)
+	for x in xs {
+		if keep(x) { append(out, x) }
+	}
+	return out
+}
+
+// Combines the elements from the left: f(f(init, xs[0]), xs[1]) and so on.
+fn fold[T, A](xs []T, init A, f fn(A, T) A) A {
+	acc := init
+	for x in xs { acc = f(acc, x) }
+	return acc
+}
+
+fn any[T](xs []T, f fn(T) bool) bool {
+	for x in xs {
+		if f(x) { return true }
+	}
+	return false
+}
+
+fn all[T](xs []T, f fn(T) bool) bool {
+	for x in xs {
+		if !f(x) { return false }
+	}
+	return true
+}
+
+// The sum of a list of ints or of floats.
+fn sum[T](xs []T) T {
+	zero := make([]T, 1)
+	s := zero[0]
+	for x in xs { s += x }
+	return s
+}
+
+// Sorts in place by a key of each element (int, float or str), keeping the order of equal keys.
+fn sort_by[T, K](xs []T, key fn(T) K) {
+	n := len(xs)
+	if n < 2 { return }
+	ks := make([]K, 0)
+	for x in xs { append(ks, key(x)) }
+	// Each key moves with a word of payload: the element itself, or its position in a list of
+	// bytes. Both lists of keys always hold the same keys, and the payload words are a copy
+	// of the elements, so words move without counting.
+	alt := ks[..]
+	ka := __ld(__addr(ks) + 16)
+	kb := __ld(__addr(alt) + 16)
+	pa := __raw(n * 8)
+	pb := __raw(n * 8)
+	xb := __ld(__addr(xs) + 16)
+	if __wide(xs) == 1 {
+		__copy(pa, xb, n * 8)
+	} else {
+		for i in 0..n { __st(__word(pa, i), i) }
+	}
+	lo := 0
+	sorted := false
+	if __ints(ks) == 1 && n >= 100 {
+		__radix(ka, pa, n)
+		lo = n
+		sorted = true
+	}
+	while lo < n {
+		hi := min(lo + 16, n)
+		for i in lo..hi {
+			v := ks[i]
+			w := __ld(__word(ka, i))
+			pw := __ld(__word(pa, i))
+			j := i
+			while j > lo && v < ks[j - 1] {
+				__st(__word(ka, j), __ld(__word(ka, j - 1)))
+				__st(__word(pa, j), __ld(__word(pa, j - 1)))
+				j -= 1
+			}
+			__st(__word(ka, j), w)
+			__st(__word(pa, j), pw)
+		}
+		lo = hi
+	}
+	src := ks
+	dst := alt
+	width := 16
+	if sorted { width = n }
+	while width < n {
+		lo = 0
+		while lo < n {
+			mid := min(lo + width, n)
+			hi := min(lo + 2 * width, n)
+			a := lo
+			b := mid
+			k := lo
+			// Two runs already in order are copied as they are.
+			if mid < hi && !(src[mid] < src[mid - 1]) {
+				__copy(__word(kb, lo), __word(ka, lo), (hi - lo) * 8)
+				__copy(__word(pb, lo), __word(pa, lo), (hi - lo) * 8)
+				lo = hi
+				continue
+			}
+			while a < mid && b < hi {
+				if src[b] < src[a] {
+					__st(__word(kb, k), __ld(__word(ka, b)))
+					__st(__word(pb, k), __ld(__word(pa, b)))
+					b += 1
+				} else {
+					__st(__word(kb, k), __ld(__word(ka, a)))
+					__st(__word(pb, k), __ld(__word(pa, a)))
+					a += 1
+				}
+				k += 1
+			}
+			if a < mid {
+				__copy(__word(kb, k), __word(ka, a), (mid - a) * 8)
+				__copy(__word(pb, k), __word(pa, a), (mid - a) * 8)
+			}
+			if b < hi {
+				__copy(__word(kb, k), __word(ka, b), (hi - b) * 8)
+				__copy(__word(pb, k), __word(pa, b), (hi - b) * 8)
+			}
+			lo = hi
+		}
+		swap := src
+		src = dst
+		dst = swap
+		t := ka
+		ka = kb
+		kb = t
+		t = pa
+		pa = pb
+		pb = t
+		width = width * 2
+	}
+	if __wide(xs) == 1 {
+		__copy(xb, pa, n * 8)
+	} else {
+		old := xs[..]
+		for i in 0..n { xs[i] = old[__ld(__word(pa, i))] }
+	}
+	__rawfree(pa)
+	__rawfree(pb)
+}
+
+// sort(xs, before) for one element type and one function: a merge sort with before called
+// directly. Both lists always hold the same elements, so their words are moved without counting.
+fn __msort[T](xs []T, before fn(T, T) bool) {
+	n := len(xs)
+	if n < 2 { return }
+	src := xs[..]
+	dst := xs[..]
+	ea := __ld(__addr(src) + 16)
+	eb := __ld(__addr(dst) + 16)
+	lo := 0
+	while lo < n {
+		hi := min(lo + 16, n)
+		for i in lo + 1..hi {
+			v := src[i]
+			w := __ld(ea + i * 8)
+			j := i
+			while j > lo && before(v, src[j - 1]) {
+				__st(ea + j * 8, __ld(ea + (j - 1) * 8))
+				j -= 1
+			}
+			__st(ea + j * 8, w)
+		}
+		lo = hi
+	}
+	width := 16
+	while width < n {
+		lo = 0
+		while lo < n {
+			mid := min(lo + width, n)
+			hi := min(lo + 2 * width, n)
+			a := lo
+			b := mid
+			k := lo
+			// Two runs already in order are copied as they are.
+			if mid < hi && !before(src[mid], src[mid - 1]) {
+				__copy(eb + lo * 8, ea + lo * 8, (hi - lo) * 8)
+				lo = hi
+				continue
+			}
+			while a < mid && b < hi {
+				if before(src[b], src[a]) {
+					__st(eb + k * 8, __ld(ea + b * 8))
+					b += 1
+				} else {
+					__st(eb + k * 8, __ld(ea + a * 8))
+					a += 1
+				}
+				k += 1
+			}
+			if a < mid { __copy(eb + k * 8, ea + a * 8, (mid - a) * 8) }
+			if b < hi { __copy(eb + k * 8, ea + b * 8, (hi - b) * 8) }
+			lo = hi
+		}
+		swap := src
+		src = dst
+		dst = swap
+		t := ea
+		ea = eb
+		eb = t
+		width = width * 2
+	}
+	__copy(__ld(__addr(xs) + 16), ea, n * 8)
+}
+
+// ---- numbers and text formatting ----
+
+// Stable merge sort of a list, ordered by a function that says whether its first
+// argument comes before its second. Elements are moved as raw words, between two blocks
+// outside the list, and written back at the end: the function that compares must not
+// change the list, and if it changed its length the list is left as that function left it.
+fn __sort_by(xs int, less int) {
+	n := __ld(xs)
+	if n < 2 { return }
+	one := __raw(n * 8)
+	two := __raw(n * 8)
+	__copy(one, __ld(xs + 16), n * 8)
+	src := one
+	dst := two
+	width := 1
+	while width < n {
+		i := 0
+		while i < n {
+			mid := min(i + width, n)
+			hi := min(i + 2 * width, n)
+			a := i
+			b := mid
+			k := i
+			while a < mid && b < hi {
+				if __call2(less, __ld(src + b * 8), __ld(src + a * 8)) != 0 {
+					__st(dst + k * 8, __ld(src + b * 8))
+					b += 1
+				} else {
+					__st(dst + k * 8, __ld(src + a * 8))
+					a += 1
+				}
+				k += 1
+			}
+			while a < mid {
+				__st(dst + k * 8, __ld(src + a * 8))
+				a += 1
+				k += 1
+			}
+			while b < hi {
+				__st(dst + k * 8, __ld(src + b * 8))
+				b += 1
+				k += 1
+			}
+			i += 2 * width
+		}
+		t := src
+		src = dst
+		dst = t
+		width = width * 2
+	}
+	if __ld(xs) == n { __copy(__ld(xs + 16), src, n * 8) }
+	__rawfree(one)
+	__rawfree(two)
+}

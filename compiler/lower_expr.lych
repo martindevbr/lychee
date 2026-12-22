@@ -1,0 +1,420 @@
+// Lowers expressions.
+
+import "std/math"
+import "ir.lych"
+import "lower_call.lych"
+import "lower_emit.lych"
+import "lower_keep.lych"
+import "lower_state.lych"
+import "lower_stmt.lych"
+import "tast.lych"
+
+// The size class of a block with n bytes of payload, and the size of a class: __class and
+// __class_size of the prelude.
+fn lw_block_class(n int) int {
+	if n <= 56 { return max((n + 23) >> 4, 2) }
+	c := 5
+	while lw_block_size(c) < n + 8 { c += 1 }
+	return c
+}
+
+fn lw_block_size(c int) int {
+	if c <= 4 { return c << 4 }
+	return 64 << (c - 4)
+}
+
+// Allocates `words` zeroed words with one reference and a type id.
+fn lw_alloc(l LwLower, words int, tid int) int {
+	c := lw_block_class(words * 8)
+	i := IrInst{op: IR_CALL, sub: l.at, d: 0, x: 0, y: -1}
+	if c < 4 {
+		i.x = l.cx.alloc[c - 2]
+		i.args = [lw_const(l, 1 | (tid << 32) | (c << 56))]
+	} else {
+		i.x = l.cx.alloc[2]
+		i.args = [words * 8, tid]
+	}
+	i.d = lw_new_reg(l)
+	lw_emit(l, i)
+	return ir_reg(i.d)
+}
+
+// Evaluates the parts of a new object into its words from `first` on. The object is held, so
+// that an early exit releases it.
+fn lw_fill(l LwLower, p int, first int, parts []PxTE) {
+	mark := lw_hold(l, p)
+	for i, x in parts {
+		v := lw_expr(l, x)
+		lw_store(l, p, 8 * (first + i), v, IS_Q8)
+	}
+	lw_truncate(l.temps, mark)
+}
+
+// The layouts text with the type id of each name after its `S` or `E`.
+fn lw_layouts(l LwLower, text str) str {
+	lines := make([]str, 0)
+	for line in split(text, "\n") {
+		eq := find(line, "=")
+		if eq < 0 {
+			append(lines, line)
+		} else {
+			tid := l.cx.tids[line[..eq]] or 0
+			append(lines, "${line[..eq + 2]}${tid}${line[eq + 2..]}")
+		}
+	}
+	return join(lines, "\n")
+}
+
+// Evaluates an expression. A counted result is an owned reference.
+fn lw_expr(l LwLower, e PxTE) int {
+	match e.k {
+		TeLocal(slot) {
+			kind := l.cx.counts[e.ty]
+			if kind == LW_PLAIN { return ir_reg(slot) }
+			if lw_moves(l, e) {
+				lw_disown(l, slot)
+				return lw_lend(l, e)
+			}
+			// A copy, so that the reference taken here stays tied to this value even when the
+			// local is assigned again before the copy is consumed.
+			t := lw_new_reg(l)
+			lw_mov(l, t, ir_reg(slot))
+			lw_retain(l, ir_reg(t), kind)
+			return ir_reg(t)
+		}
+		TeInt(v) { return lw_const(l, v) }
+		TeFloat(text) { return lw_const(l, float_bits(parse_float(text) or 0.0)) }
+		TeBool(b) {
+			if b { return 1 }
+			return 0
+		}
+		TeNone { return 0 }
+		TeStr(s) { return lw_static_addr(l, lw_static_str(l.cx.statics, s)) }
+		TeLayouts(s) { return lw_static_addr(l, lw_static_str(l.cx.statics, lw_layouts(l, s))) }
+		TeGlobal(i) {
+			d := lw_new_reg(l)
+			lw_emit(l, IrInst{op: IR_LOADG, d: d, x: i})
+			// Reading a counted global gives an owned reference; it may still be empty.
+			if l.cx.counts[e.ty] != LW_PLAIN { lw_retain(l, ir_reg(d), LW_NULLABLE) }
+			return ir_reg(d)
+		}
+		TeCall(name, args) {
+			if l.known && name == "__map_get" { return l.given }
+			l.at = lw_pack(l.file, px_pos_line(e.pos))
+			i := l.cx.index[name]
+			if i < 0 { return lw_intrinsic(l, i, args, e.pos) }
+			return lw_call(l, i, args, -1, none)
+		}
+		TeField(obj, _, idx) {
+			o := lw_eval_ref(l, obj)
+			fresh := l.fresh
+			x := lw_note(l, lw_load(l, o, 8 * idx, IS_Q8), e.ty)
+			kind := l.cx.counts[e.ty]
+			if kind != LW_PLAIN { lw_retain(l, x, kind) }
+			if fresh { lw_release(l, o) }
+			return x
+		}
+		TeIndex(obj, idx) {
+			o := lw_eval_ref(l, obj)
+			fresh := l.fresh
+			mark := len(l.temps)
+			if fresh { lw_hold(l, o) }
+			x := lw_note(l, lw_element(l, o, obj, idx, e.pos), e.ty)
+			lw_truncate(l.temps, mark)
+			kind := l.cx.counts[e.ty]
+			if kind != LW_PLAIN { lw_retain(l, x, kind) }
+			if fresh { lw_release(l, o) }
+			return x
+		}
+		TeBinary(op, a, b) { return lw_binary(l, op, a, b, e.pos) }
+		TeLen(x) {
+			o := lw_eval_ref(l, x)
+			fresh := l.fresh
+			n := lw_load(l, o, LW_LEN, IS_LEN)
+			if fresh { lw_release(l, o) }
+			return n
+		}
+		TeUnary(op, x) {
+			v := lw_expr(l, x)
+			if op != "-" { return lw_un(l, IU_NOT, v) }
+			if x.ty == TY_FLOAT { return lw_un(l, IU_FNEG, v) }
+			// The negation of the smallest int does not fit.
+			if l.ovf { return lw_arith(l, IB_SUB, 0, v, e.pos) }
+			return lw_un(l, IU_NEG, v)
+		}
+		TeCast(x) { return lw_expr(l, x) }
+		TeStruct(name, _, idx, vals) {
+			p := lw_alloc(l, len(vals), l.cx.tids[name])
+			mark := lw_hold(l, p)
+			for i, x in vals {
+				v := lw_expr(l, x)
+				lw_store(l, p, 8 * idx[i], v, IS_Q8)
+			}
+			lw_truncate(l.temps, mark)
+			return p
+		}
+		TeEnum(tag, args) {
+			if len(args) == 0 { return lw_static_addr(l, lw_static_tag(l.cx.statics, tag)) }
+			tid := 0
+			if tt_is_named(l.cx.prog.types, e.ty) { tid = l.cx.tids[l.cx.prog.types.name[e.ty]] }
+			p := lw_alloc(l, len(args) + 1, tid)
+			lw_store(l, p, 0, tag, IS_Q8)
+			lw_fill(l, p, 1, args)
+			return p
+		}
+		TeList(items) { return lw_list(l, e.ty, items) }
+		TeTry(inner) {
+			v := lw_expr(l, inner)
+			err := lw_take_err(l)
+			ok := lw_block_new(l)
+			bad := lw_block_new(l)
+			l.f.blocks[bad].cold = true
+			lw_br(l, CC_EQ, err, 0, ok, bad)
+			// Pass the error up.
+			lw_place(l, bad)
+			if l.main { lw_main_failed(l, err, e.pos) }
+			lw_leave_err(l, err)
+			lw_place(l, ok)
+			return v
+		}
+		TeOr(inner, other, fallible) {
+			v := lw_expr(l, inner)
+			r := lw_new_reg(l)
+			lw_mov(l, r, v)
+			ok := lw_block_new(l)
+			miss := lw_block_new(l)
+			if fallible {
+				err := lw_take_err(l)
+				lw_br(l, CC_EQ, err, 0, ok, miss)
+				lw_place(l, miss)
+				// The error message is dropped in favor of the default.
+				lw_release(l, err)
+			} else {
+				lw_br(l, CC_NE, ir_reg(r), 0, ok, miss)
+				lw_place(l, miss)
+			}
+			lw_mov(l, r, lw_expr(l, other))
+			lw_place(l, ok)
+			return ir_reg(r)
+		}
+		TeMapOr(slot, other) {
+			if l.known { return l.given }
+			return lw_map_or(l, slot, other, l.cx.counts[e.ty], e.pos)
+		}
+		TeCatch(inner, _, slot, body) { return lw_catch(l, inner, slot, body, e.ty) }
+		TeFuncRef(name) { return lw_static_addr(l, lw_static_func(l.cx.statics, l.cx.index[name])) }
+		TeClosure(name, envname, vals) {
+			// The environment: the address of the code, then the captured values.
+			p := lw_alloc(l, len(vals) + 1, l.cx.tids[envname])
+			code := lw_fn_addr(l, name)
+			lw_store(l, p, 0, code, IS_Q8)
+			lw_fill(l, p, 1, vals)
+			return p
+		}
+		TeCallValue(f, args) {
+			l.at = lw_pack(l.file, px_pos_line(e.pos))
+			return lw_call(l, -1, args, -1, f)
+		}
+		TeDataPtr(x) {
+			v := lw_expr(l, x)
+			return lw_load(l, v, LW_BUF, IS_Q8)
+		}
+	}
+}
+
+fn lw_list(l LwLower, ty int, items []PxTE) int {
+	tt := l.cx.prog.types
+	n := len(items)
+	bytes := l.cx.bytes[ty]
+	size := n * 8
+	if bytes { size = n + 1 }
+	words := (LW_INLINE + size + 7) / 8
+	tid := 0
+	if tt_is_list(tt, ty) && l.cx.counts[tt.a[ty]] != LW_PLAIN { tid = LW_REF_LIST }
+	p := lw_alloc(l, words, tid)
+	// The length, the capacity (whatever the block has room for, as in `__mk` of the prelude)
+	// and the address of the elements, which start inside the object.
+	lw_store(l, p, LW_LEN, n, IS_Q8)
+	block := lw_block_size(lw_block_class(words * 8))
+	// The heap of a chip (std/os_chip_heap.lych) has blocks in steps of 16 bytes.
+	if has(l.cx.index, "__heap_take") { block = (words * 8 + 23) & -16 }
+	room := block - 8 - LW_INLINE
+	if bytes { room -= 1 } else { room = room >> 3 }
+	lw_store(l, p, LW_CAP, room, IS_Q8)
+	first := lw_bin(l, IB_ADD, 0, p, LW_INLINE)
+	lw_store(l, p, LW_BUF, first, IS_Q8)
+	if !bytes {
+		lw_fill(l, p, LW_INLINE / 8, items)
+		return p
+	}
+	mark := lw_hold(l, p)
+	for i, x in items {
+		v := lw_expr(l, x)
+		lw_store(l, p, LW_INLINE + i, v, IS_B1)
+	}
+	lw_truncate(l.temps, mark)
+	return p
+}
+
+// `m[k] or default`: `slot` is the call that gives the address of the value.
+fn lw_map_or(l LwLower, slot PxTE, other PxTE, kind int, pos int) int {
+	name := ""
+	args := make([]PxTE, 0)
+	match slot.k {
+		TeCall(n, xs) {
+			name = n
+			args = xs
+		}
+		else { assert false }
+	}
+	l.at = lw_pack(l.file, px_pos_line(pos))
+	f := l.cx.index[name]
+	if lw_lends(l, args) {
+		// The value is read before the lent arguments are released, because one of them may
+		// be the only reference to the map.
+		r := lw_call(l, f, args, kind, none)
+		addr := l.addr
+		miss := lw_block_new(l)
+		end := lw_block_new(l)
+		lw_br(l, CC_NE, addr, 0, end, miss)
+		lw_place(l, miss)
+		lw_mov(l, ir_num(r), lw_expr(l, other))
+		lw_place(l, end)
+		return r
+	}
+	addr := lw_call(l, f, args, -1, none)
+	r := lw_new_reg(l)
+	hit := lw_block_new(l)
+	miss := lw_block_new(l)
+	end := lw_block_new(l)
+	lw_br(l, CC_NE, addr, 0, hit, miss)
+	lw_place(l, hit)
+	x := lw_load(l, addr, 0, IS_Q8)
+	if kind != LW_PLAIN { lw_retain(l, x, kind) }
+	lw_mov(l, r, x)
+	lw_jmp(l, end)
+	lw_place(l, miss)
+	lw_mov(l, r, lw_expr(l, other))
+	lw_place(l, end)
+	return ir_reg(r)
+}
+
+fn lw_catch(l LwLower, inner PxTE, slot int, body []PxTS, ty int) int {
+	v := lw_expr(l, inner)
+	err := lw_take_err(l)
+	r := lw_new_reg(l)
+	lw_mov(l, r, v)
+	ok := lw_block_new(l)
+	handler := lw_block_new(l)
+	lw_br(l, CC_EQ, err, 0, ok, handler)
+	lw_place(l, handler)
+	lw_mov(l, slot, err)
+	mark := len(l.owned)
+	append(l.owned, slot)
+	// The block may end with an expression whose value replaces the failed result.
+	x := 0
+	for k, s in body {
+		if k == len(body) - 1 && ty != TY_VOID {
+			match s.k {
+				TsExpr(last) {
+					if last.ty != TY_VOID {
+						x = lw_expr(l, last)
+						continue
+					}
+				}
+				else { }
+			}
+		}
+		lw_stmt(l, s)
+	}
+	lw_drop_owned(l, mark)
+	lw_mov(l, r, x)
+	lw_place(l, ok)
+	return ir_reg(r)
+}
+
+fn lw_binary(l LwLower, op str, x PxTE, y PxTE, pos int) int {
+	cc := lw_cc(op)
+	if op == "&&" || op == "||" {
+		v := lw_expr(l, x)
+		res := lw_new_reg(l)
+		lw_mov(l, res, v)
+		rest := lw_block_new(l)
+		end := lw_block_new(l)
+		cc = CC_NE
+		if op == "&&" { cc = CC_EQ }
+		lw_br(l, cc, ir_reg(res), 0, end, rest)
+		lw_place(l, rest)
+		lw_mov(l, res, lw_expr(l, y))
+		lw_place(l, end)
+		return ir_reg(res)
+	}
+	if l.cx.counts[x.ty] != LW_PLAIN || l.cx.counts[y.ty] != LW_PLAIN {
+		// The only comparison between references is an optional against `none`.
+		side := x
+		match x.k {
+			TeNone { side = y }
+			else { }
+		}
+		o := lw_eval_ref(l, side)
+		fresh := l.fresh
+		if cc != CC_NE { cc = CC_EQ }
+		res := lw_bin(l, IB_SET, cc, o, 0)
+		if fresh { lw_release(l, o) }
+		return res
+	}
+	a := lw_expr(l, x)
+	b := lw_expr(l, y)
+	if x.ty == TY_FLOAT {
+		// Floats travel as bit patterns in ordinary registers.
+		if cc >= 0 { return lw_bin(l, IB_FSET, cc, a, b) }
+		if op == "+" { return lw_bin(l, IB_FADD, 0, a, b) }
+		if op == "-" { return lw_bin(l, IB_FSUB, 0, a, b) }
+		if op == "*" { return lw_bin(l, IB_FMUL, 0, a, b) }
+		return lw_bin(l, IB_FDIV, 0, a, b)
+	}
+	if cc >= 0 { return lw_bin(l, IB_SET, cc, a, b) }
+	if op == "+" { return lw_arith(l, IB_ADD, a, b, pos) }
+	if op == "-" { return lw_arith(l, IB_SUB, a, b, pos) }
+	if op == "*" { return lw_arith(l, IB_MUL, a, b, pos) }
+	if op == "&" { return lw_bin(l, IB_AND, 0, a, b) }
+	if op == "|" { return lw_bin(l, IB_OR, 0, a, b) }
+	if op == "^" { return lw_bin(l, IB_XOR, 0, a, b) }
+	if op == "<<" || op == ">>" {
+		// The machine would take the count modulo 64.
+		if l.ovf && !(b >= 0 && b <= 63) { lw_trap_if(l, CC_UGE, b, 64, "shift count out of range", pos) }
+		if op == "<<" { return lw_bin(l, IB_SHL, 0, a, b) }
+		return lw_bin(l, IB_SAR, 0, a, b)
+	}
+	div := IB_REM
+	if op == "/" { div = IB_DIV }
+	// A constant divisor needs no zero or overflow check.
+	match y.k {
+		TeInt(v) {
+			if v != 0 && v != -1 { return lw_bin(l, div, 0, a, b) }
+		}
+		else { }
+	}
+	lw_trap_if(l, CC_EQ, b, 0, "division by zero", pos)
+	// The machine faults on the smallest int divided by -1. Negating says the same: an
+	// overflow for that one value, checked like any other negation.
+	res := lw_new_reg(l)
+	normal := lw_block_new(l)
+	minus := lw_block_new(l)
+	end := lw_block_new(l)
+	l.f.blocks[minus].cold = true
+	lw_br(l, CC_EQ, b, -1, minus, normal)
+	lw_place(l, minus)
+	if op == "/" && l.ovf {
+		lw_mov(l, res, lw_arith(l, IB_SUB, 0, a, pos))
+	} else if op == "/" {
+		lw_emit(l, IrInst{op: IR_UN, sub: IU_NEG, d: res, a: a})
+	} else {
+		lw_mov(l, res, 0)
+	}
+	lw_jmp(l, end)
+	lw_place(l, normal)
+	lw_emit(l, IrInst{op: IR_BIN, sub: div, d: res, a: a, b: b})
+	lw_place(l, end)
+	return ir_reg(res)
+}

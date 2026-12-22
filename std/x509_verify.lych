@@ -1,0 +1,172 @@
+// Part of std/x509: chains of certificates up to a root, and name constraints.
+
+// Checks a chain as a server sent it (its own certificate first) against trusted roots at
+// time now, by the rules of RFC 5280, section 6, but for policies and revocation. The error
+// says what is wrong.
+fn x509_verify(chain []X509Cert, roots []X509Cert, host str, now int) ! {
+	if len(chain) == 0 { fail "no certificate" }
+	leaf := chain[0]
+	if now < leaf.not_before || now > leaf.not_after { fail "the certificate has expired or is not valid yet" }
+	if !x509_host_ok(leaf, host) { fail "the certificate is for another host name" }
+	if !leaf.server_ok || !leaf.use_ok { fail "the certificate is not meant for a server" }
+	if leaf.strange { fail "the certificate has a critical extension that is not supported" }
+	if !__x509_key_ok(leaf) { fail "the certificate has a key that is not accepted" }
+	w := X509Walk{chain: chain, roots: roots, now: now, left: 32, why: "the certificate is not from a trusted authority"}
+	if !__x509_path(w, [leaf]) { fail w.why }
+}
+
+// The search for a path from a certificate to a root.
+struct X509Walk {
+	chain []X509Cert
+	roots []X509Cert
+	now int
+	// Signature checks still allowed: a server cannot make a client do more.
+	left int
+	why str
+}
+
+// Tries every issuer of the last certificate of path, roots first, until one leads to a root.
+fn __x509_path(w X509Walk, path []X509Cert) bool {
+	cur := path[len(path) - 1]
+	for r in w.roots {
+		if r.subject != cur.issuer || !__x509_issuer_ok(w, path, r, "the root certificate has expired") { continue }
+		if __x509_signed(w, cur, r) { return true }
+	}
+	if len(path) > 8 {
+		w.why = "the certificate chain is too long"
+		return false
+	}
+	for k, c in w.chain {
+		if k == 0 || c.subject != cur.issuer { continue }
+		used := false
+		for p in path {
+			if p.der == c.der { used = true }
+		}
+		if used { continue }
+		if !c.is_ca || !c.sign_ok || !c.server_ok {
+			w.why = "a certificate of the chain may not issue certificates"
+			continue
+		}
+		if !__x509_issuer_ok(w, path, c, "an intermediate certificate has expired") || !__x509_signed(w, cur, c) { continue }
+		append(path, c)
+		if __x509_path(w, path) { return true }
+		remove(path, len(path) - 1)
+	}
+	return false
+}
+
+fn __x509_signed(w X509Walk, c X509Cert, issuer X509Cert) bool {
+	if w.left == 0 { return false }
+	w.left -= 1
+	return x509_signed_by(c, issuer)
+}
+
+// What must hold for c to stand above the certificates of path, but for the signature.
+fn __x509_issuer_ok(w X509Walk, path []X509Cert, c X509Cert, expired str) bool {
+	if w.now < c.not_before || w.now > c.not_after {
+		w.why = expired
+		return false
+	}
+	if c.strange {
+		w.why = "a certificate of the chain has a critical extension that is not supported"
+		return false
+	}
+	if !__x509_key_ok(c) {
+		w.why = "a certificate of the chain has a key that is not accepted"
+		return false
+	}
+	// Certificates between c and the last one; those a CA issues to itself do not count.
+	below := 0
+	for k, p in path {
+		if k > 0 && p.subject != p.issuer { below += 1 }
+	}
+	if c.path_len >= 0 && below > c.path_len {
+		w.why = "the certificate chain is longer than an authority allows"
+		return false
+	}
+	for k, p in path {
+		if (k == 0 || p.subject != p.issuer) && !__x509_names_ok(c, p) {
+			w.why = "an authority of the chain may not issue certificates for this name"
+			return false
+		}
+	}
+	return true
+}
+
+// Keys and exponents that signatures may rely on: RSA of 2048 to 8192 bits, or a curve.
+fn __x509_key_ok(c X509Cert) bool {
+	if c.key_alg != "rsa" { return c.key_alg != "" }
+	n := len(c.key)
+	e := len(c.key_e)
+	if n < 256 || n > 1024 || e < 1 || e > 8 { return false }
+	return c.key_e[e - 1] & 1 == 1 && (e > 1 || c.key_e[0] > 1)
+}
+
+// ---- name constraints (RFC 5280, 4.2.1.10) ----
+
+// One subtree of names that an authority may, or may not, issue for.
+struct X509Subtree {
+	excluded bool
+	// The tag of its kind of name: 0x82 DNS, 0x87 address and mask, 0xa4 directory name.
+	kind int
+	base []byte
+}
+
+fn __x509_names_ok(ca X509Cert, c X509Cert) bool {
+	if len(ca.subtrees) == 0 { return true }
+	for name in c.dns {
+		if !__x509_name_ok(ca, 0x82, bytes(name)) { return false }
+	}
+	for ip in c.ips {
+		if !__x509_name_ok(ca, 0x87, ip) { return false }
+	}
+	// An empty name is a SEQUENCE of nothing.
+	if len(c.subject) > 2 && !__x509_name_ok(ca, 0xa4, c.subject) { return false }
+	// Names of kinds that are not compared here: refused when the authority limits them.
+	for kind in c.other_names {
+		for s in ca.subtrees {
+			if s.kind == kind { return false }
+		}
+	}
+	return true
+}
+
+fn __x509_name_ok(ca X509Cert, kind int, name []byte) bool {
+	limited := false
+	inside := false
+	for s in ca.subtrees {
+		if s.kind != kind { continue }
+		hit := __x509_within(kind, name, s.base, s.excluded)
+		if s.excluded {
+			if hit { return false }
+		} else {
+			limited = true
+			if hit { inside = true }
+		}
+	}
+	return inside || !limited
+}
+
+fn __x509_within(kind int, name []byte, base []byte, excluded bool) bool {
+	if kind == 0x82 {
+		n := __as_str(name)
+		b := lower(__as_str(base))
+		if b == "" || n == b { return true }
+		// A wildcard stands also for the names below an excluded one.
+		if excluded && starts_with(n, "*.") && ends_with(".${b}", n[1..]) { return true }
+		if b[0] == '.' { return ends_with(n, b) }
+		return ends_with(n, ".${b}")
+	}
+	if kind == 0x87 {
+		if len(base) != 2 * len(name) { return false }
+		for i, x in name {
+			if (x ^ base[i]) & base[len(name) + i] != 0 { return false }
+		}
+		return true
+	}
+	// Directory names: the parts of base are the first parts of the name.
+	x := __der(name, 0, len(name)) catch e { return false }
+	y := __der(base, 0, len(base)) catch e { return excluded }
+	n := y.end - y.at
+	return n <= x.end - x.at && name[x.at..x.at + n] == base[y.at..y.end]
+}

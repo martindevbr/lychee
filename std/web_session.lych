@@ -1,0 +1,202 @@
+// Part of std/web: sessions, logins and cookies.
+
+// ---- sessions ----
+
+fn __web_cookie_name(w Web) str {
+	if w.https { return "__Host-session" }
+	return "session"
+}
+
+fn __web_max_age(w Web) int {
+	if w.max_age > 0 { return w.max_age }
+	return 7 * 86400
+}
+
+fn __web_new_id() str {
+	return base64url_encode(random_bytes(18))
+}
+
+// Encrypts the text of a session cookie: base64url of 16 random bytes and the text sealed with
+// ChaCha20-Poly1305, under a key made for this cookie from those bytes. The visitor can neither
+// read nor change it, and the name of the cookie is part of what is checked.
+fn __web_seal(w Web, text str) str {
+	salt := random_bytes(16)
+	sealed := chacha20_poly1305_seal(__web_cookie_key(w, salt), make([]byte, 12), bytes(__web_cookie_name(w)), bytes(text))
+	return base64url_encode(__cr_cat(salt, sealed))
+}
+
+// The text of a cookie made by __web_seal with this key, or "".
+fn __web_unseal(w Web, value str) str {
+	b := base64url_decode(value) or []
+	if len(b) < 32 { return "" }
+	return str(chacha20_poly1305_open(__web_cookie_key(w, b[..16]), make([]byte, 12), bytes(__web_cookie_name(w)), b[16..]) or [])
+}
+
+fn __web_cookie_key(w Web, salt []byte) []byte {
+	return hmac_sha256(w.key, __cr_cat(bytes("session cookie|"), salt))
+}
+
+// The session as text: its keys in order, so two equal sessions give the same text.
+fn __web_session_text(s map[str]str) str {
+	ks := keys(s)
+	sort_strs(ks)
+	out := make([]byte, 0)
+	for k in ks {
+		if len(out) > 0 { append(out, '&') }
+		push(out, url_encode(k))
+		append(out, '=')
+		push(out, url_encode(s[k] or ""))
+	}
+	return str(out)
+}
+
+// Reads the session cookie. One that is changed, made with another key or past its end gives a
+// new, empty session.
+fn __web_load_session(c Ctx) {
+	w := c.web
+	c.session = make(map[str]str)
+	c.sid = ""
+	now := unix_time()
+	v := c.cookies[__web_cookie_name(w)] or ""
+	if v != "" {
+		text := __web_unseal(w, v)
+		if text != "" {
+			m := query_parse(text)
+			exp := parse_int(m["_exp"] or "") or 0
+			sid := m["_sid"] or ""
+			if exp > now && len(sid) >= 16 {
+				delete(m, "_exp")
+				delete(m, "_sid")
+				if db := w.store {
+					m = query_parse(db_get(db, "session:" + sid) or "_gone=1")
+					if has(m, "_gone") || (parse_int(m["_exp"] or "") or 0) <= now {
+						m = make(map[str]str)
+						sid = ""
+					}
+					delete(m, "_exp")
+				}
+				if sid != "" {
+					c.session = m
+					c.sid = sid
+					c.exp = exp
+				}
+			}
+		}
+	}
+	if c.sid == "" {
+		c.sid = __web_new_id()
+		// A new session is sent with the first answer that is not a static file.
+		c.saved = "\x00new"
+	} else {
+		c.saved = __web_session_text(c.session)
+	}
+	c.csrf = __web_csrf_token(w, c.sid)
+}
+
+fn __web_csrf_token(w Web, sid str) str {
+	return base64url_encode(hmac_sha256(w.key, bytes("csrf|" + sid)))
+}
+
+// Starts a new session for a user who just logged in: a new id and CSRF token, so an id
+// known before the login is worth nothing, and session["user"] = user.
+fn web_login(c Ctx, user str) {
+	__web_rotate(c)
+	c.session["user"] = user
+}
+
+// Ends the session: its data is dropped and a new, empty one starts.
+fn web_logout(c Ctx) {
+	__web_rotate(c)
+	c.session = make(map[str]str)
+}
+
+fn __web_rotate(c Ctx) {
+	if c.old_sid == "" { c.old_sid = c.sid }
+	c.sid = __web_new_id()
+	c.csrf = __web_csrf_token(c.web, c.sid)
+	c.saved = "\x00new"
+}
+
+// The Set-Cookie line of the session, or "" when nothing changed.
+fn __web_session_cookie(c Ctx) str {
+	w := c.web
+	text := __web_session_text(c.session)
+	age := __web_max_age(w)
+	now := unix_time()
+	// Sent again when it changed, and when less than half of its life is left.
+	if text == c.saved && c.exp - now > age / 2 { return "" }
+	exp := now + age
+	if db := w.store {
+		if c.old_sid != "" {
+			db_delete(db, "session:" + c.old_sid) catch e { __eprint("web: session store: ${e}\n") }
+		}
+		db_put(db, "session:" + c.sid, text + "&_exp=${exp}") catch e { __eprint("web: session store: ${e}\n") }
+		text = ""
+	}
+	if len(text) > 0 { text = text + "&" }
+	value := __web_seal(w, text + "_exp=${exp}&_sid=${c.sid}")
+	c.saved = __web_session_text(c.session)
+	c.exp = exp
+	return __web_cookie_line(w, Cookie{name: __web_cookie_name(w), value: value, max_age: age})
+}
+
+// ---- cookies ----
+
+// Sets a cookie with the safe options: HttpOnly, SameSite=Lax, Path=/, and Secure when
+// w.https. It lasts until the browser closes.
+fn set_cookie(c Ctx, name str, value str) {
+	set_cookie_with(c, Cookie{name: name, value: value})
+}
+
+// Sets a cookie with options of your own.
+fn set_cookie_with(c Ctx, k Cookie) {
+	append(c.out_cookies, __web_cookie_line(c.web, k))
+}
+
+// Tells the browser to drop a cookie.
+fn delete_cookie(c Ctx, name str) {
+	set_cookie_with(c, Cookie{name: name, max_age: -1})
+}
+
+// The value of a Set-Cookie header. The name keeps only the bytes a cookie name may have;
+// the value has every byte that a cookie may not hold (and %) written as %XX, so it
+// cannot end the cookie or the header.
+fn __web_cookie_line(w Web, k Cookie) str {
+	out := make([]byte, 0)
+	for c in k.name {
+		if c > 32 && c < 127 && c != '=' && c != ';' && c != ',' && c != '"' && c != '\\' && c != '(' && c != ')' && c != '<' && c != '>' && c != '@' && c != ':' && c != '/' && c != '[' && c != ']' && c != '?' && c != '{' && c != '}' { append(out, c) }
+	}
+	append(out, '=')
+	for c in k.value {
+		ok := c == 0x21 || (c >= 0x23 && c <= 0x2B && c != 0x25) || (c >= 0x2D && c <= 0x3A) || (c >= 0x3C && c <= 0x5B) || (c >= 0x5D && c <= 0x7E)
+		if ok {
+			append(out, c)
+		} else {
+			push(out, "%")
+			push(out, __web_hex2(c))
+		}
+	}
+	path := __http_clean(k.path)
+	if path == "" || contains(path, ";") { path = "/" }
+	push(out, "; Path=${path}")
+	if k.domain != "" && !contains(k.domain, ";") { push(out, "; Domain=${__http_clean(k.domain)}") }
+	if k.max_age > 0 { push(out, "; Max-Age=${k.max_age}") }
+	if k.max_age < 0 { push(out, "; Max-Age=0") }
+	if !k.script { push(out, "; HttpOnly") }
+	ss := lower(k.same_site)
+	if ss == "strict" {
+		push(out, "; SameSite=Strict")
+	} else if ss == "none" {
+		// Browsers accept SameSite=None only with Secure.
+		push(out, "; SameSite=None; Secure")
+	} else {
+		push(out, "; SameSite=Lax")
+	}
+	if w.https && ss != "none" { push(out, "; Secure") }
+	return str(out)
+}
+
+fn __web_hex2(c int) str {
+	digits := "0123456789ABCDEF"
+	return chr(digits[(c >> 4) & 15]) + chr(digits[c & 15])
+}

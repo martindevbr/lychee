@@ -1,0 +1,319 @@
+// Core library: what the compiler calls for lists and texts: make, join, slice, grow, append,
+// remove.
+
+// When a program stops on an error, __trace lists the calls that led there. It walks the
+// stack with a table the compiler writes into every program (trace_table in src/x64.rs):
+// for each function, its code, the bytes between its stack pointer and its return address,
+// and the line of each call. Running code never reads the table.
+
+// A new list of n zero elements of es bytes each, with its elements inside the object.
+// The capacity is whatever the block has room for, so a short list never needs a buffer.
+fn __mk(n int, es int, where str, tid int) int {
+	if n < 0 { __trap("negative length", where) }
+	// The arithmetic of __ functions is not checked: keep the size far from overflow.
+	if n > 1 << 44 { __trap("length too large", where) }
+	// Texts of up to 7 bytes would fit 48 bytes, but take 64 like the others: the class is
+	// then the same for nearly every short text and the data does not cross a cache line.
+	p := __alloc_as(max(24 + n * es + 1, 41), tid)
+	room := __room(p) - 24
+	if es == 8 { room = room >> 3 } else { room -= 1 }
+	__st(p, n)
+	__st(p + 8, room)
+	__st(p + 16, p + 24)
+	return p
+}
+
+fn __itoa(n int) str {
+	// The digits come out of -|n|, which exists for every int.
+	v := n
+	if n > 0 { v = 0 - n }
+	d := 1
+	p := -10
+	while d < 19 && v <= p {
+		p = p * 10
+		d += 1
+	}
+	if n < 0 { d += 1 }
+	r := __text(d)
+	at := r + 24 + d
+	while v <= -10 {
+		q := v / 10
+		at -= 1
+		__stb(at, 48 + q * 10 - v)
+		v = q
+	}
+	__stb(at - 1, 48 - v)
+	if n < 0 { __stb(r + 24, 45) }
+	return __take_str(r)
+}
+
+fn __btoa(b bool) str {
+	if b { return "true" }
+	return "false"
+}
+
+// Copies n bytes that do not overlap. Short runs go word by word: starting the machine's
+// block copy costs more than a few loads and stores.
+fn __move(d int, s int, n int) {
+	if n > 32 {
+		__copy(d, s, n)
+		return
+	}
+	if n >= 8 {
+		i := 0
+		while i + 8 <= n {
+			__st(d + i, __ld(s + i))
+			i += 8
+		}
+		// The last word again, wherever it falls.
+		__st(d + n - 8, __ld(s + n - 8))
+		return
+	}
+	for i in 0..n { __stb(d + i, __ldb(s + i)) }
+}
+
+// The last n bytes of a text, 1 to 7 of them, as a word with zeros above them. p is a multiple
+// of 8 bytes from the start of the text, and so of 8: the memory of every text, a block of the
+// heap or a literal, starts and ends at one. The bytes beyond the text are in that word too,
+// and nothing may depend on them. LYCHEE_INTERP=check has its own form of this function and of
+// __piece, which looks at the n bytes alone: no other function may read past what it was given.
+fn __tail(p int, n int) int {
+	return __ld(p) & ((1 << (n * 8)) - 1)
+}
+
+// The same for 1 to 7 bytes anywhere in a text: from the word that has the first of them and
+// the word that has the last, often the same one. What a word that is read twice brings in
+// above the n bytes is masked away.
+fn __piece(p int, n int) int {
+	k := (p & 7) * 8
+	low := (__ld(p & -8) >> k) & ((-1 << (56 - k) << 8) ^ -1)
+	high := __ld((p + n - 1) & -8) << 1 << (63 - k)
+	return (low | high) & ((1 << (n * 8)) - 1)
+}
+
+// __move for a text being put together, whose room ends at `end`, from a whole text at s. Up
+// to 7 bytes go as one word, with zeros after them, where a loop over the bytes would end at a
+// place the processor cannot guess.
+fn __put(d int, s int, n int, end int) {
+	if n < 8 && d + 8 <= end {
+		if n > 0 { __st(d, __tail(s, n)) }
+		return
+	}
+	__move(d, s, n)
+}
+
+fn __substr(s str, lo int, hi int, where str) str {
+	n := len(s)
+	if hi == 9223372036854775807 { hi = n }
+	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
+	r := __text(hi - lo)
+	m := hi - lo
+	if m < 8 && __ld(r + 8) >= 7 {
+		if m > 0 { __st(r + 24, __piece(__buf(__addr(s)) + lo, m)) }
+	} else {
+		__move(r + 24, __buf(__addr(s)) + lo, m)
+	}
+	return __take_str(r)
+}
+
+fn __subslice(xs int, lo int, hi int, where str) int {
+	n := __ld(xs)
+	if hi == 9223372036854775807 { hi = n }
+	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
+	m := hi - lo
+	p := __mk(m, 8, where, 0)
+	__copy(p + 24, __ld(xs + 16) + lo * 8, m * 8)
+	return p
+}
+
+// The same for a list of references: the copy shares the elements.
+fn __subslicer(xs int, lo int, hi int, where str) int {
+	p := __subslice(xs, lo, hi, where)
+	for k in 0..__ld(p) { __inc(__ld(p + 24 + k * 8)) }
+	__settid(p, 1)
+	return p
+}
+
+fn __concat(a str, b str) str {
+	n := len(a)
+	m := len(b)
+	r := __text(n + m)
+	end := r + 25 + __ld(r + 8)
+	__put(r + 24, __buf(__addr(a)), n, end)
+	__put(r + 24 + n, __buf(__addr(b)), m, end)
+	return __take_str(r)
+}
+
+fn __concat3(a str, b str, c str) str {
+	n := len(a)
+	m := len(b)
+	k := len(c)
+	r := __text(n + m + k)
+	end := r + 25 + __ld(r + 8)
+	__put(r + 24, __buf(__addr(a)), n, end)
+	__put(r + 24 + n, __buf(__addr(b)), m, end)
+	__put(r + 24 + n + m, __buf(__addr(c)), k, end)
+	return __take_str(r)
+}
+
+fn __concat4(a str, b str, c str, d str) str {
+	n := len(a)
+	m := len(b)
+	k := len(c)
+	j := len(d)
+	r := __text(n + m + k + j)
+	end := r + 25 + __ld(r + 8)
+	__put(r + 24, __buf(__addr(a)), n, end)
+	__put(r + 24 + n, __buf(__addr(b)), m, end)
+	__put(r + 24 + n + m, __buf(__addr(c)), k, end)
+	__put(r + 24 + n + m + k, __buf(__addr(d)), j, end)
+	return __take_str(r)
+}
+
+fn __streq(a str, b str) bool {
+	n := len(a)
+	if n != len(b) { return false }
+	return __texteq(__buf(__addr(a)), __buf(__addr(b)), n)
+}
+
+fn __bstr(b []byte) str {
+	return __substr(__as_str(b), 0, len(b), "")
+}
+
+// Moves the elements of a full list to a raw block with room for at least `want` of them.
+// The list object stays where it is. The first buffer of a list is part of its object and
+// is not freed here.
+fn __grow(xs int, es int, want int) {
+	n := __ld(xs)
+	old := __ld(xs + 16)
+	nb := __raw(max(want, 4) * es + 1)
+	__copy(nb, old, n * es)
+	room := __room(nb)
+	if es == 8 { room = room >> 3 } else { room -= 1 }
+	__st(xs + 8, room)
+	__st(xs + 16, nb)
+	if old != xs + 24 { __rawfree(old) }
+}
+
+fn __grow8(xs int) {
+	__grow(xs, 8, __ld(xs) * 2)
+}
+
+fn __grow1(xs int) {
+	__grow(xs, 1, __ld(xs) * 2)
+}
+
+// append(xs, v) as a statement: the element goes into the list object itself. Each of these
+// is small enough for the compiler to copy into the caller; growing stays a call.
+fn __put8(xs int, v int) {
+	n := __ld(xs)
+	if n == __ld(xs + 8) { __grow8(xs) }
+	__st(__ld(xs + 16) + n * 8, v)
+	__st(xs, n + 1)
+}
+
+// Elements are references: the list takes one on the new element.
+fn __putr(xs int, v int) {
+	n := __ld(xs)
+	if n == __ld(xs + 8) { __grow8(xs) }
+	__inc(v)
+	__st(__ld(xs + 16) + n * 8, v)
+	__st(xs, n + 1)
+	__settid(xs, 1)
+}
+
+// The same for a reference that nobody else keeps, a new object or the last use of a local:
+// the list takes it over. The compiler calls this one in place of __putr.
+fn __putm(xs int, v int) {
+	n := __ld(xs)
+	if n == __ld(xs + 8) { __grow8(xs) }
+	__st(__ld(xs + 16) + n * 8, v)
+	__st(xs, n + 1)
+	__settid(xs, 1)
+}
+
+fn __put1(xs int, v int) {
+	n := __ld(xs)
+	if n == __ld(xs + 8) { __grow1(xs) }
+	__stb(__ld(xs + 16) + n, v)
+	__st(xs, n + 1)
+}
+
+// append(xs, v) as a value: the same list, with one more reference for whoever receives it.
+fn __append8(xs int, v int) int {
+	__put8(xs, v)
+	__inc(xs)
+	return xs
+}
+
+fn __appendr(xs int, v int) int {
+	__putr(xs, v)
+	__inc(xs)
+	return xs
+}
+
+fn __append1(xs int, v int) int {
+	__put1(xs, v)
+	__inc(xs)
+	return xs
+}
+
+fn __strcmp(a str, b str) int {
+	n := min(len(a), len(b))
+	p := __buf(__addr(a))
+	q := __buf(__addr(b))
+	i := 0
+	while i + 8 <= n && __ld(p + i) == __ld(q + i) { i += 8 }
+	while i < n {
+		if __ldb(p + i) != __ldb(q + i) { return __ldb(p + i) - __ldb(q + i) }
+		i += 1
+	}
+	return len(a) - len(b)
+}
+
+// remove(xs, i) as a statement.
+fn __del8(xs int, i int, where str) {
+	n := __ld(xs)
+	if i < 0 || i >= n { __trap("index out of bounds", where) }
+	b := __ld(xs + 16) + i * 8
+	__copy(b, b + 8, (n - i - 1) * 8)
+	__st(xs, n - 1)
+}
+
+fn __delr(xs int, i int, where str) {
+	n := __ld(xs)
+	if i < 0 || i >= n { __trap("index out of bounds", where) }
+	b := __ld(xs + 16) + i * 8
+	old := __ld(b)
+	__copy(b, b + 8, (n - i - 1) * 8)
+	__st(xs, n - 1)
+	__dec(old)
+}
+
+fn __del1(xs int, i int, where str) {
+	n := __ld(xs)
+	if i < 0 || i >= n { __trap("index out of bounds", where) }
+	b := __ld(xs + 16)
+	__copy(b + i, b + i + 1, n - i - 1)
+	__stb(b + n - 1, 0)
+	__st(xs, n - 1)
+}
+
+// remove(xs, i) as a value.
+fn __remove8(xs int, i int, where str) int {
+	__del8(xs, i, where)
+	__inc(xs)
+	return xs
+}
+
+fn __remover(xs int, i int, where str) int {
+	__delr(xs, i, where)
+	__inc(xs)
+	return xs
+}
+
+fn __remove1(xs int, i int, where str) int {
+	__del1(xs, i, where)
+	__inc(xs)
+	return xs
+}

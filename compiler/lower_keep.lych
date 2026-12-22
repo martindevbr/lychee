@@ -1,0 +1,154 @@
+// References that a function may borrow, because something else keeps them alive.
+
+import "borrow.lych"
+import "ir.lych"
+import "lower_emit.lych"
+import "lower_expr.lych"
+import "lower_facts.lych"
+import "lower_state.lych"
+import "tast.lych"
+import "tast_walk.lych"
+
+// Whether the value of an expression stays alive while some code runs, without a reference of
+// its own: it is read through fields and elements from a local, and nothing the code can reach
+// assigns to that local or changes one of the places on the way.
+struct LwKeep {
+	fx LwFx
+	root int
+	// the root holds no reference itself: what it held stays alive when it is assigned to
+	free bool
+	// the local that will receive the value, or -1; one that is assigned to needs its own
+	// reference
+	into int
+	ok bool
+	// the code is the arguments of a call: the block of a `catch` in it could assign to the root
+	call bool
+}
+
+// Starts the question for expression e; ok is false when the answer is no already.
+fn lw_keep(l LwLower, e PxTE, into int) LwKeep {
+	root := e
+	while true {
+		next := root
+		match root.k {
+			TeField(o, _, _) { next = o }
+			TeIndex(o, _) { next = o }
+			else { break }
+		}
+		root = next
+	}
+	r := lw_local(root)
+	k := LwKeep{fx: LwFx{cx: l.cx, own: l.alone, walked: r, sets: [], calls: []}, root: r, free: r >= 0 && l.plan.free[r], into: into, ok: false, call: false}
+	if r < 0 || !l.cx.borrowing || l.cx.counts[e.ty] == LW_PLAIN { return k }
+	k.ok = true
+	// What evaluating e does counts too, on every list.
+	k.fx.own = []
+	k.call = true
+	lw_walk_expr(k, e, lw_keep_stmt, lw_keep_expr)
+	k.fx.own = l.alone
+	k.call = false
+	return k
+}
+
+fn lw_keep_stmt(k LwKeep, s PxTS) {
+	match s.k {
+		TsAssign(t, _) {
+			n := lw_local(t)
+			if n >= 0 && ((n == k.root && !k.free) || n == k.into) { k.ok = false }
+		}
+		else { }
+	}
+	lw_fx_stmt(k.fx, s)
+}
+
+fn lw_keep_expr(k LwKeep, e PxTE) {
+	match e.k {
+		TeCatch(_, _, _, _) {
+			if k.call { k.ok = false }
+		}
+		else { }
+	}
+	lw_fx_expr(k.fx, e)
+}
+
+// The answer, once k has seen the code.
+fn lw_kept(l LwLower, k LwKeep, e PxTE) bool {
+	if !k.ok { return false }
+	reach := lw_reach(l.cx, k.fx)
+	at := e
+	while true {
+		next := at
+		match at.k {
+			TeField(o, _, _) {
+				if !bw_keeps_field(l.cx.prog.types, reach, at) { return false }
+				next = o
+			}
+			TeIndex(o, _) {
+				if reach.drops { return false }
+				next = o
+			}
+			TeLocal(_) { return true }
+			else { return false }
+		}
+		at = next
+	}
+	return false
+}
+
+struct LwAssigns {
+	slot int
+	found bool
+}
+
+fn lw_assigns_stmt(w LwAssigns, s PxTS) {
+	match s.k {
+		TsAssign(t, _) {
+			if lw_local(t) == w.slot { w.found = true }
+		}
+		else { }
+	}
+}
+
+// True when the body assigns to the local.
+fn lw_assigns(body []PxTS, slot int) bool {
+	w := LwAssigns{slot: slot}
+	lw_walk(w, body, lw_assigns_stmt, (c, e) => { })
+	return w.found
+}
+
+// An expression as an owned reference, or borrowed when `lent`.
+fn lw_value(l LwLower, e PxTE, lent bool) int {
+	if lent { return lw_lend(l, e) }
+	return lw_expr(l, e)
+}
+
+// Evaluates an expression that something else keeps alive, without taking a reference: what
+// bw_plan or lw_kept allows.
+fn lw_lend(l LwLower, e PxTE) int {
+	match e.k {
+		TeLocal(slot) {
+			t := lw_new_reg(l)
+			lw_mov(l, t, ir_reg(slot))
+			return ir_reg(t)
+		}
+		TeField(obj, _, idx) { return lw_note(l, lw_load(l, lw_lend(l, obj), 8 * idx, IS_Q8), e.ty) }
+		TeIndex(obj, idx) { return lw_note(l, lw_element(l, lw_lend(l, obj), obj, idx, e.pos), e.ty) }
+		else { return lw_expr(l, e) }
+	}
+}
+
+// The element of list o, the value of obj, without a reference.
+fn lw_element(l LwLower, o int, obj PxTE, idx PxTE, pos int) int {
+	i := lw_expr(l, idx)
+	n := lw_load(l, o, LW_LEN, IS_LEN)
+	lw_trap_if(l, CC_UGE, i, n, "index out of bounds", pos)
+	buf := lw_load(l, o, LW_BUF, IS_BUF)
+	if l.cx.bytes[obj.ty] { return lw_load_at(l, buf, i, 1, 0, IS_B1) }
+	return lw_load_at(l, buf, i, 8, 0, IS_Q8)
+}
+
+// True when e is the last use of a local that still owns its value.
+fn lw_moves(l LwLower, e PxTE) bool {
+	s := lw_local(e)
+	return s >= 0 && has(l.plan.moves, bw_key(s, e.pos)) && contains(l.owned, s)
+}

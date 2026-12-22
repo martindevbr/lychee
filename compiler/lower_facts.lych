@@ -1,0 +1,360 @@
+// Facts about the program that the lowering needs: reachable functions, what each may change,
+// slots that own their value.
+
+import "borrow.lych"
+import "lower_state.lych"
+import "tast.lych"
+import "tast_walk.lych"
+
+struct LwReach {
+	index map[str]int
+	work []int
+}
+
+fn lw_reach_expr(r LwReach, e PxTE) {
+	name := lw_named(e)
+	i := r.index[name] or -1
+	if i >= 0 { append(r.work, i) }
+	// Lowering calls the second where the list takes the reference over.
+	if name == "__putr" { append(r.work, r.index["__putm"]) }
+}
+
+// Marks the functions the program can reach from its entry point.
+fn lw_reachable(cx LwCx) []bool {
+	live := make([]bool, len(cx.prog.funcs))
+	r := LwReach{index: cx.index, work: []}
+	for n in lw_roots() {
+		if has(cx.index, n) { append(r.work, cx.index[n]) }
+	}
+	while len(r.work) > 0 {
+		i := r.work[len(r.work) - 1]
+		remove(r.work, len(r.work) - 1)
+		if live[i] { continue }
+		live[i] = true
+		lw_walk(r, cx.prog.funcs[i].body, (c, s) => { }, lw_reach_expr)
+	}
+	return live
+}
+
+// What a piece of code does that matters for the lists it did not create itself.
+struct LwFx {
+	cx LwCx
+	// locals that only ever hold lists that this activation of the function created: a
+	// mutator applied to one of them cannot touch a list that a loop of another function is
+	// walking. Empty for none; the local `walked` does not count as one.
+	own []bool
+	walked int
+	// calls a mutator on a list that may be known elsewhere
+	direct bool
+	// takes an element out of a list that may be known elsewhere, or puts another in its
+	// place: the list gives up its reference to the element
+	drops bool
+	// calls through a function value
+	unknown bool
+	// the numbered fields it writes
+	sets []int
+	// functions called by name
+	calls []int
+}
+
+fn lw_fx_own(fx LwFx, e PxTE) bool {
+	s := lw_local(e)
+	return s >= 0 && s < len(fx.own) && s != fx.walked && fx.own[s]
+}
+
+fn lw_fx_stmt(fx LwFx, s PxTS) {
+	match s.k {
+		TsAssign(target, _) {
+			match target.k {
+				TeIndex(list, _) {
+					if fx.cx.counts[target.ty] != LW_PLAIN && !lw_fx_own(fx, list) { fx.drops = true }
+				}
+				TeField(_, _, _) {
+					if fx.cx.counts[target.ty] != LW_PLAIN {
+						key := bw_field(fx.cx.prog.types, target)
+						if key != "" { append(fx.sets, fx.cx.fields[key]) }
+					}
+				}
+				else { }
+			}
+		}
+		else { }
+	}
+}
+
+fn lw_fx_expr(fx LwFx, e PxTE) {
+	match e.k {
+		TeCall(name, args) {
+			i := fx.cx.index[name] or -1
+			if i < 0 {
+				if i == LI_CALL2 || i == LI_CALLF { fx.unknown = true }
+				return
+			}
+			flags := fx.cx.flags[i]
+			if flags & LF_MUTATOR != 0 {
+				if len(args) == 0 || !lw_fx_own(fx, args[0]) {
+					fx.direct = true
+					if flags & LF_DROPS != 0 { fx.drops = true }
+				}
+			} else if flags & LF_UNKNOWN != 0 {
+				fx.unknown = true
+			} else {
+				append(fx.calls, i)
+			}
+		}
+		TeCallValue(_, _) { fx.unknown = true }
+		else { }
+	}
+}
+
+// Collects the effects of a body.
+fn lw_effects(cx LwCx, body []PxTS, own []bool, walked int) LwFx {
+	fx := LwFx{cx: cx, own: own, walked: walked, sets: [], calls: []}
+	lw_walk(fx, body, lw_fx_stmt, lw_fx_expr)
+	return fx
+}
+
+fn lw_any(calls []int, marked []bool) bool {
+	for c in calls {
+		if marked[c] { return true }
+	}
+	return false
+}
+
+// The effects with those of the functions called.
+fn lw_reach(cx LwCx, fx LwFx) BwReach {
+	sets := make([]bool, len(cx.fields), fx.unknown)
+	if !fx.unknown {
+		for s in fx.sets { sets[s] = true }
+		for c in fx.calls {
+			for k, w in cx.sets[c] {
+				i := k * 62
+				while w != 0 {
+					if w & 1 != 0 { sets[i] = true }
+					w = w >> 1
+					i += 1
+				}
+			}
+		}
+	}
+	return BwReach{drops: fx.drops || fx.unknown || lw_any(fx.calls, cx.drops), sets: sets, ids: cx.fields}
+}
+
+fn lw_field_stmt(cx LwCx, s PxTS) {
+	match s.k {
+		TsAssign(t, _) {
+			if cx.counts[t.ty] == LW_PLAIN { return }
+			key := bw_field(cx.prog.types, t)
+			if key != "" && !has(cx.fields, key) { cx.fields[key] = len(cx.fields) }
+		}
+		else { }
+	}
+}
+
+// Fills cx.resizes, cx.drops and cx.sets, what a call to each function may do to values that
+// existed before the call. A function that only appends to lists it created itself does not
+// change the length or the buffer of an existing one: `split`, `join` and most functions that
+// build a result are of that kind.
+fn lw_summarize(cx LwCx) {
+	n := len(cx.prog.funcs)
+	for f in cx.prog.funcs { lw_walk(cx, f.body, lw_field_stmt, (c, e) => { }) }
+	words := (len(cx.fields) + 61) / 62
+	calls := make([][]int, 0)
+	for i, f in cx.prog.funcs {
+		flags := cx.flags[i]
+		sets := make([]int, words)
+		append(cx.sets, sets)
+		if flags & LF_MUTATOR != 0 {
+			append(cx.resizes, true)
+			append(cx.drops, flags & LF_DROPS != 0)
+			append(calls, [])
+			continue
+		}
+		fx := lw_effects(cx, f.body, lw_own_slots(cx, f), -1)
+		append(cx.resizes, fx.unknown || fx.direct)
+		append(cx.drops, fx.unknown || fx.drops)
+		append(calls, fx.calls)
+		if fx.unknown {
+			for k in 0..len(cx.fields) { sets[k / 62] = sets[k / 62] | (1 << (k % 62)) }
+		}
+		for k in fx.sets { sets[k / 62] = sets[k / 62] | (1 << (k % 62)) }
+	}
+	changed := true
+	while changed {
+		changed = false
+		for i in 0..n {
+			mine := cx.sets[i]
+			for c in calls[i] {
+				if cx.resizes[c] && !cx.resizes[i] {
+					cx.resizes[i] = true
+					changed = true
+				}
+				if cx.drops[c] && !cx.drops[i] {
+					cx.drops[i] = true
+					changed = true
+				}
+				for k, w in cx.sets[c] {
+					if w | mine[k] != mine[k] {
+						mine[k] = w | mine[k]
+						changed = true
+					}
+				}
+			}
+		}
+	}
+}
+
+struct LwSlots {
+	cx LwCx
+	// 0 nothing seen, 1 owns so far, 2 does not
+	state []int
+	// uses that hand the list on, minus those that do not (see lw_alone_slots)
+	shared []int
+	sign int
+}
+
+// True when the value given to a slot is a list that the slot then owns.
+fn lw_fresh(cx LwCx, e PxTE, slot int) bool {
+	match e.k {
+		TeList(_) { return true }
+		TeCall(name, args) {
+			i := cx.index[name] or -1
+			if i < 0 { return false }
+			if cx.flags[i] & LF_MAKES != 0 { return true }
+			return cx.flags[i] & LF_MUTATOR != 0 && len(args) > 0 && lw_local(args[0]) == slot
+		}
+		else { return false }
+	}
+}
+
+fn lw_own_stmt(w LwSlots, s PxTS) {
+	slot := -1
+	fresh := false
+	match s.k {
+		TsLet(_, e, n) {
+			slot = n
+			fresh = lw_fresh(w.cx, e, n)
+		}
+		TsAssign(t, e) {
+			slot = lw_local(t)
+			if slot >= 0 { fresh = lw_fresh(w.cx, e, slot) }
+		}
+		else { }
+	}
+	if slot < 0 { return }
+	if fresh && w.state[slot] != 2 {
+		w.state[slot] = 1
+	} else {
+		w.state[slot] = 2
+	}
+}
+
+// Per slot: true when the local owns its lists, that is, when every value it receives is a
+// new list, or the list it already holds coming back from a mutator. Parameters never do.
+fn lw_own_slots(cx LwCx, f PxTFunc) []bool {
+	n := max(f.nslots, len(f.params))
+	w := LwSlots{cx: cx, state: make([]int, n), shared: [], sign: 0}
+	for k in 0..len(f.params) { w.state[k] = 2 }
+	lw_walk(w, f.body, lw_own_stmt, (c, e) => { })
+	own := make([]bool, n)
+	for k, s in w.state { own[k] = s == 1 }
+	return own
+}
+
+fn lw_allow(w LwSlots, e PxTE) {
+	s := lw_local(e)
+	if s >= 0 { w.shared[s] -= w.sign }
+}
+
+fn lw_alone_stmt(w LwSlots, s PxTS) {
+	match s.k {
+		TsAssign(t, _) { lw_allow(w, t) }
+		TsForEach(_, _, coll, _, _) { lw_allow(w, coll) }
+		TsReturn(r) {
+			// Takes back all that the walk counts inside the returned expression.
+			if e := r {
+				w.sign = -w.sign
+				lw_walk_expr(w, e, lw_alone_stmt, lw_alone_expr)
+				w.sign = -w.sign
+			}
+		}
+		else { }
+	}
+}
+
+fn lw_alone_expr(w LwSlots, e PxTE) {
+	match e.k {
+		TeLocal(s) { w.shared[s] += w.sign }
+		TeIndex(x, _) { lw_allow(w, x) }
+		TeLen(x) { lw_allow(w, x) }
+		TeCall(name, args) {
+			i := w.cx.index[name] or -1
+			if i < 0 { return }
+			flags := w.cx.flags[i]
+			if flags & LF_STMT != 0 {
+				if len(args) > 0 { lw_allow(w, args[0]) }
+			} else if flags & LF_READS != 0 {
+				for a in args { lw_allow(w, a) }
+			}
+		}
+		else { }
+	}
+}
+
+// Per slot: true when the local owns its lists and no other variable, field, element or
+// function ever receives them while the function runs. Such a list can only be reached
+// through its local, so it is never the list that a loop over something else walks.
+// The local may be indexed, measured, walked by a `for`, changed by `append`, `remove` or
+// `push` as statements, given to a function that only reads it, and used in any way inside
+// a `return`, after which this activation changes nothing any more.
+//
+// The Rust version collects the addresses of the expressions that are allowed. Here every
+// use of a local counts 1 and every allowed one takes 1 back.
+fn lw_alone_slots(cx LwCx, f PxTFunc) []bool {
+	alone := lw_own_slots(cx, f)
+	w := LwSlots{cx: cx, state: [], shared: make([]int, len(alone)), sign: 1}
+	lw_walk(w, f.body, lw_alone_stmt, lw_alone_expr)
+	for k, n in w.shared {
+		if n != 0 { alone[k] = false }
+	}
+	return alone
+}
+
+fn lw_hidden_stmt(w LwSlots, s PxTS) {
+	match s.k {
+		TsForEach(_, _, coll, _, _) {
+			n := lw_local(coll)
+			if n >= 0 { w.shared[n] = 1 }
+		}
+		else { }
+	}
+}
+
+fn lw_hidden_expr(w LwSlots, e PxTE) {
+	match e.k {
+		TeIndex(o, _) {
+			n := lw_local(o)
+			if n >= 0 && w.cx.counts[e.ty] != LW_PLAIN { w.shared[n] = 1 }
+		}
+		else { }
+	}
+}
+
+// Lists that only a local can reach and whose elements no other local receives by reading:
+// what leaves them matters to nobody.
+fn lw_hidden(cx LwCx, f PxTFunc, alone []bool) []bool {
+	w := LwSlots{cx: cx, state: [], shared: make([]int, len(alone)), sign: 1}
+	lw_walk(w, f.body, lw_hidden_stmt, lw_hidden_expr)
+	hidden := alone[..]
+	for k, n in w.shared {
+		if n != 0 { hidden[k] = false }
+	}
+	return hidden
+}
+
+fn lw_flag(cx LwCx, bit int, names []str) {
+	for n in names {
+		i := cx.index[n] or -1
+		if i >= 0 { cx.flags[i] = cx.flags[i] | bit }
+	}
+}

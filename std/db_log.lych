@@ -1,0 +1,261 @@
+// Part of std/db: transactions, the write-ahead log and recovery.
+
+fn __db_begin(db Db) {
+	__db_check(db)
+	if db.depth == 0 {
+		__db_trim(db)
+		db.snap = [db.root, db.npages, db.free]
+	}
+	db.depth += 1
+}
+
+fn __db_end(db Db) ! {
+	db.depth -= 1
+	if db.depth == 0 { __db_commit(db)? }
+}
+
+fn __db_wal_header(db Db) ! {
+	h := make([]byte, 32)
+	b := __buf(__addr(h))
+	magic := "LYCHWAL1"
+	__copy(b, __buf(__addr(magic)), 8)
+	__st(b + 8, db.salt)
+	__st(b + 16, __db_sum(11, b, 16))
+	if !__os_pwrite(db.wal, b, 32, 0) { fail "db: cannot write the log of ${db.path}" }
+	if !__os_sync(db.wal) { fail "db: cannot sync the log of ${db.path}" }
+	if !__os_truncate(db.wal, 32) { fail "db: cannot shorten the log of ${db.path}" }
+	db.walsize = 32
+}
+
+// Writes the changed pages: first a log record, synced, then the main file.
+fn __db_commit(db Db) ! {
+	if len(db.dirty) == 0 { return }
+	pages := db.dirty[..]
+	sort_ints(pages)
+	// Record: magic, salt, page count, 0; then page number and image for each page,
+	// the meta page first; then the checksum of all that and an end mark.
+	total := len(pages) + 1
+	chunk := 255
+	room := 32 + chunk * 4104 + 16
+	buf := make([]byte, room)
+	b := __buf(__addr(buf))
+	__st(b, 4848196440093917516)
+	__st(b + 8, db.salt)
+	__st(b + 16, total)
+	__st(b + 24, 0)
+	at := 32
+	off := db.walsize
+	h := 13
+	ok := true
+	for k in 0..total {
+		if at + 4104 + 16 > room {
+			h = __db_sum(h, b, at)
+			ok = ok && __os_pwrite(db.wal, b, at, off)
+			off += at
+			at = 0
+		}
+		if k == 0 {
+			__st(b + at, 0)
+			__db_encode_meta(db, b + at + 8)
+		} else {
+			p := pages[k - 1]
+			__st(b + at, p)
+			if c := __db_cached(db, p) { __db_encode(c, b + at + 8) } else { __db_die(db, "changed page ${p} left the cache") }
+		}
+		at += 4104
+	}
+	h = __db_sum(h, b, at)
+	__st(b + at, h)
+	__st(b + at + 8, 5642810640193604677)
+	at += 16
+	ok = ok && __os_pwrite(db.wal, b, at, off)
+	off += at
+	if !ok || !__os_sync(db.wal) {
+		db_rollback(db)
+		fail "db: cannot write the log of ${db.path}"
+	}
+	db.walsize = off
+	// The record is safe: now the pages go to their place, in runs of consecutive pages.
+	__db_encode_meta(db, b)
+	if !__os_pwrite(db.fd, b, 4096, 0) { ok = false }
+	k := 0
+	while k < len(pages) {
+		start := pages[k]
+		run := 0
+		while k < len(pages) && run < chunk && pages[k] == start + run {
+			if c := __db_cached(db, pages[k]) {
+				__db_encode(c, b + run * 4096)
+				__db_frame_update(db, pages[k], b + run * 4096)
+				c.dirty = false
+			}
+			run += 1
+			k += 1
+		}
+		if !__os_pwrite(db.fd, b, run * 4096, start * 4096) { ok = false }
+	}
+	db.dirty = make([]int, 0)
+	db.snap = [db.root, db.npages, db.free]
+	__db_trim(db)
+	// The pages are in the log, which replays them on the next open.
+	if !ok {
+		// The frames may now differ from the file. The log holds the changes: close
+		// without touching it, so that the next db_open replays it.
+		__os_close(db.fd)
+		__os_close(db.wal)
+		db.open = false
+		fail "db: cannot write ${db.path}; the database is closed and db_open replays its log"
+	}
+	if db.walsize > __DB_LOG_LIMIT { __db_checkpoint(db)? }
+}
+
+// The main file holds every change: sync it and start the log again.
+fn __db_checkpoint(db Db) ! {
+	if db.walsize <= 32 { return }
+	__db_next_epoch(db)?
+}
+
+// Everything of the log is in the main file: waits until that is on the disk, then starts a
+// new log.
+fn __db_next_epoch(db Db) ! {
+	if !__os_sync(db.fd) { fail "db: cannot sync ${db.path}" }
+	b := __buf(__addr(db.page))
+	db.salt += 1
+	__db_encode_meta(db, b)
+	if !__os_pwrite(db.fd, b, 4096, 0) || !__os_sync(db.fd) {
+		// Which epoch the file has is not known, but it has every change.
+		__db_shut(db)
+		fail "db: cannot write ${db.path}; the database is closed"
+	}
+	__db_wal_header(db) catch e {
+		__db_shut(db)
+		fail e
+	}
+}
+
+// Closes the files and leaves the log as it is.
+fn __db_shut(db Db) {
+	__os_close(db.fd)
+	__os_close(db.wal)
+	db.open = false
+}
+
+// The epoch of the main file: -1 when it is empty, -2 when its first page is damaged, 0 when
+// it was written before epochs.
+fn __db_main_epoch(db Db) int {
+	size := __os_size(db.fd)
+	if size == 0 { return -1 }
+	b := __buf(__addr(db.page))
+	got := __os_pread(db.fd, b, 4096, 0)
+	if got == 4096 {
+		zero := true
+		for i in 0..512 {
+			if __ld(b + i * 8) != 0 { zero = false }
+		}
+		// Making it was cut short.
+		if zero { return -1 }
+	}
+	if got < 4096 || __as_str(db.page)[..8] != "LYCHDB01" || __ld(b + 40) != __db_sum(7, b, 40) { return -2 }
+	if __ld(b + 56) != __db_sum(9, b + 48, 8) { return 0 }
+	// Epochs are above 0: anything else would read as one of the answers above.
+	if __ld(b + 48) < 1 { return -2 }
+	return __ld(b + 48)
+}
+
+// Copies the complete records of the log into the main file. old: only when they were written
+// before epochs. Returns whether there were any.
+fn __db_replay(db Db, old bool) !bool {
+	size := __os_size(db.wal)
+	head := make([]byte, 32)
+	hb := __buf(__addr(head))
+	off := 32
+	while off + 48 <= size {
+		if __os_pread(db.wal, hb, 32, off) != 32 { break }
+		n := __ld(hb + 16)
+		if __ld(hb) != 4848196440093917516 || __ld(hb + 8) != db.salt || n <= 0 || n > (size - off) / 4104 { break }
+		body := n * 4104
+		rec := make([]byte, 32 + body + 16)
+		rb := __buf(__addr(rec))
+		if __os_pread(db.wal, rb, 32 + body + 16, off) != 32 + body + 16 { break }
+		if __ld(rb + 32 + body) != __db_sum(13, rb, 32 + body) || __ld(rb + 40 + body) != 5642810640193604677 { break }
+		// The first page of a record is the meta page.
+		if old && __ld(rb + 40 + 48) != 0 { break }
+		// Its count of pages: a page that is new to the file is in the record.
+		pages := __ld(rb + 40 + 24)
+		if __ld(rb + 32) != 0 || pages > __os_size(db.fd) / 4096 + n { fail "db: the log of ${db.path} is damaged" }
+		for k in 0..n {
+			e := rb + 32 + k * 4104
+			if __ld(e) < 0 || __ld(e) >= pages { fail "db: the log of ${db.path} is damaged" }
+			if !__os_pwrite(db.fd, e + 8, 4096, __ld(e) * 4096) { fail "db: cannot write ${db.path}" }
+		}
+		off += 48 + body
+	}
+	return off > 32
+}
+
+fn __db_random_epoch() int {
+	raw := make([]int, 1)
+	if !__os_random(__buf(__addr(raw)), 8) { __trap("the system gives no random bytes", "std/db") }
+	return (raw[0] & 0x3FFFFFFFFFFFFFFF) | 1
+}
+
+// Brings the main file and the log together, after a clean end or a crash, and reads the meta
+// page.
+fn __db_recover(db Db) ! {
+	epoch := __db_main_epoch(db)
+	size := __os_size(db.wal)
+	b := __buf(__addr(db.page))
+	head := make([]byte, 32)
+	hb := __buf(__addr(head))
+	db.salt = 0
+	if size >= 32 && __os_pread(db.wal, hb, 32, 0) == 32 && __as_str(head)[..8] == "LYCHWAL1" && __ld(hb + 16) == __db_sum(11, hb, 16) { db.salt = __ld(hb + 8) }
+	// A damaged first page is repaired from the log, whatever its epoch was.
+	ours := db.salt != 0 && (epoch < 1 || epoch == db.salt)
+	applied := false
+	if ours { applied = __db_replay(db, epoch == -1)? }
+	if epoch == -1 && !applied {
+		__db_create(db)?
+		return
+	}
+	if applied || epoch < 1 {
+		epoch = __db_main_epoch(db)
+		if epoch < 0 { fail "db: ${db.path} is not a database or its first page is damaged" }
+	}
+	// Without a root inside the file, or with a count of pages that the file does not have.
+	n := __ld(b + 24)
+	if __ld(b + 8) != 4096 || n < 2 || n > __os_size(db.fd) / 4096 || __ld(b + 16) < 1 || __ld(b + 16) >= n || __ld(b + 32) < 0 || __ld(b + 32) >= n { fail "db: ${db.path} is not a database or its first page is damaged" }
+	db.root = __ld(b + 16)
+	db.npages = __ld(b + 24)
+	db.free = __ld(b + 32)
+	db.snap = [db.root, db.npages, db.free]
+	if applied || epoch == 0 || (ours && size > 32) {
+		if epoch == 0 { db.salt = __db_random_epoch() }
+		__db_next_epoch(db)?
+	} else if ours {
+		db.walsize = 32
+	} else {
+		db.salt = epoch
+		__db_wal_header(db)?
+	}
+	// The name of a new log has to be on the disk too.
+	if size == 0 { __os_sync_dir(db.path) }
+}
+
+// A new database: an empty leaf as the root, then the meta page. It is on the disk before the
+// log may hold anything: a log found next to an empty file is never needed.
+fn __db_create(db Db) ! {
+	db.salt = __db_random_epoch()
+	db.root = 1
+	db.npages = 2
+	db.free = 0
+	db.snap = [db.root, db.npages, db.free]
+	b := __buf(__addr(db.page))
+	leaf := __db_new_node(1, 1)
+	leaf.size = 8
+	__db_encode(leaf, b)
+	// In this order: with the meta page the file is a database.
+	ok := __os_pwrite(db.fd, b, 4096, 4096) && __os_sync(db.fd)
+	__db_encode_meta(db, b)
+	if !ok || !__os_pwrite(db.fd, b, 4096, 0) || !__os_sync(db.fd) { fail "db: cannot write ${db.path}" }
+	__db_wal_header(db)?
+	__os_sync_dir(db.path)
+}

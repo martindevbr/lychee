@@ -1,0 +1,254 @@
+// Part of std/regex: runs a compiled pattern over a text.
+
+// `slots` is false for regex_match, which keeps no capture slots.
+fn __rx_run(re Regex, slots bool) RxRun {
+	n := len(re.ops)
+	empty := make([]int, 0)
+	caps := make([][]int, 0)
+	ncaps := make([][]int, 0)
+	if slots {
+		for i in 0..n {
+			append(caps, empty)
+			append(ncaps, empty)
+		}
+	}
+	return RxRun{mark: make([]int, n), gen: 0, stack: make([]int, 0), scaps: make([][]int, 0), pcs: make([]int, n), caps: caps, npcs: make([]int, n), ncaps: ncaps}
+}
+
+// Follows the empty moves from `pc0` at text position `pos`, in priority order, and adds
+// the threads that wait for a byte (or for the end) to `pcs` and `caps` after the first
+// `count`; returns the new count. `mark[pc] == gen` means pc was already reached for this
+// list, which also stops loops of empty iterations. A chain of moves is followed in place;
+// only the second branch of a split waits on the stack.
+fn __rx_follow(re Regex, run RxRun, n int, pos int, pcs []int, caps [][]int, count int, pc0 int, cap0 []int) int {
+	ops := re.ops
+	xs := re.xs
+	ys := re.ys
+	mark := run.mark
+	gen := run.gen
+	stack := run.stack
+	scaps := run.scaps
+	pc := pc0
+	cap := cap0
+	while true {
+		alive := mark[pc] != gen
+		if alive {
+			mark[pc] = gen
+			op := ops[pc]
+			if op == __RX_JMP {
+				pc = xs[pc]
+				continue
+			}
+			if op == __RX_SPLIT {
+				append(stack, ys[pc])
+				append(scaps, cap)
+				pc = xs[pc]
+				continue
+			}
+			if op == __RX_SAVE {
+				cap = cap[0..len(cap)]
+				cap[xs[pc]] = pos
+				pc += 1
+				continue
+			}
+			if op == __RX_BOL {
+				if pos == 0 {
+					pc += 1
+					continue
+				}
+			} else if op == __RX_EOL {
+				if pos == n {
+					pc += 1
+					continue
+				}
+			} else {
+				pcs[count] = pc
+				caps[count] = cap
+				count += 1
+			}
+		}
+		last := len(stack) - 1
+		if last < 0 { break }
+		pc = stack[last]
+		cap = scaps[last]
+		remove(stack, last)
+		remove(scaps, last)
+	}
+	return count
+}
+
+// The capture slots of the leftmost match starting at or after `from`, or an empty list.
+// With `first` set it returns at the first match found, whichever it is.
+fn __rx_search(re Regex, run RxRun, text str, from int, first bool) []int {
+	n := len(text)
+	nslots := 2 * (re.groups + 1)
+	ops := re.ops
+	xs := re.xs
+	classes := re.classes
+	// Every thread starts from these slots; a save copies them before it writes.
+	c0 := make([]int, nslots)
+	for i in 0..nslots { c0[i] = -1 }
+	best := make([]int, 0)
+	matched := false
+	count := 0
+	p := from
+	run.gen += 1
+	starts := re.first
+	while true {
+		if count == 0 && !matched {
+			// No thread is alive: move to the next place where a match can start.
+			if p > 0 && re.anchored { break }
+			if len(starts) == 256 {
+				q := p
+				while q < n && !starts[text[q]] { q += 1 }
+				if q >= n { break }
+				if q != p {
+					p = q
+					run.gen += 1
+				}
+			}
+		}
+		// The thread that starts a match here has the lowest priority of this list.
+		if !matched { count = __rx_follow(re, run, n, p, run.pcs, run.caps, count, 0, c0) }
+		if count == 0 && (matched || p >= n) { break }
+		pcs := run.pcs
+		caps := run.caps
+		npcs := run.npcs
+		ncaps := run.ncaps
+		run.gen += 1
+		next := 0
+		c := 256
+		if p < n { c = text[p] }
+		for i in 0..count {
+			pc := pcs[i]
+			op := ops[pc]
+			if op == __RX_MATCH {
+				best = caps[i]
+				matched = true
+				break
+			}
+			ok := false
+			if op == __RX_CHAR {
+				ok = c == xs[pc]
+			} else if op == __RX_ANY {
+				ok = c != 10 && c != 256
+			} else if c != 256 {
+				ok = classes[xs[pc]][c]
+			}
+			if ok { next = __rx_follow(re, run, n, p + 1, npcs, ncaps, next, pc + 1, caps[i]) }
+		}
+		if matched && first { return best }
+		if p >= n { break }
+		run.pcs = npcs
+		run.caps = ncaps
+		run.npcs = pcs
+		run.ncaps = caps
+		count = next
+		p += 1
+	}
+	return best
+}
+
+// __rx_follow without the capture slots, for regex_match.
+fn __rx_follow0(re Regex, run RxRun, n int, pos int, pcs []int, count int, pc0 int) int {
+	ops := re.ops
+	xs := re.xs
+	ys := re.ys
+	mark := run.mark
+	gen := run.gen
+	stack := run.stack
+	pc := pc0
+	while true {
+		alive := mark[pc] != gen
+		if alive {
+			mark[pc] = gen
+			op := ops[pc]
+			if op == __RX_JMP {
+				pc = xs[pc]
+				continue
+			}
+			if op == __RX_SPLIT {
+				append(stack, ys[pc])
+				pc = xs[pc]
+				continue
+			}
+			if op == __RX_SAVE {
+				pc += 1
+				continue
+			}
+			if op == __RX_BOL {
+				if pos == 0 {
+					pc += 1
+					continue
+				}
+			} else if op == __RX_EOL {
+				if pos == n {
+					pc += 1
+					continue
+				}
+			} else {
+				pcs[count] = pc
+				count += 1
+			}
+		}
+		last := len(stack) - 1
+		if last < 0 { break }
+		pc = stack[last]
+		remove(stack, last)
+	}
+	return count
+}
+
+// True when the pattern matches somewhere: __rx_search without the capture slots, which
+// stops at the first thread that reaches the end of the program.
+fn __rx_test(re Regex, run RxRun, text str) bool {
+	n := len(text)
+	ops := re.ops
+	xs := re.xs
+	classes := re.classes
+	first := re.first
+	count := 0
+	p := 0
+	run.gen += 1
+	while true {
+		if count == 0 {
+			if p > 0 && re.anchored { return false }
+			if len(first) == 256 {
+				q := p
+				while q < n && !first[text[q]] { q += 1 }
+				if q >= n { return false }
+				if q != p {
+					p = q
+					run.gen += 1
+				}
+			}
+		}
+		count = __rx_follow0(re, run, n, p, run.pcs, count, 0)
+		pcs := run.pcs
+		npcs := run.npcs
+		run.gen += 1
+		next := 0
+		c := 256
+		if p < n { c = text[p] }
+		for i in 0..count {
+			pc := pcs[i]
+			op := ops[pc]
+			if op == __RX_MATCH { return true }
+			ok := false
+			if op == __RX_CHAR {
+				ok = c == xs[pc]
+			} else if op == __RX_ANY {
+				ok = c != 10 && c != 256
+			} else if c != 256 {
+				ok = classes[xs[pc]][c]
+			}
+			if ok { next = __rx_follow0(re, run, n, p + 1, npcs, next, pc + 1) }
+		}
+		if p >= n { return false }
+		run.pcs = npcs
+		run.npcs = pcs
+		count = next
+		p += 1
+	}
+	return false
+}

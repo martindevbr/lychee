@@ -1,0 +1,394 @@
+// Part of std/tls13: the block of a connection, and records in and out.
+
+// ---- the block of a connection ----
+// +0 state (0 handshake, 1 open, 2 the client has ended, 3 failed), +8 cipher suite, +16 alert
+// to send plus 1, +24 1 when the last alert was sent, +32 the writing half and +432 the
+// reading half: +0 record number, +8 iv, +24 secret, +56 key, +88 the 304 bytes of an AES key
+// for __gcm_raw, +392 1 when there are keys. +832 input buffer, +840 its size, +848 first and
+// +856 end of its unread bytes, +864 decrypted bytes not taken yet and +872 their count, +880
+// output that waits for the socket, +888 its length, +896 how much of it is sent, +904 the
+// plain bytes of the caller in it, +912 1 when the client asked for new keys, +920 bytes of
+// early data that may still be dropped, +928 records since the last data, +936 bytes of a
+// KeyUpdate received and +944 the bytes, +952 1 while a change_cipher_spec may come: after a
+// whole ClientHello, not between its pieces.
+
+const __TS_W = 32
+const __TS_R = 432
+const __TS_IN = 4080
+
+fn __ts_new() int {
+	return __salloc(960)
+}
+
+fn __ts_free(t int) {
+	if __ld(t + 832) != 0 { __sfree(__ld(t + 832)) }
+	if __ld(t + 880) != 0 { __sfree(__ld(t + 880)) }
+	__fill(t, 960, 0)
+	__sfree(t)
+}
+
+// The keys of one half from a traffic secret.
+fn __ts_keys(t int, half int, secret []byte) {
+	d := t + half
+	aes := __ld(t + 8) == 0x1301
+	size := 32
+	if aes { size = 16 }
+	key := __tls_label(secret, "key", [], size)
+	iv := __tls_label(secret, "iv", [], 12)
+	__st(d, 0)
+	__copy(d + 8, __buf(__addr(iv)), 12)
+	__copy(d + 24, __buf(__addr(secret)), 32)
+	__copy(d + 56, __buf(__addr(key)), size)
+	if aes && __cpu() & 1 != 0 {
+		hw := __gcm_hw(__aes_expand(key))
+		__copy(d + 88, __buf(__addr(hw)), 304)
+	}
+	__st(d + 392, 1)
+}
+
+// The next keys of one half (RFC 8446, 7.2).
+fn __ts_update(t int, half int) {
+	__ts_keys(t, half, __tls_label(__ts_bytes(t + half + 24, 32), "traffic upd", [], 32))
+}
+
+// Encrypts or decrypts n bytes at p in place, with the header of the record at aad, and writes
+// the tag to tag.
+fn __ts_crypt(t int, half int, aad int, p int, n int, tag int, seal bool) {
+	d := t + half
+	nonce := __tls_nonce(__ts_bytes(d + 8, 12), __ld(d))
+	__st(d, __ld(d) + 1)
+	if __ld(t + 8) == 0x1301 && __cpu() & 1 != 0 {
+		__gcm_raw(d + 88, 10, __buf(__addr(nonce)), aad, 5, p, n, tag, seal)
+		return
+	}
+	head := __ts_bytes(aad, 5)
+	var mac []byte = []
+	if __ld(t + 8) == 0x1301 {
+		g := __gcm_key(__ts_bytes(d + 56, 16))
+		j0 := __gcm_j0(nonce)
+		if seal { __gcm_ctr(g, j0, p, p, n) }
+		mac = __gcm_tag(g, j0, head, p, n)
+		if !seal { __gcm_ctr(g, j0, p, p, n) }
+	} else {
+		k := __chacha_words(__ts_bytes(d + 56, 32), nonce)
+		if seal { __chacha_xor(k, 1, p, p, n) }
+		mac = __chacha_tag(k, head, p, n)
+		if !seal { __chacha_xor(k, 1, p, p, n) }
+	}
+	__copy(tag, __buf(__addr(mac)), 16)
+}
+
+// Writes an encrypted record of a type with the n bytes at p to o. Returns its length.
+fn __ts_seal(t int, o int, kind int, p int, n int) int {
+	__stb(o, 23)
+	__stb(o + 1, 3)
+	__stb(o + 2, 3)
+	__stb(o + 3, (n + 17) >> 8)
+	__stb(o + 4, (n + 17) & 255)
+	__copy(o + 5, p, n)
+	__stb(o + 5 + n, kind)
+	__ts_crypt(t, __TS_W, o, o + 5, n + 1, o + 6 + n, true)
+	return n + 22
+}
+
+// Ends the reading side with an alert for the client. Returns -1.
+fn __ts_fail(t int, alert int) int {
+	if __ld(t) < 2 {
+		__st(t, 3)
+		__st(t + 16, alert + 1)
+	}
+	return -1
+}
+
+// ---- input ----
+
+// Where to put received bytes: at least one free byte, up to the size at +840. Whole records
+// must have been taken out before.
+fn __ts_room(t int) int {
+	b := __ld(t + 832)
+	size := __ld(t + 840)
+	start := __ld(t + 848)
+	n := __ld(t + 856) - start
+	need := __TS_IN
+	// The header, once here, says how long the record is; __ts_next has checked it.
+	if n >= 5 { need = max(need, 5 + __ldb(b + start + 3) * 256 + __ldb(b + start + 4)) }
+	if size < need {
+		if need > __TS_IN { need = 32752 }
+		nb := __salloc(need)
+		if b != 0 {
+			__copy(nb, b + start, n)
+			__sfree(b)
+		}
+		__st(t + 832, nb)
+		__st(t + 840, need)
+		__st(t + 848, 0)
+		__st(t + 856, n)
+	} else if start > 0 && (n == 0 || size - start < need) {
+		__copy(b, b + start, n)
+		__st(t + 848, 0)
+		__st(t + 856, n)
+	}
+	return __ld(t + 832) + __ld(t + 856)
+}
+
+// The next record: its type, with the content at +864 and +872; -2 when it is not all here,
+// -1 when the connection has failed.
+fn __ts_next(t int) int {
+	while true {
+		if __ld(t) == 3 { return -1 }
+		start := __ld(t + 848)
+		have := __ld(t + 856) - start
+		if have < 1 { return -2 }
+		b := __ld(t + 832) + start
+		kind := __ldb(b)
+		if kind < 20 || kind > 23 { return __ts_fail(t, 10) }
+		if have < 5 { return -2 }
+		if __ldb(b + 1) != 3 { return __ts_fail(t, 50) }
+		sealed := __ld(t + __TS_R + 392) == 1
+		n := __ldb(b + 3) * 256 + __ldb(b + 4)
+		if n > 16640 || (n > 16384 && !sealed && kind != 23) { return __ts_fail(t, 22) }
+		if have < 5 + n { return -2 }
+		__st(t + 848, start + 5 + n)
+		if kind == 20 {
+			// change_cipher_spec means nothing in TLS 1.3, but clients send it for old middleboxes.
+			__st(t + 928, __ld(t + 928) + 1)
+			if __ld(t + 952) != 1 || n != 1 || __ldb(b + 5) != 1 || __ld(t + 928) > 32 { return __ts_fail(t, 10) }
+			continue
+		}
+		if !sealed || (kind == 21 && __ld(t) == 0 && n == 2) {
+			if kind == 23 && n > 0 && n <= __ld(t + 920) {
+				__st(t + 920, __ld(t + 920) - n)
+				continue
+			}
+			if kind == 23 || n == 0 { return __ts_fail(t, 10) }
+			__st(t + 864, b + 5)
+			__st(t + 872, n)
+			return kind
+		}
+		if kind != 23 { return __ts_fail(t, 10) }
+		if n < 17 { return __ts_fail(t, 20) }
+		// Early data, sealed with keys that are not here, is dropped until a record opens.
+		early := __ld(t + 920)
+		seq := __ld(t + __TS_R)
+		m := n - 16
+		tag := make([]byte, 16)
+		__ts_crypt(t, __TS_R, b, b + 5, m, __buf(__addr(tag)), false)
+		if !__cr_same(tag, __ts_bytes(b + 5 + m, 16)) {
+			__fill(b + 5, m, 0)
+			if n > early { return __ts_fail(t, 20) }
+			__st(t + 920, early - n)
+			__st(t + __TS_R, seq)
+			continue
+		}
+		__st(t + 920, 0)
+		// The type is the last byte that is not zero.
+		while m > 0 && __ldb(b + 4 + m) == 0 { m -= 1 }
+		if m == 0 { return __ts_fail(t, 10) }
+		if m > 16385 { return __ts_fail(t, 22) }
+		__st(t + 864, b + 5)
+		__st(t + 872, m - 1)
+		return __ldb(b + 4 + m)
+	}
+}
+
+// Takes up to n decrypted bytes to p: their count, 0 when the client has ended the connection,
+// -1 when it failed, -2 when more input is needed. After the handshake.
+fn __ts_take(t int, p int, n int) int {
+	while true {
+		have := __ld(t + 872)
+		if have > 0 {
+			from := __ld(t + 864)
+			k := min(have, n)
+			__copy(p, from, k)
+			__st(t + 864, from + k)
+			__st(t + 872, have - k)
+			__st(t + 928, 0)
+			return k
+		}
+		if __ld(t) == 2 { return 0 }
+		kind := __ts_next(t)
+		if kind < 0 { return kind }
+		m := __ld(t + 872)
+		at := __ld(t + 864)
+		// Nothing may come between the pieces of a message (5.1).
+		if kind != 22 && __ld(t + 936) > 0 { return __ts_fail(t, 10) }
+		if kind == 23 && m > 0 { continue }
+		__st(t + 872, 0)
+		__st(t + 928, __ld(t + 928) + 1)
+		if __ld(t + 928) > 32 { return __ts_fail(t, 10) }
+		if kind == 21 {
+			if m != 2 { return __ts_fail(t, 50) }
+			why := __ldb(at + 1)
+			// user_canceled comes before close_notify.
+			if why == 90 { continue }
+			if why == 0 {
+				__st(t, 2)
+				return 0
+			}
+			__st(t, 3)
+			__st(t + 24, 1)
+			return -1
+		}
+		if kind == 22 {
+			// Only KeyUpdate may come now, and nothing after it in the same record.
+			if m == 0 { return __ts_fail(t, 10) }
+			for i in 0..m {
+				had := __ld(t + 936)
+				if had == 5 { return __ts_fail(t, 10) }
+				__stb(t + 944 + had, __ldb(at + i))
+				__st(t + 936, had + 1)
+				if had == 0 && __ldb(t + 944) != 24 { return __ts_fail(t, 10) }
+				if had == 3 && (__ldb(t + 945) != 0 || __ldb(t + 946) != 0 || __ldb(t + 947) != 1) { return __ts_fail(t, 50) }
+			}
+			if __ld(t + 936) < 5 { continue }
+			ask := __ldb(t + 948)
+			if ask > 1 { return __ts_fail(t, 47) }
+			__st(t + 936, 0)
+			__ts_update(t, __TS_R)
+			if ask == 1 { __xchg(t + 912, 1) }
+			continue
+		}
+		if kind != 23 { return __ts_fail(t, 10) }
+	}
+}
+
+// ---- output ----
+
+// Room of this thread where records are made: 4 records and a KeyUpdate, or waiting output
+// before them.
+global __ts_work int
+const __TS_BATCH = 65536
+
+fn __ts_scratch() int {
+	if __ts_work == 0 { __ts_work = __chunk(__TS_BATCH + 8192) }
+	return __ts_work
+}
+
+// Adds n bytes to the output that waits.
+fn __ts_queue(t int, p int, n int) {
+	if n == 0 { return }
+	b := __ld(t + 880)
+	sent := __ld(t + 896)
+	have := __ld(t + 888) - sent
+	nb := __salloc(have + n)
+	if b != 0 {
+		__copy(nb, b + sent, have)
+		__sfree(b)
+	}
+	__copy(nb + have, p, n)
+	__st(t + 880, nb)
+	__st(t + 888, have + n)
+	__st(t + 896, 0)
+}
+
+fn __ts_unqueue(t int) {
+	if __ld(t + 880) != 0 { __sfree(__ld(t + 880)) }
+	__st(t + 880, 0)
+	__st(t + 888, 0)
+	__st(t + 896, 0)
+}
+
+// Sends the output that waits: 1 when none is left, 0 when the socket is full, -1 when the
+// connection is broken.
+fn __ts_flush(t int, fd int) int {
+	b := __ld(t + 880)
+	if b == 0 { return 1 }
+	while __ld(t + 896) < __ld(t + 888) {
+		k := __os_send_nb(fd, b + __ld(t + 896), __ld(t + 888) - __ld(t + 896))
+		if k == -2 { return 0 }
+		if k <= 0 { return -1 }
+		__st(t + 896, __ld(t + 896) + k)
+	}
+	__ts_unqueue(t)
+	return 1
+}
+
+// The KeyUpdate that the client asked for, or that is due long before AES-GCM has sealed too
+// much with one key, written to o. Returns its length, 0 when none is due.
+fn __ts_rekey(t int, o int) int {
+	if __ld(t + 912) == 0 && __ld(t + __TS_W) < 8388608 { return 0 }
+	__xchg(t + 912, 0)
+	var update []byte = [24, 0, 0, 1, 0]
+	n := __ts_seal(t, o, 22, __buf(__addr(update)), 5)
+	__ts_update(t, __TS_W)
+	return n
+}
+
+// Encrypts bytes at p, up to n, and sends them: the count that went out, -1 when the connection
+// is broken, -2 when the socket is full. After -2 the caller must come back with the same
+// bytes, which are encrypted already (as with SSL_write of OpenSSL).
+fn __ts_send(t int, fd int, p int, n int) int {
+	state := __ld(t)
+	if state == 0 || state == 3 || __ld(t + 24) == 1 { return -1 }
+	w := __ts_scratch()
+	have := 0
+	done := __ld(t + 904)
+	wait := __ld(t + 888) - __ld(t + 896)
+	if done > 0 || wait > 4096 {
+		r := __ts_flush(t, fd)
+		if r < 0 { return -1 }
+		if r == 0 { return -2 }
+		__st(t + 904, 0)
+		if done > 0 { return done }
+	} else if wait > 0 {
+		// A little output of the handshake goes out with the answer.
+		__copy(w, __ld(t + 880) + __ld(t + 896), wait)
+		have = wait
+		__ts_unqueue(t)
+	}
+	have += __ts_rekey(t, w + have)
+	m := min(n, __TS_BATCH)
+	while done < m {
+		k := min(m - done, 16384)
+		have += __ts_seal(t, w + have, 23, p + done, k)
+		done += k
+	}
+	sent := 0
+	while sent < have {
+		k := __os_send_nb(fd, w + sent, have - sent)
+		if k == -2 {
+			__ts_queue(t, w + sent, have - sent)
+			__st(t + 904, m)
+			return -2
+		}
+		if k <= 0 { return -1 }
+		sent += k
+	}
+	return m
+}
+
+// Says the last word, once: the alert of a failure, or close_notify. The caller then shuts the
+// sending side of the socket down.
+fn __ts_close(t int, fd int) {
+	if __ld(t + 24) == 0 {
+		__st(t + 24, 1)
+		why := __ld(t + 16) - 1
+		var alert []byte = [2, 0]
+		if why < 0 { alert[0] = 1 } else { alert[1] = byte(why) }
+		if __ld(t + __TS_W + 392) == 1 {
+			o := make([]byte, 24)
+			__ts_queue(t, __buf(__addr(o)), __ts_seal(t, __buf(__addr(o)), 21, __buf(__addr(alert)), 2))
+		} else if why >= 0 {
+			var o []byte = [21, 3, 3, 0, 2, 0, 0]
+			o[5] = alert[0]
+			o[6] = alert[1]
+			__ts_queue(t, __buf(__addr(o)), 7)
+		}
+	}
+	__ts_flush(t, fd)
+}
+
+// What std/http calls through a function value that http_tls sets, so that programs without
+// https carry none of this: 0 a new block, 1 take, 2 room, 3 send, 4 flush, 5 close, 6 free,
+// 7 look for renewed certificates.
+fn __ts_op(op int, t int, fd int, p int, n int) int {
+	if op == 1 { return __ts_take(t, p, n) }
+	if op == 2 { return __ts_room(t) }
+	if op == 3 { return __ts_send(t, fd, p, n) }
+	if op == 4 { return __ts_flush(t, fd) }
+	if op == 0 { return __ts_new() }
+	if op == 5 { __ts_close(t, fd) }
+	if op == 6 { __ts_free(t) }
+	if op == 7 { __ts_reload() }
+	return 0
+}

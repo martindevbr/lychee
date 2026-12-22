@@ -1,0 +1,206 @@
+// Checks `match` and `assert`, with the text that a failed assert shows.
+
+import "check_expr.lych"
+import "check_ops.lych"
+import "check_record.lych"
+import "check_scope.lych"
+import "check_state.lych"
+import "check_stmt.lych"
+import "check_tree.lych"
+import "check_types.lych"
+import "check_values.lych"
+import "tast.lych"
+
+fn ck_match(c PxCk, u PxU, arms []PxUArm, has_else bool, els []PxUS, pos int) PxTS {
+	tt := c.tt
+	e := ck_expr(c, u)
+	t := e.ty
+	en := ""
+	if tt_is_named(tt, t) && has(c.enums, tt.name[t]) {
+		en = tt.name[t]
+	} else if t != TY_ERR {
+		ck_error(c, pos, "E012", "match needs an enum value, got ${ck_show(c, t)}", "use `if / else if` for other types")
+	}
+	tmp := ck_fresh(c)
+	c.slot_types[tmp] = t
+	vnames := make([]str, 0)
+	vtys := make([][]int, 0)
+	if en != "" {
+		vnames = c.e_names[c.enums[en]]
+		vtys = c.e_tys[c.enums[en]]
+	}
+	seen := make([]str, 0)
+	out := make([]PxTArm, 0)
+	for arm in arms {
+		ck_push(c)
+		found := -1
+		for k, v in vnames {
+			if px_written(v) == arm.variant && found < 0 { found = k }
+		}
+		tys := make([]int, 0)
+		tag := 0
+		if found >= 0 {
+			tys = vtys[found]
+			tag = found
+			if c.recording { ck_note_arm(c, arm, vnames[found], t) }
+			if contains(seen, arm.variant) { ck_error(c, arm.pos, "E024", "variant '${arm.variant}' appears twice in this match", "keep one arm") }
+			append(seen, arm.variant)
+			if len(arm.binds) != len(tys) {
+				shape := "`${arm.variant} { }`"
+				if len(tys) > 0 {
+					vs := make([]str, 0)
+					for k in 0..len(tys) { append(vs, "v${k + 1}") }
+					shape = "`${arm.variant}(${join(vs, ", ")}) { }`"
+				}
+				ck_error(c, arm.pos, "E013", "variant '${arm.variant}' carries ${len(tys)} value(s), this arm names ${len(arm.binds)}", "write ${shape}; use _ to ignore a value")
+			}
+		} else if en != "" {
+			ck_error(c, arm.pos, "E022", "enum ${en} has no variant '${arm.variant}'", "variants: ${join(vnames, ", ")}")
+		}
+		slots := make([]int, 0)
+		for k, name in arm.binds {
+			ty := TY_ERR
+			if k < len(tys) { ty = tys[k] }
+			if name == "_" {
+				append(slots, ck_fresh(c))
+			} else {
+				append(slots, ck_declare(c, name, ty, arm.pos))
+			}
+		}
+		b := ck_block_noscope(c, arm.body)
+		ck_pop(c)
+		append(out, PxTArm{variant: arm.variant, tag: tag, binds: arm.binds, slots: slots, body: b, pos: arm.pos})
+	}
+	eb := make([]PxTS, 0)
+	if has_else {
+		eb = ck_block(c, els)
+	} else {
+		missing := make([]str, 0)
+		for v in vnames {
+			if !contains(seen, px_written(v)) { append(missing, v) }
+		}
+		if en != "" && len(missing) > 0 { ck_error(c, pos, "E024", "match does not cover: ${join(missing, ", ")}", "add an arm for each, or a final `else { }` arm") }
+	}
+	return PxTS{k: TsMatch(e, out, has_else, eb, tmp), pos: pos}
+}
+
+// The parts of `a && b && c` in the order they are evaluated.
+fn ck_split_and(e PxTE, out []PxTE) {
+	match e.k {
+		TeBinary(o, l, r) {
+			if o == "&&" {
+				ck_split_and(l, out)
+				ck_split_and(r, out)
+				return
+			}
+		}
+		else { }
+	}
+	append(out, e)
+}
+
+// For `assert a == b` and friends: an expression producing ": <a> == <b>" from the
+// operands, which are evaluated a second time only when the assertion has failed.
+fn ck_is_zero(e PxTE) bool {
+	match e.k {
+		TeInt(n) { return n == 0 }
+		else { return false }
+	}
+}
+
+// The module whose functions start like this name, when the program does not import it.
+fn ck_missing_module(c PxCk, name str) str {
+	for m in [["db_", "db_open", "std/db"], ["web_", "web_setup", "std/web"], ["ws_", "ws_accept", "std/ws"], ["http_", "http_serve", "std/http"]] {
+		if starts_with(name, m[0]) && !has(c.sigs, m[1]) { return m[2] }
+	}
+	return ""
+}
+
+fn ck_assert_detail(c PxCk, cond PxTE) ?PxTE {
+	pos := cond.pos
+	op := ""
+	l := cond
+	r := cond
+	match cond.k {
+		TeCall(n, a) {
+			if n == "__streq" || n == "__eq" {
+				op = "=="
+				l = a[0]
+				r = a[1]
+			}
+		}
+		TeUnary(u, inner) {
+			if u == "!" {
+				match inner.k {
+					TeCall(n, a) {
+						if n == "__streq" || n == "__eq" {
+							op = "!="
+							l = a[0]
+							r = a[1]
+						}
+					}
+					else { }
+				}
+			}
+		}
+		TeBinary(o, bl, br) {
+			if ck_cmp_op(o) {
+				op = o
+				l = bl
+				r = br
+				match bl.k {
+					TeCall(n, a) {
+						if n == "__strcmp" {
+							l = a[0]
+							r = a[1]
+						}
+						// contains(text, part) is find(text, part) >= 0; the position says nothing.
+						if n == "find" && o == ">=" && ck_is_zero(br) {
+							op = "contains"
+							l = a[0]
+							r = a[1]
+						}
+					}
+					TeLen(x) {
+						// Enums without values compare by tag; show the variants.
+						match br.k {
+							TeLen(y) {
+								if tt_is_named(c.tt, x.ty) {
+									l = x
+									r = y
+								}
+							}
+							else { }
+						}
+					}
+					else { }
+				}
+			}
+		}
+		else { }
+	}
+	if op == "" { return none }
+	if !ck_printable(c, l.ty) || !ck_printable(c, r.ty) { return none }
+	if op != "contains" && l.ty == TY_STR && r.ty == TY_STR {
+		// Texts that print alike but differ are shown with escapes, decided at run time.
+		return te_call("__astr", [l, r, te_str(op, pos)], TY_STR, pos)
+	}
+	left := ck_assert_show(c, l, pos)
+	right := ck_assert_show(c, r, pos)
+	msg := te_join(te_str(": ", pos), left, pos)
+	msg = te_join(msg, te_str(" ${op} ", pos), pos)
+	return te_join(msg, right, pos)
+}
+
+// Function values compare but have no text form.
+fn ck_printable(c PxCk, t int) bool {
+	return t != TY_VOID && t != TY_ERR && t != TY_NONE && t != TY_EMPTY && t != TY_PTR && t != TY_I32 && !tt_is_fn(c.tt, t)
+}
+
+fn ck_assert_show(c PxCk, e PxTE, pos int) PxTE {
+	quoted := e.ty == TY_STR
+	// Long values are cut so that one failed assertion stays readable.
+	s := te_call("__clip", [ck_to_str(c, e)], TY_STR, pos)
+	if quoted { return te_join(te_join(te_str("\"", pos), s, pos), te_str("\"", pos), pos) }
+	return s
+}

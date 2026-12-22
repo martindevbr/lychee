@@ -1,0 +1,124 @@
+// Part of std/http: files as answers, ranges and content types.
+
+// Bytes of a file read and sent at a time (with the header of its block, 128 KB), and the
+// size up to which a file goes into the output with the headers.
+const __HTTP_PIECE = 131056
+const __HTTP_SMALL = 32768
+
+// Opens the file of an answer into cn.file, with the part to send in cn.pos and cn.stop, and
+// returns the answer with the status and headers of that part: 206 for a Range request, 416
+// when the file has no such part, 404 when it cannot be opened. The handler's Response is
+// left as it is, because it may keep it.
+fn __http_file(cn HttpServerConn, method str, headers map[str]str, r Response) Response {
+	h := __os_open(r.file, 0)
+	if h == -1 { return Response{status: 404, body: "not found\n"} }
+	size := __os_size(h)
+	cn.file = h
+	cn.pos = 0
+	cn.stop = size
+	out := Response{status: r.status, type: r.type, headers: make(map[str]str)}
+	if out.type == "" { out.type = __http_type(r.file) }
+	etag := ""
+	modified := ""
+	for k, v in r.headers {
+		lk := lower(k)
+		if lk == "etag" { etag = v }
+		if lk == "last-modified" { modified = v }
+		out.headers[k] = v
+	}
+	if r.status != 200 { return out }
+	out.headers["Accept-Ranges"] = "bytes"
+	range := headers["range"] or ""
+	if method != "GET" || range == "" { return out }
+	// If-Range: the part is good only when the client's copy is of this same file.
+	if has(headers, "if-range") {
+		v := headers["if-range"]
+		if v == "" || starts_with(v, "W/") || (v != etag && v != modified) { return out }
+	}
+	part := __http_range(range, size)
+	if len(part) == 0 { return out }
+	if part[0] < 0 {
+		__http_file_end(cn)
+		out.status = 416
+		out.headers["Content-Range"] = "bytes */${size}"
+		return out
+	}
+	cn.pos = part[0]
+	cn.stop = part[1]
+	out.status = 206
+	out.headers["Content-Range"] = "bytes ${part[0]}-${part[1] - 1}/${size}"
+	return out
+}
+
+// The part of a file of size bytes that a Range header names: [first, end), [-1] when the
+// file has no such part, [] when the whole file answers it (a malformed header, another
+// unit, or several parts, which a server may ignore).
+fn __http_range(v str, size int) []int {
+	if !starts_with(lower(v), "bytes=") { return [] }
+	spec := trim(v[6..])
+	dash := find(spec, "-")
+	if dash < 0 { return [] }
+	a := __http_digits(trim(spec[..dash]))
+	b := __http_digits(trim(spec[dash + 1..]))
+	if a == -2 || b == -2 || (a == -1 && b == -1) { return [] }
+	if a == -1 {
+		// The last b bytes.
+		if b == 0 || size == 0 { return [-1] }
+		return [max(size - b, 0), size]
+	}
+	if b != -1 && b < a { return [] }
+	if a >= size { return [-1] }
+	if b == -1 || b >= size { return [a, size] }
+	return [a, b + 1]
+}
+
+// A number of digits only: -1 for no text, -2 for anything else. Huge ones stop growing.
+fn __http_digits(s str) int {
+	if s == "" { return -1 }
+	n := 0
+	for c in s {
+		if c < '0' || c > '9' { return -2 }
+		n = min(n * 10 + c - '0', 1 << 60)
+		if n == 1 << 60 { n = 1 << 58 }
+	}
+	return n
+}
+
+// The content type for a file name, by its extension (content_type of std/web).
+fn __http_type(path str) str {
+	dot := -1
+	for i, c in path {
+		if c == '.' { dot = i }
+		if c == '/' || c == '\\' { dot = -1 }
+	}
+	if dot < 0 { return "application/octet-stream" }
+	e := lower(path[dot + 1..])
+	if e == "html" || e == "htm" { return "text/html; charset=utf-8" }
+	if e == "css" { return "text/css; charset=utf-8" }
+	if e == "js" || e == "mjs" { return "text/javascript; charset=utf-8" }
+	if e == "json" || e == "map" { return "application/json" }
+	if e == "txt" { return "text/plain; charset=utf-8" }
+	if e == "csv" { return "text/csv; charset=utf-8" }
+	if e == "xml" { return "application/xml" }
+	if e == "md" { return "text/markdown; charset=utf-8" }
+	if e == "svg" { return "image/svg+xml" }
+	if e == "png" { return "image/png" }
+	if e == "jpg" || e == "jpeg" { return "image/jpeg" }
+	if e == "gif" { return "image/gif" }
+	if e == "webp" { return "image/webp" }
+	if e == "avif" { return "image/avif" }
+	if e == "ico" { return "image/x-icon" }
+	if e == "woff" { return "font/woff" }
+	if e == "woff2" { return "font/woff2" }
+	if e == "ttf" { return "font/ttf" }
+	if e == "otf" { return "font/otf" }
+	if e == "pdf" { return "application/pdf" }
+	if e == "wasm" { return "application/wasm" }
+	if e == "zip" { return "application/zip" }
+	if e == "mp3" { return "audio/mpeg" }
+	if e == "ogg" { return "audio/ogg" }
+	if e == "wav" { return "audio/wav" }
+	if e == "mp4" { return "video/mp4" }
+	if e == "webm" { return "video/webm" }
+	return "application/octet-stream"
+}

@@ -1,0 +1,203 @@
+// Checks assignments and the forms that change a value in place.
+
+import "check_expr.lych"
+import "check_scope.lych"
+import "check_state.lych"
+import "check_stmt.lych"
+import "check_tree.lych"
+import "check_types.lych"
+import "check_values.lych"
+import "tast.lych"
+
+// The statement form of a call that changes a list and returns it: the same work without
+// the returned reference. "" for any other function.
+fn ck_in_place(name str) str {
+	if name == "__append8" { return "__put8" }
+	if name == "__appendr" { return "__putr" }
+	if name == "__append1" { return "__put1" }
+	if name == "__remove8" { return "__del8" }
+	if name == "__remover" { return "__delr" }
+	if name == "__remove1" { return "__del1" }
+	if name == "push" { return "__pushs" }
+	return ""
+}
+
+// Turns a checked `append`, `remove` or `push` whose result is not used into its statement
+// form.
+fn ck_act_in_place(c PxCk, e PxTE, pos int) PxTE {
+	match e.k {
+		TeCall(n, a) {
+			form := ck_in_place(n)
+			if form == "" || len(a) == 0 { return e }
+			s := te_local(a[0])
+			if s >= 0 { append(c.touched, s) }
+			// Remember which local ends up stored inside which, for the cycle check.
+			if starts_with(n, "__append") && len(a) == 2 { ck_store_edges(c, te_base_local(a[0]), a[1], pos) }
+			return PxTE{k: TeCall(form, a), ty: TY_VOID, pos: e.pos}
+		}
+		else { return e }
+	}
+}
+
+fn ck_assign(c PxCk, target PxU, value PxU, pos int) PxTS {
+	tt := c.tt
+	if ck_has_call(target) {
+		match value.k {
+			UBinary(op, l, r) {
+				if ck_has_call(l) && l.pos == target.pos { ck_error(c, pos, "E019", "compound assignment target contains a call", "store the call result in a variable first") }
+			}
+			else { }
+		}
+	}
+	// A function literal or a variant of a generic enum takes its type from the target,
+	// which is then checked first.
+	late := ck_deferrable(c, value)
+	e := te_bad()
+	if !late { e = ck_expr(c, value) }
+	match target.k {
+		UIdent(n) {
+			if ck_var_type(c, n) < 0 && has(c.consts, n) {
+				if late { e = ck_expr(c, value) }
+				ck_error(c, pos, "E019", "cannot assign to a const", "use a local variable")
+				return PxTS{k: TsExpr(e), pos: pos}
+			}
+		}
+		else { }
+	}
+	t := te_bad()
+	match target.k {
+		UIdent(n) {
+			t = ck_expr(c, target)
+			if late {
+				c.expect = t.ty
+				e = ck_expr(c, value)
+				late = false
+			}
+			if ck_same_change(e, t) {
+				ck_want(c, e, t.ty, "assigned value")
+				return PxTS{k: TsExpr(ck_act_in_place(c, e, pos)), pos: pos}
+			}
+			// A function literal keeps the values it captured: they cannot change.
+			if ck_lookup(c, n) < 0 && ck_var_type(c, n) >= 0 { ck_error(c, pos, "E019", "cannot assign to '${n}' inside a function literal: the literal has a copy of it, taken when it was created", "keep the value in a struct field or a list, which the literal shares, or return the new value") }
+			s := te_local(t)
+			if s >= 0 && contains(c.captured, s) {
+				sn := c.slot_names[s]
+				ck_error(c, pos, "E019", "cannot assign to '${sn}' after a function literal captured it: the literal keeps the value it had", "assign it before the literal, or keep the value in a struct field or a list, which the literal shares")
+			}
+			if s >= 0 { append(c.assigned, s) }
+		}
+		UField(o, n) {
+			t = ck_expr(c, target)
+			if late {
+				c.expect = t.ty
+				e = ck_expr(c, value)
+				late = false
+			}
+			if ck_same_change(e, t) {
+				ck_want(c, e, t.ty, "assigned value")
+				return PxTS{k: TsExpr(ck_act_in_place(c, e, pos)), pos: pos}
+			}
+			s := te_local(t)
+			if s >= 0 { append(c.assigned, s) }
+		}
+		UIndex(uo, ui) {
+			obj := ck_expr(c, uo)
+			idx := ck_expr(c, ui)
+			ot := obj.ty
+			if late {
+				c.expect = -1
+				if tt_is_map(tt, ot) {
+					c.expect = tt.b[ot]
+				} else if tt_is_list(tt, ot) {
+					c.expect = tt.a[ot]
+				}
+				e = ck_expr(c, value)
+				late = false
+			}
+			et := TY_ERR
+			if tt_is_map(tt, ot) {
+				ck_want(c, idx, tt.a[ot], "map key")
+				e = ck_lit_to_float(c, e, tt.b[ot])
+				ck_want(c, e, tt.b[ot], "assigned value")
+				ck_store_edges(c, te_base_local(obj), e, pos)
+				return PxTS{k: TsExpr(te_call("__map_set", [obj, idx, e], TY_VOID, pos)), pos: pos}
+			} else if tt_is_list(tt, ot) {
+				ck_want(c, idx, TY_INT, "index")
+				et = tt.a[ot]
+			} else if ot == TY_STR {
+				ck_error(c, pos, "E019", "str is immutable", "build text in a []byte with append/push, then convert with str(buf)")
+			} else if ot != TY_ERR {
+				ck_error(c, pos, "E012", "cannot index ${ck_show(c, ot)}", "only str, lists and maps are indexable")
+			}
+			t = te_at(TeIndex(obj, idx), et, target.pos)
+		}
+		else {
+			if late { e = ck_expr(c, value) }
+			ck_error(c, pos, "E019", "cannot assign to this expression", "assign to a variable, a field or an element")
+			return PxTS{k: TsExpr(e), pos: pos}
+		}
+	}
+	if late { e = ck_expr(c, value) }
+	e = ck_lit_to_float(c, e, t.ty)
+	written := ""
+	match target.k {
+		UIdent(n) { written = n }
+		else { }
+	}
+	if written != "" && t.ty == TY_INT && e.ty == TY_FLOAT {
+		ck_error(c, e.pos, "E012", "assigned value: expected int, got float", "declare `${written}` as a float, as in `${written} := 0.0`, or convert with `int(x)` (drops the fraction)")
+	} else {
+		ck_want(c, e, t.ty, "assigned value")
+	}
+	// Remember which local ends up stored inside which, for the cycle check.
+	appended := false
+	stored := e
+	match e.k {
+		TeCall(n, a) {
+			if starts_with(n, "__append") && len(a) == 2 {
+				appended = true
+				stored = a[1]
+			}
+		}
+		else { }
+	}
+	holder := -1
+	match t.k {
+		TeField(o, n, i) { holder = te_base_local(o) }
+		TeIndex(o, i) { holder = te_base_local(o) }
+		TeLocal(slot) {
+			if appended { holder = slot }
+		}
+		else { }
+	}
+	ck_store_edges(c, holder, stored, pos)
+	return PxTS{k: TsAssign(t, e), pos: pos}
+}
+
+// True when the value is a list change of the target itself, as in `xs = append(xs, v)`: the
+// list is stored where it already is. Only the call remains, in its statement form, and `xs`
+// is not assigned.
+fn ck_same_change(e PxTE, t PxTE) bool {
+	match e.k {
+		TeCall(n, a) { return ck_in_place(n) != "" && len(a) > 0 && te_same_place(t, a[0]) }
+		else { return false }
+	}
+}
+
+fn te_same_place(a PxTE, b PxTE) bool {
+	match a.k {
+		TeLocal(x) {
+			match b.k {
+				TeLocal(y) { return x == y }
+				else { return false }
+			}
+		}
+		TeField(o, n, i) {
+			match b.k {
+				TeField(p, m, j) { return i == j && te_same_place(o, p) }
+				else { return false }
+			}
+		}
+		else { return false }
+	}
+}

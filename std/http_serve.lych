@@ -1,0 +1,560 @@
+// Part of std/http: http_serve, its workers and the event loop.
+
+// ---- parallel server with keep-alive ----
+// http_serve answers every request with handler, on one worker thread per processor. Each
+// worker serves many connections at once with HTTP/1.1 keep-alive. On Linux every worker
+// has its own listening socket on the port (SO_REUSEPORT, the kernel spreads connections
+// over them) and waits on all its sockets with epoll. Where the system layer has no event
+// loop (__os_events() is false), a worker accepts one connection, serves it until the
+// client closes it and accepts the next; a worker that takes the last waiting place starts
+// another, so a connection never waits for a busy worker. Workers share nothing: the
+// handler runs on many threads and reaches other threads only through channels.
+// http_serve(port, handler, state) passes each worker its own copy of state, a value of any
+// type, as the second argument of handler(req, state); channels inside it stay shared.
+//
+// The thread that called http_serve only watches: when the program is asked to stop
+// (stopping()), the workers stop accepting, finish the requests in progress, close idle
+// connections and end, and http_serve returns, after 10 seconds at most.
+//
+// A runtime error in the handler answers 500 (__http_answer). A worker whose failed requests
+// have left more than __http_lost_max objects behind hands its listening socket to a new
+// worker, finishes its connections and ends, which returns its whole heap to the system.
+
+struct HttpWorker {
+	port int
+	// Connections speak TLS.
+	tls bool
+	// The port of the https server that every request is sent to, or 0 (http_to_https).
+	to_https int
+	// The shared listening socket, or -1 when each worker opens its own.
+	server int
+	// Shared word: number of workers waiting in accept (blocking mode).
+	idle int
+	// True when every worker uses the one listening socket in server.
+	shared bool
+	// Objects that this worker's failed requests left behind (each worker has its own copy).
+	lost int
+	// Shared block: +0 the number of running workers and WebSockets, +8 open connections, +16
+	// how many may be open, +24 the number of slots, then the slots, two words each, where
+	// blocking workers publish the connection they wait on: the connection, and 1 when taken.
+	ctl int
+	handler fn(Request) !Response
+	// The form with a state: the handler, and the packed state with its descriptor and
+	// layouts (shared memory and static text), copied into each worker. 0 when absent.
+	handler2 fn(Request, int) !Response
+	state int
+	d int
+	defs int
+}
+
+// One connection: the raw receive buffer with its unread bytes [start, end), where the
+// search for the end of the next request head resumes, and the responses not sent yet.
+struct HttpServerConn {
+	fd int
+	buf int
+	cap int
+	start int
+	end int
+	scan int
+	out []byte
+	sent int
+	keep bool
+	// The request being answered is HTTP/1.0, whose clients must be told that a connection stays.
+	old bool
+	// Waiting until the socket can take more output.
+	waiting bool
+	// time_ms() of the last bytes read or written; a connection silent for __HTTP_READ_MS closes
+	last int
+	// The file being sent after out, or -1: its next byte and its end, then the raw block with
+	// the piece on its way and the part of that piece still to send.
+	file int
+	pos int
+	stop int
+	piece int
+	at int
+	size int
+	// Requests in the buffer wait until the output is sent.
+	again bool
+	// Bytes, from start, that the request being received needs, once its head has said so.
+	want int
+	// The bytes of the request received so far, and when they began to arrive.
+	got int
+	since int
+	// An upload on its way to files, and the files that end with its request.
+	load ?HttpLoad
+	temps []str
+	// 1 when the connection closes after an answer that the client may not expect; then the
+	// time until which its input is read and dropped, so that the answer is not lost.
+	linger int
+	// The control block of the server, 0 once a WebSocket has the connection.
+	ctl int
+	// The WebSocket that takes the connection over (Response.upgrade).
+	up int
+	// The TLS side, none for plain http, and HttpWorker.to_https.
+	tls ?TlsServer
+	to_https int
+	// Blocking workers: where __http_sock shows that it waits, and whether it should.
+	slot int
+	idle bool
+	// Address of the client.
+	ip str
+}
+
+// Serves on port, calling handler for each request, until the program is asked to stop. An
+// error that leaves the handler answers 500 and goes to stderr. Fails only when the port
+// cannot be opened.
+fn http_serve(port int, handler fn(Request) !Response) ! {
+	__http_start(HttpWorker{port: port, server: -1, handler: handler, handler2: __http_none2})?
+}
+
+// The port of the server that http_serve or web_serve, started with port 0 on another thread,
+// has opened: waits until it accepts connections (10 seconds at most), returns its port and
+// forgets it, so each server is reported once. Start one server and ask for its port before
+// starting the next. Fails when no server was started or the system could not open a port.
+fn http_port() !int {
+	t0 := time_ms()
+	while time_ms() - t0 < 10000 {
+		p := __xchg(__proc_block() + 2120, 0)
+		if p < 0 { fail "the server could not open a free port" }
+		if p > 0 { return p }
+		sleep(2)
+	}
+	fail "no server started on port 0"
+}
+
+// http_serve(port, handler, state), as the compiler calls it.
+fn __http_serve_with(port int, handler fn(Request, int) !Response, state int, d str, defs str) ! {
+	d0 := __buf(__addr(d))
+	s0 := __buf(__addr(defs))
+	__http_start(HttpWorker{port: port, server: -1, handler: __http_none, handler2: handler, state: __pack_node(state, d0, s0), d: d0, defs: s0})?
+}
+
+fn __http_none(req Request) !Response {
+	return Response{status: 500}
+}
+
+fn __http_none2(req Request, state int) !Response {
+	return Response{status: 500}
+}
+
+fn __http_call(w HttpWorker, state int, req Request) !Response {
+	if w.state != 0 { return w.handler2(req, state)? }
+	return w.handler(req)?
+}
+
+// A request that __http_run answers under a recover point.
+struct HttpJob {
+	w HttpWorker
+	state int
+	req Request
+	resp ?Response
+	failed str
+}
+
+fn __http_run(j HttpJob) int {
+	j.resp = __http_call(j.w, j.state, j.req) catch e {
+		j.failed = e
+		return 0
+	}
+	return 0
+}
+
+// Answers a request with the handler. A runtime error in the handler answers 500 and goes to
+// stderr with the request, the place and the calls that led there; the worker goes on with
+// the next request. What the failed handler had allocated stays allocated.
+fn __http_answer(w HttpWorker, state int, req Request) Response {
+	j := HttpJob{w: w, state: state, req: req}
+	live := __live
+	failed := __try(__http_run, j)
+	if failed != "" {
+		w.lost += max(__live - live, 0)
+		__eprint("http_serve: ${req.method} ${req.path}: ${failed}")
+		return Response{status: 500, body: "internal server error\n"}
+	}
+	return j.resp or __http_failed(req, j.failed)
+}
+
+// The answer when the handler fails: what went wrong goes to stderr, not to the visitor.
+fn __http_failed(req Request, why str) Response {
+	__eprint("http_serve: ${req.method} ${req.path}: ${why}\n")
+	return Response{status: 500, body: "internal server error\n"}
+}
+
+// ---- https ----
+
+fn __http_start(w HttpWorker) ! {
+	if !__os_net_start() { fail "network startup failed" }
+	w.tls = __ld(__proc_block() + 2232) != 0
+	to_https := __xchg(__proc_block() + 2248, 0)
+	if to_https != 0 && !w.tls { fail "http_to_https: call http_tls(cert, key) before the server starts" }
+	events := __os_events()
+	port := w.port
+	n := cpus()
+	w.idle = __salloc(8)
+	__st(w.idle, n)
+	most := __ld(__proc_block() + 2088)
+	if most == 0 { most = __os_conns() }
+	room := __os_room(most)
+	if room < most && __ld(__proc_block() + 2088) != 0 { __eprint("http_serve: the system allows ${room} connections, not ${most} (see ulimit -n)\n") }
+	slots := room + __HTTP_OVER + 2 * n + 2
+	w.ctl = __salloc(32 + slots * 16)
+	__st(w.ctl + 16, room)
+	__st(w.ctl + 24, slots)
+	// From here on, Ctrl+C and SIGTERM ask the server to stop instead of ending the program.
+	stopping()
+	// One socket for all workers, unless each opens its own (SO_REUSEPORT).
+	free := port == 0
+	first := __http_bind(port, events) catch e {
+		if free { __st(__proc_block() + 2120, -1) }
+		fail e
+	}
+	// Port 0: the system chose one, and every worker uses it. http_port reports it.
+	if free { w.port = __os_sock_port(first) }
+	shared := !events || !__os_reuseport(first)
+	w.shared = shared
+	// The plain port that sends everyone to https has a worker or two of its own.
+	plain := -1
+	if to_https != 0 {
+		plain = __http_bind(to_https, events) catch e {
+			__os_sock_close(first)
+			if free { __st(__proc_block() + 2120, -1) }
+			fail e
+		}
+		r := HttpWorker{port: to_https, to_https: w.port, server: plain, shared: shared, idle: __salloc(8), ctl: w.ctl, handler: __http_none, handler2: __http_none2}
+		more := 1
+		if !events { more = 2 }
+		__st(r.idle, more)
+		for i in 0..more { spawn(__http_worker, r) }
+	}
+	if shared { w.server = first }
+	for i in 0..n {
+		if !shared {
+			// The first worker takes the socket opened here; the others open their own.
+			if i == 0 { w.server = first } else { w.server = -1 }
+		}
+		spawn(__http_worker, w)
+	}
+	if free { __st(__proc_block() + 2120, w.port) }
+	looked := time_ms()
+	while !stopping() {
+		sleep(50)
+		if w.tls && time_ms() - looked >= __HTTP_CERT_MS {
+			__http_tls(7, 0, 0, 0, 0)
+			looked = time_ms()
+		}
+	}
+	// Blocking workers wait in accept on the shared socket: closing it ends the wait.
+	if shared && !events {
+		__os_sock_close(first)
+		if plain != -1 { __os_sock_close(plain) }
+	}
+	t0 := time_ms()
+	while __ld(w.ctl) > 0 && time_ms() - t0 < 10000 {
+		if !events { __http_wake(w) }
+		sleep(10)
+	}
+	if shared && events {
+		__os_sock_close(first)
+		if plain != -1 { __os_sock_close(plain) }
+	}
+}
+
+// A listening socket on port. Non-blocking when the worker polls it.
+fn __http_bind(port int, nonblock bool) !int {
+	s := __os_socket()
+	if s == -1 { fail "cannot create socket" }
+	if nonblock { __os_reuseport(s) }
+	addr := make([]byte, 16)
+	addr[0] = 2
+	addr[2] = byte(port >> 8)
+	addr[3] = byte(port)
+	if !__os_bind(s, __http_host(addr)) { fail "cannot bind port ${port}" }
+	if !__os_listen(s) { fail "cannot listen on port ${port}" }
+	if nonblock { __os_nonblock(s) }
+	return s
+}
+
+fn __http_worker(w HttpWorker) {
+	// This worker's copy of the state, kept for its whole life.
+	state := 0
+	if w.state != 0 { state = __unpack_node(w.state, w.d, w.defs) }
+	__xadd(w.ctl, 1)
+	if __os_events() {
+		s := w.server
+		if s == -1 { s = __http_bind(w.port, true) catch e { -1 } }
+		if s == -1 {
+			__eprint("http_serve: cannot open port ${w.port}\n")
+		} else {
+			__http_loop(s, w, state)
+		}
+		__xadd(w.ctl, -1)
+		return
+	}
+	// The slot where this worker shows the connection it waits on between two requests or for
+	// the rest of an upload: 0 none, a socket, -1 while the watcher shuts it down, -2 once it
+	// has.
+	slot := 0
+	for k in 0..__ld(w.ctl + 24) {
+		if __cas(w.ctl + 32 + k * 16 + 8, 0, 1) == 0 {
+			slot = w.ctl + 32 + k * 16
+			break
+		}
+	}
+	spare := max(4 * cpus(), 64)
+	while true {
+		flush()
+		c := __os_accept(w.server)
+		if c == -1 {
+			if stopping() { break }
+			continue
+		}
+		if __xadd(w.idle, -1) == 1 {
+			__xadd(w.idle, 1)
+			// Without a new worker, connections wait until this one is free.
+			if !__http_spawn(w) { __xadd(w.idle, -1) }
+		}
+		__os_nodelay(c)
+		// A client that sends nothing for this long loses its connection and its worker.
+		__os_sock_timeout(c, __HTTP_READ_MS)
+		cn := __http_conn_new(c, w)
+		cn.slot = slot
+		while true {
+			st := __http_go(cn, w, state)
+			if cn.up != 0 { __http_upgrade(cn, w) }
+			if st == 2 { __http_linger(cn) }
+			if st < 0 || st == 2 || !__http_room(cn) || stopping() { break }
+			cn.idle = cn.end == cn.start || cn.load != none
+			n := __http_recv(cn, cn.buf + cn.end, cn.cap - cn.end, false)
+			if n == -4 { continue }
+			if n <= 0 { break }
+			cn.end += n
+			if cn.tls == none { __http_pace(cn, n, time_ms()) }
+		}
+		__http_conn_free(cn)
+		if w.lost > __http_lost_max() && !stopping() {
+			// The new worker takes the place of this one, unless the system has no thread for it.
+			__xadd(w.idle, 1)
+			if __http_spawn(w) { break }
+			continue
+		}
+		// Workers that a wave of connections needed end after it.
+		if __xadd(w.idle, 1) >= spare && !stopping() {
+			__xadd(w.idle, -1)
+			break
+		}
+	}
+	if slot != 0 { __st(slot + 8, 0) }
+	__xadd(w.ctl, -1)
+	__http_ended()
+}
+
+// Reads and drops what the client still sends, for two seconds at most, after the answer to a
+// request that was not read to its end. Closing with input unread would reset the connection,
+// and the client could lose the answer.
+fn __http_linger(cn HttpServerConn) {
+	__http_bye(cn)
+	__os_sock_timeout(cn.fd, 500)
+	limit := time_ms() + __HTTP_LINGER_MS
+	while time_ms() < limit && !stopping() {
+		if __os_recv(cn.fd, cn.buf, cn.cap) <= 0 { return }
+	}
+}
+
+// Starts a worker whose record __http_reap frees after its end. False when the system has no
+// thread to give.
+fn __http_spawn(w HttpWorker) bool {
+	__http_reap()
+	__park = 1
+	spawn(__http_worker, w)
+	t := __park
+	__park = 0
+	if __os_thread(t) { return true }
+	__eprint("http_serve: the system cannot start another thread\n")
+	return false
+}
+
+// Called last by a thread started from a parked record (see __park in the prelude): leaves
+// the record in a list of the process block (+2096 lock, +2104 first).
+fn __http_ended() {
+	t := __me
+	if t == 0 || __ld(t + 8) & 8 == 0 { return }
+	p := __proc_block()
+	__os_lock(p + 2096)
+	__st(t + 16, __ld(p + 2104))
+	__st(p + 2104, t)
+	__os_unlock(p + 2096)
+}
+
+// Frees the records of the threads that have ended.
+fn __http_reap() {
+	p := __proc_block()
+	__os_lock(p + 2096)
+	t := __ld(p + 2104)
+	__st(p + 2104, 0)
+	__os_unlock(p + 2096)
+	while t != 0 {
+		next := __ld(t + 16)
+		__os_join(t)
+		__sfree(__ld(t + 24))
+		__sfree(t)
+		t = next
+	}
+}
+
+// Objects left behind by failed requests after which a worker hands over to a new one.
+fn __http_lost_max() int {
+	return 100000
+}
+
+// Blocking workers wait in recv on idle keep-alive connections: close those, which ends the
+// wait, so that the workers notice the stop. The worker then leaves the socket alone.
+fn __http_wake(w HttpWorker) {
+	for k in 0..__ld(w.ctl + 24) {
+		slot := w.ctl + 32 + k * 16
+		c := __ld(slot)
+		if c > 0 && __cas(slot, c, -1) == c {
+			__os_shutdown_both(c)
+			__os_sock_close(c)
+			__st(slot, -2)
+		}
+	}
+}
+
+// The event loop of one worker: its listening socket and all its connections.
+fn __http_loop(server int, w HttpWorker, state int) {
+	poll := __os_poll_new()
+	__os_poll_add(poll, server)
+	conns := make(map[int]HttpServerConn)
+	max_ev := 256
+	ev := __raw(max_ev * 16)
+	// Draining: no more connections are accepted, the loop ends with the last one.
+	draining := false
+	swept := time_ms()
+	while true {
+		flush()
+		n := __os_poll_wait(poll, ev, max_ev, 250)
+		// Connections silent for too long close, as the read timeout does on Windows.
+		now := time_ms()
+		if now - swept >= 1000 {
+			swept = now
+			silent := make([]int, 0)
+			for fd, cn in conns {
+				if now - cn.last > __HTTP_READ_MS || (cn.linger > 1 && now > cn.linger) { append(silent, fd) }
+			}
+			for fd in silent {
+				__os_poll_del(poll, fd)
+				__http_conn_free(conns[fd])
+				delete(conns, fd)
+			}
+		}
+		if !draining && (stopping() || w.lost > __http_lost_max()) {
+			draining = true
+			__os_poll_del(poll, server)
+			if stopping() {
+				if !w.shared { __os_sock_close(server) }
+			} else {
+				// A new worker takes over the socket; this thread's heap goes back with it.
+				w.server = server
+				spawn(__http_worker, w)
+			}
+			n = 0
+		}
+		if draining {
+			// Connections with no request under way close now, and uploads end where they are.
+			idle := make([]int, 0)
+			for fd, cn in conns {
+				if (cn.end == cn.start && !cn.waiting) || cn.load != none || cn.linger > 1 { append(idle, fd) }
+			}
+			for fd in idle {
+				__os_poll_del(poll, fd)
+				__http_conn_free(conns[fd])
+				delete(conns, fd)
+			}
+			if len(conns) == 0 { break }
+		}
+		for i in 0..n {
+			fd := __ld(ev + i * 16)
+			flags := __ld(ev + i * 16 + 8)
+			if fd == server {
+				while true {
+					c := __os_accept_nb(server)
+					// No descriptor left: a moment for some to close, instead of trying in circles.
+					if c == -1 { sleep(5) }
+					if c < 0 { break }
+					__os_nodelay(c)
+					cn := __http_conn_new(c, w)
+					st := 1
+					if !cn.keep { st = __http_send(cn, w, state) }
+					if st == 2 { __http_linger_nb(cn, now) }
+					if st < 0 {
+						__http_conn_free(cn)
+						continue
+					}
+					conns[c] = cn
+					__os_poll_add(poll, c)
+				}
+				continue
+			}
+			if !has(conns, fd) { continue }
+			cn := conns[fd]
+			alive := true
+			if flags & 2 != 0 && cn.waiting {
+				cn.last = now
+				st := __http_send(cn, w, state)
+				if st < 0 { alive = false }
+				if st > 0 {
+					cn.waiting = false
+					__os_poll_out(poll, fd, false)
+				}
+				if st == 2 { __http_linger_nb(cn, now) }
+			}
+			// Input that TLS holds back wakes nobody: it is looked at without the socket after
+			// each turn, and after the output that it waited for.
+			dry := flags & 1 == 0
+			while alive && (!dry || __http_left(cn)) {
+				while alive {
+					if cn.linger > 1 {
+						cn.start = 0
+						cn.end = 0
+					}
+					// A client that does not take its answers may send a little more, not much.
+					if !__http_room(cn) || (cn.waiting && cn.end - cn.start > __HTTP_AHEAD) {
+						alive = false
+						break
+					}
+					want := cn.cap - cn.end
+					k := __http_recv(cn, cn.buf + cn.end, want, dry)
+					if k == -2 || k == -4 { break }
+					if k <= 0 {
+						alive = false
+						break
+					}
+					cn.end += k
+					cn.last = now
+					if cn.tls == none { __http_pace(cn, k, now) }
+					// A short read took everything there was; the poll reports any more. Enough for one
+					// turn is what the request needs, or a piece of an upload.
+					if (k < want && cn.tls == none) || cn.linger > 0 || cn.end - cn.start >= max(cn.want, 65536) { break }
+				}
+				if alive && cn.linger < 2 {
+					st := __http_go(cn, w, state)
+					if st < 0 { alive = false }
+					if st == 2 { __http_linger_nb(cn, now) }
+					if st == 0 && !cn.waiting {
+						cn.waiting = true
+						__os_poll_out(poll, fd, true)
+					}
+				}
+				dry = true
+			}
+			if !alive {
+				__os_poll_del(poll, fd)
+				delete(conns, fd)
+				if cn.up != 0 { __http_upgrade(cn, w) }
+				__http_conn_free(cn)
+			}
+		}
+	}
+	__rawfree(ev)
+	__os_poll_close(poll)
+}

@@ -1,0 +1,180 @@
+// Pass: control flow cleanup; and changes to lists of instructions.
+
+import "ir.lych"
+
+fn op_last(b IrBlock) IrInst {
+	return b.insts[len(b.insts) - 1]
+}
+
+// ---- lists of instructions ----
+
+fn op_cut(insts []IrInst, n int) {
+	while len(insts) > n { remove(insts, len(insts) - 1) }
+}
+
+// Removes the instructions marked in dead.
+fn op_sweep(insts []IrInst, dead []bool) {
+	w := 0
+	for k in 0..len(insts) {
+		if dead[k] { continue }
+		if w != k { insts[w] = insts[k] }
+		w += 1
+	}
+	op_cut(insts, w)
+}
+
+fn op_any(xs []bool) bool {
+	for x in xs {
+		if x { return true }
+	}
+	return false
+}
+
+// An instruction turned into `d = v`.
+fn op_to_mov(i IrInst, v int) {
+	i.op = IR_MOV
+	i.sub = 0
+	i.a = v
+	i.b = 0
+	i.x = 0
+	i.y = 0
+}
+
+fn op_to_jmp(i IrInst, t int) {
+	i.op = IR_JMP
+	i.sub = 0
+	i.a = 0
+	i.b = 0
+	i.x = t
+	i.y = 0
+}
+
+fn op_swap(i IrInst) {
+	a := i.a
+	i.a = i.b
+	i.b = a
+}
+
+// ---- control flow cleanup ----
+
+fn op_resolve(fwd []int, b int) int {
+	k := 0
+	while fwd[b] != b && k < len(fwd) {
+		b = fwd[b]
+		k += 1
+	}
+	return b
+}
+
+// Skips over empty blocks, drops unreachable ones, joins a block to its only predecessor,
+// and moves cold blocks to the end.
+fn op_cleanup(f IrFunc) {
+	while op_cleanup_once(f) { }
+}
+
+fn op_cleanup_once(f IrFunc) bool {
+	blocks := f.blocks
+	n := len(blocks)
+	changed := false
+	fwd := make([]int, n)
+	for b, blk in blocks {
+		fwd[b] = b
+		first := blk.insts[0]
+		if first.op == IR_JMP { fwd[b] = first.x }
+	}
+	for blk in blocks {
+		last := op_last(blk)
+		if last.op == IR_JMP {
+			t := op_resolve(fwd, last.x)
+			if t != last.x {
+				last.x = t
+				changed = true
+			}
+		} else if last.op == IR_BR {
+			t := op_resolve(fwd, last.x)
+			e := op_resolve(fwd, last.y)
+			if t != last.x || e != last.y {
+				last.x = t
+				last.y = e
+				changed = true
+			}
+			if !ir_is_reg(last.a) && !ir_is_reg(last.b) {
+				if !ir_eval(last.sub, last.a, last.b) { t = e }
+				op_to_jmp(last, t)
+				changed = true
+			} else if t == e {
+				op_to_jmp(last, t)
+				changed = true
+			}
+		}
+	}
+	// Reachable blocks and the number of jumps into each.
+	preds := make([]int, n)
+	seen := make([]bool, n)
+	work := [0]
+	seen[0] = true
+	while len(work) > 0 {
+		last := op_last(blocks[work[len(work) - 1]])
+		remove(work, len(work) - 1)
+		if last.op == IR_JMP || last.op == IR_BR {
+			preds[last.x] += 1
+			if !seen[last.x] {
+				seen[last.x] = true
+				append(work, last.x)
+			}
+		}
+		if last.op == IR_BR {
+			preds[last.y] += 1
+			if !seen[last.y] {
+				seen[last.y] = true
+				append(work, last.y)
+			}
+		}
+	}
+	// Join a block that ends in a jump with a target nobody else reaches.
+	for b in 0..n {
+		if !seen[b] { continue }
+		insts := blocks[b].insts
+		while true {
+			last := insts[len(insts) - 1]
+			if last.op != IR_JMP { break }
+			t := last.x
+			if t == b || t == 0 || preds[t] != 1 { break }
+			remove(insts, len(insts) - 1)
+			for i in blocks[t].insts { append(insts, i) }
+			blocks[t].insts = []
+			seen[t] = false
+			changed = true
+		}
+	}
+	reorder := false
+	for b in 0..n {
+		if !seen[b] || blocks[b].cold { reorder = true }
+	}
+	if reorder {
+		to := make([]int, n)
+		order := make([]IrBlock, 0)
+		moved := false
+		for cold in [false, true] {
+			for b, blk in blocks {
+				if !seen[b] || blk.cold != cold { continue }
+				to[b] = len(order)
+				if to[b] != b { moved = true }
+				append(order, blk)
+			}
+		}
+		if moved || len(order) != n {
+			for blk in order {
+				last := op_last(blk)
+				if last.op == IR_JMP {
+					last.x = to[last.x]
+				} else if last.op == IR_BR {
+					last.x = to[last.x]
+					last.y = to[last.y]
+				}
+			}
+			f.blocks = order
+		}
+	}
+	return changed
+}

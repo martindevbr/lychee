@@ -1,0 +1,149 @@
+// Part of std/crypto: X25519.
+
+fn __x_car(o []int) {
+	for i in 0..16 {
+		o[i] += 65536
+		c := o[i] >> 16
+		if i < 15 { o[i + 1] += c - 1 } else { o[0] += 38 * (c - 1) }
+		o[i] -= c << 16
+	}
+}
+
+// Swaps p and q when b is 1, without a branch on b.
+fn __x_sel(p []int, q []int, b int) {
+	c := 0 - b
+	for i in 0..16 {
+		t := c & (p[i] ^ q[i])
+		p[i] = p[i] ^ t
+		q[i] = q[i] ^ t
+	}
+}
+
+fn __x_add(o []int, a []int, b []int) {
+	for i in 0..16 { o[i] = a[i] + b[i] }
+}
+
+fn __x_sub(o []int, a []int, b []int) {
+	for i in 0..16 { o[i] = a[i] - b[i] }
+}
+
+// o = a * b; t is room for 31 words. o may be a or b. The lists have fixed lengths, so
+// the words are read and written through their addresses.
+fn __x_mul(o []int, a []int, b []int, t []int) {
+	tp := __buf(__addr(t))
+	ap := __buf(__addr(a))
+	bp := __buf(__addr(b))
+	__fill(tp, 248, 0)
+	for i in 0..16 {
+		ai := __ld(ap + i * 8)
+		q := tp + i * 8
+		for j in 0..16 { __st(q + j * 8, __ld(q + j * 8) + ai * __ld(bp + j * 8)) }
+	}
+	op := __buf(__addr(o))
+	for i in 0..15 { __st(op + i * 8, __ld(tp + i * 8) + 38 * __ld(tp + i * 8 + 128)) }
+	__st(op + 120, __ld(tp + 120))
+	__x_car(o)
+	__x_car(o)
+}
+
+fn __x_pack(n []int) []byte {
+	t := n[..]
+	m := make([]int, 16)
+	__x_car(t)
+	__x_car(t)
+	__x_car(t)
+	for j in 0..2 {
+		m[0] = t[0] - 0xffed
+		for i in 1..15 {
+			m[i] = t[i] - 0xffff - ((m[i - 1] >> 16) & 1)
+			m[i - 1] = m[i - 1] & 0xffff
+		}
+		m[15] = t[15] - 0x7fff - ((m[14] >> 16) & 1)
+		b := (m[15] >> 16) & 1
+		m[14] = m[14] & 0xffff
+		__x_sel(t, m, 1 - b)
+	}
+	o := make([]byte, 32)
+	for i in 0..16 {
+		o[2 * i] = byte(t[i] & 255)
+		o[2 * i + 1] = byte((t[i] >> 8) & 255)
+	}
+	return o
+}
+
+// The shared value of a 32-byte scalar and a 32-byte u-coordinate.
+fn x25519(scalar []byte, point []byte) []byte {
+	z := scalar[..32]
+	z[31] = byte((z[31] & 127) | 64)
+	z[0] = byte(z[0] & 248)
+	u := point[..32]
+	u[31] = byte(u[31] & 127)
+	out := make([]byte, 32)
+	__x25519(__cr_p(out), __cr_p(z), __cr_p(u))
+	__fill(__cr_p(z), 32, 0)
+	return out
+}
+
+// Writes the scalar at z times the point at u to out, 32 bytes each. Machine code; neither
+// form has a branch or an address that depends on the scalar.
+fn __x25519(out int, z int, u int) {
+	x := make([]int, 16)
+	for i in 0..16 { x[i] = __ldb(u + 2 * i) + (__ldb(u + 2 * i + 1) << 8) }
+	a := make([]int, 16)
+	b := x[..]
+	c := make([]int, 16)
+	d := make([]int, 16)
+	e := make([]int, 16)
+	f := make([]int, 16)
+	t := make([]int, 31)
+	k := make([]int, 16)
+	k[0] = 0xDB41
+	k[1] = 1
+	a[0] = 1
+	d[0] = 1
+	i := 254
+	while i >= 0 {
+		r := (__ldb(z + (i >> 3)) >> (i & 7)) & 1
+		__x_sel(a, b, r)
+		__x_sel(c, d, r)
+		__x_add(e, a, c)
+		__x_sub(a, a, c)
+		__x_add(c, b, d)
+		__x_sub(b, b, d)
+		__x_mul(d, e, e, t)
+		__x_mul(f, a, a, t)
+		__x_mul(a, c, a, t)
+		__x_mul(c, b, e, t)
+		__x_add(e, a, c)
+		__x_sub(a, a, c)
+		__x_mul(b, a, a, t)
+		__x_sub(c, d, f)
+		__x_mul(a, c, k, t)
+		__x_add(a, a, d)
+		__x_mul(c, c, a, t)
+		__x_mul(a, d, f, t)
+		__x_mul(d, b, x, t)
+		__x_mul(b, e, e, t)
+		__x_sel(a, b, r)
+		__x_sel(c, d, r)
+		i -= 1
+	}
+	// a / c, the inverse being c to the power p - 2.
+	inv := c[..]
+	j := 253
+	while j >= 0 {
+		__x_mul(inv, inv, inv, t)
+		if j != 2 && j != 4 { __x_mul(inv, inv, c, t) }
+		j -= 1
+	}
+	__x_mul(a, a, inv, t)
+	o := __x_pack(a)
+	__copy(out, __cr_p(o), 32)
+}
+
+// The public value of a 32-byte private scalar.
+fn x25519_base(scalar []byte) []byte {
+	g := make([]byte, 32)
+	g[0] = 9
+	return x25519(scalar, g)
+}

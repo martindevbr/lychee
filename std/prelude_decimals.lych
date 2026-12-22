@@ -1,0 +1,158 @@
+// Core library: whole numbers of any length in base 10^9, for the exact text of floats.
+
+// Text and floats convert exactly: str(x) is the fewest digits that read back as x, and
+// parse_float gives the float nearest to the text. Where 64 bits are not enough both use
+// big integers: lists of base 10^9 digits, least significant first.
+
+const __BN = 1000000000
+
+fn __dec_of(n int) []int {
+	out := make([]int, 0)
+	append(out, n % __BN)
+	n = n / __BN
+	while n > 0 {
+		append(out, n % __BN)
+		n = n / __BN
+	}
+	return out
+}
+
+fn __dec_copy(a []int) []int {
+	return a[..]
+}
+
+// a = a * k, for 0 <= k <= 10^9.
+fn __dec_mul(a []int, k int) {
+	carry := 0
+	for i in 0..len(a) {
+		t := a[i] * k + carry
+		a[i] = t % __BN
+		carry = t / __BN
+	}
+	while carry > 0 {
+		append(a, carry % __BN)
+		carry = carry / __BN
+	}
+}
+
+fn __dec_mul_pow2(a []int, e int) {
+	while e >= 29 {
+		__dec_mul(a, 536870912)
+		e -= 29
+	}
+	if e > 0 { __dec_mul(a, 1 << e) }
+}
+
+fn __dec_mul_pow5(a []int, e int) {
+	while e >= 12 {
+		__dec_mul(a, 244140625)
+		e -= 12
+	}
+	k := 1
+	for i in 0..e { k = k * 5 }
+	if k > 1 { __dec_mul(a, k) }
+}
+
+fn __dec_mul_pow10(a []int, e int) {
+	while e >= 9 {
+		__dec_mul(a, __BN)
+		e -= 9
+	}
+	k := 1
+	for i in 0..e { k = k * 10 }
+	if k > 1 { __dec_mul(a, k) }
+}
+
+fn __dec_top(a []int) int {
+	n := len(a)
+	while n > 0 && a[n - 1] == 0 { n -= 1 }
+	return n
+}
+
+fn __dec_cmp(a []int, b []int) int {
+	na := __dec_top(a)
+	nb := __dec_top(b)
+	if na != nb {
+		if na < nb { return -1 }
+		return 1
+	}
+	i := na - 1
+	while i >= 0 {
+		if a[i] != b[i] {
+			if a[i] < b[i] { return -1 }
+			return 1
+		}
+		i -= 1
+	}
+	return 0
+}
+
+// The sign of a + b - c.
+fn __dec_cmp_sum(a []int, b []int, c []int) int {
+	n := max(max(len(a), len(b)), len(c))
+	res := 0
+	carry := 0
+	for i in 0..n {
+		t := carry
+		if i < len(a) { t += a[i] }
+		if i < len(b) { t += b[i] }
+		carry = 0
+		if t >= __BN {
+			t -= __BN
+			carry = 1
+		}
+		ci := 0
+		if i < len(c) { ci = c[i] }
+		if t < ci { res = -1 }
+		if t > ci { res = 1 }
+	}
+	if carry > 0 { return 1 }
+	return res
+}
+
+fn __dec_add(a []int, b []int) []int {
+	out := make([]int, 0)
+	carry := 0
+	i := 0
+	while i < len(a) || i < len(b) || carry > 0 {
+		t := carry
+		if i < len(a) { t += a[i] }
+		if i < len(b) { t += b[i] }
+		append(out, t % __BN)
+		carry = t / __BN
+		i += 1
+	}
+	return out
+}
+
+// a = a - b, for a >= b.
+fn __dec_sub(a []int, b []int) {
+	borrow := 0
+	for i in 0..len(a) {
+		t := a[i] - borrow
+		if i < len(b) { t -= b[i] }
+		borrow = 0
+		if t < 0 {
+			t += __BN
+			borrow = 1
+		}
+		a[i] = t
+	}
+}
+
+// Appends the decimal digits of a, without leading zeros ("0" for zero).
+fn __dec_text(a []int, out []byte) {
+	n := __dec_top(a)
+	if n == 0 {
+		append(out, '0')
+		return
+	}
+	__pushs(out, __itoa(a[n - 1]))
+	i := n - 2
+	while i >= 0 {
+		s := __itoa(a[i])
+		for z in len(s)..9 { append(out, '0') }
+		__pushs(out, s)
+		i -= 1
+	}
+}

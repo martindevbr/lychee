@@ -1,0 +1,527 @@
+// Part of std/tls13: the handshake of the server, and session tickets.
+
+// ---- the handshake ----
+
+struct TlsServer {
+	// The block of the connection.
+	t int
+	// 0 waits for the ClientHello, 1 for the second one, 2 for the client's Finished, 3 done.
+	step int
+	// Handshake bytes that are not a whole message yet, and the transcript so far.
+	hs []byte
+	tr []byte
+	// The secret of the client's handshake keys, the one of its data, and the master secret.
+	client []byte
+	data []byte
+	master []byte
+	site int
+	// Whether the client can use tickets, and whether this session comes from one.
+	tickets bool
+	resumed bool
+	result int
+}
+
+// What a ClientHello says.
+struct TlsHello {
+	// Alert that answers a bad one, or 0.
+	bad int
+	sid []byte
+	suite int
+	tls13 bool
+	// X25519: in the groups, and the key.
+	group bool
+	groups bool
+	shares bool
+	key []byte
+	sigs []int
+	host str
+	alpn bool
+	http11 bool
+	early bool
+	// Pre-shared keys: modes seen, the mode with a key exchange, the identities, and where the
+	// binders start.
+	modes bool
+	dhe bool
+	psk bool
+	ids [][]byte
+	binders [][]byte
+	cut int
+}
+
+// Finds a vector with a length of w bytes at at, ending at end at most: [first, end], or []
+// when it does not fit.
+fn __ts_vec(m []byte, at int, end int, w int) []int {
+	if at + w > end { return [] }
+	n := 0
+	for i in 0..w { n = n * 256 + m[at + i] }
+	if at + w + n > end { return [] }
+	return [at + w, at + w + n]
+}
+
+fn __ts_bad(h TlsHello, alert int) TlsHello {
+	h.bad = alert
+	return h
+}
+
+fn __ts_hello(m []byte) TlsHello {
+	h := TlsHello{sid: make([]byte, 0), key: make([]byte, 0), sigs: make([]int, 0), ids: make([][]byte, 0), binders: make([][]byte, 0)}
+	n := len(m)
+	sid := __ts_vec(m, 38, n, 1)
+	if len(sid) == 0 || sid[1] - sid[0] > 32 { return __ts_bad(h, 50) }
+	h.sid = m[sid[0]..sid[1]]
+	suites := __ts_vec(m, sid[1], n, 2)
+	if len(suites) == 0 { return __ts_bad(h, 50) }
+	ns := suites[1] - suites[0]
+	if ns < 2 || ns % 2 != 0 { return __ts_bad(h, 50) }
+	aes := false
+	any_aes := false
+	chacha := false
+	chacha_first := false
+	for i in 0..ns / 2 {
+		s := __u16(m, suites[0] + i * 2)
+		if s == 0x1301 { aes = true }
+		if s == 0x1301 || s == 0x1302 { any_aes = true }
+		if s == 0x1303 {
+			chacha = true
+			if !any_aes { chacha_first = true }
+		}
+	}
+	comp := __ts_vec(m, suites[1], n, 1)
+	if len(comp) == 0 || comp[0] == comp[1] { return __ts_bad(h, 50) }
+	// Without extensions it is a client of long ago.
+	if comp[1] == n { return __ts_bad(h, 70) }
+	exts := __ts_vec(m, comp[1], n, 2)
+	if len(exts) == 0 || exts[1] != n { return __ts_bad(h, 50) }
+	at := exts[0]
+	seen := make(map[int]bool)
+	while at < n {
+		// The pre-shared keys must come last.
+		if h.psk { return __ts_bad(h, 47) }
+		x := __ts_vec(m, at + 2, n, 2)
+		if len(x) == 0 { return __ts_bad(h, 50) }
+		kind := __u16(m, at)
+		a := x[0]
+		e := x[1]
+		at = e
+		if has(seen, kind) { return __ts_bad(h, 47) }
+		seen[kind] = true
+		if kind == 0 {
+			list := __ts_vec(m, a, e, 2)
+			if len(list) == 0 || list[1] != e || list[0] == e { return __ts_bad(h, 50) }
+			name := __ts_vec(m, list[0] + 1, e, 2)
+			if len(name) == 0 || name[0] == name[1] { return __ts_bad(h, 50) }
+			if m[list[0]] == 0 && name[1] - name[0] < 256 { h.host = str(m[name[0]..name[1]]) }
+		} else if kind == 10 || kind == 13 {
+			list := __ts_vec(m, a, e, 2)
+			if len(list) == 0 || list[1] != e || (e - list[0]) % 2 != 0 || list[0] == e { return __ts_bad(h, 50) }
+			for i in 0..(e - list[0]) / 2 {
+				v := __u16(m, list[0] + i * 2)
+				if kind == 13 {
+					if v == 0x0403 || v == 0x0503 { append(h.sigs, v) }
+				} else if v == 0x001d {
+					h.group = true
+				}
+			}
+			if kind == 10 { h.groups = true }
+		} else if kind == 16 {
+			list := __ts_vec(m, a, e, 2)
+			if len(list) == 0 || list[1] != e || list[0] == e { return __ts_bad(h, 50) }
+			h.alpn = true
+			p := list[0]
+			while p < e {
+				name := __ts_vec(m, p, e, 1)
+				if len(name) == 0 || name[0] == name[1] { return __ts_bad(h, 50) }
+				p = name[1]
+				if p - name[0] == 8 && str(m[name[0]..p]) == "http/1.1" { h.http11 = true }
+			}
+		} else if kind == 41 {
+			h.psk = true
+			ids := __ts_vec(m, a, e, 2)
+			if len(ids) == 0 { return __ts_bad(h, 50) }
+			p := ids[0]
+			count := 0
+			while p < ids[1] {
+				id := __ts_vec(m, p, ids[1], 2)
+				if len(id) == 0 || id[0] == id[1] || id[1] + 4 > ids[1] { return __ts_bad(h, 50) }
+				// A ticket of this server is looked for among the first few.
+				count += 1
+				if count <= 4 { append(h.ids, m[id[0]..id[1]]) }
+				p = id[1] + 4
+			}
+			h.cut = ids[1]
+			list := __ts_vec(m, ids[1], e, 2)
+			if len(list) == 0 || list[1] != e { return __ts_bad(h, 50) }
+			p = list[0]
+			while p < e {
+				b := __ts_vec(m, p, e, 1)
+				if len(b) == 0 || b[1] - b[0] < 32 { return __ts_bad(h, 50) }
+				count -= 1
+				if len(h.binders) < 4 { append(h.binders, m[b[0]..b[1]]) }
+				p = b[1]
+			}
+			if len(h.ids) == 0 || count != 0 { return __ts_bad(h, 47) }
+		} else if kind == 42 {
+			h.early = true
+		} else if kind == 43 {
+			list := __ts_vec(m, a, e, 1)
+			if len(list) == 0 || list[1] != e || (e - list[0]) % 2 != 0 || list[0] == e { return __ts_bad(h, 50) }
+			for i in 0..(e - list[0]) / 2 {
+				if __u16(m, list[0] + i * 2) == 0x0304 { h.tls13 = true }
+			}
+		} else if kind == 45 {
+			list := __ts_vec(m, a, e, 1)
+			if len(list) == 0 || list[1] != e || list[0] == e { return __ts_bad(h, 50) }
+			h.modes = true
+			for i in list[0]..e {
+				if m[i] == 1 { h.dhe = true }
+			}
+		} else if kind == 51 {
+			list := __ts_vec(m, a, e, 2)
+			if len(list) == 0 || list[1] != e { return __ts_bad(h, 50) }
+			h.shares = true
+			p := list[0]
+			while p < e {
+				k := __ts_vec(m, p + 2, e, 2)
+				if len(k) == 0 || k[0] == k[1] { return __ts_bad(h, 50) }
+				if __u16(m, p) == 0x001d {
+					if k[1] - k[0] != 32 || len(h.key) > 0 { return __ts_bad(h, 47) }
+					h.key = m[k[0]..k[1]]
+				}
+				p = k[1]
+			}
+		}
+	}
+	if !h.tls13 { return __ts_bad(h, 70) }
+	if comp[1] - comp[0] != 1 || m[comp[0]] != 0 { return __ts_bad(h, 47) }
+	if !aes && !chacha { return __ts_bad(h, 40) }
+	// ChaCha20 for clients that prefer it, and without AES instructions, where it is faster.
+	h.suite = 0x1301
+	if !aes || (chacha && (chacha_first || __cpu() & 1 == 0)) { h.suite = 0x1303 }
+	if !h.groups || !h.shares || (h.psk && !h.modes) { return __ts_bad(h, 109) }
+	if !h.psk && !has(seen, 13) { return __ts_bad(h, 109) }
+	if !h.group { return __ts_bad(h, 40) }
+	if h.alpn && !h.http11 { return __ts_bad(h, 120) }
+	return h
+}
+
+// Runs the handshake over the input that is here: 1 when it is done, -2 when more input is
+// needed, 0 when the client went away, -1 when it failed. What it has to say waits in the
+// output. An error in this code fails the connection, not the program.
+fn __ts_handshake(s TlsServer) int {
+	s.result = -1
+	e := __try(__ts_steps, s)
+	if e != "" {
+		__eprint("https: error in a handshake: ${e}")
+		return __ts_fail(s.t, 80)
+	}
+	return s.result
+}
+
+fn __ts_steps(s TlsServer) int {
+	t := s.t
+	while s.step < 3 {
+		if len(s.hs) >= 4 {
+			n := (s.hs[1] << 16) | (s.hs[2] << 8) | s.hs[3]
+			want := 1
+			if s.step == 2 { want = 20 }
+			if s.hs[0] != want { return __ts_fail(t, 10) }
+			if n > 65536 || (s.step == 2 && n != 32) { return __ts_fail(t, 50) }
+			// Keys change after each message of the client, so nothing may follow it.
+			if len(s.hs) > 4 + n { return __ts_fail(t, 10) }
+			if len(s.hs) == 4 + n {
+				msg := s.hs
+				s.hs = make([]byte, 0)
+				if s.step == 2 { __ts_finish(s, msg) } else { __ts_answer(s, msg) }
+				if __ld(t) == 3 { return -1 }
+				continue
+			}
+		}
+		if s.step > 0 && len(s.hs) == 0 { __st(t + 952, 1) } else { __st(t + 952, 0) }
+		kind := __ts_next(t)
+		if kind < 0 {
+			s.result = kind
+			return 0
+		}
+		n := __ld(t + 872)
+		__st(t + 872, 0)
+		if kind == 21 {
+			// The client refuses the certificate, or gives up.
+			__st(t, 3)
+			__st(t + 24, 1)
+			s.result = 0
+			return 0
+		}
+		if kind != 22 || n == 0 { return __ts_fail(t, 10) }
+		__pushs(s.hs, __as_str(__ts_bytes(__ld(t + 864), n)))
+	}
+	s.result = 1
+	return 0
+}
+
+fn __ts_message(kind int, body []byte) []byte {
+	m := make([]byte, 0)
+	append(m, byte(kind))
+	__tls_put(m, len(body), 3)
+	__pushs(m, __as_str(body))
+	return m
+}
+
+// Queues a handshake message in the clear, and the change_cipher_spec that middleboxes expect
+// after the first one when the client sent a session id.
+fn __ts_clear(s TlsServer, msg []byte, ccs bool) {
+	var o []byte = [22, 3, 3]
+	__tls_put(o, len(msg), 2)
+	__pushs(o, __as_str(msg))
+	if ccs {
+		__tls_put(o, 0x140303, 3)
+		__tls_put(o, 0x000101, 3)
+	}
+	__ts_queue(s.t, __buf(__addr(o)), len(o))
+}
+
+// Queues handshake messages encrypted, in as many records as they need.
+fn __ts_sealed(s TlsServer, msgs []byte) {
+	o := make([]byte, min(len(msgs), 16384) + 22)
+	at := 0
+	while at < len(msgs) {
+		n := min(len(msgs) - at, 16384)
+		k := __ts_seal(s.t, __buf(__addr(o)), 22, __buf(__addr(msgs)) + at, n)
+		__ts_queue(s.t, __buf(__addr(o)), k)
+		at += n
+	}
+}
+
+// A ServerHello, or a HelloRetryRequest when key is empty. psk is the number of the accepted
+// ticket, or -1.
+fn __ts_server_hello(h TlsHello, random []byte, key []byte, psk int) []byte {
+	var b []byte = [3, 3]
+	__pushs(b, __as_str(random))
+	append(b, byte(len(h.sid)))
+	__pushs(b, __as_str(h.sid))
+	__tls_put(b, h.suite, 2)
+	append(b, 0)
+	ext := make([]byte, 0)
+	for v in [43, 2, 0x0304, 51] { __tls_put(ext, v, 2) }
+	if len(key) == 0 {
+		__tls_put(ext, 2, 2)
+		__tls_put(ext, 0x001d, 2)
+	} else {
+		for v in [36, 0x001d, 32] { __tls_put(ext, v, 2) }
+		__pushs(ext, __as_str(key))
+	}
+	if psk >= 0 {
+		for v in [41, 2, psk] { __tls_put(ext, v, 2) }
+	}
+	__tls_put(b, len(ext), 2)
+	__pushs(b, __as_str(ext))
+	return __ts_message(2, b)
+}
+
+// Answers a ClientHello: with everything up to the server's Finished, or with a
+// HelloRetryRequest.
+fn __ts_answer(s TlsServer, msg []byte) {
+	t := s.t
+	h := __ts_hello(msg)
+	if h.bad != 0 {
+		__ts_fail(t, h.bad)
+		return
+	}
+	// After a HelloRetryRequest: no early data, a key, and the same cipher.
+	if s.step == 1 && (h.early || len(h.key) == 0 || h.suite != __ld(t + 8)) {
+		__ts_fail(t, 47)
+		return
+	}
+	__st(t + 8, h.suite)
+	// Data for a session of another server, or of this one before a restart. It is dropped.
+	if h.early { __st(t + 920, 65536) }
+	if len(h.key) == 0 {
+		s.step = 1
+		// In the transcript the first hello is replaced by its hash.
+		var first []byte = [254, 0, 0, 32]
+		s.tr = __cr_cat(first, sha256(msg))
+		retry := __ts_server_hello(h, hex_decode("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c") or [], [], -1)
+		__pushs(s.tr, __as_str(retry))
+		__ts_clear(s, retry, len(h.sid) > 0)
+		return
+	}
+	named := [false]
+	s.site = __ts_pick(h.host, named)
+	if s.site == 0 {
+		__ts_fail(t, 80)
+		return
+	}
+	cert := __ld(s.site + 8)
+	s.tickets = h.dhe
+	zero := make([]byte, 32)
+	empty := sha256([])
+	// A ticket of an earlier session, whose binder proves that the client knows its secret.
+	psk := -1
+	early := hkdf_extract(zero, zero)
+	if h.psk && h.dhe {
+		for i, id in h.ids {
+			secret := __ts_ticket_open(id, s.site)
+			if len(secret) == 0 { continue }
+			es := hkdf_extract(zero, secret)
+			key := __tls_label(__tls_label(es, "res binder", empty, 32), "finished", [], 32)
+			want := hmac_sha256(key, sha256(__cr_cat(s.tr, msg[..h.cut])))
+			if !__cr_same(want, h.binders[i]) {
+				__ts_fail(t, 51)
+				return
+			}
+			psk = i
+			early = es
+			s.resumed = true
+			break
+		}
+	}
+	sig := 0x0403
+	if __ld(cert) == 1 { sig = 0x0503 }
+	if psk < 0 && !contains(h.sigs, sig) {
+		__ts_fail(t, 40)
+		return
+	}
+	priv := random_bytes(32)
+	shared := x25519(priv, h.key)
+	if __cr_same(shared, zero) {
+		__ts_fail(t, 47)
+		return
+	}
+	hello := __ts_server_hello(h, random_bytes(32), x25519_base(priv), psk)
+	__fill(__buf(__addr(priv)), 32, 0)
+	__pushs(s.tr, __as_str(msg))
+	__pushs(s.tr, __as_str(hello))
+	__ts_clear(s, hello, s.step == 0 && len(h.sid) > 0)
+	hsec := hkdf_extract(__tls_label(early, "derived", empty, 32), shared)
+	th := sha256(s.tr)
+	s.client = __tls_label(hsec, "c hs traffic", th, 32)
+	ss := __tls_label(hsec, "s hs traffic", th, 32)
+	__ts_keys(t, __TS_W, ss)
+	__ts_keys(t, __TS_R, s.client)
+	ext := make([]byte, 0)
+	if named[0] { __tls_put(ext, 0, 4) }
+	if h.alpn {
+		for v in [16, 11, 9] { __tls_put(ext, v, 2) }
+		append(ext, 8)
+		__pushs(ext, "http/1.1")
+	}
+	ee := make([]byte, 0)
+	__tls_put(ee, len(ext), 2)
+	__pushs(ee, __as_str(ext))
+	flight := __ts_message(8, ee)
+	if psk < 0 {
+		__pushs(flight, __as_str(__ts_bytes(__ld(cert + 8), __ld(cert + 16))))
+		content := make([]byte, 64, 32)
+		__pushs(content, "TLS 1.3, server CertificateVerify")
+		append(content, 0)
+		__pushs(content, __as_str(sha256(__cr_cat(s.tr, flight))))
+		var signed []byte = []
+		if sig == 0x0403 {
+			signed = ecdsa_sign("P-256", __ts_bytes(cert + 32, 32), sha256(content)) or []
+		} else {
+			signed = ecdsa_sign("P-384", __ts_bytes(cert + 32, 48), sha384(content)) or []
+		}
+		cv := make([]byte, 0)
+		__tls_put(cv, sig, 2)
+		__tls_put(cv, len(signed), 2)
+		__pushs(cv, __as_str(signed))
+		__pushs(flight, __as_str(__ts_message(15, cv)))
+	}
+	fin := hmac_sha256(__tls_label(ss, "finished", [], 32), sha256(__cr_cat(s.tr, flight)))
+	__pushs(flight, __as_str(__ts_message(20, fin)))
+	__pushs(s.tr, __as_str(flight))
+	__ts_sealed(s, flight)
+	s.master = hkdf_extract(__tls_label(hsec, "derived", empty, 32), zero)
+	th = sha256(s.tr)
+	s.data = __tls_label(s.master, "c ap traffic", th, 32)
+	__ts_keys(t, __TS_W, __tls_label(s.master, "s ap traffic", th, 32))
+	s.step = 2
+}
+
+// Checks the client's Finished; the connection is then open.
+fn __ts_finish(s TlsServer, msg []byte) {
+	t := s.t
+	if !__cr_same(msg[4..], hmac_sha256(__tls_label(s.client, "finished", [], 32), sha256(s.tr))) {
+		__ts_fail(t, 51)
+		return
+	}
+	__ts_keys(t, __TS_R, s.data)
+	if s.tickets {
+		__pushs(s.tr, __as_str(msg))
+		__ts_ticket_new(s)
+	}
+	s.step = 3
+	s.tr = make([]byte, 0)
+	s.client = make([]byte, 0)
+	s.data = make([]byte, 0)
+	s.master = make([]byte, 0)
+	__st(t + 920, 0)
+	__st(t + 928, 0)
+	__st(t + 952, 0)
+	__st(t, 1)
+}
+
+// ---- session tickets ----
+// A ticket is the secret of a session, sealed with a key that only this process has, so the
+// server keeps nothing per client. A ticket key in shared memory: +0 the key before it, +8
+// when it was made, +16 the 32 bytes. Each seals for 12 hours and opens for 12 more; older ones
+// are erased.
+
+const __TS_TICKET = 43200
+
+fn __ts_ticket_key(now int) int {
+	slot := __proc_block() + 2224
+	k := __ld(slot)
+	if k != 0 && now - __ld(k + 8) < __TS_TICKET { return k }
+	n := __salloc(48)
+	__st(n, k)
+	__st(n + 8, now)
+	key := random_bytes(32)
+	__copy(n + 16, __buf(__addr(key)), 32)
+	if __cas(slot, k, n) != k {
+		__sfree(n)
+		return __ld(slot)
+	}
+	if k != 0 && __ld(k) != 0 { __fill(__ld(k) + 16, 32, 0) }
+	return n
+}
+
+fn __ts_ticket_new(s TlsServer) {
+	now := unix_time()
+	key := __ts_ticket_key(now)
+	res := __tls_label(s.master, "res master", sha256(s.tr), 32)
+	plain := __tls_label(res, "resumption", [0], 32)
+	__tls_put(plain, now, 8)
+	__tls_put(plain, s.site, 8)
+	nonce := random_bytes(12)
+	ticket := __cr_cat(nonce, chacha20_poly1305_seal(__ts_bytes(key + 16, 32), nonce, [], plain))
+	b := make([]byte, 0)
+	__tls_put(b, __TS_TICKET, 4)
+	__pushs(b, __as_str(random_bytes(4)))
+	append(b, 1)
+	append(b, 0)
+	__tls_put(b, len(ticket), 2)
+	__pushs(b, __as_str(ticket))
+	__tls_put(b, 0, 2)
+	__ts_sealed(s, __ts_message(4, b))
+}
+
+// The secret in a ticket of this site, or [].
+fn __ts_ticket_open(id []byte, site int) []byte {
+	if len(id) != 76 { return [] }
+	now := unix_time()
+	key := __ld(__proc_block() + 2224)
+	for i in 0..2 {
+		if key == 0 { break }
+		if now - __ld(key + 8) < 2 * __TS_TICKET {
+			plain := chacha20_poly1305_open(__ts_bytes(key + 16, 32), id[..12], [], id[12..]) or []
+			if len(plain) == 48 {
+				p := __buf(__addr(plain))
+				age := now - __cr_be64(p + 32)
+				if age < 0 || age > __TS_TICKET || __cr_be64(p + 40) != site { return [] }
+				return plain[..32]
+			}
+		}
+		key = __ld(key)
+	}
+	return []
+}

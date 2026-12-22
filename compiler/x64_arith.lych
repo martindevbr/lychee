@@ -1,0 +1,276 @@
+// Machine code of arithmetic: checked, integer, division, floats.
+
+import "ir.lych"
+import "opt_fold.lych"
+import "opt_reuse.lych"
+import "regalloc.lych"
+import "x64_asm.lych"
+import "x64_inst.lych"
+import "x64_operands.lych"
+
+// The opcode of `op d, s`.
+fn xm_alu_op(op int) int {
+	if op == IB_ADD { return 0x01 }
+	if op == IB_OR { return 0x09 }
+	if op == IB_AND { return 0x21 }
+	if op == IB_SUB { return 0x29 }
+	return 0x31
+}
+
+// The extension digit of `op d, imm`.
+fn xm_alu_ext(op int) int {
+	if op == IB_ADD { return 0 }
+	if op == IB_OR { return 1 }
+	if op == IB_AND { return 4 }
+	if op == IB_SUB { return 5 }
+	return 6
+}
+
+fn xe_imul_i(e XmEmit, d int, s int, c int) {
+	if xm_small(c) {
+		xm_rr(e.a, 1, 0x6B, d, s)
+		xm_b(e.a, c)
+	} else {
+		xm_rr(e.a, 1, 0x69, d, s)
+		xm_d32(e.a, c)
+	}
+}
+
+// True for a constant that `add`, `sub` and the like take as an immediate.
+fn xm_imm(v int) bool {
+	return !ir_is_reg(v) && op_fits32(v) && v != -2147483648
+}
+
+// `+ - *` that stop the program when the signed result does not fit. The result is computed
+// with instructions that set the overflow flag (no `lea`, no `neg`), then `jo`.
+fn xe_checked(e XmEmit, op int, place int, d int, x int, y int) {
+	a := e.a
+	commutes := op != IB_SUB
+	if commutes && !ir_is_reg(x) {
+		t := x
+		x = y
+		y = t
+	}
+	ra := xe_src(e, x, XM_S0)
+	rd := xe_dreg(e, d, XM_S0)
+	// The register the result is computed in, then moved to rd after the jump.
+	w := rd
+	if xm_imm(y) {
+		if op == IB_MUL {
+			xe_imul_i(e, rd, ra, y)
+		} else {
+			xm_mov(a, rd, ra)
+			xm_alu_i(a, xm_alu_ext(op), rd, y)
+		}
+	} else {
+		rb := xe_src(e, y, XM_S1)
+		if rd == rb && rd != ra {
+			if op == IB_MUL {
+				xm_rr(a, 1, 0x0FAF, rd, ra)
+			} else if commutes {
+				xm_rr(a, 1, 0x03, rd, ra)
+			} else {
+				// d = a - d: work in the scratch register.
+				w = XM_S0
+				xm_mov(a, XM_S0, ra)
+				xm_alu(a, 0x29, XM_S0, rb)
+			}
+		} else {
+			xm_mov(a, rd, ra)
+			if op == IB_MUL { xm_rr(a, 1, 0x0FAF, rd, rb) } else { xm_alu(a, xm_alu_op(op), rd, rb) }
+		}
+	}
+	xe_jo(e, place)
+	xm_mov(a, rd, w)
+	xe_fin(e, d, rd)
+}
+
+fn xe_bin(e XmEmit, i IrInst) {
+	a := e.a
+	op := i.sub
+	d := i.d
+	plain := op
+	checked := op_checked(i)
+	if checked { plain = ir_unchecked(op) }
+	if m := e.pending {
+		// `d = a op [memory]`
+		e.pending = none
+		x := i.a
+		if i.b != ir_reg(m.d) { x = i.b }
+		rd := xe_reg_of(e, ir_reg(d))
+		xe_mem(e, m)
+		xm_mov(a, rd, xe_reg_of(e, x))
+		xe_rm(e, 1, xm_alu_op(plain) + 2, rd)
+		if checked { xe_jo(e, i.x) }
+		return
+	}
+	if checked {
+		xe_checked(e, plain, i.x, d, i.a, i.b)
+	} else if op <= IB_XOR {
+		xe_arith(e, op, d, i.a, i.b)
+	} else if op == IB_SHL || op == IB_SAR || op == IB_SHR {
+		ext := 7
+		if op == IB_SHL { ext = 4 }
+		if op == IB_SHR { ext = 5 }
+		if !ir_is_reg(i.b) {
+			ra := xe_src(e, i.a, XM_S0)
+			rd := xe_dreg(e, d, XM_S0)
+			xm_mov(a, rd, ra)
+			xm_shift_i(a, ext, rd, i.b & 63)
+			xe_fin(e, d, rd)
+		} else {
+			// The count goes in cl. Work in a scratch register, since the result may live in rcx.
+			xe_into(e, XM_S0, i.a)
+			xe_into(e, RA_RCX, i.b)
+			xm_rr(a, 1, 0xD3, ext, XM_S0)
+			xe_fin(e, d, XM_S0)
+		}
+	} else if op == IB_SET {
+		xe_cmp(e, i.a, i.b)
+		rd := xe_dreg(e, d, XM_S0)
+		xm_rr8(a, 0x0F90 | xm_cc(i.x), 0, rd)
+		xm_rr8(a, 0x0FB6, rd, rd)
+		xe_fin(e, d, rd)
+	} else if op == IB_DIV || op == IB_REM || op == IB_MULH {
+		xe_divide(e, op, d, i.a, i.b)
+	} else if op == IB_ROL32 {
+		// 32-bit forms of rol, which also clear the upper half.
+		if !ir_is_reg(i.b) {
+			ra := xe_src(e, i.a, XM_S0)
+			rd := xe_dreg(e, d, XM_S0)
+			xm_rr(a, 0, 0x8B, rd, ra)
+			if i.b & 31 != 0 {
+				xm_rr(a, 0, 0xC1, 0, rd)
+				xm_b(a, i.b & 31)
+			}
+			xe_fin(e, d, rd)
+		} else {
+			xe_into(e, XM_S0, i.a)
+			xe_into(e, RA_RCX, i.b)
+			xm_rr(a, 0, 0x8B, XM_S0, XM_S0)
+			xm_rr(a, 0, 0xD3, 0, XM_S0)
+			xe_fin(e, d, XM_S0)
+		}
+	} else if op == IB_FSET {
+		xe_float_set(e, i)
+	} else {
+		xe_float(e, op, d, i.a, i.b)
+	}
+}
+
+// Plain + - * & | ^.
+fn xe_arith(e XmEmit, op int, d int, x int, y int) {
+	a := e.a
+	commutes := op != IB_SUB
+	if commutes && !ir_is_reg(x) {
+		t := x
+		x = y
+		y = t
+	}
+	ra := xe_src(e, x, XM_S0)
+	rd := xe_dreg(e, d, XM_S0)
+	if xm_imm(y) {
+		if op == IB_ADD || op == IB_SUB {
+			c := y
+			if op == IB_SUB { c = -c }
+			if rd == ra { xm_add_i(a, rd, c) } else { xm_rm(a, 1, 0x8D, rd, ra, -1, 1, c) }
+		} else if op == IB_MUL {
+			xe_imul_i(e, rd, ra, y)
+		} else {
+			xm_mov(a, rd, ra)
+			xm_alu_i(a, xm_alu_ext(op), rd, y)
+		}
+	} else {
+		rb := xe_src(e, y, XM_S1)
+		if op == IB_ADD && rd != ra && rd != rb {
+			xm_rm(a, 1, 0x8D, rd, ra, rb, 1, 0)
+		} else if op == IB_SUB && rd == rb && rd != ra {
+			// d = a - d
+			xm_rr(a, 1, 0xF7, 3, rd)
+			xm_alu(a, 0x01, rd, ra)
+		} else {
+			from := rb
+			if rd == rb && commutes { from = ra } else { xm_mov(a, rd, ra) }
+			if op == IB_MUL { xm_rr(a, 1, 0x0FAF, rd, from) } else { xm_alu(a, xm_alu_op(op), rd, from) }
+		}
+	}
+	xe_fin(e, d, rd)
+}
+
+fn xe_divide(e XmEmit, op int, d int, x int, y int) {
+	a := e.a
+	// rdx:rax is fixed. Keep the second operand away from both.
+	xe_where(e, y)
+	rb := e.val
+	if e.kind != XS_REG || rb == RA_RAX || rb == RA_RDX {
+		xe_fetch(e, XM_S1, e.kind, e.val)
+		rb = XM_S1
+	}
+	xe_into(e, RA_RAX, x)
+	if op == IB_MULH {
+		xm_rr(a, 1, 0xF7, 5, rb)
+	} else {
+		// When both operands fit in 32 bits and are not negative, a 32-bit unsigned divide
+		// gives the same result and is several times faster.
+		slow := xm_label(a)
+		done := xm_label(a)
+		xm_mov(a, XM_S0, RA_RAX)
+		xm_alu(a, 0x09, XM_S0, rb)
+		xm_shift_i(a, 5, XM_S0, 32)
+		xm_jcc(a, CC_NE, slow)
+		xm_rr(a, 0, 0x31, RA_RDX, RA_RDX)
+		xm_rr(a, 0, 0xF7, 6, rb)
+		xm_bind(a, done)
+		append(e.stubs, XmStub{kind: XT_DIVIDE, entry: slow, back: done, reg: rb})
+	}
+	if op == IB_DIV { xe_fin(e, d, RA_RAX) } else { xe_fin(e, d, RA_RDX) }
+}
+
+fn xe_float(e XmEmit, op int, d int, x int, y int) {
+	a := e.a
+	xa := xe_src_x(e, x, 0)
+	xb := xe_src_x(e, y, 1)
+	xd := xe_dreg_x(e, d)
+	code := 0x5E
+	if op == IB_FADD { code = 0x58 }
+	if op == IB_FSUB { code = 0x5C }
+	if op == IB_FMUL { code = 0x59 }
+	if xd == xb && xd != xa {
+		if op == IB_FADD || op == IB_FMUL {
+			xm_sse(a, 0xF2, code, xd, xa)
+		} else {
+			xm_movaps(a, 0, xa)
+			xm_sse(a, 0xF2, code, 0, xb)
+			xm_movaps(a, xd, 0)
+		}
+	} else {
+		xm_movaps(a, xd, xa)
+		xm_sse(a, 0xF2, code, xd, xb)
+	}
+	xe_fin_x(e, d, xd)
+}
+
+// Comparisons are false when either side is NaN, except `!=`.
+fn xe_float_set(e XmEmit, i IrInst) {
+	a := e.a
+	x := xe_src_x(e, i.a, 0)
+	y := xe_src_x(e, i.b, 1)
+	rd := xe_dreg(e, i.d, XM_S0)
+	cc := i.x
+	if cc == CC_LT || cc == CC_LE { xm_sse(a, 0x66, 0x2E, y, x) } else { xm_sse(a, 0x66, 0x2E, x, y) }
+	set := 0x0F93
+	if cc == CC_LT || cc == CC_GT { set = 0x0F97 }
+	if cc == CC_EQ { set = 0x0F94 }
+	if cc == CC_NE { set = 0x0F95 }
+	xm_rr8(a, set, 0, XM_S0)
+	// Equal and ordered, or different or unordered.
+	if cc == CC_EQ {
+		xm_rr8(a, 0x0F9B, 0, XM_S1)
+		xm_rr8(a, 0x20, XM_S1, XM_S0)
+	} else if cc == CC_NE {
+		xm_rr8(a, 0x0F9A, 0, XM_S1)
+		xm_rr8(a, 0x08, XM_S1, XM_S0)
+	}
+	xm_rr8(a, 0x0FB6, rd, XM_S0)
+	xe_fin(e, i.d, rd)
+}

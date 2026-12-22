@@ -1,0 +1,166 @@
+// Part of std/http: https for http_serve, and the redirect to it.
+
+// Makes the servers started after it speak https: http_serve and web_serve, with everything
+// they do. cert is a PEM file with the certificate and the ones that signed it (fullchain.pem),
+// key the private key, P-256 or P-384. TLS 1.3 only. A second call adds the certificate of
+// another site, chosen by the name that the client asks for. The files are looked at every few
+// seconds, and a renewed certificate is used without a restart.
+fn http_tls(cert str, key str) ! {
+	__ts_site(cert, key) catch e { fail "http_tls: ${e}" }
+	h := HttpTls{op: __ts_op, hs: __ts_handshake}
+	p := __proc_block()
+	__st(p + 2232, __ld(__addr(h)))
+	__st(p + 2240, __ld(__addr(h) + 8))
+}
+
+// Also listens on this port, with plain http, and sends every request to the https address of
+// the next server that starts: http_to_https(80) before http_serve(443, ...).
+fn http_to_https(port int) {
+	__st(__proc_block() + 2248, port)
+}
+
+// The two ways into std/tls13. They are reached only through the process block, where http_tls
+// puts them (+2232 and +2240), so that a server without https does not carry the TLS code.
+struct HttpTls {
+	op fn(int, int, int, int, int) int
+	hs fn(TlsServer) int
+}
+
+fn __http_no_op(op int, t int, fd int, p int, n int) int { return -1 }
+fn __http_no_hs(s TlsServer) int { return -1 }
+
+fn __http_ways() HttpTls {
+	h := HttpTls{op: __http_no_op, hs: __http_no_hs}
+	p := __proc_block()
+	if __ld(p + 2232) != 0 {
+		__st(__addr(h), __ld(p + 2232))
+		__st(__addr(h) + 8, __ld(p + 2240))
+	}
+	return h
+}
+
+// An operation of __ts_op.
+fn __http_tls(op int, t int, fd int, p int, n int) int {
+	h := __http_ways()
+	return h.op(op, t, fd, p, n)
+}
+
+// Receives from the socket. A blocking worker shows the connection in its slot while it waits
+// between two requests or for the rest of an upload, so that the end of the program can close it.
+fn __http_sock(cn HttpServerConn, p int, n int) int {
+	if cn.slot == 0 || !cn.idle { return __os_recv_nb(cn.fd, p, n) }
+	__st(cn.slot, cn.fd)
+	k := __os_recv_nb(cn.fd, p, n)
+	if __cas(cn.slot, cn.fd, 0) != cn.fd {
+		// The watcher has closed this connection: wait until it is done.
+		while __ld(cn.slot) != -2 { __pause() }
+		__st(cn.slot, 0)
+		cn.fd = -1
+		return 0
+	}
+	return k
+}
+
+// Receives up to n bytes of requests to p, decrypted: their count, 0 when the client has ended,
+// -1 on failure, -2 when none are here now, -4 when the connection has something to say and
+// then ends (cn.keep is false). dry takes only what is here already, without the socket.
+fn __http_recv(cn HttpServerConn, p int, n int, dry bool) int {
+	if s := cn.tls {
+		// What a client drops into a connection that is over is not read as TLS.
+		if cn.linger > 1 { return __http_sock(cn, p, n) }
+		turns := 0
+		while true {
+			k := -2
+			if s.step < 3 {
+				h := __http_ways()
+				k = h.hs(s)
+				// The first request has its own time.
+				if k == 1 { cn.got = 0 }
+			}
+			if s.step == 3 { k = __http_tls(1, s.t, 0, p, n) }
+			if k == -1 {
+				__http_tls(5, s.t, cn.fd, 0, 0)
+				cn.keep = false
+				cn.linger = 1
+				return -4
+			}
+			if k != -2 { return k }
+			if __http_tls(4, s.t, cn.fd, 0, 0) < 0 { return -1 }
+			// A client that sends records without data does not hold an event loop.
+			turns += 1
+			if dry || (turns > 4 && __os_events()) { return -2 }
+			q := __http_tls(2, s.t, 0, 0, 0)
+			k = __http_sock(cn, q, __ld(s.t + 840) - __ld(s.t + 856))
+			if k <= 0 { return k }
+			now := time_ms()
+			cn.last = now
+			if s.step == 0 && len(s.hs) == 0 && __ld(s.t + 856) == 0 && __ldb(q) >= 'A' && __ldb(q) <= 'Z' && k <= n {
+				// Plain http on the https port: it gets a redirect.
+				__copy(p, q, k)
+				__http_tls(6, s.t, 0, 0, 0)
+				cn.tls = none
+				__http_pace(cn, k, now)
+				return k
+			}
+			__st(s.t + 856, __ld(s.t + 856) + k)
+			__http_pace(cn, k, now)
+			if cn.linger > 0 { return -4 }
+		}
+	}
+	return __http_sock(cn, p, n)
+}
+
+// Whether input waits inside the TLS side, which the poll of the socket does not know.
+fn __http_left(cn HttpServerConn) bool {
+	if s := cn.tls {
+		if s.step < 3 || cn.linger > 0 { return false }
+		if __ld(s.t + 872) > 0 { return true }
+		n := __ld(s.t + 856) - __ld(s.t + 848)
+		if n < 5 { return false }
+		b := __ld(s.t + 832) + __ld(s.t + 848)
+		return n >= 5 + __ldb(b + 3) * 256 + __ldb(b + 4)
+	}
+	return false
+}
+
+// Sends bytes of answers, as __os_send_nb, encrypted for https.
+fn __http_put(cn HttpServerConn, p int, n int) int {
+	if s := cn.tls { return __http_tls(3, s.t, cn.fd, p, n) }
+	return __os_send_nb(cn.fd, p, n)
+}
+
+// Ends the sending side of the connection, with the last word of TLS before it.
+fn __http_bye(cn HttpServerConn) {
+	if s := cn.tls {
+		if !__os_events() { __os_sock_timeout(cn.fd, 500) }
+		__http_tls(5, s.t, cn.fd, 0, 0)
+	}
+	__os_shutdown(cn.fd)
+}
+
+// Answers a plain request with the https address of the same page. Returns false, as
+// __http_step does when the connection closes.
+fn __http_redirect_https(cn HttpServerConn, path str, query str, headers map[str]str) bool {
+	host := headers["host"] or ""
+	// Without the port: the text after the last colon, but not inside an IPv6 address.
+	end := len(host)
+	for i, c in host {
+		if c == ':' { end = i }
+		if c == ']' { end = len(host) }
+		if !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z') && !(c >= '0' && c <= '9') && c != '.' && c != '-' && c != '_' && c != ':' && c != '[' && c != ']' { return __http_refuse(cn, 400) }
+	}
+	host = host[..end]
+	if host == "" { return __http_refuse(cn, 400) }
+	to := "https://${host}"
+	if cn.to_https != 443 { to += ":${cn.to_https}" }
+	if !starts_with(path, "/") { path = "/" }
+	to += path
+	if query != "" { to += "?${query}" }
+	push(cn.out, "HTTP/1.1 308 Permanent Redirect\r\nLocation: ${__http_clean(to)}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n")
+	cn.start = 0
+	cn.end = 0
+	cn.scan = 0
+	cn.keep = false
+	cn.linger = 1
+	return false
+}

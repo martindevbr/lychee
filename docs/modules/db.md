@@ -1,0 +1,130 @@
+# std/db
+
+An embedded database: one file, crash safe, with keys and values at the bottom and tables of rows with indexes on top. It is written in Lychee like the rest of the library; there is no SQLite or other outside code.
+
+```
+db := db_open("app.db")?
+db_put(db, "greeting", "hello")?
+println(db_get(db, "greeting") or "none")
+
+id := db_insert(db, "notes", db_fields(["title", "Buy milk", "user", "ann"]))?
+db_index(db, "notes", "user")?
+for n in db_select(db, Query{table: "notes", where: "user", eq: "ann", desc: true, limit: 20}) {
+	println(n["id"] or "", n["title"] or "")
+}
+db_close(db)
+```
+
+## Opening and closing
+
+```
+db_open(path str) !Db        opens the file, creating it when missing; replays the log after a crash
+db_close(db Db)              writes everything to the main file, removes the log, closes
+```
+
+The database is the file at `path` and its log `path-wal`, created next to it. Only one program at a time can have a database open: a second `db_open` of the same file, from any program, fails until the first one closes it. Using a `Db` after `db_close` stops the program. Without `db_close` nothing committed is lost: the next `db_open` replays the log. A file that is not a database makes `db_open` fail with `db: app.db is not a database or its first page is damaged`.
+
+## Keys and values
+
+```
+db_put(db Db, key str, value str) !
+db_get(db Db, key str) ?str
+db_delete(db Db, key str) !bool                     false when the key was not there
+db_scan(db Db, from str, to str, limit int) []DbItem    from <= key < to; to "" means no end
+db_prefix(db Db, prefix str, limit int) []DbItem       keys that start with prefix
+struct DbItem { key str, value str }
+```
+
+Keys and values are any bytes. Keys are ordered by their bytes, as `<` orders strings, and scans return them in that order. `limit` 0 means no limit. A key is at most 999 bytes; a longer one makes `db_put` fail. A value can be as long as memory allows; values longer than about 1 KB are stored in pages of their own.
+
+## Transactions
+
+```
+db_begin(db Db)              starts a transaction
+db_commit(db Db) !           writes every change since db_begin, all of them or none
+db_rollback(db Db)           drops every change since the outermost db_begin
+db_transaction(db, f) !T     runs f, a fn() !T: commits when it returns, rolls back when it fails
+```
+
+`db_transaction` is the one to use when a step in between can fail. After `db_begin`, a `?` that leaves the function skips `db_commit`, and everything written from then on waits for a commit that never comes and is lost when the program ends.
+
+```
+id := db_transaction(db, () => {
+	id := db_insert(db, "boards", board)?
+	db_insert(db, "members", Member{board: id, user: owner})?
+	return id
+})?
+```
+
+`f` has to return a value, `true` when there is nothing to tell. A `db_transaction` inside another is part of it.
+
+A `Db` works only in the thread that opened it. Used in another one it stops the program (in a handler of `http_serve`, the request) with a message: each copy would have a cache of its own over the same file.
+
+Outside a transaction each change is committed on its own, which means a wait for the disk. Put many changes between `db_begin` and `db_commit` to write them in one go: that is hundreds of times faster. Transactions nest: an inner `db_commit` does nothing, the outer one writes. `db_close` drops a transaction that was never committed. When the log cannot be written, for instance because the disk is full, `db_commit` fails, the transaction is rolled back and the database keeps its state before `db_begin`. Reads inside a transaction see its own changes.
+
+## Tables
+
+A row is a `map[str]str` from field names to values, the same type `std/template` takes. Every row has an `"id"` field, a whole number given by `db_insert`.
+
+```
+db_fields(pairs []str) map[str]str                  db_fields(["title", t, "done", "0"]) builds a row
+db_insert(db Db, table str, row map[str]str) !int   the new id: 1, 2, 3... per table; also sets row["id"]
+db_row(db Db, table str, id int) ?map[str]str       the row with its "id", or none
+db_update(db Db, table str, id int, changes map[str]str) !bool   sets the given fields, keeps the others
+db_remove(db Db, table str, id int) !bool           false when there was no such row
+db_index(db Db, table str, field str) !             keeps an index on a field; builds it from the rows there
+db_select(db Db, q Query) []map[str]str             the rows that pass a query
+db_count(db Db, q Query) int                        how many rows db_select would return, without decoding them
+db_remove_rows(db Db, q Query) !int                 removes the rows of a query, returns how many
+db_json(rows []map[str]str) str                     a JSON array of objects; every value is a JSON string
+db_select_as[T](db Db, q Query) ![]T                the rows of a query as structs
+db_row_as[T](db Db, table str, id int) !?T          one row as a struct, or none
+```
+
+`db_insert` and `db_update` also take a struct whose fields are int, float, bool, byte or str, or optionals of these (`?int`): each field becomes a row field, numbers and bools as their text, and a `none` field is left out. With a struct, `db_update` writes every field that is not `none`, zero values and empty texts included: to change only some fields, pass a map of them, or read the row with `db_row_as` first. `db_select_as` and `db_row_as` read rows back by field name, numbers and bools from their text; a field the row lacks is zero, or `none` for an optional, and text that is not a number fails with the field's name. Other field types are a compile error; store a list as `json_encode(list)` in a str field.
+
+Tables need no declaration: a table exists once a row is inserted, and a query on a table without rows returns an empty list. Rows of one table may have different fields, and a missing field reads as `""`. Ids are never given twice in a table, even after a removal. An `"id"` in the row given to `db_insert` or in the changes of `db_update` is ignored. Table and field names must be non-empty, at most 200 bytes and free of zero bytes. Call `db_index` at start-up for the fields that queries test; it does nothing when the index exists.
+
+```
+struct Query {
+	table str
+	where str        the field to test; "" means every row
+	eq ?str          where equals eq
+	min ?str         where >= min
+	max ?str         where <= max
+	prefix ?str      where starts with prefix
+	order str        the field to sort by; "" means the id
+	desc bool        largest first
+	limit int        at most this many rows; 0 means all
+	offset int       skip this many rows first
+}
+```
+
+`also` adds a condition, which may have another in turn, and a row has to pass them all:
+
+```
+Query{table: "cards", where: "board", eq: id, also: Query{where: "column", eq: "todo"}}
+```
+
+An `also` uses only `where`, `eq`, `min`, `max`, `prefix` and its own `also`. The order in which the conditions are written does not matter: the query reads the rows of an `id` or of an indexed field with `eq` when there is one, and tests the others on them.
+
+Fields left out of a `Query` literal are empty, zero or `none`, so a query names only what it needs: `Query{table: "posts", desc: true, limit: 20}` is the 20 newest posts. The tests on `where` that are given must all pass. Rows come sorted by `order`, and rows with equal values in id order (reversed with `desc`).
+
+**Order of values.** A value written the way `str(n)` writes a whole number (`"42"`, `"-7"`, not `"007"` or `"4.5"`) compares as that number, and before any other text. Other text compares by its bytes. This order is used by `min`, `max` and `order`. Store numbers as `str(n)` and they sort as numbers.
+
+**Speed.** A query whose `where` is `"id"` or a field with `db_index` reads only the matching rows; other queries read the whole table. A query in id order with a `limit` stops at the limit, so `Query{table: "posts", desc: true, limit: 20}` reads 20 rows whatever the size of the table. A `prefix` made of digits and `-` cannot use an index (numbers are not stored as text there) and reads the whole table.
+
+## How it works
+
+The file is a B+tree of 4096-byte pages. A commit first appends the images of the changed pages to the log, as one record with a checksum, and waits until the log is on the disk (`FlushFileBuffers` on Windows, `fsync` on Linux). Then it writes the pages into the main file. When the log passes 4 MB the main file is synced and the log starts over. `db_open` replays every complete record of the log, so after a crash, at any moment, each transaction is either fully there or not at all; a record cut short or damaged is ignored with every record after it. A page image of the main file that a crash left half written is replaced by the log. The log and the main file carry the same number, a random one for each database that goes up each time the log starts over, so a log that a deleted or replaced file left behind is dropped and never mixed into another database. A file that is no database is refused and left as it is, with its log. `tests/tools/db_power.py` checks this by losing, at hundreds of moments of a run, any part of what was not synced yet. Up to 4095 page images (16 MB) are cached in memory and searched in place; the pages a transaction changes stay in memory until it commits.
+
+Keys of the tables live in the same tree as the keys of `db_put`, under a different first byte, so they never collide. A row is one entry; an index is one entry per row, its key built from the value and the id.
+
+## Limits
+
+- One program at a time, and one thread: there is no sharing between processes and no locking inside a program.
+- The pages a transaction changes stay in memory until the commit: a transaction of a million new short keys and values takes about 250 MB. Commit in batches of some thousands when loading a lot of data.
+- The file does not shrink. Pages freed by deletions are reused by later writes; a page that is only partly empty is not merged with its neighbors.
+- An index keeps the first 400 bytes of a text value. Queries still compare whole values, but rows whose indexed values share their first 400 bytes come out of an index in id order.
+- A page that cannot be read or does not make sense is a runtime error naming the file (`trap: db: damaged page 12 in app.db`): it stops the program, or ends one request of `http_serve`, and closes the database. Writes report their errors through `!`.
+- No SQL, no joins, one field per index, and conditions that all have to hold (`also`), not one or the other. For an OR, join two queries in code.
