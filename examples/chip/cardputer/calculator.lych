@@ -65,7 +65,7 @@ fn say(c Calc, text str, colour int, right bool) {
 	while len(c.rows) > ROWS { remove(c.rows, 0) }
 }
 
-fn show_list(c Calc) {
+fn show_list(c Calc) ! {
 	s := c.screen
 	box(s, 0, 0, WIDTH, HEIGHT, PAPER)
 	for k, r in c.rows { write(s, 1, 1 + k * 16, r.text, r.colour, 2) }
@@ -76,7 +76,7 @@ fn show_list(c Calc) {
 	shown := c.now[from..min(len(c.now), from + ACROSS - 1)]
 	write(s, 1, y + 3, shown, LINE, 2)
 	box(s, (c.at - from) * 12 - 1, y + 1, 2, 18, INK)
-	screen_show(s)
+	screen_show(s)?
 }
 
 // ---- curves ----
@@ -93,7 +93,7 @@ fn sample(d Desk, n Node, x float) float {
 	return value(d, n, "x", x, 0) catch e { return 0.0 / 0.0 }
 }
 
-fn show_plot(c Calc, v View) {
+fn show_plot(c Calc, v View) ! {
 	s := c.screen
 	ys := make([]float, 0)
 	good := make([]float, 0)
@@ -105,7 +105,7 @@ fn show_plot(c Calc, v View) {
 	box(s, 0, 0, WIDTH, HEIGHT, PAPER)
 	if len(good) == 0 {
 		write(s, 6, 50, "no value here", BAD, 2)
-		screen_show(s)
+		screen_show(s)?
 		return
 	}
 	sort(good, (a, b) => a < b)
@@ -155,7 +155,7 @@ fn show_plot(c Calc, v View) {
 	write(s, WIDTH - 6 * len(top), 2, top, INK, 1)
 	below := show(round_to(lo + space))
 	write(s, WIDTH - 6 * len(below), HEIGHT - 20, below, INK, 1)
-	screen_show(s)
+	screen_show(s)?
 }
 
 fn round_to(x float) float {
@@ -177,7 +177,7 @@ fn plot(c Calc, text str) ! {
 	// Says what is wrong with the formula, unless it only has no value in the middle.
 	value(c.desk, v.node, "x", (v.from + v.to) / 2.0 + 0.001, 0) catch e { if contains(e, "yet") || contains(e, "( )") || contains(e, "ends") { fail e } }
 	while true {
-		show_plot(c, v)
+		show_plot(c, v)?
 		k := wait_key(c)?
 		wide := v.to - v.from
 		if k == LEFT || k == ',' {
@@ -236,7 +236,7 @@ fn try_keys(c Calc) ! {
 		}
 		write(s, 2, 102, last, LINE, 2)
 		write(s, 2, 124, "${count} of 56      Enter twice to end", DIM, 1)
-		screen_show(s)
+		screen_show(s)?
 		var e ?Event = none
 		while e == none {
 			sleep(3)
@@ -339,7 +339,7 @@ fn main() ! {
 	say(c, "or:  help", DIM, false)
 	println("ready")
 	while true {
-		show_list(c)
+		show_list(c)?
 		press(c, wait_key(c)?)
 	}
 }

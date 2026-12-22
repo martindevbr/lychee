@@ -65,6 +65,13 @@ fn tg_of(mode int) PxTarget {
 	return PxTarget{name: "windows", system: "Windows", layer: ["os_windows", "os_windows_files", "os_windows_net", "os_windows_run", "os_windows_proc"], tls: "tls_windows", js: false, dlls: true, lacks: []}
 }
 
+// The file of std/ that std/bus_wires stands for: how std/bus reaches a bus there.
+fn tg_bus(t PxTarget) str {
+	if t.chip { return "bus_chip" }
+	if t.name == "linux" { return "bus_linux" }
+	return "bus_none"
+}
+
 // The functions that a function names, in calls and as values, with the places.
 struct TgUses {
 	names []str

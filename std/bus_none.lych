@@ -1,0 +1,25 @@
+// The wires of std/bus where a system has none for programs: Windows and WebAssembly. Recordings work there too.
+
+struct __Wire { none_ int }
+
+struct __Line { none_ int }
+
+fn __bus_none() str {
+	return "this system gives programs no such bus: run the program on a chip or on Linux, or against a recording (replay)"
+}
+
+fn __wire_pins(sda int, scl int, hz int) !__Wire { fail "I2C: ${__bus_none()}" }
+
+fn __wire_dev(path str) !__Wire { fail "I2C: ${__bus_none()}" }
+
+fn __wire_ask(b __Wire, addr int, data []byte, out []byte, n int) !bool { return false }
+
+fn __line_pins(sck int, mosi int, miso int, cs int, hz int) !__Line { fail "SPI: ${__bus_none()}" }
+
+fn __line_dev(path str, hz int) !__Line { fail "SPI: ${__bus_none()}" }
+
+fn __line_move(s __Line, data []byte, out []byte, both bool) ! { }
+
+fn __bus_pin_open(pin int) ! { fail "pin ${pin}: ${__bus_none()}" }
+
+fn __bus_pin_set(pin int, on bool) { }
