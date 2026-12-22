@@ -1,0 +1,36 @@
+// std/fourier: microseconds per call. fourier.py times the same with NumPy and SciPy.
+import "std/fourier"
+
+fn bench(name str, f fn() float) {
+	best := 1e18
+	for r in 0..5 {
+		t := time_ms()
+		turns := 0
+		while time_ms() - t < 60 {
+			f()
+			turns += 1
+		}
+		best = min(best, float(time_ms() - t) * 1000 / float(turns))
+	}
+	println("${pad_right(name, 34)}${pad_left(fmt(best, 1), 10)}")
+}
+
+fn noise(n int) []float {
+	return map(make([]float, n), x => random_float() - 0.5)
+}
+
+fn main() {
+	random_seed(1)
+	for n in [16, 64, 1000, 1009, 1024, 4096, 44100, 65536, 1000000, 1000003, 1048576] {
+		z := Spectrum{re: noise(n), im: noise(n)}
+		bench("fft ${n}", () => fft(z).re[0])
+		bench("rfft ${n}", () => rfft(z.re).re[0])
+	}
+	a := noise(100000)
+	for m in [9, 50, 200, 5000] {
+		b := noise(m)
+		bench("convolve 100000 with ${m}", () => convolve(a, b)[0])
+	}
+	bench("welch 100000 by 1024", () => (welch(a, 1, 1024) or Psd{}).power[0])
+	bench("lfilter 100000, order 4", () => (lfilter([1, 2, 3, 2, 1], [1, 0.1, 0.2, 0.1, 0.05], a) or [0])[0])
+}

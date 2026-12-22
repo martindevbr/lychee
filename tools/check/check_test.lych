@@ -329,10 +329,10 @@ test "the sum of a task has all that decides its result" {
 	assert key != key_of("tool 1", t, f, names)
 	make_dirs("${d}/made")
 	write_file("${d}/made/t", "program")?
-	made := made_key("tool 1", t, f, names, "${d}/made", "")?
-	assert made == made_key("tool 1", t, f, names, "${d}/made", "")? && made != made_key("tool 1", t, f, names, "${d}/made", "a word")?
+	made := made_key("tool 1", t, f, names, "${d}/made")?
+	assert made == made_key("tool 1", t, f, names, "${d}/made")?
 	write_file("${d}/made/t", "programme")?
-	assert made != made_key("tool 1", t, f, names, "${d}/made", "")?
+	assert made != made_key("tool 1", t, f, names, "${d}/made")?
 	wipe(d)
 	delete_dir(parent(d))?
 	delete_dir(parent(parent(d)))?

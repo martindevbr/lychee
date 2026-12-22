@@ -145,11 +145,14 @@ fn key_of(common str, t Task, f Files, names []str) str {
 	return sha256_hex(str(b))
 }
 
-// The sum over what `make` made: the files of a directory and what the commands printed.
-fn made_key(common str, t Task, f Files, names []str, dir str, printed str) !str {
+// The sum over what `make` made, the files of a directory, and over the files that the program
+// may read beside it.
+fn made_key(common str, t Task, f Files, names []str, dir str) !str {
 	b := make([]byte, 0)
-	push(b, "made ${key_of(common, t, f, names)}\n${sha256_hex(printed)}\n")
-	for n in list_dir(dir)? {
+	push(b, "made ${key_of(common, t, f, names)}\n")
+	made := list_dir(dir)?
+	if len(made) == 0 { fail "nothing was made" }
+	for n in made {
 		// A new program may be in the hands of a scanner for a moment.
 		data := get_file("${dir}/${n}")
 		if data == "" { fail "blocked: ${dir}/${n} cannot be read" }

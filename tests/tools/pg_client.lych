@@ -116,6 +116,19 @@ fn echo_way(url str, kind str) ! {
 	pg_close(db)
 }
 
+struct Pair {
+	mine str
+	b str
+}
+
+// The rows as maps, read as maps or as structs.
+fn pair(db Pg, mine str, structs bool) ![]map[str]str {
+	if !structs { return pg_query(db, "select $1 as mine, 'two' as b", [mine])? }
+	out := make([]map[str]str, 0)
+	for p in pg_query_as[Pair](db, "select $1 as mine, 'two' as b", [mine])? { append(out, {"mine": p.mine, "b": p.b}) }
+	return out
+}
+
 fn twice(n int, url str, limit int) {
 	for i in 0..n {
 		t0 := time_ms()
@@ -128,7 +141,7 @@ fn twice(n int, url str, limit int) {
 		said := make([]str, 0)
 		for k in 0..2 {
 			mine := "${i}.${k}"
-			rows := pg_query(db, "select $1 as mine, 'two' as b", [mine]) catch e {
+			rows := pair(db, mine, i % 2 == 1) catch e {
 				append(said, "error: ${e}")
 				continue
 			}

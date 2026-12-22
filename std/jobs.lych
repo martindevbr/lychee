@@ -1,0 +1,317 @@
+// Work for later, kept in a table of std/db until it is done. import "std/jobs"
+//
+// Every job is done at least once: when the program ends in the middle of one, however it
+// ends, the job runs again. So the work of a job must be safe to repeat, and job.id, which is
+// the same at every try, is there to recognize it.
+//
+// A Db belongs to one thread, the owner, and a job may take long. So the owner keeps the
+// queue, and each job runs on a thread of its own, without the Db:
+//
+//     fn work(job Job) !str { ... }                  on another thread; returns what it found out
+//     fn done(db Db, job Job, out str) ! { ... }     on the owner, in one transaction with the
+//                                                    end of the job
+//
+// The table "jobs": kind, data, `at` (when it is due in seconds since 1970, or "running" or
+// "failed"), `due` (the time first given), `set` (when `at` was calculated, for clocks that are
+// set back; "" for a time that the program gave), try, error. The table "jobs_times": name, slot
+// (the last time that ran), job.
+
+import "std/db"
+import "std/json"
+import "std/log"
+import "std/time"
+import "std/jobs_times"
+
+struct Job {
+	id int
+	kind str
+	// What job_add was given, as JSON: job_data[T](job)? reads it.
+	data str
+	// 1 the first time.
+	try int
+	// The time the job was meant for, seconds since 1970.
+	due int
+}
+
+struct Jobs {
+	db Db
+	work fn(Job) !str
+	done fn(Db, Job, str) !
+	// How many jobs run at once.
+	threads int
+	// After this many tries a job stays in the table as "failed".
+	tries int
+	// Seconds before the second try; each further pause is four times as long, up to a day.
+	pause int
+	// Jobs running now, and their threads by the id of the job.
+	running int
+	runners map[int]int
+	ends chan JobEnd
+	times []JobTime
+	// No job starts any more.
+	closing bool
+	// The clock at the last step, and seconds added to it, for tests.
+	seen int
+	shift int
+}
+
+// What the thread of a job sends back.
+struct JobEnd {
+	job Job
+	out str
+	error ?str
+}
+
+struct JobTask {
+	work fn(Job) !str
+	job Job
+	ends chan JobEnd
+	out str
+	error ?str
+}
+
+const __JOB_DAY = 86400
+
+// ---- adding ----
+
+// Adds a job, to run as soon as it can. `kind` names what to do and `data` is any value, which
+// job_data reads back. In a transaction of the program the job is kept or dropped with the rest.
+// On the thread of the Db. Returns the id of the job.
+fn job_add[T](db Db, kind str, data T) !int {
+	now := unix_time()
+	return __job_put(db, kind, json_encode(data), now, now)
+}
+
+// Adds a job that is due at a time, in seconds since 1970.
+fn job_add_at[T](db Db, kind str, data T, at int) !int {
+	return __job_put(db, kind, json_encode(data), at, -1)
+}
+
+fn __job_put(db Db, kind str, data str, at int, now int) !int {
+	set := ""
+	if now >= 0 { set = str(now) }
+	return db_insert(db, "jobs", {"kind": kind, "data": data, "at": str(at), "due": str(at), "set": set, "try": "0", "error": ""})
+}
+
+// The data of a job as the type it was added with.
+fn job_data[T](job Job) !T {
+	return json_decode[T](job.data)
+}
+
+// Puts a job that failed for good back into the queue, with all its tries. False when there is
+// no such job. The failed ones: db_select(db, Query{table: "jobs", where: "at", eq: "failed"}).
+fn job_again(db Db, id int) !bool {
+	row := db_row(db, "jobs", id) or make(map[str]str)
+	if (row["at"] or "") != "failed" { return false }
+	now := str(unix_time())
+	return db_update(db, "jobs", id, {"at": now, "set": now, "try": "0"})
+}
+
+// ---- running ----
+
+// The queue of a database. `work` does a job on a thread of its own, without the Db; what it
+// returns goes to `done`, on this thread, in one transaction with the end of the job. When one
+// of them fails, the job is tried again later. Make one Jobs for a Db. Jobs that were running
+// when the program last ended count as failed once.
+fn jobs_new(db Db, work fn(Job) !str, done fn(Db, Job, str) !) !Jobs {
+	j := Jobs{db: db, work: work, done: done, threads: 1, tries: 8, pause: 10, ends: make(chan JobEnd), times: make([]JobTime, 0), runners: make(map[int]int)}
+	db_index(db, "jobs", "at")?
+	db_index(db, "jobs_times", "name")?
+	for row in db_select(db, Query{table: "jobs", where: "at", eq: "running"}) {
+		__job_failed(j, __job_of(row), "the program ended during the job")?
+	}
+	__jobs_clock(j)?
+	j.seen = __jobs_now(j)
+	return j
+}
+
+fn __jobs_now(j Jobs) int {
+	return unix_time() + j.shift
+}
+
+fn __job_int(row map[str]str, name str) int {
+	return parse_int(row[name] or "0") or 0
+}
+
+fn __job_of(row map[str]str) Job {
+	return Job{id: __job_int(row, "id"), kind: row["kind"] or "", data: row["data"] or "", try: __job_int(row, "try"), due: __job_int(row, "due")}
+}
+
+// Ends the jobs that are over and starts those that are due. Returns how many milliseconds to
+// wait at most before the next call. jobs_run and jobs_serve call it; call it yourself in a loop
+// of your own. Once the program is asked to stop, no job starts.
+fn jobs_step(j Jobs) !int {
+	while __job_wait(j, 0)? { }
+	now := __jobs_now(j)
+	// A clock set back by more than an adjustment.
+	if now < j.seen - 5 { __jobs_clock(j)? }
+	j.seen = now
+	if j.closing || stopping() { return 1000 }
+	__jobs_times_step(j, now)?
+	while j.running < j.threads {
+		at := __jobs_first(j)
+		if at < 0 || at > now { break }
+		__job_start(j)?
+	}
+	// Due times are whole seconds, and a clock may be set at any moment.
+	return 1000 - __os_unix_ms() % 1000
+}
+
+// The entries of the index on `at` that are numbers, in order: the start of their keys.
+fn __jobs_key() str {
+	return "ijobs\x00at\x00\x01"
+}
+
+// When the first waiting job is due, or -1.
+fn __jobs_first(j Jobs) int {
+	first := __db_range(j.db, __jobs_key(), __db_after(__jobs_key()), false, 1)
+	if len(first) == 0 { return -1 }
+	return max(__db_unbe64(first[0].key, len(__jobs_key())) ^ (1 << 63), 0)
+}
+
+fn __job_start(j Jobs) ! {
+	first := __db_range(j.db, __jobs_key(), __db_after(__jobs_key()), false, 1)[0]
+	id := __db_unbe64(first.key, len(first.key) - 8)
+	row := db_row(j.db, "jobs", id) or make(map[str]str)
+	job := __job_of(row)
+	job.try += 1
+	// On the disk before the work begins: a job that ends the program is not tried for ever.
+	db_update(j.db, "jobs", id, {"at": "running", "try": str(job.try)})?
+	j.running += 1
+	j.runners[id] = spawn(__job_thread, JobTask{work: j.work, job: job, ends: j.ends, out: ""})
+}
+
+fn __job_call(t JobTask) int {
+	call := t.work
+	t.out = call(t.job) catch e {
+		t.error = e
+		return 0
+	}
+	return 0
+}
+
+// The thread of a job. A runtime error in the work is a failure like others.
+fn __job_thread(t JobTask) {
+	log_id("job-${t.job.id}")
+	broken := __try(__job_call, t)
+	if broken != "" { t.error = trim(broken) }
+	send(t.ends, JobEnd{job: t.job, out: t.out, error: t.error})
+}
+
+struct JobDone {
+	j Jobs
+	end JobEnd
+	error str
+}
+
+fn __job_finish(d JobDone) int {
+	db := d.j.db
+	job := d.end.job
+	call := d.j.done
+	db_transaction(db, () => {
+		call(db, job, d.end.out)?
+		db_remove(db, "jobs", job.id)?
+		return true
+	}) catch e {
+		d.error = e
+		return 0
+	}
+	return 0
+}
+
+// Takes the end of one job that comes within `ms` milliseconds. False when none did.
+fn __job_wait(j Jobs, ms int) !bool {
+	end := recv(j.ends, ms) catch e { return false }
+	__job_over(j, end)?
+	return true
+}
+
+fn __job_over(j Jobs, end JobEnd) ! {
+	j.running -= 1
+	wait(j.runners[end.job.id])
+	delete(j.runners, end.job.id)
+	if e := end.error {
+		__job_failed(j, end.job, e)?
+		return
+	}
+	d := JobDone{j: j, end: end}
+	// The lines of `done` show the job, as those of `work` do.
+	request := __log_req
+	__log_req = "job-${end.job.id}"
+	broken := __try(__job_finish, d)
+	__log_req = request
+	if broken != "" {
+		// The transaction was still open.
+		if j.db.depth > 0 { db_rollback(j.db) }
+		d.error = trim(broken)
+	}
+	if d.error != "" { __job_failed(j, end.job, d.error)? }
+}
+
+// Seconds between try n and the next.
+fn __job_pause(j Jobs, n int) int {
+	p := max(j.pause, 0)
+	for i in 1..n { p = min(p * 4, __JOB_DAY) }
+	return min(p, __JOB_DAY)
+}
+
+fn __job_failed(j Jobs, job Job, why str) ! {
+	now := __jobs_now(j)
+	request := __log_req
+	__log_req = "job-${job.id}"
+	if job.try >= j.tries {
+		db_update(j.db, "jobs", job.id, {"at": "failed", "error": why})?
+		log_error("job failed for good", {"kind": job.kind, "try": str(job.try), "error": why})
+	} else {
+		at := now + __job_pause(j, job.try)
+		db_update(j.db, "jobs", job.id, {"at": str(at), "set": str(now), "error": why})?
+		log_warn("job failed", {"kind": job.kind, "try": str(job.try), "again_in": "${at - now} s", "error": why})
+	}
+	__log_req = request
+}
+
+// After the clock was set back: a job that waits for a pause, not for a time that the program
+// gave, would wait longer by as much.
+fn __jobs_clock(j Jobs) ! {
+	now := __jobs_now(j)
+	for row in db_select(j.db, Query{table: "jobs", where: "at", min: str(now + 1), max: str(1 << 62)}) {
+		set := __job_int(row, "set")
+		if set > now {
+			at := now + max(__job_int(row, "at") - set, 0)
+			db_update(j.db, "jobs", __job_int(row, "id"), {"at": str(at), "set": str(now)})?
+		}
+	}
+}
+
+// Runs jobs until the program is asked to stop (stopping()) and the jobs in progress have ended:
+// for a program that does nothing else on this thread.
+fn jobs_run(j Jobs) ! {
+	while true {
+		wait := jobs_step(j)?
+		if j.running == 0 && stopping() { return }
+		__job_wait(j, min(wait, 200))?
+	}
+}
+
+// Runs jobs, and `on(db, m)` for each message m of the channel, until the channel is closed and
+// the jobs in progress have ended. This is how other threads, such as the handlers of
+// http_serve, use the Db and add jobs: they send a message to the thread that called this. An
+// error of `on` goes to the log.
+fn jobs_serve[M](j Jobs, inbox chan M, on fn(Db, M) !) ! {
+	j.closing = false
+	while true {
+		wait := jobs_step(j)?
+		if j.closing {
+			if j.running == 0 { return }
+			__job_wait(j, wait)?
+			continue
+		}
+		if select(inbox, j.ends, wait) == 0 {
+			m := recv(inbox) catch e {
+				j.closing = true
+				continue
+			}
+			on(j.db, m) catch e { log_error("message failed", e) }
+		}
+	}
+}

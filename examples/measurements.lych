@@ -1,0 +1,142 @@
+// A report about measurements in a CSV file whose first line names the columns:
+//   lychee run examples/measurements.lych examples/measurements.csv machine
+// Every column of numbers gets its mean with a 95% interval, its spread and a histogram; then
+// come the pairs of columns that go together, and what differs between the groups of the
+// column named last, which may be left out. Empty cells count as missing.
+
+import "std/csv"
+import "std/fs"
+import "std/stats"
+
+// One column: a number or none for each row.
+struct Column {
+	name str
+	cells []?float
+}
+
+fn numbers(c Column) []float {
+	out := make([]float, 0)
+	for x in c.cells {
+		if v := x { append(out, v) }
+	}
+	return out
+}
+
+// The columns that hold only numbers and empty cells.
+fn columns(rows [][]str) []Column {
+	out := make([]Column, 0)
+	for j, name in rows[0] {
+		c := Column{name: name}
+		words := 0
+		for r in rows[1..] {
+			cell := trim(r[j])
+			var x ?float = none
+			if cell != "" {
+				x = parse_float(cell) catch e {
+					words += 1
+					0.0
+				}
+			}
+			append(c.cells, x)
+		}
+		if words == 0 && len(numbers(c)) >= 3 { append(out, c) }
+	}
+	return out
+}
+
+fn p_text(p float) str {
+	if p < 0.0001 { return "p < 0.0001" }
+	return "p = ${fmt(p, 4)}"
+}
+
+fn describe_column(c Column, out []str) ! {
+	xs := numbers(c)
+	s := describe(xs)?
+	ci := mean_ci(xs, 0.95)?
+	append(out, "${c.name}: ${s.n} values, ${len(c.cells) - s.n} missing")
+	append(out, "  mean ${fmt(s.mean, 3)} (95% between ${fmt(ci.low, 3)} and ${fmt(ci.high, 3)}), deviation ${fmt(s.stdev, 3)}")
+	append(out, "  from ${fmt(s.min, 3)} to ${fmt(s.max, 3)}, median ${fmt(s.median, 3)}, half of them between ${fmt(s.p25, 3)} and ${fmt(s.p75, 3)}")
+	far := 3 * s.stdev
+	odd := filter(xs, x => abs(x - s.mean) > far)
+	if len(odd) > 0 { append(out, "  look at: ${join(map(odd, x => fmt(x, 3)), ", ")}, more than 3 deviations from the mean") }
+	h := histogram(xs, 8)?
+	top := max_of(h.counts)
+	for i, n in h.counts { append(out, "  ${pad_left(fmt(h.edges[i], 2), 9)} ${pad_left(str(n), 4)}  ${repeat("#", (n * 40 + top - 1) / top)}") }
+}
+
+// The rows where both columns have a number.
+fn compare(a Column, b Column, out []str) ! {
+	xs := make([]float, 0)
+	ys := make([]float, 0)
+	for i, cell in a.cells {
+		if x := cell {
+			if y := b.cells[i] {
+				append(xs, x)
+				append(ys, y)
+			}
+		}
+	}
+	if len(xs) < 3 { return }
+	fit := linregress(xs, ys)?
+	if fit.pvalue > 0.01 { return }
+	append(out, "${b.name} = ${fmt(fit.intercept, 3)} + ${fmt(fit.slope, 4)} * ${a.name}    slope +- ${fmt(fit.stderr, 4)}, correlation ${fmt(fit.rvalue, 2)}, ${p_text(fit.pvalue)}")
+}
+
+fn report(text str, by str) !str {
+	rows := filter(csv_parse(text)?, r => r != [""])
+	if len(rows) < 4 { fail "the file needs a line of names and at least 3 lines of data" }
+	for i, r in rows {
+		if len(r) != len(rows[0]) { fail "row ${i + 1} has ${len(r)} cells and the first one ${len(rows[0])}" }
+	}
+	cols := columns(rows)
+	out := make([]str, 0)
+	for c in cols { describe_column(c, out)? }
+	for i, a in cols {
+		for b in cols[i + 1..] { compare(a, b, out) catch e { append(out, "${a.name} and ${b.name}: ${e}") } }
+	}
+	if by == "" { return join(out, "\n") }
+	at := -1
+	for j, name in rows[0] {
+		if name == by { at = j }
+	}
+	if at < 0 { fail "no column ${by}; there are ${join(rows[0], ", ")}" }
+	groups := make(map[str]bool)
+	for r in rows[1..] { groups[r[at]] = true }
+	names := keys(groups)
+	sort_strs(names)
+	for c in cols {
+		if c.name == by { continue }
+		parts := map(names, n => numbers(Column{name: n, cells: filter_rows(c.cells, rows, at, n)}))
+		for i in 1..len(names) {
+			t := ttest_ind(parts[0], parts[i], false) catch e { continue }
+			word := "no clear difference"
+			if t.pvalue < 0.01 { word = "different" }
+			append(out, "${c.name} of ${by} ${names[0]} and ${names[i]}: ${fmt(mean(parts[0])?, 3)} and ${fmt(mean(parts[i])?, 3)}, ${word}, ${p_text(t.pvalue)}")
+		}
+	}
+	return join(out, "\n")
+}
+
+fn filter_rows(cells []?float, rows [][]str, at int, name str) []?float {
+	out := make([]?float, 0)
+	for i, x in cells {
+		if rows[i + 1][at] == name { append(out, x) }
+	}
+	return out
+}
+
+fn main() ! {
+	a := args()
+	if len(a) == 0 { fail "usage: measurements FILE.csv [COLUMN OF THE GROUPS]" }
+	by := ""
+	if len(a) > 1 { by = a[1] }
+	println(report(read_file(a[0])?, by)?)
+}
+
+test "report" {
+	text := report("kind,size,note\na,1,x\na,2,y\nb,4.5,z\nb,,x\na,1.5,x\nb,5,\nb,4.8,\n", "kind")?
+	assert contains(text, "size: 6 values, 1 missing") && contains(text, "median 3.250")
+	assert contains(text, "size of kind a and b: 1.500 and 4.767, different, p = 0.0022")
+	assert !contains(text, "note:")
+	assert error_of(report("a\n1\n2\n3\n", "b")) == "no column b; there are a"
+}

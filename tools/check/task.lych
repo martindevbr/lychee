@@ -112,7 +112,7 @@ fn next_stage(d Side, l Live) !bool {
 			source := read_file("${l.place}/${t.file}") or ""
 			chance := any(t.unless, x => find(l.printed, x) >= 0 || find(source, x) >= 0)
 			made := "${l.tmp}/made"
-			l.made = made_key(d.common, t, f, filter(r.keyed, n => !has(covered, n)), made, l.printed)?
+			l.made = made_key(d.common, t, f, filter(r.keyed, n => !has(covered, n)), made)?
 			if chance {
 				// The network, the clock or chance have a part in the result: it runs.
 				l.made = ""

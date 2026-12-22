@@ -1,0 +1,155 @@
+// Part of std/stats: random numbers of the distributions. They come from random_float, so
+// random_seed(n) repeats them too.
+
+// A number above 0 and below 1.
+fn __st_open() float {
+	u := random_float()
+	while u == 0.0 { u = random_float() }
+	return u
+}
+
+fn __st_draw_normal() float {
+	return __st_normal_ppf(__st_open())
+}
+
+// One random number of the distribution.
+fn draw(d Dist) float {
+	if d.name == "norm" { return d.a + d.b * __st_draw_normal() }
+	if d.name == "gamma" { return d.b * __st_draw_gamma(d.a) }
+	if d.name == "t" { return __st_draw_normal() * sqrt(d.a / 2.0 / __st_draw_gamma(d.a / 2.0)) }
+	if d.name == "f" { return __st_draw_gamma(d.a / 2.0) / d.a / (__st_draw_gamma(d.b / 2.0) / d.b) }
+	if d.name == "beta" {
+		// By the logarithms, since both numbers may be too small for a float.
+		x := __st_draw_gamma_ln(d.a)
+		y := __st_draw_gamma_ln(d.b)
+		return 1.0 / (1.0 + exp(y - x))
+	}
+	if d.name == "poisson" {
+		if d.a < 10.0 { return __st_draw_poisson_low(d.a) }
+		return __st_draw_poisson(d)
+	}
+	p := min(d.b, 1.0 - d.b)
+	k := 0.0
+	if d.a * p < 10.0 { k = __st_draw_binom_low(d.a, p) } else { k = __st_draw_binom(Dist{name: "binom", a: d.a, b: p}) }
+	if p < d.b { return d.a - k }
+	return k
+}
+
+// n random numbers of the distribution: norm_dist(0, 1)?.rvs(1000).
+fn rvs(d Dist, n int) []float {
+	out := make([]float, n)
+	for i in 0..n { out[i] = draw(d) }
+	return out
+}
+
+// The gamma distribution with scale 1 (Marsaglia and Tsang).
+fn __st_draw_gamma(a float) float {
+	if a == 1.0 { return -ln(__st_open()) }
+	if a < 1.0 { return exp(__st_draw_gamma_ln(a)) }
+	d := a - 1.0 / 3.0
+	c := 1.0 / sqrt(9.0 * d)
+	while true {
+		x := __st_draw_normal()
+		v := 1.0 + c * x
+		if v <= 0.0 { continue }
+		v = v * v * v
+		u := __st_open()
+		if u < 1.0 - 0.0331 * x * x * x * x { return d * v }
+		if ln(u) < 0.5 * x * x + d * (1.0 - v + ln(v)) { return d * v }
+	}
+	return 0.0
+}
+
+fn __st_draw_gamma_ln(a float) float {
+	if a >= 1.0 { return ln(__st_draw_gamma(a)) }
+	return ln(__st_draw_gamma(a + 1.0)) + ln(__st_open()) / a
+}
+
+// The counts one after the other, until their probabilities add up to a random number.
+fn __st_draw_poisson_low(mu float) float {
+	while true {
+		u := random_float()
+		p := exp(-mu)
+		for k in 0..200 {
+			if u < p { return float(k) }
+			u -= p
+			p *= mu / float(k + 1)
+		}
+	}
+	return 0.0
+}
+
+fn __st_draw_binom_low(n float, p float) float {
+	if p == 0.0 { return 0.0 }
+	first := exp(n * __sf_log1p(-p))
+	odds := p / (1.0 - p)
+	while true {
+		u := random_float()
+		r := first
+		for i in 0..200 {
+			k := float(i)
+			if k > n { break }
+			if u < r { return k }
+			u -= r
+			r *= (n - k) / (k + 1.0) * odds
+		}
+	}
+	return 0.0
+}
+
+// Hörmann's transformed rejection, PTRS, for a mean of 10 or more.
+fn __st_draw_poisson(d Dist) float {
+	mu := d.a
+	b := 0.931 + 2.53 * sqrt(mu)
+	a := -0.059 + 0.02483 * b
+	inv := 1.1239 + 1.1328 / (b - 3.4)
+	while true {
+		u := random_float() - 0.5
+		v := __st_open()
+		s := 0.5 - abs(u)
+		if s < 1e-9 { continue }
+		k := float(floor((2.0 * a / s + b) * u + mu + 0.43))
+		if s >= 0.07 && v <= 0.9277 - 3.6224 / (b - 2.0) { return k }
+		if k < 0.0 || (s < 0.013 && v > s) { continue }
+		if v * inv / (a / (s * s) + b) <= __st_count_pdf(d, k) { return k }
+	}
+	return 0.0
+}
+
+// The same for the binomial distribution, BTRS, for p up to 0.5 and n p of 10 or more.
+fn __st_draw_binom(d Dist) float {
+	n := d.a
+	p := d.b
+	sd := sqrt(n * p * (1.0 - p))
+	b := 1.15 + 2.53 * sd
+	a := -0.0873 + 0.0248 * b + 0.01 * p
+	alpha := (2.83 + 5.1 / b) * sd
+	mode := float(floor((n + 1.0) * p))
+	odds := p / (1.0 - p)
+	while true {
+		u := random_float() - 0.5
+		v := __st_open()
+		s := 0.5 - abs(u)
+		if s < 1e-9 { continue }
+		k := float(floor((2.0 * a / s + b) * u + n * p + 0.5))
+		if s >= 0.07 && v <= 0.92 - 4.2 / b { return k }
+		if k < 0.0 || k > n { continue }
+		// The probability of k over that of the most likely count: near it a short product.
+		rate := 1.0
+		if abs(k - mode) > 30.0 {
+			rate = __st_count_pdf(d, k) / __st_count_pdf(d, mode)
+		} else {
+			i := min(k, mode)
+			top := max(k, mode)
+			over := 1.0
+			while i < top {
+				rate *= (n - i) * odds
+				over *= i + 1.0
+				i += 1.0
+			}
+			if k > mode { rate /= over } else { rate = over / rate }
+		}
+		if v * alpha / (a / (s * s) + b) <= rate { return k }
+	}
+	return 0.0
+}

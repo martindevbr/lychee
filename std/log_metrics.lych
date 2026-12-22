@@ -1,0 +1,254 @@
+// Part of std/log: counters and times, given out as text for Prometheus.
+//
+// Threads share nothing, so the numbers are in shared memory, which every thread adds to with
+// one atomic instruction: a table of 1024 lists, whose address is at +2416 of the process
+// block, and after the lists the number of series and how many times one was refused. An entry is never changed but for its
+// numbers, and never removed, so a reader needs no lock and a thread
+// remembers where the entries are that it has used:
+//   +0 next entry, +8 hash, +16 the sum: of what was counted, or of milliseconds, +24 to +112
+//   how many times fell under each limit of __log_limit (12, the last without one),
+//   +120 1 for a time, +128 length of the name, +136 length of the text, +144 the text: the
+//   name and then the labels as Prometheus writes them.
+// In a browser each thread has a memory of its own, and numbers of its own.
+
+import "std/json"
+
+const __LOG_LISTS = 1024
+// Labels with text from outside could make a series for every visitor. Past this many, new ones
+// are only counted, as log_refused_total.
+const __LOG_SERIES = 10000
+
+// The entries that this thread has used, by the name and labels as they were given.
+global __log_known ?map[str]int
+
+// Adds n to a counter: log_count("orders_total", {"pay": "card"}, 1). The labels, a map or a
+// struct, tell apart the series of a counter; "" for none. The name gets "_total" at its end
+// when it lacks it.
+fn log_count[T](name str, labels T, n int) {
+	if n < 0 { __trap("log_count: a counter only grows, and ${n} is negative", "std/log") }
+	e := __log_entry("c", name, json_encode(labels))
+	if e != 0 { __xadd(e + 16, n) }
+}
+
+// Notes how long something took that began at `start`, a value of time_ms():
+// log_time("report_seconds", {"kind": "pdf"}, t0). The name gets "_seconds" at its end when it
+// lacks it.
+fn log_time[T](name str, labels T, start int) {
+	ms := max(time_ms() - start, 0)
+	e := __log_entry("t", name, json_encode(labels))
+	if e == 0 { return }
+	k := 0
+	while k < 11 && ms > __log_limit(k) { k += 1 }
+	__xadd(e + 24 + k * 8, 1)
+	__xadd(e + 16, ms)
+}
+
+// The limits of times, in milliseconds: those that the clients of Prometheus use.
+fn __log_limit(k int) int {
+	x := 1
+	for i in 0..k / 3 { x *= 10 }
+	if k % 3 == 0 { return x * 5 }
+	if k % 3 == 1 { return x * 10 }
+	return x * 25
+}
+
+// A name with only the characters that Prometheus takes.
+fn __log_name(out []byte, name str, colon bool) {
+	if name == "" || is_digit(name[0]) { append(out, '_') }
+	for c in name {
+		if is_letter(c) || is_digit(c) || (colon && c == ':') { append(out, c) } else { append(out, '_') }
+	}
+}
+
+fn __log_table() int {
+	slot := __proc_block() + 2416
+	if __ld(slot) == 0 {
+		t := __salloc((__LOG_LISTS + 2) * 8)
+		if __cas(slot, 0, t) != 0 { __sfree(t) }
+	}
+	return __ld(slot)
+}
+
+// The entry of a series, made when it is new; 0 when there are too many. `labels` is JSON.
+fn __log_entry(kind str, name str, labels str) int {
+	given := "${kind}${name}\n${labels}"
+	known := __log_known or make(map[str]int)
+	if has(known, given) { return known[given] }
+	text := make([]byte, 0)
+	suffix := "_total"
+	if kind == "t" { suffix = "_seconds" }
+	__log_name(text, name, true)
+	if !ends_with(name, suffix) { push(text, suffix) }
+	size := len(text)
+	// Two names can become one, and `le` belongs to the limits of a time.
+	pairs := make(map[str]str)
+	for k, v in __log_pairs(labels) {
+		b := make([]byte, 0)
+		__log_name(b, k, false)
+		label := str(b)
+		if label == "le" { label = "le_" }
+		pairs[label] = v
+	}
+	names := keys(pairs)
+	sort_strs(names)
+	for i, k in names {
+		if i > 0 { append(text, ',') }
+		push(text, "${k}=\"")
+		__log_label(text, pairs[k])
+		append(text, '"')
+	}
+	e := __log_find(text, size, kind)
+	if e != 0 {
+		known[given] = e
+		__log_known = known
+	}
+	return e
+}
+
+// The fields of a JSON object as texts. A label has one value, so one that is a list or an
+// object is its JSON.
+fn __log_pairs(s str) map[str]str {
+	out := make(map[str]str)
+	if s == "\"\"" { return out }
+	if s[0] != '{' { __trap("log_count and log_time take a map, a struct or \"\" as labels", "std/log") }
+	r := JsonReader{text: s, at: 1}
+	if __json_empty(r, '}') { return out }
+	while true {
+		__json_key(r) catch e { break }
+		k := __json_key_text(r)
+		if __json_peek(r) == '"' {
+			out[k] = __json_string(r) or ""
+		} else {
+			end := __log_skip(s, r.at)
+			out[k] = s[r.at..end]
+			r.at = end
+		}
+		if !(__json_next(r, '}') or false) { break }
+	}
+	return out
+}
+
+fn __log_find(text []byte, size int, kind str) int {
+	table := __log_table()
+	n := len(text)
+	p := __buf(__addr(text))
+	h := size
+	for c in text { h = __wmul(h ^ c, 1099511628211) }
+	h = h ^ (h >> 29)
+	list := table + (h & (__LOG_LISTS - 1)) * 8
+	made := 0
+	while true {
+		first := __ld(list)
+		e := first
+		while e != 0 {
+			if __ld(e + 8) == h && __ld(e + 128) == size && __ld(e + 136) == n && __memeq(e + 144, p, n) {
+				if made != 0 {
+					__xadd(table + __LOG_LISTS * 8, -1)
+					__sfree(made)
+				}
+				return e
+			}
+			e = __ld(e)
+		}
+		if made == 0 {
+			if __xadd(table + __LOG_LISTS * 8, 1) >= __LOG_SERIES {
+				__xadd(table + __LOG_LISTS * 8, -1)
+				__xadd(table + __LOG_LISTS * 8 + 8, 1)
+				return 0
+			}
+			made = __salloc(144 + n)
+			__st(made + 8, h)
+			if kind == "t" { __st(made + 120, 1) }
+			__st(made + 128, size)
+			__st(made + 136, n)
+			__copy(made + 144, p, n)
+		}
+		__st(made, first)
+		if __cas(list, first, made) == first { return made }
+	}
+	return 0
+}
+
+// The value of a label: `\`, `"` and line ends are escaped. Bytes that are not UTF-8 and
+// characters that a line of a log must not have become the replacement character.
+fn __log_label(out []byte, v str) {
+	i := 0
+	while i < len(v) {
+		c := v[i]
+		r := __log_rune(v, i, len(v))
+		if c == '\n' {
+			push(out, "\\n")
+		} else if c == '"' || c == '\\' {
+			append(out, '\\')
+			append(out, c)
+		} else if r < 0 || __log_odd(r & 0xFFFFFFFF) {
+			push(out, "�")
+		} else {
+			push(out, v[i..i + (r >> 32)])
+		}
+		i += max(r >> 32, 1)
+	}
+}
+
+// Every counter and time of the program, for all its threads, in the text form of Prometheus.
+// Serve it at /metrics, where only the machine that collects it can read it.
+fn log_metrics() str {
+	table := __log_table()
+	rows := make([]str, 0)
+	at := make(map[str]int)
+	for i in 0..__LOG_LISTS {
+		e := __ld(table + i * 8)
+		while e != 0 {
+			size := __ld(e + 128)
+			// The name alone sorts before a longer one: a byte 1 is between it and the labels.
+			key := __str_at(e + 144, size) + "\x01" + __str_at(e + 144 + size, __ld(e + 136) - size)
+			append(rows, key)
+			at[key] = e
+			e = __ld(e)
+		}
+	}
+	sort_strs(rows)
+	out := make([]byte, 0)
+	last := ""
+	for key in rows {
+		e := at[key]
+		cut := find(key, "\x01")
+		name := key[..cut]
+		labels := key[cut + 1..]
+		timed := __ld(e + 120) == 1
+		if name != last {
+			last = name
+			push(out, "# TYPE ${name} ")
+			if timed { push(out, "histogram\n") } else { push(out, "counter\n") }
+		}
+		around := ""
+		if labels != "" { around = "{${labels}}" }
+		if !timed {
+			push(out, "${name}${around} ${__ld(e + 16)}\n")
+			continue
+		}
+		before := labels
+		if labels != "" { before = labels + "," }
+		sum := __ld(e + 16)
+		n := 0
+		for k in 0..12 {
+			n += __ld(e + 24 + k * 8)
+			le := "+Inf"
+			if k < 11 { le = __log_seconds(__log_limit(k)) }
+			push(out, "${name}_bucket{${before}le=\"${le}\"} ${n}\n")
+		}
+		push(out, "${name}_sum${around} ${__log_seconds(sum)}\n${name}_count${around} ${n}\n")
+	}
+	refused := __ld(table + __LOG_LISTS * 8 + 8)
+	if refused != 0 { push(out, "# TYPE log_refused_total counter\nlog_refused_total ${refused}\n") }
+	return __as_str(out)
+}
+
+// Milliseconds as seconds: 2.5 for 2500.
+fn __log_seconds(ms int) str {
+	if ms % 1000 == 0 { return str(ms / 1000) }
+	s := "${ms / 1000}.${pad_left(str(ms % 1000), 3)}"
+	s = replace(s, " ", "0")
+	while ends_with(s, "0") { s = s[..len(s) - 1] }
+	return s
+}
