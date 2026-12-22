@@ -92,13 +92,15 @@ fn __db_commit_whole(db Db) ! {
 	// The record is safe: now the pages go to their place, in runs of consecutive pages.
 	__db_encode_meta(db, b)
 	if !__os_pwrite(db.fd, b, 4096, 0) { ok = false }
+	// A record that fits in the buffer has the images still there, behind the place that each goes to.
+	kept := total * 4104 + 48 <= room
 	k := 0
 	while k < len(pages) {
 		start := pages[k]
 		run := 0
 		while k < len(pages) && run < chunk && pages[k] == start + run {
 			if c := __db_cached(db, pages[k]) {
-				__db_encode(c, b + run * 4096)
+				if kept { __copy(b + run * 4096, b + 40 + (k + 1) * 4104, 4096) } else { __db_encode(c, b + run * 4096) }
 				__db_frame_update(db, pages[k], b + run * 4096)
 				c.dirty = false
 			}
