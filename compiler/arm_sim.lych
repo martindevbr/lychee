@@ -257,8 +257,8 @@ fn _ordered(s AxSim, t AxThread, i AdInst) {
 		return
 	}
 	if i.op == AD_LDAR || i.op == AD_LDAXR {
-		// The newest value: nothing after it may be older.
-		if s.weak { ax_drain(s, t) }
+		// The newest value: nothing after it may be older. Its own stores before it may still wait.
+		if s.weak && ax_waits(t, at) { ax_drain(s, t) }
 		v := ax_raw_get(s, at, i.size)
 		if i.rd != 31 { t.x[i.rd] = v }
 		if s.weak {

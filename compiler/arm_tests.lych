@@ -372,12 +372,16 @@ fn at_litmus(weak bool, one fn(XmAsm), two fn(XmAsm), odd fn(AxThread, AxThread)
 	for round in 0..1500 {
 		a := xm_asm([])
 		other := xm_label(a)
+		// AT_XADD
+		xadd := xm_label(a)
 		am_cbz(a, 20, true, false, other)
 		one(a)
 		am_w(a, 0xD4200000)
 		xm_bind(a, other)
 		two(a)
 		am_w(a, 0xD4200000)
+		xm_bind(a, xadd)
+		an_stub(a, "__xadd", 0)
 		assert am_resolve(a)
 		s := at_sim(a.code, 2)
 		s.weak = weak
@@ -401,6 +405,9 @@ fn at_litmus(weak bool, one fn(XmAsm), two fn(XmAsm), odd fn(AxThread, AxThread)
 	}
 	return seen
 }
+
+// The label of __xadd in the code of at_litmus, for `bl`.
+const AT_XADD = 1
 
 fn at_put(a XmAsm, r int) {
 	am_mem(a, AS_X, 2, r, 0)
@@ -458,9 +465,19 @@ test "order of memory: a message and its flag" {
 
 test "order of memory: the atomic operations are barriers" {
 	// Each thread writes its word and reads that of the other. Both may find 0, on x86-64 too,
-	// but not when both have an atomic operation in between: those end with this barrier.
+	// but not when both have an atomic operation in between.
 	odd := (o AxThread, t AxThread) => o.x[9] == 0 && t.x[9] == 0
-	fence := (a XmAsm) => { am_w(a, DMB_ISH) }
+	fence := (a XmAsm) => {
+		// __xadd of a word that the other thread does not use: x20 is the number of the thread.
+		am_mov(a, 10, 0)
+		am_mov(a, 11, 1)
+		am_rri(a, AO_ADD, 0, 0, 1024)
+		am_rrr(a, AO_ADD, 0, 0, 20, 6)
+		am_ref(a, AT_XADD)
+		am_w(a, 0x94000000)
+		am_mov(a, 0, 10)
+		am_mov(a, 1, 11)
+	}
 	nothing := (a XmAsm) => { }
 	counts := make([]int, 0)
 	for between in [nothing, fence] {

@@ -166,6 +166,14 @@ fn _send(s AxSim, t AxThread, k int) {
 	remove(t.buf_v, k)
 }
 
+// Whether a store of this thread to the word around a place still waits.
+fn ax_waits(t AxThread, at int) bool {
+	for b in t.buf_at {
+		if b & -8 == at & -8 { return true }
+	}
+	return false
+}
+
 fn ax_drain(s AxSim, t AxThread) {
 	while len(t.buf_at) > 0 { _send(s, t, 0) }
 }
@@ -196,12 +204,7 @@ fn _store_weak(s AxSim, t AxThread, at int, n int, v int) {
 
 // A load of the register r: from the time `from` on, or later.
 fn _load_weak(s AxSim, t AxThread, at int, n int, from int, r int) int {
-	for b in t.buf_at {
-		if b < at + n && at < b + 8 {
-			ax_drain(s, t)
-			break
-		}
-	}
+	if ax_waits(t, at) || (n > 1 && ax_waits(t, at + n - 1)) { ax_drain(s, t) }
 	word := at & -8
 	t.when[r] = max(t.when[r], from)
 	if at & 7 + n > 8 { return ax_raw_get(s, at, n) }

@@ -74,6 +74,10 @@ def build(path, out, target, test=False, opt="", compiler=None):
 
 
 def run(cmd, mode="", stdin=b"", timeout=900, cwd=ROOT):
+    # With --plant some programs do not end.
+    limit = os.environ.get("ARM_LIMIT")
+    if limit:
+        mode, timeout = f"{mode} {limit}", 60
     env = {**ENV, "LYCHEE_SIM": mode}
     try:
         r = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, input=stdin, timeout=timeout, env=env)
@@ -215,22 +219,23 @@ PLANTS = [
     ("a copy changes a register that nobody knows of", "compiler/arm_asm.lych", "{ return 127 }", "{ return 31 }"),
     ("moves in a circle lose a value", "compiler/arm_emit.lych", "{ e.from_val[j] = AR_S1 }", "{ e.from_val[j] = AR_S0 }"),
     ("the ninth argument is read one word away", "compiler/arm_func.lych", "from := e.frame + 8 * (k - 8)", "from := e.frame + 8 * (k - 7)"),
-    ("freeing an object forgets the last register", "compiler/arm_func.lych", "for r in 0..17 {", "for r in 0..15 {"),
-    ("the return address is written down one word off", "compiler/arm_func.lych", "ae_bound(e, size - 8)\n\t// The page", "ae_bound(e, size)\n\t// The page"),
+    ("freeing an object forgets the registers from the tenth on", "compiler/arm_func.lych", "for r in 0..17 {", "for r in 0..9 {"),
+    ("the return address is looked for one word off", "compiler/arm.lych", "depth := e.frame - 8", "depth := e.frame"),
     ("the overflow of the stack is reported from a wrong place", "std/os_linux_arm64.lych", "__arm_link = __ld(uc + 424)", "__arm_link = __ld(uc + 416)"),
-    ("poll gets its time in the wrong unit", "std/os_linux_arm64.lych", "ms % 1000 * 1000000", "ms % 1000 * 1000"),
+    ("poll waits seconds for milliseconds", "std/os_linux_arm64.lych", "__st(at, ms / 1000)", "__st(at, ms)"),
     ("the mode of a file is where x86-64 has it", "std/os_linux_arm64.lych", "return __ld(st + 16)", "return __ld(st + 24)"),
     ("the exclusive store has no barrier after it", "compiler/arm_stubs.lych", "\tam_if(a, 0x35000004, 1 << 24, false, again)\n\tam_w(a, DMB_ISH)\n\tam_mov(a, 0, 3)", "\tam_if(a, 0x35000004, 1 << 24, false, again)\n\tam_mov(a, 0, 3)"),
     ("a lock is given back before what it protects is written", "std/os_linux.lych", "if __xadd(p, -1) != 1 {", "was := __ld(p)\n\t__st(p, was - 1)\n\tif was != 1 {"),
 ]
 
 
-def plant(part):
+def plant(parts):
     """Breaks a copy of the tree in one way after another and runs tests with its compiler."""
     base = os.path.join(ROOT, "target", "plant-arm")
     missed = 0
+    os.environ["ARM_LIMIT"] = "1500000000"
     for what, file, old, new in PLANTS:
-        if what != "nothing" and part not in what:
+        if what != "nothing" and parts and not any(p in what for p in parts):
             continue
         shutil.rmtree(base, ignore_errors=True)
         for d in ("compiler", "std", "templates", "docs"):
@@ -253,12 +258,12 @@ def plant(part):
         found = []
         if subprocess.run([LYCHEE, "test", "target/plant-arm/compiler/arm_tests.lych"], cwd=ROOT, capture_output=True).returncode:
             found.append("arm_tests")
-        env = {**ENV, "ARM_LYCHEE": broken}
+        env = {**ENV, "ARM_LYCHEE": broken, "ARM_LIMIT": os.environ["ARM_LIMIT"], "LYCHEE_SIM": os.environ["ARM_LIMIT"]}
         tools = os.path.join(ROOT, "tests", "tools")
         for name, args in (("loops", ["--cases", "30"]), ("floats", ["--programs", "15"]), ("refs", ["--programs", "8"])):
             if subprocess.run([sys.executable, os.path.join(tools, f"fuzz_{name}.py"), "--arm", "--seed", "12", *args], capture_output=True, env=env).returncode:
                 found.append(name)
-        some = [os.path.join(ROOT, "tests", f) for f in ("core.lych", "numbers.lych", "functions.lych", "proc.lych", "modules.lych")]
+        some = [os.path.join(ROOT, "tests", f) for f in ("core.lych", "numbers.lych", "functions.lych", "hash.lych", "library.lych", "proc.lych", "modules.lych")]
         if check_all(EDGES + TRACES + some, "", True, broken) or check_all([os.path.join(ROOT, "tests", "threads.lych")], "weak", True, broken):
             found.append("suites")
         if what == "nothing":
@@ -439,7 +444,7 @@ def main():
     ap.add_argument("--llvm", action="store_true")
     ap.add_argument("--record", metavar="FILE")
     ap.add_argument("--expect", metavar="FILE")
-    ap.add_argument("--plant", nargs="?", const="", metavar="TEXT")
+    ap.add_argument("--plant", nargs="*", metavar="TEXT")
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
     if a.record:

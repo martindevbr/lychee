@@ -1,5 +1,5 @@
 // What stops programs and how it is reported, for arm.py: the program starts itself for each.
-// Also functions with more than eight arguments, and frames of every size.
+// Also functions with more than eight arguments, and arguments that change places.
 import "std/fs"
 
 fn deep(n int, x float) int { return deep(n + 1, x * 1.5) + 1 }
@@ -11,6 +11,12 @@ fn third(xs []int, i int) int {
 
 fn many(a int, b float, c str, d []int, e int, f int, g float, h int, i int, j float, k str, l int) str {
 	return "${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${i} ${j} ${k} ${l}"
+}
+
+// Arguments that change places, two and three at a time.
+fn around(n int, a int, b int, c int, d int, e int) str {
+	if n == 0 { return "${a} ${b} ${c} ${d} ${e}" }
+	return around(n - 1, b, a, d, e, c)
 }
 
 fn work(c chan int) { send(c, deep(0, 1.0)) }
@@ -33,6 +39,7 @@ fn main() ! {
 		return
 	}
 	println(many(1, 2.5, "c", [4], 5, 6, 7.5, 8, 9, 10.5, "k", 12))
+	println(around(1, 1, 2, 3, 4, 5), around(8, 1, 2, 3, 4, 5))
 	f := many
 	println(f(-1, -2.5, "", [], 0, 6, 7.5, 8, 90, 100.25, "kk", 120))
 	for what in ["overflow", "index", "fail", "sum", "thread"] {
