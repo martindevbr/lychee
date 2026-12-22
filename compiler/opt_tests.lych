@@ -519,3 +519,41 @@ test "float constants of a loop are made before it" {
 	assert !any(f.blocks[1].insts, i => i.a == half || i.b == half)
 	assert !op_hold(_turns([_at(4, 0, 0), _call(5, []), _bin(IB_FMUL, 5, _reg(4), half)]))
 }
+
+test "one more or one less without a jump, as in floor" {
+	// if v0 > v1 { v2 = v4 - 1 } else { v2 = v4 }
+	steps := (cc int, by int, one int, other int) => {
+		add := _bin(IB_ADDO, 2, _reg(4), by)
+		add.x = 77
+		f := _func([0, 1, 4], 9, [[_bin(IB_FSET, 3, _reg(0), _reg(1)), _br(cc, _reg(3), 0, one, other)], [add, _jmp(3)], [_mov(2, _reg(4)), _jmp(3)], [_ret(_reg(2))]])
+		f.blocks[0].insts[0].x = CC_GT
+		op_select(f, true)
+		return f.blocks[0].insts
+	}
+	less := steps(CC_NE, -1, 1, 2)
+	assert less[1].sub == IB_SUBO && less[1].a == _reg(4) && less[1].b == _reg(3) && less[1].x == 77
+	assert steps(CC_NE, 1, 1, 2)[1].sub == IB_ADDO
+	turned := steps(CC_EQ, 1, 1, 2)
+	assert turned[1].sub == IB_XOR && turned[2].b == ir_reg(turned[1].d)
+	assert steps(CC_NE, 1, 2, 1)[1].sub == IB_XOR && steps(CC_EQ, 1, 2, 1)[1].sub == IB_ADDO
+	assert op_last(IrBlock{insts: steps(CC_NE, 2, 1, 2)}).op == IR_BR
+}
+
+test "calls that are one operation" {
+	f := _turns([_at(4, 0, 0), _call(5, [_reg(4), 0x3FE0000000000000, _reg(4)]), _put(1, 0, 5)])
+	f.blocks[1].insts[1].x = 33
+	of := make([]?IrFunc, 0)
+	append(of, f)
+	op_fma(of, 33)
+	i := f.blocks[1].insts[1]
+	assert i.op == IR_BIN && i.sub == IB_FMA && i.c == _reg(4) && i.d == 5
+	assert op_vectors(f) && any(f.vecs[0].ops, o => o.op == VP_FMA) && ov_wide(f.vecs[0].ops)
+	g := _turns([_at(4, 0, 0), i, _put(1, 0, 5)])
+	assert op_hold(g)
+	// The third operand counts: these are not the same value.
+	h := _func([0, 1, 2], 9, [[_bin(IB_FMA, 3, _reg(0), _reg(1)), _bin(IB_FMA, 4, _reg(0), _reg(1)), _bin(IB_FADD, 5, _reg(3), _reg(4)), _ret(_reg(5))]])
+	h.blocks[0].insts[0].c = _reg(2)
+	assert !op_reuse(h)
+	h.blocks[0].insts[1].c = _reg(2)
+	assert op_reuse(h)
+}

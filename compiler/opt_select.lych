@@ -28,6 +28,7 @@ fn op_select(f IrFunc, floats bool) bool {
 		if floats {
 			to = op_floats(f, blk, op_arm(f, br.x, b, npred), op_arm(f, br.y, b, npred), nuse, made)
 			if to >= 0 { drop = 2 }
+			if to < 0 { to = op_steps(f, blk, yes, no, made) }
 		}
 		if y := yes {
 			if n := no {
@@ -113,6 +114,55 @@ fn op_floats(f IrFunc, blk IrBlock, yes ?IrBlock, no ?IrBlock, nuse []int, made 
 			append(made, IrInst{op: IR_BIN, sub: IB_FMAX, d: yi.d, a: q, b: p})
 			return to
 		}
+	}
+	return -1
+}
+
+// `if x < y { d = v + 1 } else { d = v }` for floats x and y, as in floor: d = v + t, where t is 0
+// or 1. Which way it goes is seldom a habit of the numbers. Without the else, d is v; that is left
+// alone outside loops, like the count of op_one.
+fn op_steps(f IrFunc, blk IrBlock, yes ?IrBlock, no ?IrBlock, made []IrInst) int {
+	n := len(blk.insts)
+	br := blk.insts[n - 1]
+	if n < 2 || br.sub > CC_NE || br.b != 0 { return -1 }
+	cmp := blk.insts[n - 2]
+	if cmp.op != IR_BIN || cmp.sub != IB_FSET || br.a != ir_reg(cmp.d) { return -1 }
+	step := yes
+	stay := no
+	skip := br.y
+	turned := br.sub == CC_EQ
+	if y := yes {
+		if y.insts[0].op == IR_MOV {
+			step = no
+			stay = yes
+			turned = !turned
+		}
+	} else {
+		step = no
+		skip = br.x
+		turned = !turned
+	}
+	if s := step {
+		i := s.insts[0]
+		to := op_last(s).x
+		if i.op != IR_BIN || (i.sub != IB_ADD && i.sub != IB_ADDO) || !ir_is_reg(i.a) || (i.b != 1 && i.b != -1) || i.a == br.a { return -1 }
+		if t := stay {
+			m := t.insts[0]
+			if m.op != IR_MOV || m.d != i.d || op_source(blk, m.a) != op_source(blk, i.a) || op_last(t).x != to { return -1 }
+		} else if i.a != ir_reg(i.d) || skip != to || blk.depth == 0 {
+			return -1
+		}
+		by := br.a
+		if turned {
+			f.nv += 1
+			by = ir_reg(f.nv - 1)
+			append(made, IrInst{op: IR_BIN, sub: IB_XOR, d: f.nv - 1, a: br.a, b: 1})
+		}
+		add := op_copy_inst(i, 0)
+		if i.b < 0 { add.sub = i.sub + 1 }
+		add.b = by
+		append(made, add)
+		return to
 	}
 	return -1
 }

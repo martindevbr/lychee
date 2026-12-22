@@ -593,6 +593,10 @@ Nanoseconds per step on Linux, lists of 4,000 numbers, the least of three rounds
 
 Rust with `-O` uses SSE2 only. The five bodies of `floats` gain nothing: their numbers are fields of structs.
 
+**`fma(a, b, c)`** of `std/math` is a function in Lychee that computes the exact sum with ints. For x86-64, `op_fma` makes one operation (`IB_FMA`) of each call before the other passes run, so a loop with it can be hoisted from and get vectors, where it needs AVX2 with FMA. Outside vectors the instruction stands behind a test of a global, and a stub calls the function where the processor has none. In a list of 4,000 a step takes 0.20 ns in `y[i] = fma(a, x[i], y[i])` and 1.1 in a sum, against 32 and 30 for the function. `a * b + c` never becomes one, since the result is another. `tests/tools/fuzz_fma.py` compares both with each other and with exact fractions.
+
+**`floor`, `ceil` and `round`** are a conversion and a comparison. The comparison is now added instead of jumped over (`op_steps`): for a million numbers in no order, `floor` went from 6.3 to 1.3 ns and `round` from 7.3 to 2.2, with `int(x)` at 1.0. `roundsd` would need SSE4.1 and a test for it, for the 0.2 ns between `floor` and `int`.
+
 **Where loops start.** The emitter aligns loops to 32 bytes from the start of the code, but on Linux the code used to start behind the headers, at 8 past a multiple of 32, so no loop was aligned. The same 28 bytes took 0.6 or 1.05 ns for a step, by chance. The code now starts at 256.
 
 `tests/tools/fuzz_vectors.py` writes random loops, with lists that overlap, numbers near the ends of the range, NaN and both zeros, and compares each with and without the pass, with SSE2 only, in the interpreter and as WebAssembly.

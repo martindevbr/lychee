@@ -73,7 +73,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lyc_wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
-| opt | 310 | Passes over the intermediate form |
+| opt | 340 | Passes over the intermediate form |
 | opt_flow | 180 | Pass: control flow cleanup; and changes to lists of instructions |
 | opt_fold | 440 | Passes: constants and copies, and dead code |
 | opt_guards | 550 | Pass: one look before a loop in place of a check in every turn |
@@ -83,13 +83,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt_ranges | 230 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt_rc | 90 | Pass: reference counts that cancel out |
 | opt_reuse | 470 | Passes: values already at hand, and work moved out of loops |
-| opt_select | 180 | Pass: values chosen without a jump |
+| opt_select | 230 | Pass: values chosen without a jump |
 | opt_strength | 320 | Passes: strength reduction, address folding and local rewrites |
 | opt_sums | 110 | Pass: sums of lists, many numbers at a time |
-| opt_tests | 520 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
+| opt_tests | 560 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_values | 390 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
-| opt_vec | 520 | Pass: loops over lists, two or four turns at a time |
-| opt_vec_ops | 220 | Programs for vectors: their operations, and which register each value gets. opt_vec.lych makes them, x64_vec.lych writes them out |
+| opt_vec | 530 | Pass: loops over lists, two or four turns at a time |
+| opt_vec_ops | 230 | Programs for vectors: their operations, and which register each value gets. opt_vec.lych makes them, x64_vec.lych writes them out |
 | parser | 470 | Tokens to syntax tree, or error messages with fix hints |
 | parser_expr | 470 | Parser of expressions and calls |
 | parser_literal | 180 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
@@ -140,12 +140,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm_tests | 370 | Tests of the WebAssembly back end |
 | wasm_waits | 210 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
 | x64 | 540 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
-| x64_arith | 300 | Machine code of arithmetic: checked, integer, division, floats |
-| x64_asm | 390 | Encoding of x86-64 instructions, labels and jumps |
-| x64_func | 380 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
+| x64_arith | 340 | Machine code of arithmetic: checked, integer, division, floats |
+| x64_asm | 410 | Encoding of x86-64 instructions, labels and jumps |
+| x64_func | 400 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64_inst | 380 | Instructions of the intermediate form to machine code |
 | x64_operands | 440 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
-| x64_vec | 380 | Programs for vectors (opt_vec_ops.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
+| x64_vec | 390 | Programs for vectors (opt_vec_ops.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | xt | 290 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
 | xt_decode | 290 | Decodes instructions of Xtensa LX7, for the simulator |
 | xt_emit | 530 | Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size |
@@ -243,6 +243,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | log | 380 | Log lines with a level and fields, counters and times |
 | log_metrics | 250 | Part of std/log: counters and times, given out as text for Prometheus |
 | math | 510 | Floating point math in pure Lychee |
+| math_fma | 160 | Part of std/math: a * b + c rounded once |
 | math_int | 150 | Part of std/math: functions over ints |
 | math_trig | 440 | Part of std/math: trigonometric and hyperbolic functions |
 | net | 280 | Connections over TCP and TLS, and datagrams over UDP, for programs that speak a protocol of their own |
