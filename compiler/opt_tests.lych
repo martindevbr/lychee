@@ -433,6 +433,8 @@ test "which loops become vectors" {
 	assert !op_vectors(_turns([_at(4, 0, -1), double, _put(0, 0, 5)]))
 	assert !op_vectors(_turns([_at(4, 0, 0), double, _put(0, 3, 5)]))
 	assert op_vectors(_turns([_at(4, 0, -4), double, _put(0, 0, 5)]))
+	assert !op_vectors(_turns([_at(4, 1, 0), _put(0, 0, 4), _at(5, 0, 1), _put(1, 0, 5)]))
+	assert op_vectors(_turns([_at(5, 0, 1), _at(4, 1, 0), _put(0, 0, 4), _put(1, 0, 5)]))
 	assert !op_vectors(_turns([_at(4, 0, 0), double, _put(0, 1, 5), _put(0, 0, 4)]))
 	// A sum of floats keeps its order, and so does what is read after the loop.
 	assert !op_vectors(_turns([_at(4, 0, 0), _bin(IB_FADD, 9, _reg(9), _reg(4))]))
@@ -498,6 +500,10 @@ test "the smaller float, the larger one and the size" {
 	assert pick(CC_GT, 1, 0) == _bin(IB_FMIN, 2, _reg(1), _reg(0))
 	// With <= the other zero of 0.0 and -0.0 comes out.
 	assert pick(CC_LE, 0, 1).sub == IB_FSET && pick(CC_GE, 0, 1).sub == IB_FSET
+	// v4 = v0; v0 = 1; if v4 < v1 { v2 = v4 } else { v2 = v1 }: v4 is no copy of v0 any more.
+	g := _func([0, 1], 9, [[_mov(4, _reg(0)), _mov(0, 1), _bin(IB_FSET, 3, _reg(4), _reg(1)), _br(CC_NE, _reg(3), 0, 1, 2)], [_mov(2, _reg(4)), _jmp(3)], [_mov(2, _reg(1)), _jmp(3)], [_ret(_reg(2))]])
+	g.blocks[0].insts[2].x = CC_LT
+	assert op_select(g, true) && g.blocks[0].insts[2] == _bin(IB_FMIN, 2, _reg(4), _reg(1))
 	f := _func([0], 9, [[_bin(IB_FSET, 3, _reg(0), 0), _br(CC_NE, _reg(3), 0, 1, 2)], [IrInst{op: IR_UN, sub: IU_FNEG, d: 2, a: _reg(0)}, _jmp(3)], [_mov(2, _reg(0)), _jmp(3)], [_ret(_reg(2))]])
 	f.blocks[0].insts[0].x = CC_LT
 	assert op_select(f, true)
