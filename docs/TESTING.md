@@ -11,6 +11,7 @@ check cancel 17
 `start` takes the files of your worktree as they are, committed or not, and returns at once: go on working. `wait` ends with 0 when all passed, 1 when something failed or was killed, 3 when it is not over yet: call it again. A name is a part of the names of tasks: `interp:db` is `tests/db.lych` in the checking interpreter, `chip:` all programs for the chip. `check plan` lists the tasks of this system.
 
 - Do not start `interpreter.sh`, `chip.py`, `wasm.py` or a loop over the suites by hand: they would not be in the queue, and the memory of WSL is shared.
+- To measure, take the machine first: `check quiet --for 10` returns when no task runs any more, and no new one starts for 10 minutes or until `check quiet --end`. It also says how much of the processors other programs use. Ask for as long as you need and no longer: everybody waits.
 - FAILED is a fault. KILLED is a lack of time or memory, twice: look at what else runs (`check list`) and at the limit in `check.json`.
 - Without names everything is asked for, and what your change cannot reach is not run again: the first line says how many tasks passed now, how many were not reached since they passed, and how many are the same program as one that passed. `--fresh` runs all. "NOT run" names what you did not ask for. The CI runs the same tasks, with `--fresh`.
 - The compiler is built first, from the released one, once for each state of `compiler/` and `std/`. The tool itself is built with the released compiler too, never with the one under test.

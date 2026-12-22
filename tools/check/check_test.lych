@@ -415,3 +415,17 @@ test "parts have every task once" {
 	assert names == ["1", "2", "3", "4", "5", "6", "7"]
 	for bad in ["0/3", "4/3", "1", "a/b"] { assert error_of(part_of(tasks, bad)) != none }
 }
+
+test "a quiet machine is for one, and ends by itself" {
+	d := "check-test-${random(1000000)}"
+	make_dirs("${d}/queue")
+	now := unix_time()
+	assert quiet_of(d).who == ""
+	assert take_quiet(d, "a", now + 60) && quiet_of(d).who == "a"
+	assert !take_quiet(d, "b", now + 60) && quiet_of(d).who == "a"
+	assert take_quiet(d, "a", 0) && quiet_of(d).who == ""
+	assert take_quiet(d, "b", now + 60) && quiet_of(d).who == "b"
+	for x in ["quiet", "turn"] { delete_file("${d}/queue/${x}")? }
+	delete_dir("${d}/queue")?
+	delete_dir(d)?
+}

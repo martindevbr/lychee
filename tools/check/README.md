@@ -13,6 +13,7 @@ Runs the tests of a project in the background, on one machine that several peopl
 sh tools/check/install.sh LYCHEE HOME [LYCHEE_FOR_LINUX]     once for a machine
 HOME/bin/check start                 every task; check start db 'interp:*' for some
 HOME/bin/check wait 17 --for 300     exit code: 0 passed, 1 not, 3 not over yet
+HOME/bin/check quiet --for 10        no task starts for 10 minutes, after the running ones have ended: for measuring
 HOME/bin/check start --fresh         takes nothing from earlier runs; --part 2/4 is the second of four parts
 sh tools/check/run.sh CHECK ...      both, for a machine that does nothing else, such as one of a CI
 ```

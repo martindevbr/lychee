@@ -19,6 +19,11 @@ const PROCESSES = 250
 // the others and for whoever asks.
 fn _choose(d Side, waiting []Task, alone map[str]bool, others []Entry) Pick {
 	s := d.s
+	q := quiet_of(d.home)
+	if q.who != "" {
+		d.entry.why = "the machine is kept quiet for ${q.who}, ${(q.until - unix_time()) / 60 + 1} min at most"
+		return Pick{at: -1}
+	}
 	// The count of Windows has that of WSL in it, so they are not added.
 	busy := d.entry.busy or 0
 	for e in others { busy = max(busy, e.busy or 0) }

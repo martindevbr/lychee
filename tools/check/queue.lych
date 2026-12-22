@@ -229,6 +229,37 @@ fn pick(mine Entry, needs []Lease, others []Entry, m Look, yielding int) Pick {
 	return Pick{at: -1, why: first}
 }
 
+// ---- a quiet machine ----
+
+// Somebody measures: until then no task starts. While the last ones end, whoever asks puts the
+// time a minute ahead again and again, so that it passes when they go away.
+struct Quiet {
+	who str
+	until int
+}
+
+fn quiet_path(home str) str {
+	return "${home}/queue/quiet"
+}
+
+// Who has the machine now, "" for nobody.
+fn quiet_of(home str) Quiet {
+	if !file_exists(quiet_path(home)) { return Quiet{} }
+	q := read_json(quiet_path(home), Quiet{})
+	if q.until <= unix_time() { return Quiet{} }
+	return q
+}
+
+// Takes the machine for `who` until then, or keeps it; false when somebody else has it.
+fn take_quiet(home str, who str, until int) bool {
+	got := [false]
+	with_lock(home, () => {
+		q := quiet_of(home)
+		if q.who == "" || q.who == who { got[0] = put_file(quiet_path(home), json_encode(Quiet{who: who, until: until}), false, 1000) }
+	})
+	return got[0]
+}
+
 // Processors for tasks: all of a small machine, some left over on a large one.
 fn processors() int {
 	return cpus() - cpus() / 6
