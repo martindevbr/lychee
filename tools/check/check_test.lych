@@ -77,12 +77,14 @@ test "the budget" {
 	assert refusal(me, [other], small, now) == ""
 }
 
-test "processors are set aside generously, memory is not" {
+test "processors go by what the machine shows, memory does not" {
 	me := entry("1", "linux", [lease(100, 1)], none, 0)
-	other := entry("2", "linux", [lease(100, 13)], none, 0)
-	assert refusal(me, [other], lease(100, 1), look(14000, 1200, 100)) == ""
+	other := entry("2", "linux", [lease(100, 8)], none, 0)
+	assert refusal(me, [other], lease(100, 1), look(14000, 900, 100)) == ""
+	// Full, by whatever.
+	assert refusal(me, [other], lease(100, 1), look(14000, 1150, 100)) == "processors"
 	other.leases = [lease(100, 14)]
-	assert refusal(me, [other], lease(100, 1), look(14000, 1200, 100)) == "processors"
+	assert refusal(me, [other], lease(100, 1), look(14000, 900, 100)) == "processors"
 	// What was set aside is not in use.
 	assert refusal(me, [other], lease(100, 1), look(14000, 300, 100)) == ""
 	assert refusal(me, [other], lease(9900, 1), look(14000, 0, 1000)) == "memory"
@@ -210,7 +212,7 @@ fn simulate(seed int) str {
 				running := sum(map(runners, q => len(q.ends)))
 				here := filter(runners, q => q.entry.system == r.entry.system)
 				m := Look{free: r.entry.total * 9 / 10 - sum(map(here, q => sum(map(q.entry.leases, l => l.now)))), cpus: 10, busy: min(running * 80, 1200), now: now}
-				if now - r.started < 3 { m.busy = 1000 }
+				if now - r.started < 3 { m.busy = max(m.busy, 700) }
 				others := make([]Entry, 0)
 				for j, q in runners { if j != i { append(others, q.entry) } }
 				p := pick(r.entry, r.needs, others, m, r.yielding)

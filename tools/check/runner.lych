@@ -27,7 +27,7 @@ fn _choose(d Side, waiting []Task, alone map[str]bool, others []Entry) Pick {
 	// The count of Windows has that of WSL in it, so they are not added.
 	busy := d.entry.busy or 0
 	for e in others { busy = max(busy, e.busy or 0) }
-	if time_ms() - d.started < 3000 { busy = processors() * 100 }
+	if time_ms() - d.started < 3000 { busy = max(busy, processors() * 70) }
 	m := Look{free: s.memory()[1], cpus: processors(), busy: busy, now: unix_time()}
 	needs := make([]Lease, 0)
 	for t in waiting[..min(len(waiting), 40)] {

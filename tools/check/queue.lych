@@ -133,11 +133,12 @@ fn _used(all []Entry, system str) int {
 	return sum(map(filter(all, e => e.system == system), e => _mem(e)))
 }
 
-// Whether the processors allow this much more. Being wrong costs a little time, waiting costs
-// everybody: so half as much again as there are may be set aside, and more while the machine
-// shows that a good part of it is idle, whatever the numbers of the tasks say.
+// Whether the processors allow this much more. The numbers of the tasks are guesses, so what the
+// machine shows counts too: while a good part of it is idle anything may start, and when it is
+// full, with other programs too, nothing more does: tests with short times fail then for no fault.
 fn _room(all []Entry, load int, m Look) bool {
-	return sum(map(all, e => _load(e))) + load <= m.cpus * 150 || m.busy <= m.cpus * 60
+	if m.busy <= m.cpus * 60 { return true }
+	return sum(map(all, e => _load(e))) + load <= m.cpus * 100 && m.busy < m.cpus * 110
 }
 
 // Whether a runner that waits could start what it wants now. Nobody has to wait for one who cannot.
