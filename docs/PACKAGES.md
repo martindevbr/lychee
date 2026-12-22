@@ -44,4 +44,32 @@ Also not taken: paths from the project's root (they need a root, and single prog
 
 ## The compiler's own files
 
-The release pinned in `tools/seed.json` is 0.15.0, the first that knows packages, so all of `compiler/` may use them.
+A plan. `tools/seed.json` pins 0.15.0, the first release that knows packages, so all of `compiler/` may use them. Each package uses only those above it in this list.
+
+| Package | Files | Uses |
+|---|---|---|
+| `paths` | paths, encoding, the name a path gives a package | |
+| `syntax` | lexer, ast, parser*, printer, fixes | paths |
+| `tree` | types and the typed tree: tast, tast_walk | |
+| `check` | check* | paths, syntax, tree |
+| `load` | load*, std_files, target, pkg, summary | paths, syntax, tree, check |
+| `ir` | ir | |
+| `lower` | lower*, borrow | tree, ir |
+| `opt` | opt*, regalloc, back | ir, lower |
+| `x64` | x64*, crypto_code, pe, elf | tree, ir, lower, opt |
+| `interp` | interp* | paths, ir, lower, opt, x64 |
+| `wasm` | wasm* | tree, check, ir, lower, opt, x64 |
+| `riscv` | rv* | tree, check, ir, lower, opt, x64 |
+| `arm64` | arm* | the same |
+| `server` | lsp*, mcp, json, doc: what answers questions about a program | paths, syntax, tree, check, load |
+
+In `compiler/` itself stay the programs (`lyc`, `stage1`, `playground`, `fmt`), the commands and the tests, which are main files or test several packages. So `compiler/*_tests.lych` keeps its paths.
+
+**Names.** Of 2,300 global names about 1,390 lose their prefix: `ck_member_type` is `member_type` in its package and `check.member_type` outside. These stay:
+
+- the prefixes that tell groups apart inside a package: the variants `Ex` `St` `Te` `Ts` `U` `Ty`, the constants `TK_` `TY_` `IR_` `IB_` `CC_` and the like, `te_` for making typed nodes, `tt_` for the table of types;
+- some 280 names whose short form is taken: by a word of the language or the library (`px_match`, `op_swap`), by a second name of the package (`cv_expr` beside `ck_expr`), or by a local variable where it is used (`ck_body`).
+
+Tried on a copy with the ARM64 back end and the commands `fmt` and `doc` merged, by 0.15.0: about 2% fewer tokens, no cycles, the same compile time within the noise. Before and after, the compiler has the same lowered functions, one by one, but for positions and the numbers of texts and types; its optimized code differs in places, since the order of functions decides what is inlined first. The programs it writes are the same bytes.
+
+**The commits.** First the small changes by hand: a file `missing.lych` for the check of what a target lacks, which made `load` use `lower`; the name of a package moves to `paths`; local variables called `ir`, `check` and `syntax` get other names. Then one commit made by `python tools/repackage.py --move` and nothing else. Then the documents and the tools that look for files, with a check in `tools/repo_map.py` that the packages have no cycles. `--bring` takes a branch from before over the move; its first lines say how.

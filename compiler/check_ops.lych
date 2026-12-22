@@ -111,10 +111,10 @@ fn ck_struct_lit(c PxCk, name str, names []str, uvals []PxU, pos int) PxTE {
 fn ck_struct_lit_v(c PxCk, name str, names []str, uvals []PxU, pre []PxTE, checked bool, pos int) PxTE {
 	tt := c.tt
 	if !has(c.structs, name) {
-		s := px_nearest(name, keys(c.structs))
+		s := px_nearest(name, ck_seen_names(c, keys(c.structs)))
 		fix := "define `struct ${name} { ... }`"
 		if s != "" { fix = "did you mean `${s}`?" }
-		ck_error(c, pos, "E014", "unknown struct '${name}'", fix)
+		ck_unknown(c, pos, "E014", "struct", name, fix)
 		return te_at(TeInt(0), TY_ERR, pos)
 	}
 	di := c.structs[name]

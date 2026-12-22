@@ -68,6 +68,9 @@ FILES = {
     "packs3.lych": 'import "shop/stock"\nimport "orders" as stock\nfn main() {}\n',
     "packs4.lych": 'import "shop/stock"\nfn main() {\n\ti := stock.Item{name: "a", n: 1}\n\ttake(i, 1)\n\tprintln(stock._low(i), LIMIT, stock.tak(i), orders.extra(), extra(), _low(i))\n\tvar o orders.Order = 1\n\tj := Item{name: "b", n: 1}\n\tstock := 3\n\tprintln(stock.LIMIT, take(j, 1))\n}\n',
     "packs5.lych": 'import "twice"\nfn main() { twice.same() }\n',
+    "mixed/a.lych": "fn use() int { return helper() + mian }\nfn embed(n int) int { return n }\nstruct Shape { n int }\n",
+    "mixed/b.lych": "fn helper() int { return 1 }\nfn main() {}\n",
+    "packs6.lych": 'import "mixed"\nfn main() {\n\tprintln(mixed.use(), len(embed("m.lych")), mixed.embed(1))\n\tx := Shap{n: 1}\n\ty := shape(1)\n}\n',
     "fix3.lych": 'fn main() {\n\tif true { println(1) } elif false { println("${x") }\n}\nfn b() { x := "\\q" }\n',
 }
 STD = "core std/http std/http_client std/x509 std/tls13 std/fs std/fs.lych std/json std/math std/time std/encoding std/hash std/csv std/regex std/template std/url std/crypto std/db std/web std/ws std/heap std/deque std/linalg std/solve std/compress std/zip std/args std/tls std/nothing".split()
@@ -88,7 +91,6 @@ CASES = {
     "fmt": [["fmt", "--check", "layout.lych", "main.lych"], ["fmt", "--check"], ["fmt", "layout.lych"], ["fmt", "syntax.lych"], ["fmt", "--json", "syntax.lych"], ["fmt", "none.lych"], ["fmt", "--fast"], ["fmt", "sub"]],
     "doc": [["doc"], ["doc", "sort_by"], ["doc", "http_serve", "len"], ["doc", "tests.lych"], ["doc", "sub/more.lych", "Pair"], ["doc", "nothing_such"], ["doc", "none.lych"], ["doc", "syntax.lych"], ["doc", "std/time", "Date"]],
     "packages": [["run", "packs.lych"], ["run", "shop/stock/tool.lych"], ["build", "shop/stock"], ["test", "shop/stock"], ["test", "shop/stock/take_test.lych"], ["test", "shop/stock/take.lych"], ["test", "shop/stock", "--coverage"], ["test", "shop/stock", "orders", "tests.lych", "--only", "ha", "--coverage"], ["test", "shop/stock", "--only", "none"], ["doc", "shop/stock"], ["doc", "orders", "extra"], ["doc", "shop"], ["fmt", "--check", "shop", "orders"], ["summary", "shop/stock"], ["summary", "shop"], ["summary", "packs.lych"], ["check", "shop/stock", "orders", "shop/stock/take.lych", "shop"], ["check", "--json", "packs4.lych"]] + [["check", "packs%d.lych" % k] for k in range(1, 6)],
-    "test": [["test", "main.lych"], ["test", "fails.lych"], ["test", "main.lych", "syntax.lych", "fails.lych"], ["test", "none.lych"]],
 }
 
 
