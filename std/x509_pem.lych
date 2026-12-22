@@ -37,7 +37,7 @@ struct EcKey {
 // KEY), P-256 or P-384. The error says what to do about any other.
 fn pem_private_key(text str) !EcKey {
 	if contains(text, "-----BEGIN ENCRYPTED PRIVATE KEY-----") || contains(text, "Proc-Type: 4,ENCRYPTED") { fail "the private key has a password; remove it with: openssl pkey -in key.pem -out plain.pem" }
-	rsa := "RSA keys are not supported; use a P-256 key (certbot: --key-type ecdsa; openssl: -newkey ec -pkeyopt ec_paramgen_curve:P-256)"
+	rsa := "an RSA key: read it with pem_rsa_key"
 	if contains(text, "-----BEGIN RSA PRIVATE KEY-----") { fail rsa }
 	for der in __pem_blocks(text, "EC PRIVATE KEY") { return __ec_key(der, "") catch e { fail "the private key is damaged" } }
 	for der in __pem_blocks(text, "PRIVATE KEY") {
@@ -48,6 +48,37 @@ fn pem_private_key(text str) !EcKey {
 	}
 	if contains(text, "PRIVATE KEY-----") { fail "the private key is damaged" }
 	fail "no private key found (expected -----BEGIN PRIVATE KEY----- or -----BEGIN EC PRIVATE KEY-----)"
+}
+
+// The first private key of a PEM text when that is an RSA key, PKCS #8 or PKCS #1 (BEGIN RSA
+// PRIVATE KEY), ready for rsa_pss_sign; none when it is of another kind.
+fn pem_rsa_key(text str) !?RsaKey {
+	for der in __pem_blocks(text, "RSA PRIVATE KEY") { return __rsa_read(der)? }
+	for der in __pem_blocks(text, "PRIVATE KEY") {
+		if (__pkcs8_kind(der) or "") != "2a864886f70d010101" { return none }
+		top := __der(der, 0, len(der))?
+		version := __der(der, top.at, top.end)?
+		alg := __der(der, version.end, top.end)?
+		key := __der(der, alg.end, top.end)?
+		if key.tag != 4 { fail "the private key is damaged" }
+		return __rsa_read(der[key.at..key.end])?
+	}
+	return none
+}
+
+// An RSAPrivateKey of RFC 8017: a version, n, e, d, p, q, d mod p-1, d mod q-1, 1/q mod p.
+fn __rsa_read(der []byte) !RsaKey {
+	xs := make([][]byte, 0)
+	top := __der(der, 0, len(der)) catch e { fail "the private key is damaged" }
+	at := top.at
+	for i in 0..9 {
+		x := __der(der, at, top.end) catch e { fail "the private key is damaged" }
+		if top.tag != 0x30 || x.tag != 2 || x.end == x.at { fail "the private key is damaged" }
+		append(xs, __der_uint(der, x))
+		at = x.end
+	}
+	if len(xs[0]) != 1 || xs[0][0] != 0 { fail "RSA keys with more than two primes are not supported" }
+	return rsa_key(RsaKey{n: xs[1], e: xs[2], p: xs[4], q: xs[5], dp: xs[6], dq: xs[7], qi: xs[8]})?
 }
 
 // The curve of a PKCS #8 key, or its algorithm when that is not an elliptic curve, as hex.

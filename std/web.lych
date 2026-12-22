@@ -308,11 +308,11 @@ fn web_limit(c Ctx, what str, most int, seconds int) bool {
 // address it got the request from at the end of X-Forwarded-For, so the last that is not of a
 // private network is the client, whatever it wrote there itself.
 fn __web_ip(req Request) str {
-	if !__web_private(req.ip) { return req.ip }
+	if !__http_private(req.ip) { return req.ip }
 	ip := req.ip
 	hops := split(req.headers["x-forwarded-for"] or "", ",")
 	i := len(hops) - 1
-	while i >= 0 && __web_private(ip) {
+	while i >= 0 && __http_private(ip) {
 		hop := trim(hops[i])
 		if hop == "" || len(hop) > 45 { break }
 		ip = hop
@@ -328,15 +328,6 @@ fn __web_ip(req Request) str {
 		}
 	}
 	return ip
-}
-
-fn __web_private(ip str) bool {
-	if ip == "" || ip == "::1" || starts_with(ip, "127.") || starts_with(ip, "10.") || starts_with(ip, "192.168.") { return true }
-	if starts_with(ip, "172.") {
-		n := parse_int(split(ip, ".")[1]) or 0
-		return n >= 16 && n < 32
-	}
-	return contains(ip, ":") && (starts_with(lower(ip), "fc") || starts_with(lower(ip), "fd"))
 }
 
 // ---- one thread for the handler ----

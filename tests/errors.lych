@@ -222,6 +222,7 @@ fn crash3(what str) {
 	if what == "bytes" { assert text + "\xff" == "a\xc3" }
 	if what == "plain" { assert text + "b" == "ac" }
 	if what == "same" { assert text + "\t" != "a\t" }
+	if starts_with(what, "once") { wrong(parse_int(what[4..]) or 0) catch e { eprintln("error", e) } }
 	exit(0)
 }
 
@@ -306,4 +307,103 @@ test "a loop over the pairs of a map from a call" {
 	total := 0
 	for name, age in ages() { total += age + len(name) }
 	assert total == 76
+}
+
+// ---- an assert evaluates its operands once ----
+
+// These say on stderr that they were called.
+fn note[T](name str, x T) T {
+	eprintln(name)
+	return x
+}
+
+fn note_or_fail(n int) !int {
+	eprintln("try")
+	if n < 0 { fail "negative" }
+	return n
+}
+
+enum Light {
+	Red
+	Green
+}
+
+struct Box {
+	n int
+	lights []Light
+	xs []int
+}
+
+fn next_light(b Box) Light {
+	append(b.lights, Red)
+	if len(b.lights) > 1 { return Green }
+	return Red
+}
+
+fn grow(b Box) int {
+	b.n += 1
+	append(b.xs, b.n)
+	return b.n
+}
+
+// Each of these fails in the assert that its number picks.
+fn wrong(which int) ! {
+	b := Box{n: 1, xs: [7]}
+	if which == 0 { assert note("a", 1) == note("b", 2) }
+	if which == 1 { assert note_or_fail(3)? > 4 }
+	if which == 2 { assert note("a", 1) == 1 && note("b", 2) == 3 && note("c", true) }
+	if which == 3 { assert note("a", "x\r") == note("b", "x") }
+	if which == 4 { assert contains(note("a", "text"), note("b", "z")) }
+	if which == 5 { assert note("a", [1, 2]) == [1, 3] }
+	if which == 6 { assert next_light(b) == Green }
+	if which == 7 { assert note("a", [1]) != [1] }
+	if which == 8 { assert b.n == grow(b) }
+	if which == 9 { assert b.xs[len(b.xs) - 1] == grow(b) }
+	if which == 10 { assert note("a", "b") < note("b", "a") }
+	if which == 11 { assert note("a", 1) == 1.5 }
+	if which == 12 { assert (note_or_fail(-1) or 5) == 6 }
+	if which == 13 { assert note("a", 1) == 2 || note("b", 1) == 2 }
+	if which == 14 { assert note_or_fail(-1)? == 1 }
+	if which == 15 { assert len(note("a", [1, 2])) == 3 }
+	if which == 16 { assert !(note("a", 2) == 2) }
+	if which == 17 { assert note("a", {"k": 1}) == {"k": 2} }
+}
+
+test "an assert evaluates its operands once and shows what it compared" {
+	want := [
+		"a b trap: assert failed: 1 == 2 at",
+		"try trap: assert failed: 3 > 4 at",
+		"a b trap: assert failed: 2 == 3 at",
+		"a b trap: assert failed: \"x\\r\" == \"x\" at",
+		"a b trap: assert failed: \"text\" contains \"z\" at",
+		"a trap: assert failed: [1, 2] == [1, 3] at",
+		"trap: assert failed: Red == Green at",
+		"a trap: assert failed: [1] != [1] at",
+		"trap: assert failed: 1 == 2 at",
+		"trap: assert failed: 7 == 2 at",
+		"a b trap: assert failed: \"b\" < \"a\" at",
+		"a trap: assert failed: 1.0 == 1.5 at",
+		"try trap: assert failed: 5 == 6 at",
+		"a b trap: assert failed at",
+		"try error negative ",
+		"a trap: assert failed: 2 == 3 at",
+		"a trap: assert failed at",
+		"a trap: assert failed: {\"k\": 1} == {\"k\": 2} at",
+	]
+	for i, w in want {
+		code := 2
+		if i == 14 { code = 0 }
+		text := replace(stderr_of("once${i}", code)?, "\n", " ")
+		if !starts_with(text, w) { fail "assert ${i}: ${text}, expected ${w}" }
+	}
+}
+
+test "passing asserts keep nothing" {
+	b := Box{}
+	before := live_objects()
+	for i in 1..100 {
+		assert grow(b) == i && b.xs[..] == b.xs && "x${b.n}" == "x${i}"
+		assert parse_int("${i}")? >= 1
+	}
+	assert live_objects() == before
 }

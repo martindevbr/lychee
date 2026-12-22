@@ -11,6 +11,7 @@
 
 import "std/fs"
 import "std/json"
+import "doc.lych"
 import "fixes.lych"
 import "json.lych"
 import "summary.lych"
@@ -48,9 +49,9 @@ fn mc_tools() str {
 	words := js_obj(["type", "\"array\"", "items", js_obj(["type", "\"string\""]), "description", "\"Arguments of the program\""])
 	return "[${join([
 		mc_tool("spec", "The Lychee specification: the whole language and the core library. Read it once before writing Lychee.", true, ["topic", mc_prop("string", "Instead, how to use a module, such as http, db, time or csv, or `threads`, `packages`; or `full`, the long reference")], ""),
-		mc_tool("summary", "Public functions and types of a module or file: std/http, std/db, core, or a path.", true, ["module", mc_prop("string", "Module name, file or directory")], "module"),
+		mc_tool("summary", "Public functions and types of a module or file: std/http, std/db, core, or a path. With `names`, what these functions do.", true, ["module", mc_prop("string", "Module name, file or directory"), "names", mc_prop("string", "Names such as `sort_by http_serve`, found in the library without `module`")], ""),
 		mc_tool("check", "Compile without running. Answers `ok` or one line per error, each with its fix.", false, ["file", file, "source", source, "fix", mc_prop("boolean", "Apply the mechanical fixes to the file, then check again")], ""),
-		mc_tool("test", "Compile and run the test blocks.", false, ["file", file, "source", source, "timeout", seconds], ""),
+		mc_tool("test", "Compile and run the test blocks.", false, ["file", file, "source", source, "only", mc_prop("string", "Run the tests with this text in their names"), "coverage", mc_prop("boolean", "Also list the lines that no test ran"), "timeout", seconds], ""),
 		mc_tool("run", "Compile and run the program. Answers with its output and exit code.", false, ["file", file, "source", source, "args", words, "stdin", mc_prop("string", "Text for standard input"), "timeout", seconds], ""),
 	], ",")}]"
 }
@@ -84,7 +85,12 @@ struct McBuild {
 
 // Runs this compiler with a command on a file. With `exe`, the program is written there.
 fn mc_compile(cmd str, path str, exe str) McBuild {
-	args := [exe_path(), cmd, "--json", path]
+	return mc_compile_with(cmd, [path], exe)
+}
+
+fn mc_compile_with(cmd str, words []str, exe str) McBuild {
+	args := [exe_path(), cmd, "--json"]
+	for w in words { append(args, w) }
 	vars := make(map[str]str)
 	vars["LYCHEE_EXE"] = exe
 	vars["LYCHEE_TIME"] = ""
@@ -215,6 +221,12 @@ fn mc_call(st McState, name str, args Json) !McAnswer {
 		text := sm_spec(words) catch e { return McAnswer{text: e, bad: true} }
 		return McAnswer{text: text}
 	}
+	if name == "summary" && js_text(js_get(args, "names")) != none {
+		words := filter(split(replace(js_text(js_get(args, "names")) or "", ",", " "), " "), w => w != "")
+		if m := js_text(js_get(args, "module")) { append(words, m) }
+		text := do_text(words) catch e { return McAnswer{text: e, bad: true} }
+		return McAnswer{text: text}
+	}
 	if name == "summary" {
 		if m := js_text(js_get(args, "module")) {
 			s := SmState{}
@@ -222,7 +234,7 @@ fn mc_call(st McState, name str, args Json) !McAnswer {
 			if len(s.diags) == 0 { return McAnswer{text: text} }
 			return McAnswer{text: join(map(s.diags, d => px_diag_text(d)), "\n"), bad: true}
 		}
-		fail "give `module`, such as std/http"
+		fail "give `module`, such as std/http, or `names`"
 	}
 	if name == "check" && js_true(js_get(args, "fix")) {
 		if path := js_text(js_get(args, "file")) {
@@ -241,8 +253,16 @@ fn mc_call(st McState, name str, args Json) !McAnswer {
 	exe := px_join(st.dir, "program")
 	if os_name() == "windows" { exe = "${exe}.exe" }
 	cmd := "build"
-	if name == "test" { cmd = "test" }
-	b := mc_compile(cmd, path, exe)
+	what := [path]
+	if name == "test" {
+		cmd = "test"
+		if only := js_text(js_get(args, "only")) {
+			append(what, "--only")
+			append(what, only)
+		}
+		if js_true(js_get(args, "coverage")) { append(what, "--coverage") }
+	}
+	b := mc_compile_with(cmd, what, exe)
 	if !b.ok { return McAnswer{text: b.text, bad: true} }
 	chmod(exe, 493) catch e { }
 	words := make([]str, 0)

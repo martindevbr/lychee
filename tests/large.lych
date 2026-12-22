@@ -1,0 +1,128 @@
+// Lists and texts of 1 MB and more, whose memory grows in place (std/prelude_large.lych).
+
+fn count(n int) []int {
+	xs := make([]int, 0)
+	for i in 0..n { append(xs, i) }
+	return xs
+}
+
+fn is_count(xs []int, n int) bool {
+	if len(xs) != n { return false }
+	for i, x in xs { if x != i { return false } }
+	return true
+}
+
+test "two lists that grow in turns" {
+	xs := make([]int, 0)
+	ys := make([]float, 0)
+	bs := make([]bool, 0)
+	for i in 0..200000 {
+		append(xs, i)
+		append(ys, float(i) / 2.0)
+		for k in 0..5 { append(bs, i % 3 == k) }
+	}
+	assert is_count(xs, 200000) && len(bs) == 1000000
+	for i, y in ys { assert y == float(i) / 2.0 }
+	for i in 0..200000 { assert bs[i * 5] == (i % 3 == 0) && !bs[i * 5 + 4] }
+}
+
+test "a list that was made with its elements grows too" {
+	xs := make([]int, 100000)
+	same := xs
+	for i in 0..100000 {
+		assert xs[i] == 0
+		xs[i] = i
+	}
+	for i in 100000..300000 { append(xs, i) }
+	assert is_count(xs, 300000) && is_count(same, 300000)
+	ys := xs[..]
+	for i in 0..100000 { append(ys, 300000 + i) }
+	assert is_count(ys, 400000) && is_count(xs, 300000)
+	while len(ys) > 70000 { remove(ys, len(ys) - 1) }
+	for i in 70000..150000 { append(ys, i) }
+	assert is_count(ys, 150000)
+}
+
+test "texts, past the addresses that a block starts with" {
+	piece := repeat("0123456789abcdef", 65536)
+	buf := make([]byte, 0)
+	for k in 0..70 {
+		push(buf, piece)
+		buf[len(buf) - 1] = byte(k)
+	}
+	assert len(buf) == 70 << 20
+	for k in 0..70 {
+		assert buf[(k << 20) + 1048575] == byte(k) && str(buf[k << 20..(k << 20) + 16]) == "0123456789abcdef"
+	}
+	assert str(buf[33 << 20..(33 << 20) + 1048575]) == piece[..1048575]
+	s := piece
+	for _ in 0..4 { s = s + "!" }
+	assert len(s) == 1048580 && ends_with(s, "f!!!!") && starts_with(s, "0123")
+}
+
+test "memory that is used again is zero" {
+	for n in [70000, 200000, 90000, 1000000, 80000, 300000] {
+		for k in 0..3 {
+			xs := make([]int, n + k)
+			for i, x in xs {
+				assert x == 0
+				xs[i] = -1
+			}
+			for i in 0..n { append(xs, -1) }
+			bs := make([]byte, 0)
+			for i in 0..n * 9 { append(bs, 255) }
+			// A text ends where its bytes do.
+			assert len(str(bs)) == n * 9
+		}
+	}
+}
+
+test "maps and lists of lists" {
+	m := make(map[int]str)
+	for i in 0..60000 { m[i] = str(i) }
+	for i in 0..60000 { assert m[i] == str(i) }
+	g := make([][]int, 0)
+	for i in 0..70000 { append(g, [i]) }
+	assert g[69999][0] == 69999 && len(g) == 70000
+	delete(m, 5)
+	assert len(m) == 59999 && !has(m, 5)
+}
+
+struct Work {
+	n int
+	from []int
+	to chan []int
+}
+
+fn work(w Work) {
+	xs := w.from[..]
+	for i in len(xs)..w.n { append(xs, i) }
+	send(w.to, xs)
+	// A list that nobody takes goes away with the thread.
+	left := count(150000)
+	assert len(left) == 150000
+}
+
+test "threads have large blocks of their own" {
+	to := make(chan []int)
+	base := count(100000)
+	for k in 0..4 { spawn(work, Work{n: 200000 + k, from: base, to: to}) }
+	total := 0
+	for _ in 0..4 {
+		xs := recv(to)?
+		assert is_count(xs, len(xs))
+		total += len(xs)
+	}
+	assert total == 800006
+}
+
+test "nothing is lost" {
+	before := live_objects()
+	for k in 1..6 {
+		xs := count(80000 * k)
+		ys := map(xs, x => str(x))
+		sort_by(xs, x => -x)
+		assert xs[0] == 80000 * k - 1 && ys[7] == "7"
+	}
+	assert live_objects() == before
+}

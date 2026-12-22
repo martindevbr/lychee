@@ -257,7 +257,7 @@ page := embed("page.html")                the contents of the file, as a str
 
 ### Cryptography
 
-`import "std/crypto"`: SHA-384 and SHA-512, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, ECDH, ECDSA signatures, RSA and ECDSA signature checks, `random_bytes(n)`, and password hashing with scrypt, all written in Lychee. The functions are listed in [MODULES.md](MODULES.md).
+`import "std/crypto"`: SHA-384 and SHA-512, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, ECDH, ECDSA and RSA-PSS signatures and their checks, `random_bytes(n)`, and password hashing with scrypt, all written in Lychee. The functions are listed in [MODULES.md](MODULES.md).
 
 ```
 h := password_hash(pw)              // store h: "$scrypt$ln=15,r=8,p=1$<salt>$<hash>"
@@ -277,18 +277,48 @@ fn main() ! {
 
 `http_tls` makes the servers started after it speak https by themselves, with no proxy in front: keep-alive, files, uploads, WebSockets (`wss://`), the time limits and the stop work as over plain http. `req.https` is true, and std/web sets its `https` option by itself, which gives cookies `Secure` and answers HSTS. It fails when a file cannot be read, when the key does not belong to the certificate, and for keys it cannot use, and says what to do.
 
-- **Files.** The first is the certificate followed by the ones that signed it, in PEM, as certbot writes `fullchain.pem`; the second is the private key, PKCS #8 or SEC 1, without a password. Keys are P-256 or P-384. RSA keys are refused: `certbot --key-type ecdsa`, or for a try-out on this machine `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout key.pem -out cert.pem -days 30 -subj /CN=localhost -addext subjectAltName=DNS:localhost`.
+- **Files.** The first is the certificate followed by the ones that signed it, in PEM, as certbot writes `fullchain.pem`; the second is the private key, PKCS #8 or SEC 1, without a password. Keys are P-256, P-384, or RSA of 2048 to 4096 bits. P-256 is the best choice (`certbot --key-type ecdsa`): a handshake with an RSA key costs the server many times as much. For a try-out on this machine `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout key.pem -out cert.pem -days 30 -subj /CN=localhost -addext subjectAltName=DNS:localhost`.
 - **Renewal.** The files are looked at every 5 seconds. New ones that fit together are used for new connections without a restart; otherwise the old certificate stays, and standard error says why. The process must still be allowed to read the key.
 - **Several sites.** Each call of `http_tls` adds a certificate, and the name that the client asks for (SNI) chooses among them. The first is used for unknown names.
 - **Free ports.** `http_serve(0, ...)` and `http_port()` work the same over https.
 - **Plain http.** `http_to_https(80)` answers each request there with a 308 to the same address under https, on the port of the server that starts next. Someone who speaks plain http to the https port gets the same answer.
 - **Clients** need TLS 1.3 with X25519 or P-256 for the key exchange, which browsers, curl, Windows and the usual libraries have had since about 2018 to 2021. Older ones are refused with the alert `protocol_version`.
 - **Ports.** On Linux, ports below 1024 need root or `sudo setcap cap_net_bind_service=+ep ./app` after each build.
-- **Not here:** getting certificates (ACME), TLS 1.2, HTTP/2, client certificates, and https for `http_listen` with `http_accept`.
+- **Not here:** TLS 1.2, HTTP/2, client certificates, and https for `http_listen` with `http_accept`.
 
 **The TLS code has not been audited.** It is written in Lychee for this library ([std/tls13](modules/tls13.md)) and tested against OpenSSL, SChannel, curl and damaged input, but no outside expert has reviewed it. Where a mistake would be costly, put a proxy with an established TLS library in front, such as Caddy or nginx.
 
-With certbot, take the first certificate before the server runs (`certbot certonly --standalone --key-type ecdsa -d example.com`), and for renewals answer the challenge in the handler and use `--webroot -w acme`:
+### Certificates by themselves
+
+```
+fn main() ! {
+	http_tls_auto(AutoTls{names: ["example.com", "www.example.com"], email: "owner@example.com", agree_terms: true})?
+	http_serve(443, handle)?                      // or web_serve
+}
+```
+
+In place of `http_tls`: the server asks Let's Encrypt for a certificate, proves on port 80 that the names are its own, and renews it when a third of its time is left, without a restart (ACME, RFC 8555, with HTTP-01). What it needs:
+
+- **The names lead to this machine**, and ports 80 and 443 are open to the world. Port 80 is opened by itself and sends everything else to https; `http_to_https(8080)` after the call chooses another one, for a machine where port 80 arrives at 8080. Lychee servers listen on IPv4 only: a name that also has an IPv6 address (AAAA) of this machine is looked for there first, which costs time or fails, so leave that record out. On Linux the trusted authorities of the system must be installed (`ca-certificates`), which small container images leave out.
+- **`agree_terms: true`** says that the owner of the site has read the [terms of service](https://letsencrypt.org/repository/) of the authority and agrees. Without it the call fails and says so. A program, or an agent that writes one, cannot agree in the place of the owner: ask first.
+- **`folder`**, `.certs` when left out, is kept between starts, also when the program runs in a container. It has the key of the account and one file for each site with its key and certificates, readable only by the user of the program (on Windows, by whoever may read the folder above). Without it each start asks for new certificates, and Let's Encrypt gives only five a week for the same names. Keep it out of version control. `std/web` never serves it, because its name starts with a dot.
+
+The server answers at once. Until the first certificate is there, usually some seconds, port 80 answers 503 and https is refused; with a certificate from an earlier start, https works from the first moment. What happens is written to standard error:
+
+```
+http_tls_auto: asking acme-v02.api.letsencrypt.org for a certificate for example.com, www.example.com
+http_tls_auto: example.com has a certificate; it is renewed in 59 days
+```
+
+**Try with `staging: true` first.** The trying-out side of Let's Encrypt has generous limits; browsers do not trust its certificates, which are kept apart and never used once `staging` is gone.
+
+**When it fails**, the site goes on with the certificate that it has, and the reason is in standard error, as in `DNS problem: NXDOMAIN looking up A for www.example.com`. The next attempt is after 5 minutes, then 10, 20 and so on up to half a day, or as long as the authority says. This survives a restart, so that a program that is started again and again does not use up the limits of the authority: after a repair, delete the `.wait` file that the message names and start again.
+
+`email` may be left out. `ca` is the directory of another authority that speaks ACME; accounts made by hand (external account binding) are not supported. Nor are certificates for `*.example.com`, which need a proof in the DNS, and for IP addresses. Several calls add several sites, one certificate each; one call takes up to 100 names. Two servers behind one name cannot both get certificates this way, since the proof arrives at either.
+
+### With certbot
+
+Take the first certificate before the server runs (`certbot certonly --standalone --key-type ecdsa -d example.com`), and for renewals answer the challenge in the handler and use `--webroot -w acme`:
 
 ```
 if starts_with(req.path, "/.well-known/acme-challenge/") {
@@ -308,7 +338,7 @@ An answer to a request with a cookie or an `Authorization` header, or one that s
 
 `Response{status: 200, file: "intro.mp4"}` from a handler of `http_serve` or `web_serve` sends the file in pieces, with its content type and `Range` requests. `import "std/ws"` adds WebSockets on the same port: `return ws_accept(req, chat, state)` runs `fn chat(ws Ws, state T) !` on a thread of its own, with `ws_read`, `ws_send` and rooms for `ws_broadcast`. Both are described in [MODULES.md](modules/ws.md); a chat with its page is [examples/chat.lych](../examples/chat.lych).
 
-`http_max_body("/upload", 500 * 1048576)`, before the server starts, lets that path and those below it take larger bodies than the 16 MB of the others. The files of a form then go to disk while they arrive, and are deleted after the handler unless it keeps them. `http_max_conns(n)` changes how many connections may be open. See [MODULES.md](modules/web.md#large-uploads).
+`http_max_body("/upload", 500 * 1048576)`, before the server starts, lets that path and those below it take larger bodies than the 16 MB of the others. The files of a form then go to disk while they arrive, and are deleted after the handler unless it keeps them. `http_max_conns(n)` changes how many connections may be open; one client address gets a quarter of them. See [MODULES.md](modules/web.md#large-uploads).
 
 ## Websites: std/web
 
@@ -917,6 +947,7 @@ while true {
 ```
 db_open(path str) !Db                  creates the file when missing; the log is path-wal; one program at a time
 db_close(db Db)                        writes everything, removes the log
+db_compact(db Db) !                    gives the space of deleted data back at once; it also happens by itself when most of the file is free
 db_put(db Db, key str, value str) !    keys up to 999 bytes, values of any length; any bytes
 db_get(db Db, key str) ?str
 db_delete(db Db, key str) !bool        false when absent
@@ -937,10 +968,10 @@ db_count(db Db, q Query) int
 db_remove_rows(db Db, q Query) !int
 db_json(rows []map[str]str) str                     JSON array of objects, every value a JSON string
 
-struct Query { table str, where str, eq ?str, min ?str, max ?str, prefix ?str, order str, desc bool, limit int, offset int }
+struct Query { table str, where str, eq ?str, min ?str, max ?str, prefix ?str, order str, desc bool, limit int, offset int, also ?Query, join str, on str, to str, group str, sum str }
 ```
 
-A row is a `map[str]str` and always has an `"id"`. Tables need no declaration. A `Query` tests the field `where` against the given `eq`, `min` and `max` (both included) and `prefix`; with `where` empty every row passes. Rows come sorted by `order` (the id when empty), largest first with `desc`, then `offset` rows are skipped and at most `limit` returned (0: all). Values written as `str(n)` compare as numbers and before other text; other text compares by bytes. `where` on `"id"` or on a field with `db_index` reads only the matching rows. Each change outside `db_begin`/`db_commit` waits for the disk, so put many changes in one transaction. A damaged page is a runtime error, like an index out of range, and closes the database.
+A row is a `map[str]str` and always has an `"id"`. Tables need no declaration. A `Query` tests the field `where` against the given `eq`, `min` and `max` (both included) and `prefix`; with `where` empty every row passes. Rows come sorted by `order` (the id when empty), largest first with `desc`, then `offset` rows are skipped and at most `limit` returned (0: all). Values written as `str(n)` compare as numbers and before other text; other text compares by bytes. `where` on `"id"` or on a field with `db_index` reads only the matching rows. `also` is one more condition. `join: "users", on: "user"` adds to each row the row of `users` with the id in `user`, its fields named `users_name`, usable in the whole query; `join: "posts", to: "user"` goes the other way. `group: "user", sum: "total"` gives one row for each value, with `"count"` and `"sum"`; `sum` alone, one row for all. Each change outside `db_begin`/`db_commit` waits for the disk, so put many changes in one transaction. A damaged page is a runtime error, like an index out of range, and closes the database.
 
 ```
 db := db_open("blog.db")?
@@ -1107,16 +1138,48 @@ Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee
 
 `test "name" { ... }` blocks sit next to the code. `assert cond` fails the test; `?` is allowed inside. Outside tests, a failed `assert` stops the program. A failed comparison shows both values; for `assert a && b` the message names the part that failed (with its values if it is a comparison), and two texts that print alike but differ are shown with escapes (`\r`, `\t`, `\xff`).
 
+`lychee test main.lych` runs the tests of the file and of the files it imports, `lychee test shop/stock` those of a package. An operand of an `assert` is evaluated once, and the message shows the value that was compared. Options, before or after the files and directories:
+
+- `--only TEXT` runs the tests whose name contains the text, in upper or lower case, and compiles only what they reach.
+- `--coverage` ends with the lines that no test ran, by function, and the functions that were never called:
+
+  ```
+  coverage: 20 of 25 lines ran; these did not:
+  shop.lych: price 14 20-22, load 31, never called: main report
+  ```
+
+  A line counts only when every statement on it ran, so `if n < 0 { fail "negative" }` is listed until a test makes it fail. The lines of the tests themselves are not counted, nor is a program that stops before its end. With several files or directories there is one report for all: a statement ran when a test of any of them ran it.
+- `--slow` lists the five slowest tests with their milliseconds.
+- `--bench` runs each test again and again and prints the median and the best time of one run: a benchmark is a test, chosen with `--only`. The checks inside it are timed too.
+- `--seed N` repeats the random numbers of a failed test. Every run starts `random()` somewhere else, and a failure of a test that used it ends with the `--seed` to give. So a test with random inputs is a loop:
+
+  ```
+  test "sorting keeps every element" {
+  	for round in 0..200 {
+  		xs := map(make([]int, random(20)), x => random(100))
+  		ys := xs[..]
+  		sort_ints(ys)
+  		assert sum(ys) == sum(xs)
+  	}
+  }
+  ```
+
 ## Commands
 
 ```
 lychee run file.lych        compile and run
 lychee test file.lych       run the test blocks; prints failures and a summary line
 lychee check file.lych      errors only
+lychee fmt [path...]        put files, or the .lych files of directories, in the canonical layout; the current
+                            directory without a path, `-` for standard input to standard output
+lychee fmt --check          only report the files that are not, with the first line; exit code 1 if any
 lychee build file.lych      write file.exe
 lychee summary file.lych    public signatures of a file without bodies, with the names it passes on
 lychee summary std/http    signatures of a standard module: std/http, std/fs, core
 lychee summary github.com/user/repo   public signatures of a package
+lychee doc sort_by http_serve         signature and comment of functions of the library
+lychee doc file.lych [name...]        public names of a file with the comments above them; also std/http, a
+                                      directory or github.com/user/repo
 lychee add path@version     download a package and pin it in lychee.mod and lychee.lock
 lychee get                  download the packages lychee.lock pins
 lychee lsp                  language server for editors (LSP on stdin and stdout); setup in editors/README.md
@@ -1128,6 +1191,8 @@ lychee upgrade              replace this lychee with the latest release
 `lychee new` writes `main.lych` (a working program with tests), `AGENTS.md` (how a coding agent should work on it, in about 150 tokens), `CLAUDE.md` (which points to `AGENTS.md`), `.mcp.json` (which offers `lychee mcp` to a client that reads it) and `.gitignore` into a new or empty directory. The templates: `site` is a page with a form stored in std/db and rendered with std/template; `api` is a JSON API over std/db; `cli` reads arguments and files; `worker` is a pool of threads fed by channels.
 
 Errors come one per line as `file:line:col CODE message | fix: what to change`. Apply the fix text and run again.
+
+`lychee fmt` prints the names of the files it changed. It changes layout, and spellings carried over from other languages (`let x = 1`, `a and b`, `-> int`), never what a program means: the new text is parsed and compared with the old before it is written, and a file with errors is reported and left alone. Comments stay, a run of blank lines becomes one, a struct or enum written on one line stays on it, and lists keep their line breaks. Files whose name starts with a dot are left out. There are no settings.
 
 ### JSON diagnostics
 

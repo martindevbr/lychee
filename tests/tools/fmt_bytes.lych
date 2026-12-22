@@ -1,0 +1,72 @@
+// Compiles programs with positions that do not depend on their layout, and prints a hash of
+// each executable. fmt_check.py runs it on the repository before and after `lychee fmt`: the
+// hashes must be the same. The position of a node becomes its number in the file.
+//
+//   fmt_bytes FILE...     from the root of a tree; `path hash` for each program and `test path
+//                         hash` for its tests, or `path error MESSAGE`
+
+import "std/fs"
+import "std/hash"
+import "../../compiler/load.lych"
+import "../../compiler/check.lych"
+import "../../compiler/back.lych"
+import "../../compiler/lower.lych"
+import "../../compiler/parser.lych"
+import "../../compiler/pe.lych"
+
+fn by_number(prog PxProgram) {
+	for f, p in prog.parses {
+		if prog.trusted[f] { continue }
+		at := make(map[int]int)
+		for it in p.unit.items { at[px_pos(p.ids.lines[it.id], p.ids.cols[it.id])] = px_pos(it.id + 1, 1) }
+		for i in 0..len(p.ids.lines) {
+			p.ids.lines[i] = i + 1
+			p.ids.cols[i] = 1
+		}
+		for id, n in p.notes {
+			n.line = id + 1
+			n.col = 1
+		}
+		for x in prog.funcs {
+			if x.file == f { x.pos = at[x.pos] }
+		}
+		for x in prog.structs {
+			if x.file == f { x.pos = at[x.pos] }
+		}
+		for x in prog.enums {
+			if x.file == f { x.pos = at[x.pos] }
+		}
+	}
+}
+
+fn first_error(ds []PxDiag) str {
+	return "error ${ds[0].code} ${ds[0].msg}"
+}
+
+fn hash_of(path str, mode int) str {
+	r := px_load(path, mode, "")
+	if len(r.diags) > 0 { return first_error(r.diags) }
+	by_number(r.prog)
+	out := px_check(r.prog)
+	if len(out.diags) > 0 { return first_error(out.diags) }
+	cx := lw_new(out.prog)
+	g := xm_generate(bk_optimize(cx, lw_program(cx), false), false)
+	return sha256_hex(str(pe_build(g.out)))[..16]
+}
+
+fn main() {
+	for path in args() {
+		main := false
+		tests := false
+		for it in px_parse(read_file(path) or "", path).unit.items {
+			match it.k {
+				ItFn(f) { main = main || f.name == "main" }
+				ItTest(_, _) { tests = true }
+				else { }
+			}
+		}
+		if main { println(path, hash_of(path, LD_BUILD)) }
+		if tests { println("test", path, hash_of(path, LD_TEST)) }
+		flush()
+	}
+}

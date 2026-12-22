@@ -94,12 +94,12 @@ fn __thr_spawn(f int, arg int, kind int, d str, defs str) int {
 		__pkdefs = __buf(__addr(defs))
 		__pack(arg, __buf(__addr(d)))
 	}
-	if __memcheck != 0 { kind = kind | 16 }
+	if __memcheck & 1 != 0 { kind = kind | 16 }
 	if __tty != 0 { kind = kind | 32 }
 	// What this thread printed so far comes out before what the new one prints.
 	flush()
 	t := __thx_spawn(f, kind, __buf(__addr(d)), __buf(__addr(defs)), __pkb, __pkn)
-	if __kids == 0 || __nkids * 8 + 8 > __room(__kids) {
+	if __kids == 0 || __nkids * 8 + 8 > __large_size(__kids) {
 		nb := __raw(max(64, __nkids * 16))
 		if __kids != 0 {
 			__copy(nb, __kids, __nkids * 8)

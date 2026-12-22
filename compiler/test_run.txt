@@ -1,0 +1,64 @@
+struct __TestRun {
+	seed int
+	failed int
+	names []str
+	times []int
+}
+
+fn __run_test(t __TestRun, name str, f fn() !) {
+	random_seed(t.seed)
+	start := __seed
+	t0 := __os_ticks()
+	ok := true
+	f() catch e {
+		ok = false
+		t.failed += 1
+		again := ""
+		if __seed != start { again = " (random numbers of --seed ${t.seed})" }
+		println("FAIL ${name}: ${e}${again}")
+	}
+	ms := __os_ticks() - t0
+	if ok { __run_timed(name, f, ms) }
+	append(t.names, name)
+	append(t.times, ms)
+}
+
+// Runs a test again and again: ten rounds of at least 50 ms, or fewer of a slow one.
+fn __run_timed(name str, f fn() !, first int) {
+	n := 1
+	rounds := 10
+	if first >= 50 {
+		rounds = max(3, min(10, 3000 / first))
+	} else {
+		while true {
+			if __run_round(f, n) >= 50 { break }
+			n *= 2
+		}
+	}
+	each := make([]float, 0)
+	for i in 0..rounds { append(each, float(__run_round(f, n)) * 1000000.0 / float(n)) }
+	sort_by(each, x => x)
+	println("${name}: ${__run_span(each[rounds / 2])} (best ${__run_span(each[0])}), ${n * rounds} runs")
+}
+
+fn __run_round(f fn() !, n int) int {
+	t0 := __os_ticks()
+	for i in 0..n { f() catch e { } }
+	return __os_ticks() - t0
+}
+
+fn __run_span(ns float) str {
+	if ns < 1000.0 { return "${fmt(ns, 1)} ns" }
+	if ns < 1000000.0 { return "${fmt(ns / 1000.0, 1)} us" }
+	return "${fmt(ns / 1000000.0, 1)} ms"
+}
+
+fn __run_slowest(t __TestRun) {
+	order := make([]int, 0)
+	for i, ms in t.times {
+		if ms > 0 { append(order, i) }
+	}
+	sort_by(order, i => -t.times[i])
+	if len(order) == 0 { println("slowest: all under 1 ms") }
+	for i in order[..min(5, len(order))] { println("${t.times[i]} ms  ${t.names[i]}") }
+}

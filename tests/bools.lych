@@ -1,0 +1,215 @@
+// Lists of bool, whose elements take one byte each, through everything that handles lists.
+
+import "std/json"
+
+struct Mask {
+	name str
+	on []bool
+	last bool
+	rows [][]bool
+}
+
+enum Shape {
+	Dots([]bool)
+	Pair(bool, ?[]bool)
+	Empty
+}
+
+fn stripes(n int) []bool {
+	xs := make([]bool, n)
+	for i, _ in xs { xs[i] = i % 3 == 0 }
+	return xs
+}
+
+test "literals, make, elements, append and remove" {
+	xs := [true, false, true]
+	assert len(xs) == 3 && xs[0] && !xs[1] && xs[2]
+	for x in make([]bool, 40) { assert !x }
+	for x in make([]bool, 40, true) { assert x }
+	a := 3
+	assert [a > 2, a > 3, a == 3 || a < 0] == [true, false, true]
+	ys := make([]bool, 0)
+	for i in 0..1000 { append(ys, i % 7 == 2 || i % 5 == 0) }
+	for i, y in ys { assert y == (i % 7 == 2 || i % 5 == 0) }
+	n := 0
+	for y in ys { if y { n += 1 } }
+	remove(ys, 0)
+	remove(ys, 998)
+	assert len(ys) == 998 && ys[1] && ys[4] && !ys[0] && !ys[997] && n == 315
+	zs := append(remove([true, false], 0), true)
+	assert zs == [false, true]
+	// What was removed leaves nothing behind.
+	append(ys, false)
+	assert !ys[998]
+}
+
+test "slices are copies" {
+	xs := stripes(100)
+	ys := xs[3..9]
+	assert ys == [true, false, false, true, false, false] && xs[..1] == [true] && len(xs[99..]) == 1
+	ys[0] = false
+	assert xs[3] && len(xs[5..5]) == 0 && xs[..] == xs
+	assert xs[90..] == stripes(100)[90..]
+}
+
+test "equality, contains and text" {
+	assert stripes(50) == stripes(50) && stripes(50) != stripes(51)
+	one := stripes(50)
+	one[49] = !one[49]
+	assert one != stripes(50)
+	assert contains([false, true], true) && !contains([false, false], true) && !contains(make([]bool, 0), false)
+	assert str([true, false]) == "[true, false]" && "${make([]bool, 0)}" == "[]"
+	assert str([[true], [], [false, true]]) == "[[true], [], [false, true]]"
+	assert [[true], [false]] == [[true], [false]] && [[true]] != [[false]]
+}
+
+test "inside structs, enums, maps and optional values" {
+	m := Mask{name: "a", on: [true, false], last: true, rows: [[true], stripes(4)]}
+	assert str(m) == "Mask{name: \"a\", on: [true, false], last: true, rows: [[true], [true, false, false, true]]}"
+	assert m == Mask{name: "a", on: [true, false], last: true, rows: [[true], stripes(4)]}
+	m.rows[1][3] = false
+	assert m != Mask{name: "a", on: [true, false], last: true, rows: [[true], stripes(4)]}
+	assert m.rows[1] == [true, false, false, false]
+	e := Dots([true, true])
+	assert e == Dots([true, true]) && e != Dots([true, false]) && str(Pair(false, [true])) == "Pair(false, [true])"
+	by := make(map[str][]bool)
+	by["x"] = [true, false]
+	append(by["x"], true)
+	assert by["x"] == [true, false, true] && by == by && str(by) == "{\"x\": [true, false, true]}"
+	flags := make(map[int]bool)
+	for i in 0..20 { flags[i] = i % 2 == 0 }
+	assert flags[4] && !flags[5] && len(flags) == 20
+	var some ?[]bool = [false, true]
+	if xs := some { assert xs[1] && len(xs) == 2 } else { assert false }
+}
+
+test "functions over lists" {
+	xs := stripes(30)
+	assert map([1, 2, 3], x => x > 1) == [false, true, true]
+	assert map(xs[..4], x => !x) == [false, true, true, false]
+	assert len(filter(xs, x => x)) == 10 && all(filter(xs, x => x), x => x) && !any(filter(xs, x => !x), x => x)
+	assert fold(xs, 0, (n, x) => n * 2 % 1000003 + if_one(x)) == fold(range30(), 0, (n, i) => n * 2 % 1000003 + if_one(i % 3 == 0))
+	reversed := xs[..4]
+	reverse(reversed)
+	assert reversed == [true, false, false, true]
+	swap(reversed, 0, 1)
+	assert reversed == [false, true, false, true]
+}
+
+fn if_one(x bool) int {
+	if x { return 1 }
+	return 0
+}
+
+fn range30() []int {
+	xs := make([]int, 0)
+	for i in 0..30 { append(xs, i) }
+	return xs
+}
+
+test "sorting" {
+	for n in [0, 1, 2, 3, 15, 16, 17, 100, 1000] {
+		xs := stripes(n)
+		sort(xs, (a, b) => !a && b)
+		k := 0
+		for x in xs { if !x { k += 1 } }
+		assert k == n - (n + 2) / 3
+		for i, x in xs { assert x == (i >= k) }
+		sort_by(xs, x => if_one(!x))
+		for i, x in xs { assert x == (i < n - k) }
+	}
+	// A function that says nothing leaves the order.
+	ys := stripes(200)
+	sort(ys, (a, b) => false)
+	assert ys == stripes(200)
+	rows := [[true, true], [false], [true]]
+	sort_by(rows, r => len(r))
+	assert rows == [[false], [true], [true, true]]
+}
+
+struct Work {
+	c chan Mask
+	d chan []bool
+	m Mask
+}
+
+fn invert(w Work) {
+	m := w.m
+	send(w.d, m.on)
+	for r in m.rows { for i, x in r { r[i] = !x } }
+	m.on = map(m.on, x => !x)
+	send(w.c, m)
+}
+
+test "copies for other threads" {
+	c := make(chan Mask)
+	d := make(chan []bool)
+	m := Mask{name: "t", on: stripes(1001), last: false, rows: [[], stripes(9), [true]]}
+	spawn(invert, Work{c: c, d: d, m: m})
+	assert recv(d)? == stripes(1001)
+	back := recv(c)?
+	assert back.on == map(stripes(1001), x => !x) && back.rows == [[], map(stripes(9), x => !x), [false]]
+	assert m.on == stripes(1001) && m.rows[2] == [true]
+	append(back.on, true)
+	assert len(back.on) == 1002 && back.on[1001]
+}
+
+test "json" {
+	m := Mask{name: "j", on: [true, false, true], last: false, rows: [[], [false]]}
+	text := json_encode(m)
+	assert text == "{\"name\":\"j\",\"on\":[true,false,true],\"last\":false,\"rows\":[[],[false]]}"
+	back := json_decode[Mask](text)?
+	assert back == m
+	assert json_decode[[]bool]("[true, false]")? == [true, false]
+}
+
+test "nothing is lost" {
+	before := live_objects()
+	for _ in 0..3 {
+		xs := stripes(5000)
+		ys := [xs, xs[10..20], map(xs, x => !x)]
+		append(ys[1], true)
+		sort(ys[2], (a, b) => a && !b)
+	}
+	assert live_objects() == before
+}
+
+struct Flags {
+	a bool
+	b bool
+	c bool
+}
+
+fn flags_of(x int, bs []byte) Flags {
+	return Flags{a: x & 8 != 0, b: bs[0] != 0, c: !(x & 6 == 0)}
+}
+
+fn count_bytes(xs []byte) int {
+	n := 1
+	for x in xs {
+		if x != 0 { n += 1 }
+	}
+	return n
+}
+
+fn count_bits(xs []int) int {
+	n := 0
+	for x in xs {
+		if x & 12 != 0 { n += 1 }
+		if !(x & 3 == 0) { n -= 1 }
+	}
+	return n
+}
+
+// A test of a byte or of some bits is true or false as a value too, not the number it found.
+test "tests of bytes and bits as values" {
+	bs := [byte(3), byte(0), byte(2), byte(255), byte(1)]
+	assert count_bytes(bs) == 5
+	assert count_bits([12, 4, 8, 3, 2, 0, 16]) == 1
+	yes := flags_of(14, bs)
+	no := flags_of(1, bs[1..2])
+	assert yes == Flags{a: true, b: true, c: true} && no == Flags{a: false, b: false, c: false}
+	assert "${yes.a} ${yes.b} ${yes.c} ${no.a} ${no.b} ${no.c}" == "true true true false false false"
+	assert map([8, 7, 24], x => x & 8 != 0) == [true, false, true]
+	assert contains(map(bs, x => x != 0), true) && map(bs, x => x != 0) == [true, false, true, true, true]
+}
