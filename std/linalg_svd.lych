@@ -33,6 +33,26 @@ fn __la_svd(a Mat, vectors bool, who str) !Svd {
 	tau := make([]float, n)
 	tau2 := make([]float, n)
 	__la_bidiagonal(__la_p(w.data), n, d, e, left, tau, right, tau2)
+	order := make([]int, n)
+	for i in 0..n { order[i] = i }
+	if vectors && n > 2 * __LA_DIVIDE {
+		x := zeros(n, n)
+		y := zeros(n + 1, n + 1)
+		__la_conquer_svd(d, e, 0, n, x, y)?
+		sort_by(order, i => -d[i])
+		// The last column and row of y are those of the column that a does not have.
+		u := zeros(n, n)
+		vt := zeros(n, n)
+		for i, o in order {
+			__copy(__la_p(u.data) + i * n * 8, __la_p(x.data) + o * n * 8, n * 8)
+			__copy(__la_p(vt.data) + i * n * 8, __la_p(y.data) + o * (n + 1) * 8, n * 8)
+		}
+		__la_onto(left, tau, 0, u, false)
+		__la_onto(right, tau2, 1, vt, false)
+		u = transpose(u)
+		if a.rows > n { u = matmul(q, u) }
+		return Svd{u: u, s: map(order, o => d[o] * scale), vt: vt}
+	}
 	x := __LaWaves{}
 	y := __LaWaves{}
 	if vectors {
@@ -40,8 +60,6 @@ fn __la_svd(a Mat, vectors bool, who str) !Svd {
 		y = __la_waves(__la_form(right, tau2, 1, n), true)
 	}
 	__la_bidiagonal_qr(d, e, x, y, who)?
-	order := make([]int, n)
-	for i in 0..n { order[i] = i }
 	sort_by(order, i => -abs(d[i]))
 	s := map(order, o => abs(d[o]) * scale)
 	if !vectors { return Svd{u: zeros(0, 0), s: s, vt: zeros(0, 0)} }
@@ -119,6 +137,10 @@ fn __la_bidiagonal(a int, n int, d []float, e []float, left Mat, tau []float, ri
 	beta := [0.0]
 	c := make([]float, n)
 	cp := __la_p(c)
+	// Both products at once is the quickest way to one of them too: the other gets zeros.
+	nothing := make([]float, 2 * n)
+	idle := __la_p(nothing)
+	spare := idle + la
 	k0 := 0
 	while k0 < n {
 		nb := min(__LA_NB, n - k0)
@@ -151,7 +173,7 @@ fn __la_bidiagonal(a int, n int, d []float, e []float, left Mat, tau []float, ri
 			o1 := o + 8
 			m1 := m - 1
 			if t != 0.0 {
-				for r in i..n { __la_axpy(y + o1, a + r * la + o1, m1, __la_g(v + r * 8)) }
+				__la_both(m, m1, a + i * la + o1, la, idle, v + o, spare, y + o1)
 				for l in 0..j {
 					vv := __la_dot(vp + l * la + o, v + o, m)
 					xv := __la_dot(xp + l * la + o, v + o, m)
@@ -172,7 +194,7 @@ fn __la_bidiagonal(a int, n int, d []float, e []float, left Mat, tau []float, ri
 			__copy(u + o1, cp + o1, m1 * 8)
 			__copy(__la_p(right.data) + i * la + o1, cp + o1, m1 * 8)
 			if t != 0.0 {
-				for r in i + 1..n { __la_s(x + r * 8, __la_dot(a + r * la + o1, u + o1, m1)) }
+				__la_both(m1, m1, a + (i + 1) * la + o1, la, u + o1, idle, x + o1, spare)
 				for l in 0..j + 1 { __la_axpy(x + o1, vp + l * la + o1, m1, -__la_dot(yp + l * la + o1, u + o1, m1)) }
 				for l in 0..j { __la_axpy(x + o1, xp + l * la + o1, m1, -__la_dot(up + l * la + o1, u + o1, m1)) }
 				for r in i + 1..n { __la_s(x + r * 8, t * __la_g(x + r * 8)) }

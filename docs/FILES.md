@@ -217,6 +217,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | linalg | 260 | Vectors and matrices of floats |
 | linalg_deflate | 210 | Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR steps have isolated them (aggressive early deflation, Braman, ... |
 | linalg_divide | 220 | Part of std/linalg: eigenvalues and vectors of a large symmetric tridiagonal matrix by divide and conquer (Cuppen; Gu and Eisenstat 1995; dstedc of LAPACK) |
+| linalg_divide_svd | 170 | Part of std/linalg: singular values and vectors of a large bidiagonal matrix by divide and conquer (Gu and Eisenstat 1995; dbdsdc of LAPACK), with the tools ... |
 | linalg_eig | 320 | Part of std/linalg: eigenvalues and eigenvectors of any square matrix |
 | linalg_eigen | 170 | Part of std/linalg: eigenvalues of symmetric matrices |
 | linalg_expm | 40 | Part of std/linalg: the exponential of a matrix |
@@ -225,7 +226,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | linalg_qr | 170 | Part of std/linalg: QR factors and least squares |
 | linalg_schur | 500 | Part of std/linalg: the real Schur form of a square matrix, a = z t z^T with z orthogonal and t upper triangular but for 2x2 blocks on its diagonal, one for ... |
 | linalg_solve | 380 | Part of std/linalg: linear systems, LU and Cholesky |
-| linalg_svd | 430 | Part of std/linalg: singular values, and what is read from them |
+| linalg_svd | 460 | Part of std/linalg: singular values, and what is read from them |
 | linalg_waves | 180 | Part of std/linalg: many rotations of the rows of a matrix, saved and then done together |
 | math | 510 | Floating point math in pure Lychee |
 | math_int | 150 | Part of std/math: functions over ints |
