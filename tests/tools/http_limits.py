@@ -248,6 +248,17 @@ def limits():
         ("length with a sign", b"POST /x HTTP/1.1\r\nContent-Length: +5\r\n\r\n", 400),
         ("no number", b"POST /x HTTP/1.1\r\nContent-Length: 1x\r\n\r\n", 400),
         ("two lengths", b"POST /x HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n", 400),
+        # Lines that another program on the way may read in another way.
+        ("space before the colon", b"POST /x HTTP/1.1\r\nContent-Length : 5\r\n\r\nhello", 400),
+        ("a line that begins with a space", b"GET /x HTTP/1.1\r\nA: b\r\n c: d\r\n\r\n", 400),
+        ("a line without a colon", b"GET /x HTTP/1.1\r\nhello\r\n\r\n", 400),
+        ("a line without a name", b"GET /x HTTP/1.1\r\n: x\r\n\r\n", 400),
+        ("a line feed alone", b"GET /x HTTP/1.1\r\nA: b\nTransfer-Encoding: chunked\r\n\r\n", 400),
+        ("a carriage return alone", b"GET /x HTTP/1.1\r\nA: b\rTransfer-Encoding: chunked\r\n\r\n", 400),
+        ("a zero byte", b"GET /x HTTP/1.1\r\nA: b\x00\r\n\r\n", 400),
+        ("a control character in the path", b"GET /x\x1b[2J HTTP/1.1\r\n\r\n", 400),
+        ("no method", b" /x HTTP/1.1\r\n\r\n", 400),
+        ("no path", b"GET\r\n\r\n", 400),
         ("120 headers", head("GET", "/", None, "", "A: b\r\n" * 120), 431),
         ("70 KB of headers", head("GET", "/", None, "", "A: %s\r\n" % ("b" * 70000)), 431),
     ]:

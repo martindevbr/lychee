@@ -42,6 +42,8 @@ struct HttpConn {
 	pos int
 	// Responses already read on this connection.
 	used int
+	// Where the headers being read began, in buf.
+	mark int
 }
 
 global __http_pool ?[]HttpConn
@@ -142,6 +144,10 @@ fn __hc_parse(url str) !HttpTarget {
 	if hash >= 0 { path = path[..hash] }
 	if len(path) == 0 || path[0] == '?' { path = "/${path}" }
 	if find(path, " ") >= 0 { path = replace(path, " ", "%20") }
+	// A line break would start a header, or a request, of its own.
+	for c in rest {
+		if c < 32 || c == 127 { fail "bad URL: it has a control character" }
+	}
 	if find(auth, "@") >= 0 { fail "bad URL '${url}': user information is not supported" }
 	host := auth
 	port_text := ""
@@ -274,6 +280,24 @@ fn __hc_send(c HttpConn, data str) bool {
 	return __send_raw(c.sock, __buf(__addr(data)), len(data))
 }
 
+// Fails when the method or a header could not be sent as it is: a line break in a value from
+// outside would start a header, or a request, of its own.
+fn __hc_check(method str, headers map[str]str) ! {
+	for c in method {
+		if !__http_tchar(c) { fail "bad HTTP method" }
+	}
+	for k, v in headers {
+		ok := k != ""
+		for c in k {
+			if !__http_tchar(c) { ok = false }
+		}
+		for c in v {
+			if c == 13 || c == 10 || c == 0 { ok = false }
+		}
+		if !ok { fail "bad request header: a line break or a character that is not allowed" }
+	}
+}
+
 // The request as one buffer: request line, headers, then the body.
 fn __hc_request(method str, t HttpTarget, headers map[str]str, body str) str {
 	out := make([]byte, 0)
@@ -313,6 +337,7 @@ fn __hc_need(c HttpConn, n int, host str) ! {
 
 // Index of the next CRLF at or after c.pos, reading more as needed. Fails on the end.
 fn __hc_line(c HttpConn, host str) !int {
+	if c.pos - c.mark > 1048576 { fail "bad response from ${host}: headers too long" }
 	from := c.pos
 	while true {
 		i := find_from(__as_str(c.buf), "\r\n", from)
@@ -375,8 +400,10 @@ fn __hc_body_chunked(c HttpConn, host str) !str {
 		}
 		if digits == 0 { fail "bad response from ${host}: bad chunk size" }
 		c.pos = e + 2
+		c.mark = c.pos
 		if size == 0 { break }
 		__hc_need(c, size + 2, host)?
+		if c.buf[c.pos + size] != 13 || c.buf[c.pos + size + 1] != 10 { fail "bad response from ${host}: a chunk longer than its size" }
 		b := __addr(body)
 		if len(body) + size > __ld(b + 8) { __grow(b, 1, max(len(body) * 2, len(body) + size)) }
 		__copy(__ld(b + 16) + len(body), __buf(__addr(c.buf)) + c.pos, size)
@@ -405,6 +432,7 @@ fn __hc_reset(c HttpConn) {
 	rest := __as_str(c.buf)[c.pos..]
 	c.buf = make([]byte, 0)
 	c.pos = 0
+	c.mark = 0
 	if len(rest) > 0 { __pushs(c.buf, rest) }
 }
 
@@ -414,13 +442,15 @@ fn __hc_response(c HttpConn, method str, host str) !Response {
 	headers := make(map[str]str)
 	status := 0
 	ver := ""
+	c.mark = c.pos
 	while true {
 		e := __hc_line(c, host)?
 		line := __as_str(c.buf)[c.pos..e]
 		c.pos = e + 2
 		if !starts_with(line, "HTTP/") || len(line) < 12 { fail "bad response from ${host}" }
 		ver = line[5..8]
-		status = parse_int(line[9..12]) catch err { fail "bad response from ${host}" }
+		status = __http_digits(line[9..12])
+		if status < 100 || line[8] != ' ' || (len(line) > 12 && line[12] != ' ') { fail "bad response from ${host}" }
 		headers = make(map[str]str)
 		while true {
 			h := __hc_line(c, host)?
@@ -431,7 +461,8 @@ fn __hc_response(c HttpConn, method str, host str) !Response {
 			field := __as_str(c.buf)[c.pos..h]
 			c.pos = h + 2
 			colon := find(field, ":")
-			if colon <= 0 { continue }
+			// A line that starts with a space goes on with the one before, an old way of folding.
+			if colon <= 0 || field[0] == ' ' || field[0] == '\t' { continue }
 			name := lower(trim(field[..colon]))
 			value := trim(field[colon + 1..])
 			if has(headers, name) {
@@ -449,10 +480,12 @@ fn __hc_response(c HttpConn, method str, host str) !Response {
 	te := lower(headers["transfer-encoding"] or "")
 	if method == "HEAD" || status == 204 || status == 304 || (status >= 100 && status < 200) {
 		body = ""
-	} else if find(te, "chunked") >= 0 {
+	} else if ends_with(te, "chunked") {
 		body = __hc_body_chunked(c, host)?
-	} else if has(headers, "content-length") {
-		n := parse_int(trim(headers["content-length"])) catch err { fail "bad response from ${host}: bad content-length" }
+		// With a length too, some program on the way may see the end elsewhere.
+		if has(headers, "content-length") { close = true }
+	} else if has(headers, "content-length") && te == "" {
+		n := __http_digits(headers["content-length"])
 		if n < 0 { fail "bad response from ${host}: bad content-length" }
 		body = __hc_body_len(c, n, host)?
 	} else {
@@ -460,12 +493,15 @@ fn __hc_response(c HttpConn, method str, host str) !Response {
 		while true {
 			k := __hc_more(c)
 			if k == -2 { fail "timed out waiting for ${host}" }
-			if k <= 0 { break }
+			if k < 0 { fail "connection closed by ${host} before the end of the answer" }
+			if k == 0 { break }
 		}
 		body = __as_str(c.buf)[c.pos..]
 		c.pos = len(c.buf)
 		close = true
 	}
+	// Bytes past the end belong to no request: the next answer would be read from them.
+	if c.pos < len(c.buf) { close = true }
 	if close { headers["connection"] = "close" }
 	return Response{status: status, body: body, type: headers["content-type"] or "", headers: headers}
 }
@@ -522,6 +558,7 @@ fn __hc_join(t HttpTarget, loc str) str {
 }
 
 fn __hc_fetch(method str, url str, headers map[str]str, body str) !Response {
+	__hc_check(method, headers)?
 	hs := make(map[str]str)
 	for k, v in headers { hs[lower(k)] = v }
 	t := __hc_parse(url)?

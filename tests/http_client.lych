@@ -43,6 +43,13 @@ fn serve(port int) ! {
 				http_write(conn, "HTTP/1.0 200 OK\r\n\r\nuntil the end")
 				http_close(conn)
 				break
+			} else if starts_with(p, "/raw") {
+				// The answer in the body of the request, as it is.
+				http_write(conn, req.body)
+				if p == "/raw-end" {
+					http_close(conn)
+					break
+				}
 			} else if p == "/redirect" {
 				answer(conn, "302 Found", "Location: /hello\r\n", "")
 			} else if p == "/deep/relative" {
@@ -206,4 +213,49 @@ test "errors" {
 	assert msg == "cannot connect to 127.0.0.1:1"
 	http_get("http://127.0.0.1:0x/") catch e { msg = e }
 	assert msg == "bad URL 'http://127.0.0.1:0x/': bad port"
+}
+
+// What the client makes of an answer: its body, or the error without the name of the host.
+fn raw(s Server, path str, answer str) str {
+	r := http_post("${s.base}${path}", "text/plain", answer) catch e { return replace(e, " from 127.0.0.1", "") }
+	return r.body
+}
+
+test "answers that break the rules" {
+	s := start_server()?
+	ok := "HTTP/1.1 200 OK\r\n"
+	assert raw(s, "/raw", "${ok}Content-Length: 2\r\n\r\nok") == "ok"
+	assert raw(s, "/raw-end", "${ok}Content-Length: 5\r\n\r\nok") == "connection closed by 127.0.0.1"
+	for bad in ["-1", "+2", "2, 3", "0x2", ""] {
+		assert raw(s, "/raw-end", "${ok}Content-Length: ${bad}\r\n\r\nok") == "bad response: bad content-length"
+	}
+	assert raw(s, "/raw-end", "${ok}Transfer-Encoding: chunked\r\n\r\n2\r\nokay\r\n0\r\n\r\n") == "bad response: a chunk longer than its size"
+	assert raw(s, "/raw-end", "${ok}Transfer-Encoding: chunked\r\n\r\nfffffffffffffffff\r\nok") == "bad response: bad chunk size"
+	assert raw(s, "/raw-end", "HTTP/1.1 -20 No\r\n\r\n") == "bad response"
+	assert raw(s, "/raw-end", "HTTP/1.1 2000 No\r\n\r\n") == "bad response"
+	assert raw(s, "/raw-end", ok + repeat("X-Many: ${repeat("y", 1000)}\r\n", 1100) + "\r\n") == "bad response: headers too long"
+	// What comes after an answer is not the answer to the next request.
+	assert raw(s, "/raw", "${ok}Content-Length: 2\r\n\r\nok${ok}Content-Length: 4\r\n\r\nevil") == "ok"
+	assert starts_with(http_get("${s.base}/hello")?.body, "hello")
+	// Chunks win over a length, and the connection is not used again.
+	r := http_post("${s.base}/raw", "text/plain", "${ok}Content-Length: 3\r\nTransfer-Encoding: chunked\r\n\r\n2\r\nok\r\n0\r\n\r\n")?
+	assert r.body == "ok" && r.headers["connection"] == "close"
+	stop_server(s)
+}
+
+test "a line break cannot start a header of its own" {
+	msg := ""
+	http_get("http://127.0.0.1:1/a\r\nX-Evil: 1") catch e { msg = e }
+	assert msg == "bad URL: it has a control character"
+	h := make(map[str]str)
+	h["X-Name"] = "ann\r\nX-Evil: 1"
+	http_fetch("GET", "http://127.0.0.1:1/", h, "") catch e { msg = e }
+	assert starts_with(msg, "bad request header")
+	delete(h, "X-Name")
+	h["X-A: 1\r\nX-B"] = "2"
+	msg = ""
+	http_fetch("GET", "http://127.0.0.1:1/", h, "") catch e { msg = e }
+	assert starts_with(msg, "bad request header")
+	http_fetch("GET / HTTP/1.1\r\nX: ", "http://127.0.0.1:1/", make(map[str]str), "") catch e { msg = e }
+	assert msg == "bad HTTP method"
 }

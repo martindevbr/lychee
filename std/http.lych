@@ -83,14 +83,28 @@ fn http_read(conn int) !Request {
 		path = target[0..q]
 		query = target[q + 1..]
 	}
-	need := 0
-	h := lower(text[0..head])
-	i := find(h, "content-length:")
-	if i >= 0 {
-		e := find_from(h, "\r\n", i)
-		if e < 0 { e = len(h) }
-		need = parse_int(trim(h[i + 15..e])) or 0
+	headers := make(map[str]str)
+	count := 0
+	for k, line in split(text[0..head], "\r\n") {
+		if k == 0 { continue }
+		colon := find(line, ":")
+		ok := colon > 0
+		for i, c in line {
+			if (i < colon && !__http_tchar(c)) || c == 13 || c == 10 || c == 0 { ok = false }
+		}
+		if ok {
+			name := lower(line[..colon])
+			value := trim(line[colon + 1..])
+			count += 1
+			ok = __http_header_ok(headers, name, value, count) && (name != "content-length" || __http_digits(value) >= 0)
+			headers[name] = value
+		}
+		if !ok {
+			__os_sock_close(conn)
+			fail "bad request"
+		}
 	}
+	need := max(__http_digits(headers["content-length"] or ""), 0)
 	start := head + 4
 	while len(buf) - start < need {
 		n := __os_recv(conn, __buf(__addr(chunk)), 4096)
@@ -102,21 +116,6 @@ fn http_read(conn int) !Request {
 	}
 	body := ""
 	if need > 0 { body = str(buf)[start..start + need] }
-	headers := make(map[str]str)
-	count := 0
-	for line in split(text[0..head], "\r\n") {
-		colon := find(line, ":")
-		if colon > 0 {
-			name := lower(trim(line[..colon]))
-			value := trim(line[colon + 1..])
-			count += 1
-			if !__http_header_ok(headers, name, value, count) {
-				__os_sock_close(conn)
-				fail "bad request"
-			}
-			headers[name] = value
-		}
-	}
 	return Request{method: parts[0], path: path, query: query, body: body, headers: headers}
 }
 
@@ -1025,17 +1024,20 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 			return true
 		}
 		if head - cn.start > 65536 { return __http_refuse(cn, 431) }
-		// Request line: method, target, version.
+		// Request line: method, target, version. A method is a word, and a target has no control
+		// characters, which would reach logs and headers.
 		p := cn.start
-		while p < head && __ldb(b + p) != 32 { p += 1 }
+		while p < head && __http_tchar(__ldb(b + p)) { p += 1 }
+		if p == cn.start || __ldb(b + p) != 32 { return __http_refuse(cn, 400) }
 		method := __http_str(b + cn.start, p - cn.start)
 		p += 1
 		q := p
 		mark := -1
-		while q < head && __ldb(b + q) != 32 && __ldb(b + q) != 13 {
+		while q < head && __ldb(b + q) > 32 && __ldb(b + q) != 127 {
 			if __ldb(b + q) == 63 && mark < 0 { mark = q }
 			q += 1
 		}
+		if q == p || (__ldb(b + q) != 32 && __ldb(b + q) != 13) { return __http_refuse(cn, 400) }
 		path := ""
 		query := ""
 		if mark >= 0 {
@@ -1046,16 +1048,25 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 		}
 		// HTTP/1.0 closes after each request unless it asks to keep the connection.
 		keep := !(q + 8 < head && __ldb(b + q + 8) == 48 && __ldb(b + q + 7) == 46)
-		while q < head && __ldb(b + q) != 10 { q += 1 }
-		q += 1
+		while q < head && __ldb(b + q) != 13 { q += 1 }
+		if __ldb(b + q + 1) != 10 { return __http_refuse(cn, 400) }
+		q += 2
 		headers := make(map[str]str)
 		need := 0
 		count := 0
 		while q + 2 < head {
+			// A line ends with CR and LF, and neither comes alone, nor does a zero byte. A name is
+			// all of the letters before the colon. Another program on the way could read a line
+			// that breaks these rules as something else, a length for example, and see other
+			// requests than this one does (RFC 9112, sections 2.2, 5 and 5.1).
 			e := q
-			while __ldb(b + e) != 13 { e += 1 }
+			while __ldb(b + e) != 13 {
+				if __ldb(b + e) == 10 || __ldb(b + e) == 0 { return __http_refuse(cn, 400) }
+				e += 1
+			}
 			colon := q
-			while colon < e && __ldb(b + colon) != 58 { colon += 1 }
+			while colon < e && __http_tchar(__ldb(b + colon)) { colon += 1 }
+			if __ldb(b + e + 1) != 10 || colon == q || colon == e || __ldb(b + colon) != 58 { return __http_refuse(cn, 400) }
 			if colon < e {
 				name := __http_lower(b + q, colon - q)
 				v := colon + 1
