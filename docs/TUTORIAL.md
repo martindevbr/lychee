@@ -302,7 +302,7 @@ fn enter(c Ctx, name str) Response {
 
 `db_fields` makes a map from names and values in turn, which will do where a struct of its own would be too much.
 
-`password_hash` is slow on purpose and salts every password, so the database never holds the password itself. `web_login` starts a new session with `c.session["user"]` set; the browser keeps it in a signed cookie.
+`password_hash` is slow on purpose and salts every password, so the database never holds the password itself. `web_login` starts a new session with `c.session["user"]` set; the browser keeps it in an encrypted cookie.
 
 `?User` is a `User` or `none`, and `!?User` is that or an error: not finding somebody is no error, a broken database is.
 

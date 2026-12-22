@@ -163,12 +163,13 @@ Files that are long on purpose:
 | solve | 820 | Equations, integrals, differential equations and minima |
 | template | 620 | A small text template engine for HTML |
 | time | 190 | Calendar dates in UTC, proleptic Gregorian calendar |
-| tls_linux | 500 | TLS 1.3 client for std/http_client on Linux, written in Lychee (RFC 8446) |
+| tls13 | 1210 | TLS 1.3 (RFC 8446): the server side for std/http, the same on both systems, and the pieces of the key schedule that the client for Linux (std/tls) shares |
+| tls_linux | 470 | TLS 1.3 client for std/http_client on Linux, written in Lychee (RFC 8446) |
 | tls_wasm | 10 | std/tls for WebAssembly, which has no sockets (compiler/target.lych). std/http_client needs these names to compile; a program that reaches them is refused ... |
 | tls_windows | 280 | TLS for std/http_client on Windows, through SChannel |
 | url | 240 | URLs, percent-encoding and query strings |
 | web | 790 | Websites on top of std/http, safe by default |
 | ws | 1130 | WebSockets (RFC 6455): the server side on top of http_serve, and a small client for ws:// |
-| x509 | 310 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls) |
+| x509 | 390 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 
 <!-- end of map -->

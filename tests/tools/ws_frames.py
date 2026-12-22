@@ -8,6 +8,7 @@ Run from the repository root:
 
     python tests/tools/ws_frames.py                       builds with target/release/lychee
     python tests/tools/ws_frames.py --server PATH         tests a server built before
+    python tests/tools/ws_frames.py --tls                 all of it over https
 
 Exit status 1 when a check fails.
 """
@@ -24,6 +25,8 @@ import sys
 import tempfile
 import threading
 import time
+
+import tls_wrap
 
 # Servers that a test starts listen on this machine only: on every interface, Windows asks
 # its user for permission for each new program.
@@ -55,6 +58,7 @@ class Conn:
             self.s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, rcvbuf)
         self.s.settimeout(15)
         self.s.connect(("127.0.0.1", PORT))
+        self.s = tls_wrap.wrap(self.s)
         self.buf = b""
         key = base64.b64encode(os.urandom(16)).decode()
         h = {
@@ -349,7 +353,7 @@ def until(f):
 
 
 def get(path, headers="", method="GET", sock=None):
-    s = sock or socket.create_connection(("127.0.0.1", PORT), 15)
+    s = sock or tls_wrap.wrap(socket.create_connection(("127.0.0.1", PORT), 15))
     s.sendall(("%s %s HTTP/1.1\r\nHost: x\r\n%s\r\n" % (method, path, headers)).encode())
     r = answer(s, method)
     if not sock:
@@ -372,6 +376,8 @@ def answer(s, method="GET"):
 
 
 def files(pub):
+    # std/web knows that the site is on https.
+    check("HSTS over https only", ("strict-transport-security" in get("/hello")[2]) == (tls_wrap.CONTEXT is not None))
     big = os.urandom(1 << 20) * 5 + b"tail"
     size = len(big)
     with open(os.path.join(pub, "big.bin"), "wb") as f:
@@ -411,7 +417,7 @@ def files(pub):
     check("Response file", st == 206 and body == b"23" and h["content-type"] == "text/plain; charset=utf-8", h)
     check("Response file missing", get("/gone")[0] == 404)
     # Keep-alive and pipelining across files sent in pieces.
-    s = socket.create_connection(("127.0.0.1", PORT), 15)
+    s = tls_wrap.wrap(socket.create_connection(("127.0.0.1", PORT), 15))
     one = b"GET /big.bin HTTP/1.1\r\nHost: x\r\n\r\n"
     s.sendall(one + b"GET /hello HTTP/1.1\r\nHost: x\r\n\r\n" + one + b"HEAD /big.bin HTTP/1.1\r\nHost: x\r\n\r\nGET /a.txt HTTP/1.1\r\nHost: x\r\n\r\n")
     f = s.makefile("rb")
@@ -433,6 +439,7 @@ def files(pub):
         s = socket.socket()
         s.setsockopt(socket.SOL_SOCKET, socket.SO_RCVBUF, 4096)
         s.connect(("127.0.0.1", PORT))
+        s = tls_wrap.wrap(s)
         s.sendall(one)
         stuck.append(s)
     t = time.time()
@@ -456,6 +463,7 @@ def main():
     global PORT
     p = argparse.ArgumentParser()
     p.add_argument("--server")
+    p.add_argument("--tls", action="store_true")
     a = p.parse_args()
     exe = ".exe" if os.name == "nt" else ""
     with tempfile.TemporaryDirectory() as tmp:
@@ -464,6 +472,7 @@ def main():
             server = os.path.join(tmp, "server" + exe)
             lychee = os.path.join(ROOT, "target", "release", "lychee" + exe)
             subprocess.run([lychee, "build", os.path.join(ROOT, "tests", "tools", "ws_server.lych"), "-o", server], check=True, stdout=subprocess.DEVNULL)
+        extra = tls_wrap.use_tls(tmp) if a.tls else {}
         pub = os.path.join(tmp, "pub")
         os.mkdir(pub)
         for mode in ([], ["one"]):
@@ -471,7 +480,7 @@ def main():
                 s.bind(("127.0.0.1", 0))
                 PORT = s.getsockname()[1]
             err = open(os.path.join(tmp, "err"), "w+b")
-            proc = subprocess.Popen([server, str(PORT)] + mode, cwd=tmp, env=dict(os.environ, LYCHEE_HOST="127.0.0.1"), stdout=subprocess.PIPE, stderr=err)
+            proc = subprocess.Popen([server, str(PORT)] + mode, cwd=tmp, env=dict(os.environ, LYCHEE_HOST="127.0.0.1", **extra), stdout=subprocess.PIPE, stderr=err)
             try:
                 time.sleep(0.5)
                 for part in (handshakes, messages, attacks, handlers, lambda: files(pub)):

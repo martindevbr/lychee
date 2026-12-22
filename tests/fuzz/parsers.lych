@@ -1,0 +1,716 @@
+// raw memory: LYCHEE_INTERP=check
+// Broken input for every parser of the standard library that reads data from outside. Run by
+// tests/tools/fuzz_parsers.py, on Linux, as
+//     LYCHEE_INTERP=check lychee run tests/fuzz/parsers.lych <target> <seed> <first> <count>
+// Each case is a valid input with a few changes, which depend only on the seed and the number
+// of the case. A parser may refuse it with an error. It may not stop with a runtime error,
+// touch memory that is not its own (the interpreter ends the program then), take long, or give
+// back something it cannot read itself.
+
+import "std/http"
+import "std/web"
+import "std/ws"
+import "std/db"
+import "std/json"
+import "std/csv"
+import "std/url"
+import "std/encoding"
+import "std/template"
+import "std/regex"
+import "std/time"
+import "std/crypto"
+import "std/x509"
+import "std/tls"
+import "std/fs"
+
+// ---- random numbers and changes ----
+
+struct Rnd {
+	s int
+}
+
+fn next(r Rnd) int {
+	r.s = wrapping_add(r.s, -7046029254386353131)
+	z := r.s
+	z = wrapping_mul(z ^ ((z >> 30) & 0x3FFFFFFFF), -4658895280553007687)
+	z = wrapping_mul(z ^ ((z >> 27) & 0x1FFFFFFFFF), -7723592293110705685)
+	return (z ^ ((z >> 31) & 0x1FFFFFFFF)) & 0x7FFFFFFFFFFFFFFF
+}
+
+fn below(r Rnd, n int) int {
+	if n <= 0 { return 0 }
+	return next(r) % n
+}
+
+fn pick(r Rnd, xs []str) str {
+	return xs[below(r, len(xs))]
+}
+
+// The input with one to eight changes. tokens are texts that mean something to the parser.
+fn mutate(r Rnd, s str, tokens []str) str {
+	b := bytes(s)
+	for k in 0..1 + below(r, 1 + below(r, 8)) {
+		n := len(b)
+		at := below(r, n + 1)
+		what := below(r, 10)
+		if what == 0 && n > 0 {
+			b[below(r, n)] = byte(below(r, 256))
+		} else if what == 1 && n > 0 {
+			i := below(r, n)
+			b[i] = byte(b[i] ^ (1 << below(r, 8)))
+		} else if what == 2 {
+			b = bytes(str(b[..at]) + pick(r, tokens) + str(b[at..]))
+		} else if what == 3 {
+			e := min(n, at + 1 + below(r, 16))
+			b = bytes(str(b[..at]) + str(b[e..]))
+		} else if what == 4 {
+			e := min(n, at + 1 + below(r, 64))
+			b = bytes(str(b[..e]) + str(b[at..]))
+		} else if what == 5 {
+			if below(r, 3) == 0 { b = b[..at] }
+		} else if what == 6 && n > 0 {
+			interesting := [0, 1, 127, 128, 254, 255, 10, 13, 32, 34, 39, 92]
+			b[below(r, n)] = byte(interesting[below(r, len(interesting))])
+		} else if what == 7 {
+			extra := make([]byte, 0)
+			for i in 0..1 + below(r, 12) { append(extra, byte(below(r, 256))) }
+			b = bytes(str(b[..at]) + str(extra) + str(b[at..]))
+		} else if what == 8 {
+			b = bytes(str(b[..at]) + repeat(pick(r, tokens), 1 + below(r, 40)) + str(b[at..]))
+		} else if n > 1 {
+			i := below(r, n - 1)
+			v := pick(r, ["0", "-1", "255", "65535", "65536", "4294967295", "4294967296", "9223372036854775807", "9223372036854775808", "-9223372036854775808", "1e999", "00"])
+			b = bytes(str(b[..i]) + v + str(b[i + 1..]))
+		}
+	}
+	return str(b)
+}
+
+// ---- a connection whose other end holds the data ----
+
+// Both ends of a pair of sockets, with data waiting at the first and its end after it.
+fn socket_with(data str) []int {
+	fds := make([]int, 1)
+	if __syscall(53, 1, 1, 0, __buf(__addr(fds)), 0, 0) != 0 { __trap("no socket pair", "") }
+	a := fds[0] & 0xFFFFFFFF
+	b := fds[0] >> 32
+	size := make([]int, 1)
+	size[0] = 1 << 20
+	__syscall(54, b, 1, 7, __buf(__addr(size)), 4, 0)
+	__os_nonblock(b)
+	p := __buf(__addr(data))
+	sent := 0
+	while sent < len(data) {
+		k := __os_send_nb(b, p + sent, len(data) - sent)
+		if k <= 0 { break }
+		sent += k
+	}
+	__os_shutdown(b)
+	return [a, b]
+}
+
+fn close_both(s []int) {
+	__os_sock_close(s[0])
+	__os_sock_close(s[1])
+}
+
+// ---- targets ----
+// Each returns "" or what is wrong. A refusal is not wrong.
+
+struct Inner {
+	name str
+	tags []str
+}
+
+struct Rec {
+	id int
+	score float
+	ok bool
+	b byte
+	name str
+	list []Inner
+	map map[str]int
+	keyed map[int]str
+	opt ?Inner
+	kind Kind
+	any Json
+}
+
+enum Kind {
+	Plain
+	One(int)
+	Two(str, float)
+}
+
+const JSON_SEEDS = "{\"id\": 5, \"score\": 1.5e3, \"ok\": true, \"b\": 200, \"name\": \"a\\u00e9\\ud83d\\ude00\\n\", \"list\": [{\"name\": \"x\", \"tags\": [\"p\", \"q\"]}], \"map\": {\"k\": 1, \"\": -2}, \"keyed\": {\"7\": \"seven\"}, \"opt\": null, \"kind\": {\"Two\": [\"t\", 0.5]}, \"any\": [1, {\"z\": []}, null, false]}
+[{\"id\":-9223372036854775808,\"score\":0.1,\"ok\":false,\"b\":0,\"name\":\"\",\"list\":[],\"map\":{},\"keyed\":{},\"kind\":\"Plain\",\"any\":{}}]
+[[[[[[[[1e-7,-0,0.0]]]],\"\\\"\\\\\\/\\b\\f\\r\\t\"]]]]"
+
+fn t_json(r Rnd) str {
+	s := mutate(r, pick(r, split(JSON_SEEDS, "\n")), ["{", "}", "[", "]", "\"", ":", ",", "\\u", "\\ud800", "null", "1e", "-", "[[[[", "{\"a\":"])
+	j := json_parse(s) catch e { JNull }
+	t := json_text(j)
+	again := json_parse(t) catch e { return "the text of a value cannot be read: ${e}: ${t}" }
+	if json_text(again) != t { return "the text of a value reads as another: ${t}" }
+	one := json_decode[Rec](s) catch e { Rec{kind: Plain, any: JNull} }
+	json_encode(one)
+	many := json_decode[[]Rec](s) catch e { [] }
+	json_encode(many)
+	return ""
+}
+
+struct Signup {
+	name str
+	age int
+	rate ?float
+	terms bool
+}
+
+fn t_form(r Rnd) str {
+	s := mutate(r, pick(r, ["name=Ann+Lee&age=31&rate=1.5&terms=on", "name=%C3%A9%00%zz&age=-1&terms=true&name=b", "a=1&b=2&&=&x", "?a=b=c&%61=1#x"]), ["%", "&", "=", "+", "%00", "%ff", "&&", "#", "?"])
+	f := form_decode[Signup](s) catch e { Signup{} }
+	json_encode(f)
+	query_get(s, "name")
+	m := query_parse(s)
+	back := query_parse(query_text(m))
+	if back != m { return "a query changes when it is written and read" }
+	web_cookies(s)
+	if url_decode(url_encode(s)) != s { return "url_encode is not undone by url_decode" }
+	html_escape(s)
+	return ""
+}
+
+fn t_url(r Rnd) str {
+	s := mutate(r, pick(r, ["https://user@example.com:8443/a/b%20c?x=1&y=2#frag", "http://[::1]:80/", "http://1.2.3.4", "//host/path", "mailto:a@b.c", "http://example.com/../a/./b//"]), ["://", ":", "/", "?", "#", "@", "[", "]", "%", "..", "\\"])
+	if u := maybe_url(s) {
+		t := url_text(u)
+		v := maybe_url(t)
+		if v == none { return "the text of a URL cannot be read: ${t}" }
+	}
+	__hc_parse(s) catch e { return "" }
+	web_safe_path("files", s)
+	content_type(s)
+	__http_range(s, 1000)
+	return ""
+}
+
+fn maybe_url(s str) ?Url {
+	u := url_parse(s) catch e { return none }
+	return u
+}
+
+fn t_csv(r Rnd) str {
+	s := mutate(r, pick(r, ["a,b,c\n1,\"two, 2\",3\r\n\"q\"\"uote\",,\n", "x\n\"line\nbreak\",y\n", ",,,\n\"\"\n"]), [",", "\"", "\n", "\r", "\"\"", "\r\n"])
+	rows := csv_parse(s) catch e { return "" }
+	t := csv_text(rows)
+	again := csv_parse(t) catch e { return "the text of rows cannot be read: ${e}" }
+	if again != rows { return "rows change when they are written and read" }
+	return ""
+}
+
+fn t_encoding(r Rnd) str {
+	s := mutate(r, pick(r, ["48656c6c6f", "SGVsbG8gd29ybGQ=", "SGVsbG8", "-_-_", "//++AA=="]), ["=", "==", "-", "_", "+", "/", "\n", "g"])
+	for pad in 0..2 {
+		if d := maybe(base64_decode(s) catch e { none_bytes() }) {
+			if base64_encode(d) != s { return "base64 of the bytes is another text: ${s}" }
+		}
+	}
+	h := hex_decode(s) catch e { [] }
+	if len(h) > 0 && hex_encode(h) != lower(s) { return "hex of the bytes is another text: ${s}" }
+	base64url_decode(s) catch e { [] }
+	d := bytes(s)
+	if (base64_decode(base64_encode(d)) or []) != d { return "base64 loses bytes" }
+	if (base64url_decode(base64url_encode(d)) or []) != d { return "base64url loses bytes" }
+	return ""
+}
+
+fn none_bytes() []byte {
+	return []
+}
+
+fn maybe(b []byte) ?[]byte {
+	if len(b) == 0 { return none }
+	return b
+}
+
+fn t_numbers(r Rnd) str {
+	s := mutate(r, pick(r, ["123", "-9223372036854775808", "1.7976931348623157e308", "4.9e-324", "0.1", "2026-12-21T10:20:30Z", "2024-02-29 00:00:00"]), ["-", ".", "e", "E+", "0", "T", ":", "Z", "inf", "nan"])
+	if n := maybe_int(s) {
+		if (parse_int(str(n)) or 0) != n { return "an int reads as another" }
+	}
+	f := parse_float(s) or 0.0
+	if f == f && (parse_float(str(f)) or 1.5) != f && f - f == 0.0 { return "a float reads as another: ${s}" }
+	d := date_parse_iso(s) catch e { return "" }
+	t := date_to_unix(d)
+	if date_to_unix(date_from_unix(t)) != t { return "a date reads as another" }
+	return ""
+}
+
+fn maybe_int(s str) ?int {
+	n := parse_int(s) catch e { return none }
+	return n
+}
+
+const TPL = "<html><a href=\"{{url}}\" title='{{t}}' onclick=\"f('{{js}}')\">{{name}}</a>{{#each rows}}<li class={{c}}>{{name}}</li>{{/each}}{{#if t}}yes{{else}}no{{/if}}<script>var x = {{js}}; var y = \"{{js}}\";</script><style>a { color: {{c}} }</style>{{! note }}{{raw:name}}</html>"
+
+fn t_template(r Rnd) str {
+	toks := ["{{", "}}", "{{#each rows}}", "{{/each}}", "{{#if t}}", "{{else}}", "{{/if}}", "<script>", "</script>", "<!--", "-->", "\"", "'", ">", "<", "{{raw:", "\\", "`", "<textarea>", "<style>"]
+	src := mutate(r, TPL, toks)
+	v := make(map[str]str)
+	v["url"] = mutate(r, "https://a.b/?q=1", toks)
+	v["t"] = mutate(r, "title \"x\"", toks)
+	v["js"] = mutate(r, "it's </script>", toks)
+	v["name"] = "<b>&"
+	v["c"] = mutate(r, "red", toks)
+	row := make(map[str]str)
+	row["name"] = "r1"
+	row["c"] = "x y"
+	lists := make(map[str][]map[str]str)
+	lists["rows"] = [row, v]
+	template_render_list(src, v, lists) catch e { "" }
+	template_render(src, v) catch e { "" }
+	return ""
+}
+
+fn t_regex(r Rnd) str {
+	p := mutate(r, pick(r, ["^(a+)+$", "(a|aa)*b", "[a-z0-9_]+@[^.]+\\.(com|org)", "(\\d{2,4})-(\\w*)?", "((a*)*)*c", "x{0,50}y{3}", "^$|\\s+", "(?:ab)+?c", "[^\\]\\-a]"]), ["(", ")", "[", "]", "{", "}", "*", "+", "?", "|", "\\", "{1000}", "{2,1}", "[^", "[z-a]", "(?:", "^", "$", ".", "a*"])
+	re := regex_compile(p) catch e { return "" }
+	t := repeat("a", below(r, 300)) + mutate(r, "joe@site.com 2026-12 aaab xyyy", ["a", "b", "@", ".", "\n"])
+	regex_match(re, t)
+	if m := regex_find(re, t) {
+		if t[m.start..m.end] != m.text { return "a match is not where it says" }
+	}
+	regex_find_all(re, t)
+	regex_replace(re, t, "<\$1>")
+	regex_split(re, t)
+	return ""
+}
+
+fn t_multipart(r Rnd) str {
+	body := "--XX\r\nContent-Disposition: form-data; name=\"a\"\r\n\r\nvalue\r\n--XX\r\nContent-Disposition: form-data; name=\"f\"; filename=\"dir/x.txt\"\r\nContent-Type: text/plain\r\n\r\nline\r\n--X not a boundary\r\n--XX--\r\n"
+	toks := ["--XX", "\r\n--XX\r\n", "--", "\r\n", "\r\n\r\n", "name=\"", "\"", ";", "filename=", "\\", "Content-Disposition:"]
+	ctype := "multipart/form-data; boundary=XX"
+	if below(r, 5) == 0 { ctype = mutate(r, ctype, ["boundary=", "\"", ";", "=", " "]) }
+	parts := __http_multipart(ctype, mutate(r, body, toks)) catch e { [] }
+	for p in parts {
+		if p.size != len(p.data) { return "the size of a part is not that of its data" }
+		if find(p.name, "/") >= 0 || find(p.name, "\x00") >= 0 { return "a file name with a folder" }
+	}
+	return ""
+}
+
+fn echo(req Request) !Response {
+	h := make(map[str]str)
+	h["X-Path"] = req.path
+	for k, v in req.headers { h[k] = v }
+	n := len(req.body)
+	for p in req.parts { n += p.size }
+	return Response{body: "${req.method} ${n}", headers: h}
+}
+
+const REQS = "GET /a?b=c HTTP/1.1\r\nHost: x\r\nConnection: keep-alive\r\n\r\nGET / HTTP/1.0\r\n\r\n
+POST /p HTTP/1.1\r\nHost: x\r\nContent-Length: 5\r\nContent-Type: text/plain\r\n\r\nhelloGET /next HTTP/1.1\r\n\r\n
+POST /up HTTP/1.1\r\nExpect: 100-continue\r\nContent-Type: multipart/form-data; boundary=XX\r\nContent-Length: 77\r\n\r\n--XX\r\nContent-Disposition: form-data; name=\"a\"; filename=\"b\"\r\n\r\nv\r\n--XX--\r\n\r\n
+HEAD /x HTTP/1.1\r\nTransfer-Encoding: chunked\r\nContent-Length: 1\r\nRange: bytes=1-2\r\n\r\n"
+
+// The server side of a connection, given the input in pieces of any size, as the event loop does.
+fn t_request(r Rnd) str {
+	s := mutate(r, trim_end(split(REQS, "\n\n")[0], r), ["\r\n", "\r\n\r\n", ": ", " ", "Content-Length: 5\r\n", "\n", "\r", "?", "HTTP/1.1", "Transfer-Encoding: chunked\r\n", "GET / HTTP/1.1\r\n\r\n"])
+	w := HttpWorker{port: 0, server: -1, handler: echo, handler2: __http_none2, ctl: __salloc(64)}
+	__st(w.ctl + 16, 100)
+	cn := __http_conn_new(-1, w)
+	at := 0
+	open := true
+	while at < len(s) && open {
+		if !__http_room(cn) { break }
+		n := min(min(1 + below(r, 200), len(s) - at), cn.cap - cn.end)
+		__copy(cn.buf + cn.end, __buf(__addr(s)) + at, n)
+		cn.end += n
+		at += n
+		cn.again = false
+		open = __http_step(cn, w, 0) && cn.keep
+	}
+	out := str(cn.out)
+	bad := ""
+	if out != "" && !starts_with(out, "HTTP/1.1 ") { bad = "an answer that does not start like one" }
+	__http_conn_free(cn)
+	__sfree(w.ctl)
+	return bad
+}
+
+fn trim_end(unused str, r Rnd) str {
+	reqs := split(REQS, "\r\n\r\n\n")
+	return pick(r, reqs) + "\r\n\r\n"
+}
+
+const ANSWERS = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: text/plain\r\n\r\nhello|HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n5;x=y\r\nhello\r\n0a\r\n0123456789\r\n0\r\nTrailer: 1\r\n\r\n|HTTP/1.1 100 Continue\r\n\r\nHTTP/1.0 404 No\r\nX: 1\r\nX: 2\r\n\r\nto the end|HTTP/1.1 204 None\r\nConnection: close\r\n\r\n"
+
+fn t_response(r Rnd) str {
+	s := mutate(r, pick(r, split(ANSWERS, "|")), ["\r\n", "\r\n\r\n", ": ", "Content-Length: 9\r\n", "Transfer-Encoding: chunked\r\n", "ffffffffffffff\r\n", "0\r\n", "HTTP/1.1 100 C\r\n\r\n", ";"])
+	fds := socket_with(s)
+	c := HttpConn{key: "k", sock: fds[0], secure: false, tls: __tls_none(), buf: make([]byte, 0)}
+	res := __hc_response(c, pick(r, ["GET", "HEAD", "POST"]), "test") catch e { Response{} }
+	bad := ""
+	if len(res.body) > len(s) { bad = "a body longer than the answer" }
+	if c.pos > len(c.buf) { bad = "read past the buffer" }
+	close_both(fds)
+	return bad
+}
+
+fn t_ws(r Rnd) str {
+	b := make([]byte, 0)
+	for k in 0..1 + below(r, 4) {
+		op := [1, 2, 0, 8, 9, 10][below(r, 6)]
+		n := [0, 1, 5, 125, 126, 300, 70000][below(r, 7)]
+		if op >= 8 { n = min(n, 125) }
+		append(b, byte(op | (128 * below(r, 2))))
+		if n < 126 {
+			append(b, byte(128 | n))
+		} else if n < 65536 {
+			for x in [128 | 126, n >> 8, n & 255] { append(b, byte(x)) }
+		} else {
+			for x in [128 | 127, 0, 0, 0, 0, 0, n >> 16, (n >> 8) & 255, n & 255] { append(b, byte(x)) }
+		}
+		for x in 0..4 + n { append(b, byte(below(r, 128))) }
+	}
+	s := mutate(r, str(b), ["\x81", "\x80", "\x89\x80", "\xff", "\x7f", "\x88\x82"])
+	fds := socket_with(s)
+	ws := __ws_new(Request{method: "GET", path: "/", headers: make(map[str]str)})
+	core := __ws_core(ws)
+	__st(core + 56, fds[0])
+	__os_nonblock(fds[0])
+	__ws_own(core)
+	total := 0
+	while true {
+		m := ws_read(ws) catch e { break }
+		total += len(m)
+	}
+	__ws_say_close(core, 1000, "")
+	__ws_flush(core)
+	// What __ws_finish does at the end, without its waits.
+	rd := __ld(core + 184)
+	__os_lock(core)
+	__st(core + 64, 2)
+	__ws_clear(core)
+	__st(core + 184, 0)
+	__os_unlock(core)
+	__rawfree(__ld(rd))
+	__rawfree(rd)
+	close_both(fds)
+	if total > len(s) { return "messages longer than the input" }
+	return ""
+}
+
+// ---- certificates and TLS ----
+
+fn t_pem(r Rnd, pem str) str {
+	s := mutate(r, pem, ["-----BEGIN CERTIFICATE-----", "-----END CERTIFICATE-----", "\n", "=", "MII"])
+	for der in pem_certificates(s) { x509_parse(der) catch e { X509Cert{} } }
+	return ""
+}
+
+fn t_x509(r Rnd, ders [][]byte) str {
+	chain := make([]X509Cert, 0)
+	for d in ders {
+		b := d
+		if below(r, 2) == 0 { b = bytes(mutate(r, str(d), ["\x30\x80", "\x30\x00", "\x03\x01", "\x04\x00", "\x01\x01\xff", "\x82\xff\xff", "\x06\x03\x55\x1d\x13", "\xa3", "\x02\x00"])) }
+		c := x509_parse(b) catch e { continue }
+		append(chain, c)
+	}
+	if len(chain) == 0 { return "" }
+	for c in chain {
+		x509_host_ok(c, "www.github.com")
+		x509_signed_by(c, chain[len(chain) - 1])
+	}
+	x509_verify(chain, chain[len(chain) - 1..], "github.com", 1797000000) catch e { }
+	return ""
+}
+
+fn t_signature(r Rnd) str {
+	toks := ["\x02\x00", "\x30\x81", "\x00", "\xff", "\x02\x21\x00"]
+	key := bytes(mutate(r, str(hex_decode("046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5") or []), toks))
+	sig := bytes(mutate(r, "\x30\x44\x02\x20" + repeat("\x11", 32) + "\x02\x20" + repeat("\x22", 32), toks))
+	ecdsa_verify("P-256", key, sha256(sig), sig)
+	n := bytes(mutate(r, repeat("\xc3", 256), toks))
+	rsa_verify(n, bytes(mutate(r, "\x01\x00\x01", toks)), pick(r, ["sha256", "sha384", "sha512"]), sha256(sig), bytes(mutate(r, repeat("\x22", 256), toks)))
+	rsa_pss_verify(n, [3], "sha256", sha256(sig), bytes(mutate(r, repeat("\x22", 256), toks)))
+	password_check("x", mutate(r, "\$scrypt\$ln=1,r=1,p=1\$AAAAAAAAAAAAAAAAAAAAAA\$AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA", ["$", "=", ",", "ln=", "r=", "A"]))
+	return ""
+}
+
+const HELLO = "020000760303000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f20e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff130100002e002b0002030400330024001d00209fd7ad6dcff4298dd3f96d5b1b2af910a0535b1488d7f8fabb349a982880b615"
+
+// The start of a handshake: records in the clear, their messages and the ServerHello.
+fn t_hello(r Rnd) str {
+	m := mutate(r, str(hex_decode(HELLO) or []), ["\x00\x33", "\x00\x2b\x00\x02", "\xff\xff", "\x00\x00", "\x13\x01"])
+	rec := make([]byte, 0)
+	at := 0
+	while at < len(m) {
+		n := min(len(m) - at, 1 + below(r, 200))
+		append(rec, byte([22, 22, 22, 22, 22, 22, 20, 21][below(r, 8)]))
+		append(rec, 3)
+		append(rec, 3)
+		append(rec, byte(n >> 8))
+		append(rec, byte(n))
+		push(rec, m[at..at + n])
+		at += n
+	}
+	s := str(rec)
+	if below(r, 3) == 0 { s = mutate(r, s, ["\x16\x03\x03", "\x15\x03\x03\x00\x02\x02\x28", "\x14\x03\x03\x00\x01\x01", "\x17"]) }
+	fds := socket_with(s)
+	t := TlsState{on: true, host: "x", enc: make([]byte, 0), hs: make([]byte, 0)}
+	msg := __tls_message(t, fds[0]) catch e { [] }
+	bad := ""
+	if len(msg) > 0 && len(msg) != 4 + (msg[1] << 16 | msg[2] << 8 | msg[3]) { bad = "a message of another length" }
+	if len(msg) > 0 { check_hello(t, msg) }
+	// The message by itself, whatever the records did to it.
+	check_hello(t, bytes(m))
+	close_both(fds)
+	return bad
+}
+
+fn check_hello(t TlsState, m []byte) {
+	if len(m) < 4 { return }
+	__tls_server_hello(t, m, hex_decode("e0e1e2e3e4e5e6e7e8e9eaebecedeeeff0f1f2f3f4f5f6f7f8f9fafbfcfdfeff") or []) catch e { [] }
+}
+
+// Encrypted records, right and changed.
+fn t_records(r Rnd) str {
+	t := TlsState{on: true, host: "x", suite: [0x1301, 0x1303][below(r, 2)], enc: make([]byte, 0), hs: make([]byte, 0)}
+	secret := sha256([1])
+	__tls_keys(t, secret, true)
+	__tls_keys(t, secret, false)
+	pair := socket_with("")
+	fds := make([]int, 1)
+	__syscall(53, 1, 1, 0, __buf(__addr(fds)), 0, 0)
+	a := fds[0] & 0xFFFFFFFF
+	b := fds[0] >> 32
+	for k in 0..1 + below(r, 4) {
+		kind := [23, 23, 21, 22, 20, 0, 99][below(r, 7)]
+		data := bytes(mutate(r, pick(r, ["hello", "\x01\x00", "\x18\x00\x00\x01\x01", "\x04\x00\x00\x03abc", "", "\x18\x00\x00\x01"]), ["\x00", "\x18", "\xff"]))
+		if len(data) < 16384 { __tls_write(t, b, kind, data) }
+	}
+	if below(r, 3) == 0 {
+		junk := mutate(r, "\x17\x03\x03\x00\x20" + repeat("x", 32), ["\x17\x03\x03", "\x14\x03\x03\x00\x01\x01", "\x15"])
+		__send_raw(b, __buf(__addr(junk)), len(junk))
+	}
+	__os_shutdown(b)
+	out := make([]byte, 0)
+	while __tls_recv(t, a, out) > 0 { }
+	__os_sock_close(a)
+	__os_sock_close(b)
+	close_both(pair)
+	return ""
+}
+
+// ---- the database file ----
+
+struct Note {
+	title str
+	stars int
+}
+
+// A small database with every kind of page in it, as the bytes of its file and of its log.
+fn db_files(dir str) ![]str {
+	path := "${dir}/seed.db"
+	delete_file(path) catch e { }
+	delete_file("${path}-wal") catch e { }
+	db := db_open(path)?
+	db_index(db, "notes", "title")?
+	for i in 0..60 {
+		db_put(db, "key${i}", repeat("v", i * 9))?
+		db_insert(db, "notes", Note{title: "note ${i % 7}", stars: i})?
+	}
+	db_put(db, "long", repeat("0123456789", 1500))?
+	db_put(db, "gone", repeat("x", 9000))?
+	db_delete(db, "gone")?
+	db_close(db)
+	whole := read_file(path)?
+	// The log of one more change, taken before it is folded into the file.
+	db = db_open(path)?
+	db_put(db, "late", "in the log")?
+	log := read_file("${path}-wal")?
+	db_close(db)
+	return [whole, log]
+}
+
+fn put64(b []byte, at int, v int) {
+	__st(__buf(__addr(b)) + at, v)
+}
+
+fn t_db(r Rnd, dir str, files []str) str {
+	path := "${dir}/case.db"
+	b := bytes(files[0])
+	// Now and then the file goes missing, or is another one, and its log stays.
+	if below(r, 40) == 0 { b = [] }
+	log := ""
+	what := below(r, 10)
+	if len(b) == 0 { what = 9 }
+	if what < 7 {
+		// A few bytes of one or two pages, most often in the header and the slots of a page.
+		for k in 0..1 + below(r, 4) {
+			page := below(r, len(b) / 4096)
+			at := below(r, 4096)
+			if below(r, 2) == 0 { at = below(r, 40) }
+			v := [0, 1, 2, 3, 4, 255, 128, 16, below(r, 256)][below(r, 9)]
+			b[page * 4096 + at] = byte(v)
+			if page == 0 && below(r, 4) != 0 { put64(b, 40, __db_sum(7, __buf(__addr(b)), 40)) }
+		}
+	} else if what == 7 {
+		// Numbers of the first page, with a right checksum.
+		put64(b, 16 + 8 * below(r, 3), [0, 1, 2, -1, 1 << 40, 1 << 62, below(r, 40)][below(r, 7)])
+		put64(b, 40, __db_sum(7, __buf(__addr(b)), 40))
+		// The epoch, which ties the file to its log.
+		if below(r, 3) == 0 {
+			put64(b, 48, [0, -1, -2, 1, 9223372036854775807][below(r, 5)])
+			put64(b, 56, __db_sum(9, __buf(__addr(b)) + 48, 8))
+		}
+	} else if what == 8 {
+		b = b[..below(r, len(b))]
+	} else {
+		// The log, with its checksum made right again half of the time.
+		l := bytes(files[1])
+		for k in 0..1 + below(r, 3) { l[below(r, min(len(l), 80))] = byte(below(r, 256)) }
+		// Page numbers and the count of pages of the record, in place of random bytes.
+		if below(r, 2) == 0 {
+			l = bytes(files[1])
+			put64(l, [32 + 32, 32 + 32 + 4104, 32 + 40 + 24, 32 + 16][below(r, 4)], [0, 1, 7, -1, 1 << 31, 1 << 40, 1 << 62][below(r, 7)])
+		}
+		if below(r, 2) == 0 && len(l) > 48 + 4104 {
+			body := len(l) - 48
+			put64(l, len(l) - 16, __db_sum(13, __buf(__addr(l)) + 32, body))
+			put64(l, 16, __db_sum(11, __buf(__addr(l)), 16))
+		}
+		log = str(l)
+	}
+	delete_file("${path}-wal") catch e { }
+	write_file(path, str(b)) catch e { return "cannot write the case" }
+	if log != "" { write_file("${path}-wal", log) catch e { return "cannot write the case" } }
+	db := db_open(path) catch e { return "" }
+	job := DbJob{db: db, r: r}
+	// A damaged page stops with a runtime error that says so, as a missing index does.
+	bad := ""
+	for k in 0..4 {
+		job.step = k
+		failed := __try(use_db, job)
+		if failed != "" {
+			if !starts_with(failed, "trap: db: ") { bad = failed }
+			break
+		}
+	}
+	db.depth = 0
+	__try(end_db, job)
+	return bad
+}
+
+struct DbJob {
+	db Db
+	r Rnd
+	step int
+}
+
+fn end_db(j DbJob) int {
+	db_rollback(j.db)
+	db_close(j.db)
+	return 0
+}
+
+fn use_db(j DbJob) int {
+	db := j.db
+	if j.step == 0 {
+		for i in 0..60 { db_get(db, "key${i}") }
+		db_get(db, "long")
+	} else if j.step == 1 {
+		db_scan(db, "", "", 0)
+		db_prefix(db, "key1", 5)
+	} else if j.step == 2 {
+		db_select(db, Query{table: "notes", where: "title", eq: "note 3", desc: true})
+		db_select(db, Query{table: "notes", where: "stars", min: "10", order: "title", limit: 9})
+		db_count(db, Query{table: "notes"})
+	} else {
+		for i in 0..20 {
+			db_put(db, "key${below(j.r, 70)}", repeat("n", below(j.r, 3000))) catch e { }
+			db_delete(db, "key${below(j.r, 60)}") catch e { }
+		}
+		db_insert(db, "notes", Note{title: "new", stars: 1}) catch e { }
+		db_put(db, "long", "short") catch e { }
+	}
+	return 0
+}
+
+// ---- running ----
+
+struct Case {
+	target str
+	r Rnd
+	dir str
+	pem str
+	ders [][]byte
+	files []str
+	bad str
+}
+
+fn run_case(c Case) int {
+	r := c.r
+	t := c.target
+	if t == "json" { c.bad = t_json(r) }
+	if t == "form" { c.bad = t_form(r) }
+	if t == "url" { c.bad = t_url(r) }
+	if t == "csv" { c.bad = t_csv(r) }
+	if t == "encoding" { c.bad = t_encoding(r) }
+	if t == "numbers" { c.bad = t_numbers(r) }
+	if t == "template" { c.bad = t_template(r) }
+	if t == "regex" { c.bad = t_regex(r) }
+	if t == "multipart" { c.bad = t_multipart(r) }
+	if t == "request" { c.bad = t_request(r) }
+	if t == "response" { c.bad = t_response(r) }
+	if t == "ws" { c.bad = t_ws(r) }
+	if t == "pem" { c.bad = t_pem(r, c.pem) }
+	if t == "x509" { c.bad = t_x509(r, c.ders) }
+	if t == "signature" { c.bad = t_signature(r) }
+	if t == "hello" { c.bad = t_hello(r) }
+	if t == "records" { c.bad = t_records(r) }
+	if t == "db" { c.bad = t_db(r, c.dir, c.files) }
+	return 0
+}
+
+fn main() ! {
+	a := args()
+	target := a[0]
+	seed := parse_int(a[1])?
+	first := parse_int(a[2])?
+	count := parse_int(a[3])?
+	dir := a[4]
+	c := Case{target: target, r: Rnd{}, dir: dir, files: [], ders: []}
+	if target == "pem" || target == "x509" {
+		// The chain of tests/x509.lych.
+		c.pem = read_file(a[5])?
+		c.ders = pem_certificates(c.pem)
+		if len(c.ders) < 3 { fail "no certificates in ${a[5]}" }
+		c.ders = c.ders[..3]
+		c.pem = c.pem[find(c.pem, "-----BEGIN")..]
+		c.pem = c.pem[..min(len(c.pem), 6000)]
+	}
+	if target == "db" { c.files = db_files(dir)? }
+	wrong := 0
+	for k in first..first + count {
+		// The last number printed is the case that ended the program, if one does.
+		println(k)
+		flush()
+		c.r = Rnd{s: wrapping_add(wrapping_mul(seed, 1000003), k * 7919)}
+		c.bad = ""
+		t0 := time_ms()
+		failed := __try(run_case, c)
+		if failed == "" { failed = c.bad }
+		// Signature checks take long in the interpreter; everything else is far below its limit.
+		limit := 5000
+		if target == "x509" || target == "signature" { limit = 30000 }
+		if failed == "" && time_ms() - t0 > limit { failed = "took ${time_ms() - t0} ms" }
+		if failed != "" {
+			wrong += 1
+			eprintln("case ${k}: ${failed}")
+			if wrong == 10 { break }
+		}
+	}
+	if wrong > 0 { exit(1) }
+}

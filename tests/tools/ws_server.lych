@@ -72,6 +72,8 @@ fn handle(req Request, w Web) Response {
 fn main() ! {
 	w := Web{key: bytes(repeat("k", 32)), files: "pub"}
 	port := parse_int(args()[0])?
+	// Over https when the tool says so (--tls).
+	if c := env("TLS_CERT") { http_tls(c, env("TLS_KEY") or "")? }
 	if len(args()) > 1 { web_serve(port, handle, w)? } else { http_serve(port, handle, w)? }
 	println("bye")
 }

@@ -1,6 +1,6 @@
 // Websites on top of std/http, safe by default. import "std/web"
 //
-// web(req, w) turns a request into a Ctx: cookies, a signed session, the form (urlencoded
+// web(req, w) turns a request into a Ctx: cookies, an encrypted session, the form (urlencoded
 // or multipart with files), the query, a CSRF check for every unsafe method, and static
 // files. The answer helpers (web_html, web_page, web_json, web_text, web_redirect,
 // web_file, web_done) add security headers and the session cookie. route matches paths
@@ -18,10 +18,10 @@ import "std/time"
 
 // The settings of a site, made once with web_setup and passed to every request.
 struct Web {
-	// Key that signs session cookies and CSRF tokens.
+	// Key that encrypts session cookies and signs CSRF tokens.
 	key []byte
-	// Set when visitors reach the site over https, also through a proxy that does TLS:
-	// cookies get Secure (the session cookie the __Host- name) and answers get HSTS.
+	// Set when visitors reach the site over https through a proxy that does TLS; with http_tls
+	// it is set by itself: cookies get Secure (the session cookie the __Host- name) and answers get HSTS.
 	https bool
 	// Directory of static files, served at their path: "public" serves public/app.css at
 	// /app.css. "" serves none.
@@ -40,6 +40,9 @@ struct Web {
 	// Path prefixes whose unsafe requests skip the CSRF check, such as "/api/" for clients
 	// that send their own token.
 	no_csrf []str
+	// Most requests from one client address in a minute, files included; more get 429. 0 is
+	// no limit.
+	rate int
 	// Sessions are kept in this database instead of in the cookie. Only with web_serve or a
 	// loop of your own: a Db cannot go to the threads of http_serve.
 	store ?Db
@@ -66,6 +69,9 @@ struct Ctx {
 	web Web
 	method str
 	path str
+	// Address of the client. When the connection comes from a proxy on this machine or a
+	// private network, the address that the proxy names in X-Forwarded-For.
+	ip str
 	// The query string, decoded.
 	query map[str]str
 	// Fields of a urlencoded or multipart form.
@@ -99,7 +105,7 @@ fn web_csp() str {
 	return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; object-src 'none'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
 }
 
-// The settings with the signing key: from the WEB_KEY environment variable (at least 32
+// The settings with the key: from the WEB_KEY environment variable (at least 32
 // characters), else from the file web.key, made with 32 random bytes on the first run
 // (owner-only on Linux). Keep the key secret; a new key logs everyone out.
 fn web_setup() !Web {
@@ -127,6 +133,7 @@ fn web_setup() !Web {
 // the session's CSRF token (form field csrf or header X-CSRF-Token).
 fn web(req Request, w Web) Ctx {
 	if len(w.key) < 16 { __trap("web: the Web has no key; make it with web_setup()", "std/web") }
+	if req.https { w.https = true }
 	c := Ctx{req: req, web: w, method: req.method, path: req.path}
 	c.query = query_parse(req.query)
 	c.form = make(map[str]str)
@@ -134,7 +141,12 @@ fn web(req Request, w Web) Ctx {
 	c.cookies = web_cookies(req.headers["cookie"] or "")
 	c.params = make(map[str]str)
 	c.out_cookies = make([]str, 0)
+	c.ip = __web_ip(req)
 	__web_load_session(c)
+	if w.rate > 0 && web_limit(c, "", w.rate, 60) {
+		c.stop = web_text(c, 429, "too many requests; try again in a minute")
+		return c
+	}
 	if w.files != "" && (req.method == "GET" || req.method == "HEAD") {
 		if r := __web_static(c) {
 			c.stop = r
@@ -292,8 +304,24 @@ fn __web_new_id() str {
 	return base64url_encode(random_bytes(18))
 }
 
-fn __web_sign(key []byte, text str) str {
-	return base64url_encode(hmac_sha256(key, bytes("session|" + text)))
+// Encrypts the text of a session cookie: base64url of 16 random bytes and the text sealed with
+// ChaCha20-Poly1305, under a key made for this cookie from those bytes. The visitor can neither
+// read nor change it, and the name of the cookie is part of what is checked.
+fn __web_seal(w Web, text str) str {
+	salt := random_bytes(16)
+	sealed := chacha20_poly1305_seal(__web_cookie_key(w, salt), make([]byte, 12), bytes(__web_cookie_name(w)), bytes(text))
+	return base64url_encode(__cr_cat(salt, sealed))
+}
+
+// The text of a cookie made by __web_seal with this key, or "".
+fn __web_unseal(w Web, value str) str {
+	b := base64url_decode(value) or []
+	if len(b) < 32 { return "" }
+	return str(chacha20_poly1305_open(__web_cookie_key(w, b[..16]), make([]byte, 12), bytes(__web_cookie_name(w)), b[16..]) or [])
+}
+
+fn __web_cookie_key(w Web, salt []byte) []byte {
+	return hmac_sha256(w.key, __cr_cat(bytes("session cookie|"), salt))
 }
 
 // The session as text: its keys in order, so two equal sessions give the same text.
@@ -310,8 +338,8 @@ fn __web_session_text(s map[str]str) str {
 	return str(out)
 }
 
-// Reads the session cookie: base64url of the data, a dot, and its HMAC-SHA256. A cookie
-// that is changed, signed with another key or past its end gives a new, empty session.
+// Reads the session cookie. One that is changed, made with another key or past its end gives a
+// new, empty session.
 fn __web_load_session(c Ctx) {
 	w := c.web
 	c.session = make(map[str]str)
@@ -319,10 +347,9 @@ fn __web_load_session(c Ctx) {
 	now := unix_time()
 	v := c.cookies[__web_cookie_name(w)] or ""
 	if v != "" {
-		dot := find(v, ".")
-		if dot > 0 && same_text(__web_sign(w.key, v[..dot]), v[dot + 1..]) {
-			data := base64url_decode(v[..dot]) or []
-			m := query_parse(str(data))
+		text := __web_unseal(w, v)
+		if text != "" {
+			m := query_parse(text)
 			exp := parse_int(m["_exp"] or "") or 0
 			sid := m["_sid"] or ""
 			if exp > now && len(sid) >= 16 {
@@ -395,11 +422,59 @@ fn __web_session_cookie(c Ctx) str {
 		text = ""
 	}
 	if len(text) > 0 { text = text + "&" }
-	payload := base64url_encode(bytes(text + "_exp=${exp}&_sid=${c.sid}"))
-	value := payload + "." + __web_sign(w.key, payload)
+	value := __web_seal(w, text + "_exp=${exp}&_sid=${c.sid}")
 	c.saved = __web_session_text(c.session)
 	c.exp = exp
 	return __web_cookie_line(w, Cookie{name: __web_cookie_name(w), value: value, max_age: age})
+}
+
+// ---- limits ----
+
+// Counts one more `what` from this client address, and says whether that makes more than `most`
+// in the last `seconds`. For a login, before the password is checked:
+//     if web_limit(c, "login", 10, 600) { return web_text(c, 429, "too many attempts") }
+// The count is kept in memory, for all the threads of the program.
+fn web_limit(c Ctx, what str, most int, seconds int) bool {
+	// The key of the site makes places in the table that nobody outside can choose.
+	h := hmac_sha256(c.web.key, bytes("limit|${what}|${c.ip}"))
+	tag := 0
+	for i in 0..8 { tag = tag << 8 | h[i] }
+	return __http_count(tag, time_ms(), max(seconds, 1) * 1000) > most
+}
+
+// The client of a request. Only a proxy next to the server is believed: each one adds the
+// address it got the request from at the end of X-Forwarded-For, so the last that is not of a
+// private network is the client, whatever it wrote there itself.
+fn __web_ip(req Request) str {
+	if !__web_private(req.ip) { return req.ip }
+	ip := req.ip
+	hops := split(req.headers["x-forwarded-for"] or "", ",")
+	i := len(hops) - 1
+	while i >= 0 && __web_private(ip) {
+		hop := trim(hops[i])
+		if hop == "" || len(hop) > 45 { break }
+		ip = hop
+		i -= 1
+	}
+	// One client has a whole /64 of IPv6 addresses: the first four groups.
+	g := split(lower(ip), ":")
+	if len(g) > 4 {
+		ip = ""
+		for k in 0..4 {
+			if g[k] == "" { break }
+			ip = "${ip}${g[k]}:"
+		}
+	}
+	return ip
+}
+
+fn __web_private(ip str) bool {
+	if ip == "" || ip == "::1" || starts_with(ip, "127.") || starts_with(ip, "10.") || starts_with(ip, "192.168.") { return true }
+	if starts_with(ip, "172.") {
+		n := parse_int(split(ip, ".")[1]) or 0
+		return n >= 16 && n < 32
+	}
+	return contains(ip, ":") && (starts_with(lower(ip), "fc") || starts_with(lower(ip), "fd"))
 }
 
 // ---- cookies ----

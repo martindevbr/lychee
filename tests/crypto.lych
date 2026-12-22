@@ -181,3 +181,77 @@ test "ecdsa in two threads" {
 	wait(b)
 	assert recv(out)? && recv(out)?
 }
+
+// RFC 6979, A.2.5 (P-256) and A.2.6 (P-384): the key, its public point, and signatures of
+// "sample" and "test" as r and s.
+fn rs(sig []byte, n int) str {
+	out := ""
+	at := 2
+	for i in 0..2 {
+		size := sig[at + 1]
+		h := hex_encode(sig[at + 2..at + 2 + size])
+		while len(h) > n * 2 { h = h[2..] }
+		while len(h) < n * 2 { h = "00" + h }
+		out += h
+		at += 2 + size
+	}
+	assert at == len(sig) && sig[1] == len(sig) - 2
+	return out
+}
+
+fn signs(curve str, key []byte, digest []byte, want str) ! {
+	sig := ecdsa_sign(curve, key, digest)?
+	assert rs(sig, len(key)) == replace(want, " ", "")
+	assert ecdsa_verify(curve, ecdsa_public(curve, key)?, digest, sig)
+}
+
+test "ecdsa signatures, RFC 6979 P-256" {
+	key := hx("C9AFA9D845BA75166B5C215767B1D6934E50C3DB36E89B127B8A622B120F6721")
+	assert hex_encode(ecdsa_public("P-256", key)?) == "0460fed4ba255a9d31c961eb74c6356d68c049b8923b61fa6ce669622e60f29fb67903fe1008b8bc99a41ae9e95628bc64f2f1b20c2d7e9f5177a3c294d4462299"
+	signs("P-256", key, sha256(bytes("sample")), "efd48b2aacb6a8fd1140dd9cd45e81d69d2c877b56aaf991c34d0ea84eaf3716 f7cb1c942d657c41d436c7a1b6e29f65f3e900dbb9aff4064dc4ab2f843acda8")?
+	signs("P-256", key, sha384(bytes("sample")), "0eafea039b20e9b42309fb1d89e213057cbf973dc0cfc8f129edddc800ef7719 4861f0491e6998b9455193e34e7b0d284ddd7149a74b95b9261f13abde940954")?
+	signs("P-256", key, sha512(bytes("sample")), "8496a60b5e9b47c825488827e0495b0e3fa109ec4568fd3f8d1097678eb97f00 2362ab1adbe2b8adf9cb9edab740ea6049c028114f2460f96554f61fae3302fe")?
+	signs("P-256", key, sha256(bytes("test")), "f1abb023518351cd71d881567b1ea663ed3efcf6c5132b354f28d3b0b7d38367 019f4113742a2b14bd25926b49c649155f267e60d3814b4c0cc84250e46f0083")?
+	signs("P-256", key, sha384(bytes("test")), "83910e8b48bb0c74244ebdf7f07a1c5413d61472bd941ef3920e623fbccebeb6 8ddbec54cf8cd5874883841d712142a56a8d0f218f5003cb0296b6b509619f2c")?
+	signs("P-256", key, sha512(bytes("test")), "461d93f31b6540894788fd206c07cfa0cc35f46fa3c91816fff1040ad1581a04 39af9f15de0db8d97e72719c74820d304ce5226e32dedae67519e840d1194e55")?
+}
+
+test "ecdsa signatures, RFC 6979 P-384" {
+	key := hx("6B9D3DAD2E1B8C1C05B19875B6659F4DE23C3B667BF297BA9AA47740787137D896D5724E4C70A825F872C9EA60D2EDF5")
+	assert hex_encode(ecdsa_public("P-384", key)?) == "04ec3a4e415b4e19a4568618029f427fa5da9a8bc4ae92e02e06aae5286b300c64def8f0ea9055866064a254515480bc138015d9b72d7d57244ea8ef9ac0c621896708a59367f9dfb9f54ca84b3f1c9db1288b231c3ae0d4fe7344fd2533264720"
+	signs("P-384", key, sha256(bytes("sample")), "21b13d1e013c7fa1392d03c5f99af8b30c570c6f98d4ea8e354b63a21d3daa33bde1e888e63355d92fa2b3c36d8fb2cd f3aa443fb107745bf4bd77cb3891674632068a10ca67e3d45db2266fa7d1feebefdc63eccd1ac42ec0cb8668a4fa0ab0")?
+	signs("P-384", key, sha384(bytes("sample")), "94edbb92a5ecb8aad4736e56c691916b3f88140666ce9fa73d64c4ea95ad133c81a648152e44acf96e36dd1e80fabe46 99ef4aeb15f178cea1fe40db2603138f130e740a19624526203b6351d0a3a94fa329c145786e679e7b82c71a38628ac8")?
+	signs("P-384", key, sha512(bytes("test")), "a0d5d090c9980faf3c2ce57b7ae951d31977dd11c775d314af55f76c676447d06fb6495cd21b4b6e340fc236584fb277 976984e59b4c77b0e8e4460dca3d9f20e07b9bb1f63beefaf576f6b2e8b224634a2092cd3792e0159ad9cee37659c736")?
+}
+
+test "ecdsa signatures check, and bad keys are refused" {
+	for i in 0..40 {
+		curve := "P-256"
+		n := 32
+		if i % 4 == 3 {
+			curve = "P-384"
+			n = 48
+		}
+		key := random_bytes(n)
+		// The first bytes below the order; small keys and keys with zero digits too.
+		key[0] = byte(key[0] & 127)
+		if i % 5 == 0 {
+			for j in 0..n - 1 { key[j] = 0 }
+			key[n - 1] = byte(i + 1)
+		}
+		if i % 5 == 1 { for j in 4..n - 4 { key[j] = 0 } }
+		digest := sha256(random_bytes(10))
+		sig := ecdsa_sign(curve, key, digest)?
+		assert sig == ecdsa_sign(curve, key, digest)?
+		assert ecdsa_verify(curve, ecdsa_public(curve, key)?, digest, sig)
+		digest[3] = byte(digest[3] ^ 1)
+		assert !ecdsa_verify(curve, ecdsa_public(curve, key)?, digest, sig)
+	}
+	order := hx("ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551")
+	for bad in [make([]byte, 32), order, hx(repeat("ff", 32)), make([]byte, 31)] {
+		assert (ecdsa_sign("P-256", bad, sha256([])) or []) == []
+	}
+	// q - 1 is a key: the point is that of 1 with the other y.
+	order[31] = 0x50
+	assert ecdsa_public("P-256", order)?[..33] == hx("046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296")
+}

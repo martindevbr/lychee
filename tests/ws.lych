@@ -69,7 +69,8 @@ fn both(ws Ws, news chan str) ! {
 	msgs := ws_messages(ws)
 	quiet := 0
 	while quiet < 3 {
-		i := select(msgs, news, 100)
+		// Longer than a busy machine, or the checking mode, needs for one message.
+		i := select(msgs, news, 700)
 		if i == 0 {
 			m := recv(msgs)?
 			if m == "bye" { return }

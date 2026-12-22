@@ -1,0 +1,56 @@
+// The server of tests/tools/tls_check.py: https with http_tls, the redirect of http_to_https,
+// WebSockets, files and uploads. Arguments: the https port, the plain port or 0, then pairs of
+// a certificate and a key.
+
+import "std/ws"
+import "std/fs"
+import "std/crypto"
+
+fn echo(ws Ws, name str) ! {
+	ws_join(ws, "all")
+	while true {
+		m := ws_read(ws)?
+		if starts_with(m, "all:") {
+			ws_broadcast("all", "${name}:${m[4..]}")
+		} else if ws.binary {
+			ws_send_binary(ws, m)?
+		} else {
+			ws_send(ws, m)?
+		}
+	}
+}
+
+fn handle(req Request) Response {
+	if req.path == "/hello" { return Response{status: 200, body: "hello ${req.https}"} }
+	if req.path == "/bench" { return Response{status: 200, body: "hello"} }
+	if req.path == "/echo" { return Response{status: 200, body: req.body} }
+	if req.path == "/sum" { return Response{status: 200, body: "${len(req.body)} ${sha256_hex(req.body)}"} }
+	if req.path == "/big" { return Response{status: 200, body: repeat("0123456789abcdef", (parse_int(req.query) or 0) / 16)} }
+	if req.path == "/file" { return Response{status: 200, file: "big.bin"} }
+	if req.path == "/crash" { return Response{status: 200, body: "${100 / len(req.query)}"} }
+	if req.path == "/slow" {
+		sleep(1000)
+		return Response{status: 200, body: "slept"}
+	}
+	if starts_with(req.path, "/up") {
+		for p in req.parts {
+			if p.path != "" { return Response{status: 200, body: "${p.size} ${sha256_hex(read_file(p.path) or "")}"} }
+		}
+		return Response{status: 400}
+	}
+	if req.path == "/ws" { return ws_accept(req, echo, req.query) }
+	return Response{status: 404, body: "not found"}
+}
+
+fn main() ! {
+	a := args()
+	i := 2
+	while i + 1 < len(a) {
+		http_tls(a[i], a[i + 1])?
+		i += 2
+	}
+	http_max_body("/up", 1 << 30)
+	if a[1] != "0" { http_to_https(parse_int(a[1])?) }
+	http_serve(parse_int(a[0])?, handle)?
+	println("stopped")
+}

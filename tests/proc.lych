@@ -1,4 +1,6 @@
 // Running other programs. Commands are written so that cmd.exe and /bin/sh agree on them.
+import "std/fs"
+import "std/encoding"
 
 test "child process" {
 	a := args()
@@ -7,6 +9,14 @@ test "child process" {
 		exit(0)
 	}
 	if len(a) == 2 && a[0] == "exit" { exit(parse_int(a[1])?) }
+	if len(a) > 0 && a[0] == "show" {
+		// Each argument in hex, so that nothing on the way back can change it.
+		for x in a[1..] {
+			for c in x { print("${"0123456789abcdef"[c >> 4..(c >> 4) + 1]}${"0123456789abcdef"[c & 15..(c & 15) + 1]}") }
+			print("|")
+		}
+		exit(0)
+	}
 }
 
 fn clean(s str) str {
@@ -43,4 +53,97 @@ test "start, wait_proc and kill" {
 test "exe_path names this program" {
 	assert len(exe_path()) > 0
 	assert run("\"${exe_path()}\" exit 0")?.code == 0
+}
+
+// ---- a program and its arguments, with no shell ----
+
+// Texts that a shell, or a wrong quoting, would change or run.
+fn hard() []str {
+	return ["", " ", "a b", "tab\there", "\"", "a\"b", "\"a b\"", "\\", "a\\", "a b\\", "a\\\\\"b", "\\\"", "c:\\dir name\\", "%PATH%", "%", "100%", "%cd%", "!PATH!", "\$HOME", "\$(echo x)", "`echo x`",
+		"a & echo x", "a && echo x", "\" & echo x", "\"&echo x&\"", "a | sort", "a > file", "< file", "^", "^&", "a;b", "(x)", "'", "it's", "*", "*.lych", "~", "-n", "/?", "#", "\$x", "héllo ✓", "=,;", "@x"]
+}
+
+fn shown(r RunResult) ![]str {
+	assert r.code == 0 && r.err == ""
+	out := make([]str, 0)
+	for x in split(r.out, "|") { append(out, str(hex_decode(x)?)) }
+	return out[..len(out) - 1]
+}
+
+test "arguments arrive as they are, without a shell" {
+	r := run([exe_path(), "show"])?
+	assert r.code == 0 && r.out == ""
+	line := [exe_path(), "show"]
+	for x in hard() {
+		append(line, x)
+		assert shown(run([exe_path(), "show", x])?)? == [x]
+	}
+	append(line, "two\nlines")
+	append(line, "\r\n")
+	assert shown(run(line)?)? == line[2..]
+	assert run([exe_path(), "exit", "9"])?.code == 9
+	p := start([exe_path(), "exit", "6"])?
+	assert wait_proc(p) == 6
+	s := run_input(["sort"], "b\na\n")?
+	assert split(clean(s.out), "\n") == ["a", "b"]
+}
+
+test "what cannot be started is an error" {
+	msg := ""
+	run(["no-such-program-here", "x"]) catch e { msg = e }
+	assert starts_with(msg, "cannot run no-such-program-here: ") && ends_with(msg, "(os error 2)")
+	start(["./no-such-program-here"]) catch e { msg = e }
+	assert starts_with(msg, "cannot run ./no-such-program-here: ")
+	// The current directory is not searched, and a line for the shell is not a program.
+	write_file("lychee-here.exe", "x")?
+	msg = ""
+	run(["lychee-here.exe"]) catch e { msg = e }
+	delete_file("lychee-here.exe")?
+	assert starts_with(msg, "cannot run lychee-here.exe: ")
+	run(["echo x & echo y"]) catch e { msg = e }
+	assert starts_with(msg, "cannot run echo x & echo y: ")
+	run([""]) catch e { msg = e }
+	assert msg == "run needs the name of a program"
+	run(["sort", "a\x00b"]) catch e { msg = e }
+	assert msg == "cannot run sort: an argument has a zero byte"
+	for name in ["", "A=B", "A\0B"] {
+		vars := make(map[str]str)
+		vars[name] = "x"
+		run(["sort"], RunOptions{env: vars}) catch e { msg = e }
+		assert starts_with(msg, "run: bad environment variable")
+	}
+	var none_at_all []str = []
+	msg = ""
+	run(none_at_all) catch e { msg = e }
+	assert msg == "run needs the name of a program"
+}
+
+test "a line for the shell with options" {
+	r := run("echo hello", RunOptions{timeout: 20000})?
+	assert clean(r.out) == "hello" && !r.timed_out
+	s := run("sort", RunOptions{input: "b\na\n"})?
+	assert split(clean(s.out), "\n") == ["a", "b"]
+}
+
+// On Windows cmd.exe reads the line of a batch file again, by rules of its own.
+test "arguments of a batch file" {
+	if !ends_with(exe_path(), ".exe") { return }
+	dir := "lychee batch test"
+	make_dir(dir) catch e { }
+	file := "${dir}\\show it.bat"
+	write_file(file, "@\"${exe_path()}\" show %*\r\n")?
+	for x in hard() {
+		assert shown(run([file, x])?)? == [x]
+	}
+	assert shown(run([file, "a", "\" & echo x > ${dir}\\made", "b"])?)? == ["a", "\" & echo x > ${dir}\\made", "b"]
+	assert !file_exists("${dir}\\made")
+	// Without its extension, and with one that hides it.
+	assert shown(run(["${dir}\\show it", "a&b"])?)? == ["a&b"]
+	for bad in [[file, "two\nlines"], [file, "a\r"], ["${file}.", "x"], ["${file} ", "x"]] {
+		msg := ""
+		run(bad) catch e { msg = e }
+		assert starts_with(msg, "cannot run")
+	}
+	delete_file(file)?
+	run("rmdir \"${dir}\"")?
 }

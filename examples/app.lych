@@ -61,6 +61,7 @@ fn handle(req Request, app App) !Response {
 		return web_redirect(c, "/")
 	}
 	if route(c, "POST", "/login") {
+		if web_limit(c, "login", 20, 600) { return web_text(c, 429, "Too many attempts. Wait ten minutes.") }
 		rows := db_select(db, Query{table: "users", where: "name", eq: name})
 		hash := NO_USER
 		if len(rows) > 0 { hash = rows[0]["hash"] or NO_USER }

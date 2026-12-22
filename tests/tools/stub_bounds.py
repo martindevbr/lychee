@@ -1,0 +1,151 @@
+"""The machine code routines of src/stubs touch nothing outside the memory they are given.
+
+    python tests/tools/stub_bounds.py
+
+LYCHEE_INTERP=check cannot see them: the interpreter runs their versions in Lychee. Here each
+routine runs with every buffer against a page that cannot be touched, once with the page right
+after the buffer and once right before it, for many lengths. One byte too far ends the process.
+Windows or Linux, x86-64. On Linux, routines whose instructions the processor lacks are left out.
+"""
+
+import ctypes
+import pathlib
+import re
+import struct
+import subprocess
+import sys
+
+SRC = (pathlib.Path(__file__).parents[2] / "src" / "stubs" / "crypto.rs").read_text(encoding="utf-8")
+PAGE = 4096
+WINDOWS = sys.platform == "win32"
+# As in diff_stubs.py: loads the arguments and the kept registers from a block and calls. Linux
+# passes the block in rdi and lets rsi and rdi change.
+CALLER = bytes.fromhex(
+    ("" if WINDOWS else "4889f9") + "53565755415441554156415751"
+    "488b5928488b7130488b7938488b69404c8b61484c8b69504c8b71584c8b7960"
+    "488b01488b51104c8b41184c8b4920488b4908ffd0"
+    "59415f415e415d415c5d5f5e5bc3")
+
+
+def code_of(name):
+    body = re.search(r"pub const %s: &str = concat!\((.*?)\);" % name.upper(), SRC, re.S).group(1)
+    return bytes.fromhex("".join(re.findall(r'"([0-9a-f]*)"', body)))
+
+
+if WINDOWS:
+    K = ctypes.WinDLL("kernel32")
+    K.VirtualAlloc.restype = ctypes.c_void_p
+    K.VirtualAlloc.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_uint32, ctypes.c_uint32]
+
+    def pages(size, how):
+        return K.VirtualAlloc(None, size, 0x3000, {"none": 1, "rw": 4, "run": 0x40}[how])
+
+    def close(p, size):
+        old = ctypes.c_uint32()
+        K.VirtualProtect(ctypes.c_void_p(p), ctypes.c_size_t(size), 1, ctypes.byref(old))
+else:
+    C = ctypes.CDLL(None)
+    C.mmap.restype = ctypes.c_void_p
+    C.mmap.argtypes = [ctypes.c_void_p, ctypes.c_size_t, ctypes.c_int, ctypes.c_int, ctypes.c_int, ctypes.c_long]
+
+    def pages(size, how):
+        return C.mmap(None, size, {"none": 0, "rw": 3, "run": 7}[how], 0x22, -1, 0)
+
+    def close(p, size):
+        C.mprotect(ctypes.c_void_p(p), ctypes.c_size_t(size), 0)
+
+
+class Room:
+    """Memory between two closed pages, used again for each case."""
+
+    def __init__(self, most):
+        self.size = (most + PAGE - 1) // PAGE * PAGE
+        p = pages(self.size + 2 * PAGE, "rw")
+        close(p, PAGE)
+        close(p + PAGE + self.size, PAGE)
+        self.base = p + PAGE
+
+    def give(self, data, at_end):
+        p = self.base + (self.size - len(data) if at_end else 0)
+        ctypes.memmove(p, data, len(data))
+        return p
+
+
+def main(name):
+    code, at = pages(1 << 16, "run"), {}
+    for i, (n, b) in enumerate((("caller", CALLER), (name, code_of(name)))):
+        ctypes.memmove(code + i * 32768, b, len(b))
+        at[n] = code + i * 32768
+    call = ctypes.CFUNCTYPE(None, ctypes.c_void_p)(at["caller"])
+
+    def run(*args):
+        regs = (ctypes.c_uint64 * 13)(at[name], *args, *[0] * (12 - len(args)))
+        call(ctypes.addressof(regs))
+
+    rooms = [Room(1 << 20) for _ in range(6)]
+    cases = 0
+    for end in (True, False):
+        def buf(i, size, fill=b"\x01"):
+            return rooms[i].give((fill * size)[:size], end)
+
+        def words(i, ws):
+            return rooms[i].give(struct.pack("<%dQ" % len(ws), *ws), end)
+
+        ones = struct.pack("<d", 1.0)
+        for n in range(1, 40):
+            if name == "aes_ctr":
+                for rounds in (10, 14):
+                    run(words(0, [buf(1, 16 * rounds + 16), rounds, buf(2, 16), buf(3, 16 * n), buf(4, 16 * n), n]))
+            elif name == "ghash":
+                run(buf(0, 16), buf(1, 64), buf(2, 16 * n), n)
+            elif name == "sha256":
+                run(buf(0, 32), buf(1, 64 * n), n)
+            elif name == "sha512":
+                run(buf(0, 64), buf(1, 128 * n), n)
+            elif name == "chacha20":
+                run(buf(0, 64), buf(1, 512 * n), buf(2, 512 * n), n)
+            elif name == "poly1305":
+                run(buf(0, 40), buf(1, 16 * n), n, n & 1)
+            elif name == "x25519":
+                run(buf(0, 32), buf(1, 32), buf(2, 32))
+            elif name in ("mont_mul", "mod_add", "mod_sub"):
+                ks = [n + 1] if name == "mont_mul" else [4, 6]
+                for k in ks:
+                    size = (5 * k + 7) * 8
+                    m = rooms[3].base + (rooms[3].size - size if end else 0)
+                    # n of all ones, whose -1/n is 1.
+                    head = [1, k, 0, m + (5 + 3 * k) * 8, 0] + [(1 << 64) - 1] * k + [1] * (4 * k + 2)
+                    run(buf(0, 8 * k), buf(1, 8 * k), buf(2, 8 * k), words(3, head))
+            elif name == "dot":
+                run(buf(0, 8 * n, ones), buf(1, 8 * n, ones), n)
+            elif name == "axpy":
+                run(buf(0, 8 * n, ones), buf(1, 8 * n, ones), n, 1 << 62)
+            elif name == "rot":
+                run(buf(0, 8 * n, ones), buf(1, 8 * n, ones), n, buf(2, 16, ones))
+            elif name == "gemm":
+                for panels, blocks in ((1, 1), (3, 2)):
+                    run(words(0, [n, buf(1, 32 * n * blocks, ones), 8 * n, buf(2, 96 * n * panels, ones), 96 * n, 96, buf(3, 384 * panels * blocks, ones), 96 * panels, panels, blocks, 0]))
+            cases += 1
+    print("%-9s %d cases" % (name, cases))
+
+
+NEEDS = {"aes_ctr": "aes", "ghash": "pclmulqdq", "sha256": "sha_ni", "chacha20": "avx2", "gemm": "fma", "dot": "fma", "axpy": "fma", "rot": "fma"}
+
+
+def able(name):
+    if WINDOWS or name not in NEEDS:
+        return True
+    flags = pathlib.Path("/proc/cpuinfo").read_text().split("flags", 1)[1].split("\n", 1)[0].split()
+    return NEEDS[name] in flags
+
+
+NAMES = ["aes_ctr", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "mont_mul", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot"]
+
+if __name__ == "__main__":
+    if len(sys.argv) > 1:
+        main(sys.argv[1])
+    else:
+        names = [n for n in NAMES if able(n)]
+        bad = [n for n in names if subprocess.run([sys.executable, __file__, n]).returncode != 0]
+        print("machine code: %d routines, %d went outside their memory %s" % (len(names), len(bad), " ".join(bad)))
+        sys.exit(len(bad) > 0)
