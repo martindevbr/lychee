@@ -117,24 +117,6 @@ fn __la_half(n int, a int, la int, v int, w int) {
 	}
 }
 
-// w += a v for the symmetric matrix of n rows of which the part on and above the diagonal is at
-// a: only that part is read, once.
-fn __la_half(n int, a int, la int, v int, w int) {
-	i := 0
-	while i < n {
-		k := min(4, n - i)
-		for r in i..i + k {
-			for c in r..i + k {
-				x := __la_g(a + r * la + c * 8)
-				__la_s(w + r * 8, __la_g(w + r * 8) + x * __la_g(v + c * 8))
-				if c > r { __la_s(w + c * 8, __la_g(w + c * 8) + x * __la_g(v + r * 8)) }
-			}
-		}
-		i += k
-		if i < n { __la_both(4, n - i, a + (i - 4) * la + i * 8, la, v + i * 8, v + (i - 4) * 8, w + (i - 4) * 8, w + i * 8) }
-	}
-}
-
 // The implicit QL method for a tridiagonal matrix; the rows of z follow the rotations.
 fn __la_ql(d []float, e []float, z __LaWaves) ! {
 	n := len(d)
