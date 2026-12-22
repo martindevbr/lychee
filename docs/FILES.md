@@ -112,9 +112,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_lir | 200 | Instructions of RISC-V (RV32IM) before registers are chosen: a flat list per function, on values of 32 bits |
 | rv_range | 230 | Which values fit in 32 bits: ranges of every register, through the whole program, for chips of 32 bits |
 | rv_select | 490 | From the optimized form to RISC-V instructions on halves of 32 bits: operands, control flow, memory and calls |
-| rv_sim | 380 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
+| rv_sim | 390 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
+| rv_sim_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
 | rv_stubs | 310 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
-| rv_tests | 390 | Tests of the RISC-V back end for chips, and of its simulator |
+| rv_tests | 420 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
 | std_files | 160 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
@@ -149,7 +150,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | xt_legal | 360 | From the instructions that RISC-V and Xtensa share to those that Xtensa has: carries, constants, comparisons, addresses |
 | xt_sim | 350 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xt_decode.lych), its memories, and the devices of rv_sim.lych |
 | xt_stubs | 250 | Machine code for the ESP32-S3 that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
-| xt_tests | 370 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |
+| xt_tests | 400 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |
 
 | `std/` | Lines | What it is |
 |---|---|---|
@@ -162,6 +163,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | big_ntt | 200 | Part of std/big: products of thousands of limbs by number-theoretic transforms |
 | big_text | 130 | Part of std/big: decimal text to magnitudes and back |
 | chip | 100 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3 |
+| chip_i2c | 190 | I2C, the bus of two wires for sensors and small devices, for std/chip: any two pins, the chip as the master |
+| chip_spi | 100 | SPI, the fast bus for displays and memories, for std/chip: a controller of the chip as the master, at any pins |
 | compress | 150 | Compressed data: gzip, zlib and bare deflate, whole or in pieces |
 | compress_deflate | 420 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
 | compress_formats | 150 | Part of std/compress: gzip and zlib, what they put around deflate data, whole and in pieces |
@@ -222,12 +225,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | net_conn | 300 | Part of std/net: a connection from the inside, with or without TLS, and how long it may take |
 | net_udp | 90 | Part of std/net: datagrams over UDP |
 | os_chip | 250 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
-| os_chip_c3 | 70 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
+| os_chip_c3 | 90 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 310 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
 | os_chip_heap | 240 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
 | os_chip_lacks | 70 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
-| os_chip_s3 | 100 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
+| os_chip_s3 | 140 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 80 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 190 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_linux | 370 | Operating system layer for Linux x86-64 |

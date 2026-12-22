@@ -78,11 +78,20 @@ struct Authority {
 	proof int
 }
 
+// A port that nobody has now: other tests of this machine open some too. It is below those that
+// the systems give out, or the next server on port 0 could get this one.
+fn free_port() !int {
+	for _ in 0..50 {
+		l := net_listen(20000 + random(12000)) catch e { continue }
+		port := net_port(l)
+		net_stop(l)
+		return port
+	}
+	fail "no free port"
+}
+
 fn authority() !Authority {
-	// A port that is free now: other tests of this machine open some too.
-	free := net_listen(0)?
-	proof := net_port(free)
-	net_stop(free)
+	proof := free_port()?
 	out := make(chan int)
 	spawn(serve_ca, Ports{proof: proof, out: out})
 	ca := "http://127.0.0.1:${recv(out)?}"

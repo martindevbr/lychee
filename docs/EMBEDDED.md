@@ -101,7 +101,7 @@ Everything about the board comes from the reference manual and from memory of ho
 
 ### What is missing
 
-Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), interrupts, sleep modes, setting the clock, the other devices as library functions (SPI, I2C, ADC, PWM: only through registers), threads, floats of 32 bits, lists with elements smaller than 8 bytes other than bytes (a `[]bool` of 20,000 takes 160 KB), and other chips.
+Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), interrupts, sleep modes, setting the clock, the other devices as library functions (ADC, PWM: only through registers), threads, floats of 32 bits, lists with elements smaller than 8 bytes other than bytes (a `[]bool` of 20,000 takes 160 KB), and other chips.
 
 ## Programs for the ESP32-S3
 
@@ -113,7 +113,9 @@ esptool --port COM4 write-flash 0x0 rainbow.bin                              ont
 esptool --port COM4 --no-stub load-ram rainbow.ram                           once, without touching the flash memory
 ```
 
-The language, the library, `std/chip` and what is left out are those of the C3, with pins 0 to 21 and 33 to 48 (`pin_out` refuses 26 to 32, which belong to the flash memory; on boards with eight-wire PSRAM 33 to 37 are taken too). A name that ends in `.elf` gives a file for debuggers and disassemblers. The serial port is UART0, at the speed that the boot code leaves (115200 from the flash memory), and the USB port of the chip. When a program ends it sends the byte 4 and its exit code, which terminals do not show.
+The language, the library, `std/chip` and what is left out are those of the C3, with pins 0 to 21 and 33 to 48 (`pin_out` refuses 26 to 32, which belong to the flash memory; on boards with eight-wire PSRAM 33 to 37 are taken too). A name that ends in `.elf` gives a file for debuggers and disassemblers. Output goes to the USB port of the chip when a computer is there, and to UART0 (115200 baud) otherwise; when both are connected, UART0 gets what it has room for. Input comes from both. When a program ends it sends the byte 4 and its exit code, which terminals do not show.
+
+`examples/chip/cardputer` has a program for a whole device, the M5Stack Cardputer ADV: a calculator with formulas, names, functions and curves, with its own screen, keyboard and letters. `formula.lych` in it knows nothing of the device and is tested on any computer. That the picture and the keys work was confirmed by the owner of the device in general; its command `keys` shows the whole keyboard for a check of each one.
 
 ### What it costs there
 
@@ -134,7 +136,7 @@ Cycles at 160 MHz, measured on the board by its timer (`tests/tools/board.py --b
 
 ### What the board taught
 
-Facts tried on an ESP32-S3 revision v0.2, some of them other than expected:
+Facts tried on two ESP32-S3, a board with a serial converter and a Cardputer ADV on its own USB port, some of them other than expected. The suites pass on both:
 
 - **Direct boot works**, and its marks are not where the C3 has them: the two words `0xAEDB041D` stand 1,024 bytes after the start of the flash memory, and the code follows them. The boot code reads the flash memory slowly then (20 MHz, one wire); programs whose loops fit into the 16 KB cache hardly notice.
 - **The boot code leaves the processor at 40 MHz** and has the oscillator of 480 MHz running, so the start only switches to 160 MHz. 240 MHz needs a higher voltage for the core first: switching without it stopped the chip until a reset.

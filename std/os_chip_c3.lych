@@ -69,3 +69,18 @@ fn __board_pad(pin int) int { return 0x60009004 + pin * 4 }
 
 // The number that connects a pin to the output register, for GPIO_FUNC_OUT_SEL.
 fn __board_simple() int { return 128 }
+
+// Bit in GPIO_FUNC_IN_SEL that takes a signal from a pin.
+fn __board_input() int { return 64 }
+
+// ---- the SPI controller ----
+
+// Its clock on, and all its registers as after a start.
+fn __board_spi_on() {
+	__reg_set(0x600C0010, __reg_get(0x600C0010) | 64)
+	__reg_set(0x600C0018, __reg_get(0x600C0018) | 64)
+	__reg_set(0x600C0018, __reg_get(0x600C0018) & (64 ^ 0xFFFFFFFF))
+}
+
+// Its signals: the clock (0), what comes in (1), what goes out (2).
+fn __board_spi_signal(k int) int { return 63 + k }
