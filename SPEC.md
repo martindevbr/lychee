@@ -325,7 +325,7 @@ An error that leaves a handler answers 500 and goes to stderr; so does a runtime
 ```
 import "std/postgres"
 db := pg_open("postgres://user:pw@host/db")?  // a pool
-pg_query(db, "select id from notes where owner = $1", [name])?  // values only as $1, a []str; maps, no NULLs
+pg_query(db, "select id from notes where owner = $1", [name])?  // values only as $1; maps, no NULLs
 pg_query_as[Note](db, sql, [])?  pg_one(db, sql, args)? ?map  pg_one_as[Note]
 pg_exec(db, sql, args)? int  pg_insert(db, "notes", note)? id  pg_script(db, SCHEMA)?
 pg_transaction(db, () => { ...; return id })?
