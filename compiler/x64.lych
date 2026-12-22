@@ -12,6 +12,7 @@
 // and to shuffle registers.
 
 import "back.lych"
+import "back_parts.lych"
 import "crypto_code.lych"
 import "ir.lych"
 import "lower_state.lych"
@@ -22,6 +23,7 @@ import "tast.lych"
 import "x64_asm.lych"
 import "x64_func.lych"
 import "x64_operands.lych"
+import "x64_trace.lych"
 
 // Count of a static object: large enough never to reach zero.
 const XM_IMMORTAL = 0x40000000
@@ -30,11 +32,22 @@ const XM_IMMORTAL = 0x40000000
 // table slot of the n-th imported function.
 const XF_DATA = 0
 const XF_IAT = 1
+// an offset in the constants, or in the memory that starts as zeros
+const XF_CONST = 2
+const XF_ZERO = 3
+
+// Added to an offset where only one number can be given, to say which of the two it is in.
+const XM_CONSTS = 0x10000000000
+const XM_ZEROS = 0x20000000000
 
 // The program as the file writers take it.
 struct XmOutput {
 	code []byte
 	data []byte
+	// what nothing writes: tables, and texts that only the system reads
+	consts []byte
+	// bytes of memory that start as zeros and are not in the file
+	zeros int
 	// four bytes of the code to fill in with a distance: where, XF_ kind, and what to
 	fix_at []int
 	fix_kind []int
@@ -50,6 +63,8 @@ struct XmOutput {
 	// imported functions: DLL and symbol
 	dlls []str
 	syms []str
+	// whether the library declares it, not the program
+	trusted []bool
 }
 
 // ---- program ----
@@ -91,6 +106,9 @@ struct XmGen {
 	frames []XmFrame
 	// machine code of each kept function, when it is wanted as text
 	listing []str
+	// bytes of the table of types and of the one for stack traces
+	types int
+	trace int
 }
 
 fn xm_align_data(g XmGen) {
@@ -100,7 +118,10 @@ fn xm_align_data(g XmGen) {
 // Adds finished code to the program and turns its local references into program ones.
 fn xm_append(g XmGen, a XmAsm) {
 	base := len(g.out.code)
-	for k, at in a.data_at { xm_fix(g, base + at, XF_DATA, a.data_to[k]) }
+	for k, at in a.data_at {
+		to := a.data_to[k]
+		if to >= XM_ZEROS { xm_fix(g, base + at, XF_ZERO, to - XM_ZEROS) } else if to >= XM_CONSTS { xm_fix(g, base + at, XF_CONST, to - XM_CONSTS) } else { xm_fix(g, base + at, XF_DATA, to) }
+	}
 	for k, at in a.iat_at { xm_fix(g, base + at, XF_IAT, a.iat_to[k]) }
 	for k, at in a.call_at {
 		append(g.call_at, base + at)
@@ -121,6 +142,13 @@ fn xm_static_at(g XmGen, id int) int {
 	if g.static_off[id] >= 0 { return g.static_off[id] }
 	st := g.p.cx.statics
 	data := g.out.data
+	if st.kinds[id] == LS_BYTES {
+		// Two bytes at a time for a console of Windows.
+		if len(g.out.consts) % 2 == 1 { append(g.out.consts, 0) }
+		g.static_off[id] = XM_CONSTS + len(g.out.consts)
+		push(g.out.consts, st.texts[id])
+		return g.static_off[id]
+	}
 	xm_align_data(g)
 	xm_le(data, 0, 8)
 	xm_le(data, XM_IMMORTAL, 8)
@@ -200,29 +228,30 @@ fn xm_call_ref(a XmAsm, f int) {
 	append(a.call_to, f)
 }
 
-// Process entry: make the start of the data section the globals block of the main thread
-// (`__setgb`), publish the type table, align the stack and enter `__entry`, which never
+// Process entry: make the start of the zeroed memory the globals block of the main thread
+// (`__setgb`), publish the type table (types_off, -1 when nothing reads it), align the stack and enter `__entry`, which never
 // returns. The calls happen before the stack is aligned for Lychee code; neither stub uses
 // the stack.
 fn xm_entry(g XmGen, types_off int) XmAsm {
 	cx := g.p.cx
 	a := xm_asm([])
 	i := xm_global(cx.prog, "__types")
-	if i >= 0 {
-		xm_data_ref(a, xm_rip(a, 0x8D, RA_RAX), types_off)
-		xm_data_ref(a, xm_rip(a, 0x89, RA_RAX), 8 * i)
+	if types_off >= 0 {
+		xm_data_ref(a, xm_rip(a, 0x8D, RA_RAX), XM_CONSTS + types_off)
+		xm_data_ref(a, xm_rip(a, 0x89, RA_RAX), XM_ZEROS + 8 * i)
 	}
 	// A Linux process starts with argc, argv and envp at rsp, which is a multiple of 16
 	// there. Keep that address for the library, then match the alignment of a Windows entry.
 	i = xm_global(cx.prog, "__sp0")
 	if g.p.linux && i >= 0 {
-		xm_data_ref(a, xm_rip(a, 0x89, RA_RSP), 8 * i)
+		if bp_reads(g.p, "__sp0") { xm_data_ref(a, xm_rip(a, 0x89, RA_RSP), XM_ZEROS + 8 * i) }
 		xm_alu_i(a, 5, RA_RSP, 8)
 	}
 	xm_alu_i(a, 5, RA_RSP, 0x28)
-	if has(cx.index, "__setgb") {
-		xm_data_ref(a, xm_rip(a, 0x8D, RA_RCX), 0)
-		xm_call_ref(a, cx.index["__setgb"])
+	setgb := cx.index["__setgb"] or -1
+	if setgb >= 0 && g.p.keep[setgb] {
+		xm_data_ref(a, xm_rip(a, 0x8D, RA_RCX), XM_ZEROS)
+		xm_call_ref(a, setgb)
 	}
 	xm_call_ref(a, cx.index["__entry"])
 	xm_b(a, 0xCC)
@@ -241,21 +270,27 @@ fn xm_generate(p BkProg, listing bool) XmGen {
 	g := XmGen{p: p, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lw_static_str(cx.statics, "integer overflow"), ovf_log: log, early: op_opts(env("LYCHEE_OPT") or "").early}
 	g.static_off = make([]int, len(cx.statics.kinds), -1)
 	for i, f in prog.funcs {
-		if cx.live[i] && f.is_ext {
+		if p.keep[i] && f.is_ext {
 			g.import_of[i] = len(out.dlls)
 			append(out.dlls, f.dll)
 			append(out.syms, f.sym)
+			append(out.trusted, prog.trusted[f.file])
 		}
 	}
-	// The globals block of the main thread starts the data section; each thread made by
-	// `spawn` gets a zeroed copy of the same size.
-	xm_zeros(out.data, 8 * len(prog.global_names))
-	types_off := len(out.data)
-	for w in xm_type_table(cx) { xm_le(out.data, w, 8) }
+	// The globals block of the main thread starts the zeroed memory; each thread made by
+	// `spawn` gets one of the same size.
+	if bp_uses_globals(p) { out.zeros = 8 * len(prog.global_names) }
+	types_off := -1
+	if bp_reads(p, "__types") {
+		types_off = 0
+		for w in xm_type_table(cx) { xm_le(out.consts, w, 8) }
+		g.types = len(out.consts)
+	}
 	xm_append(g, xm_entry(g, types_off))
 
 	table_at := -1
 	stop_at := -1
+	sink_at := -1
 	for i, f in prog.funcs {
 		if !p.keep[i] || !bk_is_stub(f.name, p.linux) { continue }
 		at := len(out.code)
@@ -265,6 +300,7 @@ fn xm_generate(p BkProg, listing bool) XmGen {
 		if f.name == "__code_start" { xm_put(out.code, at + 3, -(at + 7), 4) }
 		if f.name == "__trace_table" { table_at = at + 3 }
 		if f.name == "__stop_word" { stop_at = at + 3 }
+		if f.name == "__sink" { sink_at = at + 3 }
 	}
 	for i in 0..n {
 		if !p.keep[i] { continue }
@@ -272,11 +308,14 @@ fn xm_generate(p BkProg, listing bool) XmGen {
 	}
 	for k, at in g.call_at { xm_put(out.code, at, g.fn_off[g.call_to[k]] - (at + 4), 4) }
 	if stop_at >= 0 {
-		xm_align_data(g)
-		xm_fix(g, stop_at, XF_DATA, len(out.data))
-		xm_zeros(out.data, 16)
+		xm_fix(g, stop_at, XF_ZERO, out.zeros)
+		out.zeros += 16
 	}
-	if table_at >= 0 { xm_fix(g, table_at, XF_DATA, xm_trace_table(g)) }
+	if sink_at >= 0 {
+		xm_fix(g, sink_at, XF_ZERO, out.zeros)
+		out.zeros += 8
+	}
+	if table_at >= 0 { xm_fix(g, table_at, XF_CONST, xm_trace_table(g)) }
 	for k, at in g.fn_at {
 		append(out.code_at, at)
 		append(out.code_to, g.fn_off[g.fn_to[k]])
@@ -330,108 +369,6 @@ fn xm_hex_text(code []byte) str {
 		append(out, digits[c & 15])
 	}
 	return str(out)
-}
-
-// Appends [length][bytes, 8 to a word] to a table and returns its word index.
-fn xm_text(t []int, s str) int {
-	at := len(t)
-	append(t, len(s))
-	k := 0
-	while k < len(s) {
-		w := 0
-		for j in 0..min(8, len(s) - k) { w = w | (int(s[k + j]) << (8 * j)) }
-		append(t, w)
-		k += 8
-	}
-	return at
-}
-
-// The word index of the name of function f, each written once.
-fn xm_name(g XmGen, t []int, names map[int]int, f int) int {
-	if !has(names, f) { names[f] = xm_text(t, g.p.cx.prog.funcs[f].name) }
-	return names[f]
-}
-
-// The entry of a copy among the half words: the entry of the copy around it (0 for none), its
-// name, and the place of the call it replaced. Returns where it is.
-fn xm_copy_entry(g XmGen, t []int, half []int, seen map[int]int, names map[int]int, copy int) int {
-	if copy == 0 { return 0 }
-	if has(seen, copy) { return seen[copy] }
-	all := g.p.copies
-	up := xm_copy_entry(g, t, half, seen, names, ir_copy(all.ats[copy]))
-	seen[copy] = len(half)
-	append(half, up)
-	append(half, xm_name(g, t, names, all.funcs[copy]))
-	append(half, ir_place(all.ats[copy]))
-	return seen[copy]
-}
-
-// File and line of a place, where the reader of the table has them.
-fn xm_site_word(at int) int {
-	return ((at >> 20) << 32) | ((at & 0xFFFFF) << 44)
-}
-
-// Writes the stack trace table to the data section and returns its offset. All words are 8
-// bytes; `__trace` in the prelude reads it.
-//
-//   [number of functions] [word index of the file table | half words << 32]
-//   per function, by address: [start | end << 32] [depth | name << 32] [sites | prologue << 32]
-//     start, end: offsets in the code; depth: bytes from rsp to the return address in the body;
-//     name: word index of [length][bytes]; sites: word index of
-//     [n | list << 32][site...];
-//     prologue: word index of [n][offset << 32 | depth ...], offsets from start
-//   site: return address - start (24 bits) | words pushed below the frame << 24 |
-//         file << 32 | line << 44
-//   list: 0, or where the half words have the copy entry of each site, 0 for its own code
-//   half words, of 32 bits, after the names of the files. Copy entry: [entry of the copy
-//     around it, or 0] [name] [line | file << 20 of the call it replaced]
-//   file table: [n][word index of each name]
-fn xm_trace_table(g XmGen) int {
-	prog := g.p.cx.prog
-	// A function that calls nothing and has no frame is never on the way up from an error.
-	frames := filter(g.frames, f => len(f.asm.site_ret) > 0 || len(f.asm.bound_at) > 0)
-	t := [len(frames), 0]
-	head := len(t)
-	for _ in 0..3 * len(frames) { append(t, 0) }
-	half := [0]
-	seen := make(map[int]int)
-	names := make(map[int]int)
-	for k, f in frames {
-		a := f.asm
-		name := xm_name(g, t, names, f.func)
-		sites := len(t)
-		append(t, len(a.site_ret))
-		// A function with copies of others in it has a list of them, one for each site.
-		if any(a.site_place, p => ir_copy(p) != 0) { t[sites] = t[sites] | (1 << 32) }
-		// The sites are in the order of the code already.
-		for j, ret in a.site_ret {
-			at := ir_place(a.site_place[j])
-			append(t, (ret & 0xFFFFFF) | (a.site_extra[j] << 24) | xm_site_word(at))
-		}
-		if t[sites] >> 32 != 0 {
-			list := map(a.site_place, p => xm_copy_entry(g, t, half, seen, names, ir_copy(p)))
-			t[sites] = len(list) | (len(half) << 32)
-			for c in list { append(half, c) }
-		}
-		bounds := len(t)
-		append(t, len(a.bound_at))
-		for j, off in a.bound_at { append(t, (off << 32) | a.bound_depth[j]) }
-		t[head + 3 * k] = f.start | (f.end << 32)
-		t[head + 3 * k + 1] = f.depth | (name << 32)
-		t[head + 3 * k + 2] = sites | (bounds << 32)
-	}
-	t[1] = len(t)
-	append(t, len(prog.files))
-	files := len(t)
-	for _ in prog.files { append(t, 0) }
-	for i, f in prog.files { t[files + i] = xm_text(t, f) }
-	t[1] = t[1] | (len(t) << 32)
-	if len(half) % 2 == 1 { append(half, 0) }
-	for i in 0..len(half) / 2 { append(t, half[2 * i] | (half[2 * i + 1] << 32)) }
-	xm_align_data(g)
-	off := len(g.out.data)
-	for w in t { xm_le(g.out.data, w, 8) }
-	return off
 }
 
 // Machine code, in hexadecimal, of the primitives that Lychee cannot express: the globals
@@ -488,9 +425,9 @@ fn xm_stub(name str, nglobals int, linux bool) str {
 	if name == "__sp" { return "488D442408 C3" }
 	// The return address of this call, an address in the caller: mov rax, [rsp]
 	if name == "__pc" { return "488B0424 C3" }
-	// lea rax, [rip + ...]: the start of the code, the stack trace table and the word of
-	// `stopping`, filled in by `xm_generate`.
-	if name == "__code_start" || name == "__trace_table" || name == "__stop_word" { return "488D05 00000000 C3" }
+	// lea rax, [rip + ...]: the start of the code, the stack trace table, the word of `stopping`
+	// and the word for what nobody reads, filled in by `xm_generate`.
+	if name == "__code_start" || name == "__trace_table" || name == "__stop_word" || name == "__sink" { return "488D05 00000000 C3" }
 	// Linux clone(flags, stack, ptid, ctid, tls). The new thread starts on the given stack,
 	// whose first word is the thread record, and calls the entry function (r9) with it; that
 	// function never returns.

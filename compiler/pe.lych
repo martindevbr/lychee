@@ -1,6 +1,10 @@
 // Writes a Windows x86-64 executable (PE32+) directly, without a linker.
 //
-// Layout: headers, `.text` (code), `.data` (literals, globals and the import tables).
+// Layout: headers, `.text` (code), `.data` (literals, tables, what is imported, and behind the
+// end of the file the memory that starts as zeros). A program without data that changes has
+// the constants and what is imported behind the code, as linkers do with /MERGE:.rdata=.text:
+// that section can be read and run and never written. Its zeroed memory, if it has any, is a
+// section `.bss`, which takes nothing from the file.
 
 import "x64.lych"
 
@@ -26,6 +30,17 @@ fn pe_resize(b []byte, n int) {
 
 fn pe_align8(b []byte) {
 	pe_resize(b, pe_align(len(b), 8))
+}
+
+// Whether a program calls something that takes text in the code page of the process, which the
+// manifest sets. Only names known to take none count as such: the functions of kernel32 whose
+// names do not end in A, as long as the program declares no function of its own.
+fn pe_takes_text(p XmOutput) bool {
+	for k, name in p.syms {
+		if lower(p.dlls[k]) != "kernel32.dll" || !p.trusted[k] { return true }
+		if ends_with(name, "A") || name == "GetProcAddress" { return true }
+	}
+	return false
 }
 
 // Appends the resource tree with the manifest alone (type 24, name 1, language 1033), to be
@@ -97,16 +112,28 @@ fn pe_group(dlls []str) []PeDll {
 fn pe_build(p XmOutput) []byte {
 	code := p.code
 	data := p.data
-	data_rva := PE_TEXT_RVA + pe_align(max(len(code), 1), 0x1000)
+	// Everything but the code goes to `rest`, at the address rest_rva: a section of its own, or
+	// the end of the code.
+	apart := len(data) > 0
+	rest := data
+	if !apart {
+		pe_align8(code)
+		rest = []
+	}
+	rest_rva := PE_TEXT_RVA + len(code)
+	if apart { rest_rva = PE_TEXT_RVA + pe_align(max(len(code), 1), 0x1000) }
 	// A word of the data section can hold the address of another place in it, or of code. It
 	// is written for PE_IMAGE_BASE, and listed in the relocations: Windows loads the image at
 	// a random address and corrects these words. Everything else is relative to rip.
-	for k, at in p.data_at { xm_put(data, at, PE_IMAGE_BASE + data_rva + p.data_to[k], 8) }
+	for k, at in p.data_at { xm_put(data, at, PE_IMAGE_BASE + rest_rva + p.data_to[k], 8) }
 	for k, at in p.code_at { xm_put(data, at, PE_IMAGE_BASE + PE_TEXT_RVA + p.code_to[k], 8) }
-	pe_align8(data)
+	pe_align8(rest)
+	const_off := len(rest)
+	push(rest, str(p.consts))
+	pe_align8(rest)
 
 	groups := pe_group(p.dlls)
-	dir_off := len(data)
+	dir_off := len(rest)
 	dir_size := (len(groups) + 1) * 20
 	off := dir_off + dir_size
 	for d in groups {
@@ -120,52 +147,62 @@ fn pe_build(p XmOutput) []byte {
 	}
 	iat_end := off
 	// The names of the functions, each after a hint of two bytes, then those of the DLLs.
-	pe_resize(data, iat_end)
+	pe_resize(rest, iat_end)
 	hint_off := make([]int, 0)
 	for name in p.syms {
-		append(hint_off, len(data))
-		xm_zeros(data, 2)
-		push(data, name)
-		append(data, 0)
-		if (len(data) - iat_end) % 2 == 1 { append(data, 0) }
+		append(hint_off, len(rest))
+		xm_zeros(rest, 2)
+		push(rest, name)
+		append(rest, 0)
+		if (len(rest) - iat_end) % 2 == 1 { append(rest, 0) }
 	}
 	for d in groups {
-		d.name_at = len(data)
-		push(data, d.name)
-		append(data, 0)
+		d.name_at = len(rest)
+		push(rest, d.name)
+		append(rest, 0)
 	}
-	pe_align8(data)
-	res_off := len(data)
-	pe_resources(data, data_rva + res_off)
-	res_size := len(data) - res_off
-	pe_align8(data)
-	reloc_off := len(data)
+	pe_align8(rest)
+	res_off := len(rest)
+	if pe_takes_text(p) { pe_resources(rest, rest_rva + res_off) }
+	res_size := len(rest) - res_off
+	pe_align8(rest)
+	reloc_off := len(rest)
 	words := make([]int, 0)
-	for at in p.data_at { append(words, data_rva + at) }
-	for at in p.code_at { append(words, data_rva + at) }
-	pe_relocations(data, words)
-	reloc_size := len(data) - reloc_off
+	for at in p.data_at { append(words, rest_rva + at) }
+	for at in p.code_at { append(words, rest_rva + at) }
+	pe_relocations(rest, words)
+	reloc_size := len(rest) - reloc_off
 
 	iat_slot := make([]int, len(p.syms))
 	for k, d in groups {
 		at := dir_off + k * 20
-		xm_put(data, at, data_rva + d.ilt, 4)
-		xm_put(data, at + 12, data_rva + d.name_at, 4)
-		xm_put(data, at + 16, data_rva + d.iat, 4)
+		xm_put(rest, at, rest_rva + d.ilt, 4)
+		xm_put(rest, at + 12, rest_rva + d.name_at, 4)
+		xm_put(rest, at + 16, rest_rva + d.iat, 4)
 		for j, f in d.funcs {
-			xm_put(data, d.ilt + j * 8, data_rva + hint_off[f], 8)
-			xm_put(data, d.iat + j * 8, data_rva + hint_off[f], 8)
+			xm_put(rest, d.ilt + j * 8, rest_rva + hint_off[f], 8)
+			xm_put(rest, d.iat + j * 8, rest_rva + hint_off[f], 8)
 			iat_slot[f] = d.iat + j * 8
 		}
 	}
+	rest_size := len(rest)
+	zero_off := pe_align(rest_size, 8)
+	if !apart { zero_off = pe_align(rest_rva + rest_size, 0x1000) - rest_rva }
 	for k, at in p.fix_at {
 		to := p.fix_to[k]
-		if p.fix_kind[k] == XF_IAT { to = iat_slot[to] }
-		xm_put(code, at, data_rva + to - (PE_TEXT_RVA + at + 4), 4)
+		kind := p.fix_kind[k]
+		if kind == XF_IAT { to = iat_slot[to] } else if kind == XF_CONST { to += const_off } else if kind == XF_ZERO { to += zero_off }
+		xm_put(code, at, rest_rva + to - (PE_TEXT_RVA + at + 4), 4)
 	}
+	if !apart { push(code, str(rest)) }
 
 	code_raw := pe_align(len(code), PE_FILE_ALIGN)
-	data_raw := pe_align(len(data), PE_FILE_ALIGN)
+	data_raw := 0
+	if apart { data_raw = pe_align(rest_size, PE_FILE_ALIGN) }
+	sections := 1
+	if apart || p.zeros > 0 { sections = 2 }
+	image_end := rest_rva + rest_size
+	if p.zeros > 0 { image_end = rest_rva + zero_off + p.zeros }
 	h := make([]byte, PE_FILE_ALIGN)
 	h[0] = 'M'
 	h[1] = 'Z'
@@ -174,7 +211,7 @@ fn pe_build(p XmOutput) []byte {
 	h[0x41] = 'E'
 	c := 0x44
 	xm_put(h, c, 0x8664, 2)
-	xm_put(h, c + 2, 2, 2)
+	xm_put(h, c + 2, sections, 2)
 	xm_put(h, c + 16, 240, 2)
 	// Executable, large address aware.
 	xm_put(h, c + 18, 0x0022, 2)
@@ -183,6 +220,7 @@ fn pe_build(p XmOutput) []byte {
 	h[o + 2] = 1
 	xm_put(h, o + 4, code_raw, 4)
 	xm_put(h, o + 8, data_raw, 4)
+	if !apart { xm_put(h, o + 12, p.zeros, 4) }
 	xm_put(h, o + 16, PE_TEXT_RVA, 4)
 	xm_put(h, o + 20, PE_TEXT_RVA, 4)
 	xm_put(h, o + 24, PE_IMAGE_BASE, 8)
@@ -190,7 +228,7 @@ fn pe_build(p XmOutput) []byte {
 	xm_put(h, o + 36, PE_FILE_ALIGN, 4)
 	xm_put(h, o + 40, 6, 2)
 	xm_put(h, o + 48, 6, 2)
-	xm_put(h, o + 56, pe_align(data_rva + len(data), 0x1000), 4)
+	xm_put(h, o + 56, pe_align(image_end, 0x1000), 4)
 	xm_put(h, o + 60, PE_FILE_ALIGN, 4)
 	// Console subsystem; random base over the whole address space, NX compatible, terminal
 	// server aware.
@@ -202,16 +240,23 @@ fn pe_build(p XmOutput) []byte {
 	xm_put(h, o + 96, 0x1000, 8)
 	xm_put(h, o + 108, 16, 4)
 	dirs := o + 112
-	pe_dir(h, dirs + 8, data_rva + dir_off, dir_size)
-	pe_dir(h, dirs + 16, data_rva + res_off, res_size)
-	pe_dir(h, dirs + 40, data_rva + reloc_off, reloc_size)
-	pe_dir(h, dirs + 96, data_rva + iat_start, iat_end - iat_start)
-	pe_section(h, o + 240, ".text", len(code), PE_TEXT_RVA, code_raw, PE_FILE_ALIGN, 0x60000020)
-	pe_section(h, o + 280, ".data", len(data), data_rva, data_raw, PE_FILE_ALIGN + code_raw, 0xC0000040)
+	pe_dir(h, dirs + 8, rest_rva + dir_off, dir_size)
+	if res_size > 0 { pe_dir(h, dirs + 16, rest_rva + res_off, res_size) }
+	pe_dir(h, dirs + 40, rest_rva + reloc_off, reloc_size)
+	pe_dir(h, dirs + 96, rest_rva + iat_start, iat_end - iat_start)
+	// Code to run and read; with constants behind it, that too.
+	flags := 0x60000020
+	if !apart { flags = 0x60000060 }
+	pe_section(h, o + 240, ".text", len(code), PE_TEXT_RVA, code_raw, PE_FILE_ALIGN, flags)
+	if apart {
+		pe_section(h, o + 280, ".data", image_end - rest_rva, rest_rva, data_raw, PE_FILE_ALIGN + code_raw, 0xC0000040)
+	} else if p.zeros > 0 {
+		pe_section(h, o + 280, ".bss", p.zeros, rest_rva + zero_off, 0, 0, 0xC0000080)
+	}
 
 	push(h, str(code))
 	pe_resize(h, PE_FILE_ALIGN + code_raw)
-	push(h, str(data))
+	if apart { push(h, str(rest)) }
 	pe_resize(h, PE_FILE_ALIGN + code_raw + data_raw)
 	return h
 }

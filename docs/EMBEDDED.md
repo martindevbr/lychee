@@ -39,13 +39,13 @@ Besides the traps of every program there are `out of memory`, `stack overflow`, 
 
 | | Flash | RAM: globals and heap | RAM: stack used |
 |---|---|---|---|
-| `examples/hello.lych` | 11,632 | 488 | 192 |
-| `examples/chip/blink.lych` | 11,904 | 80 | 64 |
-| `examples/chip/button.lych` | 12,808 | 392 | 128 |
-| `examples/chip/thermostat.lych`, floats and text | 30,912 | 1,128 | 336 |
-| `examples/chip/console.lych`, a map and parsing | 40,996 | 1,400 | 400 |
+| `examples/hello.lych` | 10,504 | 456 | 192 |
+| `examples/chip/blink.lych` | 10,512 | 48 | 64 |
+| `examples/chip/button.lych` | 11,548 | 360 | 128 |
+| `examples/chip/thermostat.lych`, floats and text | 29,848 | 1,096 | 336 |
+| `examples/chip/console.lych`, a map and parsing | 40,108 | 1,368 | 400 |
 
-Bytes; about 9 KB are the start, the heap, the traces and the serial port, which every program has. The stack gets 16 KB and the heap what is left of the 368 KB, 360 KB. `LYCHEE_STACK` and `LYCHEE_RAM` change the two when building.
+Bytes; about 8 KB are the start, the heap, the traces and the serial port, which nearly every program has. One that only prints constant texts needs neither heap nor traces and takes 672 bytes. The stack gets 16 KB and the heap what is left of the 368 KB, 360 KB. `LYCHEE_STACK` and `LYCHEE_RAM` change the two when building.
 
 ### What it costs
 
@@ -152,7 +152,7 @@ Facts tried on two ESP32-S3, a board with a serial converter and a Cardputer ADV
             up to 0x3FCF8000, or 0x3FD00000 with .ram
 ```
 
-`examples/hello.lych` takes 10,816 bytes, `examples/chip/console.lych` 37,504.
+`examples/hello.lych` takes 10,064 bytes, `examples/chip/console.lych` 36,928. A program that only prints constant texts takes 2,080: the first kilobyte lies before the place where the boot code looks for its mark, and the code for exceptions has to stand 640 bytes above a multiple of 1024. As a `.ram` file it is 1,056.
 
 ### How it is tested
 
