@@ -1,0 +1,47 @@
+# Packages: a directory as a namespace
+
+The design of `import "shop/stock"`; the rules for users are in [REFERENCE.md](REFERENCE.md#directories-as-packages). It answers two problems. A large program in Lychee has one namespace per group of files that import each other, so every name of the compiler carries a prefix (`ck_error`, `LS_FUNC`). And each file lists the files it uses, about 350 import lines in `compiler/`, although nearly all of them say "the files beside me".
+
+## Rules
+
+1. **Importing a directory makes it a package.** `import "shop/stock"` loads the `.lych` files of that directory, by name order, and gives their public names as `stock.take(x)`, `stock.Item{...}`, `stock.LIMIT`. The path is relative to the importing file, as for a file. The name is the last part of the path; `import "shop/stock" as s` chooses another.
+2. **Files of a package see each other's names** without an import, `_names` too. Each public or private name is defined once in the package. An import counts only for the file that writes it, and a package gives away only names of its own files.
+3. **Nothing else changes.** `import "stock.lych"` adds the names of a file as before, standard modules keep plain names, `_` in a file outside a package stays in the file. A path that names a file (`shop/stock.lych` exists) is that file, so no program that builds today means something else.
+
+Methods need no package name: `item.take()` already looks in the place that defines the type of `item`, which is now its package. A `match` needs none for the variants either. That keeps most uses short.
+
+The rule says "importing", not "every directory". That is the change to the first proposal, and it is what lets `examples/` and `tests/` stay directories of separate programs, with no marker and nothing to configure.
+
+## Hard cases
+
+- **Main files.** A file that defines `main` is a program and never part of a package, also when it lies in the directory. The main file sees only what it imports.
+- **Tests.** Test blocks may stand in any file. Files named `*_test.lych` or `*_tests.lych` are left out when the directory is imported. `lychee test shop/stock` takes the directory with them; `check` and `summary` take a directory too.
+- **One file of a package, given alone** to `check`, `test` or the language server. It is read as a program of its own, as today. Only when it has no `main`, and a name it lacks is defined in a file beside it, is it read again with its package. The second reading happens only to a file that is in error today.
+- **A name of this file wins for `x.f()` too**, as it does today: in a file with its own `take`, `i.take(1)` calls that one, and `stock.take(i, 1)` the other.
+- **A local variable with the package's name** hides it, as it hides an import alias today: `stock := stock.load()` works, and `stock.take(x)` after it is an error that says the variable hides the package and offers `as`.
+- **Cycles** between packages are allowed, as between files: names are settled after everything is loaded, so forbidding them would only add an error that a model has to repair. `compiler/` forbids them to itself in a test.
+- **A directory whose name is no Lychee name** (`my-shop`, `2d`, `map`) needs `as`; the error writes the line.
+- **Packages from git** (`lychee.mod`): `import "github.com/user/repo/x"` is `x.lych` as today, or else the directory `x`. `import "github.com/user/repo"` stays `lib.lych`; without that file the root is a package. The hash already covers all files.
+- **`embed` paths** stay relative to the file that has them.
+- **Two packages with the same name** in one file: E015, use `as`. The same function name in two packages is no clash.
+- **Messages and traces** show names as written and give the file and line, as now. An unknown name that an imported package has gets `write stock.take`; one of another package of the program, the import line too. The language server completes after `stock.`, goes to definitions, and renames in all files that the open document reaches.
+- **The playground** has one file and no directories, so no packages of its own.
+
+## Rejected
+
+1. **A `package` line in each file**, as in Java. It repeats the directory, costs 3 to 5 tokens in every file, and can be wrong.
+2. **Every directory is a package**, as in Go. `examples/` and `tests/` would each be one program with many `main`s, and an old program would change when a file is put beside it.
+3. **Every file is a namespace** (`import "stock"` gives `stock.take` from stock.lych), as in Python and Zig. It has the most qualified names per program, and splitting a file changes all its users.
+
+Also not taken: paths from the project's root (they need a root, and single programs have none), and `pub` (a token on most declarations, where `_` marks the few).
+
+## Cost
+
+- **At run time: none.** Names are settled by the checker; no instruction depends on them.
+- **Tokens of a program** (o200k_base). `examples/board` has 8,824 as four files. Turned into packages of one file each, with every use qualified, it has at most 8,906: 0.9% more. So a program of a few files should not use packages, and SPEC.md will say so. They pay where prefixes or long import lists exist.
+- **SPEC.md**: 5,472 tokens before, 5,526 with it.
+- **Compile time**: one directory listing per package. Files of a package that nobody uses are still parsed and checked, as an imported file is.
+
+## The compiler's own files
+
+The release pinned in `tools/seed.json`, 0.14.0, does not know packages, and it builds `compiler/stage1.lych`, which reaches the syntax, the checker, the lowering, the optimizer and the x86-64 back end. Until a release has packages and is pinned, those files can move into directories (0.14.0 imports `"../ir/ir.lych"`) but have to keep file imports and prefixes. The interpreter, the language server, WebAssembly, RISC-V and the commands are outside stage 1, and can become packages at once.

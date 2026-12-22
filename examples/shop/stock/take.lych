@@ -1,0 +1,18 @@
+fn find_item(shelf []Item, name str) !Item {
+	for i in shelf {
+		if i.name == name { return i }
+	}
+	fail "no ${name} here"
+}
+
+// Takes n pieces from the shelf.
+fn take(i Item, n int) ! {
+	_check(i, n)?
+	i.left -= n
+}
+
+// Private to the package.
+fn _check(i Item, n int) ! {
+	if n < 1 { fail "take at least one" }
+	if n > i.left { fail "only ${i.left} left" }
+}

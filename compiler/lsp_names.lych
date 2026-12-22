@@ -430,7 +430,12 @@ fn ls_sym_at(a LsCheck, file int, i int) ?LsSym {
 		}
 	}
 	g := ls_alias_at(a, file, i)
-	if g >= 0 { return LsSym{kind: SY_MODULE, name: a.prog.files[g]} }
+	if g >= 0 {
+		for l in a.prog.scopes[file].links {
+			if l.package && l.alias == name { return LsSym{kind: SY_MODULE, name: l.path} }
+		}
+		return LsSym{kind: SY_MODULE, name: a.prog.files[g]}
+	}
 	place := at
 	if after_dot { place = ls_pos(toks[i - 1]) }
 	var best ?CkNote = none
