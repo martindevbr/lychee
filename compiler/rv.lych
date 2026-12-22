@@ -39,7 +39,9 @@ struct RvImage {
 	// the addresses of the first byte, for reading and for running
 	data_base int
 	code_base int
-	// size of each function and its name, for a report
+	xtensa bool
+	// offset in the image, size and name of each function, for a report
+	starts []int
 	sizes []int
 	names []str
 	listing []str
@@ -360,6 +362,7 @@ fn rv_generate(p BkProg, args []str, want bool) RvImage {
 			if x.kind == RX_FUNC { rv_fill_address(out, here, x.reg, RV_FLASH_CODE + starts[at[x.to]]) }
 			if x.kind == RX_IMAGE { rv_fill_address(out, here, x.reg, places[x.to]) }
 		}
+		append(img.starts, base)
 		append(img.sizes, len(c.bytes))
 		append(img.names, c.name)
 	}

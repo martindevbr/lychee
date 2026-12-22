@@ -1,0 +1,54 @@
+// Memory for a long time: endure MINUTES. Texts, lists and maps of mixed sizes come and go
+// around a part that stays, and every one is checked before it goes.
+//   python tests/tools/board.py --limit 1000 --run tests/tools/board/endure.lych 5
+
+struct Rec {
+	id int
+	name str
+	data []int
+	tags map[str]int
+}
+
+fn check(r Rec) {
+	assert r.name == "record ${r.id} ${repeat("x", r.id % 90)}"
+	assert len(r.data) == r.id % 150 && len(r.tags) == r.id % 7
+	for k, v in r.data { assert v == r.id * k }
+}
+
+fn make_rec(id int) Rec {
+	r := Rec{id: id, name: "record ${id} ${repeat("x", id % 90)}", data: [], tags: make(map[str]int)}
+	for k in 0..id % 150 { append(r.data, id * k) }
+	for k in 0..id % 7 { r.tags["t${k}"] = k }
+	return r
+}
+
+fn main() {
+	minutes := parse_int(args()[0]) or 1
+	random_seed(5)
+	recs := make([]?Rec, 60)
+	id := 0
+	made := 0
+	next := time_ms() + 30000
+	end := time_ms() + minutes * 60000
+	while time_ms() < end {
+		for _ in 0..200 {
+			at := random(len(recs))
+			if r := recs[at] {
+				check(r)
+				made += 1
+			}
+			id += 1
+			if random(5) == 0 { recs[at] = none } else { recs[at] = make_rec(random(100000)) }
+		}
+		if time_ms() >= next {
+			next += 30000
+			// A block of 48 KB must still find a place.
+			big := make([]int, 6000, 1)
+			println(time_ms() / 1000, "s:", id, "replaced,", live_objects(), "objects,", sum(big))
+		}
+	}
+	for k in 0..len(recs) { recs[k] = none }
+	live := live_objects()
+	big := make([]int, 20000, 2)
+	println("at the end:", id, "replaced,", made, "checked,", live, "objects left, and 160 KB in one piece:", sum(big))
+}

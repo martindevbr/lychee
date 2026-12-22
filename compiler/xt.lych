@@ -196,7 +196,7 @@ fn xt_generate(p BkProg, args []str, want bool, ram bool) RvImage {
 	// Room for the text of an overflow, which the selection adds.
 	ovf := lw_static_str(cx.statics, "integer overflow")
 	stack := rv_setting("LYCHEE_STACK", RV_STACK) & -16
-	img := RvImage{bytes: [], data_base: RV_FLASH_DATA, code_base: RV_FLASH_CODE, stack: stack}
+	img := RvImage{bytes: [], data_base: RV_FLASH_DATA, code_base: RV_FLASH_CODE, xtensa: true, stack: stack}
 	hole := XT_HOLE
 	if ram {
 		img.data_base = XT_RAM + stack
@@ -267,6 +267,7 @@ fn xt_generate(p BkProg, args []str, want bool, ram bool) RvImage {
 				xa_set(out, here, xa_call0(to - ((here & -4) + 4)), 3)
 			}
 		}
+		append(img.starts, base)
 		append(img.sizes, len(c.bytes))
 		append(img.names, c.name)
 	}

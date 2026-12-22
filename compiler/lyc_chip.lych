@@ -44,14 +44,14 @@ fn lyc_chip_report(img RvImage, out str) str {
 // Runs an image in the simulator and returns its exit code. With LYCHEE_SIM=report, prints on
 // standard error what it took; a number is the most instructions to run, "1000 report"
 // both; with LYCHEE_SIM=pins, prints every change of a pin.
-fn lyc_simulate(img RvImage, xtensa bool) int {
+fn lyc_simulate(img RvImage) int {
 	mode := env("LYCHEE_SIM") or ""
 	limit := parse_int(split(mode, " ")[0]) or 1 << 60
 	base := RM_RAM
 	step := rm_run
 	result := 10
 	var m ?RvMachine = none
-	if xtensa {
+	if img.xtensa {
 		base = XR_RAM
 		result = 2
 		r := lyc_xtensa_machine(img)

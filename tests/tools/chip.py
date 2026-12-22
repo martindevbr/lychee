@@ -154,9 +154,10 @@ def check_all(files, quiet=False):
 
 
 def tests_fail():
-    """rv_tests.lych of the broken copy."""
+    """rv_tests.lych or xt_tests.lych of the broken copy."""
+    name = "xt_tests" if TARGET == "esp32s3" else "rv_tests"
     env = {k: v for k, v in ENV.items() if k not in ("LYCHEE_RAM", "LYCHEE_STACK")}
-    return subprocess.run([LYCHEE, "test", "target/plant/compiler/rv_tests.lych"], cwd=ROOT, capture_output=True, env=env).returncode
+    return subprocess.run([LYCHEE, "test", f"target/plant/compiler/{name}.lych"], cwd=ROOT, capture_output=True, env=env).returncode
 
 
 def bench():
@@ -196,12 +197,30 @@ PLANTS = [
     ("long branches are taken as short", "compiler/rv_enc.lych", "if off >= -4096 && off <= 4094 { return 4 }", "if off >= -8192 && off <= 8190 { return 4 }"),
     ("copies are followed after the original changed", "compiler/rv_flow.lych", "if from[m] == x { from[m] = -1 }", ""),
     ("release forgets a register", "compiler/rv_stubs.lych", "regs := [1, 10, 11, 12, 13, 14, 15,", "regs := [1, 10, 11, 12, 13, 14, 14,"),
-    ("what is left of a divided block is lost", "std/os_chip_heap.lych", "__heap_give(b + size, have - size)", ""),
+    ("what is left of a divided block is lost", "std/os_chip_heap.lych", "__heap_give((b + size) & 4294967295, (have - size) & 4294967295, false)", ""),
     ("a block that was taken stays in the list", "std/os_chip_heap.lych", "__st(prev, next)", ""),
     ("a half of rounding goes up instead of to even", "std/os_chip_float.lych", "if low == 0x200 { sig = sig & -2 }", ""),
     ("the lost bits of a shifted float are dropped", "std/os_chip_float.lych", "if r << n != a { r = r | 1 }", ""),
     ("the estimate of a long division is not corrected", "std/os_chip_math.lych", "if (n - q * d) ^ low >= d ^ low { q += 1 }", ""),
     ("a product of two halves loses its carry", "std/os_chip_math.lych", "u := al * bh + (t & 0xFFFFFFFF)", "u := al * bh"),
+]
+
+
+# More of them for --target esp32s3, whose code other files make.
+PLANTS_S3 = [
+    ("a branch to a constant takes the one after it", "compiler/xt_legal.lych", "xl_branch_const(s, XT_BGEC, b, c + 1, i.x)", "xl_branch_const(s, XT_BGEC, b, c, i.x)"),
+    ("a comparison without sign with a constant takes one with a sign", "compiler/xt_legal.lych", "xl_branch_const(s, XT_BGEUC, b, u + 1, i.x)", "xl_branch_const(s, XT_BGEC, b, u + 1, i.x)"),
+    ("what a comparison was made of may have changed since", "compiler/xt_legal.lych", "if rv_reads_a(i.op) && contains(xs, i.a) { return none }", ""),
+    ("a field of bits starts at the wrong bit", "compiler/xt_legal.lych", "from = j.imm", "from = j.imm - 1"),
+    ("a carry is compared after its target was written", "compiler/xt_emit.lych", "if d != x && (konst || d != y) {", "if d != x {"),
+    ("a flag overwrites what it compares", "compiler/xt_emit.lych", "if d != a && d != b {", "if d != a {"),
+    ("moves in a circle lose a value there", "compiler/xt_emit.lych", "xt_mov(e, XT_S1, src[0])", ""),
+    ("a short branch reaches farther than it does", "compiler/xt_emit.lych", "if off >= -128 && off <= 127 { return 3 }", "if off >= -256 && off <= 255 { return 3 }"),
+    ("a value in the return register does not mind a helper", "compiler/rv_alloc.lych", "permitted = all ^ link", "permitted = all"),
+    ("release forgets a register of the S3", "compiler/xt_stubs.lych", "regs := [2, 3, 4, 5, 6, 7, 10, 11]", "regs := [2, 3, 4, 5, 6, 7, 10, 10]"),
+    ("a full stack is not watched", "compiler/xt_stubs.lych", "xs_sr_set(s, XA_DBREAKC, 4)", ""),
+    ("a large frame passes the watched addresses", "compiler/xt_emit.lych", "xt_store_frame(e, XT_A0, at)", ""),
+    ("a shift of a pair takes the halves the wrong way round", "compiler/rv_arith.lych", "XT_SRC, d: d, a: x.hi, b: x.lo, imm: n", "XT_SRC, d: d, a: x.lo, b: x.hi, imm: n"),
 ]
 
 
@@ -221,7 +240,9 @@ def main():
         # A program that never ends stops here.
         os.environ["LYCHEE_SIM"] = ENV["LYCHEE_SIM"] = str(4 * 10 ** 9)
         quick = [f for f in suites() if os.path.basename(f) not in ("json.lych", "regex.lych", "password.lych", "x509.lych")]
-        wasm.plant(a.cases, a.plant, PLANTS, "--chip", lambda: tests_fail() or check_all(programs()[:2] + quick, quiet=True), ENV)
+        # What is only in the code of the other chip is not noticed there.
+        plants = PLANTS_S3 + [p for p in PLANTS if not re.search(r"rv_(emit|enc|stubs)", p[1])] if TARGET == "esp32s3" else PLANTS
+        wasm.plant(a.cases, a.plant, plants, "--chip", lambda: tests_fail() or check_all(programs()[:2] + quick, quiet=True), ENV)
     bad = check_all([os.path.abspath(f) for f in a.files] or suites() + programs())
     print(f"{bad} different" if bad else "all the same")
     sys.exit(1 if bad else 0)
