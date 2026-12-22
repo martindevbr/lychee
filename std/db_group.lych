@@ -86,6 +86,7 @@ fn __db_ordered(rows []map[str]str, order str, desc bool, offset int, limit int)
 	from := min(max(offset, 0), len(rows))
 	to := len(rows)
 	if limit > 0 { to = min(to, from + limit) }
+	if from == 0 && to == len(rows) { return rows }
 	return rows[from..to]
 }
 

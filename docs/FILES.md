@@ -150,7 +150,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | csv | 110 | CSV text as rows of fields, following RFC 4180 |
 | db | 340 | Embedded database in one file, with a write-ahead log |
 | db_compact | 160 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
-| db_group | 190 | Part of std/db: queries with `join`, `group` or `sum` |
+| db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
 | db_log | 300 | Part of std/db: transactions, the write-ahead log and recovery |
 | db_pages | 510 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_rows | 200 | Part of std/db: rows to bytes and back |
