@@ -1,0 +1,141 @@
+// The first program for the ESP32-S3: instructions put together by hand, which print registers of the chip over UART0.
+//   lychee run tests/tools/board/proof.lych proof.bin && python tests/tools/board.py --image proof.bin
+import "std/fs"
+import "../../../compiler/xt_enc.lych"
+import "../../../compiler/xt_image.lych"
+
+const DATA = 0x3FC88000
+const CODE = 0x40378000
+
+// name and address of what is read
+fn registers() [][]int {
+	return [
+		[0x60000014, 0], [0x60000078, 0], [0x6000001C, 0], [0x60000020, 0],
+		[0x600C0060, 0], [0x600C0010, 0], [0x60008098, 0], [0x600080B4, 0], [0x6001F048, 0], [0x60020048, 0],
+		[0x60004020, 0], [0x6000402C, 0], [0x6000403C, 0], [0x60004040, 0], [0x60004038, 0], [0x60008038, 0],
+		[0x600C0000, 0], [0x600C4004, 0], [0x600C4064, 0], [0x600C4000, 0], [0x600C4060, 0],
+	]
+}
+
+fn main() ! {
+	out := make([]byte, 0)
+	// Literals: UART, the table, and what stops the watchdogs: address and value.
+	stop := [0x600080B0, 0x50D83AA1, 0x60008098, 0, 0x600080B8, 0x8F1D312A, 0x600080B4, 0x40000000, 0x6001F064, 0x50D83AA1, 0x6001F048, 0, 0x60020064, 0x50D83AA1, 0x60020048, 0]
+	regs := registers()
+	words := [0x60000000, DATA + 8 + 4 * len(stop), 3000000]
+	for w in words[..2] { xe_word(out, w) }
+	for w in stop { xe_word(out, w) }
+	for r in regs { xe_word(out, r[0]) }
+	xe_word(out, 0)
+	xe_word(out, words[2])
+	delay := len(out) - 4
+	b := make([]byte, 0)
+	l32r := (d int, at int) => { xe_put(out, xe_l32r(d, ((len(out) + 3) & -4) - at)) }
+	op := (v int) => { xe_put(out, v) }
+	// putc(a2), changes a8
+	putc := len(out)
+	xe_mem(b, XE_L32I, 8, 15, 28)
+	xe_extui(b, 8, 8, 16, 10)
+	push(out, str(b))
+	op(xe_branch_const(XE_BGEUI, 8, xe_b4u(64), putc - (len(out) + 4)))
+	b = []
+	xe_mem(b, XE_S32I, 2, 15, 0)
+	xe_put(b, XE_RET)
+	push(out, str(b))
+	while len(out) & 3 != 0 { append(out, 0) }
+	call := (to int) => { xe_put(out, xe_call0(to - ((len(out) & -4) + 4))) }
+	// hex(a10): 8 digits; changes a2, a8, a11, a14
+	hex := len(out)
+	b = []
+	xe_mov(b, 14, 0)
+	xe_movi(b, 11, 8)
+	push(out, str(b))
+	digit := len(out)
+	b = []
+	xe_extui(b, 2, 10, 28, 4)
+	xe_slli(b, 10, 10, 4)
+	xe_addi(b, 8, 2, -10)
+	xe_put(b, xe_branch0(XE_BLTZ, 8, 2))
+	xe_addi(b, 2, 2, 39)
+	xe_addi(b, 2, 2, 48)
+	push(out, str(b))
+	call(putc)
+	b = []
+	xe_addi(b, 11, 11, -1)
+	push(out, str(b))
+	op(xe_branch0(XE_BNEZ, 11, digit - (len(out) + 4)))
+	op(xe_jx(14))
+	while len(out) & 3 != 0 { append(out, 0) }
+	say := (c int) => {
+		w := make([]byte, 0)
+		xe_movi(w, 2, c)
+		push(out, str(w))
+		call(putc)
+	}
+	entry := len(out)
+	// No interrupts, no register window.
+	b = []
+	xe_movi(b, 2, 0)
+	xe_wsr(b, 2, XE_INTENABLE)
+	xe_rsr(b, 13, XE_PS)
+	xe_movi(b, 2, 0x20)
+	xe_wsr(b, 2, XE_PS)
+	xe_put(b, XE_RSYNC)
+	push(out, str(b))
+	for k in 0..len(stop) / 2 {
+		l32r(2, 8 + 8 * k)
+		l32r(3, 12 + 8 * k)
+		b = []
+		xe_mem(b, XE_S32I, 3, 2, 0)
+		xe_put(b, XE_MEMW)
+		push(out, str(b))
+	}
+	l32r(15, 0)
+	for c in "\nhello from Lychee\nps " { say(c) }
+	mov := (d int, a int) => {
+		w := make([]byte, 0)
+		xe_mov(w, d, a)
+		push(out, str(w))
+	}
+	mov(10, 13)
+	call(hex)
+	for c in " sp " { say(c) }
+	mov(10, 1)
+	call(hex)
+	say(10)
+	l32r(12, 4)
+	top := len(out)
+	b = []
+	xe_mem(b, XE_L32I, 10, 12, 0)
+	push(out, str(b))
+	// beqz over the rest, filled in below
+	hole := len(out)
+	op(0)
+	call(hex)
+	say(32)
+	b = []
+	xe_mem(b, XE_L32I, 10, 12, 0)
+	xe_mem(b, XE_L32I, 10, 10, 0)
+	xe_addi(b, 12, 12, 4)
+	push(out, str(b))
+	call(hex)
+	say(10)
+	op(xe_j(top - (len(out) + 4)))
+	xe_set(out, hole, xe_branch0(XE_BEQZ, 10, len(out) - (hole + 4)), 3)
+	// Then a sign of life for ever: the cycle counter.
+	life := len(out)
+	b = []
+	xe_rsr(b, 10, XE_CCOUNT)
+	push(out, str(b))
+	call(hex)
+	say(10)
+	l32r(9, delay)
+	b = []
+	xe_addi(b, 9, 9, -1)
+	xe_put(b, xe_branch0(XE_BNEZ, 9, -2 - 4))
+	push(out, str(b))
+	op(xe_j(life - (len(out) + 4)))
+	while len(out) & 3 != 0 { append(out, 0) }
+	write_file(args()[0], str(xi_image([XiPart{addr: DATA, bytes: out}], CODE + entry)))?
+	println("${len(out)} bytes, entry ${entry}")
+}
