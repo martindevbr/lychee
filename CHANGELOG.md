@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **Windows:** `write_file` and `append_file` work while another program or thread has the file open for reading, and two that append to one file do not overwrite each other. Before, the call failed with "used by another process", as it does not on Linux.
 - **New target `esp32s3`:** native programs for the ESP32-S3, tested on a real board, started from flash or RAM (`-o name.ram`), with a simulator for `run` and `test`. The compiler writes every byte; no other tools are needed to build. No radio, no second core and no extra memory yet.
 - `std/chip`: pins above 31, `rgb_led` and `time_us`. Chips have shorter 64-bit arithmetic and a heap that keeps room for large blocks; the ESP32-C3 notices a full stack even where writing below the RAM is no error.
 - AES-GCM is about three times as fast on processors with VAES, and ChaCha20-Poly1305 up to 1.8 times with AVX2 and BMI2; https uses both. The https client on Linux decrypts in place. The http client keeps its receive buffer between requests.
