@@ -8,11 +8,11 @@
 
 **What is missing:** fused multiply-add, `floor`, `ceil` and `round` as one instruction, float registers that survive calls, constants kept in registers inside loops. Vectors are item 2.4.
 
-## 18.2 Larger matrices (P3, M)
+## 18.2 Larger matrices (P3, S)
 
-**In short:** the product is level with NumPy on one thread. The larger decompositions are 2 to 10 times slower.
+**In short:** products and solving are level with NumPy on one thread. Of 1,000 rows, eigenvalues take 1.4 times its time, SVD 1.4 and symmetric eigenvalues 2.0.
 
-**What is missing:** a faster SVD and blocked QR, eigenvalues of matrices that are not symmetric, sparse matrices with conjugate gradient.
+**What is missing:** those three, and sparse matrices, which are being written.
 
 ## 18.3 Stiff equations and linear programming (P3, M)
 

@@ -137,7 +137,7 @@ Each part is a file of `docs/todo/`; open only the one you need.
 ### [18. Math and heavy computation](docs/todo/18-math-and-heavy-computation.md)
 
 - 18.1 Fast float arithmetic in the compiler (P2, M)
-- 18.2 Larger matrices (P3, M)
+- 18.2 Larger matrices (P3, S)
 - 18.3 Stiff equations and linear programming (P3, M)
 - 18.4 Automatic differentiation (P3, M)
 - 18.8 Parallel loops (P3, M)

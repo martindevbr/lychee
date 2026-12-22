@@ -117,10 +117,18 @@ fn reply(c str, a Mat, b Mat) !str {
 		f := eigh(a)?
 		return nums(f.values) + "|" + nums(f.vectors.data)
 	}
+	if c == "eig" {
+		f := eig(a)?
+		return nums(map(f.values, z => z.re)) + "|" + nums(map(f.values, z => z.im)) + "|" + nums(f.re.data) + "|" + nums(f.im.data)
+	}
 	if c == "svd" {
 		f := svd(a)?
 		return nums(f.u.data) + "|" + nums(f.s) + "|" + nums(f.vt.data)
 	}
+	if c == "rank" { return "${matrix_rank(a)?} ${cond(a)?}" }
+	if c == "pinv" { return nums(pinv(a)?.data) + "|" + nums(null_space(a)?.data) }
+	if c == "expm" { return nums(expm(a)?.data) }
+	if c == "nnls" { return nums(lsq_linear(a, b.data, make([]float, a.cols), [])?) }
 	if c == "lstsq" { return nums(lstsq(a, b.data)?) }
 	if c == "roots" {
 		out := make([]float, 0)
@@ -181,6 +189,24 @@ def exact_solve(a, b):
                 f = m[i][j]
                 m[i] = [u - f * v for u, v in zip(m[i], m[j])]
     return [r[n] for r in m], d
+
+
+def exact_expm(a):
+    """The series in fractions of 2^-400, after 20 halvings."""
+    n, bits, k = len(a), 400, 20
+    one = 1 << bits
+
+    def mul(x, y):
+        return [[sum(x[i][q] * y[q][j] for q in range(n)) >> bits for j in range(n)] for i in range(n)]
+
+    x = [[int(Fraction(v) * one / 2 ** k) for v in r] for r in a]
+    term = total = [[one * (i == j) for j in range(n)] for i in range(n)]
+    for q in range(1, 25):
+        term = [[v // q for v in r] for r in mul(term, x)]
+        total = [[u + v for u, v in zip(r, t)] for r, t in zip(total, term)]
+    for _ in range(k):
+        total = mul(total, total)
+    return [[float(Fraction(v, one)) for v in r] for r in total]
 
 
 def floats(s):
@@ -333,6 +359,29 @@ def main():
                 near("eigh vectors", s @ v, v * got[0])
                 near("eigh vectors", v.T @ v, np.eye(n))
             mats("eigh", line("eigh", s), eig, 8 * n * EPS * max(abs(w).max(), 1))
+            # Any square matrix: random, badly scaled, of whole numbers, and defective ones.
+            e = g.standard_normal((n, n))
+            if i % 4 == 1:
+                e = e * r[:, None] / r
+            elif i % 4 == 2:
+                e = np.round(e)
+            elif i % 4 == 3:
+                e = np.triu(np.round(e)) if i % 8 == 3 else np.triu(np.ones((n, n)), 1) + 2 * np.eye(n)
+
+            def general(got, near, e=e, n=n, i=i):
+                w = got[0] + 1j * got[1]
+                v = got[2].reshape(n, n) + 1j * got[3].reshape(n, n)
+                left, right = e @ v, v * w
+                # Every number beside the sizes that went into it.
+                size = np.linalg.norm(e, axis=1)[:, None] * np.linalg.norm(v, axis=0) + abs(right) + 1e-300
+                if i % 4 != 1:
+                    size = np.linalg.norm(e) + 1e-300
+                for part in (np.real, np.imag):
+                    near("eig", part((left - right) / size), np.zeros((n, n)))
+                near("eig lengths", np.linalg.norm(v, axis=0), np.ones(n))
+                size = abs(np.diag(e)).sum() + np.linalg.norm(e) + 1e-300
+                near("eig trace", [w.sum().real / size], [np.trace(e) / size])
+            mats("eig", line("eig", e), general, 10 * n * EPS)
 
             a = shaped(m, n, 10.0 ** rng.randint(0, 13))
             if i % 6 == 0:
@@ -355,6 +404,38 @@ def main():
                 near("svd", u.T @ u, np.eye(h))
                 near("svd", vt @ vt.T, np.eye(h))
             mats("svd", line("svd", a), svdc, 10 * (m + n) * EPS)
+            a = a.copy()
+            if n > 1 and i % 2:
+                a[:, 0] = a[:, n // 2]
+            w = la.svd(a, compute_uv=False)
+            rank, wc = la.matrix_rank(a), la.cond(a)
+            # Not the cases where rounding decides whether a value counts as zero.
+            if not ((w > w[0] * 1e-16 * (m + n)) & (w < w[0] * 1e-14 * (m + n))).any():
+                def ranked(got, near, rank=rank, wc=wc):
+                    near("rank", got[0][:1], [rank])
+                    if wc < 1e10:
+                        near("cond", [got[0][1] / wc], [1], wc)
+                mats("rank", line("rank", a), ranked, 10 * (m + n) * EPS)
+                good = w[rank - 1] / w[0] if rank else 1.0
+
+                def pinved(got, near, a=a, m=m, n=n, rank=rank, w=la.pinv(a), good=good):
+                    top = abs(w).max() or 1.0
+                    near("pinv", got[0] / top, w / top, 1 / good)
+                    z = got[1].reshape(n, n - rank) if n > rank else np.zeros((n, 0))
+                    near("null_space", z.T @ z, np.eye(n - rank))
+                    near("null_space", a @ z, np.zeros((m, n - rank)))
+                mats("pinv", line("pinv", a), pinved, 10 * (m + n) * EPS)
+            k = min(n, 5)
+            x = g.standard_normal((k, k)) * 10.0 ** rng.uniform(-3, 1)
+            w = np.array(exact_expm(x.tolist()))
+            # e^x for a normal x changes as much as x does; for others more.
+            mats("expm", line("expm", x), lambda got, near, w=w, k=k, x=x: near("expm", got[0].reshape(k, k) / la.norm(w), w / la.norm(w)), 40 * EPS * (1 + la.norm(x, 2)))
+            if scipy:
+                if m >= n:
+                    a, b = g.standard_normal((m, n)), g.standard_normal(m)
+                    x = scipy.optimize.nnls(a, b)[0]
+                    mats("nnls", line("nnls", a, b[:, None]), lambda got, near, w=x: near("nnls", got[0], w), 10 * (m + n) * EPS * la.cond(a) ** 2 * max(1, abs(x).max()))
+                a = shaped(m, n, 10.0 ** rng.randint(0, 13))
             if m >= n and i % 6:
                 cond = la.cond(a)
                 b = g.standard_normal(m)

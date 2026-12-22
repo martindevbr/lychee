@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **`std/linalg`:** `eig` and `eigvals` for matrices that are not symmetric, `matrix_rank`, `cond`, `pinv`, `null_space`, `expm` and `lsq_linear`. Solving is level with NumPy on one thread; QR, LU, Cholesky and SVD work in blocks, and large products use several threads. `Complex` is in `std/complex`.
+
 ## 0.18.0
 
 Ten new modules: PostgreSQL, spreadsheets, statistics, logs, jobs, processes and devices. And the forms that models try first now simply work.
