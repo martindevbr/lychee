@@ -118,7 +118,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_tests | 420 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 160 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| std_files | 170 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 530 | The typed, lowered program that check.lych produces for the code generator |
@@ -196,6 +196,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | decimal | 300 | Exact decimal numbers, for money |
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
 | encoding | 150 | Hex and base64 text encodings of bytes |
+| fourier | 270 | The Fourier transform, convolution and spectra |
+| fourier_run | 460 | Part of std/fourier: the transform itself, on addresses |
+| fourier_signal | 130 | Part of std/fourier: windows, power spectra and filters |
 | fs | 120 | File access |
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
@@ -267,8 +270,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | special | 270 | The error function, gamma and beta |
 | special_inc | 300 | Part of std/special: the incomplete gamma and beta functions and their inverses |
 | stats | 450 | Statistics: what data says, distributions, tests |
-| stats_dist | 300 | Part of std/stats: distributions, their densities, their parts and the inverse |
-| stats_random | 140 | Part of std/stats: random numbers of the distributions |
+| stats_dist | 320 | Part of std/stats: distributions, their densities, their parts and the inverse |
+| stats_random | 160 | Part of std/stats: random numbers of the distributions |
 | stats_tests | 210 | Part of std/stats: tests of hypotheses and confidence intervals |
 | template | 270 | A small text template engine for HTML |
 | template_html | 350 | Part of std/template: the place of a value in the HTML, and how it is escaped there |

@@ -249,14 +249,8 @@ fn betainc(a float, b float, x float) float {
 fn __sf_inverse(a float, b float, p float, q float) float {
 	if p <= 0.0 { return 0.0 }
 	if q <= 0.0 { return __sf_inf() }
-	lower := p <= q
-	goal := p
-	if !lower { goal = q }
-	low := -746.0
-	high := 746.0
-	out := __SfParts{}
-	z := -__sf_normal_tail(min(0.5, goal))
-	if lower { z = -z }
+	z := -__sf_normal_tail(min(p, q))
+	if p <= q { z = -z }
 	u := 0.0
 	if b == 0.0 {
 		w := 1.0 - 1.0 / (9.0 * a) + z / (3.0 * sqrt(a))
@@ -264,6 +258,16 @@ fn __sf_inverse(a float, b float, p float, q float) float {
 	} else {
 		u = ln(a / b) + z * sqrt(1.0 / a + 1.0 / b)
 	}
+	return __sf_inverse_from(a, b, p, q, u)
+}
+
+// The same from a first guess u for the logarithm of x.
+fn __sf_inverse_from(a float, b float, p float, q float, u float) float {
+	lower := p <= q
+	goal := min(p, q)
+	low := -746.0
+	high := 746.0
+	out := __SfParts{}
 	for turn in 0..200 {
 		if !(u > low && u < high) { u = (low + high) / 2.0 }
 		x := exp(u)

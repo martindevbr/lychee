@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `db` (a database in one file), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `db` (a database in one file), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
 
 ## Modules in detail
 
@@ -380,4 +380,8 @@ put_u32(buf, v)  get_u32(s, at)
 
 ### std/stats
 
-`import "std/stats"`, SciPy's names, on []float or []int: `mean(xs)? median stdev variance percentile(xs, 95)? describe(xs)? correlation(xs, ys)? linregress(xs, ys)?` (`.slope .intercept .stderr .pvalue`), `histogram(xs, 10)?` (`.counts .edges`), `ttest_ind(xs, ys, false)?.pvalue mannwhitneyu`, `mean_ci(xs, 0.95)?.low`. `norm_dist(mu, sigma)?.cdf(x)`, `pdf ppf(p) rvs(n)`, also of `t_dist chi2_dist binom_dist poisson_dist`.
+`import "std/stats"`, SciPy's names, on []float or []int: `mean(xs)? median stdev variance percentile(xs, 95)? describe(xs)? correlation(xs, ys)? linregress(xs, ys)?` (`.slope .intercept .stderr .pvalue`), `histogram(xs, 10)?` (`.counts .edges`), `ttest_ind(xs, ys, false)?.pvalue mannwhitneyu`, `mean_ci(xs, 0.95)?.low`. `norm_dist(mu, sigma)?.cdf(x)`, `pdf ppf(p) rvs(n)`, also `t_dist chi2_dist binom_dist poisson_dist`.
+
+### std/fourier
+
+`import "std/fourier"`, NumPy's names on []float: `s := rfft(xs)` (`s.re s.im`), `irfft(s, len(xs))`, `fft(Spectrum{re: a, im: b})`, `ifft`, `magnitude(s)`, `rfftfreq(n, d)`, `convolve(a, b)`, `correlate(a, b)`, `welch(xs, fs, 256)?` (`.freqs .power`), `hann(n)`, `firwin(101, cutoff, fs)?`, `lfilter(b, a, xs)?`.

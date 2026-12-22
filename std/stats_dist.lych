@@ -253,7 +253,30 @@ fn __st_normal_ppf(p float) float {
 // The t above 0 with __st_t_both(t, df) = both.
 fn __st_t_far(both float, df float) float {
 	// With t^2 / df = y / x, x is beta distributed with df / 2 and 1 / 2.
-	return sqrt(df * __sf_inverse(0.5, df / 2.0, 1.0 - both, both))
+	if both <= 0.0 { return __sf_inf() }
+	if df < 1.0 || both >= 1.0 { return sqrt(df * __sf_inverse(0.5, df / 2.0, 1.0 - both, both)) }
+	return sqrt(df * __sf_inverse_from(0.5, df / 2.0, 1.0 - both, both, ln(__st_t_guess(both, df))))
+}
+
+// t^2 / n with about 6 digits (Hill, algorithm 396).
+fn __st_t_guess(both float, n float) float {
+	a := 1.0 / (n - 0.5)
+	b := 48.0 / (a * a)
+	c := ((20700.0 * a / b - 98.0) * a - 16.0) * a + 96.36
+	d := ((94.5 / (b + c) - 3.0) / b + 1.0) * sqrt(a * PI / 2.0) * n
+	y := pow(d * both, 2.0 / n)
+	if y > 0.05 + a {
+		x := __st_normal_ppf(both / 2.0)
+		y = x * x
+		if n < 5.0 { c += 0.3 * (n - 4.5) * (x + 0.6) }
+		c = (((0.05 * d * x - 5.0) * x - 7.0) * x - 2.0) * x + b + c
+		y = (((((0.4 * y + 6.3) * y + 36.0) * y + 94.5) / c - y - 3.0) / b + 1.0) * x
+		y = expm1(a * y * y)
+	} else {
+		y = ((1.0 / (((n + 6.0) / (n * y) - 0.089 * d - 0.822) * (n + 2.0) * 3.0) + 0.5 / (n + 4.0)) * y - 1.0) * (n + 1.0) / (n + 2.0) + 1.0 / y
+	}
+	if y > 1e-300 { return y }
+	return 1e-300
 }
 
 fn __st_count_ppf(d Dist, p float) float {

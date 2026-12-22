@@ -124,7 +124,8 @@ fn __st_draw_binom(d Dist) float {
 	b := 1.15 + 2.53 * sd
 	a := -0.0873 + 0.0248 * b + 0.01 * p
 	alpha := (2.83 + 5.1 / b) * sd
-	most := 0.0
+	mode := float(floor((n + 1.0) * p))
+	odds := p / (1.0 - p)
 	while true {
 		u := random_float() - 0.5
 		v := __st_open()
@@ -133,8 +134,22 @@ fn __st_draw_binom(d Dist) float {
 		k := float(floor((2.0 * a / s + b) * u + n * p + 0.5))
 		if s >= 0.07 && v <= 0.92 - 4.2 / b { return k }
 		if k < 0.0 || k > n { continue }
-		if most == 0.0 { most = __st_count_pdf(d, float(floor((n + 1.0) * p))) }
-		if v * alpha / (a / (s * s) + b) <= __st_count_pdf(d, k) / most { return k }
+		// The probability of k over that of the most likely count: near it a short product.
+		rate := 1.0
+		if abs(k - mode) > 30.0 {
+			rate = __st_count_pdf(d, k) / __st_count_pdf(d, mode)
+		} else {
+			i := min(k, mode)
+			top := max(k, mode)
+			over := 1.0
+			while i < top {
+				rate *= (n - i) * odds
+				over *= i + 1.0
+				i += 1.0
+			}
+			if k > mode { rate /= over } else { rate = over / rate }
+		}
+		if v * alpha / (a / (s * s) + b) <= rate { return k }
 	}
 	return 0.0
 }

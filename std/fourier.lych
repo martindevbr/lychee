@@ -238,11 +238,8 @@ fn convolve(a []float, b []float) []float {
 	if len(b) <= 60 {
 		// Exact for whole numbers.
 		out := make([]float, n)
-		p := __fo_p(out)
-		x := __fo_p(a)
 		for j, w in b {
-			q := p + 8 * j
-			for i in 0..len(a) { __fo_set(q + 8 * i, __fo_at(q + 8 * i) + __fo_at(x + 8 * i) * w) }
+			for i, x in a { out[i + j] += x * w }
 		}
 		return out
 	}

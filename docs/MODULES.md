@@ -23,6 +23,7 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/solve](modules/solve.md) | Equations, integrals, differential equations and minima. |
 | [std/special](modules/special.md) | The error function, gamma, beta and their incomplete forms. |
 | [std/stats](modules/stats.md) | Statistics: means, percentiles, regression, distributions, random numbers, tests. |
+| [std/fourier](modules/fourier.md) | The Fourier transform of any length, convolution, power spectra, filters. |
 | [std/csv](modules/csv.md) | CSV text as rows of fields, following RFC 4180. |
 | [std/compress](modules/compress.md) | gzip, zlib and deflate, whole or in pieces, with a limit on what comes out. |
 | [std/zip](modules/zip.md) | Zip archives: read, unpack, write. |
