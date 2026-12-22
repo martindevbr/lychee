@@ -1,0 +1,258 @@
+"""Runs what the documents say: python tests/tools/check_docs.py [target/release/lychee]
+
+1. The programs of README.md and docs/TOUR.md. All definitions of a page are one program, in
+   which a later one replaces an earlier one of the same name; statements that stand alone are
+   compiled as the body of a function. A comment before a block marks what is no plain code:
+
+    <!-- text -->                     not Lychee
+    <!-- given: s str, xs []int -->   statements that use these variables
+    <!-- program -->                  a program of its own, demo.lych
+    <!-- error -->                    the same, and it must not compile
+    <!-- output -->                   what `lychee check` says about the block before it
+    <!-- output of: lychee test demo.lych -->      what a command prints for it
+    <!-- output after: A => B -->     what `check` says of the page's program with B in place of A
+
+2. CLAIMS: a sentence of a page, and a program that shows it to be true. When the program gives
+   another answer, the page is behind; when the sentence is gone, its line here goes too.
+3. SIZES: numbers on a page that the compiler can give, within 10%.
+4. The pages of docs/modules/ name every public function of their module.
+5. Links between the documents, and their `#sections`, lead somewhere.
+"""
+import glob
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+import check_tutorial as tutorial
+
+ROOT = tutorial.ROOT
+LYCHEE = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else tutorial.LYCHEE
+failures = []
+count = 0
+
+LIMITS, SKILL, TOUR, REF = "docs/LIMITS.md", "SKILLS/lychee/limits.md", "docs/TOUR.md", "docs/REFERENCE.md"
+NO = "refused"      # the program must not compile
+YES = "passes"      # it must, and its tests must pass; without a test it is the body of one
+
+CLAIMS = [
+    (LIMITS, "macOS and ARM processors are missing", NO, "--target macos"),
+    (LIMITS, "ARM processors are missing", NO, "--target linux-arm64"),
+    (LIMITS, "No `a, b = b, a`", NO, "a := 1\n b := 2\n a, b = b, a"),
+    (LIMITS, "no `fn f() (int, int)`", NO, "fn f() (int, int) { return 1, 2 }"),
+    (LIMITS, "A `for` range goes up by one", NO, "for i in 0..9 step 2 { }"),
+    (LIMITS, "there is no `~`", NO, "x := ~5"),
+    (LIMITS, "write `x ^ -1`", YES, "assert 5 ^ -1 == -6"),
+    (LIMITS, "operators work on int and float only", NO, 'import "std/big"\nfn main() { println(big(1) + big(2)) }'),
+    (LIMITS, "`${x}` shows the fields of a `Big`", YES, 'import "std/big"\ntest "x" { assert starts_with("${big(5)}", "Big{") }'),
+    (LIMITS, "cannot be assigned inside the literal or after it", NO, "n := 0\n f := (x int) => x + n\n n = 3"),
+    (LIMITS, "A literal cannot call itself", NO, "f := fn(n int) int { return f(n) }"),
+    (LIMITS, "a function that is never called is checked only in its signature", YES, 'fn f[T](x T) T { return x.nothing }\ntest "x" { }'),
+    (LIMITS, "There are no interfaces", NO, "interface A { }"),
+    (LIMITS, "the compiler refuses the plainest cases", NO, "struct N { next ?N }\nfn main() {\n a := N{}\n b := N{next: a}\n a.next = b\n}"),
+    (LIMITS, "a function literal that captures values cannot go to another thread", NO, "n := 1\n spawn(() => println(n))"),
+    (LIMITS, "`make(chan T)` takes any number of values", YES, "c := make(chan int)\n for i in 0..1000 { send(c, i) }"),
+    (LIMITS, "`make(chan T, n)` makes `send` wait instead", YES, "c := make(chan int, 2)\n send(c, 1)\n d := make(chan int)\n assert select(d, c, 10) == 1\n assert error_of(recv(d, 5)) == \"timeout\""),
+    (LIMITS, "std/net gives plain connections over TCP, TLS and UDP", YES, 'import "std/net"\nfn main() ! {\n net_connect("a", 1)?\n net_connect_tls("a", 1)?\n udp_open(0)?\n}'),
+    (LIMITS, "No e-mail", NO, 'import "std/mail"\nfn main() { }'),
+    (LIMITS, "none for MySQL, SQLite or Redis", NO, 'import "std/mysql"\nfn main() { }'),
+    (LIMITS, "one join per query", YES, 'import "std/db"\ntest "x" { q := Query{table: "a", join: "b", on: "b"} }'),
+    (LIMITS, "hold only int, float, bool, byte, str", NO, 'import "std/db"\nstruct R { id int  tags []str }\nfn main() ! { db_insert(db_open("x.db")?, "r", R{})? }'),
+    (LIMITS, "Forms are flat", YES, 'import "std/json"\nstruct F { a []str }\ntest "x" { assert error_of(form_decode[F]("a=1&a=2")) != none }'),
+    (LIMITS, "count bytes of UTF-8", YES, 'assert len("\u00e9") == 2'),
+    (LIMITS, "`is_letter` knows a to z only", YES, 'assert !is_letter("\u00e9"[0]) && upper("\u00e9") == "\u00c9"'),
+    (LIMITS, "On Linux there is nothing like it", NO, '--target linux\nextern "libc.so" fn getpid() int\nfn main() { println(getpid()) }'),
+    (SKILL, "programs without radio for the ESP32-S3", YES, '--target esp32s3\nassert 1 + 1 == 2'),
+    (SKILL, "`std/js` calls JavaScript", YES, '--target wasm\nimport "std/js"\nfn main() { js("", []) }'),
+    (SKILL, "`http_tls_auto` gets the certificate, `http_tls` takes files", YES, 'import "std/http"\nfn main() ! {\n http_tls("a", "b")?\n http_tls_auto(AutoTls{names: []})?\n}'),
+    (SKILL, "no e-mail", NO, 'import "std/mail"\nfn main() { }'),
+    (SKILL, "default arguments", NO, "fn f(a int = 3) { }"),
+    (SKILL, "operator overloading", NO, "struct A { }\nfn main() { println(A{} + A{}) }"),
+    (SKILL, "exceptions", NO, "try { } catch e { }"),
+    (SKILL, "threads with channels and `select`", YES, "c := make(chan int)\n assert select(c, 0) == -1"),
+    (REF, "`==` and `!=` compare any two values of the same type by content", YES, "assert [1, 2] == [1, 2] && {\"a\": 1} != {\"a\": 2}"),
+    (REF, "write the smallest one as `0x8000000000000000`", YES, "assert 0x8000000000000000 < -9223372036854775807"),
+    (REF, "write the smallest one as `0x8000000000000000`", NO, "x := -9223372036854775808"),
+]
+
+# Page, what stands around the number, the target, the program (or a page, for its tokens).
+SIZES = [
+    ("docs/MEASUREMENTS.md", r"Hello world executable, Windows \| ([\d.]+) KB", "windows", "docs/bench/hello.lych"),
+    ("docs/LINUX.md", r"A hello world is about ([\d.]+) KB", "linux", "docs/bench/hello.lych"),
+    ("docs/WASM.md", r"`docs/bench/hello.lych` \| ([\d,]+) \|", "wasm", "docs/bench/hello.lych"),
+    ("docs/WASM.md", r"`docs/bench/trees.lych` \| ([\d,]+) \|", "wasm", "docs/bench/trees.lych"),
+    ("docs/WASM.md", r"`docs/bench/words.lych` \| ([\d,]+) \|", "wasm", "docs/bench/words.lych"),
+    ("docs/WASM.md", r"`docs/bench/hello.lych` \| [\d,]+ \| [\d,]+ \| ([\d,]+) \|", "windows", "docs/bench/hello.lych"),
+    ("docs/WASM.md", r"`docs/bench/words.lych` \| [\d,]+ \| [\d,]+ \| ([\d,]+) \|", "windows", "docs/bench/words.lych"),
+    ("docs/EMBEDDED.md", r"`examples/hello.lych` \| ([\d,]+) \|", "esp32c3", "examples/hello.lych"),
+    ("docs/EMBEDDED.md", r"`examples/chip/console.lych`, a map and parsing \| ([\d,]+) \|", "esp32c3", "examples/chip/console.lych"),
+    ("docs/EMBEDDED.md", r"`examples/hello.lych` takes ([\d,]+) bytes", "esp32s3", "examples/hello.lych"),
+    ("docs/EMBEDDED.md", r"`examples/chip/console.lych` ([\d,]+)\.", "esp32s3", "examples/chip/console.lych"),
+] + [(p, r"about ([\d,]+) tokens", "tokens", "SPEC.md") for p in ("README.md", "docs/WHY.md", "llms.txt", "site/home.py")]
+
+
+def expect(where, ok, text):
+    global count
+    count += 1
+    if not ok:
+        failures.append(where)
+        print("FAIL %s: %s" % (where, text))
+
+
+def read(page):
+    with open(os.path.join(ROOT, page), encoding="utf-8") as f:
+        return f.read()
+
+
+def lychee(cwd, *args):
+    r = subprocess.run([LYCHEE] + list(args), cwd=cwd, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, timeout=120)
+    return r.returncode, r.stdout.decode("utf-8", "replace").replace("\r\n", "\n")
+
+
+def save(cwd, text, name="demo.lych"):
+    with open(os.path.join(cwd, name), "w", encoding="utf-8", newline="\n") as f:
+        f.write(text)
+
+
+def split(code):
+    """The definitions of a block, and the statements that stand outside of them."""
+    items, loose, inside = [], [], False
+    for line in code.split("\n"):
+        starts = re.match(r"(fn|struct|enum|test|const|import|extern) ", line)
+        (items if inside or starts else loose).append(line)
+        inside = (inside or bool(starts)) and not (line == "}" or starts and (line.endswith("}") or starts.group(1) in ("const", "import", "extern")))
+    return "\n".join(items), "\n".join(loose)
+
+
+def check_page(cwd, page):
+    tutorial.PAGE = os.path.join(ROOT, page)
+    text = read(page)
+    prog, parts, said, last = tutorial.Program(), [], "", ""
+    for _, line, mark, code in tutorial.blocks():
+        where = "%s:%d" % (page, line)
+        if mark in ("text", "end"):
+            continue
+        if mark in ("program", "error"):
+            save(cwd, code)
+            last, (status, said) = code, lychee(cwd, "check", "demo.lych")
+            expect(where, (status != 0) == (mark == "error"), said or "this compiles")
+        elif mark == "output":
+            expect(where, said == code, "the compiler says:\n" + said)
+        elif mark.startswith("output of: lychee "):
+            save(cwd, last)
+            got = lychee(cwd, *mark.split()[3:])[1]
+            expect(where, got == code, "it prints:\n" + got)
+        elif mark.startswith("output after: "):
+            a, b = mark[14:].split(" => ")
+            whole = prog.text()
+            expect(where, whole.count(a) == 1, "the program does not have: " + a)
+            # The place depends on where a definition stands in the program: compare the rest.
+            save(cwd, whole.replace(a, b))
+            got = lychee(cwd, "check", "demo.lych")[1]
+            expect(where, re.sub(r":\d+:", ":", got) == re.sub(r":\d+:", ":", code), "the compiler says:\n" + got)
+        elif mark == "" or mark.startswith("given: "):
+            items, loose = split(code)
+            if items.strip():
+                prog.add(items, line)
+            if loose.strip():
+                parts.append("fn page_%d(%s) ! {\n%s\n}" % (line, mark[7:], loose.replace("\n", "\n\t")))
+        else:
+            expect(where, False, "unknown mark <!-- %s -->" % mark)
+    body = prog.text() + "\n" + "\n".join(parts)
+    save(cwd, body + ("" if "fn main" in prog.items else "\nfn main() { }\n"))
+    status, out = lychee(cwd, "check", "demo.lych")
+    expect(page, status == 0, "its program does not compile:\n" + out)
+    if status == 0:
+        status, out = lychee(cwd, "test", "demo.lych")
+        expect(page, status == 0, "its tests fail:\n" + out)
+
+
+def check_claim(cwd, page, words, kind, code):
+    where = "%s, \"%s\"" % (page, words)
+    if words not in read(page):
+        return expect(where, False, "the page does not say this any more: change CLAIMS in check_docs.py")
+    target, _, rest = code.partition("\n") if code.startswith("--target") else ("", "", code)
+    if not re.search(r"^(fn|test|import|struct|extern|interface) ", rest, re.M):
+        rest = 'test "claim" {\n %s\n}\n' % rest
+    elif not re.search(r"^(fn main|test)", rest, re.M):
+        rest += "\nfn main() { }\n"
+    save(cwd, rest)
+    command = "test" if kind == YES and "test \"" in rest else "check"
+    status, out = lychee(cwd, command, *target.split(), "demo.lych")
+    if kind == YES:
+        expect(where, status == 0, "this fails now:\n%s\n%s" % (code, out))
+    else:
+        expect(where, status == 1 or status == 2 and target, "this works now, so the page is behind:\n" + code)
+
+
+def check_sizes(cwd):
+    try:
+        import tiktoken
+        tokens = lambda text: len(tiktoken.get_encoding("o200k_base").encode(text))
+    except ImportError:
+        # The specification had 3.21 characters for each token when they were counted.
+        tokens = lambda text: int(len(text) / 3.21)
+    for page, around, target, source in SIZES:
+        m = re.search(around, read(page))
+        if not m:
+            expect(page, False, "no number at: " + around)
+            continue
+        said = float(m.group(1).replace(",", "")) * (1000 if " KB" in around else 1)
+        if target == "tokens":
+            is_ = tokens(read(source).split("## Modules in detail")[0])
+        else:
+            out = os.path.join(cwd, "size.bin")
+            status, text = lychee(ROOT, "build", "--target", target, source, "-o", out)
+            expect(source, status == 0, text)
+            is_ = os.path.getsize(out)
+        expect(page, abs(said - is_) <= is_ * 0.1, "it says %s, but it is %d (%s, %s)" % (m.group(1), is_, source, target))
+
+
+def check_modules():
+    for path in sorted(glob.glob(os.path.join(ROOT, "docs", "modules", "*.md"))):
+        name = os.path.basename(path)[:-3]
+        text = read("docs/modules/%s.md" % name)
+        status, out = lychee(ROOT, "summary", "std/" + name)
+        expect(name, status == 0, out)
+        for f in re.findall(r"^fn (\w+)", out, re.M):
+            expect("docs/modules/%s.md" % name, re.search(r"\b%s\b" % f, text), "it does not name the function " + f)
+        expect("docs/MODULES.md", "modules/%s.md" % name in read("docs/MODULES.md"), "it does not list std/" + name)
+
+
+def anchors(text):
+    text = re.sub(r"^```.*?^```$", "", text, flags=re.M | re.S)
+    heads = [re.sub(r"\]\([^)]*\)|[`\[*]", "", h) for h in re.findall(r"^#+ (.+)$", text, re.M)]
+    return {re.sub(r"[^\w\- ]", "", h.lower()).replace(" ", "-") for h in heads}
+
+
+def check_links():
+    pages = ["README.md", "CONTRIBUTING.md", "TODO.md", "SPEC.md", "SKILLS/README.md", "editors/README.md"]
+    pages += [os.path.relpath(p, ROOT) for d in ("docs", "docs/modules", "docs/measurements", "docs/todo") for p in glob.glob(os.path.join(ROOT, d, "*.md"))]
+    for page in pages:
+        prose = re.sub(r"^```.*?^```$|`[^`\n]*`", "", read(page), flags=re.M | re.S)
+        for link in re.findall(r"\]\(([^)\s]+)\)", prose):
+            if "://" in link or link.startswith("mailto:"):
+                continue
+            path, _, section = link.partition("#")
+            full = os.path.normpath(os.path.join(ROOT, os.path.dirname(page), path)) if path else os.path.join(ROOT, page)
+            expect(page, os.path.exists(full), "broken link " + link)
+            if section and full.endswith(".md") and os.path.exists(full):
+                expect(page, section in anchors(read(full)), "no such section: " + link)
+
+
+def main():
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as cwd:
+        for page in ("README.md", TOUR):
+            check_page(cwd, page)
+        for claim in CLAIMS:
+            check_claim(cwd, *claim)
+        check_sizes(cwd)
+    check_modules()
+    check_links()
+    print("documents: %d checks, %d failed" % (count, len(failures)))
+    sys.exit(1 if failures else 0)
+
+
+if __name__ == "__main__":
+    main()

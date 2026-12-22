@@ -1,0 +1,24 @@
+// Makes the recordings of this directory on an M5Stack Cardputer ADV, from the calls that
+// tests/bus.lych repeats:
+//   python tests/tools/board.py --run tests/bus/record.lych bmi270 > tests/bus/bmi270.txt
+import "std/bmi270"
+import "std/st7789"
+import "calls.lych"
+
+fn main() ! {
+	t := tape_new()
+	if args()[0] == "bmi270" {
+		b := i2c_open(8, 9, 400000)?
+		i2c_record(b, t)
+		for l in split(use_sensor(b)?, "\n") { println("# ${l}") }
+	} else {
+		s := spi_open(36, 35, -1, 37, 40000000)?
+		dc := bus_pin(34)?
+		reset := bus_pin(33)?
+		spi_record(s, t)
+		bus_pin_record(dc, t)
+		bus_pin_record(reset, t)
+		use_screen(s, dc, reset)?
+	}
+	print(tape_text(t))
+}

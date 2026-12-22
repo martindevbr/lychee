@@ -1,0 +1,217 @@
+// What is evaluated and when: operands and arguments from left to right, `a or b or c` up to the
+// first that has a value, and `or` before break, continue and return.
+// Run with: lychee test tests/order.lych
+
+fn half(x int) !int {
+	if x % 2 != 0 { fail "odd" }
+	return x / 2
+}
+
+fn few(x int) !str {
+	if x < 3 { fail "few" }
+	return "f${x}"
+}
+
+test "the first of several that has a value" {
+	assert (few(1) or few(4) or "none") == "f4"
+	assert (few(1) or few(2) or "none") == "none"
+	assert (few(3) or few(4) or "none") == "f3"
+	m := {"a": 1}
+	assert (m["x"] or m["a"] or 7) == 1
+	assert (m["x"] or m["y"] or half(8) or 7) == 4
+	var o ?int = none
+	assert (o or half(3) or o or 5) == 5
+	of := make(map[str]?int)
+	of["n"] = none
+	assert (of["z"] or none or 5) == 5
+	assert (false or false or true)
+	x := few(1) or few(2) or few(3) or "q"
+	assert x == "f3"
+}
+
+fn first_even(xs []int) int {
+	for x in xs {
+		h := half(x) or continue
+		return h
+	}
+	return -1
+}
+fn total(m map[str]int, ks []str) int {
+	n := 0
+	for k in ks {
+		n += m[k] or break
+	}
+	return n
+}
+fn named(s ?str) str {
+	v := s or return "nobody"
+	return "[${v}]"
+}
+fn num(s ?int) ?int {
+	v := s or return none
+	return v + 1
+}
+fn loops() int {
+	while true {
+		half(3) or break
+	}
+	return 5
+}
+fn nothing(s ?str, out []str) {
+	append(out, s or return)
+	append(out, "after")
+}
+fn header(s ?bool) int {
+	n := 0
+	while s or return 9 {
+		n += 1
+		if n == 3 { s = none }
+	}
+	return -1
+}
+fn up(x int) !str {
+	s := few(x) or return "small " + str(x)
+	return s
+}
+fn held(xs []str, ks []?str) []str {
+	out := make([]str, 0)
+	for k in ks { append(out, join([str(len(out)) + "x", k or continue, "z" + str(len(xs))], "-")) }
+	return out
+}
+
+test "or break, continue and return" {
+	assert first_even([1, 3, 8, 6]) == 4
+	assert first_even([1]) == -1
+	assert total({"a": 1, "b": 2}, ["a", "b", "c", "a"]) == 3
+	assert named(none) == "nobody" && named("x" + str(1)) == "[x1]"
+	assert num(none) == none && num(4) == 5
+	assert loops() == 5
+	a := make([]str, 0)
+	nothing(none, a)
+	assert a == []
+	nothing("q", a)
+	assert a == ["q", "after"]
+	assert up(1)? == "small 1" && up(5)? == "f5"
+	var ks []?str = ["p", none, "q"]
+	assert header(true) == 9 && header(none) == 9 && header(false) == -1
+	assert held(["a"], ks) == ["0x-p-z1", "1x-q-z1"]
+}
+
+fn bad() !int { fail "no" }
+fn two(a int, b int) str { return "${a} ${b}" }
+fn pair(a str, b str) str { return a + b }
+struct P {
+	v int
+	s []int
+}
+
+test "from left to right" {
+	x := 1
+	assert x == (bad() catch e { x = 5; 1 })
+	assert x == 5
+	x = 1
+	y := x + (bad() catch e { x = 5; 10 })
+	assert y == 11
+	x = 1
+	if x < (bad() catch e { x = 5; 2 }) { x = 0 }
+	assert x == 0
+	x = 1
+	assert two(x, bad() catch e { x = 5; 2 }) == "1 2"
+	x = 1
+	x += bad() catch e { x = 5; 2 }
+	assert x == 3
+	s := "a" + str(1)
+	assert pair(s, str(bad() catch e { s = "b" + str(2); 2 })) == "a12"
+	assert s == "b2"
+	xs := [1, 2, 3]
+	assert xs[bad() catch e { xs = [7, 8, 9]; 1 }] == 2
+	i := 0
+	xs[i] = bad() catch e { i = 2; 4 }
+	assert xs == [4, 8, 9]
+	p := P{v: 1, s: [x]}
+	old := p
+	p.v = bad() catch e { p = P{v: 100}; 6 }
+	assert old.v == 6 && p.v == 100
+	k := 1
+	q := P{v: k, s: [k, bad() catch e { k = 9; 3 }, k]}
+	assert q == P{v: 1, s: [1, 3, 9]}
+	t := "k"
+	assert t + "${bad() catch e { t = "j"; 1 }}" + t == "k1j"
+	b := byte(7)
+	assert int(b) + (bad() catch e { b = byte(1); 1 }) == 8
+	assert 2.0 * 1.5 == 3.0
+}
+
+struct Node {
+	name str
+	next ?Node
+	kids []Node
+	pick fn(str) ?str
+}
+fn first[T](xs []?T) !T {
+	for x in xs {
+		v := x or continue
+		return v
+	}
+	fail "none"
+}
+fn walk(n Node, out []str) {
+	append(out, n.name + "!")
+	walk(n.next or return, out)
+	append(out, "back")
+}
+fn deep(n Node) str {
+	a := n.next or return "a" + n.name
+	b := a.next or return "b" + a.name
+	c := (b.next or return "c" + b.name).name
+	return c
+}
+fn texts(m map[str][]str, k str) []str {
+	xs := m[k] or return [k + "?"]
+	return xs
+}
+fn parse(s str) !int {
+	n := parse_int(s) or return parse_int(s + "0")?
+	return n
+}
+fn go(xs []str) int {
+	n := 0
+	i := 0
+	while i < len(xs) {
+		i += 1
+		t := "v" + xs[i - 1]
+		n += len(t) * (parse_int(xs[i - 1]) or continue)
+		if n > 100 { break }
+	}
+	return n
+}
+fn lam(xs []str) []int { return map(xs, s => { n := parse_int(s) or return -1; return n }) }
+fn send_all(c chan str, xs []str) ! {
+	for x in xs { send(c, x) }
+	close(c)
+}
+fn boom(a []int, b str, c ?[]str) ! { fail "${sum(a)} ${b} ${c}" }
+test "leaving from inside an expression" {
+	var ns []?str = [none, "a" + str(1)]
+	assert first(ns)? == "a1"
+	c := Node{name: "c", pick: s => s + "1"}
+	b := Node{name: "b", next: c, pick: s => none}
+	a := Node{name: "a", next: b, kids: [b, c], pick: s => s + "2"}
+	out := make([]str, 0)
+	walk(a, out)
+	assert out == ["a!", "b!", "c!", "back", "back"]
+	assert deep(a) == "cc" && deep(b) == "bc" && deep(c) == "ac"
+	assert a.kids[1].pick("x" + str(1)) == "x11"
+	assert (a.kids[0].pick("x") or a.kids[1].pick("y") or "z") == "y1"
+	assert texts({"a": ["1"]}, "a") == ["1"] && texts({"a": ["1"]}, "b") == ["b?"]
+	assert parse("5")? == 5 && error_of(parse("x")) != none
+	assert go(["1", "x", "20", "300", "7"]) == 2 + 3 * 20 + 4 * 300
+	assert lam(["1", "x"]) == [1, -1]
+	ch := make(chan str)
+	t := spawn(send_all, ch, ["p" + str(1), "q"])
+	got := make([]str, 0)
+	while true { append(got, recv(ch) or break) }
+	wait(t)
+	assert got == ["p1", "q"]
+	wait(spawn(boom, [1, 2], "b" + str(2), none))
+}

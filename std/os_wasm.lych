@@ -196,8 +196,7 @@ fn __ld32(p int) int {
 
 // The place of a buffer as WASI wants it: the address and the length, 4 bytes each. After it,
 // at +8, the call leaves the count.
-fn __iovec(p int, n int) int {
-	v := __scratch()
+fn __iovec(v int, p int, n int) int {
 	__st(v, p | (n << 32))
 	__st(v + 8, 0)
 	return v
@@ -205,15 +204,26 @@ fn __iovec(p int, n int) int {
 
 // Writes n bytes to a descriptor. Returns the count written, or -1.
 fn __write_all(fd int, p int, n int) int {
+	return __write_with(__scratch(), fd, p, n)
+}
+
+// The same, with 16 bytes at v for the call.
+fn __write_with(v int, fd int, p int, n int) int {
 	done := 0
 	while done < n {
-		v := __iovec(p + done, min(n - done, 1073741824))
+		__iovec(v, p + done, min(n - done, 1073741824))
 		if !__ok(__wasi_write(fd, v, 1, v + 8)) { return -1 }
 		k := __ld(v + 8)
 		if k == 0 { return -1 }
 		done += k
 	}
 	return done
+}
+
+// Writes a constant text to standard output for a program that prints nothing else but at its
+// end (compiler/back_parts.lych): n bytes at p, with room for the call at v.
+fn __os_say(p int, n int, v int, room int) {
+	__write_with(v, 1, p, n)
 }
 
 fn __os_write(fd int, p int, n int) {
@@ -374,7 +384,13 @@ fn __os_join(t int) { }
 fn __os_thread_end(t int) { }
 fn __os_shell(cmd str) []str { return [cmd] }
 fn __os_shell_code(code int) int { return code }
-fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, keep int, shared bool, st []int) int { return -1 }
+fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []int) int { return -1 }
+fn __os_proc_start(argv []str, env []str, o RunOptions) []int { return [] }
+fn __os_proc_wait(p []int, ms int) bool { return true }
+fn __os_proc_use(p []int) int { return 0 }
+fn __os_proc_stop(p []int, ms int) { }
+fn __os_proc_born(id int) int { return 0 }
+fn __os_memory_now() []int { return [0, 0] }
 fn __os_spawn(argv []str) int { return -1 }
 fn __os_wait(p int) int { return -1 }
 fn __os_kill(p int) { }

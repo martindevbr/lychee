@@ -20,6 +20,24 @@ fn rosen(v []float) float {
 	return 100 * a * a + (1 - v[0]) * (1 - v[0])
 }
 
+fn robertson(t float, y []float) []float {
+	return [-0.04 * y[0] + 1e4 * y[1] * y[2], 0.04 * y[0] - 1e4 * y[1] * y[2] - 3e7 * y[1] * y[1], 3e7 * y[1] * y[1]]
+}
+
+fn vdp(t float, y []float) []float {
+	return [y[1], 1000 * (1 - y[0] * y[0]) * y[1] - y[0]]
+}
+
+// A program with n variables and n / 2 limits.
+fn plan(n int) Limits {
+	l := Limits{}
+	for i in 0..n / 2 {
+		append(l.a_ub, map(make([]float, n), x => float(random(4))))
+		append(l.b_ub, float(100 + random(100)))
+	}
+	return l
+}
+
 fn main() {
 	poly := [1.0]
 	for i in 0..20 { append(poly, float((i * 7) % 11) - 5.0) }
@@ -29,4 +47,21 @@ fn main() {
 	bench("fsolve(2 equations)", 10000, () => (fsolve(v => [v[0] * v[0] + v[1] * v[1] - 4, v[0] * v[1] - 1], [2, 0]) or [0])[0])
 	bench("roots(degree 20)", 2000, () => (roots(poly) or [])[0].re)
 	bench("minimize(Rosenbrock)", 2000, () => (minimize(rosen, [-1.2, 1]) or [0])[0])
+	bench("minimize_bounds(Rosenbrock)", 2000, () => (minimize_bounds(rosen, [-1.2, 1], [[-2, 0.5], [-2, 2]]) or [0])[0])
+	bench("solve_ivp_stiff(Robertson to 4e10, 1e-8)", 20, () => (solve_ivp_stiff(robertson, [0, 4e10], [1, 0, 0], 1e-8) or [[0]])[0][0])
+	bench("solve_ivp_stiff(van der Pol, 1e-6)", 10, () => (solve_ivp_stiff(vdp, [0, 3000], [2, 0], 1e-6) or [[0]])[0][0])
+	random_seed(1)
+	for n in [20, 100, 300] {
+		l := plan(n)
+		c := map(make([]float, n), x => -random_float())
+		bench("linprog(${n} variables, ${n / 2} limits)", max(1, 200000 / n / n), () => (linprog(c, l) or Optimum{}).fun)
+	}
+	xs := map(make([]float, 1000), x => random_float())
+	sort(xs, (a, b) => a < b)
+	bench("cubic_spline(1000 points)", 500, () => (cubic_spline(xs, xs) or Spline{y: [0]}).y[0])
+	s := cubic_spline(xs, xs) or Spline{}
+	bench("spline_at, 1000 times", 500, () => fold(xs, 0.0, (a, x) => a + spline_at(s, x)))
+	ys := map(xs, x => 3 * exp(-2 * x) + 0.01 * random_float())
+	bench("curve_fit(1000 points, 2 parameters)", 10, () => (curve_fit((x, p) => p[0] * exp(-p[1] * x), xs, ys, [1, 1]) or Fit{popt: [0], pcov: zeros(1, 1)}).popt[0])
+	bench("dblquad(exp(-x*x - y*y), square)", 200, () => dblquad((y, x) => exp(-x * x - y * y), 0, 1, x => 0, x => 1) or 0)
 }

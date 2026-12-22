@@ -1,6 +1,6 @@
 # TODO
 
-What Lychee still lacks to reach its goals, checked against the code on 22 December 2026 (0.17.0). The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
+What Lychee still lacks to reach its goals, checked against the code on 22 December 2026 (0.18.0). The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
 
 Which libraries come next and why: [docs/LIBRARIES.md](docs/LIBRARIES.md). Who does what, in which order: [docs/todo/PLAN.md](docs/todo/PLAN.md).
 
@@ -67,7 +67,7 @@ Each part is a file of `docs/todo/`; open only the one you need.
 ### [6. Language](docs/todo/06-language.md)
 
 - 6.1 Interfaces (P3, M)
-- 6.2 Remaining type gaps (P2, S)
+- 6.2 Remaining type gaps (P3, S)
 - 6.3 Integer types of exact width (P2, M)
 - 6.4 Compile-time evaluation and fixed-size arrays (P3, M)
 - 6.5 Typed data: nested forms and rows (P3, S)
@@ -120,10 +120,9 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 ### [14. Data and other services](docs/todo/14-data-and-other-services.md)
 
-- 14.1 A client for PostgreSQL (P1, M)
 - 14.2 Mail (P2, S)
 - 14.3 Models as a service (P2, M)
-- 14.4 Spreadsheets and PDF (P3, M)
+- 14.4 PDF (P3, M)
 
 ### [16. Distribution](docs/todo/16-distribution.md)
 
@@ -134,15 +133,13 @@ Each part is a file of `docs/todo/`; open only the one you need.
 ### [17. Documentation and community](docs/todo/17-documentation-and-community.md)
 
 - 17.2 Contributing and governance (P3, S)
-- 17.3 Documents that say less than there is (P2, S)
 
 ### [18. Math and heavy computation](docs/todo/18-math-and-heavy-computation.md)
 
 - 18.1 Fast float arithmetic in the compiler (P2, M)
-- 18.2 Larger matrices (P3, M)
-- 18.3 Stiff equations and linear programming (P3, M)
-- 18.4 Automatic differentiation (P3, M)
-- 18.7 Statistics (P2, S)
+- 18.2 Larger matrices (P3, S)
+- 18.3 Equations: what is left (P3, S)
+- 18.4 Exact derivatives (P3, M)
 - 18.8 Parallel loops (P3, M)
 
 ### [19. Security](docs/todo/19-security.md)
@@ -160,7 +157,7 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 - 20.1 One description of a device for every system (P1, M)
 - 20.2 The compiler checks the hardware (P2, L)
-- 20.3 Record a device, replay it without one (P2, S)
+- 20.3 Record a device, replay it without one (P3, S)
 - 20.4 Bluetooth Low Energy (P2, L)
 - 20.5 Wi-Fi and the network on chips (P3, L)
 - 20.6 Only what is used (P2, S)

@@ -1,4 +1,4 @@
-# Lychee on microcontrollers: design plan
+# Lychee on microcontrollers
 
 Status: native programs without an operating system for two chips. `--target esp32s3` (two Xtensa LX7 cores, of which one is used) **was tested on a real board**; `--target esp32c3` (RISC-V, RV32IMC) works in a simulator and **has never run on a chip**: see [Not tested on hardware](#not-tested-on-hardware). `lychee run` uses a simulator for both. The first sections describe what exists. From [The strategy](#the-strategy-let-the-compiler-see-everything) on, the page is the plan and the reasoning behind it.
 
@@ -39,13 +39,13 @@ Besides the traps of every program there are `out of memory`, `stack overflow`, 
 
 | | Flash | RAM: globals and heap | RAM: stack used |
 |---|---|---|---|
-| `examples/hello.lych` | 11,632 | 488 | 192 |
-| `examples/chip/blink.lych` | 11,904 | 80 | 64 |
-| `examples/chip/button.lych` | 12,808 | 392 | 128 |
-| `examples/chip/thermostat.lych`, floats and text | 30,912 | 1,128 | 336 |
-| `examples/chip/console.lych`, a map and parsing | 40,996 | 1,400 | 400 |
+| `examples/hello.lych` | 10,504 | 456 | 192 |
+| `examples/chip/blink.lych` | 10,512 | 48 | 64 |
+| `examples/chip/button.lych` | 11,548 | 360 | 128 |
+| `examples/chip/thermostat.lych`, floats and text | 29,848 | 1,096 | 336 |
+| `examples/chip/console.lych`, a map and parsing | 40,108 | 1,368 | 400 |
 
-Bytes; about 9 KB are the start, the heap, the traces and the serial port, which every program has. The stack gets 16 KB and the heap what is left of the 368 KB, 360 KB. `LYCHEE_STACK` and `LYCHEE_RAM` change the two when building.
+Bytes; about 8 KB are the start, the heap, the traces and the serial port, which nearly every program has. One that only prints constant texts needs neither heap nor traces and takes 672 bytes. The stack gets 16 KB and the heap what is left of the 368 KB, 360 KB. `LYCHEE_STACK` and `LYCHEE_RAM` change the two when building.
 
 ### What it costs
 
@@ -101,7 +101,7 @@ Everything about the board comes from the reference manual and from memory of ho
 
 ### What is missing
 
-Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), interrupts, sleep modes, setting the clock, the other devices as library functions (ADC, PWM: only through registers), threads, floats of 32 bits, lists with elements smaller than 8 bytes other than bytes (a `[]bool` of 20,000 takes 160 KB), and other chips.
+Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), interrupts, sleep modes, setting the clock, the other devices as library functions (ADC, PWM: only through registers), threads, floats of 32 bits, lists with elements smaller than 8 bytes other than `byte` and `bool`, and other chips.
 
 ## Programs for the ESP32-S3
 
@@ -152,7 +152,7 @@ Facts tried on two ESP32-S3, a board with a serial converter and a Cardputer ADV
             up to 0x3FCF8000, or 0x3FD00000 with .ram
 ```
 
-`examples/hello.lych` takes 10,816 bytes, `examples/chip/console.lych` 37,504.
+`examples/hello.lych` takes 10,064 bytes, `examples/chip/console.lych` 36,928. A program that only prints constant texts takes 2,080: the first kilobyte lies before the place where the boot code looks for its mark, and the code for exceptions has to stand 640 bytes above a multiple of 1024. As a `.ram` file it is 1,056.
 
 ### How it is tested
 
@@ -209,11 +209,11 @@ RAM is the real price of A: a list of 100 ints takes 800 bytes instead of 400. B
 
 ## The strategy: let the compiler see everything
 
-Lychee has no function pointers, closures, dynamic dispatch, recursion through interfaces or runtime code loading in native code. That restriction was chosen so that an AI can reason about a function locally, and it has a second payoff on small devices: **the compiler knows the complete call graph and every allocation site of the program.** Five techniques follow from that single property.
+The compiler sees the whole program at once, with the library, and no code is loaded while it runs. **So it knows every function, every allocation site and nearly every call.** Calls of a function kept in a value are the exception: there it knows only the functions that were made into values. This section was written before function values existed; the techniques below are plans, except the fifth, and the first two have to deal with those calls.
 
 ### 1. Exact stack sizes
 
-With a complete call graph and no indirect calls, the worst-case stack depth of every task is a number the compiler can compute. Stacks are sized to the byte instead of the usual 4 KB guess, and a program whose recursion cannot be bounded is rejected with the cycle named in the error. This analysis exists in tooling for safety-critical C and Ada. It is rarely available in the toolchains people use for ESP32 hobby and product work.
+Where the call graph is complete, the worst-case stack depth of every task is a number the compiler can compute. Stacks are sized to the byte instead of the usual 4 KB guess, and a program whose recursion cannot be bounded is rejected with the cycle named in the error. This analysis exists in tooling for safety-critical C and Ada. It is rarely available in the toolchains people use for ESP32 hobby and product work.
 
 ### 2. Tasks without stacks
 
@@ -225,7 +225,7 @@ A task that waits (for a timer, a socket, a pin) can be compiled into a state ma
 
 Each event handler (one HTTP request, one sensor reading, one loop turn) allocates from its own arena, and the arena is reset when the handler ends. Freeing costs nothing and fragmentation cannot happen, because no long-lived hole is ever created. The compiler checks that no reference to arena memory is stored somewhere that outlives it. The peak size of each arena is reported at build time where it can be bounded, and measured at run time where it cannot.
 
-This requires replacing the 0.1 memory model (a single allocator that never frees), which is acceptable for short desktop programs and unusable on a device that runs for months.
+Today every object is counted and freed on its own, and the heap joins free neighbours.
 
 ### 4. Two code formats in one firmware
 
@@ -244,7 +244,7 @@ The second benefit is the one that makes a complex system practical: **bytecode 
 
 ## What Lychee does not carry
 
-No garbage collector, no object headers, no virtual tables, no exception tables, no runtime type information, no format-string interpreter (interpolation is compiled to direct appends). These are not optimizations to add later. They are absent from the language.
+No garbage collector, no virtual tables, no exception tables, no format-string interpreter (interpolation is compiled to direct appends). Every object does have a header of one word, and a table of types for freeing, copying and printing values is in the flash memory. 
 
 ## Honest limits
 
@@ -254,7 +254,7 @@ No garbage collector, no object headers, no virtual tables, no exception tables,
 
 ## Order of work
 
-1. Introduce an intermediate representation between the checker and the code generators. Version 0.1 goes from the syntax tree straight to x86-64.
+1. An intermediate form between the checker and the code generators: done.
 2. Scoped arenas with escape checking, on the desktop target first, where they are easy to test.
 3. RISC-V (RV32IMC) code generator, first for the ESP32-C3: done for programs without radio. Objects that link with the vendor SDK are still to do.
 4. Stack depth analysis and stackless tasks.

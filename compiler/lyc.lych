@@ -7,6 +7,7 @@
 //   lychee opt <file>         the optimized form of every function that is kept
 //   lychee homes <file>       that and the home of every register
 //   lychee code <file>        that and the machine code
+//   lychee map <file>         what the bytes of the executable are, and who needs them
 // Options, right after the command: --target windows|linux, and for the forms --test, for the
 // program that runs the file's tests.
 // LYCHEE_TIME=1 reports where the time goes, on standard error. LYCHEE_OPT and LYCHEE_OVF
@@ -26,6 +27,7 @@ import "interp.lych"
 import "lsp.lych"
 import "mcp.lych"
 import "new.lych"
+import "size_map.lych"
 import "summary.lych"
 import "test_options.lych"
 import "upgrade.lych"
@@ -238,6 +240,10 @@ fn lyc_form(what str, path str, mode int) bool {
 		if what == "ir" {
 			print(lw_text(cx, funcs))
 		} else {
+			if what == "map" && mode & LD_CHIP != 0 {
+				print(mp_image(lyc_chip_image(cx, funcs, [], "")))
+				return true
+			}
 			if mode & LD_CHIP != 0 {
 				p := rv_prepare(cx, funcs)
 				if what == "opt" { print(bk_text(p, make([]?RaAlloc, len(funcs)), [])) } else if lyc_xtensa(cx) {
@@ -249,7 +255,7 @@ fn lyc_form(what str, path str, mode int) bool {
 			}
 			if mode & LD_WASM != 0 {
 				if what != "opt" {
-					lyc_error("a program for WebAssembly has no homes and no machine code; use `ir` or `opt`")
+					lyc_error("a program for WebAssembly has no homes, no machine code and no map; use `ir` or `opt`")
 					return false
 				}
 				print(bk_text(wm_prepare(cx, funcs), make([]?RaAlloc, len(funcs)), []))
@@ -257,6 +263,10 @@ fn lyc_form(what str, path str, mode int) bool {
 			}
 			p := bk_optimize(cx, funcs, mode & LD_LINUX != 0)
 			lyc_step(clock, "opt")
+			if what == "map" {
+				print(mp_text(xm_generate(p, false), mode & LD_LINUX != 0))
+				return true
+			}
 			homes := make([]?RaAlloc, len(funcs))
 			if what != "opt" { homes = bk_allocate(p) }
 			lyc_step(clock, "alloc")
@@ -393,7 +403,7 @@ fn lyc_args() LycArgs {
 	if len(all) == 0 { return o }
 	o.cmd = all[0]
 	o.rest = all[1..]
-	if len(o.rest) > 0 && o.rest[0] == "--test" && contains(["ir", "opt", "homes", "code"], o.cmd) {
+	if len(o.rest) > 0 && o.rest[0] == "--test" && contains(["ir", "opt", "homes", "code", "map"], o.cmd) {
 		o.tests = true
 		o.rest = o.rest[1..]
 	}
@@ -467,7 +477,9 @@ fn lyc_interpret(path str, job LycJob, args []str) int {
 		// LYCHEE_SELF: what follows the file are arguments, for `test` too.
 		what := "run"
 		if job.mode & 3 == LD_TEST { what = "test" }
-		again = "env \"LYCHEE_SELF=$0\" ${lyc_shell_quote(exe_path())} ${what} ${lyc_shell_quote(path)}"
+		// By its full path in a program that was started in another directory.
+		rel := lyc_shell_quote(path)
+		again = "env \"LYCHEE_SELF=$0\" ${lyc_shell_quote(exe_path())} ${what} \"\$(if [ -e ${rel} ]; then echo ${rel}; else echo ${lyc_shell_quote(full_path(path) or path)}; fi)\""
 	}
 	if cx := lyc_front(path, job, lyc_clock()) { return vm_run(cx, lw_program(cx), args, again) }
 	return 1
@@ -518,7 +530,7 @@ fn lyc_main(o LycArgs) int {
 	if o.cmd == "upgrade" { return up_command(o.rest) }
 	if o.cmd == "new" { return nw_command(o.rest) }
 	if o.cmd == "add" || o.cmd == "get" { return pk_command(o.cmd, o.rest) }
-	if !contains(["build", "run", "test", "check", "summary", "dump", "ir", "opt", "homes", "code"], o.cmd) {
+	if !contains(["build", "run", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
 		print_err("${lyc_usage()}\n")
 		if o.cmd == "" || o.cmd == "help" || o.cmd == "--help" { return 0 }
 		return 1

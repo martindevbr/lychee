@@ -95,25 +95,33 @@ fn lw_kept(l LwLower, k LwKeep, e PxTE) bool {
 	return false
 }
 
-struct LwAssigns {
-	slot int
-	found bool
-}
-
-fn lw_assigns_stmt(w LwAssigns, s PxTS) {
-	match s.k {
-		TsAssign(t, _) {
-			if lw_local(t) == w.slot { w.found = true }
-		}
+// True when e is a local that the block of a `catch` in one of the expressions after it assigns
+// to. Operands and arguments are evaluated from left to right, so e has to be read before.
+fn lw_early(l LwLower, e PxTE, after []PxTE) bool {
+	s := lw_local(e)
+	match e.k {
+		TeCast(x) { s = lw_local(x) }
 		else { }
 	}
+	return s >= 0 && l.assigned[s] && lw_changes(after, s)
 }
 
-// True when the body assigns to the local.
-fn lw_assigns(body []PxTS, slot int) bool {
-	w := LwAssigns{slot: slot}
-	lw_walk(w, body, lw_assigns_stmt, (c, e) => { })
-	return w.found
+// The value of an operand that is no reference, read before `after` is evaluated.
+fn lw_operand(l LwLower, e PxTE, after []PxTE) int {
+	v := lw_expr(l, e)
+	if !lw_early(l, e, after) { return v }
+	t := lw_new_reg(l)
+	lw_mov(l, t, v)
+	return ir_reg(t)
+}
+
+// lw_eval_ref for an operand that is read before `after` is evaluated.
+fn lw_operand_ref(l LwLower, e PxTE, after []PxTE) int {
+	if l.cx.counts[e.ty] == LW_PLAIN || !lw_early(l, e, after) { return lw_eval_ref(l, e) }
+	// A reference of its own: the local may drop the one it has.
+	v := lw_expr(l, e)
+	l.fresh = true
+	return v
 }
 
 // An expression as an owned reference, or borrowed when `lent`.

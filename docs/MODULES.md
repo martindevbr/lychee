@@ -1,6 +1,6 @@
 # Standard library modules
 
-Modules beyond the core. Each is written in Lychee, has no `extern` declarations and works on any operating system (std/crypto asks the system only for random bytes). Import one with `import "std/name"`. `lychee summary std/name` prints its signatures. Names starting with `__` inside a module are internal.
+Modules beyond the core. Each is written in Lychee and gives the same on Windows and Linux; [WASM.md](WASM.md) and [EMBEDDED.md](EMBEDDED.md) say what programs for a page or a chip lack. The core, std/fs, std/json, std/http and threads are in the [reference](REFERENCE.md). Import one with `import "std/name"`. `lychee summary std/name` prints its signatures. Names starting with `__` inside a module are internal.
 
 ## Parts
 
@@ -22,16 +22,26 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/linalg](modules/linalg.md) | Vectors and matrices of floats. |
 | [std/sparse](modules/sparse.md) | Large matrices that are mostly zeros, and systems with them. |
 | [std/solve](modules/solve.md) | Equations, integrals, differential equations and minima. |
+| [std/solve](modules/solve.md) | Equations, integrals, differential equations, minima, linear programming, splines, curve fitting. |
+| [std/special](modules/special.md) | The error function, gamma, beta and their incomplete forms. |
+| [std/stats](modules/stats.md) | Statistics: means, percentiles, regression, distributions, random numbers, tests. |
+| [std/fourier](modules/fourier.md) | The Fourier transform of any length, convolution, power spectra, filters. |
 | [std/csv](modules/csv.md) | CSV text as rows of fields, following RFC 4180. |
 | [std/compress](modules/compress.md) | gzip, zlib and deflate, whole or in pieces, with a limit on what comes out. |
 | [std/zip](modules/zip.md) | Zip archives: read, unpack, write. |
+| [std/xlsx](modules/xlsx.md) | Spreadsheets (.xlsx): read as text or structs, written with widths and formats. |
 | [std/args](modules/args.md) | Command-line arguments as a struct or an enum, with help and errors. |
 | [std/regex](modules/regex.md) | Regular expressions without backtracking blowup. |
 | [std/template](modules/template.md) | A small text template engine for HTML. |
 | [std/url](modules/url.md) | URLs, percent-encoding and query strings. |
 | [std/db](modules/db.md) | Embedded database in one file, with a write-ahead log. |
+| [std/proc](modules/proc.md) | Programs in the background: start, watch, limit, end with all they started. |
+| [std/postgres](modules/postgres.md) | A client for PostgreSQL: a pool, rows as maps and structs, transactions. |
 | [std/js](modules/js.md) | JavaScript around a program built with --target wasm: a page, or node. |
+| [std/bus](modules/bus.md) | I2C and SPI on chips and Linux, recordings of them, and drivers: std/bmi270, std/st7789. |
 | [std/chip](modules/chip.md) | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3. |
 | [std/web](modules/web.md) | Websites on top of std/http, safe by default. |
 | [std/ws](modules/ws.md) | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss://. |
+| [std/log](modules/log.md) | Log lines with levels and fields, and counters and times for Prometheus. |
+| [std/jobs](modules/jobs.md) | Work for later in a table of std/db: tried again after failures and restarts, and at set times. |
 | [std/net](modules/net.md) | Connections over TCP and TLS, and datagrams over UDP, for programs that speak a protocol of their own. |

@@ -1,6 +1,6 @@
 # Research notes behind the roadmap
 
-Three literature reviews were done in December 2026 to decide the next steps of Lychee: one on fast code generation in small compilers, one on memory management without a tracing collector, and one on what is known about models writing code in unfamiliar languages. This file records what was found, what was decided, and what is still unverified. Numbers are quoted from the sources named; estimates are marked as such.
+Three literature reviews were done in December 2026 to decide the next steps of Lychee: one on fast code generation in small compilers, one on memory management without a tracing collector, and one on what is known about models writing code in unfamiliar languages. This file records what was found, what was decided, and what is still unverified. The notes describe the compiler of their day; what exists now is in [STATUS.md](STATUS.md) and [LIMITS.md](LIMITS.md). Numbers are quoted from the sources named; estimates are marked as such.
 
 ## Parts
 
@@ -9,7 +9,7 @@ Each part is a file of `docs/research/`; open only the one you need.
 | Section | |
 |---|---|
 | [1. Speed of the generated code](research/01-speed-of-the-generated-code.md) | **State before:** a tree-walking generator, every value through `rax`, temporaries on the machine stack, all locals in memory. |
-| [2. Memory management](research/02-memory-management.md) | **State:** memory is allocated and never freed. |
+| [2. Memory management](research/02-memory-management.md) | **State then:** memory was allocated and never freed. |
 | [3. Models writing an unfamiliar language](research/03-models-writing-an-unfamiliar-language.md) | **Findings** |
 | [4. Function literals and generics](research/04-function-literals-and-generics.md) | Section 8 of AI-STUDY.md named generic functions as the next request after enums. |
 | [5. Concurrency](research/05-concurrency.md) | **Question.** How to let one program use every processor, and serve many connections at once, without data races, without slowing down single-threaded code, and in a form a model gets right the first time. |

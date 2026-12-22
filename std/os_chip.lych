@@ -125,6 +125,12 @@ fn __os_sleep(ms int) {
 
 // ---- process ----
 
+// Writes a constant text to standard output for a program that prints nothing else but at its
+// end (compiler/back_parts.lych): n bytes at p. The rest is for other systems.
+fn __os_say(p int, n int, w int, wn int) {
+	__os_write(1, p, n)
+}
+
 fn __os_exit(code int) {
 	__stop_chip(code)
 }
@@ -242,7 +248,13 @@ fn __os_join(t int) { }
 fn __os_thread_end(t int) { }
 fn __os_shell(cmd str) []str { return [cmd] }
 fn __os_shell_code(code int) int { return code }
-fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, keep int, shared bool, st []int) int { return -1 }
+fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []int) int { return -1 }
+fn __os_proc_start(argv []str, env []str, o RunOptions) []int { return [] }
+fn __os_proc_wait(p []int, ms int) bool { return true }
+fn __os_proc_use(p []int) int { return 0 }
+fn __os_proc_stop(p []int, ms int) { }
+fn __os_proc_born(id int) int { return 0 }
+fn __os_memory_now() []int { return [0, 0] }
 fn __os_spawn(argv []str) int { return -1 }
 fn __os_wait(p int) int { return -1 }
 fn __os_kill(p int) { }
