@@ -32,7 +32,7 @@ HERE = platform.machine() == "aarch64"
 ENV = {**os.environ, "LYCHEE_HOST": "127.0.0.1"}
 SIM = os.path.join(tempfile.gettempdir(), f"lychee-arm-run-{os.getuid() if hasattr(os, 'getuid') else 0}")
 # Thousands of millions of instructions: only when named, or on the processor itself.
-SLOW = {"password", "linalg", "solve", "db"}
+SLOW = {"password", "linalg", "solve", "db", "tls_server"}
 # Its tests build programs for other systems, or start the compiler.
 SKIP = {"loops"} if not HERE else set()
 EDGES = [os.path.join(ROOT, "tests", "tools", f) for f in ("int_edges.lych", "chip_edges.lych")]
@@ -68,10 +68,10 @@ def build(path, out, target, test=False, opt="", compiler=None):
     return "" if r.returncode == 0 else text(r.stderr) or f"exit code {r.returncode}"
 
 
-def run(cmd, mode="", stdin=b"", timeout=900):
+def run(cmd, mode="", stdin=b"", timeout=900, cwd=ROOT):
     env = {**ENV, "LYCHEE_SIM": mode}
     try:
-        r = subprocess.run(cmd, cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, input=stdin, timeout=timeout, env=env)
+        r = subprocess.run(cmd, cwd=cwd, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, input=stdin, timeout=timeout, env=env)
         return r.returncode, text(r.stdout)
     except subprocess.TimeoutExpired:
         return -99, "it does not end"
@@ -97,8 +97,10 @@ def compare(path, mode, compiler=None):
         err = build(path, a, "linux" if not HERE else "linux-arm64", test) or build(path, b, "linux-arm64", test, compiler=compiler)
         if err:
             return err[:1500], ""
-        want = run([a])
-        got = run([*simulator(), b], mode)
+        # Programs write files where they are; the tests read those of the repository.
+        cwd = ROOT if test else d
+        want = run([a], cwd=cwd)
+        got = run([*simulator(), b], mode, cwd=cwd)
     note = " " + want[1].strip().split("\n")[-1] if test else ""
     if HERE:
         # Nothing to compare with: the tests themselves have to pass.

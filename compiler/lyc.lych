@@ -290,6 +290,10 @@ fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) 
 		return 0
 	}
 	here := os_name() == "windows"
+	if linux && bytes[18] == 183 && !lyc_on_arm() {
+		lyc_error("a program for ARM64 cannot run on this processor; use `lychee build --target linux-arm64` and copy the file")
+		return 1
+	}
 	if !linux && !here {
 		lyc_error("a Windows program cannot run on this system; use `lychee build --target windows` and copy the file")
 		return 1
@@ -347,10 +351,18 @@ struct LycArgs {
 	rest []str
 }
 
+// Whether this compiler is itself a program for ARM64, and so runs on such a processor: the ELF
+// header says so.
+fn lyc_on_arm() bool {
+	if os_name() != "linux" { return false }
+	head := read_file(exe_path()) or ""
+	return len(head) > 20 && head[18] == 183
+}
+
 // Options stand right after the command: after the file, a word belongs to the program run.
 fn lyc_args() LycArgs {
 	all := args()
-	o := LycArgs{linux: os_name() == "linux"}
+	o := LycArgs{linux: os_name() == "linux", arm: lyc_on_arm()}
 	// `--json` may stand before or after the command, and before `--target`.
 	k := 1
 	if len(all) > 0 && all[0] == "--json" { k += 1 }

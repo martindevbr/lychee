@@ -1,6 +1,6 @@
 """Random loops over lists, built with and without the passes that remove work from them.
 
-    python tests/tools/fuzz_loops.py [--seed N] [--cases N] [--check | --wasm | --chip]
+    python tests/tools/fuzz_loops.py [--seed N] [--cases N] [--check | --wasm | --chip | --arm]
 
 Every case is a function with nested loops that read and write lists of int, byte and lists,
 grow them, replace them, go through structs, and sometimes index outside. Each batch is one
@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 
+import arm
 import chip
 import wasm
 
@@ -262,6 +263,7 @@ def main():
     ap.add_argument("--cases", type=int, default=400)
     ap.add_argument("--wasm", action="store_true", help="native against WebAssembly in node")
     ap.add_argument("--chip", action="store_true", help="native against the ESP32-C3 in the simulator")
+    ap.add_argument("--arm", action="store_true", help="native against Linux on ARM64, on the processor or in the simulator")
     ap.add_argument("--check", action="store_true", help="every pass, native against the checking interpreter, which "
                     "stops at a read outside an object even when its value is not used")
     a = ap.parse_args()
@@ -275,10 +277,17 @@ def main():
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(program(r, n))
             exes = []
-            for tag, opt in (("full", ""), ("chip" if a.chip else "wasm" if a.wasm else "check" if a.check else "plain", PASSES)):
+            for tag, opt in (("full", ""), ("arm" if a.arm else "chip" if a.chip else "wasm" if a.wasm else "check" if a.check else "plain", PASSES)):
                 if tag == "check":
                     exes.append([LYCHEE, "run", path])
                     os.environ["LYCHEE_INTERP"] = "check"
+                    continue
+                if tag == "arm":
+                    exe = os.path.join(d, f"arm{done}")
+                    err = arm.build(path, exe, "linux-arm64")
+                    if err:
+                        sys.exit(err[:1500])
+                    exes.append([*arm.simulator(), exe])
                     continue
                 if tag == "chip":
                     exes.append([wasm.lyc(), "run", "--target", "esp32c3", path])
@@ -318,10 +327,10 @@ def main():
                         keep = os.path.join(ROOT, "target", "fuzz_loops_fail.lych")
                         with open(path, encoding="utf-8") as i, open(keep, "w", encoding="utf-8", newline="\n") as o:
                             o.write(i.read())
-                        print(f"DIFFERENT: case {k}, n = {size}, program in {keep}\n  {'native' if a.wasm or a.chip else 'all passes'}: {got[0]}\n  {'chip' if a.chip else 'wasm' if a.wasm else 'checking' if a.check else 'without'}: {got[1]}")
+                        print(f"DIFFERENT: case {k}, n = {size}, program in {keep}\n  {'native' if a.wasm or a.chip or a.arm else 'all passes'}: {got[0]}\n  {'arm64' if a.arm else 'chip' if a.chip else 'wasm' if a.wasm else 'checking' if a.check else 'without'}: {got[1]}")
                         sys.exit(1)
             done += n
-    print(f"{done} functions, 4 sizes each: the same {'native and as WebAssembly' if a.wasm else 'native and on the chip' if a.chip else 'native and under the checking mode' if a.check else 'with and without the passes'}; {stopped} runs stopped with an error, {skipped} left out for time")
+    print(f"{done} functions, 4 sizes each: the same {'native and as WebAssembly' if a.wasm else 'native and on ARM64' if a.arm else 'native and on the chip' if a.chip else 'native and under the checking mode' if a.check else 'with and without the passes'}; {stopped} runs stopped with an error, {skipped} left out for time")
 
 
 main()

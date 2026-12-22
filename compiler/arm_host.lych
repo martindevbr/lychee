@@ -342,6 +342,11 @@ fn _call(s AxSim, t AxThread, same map[int]int) int {
 	if n == 220 { return _clone(s, t, a) }
 	if n == 93 {
 		_end(s, t)
+		// The last thread ends the program.
+		if _running(s) == 0 {
+			s.stopped = true
+			s.code_ = a[0] & 255
+		}
 		return 0
 	}
 	if n == 94 {
@@ -495,6 +500,14 @@ fn _report(s AxSim, t AxThread, what str) {
 	s.code_ = 3
 }
 
+// Adds a line to /tmp/arm-trace.txt, where the programs that this one starts write too.
+fn _trace(line str) {
+	name := bytes("/tmp/arm-trace.txt\0")
+	fd := host_call(2, [0, 1089, 420, 0, 0, 0], name, 1)
+	host_call(1, [fd, 0, len(line), 0, 0, 0], bytes(line), 2)
+	host_call(3, [fd, 0, 0, 0, 0, 0], [], 0)
+}
+
 // Runs until the program ends, and gives its exit code.
 fn ax_go(s AxSim) int {
 	same := make(map[int]int)
@@ -530,6 +543,7 @@ fn ax_go(s AxSim) int {
 				if s.weak { ax_drain(s, t) }
 				before := t.x[0]
 				r := _call(s, t, same)
+				if s.host.trace && (r != _AGAIN || t.since == 0) { _trace("[${host_call(39, [0, 0, 0, 0, 0, 0], [], 0)} ${t.id}] ${t.x[8]}(${join(map(t.x[..6], v => str(v)), ", ")}) = ${r}\n") }
 				if r == _AGAIN {
 					if t.since == 0 { t.since = max(_now(), 1) }
 					t.waits = AW_AGAIN

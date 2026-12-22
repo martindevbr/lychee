@@ -3,7 +3,8 @@
 // For tests, where there is no ARM64: tests/tools/arm.py builds it and uses it. It is no part of
 // `lychee`. LYCHEE_SIM, words with spaces between them: `weak` makes the memory as unordered as
 // the processor may (arm_sim.lych), a number is the most instructions to run, `report` prints
-// how many were run, seed=N another order of the threads.
+// how many were run, `trace` adds
+// every system call to /tmp/arm-trace.txt, seed=N another order of the threads.
 
 import "std/fs"
 import "std/host"
@@ -40,6 +41,7 @@ fn main() {
 	for w in split(env("LYCHEE_SIM") or "", " ") {
 		if w == "weak" { s.weak = true }
 		if w == "report" { report = true }
+		if w == "trace" { s.host.trace = true }
 		if starts_with(w, "seed=") { s.rnd = parse_int(w[5..]) or 1 }
 		s.host.limit = parse_int(w) or s.host.limit
 	}
