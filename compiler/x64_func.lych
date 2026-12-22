@@ -286,10 +286,13 @@ fn xe_stub(e XmEmit, s XmStub) {
 		regs := ra_caller_order()
 		for r in regs { xm_push(a, r) }
 		xm_alu_i(a, 5, RA_RSP, 8)
-		xe_call(e, e.g.p.cx.index["__cpu"])
+		xe_call(e, e.g.p.cx.index["__cpu_crypto"])
 		xe_site(e, 0, len(regs) + 1)
 		xm_alu_i(a, 0, RA_RSP, 8)
+		// or rax, 16: known, as in __cpu
+		xm_alu_i(a, 1, RA_RAX, 16)
 		xm_mov(a, XM_S1, RA_RAX)
+		xm_data_ref(a, xm_rip(a, 0x89, XM_S1), XM_ZEROS + 8 * e.g.cpu_bits)
 		reverse(regs)
 		for r in regs { xm_pop(a, r) }
 		xm_jmp(a, s.back)

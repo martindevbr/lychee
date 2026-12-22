@@ -21,7 +21,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_sys | 80 | Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64 |
 | arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
 | ast | 280 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
-| back | 180 | From the lowered program to the homes of its registers: what comes before machine code |
+| back | 190 | From the lowered program to the homes of its registers: what comes before machine code |
 | back_parts | 500 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back_texts | 190 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
 | borrow | 430 | Which references need no count of their own |
@@ -61,7 +61,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp_state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir | 400 | The intermediate form between the typed tree and machine code |
-| ir_tests | 360 | Tests of the back end written in Lychee, from the lowering to the executable files |
+| ir_tests | 380 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 510 | Source text to tokens |
 | load | 560 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
@@ -160,13 +160,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm_tests | 370 | Tests of the WebAssembly back end |
 | wasm_waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
 | x64 | 480 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
-| x64_arith | 340 | Machine code of arithmetic: checked, integer, division, floats |
+| x64_arith | 360 | Machine code of arithmetic: checked, integer, division, floats |
 | x64_asm | 410 | Encoding of x86-64 instructions, labels and jumps |
-| x64_func | 400 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
+| x64_func | 410 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64_inst | 390 | Instructions of the intermediate form to machine code |
 | x64_operands | 440 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
 | x64_trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
-| x64_vec | 390 | Programs for vectors (opt_vec_ops.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
+| x64_vec | 380 | Programs for vectors (opt_vec_ops.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | xt | 300 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
 | xt_decode | 290 | Decodes instructions of Xtensa LX7, for the simulator |
 | xt_emit | 530 | Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size |

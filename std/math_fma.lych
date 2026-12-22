@@ -28,8 +28,6 @@ fn __fma_top(n int) int {
 // The compiler for x86-64 puts one instruction in the place of calls to this function, and
 // calls it where the processor has none (IB_FMA in compiler/x64_arith.lych).
 fn __fma_soft(a float, b float, c float) float {
-	// That code looks at the global that __cpu sets.
-	__cpu()
 	if a == 0.0 || b == 0.0 || a - a != 0.0 || b - b != 0.0 { return a * b + c }
 	if c == 0.0 { return a * b }
 	if c - c != 0.0 { return c }
