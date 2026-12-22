@@ -24,8 +24,10 @@ Afterwards:
 import argparse
 import os
 import re
+import shutil
 import subprocess
 import sys
+import tempfile
 from collections import Counter, OrderedDict
 from pathlib import Path
 
@@ -683,10 +685,19 @@ def join(root, split, accept):
         r = git("merge", "--no-edit", before, ok=False)
         if r.returncode != 0:
             sys.exit("solve these conflicts, commit, and run this again:\n" + r.stdout)
-    # The tools of the split itself, then its own table on the files of the branch.
-    r = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--root", str(root)] + (["--accept-neighbours"] if accept else []))
+    # The table of today, and the list of files written as the split wrote it: what differs
+    # from the split is then only the work of the branch.
+    with tempfile.TemporaryDirectory() as tmp:
+        here = Path(__file__).resolve()
+        for name in [here.name, "restructure_rules.py"]:
+            shutil.copyfile(here.parent / name, Path(tmp) / name)
+        (Path(tmp) / "repo_map.py").write_text(git("show", split + ":tools/repo_map.py").stdout, encoding="utf-8")
+        r = subprocess.run([sys.executable, str(Path(tmp) / here.name), "--root", str(root)] + (["--accept-neighbours"] if accept else []))
     if r.returncode != 0:
         sys.exit("nothing was committed: add the new declarations to tools/restructure_rules.py, commit, and run this again")
+    if git("diff", "--quiet", before, "HEAD", "--", "docs/ARCHITECTURE.md", ok=False).returncode == 0:
+        # Only lengths of files would differ, and repo_map.py writes them again.
+        git("checkout", split, "--", "docs/ARCHITECTURE.md")
     git("add", "-A")
     tree = git("write-tree").stdout.strip()
     commit = git("commit-tree", tree, "-p", "HEAD", "-p", split, "-m", "Merge the split of the long files").stdout.strip()
