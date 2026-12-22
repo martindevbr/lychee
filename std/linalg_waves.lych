@@ -1,0 +1,112 @@
+// Part of std/linalg: many rotations of the rows of a matrix, saved and then done together. The
+// methods for eigenvalues and singular values make them in waves that run along the matrix.
+//
+// The rows are kept in strips of 16 columns, one after the other, so that a strip with all its
+// rows fits the caches while the waves go over it.
+
+//
+// A rotation costs two multiplications and two sums per pair of numbers. With a factor kept for
+// each row one of the two multiplications goes: for the rows f x and g y,
+//	c f x - s g y = (c f) (x - (s g / c f) y)     s f x + c g y = (c g) (y + (s f / c g) x)
+// Each result is rounded once, however small c is. The factors are multiplied into the rows
+// before they get too small.
+
+struct __LaWaves {
+	rows int
+	cols int
+	data []float
+	factor []float // one for each row
+	ab []float // the numbers of each rotation: s g / c f, s f / c g
+	used int // how many there are
+	at int // the row where the current wave is
+	way int // 1 when it goes down, -1 when it goes up
+	first []int // the row where each wave starts
+	count []int
+	step []int
+}
+
+// The rows of m, or nothing at all when they are not wanted.
+fn __la_waves(m Mat, wanted bool) __LaWaves {
+	z := __LaWaves{rows: m.rows, cols: 0}
+	if !wanted { return z }
+	z.cols = m.cols
+	strips := (m.cols + 15) / 16
+	z.data = make([]float, strips * m.rows * 16)
+	z.factor = make([]float, m.rows, 1)
+	z.ab = make([]float, 2 * min(16384, m.rows * m.rows + 16))
+	from := __la_p(m.data)
+	to := __la_p(z.data)
+	for s in 0..strips {
+		wide := min(16, m.cols - s * 16) * 8
+		for i in 0..m.rows { __copy(to + (s * m.rows + i) * 128, from + (i * m.cols + s * 16) * 8, wide) }
+	}
+	return z
+}
+
+// Starts a wave of rotations at a row, down (1) or up (-1).
+fn __la_wave(z __LaWaves, first int, step int) {
+	if z.cols == 0 { return }
+	z.at = first
+	z.way = step
+	append(z.first, first)
+	append(z.count, 0)
+	append(z.step, step)
+}
+
+// The next rotation of the wave: x becomes c x - s y and y becomes s x + c y, for the row x
+// where the wave is and the next one y, where it goes on.
+fn __la_push(z __LaWaves, c float, s float) {
+	if z.cols == 0 { return }
+	if abs(c) < 1e-20 { c = 1e-20 }
+	next := z.at + z.way
+	f := z.factor[z.at]
+	g := z.factor[next]
+	if 2 * z.used == len(z.ab) || min(abs(f), abs(g)) < 1e-120 {
+		__la_flush(z)
+		__la_wave(z, z.at, z.way)
+		f = 1.0
+		g = 1.0
+	}
+	t := s / c
+	r := g / f
+	z.ab[2 * z.used] = t * r
+	z.ab[2 * z.used + 1] = t / r
+	z.factor[z.at] = f * c
+	z.factor[next] = g * c
+	z.used += 1
+	z.count[len(z.count) - 1] += 1
+	z.at = next
+}
+
+fn __la_flush(z __LaWaves) {
+	p := __la_p(z.data)
+	for s in 0..(z.cols + 15) / 16 {
+		ab := __la_p(z.ab)
+		strip := p + s * z.rows * 128
+		for w, first in z.first {
+			__la_rots(strip + first * 128, z.step[w] * 128, ab, z.count[w])
+			ab += z.count[w] * 16
+		}
+		for i, f in z.factor {
+			for j in 0..16 { __la_s(strip + (i * 16 + j) * 8, __la_g(strip + (i * 16 + j) * 8) * f) }
+		}
+	}
+	z.factor = make([]float, z.rows, 1)
+	z.used = 0
+	z.first = make([]int, 0)
+	z.count = make([]int, 0)
+	z.step = make([]int, 0)
+}
+
+// The matrix whose column i is row order[i], times sign[order[i]].
+fn __la_columns(z __LaWaves, order []int, sign []float) Mat {
+	__la_flush(z)
+	out := zeros(z.cols, len(order))
+	n := len(order)
+	for s in 0..(z.cols + 15) / 16 {
+		for j in s * 16..min(s * 16 + 16, z.cols) {
+			for i, o in order { out.data[j * n + i] = z.data[(s * z.rows + o) * 16 + j % 16] * sign[o] }
+		}
+	}
+	return out
+}

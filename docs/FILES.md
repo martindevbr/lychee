@@ -28,7 +28,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_types | 510 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check_values | 400 | Typed nodes, and conversions between types |
 | cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
-| crypto_code | 540 | Written by tools/gen_stubs.py; do not edit |
+| crypto_code | 550 | Written by tools/gen_stubs.py; do not edit |
 | doc | 170 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
 | fixes | 270 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
@@ -216,11 +216,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | json_typed | 520 | Part of std/json: json_decode, json_encode and form_decode for any type |
 | linalg | 250 | Vectors and matrices of floats |
 | linalg_eig | 320 | Part of std/linalg: eigenvalues and eigenvectors of any square matrix |
-| linalg_eigen | 200 | Part of std/linalg: eigenvalues and singular values |
+| linalg_eigen | 140 | Part of std/linalg: eigenvalues of symmetric matrices |
 | linalg_house | 100 | Part of std/linalg: reflections of Householder, one at a time and many at once |
-| linalg_loops | 270 | Part of std/linalg: the loops everything else is made of, on addresses |
+| linalg_loops | 340 | Part of std/linalg: the loops everything else is made of, on addresses |
+| linalg_qr | 70 | Part of std/linalg: QR factors and least squares |
 | linalg_schur | 490 | Part of std/linalg: the real Schur form of a square matrix, a = z t z^T with z orthogonal and t upper triangular but for 2x2 blocks on its diagonal, one for ... |
-| linalg_solve | 410 | Part of std/linalg: linear systems, LU, Cholesky, QR and least squares |
+| linalg_solve | 380 | Part of std/linalg: linear systems, LU and Cholesky |
+| linalg_svd | 380 | Part of std/linalg: singular values, and what is read from them |
+| linalg_waves | 110 | Part of std/linalg: many rotations of the rows of a matrix, saved and then done together |
 | math | 510 | Floating point math in pure Lychee |
 | math_int | 150 | Part of std/math: functions over ints |
 | math_trig | 440 | Part of std/math: trigonometric and hyperbolic functions |
@@ -228,7 +231,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | net_bytes | 70 | Part of std/net: whole numbers of 2, 4 and 8 bytes inside binary data |
 | net_conn | 300 | Part of std/net: a connection from the inside, with or without TLS, and how long it may take |
 | net_udp | 90 | Part of std/net: datagrams over UDP |
-| os_chip | 250 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
+| os_chip | 260 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
 | os_chip_c3 | 90 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 310 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
 | os_chip_heap | 240 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
@@ -237,11 +240,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_s3 | 140 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 80 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 190 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
-| os_linux | 370 | Operating system layer for Linux x86-64 |
+| os_linux | 380 | Operating system layer for Linux x86-64 |
 | os_linux_files | 320 | Operating system layer for Linux: files |
 | os_linux_net | 550 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_run | 310 | Operating system layer for Linux: running other programs |
-| os_wasm | 420 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_wasm | 430 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 410 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 400 | Operating system layer for Windows |

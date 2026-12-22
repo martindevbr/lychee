@@ -1,4 +1,4 @@
-// Part of std/linalg: linear systems, LU, Cholesky, QR and least squares.
+// Part of std/linalg: linear systems, LU and Cholesky.
 
 // ---- linear systems
 
@@ -17,24 +17,29 @@ fn __la_lu_rec(f __LuFac, j0 int, nc int) {
 	n := f.n
 	d := __la_p(f.d)
 	ld := n * 8
-	if nc > 12 {
+	if nc > 16 {
 		h := nc / 2
 		__la_lu_rec(f, j0, h)
 		j1 := j0 + h
 		a11 := d + j0 * ld + j0 * 8
 		a12 := a11 + h * 8
 		a21 := a11 + h * ld
-		__la_trsm(true, h, nc - h, a11, ld, a12, ld)
+		__la_trsm(__LA_LOWER, h, nc - h, a11, ld, a12, ld)
 		__la_mm(true, n - j1, nc - h, h, a21, ld, a12, ld, a21 + h * 8, ld)
 		__la_lu_rec(f, j1, nc - h)
 		return
 	}
-	end := j0 + nc
-	for j in j0..end {
+	// The columns as rows of t, where neighbors in memory are what the loops go along.
+	m := n - j0
+	t := make([]float, nc * m)
+	tp := __la_p(t)
+	__la_flip(m, nc, d + (j0 * n + j0) * 8, ld, tp, m * 8)
+	for j in 0..nc {
+		col := tp + j * m * 8
 		best := j
-		big := __ld(d + j * ld + j * 8) & __LA_ABS
-		for i in j + 1..n {
-			v := __ld(d + i * ld + j * 8) & __LA_ABS
+		big := 0
+		for i in j..m {
+			v := __ld(col + i * 8) & __LA_ABS
 			if v > big {
 				big = v
 				best = i
@@ -42,25 +47,23 @@ fn __la_lu_rec(f __LuFac, j0 int, nc int) {
 		}
 		if big == 0 { continue }
 		if best != j {
-			x := d + j * ld
-			y := d + best * ld
+			x := d + (j0 + j) * ld
+			y := d + (j0 + best) * ld
 			for q in 0..n {
-				t := __ld(x + q * 8)
+				v := __ld(x + q * 8)
 				__st(x + q * 8, __ld(y + q * 8))
-				__st(y + q * 8, t)
+				__st(y + q * 8, v)
 			}
-			swap(f.perm, j, best)
+			for c in 0..nc { swap(t, c * m + j, c * m + best) }
+			swap(f.perm, j0 + j, j0 + best)
 			f.sign = -f.sign
 		}
-		top := d + j * ld
-		pivot := __as_float(__ld(top + j * 8))
-		for i in j + 1..n {
-			r := d + i * ld
-			q := __as_float(__ld(r + j * 8)) / pivot
-			__st(r + j * 8, __float_bits(q))
-			for c in j + 1..end { __st(r + c * 8, __float_bits(__as_float(__ld(r + c * 8)) - q * __as_float(__ld(top + c * 8)))) }
-		}
+		pivot := t[j * m + j]
+		for i in j + 1..m { t[j * m + i] /= pivot }
+		o := (j + 1) * 8
+		for c in j + 1..nc { __la_axpy(tp + c * m * 8 + o, col + o, m - j - 1, -t[c * m + j]) }
 	}
+	__la_flip(nc, m, tp, m * 8, d + (j0 * n + j0) * 8, ld)
 }
 
 fn __la_no_factors(n int, d []float) __LuFac {
@@ -249,8 +252,8 @@ fn __la_solve_mat(a Mat, b Mat, who str) !Mat {
 	bp := __la_p(b.data)
 	xp := __la_p(x.data)
 	for i, p in f.perm { __copy(xp + i * w, bp + p * w, w) }
-	__la_trsm(true, f.n, b.cols, d, f.n * 8, xp, w)
-	__la_trsm(false, f.n, b.cols, d, f.n * 8, xp, w)
+	__la_trsm(__LA_LOWER, f.n, b.cols, d, f.n * 8, xp, w)
+	__la_trsm(__LA_UPPER, f.n, b.cols, d, f.n * 8, xp, w)
 	return x
 }
 
@@ -303,13 +306,23 @@ fn __la_symmetric(a Mat, who str) ! {
 	if a.rows != a.cols { fail "${who}: a is ${__la_size(a)}; it must be square and symmetric" }
 	__la_finite(a.data, who)?
 	n := a.rows
+	ap := __la_p(a.data)
 	tol := 1e-10 * __la_max(a.data)
-	for i in 0..n {
-		for j in 0..i {
-			x := a.data[i * n + j]
-			y := a.data[j * n + i]
-			if abs(x - y) > tol { fail "${who}: a is not symmetric: (${i}, ${j}) is ${x} and (${j}, ${i}) is ${y}" }
+	// Squares of 16x16, as in __la_flip.
+	i0 := 0
+	while i0 < n {
+		j0 := 0
+		while j0 <= i0 {
+			for i in i0..min(i0 + 16, n) {
+				for j in j0..min(j0 + 16, i) {
+					x := __la_g(ap + (i * n + j) * 8)
+					y := __la_g(ap + (j * n + i) * 8)
+					if abs(x - y) > tol { fail "${who}: a is not symmetric: (${i}, ${j}) is ${x} and (${j}, ${i}) is ${y}" }
+				}
+			}
+			j0 += 16
 		}
+		i0 += 16
 	}
 }
 
@@ -319,95 +332,52 @@ fn __la_symmetric(a Mat, who str) ! {
 fn cholesky(a Mat) !Mat {
 	__la_symmetric(a, "cholesky")?
 	n := a.rows
-	l := zeros(n, n)
-	lp := __la_p(l.data)
-	for i in 0..n {
-		li := lp + i * n * 8
-		for j in 0..i {
-			s := a.data[i * n + j] - __la_dot(li, lp + j * n * 8, j)
-			l.data[i * n + j] = s / l.data[j * n + j]
-		}
-		d := a.data[i * n + i] - __la_dot(li, li, i)
-		if !(d > 0.0) { fail "cholesky: the matrix is not positive definite (at row ${i}); use solve for a system with it, or eigh to see its eigenvalues" }
-		l.data[i * n + i] = sqrt(d)
-	}
+	l := Mat{rows: n, cols: n, data: a.data[..]}
+	bad := __la_chol(__la_p(l.data), n * 8, n)
+	if bad >= 0 { fail "cholesky: the matrix is not positive definite (at row ${bad}); use solve for a system with it, or eigh to see its eigenvalues" }
+	for i in 0..n { __fill(__la_p(l.data) + (i * n + i + 1) * 8, (n - i - 1) * 8, 0) }
 	return l
 }
 
-// ---- orthogonal factors
-
-// Turns the rows of w (the columns of the matrix to factor) into r and the reflections of
-// Householder: r goes on and before the diagonal of each row, the reflection after it, with
-// a first element of 1 that is not stored.
-fn __la_reflect(w Mat) []float {
-	m := w.cols
-	tau := make([]float, min(w.rows, m))
-	wp := __la_p(w.data)
-	for k in 0..len(tau) {
-		at := k * m + k
-		alpha := w.data[at]
-		tail := norm(w.data[at + 1..(k + 1) * m])
-		if tail == 0.0 { continue }
-		beta := norm([alpha, tail])
-		if alpha > 0.0 { beta = -beta }
-		tau[k] = (beta - alpha) / beta
-		for i in at + 1..(k + 1) * m { w.data[i] = w.data[i] / (alpha - beta) }
-		w.data[at] = 1.0
-		for j in k + 1..w.rows { __la_mirror(wp + at * 8, wp + (j * m + k) * 8, m - k, tau[k]) }
-		w.data[at] = beta
-	}
-	return tau
-}
-
-// a = q r: q is rows x k and r is k x cols, with k the smaller of rows and cols.
-fn qr(a Mat) Qr {
-	__la_ok(a, "qr")
-	w := transpose(a)
-	tau := __la_reflect(w)
-	m := a.rows
-	k := len(tau)
-	r := zeros(k, a.cols)
-	for i in 0..k {
-		for j in i..a.cols { r.data[i * a.cols + j] = w.data[j * m + i] }
-	}
-	// q is the product of the reflections, applied to the identity from the last to the first.
-	q := zeros(k, m)
-	wp := __la_p(w.data)
-	qp := __la_p(q.data)
-	for s in 0..k {
-		i := k - 1 - s
-		at := i * m + i
-		q.data[at] = 1.0
-		w.data[at] = 1.0
-		for j in i..k { __la_mirror(wp + at * 8, qp + (j * m + i) * 8, m - i, tau[i]) }
-	}
-	return Qr{q: transpose(q), r: r}
-}
-
-// The x that brings a x closest to b (least squares), for a with at least as many rows as
-// columns: the way to fit a line, or any formula that is linear in its coefficients.
-fn lstsq(a Mat, b []float) ![]float {
-	__la_ok(a, "lstsq")
-	m := a.rows
-	n := a.cols
-	if len(b) != m { fail "lstsq: a is ${__la_size(a)} and b has ${len(b)} numbers; it needs one per row of a" }
-	if m < n { fail "lstsq: a is ${__la_size(a)}, fewer rows (equations) than columns (unknowns), so many x fit; add rows or remove columns" }
-	__la_finite(a.data, "lstsq")?
-	w := transpose(a)
-	tau := __la_reflect(w)
-	y := b[..]
-	yp := __la_p(y)
-	wp := __la_p(w.data)
-	r := zeros(n, n)
-	for i in 0..n {
-		for j in i..n { r.data[i * n + j] = w.data[j * m + i] }
+// Factors the n rows at a, of which only the part on and above the diagonal is read, and leaves
+// l below it; the result is the row where a root of a number not above 0 is needed, or -1.
+// Halves, as in __la_lu_rec, with l also kept transposed above the diagonal.
+fn __la_chol(a int, la int, n int) int {
+	if n > 24 {
+		h := n / 2
+		up := a + h * 8
+		low := a + h * la
+		bad := __la_chol(a, la, h)
+		if bad >= 0 { return bad }
+		__la_trsm(__LA_LOWER_DIAG, h, n - h, a, la, up, la)
+		__la_flip(h, n - h, up, la, low, la)
+		__la_mm_upper(n - h, h, low, la, up, la, low + h * 8, la)
+		bad = __la_chol(low + h * 8, la, n - h)
+		if bad >= 0 { return bad + h }
+		return -1
 	}
 	for i in 0..n {
-		w.data[i * m + i] = 1.0
-		__la_mirror(wp + (i * m + i) * 8, yp + i * 8, m - i, tau[i])
+		li := a + i * la
+		for j in 0..i {
+			lj := a + j * la
+			__la_s(li + j * 8, (__la_g(lj + i * 8) - __la_dot(li, lj, j)) / __la_g(lj + j * 8))
+		}
+		d := __la_g(li + i * 8) - __la_dot(li, li, i)
+		if !(d > 0.0) { return i }
+		__la_s(li + i * 8, sqrt(d))
 	}
-	if __la_rcond(r, __la_no_factors(n, r.data), false) < 2.0 * __LA_EPS * sqrt(float(m)) { fail "lstsq: the columns of a depend on each other, so many x fit equally well; remove a column that is a combination of the others" }
-	x := y[..n]
-	__la_tri(false, n, __la_p(r.data), x)
-	return x
+	return -1
+}
+
+// C -= A B for a product that is symmetric: only the part of C on and above the diagonal, and
+// some more, is right afterwards.
+fn __la_mm_upper(n int, k int, a int, la int, b int, lb int, c int, lc int) {
+	if n <= 48 {
+		__la_mm(true, n, n, k, a, la, b, lb, c, lc)
+		return
+	}
+	h := n / 24 * 12
+	__la_mm_upper(h, k, a, la, b, lb, c, lc)
+	__la_mm(true, h, n - h, k, a, la, b + h * 8, lb, c + h * 8, lc)
+	__la_mm_upper(n - h, k, a + h * la, la, b + h * 8, lb, c + h * lc + h * 8, lc)
 }

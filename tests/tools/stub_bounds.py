@@ -132,6 +132,10 @@ def main(name):
                 run(buf(0, 8 * n, ones), buf(1, 8 * n, ones), n, 1 << 62)
             elif name == "rot":
                 run(buf(0, 8 * n, ones), buf(1, 8 * n, ones), n, buf(2, 16, ones))
+            elif name == "rots":
+                for stride in (128, 160, -128):
+                    size = 128 + abs(stride) * n
+                    run(buf(0, size, ones) + (size - 128 if stride < 0 else 0), stride % (1 << 64), buf(1, 16 * n, ones), n)
             elif name == "gemm":
                 for panels, blocks in ((1, 1), (3, 2)):
                     run(words(0, [n, buf(1, 32 * n * blocks, ones), 8 * n, buf(2, 96 * n * panels, ones), 96 * n, 96, buf(3, 384 * panels * blocks, ones), 96 * panels, panels, blocks, 0]))
@@ -139,7 +143,7 @@ def main(name):
     print("%-9s %d cases" % (name, cases))
 
 
-NEEDS = {"aes_ctr": "aes", "gcm_key": "pclmulqdq", "gcm_wide": "vaes", "poly1305_wide": "avx2", "chacha20_poly1305": "avx2", "ghash": "pclmulqdq", "sha256": "sha_ni", "chacha20": "avx2", "gemm": "fma", "dot": "fma", "axpy": "fma", "rot": "fma"}
+NEEDS = {"aes_ctr": "aes", "gcm_key": "pclmulqdq", "gcm_wide": "vaes", "poly1305_wide": "avx2", "chacha20_poly1305": "avx2", "ghash": "pclmulqdq", "sha256": "sha_ni", "chacha20": "avx2", "gemm": "fma", "dot": "fma", "axpy": "fma", "rot": "fma", "rots": "fma"}
 
 
 def able(name):
@@ -149,7 +153,7 @@ def able(name):
     return NEEDS[name] in flags
 
 
-NAMES = ["aes_ctr", "gcm_key", "gcm_wide", "poly1305_wide", "chacha20_poly1305", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "mont_mul", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot"]
+NAMES = ["aes_ctr", "gcm_key", "gcm_wide", "poly1305_wide", "chacha20_poly1305", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "mont_mul", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot", "rots"]
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:

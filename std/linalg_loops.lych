@@ -59,11 +59,37 @@ fn __la_rot(x int, y int, n int, c float, s float) {
 	}
 }
 
+// Steps over rows of 16 numbers, stride bytes apart (below 0 to go up): the first with the
+// second, the second with the third, and so on, count of them, with a and b of each at ab. The
+// pair becomes x - a y, y + b x.
+fn __la_rots(p int, stride int, ab int, count int) {
+	if __cpu() & 32 != 0 {
+		__rots_hw(p, stride, ab, count)
+		return
+	}
+	for k in 0..count {
+		a := __la_g(ab + k * 16)
+		b := __la_g(ab + k * 16 + 8)
+		q := p + k * stride
+		for j in 0..16 {
+			x := __la_g(q + j * 8)
+			y := __la_g(q + stride + j * 8)
+			__la_s(q + j * 8, x - a * y)
+			__la_s(q + stride + j * 8, y + b * x)
+		}
+	}
+}
+
 // Machine code (tools/gen_stubs.py) takes the place of these.
 fn __dot_hw(x int, y int, n int) float { return 0.0 }
 fn __axpy_hw(y int, x int, n int, s float) { }
 fn __rot_hw(x int, y int, n int, cs int) { }
+fn __rots_hw(p int, stride int, ab int, count int) { }
 fn __gemm_hw(args int) { }
+
+// Products of at least this many multiplications go to several threads: below it, starting
+// them (up to 1 ms on Windows) takes as long as they save.
+const __LA_SHARE = 50000000
 
 // C += A B, or C -= A B when neg is true, for A of m rows and k columns and B of k rows and n
 // columns. la, lb and lc are the bytes from one row to the next. C overlaps neither A nor B.
@@ -77,6 +103,49 @@ fn __la_mm(neg bool, m int, n int, k int, a int, la int, b int, lb int, c int, l
 		__la_mm_plain(neg, m, n, k, a, la, b, lb, c, lc)
 		return
 	}
+	if m * k * n >= __LA_SHARE {
+		__la_mm_shared(neg, m, n, k, a, la, b, lb, c, lc)
+		return
+	}
+	__la_mm_one(neg, m, n, k, a, la, b, lb, c, lc)
+}
+
+// The product cut into strips of columns, or of rows, one for each thread. Threads share
+// nothing, but these get addresses: they read A and B and write their part of C where they are,
+// while this thread, which owns them, works on its own part and then waits. Every number of C
+// comes from the same operations in the same order as on one thread.
+fn __la_mm_shared(neg bool, m int, n int, k int, a int, la int, b int, lb int, c int, lc int) {
+	parts := min(cpus(), max(m, n) / 48)
+	if parts > 1 { parts = min(parts, m * k * n / (__LA_SHARE / 4)) }
+	by_columns := n >= m
+	long := m
+	unit := 4
+	if by_columns {
+		long = n
+		unit = 12
+	}
+	sign := 0
+	if neg { sign = 1 }
+	jobs := make([]int, 0)
+	args := make([]int, parts * 10)
+	for i in 0..parts {
+		from := long * i / parts / unit * unit
+		to := long * (i + 1) / parts / unit * unit
+		if i == parts - 1 { to = long }
+		if to <= from { continue }
+		job := [sign, to - from, n, k, a + from * la, la, b, lb, c + from * lc, lc]
+		if by_columns { job = [sign, m, to - from, k, a, la, b + from * 8, lb, c + from * 8, lc] }
+		for q, v in job { args[i * 10 + q] = v }
+		append(jobs, __buf(__addr(args)) + i * 80)
+	}
+	__os_share(__la_mm_part, jobs)
+}
+
+fn __la_mm_part(p int) {
+	__la_mm_one(__ld(p) == 1, __ld(p + 8), __ld(p + 16), __ld(p + 24), __ld(p + 32), __ld(p + 40), __ld(p + 48), __ld(p + 56), __ld(p + 64), __ld(p + 72))
+}
+
+fn __la_mm_one(neg bool, m int, n int, k int, a int, la int, b int, lb int, c int, lc int) {
 	sign := 0.0
 	if neg { sign = -0.0 }
 	kc := min(k, 256)
@@ -235,34 +304,42 @@ fn __la_mm_plain(neg bool, m int, n int, k int, a int, la int, b int, lb int, c 
 	}
 }
 
-// B becomes the X with T X = B, for the triangle in t: the lower one with ones on the
-// diagonal, or the upper one. Halving the triangle leaves the work to __la_mm.
-fn __la_trsm(lower bool, n int, nb int, t int, lt int, b int, lb int) {
+// The triangles of __la_trsm: the lower one with ones on the diagonal, the upper one, and the
+// lower one with the diagonal that is there.
+const __LA_LOWER = 0
+const __LA_UPPER = 1
+const __LA_LOWER_DIAG = 2
+
+// B becomes the X with T X = B, for the triangle of n rows in t and nb columns of B. Halving the
+// triangle leaves the work to __la_mm.
+fn __la_trsm(kind int, n int, nb int, t int, lt int, b int, lb int) {
 	if n > 24 {
 		h := n / 2
 		low := b + h * lb
 		t22 := t + h * lt + h * 8
-		if lower {
-			__la_trsm(lower, h, nb, t, lt, b, lb)
-			__la_mm(true, n - h, nb, h, t + h * lt, lt, b, lb, low, lb)
-			__la_trsm(lower, n - h, nb, t22, lt, low, lb)
-		} else {
-			__la_trsm(lower, n - h, nb, t22, lt, low, lb)
+		if kind == __LA_UPPER {
+			__la_trsm(kind, n - h, nb, t22, lt, low, lb)
 			__la_mm(true, h, nb, n - h, t + h * 8, lt, low, lb, b, lb)
-			__la_trsm(lower, h, nb, t, lt, b, lb)
+			__la_trsm(kind, h, nb, t, lt, b, lb)
+		} else {
+			__la_trsm(kind, h, nb, t, lt, b, lb)
+			__la_mm(true, n - h, nb, h, t + h * lt, lt, b, lb, low, lb)
+			__la_trsm(kind, n - h, nb, t22, lt, low, lb)
 		}
 		return
 	}
 	for r in 0..n {
 		i := r
-		if !lower { i = n - 1 - r }
+		if kind == __LA_UPPER { i = n - 1 - r }
 		bi := b + i * lb
-		if lower {
-			for p in 0..i { __la_axpy(bi, b + p * lb, nb, -__as_float(__ld(t + i * lt + p * 8))) }
+		if kind == __LA_UPPER {
+			for p in i + 1..n { __la_axpy(bi, b + p * lb, nb, -__la_g(t + i * lt + p * 8)) }
 		} else {
-			for p in i + 1..n { __la_axpy(bi, b + p * lb, nb, -__as_float(__ld(t + i * lt + p * 8))) }
-			d := __as_float(__ld(t + i * lt + i * 8))
-			for j in 0..nb { __st(bi + j * 8, __float_bits(__as_float(__ld(bi + j * 8)) / d)) }
+			for p in 0..i { __la_axpy(bi, b + p * lb, nb, -__la_g(t + i * lt + p * 8)) }
+		}
+		if kind != __LA_LOWER {
+			d := __la_g(t + i * lt + i * 8)
+			for j in 0..nb { __la_s(bi + j * 8, __la_g(bi + j * 8) / d) }
 		}
 	}
 }

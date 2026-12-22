@@ -419,3 +419,8 @@ fn __os_conns() int { return 0 }
 fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
 	return -38
 }
+
+// Runs f on each of the jobs. Where there are threads, os_linux and os_windows give them one each.
+fn __os_share(f fn(int), jobs []int) {
+	for j in jobs { f(j) }
+}

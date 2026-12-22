@@ -1498,6 +1498,24 @@ routine("rot", "(x, y, n, cs): the pair x[i], y[i] becomes c x - s y, s x + c y,
 4:  vzeroupper
     ret
 """)
+routine("rots", """(p, stride, ab, count): rotations of neighbors in a column of blocks of 16 doubles, stride
+/// bytes apart: block 0 with 1, then 1 with 2, and so on. The pair x, y becomes x - a y, y + b x;
+/// ab has a and b of each""", f"""
+    test r9, r9
+    jle 9f
+{nl.join(f"    vmovupd ymm{j}, [rcx + {32 * j}]" for j in range(4))}
+    .p2align 4
+1:  vbroadcastsd ymm4, qword ptr [r8]
+    vbroadcastsd ymm5, qword ptr [r8 + 8]
+{nl.join(f"    vmovupd ymm{8 + j}, [rcx + rdx + {32 * j}]{nl}    vmovapd ymm{12 + j}, ymm{j}{nl}    vmovapd ymm{j}, ymm{8 + j}{nl}    vfmadd231pd ymm{j}, ymm5, ymm{12 + j}{nl}    vfnmadd231pd ymm{12 + j}, ymm4, ymm{8 + j}{nl}    vmovupd [rcx + {32 * j}], ymm{12 + j}" for j in range(4))}
+    add rcx, rdx
+    add r8, 16
+    dec r9
+    jnz 1b
+{nl.join(f"    vmovupd [rcx + {32 * j}], ymm{j}" for j in range(4))}
+9:  vzeroupper
+    ret
+""")
 
 
 def assemblers(given):

@@ -393,3 +393,13 @@ fn __os_drop(p int, size int) bool {
 fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
 	return -38
 }
+
+// Runs f on each of the jobs, all at the same time, and waits for them. For std/linalg, whose
+// jobs are addresses of what belongs to this thread, which leaves it alone until all have ended.
+fn __os_share(f fn(int), jobs []int) {
+	threads := make([]int, 0)
+	last := len(jobs) - 1
+	for i in 0..last { append(threads, spawn(f, jobs[i])) }
+	f(jobs[last])
+	for t in threads { wait(t) }
+}
