@@ -31,6 +31,7 @@ Each case takes a valid input and changes one to eight places: bytes, bits, piec
 
 | Input | Functions | Found |
 |---|---|---|
+| Answers of language models, in pieces | std/ai | nothing |
 | JSON, typed JSON, forms, queries, cookies | std/json, std/url, std/web | nothing |
 | Packed data (gzip, zlib, deflate), whole and in pieces | std/compress | nothing |
 | Zip archives | std/zip | nothing |
@@ -163,6 +164,19 @@ The checking mode ran `tests/net.lych` and `net_check.py` whole but for its spee
 | Cut after every byte, 600 damaged conversations | an error or the right answer; no answer went to another question |
 
 The checking mode ran `tests/postgres.lych` and `pg_check.py --check` whole, with a real server.
+
+## Language models: std/ai
+
+| What | State |
+|---|---|
+| What a model asks for | a tool gets only a struct that was read from the arguments and checked; `allow` sees the arguments as written anew from that struct, so a field given twice or an unknown one hides nothing. No tool exists that the program has not listed |
+| Text that leads the model | cannot be prevented by a library. The page of the module and the example say so and keep the tools to what a stranger might do |
+| The key | in one header, of requests to the address of the program only; not in errors (also when the provider repeats it), not shown when an `Ai` is printed. It stays in memory |
+| Where requests go | redirects are not followed; plain http only to this machine; certificates always checked |
+| Answers of a hostile provider | 64 MB and 256 parts at most, counts outside of their range left out, control characters taken out of errors; a time limit for the whole, however slowly bytes come |
+| Cut after every byte, in both forms | an error, or the whole answer; no call of a cut answer runs |
+
+The parsers of pieces are the target `ai` of `fuzz_parsers.py`; the checking mode ran `tests/ai.lych` whole and `ai_check.py --check`. No real provider was asked.
 
 ## Certificates by themselves: RFC 8555
 

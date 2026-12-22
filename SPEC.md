@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (a database in one file), `jobs` (work for later), `postgres`, `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `bus` (I2C, SPI), `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (a database in one file), `jobs` (work for later), `postgres`, `ai` (language models), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `bus` (I2C, SPI), `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
 
 ## Modules in detail
 
@@ -355,6 +355,22 @@ pg_exec(db, sql, args)? int  pg_insert(db, "notes", note)? id  pg_script(db, SCH
 pg_transaction(db, () => { ...; return id })?
 pg_code(e) == PG_UNIQUE
 ```
+
+### std/ai
+
+```
+import "std/ai"
+m := ai_open(url, model, key)?  // whole address: .../chat/completions or .../messages; no defaults
+c := AiChat{system: s}  // a conversation
+ai_ask(m, c, text)?.text
+ai_ask_as[Mail](m, c, text)?  // a checked struct
+t := ai_tool("weather", "City weather", weather)  // fn weather(p Place) !str, Place a struct
+ai_run(m, c, text, AiOptions{tools: [t], allow: q => ok(q.name, q.input), text: s => print(s)})?  // each may be left out
+ai_picture(c, bytes)?
+ai_code(e) == AI_RATE_LIMIT
+```
+
+A model may be led by any text it reads: let tools do only what a stranger may.
 
 ### std/web
 
