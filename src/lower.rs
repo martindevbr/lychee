@@ -115,6 +115,28 @@ pub struct Cx<'a> {
     pub ovf: bool,
 }
 
+/// The size class of a block with `n` bytes of payload, and the size of a class: `__class`
+/// and `__class_size` of the prelude.
+pub fn block_class(n: i64) -> i64 {
+    if n <= 56 {
+        return ((n + 23) >> 4).max(2);
+    }
+    let mut c = 5;
+    while block_size(c) < n + 8 {
+        c += 1;
+    }
+    c
+}
+
+pub fn block_size(class: i64) -> i64 {
+    if class <= 4 { class << 4 } else { 64 << (class - 4) }
+}
+
+/// The header of a new object: one reference, the type id, the class.
+fn block_head(class: i64, tid: u32) -> i64 {
+    1 | (tid as i64) << 32 | class << 56
+}
+
 /// Offsets inside a list or string object: the length, the capacity, the address of the
 /// elements, and the place where the elements start when they still sit inside the object.
 pub const LIST_LEN: i32 = 0;
@@ -351,10 +373,6 @@ impl<'a, 'c> Lower<'a, 'c> {
                 (v, counted(&e.ty).is_some())
             }
         }
-    }
-
-    fn set_tid(&mut self, obj: Val, tid: u32) {
-        self.store(obj, -4, Val::I(tid as i64), Sz::D4);
     }
 
     fn where_id(&mut self, pos: Pos) -> usize {
@@ -972,12 +990,14 @@ impl<'a, 'c> Lower<'a, 'c> {
             }
             "__tid" => {
                 let a = self.expr(&args[0]);
-                self.load(a, -4, Sz::D4)
+                let v = self.load(a, -4, Sz::D4);
+                self.bin(BinOp::And, v, Val::I(0xFF_FFFF))
             }
             "__settid" => {
                 let a = self.expr(&args[0]);
                 let v = self.expr(&args[1]);
-                self.store(a, -4, v, Sz::D4);
+                // Only the ids below 4, of lists and maps, are given to an object that exists.
+                self.store(a, -4, v, Sz::B1);
                 Val::I(0)
             }
             "__fill" | "__copy" => {
@@ -1065,11 +1085,17 @@ impl<'a, 'c> Lower<'a, 'c> {
         Some(v)
     }
 
-    /// Allocates `words` zeroed words with one reference.
-    fn alloc_words(&mut self, words: i64) -> Val {
-        let idx = self.cx.index["__alloc"];
+    /// Allocates `words` zeroed words with one reference and a type id.
+    fn alloc_words(&mut self, words: i64, tid: u32) -> Val {
+        let class = block_class(words * 8);
+        let (name, args) = match class {
+            2 => ("__new32", vec![Val::I(block_head(class, tid))]),
+            3 => ("__new48", vec![Val::I(block_head(class, tid))]),
+            _ => ("__alloc_as", vec![Val::I(words * 8), Val::I(tid as i64)]),
+        };
+        let idx = self.cx.index[name];
         let d = self.tmp();
-        self.emit(Inst::Call { dst: Some(d), err: None, f: Callee::Func(idx), args: vec![Val::I(words * 8)], at: self.at });
+        self.emit(Inst::Call { dst: Some(d), err: None, f: Callee::Func(idx), args, at: self.at });
         Val::V(d)
     }
 
@@ -1192,9 +1218,7 @@ impl<'a, 'c> Lower<'a, 'c> {
             }
             EK::Closure(name, env, vals) => {
                 // The environment: the address of the code, then the captured values.
-                let p = self.alloc_words(vals.len() as i64 + 1);
-                let tid = self.cx.tids[env.as_str()];
-                self.set_tid(p, tid);
+                let p = self.alloc_words(vals.len() as i64 + 1, self.cx.tids[env.as_str()]);
                 let idx = self.cx.index[name.as_str()];
                 let code = self.tmp();
                 self.emit(Inst::FnAddr(code, idx));
@@ -1218,11 +1242,11 @@ impl<'a, 'c> Lower<'a, 'c> {
                     self.emit(Inst::Static(d, id));
                     Val::V(d)
                 } else {
-                    let p = self.alloc_words(args.len() as i64 + 1);
-                    if let Type::Struct(n) = &e.ty {
-                        let tid = self.cx.tids[n.as_str()];
-                        self.set_tid(p, tid);
-                    }
+                    let tid = match &e.ty {
+                        Type::Struct(n) => self.cx.tids[n.as_str()],
+                        _ => 0,
+                    };
+                    let p = self.alloc_words(args.len() as i64 + 1, tid);
                     self.store(p, 0, Val::I(*tag as i64), Sz::Q8);
                     let mark = self.hold(p);
                     for (i, a) in args.iter().enumerate() {
@@ -1312,9 +1336,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 self.load(v, LIST_BUF, Sz::Q8)
             }
             EK::StructLit(name, fields) => {
-                let p = self.alloc_words(fields.len() as i64);
-                let tid = self.cx.tids[name.as_str()];
-                self.set_tid(p, tid);
+                let p = self.alloc_words(fields.len() as i64, self.cx.tids[name.as_str()]);
                 let mark = self.hold(p);
                 for (_, idx, v) in fields {
                     let v = self.expr(v);
@@ -1326,21 +1348,14 @@ impl<'a, 'c> Lower<'a, 'c> {
             EK::ArrayLit(items) => {
                 let bytes = is_bytes(&e.ty);
                 let size = if bytes { items.len() + 1 } else { items.len() * 8 };
-                let p = self.alloc_words((LIST_INLINE as i64 + size as i64 + 7) / 8);
-                if matches!(&e.ty, Type::Slice(t) if counted(t).is_some()) {
-                    self.set_tid(p, TID_REF_LIST);
-                }
+                let words = (LIST_INLINE as i64 + size as i64 + 7) / 8;
+                let refs = matches!(&e.ty, Type::Slice(t) if counted(t).is_some());
+                let p = self.alloc_words(words, if refs { TID_REF_LIST } else { 0 });
                 // The length, the capacity (whatever the block has room for, as in `__mk` of
                 // the prelude) and the address of the elements, which start inside the object.
                 self.store(p, LIST_LEN, Val::I(items.len() as i64), Sz::Q8);
-                let block = self.load(p, -16, Sz::Q8);
-                let room = if bytes {
-                    self.bin(BinOp::Sub, block, Val::I(16 + LIST_INLINE as i64 + 1))
-                } else {
-                    let r = self.bin(BinOp::Sub, block, Val::I(16 + LIST_INLINE as i64));
-                    self.bin(BinOp::Shr, r, Val::I(3))
-                };
-                self.store(p, LIST_CAP, room, Sz::Q8);
+                let room = block_size(block_class(words * 8)) - 8 - LIST_INLINE as i64;
+                self.store(p, LIST_CAP, Val::I(if bytes { room - 1 } else { room >> 3 }), Sz::Q8);
                 let first = self.bin(BinOp::Add, p, Val::I(LIST_INLINE as i64));
                 self.store(p, LIST_BUF, first, Sz::Q8);
                 let mark = self.hold(p);
@@ -1557,7 +1572,7 @@ fn borrowed(e: &Expr) -> bool {
 }
 
 /// The functions that every program needs, whatever it calls.
-pub const ROOTS: [&str; 7] = ["__entry", "__trap", "__alloc", "__free", "__setgb", "__ovf_note", "__main_failed"];
+pub const ROOTS: [&str; 9] = ["__entry", "__trap", "__alloc_as", "__new32", "__new48", "__free", "__setgb", "__ovf_note", "__main_failed"];
 
 /// Gives the name of every function that a body names: calls, and functions used as a value,
 /// which may be called from anywhere.

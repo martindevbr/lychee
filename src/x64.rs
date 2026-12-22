@@ -618,9 +618,11 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
         if only.is_some() {
             continue;
         }
-        // Loops are aligned from the start of their function, so that must be aligned as well.
-        // Functions without one are left packed, which keeps small programs small.
-        if f.blocks.iter().any(|b| b.depth > 0 && !b.cold) {
+        // Loops are aligned from the start of their function, so that must be aligned as well. A
+        // function that calls itself is a loop of another kind: fib takes a tenth longer from
+        // most other places. The rest are left packed, which keeps small programs small.
+        let again = |n: &Inst| matches!(n, Inst::Call { f: Callee::Func(c), .. } if *c == i);
+        if f.blocks.iter().any(|b| (b.depth > 0 && !b.cold) || b.insts.iter().any(again)) {
             while g.code.len() % 32 != 0 {
                 g.code.push(0xCC);
             }

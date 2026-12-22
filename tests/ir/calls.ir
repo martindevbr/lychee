@@ -96,8 +96,7 @@ b1:
 
 fn adder(v0) {
 b0:
-    v1 = call __alloc(16)
-    store32 [v1 - 4], 10
+    v1 = call __new32(144115231025528833)
     v2 = fn __lambda0
     store [v1], v2
     store [v1 + 8], v0
@@ -159,65 +158,60 @@ b1:
     release? v20
     call __println(v21)
     release? v21
-    v22 = call __alloc(48)
-    store32 [v22 - 4], 1
+    v22 = call __alloc_as(48, 1)
     store [v22], 3
-    v23 = load [v22 - 16]
-    v24 = sub v23, 40
-    v25 = shr v24, 3
-    store [v22 + 8], v25
-    v26 = add v22, 24
-    store [v22 + 16], v26
-    v27 = static 2
-    store [v22 + 24], v27
-    v28 = static 3
-    store [v22 + 32], v28
-    v29 = static 4
-    store [v22 + 40], v29
-    v30 = static 5
-    v31 = call largest[str](_, __lambda1)(v22, v30)
+    store [v22 + 8], 4
+    v23 = add v22, 24
+    store [v22 + 16], v23
+    v24 = static 2
+    store [v22 + 24], v24
+    v25 = static 3
+    store [v22 + 32], v25
+    v26 = static 4
+    store [v22 + 40], v26
+    v27 = static 5
+    v28 = call largest[str](_, __lambda1)(v22, v27)
     release? v22
-    release? v30
-    v32 = v31
-    if v32 Ne 0 then b3 else b2
+    release? v27
+    v29 = v28
+    if v29 Ne 0 then b3 else b2
 b2:
-    v33 = static 6
-    v32 = v33
+    v30 = static 6
+    v29 = v30
     jmp b3
 b3:
-    call __println(v32)
+    call __println(v29)
+    release? v29
+    v31 = call __chan_new(0)
+    v0 = v31
+    v32 = static 7
+    v33 = call __new32(144115226730561537)
+    store [v33], 3
+    v34 = v0
+    retain v34
+    store [v33 + 8], v34
+    v35 = static 8
+    v36 = static 9
+    v37 = call __spawn(v32, v33, 5, v35, v36)
     release? v32
-    v34 = call __chan_new(0)
-    v0 = v34
-    v35 = static 7
-    v36 = call __alloc(16)
-    store32 [v36 - 4], 9
-    store [v36], 3
-    v37 = v0
-    retain v37
-    store [v36 + 8], v37
-    v38 = static 8
-    v39 = static 9
-    v40 = call __spawn(v35, v36, 5, v38, v39)
-    release? v35
-    release? v36
-    v1 = v40
-    v41 = static 10
-    v42 = static 11
-    v43, err v44 = call __chan_recv(v0, v41, v42)
-    if v44 Eq 0 then b4 else b8
+    release? v33
+    v1 = v37
+    v38 = static 10
+    v39 = static 11
+    v40, err v41 = call __chan_recv(v0, v38, v39)
+    if v41 Eq 0 then b4 else b8
 b4:
-    call __println(v43)
-    release? v43
-    v45 = static 12
-    call __wait(v1, v45)
-    v46 = call tries(3)
-    if v46 Eq 4 then b5 else b6
+    call __println(v40)
+    release? v40
+    v42 = static 12
+    call __wait(v1, v42)
+    v43 = call tries(3)
+    if v43 Eq 4 then b5 else b6
 b5:
-    v47 = static 13
-    call __main_failed(v47)
+    v44 = static 13
+    call __main_failed(v44)
     release? v0
-    ret err v47
+    ret err v44
 b6:
     release? v0
     ret err 0
@@ -226,9 +220,9 @@ b7:  ; cold
     release? v5
     ret err v7
 b8:  ; cold
-    call __main_failed(v44)
+    call __main_failed(v41)
     release? v0
-    ret err v44
+    ret err v41
 }
 
 fn largest[str](_, __lambda1)(v0, v1) {

@@ -1129,7 +1129,7 @@ fn __os_poll_new() int {
 
 fn __os_poll_add(p int, fd int) {
 	n := __ld(p)
-	if 16 + (n + 1) * 16 > __ld(p - 16) - 16 { __trap("http_serve: too many connections for one worker", "") }
+	if 16 + (n + 1) * 16 > __room(p) { __trap("http_serve: too many connections for one worker", "") }
 	e := p + 16 + n * 16
 	__st(e, fd)
 	// POLLRDNORM
