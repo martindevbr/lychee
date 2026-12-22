@@ -481,6 +481,7 @@ def wss():
     s.close()
     if os.name != "nt":
         odd_wss()
+        damaged_wss()
 
 
 def odd_wss():
@@ -544,6 +545,47 @@ def odd_wss():
         else:
             check("wss, " + name, "error: websocket closed (1006)" in out[3], out)
         s.close()
+
+
+def damaged_wss():
+    """Records behind the handshake, sealed and then changed, or changed before they are sealed."""
+    rnd = random.Random(7)
+    n = 60
+
+    def damage(b):
+        b = bytearray(b)
+        for _ in range(rnd.choice([1, 1, 3])):
+            at = rnd.randrange(len(b) + 1)
+            k = rnd.randrange(4)
+            if k == 0:
+                b[at:at + 1] = rnd.randbytes(1)
+            elif k == 1:
+                del b[at:at + rnd.randrange(1, 9)]
+            elif k == 2:
+                b[at:at] = rnd.randbytes(rnd.randrange(1, 9))
+            else:
+                b[at:at] = b[at:at + 40]
+        return bytes(b)
+
+    def serve(c, i):
+        s = M.Server(c, [leaf()], LEAF_KEY, {})
+        s.handshake()
+        s.send(23, ws_accept(s.request()))
+        body = [(23, frame(1, b"text")), (22, M.message(4, b"t" * 40)), (22, M.message(24, b"\1")), (21, b"\1\0")]
+        for kind, data in rnd.sample(body, 3):
+            if rnd.randrange(2):
+                s.send(kind, damage(data))
+            else:
+                c.sendall(damage(s.writer.seal(kind, data)))
+        c.shutdown(socket.SHUT_WR)
+        c.settimeout(5)
+        while c.recv(4096):
+            pass
+    s = Listener(serve)
+    out, _ = say("times", n, "trust", "localhost", "root.pem", "limit", 2000, "ws", "wss://localhost:%d/" % s.port, "ws_text", "ws_text", "ws_close", timeout=600)
+    rows = [out[i:i + 6] for i in range(0, len(out), 6)]
+    check("wss, %d damaged streams of records" % n, len(rows) == n and all(r[2] == "ws" and r[4].startswith("error: websocket closed") for r in rows), [r for r in rows if len(r) < 5 or not r[4].startswith("error: ")][:4] or out[-6:])
+    s.close()
 
 
 def streams():

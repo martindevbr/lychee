@@ -32,6 +32,8 @@ struct TlsState {
 	epos int
 	// Handshake bytes waiting for the rest of their message.
 	hs []byte
+	// The server's certificate.
+	cert []byte
 	// The handshake is over; the server said close_notify.
 	done bool
 	ended bool
@@ -304,6 +306,9 @@ fn __tls_data(t TlsState, sock int, out []byte) int {
 	}
 	return -1
 }
+
+// The server's certificate (DER).
+fn __tls_cert(t TlsState) []byte { return t.cert }
 
 // Sends close_notify.
 fn __tls_close(t TlsState, sock int) {

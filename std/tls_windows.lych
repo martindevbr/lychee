@@ -209,12 +209,19 @@ fn __tls_shown(t TlsState) [][]byte {
 	append(out, __tls_der(leaf))
 	c := __cert_next(__ld(leaf + 32), 0)
 	while c != 0 {
-		der := __tls_der(c)
-		if len(out) < 17 && der != out[0] { append(out, der) }
+		// The first one is among them again, which the check of the chain passes over.
+		if len(out) < 17 { append(out, __tls_der(c)) }
 		c = __cert_next(__ld(leaf + 32), c)
 	}
 	__cert_free(leaf)
 	return out
+}
+
+// The server's certificate (DER).
+fn __tls_cert(t TlsState) []byte {
+	all := __tls_shown(t)
+	if len(all) == 0 { return [] }
+	return all[0]
 }
 
 fn __tls_der(c int) []byte {
@@ -225,7 +232,7 @@ fn __tls_der(c int) []byte {
 
 // Lets go of a context without a word to the server.
 fn __tls_drop(t TlsState) {
-	if t.on && t.ctx != make([]byte, 16) { __delete_ctx(t.ctx) }
+	if t.on && any(t.ctx, b => b != 0) { __delete_ctx(t.ctx) }
 	t.on = false
 }
 

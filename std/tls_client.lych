@@ -271,6 +271,7 @@ fn __tls_handshake(t TlsState, sock int) ! {
 			roots := __tls_trusted()
 			if own != "" { roots = __tls_own_roots(own) }
 			x509_verify(chain, roots, t.host, unix_time())?
+			t.cert = chain[0].der
 			t.alert = 0
 		} else if kind == 15 && last == 11 {
 			if len(m) < 8 || 8 + __u16(m, 6) != len(m) { __tls_bad(t, 50, bad)? }

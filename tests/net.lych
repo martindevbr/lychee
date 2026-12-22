@@ -400,6 +400,8 @@ test "TLS: only a trusted certificate, for this name" {
 	assert contains(error_of(net_connect_tls("localhost", port)) or "", "not from a trusted authority")
 	net_trust("localhost", CERT)?
 	c := net_connect_tls("localhost", port)?
+	cert := net_cert(c)?
+	assert cert.names == ["localhost", "*.example.test"] && cert.ends > unix_time() && len(cert.der) == 430
 	net_write(c, "hello\n")?
 	assert net_read_line(c)? == "hello"
 	net_write(c, "big\n")?
@@ -449,6 +451,7 @@ test "TLS on an open connection" {
 	c := net_connect("127.0.0.1", net_port(l))?
 	net_write(c, "STARTTLS\n")?
 	assert net_read_line(c)? == "go ahead"
+	assert error_of(net_cert(c)) == "this connection has no TLS"
 	net_tls(c, "localhost")?
 	net_write(c, "secret\n")?
 	assert net_read_line(c)? == "secret"
@@ -456,12 +459,12 @@ test "TLS on an open connection" {
 	net_stop(l)
 	// Words put behind the answer, before the handshake, would be taken for the server's.
 	l = tls_peer("smuggle")?
-	c = net_connect("127.0.0.1", net_port(l))?
-	net_write(c, "STARTTLS\n")?
-	assert net_read_line(c)? == "go ahead"
-	assert net_wait(c, 5000)?
-	assert error_of(net_tls(c, "localhost")) == "127.0.0.1 sent more before the TLS handshake: refused"
-	assert error_of(net_write(c, "x")) == "the connection to 127.0.0.1 is closed"
+	d := net_connect("127.0.0.1", net_port(l))?
+	net_write(d, "STARTTLS\n")?
+	assert net_read_line(d)? == "go ahead"
+	assert net_wait(d, 5000)?
+	assert error_of(net_tls(d, "localhost")) == "127.0.0.1 sent more before the TLS handshake: refused"
+	assert error_of(net_write(d, "x")) == "the connection to 127.0.0.1 is closed"
 	net_stop(l)
 }
 

@@ -14,6 +14,7 @@ import "std/net_conn"
 import "std/net_udp"
 import "std/net_bytes"
 import "std/tls_trust"
+import "std/x509"
 
 // Longest line of net_read_line, in bytes.
 const NET_LINE = 65536
@@ -22,6 +23,15 @@ const NET_LINE = 65536
 struct NetListener {
 	// Inside: a channel whose core has the socket.
 	link chan int
+}
+
+// The certificate that a server showed.
+struct NetCert {
+	// Names it is good for, and the moment from which it is not, in seconds since 1970.
+	names []str
+	ends int
+	// The whole of it, as the server sent it (DER).
+	der []byte
 }
 
 // ---- opening ----
@@ -206,6 +216,15 @@ fn net_wait(c NetConn, ms int) !bool {
 fn net_peer(c NetConn) str {
 	if c.sock < 0 { return "" }
 	return __os_peer(c.sock)
+}
+
+// The certificate of the other side, on a connection with TLS. It has been checked.
+fn net_cert(c NetConn) !NetCert {
+	__net_use(c)?
+	if !c.secure { fail "this connection has no TLS" }
+	der := __tls_cert(c.tls)
+	x := x509_parse(der)?
+	return NetCert{names: x.dns, ends: x.not_after, der: der}
 }
 
 // Closes a connection. Closing one twice does nothing.
