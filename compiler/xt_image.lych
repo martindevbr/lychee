@@ -19,20 +19,20 @@ fn xi_image(parts []XiPart, entry int) []byte {
 	// The flash memory: read over two wires, at 40 MHz, 16 MB.
 	append(out, 2)
 	append(out, byte(0x40))
-	xe_word(out, entry)
+	xa_word(out, entry)
 	// No pin for write protection; the pins as they are.
-	xe_word(out, 0xEE)
-	xe_half(out, XI_CHIP)
+	xa_word(out, 0xEE)
+	xa_half(out, XI_CHIP)
 	// Any revision of the chip, and no hash at the end.
 	append(out, 0)
-	xe_half(out, 0)
-	xe_half(out, 0xFFFF)
+	xa_half(out, 0)
+	xa_half(out, 0xFFFF)
 	while len(out) < 24 { append(out, 0) }
 	sum := 0xEF
 	for p in parts {
 		assert len(p.bytes) & 3 == 0
-		xe_word(out, p.addr)
-		xe_word(out, len(p.bytes))
+		xa_word(out, p.addr)
+		xa_word(out, len(p.bytes))
 		push(out, str(p.bytes))
 		for b in p.bytes { sum = sum ^ int(b) }
 	}

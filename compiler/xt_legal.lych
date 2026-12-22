@@ -97,10 +97,10 @@ fn xl_branch_const(s XlState, op int, a int, c int, x int) bool {
 			op = XT_BNEC
 			if less { op = XT_BEQC }
 			c = 0
-		} else if xe_b4u(c) < 0 {
+		} else if xa_b4u(c) < 0 {
 			return false
 		}
-	} else if c != 0 && xe_b4(c) < 0 {
+	} else if c != 0 && xa_b4(c) < 0 {
 		return false
 	}
 	xl_emit(s, RvInst{op: op, a: a, imm: c, x: x})
@@ -162,7 +162,7 @@ fn xl_carry(s XlState, n int, op int, d int, h int, t int) bool {
 		var c ?int = none
 		if j.op == RV_SLTIU { c = j.imm } else { c = xl_const(s, j.b) }
 		if v := c {
-			if v == 1 || v == -1 || xe_b4u(v) >= 0 {
+			if v == 1 || v == -1 || xa_b4u(v) >= 0 {
 				xl_emit(s, RvInst{op: op, d: d, a: h, args: [j.a], imm: v, x: 1})
 				return true
 			}

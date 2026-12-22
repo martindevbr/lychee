@@ -56,6 +56,9 @@ fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
 	__trap_in(what, sp, pc, ra, true)
 }
 
+// Cycles at 160 MHz, in steps of ten, from the timer.
+fn __board_cycles() int { return (__timer_ticks() * 10) & 0xFFFFFFFF }
+
 // ---- the pins ----
 
 fn __board_pins() int { return 22 }

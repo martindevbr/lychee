@@ -260,11 +260,11 @@ fn xt_generate(p BkProg, args []str, want bool, ram bool) RvImage {
 			here := base + f.at
 			if f.kind == RX_LIT {
 				word := x.pool_at[pool] + 4 * x.known[pool][xt_key(c.lits[f.to])]
-				xe_set(out, here, xe_l32r(f.reg, _up(here, 4) - word), 3)
+				xa_set(out, here, xa_l32r(f.reg, _up(here, 4) - word), 3)
 			} else {
 				to := 0
 				if f.kind == RX_CALL { to = x.starts[at[f.to]] } else { to = x.starts[helpers[f.to]] }
-				xe_set(out, here, xe_call0(to - ((here & -4) + 4)), 3)
+				xa_set(out, here, xa_call0(to - ((here & -4) + 4)), 3)
 			}
 		}
 		append(img.sizes, len(c.bytes))
@@ -285,7 +285,7 @@ fn xt_direct_boot(out []byte, entry int) {
 	rv_set_word(out, XT_HOLE, RV_MAGIC)
 	rv_set_word(out, XT_HOLE + 4, RV_MAGIC)
 	code := make([]byte, 0)
-	xe_put(code, xe_l32r(2, XT_HOLE + 8 - 8))
-	xe_put(code, xe_jx(2))
+	xa_put(code, xa_l32r(2, XT_HOLE + 8 - 8))
+	xa_put(code, xa_jx(2))
 	for k, b in code { out[XT_HOLE + 8 + k] = b }
 }

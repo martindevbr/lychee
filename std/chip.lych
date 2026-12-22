@@ -4,6 +4,7 @@
 //   pin_set(8, true)         ... at 3.3 V
 //   pin_in(9, true)          pin 9 is an input, held high inside the chip until something pulls it low
 //   if !pin_get(9) { }       ... the button to ground is pressed
+//   rgb_led(48, 0, 20, 0)    the coloured light of a board, green and not bright
 //   time_us()                microseconds since the start
 //   reg_write(0x60004008, 1) any register of the reference manual, 32 bits at a time
 //
@@ -53,6 +54,33 @@ fn pin_set(pin int, on bool) {
 fn pin_get(pin int) bool {
 	__pin_check(pin)
 	return (reg_read(__GPIO + 0x3C + (pin >> 5) * 4) >> (pin & 31)) & 1 == 1
+}
+
+// Colours of a light of the kind WS2812 at a pin, each 0 to 255: what many boards have as their
+// "RGB LED", often at pin 48 or 38 of an ESP32-S3 and pin 8 of an ESP32-C3. A bit is a pulse of
+// 0.35 or 0.75 microseconds in a step of 1.25, timed by counting cycles.
+fn rgb_led(pin int, red int, green int, blue int) {
+	pin_set(pin, false)
+	pin_out(pin)
+	colour := (green & 255) << 16 | (red & 255) << 8 | blue & 255
+	on := __GPIO + 8 + (pin >> 5) * 12
+	// Once without a pulse, so that the code is in the cache when it matters; the light takes
+	// the pause for the start of a new colour.
+	for bit in [0, 1 << (pin & 31)] {
+		k := 23
+		while k >= 0 {
+			high := 56
+			if (colour >> k) & 1 == 1 { high = 120 }
+			t := __board_cycles()
+			__reg_set(on, bit)
+			while (__board_cycles() - t) & 0xFFFFFFFF < high { }
+			__reg_set(on + 4, bit)
+			while (__board_cycles() - t) & 0xFFFFFFFF < 200 { }
+			k -= 1
+		}
+		t := __board_cycles()
+		while (__board_cycles() - t) & 0xFFFFFFFF < 48000 { }
+	}
 }
 
 // Microseconds since the start of the chip, for short times; time_ms() has milliseconds.

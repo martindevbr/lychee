@@ -26,7 +26,7 @@ fn xs_branch(s RvStub, op int, a int, imm int, l int) {
 }
 
 fn xs_ret(s RvStub) {
-	ru_raw(s, XE_RET)
+	ru_raw(s, XA_RET)
 }
 
 // The first instructions: registers, memory, the watchdogs, the clock, then the program.
@@ -35,23 +35,23 @@ fn xs_start(board [][]int, entry int, stop int, types int) RvStub {
 	s := ru_new(0)
 	// No interrupts, no window of registers, no loop that the boot code left behind.
 	ru_li(s, 2, 0)
-	xs_sr_set(s, XE_INTENABLE, 2)
-	xs_sr_set(s, XE_PS, 2)
-	xs_sr_set(s, XE_LCOUNT, 2)
-	ru_raw(s, XE_RSYNC)
+	xs_sr_set(s, XA_INTENABLE, 2)
+	xs_sr_set(s, XA_PS, 2)
+	xs_sr_set(s, XA_LCOUNT, 2)
+	ru_raw(s, XA_RSYNC)
 	ru_address(s, 3, RA_DATA)
 	ru_address(s, 1, RA_STACK_END)
 	ru_address(s, 4, RA_EXCEPTION)
-	xs_sr_set(s, XE_VECBASE, 4)
+	xs_sr_set(s, XA_VECBASE, 4)
 	// Writes to the last 128 bytes of the stack, 64 for each of the two watches.
 	ru_li(s, 4, XT_RAM)
-	xs_sr_set(s, XE_DBREAKA, 4)
+	xs_sr_set(s, XA_DBREAKA, 4)
 	ru_imm(s, RV_ADDI, 4, 4, 64)
-	xs_sr_set(s, XE_DBREAKA + 1, 4)
+	xs_sr_set(s, XA_DBREAKA + 1, 4)
 	ru_li(s, 4, 1 << 31)
-	xs_sr_set(s, XE_DBREAKC, 4)
-	xs_sr_set(s, XE_DBREAKC + 1, 4)
-	ru_raw(s, XE_RSYNC)
+	xs_sr_set(s, XA_DBREAKC, 4)
+	xs_sr_set(s, XA_DBREAKC + 1, 4)
+	ru_raw(s, XA_RSYNC)
 	// [address, value], [address, bits to clear, bits to set], and [address, bits] with what
 	// follows only when one of the bits is set
 	label := 2
@@ -95,33 +95,33 @@ fn xs_start(board [][]int, entry int, stop int, types int) RvStub {
 fn xs_halt(s RvStub) {
 	ru_label(s, 9)
 	// waiti 0: nothing wakes it.
-	ru_raw(s, XE_WAITI)
+	ru_raw(s, XA_WAITI)
 	append(s.code, RvInst{op: RV_J, x: 9})
 }
 
 // The processor comes here on an exception, also on `syscall`, the end of a trap. Nothing goes
 // on after the report, so the stack for it is the end of the heap.
 fn xs_exception(report int) RvStub {
-	return xs_report(report, XE_EXCCAUSE, XE_EPC1)
+	return xs_report(report, XA_EXCCAUSE, XA_EPC1)
 }
 
 // It comes here when the program writes to a watched address: the end of the stack.
 fn xs_watch(report int) RvStub {
-	return xs_report(report, 0, XE_EPC6)
+	return xs_report(report, 0, XA_EPC6)
 }
 
 // `cause` is the register of the cause, or 0 for a full stack.
 fn xs_report(report int, cause int, epc int) RvStub {
 	s := ru_new(0)
 	if cause != 0 { xs_sr_get(s, 2, cause) } else { ru_li(s, 2, 64) }
-	xs_sr_get(s, 3, XE_EXCVADDR)
+	xs_sr_get(s, 3, XA_EXCVADDR)
 	xs_mov(s, 4, 1)
 	xs_sr_get(s, 5, epc)
 	xs_mov(s, 6, XT_A0)
 	ru_address(s, 1, RA_HEAP_END)
 	ru_li(s, 7, 0)
-	xs_sr_set(s, XE_PS, 7)
-	ru_raw(s, XE_RSYNC)
+	xs_sr_set(s, XA_PS, 7)
+	ru_raw(s, XA_RSYNC)
 	ru_call(s, report)
 	return s
 }
@@ -179,7 +179,7 @@ fn xs_guard() RvStub {
 	ru_load(s, 8, 4, 0)
 	xs_mov(s, 2, 6)
 	xs_mov(s, 3, 7)
-	ru_raw(s, xe_callx0(8))
+	ru_raw(s, xa_callx0(8))
 	ru_load(s, 8, 1, 4)
 	ru_li(s, 9, 0)
 	ru_store(s, 8, 8, 9)
@@ -223,7 +223,7 @@ fn xs_function(name str) RvStub {
 	}
 	if name == "__sp" { xs_mov(s, 2, 1) }
 	if name == "__pc" { xs_mov(s, 2, XT_A0) }
-	if name == "__cycles" { xs_sr_get(s, 2, XE_CCOUNT) }
+	if name == "__cycles" { xs_sr_get(s, 2, XA_CCOUNT) }
 	places := ["__heap_lo", "__heap_hi", "__code_start", "__trace_table", "__messages"]
 	for k, n in places {
 		if n == name { ru_address(s, 2, [RA_GLOBALS_END, RA_HEAP_END, RA_CODE, RA_TRACE, RA_MESSAGES][k]) }
