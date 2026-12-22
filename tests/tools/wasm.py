@@ -35,7 +35,7 @@ NODE = os.environ.get("NODE") or shutil.which("node") or "node"
 ENV = {**os.environ, "LYCHEE_HOST": "127.0.0.1"}
 # Suites about sockets and other programs: too little is left without them. The files
 # part of process.lych is about the native systems; compiler/wasm_tests.lych has one for this.
-SKIP = {"std_rules", "process", "http_client", "http_serve", "web", "ws", "tls", "tls_server", "proc", "errors"}
+SKIP = {"std_rules", "process", "http_client", "http_serve", "web", "ws", "tls", "tls_server", "acme", "proc", "errors"}
 
 
 def lyc(sources="compiler", out=LYC):

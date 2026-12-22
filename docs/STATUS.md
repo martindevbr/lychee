@@ -22,6 +22,7 @@
 | Typed JSON (`json_decode[T]`, `json_encode`), forms into structs, database rows as structs, with the conversions written by the compiler for each type | Working, covered by [tests/json.lych](../tests/json.lych) and [tests/db.lych](../tests/db.lych) |
 | Threads, channels, `http_serve` with keep-alive on every processor | Working, covered by [tests/threads.lych](../tests/threads.lych) and [tests/http_serve.lych](../tests/http_serve.lych) on both systems |
 | HTTP client: `http_get`, `http_post`, `http_fetch`, chunked bodies, redirects, kept connections, time limits | Working, covered by [tests/http_client.lych](../tests/http_client.lych) against a local server |
+| Certificates by themselves (`http_tls_auto`, ACME) | Working against an authority written for the tests, [tests/acme.lych](../tests/acme.lych); not yet tried with Let's Encrypt |
 | https server (`http_tls`): TLS 1.3 in Lychee, the same on both systems | Working, covered by [tests/tls_server.lych](../tests/tls_server.lych) and [tests/tools/tls_check.py](../tests/tools/tls_check.py) against OpenSSL, SChannel and curl; not audited |
 | https client: SChannel on Windows, a TLS 1.3 client in Lychee with certificate checks on Linux | Working, covered by [tests/x509.lych](../tests/x509.lych) and, on Linux, [tests/tls.lych](../tests/tls.lych) against `openssl s_server` |
 | Other programs: `run`, `run_input`, `start`, `wait_proc`, `kill` | Working, covered by [tests/proc.lych](../tests/proc.lych) |

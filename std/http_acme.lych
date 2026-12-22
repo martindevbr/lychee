@@ -1,0 +1,539 @@
+// Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555).
+
+import "std/json"
+
+// What http_tls_auto needs to know.
+struct AutoTls {
+	// The names of the site, the main one first, as in ["example.com", "www.example.com"]. Each
+	// must already lead to this machine, with port 80 open to the world.
+	names []str
+	// The authority writes here when something is wrong with the account. May be empty.
+	email str
+	// The owner of the site has read the terms of service of the certificate authority and
+	// agrees to them. That is for the owner to say, not for the program or whoever writes it.
+	agree_terms bool
+	// True for trying out: certificates that browsers do not trust, and generous limits.
+	staging bool
+	// Folder for the account and the certificates, ".certs" when empty. Keep it: without it each
+	// start asks for new certificates, and the authority gives only a few a week.
+	folder str
+	// Address of the directory of another authority; Let's Encrypt when empty.
+	ca str
+	// Seconds before the second attempt after a failure, doubled each time; 0 is 300.
+	retry int
+}
+
+const __ACME_CA = "https://acme-v02.api.letsencrypt.org/directory"
+const __ACME_STAGING = "https://acme-staging-v02.api.letsencrypt.org/directory"
+const __ACME_TERMS = "https://letsencrypt.org/repository/"
+
+// Makes the servers started after it speak https with a certificate that they get by themselves
+// from Let's Encrypt, and renew when a third of its time is left. Also opens port 80, as
+// http_to_https(80) does: the authority looks there for proof that the names are yours. The
+// server starts at once; until the first certificate is there, some seconds, it answers 503 on
+// port 80 and refuses https. What happens goes to standard error. A second call adds a site.
+fn http_tls_auto(o AutoTls) ! {
+	__acme_setup(o) catch e { fail "http_tls_auto: ${e}" }
+}
+
+// ---- in the thread that calls http_tls_auto ----
+// Words of the process block: +2256 the answer to the challenge of now (std/http_tls), +2264 the
+// sites waiting for the next server, as JSON, +2272 __acme_start, +2280 1 during an attempt.
+
+// One site, for the thread that looks after certificates.
+struct AcmeSite {
+	names []str
+	email str
+	ca str
+	dir str
+	// The key and the certificates, in one file: it changes at once or not at all.
+	path str
+	retry int
+	// The server has a certificate for it.
+	loaded bool
+	// When to ask for the next certificate, and not before when to try again after a failure.
+	due int
+	next int
+	fails int
+}
+
+fn __acme_setup(o AutoTls) ! {
+	if len(o.names) == 0 { fail "give the names of the site: AutoTls{names: [\"example.com\"], ...}" }
+	if len(o.names) > 100 { fail "at most 100 names go into one certificate" }
+	names := make([]str, 0)
+	for n in o.names {
+		name := lower(n)
+		__acme_name(name)?
+		if !contains(names, name) { append(names, name) }
+	}
+	ca := o.ca
+	if ca == "" { ca = __ACME_CA }
+	if o.staging {
+		if o.ca != "" { fail "staging is the trying-out side of Let's Encrypt; leave out ca or staging" }
+		ca = __ACME_STAGING
+	}
+	if !o.agree_terms {
+		where := __ACME_TERMS
+		if o.ca != "" { where = "their address is in ${o.ca}" }
+		fail "the certificate authority has terms of service (${where}), and the owner of the site has to agree to them: ask the owner, then set agree_terms: true"
+	}
+	for c in o.email {
+		if c <= 32 || c >= 127 || c == ',' || c == '?' || c == '"' || c == '<' { fail "bad email address" }
+	}
+	if o.email != "" && find(o.email, "@") < 1 { fail "bad email address" }
+	t := __acme_target(ca, ca)?
+	dir := o.folder
+	if dir == "" { dir = ".certs" }
+	while len(dir) > 1 && ends_with(dir, "/") { dir = dir[..len(dir) - 1] }
+	__os_mkdir_private(dir)
+	if ca != __ACME_CA {
+		// Certificates for trying out never pass for real ones.
+		dir = "${dir}/${replace(t.authority, ":", "_")}"
+		__os_mkdir_private(dir)
+	}
+	if !__os_is_dir(dir) { fail "cannot create the folder ${dir}" }
+	s := AcmeSite{names: names, email: o.email, ca: ca, dir: dir, path: "${dir}/${names[0]}.pem", retry: o.retry}
+	if s.retry <= 0 { s.retry = 300 }
+	if __os_exists(s.path) {
+		s.loaded = true
+		__ts_site(s.path, s.path) catch e {
+			s.loaded = false
+			__eprint("http_tls_auto: ${e}; asking for a new certificate\n")
+		}
+	}
+	__http_tls_on()
+	p := __proc_block()
+	if __ld(p + 2248) == 0 { http_to_https(80) }
+	if __ld(p + 2256) == 0 { __st(p + 2256, __ts_text("")) }
+	list := make([]AcmeSite, 0)
+	if __ld(p + 2264) != 0 { list = json_decode[[]AcmeSite](__ts_str(__ld(p + 2264)))? }
+	append(list, s)
+	__st(p + 2264, __ts_text(json_encode(list)))
+	h := HttpTls{op: __http_no_op, hs: __http_no_hs, auto: __acme_start}
+	__st(p + 2272, __ld(__addr(h) + 16))
+}
+
+// Fails unless the name can be in a certificate of this kind.
+fn __acme_name(name str) ! {
+	if starts_with(name, "*.") { fail "a certificate for ${name} needs a proof in the DNS, which is not supported; list the names" }
+	digits := true
+	ok := len(name) > 0 && len(name) <= 253
+	for l in split(name, ".") {
+		if len(l) == 0 || len(l) > 63 || starts_with(l, "-") || ends_with(l, "-") { ok = false }
+		digits = true
+		for c in l {
+			if !is_digit(c) { digits = false }
+			if !is_digit(c) && !(c >= 'a' && c <= 'z') && c != '-' { ok = false }
+		}
+	}
+	if ok && digits { fail "${name} is not a name; certificates for addresses are not supported" }
+	if !ok { fail "bad name '${name}': give it as example.com, without https:// or a path; names with other letters in their xn-- form" }
+}
+
+// Where a request goes. Only https, or plain http for an authority on this machine, for tests.
+fn __acme_target(ca str, url str) !HttpTarget {
+	t := __hc_parse(url)?
+	if !t.secure && !(starts_with(ca, "http://127.0.0.1:") && t.host == "127.0.0.1") { fail "the address ${__acme_clean(url)} is not https" }
+	return t
+}
+
+// Text from the authority, for a message: without control characters, and not endless.
+fn __acme_clean(s str) str {
+	out := make([]byte, 0)
+	for c in s {
+		if c >= 32 && c != 127 && len(out) < 500 { append(out, c) }
+	}
+	return str(out)
+}
+
+// ---- the thread that looks after certificates ----
+
+// Called by the server once it answers.
+fn __acme_start() {
+	t := __xchg(__proc_block() + 2264, 0)
+	if t != 0 { spawn(__acme_loop, __ts_str(t)) }
+}
+
+fn __acme_loop(text str) {
+	sites := json_decode[[]AcmeSite](text) or []
+	for s in sites {
+		s.due = __acme_due(s)
+		__acme_waiting(s)
+	}
+	while !stopping() {
+		for s in sites {
+			if unix_time() >= max(s.due, s.next) && !stopping() { __acme_turn(s) }
+		}
+		sleep(250)
+	}
+}
+
+// When the certificate in the file of a site should be renewed: when a third of its time is
+// left, and a little earlier by chance, so that not everybody comes at once. 0 for now: there
+// is none, or not for these names.
+fn __acme_due(s AcmeSite) int {
+	text := __ts_file(s.path)
+	ders := pem_certificates(text)
+	if len(ders) == 0 { return 0 }
+	c := x509_parse(ders[0]) catch e { return 0 }
+	k := pem_private_key(text) catch e { return 0 }
+	if (ecdsa_public(k.curve, k.key) or []) != c.key || !all(s.names, n => x509_host_ok(c, n)) { return 0 }
+	life := c.not_after - c.not_before
+	return c.not_after - life / 3 - random(life / 30 + 1)
+}
+
+// The file that keeps a failure over a restart: a program that is started again and again must
+// not ask again and again. When to try next, how many times it failed, the names, why.
+fn __acme_wait_path(s AcmeSite) str {
+	return "${s.path}.wait"
+}
+
+fn __acme_waiting(s AcmeSite) {
+	lines := split(__ts_file(__acme_wait_path(s)), "\n")
+	if len(lines) < 4 || lines[2] != join(s.names, " ") { return }
+	next := parse_int(lines[0]) or 0
+	// A time that no pause reaches comes from a clock that was wrong.
+	if next > unix_time() + 8 * 86400 { return }
+	left := next - unix_time()
+	s.next = next
+	s.fails = min(max(parse_int(lines[1]) or 0, 0), 1000)
+	if left > 0 && s.due <= unix_time() {
+		__eprint("http_tls_auto: ${s.names[0]}: the last attempt failed: ${lines[3]}; the next one is in ${__acme_time(left)}, or now if you delete ${__acme_wait_path(s)} and start again\n")
+	}
+}
+
+fn __acme_time(seconds int) str {
+	if seconds < 120 { return "${seconds} seconds" }
+	if seconds < 7200 { return "${seconds / 60} minutes" }
+	if seconds < 172800 { return "${seconds / 3600} hours" }
+	return "${seconds / 86400} days"
+}
+
+// An attempt, which runs under __try: nothing that an authority answers may stop the program.
+struct AcmeJob {
+	s AcmeSite
+	a Acme
+	text str
+	failed str
+}
+
+fn __acme_run(j AcmeJob) int {
+	j.text = __acme_issue(j.a, j.s) catch e {
+		j.failed = e
+		return 0
+	}
+	return 0
+}
+
+// One attempt at a time in the program, since there is one place for the proof.
+fn __acme_turn(s AcmeSite) {
+	busy := __proc_block() + 2280
+	while __cas(busy, 0, 1) != 0 {
+		if stopping() { return }
+		sleep(100)
+	}
+	__acme_attempt(s)
+	__xchg(busy, 0)
+}
+
+fn __acme_attempt(s AcmeSite) {
+	host := split(split(s.ca, "://")[1], "/")[0]
+	__eprint("http_tls_auto: asking ${host} for a certificate for ${join(s.names, ", ")}\n")
+	j := AcmeJob{s: s, a: Acme{ca: s.ca, dir: AcmeDir{}}}
+	broken := __try(__acme_run, j)
+	why := j.failed
+	if broken != "" { why = split(broken, "\n")[0] }
+	// No proof is asked for any more.
+	__xchg(__proc_block() + 2256, __ts_text(""))
+	if why == "" { __acme_save(s, "${s.names[0]}.pem", j.text) catch e { why = e } }
+	if why == "" && !s.loaded {
+		__ts_site(s.path, s.path) catch e { why = e }
+		s.loaded = why == ""
+	}
+	if stopping() && why != "" { return }
+	now := unix_time()
+	if why == "" {
+		// A server that has a certificate already takes the new one from the file.
+		s.fails = 0
+		s.next = now + s.retry
+		__os_delete(__acme_wait_path(s))
+		s.due = __acme_due(s)
+		__eprint("http_tls_auto: ${s.names[0]} has a certificate; it is renewed in ${__acme_time(max(s.due - now, s.retry))}\n")
+		return
+	}
+	// Longer and longer pauses, half a day at most: an authority counts failures. When it says
+	// how long to wait, that long, a week at most.
+	pause := s.retry
+	for i in 0..min(s.fails, 20) { pause = min(pause * 2, max(43200, s.retry)) }
+	pause += random(pause / 10 + 1)
+	if j.a.wait > pause { pause = min(j.a.wait, 7 * 86400) }
+	s.fails += 1
+	s.next = now + pause
+	__acme_save(s, "${s.names[0]}.pem.wait", "${s.next}\n${s.fails}\n${join(s.names, " ")}\n${__acme_clean(why)}\n") catch e { __eprint("http_tls_auto: ${e}\n") }
+	__eprint("http_tls_auto: ${s.names[0]}: ${__acme_clean(why)}; the next attempt is in ${__acme_time(pause)}\n")
+}
+
+// Writes a file of the folder: readable by this user only from its first byte, and there whole
+// or not at all.
+fn __acme_save(s AcmeSite, name str, text str) ! {
+	tmp := "${s.dir}/.new-${hex_encode(random_bytes(8))}"
+	__os_mkdir_private(tmp)
+	h := __os_create("${tmp}/f")
+	if h == -1 {
+		__os_rmdir(tmp)
+		fail "cannot write in ${s.dir}"
+	}
+	__os_private("${tmp}/f")
+	ok := __os_put(h, __buf(__addr(text)), len(text)) == len(text) && __os_sync(h)
+	__os_close(h)
+	if ok { ok = __os_rename("${tmp}/f", "${s.dir}/${name}") == 0 }
+	if !ok { __os_delete("${tmp}/f") }
+	__os_rmdir(tmp)
+	if !ok { fail "cannot write ${s.dir}/${name}" }
+}
+
+// ---- talking to the authority ----
+
+struct Acme {
+	ca str
+	key []byte
+	// The key of the account as JSON (RFC 7517), and its address once it has one.
+	jwk str
+	kid str
+	nonce str
+	dir AcmeDir
+	// Seconds that the last answer asked to wait.
+	wait int
+}
+
+struct AcmeDir {
+	newNonce str
+	newAccount str
+	newOrder str
+	meta ?AcmeMeta
+}
+
+struct AcmeMeta {
+	externalAccountRequired ?bool
+}
+
+// An order, an authorization or a challenge: what this side reads of them.
+struct AcmeState {
+	status str
+	authorizations ?[]str
+	finalize ?str
+	certificate ?str
+	identifier ?AcmeId
+	challenges ?[]AcmeChallenge
+	error ?AcmeError
+}
+
+struct AcmeId {
+	type str
+	value str
+}
+
+struct AcmeChallenge {
+	type str
+	url str
+	token ?str
+	error ?AcmeError
+}
+
+struct AcmeError {
+	type ?str
+	detail ?str
+}
+
+// Whether a text has only the letters of base64url, and some of them.
+fn __acme_plain(s str) bool {
+	for c in s {
+		if !is_digit(c) && !is_letter(c) && c != '-' && c != '_' { return false }
+	}
+	return s != "" && len(s) <= 512
+}
+
+// One request, at most a minute and a megabyte. Redirects are not followed.
+fn __acme_fetch(a Acme, method str, url str, body str) !Response {
+	t := __acme_target(a.ca, url)?
+	h := make(map[str]str)
+	if method == "POST" { h["content-type"] = "application/jose+json" }
+	__http_until = time_ms() + 60000
+	__http_most = 1048576
+	a.nonce = ""
+	a.wait = 0
+	r := __hc_once(method, t, h, body)?
+	a.nonce = r.headers["replay-nonce"] or ""
+	if !__acme_plain(a.nonce) { a.nonce = "" }
+	// Seconds; a date, the other form, is rare, and an hour stands for it.
+	v := r.headers["retry-after"] or ""
+	if v != "" { a.wait = __http_digits(v) }
+	if a.wait < 0 { a.wait = 3600 }
+	return r
+}
+
+fn __acme_refused(status int, body str) str {
+	e := json_decode[AcmeError](body) or AcmeError{}
+	said := "the certificate authority answered ${status}"
+	if t := e.type { said += " (${t})" }
+	if d := e.detail { said += ": ${d}" }
+	return said
+}
+
+// A signed request (RFC 7515, flattened JSON, ES256). An empty payload reads a resource.
+fn __acme_post(a Acme, url str, payload str) !Response {
+	turn := 0
+	while true {
+		turn += 1
+		if a.nonce == "" {
+			r := __acme_fetch(a, "HEAD", a.dir.newNonce, "")?
+			if a.nonce == "" { fail "the certificate authority gave no nonce (status ${r.status})" }
+		}
+		who := "\"jwk\":${a.jwk}"
+		if a.kid != "" { who = "\"kid\":${json_quote(a.kid)}" }
+		head := base64url_encode(bytes("{\"alg\":\"ES256\",${who},\"nonce\":\"${a.nonce}\",\"url\":${json_quote(url)}}"))
+		text := base64url_encode(bytes(payload))
+		sig := base64url_encode(__acme_raw(ecdsa_sign("P-256", a.key, sha256(bytes("${head}.${text}")))?))
+		r := __acme_fetch(a, "POST", url, "{\"protected\":\"${head}\",\"payload\":\"${text}\",\"signature\":\"${sig}\"}")?
+		if r.status >= 200 && r.status < 300 { return r }
+		// A nonce can grow old in the hands of an honest client.
+		if turn < 4 && ends_with((json_decode[AcmeError](r.body) or AcmeError{}).type or "", ":badNonce") { continue }
+		fail __acme_refused(r.status, r.body)
+	}
+}
+
+// The two numbers of a DER signature, 32 bytes each.
+fn __acme_raw(sig []byte) []byte {
+	out := make([]byte, 64)
+	at := 2
+	for i in 0..2 {
+		n := int(sig[at + 1])
+		for j in 0..min(n, 32) { out[32 * i + 31 - j] = sig[at + 1 + n - j] }
+		at += 2 + n
+	}
+	return out
+}
+
+// Reads a resource until its status is one of done: every half a second at first, or as often
+// as the authority says, for five minutes.
+fn __acme_poll(a Acme, url str, what str, done []str) !AcmeState {
+	limit := time_ms() + 300000
+	pause := 500
+	while true {
+		s := json_decode[AcmeState](__acme_post(a, url, "")?.body) catch e { fail "the certificate authority sent a bad ${what}: ${e}" }
+		if contains(done, s.status) { return s }
+		if s.status != "pending" && s.status != "processing" && s.status != "ready" { fail "${what} ${s.status}: ${__acme_why(s)}" }
+		ms := pause
+		if a.wait > 0 { ms = min(a.wait, 60) * 1000 }
+		pause = min(pause * 2, 8000)
+		if time_ms() + ms > limit { fail "the certificate authority did not decide about the ${what} in time" }
+		until := time_ms() + ms
+		while time_ms() < until {
+			if stopping() { fail "the program is stopping" }
+			sleep(50)
+		}
+	}
+}
+
+fn __acme_why(s AcmeState) str {
+	for c in (s.challenges or []) {
+		if e := c.error { return e.detail or (e.type or "no reason given") }
+	}
+	if e := s.error { return e.detail or (e.type or "no reason given") }
+	return "no reason given"
+}
+
+// Goes the whole way once: account, order, proofs, certificate. Returns the text of the file.
+fn __acme_issue(a Acme, s AcmeSite) !str {
+	r := __acme_fetch(a, "GET", s.ca, "")?
+	if r.status != 200 { fail __acme_refused(r.status, r.body) }
+	a.dir = json_decode[AcmeDir](r.body) catch e { fail "${s.ca} is not the directory of a certificate authority: ${e}" }
+	if m := a.dir.meta {
+		if m.externalAccountRequired or false { fail "this certificate authority wants an account made by hand, which is not supported" }
+	}
+	__acme_account(a, s)?
+	ids := map(s.names, n => AcmeId{type: "dns", value: n})
+	r = __acme_post(a, a.dir.newOrder, "{\"identifiers\":${json_encode(ids)}}")?
+	url := r.headers["location"] or ""
+	order := json_decode[AcmeState](r.body) catch e { fail "the certificate authority sent a bad order: ${e}" }
+	proofs := order.authorizations or []
+	if len(proofs) == 0 || len(proofs) > len(s.names) { fail "the certificate authority sent a bad order: ${len(proofs)} authorizations for ${len(s.names)} names" }
+	for p in proofs { __acme_prove(a, s, p)? }
+	order = __acme_poll(a, url, "order", ["ready", "valid"])?
+	if order.status != "ready" { fail "the certificate authority sent an order that is over before it began" }
+	// A new key for each certificate.
+	key := EcKey{curve: "P-256", key: __tls_pair(0x0017)[0]}
+	csr := base64url_encode(x509_request(s.names, key)?)
+	__acme_post(a, order.finalize or "", "{\"csr\":\"${csr}\"}")?
+	order = __acme_poll(a, url, "order", ["valid"])?
+	return __acme_chain(s, key, __acme_post(a, order.certificate or "", "")?.body)?
+}
+
+// The file of a site from what the authority sent: only its certificates, and only if the first
+// one is for our key and names and good now.
+fn __acme_chain(s AcmeSite, key EcKey, chain str) !str {
+	ders := pem_certificates(chain)
+	if len(ders) == 0 || len(ders) > 10 { fail "the certificate authority sent ${len(ders)} certificates" }
+	certs := make([]X509Cert, 0)
+	for d in ders { append(certs, x509_parse(d) catch e { fail "the certificate authority sent a bad certificate: ${e}" }) }
+	// Each is signed by the next one, and none got lost on the way.
+	whole := len(split(chain, "-----BEGIN CERTIFICATE-----")) == len(ders) + 1
+	for i in 1..len(certs) { whole = whole && x509_signed_by(certs[i - 1], certs[i]) }
+	if !whole { fail "the certificate authority sent certificates that do not belong together" }
+	leaf := certs[0]
+	if leaf.key != ecdsa_public(key.curve, key.key)? { fail "the certificate authority sent a certificate for another key" }
+	for n in s.names {
+		if !x509_host_ok(leaf, n) { fail "the certificate authority sent a certificate without ${n}" }
+	}
+	now := unix_time()
+	if leaf.not_after <= now || leaf.not_before > now + 86400 { fail "the certificate authority sent a certificate that is not valid now; is the clock of this machine right?" }
+	text := pem_key(key)?
+	for d in ders { text += pem_encode("CERTIFICATE", d) }
+	return text
+}
+
+// The key of the account, made at the first use, and the address of the account, which the
+// authority gives again for a key that it knows.
+fn __acme_account(a Acme, s AcmeSite) ! {
+	path := "${s.dir}/account.key"
+	text := __ts_file(path)
+	if text == "" {
+		if __os_exists(path) { fail "cannot read ${path}" }
+		text = pem_key(EcKey{curve: "P-256", key: __tls_pair(0x0017)[0]})?
+		__acme_save(s, "account.key", text)?
+	}
+	k := pem_private_key(text) catch e { fail "${path}: ${e}" }
+	if k.curve != "P-256" { fail "${path} is not a P-256 key" }
+	a.key = k.key
+	pub := ecdsa_public("P-256", k.key)?
+	// In the order of the thumbprint (RFC 7638).
+	a.jwk = "{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"${base64url_encode(pub[1..33])}\",\"y\":\"${base64url_encode(pub[33..])}\"}"
+	mail := ""
+	if s.email != "" { mail = json_quote("mailto:${s.email}") }
+	// http_tls_auto has made sure that the owner agrees.
+	r := __acme_post(a, a.dir.newAccount, "{\"termsOfServiceAgreed\":true,\"contact\":[${mail}]}")?
+	a.kid = r.headers["location"] or ""
+	__acme_target(a.ca, a.kid) catch e { fail "the certificate authority gave no address for the account" }
+}
+
+// Proves that a name leads here: puts the answer to the challenge on port 80, says so, and waits
+// until the authority has looked (RFC 8555, 8.3).
+fn __acme_prove(a Acme, s AcmeSite, url str) ! {
+	r := json_decode[AcmeState](__acme_post(a, url, "")?.body) catch e { fail "the certificate authority sent a bad authorization: ${e}" }
+	name := ""
+	if id := r.identifier { name = lower(id.value) }
+	if !contains(s.names, name) { fail "the certificate authority asks about ${name}, which is not a name of this site" }
+	// Proved not long ago.
+	if r.status == "valid" { return }
+	for c in (r.challenges or []) {
+		if c.type != "http-01" { continue }
+		token := c.token or ""
+		if !__acme_plain(token) { fail "the certificate authority sent a bad token" }
+		print := base64url_encode(sha256(bytes(a.jwk)))
+		__xchg(__proc_block() + 2256, __ts_text("${token}\n${token}.${print}"))
+		__acme_post(a, c.url, "{}")?
+		__acme_poll(a, url, "proof for ${name}", ["valid"])?
+		return
+	}
+	fail "the certificate authority offers no proof over port 80 for ${name}"
+}
