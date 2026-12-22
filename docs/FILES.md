@@ -264,6 +264,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | solve | 430 | Equations, integrals, differential equations and minima |
 | solve_calculus | 210 | Part of std/solve: integrals and differential equations |
 | solve_minima | 180 | Part of std/solve: minima of functions |
+| special | 270 | The error function, gamma and beta |
+| special_inc | 300 | Part of std/special: the incomplete gamma and beta functions and their inverses |
+| stats | 450 | Statistics: what data says, distributions, tests |
+| stats_dist | 300 | Part of std/stats: distributions, their densities, their parts and the inverse |
+| stats_random | 140 | Part of std/stats: random numbers of the distributions |
+| stats_tests | 210 | Part of std/stats: tests of hypotheses and confidence intervals |
 | template | 270 | A small text template engine for HTML |
 | template_html | 350 | Part of std/template: the place of a value in the HTML, and how it is escaped there |
 | time | 200 | Dates and time zones, proleptic Gregorian calendar |

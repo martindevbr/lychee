@@ -1,0 +1,214 @@
+// Part of std/stats: tests of hypotheses and confidence intervals.
+
+// pvalue is the chance of data at least as far from the hypothesis when it is true, looking
+// at both sides. df is the degrees of freedom, 0 for a test that has none.
+struct TestResult {
+	statistic float
+	pvalue float
+	df float
+}
+
+struct Interval {
+	low float
+	high float
+}
+
+fn __st_t_result(who str, distance float, error float, df float) !TestResult {
+	if !(error > 0.0) { fail "${who}: the numbers do not vary, so the test has nothing to measure a difference against" }
+	t := distance / error
+	return TestResult{statistic: t, pvalue: __st_t_both(t, df), df: df}
+}
+
+// Is the mean of xs different from mu? Student's t test for one sample.
+fn ttest_1samp[T](xs []T, mu float) !TestResult {
+	__st_check("ttest_1samp", xs, 2)?
+	n := float(len(xs))
+	return __st_t_result("ttest_1samp", __st_sum(xs, mu) / n, sqrt(variance(xs)? / n), n - 1.0)?
+}
+
+// Are the means of two independent samples different? equal_var: true is Student's test, for
+// samples whose variances are the same; false is Welch's, the safer choice.
+fn ttest_ind[A, B](xs []A, ys []B, equal_var bool) !TestResult {
+	__st_check("ttest_ind", xs, 2)?
+	__st_check("ttest_ind", ys, 2)?
+	n := float(len(xs))
+	m := float(len(ys))
+	d := mean(xs)? - mean(ys)?
+	x := variance(xs)?
+	y := variance(ys)?
+	if equal_var {
+		both := ((n - 1.0) * x + (m - 1.0) * y) / (n + m - 2.0)
+		return __st_t_result("ttest_ind", d, sqrt(both * (1.0 / n + 1.0 / m)), n + m - 2.0)?
+	}
+	x /= n
+	y /= m
+	df := (x + y) * (x + y) / (x * x / (n - 1.0) + y * y / (m - 1.0))
+	return __st_t_result("ttest_ind", d, sqrt(x + y), df)?
+}
+
+// Is the mean of the differences xs[i] - ys[i] different from 0? For pairs, such as before
+// and after.
+fn ttest_rel[A, B](xs []A, ys []B) !TestResult {
+	__st_pair("ttest_rel", len(xs), len(ys), 2)?
+	d := make([]float, len(xs))
+	for i, x in xs { d[i] = float(x) - float(ys[i]) }
+	__st_check("ttest_rel", d, 2)?
+	n := float(len(d))
+	return __st_t_result("ttest_rel", mean(d)?, sqrt(variance(d)? / n), n - 1.0)?
+}
+
+// Pearson's correlation as statistic, and whether it differs from 0.
+fn pearsonr[A, B](xs []A, ys []B) !TestResult {
+	return __st_r_result(__st_corr("pearsonr", xs, ys)?, len(xs))
+}
+
+// The correlation of the ranks, for any relation that only goes up or down.
+fn spearmanr[A, B](xs []A, ys []B) !TestResult {
+	__st_pair("spearmanr", len(xs), len(ys), 2)?
+	__st_check("spearmanr", xs, 2)?
+	__st_check("spearmanr", ys, 2)?
+	return __st_r_result(__st_corr("spearmanr", rankdata(xs), rankdata(ys))?, len(xs))
+}
+
+fn __st_r_result(r float, n int) TestResult {
+	df := float(n - 2)
+	p := 1.0
+	if n > 2 {
+		p = 0.0
+		if abs(r) < 1.0 { p = __st_t_both(r * sqrt(df / ((1.0 - r) * (1.0 + r))), df) }
+	}
+	return TestResult{statistic: r, pvalue: p, df: df}
+}
+
+// Do the counts differ from the expected ones by more than chance? [] expects the same count
+// everywhere. The usual rule asks for 5 or more expected in each place.
+fn chisquare[T](observed []T, expected []float) !TestResult {
+	__st_check("chisquare", observed, 2)?
+	total := __st_sum(observed, 0.0)
+	if len(expected) == 0 { expected = make([]float, len(observed), total / float(len(observed))) }
+	__st_pair("chisquare", len(observed), len(expected), 2)?
+	__st_check("chisquare", expected, 2)?
+	if abs(__st_sum(expected, 0.0) - total) > 1e-8 * total { fail "chisquare: observed adds up to ${total} and expected to ${__st_sum(expected, 0.0)}; scale expected to the same total" }
+	sum := 0.0
+	for i, e in expected {
+		if !(e > 0.0) { fail "chisquare: expected[${i}] is ${e}; it must be above 0" }
+		d := float(observed[i]) - e
+		sum += d * d / e
+	}
+	df := float(len(observed) - 1)
+	return TestResult{statistic: sum, pvalue: gammaincc(df / 2.0, sum / 2.0), df: df}
+}
+
+// Do the rows of a table of counts differ in how they spread over the columns? A table of
+// 2x2 gets the correction of Yates, as in SciPy.
+fn chi2_contingency[T](table [][]T) !TestResult {
+	if len(table) < 2 || len(table[0]) < 2 { fail "chi2_contingency: the table needs 2 rows and 2 columns or more" }
+	cols := make([]float, len(table[0]))
+	rows := make([]float, len(table))
+	for i, r in table {
+		if len(r) != len(cols) { fail "chi2_contingency: row 0 has ${len(cols)} numbers and row ${i} has ${len(r)}" }
+		for j, x in r {
+			v := float(x)
+			if !(v >= 0.0) || is_inf(v) { fail "chi2_contingency: row ${i} has the count ${v} in column ${j}" }
+			rows[i] += v
+			cols[j] += v
+		}
+	}
+	if min_of(rows) == 0.0 || min_of(cols) == 0.0 { fail "chi2_contingency: a row or a column has only zeros; leave it out" }
+	total := __st_sum(rows, 0.0)
+	df := float((len(rows) - 1) * (len(cols) - 1))
+	sum := 0.0
+	for i, r in table {
+		for j, x in r {
+			e := rows[i] * (cols[j] / total)
+			d := abs(float(x) - e)
+			if df == 1.0 { d -= min(0.5, d) }
+			sum += d * d / e
+		}
+	}
+	return TestResult{statistic: sum, pvalue: gammaincc(df / 2.0, sum / 2.0), df: df}
+}
+
+// Do the numbers of one sample tend to be larger than those of the other? It only looks at
+// their order, so it needs no normal distribution and outliers do no harm. statistic is U of
+// xs: the pairs where x > y, equal ones as a half. Exact for a sample of up to 8 without
+// equal numbers, otherwise by the normal distribution, corrected for ties and continuity.
+fn mannwhitneyu[A, B](xs []A, ys []B) !TestResult {
+	__st_check("mannwhitneyu", xs, 1)?
+	__st_check("mannwhitneyu", ys, 1)?
+	all := __st_floats(xs)
+	for y in ys { append(all, float(y)) }
+	n := float(len(xs))
+	m := float(len(ys))
+	ranks := rankdata(all)
+	u := __st_sum(ranks[..len(xs)], 0.0) - n * (n + 1.0) / 2.0
+	top := max(u, n * m - u)
+	// The sum of t^3 - t over the groups of t equal numbers.
+	sort(all, (a, b) => a < b)
+	ties := 0.0
+	i := 0
+	while i < len(all) {
+		j := i
+		while j < len(all) && all[j] == all[i] { j += 1 }
+		t := float(j - i)
+		ties += t * t * t - t
+		i = j
+	}
+	if ties == 0.0 && min(len(xs), len(ys)) <= 8 && len(all) < 100000 {
+		return TestResult{statistic: u, pvalue: min(1.0, 2.0 * __st_u_part(min(len(xs), len(ys)), max(len(xs), len(ys)), int(n * m - top)))}
+	}
+	sd := sqrt(n * m / 12.0 * (n + m + 1.0 - ties / ((n + m) * (n + m - 1.0))))
+	if !(sd > 0.0) { fail "mannwhitneyu: all numbers are the same" }
+	z := (top - n * m / 2.0 - 0.5) / sd
+	return TestResult{statistic: u, pvalue: min(1.0, erfc(z * 0.7071067811865476))}
+}
+
+// The chance that U is at most u for samples of n and m, n being the smaller: the number of
+// ways is a coefficient of the product of (1 - q^(m + i)) / (1 - q^i) for i from 1 to n.
+fn __st_u_part(n int, m int, u int) float {
+	ways := make([]float, u + 1)
+	ways[0] = 1.0
+	total := 1.0
+	for i in 1..n + 1 {
+		k := u
+		while k >= m + i {
+			ways[k] -= ways[k - m - i]
+			k -= 1
+		}
+		for j in i..u + 1 { ways[j] += ways[j - i] }
+		total *= float(m + i) / float(i)
+	}
+	return sum(ways) / total
+}
+
+// ---- confidence intervals
+
+fn __st_confidence(who str, c float) ! {
+	if !(c > 0.0 && c < 1.0) { fail "${who}: the confidence is ${c}; it is a part of 1, such as 0.95" }
+}
+
+// Where the mean of all lies with this confidence, such as 0.95, told from the sample xs by
+// Student's t.
+fn mean_ci[T](xs []T, confidence float) !Interval {
+	__st_confidence("mean_ci", confidence)?
+	__st_check("mean_ci", xs, 2)?
+	n := float(len(xs))
+	m := mean(xs)?
+	d := __st_t_far(1.0 - confidence, n - 1.0) * sqrt(variance(xs)? / n)
+	return Interval{low: m - d, high: m + d}
+}
+
+// The same for a share, when count of n had the property (Wilson).
+fn proportion_ci(count int, n int, confidence float) !Interval {
+	__st_confidence("proportion_ci", confidence)?
+	if n < 1 || count < 0 || count > n { fail "proportion_ci: ${count} of ${n}; count goes from 0 to n, and n is 1 or more" }
+	z := -__st_normal_ppf((1.0 - confidence) / 2.0)
+	k := float(n)
+	p := float(count) / k
+	mid := (p + z * z / (2.0 * k)) / (1.0 + z * z / k)
+	d := z / (1.0 + z * z / k) * sqrt(p * (1.0 - p) / k + z * z / (4.0 * k * k))
+	out := Interval{low: mid - d, high: mid + d}
+	if count == 0 { out.low = 0.0 }
+	if count == n { out.high = 1.0 }
+	return out
+}

@@ -1,0 +1,454 @@
+// Statistics: what data says, distributions, tests. import "std/stats"
+//
+//	mean(xs)? median(xs)? stdev(xs)?          lists of floats or of ints
+//	percentile(xs, 95)?                       as numpy.percentile
+//	describe(xs)?                             .n .mean .stdev .min .p25 .median .p75 .max
+//	correlation(xs, ys)?                      covariance, spearmanr, pearsonr
+//	fit := linregress(xs, ys)?                fit.slope fit.intercept fit.stderr fit.pvalue
+//	histogram(xs, 10)?                        .counts and .edges
+//	norm_dist(100, 15)?.cdf(130)              pdf cdf sf ppf draw rvs of nine distributions
+//	ttest_ind(a, b, false)?.pvalue            chisquare, chi2_contingency, mannwhitneyu
+//	mean_ci(xs, 0.95)?                        .low and .high
+//
+// The names are those of Python's statistics, NumPy and SciPy. A function returns an error
+// when it has too little data, or a number in it is nan or infinite. Sums carry their rounding
+// errors along, so that data far from 0 loses nothing. The names of std/special and std/math
+// come with it.
+
+import "std/math"
+import "std/special"
+import "std/stats_dist"
+import "std/stats_random"
+import "std/stats_tests"
+
+// What describe finds. p25 and p75 are the percentiles; stdev is nan for a single number.
+struct Summary {
+	n int
+	mean float
+	stdev float
+	min float
+	p25 float
+	median float
+	p75 float
+	max float
+}
+
+// counts[i] numbers are from edges[i] up to, not including, edges[i + 1]; the last bin has
+// its upper edge too.
+struct Histogram {
+	counts []int
+	edges []float
+}
+
+// The line y = intercept + slope x. rvalue is the correlation, pvalue belongs to the
+// hypothesis that the slope is 0, and the last two are the standard errors.
+struct Regression {
+	slope float
+	intercept float
+	rvalue float
+	pvalue float
+	stderr float
+	intercept_stderr float
+}
+
+// ---- checks and sums
+
+// Fails unless there are at least n numbers, all of them finite.
+fn __st_check[T](who str, xs []T, n int) ! {
+	__st_enough(who, len(xs), n)?
+	for i, x in xs {
+		v := float(x)
+		if v - v != 0.0 { fail "${who}: number ${i} is ${v}; leave out what is missing first: filter(xs, x => x - x == 0.0)" }
+	}
+}
+
+fn __st_enough(who str, n int, least int) ! {
+	if n >= least { return }
+	if n == 0 { fail "${who}: the list is empty" }
+	fail "${who}: ${n} numbers are too few; it needs ${least}"
+}
+
+fn __st_pair(who str, n int, m int, least int) ! {
+	if n != m { fail "${who}: the lists have ${n} and ${m} numbers; they need the same length" }
+	__st_enough(who, n, least)?
+}
+
+fn __st_floats[T](xs []T) []float {
+	out := make([]float, len(xs))
+	for i, x in xs { out[i] = float(x) }
+	return out
+}
+
+// The sum of x - m over xs, with the rounding errors added up beside it (Neumaier).
+fn __st_sum[T](xs []T, m float) float {
+	s := 0.0
+	c := 0.0
+	for v in xs {
+		x := float(v) - m
+		t := s + x
+		z := t - s
+		c += (s - (t - z)) + (x - z)
+		s = t
+	}
+	return s + c
+}
+
+// The sum of (x - m)^2, where m is the mean as far as a float can hold it.
+fn __st_squares[T](xs []T, m float) float {
+	s := 0.0
+	c := 0.0
+	off := 0.0
+	for v in xs {
+		d := float(v) - m
+		off += d
+		x := d * d
+		t := s + x
+		z := t - s
+		c += (s - (t - z)) + (x - z)
+		s = t
+	}
+	return s + (c - off * off / float(len(xs)))
+}
+
+// The sum of (x - mx) (y - my).
+fn __st_products(xs []float, ys []float, mx float, my float) float {
+	s := 0.0
+	c := 0.0
+	off := 0.0
+	for i, v in xs {
+		d := v - mx
+		off += d
+		x := d * (ys[i] - my)
+		t := s + x
+		z := t - s
+		c += (s - (t - z)) + (x - z)
+		s = t
+	}
+	return s + (c - off * __st_sum(ys, my) / float(len(xs)))
+}
+
+// ---- one list
+
+// The arithmetic mean.
+fn mean[T](xs []T) !float {
+	__st_enough("mean", len(xs), 1)?
+	n := float(len(xs))
+	m := __st_sum(xs, 0.0) / n
+	if m - m == 0.0 { return m }
+	__st_check("mean", xs, 1)?
+	// The sum is too large for a float: the mean is not.
+	s := 0.0
+	for x in xs { s += float(x) / n }
+	return s
+}
+
+// The mean where xs[i] counts weights[i] times.
+fn average[T](xs []T, weights []float) !float {
+	__st_pair("average", len(xs), len(weights), 1)?
+	__st_check("average", xs, 1)?
+	__st_check("average", weights, 1)?
+	top := __st_sum(weights, 0.0)
+	if !(top > 0.0) || min_of(weights) < 0.0 { fail "average: the weights must be 0 or more, and not all 0" }
+	m := 0.0
+	for i, x in xs { m += float(x) * (weights[i] / top) }
+	// The rest is the rounding of m, seen from close by.
+	rest := 0.0
+	for i, x in xs { rest += (float(x) - m) * (weights[i] / top) }
+	return m + rest
+}
+
+fn __st_variance[T](who str, xs []T, less int) !float {
+	__st_enough(who, len(xs), 1 + less)?
+	v := __st_squares(xs, mean(xs) catch e { fail replace(e, "mean:", "${who}:") }) / float(len(xs) - less)
+	if v - v != 0.0 { fail "${who}: the squares of the numbers are too large for a float; divide the numbers first" }
+	return max(v, 0.0)
+}
+
+// The variance of a sample: the sum of the squared distances from the mean, by n - 1.
+fn variance[T](xs []T) !float {
+	return __st_variance("variance", xs, 1)?
+}
+
+// The standard deviation of a sample: the square root of variance(xs).
+fn stdev[T](xs []T) !float {
+	return sqrt(__st_variance("stdev", xs, 1)?)
+}
+
+// The variance when xs is everything there is, not a sample: divided by n.
+fn pvariance[T](xs []T) !float {
+	return __st_variance("pvariance", xs, 0)?
+}
+
+// The square root of pvariance(xs).
+fn pstdev[T](xs []T) !float {
+	return sqrt(__st_variance("pstdev", xs, 0)?)
+}
+
+// The middle number of the sorted list; for an even count the mean of the two in the middle.
+fn median[T](xs []T) !float {
+	__st_check("median", xs, 1)?
+	return __st_percentile(__st_floats(xs), 50.0)
+}
+
+// The number that q percent of xs lie below, q from 0 to 100. Between two numbers of the
+// sorted list it goes in a straight line, as in NumPy: position (n - 1) q / 100.
+fn percentile[T](xs []T, q float) !float {
+	__st_check("percentile", xs, 1)?
+	if !(q >= 0.0 && q <= 100.0) { fail "percentile: q is ${q}; it goes from 0 to 100" }
+	return __st_percentile(__st_floats(xs), q)
+}
+
+// Changes the order of xs.
+fn __st_percentile(xs []float, q float) float {
+	at := float(len(xs) - 1) * (q / 100.0)
+	k := int(at)
+	__st_select(xs, k)
+	return __st_between(xs[k], __st_least(xs, k + 1), at - float(k))
+}
+
+fn __st_between(a float, b float, part float) float {
+	if part == 0.0 || a == b { return a }
+	if part < 0.5 { return a + (b - a) * part }
+	return b - (b - a) * (1.0 - part)
+}
+
+// The smallest of xs[from..], or the last number.
+fn __st_least(xs []float, from int) float {
+	least := xs[min(from, len(xs) - 1)]
+	for i in from..len(xs) { least = min(least, xs[i]) }
+	return least
+}
+
+// Puts the number that belongs at place k of the sorted list there, the smaller ones before
+// it and the larger ones behind (Hoare). After too many bad guesses it sorts.
+fn __st_select(xs []float, k int) {
+	low := 0
+	high := len(xs) - 1
+	turns := 0
+	while low < high {
+		turns += 1
+		if turns > 100 {
+			sort(xs, (a, b) => a < b)
+			return
+		}
+		mid := low + (high - low) / 2
+		if xs[mid] < xs[low] { swap(xs, mid, low) }
+		if xs[high] < xs[low] { swap(xs, high, low) }
+		if xs[high] < xs[mid] { swap(xs, high, mid) }
+		pivot := xs[mid]
+		i := low
+		j := high
+		while i <= j {
+			while xs[i] < pivot { i += 1 }
+			while pivot < xs[j] { j -= 1 }
+			if i <= j {
+				t := xs[i]
+				xs[i] = xs[j]
+				xs[j] = t
+				i += 1
+				j -= 1
+			}
+		}
+		if k <= j {
+			high = j
+		} else if k >= i {
+			low = i
+		} else {
+			return
+		}
+	}
+}
+
+// Count, mean, deviation, smallest, quartiles and largest, all at once.
+fn describe[T](xs []T) !Summary {
+	__st_check("describe", xs, 1)?
+	ys := __st_floats(xs)
+	sort(ys, (a, b) => a < b)
+	n := len(ys)
+	at := (part float) => {
+		p := float(n - 1) * part
+		k := int(p)
+		return __st_between(ys[k], ys[min(k + 1, n - 1)], p - float(k))
+	}
+	sd := __sf_nan()
+	if n > 1 { sd = sqrt(__st_variance("describe", ys, 1)?) }
+	return Summary{n: n, mean: mean(ys)?, stdev: sd, min: ys[0], p25: at(0.25), median: at(0.5), p75: at(0.75), max: ys[n - 1]}
+}
+
+// How many numbers fall into each of so many bins of the same width, from the smallest
+// number to the largest.
+fn histogram[T](xs []T, bins int) !Histogram {
+	__st_check("histogram", xs, 1)?
+	if bins < 1 { fail "histogram: ${bins} bins; it needs 1 or more" }
+	low := float(xs[0])
+	high := low
+	for x in xs {
+		low = min(low, float(x))
+		high = max(high, float(x))
+	}
+	if low == high {
+		low -= 0.5
+		high += 0.5
+	}
+	if high - low > 1e308 || low + (high - low) / float(bins) == low { fail "histogram: ${bins} bins from ${low} to ${high} cannot be told apart by a float" }
+	edges := make([]float, bins + 1)
+	for i in 0..bins { edges[i] = low + (high - low) * (float(i) / float(bins)) }
+	edges[bins] = high
+	counts := make([]int, bins)
+	for x in xs {
+		v := float(x)
+		i := min(int((v - low) / (high - low) * float(bins)), bins - 1)
+		// Rounding may miss by one where a number lies on an edge.
+		if v < edges[i] { i -= 1 } else if i < bins - 1 && v >= edges[i + 1] { i += 1 }
+		counts[i] += 1
+	}
+	return Histogram{counts: counts, edges: edges}
+}
+
+// The same for bins between edges that you choose, going up. Numbers outside are not counted.
+fn histogram_edges[T](xs []T, edges []float) !Histogram {
+	__st_check("histogram_edges", edges, 2)?
+	for i in 1..len(edges) {
+		if edges[i] <= edges[i - 1] { fail "histogram_edges: edge ${i} is ${edges[i]} after ${edges[i - 1]}; the edges must go up" }
+	}
+	if len(xs) > 0 { __st_check("histogram_edges", xs, 1)? }
+	counts := make([]int, len(edges) - 1)
+	for x in xs {
+		v := float(x)
+		if v < edges[0] || v > edges[len(edges) - 1] { continue }
+		low := 0
+		high := len(edges) - 1
+		while high - low > 1 {
+			mid := (low + high) / 2
+			if v < edges[mid] { high = mid } else { low = mid }
+		}
+		counts[low] += 1
+	}
+	return Histogram{counts: counts, edges: edges[..]}
+}
+
+// ---- two lists
+
+// The covariance of a sample: divided by n - 1.
+fn covariance[A, B](xs []A, ys []B) !float {
+	__st_pair("covariance", len(xs), len(ys), 2)?
+	__st_check("covariance", xs, 2)?
+	__st_check("covariance", ys, 2)?
+	return __st_products(__st_floats(xs), __st_floats(ys), mean(xs)?, mean(ys)?) / float(len(xs) - 1)
+}
+
+// Pearson's correlation, from -1 to 1.
+fn correlation[A, B](xs []A, ys []B) !float {
+	return __st_corr("correlation", xs, ys)?
+}
+
+fn __st_corr[A, B](who str, xs []A, ys []B) !float {
+	__st_pair(who, len(xs), len(ys), 2)?
+	__st_check(who, xs, 2)?
+	__st_check(who, ys, 2)?
+	mx := mean(xs)?
+	my := mean(ys)?
+	x := __st_squares(xs, mx)
+	y := __st_squares(ys, my)
+	if x <= 0.0 || y <= 0.0 { fail "${who}: all numbers of a list are the same, so nothing can go along with them" }
+	return clamp_float(__st_ratio(__st_products(__st_floats(xs), __st_floats(ys), mx, my), x, y), -1.0, 1.0)
+}
+
+// p / sqrt(x y)
+fn __st_ratio(p float, x float, y float) float {
+	xy := x * y
+	if xy > 1e-290 && xy < 1e300 { return p / sqrt(xy) }
+	return p / sqrt(x) / sqrt(y)
+}
+
+// The place of each number in the sorted list, from 1; equal numbers share the mean of theirs.
+fn rankdata[T](xs []T) []float {
+	order := make([]int, len(xs))
+	for i in 0..len(xs) { order[i] = i }
+	sort_by(order, i => float(xs[i]))
+	out := make([]float, len(xs))
+	i := 0
+	while i < len(xs) {
+		j := i + 1
+		while j < len(xs) && xs[order[j]] == xs[order[i]] { j += 1 }
+		for k in i..j { out[order[k]] = float(i + j + 1) / 2.0 }
+		i = j
+	}
+	return out
+}
+
+// The straight line nearest to the points in y (least squares), with its errors.
+fn linregress[A, B](xs []A, ys []B) !Regression {
+	__st_pair("linregress", len(xs), len(ys), 2)?
+	__st_check("linregress", xs, 2)?
+	__st_check("linregress", ys, 2)?
+	x := __st_floats(xs)
+	y := __st_floats(ys)
+	n := float(len(x))
+	mx := mean(x)?
+	my := mean(y)?
+	sx := __st_squares(x, mx)
+	sy := __st_squares(y, my)
+	if sx <= 0.0 { fail "linregress: all numbers of xs are the same; no line can be told from them" }
+	slope := __st_products(x, y, mx, my) / sx
+	// The residuals from the numbers themselves: 1 - r^2 has no digits left where r is near 1.
+	rest := make([]float, len(x))
+	for i, v in x { rest[i] = y[i] - my - slope * (v - mx) }
+	left := __st_squares(rest, 0.0)
+	r := 0.0
+	if sy > 0.0 { r = clamp_float(__st_ratio(slope * sx, sx, sy), -1.0, 1.0) }
+	out := Regression{slope: slope, intercept: my - slope * mx, rvalue: r, pvalue: 1.0}
+	if len(x) > 2 {
+		out.stderr = sqrt(left / (n - 2.0) / sx)
+		out.intercept_stderr = out.stderr * sqrt(sx / n + mx * mx)
+		if out.stderr > 0.0 { out.pvalue = __st_t_both(slope / out.stderr, n - 2.0) } else if slope != 0.0 { out.pvalue = 0.0 }
+	}
+	return out
+}
+
+// ---- data that comes in pieces
+
+// Mean and variance of numbers seen one at a time, without keeping them: r := Running{},
+// then running_add(r, x) for each. A nan stays in mean.
+struct Running {
+	n int
+	mean float
+	min float
+	max float
+	squares float
+}
+
+fn running_add(r Running, x float) {
+	if r.n == 0 {
+		r.min = x
+		r.max = x
+	}
+	r.n += 1
+	d := x - r.mean
+	r.mean += d / float(r.n)
+	r.squares += d * (x - r.mean)
+	if x < r.min { r.min = x }
+	if x > r.max { r.max = x }
+}
+
+// What a and b saw together, for work that several threads share.
+fn running_merge(a Running, b Running) Running {
+	if a.n == 0 { return Running{n: b.n, mean: b.mean, min: b.min, max: b.max, squares: b.squares} }
+	if b.n == 0 { return running_merge(b, a) }
+	n := a.n + b.n
+	d := b.mean - a.mean
+	part := float(b.n) / float(n)
+	return Running{
+		n: n,
+		mean: a.mean + d * part,
+		min: min(a.min, b.min),
+		max: max(a.max, b.max),
+		squares: a.squares + b.squares + d * d * part * float(a.n),
+	}
+}
+
+// The standard deviation of the sample seen so far, as stdev; its square is the variance.
+fn running_stdev(r Running) !float {
+	__st_enough("running_stdev", r.n, 2)?
+	return sqrt(r.squares / float(r.n - 1))
+}
