@@ -28,7 +28,10 @@ fn grad_diff(x []float) []float {
 }
 
 // --- 2. numbers with a derivative, as a library could offer them: functions, no operators
-struct Dual { v float  d float }
+struct Dual {
+	v float
+	d float
+}
 fn con(v float) Dual { return Dual{v: v, d: 0.0} }
 fn add(a Dual, b Dual) Dual { return Dual{v: a.v + b.v, d: a.d + b.d} }
 fn sub(a Dual, b Dual) Dual { return Dual{v: a.v - b.v, d: a.d - b.d} }
@@ -91,7 +94,13 @@ fn grad_code(x []float) []float {
 }
 
 // --- 4. a record of every operation, run backwards: one pass for all variables
-struct Tape { v []float  a []int  b []int  da []float  db []float }
+struct Tape {
+	v []float
+	a []int
+	b []int
+	da []float
+	db []float
+}
 fn put(t Tape, v float, a int, da float, b int, db float) int {
 	append(t.v, v)
 	append(t.a, a)
