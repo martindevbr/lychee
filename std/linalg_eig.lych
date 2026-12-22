@@ -1,0 +1,317 @@
+// Part of std/linalg: eigenvalues and eigenvectors of any square matrix.
+
+// The eigenvalues of a square matrix, sorted by re and then by im, as roots does. For a
+// symmetric matrix eigh is faster and more exact.
+fn eigvals(a Mat) ![]Complex {
+	return __la_eig(a, false, "eigvals")?.values
+}
+
+// The eigenvalues, sorted by re and then by im, and the eigenvectors of a square matrix:
+// a (re + i im) = (re + i im) diag(values). Every vector has length 1. A matrix without a full
+// set of vectors (a defective one, such as [[1, 1], [0, 1]]) gets two that are nearly equal, as
+// in NumPy.
+fn eig(a Mat) !Eig {
+	return __la_eig(a, true, "eig")?
+}
+
+fn __la_eig(a Mat, vectors bool, who str) !Eig {
+	__la_ok(a, who)
+	if a.rows != a.cols { fail "${who}: a is ${__la_size(a)}; only a square matrix has eigenvalues" }
+	__la_finite(a.data, who)?
+	n := a.rows
+	scale := __la_max(a.data)
+	if scale == 0.0 { scale = 1.0 }
+	h := zeros(n, n)
+	for i, v in a.data { h.data[i] = v / scale }
+	hp := __la_p(h.data)
+	ld := n * 8
+	by := make([]float, n, 1)
+	order := make([]int, n)
+	for i in 0..n { order[i] = i }
+	__la_balance(h, by, order)
+	z := __la_hessenberg(hp, n)
+	w := 0
+	if vectors { w = n }
+	__la_schur(hp, ld, n, __la_p(z.data), ld, w, who)?
+	values := make([]Complex, 0)
+	for i in 0..n {
+		im := 0.0
+		if i + 1 < n && h.data[(i + 1) * n + i] != 0.0 { im = __la_pair_im(hp + i * ld + i * 8, ld) }
+		if i > 0 && h.data[i * n + i - 1] != 0.0 { im = -__la_pair_im(hp + (i - 1) * ld + (i - 1) * 8, ld) }
+		append(values, Complex{re: h.data[i * n + i], im: im})
+	}
+	up := make([]int, n)
+	for i in 0..n { up[i] = i }
+	sort(up, (x, y) => values[x].re < values[y].re || (values[x].re == values[y].re && values[x].im < values[y].im))
+	sorted := map(up, i => Complex{re: values[i].re * scale + 0.0, im: values[i].im * scale + 0.0})
+	if !vectors { return Eig{values: sorted, re: zeros(0, 0), im: zeros(0, 0)} }
+	place := make([]int, n)
+	for c, i in up { place[i] = c }
+	x := matmul(__la_back(h, values), z)
+	// Row i of x is a vector, or the real part of one with the imaginary part in the next row.
+	re := zeros(n, n)
+	im := zeros(n, n)
+	for i, v in values {
+		if v.im < 0.0 { continue }
+		pair := v.im > 0.0
+		__la_unit(x, i, pair, by)
+		c := place[i]
+		for j in 0..n {
+			o := order[j] * n
+			re.data[o + c] = x.data[i * n + j]
+			if pair {
+				d := place[i + 1]
+				re.data[o + d] = x.data[i * n + j]
+				im.data[o + c] = x.data[(i + 1) * n + j]
+				im.data[o + d] = -x.data[(i + 1) * n + j]
+			}
+		}
+	}
+	return Eig{values: sorted, re: re, im: im}
+}
+
+// The imaginary part of the eigenvalues of a 2x2 block of a Schur form.
+fn __la_pair_im(p int, ld int) float {
+	return sqrt(abs(__la_g(p + 8))) * sqrt(abs(__la_g(p + ld)))
+}
+
+// Undoes the balancing of vector i and makes its length 1. The element of a complex vector that
+// is largest becomes real, as in LAPACK.
+fn __la_unit(x Mat, i int, pair bool, by []float) {
+	n := x.cols
+	p := __la_p(x.data) + i * n * 8
+	big := max(__as_float(__la_top(p, n)), 1e-300)
+	if pair { big = max(big, __as_float(__la_top(p + n * 8, n))) }
+	most := 0.0
+	for b in by { most = max(most, b) }
+	rows := 1
+	if pair { rows = 2 }
+	for r in 0..rows {
+		for j, b in by { __la_s(p + (r * n + j) * 8, __la_g(p + (r * n + j) * 8) / big * (b / most)) }
+	}
+	size := __la_len(p, rows * n)
+	if !pair {
+		for j in 0..n { __la_s(p + j * 8, __la_g(p + j * 8) / size) }
+		return
+	}
+	at := 0
+	best := 0.0
+	for j in 0..n {
+		h := __la_hyp(__la_g(p + j * 8), __la_g(p + (n + j) * 8))
+		if h > best {
+			best = h
+			at = j
+		}
+	}
+	c := __la_g(p + at * 8) / best
+	s := __la_g(p + (n + at) * 8) / best
+	for j in 0..n {
+		a := __la_g(p + j * 8)
+		b := __la_g(p + (n + j) * 8)
+		__la_s(p + j * 8, (a * c + b * s) / size)
+		__la_s(p + (n + j) * 8, (b * c - a * s) / size)
+	}
+	__la_s(p + (n + at) * 8, 0.0)
+}
+
+// Balancing: rows and columns in another order, so that eigenvalues that stand alone need no
+// work, and then multiplied by powers of 2 until a row is about as large as its column. The
+// eigenvalues stay the same, and rounding does less to them.
+fn __la_balance(m Mat, by []float, order []int) {
+	n := m.rows
+	d := m.data
+	// Rows that are zero but for the diagonal go last, columns that are go first.
+	hi := n
+	lo := 0
+	moved := true
+	while moved {
+		moved = false
+		i := hi - 1
+		while i >= lo && !moved {
+			alone := true
+			for j in lo..hi {
+				if j != i && d[i * n + j] != 0.0 {
+					alone = false
+					break
+				}
+			}
+			if alone {
+				hi -= 1
+				__la_trade(m, order, i, hi)
+				moved = true
+			}
+			i -= 1
+		}
+	}
+	moved = true
+	while moved {
+		moved = false
+		for j in lo..hi {
+			alone := true
+			for i in lo..hi {
+				if j != i && d[i * n + j] != 0.0 {
+					alone = false
+					break
+				}
+			}
+			if alone {
+				__la_trade(m, order, j, lo)
+				lo += 1
+				moved = true
+				break
+			}
+		}
+	}
+	column := make([]float, n)
+	for turn in 0..100 {
+		same := true
+		for i in lo..hi {
+			// The lengths of column and row, without what the reordering left outside.
+			for k in lo..hi { column[k] = d[k * n + i] }
+			c := __la_len(__la_p(column) + lo * 8, hi - lo)
+			r := __la_len(__la_p(d) + (i * n + lo) * 8, hi - lo)
+			if c == 0.0 || r == 0.0 { continue }
+			f := 1.0
+			s := c * c + r * r
+			while c < r / 2.0 && f < 1e100 {
+				f *= 2.0
+				c *= 2.0
+				r /= 2.0
+			}
+			while c >= r * 2.0 && f > 1e-100 {
+				f /= 2.0
+				c /= 2.0
+				r *= 2.0
+			}
+			if f == 1.0 || c * c + r * r >= 0.9025 * s { continue }
+			// Nothing may leave the range of a float for good.
+			if by[i] * f > 1e150 || by[i] * f < 1e-150 { continue }
+			same = false
+			by[i] *= f
+			for j in 0..n { d[i * n + j] /= f }
+			for k in 0..n { d[k * n + i] *= f }
+		}
+		if same { return }
+	}
+}
+
+// Exchanges rows and columns i and j.
+fn __la_trade(m Mat, order []int, i int, j int) {
+	if i == j { return }
+	n := m.cols
+	swap(order, i, j)
+	for k in 0..n { swap(m.data, k * n + i, k * n + j) }
+	for k in 0..n { swap(m.data, i * n + k, j * n + k) }
+}
+
+// The eigenvectors of a Schur form t, by substitution from the diagonal up: row i belongs to
+// values[i]; for a pair of complex values the first of its rows is the real part and the
+// second the imaginary part of the vector of the value with im above 0.
+fn __la_back(t Mat, values []Complex) Mat {
+	n := t.rows
+	x := zeros(n, n)
+	d := t.data
+	tp := __la_p(d)
+	least := __LA_EPS * max(__la_len(tp, n * n) / float(max(n, 1)), 1e-280)
+	z := [0.0, 0.0, 0.0, 0.0]
+	for i, v in values {
+		if v.im < 0.0 { continue }
+		pair := v.im > 0.0
+		re := __la_p(x.data) + i * n * 8
+		im := re + n * 8
+		last := i
+		if pair {
+			last = i + 1
+			b := d[i * n + last]
+			c := d[last * n + i]
+			if abs(b) >= abs(c) {
+				__la_s(re + i * 8, 1.0)
+				__la_s(im + last * 8, v.im / b)
+			} else {
+				__la_s(re + i * 8, -v.im / c)
+				__la_s(im + last * 8, 1.0)
+			}
+		} else {
+			__la_s(re + i * 8, 1.0)
+		}
+		k := i - 1
+		while k >= 0 {
+			two := k > 0 && d[k * n + k - 1] != 0.0
+			top := k
+			if two { top = k - 1 }
+			m := last - k
+			// (block - value) (z0 + i z1, z2 + i z3) = -(row of t) x
+			for q in top..k + 1 {
+				row := tp + (q * n + k + 1) * 8
+				z[2 * (q - top)] = -__la_dot(row, re + (k + 1) * 8, m)
+				z[2 * (q - top) + 1] = 0.0
+				if pair { z[2 * (q - top) + 1] = -__la_dot(row, im + (k + 1) * 8, m) }
+			}
+			if two {
+				__la_solve_two(d[top * n + top] - v.re, d[top * n + k], d[k * n + top], v.im, least, z)
+			} else {
+				a := d[k * n + k] - v.re
+				if abs(a) + abs(v.im) < least { a = least }
+				__la_over(z, 0, a, -v.im)
+			}
+			big := 0.0
+			for q in top..k + 1 {
+				__la_s(re + q * 8, z[2 * (q - top)])
+				big = max(big, abs(z[2 * (q - top)]))
+				if pair {
+					__la_s(im + q * 8, z[2 * (q - top) + 1])
+					big = max(big, abs(z[2 * (q - top) + 1]))
+				}
+			}
+			if big > 1e100 {
+				for q in top..last + 1 {
+					__la_s(re + q * 8, __la_g(re + q * 8) / big)
+					if pair { __la_s(im + q * 8, __la_g(im + q * 8) / big) }
+				}
+			}
+			k = top - 1
+		}
+	}
+	return x
+}
+
+// The complex number at z[at], z[at + 1] divided by re + i im.
+fn __la_over(z []float, at int, re float, im float) {
+	if im == 0.0 {
+		z[at] /= re
+		z[at + 1] /= re
+		return
+	}
+	s := abs(re) + abs(im)
+	a := re / s
+	b := im / s
+	q := (a * a + b * b) * s
+	x := z[at]
+	y := z[at + 1]
+	z[at] = (x * a + y * b) / q
+	z[at + 1] = (y * a - x * b) / q
+}
+
+// z becomes the solution of ((a, b), (c, a) - i im) y = z, for a block with b c < 0.
+fn __la_solve_two(a float, b float, c float, im float, least float, z []float) {
+	// The determinant (a - i im)^2 - b c. Dividing by s keeps it in range.
+	s := max(abs(a) + abs(im), max(abs(b), abs(c)))
+	p := a / s
+	w := im / s
+	f := b / s
+	g := c / s
+	re := p * p - w * w - f * g
+	mi := -2.0 * p * w
+	if abs(re) + abs(mi) < least / s { re = least / s }
+	x0 := z[0]
+	x1 := z[1]
+	y0 := z[2]
+	y1 := z[3]
+	// The adjugate: ((p - i w), -f, -g, (p - i w)).
+	z[0] = (p * x0 + w * x1 - f * y0) / s
+	z[1] = (p * x1 - w * x0 - f * y1) / s
+	z[2] = (p * y0 + w * y1 - g * x0) / s
+	z[3] = (p * y1 - w * y0 - g * x1) / s
+	__la_over(z, 0, re, mi)
+	__la_over(z, 2, re, mi)
+}

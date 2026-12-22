@@ -364,3 +364,39 @@ fn __os_drop(p int, size int) bool {
 fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
 	return __syscall(n, a, b, c, d, e, f)
 }
+
+// Runs f on each of the count jobs, the first at address jobs and each step bytes after the one
+// before, all at the same time, and waits for them. For std/linalg, whose f only computes, on
+// addresses: these threads have no heap and no globals of their own, which makes them quick to
+// start and leaves out what a program needs for spawn.
+fn __os_share(f fn(int), jobs int, step int, count int) {
+	// Of each thread: f, its job, its id, which the kernel clears at the end, and its stack of
+	// 256 KB, with a page at the bottom that faults on overflow.
+	size := 262144
+	rs := make([]int, count * 4)
+	p := __buf(__addr(rs))
+	for i in 1..count {
+		r := p + i * 32
+		base := __syscall(9, 0, size, 3, 147490, -1, 0)
+		if base < 0 { continue }
+		__syscall(10, base, 4096, 0, 0, 0, 0)
+		__st(r, __addr(f))
+		__st(r + 8, jobs + i * step)
+		__st(r + 24, base)
+		__st(base + size - 16, r)
+		if __clone(3477248, base + size - 16, r + 16, __share_entry) <= 0 {
+			__syscall(11, base, size, 0, 0, 0, 0)
+			__st(r + 24, 0)
+		}
+	}
+	f(jobs)
+	for i in 1..count {
+		// Without a thread the job is still to do.
+		if rs[i * 4 + 3] == 0 { f(jobs + i * step) } else { __os_join(p + i * 32 - 64) }
+	}
+}
+
+fn __share_entry(r int) {
+	__call2(__ld(r), __ld(r + 8), 0)
+	__exit_thread(__ld(r + 24), 262144)
+}

@@ -19,7 +19,8 @@ fn bench(name str, n int, f fn() float) {
 	keep := 0.0
 	reps := 1
 	round := 0
-	while round < 9 {
+	rounds := 9
+	while round < rounds {
 		t := time_ms()
 		for i in 0..reps { keep += f() }
 		d := time_ms() - t
@@ -28,6 +29,7 @@ fn bench(name str, n int, f fn() float) {
 			continue
 		}
 		best = min(best, float(d) * 1000.0 / float(reps))
+		if d > 300 { rounds = 3 }
 		round += 1
 	}
 	if keep == 0.123 { println("") }
@@ -36,34 +38,43 @@ fn bench(name str, n int, f fn() float) {
 
 fn main() ! {
 	random_seed(1)
-	for n in [4, 10, 30, 100, 300, 1000] {
+	// "large" leaves out the small sizes, for the table with several threads.
+	large := contains(args(), "large")
+	for n in [4, 10, 30, 100, 300, 1000, 2000] {
+		if large && n < 300 || !large && n > 1000 { continue }
 		a := rand(n, n)
 		b := rand(n, n)
 		bench("matmul", n, fn() float { return matmul(a, b).data[0] })
 	}
-	for n in [100, 1000, 100000] {
-		x := rand(1, n).data
-		y := rand(1, n).data
-		bench("dot", n, () => dot(x, y))
+	if !large {
+		for n in [100, 1000, 100000] {
+			x := rand(1, n).data
+			y := rand(1, n).data
+			bench("dot", n, () => dot(x, y))
+		}
 	}
-	for n in [4, 30, 100, 300, 1000] {
+	for n in [4, 30, 100, 300, 1000, 2000] {
+		if large && n < 300 || !large && n > 1000 { continue }
 		a := rand(n, n)
 		b := rand(1, n).data
 		bench("solve", n, () => (solve(a, b) or b)[0])
 	}
-	for n in [100, 500] {
+	for n in [30, 100, 300, 1000] {
+		if large && n < 300 { continue }
 		a := rand(n, n)
 		s := sym(n)
 		p := matmul(transpose(a), a)
 		b := rand(1, n).data
+		tall := rand(4 * n, n)
+		right := rand(1, 4 * n).data
+		bench("solve_mat", n, () => (solve_mat(a, s) or a).data[0])
 		bench("inv", n, () => (inv(a) or a).data[0])
 		bench("cholesky", n, () => (cholesky(p) or a).data[0])
 		bench("qr", n, () => qr(a).r.data[0])
+		bench("lstsq", n, () => (lstsq(tall, right) or b)[0])
 		bench("eigh", n, () => (eigh(s) or Eigh{values: b, vectors: a}).values[0])
-	}
-	for n in [30, 100, 300] {
-		a := rand(n, n)
-		b := rand(1, n).data
 		bench("svd", n, () => (svd(a) or Svd{u: a, s: b, vt: a}).s[0])
+		bench("eigvals", n, () => float(len(eigvals(a) or [])))
+		bench("eig", n, () => (eig(a) or Eig{re: a, im: a, values: []}).re.data[0])
 	}
 }

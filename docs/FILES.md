@@ -28,7 +28,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_types | 530 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check_values | 430 | Typed nodes, and conversions between types |
 | cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
-| crypto_code | 540 | Written by tools/gen_stubs.py; do not edit |
+| crypto_code | 580 | Written by tools/gen_stubs.py; do not edit |
 | doc | 170 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
 | fixes | 290 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
@@ -118,7 +118,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_tests | 420 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 190 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| std_files | 210 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 150 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 540 | The typed, lowered program that check.lych produces for the code generator |
@@ -169,6 +169,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | bus_none | 30 | The wires of std/bus where a system has none for programs: Windows and WebAssembly |
 | bus_tape | 180 | Recordings of std/bus: what went over a bus as lines of text, and the same lines in the place of the device |
 | chip | 100 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3 |
+| complex | 10 | The complex number that std/linalg and std/solve return |
 | compress | 150 | Compressed data: gzip, zlib and bare deflate, whole or in pieces |
 | compress_deflate | 420 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
 | compress_formats | 150 | Part of std/compress: gzip and zlib, what they put around deflate data, whole and in pieces |
@@ -224,9 +225,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | json_rows | 150 | Part of std/json: rows of a database read straight into structs |
 | json_typed | 540 | Part of std/json: json_decode, json_encode and form_decode for any type |
 | linalg | 260 | Vectors and matrices of floats |
-| linalg_eigen | 200 | Part of std/linalg: eigenvalues and singular values |
-| linalg_loops | 240 | Part of std/linalg: the loops everything else is made of, on addresses |
-| linalg_solve | 420 | Part of std/linalg: linear systems, LU, Cholesky, QR and least squares |
+| linalg_deflate | 210 | Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR steps have isolated them (aggressive early deflation, Braman, ... |
+| linalg_divide | 220 | Part of std/linalg: eigenvalues and vectors of a large symmetric tridiagonal matrix by divide and conquer (Cuppen; Gu and Eisenstat 1995; dstedc of LAPACK) |
+| linalg_eig | 320 | Part of std/linalg: eigenvalues and eigenvectors of any square matrix |
+| linalg_eigen | 170 | Part of std/linalg: eigenvalues of symmetric matrices |
+| linalg_expm | 40 | Part of std/linalg: the exponential of a matrix |
+| linalg_house | 110 | Part of std/linalg: reflections of Householder, one at a time and many at once |
+| linalg_loops | 450 | Part of std/linalg: the loops everything else is made of, on addresses |
+| linalg_qr | 170 | Part of std/linalg: QR factors and least squares |
+| linalg_schur | 500 | Part of std/linalg: the real Schur form of a square matrix, a = z t z^T with z orthogonal and t upper triangular but for 2x2 blocks on its diagonal, one for ... |
+| linalg_solve | 380 | Part of std/linalg: linear systems, LU and Cholesky |
+| linalg_svd | 430 | Part of std/linalg: singular values, and what is read from them |
+| linalg_waves | 180 | Part of std/linalg: many rotations of the rows of a matrix, saved and then done together |
 | log | 380 | Log lines with a level and fields, counters and times |
 | log_metrics | 250 | Part of std/log: counters and times, given out as text for Prometheus |
 | math | 510 | Floating point math in pure Lychee |
@@ -245,7 +255,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_s3 | 140 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 80 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 190 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
-| os_linux | 370 | Operating system layer for Linux x86-64 |
+| os_linux | 400 | Operating system layer for Linux x86-64 |
 | os_linux_files | 380 | Operating system layer for Linux: files |
 | os_linux_net | 550 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 420 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
@@ -253,7 +263,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_wasm | 430 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 430 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
-| os_windows | 400 | Operating system layer for Windows |
+| os_windows | 440 | Operating system layer for Windows |
 | os_windows_files | 440 | Operating system layer for Windows: files |
 | os_windows_net | 390 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 200 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
@@ -270,10 +280,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_floats | 490 | Core library: floats to text and back, exactly |
 | prelude_format | 200 | Core library: rounding, fmt, repeat and padding |
 | prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
-| prelude_lists | 340 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
-| prelude_maps | 280 | Core library: maps, an insertion-ordered hash table |
+| prelude_lists | 360 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
+| prelude_maps | 340 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 200 | Core library: text form and equality of any value, guided by type descriptors |
-| prelude_sort | 410 | Core library: map, filter, fold and sorting |
+| prelude_sort | 530 | Core library: map, filter, fold and sorting |
 | prelude_system | 340 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 480 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 490 | Core library: threads, spawn, wait and channels |
@@ -282,13 +292,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | regex | 350 | Regular expressions without backtracking blowup |
 | regex_parse | 290 | Part of std/regex: the pattern to a tree |
 | regex_run | 430 | Part of std/regex: runs a compiled pattern over a text |
-| solve | 440 | Equations, integrals, differential equations, minima, splines, curve fitting |
+| solve | 430 | Equations, integrals, differential equations, minima, splines, curve fitting |
 | solve_calculus | 210 | Part of std/solve: integrals and differential equations |
 | solve_fit | 310 | Part of std/solve: fitting a formula to data, minima with bounds, integrals over areas |
 | solve_linprog | 350 | Part of std/solve: linear programming |
 | solve_minima | 180 | Part of std/solve: minima of functions |
 | solve_spline | 170 | Part of std/solve: curves through points |
 | solve_stiff | 340 | Part of std/solve: stiff differential equations, and stopping at an event |
+| sparse | 140 | Sparse matrices: those with so many zeros that only the other numbers are kept |
+| sparse_direct | 260 | Part of std/sparse: linear systems by elimination, in an order that keeps most zeros |
+| sparse_solve | 230 | Part of std/sparse: linear systems by steps that come closer to the solution, each of which costs little more than a product with the matrix |
 | special | 270 | The error function, gamma and beta |
 | special_inc | 300 | Part of std/special: the incomplete gamma and beta functions and their inverses |
 | st7789 | 90 | Driver of the display controller ST7789, colour screens of up to 240 by 320 dots on SPI |
