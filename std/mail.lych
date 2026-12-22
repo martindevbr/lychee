@@ -1,0 +1,130 @@
+// Sending mail through a mail server. import "std/mail"
+//
+//	m := mail_open("smtp://user:password@smtp.example.com")?
+//	mail_send(m, Mail{from: "Shop <shop@example.com>", to: ["ann@example.org"], subject: "Hello", text: "..."})?
+//
+// The address of the server comes from a setting of the program, such as env("MAIL_URL"); with
+// dir:outbox the messages go into that directory in place of a server.
+//
+// A Mailer keeps its connections for the next message. Any thread may use it, and http_serve
+// gives each worker a copy.
+
+import "std/encoding"
+import "std/crypto"
+import "std/fs"
+import "std/json"
+import "std/net"
+import "std/time"
+import "std/mail_form"
+import "std/mail_smtp"
+import "std/mail_text"
+
+struct Mailer {
+	// Connections that wait for the next message.
+	rest chan MailConn
+	// The address with its password: a channel, so that showing a Mailer shows none of it.
+	// Whoever reads it puts it back.
+	conf chan MailConf
+}
+
+// How long a connection rests before it is not used again: servers end them soon after.
+const __MAIL_REST = 60000
+
+// Reads the address of a mail server: smtps://user:password@host (TLS from the start),
+// smtp://user:password@host (STARTTLS) or dir:PATH. docs/modules/mail.md has the settings. It
+// opens no connection yet, so a program starts also while the mail server is away.
+fn mail_open(url str) !Mailer {
+	conf := __mail_conf(url)?
+	m := Mailer{rest: make(chan MailConn), conf: make(chan MailConf)}
+	send(m.conf, conf)
+	return m
+}
+
+// Sends a message to all of its recipients or, when the server refuses one of them, to nobody.
+// Returns its Message-ID. mail_again says what an error means for a second try.
+fn mail_send(m Mailer, mail Mail) !str {
+	conf := recv(m.conf)?
+	send(m.conf, conf)
+	out := __mail_out(mail, conf.dkim)?
+	if conf.dir != "" {
+		__mail_keep(conf.dir, mail, out.data)?
+		return out.id
+	}
+	if c := __mail_rested(m) {
+		ok := true
+		__mail_deliver(c, out) catch e {
+			// A server may end a connection that rests at any moment. As long as it has said
+			// nothing about this message, a new one is as good as the first.
+			if c.begun || c.net.sock >= 0 {
+				__mail_back(m, c)
+				fail e
+			}
+			ok = false
+		}
+		if ok {
+			__mail_back(m, c)
+			return out.id
+		}
+	}
+	c := __mail_connect(conf)?
+	__mail_deliver(c, out) catch e {
+		__mail_back(m, c)
+		fail e
+	}
+	__mail_back(m, c)
+	return out.id
+}
+
+// Whether the same message may get through later: true when the server said so (an answer of
+// 4xx) or could not be reached, false when a second try would end the same way.
+fn mail_again(e str) bool {
+	return ends_with(e, __MAIL_LATER)
+}
+
+// The address alone of "ann@example.com" or "Ann Lee <ann@example.com>"; fails when that is none
+// by its form. Whether somebody reads the mail there shows only when it is sent.
+fn mail_address(text str) !str {
+	return __mail_person("the text", text)?.address
+}
+
+// Ends the connections that rest. A later mail_send opens one again.
+fn mail_close(m Mailer) {
+	while select(m.rest, 0) == 0 {
+		c := recv(m.rest, 0) catch e { return }
+		__mail_leave(c)
+	}
+}
+
+// ---- inside ----
+
+// A connection that rests and still stands.
+fn __mail_rested(m Mailer) ?MailConn {
+	while select(m.rest, 0) == 0 {
+		c := recv(m.rest, 0) catch e { return none }
+		// The server says nothing to a connection that rests, unless it ends it.
+		if time_ms() - c.at < __MAIL_REST && !(net_wait(c.net, 0) or true) { return c }
+		__mail_leave(c)
+	}
+	return none
+}
+
+fn __mail_back(m Mailer, c MailConn) {
+	if c.net.sock >= 0 { send(m.rest, c) }
+}
+
+// Writes a message into a directory: NAME.eml as it would be sent, and NAME.json with the Mail,
+// for tests: its text as it was given, bcc too, and files without their data. The names sort in
+// the order of sending.
+fn __mail_keep(dir str, m Mail, data str) ! {
+	if !is_dir(dir) { make_dir(dir) catch e { fail "mail: ${e}${__MAIL_LATER}" } }
+	last := __mail_last
+	// A thread sends several in one millisecond.
+	__mail_last = max(unix_ms(), last + 1)
+	path := "${dir}/${__mail_last}-${hex_encode(random_bytes(4))}"
+	files := map(m.files, f => MailFile{name: f.name, type: f.type, id: f.id})
+	shown := Mail{from: m.from, to: m.to, cc: m.cc, bcc: m.bcc, reply_to: m.reply_to, subject: m.subject, text: m.text, html: m.html, files: files, headers: m.headers}
+	replace_file("${path}.json", json_encode(shown)) catch e { fail "mail: ${e}${__MAIL_LATER}" }
+	replace_file("${path}.eml", data) catch e { fail "mail: ${e}${__MAIL_LATER}" }
+}
+
+global __mail_last int

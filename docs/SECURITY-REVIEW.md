@@ -164,6 +164,21 @@ The checking mode ran `tests/net.lych` and `net_check.py` whole but for its spee
 
 The checking mode ran `tests/postgres.lych` and `pg_check.py --check` whole, with a real server.
 
+## Mail: std/mail
+
+| What | State |
+|---|---|
+| Headers and commands from outside | line breaks and control characters in addresses, names, subjects, headers, names and types of files are refused; a command is looked at once more before it is sent |
+| Ends of a message | only CR LF ends a line, whatever the text had, and dots are doubled, so no text ends the message early for any server |
+| Recipients | one address for each text given; `bcc` only in the envelope |
+| TLS | always, with the certificate checked, but for `tls=off` with a server on this machine. No STARTTLS offered, or more words behind its yes: nothing is sent. What the server said before is asked again, and its text not shown |
+| The password | only sent over TLS; in no error, also when the server says it back as it is or in base64; not shown when a `Mailer` is printed |
+| Answers of a hostile server | 2,000 bytes for a line, 100 lines, one time limit for the whole answer however it trickles; control characters taken out of errors |
+| A connection that broke | the message is tried again by itself only when the server had said nothing about it |
+| DKIM | rsa-sha256; `from` and other headers are named once more than they are there, so that none can be added. The signature is checked before it is used, as for PSS |
+
+None of its files uses raw memory. `mail_check.py --check` ran in the checking mode, and `fuzz_parsers.py` has the target `mail`.
+
 ## Certificates by themselves: RFC 8555
 
 `std/http_acme.lych`, behind `http_tls_auto`. Everything that the authority sends is treated as hostile, although it comes over https with a checked certificate. `tests/acme.lych` runs it against an authority of its own (`tests/tools/acme_ca.lych`) that is strict about nonces, signatures, addresses, requests and the order of steps, and that has 30 ways to answer wrongly.

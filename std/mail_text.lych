@@ -1,0 +1,311 @@
+// Part of std/mail: the text of a message in the forms that mail can carry: addresses, header
+// lines, quoted-printable and base64.
+
+import "std/encoding"
+
+// An error of this module ends with one of these two, which mail_again reads.
+const __MAIL_LATER = " (try again)"
+const __MAIL_NEVER = " (do not try again)"
+
+fn __mail_bad(why str) str {
+	return "mail: ${why}${__MAIL_NEVER}"
+}
+
+// ---- characters ----
+
+// How many bytes the character at s[i] has, 0 when it is not valid UTF-8.
+fn __mail_char(s str, i int) int {
+	c := int(s[i])
+	if c < 128 { return 1 }
+	n := 4
+	if c < 0xC2 || c > 0xF4 { return 0 }
+	if c < 0xF0 { n = 3 }
+	if c < 0xE0 { n = 2 }
+	if i + n > len(s) { return 0 }
+	for k in 1..n {
+		if s[i + k] & 192 != 128 { return 0 }
+	}
+	d := int(s[i + 1])
+	if (c == 0xE0 && d < 0xA0) || (c == 0xED && d > 0x9F) || (c == 0xF0 && d < 0x90) || (c == 0xF4 && d > 0x8F) { return 0 }
+	return n
+}
+
+fn __mail_ascii(s str) bool {
+	for c in s {
+		if c > 126 { return false }
+	}
+	return true
+}
+
+// The text with U+FFFD for every byte that is not UTF-8. With lines, all kinds of line ends
+// become CR LF, the only one that a server must not take for something else.
+fn __mail_clean(s str, lines bool) str {
+	out := make([]byte, 0)
+	n := len(s)
+	i := 0
+	from := 0
+	while i < n {
+		c := s[i]
+		if c == '\r' && i + 1 < n && s[i + 1] == '\n' {
+			i += 2
+			continue
+		}
+		if lines && (c == '\n' || c == '\r') {
+			push(out, s[from..i])
+			push(out, "\r\n")
+			i += 1
+			from = i
+			continue
+		}
+		size := __mail_char(s, i)
+		if size == 0 {
+			push(out, s[from..i])
+			push(out, "\xEF\xBF\xBD")
+			i += 1
+			from = i
+			continue
+		}
+		i += size
+	}
+	if from == 0 { return s }
+	push(out, s[from..])
+	return str(out)
+}
+
+// Refuses line breaks and other control characters, with which a value could become a header or
+// a command of its own.
+fn __mail_line(what str, s str) ! {
+	for c in s {
+		if c == '\r' || c == '\n' { fail __mail_bad("a line break in ${what}") }
+		if c < 32 || c == 127 { fail __mail_bad("a control character in ${what}") }
+	}
+}
+
+// ---- addresses ----
+
+struct MailPerson {
+	name str
+	address str
+}
+
+// Reads "ann@example.com" or "Ann Lee <ann@example.com>". A name may have any characters but
+// control ones, commas too: this is always one address, the one between the last < and the end.
+fn __mail_person(what str, s str) !MailPerson {
+	__mail_line(what, s)?
+	text := trim(s)
+	name := ""
+	if ends_with(text, ">") {
+		at := -1
+		for i, c in text {
+			if c == '<' { at = i }
+		}
+		if at < 0 { fail __mail_bad("'${text}' in ${what} is no address") }
+		name = trim(text[..at])
+		text = text[at + 1..len(text) - 1]
+		n := len(name)
+		if n > 1 && name[0] == '"' && name[n - 1] == '"' { name = trim(replace(replace(name[1..n - 1], "\\\"", "\""), "\\\\", "\\")) }
+	}
+	why := __mail_wrong(text)
+	if why != "" { fail __mail_bad("'${text}' in ${what} is no address: ${why}") }
+	return MailPerson{name: __mail_clean(name, false), address: text}
+}
+
+// What is wrong with the form of an address, or "".
+fn __mail_wrong(s str) str {
+	at := find(s, "@")
+	if at < 0 { return "there is no @" }
+	if at == 0 { return "nothing before the @" }
+	if at > 64 || len(s) - at > 254 { return "it is too long" }
+	if !__mail_ascii(s) { return "letters outside of ASCII are not supported; a domain has a form with xn--" }
+	was := '.'
+	for c in s[..at] {
+		if c == '.' && was == '.' { return "a dot at the wrong place" }
+		if !is_letter(c) && !is_digit(c) && c != '_' && find(".!#$%&'*+-/=?^`{|}~", chr(c)) < 0 { return "a character that is not allowed before the @" }
+		was = c
+	}
+	if was == '.' { return "a dot at the wrong place" }
+	domain := s[at + 1..]
+	parts := split(domain, ".")
+	if len(parts) == 1 && lower(domain) != "localhost" { return "the domain has no dot" }
+	for p in parts {
+		if p == "" { return "a dot at the wrong place" }
+		if len(p) > 63 { return "it is too long" }
+		if p[0] == '-' || p[len(p) - 1] == '-' { return "a hyphen at the wrong place" }
+		for c in p {
+			if !(c < 128 && (is_letter(c) || is_digit(c) || c == '-')) || c == '_' { return "a character that is not allowed in a domain" }
+		}
+	}
+	return ""
+}
+
+// ---- header lines ----
+
+// Adds `name: value`, folded at spaces, or as encoded words (RFC 2047) when it has to be.
+fn __mail_header(out []byte, name str, value str) {
+	push(out, name)
+	push(out, ": ")
+	__mail_folded(out, len(name) + 2, trim(value))
+	push(out, "\r\n")
+}
+
+fn __mail_folded(out []byte, col int, value str) {
+	n := len(value)
+	// The longest piece without a space where a line may break.
+	start := 0
+	long := 0
+	for i in 0..n + 1 {
+		if i == n || __mail_break(value, i) {
+			long = max(long, i - start)
+			start = i
+		}
+	}
+	if !__mail_ascii(value) || contains(value, "=?") || long > 900 {
+		__mail_words(out, col, value)
+		return
+	}
+	start = 0
+	for i in 1..n + 1 {
+		if i < n && !__mail_break(value, i) { continue }
+		if start > 0 && col + i - start > 78 {
+			push(out, "\r\n")
+			col = 0
+		}
+		push(out, value[start..i])
+		col += i - start
+		start = i
+	}
+}
+
+// A line may break before a space that stands alone, so that no line is made of spaces.
+fn __mail_break(s str, i int) bool {
+	return i > 0 && i + 1 < len(s) && s[i] == ' ' && s[i - 1] != ' ' && s[i + 1] != ' '
+}
+
+// Encoded words of base64, 75 characters at most and never cut inside a character.
+fn __mail_words(out []byte, col int, value str) {
+	s := __mail_clean(value, false)
+	at := 0
+	while at < len(s) {
+		// "=?UTF-8?B?" and "?=" are 12 characters.
+		room := max((64 - col) / 4 * 3, 12)
+		end := at
+		while end < len(s) {
+			k := max(__mail_char(s, end), 1)
+			if end + k - at > room { break }
+			end += k
+		}
+		if at > 0 { push(out, "\r\n ") }
+		push(out, "=?UTF-8?B?")
+		push(out, base64_encode(bytes(s[at..end])))
+		push(out, "?=")
+		at = end
+		col = 1
+	}
+}
+
+// A header with addresses, each on a line of its own.
+fn __mail_people(out []byte, header str, people []MailPerson) {
+	if len(people) == 0 { return }
+	push(out, header)
+	push(out, ": ")
+	for i, p in people {
+		if i > 0 { push(out, ",\r\n ") }
+		if p.name == "" {
+			push(out, p.address)
+			continue
+		}
+		coded := false
+		plain := true
+		for k, c in p.name {
+			if c > 126 || !(is_letter(c) || is_digit(c) || (c == ' ' && p.name[k + 1] != ' ')) { plain = false }
+		}
+		if plain && len(p.name) <= 60 {
+			push(out, p.name)
+		} else if __mail_ascii(p.name) && len(p.name) <= 60 && !contains(p.name, "=?") {
+			append(out, '"')
+			push(out, replace(replace(p.name, "\\", "\\\\"), "\"", "\\\""))
+			append(out, '"')
+		} else {
+			__mail_words(out, len(header) + 2, p.name)
+			coded = true
+		}
+		if coded || len(p.name) + len(p.address) > 50 { push(out, "\r\n") }
+		push(out, " <${p.address}>")
+	}
+	push(out, "\r\n")
+}
+
+// ---- bodies ----
+
+// Adds the last headers of a part with text, and the text, whose lines end with CR LF.
+fn __mail_text(out []byte, kind str, given str) {
+	push(out, "Content-Type: ${kind}; charset=utf-8\r\n")
+	text := __mail_clean(given, true)
+	odd := 0
+	plain := true
+	start := 0
+	for i, c in text {
+		if c > 126 || c == '=' || (c < 32 && c != '\t' && c != '\r' && c != '\n') { odd += 1 }
+		if c > 126 || (c < 32 && c != '\t' && c != '\r' && c != '\n') { plain = false }
+		if c == '\n' { start = i + 1 }
+		if i - start > 990 { plain = false }
+		// Some mailboxes put a > before such a line.
+		if i == start && c == 'F' && starts_with(text[i..min(i + 5, len(text))], "From ") { plain = false }
+	}
+	if plain {
+		push(out, "Content-Transfer-Encoding: 7bit\r\n\r\n")
+		push(out, text)
+	} else if odd * 6 > len(text) {
+		push(out, "Content-Transfer-Encoding: base64\r\n\r\n")
+		__mail_base64(out, text)
+	} else {
+		push(out, "Content-Transfer-Encoding: quoted-printable\r\n\r\n")
+		__mail_quoted(out, text)
+	}
+}
+
+fn __mail_base64(out []byte, data str) {
+	text := base64_encode(bytes(data))
+	at := 0
+	while at < len(text) {
+		end := min(at + 76, len(text))
+		push(out, text[at..end])
+		push(out, "\r\n")
+		at = end
+	}
+}
+
+// Quoted-printable (RFC 2045): lines of 76 characters at most.
+fn __mail_quoted(out []byte, text str) {
+	digits := "0123456789ABCDEF"
+	n := len(text)
+	col := 0
+	for i, c in text {
+		if c == '\r' { continue }
+		if c == '\n' {
+			push(out, "\r\n")
+			col = 0
+			continue
+		}
+		last := i + 1 == n || text[i + 1] == '\r'
+		code := c > 126 || c < 32 || c == '='
+		// Spaces at the end of a line would get lost.
+		if c == ' ' || c == '\t' { code = last }
+		if (col == 0 || col >= 75) && (c == '.' || c == 'F') { code = true }
+		size := 1
+		if code { size = 3 }
+		// One place stays free for the = of a line that goes on.
+		if col + size > 75 {
+			push(out, "=\r\n")
+			col = 0
+		}
+		if code {
+			append(out, '=')
+			append(out, digits[c >> 4])
+			append(out, digits[c & 15])
+		} else {
+			append(out, c)
+		}
+		col += size
+	}
+}

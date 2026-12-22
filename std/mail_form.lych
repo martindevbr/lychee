@@ -1,0 +1,263 @@
+// Part of std/mail: a message as a struct becomes the text that travels (RFC 5322 and MIME).
+
+import "std/crypto"
+import "std/encoding"
+import "std/http"
+import "std/time"
+import "std/mail_dkim"
+import "std/mail_text"
+
+// A message. from, one of to, cc and bcc, and text or html are needed. An address is
+// "ann@example.com" or "Ann Lee <ann@example.com>".
+struct Mail {
+	from str
+	to []str
+	cc []str
+	// Get the message too, and nobody sees that.
+	bcc []str
+	reply_to str
+	subject str
+	// With both, the reader's program shows the one that it can: give both.
+	text str
+	html str
+	files []MailFile
+	// Further headers, such as "List-Unsubscribe" or a "Message-ID" of your own.
+	headers map[str]str
+}
+
+// A file that goes with a message.
+struct MailFile {
+	name str
+	// Its bytes: read_file(path)?
+	data str
+	// "application/pdf"; left out, it follows from the name.
+	type str
+	// For a picture inside the html: "logo" for <img src="cid:logo">. It is not listed as a file.
+	id str
+}
+
+// A message ready to go.
+struct MailOut {
+	id str
+	from str
+	to []str
+	data str
+}
+
+fn __mail_out(m Mail, key ?MailKey) !MailOut {
+	if trim(m.from) == "" { fail __mail_bad("the message has no from") }
+	from := __mail_person("from", m.from)?
+	reply := make([]MailPerson, 0)
+	if trim(m.reply_to) != "" { append(reply, __mail_person("reply_to", m.reply_to)?) }
+	to := __mail_all("to", m.to)?
+	cc := __mail_all("cc", m.cc)?
+	all := make([]str, 0)
+	seen := make(map[str]bool)
+	for list in [to, cc, __mail_all("bcc", m.bcc)?] {
+		for p in list {
+			if has(seen, p.address) { continue }
+			seen[p.address] = true
+			append(all, p.address)
+		}
+	}
+	if len(all) == 0 { fail __mail_bad("the message goes to nobody: to, cc and bcc are empty") }
+	if m.text == "" && m.html == "" { fail __mail_bad("the message has neither text nor html") }
+	__mail_line("the subject", m.subject)?
+
+	domain := from.address[find(from.address, "@") + 1..]
+	id := "<${hex_encode(random_bytes(16))}@${domain}>"
+	date := rfc2822_text(unix_time(), zone_fixed(0))
+	more := make([]byte, 0)
+	for name, value in m.headers {
+		__mail_extra(name, value)?
+		low := lower(name)
+		if low == "message-id" {
+			id = trim(value)
+		} else if low == "date" {
+			date = trim(value)
+		} else {
+			__mail_header(more, name, value)
+		}
+	}
+
+	head := make([]byte, 0)
+	__mail_people(head, "From", [from])
+	__mail_people(head, "To", to)
+	if len(to) + len(cc) == 0 { push(head, "To: undisclosed-recipients:;\r\n") }
+	__mail_people(head, "Cc", cc)
+	__mail_people(head, "Reply-To", reply)
+	__mail_header(head, "Subject", m.subject)
+	push(head, "Date: ${date}\r\nMessage-ID: ${id}\r\nMIME-Version: 1.0\r\n")
+	push(head, str(more))
+	// The first headers of the part are the last ones of the message.
+	part := make([]byte, 0)
+	__mail_parts(part, m)?
+	all_text := str(part)
+	if !ends_with(all_text, "\r\n") { all_text = all_text + "\r\n" }
+	cut := find(all_text, "\r\n\r\n") + 2
+	push(head, all_text[..cut])
+	text := str(head)
+	out := make([]byte, 0)
+	if k := key { push(out, __mail_sign(k, domain, text, all_text[cut + 2..], unix_time())?) }
+	push(out, text)
+	push(out, all_text[cut..])
+	return MailOut{id: id, from: from.address, to: all, data: str(out)}
+}
+
+fn __mail_all(what str, list []str) ![]MailPerson {
+	out := make([]MailPerson, 0)
+	for s in list { append(out, __mail_person(what, s)?) }
+	return out
+}
+
+// Checks a header of the program's own.
+fn __mail_extra(name str, value str) ! {
+	if name == "" || len(name) > 70 { fail __mail_bad("a header without a name, or with a long one") }
+	for c in name {
+		if c < 33 || c > 126 || c == ':' { fail __mail_bad("a character in the name of a header that is not allowed there") }
+	}
+	__mail_line("the header ${name}", value)?
+	low := lower(name)
+	if contains(["from", "to", "cc", "bcc", "reply-to", "subject", "mime-version", "return-path", "dkim-signature"], low) || starts_with(low, "content-") || starts_with(low, "resent-") {
+		fail __mail_bad("the header ${name} is made from the fields of Mail, or has no place in it")
+	}
+	v := trim(value)
+	if v == "" || len(v) > 8000 { fail __mail_bad("the header ${name} is empty or very long") }
+	if low == "message-id" {
+		at := find(v, "@")
+		good := len(v) < 250 && at > 1 && at < len(v) - 2 && v[0] == '<' && v[len(v) - 1] == '>' && __mail_ascii(v)
+		if !good || find(v[1..len(v) - 1], "<") >= 0 || find(v, ">") < len(v) - 1 || find(v, " ") >= 0 { fail __mail_bad("a Message-ID is <something@domain>") }
+	}
+	if low == "date" { rfc2822_to_unix(v) catch e { fail __mail_bad("the header Date is no date of mail: rfc2822_text of std/time writes one") } }
+}
+
+// ---- the parts ----
+
+// Adds the headers of the content, an empty line, and the content.
+fn __mail_parts(out []byte, m Mail) ! {
+	inside := make([]MailFile, 0)
+	beside := make([]MailFile, 0)
+	for f in m.files {
+		__mail_line("the name of a file", f.name)?
+		if len(f.name) > 255 { fail __mail_bad("the name of a file is longer than 255 bytes") }
+		if f.id == "" {
+			if f.name == "" { fail __mail_bad("a file without a name") }
+			append(beside, f)
+			continue
+		}
+		for c in f.id {
+			if c > 126 || !(is_letter(c) || is_digit(c) || c == '.' || c == '_' || c == '-' || c == '@') { fail __mail_bad("the id of a file has letters of ASCII, digits and . _ - @ only") }
+		}
+		if m.html == "" { fail __mail_bad("the file ${f.name} has an id, for html, and the message has no html") }
+		append(inside, f)
+	}
+	if len(beside) == 0 {
+		__mail_words_part(out, m, inside)?
+		return
+	}
+	mark := __mail_open_parts(out, "multipart/mixed")
+	__mail_next(out, mark)
+	__mail_words_part(out, m, inside)?
+	for f in beside {
+		__mail_next(out, mark)
+		__mail_file(out, f)?
+	}
+	__mail_end(out, mark)
+}
+
+// What there is to read: text, html with its pictures, or both.
+fn __mail_words_part(out []byte, m Mail, inside []MailFile) ! {
+	if m.html == "" {
+		__mail_text(out, "text/plain", m.text)
+		return
+	}
+	if m.text == "" {
+		__mail_html(out, m.html, inside)?
+		return
+	}
+	// The best form comes last.
+	mark := __mail_open_parts(out, "multipart/alternative")
+	__mail_next(out, mark)
+	__mail_text(out, "text/plain", m.text)
+	__mail_next(out, mark)
+	__mail_html(out, m.html, inside)?
+	__mail_end(out, mark)
+}
+
+fn __mail_html(out []byte, html str, inside []MailFile) ! {
+	if len(inside) == 0 {
+		__mail_text(out, "text/html", html)
+		return
+	}
+	mark := __mail_open_parts(out, "multipart/related; type=\"text/html\"")
+	__mail_next(out, mark)
+	__mail_text(out, "text/html", html)
+	for f in inside {
+		__mail_next(out, mark)
+		__mail_file(out, f)?
+	}
+	__mail_end(out, mark)
+}
+
+// The mark between parts. "=_" is in no quoted-printable and no base64, and nobody can guess the rest.
+fn __mail_open_parts(out []byte, kind str) str {
+	mark := "=_${hex_encode(random_bytes(16))}"
+	push(out, "Content-Type: ${kind};\r\n boundary=\"${mark}\"\r\n")
+	return mark
+}
+
+fn __mail_next(out []byte, mark str) {
+	push(out, "\r\n--${mark}\r\n")
+}
+
+fn __mail_end(out []byte, mark str) {
+	push(out, "\r\n--${mark}--\r\n")
+}
+
+fn __mail_file(out []byte, f MailFile) ! {
+	kind := f.type
+	if kind == "" { kind = __http_type(f.name) }
+	__mail_line("the type of a file", kind)?
+	if !__mail_ascii(kind) || find(kind, "/") < 1 || len(kind) > 200 || starts_with(lower(kind), "multipart/") || starts_with(lower(kind), "message/") { fail __mail_bad("the type of the file ${f.name} is none for a file: application/pdf, image/png") }
+	push(out, "Content-Type: ${kind}\r\nContent-Transfer-Encoding: base64\r\n")
+	place := "attachment"
+	if f.id != "" {
+		place = "inline"
+		push(out, "Content-ID: <${f.id}>\r\n")
+	}
+	push(out, "Content-Disposition: ${place}")
+	if f.name != "" {
+		push(out, ";\r\n ")
+		__mail_file_name(out, __mail_clean(f.name, false))
+	}
+	push(out, "\r\n\r\n")
+	__mail_base64(out, f.data)
+}
+
+fn __mail_file_name(out []byte, name str) {
+	if __mail_ascii(name) && len(name) <= 60 && !contains(name, "=?") {
+		push(out, "filename=\"${replace(replace(name, "\\", "\\\\"), "\"", "\\\"")}\"")
+		return
+	}
+	// RFC 2231: the character set, then every byte that is not plain as %XX, in pieces.
+	digits := "0123456789ABCDEF"
+	text := bytes("UTF-8''")
+	part := 0
+	for c in name {
+		if len(text) > 60 {
+			push(out, "filename*${part}*=${str(text)};\r\n ")
+			part += 1
+			text = make([]byte, 0)
+		}
+		if c < 128 && (is_letter(c) || is_digit(c) || c == '.' || c == '-' || c == '_') {
+			append(text, c)
+		} else {
+			append(text, '%')
+			append(text, digits[c >> 4])
+			append(text, digits[c & 15])
+		}
+	}
+	number := ""
+	if part > 0 { number = "*${part}" }
+	push(out, "filename${number}*=${str(text)}")
+}

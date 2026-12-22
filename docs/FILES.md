@@ -135,7 +135,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_trace | 50 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | size_map | 70 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 210 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| std_files | 220 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 160 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 540 | The typed, lowered program that check.lych produces for the code generator |
@@ -202,7 +202,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_gcm | 310 | Part of std/crypto: AES-GCM |
 | crypto_password | 220 | Part of std/crypto: password hashing, PBKDF2 and scrypt |
 | crypto_rsa | 110 | Part of std/crypto: RSA signature checks |
-| crypto_rsa_sign | 210 | Part of std/crypto: making RSA signatures (PSS), in constant time |
+| crypto_rsa_sign | 240 | Part of std/crypto: making RSA signatures (PSS and PKCS #1 v1.5), in constant time |
 | crypto_sha512 | 110 | Part of std/crypto: SHA-512 and SHA-384 |
 | crypto_sign | 410 | Part of std/crypto: ECDSA signatures and keys, and ECDH, in constant time |
 | crypto_x25519 | 150 | Part of std/crypto: X25519 |
@@ -258,6 +258,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | linalg_waves | 180 | Part of std/linalg: many rotations of the rows of a matrix, saved and then done together |
 | log | 380 | Log lines with a level and fields, counters and times |
 | log_metrics | 250 | Part of std/log: counters and times, given out as text for Prometheus |
+| mail | 130 | Sending mail through a mail server |
+| mail_dkim | 100 | Part of std/mail: signing a message for a domain (DKIM, RFC 6376), with rsa-sha256 |
+| mail_form | 260 | Part of std/mail: a message as a struct becomes the text that travels (RFC 5322 and MIME) |
+| mail_smtp | 380 | Part of std/mail: the address of a mail server, and the conversation with it (SMTP, RFC 5321; submission, RFC 6409 and 8314) |
+| mail_text | 310 | Part of std/mail: the text of a message in the forms that mail can carry: addresses, header lines, quoted-printable and base64 |
 | math | 510 | Floating point math in pure Lychee |
 | math_int | 150 | Part of std/math: functions over ints |
 | math_trig | 440 | Part of std/math: trigonometric and hyperbolic functions |

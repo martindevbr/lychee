@@ -27,6 +27,7 @@ import "std/fs"
 import "std/compress"
 import "std/net"
 import "std/postgres"
+import "std/mail"
 import "std/zip"
 import "std/xlsx"
 
@@ -604,6 +605,53 @@ fn t_rows(r Rnd) str {
 	return rows_agree[Tree](r, ["i", "l", "m", "e", "c", "j", "oj"], ["12", "[1, 2]", "{\"a\":1.5}", "Pale", "{\"i\":1,\"f\":2,\"b\":true,\"y\":\"3\",\"s\":\"\"}", "[1]", "x"], false)
 }
 
+// Addresses, URLs and whole messages: whatever goes in, what comes out has only the headers of
+// ours and lines that may be sent.
+fn t_mail(r Rnd) str {
+	odd := ["<", ">", "@", "\"", "\\", ",", "\r\n", "\n", "=?", "?=", " ", "\xff", "\xf0\x9f", ".", "\r\n.\r\n", "\x00", "é", "日本", "From "]
+	who := mutate(r, "Ann \"X\" Lée <ann.lee@mail.example.com>", odd)
+	if a := opt_address(who) {
+		if find(a, "\r") >= 0 || find(a, "\n") >= 0 || find(a, " ") >= 0 || find(a, ">") >= 0 || len(split(a, "@")) != 2 { return "an address that is none: ${json_quote(a)}" }
+	}
+	url := mutate(r, "smtp://ann%40x:hunter2@mail.example.com:587/?auth=login&name=app.example.com&timeout=9", [":", "@", "/", "?", "&", "%", "=", "tls=off", "localhost", "hunter2", "\r\n"])
+	if e := error_of(__mail_conf(url)) {
+		if find(e, "hunter2") >= 0 { return "a password in an error" }
+	}
+	if c := opt_conf(url) {
+		if c.clear && !__mail_near(c.host) { return "no TLS for another machine" }
+	}
+	m := Mail{from: "a@example.com", to: [who], subject: mutate(r, "Olá, how are you?", odd), text: mutate(r, "One\r\n.two\nthree = 3 \n", odd), html: mutate(r, "<p>日本</p>", odd)}
+	m.files = [MailFile{name: mutate(r, "a \"b\" ç.pdf", odd), data: mutate(r, "123", odd)}]
+	m.headers = {mutate(r, "X-Thing", [":", " ", "\n", "Bcc"]): mutate(r, "some words, and more", odd)}
+	out := __mail_out(m, none) catch e { return "" }
+	for c in out.data {
+		if c > 126 || c == 0 { return "a byte that mail does not carry" }
+	}
+	for line in split(out.data, "\r\n") {
+		if len(line) > 998 || find(line, "\r") >= 0 || find(line, "\n") >= 0 { return "a line that must not be sent" }
+	}
+	head := split(out.data, "\r\n\r\n")[0]
+	n := 0
+	for line in split(head, "\r\n") {
+		if !starts_with(line, " ") {
+			n += 1
+			if find(line, ": ") < 1 { return "a header line without a name" }
+		}
+	}
+	if n != 8 { return "${n} headers in place of 8" }
+	sent := __mail_dots(out.data)
+	if starts_with(sent, ".") || contains(sent, "\r\n.\r\n") { return "a message that ends early" }
+	return ""
+}
+
+fn opt_address(s str) ?str {
+	return mail_address(s) catch e { return none }
+}
+
+fn opt_conf(url str) ?MailConf {
+	return __mail_conf(url) catch e { return none }
+}
+
 fn t_ws(r Rnd) str {
 	b := make([]byte, 0)
 	for k in 0..1 + below(r, 4) {
@@ -1093,6 +1141,7 @@ fn run_case(c Case) int {
 	if t == "response" { c.bad = t_response(r) }
 	if t == "pieces" { c.bad = t_pieces(r) }
 	if t == "events" { c.bad = t_events(r) }
+	if t == "mail" { c.bad = t_mail(r) }
 	if t == "postgres" { c.bad = t_postgres(r) }
 	if t == "net" { c.bad = t_net(r) }
 	if t == "ws" { c.bad = t_ws(r) }
