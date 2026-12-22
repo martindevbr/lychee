@@ -180,3 +180,25 @@ test "template frees its memory" {
 	}
 	assert live_objects() == before
 }
+
+test "a section named like a value" {
+	v := make(map[str]str)
+	v["error"] = "<bad>"
+	v["none"] = ""
+	v["items"] = "text"
+	assert render("{{#error}}<p>{{error}}</p>{{/error}}{{^error}}fine{{/error}}", v) == "<p>&lt;bad&gt;</p>"
+	assert render("{{#none}}<p>{{none}}</p>{{/none}}{{^none}}fine{{/none}}", v) == "fine"
+	lists := make(map[str][]map[str]str)
+	a := make(map[str]str)
+	a["name"] = "a"
+	a["who"] = "ann"
+	b := make(map[str]str)
+	b["name"] = "b"
+	b["who"] = ""
+	lists["items"] = [a, b]
+	// A list comes before a value of its name, and an element's value before one outside.
+	v["who"] = "outside"
+	assert render_list("{{#items}}{{name}}{{#who}}({{who}}){{/who}} {{/items}}", v, lists) == "a(ann) b "
+	lists["items"] = []
+	assert render_list("{{#items}}x{{/items}}{{^items}}empty{{/items}}", v, lists) == "empty"
+}

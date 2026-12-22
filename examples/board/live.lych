@@ -1,0 +1,72 @@
+// The live part: every open board page holds a WebSocket. When something changes, the pages of
+// that board are told and ask for the new board; and everyone sees who else is looking.
+import "std/ws"
+import "std/json"
+
+// What the thread that knows who is looking hears.
+enum Look {
+	Came(str, str)
+	Left(str, str)
+}
+
+struct Visit {
+	room str
+	name str
+	looks chan Look
+}
+
+// A message for the page: board.js reads the fields.
+struct News {
+	changed bool
+	here []str
+}
+
+fn room_of(board int) str {
+	return "board:${board}"
+}
+
+// Tells the pages of a board to ask for it again. Called by the thread of the database.
+fn tell(board int) {
+	ws_broadcast(room_of(board), json_encode(News{changed: true}))
+}
+
+// Runs for each open page, on a thread of its own. It has no database: that belongs to the
+// thread of web_serve.
+fn watch(ws Ws, v Visit) ! {
+	ws_join(ws, v.room)
+	send(v.looks, Came(v.room, v.name))
+	while true { ws_read(ws) catch e { break } }
+	send(v.looks, Left(v.room, v.name))
+}
+
+// The one thread that knows who looks at which board. A name appears once for each page that
+// person has open.
+fn presence(looks chan Look) {
+	here := make(map[str][]str)
+	for look in looks {
+		room := ""
+		match look {
+			Came(r, name) {
+				room = r
+				if !has(here, r) { here[r] = [] }
+				append(here[r], name)
+			}
+			Left(r, name) {
+				room = r
+				for i, n in here[r] {
+					if n == name {
+						remove(here[r], i)
+						break
+					}
+				}
+			}
+		}
+		names := make([]str, 0)
+		for n in here[room] {
+			if !contains(names, n) { append(names, n) }
+		}
+		sort_strs(names)
+		ws_broadcast(room, json_encode(News{here: names}))
+		if len(names) == 0 { delete(here, room) }
+	}
+}

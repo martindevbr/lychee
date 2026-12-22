@@ -38,7 +38,7 @@ fn main() ! {
 }
 ```
 
-> **Status: version 0.12, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is faster than Rust on some programs and slower on others, and not shown to be cheaper for a model than Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
+> **Status: version 0.13, an early base.** The language, the compiler and the standard modules shown here work and are tested. Several goals of the project are not reached yet (it is faster than Rust on some programs and slower on others, and a whole session of a small model costs about 2.7 times one in Python), and the sections [What works today](#what-works-today) and [Limits you should know](#limits-you-should-know) say exactly which.
 
 ## At a glance
 
@@ -107,7 +107,7 @@ Lychee makes one decision for each of these:
 | Tokens written | No semicolons, no parentheses around conditions, type inference for locals, string interpolation, three short forms of error handling, no imports for the core library |
 | Failed builds | One canonical way to write each thing, while the forms that models bring from Go, Rust, Python and JavaScript are accepted when they have a single obvious meaning. Every remaining error carries a `fix:` line |
 | Context | No global variables, no methods, no hidden control flow. A signature shows what a function takes, what it returns and whether it can fail. `lychee summary` prints the signatures of a file without the bodies |
-| No training data | Familiar syntax built from common words. The whole language is described in [SPEC.md](SPEC.md), about 3,700 tokens, which the compiler prints with `lychee spec` |
+| No training data | Familiar syntax built from common words. The whole language is described in [SPEC.md](SPEC.md), about 3,150 tokens for the language and the core library, which the compiler prints with `lychee spec` |
 
 The reasoning and the experiments behind these decisions are in [docs/AI-STUDY.md](docs/AI-STUDY.md).
 
@@ -161,6 +161,8 @@ claude mcp add lychee -- lychee mcp
 ```
 
 Other clients take the command `lychee` with the argument `mcp`. The tools run the programs with your rights, so let the client ask before `run` and `test` where you do not trust the code.
+
+[SKILLS/](SKILLS) has a skill in the open Agent Skills format that teaches an agent how to work with the language: the shortest way of working, what goes wrong, and tested patterns for tools, servers and websites. [SKILLS/README.md](SKILLS/README.md) says how to install it in Claude Code, Codex, Gemini CLI, Cursor and others.
 
 For a chat model without tools, paste the content of [SPEC.md](SPEC.md) before the request.
 
@@ -436,20 +438,20 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 
 - **x86-64 only.** Windows and Linux. No macOS, ARM or microcontroller output yet. The Linux target is new; see [docs/LINUX.md](docs/LINUX.md) for what differs.
 - **Cycles are not freed.** Memory is reclaimed by reference counting, so two values that refer to each other stay allocated. `lychee test` reports them as leaked objects. The usual fix is to link by an index into a list. Freed memory is reused by the program and never returned to the operating system.
-- **Counting is not optimized yet.** Every copy of a reference adjusts a count. Removing most of those operations is the next step in [docs/RESEARCH.md](docs/RESEARCH.md).
-- **Not faster than Rust in general.** Of four measured programs it is faster on two, takes 1.25 times as long on the one that is all calls and arithmetic, and 1.6 times as long on the pipeline of function literals. There is no loop optimization, no vectorization and no removal of bounds checks. `split` allocates every piece, which is most of the 2.6 times that separate `words` from C.
-- **Not shown to be cheaper than Python for a model.** Programs are about 25% shorter and failed runs are fewer, but the session total reported by the harness is about 8% higher, as measured above.
+- **Counting is optimized only in part.** Loop variables and parameters borrow; most other copies of a reference adjust a count. Removing most of those operations is the next step in [docs/RESEARCH.md](docs/RESEARCH.md).
+- **Not faster than Rust in general.** Of four measured programs it is faster on two, takes about 1.15 times as long on the one that is all calls and arithmetic, and 1.3 times as long on the pipeline of function literals. Loops lose repeated work and the bounds checks that they already prove, but nothing is vectorized. `split` allocates every piece, which is most of the 2.6 times that separate `words` from C.
+- **More expensive than Python for a small model.** Over five small tasks, a session in Lychee costs 2.7 times one in Python: the model reads the specification and reasons longer about a language it has never seen. Its programs passed every hidden test ([measurements](docs/MEASUREMENTS.md#whole-sessions-of-a-model)).
 - **Threads share nothing, on purpose.** Values cross threads only as copies, which costs time proportional to their size; a value with a cycle cannot be sent, two references to one list inside a value arrive as two lists, and a function literal that captures values cannot go to another thread. Channels have no capacity limit, there is no `select` over several channels and no timeout on `recv`. Starting a thread costs a system thread and a heap of its own.
 - **`http_serve` handlers run on many threads**, and on Linux many connections share one worker: a handler that is slow delays the other connections of its worker. State that handlers share must live in a thread of its own, reached through a channel. A runtime error in a handler answers 500, but what the handler had allocated is abandoned, not freed (a worker that has abandoned too much is replaced, which bounds the memory); the blocking API (`http_accept`, `http_read`) has no such protection.
 - **Overflow checks cost something on arithmetic between call results**: 3 to 4% on the calls-and-arithmetic benchmark. The internal functions of the standard library (names starting with `__`) are not checked. A stack trace names an inlined function by its caller, with the inlined line, and a recursion expanded into itself shows one frame for two levels.
 - **`stopping()` is polled**: there is no way to block until a stop request arrives, and the first call is what takes Ctrl+C over from the system.
-- **Function literals copy what they capture.** A captured variable cannot be assigned inside the literal or after it (keep changing state in a struct field or a list). A literal that captures allocates one object each time it is created. A literal cannot call itself, and a call result cannot be called directly (`f(x)(y)`); store it in a variable first.
+- **Function literals copy what they capture.** A captured variable cannot be assigned inside the literal or after it (keep changing state in a struct field or a list). A literal that captures allocates one object each time it is created. A literal cannot call itself.
 - **Generic bodies are checked per use.** The body of a generic function is checked for each set of types it is called with, so a function that is never called is checked only in its signature, and an error can appear when a new type is used. There are no interfaces or declared constraints. Each instance is a copy of the code.
 - **Sorting with a comparison is slower than in Rust on lists of structs**, because structs are references and the comparison reads each one from memory; `sort_by` with a key is the fast way.
 - **Float code is not vectorized.** Floats stay in the float registers of the processor, but the compiler does one operation at a time: a program of five bodies, the Mandelbrot set and a matrix product takes 1.3 times as long as in Rust ([measurements](docs/MEASUREMENTS.md#speed-against-more-languages)). Values that are live across a call wait in general registers or on the stack. The only formatting is `fmt(x, decimals)`. There are no big integers, fractions or decimals.
 - **One value per return and per assignment.** No `a, b = b, a`, no `fn f() (int, int)`, no stepped or descending `for` range, no `~`. On ten math problems this, with the missing big integers, made the Lychee solutions 17% longer than Python's ([docs/problems](docs/problems)).
 - **Map hashes are seeded, not cryptographic.** The seed differs in each run and comes from the clock and from addresses, and the hash is a multiplication per word. It stops keys prepared in advance; it is not SipHash.
-- **Typed JSON has gaps.** Field names must equal the keys (keys that are Lychee keywords need a `Json` field), and int, float and bool cannot be optional, so a number that may be missing needs a `Json` field. Database rows as structs hold only int, float, bool, byte, str and ?str fields. Forms are flat.
+- **Typed JSON has gaps.** Field names must equal the keys (keys that are Lychee keywords need a `Json` field). Database rows as structs hold only int, float, bool, byte, str and optionals of them. Forms are flat.
 - **The HTTP server has no TLS.** The blocking form (`http_accept`, `http_read`) handles one connection at a time; `http_serve` handles many. Put a proxy such as Caddy or nginx in front of a public site, and set `https` in std/web's settings.
 - **No rate limits.** Requests have limits on size and header count, and a connection silent for 30 seconds is closed, but there is no limit per client address and no rate limit on logins.
 - **std/web sessions live in a signed cookie** unless a database is given: the visitor can read the data (it is signed, not encrypted), and browsers keep about 4 KB per cookie. `web_serve` answers requests one at a time on one thread.
@@ -478,6 +480,7 @@ The full list of what is still missing, explained item by item, is in [TODO.md](
 SPEC.md              language specification, also printed by `lychee spec`
 src/                 the compiler (Rust, no dependencies)
 std/                 standard library, written in Lychee and embedded in the compiler
+SKILLS/              the skill that teaches AI agents to work with Lychee
 templates/           the projects that `lychee new` writes, and their AGENTS.md
 install.ps1          installer for Windows; install.sh for Linux; tests/install/ tests both against a fake release
 CHANGELOG.md         what each version added; the release notes come from it

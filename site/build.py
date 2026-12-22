@@ -33,6 +33,7 @@ DOCS = [
         ("modules", "docs/MODULES.md", "Standard modules", "std/math, time, encoding, hash, csv, regex, template, url, db, web and the rest."),
     ]),
     ("Using it", [
+        ("tutorial", "docs/TUTORIAL.md", "Tutorial", "A shared shopping list, step by step: accounts, a database, a live page and photos."),
         ("playground", "docs/PLAYGROUND.md", "The playground", "How the browser runs Lychee, and what it cannot do."),
         ("editors", "editors/README.md", "Editors", "VS Code, Vim, Neovim and any editor that speaks the language server protocol."),
         ("linux", "docs/LINUX.md", "The Linux target", "Static executables with system calls only: what differs from Windows."),
@@ -461,7 +462,7 @@ class Builder:
 <li><strong>x86-64 only</strong>, Windows and Linux. No macOS or ARM yet.</li>
 <li><strong>Cycles are not freed.</strong> Link values that refer to each other by an index into a list.</li>
 <li><strong>Not faster than Rust in general</strong>: ahead on allocation, text and the HTTP server, behind on arithmetic-heavy code.</li>
-<li><strong>Not shown to be cheaper than Python for a model</strong>: programs are shorter, but whole sessions cost about as much.</li>
+<li><strong>More expensive than Python for a small model</strong>: a whole session costs about 2.7 times as much, because the language is new to it.</li>
 <li><strong>One value per return and per assignment.</strong> No tuples, no big integers.</li>
 <li><strong>The HTTP server has no TLS.</strong> Put Caddy or nginx in front of a public site.</li>
 </ul>

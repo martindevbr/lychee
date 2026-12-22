@@ -182,24 +182,20 @@ b5:
 b6:
     call __println(v32)
     release? v32
-    v71 = call __salloc(56)
-    store [v71 + 16], 1
-    v73 = call __alloc(8)
-    store32 [v73 - 4], 3
-    store [v73], v71
+    v34 = call __chan_new(0)
     v35 = static 7
     v36 = call __alloc(16)
     store32 [v36 - 4], 9
     store [v36], 3
-    retain v73
-    store [v36 + 8], v73
+    retain v34
+    store [v36 + 8], v34
     v38 = static 8
     v39 = static 9
     v40 = call __spawn(v35, v36, 5, v38, v39)
     release? v36
     v41 = static 10
     v42 = static 11
-    v43, err v44 = call __chan_recv(v73, v41, v42)
+    v43, err v44 = call __chan_recv(v34, v41, v42)
     if v44 Eq 0 then b7 else b13
 b7:
     call __println(v43)
@@ -230,7 +226,7 @@ b13:  ; cold
     ret err v44
 }
 
-; homes: v2=rax v3=rbx v4=rdx v5=rsi v50=rax v51=rbx v52=rax v53=rdi v6=rbp v7=r12 v8=r13 v9=r14 v10=rdx v11=r13 v12=r14 v56=r15 v58=rax v59=rax v14=r14 v15=r15 v16=rdx v17=r13 v61=r14 v62=rax v65=r15 v67=rax v68=rax v20=r14 v21=r15 v22=r13 v23=rax v24=rax v25=rax v26=rax v27=rax v28=rax v29=rax v30=rdx v31=rax v32=r13 v71=r13 v73=r14 v35=r13 v36=r15 v38=r9 v39=rax v40=r13 v41=rdx v42=r8 v43=r14 v44=r15 v45=rdx v46=rax v47=r13
+; homes: v2=rax v3=rbx v4=rdx v5=rsi v50=rax v51=rbx v52=rax v53=rdi v6=rbp v7=r12 v8=r13 v9=r14 v10=rdx v11=r13 v12=r14 v56=r15 v58=rax v59=rax v14=r14 v15=r15 v16=rdx v17=r13 v61=r14 v62=rax v65=r15 v67=rax v68=rax v20=r14 v21=r15 v22=r13 v23=rax v24=rax v25=rax v26=rax v27=rax v28=rax v29=rax v30=rdx v31=rax v32=r13 v34=r13 v35=r14 v36=r15 v38=r9 v39=rax v40=r14 v41=rdx v42=r8 v43=r13 v44=r15 v45=rdx v46=rax v47=r13
 ; stack slots: 0
 
 fn largest[str](_, __lambda2)(v0, v1) {

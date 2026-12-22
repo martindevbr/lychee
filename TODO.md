@@ -1,6 +1,6 @@
 # TODO
 
-Everything Lychee still lacks to reach its goals, as of version 0.12. The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
+Everything Lychee still lacks to reach its goals, as of version 0.13. The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
 
 Each item says what is missing in plain words, how it works underneath, why it matters, and how it could be done. Sizes are rough: **S** is a few days of work, **M** one to two weeks, **L** a month or more.
 
@@ -44,6 +44,8 @@ Priorities:
 
 **Why it matters:** this is the central promise of the project, and right now no measurement supports it.
 
+**Progress** (0.13): measured with [docs/trials/sessions/run.py](docs/trials/sessions/run.py), five tasks with hidden tests and Claude Haiku. A session cost 3.3 times one in Python, and 2.7 times with the specification divided by module: the 8 to 11% above came from a harness whose own instructions hid the difference. All 30 Lychee programs were right. Still to do: larger models, longer tasks, work on existing code, and prompts that ask exactly the same of both languages.
+
 **How:**
 - Repeat the trials in `docs/trials` with the same tasks in Lychee and Python. Use several models, including small ones, and several runs per task.
 - Count everything: input, output, errors read, and retries.
@@ -57,6 +59,10 @@ Priorities:
 - a short core specification, with module details loaded only when the program imports the module (`lychee summary std/x` already exists);
 - examples that show several rules at once instead of one paragraph per rule;
 - removing rules that the compiler can teach on the first error through its `fix:` hints.
+
+**Progress** (0.13): `lychee spec` prints the language and the core library (3,150 tokens, from 4,450), and `lychee spec http` the section of a module. Sessions cost 16% less. Most of the remaining cost is reasoning and extra steps, not the text of the specification.
+
+The skill in `SKILLS/lychee` lowers the cost by another 21% (0.90 to 0.70 US cents, against 0.31 in Python).
 
 **How:** measure the first-try success rate and the total session tokens for each version of the specification, and keep the cheapest version that does not lower success.
 
@@ -99,7 +105,7 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 
 **Underneath:** in `for i in 0..len(xs)` the index is always valid, as long as the list's length does not change inside the loop. A range analysis can track the known minimum and maximum of each integer and drop the check when it is proven safe. A check can also be hoisted out of a loop by checking the largest index once.
 
-**Done** (after 0.12) for an index bounded by a loop or an `if` against the length of the same list, also through additions, subtractions and halving (`Ranges::below` in `src/opt.rs`). Not yet: a list whose length the loop may change through a call or `append`, a length kept in another variable than the list was made with (`make([]bool, n + 1)` and `j <= n`), and checking the largest index once before the loop.
+**Done** (0.13) for an index bounded by a loop or an `if` against the length of the same list, also through additions, subtractions and halving (`Ranges::below` in `src/opt.rs`). Not yet: a list whose length the loop may change through a call or `append`, a length kept in another variable than the list was made with (`make([]bool, n + 1)` and `j <= n`), and checking the largest index once before the loop.
 
 ### 2.3 Function literals without overhead (P1, M)
 
@@ -109,7 +115,7 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 - Escape analysis: a literal that never outlives the call that receives it can keep its environment on the stack.
 - Inlining of small functions called through a known value.
 
-**Measured** (after 0.12): the literals of `pipeline` are already copied into the loops of `map`, `filter` and `best`; its remaining gap (86 against 66 ms) is reference counts, objects of their own for each struct (item 3.3) and page faults, not calls. What is left here are the literals that are not copied: large ones, and those kept in variables.
+**Measured** (0.13): the literals of `pipeline` are already copied into the loops of `map`, `filter` and `best`; its remaining gap (86 against 66 ms) is reference counts, objects of their own for each struct (item 3.3) and page faults, not calls. What is left here are the literals that are not copied: large ones, and those kept in variables.
 
 ### 2.4 Vector instructions (SIMD) (P2, L)
 
@@ -123,10 +129,10 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 
 **In short:** the ciphers and the checks of the handshake are now within 1.7 times of OpenSSL, except RSA (4 times).
 
-**Done** (after 0.12): AES-GCM, ChaCha20-Poly1305 and SHA-256 with AES, PCLMULQDQ, SHA and AVX2 instructions, chosen with CPUID, with the code in Lychee as fallback (`src/stubs/gen.py`).
+**Done** (0.13): AES-GCM, ChaCha20-Poly1305 and SHA-256 with AES, PCLMULQDQ, SHA and AVX2 instructions, chosen with CPUID, with the code in Lychee as fallback (`src/stubs/gen.py`).
 
 **How:**
-- **Done** (after 0.12): Montgomery products of 64-bit words, windows for ECDSA, X25519 and SHA-512 in machine code. A whole HTTPS request with a new handshake takes 0.88 ms, less than Python with OpenSSL.
+- **Done** (0.13): Montgomery products of 64-bit words, windows for ECDSA, X25519 and SHA-512 in machine code. A whole HTTPS request with a new handshake takes 0.88 ms, less than Python with OpenSSL.
 - Left: `mulx` and `adx`, a squaring of its own for RSA, SHA-512 with AVX2.
 
 ### 2.6 Better register allocation and instruction choice (P3, M)
@@ -154,7 +160,7 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 
 Research such as Perceus (Koka) and Lean 4 shows this removes most count traffic. See `docs/RESEARCH.md`.
 
-**Progress** (after 0.12): parameters were already borrowed, and a returned local already moves. Loop variables and `b := xs[i]` now borrow from the list when no reachable code takes elements out of lists (`body_keeps` and `droppers` in `src/lower.rs`). Still missing: a local taken from a field (`n := node.next`) or a map, functions that change lists of another type than the one read, move at last use for arguments and for `append(xs, v)` of a new object, and calls through function values, which count as able to do anything.
+**Progress** (0.13): parameters were already borrowed, and a returned local already moves. Loop variables and `b := xs[i]` now borrow from the list when no reachable code takes elements out of lists (`body_keeps` and `droppers` in `src/lower.rs`). Still missing: a local taken from a field (`n := node.next`) or a map, functions that change lists of another type than the one read, move at last use for arguments and for `append(xs, v)` of a new object, and calls through function values, which count as able to do anything.
 
 **Why:** it speeds up almost every program and helps reach Rust on `numbers`.
 
@@ -206,8 +212,8 @@ On Windows, SChannel can also act as a server.
 **Done in std/web:** cookies with safe defaults, signed session cookies (or sessions in std/db), CSRF tokens, urlencoded and `multipart/form-data` forms, static files with content types, ETag, Last-Modified and 304, routes with `:name` parts, and `web_serve` to run a handler with a database on one thread. See [docs/MODULES.md](docs/MODULES.md#stdweb) and [examples/app.lych](examples/app.lych).
 
 **Still missing:**
-- **Done** (after 0.12): WebSocket servers in `std/ws`, files sent in pieces, Range requests.
-- **Done** (after 0.12): uploads streamed to files under the paths of `http_max_body`.
+- **Done** (0.13): WebSocket servers in `std/ws`, files sent in pieces, Range requests.
+- **Done** (0.13): uploads streamed to files under the paths of `http_max_body`.
 - A limit per client address, `wss://` in `ws_connect`, and compression (item 4.3).
 
 ### 4.3 Compression and HTTP/2 (P3, L)
@@ -252,6 +258,8 @@ The HTTP client now exists, so this is possible. Simplicity matters more than fe
 ## 5. Concurrency
 
 ### 5.1 `select` and timeouts on channels (P2, M)
+
+**Done** (after 0.13): `select(a, b, ms)`, `recv(c, ms)`, limits with `make(chan T, n)`, and `ws_messages`. The cost of these to plain `send` and `recv` is not measured yet.
 
 **In short:** a thread can wait on one channel only, and forever.
 
@@ -315,7 +323,7 @@ Because threads share nothing, a worker thread can be restarted safely. The open
 
 **In short:** small things that surprise a model.
 - `send(c, Nothing)` with a generic enum cannot infer the type yet.
-- `f(x)(y)` and `fs[0](x)` work since after 0.12. A function in a field of something that is not a plain variable needs parentheses, `(t.ops[i].run)(a, b)`; without them the message speaks of a function named `run`.
+- `f(x)(y)` and `fs[0](x)` work since 0.13. A function in a field of something that is not a plain variable needs parentheses, `(t.ops[i].run)(a, b)`; without them the message speaks of a function named `run`.
 - `b := [1, 2.5]` is an error, and its hint suggests `int(x)`; `max(1, x)` with a float `x` is rejected; `[[], [1.0]]` fails even where the type is known.
 - `f() or g() or 4`, with fallible `f` and `g`, is an error because `or` groups to the left, and its message does not suggest `f() or (g() or 4)`.
 - A captured variable cannot be reassigned.
@@ -352,7 +360,7 @@ Because threads share nothing, a worker thread can be restarted safely. The open
 **Underneath:** let the compiler generate the conversion for any struct: `json_decode[User](text)` and `json_encode(user)`, with field names taken from the struct and optional fields mapped to `?T`. This is code generation from type information that the checker already has. The same idea serves database rows (`std/db`) and form data.
 
 **Progress:** done for JSON, forms and flat database rows. `json_decode[T]`, `json_encode`, `form_decode[T]`, `web_form[T]` in std/web, `db_insert` and `db_update` with a struct, `db_select_as[T]` and `db_row_as[T]`; calls may give type arguments explicitly; the conversions are written by the checker per type and mirrored in `compiler/check.lych`. Decisions and measurements in [docs/RESEARCH.md](docs/RESEARCH.md) section 6. Still open:
-- Optional numbers and bools (`?int`, `?float`, `?byte`, `?bool`) exist since after 0.12, also in JSON, where `null` or a missing key gives `none`. Database rows and forms take them too.
+- Optional numbers and bools (`?int`, `?float`, `?byte`, `?bool`) exist since 0.13, also in JSON, where `null` or a missing key gives `none`. Database rows and forms take them too.
 - No way to rename a field; keys that are Lychee keywords need a `Json` field. Measured not to be worth a tag for now.
 - Database rows are flat; nested values have to be stored as JSON text by hand. Nested forms (`a[b]=1`, repeated keys as lists) are not read.
 
@@ -562,7 +570,7 @@ The plan and its open questions are in `docs/EMBEDDED.md`.
 
 **Underneath:** port `src/lower.rs`, `opt.rs`, `regalloc.rs`, `x64.rs`, `pe.rs` and `elf.rs`, about 5,000 lines. Then build the compiler with itself, and check that two generations produce identical executables. A partial port exists in a paused branch.
 
-**Done** (after 0.12): `compiler/` holds the whole compiler. lyc1 (built by the compiler in Rust), lyc2 (built by lyc1) and lyc3 (built by lyc2) are the same file on both systems, and lyc2 passes the test suite. A change in a ported file of `src/` must be made in both; CI compares executables.
+**Done** (0.13): `compiler/` holds the whole compiler. lyc1 (built by the compiler in Rust), lyc2 (built by lyc1) and lyc3 (built by lyc2) are the same file on both systems, and lyc2 passes the test suite. A change in a ported file of `src/` must be made in both; CI compares executables.
 
 **To replace the compiler in Rust** these are still missing in Lychee: the language server (2,600 lines of Rust), the interpreter and a WebAssembly back end for the playground, packages (780), the MCP server (360), `upgrade` (270), `summary` (170), `new`, `spec` and `--json`; and a way to put files inside an executable, since `lyc` reads `std/` from the disk. A release would then be built by the release before it.
 
@@ -582,7 +590,7 @@ The plan and its open questions are in `docs/EMBEDDED.md`.
 - A corpus of larger example apps written by models.
 - Running every example on both systems in CI.
 
-**Progress** (after 0.12): `tests/tools/fuzz_check.py` damages the programs of the repository, half of them only in names, types and values, and compares the compilers in Rust and in Lychee. It found a stack overflow on nested code, a crash on JSON structs with an unknown field type, and differences between the compilers. CI runs 1,500 programs each time. Larger applications written by models are still missing.
+**Progress** (0.13): `tests/tools/fuzz_check.py` damages the programs of the repository, half of them only in names, types and values, and compares the compilers in Rust and in Lychee. It found a stack overflow on nested code, a crash on JSON structs with an unknown field type, and differences between the compilers. CI runs 1,500 programs each time. Larger applications written by models are still missing.
 
 ### 12.2 Security review of TLS and crypto (P2, M)
 
@@ -661,7 +669,7 @@ The plan and its open questions are in `docs/EMBEDDED.md`.
 
 The fewer tokens it takes to get started, the better the session cost in item 1.1.
 
-**Status:** partly done. `lychee new` writes `AGENTS.md` and a `CLAUDE.md` that points to it, and `llms.txt` is at the repository root. `lychee mcp` (after 0.12) serves `spec`, `summary`, `check`, `test` and `run` over the Model Context Protocol, and `lychee new` writes an `.mcp.json`. Still to do: measure a session with the tools against one with the command line (item 1.1).
+**Status:** partly done. `lychee new` writes `AGENTS.md` and a `CLAUDE.md` that points to it, and `llms.txt` is at the repository root. `lychee mcp` (0.13) serves `spec`, `summary`, `check`, `test` and `run` over the Model Context Protocol, and `lychee new` writes an `.mcp.json`. Still to do: measure a session with the tools against one with the command line (item 1.1).
 
 ### 15.2 Machine-readable diagnostics (P2, S)
 
@@ -753,7 +761,7 @@ The fewer tokens it takes to get started, the better the session cost in item 1.
 - An opt-in "fast math" block that allows reordering of float operations (which changes the last digits of results), so sums and dot products can be vectorized.
 - Vectorized `sin`, `cos`, `exp` and `log` with known error bounds, written in Lychee.
 
-**Progress** (after 0.12): floats live in xmm registers unless they are live across a call, `sqrt` is one instruction, and comparisons branch directly. `docs/bench/floats.lych` takes 1.3 times the time of Rust; it was 3.8. Still missing: FMA, `floor` and the others as instructions, float registers that survive calls, constants kept in registers inside loops, and everything vectorized.
+**Progress** (0.13): floats live in xmm registers unless they are live across a call, `sqrt` is one instruction, and comparisons branch directly. `docs/bench/floats.lych` takes 1.3 times the time of Rust; it was 3.8. Still missing: FMA, `floor` and the others as instructions, float registers that survive calls, constants kept in registers inside loops, and everything vectorized.
 
 ### 18.2 Vectors and matrices (P1, L)
 
@@ -769,7 +777,7 @@ The fewer tokens it takes to get started, the better the session cost in item 1.
   This is about 30 times faster than the naive triple loop on large matrices.
 - **Threads:** large operations split across cores automatically, using the shared-nothing threads with read-only sharing (item 5.5).
 
-**Done** (after 0.12) in `std/linalg`, with a kernel in machine code (AVX2 and FMA). Left: a faster SVD and blocked QR (2 to 10 times behind NumPy), eigenvalues of non-symmetric and sparse matrices.
+**Done** (0.13) in `std/linalg`, with a kernel in machine code (AVX2 and FMA). Left: a faster SVD and blocked QR (2 to 10 times behind NumPy), eigenvalues of non-symmetric and sparse matrices.
 
 ### 18.3 Equation solvers (P1, L)
 
@@ -790,7 +798,7 @@ The fewer tokens it takes to get started, the better the session cost in item 1.
 
 Each solver should report failure through `!` (a singular matrix, no convergence) instead of returning wrong numbers.
 
-**Done** (after 0.12) in `std/solve`. Left: stiff differential equations and linear programming.
+**Done** (0.13) in `std/solve`. Left: stiff differential equations and linear programming.
 
 ### 18.4 Automatic differentiation (P2, M)
 
@@ -888,7 +896,7 @@ The items below are what is still missing.
 - The cost at run time is close to zero, since x86-64 code can address data relative to the instruction pointer.
 - Add control flow protection (Intel CET shadow stack and IBT, Windows CFG) for indirect calls.
 
-**Done** (after 0.12) for the first three: `tests/tools/check_aslr.py` checks on both systems that the address changes. Control flow protection is open; the recover points of `__guard`, which move the stack pointer back, would have to work with a shadow stack.
+**Done** (0.13) for the first three: `tests/tools/check_aslr.py` checks on both systems that the address changes. Control flow protection is open; the recover points of `__guard`, which move the stack pointer back, would have to work with a shadow stack.
 
 ### 19.4 Safe boundaries for unsafe code (P1, M)
 

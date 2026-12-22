@@ -1,6 +1,6 @@
-# Lychee Lang 0.12
+# Lychee Lang 0.13
 
-A small compiled language, statically typed. It reads like Go without its ceremony: what is not described here works as you expect from Go. Files end in `.lych`. `lychee run f.lych a b` compiles and runs with the arguments `a b`; `lychee test f.lych` runs the `test` blocks.
+A small compiled language, statically typed. It reads like Go without its ceremony: what is not described here works as you expect from Go. Files end in `.lych`. `lychee run f.lych a b` compiles and runs with the arguments `a b`; `lychee test f.lych` runs the `test` blocks. Both check first, so one command that runs the program on a sample input is enough.
 
 Do not draft or verify a program in your head: write the file straight away and run it. The compiler finds every slip at once, each with a `fix:` to apply, so a wrong guess costs one line.
 
@@ -72,12 +72,12 @@ test "lookup" {
 ## Where it differs
 
 - Types: `int` (64-bit) `float` `byte` `bool` `str` `[]T` `map[K]V` (K is str or int) `?T` `chan T`, structs, enums. No null, classes, exceptions, globals (only `const`), multiple return values, or `a, b = b, a`.
-- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type.
+- `x := v` declares, `x = v` assigns, `var x T = v` declares with a type. A struct literal may leave out fields, except one that is a struct or an enum. There are no map literals, no `+` on lists and no step in `for`.
 - Structs, lists and maps are references: nothing is copied by assigning or passing them. `xs[..]` copies a list. Memory is freed automatically, except cycles of references: link those by index.
 - `if c { } else { }`, `while c { }`, `for i in 0..n { }` (n not included), `for x in xs { }`, `for i, x in xs { }`, `for k, v in m { }`, `break`, `continue`. `if` and `match` are statements, not values.
 - Strings are immutable UTF-8 and may span lines. `s[i]` is a byte: `s[i] == 'a'`, `'\n'`, `'\\'`. `s[a..b]`, `s[a..]`, `s[..b]` take a part (b not included). `"${expr}"` inserts any value, and `+` joins text with anything.
 - `==` compares any two values of the same type by content. `/` on int rounds toward zero. An int goes where a float is expected; back with `int(x)`, `floor(x)`, `ceil(x)`, `round(x)`.
-- A missing key in `m[k]`, an index out of range, division by zero, int overflow and a failed `assert` stop the program (exit code 2) with the line.
+- A missing key in `m[k]`, an index or slice out of range (`xs[-1]` too), division by zero, int overflow and a failed `assert` stop the program (exit code 2) with the line.
 - Functions are values: `x => x * 2`, `(a, b) => a < b`, `x => { ... }`, `fn(x int) int { ... }`; the type is `fn(int) int`. A literal copies the outer variables it uses; to change shared state, use a struct or a list.
 - Enums carry values: `enum Shape { Dot, Circle(float), Rect(float, float) }`, made with `Circle(2.0)`. `match s { Circle(r) { } Rect(w, _) { } else { } }`, for enums only.
 - Generics: `fn first[T](xs []T) ?T`, `struct Pair[A, B] { a A  b B }`. Types are inferred; write them where nothing tells them: `Stack[int]{}`.
@@ -117,7 +117,8 @@ make(map[str]int)  m[k] = v  m[k] or default  has(m, k)  delete(m, k)  keys(m)  
 split(s, sep)    keeps empty pieces     join(xs, sep)    any elements     trim(s)  lower(s)  upper(s)
 replace(s, old, new)  repeat(s, n)  pad_left(s, width)  pad_right(s, width)
 contains(s, sub)  starts_with(s, p)  ends_with(s, p)  find(s, sub) int    -1 if absent     find_from(s, sub, start)
-chr(b) str  bytes(s) []byte  time_ms()  unix_time()  sleep(ms)
+chr(b) str  bytes(s) []byte    push(buf, s) adds text to a []byte, str(buf) at the end: for long texts, where s += t is slow
+time_ms()  unix_time()  sleep(ms)
 run(cmd) !RunResult    through the shell; r.code r.out r.err     run_input(cmd, stdin) !RunResult
 ```
 
@@ -127,7 +128,7 @@ run(cmd) !RunResult    through the shell; r.code r.out r.err     run_input(cmd, 
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `db` (a database in one file), `time` (dates), `csv`, `regex`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, child processes, signals), `packages` (several files, packages). `lychee spec full` is the reference, rarely needed.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `db` (a database in one file), `time` (dates), `csv`, `regex`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee spec full` is the reference, rarely needed.
 
 ## Modules in detail
 
@@ -140,8 +141,9 @@ t := spawn(f, x)       // an int; runs f(x) on a new thread; f returns nothing; 
                        // f is a named function or a literal that captures nothing
 wait(t)                // waits for it to end
 c := make(chan int)    // channel; copies of the value inside it keep the same channel
-send(c, v)             // never waits
-v := recv(c)?          // waits for a value; fails once c is closed and empty
+send(c, v)             // never waits, unless c is make(chan int, 100) and 100 are waiting
+v := recv(c)?          // waits for a value; fails once c is closed and empty; recv(c, ms) also after ms milliseconds
+i := select(a, b, ms)  // waits until channel a (0) or b (1) can recv; -1 after ms, which may be left out
 close(c)
 for v in c { }         // until closed and empty
 cpus()                 // processors
@@ -229,7 +231,7 @@ fn main() ! {
 }
 ```
 
-`req.method`, `req.path` (without the query), `req.query` (`""` if none), `req.body`, `req.headers` (a map with lower-case names). Also `http_redirect(conn, url)`, `html_escape(s)`, `url_decode(s)`, and `query_get` for a form body.
+`req.method`, `req.path` (without the query), `req.query` (`""` if none), `req.body`, `req.headers` (a map with lower-case names). Also `http_redirect(conn, url)`, `html_escape(s)`, `url_decode(s)`, and `query_get` for a form body. `http_serve` below gives each worker its own copy of the state, so data in memory needs this loop.
 
 Client, http and https:
 
@@ -255,7 +257,7 @@ A runtime error in a handler answers 500, logs the error and its trace to stderr
 
 ### std/db
 
-`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_begin(db)` ... `db_commit(db)?` writes many changes at once.
+`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none.
 
 ### std/web
 
@@ -277,7 +279,7 @@ An upload is `f := c.files["photo"]` (`f.name f.type f.size`); `web_save(f, "pho
 
 ### std/ws
 
-`import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread. `Response{status: 200, file: path}` sends a file of any size.
+`import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread; `ws_messages(ws)` is its messages as a channel, for `select`. `Response{status: 200, file: path}` sends a file of any size.
 
 ### std/math
 

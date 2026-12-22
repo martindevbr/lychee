@@ -39,7 +39,8 @@ for task in ("inventory", "server", "report", "blog", "api", "app", "routes"):
     for tokens, lang, chars, lines in sorted(rows):
         print(f"  {lang:<11} {tokens:>5} tokens  {chars:>5} chars  {lines:>3} lines  {tokens / base:.2f}x")
     result["tasks"][task] = {lang: tokens for tokens, lang, chars, lines in rows}
-spec = (here / ".." / ".." / "SPEC.md").read_text(encoding="utf-8")
+# What `lychee spec` prints: the sections of the modules are read only when needed.
+spec = (here / ".." / ".." / "SPEC.md").read_text(encoding="utf-8").split("\n## Modules\n")[0]
 result["spec_tokens"] = len(enc.encode(spec))
 print(f"SPEC.md: {result['spec_tokens']} tokens")
 (here / "counts.json").write_text(json.dumps(result, indent=1) + "\n", newline="\n")

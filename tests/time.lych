@@ -200,3 +200,11 @@ test "a date beyond the 64-bit range stops instead of giving a wrong number" {
 		assert contains(__try(date_to_unix, d), "integer overflow")
 	}
 }
+
+test "unix_ms" {
+	s := unix_time()
+	ms := unix_ms()
+	assert ms / 1000 - s >= 0 && ms / 1000 - s <= 1
+	sleep(30)
+	assert unix_ms() - ms >= 15 && unix_ms() - ms < 5000
+}
