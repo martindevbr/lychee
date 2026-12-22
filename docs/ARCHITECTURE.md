@@ -27,6 +27,7 @@ Which file to open for what. Read this page and then only the files it names: ev
 | a rule of the type checker, a message, a builtin | the `compiler/check*` file of that kind of code, `src/check.rs`; then add a case with `tests/tools/add_check_case.py` |
 | the code that comes out | `compiler/lower*`, `compiler/opt*`, `compiler/regalloc`, `compiler/x64*`; `src/lower.rs`, `src/opt.rs`, `src/regalloc.rs`, `src/x64.rs`; [BACKEND.md](BACKEND.md) |
 | what a system has or lacks, WebAssembly | `compiler/target`, `compiler/wasm*`, `std/os_wasm*`; [WASM.md](WASM.md). `src/` does not have it |
+| microcontrollers | `compiler/rv*`, `std/os_chip*`, `std/chip`; [BACKEND.md](BACKEND.md#risc-v-for-chips) and [EMBEDDED.md](EMBEDDED.md). `src/` does not have it |
 | the executable file | `compiler/pe`, `compiler/elf`; `src/pe.rs`, `src/elf.rs` |
 | a command | `compiler/lyc`; `src/main.rs`, `src/pkg.rs`, `src/lsp.rs`, `src/mcp.rs` |
 | imports, packages, which names a file sees | `compiler/load*`; `src/main.rs`, `src/scope.rs`, `src/pkg.rs` |
@@ -46,15 +47,16 @@ lyc -> load -> parser -> lexer          text to tokens to syntax tree (ast)
          |
        x64 -> pe, elf                   machine code, then the file
        wasm -> wasm_func -> wasm_inst   or a WebAssembly module, only in this compiler
+       rv -> rv_range, rv_select, rv_alloc, rv_emit   or the flash image of a chip, only in this compiler
 ```
 
 - A stage reads what the stage before it left (`ast`, `tast`, `ir`) and calls no function of a later one.
 - `stage.lych` is the entry of a stage: import that one. `stage_part.lych` is a part: it is about one responsibility, its first line says which, and it imports the files whose names it uses, so its imports are its dependencies. Parts of one stage may import each other in a circle, as expressions and statements do.
-- Every function of a stage starts with its prefix: `px_` front end, `ck_` checker, `te_` `ts_` `tt_` typed tree, `ld_` loader, `lw_` lowering, `op_` passes, `ra_` registers, `xm_` `xe_` machine code, `wm_` `wx_` `wc_` `wl_` WebAssembly, `tg_` targets. A search for `fn ck_binary` finds the one definition.
+- Every function of a stage starts with its prefix: `px_` front end, `ck_` checker, `te_` `ts_` `tt_` typed tree, `ld_` loader, `lw_` lowering, `op_` passes, `ra_` registers, `xm_` `xe_` machine code, `wm_` `wx_` `wc_` `wl_` WebAssembly, `rv_` `rr_` `rs_` `ra_bin` `rl_` `ru_` `rt_` `re_` RISC-V, `rd_` `rm_` its simulator, `tg_` targets. A search for `fn ck_binary` finds the one definition.
 
 ## How the library is layered
 
-- Every program starts with the files of the prelude and those of the system layer of its target (`std/os_windows*`, `std/os_linux*` or `std/os_wasm*`, which define the same `__os_` functions). Only the `__os_` functions talk to the system.
+- Every program starts with the files of the prelude and those of the system layer of its target (`std/os_windows*`, `std/os_linux*`, `std/os_wasm*` or `std/os_chip*`, which define the same `__os_` functions). Only the `__os_` functions talk to the system.
 - `std/module.lych` is what programs import. `std/module_part.lych` is a part of it that no program imports: `lychee summary std/module` shows both together.
 - All files of the library share one set of names. Names that start with `__` cannot be used by programs, and they carry the prefix of their module (`__http_`, `__db_`), because nothing else keeps them apart.
 - A program pays only for what it uses: at each build the bodies of library functions are skipped, and only those that the program reaches are parsed, checked and compiled. So the length and the number of the files of `std/` do not slow programs down, and an error in a function that nobody calls stays hidden: `LYCHEE_CHECK=all lychee check file.lych` checks everything, and so does `cargo test`.
@@ -93,12 +95,12 @@ Files that are long on purpose:
 | elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker: a port of src/elf.rs |
 | fixes | 260 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | fmt | 30 | Formats a Lychee file: lychee run compiler/fmt.lych file.lych Prints the canonical source, which also rewrites the accepted foreign forms (`let`, `->`, ... |
-| ir | 340 | The intermediate form between the typed tree and machine code, a port of src/ir.rs |
+| ir | 360 | The intermediate form between the typed tree and machine code, a port of src/ir.rs |
 | ir_tests | 300 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 500 | Source text to tokens, following src/lexer.rs |
-| load | 690 | The loader, following src/main.rs: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with ... |
-| lower | 2290 | Typed tree to intermediate form, a port of src/lower.rs, function by function |
+| load | 720 | The loader, following src/main.rs: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with ... |
+| lower | 2310 | Typed tree to intermediate form, a port of src/lower.rs, function by function |
 | lsp | 380 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
 | lsp_check | 220 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
 | lsp_complete | 490 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
@@ -107,7 +109,8 @@ Files that are long on purpose:
 | lsp_show | 380 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | lsp_tests | 100 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
-| lyc | 490 | The Lychee compiler written in Lychee |
+| lyc | 520 | The Lychee compiler written in Lychee |
+| lyc_chip | 50 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | lyc_wasm | 40 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 360 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
@@ -119,9 +122,24 @@ Files that are long on purpose:
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | printer | 540 | Syntax tree back to canonical Lychee source |
 | regalloc | 490 | Register allocation by linear scan over live intervals, a port of src/regalloc.rs |
-| std_files | 40 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| rv | 340 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
+| rv_alloc | 210 | Machine registers of RISC-V for the values of a function, by linear scan as in regalloc.lych |
+| rv_arith | 450 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
+| rv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
+| rv_elf | 80 | The ELF file of a chip image, for debuggers, disassemblers and tools that write flash memory |
+| rv_emit | 380 | Machine code of one RISC-V function: frame, moves around calls, and jumps of the right size |
+| rv_enc | 210 | Encodes instructions of RV32IMC: 4 bytes, or 2 where the compressed set has the same instruction |
+| rv_flow | 220 | Which values of a RISC-V function are needed later, and what can go away because of it |
+| rv_lir | 170 | Instructions of RISC-V (RV32IM) before registers are chosen: a flat list per function, on values of 32 bits |
+| rv_range | 220 | Which values fit in 32 bits: ranges of every register, through the whole program, for chips of 32 bits |
+| rv_select | 490 | From the optimized form to RISC-V instructions on halves of 32 bits: operands, control flow, memory and calls |
+| rv_sim | 350 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
+| rv_stubs | 300 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
+| rv_tests | 350 | Tests of the RISC-V back end for chips, and of its simulator |
+| rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
+| std_files | 50 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 240 | `summary <file\|module>`: the public signatures of a file, a package, a standard module or the core library |
-| target | 120 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 520 | The typed, lowered program that check.lych produces for the code generator, following what src/check.rs leaves in the Rust syntax tree after checking |
 | tests | 400 | Tests of the Lychee front end written in Lychee |
 | upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
@@ -137,6 +155,7 @@ Files that are long on purpose:
 
 | `std/` | Lines | What it is |
 |---|---|---|
+| chip | 60 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 |
 | crypto | 2020 | Cryptography |
 | csv | 110 | CSV text as rows of fields, following RFC 4180 |
 | db | 1990 | Embedded database in one file, with a write-ahead log |
@@ -151,6 +170,13 @@ Files that are long on purpose:
 | json | 890 | JSON values, parsing and writing, and typed conversion |
 | linalg | 1120 | Vectors and matrices of floats |
 | math | 1090 | Floating point math in pure Lychee |
+| os_chip | 260 | System layer for a chip without an operating system: the ESP32-C3 (RISC-V, RV32IMC) |
+| os_chip_float | 310 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
+| os_chip_heap | 190 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
+| os_chip_lacks | 60 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
+| os_chip_math | 160 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
+| os_chip_text | 50 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
+| os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_linux | 1390 | Operating system layer for Linux x86-64 |
 | os_wasm | 400 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 400 | Operating system layer for WebAssembly: files, for std/fs and std/db |

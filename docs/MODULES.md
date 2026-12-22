@@ -543,6 +543,19 @@ js(code str, args []str) str                  runs JavaScript, the body of a fun
 js_on(code str, args []str, f fn(str)) str    the same, and back(text) in the code, now or later, calls f(text)
 ```
 
+## std/chip
+
+Only for programs built with `lyc build --target esp32c3`, a microcontroller; see [EMBEDDED.md](EMBEDDED.md#programs-for-the-esp32-c3).
+
+```
+pin_out(pin int)                  makes pin 0 to 21 an output
+pin_in(pin int, up bool)          an input; with up, held high by the chip until something pulls it low
+pin_set(pin int, on bool)         3.3 V or 0 V
+pin_get(pin int) bool             the level at the pin, also of an output
+reg_read(addr int) int            a register of 32 bits, read once
+reg_write(addr int, v int)        writes the low 32 bits of v, once
+```
+
 ## std/process
 
 Other programs, started directly instead of through the shell. For a command line with pipes and redirections, `run` of the core is shorter.

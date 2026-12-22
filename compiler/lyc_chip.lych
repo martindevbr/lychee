@@ -22,8 +22,8 @@ fn lyc_chip_report(img RvImage, out str) str {
 }
 
 // Runs an image in the simulator and returns its exit code. With LYCHEE_SIM=report, prints on
-// standard error what it took; with LYCHEE_SIM=pins, every change of a pin; a number is the
-// most instructions to run.
+// standard error what it took; a number does the same and is the most instructions to run;
+// with LYCHEE_SIM=pins, prints every change of a pin.
 fn lyc_simulate(img RvImage) int {
 	keep := env("LYCHEE_EXE") or ""
 	if keep != "" {
@@ -44,7 +44,7 @@ fn lyc_simulate(img RvImage) int {
 		for p in m.pins { print_err("pin ${p}\n") }
 		m.pins = []
 	}
-	if mode == "report" { print_err("${m.count} instructions; RAM used: stack ${RM_RAM + img.stack - m.low_sp}, globals and heap ${max(m.top + 4 - RM_RAM - img.stack, img.globals)}\n") }
+	if mode != "" && mode != "pins" { print_err("${m.count} instructions; RAM used: stack ${RM_RAM + img.stack - m.low_sp}, globals and heap ${max(m.top + 4 - RM_RAM - img.stack, img.globals)}\n") }
 	if !m.stopped { return 1 }
 	return m.x[10]
 }

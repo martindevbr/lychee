@@ -212,13 +212,14 @@ PLANTS = [
 ]
 
 
-def plant(cases, part):
-    """Breaks a copy of the compiler in one way after another and runs the tests with it."""
+def plant(cases, part, plants, flag, suites_differ, own):
+    """Breaks a copy of the compiler in one way after another and runs the tests with it. flag is
+    the option of the fuzzers, suites_differ() says whether a suite does, own is its environment."""
     base = os.path.join(ROOT, "target", "plant")
     tools = os.path.join(ROOT, "tests", "tools")
     tests = [("loops", ["fuzz_loops.py", "--cases", str(cases)]), ("floats", ["fuzz_floats.py", "--programs", str(cases // 4)]), ("refs", ["fuzz_refs.py", "--programs", str(cases // 4)])]
     missed = 0
-    for what, file, old, new in PLANTS:
+    for what, file, old, new in plants:
         if part not in what:
             continue
         shutil.rmtree(base, ignore_errors=True)
@@ -238,17 +239,17 @@ def plant(cases, part):
         env = {**os.environ, "LYC": lyc("target/plant/compiler", os.path.join(base, "lyc" + EXE)), "LYCHEE_STD": os.path.join(base, "std")}
         found = []
         for name, args in tests:
-            r = subprocess.run([sys.executable, os.path.join(tools, args[0]), "--wasm", "--seed", "12", *args[1:]], capture_output=True, env=env)
+            r = subprocess.run([sys.executable, os.path.join(tools, args[0]), flag, "--seed", "12", *args[1:]], capture_output=True, env=env)
             if r.returncode:
                 found.append(name)
         # The suites, until one differs.
         os.environ.update(LYC=env["LYC"], LYCHEE_STD=env["LYCHEE_STD"])
-        ENV["LYCHEE_STD"] = env["LYCHEE_STD"]
-        if check_all(programs()[:1] + suites(), quiet=True):
+        own["LYCHEE_STD"] = env["LYCHEE_STD"]
+        if suites_differ():
             found.append("suites")
         for k in ("LYC", "LYCHEE_STD"):
             del os.environ[k]
-        del ENV["LYCHEE_STD"]
+        del own["LYCHEE_STD"]
         missed += not found
         print(f"{'found' if found else 'MISSED'}  {what}: {', '.join(found)}", flush=True)
     shutil.rmtree(base, ignore_errors=True)
@@ -266,7 +267,7 @@ def main():
     if a.graphs:
         sys.exit(subprocess.run([LYCHEE, "run", "compiler/wasm_tests.lych", str(a.graphs), str(a.seed)], cwd=ROOT).returncode)
     if a.plant is not None:
-        plant(a.cases, a.plant)
+        plant(a.cases, a.plant, PLANTS, "--wasm", lambda: check_all(programs()[:1] + suites(), quiet=True), ENV)
     lyc()
     # Programs check only the library functions they reach: here all of them, for this target.
     with tempfile.TemporaryDirectory() as d:

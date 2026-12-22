@@ -23,7 +23,7 @@ python tests/tools/compare_lsp.py                compare its answers with those 
 python tests/tools/bootstrap.py --suite          lyc builds itself, and then runs the test suite
 ```
 
-`lyc` takes `--target windows|linux|wasm` right after the command, and for `ir` to `code` `--test`, for the program that runs the file's tests. It runs on both systems and builds for both from either. `LYCHEE_OPT`, `LYCHEE_OVF` and `LYCHEE_TIME` work as in the Rust compiler. The standard library, the specification and the templates are inside the executable, so it works alone in any directory; `LYCHEE_STD` names a directory to read the library from instead. Like `lychee check`, it writes diagnostics to standard error and `ok` to standard output.
+`lyc` takes `--target windows|linux|wasm|esp32c3` right after the command, and for `ir` to `code` `--test`, for the program that runs the file's tests. It runs on both systems and builds for both from either. `LYCHEE_OPT`, `LYCHEE_OVF` and `LYCHEE_TIME` work as in the Rust compiler. The standard library, the specification and the templates are inside the executable, so it works alone in any directory; `LYCHEE_STD` names a directory to read the library from instead. Like `lychee check`, it writes diagnostics to standard error and `ok` to standard output.
 
 ## Files
 
@@ -52,6 +52,8 @@ python tests/tools/bootstrap.py --suite          lyc builds itself, and then run
 | `compiler/wasm.lych`, `wasm_*.lych` | 2,130 | WebAssembly modules ([BACKEND.md](BACKEND.md#webassembly)), which the Rust compiler does not make |
 | `compiler/wasm_tests.lych` | 226 | tests of those, which need node |
 | `compiler/lyc_wasm.lych` | 48 | writes a module with its loader and runs it in node |
+| `compiler/rv.lych`, `rv_*.lych` | 3,680 | RISC-V code for the ESP32-C3 and its simulator ([BACKEND.md](BACKEND.md#risc-v-for-chips)), which the Rust compiler does not have |
+| `compiler/lyc_chip.lych` | 60 | writes the image or ELF file, or runs it in the simulator |
 | `compiler/playground.lych` | 75 | the compiler of the playground, itself built as WebAssembly |
 | `compiler/std_files.lych` | 34 | the standard library inside the compiler |
 | `compiler/paths.lych` | 156 | paths, directories, the encoding of text |
