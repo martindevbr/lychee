@@ -16,10 +16,11 @@ while [ "$code" = 3 ]; do
 done
 # On GitHub each task that did not pass is a line of the summary, by its name.
 if [ -n "${GITHUB_ACTIONS:-}" ]; then
-	"$check" status "$id" > said.txt
-	sed -n 's/^\(FAILED\|KILLED\) \([^ ]*\) (\([^)]*\)): \(.*\)/::error title=\2::\1 on \3: \4/p; s/^\(NO RESULT\|NO PLAN\|BLOCKED\|FAILED\|KILLED\)[,:]* \([a-z].*\)/::error title=the run::\1 \2/p' said.txt
+	runs="$(dirname "$(dirname "$check")")/runs/$id"
+	"$check" status "$id" > "$runs/said.txt"
+	sed -n 's/^\(FAILED\|KILLED\) \([^ ]*\) (\([^)]*\)): \(.*\)/::error title=\2::\1 on \3: \4/p; s/^\(NO RESULT\|NO PLAN\|BLOCKED\|FAILED\|KILLED\)[,:]* \([a-z].*\)/::error title=the run::\1 \2/p' "$runs/said.txt"
 	echo "::group::Every task with its time in milliseconds"
-	sed 's/,"note":""}/}/' "$(dirname "$(dirname "$check")")/runs/$id"/out-*.txt
+	sed 's/,"note":""}/}/' "$runs"/out-*.txt
 	echo "::endgroup::"
 fi
 exit "$code"
