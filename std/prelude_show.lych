@@ -54,8 +54,8 @@ fn __show(v int, d str, i int, defs str) str {
 	if c == '[' {
 		b := __ld(v + 16)
 		for k in 0..__ld(v) {
-			if d[i + 1] == 'y' {
-				parts = append(parts, __itoa(__ldb(b + k)))
+			if d[i + 1] == 'y' || d[i + 1] == 'b' {
+				parts = append(parts, __show(__ldb(b + k), d, i + 1, defs))
 			} else {
 				parts = append(parts, __show(__ld(b + k * 8), d, i + 1, defs))
 			}
@@ -122,7 +122,7 @@ fn __eq(a int, b int, d str, i int, defs str) bool {
 		p := __ld(a + 16)
 		q := __ld(b + 16)
 		for k in 0..n {
-			if d[i + 1] == 'y' {
+			if d[i + 1] == 'y' || d[i + 1] == 'b' {
 				if __ldb(p + k) != __ldb(q + k) { return false }
 			} else if !__eq(__ld(p + k * 8), __ld(q + k * 8), d, i + 1, defs) {
 				return false
@@ -173,7 +173,7 @@ fn __eq(a int, b int, d str, i int, defs str) bool {
 fn __list_has(xs int, v int, d str, defs str) bool {
 	p := __ld(xs + 16)
 	for k in 0..__ld(xs) {
-		if d[1] == 'y' {
+		if d[1] == 'y' || d[1] == 'b' {
 			if __ldb(p + k) == v { return true }
 		} else if __eq(__ld(p + k * 8), v, d, 1, defs) {
 			return true

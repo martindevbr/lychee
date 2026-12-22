@@ -30,7 +30,7 @@ from wasm import LYCHEE, ROOT, lyc
 LIMIT = 10 ** 10
 
 ENV = {**wasm.ENV, "LYCHEE_RAM": str(64 << 20), "LYCHEE_STACK": str(1 << 20), "LYCHEE_SIM": os.environ.get("LYCHEE_SIM") or str(LIMIT)}
-SKIP = wasm.SKIP | {"db", "library", "compress", "zip"}
+SKIP = wasm.SKIP | {"db", "library", "compress", "zip", "large"}
 # Thousands of millions of instructions, for floats in software: only when named.
 SLOW = {"linalg", "solve"}
 

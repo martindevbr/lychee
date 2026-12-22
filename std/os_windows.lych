@@ -381,6 +381,8 @@ fn __os_commit(p int, size int) bool {
 	return VirtualAlloc(p, size, 4096, 4) != 0
 }
 
+fn __os_huge(p int, size int) { }
+
 fn __os_drop(p int, size int) bool {
 	if __virtual_free(p, size, 16384) & 0xFFFFFFFF == 0 { return false }
 	if !__os_commit(p, size) { __os_exit(4) }

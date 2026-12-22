@@ -1,0 +1,189 @@
+// Core library: large blocks of the heap, which grow in place.
+//
+// A block of 1 MB or more has pages of its own, at the start of reserved addresses for 64
+// times its size. A list that grows gets more pages behind the ones it has: nothing is copied,
+// and no old buffer stays behind. When the addresses run out the list moves once, to 64 times as
+// many. Where a system has no such thing (__os_reserve gives 0) these blocks are made like the
+// others, in powers of two.
+//
+// Freed ones wait in a list of their thread with their memory, up to 64 MB together, because a
+// program that frees a large list often makes another one. What is more goes back to the
+// system. A program that then asks for as much again does so in turns, and from there on that
+// much may wait.
+//
+// A large block starts 64 bytes after its pages, so that its data is aligned, with these words:
+//   +0 the next and +8 the one before of this thread's large blocks
+//   +16 the bytes in use and +24 those with memory, these 64 included. Between the two there
+//       may be anything
+//   +32 the address and +40 the size of what was reserved
+//   +48 the next freed one
+//   +56 the header of every block, with the class 255
+
+// The large blocks of this thread, the freed ones among them, and the memory of those.
+global __larges int
+global __spares int
+global __spare int
+// How much may wait when that is more than 64 MB, and the largest block that went back.
+global __spare_most int
+global __gone int
+
+const __LARGE = 524280
+const __LARGE_CLASS = 255
+
+// The header of a zeroed block for n bytes, or 0.
+fn __large(n int) int {
+	need := (n + 64 + 65535) & -65536
+	m := __large_again(need)
+	if m == 0 {
+		if need <= __gone { __spare_most = max(__spare_most, need) }
+		// Pages of 2 MB start at a multiple of that.
+		size := need * 64 + 2097152
+		at := __os_reserve(size)
+		if at == 0 {
+			size = need + 2097152
+			at = __os_reserve(size)
+			if at == 0 { return 0 }
+		}
+		m = (at + 2097151) & -2097152
+		have := __large_pages(need)
+		if m + have > at + size { have = need }
+		if !__os_commit(m, have) {
+			__os_unpages(at, size)
+			return 0
+		}
+		__os_huge(m, have)
+		__st(m, __larges)
+		if __larges != 0 { __st(__larges + 8, m) }
+		__larges = m
+		__st(m + 24, have)
+		__st(m + 32, at)
+		__st(m + 40, size)
+	}
+	__st(m + 16, need)
+	__memcheck = __memcheck | 2
+	return m + 56
+}
+
+// Memory comes in the steps of the heap, but at least 2 MB at once: on Linux that is one page,
+// where the first use of 512 small ones would stop the program as often.
+fn __large_pages(need int) int {
+	return __os_chunk_round(max(need, 2097152))
+}
+
+// A freed block with its first `need` bytes zero, or 0: the smallest with enough memory, else
+// the largest that has the addresses for it.
+fn __large_again(need int) int {
+	best := 0
+	before := 0
+	last := 0
+	m := __spares
+	while m != 0 {
+		have := __ld(m + 24)
+		if best == 0 {
+			best = m
+			before = last
+		} else {
+			most := __ld(best + 24)
+			if (have >= need && (most < need || have < most)) || (most < need && have > most) {
+				best = m
+				before = last
+			}
+		}
+		last = m
+		m = __ld(m + 48)
+	}
+	if best == 0 { return 0 }
+	have := __ld(best + 24)
+	if !__large_room(best, need) { return 0 }
+	if before == 0 { __spares = __ld(best + 48) } else { __st(before + 48, __ld(best + 48)) }
+	__spare = __spare - have
+	__fill(best + 56, min(have, need) - 56, 0)
+	return best
+}
+
+// Sees to it that the block has memory for `need` bytes; false without the addresses.
+fn __large_room(m int, need int) bool {
+	have := __ld(m + 24)
+	if need <= have { return true }
+	more := __large_pages(need)
+	if m + more > __ld(m + 32) + __ld(m + 40) || !__os_commit(m + have, more - have) { return false }
+	__os_huge(m, more)
+	__st(m + 24, more)
+	return true
+}
+
+// Makes room for n bytes in the large block at p without moving it; false when it has to.
+fn __large_more(p int, n int) bool {
+	m := p - 64
+	used := __ld(m + 16)
+	have := __ld(m + 24)
+	need := (n + 64 + 65535) & -65536
+	if need <= used { return true }
+	if !__large_room(m, need) { return false }
+	__fill(m + used, min(have, need) - used, 0)
+	__st(m + 16, need)
+	return true
+}
+
+// Bytes of payload that a block, large or not, has room for.
+fn __large_size(p int) int {
+	if __ldb(p - 1) == __LARGE_CLASS { return __ld(p - 48) - 64 }
+	return __room(p)
+}
+
+// __grow for a list whose elements, of es bytes each, get room for `size` bytes. They stay where
+// they are when the block that they are in, their own or that of the list, is a large one with
+// the addresses.
+fn __large_grow(xs int, es int, size int) {
+	buf := __ld(xs + 16)
+	block := buf
+	if buf == xs + 24 { block = xs }
+	if __ldb(block - 1) != __LARGE_CLASS || !__large_more(block, buf - block + size) {
+		old := buf
+		buf = __raw(size)
+		block = buf
+		__copy(buf, old, __ld(xs) * es)
+		__st(xs + 16, buf)
+		if old != xs + 24 { __rawfree(old) } else { __large_leave(xs) }
+	}
+	room := __large_size(block) - (buf - block)
+	if es == 8 { room = room >> 3 } else { room -= 1 }
+	__st(xs + 8, room)
+}
+
+fn __large_free(p int) {
+	m := p - 64
+	have := __ld(m + 24)
+	if __spare + have <= max(__spare_most, 67108864) {
+		if __memcheck & 1 != 0 { __fill(p, __ld(m + 16) - 64, 221) }
+		__st(m + 48, __spares)
+		__spares = m
+		__spare = __spare + have
+		return
+	}
+	__gone = max(__gone, have)
+	next := __ld(m)
+	last := __ld(m + 8)
+	if next != 0 { __st(next + 8, last) }
+	if last != 0 { __st(last, next) } else { __larges = next }
+	__os_unpages(__ld(m + 32), __ld(m + 40))
+}
+
+// The elements of the object at p moved elsewhere: gives back, when it is a large one, the pages they were in.
+// The object stays, since others may refer to it.
+fn __large_leave(p int) {
+	if __ldb(p - 1) != __LARGE_CLASS { return }
+	from := (p + 24 + 65535) & -65536
+	to := p - 64 + __ld(p - 40)
+	if to > from { __os_drop(from, to - from) }
+}
+
+// The thread ends.
+fn __large_end() {
+	m := __larges
+	while m != 0 {
+		next := __ld(m)
+		__os_unpages(__ld(m + 32), __ld(m + 40))
+		m = next
+	}
+}

@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **WebAssembly programs could count wrong.** `if x != 0 { n += 1 }` with a byte `x`, and tests such as `flags & 8 != 0` kept as a value, gave the number itself where 1 was meant. Programs in 0.15.0 and before have it, and so did the playground; native programs do not.
+- A `[]bool` takes one byte for each element instead of eight: a sieve to 5 million takes a third of the time and a sixth of the memory. Large lists grow in place, without old copies: 100 million appends need 765 MB instead of 1,806.
 - **The database joins, counts and shrinks.** A `Query` can name a second table (`join`, `on`, `to`) and count and add up by group; the file gives back the space of what was deleted (`db_compact`, or by itself); a transaction may be larger than memory and goes to the log when it takes a quarter of the machine's. Inserts in a table with an index are faster. Files of older versions open as they are.
 - `http_serve` gives one client address at most a quarter of its connections.
 - A file or package that defines a function with a name such as `size`, `add`, `length` or `error_of` no longer takes the built-in form of that name away from the files that import it (E011 in 0.15.0).
