@@ -381,6 +381,19 @@ fn px_primary(p PxParser) !PxExpr {
 		p.no_struct = saved
 		return px_node(p, t, ExList(items, lay))
 	}
+	if k == TK_SYM && t.text == "{" && !p.no_struct { return px_map_lit(p, t, [])? }
+	if k == TK_IDENT && t.text == "map" && !p.no_struct && px_typed_map_ahead(p) {
+		px_next(p)
+		kt := px_type(p)?
+		px_expect_sym(p, "]")?
+		vt := px_type(p)?
+		px_next(p)
+		if px_is_sym(p, "}") {
+			px_next(p)
+			return px_node(p, t, ExMake(TyMap(kt, vt), none, none))
+		}
+		return px_map_lit(p, t, [kt, vt])?
+	}
 	if k == TK_IDENT && px_is_sym(p, "=>") {
 		px_next(p)
 		lam := px_lambda_new()

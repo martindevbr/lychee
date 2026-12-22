@@ -1,0 +1,151 @@
+// Items and customers.
+import "model.lych"
+import "text.lych"
+
+fn item_command(s Store, a Args) !str {
+	verb := a.words[1]
+	if verb == "add" { return add_item(s, a)? }
+	if verb == "set" { return set_item(s, a)? }
+	if verb == "show" { return show_item(s, a)? }
+	if verb == "list" { return list_items(s, a)? }
+	if verb == "drop" { return drop_item(s, a)? }
+	fail "unknown command item ${verb}"
+}
+
+fn add_item(s Store, a Args) !str {
+	check_args(a, 4, 4, ["group", "rate", "deposit", "units"], "item add CODE NAME rate=AMOUNT [group= deposit= units=]")?
+	code := a.words[2]
+	if any(s.items, it => it.code == code) { fail "item ${code} exists" }
+	if !has(a.options, "rate") { fail "an item needs a rate" }
+	if contains(code, ":") || code == "" { fail "bad code ${code}" }
+	it := Item{code: code, name: a.words[3], group: "other", units: 1}
+	apply_options(it, a)?
+	append(s.items, it)
+	return "item ${code}"
+}
+
+fn set_item(s Store, a Args) !str {
+	check_args(a, 3, 3, ["name", "group", "rate", "deposit", "units"], "item set CODE [name= group= rate= deposit= units=]")?
+	it := find_item(s, a.words[2])?
+	apply_options(it, a)?
+	return "item ${it.code}"
+}
+
+// Nothing changes when one of the values is bad.
+fn apply_options(it Item, a Args) ! {
+	rate := parse_money(option(a, "rate") or money(it.rate))?
+	deposit := parse_money(option(a, "deposit") or money(it.deposit))?
+	units := parse_number(option(a, "units") or str(it.units), "number")?
+	it.rate = rate
+	it.deposit = deposit
+	it.units = units
+	it.name = option(a, "name") or it.name
+	it.group = option(a, "group") or it.group
+}
+
+fn show_item(s Store, a Args) !str {
+	check_args(a, 3, 3, [], "item show CODE")?
+	it := find_item(s, a.words[2])?
+	return "${it.code}: ${it.name}\ngroup ${it.group}\nrate ${money(it.rate)} a day\ndeposit ${money(it.deposit)}\nunits ${it.units}"
+}
+
+fn list_items(s Store, a Args) !str {
+	check_args(a, 2, 2, ["group"], "item list [group=]")?
+	rows := make([][]str, 0)
+	for it in sorted_items(s) {
+		if it.group == (option(a, "group") or it.group) { append(rows, [it.code, it.name, it.group, money(it.rate), str(it.units)]) }
+	}
+	return table(rows)
+}
+
+fn sorted_items(s Store) []Item {
+	out := s.items[..]
+	sort_by(out, it => it.code)
+	return out
+}
+
+fn drop_item(s Store, a Args) !str {
+	check_args(a, 3, 3, [], "item drop CODE")?
+	it := find_item(s, a.words[2])?
+	for r in s.rentals {
+		if (r.state == Booked || r.state == Out) && any(r.lines, l => l.code == it.code) { fail "item ${it.code} is in rental ${r.id}" }
+	}
+	s.items = filter(s.items, x => x.code != it.code)
+	return "dropped ${it.code}"
+}
+
+fn customer_command(s Store, a Args) !str {
+	verb := a.words[1]
+	if verb == "add" { return add_customer(s, a)? }
+	if verb == "set" { return set_customer(s, a)? }
+	if verb == "show" { return show_customer(s, a)? }
+	if verb == "list" { return list_customers(s, a)? }
+	if verb == "block" || verb == "unblock" { return block_customer(s, a, verb == "block")? }
+	fail "unknown command customer ${verb}"
+}
+
+fn add_customer(s Store, a Args) !str {
+	check_args(a, 3, 3, ["email", "tier"], "customer add NAME [email= tier=]")?
+	if a.words[2] == "" { fail "a customer needs a name" }
+	tier := tier_named(option(a, "tier") or "basic")?
+	c := Customer{id: len(s.customers) + 1, name: a.words[2], email: option(a, "email"), tier: tier}
+	append(s.customers, c)
+	return "customer ${c.id}"
+}
+
+fn customer_arg(s Store, text str) !Customer {
+	return find_customer(s, parse_number(text, "customer")?)
+}
+
+fn set_customer(s Store, a Args) !str {
+	check_args(a, 3, 3, ["name", "email", "tier"], "customer set ID [name= email= tier=]")?
+	c := customer_arg(s, a.words[2])?
+	if v := option(a, "tier") { c.tier = tier_named(v)? }
+	if v := option(a, "name") { c.name = v }
+	if v := option(a, "email") {
+		c.email = v
+		if v == "" { c.email = none }
+	}
+	return "customer ${c.id}"
+}
+
+fn show_customer(s Store, a Args) !str {
+	check_args(a, 3, 3, [], "customer show ID")?
+	c := customer_arg(s, a.words[2])?
+	blocked := ""
+	if c.blocked { blocked = " (blocked)" }
+	rentals := filter(s.rentals, r => r.customer == c.id)
+	return "${c.id}: ${c.name}${blocked}\nemail ${c.email or "-"}\ntier ${tier_name(c.tier)}\nrentals ${len(rentals)}"
+}
+
+fn list_customers(s Store, a Args) !str {
+	check_args(a, 2, 2, ["tier"], "customer list [tier=]")?
+	rows := make([][]str, 0)
+	for c in s.customers {
+		tier := tier_name(c.tier)
+		if tier == (option(a, "tier") or tier) { append(rows, [str(c.id), c.name, tier, c.email or "-"]) }
+	}
+	return table(rows)
+}
+
+fn block_customer(s Store, a Args, on bool) !str {
+	check_args(a, 3, 3, [], "customer ${a.words[1]} ID")?
+	c := customer_arg(s, a.words[2])?
+	c.blocked = on
+	return "${a.words[1]}ed ${c.name}"
+}
+
+test "changing an item is all or nothing" {
+	s := new_store(1)
+	item_command(s, parse_args("item add saw \"Big saw\" rate=5 units=3")?)?
+	msg := item_command(s, parse_args("item set saw rate=9 units=x")?) catch e { e }
+	assert msg == "bad number x"
+	assert s.items == [Item{code: "saw", name: "Big saw", group: "other", rate: 500, units: 3}]
+}
+
+test "customers" {
+	s := new_store(1)
+	assert customer_command(s, parse_args("customer add Ann tier=gold email=a@x.io")?)? == "customer 1"
+	assert customer_command(s, parse_args("customer set 1 email=")?)? == "customer 1"
+	assert customer_command(s, parse_args("customer list")?)? == "1  Ann  gold  -"
+}

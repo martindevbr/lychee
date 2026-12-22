@@ -1,0 +1,148 @@
+// What the owner asks for.
+import "model.lych"
+import "text.lych"
+import "pricing.lych"
+import "stock.lych"
+import "billing.lych"
+import "catalog.lych"
+
+fn report_command(s Store, a Args) !str {
+	what := a.words[1]
+	if what == "revenue" { return revenue(s, a)? }
+	if what == "use" { return use_of_items(s, a)? }
+	if what == "customers" { return best_customers(s, a)? }
+	if what == "overdue" { return overdue(s, a)? }
+	if what == "deposits" { return deposits(s, a)? }
+	if what == "month" { return month(s, a)? }
+	fail "unknown command report ${what}"
+}
+
+struct Period {
+	start int
+	end int
+}
+
+fn period_arg(a Args, usage str) !Period {
+	check_args(a, 4, 4, [], usage)?
+	p := Period{start: parse_day(a.words[2])?, end: parse_day(a.words[3])?}
+	if p.end < p.start { fail "the end is before the start" }
+	return p
+}
+
+// Invoiced amounts by group of items. Discounts and late fees have lines of their own.
+fn revenue(s Store, a Args) !str {
+	p := period_arg(a, "report revenue FROM TO")?
+	groups := make(map[str]int)
+	discounts := 0
+	late := 0
+	for v in s.invoices {
+		if v.day < p.start || v.day > p.end { continue }
+		for x in v.charges {
+			if x.text == "discount" {
+				discounts += x.amount
+			} else if x.text == "late fee" {
+				late += x.amount
+			} else {
+				groups[x.group] = (groups[x.group] or 0) + x.amount
+			}
+		}
+	}
+	names := keys(groups)
+	sort_strs(names)
+	sort_by(names, n => -groups[n])
+	rows := map(names, n => [n, money(groups[n])])
+	if discounts != 0 { append(rows, ["discounts", money(discounts)]) }
+	if late != 0 { append(rows, ["late fees", money(late)]) }
+	append(rows, ["total", money(sum(map(names, n => groups[n])) + discounts + late)])
+	return table(rows)
+}
+
+// The last day on which a rental has its units.
+fn last_day(s Store, r Rental) int {
+	if r.state == Out { return max(r.end, s.today) }
+	return r.returned or r.end
+}
+
+// Days on which units of each item were rented, against the days they could have been.
+fn use_of_items(s Store, a Args) !str {
+	p := period_arg(a, "report use FROM TO")?
+	rows := make([][]str, 0)
+	for it in sorted_items(s) {
+		used := 0
+		for r in s.rentals {
+			days := min(last_day(s, r), p.end) - max(r.start, p.start) + 1
+			if r.state != Cancelled && days > 0 { used += days * units_in(r, it.code) }
+		}
+		could := it.units * (p.end - p.start + 1)
+		share := "-"
+		if could > 0 { share = "${(used * 100 + could / 2) / could}%" }
+		append(rows, [it.code, "${used} of ${could}", share])
+	}
+	return table(rows)
+}
+
+fn best_customers(s Store, a Args) !str {
+	check_args(a, 2, 3, [], "report customers [COUNT]")?
+	count := 5
+	if len(a.words) > 2 { count = parse_number(a.words[2], "number")? }
+	found := filter(s.customers, c => billed(s, c.id) > 0)
+	sort_by(found, c => c.name)
+	sort_by(found, c => -billed(s, c.id))
+	return table(map(found[..min(count, len(found))], c => [c.name, money(billed(s, c.id)), money(billed(s, c.id) - paid(s, c.id))]))
+}
+
+// Invoices that are not paid in time, and rentals that did not come back, with the fee so far.
+fn overdue(s Store, a Args) !str {
+	check_args(a, 2, 2, [], "report overdue")?
+	rows := make([][]str, 0)
+	for v in s.invoices {
+		if is_overdue(s, v) { append(rows, ["invoice ${v.id}", find_customer(s, v.customer)?.name, money(open_amount(s, v)), "${s.today - v.day - DUE} days"]) }
+	}
+	for r in s.rentals {
+		if r.state == Out && s.today > r.end { append(rows, ["rental ${r.id}", find_customer(s, r.customer)?.name, money(late_fee(r.lines, r.end, s.today)), "${s.today - r.end} days"]) }
+	}
+	return table(rows)
+}
+
+// Deposits of the rentals that are out.
+fn deposits(s Store, a Args) !str {
+	check_args(a, 2, 2, [], "report deposits")?
+	rows := make([][]str, 0)
+	total := 0
+	for r in filter(s.rentals, r => r.state == Out) {
+		amount := deposit_of(s, r)?
+		total += amount
+		append(rows, ["#${r.id}", find_customer(s, r.customer)?.name, money(amount)])
+	}
+	append(rows, ["total", "", money(total)])
+	return table(rows)
+}
+
+// One month in numbers.
+fn month(s Store, a Args) !str {
+	check_args(a, 3, 3, [], "report month YYYY-MM")?
+	name := a.words[2]
+	parse_day("${name}-01") catch e { fail "bad month ${name}" }
+	inside := (day int) => day_text(day)[..7] == name
+	rented := filter(s.rentals, r => inside(r.start) && r.state != Cancelled)
+	units := sum(map(rented, r => sum(map(r.lines, l => l.units))))
+	invoiced := sum(map(filter(s.invoices, v => inside(v.day)), v => invoice_total(v)))
+	received := sum(map(filter(s.payments, p => inside(p.day)), p => p.amount))
+	return table([["rentals", str(len(rented))], ["units", str(units)], ["invoiced", money(invoiced)], ["received", money(received)]])
+}
+
+test "revenue by group" {
+	s := new_store(50)
+	charges := [Charge{text: "Saw x1", group: "tools", amount: 1000}, Charge{text: "Tent x1", group: "camping", amount: 3000}, Charge{text: "discount", amount: -400}]
+	append(s.invoices, Invoice{id: 1, customer: 1, day: 40, charges: charges})
+	assert revenue(s, parse_args("report revenue 1970-02-01 1970-03-01")?)? == "camping    30.00\ntools      10.00\ndiscounts  -4.00\ntotal      36.00"
+	assert revenue(s, parse_args("report revenue 1970-03-01 1970-03-01")?)? == "total  0.00"
+}
+
+test "use counts the days inside the period" {
+	s := new_store(20)
+	append(s.items, Item{code: "saw", units: 2})
+	append(s.rentals, Rental{id: 1, start: 8, end: 11, lines: [Line{code: "saw", units: 1}], state: Returned, returned: 11})
+	append(s.rentals, Rental{id: 2, start: 11, end: 12, lines: [Line{code: "saw", units: 1}], state: Cancelled})
+	assert use_of_items(s, parse_args("report use 1970-01-11 1970-01-20")?)? == "saw  2 of 20  10%"
+}

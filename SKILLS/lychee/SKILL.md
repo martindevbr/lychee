@@ -23,7 +23,7 @@ The compiler explains most mistakes. These it explains badly or cannot see:
 - `s[i]` is a byte: compare it with `'a'`, not `"a"`. As text: `chr(s[i])`.
 - Slices and indexes do not clamp or count from the end: `s[0..9]` of a shorter text and `xs[-1]` stop the program. Write `s[..min(9, len(s))]` and `xs[len(xs) - 1]`.
 - `m[k]` stops the program when the key is missing, also in `append(m[k], v)`: before it, `if !has(m, k) { m[k] = [] }`.
-- No map literals (`m := make(map[str]int)`), no `xs + ys` for lists, no tuples, no `step` in `for`.
+- An empty map is `make(map[str]int)`, not `{}`. No `xs + ys` for lists, no tuples, no `step` in `for`.
 - A literal may leave out fields, except those whose type is a struct or an enum.
 - `or` binds less than `==`: `(f(s) or 0) == 4`. In a test write `assert f(s)? == 4`.
 - An error that leaves `main` prints a trace and exits with 1. Otherwise `eprintln(...)` and `exit(n)`.

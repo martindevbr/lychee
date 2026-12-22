@@ -286,7 +286,12 @@ fn ck_for_each(c PxCk, idx str, var_name str, u PxU, body []PxUS, pos int) PxTS 
 			TeField(o, n, i) { direct = true }
 			else { }
 		}
-		if idx != "" && !direct { ck_error(c, pos, "E019", "`for k, v in` needs the map in a variable", "store the map in a variable first, then iterate it") }
+		if idx != "" && !direct {
+			// `for k, v in f() { }`: `if true { m := f(); for k, v in m { } }`.
+			bind := PxUS{k: UsLet("#map", none, u), pos: pos}
+			lp := PxUS{k: UsForEach(idx, var_name, PxU{k: UIdent("#map"), pos: pos}, body), pos: pos}
+			return ck_stmt(c, PxUS{k: UsIf(PxU{k: UBool(true), pos: pos}, [bind, lp], []), pos: pos})
+		}
 		m := e
 		keys_call := te_call("__map_keys", [m], tt_list(tt, k), pos)
 		ck_push(c)

@@ -8,6 +8,44 @@ import "parser_stmt.lych"
 import "parser_tokens.lych"
 
 // The fields of a struct literal after its `{`.
+// After `map`, at `[`: true when a map type and `{` follow.
+fn px_typed_map_ahead(p PxParser) bool {
+	if !px_is_sym(p, "[") { return false }
+	save := p.i
+	npend := len(p.pending)
+	px_next(p)
+	ok := px_type_ok(p) && px_eat_sym(p, "]") && px_type_ok(p) && px_is_sym(p, "{")
+	p.i = save
+	if len(p.pending) > npend { p.pending = p.pending[0..npend] }
+	return ok
+}
+
+fn px_type_ok(p PxParser) bool {
+	px_type(p) catch e { return false }
+	return true
+}
+
+// A map literal after its `{`.
+fn px_map_lit(p PxParser, t PxTok, types []PxType) !PxExpr {
+	ks := make([]PxExpr, 0)
+	vs := make([]PxExpr, 0)
+	lay := px_items_new()
+	while true {
+		while px_kind(p) == TK_NL || px_is_sym(p, ",") { px_next(p) }
+		if px_is_sym(p, "}") {
+			if len(ks) == 0 { fail px_fail(p, "an empty map needs its types", "write `make(map[str]int)`") }
+			px_items_close(p, lay)
+			px_next(p)
+			break
+		}
+		px_item_start(p, lay)
+		append(ks, px_expr(p)?)
+		if !px_eat_sym(p, ":") { fail px_fail(p, "a map literal is written `{key: value}`", "text keys have quotes: `{\"a\": 1}`; a struct needs its name: `Name{field: value}`") }
+		append(vs, px_expr(p)?)
+	}
+	return px_node(p, t, ExMap(ks, vs, lay, types))
+}
+
 fn px_struct_lit(p PxParser, t PxTok, name str, targs []PxType) !PxExpr {
 	fields := make([]PxFieldInit, 0)
 	lay := px_items_new()

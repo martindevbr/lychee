@@ -211,7 +211,7 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 			UFloat(x) { v = te_at(TeFloat(x), TY_FLOAT, u.pos) }
 			UStr(x) { v = te_str(x, u.pos) }
 			UBool(x) { v = te_at(TeBool(x), TY_BOOL, u.pos) }
-			else { ck_error(c, u.pos, "E016", "const '${name}' must be a literal number, string or bool", "compute other values inside a function") }
+			else { ck_error(c, u.pos, "E016", "const '${name}' must be a literal number, string or bool", "compute other values inside a function; for a list write `fn names() []str { return [\"a\", \"b\"] }`") }
 		}
 		c.consts[name] = v
 		append(out.const_names, name)

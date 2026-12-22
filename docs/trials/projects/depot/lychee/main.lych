@@ -1,0 +1,76 @@
+// The back office of a shop that rents things out. Reads one command per line from standard
+// input and prints an answer for each. README.md lists the commands.
+import "model.lych"
+import "text.lych"
+import "catalog.lych"
+import "stock.lych"
+import "rentals.lych"
+import "billing.lych"
+import "reports.lych"
+import "exchange.lych"
+
+// The first day of a new file.
+const FIRST_DAY = "2026-01-01"
+
+fn run_line(s Store, line str) !str {
+	a := parse_args(line)?
+	if len(a.words) == 0 { fail "unknown command" }
+	c := a.words[0]
+	if c == "today" { return today_command(s, a)? }
+	if c == "free" { return free_command(s, a)? }
+	if c == "calendar" { return calendar_command(s, a)? }
+	if c == "quote" { return quote_command(s, a)? }
+	if c == "rent" { return rent_command(s, a)? }
+	if c == "pickup" { return pickup_command(s, a)? }
+	if c == "extend" { return extend_command(s, a)? }
+	if c == "return" { return return_command(s, a)? }
+	if c == "cancel" { return cancel_command(s, a)? }
+	if c == "invoice" { return invoice_command(s, a)? }
+	if c == "invoices" { return invoices_command(s, a)? }
+	if c == "pay" { return pay_command(s, a)? }
+	if c == "balance" { return balance_command(s, a)? }
+	if c == "statement" { return statement_command(s, a)? }
+	if c == "export" { return export_command(s, a)? }
+	if c == "import" { return import_command(s, a)? }
+	if c == "find" { return find_command(s, a)? }
+	if len(a.words) > 1 {
+		if c == "item" { return item_command(s, a)? }
+		if c == "customer" { return customer_command(s, a)? }
+		if c == "rental" { return rental_command(s, a)? }
+		if c == "report" { return report_command(s, a)? }
+	}
+	fail "unknown command ${c}"
+}
+
+// Days only go forward.
+fn today_command(s Store, a Args) !str {
+	check_args(a, 1, 2, [], "today [DATE]")?
+	if len(a.words) == 2 {
+		day := parse_day(a.words[1])?
+		if day < s.today { fail "today is ${day_text(s.today)}" }
+		s.today = day
+	}
+	return "today is ${day_text(s.today)}"
+}
+
+fn main() ! {
+	path := "depot.json"
+	if len(args()) > 0 { path = args()[0] }
+	s := load_store(path, parse_day(FIRST_DAY)?)?
+	while line := read_line() {
+		text := trim(line)
+		if text == "" || starts_with(text, "#") { continue }
+		println(run_line(s, text) catch e { "error: ${e}" })
+	}
+	save_store(s, path)?
+}
+
+test "a day at the shop" {
+	s := new_store(parse_day(FIRST_DAY)?)
+	assert run_line(s, "item add saw Saw rate=10 units=2")? == "item saw"
+	assert run_line(s, "customer add Ann tier=gold")? == "customer 1"
+	assert run_line(s, "rent 1 2026-01-02 2026-01-03 saw:2")? == "rental 1\nsaw x2 40.00\ndiscount 10% -4.00\ntotal 36.00"
+	assert run_line(s, "today 2026-01-02")? == "today is 2026-01-02"
+	assert (run_line(s, "today 2026-01-01") catch e { e }) == "today is 2026-01-02"
+	assert (run_line(s, "fly") catch e { e }) == "unknown command fly"
+}

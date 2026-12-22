@@ -57,8 +57,15 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 			return te_at(acc.k, TY_STR, pos)
 		}
 		UIdent(name) { return ck_ident(c, name, pos, expect) }
-		UCall(name, args) { return ck_call_u(c, name, args, pos, fok, expect) }
-		UGenCall(name, targs, args) { return ck_gen_call(c, name, targs, args, pos, fok, expect) }
+		UCall(name, args) {
+			if name == "__map_of" && !ck_trusted(c) { return ck_map_lit(c, [], args, pos, expect) }
+			if name == "error_of" && ck_var_type(c, name) < 0 && ck_resolve(c, name) == name && !has(c.sigs, name) { return ck_error_of(c, args, pos) }
+			return ck_call_u(c, name, args, pos, fok, expect)
+		}
+		UGenCall(name, targs, args) {
+			if name == "__map_of" && !ck_trusted(c) { return ck_map_lit(c, map(targs, t => ck_type_written(c, t, pos)), args, pos, expect) }
+			return ck_gen_call(c, name, targs, args, pos, fok, expect)
+		}
 		ULambda(names, types, full, ret, fallible, expr_body, body) { return ck_lambda(c, names, types, full, ret, fallible, expr_body, body, pos, expect) }
 		UMethod(recv, name, args) {
 			if name == "" {
@@ -294,7 +301,7 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 					else { }
 				}
 			}
-			if t != TY_VOID && t != TY_ERR && !discard && !yields && !ck_diverges(c, b) { ck_error(c, pos, "E023", "this catch block must end with a value of type ${ck_show(c, t)}, or leave with return, fail, break, continue or exit(code)", "for a plain fallback write `call() or default`; to keep the error text, assign it to a variable declared before the call") }
+			if t != TY_VOID && t != TY_ERR && !discard && !yields && !ck_diverges(c, b) { ck_error(c, pos, "E023", "this catch block must end with a value of type ${ck_show(c, t)}, or leave with return, fail, break, continue or exit(code)", "for a plain fallback write `call() or default`; to test the message, `assert error_of(call()) == \"...\"`") }
 			return te_at(TeCatch(e, name, slot, b), t, pos)
 		}
 		UOr(inner, dflt) {

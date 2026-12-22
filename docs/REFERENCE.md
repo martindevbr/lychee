@@ -724,7 +724,7 @@ test "total" {
 | `str` | immutable byte string (UTF-8 text) | `"text"`, may span lines |
 | `[]T` | growable list | `[1, 2, 3]`, `[]` where the type is known, `make([]T, n)` |
 | `?T` | optional | `none` or a plain `T` value. For int, float, byte and bool the value is a small object of its own, so a long list of `?int` takes more memory than one of int |
-| `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `make(map[str]int)` |
+| `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `{"a": 1}`, `make(map[str]int)` |
 | `chan T` | channel between threads, carries copies of `T` values | `make(chan T)` |
 | `Name` | struct, names start uppercase | `Name{field: value, ...}` all fields required |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
@@ -777,7 +777,8 @@ match s {
 ## Maps
 
 ```
-m := make(map[str]int)
+m := make(map[str]int)      // empty
+m = {"a": 1, "b": 2}        // with pairs; the types come from them, or from where the map goes
 m["a"] = 1
 n := m["a"]                    // stops the program if the key is missing
 n := m["zz"] or 0              // default when missing
@@ -809,7 +810,7 @@ f() catch e { println(e) }     // when the value is not used, the block may simp
 
 `return f()` in a fallible function passes the error of `f` up without needing `?`.
 
-To keep the error text: `msg := ""` then `f() catch e { msg = e }`.
+`error_of(f())` is the error text as a `?str`, or `none` when the call succeeds; tests use it: `assert error_of(find("x")) == "no x"`.
 
 `fn main()` or `fn main() !` is the entry point. An error leaving `main` prints `error: message` and exits with code 1.
 
@@ -838,6 +839,7 @@ sqrt(x float) float   parse_float(s str) !float
 floor(x float) int   ceil(x float) int   round(x float) int     round: a half goes away from zero
 fmt(x float, decimals int) str      fixed decimals: fmt(3.14159, 2) is "3.14"
 random(n int) int                   0 to n-1, each as likely     random_float() float in [0, 1)     random_seed(n int)
+error_of(call) ?str                 the message of the error of a call, or none
 has(m, key) bool   delete(m, key)   keys(m) []K     maps
 bytes(s str) []byte                 mutable copy of a string
 chr(b int) str                      one-byte string

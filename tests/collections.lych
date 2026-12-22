@@ -201,6 +201,55 @@ test "make with a value, join and sum of any numbers, %=" {
 	assert mul_mod(inv_mod(987654321987, 2305843009213693951), 987654321987, 2305843009213693951) == 1
 }
 
+struct Prices {
+	by map[str]float
+	most map[str]?int
+	days map[int][]str
+}
+
+fn total_of(m map[str]int) int {
+	return sum(map(keys(m), k => m[k]))
+}
+
+test "map literals" {
+	m := {"b": 2, "a": 1}
+	assert keys(m) == ["b", "a"] && m["a"] == 1
+	assert total_of({"x": 3, "y": 4}) == 7
+	p := Prices{by: {"a": 1, "b": 2.5}, most: {"z": 3, "n": none}, days: {
+		1: ["x"],
+		2: [],
+	}}
+	assert p.by["a"] == 1.0 && p.most["z"] == 3 && p.most["n"] == none && len(p.days[2]) == 0
+	var words map[str][]str = {"a": []}
+	append(words["a"], "x")
+	assert words == {"a": ["x"]}
+	assert map[str]int{"a": 1} == {"a": 1}
+	if len({"a": 1, "a": 2}) != 1 { fail "the same key twice" }
+	assert {"k": {"in": 1}}["k"]["in"] == 1
+	var lists [][]int = [[], [1], []]
+	append(lists[0], 5)
+	assert lists == [[5], [1], []]
+}
+
+struct Page {
+	tags ?[]str
+	title str
+}
+
+fn no_tags() ?[]str {
+	return []
+}
+
+test "an empty list where an optional list is expected" {
+	p := Page{tags: []}
+	assert p.tags != none && len(p.tags or ["x"]) == 0
+	p.tags = none
+	assert p.tags == none
+	p.tags = []
+	var t ?[]str = []
+	assert t != none && no_tags() != none && len(no_tags() or ["x"]) == 0
+}
+
 test "a map value changed from its old value" {
 	m := make(map[str]int)
 	f := make(map[int]float)

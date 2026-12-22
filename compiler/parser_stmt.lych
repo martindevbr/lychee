@@ -131,6 +131,7 @@ fn px_stmt_kind(p PxParser) !PxSk {
 		if !(px_tok_is_sym(n, "=") || px_tok_is_sym(n, ":=") || px_tok_is_sym(n, "(")) { fail px_fail(p, "there is no switch", "use `match value { Variant { } else { } }` for enums, or `if / else if` for other types") }
 	}
 	if px_is_kw(p, "else") { fail px_fail(p, "`else` without a matching `if`", "put `else` on the same line as the closing '}' of the if block") }
+	if px_is_sym(p, "{") { fail px_fail(p, "expected a statement, found '{'", "a block belongs to an `if`, a loop, a function or a `match` arm") }
 	e := px_expr(p)?
 	if px_eat_sym(p, ":=") {
 		// Parentheses around the name are dropped, as the Rust parser does.

@@ -196,6 +196,14 @@ fn cv_expr(cv PxConv, e PxExpr) PxU {
 			k = ULambda(lam.names, lam.types, lam.full, lam.ret, lam.fallible, lam.expr_body, cv_block(cv, lam.body))
 		}
 		ExList(items, lay) { k = UList(cv_list(cv, items)) }
+		ExMap(ks, vs, lay, types) {
+			pairs := [PxU{k: UList(cv_list(cv, ks)), pos: pos}, PxU{k: UList(cv_list(cv, vs)), pos: pos}]
+			if len(types) == 0 {
+				k = UCall("__map_of", pairs)
+			} else {
+				k = UGenCall("__map_of", types, pairs)
+			}
+		}
 		ExUnary(op, x) {
 			u := cv_expr(cv, x)
 			k = UUnary(op, u)

@@ -9,7 +9,9 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 
 
 def main():
-    files = sys.argv[1:] or [os.path.join(HERE, "results.jsonl")]
+    # --by out compares tokens written instead of the price.
+    by_what = "out" if "--by" in sys.argv and sys.argv.pop(sys.argv.index("--by") + 1) == "out" else "usd"
+    files = [a for a in sys.argv[1:] if a != "--by"] or [os.path.join(HERE, "results.jsonl")]
     rows = [json.loads(l) for f in files for l in open(f, encoding="utf-8")]
     bad = [r for r in rows if "usd" not in r]
     rows = [r for r in rows if "usd" in r]
@@ -28,9 +30,9 @@ def main():
     # Averages over the tasks, so that a task with more sessions does not weigh more. The interval
     # is where 90 in 100 resamplings of the sessions of each task fall: how far chance alone goes.
     rng = random.Random(1)
-    by = {(l, t): [r["usd"] for r in rows if r["lang"] == l and r["task"] == t] for l in langs for t in tasks}
+    by = {(l, t): [r[by_what] for r in rows if r["lang"] == l and r["task"] == t] for l in langs for t in tasks}
     base = next((l for l in langs if l.startswith("python")), None)
-    print("\nCost against Python, over the tasks both have, every task weighing the same:")
+    print("\n" + ("Cost" if by_what == "usd" else "Tokens written") + " against Python, over the tasks both have, every task weighing the same:")
     for l in langs if base else []:
         both = [t for t in tasks if by[l, t] and by[base, t]]
         cost = lambda x, pick: m([m(pick(by[x, t])) for t in both])

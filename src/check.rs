@@ -417,7 +417,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
             EK::Str(_) => Type::Str,
             EK::Bool(_) => Type::Bool,
             _ => {
-                c.error(e.pos, "E016", format!("const '{}' must be a literal number, string or bool", name), "compute other values inside a function");
+                c.error(e.pos, "E016", format!("const '{}' must be a literal number, string or bool", name), "compute other values inside a function; for a list write `fn names() []str { return [\"a\", \"b\"] }`");
                 Type::Err
             }
         };
@@ -775,6 +775,11 @@ fn is_float_list(t: &Type) -> bool {
 /// literal, and a list of small int literals becomes a list of bytes.
 fn lit_to_float(e: &mut Expr, to: &Type) {
     if let Type::Opt(t) = to {
+        // `[]` where a ?[]T is expected.
+        if e.ty == Type::EmptyList && matches!(**t, Type::Slice(_)) {
+            e.ty = (**t).clone();
+            return;
+        }
         if let Some(name) = box_of(t) {
             // A number or bool goes into a box where its optional is expected.
             lit_to_float(e, t);
@@ -803,6 +808,17 @@ fn lit_to_float(e: &mut Expr, to: &Type) {
     }
     if let (Type::Slice(t), true) = (to, is_float_list(to)) {
         if let EK::ArrayLit(items) = &mut e.kind {
+            for i in items.iter_mut() {
+                lit_to_float(i, t);
+            }
+            if items.iter().all(|i| i.ty == **t || i.ty == Type::EmptyList) {
+                e.ty = to.clone();
+            }
+        }
+    }
+    // `[[]]` where a [][]int is expected: the empty lists inside have the type of the others.
+    if let (Type::Slice(t), EK::ArrayLit(items)) = (to, &mut e.kind) {
+        if matches!(**t, Type::Slice(_)) && e.ty != *to {
             for i in items.iter_mut() {
                 lit_to_float(i, t);
             }
@@ -1683,6 +1699,51 @@ impl Checker {
         let known: Vec<Option<String>> = out.iter().enumerate().map(|(k, a)| if matches!(ptys[k], Type::Fn(..)) && !assigns(&g.body, &g.params[k].0) { self.known_fn(a) } else { None }).collect();
         let inst = self.instance(gname, &g, b, &ptys, &ret, known, pos);
         (EK::Call(inst, out), ret)
+    }
+
+    /// A map literal: a call of `__map_of` with the list of keys and the list of values. The
+    /// types are those written, or those of the map that is expected here, or come from the pairs.
+    fn map_lit(&mut self, mut types: Vec<Type>, mut args: Vec<Expr>, pos: Pos, expect: Option<Type>) -> (EK, Type) {
+        if types.is_empty() {
+            let want = match expect {
+                Some(Type::Opt(t)) => Some(*t),
+                t => t,
+            };
+            if let Some(Type::Map(k, v)) = want {
+                types = vec![*k, *v];
+            }
+        }
+        for (i, a) in args.iter_mut().enumerate() {
+            self.expect = types.get(i).map(|t| Type::Slice(Box::new(t.clone())));
+            self.expr(a);
+            if let Some(t) = types.get(i) {
+                lit_to_float(a, &Type::Slice(Box::new(t.clone())));
+            }
+        }
+        if args.iter().any(|a| a.ty.has_err()) {
+            return (EK::Int(0), Type::Err);
+        }
+        if types.is_empty() {
+            let of = |a: &Expr| if let Type::Slice(t) = &a.ty { (**t).clone() } else { Type::Err };
+            let (k, v) = (of(&args[0]), of(&args[1]));
+            if !matches!(k, Type::Int | Type::Str) {
+                self.error(args[0].pos, "E014", format!("map keys must be int or str, not {}", k.show()), "use `map[str]V` or `map[int]V`");
+                return (EK::Int(0), Type::Err);
+            }
+            if v == Type::EmptyList || v == Type::NoneT {
+                self.error(pos, "E018", "nothing tells the type of the values of this map", format!("write it: `map[{}][]int{{...}}`", k.show()));
+                return (EK::Int(0), Type::Err);
+            }
+        } else {
+            let before = self.diags.len();
+            for (i, what) in ["map keys", "map values"].iter().enumerate() {
+                self.want(&args[i], &Type::Slice(Box::new(types[i].clone())), what);
+            }
+            if self.diags.len() > before {
+                return (EK::Int(0), Type::Err);
+            }
+        }
+        self.generic_call("__map_of", args, vec![false, false], pos, false, None, types)
     }
 
     /// A generic function used as a value where a function type is expected.
@@ -2601,7 +2662,12 @@ impl Checker {
                 if let Type::Map(k, v) = e.ty.clone() {
                     // Iterate a snapshot of the keys; with two names the second is the value.
                     if idx.is_some() && !matches!(e.kind, EK::Local(_) | EK::Global(_) | EK::Field(..)) {
-                        self.error(pos, "E019", "`for k, v in` needs the map in a variable", "store the map in a variable first, then iterate it");
+                        // `for k, v in f() { }`: `if true { m := f(); for k, v in m { } }`.
+                        let bind = Stmt { kind: SK::Let("#map".into(), None, orig, 0), pos };
+                        let lp = SK::ForEach(idx.take(), var.clone(), Expr::new(EK::Ident("#map".into()), pos), *slots, std::mem::take(body));
+                        s.kind = SK::If(Expr::new(EK::Bool(true), pos), vec![bind, Stmt { kind: lp, pos }], Vec::new());
+                        self.stmt(s);
+                        return;
                     }
                     let map = e.clone();
                     *e = call("__map_keys", vec![map.clone()], Type::Slice(k.clone()), pos);
@@ -3109,6 +3175,27 @@ impl Checker {
                 self.error(pos, "E010", format!("unknown name '{}'", name), fix);
                 (EK::Int(0), Type::Err)
             }
+            // `error_of(f(x))` is the message of the error of f(x), or none:
+            // `(fn() !?str { f(x)?; return none })() catch e { e }`.
+            EK::Call(name, mut args) if name == "error_of" && self.var_type(&name).is_none() && self.resolve(&name, pos) == name && !self.sigs.contains_key(&name) => {
+                if args.len() != 1 || !matches!(args[0].kind, EK::Call(..) | EK::GenCall(..) | EK::MethodCall(..)) {
+                    self.error(pos, "E013", "error_of takes one call of a fallible function", "write `error_of(f(x))`: the message of its error, or none");
+                    return (EK::Int(0), Type::Err);
+                }
+                let tries = Stmt { kind: SK::Expr(Expr::new(EK::Try(Box::new(args.pop().unwrap())), pos)), pos };
+                let none = Stmt { kind: SK::Return(Some(Expr::new(EK::None, pos))), pos };
+                let lam = Lambda { params: Vec::new(), ret: Some(Type::Opt(Box::new(Type::Str))), fallible: true, full: true, expr_body: false, body: vec![tries, none] };
+                let run = Expr::new(EK::MethodCall(Box::new(Expr::new(EK::Lambda(Box::new(lam)), pos)), String::new(), Vec::new()), pos);
+                let message = Stmt { kind: SK::Expr(Expr::new(EK::Ident("#e".into()), pos)), pos };
+                let mut e = Expr::new(EK::Catch(Box::new(run), "#e".into(), 0, vec![message]), pos);
+                let t = self.expr(&mut e);
+                (e.kind, t)
+            }
+            EK::Call(name, args) if name == "__map_of" && !self.is_trusted(pos) => self.map_lit(Vec::new(), args, pos, expect),
+            EK::GenCall(name, targs, args) if name == "__map_of" && !self.is_trusted(pos) => {
+                let targs = targs.iter().map(|t| self.subst_written(t, pos)).collect();
+                self.map_lit(targs, args, pos, expect)
+            }
             EK::Call(name, args) => self.call(name, args, pos, fok, expect),
             EK::GenCall(name, targs, args) => self.gen_call(name, targs, args, pos, fok, expect),
             EK::Lambda(lam) => self.lambda(*lam, pos, expect),
@@ -3444,7 +3531,7 @@ impl Checker {
                         pos,
                         "E023",
                         format!("this catch block must end with a value of type {}, or leave with return, fail, break, continue or exit(code)", t.show()),
-                        "for a plain fallback write `call() or default`; to keep the error text, assign it to a variable declared before the call",
+                        "for a plain fallback write `call() or default`; to test the message, `assert error_of(call()) == \"...\"`",
                     );
                 }
                 (EK::Catch(inner, name, slot, body), t)

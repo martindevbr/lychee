@@ -199,6 +199,8 @@ fn ck_lit_to_float(c PxCk, e PxTE, to int) PxTE {
 			if !fits { return v }
 			return PxTE{k: TeStruct(box, ["v"], [0], [v]), ty: to, pos: v.pos}
 		}
+		// `[]` where a ?[]T is expected.
+		if tt_is_list(c.tt, t) && e.ty == TY_EMPTY { return te_at(e.k, t, e.pos) }
 		if tt_is_list(c.tt, t) { return ck_lit_to_float(c, e, t) }
 	}
 	if to == TY_FLOAT {
@@ -215,6 +217,18 @@ fn ck_lit_to_float(c PxCk, e PxTE, to int) PxTE {
 				t := c.tt.a[to]
 				out := make([]PxTE, 0)
 				for i in items { append(out, ck_lit_to_float(c, i, t)) }
+				if ck_all_of(out, t) { return PxTE{k: TeList(out), ty: to, pos: e.pos} }
+			}
+			else { }
+		}
+		return e
+	}
+	// `[[]]` where a [][]int is expected: the empty lists inside have the type of the others.
+	if tt_is_list(c.tt, to) && tt_is_list(c.tt, c.tt.a[to]) && e.ty != to {
+		match e.k {
+			TeList(items) {
+				t := c.tt.a[to]
+				out := map(items, i => ck_lit_to_float(c, i, t))
 				if ck_all_of(out, t) { return PxTE{k: TeList(out), ty: to, pos: e.pos} }
 			}
 			else { }

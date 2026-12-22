@@ -280,3 +280,28 @@ test "while with a binding" {
 	assert seen == [1, 3, 4] && xs == []
 	while x := next_of(xs) { assert x < 0 }
 }
+
+fn put_positive(xs []int, n int) ! {
+	if n < 0 { fail "negative" }
+	append(xs, n)
+}
+
+test "the error of a call as a value" {
+	assert error_of(parse_int("x")) != none
+	assert error_of(parse_int("12")) == none
+	xs := [1]
+	n := -5
+	assert error_of(put_positive(xs, n)) == "negative" && error_of(put_positive(xs, 2)) == none
+	assert xs == [1, 2]
+	assert (error_of(put_positive(xs, 3)) or "none") == "none"
+}
+
+fn ages() map[str]int {
+	return {"ann": 30, "bob": 40}
+}
+
+test "a loop over the pairs of a map from a call" {
+	total := 0
+	for name, age in ages() { total += age + len(name) }
+	assert total == 76
+}
