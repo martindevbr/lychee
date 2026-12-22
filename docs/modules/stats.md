@@ -87,11 +87,11 @@ The distributions agree with mpmath to 9e-14 or better, tails down to 1e-290 inc
 | `histogram`, 50 bins | 4.5 | 9.9 |
 | `linregress` | 15 | 14 |
 | `rankdata` | 119 | 164 |
-| normal `cdf`, `ppf` | 50, 21 | 20, 44 |
-| t `cdf`, `ppf` | 350, 2,070 | 490, 720 |
+| normal `cdf`, `ppf` | 30, 21 | 20, 44 |
+| t `cdf`, `ppf` | 350, 720 | 490, 720 |
 | gamma `cdf`, `ppf` | 180, 750 | 150, 1,040 |
 | a normal, gamma random number | 38, 61 | 17, 30 |
-| binomial, Poisson random number | 350, 70 | 61, 47 |
+| binomial, Poisson random number | 100, 70 | 61, 47 |
 
 SciPy's numbers are for calls on whole arrays; one call of `stats.norm(10, 3).cdf(x)` takes 65,000.
 

@@ -29,10 +29,10 @@ fn __fo_set(p int, x float) {
 	__st(p, __float_bits(x))
 }
 
-// The roots of unity exp(-2 pi i k / n), from two short tables: k = a * size + b.
+// The roots of unity exp(-2 pi i k / n), from two short tables: k = a * 2^bits + b.
 struct __FoRoots {
 	n int
-	size int
+	bits int
 	// cos and sin for whole steps of size, and cos - 1 and sin for the steps of 1.
 	far []float
 	close []float
@@ -70,9 +70,10 @@ fn __fo_root(k int, n int, less float, out int) {
 }
 
 fn __fo_roots(n int) __FoRoots {
-	size := 1
-	while size * size < n { size *= 2 }
-	r := __FoRoots{n: n, size: size, far: make([]float, 2 * (n / size + 1)), close: make([]float, 2 * size)}
+	bits := 0
+	while 1 << (2 * bits) < n { bits += 1 }
+	size := 1 << bits
+	r := __FoRoots{n: n, bits: bits, far: make([]float, 2 * (n / size + 1)), close: make([]float, 2 * size)}
 	for i in 0..n / size + 1 {
 		if i * size < n { __fo_root(i * size, n, 0.0, __fo_p(r.far) + 16 * i) }
 	}
@@ -83,9 +84,9 @@ fn __fo_roots(n int) __FoRoots {
 }
 
 // The root for k into p.
-fn __fo_take(far int, close int, size int, k int, p int) {
-	a := far + 16 * (k / size)
-	b := close + 16 * (k % size)
+fn __fo_take(far int, close int, bits int, k int, p int) {
+	a := far + 16 * (k >> bits)
+	b := close + 16 * (k & ((1 << bits) - 1))
 	ar := __fo_at(a)
 	ai := __fo_at(a + 8)
 	br := __fo_at(b)
@@ -134,14 +135,14 @@ fn __fo_plan(n int) __FoPlan {
 	for r in plan.factors {
 		if r > 5 {
 			for j in 0..r {
-				__fo_take(far, close, roots.size, n / r * j, p)
+				__fo_take(far, close, roots.bits, n / r * j, p)
 				p += 16
 			}
 		}
 		rest = n / done / r
 		for i in 0..rest {
 			for j in 1..r {
-				__fo_take(far, close, roots.size, j * i * done, p)
+				__fo_take(far, close, roots.bits, j * i * done, p)
 				p += 16
 			}
 		}
@@ -417,7 +418,7 @@ fn __fo_bluestein(plan __FoPlan) {
 	at := 0
 	for k in 0..n {
 		p := chirp + 16 * k
-		__fo_take(far, close, roots.size, at, p)
+		__fo_take(far, close, roots.bits, at, p)
 		// k^2 modulo 2n
 		at = (at + 2 * k + 1) % (2 * n)
 		re := __fo_at(p) / float(m)

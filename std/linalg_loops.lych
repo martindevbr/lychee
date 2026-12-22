@@ -1,5 +1,14 @@
 // Part of std/linalg: the loops everything else is made of, on addresses.
 
+// The bits of a float without its sign compare like the absolute values, as ints. Unlike
+// abs, this has no branch that random signs would make the processor guess.
+const __LA_ABS = 0x7FFFFFFFFFFFFFFF
+
+// Address of the numbers of a list.
+fn __la_p(xs []float) int {
+	return __buf(__addr(xs))
+}
+
 // The float at an address, and writing one.
 fn __la_g(p int) float {
 	return __as_float(__ld(p))

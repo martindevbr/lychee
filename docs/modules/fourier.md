@@ -40,7 +40,7 @@ fn main() ! {
 - `rfft` of an odd length takes twice the time, since only even ones are halved.
 - Both parts of a `Spectrum` need the same length, and `irfft` needs n / 2 + 1 numbers: anything else stops the program. An empty list gives an empty result.
 - `welch` and `periodogram` are those of SciPy: the mean of each piece is taken away, and `power` is per unit of frequency, one-sided, so that its sum times the step of `freqs` is about the variance. SciPy's default for `nperseg` is 256.
-- `convolve` multiplies directly up to 60 weights, which is exact for whole numbers, and by the transform above; then the error is about 1e-16 of the largest possible result, and whole numbers need `round`.
+- `convolve` multiplies directly up to 200 weights, which is exact for whole numbers, and by the transform above; then the error is about 1e-16 of the largest possible result, and whole numbers need `round`.
 - `rfft` keeps its own copy of the numbers; there is no form that works in place, because the result has another type.
 
 **Accuracy.** The root of the mean square error is below 1e-15 of the result for every length from 1 to 2,000 and for primes up to 100,003, against NumPy with long doubles (`tests/tools/diff_fourier.py`); NumPy's own is the same.
@@ -56,6 +56,6 @@ fn main() ! {
 | of 65,536 | 1,530, 1,070 | 2,800, 750 |
 | of 1,000,000 | 46,500, 28,000 | 42,900, 22,500 |
 | of 1,000,003, a prime | 335,000, 315,000 | 275,000, 283,000 |
-| `convolve` 100,000 with 9, with 5,000 | 760, 6,200 | 350, 6,160 |
+| `convolve` 100,000 with 9, with 5,000 | 280, 6,200 | 350, 6,160 |
 | `welch` 100,000 by 1,024 | 2,650 | 12,400 |
 | `lfilter` 100,000, order 4 | 800 | 930 |
