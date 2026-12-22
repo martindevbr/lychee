@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `db` (a database in one file), `time` (dates), `csv`, `regex`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee spec full` is the reference, rarely needed.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `db` (a database in one file), `time` (dates), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee spec full` is the reference, rarely needed.
 
 ## Modules in detail
 
@@ -187,6 +187,18 @@ Enums encode as `"Name"` or `{"Name": value}`. Errors name the field: `field "[0
 ### std/csv
 
 `import "std/csv"`: `csv_parse(text) ![][]str`, rows of fields, quotes and line breaks handled; `csv_text(rows) str`.
+
+### std/args
+
+`import "std/args"`, options of a command-line tool as a struct: `struct Opts { files []str  out ?str  verbose bool }`, `o := args_as[Opts]("wc FILES... [--out FILE] [-v|--verbose]")`. Commands as an enum: `enum Cmd { Add(str) List Done(int) }`, `match args_as[Cmd]("todo add TEXT | todo list | todo done N") {...}`. `--help` prints the usage; wrong arguments print what is wrong and end the program with code 2.
+
+### std/compress
+
+`import "std/compress"`: `gzip(data) str`, `gunzip(data) !str` (100 MB at most; `gunzip_max(data, n)?` for more), `zlib_compress zlib_decompress deflate inflate` alike, `gzip_file(from, to)?`, `gunzip_file(from, to, max)?`. In pieces: `p := packer("gzip")`, `pack(p, s)`, `pack_end(p)`; `u := unpacker("gzip")`, `unpack(u, s)?`, `unpack_end(u)?`. http_serve and the http client use gzip by themselves.
+
+### std/zip
+
+`import "std/zip"`: `unzip(path, dir)?`, `zip_dir(dir, path)?`, `zip_files(map of name to text)? str`; `z := zip_open(path)?` or `zip_from(data)?`, `z.entries` (`.name .size`), `zip_read(z, name)?`, `zip_close(z)`; `w := zip_create(path)?`, `zip_add(w, name, data)?`, `zip_finish(w)?`.
 
 ### std/regex
 

@@ -193,7 +193,8 @@ r = http_fetch("DELETE", "https://api.example.com/items/7", h, "")?
 - Connections are kept open after a response and used again by the next request to the same scheme, host and port; up to 16 stay open. A kept connection that the server closed in the meantime is replaced without an error. Resolved names are kept for a minute.
 - The default time limit is 30 seconds. `http_timeout(0)` waits without a limit.
 - `https` checks the server's certificate: on Windows SChannel does it against the system's trusted roots; on Linux the client in std/tls does it against the system's bundle (see [LINUX.md](LINUX.md)).
-- There is no HTTP/2, no compression and no proxy support. The body is returned whole, as text.
+- The client asks for gzip and unpacks it, 100 MB at most; `content-encoding` and `content-length` are then gone from `headers`. A request that sets `Accept-Encoding` or `Range` itself gets the bytes as they came.
+- There is no HTTP/2 and no proxy support. The body is returned whole, as text.
 
 Also for servers: `http_write(conn int, data str)` sends raw bytes on a connection from `http_accept` and leaves it open, for answers that `http_send` cannot give (streaming, chunked bodies, several answers on one connection).
 
@@ -296,6 +297,12 @@ if starts_with(req.path, "/.well-known/acme-challenge/") {
 	return Response{status: 200, type: "text/plain", file: "acme/.well-known/acme-challenge/${token}"}
 }
 ```
+
+## Packed answers
+
+`http_serve` packs an answer with gzip when the client takes it, the type is text (HTML, CSS, scripts, JSON, SVG and the like), it has 1,000 bytes to 4 MB, and gets at least a tenth smaller. Files are packed once and kept in memory while they do not change; larger ones and `Range` requests are sent as they are. Such answers have `Vary: Accept-Encoding`, and an `ETag` of their own for the packed form.
+
+An answer to a request with a cookie or an `Authorization` header, or one that sets a cookie, is not packed unless it is a file. When a page holds a secret, such as a CSRF token, and also text that somebody else can choose, such as a search in a link, the packed length tells the secret letter by letter to whoever sees the encrypted connection (the BREACH attack). For an answer that has not both, set `gzip: true` in its `Response`. To keep an answer from being packed, set the header `Cache-Control: no-transform`.
 
 ## Files and WebSockets
 
