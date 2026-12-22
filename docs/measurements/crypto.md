@@ -60,7 +60,7 @@ What changed:
 - **ChaCha20-Poly1305** still makes 512 bytes of the cipher per turn in the vector registers, and hashes 512 bytes meanwhile in the integer ones, which costs 5% more than the cipher alone. Alone the hash takes four blocks side by side, three times as fast as before. A message of 64 bytes takes 0.45 us and not 1.2.
 - When another program shares the core, ChaCha20-Poly1305 gains less, since it now uses nearly all that the core can start in a cycle.
 
-A 200 MB file over https on Linux, from the server on one core with two threads to four `curl`: the processor time per MB went from about 1,025 to 710 us with AES-128-GCM and from 1,275 to 940 us with ChaCha20-Poly1305 (three rounds in turns). Most of what is left is the system's work on the sockets. The client on Linux now decrypts in place, which has not been measured yet.
+A 200 MB file over https on Linux, from the server on one core with two threads to four `curl`: the processor time per MB went from about 1,025 to 710 us with AES-128-GCM and from 1,275 to 940 us with ChaCha20-Poly1305 (three rounds in turns). Most of what is left is the system's work on the sockets. The client on Linux now decrypts in place: two downloads of the 200 MB took 353 ms and not 398 (median of nine rounds in turns).
 
 ### Instructions
 
