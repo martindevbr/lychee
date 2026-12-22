@@ -55,7 +55,8 @@ fn __wire_ask(b __Wire, addr int, data []byte, out []byte, n int) !bool {
 	if len(data) > 8192 || n > 8192 { fail "I2C: Linux takes at most 8192 bytes at once" }
 	for _ in 0..n { append(out, 0) }
 	m := __wire_messages(addr, data, out)
-	all := make([]byte, 16)
+	// 16 bytes would do; the checking mode counts on 60 for every such call.
+	all := make([]byte, 64)
 	mem_put64(all, 0, __bus_place(m))
 	mem_put32(all, 8, len(m) / 16)
 	r := __os_syscall(16, b.fd, 0x0707, __bus_place(all), 0, 0, 0)
@@ -71,10 +72,11 @@ fn __line_dev(path str, hz int) !__Line {
 	return __Line{fd: __bus_open("SPI", path)?, hz: hz}
 }
 
-// One transfer for SPI_IOC_MESSAGE: 32 bytes with the two places, the length, the speed and the
+// One transfer for SPI_IOC_MESSAGE: the two places, the length, the speed and the
 // bits of a word. `out` is empty when nobody wants what comes in.
 fn __line_transfer(data []byte, at int, out []byte, n int, hz int) []byte {
-	t := make([]byte, 32)
+	// 32 bytes, and room as in __wire_ask
+	t := make([]byte, 64)
 	mem_put64(t, 0, __bus_place(data) + at)
 	if len(out) > 0 { mem_put64(t, 8, __bus_place(out) + at) }
 	mem_put32(t, 16, n)
