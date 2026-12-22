@@ -230,3 +230,22 @@ test "map literals" {
 	append(lists[0], 5)
 	assert lists == [[5], [1], []]
 }
+
+struct Page {
+	tags ?[]str
+	title str
+}
+
+fn no_tags() ?[]str {
+	return []
+}
+
+test "an empty list where an optional list is expected" {
+	p := Page{tags: []}
+	assert p.tags != none && len(p.tags or ["x"]) == 0
+	p.tags = none
+	assert p.tags == none
+	p.tags = []
+	var t ?[]str = []
+	assert t != none && no_tags() != none && len(no_tags() or ["x"]) == 0
+}

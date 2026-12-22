@@ -1943,6 +1943,8 @@ fn ck_lit_to_float(c PxCk, e PxTE, to int) PxTE {
 			if !fits { return v }
 			return PxTE{k: TeStruct(box, ["v"], [0], [v]), ty: to, pos: v.pos}
 		}
+		// `[]` where a ?[]T is expected.
+		if tt_is_list(c.tt, t) && e.ty == TY_EMPTY { return te_at(e.k, t, e.pos) }
 		if tt_is_list(c.tt, t) { return ck_lit_to_float(c, e, t) }
 	}
 	if to == TY_FLOAT {

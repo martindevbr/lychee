@@ -775,6 +775,11 @@ fn is_float_list(t: &Type) -> bool {
 /// literal, and a list of small int literals becomes a list of bytes.
 fn lit_to_float(e: &mut Expr, to: &Type) {
     if let Type::Opt(t) = to {
+        // `[]` where a ?[]T is expected.
+        if e.ty == Type::EmptyList && matches!(**t, Type::Slice(_)) {
+            e.ty = (**t).clone();
+            return;
+        }
         if let Some(name) = box_of(t) {
             // A number or bool goes into a box where its optional is expected.
             lit_to_float(e, t);

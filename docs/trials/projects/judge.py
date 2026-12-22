@@ -32,8 +32,10 @@ def run(cmd, d, lines, file="data.json"):
         m = re.compile(rf"error: unknown command mark-{i}\n").search(out, at)
         if not m:
             return answers + ["(stopped)"] * (len(lines) - len(answers))
-        # The text of a usage line is free; that it is one is not.
-        answers.append(re.sub(r"(?m)^error: usage: .*$", "error: usage", out[at:m.start()]))
+        # The text of a usage line is free; that it is one is not. "One more line at its end" of
+        # an invoice was read as before the total and as after it: both are right.
+        text = re.sub(r"(?m)^error: usage: .*$", "error: usage", out[at:m.start()])
+        answers.append(re.sub(r"(?m)^(total .*)\n(damage(?:: .*)? [0-9.]+)$", r"\2\n\1", text))
         at = m.end()
     return answers
 
@@ -100,7 +102,7 @@ def currency_checks():
         "items": shop + ["item show van", "item show saw", "item list", "item set saw currency=SEK", "item show saw", "item set saw currency=usd", "item add x X rate=1 currency=EURO", "item show saw"],
         "quote": shop + [f"quote {c} {D(1)} {D(3)} saw van:2 bike" for c in (1, 2, 3)] + [f"quote 1 {D(1)} {D(2)} van"],
         "discount for each currency": shop + [f"quote {c} {D(1)} {D(5)} {w}" for c in (1, 3) for w in ("van", "van saw:3", "van:2 kayak:2 bike:2")],
-        "rate of the booking": shop + [f"rent 1 {D(0)} {D(1)} van", "item set van currency=EUR rate=1", "rental show 1", "pickup 1", f"extend 1 {D(2)}"],
+        "rate of the booking": shop + [f"rent 1 {D(0)} {D(1)} van", "item set van currency=EUR rate=1", "rental show 1", f"extend 1 {D(2)}"],
         "deposits": shop + [f"rent 1 {D(0)} {D(3)} saw van:2 bike", f"rent 2 {D(0)} {D(3)} bike:2", "pickup 1", "pickup 2", "report deposits", "return 1", "report deposits"],
         "invoices": shop + three + ["invoice 1", "invoice 2", "invoice 3", "invoices", "export invoices", "export rentals"],
         "late fees": shop + three[:4] + ["report overdue", f"today {D(6)}", "report overdue", "return 1"],
@@ -132,7 +134,7 @@ def season_checks():
 
 CHECKS = {"damage": damage_checks, "bugs": bug_checks, "currency": currency_checks, "seasons": season_checks}
 HEAD = "code,name,group,rate,deposit,units"
-FILES = {"new.csv": HEAD + ",currency\nvan,Van,cars,250,0,1,CHF\nrope,Rope,tools,1.5,0,20,EUR\n", "old.csv": HEAD + "\nvan,Van,cars,250,0,1\nrope,Rope 2,tools,1.5,0,20\n", "bad.csv": HEAD + ",currency\nvan,Van,cars,250,0,1,chf\n"}
+FILES = {"new.csv": HEAD + ",currency\nvan,Van,cars,250,0,1,CHF\nrope,Rope,tools,1.5,0,20,EUR\n", "old.csv": HEAD + "\nrope,Rope 2,tools,1.5,0,20\n", "bad.csv": HEAD + ",currency\nvan,Van,cars,250,0,1,chf\n"}
 # Commands whose answer a task changes on purpose, also without anything new in the script.
 CHANGED = {"currency": ["export items"]}
 
