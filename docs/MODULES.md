@@ -495,7 +495,7 @@ Keys of the tables live in the same tree as the keys of `db_put`, under a differ
 - The pages a transaction changes stay in memory until the commit: a transaction of a million new short keys and values takes about 250 MB. Commit in batches of some thousands when loading a lot of data.
 - The file does not shrink. Pages freed by deletions are reused by later writes; a page that is only partly empty is not merged with its neighbors.
 - An index keeps the first 400 bytes of a text value. Queries still compare whole values, but rows whose indexed values share their first 400 bytes come out of an index in id order.
-- A page that cannot be read or does not make sense stops the program with exit code 3 and a message naming the file (`db: damaged page 12 in app.db`). Writes report their errors through `!`.
+- A page that cannot be read or does not make sense is a runtime error naming the file (`trap: db: damaged page 12 in app.db`): it stops the program, or ends one request of `http_serve`, and closes the database. Writes report their errors through `!`.
 - No SQL, no joins, one field per index and one field per query test. Combine queries in code, or keep a field that joins the values you test.
 
 ## std/web

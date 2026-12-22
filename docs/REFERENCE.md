@@ -833,7 +833,7 @@ db_json(rows []map[str]str) str                     JSON array of objects, every
 struct Query { table str, where str, eq ?str, min ?str, max ?str, prefix ?str, order str, desc bool, limit int, offset int }
 ```
 
-A row is a `map[str]str` and always has an `"id"`. Tables need no declaration. A `Query` tests the field `where` against the given `eq`, `min` and `max` (both included) and `prefix`; with `where` empty every row passes. Rows come sorted by `order` (the id when empty), largest first with `desc`, then `offset` rows are skipped and at most `limit` returned (0: all). Values written as `str(n)` compare as numbers and before other text; other text compares by bytes. `where` on `"id"` or on a field with `db_index` reads only the matching rows. Each change outside `db_begin`/`db_commit` waits for the disk, so put many changes in one transaction. A damaged page stops the program with exit code 3.
+A row is a `map[str]str` and always has an `"id"`. Tables need no declaration. A `Query` tests the field `where` against the given `eq`, `min` and `max` (both included) and `prefix`; with `where` empty every row passes. Rows come sorted by `order` (the id when empty), largest first with `desc`, then `offset` rows are skipped and at most `limit` returned (0: all). Values written as `str(n)` compare as numbers and before other text; other text compares by bytes. `where` on `"id"` or on a field with `db_index` reads only the matching rows. Each change outside `db_begin`/`db_commit` waits for the disk, so put many changes in one transaction. A damaged page is a runtime error, like an index out of range, and closes the database.
 
 ```
 db := db_open("blog.db")?

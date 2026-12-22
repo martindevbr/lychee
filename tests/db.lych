@@ -720,3 +720,101 @@ test "rows as structs" {
 	db_close(db)
 	cleanup(path)
 }
+
+// ---- damaged files ----
+
+test "child process" {
+	a := args()
+	if len(a) == 2 && a[0] == "use" {
+		db := db_open(a[1]) catch e {
+			println("refused")
+			exit(0)
+		}
+		for k in ["a", "b", "long", "zz"] { print(len(db_get(db, k) or ""), "") }
+		print(len(db_scan(db, "", "", 0)), "")
+		db_put(db, "c", repeat("n", 500))?
+		db_put(db, "long", "short")?
+		db_delete(db, "b")?
+		db_close(db)
+		println("done")
+		exit(0)
+	}
+}
+
+fn poke(b []byte, at int, values []int) {
+	for i, v in values { b[at + i] = byte(v) }
+}
+
+fn peek16(b []byte, at int) int {
+	return b[at] + b[at + 1] * 256
+}
+
+// What a copy of this program says when it uses the database in the file.
+fn use(path str) !str {
+	r := run("\"${exe_path()}\" use \"${path}\"")?
+	if r.code == 0 { return trim(r.out) }
+	assert r.code == 2 && starts_with(r.err, "trap: db: ")
+	return "damaged"
+}
+
+test "a damaged file is an error" {
+	path := tmp_db("damaged")
+	db := db_open(path)?
+	db_put(db, "a", "1")?
+	db_put(db, "b", "22")?
+	db_put(db, "long", repeat("x", 9000))?
+	db_close(db)
+	good := bytes(read_file(path)?)
+	root := 4096
+	assert good[root] == 1 && peek16(good, root + 2) == 3
+	cell := root + peek16(good, root + 8)
+	long := root + peek16(good, root + 12)
+	first := peek16(good, long + 6 + 5) * 4096
+	assert good[first] == 3
+	assert use(path)? == "1 2 9000 0 3 done"
+
+	// Page, offset and bytes of each change.
+	changes := [
+		// More cells than a page can hold.
+		[root + 2, 255, 255],
+		[root + 2, 0, 9],
+		// A key and a value longer than the page.
+		[cell, 255, 255],
+		[cell, 250, 15],
+		[cell + 2, 0, 16, 0, 0],
+		// A cell outside the page, and one that would start in the header.
+		[root + 8, 255, 15],
+		[root + 8, 2, 0],
+		// The place of a long value: past the file, and far longer than the file.
+		[long + 6 + 5, 200, 0, 0, 0],
+		[long + 6 + 5 + 4, 255, 255, 255, 127],
+		// A chain that goes nowhere, and one that goes round without a byte.
+		[first + 4, 0, 0, 0, 0],
+		[first + 2, 0, 0, first / 4096, 0, 0, 0],
+		// A branch whose only child is itself.
+		[root, 2, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0],
+		// A page of no kind.
+		[root, 9],
+	]
+	for c in changes {
+		b := good[..]
+		poke(b, c[0], c[1..])
+		write_file(path, str(b))?
+		assert use(path)? == "damaged"
+	}
+	// Cells on top of each other, more than fits in a page once they are written apart.
+	b := good[..]
+	poke(b, root + 2, [44, 1])
+	for i in 0..300 { poke(b, root + 8 + i * 2, [188, 2]) }
+	poke(b, root + 700, [1, 0, 30, 0, 0, 0, 'z'])
+	write_file(path, str(b))?
+	assert use(path)? == "damaged"
+	// The first page: its checksum, and a file cut short.
+	b = good[..]
+	b[16] = 9
+	write_file(path, str(b))?
+	assert use(path)? == "refused"
+	write_file(path, str(good[..first]))?
+	assert use(path)? == "refused"
+	cleanup(path)
+}
