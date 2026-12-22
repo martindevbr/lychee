@@ -3999,20 +3999,32 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 		UsAssert(u) {
 			cond := ck_cond(c, u)
 			// Lower to `if !cond { fail/trap }`, adding the compared values to the message.
-			var detail ?PxTE = ck_assert_detail(c, cond)
-			here := ck_here(c, pos)
-			failure := TsBreak
-			if c.is_test {
-				msg := te_join(te_str("assert failed at ", pos), here, pos)
-				if d := detail { msg = te_join(msg, d, pos) }
-				failure = TsFail(msg)
-			} else {
-				msg := te_str("assert failed", pos)
-				if d := detail { msg = te_join(msg, d, pos) }
-				failure = TsExpr(te_call("__trap", [msg, here], TY_VOID, pos))
+			// `a && b` is `assert a` and then `assert b`, each saying which part failed.
+			parts := make([]PxTE, 0)
+			ck_split_and(cond, parts)
+			total := len(parts)
+			chain := make([]PxTS, 0)
+			i := total - 1
+			while i >= 0 {
+				part := parts[i]
+				var detail ?PxTE = ck_assert_detail(c, part)
+				if total > 1 && detail == none { detail = te_str(": part ${i + 1} of ${total}", pos) }
+				here := ck_here(c, pos)
+				failure := TsBreak
+				if c.is_test {
+					msg := te_join(te_str("assert failed at ", pos), here, pos)
+					if d := detail { msg = te_join(msg, d, pos) }
+					failure = TsFail(msg)
+				} else {
+					msg := te_str("assert failed", pos)
+					if d := detail { msg = te_join(msg, d, pos) }
+					failure = TsExpr(te_call("__trap", [msg, here], TY_VOID, pos))
+				}
+				negated := te_at(TeUnary("!", part), TY_BOOL, pos)
+				chain = [PxTS{k: TsIf(negated, [PxTS{k: failure, pos: pos}], chain), pos: pos}]
+				i -= 1
 			}
-			negated := te_at(TeUnary("!", cond), TY_BOOL, pos)
-			return PxTS{k: TsIf(negated, [PxTS{k: failure, pos: pos}], []), pos: pos}
+			return chain[0]
 		}
 		UsExpr(u) {
 			// `append(xs, v)`, `remove(xs, i)` and `push(buf, s)` change the list itself, so as
@@ -4370,6 +4382,21 @@ fn ck_match(c PxCk, u PxU, arms []PxUArm, has_else bool, els []PxUS, pos int) Px
 	return PxTS{k: TsMatch(e, out, has_else, eb, tmp), pos: pos}
 }
 
+// The parts of `a && b && c` in the order they are evaluated.
+fn ck_split_and(e PxTE, out []PxTE) {
+	match e.k {
+		TeBinary(o, l, r) {
+			if o == "&&" {
+				ck_split_and(l, out)
+				ck_split_and(r, out)
+				return
+			}
+		}
+		else { }
+	}
+	append(out, e)
+}
+
 // For `assert a == b` and friends: an expression producing ": <a> == <b>" from the
 // operands, which are evaluated a second time only when the assertion has failed.
 fn ck_is_zero(e PxTE) bool {
@@ -4452,6 +4479,10 @@ fn ck_assert_detail(c PxCk, cond PxTE) ?PxTE {
 	}
 	if op == "" { return none }
 	if !ck_printable(c, l.ty) || !ck_printable(c, r.ty) { return none }
+	if op != "contains" && l.ty == TY_STR && r.ty == TY_STR {
+		// Texts that print alike but differ are shown with escapes, decided at run time.
+		return te_call("__astr", [l, r, te_str(op, pos)], TY_STR, pos)
+	}
 	left := ck_assert_show(c, l, pos)
 	right := ck_assert_show(c, r, pos)
 	msg := te_join(te_str(": ", pos), left, pos)

@@ -902,6 +902,17 @@ fn mentions(t: &Type, n: &str) -> bool {
     }
 }
 
+/// The parts of `a && b && c` in the order they are evaluated.
+fn split_and(e: Expr, out: &mut Vec<Expr>) {
+    match e.kind {
+        EK::Binary("&&", l, r) => {
+            split_and(*l, out);
+            split_and(*r, out);
+        }
+        _ => out.push(e),
+    }
+}
+
 fn int(v: i64, pos: Pos) -> Expr {
     Expr::typed(EK::Int(v), pos, Type::Int)
 }
@@ -2704,25 +2715,36 @@ impl Checker {
             SK::Assert(e) => {
                 self.cond(e);
                 // Lower to `if !cond { fail/trap }`, adding the compared values to the message.
+                // `a && b` is `assert a` and then `assert b`, each saying which part failed.
                 let cond = std::mem::replace(e, int(0, pos));
-                let detail = self.assert_detail(&cond);
-                let here = self.here(pos);
-                let failure = if self.is_test {
-                    let mut msg = Expr::typed(EK::Str(b"assert failed at ".to_vec()), pos, Type::Str);
-                    msg = call("__concat", vec![msg, here], Type::Str, pos);
-                    if let Some(d) = detail {
-                        msg = call("__concat", vec![msg, d], Type::Str, pos);
+                let mut parts = Vec::new();
+                split_and(cond, &mut parts);
+                let total = parts.len();
+                let mut chain: Vec<Stmt> = Vec::new();
+                for (i, part) in parts.into_iter().enumerate().rev() {
+                    let mut detail = self.assert_detail(&part);
+                    if detail.is_none() && total > 1 {
+                        detail = Some(Expr::typed(EK::Str(format!(": part {} of {}", i + 1, total).into_bytes()), pos, Type::Str));
                     }
-                    SK::Fail(msg)
-                } else {
-                    let mut msg = Expr::typed(EK::Str(b"assert failed".to_vec()), pos, Type::Str);
-                    if let Some(d) = detail {
-                        msg = call("__concat", vec![msg, d], Type::Str, pos);
-                    }
-                    SK::Expr(call("__trap", vec![msg, here], Type::Void, pos))
-                };
-                let not = Expr::typed(EK::Unary("!", Box::new(cond)), pos, Type::Bool);
-                s.kind = SK::If(not, vec![Stmt { kind: failure, pos }], Vec::new());
+                    let here = self.here(pos);
+                    let failure = if self.is_test {
+                        let mut msg = Expr::typed(EK::Str(b"assert failed at ".to_vec()), pos, Type::Str);
+                        msg = call("__concat", vec![msg, here], Type::Str, pos);
+                        if let Some(d) = detail {
+                            msg = call("__concat", vec![msg, d], Type::Str, pos);
+                        }
+                        SK::Fail(msg)
+                    } else {
+                        let mut msg = Expr::typed(EK::Str(b"assert failed".to_vec()), pos, Type::Str);
+                        if let Some(d) = detail {
+                            msg = call("__concat", vec![msg, d], Type::Str, pos);
+                        }
+                        SK::Expr(call("__trap", vec![msg, here], Type::Void, pos))
+                    };
+                    let not = Expr::typed(EK::Unary("!", Box::new(part)), pos, Type::Bool);
+                    chain = vec![Stmt { kind: SK::If(not, vec![Stmt { kind: failure, pos }], chain), pos }];
+                }
+                s.kind = chain.pop().unwrap().kind;
             }
             SK::Expr(e) => {
                 self.discard = true;
@@ -2825,6 +2847,10 @@ impl Checker {
             return None;
         }
         let lit = |s: String| Expr::typed(EK::Str(s.into_bytes()), pos, Type::Str);
+        if op != "contains" && l.ty == Type::Str && r.ty == Type::Str {
+            // Texts that print alike but differ are shown with escapes, decided at run time.
+            return Some(call("__astr", vec![l.clone(), r.clone(), lit(op.to_string())], Type::Str, pos));
+        }
         let show = |c: &mut Checker, e: &Expr| {
             let quoted = e.ty == Type::Str;
             // Long values are cut so that one failed assertion stays readable.

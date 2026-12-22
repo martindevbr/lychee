@@ -81,10 +81,6 @@ Query{table: "cards", where: "board", eq: id, also: Query{where: "column", eq: "
 
 ### Still there
 
-**A failed `assert a && b` does not say which half failed.** One `assert` per condition does.
-
-**Texts that differ only in what cannot be seen look the same in a failed assert.** `"a\r\n" == "a\n"` prints two equal lines.
-
 **A room knows how many are in it, not who.** Showing the names took a thread, a channel and an enum: `presence` in `live.lych`, 35 lines.
 
 **A test cannot ask a server when it is ready or let it choose a port.** The tests take a random port and try until it answers. The port has to be below 32768: from there on Linux uses ports for outgoing connections, and one that was just used cannot be opened for a while.
