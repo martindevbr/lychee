@@ -1,0 +1,145 @@
+// Loops over lists: checks before them, rows, running sums, chosen values. See compiler/ir_tests.lych.
+
+fn sum_each(xs []int) int {
+	t := 0
+	for x in xs { t += x }
+	return t
+}
+
+fn sum_index(xs []int) int {
+	t := 0
+	for i in 0..len(xs) { t += xs[i] }
+	return t
+}
+
+fn spread(xs []int) int {
+	lo := xs[0]
+	hi := xs[0]
+	for x in xs {
+		if x < lo { lo = x }
+		if x > hi { hi = x }
+	}
+	return hi - lo
+}
+
+fn count_above(xs []int, limit int) int {
+	n := 0
+	for x in xs {
+		if x > limit { n += 1 }
+	}
+	return n
+}
+
+fn sieve(n int) int {
+	composite := make([]bool, n + 1)
+	count := 0
+	for i in 2..n + 1 {
+		if !composite[i] {
+			count += 1
+			j := i * i
+			while j <= n {
+				composite[j] = true
+				j += i
+			}
+		}
+	}
+	return count
+}
+
+fn matmul(a []int, b []int, c []int, n int) int {
+	for i in 0..n {
+		for j in 0..n {
+			t := 0
+			for k in 0..n { t += a[i * n + k] * b[k * n + j] }
+			c[i * n + j] = t
+		}
+	}
+	return c[n + 1]
+}
+
+fn search(xs []int, v int) int {
+	lo := 0
+	hi := len(xs)
+	while lo < hi {
+		mid := (lo + hi) / 2
+		if xs[mid] < v { lo = mid + 1 } else { hi = mid }
+	}
+	return lo
+}
+
+fn search_all(xs []int) int {
+	t := 0
+	for v in 0..len(xs) { t += search(xs, v * 3) }
+	return t
+}
+
+fn words_in(s str) int {
+	n := 0
+	inside := false
+	for i in 0..len(s) {
+		if s[i] == ' ' {
+			inside = false
+		} else if !inside {
+			inside = true
+			n += 1
+		}
+	}
+	return n
+}
+
+fn grid_sum(g [][]int) int {
+	t := 0
+	for i in 0..len(g) {
+		for j in 0..len(g[i]) { t += g[i][j] }
+	}
+	return t
+}
+
+fn blur(g [][]int, out [][]int, w int, h int) int {
+	for y in 1..h - 1 {
+		for x in 1..w - 1 {
+			out[y][x] = (g[y - 1][x] + g[y + 1][x] + g[y][x - 1] + g[y][x + 1]) / 4
+		}
+	}
+	return out[1][1]
+}
+
+fn dot(a []float, b []float) float {
+	t := 0.0
+	for i in 0..len(a) { t += a[i] * b[i] }
+	return t
+}
+
+fn add_into(a []int, b []int) int {
+	for i in 0..min(len(a), len(b)) { a[i] = a[i] + b[i] }
+	return a[1]
+}
+
+fn running(xs []int, out []int) int {
+	t := 0
+	for i, x in xs {
+		t += x
+		out[i] = t
+	}
+	return t
+}
+
+fn insertion(xs []int) int {
+	for i in 1..len(xs) {
+		v := xs[i]
+		j := i - 1
+		while j >= 0 && xs[j] > v {
+			xs[j + 1] = xs[j]
+			j -= 1
+		}
+		xs[j + 1] = v
+	}
+	return xs[0]
+}
+
+fn main() {
+	xs := [3, 1, 2]
+	g := [[1, 2, 3], [4, 5, 6], [7, 8, 9]]
+	println(sum_each(xs), sum_index(xs), spread(xs), count_above(xs, 1), sieve(30), matmul([1, 2, 3, 4], [5, 6, 7, 8], [0, 0, 0, 0], 2))
+	println(search_all(xs), words_in("a b"), grid_sum(g), blur(g, g, 3, 3), dot([1.5], [2.0]), add_into(xs, xs), running(xs, xs), insertion(xs))
+}

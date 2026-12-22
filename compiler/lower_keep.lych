@@ -131,20 +131,28 @@ fn lw_lend(l LwLower, e PxTE) int {
 			lw_mov(l, t, ir_reg(slot))
 			return ir_reg(t)
 		}
-		TeField(obj, _, idx) { return lw_note(l, lw_load(l, lw_lend(l, obj), 8 * idx, IS_Q8), e.ty) }
-		TeIndex(obj, idx) { return lw_note(l, lw_element(l, lw_lend(l, obj), obj, idx, e.pos), e.ty) }
+		TeField(obj, _, idx) { return lw_note(l, lw_load(l, lw_lend(l, obj), 8 * idx, lw_field_size(l.cx, e.ty)), e.ty) }
+		TeIndex(obj, idx) { return lw_note(l, lw_element(l, lw_lend(l, obj), obj, idx, e.ty, e.pos), e.ty) }
 		else { return lw_expr(l, e) }
 	}
 }
 
 // The element of list o, the value of obj, without a reference.
-fn lw_element(l LwLower, o int, obj PxTE, idx PxTE, pos int) int {
+fn lw_element(l LwLower, o int, obj PxTE, idx PxTE, ty int, pos int) int {
 	i := lw_expr(l, idx)
 	n := lw_load(l, o, LW_LEN, IS_LEN)
 	lw_trap_if(l, CC_UGE, i, n, "index out of bounds", pos)
 	buf := lw_load(l, o, LW_BUF, IS_BUF)
 	if l.cx.bytes[obj.ty] { return lw_load_at(l, buf, i, 1, 0, IS_B1) }
-	return lw_load_at(l, buf, i, 8, 0, IS_Q8)
+	size := IS_Q8
+	if l.cx.counts[ty] != LW_PLAIN { size = IS_REF }
+	return lw_load_at(l, buf, i, 8, 0, size)
+}
+
+// The kind of memory that a field of this type is.
+fn lw_field_size(cx LwCx, ty int) int {
+	if cx.counts[ty] == LW_PLAIN { return IS_OBJ }
+	return IS_REF
 }
 
 // True when e is the last use of a local that still owns its value.

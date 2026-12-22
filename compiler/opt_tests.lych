@@ -182,7 +182,8 @@ test "small functions are inlined" {
 	f := funcs[1] or _func([], 0, [])
 	assert len(f.blocks) > 0
 	assert !any(f.blocks, b => any(b.insts, i => i.op == IR_CALL))
-	assert any(f.blocks, b => op_last(b).op == IR_BR && op_last(b).sub == CC_LT && op_last(b).a == _reg(0) && op_last(b).b == 3)
+	// What is left of the test is the smaller value.
+	assert f.blocks[0].insts[0] == _bin(IB_MIN, 1, _reg(0), 3)
 }
 
 test "address arithmetic moves into the operand" {
@@ -203,6 +204,83 @@ test "dead results are removed" {
 	f := _func([0], 3, [[_bin(IB_ADD, 1, _reg(0), 1), _bin(IB_ADD, 2, _reg(1), 1), _ret(_reg(0))]])
 	assert op_dce(f)
 	assert len(f.blocks[0].insts) == 1
+}
+
+// for i in 0..n { [between]; if i >= len(xs) stop; t = t + xs[i] }, with xs and n parameters.
+fn _sum_loop(between []IrInst) IrFunc {
+	body := [IrInst{op: IR_TRAP, sub: CC_UGE, d: -1, a: _reg(4), b: _reg(2)}, IrInst{op: IR_LOAD, sub: IS_Q8, d: 5, a: _reg(3), b: _reg(4), x: 8}]
+	for i in between { append(body, i) }
+	total := _bin(IB_ADDO, 6, _reg(6), _reg(5))
+	total.x = 1
+	append(body, total)
+	append(body, _bin(IB_ADD, 4, _reg(4), 1))
+	append(body, _jmp(2))
+	f := _func([0, 1], 7, [
+		[_load(2, 0, 0, IS_LEN), _load(3, 0, 16, IS_BUF), _mov(4, 0), _mov(6, 0), _jmp(2)],
+		body,
+		[_br(CC_LT, _reg(4), _reg(1), 1, 3)],
+		[_ret(_reg(6))],
+	])
+	f.blocks[1].depth = 1
+	f.blocks[2].depth = 1
+	return f
+}
+
+test "one look before a loop replaces its checks" {
+	f := _sum_loop([])
+	assert op_guards(f)
+	copies := 0
+	sums := 0
+	looks := 0
+	for b in f.blocks {
+		last := op_last(b)
+		if last.op == IR_BR && last.sub == CC_LE && last.a == _reg(1) && last.b == _reg(2) { looks += 1 }
+		if !any(b.insts, i => i.op == IR_LOAD && i.sub == IS_Q8) { continue }
+		copies += 1
+		// The copy has no check, and the original behind it is as it was.
+		assert b.depth == 2 - copies
+		assert any(b.insts, i => i.op == IR_TRAP) == (copies == 2)
+		// The sum may still overflow.
+		if any(b.insts, i => i.op == IR_BIN && i.sub == IB_ADDO && i.x == 1) { sums += 1 }
+	}
+	assert copies == 2 && sums == 2 && looks == 1
+	assert !op_guards(f)
+	// A call or a store to raw memory may change the length, and so does a second write of the
+	// counter.
+	store := IrInst{op: IR_STORE, sub: IS_Q8, d: -1, a: _reg(0), x: 1}
+	for i in [_call(-1, []), store, _bin(IB_ADDO, 4, _reg(4), 1)] { assert !op_guards(_sum_loop([i])) }
+}
+
+// The first block after op_select of: if v0 cc v1 { arm }; ret v1
+fn _selected(cc int, arm []IrInst) []IrInst {
+	return _chosen(_br(cc, _reg(0), _reg(1), 1, 2), arm)
+}
+
+fn _chosen(br IrInst, arm []IrInst) []IrInst {
+	f := _func([0, 1], 3, [[br], arm, [_ret(_reg(1))]])
+	f.blocks[0].depth = 1
+	op_select(f)
+	return f.blocks[0].insts
+}
+
+test "values are chosen without a jump" {
+	assert _selected(CC_LT, [_mov(1, _reg(0)), _jmp(2)])[0] == _bin(IB_MIN, 1, _reg(0), _reg(1))
+	assert _selected(CC_GE, [_mov(1, _reg(0)), _jmp(2)])[0] == _bin(IB_MAX, 1, _reg(0), _reg(1))
+	assert _selected(CC_LT, [_mov(0, _reg(1)), _jmp(2)])[0] == _bin(IB_MAX, 0, _reg(0), _reg(1))
+	// The other way: if v0 cc v1 { } else { arm }
+	assert _chosen(_br(CC_LT, _reg(0), _reg(1), 2, 1), [_mov(1, _reg(0)), _jmp(2)])[0] == _bin(IB_MAX, 1, _reg(0), _reg(1))
+	assert _chosen(_br(CC_LT, _reg(0), _reg(1), 2, 1), [_mov(0, _reg(1)), _jmp(2)])[0] == _bin(IB_MIN, 0, _reg(0), _reg(1))
+	less := _chosen(_br(CC_ULT, _reg(0), _reg(1), 2, 1), [_bin(IB_ADDO, 1, _reg(1), -1), _jmp(2)])
+	assert less[0].sub == IB_SET && less[0].x == CC_UGE && less[1] == _bin(IB_SUBO, 1, _reg(1), _reg(3))
+	// Not an order of signed values, not one of the two, and more than one instruction.
+	assert len(_selected(CC_ULT, [_mov(1, _reg(0)), _jmp(2)])) == 1
+	assert len(_selected(CC_LT, [_mov(1, _reg(2)), _jmp(2)])) == 1
+	assert len(_selected(CC_LT, [_mov(1, _reg(0)), _mov(2, _reg(0)), _jmp(2)])) == 1
+	// if v0 == v1 { v1 += 1 }: the sum keeps its check.
+	count := _selected(CC_EQ, [_bin(IB_ADDO, 1, _reg(1), 1), _jmp(2)])
+	assert count[0] == _bin(IB_SET, 3, _reg(0), _reg(1))
+	assert count[1] == _bin(IB_ADDO, 1, _reg(1), _reg(3))
+	assert op_eval(IB_MIN, 0, OP_MIN, 1) == OP_MIN && op_eval(IB_MAX, 0, OP_MIN, 1) == 1
 }
 
 // ---- homes of registers ----

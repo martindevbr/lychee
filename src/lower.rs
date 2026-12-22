@@ -528,8 +528,8 @@ impl<'a, 'c> Lower<'a, 'c> {
                     self.temps.truncate(mark);
                     let disp = 8 * *idx as i32;
                     if counted(&target.ty).is_some() {
-                        let old = self.load(o, disp, Sz::Q8);
-                        self.store(o, disp, v, Sz::Obj);
+                        let old = self.load(o, disp, Sz::Ref);
+                        self.store(o, disp, v, Sz::Ref);
                         self.release(old);
                     } else {
                         self.store(o, disp, v, Sz::Obj);
@@ -556,8 +556,8 @@ impl<'a, 'c> Lower<'a, 'c> {
                         let m = Mem { base: buf, idx: i, scale: 8, disp: 0 };
                         if counted(&target.ty).is_some() {
                             let old = self.tmp();
-                            self.emit(Inst::Load(old, m, Sz::Q8));
-                            self.emit(Inst::Store(m, v, Sz::Q8));
+                            self.emit(Inst::Load(old, m, Sz::Ref));
+                            self.emit(Inst::Store(m, v, Sz::Ref));
                             self.release(Val::V(old));
                         } else {
                             self.emit(Inst::Store(m, v, Sz::Q8));
@@ -688,7 +688,7 @@ impl<'a, 'c> Lower<'a, 'c> {
                 let elem = self.tmp();
                 let bytes = is_bytes(&e.ty);
                 let m = Mem { base: Val::V(buf), idx: Val::V(idx as V), scale: if bytes { 1 } else { 8 }, disp: 0 };
-                self.emit(Inst::Load(elem, m, if bytes { Sz::B1 } else { Sz::Q8 }));
+                self.emit(Inst::Load(elem, m, if bytes { Sz::B1 } else if counted(&self.slot_types[var]).is_some() { Sz::Ref } else { Sz::Q8 }));
                 let var_counted = counted(&self.slot_types[var]).filter(|_| !self.free(var) && !self.body_keeps(var, e, body));
                 if let Some(nullable) = var_counted {
                     self.retain(Val::V(elem), nullable);
@@ -1161,7 +1161,7 @@ impl<'a, 'c> Lower<'a, 'c> {
             }
             EK::Field(obj, _, idx) => {
                 let o = self.lend(obj);
-                self.load(o, 8 * *idx as i32, Sz::Q8)
+                self.load(o, 8 * *idx as i32, if counted(&e.ty).is_some() { Sz::Ref } else { Sz::Obj })
             }
             EK::Index(obj, idx) => {
                 let o = self.lend(obj);
@@ -1180,7 +1180,8 @@ impl<'a, 'c> Lower<'a, 'c> {
         let buf = self.load(o, LIST_BUF, Sz::Buf);
         let x = self.tmp();
         let m = Mem { base: buf, idx: i, scale: if bytes { 1 } else { 8 }, disp: 0 };
-        self.emit(Inst::Load(x, m, if bytes { Sz::B1 } else { Sz::Q8 }));
+        let elem = if let Type::Slice(t) = &obj.ty { counted(t).is_some() } else { false };
+        self.emit(Inst::Load(x, m, if bytes { Sz::B1 } else if elem { Sz::Ref } else { Sz::Q8 }));
         Val::V(x)
     }
 
@@ -1342,7 +1343,7 @@ impl<'a, 'c> Lower<'a, 'c> {
             }
             EK::Field(obj, _, idx) => {
                 let (o, owned) = self.eval_ref(obj);
-                let x = self.load(o, 8 * *idx as i32, Sz::Q8);
+                let x = self.load(o, 8 * *idx as i32, if counted(&e.ty).is_some() { Sz::Ref } else { Sz::Obj });
                 if let Some(nullable) = counted(&e.ty) {
                     self.retain(x, nullable);
                 }

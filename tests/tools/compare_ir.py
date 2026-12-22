@@ -52,7 +52,7 @@ os.environ.setdefault("LYCHEE_HOST", "127.0.0.1")
 EXE = ".exe" if os.name == "nt" else ""
 # Set by main: the other compiler, and the one that is tested.
 LYCHEE = LYC = ""
-PASSES = ["", "0", "consts", "copies", "dce", "rc", "inline", "strength", "addr", "peep", "early", "ranges", "reuse", "borrow", "consts,copies", "reuse,ranges"]
+PASSES = ["", "0", "consts", "copies", "dce", "rc", "inline", "strength", "addr", "peep", "early", "ranges", "reuse", "guards", "select", "borrow", "consts,copies", "reuse,ranges"]
 STAGES = {"ir": "lowered", "homes": "homes", "file": None}
 
 

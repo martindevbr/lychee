@@ -284,6 +284,16 @@ fn wx_bin(e WmEmit, i IrInst, want int) int {
 		wx_op(e, 0xA0 + op - IB_FADD)
 		return WT_F64
 	}
+	if op == IB_MIN || op == IB_MAX {
+		for _ in 0..2 {
+			wx_val(e, i.a, WT_I64)
+			wx_val(e, i.b, WT_I64)
+		}
+		// The first value when the comparison holds.
+		if op == IB_MIN { wx_op(e, 0x53) } else { wx_op(e, 0x55) }
+		wx_op(e, 0x1B)
+		return WT_I64
+	}
 	if op == IB_ROL32 {
 		wx_val(e, i.a, WT_I32)
 		wx_val(e, i.b, WT_I32)

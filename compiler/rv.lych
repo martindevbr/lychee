@@ -68,6 +68,10 @@ fn rv_prepare(cx LwCx, lowered []?IrFunc) BkProg {
 	o := op_opts(env("LYCHEE_OPT") or "")
 	// The chip divides; a multiplication by a reciprocal of 64 bits would take longer.
 	o.divide = false
+	// Memory for code is small there, and a check of 64 bits before a loop is long; there is
+	// no instruction for the smaller of two values.
+	o.guards = false
+	o.select = false
 	op_run(p.funcs, o)
 	p.keep = rv_reached(p)
 	return p

@@ -133,6 +133,20 @@ fn xe_bin(e XmEmit, i IrInst) {
 		xe_fin(e, d, rd)
 	} else if op == IB_DIV || op == IB_REM || op == IB_MULH {
 		xe_divide(e, op, d, i.a, i.b)
+	} else if op == IB_MIN || op == IB_MAX {
+		from := xe_src(e, i.a, XM_S0)
+		rb := xe_src(e, i.b, XM_S1)
+		rd := xe_dreg(e, d, XM_S0)
+		if rd == rb {
+			rb = from
+			from = rd
+		}
+		xm_mov(a, rd, from)
+		xm_alu(a, 0x39, rd, rb)
+		cmov := 0x0F4F
+		if op == IB_MAX { cmov = 0x0F4C }
+		xm_rr(a, 1, cmov, rd, rb)
+		xe_fin(e, d, rd)
 	} else if op == IB_ROL32 {
 		// 32-bit forms of rol, which also clear the upper half.
 		if !ir_is_reg(i.b) {

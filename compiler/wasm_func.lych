@@ -147,7 +147,7 @@ fn wx_effect(i IrInst) int {
 	op := i.op
 	if op == IR_CALL || op == IR_RELEASE || op == IR_SYSCALL { return 7 }
 	if op == IR_STORE {
-		if i.sub == IS_BUF || i.sub == IS_OBJ { return 2 }
+		if i.sub == IS_BUF || i.sub == IS_OBJ || i.sub == IS_REF { return 2 }
 		return 3
 	}
 	if op == IR_COPY || op == IR_FILL { return 3 }
@@ -231,6 +231,8 @@ fn wx_new(g WmGen, me int, f IrFunc) WmEmit {
 	for b in shape.order {
 		for i in f.blocks[b].insts {
 			ir_uses(i, read)
+			// These read both operands twice.
+			if i.op == IR_BIN && (i.sub == IB_MIN || i.sub == IB_MAX) { ir_uses(i, read) }
 			if i.d >= 0 { e.defs[i.d] += 1 }
 			er := ir_err(i)
 			if er >= 0 { e.defs[er] += 1 }

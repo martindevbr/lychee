@@ -6,8 +6,8 @@ b0:
     v8 = load buf [v0 + 16]
     jmp b2
 b1:  ; depth 1
-    v9 = load [v8 + v2*8]
-    v10 = load [v9 + 8]
+    v9 = load ref [v8 + v2*8]
+    v10 = load field [v9 + 8]
     v11 = mulo(0) v10, v2
     v1 = addo(0) v1, v11
     v2 = add v2, 1
@@ -18,8 +18,8 @@ b3:
     v14 = load len [v0]
     trap if v14 Ule 0 (static 1, 2)
     v15 = load buf [v0 + 16]
-    v16 = load [v15]
-    v17 = load [v16 + 8]
+    v16 = load ref [v15]
+    v17 = load field [v16 + 8]
     v18 = addo(3) v1, v17
     ret v18
 }
@@ -34,9 +34,9 @@ b0:
     jmp b4
 b1:  ; depth 1
     v6 = load buf [v0 + 16]
-    v7 = load [v6 + v1*8]
+    v7 = load ref [v6 + v1*8]
     retain v7
-    v8 = load [v7 + 8]
+    v8 = load field [v7 + 8]
     if v8 Eq 0 then b2 else b3
 b2:  ; depth 1
     v9 = static 0
@@ -97,18 +97,16 @@ b5:
     v11 = load len [v5]
     trap if v11 Ule 0 (static 3, 4)
     v12 = load buf [v5 + 16]
-    v13 = load [v12]
-    store [v12], v8
+    v13 = load ref [v12]
+    store ref [v12], v8
     release? v13
     trap if v11 Ule 0 (static 3, 5)
-    v16 = load [v12]
-    retain v16
+    v16 = load ref [v12]
     trap if v11 Ule 0 (static 3, 5)
-    v19 = load [v12]
-    v20 = load [v19 + 8]
+    v19 = load ref [v12]
+    v20 = load field [v19 + 8]
     v21 = addo(5) v20, 2
     store field [v16 + 8], v21
-    release? v16
     ret v5
 }
 
@@ -137,7 +135,7 @@ b5:
     v18 = load buf [v15 + 16]
     jmp b17
 b6:  ; depth 1
-    v19 = load [v18 + v6*8]
+    v19 = load ref [v18 + v6*8]
     v32 = load [v19]
     if v32 Eq 0 then b7 else b8
 b7:  ; depth 1
@@ -159,7 +157,7 @@ b11:  ; depth 1
     v40 = load buf [v37 + 16]
     jmp b13
 b12:  ; depth 2
-    v41 = load [v40 + v28*8]
+    v41 = load ref [v40 + v28*8]
     v42 = call area(v41)
     v27 = fadd v27, v42
     v28 = add v28, 1
@@ -190,12 +188,9 @@ b19:
 fn swap_name(v0, v1) {
 b0:
     retain? v1
-    v3 = load [v0]
-    retain v3
+    v3 = load ref [v0]
     retain v1
-    v5 = load [v0]
-    store field [v0], v1
-    release? v5
+    store ref [v0], v1
     v6 = static 0
     v7 = call __concat(v1, v6)
     v8 = v1
@@ -207,7 +202,7 @@ b0:
     ret v9
 }
 
-; homes: v0=rcx v1=rbx v3=rsi v5=rax v6=rdx v7=rdi v8=rax v9=rax
+; homes: v0=rcx v1=rbx v3=rsi v6=rdx v7=rdi v8=rax v9=rax
 ; stack slots: 0
 
 fn count(v0) {
@@ -218,7 +213,7 @@ b0:
     v8 = load buf [v0 + 16]
     jmp b8
 b1:  ; depth 1
-    v9 = load [v8 + v2*8]
+    v9 = load ref [v8 + v2*8]
     v10 = call __map_slot(v5, v9)
     if v10 Ne 0 then b2 else b3
 b2:  ; depth 1
@@ -260,7 +255,7 @@ b0:
     v8 = load buf [v6 + 16]
     jmp b5
 b1:  ; depth 1
-    v9 = load [v8 + v2*8]
+    v9 = load ref [v8 + v2*8]
     v10 = static 0
     v11 = call __map_get(v0, v9, v10)
     if v1 Eq 0 then b3 else b2
@@ -329,16 +324,16 @@ b0:
     v3 = load len [v1]
     trap if v3 Ule 0 (static 0, 1)
     v4 = load buf [v1 + 16]
-    v5 = load [v4]
-    v53 = load [v5 + 16]
+    v5 = load ref [v4]
+    v53 = load ref [v5 + 16]
     if v53 Ne 0 then b1 else b2
 b1:
-    v55 = load [v5]
+    v55 = load ref [v5]
     v56 = static 2
     v6 = call __concat3(v55, v56, v53)
     jmp b3
 b2:
-    v58 = load [v5]
+    v58 = load ref [v5]
     retain v58
     v6 = v58
     jmp b3
@@ -384,7 +379,7 @@ b9:
     v21 = load len [v1]
     trap if v21 Ule 1 (static 0, 1)
     v22 = load buf [v1 + 16]
-    v23 = load [v22 + 8]
+    v23 = load ref [v22 + 8]
     v24 = static 6
     v25 = call swap_name(v23, v24)
     v26 = call __concat(v19, v25)

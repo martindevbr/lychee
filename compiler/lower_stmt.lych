@@ -231,8 +231,8 @@ fn lw_assign(l LwLower, target PxTE, e PxTE, pos int) {
 			v := lw_expr(l, e)
 			lw_truncate(l.temps, mark)
 			if counted {
-				old := lw_load(l, o, 8 * idx, IS_Q8)
-				lw_store(l, o, 8 * idx, v, IS_OBJ)
+				old := lw_load(l, o, 8 * idx, IS_REF)
+				lw_store(l, o, 8 * idx, v, IS_REF)
 				lw_release(l, old)
 			} else {
 				lw_store(l, o, 8 * idx, v, IS_OBJ)
@@ -253,8 +253,8 @@ fn lw_assign(l LwLower, target PxTE, e PxTE, pos int) {
 			if l.cx.bytes[obj.ty] {
 				lw_store_at(l, buf, i, 1, 0, v, IS_B1)
 			} else if counted {
-				old := lw_load_at(l, buf, i, 8, 0, IS_Q8)
-				lw_store_at(l, buf, i, 8, 0, v, IS_Q8)
+				old := lw_load_at(l, buf, i, 8, 0, IS_REF)
+				lw_store_at(l, buf, i, 8, 0, v, IS_REF)
 				lw_release(l, old)
 			} else {
 				lw_store_at(l, buf, i, 8, 0, v, IS_Q8)
@@ -307,7 +307,9 @@ fn lw_for_each(l LwLower, e PxTE, slots []int, body []PxTS) {
 	if l.cx.bytes[e.ty] {
 		elem = lw_load_at(l, ir_reg(buf), ir_reg(idx), 1, 0, IS_B1)
 	} else {
-		elem = lw_load_at(l, ir_reg(buf), ir_reg(idx), 8, 0, IS_Q8)
+		size := IS_Q8
+		if l.cx.counts[l.slot_types[item]] != LW_PLAIN { size = IS_REF }
+		elem = lw_load_at(l, ir_reg(buf), ir_reg(idx), 8, 0, size)
 	}
 	// The variable can use the reference that the list has when the loop keeps the list, and
 	// nothing the body can reach takes an element out of a list or assigns to the variable.

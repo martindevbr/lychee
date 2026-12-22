@@ -8,10 +8,12 @@
 import "ir.lych"
 import "opt_flow.lych"
 import "opt_fold.lych"
+import "opt_guards.lych"
 import "opt_inline.lych"
 import "opt_ranges.lych"
 import "opt_rc.lych"
 import "opt_reuse.lych"
+import "opt_select.lych"
 import "opt_strength.lych"
 
 const OP_MIN = 0x8000000000000000
@@ -42,10 +44,14 @@ struct OpOpts {
 	ranges bool
 	// reuse of values already computed or loaded, and moving them out of loops
 	reuse bool
+	// a second copy of inner loops, without the checks that one look before the loop settles
+	guards bool
+	// smaller, larger and counted values without a jump
+	select bool
 }
 
 fn op_all(on bool) OpOpts {
-	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on}
+	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -66,6 +72,8 @@ fn op_opts(text str) OpOpts {
 		if n == "early" { o.early = false }
 		if n == "ranges" { o.ranges = false }
 		if n == "reuse" { o.reuse = false }
+		if n == "guards" { o.guards = false }
+		if n == "select" { o.select = false }
 	}
 	return o
 }
@@ -155,6 +163,11 @@ fn op_simplify(f IrFunc, o OpOpts) {
 		}
 	}
 	if o.ranges && op_ranges(f) && o.consts { op_propagate(f, o.consts, o.copies) }
+	if o.guards && op_guards(f) {
+		op_propagate(f, o.consts, o.copies)
+		op_dce(f)
+		if o.reuse && op_reuse(f) { op_propagate(f, o.consts, o.copies) }
+	}
 	if o.strength { op_strength(f, o.divide) }
 	if o.addr { op_addr(f) }
 	if o.rc { op_rc(f) }
@@ -162,6 +175,8 @@ fn op_simplify(f IrFunc, o OpOpts) {
 		op_forward(f)
 		op_fuse(f)
 	}
+	// After op_forward, which leaves one instruction of `n += 1`.
+	if o.select { op_select(f) }
 	if o.dce { op_dce(f) }
 	op_cleanup(f)
 }

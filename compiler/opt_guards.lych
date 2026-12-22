@@ -1,0 +1,548 @@
+// Pass: one look before a loop in place of a check in every turn.
+
+import "ir.lych"
+import "opt_flow.lych"
+import "opt_fold.lych"
+import "opt_inline.lych"
+import "opt_guards_copy.lych"
+import "opt_reuse.lych"
+
+// Largest number of instructions of a loop that gets a second copy.
+const OP_GUARD_LIMIT = 96
+// Values up to this multiply and add without overflow, in the forms that op_guards knows.
+const OP_SMALL = 2147483647
+
+// The value `a * k + b + c` in a loop that counts k up: a is 0, a constant above 0 or a
+// register from outside, b is 0 or a register from outside.
+struct OpForm {
+	a int
+	b int
+	c int
+}
+
+struct OpFormOf {
+	v int
+	form OpForm
+	// no operation on the way to the value is a checked one
+	plain bool
+}
+
+// A check that the look before the loop makes: this form is below this length.
+struct OpDone {
+	form OpForm
+	size int
+}
+
+// An instruction of the loop: the number in its block.
+struct OpSpot {
+	v int
+	b int
+	k int
+}
+
+struct OpGuard {
+	f IrFunc
+	ndef []int
+	buf []bool
+	// writes of each register in the loop
+	written []int
+	// blocks that every turn goes through
+	always []bool
+	// memory that the loop changes (OP_LISTS and the others)
+	stale int
+	// The test of the loop, `k cc bound`, its first k and what each turn adds.
+	k int
+	cc int
+	bound int
+	first int
+	step int
+	// Operations of the loop on values from outside, not moved yet.
+	waiting []OpSpot
+	// What runs before the loop, in order: instructions, and IR_BR for a condition without
+	// which the original loop runs.
+	steps []IrInst
+	// Registers that must hold a value from 0 to OP_SMALL, and how many the steps test already.
+	smalls []int
+	tested int
+	// instructions that leave the copy of the loop
+	gone []OpSpot
+	forms []OpFormOf
+	// registers loaded before the loop
+	hoisted []int
+	done []OpDone
+	// checked values whose check stays in the loop
+	kept []int
+	won int
+}
+
+fn op_small_const(c int) bool {
+	return c >= 0 && c <= OP_SMALL
+}
+
+fn op_add_forms(x OpForm, y OpForm, minus bool) ?OpForm {
+	if (minus && (y.a != 0 || y.b != 0)) || (x.a != 0 && y.a != 0) || (x.b != 0 && y.b != 0) { return none }
+	c := x.c + y.c
+	if minus { c = x.c - y.c }
+	if c < -OP_SMALL || c > OP_SMALL { return none }
+	return OpForm{a: x.a | y.a, b: x.b | y.b, c: c}
+}
+
+fn op_mul_forms(x OpForm, y OpForm) ?OpForm {
+	// Only k itself times something.
+	k := OpForm{a: 1, b: 0, c: 0}
+	by := y
+	if x != k {
+		by = x
+		if y != k { return none }
+	}
+	if by.a != 0 { return none }
+	if by.b != 0 {
+		if by.c != 0 { return none }
+		return OpForm{a: by.b, b: 0, c: 0}
+	}
+	if by.c > 0 && by.c <= OP_SMALL { return OpForm{a: by.c, b: 0, c: 0} }
+	return none
+}
+
+fn og_new_reg(g OpGuard) int {
+	g.f.nv += 1
+	return g.f.nv - 1
+}
+
+// Asks for a small value that exists before the loop.
+fn og_small(g OpGuard, v int) bool {
+	if !ir_is_reg(v) { return op_small_const(v) }
+	og_outside(g, v)
+	if !contains(g.smalls, v) { append(g.smalls, v) }
+	return true
+}
+
+// Moves the operation that gives v, if it is in the loop, before the loop. Where it is a
+// checked one its operands must be small, so that it cannot overflow.
+fn og_outside(g OpGuard, v int) {
+	if !ir_is_reg(v) { return }
+	for n, w in g.waiting {
+		if w.v != ir_num(v) { continue }
+		remove(g.waiting, n)
+		i := op_copy_inst(g.f.blocks[w.b].insts[w.k], 0)
+		plain := ir_unchecked(i.sub)
+		for x in [i.a, i.b] {
+			if plain >= 0 { og_small(g, x) } else { og_outside(g, x) }
+		}
+		if plain >= 0 {
+			i.sub = plain
+			i.x = 0
+		}
+		append(g.steps, i)
+		append(g.gone, w)
+		return
+	}
+}
+
+// The tests of small values that are still missing, as one.
+fn og_test_smalls(g OpGuard) {
+	all := 0
+	for n in g.tested..len(g.smalls) {
+		v := g.smalls[n]
+		if all == 0 { all = v } else { all = og_calc(g, IB_OR, all, v) }
+	}
+	if all != 0 { og_need(g, CC_ULE, all, OP_SMALL) }
+	g.tested = len(g.smalls)
+}
+
+fn og_need(g OpGuard, cc int, a int, b int) {
+	for s in g.steps {
+		if s.op == IR_BR && s.sub == cc && s.a == a && s.b == b { return }
+	}
+	append(g.steps, IrInst{op: IR_BR, sub: cc, d: -1, a: a, b: b})
+}
+
+// `x op y` before the loop.
+fn og_calc(g OpGuard, op int, x int, y int) int {
+	if !ir_is_reg(x) && !ir_is_reg(y) {
+		c := op_eval(op, 0, x, y)
+		if !ir_is_reg(c) { return c }
+	}
+	if (op == IB_ADD && y == 0) || (op == IB_MUL && y == 1) { return x }
+	d := og_new_reg(g)
+	append(g.steps, IrInst{op: IR_BIN, sub: op, d: d, a: x, b: y})
+	return ir_reg(d)
+}
+
+// The value of the form at k.
+fn og_at(g OpGuard, form OpForm, k int) int {
+	x := 0
+	if form.a != 0 { x = og_calc(g, IB_MUL, k, form.a) }
+	if form.b != 0 {
+		if form.a == 0 { x = form.b } else { x = og_calc(g, IB_ADD, x, form.b) }
+	}
+	return og_calc(g, IB_ADD, x, form.c)
+}
+
+// True when v has its value before the loop.
+fn og_fixed(g OpGuard, v int) bool {
+	return !ir_is_reg(v) || g.written[ir_num(v)] == 0
+}
+
+fn og_from(g OpGuard, v int) bool {
+	return og_fixed(g, v) || contains(g.hoisted, ir_num(v))
+}
+
+fn og_form(g OpGuard, v int) ?OpForm {
+	if !ir_is_reg(v) {
+		if v < -OP_SMALL || v > OP_SMALL { return none }
+		return OpForm{a: 0, b: 0, c: v}
+	}
+	if v == ir_reg(g.k) { return OpForm{a: 1, b: 0, c: 0} }
+	if og_from(g, v) { return OpForm{a: 0, b: v, c: 0} }
+	for e in g.forms {
+		if e.v == ir_num(v) { return e.form }
+	}
+	return none
+}
+
+fn og_plain(g OpGuard, v int) bool {
+	if !ir_is_reg(v) { return true }
+	for e in g.forms {
+		if e.v == ir_num(v) && !e.plain { return false }
+	}
+	return true
+}
+
+// Gives inner loops that count up a second copy without the checks that one look before the
+// loop settles: `if n <= len(xs)` before `for i in 0..n { xs[i] }`. When the look fails the
+// loop runs as it was written, so it still stops at the same turn, with the same message and
+// after the same effects.
+//
+// The copy also has less to do in a turn: rows of a list of lists that the loop does not
+// change are read once, and `k * n` is a running sum. Only checks that every turn makes are
+// looked at, so a look fails only where the program is about to stop, or for numbers above
+// 2^31.
+fn op_guards(f IrFunc) bool {
+	useful := false
+	for b in f.blocks {
+		if b.depth == 0 { continue }
+		check := false
+		calls := false
+		for i in b.insts {
+			if i.op == IR_TRAP { check = true }
+			if i.op == IR_CALL { calls = true }
+		}
+		if check && !calls { useful = true }
+	}
+	if !useful { return false }
+	if l := op_loops(f) {
+		n := len(f.blocks)
+		after := make([][]int, 0)
+		for _ in 0..n { append(after, []) }
+		changed := false
+		ndef := op_def_counts(f)
+		buf := op_buffers(f)
+		for at, o in l.all {
+			// Innermost: no loop before this one lies inside it.
+			inner := f.blocks[o.head].depth > 0
+			for p in l.all[..at] {
+				if o.inside[p.head] { inner = false }
+			}
+			if inner && og_loop(f, l, o, ndef, buf, after) { changed = true }
+		}
+		if changed {
+			order := make([]int, 0)
+			for b in 0..n {
+				append(order, b)
+				for x in after[b] { append(order, x) }
+			}
+			og_reorder(f, order)
+		}
+		return changed
+	}
+	return false
+}
+
+// Finds what the loop counts, or none when it is not one that counts up to a bound.
+fn og_new(f IrFunc, o OpLoop, before int, ndef []int, buf []bool) ?OpGuard {
+	latch := o.latches[0]
+	h := o.head
+	written := make([]int, f.nv)
+	stale := 0
+	for b, blk in f.blocks {
+		if b >= len(o.inside) { break }
+		if !o.inside[b] { continue }
+		for i in blk.insts {
+			if i.d >= 0 { written[i.d] += 1 }
+			stale = stale | op_changes(i, buf)
+		}
+	}
+	// A call or raw memory may change every list; there is little to win around one.
+	if stale & OP_LISTS != 0 { return none }
+	// The test: k < bound, on the way in and after every turn.
+	last := op_last(f.blocks[h])
+	if last.op != IR_BR || !ir_is_reg(last.a) { return none }
+	k := ir_num(last.a)
+	cc := last.sub
+	g := OpGuard{f: f, ndef: ndef, buf: buf, written: written, always: [], stale: stale, k: k, cc: cc, bound: last.b, first: ir_reg(k), step: 0, waiting: [], steps: [], smalls: [], tested: 0, gone: [], forms: [], hoisted: [], done: [], kept: [], won: 0}
+	if !o.inside[last.x] || o.inside[last.y] || !og_fixed(g, last.b) || written[k] != 1 { return none }
+	if cc != CC_LT && cc != CC_LE && !(cc == CC_ULT && og_is_len(g, last.b)) { return none }
+	// k grows at the end of a turn.
+	grows := og_grows(g, latch)
+	if grows < 0 { return none }
+	grow := f.blocks[latch].insts[grows]
+	if grow.op == IR_MOV && ir_is_reg(grow.a) {
+		// `k + 1` computed before, for an index: k has one write, so it is the same k.
+		t := ir_num(grow.a)
+		if ndef[t] != 1 { return none }
+		found := false
+		for b in 0..len(o.inside) {
+			if !o.inside[b] || found { continue }
+			for i in f.blocks[b].insts {
+				if i.d == t {
+					grow = i
+					found = true
+				}
+			}
+		}
+		if !found { return none }
+	}
+	if grow.op != IR_BIN || (grow.sub != IB_ADD && grow.sub != IB_ADDO) || grow.a != ir_reg(k) { return none }
+	g.step = grow.b
+	if !og_fixed(g, g.step) || (!ir_is_reg(g.step) && (g.step <= 0 || g.step > OP_SMALL)) { return none }
+	// The first k, when it is a constant.
+	insts := f.blocks[before].insts
+	n := len(insts) - 1
+	while n >= 0 && insts[n].d != k { n -= 1 }
+	if n >= 0 && insts[n].op == IR_MOV && !ir_is_reg(insts[n].a) { g.first = insts[n].a }
+	if !ir_is_reg(g.first) && !ir_is_reg(g.bound) && !ir_is_reg(g.step) {
+		// Too few turns to be worth a look.
+		turns := op_eval(IB_SUBO, 0, g.bound, g.first)
+		if ir_is_reg(turns) {
+			if g.bound < 0 { return none }
+		} else if turns < 8 * g.step {
+			return none
+		}
+	}
+	return g
+}
+
+fn og_grows(g OpGuard, latch int) int {
+	for n, i in g.f.blocks[latch].insts {
+		if i.d == g.k { return n }
+	}
+	return -1
+}
+
+fn og_is_len(g OpGuard, v int) bool {
+	if !ir_is_reg(v) || g.ndef[ir_num(v)] != 1 { return false }
+	for b in g.f.blocks {
+		for i in b.insts {
+			if i.op == IR_LOAD && i.sub == IS_LEN && i.d == ir_num(v) { return true }
+		}
+	}
+	return false
+}
+
+fn og_loop(f IrFunc, l OpLoops, o OpLoop, ndef []int, buf []bool, after [][]int) bool {
+	h := o.head
+	if len(o.latches) != 1 || o.latches[0] == h { return false }
+	latch := o.latches[0]
+	before := -1
+	for p in l.preds[h] {
+		if o.inside[p] { continue }
+		if before >= 0 { return false }
+		before = p
+	}
+	if before < 0 || op_last(f.blocks[before]).op != IR_JMP { return false }
+	body := make([]int, 0)
+	size := 0
+	for b, inside in o.inside {
+		if inside {
+			append(body, b)
+			size += len(f.blocks[b].insts)
+		}
+	}
+	if size > OP_GUARD_LIMIT { return false }
+	nv := f.nv
+	if g := og_new(f, o, before, ndef, buf) {
+		leaves := make([]int, 0)
+		for b in body {
+			last := op_last(f.blocks[b])
+			out := last.op == IR_RET || !o.inside[last.x] || (last.op == IR_BR && !o.inside[last.y])
+			if out && b != h { append(leaves, b) }
+		}
+		for b, inside in o.inside {
+			append(g.always, b != h && inside && op_dominates(l.idom, b, latch) && op_dominates_all(l.idom, b, leaves))
+		}
+		// They are read in the order of the program: each one leads to the next.
+		last := h
+		for b in body {
+			if !g.always[b] { continue }
+			if !op_dominates(l.idom, last, b) { return false }
+			last = b
+		}
+		og_need(g, g.cc, g.first, g.bound)
+		grows := og_grows(g, latch)
+		for b in body {
+			if b == h { continue }
+			end := len(f.blocks[b].insts)
+			if b == latch { end = grows }
+			for n in 0..end { og_scan(g, f.blocks[b].insts[n], b, n) }
+		}
+		if g.won == 0 {
+			f.nv = nv
+			return false
+		}
+		og_build(g, o, body, before, latch, grows, after)
+		return true
+	}
+	return false
+}
+
+fn og_scan(g OpGuard, i IrInst, b int, n int) {
+	op := i.op
+	if op == IR_MOV && g.ndef[i.d] == 1 {
+		if form := og_form(g, i.a) { append(g.forms, OpFormOf{v: i.d, form: form, plain: og_plain(g, i.a)}) }
+	} else if op == IR_BIN && g.ndef[i.d] == 1 {
+		og_scan_bin(g, i, b, n)
+	} else if op == IR_TRAP {
+		// With a constant index the length comes first.
+		if i.sub == CC_UGE {
+			og_scan_check(g, i.a, i.b, b, n)
+		} else if i.sub == CC_ULE && !ir_is_reg(i.b) {
+			og_scan_check(g, i.b, i.a, b, n)
+		}
+	} else if op == IR_LOAD && g.ndef[i.d] == 1 {
+		// A load from outside the loop, once what makes it right is settled.
+		if op_class(i.sub) & (g.stale | OP_REST) == 0 && g.always[b] { og_scan_load(g, i, b, n) }
+	}
+}
+
+// A constant that is small, or a register that is itself its form.
+fn og_whole(v int, form OpForm) bool {
+	if !ir_is_reg(v) { return op_small_const(v) }
+	return form.a == 0 && form.b == v && form.c == 0
+}
+
+fn og_scan_bin(g OpGuard, i IrInst, b int, n int) {
+	if p := og_form(g, i.a) {
+		if q := og_form(g, i.b) {
+			op := i.sub
+			plain := true
+			if ir_unchecked(op) >= 0 {
+				op = ir_unchecked(op)
+				plain = false
+			}
+			if op > IB_MUL { return }
+			plain = plain && og_plain(g, i.a) && og_plain(g, i.b)
+			form := op_mul_forms(p, q)
+			if op != IB_MUL { form = op_add_forms(p, q, op == IB_SUB) }
+			if x := form {
+				append(g.forms, OpFormOf{v: i.d, form: x, plain: plain})
+			} else if og_whole(i.a, p) && og_whole(i.b, q) {
+				append(g.waiting, OpSpot{v: i.d, b: b, k: n})
+				append(g.forms, OpFormOf{v: i.d, form: OpForm{a: 0, b: ir_reg(i.d), c: 0}, plain: true})
+			}
+		}
+	}
+}
+
+// The check that x is below size.
+fn og_scan_check(g OpGuard, x int, size int, b int, n int) {
+	form := og_form(g, x)
+	known := false
+	if y := form {
+		for d in g.done {
+			if d.form == y && d.size == size { known = true }
+		}
+	}
+	if !g.always[b] || !ir_is_reg(size) {
+		if known { append(g.gone, OpSpot{v: -1, b: b, k: n}) } else { append(g.kept, x) }
+		return
+	}
+	if y := form {
+		if og_from(g, size) && (y.a == 0 || ir_is_reg(g.first) || g.first >= 0) {
+			if !known && !og_look(g, y, size) {
+				append(g.kept, x)
+				return
+			}
+			append(g.gone, OpSpot{v: -1, b: b, k: n})
+			g.won += 1
+			return
+		}
+	}
+	append(g.kept, x)
+}
+
+// Adds the conditions that make the form below size in every turn; false when some constant
+// is too large.
+fn og_look(g OpGuard, form OpForm, size int) bool {
+	if form.a == 1 && form.b == 0 && form.c == 0 {
+		append(g.done, OpDone{form: form, size: size})
+		// From the first k, which is not negative, to the bound.
+		if ir_is_reg(g.first) { og_need(g, CC_GE, g.first, 0) }
+		cc := CC_LE
+		if g.cc == CC_LE { cc = CC_LT }
+		if g.bound != size || g.cc == CC_LE { og_need(g, cc, g.bound, size) }
+		if ir_is_reg(g.step) { og_small(g, g.step) }
+		return true
+	}
+	if form.b != 0 { og_small(g, form.b) }
+	if form.a == 0 {
+		og_need(g, CC_ULT, og_at(g, form, 0), size)
+	} else {
+		if !og_small(g, form.a) || !og_small(g, g.first) || !og_small(g, g.bound) || !og_small(g, g.step) { return false }
+		if form.c < 0 { og_need(g, CC_GE, og_at(g, form, g.first), 0) }
+		last := g.bound
+		if g.cc != CC_LE { last = og_calc(g, IB_ADD, last, -1) }
+		og_need(g, CC_ULT, og_at(g, form, last), size)
+	}
+	append(g.done, OpDone{form: form, size: size})
+	return true
+}
+
+fn og_scan_load(g OpGuard, i IrInst, b int, n int) {
+	if !og_from(g, i.a) { return }
+	row := ir_is_reg(i.a) && g.buf[ir_num(i.a)]
+	i = op_copy_inst(i, 0)
+	if row || i.b != 0 {
+		// The check of the index is one of the conditions above, or was not needed. Without a
+		// check that stays in the loop, that cannot be for something that only holds inside.
+		if form := og_form(g, i.b) {
+			// A constant index is a part of the offset.
+			if form.a != 0 || i.y % 8 != 0 || (i.b != 0 && i.x != 8) { return }
+			at := OpForm{a: 0, b: form.b, c: form.c + i.y / 8}
+			looked := false
+			for d in g.done {
+				if d.form == at && og_same_list(g, d.size, i.a) { looked = true }
+			}
+			if !looked && len(g.kept) > 0 { return }
+			if at.b != 0 {
+				if looked || !og_plain(g, i.b) { og_small(g, at.b) } else { og_outside(g, at.b) }
+			}
+			i.b = og_at(g, at, 0)
+			i.x = 8
+			i.y = 0
+		} else {
+			return
+		}
+		g.won += 1
+	}
+	og_test_smalls(g)
+	append(g.steps, i)
+	append(g.gone, OpSpot{v: -1, b: b, k: n})
+	append(g.hoisted, i.d)
+}
+
+// The list that a register written once is the length or the element address of, or 0.
+fn og_list_of(g OpGuard, v int, sub int) int {
+	if !ir_is_reg(v) || g.ndef[ir_num(v)] != 1 { return 0 }
+	for b in g.f.blocks {
+		for i in b.insts {
+			if i.op == IR_LOAD && i.sub == sub && i.d == ir_num(v) { return i.a }
+		}
+	}
+	return 0
+}
+
+fn og_same_list(g OpGuard, size int, buf int) bool {
+	list := og_list_of(g, size, IS_LEN)
+	return list != 0 && list == og_list_of(g, buf, IS_BUF)
+}

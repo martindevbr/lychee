@@ -315,7 +315,7 @@ impl Vm {
                 let i = self.may(a, 4, Use::Read)?;
                 i32::from_le_bytes(self.mem[i..i + 4].try_into().unwrap()) as i64
             }
-            Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj => {
+            Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj | Sz::Ref => {
                 let i = self.may(a, 8, Use::Read)?;
                 i64::from_le_bytes(self.mem[i..i + 8].try_into().unwrap())
             }
@@ -358,7 +358,7 @@ impl Vm {
                 let i = self.may(a, 4, Use::Write)?;
                 self.mem[i..i + 4].copy_from_slice(&(v as i32).to_le_bytes());
             }
-            Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj => {
+            Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj | Sz::Ref => {
                 let i = self.may(a, 8, Use::Write)?;
                 self.mem[i..i + 8].copy_from_slice(&v.to_le_bytes());
             }
@@ -1365,6 +1365,8 @@ fn slice(vm: &mut Vm, code: &Code) -> Option<Stop> {
                             }
                         }
                     }
+                    BinOp::Min => x.min(y),
+                    BinOp::Max => x.max(y),
                     BinOp::Rol32 => (x as u32).rotate_left(y as u32 & 31) as i64,
                     BinOp::Set(c) => c.eval(x, y) as i64,
                     BinOp::FAdd => fb(f(x) + f(y)),

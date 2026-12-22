@@ -1484,7 +1484,7 @@ impl<'e> Emit<'e> {
                     }
                 }
                 match inst {
-                    Inst::Load(t, m, Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj) if k + 1 < b.insts.len() && self.fusable(*t, m, &b.insts[k + 1]) => self.pending = Some((*t, *m)),
+                    Inst::Load(t, m, Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj | Sz::Ref) if k + 1 < b.insts.len() && self.fusable(*t, m, &b.insts[k + 1]) => self.pending = Some((*t, *m)),
                     _ => self.inst(inst, regalloc::pos_of(index), next),
                 }
                 k += 1;
@@ -1681,13 +1681,13 @@ impl<'e> Emit<'e> {
             }
             Inst::Load(d, m, sz) => {
                 let (base, idx, disp) = self.mem(m);
-                if let (Loc::Xmm(x), Sz::Q8) = (self.loc(*d), sz) {
+                if let (Loc::Xmm(x), Sz::Q8 | Sz::Obj) = (self.loc(*d), sz) {
                     self.a.load_x(x, base, idx, disp);
                     return;
                 }
                 let rd = self.dreg(*d, S0);
                 match sz {
-                    Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj => self.a.rm(true, &[0x8B], rd, base, idx, disp),
+                    Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj | Sz::Ref => self.a.rm(true, &[0x8B], rd, base, idx, disp),
                     Sz::B1 => self.a.rm(false, &[0x0F, 0xB6], rd, base, idx, disp),
                     Sz::D4 => self.a.rm(true, &[0x63], rd, base, idx, disp),
                 }
@@ -1725,10 +1725,10 @@ impl<'e> Emit<'e> {
                     Some(self.src(*v, S1))
                 };
                 match (sz, reg) {
-                    (Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj, Some(r)) => self.a.rm(true, &[0x89], r, base, idx, disp),
+                    (Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj | Sz::Ref, Some(r)) => self.a.rm(true, &[0x89], r, base, idx, disp),
                     (Sz::D4, Some(r)) => self.a.rm(false, &[0x89], r, base, idx, disp),
                     (Sz::B1, Some(r)) => self.a.rmf(false, (4..8).contains(&r), &[0x88], r, base, idx, disp),
-                    (Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj, None) => {
+                    (Sz::Q8 | Sz::Len | Sz::Buf | Sz::Obj | Sz::Ref, None) => {
                         self.a.rm(true, &[0xC7], 0, base, idx, disp);
                         self.a.d32(imm.unwrap());
                     }
@@ -2070,6 +2070,17 @@ impl<'e> Emit<'e> {
                         }
                     }
                 }
+                self.fin(d, rd);
+            }
+            BinOp::Min | BinOp::Max => {
+                let (mut ra, mut rb) = (self.src(a, S0), self.src(b, S1));
+                let rd = self.dreg(d, S0);
+                if rd == rb {
+                    std::mem::swap(&mut ra, &mut rb);
+                }
+                self.a.mov_rr(rd, ra);
+                self.a.alu(0x39, rd, rb);
+                self.a.rr(true, &[0x0F, if op == BinOp::Min { 0x4F } else { 0x4C }], rd, rb);
                 self.fin(d, rd);
             }
             BinOp::Rol32 => {

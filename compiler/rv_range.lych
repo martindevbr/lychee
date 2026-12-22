@@ -124,11 +124,11 @@ fn rr_inst(r RrProg, f RrFunc, fn_ IrFunc, i IrInst, b int, k int) {
 	if i.d < len(fn_.kinds) { kind = fn_.kinds[i.d] }
 	if op == IR_LOADG {
 		rr_reg(r, f, i.d, r.globals[i.x])
-	} else if op == IR_STATIC || op == IR_FNADDR || (op == IR_LOAD && (i.sub == IS_BUF || (i.sub == IS_Q8 && kind == IK_ADDRESS))) {
+	} else if op == IR_STATIC || op == IR_FNADDR || (op == IR_LOAD && (i.sub == IS_BUF || i.sub == IS_REF || (i.sub == IS_Q8 && kind == IK_ADDRESS))) {
 		rr_reg(r, f, i.d, r.word)
 	} else if op == IR_LOAD && i.sub == IS_LEN {
 		rr_reg(r, f, i.d, OpRange{lo: 0, hi: 2147483647})
-	} else if op == IR_LOAD && i.sub == IS_Q8 && kind == IK_BYTE {
+	} else if op == IR_LOAD && (i.sub == IS_Q8 || i.sub == IS_OBJ) && kind == IK_BYTE {
 		rr_reg(r, f, i.d, OpRange{lo: 0, hi: 255})
 	} else if op == IR_UN && (i.sub == IU_F2I || i.sub == IU_I2F || i.sub == IU_SQRT || i.sub == IU_FNEG) {
 		rr_reg(r, f, i.d, f.ranges.full)

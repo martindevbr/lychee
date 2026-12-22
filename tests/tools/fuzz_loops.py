@@ -1,10 +1,10 @@
 """Random loops over lists, built with and without the passes that remove work from them.
 
-    python tests/tools/fuzz_loops.py [--seed N] [--cases N]
+    python tests/tools/fuzz_loops.py [--seed N] [--cases N] [--check | --wasm | --chip]
 
 Every case is a function with nested loops that read and write lists of int, byte and lists,
 grow them, replace them, go through structs, and sometimes index outside. Each batch is one
-program, compiled with every pass and with LYCHEE_OPT=reuse,ranges; both must print the same,
+program, compiled with every pass and with those of PASSES off; both must print the same,
 including which cases stop with an error and on which line. A case that indexes outside
 stops its own process, so the program takes the case to run as an argument.
 """
@@ -20,6 +20,9 @@ import wasm
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee.exe" if os.name == "nt" else "lychee")
+
+
+PASSES = "reuse,ranges,guards,select"
 
 
 class Case:
@@ -49,9 +52,85 @@ class Case:
             return r.choice(self.vars)
         return str(r.randrange(-3, 9))
 
+    def place(self, x):
+        """An element reached from the counter x of the loop around it, mostly inside."""
+        r, v = self.r, self.r.choice(self.vars)
+        near = r.choice([x, x, x, f"{x} + 1", f"{x} - 1", f"{x} + 2", f"1 + {x}"])
+        k = r.randrange(20)
+        if k < 6:
+            return f"g[{r.choice([v, f'{v} + 1', f'{v} - 1', '1', 's.k'])}][{near}]"
+        if k < 10:
+            return f"{r.choice(['f', 'f', 's.f'])}[{r.choice([f'{v} * w + {near}', f'{near} + {v} * s.w', f'{x} * w + {v}', f'({v} - 1) * w + {x}', f'{x} * 2 + 1', f'{x} * {v}', f'{v} + {x}', f'w * {x} + {v} + 1', f'{x} * w - {v}', f'{x} - {v}'])}]"
+        if k < 11:
+            # Right up to the last element, or one more.
+            return r.choice([f"z[{x} * w + {v}]", f"z[{v} * w + {x}]", f"z[{x} * 3 + 2]", f"z[{near}]"])
+        if k < 12:
+            return f"f[{r.choice([f'{x} * big', f'{x} + big', f'big * {v} + {x}', f'{x} * {v} - big'])}]"
+        if k < 14:
+            return f"g[{x}][{r.choice([v, x, '1'])}]"
+        if k < 15:
+            return f"int(c[{near}])"
+        return f"{r.choice(['a', 'b', 's.xs', 'a', 'b'])}[{near}]"
+
+    def turn(self, x):
+        """One line of a loop that calls nothing."""
+        r, p = self.r, self.place(x)
+        k = r.randrange(28)
+        if k < 7:
+            return f"t = wrapping_add(wrapping_mul(t, 31), {p})"
+        if k < 11 and not p.startswith("int("):
+            return f"{p} = {r.choice([x, 't & 15', self.place(x), self.place(x) + ' + 1'])}"
+        if k < 13:
+            return f"u += {p} * {r.choice([x, '3', 'w'])}"
+        if k < 16:
+            q = r.choice([p, x, "t & 63"])
+            return r.choice([f"if {q} < low {{ low = {q} }}", f"if high <= {q} {{ high = {q} }}", f"low = min({q}, low)", f"high = max(high, {q})", f"if {q} >= low {{ low = {q} }}", f"if low > {q} {{ high = {q} }}", f"if !({q} < low) {{ low = {q} }}", f"if {q} > high {{ }} else {{ high = {q} }}"])
+        if k < 19:
+            return f"if {r.choice(['', '!'])}({r.choice([p, x])} {r.choice(['<', '>', '==', '!=', '<=', '>='])} {r.choice(self.vars + ['3', '5'])}) {{ {r.choice(['u += 1', 'u -= 1', 'low += 1', 'near += 1'])} }}"
+        if k < 21:
+            return f"if {r.choice([p, x])} > {r.choice(self.vars + ['3'])} {{ t = wrapping_add(t, {self.place(x)}) }}"
+        if k == 21:
+            return f"if {r.choice([p, x])} > {r.randrange(2, 9)} {{ {r.choice(['break', 'return t'])} }}"
+        if k == 22:
+            return r.choice([f"if len(a) < 40 {{ append(a, {x}) }}", "shrink(b)", f"g[{x}] = a", f"s.xs = g[{x}]", f"s.xs = b", f"s.k = {x} & 1", "s.w = w"])
+        if k == 23:
+            return f"t = wrapping_add(t, 100 / ({p} + 1))"
+        if k == 24:
+            return f"near = {p} + near"
+        return r.choice([f"t = wrapping_add(wrapping_mul(t, 3), s.k * {x})", f"s.k = ({x} + s.k + 1) & 3", f"s.k = {x} & 1"])
+
+    def counted(self):
+        """A loop that counts up and uses its elements without a test."""
+        r = self.r
+        self.n += 1
+        x = f"x{self.n}"
+        lo = r.choice(["0", "0", "0", "1", "1", "2", "-1", "n - 2", *self.vars])
+        hi = r.choice(["n", "n", "w", "n - 1", "n + 1", "len(a)", "len(b) - 1", "len(g)", "len(g[0])", "min(len(a), len(b))", "s.w", "9", "2"])
+        w = r.random()
+        if w < 0.6:
+            self.line(f"for {x} in {lo}..{hi} {{")
+        elif w < 0.7:
+            l = r.choice(["a", "b", "g[1]"])
+            self.line(f"for {x}, e{x} in {l} {{")
+        else:
+            by = r.choice(["1", "1", "2", "3", "st", f"({lo} & 3) + 1"])
+            self.line(f"{x} := {lo}")
+            self.line(f"while {x} {r.choice(['<', '<='])} {hi} {{")
+        for _ in range(r.randrange(1, 5)):
+            self.line("\t" + self.turn(x))
+        if w >= 0.7:
+            self.line(f"\t{x} += {by}")
+            if r.random() < 0.2:
+                self.line("\t" + self.turn(x))
+        self.line("}")
+        if r.random() < 0.3:
+            self.line("t = wrapping_add(wrapping_mul(t, 7), low ^ high ^ u ^ near)")
+
     def stmt(self, depth):
         r = self.r
         self.size += 1
+        if r.random() < (0.5 if depth else 0.3):
+            return self.counted()
         k = r.randrange(24)
         if k < 10:
             # Mostly under a test that makes the index right, so that runs get far; the test
@@ -71,7 +150,7 @@ class Case:
         elif k == 11:
             self.line(f"if len({self.lst()}) < 40 {{ append({self.lst()}, {self.val()}) }}")
         elif k == 12:
-            self.line(r.choice(["b = a", "a = b", "s.xs = b", "m[1] = a", "a = make([]int, n)", "b = a[1..]", "s = Box{xs: a, k: 1}", "s.k += 1", "a = s.xs"]))
+            self.line(r.choice(["b = a", "a = b", "s.xs = b", "m[1] = a", "a = make([]int, n)", "b = a[1..]", "s = Box{xs: a, k: 1, w: w, f: f}", "s.k += 1", "a = s.xs"]))
         elif k == 13:
             self.line(r.choice(["shrink(a)", "touch(m)", "if len(b) > 1 { b = remove(b, 1) }"]) if self.size % 2 else "t = wrapping_add(t, len(a))")
         elif k < 16:
@@ -146,6 +225,8 @@ HEAD = """import "std/fs"
 struct Box {
 	xs []int
 	k int
+	w int
+	f []int
 }
 fn shrink(a []int) { if len(a) > 2 { remove(a, 0) } }
 fn touch(m [][]int) { if len(m[0]) < 30 { append(m[0], len(m)) } }
@@ -168,8 +249,8 @@ def program(r, n):
         c = Case(r)
         for _ in range(r.randrange(2, 5)):
             c.stmt(0)
-        src.append(f"fn case{k}(n int) int {{\n\ta := ints(n, 5)\n\tb := ints(n + 2, 7)\n\tc := make([]byte, n + 1)\n\ts := Box{{xs: ints(n + 1, 3), k: 0}}\n\tm := [ints(n, 2), ints(n, 9)]\n\tt := 1\n"
-                   + "\n".join(c.out) + "\n\treturn wrapping_add(t, sum(a) ^ sum(b) ^ sum(s.xs) ^ sum(m[0]) ^ sum(m[1]) ^ len(c))\n}\n")
+        src.append(f"fn case{k}(n int) int {{\n\ta := ints(n, 5)\n\tb := ints(n + 2, 7)\n\tc := make([]byte, n + 1)\n\tw := n + 2\n\tf := ints(w * w + 3, 5)\n\ts := Box{{xs: ints(n + 1, 3), k: 0, w: w, f: f}}\n\tz := ints(w * n, 3)\n\tg := make([][]int, 0)\n\tfor i in 0..n + 1 {{ append(g, ints(n + 2, i)) }}\n\tbig := 3074457345618258602\n\tst := n % 3 + 1\n\tu := 0\n\tlow := 99\n\thigh := 0\n\tnear := 9223372036854775000\n\tm := [ints(n, 2), ints(n, 9)]\n\tt := 1\n"
+                   + "\n".join(c.out) + "\n\treturn wrapping_add(t, sum(a) ^ sum(b) ^ sum(s.xs) ^ sum(m[0]) ^ sum(m[1]) ^ len(c) ^ sum(f) ^ sum(z) ^ u ^ low ^ high ^ near ^ sum(g[0]) ^ sum(g[len(g) - 1]))\n}\n")
     src.append("fn main() {\n\tk := parse_int(args()[0]) or 0\n\tn := parse_int(args()[1]) or 0\n" +
                "".join(f"\tif k == {k} {{ println(case{k}(n)) }}\n" for k in range(n)) + "}\n")
     return "".join(src)
@@ -181,6 +262,8 @@ def main():
     ap.add_argument("--cases", type=int, default=400)
     ap.add_argument("--wasm", action="store_true", help="native against WebAssembly in node")
     ap.add_argument("--chip", action="store_true", help="native against the ESP32-C3 in the simulator")
+    ap.add_argument("--check", action="store_true", help="every pass, native against the checking interpreter, which "
+                    "stops at a read outside an object even when its value is not used")
     a = ap.parse_args()
     print("seed", a.seed, flush=True)
     r = random.Random(a.seed)
@@ -192,7 +275,11 @@ def main():
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(program(r, n))
             exes = []
-            for tag, opt in (("full", ""), ("chip" if a.chip else "wasm" if a.wasm else "plain", "reuse,ranges")):
+            for tag, opt in (("full", ""), ("chip" if a.chip else "wasm" if a.wasm else "check" if a.check else "plain", PASSES)):
+                if tag == "check":
+                    exes.append([LYCHEE, "run", path])
+                    os.environ["LYCHEE_INTERP"] = "check"
+                    continue
                 if tag == "chip":
                     exes.append([wasm.lyc(), "run", "--target", "esp32c3", path])
                     continue
@@ -213,7 +300,7 @@ def main():
                     got = []
                     for exe in exes:
                         try:
-                            p = subprocess.run([*exe, str(k), str(size)], capture_output=True, text=True, timeout=4)
+                            p = subprocess.run([*exe, str(k), str(size)], capture_output=True, text=True, timeout=20 if a.check else 4)
                             # A chip has one serial port for both.
                             got.append((p.returncode, p.stdout + p.stderr, "") if a.chip else (p.returncode, p.stdout, p.stderr))
                         except subprocess.TimeoutExpired:
@@ -231,10 +318,10 @@ def main():
                         keep = os.path.join(ROOT, "target", "fuzz_loops_fail.lych")
                         with open(path, encoding="utf-8") as i, open(keep, "w", encoding="utf-8", newline="\n") as o:
                             o.write(i.read())
-                        print(f"DIFFERENT: case {k}, n = {size}, program in {keep}\n  {'native' if a.wasm or a.chip else 'all passes'}: {got[0]}\n  {'chip' if a.chip else 'wasm' if a.wasm else 'without'}: {got[1]}")
+                        print(f"DIFFERENT: case {k}, n = {size}, program in {keep}\n  {'native' if a.wasm or a.chip else 'all passes'}: {got[0]}\n  {'chip' if a.chip else 'wasm' if a.wasm else 'checking' if a.check else 'without'}: {got[1]}")
                         sys.exit(1)
             done += n
-    print(f"{done} functions, 4 sizes each: the same {'native and as WebAssembly' if a.wasm else 'native and on the chip' if a.chip else 'with and without the passes'}; {stopped} runs stopped with an error, {skipped} left out for time")
+    print(f"{done} functions, 4 sizes each: the same {'native and as WebAssembly' if a.wasm else 'native and on the chip' if a.chip else 'native and under the checking mode' if a.check else 'with and without the passes'}; {stopped} runs stopped with an error, {skipped} left out for time")
 
 
 main()

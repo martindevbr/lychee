@@ -22,7 +22,7 @@ b6:
     v26 = load [v8 + 16]
     v27 = load [v8 + 24]
     v28 = call tags(v25)
-    v29 = load [v26 + 16]
+    v29 = load ref [v26 + 16]
     v30 = load len [v29]
     v31 = addo(0) v28, v30
     v32 = call tags(v27)
@@ -32,7 +32,7 @@ b7:
     v11 = 0
     jmp b8
 b8:
-    v12 = load [v9 + 16]
+    v12 = load ref [v9 + 16]
     v13 = load len [v12]
     v14 = addo(0) v11, v13
     v40 = load [v10]
@@ -47,7 +47,7 @@ b11:
     v43 = load [v10 + 16]
     v44 = load [v10 + 24]
     v45 = call tags(v42)
-    v46 = load [v43 + 16]
+    v46 = load ref [v43 + 16]
     v47 = load len [v46]
     v48 = addo(0) v45, v47
     v49 = call tags(v44)
@@ -116,7 +116,7 @@ b5:  ; depth 1
     v17 = load len [v7]
     trap if v3 Uge v17 (static 5, 6)
     v18 = load buf [v7 + 16]
-    v2 = load [v18 + v3*8]
+    v2 = load ref [v18 + v3*8]
     v3 = add v3, 1
     jmp b6
 b6:  ; depth 1
@@ -134,8 +134,8 @@ b0:
     v4 = load len [v0]
     trap if v1 Uge v4 (static 0, 1)
     v5 = load buf [v0 + 16]
-    v6 = load [v5 + v1*8]
-    v7 = load [v6]
+    v6 = load ref [v5 + v1*8]
+    v7 = load ref [v6]
     retain v7
     store [v3], v7
     store [v3 + 8], 0
@@ -161,7 +161,7 @@ b2:
     v16 = load len [v0]
     trap if v1 Uge v16 (static 0, 4)
     v17 = load buf [v0 + 16]
-    v18 = load [v17 + v1*8]
+    v18 = load ref [v17 + v1*8]
     retain v18
     store [v14 + 16], v18
     v19 = static 3
@@ -181,11 +181,11 @@ b0:
     v2 = load len [v0]
     trap if v2 Ule 0 (static 0, 1)
     v3 = load buf [v0 + 16]
-    v4 = load [v3]
+    v4 = load ref [v3]
     retain v4
     v5 = static 2
     call __delr(v0, 0, v5)
-    v6 = load [v4]
+    v6 = load ref [v4]
     retain v6
     release? v4
     ret v6
@@ -200,17 +200,17 @@ b0:
     v3 = load len [v1]
     trap if v3 Ule 8 (static 0, 1)
     v4 = load buf [v1 + 16]
-    v40 = load [v4 + 64]
+    v40 = load ref [v4 + 64]
     v39 = 0
     jmp b3
 b1:  ; depth 1
     v43 = v40
     if v40 Ne 0 then b2 else b3
 b2:  ; depth 1
-    v44 = load [v43]
+    v44 = load ref [v43]
     v45 = load len [v44]
     v39 = addo(2) v39, v45
-    v40 = load [v43 + 8]
+    v40 = load ref [v43 + 8]
     jmp b3
 b3:  ; depth 1
     if v40 Ne 0 then b1 else b4
@@ -242,13 +242,10 @@ b4:
     v23 = load len [v1]
     trap if v23 Ule 0 (static 0, 1)
     v24 = load buf [v1 + 16]
-    v25 = load [v24]
+    v25 = load ref [v24]
     v26 = static 4
-    v53 = load [v25 + 16]
-    retain v53
-    v55 = load [v25 + 16]
-    store field [v25 + 16], v26
-    release? v55
+    v53 = load ref [v25 + 16]
+    store ref [v25 + 16], v26
     v28 = call __concat(v21, v53)
     release? v21
     release? v53
@@ -271,6 +268,6 @@ b4:
     ret
 }
 
-; homes: v1=rbx v3=rax v4=rax v40=rax v39=rcx v43=rdx v44=r8 v45=r8 v7=rsi v8=rdx v9=rdi v10=rsi v11=rax v12=rsi v13=rbp v14=rdx v15=rsi v16=rdi v17=rax v18=rdi v19=rbp v20=rdx v21=rsi v23=rax v24=rax v25=rax v26=rcx v53=rdi v55=rdx v28=rbp v29=rdx v30=rsi v31=rdi v32=rbp v33=rdx v34=rsi v35=rcx v36=rbx v37=rax
+; homes: v1=rbx v3=rax v4=rax v40=rax v39=rcx v43=rdx v44=r8 v45=r8 v7=rsi v8=rdx v9=rdi v10=rsi v11=rax v12=rsi v13=rbp v14=rdx v15=rsi v16=rdi v17=rax v18=rdi v19=rbp v20=rdx v21=rsi v23=rax v24=rax v25=rax v26=rcx v53=rdi v28=rbp v29=rdx v30=rsi v31=rdi v32=rbp v33=rdx v34=rsi v35=rcx v36=rbx v37=rax
 ; stack slots: 0
 

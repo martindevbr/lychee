@@ -199,6 +199,8 @@ fn op_result_bin(c OpRanges, i IrInst, b int, k int) OpRange {
 		return op_range(c, lo, hi)
 	}
 	if op == IB_SET || op == IB_FSET { return OpRange{lo: 0, hi: 1} }
+	if op == IB_MIN { return OpRange{lo: min(x.lo, y.lo), hi: min(x.hi, y.hi)} }
+	if op == IB_MAX { return OpRange{lo: max(x.lo, y.lo), hi: max(x.hi, y.hi)} }
 	if op == IB_ROL32 { return OpRange{lo: 0, hi: 4294967295} }
 	if op == IB_AND {
 		if x.lo >= 0 && y.lo >= 0 { return OpRange{lo: 0, hi: min(x.hi, y.hi)} }

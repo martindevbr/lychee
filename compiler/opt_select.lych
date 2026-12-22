@@ -1,0 +1,97 @@
+// Pass: values chosen without a jump.
+
+import "ir.lych"
+import "opt_flow.lych"
+import "opt_inline.lych"
+
+// `if x < low { low = x }` and `min(a, b)` become one instruction, and so does the count of
+// `if x > limit { n += 1 }`: the condition is 0 or 1, and that is added. A processor guesses
+// each jump, and a wrong guess costs as much as twenty additions.
+fn op_select(f IrFunc) bool {
+	npred := make([]int, len(f.blocks))
+	for b in f.blocks {
+		last := op_last(b)
+		if last.op == IR_JMP || last.op == IR_BR { npred[last.x] += 1 }
+		if last.op == IR_BR { npred[last.y] += 1 }
+	}
+	changed := false
+	for b, blk in f.blocks {
+		br := op_last(blk)
+		if br.op != IR_BR || br.x == br.y { continue }
+		yes := op_arm(f, br.x, b, npred)
+		no := op_arm(f, br.y, b, npred)
+		to := -1
+		made := make([]IrInst, 0)
+		if y := yes {
+			if n := no {
+				// if x < y { d = x } else { d = y }
+				yi := y.insts[0]
+				ni := n.insts[0]
+				if op_last(y).x == op_last(n).x && yi.op == IR_MOV && ni.op == IR_MOV && yi.d == ni.d {
+					op := -1
+					if yi.a == br.a && ni.a == br.b { op = op_picks(br.sub, true) }
+					if op < 0 && yi.a == br.b && ni.a == br.a { op = op_picks(br.sub, false) }
+					if op >= 0 {
+						append(made, IrInst{op: IR_BIN, sub: op, d: yi.d, a: br.a, b: br.b})
+						to = op_last(y).x
+					}
+				}
+			}
+			if to < 0 && op_last(y).x == br.y && op_one(f, br, y.insts[0], br.sub, true, blk.depth, made) { to = br.y }
+		}
+		if n := no {
+			if to < 0 && op_last(n).x == br.x && op_one(f, br, n.insts[0], ir_negate(br.sub), false, blk.depth, made) { to = br.x }
+		}
+		if to < 0 { continue }
+		f.nv += 1
+		remove(blk.insts, len(blk.insts) - 1)
+		for i in made { append(blk.insts, i) }
+		append(blk.insts, IrInst{op: IR_JMP, d: -1, x: to})
+		npred[to] -= 1
+		changed = true
+	}
+	return changed
+}
+
+// Block t when only the test at the end of block b leads to it and it has one instruction
+// and a jump.
+fn op_arm(f IrFunc, t int, b int, npred []int) ?IrBlock {
+	blk := f.blocks[t]
+	if npred[t] != 1 || t == b || len(blk.insts) != 2 || op_last(blk).op != IR_JMP { return none }
+	return blk
+}
+
+// The operation that gives a when `a cc b` holds, or b then, and the other value otherwise;
+// -1 for a condition without an order.
+fn op_picks(cc int, a bool) int {
+	if cc == CC_LT || cc == CC_LE {
+		if a { return IB_MIN }
+		return IB_MAX
+	}
+	if cc == CC_GT || cc == CC_GE {
+		if a { return IB_MAX }
+		return IB_MIN
+	}
+	return -1
+}
+
+// What does the same as the test br and instruction i, which runs only when it goes one way;
+// cc is the condition of that way, and yes tells that it is the first one.
+fn op_one(f IrFunc, br IrInst, i IrInst, cc int, yes bool, depth int, made []IrInst) bool {
+	if i.op == IR_MOV {
+		// if x < d { d = x }
+		d := ir_reg(i.d)
+		if !(i.a == br.a && br.b == d) && !(i.a == br.b && br.a == d) { return false }
+		op := op_picks(br.sub, (i.a == br.a) == yes)
+		if op < 0 { return false }
+		append(made, IrInst{op: IR_BIN, sub: op, d: i.d, a: br.a, b: br.b})
+		return true
+	}
+	if i.op != IR_BIN || (i.sub != IB_ADD && i.sub != IB_ADDO) || i.a != ir_reg(i.d) || (i.b != 1 && i.b != -1) || depth == 0 { return false }
+	append(made, IrInst{op: IR_BIN, sub: IB_SET, d: f.nv, a: br.a, b: br.b, x: cc})
+	add := op_copy_inst(i, 0)
+	if i.b < 0 { add.sub = i.sub + 1 }
+	add.b = ir_reg(f.nv)
+	append(made, add)
+	return true
+}

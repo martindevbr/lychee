@@ -27,21 +27,25 @@ pub struct Opts {
     pub ranges: bool,
     /// Reuse of values already computed or loaded, and moving them out of loops.
     pub reuse: bool,
+    /// A second copy of inner loops, without the checks that one look before the loop settles.
+    pub guards: bool,
+    /// Smaller, larger and counted values without a jump.
+    pub select: bool,
 }
 
 impl Opts {
     pub fn all() -> Opts {
-        Opts { consts: true, copies: true, dce: true, rc: true, inline: true, strength: true, addr: true, peep: true, early: true, ranges: true, reuse: true }
+        Opts { consts: true, copies: true, dce: true, rc: true, inline: true, strength: true, addr: true, peep: true, early: true, ranges: true, reuse: true, guards: true, select: true }
     }
 
     /// `LYCHEE_OPT=0` turns every pass off. Otherwise it is a comma separated list of
-    /// passes to turn off: consts, copies, dce, rc, inline, strength, addr, peep, early, ranges, reuse. `borrow` is read by `lower`.
+    /// passes to turn off: consts, copies, dce, rc, inline, strength, addr, peep, early, ranges, reuse, guards, select. `borrow` is read by `lower`.
     pub fn from_env() -> Opts {
         let mut o = Opts::all();
         let Ok(v) = std::env::var("LYCHEE_OPT") else { return o };
         for name in v.split(',') {
             match name.trim() {
-                "0" | "none" => o = Opts { consts: false, copies: false, dce: false, rc: false, inline: false, strength: false, addr: false, peep: false, early: false, ranges: false, reuse: false },
+                "0" | "none" => o = Opts { consts: false, copies: false, dce: false, rc: false, inline: false, strength: false, addr: false, peep: false, early: false, ranges: false, reuse: false, guards: false, select: false },
                 "consts" => o.consts = false,
                 "copies" => o.copies = false,
                 "dce" => o.dce = false,
@@ -53,6 +57,8 @@ impl Opts {
                 "early" => o.early = false,
                 "ranges" => o.ranges = false,
                 "reuse" => o.reuse = false,
+                "guards" => o.guards = false,
+                "select" => o.select = false,
                 _ => {}
             }
         }
@@ -149,6 +155,13 @@ fn simplify(f: &mut Func, o: &Opts) {
     if o.ranges && ranges(f) && o.consts {
         propagate(f, o.consts, o.copies);
     }
+    if o.guards && guards(f) {
+        propagate(f, o.consts, o.copies);
+        dce(f);
+        if o.reuse && reuse(f) {
+            propagate(f, o.consts, o.copies);
+        }
+    }
     if o.strength {
         strength(f);
     }
@@ -161,6 +174,10 @@ fn simplify(f: &mut Func, o: &Opts) {
     if o.peep {
         forward(f);
         fuse(f);
+    }
+    // After `forward`, which leaves one instruction of `n += 1`.
+    if o.select {
+        select(f);
     }
     if o.dce {
         dce(f);
@@ -342,6 +359,8 @@ fn eval_bin(op: BinOp, x: i64, y: i64) -> Option<i64> {
         BinOp::Shl => x.wrapping_shl((y & 63) as u32),
         BinOp::Sar => x.wrapping_shr((y & 63) as u32),
         BinOp::Shr => ((x as u64) >> (y & 63)) as i64,
+        BinOp::Min => x.min(y),
+        BinOp::Max => x.max(y),
         BinOp::Rol32 => (x as u32).rotate_left((y & 31) as u32) as i64,
         BinOp::Div if y != 0 => x.wrapping_div(y),
         BinOp::Rem if y != 0 => x.wrapping_rem(y),
@@ -621,9 +640,11 @@ pub fn dce(f: &mut Func) -> bool {
 /// Removes count operations that cannot matter:
 /// - on a static object, which is never freed;
 /// - a retain followed in the same block by a release of the same register, when no
-///   instruction in between can run other code, write memory or release anything.
+///   instruction in between can run other code, write raw memory or release anything. A
+///   store to an element or a field writes no count.
 pub fn rc(f: &mut Func) -> bool {
     let ndef = def_counts(f);
+    let buf = buffers(f);
     let mut is_static = vec![false; f.nv as usize];
     for b in &f.blocks {
         for i in &b.insts {
@@ -662,6 +683,7 @@ pub fn rc(f: &mut Func) -> bool {
                         open.clear();
                     }
                 }
+                Inst::Store(..) if changes(inst, &buf) != ALL => {}
                 Inst::Release(..) | Inst::Call { .. } | Inst::Store(..) | Inst::StoreG(..) | Inst::Copy(..) | Inst::Fill(..) | Inst::Syscall(..) => open.clear(),
                 _ => {}
             }
@@ -968,14 +990,38 @@ fn buffers(f: &Func) -> Vec<bool> {
     buf
 }
 
-/// True when the instruction may change a length or an element address that some register
-/// was loaded from. Releases do not: what they free is not reachable any more.
-fn changes_lists(i: &Inst, buf: &[bool]) -> bool {
+/// True for the address of an element: it exists only where a check of the index passed.
+fn element(m: &Mem, buf: &[bool]) -> bool {
+    matches!(m.base, Val::V(b) if buf[b as usize])
+}
+
+/// What memory holds, by the size of the loads that read it: lengths and element addresses,
+/// references, plain fields of structs, and everything else.
+const LISTS: u8 = 1;
+const REFS: u8 = 2;
+const FIELDS: u8 = 4;
+const REST: u8 = 8;
+const ALL: u8 = 15;
+
+fn class(sz: Sz) -> u8 {
+    match sz {
+        Sz::Len | Sz::Buf => LISTS,
+        Sz::Ref => REFS,
+        Sz::Obj => FIELDS,
+        _ => REST,
+    }
+}
+
+/// The classes of memory that the instruction may change. A store through an element address
+/// writes an element, and the size of any other one says what it writes; raw memory may be
+/// anything. Counts are of the last class. What a release frees is not reachable any more.
+fn changes(i: &Inst, buf: &[bool]) -> u8 {
     match i {
-        Inst::Store(_, _, Sz::Obj) => false,
-        Inst::Store(m, ..) => !matches!(m.base, Val::V(b) if buf[b as usize]),
-        Inst::Call { .. } | Inst::Copy(..) | Inst::Fill(..) | Inst::Syscall(..) => true,
-        _ => false,
+        Inst::Store(_, _, sz @ (Sz::Obj | Sz::Ref)) => class(*sz) | REST,
+        Inst::Store(m, ..) if element(m, buf) => REST,
+        Inst::Store(..) | Inst::Call { .. } | Inst::Copy(..) | Inst::Fill(..) | Inst::Syscall(..) => ALL,
+        Inst::Retain(..) | Inst::Release(..) => REST,
+        _ => 0,
     }
 }
 
@@ -1055,13 +1101,11 @@ pub fn reuse(f: &mut Func) -> bool {
             // What this instruction makes stale.
             if matches!(inst, Inst::Call { .. } | Inst::Syscall(..)) {
                 known.clear();
-            } else if matches!(inst, Inst::Store(..) | Inst::Copy(..) | Inst::Fill(..) | Inst::Release(..) | Inst::Retain(..)) {
-                let lists = changes_lists(&inst, &buf);
-                known.retain(|e| match e {
-                    Known::Value(Inst::Load(_, _, Sz::Len | Sz::Buf), _) => !lists,
-                    Known::Value(Inst::Load(..), _) => false,
-                    _ => true,
-                });
+            } else {
+                let stale = changes(&inst, &buf);
+                if stale != 0 {
+                    known.retain(|e| !matches!(e, Known::Value(Inst::Load(_, _, sz), _) if class(*sz) & stale != 0));
+                }
             }
             let (d, e) = inst.defs();
             for d in [d, e].into_iter().flatten() {
@@ -1092,36 +1136,37 @@ pub fn reuse(f: &mut Func) -> bool {
     changed
 }
 
-/// Moves out of a loop what gives the same result in every turn: lengths and element
-/// addresses of lists the loop does not change, and multiplications and float operations on
-/// values from outside. Inner loops go first, so that a value can leave several loops.
-///
-/// A load may run once although the loop makes no turn, so it must be one that every turn
-/// makes before the loop can end elsewhere: its list then exists before the loop too.
-/// Checked operations stay, since they can stop the program.
-pub fn hoist(f: &mut Func) -> bool {
+struct Loops {
+    preds: Vec<Vec<usize>>,
+    idom: Vec<usize>,
+    /// The first block of each loop, the blocks that go back to it, and which are inside:
+    /// those from which it can be reached again. Inner loops come before outer ones.
+    all: Vec<(usize, Vec<usize>, Vec<bool>)>,
+}
+
+fn dominates(idom: &[usize], a: usize, mut b: usize) -> bool {
+    while a != b {
+        if idom[b] == b {
+            return false;
+        }
+        b = idom[b];
+    }
+    true
+}
+
+fn loops(f: &Func) -> Option<Loops> {
     let n = f.blocks.len();
     let mut preds = vec![Vec::new(); n];
     for (b, blk) in f.blocks.iter().enumerate() {
         blk.insts.last().unwrap().succs(&mut |t| preds[t].push(b));
     }
     if !preds.iter().enumerate().any(|(b, ps)| ps.iter().any(|p| *p >= b)) {
-        return false;
+        return None;
     }
     let idom = dominators(f, &preds);
-    let dom = |a: usize, mut b: usize| loop {
-        if a == b {
-            return true;
-        }
-        if idom[b] == b {
-            return false;
-        }
-        b = idom[b];
-    };
-    // Loops by their first block: the blocks from which it can be reached again.
-    let mut loops: Vec<(usize, Vec<usize>, Vec<bool>)> = Vec::new();
+    let mut all: Vec<(usize, Vec<usize>, Vec<bool>)> = Vec::new();
     for h in 0..n {
-        let latches: Vec<usize> = preds[h].iter().copied().filter(|p| dom(h, *p)).collect();
+        let latches: Vec<usize> = preds[h].iter().copied().filter(|p| dominates(&idom, h, *p)).collect();
         if latches.is_empty() {
             continue;
         }
@@ -1133,13 +1178,27 @@ pub fn hoist(f: &mut Func) -> bool {
                 work.extend(preds[b].iter().copied());
             }
         }
-        loops.push((h, latches, inside));
+        all.push((h, latches, inside));
     }
-    loops.sort_by_key(|l| l.2.iter().filter(|x| **x).count());
+    all.sort_by_key(|l| l.2.iter().filter(|x| **x).count());
+    Some(Loops { preds, idom, all })
+}
+
+/// Moves out of a loop what gives the same result in every turn: lengths, element addresses
+/// and fields the loop does not change, and multiplications and float operations on values
+/// from outside. Inner loops go first, so that a value can leave several loops.
+///
+/// A load may run once although the loop makes no turn, so it must be one that every turn
+/// makes before the loop can end elsewhere: its list then exists before the loop too.
+/// Checked operations stay, since they can stop the program.
+pub fn hoist(f: &mut Func) -> bool {
+    let Some(l) = loops(f) else { return false };
+    let dom = |a, b| dominates(&l.idom, a, b);
+    let (n, preds) = (f.blocks.len(), &l.preds);
     let ndef = def_counts(f);
     let buf = buffers(f);
     let mut changed = false;
-    for (h, latches, inside) in &loops {
+    for (h, latches, inside) in &l.all {
         let outer: Vec<usize> = preds[*h].iter().copied().filter(|p| !inside[*p]).collect();
         let [before] = outer[..] else { continue };
         if !matches!(f.blocks[before].insts.last(), Some(Inst::Jmp(_))) {
@@ -1147,7 +1206,7 @@ pub fn hoist(f: &mut Func) -> bool {
         }
         let body: Vec<usize> = (0..n).filter(|b| inside[*b]).collect();
         let mut written = vec![false; f.nv as usize];
-        let mut lists = false;
+        let mut stale = 0;
         let mut leaves = Vec::new();
         for &b in &body {
             for i in &f.blocks[b].insts {
@@ -1155,7 +1214,7 @@ pub fn hoist(f: &mut Func) -> bool {
                 for d in [d, e].into_iter().flatten() {
                     written[d as usize] = true;
                 }
-                lists |= changes_lists(i, &buf);
+                stale |= changes(i, &buf);
             }
             let last = f.blocks[b].insts.last().unwrap();
             let mut out = matches!(last, Inst::Ret(..));
@@ -1173,7 +1232,7 @@ pub fn hoist(f: &mut Func) -> bool {
                 while k < f.blocks[b].insts.len() {
                     let i = &f.blocks[b].insts[k];
                     let fits = match i {
-                        Inst::Load(_, _, Sz::Len | Sz::Buf) => always && !lists,
+                        Inst::Load(_, m, sz @ (Sz::Len | Sz::Buf | Sz::Ref | Sz::Obj)) => always && m.idx == Val::I(0) && !element(m, &buf) && class(*sz) & stale == 0,
                         Inst::Bin(op, ..) => matches!(op, BinOp::Mul | BinOp::MulH | BinOp::FAdd | BinOp::FSub | BinOp::FMul | BinOp::FDiv),
                         Inst::Un(op, ..) => matches!(op, UnOp::I2F | UnOp::Sqrt),
                         _ => false,
@@ -1204,6 +1263,640 @@ pub fn hoist(f: &mut Func) -> bool {
     changed
 }
 
+// ---- values chosen without a jump ----
+
+/// `if x < low { low = x }` and `min(a, b)` become one instruction, and so does the count of
+/// `if x > limit { n += 1 }`: the condition is 0 or 1, and that is added. A processor guesses
+/// each jump, and a wrong guess costs as much as twenty additions.
+pub fn select(f: &mut Func) -> bool {
+    let mut npred = vec![0u32; f.blocks.len()];
+    for b in &f.blocks {
+        b.insts.last().unwrap().succs(&mut |t| npred[t] += 1);
+    }
+    let mut changed = false;
+    for b in 0..f.blocks.len() {
+        let Some(&Inst::Br(cc, x, y, yes, no)) = f.blocks[b].insts.last() else { continue };
+        if !matches!(cc, Cc::Lt | Cc::Le | Cc::Gt | Cc::Ge | Cc::Eq | Cc::Ne | Cc::Ult | Cc::Ule | Cc::Ugt | Cc::Uge) || yes == no {
+            continue;
+        }
+        let order = match cc {
+            Cc::Lt | Cc::Le => Some((BinOp::Min, BinOp::Max)),
+            Cc::Gt | Cc::Ge => Some((BinOp::Max, BinOp::Min)),
+            _ => None,
+        };
+        // A block that only this test leads to, with one instruction and a jump.
+        let arm = |t: usize| match f.blocks[t].insts[..] {
+            [ref i, Inst::Jmp(to)] if npred[t] == 1 && t != b => Some((i.clone(), to)),
+            _ => None,
+        };
+        let (a, z) = (arm(yes), arm(no));
+        let made = match (&a, &z) {
+            // if x < y { d = x } else { d = y }
+            (Some((Inst::Mov(d, p), to)), Some((Inst::Mov(e, q), end))) if d == e && to == end => match order {
+                Some((op, _)) if (*p, *q) == (x, y) => Some((vec![Inst::Bin(op, *d, x, y)], *to)),
+                Some((_, op)) if (*p, *q) == (y, x) => Some((vec![Inst::Bin(op, *d, x, y)], *to)),
+                _ => None,
+            },
+            _ => None,
+        };
+        let made = made.or_else(|| {
+            for (arm, other, cc, first) in [(&a, no, cc, true), (&z, yes, cc.negate(), false)] {
+                let Some((i, to)) = arm else { continue };
+                if *to != other {
+                    continue;
+                }
+                match i {
+                    // if x < d { d = x }
+                    Inst::Mov(d, v) if *v == x && y == Val::V(*d) || *v == y && x == Val::V(*d) => {
+                        let Some((low, high)) = order else { continue };
+                        let op = if (*v == x) == first { low } else { high };
+                        return Some((vec![Inst::Bin(op, *d, x, y)], other));
+                    }
+                    Inst::Bin(op @ (BinOp::Add | BinOp::AddO(_)), d, Val::V(s), Val::I(c)) if d == s && c.abs() == 1 && f.blocks[b].depth > 0 => {
+                        let t = f.nv;
+                        let op = match op {
+                            BinOp::AddO(at) if *c < 0 => BinOp::SubO(*at),
+                            BinOp::Add if *c < 0 => BinOp::Sub,
+                            op => *op,
+                        };
+                        return Some((vec![Inst::Bin(BinOp::Set(cc), t, x, y), Inst::Bin(op, *d, Val::V(*d), Val::V(t))], other));
+                    }
+                    _ => {}
+                }
+            }
+            None
+        });
+        if let Some((insts, to)) = made {
+            f.nv += 1;
+            f.blocks[b].insts.pop();
+            f.blocks[b].insts.extend(insts);
+            f.blocks[b].insts.push(Inst::Jmp(to));
+            npred[to] -= 1;
+            changed = true;
+        }
+    }
+    changed
+}
+
+// ---- one look before a loop in place of a check in every turn ----
+
+/// Largest number of instructions of a loop that gets a second copy.
+const GUARD_LIMIT: usize = 96;
+/// Values below this multiply and add without overflow, in the forms that `guards` knows.
+const SMALL: i64 = i32::MAX as i64;
+
+/// The value `a * k + b + c` in a loop that counts k up: `a` is a constant above 0 or a
+/// register from outside, `b` a register from outside.
+#[derive(Clone, Copy, PartialEq)]
+struct Form {
+    a: Option<Val>,
+    b: Option<V>,
+    c: i64,
+}
+
+fn small(c: i64) -> bool {
+    (0..=SMALL).contains(&c)
+}
+
+fn add_forms(x: Form, y: Form, minus: bool) -> Option<Form> {
+    if minus && (y.a.is_some() || y.b.is_some()) || x.a.is_some() && y.a.is_some() || x.b.is_some() && y.b.is_some() {
+        return None;
+    }
+    let c = if minus { x.c - y.c } else { x.c + y.c };
+    Some(Form { a: x.a.or(y.a), b: x.b.or(y.b), c }).filter(|_| small(c.abs()))
+}
+
+fn mul_forms(x: Form, y: Form) -> Option<Form> {
+    // Only k itself times something.
+    let k = Form { a: Some(Val::I(1)), b: None, c: 0 };
+    let by = if x == k { y } else if y == k { x } else { return None };
+    match by {
+        Form { a: None, b: Some(v), c: 0 } => Some(Form { a: Some(Val::V(v)), b: None, c: 0 }),
+        Form { a: None, b: None, c } if c > 0 && small(c) => Some(Form { a: Some(Val::I(c)), b: None, c: 0 }),
+        _ => None,
+    }
+}
+
+/// What runs before the loop, in order: instructions, and conditions without which the
+/// original loop runs.
+enum Step {
+    Do(Inst),
+    Need(Cc, Val, Val),
+}
+
+struct Guard {
+    /// Operations of the loop on values from outside, not moved yet: where they are.
+    waiting: Vec<(V, usize, usize)>,
+    steps: Vec<Step>,
+    /// Registers that must hold a value from 0 to `SMALL`, and how many the steps test already.
+    smalls: Vec<V>,
+    tested: usize,
+    /// Instructions that leave the copy of the loop.
+    gone: Vec<(usize, usize)>,
+    nv: u32,
+}
+
+impl Guard {
+    fn new_reg(&mut self) -> V {
+        self.nv += 1;
+        self.nv - 1
+    }
+
+    /// Asks for a small value that exists before the loop.
+    fn small(&mut self, f: &Func, v: Val) -> bool {
+        match v {
+            Val::I(c) => small(c),
+            Val::V(v) => {
+                self.outside(f, v);
+                if !self.smalls.contains(&v) {
+                    self.smalls.push(v);
+                }
+                true
+            }
+        }
+    }
+
+    /// Moves the operation that gives v, if it is in the loop, before the loop. Where it is a
+    /// checked one its operands must be small, so that it cannot overflow.
+    fn outside(&mut self, f: &Func, v: V) {
+        let Some(p) = self.waiting.iter().position(|w| w.0 == v) else { return };
+        let (_, b, k) = self.waiting.remove(p);
+        let Inst::Bin(op, d, x, y) = f.blocks[b].insts[k] else { unreachable!() };
+        for v in [x, y] {
+            if op.checked().is_some() {
+                self.small(f, v);
+            } else if let Val::V(v) = v {
+                self.outside(f, v);
+            }
+        }
+        self.steps.push(Step::Do(Inst::Bin(op.checked().map_or(op, |p| p.0), d, x, y)));
+        self.gone.push((b, k));
+    }
+
+    /// The tests of small values that are still missing, as one.
+    fn test_smalls(&mut self) {
+        let mut all: Option<Val> = None;
+        for v in self.smalls[self.tested..].to_vec() {
+            all = Some(match all {
+                None => Val::V(v),
+                Some(x) => self.calc(BinOp::Or, x, Val::V(v)),
+            });
+        }
+        if let Some(x) = all {
+            self.need(Cc::Ule, x, Val::I(SMALL));
+        }
+        self.tested = self.smalls.len();
+    }
+
+    fn need(&mut self, cc: Cc, a: Val, b: Val) {
+        if !self.steps.iter().any(|s| matches!(s, Step::Need(c, x, y) if (*c, *x, *y) == (cc, a, b))) {
+            self.steps.push(Step::Need(cc, a, b));
+        }
+    }
+
+    /// `x op y` before the loop.
+    fn calc(&mut self, op: BinOp, x: Val, y: Val) -> Val {
+        if let (Val::I(a), Val::I(b)) = (x, y) {
+            if let Some(c) = eval_bin(op, a, b) {
+                return Val::I(c);
+            }
+        }
+        match (op, y) {
+            (BinOp::Add, Val::I(0)) | (BinOp::Mul, Val::I(1)) => return x,
+            _ => {}
+        }
+        let d = self.new_reg();
+        self.steps.push(Step::Do(Inst::Bin(op, d, x, y)));
+        Val::V(d)
+    }
+
+    /// The value of the form at k.
+    fn at(&mut self, form: Form, k: Val) -> Val {
+        let mut x = Val::I(0);
+        if let Some(a) = form.a {
+            x = self.calc(BinOp::Mul, k, a);
+        }
+        if let Some(b) = form.b {
+            x = if form.a.is_none() { Val::V(b) } else { self.calc(BinOp::Add, x, Val::V(b)) };
+        }
+        self.calc(BinOp::Add, x, Val::I(form.c))
+    }
+}
+
+/// Gives inner loops that count up a second copy without the checks that one look before the
+/// loop settles: `if n <= len(xs)` before `for i in 0..n { xs[i] }`. When the look fails the
+/// loop runs as it was written, so it still stops at the same turn, with the same message and
+/// after the same effects.
+///
+/// The copy also has less to do in a turn: rows of a list of lists that the loop does not
+/// change are read once, and `k * n` is a running sum. Only checks that every turn makes are
+/// looked at, so a look fails only where the program is about to stop, or for numbers above
+/// 2^31.
+pub fn guards(f: &mut Func) -> bool {
+    let useful = |b: &Block| b.depth > 0 && b.insts.iter().any(|i| matches!(i, Inst::TrapIf(..))) && !b.insts.iter().any(|i| matches!(i, Inst::Call { .. }));
+    if !f.blocks.iter().any(useful) {
+        return false;
+    }
+    let Some(l) = loops(f) else { return false };
+    let n = f.blocks.len();
+    let mut after: Vec<Vec<usize>> = vec![Vec::new(); n];
+    let mut changed = false;
+    let ndef = def_counts(f);
+    let buf = buffers(f);
+    for (at, (h, latches, inside)) in l.all.iter().enumerate() {
+        // Innermost: no loop before this one lies inside it.
+        if l.all[..at].iter().any(|o| inside[o.0]) || f.blocks[*h].depth == 0 {
+            continue;
+        }
+        changed |= guard(f, &l, (*h, latches, inside), &ndef, &buf, &mut after);
+    }
+    if changed {
+        let order: Vec<usize> = (0..n).flat_map(|b| std::iter::once(b).chain(after[b].iter().copied())).collect();
+        reorder(f, &order);
+    }
+    changed
+}
+
+fn guard(f: &mut Func, l: &Loops, (h, latches, inside): (usize, &[usize], &[bool]), ndef: &[u32], buf: &[bool], after: &mut [Vec<usize>]) -> bool {
+    let &[latch] = latches else { return false };
+    let mut outer = l.preds[h].iter().copied().filter(|p| !inside[*p]);
+    let (Some(before), None) = (outer.next(), outer.next()) else { return false };
+    let body: Vec<usize> = (0..inside.len()).filter(|b| inside[*b]).collect();
+    if latch == h || !matches!(f.blocks[before].insts.last(), Some(Inst::Jmp(_))) || body.iter().map(|b| f.blocks[*b].insts.len()).sum::<usize>() > GUARD_LIMIT {
+        return false;
+    }
+    let mut written = vec![0u32; ndef.len()];
+    let mut stale = 0;
+    let mut leaves = Vec::new();
+    for &b in &body {
+        for i in &f.blocks[b].insts {
+            if let Some(d) = i.defs().0 {
+                written[d as usize] += 1;
+            }
+            stale |= changes(i, buf);
+        }
+        let last = f.blocks[b].insts.last().unwrap();
+        let mut out = matches!(last, Inst::Ret(..));
+        last.succs(&mut |t| out |= !inside[t]);
+        if out && b != h {
+            leaves.push(b);
+        }
+    }
+    // A call or raw memory may change every list; there is little to win around one.
+    if stale & LISTS != 0 {
+        return false;
+    }
+    let fixed = |v: Val| !matches!(v, Val::V(v) if written[v as usize] != 0);
+    // The test: k < bound, on the way in and after every turn.
+    let Some(&Inst::Br(cc, Val::V(k), bound, yes, no)) = f.blocks[h].insts.last() else { return false };
+    let is_len = |v: Val| matches!(v, Val::V(v) if ndef[v as usize] == 1 && f.blocks.iter().any(|b| b.insts.iter().any(|i| matches!(i, Inst::Load(d, _, Sz::Len) if *d == v))));
+    if !inside[yes] || inside[no] || !fixed(bound) || written[k as usize] != 1 || !(matches!(cc, Cc::Lt | Cc::Le) || cc == Cc::Ult && is_len(bound)) {
+        return false;
+    }
+    // k grows at the end of a turn.
+    let Some(grows) = f.blocks[latch].insts.iter().position(|i| i.defs().0 == Some(k)) else { return false };
+    let mut grow = &f.blocks[latch].insts[grows];
+    if let Inst::Mov(_, Val::V(t)) = grow {
+        // `k + 1` computed before, for an index: k has one write, so it is the same k.
+        let made = |i: &&Inst| i.defs().0 == Some(*t);
+        let Some(i) = body.iter().filter(|_| ndef[*t as usize] == 1).find_map(|b| f.blocks[*b].insts.iter().find(made)) else { return false };
+        grow = i;
+    }
+    let &Inst::Bin(BinOp::Add | BinOp::AddO(_), _, Val::V(from), step) = grow else { return false };
+    if from != k || !fixed(step) || matches!(step, Val::I(c) if c <= 0 || !small(c)) {
+        return false;
+    }
+    // The first k, when it is a constant.
+    let first = match f.blocks[before].insts.iter().rev().find(|i| i.defs().0 == Some(k)) {
+        Some(Inst::Mov(_, v @ Val::I(_))) => *v,
+        _ => Val::V(k),
+    };
+    if let (Val::I(a), Val::I(b), Val::I(s)) = (first, bound, step) {
+        if (b as i128 - a as i128) < 8 * s as i128 {
+            return false;
+        }
+    }
+    let always: Vec<bool> = (0..inside.len()).map(|b| b != h && inside[b] && dominates(&l.idom, b, latch) && leaves.iter().all(|x| dominates(&l.idom, b, *x))).collect();
+
+    // They are read in the order of the program: each one leads to the next.
+    let through: Vec<usize> = body.iter().copied().filter(|b| always[*b]).collect();
+    if through.windows(2).any(|w| !dominates(&l.idom, w[0], w[1])) {
+        return false;
+    }
+
+    let mut g = Guard { waiting: Vec::new(), steps: vec![Step::Need(cc, first, bound)], smalls: Vec::new(), tested: 0, gone: Vec::new(), nv: f.nv };
+    // The flag tells that no operation on the way to the value is a checked one.
+    let mut forms: Vec<(V, Form, bool)> = Vec::new();
+    let mut hoisted: Vec<V> = Vec::new();
+    let mut done: Vec<(Form, V)> = Vec::new();
+    // Checked values whose check stays in the loop.
+    let mut kept: Vec<Val> = Vec::new();
+    let mut won = 0;
+    for &b in body.iter().filter(|b| **b != h) {
+        let end = if b == latch { grows } else { f.blocks[b].insts.len() };
+        for i in 0..end {
+            let form_of = |v: Val, forms: &[(V, Form, bool)], hoisted: &[V]| match v {
+                Val::I(c) if small(c.saturating_abs()) => Some(Form { a: None, b: None, c }),
+                Val::I(_) => None,
+                Val::V(v) if v == k => Some(Form { a: Some(Val::I(1)), b: None, c: 0 }),
+                Val::V(x) if written[x as usize] == 0 || hoisted.contains(&x) => Some(Form { a: None, b: Some(x), c: 0 }),
+                Val::V(x) => forms.iter().find(|e| e.0 == x).map(|e| e.1),
+            };
+            let is_plain = |v: Val, forms: &[(V, Form, bool)]| !matches!(v, Val::V(x) if forms.iter().any(|e| e.0 == x && !e.2));
+            // With a constant index the length comes first.
+            let inst = match f.blocks[b].insts[i] {
+                Inst::TrapIf(Cc::Ule, len, c @ Val::I(_), m, at) => Inst::TrapIf(Cc::Uge, c, len, m, at),
+                ref i => i.clone(),
+            };
+            match inst {
+                Inst::Mov(d, x) if ndef[d as usize] == 1 => {
+                    if let Some(form) = form_of(x, &forms, &hoisted) {
+                        let plain = is_plain(x, &forms);
+                        forms.push((d, form, plain));
+                    }
+                }
+                Inst::Bin(op, d, x, y) if ndef[d as usize] == 1 => {
+                    let (Some(p), Some(q)) = (form_of(x, &forms, &hoisted), form_of(y, &forms, &hoisted)) else { continue };
+                    let plain = op.checked().is_none() && is_plain(x, &forms) && is_plain(y, &forms);
+                    let op = op.checked().map_or(op, |p| p.0);
+                    if !matches!(op, BinOp::Add | BinOp::Sub | BinOp::Mul) {
+                        continue;
+                    }
+                    let whole = |v: Val, q: Form| matches!(v, Val::I(c) if small(c)) || matches!(v, Val::V(v) if q == Form { a: None, b: Some(v), c: 0 });
+                    let form = match op {
+                        BinOp::Mul => mul_forms(p, q),
+                        _ => add_forms(p, q, op == BinOp::Sub),
+                    };
+                    if let Some(form) = form {
+                        forms.push((d, form, plain));
+                    } else if whole(x, p) && whole(y, q) {
+                        g.waiting.push((d, b, i));
+                        forms.push((d, Form { a: None, b: Some(d), c: 0 }, true));
+                    }
+                }
+                Inst::TrapIf(Cc::Uge, x, len, ..) => {
+                    let len = match len {
+                        Val::V(v) if always[b] && (written[v as usize] == 0 || hoisted.contains(&v)) => v,
+                        Val::V(v) if !always[b] => {
+                            if let Some(form) = form_of(x, &forms, &hoisted) {
+                                if done.contains(&(form, v)) {
+                                    g.gone.push((b, i));
+                                    continue;
+                                }
+                            }
+                            kept.push(x);
+                            continue;
+                        }
+                        _ => {
+                            kept.push(x);
+                            continue;
+                        }
+                    };
+                    let Some(form) = form_of(x, &forms, &hoisted).filter(|form| form.a.is_none() || !matches!(first, Val::I(c) if c < 0)) else {
+                        kept.push(x);
+                        continue;
+                    };
+                    g.gone.push((b, i));
+                    won += 1;
+                    if done.contains(&(form, len)) {
+                        continue;
+                    }
+                    done.push((form, len));
+                    let just_k = Form { a: Some(Val::I(1)), b: None, c: 0 };
+                    if form == just_k {
+                        // From the first k, which is not negative, to the bound.
+                        if first == Val::V(k) {
+                            g.need(Cc::Ge, first, Val::I(0));
+                        }
+                        if bound != Val::V(len) || cc == Cc::Le {
+                            g.need(if cc == Cc::Le { Cc::Lt } else { Cc::Le }, bound, Val::V(len));
+                        }
+                        if let Val::V(_) = step {
+                            g.small(f, step);
+                        }
+                        continue;
+                    }
+                    if let Some(b) = form.b {
+                        g.small(f, Val::V(b));
+                    }
+                    if let Some(a) = form.a {
+                        let ok = g.small(f, a) && g.small(f, first) && g.small(f, bound) && g.small(f, step);
+                        if !ok {
+                            g.gone.pop();
+                            done.pop();
+                            kept.push(x);
+                            won -= 1;
+                            continue;
+                        }
+                        if form.c < 0 {
+                            let low = g.at(form, first);
+                            g.need(Cc::Ge, low, Val::I(0));
+                        }
+                        let last = if cc == Cc::Le { bound } else { g.calc(BinOp::Add, bound, Val::I(-1)) };
+                        let high = g.at(form, last);
+                        g.need(Cc::Ult, high, Val::V(len));
+                    } else {
+                        let x = g.at(form, Val::I(0));
+                        g.need(Cc::Ult, x, Val::V(len));
+                    }
+                }
+                // A load from outside the loop, once what makes it right is settled.
+                Inst::Load(d, m, sz) if ndef[d as usize] == 1 && class(sz) & (stale | REST) == 0 && always[b] => {
+                    let from = |v: Val, hoisted: &[V]| match v {
+                        Val::I(_) => true,
+                        Val::V(v) => written[v as usize] == 0 || hoisted.contains(&v),
+                    };
+                    if !from(m.base, &hoisted) {
+                        continue;
+                    }
+                    let row = element(&m, buf) || m.idx != Val::I(0);
+                    let mut m = m;
+                    if row {
+                        // The check of the index is one of the conditions above, or was not
+                        // needed. Without a check that stays in the loop, that cannot be for
+                        // something that only holds inside.
+                        let Some(mut form) = form_of(m.idx, &forms, &hoisted).filter(|form| form.a.is_none()) else { continue };
+                        // A constant index is a part of the offset.
+                        if m.disp % 8 != 0 || m.idx != Val::I(0) && m.scale != 8 {
+                            continue;
+                        }
+                        form.c += m.disp as i64 / 8;
+                        let looked = done.iter().any(|d| d.0 == form && same_list(f, d.1, m.base, ndef));
+                        if !looked && !kept.is_empty() {
+                            continue;
+                        }
+                        if let Some(b) = form.b {
+                            if looked || !is_plain(m.idx, &forms) {
+                                g.small(f, Val::V(b));
+                            } else {
+                                g.outside(f, b);
+                            }
+                        }
+                        m = Mem { base: m.base, idx: g.at(form, Val::I(0)), scale: 8, disp: 0 };
+                    }
+                    g.test_smalls();
+                    g.steps.push(Step::Do(Inst::Load(d, m, sz)));
+                    g.gone.push((b, i));
+                    hoisted.push(d);
+                    won += row as usize;
+                }
+                _ => {}
+            }
+        }
+    }
+    if won == 0 {
+        return false;
+    }
+    // k and what the forms are made of are small, so that no operation on them overflows.
+    let known = |g: &Guard, v: Val| match v {
+        Val::I(c) => small(c),
+        Val::V(v) => g.smalls.contains(&v),
+    };
+    let counted = known(&g, bound) && known(&g, step) && (first == Val::V(k) && known(&g, first) || matches!(first, Val::I(c) if small(c)));
+    let fits = |g: &Guard, form: &Form| form.a.map_or(true, |a| counted && known(g, a)) && form.b.map_or(true, |b| known(g, Val::V(b)));
+
+    // The copy: registers that only this loop uses get new names in it.
+    let mut name: Vec<V> = (0..f.nv).collect();
+    let mut outside = vec![false; f.nv as usize];
+    for (b, blk) in f.blocks.iter().enumerate() {
+        if !inside.get(b).map_or(false, |x| *x) {
+            blk.insts.iter().for_each(|i| i.uses(&mut |v| outside[v as usize] = true));
+        }
+    }
+    for &b in &body {
+        for i in &f.blocks[b].insts {
+            if let Some(d) = i.defs().0 {
+                if ndef[d as usize] == 1 && !outside[d as usize] {
+                    name[d as usize] = g.new_reg();
+                }
+            }
+        }
+    }
+    let mut to = vec![usize::MAX; f.blocks.len()];
+    for (i, b) in body.iter().enumerate() {
+        to[*b] = f.blocks.len() + i;
+    }
+    let mut sums: Vec<(V, V)> = Vec::new();
+    let mut copy = Vec::new();
+    for &b in &body {
+        let old = &f.blocks[b];
+        let mut insts = Vec::with_capacity(old.insts.len());
+        for (i, inst) in old.insts.iter().enumerate() {
+            if g.gone.contains(&(b, i)) {
+                continue;
+            }
+            let mut inst = inst.clone();
+            let mut last = None;
+            if let Inst::Bin(op, d, x, _) = &mut inst {
+                let form = forms.iter().find(|e| e.0 == *d).map(|e| e.1);
+                let sum = b == latch && i == grows;
+                if op.checked().is_some() && (sum && counted || form.map_or(false, |form| fits(&g, &form) && !g.waiting.iter().any(|w| w.0 == *d))) {
+                    *op = op.checked().unwrap().0;
+                }
+                if let (BinOp::Mul, Some(Form { a: Some(Val::V(a)), b: None, c: 0 })) = (*op, form) {
+                    let s = match sums.iter().find(|s| s.0 == a) {
+                        Some(s) => s.1,
+                        None => {
+                            let s = g.new_reg();
+                            sums.push((a, s));
+                            s
+                        }
+                    };
+                    last = Some(Inst::Mov(*d, Val::V(s)));
+                } else if sum {
+                    debug_assert!(*x == Val::V(k));
+                }
+            }
+            let mut inst = last.unwrap_or(inst);
+            inst.regs_mut(&mut |v| {
+                if (*v as usize) < name.len() {
+                    *v = name[*v as usize]
+                }
+            });
+            inst.succs_mut(&mut |t| {
+                if inside[*t] {
+                    *t = to[*t]
+                }
+            });
+            insts.push(inst);
+        }
+        copy.push(Block { insts, depth: old.depth, cold: old.cold });
+    }
+    g.test_smalls();
+    let at = copy.len() - 1 - body.iter().rev().position(|b| *b == latch).unwrap();
+    for (a, s) in sums {
+        g.steps.push(Step::Do(Inst::Bin(BinOp::Mul, s, first, Val::V(a))));
+        let by = g.calc(BinOp::Mul, Val::V(a), step);
+        let end = copy[at].insts.len() - 1;
+        copy[at].insts.insert(end, Inst::Bin(BinOp::Add, s, Val::V(s), by));
+    }
+    let start = f.blocks.len();
+    f.blocks.extend(copy);
+    // The steps, a block for each condition.
+    let looks = f.blocks.len();
+    let depth = f.blocks[before].depth;
+    let mut cur = Vec::new();
+    for s in g.steps {
+        match s {
+            Step::Do(mut i) => {
+                i.regs_mut(&mut |v| {
+                    if (*v as usize) < name.len() {
+                        *v = name[*v as usize]
+                    }
+                });
+                cur.push(i);
+            }
+            Step::Need(cc, a, b) => {
+                let new = |v: Val| match v {
+                    Val::V(v) if (v as usize) < name.len() => Val::V(name[v as usize]),
+                    v => v,
+                };
+                let next = f.blocks.len() + 1;
+                cur.push(Inst::Br(cc, new(a), new(b), next, h));
+                f.blocks.push(Block { insts: std::mem::take(&mut cur), depth, cold: false });
+            }
+        }
+    }
+    cur.push(Inst::Jmp(if f.blocks[h].insts.len() == 1 { to[yes] } else { to[h] }));
+    f.blocks.push(Block { insts: cur, depth, cold: false });
+    let end = f.blocks.len();
+    *f.blocks[before].insts.last_mut().unwrap() = Inst::Jmp(looks);
+    f.nv = g.nv;
+    // The original loop, behind the copy. Its depth tells that it has one, and lets the copy
+    // have the registers.
+    for &b in &body {
+        f.blocks[b].depth = 0;
+    }
+    after[before].extend((looks..end).chain(start..looks));
+    true
+}
+
+/// True when these registers are the length and the element address of the same list.
+fn same_list(f: &Func, len: V, buf: Val, ndef: &[u32]) -> bool {
+    let from = |v: V, want: Sz| {
+        let mut loads = f.blocks.iter().flat_map(|b| &b.insts).filter_map(|i| match i {
+            Inst::Load(d, m, sz) if *d == v && *sz == want && ndef[v as usize] == 1 => Some(m.base),
+            _ => None,
+        });
+        loads.next()
+    };
+    let Val::V(buf) = buf else { return false };
+    let list = from(len, Sz::Len);
+    list.is_some() && list == from(buf, Sz::Buf)
+}
+
+/// Puts the blocks in this order.
+fn reorder(f: &mut Func, order: &[usize]) {
+    let mut map = vec![usize::MAX; f.blocks.len()];
+    for (new, old) in order.iter().enumerate() {
+        map[*old] = new;
+    }
+    f.blocks = order.iter().map(|b| std::mem::take(&mut f.blocks[*b])).collect();
+    for blk in &mut f.blocks {
+        blk.insts.last_mut().unwrap().succs_mut(&mut |t| *t = map[*t]);
+    }
+}
+
 // ---- overflow and bounds checks that the values prove unnecessary ----
 
 /// The values a register may hold, both ends included.
@@ -1231,6 +1924,10 @@ impl Rng {
         let lo = self.lo.max(o.lo);
         Rng { lo, hi: self.hi.min(o.hi).max(lo) }
     }
+}
+
+fn signed(cc: Cc) -> bool {
+    !matches!(cc, Cc::Ult | Cc::Ule | Cc::Ugt | Cc::Uge)
 }
 
 /// What a signed comparison gives when the ranges of its sides settle it.
@@ -1419,6 +2116,8 @@ impl<'f> Ranges<'f> {
                         _ => FULL,
                     },
                     BinOp::Set(_) | BinOp::FSet(_) => Rng { lo: 0, hi: 1 },
+                    BinOp::Min => Rng { lo: ra.lo.min(rb.lo), hi: ra.hi.min(rb.hi) },
+                    BinOp::Max => Rng { lo: ra.lo.max(rb.lo), hi: ra.hi.max(rb.hi) },
                     BinOp::Rol32 => Rng { lo: 0, hi: u32::MAX as i64 },
                     _ => FULL,
                 }
@@ -1771,6 +2470,9 @@ pub fn ranges(f: &mut Func) -> bool {
                     continue;
                 }
                 if let Inst::TrapIf(cc, a, c @ Val::I(_), ..) = rs.f.blocks[b].insts[k] {
+                    if !signed(cc) {
+                        continue;
+                    }
                     let r = rs.at(a, b, k);
                     let c = rs.val(c);
                     if settled(cc, r, c) == Some(false) {
@@ -1779,6 +2481,9 @@ pub fn ranges(f: &mut Func) -> bool {
                     continue;
                 }
                 if let Inst::Br(cc, a, c @ Val::I(_), yes, no) = rs.f.blocks[b].insts[k] {
+                    if !signed(cc) {
+                        continue;
+                    }
                     let r = rs.at(a, b, k);
                     let c = rs.val(c);
                     if let Some(v) = settled(cc, r, c) {
@@ -1972,6 +2677,84 @@ mod tests {
         assert_eq!(ops(&f, 1), vec![(BinOp::And, Val::I(7)), (BinOp::Div, Val::I(6))]);
     }
 
+    /// for i in 0..n { [between]; if i >= len(xs) stop; t = t + xs[i] }, with xs and n parameters.
+    fn sum_loop(between: Option<Inst>) -> Func {
+        let xs = Val::V(0);
+        let mut body = vec![Inst::TrapIf(Cc::Uge, Val::V(4), Val::V(2), 0, 0), Inst::Load(5, Mem { base: Val::V(3), idx: Val::V(4), scale: 8, disp: 0 }, Sz::Q8)];
+        body.extend(between);
+        body.extend([Inst::Bin(BinOp::AddO(1), 6, Val::V(6), Val::V(5)), Inst::Bin(BinOp::Add, 4, Val::V(4), Val::I(1)), Inst::Jmp(2)]);
+        let mut f = func(
+            vec![0, 1],
+            7,
+            vec![
+                vec![Inst::Load(2, Mem::at(xs, 0), Sz::Len), Inst::Load(3, Mem::at(xs, 16), Sz::Buf), Inst::Mov(4, Val::I(0)), Inst::Mov(6, Val::I(0)), Inst::Jmp(2)],
+                body,
+                vec![Inst::Br(Cc::Lt, Val::V(4), Val::V(1), 1, 3)],
+                vec![Inst::Ret(Some(Val::V(6)), None)],
+            ],
+        );
+        f.blocks[1].depth = 1;
+        f.blocks[2].depth = 1;
+        f
+    }
+
+    #[test]
+    fn one_look_before_a_loop_replaces_its_checks() {
+        let checks = |f: &Func| -> Vec<(u32, bool)> {
+            let looped = |b: &&Block| b.insts.iter().any(|i| matches!(i, Inst::Load(_, _, Sz::Q8)));
+            f.blocks.iter().filter(looped).map(|b| (b.depth, b.insts.iter().any(|i| matches!(i, Inst::TrapIf(..))))).collect()
+        };
+        let mut f = sum_loop(None);
+        assert!(guards(&mut f));
+        // The copy has no check, and the original behind it is as it was.
+        assert_eq!(checks(&f), vec![(1, false), (0, true)]);
+        assert!(f.blocks.iter().any(|b| matches!(b.insts.last(), Some(Inst::Br(Cc::Le, Val::V(1), Val::V(2), _, _)))));
+        // The sum may still overflow.
+        assert_eq!(f.blocks.iter().flat_map(|b| &b.insts).filter(|i| matches!(i, Inst::Bin(BinOp::AddO(1), ..))).count(), 2);
+        assert!(!guards(&mut f));
+        // A call or a store to raw memory may change the length.
+        assert!(!guards(&mut sum_loop(Some(Inst::Call { dst: None, err: None, f: Callee::Func(0), args: vec![], at: 0 }))));
+        assert!(!guards(&mut sum_loop(Some(Inst::Store(Mem::at(Val::V(0), 0), Val::I(0), Sz::Q8)))));
+        // So does a second write of the counter.
+        assert!(!guards(&mut sum_loop(Some(Inst::Bin(BinOp::AddO(0), 4, Val::V(4), Val::I(1))))));
+    }
+
+    #[test]
+    fn values_are_chosen_without_a_jump() {
+        // if v0 cc v1 { arm }; ret v1
+        let one = |cc: Cc, arm: Vec<Inst>| {
+            let mut f = func(vec![0, 1], 3, vec![vec![Inst::Br(cc, Val::V(0), Val::V(1), 1, 2)], arm, vec![Inst::Ret(Some(Val::V(1)), None)]]);
+            f.blocks[0].depth = 1;
+            select(&mut f);
+            f.blocks[0].insts.clone()
+        };
+        let set = |d: V, v: Val| vec![Inst::Mov(d, v), Inst::Jmp(2)];
+        let made = |op: BinOp, d: V| vec![Inst::Bin(op, d, Val::V(0), Val::V(1)), Inst::Jmp(2)];
+        assert_eq!(one(Cc::Lt, set(1, Val::V(0))), made(BinOp::Min, 1));
+        assert_eq!(one(Cc::Ge, set(1, Val::V(0))), made(BinOp::Max, 1));
+        assert_eq!(one(Cc::Lt, set(0, Val::V(1))), made(BinOp::Max, 0));
+        // The other way: if v0 cc v1 { } else { arm }
+        let other = |cc: Cc, arm: Vec<Inst>| {
+            let mut f = func(vec![0, 1], 3, vec![vec![Inst::Br(cc, Val::V(0), Val::V(1), 2, 1)], arm, vec![Inst::Ret(Some(Val::V(1)), None)]]);
+            f.blocks[0].depth = 1;
+            select(&mut f);
+            f.blocks[0].insts.clone()
+        };
+        assert_eq!(other(Cc::Lt, set(1, Val::V(0))), made(BinOp::Max, 1));
+        assert_eq!(other(Cc::Lt, set(0, Val::V(1))), made(BinOp::Min, 0));
+        let less = other(Cc::Ult, vec![Inst::Bin(BinOp::AddO(7), 1, Val::V(1), Val::I(-1)), Inst::Jmp(2)]);
+        assert_eq!(less[..2], [Inst::Bin(BinOp::Set(Cc::Uge), 3, Val::V(0), Val::V(1)), Inst::Bin(BinOp::SubO(7), 1, Val::V(1), Val::V(3))]);
+        // Not an order of signed values, not one of the two, and more than one instruction.
+        assert_eq!(one(Cc::Ult, set(1, Val::V(0))).len(), 1);
+        assert_eq!(one(Cc::Lt, set(1, Val::V(2))).len(), 1);
+        assert_eq!(one(Cc::Lt, vec![Inst::Mov(1, Val::V(0)), Inst::Mov(2, Val::V(0)), Inst::Jmp(2)]).len(), 1);
+        // if v0 == v1 { v1 += 1 }: the sum keeps its check.
+        let count = one(Cc::Eq, vec![Inst::Bin(BinOp::AddO(7), 1, Val::V(1), Val::I(1)), Inst::Jmp(2)]);
+        assert_eq!(count[..2], [Inst::Bin(BinOp::Set(Cc::Eq), 3, Val::V(0), Val::V(1)), Inst::Bin(BinOp::AddO(7), 1, Val::V(1), Val::V(3))]);
+        assert_eq!(eval_bin(BinOp::Min, i64::MIN, 1), Some(i64::MIN));
+        assert_eq!(eval_bin(BinOp::Max, i64::MIN, 1), Some(1));
+    }
+
     #[test]
     fn rotation_of_32_bits_folds_like_the_machine() {
         // rol on a 32-bit register ignores the upper half and clears it.
@@ -2091,7 +2874,8 @@ mod tests {
         run(&mut funcs, &Opts::all());
         let f = funcs[1].as_ref().unwrap();
         assert!(!f.blocks.iter().any(|b| b.insts.iter().any(|i| matches!(i, Inst::Call { .. }))));
-        assert!(f.blocks.iter().any(|b| matches!(b.insts.last(), Some(Inst::Br(Cc::Lt, Val::V(0), Val::I(3), _, _)))));
+        // What is left of the test is the smaller value.
+        assert_eq!(f.blocks[0].insts[0], Inst::Bin(BinOp::Min, 1, Val::V(0), Val::I(3)));
     }
 
     #[test]

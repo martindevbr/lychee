@@ -42,7 +42,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower_emit | 270 | Writes blocks and instructions, and the reference counting of values |
 | lower_expr | 420 | Lowers expressions |
 | lower_facts | 360 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
-| lower_keep | 150 | References that a function may borrow, because something else keeps them alive |
+| lower_keep | 160 | References that a function may borrow, because something else keeps them alive |
 | lower_state | 220 | What the lowering works on: constants, the state of a function, static objects |
 | lower_stmt | 420 | Lowers statements |
 | lsp | 380 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
@@ -58,15 +58,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lyc_wasm | 40 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 360 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
-| opt | 240 | Passes over the intermediate form, a port of src/opt.rs, pass by pass and in the same order |
+| opt | 260 | Passes over the intermediate form, a port of src/opt.rs, pass by pass and in the same order |
 | opt_flow | 180 | Pass: control flow cleanup; and changes to lists of instructions |
 | opt_fold | 410 | Passes: constants and copies, and dead code |
+| opt_guards | 550 | Pass: one look before a loop in place of a check in every turn |
+| opt_guards_copy | 160 | Part of the pass opt_guards: writes the copy of the loop and the look before it |
 | opt_inline | 110 | Pass: inlining |
 | opt_ranges | 230 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt_rc | 90 | Pass: reference counts that cancel out |
-| opt_reuse | 380 | Passes: values already at hand, and work moved out of loops |
+| opt_reuse | 430 | Passes: values already at hand, and work moved out of loops |
+| opt_select | 100 | Pass: values chosen without a jump |
 | opt_strength | 320 | Passes: strength reduction, address folding and local rewrites |
-| opt_tests | 230 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
+| opt_tests | 310 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_values | 390 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | parser | 460 | Tokens to syntax tree, following src/parser.rs: the same language, the same error messages and fix hints |
 | parser_expr | 460 | Parser of expressions and calls |
@@ -80,7 +83,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | printer | 560 | Syntax tree back to canonical Lychee source |
 | regalloc | 490 | Register allocation by linear scan over live intervals, a port of src/regalloc.rs |
-| rv | 340 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
+| rv | 350 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | rv_alloc | 210 | Machine registers of RISC-V for the values of a function, by linear scan as in regalloc.lych |
 | rv_arith | 450 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
 | rv_decode | 220 | Decodes instructions of RV32IMC, for the simulator |
@@ -105,13 +108,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm | 460 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
 | wasm_cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
 | wasm_code | 150 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
-| wasm_emit | 360 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
+| wasm_emit | 380 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
 | wasm_func | 320 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
 | wasm_inst | 320 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
 | wasm_loops | 170 | Loops of functions that run once, as functions of their own |
 | wasm_tests | 280 | Tests of the WebAssembly back end |
 | x64 | 480 | Intermediate form to x86-64 machine code, the same for Windows and Linux: a port of src/x64.rs |
-| x64_arith | 280 | Machine code of arithmetic: checked, integer, division, floats |
+| x64_arith | 290 | Machine code of arithmetic: checked, integer, division, floats |
 | x64_asm | 360 | Encoding of x86-64 instructions, labels and jumps |
 | x64_func | 330 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64_inst | 340 | Instructions of the intermediate form to machine code |

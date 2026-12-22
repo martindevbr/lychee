@@ -16,11 +16,39 @@ fn op_buffers(f IrFunc) []bool {
 	return buf
 }
 
-// True when the instruction may change a length or an element address that some register
-// was loaded from. Releases do not: what they free is not reachable any more.
-fn op_changes_lists(i IrInst, buf []bool) bool {
-	if i.op == IR_STORE { return i.sub != IS_OBJ && !(ir_is_reg(i.a) && buf[ir_num(i.a)]) }
-	return i.op == IR_CALL || i.op == IR_COPY || i.op == IR_FILL || i.op == IR_SYSCALL
+// True for the address of an element: it exists only where a check of the index passed.
+fn op_element(i IrInst, buf []bool) bool {
+	return ir_is_reg(i.a) && buf[ir_num(i.a)]
+}
+
+// What memory holds, by the size of the loads that read it: lengths and element addresses,
+// references, plain fields of structs, and everything else.
+const OP_LISTS = 1
+const OP_REFS = 2
+const OP_FIELDS = 4
+const OP_REST = 8
+const OP_ALL = 15
+
+fn op_class(size int) int {
+	if size == IS_LEN || size == IS_BUF { return OP_LISTS }
+	if size == IS_REF { return OP_REFS }
+	if size == IS_OBJ { return OP_FIELDS }
+	return OP_REST
+}
+
+// The classes of memory that the instruction may change. A store through an element address
+// writes an element, and the size of any other one says what it writes; raw memory may be
+// anything. Counts are of the last class. What a release frees is not reachable any more.
+fn op_changes(i IrInst, buf []bool) int {
+	op := i.op
+	if op == IR_STORE {
+		if i.sub == IS_OBJ || i.sub == IS_REF { return op_class(i.sub) | OP_REST }
+		if op_element(i, buf) { return OP_REST }
+		return OP_ALL
+	}
+	if op == IR_CALL || op == IR_COPY || op == IR_FILL || op == IR_SYSCALL { return OP_ALL }
+	if op == IR_RETAIN || op == IR_RELEASE { return OP_REST }
+	return 0
 }
 
 // The blocks that a terminator goes to, by number: the k-th, or -1.
@@ -60,12 +88,12 @@ fn op_unknow(known []IrInst, d int) {
 	op_cut(known, w)
 }
 
-// Forgets what was loaded from memory; lengths and element addresses only with `lists`.
-fn op_unload(known []IrInst, lists bool) {
+// Forgets what was loaded from memory of these classes.
+fn op_unload(known []IrInst, stale int) {
 	w := 0
 	for k in 0..len(known) {
 		e := known[k]
-		if e.op == IR_LOAD && (lists || (e.sub != IS_LEN && e.sub != IS_BUF)) { continue }
+		if e.op == IR_LOAD && op_class(e.sub) & stale != 0 { continue }
 		if w != k { known[w] = e }
 		w += 1
 	}
@@ -146,8 +174,9 @@ fn op_reuse(f IrFunc) bool {
 			// What this instruction makes stale.
 			if op == IR_CALL || op == IR_SYSCALL {
 				op_cut(known, 0)
-			} else if op == IR_STORE || op == IR_COPY || op == IR_FILL || op == IR_RELEASE || op == IR_RETAIN {
-				op_unload(known, op_changes_lists(i, buf))
+			} else {
+				stale := op_changes(i, buf)
+				if stale != 0 { op_unload(known, stale) }
 			}
 			d := i.d
 			if d >= 0 {
@@ -192,14 +221,34 @@ struct OpLoop {
 	size int
 }
 
-// Moves out of a loop what gives the same result in every turn: lengths and element
-// addresses of lists the loop does not change, and multiplications and float operations on
-// values from outside. Inner loops go first, so that a value can leave several loops.
+struct OpLoops {
+	preds [][]int
+	idom []int
+	// inner loops before outer ones
+	all []OpLoop
+}
+
+// Moves out of a loop what gives the same result in every turn: lengths, element addresses
+// and fields the loop does not change, and multiplications and float operations on values
+// from outside. Inner loops go first, so that a value can leave several loops.
 //
 // A load may run once although the loop makes no turn, so it must be one that every turn
 // makes before the loop can end elsewhere: its list then exists before the loop too.
 // Checked operations stay, since they can stop the program.
 fn op_hoist(f IrFunc) bool {
+	if l := op_loops(f) {
+		ndef := op_def_counts(f)
+		buf := op_buffers(f)
+		changed := false
+		for o in l.all {
+			if op_hoist_loop(f, o, l.preds, l.idom, ndef, buf) { changed = true }
+		}
+		return changed
+	}
+	return false
+}
+
+fn op_loops(f IrFunc) ?OpLoops {
 	n := len(f.blocks)
 	preds := op_preds(f)
 	back := false
@@ -208,7 +257,7 @@ fn op_hoist(f IrFunc) bool {
 			if p >= b { back = true }
 		}
 	}
-	if !back { return false }
+	if !back { return none }
 	idom := op_dominators(f, preds)
 	// Loops by their first block: the blocks from which it can be reached again.
 	loops := make([]OpLoop, 0)
@@ -233,13 +282,7 @@ fn op_hoist(f IrFunc) bool {
 		append(loops, OpLoop{head: h, latches: latches, inside: inside, size: size})
 	}
 	sort_by(loops, l => l.size)
-	ndef := op_def_counts(f)
-	buf := op_buffers(f)
-	changed := false
-	for l in loops {
-		if op_hoist_loop(f, l, preds, idom, ndef, buf) { changed = true }
-	}
-	return changed
+	return OpLoops{preds: preds, idom: idom, all: loops}
 }
 
 fn op_dominates_all(idom []int, b int, xs []int) bool {
@@ -258,14 +301,14 @@ fn op_hoist_loop(f IrFunc, l OpLoop, preds [][]int, idom []int, ndef []int, buf 
 	}
 	if before < 0 || op_last(f.blocks[before]).op != IR_JMP { return false }
 	written := make([]bool, f.nv)
-	lists := false
+	stale := 0
 	leaves := make([]int, 0)
 	for b, blk in f.blocks {
 		if !l.inside[b] { continue }
 		for i in blk.insts {
 			if i.d >= 0 { written[i.d] = true }
 			if i.op == IR_CALL && i.y >= 0 { written[i.y] = true }
-			if op_changes_lists(i, buf) { lists = true }
+			stale = stale | op_changes(i, buf)
 		}
 		last := op_last(blk)
 		out := last.op == IR_RET
@@ -278,7 +321,7 @@ fn op_hoist_loop(f IrFunc, l OpLoop, preds [][]int, idom []int, ndef []int, buf 
 		from := len(moved)
 		for b, blk in f.blocks {
 			if !l.inside[b] { continue }
-			always := !lists && op_dominates_all(idom, b, l.latches)
+			always := op_dominates_all(idom, b, l.latches)
 			if always {
 				for x in leaves {
 					if !op_dominates(idom, b, x) { always = false }
@@ -287,7 +330,8 @@ fn op_hoist_loop(f IrFunc, l OpLoop, preds [][]int, idom []int, ndef []int, buf 
 			k := 0
 			while k < len(blk.insts) {
 				i := blk.insts[k]
-				if op_movable(i, always) && ndef[i.d] == 1 && !op_in(written, i.a) && !op_in(written, i.b) {
+				loads := always && i.b == 0 && op_class(i.sub) & (stale | OP_REST) == 0 && !op_element(i, buf)
+				if op_movable(i, loads) && ndef[i.d] == 1 && !op_in(written, i.a) && !op_in(written, i.b) {
 					written[i.d] = false
 					append(moved, i)
 					remove(blk.insts, k)
@@ -312,7 +356,7 @@ fn op_in(set []bool, v int) bool {
 }
 
 fn op_movable(i IrInst, loads bool) bool {
-	if i.op == IR_LOAD { return loads && (i.sub == IS_LEN || i.sub == IS_BUF) }
+	if i.op == IR_LOAD { return loads }
 	if i.op == IR_BIN {
 		s := i.sub
 		return s == IB_MUL || s == IB_MULH || (s >= IB_FADD && s <= IB_FDIV)

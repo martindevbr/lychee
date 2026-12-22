@@ -115,6 +115,9 @@ pub enum BinOp {
     MulO(usize),
     /// Rotation left of the low 32 bits; the result is zero-extended.
     Rol32,
+    /// The smaller and the larger of two signed values.
+    Min,
+    Max,
     /// 1 when the condition holds, else 0.
     Set(Cc),
     FAdd,
@@ -162,8 +165,12 @@ pub enum Sz {
     /// Load only: the address of the elements of a list or of the bytes of a text. A store
     /// through it writes an element, so it leaves every length and element address alone.
     Buf,
-    /// Store only: a field of a struct, which leaves them alone too.
+    /// A field of a struct that holds no reference. A store leaves them alone too, and no
+    /// store of an element changes a field.
     Obj,
+    /// A reference in a field or an element: the row of a list of lists, the list in a
+    /// struct. Only another store of this kind changes one.
+    Ref,
 }
 
 /// A memory operand: `base + idx * scale + disp`.
@@ -498,6 +505,7 @@ fn size(sz: Sz) -> &'static str {
     match sz {
         Sz::Buf => " buf",
         Sz::Obj => " field",
+        Sz::Ref => " ref",
         Sz::B1 => "8",
         Sz::D4 => "32",
         Sz::Q8 => "",

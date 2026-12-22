@@ -9,14 +9,14 @@ b1:  ; depth 1
     if v5 Ne 0 then b2 else b3
 b2:  ; depth 1
     v3 = v5
-    v6 = load [v3]
+    v6 = load ref [v3]
     retain v6
     v7 = load len [v6]
     release? v6
     v8 = addo(0) v1, v7
     v1 = v8
     v9 = v3
-    v10 = load [v9 + 8]
+    v10 = load ref [v9 + 8]
     v2 = v10
     jmp b4
 b3:  ; depth 1
@@ -53,7 +53,7 @@ b4:
     v10 = load [v1 + 24]
     v4 = v10
     v11 = call tags(v2)
-    v12 = load [v3 + 16]
+    v12 = load ref [v3 + 16]
     retain v12
     v13 = load len [v12]
     release? v12
@@ -71,13 +71,13 @@ b7:
 
 fn retag(v0, v1) {
 b0:
-    v3 = load [v0 + 16]
+    v3 = load ref [v0 + 16]
     retain v3
     v2 = v3
     v4 = v1
     retain v4
-    v5 = load [v0 + 16]
-    store field [v0 + 16], v4
+    v5 = load ref [v0 + 16]
+    store ref [v0 + 16], v4
     release? v5
     ret v2
 b1:
@@ -117,7 +117,7 @@ b1:  ; depth 1
     v17 = load len [v16]
     trap if v3 Uge v17 (static 5, 6)
     v18 = load buf [v16 + 16]
-    v19 = load [v18 + v3*8]
+    v19 = load ref [v18 + v3*8]
     v2 = v19
     jmp b2
 b2:  ; depth 1
@@ -138,9 +138,9 @@ b0:
     v4 = load len [v0]
     trap if v1 Uge v4 (static 0, 1)
     v5 = load buf [v0 + 16]
-    v6 = load [v5 + v1*8]
+    v6 = load ref [v5 + v1*8]
     retain v6
-    v7 = load [v6]
+    v7 = load ref [v6]
     retain v7
     release? v6
     store [v3], v7
@@ -169,7 +169,7 @@ b2:
     v16 = load len [v0]
     trap if v1 Uge v16 (static 0, 4)
     v17 = load buf [v0 + 16]
-    v18 = load [v17 + v1*8]
+    v18 = load ref [v17 + v1*8]
     retain v18
     store [v14 + 16], v18
     v19 = static 3
@@ -190,12 +190,12 @@ b0:
     v2 = load len [v0]
     trap if 0 Uge v2 (static 0, 1)
     v3 = load buf [v0 + 16]
-    v4 = load [v3]
+    v4 = load ref [v3]
     retain v4
     v1 = v4
     v5 = static 2
     call __delr(v0, 0, v5)
-    v6 = load [v1]
+    v6 = load ref [v1]
     retain v6
     release? v1
     ret v6
@@ -212,7 +212,7 @@ b0:
     v3 = load len [v2]
     trap if 8 Uge v3 (static 0, 1)
     v4 = load buf [v2 + 16]
-    v5 = load [v4 + 8*8]
+    v5 = load ref [v4 + 8*8]
     v6 = call walk(v5)
     v7 = call __itoa(v6)
     v8 = static 2
@@ -242,7 +242,7 @@ b0:
     v23 = load len [v22]
     trap if 0 Uge v23 (static 0, 1)
     v24 = load buf [v22 + 16]
-    v25 = load [v24]
+    v25 = load ref [v24]
     v26 = static 3
     v27 = call retag(v25, v26)
     v28 = call __concat(v21, v27)

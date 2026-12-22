@@ -21,7 +21,7 @@ fn xe_inst(e XmEmit, i IrInst, pos int, next int) {
 	} else if op == IR_LOAD {
 		xe_mem(e, i)
 		l := xe_loc(e, i.d)
-		if i.sub == IS_Q8 && l >= RA_XMM && l < RA_STACK {
+		if (i.sub == IS_Q8 || i.sub == IS_OBJ) && l >= RA_XMM && l < RA_STACK {
 			xm_load_x(a, l - RA_XMM, e.base, e.idx, e.scale, e.disp)
 			return
 		}
