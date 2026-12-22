@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import threading
+import time
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import minitls as M  # noqa: E402
@@ -47,17 +48,33 @@ def key_pem(key):
     return "-----BEGIN EC PRIVATE KEY-----\n%s\n-----END EC PRIVATE KEY-----\n" % base64.encodebytes(der).decode().strip()
 
 
+def stopped(*_):
+    # `timeout` sends the signal twice, and the second one would end the cleaning up.
+    signal.signal(signal.SIGTERM, signal.SIG_IGN)
+    sys.exit(1)
+
+
 class Server:
     def __init__(self, tls=True, settings=""):
         # Stopped by a time limit, this program still stops its server.
         if threading.current_thread() is threading.main_thread():
-            signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
+            signal.signal(signal.SIGTERM, stopped)
         self.bin = programs()
         self.folder = tempfile.mkdtemp(prefix=".lychee-pg-", dir=os.path.expanduser("~"))
         self.data = os.path.join(self.folder, "data")
         with socket.socket() as s:
             s.bind(("127.0.0.1", 0))
             self.port = s.getsockname()[1]
+        self.starting = False
+        try:
+            self.prepare(tls, settings)
+            self.start()
+            self.fill()
+        except BaseException:
+            self.close()
+            raise
+
+    def prepare(self, tls, settings):
         self.run("initdb", "-D", self.data, "-U", "postgres", "-A", "trust", "--no-sync", "-E", "UTF8", "--locale=C.UTF-8")
         with open(os.path.join(self.data, "pg_hba.conf"), "w") as f:
             f.write(HBA)
@@ -73,12 +90,6 @@ class Server:
         self.write("data/server.pem", M.pem(M.cert(M.name("localhost"), root, key, root_key, exts)))
         self.write("data/server.key", key_pem(key))
         self.root = os.path.join(self.folder, "root.pem")
-        try:
-            self.start()
-            self.fill()
-        except BaseException:
-            self.close()
-            raise
 
     def fill(self):
         self.sql("create user app password '%s'; create user tls password '%s'; create user plain password '%s'; create user open; set password_encryption = md5; create user old password '%s';" % ((PASSWORD,) * 4))
