@@ -44,6 +44,8 @@ def check_blocks(lychee, name, text):
             if i == 0 or blocks[i - 1][1] != "lychee":
                 fail(where, "a `text` block must follow the program that prints it")
             continue
+        if lang == "layout":  # files side by side, not a program; examples/shop is the real one
+            continue
         if lang != "lychee":
             fail(where, f"unexpected block marked '{lang}'")
             continue

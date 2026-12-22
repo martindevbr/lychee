@@ -153,7 +153,7 @@ It prints:
 
 A few files: `import "store.lych"` adds its public names, without a prefix. Once names begin to need prefixes, give each part a directory and import that; it is a package:
 
-```
+```layout
 main.lych               import "stock"        stock.take(i, 2)?  stock.Item{...}  i.is_low()
 stock/item.lych         struct Item { ... }   fn is_low(i Item) bool { ... }
 stock/take.lych         fn take(i Item, n int) ! { ... }      sees Item without an import
