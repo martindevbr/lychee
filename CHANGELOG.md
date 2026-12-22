@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **The compiler is written in Lychee alone.** The one in Rust is gone; its last commit has the tag `last-rust`.
+- The https server also exchanges keys on P-256, so programs that use the TLS of Windows Server 2022 and 2025 can connect to it. The https client on Linux connects to servers that lack X25519. `ecdh` in std/crypto.
 - Programs with threads run as WebAssembly: every thread is an instance of its own in a Web Worker, with nothing shared, so a page needs no special headers. Programs without `spawn` are byte for byte what they were. The playground compiles them too and has no interpreter any more: a count of primes on many threads takes under a second instead of 83.
 - The interpreter behind `LYCHEE_INTERP=1` and `LYCHEE_INTERP=check` is written in Lychee, with the verdicts of the one in Rust and in less time (288 s instead of 397 for all suites under the check).
 - The compiler is built from the last release of itself by `tools/build.py`; CI, releases and the website no longer need Rust.
