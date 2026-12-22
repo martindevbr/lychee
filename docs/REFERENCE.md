@@ -226,15 +226,23 @@ struct RunOptions {                       every field may be left out
 	shared bool                           it uses this program's input and outputs; nothing is collected
 	timeout int                           milliseconds until it is stopped; 0 for no limit
 	keep int                              bytes of each output that are kept; 0 keeps all
+	dir str                               the directory it runs in; "" is this one
+	output str                            a file for both outputs, in place of collecting them
+	memory int                            the most bytes of memory; 0 for no limit
+	detached bool                         only for proc_start of std/proc
 }
 ```
 
 - At the time limit the program is stopped, with the programs it started when its outputs are collected (on Windows, always), and `timed_out` is true. What it had written by then is in `out` and `err`.
 - With `keep`, a longer output keeps its first three quarters of that many bytes and the last quarter, with the line `[... 1234 bytes left out ...]` between them. An endless program then costs no more memory than that, about 1 MB and what arrives at once.
+- `dir` is for the program: a relative path of the program itself or of `output` is meant from the directory of this one. `output` is made anew each time, and `out` and `err` are then empty.
+- `memory` holds on Windows for the program and all it starts together, on Linux for each process. An allocation past it fails.
 - With `shared`, Ctrl+C reaches both programs, as with a program started from a script.
 - For a list, `code` is a signed 32-bit number, minus the number of the signal when one ended the program on Linux, and the error has the reason of the system: `cannot run gti: No such file or directory (os error 2)`.
 
 `os_name()` gives `"windows"` or `"linux"`, the system the program was built for.
+
+To ask how a program is doing, what it uses, or to leave one running, see [std/proc](modules/proc.md).
 
 `start` shares this program's standard input and outputs. A started process and what it starts end when this program ends: Windows puts them in a job object, Linux in their own process group, which `exit` and `kill` end.
 
@@ -913,6 +921,9 @@ file_exists(path str) bool    delete_file(path str) !
 is_dir(path str) bool         false for a link to a directory     delete_dir(path str) !   an empty one
 full_path(path str) !str      with links and `..` resolved
 chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
+file_size(path str) !int      in bytes     file_time(path str) !int    of the last change, in ms since 1970
+replace_file(path str, data str) !     readers find the old contents or the new, never a part
+lock_file(path str, ms int) !int      for this program alone; fails when another has it for longer than ms     unlock_file(lock int)
 last_error() str              why the call that just failed did, in the system's words: "Permission denied (os error 13)"
 print_err(text str)           to standard error, as it is, without a line break
 ```

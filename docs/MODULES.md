@@ -29,6 +29,7 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/template](modules/template.md) | A small text template engine for HTML. |
 | [std/url](modules/url.md) | URLs, percent-encoding and query strings. |
 | [std/db](modules/db.md) | Embedded database in one file, with a write-ahead log. |
+| [std/proc](modules/proc.md) | Programs in the background: start, watch, limit, end with all they started. |
 | [std/js](modules/js.md) | JavaScript around a program built with --target wasm: a page, or node. |
 | [std/chip](modules/chip.md) | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3. |
 | [std/web](modules/web.md) | Websites on top of std/http, safe by default. |
