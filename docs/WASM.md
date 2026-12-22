@@ -60,10 +60,10 @@ Bytes of the module, with function names and the table for traces, against the W
 
 | Program | WebAssembly | gzip | Native |
 |---|---|---|---|
-| `docs/bench/hello.lych` | 2,042 | 1,133 | 17,408 |
-| `docs/bench/trees.lych` | 6,693 | 3,109 | 18,432 |
-| `docs/bench/words.lych` | 18,430 | 7,868 | 32,768 |
-| the compiler, checker to encoder | 1,193,080 | 297,341 | 1,225,216 |
+| `docs/bench/hello.lych` | 2,063 | 1,144 | 17,408 |
+| `docs/bench/trees.lych` | 6,612 | 3,186 | 18,432 |
+| `docs/bench/words.lych` | 18,105 | 7,798 | 32,768 |
+| the compiler of the playground, with the library as text | 1,673,332 | 502,067 | not built |
 
 Time of the whole process in ms, best of 9 runs taken in turns (2 for the interpreter) on a laptop that was not idle (Windows 11, node 24). Starting node takes 46 of them:
 
@@ -75,7 +75,7 @@ Time of the whole process in ms, best of 9 runs taken in turns (2 for the interp
 | `pipeline.lych` | 88 | 164 | 118 | 2,374 |
 | `floats.lych` | 175 | 470 | 424 | 13,215 |
 
-Less the start, that is 1.2 to 1.7 times native, and 2.4 for `floats.lych`, whose matrix product pays for the overflow check of each index; the interpreter is 27 to 78 times slower than native. The loader is 14 KB, 5 KB compressed, the same for every program.
+Less the start, that is 1.2 to 1.7 times native, and 2.4 for `floats.lych`, whose matrix product pays for the overflow check of each index; the interpreter is 27 to 78 times slower than native. The loader is 15 KB, 5 KB compressed, the same for every program.
 
 ## How the code is made
 

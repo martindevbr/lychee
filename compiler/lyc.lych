@@ -359,8 +359,8 @@ fn lyc_out_name(path str, o LycArgs) str {
 	at := len(px_dir(path))
 	name := path[at..]
 	dot := len(name) - 1
-	while dot > 1 && name[dot] != '.' { dot -= 1 }
-	if dot > 1 { name = name[..dot] }
+	while dot > 0 && name[dot] != '.' { dot -= 1 }
+	if dot > 0 { name = name[..dot] }
 	if o.wasm { name = "${name}.wasm" } else if !o.linux { name = "${name}.exe" }
 	return path[..at] + name
 }
