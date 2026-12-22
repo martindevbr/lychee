@@ -106,6 +106,7 @@ Files that are long on purpose:
 | paths | 160 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pe | 230 | Writes a Windows x86-64 executable (PE32+) directly, without a linker: a port of src/pe.rs |
 | pkg | 600 | Packages: libraries kept in git repositories |
+| playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | printer | 540 | Syntax tree back to canonical Lychee source |
 | regalloc | 490 | Register allocation by linear scan over live intervals, a port of src/regalloc.rs |
 | std_files | 40 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |

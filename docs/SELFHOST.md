@@ -49,6 +49,7 @@ python tests/tools/bootstrap.py --suite          lyc builds itself, and then run
 | `compiler/wasm.lych`, `wasm_*.lych` | 2,130 | WebAssembly modules ([BACKEND.md](BACKEND.md#webassembly)), which the Rust compiler does not make |
 | `compiler/wasm_tests.lych` | 226 | tests of those, which need node |
 | `compiler/lyc_wasm.lych` | 48 | writes a module with its loader and runs it in node |
+| `compiler/playground.lych` | 75 | the compiler of the playground, itself built as WebAssembly |
 | `compiler/std_files.lych` | 34 | the standard library inside the compiler |
 | `compiler/paths.lych` | 156 | paths, directories, the encoding of text |
 | `compiler/pkg.lych` | 595 | packages: lychee.mod, lychee.lock, the cache, `add` and `get` |

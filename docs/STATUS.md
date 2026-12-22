@@ -43,4 +43,4 @@ The full list of what is still missing, explained item by item, is in [TODO.md](
 1. Removing most reference count operations (borrowed values, moves at the last use) and reporting provable cycles at compile time.
 2. Loop optimizations and removal of bounds checks. The design of the code generator is in [BACKEND.md](BACKEND.md).
 3. Microcontrollers: RISC-V first (ESP32-C3), then Xtensa (ESP32-S3). The plan and its open questions are in [EMBEDDED.md](EMBEDDED.md).
-4. Replacing the compiler in Rust by the one in Lychee ([compiler/](../compiler)), which already builds itself and writes the same executables byte by byte. The language server, the package commands and the playground remain. See [SELFHOST.md](SELFHOST.md).
+4. Replacing the compiler in Rust by the one in Lychee ([compiler/](../compiler)), which already builds itself and writes the same executables byte by byte. The language server remains. See [SELFHOST.md](SELFHOST.md).

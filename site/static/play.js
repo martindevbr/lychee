@@ -76,7 +76,7 @@ class Output {
 
 function describe(cmd, r) {
   if (r.stopped) return ["stopped", "bad"];
-  const t = `${r.ms} ms`;
+  const t = `${r.ms} ms${r.interpreted ? " · interpreted" : ""}`;
   if (cmd === "check") return r.code === 0 ? [`no errors · ${t}`, "good"] : [`errors · ${t}`, "bad"];
   if (r.code === 0) return [`exit 0 · ${t}`, "good"];
   if (r.code === 2) return [`stopped by a runtime error, exit 2 · ${t}`, "bad"];
