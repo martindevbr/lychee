@@ -41,6 +41,21 @@ fn __chip_find_byte(p int, i int, n int, c int) int {
 	return i
 }
 
+fn __chip_find_ends(p int, n int, q int, m int, i int) int {
+	stop := n - m + 1
+	wasted := 0
+	from := i
+	while i < stop {
+		if __ldb(p + i) == __ldb(q) && __ldb(p + i + m - 1) == __ldb(q + m - 1) {
+			if __memeq(p + i, q, m) { return i }
+			wasted += m
+			if wasted > 8 * (i - from) + 256 { return __find_kmp(p, n, q, m, i + 1) }
+		}
+		i += 1
+	}
+	return -1
+}
+
 // Words of 32 bits, mixed by a multiplication each (after MurmurHash3).
 fn __chip_str_hash(k int) int {
 	n := __ld(k)

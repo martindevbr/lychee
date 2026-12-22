@@ -129,8 +129,9 @@ fn __first_byte(hit int) int {
 
 // Index of the first sub at or after start, or -1. The time is linear in the two lengths.
 // A long sub in a long text is searched from the end of the sub, which lets most of the
-// text be skipped (Horspool); when that wastes more comparisons than the text passed so
-// far, the search goes on with a method that never looks back (Knuth, Morris and Pratt).
+// text be skipped (Horspool), others by their first and last byte; when that wastes more
+// comparisons than the text passed so far, the search goes on with a method that never looks
+// back (Knuth, Morris and Pratt).
 fn find_from(s str, sub str, start int) int {
 	n := len(s)
 	m := len(sub)
@@ -143,30 +144,38 @@ fn find_from(s str, sub str, start int) int {
 }
 
 fn __find(p int, n int, q int, m int, i int) int {
-	c := __ldb(q)
 	if m == 1 {
-		i = __find_byte(p, i, n, c)
+		i = __find_byte(p, i, n, __ldb(q))
 		if i == n { return -1 }
 		return i
 	}
+	if m >= 16 && n - i >= 1024 { return __find_long(p, n, q, m, i) }
+	return __find_ends(p, n, q, m, i)
+}
+
+// The search for a sub of 2 bytes or more by its first and last byte, eight places at a time: a
+// byte of z is zero where both match. When the places that match without being right cost more
+// than the text passed so far, the method that never looks back goes on.
+fn __find_ends(p int, n int, q int, m int, i int) int {
 	stop := n - m + 1
-	last := __ldb(q + m - 1)
-	if n - i < 48 {
-		while i < stop {
-			if __ldb(p + i) == c && __ldb(p + i + m - 1) == last {
-				j := 1
-				while j < m && __ldb(p + i + j) == __ldb(q + j) { j += 1 }
-				if j == m { return i }
-			}
-			i += 1
+	first := __ldb(q) * 72340172838076673
+	last := __ldb(q + m - 1) * 72340172838076673
+	wasted := 0
+	from := i
+	while i + 8 <= stop {
+		z := (__ld(p + i) ^ first) | (__ld(p + i + m - 1) ^ last)
+		hit := ((((z & 9187201950435737471) + 9187201950435737471) | z) ^ -1) & -9187201950435737472
+		while hit != 0 {
+			at := i + __first_byte(hit)
+			if m == 2 || __memeq(p + at + 1, q + 1, m - 2) { return at }
+			hit = hit & (hit - 1)
+			wasted += m
+			if wasted > 8 * (at - from) + 256 { return __find_kmp(p, n, q, m, at + 1) }
 		}
-		return -1
+		i += 8
 	}
-	if m >= 4 { return __find_long(p, n, q, m, i) }
-	while true {
-		i = __find_byte(p, i, stop, c)
-		if i >= stop { return -1 }
-		if __ldb(p + i + m - 1) == last && (m == 2 || __ldb(p + i + 1) == __ldb(q + 1)) { return i }
+	while i < stop {
+		if __ldb(p + i) == __ldb(q) && __memeq(p + i, q, m) { return i }
 		i += 1
 	}
 	return -1
@@ -340,26 +349,42 @@ fn __is_space(c int) bool {
 }
 
 fn trim(s str) str {
+	p := __buf(__addr(s))
 	a := 0
 	b := len(s)
-	while a < b && __is_space(s[a]) { a += 1 }
-	while b > a && __is_space(s[b - 1]) { b -= 1 }
+	while a < b && __is_space(__ldb(p + a)) { a += 1 }
+	while b > a && __is_space(__ldb(p + b - 1)) { b -= 1 }
+	if b - a == len(s) { return s }
 	return s[a..b]
 }
 
 fn replace(s str, old str, new str) str {
-	if len(old) == 0 { return s }
+	m := len(old)
+	if m == 0 { return s }
+	i := find_from(s, old, 0)
+	if i < 0 { return s }
+	n := len(s)
+	p := __buf(__addr(s))
 	buf := make([]byte, 0)
+	__grow(__addr(buf), 1, n + len(new))
 	start := 0
-	while true {
-		i := find_from(s, old, start)
-		if i < 0 { break }
-		buf = push(buf, s[start..i])
-		buf = push(buf, new)
-		start = i + len(old)
+	while i >= 0 {
+		__push_bytes(buf, p + start, i - start)
+		__pushs(buf, new)
+		start = i + m
+		i = find_from(s, old, start)
 	}
-	buf = push(buf, s[start..])
+	__push_bytes(buf, p + start, n - start)
 	return __as_str(buf)
+}
+
+// Appends the n bytes at p, which are not in buf.
+fn __push_bytes(buf []byte, p int, n int) {
+	b := __addr(buf)
+	k := __ld(b)
+	if k + n > __ld(b + 8) { __grow(b, 1, (k + n) * 2) }
+	__move(__ld(b + 16) + k, p, n)
+	__st(b, k + n)
 }
 
 // A copy of s in the other case, for the 26 letters from `first` on: 'a' for upper. Eight
