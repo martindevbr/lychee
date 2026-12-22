@@ -118,7 +118,8 @@ fn px_parse_tokens(toks []PxTok, file str, recover bool) PxParsed {
 	if d := px_too_deep(toks, file, 0) { return PxParsed{file: file, unit: PxUnit{items: [], tail: []}, ids: PxIds{lines: [], cols: []}, diags: [d]} }
 	enums := make(map[str]bool)
 	for k, t in toks {
-		if t.kind == TK_KW && t.text == "enum" && k + 1 < len(toks) && toks[k + 1].kind == TK_IDENT { enums[toks[k + 1].text] = true }
+		// With `{` or `[` after the name it is not a field called `enum`.
+		if t.kind == TK_KW && t.text == "enum" && k + 2 < len(toks) && toks[k + 1].kind == TK_IDENT && toks[k + 2].kind == TK_SYM { enums[toks[k + 1].text] = true }
 	}
 	p := px_parser_new(toks, file, PxIds{lines: make([]int, 0), cols: make([]int, 0)}, enums, make(map[int]PxNote))
 	p.recover = recover
@@ -168,8 +169,8 @@ fn px_core_names() map[str]bool {
 
 // `x.f(a)` is parsed as `f(x, a)`. Once the whole file is known, each such call is
 // settled as the checker would read it:
-// - x is a plain name and some struct of the file has a function field f: a call
-//   through that field, printed `x.f(a)`;
+// - some struct of the file has a function field f: perhaps a call through that field,
+//   printed `x.f(a)`;
 // - f is a function of the file: `f(x, a)`;
 // - x is an import alias, or the last part of an import, which may be a package:
 //   `csv.parse(a)` keeps its form;
@@ -203,17 +204,12 @@ fn px_settle_methods(p PxParser, unit PxUnit) {
 	core := px_core_names()
 	for k, c in p.methods {
 		written := p.method_names[k]
-		plain := false
-		match c.args[0].k {
-			ExIdent(n) { plain = true }
-			else { }
-		}
 		alias := false
 		match c.args[0].k {
 			ExIdent(n) { alias = has(aliases, n) }
 			else { }
 		}
-		if alias || (plain && has(fields, written)) {
+		if alias || has(fields, written) {
 			// `csv.parse(x)` keeps its form, as does a call through a function field.
 			c.name = written
 			c.method = true
@@ -251,7 +247,7 @@ fn px_item(p PxParser) !PxIk {
 				break
 			}
 			lead := px_take_lead(p, len(fields) == 0)
-			f := px_ident(p)?
+			f := px_field_name(p, px_field_ahead(p))?
 			px_eat_sym(p, ":")
 			t := px_type(p)?
 			append(fields, PxMember{name: f, types: [t], lead: lead, trail: px_take_trail(p)})
@@ -327,6 +323,15 @@ fn px_item(p PxParser) !PxIk {
 		}
 	}
 	fail px_fail(p, "unexpected ${px_describe(t)} at top level", fix)
+}
+
+// At a keyword in a struct: true when it is the name of a field, with a type after it, and not
+// the start of the next item after a struct that is not closed.
+fn px_field_ahead(p PxParser) bool {
+	n := px_peek_at(p, 1)
+	m := px_peek_at(p, 2)
+	if px_at_item(p) && (n.kind == TK_STR || px_tok_is_sym(m, "(") || px_tok_is_sym(m, "{") || px_tok_is_sym(m, "[") || px_tok_is_sym(m, "=")) { return false }
+	return n.kind == TK_IDENT || px_tok_is_sym(n, ":") || px_tok_is_sym(n, "[") || px_tok_is_sym(n, "?") || (n.kind == TK_KW && n.text == "fn")
 }
 
 // Separators between struct fields, enum variants and match arms.
@@ -415,7 +420,7 @@ fn px_type(p PxParser) !PxType {
 		px_eat_sym(p, "->")
 		fallible := px_eat_sym(p, "!")
 		ret := TyVoid
-		if px_kind(p) == TK_IDENT || px_is_sym(p, "[") || px_is_sym(p, "?") || px_is_kw(p, "fn") { ret = px_type(p)? }
+		if px_kind(p) == TK_IDENT || px_is_sym(p, "[") || px_is_sym(p, "?") || (px_is_kw(p, "fn") && px_tok_is_sym(px_peek_at(p, 1), "(")) { ret = px_type(p)? }
 		return TyFn(params, ret, fallible)
 	}
 	if px_eat_sym(p, "[") {

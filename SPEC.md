@@ -138,7 +138,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 Threads share nothing; values cross between them as deep copies, so there are no data races.
 
 ```
-t := spawn(f, x)       // an int; runs f(x) on a new thread; f returns nothing; x is copied; spawn(f) for fn()
+t := spawn(f, x, y)    // an int; runs f(x, y) on a new thread; f returns nothing; the values are copied
                        // f is a named function or a literal that captures nothing
 wait(t)                // waits for it to end
 c := make(chan int)    // channel; copies of the value inside it keep the same channel
@@ -150,7 +150,7 @@ for v in c { }         // until closed and empty
 cpus()                 // processors
 ```
 
-Return results through a channel passed in `x` (put several values in a struct).
+Return results through a channel that f gets.
 
 Child processes, and an orderly end (no import needed):
 

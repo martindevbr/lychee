@@ -215,3 +215,18 @@ test "range loops written as in Go" {
 	for _, x := range [1, 2] { sum += x }
 	assert sum == 9
 }
+
+enum Reply[T] {
+	Empty
+	Got(T)
+}
+
+test "a variant with the name of its generic enum" {
+	c := make(chan Reply[int])
+	c.send(Reply.Empty)
+	send(c, Reply.Got(1))
+	assert recv(c)? == Empty && recv(c)? == Got(1)
+	xs := make([]Reply[str], 0)
+	xs.push(Reply.Empty)
+	assert xs[0] == Reply.Empty
+}

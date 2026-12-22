@@ -57,7 +57,7 @@ fn px_struct_lit(p PxParser, t PxTok, name str, targs []PxType) !PxExpr {
 			break
 		}
 		px_item_start(p, lay)
-		f := px_ident(p)?
+		f := px_field_name(p, px_tok_is_sym(px_peek_at(p, 1), ":"))?
 		if !px_eat_sym(p, ":") { fail px_fail(p, "struct fields are written `name: value`", "write `${name}{${f}: value}`") }
 		append(fields, PxFieldInit{name: f, value: px_expr(p)?})
 	}

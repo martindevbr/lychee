@@ -84,6 +84,14 @@ fn px_stmt(p PxParser) !PxStmt {
 	return PxStmt{id: px_id(p, t), k: k, lead: [], trail: ""}
 }
 
+// After `return`: true when no value follows. As in `f(x or return, y)`, a bracket or a comma
+// can end it, and in a header so does the block.
+fn px_return_ends(p PxParser) bool {
+	t := px_tok(p)
+	if t.kind == TK_NL || t.kind == TK_EOF { return true }
+	return t.kind == TK_SYM && (contains(["}", ";", ")", "]", ",", ":"], t.text) || (t.text == "{" && p.no_struct))
+}
+
 fn px_stmt_kind(p PxParser) !PxSk {
 	start := px_tok(p)
 	if px_eat_kw(p, "if") { return px_if(p)? }
@@ -95,7 +103,7 @@ fn px_stmt_kind(p PxParser) !PxSk {
 	if px_eat_kw(p, "for") { return px_for(p)? }
 	if px_eat_kw(p, "match") { return px_match(p)? }
 	if px_eat_kw(p, "return") {
-		if px_kind(p) == TK_NL || px_is_sym(p, "}") || px_is_sym(p, ";") { return StReturn(none) }
+		if px_return_ends(p) { return StReturn(none) }
 		return StReturn(px_expr(p)?)
 	}
 	if px_eat_kw(p, "fail") { return StFail(px_expr(p)?) }

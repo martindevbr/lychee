@@ -473,7 +473,7 @@ On large lists of structs, `sort_by` is several times faster than `sort` with a 
 A program can run functions on several threads at once. Threads share nothing: each one has its own memory, and a value goes from one thread to another only as a copy. Two threads can never change the same list, map or struct, so there are no data races and no locks to write.
 
 ```
-spawn(f, value) int      runs f(value) on a new thread and returns its number; value is copied
+spawn(f, a, b) int       runs f(a, b) on a new thread and returns its number; the values are copied
 spawn(f) int             the same for a function without parameters
 wait(t)                  waits until thread t has finished
 make(chan T) chan T      a channel that carries values of type T
@@ -491,10 +491,10 @@ cpus() int               number of processors the program may use
 ```
 
 - `f` must return nothing. It may be fallible: an error that leaves it is printed as `error in thread: ...` and ends only that thread. To get results back, pass a channel: `spawn(work, Job{lo: 0, hi: 100, out: results})`, then `recv(results)?`.
-- `f` takes at most one parameter. Pass several values in a struct.
+- After `f` comes one value for each of its parameters, checked as in a call of `f`. They travel as one value, as a struct of them would.
 - The copy is deep: lists, maps, structs, enums, optionals and strings inside the value are copied too. Changing the copy never changes the original. Two references to the same list inside one value arrive as two separate lists.
 - A channel is the one thing threads share. Copying a value that contains a channel copies a handle to the same channel, so `send` on one side reaches `recv` on the other.
-- Named functions and function literals that capture nothing cross threads unchanged, as `f` and inside values. A literal that captures values keeps them in the memory of its thread and cannot cross: written in the `spawn` call it is a compile error, and reached through a variable or a value it stops the program. Pass the values as the argument instead.
+- Named functions and function literals that capture nothing cross threads unchanged, as `f` and inside values. A literal that captures values keeps them in the memory of its thread and cannot cross: written in the `spawn` call it is a compile error, and reached through a variable or a value it stops the program. Pass the values as arguments instead.
 - `send` on a closed channel stops the program with a located message.
 - A channel made without a size takes any number of values, so a producer that is much faster than its consumers fills memory: give it a size, `make(chan T, 100)`. A thread that sends to its own full channel waits for ever.
 - `select` takes nothing out: call `recv` on the channel it names. The channels may carry different types. Where several threads receive from the same channel, another may be faster: use `recv(c, 0)` there, which does not wait.
@@ -628,7 +628,7 @@ fn double(n int) int { return n * 2 }
 
 apply(double, 21)                       // 42
 var op fn(int) int = double             // in a variable
-fs[0](5)   adder(3)(4)   (t.op)(1, 2)   // a call of any value that is a function
+fs[0](5)   adder(3)(4)   t.ops[0].run(1, 2)   // a call of any value that is a function
 handlers := [double, square]            // in a list
 struct Route { path str, handler fn(str) str }
 r.handler("x")                          // called through a field
@@ -781,6 +781,8 @@ test "total" {
 | `Name` | struct, names start uppercase | `Name{field: value, ...}` all fields required |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
 
+A field may be named like a keyword, as fields in the JSON of others are: `struct Rule { for str  in int }`, `Rule{for: "a", in: 1}`, `r.for`. Other names may not.
+
 Structs, enums, lists, maps and strings are references: assigning or passing them does not copy, so a function can modify the caller's struct fields and list elements.
 
 String escapes: `\n \t \r \0 \\ \" \$`. Character literals take the same escapes: `'\n'`, `'\\'`, `'\''`. Interpolation: `"x=${expr}"` accepts any value.
@@ -792,6 +794,8 @@ Arithmetic `+ - * / %`, bitwise `& | ^ << >>`, comparison `== != < <= > >=`, log
 Floats support `+ - * /` and comparisons. An int next to a float becomes a float: `x * 2`, `x + n`. `/` on ints rounds toward zero and `%` takes the sign of its left side; [Numbers](#numbers) has every rule.
 
 Indexing: `xs[i]`, `s[i]` (a byte). Assigning: `xs[i] = v`, `p.field = v`, `xs[i].field += 1`. Copies of a range: `xs[a..b]`, `s[a..]`, `s[..b]`.
+
+Operands, arguments, the fields of a struct literal and the elements of a list are evaluated from left to right, and each has its value before the next one is evaluated. A map literal evaluates all of its keys first, then all of its values. `&&`, `||` and `or` evaluate the right side only when it is needed. In `place = value`, the parts of the place come first, then the value.
 
 ## Control flow
 
@@ -858,6 +862,8 @@ v := f() or 0                  // use a default value
 v := f() catch e { return }    // e is the message (str); the block leaves (return, fail, break, continue, exit(n))
 v := f() catch e { -1 }        // or ends with a value of the same type as the call
 f() catch e { println(e) }     // when the value is not used, the block may simply finish
+v := f() or continue           // also break, return and return x: leave when there is no value
+v := f() or g() or 0           // the first that has a value
 ```
 
 `return f()` in a fallible function passes the error of `f` up without needing `?`.
@@ -873,6 +879,7 @@ A `?T` holds a `T` or `none`. Use it with:
 ```
 if v := maybe { use(v) } else { }     // v is the plain T inside the block
 v := maybe or default_value
+line := read_line() or break          // also continue, return and return x; the same for m[k]
 if maybe == none { }
 var cur ?Node = none
 ```
@@ -913,7 +920,7 @@ sort(xs, (a, b) => a.n < b.n)       stable, in place     sort_by(xs, x => x.n)  
 reverse(xs)   swap(xs, i, j)        in place
 bisect(sorted, v) int               in a sorted list, the first position whose element is not smaller than v
 exit(code int)   flush()
-spawn(f, value) int   wait(t)   send(c, value)   recv(c) !T   recv(c, ms) !T   select(a, b, ms) int   close(c)   cpus() int     threads, see above
+spawn(f, a, b) int   wait(t)   send(c, value)   recv(c) !T   recv(c, ms) !T   select(a, b, ms) int   close(c)   cpus() int     threads, see above
 ```
 
 Building long text: collect into `buf := make([]byte, 0)` with `push`, finish with `str(buf)`.

@@ -202,4 +202,37 @@ test "parameters written before they are read" {
 	assert fs[0](1000, 5, 6) == 82 && late_first(1000, 5, 6) == 82
 	assert gs[0](50, 1000, 3, 4) == 3486 && gs[0](1, 1000, 1, 1) == 3
 	assert hs[0](1000, 2000, 3000, 4000, 5) == 120
+
+struct Op {
+	name str
+	run fn(int, int) int
+	check fn(int) !int
+}
+struct Tool {
+	ops []Op
+	best map[str]Op
+}
+struct Kit {
+	tool Tool
+}
+fn make_kit() Kit {
+	add := Op{name: "add", run: (a, b) => a + b, check: x => half_of_even(x)?}
+	return Kit{tool: Tool{ops: [add], best: {"a": add}}}
+}
+
+fn half_of_even(x int) !int {
+	if x % 2 != 0 { fail "odd" }
+	return x / 2
+}
+
+test "a function in a field, at any depth" {
+	k := make_kit()
+	assert k.tool.ops[0].run(1, 2) == 3
+	assert k.tool.best["a"].run(4, 2) == 6
+	assert make_kit().tool.ops[0].run(5, 5) == 10
+	assert k.tool.ops[0].check(4)? == 2
+	assert (k.tool.ops[0].check(3) or 9) == 9
+	assert error_of(k.tool.ops[0].check(3)) == "odd"
+	ops := [make_kit().tool.ops]
+	assert ops[0][0].run(1, 1) == 2
 }
