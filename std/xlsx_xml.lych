@@ -1,0 +1,239 @@
+// Part of std/xlsx: a small reader of XML, one tag or text at a time.
+
+// It reads what spreadsheets are made of and refuses the rest: a document type, with which a
+// few bytes can stand for gigabytes, entities other than the five of XML and numbers, and more
+// than 100 elements inside each other. Names are given without their prefix.
+struct XmlReader {
+	text str
+	at int
+	// The element that was opened or closed last, and where its attributes stand; after a text,
+	// where that stands. raw is a text without entities (CDATA).
+	name str
+	from int
+	to int
+	raw bool
+	// `<x/>` was opened: it is closed next.
+	closing bool
+	// The full names of the open elements.
+	open []str
+	// The root was there.
+	some bool
+}
+
+const __XML_END = 0
+const __XML_OPEN = 1
+const __XML_CLOSE = 2
+const __XML_TEXT = 3
+
+// Moves to the next opening or closing of an element, or text inside of one.
+fn __xml_next(x XmlReader) !int {
+	s := x.text
+	if x.closing {
+		x.closing = false
+		remove(x.open, len(x.open) - 1)
+		return __XML_CLOSE
+	}
+	while x.at < len(s) {
+		start := x.at
+		if s[start] != '<' {
+			end := find_from(s, "<", start)
+			if end < 0 { end = len(s) }
+			x.at = end
+			if len(x.open) == 0 {
+				rest := trim(s[start..end])
+				if rest != "" && rest != "\xEF\xBB\xBF" { fail __xml_bad("text outside of the elements", start) }
+				continue
+			}
+			x.from = start
+			x.to = end
+			x.raw = false
+			return __XML_TEXT
+		}
+		if __xml_has(s, start, "<?") {
+			x.at = __xml_past(s, "?>", start)?
+		} else if __xml_has(s, start, "<!--") {
+			x.at = __xml_past(s, "-->", start + 4)?
+		} else if __xml_has(s, start, "<![CDATA[") && len(x.open) > 0 {
+			x.at = __xml_past(s, "]]>", start + 9)?
+			x.from = start + 9
+			x.to = x.at - 3
+			x.raw = true
+			return __XML_TEXT
+		} else if __xml_has(s, start, "<!") {
+			fail __xml_bad("a document type is refused", start)
+		} else if __xml_has(s, start, "</") {
+			end := __xml_past(s, ">", start)?
+			full := trim(s[start + 2..end - 1])
+			if len(x.open) == 0 || x.open[len(x.open) - 1] != full { fail __xml_bad("</${full[..min(len(full), 40)]}> closes nothing", start) }
+			remove(x.open, len(x.open) - 1)
+			x.name = __xml_local(full)
+			x.at = end
+			return __XML_CLOSE
+		} else {
+			return __xml_opened(x)
+		}
+	}
+	if len(x.open) > 0 || !x.some { fail __xml_bad("it ends too early", len(s)) }
+	return __XML_END
+}
+
+fn __xml_opened(x XmlReader) !int {
+	s := x.text
+	start := x.at
+	i := start + 1
+	while i < len(s) && !is_space(s[i]) && s[i] != '>' && s[i] != '/' && s[i] != '<' { i += 1 }
+	full := s[start + 1..i]
+	if full == "" || (x.some && len(x.open) == 0) { fail __xml_bad("an element is not expected here", start) }
+	x.from = i
+	quote := 0
+	while i < len(s) && (quote != 0 || s[i] != '>') {
+		c := int(s[i])
+		if c == quote {
+			quote = 0
+		} else if quote == 0 && (c == '"' || c == '\'') {
+			quote = c
+		} else if c == '<' {
+			fail __xml_bad("a < inside of an element", i)
+		}
+		i += 1
+	}
+	if i >= len(s) { fail __xml_bad("it ends inside of an element", start) }
+	if len(x.open) >= 100 { fail __xml_bad("more than 100 elements inside each other", start) }
+	x.at = i + 1
+	x.to = i
+	if s[i - 1] == '/' {
+		x.closing = true
+		x.to = i - 1
+	}
+	append(x.open, full)
+	x.name = __xml_local(full)
+	x.some = true
+	return __XML_OPEN
+}
+
+// An attribute of the element that was opened last, or "". id finds r:id too.
+fn __xml_attr(x XmlReader, name str) !str {
+	s := x.text
+	i := x.from
+	while true {
+		while i < x.to && is_space(s[i]) { i += 1 }
+		if i >= x.to { return "" }
+		start := i
+		while i < x.to && s[i] != '=' && !is_space(s[i]) { i += 1 }
+		full := s[start..i]
+		while i < x.to && is_space(s[i]) { i += 1 }
+		if i >= x.to || s[i] != '=' { fail __xml_bad("an attribute without a value", start) }
+		i += 1
+		while i < x.to && is_space(s[i]) { i += 1 }
+		if i >= x.to || (s[i] != '"' && s[i] != '\'') { fail __xml_bad("an attribute without quotes", start) }
+		end := i + 1
+		while end < x.to && s[end] != s[i] { end += 1 }
+		if end >= x.to { fail __xml_bad("an attribute without its end", start) }
+		if __xml_local(full) == name && !starts_with(full, "xmlns") { return __xml_plain(s, i + 1, end) }
+		i = end + 1
+	}
+	return ""
+}
+
+// The text that was read last.
+fn __xml_text(x XmlReader) !str {
+	if x.raw { return x.text[x.from..x.to] }
+	return __xml_plain(x.text, x.from, x.to)
+}
+
+// A piece with its entities replaced, and line ends as XML has them.
+fn __xml_plain(s str, from int, to int) !str {
+	i := from
+	while i < to && s[i] != '&' && s[i] != 13 { i += 1 }
+	if i == to { return s[from..to] }
+	out := make([]byte, 0)
+	push(out, s[from..i])
+	while i < to {
+		c := s[i]
+		if c == 13 {
+			if i + 1 >= to || s[i + 1] != 10 { append(out, 10) }
+			i += 1
+			continue
+		}
+		if c != '&' {
+			append(out, c)
+			i += 1
+			continue
+		}
+		end := i + 1
+		while end < to && end < i + 12 && s[end] != ';' { end += 1 }
+		if end >= to || s[end] != ';' { fail __xml_bad("a & without its end", i) }
+		code := __xml_code(s[i + 1..end])
+		if code < 0 { fail __xml_bad("an unknown entity", i) }
+		__json_utf8(out, code)
+		i = end + 1
+	}
+	return str(out)
+}
+
+// The letter of amp, #65 or #x41, or -1.
+fn __xml_code(word str) int {
+	if word == "amp" { return '&' }
+	if word == "lt" { return '<' }
+	if word == "gt" { return '>' }
+	if word == "quot" { return '"' }
+	if word == "apos" { return '\'' }
+	if len(word) < 2 || word[0] != '#' { return -1 }
+	base := 10
+	at := 1
+	if word[1] == 'x' {
+		base = 16
+		at = 2
+	}
+	if at == len(word) { return -1 }
+	v := 0
+	for c in word[at..] {
+		d := __json_hex(c)
+		if d < 0 || d >= base { return -1 }
+		v = v * base + d
+		if v > 0x10FFFF { return -1 }
+	}
+	if v == 0 || (v >= 0xD800 && v < 0xE000) { return -1 }
+	return v
+}
+
+fn __xml_local(full str) str {
+	i := find(full, ":")
+	if i < 0 { return full }
+	return full[i + 1..]
+}
+
+fn __xml_has(s str, at int, what str) bool {
+	if at + len(what) > len(s) { return false }
+	for i, c in what {
+		if s[at + i] != c { return false }
+	}
+	return true
+}
+
+fn __xml_past(s str, what str, from int) !int {
+	i := find_from(s, what, min(from, len(s)))
+	if i < 0 { fail __xml_bad("no ${what} follows", from) }
+	return i + len(what)
+}
+
+fn __xml_bad(what str, at int) str {
+	return "damaged XML at byte ${at}: ${what}"
+}
+
+// Adds a text as it stands inside of an element or attribute.
+fn __xml_put(out []byte, s str) {
+	for c in s {
+		if c == '&' {
+			push(out, "&amp;")
+		} else if c == '<' {
+			push(out, "&lt;")
+		} else if c == '>' {
+			push(out, "&gt;")
+		} else if c == '"' {
+			push(out, "&quot;")
+		} else {
+			append(out, c)
+		}
+	}
+}

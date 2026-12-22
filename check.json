@@ -58,7 +58,7 @@
  ],
  "copies": {
   "tests/tools/interpreter.sh": "ec64caf824c5ba291445d9ad8821f020d9e0d07fc8bd44b25d260bb86c9b913f",
-  ".github/workflows/ci.yml": "32e88dc5dcfe3d684cd656a9bad416f3bac70b396d0e0e7bcac2440bf3ef6e76"
+  ".github/workflows/ci.yml": "c8fca84472d68fa6cbfe30620a3f146ff802eedfae5eeeb66863b5bc84eda418"
  },
  "steps": [
   {"name": "suite:{name}", "each": ["tests/*.lych", "compiler/tests.lych", "compiler/*_tests.lych"], "secs": 300, "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{lychee}", "test", "{file}"]},
@@ -113,7 +113,10 @@
   {"name": "tls_rules", "on": ["linux"], "cmd": ["{python}", "tests/tools/tls_rules.py", "{lychee}"]},
   {"name": "stub_bounds", "secs": 300, "on": ["linux"], "cmd": ["{python}", "tests/tools/stub_bounds.py"]},
   {"name": "check_skill", "on": ["linux"], "cmd": ["{python}", "tests/tools/check_skill.py", "{lychee}"]},
+  {"name": "check_docs", "on": ["linux"], "cmd": ["{python}", "tests/tools/check_docs.py", "{lychee}"]},
   {"name": "fuzz_check-more", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_check.py", "--seed", "12", "--files", "1500"]},
+  {"name": "example:totals", "must": ["passed, 0 failed"], "cmd": ["{lychee}", "test", "examples/totals.lych"]},
+  {"name": "diff_xlsx", "on": ["linux"], "must": [" 0 files differ"], "cmd": ["{python}", "tests/tools/diff_xlsx.py", "{lychee}"]},
   {"name": "diff_compress", "on": ["linux"], "cmd": ["{python}", "tests/tools/diff_compress.py"]},
   {"name": "diff_zip", "on": ["linux"], "cmd": ["{python}", "tests/tools/diff_zip.py"]},
   {"name": "fuzz_loops", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_loops.py", "--seed", "12", "--cases", "200"]},

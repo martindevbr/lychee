@@ -15,8 +15,9 @@ extern "kernel32.dll" "FindClose" fn __find_close(h int) int
 // Opens a file and returns its handle, or -1. Mode 0 reads, 1 creates or truncates
 // for writing, 2 writes at the end and creates the file when missing.
 fn __os_open(path str, mode int) int {
-	if mode == 0 { return __create_file(path, 0x80000000, 3, 0, 3, 128, 0) }
-	// Others may have the file open, as on Linux.
+	// Others may have the file open, as on Linux, and who reads it does not keep another from
+	// putting a new one in its place.
+	if mode == 0 { return __create_file(path, 0x80000000, 7, 0, 3, 128, 0) }
 	if mode == 1 { return __create_file(path, 0x40000000, 3, 0, 2, 128, 0) }
 	// FILE_APPEND_DATA | SYNCHRONIZE: every write goes to the end, wherever that is by then.
 	return __create_file(path, 0x100004, 3, 0, 4, 128, 0)
@@ -35,6 +36,19 @@ fn __os_mtime(h int) int {
 	t := make([]int, 1)
 	if __file_time(h, 0, 0, t) == 0 { return 0 }
 	return (t[0] - 116444736000000000) / 10000000
+}
+
+// The size in bytes and the time of the last change, in milliseconds since 1970, of a file or
+// directory; [] when there is none.
+fn __os_file_info(path str) []int {
+	// FILE_READ_ATTRIBUTES; FILE_FLAG_BACKUP_SEMANTICS opens directories too.
+	h := __create_file(path, 128, 7, 0, 3, 33554432, 0)
+	if h == -1 { return [] }
+	t := [0]
+	__file_time(h, 0, 0, t)
+	out := [__os_size(h), (t[0] - 116444736000000000) / 10000]
+	__close_handle(h)
+	return out
 }
 
 // Makes a file private to its owner. On Windows a new file takes the permissions of its
@@ -61,7 +75,7 @@ fn __os_close(h int) {
 
 // True when path is a file that can be opened for reading.
 fn __os_exists(path str) bool {
-	h := __create_file(path, 0x80000000, 3, 0, 3, 128, 0)
+	h := __create_file(path, 0x80000000, 7, 0, 3, 128, 0)
 	if h == -1 { return false }
 	__close_handle(h)
 	return true
@@ -183,6 +197,27 @@ fn __os_open_excl(path str) int {
 	return h
 }
 
+// Opens a file, creating it when missing, and locks it for this program: its handle, -1 when
+// it cannot be opened, -2 when somebody else has the lock.
+fn __os_file_lock(path str) int {
+	h := __create_file(path, 0xC0000000, 3, 0, 4, 128, 0)
+	if h == -1 { return -1 }
+	if __lock_file(h, 3, 0, 1, 0, __overlapped(4611686018427387904)) != 0 { return h }
+	why := __last_err()
+	__close_handle(h)
+	__set_last_err(why)
+	// ERROR_LOCK_VIOLATION, ERROR_IO_PENDING
+	if why == 33 || why == 997 { return -2 }
+	return -1
+}
+
+fn __os_file_unlock(h int) {
+	__close_handle(h)
+}
+
+// A new file has the permissions of its directory.
+fn __os_same_mode(from str, to str) { }
+
 // Reads up to n bytes at offset off. Returns the count, less at the end of the file.
 fn __os_pread(h int, p int, n int, off int) int {
 	done := 0
@@ -280,6 +315,14 @@ fn __os_memory() int {
 	s[0] = 64
 	if __memory_status(s) == 0 { return 0 }
 	return s[1]
+}
+
+// The memory of the machine and what programs can still get of it, in bytes.
+fn __os_memory_now() []int {
+	s := make([]int, 8)
+	s[0] = 64
+	if __memory_status(s) == 0 { return [0, 0] }
+	return [s[1], s[2]]
 }
 
 // ---- time zones, used by std/time ----

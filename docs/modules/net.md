@@ -42,7 +42,7 @@ udp_close(u Udp)
 
 put_u16(out []byte, v int)   put_u32   put_u64   adds a number, highest byte first
 get_u16[T](data T, at int) int   get_u32   get_u64      of a str or a []byte
-put_u16_le ... get_u64_le                        lowest byte first
+put_u16_le  put_u32_le  put_u64_le  get_u16_le  get_u32_le  get_u64_le     lowest byte first
 sign_extend(v int, bits int) int                      sign_extend(get_u32(s, 0), 32) reads an i32
 ```
 

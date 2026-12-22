@@ -231,7 +231,7 @@ Run `lychee run main.lych` and open http://localhost:8080. The milk and the brea
 
 `web_serve` runs `handle` for one request after the other on this thread, which is why it can use the database directly. It returns when you press Ctrl+C, and the last line closes the database.
 
-`web_setup` made a file `web.key`. It signs the session cookies of the next step. Do not put it in version control.
+`web_setup` made a file `web.key`. It encrypts the session cookies of the next step. Do not put it in version control.
 
 ## 5. Who is it?
 
@@ -602,7 +602,7 @@ $ lychee build main.lych -o list.exe
 
 `list.exe` is the whole program. It needs no Lychee and no other file on the machine where it runs, only `public` next to it, and it makes `list.db`, `web.key` and `photos` in the directory where it is started. `lychee build --target linux main.lych -o list` makes the same program for a Linux server.
 
-The server speaks HTTP. For a real address, put a program that does HTTPS in front of it, such as Caddy or nginx, and set `app.web.https = true`, so that the cookies are only sent over it.
+The server speaks HTTP. For a real address, `http_tls_auto` before `web_serve` gets a certificate from Let's Encrypt and serves HTTPS ([Certificates by themselves](REFERENCE.md#certificates-by-themselves)). That code is young and has not been audited. The other way is a program such as Caddy or nginx in front; then set `app.web.https = true`, so that the cookies are only sent over HTTPS.
 
 From here:
 

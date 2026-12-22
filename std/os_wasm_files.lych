@@ -181,6 +181,23 @@ fn __os_mtime(h int) int {
 	return __ld(v + 48) / 1000000000
 }
 
+// The size in bytes and the time of the last change, in milliseconds since 1970, of a file or
+// directory; [] when there is none.
+fn __os_file_info(path str) []int {
+	fd := __wasm_open(path, 0, __WASM_READ, 0)
+	if fd < 0 { return [] }
+	v := __scratch()
+	r := __wasi_filestat(fd, v)
+	out := [__ld(v + 32), __ld(v + 48) / 1000000]
+	__os_close(fd)
+	if r != 0 { return [] }
+	return out
+}
+
+fn __os_file_lock(path str) int { return -1 }
+fn __os_file_unlock(h int) { }
+fn __os_same_mode(from str, to str) { }
+
 // WASI has no permissions of files.
 fn __os_private(path str) { }
 

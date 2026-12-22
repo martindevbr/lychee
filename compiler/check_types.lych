@@ -348,7 +348,20 @@ fn ck_deferrable(c PxCk, u PxU) bool {
 		}
 		UTry(x) { return ck_deferrable(c, x) }
 		UCatch(x, n, b) { return ck_deferrable(c, x) }
+		// `Maybe.Nothing` is `Nothing`.
+		UField(o, n) {
+			match o.k {
+				UIdent(en) { return ck_var_type(c, en) < 0 && has(c.genums, ck_resolve(c, en)) && ck_deferrable(c, PxU{k: UIdent(n), pos: u.pos}) }
+				else { return false }
+			}
+		}
 		UCall(n, args) {
+			// A variant such as `Ok(1)` of `enum Result[T, E]`, whose values do not tell E.
+			vn := ck_resolve(c, n)
+			if ck_var_type(c, n) < 0 && has(c.variants, vn) && has(c.genums, c.variants[vn].en) {
+				v := c.variants[vn]
+				return any(c.genums[v.en].tparams, t => !any(v.tys, ty => ck_mentions(c.tt, ty, t)))
+			}
 			// A generic function whose result has a type parameter that no parameter has.
 			g := ck_resolve(c, n)
 			if ck_var_type(c, n) >= 0 || !has(c.gfuncs, g) { return false }
@@ -426,6 +439,12 @@ fn ck_expect_arg(c PxCk, name str, args []PxTE, i int) int {
 		e := tt.a[args[0].ty]
 		if name == "append" || name == "push" { return e }
 		if name == "sort" { return tt_fn(tt, [e, e], TY_BOOL, false) }
+	}
+	if i > 0 && len(args) > 0 && (name == "send" || name == "spawn") && !has(c.sigs, ck_resolve(c, name)) {
+		t := args[0].ty
+		if name == "send" && i == 1 && tt_is_chan(tt, t) { return tt.a[t] }
+		if name == "spawn" && tt_is_fn(tt, t) && i <= len(tt.params[t]) { return tt.params[t][i - 1] }
+		return -1
 	}
 	if has(c.variants, name) {
 		v := c.variants[name]

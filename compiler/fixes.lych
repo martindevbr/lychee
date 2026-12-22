@@ -54,9 +54,27 @@ fn fx_lex(src str, file str, diags []PxDiag) []PxTok {
 	return [PxTok{kind: TK_EOF, line: 1, col: 1, end_line: 1}]
 }
 
+// Makes names of the keywords that name a field, in a struct literal and at the start of a line
+// or after a comma in a struct, as the parser reads them; the lexer knows those after a dot.
+fn fx_field_names(toks []PxTok) {
+	inside := false
+	for k, t in toks {
+		if k + 1 >= len(toks) { return }
+		if t.kind == TK_SYM && t.text == "}" { inside = false }
+		if t.kind != TK_KW { continue }
+		if t.text == "struct" && t.col == 1 {
+			inside = true
+			continue
+		}
+		starts := k > 0 && (toks[k - 1].kind == TK_NL || fx_is(toks[k - 1], "{") || fx_is(toks[k - 1], ","))
+		if fx_is(toks[k + 1], ":") || (inside && starts && t.col > 1) { t.kind = TK_IDENT }
+	}
+}
+
 fn fx_file(src str) FxFile {
 	out := make([]PxTok, 0)
 	fx_flatten(fx_lex(src, "", []), false, out)
+	fx_field_names(out)
 	return FxFile{lines: split(src, "\n"), toks: out}
 }
 

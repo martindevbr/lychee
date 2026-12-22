@@ -97,6 +97,7 @@ fn lw_walk_expr[C](c C, e PxTE, on_s fn(C, PxTS), on_e fn(C, PxTE)) {
 			lw_walk_expr(c, x, on_s, on_e)
 			lw_walk(c, body, on_s, on_e)
 		}
+		TeLeave(s) { lw_walk(c, [s], on_s, on_e) }
 		else { }
 	}
 }
@@ -107,6 +108,34 @@ fn lw_local(e PxTE) int {
 		TeLocal(s) { return s }
 		else { return -1 }
 	}
+}
+
+struct LwAssigns {
+	slot int
+	found bool
+}
+
+fn lw_assigns_stmt(w LwAssigns, s PxTS) {
+	match s.k {
+		TsAssign(t, _) {
+			if lw_local(t) == w.slot { w.found = true }
+		}
+		else { }
+	}
+}
+
+// True when the body assigns to the local.
+fn lw_assigns(body []PxTS, slot int) bool {
+	w := LwAssigns{slot: slot}
+	lw_walk(w, body, lw_assigns_stmt, (c, e) => { })
+	return w.found
+}
+
+// True when the block of a `catch` in one of these expressions assigns to the local.
+fn lw_changes(xs []PxTE, slot int) bool {
+	w := LwAssigns{slot: slot}
+	lw_walk_list(w, xs, lw_assigns_stmt, (c, e) => { })
+	return w.found
 }
 
 // ---- the program as a whole ----

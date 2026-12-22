@@ -87,7 +87,7 @@ A slow client holds up only itself. From its own thread `ws_send` waits for it w
 
 ## Limits
 
-One thread per connection. 1,000 open connections took 28 MB of memory on Windows (208 MB reserved) and 17 MB on Linux, and 3 to 6% of one core while idle; they count among the open connections of the server, which `http_max_conns` limits. No compression (`permessage-deflate`) and no HTTP/2. A connection that `ws_connect` opened stays open until `ws_close`. For a subprotocol, set it on the answer: `r := ws_accept(...)`, `r.headers["Sec-WebSocket-Protocol"] = "x"`.
+One thread per connection. 1,000 open connections took 28 MB of memory on Windows (208 MB reserved) and 17 MB on Linux, and 3 to 6% of one core while idle; they count among the open connections of the server, which `http_max_conns` limits. No compression (`permessage-deflate`) and no HTTP/2. A connection that `ws_connect` opened stays open until `ws_close`. Servers speak `wss://` after `http_tls`, or get it from a proxy that passes `ws://` on. For a subprotocol, set it on the answer: `r := ws_accept(...)`, `r.headers["Sec-WebSocket-Protocol"] = "x"`.
 
 ## Tests
 

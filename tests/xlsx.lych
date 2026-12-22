@@ -1,0 +1,160 @@
+// std/xlsx. tests/tools/diff_xlsx.py compares it with openpyxl and XlsxWriter in both directions;
+// xlsx_files/openpyxl.xlsx is a file by the first. Run with: lychee test tests/xlsx.lych
+import "std/xlsx"
+import "std/zip"
+
+struct Item {
+	name str
+	unit_price float
+	qty int
+	since ?str
+	sold bool
+	note ?str
+}
+
+// A workbook with one sheet, by hand: the rows as XML, and other parts.
+fn made(rows str, more map[str]str) !str {
+	files := {
+		"xl/workbook.xml": "<workbook xmlns:r=\"r\"><sheets><sheet name=\"One\" sheetId=\"1\" r:id=\"a\"/></sheets></workbook>",
+		"xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"a\" Type=\"x/worksheet\" Target=\"s.xml\"/><Relationship Id=\"b\" Type=\"x/sharedStrings\" Target=\"/xl/t.xml\"/><Relationship Id=\"c\" Type=\"x/styles\" Target=\"./x/../styles.xml\"/></Relationships>",
+		"xl/s.xml": "<?xml version=\"1.0\"?><!-- by hand --><worksheet><sheetData>${rows}</sheetData></worksheet>",
+		"xl/t.xml": "<sst><si><t>plain</t></si><si><r><t>two </t></r><r><rPr><b/></rPr><t xml:space=\"preserve\">looks</t></r><rPh sb=\"0\" eb=\"1\"><t>aloud</t></rPh></si><si/></sst>",
+		"xl/styles.xml": "<styleSheet><numFmts><numFmt numFmtId=\"164\" formatCode=\"d&quot;h&quot;/m/yy\"/><numFmt numFmtId=\"165\" formatCode=\"[Red]0.0&quot;days&quot;\"/></numFmts><cellStyleXfs><xf numFmtId=\"14\"/></cellStyleXfs><cellXfs><xf numFmtId=\"0\"/><xf numFmtId=\"164\"/><xf numFmtId=\"165\"/><xf numFmtId=\"22\"/><xf numFmtId=\"20\"/><xf numFmtId=\"46\"/></cellXfs></styleSheet>",
+	}
+	for name, text in more { files[name] = text }
+	return zip_files(files)
+}
+
+fn cells(rows str) ![][]str {
+	return xlsx_parse(made(rows, make(map[str]str))?)?[0].rows
+}
+
+fn refused(rows str, why str) bool {
+	e := error_of(cells(rows)) or "nothing"
+	if !contains(e, why) { println(e) }
+	return contains(e, why)
+}
+
+test "a file by another program" {
+	sheets := xlsx_parse(embed("xlsx_files/openpyxl.xlsx"))?
+	assert map(sheets, s => s.name) == ["Stock & more", "Empty"]
+	assert sheets[1].rows == []
+	assert sheets[0].rows[1] == ["Bolt <M4>", "0.3", "12", "2026-12-22", "true", "0.5", "", ""]
+	assert sheets[0].rows[2] == ["two looks", "1.0e21", "-3", "2026-01-05 14:30:00", "false", "", "", ""]
+	assert sheets[0].rows[4][7] == "far"
+	items := xlsx_rows[Item](Sheet{name: "x", rows: sheets[0].rows[..3]})?
+	assert items[0] == Item{name: "Bolt <M4>", unit_price: 0.3, qty: 12, since: "2026-12-22", sold: true}
+	assert items[1].qty == -3 && items[1].since == "2026-01-05 14:30:00"
+}
+
+test "types of cells" {
+	assert cells("<row r=\"2\"><c r=\"B2\" t=\"s\"><v>0</v></c><c t=\"s\"><v>1</v></c><c t=\"s\"><v>2</v></c><c r=\"F2\"><v>1E3</v></c></row>")? == [["", "", "", "", "", ""], ["", "plain", "two looks", "", "", "1000"]]
+	assert cells("<row><c t=\"b\"><v>1</v></c><c t=\"b\"><v>0</v></c><c t=\"e\"><v>#N/A</v></c><c t=\"str\"><f>A1&amp;\"x\"</f><v>a &lt; b</v></c><c t=\"d\"><v>2026-12-22T14:30:00Z</v></c><c t=\"inlineStr\"><is><t>in</t></is></c></row>")? == [["true", "false", "#N/A", "a < b", "2026-12-22 14:30:00", "in"]]
+	assert cells("<row><c><v>0.10000000000000001</v></c><c><v>-5</v></c><c><v>12345678901234567</v></c><c><v>-0</v></c><c><v>1.5</v></c><c><v> 7 </v></c></row>")? == [["0.1", "-5", "12345678901234567", "0", "1.5", "7"]]
+	// Prefixes, CDATA, letters by number, and the escape of spreadsheets.
+	assert cells("<x:row><x:c t=\"inlineStr\"><x:is><x:t><![CDATA[<a>]]>&#65;&#x42;_x000D__x005F_x0041_</x:t></x:is></x:c></x:row>")? == [["<a>AB\r_x0041_"]]
+	// Cells that only have a look are nothing, wherever they are.
+	assert cells("<row><c><v>1</v></c><c r=\"XFD1\" s=\"2\"/></row><row r=\"1048576\"><c s=\"1\"/></row>")? == [["1"]]
+}
+
+test "dates by their format" {
+	day := fn(style int, v str) !str { return cells("<row><c s=\"${style}\"><v>${v}</v></c></row>")?[0][0] }
+	assert day(1, "46378")? == "2026-12-22"
+	assert day(1, "46378.5")? == "2026-12-22 12:00:00"
+	assert day(2, "46378")? == "46378"
+	assert day(3, "46378")? == "2026-12-22 00:00:00"
+	assert day(4, "0.604166666666667")? == "14:30:00"
+	assert day(5, "1.5")? == "36:00:00"
+	assert day(1, "1")? == "1900-01-01" && day(1, "61")? == "1900-03-01" && day(1, "2958465")? == "9999-12-31"
+	assert day(1, "0")? == "0" && day(1, "-1")? == "-1" && day(1, "2958466")? == "2958466" && day(99, "46378")? == "46378"
+	mac := {"xl/workbook.xml": "<workbook><workbookPr date1904=\"1\"/><sheets><sheet name=\"One\" id=\"a\"/></sheets></workbook>"}
+	assert xlsx_parse(made("<row><c s=\"1\"><v>0</v></c></row>", mac)?)?[0].rows == [["1904-01-01"]]
+}
+
+test "damaged and hostile files" {
+	assert contains(error_of(xlsx_parse("name,qty\n")) or "", "xlsx: ")
+	assert contains(error_of(xlsx_parse("\xD0\xCF\x11\xE0rest")) or "", ".xls file")
+	assert contains(error_of(xlsx_parse(zip_files({"a": "b"})?)) or "", "xl/workbook.xml")
+	assert refused("<row><c t=\"s\"><v>3</v></c></row>", "a text that is not there")
+	assert refused("<row><c t=\"s\"><v>-1</v></c></row>", "a text that is not there")
+	assert refused("<row r=\"1048577\"/>", "no sheet has")
+	assert refused("<row r=\"0\"/>", "no sheet has")
+	assert refused("<row><c r=\"XFE1\"><v>1</v></c></row>", "no sheet has")
+	assert refused("<row><c r=\"1\"><v>1</v></c></row>", "no sheet has")
+	assert refused("<c><v>1</v></c>", "no sheet has")
+	assert refused("<row><c><v>1</c></row>", "closes nothing")
+	assert refused("<row><c><v>&lol;</v></c></row>", "unknown entity")
+	assert refused("<row><c><v>&#0;&#xD800;</v></c></row>", "unknown entity")
+	assert refused("<row><c><v>1 & 2</v></c></row>", "without its end")
+	assert refused("<row r=1/>", "without quotes")
+	assert refused("<row r/>", "without a value")
+	assert refused("<row r=\"1", "a < inside")
+	assert refused("<!-- ", "no --> follows")
+	assert refused("<![CDATA[ ", "no ]]> follows")
+	assert refused("</sheetData></worksheet><worksheet><sheetData>", "not expected here")
+	assert refused("<row><c><v>\xFF</v></c></row>", "not UTF-8")
+	assert refused(repeat("<a>", 200), "inside each other")
+	// "Billion laughs": ten entities that each stand for ten of the one before.
+	assert contains(error_of(xlsx_parse(made("", {"xl/s.xml": "<!DOCTYPE x [<!ENTITY a \"aaaaaaaaaa\">]><worksheet/>"})?)) or "", "document type is refused")
+	// One cell in the last corner, and then one in each of many sheets.
+	assert refused(join(map(make([]int, 3000), x => "<row><c r=\"XFD1\"><v>1</v></c></row>"), ""), "too many cells")
+	// Every sheet is the same large part.
+	many := {
+		"xl/workbook.xml": "<workbook><sheets>${repeat("<sheet name=\"n\" id=\"a\"/>", 1000)}</sheets></workbook>",
+	}
+	assert contains(error_of(xlsx_parse(made("", many)?)) or "", "needs it twice")
+	// A text cut into many pieces, which would be copied again and again.
+	assert refused("<row><c><v>${repeat("0123456789<!---->", 50000)}</v></c></row>", "in pieces")
+}
+
+test "rows as structs" {
+	head := ["Name", "Unit Price", "other", "QTY", "sold"]
+	s := Sheet{name: "S", rows: [["", ""], head, ["a", "1.5", "x", "2", "TRUE"], ["", "", "", "", ""], ["007", "", "x", "", ""]]}
+	assert xlsx_rows[Item](s)? == [Item{name: "a", unit_price: 1.5, qty: 2, sold: true}, Item{name: "007"}]
+	append(s.rows, ["b", "1,5", "", "1", ""])
+	assert error_of(xlsx_rows[Item](s)) == "xlsx: S, row 6: field \"unit_price\": expected float, found \"1,5\""
+	assert error_of(xlsx_rows[Item](Sheet{name: "S", rows: [["name", "qty", "sold"]]})) == "xlsx: S has no column unit_price, only name, qty, sold"
+	assert xlsx_rows[Item](Sheet{name: "S"})? == []
+	// A row that is shorter, as lists made by a program can be.
+	assert xlsx_rows[Item](Sheet{name: "S", rows: [["name", "unit_price", "qty", "sold"], ["a"]]})? == [Item{name: "a"}]
+}
+
+test "written and read again" {
+	items := [Item{name: "007", unit_price: 0.1, qty: 3, since: "2026-12-22", note: "=1+1 & <b>\n\x01_x0041_ ünï 🍒"}, Item{name: "", unit_price: 1e21, qty: -4, sold: true}]
+	sheet := xlsx_sheet("Items & more", items)
+	assert sheet.rows[0] == ["name", "unit_price", "qty", "since", "sold", "note"]
+	assert sheet.formats == ["text", "", "", "text", "", "text"]
+	sheets := xlsx_parse(xlsx_text([sheet, xlsx_sheet("", make([]Item, 0))])?)?
+	assert map(sheets, s => s.name) == ["Items & more", "Sheet2"]
+	assert sheets[0].rows == sheet.rows
+	assert sheets[1].rows == sheet.rows[..1]
+	assert xlsx_rows[Item](sheets[0])? == items
+	assert xlsx_sheet("m", [{"a": "1"}, {"b": "2"}]).rows == [["a", "b"], ["1", ""], ["", "2"]]
+	rows := [["true", "2026-12-22"], ["12.50", "2026-12-22 14:30"], ["true", "2026-02-30"], ["0012", "10:30"], ["", "", "x"], ["1234567890123456", "1.10.2"]]
+	assert xlsx_parse(xlsx_text([Sheet{rows: rows}])?)?[0].rows == [["true", "2026-12-22", ""], ["12.5", "2026-12-22 14:30:00", ""], ["true", "2026-02-30", ""], ["0012", "10:30", ""], ["", "", "x"], ["1234567890123456", "1.10.2", ""]]
+}
+
+test "what is in the file" {
+	s := Sheet{name: "S", rows: [["day", "sum"], ["2026-12-22", "12.50"], ["x", "3"], ["10:30", "7"]], widths: [20], formats: ["dd/mm/yyyy", ""]}
+	z := zip_from(xlsx_text([s])?)?
+	page := zip_read(z, "xl/worksheets/sheet1.xml")?
+	assert contains(page, "<col min=\"1\" max=\"1\" width=\"20\" customWidth=\"1\"/><col min=\"2\" max=\"2\" width=\"9\" customWidth=\"1\"/>")
+	assert contains(page, "<c r=\"A1\" s=\"1\" t=\"inlineStr\"><is><t xml:space=\"preserve\">day</t></is></c>")
+	assert contains(page, "<c r=\"A2\" s=\"2\"><v>46378</v></c><c r=\"B2\" s=\"3\"><v>12.50</v></c>")
+	assert contains(page, "<c r=\"A4\" s=\"2\"><v>0.4375</v></c>")
+	looks := zip_read(z, "xl/styles.xml")?
+	assert contains(looks, "formatCode=\"dd/mm/yyyy\"/>") && contains(looks, "formatCode=\"0.00\"/>")
+	assert contains(looks, "<xf numFmtId=\"0\" fontId=\"1\"")
+	s.plain = true
+	assert !contains(zip_read(zip_from(xlsx_text([s])?)?, "xl/styles.xml")?, "fontId=\"1\"")
+}
+
+test "what a spreadsheet cannot hold" {
+	assert error_of(xlsx_text([])) == "xlsx: a file needs a sheet"
+	assert contains(error_of(xlsx_text([Sheet{name: "a/b"}])) or "", "cannot have")
+	assert contains(error_of(xlsx_text([Sheet{name: repeat("é", 32)}])) or "", "31 letters")
+	assert contains(error_of(xlsx_text([Sheet{name: "a"}, Sheet{name: "A"}])) or "", "two sheets")
+	assert error_of(xlsx_text([Sheet{name: "S", rows: [["a"], ["", "\xFF"]]}])) == "xlsx: S, cell B2: the text is not UTF-8"
+	assert contains(error_of(xlsx_text([Sheet{rows: [[repeat("x", 32768)]]}])) or "", "cell A1: more than 32,767")
+	assert contains(error_of(xlsx_text([Sheet{rows: [make([]str, 16385, "")]}])) or "", "16384 cells")
+}

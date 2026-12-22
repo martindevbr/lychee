@@ -3,6 +3,7 @@
 // Everything is drawn into a picture in memory; screen_show sends it.
 
 import "std/chip"
+import "std/st7789"
 import "font.lych"
 
 const WIDTH = 240
@@ -16,56 +17,26 @@ const _RESET = 33
 const _LIGHT = 38
 
 struct Screen {
-	bus Spi
-	// two bytes a dot, the upper one first: 5 bits of red, 6 of green, 5 of blue
+	glass St7789
+	// two bytes a dot, the upper one first
 	dots []byte
 	font []byte
 }
 
-fn rgb(red int, green int, blue int) int {
-	return (red & 248) << 8 | (green & 252) << 3 | (blue & 255) >> 3
-}
-
-// A command and the bytes that belong to it.
-fn _command(s Screen, c int, data []byte) {
-	pin_set(_DC, false)
-	spi_send(s.bus, [byte(c)])
-	pin_set(_DC, true)
-	if len(data) > 0 { spi_send(s.bus, data) }
-}
+fn rgb(red int, green int, blue int) int { return st7789_colour(red, green, blue) }
 
 fn screen_open() !Screen {
 	pin_set(_LIGHT, false)
 	pin_out(_LIGHT)
-	pin_set(_RESET, true)
-	pin_out(_RESET)
-	pin_out(_DC)
-	s := Screen{bus: spi_open(_SCK, _MOSI, -1, _CS, 40000000)?, dots: make([]byte, WIDTH * HEIGHT * 2), font: font_columns()}
-	pin_set(_RESET, false)
-	sleep(10)
-	pin_set(_RESET, true)
-	sleep(120)
-	// out of sleep
-	_command(s, 0x11, [])
-	sleep(120)
-	// 16 bits a dot; lying on its side; colours the other way round, as this glass needs
-	_command(s, 0x3A, [0x55])
-	_command(s, 0x36, [0x60])
-	_command(s, 0x21, [])
-	_command(s, 0x13, [])
-	screen_show(s)
-	_command(s, 0x29, [])
+	bus := spi_open(_SCK, _MOSI, -1, _CS, 40000000)?
+	s := Screen{glass: st7789_open(bus, bus_pin(_DC)?, bus_pin(_RESET)?, WIDTH, HEIGHT, 40, 53, true)?, dots: make([]byte, WIDTH * HEIGHT * 2), font: font_columns()}
+	screen_show(s)?
 	pin_set(_LIGHT, true)
 	return s
 }
 
-// The glass shows a part of the memory of the controller: from 40, 53 on.
-fn screen_show(s Screen) {
-	right := 40 + WIDTH - 1
-	below := 53 + HEIGHT - 1
-	_command(s, 0x2A, [byte(0), byte(40), byte(right >> 8), byte(right & 255)])
-	_command(s, 0x2B, [byte(0), byte(53), byte(below >> 8), byte(below & 255)])
-	_command(s, 0x2C, s.dots)
+fn screen_show(s Screen) ! {
+	st7789_draw(s.glass, 0, 0, WIDTH, HEIGHT, s.dots)?
 }
 
 fn dot(s Screen, x int, y int, colour int) {
