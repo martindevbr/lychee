@@ -10,5 +10,3 @@
 - **Templates:** auto-escaping by context (HTML, attributes, URLs, JavaScript).
 
 Each module should be measured in tokens: a short API a model guesses right beats a complete one.
-
----

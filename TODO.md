@@ -10,14 +10,17 @@ Priorities:
 - **P2**: needed for serious use.
 - **P3**: improves things but nothing waits on it.
 
-## Parts
+What is finished is in [docs/todo/done.md](docs/todo/done.md), one line each. An item that is finished moves there; what it left open stays under its number.
+
+## Open items
 
 Each part is a file of `docs/todo/`; open only the one you need.
 
+<!-- items: written by tools/repo_map.py -->
+
 ### [1. Proving the token goal](docs/todo/01-proving-the-token-goal.md)
 
-- 1.1 Measure a full agent session again on 0.10 (P1, M)
-- 1.2 Shrink what a model must read first (P1, M)
+- 1.1 Sessions cheaper than in Python (P1, M)
 - 1.3 Trials of the new features by models (P1, S)
 
 ### [2. Speed](docs/todo/02-speed.md)
@@ -38,19 +41,18 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 ### [4. Web and network](docs/todo/04-web-and-network.md)
 
-- 4.1 HTTPS server (P1, L)
-- 4.2 WebSocket, cookies, sessions, uploads (P1, M)
+- 4.1 Automatic certificates, and what else HTTPS servers lack (P2, M)
+- 4.2 `wss://` in the WebSocket client (P2, S)
 - 4.3 Compression and HTTP/2 (P3, L)
 - 4.4 TLS 1.2 on Linux, revocation, missing intermediates (P2, M)
 - 4.5 Plain TCP and UDP for programs (P2, S)
-- 4.6 Package manager (P2, L)
+- 4.6 Package manager: removing, searching, mirrors (P3, M)
 
 ### [5. Concurrency](docs/todo/05-concurrency.md)
 
-- 5.1 `select` and timeouts on channels (P2, M)
 - 5.2 Non-blocking handlers (P2, L)
-- 5.3 A crash in one request must not stop the server (P1, M)
-- 5.4 Graceful shutdown and signals (P2, S)
+- 5.3 A recover point for the blocking server (P3, S)
+- 5.4 Waiting for the stop without polling (P3, S)
 - 5.5 Sharing large read-only data between threads (P3, M)
 
 ### [6. Language](docs/todo/06-language.md)
@@ -59,8 +61,8 @@ Each part is a file of `docs/todo/`; open only the one you need.
 - 6.2 Remaining type gaps (P2, S)
 - 6.3 Integer types and overflow (P2, M)
 - 6.4 Compile-time evaluation and fixed-size arrays (P3, M)
-- 6.5 Typed JSON and data mapping (P1, M)
-- 6.6 Modules fit for libraries: private names and namespaces (P1, M)
+- 6.5 Typed JSON: what the conversions do not do (P3, S)
+- 6.6 Interfaces that stay the same between versions of a library (P3, M)
 - 6.7 Better error recovery in the compiler (P3, M)
 
 ### [7. Standard library](docs/todo/07-standard-library.md)
@@ -83,21 +85,20 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 ### [10. Platforms](docs/todo/10-platforms.md)
 
-- 10.1 A portable compiler architecture (P1, L)
+- 10.1 More instruction sets (P1, L)
 - 10.2 Microcontrollers (P1, L)
-- 10.3 Web browsers (P1, M)
+- 10.3 Web browsers: threads and a UI library (P1, M)
 - 10.4 Servers and desktops (P2, L)
 - 10.5 Phones (P3, L)
 - 10.6 GPUs and accelerators (P3, L)
 
 ### [11. Self-hosting](docs/todo/11-self-hosting.md)
 
-- 11.1 Code generator in Lychee (P3, L)
+- 11.2 Removing the compiler in Rust (P1, M)
 
 ### [12. Quality and trust](docs/todo/12-quality-and-trust.md)
 
 - 12.1 Much more code through the compiler (P1, M)
-- 12.2 Security review of TLS and crypto (P2, M)
 - 12.3 Windows thread pointer risk (P3, S)
 - 12.4 Stable language version (P3, S)
 
@@ -114,26 +115,24 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 ### [15. Working with AI agents](docs/todo/15-working-with-ai-agents.md)
 
-- 15.1 Ready-made setup for coding agents (P1, S)
-- 15.2 Machine-readable diagnostics (P2, S)
-- 15.3 Project templates (P2, S)
+- 15.1 The tools against the command line (P2, S)
 
 ### [16. Distribution](docs/todo/16-distribution.md)
 
-- 16.1 Releases and installation (P1, S)
+- 16.1 Package managers of the systems (P3, S)
 - 16.2 Antivirus and code signing on Windows (P2, S)
 - 16.3 Smaller executables (P3, S)
 
 ### [17. Documentation and community](docs/todo/17-documentation-and-community.md)
 
-- 17.1 Website, tutorial and playground (P2, M)
+- 17.1 Search in the documentation (P3, S)
 - 17.2 Contributing and governance (P3, S)
 
 ### [18. Math and heavy computation](docs/todo/18-math-and-heavy-computation.md)
 
 - 18.1 Fast float arithmetic in the compiler (P1, M)
-- 18.2 Vectors and matrices (P1, L)
-- 18.3 Equation solvers (P1, L)
+- 18.2 Larger matrices (P2, M)
+- 18.3 Stiff equations and linear programming (P2, M)
 - 18.4 Automatic differentiation (P2, M)
 - 18.5 Exact and big numbers (P2, M)
 - 18.6 Symbolic math (P3, L)
@@ -143,14 +142,14 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 ### [19. Security](docs/todo/19-security.md)
 
-- 19.1 Integer overflow (P1, S)
-- 19.2 Clear stop on stack overflow (P2, S)
-- 19.3 Address space randomization (ASLR) (P1, M)
-- 19.4 Safe boundaries for unsafe code (P1, M)
-- 19.5 Cryptography and TLS audit (P1, M)
-- 19.6 Web safety by default (P1, M)
+- 19.2 Configurable stack size of threads (P3, S)
+- 19.3 Control flow protection (P2, M)
+- 19.4 Marking unsafe code (P2, S)
+- 19.5 An outside audit of cryptography and TLS (P1, M)
 - 19.7 Denial of service (P2, M)
 - 19.8 Capabilities and least privilege (P2, L)
 - 19.9 Supply chain (P2, M)
 - 19.10 Proving the compiler correct (P3, L)
 - 19.11 Measuring safety without loss (P1, S)
+
+<!-- end of items -->

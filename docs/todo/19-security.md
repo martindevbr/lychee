@@ -13,85 +13,33 @@ What already holds in user code:
 
 The items below are what is still missing.
 
-## 19.1 Integer overflow (P1, S)
+## 19.2 Configurable stack size of threads (P3, S)
 
-**In short:** `9223372036854775807 + 1` silently becomes a large negative number. This class of bug leads to wrong sizes, wrong prices and security holes.
+**In short:** a stack overflow stops the program with the function, the line and the calls. How deep a thread may go cannot be chosen.
 
-**Underneath:** trap on overflow, with the line number, for `+ - *` on `int`, and offer explicit wrapping functions. The cost is one `jo` instruction after the operation, which the processor predicts as not taken. Range analysis (item 2.2) removes it where the result is provably in range, as Swift and checked Rust builds show.
+## 19.3 Control flow protection (P2, M)
 
-**Done** (after 0.10). `+ - *`, the compound assignments, negation, `int(float)` out of range and shifts by 64 or more stop the program; `wrapping_add`, `wrapping_sub` and `wrapping_mul` wrap. A range pass (`opt::ranges`) removes the checks that constants, bytes, lengths, masks, loop counters and loop tests make unnecessary. The internal `__` functions of the standard library are not checked. Measured cost: 0 to 1% on four of the five benchmarks, 3 to 4% on `numbers`, where `fib(n - 1) + fib(n - 2)` adds two call results that cannot be bounded; see the README Scoreboard.
+**In short:** programs are loaded at a random address on both systems (`tests/tools/check_aslr.py`), but an indirect call may still land anywhere.
 
-## 19.2 Clear stop on stack overflow (P2, S)
+**Underneath:** Intel CET (shadow stack and IBT) and Windows CFG for indirect calls. The recover points of `__guard`, which move the stack pointer back, would have to work with a shadow stack.
 
-**In short:** very deep recursion stops the program with no message (exit code 127 on Windows). Memory is protected by a guard page, so nothing is corrupted, but the user is not told what happened.
+## 19.4 Marking unsafe code (P2, S)
 
-**Underneath:** catch the fault on the guard page with a vectored exception handler on Windows, and with a signal handler on an alternate stack on Linux. Print "stack overflow in function f at line n", and give threads a configurable stack size.
+**In short:** raw memory stays in a known list of files, every parser is fuzzed, and the suites run in a mode that checks each access ([security review](../SECURITY-REVIEW.md)). User code that will need raw access (item 13.3) has no mark yet.
 
-**Done** (after 0.10), except the configurable stack size. Every thread reports `stack overflow in f` with the trace (a vectored handler and `SetThreadStackGuarantee` on Windows, `sigaltstack` and SIGSEGV on Linux); an access to memory that does not exist from the program's code is reported the same way. Inside an `http_serve` handler the overflow is recovered like any runtime error.
+**Underneath:** an `unsafe` mark that tools can list.
 
-## 19.3 Address space randomization (ASLR) (P1, M)
+## 19.5 An outside audit of cryptography and TLS (P1, M)
 
-**In short:** programs are always loaded at the same address, which makes some attacks easier when another bug exists (for example in C code called through `extern`).
+**In short:** the code is new and written from scratch. The project reviewed it itself: constant time, hostile input, the rules of RFC 5280 and RFC 8446, one by one, in the [security review](../SECURITY-REVIEW.md). Nobody else has.
 
-**Underneath:**
-- Windows: emit base relocations and set the DYNAMIC_BASE and HIGH_ENTROPY_VA flags.
-- Linux: produce static position-independent executables (static-pie) that relocate themselves at startup.
-- The cost at run time is close to zero, since x86-64 code can address data relative to the instruction pointer.
-- Add control flow protection (Intel CET shadow stack and IBT, Windows CFG) for indirect calls.
-
-**Done** (0.13) for the first three: `tests/tools/check_aslr.py` checks on both systems that the address changes. Control flow protection is open; the recover points of `__guard`, which move the stack pointer back, would have to work with a shadow stack.
-
-## 19.4 Safe boundaries for unsafe code (P1, M)
-
-**Done** (0.14) with the checking mode, fuzzing of every parser and a list of the files that use raw memory; left: the `unsafe` mark.
-
-**In short:** the standard library uses raw memory intrinsics (`__ld`, `__st`) and `extern` calls. A bug there breaks every guarantee above.
-
-**Underneath:**
-- Keep all raw access in a small, audited set of files.
-- Mark it with `unsafe` (item 13.3), so tools can list it.
-- Fuzz every parser that reads outside data: HTTP, JSON, TLS records, X.509, URL, CSV, the database file format.
-- Run the test suites under a checking mode where intrinsics verify their bounds.
-
-## 19.5 Cryptography and TLS audit (P1, M)
-
-**Done** (0.14) by the project itself: [docs/SECURITY-REVIEW.md](../SECURITY-REVIEW.md). Open: an outside audit, outside attack suites, revocation.
-
-**In short:** the TLS and crypto code is new. It passes official test vectors, but nobody has reviewed it for attacks.
-
-**Underneath:**
-- **Constant time:** check that secret data never decides a branch or a memory address. The AES tables are a known risk for cache timing attacks. AES-NI (item 2.5) removes it.
-- **Hostile input:** fuzz the handshake, certificate and record parsing with broken inputs.
-- **Known attacks:** test against suites of known TLS attacks.
-- **Rules:** verify the certificate checks against RFC 5280.
-- Until reviewed, document it as unaudited.
-
-## 19.6 Web safety by default (P1, M)
-
-**Done** (0.14): processes without a shell, `web_limit`, encrypted sessions.
-
-**In short:** most real attacks hit web apps: injection, cross-site scripting, stolen sessions, forged requests. The standard library should make the safe way the shortest way.
-
-**Done:**
-- **Escaping by context.** std/template escapes each value for HTML text, attributes, the start of URLs (blocking `javascript:`), JavaScript strings and values, event attributes, CSS and unquoted attributes, with prefixes to choose by hand.
-- **Safe cookie defaults** (`HttpOnly`, `Secure`, `SameSite=Lax`, `__Host-` prefix over https), signed sessions with a new id at login, and CSRF tokens added to POST forms and checked with the Origin on every unsafe request (std/web).
-- **Security headers by default:** CSP, HSTS, X-Content-Type-Options, X-Frame-Options, Referrer-Policy.
-- **Silent connections close after 30 seconds** on Windows and Linux.
-- **Limits on request size and header count** in std/http (64 KB head, 100 header lines, 16 MB body, no `Transfer-Encoding` or conflicting `Content-Length`) and a body limit per site in std/web; header values cannot carry line breaks into the answer.
-- **Path checks** in static file serving: `..`, encoded and double-encoded forms, backslashes, drive letters, dot files and Windows device names.
-- **Password hashing** with scrypt in std/crypto (`password_hash`, `password_check`), with the RFC 7914 vectors.
-
-**Still missing:**
-- **Safe process calls.** A `start` and `run` form that takes an argument list without a shell, so user input cannot inject commands.
-- **Rate limits** for logins and per client address.
-- **Encrypted sessions** for data the visitor should not read (the session cookie is signed, not encrypted), with ChaCha20-Poly1305 from std/crypto.
+**What is missing:** an outside audit, outside suites of known TLS attacks, and revocation (item 4.4). Until then it is documented as not audited.
 
 ## 19.7 Denial of service (P2, M)
 
 **In short:** an attacker should not be able to stop a server with cheap requests.
 
 **Underneath:**
-- **Crashes:** one failing request must not stop the server (item 5.3).
 - **Map hashing:** done after 0.11. Every hash mixes in a number that differs in each run and each thread (clock, heap and stack addresses), and text is hashed a word at a time. It is not SipHash: it stops keys prepared in advance, not an attacker who can time many requests against one process.
 - **Leaks:** cycles must not leak memory in long-running servers (item 3.2).
 - **Regex:** verified after 0.11. One search takes time in line with the text on `(a*)*b`, `(a|aa)+$`, `(a+)+$`, `(.*)*x` and twenty more (`tests/tools/regex_linear.py`: 3 to 10 ms for 100,000 bytes). Still quadratic: `regex_find_all` when each of n matches reads to the end of the text (`a*b|a` on a run of `a`), and a pattern that grows with the text, which the limit of 100,000 instructions refuses.

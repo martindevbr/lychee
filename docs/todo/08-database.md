@@ -24,5 +24,3 @@
 **In short:** inserting rows with indexes is 1.2 times slower than SQLite.
 
 **Underneath:** batch the index updates in a transaction and sort them, so pages are touched once.
-
----

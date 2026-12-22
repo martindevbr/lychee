@@ -453,7 +453,7 @@ The compiler and its commands are complete. `src/` has only the interpreter beyo
 | the other tools of `tests/tools/`, `docs/bench/compare.py`, `docs/bench/linalg.py`, `docs/problems/run.py`, `docs/trials/sessions/run.py`, the tests of `tests/lsp`, `tests/mcp`, `tests/install` and `editors/vscode` | only the path `target/release/lychee` as the default | nothing: `tools/build.py` puts `lyc` there |
 | `src/stubs/gen.py` | uses `rustc` as an assembler, only when the machine code of the primitives changes, and writes `src/stubs/crypto.rs` too | another assembler (`gcc`, `clang`) or bytes written by `compiler/x64.lych`; move it to `tools/` |
 | `Cargo.toml` | holds the version: read by `compiler/paths.lych`, `site/build.py` and `release.yml` | a file `VERSION` |
-| `tools/restructure.py` | edits the lists in `src/main.rs` | it is needed once, before `src/` goes |
+| `tools/restructure.py` | edits the lists in `src/main.rs` | it did its work; delete it with `tools/restructure_rules.py` when no branch from before the split is left |
 | `INSTALL.md`, `LINUX.md`, `PLAYGROUND.md`, `BACKEND.md`, `ARCHITECTURE.md`, `HOW-IT-WORKS.md`, `README.md`, `AGENTS.md`, `editors/README.md`, the page of `site/build.py` that lists the files of `src/`, and comments that say "a port of src/x.rs" | text | rewritten to name `compiler/` |
 
 `docs/charts`, `docs/tokens`, `install.sh` and `install.ps1` need none of it. The programs in Rust under `docs/bench` are the other side of measurements and stay.

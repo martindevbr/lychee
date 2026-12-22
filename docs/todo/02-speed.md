@@ -48,11 +48,8 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 
 **In short:** the ciphers and the checks of the handshake are now within 1.7 times of OpenSSL, except RSA (4 times).
 
-**Done** (0.13): AES-GCM, ChaCha20-Poly1305 and SHA-256 with AES, PCLMULQDQ, SHA and AVX2 instructions, chosen with CPUID, with the code in Lychee as fallback (`src/stubs/gen.py`).
-
 **How:**
-- **Done** (0.13): Montgomery products of 64-bit words, windows for ECDSA, X25519 and SHA-512 in machine code. A whole HTTPS request with a new handshake takes 0.88 ms, less than Python with OpenSSL.
-- Left: `mulx` and `adx`, a squaring of its own for RSA, SHA-512 with AVX2.
+- `mulx` and `adx`, a squaring of its own for RSA, SHA-512 with AVX2.
 
 ## 2.6 Better register allocation and instruction choice (P3, M)
 
@@ -63,5 +60,3 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 - Coalescing of copies.
 - Better use of x86 addressing modes (`[base + index*8 + disp]`) and of `lea`.
 - Measure with a profiler before choosing what to do.
-
----

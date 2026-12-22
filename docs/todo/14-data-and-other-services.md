@@ -11,5 +11,3 @@
 **In short:** sending email (SMTP), reading and resizing images (PNG, JPEG), gzip and zip files are common needs of websites and systems.
 
 **Underneath:** each is a self-contained module written in Lychee. Deflate is shared by gzip, zip and PNG, so it should come first.
-
----

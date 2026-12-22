@@ -40,34 +40,23 @@
 
 **Underneath:** evaluate `const` expressions and pure functions in the compiler and place the result in the data section. Fixed-size arrays can live inline in structs and on the stack, with no allocation and no length field.
 
-## 6.5 Typed JSON and data mapping (P1, M)
+## 6.5 Typed JSON: what the conversions do not do (P3, S)
 
-**In short:** turning JSON into a struct, and a struct into JSON, is written by hand field by field. Every web API needs this, and it is where a model spends many tokens.
+**In short:** `json_decode[T]`, `json_encode`, `form_decode[T]` and rows of `std/db` as structs are written by the compiler for each type. A few cases are left to the program.
 
-**Underneath:** let the compiler generate the conversion for any struct: `json_decode[User](../../text)` and `json_encode(user)`, with field names taken from the struct and optional fields mapped to `?T`. This is code generation from type information that the checker already has. The same idea serves database rows (`std/db`) and form data.
+**What is missing:**
+- renaming a field: a key that is a keyword of Lychee needs a `Json` field. Measured not to be worth a tag for now ([research notes](../research/06-typed-json-and-data-mapping.md));
+- nested database rows, which have to be stored as JSON text by hand;
+- nested forms: `a[b]=1`, and repeated keys as lists.
 
-**Progress:** done for JSON, forms and flat database rows. `json_decode[T]`, `json_encode`, `form_decode[T]`, `web_form[T]` in std/web, `db_insert` and `db_update` with a struct, `db_select_as[T]` and `db_row_as[T]`; calls may give type arguments explicitly; the conversions are written by the checker per type and mirrored in `compiler/check.lych`. Decisions and measurements in [docs/RESEARCH.md](../RESEARCH.md) section 6. Still open:
-- Optional numbers and bools (`?int`, `?float`, `?byte`, `?bool`) exist since 0.13, also in JSON, where `null` or a missing key gives `none`. Database rows and forms take them too.
-- No way to rename a field; keys that are Lychee keywords need a `Json` field. Measured not to be worth a tag for now.
-- Database rows are flat; nested values have to be stored as JSON text by hand. Nested forms (`a[b]=1`, repeated keys as lists) are not read.
+## 6.6 Interfaces that stay the same between versions of a library (P3, M)
 
-## 6.6 Modules fit for libraries: private names and namespaces (P1, M)
+**In short:** private names, `import "x" as a` and `lychee summary` make files fit to be libraries. Nothing warns when a new version of one removes or changes a public function.
 
-**In short:** today `import "file.lych"` pastes all of a file's names into one shared namespace. Two libraries that both define `parse` cannot be used together (error E015), a library cannot hide its helper functions, and only the standard library may use the reserved `__` prefix for private names.
-
-**Underneath:**
-- **Private by default or by marker.** Names starting with `_` stay inside their file, so a library can change its internals without breaking users. The checker already knows each function's file, so this is a lookup rule plus a diagnostic.
-- **Namespaces with no extra tokens in the common case.** Keep plain names when they are unique, and resolve clashes with a prefix: `import "github.com/a/csv" as csv`, then `csv.parse(...)`. The compiler can suggest the prefix in the `fix:` of E015.
-- **A library manifest** (`lychee.mod`: name, version, minimum compiler version), read by the package manager (item 4.6).
-- **Documentation and tests travel with the library:** `lychee summary` and `lychee doc` (item 9.3) work on any library, so a model learns a library from its summary instead of reading its source. That is the cheapest way in tokens.
-- **Stable interfaces between versions:** a check that warns when a new version of a library removes or changes a public function.
-
-**Progress:** private names (`_name`, seen only in their file, E052), `import "x" as a` with `a.name`, `a.Type`, `a.Type{...}`, `a.Variant` and `a.Variant(x)` arms, clashes reported where the name is used with a fix that suggests `as` (E015), a file's own names winning over imported ones, `x.f()` finding `f` in the file of x's type, `lychee.mod` and `lychee summary` of any file or package (public names only). The language server and the self-hosted checker follow the same rules. **Still open:** `lychee doc` and the interface check between versions.
+**Underneath:** compare the summaries of the two versions when `lychee add` changes one. The documentation of a library is item 9.3.
 
 ## 6.7 Better error recovery in the compiler (P3, M)
 
 **In short:** the compiler stops after one syntax error per function. The language server already recovers better.
 
 **Underneath:** reuse the language server's recovery in normal compiles, so one run reports more errors. This also means fewer model round trips.
-
----

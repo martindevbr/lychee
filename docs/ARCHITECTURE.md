@@ -18,7 +18,7 @@ Which file to open for what. Read this page and then only the files it names: ev
 
 | Change | Files |
 |---|---|
-| a library function | its file in `std/` (table below), the test of the module in `tests/`, its page in the documents, one line in `SPEC.md` when models need it |
+| a library function | its file in `std/` (table below), the test of the module in `tests/`, its page in `docs/modules/`, one line in `SPEC.md` when models need it |
 | syntax | `compiler/lexer`, `compiler/parser*`, `compiler/ast`, `compiler/printer`; `src/lexer.rs`, `src/parser.rs` |
 | a rule of the type checker, a message, a builtin | the `compiler/check*` file of that kind of code, `src/check.rs`; then add a case with `tests/tools/add_check_case.py` |
 | the code that comes out | `compiler/lower*`, `compiler/opt*`, `compiler/regalloc`, `compiler/x64*`; `src/lower.rs`, `src/opt.rs`, `src/regalloc.rs`, `src/x64.rs`; [BACKEND.md](BACKEND.md) |
@@ -62,10 +62,10 @@ lyc -> load -> parser -> lexer          text to tokens to syntax tree (ast)
 
 1. **At most 600 lines in a file of `compiler/` and `std/`**, which is 4,000 to 7,000 tokens. That is one reading of a file by an agent at a price that is small beside the rest of a task, and it is still room for a whole responsibility. `python tools/repo_map.py --check` fails above it.
 2. Split by responsibility, never at a line count: a file is right when its first line can say what it is for without "and also". A function that only one part uses stays in that part.
-3. The first comment line says what the file is for. The table below is made of those lines: run `python tools/repo_map.py` after adding, removing or renaming a file.
-4. A new file of `std/` goes into the lists in `src/main.rs` (`STD`, `HIDDEN`, `PRELUDE`, `OS_WINDOWS`, `OS_LINUX`) and in `compiler/load.lych` (`ld_std_modules`, `ld_std_hidden`, `ld_base`); a file of a system layer into `compiler/target.lych`. A file that only WebAssembly programs use is not in `src/main.rs`.
+3. The first comment line says what the file is for. The table below is made of those lines: run `python tools/repo_map.py` after adding, removing or renaming a file, or an item of `docs/todo/`.
+4. A new file of `std/` goes into the lists in `src/main.rs` (`STD`, `HIDDEN`, `PRELUDE`, `OS_WINDOWS`, `OS_LINUX`) in `compiler/std_files.lych`, and in `compiler/load.lych` (`ld_std_modules`, `ld_std_hidden`, `ld_base`); a file of a system layer into `compiler/target.lych`. A file that only WebAssembly or chip programs use is not in `src/main.rs`. One that uses raw memory also goes into `RAW` (the test `raw_memory_stays_in_known_files` in `src/main.rs`) and into [SECURITY-REVIEW.md](SECURITY-REVIEW.md).
 5. In `compiler/`, a name that starts with `_` is private to its file. Leave the underscore out of what another part needs.
-6. A document is about one subject. When a section is read for other reasons than the rest, it is a file of its own, and the document keeps a link.
+6. A document is about one subject. When a section is read for other reasons than the rest, it is a file of its own, and the document keeps a link: `MODULES.md`, `MEASUREMENTS.md`, `RESEARCH.md` and `TODO.md` are lists of such files.
 
 Files that are long on purpose:
 

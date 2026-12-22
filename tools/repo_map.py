@@ -1,9 +1,10 @@
-"""Writes the map of files in docs/ARCHITECTURE.md, and checks the size limit of the code.
+"""Writes the map of files in docs/ARCHITECTURE.md and the list of open items in TODO.md, and
+checks the size limit of the code.
 
     python tools/repo_map.py            write the map
     python tools/repo_map.py --check    fail when the map is out of date or a file is too long
 
-The map takes the description of each file from its first comment, so a file says once, at its
+The items of TODO.md are the headings of docs/todo/. The map takes the description of each file from its first comment, so a file says once, at its
 top, what it is for.
 """
 import argparse
@@ -43,17 +44,35 @@ def tables(root):
     return "\n\n".join(out)
 
 
-def page(root):
-    text = (root / "docs/ARCHITECTURE.md").read_text(encoding="utf-8")
-    begin, end = "<!-- map: written by tools/repo_map.py -->\n", "<!-- end of map -->"
+def items(root):
+    out = []
+    for p in sorted((root / "docs/todo").glob("[0-9]*.md")):
+        heads = re.findall(r"^(##?) (.*)$", p.read_text(encoding="utf-8"), re.M)
+        out.append("### [%s](docs/todo/%s)\n" % (heads[0][1], p.name))
+        out += ["- %s" % h for level, h in heads if level == "##"]
+        out.append("")
+    return "\n".join(out).rstrip()
+
+
+def between(root, path, name, body):
+    """A document as it is, and with the part between two marks written again."""
+    text = (root / path).read_text(encoding="utf-8")
+    begin, end = "<!-- %s: written by tools/repo_map.py -->\n" % name, "<!-- end of %s -->" % name
+    if begin not in text:
+        return text, text
     i, j = text.index(begin) + len(begin), text.index(end)
-    return text, text[:i] + "\n" + tables(root) + "\n\n" + text[j:]
+    return text, text[:i] + "\n" + body(root) + "\n\n" + text[j:]
+
+
+def page(root):
+    return between(root, "docs/ARCHITECTURE.md", "map", tables)
 
 
 def write(root):
-    old, new = page(root)
-    if old != new:
-        (root / "docs/ARCHITECTURE.md").write_text(new, encoding="utf-8", newline="\n")
+    for path, name, body in [("docs/ARCHITECTURE.md", "map", tables), ("TODO.md", "items", items)]:
+        old, new = between(root, path, name, body)
+        if old != new:
+            (root / path).write_text(new, encoding="utf-8", newline="\n")
 
 
 def main():
@@ -69,6 +88,10 @@ def main():
     old, new = page(root)
     if names(old) != names(new):
         print("docs/ARCHITECTURE.md is out of date: run python tools/repo_map.py")
+        failed = 1
+    old, new = between(root, "TODO.md", "items", items)
+    if old != new:
+        print("the list of items in TODO.md is out of date: run python tools/repo_map.py")
         failed = 1
     for d in DIRS:
         for p in sorted((root / d).glob("*.lych")):

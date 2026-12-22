@@ -39,5 +39,3 @@
 - Port the formatter from `compiler/fmt.lych` into the Rust compiler, or run it through the self-hosted compiler.
 - Index all files of a project for workspace symbols and references.
 - Recheck only what changed, so big files stay fast (40 to 80 ms today for the largest).
-
----

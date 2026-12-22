@@ -41,5 +41,3 @@ Option (a) keeps the language simple for models. Its cost is a pause, so it shou
 **In short:** freed memory is reused by the program but never given back to the operating system.
 
 **Underneath:** release large empty regions with `munmap` or `VirtualFree` when a size class stays empty long enough.
-
----

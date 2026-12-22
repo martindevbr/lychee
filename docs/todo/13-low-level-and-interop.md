@@ -19,5 +19,3 @@
 **In short:** pointer access and special instructions exist only as intrinsics reserved for the standard library. Drivers, firmware and high-speed code need them in user programs too.
 
 **Underneath:** an explicit `unsafe` block that allows pointer reads and writes, volatile access (needed for hardware registers) and a small inline assembly form. Normal code stays safe, and the unsafe parts are easy to find and review.
-
----
