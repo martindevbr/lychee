@@ -132,6 +132,18 @@ def main(name):
                 run(buf(0, 8 * n, ones), buf(1, 8 * n, ones), n, 1 << 62)
             elif name == "rot":
                 run(buf(0, 8 * n, ones), buf(1, 8 * n, ones), n, buf(2, 16, ones))
+            elif name == "amax":
+                run(buf(0, 8 * n, ones), n)
+                run(buf(0, 8 * n), n)
+            elif name == "over":
+                run(buf(0, 8 * n, ones), n, 1 << 62)
+            elif name == "both":
+                run(words(0, [buf(1, 32 * n, ones), 8 * n, n, buf(2, 8 * n, ones), buf(3, 8 * n, ones), buf(4, 32, ones), buf(5, 32, ones)]))
+            elif name == "flip":
+                for w in (4, 12):
+                    run(words(0, [buf(1, 32 * n * 8 * w), 8 * w, buf(2, 8 * w * 32 * n), 32 * n, 4 * n, w]))
+            elif name == "peak":
+                run(buf(0, 8 * n), buf(1, 8 * n, ones), n, 1 << 62)
             elif name == "rots":
                 for stride in (128, 160, -128):
                     size = 128 + abs(stride) * n
@@ -143,7 +155,7 @@ def main(name):
     print("%-9s %d cases" % (name, cases))
 
 
-NEEDS = {"aes_ctr": "aes", "gcm_key": "pclmulqdq", "gcm_wide": "vaes", "poly1305_wide": "avx2", "chacha20_poly1305": "avx2", "ghash": "pclmulqdq", "sha256": "sha_ni", "chacha20": "avx2", "gemm": "fma", "dot": "fma", "axpy": "fma", "rot": "fma", "rots": "fma"}
+NEEDS = {"aes_ctr": "aes", "gcm_key": "pclmulqdq", "gcm_wide": "vaes", "poly1305_wide": "avx2", "chacha20_poly1305": "avx2", "ghash": "pclmulqdq", "sha256": "sha_ni", "chacha20": "avx2", "gemm": "fma", "dot": "fma", "axpy": "fma", "rot": "fma", "rots": "fma", "amax": "fma", "peak": "fma", "over": "fma", "flip": "fma", "both": "fma"}
 
 
 def able(name):
@@ -153,7 +165,7 @@ def able(name):
     return NEEDS[name] in flags
 
 
-NAMES = ["aes_ctr", "gcm_key", "gcm_wide", "poly1305_wide", "chacha20_poly1305", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "mont_mul", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot", "rots"]
+NAMES = ["aes_ctr", "gcm_key", "gcm_wide", "poly1305_wide", "chacha20_poly1305", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "mont_mul", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot", "rots", "amax", "peak", "over", "flip", "both"]
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:

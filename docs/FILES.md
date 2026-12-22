@@ -28,7 +28,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_types | 510 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check_values | 400 | Typed nodes, and conversions between types |
 | cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
-| crypto_code | 550 | Written by tools/gen_stubs.py; do not edit |
+| crypto_code | 580 | Written by tools/gen_stubs.py; do not edit |
 | doc | 170 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
 | fixes | 270 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
@@ -118,7 +118,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_tests | 420 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 160 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| std_files | 170 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 530 | The typed, lowered program that check.lych produces for the code generator |
@@ -215,16 +215,17 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | json | 370 | JSON values, parsing and writing, and typed conversion |
 | json_typed | 520 | Part of std/json: json_decode, json_encode and form_decode for any type |
 | linalg | 260 | Vectors and matrices of floats |
+| linalg_deflate | 210 | Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR steps have isolated them (aggressive early deflation, Braman, ... |
 | linalg_eig | 320 | Part of std/linalg: eigenvalues and eigenvectors of any square matrix |
-| linalg_eigen | 140 | Part of std/linalg: eigenvalues of symmetric matrices |
+| linalg_eigen | 160 | Part of std/linalg: eigenvalues of symmetric matrices |
 | linalg_expm | 40 | Part of std/linalg: the exponential of a matrix |
 | linalg_house | 100 | Part of std/linalg: reflections of Householder, one at a time and many at once |
-| linalg_loops | 340 | Part of std/linalg: the loops everything else is made of, on addresses |
+| linalg_loops | 450 | Part of std/linalg: the loops everything else is made of, on addresses |
 | linalg_qr | 170 | Part of std/linalg: QR factors and least squares |
-| linalg_schur | 490 | Part of std/linalg: the real Schur form of a square matrix, a = z t z^T with z orthogonal and t upper triangular but for 2x2 blocks on its diagonal, one for ... |
+| linalg_schur | 500 | Part of std/linalg: the real Schur form of a square matrix, a = z t z^T with z orthogonal and t upper triangular but for 2x2 blocks on its diagonal, one for ... |
 | linalg_solve | 380 | Part of std/linalg: linear systems, LU and Cholesky |
 | linalg_svd | 430 | Part of std/linalg: singular values, and what is read from them |
-| linalg_waves | 110 | Part of std/linalg: many rotations of the rows of a matrix, saved and then done together |
+| linalg_waves | 180 | Part of std/linalg: many rotations of the rows of a matrix, saved and then done together |
 | math | 510 | Floating point math in pure Lychee |
 | math_int | 150 | Part of std/math: functions over ints |
 | math_trig | 440 | Part of std/math: trigonometric and hyperbolic functions |
@@ -241,14 +242,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_s3 | 140 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_text | 80 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 190 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
-| os_linux | 380 | Operating system layer for Linux x86-64 |
+| os_linux | 400 | Operating system layer for Linux x86-64 |
 | os_linux_files | 320 | Operating system layer for Linux: files |
 | os_linux_net | 550 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_run | 310 | Operating system layer for Linux: running other programs |
 | os_wasm | 430 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 410 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
-| os_windows | 400 | Operating system layer for Windows |
+| os_windows | 440 | Operating system layer for Windows |
 | os_windows_files | 400 | Operating system layer for Windows: files |
 | os_windows_net | 390 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_run | 430 | Operating system layer for Windows: running other programs |
