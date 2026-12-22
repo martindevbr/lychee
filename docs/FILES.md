@@ -214,15 +214,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
 | json | 370 | JSON values, parsing and writing, and typed conversion |
 | json_typed | 520 | Part of std/json: json_decode, json_encode and form_decode for any type |
-| linalg | 250 | Vectors and matrices of floats |
+| linalg | 260 | Vectors and matrices of floats |
 | linalg_eig | 320 | Part of std/linalg: eigenvalues and eigenvectors of any square matrix |
 | linalg_eigen | 140 | Part of std/linalg: eigenvalues of symmetric matrices |
+| linalg_expm | 40 | Part of std/linalg: the exponential of a matrix |
 | linalg_house | 100 | Part of std/linalg: reflections of Householder, one at a time and many at once |
 | linalg_loops | 340 | Part of std/linalg: the loops everything else is made of, on addresses |
-| linalg_qr | 70 | Part of std/linalg: QR factors and least squares |
+| linalg_qr | 170 | Part of std/linalg: QR factors and least squares |
 | linalg_schur | 490 | Part of std/linalg: the real Schur form of a square matrix, a = z t z^T with z orthogonal and t upper triangular but for 2x2 blocks on its diagonal, one for ... |
 | linalg_solve | 380 | Part of std/linalg: linear systems, LU and Cholesky |
-| linalg_svd | 380 | Part of std/linalg: singular values, and what is read from them |
+| linalg_svd | 430 | Part of std/linalg: singular values, and what is read from them |
 | linalg_waves | 110 | Part of std/linalg: many rotations of the rows of a matrix, saved and then done together |
 | math | 510 | Floating point math in pure Lychee |
 | math_int | 150 | Part of std/math: functions over ints |

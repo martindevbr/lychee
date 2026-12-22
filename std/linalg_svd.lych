@@ -54,6 +54,60 @@ fn __la_svd(a Mat, vectors bool, who str) !Svd {
 	return Svd{u: u, s: s, vt: transpose(__la_columns(y, order, sign))}
 }
 
+// ---- read from the singular values
+
+// Singular values up to this are zero but for rounding, as NumPy has it.
+fn __la_zero(a Mat, s []float) float {
+	if len(s) == 0 { return 0.0 }
+	return s[0] * __LA_EPS * float(max(a.rows, a.cols))
+}
+
+// How many rows (or columns) of a do not depend on the others.
+fn matrix_rank(a Mat) !int {
+	s := __la_svd(a, false, "matrix_rank")?.s
+	zero := __la_zero(a, s)
+	return len(filter(s, v => v > zero))
+}
+
+// The largest singular value over the smallest: how many times larger a relative error of b can
+// come out in the x of a x = b. Infinite for a singular matrix; 1e16 loses every digit.
+fn cond(a Mat) !float {
+	s := __la_svd(a, false, "cond")?.s
+	if len(s) == 0 { fail "cond: a is ${__la_size(a)}; it needs at least one number" }
+	if s[len(s) - 1] == 0.0 { return 1.0 / 0.0 }
+	return s[0] / s[len(s) - 1]
+}
+
+// The pseudo-inverse of Moore and Penrose, for any matrix: matvec(pinv(a)?, b) is the shortest of
+// the x that bring a x closest to b, also where lstsq fails.
+fn pinv(a Mat) !Mat {
+	f := __la_svd(a, true, "pinv")?
+	zero := __la_zero(a, f.s)
+	for i, v in f.s {
+		for j in 0..a.cols {
+			if v > zero { f.vt.data[i * a.cols + j] /= v } else { f.vt.data[i * a.cols + j] = 0.0 }
+		}
+	}
+	return transpose(matmul(f.u, f.vt))
+}
+
+// The x with a x = 0: orthonormal columns that every such x is a combination of, none when the
+// columns of a do not depend on each other.
+fn null_space(a Mat) !Mat {
+	__la_ok(a, "null_space")
+	n := a.cols
+	// Rows of zeros change nothing and make the svd give all n vectors.
+	w := a
+	if a.rows < n {
+		w = zeros(n, n)
+		for i, v in a.data { w.data[i] = v }
+	}
+	f := __la_svd(w, true, "null_space")?
+	zero := __la_zero(a, f.s)
+	r := len(filter(f.s, v => v > zero))
+	return transpose(Mat{rows: n - r, cols: n, data: f.vt.data[r * n..]})
+}
+
 // Turns the matrix of n rows and columns at a into b = l^T a r with the diagonal d and e above
 // it. The reflections of l and r go to the rows of left (the first with its 1 in column 0) and
 // right (in column 1).
@@ -173,7 +227,7 @@ fn __la_least(f float, g float, h float) float {
 fn __la_bidiagonal_qr(d []float, e []float, x __LaWaves, y __LaWaves, who str) ! {
 	n := len(d)
 	if n == 0 { return }
-	tol := 90.0 * __LA_EPS
+	tol := 16.0 * __LA_EPS
 	least := abs(d[0])
 	mu := least
 	for i in 1..n {

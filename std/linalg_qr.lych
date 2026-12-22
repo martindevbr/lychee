@@ -68,3 +68,106 @@ fn lstsq(a Mat, b []float) ![]float {
 	__la_tri(false, n, __la_p(r.data), x)
 	return x
 }
+
+// The x with lo <= x <= hi, number by number, that brings a x closest to b. An empty list in
+// place of lo or hi means no limit on that side; make([]float, n) for lo and [] for hi ask for an
+// x without negative numbers (nnls in SciPy).
+//
+// The method keeps some numbers of x at a limit and solves for the others, until no number at a
+// limit would do better inside (Lawson and Hanson; Stark and Parker).
+fn lsq_linear(a Mat, b []float, lo []float, hi []float) ![]float {
+	__la_ok(a, "lsq_linear")
+	n := a.cols
+	if len(b) != a.rows { fail "lsq_linear: a is ${__la_size(a)} and b has ${len(b)} numbers; it needs one per row of a" }
+	if a.rows < n { fail "lsq_linear: a is ${__la_size(a)}, fewer rows (equations) than columns (unknowns), so many x fit; add rows or remove columns" }
+	if len(lo) == 0 { lo = make([]float, n, -1.0 / 0.0) }
+	if len(hi) == 0 { hi = make([]float, n, 1.0 / 0.0) }
+	if len(lo) != n || len(hi) != n { fail "lsq_linear: a is ${__la_size(a)}, lo has ${len(lo)} numbers and hi has ${len(hi)}; each needs one per column of a, or none" }
+	__la_finite(a.data, "lsq_linear")?
+	for i, v in b {
+		if v - v != 0.0 { fail "lsq_linear: b[${i}] is ${v}; every number must be finite" }
+	}
+	x := make([]float, n)
+	free := make([]bool, n)
+	for j in 0..n {
+		if !(lo[j] <= hi[j]) { fail "lsq_linear: lo[${j}] is ${lo[j]} and hi[${j}] is ${hi[j]}; lo must not be above hi" }
+		if lo[j] - lo[j] != 0.0 && hi[j] - hi[j] != 0.0 {
+			free[j] = true
+		} else if abs(lo[j]) <= abs(hi[j]) {
+			x[j] = lo[j]
+		} else {
+			x[j] = hi[j]
+		}
+	}
+	// a = q r leaves a problem of n rows with the same answer.
+	f := qr(a)
+	r := f.r
+	at := transpose(r)
+	y := matvec(transpose(f.q), b)
+	size := norm(a.data)
+	turn := 0
+	skip := make([]bool, n)
+	fresh := -1
+	while turn < 20 * n + 20 {
+		turn += 1
+		// The best values of the free numbers, reached or approached until one meets a limit.
+		while true {
+			which := make([]int, 0)
+			for j in 0..n {
+				if free[j] { append(which, j) }
+			}
+			if len(which) == 0 { break }
+			part := zeros(n, len(which))
+			left := y[..]
+			for j in 0..n {
+				if !free[j] && x[j] != 0.0 { __la_axpy(__la_p(left), __la_p(at.data) + j * n * 8, n, -x[j]) }
+			}
+			for c, j in which {
+				for i in 0..n { part.data[i * part.cols + c] = r.data[i * n + j] }
+			}
+			z := lstsq(part, left) catch e { fail replace(e, "lstsq:", "lsq_linear:") }
+			step := 1.0
+			hit := -1
+			for c, j in which {
+				if z[c] < lo[j] || z[c] > hi[j] {
+					edge := hi[j]
+					if z[c] < lo[j] { edge = lo[j] }
+					t := (edge - x[j]) / (z[c] - x[j])
+					if t < step || hit < 0 {
+						step = t
+						hit = j
+					}
+				}
+			}
+			if hit < 0 {
+				for c, j in which { x[j] = z[c] }
+				break
+			}
+			for c, j in which {
+				up := z[c] > x[j]
+				x[j] = min(max(x[j] + step * (z[c] - x[j]), lo[j]), hi[j])
+				if j == hit {
+					free[j] = false
+					if up { x[j] = hi[j] } else { x[j] = lo[j] }
+				}
+			}
+			// A number that goes straight back to its limit was let go because of rounding.
+			if hit == fresh && step <= 0.0 { skip[hit] = true }
+		}
+		left := vec_sub(y, matvec(r, x))
+		w := matvec(at, left)
+		tol := 1e-14 * float(n) * size * (norm(y) + size * norm(x))
+		best := tol
+		fresh = -1
+		for j in 0..n {
+			if free[j] || skip[j] || lo[j] == hi[j] { continue }
+			if (x[j] == lo[j] && w[j] > best) || (x[j] == hi[j] && -w[j] > best) {
+				best = abs(w[j])
+				fresh = j
+			}
+		}
+		if fresh < 0 { return x }
+		free[fresh] = true
+	}
+	fail "lsq_linear: no end after ${turn} changes of the numbers at a limit"
+}

@@ -1,0 +1,128 @@
+// What std/linalg reads from singular values, expm and lsq_linear; and matrices large enough for
+// several threads. Run with: lychee test tests/linalg_more.lych
+import "std/linalg"
+import "std/math"
+
+fn rand(rows int, cols int) Mat {
+	m := zeros(rows, cols)
+	for i in 0..rows * cols { m.data[i] = random_float() * 2 - 1 }
+	return m
+}
+
+fn far(a Mat, b Mat) float {
+	assert a.rows == b.rows && a.cols == b.cols
+	return max_of(append_to(map(mat_sub(a, b).data, x => abs(x)), 0.0))
+}
+
+fn append_to(xs []float, x float) []float {
+	append(xs, x)
+	return xs
+}
+
+test "matrix_rank, cond, pinv and null_space" {
+	assert matrix_rank(mat([[1, 2, 3], [4, 5, 6], [7, 8, 9]]))? == 2 && matrix_rank(eye(4))? == 4 && matrix_rank(zeros(3, 2))? == 0 && matrix_rank(zeros(0, 3))? == 0
+	assert abs(cond(mat([[2, 0], [0, 0.5]]))? - 4) < 1e-14 && cond(zeros(2, 2))? == 1.0 / 0.0 && cond(mat([[1, 2], [2, 4]]))? > 1e15
+	assert far(pinv(mat([[1, 2], [3, 4]]))?, mat([[-2, 1], [1.5, -0.5]])) < 1e-14 && pinv(zeros(2, 3))? == zeros(3, 2)
+	v := null_space(mat([[1, 1, 1]]))?
+	assert v.rows == 3 && v.cols == 2 && null_space(eye(3))? == zeros(3, 0) && far(matmul(transpose(null_space(zeros(2, 3))?), null_space(zeros(2, 3))?), eye(3)) < 1e-15
+	random_seed(21)
+	for s in [[1, 1, 1], [5, 5, 3], [8, 3, 2], [3, 8, 2], [40, 40, 40], [60, 35, 20], [35, 60, 20]] {
+		a := matmul(rand(s[0], s[2]), rand(s[2], s[1]))
+		assert matrix_rank(a)? == s[2]
+		// The four conditions that only the pseudo-inverse meets.
+		p := pinv(a)?
+		size := norm(p.data) * norm(a.data) * 1e-14
+		assert far(matmul(matmul(a, p), a), a) < size && far(matmul(matmul(p, a), p), p) < size * norm(p.data)
+		assert far(matmul(a, p), transpose(matmul(a, p))) < size && far(matmul(p, a), transpose(matmul(p, a))) < size
+		z := null_space(a)?
+		assert z.cols == s[1] - s[2] && far(matmul(transpose(z), z), eye(z.cols)) < 1e-13 && far(matmul(a, z), zeros(s[0], z.cols)) < 1e-13
+	}
+	// The condition number of the Hilbert matrix of 6 rows.
+	h := zeros(6, 6)
+	for i in 0..36 { h.data[i] = 1.0 / float(i / 6 + i % 6 + 1) }
+	assert abs(cond(h)? / 14951058.6424 - 1) < 1e-8
+	assert error_of(matrix_rank(mat([[0.0 / 0.0]]))) == "matrix_rank: data[0] is nan; every number must be finite"
+	assert error_of(cond(zeros(0, 0))) == "cond: a is 0x0; it needs at least one number"
+}
+
+test "expm" {
+	assert expm(zeros(3, 3))? == eye(3) && expm(zeros(0, 0))? == zeros(0, 0)
+	assert far(expm(mat([[1, 0], [0, -2]]))?, mat([[E, 0], [0, exp(-2)]])) < 1e-15
+	assert far(expm(mat([[0, 1, 2], [0, 0, 3], [0, 0, 0]]))?, mat([[1, 1, 3.5], [0, 1, 3], [0, 0, 1]])) < 1e-15
+	for t in [0.001, 1, 30] { assert far(expm(mat([[0, -t], [t, 0]]))?, mat([[cos(t), -sin(t)], [sin(t), cos(t)]])) < 1e-13 }
+	// The example of Moler and van Loan, where adding up the series goes wrong.
+	want := mat([[-0.735758758144755, 0.551819099658100], [-1.471517599088241, 1.103638240715576]])
+	assert far(expm(mat([[-49, 24], [-64, 31]]))?, want) < 1e-12
+	random_seed(22)
+	for n in [1, 5, 40] {
+		a := rand(n, n)
+		assert far(matmul(expm(a)?, expm(mat_scale(a, -1))?), eye(n)) < 1e-15 * float(n) * exp(norm(a.data) / 2)
+	}
+	assert expm(mat([[-800]]))?.data[0] < 1e-300
+	assert error_of(expm(mat([[800]]))) == "expm: the result leaves the range of a float"
+	assert error_of(expm(mat([[1, 2]]))) == "expm: a is 1x2; it must be square"
+	assert error_of(expm(mat([[1e300]]))) == "expm: the numbers of a are too large (a row adds up to 1.0e300)"
+}
+
+// Whether x is the best within its limits: at a limit the sum of squares falls only outside.
+fn best(a Mat, b []float, x []float, lo []float, hi []float) bool {
+	w := matvec(transpose(a), vec_sub(b, matvec(a, x)))
+	tol := 1e-12 * norm(a.data) * (norm(b) + norm(a.data) * norm(x))
+	for j, v in x {
+		if v < lo[j] || v > hi[j] { return false }
+		if v > lo[j] && w[j] < -tol { return false }
+		if v < hi[j] && w[j] > tol { return false }
+	}
+	return true
+}
+
+test "lsq_linear" {
+	a := mat([[1, 0], [1, 1], [1, 2], [1, 3]])
+	assert norm(vec_sub(lsq_linear(a, [1, 3, 5, 8], [], [])?, [0.8, 2.3])) < 1e-14
+	assert lsq_linear(a, [3, 2, 1, 0], [0, 0], [])? == [1.5, 0]
+	assert lsq_linear(a, [1, 3, 5, 7], [], [0.5, 9])?[0] == 0.5 && lsq_linear(a, [1, 3, 5, 7], [2, 3], [2, 3])? == [2, 3]
+	random_seed(23)
+	for n in [1, 2, 5, 12, 30] {
+		for round in 0..12 {
+			c := rand(n + round * 3, n)
+			b := rand(1, c.rows).data
+			lo := make([]float, n)
+			hi := make([]float, n, 1.0 / 0.0)
+			x := lsq_linear(c, b, lo, [])?
+			assert best(c, b, x, lo, hi)
+			for j in 0..n {
+				lo[j] = random_float() - 1
+				hi[j] = lo[j] + random_float()
+			}
+			assert best(c, b, lsq_linear(c, b, lo, hi)?, lo, hi)
+		}
+	}
+	assert error_of(lsq_linear(a, [1], [], [])) == "lsq_linear: a is 4x2 and b has 1 numbers; it needs one per row of a"
+	assert error_of(lsq_linear(a, [1, 2, 3, 4], [1], [])) == "lsq_linear: a is 4x2, lo has 1 numbers and hi has 2; each needs one per column of a, or none"
+	assert error_of(lsq_linear(a, [1, 2, 3, 4], [1, 1], [0, 2])) == "lsq_linear: lo[0] is 1.0 and hi[0] is 0.0; lo must not be above hi"
+	assert starts_with(error_of(lsq_linear(mat([[1, 2], [2, 4], [3, 6]]), [1, 2, 3], [], [])) or "", "lsq_linear: the columns of a depend on each other")
+}
+
+test "factors of large matrices" {
+	random_seed(24)
+	n := 450
+	a := rand(n, n)
+	size := norm(a.data)
+	b := rand(n, 40)
+	x := solve_mat(a, b)?
+	assert norm(mat_sub(matmul(a, x), b).data) < 1e-14 * size * norm(x.data)
+	// The rows of a product one by one are the product.
+	c := matmul(a, a)
+	for i in [0, 100, n - 1] { assert matmul(Mat{rows: 1, cols: n, data: a.row(i)}, a).data == c.row(i) }
+	f := qr(a)
+	assert norm(mat_sub(matmul(f.q, f.r), a).data) < 1e-14 * size && far(matmul(transpose(f.q), f.q), eye(n)) < 1e-13
+	s := mat_add(a, transpose(a))
+	e := eigh(s)?
+	assert far(matmul(transpose(e.vectors), e.vectors), eye(n)) < 1e-13
+	d := zeros(n, n)
+	for i, v in e.values { set(d, i, i, v) }
+	assert norm(mat_sub(matmul(s, e.vectors), matmul(e.vectors, d)).data) < 2e-14 * size
+	for i in 0..n { set(s, i, i, 40) }
+	l := cholesky(s)?
+	assert norm(mat_sub(matmul(l, transpose(l)), s).data) < 1e-14 * norm(s.data)
+}
