@@ -1,5 +1,58 @@
 // Part of std/linalg: the loops everything else is made of, on addresses.
 
+// The bits of a float without its sign compare like the absolute values, as ints. Unlike
+// abs, this has no branch that random signs would make the processor guess.
+const __LA_ABS = 0x7FFFFFFFFFFFFFFF
+
+// Address of the numbers of a list.
+fn __la_p(xs []float) int {
+	return __buf(__addr(xs))
+}
+
+// The float at an address, and writing one.
+fn __la_g(p int) float {
+	return __as_float(__ld(p))
+}
+
+fn __la_s(p int, v float) {
+	__st(p, __float_bits(v))
+}
+
+// The transpose of m rows and n columns at src, written to dst.
+fn __la_flip(m int, n int, src int, ls int, dst int, ld int) {
+	fast := __cpu() & 32 != 0
+	args := [0, ls, 0, ld, 0, 0]
+	// Squares of 16x16, so that few cache lines are in use at a time.
+	i0 := 0
+	while i0 < m {
+		i1 := min(i0 + 16, m)
+		j0 := 0
+		while j0 < n {
+			j1 := min(j0 + 16, n)
+			i2 := i0
+			j2 := j0
+			if fast && i1 - i0 > 3 && j1 - j0 > 3 {
+				i2 = i0 + (i1 - i0) / 4 * 4
+				j2 = j0 + (j1 - j0) / 4 * 4
+				args[0] = src + i0 * ls + j0 * 8
+				args[2] = dst + j0 * ld + i0 * 8
+				args[4] = i2 - i0
+				args[5] = j2 - j0
+				__flip_hw(__buf(__addr(args)))
+			}
+			// What is left: the columns after j2 of the first rows, and the rows after i2.
+			for i in i0..i2 {
+				for j in j2..j1 { __st(dst + i * 8 + j * ld, __ld(src + i * ls + j * 8)) }
+			}
+			for i in i2..i1 {
+				for j in j0..j1 { __st(dst + i * 8 + j * ld, __ld(src + i * ls + j * 8)) }
+			}
+			j0 = j1
+		}
+		i0 = i1
+	}
+}
+
 // The sum of x[i] * y[i].
 fn __la_dot(x int, y int, n int) float {
 	if __cpu() & 32 != 0 { return __dot_hw(x, y, n) }
@@ -32,11 +85,104 @@ fn __la_rot(x int, y int, n int, c float, s float) {
 	}
 }
 
+// Steps over rows of 16 numbers, stride bytes apart (below 0 to go up): the first with the
+// second, the second with the third, and so on, count of them, with a and b of each at ab. The
+// pair becomes x - a y, y + b x.
+fn __la_rots(p int, stride int, ab int, count int) {
+	if __cpu() & 32 != 0 {
+		__rots_hw(p, stride, ab, count)
+		return
+	}
+	for k in 0..count {
+		a := __la_g(ab + k * 16)
+		b := __la_g(ab + k * 16 + 8)
+		q := p + k * stride
+		for j in 0..16 {
+			x := __la_g(q + j * 8)
+			y := __la_g(q + stride + j * 8)
+			__la_s(q + j * 8, x - a * y)
+			__la_s(q + stride + j * 8, y + b * x)
+		}
+	}
+}
+
+// The first i where |x[i]| is the largest, for numbers without a nan.
+fn __la_amax(x int, n int) int {
+	if __cpu() & 32 != 0 { return __amax_hw(x, n) }
+	best := 0
+	big := 0
+	for i in 0..n {
+		v := __ld(x + i * 8) & __LA_ABS
+		if v > big {
+			big = v
+			best = i
+		}
+	}
+	return best
+}
+
+// y[i] becomes |x[i]| * s where that is larger.
+fn __la_peak(y int, x int, n int, s float) {
+	if __cpu() & 32 != 0 {
+		__peak_hw(y, x, n, s)
+		return
+	}
+	for i in 0..n {
+		v := __as_float(__ld(x + i * 8) & __LA_ABS) * s
+		if v > __la_g(y + i * 8) { __la_s(y + i * 8, v) }
+	}
+}
+
+// x[i] /= d
+fn __la_over_all(x int, n int, d float) {
+	if __cpu() & 32 != 0 {
+		__over_hw(x, n, d)
+		return
+	}
+	for i in 0..n { __la_s(x + i * 8, __la_g(x + i * 8) / d) }
+}
+
+// Both products of a matrix of m rows and n columns at a in one pass over it: x += a u and
+// y += a^T v.
+fn __la_both(m int, n int, a int, la int, u int, v int, x int, y int) {
+	i := 0
+	if __cpu() & 32 != 0 {
+		args := [0, la, n, u, y, 0, 0]
+		p := __buf(__addr(args))
+		while i + 4 <= m {
+			args[0] = a + i * la
+			args[5] = v + i * 8
+			args[6] = x + i * 8
+			__both_hw(p)
+			i += 4
+		}
+	}
+	while i < m {
+		row := a + i * la
+		__la_s(x + i * 8, __la_g(x + i * 8) + __la_dot(row, u, n))
+		__la_axpy(y, row, n, __la_g(v + i * 8))
+		i += 1
+	}
+}
+
 // Machine code (tools/gen_stubs.py) takes the place of these.
 fn __dot_hw(x int, y int, n int) float { return 0.0 }
 fn __axpy_hw(y int, x int, n int, s float) { }
 fn __rot_hw(x int, y int, n int, cs int) { }
+fn __rots_hw(p int, stride int, ab int, count int) { }
+fn __amax_hw(x int, n int) int { return 0 }
+fn __peak_hw(y int, x int, n int, s float) { }
+fn __flip_hw(args int) { }
+fn __both_hw(args int) { }
+fn __over_hw(x int, n int, d float) { }
 fn __gemm_hw(args int) { }
+
+// Products of at least this many multiplications go to several threads: below it, starting
+// them takes as long as they save.
+const __LA_SHARE = 16000000
+
+// What __la_mm_part needs: the arguments of __la_mm and the addresses of its buffers.
+const __LA_JOB = 24
 
 // C += A B, or C -= A B when neg is true, for A of m rows and k columns and B of k rows and n
 // columns. la, lb and lc are the bytes from one row to the next. C overlaps neither A nor B.
@@ -44,39 +190,103 @@ fn __gemm_hw(args int) { }
 // The method is that of GotoBLAS: B is cut into blocks of 256 rows, copied into panels of 12
 // columns, and A into blocks that fit the second level cache. The kernel then keeps 4x12
 // elements of C in registers.
+//
+// A large product is cut into strips of columns, or of rows, one for each thread. Threads share
+// nothing, but these get addresses: they read A and B and write their part of C where they are,
+// while this thread, which owns them, works on its own part and then waits. Every number of C
+// comes from the same operations in the same order as on one thread.
 fn __la_mm(neg bool, m int, n int, k int, a int, la int, b int, lb int, c int, lc int) {
 	if m <= 0 || n <= 0 || k <= 0 { return }
-	if __cpu() & 32 == 0 || m * k * n < 800 {
+	work := m * k * n
+	if __cpu() & 32 == 0 || work < 800 {
 		__la_mm_plain(neg, m, n, k, a, la, b, lb, c, lc)
 		return
 	}
-	sign := 0.0
-	if neg { sign = -0.0 }
+	parts := 1
+	if work >= __LA_SHARE { parts = max(1, min(min(cpus(), max(m, n) / 48), work / (__LA_SHARE / 4))) }
+	by_columns := n >= m
+	long := m
+	unit := 4
+	if by_columns {
+		long = n
+		unit = 12
+	}
+	sign := 0
+	if neg { sign = __float_bits(-0.0) }
 	kc := min(k, 256)
-	nc := min(n, 1536)
-	mc := min(m, 96)
-	pack_b := make([]float, kc * ((nc + 11) / 12 * 12))
-	pb := __la_p(pack_b)
-	// Rows of A that are close to each other are read where they are.
+	jobs := make([]int, parts * __LA_JOB)
+	jp := __buf(__addr(jobs))
+	keep := make([][]float, 0)
+	for i in 0..parts {
+		from := long * i / parts / unit * unit
+		to := long * (i + 1) / parts / unit * unit
+		if i == parts - 1 { to = long }
+		mi := m
+		ni := to - from
+		j := jp + i * __LA_JOB * 8
+		if by_columns {
+			__st(j + 32, a)
+			__st(j + 48, b + from * 8)
+			__st(j + 64, c + from * 8)
+		} else {
+			mi = to - from
+			ni = n
+			__st(j + 32, a + from * la)
+			__st(j + 48, b)
+			__st(j + 64, c + from * lc)
+		}
+		__st(j, sign)
+		__st(j + 8, mi)
+		__st(j + 16, ni)
+		__st(j + 24, k)
+		__st(j + 40, la)
+		__st(j + 56, lb)
+		__st(j + 72, lc)
+		// Room for the block of B, that of A, and the edges, where the kernel writes whole 4x12
+		// blocks. Rows of A that are close to each other are read where they are.
+		mc := min(mi, 96)
+		wide := (min(ni, 1536) + 11) / 12 * 12
+		rows := 4
+		if la > 1024 && mi > 4 { rows = mc }
+		room := make([]float, kc * wide + rows * kc + max(4 * wide, (mc + 3) / 4 * 48))
+		append(keep, room)
+		__st(j + 80, __la_p(room))
+		__st(j + 88, __la_p(room) + kc * wide * 8)
+		__st(j + 96, __la_p(room) + (kc * wide + rows * kc) * 8)
+	}
+	if parts > 1 { __os_share(__la_mm_part, jp, __LA_JOB * 8, parts) } else { __la_mm_part(jp) }
+}
+
+// One part of a product. It may run on a thread that has no heap and no globals: it only
+// computes, on addresses.
+fn __la_mm_part(job int) {
+	m := __ld(job + 8)
+	n := __ld(job + 16)
+	k := __ld(job + 24)
+	a := __ld(job + 32)
+	la := __ld(job + 40)
+	b := __ld(job + 48)
+	lb := __ld(job + 56)
+	c := __ld(job + 64)
+	lc := __ld(job + 72)
+	pb := __ld(job + 80)
+	pa := __ld(job + 88)
+	pe := __ld(job + 96)
 	near := la <= 1024 || m <= 4
-	pack_a := make([]float, 0)
-	if near { pack_a = make([]float, 4 * kc) } else { pack_a = make([]float, mc * kc) }
-	pa := __la_p(pack_a)
-	// The kernel writes whole 4x12 blocks; the edges go through here.
-	edge := make([]float, max(4 * ((nc + 11) / 12 * 12), (mc + 3) / 4 * 48))
-	pe := __la_p(edge)
-	args := make([]int, 11)
-	argp := __buf(__addr(args))
-	args[10] = __float_bits(sign)
+	argp := job + 104
+	__st(argp + 80, __ld(job))
+	__st(argp + 40, 96)
 	jc := 0
 	while jc < n {
-		nb := min(nc, n - jc)
+		nb := min(1536, n - jc)
 		panels := (nb + 11) / 12
 		whole := nb / 12
 		rest := nb - whole * 12
 		pc := 0
 		while pc < k {
-			kb := min(kc, k - pc)
+			// No short block at the end: the last two share what is left.
+			kb := min(256, k - pc)
+			if k - pc > 256 && k - pc < 512 { kb = (k - pc + 1) / 2 }
 			for j in 0..panels {
 				src := b + pc * lb + (jc + j * 12) * 8
 				dst := pb + j * kb * 96
@@ -104,7 +314,7 @@ fn __la_mm(neg bool, m int, n int, k int, a int, la int, b int, lb int, c int, l
 			}
 			ic := 0
 			while ic < m {
-				mb := min(mc, m - ic)
+				mb := min(96, m - ic)
 				blocks := mb / 4
 				ap := a + ic * la + pc * 8
 				lap := la
@@ -114,24 +324,23 @@ fn __la_mm(neg bool, m int, n int, k int, a int, la int, b int, lb int, c int, l
 					ap = pa
 				}
 				cp := c + ic * lc + jc * 8
-				args[0] = kb
-				args[1] = ap
-				args[2] = lap
-				args[3] = pb
-				args[4] = kb * 96
-				args[5] = 96
-				args[6] = cp
-				args[7] = lc
-				args[8] = whole
-				args[9] = blocks
+				__st(argp + 0, kb)
+				__st(argp + 8, ap)
+				__st(argp + 16, lap)
+				__st(argp + 24, pb)
+				__st(argp + 32, kb * 96)
+				__st(argp + 48, cp)
+				__st(argp + 56, lc)
+				__st(argp + 64, whole)
+				__st(argp + 72, blocks)
 				__gemm_hw(argp)
 				if rest > 0 && blocks > 0 {
 					// The last columns, fewer than 12.
 					__fill(pe, blocks * 4 * 96, 0)
-					args[3] = pb + whole * kb * 96
-					args[6] = pe
-					args[7] = 96
-					args[8] = 1
+					__st(argp + 24, pb + whole * kb * 96)
+					__st(argp + 48, pe)
+					__st(argp + 56, 96)
+					__st(argp + 64, 1)
 					__gemm_hw(argp)
 					__la_add(blocks * 4, rest, pe, 96, cp + whole * 96, lc)
 				}
@@ -142,21 +351,21 @@ fn __la_mm(neg bool, m int, n int, k int, a int, la int, b int, lb int, c int, l
 					for i in 0..left { __copy(pa + i * lap, a + (ic + blocks * 4 + i) * la + pc * 8, lap) }
 					__fill(pa + left * lap, (4 - left) * lap, 0)
 					__fill(pe, 4 * panels * 96, 0)
-					args[1] = pa
-					args[2] = lap
-					args[3] = pb
-					args[6] = pe
-					args[7] = panels * 96
-					args[8] = panels
-					args[9] = 1
+					__st(argp + 8, pa)
+					__st(argp + 16, lap)
+					__st(argp + 24, pb)
+					__st(argp + 48, pe)
+					__st(argp + 56, panels * 96)
+					__st(argp + 64, panels)
+					__st(argp + 72, 1)
 					__gemm_hw(argp)
 					__la_add(left, nb, pe, panels * 96, cp + blocks * 4 * lc, lc)
 				}
-				ic += mc
+				ic += 96
 			}
-			pc += kc
+			pc += kb
 		}
-		jc += nc
+		jc += 1536
 	}
 }
 
@@ -208,34 +417,42 @@ fn __la_mm_plain(neg bool, m int, n int, k int, a int, la int, b int, lb int, c 
 	}
 }
 
-// B becomes the X with T X = B, for the triangle in t: the lower one with ones on the
-// diagonal, or the upper one. Halving the triangle leaves the work to __la_mm.
-fn __la_trsm(lower bool, n int, nb int, t int, lt int, b int, lb int) {
+// The triangles of __la_trsm: the lower one with ones on the diagonal, the upper one, and the
+// lower one with the diagonal that is there.
+const __LA_LOWER = 0
+const __LA_UPPER = 1
+const __LA_LOWER_DIAG = 2
+
+// B becomes the X with T X = B, for the triangle of n rows in t and nb columns of B. Halving the
+// triangle leaves the work to __la_mm.
+fn __la_trsm(kind int, n int, nb int, t int, lt int, b int, lb int) {
 	if n > 24 {
 		h := n / 2
 		low := b + h * lb
 		t22 := t + h * lt + h * 8
-		if lower {
-			__la_trsm(lower, h, nb, t, lt, b, lb)
-			__la_mm(true, n - h, nb, h, t + h * lt, lt, b, lb, low, lb)
-			__la_trsm(lower, n - h, nb, t22, lt, low, lb)
-		} else {
-			__la_trsm(lower, n - h, nb, t22, lt, low, lb)
+		if kind == __LA_UPPER {
+			__la_trsm(kind, n - h, nb, t22, lt, low, lb)
 			__la_mm(true, h, nb, n - h, t + h * 8, lt, low, lb, b, lb)
-			__la_trsm(lower, h, nb, t, lt, b, lb)
+			__la_trsm(kind, h, nb, t, lt, b, lb)
+		} else {
+			__la_trsm(kind, h, nb, t, lt, b, lb)
+			__la_mm(true, n - h, nb, h, t + h * lt, lt, b, lb, low, lb)
+			__la_trsm(kind, n - h, nb, t22, lt, low, lb)
 		}
 		return
 	}
 	for r in 0..n {
 		i := r
-		if !lower { i = n - 1 - r }
+		if kind == __LA_UPPER { i = n - 1 - r }
 		bi := b + i * lb
-		if lower {
-			for p in 0..i { __la_axpy(bi, b + p * lb, nb, -__as_float(__ld(t + i * lt + p * 8))) }
+		if kind == __LA_UPPER {
+			for p in i + 1..n { __la_axpy(bi, b + p * lb, nb, -__la_g(t + i * lt + p * 8)) }
 		} else {
-			for p in i + 1..n { __la_axpy(bi, b + p * lb, nb, -__as_float(__ld(t + i * lt + p * 8))) }
-			d := __as_float(__ld(t + i * lt + i * 8))
-			for j in 0..nb { __st(bi + j * 8, __float_bits(__as_float(__ld(bi + j * 8)) / d)) }
+			for p in 0..i { __la_axpy(bi, b + p * lb, nb, -__la_g(t + i * lt + p * 8)) }
+		}
+		if kind != __LA_LOWER {
+			d := __la_g(t + i * lt + i * 8)
+			__la_over_all(bi, nb, d)
 		}
 	}
 }

@@ -1,4 +1,4 @@
-// Equations, integrals, differential equations and minima. import "std/solve"
+// Equations, integrals, differential equations, minima, splines, curve fitting. import "std/solve"
 //
 //	brentq(x => cos(x) - x, 0, 1)?                      a root between two points
 //	newton(x => x * x - 2, 1, x => 2 * x)?              a root near a point, with the derivative
@@ -6,8 +6,12 @@
 //	roots([1, -6, 11, -6])?                             every root of x^3 - 6x^2 + 11x - 6
 //	quad(x => exp(-x * x), 0, 1)?                       the integral from 0 to 1
 //	solve_ivp((t, y) => [y[1], -y[0]], [0, 5, 10], [1, 0], 1e-9)?      y at each of the times
+//	solve_ivp_stiff(f, ts, y0, 1e-6)?                   the same where some part changes far faster
 //	minimize_scalar(x => x * x - x, 0, 2)?              the x of the lowest point in a range
 //	minimize(v => v[0] * v[0] + v[1] * v[1], [3, 4])?   the same for several variables
+//	linprog([-3, -5], Limits{a_ub: [[1, 2]], b_ub: [9]})?.x     the best plan within limits
+//	curve_fit((x, p) => p[0] * exp(-p[1] * x), xs, ys, [1, 1])?.popt      a formula for data
+//	spline_at(cubic_spline(xs, ys)?, 2.5)               a smooth curve through points
 //
 // The names and the order of the arguments are those of SciPy. Every function returns an
 // error when it cannot vouch for its result, and the message says what to change. For linear
@@ -16,8 +20,13 @@
 
 import "std/math"
 import "std/linalg"
+import "std/complex"
 import "std/solve_calculus"
 import "std/solve_minima"
+import "std/solve_stiff"
+import "std/solve_linprog"
+import "std/solve_spline"
+import "std/solve_fit"
 
 const __SV_EPS = 2.220446049250313e-16
 
@@ -195,11 +204,6 @@ fn fsolve(f fn([]float) []float, x0 []float) ![]float {
 }
 
 // ---- polynomials
-
-struct Complex {
-	re float
-	im float
-}
 
 fn __sv_abs(re float, im float) float {
 	return hypot(re, im)

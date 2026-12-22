@@ -1,0 +1,339 @@
+// Part of std/solve: stiff differential equations, and stopping at an event.
+//
+// Radau IIA of order 5 (Hairer and Wanner), an implicit method: each step solves for three
+// points in it at once by Newton's method, with the derivatives of f taken from f. The
+// variables of the three points are turned so that one real and one complex system remain.
+
+const __SV_MU = 3.637834252744496
+const __SV_MU_RE = 2.681082873627752
+const __SV_MU_IM = -3.050430199247411
+
+struct __SvStiff {
+	f fn(float, []float) []float
+	tol float
+	t float
+	y []float
+	// f(t, y), the step to try and its direction
+	rate []float
+	h float
+	dir float
+	// The derivatives of f, whether they are those of this point, and the factors for h_lu.
+	jac Mat
+	fresh bool
+	h_lu float
+	real ?Lu
+	pair ?Lu
+	// The step before: where it began, its length and error, and its curve in powers of x,
+	// which goes from 0 to 1 over the step.
+	t_old float
+	y_old []float
+	h_old float
+	err_old float
+	curve [][]float
+	// Of the last solution of the three points: turns, and how fast the error fell.
+	turns int
+	fall float
+}
+
+// y at each time of ts for y' = f(t, y), as solve_ivp, for stiff equations: where some part
+// changes far faster than the rest (chemistry, electronics, heat). The steps follow the slow
+// part. tol is again relative for numbers above 1 and absolute below.
+fn solve_ivp_stiff(f fn(float, []float) []float, ts []float, y0 []float, tol float) ![][]float {
+	if len(ts) == 0 { return [] }
+	__sv_times_ok(ts, tol, "solve_ivp_stiff")?
+	out := [y0[..]]
+	if len(ts) == 1 { return out }
+	s := __sv_stiff(f, ts[0], ts[len(ts) - 1], y0, tol, "solve_ivp_stiff")?
+	for goal in ts[1..] {
+		steps := 0
+		while s.t != goal {
+			steps += 1
+			if steps > 100000 { fail "solve_ivp_stiff: 100000 steps towards t = ${goal} only reached ${s.t}; use a larger tol" }
+			__sv_stiff_step(s, goal, "solve_ivp_stiff")?
+		}
+		append(out, s.y[..])
+	}
+	return out
+}
+
+fn __sv_times_ok(ts []float, tol float, who str) ! {
+	if !(tol >= 1e-15 && tol < 1.0) { fail "${who}: tol is ${tol}; use a number such as 1e-6" }
+	up := ts[len(ts) - 1] >= ts[0]
+	for i, t in ts {
+		if __sv_bad(t) || (i > 0 && t != ts[i - 1] && (t > ts[i - 1]) != up) { fail "${who}: ts[${i}] is ${t}; the times must be finite and go in one direction" }
+	}
+}
+
+// Where an event stopped the solution; found is false when it did not come before the end.
+struct Event {
+	t float
+	y []float
+	found bool
+}
+
+// Solves y' = f(t, y) from t0 until event(t, y) changes its sign, but not beyond t1: when does
+// the ball touch the ground? event may be 0 at the start. For stiff equations and others.
+fn solve_ivp_event(f fn(float, []float) []float, t0 float, t1 float, y0 []float, tol float, event fn(float, []float) float) !Event {
+	__sv_times_ok([t0, t1], tol, "solve_ivp_event")?
+	if t0 == t1 { return Event{t: t0, y: y0[..]} }
+	s := __sv_stiff(f, t0, t1, y0, tol, "solve_ivp_event")?
+	before := event(t0, y0[..])
+	for step in 0..100000 {
+		if s.t == t1 { return Event{t: s.t, y: s.y} }
+		__sv_stiff_step(s, t1, "solve_ivp_event")?
+		low := 0.0
+		for i in 1..9 {
+			x := float(i) / 8.0
+			now := event(s.t_old + x * s.h_old, __sv_curve(s, x))
+			if i == 8 { now = event(s.t, s.y[..]) }
+			if now != now { fail "solve_ivp_event: event is nan at t = ${s.t_old + x * s.h_old}" }
+			if before == 0.0 || (now != 0.0 && (now > 0.0) == (before > 0.0)) {
+				before = now
+				low = x
+				continue
+			}
+			if now == 0.0 && i == 8 { return Event{t: s.t, y: s.y, found: true} }
+			return __sv_pin(s, event, low, x)?
+		}
+	}
+	fail "solve_ivp_event: 100000 steps only reached t = ${s.t}; use a larger tol"
+}
+
+// The event between the parts low and high of the last step. The curve gives a first place;
+// steps that end right there correct it.
+fn __sv_pin(s __SvStiff, event fn(float, []float) float, low float, high float) !Event {
+	g := (x float) => event(s.t_old + x * s.h_old, __sv_curve(s, x))
+	x := brentq(g, low, high) catch e { (low + high) / 2.0 }
+	d := 1e-4 * (high - low)
+	slope := (g(x + d) - g(x - d)) / (2.0 * d)
+	h := s.h_old
+	y := __sv_curve(s, x)
+	from := s.t_old
+	start := s.y_old
+	s.fresh = true
+	for turn in 0..4 {
+		// The derivatives are those of this step; only its length is another.
+		s.t = from
+		s.y = start
+		__sv_factor(s, x * h, "solve_ivp_event")?
+		z := __sv_points(s, x * h, false) catch e { break }
+		if len(z) == 0 { break }
+		y = vec_add(start, z[2])
+		off := event(from + x * h, y[..]) / slope
+		if __sv_bad(off) || abs(off) > high - low { break }
+		if abs(off) <= 4.0 * __SV_EPS || turn == 3 { break }
+		x = max(x - off, 1e-3 * low)
+	}
+	return Event{t: from + x * h, y: y, found: true}
+}
+
+// y at the part x of the last step.
+fn __sv_curve(s __SvStiff, x float) []float {
+	out := s.y_old[..]
+	for i, v in out { out[i] = v + x * (s.curve[0][i] + x * (s.curve[1][i] + x * s.curve[2][i])) }
+	return out
+}
+
+fn __sv_stiff(f fn(float, []float) []float, t float, end float, y0 []float, tol float, who str) !__SvStiff {
+	n := len(y0)
+	rate := f(t, y0[..])
+	if len(rate) != n { fail "${who}: f returns ${len(rate)} numbers and y has ${n}; it needs the rate of change of each" }
+	for v in rate {
+		if __sv_bad(v) { fail "${who}: f(${t}, y0) is ${rate}; it must be finite" }
+	}
+	dir := 1.0
+	if end < t { dir = -1.0 }
+	h := min(__sv_first_step(f, t, y0[..], rate, dir, tol)?, abs(end - t))
+	s := __SvStiff{f: f, tol: tol, t: t, y: y0[..], rate: rate, h: h, dir: dir, jac: zeros(n, n)}
+	__sv_jacobian(s, who)?
+	return s
+}
+
+// The root of the mean of (v / w)^2, where w is the error allowed in y or z.
+fn __sv_size(s __SvStiff, v []float, z []float) float {
+	sum := 0.0
+	for i, x in v {
+		q := x / (s.tol * (1.0 + max(abs(s.y[i]), abs(z[i]))))
+		sum += q * q
+	}
+	return sqrt(sum / float(max(len(v), 1)))
+}
+
+fn __sv_jacobian(s __SvStiff, who str) ! {
+	n := len(s.y)
+	// A change that shows in f above its rounding (Hindmarsh).
+	least := 1000.0 * abs(s.h) * __SV_EPS * float(n) * __sv_size(s, s.rate, s.y)
+	for j in 0..n {
+		p := s.y[..]
+		p[j] += max(1.5e-8 * abs(p[j]), max(least, 1e-12) * s.tol * (1.0 + abs(p[j])))
+		d := p[j] - s.y[j]
+		if d == 0.0 { fail "${who}: y is ${s.y} at t = ${s.t}; it grows without limit" }
+		k := s.f(s.t, p)
+		for i in 0..n {
+			v := (k[i] - s.rate[i]) / d
+			if __sv_bad(v) { fail "${who}: f is not finite near t = ${s.t}, y = ${s.y}" }
+			s.jac.data[i * n + j] = v
+		}
+	}
+	s.fresh = true
+	s.h_lu = 0.0
+}
+
+// The factors of mu / h - J, for the real system and for the complex one as a real one of
+// twice the size.
+fn __sv_factor(s __SvStiff, h float, who str) ! {
+	if s.h_lu == h { return }
+	n := len(s.y)
+	a := zeros(n, n)
+	b := zeros(2 * n, 2 * n)
+	for i in 0..n {
+		for j in 0..n {
+			v := -s.jac.data[i * n + j]
+			a.data[i * n + j] = v
+			b.data[2 * i * n + j] = v
+			b.data[2 * (i + n) * n + j + n] = v
+		}
+		a.data[i * n + i] += __SV_MU / h
+		b.data[2 * i * n + i] += __SV_MU_RE / h
+		b.data[2 * (i + n) * n + i + n] += __SV_MU_RE / h
+		b.data[2 * i * n + i + n] = -__SV_MU_IM / h
+		b.data[2 * (i + n) * n + i] = __SV_MU_IM / h
+	}
+	s.real = lu(a)?
+	s.pair = lu(b)?
+	s.h_lu = h
+}
+
+fn __sv_with(f ?Lu, b []float) ![]float {
+	if g := f { return lu_solve(g, b)? }
+	return b
+}
+
+// What the three points of a step h add to y, or [] when Newton's method does not converge.
+fn __sv_points(s __SvStiff, h float, guess bool) ![][]float {
+	n := len(s.y)
+	z := [make([]float, n), make([]float, n), make([]float, n)]
+	w := [make([]float, n), make([]float, n), make([]float, n)]
+	c := [0.1550510257216822, 0.6449489742783178, 1.0]
+	if guess && len(s.curve) > 0 {
+		// The curve of the last step, drawn on.
+		for k in 0..3 {
+			p := __sv_curve(s, 1.0 + c[k] * h / s.h_old)
+			for i in 0..n { z[k][i] = p[i] - s.y[i] }
+		}
+		for i in 0..n {
+			w[0][i] = 4.178718591551904 * z[0][i] + 0.3276828207610624 * z[1][i] + 0.5233764454994495 * z[2][i]
+			w[1][i] = -4.178718591551904 * z[0][i] - 0.3276828207610624 * z[1][i] + 0.4766235545005504 * z[2][i]
+			w[2][i] = 0.5028726349457868 * z[0][i] - 2.571926949855605 * z[1][i] + 0.5960392048282249 * z[2][i]
+		}
+	}
+	goal := max(10.0 * __SV_EPS / s.tol, min(0.03, sqrt(s.tol)))
+	last := 0.0
+	s.fall = 0.0
+	for turn in 1..8 {
+		s.turns = turn
+		k0 := s.f(s.t + c[0] * h, vec_add(s.y, z[0]))
+		k1 := s.f(s.t + c[1] * h, vec_add(s.y, z[1]))
+		k2 := s.f(s.t + h, vec_add(s.y, z[2]))
+		if len(k0) != n || len(k1) != n || len(k2) != n { fail "f returns lists of different lengths" }
+		a := make([]float, n)
+		b := make([]float, 2 * n)
+		for i in 0..n {
+			a[i] = 4.178718591551904 * k0[i] + 0.3276828207610624 * k1[i] + 0.5233764454994495 * k2[i] - __SV_MU / h * w[0][i]
+			b[i] = -4.178718591551904 * k0[i] - 0.3276828207610624 * k1[i] + 0.4766235545005504 * k2[i] - (__SV_MU_RE * w[1][i] - __SV_MU_IM * w[2][i]) / h
+			b[i + n] = 0.5028726349457868 * k0[i] - 2.571926949855605 * k1[i] + 0.5960392048282249 * k2[i] - (__SV_MU_RE * w[2][i] + __SV_MU_IM * w[1][i]) / h
+		}
+		if __sv_bad(sum(a)) || __sv_bad(sum(b)) { return [] }
+		a = __sv_with(s.real, a)?
+		b = __sv_with(s.pair, b)?
+		x := __sv_size(s, a, s.y)
+		y := __sv_size(s, b[..n], s.y)
+		v := __sv_size(s, b[n..], s.y)
+		now := sqrt((x * x + y * y + v * v) / 3.0)
+		if turn > 1 {
+			s.fall = now / last
+			if !(s.fall < 1.0) || pow(s.fall, float(7 - turn)) / (1.0 - s.fall) * now > goal { return [] }
+		}
+		for i in 0..n {
+			w[0][i] += a[i]
+			w[1][i] += b[i]
+			w[2][i] += b[i + n]
+			z[0][i] = 0.09443876248897524 * w[0][i] - 0.14125529502095421 * w[1][i] + 0.03002919410514742 * w[2][i]
+			z[1][i] = 0.25021312296533332 * w[0][i] + 0.20412935229379994 * w[1][i] - 0.38294211275726192 * w[2][i]
+			z[2][i] = w[0][i] + w[1][i]
+		}
+		if now == 0.0 || (turn > 1 && s.fall / (1.0 - s.fall) * now < goal) { return z }
+		last = now
+	}
+	return []
+}
+
+// One step, not beyond goal.
+fn __sv_stiff_step(s __SvStiff, goal float, who str) ! {
+	n := len(s.y)
+	refused := false
+	while true {
+		rest := abs(goal - s.t)
+		last := s.h >= rest * 0.999999
+		// Two steps of the same length rather than a long one and a tiny one.
+		size := s.h
+		if last { size = rest } else if s.h > rest / 2.0 && s.h_lu == 0.0 { size = rest / 2.0 }
+		if !last && size <= 16.0 * __SV_EPS * abs(s.t) || !(size > 0.0) { fail "${who}: the steps became too small at t = ${s.t}, where y is ${s.y}: the solution grows without limit there, or f jumps" }
+		h := size * s.dir
+		// Factors for a step that is nearly the same serve as well, as long as it converges.
+		__sv_factor(s, h, who) catch e {
+			s.h = size / 2.0
+			continue
+		}
+		z := __sv_points(s, h, true) catch e { fail "${who}: ${e}" }
+		if len(z) == 0 {
+			if s.fresh { s.h = size / 2.0 } else { __sv_jacobian(s, who)? }
+			continue
+		}
+		next := vec_add(s.y, z[2])
+		ze := make([]float, n)
+		for i in 0..n { ze[i] = (-10.048809399827416 * z[0][i] + 1.3821427331607488 * z[1][i] - 0.3333333333333333 * z[2][i]) / h }
+		off := __sv_with(s.real, vec_add(s.rate, ze))?
+		err := __sv_size(s, off, next)
+		if (refused || len(s.curve) == 0) && err > 1.0 {
+			off = __sv_with(s.real, vec_add(s.f(s.t, vec_add(s.y, off)), ze))?
+			err = __sv_size(s, off, next)
+		}
+		safety := 0.9 * 15.0 / float(14 + s.turns)
+		factor := 10.0
+		if err > 0.0 {
+			factor = pow(err, -0.25)
+			if s.err_old > 0.0 { factor *= min(1.0, size / abs(s.h_old) * pow(s.err_old / err, 0.25)) }
+		}
+		if !(err <= 1.0) {
+			if __sv_bad(factor) { factor = 0.0 }
+			s.h = size * max(0.2, min(0.9, safety * factor))
+			refused = true
+			continue
+		}
+		factor = min(10.0, safety * factor)
+		if refused { factor = min(factor, 1.0) }
+		slow := s.turns > 2 && s.fall > 1e-3
+		s.t_old = s.t
+		s.y_old = s.y
+		s.h_old = h
+		s.err_old = max(err, 1e-10)
+		s.curve = [make([]float, n), make([]float, n), make([]float, n)]
+		for i in 0..n {
+			s.curve[0][i] = 10.048809399827416 * z[0][i] - 1.3821427331607488 * z[1][i] + 0.3333333333333333 * z[2][i]
+			s.curve[1][i] = -25.62959144707665 * z[0][i] + 10.296258113743316 * z[1][i] - 2.6666666666666665 * z[2][i]
+			s.curve[2][i] = 15.580782047249233 * z[0][i] - 8.914115380582567 * z[1][i] + 3.3333333333333335 * z[2][i]
+		}
+		if last { s.t = goal } else { s.t += h }
+		s.y = next
+		s.rate = s.f(s.t, next[..])
+		for v in s.rate {
+			if __sv_bad(v) { fail "${who}: f is not finite at t = ${s.t}, y = ${s.y}" }
+		}
+		if slow { __sv_jacobian(s, who)? } else { s.fresh = false }
+		// New factors only for a step that is worth them. A step cut short to land on a time
+		// says little about the next one.
+		if last { s.h = max(s.h, size * factor) } else if factor >= 1.2 || factor < 1.0 || slow { s.h = size * factor }
+		return
+	}
+}

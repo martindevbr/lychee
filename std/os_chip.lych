@@ -125,6 +125,12 @@ fn __os_sleep(ms int) {
 
 // ---- process ----
 
+// Writes a constant text to standard output for a program that prints nothing else but at its
+// end (compiler/back_parts.lych): n bytes at p. The rest is for other systems.
+fn __os_say(p int, n int, w int, wn int) {
+	__os_write(1, p, n)
+}
+
 fn __os_exit(code int) {
 	__stop_chip(code)
 }
@@ -256,4 +262,10 @@ fn __os_kill(p int) { }
 // A call of the Linux system by its number, for std/host; -38, "not supported", elsewhere.
 fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
 	return -38
+}
+
+// Runs f on each of the count jobs, the first at address jobs and each step bytes after the one
+// before. Where there are threads, os_linux and os_windows give each its own.
+fn __os_share(f fn(int), jobs int, step int, count int) {
+	for i in 0..count { f(jobs + i * step) }
 }

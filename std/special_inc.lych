@@ -1,0 +1,302 @@
+// Part of std/special: the incomplete gamma and beta functions and their inverses.
+
+// The two parts of a whole: low + high is 1. The smaller one is computed and the other
+// follows from it. at is the derivative of low by ln(x), or for beta by ln(x / (1 - x)).
+struct __SfParts {
+	low float
+	high float
+	at float
+}
+
+// x ln(x / m) + m - x for d = x - m: how unlikely x is where m is expected (Loader).
+fn __sf_deviance(x float, m float, d float) float {
+	if abs(d) < 0.1 * (x + m) {
+		v := d / (x + m)
+		sum := d * v
+		e := 2.0 * x * v
+		v = v * v
+		for j in 1..1000 {
+			e *= v
+			next := sum + e / float(2 * j + 1)
+			if next == sum { return sum }
+			sum = next
+		}
+		return sum
+	}
+	return x * ln(x / m) - d
+}
+
+// ---- gamma
+
+// x^a exp(-x) / gamma(a)
+fn __sf_gamma_front(a float, x float) float {
+	if a < 12.0 {
+		if x < 600.0 && x > 1e-20 { return pow(x, a) * exp(-x) / gamma(a) }
+		if a < 1.0 { return a * exp(a * ln(x) - x - __sf_lgamma1p(a)) }
+		return exp(a * ln(x) - x - lgamma(a))
+	}
+	return exp(-__sf_deviance(a, x, a - x)) * sqrt(a) / (__SF_SQRT_2PI * __sf_gamma_star(a))
+}
+
+// The incomplete gamma functions P(a, x) and Q(a, x), for a > 0 and x >= 0.
+fn __sf_gamma_parts(a float, x float, out __SfParts) {
+	if x <= 0.0 || x >= __sf_inf() {
+		out.at = 0.0
+		out.low = 0.0
+		if x > 0.0 { out.low = 1.0 }
+		out.high = 1.0 - out.low
+		return
+	}
+	front := __sf_gamma_front(a, x)
+	out.at = front
+	if a >= 10000.0 {
+		__sf_gamma_wide(a, x, out)
+	} else if x > 1.1 && x >= a {
+		out.high = front * __sf_gamma_fraction(a, x)
+		out.low = 1.0 - out.high
+	} else if x <= 1.1 && __sf_mostly_low(a, x) {
+		// 1 - x^a / gamma(a + 1), and the rest of the series of P.
+		term := 1.0
+		sum := 0.0
+		for n in 1..200 {
+			term *= -x / float(n)
+			sum += term / (a + float(n))
+			if abs(term) < 1e-17 * abs(sum) { break }
+		}
+		u := a * ln(x) - __sf_lgamma1p(a)
+		out.high = -expm1(u) - a * exp(u) * sum
+		out.low = 1.0 - out.high
+	} else {
+		term := 1.0
+		sum := 1.0
+		for n in 1..100000 {
+			term *= x / (a + float(n))
+			sum += term
+			if term < 1e-17 * sum { break }
+		}
+		out.low = front / a * sum
+		if a < 1e-290 { out.low = 1.0 }
+		out.high = 1.0 - out.low
+	}
+}
+
+// Whether Q(a, x) is the smaller one, for x up to 1.1 (Cephes).
+fn __sf_mostly_low(a float, x float) bool {
+	if x <= 0.5 { return -0.4 / ln(x) >= a }
+	return x * 1.1 >= a
+}
+
+// Q(a, x) / (x^a exp(-x) / gamma(a)) as a continued fraction, for x above a (Lentz).
+fn __sf_gamma_fraction(a float, x float) float {
+	b := x + 1.0 - a
+	c := 1e300
+	d := 1.0 / b
+	h := d
+	for i in 1..100000 {
+		n := float(i) * (a - float(i))
+		b += 2.0
+		d = 1.0 / (n * d + b)
+		c = b + n / c
+		step := d * c
+		h *= step
+		if abs(step - 1.0) < 3e-16 { break }
+	}
+	return h
+}
+
+// For a large a: the normal distribution and a correction (Temme), for every x.
+fn __sf_gamma_wide(a float, x float, out __SfParts) {
+	half := __sf_deviance(a, x, a - x)
+	n := sqrt(2.0 * (half / a))
+	if x < a { n = -n }
+	if abs(n) > 0.4 {
+		out.low = 0.0
+		if x > a { out.low = 1.0 }
+		out.high = 1.0 - out.low
+		return
+	}
+	c0 := -0.3333333333333333 + n * (0.08333333333333333 + n * (-0.014814814814814815 + n * (0.0011574074074074073 + n * (0.0003527336860670194 + n * (-0.0001787551440329218 + n * (3.919263178522438e-05 + n * (-2.185448510679992e-06 + n * (-1.85406221071516e-06 + n * (8.296711340953087e-07 + n * (-1.7665952736826078e-07 + n * (6.707853543401498e-09 + n * (1.0261809784240309e-08 + n * (-4.382036018453353e-09 + n * (9.14769958223679e-10 + n * -2.5514193994946248e-11))))))))))))))
+	c1 := -0.001851851851851852 + n * (-0.003472222222222222 + n * (0.0026455026455026454 + n * (-0.0009902263374485596 + n * (0.00020576131687242798 + n * (-4.018775720164609e-07 + n * (-1.8098550334489977e-05 + n * (7.64916091608111e-06 + n * (-1.6120900894563446e-06 + n * (4.647127802807434e-09 + n * 1.378633446915721e-07)))))))))
+	c2 := 0.004133597883597883 + n * (-0.0026813271604938273 + n * (0.0007716049382716049 + n * (2.0093878600823047e-06 + n * (-0.0001073665322636516 + n * 5.2923448829120125e-05))))
+	r := exp(-half) / (__SF_SQRT_2PI * sqrt(a)) * (c0 + (c1 + c2 / a) / a)
+	tail := 0.5 * erfc(sqrt(half))
+	if x < a {
+		out.low = tail - r
+		out.high = 1.0 - out.low
+	} else {
+		out.high = tail + r
+		out.low = 1.0 - out.high
+	}
+}
+
+// The part of the gamma distribution with shape a that lies below x: P(a, x).
+fn gammainc(a float, x float) float {
+	out := __SfParts{}
+	if !(a > 0.0 && x >= 0.0) || is_inf(a) { return __sf_nan() }
+	__sf_gamma_parts(a, x, out)
+	return out.low
+}
+
+// 1 - gammainc(a, x), exact to the last digits also where it is tiny.
+fn gammaincc(a float, x float) float {
+	out := __SfParts{}
+	if !(a > 0.0 && x >= 0.0) || is_inf(a) { return __sf_nan() }
+	__sf_gamma_parts(a, x, out)
+	return out.high
+}
+
+// ---- beta
+
+// x^a y^b / beta(a, b) for y = 1 - x, where off is a - (a + b) x.
+fn __sf_beta_front(a float, b float, x float, y float, off float) float {
+	n := a + b
+	if n < 100.0 && a > 1e-3 && b > 1e-3 && min(x, y) > 1e-3 && (x > 0.5 || b < 10.0) && (y > 0.5 || a < 10.0) {
+		return pow(x, a) * pow(y, b) / beta(a, b)
+	}
+	e := exp(-__sf_deviance(a, n * x, off) - __sf_deviance(b, n * y, -off))
+	return e * sqrt(a / n * b) / __SF_SQRT_2PI * __sf_gamma_star(n) / (__sf_gamma_star(a) * __sf_gamma_star(b))
+}
+
+// The incomplete beta functions I(a, b, x) and 1 - I, for y = 1 - x. Both are given since
+// one of them may have lost its digits.
+fn __sf_beta_parts(a float, b float, x float, y float, out __SfParts) {
+	if x <= 0.0 || y <= 0.0 {
+		out.at = 0.0
+		out.low = 0.0
+		if x > 0.0 { out.low = 1.0 }
+		out.high = 1.0 - out.low
+		return
+	}
+	off := a - (a + b) * x
+	if x > y { off = (a + b) * y - b }
+	front := __sf_beta_front(a, b, x, y, off)
+	out.at = front
+	// Below the mean I is computed, above it the other side.
+	if off >= 0.0 {
+		out.low = __sf_beta_side(a, b, x, y, off, front)
+		out.high = 1.0 - out.low
+	} else {
+		out.high = __sf_beta_side(b, a, y, x, -off, front)
+		out.low = 1.0 - out.high
+	}
+}
+
+fn __sf_beta_side(a float, b float, x float, y float, off float, front float) float {
+	if x <= 0.7 && (b <= 1.0 || b * x <= 1.0) {
+		// The power series.
+		term := 1.0
+		sum := 0.0
+		for k in 1..1000 {
+			term *= (float(k) - b) / float(k) * x
+			next := sum + term / (a + float(k))
+			if next == sum || term == 0.0 { break }
+			sum = next
+		}
+		return min(1.0, front * exp(-b * __sf_log1p(-x)) * (1.0 / a + sum))
+	}
+	// The continued fraction of Didonato and Morris.
+	c := 1.0 + off
+	c0 := b / a
+	c1 := 1.0 + 1.0 / a
+	p := 1.0
+	s := a + 1.0
+	an := 0.0
+	bn := 1.0
+	am := 1.0
+	bm := c / c1
+	r := c1 / c
+	for i in 1..10000000 {
+		n := float(i)
+		t := n / a
+		w := n * (b - n) * x
+		e := a / s
+		alpha := p * (p + c0) * e * e * (w * x)
+		e = (t + 1.0) / (c1 + t + t)
+		beta := n + w / s + e * (c + n * (y + 1.0))
+		p = t + 1.0
+		s += 2.0
+		t = alpha * an + beta * am
+		an = am
+		am = t
+		t = alpha * bn + beta * bm
+		bn = bm
+		bm = t
+		last := r
+		r = am / bm
+		if abs(r - last) <= 1e-16 * r { break }
+		an /= bm
+		bn /= bm
+		am = r
+		bm = 1.0
+	}
+	return min(1.0, front * r)
+}
+
+// The part of the beta distribution with a and b that lies below x, from 0 to 1.
+fn betainc(a float, b float, x float) float {
+	out := __SfParts{}
+	if !(a > 0.0 && b > 0.0 && x >= 0.0 && x <= 1.0) || is_inf(a + b) { return __sf_nan() }
+	__sf_beta_parts(a, b, x, 1.0 - x, out)
+	return out.low
+}
+
+// ---- inverses
+
+// The x where the lower part is p and the upper one q = 1 - p; the smaller of them decides.
+// b is 0 for gamma; for beta the result is x / (1 - x). Newton's method for the logarithm of
+// the part, by the logarithm of x, where both are nearly straight; the root stays between
+// two bounds, so that it ends.
+fn __sf_inverse(a float, b float, p float, q float) float {
+	if p <= 0.0 { return 0.0 }
+	if q <= 0.0 { return __sf_inf() }
+	z := -__sf_normal_tail(min(p, q))
+	if p <= q { z = -z }
+	u := 0.0
+	if b == 0.0 {
+		w := 1.0 - 1.0 / (9.0 * a) + z / (3.0 * sqrt(a))
+		if a > 0.5 && w > 0.1 { u = ln(a) + 3.0 * ln(w) } else { u = (ln(p) + lgamma(a + 1.0)) / a }
+	} else {
+		u = ln(a / b) + z * sqrt(1.0 / a + 1.0 / b)
+	}
+	return __sf_inverse_from(a, b, p, q, u)
+}
+
+// The same from a first guess u for the logarithm of x.
+fn __sf_inverse_from(a float, b float, p float, q float, u float) float {
+	lower := p <= q
+	goal := min(p, q)
+	low := -746.0
+	high := 746.0
+	out := __SfParts{}
+	for turn in 0..200 {
+		if !(u > low && u < high) { u = (low + high) / 2.0 }
+		x := exp(u)
+		if b == 0.0 { __sf_gamma_parts(a, x, out) } else { __sf_beta_parts(a, b, x / (1.0 + x), 1.0 / (1.0 + x), out) }
+		part := out.low
+		slope := out.at
+		if !lower {
+			part = out.high
+			slope = -slope
+		}
+		if (part < goal) == lower { low = u } else { high = u }
+		step := (ln(goal) - ln(part)) * part / slope
+		if abs(step) < 1e-8 { return x + x * step }
+		if high - low < 1e-15 * abs(u) + 1e-300 { return x }
+		if is_nan(step) || is_inf(step) { u = (low + high) / 2.0 } else { u += step }
+	}
+	return exp(u)
+}
+
+// The x with gammainc(a, x) = p.
+fn gammaincinv(a float, p float) float {
+	if !(a > 0.0 && p >= 0.0 && p <= 1.0) || is_inf(a) { return __sf_nan() }
+	return __sf_inverse(a, 0.0, p, 1.0 - p)
+}
+
+// The x with betainc(a, b, x) = p.
+fn betaincinv(a float, b float, p float) float {
+	if !(a > 0.0 && b > 0.0 && p >= 0.0 && p <= 1.0) || is_inf(a + b) { return __sf_nan() }
+	x := __sf_inverse(a, b, p, 1.0 - p)
+	if is_inf(x) { return 1.0 }
+	return x / (1.0 + x)
+}

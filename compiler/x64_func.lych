@@ -299,10 +299,13 @@ fn xe_stub(e XmEmit, s XmStub) {
 		xm_rr(a, 1, 0xF7, 7, s.reg)
 		xm_jmp(a, s.back)
 	} else {
-		// As called from the stub, whichever way it goes: a tail leaves the return address.
+		// As called from the stub, whichever way it goes: a tail leaves the return address. The
+		// place is not given: __trap finds it in the table for stack traces by that address.
 		if s.kind == XT_TAIL || e.uses[s.reg] == 1 {
 			xe_static_addr(e, RA_RCX, s.msg)
-			xe_static_addr(e, RA_RDX, ir_place(s.place))
+			// xor edx, edx
+			xm_b(a, 0x31)
+			xm_b(a, 0xD2)
 		}
 		if s.kind == XT_TAIL {
 			xm_b(a, 0xE9)
@@ -312,6 +315,7 @@ fn xe_stub(e XmEmit, s XmStub) {
 			return
 		}
 		if e.uses[s.reg] == 1 { xe_call(e, e.g.trap) } else { xm_calls(a, s.back) }
+		append(a.site_traps, len(a.site_ret))
 		xe_site(e, (e.g.p.cx.statics.place_pos[ir_place(s.place)] or 0) | (ir_copy(s.place) << 32), 0)
 	}
 }

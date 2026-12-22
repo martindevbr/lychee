@@ -1,0 +1,201 @@
+// std/stats. Run with: lychee test tests/stats.lych
+// tests/tools/diff_stats.py compares it with Python's statistics, NumPy and SciPy, and
+// tests/tools/special_accuracy.py measures the distributions against mpmath.
+import "std/stats"
+// Its own test runs with these.
+import "../examples/measurements.lych"
+
+fn near(a float, b float, tol float) bool {
+	if a == b || abs(a - b) <= tol * abs(b) { return true }
+	println("got ${a}, expected ${b}")
+	return false
+}
+
+// The error of f, or "" when it has none.
+fn why[T](f fn() !T) str {
+	f() catch e { return e }
+	return ""
+}
+
+test "one list" {
+	xs := [3, 1, 4, 1, 5, 9, 2, 6]
+	assert mean(xs)? == 3.875 && median(xs)? == 3.5 && xs[0] == 3
+	assert near(variance(xs)?, 7.553571428571429, 1e-15) && near(stdev(xs)?, 2.748376143938713, 1e-15)
+	assert near(pvariance(xs)?, 6.609375, 1e-15) && near(pstdev(xs)?, sqrt(6.609375), 1e-15)
+	assert percentile(xs, 0)? == 1 && percentile(xs, 100)? == 9 && near(percentile(xs, 90)?, 6.9, 1e-15)
+	assert median([2.5])? == 2.5 && median([1, 2])? == 1.5 && pvariance([4])? == 0
+	s := describe(xs)?
+	assert s.n == 8 && s.mean == 3.875 && s.min == 1 && s.p25 == 1.75 && s.median == 3.5 && s.p75 == 5.25 && s.max == 9
+	assert is_nan(describe([1])?.stdev)
+	assert average([1, 2, 3], [1, 0, 3])? == 2.5
+	assert near(mean([1e308, 1.5e308, 1e308])?, 1.1666666666666667e308, 1e-15)
+	assert mean([1e100, 1, -1e100])? == 1.0 / 3
+	assert rankdata([10, 20, 10, 5]) == [2.5, 4, 2.5, 1]
+}
+
+test "data far from 0" {
+	// NumAcc4 of NIST: the mean is 10000000.2 and the deviation 0.1.
+	xs := [10000000.2]
+	for i in 0..500 {
+		append(xs, 10000000.1)
+		append(xs, 10000000.3)
+	}
+	assert near(mean(xs)?, 10000000.2, 2e-16) && near(stdev(xs)?, 0.1, 1e-8)
+	r := Running{}
+	for x in xs { running_add(r, x) }
+	assert near(r.mean, 10000000.2, 1e-15) && near(running_stdev(r)?, 0.1, 1e-8)
+	ys := map(xs, x => 1e15 + round(x * 10) % 10)
+	assert near(pvariance(ys)?, 1000.0 / 1001, 1e-12)
+}
+
+test "selection on hard orders" {
+	for n in [1, 2, 3, 10, 1000, 20001] {
+		up := make([]float, n)
+		for i in 0..n { up[i] = float(i) }
+		down := up[..]
+		reverse(down)
+		organ := map(up, x => min(x, float(n) - x))
+		same := map(up, x => 7.0)
+		saw := map(up, x => float(int(x) % 10))
+		for xs in [up, down, organ, same, saw] {
+			ys := xs[..]
+			sort(ys, (a, b) => a < b)
+			for q in [0.0, 1, 50, 99, 100] {
+				at := float(n - 1) * (q / 100)
+				k := int(at)
+				want := ys[k]
+				if k + 1 < n { want += (ys[k + 1] - ys[k]) * (at - float(k)) }
+				assert abs(percentile(xs, q)? - want) < 1e-9
+			}
+		}
+	}
+}
+
+test "histogram" {
+	h := histogram([1, 2, 1, 4, 5, 3, 2], 4)?
+	assert h.counts == [2, 2, 1, 2] && h.edges == [1, 2, 3, 4, 5]
+	assert histogram([3, 3], 2)?.edges == [2.5, 3, 3.5] && histogram([3, 3], 2)?.counts == [0, 2]
+	assert histogram_edges([1, 2, 3, 10, 0.5, 99], [1, 2, 10])?.counts == [1, 3]
+	xs := norm_dist(0, 1)?.rvs(5000)
+	assert sum(histogram(xs, 37)?.counts) == 5000
+	assert why(() => histogram([1, 2], 0)) == "histogram: 0 bins; it needs 1 or more"
+	assert contains(why(() => histogram_edges([1], [2, 2])), "the edges must go up")
+}
+
+test "two lists" {
+	xs := [1, 2, 3, 4, 5]
+	ys := [2, 4, 5, 4, 5]
+	assert covariance(xs, ys)? == 1.5 && near(correlation(xs, ys)?, 0.7745966692414834, 1e-15)
+	assert spearmanr(xs, [1, 8, 27, 64, 125])?.statistic == 1
+	// Norris, of the reference data of NIST for linear regression.
+	x := [0.2, 337.4, 118.2, 884.6, 10.1, 226.5, 666.3, 996.3, 448.6, 777, 558.2, 0.4, 0.6, 775.5, 666.9, 338, 447.5, 11.6, 556, 228.1, 995.8, 887.6, 120.2, 0.3, 0.3, 556.8, 339.1, 887.2, 999, 779, 11.1, 118.3, 229.2, 669.1, 448.9, 0.5]
+	y := [0.1, 338.8, 118.1, 888, 9.2, 228.1, 668.5, 998.5, 449.1, 778.9, 559.2, 0.3, 0.1, 778.1, 668.8, 339.3, 448.9, 10.8, 557.7, 228.3, 998, 888.8, 119.6, 0.3, 0.6, 557.6, 339.3, 888, 998.5, 778.9, 10.2, 117.6, 228.9, 668.4, 449.2, 0.2]
+	fit := linregress(x, y)?
+	assert near(fit.slope, 1.00211681802045, 1e-14) && near(fit.intercept, -0.262323073774029, 1e-12)
+	assert near(fit.stderr, 0.429796848199937e-3, 1e-12) && near(fit.intercept_stderr, 0.232818234301152, 1e-12)
+	assert near(fit.rvalue * fit.rvalue, 0.999993745883712, 1e-14) && fit.pvalue < 1e-80
+	flat := linregress([1, 2, 3], [5, 5, 5])?
+	assert flat.slope == 0 && flat.intercept == 5 && flat.pvalue == 1
+	assert linregress([1, 2, 3], [2, 4, 6])?.pvalue == 0
+}
+
+test "running" {
+	xs := gamma_dist(2, 3)?.rvs(1000)
+	a := Running{}
+	b := Running{}
+	for i, x in xs { if i % 4 == 0 { running_add(a, x) } else { running_add(b, x) } }
+	r := running_merge(a, running_merge(Running{}, b))
+	assert r.n == 1000 && near(r.mean, mean(xs)?, 1e-13) && near(running_stdev(r)?, stdev(xs)?, 1e-13)
+	assert r.min == min_of(xs) && r.max == max_of(xs)
+	assert why(() => running_stdev(Running{})) == "running_stdev: the list is empty"
+}
+
+test "distributions" {
+	z := norm_dist(0, 1)?
+	assert near(z.ppf(0.975), 1.959963984540054, 1e-15) && near(z.cdf(-10), 7.619853024160525e-24, 1e-14)
+	assert near(z.sf(37), 5.725571222524577e-300, 1e-13) && near(z.pdf(0), 0.3989422804014327, 1e-15)
+	assert near(norm_dist(100, 15)?.cdf(130), 0.9772498680518208, 1e-15)
+	assert near(t_dist(10)?.ppf(0.975), 2.2281388519862744, 1e-14) && near(t_dist(1)?.cdf(1), 0.75, 1e-15)
+	assert near(chi2_dist(1)?.ppf(0.95), 3.841458820694124, 1e-14) && near(f_dist(3, 20)?.ppf(0.95), 3.0983912121407795, 1e-13)
+	b := binom_dist(10, 0.5)?
+	assert near(b.pmf(5), 252.0 / 1024, 1e-15) && near(b.cdf(5), 638.0 / 1024, 1e-15) && b.cdf(5.9) == b.cdf(5) && b.pmf(5.5) == 0
+	assert b.cdf(-1) == 0 && b.cdf(10) == 1 && b.sf(10) == 0 && b.ppf(0.5) == 5 && b.ppf(1) == 10 && b.ppf(0) == 0
+	assert binom_dist(0, 0.5)?.cdf(0) == 1 && binom_dist(5, 1)?.pmf(5) == 1 && binom_dist(5, 0)?.ppf(0.9) == 0
+	assert near(poisson_dist(3)?.cdf(2), 8.5 * exp(-3), 1e-14) && poisson_dist(0)?.pmf(0) == 1 && poisson_dist(0)?.ppf(0.5) == 0
+	assert near(expon_dist(2)?.sf(6), exp(-3), 1e-15) && near(gamma_dist(2, 3)?.pdf(3), exp(-1) / 3, 1e-15)
+	assert near(beta_dist(2, 2)?.cdf(0.25), 0.15625, 1e-14) && beta_dist(1, 1)?.pdf(0) == 1 && beta_dist(0.5, 1)?.pdf(0) == 1.0 / 0.0
+	assert is_nan(z.cdf(0.0 / 0.0)) && z.cdf(1.0 / 0.0) == 1 && z.ppf(0) == -1.0 / 0.0 && z.ppf(1) == 1.0 / 0.0
+	for d in [z, norm_dist(-5, 0.1)?, t_dist(0.7)?, t_dist(30)?, chi2_dist(4)?, f_dist(5, 2)?, gamma_dist(0.2, 9)?, beta_dist(0.4, 7)?, expon_dist(0.01)?] {
+		for p in [1e-12, 0.001, 0.3, 0.5, 0.6, 0.99] {
+			assert near(d.cdf(d.ppf(p)), p, 1e-12)
+			assert near(d.sf(d.ppf(p)), 1 - p, 1e-11)
+			// The density is the slope of cdf.
+			x := d.ppf(p)
+			h := 1e-6 * abs(x) + 1e-9
+			if p > 0.01 { assert near((d.cdf(x + h) - d.cdf(x - h)) / (2 * h), d.pdf(x), 1e-4) }
+		}
+	}
+	for d in [binom_dist(1, 0.3)?, binom_dist(40, 0.01)?, binom_dist(1000000, 0.7)?, poisson_dist(0.1)?, poisson_dist(20)?, poisson_dist(1e6)?] {
+		for p in [1e-9, 0.2, 0.5, 0.95, 0.999999] {
+			k := d.ppf(p)
+			assert d.cdf(k) >= p && (k == 0 || d.cdf(k - 1) < p) && d.ppf(d.cdf(k)) == k
+		}
+	}
+	assert why(() => norm_dist(0, 0)) == "norm_dist: mu is 0.0 and sigma 0.0; mu must be finite and sigma above 0"
+	for e in [why(() => t_dist(0)), why(() => chi2_dist(-1)), why(() => f_dist(1, 0.0 / 0.0)), why(() => gamma_dist(0, 1)), why(() => expon_dist(0)), why(() => beta_dist(1, 0)), why(() => binom_dist(-1, 0.5)), why(() => binom_dist(5, 1.5)), why(() => poisson_dist(-1))] { assert e != "" }
+}
+
+test "random numbers" {
+	for d in [norm_dist(3, 2)?, t_dist(9)?, chi2_dist(3)?, f_dist(6, 30)?, gamma_dist(0.3, 1)?, expon_dist(4)?, beta_dist(0.2, 3)?, binom_dist(20, 0.8)?, binom_dist(1000, 0.4)?, poisson_dist(2)?, poisson_dist(900)?] {
+		random_seed(7)
+		xs := d.rvs(20000)
+		// The counts between the quartiles of the distribution.
+		edges := [d.ppf(0.25), d.ppf(0.5), d.ppf(0.75)]
+		for e in edges {
+			part := float(len(filter(xs, x => x <= e))) / 20000
+			assert abs(part - d.cdf(e)) < 0.018
+		}
+		random_seed(7)
+		assert d.rvs(5) == xs[..5] && d.rvs(0) == []
+	}
+	assert binom_dist(9, 1)?.draw() == 9 && binom_dist(9, 0)?.draw() == 0 && poisson_dist(0)?.draw() == 0
+}
+
+test "tests and intervals" {
+	a := [30.02, 29.99, 30.11, 29.97, 30.01, 29.99]
+	b := [29.89, 29.93, 29.72, 29.98, 30.02, 29.98]
+	r := ttest_ind(a, b, false)?
+	assert near(r.statistic, 1.959, 1e-3) && near(r.pvalue, 0.09077, 1e-3) && near(r.df, 7.031, 1e-3)
+	r = ttest_ind(a, b, true)?
+	assert near(r.pvalue, 0.07857, 1e-3) && r.df == 10
+	assert near(ttest_rel([1, 2, 3, 4], [2, 2, 4, 6])?.statistic, -2.449489742783178, 1e-14)
+	assert near(ttest_1samp([1, 2, 3, 4], 2.5)?.pvalue, 1, 1e-15)
+	assert near(chisquare([16, 18, 16, 14, 12, 12], [])?.pvalue, 0.8491450360846096, 1e-13)
+	assert near(chi2_contingency([[10, 10, 20], [20, 20, 20]])?.pvalue, 0.24935220877729614, 1e-13)
+	assert near(mannwhitneyu([19, 22, 16, 29, 24], [20, 11, 17, 12])?.pvalue, 0.1111111111111111, 1e-14)
+	assert mannwhitneyu([19, 22, 16, 29, 24], [20, 11, 17, 12])?.statistic == 17
+	i := proportion_ci(0, 10, 0.95)?
+	assert i.low == 0 && near(i.high, 0.2775327998628892, 1e-13)
+	c := mean_ci([1, 2, 3, 4, 5], 0.95)?
+	assert near(c.low, 1.0367568385224397, 1e-13) && near(c.high, 4.96324316147756, 1e-13)
+}
+
+test "errors say what to do" {
+	empty := make([]float, 0)
+	assert why(() => mean(empty)) == "mean: the list is empty"
+	assert why(() => stdev([1])) == "stdev: 1 numbers are too few; it needs 2"
+	assert why(() => stdev(empty)) == "stdev: the list is empty"
+	assert starts_with(why(() => mean([1, 0.0 / 0.0])), "mean: number 1 is nan; leave out what is missing first")
+	assert starts_with(why(() => median([1, 0.0 / 0.0])), "median: number 1 is nan")
+	assert why(() => percentile([1, 2], 101)) == "percentile: q is 101.0; it goes from 0 to 100"
+	assert why(() => correlation([1, 2], [1, 2, 3])) == "correlation: the lists have 2 and 3 numbers; they need the same length"
+	assert contains(why(() => correlation([1, 1], [1, 2])), "all numbers of a list are the same")
+	assert contains(why(() => linregress([1, 1], [1, 2])), "no line can be told")
+	assert contains(why(() => average([1, 2], [0, 0])), "weights")
+	assert contains(why(() => ttest_ind([1, 1], [1, 1], true)), "do not vary")
+	assert contains(why(() => chisquare([1, 2], [5, 5])), "adds up to 3.0 and expected to 10.0")
+	assert contains(why(() => chi2_contingency([[1, 0], [2, 0]])), "only zeros")
+	assert contains(why(() => mean_ci([1, 2], 95)), "a part of 1, such as 0.95")
+	assert contains(why(() => proportion_ci(11, 10, 0.9)), "count goes from 0 to n")
+	assert contains(why(() => mannwhitneyu([1, 1, 1], [1, 1])), "all numbers are the same")
+}

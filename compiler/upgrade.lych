@@ -10,6 +10,7 @@
 import "std/fs"
 import "std/hash"
 import "paths.lych"
+import "target.lych"
 
 fn up_windows() bool {
 	return os_name() == "windows"
@@ -41,6 +42,7 @@ fn up_run(dir str, current str, force bool) !str {
 	base := env("LYCHEE_RELEASE_URL") or "https://github.com/martindevbr/lychee/releases/latest/download"
 	while ends_with(base, "/") { base = base[..len(base) - 1] }
 	asset := "lychee-linux-x86_64.tar.gz"
+	if tg_on_arm() { asset = "lychee-linux-arm64.tar.gz" }
 	exe := "lychee"
 	if up_windows() {
 		asset = "lychee-windows-x86_64.zip"

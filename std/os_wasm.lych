@@ -59,6 +59,11 @@ fn __wasm_trace(sp int, pc int, fault bool) str {
 	return ""
 }
 
+// Every check gives its place here.
+fn __wasm_trap_place(sp int, pc int) str {
+	return ""
+}
+
 // Asks for more memory, in pages of 64 KB. Returns the number of pages before, or -1. The
 // body is a placeholder: the compiler supplies the code.
 fn __mem_grow(pages int) int { return 0 }
@@ -196,8 +201,7 @@ fn __ld32(p int) int {
 
 // The place of a buffer as WASI wants it: the address and the length, 4 bytes each. After it,
 // at +8, the call leaves the count.
-fn __iovec(p int, n int) int {
-	v := __scratch()
+fn __iovec(v int, p int, n int) int {
 	__st(v, p | (n << 32))
 	__st(v + 8, 0)
 	return v
@@ -205,15 +209,26 @@ fn __iovec(p int, n int) int {
 
 // Writes n bytes to a descriptor. Returns the count written, or -1.
 fn __write_all(fd int, p int, n int) int {
+	return __write_with(__scratch(), fd, p, n)
+}
+
+// The same, with 16 bytes at v for the call.
+fn __write_with(v int, fd int, p int, n int) int {
 	done := 0
 	while done < n {
-		v := __iovec(p + done, min(n - done, 1073741824))
+		__iovec(v, p + done, min(n - done, 1073741824))
 		if !__ok(__wasi_write(fd, v, 1, v + 8)) { return -1 }
 		k := __ld(v + 8)
 		if k == 0 { return -1 }
 		done += k
 	}
 	return done
+}
+
+// Writes a constant text to standard output for a program that prints nothing else but at its
+// end (compiler/back_parts.lych): n bytes at p, with room for the call at v.
+fn __os_say(p int, n int, v int, room int) {
+	__write_with(v, 1, p, n)
 }
 
 fn __os_write(fd int, p int, n int) {
@@ -424,4 +439,10 @@ fn __os_conns() int { return 0 }
 // A call of the Linux system by its number, for std/host; -38, "not supported", elsewhere.
 fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
 	return -38
+}
+
+// Runs f on each of the count jobs, the first at address jobs and each step bytes after the one
+// before. Where there are threads, os_linux and os_windows give each its own.
+fn __os_share(f fn(int), jobs int, step int, count int) {
+	for i in 0..count { f(jobs + i * step) }
 }

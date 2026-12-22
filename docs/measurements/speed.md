@@ -19,11 +19,11 @@ Four programs, each also written in Rust and built with `rustc -C opt-level=3`. 
 | | Lychee | Rust |
 |---|---|---|
 | Build of a small program | about 0.05 to 0.2 s | about 0.4 s |
-| Hello world executable, Windows | 16 KB | 130 KB |
-| Hello world executable, Linux | 15 KB | not measured |
-| Guestbook web application | 44 KB | not written |
+| Hello world executable, Windows | 1,024 bytes; 23,040 in 0.17 | 130 KB |
+| Hello world executable, Linux | 342 bytes; 21,184 in 0.17 | 4.5 MB, 282 KB for size ([size.md](size.md)) |
+| Guestbook web application of that time | 44 KB in 0.13 | not written |
 
-The executables grew after 0.10 (5.5 KB, 4.6 KB and 27 KB before) with the stack trace table, the code that prints traces, and the handlers for stack overflow and stop requests.
+What a hello world does not use is left out since 0.18; programs that can stop with an error keep the rest, about 18 KB. The executables grew after 0.10 (5.5 KB, 4.6 KB and 27 KB before) with the stack trace table, the code that prints traces, and the handlers for stack overflow and stop requests.
 
 **Safety cost.** Integer overflow stops the program (after 0.10). The same compiler built each program with the checks and without them (`LYCHEE_OVF=0`), and both were timed interleaved, pinned to one core, 31 runs each:
 

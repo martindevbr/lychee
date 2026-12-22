@@ -103,6 +103,29 @@ fn __sv_grad(f fn([]float) float, u []float, s []float) []float {
 // all. f should change smoothly; x has about 8 good digits. Quasi-Newton (BFGS), with
 // derivatives taken from f itself.
 fn minimize(f fn([]float) float, x0 []float) ![]float {
+	return __sv_minimize(f, (u, s) => __sv_grad(f, u, s), x0)?
+}
+
+// The same with the derivatives of f, which df gives, one for each variable: faster, and x has
+// 10 to 16 good digits instead of 8. df is compared with f at x0, so a slip in it is an error.
+fn minimize_grad(f fn([]float) float, x0 []float, df fn([]float) []float) ![]float {
+	n := len(x0)
+	g := df(x0[..])
+	if len(g) != n { fail "minimize_grad: df returns ${len(g)} numbers for ${n} variables" }
+	ones := make([]float, n, 1.0)
+	__sv_same_slopes("minimize_grad: df gives", g, __sv_grad(f, x0, ones), x0)?
+	return __sv_minimize(f, (u, s) => __sv_times(df(__sv_times(u, s)), s), x0)?
+}
+
+// Fails when the derivatives g are not those that the values of f show, near x.
+fn __sv_same_slopes(who str, g []float, h []float, x []float) ! {
+	size := norm(h)
+	for i, v in g {
+		if !(abs(v - h[i]) <= 1e-3 * (abs(h[i]) + 1e-3 * size) + 1e-7) && !__sv_bad(h[i]) { fail "${who} ${v} as derivative ${i} at ${x}, and the values of f show ${h[i]}; check its formula" }
+	}
+}
+
+fn __sv_minimize(f fn([]float) float, slopes fn([]float, []float) []float, x0 []float) ![]float {
 	n := len(x0)
 	s := make([]float, n, 1.0)
 	x := make([]float, n)
@@ -115,7 +138,7 @@ fn minimize(f fn([]float) float, x0 []float) ![]float {
 	y := f(x0[..])
 	if __sv_bad(y) { fail "minimize: f(x0) is ${y}; start where f is finite" }
 	first := y
-	g := __sv_grad(f, x, s)
+	g := slopes(x, s)
 	h := eye(n)
 	// Before the first step nothing is known about how the slope changes.
 	fresh := true
@@ -140,7 +163,7 @@ fn minimize(f fn([]float) float, x0 []float) ![]float {
 			if !(w <= y + 1e-4 * t * down) {
 				high = t
 			} else {
-				zg := __sv_grad(f, z, s)
+				zg := slopes(z, s)
 				if w < by {
 					best = z
 					by = w

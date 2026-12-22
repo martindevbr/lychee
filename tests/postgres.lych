@@ -295,6 +295,62 @@ test "what does not fit a struct is an error" {
 	net_stop(f.l)
 }
 
+enum Mood {
+	Calm
+	Loud(int)
+}
+
+struct Wide {
+	n int
+	x float
+	ok bool
+	small byte
+	text str
+	on ?int
+	ox ?float
+	ook ?bool
+	otext ?str
+	list []int
+	by map[str]float
+	mood Mood
+	omood ?Mood
+	more Extra
+	omore ?Extra
+	any Json
+}
+
+test "every kind of field, in any order of the columns" {
+	f := start_fake()?
+	db := pg_open(url(f))?
+	cols := "extra:25 any:114 omore:114 more:3802 omood:25 mood:25 by:114 list:1007 otext:25 ook:16 ox:701 on:20 text:25 small:21 ok:16 x:701 n:20"
+	full := ["?", "[1]", "{\"a\": 2, \"z\": [{}]}", " {\"a\": 1}", "Calm", "Calm", "{\"q\": 0.5, \"r\": \"7\"}", "{4,-5}", "", "f", "-1e-3", "-9223372036854775808", "a\"\\\n\xff", "255", "t", "0.30000000000000004", "123456789012345678"]
+	bare := ["\x00", "\x00", "\x00", "{\"a\":\"3\"}", "\x00", "Calm", "{}", "{}", "\x00", "\x00", "\x00", "\x00", "", " 0 ", "f", "12345678901234567890.5", "-0"]
+	send(f.next, [cols])
+	assert pg_query_as[Wide](db, "select 1", [])? == []
+	rows := [cols]
+	for r in [full, bare, full] {
+		for v in r { append(rows, v) }
+	}
+	send(f.next, rows)
+	got := pg_query_as[Wide](db, "select 1", [])?
+	a := Wide{n: 123456789012345678, x: 0.30000000000000004, ok: true, small: 255, text: "a\"\\\n\xff", on: -9223372036854775807 - 1, ox: -0.001, ook: false, otext: "", list: [4, -5], by: {"q": 0.5, "r": 7.0}, mood: Calm, omood: Calm, more: Extra{a: 1}, omore: Extra{a: 2}, any: JStr("[1]")}
+	b := Wide{n: 0, x: 12345678901234567890.5, ok: false, small: 0, text: "", list: [], by: make(map[str]float), mood: Calm, more: Extra{a: 3}, any: JNull}
+	assert got == [a, b, a]
+	// The error is that of the first bad value in the order of the columns.
+	for i, bad in ["", "", "[1]", "{\"a\": 1} {}", "Red", "{\"Loud\": 1}", "[]", "{a}", "", "", "1x", "1.5", "", "256", "maybe", "0x1", "9223372036854775808"] {
+		if bad == "" { continue }
+		wrong := append([cols], full[0])
+		for v in full[1..] { append(wrong, v) }
+		wrong[i + 1] = bad
+		if i < 15 { wrong[17] = "bad too" }
+		send(f.next, wrong)
+		e := error_of(pg_query_as[Wide](db, "select 1", [])) or "(none)"
+		assert starts_with(e, "postgres: field \"${split(split(cols, " ")[i], ":")[0]}") && contains(e, "expected ")
+	}
+	pg_close(db)
+	net_stop(f.l)
+}
+
 struct Fresh {
 	id int
 	name str

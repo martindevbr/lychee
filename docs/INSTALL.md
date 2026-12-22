@@ -16,7 +16,7 @@ Linux (installs to `~/.local/bin`):
 curl -fsSL https://raw.githubusercontent.com/martindevbr/lychee/main/install.sh | sh
 ```
 
-Both download the latest [release](https://github.com/martindevbr/lychee/releases) and check its SHA-256 sum before installing. Later, `lychee upgrade` does the same in place, and `lychee version` prints the version you have. Releases exist for x86-64 only; to build from source, see [Building from source](#building-from-source).
+Both download the latest [release](https://github.com/martindevbr/lychee/releases) and check its SHA-256 sum before installing. Later, `lychee upgrade` does the same in place, and `lychee version` prints the version you have. Releases exist for Windows on x86-64 and for Linux on x86-64 and [ARM64](ARM64.md); to build from source, see [Building from source](#building-from-source).
 
 Then start a project:
 
@@ -49,13 +49,17 @@ lychee check file.lych              report errors only
 lychee summary file.lych            public signatures without bodies (also a package or std module)
 lychee add github.com/u/repo@v1.0  download a package and pin it in lychee.mod and lychee.lock
 lychee get                         download the packages lychee.lock pins; builds never use the network
+lychee fmt                         put the files of a directory in the canonical layout
+lychee doc sort_by                 what a function of the library does
 lychee spec                        print the language specification
+lychee spec http csv               how to use modules
+lychee mcp                         the compiler as tools for a coding agent
 lychee lsp                         language server for editors
 lychee new api myapi               start a project: site, api, cli or worker
 lychee upgrade                     replace lychee with the latest release
 ```
 
-Add `--json` right after the command to get diagnostics as JSON lines. Where the fix is mechanical, each line also carries the edit to apply; the format is in [REFERENCE.md](REFERENCE.md#json-diagnostics).
+`--target` right after the command chooses another system: `windows`, `linux`, `wasm`, `esp32c3` or `esp32s3`. Add `--json` there to get diagnostics as JSON lines. Where the fix is mechanical, each line also carries the edit to apply; the format is in [REFERENCE.md](REFERENCE.md#json-diagnostics).
 
 ## Editors
 

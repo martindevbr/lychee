@@ -110,11 +110,8 @@ fn __sv_part(f fn(float) float, a float, b float, rule [][]float) !__SvPart {
 // of Dormand and Prince of orders 5 and 4, which chooses its steps by itself.
 fn solve_ivp(f fn(float, []float) []float, ts []float, y0 []float, tol float) ![][]float {
 	if len(ts) == 0 { return [] }
-	if !(tol >= 1e-15 && tol < 1.0) { fail "solve_ivp: tol is ${tol}; use a number such as 1e-6" }
+	__sv_times_ok(ts, tol, "solve_ivp")?
 	up := ts[len(ts) - 1] >= ts[0]
-	for i, t in ts {
-		if __sv_bad(t) || (i > 0 && t != ts[i - 1] && (t > ts[i - 1]) != up) { fail "solve_ivp: ts[${i}] is ${t}; the times must be finite and go in one direction" }
-	}
 	n := len(y0)
 	t := ts[0]
 	y := y0[..]
@@ -132,7 +129,7 @@ fn solve_ivp(f fn(float, []float) []float, ts []float, y0 []float, tol float) ![
 		steps := 0
 		while t != goal {
 			steps += 1
-			if steps > 500000 { fail "solve_ivp: 500000 steps towards t = ${goal} only reached ${t}; the equations are stiff (some part changes far faster than the rest), or tol is too small" }
+			if steps > 500000 { fail "solve_ivp: 500000 steps towards t = ${goal} only reached ${t}; the equations are stiff (some part changes far faster than the rest): use solve_ivp_stiff, or a larger tol" }
 			rest := abs(goal - t)
 			step := h
 			last := h >= rest * 0.999999

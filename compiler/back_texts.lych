@@ -1,0 +1,194 @@
+// Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used.
+
+import "back.lych"
+import "back_parts.lych"
+import "ir.lych"
+import "lower_state.lych"
+import "opt_fold.lych"
+import "paths.lych"
+
+// The longest text written at once: the buffer never held more than 32768 bytes, and a console
+// of Windows gets 16000 units at a time.
+const BP_TEXT = 16000
+
+fn _inst(op int, d int, x int) IrInst {
+	return IrInst{op: op, d: d, x: x}
+}
+struct BpTexts {
+	p BkProg
+	print int
+	println int
+	exit int
+	entry int
+	main int
+	// main is called once, by the entry
+	main_ends bool
+}
+
+// The text of static object id, or none for another kind of object.
+fn _text(t BpTexts, id int) ?str {
+	st := t.p.cx.statics
+	if st.kinds[id] != LS_STR { return none }
+	return st.texts[id]
+}
+
+// Whether the program is over after block b of function i, from instruction k on: nothing but
+// releases before the call of exit or the return of main.
+fn _ends(t BpTexts, i int, f IrFunc, b int, k int) bool {
+	for _ in 0..len(f.blocks) + 1 {
+		insts := f.blocks[b].insts
+		while k < len(insts) {
+			n := insts[k]
+			if n.op == IR_CALL && n.x == t.exit { return true }
+			if n.op == IR_RET { return i == t.main && t.main_ends && (n.y != 1 || n.b == 0) }
+			if n.op == IR_JMP { break }
+			if n.op != IR_RELEASE && n.op != IR_STATIC { return false }
+			k += 1
+		}
+		if k >= len(insts) { return false }
+		b = insts[k].x
+		k = 0
+	}
+	return false
+}
+
+struct BpChain {
+	func int
+	block int
+	// the calls of the chain, by their number in the block
+	calls []int
+	text str
+}
+
+// The calls that print in block b of function i, when they print constants one after the other
+// and end the program; none when some call there does not.
+fn _chain(t BpTexts, i int, f IrFunc, b int) ?BpChain {
+	insts := f.blocks[b].insts
+	c := BpChain{func: i, block: b}
+	texts := make(map[int]str)
+	last := 0
+	for k, n in insts {
+		if n.op == IR_CALL && n.x == t.exit { break }
+		if n.op == IR_STATIC {
+			texts[n.d] = _text(t, n.x) or ""
+			if _text(t, n.x) == none { delete(texts, n.d) }
+			continue
+		}
+		if n.op == IR_CALL && (n.x == t.print || n.x == t.println) {
+			args := n.args or []
+			if len(args) != 1 || !ir_is_reg(args[0]) || !has(texts, ir_num(args[0])) { return none }
+			append(c.calls, k)
+			c.text = c.text + texts[ir_num(args[0])]
+			if n.x == t.println { c.text = c.text + "\n" }
+			last = k
+			continue
+		}
+		if n.d >= 0 { delete(texts, n.d) }
+		if n.op == IR_CALL && n.y >= 0 { delete(texts, n.y) }
+		// Something between two of them, or after them, that is no part of the end.
+		if len(c.calls) > 0 && n.op != IR_RELEASE && n.op != IR_JMP && n.op != IR_RET { return none }
+	}
+	if len(c.calls) == 0 { return c }
+	if len(c.text) > BP_TEXT || (c.text != "" && !px_is_utf8(c.text)) || !_ends(t, i, f, b, last + 1) { return none }
+	return c
+}
+
+// The units of UTF-16 of a text, two bytes each.
+fn _wide(s str) str {
+	out := make([]byte, 0)
+	i := 0
+	while i < len(s) {
+		c := int(s[i])
+		n := 1
+		if c >= 0xF0 { n = 4 } else if c >= 0xE0 { n = 3 } else if c >= 0xC0 { n = 2 }
+		if n > 1 { c = c & (0xFF >> (n + 1)) }
+		for k in 1..n { c = (c << 6) | (int(s[i + k]) & 63) }
+		i += n
+		units := [c]
+		if c >= 0x10000 { units = [0xD800 + ((c - 0x10000) >> 10), 0xDC00 + ((c - 0x10000) & 1023)] }
+		for u in units {
+			append(out, byte(u & 255))
+			append(out, byte(u >> 8))
+		}
+	}
+	return str(out)
+}
+
+// Runs on the lowered program, before calls are replaced by copies.
+fn bp_texts(p BkProg, roots []int) {
+	if !bp_on() { return }
+	cx := p.cx
+	entry := cx.index["__entry"]
+	main := cx.index["main"] or -1
+	t := BpTexts{p: p, print: cx.index["__print"] or -1, println: cx.index["__println"] or -1, exit: cx.index["exit"] or -1, entry: entry, main: main}
+	say := cx.index["__os_say"] or -1
+	// The buffer of a program with threads or keepers is not looked into.
+	on := bp_global(cx, "__on")
+	if say < 0 || t.print < 0 || t.println < 0 || t.exit < 0 { return }
+	keep := bk_reached(p, roots)
+	if !keep[t.print] && !keep[t.println] { return }
+	calls := 0
+	for i, of in p.funcs {
+		if !keep[i] || main < 0 { continue }
+		if f := of {
+			for b in f.blocks {
+				for n in b.insts {
+					if (n.op == IR_CALL || n.op == IR_FNADDR) && n.x == main {
+						calls += 1
+						if i != entry { calls += 1 }
+					}
+				}
+			}
+		}
+	}
+	t.main_ends = calls == 1 && main >= 0 && !has(cx.statics.funcs, main)
+	chains := make([]BpChain, 0)
+	for i, of in p.funcs {
+		if !keep[i] || i == t.print || i == t.println { continue }
+		if f := of {
+			for b in 0..len(f.blocks) {
+				for n in f.blocks[b].insts {
+					// Something else fills the buffer, or prints through a value.
+					if n.op == IR_STOREG && n.x == on && n.a != 0 { return }
+					if n.op == IR_FNADDR && (n.x == t.print || n.x == t.println) { return }
+				}
+				if c := _chain(t, i, f, b) {
+					if len(c.calls) > 0 { append(chains, c) }
+				} else {
+					return
+				}
+			}
+		}
+	}
+	if has(cx.statics.funcs, t.print) || has(cx.statics.funcs, t.println) { return }
+	for c in chains {
+		if f := p.funcs[c.func] {
+			insts := f.blocks[c.block].insts
+			out := make([]IrInst, 0)
+			for k, n in insts {
+				if !contains(c.calls, k) {
+					append(out, n)
+				} else if k == c.calls[0] && c.text != "" {
+					raw := lw_static(cx.statics, LS_BYTES, c.text, 0)
+					args := [ir_reg(f.nv), len(c.text), 0, 0]
+					append(out, _inst(IR_STATIC, f.nv, raw))
+					f.nv += 1
+					// The same text for a console of Windows, or for WebAssembly room for the call.
+					wide := ""
+					if has(cx.index, "__con_write") { wide = _wide(c.text) }
+					if has(cx.index, "__wasi_write") { wide = "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0" }
+					if wide != "" {
+						append(out, _inst(IR_STATIC, f.nv, lw_static(cx.statics, LS_BYTES, wide, 0)))
+						args[2] = ir_reg(f.nv)
+						args[3] = len(wide) / 2
+						f.nv += 1
+					}
+					append(out, IrInst{op: IR_CALL, sub: n.sub, d: -1, x: say, y: -1, args: args})
+				}
+			}
+			f.blocks[c.block].insts = out
+			// The texts as objects.
+			op_dce(f)
+		}
+	}
+}

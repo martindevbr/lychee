@@ -1,0 +1,121 @@
+// std/fourier. Run with: lychee test tests/fourier.lych
+// tests/tools/diff_fourier.py compares it with NumPy and SciPy.
+import "std/fourier"
+
+fn noise(n int) []float {
+	return map(make([]float, n), x => random_float() - 0.5)
+}
+
+fn far(a []float, b []float) float {
+	if len(a) != len(b) { return 1e300 }
+	d := 0.0
+	for i, x in a { d = max(d, abs(x - b[i])) }
+	return d
+}
+
+// The error of f, or "" when it has none.
+fn why[T](f fn() !T) str {
+	f() catch e { return e }
+	return ""
+}
+
+// The sum of the definition.
+fn slow(z Spectrum) Spectrum {
+	n := len(z.re)
+	out := Spectrum{re: make([]float, n), im: make([]float, n)}
+	for k in 0..n {
+		for j in 0..n {
+			t := -2 * PI * float(j * k % n) / float(n)
+			out.re[k] += z.re[j] * cos(t) - z.im[j] * sin(t)
+			out.im[k] += z.re[j] * sin(t) + z.im[j] * cos(t)
+		}
+	}
+	return out
+}
+
+test "small transforms" {
+	s := rfft([1, 2, 3, 4])
+	assert s.re == [10, -2, -2] && s.im == [0, 2, 0]
+	assert irfft(s, 4) == [1, 2, 3, 4]
+	assert fft(Spectrum{re: [5], im: [2]}) == Spectrum{re: [5], im: [2]}
+	assert fft(Spectrum{}) == Spectrum{} && rfft([]) == Spectrum{} && irfft(Spectrum{}, 0) == []
+	assert magnitude(Spectrum{re: [3, 0], im: [4, -2]}) == [5, 2]
+	assert rfftfreq(5, 0.5) == [0, 0.4, 0.8] && fftfreq(4, 0.25) == [0, 1, -2, -1]
+}
+
+test "every length" {
+	random_seed(3)
+	for n in 1..300 {
+		z := Spectrum{re: noise(n), im: noise(n)}
+		f := fft(z)
+		if n < 140 {
+			g := slow(z)
+			assert far(f.re, g.re) < 1e-12 && far(f.im, g.im) < 1e-12
+		}
+		b := ifft(f)
+		assert far(b.re, z.re) < 2e-15 && far(b.im, z.im) < 2e-15
+		r := rfft(z.re)
+		w := fft(Spectrum{re: z.re, im: make([]float, n)})
+		assert far(r.re, w.re[..n / 2 + 1]) < 1e-13 && far(r.im, w.im[..n / 2 + 1]) < 1e-13
+		assert far(irfft(r, n), z.re) < 2e-15
+	}
+}
+
+test "large primes and powers" {
+	for n in [1009, 4096, 3125, 2187, 2 * 1499] {
+		xs := noise(n)
+		assert far(irfft(rfft(xs), n), xs) < 3e-15
+		// The energy is the same on both sides.
+		f := fft(Spectrum{re: xs, im: noise(n)})
+		b := ifft(f)
+		e := 0.0
+		d := 0.0
+		for i, x in f.re {
+			e += x * x + f.im[i] * f.im[i]
+			d += b.re[i] * b.re[i] + b.im[i] * b.im[i]
+		}
+		assert abs(e / float(n) / d - 1) < 1e-13
+	}
+}
+
+test "convolution" {
+	assert convolve([1, 2, 3], [0, 1, 0.5]) == [0, 1, 2.5, 4, 1.5] && convolve([], [1]) == []
+	assert correlate([1, 2, 3], [0, 1, 0.5]) == [0.5, 2, 3.5, 3, 0]
+	// The two ways, below and above 200 weights.
+	a := noise(500)
+	b := noise(201)
+	parts := make([]float, 700)
+	for i, x in convolve(a, b[..40]) { parts[i] += x }
+	for i, x in convolve(a, b[40..]) { parts[i + 40] += x }
+	assert far(convolve(a, b), parts) < 1e-13 && convolve(a, b) == convolve(b, a)
+}
+
+test "windows, spectra and filters" {
+	assert far(hann(5), [0, 0.5, 1, 0.5, 0]) < 1e-16 && hann(1) == [1] && hann(0) == []
+	assert abs(hamming(3)[0] - 0.08) < 1e-15 && abs(blackman(3)[1] - 1) < 1e-15
+	// A tone of 50 in noise, 1000 samples a second.
+	xs := noise(5000)
+	for i in 0..5000 { xs[i] += 3 + sin(2 * PI * 50 * float(i) / 1000) }
+	for p in [welch(xs, 1000, 500)?, periodogram(xs, 1000)?, periodogram(xs[..4999], 1000)?] {
+		top := 0
+		total := 0.0
+		for k, x in p.power {
+			if x > p.power[top] { top = k }
+			total += x * p.freqs[1]
+		}
+		assert abs(p.freqs[top] - 50) < 0.1 && abs(total - 0.583) < 0.03
+	}
+	// A low pass removes the tone and keeps the mean.
+	low := lfilter(firwin(101, 20, 1000)?, [1], xs)?
+	assert abs(low[3000] - 3) < 0.3 && abs(sum(firwin(101, 20, 1000)?) - 1) < 1e-14
+	assert lfilter([1], [1, -0.5], [1, 0, 0, 0])? == [1, 0.5, 0.25, 0.125]
+	assert lfilter([2], [2, -2], [1, 1, 1])? == [1, 2, 3]
+}
+
+test "errors say what to do" {
+	assert why(() => welch([1, 2], 1, 5)) == "welch: nperseg is 5 and there are 2 numbers; it goes from 2 to their count"
+	assert contains(why(() => welch([1, 2], 0, 2)), "samples per second")
+	assert contains(why(() => periodogram([1, 0.0 / 0.0], 1)), "number 1 is nan")
+	assert contains(why(() => firwin(11, 600, 1000)), "between 0 and fs / 2 = 500.0")
+	assert contains(why(() => lfilter([1], [0], [1])), "a[0] must not be 0")
+}

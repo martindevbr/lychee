@@ -1,0 +1,31 @@
+// One operation of std/linalg on a random matrix: linalg_cycles.py runs it as
+// linalg_cycles OPERATION ROWS TIMES and reads how many cycles the process took.
+import "std/linalg"
+fn rand(rows int, cols int) Mat {
+	m := zeros(rows, cols)
+	for i in 0..rows * cols { m.data[i] = random_float() - 0.5 }
+	return m
+}
+fn main() ! {
+	random_seed(1)
+	op := args()[0]
+	n := parse_int(args()[1])?
+	k := parse_int(args()[2])?
+	a := rand(n, n)
+	s := mat_add(a, transpose(a))
+	p := matmul(transpose(a), a)
+	b := a.row(0)
+	x := 0.0
+	for r in 0..k {
+		if op == "eigh" { x += eigh(s)?.values[0] }
+		if op == "svd" { x += svd(a)?.s[0] }
+		if op == "eig" { x += eig(a)?.values[0].re }
+		if op == "eigvals" { x += eigvals(a)?[0].re }
+		if op == "solve" { x += solve(a, b)?[0] }
+		if op == "cholesky" { x += cholesky(p)?.data[0] }
+		if op == "matmul" { x += matmul(a, a).data[0] }
+		if op == "solve_mat" { x += solve_mat(a, s)?.data[0] }
+		if op == "qr" { x += qr(a).r.data[0] }
+	}
+	println(x)
+}

@@ -1,0 +1,141 @@
+// Part of std/json: texts and whole numbers of JSON, eight bytes at a time.
+
+// The first position from i up to n (not included) where the byte at p is a quote, a backslash or,
+// with controls, below 32; n when there is none. In the word of a byte that is found, the bits
+// above the lowest one may be wrong, so only that one counts.
+fn __json_plain(p int, i int, n int, controls bool) int {
+	ones := 72340172838076673
+	low := 0
+	if controls { low = 32 * ones }
+	while i + 8 <= n {
+		x := __ld(p + i)
+		q := x ^ (34 * ones)
+		b := x ^ (92 * ones)
+		hit := ((q - ones) & (q ^ -1)) | ((b - ones) & (b ^ -1))
+		if controls { hit = hit | ((x - low) & (x ^ -1)) }
+		hit = hit & -9187201950435737472
+		if hit != 0 { return i + __first_byte(hit) }
+		i += 8
+	}
+	while i < n {
+		c := __ldb(p + i)
+		if c == '"' || c == '\\' || (controls && c < 32) { return i }
+		i += 1
+	}
+	return n
+}
+
+// Appends the bytes of s from a to before b.
+fn __json_part(out []byte, s str, a int, b int) {
+	if a < 0 || b < a || b > len(s) { __trap("bytes outside of the text", "std/json") }
+	o := __addr(out)
+	n := __ld(o)
+	m := b - a
+	if n + m > __ld(o + 8) { __grow(o, 1, (n + m) * 2) }
+	// Read after the list has grown: s may be made of the same bytes.
+	__copy(__ld(o + 16) + n, __buf(__addr(s)) + a, m)
+	__st(o, n + m)
+}
+
+// The end of the plain part of the text from i on: a quote, a backslash or the end.
+fn __json_run(s str, i int) int {
+	if i < 0 { __trap("bytes outside of the text", "std/json") }
+	return __json_plain(__buf(__addr(s)), i, len(s), false)
+}
+
+fn __json_quote(buf []byte, s str) []byte {
+	append(buf, '"')
+	n := len(s)
+	i := 0
+	while true {
+		j := __json_plain(__buf(__addr(s)), i, n, true)
+		if j > i { __json_part(buf, s, i, j) }
+		if j >= n { break }
+		c := s[j]
+		if c == '"' || c == '\\' {
+			append(buf, '\\')
+			append(buf, c)
+		} else if c == 10 {
+			append(buf, '\\')
+			append(buf, 'n')
+		} else if c == 13 {
+			append(buf, '\\')
+			append(buf, 'r')
+		} else if c == 9 {
+			append(buf, '\\')
+			append(buf, 't')
+		} else {
+			push(buf, "\\u00")
+			append(buf, "0123456789abcdef"[int(c) >> 4])
+			append(buf, "0123456789abcdef"[int(c) & 15])
+		}
+		i = j + 1
+	}
+	append(buf, '"')
+	return buf
+}
+
+// Appends a whole number.
+fn __json_put_int(buf []byte, v int) {
+	o := __addr(buf)
+	n := __ld(o)
+	if n + 20 > __ld(o + 8) { __grow(o, 1, (n + 20) * 2) }
+	at := __ld(o + 16) + n
+	// As a negative number, which has the larger range.
+	x := v
+	size := 0
+	if v < 0 {
+		__stb(at, '-')
+		size = 1
+	} else {
+		x = 0 - v
+	}
+	size += __json_width(x)
+	__json_digits(at + size, x)
+	__st(o, n + size)
+}
+
+// Appends m / 10^d, for m > 0 and d from 1 to 31.
+fn __json_put_decimal(buf []byte, m int, d int) {
+	o := __addr(buf)
+	n := __ld(o)
+	if n + 52 > __ld(o + 8) { __grow(o, 1, (n + 52) * 2) }
+	at := __ld(o + 16) + n
+	size := __json_width(0 - m)
+	if size > d {
+		// The digits one place to the right, then those before the point back to theirs.
+		__json_digits(at + 1 + size, 0 - m)
+		for i in 0..size - d { __stb(at + i, __ldb(at + 1 + i)) }
+		__stb(at + size - d, '.')
+		size += 1
+	} else {
+		__stb(at, '0')
+		__stb(at + 1, '.')
+		for i in 0..d - size { __stb(at + 2 + i, '0') }
+		size = d + 2
+		__json_digits(at + size, 0 - m)
+	}
+	__st(o, n + size)
+}
+
+// How many digits x <= 0 has.
+fn __json_width(x int) int {
+	size := 1
+	p := -10
+	while size < 19 && x <= p {
+		p = p * 10
+		size += 1
+	}
+	return size
+}
+
+// Writes the digits of x <= 0 so that they end before the address `end`.
+fn __json_digits(end int, x int) {
+	while x <= -10 {
+		y := x / 10
+		end -= 1
+		__stb(end, 48 + y * 10 - x)
+		x = y
+	}
+	__stb(end - 1, 48 - x)
+}
