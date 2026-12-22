@@ -194,6 +194,10 @@ const WX_P = 4
 const WX_Q = 5
 const WX_COUNT = 6
 
+// In the field y of a checked operation: a, or b, is known not to be negative.
+const WS_A = 1
+const WS_B = 2
+
 // Most traps of a function that sit at its end instead of where the check is.
 const WX_FAR_TRAPS = 200
 
@@ -625,9 +629,12 @@ fn wx_checked(e WmEmit, i IrInst) {
 	op := i.sub
 	a := i.a
 	b := i.b
-	if !ir_is_reg(a) && op != IB_SUBO {
+	signs := i.y
+	if op != IB_SUBO && (!ir_is_reg(a) || signs == WS_A) {
+		// The constant, or else the operand of known sign, goes second.
 		a = i.b
 		b = i.a
+		signs = WS_B
 	}
 	if op == IB_MULO {
 		wx_checked_mul(e, i, a, b)
@@ -657,6 +664,14 @@ fn wx_checked(e WmEmit, i IrInst) {
 		wx_set(e, d, WT_I64, true)
 		wx_val(e, a, WT_I64)
 		if up { wx_op(e, 0x53) } else { wx_op(e, 0x55) }
+	} else if signs & WS_B != 0 {
+		// The same when b is known not to be negative.
+		wx_val(e, a, WT_I64)
+		wx_val(e, b, WT_I64)
+		if op == IB_ADDO { wx_op(e, 0x7C) } else { wx_op(e, 0x7D) }
+		wx_set(e, d, WT_I64, true)
+		wx_val(e, a, WT_I64)
+		if op == IB_ADDO { wx_op(e, 0x53) } else { wx_op(e, 0x55) }
 	} else {
 		b = wx_hold(e, b, WX_B, d)
 		// Out of range when the sign of the result r is wrong: for a sum it differs from the
@@ -704,15 +719,11 @@ fn wx_checked_mul(e WmEmit, i IrInst, a int, b int) {
 		wx_op(e, 0x56)
 	} else {
 		b = wx_hold(e, b, WX_B, -1)
-		// The product of two numbers of 32 bits always fits. For others, a function looks at
-		// the high half.
-		for v in [a, b] {
-			wx_val(e, v, WT_I64)
-			wx_const(e, 2147483648, WT_I64)
-			wx_op(e, 0x7C)
-		}
+		// The product of two numbers from 0 to 2^31 - 1 always fits. A function judges others.
+		wx_val(e, a, WT_I64)
+		wx_val(e, b, WT_I64)
 		wx_op(e, 0x84)
-		wx_const(e, 4294967295, WT_I64)
+		wx_const(e, 2147483647, WT_I64)
 		wx_op(e, 0x56)
 		wx_op(e, 0x04)
 		wx_op(e, WT_I32)

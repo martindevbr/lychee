@@ -49,9 +49,28 @@ fn wm_prepare(cx LwCx, lowered []?IrFunc) BkProg {
 	// half of a product, which WebAssembly does not.
 	o.divide = false
 	op_run(p.funcs, o)
+	if o.ranges {
+		for of in p.funcs {
+			if f := of { wm_signs(f) }
+		}
+	}
 	// flush is exported: the host calls it when the engine stops the program.
 	p.keep = bk_reached(p, [entry, cx.index["flush"]])
 	return p
+}
+
+// Notes in the free field y of each checked operation which operands are known not to be
+// negative (WS_A, WS_B): the check is then shorter.
+fn wm_signs(f IrFunc) {
+	if !op_has_checks(f) { return }
+	c := op_new_ranges(f)
+	for b, blk in f.blocks {
+		for k, i in blk.insts {
+			if !op_checked(i) { continue }
+			if op_at(c, i.a, b, k).lo >= 0 { i.y = WS_A }
+			if op_at(c, i.b, b, k).lo >= 0 { i.y = i.y | WS_B }
+		}
+	}
 }
 
 // ---- types of registers ----
@@ -147,7 +166,7 @@ fn wm_shapes(g WmGen) {
 		if g.p.keep[i] {
 			if body := g.p.funcs[i] {
 				types := wm_types(body)
-				if once[i] && g.split { wl_split(body, i, n, -1, g.loops) }
+				if g.split { wl_split(body, i, n, -1, once[i], g.loops) }
 				s = wm_shape(body, types)
 			} else {
 				for t in f.ptys {

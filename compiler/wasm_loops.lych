@@ -10,6 +10,9 @@
 // of few long turns would still wait for the first of them to end. (The engine puts a short
 // one back where it was.)
 //
+// A function called more often gets this only for loops with a loop inside, and the first call
+// makes 64 turns: a short loop is then done in one call.
+//
 // The new function takes the registers that the loop reads as parameters and returns the ones
 // it changes, with a number that says where the loop went: -1 for "call again".
 
@@ -70,11 +73,13 @@ fn wl_has(bits RaBits, b int, v int) bool {
 }
 
 // Takes loops out of function `me` and appends them to out: those right inside the loop of
-// block `around`, or with -1 the outermost ones. Calls stay in their place. `base` is the
-// number that the first of out has as a function in a call.
-fn wl_split(f IrFunc, me int, base int, around int, out []WlLoop) {
+// block `around`, or with -1 the outermost ones. `once` says whether the function runs once.
+// Calls stay in their place. `base` is the number that the first of out has as a function in
+// a call.
+fn wl_split(f IrFunc, me int, base int, around int, once bool, out []WlLoop) {
 	s := wc_shape(f)
 	heads := filter(s.order, b => s.header[b] && s.loop[b] == around)
+	if !once { heads = filter(heads, h => any(s.order, b => s.header[b] && s.loop[b] == h)) }
 	if len(heads) == 0 { return }
 	live := ra_liveness(f).into
 	turns := f.nv
@@ -82,6 +87,7 @@ fn wl_split(f IrFunc, me int, base int, around int, out []WlLoop) {
 	nv := f.nv
 	f.nv += 2
 	limit := 1
+	if !once { limit = 64 }
 	if around != -1 { limit = 1 << 62 }
 	for h in heads {
 		mine := filter(s.order, b => wc_in_loop(s, b, h))
@@ -158,6 +164,6 @@ fn wl_split(f IrFunc, me int, base int, around int, out []WlLoop) {
 		}
 		// A loop without a way out never comes here.
 		if len(exits) == 0 { append(f.blocks, IrBlock{insts: [IrInst{op: IR_JMP, d: -1, x: again + 1}]}) }
-		if around == -1 { wl_split(loop, me, base, 1, out) }
+		if around == -1 && once { wl_split(loop, me, base, 1, true, out) }
 	}
 }

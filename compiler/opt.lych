@@ -2112,9 +2112,7 @@ fn op_find_defs(c OpRanges, f IrFunc) {
 // a negative value toward zero. Bounds checks that always pass go away.
 fn op_ranges(f IrFunc) bool {
 	if !op_has_checks(f) { return false }
-	preds := op_preds(f)
-	c := OpRanges{blocks: f.blocks, preds: preds, idom: op_dominators(f, preds), def_from: [], def_at: [], base: make([]?OpRange, f.nv), busy: make([]bool, f.nv), seen: make([]int, len(f.blocks)), budget: 200000, full: OpRange{lo: OP_MIN, hi: OP_MAX}}
-	op_find_defs(c, f)
+	c := op_new_ranges(f)
 	// The changes wait until every instruction is judged.
 	plain := make([]IrInst, 0)
 	shifts := make([]IrInst, 0)
@@ -2151,6 +2149,14 @@ fn op_ranges(f IrFunc) bool {
 	reverse(inside)
 	for at in inside { remove(f.blocks[at >> 32].insts, at & 4294967295) }
 	return len(plain) > 0 || len(shifts) > 0 || len(inside) > 0
+}
+
+// What op_at needs to know about a function.
+fn op_new_ranges(f IrFunc) OpRanges {
+	preds := op_preds(f)
+	c := OpRanges{blocks: f.blocks, preds: preds, idom: op_dominators(f, preds), def_from: [], def_at: [], base: make([]?OpRange, f.nv), busy: make([]bool, f.nv), seen: make([]int, len(f.blocks)), budget: 200000, full: OpRange{lo: OP_MIN, hi: OP_MAX}}
+	op_find_defs(c, f)
+	return c
 }
 
 // ---- inlining ----

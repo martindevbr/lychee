@@ -92,6 +92,8 @@ fn __wasm_mulh(a int, b int) int {
 
 // Whether a * b does not fit in 64 bits.
 fn __wasm_mulo(a int, b int) bool {
+	// Two numbers of 32 bits, signed.
+	if ((a + 2147483648) | (b + 2147483648)) >> 32 == 0 { return false }
 	return __wasm_mulh(a, b) != (a * b) >> 63
 }
 
@@ -148,11 +150,29 @@ fn __scratch() int {
 	return __scr
 }
 
-// Zeroed pages, or 0. Memory only grows, and the new part is zero.
+// Memory that the engine gave and nobody has yet: where it starts and ends.
+global __wasm_new int
+global __wasm_end int
+
+// Zeroed pages, or 0. Memory only grows, and the new part is zero. To grow it takes long, so it
+// grows by an eighth of what there is, at least.
 fn __os_pages(size int) int {
-	old := __mem_grow((size + 65535) >> 16)
-	if old < 0 { return 0 }
-	return old << 16
+	size = (size + 65535) & -65536
+	if __wasm_new + size > __wasm_end {
+		more := max(size, min((__wasm_end >> 3) & -65536, 67108864))
+		old := __mem_grow(more >> 16)
+		if old < 0 && more > size {
+			more = size
+			old = __mem_grow(more >> 16)
+		}
+		if old < 0 { return 0 }
+		// Follows what was left, unless the JavaScript side grew the memory in between.
+		if old << 16 != __wasm_end { __wasm_new = old << 16 }
+		__wasm_end = (old << 16) + more
+	}
+	p := __wasm_new
+	__wasm_new = p + size
+	return p
 }
 
 fn __os_unpages(p int, size int) { }
