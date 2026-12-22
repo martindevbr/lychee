@@ -95,8 +95,8 @@ Everything about the board comes from the reference manual and from memory of ho
 
 `compiler/rv_sim.lych` runs an image: the processor with exact exceptions (odd addresses, no memory there, writing to flash, unknown instructions), the RAM, the flash at its two addresses, and the serial port, timer, pins and random numbers as far as the library uses them. It does about 100 million instructions a second. `LYCHEE_SIM=report` prints how many a run took and how much RAM, `LYCHEE_SIM=pins` every change of a pin with its time.
 
-- `compiler/rv_tests.lych`: 46 encodings known from elsewhere, the decoder against others, the two against each other on 60,000 random instructions, arithmetic at the edges, exceptions, traces, a full heap, the pins, the ELF file.
-- `tests/tools/chip.py`: the suites and examples that need no threads, files or network, and numbers around the limits of 32 bits, compared with native programs. `--plant` breaks the generator in 18 ways, one at a time, and checks that this is noticed.
+- `compiler/rv_tests.lych`: 45 encodings known from elsewhere, the decoder against others, the two against each other on 60,000 random instructions, arithmetic at the edges, exceptions, traces, a full heap, the pins, the ELF file.
+- `tests/tools/chip.py`: the suites and examples that need no threads, files or network, and numbers around the limits of 32 bits, compared with native programs. `--plant` breaks the generator and the system layer in 19 ways, one at a time, and checks that this is noticed.
 - `fuzz_loops.py`, `fuzz_floats.py` and `fuzz_refs.py` with `--chip`: random programs.
 
 ### What is missing

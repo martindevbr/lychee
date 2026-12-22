@@ -109,7 +109,7 @@ Files that are long on purpose:
 | lsp_show | 380 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | lsp_tests | 100 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
-| lyc | 520 | The Lychee compiler written in Lychee |
+| lyc | 530 | The Lychee compiler written in Lychee |
 | lyc_chip | 50 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | lyc_wasm | 40 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 360 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
@@ -135,7 +135,7 @@ Files that are long on purpose:
 | rv_select | 490 | From the optimized form to RISC-V instructions on halves of 32 bits: operands, control flow, memory and calls |
 | rv_sim | 350 | A simulator of the ESP32-C3 for tests: its processor (RV32IMC), its memories, and the few devices that std/os_chip.lych and std/chip.lych use |
 | rv_stubs | 300 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
-| rv_tests | 350 | Tests of the RISC-V back end for chips, and of its simulator |
+| rv_tests | 360 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | std_files | 50 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 240 | `summary <file\|module>`: the public signatures of a file, a package, a standard module or the core library |

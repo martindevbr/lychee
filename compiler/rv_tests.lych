@@ -280,6 +280,20 @@ test "the simulator refuses bad addresses" {
 	assert rx_asm([[0x00000067]]).csr[0x342] == 1
 }
 
+test "branches farther than a branch reaches" {
+	// Both ways: over the body of an if, and back to the start of a loop, at several sizes.
+	for size in [30, 60, 90, 120, 180, 300] {
+		body := make([]byte, 0)
+		want := 0
+		for round in 0..3 {
+			for k in 0..size { want = (want * 31 + round + k) & 0xFFFFFFF }
+		}
+		for k in 0..size { push(body, "\t\t\tt = (t * 31 + i + xs[${k % 4}] + ${k - k % 4}) & 0xFFFFFFF\n") }
+		src := "fn f(n int, xs []int) int {\n\tt := 0\n\ti := 0\n\twhile i < n {\n\t\tif xs[1] == 1 {\n${str(body)}\t\t}\n\t\ti += 1\n\t}\n\treturn t\n}\nfn main() {\n\tprintln(f(3, [0, 1, 2, 3]), f(3, [0, 7, 2, 3]))\n}\n"
+		assert rx_run(src)?.out == "${want} 0\n"
+	}
+}
+
 test "hello world stays small" {
 	img := rx_image("fn main() {\n\tprintln(\"hello\")\n}\n", [])?
 	r := rx_start(img, 1000000)

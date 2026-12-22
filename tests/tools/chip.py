@@ -110,6 +110,12 @@ def check_all(files, quiet=False):
     return "" if quiet else bad
 
 
+def tests_fail():
+    """rv_tests.lych of the broken copy."""
+    env = {k: v for k, v in ENV.items() if k not in ("LYCHEE_RAM", "LYCHEE_STACK")}
+    return subprocess.run([LYCHEE, "test", "target/plant/compiler/rv_tests.lych"], cwd=ROOT, capture_output=True, env=env).returncode
+
+
 def bench():
     """Instructions and sizes of small programs; the native ones only as a check of the results."""
     src = "tests/tools/chip_bench.lych"
@@ -138,14 +144,15 @@ PLANTS = [
     ("a range that grows downwards is not widened there", "compiler/rv_range.lych", "if lo >= r.lo && hi <= r.hi { return r }", "if hi <= r.hi { return r }"),
     ("the parameters of functions that are values count as known", "compiler/rv_range.lych", "g.open = true", "g.open = false"),
     ("a checked sum that can only fall is not checked", "compiler/rv_arith.lych", "rs_op(s, RV_AND, rs_imm(s, RV_XORI, r.hi, -1), ah), 0, stop)", "0, 0, stop)"),
-    ("a shift by 32 or more keeps the upper half", "compiler/rv_arith.lych", "rs_emit(s, RvInst{op: RV_MV, d: hi, a: 0})", "rs_emit(s, RvInst{op: RV_MV, d: hi, a: x.hi})"),
+    ("a shift to the left by 32 or more keeps the lower half", "compiler/rv_arith.lych", "rs_emit(s, RvInst{op: RV_MV, d: lo, a: 0})", "rs_emit(s, RvInst{op: RV_MV, d: lo, a: x.lo})"),
     ("a value that lives across a call gets a register that calls change", "compiler/rv_alloc.lych", "permitted = callee_mask", "permitted = all"),
     ("a value read in a loop is not kept until its end", "compiler/rv_alloc.lych", "rv_touch(s, v, 2 * r.to - 1)", "rv_touch(s, v, 2 * r.from)"),
     ("moves in a circle lose a value", "compiler/rv_emit.lych", "rv_op(e, RV_MV, RV_T6, src[0], 0, 0)", ""),
     ("long branches are taken as short", "compiler/rv_enc.lych", "if off >= -4096 && off <= 4094 { return 4 }", "if off >= -8192 && off <= 8190 { return 4 }"),
     ("copies are followed after the original changed", "compiler/rv_flow.lych", "if from[m] == x { from[m] = -1 }", ""),
     ("release forgets a register", "compiler/rv_stubs.lych", "regs := [1, 10, 11, 12, 13, 14, 15,", "regs := [1, 10, 11, 12, 13, 14, 14,"),
-    ("a freed block is not joined whole", "std/os_chip_heap.lych", "if have - size >= 32 {", "if have - size >= 64 {"),
+    ("what is left of a divided block is lost", "std/os_chip_heap.lych", "__heap_give(b + size, have - size)", ""),
+    ("a block that was taken stays in the list", "std/os_chip_heap.lych", "__st(prev, next)", ""),
     ("a half of rounding goes up instead of to even", "std/os_chip_float.lych", "if low == 0x200 { sig = sig & -2 }", ""),
     ("the lost bits of a shifted float are dropped", "std/os_chip_float.lych", "if r << n != a { r = r | 1 }", ""),
     ("the estimate of a long division is not corrected", "std/os_chip_math.lych", "if (n - q * d) ^ low >= d ^ low { q += 1 }", ""),
@@ -166,7 +173,7 @@ def main():
         # A program that never ends stops here.
         os.environ["LYCHEE_SIM"] = ENV["LYCHEE_SIM"] = str(4 * 10 ** 9)
         quick = [f for f in suites() if os.path.basename(f) not in ("json.lych", "regex.lych")]
-        wasm.plant(a.cases, a.plant, PLANTS, "--chip", lambda: check_all(programs()[:2] + quick, quiet=True), ENV)
+        wasm.plant(a.cases, a.plant, PLANTS, "--chip", lambda: tests_fail() or check_all(programs()[:2] + quick, quiet=True), ENV)
     bad = check_all([os.path.abspath(f) for f in a.files] or suites() + programs())
     print(f"{bad} different" if bad else "all the same")
     sys.exit(1 if bad else 0)
