@@ -241,9 +241,21 @@ fn xt_part(e RvEmit, f fn(RvEmit)) []byte {
 	return part
 }
 
-// Skips the bytes of `part` when a is not below b, without sign.
-fn xt_unless_below(e RvEmit, a int, b int, part []byte) {
-	xe_put(e.out, xe_branch(XE_BGEU, a & 15, b & 15, len(part) - 1))
+// Skips the bytes of `part` when x is not below y, without sign, or with `konst` not below the
+// constant y.
+fn xt_unless_below(e RvEmit, x int, y int, konst bool, part []byte) {
+	x = x & 15
+	over := len(part) - 1
+	if !konst {
+		xe_put(e.out, xe_branch(XE_BGEU, x, y & 15, over))
+	} else if y == 1 {
+		// The short form counts from 2 bytes later.
+		if over >= 1 { xe_half(e.out, xe_branch0_short(XE_BNEZ, x, over - 1)) } else { xe_put(e.out, xe_branch0(XE_BNEZ, x, over)) }
+	} else if y == -1 {
+		xe_put(e.out, xe_branch_const(XE_BEQI, x, xe_b4(-1), over))
+	} else {
+		xe_put(e.out, xe_branch_const(XE_BGEUI, x, xe_b4u(y), over))
+	}
 	push(e.out, str(part))
 }
 
@@ -274,24 +286,26 @@ fn xt_carry(e RvEmit, i RvInst) {
 	step := 1
 	if i.op == XT_BORROW { step = -1 }
 	x := xt_in(e, i.args[0], XT_S0)
-	y := xt_in(e, i.args[1], XT_S1)
+	konst := i.x == 1
+	y := i.imm
+	if !konst { y = xt_in(e, i.args[1], XT_S1) }
 	d := xt_dest(e, i.d)
 	h := rv_home(e, i.a)
 	if d == h {
-		xt_unless_below(e, x, y, xt_part(e, f => { xe_addi(f.out, d & 15, d & 15, step) }))
+		xt_unless_below(e, x, y, konst, xt_part(e, f => { xe_addi(f.out, d & 15, d & 15, step) }))
 		return
 	}
 	get := (f RvEmit) => { xt_mov(f, d, xt_in(f, i.a, d)) }
-	if d != x && d != y {
+	if d != x && (konst || d != y) {
 		get(e)
-		xt_unless_below(e, x, y, xt_part(e, f => { xe_addi(f.out, d & 15, d & 15, step) }))
+		xt_unless_below(e, x, y, konst, xt_part(e, f => { xe_addi(f.out, d & 15, d & 15, step) }))
 	} else {
 		// The target is one of the two that are compared: compare first.
 		plain := xt_part(e, get)
 		more := plain[..]
 		xe_addi(more, d & 15, d & 15, step)
 		xe_put(more, xe_j(len(plain) - 1))
-		xt_unless_below(e, x, y, more)
+		xt_unless_below(e, x, y, konst, more)
 		push(e.out, str(plain))
 	}
 	xt_done(e, i.d)
@@ -492,6 +506,7 @@ fn xt_branch_bits(op int, a int, b int, off int) int {
 		if k <= 3 { place = xe_b4(b) } else { place = xe_b4u(b) }
 		return xe_branch_const([XE_BEQI, XE_BNEI, XE_BLTI, XE_BGEI, XE_BLTUI, XE_BGEUI][k], a, place, off)
 	}
+	if op >= XT_BBC { return xe_branch([XE_BBCI, XE_BBSI][op - XT_BBC] | (b >> 4), a, b & 15, off) }
 	if op >= XT_BNONE { return xe_branch([XE_BNONE, XE_BANY][op - XT_BNONE], a, b, off) }
 	return xe_branch([XE_BEQ, XE_BNE, XE_BLT, XE_BGE, XE_BLTU, XE_BGEU][op - RV_BEQ], a, b, off)
 }

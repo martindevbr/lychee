@@ -127,6 +127,10 @@ fn xl_branch(s XlState, n int, i RvInst) {
 						xl_emit(s, RvInst{op: op - RV_BEQ + XT_BNONE, a: j.a, b: j.b, x: i.x})
 						return
 					}
+					if j.op == RV_ANDI && j.a != 0 && j.imm > 0 && j.imm & (j.imm - 1) == 0 {
+						xl_emit(s, RvInst{op: op - RV_BEQ + XT_BBC, a: j.a, imm: op_ctz(j.imm), x: i.x})
+						return
+					}
 				}
 			}
 			if xl_branch_const(s, op - RV_BEQ + XT_BEQC, a, c, i.x) { return }
@@ -155,9 +159,17 @@ fn xl_carry(s XlState, n int, op int, d int, h int, t int) bool {
 	if h == 0 { return false }
 	if j := xl_made(s, n, t) {
 		if j.a == 0 || (j.op != RV_SLTU && j.op != RV_SLTIU) || j.x != 0 { return false }
-		y := 0
-		if j.op == RV_SLTU { y = xl_reg(s, j.b) } else { y = xl_li(s, j.imm) }
-		xl_emit(s, RvInst{op: op, d: d, a: h, args: [j.a, y]})
+		var c ?int = none
+		if j.op == RV_SLTIU { c = j.imm } else { c = xl_const(s, j.b) }
+		if v := c {
+			if v == 1 || v == -1 || xe_b4u(v) >= 0 {
+				xl_emit(s, RvInst{op: op, d: d, a: h, args: [j.a], imm: v, x: 1})
+				return true
+			}
+			xl_emit(s, RvInst{op: op, d: d, a: h, args: [j.a, xl_li(s, v)]})
+			return true
+		}
+		xl_emit(s, RvInst{op: op, d: d, a: h, args: [j.a, xl_reg(s, j.b)]})
 		return true
 	}
 	return false

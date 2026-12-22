@@ -21,9 +21,15 @@ fn __chip_class(n int) int {
 }
 
 fn __chip_class_size(c int) int {
+	c = c & 255
 	if c <= 64 { return c << 4 }
 	k := c - 64
-	return (4 + (k & 3)) << ((k >> 2) + 8)
+	return (4 + (k & 3)) << (((k >> 2) + 8) & 31)
+}
+
+// The bytes of the block at b, whose class is in its header.
+fn __heap_bytes(b int) int {
+	return __class_size(__ldb(b + 7)) & 4294967295
 }
 
 fn __heap_start() {
@@ -31,17 +37,17 @@ fn __heap_start() {
 	__heap_lists = lo
 	__fill(lo, (__HEAP_SMALL + 1) * 8, 0)
 	// Payloads are at multiples of 16.
-	__hp = ((lo + (__HEAP_SMALL + 1) * 8 + 23) & -16) - 8
+	__hp = __heap_first()
 	__hend = __heap_hi() & 4294967295
 }
 
 fn __heap_first() int {
-	return ((__heap_lists + (__HEAP_SMALL + 1) * 8 + 23) & -16) - 8
+	return (((__heap_lists + (__HEAP_SMALL + 1) * 8 + 23) & -16) - 8) & 4294967295
 }
 
 fn __heap_list(c int) int {
 	if c > __HEAP_SMALL { c = 0 }
-	return __heap_lists + c * 8
+	return (__heap_lists + c * 8) & 4294967295
 }
 
 // Gives the bytes from b on to the lists, as one block or several.
@@ -62,8 +68,8 @@ fn __heap_give(b int, bytes int) {
 		__st(b, (__HEAP_FREE << 32) | (c << 56))
 		__st(b + 8, __ld(slot))
 		__st(slot, b)
-		b += size
-		bytes -= size
+		b = (b + size) & 4294967295
+		bytes = (bytes - size) & 4294967295
 	}
 }
 
@@ -73,18 +79,18 @@ fn __heap_from(slot int, size int) int {
 	prev := slot
 	b := __ld(slot) & 4294967295
 	while b != 0 {
-		have := __class_size(__ldb(b + 7))
+		have := __heap_bytes(b)
 		next := __ld(b + 8) & 4294967295
 		if have >= size {
 			__st(prev, next)
 			if have - size >= 32 {
 				c := __class(size - 8)
 				__st(b, c << 56)
-				__heap_give(b + size, have - size)
+				__heap_give((b + size) & 4294967295, (have - size) & 4294967295)
 			}
 			return b
 		}
-		prev = b + 8
+		prev = (b + 8) & 4294967295
 		b = next
 	}
 	return 0
@@ -96,16 +102,16 @@ fn __heap_join() {
 	b := __heap_first()
 	run := 0
 	while b < __hp {
-		size := __class_size(__ldb(b + 7))
+		size := __heap_bytes(b)
 		// The walk would not go on from here.
 		if size == 0 { __trap_in("damaged heap", __sp(), __pc(), 0, false) }
 		if (__ld(b) >> 32) & __HEAP_FREE == __HEAP_FREE {
 			if run == 0 { run = b }
 		} else if run != 0 {
-			__heap_give(run, b - run)
+			__heap_give(run, (b - run) & 4294967295)
 			run = 0
 		}
-		b += size
+		b = (b + size) & 4294967295
 	}
 	if run != 0 { __hp = run }
 }
@@ -113,10 +119,10 @@ fn __heap_join() {
 // A block of class c, not cleared. Its header has the class it really has, which may be larger.
 fn __heap_take(c int) int {
 	if __heap_lists == 0 { __heap_start() }
-	size := __class_size(c)
+	size := __class_size(c) & 4294967295
 	for round in 0..2 {
 		if c <= __HEAP_SMALL {
-			slot := __heap_lists + c * 8
+			slot := __heap_list(c)
 			b := __ld(slot) & 4294967295
 			if b != 0 {
 				__st(slot, __ld(b + 8))
@@ -127,14 +133,15 @@ fn __heap_take(c int) int {
 			if b != 0 { return b }
 		}
 		b := __hp & 4294967295
-		if b + size <= __hend {
-			__hp = b + size
+		// Without a sum that could pass the end of the addresses.
+		if size <= (__hend - b) & 4294967295 {
+			__hp = (b + size) & 4294967295
 			__st(b, c << 56)
 			return b
 		}
 		// The memory was used once from end to end: a part of a larger block, else join.
 		for k in c + 1..__HEAP_SMALL + 1 {
-			b = __heap_from(__heap_lists + k * 8, size)
+			b = __heap_from(__heap_list(k), size)
 			if b != 0 { return b }
 		}
 		b = __heap_from(__heap_lists, size)
@@ -146,9 +153,9 @@ fn __heap_take(c int) int {
 }
 
 fn __heap_block(n int) int {
-	b := __heap_take(__class(n))
+	b := __heap_take(__class(n) & 255)
 	c := __ldb(b + 7)
-	__fill(b + 8, __class_size(c) - 8, 0)
+	__fill((b + 8) & 4294967295, (__class_size(c) - 8) & 4294967295, 0)
 	// It is no longer a free one.
 	__st(b, c << 56)
 	return b
@@ -158,7 +165,7 @@ fn __chip_alloc_as(n int, tid int) int {
 	b := __heap_block(n)
 	__st(b, 1 | (tid << 32) | (__ldb(b + 7) << 56))
 	__live = __live + 1
-	return b + 8
+	return (b + 8) & 4294967295
 }
 
 // Objects of 32 and 48 bytes, with the header that the compiler made for them.
@@ -171,16 +178,16 @@ fn __chip_new48(head int) int {
 }
 
 fn __chip_raw(n int) int {
-	return __heap_block(n) + 8
+	return (__heap_block(n) + 8) & 4294967295
 }
 
 // Blocks that are never given back.
 fn __chip_chunk(n int) int {
-	return __heap_block(n) + 8
+	return (__heap_block(n) + 8) & 4294967295
 }
 
 fn __chip_rawfree(p int) {
-	b := p - 8
+	b := (p - 8) & 4294967295
 	c := __ldb(p - 1)
 	if __memcheck != 0 { __fill(p, __class_size(c) - 8, 221) }
 	slot := __heap_list(c)

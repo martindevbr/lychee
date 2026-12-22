@@ -58,6 +58,9 @@ const XD_BLTC = 60
 const XD_BGEC = 61
 const XD_BLTUC = 62
 const XD_BGEUC = 63
+// on bit b of a
+const XD_BBC = 64
+const XD_BBS = 65
 // jumps
 const XD_J = 70
 const XD_JX = 71
@@ -276,9 +279,10 @@ fn xd_decode(w int) XdInst {
 			i.imm = _sign(imm8, 8) + 4
 		}
 	} else if op0 == 7 {
-		i.op = [XD_BNONE, XD_BEQ, XD_BLT, XD_BLTU, 0, 0, 0, 0, XD_BANY, XD_BNE, XD_BGE, XD_BGEU, 0, 0, 0, 0][r]
+		i.op = [XD_BNONE, XD_BEQ, XD_BLT, XD_BLTU, 0, 0, XD_BBC, XD_BBC, XD_BANY, XD_BNE, XD_BGE, XD_BGEU, 0, 0, XD_BBS, XD_BBS][r]
 		i.a = s
 		i.b = t
+		if r & 6 == 6 { i.b = t | ((r & 1) << 4) }
 		i.imm = _sign(imm8, 8) + 4
 	}
 	return i

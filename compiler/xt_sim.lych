@@ -226,6 +226,8 @@ fn xr_branch(op int, a int, b int, c int) bool {
 	if op == XD_BLTC { return _s32(a) < c }
 	if op == XD_BGEC { return _s32(a) >= c }
 	if op == XD_BLTUC { return a < c }
+	if op == XD_BBC { return (a >> c) & 1 == 0 }
+	if op == XD_BBS { return (a >> c) & 1 == 1 }
 	return a >= c
 }
 
@@ -327,7 +329,7 @@ fn xr_run(r XrMachine, limit int) bool {
 				m.x[i.d] = v & 0xFFFFFFFF
 			}
 			m.pc += i.size
-		} else if op >= XD_BEQ && op <= XD_BGEUC {
+		} else if op >= XD_BEQ && op <= XD_BBS {
 			if xr_branch(op, m.x[i.a], m.x[i.b & 15], i.b) { m.pc += i.imm } else { m.pc += i.size }
 		} else if op == XD_J {
 			m.pc += i.imm

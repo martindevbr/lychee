@@ -188,7 +188,7 @@ PLANTS = [
     ("numbers up to 2^33 are compared by their lower half", "compiler/rv_arith.lych", "x.hi <= 4294967295 && y.hi <= 4294967295", "x.hi <= 8589934591 && y.hi <= 8589934591"),
     ("a range that grows downwards is not widened there", "compiler/rv_range.lych", "if lo >= r.lo && hi <= r.hi { return r }", "if hi <= r.hi { return r }"),
     ("the parameters of functions that are values count as known", "compiler/rv_range.lych", "g.open = true", "g.open = false"),
-    ("a checked sum that can only fall is not checked", "compiler/rv_arith.lych", "rs_op(s, RV_AND, rs_imm(s, RV_XORI, r.hi, -1), ah), 0, stop)", "0, 0, stop)"),
+    ("a checked sum that can only fall is not checked", "compiler/rv_arith.lych", "rs_branch(s, RV_BLT, ah, r.hi, stop)", "rs_branch(s, RV_BLT, 0, 0, stop)"),
     ("a shift to the left by 32 or more keeps the lower half", "compiler/rv_arith.lych", "rs_emit(s, RvInst{op: RV_MV, d: lo, a: 0})", "rs_emit(s, RvInst{op: RV_MV, d: lo, a: x.lo})"),
     ("a value that lives across a call gets a register that calls change", "compiler/rv_alloc.lych", "permitted = callee_mask", "permitted = all"),
     ("a value read in a loop is not kept until its end", "compiler/rv_alloc.lych", "rv_touch(s, v, 2 * r.to - 1)", "rv_touch(s, v, 2 * r.from)"),

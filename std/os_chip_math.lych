@@ -123,37 +123,44 @@ fn __chip_mulo(a int, b int) !int {
 	return r
 }
 
-// Copies n bytes forward, word by word when both ends allow it.
+// Copies n bytes forward, word by word when both ends allow it. Addresses stay below 2^32 here
+// and in os_chip_heap.lych, which saves a register and the carry: hence the masks.
 fn __chip_copy(d int, s int, n int) {
-	end := d + n
-	if (d | s) & 7 == 0 {
-		while d + 8 <= end {
+	if (d | s) & 3 == 0 {
+		k := n >> 3
+		while k != 0 {
 			__st(d, __ld(s))
-			d += 8
-			s += 8
+			d = (d + 8) & 0xFFFFFFFF
+			s = (s + 8) & 0xFFFFFFFF
+			k -= 1
 		}
+		n = n & 7
 	}
-	while d < end {
+	while n != 0 {
 		__stb(d, __ldb(s))
-		d += 1
-		s += 1
+		d = (d + 1) & 0xFFFFFFFF
+		s = (s + 1) & 0xFFFFFFFF
+		n -= 1
 	}
 }
 
 fn __chip_fill(d int, n int, v int) {
-	end := d + n
-	if d & 7 == 0 {
+	if d & 3 == 0 {
 		w := v & 255
 		w = w | w << 8
 		w = w | w << 16
 		w = w | w << 32
-		while d + 8 <= end {
+		k := n >> 3
+		while k != 0 {
 			__st(d, w)
-			d += 8
+			d = (d + 8) & 0xFFFFFFFF
+			k -= 1
 		}
+		n = n & 7
 	}
-	while d < end {
+	while n != 0 {
 		__stb(d, v)
-		d += 1
+		d = (d + 1) & 0xFFFFFFFF
+		n -= 1
 	}
 }
