@@ -330,9 +330,9 @@ fn run_side(s Sys, home str, id str) ! {
 		make_dirs(top)
 		// Nobody else looks at the files of a run or puts some there.
 		chmod(top, 448)?
-		// Another HOME has runs with the same numbers.
-		own := "${top}/${sha256_hex(home)[..8]}"
-		local = "${own}/runs/${id}"
+		// Another HOME has runs with the same numbers. Short, since the name of a socket may have 107
+		// characters: a browser makes one in the directory for temporary files.
+		local = "${top}/${sha256_hex(home)[..4]}/${id}"
 	}
 	pid := s.pid()
 	entry := Entry{run: id, system: s.name, pid: pid, born: s.born(pid), total: s.memory()[0]}
