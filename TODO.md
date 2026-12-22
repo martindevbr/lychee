@@ -1,6 +1,6 @@
 # TODO
 
-Everything Lychee still lacks to reach its goals, as of version 0.13. The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
+Everything Lychee still lacks to reach its goals, as of version 0.14. The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
 
 Each item says what is missing in plain words, how it works underneath, why it matters, and how it could be done. Sizes are rough: **S** is a few days of work, **M** one to two weeks, **L** a month or more.
 
@@ -38,7 +38,7 @@ Priorities:
 
 ### 1.1 Measure a full agent session again on 0.10 (P1, M)
 
-**Now** (after 0.13): with equal prompts a session costs 1.5 times one in Python on five tasks and 2.0 times on six new ones; the goal is not met. What is left is reasoning about a language the model was not trained on. Next: larger projects, where `lychee summary` is 5 to 21% of the source, larger models, and the skill together with the new specification.
+**Now** (0.14): with equal prompts a session costs 1.5 times one in Python on five tasks and 2.0 times on six new ones; the goal is not met. What is left is reasoning about a language the model was not trained on. Next: larger projects, where `lychee summary` is 5 to 21% of the source, larger models, and the skill together with the new specification.
 
 **In short:** we do not know yet whether Lychee is cheaper for a model than Python. The last measurement said it was not.
 
@@ -55,7 +55,7 @@ Priorities:
 
 ### 1.2 Shrink what a model must read first (P1, M)
 
-**Done** (after 0.13) for size: `lychee spec` is 2,375 tokens, with threads, packages, JSON of unknown shape and each module on demand.
+**Done** (0.14) for size: `lychee spec` is 2,375 tokens, with threads, packages, JSON of unknown shape and each module on demand.
 
 **In short:** make the specification cheaper to read without making the model guess wrong.
 
@@ -155,7 +155,7 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 
 ### 3.1 Remove most reference count operations (P1, L)
 
-**Done** (after 0.13), except values from maps and globals, and fields that the same function may assign: borrowed locals, lent arguments and moves (`src/borrow.rs`, `compiler/borrow.lych`). `pipeline` got only about 1% faster, so counts were not what separates it from Rust; the likely cause, not measured, is that each struct is a heap block of its own (item 3.3).
+**Done** (0.14), except values from maps and globals, and fields that the same function may assign: borrowed locals, lent arguments and moves (`src/borrow.rs`, `compiler/borrow.lych`). `pipeline` got only about 1% faster, so counts were not what separates it from Rust; the likely cause, not measured, is that each struct is a heap block of its own (item 3.3).
 
 **In short:** every time a reference is copied, a counter goes up and later goes down. Most of these operations can be proven useless.
 
@@ -183,7 +183,7 @@ Option (a) keeps the language simple for models. Its cost is a pause, so it shou
 
 ### 3.3 Value structs and stack allocation (P2, L)
 
-**Measured** (after 0.13): memory layout is what separated `pipeline` from Rust; the same Rust program with each struct in an `Rc` takes 252 ms, against 73 with plain structs and 96 for Lychee then. A header of one word closed about half of the gap. Structs stored inside lists would gain about 8 of the remaining 75 ms, for structs that no code ever changes, and cost the lead in `filter` and `sort`: designed in docs/BACKEND.md, not built.
+**Measured** (0.14): memory layout is what separated `pipeline` from Rust; the same Rust program with each struct in an `Rc` takes 252 ms, against 73 with plain structs and 96 for Lychee then. A header of one word closed about half of the gap. Structs stored inside lists would gain about 8 of the remaining 75 ms, for structs that no code ever changes, and cost the lead in `filter` and `sort`: designed in docs/BACKEND.md, not built.
 
 **In short:** today every struct lives in the heap, even a small `Point { x, y }`.
 
@@ -200,6 +200,8 @@ Option (a) keeps the language simple for models. Its cost is a pause, so it shou
 ## 4. Web and network
 
 ### 4.1 HTTPS server (P1, L)
+
+**Done** (0.14), except automatic certificates (ACME). Also open: an outside audit, RSA keys, P-256 and X25519MLKEM768 key exchange, AES-256-GCM, OCSP stapling, `wss://` in `ws_connect`.
 
 **In short:** a Lychee program can call HTTPS sites, but it cannot serve HTTPS itself. A public website needs a proxy such as nginx or Caddy in front of it.
 
@@ -267,7 +269,7 @@ The HTTP client now exists, so this is possible. Simplicity matters more than fe
 
 ### 5.1 `select` and timeouts on channels (P2, M)
 
-**Done** (after 0.13): `select(a, b, ms)`, `recv(c, ms)`, limits with `make(chan T, n)`, and `ws_messages`. The cost of these to plain `send` and `recv` is not measured yet.
+**Done** (0.14): `select(a, b, ms)`, `recv(c, ms)`, limits with `make(chan T, n)`, and `ws_messages`. The cost of these to plain `send` and `recv` is not measured yet.
 
 **In short:** a thread can wait on one channel only, and forever.
 
@@ -489,7 +491,7 @@ Today Lychee runs on x86-64 Windows and x86-64 Linux only.
 
 ### 10.1 A portable compiler architecture (P1, L)
 
-**Done** (after 0.13) for systems: `compiler/target.lych`, errors for what a target lacks, and "Adding a target" in docs/BACKEND.md. Left: triples and other instruction sets.
+**Done** (0.14) for systems: `compiler/target.lych`, errors for what a target lacks, and "Adding a target" in docs/BACKEND.md. Left: triples and other instruction sets.
 
 **In short:** before adding many targets, the compiler must be shaped so that a new target is a small, separate piece of work, not a rewrite.
 
@@ -532,7 +534,7 @@ The plan and its open questions are in `docs/EMBEDDED.md`.
 
 ### 10.3 Web browsers (P1, M)
 
-**Done** (after 0.13): the backend, the WASI layer, `std/js` and the playground on compiled code. Left: threads on Web Workers, a small UI library, tests in Firefox and Safari.
+**Done** (0.14): the backend, the WASI layer, `std/js` and the playground on compiled code. Left: threads on Web Workers, a small UI library, tests in Firefox and Safari.
 
 **In short:** run Lychee in the browser, so a site's front end and back end can be written in one language.
 
@@ -578,7 +580,7 @@ The plan and its open questions are in `docs/EMBEDDED.md`.
 
 ### 11.1 Code generator in Lychee (P3, L)
 
-**Done** (after 0.13): the compiler in Lychee does everything that the one in Rust does. What still uses Rust (release and CI builds, comparison tools, 18 cargo tests) and the order of removing it are in [docs/SELFHOST.md](docs/SELFHOST.md) under "What remains".
+**Done** (0.14): the compiler in Lychee does everything that the one in Rust does. What still uses Rust (release and CI builds, comparison tools, 18 cargo tests) and the order of removing it are in [docs/SELFHOST.md](docs/SELFHOST.md) under "What remains".
 
 **In short:** the lexer, parser, formatter and type checker are already written in Lychee. The code generator is still in Rust.
 
@@ -914,6 +916,8 @@ The items below are what is still missing.
 
 ### 19.4 Safe boundaries for unsafe code (P1, M)
 
+**Done** (0.14) with the checking mode, fuzzing of every parser and a list of the files that use raw memory; left: the `unsafe` mark.
+
 **In short:** the standard library uses raw memory intrinsics (`__ld`, `__st`) and `extern` calls. A bug there breaks every guarantee above.
 
 **Underneath:**
@@ -923,6 +927,8 @@ The items below are what is still missing.
 - Run the test suites under a checking mode where intrinsics verify their bounds.
 
 ### 19.5 Cryptography and TLS audit (P1, M)
+
+**Done** (0.14) by the project itself: [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md). Open: an outside audit, outside attack suites, revocation.
 
 **In short:** the TLS and crypto code is new. It passes official test vectors, but nobody has reviewed it for attacks.
 
@@ -934,6 +940,8 @@ The items below are what is still missing.
 - Until reviewed, document it as unaudited.
 
 ### 19.6 Web safety by default (P1, M)
+
+**Done** (0.14): processes without a shell, `web_limit`, encrypted sessions.
 
 **In short:** most real attacks hit web apps: injection, cross-site scripting, stolen sessions, forged requests. The standard library should make the safe way the shortest way.
 
