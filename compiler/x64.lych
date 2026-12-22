@@ -643,11 +643,15 @@ fn xm_zeros(out []byte, n int) {
 fn xm_function(g XmGen, i int, f IrFunc, listing bool) {
 	al := ra_allocate(f)
 	code := g.out.code
-	// Loops are aligned from the start of their function, so that must be aligned as well.
-	// Functions without one are left packed, which keeps small programs small.
+	// Loops are aligned from the start of their function, so that must be aligned as well. A
+	// function that calls itself is a loop of another kind: fib takes a tenth longer from most
+	// other places. The rest are left packed, which keeps small programs small.
 	loops := false
 	for b in f.blocks {
 		if b.depth > 0 && !b.cold { loops = true }
+		for n in b.insts {
+			if n.op == IR_CALL && n.x == i { loops = true }
+		}
 	}
 	if loops {
 		while len(code) % 32 != 0 { append(code, 0xCC) }

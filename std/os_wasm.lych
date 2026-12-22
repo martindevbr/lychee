@@ -1,0 +1,395 @@
+// Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks.
+// std/os_windows.lych and std/os_linux.lych define the same __os_ functions with the same
+// signatures. What WASI does not have (threads, other programs, sockets) is listed in
+// compiler/target.lych: a program that reaches one of those functions does not compile, so
+// their bodies here never run.
+//
+// In an `extern` declaration for this target a `ptr` parameter is an i32 (an address, a
+// descriptor or any small number), an `int` is an i64. Every WASI call returns 0 or an errno.
+
+extern "wasi_snapshot_preview1" "fd_write" fn __wasi_write(fd ptr, iovs ptr, n ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_read" fn __wasi_read(fd ptr, iovs ptr, n ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_fdstat_get" fn __wasi_fdstat(fd ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "fd_filestat_get" fn __wasi_filestat(fd ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "clock_time_get" fn __wasi_clock(id ptr, precision int, out ptr) i32
+extern "wasi_snapshot_preview1" "random_get" fn __wasi_random(p ptr, n ptr) i32
+extern "wasi_snapshot_preview1" "args_sizes_get" fn __wasi_args_sizes(count ptr, size ptr) i32
+extern "wasi_snapshot_preview1" "args_get" fn __wasi_args(argv ptr, buf ptr) i32
+extern "wasi_snapshot_preview1" "environ_sizes_get" fn __wasi_env_sizes(count ptr, size ptr) i32
+extern "wasi_snapshot_preview1" "environ_get" fn __wasi_env(envp ptr, buf ptr) i32
+extern "wasi_snapshot_preview1" "poll_oneoff" fn __wasi_poll(subs ptr, events ptr, n ptr, out ptr) i32
+extern "wasi_snapshot_preview1" "proc_exit" fn __wasi_exit(code ptr)
+
+// ---- primitives ----
+// The compiler puts the function __wasm_NAME in the place of the prelude's __NAME, whose body
+// is a placeholder. There is one thread, so an atomic operation is a plain one.
+
+// The globals of a thread: there is one block.
+fn __setgb(block int) { }
+
+fn __wasm_xchg(p int, v int) int {
+	old := __ld(p)
+	__st(p, v)
+	return old
+}
+
+fn __wasm_cas(p int, old int, new int) int {
+	v := __ld(p)
+	if v == old { __st(p, new) }
+	return v
+}
+
+fn __wasm_xadd(p int, v int) int {
+	old := __ld(p)
+	__st(p, old + v)
+	return old
+}
+
+global __wasm_stop int
+
+fn __wasm_stop_word() int {
+	if __wasm_stop == 0 { __wasm_stop = __chunk(16) }
+	return __wasm_stop
+}
+
+// A program cannot see its own stack. The host can: the loader (std/os_wasm.js) adds the
+// calls to the report of an error, with the table of call sites that the compiler puts in the
+// custom section "lychee".
+fn __wasm_trace(sp int, pc int, fault bool) str {
+	return ""
+}
+
+// Asks for more memory, in pages of 64 KB. Returns the number of pages before, or -1. The
+// body is a placeholder: the compiler supplies the code.
+fn __mem_grow(pages int) int { return 0 }
+
+// ---- operations that WebAssembly does not have ----
+// The compiler calls these for some instructions of the intermediate form.
+
+// The high 64 bits of the signed 128-bit product.
+fn __wasm_mulh(a int, b int) int {
+	al := a & 4294967295
+	ah := a >> 32
+	bl := b & 4294967295
+	bh := b >> 32
+	t := ah * bl + (((al * bl) >> 32) & 4294967295)
+	u := al * bh + (t & 4294967295)
+	return ah * bh + (t >> 32) + (u >> 32)
+}
+
+// Whether a * b does not fit in 64 bits.
+fn __wasm_mulo(a int, b int) bool {
+	// Two numbers of 32 bits, signed.
+	if ((a + 2147483648) | (b + 2147483648)) >> 32 == 0 { return false }
+	return __wasm_mulh(a, b) != (a * b) >> 63
+}
+
+// Copies n bytes. The engine's own copy has a high fixed cost, so short ones go word by word.
+// Inside this function __copy is the instruction memory.copy.
+fn __wasm_copy(d int, s int, n int) {
+	if d > s && d < s + n {
+		// Forward, byte by byte, as `rep movsb` does.
+		for i in 0..n { __stb(d + i, __ldb(s + i)) }
+		return
+	}
+	if n > 128 {
+		__copy(d, s, n)
+		return
+	}
+	if n >= 8 {
+		// The last word first: it may overlap the ones before it, and s may overlap d.
+		last := __ld(s + n - 8)
+		i := 0
+		while i < n - 8 {
+			__st(d + i, __ld(s + i))
+			i += 8
+		}
+		__st(d + n - 8, last)
+		return
+	}
+	i := 0
+	while i < n {
+		__stb(d + i, __ldb(s + i))
+		i += 1
+	}
+}
+
+// Fills n bytes, as above.
+fn __wasm_fill(d int, n int, v int) {
+	if n > 256 || n & 7 != 0 || v != 0 {
+		__fill(d, n, v)
+		return
+	}
+	i := 0
+	while i < n {
+		__st(d + i, 0)
+		i += 8
+	}
+}
+
+// ---- process ----
+
+global __scr int
+
+// Address of a small block that receives structures filled by the system.
+fn __scratch() int {
+	if __scr == 0 { __scr = __chunk(256) }
+	return __scr
+}
+
+// Memory that the engine gave and nobody has yet: where it starts and ends.
+global __wasm_new int
+global __wasm_end int
+
+// Zeroed pages, or 0. Memory only grows, and the new part is zero. To grow it takes long, so it
+// grows by an eighth of what there is, at least.
+fn __os_pages(size int) int {
+	size = (size + 65535) & -65536
+	if __wasm_new + size > __wasm_end {
+		more := max(size, min((__wasm_end >> 3) & -65536, 67108864))
+		old := __mem_grow(more >> 16)
+		if old < 0 && more > size {
+			more = size
+			old = __mem_grow(more >> 16)
+		}
+		if old < 0 { return 0 }
+		// Follows what was left, unless the JavaScript side grew the memory in between.
+		if old << 16 != __wasm_end { __wasm_new = old << 16 }
+		__wasm_end = (old << 16) + more
+	}
+	p := __wasm_new
+	__wasm_new = p + size
+	return p
+}
+
+fn __os_unpages(p int, size int) { }
+
+// No signals and no faults reach the program: the host stops it.
+fn __os_guard(main bool) { }
+fn __os_on_stop() { }
+fn __os_restack() { }
+
+fn __os_exit(code int) {
+	__wasi_exit(code)
+}
+
+// The 32-bit word at p.
+fn __ld32(p int) int {
+	return __ldb(p) | (__ldb(p + 1) << 8) | (__ldb(p + 2) << 16) | (__ldb(p + 3) << 24)
+}
+
+// The place of a buffer as WASI wants it: the address and the length, 4 bytes each. After it,
+// at +8, the call leaves the count.
+fn __iovec(p int, n int) int {
+	v := __scratch()
+	__st(v, p | (n << 32))
+	__st(v + 8, 0)
+	return v
+}
+
+// Writes n bytes to a descriptor. Returns the count written, or -1.
+fn __write_all(fd int, p int, n int) int {
+	done := 0
+	while done < n {
+		v := __iovec(p + done, min(n - done, 1073741824))
+		if !__ok(__wasi_write(fd, v, 1, v + 8)) { return -1 }
+		k := __ld(v + 8)
+		if k == 0 { return -1 }
+		done += k
+	}
+	return done
+}
+
+fn __os_write(fd int, p int, n int) {
+	__write_all(fd, p, n)
+}
+
+// True when standard output is a terminal: a character device that cannot seek or tell.
+fn __os_tty() bool {
+	v := __scratch()
+	if __wasi_fdstat(1, v) != 0 { return false }
+	return __ldb(v) == 2 && __ld(v + 8) & 36 == 0
+}
+
+// Copies a zero-terminated string of the system into a str.
+fn __cstr(p int) str {
+	n := 0
+	while __ldb(p + n) != 0 { n += 1 }
+	return __str_at(p, n)
+}
+
+// The addresses of the environment (0) or the arguments (1), as i32 words: a raw block, with
+// the texts after them. Kept for the life of the program.
+global __wasm_envp int
+global __wasm_envn int
+
+// Command line arguments, without the program name.
+fn __os_args() []str {
+	out := make([]str, 0)
+	v := __scratch()
+	__st(v, 0)
+	__st(v + 8, 0)
+	if __wasi_args_sizes(v, v + 8) != 0 { return out }
+	n := __ld(v)
+	size := __ld(v + 8)
+	b := __raw(n * 4 + size + 8)
+	if __wasi_args(b, b + n * 4) == 0 {
+		for i in 1..n { append(out, __cstr(__ld32(b + i * 4))) }
+	}
+	__rawfree(b)
+	return out
+}
+
+fn __os_env(name str) ?str {
+	if __wasm_envp == 0 {
+		v := __scratch()
+		__st(v, 0)
+		__st(v + 8, 0)
+		if __wasi_env_sizes(v, v + 8) != 0 { return none }
+		n := __ld(v)
+		size := __ld(v + 8)
+		b := __chunk(n * 4 + size + 8)
+		if __wasi_env(b, b + n * 4) != 0 { return none }
+		__wasm_envp = b
+		__wasm_envn = n
+	}
+	n := len(name)
+	for k in 0..__wasm_envn {
+		e := __ld32(__wasm_envp + k * 4)
+		i := 0
+		while i < n && __ldb(e + i) == name[i] { i += 1 }
+		if i == n && __ldb(e + n) == 61 { return __cstr(e + n + 1) }
+	}
+	return none
+}
+
+// Reads up to n bytes from standard input. Returns the count, 0 at the end of input.
+fn __os_stdin(p int, n int) int {
+	return __os_read(0, p, n)
+}
+
+fn __wasm_clock(id int) int {
+	v := __scratch()
+	__st(v, 0)
+	__wasi_clock(id, 1000, v)
+	return __ld(v)
+}
+
+// Milliseconds on a clock that never goes back.
+fn __os_ticks() int {
+	return __wasm_clock(1) / 1000000
+}
+
+// Seconds since 1970-01-01 UTC.
+fn __os_unix_time() int {
+	return __wasm_clock(0) / 1000000000
+}
+
+fn __os_unix_ms() int {
+	return __wasm_clock(0) / 1000000
+}
+
+fn __os_sleep(ms int) {
+	if ms <= 0 { return }
+	// One subscription: user data, the kind (0, a clock), the clock (1, monotonic), the
+	// nanoseconds, the precision and the flags (0, from now on). The event goes after it.
+	v := __scratch()
+	__fill(v, 96, 0)
+	__st(v + 16, 1)
+	__st(v + 24, ms * 1000000)
+	__wasi_poll(v, v + 48, 1, v + 88)
+}
+
+fn __os_random(p int, n int) bool {
+	done := 0
+	while done < n {
+		k := min(n - done, 65536)
+		if __wasi_random(p + done, k) != 0 { return false }
+		done += k
+	}
+	return true
+}
+
+fn __os_name() str {
+	return "wasm"
+}
+
+fn __os_pid() int {
+	return 1
+}
+
+fn __os_alive(pid int) bool {
+	return pid == 1
+}
+
+// A module has no file of its own that it can name.
+fn __os_exe() str {
+	return ""
+}
+
+// ---- one thread ----
+// A channel works inside it: what is sent waits until it is received.
+
+fn __os_lock(p int) { }
+fn __os_unlock(p int) { }
+fn __os_wake(cv int) { }
+fn __os_wake_all(cv int) { }
+
+fn __os_cond_wait(cv int, lock int) {
+	__eprint("trap: every thread is waiting for another one (deadlock)\n")
+	__os_exit(2)
+}
+
+// The same, for ms at most. Nothing can happen in that time.
+fn __os_cond_wait_ms(cv int, lock int, ms int) {
+	if ms > 1000000000000 { __os_cond_wait(cv, lock) }
+	flush()
+	__os_sleep(ms)
+}
+
+fn __os_cpus() int {
+	return 1
+}
+
+// ---- what this target lacks (compiler/target.lych) ----
+
+fn __os_thread(t int) bool { return false }
+fn __os_join(t int) { }
+fn __os_thread_end(t int) { }
+fn __os_shell(cmd str) []str { return [cmd] }
+fn __os_shell_code(code int) int { return code }
+fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, keep int, shared bool, st []int) int { return -1 }
+fn __os_spawn(cmd str) int { return -1 }
+fn __os_wait(p int) int { return -1 }
+fn __os_kill(p int) { }
+fn __os_net_start() bool { return false }
+fn __os_socket() int { return -1 }
+fn __os_bind(s int, addr []byte) bool { return false }
+fn __os_listen(s int) bool { return false }
+fn __os_sock_port(s int) int { return 0 }
+fn __os_accept(s int) int { return -1 }
+fn __os_recv(s int, p int, n int) int { return -1 }
+fn __os_send(s int, p int, n int) int { return -1 }
+fn __os_shutdown(s int) { }
+fn __os_shutdown_both(s int) { }
+fn __os_sock_close(s int) { }
+fn __os_resolve(host str, port int) [][]byte { return [] }
+fn __os_connect(addr []byte, timeout_ms int) int { return -1 }
+fn __os_sock_timeout(s int, ms int) { }
+fn __os_timed_out(r int) bool { return false }
+fn __os_nodelay(s int) { }
+fn __os_events() bool { return false }
+fn __os_reuseport(s int) bool { return false }
+fn __os_nonblock(s int) { }
+fn __os_accept_nb(s int) int { return -1 }
+fn __os_recv_nb(s int, p int, n int) int { return -1 }
+fn __os_send_nb(s int, p int, n int) int { return -1 }
+fn __os_poll_new() int { return -1 }
+fn __os_poll_add(p int, fd int) { }
+fn __os_poll_out(p int, fd int, on bool) { }
+fn __os_poll_del(p int, fd int) { }
+fn __os_poll_close(p int) { }
+fn __os_poll_wait(p int, ev int, max int, ms int) int { return 0 }
+fn __os_poll_fd(fd int, out bool, ms int) int { return 0 }
+fn __os_room(n int) int { return n }
+fn __os_conns() int { return 0 }

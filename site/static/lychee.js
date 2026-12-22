@@ -343,17 +343,39 @@ export class Editor {
 // ---- running programs ----
 
 // One worker that compiles and runs; a stopped run throws it away and starts another.
+// Compiled modules, by file: a worker that Stop ended is replaced without loading them again.
+const modules = new Map();
+
+function moduleOf(url) {
+  if (!modules.has(url)) {
+    const m = (async () => {
+      const res = await fetch(url);
+      if (!res.ok) throw new Error(`cannot load the compiler (${res.status})`);
+      if (WebAssembly.compileStreaming && res.headers.get("content-type") === "application/wasm") return WebAssembly.compileStreaming(res);
+      return WebAssembly.compile(await res.arrayBuffer());
+    })();
+    modules.set(url, m);
+    // A failed download is tried again at the next run.
+    m.catch(() => modules.delete(url));
+  }
+  return modules.get(url);
+}
+
 export class Runner {
   constructor(root) {
     this.root = root;
     this.worker = null;
     this.busy = null;
+    // The worker has the compiler.
+    this.ready = null;
   }
 
   start() {
     if (!this.worker) {
-      this.worker = new Worker(`${this.root}static/worker.js`);
-      this.worker.postMessage({ type: "load", wasm: new URL(`${this.root}static/lychee.wasm`, location.href).href });
+      const w = new Worker(`${this.root}static/worker.js`);
+      this.worker = w;
+      this.ready = moduleOf(`${this.root}static/compiler.wasm`).then((module) => w.postMessage({ type: "compiler", module }));
+      this.ready.catch(() => {});
     }
     return this.worker;
   }
@@ -373,9 +395,20 @@ export class Runner {
           on("err", data.text + "\n");
           this.busy = null;
           resolve({ code: -1, ms: 0 });
+        } else if (data.type === "interpreter") {
+          moduleOf(`${this.root}static/interpreter.wasm`).then((module) => w.postMessage({ type: "interpreter", module }), failed);
         }
       };
-      w.postMessage({ type: "run", cmd, code, stdin });
+      // The module cannot be loaded.
+      const failed = (e) => {
+        if (this.worker !== w) return;
+        on("err", `${e.message || e}\n`);
+        const busy = this.busy;
+        this.busy = null;
+        this.stop();
+        busy.resolve({ code: -1, ms: 0 });
+      };
+      this.ready.then(() => w.postMessage({ type: "run", cmd, code, stdin }), failed);
     });
   }
 

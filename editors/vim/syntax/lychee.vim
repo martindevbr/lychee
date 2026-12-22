@@ -28,7 +28,7 @@ syn keyword lycheeType int float byte bool str ptr i32 map
 syn keyword lycheeBuiltin print println len parse_int parse_float sqrt min max abs
 syn keyword lycheeBuiltin floor ceil round fmt random append remove contains make
 syn keyword lycheeBuiltin sort_ints sort_strs sort has delete keys split join trim
-syn keyword lycheeBuiltin lower upper replace find find_from starts_with ends_with
+syn keyword lycheeBuiltin lower upper lines is_digits is_digit is_letter is_space replace find find_from starts_with ends_with
 syn keyword lycheeBuiltin chr bytes repeat pad_left pad_right args read_line env
 syn keyword lycheeBuiltin time_ms unix_time sleep exit flush push live_objects
 

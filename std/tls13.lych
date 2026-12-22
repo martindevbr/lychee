@@ -48,7 +48,7 @@ fn __u16(b []byte, at int) int {
 }
 
 // ---- the certificates of the server ----
-// The process block has at +2136 the first site, at +2144 the newest ticket key. A site, one
+// The process block has at +2216 the first site, at +2224 the newest ticket key. A site, one
 // call of http_tls, in shared memory and never freed: +0 next, +8 its certificate now, +16 and
 // +24 the texts of the two paths, +32 the hash of the files last looked at. A certificate: +0
 // curve (0 P-256, 1 P-384), +8 the Certificate message and +16 its length, +24 the DNS names,
@@ -138,14 +138,14 @@ fn __ts_site(chain_path str, key_path str) ! {
 	h := sha256(bytes(chain + key))
 	__copy(site + 32, __buf(__addr(h)), 32)
 	// At the end of the list: the first site is the one for unknown names.
-	at := __proc_block() + 2136
+	at := __proc_block() + 2216
 	while __cas(at, 0, site) != 0 { at = __ld(at) }
 }
 
 // Looks at the files of every site and takes a certificate that was renewed. Files that do not
 // fit together, as in the middle of a renewal, leave the old one in place.
 fn __ts_reload() {
-	site := __ld(__proc_block() + 2136)
+	site := __ld(__proc_block() + 2216)
 	while site != 0 {
 		chain_path := __ts_str(__ld(site + 16))
 		key_path := __ts_str(__ld(site + 24))
@@ -166,7 +166,7 @@ fn __ts_reload() {
 
 // The site whose certificate names the host, else the first one. named[0] tells which.
 fn __ts_pick(host str, named []bool) int {
-	first := __ld(__proc_block() + 2136)
+	first := __ld(__proc_block() + 2216)
 	named[0] = false
 	if host == "" { return first }
 	h := lower(host)
@@ -1043,7 +1043,7 @@ fn __ts_finish(s TlsServer, msg []byte) {
 const __TS_TICKET = 43200
 
 fn __ts_ticket_key(now int) int {
-	slot := __proc_block() + 2144
+	slot := __proc_block() + 2224
 	k := __ld(slot)
 	if k != 0 && now - __ld(k + 8) < __TS_TICKET { return k }
 	n := __salloc(48)
@@ -1083,7 +1083,7 @@ fn __ts_ticket_new(s TlsServer) {
 fn __ts_ticket_open(id []byte, site int) []byte {
 	if len(id) != 76 { return [] }
 	now := unix_time()
-	key := __ld(__proc_block() + 2144)
+	key := __ld(__proc_block() + 2224)
 	for i in 0..2 {
 		if key == 0 { break }
 		if now - __ld(key + 8) < 2 * __TS_TICKET {

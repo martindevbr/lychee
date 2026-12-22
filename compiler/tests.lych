@@ -291,7 +291,7 @@ fn pxt_error_texts() []str {
 		"t.lych:1:8 E001 '!' is only allowed on a function return type | fix: write `fn f() !int`",
 		"t.lych:2:7 E001 no address-of or dereference operators | fix: struct, slice and str values are already references; use the value directly",
 		"t.lych:2:7 E001 integer literal does not fit in 64 bits | fix: the largest int is 9223372036854775807; write the smallest as 0x8000000000000000",
-		"t.lych:2:7 E001 unterminated string | fix: close the string with \"",
+		"t.lych:2:8 E001 this `\${` has no `}` | fix: for the characters themselves write `\\\${`",
 		"t.lych:3:1 E001 expected an expression, found '}'",
 		"t.lych:3:3 E001 expected a type, found end of line | fix: types: int byte bool str []T ?T StructName",
 		"t.lych:3:3 E001 arms are written `Variant(x) { ... }` | fix: remove `case`; the catch-all arm is `else { ... }`",
@@ -349,8 +349,17 @@ test "at most ten syntax errors" {
 	assert r.diags[9].line == 29
 }
 
+// The core library as one text.
+fn pxt_prelude() !str {
+	texts := make([]str, 0)
+	for n in list_dir("std")? {
+		if starts_with(n, "prelude") { append(texts, read_file("std/${n}")?) }
+	}
+	return join(texts, "\n")
+}
+
 test "parsing a large file frees its memory" {
-	src := read_file("std/prelude.lych")?
+	src := pxt_prelude()?
 	before := live_objects()
 	for k in 0..3 {
 		r := px_parse(src, "std/prelude.lych")
@@ -371,7 +380,7 @@ fn pxt_diag_count(src str) int {
 }
 
 test "speed of lexing and parsing the prelude" {
-	src := read_file("std/prelude.lych")?
+	src := pxt_prelude()?
 	// time_ms() advances in steps of about 16 ms, so time many rounds.
 	rounds := 200
 	t0 := time_ms()

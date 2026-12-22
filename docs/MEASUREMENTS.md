@@ -1,10 +1,10 @@
 # Measurements
 
-Every number of the [README](../../README.md) chart, with how it was taken and its limits. All numbers below come from this repository and can be reproduced. They were taken on one laptop and are indications, not a benchmark suite.
+Every number of the [README](../README.md) chart, with how it was taken and its limits. All numbers below come from this repository and can be reproduced. They were taken on one laptop and are indications, not a benchmark suite.
 
 ## Scoreboard
 
-Where Lychee stands against other languages, updated at each version. This table is for version 0.12. Every number is measured with files in this repository; the sections below explain each one and its limits.
+Where Lychee stands against other languages, updated at each version. This table is for version 0.13; a section names the version where a number is older. Every number is measured with files in this repository; the sections below explain each one and its limits.
 
 | Measure | Lychee | Python | Rust | Verdict |
 |---|---|---|---|---|
@@ -12,13 +12,14 @@ Where Lychee stands against other languages, updated at each version. This table
 | Tokens of the finished programs, average per session | 3,414 | 4,336 | not measured | 21% shorter than Python |
 | Runs with an error or failing test, per session | 0.7 | 1.4 | not measured | half of Python |
 | Sessions finished with no failed run | 4 of 6 | 0 of 5 | not measured | ahead |
-| Tokens of the whole agent session | 83,792 | 75,364 | not measured | 11% more than Python, **goal not met** |
+| Cost of a whole session against Python, eleven small tasks | 1.5 (five tasks), 2.0 (six new ones) | 1 | not measured | **goal not met** ([details](#whole-sessions-of-a-model)) |
+| Programs that pass every hidden test, same sessions | 108 of 108 | 36 of 36 | not measured | the same |
 | **Written by hand** | | | | |
 | Tokens of the same small program | 296 | 344 | 441 | shortest of eight languages (JavaScript 377, Java 415, Go 444, C 753) |
 | Tokens of a blog backend with a database | 643 | 676 (sqlite3) | not written | 5% shorter than Python (621 with untyped rows) |
 | Tokens of a data report (group, sort by key, filter) | 272 | 286 | 388 | shortest of eight languages; 387 without function literals |
 | Tokens of an API client decoding nested JSON | 338 | 227 (dicts, unchecked) | not written | 20% fewer than with the Json tree (422), **50% more than Python** |
-| Tokens of a web app: accounts, sessions, CSRF, uploads, static files, database | 1,476 | 2,934 (standard library only) | not written | half of Python |
+| Tokens of a web app: accounts, sessions, CSRF, uploads, static files, database | 1,380 | 2,934 (standard library only) | not written | half of Python |
 | **Speed** (Windows, measured before the overflow checks; C and more languages in the table below) | | | | |
 | Calls and arithmetic | 0.17 s | 5.7 s | 0.14 s | 1.2 times the Rust time, **goal not met** |
 | Allocation (building trees) | 0.06 s | 0.71 s | 0.27 s | 4.7 times faster than Rust, same as Go |
@@ -130,7 +131,7 @@ The same programs were written in Lychee and in seven popular languages, each in
 | Report: group by city, sort by key, top 3, filter, average | 272 | 286 (1.05x) | 333 (1.22x) | 363 (1.33x) | 370 (1.36x) | 402 (1.48x) | 388 (1.43x) | 681 (2.50x) |
 | Blog backend: posts, comments, authors, on a database | 643 | 676 (1.05x) | not written | not written | not written | not written | not written | not written |
 | API client: fetch, decode nested JSON, post JSON | 338 | 227 (0.67x) | not written | not written | not written | not written | not written | not written |
-| Web app: accounts, sessions, CSRF, uploads, static files, database | 1,476 | 2,934 (1.99x) | not written | not written | not written | not written | not written | not written |
+| Web app: accounts, sessions, CSRF, uploads, static files, database | 1,380 | 2,934 (2.13x) | not written | not written | not written | not written | not written | not written |
 
 Java has no test framework in its standard library, so its inventory test is a method with `assert` statements, and C's is a function with `assert`. C has no map, so its report searches an array of cities.
 
@@ -166,6 +167,35 @@ Three tasks (a log analyzer, an expression evaluator and an HTTP key-value store
 | All programs working at the end | yes | yes |
 
 The Lychee programs are about 25% shorter and needed fewer corrections, for a language the model met a minute earlier. **The total reported for the session is still about 8% higher for Lychee**, and halving the specification did not change it. That total includes the fixed instructions of the agent harness, which are far larger than the programs, and its breakdown into cached input, fresh input and output was not available, so the cost in money is unknown. Three sessions per side is a small sample. The protocol for a proper comparison is in [docs/RESEARCH.md](RESEARCH.md).
+
+## Whole sessions of a model
+
+The totals of the trials above came from a harness whose own instructions were most of the number, so they hid the difference: they said 8 to 11% more than Python. Measured without them, the difference is much larger.
+
+[docs/trials/sessions/run.py](trials/sessions/run.py) starts a fresh session of Claude Haiku for each program, with a short system prompt and four tools, and takes the tokens and the cost from the usage that Claude Code reports. The program is then judged by tests that the session never saw. Five tasks (a log report, an expression calculator, orders in JSON, a to-do list in a file, an HTTP API), three sessions each per row, December 2026:
+
+| | Python | Lychee, specification of 0.12 | Lychee, specification by module |
+|---|---|---|---|
+| Cost of a session, US cents, average | 0.31 | 1.02 | 0.86 |
+| Smallest and largest | 0.16 to 0.46 | 0.51 to 1.72 | 0.49 to 1.39 |
+| Against Python | 1 | 3.3 times | **2.7 times** |
+| Tokens written, with reasoning | 3,944 | 9,658 | 8,954 |
+| Tokens read, not from the cache | 4,946 | 20,388 | 16,156 |
+| Tokens read from the cache | 16,741 | 133,896 | 85,609 |
+| Tool calls | 2.9 | 7.5 | 6.3 |
+| Tokens of the program with its tests | 802 | 1,224 | 1,148 |
+| Programs that pass every hidden test | 14 of 15 | 15 of 15 | 15 of 15 |
+
+**Later the same day** the prompts were made equal, and the specification, the core library and the messages were changed step by step ([every step](trials/README.md)). With 144 more sessions, three per task and setup, and 90% intervals from resampling:
+
+| | Five tasks above | Six new tasks, not used while changing things |
+|---|---|---|
+| Equal prompts, before the changes | 2.04 (1.85 to 2.28) | 2.09 (1.94 to 2.25) |
+| After them | **1.49** (1.33 to 1.68) | **1.96** (1.84 to 2.08) |
+
+The gain on the first five is partly tuning: the example of the specification resembles two of them. On the six new tasks there is no gain larger than the noise. Almost the whole difference to Python is reasoning, not reading or repairing: compile errors are rare. Every program in both languages passed every hidden test.
+
+Limits of the first table: one small model, small programs, three sessions per task, and prompts that are not equal in one point: the one for Lychee names `lychee test`, so those programs carry test blocks and the Python ones do not. The Python program that failed is a session that ended without writing its file; the harness was being repaired at the time, and the cause was not established. Sessions with larger models, longer tasks and existing code are not measured.
 
 ## Typed JSON
 

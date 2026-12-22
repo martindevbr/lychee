@@ -1,0 +1,68 @@
+// The compiler of the playground on the website: checks main.lych and writes it as main.wasm.
+//
+// It is built for WebAssembly itself (site/build.py) and runs in the browser with these two
+// files in memory: site/static/worker.js.
+//   playground check        the diagnostics on standard error, or `ok`
+//   playground run|test     the module, or the diagnostics
+// The exit code is 0, 1 for errors, or 3 for a correct program that needs something WebAssembly
+// lacks, such as threads: the page then uses the interpreter.
+
+import "std/fs"
+import "load.lych"
+import "wasm.lych"
+
+const PG_NEEDS_INTERPRETER = 3
+
+fn pg_report(diags []PxDiag) int {
+	for d in diags { print_err("${px_diag_text(d)}\n") }
+	return 1
+}
+
+// std/js would let the code of a link run JavaScript on this site.
+fn pg_refused(prog PxProgram, src str) []PxDiag {
+	if !contains(prog.files, "std/js") { return [] }
+	at := 1
+	for k, line in split(src, "\n") {
+		if contains(line, "std/js") && starts_with(trim(line), "import") { at = k + 1 }
+	}
+	return [PxDiag{file: "main.lych", line: at, col: 1, code: "E002", msg: "std/js is not available in the playground", fix: "build the program with `lyc build --target wasm` and run it in a page of your own"}]
+}
+
+// Whether the program reaches something that only the interpreter has, or that it explains.
+fn pg_beyond(cx LwCx, t PxTarget) bool {
+	for i, f in cx.prog.funcs {
+		if cx.live[i] && f.is_ext && !cx.prog.trusted[f.file] { return true }
+	}
+	return len(tg_missing(cx, t)) > 0
+}
+
+fn pg_main(cmd str) int {
+	src := read_file("main.lych") or ""
+	mode := LD_BUILD
+	if cmd == "check" { mode = LD_CHECK }
+	if cmd == "test" { mode = LD_TEST }
+	mode += LD_WASM
+	r := px_load_source("main.lych", src, mode, "")
+	if len(r.diags) == 0 { r.diags = pg_refused(r.prog, src) }
+	if len(r.diags) > 0 { return pg_report(r.diags) }
+	out := px_check(r.prog)
+	if len(out.diags) > 0 { return pg_report(out.diags) }
+	if cmd == "check" {
+		println("ok")
+		return 0
+	}
+	cx := lw_new(out.prog)
+	if pg_beyond(cx, tg_of(mode)) { return PG_NEEDS_INTERPRETER }
+	write_file("main.wasm", str(wm_generate(wm_prepare(cx, lw_program(cx))))) catch e {
+		print_err("lychee: ${e}\n")
+		return 1
+	}
+	return 0
+}
+
+fn main() {
+	words := args()
+	cmd := "run"
+	if len(words) > 0 { cmd = words[0] }
+	exit(pg_main(cmd))
+}

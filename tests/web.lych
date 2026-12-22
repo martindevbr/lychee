@@ -5,11 +5,15 @@
 import "std/web"
 import "std/fs"
 
-const FILES = "web-test-files"
+// Names of files for this run only: the test program has a name of its own in the temporary
+// directory, and two runs at once do not meet. A server started again from it has the same.
+fn own(name str) str {
+	return "${exe_path()}-${name}"
+}
 
 fn test_web() Web {
 	h := make(map[str]str)
-	return Web{key: bytes("0123456789abcdef0123456789abcdef"), files: FILES, max_body: 100000, no_csrf: ["/api/"], headers: h}
+	return Web{key: bytes("0123456789abcdef0123456789abcdef"), files: own("files"), max_body: 100000, no_csrf: ["/api/"], headers: h}
 }
 
 const PAGE = "<!doctype html><html><body><p>Hi {{name}}</p><a href=\"{{link}}\">link</a><form method=\"post\" action=\"/note\"><input name=\"text\"></form><script>var n = {{name}};</script></body></html>"
@@ -47,7 +51,7 @@ fn handle(req Request, w Web) Response {
 	if route(c, "POST", "/large/:name") {
 		if !has(c.files, "f") { return web_text(c, 200, "no file") }
 		f := c.files["f"]
-		if c.params["name"] == "keep" { web_save(f, "web-test-kept") catch e { return web_text(c, 500, e) } }
+		if c.params["name"] == "keep" { web_save(f, own("kept")) catch e { return web_text(c, 500, e) } }
 		return web_text(c, 200, "${f.name} ${f.size} ${len(f.data)} ${file_exists(f.path)} ${c.form["title"] or ""}")
 	}
 	if route(c, "POST", "/api/ping") { return web_json(c, 200, "{\"pong\":true}") }
@@ -80,9 +84,16 @@ fn handle_store(req Request, app App) Response {
 	return handle(req, app.web)
 }
 
+// Tells the test, through a file, the port that http_serve got from port 0.
+fn announce(path str) {
+	write_file("${path}.tmp", "${http_port() or 0}") catch e { }
+	move_file("${path}.tmp", path) catch e { }
+}
+
 test "server process" {
 	a := args()
-	if len(a) == 2 && (a[0] == "serve" || a[0] == "https") {
+	if len(a) == 3 && (a[0] == "serve" || a[0] == "https") {
+		spawn(announce, a[2])
 		w := test_web()
 		w.https = a[0] == "https"
 		http_max_body("/large", 40000000)
@@ -102,13 +113,14 @@ test "server process" {
 			}
 		}
 	}
-	if len(a) == 2 && a[0] == "store" {
-		path := "web-test-${a[1]}.db"
+	if len(a) == 3 && a[0] == "store" {
+		spawn(announce, a[2])
+		path := "${a[2]}.db"
 		delete_file(path) catch e { }
 		db := db_open(path)?
 		w := test_web()
 		w.store = db
-		web_serve(parse_int(a[1])?, handle_store, App{web: w, db: db}) catch e { exit(3) }
+		web_serve(0, handle_store, App{web: w, db: db}) catch e { exit(3) }
 		exit(0)
 	}
 }
@@ -117,12 +129,35 @@ struct Server {
 	pid int
 	base str
 	port int
+	// The file that names the database of a store server.
+	file str
 }
 
+// Starts the server on a port the system chooses and waits until it accepts connections.
+// The one on the blocking API takes a port chosen here instead.
 fn start_server(mode str) !Server {
+	if mode == "blocking" { return start_fixed(mode) }
+	make_files()?
+	file := own("port-${random(1000000000)}")
+	pid := start("\"${exe_path()}\" ${mode} 0 ${file}")?
+	for k in 0..1000 {
+		port := parse_int(read_file(file) or "") or 0
+		if port > 0 {
+			delete_file(file) catch e { }
+			return Server{pid: pid, base: "http://127.0.0.1:${port}", port: port, file: file}
+		}
+		sleep(10)
+	}
+	kill(pid)
+	wait_proc(pid)
+	drop_db(file)
+	fail "the test server did not start"
+}
+
+fn start_fixed(mode str) !Server {
 	make_files()?
 	for attempt in 0..5 {
-		port := 20000 + random(30000)
+		port := 20000 + random(12000)
 		pid := start("\"${exe_path()}\" ${mode} ${port}")?
 		base := "http://127.0.0.1:${port}"
 		sleep(150)
@@ -140,7 +175,6 @@ fn start_server(mode str) !Server {
 		http_timeout(30000)
 		kill(pid)
 		wait_proc(pid)
-		drop_db(port)
 	}
 	fail "the test server did not start"
 }
@@ -148,12 +182,13 @@ fn start_server(mode str) !Server {
 fn stop_server(s Server) {
 	kill(s.pid)
 	wait_proc(s.pid)
-	drop_db(s.port)
+	drop_db(s.file)
 }
 
 // The database of a store server; Windows may hold the files a moment after the end.
-fn drop_db(port int) {
-	for f in ["web-test-${port}.db", "web-test-${port}.db-wal"] {
+fn drop_db(file str) {
+	if file == "" { return }
+	for f in ["${file}.db", "${file}.db-wal"] {
 		for i in 0..40 {
 			if !file_exists(f) { break }
 			delete_file(f) catch e { sleep(25) }
@@ -162,17 +197,17 @@ fn drop_db(port int) {
 }
 
 fn make_files() ! {
-	if !file_exists(FILES + "/app.css") {
-		make_dir(FILES) catch e { }
-		make_dir(FILES + "/sub") catch e { }
-		write_file(FILES + "/app.css", "body { color: red }")?
-		write_file(FILES + "/page.html", "<p>static</p>")?
-		write_file(FILES + "/sub/data.json", "{\"a\":1}")?
-		write_file(FILES + "/.secret", "hidden")?
-		write_file(FILES + "/logo.png", "\x89PNG")?
-		write_file(FILES + "/a b.txt", "space")?
+	if !file_exists(own("files") + "/app.css") {
+		make_dir(own("files")) catch e { }
+		make_dir(own("files") + "/sub") catch e { }
+		write_file(own("files") + "/app.css", "body { color: red }")?
+		write_file(own("files") + "/page.html", "<p>static</p>")?
+		write_file(own("files") + "/sub/data.json", "{\"a\":1}")?
+		write_file(own("files") + "/.secret", "hidden")?
+		write_file(own("files") + "/logo.png", "\x89PNG")?
+		write_file(own("files") + "/a b.txt", "space")?
 	}
-	write_file("web-test-secret.txt", "outside")?
+	write_file(own("secret.txt"), "outside")?
 }
 
 // "name=value" of a cookie the answer sets, or "".
@@ -591,6 +626,16 @@ test "uploads and limits" {
 	stop_server(s)
 }
 
+// The files of the uploads of this server that are still in .uploads (their names start with
+// the process id); other programs started in this folder may have theirs.
+fn uploads_left(s Server) !int {
+	n := 0
+	for name in list_dir(".uploads")? {
+		if starts_with(name, "${s.pid}-") { n += 1 }
+	}
+	return n
+}
+
 test "large uploads go to files" {
 	s := start_server("serve")?
 	v := visit(s.base)?
@@ -600,29 +645,29 @@ test "large uploads go to files" {
 	// 22 MB, above max_body and above what other paths may send.
 	r := http_fetch("POST", "${s.base}/large/keep", h, body)?
 	assert r.body == "a.bin 22500000 0 false T"
-	assert read_file("web-test-kept")? == data
-	delete_file("web-test-kept")?
+	assert read_file(own("kept"))? == data
+	delete_file(own("kept"))?
 	assert http_fetch("POST", "${s.base}/large/look", h, body)?.body == "a.bin 22500000 0 true T"
-	assert len(list_dir(".uploads")?) == 0
+	assert uploads_left(s)? == 0
 	assert http_fetch("POST", "${s.base}/upload", h, body)?.status == 413
 	assert http_fetch("POST", "${s.base}/large/small", h, body)?.status == 413
 	// The check of the token comes before the handler, as for any form.
 	assert http_fetch("POST", "${s.base}/large/keep", h, replace(body, v.csrf, "x"))?.status == 403
-	assert !file_exists("web-test-kept") && len(list_dir(".uploads")?) == 0
+	assert !file_exists(own("kept")) && uploads_left(s)? == 0
 	stop_server(s)
 }
 
 test "web_save and move_file" {
-	web_save(Upload{data: "in memory", size: 9}, "web-test-a")?
-	assert read_file("web-test-a")? == "in memory"
-	write_file("web-test-b", "old")?
-	web_save(Upload{path: "web-test-a"}, "web-test-b")?
-	assert read_file("web-test-b")? == "in memory" && !file_exists("web-test-a")
+	web_save(Upload{data: "in memory", size: 9}, own("a"))?
+	assert read_file(own("a"))? == "in memory"
+	write_file(own("b"), "old")?
+	web_save(Upload{path: own("a")}, own("b"))?
+	assert read_file(own("b"))? == "in memory" && !file_exists(own("a"))
 	e := ""
-	move_file("web-test-a", "web-test-b") catch x { e = x }
-	assert e == "cannot move web-test-a to web-test-b"
-	assert read_file("web-test-b")? == "in memory"
-	delete_file("web-test-b")?
+	move_file(own("a"), own("b")) catch x { e = x }
+	assert e == "cannot move ${own("a")} to ${own("b")}"
+	assert read_file(own("b"))? == "in memory"
+	delete_file(own("b"))?
 }
 
 test "static files" {
@@ -653,7 +698,11 @@ test "static files" {
 	head := http_fetch("HEAD", "${s.base}/app.css", make(map[str]str), "")?
 	assert head.status == 200 && head.body == ""
 	// No directory listings, no hidden files, nothing outside the directory.
-	for p in ["/sub", "/sub/", "/.secret", "/%2esecret", "/../web-test-secret.txt", "/%2e%2e/web-test-secret.txt", "/%2e%2e%2fweb-test-secret.txt", "/sub/..%2f..%2fweb-test-secret.txt", "/%252e%252e/web-test-secret.txt", "/..%5cweb-test-secret.txt", "/sub%5c..%5c..%5cweb-test-secret.txt", "/C:%5cWindows%5cwin.ini", "/%2fetc%2fpasswd", "/app.css%00.png", "/app.css.", "/nul"] {
+	// The file beside the directory, as a path from it.
+	parts := split(replace(own("secret.txt"), "\\", "/"), "/")
+	secret := parts[len(parts) - 1]
+	for path in ["/sub", "/sub/", "/.secret", "/%2esecret", "/../web-test-secret.txt", "/%2e%2e/web-test-secret.txt", "/%2e%2e%2fweb-test-secret.txt", "/sub/..%2f..%2fweb-test-secret.txt", "/%252e%252e/web-test-secret.txt", "/..%5cweb-test-secret.txt", "/sub%5c..%5c..%5cweb-test-secret.txt", "/C:%5cWindows%5cwin.ini", "/%2fetc%2fpasswd", "/app.css%00.png", "/app.css.", "/nul"] {
+		p := replace(path, "web-test-secret.txt", secret)
 		r := http_get(s.base + p) catch e { Response{status: 404} }
 		if r.status != 404 || contains(r.body, "outside") || contains(r.body, "hidden") {
 			println("served: ${p} ${r.status}")
@@ -715,6 +764,8 @@ test "limits and header safety of the blocking server" {
 }
 
 test "clean up" {
-	delete_file("web-test-secret.txt") catch e { }
-	for f in ["app.css", "page.html", "sub/data.json", ".secret", "logo.png", "a b.txt"] { delete_file(FILES + "/" + f) catch e { } }
+	delete_file(own("secret.txt")) catch e { }
+	for f in ["app.css", "page.html", "sub/data.json", ".secret", "logo.png", "a b.txt"] { delete_file(own("files") + "/" + f) catch e { } }
+	delete_dir(own("files") + "/sub") catch e { }
+	delete_dir(own("files")) catch e { }
 }

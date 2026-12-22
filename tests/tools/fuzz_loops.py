@@ -15,6 +15,8 @@ import subprocess
 import sys
 import tempfile
 
+import wasm
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee.exe" if os.name == "nt" else "lychee")
 
@@ -164,6 +166,7 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--seed", type=int, default=random.randrange(1 << 30))
     ap.add_argument("--cases", type=int, default=400)
+    ap.add_argument("--wasm", action="store_true", help="native against WebAssembly in node")
     a = ap.parse_args()
     print("seed", a.seed, flush=True)
     r = random.Random(a.seed)
@@ -175,19 +178,25 @@ def main():
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(program(r, n))
             exes = []
-            for tag, opt in (("full", ""), ("plain", "reuse,ranges")):
+            for tag, opt in (("full", ""), ("wasm" if a.wasm else "plain", "reuse,ranges")):
+                if tag == "wasm":
+                    err = wasm.build(path, os.path.join(d, f"w{done}.wasm"))
+                    if err:
+                        sys.exit(err[:1500])
+                    exes.append(wasm.command(os.path.join(d, f"w{done}.wasm")))
+                    continue
                 exe = os.path.join(d, f"{tag}{done}.exe")
                 c = subprocess.run([LYCHEE, "build", path, "-o", exe], capture_output=True, text=True, env={**os.environ, "LYCHEE_OPT": opt} if opt else os.environ)
                 if c.returncode:
                     print(c.stderr[:1500])
                     sys.exit("the generator wrote a program that does not compile")
-                exes.append(exe)
+                exes.append([exe])
             for k in range(n):
                 for size in (0, 1, 3, 8):
                     got = []
                     for exe in exes:
                         try:
-                            p = subprocess.run([exe, str(k), str(size)], capture_output=True, text=True, timeout=4)
+                            p = subprocess.run([*exe, str(k), str(size)], capture_output=True, text=True, timeout=4)
                             got.append((p.returncode, p.stdout, p.stderr))
                         except subprocess.TimeoutExpired:
                             got.append("time")
@@ -201,10 +210,10 @@ def main():
                         keep = os.path.join(ROOT, "target", "fuzz_loops_fail.lych")
                         with open(path, encoding="utf-8") as i, open(keep, "w", encoding="utf-8", newline="\n") as o:
                             o.write(i.read())
-                        print(f"DIFFERENT: case {k}, n = {size}, program in {keep}\n  all passes: {got[0]}\n  without:    {got[1]}")
+                        print(f"DIFFERENT: case {k}, n = {size}, program in {keep}\n  {'native' if a.wasm else 'all passes'}: {got[0]}\n  {'wasm' if a.wasm else 'without'}: {got[1]}")
                         sys.exit(1)
             done += n
-    print(f"{done} functions, 4 sizes each: the same with and without the passes; {stopped} runs stopped with an error, {skipped} left out for time")
+    print(f"{done} functions, 4 sizes each: the same {'native and as WebAssembly' if a.wasm else 'with and without the passes'}; {stopped} runs stopped with an error, {skipped} left out for time")
 
 
 main()

@@ -28,6 +28,9 @@ import time
 
 import tls_wrap
 
+# Servers that a test starts listen on this machine only: on every interface, Windows asks
+# its user for permission for each new program.
+os.environ["LYCHEE_HOST"] = "127.0.0.1"
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 PORT = 0
 failures = 0

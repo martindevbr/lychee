@@ -392,12 +392,11 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
     let opts = opt::Opts::from_env();
     let t0 = std::time::Instant::now();
     let ovf = std::env::var("LYCHEE_OVF").map_or(true, |v| v != "0");
-    let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default(), resizes: Vec::new(), drops: Vec::new(), ovf };
+    let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default(), resizes: Vec::new(), drops: Vec::new(), fields: Default::default(), sets: Vec::new(), ovf };
     for (i, f) in prog.funcs.iter().enumerate() {
         cx.index.insert(&f.name, i);
     }
-    cx.resizes = lower::resizers(prog, &cx.index);
-    cx.drops = lower::droppers(prog, &cx.index);
+    lower::summarize(&mut cx);
     // Keep only what the program can reach from its entry point.
     let live = lower::reachable(prog, &cx.index);
     let mut g = Gen {
@@ -619,9 +618,11 @@ pub fn generate(prog: &Program, linux: bool) -> Output {
         if only.is_some() {
             continue;
         }
-        // Loops are aligned from the start of their function, so that must be aligned as well.
-        // Functions without one are left packed, which keeps small programs small.
-        if f.blocks.iter().any(|b| b.depth > 0 && !b.cold) {
+        // Loops are aligned from the start of their function, so that must be aligned as well. A
+        // function that calls itself is a loop of another kind: fib takes a tenth longer from
+        // most other places. The rest are left packed, which keeps small programs small.
+        let again = |n: &Inst| matches!(n, Inst::Call { f: Callee::Func(c), .. } if *c == i);
+        if f.blocks.iter().any(|b| (b.depth > 0 && !b.cold) || b.insts.iter().any(again)) {
             while g.code.len() % 32 != 0 {
                 g.code.push(0xCC);
             }

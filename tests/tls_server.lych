@@ -492,7 +492,7 @@ fn setup() ! {
 	write_file("${dir}/a.key", KEY)?
 	write_file("${dir}/b.pem", CERT384)?
 	write_file("${dir}/b.key", KEY384)?
-	tls_certificate("${dir}/a.pem", "${dir}/a.key")?
+	http_tls("${dir}/a.pem", "${dir}/a.key")?
 	tls_certificate("${dir}/b.pem", "${dir}/b.key")?
 	for f in ["a.pem", "a.key", "b.pem", "b.key"] { delete_file("${dir}/${f}")? }
 	r := run("rmdir ${dir}")?
@@ -913,4 +913,22 @@ test "random bytes never stop the server" {
 		assert a != "alert 80"
 		tls_free(c.s)
 	}
+}
+
+// A server on a free port, in this process. The certificates are those of setup().
+fn hello(req Request) !Response {
+	return Response{status: 200, body: "hello ${req.https}"}
+}
+
+fn on_free_port() {
+	http_serve(0, hello) catch e { println(e) }
+}
+
+test "http_tls on a free port" {
+	spawn(on_free_port)
+	port := http_port()?
+	// Plain http is sent to https, where the client finds a certificate that it cannot trust:
+	// the handshake got that far on both systems.
+	r := http_get("http://localhost:${port}/hello") catch e { Response{body: e} }
+	assert r.body == "TLS with localhost: the certificate is not from a trusted authority"
 }

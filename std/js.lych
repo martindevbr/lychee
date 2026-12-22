@@ -1,0 +1,60 @@
+// JavaScript around a program built with --target wasm: a page, or node. import "std/js"
+//
+//   js("document.title = a[0]", ["Tasks"])
+//   name := js("return document.getElementById('name').value", [])
+//   js_on("document.getElementById('add').onclick = () => back('')", [], _ => add(state))
+//   js_on("setInterval(() => back(''), 1000)", [], _ => tick(state))
+//   js_on("fetch(a[0]).then(r => r.text()).then(back)", ["/tasks"], text => show(text))
+
+extern "lychee" "run" fn __js_run(code ptr, size ptr, args ptr, count ptr, entry ptr, handler ptr) i32
+extern "lychee" "take" fn __js_take(p ptr)
+
+// The functions given to js_on. They stay for the life of the program.
+global __js_fns ?[]fn(str)
+
+fn __cleanup_js() {
+	__js_fns = none
+}
+
+fn __js_answer(n int) str {
+	r := make([]byte, n)
+	if n > 0 { __js_take(__buf(__addr(r))) }
+	return __as_str(r)
+}
+
+// JavaScript calls this, with the number of the function and the size of the text.
+fn __js_back(handler int, n int) {
+	text := __js_answer(n)
+	if fns := __js_fns {
+		f := fns[handler]
+		f(text)
+	}
+	flush()
+}
+
+fn __js_call(code str, args []str, entry int, handler int) str {
+	// What was printed so far comes out before what the JavaScript code does.
+	flush()
+	list := make([]int, 0)
+	for a in args {
+		append(list, __buf(__addr(a)))
+		append(list, len(a))
+	}
+	return __js_answer(__js_run(code, len(code), list, len(args), entry, handler))
+}
+
+// Runs JavaScript, the body of a function in which `a` is the list of texts given. What it
+// returns comes back as text: "" for nothing, JSON for an object or a list.
+fn js(code str, args []str) str {
+	return __js_call(code, args, 0, 0)
+}
+
+// As js, and in the code `back` is a function: each call back(text), now or at any time later,
+// runs f(text). For events, timers and everything else that answers later. The program stays
+// after main has returned.
+fn js_on(code str, args []str, f fn(str)) str {
+	fns := __js_fns or []
+	append(fns, f)
+	__js_fns = fns
+	return __js_call(code, args, __ld(__addr(__js_back)), len(fns) - 1)
+}

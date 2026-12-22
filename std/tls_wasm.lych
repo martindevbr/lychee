@@ -1,0 +1,12 @@
+// std/tls for WebAssembly, which has no sockets (compiler/target.lych). std/http_client needs
+// these names to compile; a program that reaches them is refused before.
+
+struct TlsState {
+	open bool
+}
+
+fn __tls_none() TlsState { return TlsState{} }
+fn __tls_open(sock int, host str) !TlsState { fail "no sockets on this system" }
+fn __tls_send(t TlsState, sock int, data str) bool { return false }
+fn __tls_recv(t TlsState, sock int, out []byte) int { return -1 }
+fn __tls_close(t TlsState, sock int) { }

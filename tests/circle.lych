@@ -1,0 +1,17 @@
+// A file that the main file imports may import it back: both see one copy of each type.
+// Run with: lychee test tests/circle.lych
+import "modules/back.lych"
+
+struct Pair {
+	a int
+	b int
+}
+
+fn pair(n int) Pair {
+	return Pair{a: n, b: -n}
+}
+
+test "a type crosses between files that import each other" {
+	assert first(pair(3)) == 3
+	assert twice(2) == [Pair{a: 2, b: -2}, Pair{a: 4, b: -4}]
+}

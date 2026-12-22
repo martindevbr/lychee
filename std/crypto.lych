@@ -1904,9 +1904,9 @@ fn __ecdsa(c int, key []byte, digest []byte, sig []byte) bool {
 
 // The multiples 1 to 15 of 16^w times the base point, for each of the 16k four-bit digits w of
 // a scalar: x and y in Montgomery form. Made once for the program, in about a millisecond, and
-// kept in shared memory at +2120 (P-256) or +2128 (P-384) of the process block.
+// kept in shared memory at +2200 (P-256) or +2208 (P-384) of the process block.
 fn __comb(curve str) int {
-	slot := __proc_block() + 2120
+	slot := __proc_block() + 2200
 	if curve == "P-384" { slot += 8 }
 	if __ld(slot) != 0 { return __ld(slot) }
 	c := __curve(curve)

@@ -1,0 +1,288 @@
+// What the board keeps, and the only code that touches the database. Rows are structs; the
+// functions take and give them, and fail with a text meant for the visitor.
+import "std/db"
+import "std/crypto"
+import "std/fs"
+
+struct User {
+	id int
+	name str
+	hash str
+}
+
+struct Board {
+	id int
+	title str
+	owner int
+}
+
+// One row for each person on a board.
+struct Member {
+	id int
+	board int
+	user int
+}
+
+struct Card {
+	id int
+	board int
+	// One of COLUMNS.
+	column str
+	title str
+	text str
+	// The person who does it.
+	who ?int
+	// 2026-01-31
+	due ?str
+	// The order inside a column: a card that moves goes to the end.
+	place int
+}
+
+struct Comment {
+	id int
+	card int
+	user int
+	text str
+	at int
+}
+
+// A file of a card. Its bytes are in files/<id>, outside the database.
+struct File {
+	id int
+	card int
+	name str
+	type str
+	size int
+}
+
+// A line of the history of a board.
+struct Event {
+	id int
+	board int
+	user int
+	text str
+	at int
+}
+
+fn columns() []str {
+	return ["todo", "doing", "done"]
+}
+
+fn open_store(path str) !Db {
+	db := db_open(path)?
+	db_index(db, "users", "name")?
+	db_index(db, "members", "user")?
+	db_index(db, "members", "board")?
+	db_index(db, "cards", "board")?
+	db_index(db, "comments", "card")?
+	db_index(db, "files", "card")?
+	db_index(db, "events", "board")?
+	return db
+}
+
+// The rows of a table whose field has this number.
+fn rows_of[T](db Db, table str, field str, id int) ![]T {
+	return db_select_as[T](db, Query{table: table, where: field, eq: str(id)})
+}
+
+// ---- people ----
+
+fn add_user(db Db, name str, password str) !User {
+	if len(name) < 2 || len(name) > 30 { fail "A name has 2 to 30 letters." }
+	if len(password) < 8 { fail "A password has 8 letters or more." }
+	if find_user(db, name)? != none { fail "That name is taken." }
+	u := User{name: name, hash: password_hash(password)}
+	u.id = db_insert(db, "users", u)?
+	return u
+}
+
+fn find_user(db Db, name str) !?User {
+	found := db_select_as[User](db, Query{table: "users", where: "name", eq: name, limit: 1})?
+	if len(found) == 0 { return none }
+	return found[0]
+}
+
+// Checked when a name is unknown, so that a login takes as long for every name.
+const NO_USER = "\$scrypt\$ln=15,r=8,p=1\$evZDRF9fkzI9CGJWejh+eg\$wxVROgEXFQN8UArkup7qf3eDCjs3u+E4Dtg1ZEw3bTg"
+
+fn check_login(db Db, name str, password str) !User {
+	if u := find_user(db, name)? {
+		if password_check(password, u.hash) { return u }
+	} else {
+		password_check(password, NO_USER)
+	}
+	fail "Wrong name or password."
+}
+
+// The name of a person, "" for nobody.
+fn name_of(db Db, user ?int) str {
+	row := db_row(db, "users", user or 0) or db_fields(["name", ""])
+	return row["name"]
+}
+
+// ---- boards ----
+
+fn add_board(db Db, owner int, title str) !int {
+	if title == "" { fail "A board needs a title." }
+	return db_transaction(db, () => {
+		id := db_insert(db, "boards", Board{title: title, owner: owner})?
+		db_insert(db, "members", Member{board: id, user: owner})?
+		return id
+	})
+}
+
+fn boards_of(db Db, user int) ![]Board {
+	out := make([]Board, 0)
+	for m in rows_of[Member](db, "members", "user", user)? {
+		if b := db_row_as[Board](db, "boards", m.board)? { append(out, b) }
+	}
+	sort_by(out, b => lower(b.title))
+	return out
+}
+
+fn is_member(db Db, board int, user int) bool {
+	return db_count(db, Query{table: "members", where: "board", eq: str(board), also: Query{where: "user", eq: str(user)}}) > 0
+}
+
+// The board, when it exists and this person is on it.
+fn board_for(db Db, board int, user int) !?Board {
+	if !is_member(db, board, user) { return none }
+	return db_row_as[Board](db, "boards", board)?
+}
+
+fn members_of(db Db, board int) ![]User {
+	out := make([]User, 0)
+	for m in rows_of[Member](db, "members", "board", board)? {
+		if u := db_row_as[User](db, "users", m.user)? { append(out, u) }
+	}
+	return out
+}
+
+fn add_member(db Db, board Board, by int, name str) ! {
+	if u := find_user(db, name)? {
+		if is_member(db, board.id, u.id) { fail "${name} is on the board already." }
+		db_insert(db, "members", Member{board: board.id, user: u.id})?
+		note(db, board.id, by, "added ${name}")?
+	} else {
+		fail "Nobody is called ${name}."
+	}
+}
+
+fn note(db Db, board int, user int, text str) ! {
+	db_insert(db, "events", Event{board: board, user: user, text: text, at: unix_time()})?
+}
+
+fn last_events(db Db, board int) ![]Event {
+	return db_select_as[Event](db, Query{table: "events", where: "board", eq: str(board), desc: true, limit: 15})
+}
+
+// ---- cards ----
+
+fn add_card(db Db, board int, user int, title str) !Card {
+	if title == "" { fail "A card needs a title." }
+	k := Card{board: board, column: "todo", title: title, place: next_place(db, board)?}
+	k.id = db_insert(db, "cards", k)?
+	note(db, board, user, "added ${title}")?
+	return k
+}
+
+fn next_place(db Db, board int) !int {
+	return fold(rows_of[Card](db, "cards", "board", board)?, 0, (top, k) => max(top, k.place)) + 1
+}
+
+fn cards_in(db Db, board int, column str) ![]Card {
+	return db_select_as[Card](db, Query{table: "cards", where: "board", eq: str(board), also: Query{where: "column", eq: column}, order: "place"})
+}
+
+// The card, when this person is on its board.
+fn card_for(db Db, card int, user int) !?Card {
+	if k := db_row_as[Card](db, "cards", card)? {
+		if is_member(db, k.board, user) { return k }
+	}
+	return none
+}
+
+fn move_card(db Db, k Card, user int, column str) ! {
+	if !contains(columns(), column) { fail "No such column." }
+	db_update(db, "cards", k.id, db_fields(["column", column, "place", str(next_place(db, k.board)?)]))?
+	note(db, k.board, user, "moved ${k.title} to ${column}")?
+}
+
+// Whether a card contains a text; every card contains "".
+fn matches(k Card, text str) bool {
+	return contains(lower("${k.title}\n${k.text}"), lower(text))
+}
+
+// Removes a card with its comments and files, and returns the ids of the files.
+fn drop_card(db Db, k Card, user int) ![]int {
+	files := map(rows_of[File](db, "files", "card", k.id)?, f => f.id)
+	return db_transaction(db, () => {
+		for x in rows_of[Comment](db, "comments", "card", k.id)? { db_remove(db, "comments", x.id)? }
+		for id in files { db_remove(db, "files", id)? }
+		db_remove(db, "cards", k.id)?
+		note(db, k.board, user, "removed ${k.title}")?
+		return files
+	})
+}
+
+fn add_comment(db Db, k Card, user int, text str) ! {
+	if text == "" { fail "Write something first." }
+	db_insert(db, "comments", Comment{card: k.id, user: user, text: text, at: unix_time()})?
+}
+
+// A database of this run only: two at once do not meet.
+fn test_store(path str) !Db {
+	// The log too: a new database would take over what a failed run left in it.
+	delete_file(path) catch e { }
+	delete_file(path + "-wal") catch e { }
+	return open_store(path)
+}
+
+test "people" {
+	db := test_store("${exe_path()}-people.db")?
+	ann := add_user(db, "ann", "secret123")?
+	assert ann.id == 1 && check_login(db, "ann", "secret123")?.id == 1
+	for bad in [["ann", "secret123"], ["x", "secret123"], ["bob", "short"]] {
+		msg := ""
+		add_user(db, bad[0], bad[1]) catch e {
+			msg = e
+			ann
+		}
+		assert msg != ""
+	}
+	msg := ""
+	check_login(db, "ann", "wrong") catch e {
+		msg = e
+		ann
+	}
+	assert msg == "Wrong name or password."
+	db_close(db)
+	delete_file("${exe_path()}-people.db")?
+}
+
+test "boards, members and cards" {
+	db := test_store("${exe_path()}-cards.db")?
+	ann := add_user(db, "ann", "secret123")?
+	bob := add_user(db, "bob", "secret123")?
+	id := add_board(db, ann.id, "Garden")?
+	assert is_member(db, id, ann.id) && !is_member(db, id, bob.id)
+	board := board_for(db, id, ann.id)? or Board{}
+	assert board.title == "Garden" && board_for(db, id, bob.id)? == none
+	add_member(db, board, ann.id, "bob")?
+	assert len(boards_of(db, bob.id)?) == 1 && len(members_of(db, id)?) == 2
+	a := add_card(db, id, ann.id, "Dig")?
+	b := add_card(db, id, bob.id, "Plant")?
+	move_card(db, a, bob.id, "doing")?
+	assert map(cards_in(db, id, "todo")?, k => k.title) == ["Plant"]
+	assert map(cards_in(db, id, "doing")?, k => k.title) == ["Dig"]
+	db_update(db, "cards", b.id, Card{board: id, column: "todo", title: "Plant", text: "Roses", who: bob.id, due: "2026-05-01", place: b.place})?
+	k := card_for(db, b.id, ann.id)? or Card{}
+	assert k.who == bob.id && k.due == "2026-05-01" && k.text == "Roses"
+	assert matches(k, "rose") && !matches(k, "tulip") && matches(k, "")
+	add_comment(db, k, ann.id, "Which ones?")?
+	drop_card(db, k, ann.id)?
+	assert len(rows_of[Comment](db, "comments", "card", b.id)?) == 0
+	assert last_events(db, id)?[0].text == "removed Plant"
+	db_close(db)
+	delete_file("${exe_path()}-cards.db")?
+}

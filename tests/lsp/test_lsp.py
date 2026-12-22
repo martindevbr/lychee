@@ -142,7 +142,7 @@ def labels(result):
 
 
 def main():
-    exe = sys.argv[1] if len(sys.argv) > 1 else default_exe()
+    exe = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else default_exe()
     # Packages of the fixture project tests/pkgproj come from its own cache.
     os.environ["LYCHEE_PKG"] = os.path.join(ROOT, "tests", "pkgproj", "cache")
     c = Client(exe)
@@ -434,10 +434,10 @@ fn lits() int {
         times.append(t)
     times.sort()
     lines = big.count("\n") + 1
-    print("     recheck of compiler/check.lych (%d lines, with parser.lych and tast.lych): median %.1f ms, best %.1f ms" % (lines, times[5] * 1000, times[0] * 1000))
+    print("     recheck of compiler/check.lych (%d lines, and its imports): median %.1f ms, best %.1f ms" % (lines, times[5] * 1000, times[0] * 1000))
     t0 = time.perf_counter()
     for _ in range(20):
-        c.request("textDocument/hover", {"textDocument": {"uri": bu}, "position": at(big, "fn ", 3, 10)})
+        c.request("textDocument/hover", {"textDocument": {"uri": bu}, "position": at(big, "fn ", 3, 2)})
     print("     hover on it: %.2f ms each" % ((time.perf_counter() - t0) / 20 * 1000))
     check(times[5] < 1.0, "a recheck takes well under a second")
 

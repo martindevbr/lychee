@@ -4,11 +4,14 @@ documentation, all from files of this repository.
     python site/build.py [--lychee path/to/lychee] [--wasm path/to/lychee.wasm] [--out _site]
 
 Needs the `markdown` package (pip install markdown). The lychee executable is used to
-print the diagnostics shown on the home page; lychee.wasm is the compiler the playground
-runs (cargo build --release --target wasm32-wasip1).
+print the diagnostics shown on the home page and to build the compiler of the playground:
+compiler/lyc.lych, which then compiles compiler/playground.lych to WebAssembly. lychee.wasm is
+the interpreter that the playground uses for programs with threads (cargo build --release
+--target wasm32-wasip1).
 """
 
 import argparse
+import gzip
 import html
 import json
 import os
@@ -28,21 +31,31 @@ GITHUB = "https://github.com/martindevbr/lychee"
 # Pages of the documentation: slug, source file, title in the menu, one-line summary.
 DOCS = [
     ("The language", [
+        ("tour", "docs/TOUR.md", "Tour", "The language in five minutes, with the errors the compiler gives."),
         ("spec", "SPEC.md", "Specification", "The whole language on one page, as a model reads it: `lychee spec`."),
         ("reference", "docs/REFERENCE.md", "Reference", "The long form: every rule, builtin and module with examples, `lychee spec full`."),
         ("modules", "docs/MODULES.md", "Standard modules", "std/math, time, encoding, hash, csv, regex, template, url, db, web and the rest."),
     ]),
     ("Using it", [
+        ("tutorial", "docs/TUTORIAL.md", "Tutorial", "A shared shopping list, step by step: accounts, a database, a live page and photos."),
+        ("install", "docs/INSTALL.md", "Installing", "Releases, building from source, the commands and the editors."),
+        ("ai-agents", "docs/AI-AGENTS.md", "With an AI agent", "What to tell a coding agent, and the compiler as tools: `lychee mcp`."),
+        ("status", "docs/STATUS.md", "What works today", "Each area, its state and the test file that covers it; the roadmap in four lines."),
+        ("limits", "docs/LIMITS.md", "Limits", "What Lychee does not do, or does slowly."),
         ("playground", "docs/PLAYGROUND.md", "The playground", "How the browser runs Lychee, and what it cannot do."),
         ("editors", "editors/README.md", "Editors", "VS Code, Vim, Neovim and any editor that speaks the language server protocol."),
+        ("wasm", "docs/WASM.md", "WebAssembly", "Programs for the browser and for node: what works, JavaScript, size and speed."),
         ("linux", "docs/LINUX.md", "The Linux target", "Static executables with system calls only: what differs from Windows."),
     ]),
     ("Inside the compiler", [
+        ("how-it-works", "docs/HOW-IT-WORKS.md", "How it works", "The stages of the compiler and facts about the programs it writes."),
+        ("architecture", "docs/ARCHITECTURE.md", "Repository map", "Which file to open for what, and the rules for new files."),
         ("backend", "docs/BACKEND.md", "Code generator", "Intermediate form, passes, register allocation, x86-64."),
-        ("selfhost", "docs/SELFHOST.md", "Compiler in Lychee", "The lexer, parser, formatter and checker rewritten in Lychee."),
+        ("selfhost", "docs/SELFHOST.md", "Compiler in Lychee", "The compiler written in Lychee, which builds itself."),
         ("embedded", "docs/EMBEDDED.md", "Microcontrollers", "The plan for ESP32-class boards."),
     ]),
     ("Research", [
+        ("why", "docs/WHY.md", "Why another language", "What changes when the author of the code is a model."),
         ("ai-study", "docs/AI-STUDY.md", "How models write code", "What decided the design: how models read and write programs."),
         ("research", "docs/RESEARCH.md", "Literature reviews", "Code generation, memory management and models, with the decisions taken."),
         ("measurements", "docs/MEASUREMENTS.md", "Measurements", "Every measured number: speed, tokens, network, database, with method and limits."),
@@ -127,13 +140,28 @@ def version():
     return m.group(1)
 
 
+# Documents whose sections are files of a directory: each file is a page too, reached from
+# the page of the document and not from the menu.
+PARTS = {
+    "docs/MODULES.md": "docs/modules",
+    "docs/MEASUREMENTS.md": "docs/measurements",
+    "docs/RESEARCH.md": "docs/research",
+    "TODO.md": "docs/todo",
+}
+
+
 def doc_pages():
     for group, pages in DOCS:
         for slug, src, title, summary in pages:
             yield group, slug, src, title, summary
+            for part in sorted((REPO / PARTS[src]).glob("*.md")) if src in PARTS else []:
+                heading = part.read_text(encoding="utf-8").split("\n", 1)[0].lstrip("# ")
+                yield group, f"{slug}-{part.stem}", part.relative_to(REPO).as_posix(), heading, f"{title}: {heading}."
 
 
 SLUG_OF = {src: slug for _, slug, src, _, _ in doc_pages()}
+# The menu marks the document that a part belongs to.
+MENU = {slug: SLUG_OF.get(next((d for d, where in PARTS.items() if Path(src).parent.as_posix() == where), src)) for src, slug in SLUG_OF.items()}
 
 
 class Builder:
@@ -205,7 +233,8 @@ class Builder:
             attr, url = m.group(1), html.unescape(m.group(2))
             return f'{attr}="{esc(self.link(url, base, image=attr == "src"))}"'
 
-        body = re.sub(r'\b(href|src)="([^"]*)"', fix, body)
+        # Only inside tags: an example in a code block may have href="..." as text.
+        body = re.sub(r"<(?:a|img)\b[^>]*>", lambda t: re.sub(r'\b(href|src)="([^"]*)"', fix, t.group(0)), body)
         return body, conv.toc_tokens
 
     def link(self, url, base, image=False):
@@ -300,7 +329,7 @@ class Builder:
         for group, pages in DOCS:
             lis = []
             for slug, _, title, _ in pages:
-                cur = ' aria-current="page"' if slug == current else ""
+                cur = ' aria-current="page"' if slug == MENU.get(current) else ""
                 lis.append(f'<li><a href="{slug}.html"{cur}>{esc(title)}</a></li>')
             parts.append(f"<h2>{esc(group)}</h2><ul>{''.join(lis)}</ul>")
         return f'<nav class="docs-nav" aria-label="Documentation">{"".join(parts)}</nav>'
@@ -328,14 +357,14 @@ class Builder:
 <button id="stdin-toggle" aria-expanded="false" aria-controls="stdin">stdin</button>
 <button id="share">Share</button>
 <span id="shared" hidden></span>
-<span class="right"><a href="../docs/playground.html">Interpreted in your browser: no network, no processes</a></span>
+<span class="right"><a href="../docs/playground.html">Runs in your browser: no network, no processes</a></span>
 </div>
 <main id="main" class="panes">
 <div id="editor"></div>
 <div class="side">
 <div class="stdin-box"><label class="label" for="stdin">Standard input</label><textarea id="stdin" spellcheck="false" placeholder="Text the program reads with read_line()"></textarea></div>
 <div class="side-head"><span class="label">Output</span><span class="hint">Tab indents · Esc leaves the editor</span></div>
-<pre id="output" class="output" aria-live="polite" data-empty="Run the program to see what it prints. The first run loads the compiler (about 800 KB)."></pre>
+<pre id="output" class="output" aria-live="polite" data-empty="Run the program to see what it prints. The first run loads the compiler (about {self.compiler_size} KB)."></pre>
 </div>
 </main>
 <script type="application/json" id="examples">{data}</script>"""
@@ -380,7 +409,12 @@ class Builder:
         body = re.sub(r"<strong>(behind[^<]*)</strong>", r'<strong class="miss">\1</strong>', body)
         body = body.replace("<table>", '<table class="board">')
         note, _ = self.md(after.strip(), "docs/MEASUREMENTS.md")
-        return body, note
+
+        def from_home(m):
+            url = m.group(1)
+            return m.group(0) if re.match(r"[a-z]+:", url) else f'href="docs/{"measurements.html" if url.startswith("#") else ""}{url}"'
+
+        return tuple(re.sub(r'href="([^"]*)"', from_home, x) for x in (body, note))
 
     def home(self):
         diags = self.diagnostics()
@@ -398,7 +432,7 @@ class Builder:
 <div>
 <h1>A small compiled language for code that <em>AI agents</em> write.</h1>
 <p>A model that has never seen Lychee can read one short specification and write working programs. When it gets something wrong, the compiler says what to change, in a form the model can apply.</p>
-<p>The compiler turns <code>.lych</code> files into native Windows or Linux executables <strong>by itself</strong>: no LLVM, no C compiler, no linker, no C runtime. A web application with an HTTP server and file storage builds in about 50 ms into a 27 KB executable.</p>
+<p>The compiler turns <code>.lych</code> files into native Windows or Linux executables <strong>by itself</strong>: no LLVM, no C compiler, no linker, no C runtime. A web application with an HTTP server and file storage builds in about 50 ms into a 59 KB executable.</p>
 <div class="install">
 <div class="tabs" role="tablist">
 <button role="tab" aria-selected="true" aria-controls="i-win" id="t-win">Windows</button>
@@ -425,7 +459,7 @@ class Builder:
 {mistakes}
 <section class="section" id="scoreboard"><div class="wrap">
 <h2>Scoreboard</h2>
-<p class="lede">Where version {self.version} stands against other languages. Every number is measured with programs in the repository; the README explains each one and its limits. The project's own goals that are <strong class="miss">not met</strong> are marked, and most of them are.</p>
+<p class="lede">Where version {self.version} stands against other languages. Every number is measured with programs in the repository; the <a href="docs/measurements.html">measurements</a> explain each one and its limits. The project's own goals that are <strong class="miss">not met</strong> are marked, and most of them are.</p>
 <div class="board-wrap">{board}</div>
 <div class="note-small">{board_note}</div>
 </div></section>
@@ -442,7 +476,7 @@ class Builder:
 </div></section>
 <section class="section"><div class="wrap">
 <h2>How the compiler works</h2>
-<p class="lede">About 17,000 lines of Rust with no dependencies. The lexer, parser, formatter and type checker are also written in Lychee, and the checker gives the same diagnostics as the Rust one.</p>
+<p class="lede">About 20,500 lines of Rust with no dependencies. A second compiler, written in Lychee, has the same stages, builds itself and writes the same executables byte by byte.</p>
 <dl class="pipeline">
 <dt>lexer.rs</dt><dd>Text to tokens; a newline ends a statement.</dd>
 <dt>parser.rs</dt><dd>Tokens to a syntax tree. Recognizes syntax from other languages and suggests the Lychee form.</dd>
@@ -451,17 +485,17 @@ class Builder:
 <dt>opt.rs</dt><dd>Constants and copies, dead code, inlining, strength reduction, redundant counts removed.</dd>
 <dt>regalloc.rs</dt><dd>Linear scan register allocation.</dd>
 <dt>x64.rs</dt><dd>x86-64 machine code, written into a PE or ELF file directly.</dd>
-<dt>interp.rs</dt><dd>Or, in the playground, the intermediate form run by an interpreter compiled to WebAssembly.</dd>
+<dt>wasm.lych</dt><dd>Or, in the compiler written in Lychee, WebAssembly for browsers. The playground runs that compiler, compiled by itself.</dd>
 </dl>
 </div></section>
 <section class="section"><div class="wrap">
 <h2>Limits you should know</h2>
-<p class="lede">Lychee {self.version} is an early base. The full list is in the <a href="{GITHUB}#limits-you-should-know">README</a> and the <a href="docs/roadmap.html">roadmap</a>.</p>
+<p class="lede">Lychee {self.version} is an early base. The full list is in the <a href="docs/limits.html">limits</a> and the <a href="docs/roadmap.html">roadmap</a>.</p>
 <ul class="limits">
 <li><strong>x86-64 only</strong>, Windows and Linux. No macOS or ARM yet.</li>
 <li><strong>Cycles are not freed.</strong> Link values that refer to each other by an index into a list.</li>
 <li><strong>Not faster than Rust in general</strong>: ahead on allocation, text and the HTTP server, behind on arithmetic-heavy code.</li>
-<li><strong>Not shown to be cheaper than Python for a model</strong>: programs are shorter, but whole sessions cost about as much.</li>
+<li><strong>More expensive than Python for a small model</strong>: a whole session costs 1.5 to 2 times as much, because the language is new to it.</li>
 <li><strong>One value per return and per assignment.</strong> No tuples, no big integers.</li>
 <li><strong>The HTTP server has no TLS.</strong> Put Caddy or nginx in front of a public site.</li>
 </ul>
@@ -482,16 +516,35 @@ for (const b of document.querySelectorAll('.install [role="tab"]')) b.onclick = 
         body = """<main id="main" class="wrap" style="padding:4rem 0"><h1>Not here</h1><p>No page has this address. Try the <a href="/lychee/">home page</a>, the <a href="/lychee/docs/">documentation</a> or the <a href="/lychee/play/">playground</a>.</p></main>"""
         self.page("404.html", "Not found · Lychee", body, root="/lychee/", nav="")
 
+    def build_compiler(self):
+        """The compiler of the playground: lychee builds lyc, which builds it for WebAssembly."""
+        shutil.copyfile(REPO / "std/os_wasm.js", self.out / "static" / "loader.js")
+        self.compiler_size = 0
+        if not self.lychee or not Path(self.lychee).exists():
+            print("note: no lychee executable; the playground will not run", file=sys.stderr)
+            return
+        with tempfile.TemporaryDirectory() as d:
+            lyc, wasm = Path(d) / ("lyc.exe" if os.name == "nt" else "lyc"), Path(d) / "compiler.wasm"
+            for cmd in ([str(Path(self.lychee).resolve()), "build", "compiler/lyc.lych", "-o", str(lyc)], [str(lyc), "build", "--target", "wasm", "compiler/playground.lych", "-o", str(wasm)]):
+                r = subprocess.run(cmd, cwd=REPO, capture_output=True, text=True, encoding="utf-8", errors="replace")
+                if r.returncode:
+                    raise SystemExit(f"the compiler of the playground does not build:\n{r.stdout}{r.stderr}")
+            data = wasm.read_bytes()
+        (self.out / "static" / "compiler.wasm").write_bytes(data)
+        # What a visitor downloads: the server compresses it.
+        self.compiler_size = round(len(gzip.compress(data)) // 1000, -1)
+
     def run(self):
         if self.out.exists():
             shutil.rmtree(self.out)
         (self.out / "static").mkdir(parents=True)
         for f in (SITE / "static").iterdir():
             shutil.copyfile(f, self.out / "static" / f.name)
+        self.build_compiler()
         if self.wasm and Path(self.wasm).exists():
-            shutil.copyfile(self.wasm, self.out / "static" / "lychee.wasm")
+            shutil.copyfile(self.wasm, self.out / "static" / "interpreter.wasm")
         else:
-            print("note: no lychee.wasm; the playground will not run", file=sys.stderr)
+            print("note: no lychee.wasm; the playground will not run programs with threads", file=sys.stderr)
         (self.out / "img").mkdir()
         shutil.copyfile(REPO / "assets/lychee-icon-128.png", self.out / "img/icon-128.png")
         shutil.copyfile(REPO / "assets/banner-light.png", self.out / "img/banner-light.png")

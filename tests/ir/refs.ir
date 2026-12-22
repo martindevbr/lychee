@@ -1,0 +1,271 @@
+fn walk(v0) {
+b0:
+    v1 = 0
+    v4 = v0
+    v2 = v4
+    jmp b5
+b1:  ; depth 1
+    v5 = v2
+    if v5 Ne 0 then b2 else b3
+b2:  ; depth 1
+    v3 = v5
+    v6 = load [v3]
+    retain v6
+    v7 = load len [v6]
+    release? v6
+    v8 = addo(0) v1, v7
+    v1 = v8
+    v9 = v3
+    v10 = load [v9 + 8]
+    v2 = v10
+    jmp b4
+b3:  ; depth 1
+    jmp b4
+b4:  ; depth 1
+    jmp b5
+b5:  ; depth 1
+    v11 = set(ne) v2, 0
+    if v11 Ne 0 then b1 else b6
+b6:
+    ret v1
+b7:
+    ret
+}
+
+fn tags(v0) {
+b0:
+    v5 = v0
+    v1 = v5
+    v6 = load [v1]
+    if v6 Eq 0 then b1 else b3
+b1:
+    ret 0
+b2:
+    jmp b7
+b3:
+    v7 = load [v1]
+    if v7 Eq 1 then b4 else b6
+b4:
+    v8 = load [v1 + 8]
+    v2 = v8
+    v9 = load [v1 + 16]
+    v3 = v9
+    v10 = load [v1 + 24]
+    v4 = v10
+    v11 = call tags(v2)
+    v12 = load [v3 + 16]
+    retain v12
+    v13 = load len [v12]
+    release? v12
+    v14 = addo(0) v11, v13
+    v15 = call tags(v4)
+    v16 = addo(0) v14, v15
+    ret v16
+b5:
+    jmp b7
+b6:
+    jmp b7
+b7:
+    ret
+}
+
+fn retag(v0, v1) {
+b0:
+    v3 = load [v0 + 16]
+    retain v3
+    v2 = v3
+    v4 = v1
+    retain v4
+    v5 = load [v0 + 16]
+    store field [v0 + 16], v4
+    release? v5
+    ret v2
+b1:
+    release? v2
+    ret
+}
+
+fn make_items(v0) {
+b0:
+    v6 = static 0
+    v7 = call __mk(0, 8, v6, 1)
+    v1 = v7
+    v2 = 0
+    v3 = 0
+    v4 = v0
+    jmp b3
+b1:  ; depth 1
+    v8 = call __new32(144115226730561537)
+    v9 = static 1
+    store [v8], v9
+    v10 = v2
+    retain? v10
+    store [v8 + 8], v10
+    v11 = static 2
+    store [v8 + 16], v11
+    call __putm(v1, v8)
+    v12 = call __new32(144115226730561537)
+    v13 = static 3
+    store [v12], v13
+    store [v12 + 8], 0
+    v14 = static 4
+    store [v12 + 16], v14
+    v5 = v12
+    v15 = v5
+    call __putm(v1, v15)
+    v16 = v1
+    v17 = load len [v16]
+    trap if v3 Uge v17 (static 5, 6)
+    v18 = load buf [v16 + 16]
+    v19 = load [v18 + v3*8]
+    v2 = v19
+    jmp b2
+b2:  ; depth 1
+    v3 = addo(7) v3, 1
+    jmp b3
+b3:  ; depth 1
+    if v3 Lt v4 then b1 else b4
+b4:
+    ret v1
+b5:
+    release? v1
+    ret
+}
+
+fn pick(v0, v1) {
+b0:
+    v3 = call __new32(144115226730561537)
+    v4 = load len [v0]
+    trap if v1 Uge v4 (static 0, 1)
+    v5 = load buf [v0 + 16]
+    v6 = load [v5 + v1*8]
+    retain v6
+    v7 = load [v6]
+    retain v7
+    release? v6
+    store [v3], v7
+    store [v3 + 8], 0
+    v8 = static 2
+    store [v3 + 16], v8
+    v2 = v3
+    if v1 Gt 3 then b1 else b2
+b1:
+    v9 = call __new48(216172825063456769)
+    store [v9], 1
+    v10 = static 3
+    store [v9 + 8], v10
+    v11 = v2
+    store [v9 + 16], v11
+    v12 = static 3
+    store [v9 + 24], v12
+    ret v9
+b2:
+    v13 = call __new48(216172825063456769)
+    store [v13], 1
+    v14 = call __new48(216172825063456769)
+    store [v14], 1
+    v15 = static 3
+    store [v14 + 8], v15
+    v16 = load len [v0]
+    trap if v1 Uge v16 (static 0, 4)
+    v17 = load buf [v0 + 16]
+    v18 = load [v17 + v1*8]
+    retain v18
+    store [v14 + 16], v18
+    v19 = static 3
+    store [v14 + 24], v19
+    store [v13 + 8], v14
+    v20 = v2
+    store [v13 + 16], v20
+    v21 = static 3
+    store [v13 + 24], v21
+    ret v13
+b3:
+    release? v2
+    ret
+}
+
+fn drop_first(v0) {
+b0:
+    v2 = load len [v0]
+    trap if 0 Uge v2 (static 0, 1)
+    v3 = load buf [v0 + 16]
+    v4 = load [v3]
+    retain v4
+    v1 = v4
+    v5 = static 2
+    call __delr(v0, 0, v5)
+    v6 = load [v1]
+    retain v6
+    release? v1
+    ret v6
+b1:
+    release? v1
+    ret
+}
+
+fn main() {
+b0:
+    v1 = call make_items(5)
+    v0 = v1
+    v2 = v0
+    v3 = load len [v2]
+    trap if 8 Uge v3 (static 0, 1)
+    v4 = load buf [v2 + 16]
+    v5 = load [v4 + 8*8]
+    v6 = call walk(v5)
+    v7 = call __itoa(v6)
+    v8 = static 2
+    v9 = call __concat(v7, v8)
+    release? v7
+    v10 = call pick(v0, 1)
+    v11 = call tags(v10)
+    release? v10
+    v12 = call __itoa(v11)
+    v13 = call __concat(v9, v12)
+    release? v9
+    release? v12
+    v14 = static 2
+    v15 = call __concat(v13, v14)
+    release? v13
+    v16 = call pick(v0, 4)
+    v17 = call tags(v16)
+    release? v16
+    v18 = call __itoa(v17)
+    v19 = call __concat(v15, v18)
+    release? v15
+    release? v18
+    v20 = static 2
+    v21 = call __concat(v19, v20)
+    release? v19
+    v22 = v0
+    v23 = load len [v22]
+    trap if 0 Uge v23 (static 0, 1)
+    v24 = load buf [v22 + 16]
+    v25 = load [v24]
+    v26 = static 3
+    v27 = call retag(v25, v26)
+    v28 = call __concat(v21, v27)
+    release? v21
+    release? v27
+    v29 = static 2
+    v30 = call __concat(v28, v29)
+    release? v28
+    v31 = call drop_first(v0)
+    v32 = call __concat(v30, v31)
+    release? v30
+    release? v31
+    v33 = static 2
+    v34 = call __concat(v32, v33)
+    release? v32
+    v35 = load len [v0]
+    v36 = call __itoa(v35)
+    v37 = call __concat(v34, v36)
+    release? v34
+    release? v36
+    call __println(v37)
+    release? v37
+    release? v0
+    ret
+}
+

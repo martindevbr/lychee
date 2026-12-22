@@ -18,7 +18,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych compiler/ir_tests.lych; do
+          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych compiler/ir_tests.lych compiler/lsp_tests.lych; do
             target/release/lychee.exe test "$f"
           done
       - name: Check examples
@@ -46,6 +46,12 @@ jobs:
           set -e
           python tests/tools/compare_ir.py --only file
           python tests/tools/bootstrap.py --no-wsl
+          python tests/tools/compare_cli.py
+          python tests/tools/fuzz_check.py --seed 3 --files 200 --lyc target/lyc-ir.exe
+          python -X utf8 tests/mcp/test_mcp.py target/lyc-ir.exe
+          python -X utf8 tests/tools/compare_lsp.py -k
+          python tests/lsp/test_lsp.py target/lyc-ir.exe
+          node editors/vscode/test/client_test.js target/lyc-ir.exe
       - name: Language server
         shell: bash
         run: |
@@ -57,6 +63,9 @@ jobs:
           python tests/tools/tls_check.py
           python tests/tools/ws_frames.py --tls
           python tests/tools/http_limits.py --tls
+          python tests/tools/check_tutorial.py
+          python tests/tools/db_power.py
+          (cd examples/board && ../../target/release/lychee.exe test main.lych)
           python tests/tools/check_aslr.py target/release/lychee.exe
           node editors/vscode/test/client_test.js target/release/lychee.exe
       - name: Run hello
@@ -77,7 +86,7 @@ jobs:
       - name: Language test suites
         run: |
           set -e
-          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych compiler/ir_tests.lych; do
+          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych compiler/ir_tests.lych compiler/lsp_tests.lych; do
             target/release/lychee test "$f"
           done
       - name: A program with threads leaves other processes alone
@@ -92,7 +101,7 @@ jobs:
         # The suites below need neither the network nor child processes (docs/PLAYGROUND.md).
         run: |
           set -e
-          for t in algorithms checks closures values optnum collections core crypto csv db encoding functions generics habits hash json lists math memory modules numbers regex template template_ctx text time types url x509; do
+          for t in algorithms checks closures values optnum collections core crypto csv db encoding functions generics habits hash json lists math memory modules numbers regex template template_ctx text text_case time types url x509; do
             LYCHEE_INTERP=1 target/release/lychee test "tests/$t.lych"
           done
       - name: The playground examples run the same in the interpreter
@@ -121,17 +130,27 @@ jobs:
       - name: Random float programs, native against the interpreter
         timeout-minutes: 5
         run: python3 tests/tools/fuzz_floats.py --seed 12 --programs 80
-      - name: Signatures take the same steps for every key
+      - name: WebAssembly programs give what native ones give
         timeout-minutes: 15
+        # The compiler in Lychee builds them and node runs them (docs/WASM.md). The browser part
+        # uses the Chrome of the runner.
         run: |
-          sudo apt-get install -y python3-capstone
-          /usr/bin/python3 tests/tools/ct_trace.py --only sign
+          set -e
+          target/release/lychee test compiler/wasm_tests.lych
+          python3 tests/tools/wasm.py
+          python3 tests/tools/wasm.py --graphs 1000 --seed 12
+          python3 tests/tools/fuzz_loops.py --seed 12 --cases 100 --wasm
+          python3 tests/tools/fuzz_floats.py --seed 12 --programs 40 --wasm
+          python3 tests/tools/fuzz_refs.py --seed 12 --programs 30 --wasm
+          python3 tests/tools/wasm_browser.py
       - name: Check examples
         run: |
           set -e
           for f in examples/*.lych docs/tokens/*.lych docs/trials/*/*.lych docs/bench/*.lych; do
             target/release/lychee check "$f"
           done
+      - name: The programs, commands and links of the skill
+        run: python3 tests/tools/check_skill.py target/release/lychee
       - name: Project templates
         run: |
           set -e
@@ -168,6 +187,13 @@ jobs:
           set -e
           python3 tests/tools/compare_ir.py --only file --target linux
           python3 tests/tools/bootstrap.py
+          python3 tests/tools/compare_cli.py
+          python3 tests/tools/fuzz_check.py --seed 3 --files 200 --lyc target/lyc-ir
+          python3 tests/mcp/test_mcp.py target/lyc-ir
+          python3 tests/tools/compare_lsp.py -k
+          python3 tests/lsp/test_lsp.py target/lyc-ir
+          node editors/vscode/test/client_test.js target/lyc-ir
+          sh tests/install/test_install.sh target/lyc-ir
       - name: Language server
         run: |
           set -e
@@ -178,5 +204,8 @@ jobs:
           python3 tests/tools/tls_check.py
           python3 tests/tools/ws_frames.py --tls
           python3 tests/tools/http_limits.py --tls
+          python3 tests/tools/check_tutorial.py
+          python3 tests/tools/db_power.py
+          (cd examples/board && ../../target/release/lychee test main.lych)
           python3 tests/tools/check_aslr.py target/release/lychee
           node editors/vscode/test/client_test.js target/release/lychee

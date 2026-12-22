@@ -25,13 +25,13 @@ fn __chunk(n int) int {
 	if __hp + n > __hend {
 		size := 1048576
 		if __hsize != 0 { size = __hsize }
-		if n + 16 > size { size = (n + 16 + 65535) & -65536 }
+		if n + 32 > size { size = (n + 32 + 65535) & -65536 }
 		p := __os_pages(size)
 		if p == 0 { __os_exit(4) }
 		__st(p, __chunks)
 		__st(p + 8, size)
 		__chunks = p
-		__hp = p + 16
+		__hp = p + 32
 		__hend = p + size
 	}
 	r := __hp
@@ -39,87 +39,130 @@ fn __chunk(n int) int {
 	return r
 }
 
-// Allocates an object with n bytes of payload: zeroed, one reference, type id 0.
-// Before the payload sits a header: the block size, then the count and the type id.
-// Blocks come in power-of-two sizes from 32 bytes, plus 48 for structs of three or four
-// words, and return to a free list per size.
-fn __alloc(n int) int {
-	c := (n + 15) >> 4
-	if c == 0 { c = 1 }
-	size := 16 + c * 16
-	if size > 64 {
-		size = 128
-		c = 4
-		while size < n + 16 {
-			size = size * 2
-			c += 1
-		}
+// The heap hands out blocks of 32, 48 and 64 bytes and of the powers of two from 128: size
+// classes 2, 3, 4 and 5 on. A block starts with a header of one word: the reference count (4
+// bytes), the type id (3 bytes) and the class (1 byte). The payload follows it, so a struct
+// of three fields takes 32 bytes. A static object has class 0. A free block holds the address
+// of the next one of its class in place of the header.
+
+// The class of a block for n bytes of payload.
+fn __class(n int) int {
+	if n <= 56 { return max((n + 23) >> 4, 2) }
+	c := 5
+	size := 128
+	while size < n + 8 {
+		size = size * 2
+		c += 1
 	}
+	return c
+}
+
+fn __class_size(c int) int {
+	if c <= 4 { return c << 4 }
+	return 64 << (c - 4)
+}
+
+// Bytes of payload that the block of an object or a raw block has room for.
+fn __room(p int) int {
+	return __class_size(__ldb(p - 1)) - 8
+}
+
+// Allocates an object with n bytes of payload: zeroed, one reference, type id 0.
+fn __alloc(n int) int {
+	return __alloc_as(n, 0)
+}
+
+fn __alloc_as(n int, tid int) int {
+	c := __class(n)
+	size := __class_size(c)
 	if __free_lists == 0 { __free_lists = __chunk(512) }
 	slot := __free_lists + c * 8
 	b := __ld(slot)
 	if b != 0 {
 		__st(slot, __ld(b))
-		// The two header words are written below. A small block is cleared word by word,
-		// which costs less than starting a fill: the first, the middle and the last two words
+		// The header is written below. A small block is cleared word by word, which costs
+		// less than starting a fill: the first two, the middle three and the last two words
 		// cover 32, 48 and 64 bytes without a branch on the size, which is hard to predict
 		// for short strings.
 		if size <= 64 {
 			m := b + (size >> 1)
 			e := b + size
+			__st(b + 8, 0)
 			__st(b + 16, 0)
-			__st(b + 24, 0)
+			__st(m - 8, 0)
 			__st(m, 0)
 			__st(m + 8, 0)
 			__st(e - 16, 0)
 			__st(e - 8, 0)
 		} else {
-			__fill(b + 16, size - 16, 0)
+			__fill(b + 8, size - 8, 0)
 		}
 	} else {
 		b = __chunk(size)
 	}
-	__st(b, size)
-	__st(b + 8, 1)
+	__st(b, 1 | (tid << 32) | (c << 56))
 	__live = __live + 1
-	return b + 16
+	return b + 8
 }
 
-// Returns a block to the free list of its size.
-fn __release(p int) {
-	b := p - 16
-	size := __ld(b)
-	c := (size - 16) >> 4
-	if size > 64 {
-		c = 4
-		s := 128
-		while s < size {
-			s = s * 2
-			c += 1
-		}
+// The same for the sizes of most structs, which the compiler knows: head is the header.
+fn __new32(head int) int {
+	b := 0
+	if __free_lists != 0 { b = __ld(__free_lists + 16) }
+	if b != 0 {
+		__st(__free_lists + 16, __ld(b))
+		__st(b + 8, 0)
+		__st(b + 16, 0)
+		__st(b + 24, 0)
+	} else {
+		b = __fresh(32)
 	}
-	if __memcheck != 0 { __fill(b, size, 221) }
-	slot := __free_lists + c * 8
-	__st(b, __ld(slot))
-	__st(slot, b)
+	__st(b, head)
+	__live = __live + 1
+	return b + 8
+}
+
+fn __new48(head int) int {
+	b := 0
+	if __free_lists != 0 { b = __ld(__free_lists + 24) }
+	if b != 0 {
+		__st(__free_lists + 24, __ld(b))
+		__st(b + 8, 0)
+		__st(b + 16, 0)
+		__st(b + 24, 0)
+		__st(b + 32, 0)
+		__st(b + 40, 0)
+	} else {
+		b = __fresh(48)
+	}
+	__st(b, head)
+	__live = __live + 1
+	return b + 8
+}
+
+// Memory that was never used, and so is zero.
+fn __fresh(size int) int {
+	if __free_lists == 0 { __free_lists = __chunk(512) }
+	b := __hp
+	if b + size <= __hend {
+		__hp = b + size
+		return b
+	}
+	return __chunk(size)
+}
+
+// Returns a block to the free list of its class.
+fn __release(p int) {
+	__rawfree(p)
 	__live = __live - 1
 }
 
 // A raw zeroed block of at least n bytes: the element buffer of a list that grew.
-// It is not an object: it has no count and live_objects() does not see it. The block
-// size sits 16 bytes before it, as in an object, and the same free lists serve both.
+// It is not an object: it has no count and live_objects() does not see it. Its class sits
+// where that of an object does, and the same free lists serve both.
 fn __raw(n int) int {
-	c := (n + 15) >> 4
-	if c == 0 { c = 1 }
-	size := 16 + c * 16
-	if size > 64 {
-		size = 128
-		c = 4
-		while size < n + 16 {
-			size = size * 2
-			c += 1
-		}
-	}
+	c := __class(n)
+	size := __class_size(c)
 	if __free_lists == 0 { __free_lists = __chunk(512) }
 	slot := __free_lists + c * 8
 	b := __ld(slot)
@@ -129,23 +172,14 @@ fn __raw(n int) int {
 	} else {
 		b = __chunk(size)
 	}
-	__st(b, size)
-	return b + 16
+	__st(b, c << 56)
+	return b + 8
 }
 
 fn __rawfree(p int) {
-	b := p - 16
-	size := __ld(b)
-	c := (size - 16) >> 4
-	if size > 64 {
-		c = 4
-		s := 128
-		while s < size {
-			s = s * 2
-			c += 1
-		}
-	}
-	if __memcheck != 0 { __fill(b, size, 221) }
+	b := p - 8
+	c := __ldb(p - 1)
+	if __memcheck != 0 { __fill(b, __class_size(c), 221) }
 	slot := __free_lists + c * 8
 	__st(b, __ld(slot))
 	__st(slot, b)
@@ -180,9 +214,9 @@ fn __buf(p int) int {
 // of references, 2 is a map, 3 is a channel, 4 and above are structs and enums described
 // in the type table.
 fn __free(p int) {
-	// A static object has no block size. Its count starts very high, but a literal that is
+	// A static object has no class. Its count starts very high, but a literal that is
 	// bound and dropped a thousand million times can still bring it to zero: start it again.
-	if __ld(p - 16) == 0 {
+	if __ldb(p - 1) == 0 {
 		__st(p - 8, 1073741824)
 		return
 	}
@@ -551,13 +585,12 @@ fn __mk(n int, es int, where str, tid int) int {
 	if n > 1 << 44 { __trap("length too large", where) }
 	// Texts of up to 7 bytes would fit 48 bytes, but take 64 like the others: the class is
 	// then the same for nearly every short text and the data does not cross a cache line.
-	p := __alloc(max(24 + n * es + 1, 33))
-	room := __ld(p - 16) - 40
+	p := __alloc_as(max(24 + n * es + 1, 41), tid)
+	room := __room(p) - 24
 	if es == 8 { room = room >> 3 } else { room -= 1 }
 	__st(p, n)
 	__st(p + 8, room)
 	__st(p + 16, p + 24)
-	__settid(p, tid)
 	return p
 }
 
@@ -688,7 +721,7 @@ fn __grow(xs int, es int, want int) {
 	old := __ld(xs + 16)
 	nb := __raw(max(want, 4) * es + 1)
 	__copy(nb, old, n * es)
-	room := __ld(nb - 16) - 16
+	room := __room(nb)
 	if es == 8 { room = room >> 3 } else { room -= 1 }
 	__st(xs + 8, room)
 	__st(xs + 16, nb)
@@ -717,6 +750,16 @@ fn __putr(xs int, v int) {
 	n := __ld(xs)
 	if n == __ld(xs + 8) { __grow8(xs) }
 	__inc(v)
+	__st(__ld(xs + 16) + n * 8, v)
+	__st(xs, n + 1)
+	__settid(xs, 1)
+}
+
+// The same for a reference that nobody else keeps, a new object or the last use of a local:
+// the list takes it over. The compiler calls this one in place of __putr.
+fn __putm(xs int, v int) {
+	n := __ld(xs)
+	if n == __ld(xs + 8) { __grow8(xs) }
 	__st(__ld(xs + 16) + n * 8, v)
 	__st(xs, n + 1)
 	__settid(xs, 1)
@@ -1079,6 +1122,45 @@ fn __filled[T](n int, v T) []T {
 	out := make([]T, 0)
 	for i in 0..n { append(out, v) }
 	return out
+}
+
+// The lines of a text without their line endings, \n or \r\n. A line ending at the end of the
+// text does not start another line.
+fn lines(s str) []str {
+	out := make([]str, 0)
+	n := len(s)
+	p := __buf(__addr(s))
+	start := 0
+	while start < n {
+		i := __find_byte(p, start, n, 10)
+		end := i
+		if end > start && s[end - 1] == 13 { end -= 1 }
+		append(out, __substr(s, start, end, ""))
+		start = i + 1
+	}
+	return out
+}
+
+fn is_digit(c byte) bool {
+	return c >= 48 && c <= 57
+}
+
+// Whether s has one character or more, all of them digits.
+fn is_digits(s str) bool {
+	for i in 0..len(s) {
+		if !is_digit(s[i]) { return false }
+	}
+	return len(s) > 0
+}
+
+// The 26 letters of ASCII, in either case.
+fn is_letter(c byte) bool {
+	l := int(c) | 32
+	return l >= 97 && l <= 122
+}
+
+fn is_space(c byte) bool {
+	return __is_space(c)
 }
 
 fn __is_space(c int) bool {
@@ -2650,6 +2732,27 @@ fn read_line() ?str {
 	return str(line)
 }
 
+// The next n bytes of standard input; fewer only at its end.
+fn read_bytes(n int) []byte {
+	flush()
+	out := make([]byte, 0)
+	b := __addr(out)
+	if n > 0 { __grow(b, 1, n) }
+	while __ld(b) < n {
+		if __ip == __ie {
+			if __ib == 0 { __ib = __chunk(65536) }
+			__ip = 0
+			__ie = max(__os_stdin(__ib, 65536), 0)
+			if __ie == 0 { break }
+		}
+		k := min(n - __ld(b), __ie - __ip)
+		__copy(__ld(b + 16) + __ld(b), __ib + __ip, k)
+		__st(b, __ld(b) + k)
+		__ip = __ip + k
+	}
+	return out
+}
+
 // All that is left of standard input.
 fn read_all() str {
 	flush()
@@ -2941,6 +3044,71 @@ fn __clip(s str) str {
 	return s
 }
 
+// A text for a failed assertion that compares texts. With esc, its invisible parts are written
+// out: \r \n \t, \xNN for other control characters and for bytes that are not UTF-8. Without,
+// it is what shows on a screen: no carriage returns, tabs as spaces, no spaces at the end of a
+// line, no control characters and no bytes that are not UTF-8.
+fn __seen(s str, esc bool) str {
+	out := ""
+	sp := ""
+	at := 0
+	while at < len(s) {
+		b := int(s[at])
+		n := 1
+		if b >= 0xC2 && b < 0xF5 {
+			n = 2
+			if b >= 0xE0 { n = 3 }
+			if b >= 0xF0 { n = 4 }
+			if at + n > len(s) { n = 1 }
+			for k in 1..n {
+				if s[at + k] & 192 != 128 { n = 1 }
+			}
+		}
+		one := s[at..at + 1]
+		piece := ""
+		if n > 1 {
+			piece = s[at..at + n]
+		} else if esc {
+			piece = one
+			if b == 10 {
+				piece = "\\n"
+			} else if b == 13 {
+				piece = "\\r"
+			} else if b == 9 {
+				piece = "\\t"
+			} else if b == 34 || b == 92 {
+				piece = "\\" + one
+			} else if b < 32 || b >= 127 {
+				piece = "\\x" + "0123456789abcdef"[b >> 4..(b >> 4) + 1] + "0123456789abcdef"[b & 15..(b & 15) + 1]
+			}
+		} else if b == 32 || b == 9 {
+			sp += " "
+		} else if b == 10 || (b > 32 && b < 127) {
+			piece = one
+		}
+		if b == 10 { sp = "" }
+		if piece != "" && b != 10 {
+			out += sp
+			sp = ""
+		}
+		out += piece
+		at += n
+	}
+	return out
+}
+
+// The message of a failed assertion that compares two texts: ": "a" == "b"". Texts that look
+// the same on a screen but are not are shown with escapes, so that the difference can be seen.
+fn __astr(a str, b str, op str) str {
+	x := a
+	y := b
+	if a != b && __seen(a, false) == __seen(b, false) {
+		x = __seen(a, true)
+		y = __seen(b, true)
+	}
+	return ": \"" + __clip(x) + "\" " + op + " \"" + __clip(y) + "\""
+}
+
 // ---- other programs ----
 
 // What a finished command left: its exit code and everything it wrote.
@@ -2961,9 +3129,25 @@ fn run_input(cmd str, input str) !RunResult {
 	flush()
 	out := make([]byte, 0)
 	err := make([]byte, 0)
-	code := __os_run(cmd, input, out, err)
-	if code == -1 { fail "cannot run ${cmd}" }
-	return RunResult{code: code, out: __as_str(out), err: __as_str(err)}
+	st := [0, 0, 0]
+	code := __os_run(__os_shell(cmd), [], input, out, err, 0, 0, false, st)
+	if st[2] != 0 { fail "cannot run ${cmd}" }
+	return RunResult{code: __os_shell_code(code), out: __as_str(out), err: __as_str(err)}
+}
+
+// Shortens a buffer of more than `most` bytes to `keep`: the first three quarters of them and
+// the last. Returns how many it took out of the middle.
+fn __cut(buf []byte, keep int, most int) int {
+	b := __addr(buf)
+	n := __ld(b)
+	if n <= most { return 0 }
+	p := __ld(b + 16)
+	tail := keep / 4
+	__copy(p + keep - tail, p + n - tail, tail)
+	// The bytes after the end stay zero.
+	__fill(p + keep, n - keep, 0)
+	__st(b, keep)
+	return n - keep
 }
 
 // Starts a command line through the shell without waiting. It shares this program's input
@@ -2988,6 +3172,11 @@ fn kill(p int) {
 // Path of the executable file of this program.
 fn exe_path() str {
 	return __os_exe()
+}
+
+// The system this program was built for: "windows" or "linux".
+fn os_name() str {
+	return __os_name()
 }
 
 // ---- threads and channels ----
@@ -3123,7 +3312,7 @@ fn __pkroom(n int) {
 		__rawfree(__pkb)
 	}
 	__pkb = nb
-	__pkc = __ld(nb - 16) - 16
+	__pkc = __room(nb)
 }
 
 // Address right after the type descriptor that starts at the raw address d.
@@ -3323,8 +3512,7 @@ fn __unpack(d int) int {
 		return m
 	}
 	if c == 99 {
-		w := __alloc(8)
-		__settid(w, 3)
+		w := __alloc_as(8, 3)
 		__st(w, __un8())
 		return w
 	}
@@ -3346,8 +3534,7 @@ fn __unpack(d int) int {
 			q = __dend(q) + 1
 			nf += 1
 		}
-		o := __alloc((i + nf) * 8)
-		__settid(o, __dtid(p))
+		o := __alloc_as((i + nf) * 8, __dtid(p))
 		if i == 1 { __st(o, tag) }
 		while __ldb(f) != stop {
 			__st(o + i * 8, __unpack(f))
@@ -3494,14 +3681,19 @@ fn __thread_leaks() int {
 
 // ---- channels ----
 // A channel value is an object of this thread (type id 3) holding the address of a core in
-// shared memory: +0 lock, +8 condition, +16 number of channel objects that refer to it (in
-// all threads), +24 first and +32 last message, +40 closed, +48 receivers waiting.
+// shared memory: +0 lock, +8 condition of the receivers, +16 number of channel objects that
+// refer to it (in all threads), +24 first and +32 last message, +40 closed, +48 receivers
+// and selects waiting, +56 most messages that may wait (0: any number), +64 messages waiting,
+// counted only when there is such a limit, +72
+// condition of the senders, +80 senders waiting, +88 selects waiting: a list of nodes in
+// shared memory, each with the next node and the block that its select sleeps on (lock,
+// condition, 1 once something has happened).
 
-fn __chan_new() int {
-	core := __salloc(56)
+fn __chan_new(cap int) int {
+	core := __salloc(96)
 	__st(core + 16, 1)
-	w := __alloc(8)
-	__settid(w, 3)
+	__st(core + 56, max(cap, 0))
+	w := __alloc_as(8, 3)
 	__st(w, core)
 	return w
 }
@@ -3510,6 +3702,15 @@ fn __chan_send(w int, v int, d str, defs str, where str) {
 	core := __ld(w)
 	node := __pack_node(v, __buf(__addr(d)), __buf(__addr(defs)))
 	__os_lock(core)
+	cap := __ld(core + 56)
+	if cap > 0 {
+		while __ld(core + 64) >= cap && __ld(core + 40) == 0 {
+			__st(core + 80, __ld(core + 80) + 1)
+			__os_cond_wait(core + 72, core)
+			__st(core + 80, __ld(core + 80) - 1)
+		}
+		__st(core + 64, __ld(core + 64) + 1)
+	}
 	if __ld(core + 40) != 0 {
 		__os_unlock(core)
 		__sfree(node)
@@ -3523,6 +3724,7 @@ fn __chan_send(w int, v int, d str, defs str, where str) {
 	}
 	__st(core + 32, node)
 	wake := __ld(core + 48) > 0
+	if wake && __ld(core + 88) != 0 { __sel_wake(core) }
 	__os_unlock(core)
 	if wake { __os_wake(core + 8) }
 }
@@ -3543,18 +3745,178 @@ fn __chan_recv(w int, d str, defs str) !int {
 	next := __ld(node)
 	__st(core + 24, next)
 	if next == 0 { __st(core + 32, 0) }
+	if __ld(core + 56) > 0 { __chan_took(core) }
 	__os_unlock(core)
 	v := __unpack_node(node, __buf(__addr(d)), __buf(__addr(defs)))
 	__sfree(node)
 	return v
 }
 
+// recv(c, ms): fails with "timeout" when nothing comes in time.
+fn __chan_recv_ms(w int, ms int, d str, defs str) !int {
+	core := __ld(w)
+	start := time_ms()
+	__os_lock(core)
+	while __ld(core + 24) == 0 {
+		if __ld(core + 40) != 0 {
+			__os_unlock(core)
+			fail "channel closed"
+		}
+		left := ms - (time_ms() - start)
+		if left <= 0 {
+			__os_unlock(core)
+			fail "timeout"
+		}
+		__st(core + 48, __ld(core + 48) + 1)
+		__os_cond_wait_ms(core + 8, core, left)
+		__st(core + 48, __ld(core + 48) - 1)
+	}
+	node := __ld(core + 24)
+	next := __ld(node)
+	__st(core + 24, next)
+	if next == 0 { __st(core + 32, 0) }
+	if __ld(core + 56) > 0 { __chan_took(core) }
+	__os_unlock(core)
+	v := __unpack_node(node, __buf(__addr(d)), __buf(__addr(defs)))
+	__sfree(node)
+	return v
+}
+
+// One message less in a channel with a size, under its lock.
+fn __chan_took(core int) {
+	__st(core + 64, __ld(core + 64) - 1)
+	if __ld(core + 80) > 0 { __os_wake(core + 72) }
+}
+
 fn __chan_close(w int) {
 	core := __ld(w)
 	__os_lock(core)
 	__st(core + 40, 1)
+	if __ld(core + 88) != 0 { __sel_wake(core) }
 	__os_unlock(core)
 	__os_wake_all(core + 8)
+	__os_wake_all(core + 72)
+}
+
+// Whether a channel takes another message now or within ms.
+fn __chan_room(w int, ms int) bool {
+	core := __ld(w)
+	__os_lock(core)
+	full := __ld(core + 56) > 0 && __ld(core + 64) >= __ld(core + 56)
+	if full {
+		__st(core + 80, __ld(core + 80) + 1)
+		__os_cond_wait_ms(core + 72, core, ms)
+		__st(core + 80, __ld(core + 80) - 1)
+		full = __ld(core + 64) >= __ld(core + 56)
+	}
+	__os_unlock(core)
+	return !full
+}
+
+// select(a, b, ms) is __sel_wait(__sel_add(__sel_add(0, a), b), ms): a raw block with the
+// number of channels and their cores, each held by one more reference.
+fn __sel_add(set int, w int) int {
+	n := 0
+	if set != 0 { n = __ld(set) }
+	if set == 0 || n * 8 + 16 > __ld(set - 16) - 16 {
+		more := __raw(max(48, n * 16 + 16))
+		if set != 0 {
+			__copy(more, set, n * 8 + 8)
+			__rawfree(set)
+		}
+		set = more
+	}
+	core := __ld(w)
+	__xadd(core + 16, 1)
+	__st(set + 8 + n * 8, core)
+	__st(set, n + 1)
+	return set
+}
+
+// The position of the first channel, in the order written, that has a message or is closed,
+// waiting until there is one; -1 after ms. Without a time the compiler
+// passes 2^62.
+fn __sel_wait(set int, ms int) int {
+	n := __ld(set)
+	start := time_ms()
+	// The block to sleep on, then a node per channel.
+	b := 0
+	got := -1
+	while true {
+		for i in 0..n {
+			core := __ld(set + 8 + i * 8)
+			__os_lock(core)
+			if __ld(core + 24) != 0 || __ld(core + 40) != 0 {
+				got = i
+			} else if b != 0 {
+				node := b + 24 + i * 16
+				__st(node, __ld(core + 88))
+				__st(node + 8, b)
+				__st(core + 88, node)
+				__st(core + 48, __ld(core + 48) + 1)
+			}
+			__os_unlock(core)
+			if got >= 0 { break }
+		}
+		// The first look registers nothing: often something is ready.
+		if b != 0 {
+			__os_lock(b)
+			while got < 0 && __ld(b + 16) == 0 {
+				left := ms - (time_ms() - start)
+				if left <= 0 { break }
+				__os_cond_wait_ms(b + 8, b, left)
+			}
+			__st(b + 16, 0)
+			__os_unlock(b)
+			for i in 0..n { __sel_leave(__ld(set + 8 + i * 8), b) }
+		}
+		if got >= 0 { break }
+		if b == 0 {
+			if ms <= 0 { break }
+			b = __salloc(24 + n * 16)
+			continue
+		}
+		if time_ms() - start >= ms {
+			// A last look, for a message that came with the end of the time.
+			ms = 0
+			__sfree(b)
+			b = 0
+		}
+	}
+	if b != 0 { __sfree(b) }
+	for i in 0..n { __chan_drop(__ld(set + 8 + i * 8)) }
+	__rawfree(set)
+	return got
+}
+
+// Takes the nodes of a select out of the list of a core.
+fn __sel_leave(core int, b int) {
+	__os_lock(core)
+	at := core + 88
+	while __ld(at) != 0 {
+		node := __ld(at)
+		if __ld(node + 8) == b {
+			__st(at, __ld(node))
+			__st(core + 48, __ld(core + 48) - 1)
+		} else {
+			at = node
+		}
+	}
+	__os_unlock(core)
+}
+
+// Wakes the selects that wait on a core, under its lock: a select takes its nodes out under
+// the same lock, so its block is still there.
+fn __sel_wake(core int) {
+	node := __ld(core + 88)
+	while node != 0 {
+		b := __ld(node + 8)
+		__os_lock(b)
+		__st(b + 16, 1)
+		__os_wake(b + 8)
+		__os_unlock(b)
+		node = __ld(node)
+	}
 }
 
 // The last channel object of a core went away, in any thread.

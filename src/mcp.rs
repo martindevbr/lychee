@@ -47,7 +47,7 @@ fn tools() -> Json {
         obj(vec![("name", text(name)), ("description", text(about)), ("inputSchema", obj(schema)), ("annotations", obj(vec![("readOnlyHint", Json::Bool(read_only))]))])
     };
     Json::Arr(vec![
-        tool("spec", "The Lychee specification: the whole language and the core library. Read it once before writing Lychee.", true, vec![("topic", prop("string", "Instead, the section of a module: http, web, ws, db, math, linalg, solve, heap or deque; or `full`, the long reference"))], &[]),
+        tool("spec", "The Lychee specification: the whole language and the core library. Read it once before writing Lychee.", true, vec![("topic", prop("string", "Instead, how to use a module, such as http, db, time or csv, or `threads`, `packages`; or `full`, the long reference"))], &[]),
         tool("summary", "Public functions and types of a module or file: std/http, std/db, core, or a path.", true, vec![("module", prop("string", "Module name or path"))], &["module"]),
         tool("check", "Compile without running. Answers `ok` or one line per error, each with its fix.", false, vec![file.clone(), source.clone(), ("fix", prop("boolean", "Apply the mechanical fixes to the file, then check again"))], &[]),
         tool("test", "Compile and run the test blocks.", false, vec![file.clone(), source.clone(), seconds.clone()], &[]),

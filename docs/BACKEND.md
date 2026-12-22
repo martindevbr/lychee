@@ -4,7 +4,8 @@ This file describes how the compiler turns the checked syntax tree into machine 
 
 ```
 checked tree (check.rs)
-   |  lower.rs      tree to IR; every reference count operation becomes an instruction
+   |  borrow.rs     which references need no count of their own
+   |  lower.rs      tree to IR; every other reference count operation becomes an instruction
    |  opt.rs        passes over the IR, callees before callers
    |  regalloc.rs   live intervals and linear scan
    |  x64.rs        IR to x86-64 bytes, the same for Windows and Linux
@@ -50,7 +51,7 @@ Lowering walks the checked tree once per function and reproduces the reference c
 
 - An expression of a counted type yields an owned reference. Reading a local copies it to a fresh register and retains the copy.
 - Parameters are borrowed. A parameter that the body assigns to is retained on entry and becomes an owned local.
-- The variable of `for x in xs` is borrowed from the list when the body does not assign to it and nothing it can reach makes a list give up an element: no assignment to `ys[i]`, no `remove`, no call through a function value, directly or in a function it calls (`droppers`). Lists that only a local of the function can reach do not count. `b := xs[i]` is borrowed when that holds for the whole function and neither local is assigned again. `LYCHEE_OPT=borrow` turns this off.
+- A local that only receives values something else keeps holds no reference, a last use hands its reference on, and an argument read from such a place is lent (see [below](#references-that-need-no-count)).
 - Call arguments are lent. A local, a literal or `none` is passed as it is. An owned temporary is kept until the call returns and released then.
 - A block releases the locals it declared when it ends. `return`, `fail`, `?`, `break` and `continue` release everything that is owned up to the point they leave, including temporaries of expressions that are still being evaluated.
 - An assignment reads the old value, stores the new one, then releases the old.
@@ -59,13 +60,28 @@ Lowering walks the checked tree once per function and reproduces the reference c
 
 Loops are laid out with the test at the bottom, so one iteration takes one taken branch.
 
+### References that need no count
+
+`src/borrow.rs` decides, before a function is lowered, which locals never hold a reference and which uses move one. `LYCHEE_OPT=borrow` turns all of it off.
+
+**What a call can do** (`summarize` in `lower.rs`). For every function, through everything it calls: whether it may make a list give up an element (`ys[i] = v` of a counted type, `remove`), and which fields of which structs it may assign to. A call through a function value may do all of it. Fields that no assignment in the program writes only ever have the value of the literal that made the struct, and the values in an enum never change, so those need no such question.
+
+**Borrowed locals** (`Plan::free`). A value read from a field, an element, the payload of an enum or another local is alive as long as the place it came from keeps it, and that place as long as the one before, up to a parameter or a local that owns its value and is never assigned to: the root. A local is borrowed when every value it receives is of that kind, the function can reach nothing that writes a field or drops an element on the way, and the root's block encloses its own. The set is found by assuming it of every local and removing the ones that fail until none does. This covers `b := xs[i]`, `if l := node.left`, the names bound by `match`, the subject of a `match`, the list a `for` walks, parameters that are assigned to, and the variable of `while cur != none { ... cur = c.next }`, all without a count. A list that only its own local can reach and whose elements are never read into another local may drop elements freely (`hidden_lists`).
+
+**Borrowing for one block** (`keeps`). Where the whole function does something harmful, the same question is asked again for the block of an `if v := ...`, of a loop or of the arms of a `match`, and for one call: the argument of `f(o.name)` is lent when neither `f` nor the other arguments can replace `o.name`.
+
+**Moves** (`Plan::moves`). The last use of a `:=` local gives its reference to whoever receives the value, when that use is in the block that declares the local, is evaluated exactly once and is the only one in its statement. In a `return` or `fail` the first condition falls away, since nothing runs after it. A local that is the root of a borrowed one never moves. A new object, or a local moved this way, enters a list through `__putm`, which is `__putr` without the count.
+
+What stays counted: a value stored in a second place, a value from a map or a global, a field read in a function that may assign to that field.
+
 ## Lists and strings
 
 A list is one object that never moves, so every variable, field, element and parameter that holds it sees what any of them appends or removes. Its payload is three words, then the first elements:
 
 ```
-p - 16   size of the block (0 for a static object)
-p - 8    reference count (4 bytes), type id (4 bytes): 0 plain elements or a string, 1 references
+p - 8    reference count (4 bytes)
+p - 4    type id (3 bytes): 0 plain elements or a string, 1 references
+p - 1    size class of the block (1 byte), 0 for a static object
 p        length
 p + 8    capacity
 p + 16   address of the elements
@@ -75,6 +91,8 @@ p + 24   the elements, as long as they fit in the block the object was created i
 `make`, a list literal, a slice and every string create the object with its elements inside, in one allocation, and set the capacity to whatever the block has room for (`make([]int, 0)` holds three elements before it needs anything else). When a list outgrows that room, `__grow` of the prelude moves the elements to a raw block (`__raw`, no count, not seen by `live_objects()`), stores its address at `p + 16` and frees the previous raw block. `__free` releases the elements of a list of references and then the raw block, which it recognizes by an address other than `p + 24`.
 
 A `str` and a `[]byte` have the same layout with elements of one byte, so `__as_str` and `__as_bytes` stay casts without a copy. A byte buffer has one byte more than its capacity and the bytes from the length on are zero: the address of the elements is a zero-terminated string for a system call or a DLL (`DataPtr` loads `[p + 16]`). A string literal is a static object of the same shape whose third word holds the address of its own bytes; the file writers fill that word in (`Output::data_ptrs`), which is possible because both executables are loaded at a fixed address.
+
+**Blocks.** Every object has this header of one word. Blocks come in 32, 48 and 64 bytes (classes 2 to 4) and in powers of two from 128 (class 5 on), header included, and go back to a free list per class. A struct of three fields, an enum value with two parts and a function literal with two captured values take 32 bytes. The compiler knows the size of such an object and calls `__new32` or `__new48` with the finished header; everything else goes through `__alloc_as`. The header was two words until it held the class in place of the size, and those objects took 48 bytes.
 
 **Statement forms.** The checker no longer rewrites `append(xs, v)` into `xs = append(xs, v)`. A bare `append`, `remove` or `push`, and an assignment back to the same variable or field (`xs = append(xs, v)`, `a.b = append(a.b, v)`), become calls of `__put8/__putr/__put1`, `__del8/__delr/__del1` or `__pushs`, which return nothing: no reference is taken and dropped, nothing is stored, and a parameter that is only appended to stays borrowed. Used as a value, `append` still returns the list (`__append8` and the others: the statement form, then one more reference).
 
@@ -219,6 +237,43 @@ Reserving a register cost one of the eight callee-saved registers: the hot map l
 
 **Division.** A division or remainder by a variable now tests whether both operands fit in 32 bits without sign (`(a | b) >> 32 == 0`) and then uses the 32-bit unsigned divide, as LLVM does on x86-64. On the trial division benchmark this made Lychee as fast as Rust (1.28 s against 1.29 s on one thread, before 2.13 s).
 
+## WebAssembly
+
+Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user's side). It takes the optimized form and ends the same way as the others, with the bytes of a file:
+
+| File | Contents |
+|---|---|
+| `compiler/wasm.lych` | which functions are kept, the type of each register and function, the sections of the module |
+| `compiler/wasm_cfg.lych` | jumps to blocks and loops |
+| `compiler/wasm_loops.lych` | long loops as functions |
+| `compiler/wasm_func.lych`, `wasm_inst.lych`, `wasm_emit.lych` | the code of one function: its blocks, instructions with effects, values |
+| `compiler/wasm_code.lych` | what they share: shapes of functions, encoding of numbers, static data |
+| `std/os_wasm.lych`, `std/os_wasm_files.lych`, `std/os_wasm.js` | the system layer over WASI, and the loader |
+
+**Jumps.** WebAssembly has no jump, only branches out of a `block` or to the start of a `loop`. The method is Ramsey's ("Beyond Relooper", ICFP 2022): walk the dominator tree; a block with one way in stands where the jump to it is, one with several ways in comes after a `block` that the jumps leave, and the target of a backward jump starts a `loop`. It was chosen over the older Relooper because it needs one pass, copies nothing and gives every reducible graph back without a variable that says where to go; Lychee source only makes reducible graphs. A block that leaves a loop is placed after the loop instead of inside, so that loops in a row do not nest. In a graph from elsewhere, each loop with several entries gets one block in front that tests a new register, and only the jumps into that loop go through it.
+
+**Values.** A register is a local, `f64` when it and its copies are used more by float operations (weighted by loop depth), else `i64`. A value read once, later in the same block, is computed where it is read and never gets a local, unless something in between changes what it depends on. Addresses are cut to 32 bits in the memory instruction. A constant offset goes into the instruction only from 0 to 4096, and static data starts at 4096, so that an index below zero that the constant makes up for cannot wrap.
+
+**Calls.** A fallible function returns two results. The type of a call through a value must match exactly, so every function that is used as a value takes only `i64`, takes the function value as a last parameter even if it ignores it, and returns value and error. There are no tail calls: the IR has none, and a trace shows every frame. `__guard` and `__unwind` are `try` and `throw`.
+
+**Checks.** There is no overflow flag. With a constant, or a second operand known not to be negative (`wm_signs`, from the ranges of `opt.lych`), a sum needs one comparison; else the signs of operands and result are combined. A product is safe when both factors are from 0 to 2^31 - 1, or lies between two constants; else `__wasm_mulo` looks at the high half. The code of each trap stands once at the end of the function and checks branch to it. Division by a constant stays a division, which engines turn into a multiplication themselves.
+
+**Loops of `main`.** V8 replaces the quick code of a function by the optimized one only at the next call, so a program that spends its life in one loop of `main` would stay with the quick code. The outermost loops of functions that run once become functions that return after 1, 2, 4... turns and are called again, and so do loops with a loop inside in other functions, from 8 turns. `LYCHEE_OPT=outline` turns it off; `numbers.lych` then takes 395 ms instead of 271.
+
+**Traces.** A program cannot read its stack. The compiler writes the offset, file and line of every call to the custom section `lychee`, and the loader puts them together with the stack of a JavaScript `Error`. This costs nothing while the program runs.
+
+## Adding a target
+
+What the compiler knows about a system, apart from its code generator, is one entry of `tg_of` in [compiler/target.lych](../compiler/target.lych): its name for `--target`, the files of its system layer, the file that `std/tls` stands for, and what it lacks. A new target supplies:
+
+1. **An entry in `tg_of`** and a bit for it in the modes of `load.lych` (`LD_WASM`).
+2. **A system layer** `std/os_<name>.lych`, also in `compiler/std_files.lych`, with every `__os_` function that `std/os_linux.lych` defines, with the same signatures. What the system does not have gets a body that does nothing and a line in `lacks`: the functions, what they are for, and the `fix:`. `tg_missing` then reports each place in the user's files from which the library reaches one. Memory starts with `__os_pages`, output with `__os_write`, the end with `__os_exit`; a system without files can begin with these.
+3. **A code generator** from the optimized functions of a `BkProg` to bytes: `xm_generate` with `ra_allocate` for a machine with registers, or `wm_generate`. `src/interp.rs` says in the fewest lines what each instruction means. What it needs of the program around them: the type table (`xm_type_table`), the static objects (`xm_static_at` has the layout), the globals, `__types` set before `__entry`, and the position of each call for the trace.
+4. **The primitives**: `__setgb __gsize __xchg __cas __xadd __pause __guard __unwind __sp __pc __code_start __trace_table __stop_word`, and `__trace` if the stack is not laid out as on x86-64. They can be machine code (`bk_is_stub`) or Lychee: a function `__wasm_NAME` of the layer takes the place of `__NAME`. What the generator calls by itself goes into `lw_roots`, else its body is never read.
+5. **Instructions the machine lacks** as functions of the layer (`BkProg.helpers`), and passes it is better off without (`OpOpts`).
+6. **A file format**, like `pe.lych`, `elf.lych` and the end of `wasm.lych`.
+7. **A line in `lyc_compile`**, and tests: `tests/tools/wasm.py` compares any program with the native one, and the random programs of `fuzz_loops.py`, `fuzz_floats.py` and `fuzz_refs.py` found most of the errors planted in this generator.
+
 ## Debugging
 
 Three environment variables are read by the compiler. They are for work on the compiler and are not part of the language.
@@ -304,6 +359,52 @@ Compile time, measured inside the compiler with `LYCHEE_TIME=1`, best of 25 runs
 | `examples/api.lych` | 1.2 ms | 0.5 ms | 3.3 ms |
 
 The back end is about seven times slower than the generator it replaced, and a whole compilation about 2.4 times slower when only the work inside the compiler is counted. Of the 2.1 ms for `site.lych`, lowering takes 0.5 ms, the passes 0.85 ms, allocation 0.25 ms and the two emissions 0.5 ms. Seen from the command line, where starting the process and writing the file cost several milliseconds, `lychee check` plus `lychee build` took the same time before and after within the noise.
+
+**References that need no count.** The compiler written in Lychee is the largest program to count in: 4,475 count-up and 8,443 count-down instructions before, 1,203 and 4,030 after, and 1,155,584 bytes instead of 1,365,504. Without the moves the ups are 1,700, without the borrowed locals 2,066, without the question per block and per call 2,450, so each part does something the others do not.
+
+Time, as the median over 101 pairs of runs of the ratio new / old, in alternating order on a machine busy with other work (with the quartiles, which show the noise):
+
+| Program | New / old | Quartiles |
+|---|---|---|
+| `docs/bench/objects.lych` (reads lists and trees of objects) | 0.75 | 0.72 to 0.80 |
+| `docs/bench/trees.lych` | 0.92 | 0.82 to 1.02 |
+| `docs/bench/pipeline.lych` | 0.99 | 0.95 to 1.03 |
+| `docs/bench/words.lych` | 1.01 | 0.95 to 1.08 |
+
+`pipeline` has one count left in its loops, the one `filter` needs because the element is then in two lists, and at that point still took 1.3 to 1.4 times as long as Rust. The next section is about the rest.
+
+**Where `pipeline` loses to Rust.** The same Rust program with every struct in an `Rc`, which is what a Lychee struct is, takes 252 ms where plain Rust takes 73 and Lychee took 96. So layout decides, and objects one by one are already cheaper here than there. By stage, in milliseconds (Lychee before, Rust): build 30 and 16, filter 10 and 12, map 6 and 2, sort 25 and 31, best 9 and 1.3. What was tried:
+
+| Change | Effect on `pipeline` |
+|---|---|
+| Orders of two fields instead of three, which puts them in 32-byte blocks | 10% less time |
+| Three lists of ints in place of the objects, the most that storing structs inside lists could give while building | build 22 instead of 30 ms |
+| Prefetching the objects ahead of a loop, in a Rust model of `best` | nothing steady; loops over 1,000 elements take 70% longer |
+| Header of one word, with `__new32` and `__new48` | 13% less time |
+
+The last one was kept. It needs nothing from the program and helps the others too. New / old time, median of 41 pairs in alternating order (quartiles): `pipeline` 0.87 (0.84 to 0.90), `trees` 0.92 (0.86 to 0.96), `words` 0.91 (0.85 to 0.93), `objects` 0.99 (0.97 to 1.03). Rust now takes 0.88 (0.82 to 0.93) of the time of `pipeline`, before 0.78.
+
+### Structs inside lists: a design that was not built
+
+A `[]Order` could hold the three words of each order side by side instead of the addresses of the objects. This is what it would take, and why it stopped here.
+
+**When no program could tell.** Structs are references: a change through one name shows through every other. Two copies of a struct cannot be told apart when its fields never change, since `==` compares by content and nothing in the language asks whether two values are the same object. So the candidates are structs none of whose fields any assignment in the program writes, which the compiler already knows (`borrow::field_ids`).
+
+**Layout.** The list keeps its three words; an element takes as many words as the struct has fields. Reading `xs[i]` gives an address inside the buffer, borrowed under the rules of `borrow.rs`. A value stored anywhere else (a field, a map, another list, a variable that outlives the borrow) is copied: into a new object, or into the other list.
+
+**Traps.**
+
+- An address inside a buffer has no header. Every place that may count it, free it or read its type id must know statically that it is one. A function that receives an `Order` cannot know whether the caller had an object or an element, so its parameter must be borrowed in all cases, and "store the parameter" must mean "copy it".
+- `append` moves the buffer when it grows. A borrowed element then points to freed memory, so the borrow has to end at any `append` a function can reach, not only where an element is dropped. That takes away most of what the borrowed locals gained.
+- A field that is a reference has to be counted for each copy. Copying an order with a name costs a count and three words, where sharing costs a count. Only structs of plain fields gain clearly.
+- One assignment to a field, anywhere in the program or in a library it imports, changes the layout and the speed of every list of that struct. Nothing in the text shows why.
+- Every generic function of the prelude moves elements as single words: `sort`, `sort_by`, `reverse`, `swap`, `remove`, `map`, slices, the copies between threads, `json`, printing and comparing. Each needs a second form, in the prelude and in both compilers.
+- Sorting moves whole elements. Lychee sorts the million orders in 25 ms where Rust takes 31, because it moves addresses.
+- Memory stops being shared. `filter` copies what it keeps, and a list that holds the same large struct a thousand times stores it a thousand times.
+
+**What it could give.** After the smaller header the stages differ from Rust by about 7 ms in the build, 3 in `map` and 7 in `best`, and Lychee is about 8 ms ahead in `filter` and `sort`, an advantage this layout would give up. That leaves about 8 of 75 ms, for structs of plain fields that never change. Not built.
+
+**Functions that call themselves** now start at a multiple of 32 bytes, as functions with loops do. `fib` has the same machine code at every address, and takes 90 ms from offsets 0 and 32 of a cache line and 96 to 102 from most others, so its time used to depend on the size of the code before it.
 
 ## Things to know
 

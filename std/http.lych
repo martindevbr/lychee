@@ -259,10 +259,10 @@ struct HttpWorker {
 	// how many may be open, +24 the number of slots, then the slots, two words each, where
 	// blocking workers publish the connection they wait on: the connection, and 1 when taken.
 	ctl int
-	handler fn(Request) Response
+	handler fn(Request) !Response
 	// The form with a state: the handler, and the packed state with its descriptor and
 	// layouts (shared memory and static text), copied into each worker. 0 when absent.
-	handler2 fn(Request, int) Response
+	handler2 fn(Request, int) !Response
 	state int
 	d int
 	defs int
@@ -319,30 +319,46 @@ struct HttpServerConn {
 	idle bool
 }
 
-// Serves forever on port, calling handler for each request. Fails only when the port
+// Serves on port, calling handler for each request, until the program is asked to stop. An
+// error that leaves the handler answers 500 and goes to stderr. Fails only when the port
 // cannot be opened.
-fn http_serve(port int, handler fn(Request) Response) ! {
+fn http_serve(port int, handler fn(Request) !Response) ! {
 	__http_start(HttpWorker{port: port, server: -1, handler: handler, handler2: __http_none2})?
 }
 
+// The port of the server that http_serve or web_serve, started with port 0 on another thread,
+// has opened: waits until it accepts connections (10 seconds at most), returns its port and
+// forgets it, so each server is reported once. Start one server and ask for its port before
+// starting the next. Fails when no server was started or the system could not open a port.
+fn http_port() !int {
+	t0 := time_ms()
+	while time_ms() - t0 < 10000 {
+		p := __xchg(__proc_block() + 2120, 0)
+		if p < 0 { fail "the server could not open a free port" }
+		if p > 0 { return p }
+		sleep(2)
+	}
+	fail "no server started on port 0"
+}
+
 // http_serve(port, handler, state), as the compiler calls it.
-fn __http_serve_with(port int, handler fn(Request, int) Response, state int, d str, defs str) ! {
+fn __http_serve_with(port int, handler fn(Request, int) !Response, state int, d str, defs str) ! {
 	d0 := __buf(__addr(d))
 	s0 := __buf(__addr(defs))
 	__http_start(HttpWorker{port: port, server: -1, handler: __http_none, handler2: handler, state: __pack_node(state, d0, s0), d: d0, defs: s0})?
 }
 
-fn __http_none(req Request) Response {
+fn __http_none(req Request) !Response {
 	return Response{status: 500}
 }
 
-fn __http_none2(req Request, state int) Response {
+fn __http_none2(req Request, state int) !Response {
 	return Response{status: 500}
 }
 
-fn __http_call(w HttpWorker, state int, req Request) Response {
-	if w.state != 0 { return w.handler2(req, state) }
-	return w.handler(req)
+fn __http_call(w HttpWorker, state int, req Request) !Response {
+	if w.state != 0 { return w.handler2(req, state)? }
+	return w.handler(req)?
 }
 
 // A request that __http_run answers under a recover point.
@@ -351,10 +367,14 @@ struct HttpJob {
 	state int
 	req Request
 	resp ?Response
+	failed str
 }
 
 fn __http_run(j HttpJob) int {
-	j.resp = __http_call(j.w, j.state, j.req)
+	j.resp = __http_call(j.w, j.state, j.req) catch e {
+		j.failed = e
+		return 0
+	}
 	return 0
 }
 
@@ -370,7 +390,13 @@ fn __http_answer(w HttpWorker, state int, req Request) Response {
 		__eprint("http_serve: ${req.method} ${req.path}: ${failed}")
 		return Response{status: 500, body: "internal server error\n"}
 	}
-	return j.resp or Response{status: 500}
+	return j.resp or __http_failed(req, j.failed)
+}
+
+// The answer when the handler fails: what went wrong goes to stderr, not to the visitor.
+fn __http_failed(req Request, why str) Response {
+	__eprint("http_serve: ${req.method} ${req.path}: ${why}\n")
+	return Response{status: 500, body: "internal server error\n"}
 }
 
 // ---- https ----
@@ -384,18 +410,18 @@ fn http_tls(cert str, key str) ! {
 	__ts_site(cert, key) catch e { fail "http_tls: ${e}" }
 	h := HttpTls{op: __ts_op, hs: __ts_handshake}
 	p := __proc_block()
-	__st(p + 2152, __ld(__addr(h)))
-	__st(p + 2160, __ld(__addr(h) + 8))
+	__st(p + 2232, __ld(__addr(h)))
+	__st(p + 2240, __ld(__addr(h) + 8))
 }
 
 // Also listens on this port, with plain http, and sends every request to the https address of
 // the next server that starts: http_to_https(80) before http_serve(443, ...).
 fn http_to_https(port int) {
-	__st(__proc_block() + 2168, port)
+	__st(__proc_block() + 2248, port)
 }
 
 // The two ways into std/tls13. They are reached only through the process block, where http_tls
-// puts them (+2152 and +2160), so that a server without https does not carry the TLS code.
+// puts them (+2232 and +2240), so that a server without https does not carry the TLS code.
 struct HttpTls {
 	op fn(int, int, int, int, int) int
 	hs fn(TlsServer) int
@@ -407,9 +433,9 @@ fn __http_no_hs(s TlsServer) int { return -1 }
 fn __http_ways() HttpTls {
 	h := HttpTls{op: __http_no_op, hs: __http_no_hs}
 	p := __proc_block()
-	if __ld(p + 2152) != 0 {
-		__st(__addr(h), __ld(p + 2152))
-		__st(__addr(h) + 8, __ld(p + 2160))
+	if __ld(p + 2232) != 0 {
+		__st(__addr(h), __ld(p + 2232))
+		__st(__addr(h) + 8, __ld(p + 2240))
 	}
 	return h
 }
@@ -542,8 +568,8 @@ fn __http_redirect_https(cn HttpServerConn, path str, query str, headers map[str
 
 fn __http_start(w HttpWorker) ! {
 	if !__os_net_start() { fail "network startup failed" }
-	w.tls = __ld(__proc_block() + 2152) != 0
-	to_https := __xchg(__proc_block() + 2168, 0)
+	w.tls = __ld(__proc_block() + 2232) != 0
+	to_https := __xchg(__proc_block() + 2248, 0)
 	if to_https != 0 && !w.tls { fail "http_to_https: call http_tls(cert, key) before the server starts" }
 	events := __os_events()
 	port := w.port
@@ -561,7 +587,13 @@ fn __http_start(w HttpWorker) ! {
 	// From here on, Ctrl+C and SIGTERM ask the server to stop instead of ending the program.
 	stopping()
 	// One socket for all workers, unless each opens its own (SO_REUSEPORT).
-	first := __http_bind(port, events)?
+	free := port == 0
+	first := __http_bind(port, events) catch e {
+		if free { __st(__proc_block() + 2120, -1) }
+		fail e
+	}
+	// Port 0: the system chose one, and every worker uses it. http_port reports it.
+	if free { w.port = __os_sock_port(first) }
 	shared := !events || !__os_reuseport(first)
 	w.shared = shared
 	// The plain port that sends everyone to https has a worker or two of its own.
@@ -569,6 +601,7 @@ fn __http_start(w HttpWorker) ! {
 	if to_https != 0 {
 		plain = __http_bind(to_https, events) catch e {
 			__os_sock_close(first)
+			if free { __st(__proc_block() + 2120, -1) }
 			fail e
 		}
 		r := HttpWorker{port: to_https, to_https: w.port, server: plain, shared: shared, idle: __salloc(8), ctl: w.ctl, handler: __http_none, handler2: __http_none2}
@@ -585,6 +618,7 @@ fn __http_start(w HttpWorker) ! {
 		}
 		spawn(__http_worker, w)
 	}
+	if free { __st(__proc_block() + 2120, w.port) }
 	looked := time_ms()
 	while !stopping() {
 		sleep(50)
@@ -1118,7 +1152,7 @@ fn __http_upgrade(cn HttpServerConn, w HttpWorker) {
 	t := 0
 	if s := cn.tls { t = s.t }
 	cn.tls = none
-	__st(core + 208, t)
+	__st(core + 216, t)
 	// Counted like a worker: http_serve waits for it when the program stops. It also stays
 	// one of the open connections.
 	__xadd(w.ctl, 1)

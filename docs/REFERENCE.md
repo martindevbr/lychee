@@ -148,7 +148,9 @@ fn main() ! {
 }
 ```
 
-### A runtime error in a request handler
+### An error in a request handler
+
+A handler may fail: an error that leaves it, through `?` or `fail`, answers `500 internal server error` and writes `http_serve: GET /report: the message` to stderr. The visitor never sees the message, because it may name files or data. What the visitor should read is an answer: `return web_text(c, 404, "no such report")`. A function that cannot fail may be written without the `!`.
 
 A runtime error inside a handler of `http_serve` (index, division, overflow, missing key, assert, stack overflow) answers `500 Internal Server Error`, writes the request, the error and the trace to stderr, and the worker goes on with the next request:
 
@@ -209,6 +211,8 @@ kill(p int)                               ends it and the processes it started
 exe_path() str                            path of this program's executable
 ```
 
+To start a program directly, with its arguments as a list, use `exec` of [std/process](MODULES.md#stdprocess); it also sets environment variables, a time limit and a limit on the output. `os_name()` in the core gives `"windows"` or `"linux"`, the system the program was built for.
+
 The command line goes to the shell: `cmd.exe /d /s /c` on Windows, `/bin/sh -c` on Linux, so pipes, redirections and built-in commands work. `run` gives the command an empty standard input and collects standard output and standard error separately. The call fails only when the command cannot be started; a command that does not exist is exit code 127 on Linux (1 on Windows) with the shell's message in `err`. A process ended by a signal on Linux has code 128 plus the signal number.
 
 `start` shares this program's standard input and outputs. A started process and what it starts end when this program ends: Windows puts them in a job object, Linux in their own process group, which `exit` and `kill` end.
@@ -221,6 +225,14 @@ server := start("\"${exe_path()}\" serve 8080")?
 ...
 kill(server)
 ```
+
+### Files inside the program
+
+```
+page := embed("page.html")                the contents of the file, as a str
+```
+
+`embed("path")` is read by the compiler and the text is part of the executable, so the program needs no file beside it. The path is plain text in quotes, relative to the source file that has the call; a file that cannot be read is error E002. The value is a literal like any other: it costs nothing at run time, and any bytes are kept as they are (`bytes(embed("logo.png"))` for a list). Compile again after changing the file. A program's own function named `embed` wins over it.
 
 ### Cryptography
 
@@ -247,6 +259,7 @@ fn main() ! {
 - **Files.** The first is the certificate followed by the ones that signed it, in PEM, as certbot writes `fullchain.pem`; the second is the private key, PKCS #8 or SEC 1, without a password. Keys are P-256 or P-384. RSA keys are refused: `certbot --key-type ecdsa`, or for a try-out on this machine `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout key.pem -out cert.pem -days 30 -subj /CN=localhost -addext subjectAltName=DNS:localhost`.
 - **Renewal.** The files are looked at every 5 seconds. New ones that fit together are used for new connections without a restart; otherwise the old certificate stays, and standard error says why. The process must still be allowed to read the key.
 - **Several sites.** Each call of `http_tls` adds a certificate, and the name that the client asks for (SNI) chooses among them. The first is used for unknown names.
+- **Free ports.** `http_serve(0, ...)` and `http_port()` work the same over https.
 - **Plain http.** `http_to_https(80)` answers each request there with a 308 to the same address under https, on the port of the server that starts next. Someone who speaks plain http to the https port gets the same answer.
 - **Clients** need TLS 1.3 with X25519, which browsers, curl and the usual libraries have had since about 2018 to 2020. Older ones are refused with the alert `protocol_version`.
 - **Ports.** On Linux, ports below 1024 need root or `sudo setcap cap_net_bind_service=+ep ./app` after each build.
@@ -275,7 +288,7 @@ if starts_with(req.path, "/.well-known/acme-challenge/") {
 `import "std/web"` builds on std/http and makes the safe way the short way: cookies, signed sessions, CSRF protection, forms and uploads, static files and security headers. It also brings std/template, std/crypto, std/db and std/url. The full description, the settings and the limits are in [MODULES.md](MODULES.md#stdweb); a complete app is [examples/app.lych](../examples/app.lych).
 
 ```
-fn handle(req Request, w Web) Response {
+fn handle(req Request, w Web) !Response {
 	c := web(req, w)                    // cookies, session, query, form, files, checks, static files
 	if r := c.stop { return r }         // the answer web() decided: a file, 304, 400, 403, 413
 	if route(c, "GET", "/notes/:id") { return web_page(c, NOTE, db_fields(["id", c.params["id"]])) }
@@ -296,7 +309,7 @@ fn main() ! {
 ```
 
 - `web(req, w)` refuses every POST, PUT, PATCH and DELETE that lacks the session's CSRF token (form field `csrf` or header `X-CSRF-Token`) or comes from another site, with 403 in `c.stop`. HTML answers add the hidden field to their POST forms, so forms need nothing written. `w.no_csrf` lists path prefixes to skip, for APIs with their own tokens.
-- Answers: `web_html(c, html)`, `web_page(c, template, values)`, `web_page_list`, `web_json(c, status, body)`, `web_text(c, status, text)`, `web_redirect(c, path)` (paths of this site only), `web_file(c, path)`, and `web_done(c, r)` for a `Response` made by hand. They add `X-Content-Type-Options`, for HTML a `Content-Security-Policy`, `X-Frame-Options` and `Referrer-Policy`, HSTS with `w.https`, `Cache-Control: no-store`, and the cookies. Return them, not a bare `Response`, or the session changes are lost.
+- Answers: `web_html(c, html)`, `web_page(c, template, values)`, `web_json(c, status, body)`, `web_text(c, status, text)`, `web_redirect(c, path)` (paths of this site only), `web_file(c, path)`, and `web_done(c, r)` for a `Response` made by hand. They add `X-Content-Type-Options`, for HTML a `Content-Security-Policy`, `X-Frame-Options` and `Referrer-Policy`, HSTS with `w.https`, `Cache-Control: no-store`, and the cookies. Return them, not a bare `Response`, or the session changes are lost.
 - `route(c, method, pattern)`: `:name` is one path segment, `*name` the rest; both go to `c.params`. GET also matches HEAD.
 - `web_form[T](c)` reads the form fields (urlencoded or multipart) into a struct, with the rules of `form_decode`: `s := web_form[Signup](c)?`.
 - `c.session` is a `map[str]str` kept in a signed cookie (or in a Db with `w.store`); `web_login(c, user)` starts a new session for the user, `web_logout(c)` ends it. `set_cookie(c, name, value)` sets HttpOnly, SameSite=Lax and Path=/ by itself.
@@ -390,9 +403,14 @@ spawn(f, value) int      runs f(value) on a new thread and returns its number; v
 spawn(f) int             the same for a function without parameters
 wait(t)                  waits until thread t has finished
 make(chan T) chan T      a channel that carries values of type T
-send(c, value)           puts a copy of value into the channel; never waits
+make(chan T, n) chan T   the same with room for n values: send waits while n are waiting
+send(c, value)           puts a copy of value into the channel; does not wait without that n
 recv(c) !T               takes the oldest value, waiting until there is one; fails "channel closed"
                          once the channel is closed and empty
+recv(c, ms) !T           waits for ms milliseconds at most, then fails "timeout"; 0 only looks
+select(a, b, ...) int    waits until one of the channels has a value or is closed, and returns
+                         its position: 0 for the first; the first ready one in the order written
+select(a, b, ..., ms)    the same for ms milliseconds at most, then -1
 close(c)                 no more sends; receivers get what is left, then the error
 for v in c { }           receives until the channel is closed and empty
 cpus() int               number of processors the program may use
@@ -404,11 +422,25 @@ cpus() int               number of processors the program may use
 - A channel is the one thing threads share. Copying a value that contains a channel copies a handle to the same channel, so `send` on one side reaches `recv` on the other.
 - Named functions and function literals that capture nothing cross threads unchanged, as `f` and inside values. A literal that captures values keeps them in the memory of its thread and cannot cross: written in the `spawn` call it is a compile error, and reached through a variable or a value it stops the program. Pass the values as the argument instead.
 - `send` on a closed channel stops the program with a located message.
-- Channels have no capacity limit: `send` returns at once. A producer that is much faster than its consumers fills memory.
+- A channel made without a size takes any number of values, so a producer that is much faster than its consumers fills memory: give it a size, `make(chan T, 100)`. A thread that sends to its own full channel waits for ever.
+- `select` takes nothing out: call `recv` on the channel it names. The channels may carry different types. Where several threads receive from the same channel, another may be faster: use `recv(c, 0)` there, which does not wait.
 - The process ends when `main` returns, even if other threads are still running. Their unflushed output is lost; `wait` for them first.
 - `wait` takes each number once. Waiting for a number that `spawn` did not return in this thread stops the program.
 - In `lychee test`, objects that a thread never freed are added to the `leaked:` count.
 - A thread costs a system thread and its own heap (1 MB of address space at first, given back when the thread ends). Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
+
+Waiting for two things at once, with a time limit:
+
+```
+fn log(j Jobs) {
+	while true {
+		i := select(j.lines, j.stop, 5000)
+		if i == 0 { println(recv(j.lines) or "") }
+		if i == 1 { return }
+		if i == -1 { println("nothing for 5 seconds") }
+	}
+}
+```
 
 Splitting a computation:
 
@@ -510,7 +542,7 @@ A float is not a map key. `==` on floats is exact: compare with a tolerance wher
 
 `random(n)` gives each int from 0 to n-1 with the same probability (0 for n <= 0), from xorshift64* started differently in each run and in each thread; `random_seed(s)` makes the sequence repeat; `random_float()` is in [0, 1). None of it is for secrets: use `random_bytes` of std/crypto.
 
-An int value becomes a float automatically wherever a float is expected: in arithmetic and comparisons with a float, as an argument, in an assignment, in a return, inside a list literal where a list of floats is expected (`solve(a, [1, 2])`). Going from float to int is always explicit. Float constants are allowed: `const RATE = 0.25`. A list literal of small numbers is a `[]byte` where one is expected: `hex_encode([0, 255])`.
+An int value becomes a float automatically wherever a float is expected: in arithmetic and comparisons with a float, as an argument, in an assignment, in a return, inside a list literal where a list of floats is expected (`solve(a, [1, 2])`), beside a float in a list literal (`[1, 2.5]` is a `[]float`), and beside a float in a generic call (`max(1, x)`). A variable that holds a `[]int` does not change: `map(xs, x => float(x))`. Going from float to int is always explicit. Float constants are allowed: `const RATE = 0.25`. A list literal of small numbers is a `[]byte` where one is expected: `hex_encode([0, 255])`.
 
 ## Functions as values (0.6)
 
@@ -542,6 +574,9 @@ Core, always available:
 ```
 args() []str                  command line arguments, without the program name
 read_line() ?str              one line of standard input, none at the end
+read_all() str                all that is left of standard input
+read_bytes(n int) []byte      the next n bytes of standard input, as a protocol with lengths needs; fewer only at its end
+eprintln(a, b)                like println, to standard error
 env(name str) ?str            environment variable
 time_ms() int                 milliseconds since system start, for measuring
 unix_time() int               seconds since 1970-01-01 UTC
@@ -553,7 +588,7 @@ repeat(s str, n int) str      pad_left(s, width) str      pad_right(s, width) st
 live_objects() int            heap objects alive now
 ```
 
-`import "std/fs"` gained `append_file(path, data) !`, `move_file(from, to) !` (replaces a file that is there, also from another disk), `make_dir(path) !` and `list_dir(path) ![]str` (sorted names).
+`import "std/fs"` gained `append_file(path, data) !`, `move_file(from, to) !` (replaces a file that is there, also from another disk), `delete_dir(path) !` (an empty one), `make_dir(path) !` and `list_dir(path) ![]str` (sorted names).
 
 `import "std/http"`: `Request` gained `headers map[str]str` with lower-case names, and `http_json(conn, status, body)` sends a JSON body.
 
@@ -689,6 +724,7 @@ Indexing: `xs[i]`, `s[i]` (a byte). Assigning: `xs[i] = v`, `p.field = v`, `xs[i
 ```
 if cond { } else if other { } else { }
 while cond { }
+while x := maybe { }                until the optional is none: while line := read_line() { }
 for i in 0..n { }          // i from 0 to n-1
 for x in list { }          // each element; for a str, each byte
 for i, x in list { }       // index and element
@@ -771,8 +807,8 @@ var cur ?Node = none
 ```
 print(x) println(x)                 any value; structs, enums, lists and maps print in literal form
 len(x)                              str, list or map
-append(xs, v) []T                   always write: xs = append(xs, v)
-remove(xs, i) []T                   removes the item at index i: xs = remove(xs, i)
+append(xs, v)                       adds v at the end, in place; xs = append(xs, v) works too
+remove(xs, i)                       removes the item at index i, in place
 make([]T, n) []T                    n items set to 0 / false / none; for str, list or struct items only n = 0
 str(x) str                          text form of any value ([]byte becomes its text)
 int(x) int   byte(x) byte   float(x) float      conversions
@@ -789,7 +825,10 @@ find(s str, sub str) int            index or -1
 find_from(s str, sub str, start int) int
 starts_with(s str, p str) bool      ends_with(s str, p str) bool
 split(s str, sep str) []str         join(xs []str, sep str) str
+lines(s str) []str                  the lines of a text without \n or \r\n; a final line ending adds no empty line
 trim(s str) str   lower(s str) str   upper(s str) str
+is_digits(s str) bool               one or more characters, all of them digits
+is_digit(c byte) bool   is_letter(c byte) bool (ASCII)   is_space(c byte) bool
 replace(s str, old str, new str) str
 min(a, b)   max(a, b)   abs(a)          two ints or two floats (min and max: also two texts)
 min_of(xs) max_of(xs)               smallest and largest element of a list of ints, floats or texts; the list must not be empty
@@ -798,7 +837,7 @@ sort(xs, (a, b) => a.n < b.n)       stable, in place     sort_by(xs, x => x.n)  
 reverse(xs)   swap(xs, i, j)        in place
 bisect(sorted, v) int               in a sorted list, the first position whose element is not smaller than v
 exit(code int)   flush()
-spawn(f, value) int   wait(t)   send(c, value)   recv(c) !T   close(c)   cpus() int     threads, see above
+spawn(f, value) int   wait(t)   send(c, value)   recv(c) !T   recv(c, ms) !T   select(a, b, ms) int   close(c)   cpus() int     threads, see above
 ```
 
 Building long text: collect into `buf := make([]byte, 0)` with `push`, finish with `str(buf)`.
@@ -810,6 +849,10 @@ Building long text: collect into `buf := make([]byte, 0)` with `push`, finish wi
 ```
 read_file(path str) !str      write_file(path str, data str) !
 file_exists(path str) bool    delete_file(path str) !
+is_dir(path str) bool         false for a link to a directory     delete_dir(path str) !   an empty one
+full_path(path str) !str      with links and `..` resolved
+chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
+last_error() str              why the call that just failed did, in the system's words: "Permission denied (os error 13)"
 print_err(text str)           to standard error, as it is, without a line break
 ```
 
@@ -849,6 +892,7 @@ db_delete(db Db, key str) !bool        false when absent
 db_scan(db Db, from str, to str, limit int) []DbItem     from <= key < to in byte order; to "" is no end; limit 0 is all
 db_prefix(db Db, prefix str, limit int) []DbItem        struct DbItem { key str, value str }
 db_begin(db Db)    db_commit(db Db) !    db_rollback(db Db)     group changes; they nest, the outer commit writes
+db_transaction(db, () => { ... return x }) !T     the same as one call: rolls back when a step fails
 
 db_fields(pairs []str) map[str]str                  db_fields(["title", t, "user", u])
 db_insert(db Db, table str, row T) !int   row: map[str]str or a struct; returns the new id (1, 2, 3...) and sets row["id"]
@@ -881,14 +925,14 @@ http_json(conn, 200, db_json(latest))
 
 ```
 struct Response { status int, body str, type str, headers map[str]str }    the same struct as the client's; type defaults to "text/plain"
-http_serve(port int, handler fn(Request) Response) !
-http_serve(port int, handler fn(Request, T) Response, state T) !
+http_serve(port int, handler fn(Request) !Response) !
+http_serve(port int, handler fn(Request, T) !Response, state T) !
 ```
 
 `http_serve` never returns; it fails only when the port cannot be opened. It runs one worker thread per processor, answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument; channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
 
 ```
-fn handle(req Request) Response {
+fn handle(req Request) !Response {
 	if req.path == "/" { return Response{status: 200, type: "text/html", body: "<h1>hi</h1>"} }
 	return Response{status: 404, body: "not found"}
 }
@@ -897,6 +941,20 @@ fn main() ! {
 	http_serve(8080, handle)?
 }
 ```
+
+Port 0 asks the system for a free port, which is what a test wants. `http_port() !int` returns it once the server accepts connections, and forgets it, so each server is reported once; it waits 10 seconds at most and fails if no server was started on port 0 or none could open a port. The server runs on a thread of its own, and the test asks for its port before it starts the next server. It works the same with `web_serve`, with a state and with `ws_accept`:
+
+```
+fn serve() { http_serve(0, handle) catch e { println(e) } }
+
+test "hello" {
+	spawn(serve)
+	r := http_get("http://127.0.0.1:${http_port()?}/hello")?
+	assert r.status == 200
+}
+```
+
+With `LYCHEE_HOST` set, port 0 listens on that address only, like any port. A program that runs the server as a separate process has it write `http_port()` to a file for the test, from a thread started before `http_serve` (see `tests/http_serve.lych`).
 
 On Linux each worker has its own listening socket (SO_REUSEPORT) and serves all its connections from one epoll loop, so a handler that takes long (a `sleep`, a slow computation) delays the other connections of its worker. On Windows each worker serves one connection at a time, and a new worker starts when all are busy.
 
@@ -983,7 +1041,7 @@ Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee
 
 ## Tests
 
-`test "name" { ... }` blocks sit next to the code. `assert cond` fails the test; `?` is allowed inside. Outside tests, a failed `assert` stops the program.
+`test "name" { ... }` blocks sit next to the code. `assert cond` fails the test; `?` is allowed inside. Outside tests, a failed `assert` stops the program. A failed comparison shows both values; for `assert a && b` the message names the part that failed (with its values if it is a comparison), and two texts that print alike but differ are shown with escapes (`\r`, `\t`, `\xff`).
 
 ## Commands
 

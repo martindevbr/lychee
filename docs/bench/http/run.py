@@ -14,6 +14,9 @@ import subprocess
 import sys
 import time
 
+# Servers that a test starts listen on this machine only: on every interface, Windows asks
+# its user for permission for each new program.
+os.environ["LYCHEE_HOST"] = "127.0.0.1"
 kernel32 = ctypes.windll.kernel32
 
 

@@ -27,7 +27,7 @@ lychee test --target linux tests/core.lych tests/types.lych
 lychee check --target linux prog.lych
 ```
 
-`--target` goes right after the command, before the file. `--target=linux` is accepted too. Without it the target is the system the compiler runs on, so on Linux every command works as the README describes, with `lychee` in place of `lychee.exe`.
+`--target` goes right after the command, before the file. `--target=linux` is accepted too. Without it the target is the system the compiler runs on, so on Linux every command works as [INSTALL.md](INSTALL.md#commands) describes, with `lychee` in place of `lychee.exe`.
 
 Building for the other system always works: the compiler writes either file format on either host.
 

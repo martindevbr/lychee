@@ -1,0 +1,24 @@
+name: Constant time
+
+# Signatures and key exchanges must take the same steps for every key: tests/tools/ct_trace.py
+# runs them one instruction at a time. It takes several minutes and only changes to std/crypto,
+# std/hash or the code generator can alter the result, so it runs once a week and by hand
+# (Actions, Constant time, Run workflow), not at every push.
+on:
+  schedule:
+    - cron: "17 5 * * 1"
+  workflow_dispatch:
+
+jobs:
+  trace:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the compiler
+        run: cargo build --release
+      - name: Compare the steps for several keys
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y python3-capstone
+          /usr/bin/python3 tests/tools/ct_trace.py

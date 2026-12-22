@@ -157,6 +157,12 @@ fn __os_unix_time() int {
 	return __ld(ts)
 }
 
+fn __os_unix_ms() int {
+	ts := __scratch()
+	__syscall(228, 0, ts, 0, 0, 0, 0)
+	return __ld(ts) * 1000 + __ld(ts + 8) / 1000000
+}
+
 fn __os_sleep(ms int) {
 	if ms <= 0 { return }
 	ts := __scratch()
@@ -188,17 +194,69 @@ fn __is_dir(fd int) bool {
 	return __ld(st + 24) & 61440 == 16384
 }
 
+// The number of the last system call that failed in this thread, for __os_error.
+global __oserr int
+
+// The result of a system call: -1 when it failed, with the reason kept.
+fn __ok(r int) int {
+	if r >= 0 { return r }
+	__oserr = 0 - r
+	return -1
+}
+
+fn __os_name() str {
+	return "linux"
+}
+
+// The system's words for the last thing that failed in this thread, with its number.
+fn __os_error() str {
+	names := "1 Operation not permitted;2 No such file or directory;4 Interrupted system call;5 Input/output error;7 Argument list too long;8 Exec format error;9 Bad file descriptor;11 Resource temporarily unavailable;12 Cannot allocate memory;13 Permission denied;16 Device or resource busy;17 File exists;18 Invalid cross-device link;20 Not a directory;21 Is a directory;22 Invalid argument;23 Too many open files in system;24 Too many open files;26 Text file busy;27 File too large;28 No space left on device;30 Read-only file system;32 Broken pipe;36 File name too long;39 Directory not empty;40 Too many levels of symbolic links;122 Disk quota exceeded"
+	for e in split(names, ";") {
+		at := find(e, " ")
+		if e[..at] == str(__oserr) { return "${e[at + 1..]} (os error ${__oserr})" }
+	}
+	return "Unknown error ${__oserr} (os error ${__oserr})"
+}
+
+// True for a directory itself; false for a link to one (lstat).
+fn __os_is_dir(path str) bool {
+	st := __scratch()
+	if __ok(__syscall(6, __buf(__addr(path)), st, 0, 0, 0, 0)) != 0 { return false }
+	return __ld(st + 24) & 61440 == 16384
+}
+
+fn __os_rmdir(path str) bool {
+	return __ok(__syscall(84, __buf(__addr(path)), 0, 0, 0, 0, 0)) == 0
+}
+
+fn __os_chmod(path str, mode int) bool {
+	return __ok(__syscall(90, __buf(__addr(path)), mode, 0, 0, 0, 0)) == 0
+}
+
+// The full path with links and `..` resolved, or "".
+fn __os_full(path str) str {
+	// O_PATH | O_CLOEXEC; the system then tells the name of what the descriptor stands for.
+	fd := __ok(__syscall(2, __buf(__addr(path)), 2621440, 0, 0, 0, 0))
+	if fd < 0 { return "" }
+	link := "/proc/self/fd/${fd}"
+	buf := make([]byte, 4096)
+	n := __ok(__syscall(89, __buf(__addr(link)), __buf(__addr(buf)), 4095, 0, 0, 0))
+	__os_close(fd)
+	if n <= 0 { return "" }
+	return str(buf)[..n]
+}
+
 // Opens a file and returns its descriptor, or -1. Mode 0 reads, 1 creates or truncates
 // for writing, 2 writes at the end and creates the file when missing.
 fn __os_open(path str, mode int) int {
 	flags := 0
 	if mode == 1 { flags = 577 }
 	if mode == 2 { flags = 1089 }
-	fd := __syscall(2, __buf(__addr(path)), flags, 420, 0, 0, 0)
+	fd := __ok(__syscall(2, __buf(__addr(path)), flags, 420, 0, 0, 0))
 	if fd < 0 { return -1 }
 	if mode == 0 && __is_dir(fd) {
 		__os_close(fd)
-		return -1
+		return __ok(-21)
 	}
 	// O_APPEND already writes at the end; the seek keeps the position visible too.
 	if mode == 2 { __syscall(8, fd, 0, 2, 0, 0, 0) }
@@ -251,17 +309,17 @@ fn __os_exists(path str) bool {
 }
 
 fn __os_delete(path str) bool {
-	return __syscall(87, __buf(__addr(path)), 0, 0, 0, 0, 0) == 0
+	return __ok(__syscall(87, __buf(__addr(path)), 0, 0, 0, 0, 0)) == 0
 }
 
 fn __os_mkdir(path str) bool {
-	return __syscall(83, __buf(__addr(path)), 493, 0, 0, 0, 0) == 0
+	return __ok(__syscall(83, __buf(__addr(path)), 493, 0, 0, 0, 0)) == 0
 }
 
 // Names of the entries of a directory in system order, or none when it cannot be listed.
 fn __os_dir(path str) ?[]str {
 	// O_RDONLY | O_DIRECTORY
-	fd := __syscall(2, __buf(__addr(path)), 65536, 0, 0, 0, 0)
+	fd := __ok(__syscall(2, __buf(__addr(path)), 65536, 0, 0, 0, 0))
 	if fd < 0 { return none }
 	out := make([]str, 0)
 	buf := make([]byte, 8192)
@@ -301,6 +359,15 @@ fn __os_socket() int {
 // Binds to a 16-byte IPv4 address.
 fn __os_bind(s int, addr []byte) bool {
 	return __syscall(49, s, __buf(__addr(addr)), 16, 0, 0, 0) == 0
+}
+
+// The port a socket is bound to, 0 when the system does not say.
+fn __os_sock_port(s int) int {
+	addr := make([]byte, 16)
+	n := make([]int, 1)
+	n[0] = 16
+	if __syscall(51, s, __buf(__addr(addr)), __buf(__addr(n)), 0, 0, 0) != 0 { return 0 }
+	return int(addr[2]) * 256 + int(addr[3])
 }
 
 fn __os_listen(s int) bool {
@@ -668,15 +735,57 @@ fn __read_into(fd int, buf []byte, room int) int {
 	return k
 }
 
-// The arguments of /bin/sh -c cmd, as the array that execve takes. The strings must stay alive.
-fn __sh_argv(cmd str) []int {
-	return [__buf(__addr("sh")), __buf(__addr("-c")), __buf(__addr(cmd)), 0]
+// The shell with a command line.
+fn __os_shell(cmd str) []str {
+	return ["/bin/sh", "-c", cmd]
 }
 
-// The exit code from a wait status; a signal gives 128 plus its number, as in the shell.
+// The exit code of a command as `run` gives it: a signal is 128 plus its number, as in the
+// shell.
+fn __os_shell_code(code int) int {
+	if code < 0 { return 128 - code }
+	return code
+}
+
+// Texts as the array of addresses that execve takes. The texts must stay alive.
+fn __addresses(xs []str) []int {
+	out := make([]int, 0)
+	for x in xs { append(out, __buf(__addr(x))) }
+	append(out, 0)
+	return out
+}
+
+// The environment of this program with the variables of env ("NAME=value") added or replaced.
+fn __env_list(env []str) []int {
+	out := __addresses(env)
+	remove(out, len(out) - 1)
+	p := __sp0 + 16 + __ld(__sp0) * 8
+	while __ld(p) != 0 {
+		v := __cstr(__ld(p))
+		name := v[..find(v, "=") + 1]
+		replaced := false
+		for e in env {
+			if name != "" && starts_with(e, name) { replaced = true }
+		}
+		if !replaced { append(out, __ld(p)) }
+		p += 8
+	}
+	append(out, 0)
+	return out
+}
+
+// The files that a program's name may stand for: itself, or one in each directory of PATH.
+fn __candidates(name str) []str {
+	if contains(name, "/") { return [name] }
+	out := make([]str, 0)
+	for d in split(__os_env("PATH") or "/usr/local/bin:/usr/bin:/bin", ":") { append(out, "${d}/${name}") }
+	return out
+}
+
+// The result of a wait status: the exit code, or minus the number of the signal.
 fn __exit_status(st int) int {
 	if st & 127 == 0 { return (st >> 8) & 255 }
-	return 128 + (st & 127)
+	return 0 - (st & 127)
 }
 
 fn __wait_pid(pid int) int {
@@ -685,80 +794,164 @@ fn __wait_pid(pid int) int {
 	return __exit_status(st[0] & 0xFFFFFFFF)
 }
 
-// Runs cmd through the shell with input on its standard input, collecting its two outputs.
-// Returns the exit code, or -1 when the program cannot be started.
-fn __os_run(cmd str, input str, out []byte, err []byte) int {
-	pin := __pipe()
-	pout := __pipe()
-	perr := __pipe()
-	if len(pin) == 0 || len(pout) == 0 || len(perr) == 0 { return -1 }
-	argv := __sh_argv(cmd)
-	envp := __sp0 + 16 + __ld(__sp0) * 8
-	shell := "/bin/sh"
-	pid := __syscall(57, 0, 0, 0, 0, 0, 0)
-	if pid == 0 {
-		__syscall(33, pin[0], 0, 0, 0, 0, 0)
-		__syscall(33, pout[1], 1, 0, 0, 0, 0)
-		__syscall(33, perr[1], 2, 0, 0, 0, 0)
-		__syscall(59, __buf(__addr(shell)), __buf(__addr(argv)), envp, 0, 0, 0)
-		__syscall(60, 127, 0, 0, 0, 0, 0)
+// Runs a program and waits for it. With `shared` it uses the standard input and outputs of
+// this one; otherwise input is its standard input and its two outputs are collected. ms is a
+// time limit, 0 for none. With `keep`, each output keeps that many bytes (see __cut). st gets
+// the bytes left out of each output, and 1 when the program cannot be started or 2 when it
+// was stopped at the limit. Returns the exit code, or minus the signal that ended it.
+fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, keep int, shared bool, st []int) int {
+	pin := [-1, -1]
+	pout := [-1, -1]
+	perr := [-1, -1]
+	if !shared {
+		pin = __pipe()
+		pout = __pipe()
+		perr = __pipe()
 	}
-	__os_close(pin[0])
-	__os_close(pout[1])
-	__os_close(perr[1])
-	if pid < 0 {
-		__os_close(pin[1])
-		__os_close(pout[0])
-		__os_close(perr[0])
+	// The child writes here why it cannot run the program; running it closes the pipe.
+	fault := __pipe()
+	if len(pin) == 0 || len(pout) == 0 || len(perr) == 0 || len(fault) == 0 {
+		st[2] = 1
 		return -1
 	}
-	// A program that stops reading its input must not end this one with SIGPIPE.
-	act := make([]int, 4)
-	old := make([]int, 4)
-	act[0] = 1
-	__syscall(13, 13, __buf(__addr(act)), __buf(__addr(old)), 8, 0, 0)
-	win := pin[1]
-	__syscall(72, win, 4, 2049, 0, 0, 0)
-	done := 0
-	if len(input) == 0 {
-		__os_close(win)
-		win = -1
+	args := __addresses(argv)
+	files := __candidates(argv[0])
+	paths := __addresses(files)
+	envp := __env_list(env)
+	// Its own process group, to stop what it started as well at the limit.
+	group := ms > 0 && !shared
+	pid := __syscall(57, 0, 0, 0, 0, 0, 0)
+	if pid == 0 {
+		if group { __syscall(109, 0, 0, 0, 0, 0, 0) }
+		if !shared {
+			__syscall(33, pin[0], 0, 0, 0, 0, 0)
+			__syscall(33, pout[1], 1, 0, 0, 0, 0)
+			__syscall(33, perr[1], 2, 0, 0, 0, 0)
+		}
+		why := 2
+		for k in 0..len(files) {
+			r := 0 - __syscall(59, paths[k], __buf(__addr(args)), __buf(__addr(envp)), 0, 0, 0)
+			if r != 2 && r != 20 { why = r }
+		}
+		__st(__scratch(), why)
+		__syscall(1, fault[1], __scratch(), 8, 0, 0, 0)
+		__syscall(60, 127, 0, 0, 0, 0, 0)
 	}
-	rout := pout[0]
-	rerr := perr[0]
-	fds := make([]int, 3)
-	pfd := __buf(__addr(fds))
-	while rout >= 0 || rerr >= 0 {
-		// struct pollfd: descriptor, then the events (POLLIN 1, POLLOUT 4) in the upper half.
-		fds[0] = (rout & 0xFFFFFFFF) | (1 << 32)
-		fds[1] = (rerr & 0xFFFFFFFF) | (1 << 32)
-		fds[2] = (win & 0xFFFFFFFF) | (4 << 32)
-		k := __syscall(7, pfd, 3, -1, 0, 0, 0)
-		if k == -4 { continue }
-		if k < 0 { break }
-		if rout >= 0 && (fds[0] >> 48) & 0xFFFF != 0 {
-			if __read_into(rout, out, 65536) <= 0 {
-				__os_close(rout)
-				rout = -1
+	__os_close(fault[1])
+	if !shared {
+		__os_close(pin[0])
+		__os_close(pout[1])
+		__os_close(perr[1])
+	}
+	failed := pid < 0
+	if failed {
+		__ok(pid)
+	} else if __os_read(fault[0], __scratch(), 8) == 8 {
+		__oserr = __ld(__scratch())
+		failed = true
+		__wait_pid(pid)
+	}
+	__os_close(fault[0])
+	if failed {
+		if !shared {
+			__os_close(pin[1])
+			__os_close(pout[0])
+			__os_close(perr[0])
+		}
+		st[2] = 1
+		return -1
+	}
+	end := __os_ticks() + ms
+	status := make([]int, 1)
+	ended := false
+	if shared {
+		while ms > 0 && !ended && st[2] == 0 {
+			// WNOHANG
+			ended = __syscall(61, pid, __buf(__addr(status)), 1, 0, 0, 0) == pid
+			if !ended {
+				if __os_ticks() > end { st[2] = 2 } else { __os_sleep(5) }
 			}
 		}
-		if rerr >= 0 && (fds[1] >> 48) & 0xFFFF != 0 {
-			if __read_into(rerr, err, 65536) <= 0 {
-				__os_close(rerr)
-				rerr = -1
+	} else {
+		// A program that stops reading its input must not end this one with SIGPIPE.
+		act := make([]int, 4)
+		old := make([]int, 4)
+		act[0] = 1
+		__syscall(13, 13, __buf(__addr(act)), __buf(__addr(old)), 8, 0, 0)
+		win := pin[1]
+		__syscall(72, win, 4, 2049, 0, 0, 0)
+		done := 0
+		if len(input) == 0 {
+			__os_close(win)
+			win = -1
+		}
+		rout := pout[0]
+		rerr := perr[0]
+		fds := make([]int, 3)
+		pfd := __buf(__addr(fds))
+		while rout >= 0 || rerr >= 0 {
+			// struct pollfd: descriptor, then the events (POLLIN 1, POLLOUT 4) in the upper half.
+			fds[0] = (rout & 0xFFFFFFFF) | (1 << 32)
+			fds[1] = (rerr & 0xFFFFFFFF) | (1 << 32)
+			fds[2] = (win & 0xFFFFFFFF) | (4 << 32)
+			k := __syscall(7, pfd, 3, 50, 0, 0, 0)
+			if ms > 0 && __os_ticks() > end {
+				st[2] = 2
+				break
+			}
+			if k == -4 { continue }
+			if k < 0 { break }
+			if k == 0 {
+				// Something that the program started may keep the pipes open after its end.
+				if ended { break }
+				ended = __syscall(61, pid, __buf(__addr(status)), 1, 0, 0, 0) == pid
+				continue
+			}
+			if rout >= 0 && (fds[0] >> 48) & 0xFFFF != 0 {
+				if __read_into(rout, out, 65536) <= 0 {
+					__os_close(rout)
+					rout = -1
+				}
+			}
+			if rerr >= 0 && (fds[1] >> 48) & 0xFFFF != 0 {
+				if __read_into(rerr, err, 65536) <= 0 {
+					__os_close(rerr)
+					rerr = -1
+				}
+			}
+			if keep > 0 {
+				st[0] += __cut(out, keep, keep + 1048576)
+				st[1] += __cut(err, keep, keep + 1048576)
+			}
+			if win >= 0 && (fds[2] >> 48) & 0xFFFF != 0 {
+				w := __syscall(1, win, __buf(__addr(input)) + done, min(len(input) - done, 65536), 0, 0, 0)
+				if w > 0 { done += w }
+				if (w < 0 && w != -11) || done >= len(input) {
+					__os_close(win)
+					win = -1
+				}
 			}
 		}
-		if win >= 0 && (fds[2] >> 48) & 0xFFFF != 0 {
-			w := __syscall(1, win, __buf(__addr(input)) + done, min(len(input) - done, 65536), 0, 0, 0)
-			if w > 0 { done += w }
-			if (w < 0 && w != -11) || done >= len(input) {
-				__os_close(win)
-				win = -1
+		if win >= 0 { __os_close(win) }
+		if rout >= 0 { __os_close(rout) }
+		if rerr >= 0 { __os_close(rerr) }
+		__syscall(13, 13, __buf(__addr(old)), 0, 8, 0, 0)
+		if keep > 0 {
+			st[0] += __cut(out, keep, keep)
+			st[1] += __cut(err, keep, keep)
+		}
+		while ms > 0 && !ended && st[2] == 0 {
+			ended = __syscall(61, pid, __buf(__addr(status)), 1, 0, 0, 0) == pid
+			if !ended {
+				if __os_ticks() > end { st[2] = 2 } else { __os_sleep(5) }
 			}
 		}
 	}
-	if win >= 0 { __os_close(win) }
-	__syscall(13, 13, __buf(__addr(old)), 0, 8, 0, 0)
+	if ended { return __exit_status(status[0] & 0xFFFFFFFF) }
+	if st[2] == 2 {
+		if group { __syscall(62, 0 - pid, 9, 0, 0, 0, 0) }
+		__syscall(62, pid, 9, 0, 0, 0, 0)
+	}
 	return __wait_pid(pid)
 }
 
@@ -782,14 +975,14 @@ fn __kid(old int, new int) {
 // process group. Returns its id for __os_wait and __os_kill, or -1. It gets SIGKILL when
 // this program ends (PR_SET_PDEATHSIG).
 fn __os_spawn(cmd str) int {
-	argv := __sh_argv(cmd)
+	words := __os_shell(cmd)
+	argv := __addresses(words)
 	envp := __sp0 + 16 + __ld(__sp0) * 8
-	shell := "/bin/sh"
 	pid := __syscall(57, 0, 0, 0, 0, 0, 0)
 	if pid == 0 {
 		__syscall(109, 0, 0, 0, 0, 0, 0)
 		__syscall(157, 1, 9, 0, 0, 0, 0)
-		__syscall(59, __buf(__addr(shell)), __buf(__addr(argv)), envp, 0, 0, 0)
+		__syscall(59, argv[0], __buf(__addr(argv)), envp, 0, 0, 0)
 		__syscall(60, 127, 0, 0, 0, 0, 0)
 	}
 	if pid < 0 { return -1 }
@@ -801,7 +994,7 @@ fn __os_spawn(cmd str) int {
 // Waits for a started program to end and returns its exit code.
 fn __os_wait(p int) int {
 	__kid(p, 0)
-	return __wait_pid(p)
+	return __os_shell_code(__wait_pid(p))
 }
 
 // Ends a started program and whatever it started (its process group).
@@ -948,6 +1141,21 @@ fn __os_cond_wait(cv int, lock int) {
 	seq := __ld(cv) & 4294967295
 	__os_unlock(lock)
 	__syscall(202, cv, 128, seq, 0, 0, 0)
+	c := __xchg(lock, 2)
+	while c != 0 {
+		__syscall(202, lock, 128, 2, 0, 0, 0)
+		c = __xchg(lock, 2)
+	}
+}
+
+// The same, for ms at most.
+fn __os_cond_wait_ms(cv int, lock int, ms int) {
+	seq := __ld(cv) & 4294967295
+	tv := __scratch()
+	__st(tv, ms / 1000)
+	__st(tv + 8, ms % 1000 * 1000000)
+	__os_unlock(lock)
+	__syscall(202, cv, 128, seq, tv, 0, 0)
 	c := __xchg(lock, 2)
 	while c != 0 {
 		__syscall(202, lock, 128, 2, 0, 0, 0)
@@ -1124,7 +1332,7 @@ fn __os_rename(from str, to str) int {
 	if r == 0 { return 0 }
 	// EXDEV
 	if r == -18 { return -2 }
-	return -1
+	return __ok(r)
 }
 
 // A directory that only this user can open (mode 700).
@@ -1164,4 +1372,17 @@ fn __os_room(n int) int {
 // Connections of a server unless http_max_conns says otherwise.
 fn __os_conns() int {
 	return 10000
+}
+
+// Waits until the names in the directory of a path are on the disk.
+fn __os_sync_dir(path str) {
+	at := len(path)
+	while at > 0 && path[at - 1] != '/' { at -= 1 }
+	dir := "."
+	if at > 0 { dir = path[..at] }
+	// O_RDONLY | O_DIRECTORY | O_CLOEXEC
+	fd := __syscall(2, __buf(__addr(dir)), 589824, 0, 0, 0, 0)
+	if fd < 0 { return }
+	__os_sync(fd)
+	__os_close(fd)
 }

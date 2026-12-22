@@ -42,6 +42,8 @@ import sys
 import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+# Servers of the programs run here listen on this machine only: the firewall never asks.
+os.environ.setdefault("LYCHEE_HOST", "127.0.0.1")
 EXE = ".exe" if os.name == "nt" else ""
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
 LYC = os.path.join(ROOT, "target", "lyc-ir" + EXE)
