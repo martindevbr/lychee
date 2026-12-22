@@ -331,6 +331,15 @@ def run(cmd, data=b"", secs=30, **kw):
         return -1, e.stdout or b"", b"timed out"
 
 
+def no_x25519():
+    """True where the TLS of the system does not offer X25519, as on Windows Server: the server
+    refuses such a client (docs/LIMITS.md), and the checks with it only see to that."""
+    if not NT:
+        return False
+    curves = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-TlsEccCurve"], capture_output=True, text=True).stdout
+    return bool(curves.strip()) and "25519" not in curves
+
+
 def curl():
     exe = shutil.which("curl")
     if not exe:
@@ -339,6 +348,10 @@ def curl():
     base = [exe, "-sS", "--max-time", "30", "--cacert", path("cert.pem")] + (["--ssl-no-revoke"] if NT else [])
     url = "https://localhost:%d" % PORT
     to = ["--resolve", "localhost:%d:127.0.0.1" % PORT]
+    if no_x25519() and b"schannel" in run([exe, "-V"])[1].lower():
+        rc, out, err = run(base + to + [url + "/hello"])
+        check("curl with the TLS of a Windows without X25519 is refused", rc == 35 and out == b"", (rc, out, err))
+        return
     rc, out, err = run(base + to + [url + "/hello", url + "/hello", "-w", "%{num_connects}"])
     check("curl, twice on one connection", rc == 0 and out == b"hello true1hello true0", (rc, out, err))
     body = os.urandom(3000000)
@@ -410,7 +423,10 @@ def lychee_client():
     if NT:
         # SChannel trusts only the store of the system, which this test leaves alone.
         rc, out, err = run([client, url + "/hello", "1"], env=env)
-        check("Lychee client: SChannel gets as far as the certificate", b"not from a trusted authority" in out + err, (rc, out, err))
+        if no_x25519():
+            check("Lychee client with a Windows without X25519 is refused", b"invalid message" in out + err, (rc, out, err))
+        else:
+            check("Lychee client: SChannel gets as far as the certificate", b"not from a trusted authority" in out + err, (rc, out, err))
         return
     rc, out, err = run([client, url + "/hello", "20"], env=env)
     check("Lychee client", rc == 0 and b"20 requests" in out, (rc, out, err))
