@@ -238,11 +238,15 @@ fn wx_new(g WmGen, me int, f IrFunc) WmEmit {
 			if er >= 0 { e.defs[er] += 1 }
 			for v in wx_outs(g, i) { e.defs[v] += 1 }
 			key := -1
-			if i.op == IR_TRAP { key = i.x << 32 | i.y }
-			if i.op == IR_BIN && ir_unchecked(i.sub) >= 0 { key = g.ovf_msg << 32 | i.x }
+			trap := WxTrap{msg: i.x, place: i.y}
+			if i.op == IR_TRAP { key = wx_trap_key(trap.msg, trap.place) }
+			if i.op == IR_BIN && ir_unchecked(i.sub) >= 0 {
+				trap = WxTrap{msg: g.ovf_msg, place: i.x}
+				key = wx_trap_key(trap.msg, trap.place)
+			}
 			if key >= 0 && len(e.trap_list) < WX_FAR_TRAPS && !has(e.traps, key) {
 				e.traps[key] = len(e.trap_list)
-				append(e.trap_list, key)
+				append(e.trap_list, trap)
 			}
 		}
 	}
@@ -296,9 +300,9 @@ fn wm_function(g WmGen, me int, f IrFunc) {
 		wx_set(e, v, params[k], false)
 	}
 	wx_tree(e, 0, -1)
-	for key in e.trap_list {
+	for t in e.trap_list {
 		wx_close(e)
-		wx_call_trap(e, key >> 32, key & 0xFFFFFFFF)
+		wx_call_trap(e, t.msg, t.place)
 	}
 	if len(e.trap_list) == 0 { wx_op(e, 0x00) }
 	wx_op(e, 0x0B)
