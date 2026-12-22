@@ -13,15 +13,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_assign | 200 | Checks assignments and the forms that change a value in place |
 | check_call | 520 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check_cases | 720 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
-| check_expr | 440 | Checks expressions: names, literals, indexing, error handling |
+| check_expr | 450 | Checks expressions: names, literals, indexing, error handling |
 | check_generic | 550 | Checks function literals and calls of generic functions, variants and structs |
 | check_json | 460 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check_match | 210 | Checks `match` and `assert`, with the text that a failed assert shows |
-| check_names | 330 | Which definition a name means in a file, private names, and `did you mean` |
-| check_ops | 290 | Checks `make`, fields, struct literals and operators |
+| check_names | 370 | Which definition a name means in a file, private names, and `did you mean` |
+| check_ops | 300 | Checks `make`, fields, struct literals and operators |
 | check_record | 250 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check_scope | 330 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
-| check_state | 330 | What the checker works on: the program before checking, the state of the checker, and errors |
+| check_state | 350 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check_stmt | 400 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check_tests | 280 | Tests of the type checker written in Lychee |
 | check_tree | 320 | The parser's tree to the untyped tree that the checker reads |
@@ -29,7 +29,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_values | 400 | Typed nodes, and conversions between types |
 | crypto_code | 340 | Written by tools/gen_stubs.py; do not edit |
 | elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
-| fixes | 260 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
+| fixes | 270 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | fmt | 30 | Formats a Lychee file: lychee run compiler/fmt.lych file.lych Prints the canonical source, which also rewrites the accepted foreign forms (`let`, `->`, ... |
 | interp | 200 | Runs a program without machine code, by interpreting its optimized form |
 | interp_call | 330 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
@@ -46,8 +46,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ir_tests | 300 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 500 | Source text to tokens |
-| load | 520 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
-| load_names | 210 | The names each file sees: private names, clashes, `import as` |
+| load | 600 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load_dir | 170 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
+| load_names | 310 | The names each file sees: private names, clashes, `import as` |
 | lower | 150 | Typed tree to intermediate form |
 | lower_call | 320 | Lowers calls and intrinsics |
 | lower_emit | 270 | Writes blocks and instructions, and the reference counting of values |
@@ -56,13 +57,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower_keep | 160 | References that a function may borrow, because something else keeps them alive |
 | lower_state | 220 | What the lowering works on: constants, the state of a function, static objects |
 | lower_stmt | 420 | Lowers statements |
-| lsp | 380 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
-| lsp_check | 220 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
+| lsp | 390 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
+| lsp_check | 230 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
 | lsp_complete | 490 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
 | lsp_names | 490 | Part of lsp: what the name at a place of the source refers to, from the notes of the checker and, where it left none, from the tokens around the name |
 | lsp_refs | 170 | Part of lsp: where a symbol is defined and every place it is written, for "go to definition", "find references" and "rename" |
-| lsp_show | 380 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
-| lsp_tests | 100 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
+| lsp_show | 390 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
+| lsp_tests | 120 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
 | lyc | 560 | The Lychee compiler written in Lychee |
 | lyc_chip | 50 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
@@ -89,7 +90,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | parser_tokens | 280 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pe | 230 | Writes a Windows x86-64 executable (PE32+) directly, without a linker |
-| pkg | 590 | Packages: libraries kept in git repositories |
+| pkg | 600 | Packages: libraries kept in git repositories |
 | pkg_tests | 150 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | printer | 560 | Syntax tree back to canonical Lychee source |
@@ -110,8 +111,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_tests | 370 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 120 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
-| summary | 240 | `summary <file\|module>`: the public signatures of a file, a package, a standard module or the core library |
+| std_files | 130 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 520 | The typed, lowered program that check.lych produces for the code generator |
 | tast_walk | 130 | Walks over the typed tree |
@@ -135,7 +136,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `std/` | Lines | What it is |
 |---|---|---|
+| args | 280 | Command-line arguments as a struct or an enum, read by the usage text that --help prints |
 | chip | 60 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 |
+| compress | 150 | Compressed data: gzip, zlib and bare deflate, whole or in pieces |
+| compress_deflate | 420 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
+| compress_formats | 150 | Part of std/compress: gzip and zlib, what they put around deflate data, whole and in pieces |
+| compress_huffman | 100 | Part of std/compress: Huffman codes for the numbers that deflate has to write |
+| compress_inflate | 430 | Part of std/compress: unpacking deflate (RFC 1951) in pieces of any size |
+| compress_sums | 60 | Part of std/compress: the checksums at the end of gzip, zlib and zip data |
 | crypto | 120 | Cryptography |
 | crypto_aes | 260 | Part of std/crypto: the AES block cipher, in constant time without its instructions |
 | crypto_bignum | 250 | Part of std/crypto: big numbers and arithmetic modulo a number |
@@ -167,6 +175,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http_client | 590 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 510 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
+| http_gzip | 200 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
 | http_serve | 560 | Part of std/http: http_serve, its workers and the event loop |
 | http_tls | 170 | Part of std/http: https for http_serve, and the redirect to it |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
@@ -228,7 +237,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tls_windows | 280 | TLS for std/http_client on Windows, through SChannel |
 | url | 240 | URLs, percent-encoding and query strings |
 | web | 370 | Websites on top of std/http, safe by default |
-| web_answer | 280 | Part of std/web: answers, forms with files and static files |
+| web_answer | 290 | Part of std/web: answers, forms with files and static files |
 | web_session | 200 | Part of std/web: sessions, logins and cookies |
 | ws | 310 | WebSockets (RFC 6455): the server side on top of http_serve, and a small client for ws:// |
 | ws_receive | 420 | Part of std/ws: input, frames and their checks |
@@ -236,5 +245,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 | x509_pem | 90 | Part of std/x509: PEM files, certificates and private keys |
 | x509_verify | 170 | Part of std/x509: chains of certificates up to a root, and name constraints |
+| zip | 100 | Zip archives: reading, unpacking and writing them |
+| zip_read | 310 | Part of std/zip: reading an archive and unpacking it |
+| zip_write | 160 | Part of std/zip: writing an archive |
 
 <!-- end of map -->

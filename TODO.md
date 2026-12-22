@@ -1,6 +1,6 @@
 # TODO
 
-Everything Lychee still lacks to reach its goals, as of version 0.14. The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
+Everything Lychee still lacks to reach its goals, as of version 0.15. The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
 
 Each item says what is missing in plain words, how it works underneath, why it matters, and how it could be done. Sizes are rough: **S** is a few days of work, **M** one to two weeks, **L** a month or more.
 

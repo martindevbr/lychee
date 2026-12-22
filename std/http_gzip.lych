@@ -1,0 +1,199 @@
+// Part of std/http: answers packed with gzip, when that is safe and pays, and the client
+// that unpacks them.
+//
+// Whoever watches an encrypted connection sees how long an answer is. When an answer holds a
+// secret and also text that an attacker can choose, by a link with ?q=..., packing it makes the
+// answer shorter when the two agree, and the attacker learns the secret letter by letter (the
+// BREACH attack). So an answer is packed by itself only when no secret of a visitor can be in
+// it: it is a file, or the request came without a cookie and without a password and the answer
+// sets no cookie. For others the program knows better: Response.gzip.
+
+import "std/compress_formats"
+
+// Shorter bodies gain nothing: the headers and one packet are there anyway.
+const __GZ_LEAST = 1000
+// Longer ones would hold up the other connections of the worker while they are packed. Files
+// above this are streamed as they are.
+const __GZ_MOST = 4194304
+// Packed files that are kept, in bytes, for all workers together.
+const __GZ_KEEP = 33554432
+
+// Types whose data is text and not packed already.
+fn __http_packs(ctype str) bool {
+	t := lower(trim(split(ctype, ";")[0]))
+	if starts_with(t, "text/") { return t != "text/event-stream" }
+	if ends_with(t, "+json") || ends_with(t, "+xml") { return true }
+	return contains(["application/json", "application/javascript", "application/xml", "application/wasm", "application/manifest+json", "font/ttf", "font/otf", "image/bmp", "image/x-icon"], t)
+}
+
+// The answer as it goes out: packed, or with Vary when another client would get it packed, or
+// as it is. The handler's Response is not changed.
+fn __http_gzip(req Request, r Response) Response {
+	if r.upgrade != 0 || r.status == 204 || r.status == 206 || r.status == 304 { return r }
+	if len(r.file) == 0 && len(r.body) < __GZ_LEAST { return r }
+	ctype := r.type
+	if ctype == "" && len(r.file) > 0 { ctype = __http_type(r.file) }
+	if ctype == "" { ctype = "text/plain" }
+	if !__http_packs(ctype) { return r }
+	open := !has(req.headers, "cookie") && !has(req.headers, "authorization")
+	for k, v in r.headers {
+		lk := lower(k)
+		if lk == "content-encoding" || (lk == "cache-control" && contains(lower(v), "no-transform")) { return r }
+		if lk == "set-cookie" { open = false }
+	}
+	if len(r.file) == 0 && !open && !r.gzip { return r }
+	out := Response{status: r.status, body: r.body, type: ctype, file: r.file, headers: make(map[str]str)}
+	etag := ""
+	vary := ""
+	for k, v in r.headers {
+		lk := lower(k)
+		if lk == "vary" {
+			vary = "${v}, "
+			continue
+		}
+		if lk == "etag" { etag = k }
+		out.headers[k] = v
+	}
+	// Caches must not give the packed form to a client that cannot read it.
+	out.headers["Vary"] = "${vary}Accept-Encoding"
+	if !__http_takes_gzip(req.headers["accept-encoding"] or "") { return out }
+	packed := ""
+	if len(r.file) > 0 {
+		// A range counts the bytes of the file as it is.
+		if has(req.headers, "range") { return out }
+		packed = __gz_file(r.file)
+	} else {
+		if len(r.body) > __GZ_MOST { return out }
+		packed = __def_all(2, r.body, 3)
+		if len(packed) > len(r.body) * 9 / 10 { packed = "" }
+	}
+	if packed == "" { return out }
+	out.file = ""
+	out.body = packed
+	out.headers["Content-Encoding"] = "gzip"
+	if etag != "" { out.headers[etag] = __http_packed_tag(out.headers[etag]) }
+	return out
+}
+
+// The ETag of the packed form: other bytes, so another tag.
+fn __http_packed_tag(etag str) str {
+	if !ends_with(etag, "\"") { return etag }
+	return "${etag[..len(etag) - 1]}-gzip\""
+}
+
+// Whether an Accept-Encoding header allows gzip: named, or by *, and not with q=0.
+fn __http_takes_gzip(v str) bool {
+	if v == "" { return false }
+	star := false
+	for part in split(lower(v), ",") {
+		words := split(part, ";")
+		name := trim(words[0])
+		if name != "gzip" && name != "x-gzip" && name != "*" { continue }
+		yes := true
+		for w in words[1..] {
+			p := trim(w)
+			if starts_with(p, "q=") { yes = (parse_float(trim(p[2..])) or 0.0) > 0.0 }
+		}
+		if name != "*" { return yes }
+		star = yes
+	}
+	return star
+}
+
+// ---- files ----
+// Packed files are kept for all workers in shared memory: a list in the process block (+2136
+// lock, +2144 first, +2152 bytes kept). An entry: +0 next, +8 length of the path, +16 of the
+// packed bytes, +24 and +32 the size and the time of the file, then path and packed bytes. A
+// file that does not get smaller has an entry with no bytes.
+
+// The packed form of a file, or "" when it is not worth it.
+fn __gz_file(path str) str {
+	h := __os_open(path, 0)
+	if h == -1 { return "" }
+	size := __os_size(h)
+	time := __os_mtime(h)
+	if size < __GZ_LEAST || size > __GZ_MOST {
+		__os_close(h)
+		return ""
+	}
+	if kept := __gz_kept(path, size, time) {
+		__os_close(h)
+		return kept
+	}
+	buf := make([]byte, size)
+	got := __os_pread(h, __buf(__addr(buf)), size, 0)
+	__os_close(h)
+	if got != size { return "" }
+	packed := __def_all(2, __as_str(buf), 6)
+	if len(packed) > size * 9 / 10 { packed = "" }
+	__gz_keep(path, size, time, packed)
+	return packed
+}
+
+fn __gz_kept(path str, size int, time int) ?str {
+	b := __proc_block()
+	__os_lock(b + 2136)
+	e := __ld(b + 2144)
+	n := len(path)
+	while e != 0 {
+		if __ld(e + 8) == n && __ld(e + 24) == size && __ld(e + 32) == time && __memeq(e + 40, __buf(__addr(path)), n) {
+			out := __str_at(e + 40 + n, __ld(e + 16))
+			__os_unlock(b + 2136)
+			return out
+		}
+		e = __ld(e)
+	}
+	__os_unlock(b + 2136)
+	return none
+}
+
+fn __gz_keep(path str, size int, time int, packed str) {
+	n := len(path)
+	m := len(packed)
+	e := __salloc(40 + n + m)
+	__st(e + 8, n)
+	__st(e + 16, m)
+	__st(e + 24, size)
+	__st(e + 32, time)
+	__copy(e + 40, __buf(__addr(path)), n)
+	__copy(e + 40 + n, __buf(__addr(packed)), m)
+	b := __proc_block()
+	__os_lock(b + 2136)
+	// An older form of the same file goes; when there is too much, everything does.
+	full := __ld(b + 2152) + n + m + 40 > __GZ_KEEP
+	at := b + 2144
+	while __ld(at) != 0 {
+		x := __ld(at)
+		if full || (__ld(x + 8) == n && __memeq(x + 40, __buf(__addr(path)), n)) {
+			__st(at, __ld(x))
+			__st(b + 2152, __ld(b + 2152) - __ld(x + 8) - __ld(x + 16) - 40)
+			__sfree(x)
+		} else {
+			at = x
+		}
+	}
+	__st(e, __ld(b + 2144))
+	__st(b + 2144, e)
+	__st(b + 2152, __ld(b + 2152) + n + m + 40)
+	__os_unlock(b + 2136)
+}
+
+// ---- the client ----
+
+// Whether the client asks for packed answers and unpacks them by itself: not when the program
+// says what it wants, and not for a part of a file, which is a part of the packed bytes then.
+fn __hc_unpacks(headers map[str]str) bool {
+	return !has(headers, "accept-encoding") && !has(headers, "range")
+}
+
+// The answer as the server had it before it packed it, 100 MB at most.
+fn __hc_unpack(c HttpConn, r Response) ! {
+	how := lower(r.headers["content-encoding"] or "")
+	if (how != "gzip" && how != "x-gzip") || r.body == "" { return }
+	r.body = __inf_all(2, r.body, 0) catch e {
+		__hc_close(c)
+		fail "cannot unpack the answer: ${e}"
+	}
+	delete(r.headers, "content-encoding")
+	delete(r.headers, "content-length")
+}

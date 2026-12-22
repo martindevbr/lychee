@@ -1,0 +1,18 @@
+// The package `orders`, which uses the package `stock`.
+import "../stock"
+
+struct Order {
+	item str
+	n int
+}
+
+// Takes what is ordered from the shelf and gives the price in cents.
+fn place(shelf []stock.Item, o Order) !int {
+	i := stock.find_item(shelf, o.item)?
+	i.take(o.n)?
+	return i.price * o.n
+}
+
+fn money(cents int) str {
+	return "${cents / 100}.${cents / 10 % 10}${cents % 10}"
+}

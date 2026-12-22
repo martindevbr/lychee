@@ -22,6 +22,8 @@ import "std/crypto"
 import "std/x509"
 import "std/tls"
 import "std/fs"
+import "std/compress"
+import "std/zip"
 
 // ---- random numbers and changes ----
 
@@ -664,6 +666,50 @@ fn use_db(j DbJob) int {
 
 // ---- running ----
 
+// Packed data in one of three formats, changed, unpacked whole and in pieces: both give the same.
+fn t_compress(r Rnd) str {
+	text := pick(r, ["", "a", repeat("abc", 200), "the quick brown fox jumps over the lazy dog", str(bytes(repeat("\x00\x01\x02\xff", 30))), JSON_SEEDS, "${JSON_SEEDS}${repeat("-", 40000)}${JSON_SEEDS}"])
+	format := pick(r, ["gzip", "zlib", "deflate"])
+	p := packer(format)
+	data := pack(p, text)
+	data += pack_end(p)
+	if below(r, 3) > 0 { data = mutate(r, data, ["\x1f\x8b\x08\x00", "\x78\x9c", "\x00\x00\xff\xff", "\x05\xc0", "\x03\x00", "\xed\xff\xff"]) }
+	limit := pick(r, ["1000", "60000"])
+	whole := unpacker(format)
+	whole.max = parse_int(limit) or 0
+	one := unpack(whole, data) catch e { "error" }
+	if len(one) > whole.max { return "more came out than the limit" }
+	parts := unpacker(format)
+	parts.max = whole.max
+	two := ""
+	at := 0
+	while at < len(data) {
+		n := 1 + below(r, 40)
+		two += unpack(parts, data[at..min(at + n, len(data))]) catch e {
+			two = "error"
+			break
+		}
+		at += n
+	}
+	if one != two { return "in pieces of data something else comes out: ${len(one)} and ${len(two)} bytes" }
+	return ""
+}
+
+fn t_zip(r Rnd) str {
+	m := make(map[str]str)
+	for i in 0..below(r, 4) { m[pick(r, ["a", "b/c", "b/", "ü"])] = repeat("text ", below(r, 300)) }
+	data := zip_files(m) catch e { return "cannot write: ${e}" }
+	data = mutate(r, data, ["PK\x01\x02", "PK\x03\x04", "PK\x05\x06", "PK\x06\x06", "PK\x06\x07", "\xff\xff\xff\xff", "\x01\x00\x10\x00", "../"])
+	z := zip_from(data) catch e { return "" }
+	for e in z.entries {
+		if starts_with(e.name, "/") || contains("/${e.name}/", "/../") { return "a name that leaves the directory: ${e.name}" }
+		z.max = 5000
+		text := zip_read(z, e.name) catch x { continue }
+		if len(text) != e.size { return "not the size that the archive tells" }
+	}
+	return ""
+}
+
 struct Case {
 	target str
 	r Rnd
@@ -682,6 +728,8 @@ fn run_case(c Case) int {
 	if t == "url" { c.bad = t_url(r) }
 	if t == "csv" { c.bad = t_csv(r) }
 	if t == "encoding" { c.bad = t_encoding(r) }
+	if t == "compress" { c.bad = t_compress(r) }
+	if t == "zip" { c.bad = t_zip(r) }
 	if t == "numbers" { c.bad = t_numbers(r) }
 	if t == "template" { c.bad = t_template(r) }
 	if t == "regex" { c.bad = t_regex(r) }

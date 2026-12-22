@@ -130,6 +130,8 @@ fn fx_rename(f FxFile, d PxDiag, title str, new str) FxFix {
 	name := fx_between(d.msg, "'")
 	k := fx_name_after(f.toks, d.line, d.col, name)
 	if name == "" || k < 0 { return FxFix{} }
+	// After `stock.` the text of the fix, `stock.take`, has the part before the dot too.
+	if k > 0 && fx_is(f.toks[k - 1], ".") { new = new[find(new, ".") + 1..] }
 	return FxFix{title: "${title} `${new}`", edits: [FxEdit{line: f.toks[k].line, col: f.toks[k].col, size: len(name), text: new}]}
 }
 
@@ -139,6 +141,13 @@ fn fx_quick(f FxFile, d PxDiag) FxFix {
 	at := fx_index(toks, d.line, d.col)
 	fix := d.fix
 	if starts_with(fix, "did you mean `") && ends_with(fix, "`?") && len(fix) >= 16 { return fx_rename(f, d, "Change to", fix[14..len(fix) - 2]) }
+	// "write `stock.take`: ..." puts the package in front of a name.
+	name := fx_between(d.msg, "'")
+	if name != "" && starts_with(fix, "write `") && ends_with(fx_between(fix, "`"), ".${name}") {
+		k := fx_name_after(toks, d.line, d.col, name)
+		if k > 0 && fx_is(toks[k - 1], ".") { return FxFix{} }
+		return fx_rename(f, d, "Change to", fx_between(fix, "`"))
+	}
 	if d.code == "E014" && starts_with(d.msg, "unknown type") {
 		if !starts_with(fix, "use `") { return FxFix{} }
 		w := split(fix[5..], "`")[0]

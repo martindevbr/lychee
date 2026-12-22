@@ -1,0 +1,276 @@
+// Command-line arguments as a struct or an enum, read by the usage text that --help prints.
+// import "std/args"
+//
+//	struct Options { files []str  out ?str  verbose bool }
+//	o := args_as[Options]("wc FILES... [--out FILE] [-v|--verbose]")
+//
+//	enum Command { Add(str) List Done(int) }
+//	match args_as[Command]("todo add TEXT | todo list | todo done N") { ... }
+
+import "std/json"
+
+// One word or option of a usage.
+struct ArgsPart {
+	// The name of the field: files for FILES..., dry_run for --dry-run.
+	field str
+	// As it is written: FILES, or --out.
+	shown str
+	// How an option is given: ["-o", "--out"]; empty for a value by its place.
+	flags []str
+	// The option takes a value.
+	value bool
+	optional bool
+	many bool
+}
+
+// One way to call the program: the command, "" for none, and what follows it.
+struct ArgsForm {
+	command str
+	parts []ArgsPart
+}
+
+// The arguments of the program as a T. usage is the text that --help prints; up to its first
+// empty line it says what may be given:
+//
+//	FILE  FILES...  [DIR]      values by their place, in capitals: fields file, files, dir
+//	[--out FILE]  [-v|--verbose]  [--tag T]...     options, fields out, verbose (a bool), tag (a list)
+//	tool add TEXT | tool list  commands, for an enum with Add(str) and List. Each may be on a
+//	                           line of its own. With options, a command takes a struct: Add(AddOptions)
+//
+// Numbers are read from their text. Wrong arguments print what is wrong and the usage, and end
+// the program with code 2; --help and -h print the usage and end it with code 0.
+fn args_as[T](usage str) T {
+	given := args()
+	for a in given {
+		if a == "--" { break }
+		if a == "--help" || a == "-h" {
+			println("usage: ${usage}")
+			exit(0)
+		}
+	}
+	return args_parse[T](usage, given) catch e {
+		__eprintln("${split(trim(usage), " ")[0]}: ${e}\nusage: ${usage}")
+		exit(2)
+	}
+}
+
+// The same for a list of arguments, with an error instead of the end of the program: for tests.
+fn args_parse[T](usage str, given []str) !T {
+	forms := __args_forms(usage)
+	text := __args_json(forms, given)?
+	v := __json_decode_loose[T](text) catch e { fail __args_error(forms, given, e) }
+	__args_check(usage, forms, given, json_encode(v))
+	return v
+}
+
+fn __args_forms(usage str) []ArgsForm {
+	forms := make([]ArgsForm, 0)
+	for line in split(replace(usage, "\r", ""), "\n") {
+		if trim(line) == "" { break }
+		for text in split(line, " | ") { append(forms, __args_form(usage, trim(text))) }
+	}
+	return forms
+}
+
+fn __args_form(usage str, text str) ArgsForm {
+	words := filter(split(text, " "), w => w != "")
+	form := ArgsForm{}
+	i := 1
+	// A command is a word in small letters right after the name of the program.
+	if len(words) > 1 && words[1][0] >= 'a' && words[1][0] <= 'z' {
+		form.command = words[1]
+		i = 2
+	}
+	while i < len(words) {
+		w := words[i]
+		part := ArgsPart{}
+		if starts_with(w, "[") {
+			// Up to the bracket that closes, with spaces inside: [--out FILE].
+			while !contains(w, "]") {
+				i += 1
+				if i >= len(words) { __args_wrong(usage, "'${w}' has no ]") }
+				w += " ${words[i]}"
+			}
+			part.optional = true
+		}
+		if ends_with(w, "...") {
+			part.many = true
+			w = w[..len(w) - 3]
+		}
+		if part.optional { w = w[1..len(w) - 1] }
+		if ends_with(w, "...") {
+			part.many = true
+			w = w[..len(w) - 3]
+		}
+		if starts_with(w, "-") {
+			inner := split(w, " ")
+			part.flags = split(inner[0], "|")
+			part.value = len(inner) > 1
+			// The long name gives the field its name.
+			part.shown = part.flags[0]
+			for f in part.flags {
+				if starts_with(f, "--") { part.shown = f }
+			}
+			// An option that has to be given: --out FILE without brackets.
+			if !part.optional && i + 1 < len(words) && upper(words[i + 1]) == words[i + 1] && words[i + 1][0] >= 'A' {
+				part.value = true
+				i += 1
+			}
+		} else {
+			part.shown = w
+		}
+		part.field = __args_field(part.shown)
+		append(form.parts, part)
+		i += 1
+	}
+	return form
+}
+
+// --dry-run and DRY-RUN are the field dry_run.
+fn __args_field(shown str) str {
+	s := lower(shown)
+	while starts_with(s, "-") { s = s[1..] }
+	return replace(s, "-", "_")
+}
+
+fn __args_wrong(usage str, why str) {
+	__trap("args_as: ${why}, in the usage: ${usage}", "std/args")
+}
+
+fn __args_pick(forms []ArgsForm, given []str) !ArgsForm {
+	if forms[0].command == "" { return forms[0] }
+	if len(given) == 0 { fail "say what to do" }
+	for f in forms {
+		if f.command == given[0] { return f }
+	}
+	fail "there is no '${given[0]}'"
+}
+
+// The arguments as the JSON text that a T is read from: every value a string.
+fn __args_json(forms []ArgsForm, given []str) !str {
+	form := __args_pick(forms, given)?
+	values := make(map[str][]str)
+	places := filter(form.parts, p => len(p.flags) == 0)
+	free := make([]str, 0)
+	i := 0
+	if form.command != "" { i = 1 }
+	plain := false
+	while i < len(given) {
+		a := given[i]
+		i += 1
+		// A lone - is a name for standard input, and -5 is a number.
+		if plain || len(a) < 2 || a[0] != '-' || (a[1] >= '0' && a[1] <= '9') {
+			append(free, a)
+			continue
+		}
+		if a == "--" {
+			plain = true
+			continue
+		}
+		name := a
+		eq := -1
+		if starts_with(a, "--") { eq = find(a, "=") }
+		if eq > 0 { name = a[..eq] }
+		at := -1
+		for k, p in form.parts {
+			if contains(p.flags, name) { at = k }
+		}
+		if at < 0 { fail "there is no option ${name}" }
+		p := form.parts[at]
+		if !p.value && eq > 0 { fail "${name} takes no value" }
+		if p.value && eq < 0 && i >= len(given) { fail "${name} needs a value" }
+		if has(values, p.field) && !p.many { fail "${name} is given twice" }
+		if !has(values, p.field) { values[p.field] = [] }
+		if !p.value {
+			append(values[p.field], "true")
+		} else if eq > 0 {
+			append(values[p.field], a[eq + 1..])
+		} else {
+			append(values[p.field], given[i])
+			i += 1
+		}
+	}
+	// Values by their place: the one with ... takes what the others leave.
+	need := len(filter(places, p => !p.optional))
+	spare := len(free) - need
+	k := 0
+	for p in places {
+		n := 1
+		if p.optional {
+			n = min(max(spare, 0), 1)
+			if p.many { n = max(spare, 0) }
+			spare -= n
+		} else if p.many {
+			n = 1 + max(spare, 0)
+			spare = 0
+		}
+		if k + n > len(free) { fail "${p.shown} is missing" }
+		if n > 0 { values[p.field] = free[k..k + n] }
+		k += n
+	}
+	if k < len(free) { fail "'${free[k]}' is one argument too many" }
+	for p in form.parts {
+		if len(p.flags) > 0 && !p.optional && !has(values, p.field) { fail "${p.shown} is missing" }
+	}
+	if form.command == "" { return __args_object(form, values) }
+	name := json_quote(__args_variant(form.command))
+	if len(form.parts) == 0 { return name }
+	if len(places) < len(form.parts) { return "{${name}:${__args_object(form, values)}}" }
+	texts := map(places, p => __args_value(p, values))
+	if len(texts) == 1 { return "{${name}:${texts[0]}}" }
+	return "{${name}:[${join(texts, ",")}]}"
+}
+
+fn __args_object(form ArgsForm, values map[str][]str) str {
+	return "{${join(map(filter(form.parts, p => has(values, p.field) || p.many), p => "${json_quote(p.field)}:${__args_value(p, values)}"), ",")}}"
+}
+
+fn __args_value(p ArgsPart, values map[str][]str) str {
+	vs := values[p.field] or []
+	if p.many { return "[${join(map(vs, v => json_quote(v)), ",")}]" }
+	if len(vs) == 0 { return "null" }
+	return json_quote(vs[0])
+}
+
+// new-file is the variant NewFile.
+fn __args_variant(command str) str {
+	return join(map(filter(split(command, "-"), w => w != ""), w => "${upper(w[..1])}${w[1..]}"), "")
+}
+
+// An error of reading a value, said with the names of the usage.
+fn __args_error(forms []ArgsForm, given []str, e str) str {
+	form := __args_pick(forms, given) or forms[0]
+	if contains(e, "unknown variant") { __args_wrong(form.command, "the enum has no ${__args_variant(form.command)}") }
+	text := e
+	i := find(e, "\": ")
+	if starts_with(e, "field \"") && i > 0 {
+		path := split(replace(e[7..i], "[", "."), ".")
+		text = e[i + 3..]
+		for p in form.parts {
+			if contains(path, p.field) || len(form.parts) == 1 { text = "${p.shown}: ${text}" }
+		}
+	}
+	return replace(replace(text, "expected int", "expected a whole number"), "expected float", "expected a number")
+}
+
+// The usage and the struct have to name the same things: a program that is wrong about it is
+// told at its first run, and not when somebody uses that option.
+fn __args_check(usage str, forms []ArgsForm, given []str, made str) {
+	form := __args_pick(forms, given) or forms[0]
+	j := json_parse(made) or JNull
+	if form.command != "" {
+		if len(filter(form.parts, p => len(p.flags) > 0)) == 0 { return }
+		j = json_get(j, __args_variant(form.command)) or JNull
+	}
+	match j {
+		JObj(fields) {
+			for p in form.parts {
+				if !has(fields, p.field) { __args_wrong(usage, "the struct has no field ${p.field} for ${p.shown}") }
+			}
+			for name in keys(fields) {
+				if !any(form.parts, p => p.field == name) { __args_wrong(usage, "nothing gives the field ${name}") }
+			}
+		}
+		else { __args_wrong(usage, "options need a struct with their fields") }
+	}
+}

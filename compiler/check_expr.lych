@@ -425,8 +425,10 @@ fn ck_ident(c PxCk, name str, pos int, expect int) PxTE {
 	}
 	names := ck_visible_names(c)
 	for k in keys(c.consts) { append(names, k) }
-	fix := ""
-	if ck_is_self_name(c, name) {
+	fix := ck_missing_package(c, name)
+	if fix != "" {
+		// A package of the program that this file does not import.
+	} else if ck_is_self_name(c, name) {
 		fix = "a function literal cannot call itself; write a named function `fn ${name}(...)` instead"
 	} else if name == "None" || name == "nullptr" || name == "undefined" {
 		fix = "the empty optional is `none`"

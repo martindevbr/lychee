@@ -12,6 +12,7 @@
 
 import "std/fs"
 import "std/hash"
+import "load_dir.lych"
 import "paths.lych"
 
 struct PkRequire {
@@ -232,10 +233,12 @@ fn pk_resolve_in(p PkProject, cache str, path str, module str, verified []str) P
 		}
 		name := path[len(l.path)..]
 		while starts_with(name, "/") { name = name[1..] }
+		directory := px_join(dir, name)
 		if name == "" { name = "lib.lych" }
 		name = px_source_path(name)
 		file := px_join(dir, name)
-		if !file_exists(file) { return PkFile{msg: "package '${l.path}' ${l.version} has no file '${name}'", fix: "the path after the package names a file in its repository"} }
+		if !file_exists(file) && len(ld_dir_names(directory)) > 0 { return PkFile{file: directory} }
+		if !file_exists(file) { return PkFile{msg: "package '${l.path}' ${l.version} has no file '${name}'", fix: "the path after the package names a file or a directory in its repository"} }
 		return PkFile{file: file}
 	}
 	return PkFile{}
