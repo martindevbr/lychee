@@ -6,8 +6,8 @@
     python3 tests/tools/arm.py --weak             memory as unordered as the processor may have it
     python3 tests/tools/arm.py --llvm             reads generated code with llvm-objdump as well and
                                                   compares it with what the simulator reads
-    python3 tests/tools/arm.py --record F     on x86-64: writes what programs print to F; on ARM64
-    python3 tests/tools/arm.py --expect F     compares with that
+    python3 tests/tools/arm.py --record F             on x86-64: writes what programs print to F; on ARM64
+    python3 tests/tools/arm.py --expect F             compares with that
     python3 tests/tools/arm.py --plant [TEXT]     breaks the generator and the library in several
                                                   ways, one at a time: the tests must notice
 

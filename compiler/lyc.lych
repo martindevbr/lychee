@@ -18,6 +18,7 @@
 // are explained in docs/BACKEND.md.
 
 import "std/fs"
+import "std/host"
 import "load.lych"
 import "pe.lych"
 import "elf.lych"
@@ -351,12 +352,10 @@ struct LycArgs {
 	rest []str
 }
 
-// Whether this compiler is itself a program for ARM64, and so runs on such a processor: the ELF
-// header says so.
+// Whether this compiler is itself a program for ARM64, and so runs on such a processor: there
+// std/host makes no system calls, not even getpid (std/os_linux_arm64.lych).
 fn lyc_on_arm() bool {
-	if os_name() != "linux" { return false }
-	head := read_file(exe_path()) or ""
-	return len(head) > 20 && head[18] == 183
+	return os_name() == "linux" && host_call(39, [0, 0, 0, 0, 0, 0], make([]byte, 8), 0) == -38
 }
 
 // Options stand right after the command: after the file, a word belongs to the program run.

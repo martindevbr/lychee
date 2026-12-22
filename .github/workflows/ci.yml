@@ -229,6 +229,8 @@ jobs:
           python3 tests/tools/arm.py --record arm64/expected.json
       - name: The simulator reads the code as LLVM does
         run: python3 tests/tools/arm.py --llvm
+      - name: Threads in the simulator, with memory out of order
+        run: python3 tests/tools/arm.py --weak tests/threads.lych tests/http_client.lych site/examples/07-threads.lych
       - uses: actions/upload-artifact@v4
         with:
           name: lychee-arm64
@@ -265,7 +267,7 @@ jobs:
       - name: Test suites
         run: |
           failed=""
-          for f in tests/*.lych compiler/*_tests.lych; do
+          for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
             echo "$f"
             timeout 600 target/release/lychee test "$f" || failed="$failed $f"
           done

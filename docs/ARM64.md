@@ -8,7 +8,7 @@
 
 The whole language and library: threads and channels, files, `std/db`, `http_serve` and https, WebSockets, running other programs, traps with their traces, the stop signals. A program gives the same output and the same exit codes as on x86-64, bit for bit in floats too, except for the sign bit of a NaN that an operation made, which only `float_bits` shows.
 
-`lychee` itself runs there and then builds for ARM64 without `--target`: the compiler looks at its own ELF header. `--target linux` always means x86-64. On another processor `lychee run --target linux-arm64` says that the program cannot run; copy the file, or use the simulator (`tests/tools/arm.py`).
+`lychee` itself runs there and then builds for ARM64 without `--target`: the compiler knows from the system layer it was built with. `--target linux` always means x86-64. On another processor `lychee run --target linux-arm64` says that the program cannot run; copy the file, or use the simulator (`tests/tools/arm.py`).
 
 It needs nothing beyond ARMv8.0, the first version. The atomic instructions of version 8.1 and the vector and crypto instructions are not used: `std/crypto` and `std/linalg` run the versions written in Lychee, several times slower than the machine code that x86-64 has for them.
 
@@ -18,7 +18,8 @@ Bytes of the program, and instructions for the pieces of work in `tests/tools/ch
 
 | | ARM64 | x86-64 | |
 |---|---|---|---|
-| `lychee` itself, bytes | 3,396,264 | 3,342,120 | 1.02 |
+| `lychee` itself, bytes | 3,396,240 | 3,342,128 | 1.02 |
+| `hello`, bytes | 18,088 | 17,328 | 1.04 |
 | `chip_bench`, bytes | 45,280 | 45,888 | 0.99 |
 | `crc` | 337,647 | 416,696 | 0.81 |
 | `words`, updates of a map | 533,906 | 609,775 | 0.88 |
