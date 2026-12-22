@@ -14,6 +14,7 @@ atan(x float) float                 in (-pi/2, pi/2)
 atan2(y float, x float) float       angle of the point (x, y), in [-pi, pi]; y comes first
 sinh(x) cosh(x) tanh(x)
 hypot(x float, y float) float       sqrt(x*x + y*y) without overflow in the middle
+fma(a float, b float, c float) float    a * b + c rounded once, the same bits everywhere
 cbrt(x float) float                 cube root, also of negative numbers
 is_nan(x float) bool                is_inf(x float) bool
 float_bits(x float) int             the 64 bits of the float; float_from_bits(b int) float is the inverse
@@ -30,6 +31,8 @@ choose(n int, k int) int            ways to choose k out of n; stops on overflow
 inv_mod(a int, m int) int           the x with a * x mod m == 1; 0 when there is none
 clamp(x T, lo T, hi T) T            x limited to lo..hi, ints or floats; clamp_float for floats alone
 ```
+
+`fma` is one instruction where the processor has it, also four at a time in a loop that `docs/BACKEND.md` calls a loop with vectors, and some thirty times slower where it has not. The compiler never makes one out of `a * b + c`, since the result is another.
 
 **Accuracy.** The float functions follow the methods of FreeBSD's msun (fdlibm). `tests/tools/math_accuracy.py` runs each one on 50,000 random inputs over its whole domain, and on edge inputs, and compares the bits with mpmath:
 

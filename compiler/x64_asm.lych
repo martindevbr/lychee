@@ -263,6 +263,20 @@ fn xm_movaps(a XmAsm, d int, s int) {
 	if d != s { xm_rr(a, 0, 0x0F28, d, s) }
 }
 
+// vfmadd231: d += x * y, rounded once, for four lanes or for one; with y < 0 it is the word at rsp.
+fn xm_fma(a XmAsm, wide bool, d int, x int, y int) {
+	op := 0xB9
+	if wide { op = 0xB8 }
+	// rsp is 4
+	rm := y
+	if y < 0 { rm = 4 }
+	xm_vex(a, wide, 2, op, d, x, -1, rm)
+	// W = 1: numbers of 64 bits.
+	at := len(a.code) - 2
+	a.code[at] = byte(int(a.code[at]) | 128)
+	if y < 0 { xm_address(a, d, 4, -1, 1, 0) } else { xm_b(a, 192 | ((d & 7) << 3) | (y & 7)) }
+}
+
 // movsd xmm, [base + idx * scale + disp]
 fn xm_load_x(a XmAsm, x int, base int, idx int, scale int, disp int) {
 	xm_b(a, 0xF2)

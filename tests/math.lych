@@ -275,3 +275,44 @@ test "clamp on ints and floats" {
 	assert clamp(5, 0, 3) == 3 && clamp(-5, 0, 3) == 0 && clamp(7, 0, 9) / 2 == 3
 	assert clamp(2.5, 0, 1) == 1 && clamp(0.25, 0, 1) == 0.25 && clamp(-1, 0.5, 1) == 0.5
 }
+
+test "fma rounds once" {
+	// 0.1 is a little more than a tenth.
+	assert fma(0.1, 10.0, -1.0) == 5.551115123125783e-17
+	// (1 + e)^2 = 1 + 2e + e^2: what a product rounds away.
+	e := 2.220446049250313e-16
+	assert fma(1.0 + e, 1.0 + e, -(1.0 + 2.0 * e)) == e * e
+	// A half of the last place, and the side it falls on decided 52 bits further down.
+	assert fma(1.0, 1.0, e / 2.0) == 1.0 && fma(1.0 + e, 1.0, e / 2.0) == 1.0 + 2.0 * e
+	assert fma(5e-324, 5e-324, 1.0) == 1.0 && fma(1.0 + e, e / 2.0, 1.0) == 1.0 + e
+	// Into and out of the numbers below the smallest normal one.
+	assert fma(5e-324, 0.5, 0.0) == 0.0 && fma(5e-324, 0.5, 5e-324) == 1e-323
+	assert fma(1e-200, 1e-200, -5e-324) == -5e-324
+	assert fma(1.7976931348623157e308, 2.0, -1.7976931348623157e308) == 1.7976931348623157e308
+	inf := 1.0 / 0.0
+	assert fma(1e300, 1e300, 1.0) == inf && fma(1e300, 1e300, -inf) == -inf && is_nan(fma(inf, 1.0, -inf))
+	// The zeros: x - x is 0.0, and a product too small to be a number keeps its sign.
+	assert 1.0 / fma(2.0, 3.0, -6.0) == inf && 1.0 / fma(-0.0, 1.0, -0.0) == -inf && 1.0 / fma(-5e-324, 0.25, 0.0) == -inf
+}
+
+test "fma in a loop" {
+	for n in [0, 1, 7, 8, 9, 40] {
+		x := make([]float, n)
+		y := make([]float, n)
+		for i in 0..n {
+			x[i] = float(i) * 0.1 - 1.0
+			y[i] = 1.0 / float(i + 3)
+		}
+		want := make([]float, 0)
+		total := 0.0
+		for i in 0..n {
+			append(want, fma(x[i], 0.3, y[i]))
+			total = fma(x[i], y[i], total)
+		}
+		for i in 0..n { y[i] = fma(0.3, x[i], y[i]) }
+		assert y == want
+		back := 0.0
+		for i in 0..n { back = fma(-x[i], 1.0 / float(i + 3), back) }
+		assert back == -total || n == 0
+	}
+}

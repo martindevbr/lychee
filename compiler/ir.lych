@@ -114,6 +114,8 @@ const IB_FSET = 23
 // a when a < b, else b, and a when a > b, else b: also for NaN and for two zeros
 const IB_FMIN = 24
 const IB_FMAX = 25
+// a * b + c, rounded once; made by op_fma, only for x86-64
+const IB_FMA = 26
 
 const IU_NEG = 0
 // boolean not: flips bit 0
@@ -311,7 +313,7 @@ fn ir_cc_name(cc int) str {
 }
 
 fn ir_bin_name(i IrInst) str {
-	n := ["add", "sub", "mul", "and", "or", "xor", "shl", "sar", "shr", "div", "rem", "mulh", "addo", "subo", "mulo", "rol32", "min", "max", "set", "fadd", "fsub", "fmul", "fdiv", "fset", "fmin", "fmax"][i.sub]
+	n := ["add", "sub", "mul", "and", "or", "xor", "shl", "sar", "shr", "div", "rem", "mulh", "addo", "subo", "mulo", "rol32", "min", "max", "set", "fadd", "fsub", "fmul", "fdiv", "fset", "fmin", "fmax", "fma"][i.sub]
 	if ir_unchecked(i.sub) >= 0 { return "${n}(${ir_at(i.x)})" }
 	if i.sub == IB_SET || i.sub == IB_FSET { return "${n}(${lower(ir_cc_name(i.x))})" }
 	return n

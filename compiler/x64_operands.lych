@@ -29,6 +29,9 @@ const XT_TRAP = 1
 const XT_TAIL = 4
 // asks what the processor has, before vectors; `reg` is how many words were pushed
 const XT_CPU = 5
+// computes a * b + c without the instruction: xmm0 = the function for it (reg, saved, xmm0),
+// where reg and saved are float registers and -1 for saved means r11
+const XT_FMA = 6
 // LYCHEE_OVF=log: reports an overflow and goes back
 const XT_NOTE = 2
 // the 64-bit divide of rax by `reg`, for operands that do not fit in 32 bits
@@ -118,7 +121,7 @@ fn xm_info(g XmGen, f IrFunc) XmInfo {
 				count := 0
 				if args := i.args { count = len(args) }
 				if count > 4 || (i.x >= 0 && g.import_of[i.x] >= 0) { q.out_words = max(q.out_words, max(count, 4)) }
-			} else if op == IR_RELEASE || op == IR_TRAP || op_checked(i) {
+			} else if op == IR_RELEASE || op == IR_TRAP || op_checked(i) || (op == IR_BIN && i.sub == IB_FMA) {
 				q.calls = true
 			}
 		}

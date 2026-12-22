@@ -42,14 +42,16 @@ const VP_GREATER = 22
 const VP_EQUAL = 23
 const VP_MIN = 24
 const VP_MAX = 25
+// a * b + c, rounded once
+const VP_FMA = 26
 // Gather node b over all turns: the smallest, the largest, how many lanes are all ones.
-const VP_LEAST = 26
-const VP_MOST = 27
-const VP_COUNT = 28
+const VP_LEAST = 27
+const VP_MOST = 28
+const VP_COUNT = 29
 // The smallest and the largest float t, as VP_FMIN(b, t) and VP_FMAX(b, t) or, when a is 1, with
 // t first. A result of zero is given up, since its sign depends on the order.
-const VP_FLEAST = 29
-const VP_FMOST = 30
+const VP_FLEAST = 30
+const VP_FMOST = 31
 
 struct OpVecOp {
 	op int
@@ -127,6 +129,8 @@ fn ov_checks(ops []OpVecOp) bool {
 fn ov_reads(o OpVecOp) []int {
 	op := o.op
 	if op == VP_STORE { return [o.c] }
+	// The register of the first one is where the result is best made.
+	if op == VP_FMA { return [o.c, o.a, o.b] }
 	if op >= VP_LEAST { return [o.b] }
 	if op == VP_FSQRT || op == VP_SHL || op == VP_SHR || op == VP_CHECK || op == VP_NAN { return [o.a] }
 	if op < VP_STORE { return [] }
@@ -159,6 +163,7 @@ fn ov_needed(ops []OpVecOp, stores bool) []OpVecOp {
 		} else if len(rs) > 0 {
 			n.a = number[o.a]
 			if len(rs) > 1 { n.b = number[o.b] }
+			if len(rs) > 2 { n.c = number[o.c] }
 		}
 		append(out, n)
 	}
@@ -217,7 +222,7 @@ fn ov_registers(ops []OpVecOp) []int {
 }
 
 fn ov_text(v OpVec) str {
-	names := ["const", "scalar", "ramp", "framp", "load", "store", "fadd", "fsub", "fmul", "fdiv", "fsqrt", "add", "sub", "and", "or", "xor", "shl", "shr", "check", "fmin", "fmax", "nan", "greater", "equal", "min", "max", "least", "most", "count", "fleast", "fmost"]
+	names := ["const", "scalar", "ramp", "framp", "load", "store", "fadd", "fsub", "fmul", "fdiv", "fsqrt", "add", "sub", "and", "or", "xor", "shl", "shr", "check", "fmin", "fmax", "nan", "greater", "equal", "min", "max", "fma", "least", "most", "count", "fleast", "fmost"]
 	parts := make([]str, 0)
 	for k, o in v.ops { append(parts, "${k} = ${names[o.op]} ${o.a} ${o.b} ${o.c}") }
 	return join(parts, "; ")

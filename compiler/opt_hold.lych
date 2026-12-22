@@ -32,6 +32,7 @@ fn op_hold(f IrFunc) bool {
 				if !oh_takes(i) { continue }
 				i.a = oh_held(f, i.a, held, regs)
 				i.b = oh_held(f, i.b, held, regs)
+				i.c = oh_held(f, i.c, held, regs)
 			}
 		}
 		if len(held) == 0 { continue }
@@ -46,7 +47,7 @@ fn op_hold(f IrFunc) bool {
 }
 
 fn oh_takes(i IrInst) bool {
-	return i.op == IR_BIN && i.sub >= IB_FADD && (oh_constant(i.a) || oh_constant(i.b))
+	return i.op == IR_BIN && i.sub >= IB_FADD && (oh_constant(i.a) || oh_constant(i.b) || oh_constant(i.c))
 }
 
 // Zero costs nothing.

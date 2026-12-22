@@ -58,12 +58,14 @@ struct OpOpts {
 	// float constants of loops in registers, and the smaller and the larger float without a jump
 	floats bool
 	sum_run int
+	// the function that IB_FMA stands for, or -1
+	fma int
 	// how deep a function that calls itself is expanded into itself; less where room is short
 	rounds int
 }
 
 fn op_all(on bool) OpOpts {
-	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, vectors: false, floats: false, sum_run: -1, rounds: 3}
+	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, vectors: false, floats: false, sum_run: -1, fma: -1, rounds: 3}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -126,6 +128,7 @@ fn op_run(funcs []?IrFunc, o OpOpts) {
 
 // The same, and fills in which copies were made.
 fn op_run_noted(funcs []?IrFunc, o OpOpts, copies OpCopies) {
+	if o.fma >= 0 { op_fma(funcs, o.fma) }
 	inlinable := make([]bool, len(funcs))
 	for i in op_postorder(funcs) {
 		if f := funcs[i] {
@@ -157,6 +160,29 @@ fn op_run_noted(funcs []?IrFunc, o OpOpts, copies OpCopies) {
 				op_cleanup(f)
 			}
 			if o.floats { op_hold(f) }
+		}
+	}
+}
+
+// Makes one operation of each call of the function that computes a * b + c, so that a loop with it
+// counts as one without calls.
+fn op_fma(funcs []?IrFunc, routine int) {
+	for of in funcs {
+		if f := of {
+			for b in f.blocks {
+				for i in b.insts {
+					if i.op != IR_CALL || i.x != routine || i.d < 0 { continue }
+					args := i.args or []
+					i.op = IR_BIN
+					i.sub = IB_FMA
+					i.a = args[0]
+					i.b = args[1]
+					i.c = args[2]
+					i.x = 0
+					i.y = 0
+					i.args = none
+				}
+			}
 		}
 	}
 }

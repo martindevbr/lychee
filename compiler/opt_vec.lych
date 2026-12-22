@@ -227,6 +227,14 @@ fn ov_step(l OvLoop, i IrInst) bool {
 	if op == IR_UN { return ov_unary(l, i) }
 	if op != IR_BIN { return false }
 	if i.sub == IB_ADD && ov_index(l, i) { return true }
+	if i.sub == IB_FMA {
+		x := ov_node(l, i.a)
+		y := ov_node(l, i.b)
+		z := ov_node(l, i.c)
+		if x < 0 || y < 0 || z < 0 { return false }
+		l.values[i.d] = OvValue{kind: OV_NODE, a: ov_op(l.p, VP_FMA, x, y, z)}
+		return true
+	}
 	if ov_gathers(l, i) { return true }
 	return ov_binary(l, i)
 }

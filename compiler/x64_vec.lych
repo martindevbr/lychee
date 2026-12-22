@@ -16,8 +16,9 @@ const XV_END = 4
 const XV_FROM = 5
 const XV_BASES = 6
 
-// The bit of __cpu for AVX2.
+// The bits of __cpu for AVX2, and for it with a * b + c rounded once.
 const XV_AVX2 = 4
+const XV_FMA = 32
 
 struct XvRun {
 	e XmEmit
@@ -92,7 +93,7 @@ fn xe_vector(e XmEmit, i IrInst) {
 	if cpu >= 0 {
 		// test r11d, 4
 		xm_rr(a, 0, 0xF7, 0, XM_S1)
-		xm_d32(a, XV_AVX2)
+		if any(v.ops, o => o.op == VP_FMA) { xm_d32(a, XV_FMA) } else { xm_d32(a, XV_AVX2) }
 		xm_jcc(a, CC_EQ, narrow)
 		xv_program(run)
 		if !needs { xm_jmp(a, done) }
@@ -318,6 +319,14 @@ fn xv_turn(r XvRun, o OpVecOp, d int, out int) {
 	} else if op == VP_MIN || op == VP_MAX {
 		xv_op38(r, 0x37, 0, x, y)
 		if op == VP_MIN { xv_choose(r, d, x, y, 0) } else { xv_choose(r, d, y, x, 0) }
+	} else if op == VP_FMA {
+		// x is c here; vfmadd231pd adds to the register it writes.
+		z := r.regs[rs[2]]
+		to := d
+		if d != x && (d == y || d == z) { to = 0 }
+		if to != x { xv_rr(r, 0x28, to, 0, x) }
+		xm_fma(a, true, to, y, z)
+		if to != d { xv_rr(r, 0x28, d, 0, to) }
 	} else if op == VP_LEAST {
 		xv_op38(r, 0x37, 0, d, x)
 		xv_choose(r, d, d, x, 0)

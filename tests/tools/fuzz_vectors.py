@@ -38,7 +38,7 @@ class Gen:
 
     def f(self, d):
         r = self.r
-        k = r.randint(0, 11)
+        k = r.randint(0, 12)
         if d == 0 or k < 3:
             return r.choice(["%s[%s]" % (r.choice(FLOATS), self.index())] * 4 + ["k", "0.5", "2.0", "float(i)", "-1.25e10"])
         if k < 9:
@@ -47,6 +47,8 @@ class Gen:
             return "sqrt(%s)" % self.f(d - 1)
         if k == 10:
             return "(-(%s))" % self.f(d - 1)
+        if k == 12:
+            return "fma(%s, %s, %s)" % (self.f(d - 1), self.f(d - 1), self.f(d - 1))
         return r.choice(["min", "max"]) + "(%s, %s)" % (self.f(d - 1), self.f(d - 1)) if r.random() < 0.6 else "abs(%s)" % self.f(d - 1)
 
     def n(self, d):

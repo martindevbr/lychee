@@ -91,6 +91,10 @@ fn xe_bin(e XmEmit, i IrInst) {
 	d := i.d
 	plain := op
 	checked := op_checked(i)
+	if op == IB_FMA {
+		xe_fma(e, i)
+		return
+	}
 	if checked { plain = ir_unchecked(op) }
 	if m := e.pending {
 		// `d = a op [memory]`
@@ -274,6 +278,41 @@ fn xe_float(e XmEmit, op int, d int, x int, y int) {
 		xm_sse(a, 0xF2, code, xd, xb)
 	}
 	xe_fin_x(e, d, xd)
+}
+
+// d = a * b + c, rounded once: the instruction, or the function where the processor has none.
+fn xe_fma(e XmEmit, i IrInst) {
+	a := e.a
+	cpu := e.g.cpu_bits
+	if cpu >= 0 { xe_tls(e, 0x8B, XM_S0, cpu) }
+	xm_movaps(a, 0, xe_src_x(e, i.c, 0))
+	x := i.a
+	y := i.b
+	xe_where(e, x)
+	if e.kind != XS_XMM {
+		x = i.b
+		y = i.a
+	}
+	rx := xe_src_x(e, x, 1)
+	ry := -1
+	xe_where(e, y)
+	if e.kind == XS_XMM { ry = e.val } else { xe_into(e, XM_S1, y) }
+	slow := xm_label(a)
+	back := xm_label(a)
+	append(e.stubs, XmStub{kind: XT_FMA, entry: slow, back: back, reg: rx, saved: ry})
+	if cpu >= 0 {
+		// test r10d, 32
+		xm_rr(a, 0, 0xF7, 0, XM_S0)
+		xm_d32(a, 32)
+		xm_jcc(a, CC_EQ, slow)
+		if ry < 0 { xm_push(a, XM_S1) }
+		xm_fma(a, false, 0, rx, ry)
+		if ry < 0 { xm_pop(a, XM_S1) }
+	} else {
+		xm_jmp(a, slow)
+	}
+	xm_bind(a, back)
+	xe_fin_x(e, i.d, 0)
 }
 
 // Comparisons are false when either side is NaN, except `!=`.
