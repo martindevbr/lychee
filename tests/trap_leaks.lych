@@ -1,0 +1,83 @@
+// A recovered error leaves nothing behind but what the abandoned functions held: here they hold
+// nothing, so the number of live objects is the same before and after. `lychee test` prints
+// "leaked" and still counts the tests as passed, which hid that every recovered check lost the
+// text of its place.
+
+struct Point {
+	x int
+}
+
+fn by_zero(a int) int { return 7 / a }
+
+fn rest_of(a int) int { return 7 % a }
+
+fn too_large(a int) int { return a * 9223372036854775807 }
+
+fn sum_too_large(a int) int { return a + 9223372036854775807 }
+
+fn negated(a int) int { return -a }
+
+fn asserts(a int) int {
+	assert a == 5
+	return a
+}
+
+fn past_the_end(xs []int) int { return xs[len(xs)] }
+
+fn writes_past(xs []int) int {
+	xs[len(xs)] = 1
+	return 0
+}
+
+fn removes_past(xs []int) int {
+	remove(xs, 9)
+	return 0
+}
+
+fn slice_past(s str) int { return len(s[3..99]) }
+
+fn byte_past(s str) int { return int(s[99]) }
+
+fn no_key(m map[str]int) int { return m["none"] }
+
+fn negative_length(n int) int { return len(make([]int, n)) }
+
+fn in_a_loop(xs []int) int {
+	n := 0
+	for i in 0..100 { n += xs[i] }
+	return n
+}
+
+fn nested(a int) int { return by_zero(a) + 1 }
+
+// What 50 errors leave behind, and that each was reported with its place.
+fn left[T](f fn(T) int, a T, what str) int {
+	// The first one may set something up that stays.
+	first := __try(f, a)
+	assert contains(first, what)
+	assert contains(first, " at tests/trap_leaks.lych:") || contains(first, "trap_leaks.lych:")
+	before := live_objects()
+	for _ in 0..50 {
+		e := __try(f, a)
+		assert len(e) == len(first)
+	}
+	return live_objects() - before
+}
+
+test "a recovered error leaves nothing behind" {
+	assert left(by_zero, 0, "division by zero") == 0
+	assert left(rest_of, 0, "zero") == 0
+	assert left(too_large, 3, "integer overflow") == 0
+	assert left(sum_too_large, 3, "integer overflow") == 0
+	assert left(negated, -9223372036854775807 - 1, "integer overflow") == 0
+	assert left(nested, 0, "division by zero") == 0
+	assert left(negative_length, -1, "negative length") == 0
+	xs := [1, 2]
+	assert left(past_the_end, xs, "index out of bounds") == 0
+	assert left(writes_past, xs, "index out of bounds") == 0
+	assert left(removes_past, xs, "out of bounds") == 0
+	assert left(in_a_loop, xs, "index out of bounds") == 0
+	assert left(slice_past, "abcd", "slice") == 0
+	assert left(byte_past, "abcd", "index out of bounds") == 0
+	assert left(no_key, {"a": 1}, "key") == 0
+}
