@@ -49,6 +49,8 @@ The plan and its open questions are in `docs/EMBEDDED.md`.
 
 ## 10.3 Web browsers: threads and a UI library (P1, M)
 
+**Now** (after 0.14): threads are done, with workers and messages and no shared memory. Open: tests in Firefox and Safari, cheaper messages between workers (shared memory where a page has the headers), files shared between workers, and a small UI library.
+
 **In short:** Lychee programs run in the browser through WebAssembly and `std/js` ([WASM.md](../WASM.md)).
 
 **What is missing:**

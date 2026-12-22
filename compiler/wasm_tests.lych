@@ -23,11 +23,22 @@ fn wt_module(src str) ![]byte {
 	return wm_generate(wm_prepare(cx, lw_program(cx)))
 }
 
+// Whether a module has the code for threads.
+fn wt_threads(module []byte) bool {
+	return contains(str(module), "lychee_threads")
+}
+
+fn wt_loader(module []byte) !str {
+	if !wt_threads(module) { return "" }
+	return read_file("std/os_wasm_threads.js")?
+}
+
 // Runs a module in node and returns what it prints.
 fn wt_run(module []byte) !str {
 	base := "${env("TEMP") or "/tmp"}/lychee-wasm-test-${random(1000000000)}"
 	write_file("${base}.wasm", str(module))?
-	write_file("${base}.js", read_file("std/os_wasm.js")?)?
+	threads := wt_loader(module)?
+	write_file("${base}.js", "${threads}${read_file("std/os_wasm.js")?}")?
 	r := run("node \"${base}.js\"")?
 	delete_file("${base}.wasm")?
 	delete_file("${base}.js")?
@@ -198,10 +209,9 @@ test "hello world stays small" {
 test "what WebAssembly lacks is an error in the user's file" {
 	cx := wt_front("import \"std/http\"\nfn work(n int) { println(n) }\nfn main() ! {\n\tt := spawn(work, 1)\n\twait(t)\n\tr := http_get(\"http://x\")?\n\tprintln(r.body, run(\"ls\")?.out)\n}\n", LD_BUILD + LD_WASM)?
 	texts := map(tg_missing(cx, tg_of(LD_WASM)), d => px_diag_text(d))
-	assert len(texts) == 3
-	assert starts_with(texts[0], "test.lych:4:7 E051 'spawn' needs threads, which a program for WebAssembly does not have | fix: ")
-	assert starts_with(texts[1], "test.lych:7:18 E051 'run' needs other programs")
-	assert starts_with(texts[2], "test.lych:6:7 E051 'http_get' needs sockets")
+	assert len(texts) == 2
+	assert starts_with(texts[0], "test.lych:7:18 E051 'run' needs other programs, which a program for WebAssembly does not have | fix: ")
+	assert starts_with(texts[1], "test.lych:6:7 E051 'http_get' needs sockets")
 	// The same program is fine for a system that has them.
 	assert len(tg_missing(cx, tg_of(LD_LINUX))) == 0
 }
@@ -279,4 +289,72 @@ test "channels of one thread: limits, select, times" {
 		return
 	}
 	assert r == ""
+}
+
+test "threads: only programs that call spawn have their code" {
+	src := "fn double(c chan int) {
+	for x in c { send(c, x) }
+}
+fn main() {
+	c := make(chan int, 3)
+	send(c, 4)
+	println(recv(c) or 0)
+	SPAWN
+}
+"
+	assert !wt_threads(wt_module(replace(src, "SPAWN", "double(make(chan int))"))?)
+	assert wt_threads(wt_module(replace(src, "SPAWN", "spawn(double, c)"))?)
+}
+
+test "threads: waiting in the middle of calls, a trap with its trace, and a deadlock" {
+	m := wt_module("struct Q {
+	ask chan int
+	back chan int
+}
+fn answer(q Q) {
+	for x in q.ask { send(q.back, x * 2) }
+}
+fn deep(q Q, d int, s str) str {
+	if d == 0 { return s }
+	send(q.ask, d)
+	r := recv(q.back) or 0
+	return \"\${deep(q, d - 1, \"\${s}\${d}\")} \${r}\"
+}
+fn main() {
+	q := Q{ask: make(chan int), back: make(chan int)}
+	t := spawn(answer, q)
+	println(deep(q, 4, \"x\"))
+	xs := [3, 1, 2]
+	sort_by(xs, x => {
+		send(q.ask, x)
+		return recv(q.back) or 0
+	})
+	println(xs)
+	close(q.ask)
+	wait(t)
+	println(live_objects() > 0)
+}
+")?
+	assert wt_run(m)? == "x4321 2 4 6 8\n[1, 2, 3]\ntrue\n"
+	bad := wt_module("fn third(xs []int) int { return xs[len(xs)] }
+fn work(c chan int) {
+	println(third([recv(c) or 0]))
+}
+fn main() {
+	c := make(chan int)
+	t := spawn(work, c)
+	send(c, 1)
+	wait(t)
+}
+")?
+	r := wt_run(bad) catch e { e }
+	assert contains(r, "exit code 2") && contains(r, "trap: index out of bounds at test.lych:1\n  at work (test.lych:1)\n")
+	still := wt_module("fn main() {
+	c := make(chan int)
+	t := spawn((c chan int) => { recv(c) or 0 }, c)
+	wait(t)
+}
+")?
+	r = wt_run(still) catch e { e }
+	assert contains(r, "trap: every thread is waiting for another one (deadlock)")
 }

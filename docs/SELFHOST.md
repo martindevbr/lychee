@@ -438,9 +438,29 @@ A check after an edit, from the change to its diagnostics (`compare_lsp.py --tim
 | `examples/app.lych`, with std/web and std/db | 34 ms | 3 ms |
 | `examples/hello.lych` | 10 ms | 1 ms |
 
+## The interpreter
+
+`LYCHEE_INTERP=1 lyc run` interprets the optimized form instead of making machine code, and `LYCHEE_INTERP=check` also checks every access to memory; [PLAYGROUND.md](PLAYGROUND.md) says what both are for. A port of `src/interp.rs`, `shadow.rs` and `host.rs` in what it does and says, but built in another way:
+
+| File | What it does |
+|---|---|
+| `interp` | the memory at the start, the threads and their turns |
+| `interp_code` | a function as a list of words: numbers of operations, registers, constants, places to jump to |
+| `interp_run` | the loop that runs them |
+| `interp_call` | calls, what the interpreter answers itself, runtime errors, traces |
+| `interp_state` | threads, frames, memory |
+| `interp_shadow`, `interp_check` | what each byte may be used for; the allocator of the checking mode and its reports |
+| `interp_secret` | follows secrets |
+| `interp_files`, `interp_host` | the system: files in memory, or the real one on Linux |
+| `std/host` | words in a list of bytes, and system calls; hidden, and the only part that uses raw memory |
+
+Registers of all frames of a thread stand in one list, operations with a constant on the right have a form of their own, and the look at the map takes eight bytes at once when they are plain memory. The number of a block stands in the unusable bytes in front of it, so finding a block needs no table.
+
+Compared on Linux with the Rust one, in the checking mode: every suite of `tests/` with `ir_tests` and `lsp_tests` gives the same output, to the letter, in 288 seconds instead of 397; the 55 programs of `memory_check.py` and `constant_time.py`, each with three settings of the optimizer, give the same report but for addresses. In plain mode the suites that need no network give the same output in nine tenths of the time.
+
 ## What remains
 
-The compiler and its commands are complete. `src/` has only the interpreter beyond them, which the playground runs. This is what in the repository still needs Rust, `cargo` or a file of `src/`:
+The compiler and its commands are complete. `src/` has nothing beyond them. This is what in the repository still needs Rust, `cargo` or a file of `src/`:
 
 | What | Why | What takes its place |
 |---|---|---|
@@ -480,7 +500,9 @@ After a change of a message or an answer: `--record`, then read the diff.
 
 ### Building without Rust
 
-`python tools/build.py` finds a lychee (`--seed`, `$LYCHEE_SEED`, the PATH, `target/release`), builds the compiler with it, builds it again with the result until two in a row are the same file, and puts that one at `target/release/lychee`, for `--target` windows, linux or both. `cargo build --release` puts the Rust one back. It downloads nothing unless `--download` is given, which takes the release pinned in `tools/seed.json` and checks its SHA-256; none is pinned yet, and that way was only tried with a server on the same machine.
+`python tools/build.py` finds a lychee (`--seed`, `$LYCHEE_SEED`, the PATH, `target/release`), builds the first stage with it (`compiler/stage1.lych`), the compiler with that, and the compiler again with the result until two in a row are the same file, and puts that one at `target/release/lychee`, for `--target` windows, linux or both. `cargo build --release` puts the Rust one back. It downloads nothing unless `--download` is given, which takes the release pinned in `tools/seed.json` and checks its SHA-256; none is pinned yet, and that way was only tried with a server on the same machine.
+
+What `compiler/stage1.lych` imports, directly or not, may use only what the release pinned in `tools/seed.json` has, of the language and of the library. Every other file of `compiler/` may use whatever the tree has, because the first stage carries the library of the tree and builds the rest.
 
 ### The order
 
@@ -489,7 +511,7 @@ Each step leaves the repository whole, and `src/` stays until the last one.
 1. **Done: the tests of `cargo test` in Lychee.** Splitting the long files (`tools/restructure.py`) is left, and better done while the Rust compiler can still confirm it.
 2. **Done: what the comparisons know is recorded** in `tests/recorded/`, and any two versions can be compared; see below.
 3. **Done: `tools/build.py`** builds the compiler from a seed, and CI runs it beside the Rust build. 0.13.0 cannot be a seed, since it has neither `embed` nor `run` with a list: the first one is the next release.
-4. **A release made with `lyc`**, still with `src/` in the tree: `release.yml` builds both executables in one job, and the bootstrap proves that they are those that the Rust compiler would have built. This release is the first seed. From here on the compiler may use only what the pinned seed understands; a new feature of the language waits for the next release before `compiler/` uses it.
+4. **A release made with `lyc`**, still with `src/` in the tree: `release.yml` builds both executables in one job, and the bootstrap proves that they are those that the Rust compiler would have built. This release is the first seed. What the compiler may use then is said under [Building without Rust](#building-without-rust).
 5. **CI from the seed**: the build script in both jobs, without `cargo`, the `LYCHEE_INTERP` steps replaced; the version moves to `VERSION`; `gen.py` moves to `tools/` with another assembler.
 6. **The playground**: only its programs with threads still use `src/interp.rs`; decide between threads in the WebAssembly target and leaving them out.
 7. **Delete `src/`, `Cargo.toml`, `Cargo.lock` and `.cargo/`**, and rewrite the documents. The commit before it gets a tag: it can always build a compiler from nothing but Rust.

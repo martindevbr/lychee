@@ -23,7 +23,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_scope | 330 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
 | check_state | 330 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check_stmt | 400 | Checks statements: blocks, conditions and loops, and which of them end a function |
-| check_tests | 270 | Tests of the type checker written in Lychee |
+| check_tests | 280 | Tests of the type checker written in Lychee |
 | check_tree | 320 | The parser's tree to the untyped tree that the checker reads, in the shape of the Rust parser's |
 | check_types | 510 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check_values | 400 | Typed nodes, and conversions between types |
@@ -31,6 +31,17 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker: a port of src/elf.rs |
 | fixes | 260 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | fmt | 30 | Formats a Lychee file: lychee run compiler/fmt.lych file.lych Prints the canonical source, which also rewrites the accepted foreign forms (`let`, `->`, ... |
+| interp | 200 | Runs a program without machine code, by interpreting its optimized form |
+| interp_call | 330 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
+| interp_check | 240 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
+| interp_code | 290 | Part of interp: the optimized form of a function as words that are quick to run |
+| interp_files | 400 | Part of interp: the system that a program sees when it does not meet the real one: that of the playground, and of LYCHEE_INTERP=1 |
+| interp_host | 340 | Part of interp: system calls of the checking mode, which on Linux go to the real system, so that programs with files, sockets and other programs can be ... |
+| interp_run | 460 | Part of interp: runs the instructions of the current thread |
+| interp_secret | 160 | Part of interp: follows secrets through a program, in the checking mode |
+| interp_shadow | 230 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for, a port of src/shadow.rs |
+| interp_state | 290 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
+| interp_tests | 70 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir | 360 | The intermediate form between the typed tree and machine code, a port of src/ir.rs |
 | ir_tests | 300 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
@@ -53,9 +64,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lsp_show | 380 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | lsp_tests | 100 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
-| lyc | 530 | The Lychee compiler written in Lychee |
+| lyc | 560 | The Lychee compiler written in Lychee |
 | lyc_chip | 50 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| lyc_wasm | 40 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
+| lyc_wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 360 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | opt | 260 | Passes over the intermediate form, a port of src/opt.rs, pass by pass and in the same order |
@@ -98,21 +109,23 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_stubs | 300 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
 | rv_tests | 370 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
-| std_files | 110 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
+| std_files | 120 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 240 | `summary <file\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 520 | The typed, lowered program that check.lych produces for the code generator, following what src/check.rs leaves in the Rust syntax tree after checking |
 | tast_walk | 130 | Walks over the typed tree |
 | tests | 400 | Tests of the Lychee front end written in Lychee |
 | upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
-| wasm | 460 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
+| wasm | 480 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
 | wasm_cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
 | wasm_code | 150 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
 | wasm_emit | 380 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
 | wasm_func | 320 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
 | wasm_inst | 320 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
 | wasm_loops | 170 | Loops of functions that run once, as functions of their own |
-| wasm_tests | 280 | Tests of the WebAssembly back end |
+| wasm_tests | 360 | Tests of the WebAssembly back end |
+| wasm_waits | 210 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
 | x64 | 480 | Intermediate form to x86-64 machine code, the same for Windows and Linux: a port of src/x64.rs |
 | x64_arith | 290 | Machine code of arithmetic: checked, integer, division, floats |
 | x64_asm | 360 | Encoding of x86-64 instructions, labels and jumps |
@@ -146,6 +159,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fs | 120 | File access |
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
+| host | 90 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
 | http | 400 | Minimal blocking HTTP/1.1 server |
 | http_client | 590 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 500 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
@@ -163,20 +177,21 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | math | 510 | Floating point math in pure Lychee |
 | math_int | 150 | Part of std/math: functions over ints |
 | math_trig | 440 | Part of std/math: trigonometric and hyperbolic functions |
-| os_chip | 260 | System layer for a chip without an operating system: the ESP32-C3 (RISC-V, RV32IMC) |
+| os_chip | 270 | System layer for a chip without an operating system: the ESP32-C3 (RISC-V, RV32IMC) |
 | os_chip_float | 310 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
 | os_chip_heap | 190 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
 | os_chip_lacks | 60 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 160 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
-| os_chip_text | 60 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
+| os_chip_text | 80 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_linux | 340 | Operating system layer for Linux x86-64 |
 | os_linux_files | 280 | Operating system layer for Linux: files |
 | os_linux_net | 510 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_run | 310 | Operating system layer for Linux: running other programs |
-| os_wasm | 400 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_wasm | 410 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 400 | Operating system layer for WebAssembly: files, for std/fs and std/db |
-| os_windows | 370 | Operating system layer for Windows |
+| os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
+| os_windows | 380 | Operating system layer for Windows |
 | os_windows_files | 270 | Operating system layer for Windows: files |
 | os_windows_net | 350 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_run | 430 | Operating system layer for Windows: running other programs |

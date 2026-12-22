@@ -33,9 +33,9 @@ LYCHEE = os.environ.get("LYCHEE") or os.path.join(ROOT, "target", "release", "ly
 LYC = os.path.join(ROOT, "target", "lyc-wasm" + EXE)
 NODE = os.environ.get("NODE") or shutil.which("node") or "node"
 ENV = {**os.environ, "LYCHEE_HOST": "127.0.0.1"}
-# Suites about sockets, other programs and threads: too little is left without them. The files
+# Suites about sockets and other programs: too little is left without them. The files
 # part of process.lych is about the native systems; compiler/wasm_tests.lych has one for this.
-SKIP = {"std_rules", "process", "http_client", "http_serve", "web", "ws", "tls", "tls_server", "proc", "threads", "errors"}
+SKIP = {"std_rules", "process", "http_client", "http_serve", "web", "ws", "tls", "tls_server", "proc", "errors"}
 
 
 def lyc(sources="compiler", out=LYC):
@@ -171,7 +171,7 @@ def suites():
 
 def programs():
     # What prints times or needs threads is left out.
-    site = [f for f in sorted(glob.glob(os.path.join(ROOT, "site", "examples", "*.lych"))) if not re.search("mistakes|threads", f)]
+    site = [f for f in sorted(glob.glob(os.path.join(ROOT, "site", "examples", "*.lych"))) if not re.search("mistakes", f)]
     bench = [os.path.join(ROOT, "docs", "bench", n + ".lych") for n in ("hello", "numbers", "trees", "words", "pipeline")]
     return [os.path.join(ROOT, "tests", "tools", "int_edges.lych")] + site + bench
 
@@ -193,6 +193,12 @@ def check_all(files, compiler=None, quiet=False):
 
 # Errors for --plant: what, the file, the text and what takes its place.
 PLANTS = [
+    ("a function that waits forgets one register in seven", "compiler/wasm_waits.lych", "& 1 == 1 { append(saved, v) }", "& 1 == 1 && v % 7 != 3 { append(saved, v) }"),
+    ("function values are taken as never waiting", "compiler/wasm_waits.lych", "{ return w.values }", "{ return false }"),
+    ("a call that waited is made again with the number of the one after it", "compiler/wasm_waits.lych", "{ return back[lo] }", "{ return back[min(lo + 1, len(back) - 1)] }"),
+    ("a channel with a limit takes one more", "std/os_wasm_threads.js", "x.cap && x.list.length >= x.cap", "x.cap && x.list.length > x.cap"),
+    ("select looks at the last channel first", "std/os_wasm_threads.js", "list.findIndex(", "list.findLastIndex("),
+    ("the last reference to a channel goes one too early", "std/os_wasm_threads.js", "refs <= 0", "refs <= 1"),
     ("the overflow check of a sum with a constant looks the wrong way", "compiler/wasm_inst.lych", "up := (b > 0) == (op == IB_ADDO)", "up := (b > 0) != (op == IB_ADDO)"),
     ("every second operand of a checked sum is taken as not negative", "compiler/wasm_inst.lych", "} else if signs & WS_B != 0 {", "} else if signs < 4 {"),
     ("factors of 33 bits are taken as safe", "compiler/wasm_inst.lych", "wx_const(e, 2147483647, WT_I64)", "wx_const(e, 8589934591, WT_I64)"),
@@ -218,6 +224,8 @@ def plant(cases, part, plants, flag, suites_differ, own):
     base = os.path.join(ROOT, "target", "plant")
     tools = os.path.join(ROOT, "tests", "tools")
     tests = [("loops", ["fuzz_loops.py", "--cases", str(cases)]), ("floats", ["fuzz_floats.py", "--programs", str(cases // 4)]), ("refs", ["fuzz_refs.py", "--programs", str(cases // 4)])]
+    if flag == "--wasm":
+        tests.append(("waits", ["fuzz_waits.py", "--programs", str(cases // 4)]))
     missed = 0
     # First nothing is broken: the tests must be silent then.
     for what, file, old, new in [("nothing", "SPEC.md", "", "")] + plants:
@@ -240,7 +248,7 @@ def plant(cases, part, plants, flag, suites_differ, own):
         env = {**os.environ, "LYC": lyc("target/plant/compiler", os.path.join(base, "lyc" + EXE)), "LYCHEE_STD": os.path.join(base, "std")}
         found = []
         for name, args in tests:
-            r = subprocess.run([sys.executable, os.path.join(tools, args[0]), flag, "--seed", "12", *args[1:]], capture_output=True, env=env)
+            r = subprocess.run([sys.executable, os.path.join(tools, args[0]), *([] if args[0] == "fuzz_waits.py" else [flag]), "--seed", "12", *args[1:]], capture_output=True, env=env)
             if r.returncode:
                 found.append(name)
         # The suites, until one differs.
