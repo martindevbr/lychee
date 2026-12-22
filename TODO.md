@@ -151,6 +151,8 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 
 ### 3.1 Remove most reference count operations (P1, L)
 
+**Done** (after 0.13), except values from maps and globals, and fields that the same function may assign: borrowed locals, lent arguments and moves (`src/borrow.rs`, `compiler/borrow.lych`). `pipeline` got only about 1% faster, so counts were not what separates it from Rust; the likely cause, not measured, is that each struct is a heap block of its own (item 3.3).
+
 **In short:** every time a reference is copied, a counter goes up and later goes down. Most of these operations can be proven useless.
 
 **Underneath:**
@@ -565,6 +567,8 @@ The plan and its open questions are in `docs/EMBEDDED.md`.
 ## 11. Self-hosting
 
 ### 11.1 Code generator in Lychee (P3, L)
+
+**Progress** (after 0.13): every command except the language server exists in `compiler/`. Before the Rust code can go: the language server, and a package download without git, which is not tested.
 
 **In short:** the lexer, parser, formatter and type checker are already written in Lychee. The code generator is still in Rust.
 

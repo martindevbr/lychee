@@ -55,6 +55,21 @@ struct PxLoaded {
 	diags []PxDiag
 }
 
+// Index of the main file: it follows the files of ld_base.
+const LD_MAIN_FILE = 2
+
+// The files that every program for a system starts with: the prelude and the system layer.
+fn ld_base(linux bool) []str {
+	if linux { return ["prelude", "os_linux"] }
+	return ["prelude", "os_windows"]
+}
+
+// Modules that other standard modules import and that `available:` does not list: parts of a
+// module, named module_part, and std/x509. std/tls has one source per target.
+fn ld_std_hidden() []str {
+	return ["std/http_client", "std/x509", "std/tls"]
+}
+
 fn ld_std_modules() []str {
 	return ["std/http", "std/fs", "std/json", "std/math", "std/time", "std/encoding", "std/hash", "std/csv", "std/regex", "std/template", "std/url", "std/crypto", "std/db", "std/web", "std/ws", "std/heap", "std/deque", "std/linalg", "std/solve", "std/process"]
 }
@@ -63,13 +78,19 @@ fn ld_diag(l PxLoader, file str, pos int, code str, msg str, fix str) {
 	append(l.diags, PxDiag{file: file, line: px_pos_line(pos), col: px_pos_col(pos), code: code, msg: msg, fix: fix})
 }
 
+// The text of a standard file is read without the bodies of its functions.
+fn ld_parse(l PxLoader, name str, src str, trusted bool) PxParsed {
+	if trusted && name != "<entry>" && (env("LYCHEE_CHECK") or "") != "all" { return px_parse_outline(src, name) }
+	return px_parse(src, name)
+}
+
 // Adds one file. False when it, or a file it imports, has errors (then in l.diags).
 fn ld_add(l PxLoader, name str, src str, trusted bool, dir str) bool {
 	prog := l.prog
 	file := len(prog.files)
 	append(prog.files, name)
 	append(prog.trusted, trusted)
-	r := px_parse(src, name)
+	r := ld_parse(l, name, src, trusted)
 	append(prog.parses, r)
 	while len(l.links) <= file { append(l.links, make([]PxLink, 0)) }
 	if len(r.diags) > 0 {
@@ -101,6 +122,7 @@ fn ld_add(l PxLoader, name str, src str, trusted bool, dir str) bool {
 		ld_diag(l, name, px_pos(1, 1), "E050", "`global` is reserved for the standard library", "pass state through parameters or struct fields")
 		return false
 	}
+	nth := 0
 	for it in r.unit.items {
 		pos := px_pos(r.ids.lines[it.id], r.ids.cols[it.id])
 		match it.k {
@@ -121,9 +143,14 @@ fn ld_add(l PxLoader, name str, src str, trusted bool, dir str) bool {
 				}
 				body := PxBlock{stmts: [], inline: true, open: "", tail: []}
 				if b := f.body { body = b }
+				var unread ?PxUnread = none
+				if nth < len(r.unread) && r.unread[nth].line == r.ids.lines[it.id] {
+					unread = r.unread[nth]
+					nth += 1
+				}
 				sym := f.name
 				if f.sym != "" { sym = px_unescape(f.sym) }
-				append(prog.funcs, PxPFunc{name: fname, tparams: f.tparams, params: names, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: px_unescape(f.dll), sym: sym})
+				append(prog.funcs, PxPFunc{name: fname, tparams: f.tparams, params: names, ptys: tys, ret: f.ret, fallible: f.fallible, body: body, unread: unread, file: file, pos: pos, is_test: false, test_name: "", is_ext: f.is_extern, dll: px_unescape(f.dll), sym: sym})
 			}
 			ItTest(tname, body) {
 				fname := "__test_${len(l.tests)}"
@@ -218,10 +245,9 @@ fn ld_read(path str) !str {
 // standard module, -2 after an error (then in l.diags).
 fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int {
 	key := path
-	while ends_with(key, ".lych") { key = key[..len(key) - 4] }
+	while ends_with(key, ".lych") { key = key[..len(key) - 5] }
 	mods := ld_std_modules()
-	// Modules imported by other standard modules and not listed; std/tls has one file per target.
-	if contains(mods, key) || key == "std/http_client" || key == "std/x509" || key == "std/tls" {
+	if contains(mods, key) || contains(ld_std_hidden(), key) {
 		if aliased {
 			ld_diag(l, from, pos, "E002", "a standard module cannot be imported with `as`", "write `import \"${key}\"`; standard names are visible in every file")
 			return -2
@@ -280,7 +306,7 @@ fn ld_note_def(files_of map[str][]int, n str, f int) {
 // The internal name of a definition in file f: name@f when several user files define it,
 // except in the main file.
 fn ld_rename(files_of map[str][]int, n str, f int) str {
-	if f != 2 && len(files_of[px_written(n)]) > 1 { return "${n}@${f}" }
+	if f != LD_MAIN_FILE && len(files_of[px_written(n)]) > 1 { return "${n}@${f}" }
 	return n
 }
 
@@ -360,7 +386,68 @@ fn ld_finish(l PxLoader) {
 			ld_own_add(l, own, prog.const_names[i], f)
 		}
 	}
-	// Exports grow until they stop changing, which also settles import cycles.
+	// Files that import each other see the same names, unless two files define one name.
+	clash := false
+	for w, fs in files_of {
+		if len(fs) > 1 && !starts_with(w, "_") { clash = true }
+	}
+	for f in 0..nfiles { append(prog.scopes, PxScope{user: ld_user(l, f), names: make(map[str][]str), aliases: make(map[str]int), links: l.links[f]}) }
+	for sc in prog.scopes {
+		for lk in sc.links {
+			if lk.alias != "" { sc.aliases[lk.alias] = lk.file }
+		}
+	}
+	if clash { ld_by_growth(l, own) } else { ld_by_reach(l, own) }
+}
+
+// Marks the files whose names file f takes over: f, and what it imports without an alias.
+fn ld_reach(l PxLoader, f int, seen []bool) {
+	if seen[f] { return }
+	seen[f] = true
+	for lk in l.links[f] {
+		if lk.alias == "" && ld_user(l, lk.file) { ld_reach(l, lk.file, seen) }
+	}
+}
+
+// What each file exports and what it sees, when no two files define the same public name: the
+// names of every file it reaches. Files that reach the same ones share the table, so a
+// program of many files that import each other costs one table.
+fn ld_by_reach(l PxLoader, own []LdOwn) {
+	prog := l.prog
+	nfiles := len(prog.files)
+	shared := make(map[str]map[str][]str)
+	for f in 0..nfiles {
+		seen := make([]bool, nfiles)
+		ld_reach(l, f, seen)
+		key := str(seen)
+		if !has(shared, key) {
+			m := make(map[str][]str)
+			for g in 0..nfiles {
+				if !seen[g] { continue }
+				for k, w in own[g].ws {
+					if !starts_with(w, "_") { m[w] = [own[g].ns[k]] }
+				}
+			}
+			shared[key] = m
+		}
+		table := shared[key]
+		append(prog.exports, table)
+		private := any(own[f].ws, w => starts_with(w, "_"))
+		if !private {
+			prog.scopes[f].names = table
+			continue
+		}
+		names := prog.scopes[f].names
+		for w, ns in table { names[w] = ns }
+		for k, w in own[f].ws { names[w] = [own[f].ns[k]] }
+	}
+}
+
+// The same when a name has more than one definition: exports grow until they stop changing,
+// which also settles import cycles.
+fn ld_by_growth(l PxLoader, own []LdOwn) {
+	prog := l.prog
+	nfiles := len(prog.files)
 	exports := prog.exports
 	for f in 0..nfiles {
 		m := make(map[str][]str)
@@ -394,17 +481,11 @@ fn ld_finish(l PxLoader) {
 		if !changed { break }
 	}
 	for f in 0..nfiles {
-		sc := PxScope{user: ld_user(l, f), names: make(map[str][]str), aliases: make(map[str]int), links: make([]PxLink, 0)}
-		append(prog.scopes, sc)
+		sc := prog.scopes[f]
 		if !sc.user { continue }
 		for k, w in own[f].ws { sc.names[w] = [own[f].ns[k]] }
 		for lk in l.links[f] {
-			append(sc.links, lk)
-			if lk.alias != "" {
-				sc.aliases[lk.alias] = lk.file
-				continue
-			}
-			if !ld_user(l, lk.file) { continue }
+			if lk.alias != "" || !ld_user(l, lk.file) { continue }
 			el := exports[lk.file]
 			for w, vs in el {
 				if has(own[f].has, w) { continue }
@@ -479,7 +560,7 @@ fn ld_entry_main(l PxLoader, mode int) str {
 	}
 	// A file of functions for other files to import can be checked without a main.
 	if mode == LD_CHECK { return "fn __entry() {\n\texit(0)\n}\n" }
-	ld_diag(l, l.prog.files[2], px_pos(1, 1), "E040", "missing `fn main()`", "add `fn main() { ... }`, or use `lychee test` to run only the tests")
+	ld_diag(l, l.prog.files[LD_MAIN_FILE], px_pos(1, 1), "E040", "missing `fn main()`", "add `fn main() { ... }`, or use `lychee test` to run only the tests")
 	return ""
 }
 
@@ -487,9 +568,7 @@ fn ld_entry_main(l PxLoader, mode int) str {
 fn ld_start(std_dir str, mode int) PxLoader {
 	prog := PxProgram{funcs: make([]PxPFunc, 0), structs: make([]PxPStruct, 0), enums: make([]PxPEnum, 0), const_names: make([]str, 0), const_vals: make([]PxExpr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]PxType, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]PxParsed, 0), scopes: make([]PxScope, 0), exports: make([]map[str][]str, 0), homes: make(map[str][]PxHome)}
 	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, linux: mode & LD_LINUX != 0, diags: make([]PxDiag, 0), links: make([][]PxLink, 0), user_ids: make(map[str]int), pkg: PxPkg{}}
-	layer := "os_windows"
-	if l.linux { layer = "os_linux" }
-	for name in ["prelude", layer] {
+	for name in ld_base(l.linux) {
 		src := ld_std_text(l, name) catch e {
 			ld_diag(l, "std/${name}", px_pos(1, 1), "E002", "cannot read ${std_dir}/${name}.lych", "run from the repository root")
 			return l
@@ -532,6 +611,8 @@ fn px_load_source_in(path str, src str, mode int, std_dir str, cache str) PxLoad
 fn ld_main(l PxLoader, path str, src str, mode int) PxLoaded {
 	prog := l.prog
 	l.main_dir = px_dir(path)
+	// The main file is known by its path like any other: a file that it imports can import it back.
+	l.user_ids[ld_key(path)] = LD_MAIN_FILE
 	if !ld_add(l, replace(path, "\\", "/"), src, false, px_dir(path)) { return PxLoaded{prog: prog, diags: l.diags} }
 	ld_finish(l)
 	entry := ld_entry(l, mode & 3)

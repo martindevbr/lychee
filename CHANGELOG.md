@@ -4,6 +4,13 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- The compiler in Lychee has every command of the one in Rust except the language server, with the same output, exit codes and files in 206 compared commands: packages, `new`, `summary`, `spec`, `--json`, `mcp` and `upgrade`.
+- `embed("file")` puts the contents of a file into the program when it is compiled. New module `std/process`: `exec(["prog", "arg"], Exec{...})` starts a program without a shell, with input, environment and a time limit. `is_dir`, `delete_dir`, `full_path`, `chmod` and `last_error` in std/fs; `os_name()`.
+- Far fewer reference counts: locals that read a field, an element or a value of a `match` borrow it, arguments are lent, and the last use of a value hands it over. In the compiler itself 73% of the count-ups are gone and the executable is 15% smaller. A program that reads many objects ([docs/bench/objects.lych](docs/bench/objects.lych)) takes 25% less time; `pipeline` hardly changes.
+- `[1, x]`, `max(1, x)`, `Range{low: 0, high: x}` and `[[], [1.0]]` work with a float `x`. Where an int variable gets a float, the error names the declaration to change. `clamp` takes floats.
+- Both compilers read and check only the functions of the library that a program reaches: a hello world compiles in 18 ms instead of 28.
+- A file that imports the main file back no longer loads it twice ("expected A, got A").
+- The README is short, and what it had is in small documents: [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) maps the repository.
 - [SKILLS/lychee](SKILLS/lychee): a skill in the open Agent Skills format that teaches an AI agent how to work with the language. With it in the prompt, a session of Claude Haiku costs 21% less ([docs/trials](docs/trials/README.md)).
 - `select(a, b, ms)` waits for the first of several channels that can receive, or gives -1 when the time is over; `recv(c, ms)?` fails with "timeout"; `make(chan T, n)` makes `send` wait while n values are waiting (before, `n` was accepted and ignored). `ws_messages(ws)` gives the messages of a WebSocket as a channel.
 - `db_transaction(db, () => { ... })?` keeps all of its changes or none. Before, an error between `db_begin` and `db_commit` lost every later write. A `Db` used in another thread stops with a message; before, it was copied without a word and could damage the file.

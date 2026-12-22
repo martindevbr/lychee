@@ -253,6 +253,9 @@ pub struct Func {
     pub ret: Type,
     pub fallible: bool,
     pub body: Vec<Stmt>,
+    /// The text of the body, from its `{`, while nobody needed it: a function of the library
+    /// is parsed when the program reaches it.
+    pub unread: Option<(&'static str, Pos)>,
     pub pos: Pos,
     pub is_test: bool,
     pub test_name: String,
@@ -305,7 +308,7 @@ pub struct Import {
 #[derive(Clone, Debug, Default)]
 pub struct FileScope {
     /// Name as written, to the internal names it may mean; more than one makes it ambiguous here.
-    pub names: HashMap<String, Vec<String>>,
+    pub names: std::sync::Arc<HashMap<String, Vec<String>>>,
     /// `import "x" as a`: alias to the file index of x.
     pub aliases: HashMap<String, u16>,
     /// The imports of the file: file index, path as written, alias.
@@ -325,7 +328,7 @@ pub struct Program {
     /// Per file: the names a user file sees; `None` for standard files.
     pub scopes: Vec<Option<FileScope>>,
     /// Per file: its public names and those of the files it imports without `as`.
-    pub exports: Vec<HashMap<String, Vec<String>>>,
+    pub exports: Vec<std::sync::Arc<HashMap<String, Vec<String>>>>,
     /// Every definition of a user file, by the name as written: file index and internal name.
     pub homes: HashMap<String, Vec<(u16, String)>>,
 }

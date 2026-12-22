@@ -35,11 +35,16 @@ fn sm_fail(s SmState, path str, msg str, fix str) str {
 	return ""
 }
 
-// The source of a standard module by its import path, or "" for any other path.
+// The source of a standard module with that of its parts, by its import path, or "" for any
+// other path.
 fn sm_std(key str) str {
 	if key == "core" || key == "std/prelude" { return px_std_source("prelude") }
-	if contains(ld_std_modules(), key) || key == "std/http_client" || key == "std/x509" { return px_std_source(key[4..]) }
-	return ""
+	if key == "std/tls" || !(contains(ld_std_modules(), key) || contains(ld_std_hidden(), key)) { return "" }
+	src := px_std_source(key[4..])
+	for h in ld_std_hidden() {
+		if starts_with(h, "${key}_") { src += px_std_source(h[4..]) }
+	}
+	return src
 }
 
 // A text as a literal, with the escapes of Rust's debug form.
@@ -120,12 +125,11 @@ fn sm_file(s SmState, path str) str {
 	}
 	out := make([]byte, 0)
 	passed := make([]byte, 0)
-	client := false
 	for it in p.unit.items {
 		match it.k {
 			ItImport(text, alias) {
 				q := px_unescape(text)
-				if q == "std/http_client" { client = true }
+				if standard && starts_with(q, "${key}_") { continue }
 				if standard || starts_with(q, "std/") {
 					push(out, "import \"${q}\"\n")
 				} else if alias == "" {
@@ -175,8 +179,6 @@ fn sm_file(s SmState, path str) str {
 			else { }
 		}
 	}
-	// std/http lists its client too, which lives in a module of its own.
-	if standard && client { push(out, sm_file(SmState{}, "std/http_client")) }
 	push(out, str(passed))
 	return str(out)
 }

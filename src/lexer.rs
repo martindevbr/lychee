@@ -84,15 +84,32 @@ fn is_ident_start(c: u8) -> bool {
 }
 
 pub fn lex(src: &[u8], file: u16, line: u32, col: u32) -> Result<Vec<Token>, Diag> {
-    lex_with(src, file, line, col, false)
+    lex_with(src, file, line, col, false, None)
+}
+
+/// The text of a function body left unread: the line of its `fn`, the place of its `{` and
+/// its range in the file.
+pub struct Unread {
+    pub fn_line: u32,
+    pub pos: Pos,
+    pub range: std::ops::Range<usize>,
+}
+
+/// Lexes a file of the library and leaves the bodies of its functions unread: their tokens are
+/// `{` and `}` only. The library is written in the canonical form, where the body of a
+/// function that starts with `fn` in column 1 ends at the first line that starts with `}`.
+pub fn lex_outline(src: &str, file: u16) -> Result<(Vec<Token>, Vec<Unread>), Diag> {
+    let mut unread = Vec::new();
+    let tokens = lex_with(src.as_bytes(), file, 1, 1, false, Some(&mut unread))?;
+    Ok((tokens, unread))
 }
 
 /// Lexes code written by the checker, whose names may be internal names such as `User@2`.
 pub fn lex_internal(src: &[u8], file: u16) -> Result<Vec<Token>, Diag> {
-    lex_with(src, file, 1, 1, true)
+    lex_with(src, file, 1, 1, true, None)
 }
 
-fn lex_with(src: &[u8], file: u16, line: u32, col: u32, internal: bool) -> Result<Vec<Token>, Diag> {
+fn lex_with(src: &[u8], file: u16, line: u32, col: u32, internal: bool, mut outline: Option<&mut Vec<Unread>>) -> Result<Vec<Token>, Diag> {
     let mut lx = Lexer { s: src, i: 0, line, col, file, internal };
     let mut out: Vec<Token> = Vec::new();
     // Newlines inside ( ) and [ ] do not end a statement. Braces open a fresh context.
@@ -173,6 +190,13 @@ fn lex_with(src: &[u8], file: u16, line: u32, col: u32, internal: bool) -> Resul
                     _ => {}
                 }
                 out.push(Token { tok: Tok::Sym(s), pos });
+                if let (Some(unread), "{", b'\n') = (&mut outline, *s, lx.peek(0)) {
+                    let open = lx.i - 1;
+                    if src[open + 1 - pos.col as usize..].starts_with(b"fn ") {
+                        while !lx.done() && !(lx.bump() == b'\n' && lx.peek(0) == b'}') {}
+                        unread.push(Unread { fn_line: pos.line, pos, range: open..(lx.i + 1).min(src.len()) });
+                    }
+                }
             }
             None => {
                 let fix = if c == b'~' { "bitwise not is `x ^ -1`" } else { "" };
