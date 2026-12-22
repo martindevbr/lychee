@@ -30,6 +30,7 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/url](modules/url.md) | URLs, percent-encoding and query strings. |
 | [std/db](modules/db.md) | Embedded database in one file, with a write-ahead log. |
 | [std/js](modules/js.md) | JavaScript around a program built with --target wasm: a page, or node. |
+| [std/bus](modules/bus.md) | I2C and SPI on chips and Linux, recordings of them, and drivers: std/bmi270, std/st7789. |
 | [std/chip](modules/chip.md) | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3. |
 | [std/web](modules/web.md) | Websites on top of std/http, safe by default. |
 | [std/ws](modules/ws.md) | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss://. |

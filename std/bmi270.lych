@@ -1,0 +1,109 @@
+// Driver of the motion sensor BMI270 on I2C: identity, clock and temperature; acceleration and rotation once it has its program. import "std/bmi270"
+//
+//   m := bmi270_open(b, 0x69)?
+//   println(bmi270_celsius(m)?)
+//
+// The sensor measures motion only after it was given a program of about 8 KB that its maker
+// (Bosch) publishes under a license of its own. It is not part of Lychee: whoever has it calls
+// bmi270_start(m, block). Without it everything else works and motion fails with a message.
+
+import "std/bus"
+
+struct Bmi270 {
+	bus I2c
+	addr int
+}
+
+// Three numbers: in g, or in degrees a second.
+struct Motion {
+	x float
+	y float
+	z float
+}
+
+fn __bmi270_get(m Bmi270, reg int, n int) ![]byte {
+	return i2c_ask(m.bus, m.addr, [byte(reg)], n)?
+}
+
+fn __bmi270_set(m Bmi270, reg int, v int) ! {
+	i2c_write(m.bus, m.addr, [byte(reg), byte(v)])?
+}
+
+// Looks for the sensor, resets it and switches its parts on.
+fn bmi270_open(bus I2c, addr int) !Bmi270 {
+	m := Bmi270{bus: bus, addr: addr}
+	id := int(__bmi270_get(m, 0, 1)?[0])
+	if id != 0x24 { fail "no BMI270 at address ${addr}: its identity is ${id} and not 36" }
+	__bmi270_set(m, 0x7E, 0xB6)?
+	sleep(5)
+	// Not asleep between two values.
+	__bmi270_set(m, 0x7C, 0)?
+	sleep(1)
+	__bmi270_power(m)?
+	return m
+}
+
+fn __bmi270_power(m Bmi270) ! {
+	// 100 values a second, up to 8 g and 2000 degrees a second; both and the temperature on
+	__bmi270_set(m, 0x40, 0xA8)?
+	__bmi270_set(m, 0x41, 2)?
+	__bmi270_set(m, 0x42, 0xA9)?
+	__bmi270_set(m, 0x43, 0)?
+	__bmi270_set(m, 0x7D, 14)?
+	sleep(50)
+}
+
+// A number of 16 bits with a sign, the lower byte first.
+fn __bmi270_word(b []byte, at int) int {
+	v := int(b[at]) | int(b[at + 1]) << 8
+	if v >= 32768 { v -= 65536 }
+	return v
+}
+
+// The temperature of the chip, which is warmer than the air.
+fn bmi270_celsius(m Bmi270) !float {
+	v := __bmi270_word(__bmi270_get(m, 0x22, 2)?, 0)
+	if v == -32768 { fail "the BMI270 has no temperature yet" }
+	return 23.0 + float(v) / 512.0
+}
+
+// The clock of the sensor: steps of 39.0625 microseconds, 24 bits.
+fn bmi270_ticks(m Bmi270) !int {
+	b := __bmi270_get(m, 0x18, 3)?
+	return int(b[0]) | int(b[1]) << 8 | int(b[2]) << 16
+}
+
+// Gives the sensor the program of its maker, which makes it measure motion.
+fn bmi270_start(m Bmi270, block []byte) ! {
+	__bmi270_set(m, 0x59, 0)?
+	at := 0
+	while at < len(block) {
+		// The place counts words of two bytes: 4 bits, then 8.
+		i2c_write(m.bus, m.addr, [byte(0x5B), byte(at / 2 & 15), byte(at / 32)])?
+		part := [byte(0x5E)]
+		for k in at..min(at + 64, len(block)) { append(part, block[k]) }
+		i2c_write(m.bus, m.addr, part)?
+		at += 64
+	}
+	__bmi270_set(m, 0x59, 1)?
+	sleep(150)
+	state := int(__bmi270_get(m, 0x21, 1)?[0]) & 15
+	if state != 1 { fail "the BMI270 did not take the program (state ${state})" }
+	__bmi270_power(m)?
+}
+
+fn __bmi270_motion(m Bmi270, reg int, scale float) !Motion {
+	if int(__bmi270_get(m, 0x21, 1)?[0]) & 15 != 1 { fail "the BMI270 measures motion only with the program of its maker: bmi270_start(m, block)" }
+	b := __bmi270_get(m, reg, 6)?
+	return Motion{x: float(__bmi270_word(b, 0)) / scale, y: float(__bmi270_word(b, 2)) / scale, z: float(__bmi270_word(b, 4)) / scale}
+}
+
+// Acceleration in g: 1 downwards when nothing moves.
+fn bmi270_acceleration(m Bmi270) !Motion {
+	return __bmi270_motion(m, 0x0C, 4096.0)?
+}
+
+// Rotation in degrees a second.
+fn bmi270_rotation(m Bmi270) !Motion {
+	return __bmi270_motion(m, 0x12, 16.384)?
+}

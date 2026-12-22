@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `db` (a database in one file), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `db` (a database in one file), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `heap`, `deque`, `bus` (I2C, SPI), `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
 
 ## Modules in detail
 
@@ -243,6 +243,10 @@ In JSON structs keep it in a `str` field: `dec(item.price)`, `dec_text(x)`; a JS
 ### std/zip
 
 `import "std/zip"`: `unzip(path, dir)?`, `zip_dir(dir, path)?`, `zip_files(map of name to text)? str`; `z := zip_open(path)?` or `zip_from(data)?`, `z.entries` (`.name .size`), `zip_read(z, name)?`, `zip_close(z)`; `w := zip_create(path)?`, `zip_add(w, name, data)?`, `zip_finish(w)?`.
+
+### std/bus
+
+`b := i2c_open(sda, scl, hz)?` on a chip or `i2c_open_dev("/dev/i2c-1")?`, `i2c_scan(b)?`, `i2c_write(b, addr, bytes)?`, `i2c_read(b, addr, n)?`, `i2c_ask(b, addr, bytes, n)?`; `s := spi_open(sck, mosi, miso, cs, hz)?`, `spi_send(s, bytes)?`, `spi_move(s, bytes)?`. Without the device: `t := replay(text)?`, `i2c_replay(t)`, `replay_end(t)?`; the text: `t := new_tape()`, `i2c_record(b, t)`, `tape_text(t)`. Drivers: std/bmi270, std/st7789.
 
 ### std/regex
 

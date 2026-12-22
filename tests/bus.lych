@@ -1,0 +1,152 @@
+// std/bus and its drivers against recordings: two made on an M5Stack Cardputer ADV
+// (tests/bus/record.lych), the others written by hand.
+import "std/bus"
+import "std/bmi270"
+import "std/st7789"
+import "bus/calls.lych"
+
+fn problem(f fn() !) str {
+	f() catch e { return e }
+	return "nothing"
+}
+
+test "the motion sensor, as it answered on the device" {
+	text := replace(embed("bus/bmi270.txt"), "\r", "")
+	t := replay(text)?
+	said := use_sensor(i2c_replay(t))?
+	replay_end(t)?
+	assert said == "100 ms of the chip are 2566 steps of the sensor, 100.2 ms\n35.12 C\nthe BMI270 measures motion only with the program of its maker: bmi270_start(m, block)\nI2C: nobody answers at address 0x50"
+	// What the device said at the time stands at the top of the recording.
+	for l in split(said, "\n") { assert contains(text, "# ${l}\n") }
+}
+
+test "the screen gets the same commands as on the device" {
+	t := replay(embed("bus/st7789.txt"))?
+	use_screen(spi_replay(t), bus_pin_replay(t, 34), bus_pin_replay(t, 33))?
+	replay_end(t)?
+}
+
+test "every kind of line, written by hand" {
+	t := replay("i2c 0x20 send 01 get 02\ni2c 0x20 get 03 04\nspi send 9F 00 00 00 00 get 00 EF 40 18 00\npin 7 low\n")?
+	b := i2c_replay(t)
+	assert i2c_ask(b, 0x20, [1], 1)? == [byte(2)] && i2c_read(b, 0x20, 2)? == [byte(3), byte(4)]
+	assert spi_move(spi_replay(t), [0x9F, 0, 0, 0, 0])? == [byte(0), byte(0xEF), byte(0x40), byte(0x18), byte(0)]
+	bus_pin_set(bus_pin_replay(t, 7), false)?
+	replay_end(t)?
+}
+
+test "motion, once the sensor has a program (written by hand, no device)" {
+	t := replay("
+i2c 0x68 send 00 get 24
+i2c 0x68 send 7E B6
+i2c 0x68 send 7C 00
+i2c 0x68 send 40 A8
+i2c 0x68 send 41 02
+i2c 0x68 send 42 A9
+i2c 0x68 send 43 00
+i2c 0x68 send 7D 0E
+# a program of 66 bytes: two parts, the second at word 32
+i2c 0x68 send 59 00
+i2c 0x68 send 5B 00 00
+i2c 0x68 send 5E 07*64
+i2c 0x68 send 5B 00 02
+i2c 0x68 send 5E 07 07
+i2c 0x68 send 59 01
+i2c 0x68 send 21 get 01
+i2c 0x68 send 40 A8
+i2c 0x68 send 41 02
+i2c 0x68 send 42 A9
+i2c 0x68 send 43 00
+i2c 0x68 send 7D 0E
+i2c 0x68 send 21 get 01
+i2c 0x68 send 0C get 00 10 00 F0 00 08
+i2c 0x68 send 21 get 01
+i2c 0x68 send 12 get 00 40 00 C0 00 00
+i2c 0x68 send 22 get 00 80
+")?
+	m := bmi270_open(i2c_replay(t), 0x68)?
+	bmi270_start(m, make([]byte, 66, 7))?
+	a := bmi270_acceleration(m)?
+	assert a.x == 1.0 && a.y == -1.0 && a.z == 0.5
+	r := bmi270_rotation(m)?
+	assert r.x == 1000.0 && r.y == -1000.0 && r.z == 0.0
+	assert problem(() => { bmi270_celsius(m)? }) == "the BMI270 has no temperature yet"
+	replay_end(t)?
+	other := replay("i2c 0x69 send 00 get 43")?
+	assert problem(() => { bmi270_open(i2c_replay(other), 0x69)? }) == "no BMI270 at address 105: its identity is 67 and not 36"
+}
+
+test "a program that asks for something else sees both lines" {
+	t := replay("# start\n\ni2c 0x76 send D0 get 60\n")?
+	b := i2c_replay(t)
+	assert problem(() => { i2c_ask(b, 0x76, [0xD1], 1)? }) == "the recording has in line 3\n  i2c 0x76 send D0 get 60\nbut the program asked\n  i2c 0x76 send D1 get"
+	assert problem(() => { i2c_ask(b, 0x76, [0xD0], 2)? }) == "the recording gives 1 bytes in line 3, but the program asked for 2"
+	assert problem(() => { i2c_read(b, 0x76, 1)? }) == "the recording is over, but the program goes on with\n  i2c 0x76 get"
+	assert problem(() => { i2c_read(b, 128, 1)? }) == "I2C: an address has 7 bits, 0 to 127, not 128"
+	u := replay("pin 3 low\npin 3 high")?
+	bus_pin_set(bus_pin_replay(u, 3), false)?
+	assert problem(() => { replay_end(u)? }) == "the recording goes on in line 2 with\n  pin 3 high"
+}
+
+test "bytes as text and back" {
+	for t in [["", ""], ["00", " 00"], ["AB ab", " AB AB"], ["0 1", "'0' is not a byte: two hexadecimal digits"], ["00*5", " 00*5"], ["00 00 00 00 01", " 00*4 01"], ["(F8 00)*4", " (F8 00)*4"], ["01 (F8 00)*3 02", " 01 F8 00 F8 00 F8 00 02"], ["(F8 00", "a ) is missing"], ["(F8", "a ) is missing"], ["(F8 00)", "a pair needs its number, as in (F8 00)*120"], ["00*x", "'x' is not a number of times"], ["00*0", "0 times is not possible"], ["00*1000001", "1000001 times is not possible"], ["00*999999 00 00", "1 times is not possible"]] {
+		got := ""
+		// The text goes through a question of the program and back out of the recording.
+		r := replay("spi send ${t[0]}") catch e {
+			got = replace(e, "recording, line 1: ", "")
+			new_tape()
+		}
+		if got == "" {
+			said := problem(() => { bus_pin_set(bus_pin_replay(r, 1), true)? })
+			assert contains(said, "pin 1 high")
+			continue
+		}
+		assert got == t[1]
+	}
+	assert tape_bytes([0xF8, 0, 0xF8, 0, 0xF8, 0, 0xF8, 0, 1, 2]) == " (F8 00)*4 01 02" && tape_bytes([7, 7, 7, 7, 7, 8]) == " 07*5 08"
+	random_seed(7)
+	for _ in 0..500 {
+		data := make([]byte, 0)
+		for _ in 0..random(6) { for k in 0..random(9) { append(data, byte(random(3) * (k % (1 + random(2))))) } }
+		t := replay("i2c 0x10 send 01 get${tape_bytes(data)}")?
+		if len(data) == 0 { continue }
+		assert i2c_ask(i2c_replay(t), 0x10, [1], len(data))? == data
+	}
+}
+
+test "lines that are no recording" {
+	for l in ["hello", "i2c", "i2c 0x1 send 00", "i2c 0x50 take 00", "pin 3", "pin 3 up", "spi get 00", "spi send zz", "i2c 0x50 send 00 get q", "i2c 0x50 send get 00 x"] {
+		assert starts_with(problem(() => { replay("# one\n${l}")? }), "recording, line 2: ")
+	}
+	random_seed(8)
+	parts := ["i2c", "spi", "pin", "0x50", "send", "get", "fails", "00", "(F8", "00)*4", "00*9", "*", "(", ")", " ", "#", "\n", "low", "3"]
+	for _ in 0..3000 {
+		text := make([]byte, 0)
+		for _ in 0..random(9) { push(text, "${parts[random(len(parts))]}${repeat(" ", random(2))}") }
+		t := replay(str(text)) catch e { continue }
+		// Whatever was taken can be asked, and never stops the program.
+		problem(() => { i2c_ask(i2c_replay(t), 0x50, [0], 1)? })
+		problem(() => { spi_move(spi_replay(t), [0])? })
+	}
+}
+
+test "drawing outside of the screen" {
+	t := replay("")?
+	s := St7789{bus: spi_replay(t), dc: bus_pin_replay(t, 1), width: 240, height: 135, left: 0, top: 0}
+	assert problem(() => { st7789_fill(s, 200, 0, 41, 1, 0)? }) == "41 by 1 dots at 200, 0 are outside the screen of 240 by 135"
+	assert problem(() => { st7789_draw(s, 0, 0, 2, 2, [0])? }) == "2 by 2 dots are 8 bytes, not 1"
+}
+
+test "a computer without such a bus says so" {
+	if os_name() == "chip" { return }
+	said := problem(() => { i2c_open(8, 9, 100000)? })
+	assert starts_with(said, "I2C: ") && (contains(said, "against a recording") || contains(said, "i2c_open_dev"))
+	assert starts_with(problem(() => { spi_open(1, 2, 3, 4, 1000000)? }), "SPI: ")
+	if os_name() != "linux" { return }
+	assert problem(() => { i2c_open_dev("/dev/i2c-none")? }) == "I2C: cannot open /dev/i2c-none (error 2)"
+	// Something that opens and is no bus: the call reaches the system.
+	b := i2c_open_dev("/dev/null")?
+	assert problem(() => { i2c_ask(b, 0x50, [0], 4)? }) == "I2C: this is not an I2C bus"
+	s := spi_open_dev("/dev/null", 1000000)?
+	assert problem(() => { spi_move(s, [1, 2, 3])? }) == "SPI: this is not an SPI bus"
+}
