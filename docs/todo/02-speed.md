@@ -4,6 +4,8 @@ Current position (pinned to one core): Lychee is faster than Rust on allocation-
 
 ## 2.1 Loop optimizations (P1, L)
 
+**Now** (after 0.14): invariant values, running sums and rows leave the innermost loops that count up. Unrolling checked sums made them slower, and vectors would save at most 19 of the 129 ms of `numbers`. Open: loops that count down, and loops with calls or `append`.
+
 **In short:** the compiler translates loops almost literally. Rust's compiler (LLVM) rewrites them to do less work.
 
 **Underneath:** the missing passes are these.
@@ -19,6 +21,8 @@ The IR in `src/ir.rs` and the passes in `src/opt.rs` are where they belong. Loop
 **Done so far** (after 0.11): division and remainder by a power of two of a value the range pass shows is never negative are one shift and one mask (a loop of `i % 8` and `i / 16` went from 399 to 145 ms). Division by other constants was already a multiplication. After 0.12: lengths and element addresses, multiplications and float operations that do not change leave the loop (`opt::hoist`), and values at hand are reused (`opt::reuse`). Still missing: checked operations such as `i * n` in the inner loop of a matrix product, running sums in place of `k * n`, and unrolling.
 
 ## 2.2 Bounds check removal (P1, M)
+
+**Now** (after 0.14): one look before the loop replaces the checks inside it, also for `make([]bool, n + 1)` with `j <= n`. Open: `[]bool` in bytes instead of words, which is what the sieve lacks against C.
 
 **In short:** every `xs[i]` checks that `i` is inside the list. When the compiler can prove it, the check is wasted work.
 

@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- Inner loops that count up and index lists, grids or tables look once before they start whether any check can fail, and run without checks when none can; otherwise the loop runs as written, with the same stop and message. A mean of four grid neighbors takes a third of the time, a matrix product by hand half ([docs/bench/loops.lych](docs/bench/loops.lych)). Smallest, largest and counts with a condition no longer jump.
 - Map literals: `{"a": 1}`, and `map[str]int{}` as in Go. `error_of(f(x))` gives the message of a failed call, for tests. `for k, v in f()` works on the result of a call, and `[]` goes where an optional list is expected.
 - Whole sessions that change a program of 1,240 lines were measured: they cost 1.4 to 1.6 times those in Python with Claude Haiku and about 1.13 times with Sonnet, with no difference in defects or regressions ([docs/trials](docs/trials/README.md)).
 - The compiler in Lychee and the library are in files of at most 600 lines, one responsibility each; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says which to open. `TODO.md` lists only what is open.
