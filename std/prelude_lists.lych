@@ -285,16 +285,34 @@ fn __append1(xs int, v int) int {
 }
 
 fn __strcmp(a str, b str) int {
-	n := min(len(a), len(b))
-	p := __buf(__addr(a))
-	q := __buf(__addr(b))
-	i := 0
-	while i + 8 <= n && __ld(p + i) == __ld(q + i) { i += 8 }
+	return __order(__addr(a), __addr(b), 0)
+}
+
+// Below 0, 0 or above it: the order of two texts whose bytes before place i, a multiple of 8,
+// are the same.
+fn __order(a int, b int, i int) int {
+	n := min(__ld(a), __ld(b))
+	p := __ld(a + 16)
+	q := __ld(b + 16)
 	while i < n {
-		if __ldb(p + i) != __ldb(q + i) { return __ldb(p + i) - __ldb(q + i) }
-		i += 1
+		x := 0
+		y := 0
+		if i + 8 <= n {
+			x = __ld(p + i)
+			y = __ld(q + i)
+		} else {
+			x = __tail(p + i, n - i)
+			y = __tail(q + i, n - i)
+		}
+		d := x ^ y
+		if d != 0 {
+			// The first byte that differs decides.
+			k := __first_byte((((d & 9187201950435737471) + 9187201950435737471) | d) & -9187201950435737472) * 8
+			return ((x >> k) & 255) - ((y >> k) & 255)
+		}
+		i += 8
 	}
-	return len(a) - len(b)
+	return __ld(a) - __ld(b)
 }
 
 // remove(xs, i) as a statement.

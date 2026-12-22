@@ -95,8 +95,122 @@ fn sort_ints(xs []int) {
 }
 
 // Sorts in place by byte order.
-fn sort_strs(xs []str) {
-	__msort(xs, (a, b) => a < b)
+fn sort_strs(xs []str) { __sort_texts(__buf(__addr(xs)), 0, len(xs)) }
+
+// Sorts the n texts at ka by byte order, and moves the n words at pa with them when pa is not 0.
+// Equal texts keep their order. Eight bytes of every text make a word that sorts like them,
+// the words are sorted, and only texts with the same word are looked at again, from the next
+// eight bytes on. So no byte is read more than once or twice, however alike the texts are.
+fn __sort_texts(ka int, pa int, n int) {
+	k := 1
+	while k < n && __order(__ld(ka + k * 8 - 8), __ld(ka + k * 8), 0) <= 0 { k += 1 }
+	if k >= n { return }
+	// Parts still to be sorted: from, to, and the bytes that are the same in all of a part.
+	todo := [0, n, 0]
+	while len(todo) > 0 {
+		m := len(todo)
+		lo := todo[m - 3]
+		hi := todo[m - 2]
+		at := todo[m - 1]
+		__st(__addr(todo), m - 3)
+		if hi - lo <= 24 {
+			__insert_texts(ka, pa, lo, hi, at)
+			continue
+		}
+		// The word at k is that of text lo + k. Zeros stand for the bytes behind the end of a text.
+		size := hi - lo
+		words := __raw(size * 8)
+		first := __text_word(__ld(ka + lo * 8), at)
+		same := true
+		ended := 0
+		for i in 0..size {
+			t := __ld(ka + (lo + i) * 8)
+			w := __text_word(t, at)
+			__st(words + i * 8, w)
+			if w != first { same = false }
+			if __ld(t) <= at { ended += 1 }
+		}
+		if ended > 0 {
+			// These differ from the others, and from each other, by zero bytes at the end alone.
+			for i in 0..size { __st(words + i * 8, min(__ld(__ld(ka + (lo + i) * 8)), at + 1)) }
+			__sort_words(words, ka + lo * 8, pa, lo, size)
+			__rawfree(words)
+			if ended < size { __todo(todo, lo + ended, hi, at) }
+			continue
+		}
+		if same {
+			__rawfree(words)
+			__todo(todo, lo, hi, at + 8)
+			continue
+		}
+		__sort_words(words, ka + lo * 8, pa, lo, size)
+		i := 0
+		while i < size {
+			w := __ld(words + i * 8)
+			j := i + 1
+			while j < size && __ld(words + j * 8) == w { j += 1 }
+			if j - i > 1 { __todo(todo, lo + i, lo + j, at + 8) }
+			i = j
+		}
+		__rawfree(words)
+	}
+}
+
+fn __todo(todo []int, lo int, hi int, at int) {
+	append(todo, lo)
+	append(todo, hi)
+	append(todo, at)
+}
+
+// The eight bytes of the text t from place i on as an int that sorts like them: the first byte
+// is the highest, and the highest bit is turned round because ints have a sign.
+fn __text_word(t int, i int) int {
+	n := __ld(t) - i
+	w := 0
+	if n >= 8 { w = __ld(__ld(t + 16) + i) } else if n > 0 { w = __tail(__ld(t + 16) + i, n) }
+	w = ((w >> 8) & 71777214294589695) | ((w & 71777214294589695) << 8)
+	w = ((w >> 16) & 281470681808895) | ((w & 281470681808895) << 16)
+	return (((w >> 32) & 4294967295) | (w << 32)) ^ (1 << 63)
+}
+
+// Sorts the words, and with them the n texts at ka and the words from place lo on at pa.
+fn __sort_words(words int, ka int, pa int, lo int, n int) {
+	if pa == 0 {
+		__radix(words, ka, n)
+		return
+	}
+	order := __raw(n * 8)
+	for i in 0..n { __st(order + i * 8, i) }
+	__radix(words, order, n)
+	__permute(ka, order, n)
+	__permute(pa + lo * 8, order, n)
+	__rawfree(order)
+}
+
+// Puts the word at place order[i] in place i.
+fn __permute(a int, order int, n int) {
+	old := __raw(n * 8)
+	__copy(old, a, n * 8)
+	for i in 0..n { __st(a + i * 8, __ld(old + __ld(order + i * 8) * 8)) }
+	__rawfree(old)
+}
+
+fn __insert_texts(ka int, pa int, lo int, hi int, at int) {
+	for i in lo + 1..hi {
+		t := __ld(ka + i * 8)
+		j := i
+		while j > lo && __order(t, __ld(ka + j * 8 - 8), at) < 0 {
+			__st(ka + j * 8, __ld(ka + j * 8 - 8))
+			j -= 1
+		}
+		if j == i { continue }
+		__st(ka + j * 8, t)
+		if pa != 0 {
+			w := __ld(pa + i * 8)
+			for k in 0..i - j { __st(pa + (i - k) * 8, __ld(pa + (i - k) * 8 - 8)) }
+			__st(pa + j * 8, w)
+		}
+	}
 }
 
 // ---- functions over lists ----
@@ -172,6 +286,12 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 	sorted := false
 	if __ints(ks) == 1 && n >= 100 {
 		__radix(ka, pa, n)
+		lo = n
+		sorted = true
+	}
+	// Texts, the only keys that are references.
+	if __ints(ks) == 0 && __tid(__addr(ks)) == 1 {
+		__sort_texts(ka, pa, n)
 		lo = n
 		sorted = true
 	}
