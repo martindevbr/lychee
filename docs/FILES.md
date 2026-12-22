@@ -15,7 +15,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_cases | 740 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_expr | 560 | Checks expressions: names, literals, indexing, error handling |
 | check_generic | 570 | Checks function literals and calls of generic functions, variants and structs |
-| check_json | 460 | Calls with type arguments written, and the JSON and database conversions made for each type |
+| check_json | 540 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check_match | 290 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check_names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check_ops | 300 | Checks `make`, fields, struct literals and operators |
@@ -118,7 +118,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_tests | 420 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 180 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| std_files | 190 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 150 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 540 | The typed, lowered program that check.lych produces for the code generator |
@@ -200,6 +200,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | decimal | 300 | Exact decimal numbers, for money |
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
 | encoding | 150 | Hex and base64 text encodings of bytes |
+| fourier | 270 | The Fourier transform, convolution and spectra |
+| fourier_run | 460 | Part of std/fourier: the transform itself, on addresses |
+| fourier_signal | 130 | Part of std/fourier: windows, power spectra and filters |
 | fs | 200 | File access |
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
@@ -217,7 +220,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | jobs | 320 | Work for later, kept in a table of std/db until it is done |
 | jobs_times | 90 | Part of std/jobs: jobs that come again and again |
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
-| json | 370 | JSON values, parsing and writing, and typed conversion |
+| json | 380 | JSON values, parsing and writing, and typed conversion |
+| json_rows | 150 | Part of std/json: rows of a database read straight into structs |
 | json_typed | 540 | Part of std/json: json_decode, json_encode and form_decode for any type |
 | linalg | 260 | Vectors and matrices of floats |
 | linalg_eigen | 200 | Part of std/linalg: eigenvalues and singular values |
@@ -230,7 +234,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | math_trig | 440 | Part of std/math: trigonometric and hyperbolic functions |
 | net | 280 | Connections over TCP and TLS, and datagrams over UDP, for programs that speak a protocol of their own |
 | net_bytes | 70 | Part of std/net: whole numbers of 2, 4 and 8 bytes inside binary data |
-| net_conn | 300 | Part of std/net: a connection from the inside, with or without TLS, and how long it may take |
+| net_conn | 320 | Part of std/net: a connection from the inside, with or without TLS, and how long it may take |
 | net_udp | 90 | Part of std/net: datagrams over UDP |
 | os_chip | 260 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
 | os_chip_c3 | 90 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
@@ -254,16 +258,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_windows_net | 390 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 200 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_run | 530 | Operating system layer for Windows: running other programs |
-| postgres | 140 | A client for PostgreSQL |
+| postgres | 160 | A client for PostgreSQL |
 | postgres_conn | 340 | Part of std/postgres: the address of a database, opening a connection, and who is who |
 | postgres_md5 | 70 | Part of std/postgres: MD5 (RFC 1321), which only old servers ask for |
 | postgres_pool | 300 | Part of std/postgres: the pool of connections that threads share, and transactions |
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
-| postgres_wire | 390 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
+| postgres_wire | 420 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
 | prelude | 380 | Lychee runtime and core library |
 | prelude_copies | 280 | Core library: copies of values between threads |
 | prelude_decimals | 160 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
-| prelude_floats | 450 | Core library: floats to text and back, exactly |
+| prelude_floats | 490 | Core library: floats to text and back, exactly |
 | prelude_format | 200 | Core library: rounding, fmt, repeat and padding |
 | prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 340 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
@@ -281,7 +285,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | solve | 430 | Equations, integrals, differential equations and minima |
 | solve_calculus | 210 | Part of std/solve: integrals and differential equations |
 | solve_minima | 180 | Part of std/solve: minima of functions |
+| special | 270 | The error function, gamma and beta |
+| special_inc | 300 | Part of std/special: the incomplete gamma and beta functions and their inverses |
 | st7789 | 90 | Driver of the display controller ST7789, colour screens of up to 240 by 320 dots on SPI |
+| stats | 450 | Statistics: what data says, distributions, tests |
+| stats_dist | 320 | Part of std/stats: distributions, their densities, their parts and the inverse |
+| stats_random | 160 | Part of std/stats: random numbers of the distributions |
+| stats_tests | 210 | Part of std/stats: tests of hypotheses and confidence intervals |
 | template | 270 | A small text template engine for HTML |
 | template_html | 350 | Part of std/template: the place of a value in the HTML, and how it is escaped there |
 | time | 200 | Dates and time zones, proleptic Gregorian calendar |
