@@ -117,8 +117,12 @@ def main():
     ap.add_argument("--seed", type=int, default=random.randrange(1 << 30))
     ap.add_argument("--programs", type=int, default=100)
     ap.add_argument("--wasm", action="store_true", help="native against WebAssembly in node")
-    ap.add_argument("--chip", action="store_true", help="native against the ESP32-C3 in the simulator")
+    ap.add_argument("--chip", action="store_true", help="native against a chip in the simulator: CHIP_TARGET, else the ESP32-C3")
+    ap.add_argument("--board", action="store_true", help="native against a real ESP32-S3 (board.py), for few cases")
     a = ap.parse_args()
+    if a.board:
+        a.chip = True
+        chip.on_board()
     print("seed", a.seed, flush=True)
     r = random.Random(a.seed)
     lines = nans = 0

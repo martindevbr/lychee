@@ -261,10 +261,14 @@ def main():
     ap.add_argument("--seed", type=int, default=random.randrange(1 << 30))
     ap.add_argument("--cases", type=int, default=400)
     ap.add_argument("--wasm", action="store_true", help="native against WebAssembly in node")
-    ap.add_argument("--chip", action="store_true", help="native against the ESP32-C3 in the simulator")
+    ap.add_argument("--chip", action="store_true", help="native against a chip in the simulator: CHIP_TARGET, else the ESP32-C3")
+    ap.add_argument("--board", action="store_true", help="native against a real ESP32-S3 (board.py), for few cases")
     ap.add_argument("--check", action="store_true", help="every pass, native against the checking interpreter, which "
                     "stops at a read outside an object even when its value is not used")
     a = ap.parse_args()
+    if a.board:
+        a.chip = True
+        chip.on_board()
     print("seed", a.seed, flush=True)
     r = random.Random(a.seed)
     done = stopped = skipped = 0
@@ -281,7 +285,7 @@ def main():
                     os.environ["LYCHEE_INTERP"] = "check"
                     continue
                 if tag == "chip":
-                    exes.append([wasm.lyc(), "run", "--target", "esp32c3", path])
+                    exes.append([wasm.lyc(), "run", "--target", chip.TARGET, path])
                     continue
                 if tag == "wasm":
                     err = wasm.build(path, os.path.join(d, f"w{done}.wasm"))
@@ -300,6 +304,10 @@ def main():
                     got = []
                     for exe in exes:
                         try:
+                            if a.board and exe is exes[-1]:
+                                p = chip.result(path, args=[str(k), str(size)], timeout=20)
+                                got.append((p.returncode, p.stdout + p.stderr, ""))
+                                continue
                             p = subprocess.run([*exe, str(k), str(size)], capture_output=True, text=True, timeout=20 if a.check else 4)
                             # A chip has one serial port for both.
                             got.append((p.returncode, p.stdout + p.stderr, "") if a.chip else (p.returncode, p.stdout, p.stderr))

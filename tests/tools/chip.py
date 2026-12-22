@@ -11,7 +11,7 @@ against native ones. tests/tools/board.py runs the same programs on a real ESP32
     python tests/tools/chip.py --bench            flash, RAM and instructions of small programs
 
 The random programs of the other tools run against it with --chip: fuzz_loops.py, fuzz_floats.py
-and fuzz_refs.py. A chip has one serial port, so standard output and errors are compared as one
+and fuzz_refs.py; CHIP_TARGET=esp32s3 makes it that chip, --board the real one (board.py). A chip has one serial port, so standard output and errors are compared as one
 text. The memory is larger than that of the chip here (LYCHEE_RAM, LYCHEE_STACK): suites hold
 more than a firmware does. As in wasm.py, test blocks that need what the chip lacks are left
 out on both sides.
@@ -30,7 +30,7 @@ from wasm import LYCHEE, ROOT, lyc
 # The slow suites below need up to 100 times 10 ** 9.
 LIMIT = 10 ** 10
 
-TARGET = "esp32c3"
+TARGET = os.environ.get("CHIP_TARGET", "esp32c3")
 
 ENV = {**wasm.ENV, "LYCHEE_RAM": str(64 << 20), "LYCHEE_STACK": str(1 << 20), "LYCHEE_SIM": os.environ.get("LYCHEE_SIM") or str(LIMIT)}
 SKIP = wasm.SKIP | {"db", "library"}
@@ -39,6 +39,14 @@ SLOW = {"linalg", "solve"}
 
 # How the error of a program begins that needs more memory than a board has (board.py).
 TIGHT = "NEEDS MORE MEMORY"
+
+
+def on_board():
+    """From here on, result() is what a real board says."""
+    global result
+    import board
+    result = board.result
+
 
 EDGES = os.path.join(ROOT, "tests", "tools", "chip_edges.lych")
 
@@ -206,7 +214,7 @@ def main():
     ap.add_argument("--plant", nargs="?", const="", metavar="TEXT", help="all the errors, or those with TEXT in their name")
     ap.add_argument("--cases", type=int, default=40, help="functions of fuzz_loops for each error of --plant")
     a = ap.parse_args()
-    TARGET = a.target
+    TARGET = os.environ["CHIP_TARGET"] = a.target
     if a.bench:
         return bench()
     if a.plant is not None:
