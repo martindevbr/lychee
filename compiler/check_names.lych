@@ -34,8 +34,8 @@ fn ck_seen(c PxCk, name str, f int) PxSeen {
 		return SeMany(v)
 	}
 	if !has(c.m.homes, name) { return SeName(name) }
-	// `embed` is no function that the library has to define.
-	if name == "embed" || has(c.m.std_names, name) { return SeName(name) }
+	// These are no functions that the library has to define.
+	if name == "embed" || name == "error_of" || has(c.m.std_names, name) { return SeName(name) }
 	if starts_with(name, "_") { return SePrivate(c.m.homes[name][0].file) }
 	return SeHidden
 }
