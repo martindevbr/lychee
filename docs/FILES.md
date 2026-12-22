@@ -7,7 +7,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | `compiler/` | Lines | What it is |
 |---|---|---|
 | ast | 280 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
-| back | 150 | From the lowered program to the homes of its registers: what comes before machine code |
+| back | 160 | From the lowered program to the homes of its registers: what comes before machine code |
 | borrow | 430 | Which references need no count of their own |
 | check | 440 | Name resolution and type checking |
 | check_assign | 200 | Checks assignments and the forms that change a value in place |
@@ -44,7 +44,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp_shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
 | interp_state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
-| ir | 380 | The intermediate form between the typed tree and machine code |
+| ir | 400 | The intermediate form between the typed tree and machine code |
 | ir_tests | 350 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 510 | Source text to tokens |
@@ -73,20 +73,23 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lyc_wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
-| opt | 300 | Passes over the intermediate form |
+| opt | 310 | Passes over the intermediate form |
 | opt_flow | 180 | Pass: control flow cleanup; and changes to lists of instructions |
 | opt_fold | 440 | Passes: constants and copies, and dead code |
 | opt_guards | 550 | Pass: one look before a loop in place of a check in every turn |
 | opt_guards_copy | 160 | Part of the pass opt_guards: writes the copy of the loop and the look before it |
+| opt_hold | 70 | Pass: float constants of a loop, in registers |
 | opt_inline | 170 | Pass: inlining |
 | opt_ranges | 230 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt_rc | 90 | Pass: reference counts that cancel out |
 | opt_reuse | 470 | Passes: values already at hand, and work moved out of loops |
-| opt_select | 100 | Pass: values chosen without a jump |
+| opt_select | 180 | Pass: values chosen without a jump |
 | opt_strength | 320 | Passes: strength reduction, address folding and local rewrites |
-| opt_sums | 120 | Pass: sums of lists, many numbers at a time |
+| opt_sums | 110 | Pass: sums of lists, many numbers at a time |
 | opt_tests | 400 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_values | 390 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
+| opt_vec | 520 | Pass: loops over lists, two or four turns at a time |
+| opt_vec_ops | 220 | Programs for vectors: their operations, and which register each value gets. opt_vec.lych makes them, x64_vec.lych writes them out |
 | parser | 470 | Tokens to syntax tree, or error messages with fix hints |
 | parser_expr | 470 | Parser of expressions and calls |
 | parser_literal | 180 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
@@ -118,7 +121,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_tests | 420 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 170 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| std_files | 180 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 150 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 540 | The typed, lowered program that check.lych produces for the code generator |
@@ -136,12 +139,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm_loops | 170 | Loops of functions that run once, as functions of their own |
 | wasm_tests | 370 | Tests of the WebAssembly back end |
 | wasm_waits | 210 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
-| x64 | 530 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
+| x64 | 540 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | x64_arith | 300 | Machine code of arithmetic: checked, integer, division, floats |
-| x64_asm | 370 | Encoding of x86-64 instructions, labels and jumps |
-| x64_func | 370 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
-| x64_inst | 360 | Instructions of the intermediate form to machine code |
-| x64_operands | 430 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
+| x64_asm | 390 | Encoding of x86-64 instructions, labels and jumps |
+| x64_func | 380 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
+| x64_inst | 380 | Instructions of the intermediate form to machine code |
+| x64_operands | 440 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
+| x64_vec | 380 | Programs for vectors (opt_vec_ops.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | xt | 290 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
 | xt_decode | 290 | Decodes instructions of Xtensa LX7, for the simulator |
 | xt_emit | 530 | Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size |
@@ -162,9 +166,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | big_mul | 400 | Part of std/big: sizes, sums and products of magnitudes |
 | big_ntt | 200 | Part of std/big: products of thousands of limbs by number-theoretic transforms |
 | big_text | 130 | Part of std/big: decimal text to magnitudes and back |
+| bmi270 | 110 | Driver of the motion sensor BMI270 on I2C: identity, clock and temperature; acceleration and rotation once it has its program |
+| bus | 190 | I2C and SPI for sensors and displays: the same driver on a microcontroller, on Linux, and against a recording on any computer |
+| bus_chip | 260 | The wires of std/bus on a microcontroller: I2C at any two pins, SPI by a controller of the chip |
+| bus_linux | 100 | The wires of std/bus on Linux: the devices /dev/i2c-* and /dev/spidev*, by calls of the system |
+| bus_none | 20 | The wires of std/bus where a system has none for programs: Windows and WebAssembly |
+| bus_tape | 180 | Recordings of std/bus: what went over a bus as lines of text, and the same lines in the place of the device |
 | chip | 100 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3 |
-| chip_i2c | 190 | I2C, the bus of two wires for sensors and small devices, for std/chip: any two pins, the chip as the master |
-| chip_spi | 100 | SPI, the fast bus for displays and memories, for std/chip: a controller of the chip as the master, at any pins |
 | compress | 150 | Compressed data: gzip, zlib and bare deflate, whole or in pieces |
 | compress_deflate | 420 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
 | compress_formats | 150 | Part of std/compress: gzip and zlib, what they put around deflate data, whole and in pieces |
@@ -273,6 +281,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | solve | 430 | Equations, integrals, differential equations and minima |
 | solve_calculus | 210 | Part of std/solve: integrals and differential equations |
 | solve_minima | 180 | Part of std/solve: minima of functions |
+| st7789 | 90 | Driver of the display controller ST7789, colour screens of up to 240 by 320 dots on SPI |
 | template | 270 | A small text template engine for HTML |
 | template_html | 350 | Part of std/template: the place of a value in the HTML, and how it is escaped there |
 | time | 200 | Dates and time zones, proleptic Gregorian calendar |

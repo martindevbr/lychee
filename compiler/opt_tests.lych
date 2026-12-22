@@ -401,3 +401,115 @@ test "a global is read once until something may change it" {
 	assert _reused([get(2, 1), IrInst{op: IR_RELEASE, d: -1, a: _reg(0)}, get(4, 1), _ret(_reg(4))])[2].op == IR_LOADG
 	assert _reused([get(2, 1), IrInst{op: IR_CALL, d: -1, x: 0, y: -1}, get(4, 1), _ret(_reg(4))])[2].op == IR_LOADG
 }
+
+// ---- vectors ----
+
+// i = 0; do { body; i += 1 } while i < v2, with the lists' elements at v0 and v1, i in v3.
+fn _turns(body []IrInst) IrFunc {
+	insts := body[..]
+	append(insts, _bin(IB_ADD, 3, _reg(3), 1))
+	append(insts, _br(CC_LT, _reg(3), _reg(2), 1, 2))
+	f := _func([0, 1, 2], 20, [[_mov(3, 0), _mov(9, 0), _jmp(1)], insts, [_ret(_reg(9))]])
+	f.blocks[1].depth = 1
+	return f
+}
+
+// The element `off` places after i of the list at v`base`, and a store there.
+fn _at(d int, base int, off int) IrInst {
+	return IrInst{op: IR_LOAD, sub: IS_Q8, d: d, a: _reg(base), b: _reg(3), x: 8, y: 8 * off}
+}
+
+fn _put(base int, off int, v int) IrInst {
+	return IrInst{op: IR_STORE, sub: IS_Q8, d: -1, a: _reg(base), b: _reg(3), x: 8, y: 8 * off, c: _reg(v)}
+}
+
+test "which loops become vectors" {
+	double := _bin(IB_FADD, 5, _reg(4), _reg(4))
+	assert op_vectors(_turns([_at(4, 0, 0), double, _put(1, 0, 5)]))
+	// In place, and from places that are written later.
+	assert op_vectors(_turns([_at(4, 0, 0), double, _put(0, 0, 5)]))
+	assert op_vectors(_turns([_at(4, 0, 1), double, _put(0, 0, 5)]))
+	// A turn reads what the one before wrote, unless that lies a whole group back.
+	assert !op_vectors(_turns([_at(4, 0, -1), double, _put(0, 0, 5)]))
+	assert !op_vectors(_turns([_at(4, 0, 0), double, _put(0, 3, 5)]))
+	assert op_vectors(_turns([_at(4, 0, -4), double, _put(0, 0, 5)]))
+	assert !op_vectors(_turns([_at(4, 0, 0), double, _put(0, 1, 5), _put(0, 0, 4)]))
+	// A sum of floats keeps its order, and so does what is read after the loop.
+	assert !op_vectors(_turns([_at(4, 0, 0), _bin(IB_FADD, 9, _reg(9), _reg(4))]))
+	assert !op_vectors(_turns([_at(9, 0, 0), _put(1, 0, 9)]))
+	// Bytes, calls, checked products and other steps.
+	assert !op_vectors(_turns([IrInst{op: IR_LOAD, sub: IS_B1, d: 4, a: _reg(0), b: _reg(3), x: 1}, _put(1, 0, 4)]))
+	assert !op_vectors(_turns([_at(4, 0, 0), _call(5, [_reg(4)]), _put(1, 0, 5)]))
+	assert !op_vectors(_turns([_at(4, 0, 0), _bin(IB_MULO, 5, _reg(4), 3), _put(1, 0, 5)]))
+	// Nothing may be stored before the last check for an overflow.
+	assert op_vectors(_turns([_at(4, 0, 0), _bin(IB_ADDO, 5, _reg(4), 3), _put(1, 0, 5)]))
+	assert !op_vectors(_turns([_at(4, 0, 0), _put(1, 0, 4), _bin(IB_ADDO, 5, _reg(4), 3), _put(1, 0, 5)]))
+}
+
+test "what a loop gathers" {
+	f := _turns([_at(4, 0, 0), _bin(IB_FMAX, 9, _reg(4), _reg(9)), _put(1, 0, 4)])
+	assert op_vectors(f) && len(f.vecs) == 1 && f.vecs[0].gathers
+	// max(m, x) takes a NaN, so such a group is left to the loop.
+	g := _turns([_at(4, 0, 0), _bin(IB_FMAX, 9, _reg(9), _reg(4))])
+	assert op_vectors(g) && any(g.vecs[0].ops, o => o.op == VP_CHECK) && !any(f.vecs[0].ops, o => o.op == VP_CHECK)
+	// The count of what is larger than 7, but not together with a float that may start again.
+	count := [_at(4, 0, 0), _bin(IB_SET, 5, _reg(4), 7), _bin(IB_ADDO, 9, _reg(9), _reg(5))]
+	count[1].x = CC_GT
+	assert op_vectors(_turns(count))
+	append(count, _bin(IB_FMIN, 10, _reg(4), _reg(10)))
+	assert !op_vectors(_turns(count))
+	// Two gathered values: what is stored goes with the last program.
+	two := _turns([_at(4, 0, 0), _at(6, 1, 0), _bin(IB_MIN, 9, _reg(9), _reg(4)), _bin(IB_MAX, 10, _reg(10), _reg(6)), _put(1, 0, 4)])
+	assert op_vectors(two) && len(two.vecs) == 2
+	assert map(two.vecs, v => any(v.ops, o => o.op == VP_STORE)) == [false, true]
+}
+
+test "registers of a program for vectors" {
+	p := ov_program()
+	x := ov_op(p, VP_LOAD, 0, 0, 0)
+	y := ov_op(p, VP_LOAD, 0, 8, 0)
+	c := ov_const(p, 5)
+	s := ov_op(p, VP_FMUL, x, c, 0)
+	t := ov_op(p, VP_FADD, s, y, 0)
+	ov_op(p, VP_STORE, 1, 0, t)
+	regs := ov_registers(p.ops)
+	assert regs[c] == 15 && regs[x] != regs[y] && regs[s] == regs[x] && regs[t] == regs[s]
+	// Sixteen values at once do not fit.
+	many := ov_program()
+	xs := make([]int, 0)
+	for k in 0..16 { append(xs, ov_op(many, VP_LOAD, 0, 8 * k, 0)) }
+	for v in xs { ov_op(many, VP_STORE, 1, 0, v) }
+	assert ov_registers(many.ops) == []
+}
+
+// ---- floats without a jump, and constants ----
+
+test "the smaller float, the larger one and the size" {
+	// if v0 cc v1 { d = one } else { d = other }
+	pick := (cc int, one int, other int) => {
+		f := _func([0, 1], 9, [[_bin(IB_FSET, 3, _reg(0), _reg(1)), _br(CC_NE, _reg(3), 0, 1, 2)], [_mov(2, _reg(one)), _jmp(3)], [_mov(2, _reg(other)), _jmp(3)], [_ret(_reg(2))]])
+		f.blocks[0].insts[0].x = cc
+		op_select(f, true)
+		return f.blocks[0].insts[0]
+	}
+	assert pick(CC_LT, 0, 1) == _bin(IB_FMIN, 2, _reg(0), _reg(1))
+	assert pick(CC_LT, 1, 0) == _bin(IB_FMAX, 2, _reg(1), _reg(0))
+	assert pick(CC_GT, 0, 1) == _bin(IB_FMAX, 2, _reg(0), _reg(1))
+	assert pick(CC_GT, 1, 0) == _bin(IB_FMIN, 2, _reg(1), _reg(0))
+	// With <= the other zero of 0.0 and -0.0 comes out.
+	assert pick(CC_LE, 0, 1).sub == IB_FSET && pick(CC_GE, 0, 1).sub == IB_FSET
+	f := _func([0], 9, [[_bin(IB_FSET, 3, _reg(0), 0), _br(CC_NE, _reg(3), 0, 1, 2)], [IrInst{op: IR_UN, sub: IU_FNEG, d: 2, a: _reg(0)}, _jmp(3)], [_mov(2, _reg(0)), _jmp(3)], [_ret(_reg(2))]])
+	f.blocks[0].insts[0].x = CC_LT
+	assert op_select(f, true)
+	assert f.blocks[0].insts[1].sub == IB_FMAX && f.blocks[0].insts[1].b == _reg(0)
+}
+
+test "float constants of a loop are made before it" {
+	half := 0x3FE0000000000000
+	f := _turns([_at(4, 0, 0), _bin(IB_FMUL, 5, _reg(4), half), _bin(IB_FADD, 9, _reg(9), _reg(5))])
+	assert op_hold(f)
+	first := f.blocks[0].insts
+	assert any(first, i => i.op == IR_MOV && i.a == half)
+	assert !any(f.blocks[1].insts, i => i.a == half || i.b == half)
+	assert !op_hold(_turns([_at(4, 0, 0), _call(5, []), _bin(IB_FMUL, 5, _reg(4), half)]))
+}
