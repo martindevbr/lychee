@@ -1,6 +1,6 @@
 # Lychee on Linux
 
-The compiler can write a Linux x86-64 executable as well as a Windows one. The result is a static ELF64 file with no libc, no dynamic loader and no other file at run time: the program talks to the kernel through system calls only. A hello world is about 20 KB.
+The compiler can write a Linux x86-64 executable as well as a Windows one. The result is a static ELF64 file with no libc, no dynamic loader and no other file at run time: the program talks to the kernel through system calls only. A hello world is about 21 KB.
 
 ## What works
 

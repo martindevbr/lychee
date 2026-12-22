@@ -30,7 +30,7 @@ Where Lychee stands against other languages, updated at each version. The rows a
 | HTTP server, same, Linux (WSL 2) | 81k to 92k requests/s | 1.4k | 75k to 81k | ahead of Rust, load generator is the limit |
 | CPU-parallel (primes, 12 threads) | 0.31 s | 14 s (processes) | 0.25 s | 1.24 times the Rust time on Windows, 1.5 times on Linux; level on one thread |
 | Build of a small program | 0.05 to 0.2 s | none | 0.4 s | faster than Rust |
-| Hello world executable, Windows | 22 KB (0.16) | none | 130 KB | 6 times smaller than Rust; 5.5 KB before stack traces and overflow reports, 16 KB in 0.13 |
+| Hello world executable, Windows | 23 KB (0.17) | none | 130 KB | 5.6 times smaller than Rust; 5.5 KB before stack traces and overflow reports, 16 KB in 0.13 |
 | Safety cost: overflow checks on `+ - *` | 0 to 1% on four benchmarks, 3 to 4% on calls and arithmetic | | | Rust release builds do not check; **goal of under 2% not met on one program** |
 | **Numbers** | | | | |
 | Largest error of the math functions, in units of the last place | 0.5 to 0.9; 1.3 for `atan2`, 2.0 for `sinh` and `tanh` | 0.5 to 1 (C library) | 0.5 to 1 | level; it was up to 4, and wrong on large arguments |

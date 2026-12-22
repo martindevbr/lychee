@@ -1,6 +1,6 @@
 # TODO
 
-What Lychee still lacks to reach its goals, checked against the code on 22 December 2026 (0.16.0). The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
+What Lychee still lacks to reach its goals, checked against the code on 22 December 2026 (0.17.0). The goals are five: an AI agent can build a whole website or system in Lychee, the programs are as fast as the fastest languages, a model spends fewer tokens in Lychee than in any other language, the same language runs everywhere, from microcontrollers to browsers and servers, and it is the safest language to write software in, with no loss of speed.
 
 Which libraries come next and why: [docs/LIBRARIES.md](docs/LIBRARIES.md). Who does what, in which order: [docs/todo/PLAN.md](docs/todo/PLAN.md).
 
@@ -54,10 +54,8 @@ Each part is a file of `docs/todo/`; open only the one you need.
 ### [4. Web and network](docs/todo/04-web-and-network.md)
 
 - 4.1 Automatic certificates in the field, and what else HTTPS servers lack (P2, M)
-- 4.2 `wss://` in the WebSocket client (P2, S)
 - 4.3 HTTP/2 (P3, L)
 - 4.4 TLS 1.2 on Linux, revocation, missing intermediates (P2, M)
-- 4.5 Plain TCP and UDP for programs, and answers in pieces (P1, M)
 - 4.6 Package manager: removing a package (P3, S)
 
 ### [5. Concurrency](docs/todo/05-concurrency.md)

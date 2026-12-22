@@ -8,6 +8,7 @@
 import "std/fs"
 import "std/host"
 import "lower_state.lych"
+import "opt_inline.lych"
 import "interp_shadow.lych"
 import "interp_files.lych"
 import "interp_host.lych"
@@ -70,6 +71,8 @@ struct VmThread {
 
 struct Vm {
 	cx LwCx
+	// the copies that inlining made, for stack traces
+	copies OpCopies
 	funcs []?IrFunc
 	// VN_ number of the functions that the interpreter answers itself
 	natives []int

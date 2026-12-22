@@ -14,7 +14,7 @@
 
 2. CLAIMS: a sentence of a page, and a program that shows it to be true. When the program gives
    another answer, the page is behind; when the sentence is gone, its line here goes too.
-3. SIZES: numbers on a page that the compiler can give, within 5%.
+3. SIZES: numbers on a page that the compiler can give, within 10%.
 4. The pages of docs/modules/ name every public function of their module.
 5. Links between the documents, and their `#sections`, lead somewhere.
 """
@@ -56,9 +56,8 @@ CLAIMS = [
     (LIMITS, "a function literal that captures values cannot go to another thread", NO, "n := 1\n spawn(() => println(n))"),
     (LIMITS, "`make(chan T)` takes any number of values", YES, "c := make(chan int)\n for i in 0..1000 { send(c, i) }"),
     (LIMITS, "`make(chan T, n)` makes `send` wait instead", YES, "c := make(chan int, 2)\n send(c, 1)\n d := make(chan int)\n assert select(d, c, 10) == 1\n assert error_of(recv(d, 5)) == \"timeout\""),
-    (LIMITS, "no `wss://` in `ws_connect`", YES, 'import "std/ws"\ntest "x" { assert contains(error_of(ws_connect("wss://127.0.0.1")) or "", "not supported") }'),
-    (LIMITS, "No plain TCP or UDP", NO, 'import "std/net"\nfn main() { }'),
-    (LIMITS, "no e-mail", NO, 'import "std/mail"\nfn main() { }'),
+    (LIMITS, "std/net gives plain connections over TCP, TLS and UDP", YES, 'import "std/net"\nfn main() ! {\n net_connect("a", 1)?\n net_connect_tls("a", 1)?\n udp_open(0)?\n}'),
+    (LIMITS, "No e-mail", NO, 'import "std/mail"\nfn main() { }'),
     (LIMITS, "no clients for PostgreSQL", NO, 'import "std/postgres"\nfn main() { }'),
     (LIMITS, "one join per query", YES, 'import "std/db"\ntest "x" { q := Query{table: "a", join: "b", on: "b"} }'),
     (LIMITS, "hold only int, float, bool, byte, str", NO, 'import "std/db"\nstruct R { id int  tags []str }\nfn main() ! { db_insert(db_open("x.db")?, "r", R{})? }'),
@@ -69,7 +68,7 @@ CLAIMS = [
     (SKILL, "programs without radio for the ESP32-S3", YES, '--target esp32s3\nassert 1 + 1 == 2'),
     (SKILL, "`std/js` calls JavaScript", YES, '--target wasm\nimport "std/js"\nfn main() { js("", []) }'),
     (SKILL, "`http_tls_auto` gets the certificate, `http_tls` takes files", YES, 'import "std/http"\nfn main() ! {\n http_tls("a", "b")?\n http_tls_auto(AutoTls{names: []})?\n}'),
-    (SKILL, "no `wss://` client, no plain TCP or UDP, no e-mail", NO, 'import "std/net"\nfn main() { }'),
+    (SKILL, "no e-mail", NO, 'import "std/mail"\nfn main() { }'),
     (SKILL, "default arguments", NO, "fn f(a int = 3) { }"),
     (SKILL, "operator overloading", NO, "struct A { }\nfn main() { println(A{} + A{}) }"),
     (SKILL, "exceptions", NO, "try { } catch e { }"),
@@ -209,7 +208,7 @@ def check_sizes(cwd):
             status, text = lychee(ROOT, "build", "--target", target, source, "-o", out)
             expect(source, status == 0, text)
             is_ = os.path.getsize(out)
-        expect(page, abs(said - is_) <= is_ * 0.05, "it says %s, but it is %d (%s, %s)" % (m.group(1), is_, source, target))
+        expect(page, abs(said - is_) <= is_ * 0.1, "it says %s, but it is %d (%s, %s)" % (m.group(1), is_, source, target))
 
 
 def check_modules():

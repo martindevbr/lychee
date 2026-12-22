@@ -26,8 +26,8 @@ What can be tried on this page is tried on every change by [check_docs.py](../te
 ## Speed
 
 - **Not faster than Rust in general.** Just before version 0.14 it was faster on allocation, and on text on Windows; it took 1.1 times as long on calls and arithmetic, and 1.1 (Windows) to 1.5 times (Linux) as long on the pipeline of function literals. `words`, which splits text, took 2.1 times as long as in C ([measurements](measurements/speed.md)).
-- **Loops of a program are not vectorized.** They lose repeated work and the bounds checks that they already prove, but they handle one number per instruction. Ciphers, hashes and the matrices of std/linalg use the vector instructions. A program of five bodies, the Mandelbrot set and a matrix product took 1.3 times as long as in Rust ([measurements](measurements/speed.md#speed-against-more-languages)).
-- **Overflow checks cost something on arithmetic between call results**: 3 to 4% on the calls-and-arithmetic benchmark of version 0.10. The internal functions of the standard library (names starting with `__`) are not checked. A stack trace names an inlined function by its caller, with the inlined line, and a recursion expanded into itself shows one frame for two levels.
+- **Hardly any loop of a program is vectorized.** Loops lose repeated work and the bounds checks that they already prove, but all except sums of lists of int handle one number per instruction. Ciphers, hashes and the matrices of std/linalg use the vector instructions. A program of five bodies, the Mandelbrot set and a matrix product took 1.3 times as long as in Rust ([measurements](measurements/speed.md#speed-against-more-languages)).
+- **Overflow checks cost something on arithmetic between call results**: 3 to 4% on the calls-and-arithmetic benchmark of version 0.10. The internal functions of the standard library (names starting with `__`) are not checked. On chips, stack traces leave out the calls that the compiler expanded in place.
 - **The public-key ciphers are slower than OpenSSL**: 4 times for an RSA check, 1.6 to 1.7 times for ECDSA on P-256 and X25519. ChaCha20-Poly1305 and AES-GCM are about level with it on a processor with AVX2 and VAES, and far slower on one without the AES instructions ([measurements](measurements/crypto.md)).
 - **More expensive than Python for a small model.** Over eleven small tasks, a session in Lychee costs 1.5 to 2 times one in Python with Claude Haiku, and 1.4 to 1.6 times when it changes a program of 1,240 lines (about 1.13 with Sonnet): the model reads the specification and reasons longer about a language it has never seen. Its programs passed every hidden test ([measurements](measurements/models.md#whole-sessions-of-a-model)).
 
@@ -44,10 +44,10 @@ What can be tried on this page is tried on every change by [check_docs.py](../te
 - **Limits are per client address.** Requests have limits on size and header count, a connection silent for 30 seconds is closed, one address gets at most a quarter of the open connections, and `web_limit` and `Web.rate` count what one address does. Nothing stops an attack from many addresses.
 - **Servers listen on IPv4 only**, and refuse request bodies sent with `Transfer-Encoding`.
 - **std/web sessions live in an encrypted cookie** unless a database is given: browsers keep about 4 KB per cookie, and an old cookie works until it ends.
-- **The HTTP client is HTTP/1.1 only**: no HTTP/2, no compression but gzip, no proxies, no cookies kept between requests, and the answer comes whole. A thread makes one request at a time.
+- **The HTTP client is HTTP/1.1 only**: no HTTP/2, no compression but gzip, no proxies, and no cookies kept between requests. A thread makes one request at a time.
 - **https on Linux needs TLS 1.3, with X25519 or P-256.** Servers that offer only TLS 1.2 fail with a clear error; SChannel on Windows also speaks TLS 1.2. Linux does not fetch missing intermediate certificates, and neither system checks revocation. See [LINUX.md](LINUX.md).
 - **None of the cryptography has been audited** by an outside party. [SECURITY-REVIEW.md](SECURITY-REVIEW.md) says what the project checked itself.
-- **No plain TCP or UDP, no `wss://` in `ws_connect`, no e-mail.** The library has HTTP and WebSockets.
+- **No e-mail, and no clients for other protocols.** The library has HTTP and WebSockets; std/net gives plain connections over TCP, TLS and UDP to build others on.
 
 ## Data
 

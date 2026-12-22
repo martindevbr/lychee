@@ -6,7 +6,7 @@ Say so when a task needs one of these, and offer the way around instead of guess
 - **Interface:** no windows, graphics or terminal libraries. A local website is the usual answer. In a page, `std/js` calls JavaScript.
 - **Libraries:** the standard modules and packages from git repositories in Lychee. No npm, PyPI or crates; no C libraries, only functions of a Windows DLL with `extern`. For the rest, call another program with `run(["prog", x])`.
 - **Databases:** `std/db` only, for one program at a time, without SQL; a query joins two tables at most. No drivers for PostgreSQL, MySQL, SQLite or Redis.
-- **Network:** no HTTP/2, no `wss://` client, no plain TCP or UDP, no e-mail. Servers do have https: `http_tls_auto` gets the certificate, `http_tls` takes files; the TLS code has not been audited.
+- **Network:** no HTTP/2, no e-mail, no clients for other protocols: write one with std/net (TCP, TLS, UDP). Servers do have https: `http_tls_auto` gets the certificate, `http_tls` takes files; the TLS code has not been audited.
 - **Numbers:** `int` and `float` of 64 bits, and `byte`. Larger ints, fractions and decimals are functions of std/big and std/decimal, without operators.
 - **Language:** no interfaces, inheritance, reflection, macros, exceptions, operator overloading, default arguments, async or mutexes. Instead: enums with `match`, functions as struct fields, generics, threads with channels and `select`.
 - **Tools:** no debugger or profiler.

@@ -55,7 +55,7 @@ fn http_listen(port int) !int {
 	addr[0] = 2
 	addr[2] = byte(port >> 8)
 	addr[3] = byte(port)
-	if !__os_bind(s, __http_host(addr)) { fail "cannot bind port ${port}" }
+	if !__os_bind(s, __net_interface(addr)) { fail "cannot bind port ${port}" }
 	if !__os_listen(s) { fail "cannot listen on port ${port}" }
 	return s
 }
@@ -411,20 +411,4 @@ fn __http_clean(s str) str {
 		if c != 13 && c != 10 && c != 0 { append(out, c) }
 	}
 	return str(out)
-}
-
-// Servers listen on every interface, or only on this machine when LYCHEE_HOST is
-// 127.0.0.1 (lychee test sets it, so test servers never meet the system firewall).
-fn __http_host(addr []byte) []byte {
-	h := env("LYCHEE_HOST") or ""
-	if h == "" { return addr }
-	if h == "localhost" { h = "127.0.0.1" }
-	parts := split(h, ".")
-	if len(parts) != 4 { return addr }
-	for i, p in parts {
-		v := parse_int(p) or -1
-		if v < 0 || v > 255 { return addr }
-		addr[4 + i] = byte(v)
-	}
-	return addr
 }

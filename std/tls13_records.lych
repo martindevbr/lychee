@@ -11,14 +11,15 @@
 // early data that may still be dropped, +928 records since the last data, +936 bytes of a
 // KeyUpdate received and +944 the bytes, +952 1 while a change_cipher_spec may come: after a
 // whole ClientHello, not between its pieces; +960 and +1472 the 512 bytes of each AES key for the
-// wide code of __gcm_raw.
+// wide code of __gcm_raw; +1984 1 when this side is the client, and +1992 bytes of a ticket still
+// to be dropped.
 
 const __TS_W = 32
 const __TS_R = 432
 const __TS_IN = 4080
 
 fn __ts_new() int {
-	return __salloc(1984)
+	return __salloc(2000)
 }
 
 fn __ts_wide(t int, half int) int {
@@ -29,7 +30,7 @@ fn __ts_wide(t int, half int) int {
 fn __ts_free(t int) {
 	if __ld(t + 832) != 0 { __sfree(__ld(t + 832)) }
 	if __ld(t + 880) != 0 { __sfree(__ld(t + 880)) }
-	__fill(t, 1984, 0)
+	__fill(t, 2000, 0)
 	__sfree(t)
 }
 
@@ -194,6 +195,45 @@ fn __ts_next(t int) int {
 	}
 }
 
+// The bytes of messages after the handshake, m of them at address at: KeyUpdate, with nothing
+// behind it in its record, and for a client the tickets, which are dropped, since sessions are
+// not resumed there. Returns -1 when it is anything else.
+fn __ts_after(t int, at int, m int) int {
+	i := 0
+	while i < m {
+		skip := min(__ld(t + 1992), m - i)
+		if skip > 0 {
+			__st(t + 1992, __ld(t + 1992) - skip)
+			i += skip
+			continue
+		}
+		had := __ld(t + 936)
+		__stb(t + 944 + had, __ldb(at + i))
+		had += 1
+		i += 1
+		__st(t + 936, had)
+		ticket := __ldb(t + 944) == 4 && __ld(t + 1984) == 1
+		if !ticket && __ldb(t + 944) != 24 { return __ts_fail(t, 10) }
+		if had < 4 { continue }
+		size := (__ldb(t + 945) << 16) | (__ldb(t + 946) << 8) | __ldb(t + 947)
+		if ticket {
+			if size > 65536 { return __ts_fail(t, 47) }
+			__st(t + 1992, size)
+			__st(t + 936, 0)
+			continue
+		}
+		if size != 1 { return __ts_fail(t, 50) }
+		if had < 5 { continue }
+		if i < m { return __ts_fail(t, 10) }
+		ask := __ldb(t + 948)
+		if ask > 1 { return __ts_fail(t, 47) }
+		__st(t + 936, 0)
+		__ts_update(t, __TS_R)
+		if ask == 1 { __xchg(t + 912, 1) }
+	}
+	return 0
+}
+
 // Takes up to n decrypted bytes to p: their count, 0 when the client has ended the connection,
 // -1 when it failed, -2 when more input is needed. After the handshake.
 fn __ts_take(t int, p int, n int) int {
@@ -214,7 +254,7 @@ fn __ts_take(t int, p int, n int) int {
 		m := __ld(t + 872)
 		at := __ld(t + 864)
 		// Nothing may come between the pieces of a message (5.1).
-		if kind != 22 && __ld(t + 936) > 0 { return __ts_fail(t, 10) }
+		if kind != 22 && __ld(t + 936) + __ld(t + 1992) > 0 { return __ts_fail(t, 10) }
 		if kind == 23 && m > 0 { continue }
 		__st(t + 872, 0)
 		__st(t + 928, __ld(t + 928) + 1)
@@ -233,22 +273,9 @@ fn __ts_take(t int, p int, n int) int {
 			return -1
 		}
 		if kind == 22 {
-			// Only KeyUpdate may come now, and nothing after it in the same record.
+			// Nothing else may come after the end of a message in the same record.
 			if m == 0 { return __ts_fail(t, 10) }
-			for i in 0..m {
-				had := __ld(t + 936)
-				if had == 5 { return __ts_fail(t, 10) }
-				__stb(t + 944 + had, __ldb(at + i))
-				__st(t + 936, had + 1)
-				if had == 0 && __ldb(t + 944) != 24 { return __ts_fail(t, 10) }
-				if had == 3 && (__ldb(t + 945) != 0 || __ldb(t + 946) != 0 || __ldb(t + 947) != 1) { return __ts_fail(t, 50) }
-			}
-			if __ld(t + 936) < 5 { continue }
-			ask := __ldb(t + 948)
-			if ask > 1 { return __ts_fail(t, 47) }
-			__st(t + 936, 0)
-			__ts_update(t, __TS_R)
-			if ask == 1 { __xchg(t + 912, 1) }
+			if __ts_after(t, at, m) < 0 { return -1 }
 			continue
 		}
 		if kind != 23 { return __ts_fail(t, 10) }

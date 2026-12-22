@@ -25,6 +25,7 @@ import "std/x509"
 import "std/tls"
 import "std/fs"
 import "std/compress"
+import "std/net"
 import "std/zip"
 import "std/xlsx"
 
@@ -353,13 +354,124 @@ const ANSWERS = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: text/plai
 fn t_response(r Rnd) str {
 	s := mutate(r, pick(r, split(ANSWERS, "|")), ["\r\n", "\r\n\r\n", ": ", "Content-Length: 9\r\n", "Transfer-Encoding: chunked\r\n", "ffffffffffffff\r\n", "0\r\n", "HTTP/1.1 100 C\r\n\r\n", ";"])
 	fds := socket_with(s)
-	c := HttpConn{key: "k", sock: fds[0], secure: false, tls: __tls_none(), buf: make([]byte, 0)}
+	c := HttpConn{key: "k", net: __net_of("test", fds[0], 1000)}
 	res := __hc_response(c, pick(r, ["GET", "HEAD", "POST"]), "test") catch e { Response{} }
 	bad := ""
 	if len(res.body) > len(s) { bad = "a body longer than the answer" }
-	if c.pos > len(c.buf) { bad = "read past the buffer" }
+	if c.net.pos > len(c.net.buf) { bad = "read past the buffer" }
 	close_both(fds)
 	return bad
+}
+
+// The same answer read whole and in pieces: both refuse it, or both give the same bytes.
+fn t_pieces(r Rnd) str {
+	s := mutate(r, pick(r, split(ANSWERS, "|")), ["\r\n", "\r\n\r\n", "Content-Length: 9\r\n", "Transfer-Encoding: chunked\r\n", "ffffffffffffff\r\n", "3\r\nabc\r\n", "0\r\n", ";"])
+	fds := socket_with(s)
+	c := HttpConn{key: "k", net: __net_of("test", fds[0], 1000)}
+	whole := "refused"
+	if error_of(__hc_head(c, "GET", "test")) == none {
+		all := __hc_body(c, "test") catch e { "\x00refused" }
+		if all != "\x00refused" { whole = "gave " + all }
+	}
+	close_both(fds)
+	fds = socket_with(s)
+	d := HttpConn{key: "k", net: __net_of("test", fds[0], 1000)}
+	parts := "gave "
+	res := __hc_head(d, "GET", "test") catch e {
+		parts = "refused"
+		Response{}
+	}
+	while parts != "refused" {
+		piece := __hc_piece(d) catch e {
+			parts = "refused"
+			break
+		}
+		if p := piece {
+			if p == "" { return "an empty piece" }
+			parts += p
+		} else {
+			break
+		}
+	}
+	close_both(fds)
+	if whole != parts { return "whole and in pieces differ: ${json_quote(whole)} ${json_quote(parts)}" }
+	return ""
+}
+
+fn t_events(r Rnd) str {
+	body := mutate(r, "data: one\n\n: c\nevent: add\r\ndata: two\r\ndata:three\r\nid: 7\r\n\r\ndata\r\rdata: x\nretry: 5\n\n", ["\n", "\r", "\r\n", "\n\n", "data:", "data", ":", "id: \x00", "event:", "\xef\xbb\xbf"])
+	fds := socket_with("HTTP/1.1 200 OK\r\n\r\n" + body)
+	c := HttpConn{key: "k", net: __net_of("test", fds[0], 1000)}
+	__hc_head(c, "GET", "test") catch e { return "refused" }
+	c.net.link = __net_link(0)
+	// The buffer holds it all: handed out again in pieces of any size.
+	s := HttpStream{status: 200, conn: c}
+	got := make([]str, 0)
+	while e := http_event(s) catch e { none } { append(got, "${e.name}|${e.data}|${e.id}") }
+	__os_sock_close(fds[1])
+	want := make([]str, 0)
+	text := replace(replace(body, "\r\n", "\n"), "\r", "\n")
+	if starts_with(text, "\xef\xbb\xbf") { text = text[3..] }
+	id := ""
+	name := ""
+	data := make([]str, 0)
+	lines := split(text, "\n")
+	append(lines, "")
+	for line in lines {
+		if line == "" {
+			if name == "" { name = "message" }
+			if len(data) > 0 { append(want, "${name}|${join(data, "\n")}|${id}") }
+			name = ""
+			data = []
+			continue
+		}
+		cut := find(line, ":")
+		field := line
+		value := ""
+		if cut >= 0 {
+			field = line[..cut]
+			value = line[cut + 1..]
+			if starts_with(value, " ") { value = value[1..] }
+		}
+		if field == "data" { append(data, value) }
+		if field == "event" { name = value }
+		if field == "id" && find(value, "\x00") < 0 { id = value }
+	}
+	if got != want { return "events differ: ${json_encode(got)} ${json_encode(want)}" }
+	return ""
+}
+
+// Reads of every kind give the bytes that were sent, in order, and none twice.
+fn t_net(r Rnd) str {
+	s := mutate(r, "one\r\ntwo\nthree" + repeat("x", below(r, 100000)) + "\n\r\n", ["\n", "\r\n", "\x00", "\r"])
+	fds := socket_with(s)
+	c := __net_share(__net_of("test", fds[0], 1000))
+	at := 0
+	while true {
+		way := below(r, 3)
+		n := below(r, 200)
+		if below(r, 9) == 0 { n = below(r, 100000) }
+		if way == 0 {
+			got := net_read(c, n) catch e { break }
+			if got != s[at..at + n] { return "net_read gave other bytes" }
+			at += n
+		} else if way == 1 {
+			got := net_read_some(c) catch e { break }
+			if got == "" { break }
+			if got != s[at..at + len(got)] { return "net_read_some gave other bytes" }
+			at += len(got)
+		} else {
+			got := net_read_line(c) catch e { break }
+			end := find_from(s, "\n", at)
+			want := s[at..end]
+			if ends_with(want, "\r") { want = want[..len(want) - 1] }
+			if got != want { return "net_read_line gave another line" }
+			at = end + 1
+		}
+	}
+	net_close(c)
+	__os_sock_close(fds[1])
+	return ""
 }
 
 fn t_ws(r Rnd) str {
@@ -848,6 +960,9 @@ fn run_case(c Case) int {
 	if t == "multipart" { c.bad = t_multipart(r) }
 	if t == "request" { c.bad = t_request(r) }
 	if t == "response" { c.bad = t_response(r) }
+	if t == "pieces" { c.bad = t_pieces(r) }
+	if t == "events" { c.bad = t_events(r) }
+	if t == "net" { c.bad = t_net(r) }
 	if t == "ws" { c.bad = t_ws(r) }
 	if t == "pem" { c.bad = t_pem(r, c.pem) }
 	if t == "x509" { c.bad = t_x509(r, c.ders) }

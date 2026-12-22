@@ -33,8 +33,8 @@ fn irt_text(f IrFunc, names []str) str {
 	ids := make(map[int]int)
 	for b in f.blocks {
 		for i in b.insts {
-			if i.op == IR_STATIC || i.op == IR_TRAP || (i.op == IR_BIN && ir_unchecked(i.sub) >= 0) { i.x = irt_number(ids, i.x) }
-			if i.op == IR_TRAP { i.y = irt_number(ids, i.y) }
+			if i.op == IR_STATIC || i.op == IR_TRAP || (i.op == IR_BIN && ir_unchecked(i.sub) >= 0) { i.x = irt_number(ids, ir_place(i.x)) }
+			if i.op == IR_TRAP { i.y = irt_number(ids, ir_place(i.y)) }
 		}
 	}
 	out := make([]byte, 0)
@@ -191,6 +191,61 @@ test "passes can be turned off by name" {
 	o := op_opts("rc, ranges")
 	assert !o.rc && !o.ranges && o.dce && o.inline
 	assert op_opts("") == op_all(true) && op_opts("0") == op_all(false)
+}
+
+// What is wrong with the homes of a function, or "": walks each block from its end with the set
+// of registers that are live, without the ranges that the allocator worked with.
+fn irt_homes(f IrFunc, a RaAlloc) str {
+	live := ra_liveness(f)
+	for b, blk in f.blocks {
+		on := make([]bool, f.nv)
+		for v in 0..f.nv { on[v] = (live.out.data[b * live.out.words + v / 64] >> (v % 64)) & 1 == 1 }
+		k := len(blk.insts) - 1
+		while k >= 0 {
+			i := blk.insts[k]
+			holds := make(map[int]int)
+			for v in 0..f.nv {
+				if !on[v] && v != i.d && v != ir_err(i) { continue }
+				l := a.loc[v]
+				if l < 0 { return "${f.name} b${b}: v${v} has no home" }
+				if has(holds, l) { return "${f.name} b${b}, ${ir_text(i, [])}: v${v} and v${holds[l]} share ${ra_home(l)}" }
+				holds[l] = v
+			}
+			if i.d >= 0 { on[i.d] = false }
+			if ir_err(i) >= 0 { on[ir_err(i)] = false }
+			// Across the instruction: live after it and not written by it.
+			for v in 0..f.nv {
+				if !on[v] { continue }
+				l := a.loc[v]
+				if l < RA_XMM && (ra_clobbers(i) >> l) & 1 == 1 { return "${f.name} b${b}: ${ra_home(l)} of v${v} is lost" }
+				if l >= RA_XMM && l < RA_STACK && (ra_clobbers(i) >> RA_R10) & 1 == 1 { return "${f.name} b${b}: ${ra_home(l)} of v${v} is lost" }
+			}
+			uses := make([]int, 0)
+			ir_uses(i, uses)
+			for v in uses { on[v] = true }
+			k -= 1
+		}
+	}
+	return ""
+}
+
+test "no two values share a home while both are needed" {
+	for path in ["tests/ir/calls.lych", "tests/collections.lych", "tests/linalg.lych", "tests/crypto.lych"] {
+		cx := irt_lower(px_load(path, LD_TEST, "std"))?
+		p := bk_optimize(cx, lw_program(cx), false)
+		n := 0
+		for i, a in bk_allocate(p) {
+			if al := a {
+				if f := p.funcs[i] {
+					if f.nv > 600 { continue }
+					bad := irt_homes(f, al)
+					assert bad == ""
+					n += 1
+				}
+			}
+		}
+		assert n > 30
+	}
 }
 
 test "the whole back end leaves no objects" {

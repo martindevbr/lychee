@@ -19,8 +19,8 @@ Four programs, each also written in Rust and built with `rustc -C opt-level=3`. 
 | | Lychee | Rust |
 |---|---|---|
 | Build of a small program | about 0.05 to 0.2 s | about 0.4 s |
-| Hello world executable, Windows | 22,016 bytes in 0.16; 16 KB in 0.13 | 130 KB |
-| Hello world executable, Linux | 19,944 bytes in 0.16; 15 KB in 0.13 | not measured |
+| Hello world executable, Windows | 23,040 bytes in 0.17; 16 KB in 0.13 | 130 KB |
+| Hello world executable, Linux | 21,184 bytes in 0.17; 15 KB in 0.13 | not measured |
 | Guestbook web application of that time | 44 KB in 0.13 | not written |
 
 The executables grew after 0.10 (5.5 KB, 4.6 KB and 27 KB before) with the stack trace table, the code that prints traces, and the handlers for stack overflow and stop requests.
