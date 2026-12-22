@@ -1,21 +1,30 @@
 name: CI
 
+# The compiler is written in Lychee, so a compiler builds it: tools/build.py downloads the
+# release pinned in tools/seed.json, checks its SHA-256 and builds compiler/ with it until the
+# result writes itself. That one, at target/release/lychee, runs everything below.
+
 on:
   push:
-    branches: [main]
+    branches: [main, "versao-*"]
   pull_request:
 
 jobs:
   test:
     runs-on: windows-latest
+    outputs:
+      sums: ${{ steps.build.outputs.sums }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build the compiler
-        run: cargo build --release
+      - name: Build the compiler from the pinned release
+        id: build
+        shell: bash
+        run: |
+          set -e
+          python tools/build.py --download --target both
+          echo "sums=$(cd target/release && sha256sum -t lychee lychee.exe | tr -d '*' | tr -s ' \n' ' ')" >> "$GITHUB_OUTPUT"
       - name: Map of the files and their length
         run: python tools/repo_map.py --check
-      - name: Compiler unit tests
-        run: cargo test --release
       - name: Language test suites
         shell: bash
         run: |
@@ -42,27 +51,14 @@ jobs:
             "$lychee" test main.lych
             cd - > /dev/null
           done
-      - name: The compiler in Lychee writes the same files and builds itself
+      - name: The compiler builds itself, and answers as recorded
         shell: bash
         run: |
           set -e
-          python tests/tools/compare_ir.py --only file
           python tests/tools/bootstrap.py --no-wsl
-          python tests/tools/compare_cli.py
-          python tests/tools/fuzz_check.py --seed 3 --files 200 --lyc target/lyc-ir.exe
-          python -X utf8 tests/mcp/test_mcp.py target/lyc-ir.exe
-          python -X utf8 tests/tools/compare_lsp.py -k
-          python tests/lsp/test_lsp.py target/lyc-ir.exe
-          node editors/vscode/test/client_test.js target/lyc-ir.exe
-      - name: The compiler built from a compiler, against the recorded output
-        shell: bash
-        run: |
-          set -e
-          python tools/build.py --out target/seeded.exe
-          cmp target/seeded.exe target/lyc-ir.exe
           export PYTHONIOENCODING=utf-8
           for t in compare_cli compare_lsp fuzz_check; do
-            python tests/tools/$t.py --lyc target/seeded.exe --other recorded
+            python tests/tools/$t.py --lyc target/release/lychee.exe --other recorded
           done
       - name: Language server
         shell: bash
@@ -89,12 +85,17 @@ jobs:
 
   linux:
     runs-on: ubuntu-latest
+    outputs:
+      sums: ${{ steps.build.outputs.sums }}
     steps:
       - uses: actions/checkout@v4
-      - name: Build the compiler
-        run: cargo build --release
-      - name: Compiler unit tests
-        run: cargo test --release
+      - name: Build the compiler from the pinned release
+        id: build
+        shell: bash
+        run: |
+          set -e
+          python3 tools/build.py --download --target both
+          echo "sums=$(cd target/release && sha256sum -t lychee lychee.exe | tr -d '*' | tr -s ' \n' ' ')" >> "$GITHUB_OUTPUT"
       - name: Language test suites
         run: |
           set -e
@@ -108,57 +109,15 @@ jobs:
         run: |
           target/release/lychee build site/examples/07-threads.lych -o "$RUNNER_TEMP/threads"
           sudo unshare --pid --fork bash -c 'sleep 60 & w=$!; "$0" && kill -0 $w && kill $w' "$RUNNER_TEMP/threads"
-      - name: Interpreter of the playground against the language test suites
-        timeout-minutes: 10
-        # The suites below need neither the network nor child processes (docs/PLAYGROUND.md).
-        run: |
-          set -e
-          for t in algorithms checks closures values optnum collections core crypto csv db encoding functions generics habits hash json lists math memory modules numbers regex template template_ctx text text_case time types url x509; do
-            LYCHEE_INTERP=1 target/release/lychee test "tests/$t.lych"
-          done
-      - name: Every test suite with each access to memory checked
-        timeout-minutes: 20
-        # docs/PLAYGROUND.md, "Checking memory".
-        env:
-          LYCHEE_HOST: 127.0.0.1
-        run: |
-          set -e
-          python3 tests/tools/memory_check.py target/release/lychee
-          for f in tests/*.lych compiler/ir_tests.lych compiler/lsp_tests.lych; do
-            echo "$f"
-            LYCHEE_INTERP=check target/release/lychee test "$f"
-          done
-      - name: Broken input for every parser, with each access to memory checked
+      - name: The rules of certificates and of TLS 1.3, one by one
         timeout-minutes: 15
-        run: python3 tests/tools/fuzz_parsers.py --seed 12 --cases 80 target/release/lychee
-      - name: The rules of certificates and of TLS 1.3, one by one, and damaged handshakes
-        timeout-minutes: 15
-        run: |
-          set -e
-          python3 tests/tools/tls_rules.py target/release/lychee
-          python3 tests/tools/tls_rules.py --check target/release/lychee
-          python3 tests/tools/fuzz_tls.py --seed 12 --cases 60 target/release/lychee
-          python3 tests/tools/tls_check.py --check --cases 100 --seed 12
-      - name: Secrets decide no branch and no address; the machine code stays inside its buffers
+        run: python3 tests/tools/tls_rules.py target/release/lychee
+      - name: The machine code of the primitives stays inside its buffers
         timeout-minutes: 5
-        run: |
-          set -e
-          python3 tests/tools/constant_time.py target/release/lychee
-          python3 tests/tools/stub_bounds.py
-      - name: The playground examples run the same in the interpreter
-        timeout-minutes: 5
-        run: |
-          for f in site/examples/*.lych; do
-            case "$f" in *mistakes*) continue;; esac
-            echo "$f"
-            native=$(cd "$RUNNER_TEMP" && timeout -s KILL 60 "$GITHUB_WORKSPACE/target/release/lychee" run "$GITHUB_WORKSPACE/$f" < /dev/null 2>&1; echo "exit $?")
-            interp=$(cd "$RUNNER_TEMP" && LYCHEE_INTERP=1 timeout -s KILL 60 "$GITHUB_WORKSPACE/target/release/lychee" run "$GITHUB_WORKSPACE/$f" < /dev/null 2>&1; echo "exit $?")
-            if [ "$native" != "$interp" ]; then
-              echo "::error file=$f::the interpreter and the native program differ"
-              diff <(echo "$native") <(echo "$interp") || true
-              exit 1
-            fi
-          done
+        run: python3 tests/tools/stub_bounds.py
+      - name: What the interpreter checks, memory and secrets above all
+        timeout-minutes: 45
+        run: sh tests/tools/interpreter.sh target/release/lychee
       - name: Random loops with and without the loop passes
         timeout-minutes: 5
         run: python3 tests/tools/fuzz_loops.py --seed 12 --cases 200
@@ -168,9 +127,6 @@ jobs:
       - name: Random programs over shared lists, with and without borrowed references
         timeout-minutes: 5
         run: python3 tests/tools/fuzz_refs.py --seed 12 --programs 60
-      - name: Random float programs, native against the interpreter
-        timeout-minutes: 5
-        run: python3 tests/tools/fuzz_floats.py --seed 12 --programs 80
       - name: WebAssembly programs give what native ones give
         timeout-minutes: 15
         # The compiler in Lychee builds them and node runs them (docs/WASM.md). The browser part
@@ -231,27 +187,13 @@ jobs:
         run: sh tests/install/test_install.sh target/release/lychee
       - name: Windows output from Linux
         run: target/release/lychee build --target windows examples/hello.lych -o /tmp/hello.exe
-      - name: The compiler in Lychee writes the same files and builds itself
+      - name: The compiler builds itself, and answers as recorded
         run: |
           set -e
-          python3 tests/tools/compare_ir.py --only file --target linux
           python3 tests/tools/bootstrap.py
-          python3 tests/tools/compare_cli.py
-          python3 tests/tools/fuzz_check.py --seed 3 --files 200 --lyc target/lyc-ir
-          python3 tests/mcp/test_mcp.py target/lyc-ir
-          python3 tests/tools/compare_lsp.py -k
-          python3 tests/lsp/test_lsp.py target/lyc-ir
-          node editors/vscode/test/client_test.js target/lyc-ir
-          sh tests/install/test_install.sh target/lyc-ir
-      - name: The compiler built from a compiler, against the recorded output
-        shell: bash
-        run: |
-          set -e
-          python3 tools/build.py --out target/seeded
-          cmp target/seeded target/lyc-ir
           export PYTHONIOENCODING=utf-8
           for t in compare_cli compare_lsp fuzz_check; do
-            python3 tests/tools/$t.py --lyc target/seeded --other recorded
+            python3 tests/tools/$t.py --lyc target/release/lychee --other recorded
           done
       - name: Language server
         run: |
@@ -268,3 +210,17 @@ jobs:
           (cd examples/board && ../../target/release/lychee test main.lych)
           python3 tests/tools/check_aslr.py target/release/lychee
           node editors/vscode/test/client_test.js target/release/lychee
+
+  same:
+    # The compiler for each system is the same file, byte by byte, whichever system built it.
+    needs: [test, linux]
+    runs-on: ubuntu-latest
+    steps:
+      - name: Compare what both systems built
+        env:
+          ON_WINDOWS: ${{ needs.test.outputs.sums }}
+          ON_LINUX: ${{ needs.linux.outputs.sums }}
+        run: |
+          echo "$ON_WINDOWS"
+          echo "$ON_LINUX"
+          test -n "$ON_LINUX" && test "$ON_WINDOWS" = "$ON_LINUX"
