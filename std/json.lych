@@ -319,6 +319,18 @@ fn __json_put_float(buf []byte, x float) {
 		append(buf, '-')
 		x = 0.0 - x
 	}
+	if x < 1000000000000000.0 {
+		w := int(x)
+		if float(w) == x {
+			__json_put_int(buf, w)
+			return
+		}
+		short := __float_short(x)
+		if short != 0 {
+			__json_put_decimal(buf, short >> 5, short & 31)
+			return
+		}
+	}
 	// The value is 0.<digits> * 10^k.
 	list := make([]byte, 0)
 	k := __float_digits(x, list)
