@@ -272,7 +272,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_lacks | 70 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 170 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
 | os_chip_s3 | 140 | The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
-| os_chip_text | 80 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
+| os_chip_text | 90 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 190 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_linux | 410 | Operating system layer for Linux x86-64 |
 | os_linux_arm64 | 150 | Operating system layer for Linux on ARM64: what differs from x86-64 |

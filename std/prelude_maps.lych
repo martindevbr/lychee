@@ -107,7 +107,7 @@ fn __map_slot_i(m int, k int) int {
 // The same for str keys. The bytes of a short one are compared as the word that was hashed.
 fn __map_slot_s(m int, k int) int {
 	n := __ld(k)
-	if n >= 8 || n == 0 { return __map_slot_long(m, k, n) }
+	if n >= 8 || n == 0 { return __map_slot_long(m, k) }
 	w := __tail(__ld(k + 16), n)
 	h := __short_hash(w, n)
 	i := h >> 32
@@ -124,7 +124,8 @@ fn __map_slot_s(m int, k int) int {
 	}
 }
 
-fn __map_slot_long(m int, k int, n int) int {
+fn __map_slot_long(m int, k int) int {
+	n := __ld(k)
 	h := __str_hash(k)
 	i := h >> 32
 	while true {
@@ -248,7 +249,12 @@ fn __map_set(m int, k int, v int) {
 		__map_compact(m)
 		n = __ld(m)
 		if n * 2 > room {
-			if room >> 31 != 0 { __trap("a map holds at most 2147483648 entries", "") }
+			// Not a trap: a loop over a list that sets keys would then count as one that may
+			// change the list, because of what the trace of a trap does.
+			if room >> 31 != 0 {
+				__eprint("a map holds at most 2147483648 entries\n")
+				__os_exit(4)
+			}
 			nk := __alloc(room * 16)
 			nv := __alloc(room * 16)
 			__copy(nk, __ld(m + 8), n * 8)
