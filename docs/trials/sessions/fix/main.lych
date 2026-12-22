@@ -1,0 +1,204 @@
+// A warehouse: reads commands from standard input and prints an answer for each one.
+
+struct Product {
+	sku str
+	name str
+	price int
+	stock int
+	reserved int
+}
+
+struct Line {
+	sku str
+	qty int
+}
+
+struct Order {
+	id str
+	lines []Line
+	state str
+}
+
+struct Move {
+	day int
+	sku str
+	qty int
+	why str
+}
+
+struct House {
+	products map[str]Product
+	orders map[str]Order
+	moves []Move
+	day int
+}
+
+fn new_house() House {
+	return House{products: make(map[str]Product), orders: make(map[str]Order), moves: [], day: 1}
+}
+
+fn number(s str) !int {
+	n := parse_int(s) catch e { fail "bad number ${s}" }
+	if n < 0 { fail "bad number ${s}" }
+	return n
+}
+
+fn need(words []str, n int) ! {
+	if len(words) < n { fail "bad command" }
+}
+
+fn product(h House, sku str) !Product {
+	if !has(h.products, sku) { fail "no product ${sku}" }
+	return h.products[sku]
+}
+
+fn order(h House, id str) !Order {
+	if !has(h.orders, id) { fail "no order ${id}" }
+	return h.orders[id]
+}
+
+fn note(h House, sku str, qty int, why str) {
+	append(h.moves, Move{day: h.day, sku: sku, qty: qty, why: why})
+}
+
+fn free(p Product) int {
+	return p.stock - p.reserved
+}
+
+fn money(cents int) str {
+	return "${cents / 100}.${cents % 100}"
+}
+
+// new SKU PRICE NAME...
+fn cmd_new(h House, w []str) !str {
+	need(w, 4)?
+	if has(h.products, w[1]) { fail "product ${w[1]} exists" }
+	price := number(w[2])?
+	h.products[w[1]] = Product{sku: w[1], name: join(w[3..], " "), price: price}
+	return "ok"
+}
+
+// in SKU QTY
+fn cmd_in(h House, w []str) !str {
+	need(w, 3)?
+	p := product(h, w[1])?
+	qty := number(w[2])?
+	p.stock += qty
+	note(h, p.sku, qty, "in")
+	return "stock ${p.stock}"
+}
+
+// out SKU QTY
+fn cmd_out(h House, w []str) !str {
+	need(w, 3)?
+	p := product(h, w[1])?
+	qty := number(w[2])?
+	if qty > p.stock { fail "only ${free(p)} free" }
+	p.stock -= qty
+	note(h, p.sku, -qty, "out")
+	return "stock ${p.stock}"
+}
+
+// reserve ORDER SKU QTY
+fn cmd_reserve(h House, w []str) !str {
+	need(w, 4)?
+	p := product(h, w[2])?
+	qty := number(w[3])?
+	if qty > free(p) { fail "only ${free(p)} free" }
+	if !has(h.orders, w[1]) { h.orders[w[1]] = Order{id: w[1], state: "open"} }
+	o := order(h, w[1])?
+	if o.state != "open" { fail "order ${o.id} is ${o.state}" }
+	p.reserved += qty
+	append(o.lines, Line{sku: p.sku, qty: qty})
+	return "reserved ${qty}"
+}
+
+// cancel ORDER
+fn cmd_cancel(h House, w []str) !str {
+	need(w, 2)?
+	o := order(h, w[1])?
+	if o.state != "open" { fail "order ${o.id} is ${o.state}" }
+	for l in o.lines {
+		p := product(h, l.sku)?
+		p.reserved -= l.qty
+	}
+	o.state = "cancelled"
+	return "cancelled ${o.id}"
+}
+
+// ship ORDER
+fn cmd_ship(h House, w []str) !str {
+	need(w, 2)?
+	o := order(h, w[1])?
+	if o.state != "open" { fail "order ${o.id} is ${o.state}" }
+	total := 0
+	for l in o.lines {
+		p := product(h, l.sku)?
+		p.stock -= l.qty
+		total += l.qty * p.price
+		note(h, p.sku, -l.qty, "order ${o.id}")
+	}
+	o.state = "shipped"
+	return "shipped ${o.id} ${money(total)}"
+}
+
+// day
+fn cmd_day(h House) str {
+	h.day += 1
+	return "day ${h.day}"
+}
+
+// stock
+fn cmd_stock(h House) str {
+	list := make([]Product, 0)
+	for _, p in h.products { append(list, p) }
+	sort_by(list, p => p.sku)
+	out := make([]str, 0)
+	value := 0
+	for p in list {
+		append(out, "${p.sku} ${p.stock} ${free(p)} ${p.name}")
+		value += p.stock * p.price
+	}
+	append(out, "value ${money(value)}")
+	return join(out, "\n")
+}
+
+// history SKU
+fn cmd_history(h House, w []str) !str {
+	need(w, 2)?
+	p := product(h, w[1])?
+	out := make([]str, 0)
+	left := 0
+	for m in h.moves {
+		if m.sku != p.sku { continue }
+		left += m.qty
+		append(out, "${m.day} ${m.qty} ${left} ${m.why}")
+	}
+	if len(out) == 0 { return "nothing" }
+	return join(out, "\n")
+}
+
+fn execute(h House, line str) !str {
+	w := split(line, " ")
+	c := w[0]
+	if c == "new" { return cmd_new(h, w)? }
+	if c == "in" { return cmd_in(h, w)? }
+	if c == "out" { return cmd_out(h, w)? }
+	if c == "reserve" { return cmd_reserve(h, w)? }
+	if c == "cancel" { return cmd_cancel(h, w)? }
+	if c == "ship" { return cmd_ship(h, w)? }
+	if c == "day" { return cmd_day(h) }
+	if c == "stock" { return cmd_stock(h) }
+	if c == "history" { return cmd_history(h, w)? }
+	fail "bad command"
+}
+
+fn main() {
+	h := new_house()
+	while true {
+		if line := read_line() {
+			if trim(line) == "" { continue }
+			println(execute(h, trim(line)) catch e { "error: ${e}" })
+		} else { break }
+	}
+}

@@ -569,6 +569,16 @@ impl Parser {
         let kind = if self.eat_kw("if") {
             self.if_stmt()?
         } else if self.eat_kw("while") {
+            // `while x := maybe { }` is `while true { if x := maybe { } else { break } }`.
+            if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Sym(":=")) {
+                let n = self.ident()?;
+                self.next();
+                let c = self.cond()?;
+                let body = self.block()?;
+                let stop = vec![Stmt { kind: SK::Break, pos }];
+                let get = Stmt { kind: SK::IfLet(n, 0, c, body, stop), pos };
+                return Ok(Stmt { kind: SK::While(Expr::new(EK::Bool(true), pos), vec![get]), pos });
+            }
             let c = self.cond()?;
             SK::While(c, self.block()?)
         } else if self.eat_kw("for") {
@@ -752,13 +762,19 @@ impl Parser {
             let pos = self.pos();
             return Ok(SK::While(Expr::new(EK::Bool(true), pos), self.block()?));
         }
-        if !(matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Kw("in") | Tok::Sym(","))) {
+        if !(matches!(self.peek(), Tok::Ident(_)) && (matches!(self.peek_at(1), Tok::Kw("in") | Tok::Sym(",")) || (matches!(self.peek_at(1), Tok::Sym(":=")) && matches!(self.peek_at(2), Tok::Ident(w) if w == "range")))) {
             let c = self.cond()?;
             return Ok(SK::While(c, self.block()?));
         }
         let first = self.ident()?;
         let second = if self.eat_sym(",") { Some(self.ident()?) } else { None };
-        if !self.eat_kw("in") {
+        // Go's `for i, x := range xs` is accepted. With one name Go gives the index, so that
+        // form is an error with the two readings to choose from.
+        let range = self.is_sym(":=") && matches!(self.peek_at(1), Tok::Ident(w) if w == "range");
+        if range && second.is_some() {
+            self.next();
+            self.next();
+        } else if !self.eat_kw("in") {
             return self.err("`for` iterates with 'in'; it does not take a condition", "a loop with a condition is `while cond { }`; iteration is `for x in items { }`, `for i, x in items { }` or `for i in 0..n { }`");
         }
         let saved = std::mem::replace(&mut self.no_struct, true);
@@ -769,6 +785,9 @@ impl Parser {
                 let b = self.bin(0)?;
                 if second.is_some() {
                     return self.err("a range loop has a single variable", "write `for i in 0..n { }`");
+                }
+                if self.is_ident("step") || self.is_ident("by") {
+                    return self.err("a range goes up by one, without a step", "use `while i < n { ... i += 2 }`, or compute the value: `for k in 0..5 { i := k * 2 }`");
                 }
                 Ok((a, Some(b)))
             } else {

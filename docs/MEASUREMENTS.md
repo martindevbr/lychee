@@ -12,8 +12,8 @@ Where Lychee stands against other languages, updated at each version. This table
 | Tokens of the finished programs, average per session | 3,414 | 4,336 | not measured | 21% shorter than Python |
 | Runs with an error or failing test, per session | 0.7 | 1.4 | not measured | half of Python |
 | Sessions finished with no failed run | 4 of 6 | 0 of 5 | not measured | ahead |
-| Cost of a whole session, five small tasks, US cents | 0.86 | 0.31 | not measured | 2.7 times Python, **goal not met** ([details](#whole-sessions-of-a-model)) |
-| Programs that pass every hidden test, same sessions | 15 of 15 | 14 of 15 | not measured | about the same |
+| Cost of a whole session against Python, eleven small tasks | 1.5 (five tasks), 2.0 (six new ones) | 1 | not measured | **goal not met** ([details](#whole-sessions-of-a-model)) |
+| Programs that pass every hidden test, same sessions | 108 of 108 | 36 of 36 | not measured | the same |
 | **Written by hand** | | | | |
 | Tokens of the same small program | 296 | 344 | 441 | shortest of eight languages (JavaScript 377, Java 415, Go 444, C 753) |
 | Tokens of a blog backend with a database | 643 | 676 (sqlite3) | not written | 5% shorter than Python (621 with untyped rows) |
@@ -186,7 +186,16 @@ The totals of the trials above came from a harness whose own instructions were m
 | Tokens of the program with its tests | 802 | 1,224 | 1,148 |
 | Programs that pass every hidden test | 14 of 15 | 15 of 15 | 15 of 15 |
 
-Limits: one small model, small programs, three sessions per task, and prompts that are not equal in one point: the one for Lychee names `lychee test`, so those programs carry test blocks and the Python ones do not. The Python program that failed is a session that ended without writing its file; the harness was being repaired at the time, and the cause was not established. Sessions with larger models, longer tasks and existing code are not measured.
+**Later the same day** the prompts were made equal, and the specification, the core library and the messages were changed step by step ([every step](trials/README.md)). With 144 more sessions, three per task and setup, and 90% intervals from resampling:
+
+| | Five tasks above | Six new tasks, not used while changing things |
+|---|---|---|
+| Equal prompts, before the changes | 2.04 (1.85 to 2.28) | 2.09 (1.94 to 2.25) |
+| After them | **1.49** (1.33 to 1.68) | **1.96** (1.84 to 2.08) |
+
+The gain on the first five is partly tuning: the example of the specification resembles two of them. On the six new tasks there is no gain larger than the noise. Almost the whole difference to Python is reasoning, not reading or repairing: compile errors are rare. Every program in both languages passed every hidden test.
+
+Limits of the first table: one small model, small programs, three sessions per task, and prompts that are not equal in one point: the one for Lychee names `lychee test`, so those programs carry test blocks and the Python ones do not. The Python program that failed is a session that ended without writing its file; the harness was being repaired at the time, and the cause was not established. Sessions with larger models, longer tasks and existing code are not measured.
 
 ## Typed JSON
 

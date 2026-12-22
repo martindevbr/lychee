@@ -320,6 +320,7 @@ fn ckt_cases() []str {
 		"fn main() {\n\tprintln(embed(\"no/such.txt\"), embed(), embed(\"a\", \"b\"))\n}\n",
 		"fn main() {\n\tp := \"x\"\n\tprintln(embed(p), embed(\"\${p}.txt\"), embed(3))\n\tx := embed(\"LICENSE\") + 1\n\tvar n int = embed(\"LICENSE\")\n}\n",
 		"fn embed(n int) int { return n * 2 }\nfn main() {\n\tprintln(embed(4), embed(\"a\"))\n}\n",
+		"fn usage() {\n\teprintln(\"usage\")\n\texit(2)\n}\n\nfn stop(msg str) {\n\tprintln(msg)\n\tusage()\n}\n\nfn maybe(n int) {\n\tif n > 0 { return }\n\tusage()\n}\n\nfn number(s str) int {\n\tn := parse_int(s) catch e { stop(e) }\n\tif n > 0 { return n }\n\tstop(\"negative\")\n}\n\nfn wrong(s str) int {\n\tn := parse_int(s) catch e { maybe(1) }\n\tmaybe(n)\n}\n\nfn main() {\n\twhile x := read_line() { println(number(x), wrong(x)) }\n\twhile y := 3 { println(y) }\n}\n",
 		"fn main() {\n\ti := select()\n}\n",
 		"fn main() {\n\ti := select(5, 10)\n\tj := select(\"a\")\n}\n",
 		"fn main() {\n\ta := make(chan int)\n\tb := make(chan str)\n\ti := select(a, b, 1.5)\n\tj := select(a, b) + select(a, 10)\n\tprintln(i, j)\n}\n",
@@ -330,6 +331,9 @@ fn ckt_cases() []str {
 		"fn main() {\n\ttotal := 0\n\txs := [1.5, 2]\n\tfor x in xs { total += x }\n\ttotal = 2.5\n\tn := len(xs)\n\tn = n / 2.0\n\tprintln(total, n, xs == [n, 1], [n] == xs)\n\tk := 3\n\tk = \"a\"\n}\n",
 		"import \"std/http\"\nfn h(r Request, n str) Response {\n\treturn Response{status: 200}\n}\nfn g(r Request) int {\n\treturn 1\n}\nfn main() ! {\n\thttp_serve(80, h, 5)?\n\thttp_serve(80, g)?\n\thttp_serve(80, g, 1)?\n\thttp_serve(80, r => 1, 1)?\n\thttp_serve(80, (r, n) => 1, 1)?\n}\n",
 		"fn inc(x int) int { return x + 1 }\nfn bad(x int) !int { fail \"no\" }\nfn may(f fn(int) !int) !int { return f(1)? }\nfn must(f fn(int) int) int { return f(1) }\nfn main() ! {\n\tprintln(may(inc)?, may(bad)?, must(inc), must(bad))\n\tg := inc\n\tprintln(may(g)?)\n}\n",
+		"fn main() {\n\tfor i in 0..10 step 2 { println(i) }\n\tstep := 3\n\tfor i in 0..step { println(i) }\n}\n",
+		"fn main() {\n\tfor i, x := range [5, 6] { println(i, x) }\n\tfor _, x := range [5, 6] { println(x) }\n\tfor x := range [5, 6] { println(x) }\n}\n",
+		"fn main() {\n\tx := \"ok \${1 + 2}\"\n\tprintln(\"unclosed \${\")\n\tprintln(\"#\", x)\n}\n",
 	]
 }
 
@@ -652,6 +656,7 @@ fn ckt_expected() []str {
 		"t.lych:2:10 E002 cannot read 'no/such.txt' | fix: embed paths are relative to the source file\nt.lych:2:32 E013 embed takes 1 argument(s), got 0 | fix: usage: embed(\"file\")\nt.lych:2:41 E013 embed takes 1 argument(s), got 2 | fix: usage: embed(\"file\")",
 		"t.lych:3:10 E012 embed needs the path as plain text in quotes | fix: the file is read when the program is compiled: write `embed(\"file.txt\")`\nt.lych:3:20 E012 embed needs the path as plain text in quotes | fix: the file is read when the program is compiled: write `embed(\"file.txt\")`\nt.lych:3:39 E012 embed needs the path as plain text in quotes | fix: the file is read when the program is compiled: write `embed(\"file.txt\")`\nt.lych:5:14 E012 value of 'n': expected int, got str | fix: convert with `parse_int(s)?`",
 		"t.lych:3:26 E012 argument 'n' of embed: expected int, got str | fix: convert with `parse_int(s)?`",
+		"t.lych:23:20 E023 this catch block must end with a value of type int, or leave with return, fail, break, continue or exit(code) | fix: for a plain fallback write `call() or default`; to keep the error text, assign it to a variable declared before the call\nt.lych:22:1 E030 function 'wrong' must return int on every path | fix: end the function with `return value` or `fail \"message\"`\nt.lych:29:2 E012 `if y := ...` needs an optional value, got int | fix: use a plain `if condition { }`",
 		"t.lych:2:7 E013 select needs a channel | fix: usage: select(a, b) waits until channel a (0) or b (1) has a message or is closed; select(a, b, ms) gives -1 after ms milliseconds",
 		"t.lych:2:7 E012 select needs channels, got int | fix: usage: select(a, b) waits until channel a (0) or b (1) has a message or is closed; select(a, b, ms) gives -1 after ms milliseconds\nt.lych:3:7 E012 select needs channels, got str | fix: usage: select(a, b) waits until channel a (0) or b (1) has a message or is closed; select(a, b, ms) gives -1 after ms milliseconds",
 		"t.lych:4:7 E012 select needs channels, got float | fix: usage: select(a, b) waits until channel a (0) or b (1) has a message or is closed; select(a, b, ms) gives -1 after ms milliseconds",
@@ -662,6 +667,9 @@ fn ckt_expected() []str {
 		"t.lych:4:16 E012 assigned value: expected int, got float | fix: declare `total` as a float, as in `total := 0.0`, or convert with `int(x)` (drops the fraction)\nt.lych:5:10 E012 assigned value: expected int, got float | fix: declare `total` as a float, as in `total := 0.0`, or convert with `int(x)` (drops the fraction)\nt.lych:7:8 E012 assigned value: expected int, got float | fix: declare `n` as a float, as in `n := 0.0`, or convert with `int(x)` (drops the fraction)\nt.lych:10:6 E012 assigned value: expected int, got str | fix: convert with `parse_int(s)?`",
 		"t.lych:9:20 E012 state passed to the workers: expected str, got int | fix: convert with `str(x)` or interpolate: \"\${x}\"\nt.lych:10:17 E012 argument 'handler' of http_serve: expected fn(Request) !Response, got fn(Request) int\nt.lych:11:2 E012 http_serve with a state needs a handler fn(Request, T) !Response, got fn(Request) int | fix: write `fn handle(req Request, state T) !Response` and call `http_serve(port, handle, state)`\nt.lych:12:17 E013 this function literal takes 1 parameter(s), but fn(Request, int) !Response is expected | fix: write `(a, b) => ...`\nt.lych:12:22 E012 return value: expected Response, got int\nt.lych:13:27 E012 return value: expected Response, got int",
 		"t.lych:6:48 E012 argument 'f' of must: expected fn(int) int, got fn(int) !int\nt.lych:8:14 E012 argument 'f' of may: expected fn(int) !int, got fn(int) int",
+		"t.lych:2:17 E001 a range goes up by one, without a step | fix: use `while i < n { ... i += 2 }`, or compute the value: `for k in 0..5 { i := k * 2 }`",
+		"t.lych:4:8 E001 `for` iterates with 'in'; it does not take a condition | fix: a loop with a condition is `while cond { }`; iteration is `for x in items { }`, `for i, x in items { }` or `for i in 0..n { }`",
+		"t.lych:3:20 E001 this `\${` has no `}` | fix: for the characters themselves write `\\\${`",
 	]
 }
 

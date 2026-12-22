@@ -1091,6 +1091,45 @@ fn __filled[T](n int, v T) []T {
 	return out
 }
 
+// The lines of a text without their line endings, \n or \r\n. A line ending at the end of the
+// text does not start another line.
+fn lines(s str) []str {
+	out := make([]str, 0)
+	n := len(s)
+	p := __buf(__addr(s))
+	start := 0
+	while start < n {
+		i := __find_byte(p, start, n, 10)
+		end := i
+		if end > start && s[end - 1] == 13 { end -= 1 }
+		append(out, __substr(s, start, end, ""))
+		start = i + 1
+	}
+	return out
+}
+
+fn is_digit(c byte) bool {
+	return c >= 48 && c <= 57
+}
+
+// Whether s has one character or more, all of them digits.
+fn is_digits(s str) bool {
+	for i in 0..len(s) {
+		if !is_digit(s[i]) { return false }
+	}
+	return len(s) > 0
+}
+
+// The 26 letters of ASCII, in either case.
+fn is_letter(c byte) bool {
+	l := int(c) | 32
+	return l >= 97 && l <= 122
+}
+
+fn is_space(c byte) bool {
+	return __is_space(c)
+}
+
 fn __is_space(c int) bool {
 	return c == 32 || c == 9 || c == 10 || c == 13
 }

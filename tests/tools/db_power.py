@@ -139,7 +139,7 @@ fn __os_sync_dir(path str) {
 
 def build(tmp):
     """The writer with the traced std, and the checker with the real one."""
-    # The compiler in Lychee reads std/ from a directory; the one in Rust carries it inside.
+    # The compiler in Lychee reads std/ from the directory in LYCHEE_STD; the one in Rust cannot.
     lyc = os.path.join(tmp, "lyc" + EXE)
     subprocess.run([LYCHEE, "build", "compiler/lyc.lych", "-o", lyc], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
     shutil.copytree(os.path.join(ROOT, "std"), os.path.join(tmp, "std"))
@@ -161,7 +161,7 @@ def build(tmp):
     writer = WRITER.replace("if __os_mark(n) { }", "db_mark(n)").replace("__os_leave(db.fd, db.wal)", "db_leave(db)")
     open(os.path.join(tmp, "writer.lych"), "w", newline="\n").write(writer)
     open(os.path.join(tmp, "checker.lych"), "w", newline="\n").write(CHECKER)
-    subprocess.run([lyc, "build", "writer.lych", "-o", "writer" + EXE], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
+    subprocess.run([lyc, "build", "writer.lych", "-o", "writer" + EXE], cwd=tmp, env=dict(os.environ, LYCHEE_STD=os.path.join(tmp, "std")), check=True, stdout=subprocess.DEVNULL)
     subprocess.run([LYCHEE, "build", "checker.lych", "-o", "checker" + EXE], cwd=tmp, check=True, stdout=subprocess.DEVNULL)
 
 

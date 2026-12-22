@@ -204,3 +204,42 @@ test "a stack overflow is reported with the function and the calls" {
   at down2 (tests/errors.lych:137)
 ")
 }
+
+fn give_up(msg str) {
+	eprintln(msg)
+	exit(3)
+}
+
+fn give_up_twice(msg str) {
+	give_up(msg + "!")
+}
+
+// A call of a function that always ends in `exit` leaves a catch block and ends a function.
+fn whole(s str) int {
+	n := parse_int(s) catch e { give_up_twice(e) }
+	if n >= 0 { return n }
+	give_up("negative")
+}
+
+test "functions that never return" {
+	assert whole("12") == 12
+}
+
+fn next_of(xs []int) ?int {
+	if len(xs) == 0 { return none }
+	x := xs[0]
+	remove(xs, 0)
+	return x
+}
+
+test "while with a binding" {
+	xs := [1, 2, 3, 4, 5]
+	seen := make([]int, 0)
+	while x := next_of(xs) {
+		if x == 2 { continue }
+		if x == 5 { break }
+		append(seen, x)
+	}
+	assert seen == [1, 3, 4] && xs == []
+	while x := next_of(xs) { assert x < 0 }
+}

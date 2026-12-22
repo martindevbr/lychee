@@ -45,9 +45,11 @@ SETUP = ""
 SKILL = ""
 PROGRAMS = os.path.join(HERE, "programs")
 SKILL_DIR = os.path.join(ROOT, "SKILLS", "lychee")
-SYSTEM = "You are a programmer. Work in the current directory with the tools you have. Do the task, check that it works, and stop. Stop any server you start, by its own process id and never by name: other programs run here. End with one short sentence."
+# The directory is named because Git Bash shows a folder under TEMP as /tmp/..., which the Write
+# tool takes for another place: sessions lost several turns looking for the file they had written.
+SYSTEM = "You are a programmer. Work in the current directory, {dir}, with the tools you have. Do the task, check that it works, and stop. Stop any server you start, by its own process id and never by name: other programs run here. End with one short sentence."
 LANGS = {
-    "lychee": "Write it in Lychee, in the file main.lych. Lychee is a small compiled language that you have not seen before: run `lychee spec` first and read it. `lychee check main.lych`, `lychee test main.lych` and `lychee run main.lych [args]` are the commands; every compiler error ends with the fix to make.",
+    "lychee": "Write it in Lychee, in the file main.lych. Lychee is a small compiled language that you have not seen before: run `lychee spec` first and read it. The command is `lychee run main.lych [args]`.",
     "python": "Write it in Python 3 with the standard library only, in the file main.py. The command is `python main.py [args]`.",
 }
 
@@ -79,6 +81,13 @@ An item is {"id": 1, "name": "bolt", "qty": 3}. All answers with a body are JSON
 - `GET /items/ID` answers 200 with the item, `PUT /items/ID` with a body as for POST replaces its name and qty and answers 200 with it, `DELETE /items/ID` removes it and answers 204 without a body. For an id that does not exist answer 404 with {"error": "not found"}.
 - Any other path answers 404 with {"error": "not found"}.""",
 }
+
+
+import more
+FIRST = list(TASKS)
+TASKS.update(more.TASKS)
+# Tasks that begin with a program: a folder here with main.lych and main.py.
+GIVEN = {"fix"}
 
 
 # ---- hidden tests: each returns the list of what failed ----
@@ -298,11 +307,14 @@ def session(lang, task, rep, model, keep):
     shutil.copy(LYCHEE, os.path.join(tools, "lychee" + EXE))
     work = os.path.join(d, "work")
     os.mkdir(work)
+    ext = "lych" if lang == "lychee" else "py"
+    if task in GIVEN:
+        shutil.copy(os.path.join(HERE, task, "main." + ext), work)
     env = {k: v for k, v in os.environ.items() if not k.startswith(("CLAUDE", "LYCHEE", "ZAPHEXOR"))}
     env["LYCHEE_HOST"] = os.environ["LYCHEE_HOST"]
     env["PATH"] = tools + os.pathsep + env["PATH"]
     env["PYTHONUTF8"] = "1"
-    cmd = [shutil.which("claude"), "-p", TASKS[task] + "\n\n" + instructions(lang, work), "--model", model, "--system-prompt", SYSTEM, "--setting-sources", "project", "--strict-mcp-config", "--disable-slash-commands",
+    cmd = [shutil.which("claude"), "-p", TASKS[task] + "\n\n" + (instructions(lang, work).replace("Write it", "It is written", 1) if task in GIVEN else instructions(lang, work)), "--model", model, "--system-prompt", SYSTEM.replace("{dir}", work.replace(os.sep, "/")), "--setting-sources", "project", "--strict-mcp-config", "--disable-slash-commands",
            "--tools", "Bash,Read,Write,Edit", "--allowedTools", "Bash,Read,Write,Edit",
            # A session once stopped every python on the machine, this script included.
            "--disallowedTools", "Bash(taskkill *),Bash(pkill *),Bash(killall *),Bash(*Stop-Process*),Bash(*taskkill*),Bash(*pkill*),Bash(*killall*)", "--no-session-persistence", "--output-format", "stream-json", "--verbose"]
@@ -333,9 +345,11 @@ def session(lang, task, rep, model, keep):
             end = m
     if not end:
         return {**row, "error": (p.stderr or p.stdout).decode("utf-8", "replace")[-300:]}
-    u = end["usage"]
-    row.update(turns=end["num_turns"], calls=calls, failed_calls=failed, seconds=round(time.time() - t0), out=u["output_tokens"], new=u["input_tokens"] + u.get("cache_creation_input_tokens", 0), cached=u.get("cache_read_input_tokens", 0), usd=round(end["total_cost_usd"], 5), result=end.get("subtype"))
-    main = os.path.join(work, "main.lych" if lang == "lychee" else "main.py")
+    # The totals of every model: `usage` counts only the last turn when a command that went on in
+    # the background woke the session again.
+    u = lambda k: sum(m.get(k) or 0 for m in end["modelUsage"].values())
+    row.update(turns=end["num_turns"], calls=calls, failed_calls=failed, seconds=round(time.time() - t0), out=u("outputTokens"), think=u("thinkingTokens"), new=u("inputTokens") + u("cacheCreationInputTokens"), cached=u("cacheReadInputTokens"), usd=round(end["total_cost_usd"], 5), result=end.get("subtype"))
+    main = os.path.join(work, "main." + ext)
     row["bad"] = ["no program"]
     if os.path.exists(main):
         with open(main, encoding="utf-8", errors="replace") as f:
@@ -355,14 +369,14 @@ def session(lang, task, rep, model, keep):
             prog = [sys.executable, main]
         if prog:
             try:
-                row["bad"] = globals()["judge_" + task](prog, clean)
+                row["bad"] = (globals().get("judge_" + task) or getattr(more, "judge_" + task))(prog, clean)
             except (OSError, subprocess.TimeoutExpired) as e:
                 row["bad"] = [type(e).__name__]
         else:
             row["bad"] = ["does not compile"]
         if keep:
             os.makedirs(PROGRAMS, exist_ok=True)
-            shutil.copy(main, os.path.join(PROGRAMS, f"{task}-{rep}{os.path.splitext(main)[1]}"))
+            shutil.copy(main, os.path.join(PROGRAMS, f"{SETUP + '-' if SETUP else ''}{task}-{rep}{os.path.splitext(main)[1]}"))
     shutil.rmtree(d, ignore_errors=True)
     return row
 
@@ -372,7 +386,7 @@ def main():
     ap.add_argument("--reps", type=int, default=1)
     ap.add_argument("--first", type=int, default=1, help="number of the first repetition")
     ap.add_argument("--model", default="haiku")
-    ap.add_argument("--tasks", default=",".join(TASKS))
+    ap.add_argument("--tasks", default=",".join(FIRST), help="names of tasks; those of more.py are " + ",".join(more.TASKS))
     ap.add_argument("--langs", default=",".join(LANGS))
     ap.add_argument("--jobs", type=int, default=3)
     ap.add_argument("--out", default=os.path.join(HERE, "results.jsonl"))

@@ -4,6 +4,9 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- `lychee spec` is 2,375 tokens instead of 3,150: it starts from what a model knows of Go and says where Lychee differs. Threads, packages and every module are printed on demand, also those without a section (`lychee spec time`). With equal prompts, a session costs 1.5 to 2 times one in Python ([measurements](docs/MEASUREMENTS.md#whole-sessions-of-a-model)).
+- `while x := maybe { }`, and Go's `for i, x := range xs`. New in the core: `lines`, `is_digits`, `is_digit`, `is_letter`, `is_space`. A function that always ends in `exit` counts as leaving a `catch` block. Clearer errors for an unfinished `${` and for a `for` with a step.
+- Windows: a program started by `lychee run` ends when `lychee` is stopped, instead of living on and holding its port.
 - **std/db:** the log is tied to its database file by a number in both, so a log left behind no longer brings a deleted database back. Opening a database that failed to open could delete a log that was still needed, and a small file that is not a database was overwritten; both are fixed. `tests/tools/db_power.py` loses any part of the writes not yet synced, at thousands of moments, and finds no wrong state. Files of the previous version open as they are.
 - Request handlers may fail (`fn handle(req Request, app App) !Response`): the visitor gets a 500 without the text of the error, which goes to standard error. `http_serve` with a state takes a function literal.
 - Templates take a struct or a map, with lists inside lists at any depth. Queries take more conditions: `Query{table: "cards", where: "board", eq: id, also: Query{where: "column", eq: "todo"}}`.
