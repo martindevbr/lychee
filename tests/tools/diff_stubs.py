@@ -2,7 +2,7 @@
 
     python tests/tools/diff_stubs.py [--seed N] [--cases N]        (Windows, x86-64)
 
-Runs the machine code itself (mont_mul, mod_add, mod_sub, x25519, sha512) with ctypes, so the
+Runs the machine code itself (mont_mul, mod_add, mod_sub, x25519, sha512, the three of Poly1305) with ctypes, so the
 operands can be anything, which the public functions of std/crypto do not allow. Half of them
 have limbs of all zeros, all ones and the like, where carries go wrong. Also checks that no
 callee-saved register changes and that nothing is written past the result.
@@ -43,7 +43,7 @@ def load():
     base = k.VirtualAlloc(None, 1 << 16, 0x3000, 0x40)
     at = {}
     pos = 0
-    for n in ("caller", "mont_mul", "mod_add", "mod_sub", "x25519", "sha512"):
+    for n in ("caller", "mont_mul", "mod_add", "mod_sub", "x25519", "sha512", "poly1305", "poly1305_wide", "chacha20", "chacha20_poly1305"):
         code = CALLER if n == "caller" else code_of(n)
         ctypes.memmove(base + pos, code, len(code))
         at[n] = base + pos
@@ -143,6 +143,43 @@ def main():
         run("sha512", ctypes.addressof(st), ctypes.addressof(buf), len(msg) // 128)
         check("sha512 of %d bytes" % len(d), int.from_bytes(b"".join(w.to_bytes(8, "big") for w in st[:8]), "big"), int.from_bytes(hashlib.sha512(d).digest(), "big"))
         assert st[8] == GUARD
+        count += 1
+    # Poly1305: from any value below 2^130 (and a little above, as the routines leave it), with the
+    # largest r and blocks of all ones, where the limbs of 26 bits are fullest.
+    prime = (1 << 130) - 5
+    most = 0x0ffffffc0ffffffc0ffffffc0fffffff
+    for i in range(a.cases // 20):
+        r = rng.choice([most, rng.getrandbits(128), rng.getrandbits(128), 0, 4]) & most
+        h0 = rng.choice([0, prime - 1, prime, (1 << 130) - 1, (1 << 130) + 5, rng.getrandbits(130), rng.getrandbits(130)])
+        name = rng.choice(["poly1305", "poly1305_wide", "chacha20_poly1305"])
+        n = rng.randrange(12)
+        blocks = n if name == "poly1305" else 4 + 8 * n if name == "poly1305_wide" else 32 * (n // 4)
+        kind = rng.randrange(4)
+        d = b"\xff" * (16 * blocks) if kind == 0 else rng.randbytes(16 * blocks) if kind == 1 else b"".join(rng.choice([b"\xff" * 16, bytes(16), b"\xfb" + b"\xff" * 15, rng.randbytes(16)]) for _ in range(blocks))
+        st = (ctypes.c_uint64 * 6)(*words(h0, 3), *words(r, 2), GUARD)
+        buf = ctypes.create_string_buffer(d + b"guard", len(d) + 5)
+        top = 1 << 128
+        if name == "chacha20_poly1305":
+            # The cipher in place, over what is hashed: compared with the cipher alone.
+            state = rng.randbytes(64)
+            alone = ctypes.create_string_buffer(d + b"guard", len(d) + 5)
+            keep = ctypes.create_string_buffer(state, 64)
+            run("chacha20", ctypes.addressof(keep), ctypes.addressof(alone), ctypes.addressof(alone), blocks // 32)
+            args = (ctypes.c_uint64 * 6)(ctypes.addressof(keep), ctypes.addressof(buf), ctypes.addressof(buf), blocks // 32, ctypes.addressof(st), ctypes.addressof(buf))
+            run(name, ctypes.addressof(args))
+            check("chacha20 inside chacha20_poly1305", int(buf.raw != alone.raw), 0)
+            assert buf.raw[len(d):] == b"guard" and keep.raw == state
+        elif name == "poly1305":
+            whole = rng.randrange(2)
+            top = whole << 128
+            run(name, ctypes.addressof(st), ctypes.addressof(buf), blocks, whole)
+        else:
+            run(name, ctypes.addressof(st), ctypes.addressof(buf), n)
+        want = h0
+        for k in range(blocks):
+            want = (want + int.from_bytes(d[16 * k:16 * k + 16], "little") + top) * r % prime
+        check("%s of %d blocks, h=%x r=%x" % (name, blocks, h0, r), num(st[:3]) % prime, want % prime)
+        assert (st[2] < 8 or blocks == 0) and st[5] == GUARD
         count += 1
     print("machine code routines, seed %d: %d cases, %d different" % (a.seed, count, bad))
     sys.exit(1 if bad else 0)
