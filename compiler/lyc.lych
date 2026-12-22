@@ -176,6 +176,11 @@ fn lyc_chip(path str, job LycJob, out str, args []str) int {
 	clock := lyc_clock()
 	if cx := lyc_front(path, job, clock) {
 		img := lyc_chip_image(cx, lw_program(cx), args)
+		if img.code_end - img.code_at >= 1 << 20 {
+			// A call reaches that far, and the table for traces counts that far.
+			lyc_error("the program needs ${img.code_end - img.code_at} bytes of code; a chip can have 1048575")
+			return 1
+		}
 		lyc_step(clock, "image")
 		lyc_report_time(clock)
 		if out == "" { return lyc_simulate(img) }

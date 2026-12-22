@@ -210,6 +210,9 @@ def main():
                         skipped += 1
                         if got[0] != got[1]:
                             print("one of the two did not end:", k, size)
+                            if a.chip:
+                                # Slow is not that slow.
+                                sys.exit(1)
                         continue
                     stopped += got[0][0] != 0
                     if got[0] != got[1]:
