@@ -45,14 +45,15 @@ test "keys and requests" {
 	// openssl reads both, where it is.
 	v := run(["openssl", "version"]) catch e { RunResult{code: 1} }
 	if v.code != 0 { return }
-	write_file("acme-x.der", str(x509_request(names, key)?))?
-	write_file("acme-x.key", pem_key(key)?)?
-	r := run(["openssl", "req", "-inform", "DER", "-in", "acme-x.der", "-noout", "-verify", "-text"])?
+	name := "acme-x-${random(1000000000)}"
+	write_file("${name}.der", str(x509_request(names, key)?))?
+	write_file("${name}.key", pem_key(key)?)?
+	r := run(["openssl", "req", "-inform", "DER", "-in", "${name}.der", "-noout", "-verify", "-text"])?
 	assert r.code == 0 && contains(r.out, "DNS:www.example.com")
-	r = run(["openssl", "pkey", "-in", "acme-x.key", "-check", "-noout"])?
+	r = run(["openssl", "pkey", "-in", "${name}.key", "-check", "-noout"])?
 	assert r.code == 0
-	delete_file("acme-x.der")?
-	delete_file("acme-x.key")?
+	delete_file("${name}.der")?
+	delete_file("${name}.key")?
 }
 
 fn refused(o AutoTls) str {
