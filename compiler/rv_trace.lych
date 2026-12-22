@@ -3,14 +3,6 @@
 import "back.lych"
 import "rv_emit.lych"
 
-// The name as a trace shows it, or "" for a function of the runtime.
-fn rt_name(name str) str {
-	if starts_with(name, "__lambda") { return "function literal" }
-	if starts_with(name, "__test_") { return "test" }
-	if starts_with(name, "__") { return "" }
-	return replace(split(name, "(")[0], "'", "")
-}
-
 fn rt_text(out []byte, s str) {
 	s = s[..min(len(s), 255)]
 	append(out, byte(len(s)))
@@ -30,7 +22,7 @@ fn rt_table(p BkProg, codes []RvCode, order []int, starts []int, code_at int, sh
 	used := make([]int, 0)
 	for n, k in order {
 		c := codes[k]
-		name := rt_name(c.name)
+		name := bk_shown(c.name)
 		if name == "" { continue }
 		rv_set_word(out, 12 + 8 * n, len(out))
 		rt_text(out, name)

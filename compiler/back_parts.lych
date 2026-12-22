@@ -6,6 +6,8 @@
 //               of the system, so the buffer and the heap under it are not used
 //   bp_globals  a global that nobody sets to anything but 0 is 0, and one that nobody reads needs
 //               no writing: the work at the end of a program for what it never started goes
+//   bp_unmade   what lets go of a channel goes where nothing makes one, and the count of objects
+//               where nothing asks for it
 //   bp_ends     nothing follows the call that ends the program
 //   bp_guard    the handler for faults goes when nothing in the program can fault
 // docs/BACKEND.md, "Parts of the runtime", has the reasons. LYCHEE_OPT=parts turns them off.
@@ -276,6 +278,89 @@ fn bp_globals(p BkProg, o OpOpts) bool {
 	return any
 }
 
+// Whether a kept function makes a channel: an object with type id 3 (__free in std/prelude.lych).
+fn _channels(p BkProg, alloc int) bool {
+	for i, of in p.funcs {
+		if !p.keep[i] { continue }
+		if f := of {
+			for b in f.blocks {
+				for n in b.insts {
+					if (n.op != IR_CALL && n.op != IR_FNADDR) || n.x != alloc { continue }
+					args := n.args or [0, 3]
+					if args[1] == 3 { return true }
+				}
+			}
+		}
+	}
+	return false
+}
+
+// Whether every read of global g only serves to write it again, plus or minus something.
+fn _only_counted(p BkProg, g int) bool {
+	for i, of in p.funcs {
+		if !p.keep[i] { continue }
+		if f := of {
+			reads := any(f.blocks, b => any(b.insts, n => n.op == IR_LOADG && n.x == g))
+			if !reads { continue }
+			defs := op_def_counts(f)
+			uses := op_use_counts(f)
+			for b in f.blocks {
+				for k, n in b.insts {
+					if n.op != IR_LOADG || n.x != g { continue }
+					if defs[n.d] != 1 || uses[n.d] != 1 { return false }
+					// The sum, then the write, both in this block.
+					sum := -1
+					done := false
+					for j in k + 1..len(b.insts) {
+						m := b.insts[j]
+						if sum < 0 && m.op == IR_BIN && m.sub <= IB_SUB && (m.a == ir_reg(n.d) || m.b == ir_reg(n.d)) {
+							sum = m.d
+						} else if sum >= 0 && m.op == IR_STOREG && m.x == g && m.a == ir_reg(sum) {
+							done = defs[sum] == 1 && uses[sum] == 1
+							break
+						}
+					}
+					if !done { return false }
+				}
+			}
+		}
+	}
+	return true
+}
+
+// Takes out what serves only things that the program never makes or never asks for. True when a
+// function changed.
+fn bp_unmade(p BkProg, o OpOpts) bool {
+	cx := p.cx
+	drop := cx.index["__chan_drop"] or -1
+	if drop >= 0 && (!p.keep[drop] || _channels(p, cx.index["__alloc_as"])) { drop = -1 }
+	live := _global(cx, "__live")
+	if live >= 0 && !_only_counted(p, live) { live = -1 }
+	if drop < 0 && live < 0 { return false }
+	any := false
+	for i, of in p.funcs {
+		if !p.keep[i] { continue }
+		if f := of {
+			changed := false
+			for b in f.blocks {
+				dead := make([]bool, len(b.insts))
+				for k, n in b.insts {
+					if (drop >= 0 && n.op == IR_CALL && n.x == drop) || (live >= 0 && n.op == IR_STOREG && n.x == live) {
+						dead[k] = true
+						changed = true
+					}
+				}
+				if op_any(dead) { op_sweep(b.insts, dead) }
+			}
+			if changed {
+				op_simplify(f, o)
+				any = true
+			}
+		}
+	}
+	return any
+}
+
 // ---- the end ----
 
 // Whether the program is over after an instruction.
@@ -478,7 +563,7 @@ fn bp_keep(p BkProg, roots []int, o OpOpts) {
 	if !bp_on() { return }
 	for _ in 0..8 {
 		changed := bp_globals(p, o)
-		if bp_ends(p, o) { changed = true }
+		if bp_unmade(p, o) || bp_ends(p, o) { changed = true }
 		if bp_guard(p) || bp_entry(p, o) { changed = true }
 		if !changed { break }
 		p.keep = bk_reached(p, roots)

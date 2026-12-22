@@ -91,6 +91,9 @@ fn rv_prepare(cx LwCx, lowered []?IrFunc) BkProg {
 	bp_calm(p)
 	op_run(p.funcs, o)
 	p.keep = rv_reached(p)
+	if bp_on() {
+		while bp_globals(p, o) || bp_unmade(p, o) { p.keep = rv_reached(p) }
+	}
 	return p
 }
 

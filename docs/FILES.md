@@ -8,7 +8,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 |---|---|---|
 | ast | 280 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | back | 170 | From the lowered program to the homes of its registers: what comes before machine code |
-| back_parts | 520 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
+| back_parts | 600 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | borrow | 430 | Which references need no count of their own |
 | check | 440 | Name resolution and type checking |
 | check_assign | 200 | Checks assignments and the forms that change a value in place |
@@ -117,7 +117,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_sim_bus | 120 | What hangs on the pins of the simulated chips, for tests of std/chip: a device with 256 registers on I2C (pins 8 and 9, address 0x50), and an SPI bus that ... |
 | rv_stubs | 320 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
 | rv_tests | 420 | Tests of the RISC-V back end for chips, and of its simulator |
-| rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
+| rv_trace | 50 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | size_map | 60 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
 | std_files | 180 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
@@ -138,12 +138,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm_loops | 170 | Loops of functions that run once, as functions of their own |
 | wasm_tests | 370 | Tests of the WebAssembly back end |
 | wasm_waits | 210 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
-| x64 | 570 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
+| x64 | 460 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | x64_arith | 300 | Machine code of arithmetic: checked, integer, division, floats |
 | x64_asm | 370 | Encoding of x86-64 instructions, labels and jumps |
 | x64_func | 370 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64_inst | 360 | Instructions of the intermediate form to machine code |
 | x64_operands | 430 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
+| x64_trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
 | xt | 300 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
 | xt_decode | 290 | Decodes instructions of Xtensa LX7, for the simulator |
 | xt_emit | 530 | Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size |
@@ -271,7 +272,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_system | 340 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 480 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 490 | Core library: threads, spawn, wait and channels |
-| prelude_trace | 270 | Core library: recover points and stack traces |
+| prelude_trace | 280 | Core library: recover points and stack traces |
 | proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | regex | 350 | Regular expressions without backtracking blowup |
 | regex_parse | 290 | Part of std/regex: the pattern to a tree |

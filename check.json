@@ -58,7 +58,7 @@
  ],
  "copies": {
   "tests/tools/interpreter.sh": "ec64caf824c5ba291445d9ad8821f020d9e0d07fc8bd44b25d260bb86c9b913f",
-  ".github/workflows/ci.yml": "c8fca84472d68fa6cbfe30620a3f146ff802eedfae5eeeb66863b5bc84eda418"
+  ".github/workflows/ci.yml": "c7861627a8b3dd729172163dacfb06ab091fad465c798b3c6d5ea8c9a7792651"
  },
  "steps": [
   {"name": "suite:{name}", "each": ["tests/*.lych", "compiler/tests.lych", "compiler/*_tests.lych"], "secs": 300, "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{lychee}", "test", "{file}"]},
@@ -78,6 +78,7 @@
   {"name": "wasm:{name}", "copy": "wasm", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, wasm; print('\\n'.join(os.path.relpath(f, wasm.ROOT) for f in wasm.suites() + wasm.programs()))"], "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "must": ["all the same"], "cmd": ["{python}", "tests/tools/wasm.py", "{file}"]},
   {"name": "bootstrap", "must": ["all passed"], "cmd": ["{python}", "tests/tools/bootstrap.py", "--no-wsl"]},
   {"name": "compare_cli", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/compare_cli.py", "--lyc", "{lychee}", "--other", "recorded"]},
+  {"name": "small_programs", "env": ["PYTHONIOENCODING=utf-8"], "secs": 600, "must": [", 0 failed"], "cmd": ["{python}", "tests/tools/small_programs.py", "{lychee}", "--fuzz", "100"]},
   {"name": "compare_lsp", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/compare_lsp.py", "--lyc", "{lychee}", "--other", "recorded"]},
   {"name": "fuzz_check", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/fuzz_check.py", "--lyc", "{lychee}", "--other", "recorded"]},
   {"name": "map", "cmd": ["{python}", "tools/repo_map.py", "--check"]},

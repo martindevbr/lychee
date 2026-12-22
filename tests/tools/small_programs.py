@@ -31,6 +31,10 @@ HELLO = 'fn main() { println("Hello, world!") }\n'
 # source, and the most bytes for each target
 SIZES = [
     (HELLO, {"linux": 400, "windows": 1024, "wasm": 400, "esp32c3": 768, "esp32s3": 2100}),
+    # A loop with numbers and texts; a list and an index that may fail; files, JSON, web pages.
+    ("examples/hello.lych", {"linux": 18400, "windows": 20480, "wasm": 8000}),
+    ("examples/primes.lych", {"linux": 18400, "windows": 20480}),
+    ("examples/totals.lych", {"linux": 300000, "windows": 300000}),
 ]
 
 BORDER = {
@@ -384,10 +388,13 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         src, out = os.path.join(tmp, "p.lych"), os.path.join(tmp, "p.bin")
         for source, most in SIZES:
-            open(src, "w", encoding="utf-8").write(source)
+            where = os.path.join(ROOT, source)
+            if not source.endswith(".lych"):
+                where = src
+                open(src, "w", encoding="utf-8").write(source)
             for target, limit in most.items():
-                size = build(new, src, out, target)
-                print("%-8s %6d bytes, at most %d" % (target, size, limit))
+                size = build(new, where, out, target)
+                print("%-22s %-8s %6d bytes, at most %d" % (source.strip()[-20:], target, size, limit))
                 expect(source.strip()[:40], size <= limit, "%d bytes for %s, more than %d" % (size, target, limit))
         for name, source in BORDER.items():
             open(src, "w", encoding="utf-8", newline="\n").write(source + "\n")
