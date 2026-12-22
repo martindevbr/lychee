@@ -132,9 +132,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_tests | 420 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 170 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| std_files | 180 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
-| target | 150 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| target | 160 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 540 | The typed, lowered program that check.lych produces for the code generator |
 | tast_walk | 160 | Walks over the typed tree |
 | test_options | 240 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
@@ -176,9 +176,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | big_mul | 400 | Part of std/big: sizes, sums and products of magnitudes |
 | big_ntt | 200 | Part of std/big: products of thousands of limbs by number-theoretic transforms |
 | big_text | 130 | Part of std/big: decimal text to magnitudes and back |
+| bmi270 | 110 | Driver of the motion sensor BMI270 on I2C: identity, clock and temperature; acceleration and rotation once it has its program |
+| bus | 190 | I2C and SPI for sensors and displays: the same driver on a microcontroller, on Linux, and against a recording on any computer |
+| bus_chip | 260 | The wires of std/bus on a microcontroller: I2C at any two pins, SPI by a controller of the chip |
+| bus_linux | 100 | The wires of std/bus on Linux: the devices /dev/i2c-* and /dev/spidev*, by calls of the system |
+| bus_none | 20 | The wires of std/bus where a system has none for programs: Windows and WebAssembly |
+| bus_tape | 180 | Recordings of std/bus: what went over a bus as lines of text, and the same lines in the place of the device |
 | chip | 100 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3 |
-| chip_i2c | 190 | I2C, the bus of two wires for sensors and small devices, for std/chip: any two pins, the chip as the master |
-| chip_spi | 100 | SPI, the fast bus for displays and memories, for std/chip: a controller of the chip as the master, at any pins |
 | compress | 150 | Compressed data: gzip, zlib and bare deflate, whole or in pieces |
 | compress_deflate | 420 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
 | compress_formats | 150 | Part of std/compress: gzip and zlib, what they put around deflate data, whole and in pieces |
@@ -288,6 +292,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | solve | 430 | Equations, integrals, differential equations and minima |
 | solve_calculus | 210 | Part of std/solve: integrals and differential equations |
 | solve_minima | 180 | Part of std/solve: minima of functions |
+| st7789 | 90 | Driver of the display controller ST7789, colour screens of up to 240 by 320 dots on SPI |
 | template | 270 | A small text template engine for HTML |
 | template_html | 350 | Part of std/template: the place of a value in the HTML, and how it is escaped there |
 | time | 200 | Dates and time zones, proleptic Gregorian calendar |
