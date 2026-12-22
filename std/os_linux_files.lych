@@ -6,7 +6,7 @@
 fn __is_dir(fd int) bool {
 	st := __scratch()
 	if __syscall(5, fd, st, 0, 0, 0, 0) != 0 { return false }
-	return __ld(st + 24) & 61440 == 16384
+	return __st_mode(st) & 61440 == 16384
 }
 
 // The number of the last system call that failed in this thread, for __os_error.
@@ -37,7 +37,7 @@ fn __os_error() str {
 fn __os_is_dir(path str) bool {
 	st := __scratch()
 	if __ok(__syscall(6, __buf(__addr(path)), st, 0, 0, 0, 0)) != 0 { return false }
-	return __ld(st + 24) & 61440 == 16384
+	return __st_mode(st) & 61440 == 16384
 }
 
 fn __os_rmdir(path str) bool {
@@ -205,7 +205,7 @@ fn __os_file_unlock(h int) {
 fn __os_same_mode(from str, to str) {
 	st := __scratch()
 	if __syscall(4, __buf(__addr(from)), st, 0, 0, 0, 0) != 0 { return }
-	__syscall(90, __buf(__addr(to)), __ld(st + 24) & 4095, 0, 0, 0, 0)
+	__syscall(90, __buf(__addr(to)), __st_mode(st) & 4095, 0, 0, 0, 0)
 }
 
 // Reads up to n bytes at offset off. Returns the count, less at the end of the file.
@@ -373,3 +373,9 @@ fn __first_number(path str) int {
 fn __os_zone(name str) ?[]int { return none }
 fn __os_zone_name() str { return "" }
 fn __os_zone_years(name str, from int, to int) [][]int { return [] }
+
+// The kind and the permissions of a file in what fstat gives; the size and the times are at the
+// same places on every processor, this is not (std/os_linux_arm64.lych).
+fn __st_mode(st int) int {
+	return __ld(st + 24)
+}

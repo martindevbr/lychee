@@ -1,8 +1,6 @@
 // What the bytes of an executable are: the functions with their size and who calls them first, and the tables.
 
 import "back.lych"
-import "elf.lych"
-import "pe.lych"
 import "rv.lych"
 import "x64.lych"
 
@@ -38,8 +36,9 @@ fn mp_image(img RvImage) str {
 	return str(out)
 }
 
-// The program for Windows or Linux as `lychee map` prints it: largest first, all in bytes.
-fn mp_text(g XmGen, linux bool) str {
+// The program for Windows or Linux as `lychee map` prints it: largest first, all in bytes. build
+// makes the file.
+fn mp_text(g XmGen, build fn(XmOutput) []byte) str {
 	p := g.p
 	sizes := make([]int, len(p.funcs))
 	code := 0
@@ -60,8 +59,7 @@ fn mp_text(g XmGen, linux bool) str {
 	tables := g.types + g.trace
 	texts := len(g.out.data) + len(g.out.consts) - tables
 	zeros := g.out.zeros
-	var bytes []byte = []
-	if linux { bytes = el_build(g.out) } else { bytes = pe_build(g.out) }
+	bytes := build(g.out)
 	push(out, "\nthe file:\n")
 	push(out, _row(code, "functions"))
 	push(out, _row(all - code, "start, machine code routines, alignment"))

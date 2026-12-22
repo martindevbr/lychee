@@ -6,6 +6,20 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `compiler/` | Lines | What it is |
 |---|---|---|
+| arm | 270 | Intermediate form to ARM64 machine code, for Linux |
+| arm_asm | 420 | Encoding of ARM64 (AArch64) instructions, 4 bytes each, and the registers of that processor for the allocator |
+| arm_decode | 410 | Decodes ARM64 instructions, for the simulator |
+| arm_emit | 320 | The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory |
+| arm_func | 290 | An ARM64 function as a whole: its frame, the code out of line, calls |
+| arm_host | 470 | A simulator of ARM64 programs: system calls, threads and signals |
+| arm_inst | 460 | Instructions of the intermediate form as ARM64 instructions |
+| arm_memory | 270 | A simulator of ARM64 programs: its state, its memory, and the order in which threads see it |
+| arm_run | 70 | Runs a program for Linux on ARM64 on Linux on another processor: arm_run [weak] file [arguments] |
+| arm_sim | 460 | A simulator of ARM64 programs for Linux on another processor: the instructions |
+| arm_start | 170 | A simulator of ARM64 programs: loads one, and runs its threads in turns until it ends |
+| arm_stubs | 240 | ARM64 machine code of the primitives that Lychee cannot express, on Linux |
+| arm_sys | 80 | Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64 |
+| arm_tests | 540 | Tests of the ARM64 back end and of its simulator |
 | ast | 280 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | back | 180 | From the lowered program to the homes of its registers: what comes before machine code |
 | back_parts | 500 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
@@ -47,7 +61,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp_state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir | 380 | The intermediate form between the typed tree and machine code |
-| ir_tests | 350 | Tests of the back end written in Lychee, from the lowering to the executable files |
+| ir_tests | 360 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 510 | Source text to tokens |
 | load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
@@ -69,7 +83,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lsp_show | 390 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | lsp_tests | 130 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
-| lyc | 560 | The Lychee compiler written in Lychee |
+| lyc | 590 | The Lychee compiler written in Lychee |
 | lyc_chip | 90 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | lyc_test | 90 | Part of lyc: `test` and `check`, for one file or directory or for several |
 | lyc_wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
@@ -101,7 +115,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | printer | 500 | Syntax tree back to canonical Lychee source |
 | printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
-| regalloc | 380 | Register allocation by linear scan over live ranges |
+| regalloc | 420 | Register allocation by linear scan over live ranges |
 | regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | rv | 400 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | rv_alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in regalloc.lych |
@@ -123,7 +137,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
 | std_files | 210 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
-| target | 150 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
+| target | 160 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 540 | The typed, lowered program that check.lych produces for the code generator |
 | tast_walk | 160 | Walks over the typed tree |
 | test_options | 240 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
@@ -261,8 +275,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_text | 80 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 190 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_linux | 410 | Operating system layer for Linux x86-64 |
+| os_linux_arm64 | 150 | Operating system layer for Linux on ARM64: what differs from x86-64 |
 | os_linux_files | 380 | Operating system layer for Linux: files |
-| os_linux_net | 550 | Operating system layer for Linux: sockets, for std/http and its client |
+| os_linux_net | 560 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 420 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
 | os_linux_run | 380 | Operating system layer for Linux: running other programs |
 | os_wasm | 450 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
@@ -292,7 +307,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_sort | 530 | Core library: map, filter, fold and sorting |
 | prelude_system | 340 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 480 | Core library: functions over texts, and small ones over numbers and lists |
-| prelude_threads | 290 | Core library: threads, spawn and wait, and the memory that threads share |
+| prelude_threads | 300 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 290 | Core library: recover points and stack traces |
 | proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | regex | 350 | Regular expressions without backtracking blowup |

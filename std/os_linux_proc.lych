@@ -55,7 +55,7 @@ fn __proc_tree(root int) [][]int {
 		if len(f) == 0 { continue }
 		cpu := 0
 		for k in 11..15 { cpu += __stat_number(f, k) }
-		append(all, [parse_int(name) or 0, __stat_number(f, 21) * 4096, cpu * 10])
+		append(all, [parse_int(name) or 0, __stat_number(f, 21) * __page_size(), cpu * 10])
 		append(parents, __stat_number(f, 1))
 	}
 	out := make([][]int, 0)
@@ -252,7 +252,7 @@ fn __keep_watch(sock int, id int, me int, stays bool) {
 		// struct pollfd: descriptor, then POLLIN in the upper half; a negative one is skipped.
 		fds[0] = (sock & 0xFFFFFFFF) | (1 << 32)
 		fds[1] = (ends & 0xFFFFFFFF) | (1 << 32)
-		__syscall(7, __buf(__addr(fds)), 2, limit, 0, 0, 0)
+		__poll(__buf(__addr(fds)), 2, limit)
 		if ends >= 0 && (fds[1] >> 48) & 0xFFFF != 0 { __syscall(0, ends, __buf(__addr(info)), 128, 0, 0, 0) }
 		if sock < 0 || (fds[0] >> 48) & 0xFFFF == 0 { continue }
 		n := __syscall(0, sock, __buf(__addr(command)), 8, 0, 0, 0)
@@ -355,7 +355,7 @@ fn __os_proc_wait(p []int, ms int) bool {
 		fd[0] = p[4] | (1 << 32)
 		left := -1
 		if ms >= 0 { left = min(max(end - __os_ticks(), 0), 1000000000) }
-		r := __syscall(7, __buf(__addr(fd)), 1, left, 0, 0, 0)
+		r := __poll(__buf(__addr(fd)), 1, left)
 		if r > 0 { break }
 		if ms >= 0 && __os_ticks() >= end { return false }
 	}
@@ -413,3 +413,6 @@ fn __os_proc_stop(p []int, ms int) {
 		__os_sleep(5)
 	}
 }
+
+// The unit of the memory in __proc_stat; std/os_linux_arm64.lych has another one.
+fn __page_size() int { return 4096 }

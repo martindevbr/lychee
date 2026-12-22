@@ -58,7 +58,7 @@ demo.lych:9:41 E020 the error of 'parse_int' is not handled | fix: add `?` to pa
 
 ## Install
 
-Windows (PowerShell), then Linux, both x86-64:
+Windows (PowerShell, x86-64), then Linux (x86-64 or ARM64):
 
 <!-- text -->
 ```
