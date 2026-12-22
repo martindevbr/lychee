@@ -1,0 +1,306 @@
+// Part of std/zip: reading an archive and unpacking it.
+
+struct ZipEntry {
+	// With / between its parts, and one at the end for a directory.
+	name str
+	// Bytes of the file, and of what it takes in the archive.
+	size int
+	packed int
+	// When it was changed, in seconds since 1970, taken as UTC.
+	time int
+	// Inside: where its header is, the checksum, how it is packed.
+	at int
+	crc int
+	method int
+}
+
+struct Zip {
+	entries []ZipEntry
+	// Most bytes that zip_read and zip_extract may give in all, by the sizes that the archive
+	// tells; 0 is 100 MB for one zip_read and 1 GB for zip_extract.
+	max int
+	// Inside: the open file, or -1 and the data; its size.
+	file int
+	data str
+	size int
+}
+
+// Opens an archive and reads the list of its files. Close it with zip_close.
+fn zip_open(path str) !Zip {
+	h := __os_open(path, 0)
+	if h == -1 { fail "cannot open ${path}" }
+	z := Zip{file: h, size: __os_size(h)}
+	__zip_list(z) catch e {
+		__os_close(h)
+		fail "${path}: ${e}"
+	}
+	return z
+}
+
+// The same for an archive in memory, such as an upload.
+fn zip_from(data str) !Zip {
+	z := Zip{file: -1, data: data, size: len(data)}
+	__zip_list(z)?
+	return z
+}
+
+fn zip_close(z Zip) {
+	if z.file != -1 { __os_close(z.file) }
+	z.file = -1
+	z.size = 0
+}
+
+// The bytes of one file of the archive.
+fn zip_read(z Zip, name str) !str {
+	for e in z.entries {
+		if e.name != name { continue }
+		limit := z.max
+		if limit <= 0 { limit = 104857600 }
+		if e.size > limit { fail "${name} unpacks to ${e.size} bytes, more than ${limit}; allow more with z.max" }
+		out := make([]byte, 0)
+		__zip_unpack(z, e, piece => {
+			push(out, piece)
+			return true
+		})?
+		return __as_str(out)
+	}
+	fail "the archive has no ${name}"
+}
+
+// Unpacks everything into a directory. When it fails, the files before the one that failed are
+// there.
+fn zip_extract(z Zip, dir str) ! {
+	limit := z.max
+	if limit <= 0 { limit = 1073741824 }
+	total := 0
+	for e in z.entries {
+		total += e.size
+		if total > limit { fail "the archive unpacks to more than ${limit} bytes; allow more with z.max" }
+	}
+	if !file_exists(dir) { make_dir(dir) catch e { } }
+	made := make(map[str]bool)
+	for e in z.entries {
+		parts := split(e.name, "/")
+		path := dir
+		for part in parts[..len(parts) - 1] {
+			path = "${path}/${part}"
+			if has(made, path) { continue }
+			made[path] = true
+			// A link where a directory should be could lead anywhere.
+			if !is_dir(path) { make_dir(path) catch x { fail "${path} is there and is no directory" } }
+		}
+		if ends_with(e.name, "/") { continue }
+		path = "${dir}/${e.name}"
+		// What is there goes first, so that a link is replaced and not followed.
+		__os_delete(path)
+		h := __os_create(path)
+		if h == -1 { fail "cannot create ${path}" }
+		__zip_unpack(z, e, piece => __os_put(h, __buf(__addr(piece)), len(piece)) == len(piece)) catch x {
+			__os_close(h)
+			__os_delete(path)
+			fail "${e.name}: ${x}"
+		}
+		__os_close(h)
+	}
+}
+
+// Gives the bytes of an entry to put, piece by piece, and checks them.
+fn __zip_unpack(z Zip, e ZipEntry, put fn(str) bool) ! {
+	at := __zip_data_at(z, e)?
+	left := e.packed
+	crc := 0
+	size := 0
+	u := __inf_new(0, max(e.size, 1))
+	while left > 0 {
+		n := min(left, 262144)
+		piece := __zip_bytes(z, at, n)?
+		at += n
+		left -= n
+		if e.method == 8 { piece = unpack(u, piece)? }
+		size += len(piece)
+		if size > e.size { fail "the file is larger than the archive says" }
+		crc = __crc32(crc, __buf(__addr(piece)), len(piece))
+		if !put(piece) { fail "cannot write the file" }
+	}
+	if e.method == 8 { unpack_end(u)? }
+	if size != e.size || crc != e.crc { fail "broken archive: the checksum of ${e.name} is wrong" }
+}
+
+// ---- the list ----
+
+fn __zip_bytes(z Zip, at int, n int) !str {
+	if at < 0 || n < 0 || at > z.size - n { fail "broken archive: it is cut short" }
+	if z.file == -1 { return z.data[at..at + n] }
+	buf := make([]byte, n)
+	if __os_pread(z.file, __buf(__addr(buf)), n, at) != n { fail "cannot read the archive" }
+	return __as_str(buf)
+}
+
+// A number of n bytes, lowest first.
+fn __zip_num(s str, at int, n int) int {
+	v := 0
+	for i in 0..n { v = v | (s[at + i] << (i * 8)) }
+	return v
+}
+
+fn __zip_list(z Zip) ! {
+	// The end record is the last thing, before a comment of up to 65,535 bytes.
+	n := min(z.size, 65557)
+	tail := __zip_bytes(z, z.size - n, n)?
+	i := n - 22
+	while i >= 0 && !(starts_with(tail[i..i + 4], "PK\x05\x06") && __zip_num(tail, i + 20, 2) == n - i - 22) { i -= 1 }
+	if i < 0 { fail "this is not a zip archive" }
+	end := z.size - n + i
+	if __zip_num(tail, i + 4, 4) != 0 { fail "archives in several parts are not supported" }
+	count := __zip_num(tail, i + 10, 2)
+	size := __zip_num(tail, i + 12, 4)
+	at := __zip_num(tail, i + 16, 4)
+	if count == 0xFFFF || size == 0xFFFFFFFF || at == 0xFFFFFFFF {
+		// Zip64: a record before this one says where its larger brother is.
+		if end >= 20 {
+			mark := __zip_bytes(z, end - 20, 20)?
+			if starts_with(mark, "PK\x06\x07") {
+				end = __zip_num(mark, 8, 8)
+				big := __zip_bytes(z, end, 56)?
+				if !starts_with(big, "PK\x06\x06") { fail "broken archive: no end record" }
+				count = __zip_num(big, 32, 8)
+				size = __zip_num(big, 40, 8)
+				at = __zip_num(big, 48, 8)
+			}
+		}
+	}
+	if size < 0 || at < 0 || size > end || at > end - size || count < 0 || count > size / 46 { fail "broken archive: the list of files does not fit" }
+	// Bytes before the archive, as in a program that unpacks itself, move every place.
+	shift := end - size - at
+	list := __zip_bytes(z, end - size, size)?
+	p := 0
+	seen := make(map[str]bool)
+	for k in 0..count {
+		if p + 46 > size || !starts_with(list[p..p + 4], "PK\x01\x02") { fail "broken archive: the list of files is wrong" }
+		names := __zip_num(list, p + 28, 2)
+		extra := __zip_num(list, p + 30, 2)
+		next := p + 46 + names + extra + __zip_num(list, p + 32, 2)
+		if next > size { fail "broken archive: the list of files is wrong" }
+		raw := list[p + 46..p + 46 + names]
+		if __zip_num(list, p + 8, 2) & 0x800 == 0 { raw = __zip_old_text(raw) }
+		e := ZipEntry{name: __zip_name(raw), method: __zip_num(list, p + 10, 2), crc: __zip_num(list, p + 16, 4), packed: __zip_num(list, p + 20, 4), size: __zip_num(list, p + 24, 4), at: __zip_num(list, p + 42, 4)}
+		e.time = __zip_time(__zip_num(list, p + 12, 2), __zip_num(list, p + 14, 2))
+		if e.name == "" { fail "the archive has a file with a name that is not safe: ${__zip_shown(raw)}" }
+		if __zip_num(list, p + 8, 2) & 0x2041 != 0 { fail "the archive is encrypted" }
+		if e.method != 0 && e.method != 8 { fail "${e.name} is packed in a way that is not supported (method ${e.method})" }
+		__zip_large(e, list[p + 46 + names..p + 46 + names + extra])?
+		e.at += shift
+		// Two files with one name: which is meant depends on the program that reads them.
+		key := e.name
+		if os_name() == "windows" { key = lower(key) }
+		if has(seen, key) { fail "the archive has ${e.name} twice" }
+		seen[key] = true
+		if ends_with(e.name, "/") && e.size != 0 { fail "broken archive: ${e.name} is a directory with data" }
+		append(z.entries, e)
+		p = next
+	}
+	__zip_overlaps(z, end - size)?
+}
+
+// Files that share their bytes make archives of a few MB that unpack to terabytes.
+fn __zip_overlaps(z Zip, stop int) ! {
+	order := z.entries[..]
+	sort_by(order, e => e.at)
+	free := 0
+	for e in order {
+		if e.at < free || e.packed < 0 || e.size < 0 || e.packed > stop - e.at - 30 { fail "broken archive: ${e.name} overlaps something else" }
+		free = e.at + 30 + e.packed
+	}
+}
+
+// Sizes and places above 4 GB, from the extra field with number 1.
+fn __zip_large(e ZipEntry, extra str) ! {
+	i := 0
+	while i + 4 <= len(extra) {
+		n := __zip_num(extra, i + 2, 2)
+		if i + 4 + n > len(extra) { return }
+		if __zip_num(extra, i, 2) == 1 {
+			p := i + 4
+			stop := p + n
+			if e.size == 0xFFFFFFFF && p + 8 <= stop {
+				e.size = __zip_num(extra, p, 8)
+				p += 8
+			}
+			if e.packed == 0xFFFFFFFF && p + 8 <= stop {
+				e.packed = __zip_num(extra, p, 8)
+				p += 8
+			}
+			if e.at == 0xFFFFFFFF && p + 8 <= stop { e.at = __zip_num(extra, p, 8) }
+			if e.size < 0 || e.packed < 0 || e.at < 0 || e.at > 1 << 60 { fail "broken archive: a size is wrong" }
+			return
+		}
+		i += 4 + n
+	}
+}
+
+// Where the data of an entry begins: after its own header, which has to name the same file.
+fn __zip_data_at(z Zip, e ZipEntry) !int {
+	h := __zip_bytes(z, e.at, 30)?
+	if !starts_with(h, "PK\x03\x04") { fail "broken archive: ${e.name} is not where the list says" }
+	n := __zip_num(h, 26, 2)
+	raw := __zip_bytes(z, e.at + 30, n)?
+	if __zip_num(h, 6, 2) & 0x800 == 0 { raw = __zip_old_text(raw) }
+	if __zip_name(raw) != e.name { fail "broken archive: ${e.name} has another name in its header" }
+	return e.at + 30 + n + __zip_num(h, 28, 2)
+}
+
+fn __zip_time(time int, date int) int {
+	return date_to_unix(Date{year: 1980 + (date >> 9), month: max((date >> 5) & 15, 1), day: max(date & 31, 1), hour: time >> 11, minute: (time >> 5) & 63, second: (time & 31) * 2})
+}
+
+// Bytes 128 to 255 of the character set of the first PCs, which names without the UTF-8 mark use.
+const __ZIP_CP437 = "ÇüéâäàåçêëèïîìÄÅÉæÆôöòûùÿÖÜ¢£¥₧ƒáíóúñÑªº¿⌐¬½¼¡«»░▒▓│┤╡╢╖╕╣║╗╝╜╛┐└┴┬├─┼╞╟╚╔╩╦╠═╬╧╨╤╥╙╘╒╓╫╪┘┌█▄▌▐▀αßΓπΣσµτΦΘΩδ∞φε∩≡±≥≤⌠⌡÷≈°∙·√ⁿ²■\xc2\xa0"
+
+fn __zip_old_text(s str) str {
+	if __zip_utf8(s) { return s }
+	signs := make([]str, 0)
+	at := 0
+	for i in 1..len(__ZIP_CP437) + 1 {
+		if i < len(__ZIP_CP437) && __ZIP_CP437[i] & 0xC0 == 0x80 { continue }
+		append(signs, __ZIP_CP437[at..i])
+		at = i
+	}
+	out := ""
+	for c in s {
+		if c < 128 { out += chr(c) } else { out += signs[c - 128] }
+	}
+	return out
+}
+
+// Whether every byte above 127 is part of a character of UTF-8, by its form.
+fn __zip_utf8(s str) bool {
+	i := 0
+	while i < len(s) {
+		c := s[i]
+		more := 0
+		if c >= 0xF0 && c < 0xF5 {
+			more = 3
+		} else if c >= 0xE0 && c < 0xF0 {
+			more = 2
+		} else if c >= 0xC2 && c < 0xE0 {
+			more = 1
+		} else if c >= 128 {
+			return false
+		}
+		if i + more >= len(s) { return false }
+		for k in 1..more + 1 {
+			if s[i + k] & 0xC0 != 0x80 { return false }
+		}
+		i += more + 1
+	}
+	return true
+}
+
+// A name for a message: without control bytes, and not longer than a line.
+fn __zip_shown(name str) str {
+	out := make([]byte, 0)
+	for c in name[..min(len(name), 80)] {
+		if c < 32 || c == 127 { append(out, '?') } else { append(out, c) }
+	}
+	return "\"${str(out)}\""
+}

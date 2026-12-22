@@ -111,7 +111,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_tests | 370 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 120 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| std_files | 130 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 520 | The typed, lowered program that check.lych produces for the code generator |
@@ -136,7 +136,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 
 | `std/` | Lines | What it is |
 |---|---|---|
+| args | 280 | Command-line arguments as a struct or an enum, read by the usage text that --help prints |
 | chip | 60 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 |
+| compress | 150 | Compressed data: gzip, zlib and bare deflate, whole or in pieces |
+| compress_deflate | 420 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
+| compress_formats | 150 | Part of std/compress: gzip and zlib, what they put around deflate data, whole and in pieces |
+| compress_huffman | 100 | Part of std/compress: Huffman codes for the numbers that deflate has to write |
+| compress_inflate | 430 | Part of std/compress: unpacking deflate (RFC 1951) in pieces of any size |
+| compress_sums | 60 | Part of std/compress: the checksums at the end of gzip, zlib and zip data |
 | crypto | 120 | Cryptography |
 | crypto_aes | 260 | Part of std/crypto: the AES block cipher, in constant time without its instructions |
 | crypto_bignum | 250 | Part of std/crypto: big numbers and arithmetic modulo a number |
@@ -165,6 +172,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http_client | 590 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 500 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
+| http_gzip | 200 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
 | http_serve | 560 | Part of std/http: http_serve, its workers and the event loop |
 | http_tls | 170 | Part of std/http: https for http_serve, and the redirect to it |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
@@ -226,7 +234,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tls_windows | 280 | TLS for std/http_client on Windows, through SChannel |
 | url | 240 | URLs, percent-encoding and query strings |
 | web | 380 | Websites on top of std/http, safe by default |
-| web_answer | 280 | Part of std/web: answers, forms with files and static files |
+| web_answer | 290 | Part of std/web: answers, forms with files and static files |
 | web_session | 200 | Part of std/web: sessions, logins and cookies |
 | ws | 310 | WebSockets (RFC 6455): the server side on top of http_serve, and a small client for ws:// |
 | ws_receive | 420 | Part of std/ws: input, frames and their checks |
@@ -234,5 +242,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 | x509_pem | 90 | Part of std/x509: PEM files, certificates and private keys |
 | x509_verify | 170 | Part of std/x509: chains of certificates up to a root, and name constraints |
+| zip | 100 | Zip archives: reading, unpacking and writing them |
+| zip_read | 310 | Part of std/zip: reading an archive and unpacking it |
+| zip_write | 160 | Part of std/zip: writing an archive |
 
 <!-- end of map -->

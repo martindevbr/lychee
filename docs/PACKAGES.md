@@ -44,4 +44,4 @@ Also not taken: paths from the project's root (they need a root, and single prog
 
 ## The compiler's own files
 
-The release pinned in `tools/seed.json`, 0.14.0, does not know packages, and it builds `compiler/stage1.lych`, which reaches the syntax, the checker, the lowering, the optimizer and the x86-64 back end. Until a release has packages and is pinned, those files can move into directories (0.14.0 imports `"../ir/ir.lych"`) but have to keep file imports and prefixes. The interpreter, the language server, WebAssembly, RISC-V and the commands are outside stage 1, and can become packages at once.
+The release pinned in `tools/seed.json` is 0.15.0, the first that knows packages, so all of `compiler/` may use them.

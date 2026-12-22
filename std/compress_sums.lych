@@ -1,0 +1,59 @@
+// Part of std/compress: the checksums at the end of gzip, zlib and zip data.
+
+// Eight tables of 256 words for CRC-32, made on first use by each thread.
+global __crc_tab int
+
+fn __crc_tables() int {
+	t := __raw(8 * 256 * 8)
+	for i in 0..256 {
+		c := i
+		for k in 0..8 {
+			if c & 1 != 0 { c = 0xEDB88320 ^ (c >> 1) } else { c = c >> 1 }
+		}
+		__st(t + i * 8, c)
+	}
+	for k in 1..8 {
+		for i in 0..256 {
+			c := __ld(t + (k - 1) * 2048 + i * 8)
+			__st(t + k * 2048 + i * 8, __ld(t + (c & 255) * 8) ^ (c >> 8))
+		}
+	}
+	return t
+}
+
+// The CRC-32 of n more bytes at p after those that gave crc (0 at the start).
+fn __crc32(crc int, p int, n int) int {
+	if __crc_tab == 0 { __crc_tab = __crc_tables() }
+	t := __crc_tab
+	c := crc ^ 0xFFFFFFFF
+	i := 0
+	while i + 8 <= n {
+		x := __ld(p + i) ^ c
+		c = __ld(t + 14336 + (x & 255) * 8) ^ __ld(t + 12288 + ((x >> 8) & 255) * 8) ^ __ld(t + 10240 + ((x >> 16) & 255) * 8) ^ __ld(t + 8192 + ((x >> 24) & 255) * 8) ^ __ld(t + 6144 + ((x >> 32) & 255) * 8) ^ __ld(t + 4096 + ((x >> 40) & 255) * 8) ^ __ld(t + 2048 + ((x >> 48) & 255) * 8) ^ __ld(t + ((x >> 56) & 255) * 8)
+		i += 8
+	}
+	while i < n {
+		c = __ld(t + ((c ^ __ldb(p + i)) & 255) * 8) ^ (c >> 8)
+		i += 1
+	}
+	return c ^ 0xFFFFFFFF
+}
+
+// The Adler-32 of n more bytes at p after those that gave sum (1 at the start).
+fn __adler32(sum int, p int, n int) int {
+	a := sum & 0xFFFF
+	b := sum >> 16
+	i := 0
+	while i < n {
+		// The sums stay far below 63 bits over a million bytes.
+		stop := min(n, i + 1048576)
+		while i < stop {
+			a += __ldb(p + i)
+			b += a
+			i += 1
+		}
+		a = a % 65521
+		b = b % 65521
+	}
+	return (b << 16) | a
+}

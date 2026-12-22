@@ -2,6 +2,11 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
+## Unreleased
+
+- New modules: `std/compress` (gzip, zlib and deflate, in pieces too, with a limit on what unpacks), `std/zip`, and `std/args`, which reads the arguments of a command into a struct or an enum from its usage text.
+- `http_serve` and files are sent with gzip when the client takes it, it pays and it is safe: an answer to a request with a cookie or `Authorization`, or one that sets a cookie, is left alone (BREACH). `Response{gzip: true}` allows it. The http client unpacks answers.
+
 ## 0.15.0
 
 The first version made without Rust: this compiler was built by 0.14.0, and then by itself.

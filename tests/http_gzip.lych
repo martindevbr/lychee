@@ -1,0 +1,140 @@
+// Packed answers of http_serve and std/web, and the client that unpacks them.
+// Run with: lychee test tests/http_gzip.lych
+import "std/web"
+import "std/fs"
+import "std/compress"
+
+fn own(name str) str {
+	return "${exe_path()}-${name}"
+}
+
+fn text() str { return repeat("some text that repeats itself, as pages do. ", 200) }
+
+fn handle(req Request, w Web) !Response {
+	c := web(req, w)
+	if r := c.stop { return r }
+	if req.path == "/page" { return web_html(c, "<p>${text()} ${c.query["q"] or ""}</p>") }
+	if req.path == "/open" {
+		r := web_html(c, "<p>${text()}</p>")
+		r.gzip = true
+		return r
+	}
+	h := make(map[str]str)
+	if req.path == "/plain" { return Response{status: 200, body: text()} }
+	if req.path == "/short" { return Response{status: 200, body: "short"} }
+	if req.path == "/png" { return Response{status: 200, type: "image/png", body: text()} }
+	if req.path == "/file" { return Response{status: 200, file: own("dir/a.css")} }
+	if req.path == "/cookie" { h["Set-Cookie"] = "a=1" }
+	if req.path == "/mine" { h["Content-Encoding"] = "identity" }
+	if req.path == "/tagged" {
+		h["ETag"] = "\"v1\""
+		h["vary"] = "Origin"
+	}
+	if req.path == "/broken" { h["Content-Encoding"] = "gzip" }
+	return Response{status: 200, type: "application/json", body: text(), headers: h}
+}
+
+fn serve(port int) {
+	http_serve(port, handle, Web{key: bytes(repeat("k", 32)), files: own("dir")}) catch e { println(e) }
+}
+
+fn start_server() !str {
+	make_dir(own("dir")) catch e { }
+	write_file(own("dir/a.css"), text())?
+	write_file(own("dir/b.png"), text())?
+	port := 20000 + random(12000)
+	spawn(serve, port)
+	url := "http://127.0.0.1:${port}"
+	for i in 0..100 {
+		http_get("${url}/short") catch e {
+			sleep(20)
+			continue
+		}
+		return url
+	}
+	fail "the server does not answer"
+}
+
+fn ask(url str, pairs []str) !Response {
+	h := make(map[str]str)
+	i := 0
+	while i < len(pairs) {
+		h[pairs[i]] = pairs[i + 1]
+		i += 2
+	}
+	return http_fetch("GET", url, h, "")
+}
+
+fn packed(r Response) bool {
+	return (r.headers["content-encoding"] or "") == "gzip"
+}
+
+test "what is packed and what is not" {
+	url := start_server()?
+	accept := ["Accept-Encoding", "br, gzip;q=0.8"]
+	for path in ["/plain", "/json", "/file", "/a.css", "/tagged"] {
+		r := ask(url + path, accept)?
+		assert r.status == 200 && packed(r)
+		assert gunzip(r.body)? == text() && len(r.body) < 300
+		assert contains(r.headers["vary"], "Accept-Encoding")
+		// Who cannot read it gets it as it is, and caches learn that there are two forms.
+		for no in [["X", "1"], ["Accept-Encoding", "identity"], ["Accept-Encoding", "gzip;q=0, *"], ["Accept-Encoding", "br"]] {
+			q := no[..]
+			if no[0] == "X" { q = ["Accept-Encoding", ""] }
+			r = ask(url + path, q)?
+			assert !packed(r) && r.body == text() && contains(r.headers["vary"], "Accept-Encoding")
+		}
+	}
+	assert ask("${url}/tagged", accept)?.headers["vary"] == "Origin, Accept-Encoding"
+	for path in ["/short", "/png", "/b.png", "/cookie", "/mine"] { assert !packed(ask(url + path, accept)?) }
+	// By a star too, and a file packed once is kept.
+	assert packed(ask("${url}/a.css", ["Accept-Encoding", "*"])?)
+	write_file(own("dir/a.css"), "${text()}!")?
+	assert ends_with(gunzip(ask("${url}/a.css", accept)?.body)?, "!")
+	write_file(own("dir/a.css"), text())?
+}
+
+test "answers that may hold a secret are not packed" {
+	url := start_server()?
+	first := ask("${url}/page", ["Accept-Encoding", "gzip"])?
+	assert !packed(first) && first.headers["set-cookie"] != ""
+	cookie := split(first.headers["set-cookie"], ";")[0]
+	for path in ["/page?q=some", "/plain", "/json"] {
+		assert !packed(ask(url + path, ["Accept-Encoding", "gzip", "Cookie", cookie])?)
+		assert !packed(ask(url + path, ["Accept-Encoding", "gzip", "Authorization", "Bearer x"])?)
+	}
+	// Files have no text of the visitor, and the program may say that an answer has no secret.
+	for path in ["/a.css", "/file", "/open"] { assert packed(ask(url + path, ["Accept-Encoding", "gzip", "Cookie", cookie])?) }
+}
+
+test "tags and ranges" {
+	url := start_server()?
+	r := ask("${url}/a.css", ["Accept-Encoding", "gzip"])?
+	plain := ask("${url}/a.css", ["Accept-Encoding", ""])?
+	tag := r.headers["etag"]
+	assert tag != plain.headers["etag"] && ends_with(tag, "-gzip\"")
+	for t in [tag, plain.headers["etag"]] {
+		n := ask("${url}/a.css", ["Accept-Encoding", "gzip", "If-None-Match", t])?
+		assert n.status == 304 && n.headers["etag"] == t && n.headers["vary"] == "Accept-Encoding"
+	}
+	// A range is of the file as it is, and one of the packed form gets the whole file.
+	p := ask("${url}/a.css", ["Accept-Encoding", "gzip", "Range", "bytes=5-8"])?
+	assert p.status == 206 && p.body == "text" && !packed(p)
+	p = ask("${url}/a.css", ["Accept-Encoding", "gzip", "Range", "bytes=5-8", "If-Range", tag])?
+	assert p.status == 200 && p.body == text()
+	h := http_fetch("HEAD", "${url}/a.css", make(map[str]str), "")?
+	assert h.status == 200 && h.body == "" && h.headers["content-length"] == str(len(r.body))
+}
+
+test "the client unpacks" {
+	url := start_server()?
+	for path in ["/plain", "/json", "/a.css"] {
+		r := http_get(url + path)?
+		assert r.body == text() && !has(r.headers, "content-encoding") && !has(r.headers, "content-length")
+	}
+	e := ""
+	http_get("${url}/broken") catch x { e = x }
+	assert contains(e, "cannot unpack the answer")
+	for f in ["dir/a.css", "dir/b.png"] { delete_file(own(f))? }
+	delete_dir(own("dir"))?
+}
