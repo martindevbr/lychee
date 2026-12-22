@@ -44,7 +44,9 @@ const VF_GUARD = 6
 const VF_REGS = 7
 
 struct VmThread {
+	// its frames, innermost last, and how many words of the list they take
 	frames []int
+	used int
 	regs []int
 	// where the thread's globals are
 	gb int
@@ -175,7 +177,7 @@ fn vm_mark(vm Vm, a int, n int, state int) {
 fn vm_grow(vm Vm, n int) int {
 	most := VM_MAX_MEM
 	if vm.check { most = VM_MAX_MEM_CHECK }
-	at := vm.used
+	at := (vm.used + 4095) & -4096
 	if n < 0 || n > most || at + n > most { return 0 }
 	end := (at + n + 4095) & -4096
 	if end > len(vm.mem) {
@@ -183,9 +185,9 @@ fn vm_grow(vm Vm, n int) int {
 		while size < end { size = size * 2 }
 		size = min(size, most)
 		mem := make([]byte, size)
-		mem_copy(mem, 0, vm.mem, 0, at)
+		mem_copy(mem, 0, vm.mem, 0, vm.used)
 		vm.mem = mem
-		if vm.check { vs_grow(vm.shadow, size, at) }
+		if vm.check { vs_grow(vm.shadow, size, vm.used) }
 	}
 	vm.used = end
 	return VM_BASE + at
@@ -244,22 +246,27 @@ fn vm_me(vm Vm) VmThread {
 
 // The word `field` (VF_) of the innermost frame of a thread, or 0 without one.
 fn vm_top(th VmThread, field int) int {
-	n := len(th.frames)
-	if n == 0 { return 0 }
-	return th.frames[n - VF_SIZE + field]
+	if th.used == 0 { return 0 }
+	return th.frames[th.used - VF_SIZE + field]
 }
 
 fn vm_set_top(th VmThread, field int, v int) {
-	th.frames[len(th.frames) - VF_SIZE + field] = v
+	th.frames[th.used - VF_SIZE + field] = v
 }
 
 // Sets register d of the innermost frame, unless d is -1 or the thread has none.
 fn vm_give(th VmThread, d int, v int) {
-	if d >= 0 && len(th.frames) > 0 { th.regs[vm_top(th, VF_BASE) + d] = v }
+	if d >= 0 && th.used > 0 { th.regs[vm_top(th, VF_BASE) + d] = v }
 }
 
-fn vm_pop(th VmThread) {
-	for _ in 0..VF_SIZE { remove(th.frames, len(th.frames) - 1) }
+// A new frame, whose words are all to be set but VF_AT and VF_GUARD; where it starts.
+fn vm_push(th VmThread) int {
+	at := th.used
+	while len(th.frames) < at + VF_SIZE { append(th.frames, 0) }
+	th.used = at + VF_SIZE
+	th.frames[at + VF_AT] = 0
+	th.frames[at + VF_GUARD] = 0
+	return at
 }
 
 // The function at an address, or -1.

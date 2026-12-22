@@ -32,6 +32,8 @@ const LD_WASM = 8
 const LD_ALL = 16
 // the program is for the ESP32-C3
 const LD_CHIP = 32
+// the main file may use the raw intrinsics, in the checking mode of the interpreter only
+const LD_RAW = 64
 
 struct PxLoader {
 	prog PxProgram
@@ -515,6 +517,7 @@ fn ld_main(l PxLoader, path str, src str, mode int) PxLoaded {
 	l.user_ids[ld_key(path)] = l.main_file
 	if !ld_add(l, replace(path, "\\", "/"), src, false, px_dir(path)) { return PxLoaded{prog: prog, diags: l.diags} }
 	ld_finish(l)
+	if mode & LD_RAW != 0 { prog.trusted[l.main_file] = true }
 	entry := ld_entry(l, mode & 3)
 	if entry == "" { return PxLoaded{prog: prog, diags: l.diags} }
 	if !ld_add(l, "<entry>", entry, true, "") { return PxLoaded{prog: prog, diags: l.diags} }

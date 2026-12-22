@@ -436,9 +436,24 @@ fn lyc_interpreted(o LycArgs) bool {
 
 // Interprets a program and gives its exit code.
 fn lyc_interpret(path str, job LycJob, args []str) int {
-	job.mode = job.mode & 3 + LD_LINUX
-	if cx := lyc_front(path, job, lyc_clock()) { return vm_run(cx, lw_program(cx), args, "") }
+	job.mode = (job.mode & 3) + LD_LINUX
+	again := ""
+	if env("LYCHEE_INTERP") == "check" {
+		// Tests of the checking mode, and of the inside of the library under it, may use the raw
+		// intrinsics: nothing they do goes unchecked.
+		if starts_with(read_file(path) or "", "// raw memory: LYCHEE_INTERP=check") { job.mode += LD_RAW }
+		// A program that starts itself again, as some tests do, has to get the interpreter.
+		// LYCHEE_SELF: what follows the file are arguments, for `test` too.
+		what := "run"
+		if job.mode & 3 == LD_TEST { what = "test" }
+		again = "env \"LYCHEE_SELF=$0\" ${lyc_shell_quote(exe_path())} ${what} ${lyc_shell_quote(path)}"
+	}
+	if cx := lyc_front(path, job, lyc_clock()) { return vm_run(cx, lw_program(cx), args, again) }
 	return 1
+}
+
+fn lyc_shell_quote(s str) str {
+	return "'${replace(s, "'", "'\\''")}'"
 }
 
 // Runs what lyc_compile made, as lyc_run_exe does.
@@ -505,6 +520,8 @@ fn lyc_main(o LycArgs) int {
 		if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) { return lyc_run_bytes(o, bytes, o.rest[1..], false, path) }
 		return 1
 	}
+	// A program that the interpreter runs has started itself again: these are its arguments.
+	if o.cmd == "test" && lyc_interpreted(o) && env("LYCHEE_SELF") != none { return lyc_interpret(path, lyc_job(o, LD_TEST), o.rest[1..]) }
 	if o.cmd == "test" || o.cmd == "check" {
 		// Several files are handled in one call.
 		many := len(o.rest) > 1

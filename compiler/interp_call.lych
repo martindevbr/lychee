@@ -85,7 +85,7 @@ fn vm_call(vm Vm, f int, args []int, dst int, err int, guard int) {
 		vm_call(vm, vm.trap, [m, vm_text_object(vm, "playground")], -1, -1, 0)
 		return
 	}
-	depth := len(th.frames) / VF_SIZE
+	depth := th.used / VF_SIZE
 	if depth >= VM_MAX_FRAMES && !th.overflow {
 		th.overflow = true
 		// The function that did not fit is the first line of the trace, as in native programs.
@@ -111,7 +111,15 @@ fn _frame(vm Vm, th VmThread, f int, args []int, dst int, err int, guard int) {
 	while len(th.regs) < base + size { append(th.regs, 0) }
 	for k in 0..min(n, len(args)) { th.regs[base + code[start - 2 - n + k]] = args[k] }
 	if vm.secrets.on { vm_secret_frame(vm, th, base, size, map(code[start - 2 - n..start - 2], r => r)) }
-	for w in [f, start, base, dst, err, 0, guard, size] { append(th.frames, w) }
+	at := vm_push(th)
+	fr := th.frames
+	fr[at + VF_FUNC] = f
+	fr[at + VF_IP] = start
+	fr[at + VF_BASE] = base
+	fr[at + VF_DST] = dst
+	fr[at + VF_ERR] = err
+	fr[at + VF_GUARD] = guard
+	fr[at + VF_REGS] = size
 }
 
 // The current function returns the values in registers v and e, or -1 for none: the cases that
@@ -122,9 +130,9 @@ fn vm_return(vm Vm, v int, e int) {
 	guard := vm_top(th, VF_GUARD)
 	dst := vm_top(th, VF_DST)
 	err := vm_top(th, VF_ERR)
-	vm_pop(th)
+	th.used -= VF_SIZE
 	if guard != 0 { vm_put(vm, guard + 8, 0) }
-	if len(th.frames) == 0 {
+	if th.used == 0 {
 		if vm.cur == 0 { vm.ended = true } else { vm_end_thread(vm) }
 		return
 	}
@@ -136,6 +144,7 @@ fn vm_end_thread(vm Vm) {
 	th := vm_me(vm)
 	th.done = true
 	th.frames = make([]int, 0)
+	th.used = 0
 	th.regs = make([]int, 0)
 	if th.ctid != 0 {
 		vm_put_half(vm, th.ctid, 0)
@@ -216,12 +225,12 @@ fn _native(vm Vm, th VmThread, kind int, args []int, dst int, err int) {
 
 // Goes back to the frame that `__guard` started with this record, and out of it.
 fn _unwind(vm Vm, th VmThread, rec int) {
-	at := len(th.frames) - VF_SIZE
+	at := th.used - VF_SIZE
 	while at >= 0 && th.frames[at + VF_GUARD] != rec { at -= VF_SIZE }
 	if at < 0 { return }
 	dst := th.frames[at + VF_DST]
 	err := th.frames[at + VF_ERR]
-	while len(th.frames) > at { vm_pop(th) }
+	th.used = at
 	th.overflow = false
 	vm_give(th, dst, 0)
 	vm_give(th, err, 0)
@@ -289,7 +298,7 @@ fn vm_trace(vm Vm, all bool) str {
 	same := 0
 	shown := 0
 	hidden := 0
-	at := len(th.frames) - VF_SIZE
+	at := th.used - VF_SIZE
 	while at >= 0 {
 		n := vm.cx.prog.funcs[th.frames[at + VF_FUNC]].name
 		pos := th.frames[at + VF_AT]

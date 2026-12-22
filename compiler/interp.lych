@@ -115,7 +115,7 @@ fn vm_run(cx LwCx, lowered []?IrFunc, args []str, again str) int {
 		trap: cx.index["__trap"], fault: cx.index["__fault"], free: cx.index["__free"], ovf_msg: ovf, stop_word: VM_BASE + im.stop_word,
 		nglobals: len(cx.prog.global_names), live_count: max(xm_global(cx.prog, "__live"), 0), free_lists: max(xm_global(cx.prog, "__free_lists"), 0),
 		free_at: make([]int, 0), free_size: make([]int, 0), files: vm_files(), check: check, shadow: vs_new(0),
-		host: VmHost{again: again, limits: make(map[str]int)}, secrets: VmSecrets{args: [], insts: make(map[int]IrInst), seen: make(map[int]bool)},
+		host: VmHost{again: again, limits: make(map[str]int)}, secrets: VmSecrets{args: [], insts: make([]IrInst, 0), at: make([]int, 0)},
 	}
 	mem_copy(vm.mem, 0, im.data, 0, len(im.data))
 	for _ in lowered { append(vm.starts, -1) }
