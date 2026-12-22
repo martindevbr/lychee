@@ -8,12 +8,12 @@ const PAGE = "<!doctype html>
 <html><head><meta charset=\"utf-8\"><title>Notes</title><link rel=\"stylesheet\" href=\"/style.css\"></head><body>
 <h1>Notes</h1>
 <p class=\"error\">{{error}}</p>
-{{#out}}<form method=\"post\" action=\"/login\">
+{{^user}}<form method=\"post\" action=\"/login\">
 <input name=\"name\" placeholder=\"name\" required>
 <input name=\"password\" type=\"password\" placeholder=\"password\" required>
 <button>Log in</button> <button formaction=\"/signup\">Sign up</button>
-</form>{{/out}}
-{{#in}}<p>{{user}} <form class=\"inline\" method=\"post\" action=\"/logout\"><button>Log out</button></form></p>
+</form>{{/user}}
+{{#user}}<p>{{user}} <form class=\"inline\" method=\"post\" action=\"/logout\"><button>Log out</button></form></p>
 <form method=\"post\" action=\"/notes\" enctype=\"multipart/form-data\">
 <input name=\"title\" placeholder=\"title\" required>
 <textarea name=\"body\" rows=\"3\" placeholder=\"text\"></textarea>
@@ -23,7 +23,7 @@ const PAGE = "<!doctype html>
 {{#notes}}<div class=\"note\"><b>{{title}}</b> <a class=\"file\" href=\"/files/{{id}}\">{{file}}</a>
 <div>{{body}}</div>
 <form method=\"post\" action=\"/notes/{{id}}/delete\"><button>Delete</button></form></div>
-{{/notes}}{{^notes}}<p>No notes yet.</p>{{/notes}}{{/in}}
+{{/notes}}{{^notes}}<p>No notes yet.</p>{{/notes}}{{/user}}
 </body></html>"
 
 // Checked when a name is unknown, so a login takes as long for every name.
@@ -34,20 +34,19 @@ struct App {
 	db Db
 }
 
-fn home(c Ctx, db Db, error str) Response {
-	user := c.session["user"] or ""
-	v := db_fields(["user", user, "error", error])
-	lists := make(map[str][]map[str]str)
-	if user == "" {
-		lists["out"] = [v]
-	} else {
-		lists["in"] = [v]
-		lists["notes"] = db_select(db, Query{table: "notes", where: "user", eq: user, desc: true, limit: 100})
-	}
-	return web_page_list(c, PAGE, v, lists)
+struct Page {
+	user str
+	error str
+	notes []map[str]str
 }
 
-fn handle(req Request, app App) Response {
+fn home(c Ctx, db Db, error str) Response {
+	user := c.session["user"] or ""
+	notes := db_select(db, Query{table: "notes", where: "user", eq: user, desc: true, limit: 100})
+	return web_page(c, PAGE, Page{user: user, error: error, notes: notes})
+}
+
+fn handle(req Request, app App) !Response {
 	c := web(req, app.web)
 	if r := c.stop { return r }
 	db := app.db
@@ -57,7 +56,7 @@ fn handle(req Request, app App) Response {
 	if route(c, "POST", "/signup") {
 		if len(name) < 2 || len(password) < 8 { return home(c, db, "Names need 2 letters and passwords 8.") }
 		if db_count(db, Query{table: "users", where: "name", eq: name}) > 0 { return home(c, db, "That name is taken.") }
-		db_insert(db, "users", db_fields(["name", name, "hash", password_hash(password)])) catch e { return web_text(c, 500, "cannot save") }
+		db_insert(db, "users", db_fields(["name", name, "hash", password_hash(password)]))?
 		web_login(c, name)
 		return web_redirect(c, "/")
 	}
@@ -78,8 +77,8 @@ fn handle(req Request, app App) Response {
 	if route(c, "POST", "/notes") {
 		row := db_fields(["user", user, "title", trim(c.form["title"] or ""), "body", c.form["body"] or "", "file", ""])
 		if has(c.files, "file") { row["file"] = c.files["file"].name }
-		id := db_insert(db, "notes", row) catch e { return web_text(c, 500, "cannot save") }
-		if row["file"] != "" { db_put(db, "file:${id}", c.files["file"].data) catch e { return web_text(c, 500, "cannot save") } }
+		id := db_insert(db, "notes", row)?
+		if row["file"] != "" { db_put(db, "file:${id}", c.files["file"].data)? }
 		return web_redirect(c, "/")
 	}
 	download := route(c, "GET", "/files/:id")
@@ -93,7 +92,7 @@ fn handle(req Request, app App) Response {
 		h["Content-Disposition"] = "attachment; filename=\"${note["file"] or "file"}\""
 		return web_done(c, Response{status: 200, type: "application/octet-stream", body: db_get(db, "file:${id}") or "", headers: h})
 	}
-	db_remove(db, "notes", id) catch e { return web_text(c, 500, "cannot delete") }
+	db_remove(db, "notes", id)?
 	db_delete(db, "file:${id}") catch e { }
 	return web_redirect(c, "/")
 }
