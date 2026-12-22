@@ -8,7 +8,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 |---|---|---|
 | ast | 280 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | back | 180 | From the lowered program to the homes of its registers: what comes before machine code |
-| back_parts | 410 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
+| back_parts | 500 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
 | back_texts | 190 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
 | borrow | 430 | Which references need no count of their own |
 | check | 440 | Name resolution and type checking |
@@ -142,7 +142,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | x64 | 470 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | x64_arith | 300 | Machine code of arithmetic: checked, integer, division, floats |
 | x64_asm | 370 | Encoding of x86-64 instructions, labels and jumps |
-| x64_func | 370 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
+| x64_func | 380 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
 | x64_inst | 360 | Instructions of the intermediate form to machine code |
 | x64_operands | 430 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
 | x64_trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
@@ -217,7 +217,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | http_client | 570 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 510 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
-| http_gzip | 200 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
+| http_gzip | 210 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
 | http_serve | 570 | Part of std/http: http_serve, its workers and the event loop |
 | http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
 | http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
@@ -264,7 +264,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_net | 550 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 420 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
 | os_linux_run | 380 | Operating system layer for Linux: running other programs |
-| os_wasm | 440 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_wasm | 450 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 430 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 450 | Operating system layer for Windows |
@@ -291,7 +291,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_system | 340 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 480 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 490 | Core library: threads, spawn, wait and channels |
-| prelude_trace | 280 | Core library: recover points and stack traces |
+| prelude_trace | 290 | Core library: recover points and stack traces |
 | proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | regex | 350 | Regular expressions without backtracking blowup |
 | regex_parse | 290 | Part of std/regex: the pattern to a tree |
