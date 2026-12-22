@@ -574,7 +574,7 @@ The plan and its open questions are in `docs/EMBEDDED.md`.
 
 ### 11.1 Code generator in Lychee (P3, L)
 
-**Progress** (after 0.13): every command except the language server exists in `compiler/`. Before the Rust code can go: the language server, and a package download without git, which is not tested.
+**Done** (after 0.13): the compiler in Lychee does everything that the one in Rust does. What still uses Rust (release and CI builds, comparison tools, 18 cargo tests) and the order of removing it are in [docs/SELFHOST.md](docs/SELFHOST.md) under "What remains".
 
 **In short:** the lexer, parser, formatter and type checker are already written in Lychee. The code generator is still in Rust.
 

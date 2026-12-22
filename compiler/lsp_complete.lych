@@ -1,0 +1,492 @@
+// Part of lsp: what can be written at a cursor: completion, and the help on the call around
+// it. The text before the cursor seldom parses, so its shape is read from its characters.
+
+import "ast.lych"
+import "fixes.lych"
+import "json.lych"
+import "load.lych"
+import "lsp_check.lych"
+import "lsp_names.lych"
+import "lsp_show.lych"
+import "lsp_text.lych"
+import "printer.lych"
+
+// A function of a standard module, offered with its import.
+struct LsStdFunc {
+	module str
+	name str
+	label str
+}
+
+fn ls_keywords() []str {
+	return split("fn struct enum match import const test extern if else while for in return fail break continue assert var true false none catch or", " ")
+}
+
+fn _snippets() [][]str {
+	return [
+		["fn", "fn \${1:name}(\${2}) {\n\t\$0\n}", "function"],
+		["main", "fn main() {\n\t\$0\n}", "main function"],
+		["struct", "struct \${1:Name} {\n\t\${2:field} \${3:int}\n}", "struct definition"],
+		["enum", "enum \${1:Name} {\n\t\${2:Variant}(\${3:int})\n\t\${4:Empty}\n}", "enum definition"],
+		["match", "match \${1:value} {\n\t\${2:Variant}(\${3:x}) {\n\t\t\$0\n\t}\n\telse { }\n}", "match on an enum"],
+		["for", "for \${1:i} in 0..\${2:n} {\n\t\$0\n}", "loop over a range"],
+		["foreach", "for \${1:x} in \${2:list} {\n\t\$0\n}", "loop over a list"],
+		["if", "if \${1:cond} {\n\t\$0\n}", "if block"],
+		["ifopt", "if \${1:v} := \${2:maybe} {\n\t\$0\n}", "unwrap an optional"],
+		["while", "while \${1:cond} {\n\t\$0\n}", "while loop"],
+		["catch", "catch e {\n\t\$0\n}", "handle an error"],
+		["test", "test \"\${1:name}\" {\n\tassert \${0:true}\n}", "test block"],
+	]
+}
+
+// Builtins that may be called with method syntax on a value of this type.
+fn _builtin_methods(a LsCheck, t int) []str {
+	if tt_is_list(a.tt, t) { return ["len", "append", "remove", "sort", "str"] }
+	if tt_is_map(a.tt, t) { return ["len", "has", "delete", "keys", "str"] }
+	if t == TY_STR { return ["len"] }
+	return ["str"]
+}
+
+// The result of a builtin called on a value of type `recv` (-1 for none), or -1.
+fn _builtin_result(a LsCheck, name str, recv int) int {
+	if name == "len" || name == "int" { return TY_INT }
+	if name == "str" || name == "embed" { return TY_STR }
+	if name == "float" || name == "sqrt" { return TY_FLOAT }
+	if name == "byte" { return TY_BYTE }
+	if name == "has" { return TY_BOOL }
+	if name == "append" || name == "remove" { return recv }
+	if name == "keys" && recv >= 0 && tt_is_map(a.tt, recv) { return tt_list(a.tt, a.tt.a[recv]) }
+	return -1
+}
+
+// Functions of the standard modules, read once.
+fn ls_std_funcs() []LsStdFunc {
+	out := make([]LsStdFunc, 0)
+	for module in ld_std_modules() {
+		for it in px_parse_outline(px_std_source(module[4..]), module).unit.items {
+			match it.k {
+				ItFn(f) {
+					if f.is_extern || starts_with(f.name, "__") { continue }
+					label := ls_label("fn ${f.name}", map(f.params, p => "${p.name} ${px_type_text(p.ty)}"), px_result_text(f.ret, f.fallible))
+					append(out, LsStdFunc{module: module, name: f.name, label: label.text})
+				}
+				else { }
+			}
+		}
+	}
+	return out
+}
+
+// ---- items ----
+
+fn _item(label str, kind int, detail str, order str) []str {
+	return ["label", fx_quote(label), "kind", str(kind), "detail", fx_quote(detail), "sortText", fx_quote(order + label)]
+}
+
+fn _word(c int) bool {
+	return px_is_ident_start(c) || px_is_digit(c)
+}
+
+// Where the word that ends at n starts.
+fn _word_start(s str, n int) int {
+	while n > 0 && _word(s[n - 1]) { n -= 1 }
+	return n
+}
+
+// The items for a cursor, each as JSON.
+fn ls_complete(a LsCheck, line0 int, ch int, snippets bool, std_funcs []LsStdFunc) []str {
+	t := ls_file_text(a, LD_MAIN_FILE)
+	col := ls_col(t, line0, ch)
+	at := px_pos(line0 + 1, col)
+	upto := ls_line(t, line0 + 1)[..col - 1]
+	// Module names inside `import "`.
+	quote := find(upto, "\"")
+	if starts_with(trim(upto), "import") && quote >= 0 && find_from(upto, "\"", quote + 1) < 0 {
+		range := ls_range_of(line0, ls_units(upto, quote + 1), line0, ch)
+		return map(ld_std_modules(), m => js_obj(["label", fx_quote(m), "kind", "9", "textEdit", ls_edit(range, m), "filterText", fx_quote(m)]))
+	}
+	word := _word_start(upto, len(upto))
+	if word > 0 && upto[word - 1] == '.' { return _after_dot(a, at, upto[..word - 1]) }
+	out := make([]str, 0)
+	_fields(a, _literal_at(t.src, ls_offset(t, line0, ch) - (len(upto) - word)), out)
+	for d in ls_visible(a, LD_MAIN_FILE, at) { append(out, js_obj(_item(d.name, 6, ls_type(a, d.ty), "0"))) }
+	seen := make(map[str]bool)
+	_definitions(a, seen, out)
+	if snippets {
+		for s in _snippets() { append(out, js_obj(["label", fx_quote(s[0]), "kind", "15", "detail", fx_quote(s[2]), "insertText", fx_quote(s[1]), "insertTextFormat", "2", "sortText", fx_quote("3${s[0]}")])) }
+	}
+	// Functions of standard modules not imported yet, with the import added on accept.
+	last_import := 0
+	for w in ls_toks(a, LD_MAIN_FILE) {
+		if w.kind == TK_KW && w.text == "import" && w.col == 1 { last_import = w.line }
+	}
+	range := ls_range_of(last_import, 0, last_import, 0)
+	for f in std_funcs {
+		if has(seen, f.name) || contains(a.prog.files, f.module) { continue }
+		item := _item(f.name, 3, "${f.label}  (import \"${f.module}\")", "4")
+		append(item, "additionalTextEdits")
+		append(item, js_list([ls_edit(range, "import \"${f.module}\"\n")]))
+		append(out, js_obj(item))
+	}
+	return out
+}
+
+// The names of the fields of a struct whose literal the cursor is in.
+fn _fields(a LsCheck, literal str, out []str) {
+	t := ls_names(a)
+	n := ls_internal(a, LD_MAIN_FILE, literal)
+	if literal == "" || !has(t.structs, n) { return }
+	i := t.structs[n]
+	for k, f in a.prog.structs[i].fields {
+		item := _item(f, 5, ls_type(a, a.rec.struct_tys[i][k]), "0")
+		append(item, "insertText")
+		append(item, fx_quote("${f}: "))
+		append(out, js_obj(item))
+	}
+}
+
+// True when a definition is seen in the document without a prefix: always for the library.
+fn _seen_here(a LsCheck, n str) bool {
+	sc := a.prog.scopes[LD_MAIN_FILE]
+	w := px_written(n)
+	if has(sc.names, w) { return contains(sc.names[w], n) }
+	return !has(a.prog.homes, w) || !any(a.prog.homes[w], h => h.name == n)
+}
+
+// Names that start with `__` belong to the library itself.
+fn _offered(a LsCheck, n str) bool {
+	return !starts_with(n, "__") && _seen_here(a, n)
+}
+
+// Everything that can be named anywhere in the document. `seen` gets the functions.
+fn _definitions(a LsCheck, seen map[str]bool, out []str) {
+	prog := a.prog
+	for i, f in prog.funcs {
+		if f.is_test || !_offered(a, f.name) { continue }
+		n := px_written(f.name)
+		if has(seen, n) { continue }
+		seen[n] = true
+		order := "2"
+		if ls_is_user(a, f.file) { order = "1" }
+		append(out, js_obj(_item(n, 3, ls_func_label(a, i).text, order)))
+	}
+	for b in ls_builtins() {
+		item := _item(b.name, 3, ls_builtin_label(b).text, "2")
+		append(item, "documentation")
+		append(item, fx_quote(b.doc))
+		append(out, js_obj(item))
+	}
+	for s in prog.structs {
+		if _offered(a, s.name) { append(out, js_obj(_item(px_written(s.name), 22, "struct", "1"))) }
+	}
+	for i, e in prog.enums {
+		if !_offered(a, e.name) { continue }
+		en := px_written(e.name)
+		append(out, js_obj(_item(en, 13, "enum", "1")))
+		for k, v in e.variants { append(out, js_obj(_item(px_written(v), 20, "${ls_variant_label(a, px_written(v), i, k)} of ${en}", "1"))) }
+	}
+	for i, c in prog.const_names {
+		if _offered(a, c) { append(out, js_obj(_item(px_written(c), 21, "const ${ls_type(a, a.rec.consts[i].ty)}", "1"))) }
+	}
+	for l in prog.scopes[LD_MAIN_FILE].links {
+		if l.alias != "" { append(out, js_obj(_item(l.alias, 9, "import \"${l.path}\"", "1"))) }
+	}
+	for k in ls_keywords() { append(out, js_obj(_item(k, 14, "", "3"))) }
+	for k in ["int", "float", "byte", "bool", "str", "map"] { append(out, js_obj(_item(k, 14, "", "3"))) }
+}
+
+// ---- after a dot ----
+
+// The items after `recv.`.
+fn _after_dot(a LsCheck, at int, recv str) []str {
+	out := make([]str, 0)
+	t := ls_names(a)
+	// `csv.`: the public names of the file imported as csv.
+	from := _word_start(recv, len(recv))
+	x := recv[from..]
+	if x != "" && !ends_with(recv[..from], ".") && ls_local_type(a, LD_MAIN_FILE, at, x) < 0 {
+		g := ls_alias(a, LD_MAIN_FILE, x)
+		if g >= 0 {
+			names := keys(a.prog.exports[g])
+			sort_strs(names)
+			for w in names { _exported(a, w, ls_exported(a, g, w), out) }
+			return out
+		}
+	}
+	r := _receiver(a, at, recv)
+	if r.en != "" {
+		en := t.enums[r.en]
+		for k, v in a.prog.enums[en].variants { append(out, js_obj(_item(v, 20, ls_variant_label(a, v, en, k), "0"))) }
+	}
+	if r.ty < 0 { return out }
+	home := -1
+	if tt_is_named(a.tt, r.ty) {
+		n := a.tt.name[r.ty]
+		if has(t.structs, n) {
+			i := t.structs[n]
+			d := a.prog.structs[i]
+			home = d.file
+			for k, f in d.fields { append(out, js_obj(_item(f, 5, ls_type(a, a.rec.struct_tys[i][k]), "0"))) }
+		} else if has(t.enums, n) {
+			home = a.prog.enums[t.enums[n]].file
+		}
+	}
+	// `x.f(a)` calls `f(x, a)`: every function whose first parameter takes x, seen in this
+	// file or public in the file that defines the type of x.
+	seen := make(map[str]bool)
+	for i, f in a.prog.funcs {
+		if f.is_test || starts_with(f.name, "__") || len(f.params) == 0 || a.rec.func_tys[i][0] != r.ty { continue }
+		n := px_written(f.name)
+		public := home >= 0 && home < len(a.prog.exports) && has(a.prog.exports[home], n) && contains(a.prog.exports[home][n], f.name)
+		if has(seen, n) || !(public || _seen_here(a, f.name)) { continue }
+		seen[n] = true
+		append(out, js_obj(_item(n, 2, ls_func_label(a, i).text, "1")))
+	}
+	for m in _builtin_methods(a, r.ty) {
+		if b := ls_builtin(m) { append(out, js_obj(_item(m, 2, ls_builtin_label(b).text, "2"))) }
+	}
+	return out
+}
+
+// The item of a name that a file exports, by its internal name.
+fn _exported(a LsCheck, w str, n str, out []str) {
+	t := ls_names(a)
+	if has(t.funcs, n) {
+		append(out, js_obj(_item(w, 3, ls_func_label(a, t.funcs[n]).text, "0")))
+	} else if has(t.structs, n) {
+		append(out, js_obj(_item(w, 22, "", "0")))
+	} else if has(t.enums, n) {
+		append(out, js_obj(_item(w, 13, "", "0")))
+	} else if has(t.variants, n) {
+		append(out, js_obj(_item(w, 20, "", "0")))
+	} else if has(t.consts, n) {
+		append(out, js_obj(_item(w, 21, "", "0")))
+	}
+}
+
+// What stands before a dot: a value of the type `ty`, the enum `en`, or neither.
+struct LsRecv {
+	ty int
+	en str
+}
+
+// A piece of an expression such as `f(x).items[0]`: a name, a call or an index.
+struct LsSeg {
+	kind int
+	name str
+}
+
+const LS_SEG_NAME = 0
+const LS_SEG_CALL = 1
+const LS_SEG_INDEX = 2
+
+// The pieces of the expression at the end of a text, in order; none when it is another kind
+// of expression.
+fn _segments(s str) []LsSeg {
+	out := make([]LsSeg, 0)
+	i := len(s)
+	while i > 0 {
+		c := s[i - 1]
+		if c == ')' || c == ']' {
+			open := '('
+			if c == ']' { open = '[' }
+			depth := 0
+			j := i
+			while true {
+				if j == 0 { return [] }
+				j -= 1
+				if s[j] == c {
+					depth += 1
+				} else if s[j] == open {
+					depth -= 1
+					if depth == 0 { break }
+				}
+			}
+			i = j
+			if open == '[' {
+				append(out, LsSeg{kind: LS_SEG_INDEX})
+				continue
+			}
+			from := _word_start(s, i)
+			if from == i { return [] }
+			append(out, LsSeg{kind: LS_SEG_CALL, name: s[from..i]})
+			i = from
+		} else if _word(c) {
+			from := _word_start(s, i)
+			append(out, LsSeg{kind: LS_SEG_NAME, name: s[from..i]})
+			i = from
+		} else {
+			return []
+		}
+		if i == 0 || s[i - 1] != '.' { break }
+		i -= 1
+	}
+	reverse(out)
+	return out
+}
+
+// The type of the expression written right before a dot.
+fn _receiver(a LsCheck, at int, s str) LsRecv {
+	t := ls_names(a)
+	tt := a.tt
+	ty := -1
+	for k, seg in _segments(s) {
+		n := ls_internal(a, LD_MAIN_FILE, seg.name)
+		called := ls_called(a, LD_MAIN_FILE, seg.name)
+		if k == 0 {
+			if seg.kind == LS_SEG_NAME {
+				ty = ls_local_type(a, LD_MAIN_FILE, at, seg.name)
+				if ty < 0 && has(t.enums, n) { return LsRecv{ty: -1, en: n} }
+				if ty < 0 && has(t.consts, n) { ty = a.rec.consts[t.consts[n]].ty }
+			} else if seg.kind == LS_SEG_CALL {
+				if called >= 0 {
+					ty = a.rec.func_rets[called]
+				} else if has(t.variants, n) {
+					ty = tt_named(tt, a.prog.enums[t.variants[n]].name)
+				} else {
+					ty = _builtin_result(a, seg.name, -1)
+				}
+			}
+		} else if seg.kind == LS_SEG_NAME {
+			from := ty
+			ty = -1
+			if tt_is_named(tt, from) && has(t.structs, tt.name[from]) {
+				i := t.structs[tt.name[from]]
+				for j, f in a.prog.structs[i].fields {
+					if f == seg.name && ty < 0 { ty = a.rec.struct_tys[i][j] }
+				}
+			}
+		} else if seg.kind == LS_SEG_CALL {
+			if called >= 0 { ty = a.rec.func_rets[called] } else { ty = _builtin_result(a, seg.name, ty) }
+		} else if tt_is_list(tt, ty) {
+			ty = tt.a[ty]
+		} else if tt_is_map(tt, ty) {
+			ty = tt.b[ty]
+		} else if ty == TY_STR {
+			ty = TY_BYTE
+		} else {
+			ty = -1
+		}
+		if ty < 0 { break }
+	}
+	return LsRecv{ty: ty}
+}
+
+// ---- the text around a cursor ----
+
+// How far back the text is read for the literal or the call around a cursor.
+const LS_BACK = 4000
+
+fn _space(c int) bool {
+	return c == ' ' || (c >= 9 && c <= 13 && c != 11)
+}
+
+// For a cursor where a field name of a struct literal goes, right after `Name{` or a comma
+// inside it: the name of the struct, or "".
+fn _literal_at(src str, offset int) str {
+	i := min(offset, len(src))
+	while i > 0 && _space(src[i - 1]) { i -= 1 }
+	if i == 0 || !(src[i - 1] == '{' || src[i - 1] == ',') { return "" }
+	limit := max(i - LS_BACK, 0)
+	depth := 0
+	while true {
+		if i <= limit { return "" }
+		i -= 1
+		c := src[i]
+		if c == ')' || c == ']' || c == '}' {
+			depth += 1
+		} else if c == '(' || c == '[' || c == '{' {
+			if depth == 0 {
+				if c == '{' { break }
+				return ""
+			}
+			depth -= 1
+		}
+	}
+	from := _word_start(src, i)
+	before := from
+	while before > 0 && _space(src[before - 1]) { before -= 1 }
+	name := src[from..i]
+	if !px_type_like(name) || (before >= 6 && src[before - 6..before] == "struct") { return "" }
+	return name
+}
+
+// The call around a cursor.
+struct LsCall {
+	name str
+	// written `x.name(`
+	method bool
+	// commas between the bracket and the cursor
+	commas int
+}
+
+fn ls_call_at(src str, offset int) ?LsCall {
+	i := min(offset, len(src))
+	limit := max(i - LS_BACK, 0)
+	depth := 0
+	commas := 0
+	while true {
+		if i <= limit { return none }
+		i -= 1
+		c := src[i]
+		if c == ')' || c == ']' || c == '}' {
+			depth += 1
+		} else if c == '(' && depth == 0 {
+			break
+		} else if c == '(' || c == '[' || c == '{' {
+			if depth == 0 { return none }
+			depth -= 1
+		} else if c == ',' && depth == 0 {
+			commas += 1
+		} else if c == '"' {
+			// Back over a text.
+			while i > limit {
+				i -= 1
+				if src[i] == '"' && (i == 0 || src[i - 1] != '\\') { break }
+			}
+		}
+	}
+	from := _word_start(src, i)
+	if from == i { return none }
+	return LsCall{name: src[from..i], method: from > 0 && src[from - 1] == '.', commas: commas}
+}
+
+// The help on the call around a cursor, as JSON: its label, its parameters and which of them
+// the cursor is at; "null" when there is none.
+fn ls_signature(a LsCheck, line0 int, ch int) str {
+	t := ls_file_text(a, LD_MAIN_FILE)
+	c := ls_call_at(t.src, ls_offset(t, line0, ch)) or LsCall{}
+	if c.name == "" { return "null" }
+	label := LsLabel{}
+	doc := ""
+	at := px_pos(line0 + 1, ls_col(t, line0, ch))
+	ty := ls_local_type(a, LD_MAIN_FILE, at, c.name)
+	f := ls_called(a, LD_MAIN_FILE, c.name)
+	names := ls_names(a)
+	v := ls_internal(a, LD_MAIN_FILE, c.name)
+	if ty >= 0 && tt_is_fn(a.tt, ty) {
+		params := make([]str, 0)
+		for k, p in a.tt.params[ty] { append(params, "p${k + 1} ${ls_type(a, p)}") }
+		label = ls_label("fn ${px_written(c.name)}", params, ls_result(ls_type_result(a, a.tt.a[ty]), a.tt.fallible[ty]))
+	} else if f >= 0 {
+		label = ls_func_label(a, f)
+		doc = ls_doc(a, a.prog.funcs[f].file, px_pos_line(a.prog.funcs[f].pos))
+	} else if b := ls_builtin(c.name) {
+		label = ls_builtin_label(b)
+		doc = b.doc
+	} else if has(names.variants, v) {
+		en := names.variants[v]
+		label = ls_label(c.name, map(ls_variant_types(a, en, ls_tag(a, en, v)), x => ls_type(a, x)), "")
+		doc = "Variant of enum `${a.prog.enums[en].name}`."
+	} else {
+		return "null"
+	}
+	sig := ["label", fx_quote(label.text), "parameters", js_list(map(label.spans, s => js_obj(["label", s])))]
+	if doc != "" {
+		append(sig, "documentation")
+		append(sig, js_obj(["kind", "\"markdown\"", "value", fx_quote(doc)]))
+	}
+	active := c.commas
+	if c.method { active += 1 }
+	return js_obj(["signatures", js_list([js_obj(sig)]), "activeSignature", "0", "activeParameter", str(active)])
+}

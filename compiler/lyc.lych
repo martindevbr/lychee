@@ -23,6 +23,7 @@ import "load.lych"
 import "pe.lych"
 import "elf.lych"
 import "fixes.lych"
+import "lsp.lych"
 import "mcp.lych"
 import "new.lych"
 import "summary.lych"
@@ -398,10 +399,7 @@ fn lyc_main(o LycArgs) int {
 		return 0
 	}
 	if o.cmd == "mcp" { return mc_run() }
-	if o.cmd == "lsp" {
-		lyc_error("the language server is only in the compiler in Rust so far")
-		return 1
-	}
+	if o.cmd == "lsp" { return ls_run(lyc_std()) }
 	if o.cmd == "upgrade" { return up_command(o.rest) }
 	if o.cmd == "new" { return nw_command(o.rest) }
 	if o.cmd == "add" || o.cmd == "get" { return pk_command(o.cmd, o.rest) }

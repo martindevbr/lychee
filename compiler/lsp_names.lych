@@ -1,0 +1,488 @@
+// Part of lsp: what the name at a place of the source refers to, from the notes of the
+// checker and, where it left none, from the tokens around the name.
+
+import "check_record.lych"
+import "fixes.lych"
+import "lsp_check.lych"
+import "lsp_show.lych"
+import "lsp_text.lych"
+
+// Kinds of LsSym.
+// a local: `index` is the function, `slot` its slot
+const SY_LOCAL = 1
+const SY_FUNC = 2
+// `member` of the struct `name`
+const SY_FIELD = 3
+const SY_VARIANT = 4
+// a struct or an enum
+const SY_TYPE = 5
+const SY_CONST = 6
+const SY_BUILTIN = 7
+// something without a name, shown by its type `index`
+const SY_VALUE = 8
+// a file, by its path as written or as the program lists it
+const SY_MODULE = 9
+
+// What a name in the source refers to; `name` is an internal name.
+struct LsSym {
+	kind int
+	name str
+	member str
+	index int
+	slot int
+}
+
+// A symbol, and the place of the name that was asked about.
+struct LsFound {
+	sym LsSym
+	spot LsSpot
+}
+
+fn ls_pos(t PxTok) int {
+	return px_pos(t.line, t.col)
+}
+
+fn _token(a LsCheck, file int, pos int) int {
+	return fx_index(ls_toks(a, file), px_pos_line(pos), px_pos_col(pos))
+}
+
+fn _name_at(toks []PxTok, i int) str {
+	if i < 0 || i >= len(toks) || toks[i].kind != TK_IDENT { return "" }
+	return toks[i].text
+}
+
+fn _sym_at(toks []PxTok, i int, s str) bool {
+	return i >= 0 && i < len(toks) && fx_is(toks[i], s)
+}
+
+fn _opens(t PxTok) bool {
+	return t.kind == TK_SYM && (t.text == "(" || t.text == "[" || t.text == "{")
+}
+
+fn _closes(t PxTok) bool {
+	return t.kind == TK_SYM && (t.text == ")" || t.text == "]" || t.text == "}")
+}
+
+// The token under a position, or -1. A name wins over other tokens, and a cursor right after
+// a name counts as on it.
+fn _token_under(toks []PxTok, line int, col int) int {
+	best := -1
+	rank := 0
+	for i in fx_from(toks, line, 0)..len(toks) {
+		t := toks[i]
+		if t.line != line { break }
+		end := t.col + fx_len(t)
+		r := 0
+		if col >= t.col && col < end {
+			r = 2
+			if t.kind == TK_IDENT { r = 3 }
+		} else if col == end && t.kind == TK_IDENT {
+			r = 1
+		}
+		if r > rank {
+			rank = r
+			best = i
+		}
+	}
+	return best
+}
+
+// Where the name `name` first stands at or after a position, or -1.
+fn ls_name_after(a LsCheck, file int, pos int, name str) int {
+	toks := ls_toks(a, file)
+	k := fx_name_after(toks, px_pos_line(pos), px_pos_col(pos), name)
+	if k < 0 { return -1 }
+	return ls_pos(toks[k])
+}
+
+// Where the name of a local is written.
+fn ls_decl_pos(a LsCheck, d CkDecl) int {
+	p := ls_name_after(a, d.file, d.pos, d.name)
+	if p < 0 { return d.pos }
+	return p
+}
+
+fn ls_local(a LsCheck, func int, slot int) ?CkDecl {
+	for d in a.rec.decls {
+		if d.func == func && d.slot == slot { return d }
+	}
+	return none
+}
+
+// ---- names of files ----
+
+// The file that `import "..." as x` names in `file`, or -1.
+fn ls_alias(a LsCheck, file int, x str) int {
+	if file >= len(a.prog.scopes) { return -1 }
+	return a.prog.scopes[file].aliases[x] or -1
+}
+
+// The one internal name that a file exports as `name`, or "".
+fn ls_exported(a LsCheck, file int, name str) str {
+	if file < 0 || file >= len(a.prog.exports) || !has(a.prog.exports[file], name) { return "" }
+	v := a.prog.exports[file][name]
+	if len(v) != 1 { return "" }
+	return v[0]
+}
+
+// The internal name of a name written in `file` (`Row`, or `csv.Row` through an alias), or
+// the name itself.
+fn ls_internal(a LsCheck, file int, name str) str {
+	dot := find(name, ".")
+	if dot >= 0 {
+		n := ls_exported(a, ls_alias(a, file, name[..dot]), name[dot + 1..])
+		if n == "" { return name }
+		return n
+	}
+	if file < len(a.prog.scopes) && has(a.prog.scopes[file].names, name) {
+		v := a.prog.scopes[file].names[name]
+		if len(v) == 1 { return v[0] }
+	}
+	return name
+}
+
+// The function that a call written in `file` finds, or -1.
+fn ls_called(a LsCheck, file int, name str) int {
+	funcs := ls_names(a).funcs
+	return funcs[ls_internal(a, file, name)] or (funcs[name] or -1)
+}
+
+// The file of the import alias written at token i, or -1 when it is none, or when a local has
+// that name there.
+fn ls_alias_at(a LsCheck, file int, i int) int {
+	toks := ls_toks(a, file)
+	x := _name_at(toks, i)
+	if x == "" || _sym_at(toks, i - 1, ".") || !_sym_at(toks, i + 1, ".") { return -1 }
+	g := ls_alias(a, file, x)
+	if g < 0 || ls_local_type(a, file, ls_pos(toks[i]), x) >= 0 { return -1 }
+	return g
+}
+
+// What an internal name of the program is.
+fn ls_sym_of(a LsCheck, n str) ?LsSym {
+	t := ls_names(a)
+	if has(t.funcs, n) { return LsSym{kind: SY_FUNC, name: n} }
+	if has(t.structs, n) || has(t.enums, n) { return LsSym{kind: SY_TYPE, name: n} }
+	if has(t.variants, n) { return LsSym{kind: SY_VARIANT, name: n} }
+	if has(t.consts, n) { return LsSym{kind: SY_CONST, name: n} }
+	return none
+}
+
+// ---- locals in scope ----
+
+// Locals and parameters that can be named at a position, the innermost last.
+fn ls_visible(a LsCheck, file int, at int) []CkDecl {
+	func := -1
+	best := -1
+	for i, f in a.prog.funcs {
+		if f.file == file && !f.is_ext && f.pos <= at && f.pos >= best {
+			func = i
+			best = f.pos
+		}
+	}
+	out := make([]CkDecl, 0)
+	if func < 0 { return out }
+	for d in a.rec.decls {
+		if d.func != func || d.name == "_" || starts_with(d.name, "__") { continue }
+		name := ls_decl_pos(a, d)
+		if name >= at { continue }
+		end := _scope_end(a, d, name)
+		if end >= 0 && end < at { continue }
+		out = filter(out, o => o.name != d.name)
+		append(out, d)
+	}
+	return out
+}
+
+// The closing brace of the block that a local belongs to, or -1.
+fn _scope_end(a LsCheck, d CkDecl, name int) int {
+	toks := ls_toks(a, d.file)
+	ni := _token(a, d.file, name)
+	if ni < 0 { return -1 }
+	si := _token(a, d.file, d.pos)
+	if si < 0 { si = ni }
+	// A loop variable, a parameter, `if v :=`, `catch e` and a match binding belong to the
+	// block that follows; any other local to the block it is written in.
+	s := toks[si]
+	header := s.kind == TK_KW && (s.text == "for" || s.text == "if" || s.text == "fn" || s.text == "test")
+	if ni > 0 {
+		before := toks[ni - 1]
+		if before.kind == TK_KW && before.text == "catch" { header = true }
+		if si != ni && s.kind == TK_IDENT && (fx_is(before, "(") || fx_is(before, ",")) { header = true }
+	}
+	open := -1
+	depth := 0
+	if header {
+		for k in ni..len(toks) {
+			if _opens(toks[k]) {
+				if toks[k].text != "{" {
+					depth += 1
+				} else if depth == 0 {
+					open = k
+					break
+				}
+			} else if _closes(toks[k]) && toks[k].text != "}" {
+				depth -= 1
+			}
+		}
+	} else {
+		k := ni - 1
+		while k >= 0 {
+			if fx_is(toks[k], "}") {
+				depth += 1
+			} else if fx_is(toks[k], "{") {
+				if depth == 0 {
+					open = k
+					break
+				}
+				depth -= 1
+			}
+			k -= 1
+		}
+	}
+	if open < 0 { return -1 }
+	close := fx_matching(toks, open)
+	if close < 0 { return -1 }
+	return ls_pos(toks[close])
+}
+
+// The type of a local named at a position, or -1.
+fn ls_local_type(a LsCheck, file int, at int, name str) int {
+	ty := -1
+	for d in ls_visible(a, file, at) {
+		if d.name == name { ty = d.ty }
+	}
+	return ty
+}
+
+// ---- what the tokens say ----
+
+// The tokens that name the fields or variants inside the braces of the definition at `def`.
+fn ls_members(a LsCheck, file int, def int) []PxTok {
+	toks := ls_toks(a, file)
+	out := make([]PxTok, 0)
+	start := _token(a, file, def)
+	if start < 0 { return out }
+	open := start
+	while open < min(len(toks), start + 40) && !fx_is(toks[open], "{") { open += 1 }
+	if !_sym_at(toks, open, "{") || open >= start + 40 { return out }
+	close := fx_matching(toks, open)
+	if close < 0 { close = len(toks) - 1 }
+	depth := 0
+	for k in open + 1..close {
+		t := toks[k]
+		if t.text != "{" && _opens(t) {
+			depth += 1
+		} else if t.text != "}" && _closes(t) {
+			depth -= 1
+		}
+		before := toks[k - 1]
+		first := k == open + 1 || before.kind == TK_NL || fx_is(before, ",") || fx_is(before, ";")
+		if t.kind == TK_IDENT && depth == 0 && first { append(out, t) }
+	}
+	return out
+}
+
+// For a name followed by `:` inside `Name{ }`: the struct, or "".
+fn _literal_struct(a LsCheck, file int, i int) str {
+	toks := ls_toks(a, file)
+	if !_sym_at(toks, i + 1, ":") { return "" }
+	depth := 0
+	k := i - 1
+	while k >= 0 {
+		t := toks[k]
+		if _closes(t) {
+			depth += 1
+		} else if _opens(t) {
+			if depth == 0 && t.text != "{" { return "" }
+			if depth == 0 {
+				s := _name_at(toks, k - 1)
+				if s == "" { return "" }
+				if k >= 3 && fx_is(toks[k - 2], ".") { s = "${_name_at(toks, k - 3)}.${s}" }
+				n := ls_internal(a, file, s)
+				if has(ls_names(a).structs, n) { return n }
+				return ""
+			}
+			depth -= 1
+		}
+		k -= 1
+	}
+	return ""
+}
+
+// The keys written in the struct literal whose name is at `pos`.
+fn ls_literal_keys(a LsCheck, file int, pos int) []PxTok {
+	toks := ls_toks(a, file)
+	out := make([]PxTok, 0)
+	k := _token(a, file, pos)
+	if k < 0 || !_sym_at(toks, k + 1, "{") { return out }
+	close := fx_matching(toks, k + 1)
+	if close < 0 { close = len(toks) - 1 }
+	depth := 0
+	for j in k + 2..close {
+		t := toks[j]
+		if _opens(t) {
+			depth += 1
+		} else if _closes(t) {
+			depth -= 1
+		}
+		if depth == 0 && t.kind == TK_IDENT && _sym_at(toks, j + 1, ":") { append(out, t) }
+	}
+	return out
+}
+
+// A definition written at token i: a function, struct, enum, field, variant or constant.
+fn ls_def_at(a LsCheck, file int, i int) ?LsSym {
+	toks := ls_toks(a, file)
+	at := ls_pos(toks[i])
+	name := _name_at(toks, i)
+	if name == "" { return none }
+	for f in a.prog.funcs {
+		if f.file == file && !f.is_test && px_written(f.name) == name && ls_name_after(a, file, f.pos, name) == at { return LsSym{kind: SY_FUNC, name: f.name} }
+	}
+	for s in a.prog.structs {
+		if s.file != file { continue }
+		if px_written(s.name) == name && ls_name_after(a, file, s.pos, name) == at { return LsSym{kind: SY_TYPE, name: s.name} }
+		if any(ls_members(a, file, s.pos), m => ls_pos(m) == at) { return LsSym{kind: SY_FIELD, name: s.name, member: name} }
+	}
+	for e in a.prog.enums {
+		if e.file != file { continue }
+		if px_written(e.name) == name && ls_name_after(a, file, e.pos, name) == at { return LsSym{kind: SY_TYPE, name: e.name} }
+		if !any(ls_members(a, file, e.pos), m => ls_pos(m) == at) { continue }
+		for v in e.variants {
+			if px_written(v) == name { return LsSym{kind: SY_VARIANT, name: v} }
+		}
+		return LsSym{kind: SY_VARIANT, name: name}
+	}
+	if i > 0 && toks[i - 1].kind == TK_KW && toks[i - 1].text == "const" && toks[i - 1].col == 1 { return LsSym{kind: SY_CONST, name: ls_internal(a, file, name)} }
+	return none
+}
+
+// True when a match arm starts at a position. Arms inside function literals and `catch`
+// blocks are not looked for.
+fn _is_arm(a LsCheck, file int, pos int) bool {
+	ids := a.prog.parses[file].ids
+	return any(a.prog.funcs, f => f.file == file && _arm_in(ids, f.body, pos))
+}
+
+fn _arm_in(ids PxIds, b PxBlock, pos int) bool {
+	return any(b.stmts, s => _arm_in_stmt(ids, s, pos))
+}
+
+fn _arm_in_stmt(ids PxIds, s PxStmt, pos int) bool {
+	match s.k {
+		StIf(_, _, then, els) {
+			if _arm_in(ids, then, pos) { return true }
+			match els {
+				ElBlock(b) { return _arm_in(ids, b, pos) }
+				ElIf(x) { return _arm_in_stmt(ids, x, pos) }
+				ElNone { return false }
+			}
+		}
+		StWhile(_, _, b) { return _arm_in(ids, b, pos) }
+		StForRange(_, _, _, b) { return _arm_in(ids, b, pos) }
+		StForEach(_, _, _, b) { return _arm_in(ids, b, pos) }
+		StMatch(_, arms, _) {
+			for x in arms {
+				if !x.is_else && px_pos(ids.lines[x.id], ids.cols[x.id]) == pos { return true }
+				if _arm_in(ids, x.body, pos) { return true }
+			}
+			return false
+		}
+		else { return false }
+	}
+}
+
+// ---- the name at a place ----
+
+// What a note of the checker refers to.
+fn _noted(a LsCheck, n CkNote) ?LsSym {
+	t := ls_names(a)
+	if n.to == CK_TO_LOCAL { return LsSym{kind: SY_LOCAL, index: n.func, slot: n.index} }
+	if n.to == CK_TO_FUNC { return LsSym{kind: SY_FUNC, name: n.target} }
+	if n.to == CK_TO_VARIANT { return LsSym{kind: SY_VARIANT, name: n.target} }
+	if n.to == CK_TO_FIELD {
+		if !has(t.structs, n.target) { return none }
+		fields := a.prog.structs[t.structs[n.target]].fields
+		if n.index >= len(fields) { return none }
+		return LsSym{kind: SY_FIELD, name: n.target, member: fields[n.index]}
+	}
+	if n.how == CK_STRUCT { return LsSym{kind: SY_TYPE, name: n.name} }
+	if n.how == CK_NAME && has(t.consts, n.name) { return LsSym{kind: SY_CONST, name: n.name} }
+	if (n.how == CK_CALL || n.how == CK_METHOD) && ls_is_builtin(n.name) { return LsSym{kind: SY_BUILTIN, name: n.name} }
+	return none
+}
+
+// What the name at token i refers to.
+fn ls_sym_at(a LsCheck, file int, i int) ?LsSym {
+	toks := ls_toks(a, file)
+	at := ls_pos(toks[i])
+	name := _name_at(toks, i)
+	if name == "" { return none }
+	after_dot := _sym_at(toks, i - 1, ".")
+	// `csv.parse`: a name of the file imported as csv; `csv` itself names that file.
+	if after_dot {
+		g := ls_alias_at(a, file, i - 2)
+		if g >= 0 {
+			n := ls_exported(a, g, name)
+			if n == "" { return none }
+			return ls_sym_of(a, n)
+		}
+	}
+	g := ls_alias_at(a, file, i)
+	if g >= 0 { return LsSym{kind: SY_MODULE, name: a.prog.files[g]} }
+	place := at
+	if after_dot { place = ls_pos(toks[i - 1]) }
+	var best ?CkNote = none
+	for n in ls_notes_at(a, file, place) {
+		if n.name != name || (n.how == CK_FIELD || n.how == CK_METHOD) != after_dot { continue }
+		if b := best {
+			if b.to != CK_TO_NONE { break }
+		}
+		best = n
+	}
+	if n := best {
+		if s := _noted(a, n) { return s }
+	}
+	if !after_dot {
+		for d in a.rec.decls {
+			if d.file == file && d.name == name && ls_decl_pos(a, d) == at { return LsSym{kind: SY_LOCAL, index: d.func, slot: d.slot} }
+		}
+		if s := ls_def_at(a, file, i) { return s }
+		key := _literal_struct(a, file, i)
+		if key != "" { return LsSym{kind: SY_FIELD, name: key, member: name} }
+		n := ls_internal(a, file, name)
+		t := ls_names(a)
+		if _is_arm(a, file, at) { return LsSym{kind: SY_VARIANT, name: n} }
+		if has(t.structs, n) || has(t.enums, n) { return LsSym{kind: SY_TYPE, name: n} }
+		if has(t.variants, n) { return LsSym{kind: SY_VARIANT, name: n} }
+		if has(t.consts, n) { return LsSym{kind: SY_CONST, name: n} }
+		f := ls_called(a, file, name)
+		if f >= 0 { return LsSym{kind: SY_FUNC, name: a.prog.funcs[f].name} }
+		if ls_is_builtin(name) { return LsSym{kind: SY_BUILTIN, name: name} }
+	}
+	if n := best { return LsSym{kind: SY_VALUE, index: n.ty} }
+	return none
+}
+
+// The symbol under a cursor and the place of its name.
+fn ls_resolve(a LsCheck, file int, line int, col int) ?LsFound {
+	l := ls_line(ls_file_text(a, file), line)
+	quote := find(l, "\"")
+	if starts_with(trim(l), "import") && quote >= 0 && find_from(l, "\"", quote + 1) >= 0 {
+		path := fx_between(l, "\"")
+		return LsFound{sym: LsSym{kind: SY_MODULE, name: path}, spot: LsSpot{file: file, pos: px_pos(line, quote + 2), size: len(path)}}
+	}
+	toks := ls_toks(a, file)
+	i := _token_under(toks, line, col)
+	if i < 0 { return none }
+	at := ls_pos(toks[i])
+	spot := LsSpot{file: file, pos: at, size: fx_len(toks[i])}
+	if toks[i].kind != TK_IDENT {
+		notes := ls_notes_at(a, file, at)
+		if len(notes) == 0 { return none }
+		return LsFound{sym: LsSym{kind: SY_VALUE, index: notes[len(notes) - 1].ty}, spot: spot}
+	}
+	if s := ls_sym_at(a, file, i) { return LsFound{sym: s, spot: spot} }
+	return none
+}

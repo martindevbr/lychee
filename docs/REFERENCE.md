@@ -542,6 +542,7 @@ Core, always available:
 args() []str                  command line arguments, without the program name
 read_line() ?str              one line of standard input, none at the end
 read_all() str                all that is left of standard input
+read_bytes(n int) []byte      the next n bytes of standard input, as a protocol with lengths needs; fewer only at its end
 eprintln(a, b)                like println, to standard error
 env(name str) ?str            environment variable
 time_ms() int                 milliseconds since system start, for measuring

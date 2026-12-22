@@ -27,11 +27,24 @@ test "child process" {
 	if a[0] == "flood" {
 		while true { println("again and again") }
 	}
+	if a[0] == "pieces" {
+		// Lengths and lines take turns, as in the messages of a language server.
+		n := parse_int(read_line() or "") or 0
+		println(str(read_bytes(n)))
+		println(read_line() or "none")
+		println(len(read_bytes(100000)), len(read_bytes(5)), len(read_bytes(0)))
+		exit(0)
+	}
 	if a[0] == "sleep" { sleep(60000) }
 }
 
 fn clean(s str) str {
 	return replace(s, "\r", "")
+}
+
+test "standard input in pieces of a given length" {
+	r := exec([exe_path(), "pieces"], Exec{input: "7\nab\r\ncd\0rest\n" + repeat("x", 70000)})?
+	assert clean(r.out) == "ab\ncd\0\nrest\n70000 0 0\n"
 }
 
 test "arguments arrive as they were given" {

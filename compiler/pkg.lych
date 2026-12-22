@@ -234,7 +234,7 @@ fn pk_resolve_in(p PkProject, cache str, path str, module str, verified []str) P
 		name := path[len(l.path)..]
 		while starts_with(name, "/") { name = name[1..] }
 		if name == "" { name = "lib.lych" }
-		if find(px_base(name), ".") <= 0 { name = "${name}.lych" }
+		name = px_source_path(name)
 		file := px_join(dir, name)
 		if !file_exists(file) { return PkFile{msg: "package '${l.path}' ${l.version} has no file '${name}'", fix: "the path after the package names a file in its repository"} }
 		return PkFile{file: file}

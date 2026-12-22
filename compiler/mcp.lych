@@ -13,6 +13,7 @@ import "std/fs"
 import "std/json"
 import "std/process"
 import "fixes.lych"
+import "json.lych"
 import "summary.lych"
 
 struct McState {
@@ -26,51 +27,26 @@ struct McAnswer {
 	bad bool
 }
 
-// ---- JSON ----
-
-fn mc_get(j Json, key str) Json {
-	return json_get(j, key) or JNull
-}
-
-fn mc_text(j Json) ?str {
-	match j {
-		JStr(s) { return s }
-		else { return none }
-	}
-}
-
-fn mc_true(j Json) bool {
-	match j {
-		JBool(b) { return b }
-		else { return false }
-	}
-}
-
-// An object from its members: name, value as JSON text, name, value and so on.
-fn mc_obj(members []str) str {
-	parts := make([]str, 0)
-	for k in 0..len(members) / 2 { append(parts, "${fx_quote(members[2 * k])}:${members[2 * k + 1]}") }
-	return "{${join(parts, ",")}}"
-}
+// ---- the tools ----
 
 fn mc_prop(kind str, about str) str {
-	return mc_obj(["type", fx_quote(kind), "description", fx_quote(about)])
+	return js_obj(["type", fx_quote(kind), "description", fx_quote(about)])
 }
 
 fn mc_tool(name str, about str, read_only bool, props []str, required str) str {
-	schema := ["type", "\"object\"", "properties", mc_obj(props)]
+	schema := ["type", "\"object\"", "properties", js_obj(props)]
 	if required != "" {
 		append(schema, "required")
 		append(schema, "[${fx_quote(required)}]")
 	}
-	return mc_obj(["name", fx_quote(name), "description", fx_quote(about), "inputSchema", mc_obj(schema), "annotations", mc_obj(["readOnlyHint", str(read_only)])])
+	return js_obj(["name", fx_quote(name), "description", fx_quote(about), "inputSchema", js_obj(schema), "annotations", js_obj(["readOnlyHint", str(read_only)])])
 }
 
 fn mc_tools() str {
 	file := mc_prop("string", "Path of the .lych file")
 	source := mc_prop("string", "Program text, instead of a file")
 	seconds := mc_prop("number", "Seconds before it is stopped; 30 if left out, at most 600")
-	words := mc_obj(["type", "\"array\"", "items", mc_obj(["type", "\"string\""]), "description", "\"Arguments of the program\""])
+	words := js_obj(["type", "\"array\"", "items", js_obj(["type", "\"string\""]), "description", "\"Arguments of the program\""])
 	return "[${join([
 		mc_tool("spec", "The Lychee specification: the whole language and the core library. Read it once before writing Lychee.", true, ["topic", mc_prop("string", "Instead, how to use a module, such as http, db, time or csv, or `threads`, `packages`; or `full`, the long reference")], ""),
 		mc_tool("summary", "Public functions and types of a module or file: std/http, std/db, core, or a path.", true, ["module", mc_prop("string", "Module name or path")], "module"),
@@ -218,8 +194,8 @@ fn mc_execute(exe str, words []str, stdin str, seconds float, test_run bool) McA
 
 // The path to compile: the file given, or the source text written to one.
 fn mc_input(st McState, args Json) !str {
-	file := mc_text(mc_get(args, "file"))
-	source := mc_text(mc_get(args, "source"))
+	file := js_text(js_get(args, "file"))
+	source := js_text(js_get(args, "source"))
 	if f := file {
 		if source == none { return f }
 	}
@@ -236,12 +212,12 @@ fn mc_input(st McState, args Json) !str {
 // The answer of a tool. Fails for a call that is wrong in itself.
 fn mc_call(st McState, name str, args Json) !McAnswer {
 	if name == "spec" {
-		words := filter(split(replace(mc_text(mc_get(args, "topic")) or "", ",", " "), " "), w => w != "")
+		words := filter(split(replace(js_text(js_get(args, "topic")) or "", ",", " "), " "), w => w != "")
 		text := sm_spec(words) catch e { return McAnswer{text: e, bad: true} }
 		return McAnswer{text: text}
 	}
 	if name == "summary" {
-		if m := mc_text(mc_get(args, "module")) {
+		if m := js_text(js_get(args, "module")) {
 			s := SmState{}
 			text := sm_summary(s, m)
 			if len(s.diags) == 0 { return McAnswer{text: text} }
@@ -249,8 +225,8 @@ fn mc_call(st McState, name str, args Json) !McAnswer {
 		}
 		fail "give `module`, such as std/http"
 	}
-	if name == "check" && mc_true(mc_get(args, "fix")) {
-		if path := mc_text(mc_get(args, "file")) {
+	if name == "check" && js_true(js_get(args, "fix")) {
+		if path := js_text(js_get(args, "file")) {
 			s := mc_fix(path)
 			return McAnswer{text: s, bad: !starts_with(s, "ok")}
 		}
@@ -271,59 +247,59 @@ fn mc_call(st McState, name str, args Json) !McAnswer {
 	if !b.ok { return McAnswer{text: b.text, bad: true} }
 	chmod(exe, 493) catch e { }
 	words := make([]str, 0)
-	match mc_get(args, "args") {
+	match js_get(args, "args") {
 		JList(items) {
 			for w in items {
-				if s := mc_text(w) { append(words, s) }
+				if s := js_text(w) { append(words, s) }
 			}
 		}
 		else { }
 	}
 	limit := 30.0
-	match mc_get(args, "timeout") {
+	match js_get(args, "timeout") {
 		JNum(n) {
 			if n > 0.0 { limit = min(n, 600.0) }
 		}
 		else { }
 	}
-	return mc_execute(exe, words, mc_text(mc_get(args, "stdin")) or "", limit, name == "test")
+	return mc_execute(exe, words, js_text(js_get(args, "stdin")) or "", limit, name == "test")
 }
 
 // ---- messages ----
 
 fn mc_reply(id str, key str, value str) str {
-	return mc_obj(["jsonrpc", "\"2.0\"", "id", id, key, value])
+	return js_obj(["jsonrpc", "\"2.0\"", "id", id, key, value])
 }
 
 fn mc_error(id str, code int, msg str) str {
-	return mc_reply(id, "error", mc_obj(["code", str(code), "message", fx_quote(msg)]))
+	return mc_reply(id, "error", js_obj(["code", str(code), "message", fx_quote(msg)]))
 }
 
 // The answer to a message, or "" for one that gets none.
 fn mc_answer(st McState, msg Json) str {
-	id_value := mc_get(msg, "id")
+	id_value := js_get(msg, "id")
 	id := json_text(id_value)
-	method := mc_text(mc_get(msg, "method")) or ""
-	if mc_text(mc_get(msg, "method")) == none {
+	method := js_text(js_get(msg, "method")) or ""
+	if js_text(js_get(msg, "method")) == none {
 		// An answer to something: this server asks nothing.
 		if id != "null" { return "" }
 		return mc_error(id, -32600, "not a request")
 	}
 	if id == "null" { return "" }
-	params := mc_get(msg, "params")
+	params := js_get(msg, "params")
 	if method == "initialize" {
 		// Protocol versions whose messages for tools are the ones used here, newest first.
 		versions := ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
-		version := mc_text(mc_get(params, "protocolVersion")) or ""
+		version := js_text(js_get(params, "protocolVersion")) or ""
 		if !contains(versions, version) { version = versions[0] }
 		about := "Lychee is a small compiled language that you probably have not seen. Call `spec` once and read it before writing any: it is the whole language. Then `check` after each edit, `test` for the test blocks, `run` for the program. Every error ends with `fix:`, the change to make; `check` with fix=true makes the mechanical ones itself."
-		return mc_reply(id, "result", mc_obj(["protocolVersion", fx_quote(version), "capabilities", "{\"tools\":{}}", "serverInfo", mc_obj(["name", "\"lychee\"", "version", fx_quote(px_version())]), "instructions", fx_quote(about)]))
+		return mc_reply(id, "result", js_obj(["protocolVersion", fx_quote(version), "capabilities", "{\"tools\":{}}", "serverInfo", js_obj(["name", "\"lychee\"", "version", fx_quote(px_version())]), "instructions", fx_quote(about)]))
 	}
 	if method == "ping" { return mc_reply(id, "result", "{}") }
-	if method == "tools/list" { return mc_reply(id, "result", mc_obj(["tools", mc_tools()])) }
+	if method == "tools/list" { return mc_reply(id, "result", js_obj(["tools", mc_tools()])) }
 	if method != "tools/call" { return mc_error(id, -32601, "unknown method '${method}'") }
-	a := mc_call(st, mc_text(mc_get(params, "name")) or "", mc_get(params, "arguments")) catch e { return mc_error(id, -32602, e) }
-	return mc_reply(id, "result", mc_obj(["content", "[${mc_obj(["type", "\"text\"", "text", fx_quote(a.text)])}]", "isError", str(a.bad)]))
+	a := mc_call(st, js_text(js_get(params, "name")) or "", js_get(params, "arguments")) catch e { return mc_error(id, -32602, e) }
+	return mc_reply(id, "result", js_obj(["content", "[${js_obj(["type", "\"text\"", "text", fx_quote(a.text)])}]", "isError", str(a.bad)]))
 }
 
 // Runs the server until the client closes its end. Returns the exit code.

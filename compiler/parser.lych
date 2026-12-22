@@ -37,6 +37,10 @@ struct PxParser {
 	err_col int
 	err_msg str
 	err_fix str
+	// language server only: a broken statement is noted in `skipped` and passed over, so the
+	// rest of its function still parses
+	recover bool
+	skipped []PxDiag
 }
 
 // Lexes and parses one file.
@@ -45,14 +49,14 @@ fn px_parse(src str, file str) PxParsed {
 	if len(lx.diags) > 0 {
 		return PxParsed{file: file, unit: PxUnit{items: [], tail: []}, ids: PxIds{lines: [], cols: []}, diags: lx.diags}
 	}
-	return px_parse_tokens(lx.toks, file)
+	return px_parse_tokens(lx.toks, file, false)
 }
 
 // Lexes and parses a file of the library without the bodies of its functions.
 fn px_parse_outline(src str, file str) PxParsed {
 	lx := px_lex_outline(src, file)
 	if len(lx.diags) > 0 { return PxParsed{file: file, unit: PxUnit{items: [], tail: []}, ids: PxIds{lines: [], cols: []}, diags: lx.diags} }
-	r := px_parse_tokens(lx.toks, file)
+	r := px_parse_tokens(lx.toks, file, false)
 	r.src = src
 	r.unread = lx.unread
 	return r
@@ -156,13 +160,17 @@ fn px_too_deep(toks []PxTok, file str, outside int) ?PxDiag {
 	return none
 }
 
-fn px_parse_tokens(toks []PxTok, file str) PxParsed {
+// Parses a file from its tokens. With `recover`, every item and statement that parsed is kept
+// beside the errors.
+fn px_parse_tokens(toks []PxTok, file str, recover bool) PxParsed {
 	if d := px_too_deep(toks, file, 0) { return PxParsed{file: file, unit: PxUnit{items: [], tail: []}, ids: PxIds{lines: [], cols: []}, diags: [d]} }
 	enums := make(map[str]bool)
 	for k, t in toks {
 		if t.kind == TK_KW && t.text == "enum" && k + 1 < len(toks) && toks[k + 1].kind == TK_IDENT { enums[toks[k + 1].text] = true }
 	}
 	p := px_parser_new(toks, file, PxIds{lines: make([]int, 0), cols: make([]int, 0)}, enums, make(map[int]PxNote))
+	p.recover = recover
+	p.skipped = []
 	unit := PxUnit{items: make([]PxItem, 0), tail: []}
 	diags := make([]PxDiag, 0)
 	while true {
@@ -176,9 +184,7 @@ fn px_parse_tokens(toks []PxTok, file str) PxParsed {
 			p.no_struct = false
 			while true {
 				px_next(p)
-				t := px_tok(p)
-				if t.kind == TK_EOF { break }
-				if t.kind == TK_KW && t.col == 1 && (t.text == "fn" || t.text == "struct" || t.text == "enum" || t.text == "const" || t.text == "import" || t.text == "extern" || t.text == "test") { break }
+				if px_kind(p) == TK_EOF || px_at_item(p) { break }
 			}
 			p.pending = []
 			continue
@@ -188,7 +194,17 @@ fn px_parse_tokens(toks []PxTok, file str) PxParsed {
 	}
 	unit.tail = px_take_tail(p, len(unit.items) == 0)
 	px_settle_methods(p, unit)
+	if len(p.skipped) > 0 {
+		for d in p.skipped { append(diags, d) }
+		sort(diags, (a, b) => a.line < b.line || (a.line == b.line && a.col < b.col))
+	}
 	return PxParsed{file: file, unit: unit, ids: p.ids, diags: diags, notes: p.notes}
+}
+
+// A top-level keyword at the start of a line.
+fn px_at_item(p PxParser) bool {
+	t := px_tok(p)
+	return t.kind == TK_KW && t.col == 1 && (t.text == "fn" || t.text == "struct" || t.text == "enum" || t.text == "const" || t.text == "import" || t.text == "extern" || t.text == "test")
 }
 
 // Names the checker knows without a declaration: builtins and the core library.
@@ -732,19 +748,49 @@ fn px_block(p PxParser) !PxBlock {
 			break
 		}
 		if px_kind(p) == TK_EOF { fail px_fail(p, "missing '}'", "") }
+		if p.recover && px_at_item(p) {
+			// An item at the start of a line ends every block still open.
+			t := px_tok(p)
+			if !any(p.skipped, d => d.line == t.line && d.col == t.col) { append(p.skipped, PxDiag{file: p.file, line: t.line, col: t.col, code: "E001", msg: "missing '}'", fix: "close the block that is still open above this line"}) }
+			break
+		}
 		if len(b.stmts) == 0 && px_tok(p).line != open { b.inline = false }
 		lead := px_take_lead(p, len(b.stmts) == 0)
-		s := px_stmt(p)?
+		s := px_stmt(p) catch e {
+			px_skip_stmt(p, e)?
+			continue
+		}
 		s.lead = lead
 		s.trail = px_take_trail(p)
 		if len(lead) > 0 || s.trail != "" { b.inline = false }
 		append(b.stmts, s)
-		if !(px_kind(p) == TK_NL || px_is_sym(p, ";") || px_is_sym(p, "}")) { fail px_fail(p, "unexpected ${px_describe(px_tok(p))} after statement", px_after_fix(p)) }
+		if !(px_kind(p) == TK_NL || px_is_sym(p, ";") || px_is_sym(p, "}")) { px_skip_stmt(p, px_fail(p, "unexpected ${px_describe(px_tok(p))} after statement", px_after_fix(p)))? }
 	}
 	if len(b.tail) > 0 { b.inline = false }
 	if len(b.stmts) == 0 && len(b.tail) == 0 && b.open == "" { b.inline = true }
 	p.no_struct = saved
 	return b
+}
+
+// After a broken statement, whose error is recorded in p: without recovery this is the error;
+// with it, the error is noted and parsing goes on at the next statement of the same block.
+fn px_skip_stmt(p PxParser, e str) ! {
+	if !p.recover || px_kind(p) == TK_EOF { fail e }
+	append(p.skipped, PxDiag{file: p.file, line: p.err_line, col: p.err_col, code: "E001", msg: p.err_msg, fix: p.err_fix})
+	p.no_struct = false
+	depth := 0
+	while px_kind(p) != TK_EOF && !px_at_item(p) {
+		if px_is_sym(p, "{") { depth += 1 }
+		if px_is_sym(p, "}") {
+			if depth == 0 { return }
+			depth -= 1
+		}
+		if px_kind(p) == TK_NL && depth == 0 {
+			px_next(p)
+			return
+		}
+		px_next(p)
+	}
 }
 
 fn px_cond(p PxParser) !PxExpr {

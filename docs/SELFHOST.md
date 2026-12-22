@@ -1,11 +1,12 @@
 # Self-hosting Lychee: the compiler in Lychee
 
-The directory `compiler/` holds a Lychee compiler written in Lychee, from the source text to the executable file: lexer, syntax tree, parser, printer, a formatter, the loader, the type checker, the lowering to the intermediate form, the optimizer, the register allocator, the emitter of machine code and the writers of Windows and Linux executables. It builds programs, and itself. It accepts exactly the language of the Rust compiler in `src/` (stage 0), reports the same syntax and type errors with the same text and positions, prints any file back in one canonical form, produces the same typed program, and writes the same executable files, byte by byte. It has the commands of `lychee` as well, all but the language server; see [What remains](#what-remains).
+The directory `compiler/` holds a Lychee compiler written in Lychee, from the source text to the executable file: lexer, syntax tree, parser, printer, a formatter, the loader, the type checker, the lowering to the intermediate form, the optimizer, the register allocator, the emitter of machine code and the writers of Windows and Linux executables. It builds programs, and itself. It accepts exactly the language of the Rust compiler in `src/` (stage 0), reports the same syntax and type errors with the same text and positions, prints any file back in one canonical form, produces the same typed program, and writes the same executable files, byte by byte. It has every command of `lychee` as well, the language server included; see [What remains](#what-remains).
 
 ```
 lychee test compiler/tests.lych                 front end tests (from the repository root)
 lychee test compiler/check_tests.lych           checker tests
 lychee test compiler/ir_tests.lych              back end tests
+lychee test compiler/lsp_tests.lych             language server tests
 lychee run compiler/fmt.lych file.lych           print the formatted file, or the errors and exit code 1
 lychee build compiler/lyc.lych -o lyc.exe        build the compiler; then, as with lychee:
 lyc build file.lych -o out                       compile to an executable
@@ -17,6 +18,8 @@ lyc dump|ir|opt|homes|code file.lych             print the typed tree, the lower
 python tests/tools/compare_ir.py                 compare forms and files with the Rust compiler
 lyc summary|new|add|get|mcp|upgrade|spec|version  as the commands of lychee
 python tests/tools/compare_cli.py                compare those commands with the Rust compiler
+lyc lsp                                          the language server
+python tests/tools/compare_lsp.py                compare its answers with those of the Rust one
 python tests/tools/bootstrap.py --suite          lyc builds itself, and then runs the test suite
 ```
 
@@ -52,6 +55,16 @@ python tests/tools/bootstrap.py --suite          lyc builds itself, and then run
 | `compiler/summary.lych` | 231 | `summary` |
 | `compiler/new.lych` | 79 | `new` |
 | `compiler/mcp.lych` | 384 | `mcp` |
+| `compiler/check_record.lych` | 254 | what a check records for the language server |
+| `compiler/json.lych` | 59 | JSON for `mcp` and `lsp` |
+| `compiler/lsp.lych` | 384 | the language server: messages and documents |
+| `compiler/lsp_check.lych` | 222 | one check of a document |
+| `compiler/lsp_names.lych` | 488 | what a name refers to |
+| `compiler/lsp_refs.lych` | 170 | definition, references |
+| `compiler/lsp_show.lych` | 383 | hover, labels, outline |
+| `compiler/lsp_complete.lych` | 492 | completion, signature help |
+| `compiler/lsp_text.lych` | 163 | positions, addresses of files |
+| `compiler/lsp_tests.lych` | 95 | language server tests |
 | `compiler/upgrade.lych` | 185 | `upgrade` |
 | `compiler/lyc.lych` | 459 | the command line |
 | `compiler/check_tests.lych` | 176 | checker tests |
@@ -420,27 +433,93 @@ It gives a `str` because `bytes(...)` turns that into a list, and it takes only 
 What is written differently from the Rust code:
 
 - `mcp` compiles in a process of its own, this executable again. In Rust a crash of the compiler is caught inside the server; a Lychee program cannot catch its own, and so the server goes on either way.
-- The quick fixes (`fixes.lych`) need the tokens of a file and not a whole analysis of the program, so `--json` costs one more reading of the files with errors. The language server can use `fx_quick` as it is.
+- The quick fixes (`fixes.lych`) need the tokens of a file and not a whole analysis of the program, so `--json` costs one more reading of the files with errors. The language server uses the same `fx_quick`.
 - The loader and the commands share one reading of packages (`pkg.lych`).
 
 Not compared: packages of github.com without git, which needs the network.
 
+## The language server
+
+`lyc lsp` answers as `lychee lsp` does. Two hooks in the compiler serve it, and both cost a normal build one test of a flag:
+
+- **Going on after errors.** The parser notes a broken statement and continues at the next one of the same block (`recover`, `px_skip_stmt`), the lexer blanks out a line that does not lex (`fx_lex`), and the loader collects errors instead of stopping and takes the text of open documents (`LdIde`).
+- **Recording.** With `c.recording` the checker notes every declaration and every expression of the program, with how it was written, its type and what it refers to (`check_record.lych`). Functions stay as written: a generic function has the notes of its first instance, and a function literal those of its place.
+
+| File | What it does |
+|---|---|
+| `lsp` | messages, documents, and the answers put together |
+| `lsp_check` | one check of a document, which errors to show, and the tables for the queries |
+| `lsp_names` | what the name at a place refers to |
+| `lsp_refs` | definition, references, the places to rename |
+| `lsp_show` | hover, labels of functions, diagnostics, outline |
+| `lsp_complete` | completion and signature help |
+| `lsp_text` | positions in UTF-16 units, addresses of files |
+| `check_record` | what a check records |
+| `json` | JSON for `lsp` and `mcp` |
+
+What is done differently from `src/lsp.rs`:
+
+- The parse of every file is kept between two checks of a document, and used again while its text is the same: after an edit only the edited file is lexed and parsed.
+- Bodies of library functions are not checked, except for generic functions, whose errors belong to the call. The Rust server does the same now.
+- Notes are found by place through a table instead of a walk over all of them.
+- A failure inside the server ends it, since a program in Lychee cannot catch its own; editors start it again. `src/lsp.rs` catches the panic and answers "internal error". `compare_lsp.py` has not met one yet.
+
+`compare_lsp.py` sends the same messages to both servers and compares every answer as text: diagnostics, hover, definition, references, rename, completion, signature help, outline and quick fixes, on the files as they are and after random edits, half of them typing and half damage. It found an error in the Rust server: completion showed every constant as `const ?`, and offered nothing after `NAME.`. It also offered constants of the library whose names start with `__`. Both are fixed on both sides.
+
+A check after an edit, from the change to its diagnostics (`compare_lsp.py --time`, median of 20, on a machine busy with other work):
+
+| Document | `lychee lsp` | `lyc lsp` |
+|---|---|---|
+| `compiler/check.lych`, 5,337 lines, with 14 more files | 118 ms | 119 ms |
+| `examples/app.lych`, with std/web and std/db | 34 ms | 3 ms |
+| `examples/hello.lych` | 10 ms | 1 ms |
+
 ## What remains
 
-The compiler is complete. What `lychee` has beyond it, with the size of the Rust code:
+The compiler and its commands are complete. `src/` has only the interpreter beyond them, which the playground runs. This is what in the repository still needs Rust, `cargo` or a file of `src/`:
 
-| Part | Lines of Rust | What a port needs |
+| What | Why | What takes its place |
 |---|---|---|
-| language server (`lsp.rs`) | 2,613, of them about 220 (JSON, quick fixes) done | see below |
-| interpreter (`interp.rs`), `LYCHEE_INTERP=1` | 1,437 | byte-addressed memory and threads by turns |
-| playground (`site/`, the interpreter as WebAssembly) | none of its own | a back end for WebAssembly, since `lyc` only makes x86-64 code |
-| unit tests | 26 tests | most have a counterpart in `compiler/*_tests.lych` |
+| `release.yml` | builds both released executables with `cargo` (static C runtime, musl) | `lyc` builds both, from either system |
+| `ci.yml` | builds `target/release/lychee` in both jobs; `cargo test` | a seed: a released `lychee` that builds `compiler/lyc.lych` |
+| `pages.yml`, `site/build.py`, `site/static/worker.js`, `.cargo/config.toml` | `lychee.wasm` is `src/` built for `wasm32-wasip1`, and runs programs with `src/interp.rs` | nothing yet: a back end for WebAssembly in `compiler/` |
+| CI steps with `LYCHEE_INTERP=1`, `tests/tools/fuzz_floats.py` | the interpreter is the second opinion on native code | `LYCHEE_OPT=0` against the full optimizer, as `fuzz_loops.py` does; recorded results for floats |
+| `compare_ir.py`, `compare_cli.py`, `compare_lsp.py`, `bootstrap.py`, `fuzz_check.py --lyc` | the Rust compiler is the other side of the comparison | the last release as the other side, which shows what a change alters, and recorded files |
+| `compare_ir.py --record`, `record_std_checks.py`, `add_check_case.py` | record what the Rust compiler says | the same with `lyc`, whose new output is then read in the diff |
+| the other tools of `tests/tools/`, `docs/bench/compare.py`, `docs/bench/linalg.py`, `docs/problems/run.py`, `docs/trials/sessions/run.py`, the tests of `tests/lsp`, `tests/mcp`, `tests/install` and `editors/vscode` | only the path `target/release/lychee` as the default | nothing, if the build script puts `lyc` there |
+| `src/stubs/gen.py` | uses `rustc` as an assembler, only when the machine code of the primitives changes, and writes `src/stubs/crypto.rs` too | another assembler (`gcc`, `clang`) or bytes written by `compiler/x64.lych`; move it to `tools/` |
+| `Cargo.toml` | holds the version: read by `compiler/paths.lych`, `site/build.py` and `release.yml` | a file `VERSION` |
+| `tools/restructure.py` | edits the lists in `src/main.rs` | it is needed once, before `src/` goes |
+| `INSTALL.md`, `LINUX.md`, `PLAYGROUND.md`, `BACKEND.md`, `ARCHITECTURE.md`, `HOW-IT-WORKS.md`, `README.md`, `AGENTS.md`, `editors/README.md`, the page of `site/build.py` that lists the files of `src/`, and comments that say "a port of src/x.rs" | text | rewritten to name `compiler/` |
 
-The language server needs three things that the front end in Lychee does not have yet:
+`docs/charts`, `docs/tokens`, `install.sh` and `install.ps1` need none of it. The programs in Rust under `docs/bench` are the other side of measurements and stay.
 
-1. a parser that goes on after an error inside a function (`parser::parse_partial`), and a loader that collects errors, takes unsaved text and goes on (`Ide` in `main.rs`);
-2. a checker that records every declaration and every checked expression, with how it was written and what it refers to, and keeps the functions as written while instances and lifted literals are checked (`Record`, `quiet`, `recorded` and `outer_funcs` in `check.rs`);
-3. then the queries of `lsp.rs` themselves, about 2,000 lines over tokens and that record. Reading messages while checking, as the Rust server does to skip states that are already old, works with a thread and a channel.
+Tests of `cargo test` with no counterpart that runs without Rust:
+
+| Test | What it guards | Where to |
+|---|---|---|
+| `every_std_function_checks` | errors in library functions that nobody calls, on both systems | `LYCHEE_CHECK=all lyc check` of a file that imports every module, in CI |
+| `unread_bodies_are_the_same` | that skipping the bodies of the library changes nothing | `check_tests.lych` |
+| `std_globals_have_one_owner` | two files of the library with a `global` of one name | `check_tests.lych` |
+| `packages_from_local_repositories`, `manifest_and_lock_round_trip`, `which_imports_are_packages` | packages | a file of tests for `pkg.lych`; `compare_cli.py` has the cases of the first, against the Rust compiler |
+| `sums_and_versions` | reading SHA256SUMS, comparing versions | a test for `upgrade.lych` |
+| nine tests of `opt.rs` (`overflow_checks_go_where_the_values_fit`, `a_value_that_is_never_negative_divides_by_a_shift`, `strength_reduction_keeps_results`, `constants_fold_and_branches_resolve`, `copies_of_a_rewritten_register_stop_at_the_write`, `retain_release_pairs`, `small_functions_are_inlined`, `address_arithmetic_moves_into_the_operand`, `dead_results_are_removed`) and the two of `regalloc.rs` | one pass each, on instructions written by hand; `tests/ir/*.opt` only shows that the output did not change | `ir_tests.lych` |
+
+The others have one: constants and divisions in `ir_tests.lych`, positions, addresses and calls around a cursor in `lsp_tests.lych`, JSON in `tests/json.lych`, SHA-256 in `tests/hash.lych` and `tests/crypto.lych`, the edits of `--json` in `tests/mcp`, the templates in the CI step that builds them.
+
+### The order
+
+Each step leaves the repository whole, and `src/` stays until the last one.
+
+1. **Port the tests of the table above**, and split the long files (`tools/restructure.py`), while the Rust compiler can still confirm both.
+2. **Record what the comparisons know**: the output of every command and of a few sessions of the language server, as files that `lyc` is tested against. The comparison tools get an option for the other compiler, so that any two versions can be compared.
+3. **A build script** (`tools/build.py`): finds a seed (`lychee` on the PATH, or the pinned release, checked against its SHA-256), builds `compiler/lyc.lych` with it, builds it again with the result, compares the two, and puts the last one at `target/release/lychee`. CI uses it in one more job, beside the Rust one.
+4. **A release made with `lyc`**, still with `src/` in the tree: `release.yml` builds both executables in one job, and the bootstrap proves that they are those that the Rust compiler would have built. This release is the first seed. From here on the compiler may use only what the pinned seed understands; a new feature of the language waits for the next release before `compiler/` uses it.
+5. **CI from the seed**: the build script in both jobs, without `cargo`, the `LYCHEE_INTERP` steps replaced; the version moves to `VERSION`; `gen.py` moves to `tools/` with another assembler.
+6. **The playground**: the only part with much work left. Until there is a WebAssembly back end, `src/` can go to a branch `playground`, from which `pages.yml` builds `lychee.wasm`; the language of the playground then stands still at that commit, and the page should say which version it runs. With the back end, `lyc` itself is built for WebAssembly and makes programs for the browser, and the interpreter is not needed at all.
+7. **Delete `src/`, `Cargo.toml`, `Cargo.lock` and `.cargo/`**, and rewrite the documents. The commit before it gets a tag: it can always build a compiler from nothing but Rust.
+
+What is lost with it: a build from source without a compiler that somebody else built (step 7's tag keeps that way open, one version at a time), and the second implementation that has found errors in both.
 
 Smaller differences:
 

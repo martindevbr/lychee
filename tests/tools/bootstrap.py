@@ -101,7 +101,7 @@ def lines(data):
 
 def suite(s):
     """The test files of the repository, built and run by lyc2, with the result lychee gives."""
-    files = sorted(glob.glob("tests/*.lych", root_dir=ROOT)) + ["compiler/tests.lych", "compiler/check_tests.lych", "compiler/ir_tests.lych"]
+    files = sorted(glob.glob("tests/*.lych", root_dir=ROOT)) + ["compiler/tests.lych", "compiler/check_tests.lych", "compiler/ir_tests.lych", "compiler/lsp_tests.lych"]
     total = 0
     for f in files:
         f = f.replace("\\", "/")

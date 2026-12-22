@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **The compiler in Lychee is complete:** `lyc lsp` is the language server, with the same answers as the one in Rust in 116,300 compared requests, also on broken and half-typed files. `read_bytes(n)` in the core. Completion shows the values of constants and no internal names, in both.
 - Objects have a header of one word instead of two: a struct of three fields takes 32 bytes instead of 48. `pipeline` takes 13% less time (Rust now takes 0.88 of it, from 0.78), `words` 9% and `trees` 8%, and `pipeline` uses 142 MB instead of 172. Recursive functions start on a 32-byte boundary, so their speed no longer depends on where they land.
 - A failed `assert a && b` says which part failed, with its values, and texts that differ only in what cannot be seen are shown with escapes.
 - `http_serve(0, ...)` and `web_serve(0, ...)` take a free port, and `http_port()?` waits until the server answers and gives it: tests of servers need no random port and no retries.
