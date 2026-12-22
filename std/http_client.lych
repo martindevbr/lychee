@@ -46,6 +46,8 @@ struct HttpConn {
 	pos int
 	// Responses already read on this connection.
 	used int
+	// The time limit that the socket has now.
+	limit int
 	// Where the headers being read began, in buf.
 	mark int
 }
@@ -215,7 +217,7 @@ fn __hc_connect(t HttpTarget, key str) !HttpConn {
 		fail "cannot connect to ${t.host}:${t.port}"
 	}
 	__os_sock_timeout(sock, limit)
-	c := HttpConn{key: key, sock: sock, secure: t.secure, tls: __tls_none(), buf: make([]byte, 0)}
+	c := HttpConn{key: key, sock: sock, secure: t.secure, tls: __tls_none(), buf: make([]byte, 0), limit: limit}
 	if t.secure {
 		name := t.host
 		if starts_with(name, "[") { name = name[1..len(name) - 1] }
@@ -239,7 +241,10 @@ fn __hc_take(t HttpTarget, key str) !HttpConn {
 	for i, c in pool {
 		if c.key == key {
 			remove(pool, i)
-			__os_sock_timeout(c.sock, __hc_limit())
+			if c.limit != __hc_limit() {
+				c.limit = __hc_limit()
+				__os_sock_timeout(c.sock, c.limit)
+			}
 			return c
 		}
 	}
@@ -434,6 +439,15 @@ fn __hc_hex(c int) int {
 
 // Drops the bytes before c.pos.
 fn __hc_reset(c HttpConn) {
+	n := len(c.buf)
+	if c.pos == n && n <= 65536 {
+		// The next answer uses the same room; the bytes past the length must be zero.
+		__fill(__buf(__addr(c.buf)), n, 0)
+		__st(__addr(c.buf), 0)
+		c.pos = 0
+		c.mark = 0
+		return
+	}
 	rest := __as_str(c.buf)[c.pos..]
 	c.buf = make([]byte, 0)
 	c.pos = 0
@@ -545,22 +559,6 @@ fn __hc_once(method str, t HttpTarget, headers map[str]str, body str) !Response 
 		return res
 	}
 	fail "unreachable"
-}
-
-// The URL that a Location header points to, seen from the current one.
-fn __hc_join(t HttpTarget, loc str) str {
-	if find(loc, "://") > 0 { return loc }
-	scheme := "http"
-	if t.secure { scheme = "https" }
-	if starts_with(loc, "//") { return "${scheme}:${loc}" }
-	base := "${scheme}://${t.authority}"
-	if starts_with(loc, "/") { return "${base}${loc}" }
-	dir := t.path
-	q := find(dir, "?")
-	if q >= 0 { dir = dir[..q] }
-	slash := len(dir) - 1
-	while slash > 0 && dir[slash] != '/' { slash -= 1 }
-	return "${base}${dir[..slash + 1]}${loc}"
 }
 
 fn __hc_fetch(method str, url str, headers map[str]str, body str) !Response {

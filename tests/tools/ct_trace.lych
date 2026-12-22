@@ -15,7 +15,9 @@ fn main() ! {
 	ecdsa_sign("P-256", other, other)?
 	if what == "sign384" { ecdsa_sign("P-384", sha384([5]), other)? }
 	x25519_base(other)
-	aes_gcm_seal(other[..16], other[..12], [], other)
+	// Long enough for the code that does many blocks at once, and for what is left after it.
+	long := make([]byte, 2700)
+	aes_gcm_seal(other[..16], other[..12], [], long)
 	// The end of a signature writes r and s, which are public, in as many bytes as they need:
 	// the tool looks for a message for which they need 32 each.
 	if what == "size" {
@@ -33,8 +35,8 @@ fn main() ! {
 	if what == "ecdh" { n = len(ecdh("P-256", key, point)?) }
 	if what == "x25519" { n = len(x25519(key, other)) }
 	if what == "hmac" { n = len(hmac_sha256(key, other)) }
-	if what == "aes" { n = len(aes_gcm_seal(key[..16], other[..12], [], other)) }
-	if what == "chacha" { n = len(chacha20_poly1305_seal(key, other[..12], [], other)) }
+	if what == "aes" { n = len(aes_gcm_seal(key[..16], other[..12], [], long)) }
+	if what == "chacha" { n = len(chacha20_poly1305_seal(key, other[..12], [], long)) }
 	// Not made for secrets, to see that the tool notices: the digits of a signature check.
 	if what == "check" {
 		sig := ecdsa_sign("P-256", other, key)?

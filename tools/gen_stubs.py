@@ -33,7 +33,7 @@ def routine(name, doc, text):
     DOC[name] = doc
 
 
-routine("cpu_crypto", "() -> 1 AES and PCLMULQDQ, 2 SHA, 4 AVX2 (enabled by the system), 8 always, 32 AVX2 and FMA", """
+routine("cpu_crypto", "() -> 1 AES and PCLMULQDQ, 2 SHA, 4 AVX2 (enabled by the system), 8 always, 32 AVX2 and FMA, 64 VAES and VPCLMULQDQ with AVX2, 128 BMI2 with AVX2", """
     push rbx
     xor eax, eax
     cpuid
@@ -75,6 +75,15 @@ routine("cpu_crypto", "() -> 1 AES and PCLMULQDQ, 2 SHA, 4 AVX2 (enabled by the 
 3:  bt ebx, 5
     jnc 4f
     or r8d, r11d
+    test r11d, r11d
+    jz 4f
+    bt ebx, 8
+    jnc 5f
+    or r8d, 128
+5:  and ecx, 0x600
+    cmp ecx, 0x600
+    jne 4f
+    or r8d, 64
 4:  mov eax, r8d
     pop rbx
     ret
@@ -207,6 +216,200 @@ routine("ghash", "(y, powers of H, data, number of blocks): y = 16 bytes in GCM 
     ret
 90: .byte 15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0
 91: .quad 1, 0xC200000000000000
+""")
+
+# ---- the key of AES-GCM: round keys, the powers of H for ghash, and those for gcm_wide
+def key128(i, rcon):
+    return f"""    aeskeygenassist xmm2, xmm1, {rcon}
+    pshufd xmm2, xmm2, 0xff
+    movdqa xmm3, xmm1
+    pslldq xmm3, 4
+    pxor xmm1, xmm3
+    pslldq xmm3, 4
+    pxor xmm1, xmm3
+    pslldq xmm3, 4
+    pxor xmm1, xmm3
+    pxor xmm1, xmm2
+    movdqu [r8 + {16 * i}], xmm1"""
+
+
+def key256(i, rcon):
+    """Round keys i (from those two and one before) and, but for the last, i + 1."""
+    def half(a, b, assist, pick, at):
+        return f"""    aeskeygenassist xmm2, {b}, {assist}
+    pshufd xmm2, xmm2, {pick}
+    movdqa xmm3, {a}
+    pslldq xmm3, 4
+    pxor {a}, xmm3
+    pslldq xmm3, 4
+    pxor {a}, xmm3
+    pslldq xmm3, 4
+    pxor {a}, xmm3
+    pxor {a}, xmm2
+    movdqu [r8 + {16 * at}], {a}"""
+    return half("xmm1", "xmm4", rcon, "0xff", i) + ("\n" + half("xmm4", "xmm1", 0, "0xaa", i + 1) if i < 14 else "")
+
+
+routine("gcm_key", "(key, rounds 10 or 14, 304 bytes: round keys and H*x to H^4*x; 512 bytes: H^16*x down to H*x, and the sums of the halves of each)", f"""
+    movdqu xmm15, [rip + 90f]
+    movdqu xmm14, [rip + 91f]
+    movdqu xmm1, [rcx]
+    movdqu [r8], xmm1
+    cmp rdx, 10
+    jne 1f
+{chr(10).join(key128(i, r) for i, r in zip(range(1, 11), (1, 2, 4, 8, 16, 32, 64, 128, 27, 54)))}
+    jmp 2f
+1:  movdqu xmm4, [rcx + 16]
+    movdqu [r8 + 16], xmm4
+{chr(10).join(key256(i, r) for i, r in zip(range(2, 15, 2), (1, 2, 4, 8, 16, 32, 64)))}
+2:  movdqu xmm0, [r8]
+    mov eax, 1
+3:  mov ecx, eax
+    shl ecx, 4
+    movdqu xmm1, [r8 + rcx]
+    inc eax
+    cmp eax, edx
+    ja 4f
+    aesenc xmm0, xmm1
+    jmp 3b
+4:  aesenclast xmm0, xmm1
+    pshufb xmm0, xmm15
+    # H*x: one bit to the left, and the bit that falls out folded in by a mask.
+    movdqa xmm1, xmm0
+    psrad xmm1, 31
+    pshufd xmm1, xmm1, 0xff
+    pand xmm1, xmm14
+    movdqa xmm2, xmm0
+    psllq xmm0, 1
+    psrlq xmm2, 63
+    pslldq xmm2, 8
+    por xmm0, xmm2
+    pxor xmm0, xmm1
+    lea rdx, [r8 + 240]
+    mov eax, 15
+    movdqu [rdx], xmm0
+5:  mov ecx, eax
+    shl ecx, 4
+    movdqu [r9 + rcx], xmm0
+    pshufd xmm1, xmm0, 78
+    pxor xmm1, xmm0
+    movdqu [r9 + rcx + 256], xmm1
+    mov ecx, 15
+    sub ecx, eax
+    cmp ecx, 4
+    jae 6f
+    shl ecx, 4
+    movdqu [rdx + rcx], xmm0
+6:  dec eax
+    js 7f
+    movdqa xmm8, xmm0
+{zero}
+{clmul("xmm8", 1)}
+{reduce_}
+    jmp 5b
+7:
+{chr(10).join(f"    pxor xmm{i}, xmm{i}" for i in range(9))}
+    ret
+90: .byte 15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0
+91: .quad 1, 0xC200000000000000
+""")
+
+
+# ---- AES-GCM with instructions that do two blocks at once (VAES and VPCLMULQDQ on 256 bits):
+# 16 blocks per turn. The rounds of the cipher and the products of GHASH use different parts of
+# the processor, so they are mixed. When encrypting, a turn hashes the blocks that the one
+# before it wrote. A product is three multiplications (Karatsuba), and the 16 share a reduction.
+def hash_step(i):
+    """ymm8, ymm9, ymm10 (low, high, middle) += blocks 2i and 2i + 1 at rax, times their powers."""
+    o = [f"    vmovdqu ymm11, [rax + {32 * i}]", "    vpshufb ymm11, ymm11, ymm13"]
+    if i == 0:
+        o += ["    vpxor ymm11, ymm11, ymm8"]
+    o += ["    vpshufd ymm12, ymm11, 78", "    vpxor ymm12, ymm12, ymm11"]
+    for acc, x, at, imm in (("ymm8", "ymm11", 0, "0x00"), ("ymm9", "ymm11", 0, "0x11"), ("ymm10", "ymm12", 256, "0x00")):
+        if i == 0:
+            o += [f"    vpclmulqdq {acc}, {x}, [rcx + {at}], {imm}"]
+        else:
+            o += [f"    vpclmulqdq ymm14, {x}, [rcx + {at + 32 * i}], {imm}", f"    vpxor {acc}, {acc}, ymm14"]
+    return o
+
+
+# The two halves of ymm8..10 added, then as `reduce_`; xmm8 = the new value of the hash.
+hash_end = [["    vpxor ymm10, ymm10, ymm8", "    vpxor ymm10, ymm10, ymm9", "    vpslldq ymm11, ymm10, 8", "    vpsrldq ymm10, ymm10, 8", "    vpxor ymm8, ymm8, ymm11", "    vpxor ymm9, ymm9, ymm10",
+             "    vextracti128 xmm11, ymm8, 1", "    vpxor xmm8, xmm8, xmm11", "    vextracti128 xmm12, ymm9, 1", "    vpxor xmm9, xmm9, xmm12"]] + [
+            ["    vpclmulqdq xmm11, xmm8, [rip + 91f], 0x10", "    vpshufd xmm8, xmm8, 78", "    vpxor xmm8, xmm8, xmm11"]] * 2 + [["    vpxor xmm8, xmm8, xmm9"]]
+
+
+def wide(hashing):
+    """Encrypts 16 blocks from r10 to r11, mixed with the hash of the 16 at rax."""
+    o = []
+    for i in range(8):
+        o += [f"    vpshufb ymm{i}, ymm15, ymm13", "    vpaddd ymm15, ymm15, [rip + 92f]"]
+    # Registers 11, 12 and 14 belong to the steps of the hash; a round key is in 12 between them.
+    for k in range(10):
+        o += [f"    vbroadcasti128 ymm12, [r8 + {16 * k}]"]
+        o += [f"    {'vaesenc' if k else 'vpxor'} ymm{i}, ymm{i}, ymm12" for i in range(8)]
+        if hashing:
+            o += hash_step(k) if k < 8 else hash_end[0] if k == 8 else sum(hash_end[1:], [])
+    o += ["    cmp r9d, 160", "    je 7f"]
+    for k in range(10, 14):
+        o += [f"    vbroadcasti128 ymm12, [r8 + {16 * k}]"] + [f"    vaesenc ymm{i}, ymm{i}, ymm12" for i in range(8)]
+    o += ["7:", "    vbroadcasti128 ymm12, [r8 + r9]"]
+    for i in range(8):
+        o += [f"    vpxor ymm11, ymm12, [r10 + {32 * i}]", f"    vaesenclast ymm{i}, ymm{i}, ymm11"]
+    return nl.join(o + [f"    vmovdqu [r11 + {32 * i}], ymm{i}" for i in range(8)])
+
+
+nl = "\n"
+routine("gcm_wide", "(args): args = [round keys, rounds, first counter block, src, dst, groups of 16 blocks, value of GHASH, table of gcm_key, 1 to encrypt]", f"""
+    mov r8, [rcx]
+    mov r9, [rcx + 8]
+    shl r9, 4
+    mov r10, [rcx + 24]
+    mov r11, [rcx + 32]
+    mov rdx, [rcx + 40]
+    test rdx, rdx
+    jz 6f
+    vbroadcasti128 ymm13, [rip + 90f]
+    mov rax, [rcx + 16]
+    vbroadcasti128 ymm15, [rax]
+    vpshufb ymm15, ymm15, ymm13
+    vpaddd ymm15, ymm15, [rip + 93f]
+    mov rax, [rcx + 48]
+    vmovdqu xmm8, [rax]
+    vpshufb xmm8, xmm8, xmm13
+    push rcx
+    cmp qword ptr [rcx + 64], 0
+    mov rcx, [rcx + 56]
+    mov rax, r10
+    je 1f
+{wide(False)}
+    mov rax, r11
+    add r10, 256
+    add r11, 256
+    dec rdx
+    jz 2f
+1:
+{wide(True)}
+    add rax, 256
+    add r10, 256
+    add r11, 256
+    dec rdx
+    jnz 1b
+    mov r10, [rsp]
+    cmp qword ptr [r10 + 64], 0
+    je 3f
+2:
+{nl.join(sum([hash_step(i) for i in range(8)] + hash_end, []))}
+3:  pop rcx
+    vpshufb xmm8, xmm8, xmm13
+    mov rax, [rcx + 48]
+    vmovdqu [rax], xmm8
+    vzeroall
+6:  ret
+90: .byte 15,14,13,12,11,10,9,8,7,6,5,4,3,2,1,0
+91: .quad 1, 0xC200000000000000
+92: .long 2,0,0,0, 2,0,0,0
+93: .long 0,0,0,0, 1,0,0,0
 """)
 
 # ---- SHA-256
@@ -417,12 +620,309 @@ routine("poly1305", "(state [h0, h1, h2, r0, r1], data, number of blocks, 1 for 
 """)
 
 
+PUSH = nl.join(f"    push {r}" for r in ("rbx", "rsi", "rdi", "rbp", "r12", "r13", "r14", "r15"))
+POP = nl.join(f"    pop {r}" for r in ("r15", "r14", "r13", "r12", "rbp", "rdi", "rsi", "rbx"))
+
+# ---- Poly1305 with AVX2: four blocks side by side in limbs of 26 bits, eight per turn:
+# h = (h * r^8 + four blocks * r^4) + four blocks, and at the end the lanes times r^4, r^2, r^3
+# and r (the order in which vpunpck leaves the blocks).
+def poly_split(out, at, t):
+    """The limbs of the four blocks at rdx + at in the registers `out`; t is one more, ymm15 the mask."""
+    a, b, c, d, e = out
+    return [f"    vmovdqu ymm{a}, [rdx + {at}]", f"    vmovdqu ymm{b}, [rdx + {at + 32}]", f"    vpunpcklqdq ymm{t}, ymm{a}, ymm{b}", f"    vpunpckhqdq ymm{e}, ymm{a}, ymm{b}",
+            f"    vpand ymm{a}, ymm{t}, ymm15", f"    vpsrlq ymm{b}, ymm{t}, 26", f"    vpand ymm{b}, ymm{b}, ymm15", f"    vpsrlq ymm{t}, ymm{t}, 52", f"    vpsllq ymm{c}, ymm{e}, 12",
+            f"    vpor ymm{c}, ymm{c}, ymm{t}", f"    vpand ymm{c}, ymm{c}, ymm15", f"    vpsrlq ymm{d}, ymm{e}, 14", f"    vpand ymm{d}, ymm{d}, ymm15", f"    vpsrlq ymm{e}, ymm{e}, 40",
+            f"    vpor ymm{e}, ymm{e}, [rip + 91f]"]
+
+
+def poly_mul(at, add):
+    """ymm5..9 = (or +=) the limbs in ymm0..4 times the table at rsp + at: r0..r4, 5r1..5r4."""
+    o = []
+    for d in range(5):
+        for a in range(5):
+            k = 32 * (d - a if a <= d else 4 + 5 + d - a)
+            if a == 0 and not add:
+                o += [f"    vpmuludq ymm{5 + d}, ymm0, [rsp + {at + k}]"]
+            else:
+                o += [f"    vpmuludq ymm14, ymm{a}, [rsp + {at + k}]", f"    vpaddq ymm{5 + d}, ymm{5 + d}, ymm14"]
+    return o
+
+
+def poly_carry():
+    o = []
+    for a, b in ((5, 6), (8, 9), (6, 7), (9, 5), (7, 8), (5, 6), (8, 9)):
+        o += [f"    vpsrlq ymm14, ymm{a}, 26", f"    vpand ymm{a}, ymm{a}, ymm15", f"    vpaddq ymm{b}, ymm{b}, ymm14"]
+        if a == 9:
+            o += ["    vpsllq ymm14, ymm14, 2", "    vpaddq ymm5, ymm5, ymm14"]
+    return o
+
+
+# (r14, r15, rbp) *= (r10, r11), partly reduced. r12 = r11 * 5 / 4: r11 is a multiple of 4.
+poly_scalar = S["poly1305"][S["poly1305"].index("    mov rax, r14\n    mul r10"):S["poly1305"].index("    add rsi, 16")]
+RN, R4, R8 = 0, 288, 576
+
+
+def poly_power(at, lanes):
+    """The limbs of (r14, r15, rbp) to the given lanes of the table at rsp + at."""
+    o = []
+    for i, code in enumerate((["mov rax, r14"], ["mov rax, r14", "shr rax, 26"], ["mov rax, r14", "shr rax, 52", "mov rdx, r15", "shl rdx, 12", "or rax, rdx"], ["mov rax, r15", "shr rax, 14"], ["mov rax, r15", "shr rax, 40", "mov rdx, rbp", "shl rdx, 24", "or rax, rdx"])):
+        o += ["    " + c for c in code] + (["    and eax, 0x3ffffff"] if i < 4 else [])
+        o += [f"    mov [rsp + {at + 32 * i + 8 * j}], rax" for j in lanes]
+        if i:
+            o += ["    lea rax, [rax + rax * 4]"] + [f"    mov [rsp + {at + 128 + 32 * i + 8 * j}], rax" for j in lanes]
+    return nl.join(o)
+
+
+routine("poly1305_wide", "(state [h0, h1, h2, r0, r1], data, n): adds 4 + 8n whole blocks", f"""
+{PUSH}
+    mov rsi, rdx
+    mov r9, rsp
+    sub rsp, 928
+    and rsp, -32
+    mov [rsp + 864], r9
+    mov r10, [rcx + 24]
+    mov r11, [rcx + 32]
+    mov r12, r11
+    shr r12, 2
+    add r12, r11
+    mov r14, r10
+    mov r15, r11
+    xor ebp, ebp
+    xor r9d, r9d
+{poly_power(RN, [3])}
+{poly_scalar}
+{poly_power(RN, [1])}
+{poly_scalar}
+{poly_power(RN, [2])}
+{poly_scalar}
+{poly_power(RN, [0])}
+{poly_power(R4, range(4))}
+{(nl + poly_scalar).join([""] * 5)}
+{poly_power(R8, range(4))}
+    mov rdx, rsi
+    vpbroadcastq ymm15, [rip + 90f]
+{nl.join(poly_split(range(5), 0, 5))}
+    # The value so far goes to the lane of the first block.
+    mov r14, [rcx]
+    mov r15, [rcx + 8]
+    mov rbp, [rcx + 16]
+    mov rax, r14
+    and eax, 0x3ffffff
+    vmovq xmm5, rax
+    vpaddq ymm0, ymm0, ymm5
+    mov rax, r14
+    shr rax, 26
+    and eax, 0x3ffffff
+    vmovq xmm5, rax
+    vpaddq ymm1, ymm1, ymm5
+    mov rax, r14
+    shr rax, 52
+    mov r9, r15
+    shl r9, 12
+    or rax, r9
+    and eax, 0x3ffffff
+    vmovq xmm5, rax
+    vpaddq ymm2, ymm2, ymm5
+    mov rax, r15
+    shr rax, 14
+    and eax, 0x3ffffff
+    vmovq xmm5, rax
+    vpaddq ymm3, ymm3, ymm5
+    mov rax, r15
+    shr rax, 40
+    mov r9, rbp
+    shl r9, 24
+    or rax, r9
+    vmovq xmm5, rax
+    vpaddq ymm4, ymm4, ymm5
+    add rdx, 64
+    test r8, r8
+    jz 2f
+1:
+{nl.join(poly_mul(R8, False))}
+{nl.join(poly_split(range(5), 0, 14))}
+{nl.join(poly_mul(R4, True))}
+{nl.join(poly_carry())}
+{nl.join(poly_split(range(5), 64, 14))}
+{nl.join(f"    vpaddq ymm{i}, ymm{i}, ymm{5 + i}" for i in range(5))}
+    add rdx, 128
+    dec r8
+    jnz 1b
+2:
+{nl.join(poly_mul(RN, False))}
+{nl.join(poly_carry())}
+{nl.join(f"    vextracti128 xmm14, ymm{i}, 1{nl}    vpaddq xmm{i}, xmm{i}, xmm14{nl}    vpshufd xmm14, xmm{i}, 78{nl}    vpaddq xmm{i}, xmm{i}, xmm14" for i in range(5, 10))}
+    # Five limbs of up to 28 bits, as three words again.
+    vmovq r14, xmm5
+    vmovq rax, xmm6
+    mov rdx, rax
+    shl rax, 26
+    shr rdx, 38
+    add r14, rax
+    adc rdx, 0
+    mov r15, rdx
+    vmovq rax, xmm7
+    mov rdx, rax
+    shl rax, 52
+    shr rdx, 12
+    xor ebp, ebp
+    add r14, rax
+    adc r15, rdx
+    vmovq rax, xmm8
+    mov rdx, rax
+    shl rax, 14
+    shr rdx, 50
+    add r15, rax
+    adc rbp, rdx
+    vmovq rax, xmm9
+    mov rdx, rax
+    shl rax, 40
+    shr rdx, 24
+    add r15, rax
+    adc rbp, rdx
+    mov rax, rbp
+    shr rax, 2
+    lea rax, [rax + rax * 4]
+    and ebp, 3
+    add r14, rax
+    adc r15, 0
+    adc rbp, 0
+    mov [rcx], r14
+    mov [rcx + 8], r15
+    mov [rcx + 16], rbp
+    vpxor ymm0, ymm0, ymm0
+{nl.join(f"    vmovdqa [rsp + {32 * i}], ymm0" for i in range(27))}
+    vzeroall
+    mov rsp, [rsp + 864]
+{POP}
+    ret
+90: .quad 0x3ffffff
+91: .quad 0x1000000, 0x1000000, 0x1000000, 0x1000000
+""")
+
+
+# ---- ChaCha20 and Poly1305 at once: the cipher keeps the vector part of the processor busy, and
+# meanwhile the integer part hashes 32 blocks, with the 64-bit limbs of poly1305 and mulx.
+POLY_BLOCK = """    add r14, [rsi]
+    adc r15, [rsi + 8]
+    adc rbp, 1
+    mov rdx, r14
+    mulx rdi, rbx, r10
+    mulx r14, r13, r11
+    mov rdx, r15
+    mulx rax, r15, r12
+    add rbx, r15
+    adc rdi, rax
+    mulx rax, r15, r10
+    add r13, r15
+    adc r14, rax
+    mov rax, rbp
+    imul rax, r12
+    add r13, rax
+    adc r14, 0
+    imul rbp, r10
+    add r13, rdi
+    adc rbp, r14
+    mov rax, rbp
+    mov rdx, rbp
+    shr rax, 2
+    and rdx, -4
+    add rax, rdx
+    and ebp, 3
+    mov r14, rbx
+    mov r15, r13
+    add r14, rax
+    adc r15, 0
+    adc rbp, 0
+    add rsi, 16""".split(nl)
+
+
+def mixed(vector, blocks):
+    """The vector code with the hash of some blocks spread over it. Neither uses what the other does: vector instructions leave the flags alone."""
+    a, b = vector.split(nl), POLY_BLOCK * blocks
+    out, k = [], 0
+    for i, line in enumerate(a):
+        out.append(line)
+        while k < len(b) and k * len(a) < (i + 1) * len(b):
+            out.append(b[k])
+            k += 1
+    return nl.join(out + b[k:])
+
+
+rounds2 = nl.join(quarter(q) for q in ([(0, 4, 8, 12), (1, 5, 9, 13), (2, 6, 10, 14), (3, 7, 11, 15)], [(0, 5, 10, 15), (1, 6, 11, 12), (2, 7, 8, 13), (3, 4, 9, 14)]))
+move = lambda text: text.replace("[rdx + ", "[rcx + ")
+KEEP = OUT + 256  # below the old stack pointer: the state of the hash, the loop
+routine("chacha20_poly1305", "(args): args = [state of ChaCha20, src, dst, groups of 512 bytes, state of Poly1305 as in poly1305, address of as many groups to hash]; the caller advances the counter", f"""
+{PUSH}
+    mov rax, rsp
+    sub rsp, {SIZE + 32}
+    and rsp, -32
+    mov [rsp + {SIZE}], rax
+    mov rax, [rcx + 32]
+    mov [rsp + {KEEP}], rax
+    mov r14, [rax]
+    mov r15, [rax + 8]
+    mov rbp, [rax + 16]
+    mov r10, [rax + 24]
+    mov r11, [rax + 32]
+    mov r12, r11
+    shr r12, 2
+    add r12, r11
+    mov r8, [rcx + 16]
+    mov r9, [rcx + 24]
+    mov rsi, [rcx + 40]
+    mov rax, [rcx]
+    mov rcx, [rcx + 8]
+    vbroadcasti128 ymm0, [rip + 90f]
+    vmovdqa [rsp], ymm0
+    vbroadcasti128 ymm0, [rip + 91f]
+    vmovdqa [rsp + 32], ymm0
+{nl.join(f"    vpbroadcastd ymm0, [rax + {4 * i}]{nl}    vmovdqa [rsp + {ST + 32 * i}], ymm0" for i in range(16))}
+    vmovdqa ymm0, [rsp + {ST + 32 * 12}]
+    vpaddd ymm0, ymm0, [rip + 92f]
+    vmovdqa [rsp + {ST + 32 * 12}], ymm0
+1:  test r9, r9
+    jz 3f
+{nl.join(f"    vmovdqa ymm{i}, [rsp + {ST + 32 * i}]" for i in range(16))}
+    mov dword ptr [rsp + {KEEP + 8}], 10
+    .p2align 4
+2:
+{mixed(rounds2, 3)}
+    dec dword ptr [rsp + {KEEP + 8}]
+    jnz 2b
+    # Everything is hashed before the first byte is written: dst may be what is hashed.
+{mixed(nl.join([f"    vpaddd ymm{i}, ymm{i}, [rsp + {ST + 32 * i}]" for i in range(16)] + [f"    vmovdqa [rsp + {OUT + 32 * i}], ymm{8 + i}" for i in range(8)]), 2)}
+{move(transpose8(0))}
+{nl.join(f"    vmovdqa ymm{i}, [rsp + {OUT + 32 * i}]" for i in range(8))}
+{move(transpose8(1))}
+    vpbroadcastd ymm0, [rip + 93f]
+    vpaddd ymm0, ymm0, [rsp + {ST + 32 * 12}]
+    vmovdqa [rsp + {ST + 32 * 12}], ymm0
+    add rcx, 512
+    add r8, 512
+    dec r9
+    jmp 1b
+3:  mov rax, [rsp + {KEEP}]
+    mov [rax], r14
+    mov [rax + 8], r15
+    mov [rax + 16], rbp
+    vpxor ymm0, ymm0, ymm0
+{nl.join(f"    vmovdqa [rsp + {ST + 32 * i}], ymm0" for i in range(24))}
+    vzeroall
+    mov rsp, [rsp + {SIZE}]
+{POP}
+    ret
+90: .byte 2,3,0,1,6,7,4,5,10,11,8,9,14,15,12,13
+91: .byte 3,0,1,2,7,4,5,6,11,8,9,10,15,12,13,14
+92: .long 0,1,2,3,4,5,6,7
+93: .long 8
+""")
+
+
 # ---- modular arithmetic on numbers of k 64-bit limbs, for the signature checks. m points to
 # [-1/n mod 2^64, k, 1 when n is the prime of P-256 or 0, scratch of 2k + 2 words, 0, n...].
 # The results are below n when the operands are. No branch depends on the value of a number,
 # but for the last subtraction of the general product.
-PUSH = nl.join(f"    push {r}" for r in ("rbx", "rsi", "rdi", "rbp", "r12", "r13", "r14", "r15"))
-POP = nl.join(f"    pop {r}" for r in ("r15", "r14", "r13", "r12", "rbp", "rdi", "rsi", "rbx"))
 N = 40  # offset of n in m
 
 
@@ -1063,7 +1563,7 @@ def main():
     asm = [".intel_syntax noprefix", ".text"]
     for n, t in S.items():
         # Labels 90 and up are data; the assembler reads 0f and 1b as binary digits otherwise.
-        asm += [f".globl s_{n}", f".globl e_{n}", f"s_{n}:", t, f"e_{n}:", "nop"]
+        asm += [".p2align 4", f".globl s_{n}", f".globl e_{n}", f"s_{n}:", t, f"e_{n}:", "nop"]
     (ROOT / "target").mkdir(exist_ok=True)
     obj, why = None, "there is no clang here; name an assembler with --cc"
     for cc in assemblers(a.cc):

@@ -148,8 +148,7 @@ fn __tls_write(t TlsState, sock int, kind int, data []byte) bool {
 }
 
 // Waits for a whole record in t.enc. Returns its type, 0 when the connection ended,
-// -1 on failure, -2 when the time limit passed, -3 when what came is no record. The content is t.enc[t.epos + 5..] for
-// the length in the header.
+// -1 on failure, -2 when the time limit passed, -3 when what came is no record.
 fn __tls_next(t TlsState, sock int) int {
 	while true {
 		have := len(t.enc) - t.epos
@@ -184,43 +183,43 @@ fn __tls_next(t TlsState, sock int) int {
 	return -1
 }
 
-// Takes the record __tls_next found and decrypts it when keys are set. Sets kind[0] to
-// the content type. Fails when it does not authenticate.
-fn __tls_take(t TlsState, kind []int) ![]byte {
+// Takes the record __tls_next found and decrypts it in place when keys are set. Returns the
+// length of its content, which begins 5 bytes after kind[1] in t.enc, and sets kind[0] to the
+// content type. Fails when it does not authenticate.
+fn __tls_unseal(t TlsState, kind []int) !int {
 	at := t.epos
 	n := t.enc[at + 3] * 256 + t.enc[at + 4]
 	outer := t.enc[at]
-	body := t.enc[at + 5..at + 5 + n]
-	aad := t.enc[at..at + 5]
 	t.epos = at + 5 + n
 	kind[0] = outer
+	kind[1] = at
 	if outer == 20 {
 		// change_cipher_spec, one byte 1, means nothing and may come until the server's Finished.
-		if t.done || n != 1 || body[0] != 1 { __tls_bad(t, 10, "unexpected record")? }
-		return body
+		if t.done || n != 1 || t.enc[at + 5] != 1 { __tls_bad(t, 10, "unexpected record")? }
+		return n
 	}
 	if (len(t.rkey) == 0) == (outer == 23) { __tls_bad(t, 10, "unexpected record")? }
-	if len(t.rkey) == 0 { return body }
+	if len(t.rkey) == 0 { return n }
 	nonce := __tls_nonce(t.riv, t.rseq)
 	t.rseq += 1
-	var plain []byte = []
 	t.alert = 20
-	if g := t.rg {
-		plain = __gcm_open(g, nonce, aad, body)?
-	} else {
-		plain = chacha20_poly1305_open(t.rkey, nonce, aad, body)?
-	}
+	if n < 16 { fail "message too short" }
+	end := n - 16
+	if !__tls_aead_open(t.rg, t.rkey, nonce, __buf(__addr(t.enc)) + at, end) { fail "message authentication failed" }
+	if end > 16385 { __tls_bad(t, 22, "record too long")? }
 	// The real type is the last byte that is not zero padding.
-	end := len(plain)
-	while end > 0 && plain[end - 1] == 0 { end -= 1 }
+	while end > 0 && t.enc[at + 4 + end] == 0 { end -= 1 }
 	if end == 0 { __tls_bad(t, 10, "empty record")? }
-	if len(plain) > 16385 { __tls_bad(t, 22, "record too long")? }
-	kind[0] = plain[end - 1]
+	kind[0] = t.enc[at + 4 + end]
 	if kind[0] < 21 || kind[0] > 23 { __tls_bad(t, 10, "unexpected record")? }
 	t.alert = 0
-	__fill(__buf(__addr(plain)) + end - 1, len(plain) - end + 1, 0)
-	__st(__addr(plain), end - 1)
-	return plain
+	return end - 1
+}
+
+// The same with the content as a list.
+fn __tls_take(t TlsState, kind []int) ![]byte {
+	n := __tls_unseal(t, kind)?
+	return t.enc[kind[1] + 5..kind[1] + 5 + n]
 }
 
 // Longest handshake message taken: chains of certificates are a few thousand bytes.
@@ -228,7 +227,7 @@ const __TLS_MESSAGE = 131072
 
 // The next complete handshake message (header included), reading records as needed.
 fn __tls_message(t TlsState, sock int) ![]byte {
-	kind := make([]int, 1)
+	kind := make([]int, 2)
 	while true {
 		if len(t.hs) >= 4 {
 			n := (t.hs[1] << 16) | (t.hs[2] << 8) | t.hs[3]
@@ -543,22 +542,23 @@ fn __tls_recv(t TlsState, sock int, out []byte) int {
 }
 
 fn __tls_data(t TlsState, sock int, out []byte) int {
-	kind := make([]int, 1)
+	kind := make([]int, 2)
 	while true {
 		t.alert = 0
 		r := __tls_next(t, sock)
 		if r == -2 { return r }
 		if r <= 0 { return -1 }
-		data := __tls_take(t, kind) catch e { return -1 }
+		n := __tls_unseal(t, kind) catch e { return -1 }
 		k := kind[0]
 		t.alert = 10
 		// Nothing comes between the pieces of a handshake message.
 		if k != 22 && len(t.hs) > 0 { return -1 }
 		if k == 23 {
-			if len(data) == 0 { continue }
-			__pushs(out, __as_str(data))
-			return len(data)
+			if n == 0 { continue }
+			__ts_add(out, __buf(__addr(t.enc)) + kind[1] + 5, n)
+			return n
 		}
+		data := t.enc[kind[1] + 5..kind[1] + 5 + n]
 		if k == 21 {
 			// close_notify ends the stream, user_canceled comes before it; any other is a failure.
 			if len(data) == 2 && data[1] == 90 { continue }

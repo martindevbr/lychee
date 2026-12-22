@@ -81,7 +81,7 @@ def main(name):
         regs = (ctypes.c_uint64 * 13)(at[name], *args, *[0] * (12 - len(args)))
         call(ctypes.addressof(regs))
 
-    rooms = [Room(1 << 20) for _ in range(6)]
+    rooms = [Room(1 << 20) for _ in range(7)]
     cases = 0
     for end in (True, False):
         def buf(i, size, fill=b"\x01"):
@@ -95,6 +95,13 @@ def main(name):
             if name == "aes_ctr":
                 for rounds in (10, 14):
                     run(words(0, [buf(1, 16 * rounds + 16), rounds, buf(2, 16), buf(3, 16 * n), buf(4, 16 * n), n]))
+            elif name == "gcm_key":
+                for rounds, size in ((10, 16), (14, 32)):
+                    run(buf(0, size), rounds, buf(1, 304), buf(2, 512))
+            elif name == "gcm_wide":
+                for rounds in (10, 14):
+                    for seal in (0, 1):
+                        run(words(0, [buf(1, 16 * rounds + 16), rounds, buf(2, 16), buf(3, 256 * n), buf(4, 256 * n), n, buf(5, 16), buf(6, 512), seal]))
             elif name == "ghash":
                 run(buf(0, 16), buf(1, 64), buf(2, 16 * n), n)
             elif name == "sha256":
@@ -105,6 +112,10 @@ def main(name):
                 run(buf(0, 64), buf(1, 512 * n), buf(2, 512 * n), n)
             elif name == "poly1305":
                 run(buf(0, 40), buf(1, 16 * n), n, n & 1)
+            elif name == "poly1305_wide":
+                run(buf(0, 40), buf(1, 64 + 128 * (n - 1)), n - 1)
+            elif name == "chacha20_poly1305":
+                run(words(0, [buf(1, 64), buf(2, 512 * n), buf(3, 512 * n), n, buf(4, 40), buf(5, 512 * n)]))
             elif name == "x25519":
                 run(buf(0, 32), buf(1, 32), buf(2, 32))
             elif name in ("mont_mul", "mod_add", "mod_sub"):
@@ -128,7 +139,7 @@ def main(name):
     print("%-9s %d cases" % (name, cases))
 
 
-NEEDS = {"aes_ctr": "aes", "ghash": "pclmulqdq", "sha256": "sha_ni", "chacha20": "avx2", "gemm": "fma", "dot": "fma", "axpy": "fma", "rot": "fma"}
+NEEDS = {"aes_ctr": "aes", "gcm_key": "pclmulqdq", "gcm_wide": "vaes", "poly1305_wide": "avx2", "chacha20_poly1305": "avx2", "ghash": "pclmulqdq", "sha256": "sha_ni", "chacha20": "avx2", "gemm": "fma", "dot": "fma", "axpy": "fma", "rot": "fma"}
 
 
 def able(name):
@@ -138,7 +149,7 @@ def able(name):
     return NEEDS[name] in flags
 
 
-NAMES = ["aes_ctr", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "mont_mul", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot"]
+NAMES = ["aes_ctr", "gcm_key", "gcm_wide", "poly1305_wide", "chacha20_poly1305", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "mont_mul", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot"]
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:

@@ -23,6 +23,25 @@ fn __mk(n int, es int, where str, tid int) int {
 	return p
 }
 
+// A list of n bytes that hold anything: the caller writes all of them before anybody else sees
+// the list. Clearing a long one costs as much as filling it, and pushes other data out of the
+// caches. Its capacity is its length, so that the first append moves it.
+fn __mk_unset(n int) []byte {
+	c := __class(32 + n)
+	b := 0
+	// Where the machine code of the ciphers is, the heap is the one of prelude.lych.
+	if n >= 1024 && __free_lists != 0 && __cpu() & 8 != 0 { b = __ld(__free_lists + c * 8) }
+	if b == 0 { return make([]byte, n) }
+	__st(__free_lists + c * 8, __ld(b))
+	__st(b, 1 | (c << 56))
+	__live = __live + 1
+	__st(b + 8, n)
+	__st(b + 16, n)
+	__st(b + 24, b + 32)
+	__fill(b + 32 + n, 8, 0)
+	return __take_bytes(b + 8)
+}
+
 fn __itoa(n int) str {
 	// The digits come out of -|n|, which exists for every int.
 	v := n
