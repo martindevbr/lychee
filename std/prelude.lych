@@ -262,6 +262,10 @@ fn __free(p int) {
 		return
 	}
 	t := __tid(p)
+	if t >= 4 {
+		__free_parts(p, t)
+		return
+	}
 	if t < 2 {
 		buf := __ld(p + 16)
 		if t == 1 {
@@ -279,29 +283,86 @@ fn __free(p int) {
 		__release(keys)
 		__release(vals)
 		__release(__ld(p + 24))
-	} else if t == 3 {
+	} else {
 		__chan_drop(__ld(p))
-	} else if t >= 4 {
-		// The masks of the counted fields (see compiler/x64.lych): [n][n words of 64 fields].
-		d := __types + __ld(__types + t * 8) * 8
-		i := 0
-		if __ld(d) == 3 {
-			d = __types + __ld(d + 8 + __ld(p) * 8) * 8
-			i = 1
-		} else {
-			d = d + 8
-		}
-		for w in 0..__ld(d) {
-			mask := __ld(d + 8 + w * 8)
-			k := i + w * 64
-			while mask != 0 {
-				if mask & 1 == 1 { __dec(__ld(p + k * 8)) }
-				mask = (mask >> 1) & 9223372036854775807
-				k += 1
-			}
-		}
 	}
 	__release(p)
+}
+
+// A struct, an enum value or a function value whose last reference is gone: type ids from 4 on.
+// Such parts of it as nobody else holds are freed by further turns of the same loop, not by
+// calls inside calls, so a chain or a tree of any depth needs no more of the stack than one
+// object. The first of them goes on at once. The others wait in the object they were in, which
+// is not released yet: its first word is how many there are, the next ones are their addresses,
+// and in place of its count and type stands the address of the object that waited before it.
+fn __free_parts(p int, t int) {
+	waiting := 0
+	while true {
+		c := __ldb(p - 1)
+		next := 0
+		if c == 0 {
+			// Static: see __free.
+			__st(p - 8, 1073741824)
+		} else {
+			// The masks of the counted fields (see compiler/x64.lych): [n][n words of 64 fields].
+			d := __types + __ld(__types + t * 8) * 8
+			f := p
+			if __ld(d) == 3 {
+				d = __types + __ld(d + 8 + __ld(p) * 8) * 8
+				f = p + 8
+			} else {
+				d = d + 8
+			}
+			more := 0
+			words := __ld(d)
+			while words > 0 {
+				d = d + 8
+				mask := __ld(d)
+				g := f
+				while mask != 0 {
+					if mask & 1 == 1 {
+						q := __ld(g)
+						if q != 0 {
+							if __tid(q) < 4 || __ld(q - 8) & 4294967295 != 1 {
+								__dec(q)
+							} else if next == 0 {
+								next = q
+							} else {
+								more += 1
+								__st(p + more * 8, q)
+							}
+						}
+					}
+					mask = (mask >> 1) & 9223372036854775807
+					g += 8
+				}
+				f = f + 512
+				words -= 1
+			}
+			if more == 0 {
+				__release(p)
+			} else {
+				__st(p, more)
+				__st(p - 8, waiting | (c << 56))
+				waiting = p
+			}
+		}
+		p = next
+		if p == 0 {
+			if waiting == 0 { return }
+			n := __ld(waiting)
+			p = __ld(waiting + n * 8)
+			if n > 1 {
+				__st(waiting, n - 1)
+			} else {
+				done := waiting
+				waiting = __ld(done - 8) & 72057594037927935
+				__st(done - 8, __ldb(done - 1) << 56)
+				__release(done)
+			}
+		}
+		t = __tid(p)
+	}
 }
 
 fn flush() {
