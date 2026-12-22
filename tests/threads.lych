@@ -449,3 +449,70 @@ test "spawn with several values" {
 	wait(spawn(f, 5, n))
 	assert recv(n)? == 5
 }
+
+struct Crowd {
+	in chan int
+	out chan int
+	other chan int
+	seed int
+	n int
+}
+
+// Takes numbers in one of four ways until the channel is closed, and passes on their sum.
+fn crowd_take(c Crowd) {
+	sum := 0
+	k := c.seed
+	while true {
+		k = (k * 7 + 3) % 1009
+		way := c.seed % 4
+		if way == 3 { way = k % 3 }
+		x := 0
+		if way == 0 {
+			x = recv(c.in) catch e { break }
+		} else if way == 1 {
+			x = recv(c.in, k % 3) catch e {
+				if e == "timeout" { continue }
+				break
+			}
+		} else {
+			if select(c.in, c.other, 1 + k % 2) != 0 { continue }
+			x = recv(c.in, 0) catch e {
+				if e == "timeout" { continue }
+				break
+			}
+		}
+		sum += x
+		if k % 97 == 0 { sleep(1) }
+	}
+	send(c.out, sum)
+}
+
+fn crowd_give(c Crowd) {
+	for i in 0..c.n {
+		send(c.in, 1)
+		if (i + c.seed) % 211 == 0 { sleep(1) }
+	}
+	send(c.other, 1)
+}
+
+test "many threads on one channel, waiting in every way, lose nothing and nobody sleeps on" {
+	for room in [0, 1, 2, 7] {
+		for takers in [1, 3, 9] {
+			c := Crowd{in: make(chan int, room), out: make(chan int), other: make(chan int), n: 300}
+			quiet := make(chan int)
+			for i in 0..takers {
+				c.seed = i + room
+				spawn(crowd_take, Crowd{in: c.in, out: c.out, other: quiet, seed: c.seed, n: 0})
+			}
+			for i in 0..4 {
+				c.seed = i
+				spawn(crowd_give, c)
+			}
+			for i in 0..4 { recv(c.other, 20000)? }
+			close(c.in)
+			total := 0
+			for i in 0..takers { total += recv(c.out, 20000)? }
+			assert total == 1200
+		}
+	}
+}
