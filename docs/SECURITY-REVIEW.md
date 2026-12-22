@@ -9,7 +9,7 @@ Every check below is a program in this repository that anyone can run again. The
 | Raw memory in the standard library | `LYCHEE_INTERP=check` on every file of `tests/` | all suites, on Linux |
 | The checking mode itself | `tests/tools/memory_check.py` | 19 planted bugs, all caught |
 | Machine code routines | `tests/tools/stub_bounds.py` | 14 routines, each buffer against a closed page |
-| Parsers | `tests/tools/fuzz_parsers.py`, `tests/tools/fuzz_tls.py` | 18 parsers, 1,000 to 32,000 damaged inputs each |
+| Parsers | `tests/tools/fuzz_parsers.py`, `tests/tools/fuzz_tls.py` | 18 parsers, 300 to 32,000 damaged inputs each, and 400 damaged handshakes |
 | Certificates and TLS 1.3 client | `tests/tools/tls_rules.py` | 164 cases, one rule each |
 | Constant time | `tests/tools/constant_time.py` | 12 uses of secrets, 7 planted leaks |
 | Arithmetic of the cryptography | `tests/tools/diff_crypto.py`, `diff_stubs.py` | against Python and the `cryptography` package |

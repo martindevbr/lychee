@@ -22,6 +22,25 @@ fn scrambled(i int) str {
 	return "k${pad_left(str((i * 7919) % 1000003), 7)}"
 }
 
+// The program again, as the test of damaged files starts it: first, so that no other test runs.
+test "child process" {
+	a := args()
+	if len(a) == 2 && a[0] == "use" {
+		db := db_open(a[1]) catch e {
+			println("refused")
+			exit(0)
+		}
+		for k in ["a", "b", "long", "zz"] { print(len(db_get(db, k) or ""), "") }
+		print(len(db_scan(db, "", "", 0)), "")
+		db_put(db, "c", repeat("n", 500))?
+		db_put(db, "long", "short")?
+		db_delete(db, "b")?
+		db_close(db)
+		println("done")
+		exit(0)
+	}
+}
+
 test "put, get, overwrite and delete" {
 	path := tmp_db("basic")
 	db := db_open(path)?
@@ -722,24 +741,6 @@ test "rows as structs" {
 }
 
 // ---- damaged files ----
-
-test "child process" {
-	a := args()
-	if len(a) == 2 && a[0] == "use" {
-		db := db_open(a[1]) catch e {
-			println("refused")
-			exit(0)
-		}
-		for k in ["a", "b", "long", "zz"] { print(len(db_get(db, k) or ""), "") }
-		print(len(db_scan(db, "", "", 0)), "")
-		db_put(db, "c", repeat("n", 500))?
-		db_put(db, "long", "short")?
-		db_delete(db, "b")?
-		db_close(db)
-		println("done")
-		exit(0)
-	}
-}
 
 fn poke(b []byte, at int, values []int) {
 	for i, v in values { b[at + i] = byte(v) }
