@@ -78,6 +78,15 @@ def main():
         two = 'fn two(n int) int {\n\tif n > 5 {\n\t\treturn 9\n\t}\n\treturn 2\n}\ntest "a" { assert two(1) == 2 }\ntest "b" { assert two(1) == 3 }\n'
         s, bad = c.tool("test", source=two, only="A", coverage=True)
         assert not bad and "tests: 1 passed, 0 failed" in s and "two 3" in s, s
+        # A directory is a package, in every tool that takes a file.
+        os.mkdir(os.path.join(d, "stock"))
+        for n, text in [("a.lych", "// Doubles.\nfn twice(n int) int { return n * 2 }\n"), ("b.lych", "fn four() int { return twice(2) }\n"), ("a_test.lych", 'test "four" { assert four() == 4 }\n')]:
+            with open(os.path.join(d, "stock", n), "w", encoding="utf-8") as f:
+                f.write(text)
+        s, bad = c.tool("test", file="stock", only="four", coverage=True)
+        assert not bad and "every line ran" in s, s
+        s, bad = c.tool("summary", module="stock", names="twice")
+        assert not bad and "// Doubles." in s and "four" not in s, s
         s, bad = c.tool("test", source=two, only="zz")
         assert bad and 'no test has "zz"' in s and '"a", "b"' in s, s
 
