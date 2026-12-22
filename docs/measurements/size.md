@@ -40,14 +40,14 @@ Bytes, 0.17 and now:
 
 | Program | Linux, 0.17 | now | Windows, 0.17 | now |
 |---|---|---|---|---|
-| `examples/hello.lych` | 23,136 | 17,056 | 25,088 | 18,432 |
-| `examples/primes.lych` | 22,832 | 16,871 | 24,576 | 17,920 |
-| `examples/shapes.lych` | 37,976 | 28,692 | 41,472 | 30,720 |
-| `examples/site.lych` | 64,968 | 49,255 | 70,144 | 52,736 |
-| `examples/api.lych` | 101,080 | 72,847 | 107,520 | 77,312 |
-| `examples/notes.lych` | 248,376 | 160,310 | 251,392 | 161,280 |
-| `examples/server.lych` | 241,024 | 116,417 | 193,536 | 117,760 |
-| `examples/board` | 696,328 | 483,211 | 674,816 | 478,208 |
+| `examples/hello.lych` | 23,136 | 18,454 | 25,088 | 19,968 |
+| `examples/primes.lych` | 22,832 | 18,192 | 24,576 | 19,968 |
+| `examples/shapes.lych` | 37,976 | 30,861 | 41,472 | 33,280 |
+| `examples/site.lych` | 64,968 | 52,241 | 70,144 | 55,808 |
+| `examples/api.lych` | 101,080 | 77,112 | 107,520 | 81,920 |
+| `examples/notes.lych` | 248,376 | 163,656 | 251,392 | 165,376 |
+| `examples/server.lych` | 241,024 | 124,007 | 193,536 | 125,952 |
+| `examples/board` | 696,328 | 497,636 | 674,816 | 494,080 |
 
 Where it went, in `notes`: the table for stack traces has a fifth of its former size (46 KB less), a check no longer carries its place as a text (18 KB), and the description of types has only those that are printed or compared (4 KB). Then 16 KB of joins, groups and other options that no query here names. A server without https also loses 22 KB of encryption, to which only a clean-up for connections of the client led, now that the compiler sees that there never is one. The jump from 342 bytes to 17 KB is what a program needs that can stop with an error: the heap, the texts and the trace.
 
