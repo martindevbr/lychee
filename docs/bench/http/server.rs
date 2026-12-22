@@ -88,7 +88,7 @@ fn main() {
     let a: Vec<String> = std::env::args().collect();
     let port = a.get(1).cloned().unwrap_or("8080".into());
     let n: usize = a.get(2).and_then(|x| x.parse().ok()).unwrap_or(128);
-    let listener = TcpListener::bind(format!("0.0.0.0:{}", port)).expect("bind");
+    let listener = TcpListener::bind(format!("127.0.0.1:{}", port)).expect("bind");
     let threads: Vec<_> = (0..n)
         .map(|_| {
             let l = listener.try_clone().expect("clone");

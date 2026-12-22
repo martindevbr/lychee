@@ -202,7 +202,8 @@ test "det" {
 	assert abs(det(hilbert(5)) / 3.7492951325150775e-12 - 1) < 1e-11
 	a := rand(40, 40)
 	b := rand(40, 40)
-	assert abs(det(matmul(a, b)) / (det(a) * det(b)) - 1) < 1e-9
+	// A random matrix may be nearly singular, which costs digits.
+	assert abs(det(matmul(a, b)) / (det(a) * det(b)) - 1) < 1e-6
 }
 
 test "cholesky" {

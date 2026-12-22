@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- AES-GCM is about three times as fast on processors with VAES, and ChaCha20-Poly1305 up to 1.8 times with AVX2 and BMI2; https uses both. The https client on Linux decrypts in place. The http client keeps its receive buffer between requests.
+
 ## 0.16.0
 
 More of what a website needs, and a repair: WebAssembly programs of 0.15.0 and before could count wrong, so build them again.
