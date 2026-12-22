@@ -181,7 +181,7 @@ fn ck_unknown(c PxCk, pos int, code str, what str, name str, fix str) {
 	for p in c.m.programs {
 		if any(p.unit.items, it => contains(px_defined(it.k), name)) { fix = "'${name}' is in ${px_base(p.file)}, which defines `main` and so is a program, no part of the package; move one of them" }
 	}
-	if has(c.m.homes, name) { fix = ck_hidden_fix(c, name) }
+	if has(c.m.homes, name) && ck_user_scope(c, c.file) && !has(c.m.fscopes[c.file].names, name) { fix = ck_hidden_fix(c, name) }
 	ck_error(c, pos, code, "unknown ${what} '${name}'", fix)
 }
 
