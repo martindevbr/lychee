@@ -147,7 +147,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | xt_legal | 360 | From the instructions that RISC-V and Xtensa share to those that Xtensa has: carries, constants, comparisons, addresses |
 | xt_sim | 350 | A simulator of the ESP32-S3 for tests without a board: one processor (the instructions of xt_decode.lych), its memories, and the devices of rv_sim.lych |
 | xt_stubs | 250 | Machine code for the ESP32-S3 that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
-| xt_tests | 340 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |
+| xt_tests | 370 | Tests of the Xtensa back end for the ESP32-S3, and of its simulator |
 
 | `std/` | Lines | What it is |
 |---|---|---|
