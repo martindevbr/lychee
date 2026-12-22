@@ -33,10 +33,36 @@ fn __db_spill_page(db Db, p int, image int) bool {
 	return true
 }
 
-// Between two operations of a transaction: when it has changed many pages, they go to the log
-// and their decoded forms are dropped.
-fn __db_ease(db Db) {
-	if len(db.dirty) > db.room {
+// A transaction that has written pages to the log does not go on changing them one key at a
+// time: in random order nearly every key would read a page and write it again. Its changes wait
+// in a map, where __db_find sees them. When they take as much memory as the pages may, before a
+// scan and at the commit, they go into the tree in the order of their keys, which reads and
+// writes each page once.
+fn __db_later(db Db, k str, v str) {
+	db.over[k] = v
+	db.over_size += len(k) + len(v) + 100
+	if db.over_size > db.room * 4096 { __db_apply(db) }
+}
+
+fn __db_apply(db Db) {
+	if len(db.over) == 0 { return }
+	over := db.over
+	db.over = make(map[str]str)
+	db.over_size = 0
+	ks := keys(over)
+	sort_strs(ks)
+	for k in ks {
+		v := over[k]
+		if v == "" { __db_cut(db, k) } else { __db_put_now(db, k, v[1..]) }
+		// In this order a page that is done does not come back.
+		__db_ease(db, db.room / 8)
+	}
+}
+
+// Between two operations of a transaction: when it has changed more than `most` pages, they go
+// to the log and their decoded forms are dropped.
+fn __db_ease(db Db, most int) {
+	if len(db.dirty) > most {
 		if __db_spill(db) { __db_trim(db) }
 	} else if db.loaded > len(db.dirty) + 2 * __DB_NODES {
 		__db_trim(db)
@@ -92,6 +118,7 @@ fn __db_unspill(db Db) {
 	}
 	db.slots = make([]int, 0)
 	db.sums = make([]int, 0)
+	__db_frames_shrink(db)
 }
 
 // The commit of a transaction that has pages in the log already.
@@ -145,6 +172,7 @@ fn __db_commit_spilled(db Db) ! {
 	}
 	db.slots = make([]int, 0)
 	db.sums = make([]int, 0)
+	__db_frames_shrink(db)
 	db.snap = [db.root, db.npages, db.free, db.nfree]
 	__db_trim(db)
 }

@@ -156,15 +156,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_sign | 410 | Part of std/crypto: ECDSA signatures and keys, and ECDH, in constant time |
 | crypto_x25519 | 150 | Part of std/crypto: X25519 |
 | csv | 110 | CSV text as rows of fields, following RFC 4180 |
-| db | 340 | Embedded database in one file, with a write-ahead log |
+| db | 350 | Embedded database in one file, with a write-ahead log |
 | db_compact | 160 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
 | db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
 | db_log | 300 | Part of std/db: transactions, the write-ahead log and recovery |
-| db_pages | 510 | Part of std/db: bytes, the frame cache, pages and overflow values |
+| db_pages | 530 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_rows | 200 | Part of std/db: rows to bytes and back |
-| db_spill | 150 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
+| db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
 | db_tables | 550 | Part of std/db: tables, indexes and queries |
-| db_tree | 360 | Part of std/db: the tree of keys: find, set, split, unset, walk |
+| db_tree | 380 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
 | encoding | 150 | Hex and base64 text encodings of bytes |
 | fs | 120 | File access |
@@ -197,14 +197,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_text | 80 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_linux | 340 | Operating system layer for Linux x86-64 |
-| os_linux_files | 280 | Operating system layer for Linux: files |
+| os_linux_files | 310 | Operating system layer for Linux: files |
 | os_linux_net | 510 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_run | 310 | Operating system layer for Linux: running other programs |
 | os_wasm | 410 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 400 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 380 | Operating system layer for Windows |
-| os_windows_files | 270 | Operating system layer for Windows: files |
+| os_windows_files | 280 | Operating system layer for Windows: files |
 | os_windows_net | 350 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_run | 430 | Operating system layer for Windows: running other programs |
 | prelude | 370 | Lychee runtime and core library |

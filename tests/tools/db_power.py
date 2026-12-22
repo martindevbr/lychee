@@ -177,6 +177,9 @@ def build(tmp):
     for name, n in (("LOG_LIMIT", 90000), ("DIRTY", 3), ("PENDING", 3)):
         s, k = re.subn(r"const __DB_%s = \d+" % name, "const __DB_%s = %d" % (name, n), s)
         assert k == 1, name
+    # The memory of this machine does not count.
+    assert "__os_memory() / 98304" in s
+    s = s.replace("__os_memory() / 98304", "0")
     # Test functions of the traced system layer, under names a program may use.
     s += '\nfn db_mark(n int) { __os_mark(n) }\nfn db_leave(db Db) { __os_leave(db.fd, db.wal) }\n'
     open(p, "w", encoding="utf-8", newline="\n").write(s)

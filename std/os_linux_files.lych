@@ -279,3 +279,36 @@ fn __os_sync_dir(path str) {
 	__os_sync(fd)
 	__os_close(fd)
 }
+
+// The memory of the machine in bytes, or the part of it that the container may use; 0 when the
+// system does not say.
+fn __os_memory() int {
+	most := __first_number("/proc/meminfo") * 1024
+	for path in ["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory/memory.limit_in_bytes"] {
+		n := __first_number(path)
+		if n > 0 && (most == 0 || n < most) { most = n }
+	}
+	return most
+}
+
+// The first number in a file, 0 when it has none at its start or cannot be read.
+fn __first_number(path str) int {
+	// O_RDONLY | O_CLOEXEC
+	fd := __ok(__syscall(2, __buf(__addr(path)), 524288, 0, 0, 0, 0))
+	if fd < 0 { return 0 }
+	b := __scratch()
+	n := __syscall(0, fd, b, 64, 0, 0, 0)
+	__syscall(3, fd, 0, 0, 0, 0, 0)
+	v := 0
+	seen := false
+	for i in 0..max(n, 0) {
+		c := __ldb(b + i)
+		if c >= '0' && c <= '9' && v < 100000000000000000 {
+			v = v * 10 + c - '0'
+			seen = true
+		} else if seen {
+			break
+		}
+	}
+	return v
+}

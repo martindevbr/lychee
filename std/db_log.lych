@@ -6,13 +6,16 @@ fn __db_begin(db Db) {
 		__db_trim(db)
 		db.snap = [db.root, db.npages, db.free, db.nfree]
 	} else {
-		__db_ease(db)
+		__db_ease(db, db.room)
 	}
 	db.depth += 1
 }
 
 fn __db_end(db Db) ! {
-	if db.depth == 1 { __db_flush(db) }
+	if db.depth == 1 {
+		__db_flush(db)
+		__db_apply(db)
+	}
 	db.depth -= 1
 	if db.depth == 0 { __db_commit(db)? }
 }

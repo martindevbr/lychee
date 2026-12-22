@@ -348,12 +348,15 @@ fn __db_numeric_prefix(p str) bool {
 // how many rows are enough (0: all), used when they come in the order asked for, or when
 // they are only counted. Returns true when the rows came in the order of the query.
 fn __db_select_scan(db Db, q Query, scan DbScan, want int) bool {
+	indexes := __db_indexes(db, q.table)
+	if q.where != "" && contains(indexes, q.where) { __db_flush(db) }
+	__db_apply(db)
 	t := q.table
 	order := q.order
 	if order == "" { order = "id" }
 	in_order := false
 	pre := "r${t}\x00"
-	if q.where == "id" || q.where == "" || !contains(__db_indexes(db, t), q.where) || (q.prefix != none && __db_numeric_prefix(q.prefix or "")) {
+	if q.where == "id" || q.where == "" || !contains(indexes, q.where) || (q.prefix != none && __db_numeric_prefix(q.prefix or "")) {
 		// A scan of the rows in id order, which stops at the limit when the rows are
 		// wanted in id order.
 		lo := pre
@@ -375,7 +378,6 @@ fn __db_select_scan(db Db, q Query, scan DbScan, want int) bool {
 		if in_order || scan.count_only { scan.want = want }
 		if __strcmp(lo, hi) < 0 { __db_walk_rows(db, db.root, lo, hi, in_order && q.desc, scan, 0) }
 	} else {
-		if len(db.pend) > 0 { __db_flush(db) }
 		ip := "i${t}\x00${q.where}\x00"
 		lo := ip
 		hi := __db_after(ip)

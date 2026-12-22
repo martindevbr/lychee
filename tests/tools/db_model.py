@@ -242,6 +242,9 @@ def small_std(tmp):
     for name, n in LIMITS.items():
         s, k = re.subn(r"const %s = \d+" % name, "const %s = %d" % (name, n), s)
         assert k == 1, name
+    # The memory of this machine does not count.
+    assert "__os_memory() / 98304" in s
+    s = s.replace("__os_memory() / 98304", "0")
     open(p, "w", encoding="utf-8", newline="\n").write(s + VERIFY)
     return std
 

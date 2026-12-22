@@ -10,8 +10,18 @@ fn __db_value(db Db, n DbNode, i int) str {
 // 2^32 pages, never comes near it: a deeper walk goes round in circles.
 const __DB_DEPTH = 32
 
-// The value stored for key k. Pages that are not decoded are searched where they lie.
+// The value stored for key k, also when it waits to be written.
 fn __db_find(db Db, k str) ?str {
+	if len(db.over) > 0 {
+		v := db.over[k] or "none"
+		if v == "" { return none }
+		if v[0] == 1 { return v[1..] }
+	}
+	return __db_look(db, k)
+}
+
+// The value of key k in the tree. Pages that are not decoded are searched where they lie.
+fn __db_look(db Db, k str) ?str {
 	kb := __buf(__addr(k))
 	kl := len(k)
 	p := db.root
@@ -69,6 +79,10 @@ fn __db_find(db Db, k str) ?str {
 
 // Stores k = v. The caller has begun a transaction.
 fn __db_set(db Db, k str, v str) {
+	if len(db.sums) == 0 { __db_put_now(db, k, v) } else { __db_later(db, k, "\x01${v}") }
+}
+
+fn __db_put_now(db Db, k str, v str) {
 	if near := db.near {
 		// The next key is often in the same leaf. A leaf that would grow past its size needs the
 		// way down to it, below.
@@ -201,6 +215,13 @@ fn __db_split(db Db, path []DbNode, idxs []int, n DbNode, at_end bool) {
 
 // Removes key k. Returns false when it is not there. The caller has begun a transaction.
 fn __db_unset(db Db, k str) bool {
+	if len(db.sums) == 0 { return __db_cut(db, k) }
+	if __db_find(db, k) == none { return false }
+	__db_later(db, k, "")
+	return true
+}
+
+fn __db_cut(db Db, k str) bool {
 	path := make([]DbNode, 0)
 	idxs := make([]int, 0)
 	n := __db_node(db, db.root)
@@ -354,6 +375,7 @@ fn __db_walk(db Db, p int, lo str, hi str, rev bool, limit int, out []DbItem, de
 
 fn __db_range(db Db, lo str, hi str, rev bool, limit int) []DbItem {
 	out := make([]DbItem, 0)
+	__db_apply(db)
 	__db_walk(db, db.root, lo, hi, rev, limit, out, 0)
 	return out
 }

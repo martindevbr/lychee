@@ -167,7 +167,10 @@ fn __db_frame(db Db, p int) int {
 	}
 	if p <= 0 || p >= db.npages { __db_die(db, "page ${p} out of range") }
 	f := len(db.fpage)
-	if f < __DB_FRAMES {
+	most := __DB_FRAMES
+	// A transaction that has pages in the log has few decoded: their memory is for images.
+	if len(db.sums) > 0 { most = max(most, db.room / 2) }
+	if f < most {
 		if f % 63 == 0 { append(db.fblocks, make([]byte, 63 * 4096)) }
 		append(db.fpage, 0)
 		append(db.fref, 0)
@@ -195,6 +198,16 @@ fn __db_frame(db Db, p int) int {
 	db.fpage[f] = p
 	db.fref[f] = 1
 	return a
+}
+
+// Back to the usual size after such a transaction.
+fn __db_frames_shrink(db Db) {
+	if len(db.fpage) <= __DB_FRAMES { return }
+	db.fblocks = make([][]byte, 0)
+	db.fpage = make([]int, 0)
+	db.fslot = make([]int, 0)
+	db.fref = make([]int, 0)
+	db.hand = 0
 }
 
 // After a commit: the new image of a page goes into its frame, if it has one.
