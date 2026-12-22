@@ -1,4 +1,4 @@
-// WebSockets (RFC 6455): the server side on top of http_serve, and a small client for ws://.
+// WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss://.
 // import "std/ws"
 //
 //	fn chat(ws Ws, name str) ! {
@@ -42,7 +42,8 @@ struct Ws {
 // of http_serve, +136 first output, +144 and +152 used while parked in std/http, +160 thread
 // record, +168 rooms joined, +176 owner thread, +184 reader, +192 1 for a client, +200 close
 // code, +208 the thread of ws_messages, +216 the TLS side of the connection (std/tls13), or 0,
-// +224 the count of the open connections of its client address, or 0.
+// +224 the count of the open connections of its client address, or 0, +232 the function for the
+// TLS of a client (__ws_tls).
 // The owner reads from it; whatever writes to it holds the lock.
 //
 // The reader, a raw block of the owner thread: +0 buffer, +8 its size, +16 first and +24 end
@@ -276,39 +277,49 @@ fn __ws_call[T](job WsJob[T]) int {
 
 // ---- the client ----
 
-// Opens a connection to a ws:// address, for programs and tests that talk to a WebSocket
-// server. The calling thread reads; end with ws_close. There is no wss:// yet.
+// Opens a connection to a ws:// or wss:// address, for programs that talk to a WebSocket
+// server. The certificate of a wss:// server is checked as for https. The calling thread reads;
+// end with ws_close.
 fn ws_connect(url str) !Ws {
-	if !starts_with(lower(url), "ws://") { fail "ws_connect: the address must start with ws:// (wss:// is not supported yet): ${url}" }
-	t := __hc_parse("http" + url[2..])?
+	scheme := lower(url[..max(find(url, "://"), 0)])
+	if scheme != "ws" && scheme != "wss" { fail "ws_connect: the address must start with ws:// or wss://: ${url}" }
+	t := __hc_parse("http" + scheme[2..] + url[len(scheme)..])?
+	raw := make([]byte, 16)
+	if !__os_random(__buf(__addr(raw)), 16) { __trap("the system gives no random bytes", "std/ws") }
+	key := base64_encode(raw)
 	c := __hc_connect(t, "")?
-	fd := c.sock
+	n := c.net
+	__net_begin(n.limit)
+	if !__net_puts(n, "GET ${t.path} HTTP/1.1\r\nHost: ${t.authority}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n") {
+		__hc_close(c)
+		fail "ws_connect: connection to ${t.host} failed while sending"
+	}
+	res := __hc_head(c, "GET", t.host) catch e {
+		__hc_close(c)
+		fail "ws_connect: ${e}"
+	}
+	h := res.headers
+	if res.status != 101 || lower(h["upgrade"] or "") != "websocket" || (h["sec-websocket-accept"] or "") != __ws_accept_key(key) {
+		__hc_close(c)
+		fail "ws_connect: ${t.host} did not accept a WebSocket at ${t.path} (status ${res.status})"
+	}
+	__net_until = 0
 	ws := __ws_new(Request{method: "GET", path: t.path, headers: make(map[str]str)})
 	core := __ws_core(ws)
 	__st(core + 192, 1)
 	__ws_own(core)
+	// What came behind the answer is the first input.
 	rd := __ld(core + 184)
-	raw := make([]byte, 16)
-	if !__os_random(__buf(__addr(raw)), 16) { __trap("the system gives no random bytes", "std/ws") }
-	key := base64_encode(raw)
-	__send_all(fd, "GET ${t.path} HTTP/1.1\r\nHost: ${t.authority}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: ${key}\r\nSec-WebSocket-Version: 13\r\n\r\n")
-	head := -1
-	while head < 0 {
-		k := __os_recv(fd, __ld(rd) + __ld(rd + 24), __ld(rd + 8) - __ld(rd + 24))
-		if k <= 0 {
-			__os_sock_close(fd)
-			fail "ws_connect: no answer to the handshake"
-		}
-		__st(rd + 24, __ld(rd + 24) + k)
-		head = __http_head_end(__ld(rd), 0, __ld(rd + 24))
+	left := len(n.buf) - n.pos
+	if left > __ld(rd + 8) { __ws_buffer(rd, left) }
+	__copy(__ld(rd), __buf(__addr(n.buf)) + n.pos, left)
+	__st(rd + 24, left)
+	if n.secure {
+		__st(core + 216, __tls_share(n.tls))
+		w := WsTls{op: __tls_common}
+		__st(core + 232, __ld(__addr(w)))
 	}
-	answer := __http_str(__ld(rd), head)
-	if !starts_with(answer, "HTTP/1.1 101") || !contains(answer, __ws_accept_key(key)) {
-		__os_sock_close(fd)
-		fail "ws_connect: refused: ${answer[..find(answer, "\r\n")]}"
-	}
-	__st(rd + 16, head)
-	__st(core + 56, fd)
-	__os_nonblock(fd)
+	__st(core + 56, n.sock)
+	__os_nonblock(n.sock)
 	return ws
 }

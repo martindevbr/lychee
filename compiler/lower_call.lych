@@ -115,7 +115,7 @@ fn lw_call(l LwLower, idx int, args []PxTE, value int, callee ?PxTE) int {
 	// any other function ignores it.
 	fv := 0
 	if f := callee {
-		fv = lw_eval_ref(l, f)
+		fv = lw_operand_ref(l, f, args)
 		if l.fresh { lw_hold(l, fv) }
 		i.a = lw_load(l, fv, 0, IS_Q8)
 		if tt_is_fn(tt, f.ty) {
@@ -156,10 +156,10 @@ fn lw_call(l LwLower, idx int, args []PxTE, value int, callee ?PxTE) int {
 		}
 		inner := lw_lent(a)
 		if is_ptr || cx.counts[inner.ty] != LW_PLAIN {
-			v = lw_eval_ref(l, inner)
+			v = lw_operand_ref(l, inner, args[k + 1..])
 			if l.fresh { lw_hold(l, v) }
 		} else {
-			v = lw_expr(l, a)
+			v = lw_operand(l, a, args[k + 1..])
 		}
 		if is_ptr { v = lw_load(l, v, LW_BUF, IS_Q8) }
 		append(vals, v)

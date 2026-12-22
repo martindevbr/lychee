@@ -1,0 +1,26 @@
+// http_tls_auto renews a certificate before its end.
+
+import "std/http"
+import "std/fs"
+import "tools/acme_site.lych"
+
+test "a certificate is renewed before its end" {
+	a := authority()?
+	http_tls_auto(AutoTls{names: ["short.test"], ca: "${a.ca}/short/dir", folder: a.dir, agree_terms: true, retry: 1})?
+	http_to_https(a.proof)
+	spawn(serve_site, 0)
+	http_port()?
+	assert until(240000, () => file_exists("${a.files}/short.test.pem"))
+	// It is good for 12 seconds: more than once, each with a new key.
+	keys := make([]str, 0)
+	t := time_ms()
+	while len(keys) < 3 && time_ms() - t < 400000 {
+		assert good("${a.files}/short.test.pem", "short.test", a.root)
+		k := split(read_file("${a.files}/short.test.pem")?, "-----END")[0]
+		if !contains(keys, k) { append(keys, k) }
+		sleep(100)
+	}
+	assert len(keys) == 3
+	for f in list_dir(a.files)? { assert !starts_with(f, ".new") }
+	clear(a.dir)
+}

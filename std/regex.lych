@@ -51,18 +51,35 @@ struct RxParse {
 	classes [][]bool
 }
 
-// The working memory of a search, made once and used for every position and, in
-// regex_find_all, for every match. A thread list holds each instruction at most once, so
-// the lists have the size of the program and a count; they swap roles at each byte.
+// The working memory of a search, made once. A thread is an instruction that waits for a
+// byte, the start of its match and the number of matches before that one. A list holds
+// each instruction at most once, so the lists have the size of the program and a count;
+// the two lists swap roles at each byte. Internal.
 struct RxRun {
 	mark []int
 	gen int
 	stack []int
-	scaps [][]int
 	pcs []int
-	caps [][]int
+	starts []int
+	befores []int
 	npcs []int
-	ncaps [][]int
+	nstarts []int
+	nbefores []int
+	// Set when the end of the program was reached.
+	hit bool
+}
+
+// The working memory for the groups of matches: threads as notes, each an instruction and
+// the thread it came from. `at` has the first note of each position. Internal.
+struct RxTrace {
+	mark []int
+	gen int
+	stack []int
+	via []int
+	pcs []int
+	froms []int
+	used int
+	at []int
 }
 
 struct RxProg {
@@ -103,6 +120,16 @@ fn __rx_split_to(pr RxProg, sp int, greedy bool, body int, after int) {
 	}
 }
 
+// The node `n` times in a row. One that gives no instructions, as in ((?:){1000}){1000},
+// is not tried again.
+fn __rx_copies(pr RxProg, node RxNode, n int) ! {
+	for i in 0..n {
+		size := len(pr.ops)
+		__rx_comp(pr, node)?
+		if len(pr.ops) == size { break }
+	}
+}
+
 fn __rx_comp(pr RxProg, node RxNode) ! {
 	if len(pr.ops) > __RX_MAX_PROG { fail "regex: pattern too large (more than ${__RX_MAX_PROG} instructions) at position 0" }
 	match node {
@@ -132,13 +159,13 @@ fn __rx_comp(pr RxProg, node RxNode) ! {
 		RxRep(inner, lo, hi, greedy) {
 			if hi < 0 && lo >= 1 {
 				// x{n,}: n-1 copies, then a loop that runs the body once and may repeat.
-				for i in 0..lo - 1 { __rx_comp(pr, inner)? }
+				__rx_copies(pr, inner, lo - 1)?
 				start := len(pr.ops)
 				__rx_comp(pr, inner)?
 				sp := __rx_add(pr, __RX_SPLIT, 0, 0)
 				__rx_split_to(pr, sp, greedy, start, len(pr.ops))
 			} else {
-				for i in 0..lo { __rx_comp(pr, inner)? }
+				__rx_copies(pr, inner, lo)?
 				if hi < 0 {
 					sp := __rx_add(pr, __RX_SPLIT, 0, 0)
 					__rx_comp(pr, inner)?
@@ -217,18 +244,22 @@ fn regex_compile(pattern str) !Regex {
 	return Regex{pattern: pattern, ops: pr.ops, xs: pr.xs, ys: pr.ys, classes: p.classes, groups: p.groups, first: first, anchored: anchored}
 }
 
-fn __rx_to_match(re Regex, text str, caps []int) Match {
+// The match at text[start..end]; its groups are left out unless `with_groups` is set.
+fn __rx_to_match(re Regex, tr RxTrace, text str, start int, end int, with_groups bool) Match {
 	groups := make([]str, 0)
-	for g in 1..re.groups + 1 {
-		s := caps[2 * g]
-		e := caps[2 * g + 1]
-		if s >= 0 && e >= s {
-			append(groups, text[s..e])
-		} else {
-			append(groups, "")
+	if with_groups && re.groups > 0 {
+		slots := __rx_slots(re, tr, text, start, end)
+		for g in 1..re.groups + 1 {
+			s := slots[2 * g]
+			e := slots[2 * g + 1]
+			if s >= 0 && e >= s {
+				append(groups, text[s..e])
+			} else {
+				append(groups, "")
+			}
 		}
 	}
-	return Match{start: caps[0], end: caps[1], text: text[caps[0]..caps[1]], groups: groups}
+	return Match{start: start, end: end, text: text[start..end], groups: groups}
 }
 
 // True when the pattern matches anywhere in the text.
@@ -238,26 +269,20 @@ fn regex_match(re Regex, text str) bool {
 
 // The leftmost match, or none. `groups[0]` is group 1; a group that did not take part is "".
 fn regex_find(re Regex, text str) ?Match {
-	caps := __rx_search(re, __rx_run(re, true), text, 0, false)
-	if len(caps) == 0 { return none }
-	return __rx_to_match(re, text, caps)
+	spans := __rx_search(re, __rx_run(re, true), text, false)
+	if len(spans) == 0 { return none }
+	return __rx_to_match(re, __rx_trace(re), text, spans[0], spans[1], true)
 }
 
 // All matches that do not overlap, left to right. After an empty match the search moves
 // on by one byte.
 fn regex_find_all(re Regex, text str) []Match {
+	spans := __rx_search(re, __rx_run(re, true), text, true)
 	out := make([]Match, 0)
-	run := __rx_run(re, true)
-	pos := 0
-	while pos <= len(text) {
-		caps := __rx_search(re, run, text, pos, false)
-		if len(caps) == 0 { break }
-		append(out, __rx_to_match(re, text, caps))
-		if caps[1] > caps[0] {
-			pos = caps[1]
-		} else {
-			pos = caps[1] + 1
-		}
+	if len(spans) == 0 { return out }
+	tr := __rx_trace(re)
+	for i in 0..len(spans) / 2 {
+		append(out, __rx_to_match(re, tr, text, spans[2 * i], spans[2 * i + 1], true))
 	}
 	return out
 }
@@ -296,7 +321,12 @@ fn __rx_expand(buf []byte, m Match, repl str) []byte {
 fn regex_replace(re Regex, text str, replacement str) str {
 	buf := make([]byte, 0)
 	last := 0
-	for m in regex_find_all(re, text) {
+	spans := __rx_search(re, __rx_run(re, true), text, true)
+	if len(spans) == 0 { return text }
+	tr := __rx_trace(re)
+	with_groups := contains(replacement, "$")
+	for i in 0..len(spans) / 2 {
+		m := __rx_to_match(re, tr, text, spans[2 * i], spans[2 * i + 1], with_groups)
 		buf = push(buf, text[last..m.start])
 		buf = __rx_expand(buf, m, replacement)
 		last = m.end
@@ -309,10 +339,11 @@ fn regex_replace(re Regex, text str, replacement str) str {
 fn regex_split(re Regex, text str) []str {
 	out := make([]str, 0)
 	last := 0
-	for m in regex_find_all(re, text) {
-		if m.end == m.start { continue }
-		append(out, text[last..m.start])
-		last = m.end
+	spans := __rx_search(re, __rx_run(re, true), text, true)
+	for i in 0..len(spans) / 2 {
+		if spans[2 * i + 1] == spans[2 * i] { continue }
+		append(out, text[last..spans[2 * i]])
+		last = spans[2 * i + 1]
 	}
 	append(out, text[last..])
 	return out

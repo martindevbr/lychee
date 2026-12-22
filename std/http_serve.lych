@@ -274,7 +274,7 @@ fn __http_bind(port int, nonblock bool) !int {
 	addr[0] = 2
 	addr[2] = byte(port >> 8)
 	addr[3] = byte(port)
-	if !__os_bind(s, __http_host(addr)) { fail "cannot bind port ${port}" }
+	if !__os_bind(s, __net_interface(addr)) { fail "cannot bind port ${port}" }
 	if !__os_listen(s) { fail "cannot listen on port ${port}" }
 	if nonblock { __os_nonblock(s) }
 	return s

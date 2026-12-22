@@ -29,11 +29,12 @@ const AR_CALLER_SAVED = 65535
 const AC_MI = 4
 const AC_VS = 6
 
+// Only calls change x15, and all of them do.
 fn am_machine() RaMachine {
 	callee := am_callee()
 	kept := 0
 	for r in callee { kept = kept | (1 << r) }
-	return RaMachine{allocatable: AR_CALLER_SAVED | kept, caller_saved: AR_CALLER_SAVED, caller: [8, 9, 10, 11, 12, 13, 14, 15, 7, 6, 5, 4, 3, 2, 1, 0], callee: callee, args: am_args(), result: 0, error: 1, float_base: AR_FLOAT, stack_base: AR_STACK, floats: 0x3FFFFFFF, floats_kept: 0xFF00, clobbers: am_clobbers}
+	return RaMachine{allocatable: AR_CALLER_SAVED | kept, caller: [8, 9, 10, 11, 12, 13, 14, 15, 7, 6, 5, 4, 3, 2, 1, 0], callee: callee, args: am_args(), result: 0, error: 1, float_base: AR_FLOAT, stack_base: AR_STACK, floats: 0x3FFFFFFF, floats_kept: 0xFF00, float_mark: 15, clobbers: am_clobbers}
 }
 
 fn am_callee() []int {
@@ -345,6 +346,12 @@ fn am_ref(a XmAsm, l int) {
 fn am_b(a XmAsm, l int) {
 	am_ref(a, l)
 	am_w(a, 0x14000000)
+}
+
+// A call of a label in the same function.
+fn am_bl(a XmAsm, l int) {
+	am_ref(a, l)
+	am_w(a, 0x94000000)
 }
 
 // A jump with a condition: op with 0 for its distance, and what gives the opposite of it.

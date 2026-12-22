@@ -23,9 +23,14 @@ struct AeEmit {
 	saved []int
 	saved_x []int
 	leaf bool
-	// label of each block
+	// label of each block, and the block that a jump to it goes to
 	blocks []int
+	leads []int
 	stubs []XmStub
+	// the traps, as in x64_operands.lych
+	tails map[int]int
+	uses []int
+	tail_at []int
 	traps map[int]int
 	// sweep over the intervals, as in x64_operands.lych
 	next_iv int
@@ -297,7 +302,7 @@ fn ae_live_across(e AeEmit, pos int) int {
 	al := e.al
 	while e.next_iv < len(al.order) {
 		v := al.order[e.next_iv]
-		if al.start[v] > pos { break }
+		if al.ranges.start[v] > pos { break }
 		r := al.loc[v]
 		if r >= 0 && r < 16 { append(e.across, v) }
 		e.next_iv += 1
@@ -306,10 +311,10 @@ fn ae_live_across(e AeEmit, pos int) int {
 	set := 0
 	for k in 0..len(e.across) {
 		v := e.across[k]
-		if al.end[v] < pos + 2 { continue }
+		if al.ranges.end[v] < pos + 2 { continue }
 		e.across[w] = v
 		w += 1
-		set = set | (1 << al.loc[v])
+		if ra_across(al.ranges, v, pos) { set = set | (1 << al.loc[v]) }
 	}
 	lw_truncate(e.across, w)
 	return set

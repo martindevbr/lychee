@@ -1,0 +1,101 @@
+// What the tests of http_tls_auto share: an authority (acme_ca.lych) and a site in the program of
+// the test, and a look at what the server keeps. A program has one authority and one site, since
+// http_port() tells the port of one server: so the tests are files of their own.
+
+import "std/http"
+import "std/net"
+import "std/x509"
+import "std/crypto"
+import "std/fs"
+import "acme_ca.lych" as acme
+
+struct Ports {
+	proof int
+	out chan int
+}
+
+fn serve_ca(p Ports) {
+	spawn(tell, p.out)
+	web_serve(0, acme.authority, acme.new_ca(p.proof)) catch e { println(e) }
+}
+
+fn tell(out chan int) {
+	send(out, http_port() or 0)
+}
+
+fn hello(req Request) !Response {
+	return Response{status: 200, body: "hello ${req.https}"}
+}
+
+fn serve_site(n int) {
+	http_serve(0, hello) catch e { println(e) }
+}
+
+fn ask(url str, host str) !Response {
+	h := make(map[str]str)
+	h["Host"] = host
+	return http_fetch("GET", url, h, "")
+}
+
+fn until(ms int, f fn() bool) bool {
+	t := time_ms()
+	while time_ms() - t < ms {
+		if f() { return true }
+		sleep(50)
+	}
+	return false
+}
+
+fn asked(ca str, what str) int {
+	r := http_get("${ca}/seen?${what}") or Response{}
+	return parse_int(r.body) or 0
+}
+
+// A chain with its key, as the server keeps it.
+fn good(path str, name str, root X509Cert) bool {
+	text := read_file(path) catch e { return false }
+	ders := pem_certificates(text)
+	if len(ders) == 0 { return false }
+	leaf := x509_parse(ders[0]) catch e { return false }
+	k := pem_private_key(text) catch e { return false }
+	x509_verify([leaf], [root], name, unix_time()) catch e { return false }
+	return (ecdsa_public(k.curve, k.key) or []) == leaf.key
+}
+
+fn clear(dir str) {
+	for f in (list_dir(dir) or []) {
+		delete_file("${dir}/${f}") catch e { clear("${dir}/${f}") }
+	}
+	delete_dir(dir) catch e { }
+}
+
+// The authority, and a directory for what the server keeps.
+struct Authority {
+	ca str
+	root X509Cert
+	dir str
+	files str
+	proof int
+}
+
+// A port that nobody has now: other tests of this machine open some too. It is below those that
+// the systems give out, or the next server on port 0 could get this one.
+fn free_port() !int {
+	for _ in 0..50 {
+		l := net_listen(20000 + random(12000)) catch e { continue }
+		port := net_port(l)
+		net_stop(l)
+		return port
+	}
+	fail "no free port"
+}
+
+fn authority() !Authority {
+	proof := free_port()?
+	out := make(chan int)
+	spawn(serve_ca, Ports{proof: proof, out: out})
+	ca := "http://127.0.0.1:${recv(out)?}"
+	dir := "acme-test-${random(1000000000)}"
+	root := x509_parse(pem_certificates(http_get("${ca}/root.pem")?.body)[0])?
+	return Authority{ca: ca, root: root, dir: dir, files: "${dir}/${replace(ca[7..], ":", "_")}", proof: proof}
+}

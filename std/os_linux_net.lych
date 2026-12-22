@@ -336,11 +336,6 @@ fn __os_resolve(host str, port int) [][]byte {
 	return out
 }
 
-// Waits until one of n descriptors is ready, ms at most: poll of n records of 8 bytes.
-fn __poll(fds int, n int, ms int) int {
-	return __syscall(7, fds, n, ms, 0, 0, 0)
-}
-
 // A TCP connection to the address, or -1 when it is refused or fails, -2 after timeout_ms.
 fn __os_connect(addr []byte, timeout_ms int) int {
 	// SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC: connect without blocking, wait with a limit.
@@ -392,6 +387,47 @@ fn __os_timed_out(r int) bool {
 }
 
 // ---- server sockets, used by http_serve ----
+
+// Back to waiting in each call (F_SETFL with O_RDWR only).
+fn __os_block(s int) {
+	__syscall(72, s, 4, 2, 0, 0, 0)
+}
+
+// ---- datagrams, used by std/net ----
+
+// A UDP socket for IPv4 that never waits, or -1.
+fn __os_udp() int {
+	// SOCK_DGRAM | SOCK_NONBLOCK | SOCK_CLOEXEC
+	return __syscall(41, 2, 526338, 17, 0, 0, 0)
+}
+
+// Sends one datagram to an address. Returns the count, -2 when it would wait, -1 on failure.
+fn __os_sendto(s int, p int, n int, addr []byte) int {
+	while true {
+		k := __syscall(44, s, p, n, 16384, __buf(__addr(addr)), len(addr))
+		if k == -4 { continue }
+		if k == -11 { return -2 }
+		if k < 0 { return -1 }
+		return k
+	}
+}
+
+// Receives one datagram, and its sender into the 16 bytes of addr. Returns the count, -2 when
+// none is here, -1 on failure.
+fn __os_recvfrom(s int, p int, n int, addr []byte) int {
+	while true {
+		size := __scratch()
+		__st(size, 16)
+		k := __syscall(45, s, p, n, 0, __buf(__addr(addr)), size)
+		// ECONNREFUSED tells of an earlier datagram that nobody took.
+		if k == -4 || k == -111 { continue }
+		if k == -11 { return -2 }
+		if k < 0 { return -1 }
+		return k
+	}
+}
+
+// ---- both kinds of servers ----
 
 // Sends small writes at once instead of waiting to fill a packet (TCP_NODELAY).
 fn __os_nodelay(s int) {
@@ -512,4 +548,9 @@ fn __os_poll_fd(fd int, out bool, ms int) int {
 	if r & 8249 != 0 { f = 1 }
 	if r & 4 != 0 { f = f | 2 }
 	return f
+}
+
+// Waits until one of n descriptors is ready, ms at most: poll of n records of 8 bytes.
+fn __poll(fds int, n int, ms int) int {
+	return __syscall(7, fds, n, ms, 0, 0, 0)
 }

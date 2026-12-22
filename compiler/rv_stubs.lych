@@ -14,6 +14,8 @@ const RA_CODE = 5
 const RA_TRACE = 6
 const RA_MESSAGES = 7
 const RA_EXCEPTION = 8
+// the first address above the stack, where it is not that of the globals
+const RA_STACK_END = 9
 
 struct RvStub {
 	code []RvInst
@@ -98,6 +100,16 @@ fn ru_start(board [][]int, entry int) RvStub {
 	ru_op(s, RV_MV, 2, 3, 0)
 	ru_address(s, 10, RA_EXCEPTION)
 	ru_csr_set(s, 0x305, 10)
+	// Trigger 0 watches the last 128 bytes of the stack: an exception on writes to them.
+	ru_csr_set(s, 0x7A0, 0)
+	ru_li(s, 10, 0x88)
+	ru_csr_set(s, 0x7A5, 10)
+	// a range (128), in machine mode (64), writes (2)
+	ru_li(s, 10, 0xC2)
+	ru_csr_set(s, 0x7A1, 10)
+	// The zero above the ones says how large the range is.
+	ru_li(s, 10, 0x3FC80000 | 63)
+	ru_csr_set(s, 0x7A2, 10)
 	// Globals are 0.
 	ru_op(s, RV_MV, 10, 3, 0)
 	ru_address(s, 11, RA_GLOBALS_END)
@@ -257,7 +269,7 @@ fn ru_unwind() RvStub {
 // The names of the functions made here. Some never have a call, because rv_select.lych puts
 // the instruction itself in its place.
 fn ru_names() []str {
-	return ["__guard", "__unwind", "__heap_lo", "__heap_hi", "__boot_args", "__halt", "__sp", "__pc", "__code_start", "__trace_table", "__reg_get", "__reg_set", "__divu32", "__remu32"]
+	return ["__guard", "__unwind", "__heap_lo", "__heap_hi", "__boot_args", "__halt", "__sp", "__pc", "__code_start", "__trace_table", "__reg_get", "__reg_set", "__word_get", "__divu32", "__remu32"]
 }
 
 fn ru_function(name str) RvStub {
@@ -285,7 +297,7 @@ fn ru_function(name str) RvStub {
 }
 
 fn ru_emit(h RvHost, name str, s RvStub) RvCode {
-	e := RvEmit{h: h, loc: [], al: RvAlloc{}, frame: s.frame, out: [], label_at: make([]int, 10), label_after: make([]int, 10)}
+	e := RvEmit{h: h, loc: [], al: RvAlloc{bank: rv_bank()}, frame: s.frame, out: [], label_at: make([]int, 10), label_after: make([]int, 10)}
 	k := 0
 	for n in 0..len(s.code) + 1 {
 		while k < len(s.marks) && s.marks[k].at == n {
@@ -296,5 +308,5 @@ fn ru_emit(h RvHost, name str, s RvStub) RvCode {
 		}
 		if n < len(s.code) { rv_inst(e, s.code[n]) }
 	}
-	return rv_finish(e, name)
+	return rv_finish(e, name, rv_any_size, rv_put_any)
 }

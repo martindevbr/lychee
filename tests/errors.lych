@@ -146,11 +146,12 @@ fn stderr_of(what str, code int) !str {
 
 test "a runtime error prints the calls that led to it" {
 	e := stderr_of("trace", 2)?
-	// walk is expanded once into itself, so a frame holds two levels of the recursion.
+	// at is copied into walk, and walk several times into itself: every call shows all the same.
 	want := "trap: index out of bounds at tests/errors.lych:92
-  at walk (tests/errors.lych:92)
+  at at (tests/errors.lych:92)
+  at walk (tests/errors.lych:96)
   at walk (tests/errors.lych:97)
-  ... 24 more frames of the line above
+  ... 49 more frames of the line above
   at crash2 (tests/errors.lych:115)
   at crash (tests/errors.lych:25)
   at test (tests/errors.lych:31)
@@ -179,7 +180,8 @@ test "traces of a missing key, an assert, main and a thread" {
 "
 	t := stderr_of("thread", 2)?
 	assert starts_with(t, "trap: index out of bounds at tests/errors.lych:92
-  at walk (tests/errors.lych:92)
+  at at (tests/errors.lych:92)
+  at walk (tests/errors.lych:96)
 ") && find(t, "  at walk2 (tests/errors.lych:101)
 ") > 0
 }
@@ -225,7 +227,7 @@ fn crash3(what str) {
 }
 
 test "a failed assert with && says which part failed" {
-	assert stderr_of("and", 2)? == "trap: assert failed: 1 == 5 at tests/errors.lych:213\n  at crash3 (tests/errors.lych:213)\n  at test (tests/errors.lych:32)\n"
+	assert stderr_of("and", 2)? == "trap: assert failed: 1 == 5 at tests/errors.lych:215\n  at crash3 (tests/errors.lych:215)\n  at test (tests/errors.lych:32)\n"
 	e := stderr_of("and2", 2)?
 	assert starts_with(e, "trap: assert failed: 1 > 3 at tests/errors.lych:")
 	e = stderr_of("and3", 2)?

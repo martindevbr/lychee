@@ -42,15 +42,19 @@ fn ae_inst(e AeEmit, i IrInst, pos int, next int) {
 		if !ir_is_reg(i.a) && !ir_is_reg(i.b) {
 			to := i.y
 			if ir_eval(i.sub, i.a, i.b) { to = i.x }
-			if to != next { am_b(a, e.blocks[to]) }
-		} else if i.x == next {
-			ae_branch(e, ir_negate(i.sub), i.a, i.b, e.blocks[i.y])
+			if e.leads[to] != next { am_b(a, e.blocks[e.leads[to]]) }
+			return
+		}
+		x := e.leads[i.x]
+		y := e.leads[i.y]
+		if x == next {
+			ae_branch(e, ir_negate(i.sub), i.a, i.b, e.blocks[y])
 		} else {
-			ae_branch(e, i.sub, i.a, i.b, e.blocks[i.x])
-			if i.y != next { am_b(a, e.blocks[i.y]) }
+			ae_branch(e, i.sub, i.a, i.b, e.blocks[x])
+			if y != next { am_b(a, e.blocks[y]) }
 		}
 	} else if op == IR_JMP {
-		if i.x != next { am_b(a, e.blocks[i.x]) }
+		if e.leads[i.x] != next { am_b(a, e.blocks[e.leads[i.x]]) }
 	} else if op == IR_TRAP {
 		if ir_is_reg(i.a) || ir_is_reg(i.b) {
 			ae_branch(e, i.sub, i.a, i.b, ae_trap_entry(e, i.x, i.y))
@@ -411,13 +415,23 @@ fn ae_overflow(e AeEmit, cond int, place int) {
 	append(e.stubs, XmStub{kind: XT_NOTE, entry: entry, back: back, place: place})
 }
 
-// The label of the stub that stops the program with this message and place.
+// The label of the stub that stops the program with this message and place, as xe_trap_entry.
 fn ae_trap_entry(e AeEmit, msg int, place int) int {
-	key := (msg << 32) | place
+	both := (msg << 32) | ir_place(place)
+	tail := e.tails[both] or -1
+	if tail < 0 {
+		tail = len(e.uses)
+		e.tails[both] = tail
+		append(e.uses, 0)
+		append(e.tail_at, xm_label(e.a))
+	}
+	key := (place - ir_place(place)) | tail
 	if has(e.traps, key) { return e.traps[key] }
+	e.uses[tail] += 1
+	if e.uses[tail] == 2 { append(e.stubs, XmStub{kind: XT_TAIL, entry: e.tail_at[tail], msg: msg, place: place}) }
 	l := xm_label(e.a)
 	e.traps[key] = l
-	append(e.stubs, XmStub{kind: XT_TRAP, entry: l, msg: msg, place: place})
+	append(e.stubs, XmStub{kind: XT_TRAP, entry: l, back: e.tail_at[tail], reg: tail, msg: msg, place: place})
 	return l
 }
 

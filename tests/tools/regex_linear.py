@@ -7,12 +7,9 @@ step with the size. The script prints the timings and exits with status 1
 when a run on ten times the text takes more than 40 times as long (times
 under 60 ms are too small to judge), or when an answer is wrong.
 
-Two rows are expected to grow with the square and are only reported:
-  - a?{n}a{n} on a^n, where the pattern grows with the text: the time is the
-    text length times the program size, and past 100000 instructions the
-    pattern is refused;
-  - regex_find_all of a*b|a on a^n, where every one of the n matches has to
-    read to the end of the text to learn that no b follows.
+One row is expected to grow with the square and is only reported: a?{n}a{n}
+on a^n, where the pattern grows with the text. The time is the text length
+times the program size, and past 100000 instructions the pattern is refused.
 """
 import argparse
 import sys
@@ -81,7 +78,16 @@ CASES = [
     ("split ,", "split", lambda n: ",", "ab,", "", lambda n: str(n + 1), True),
     ("replace x* (empty matches)", "replace", lambda n: "x*", "ab", "", lambda n: str(2 * n + 2 * (2 * n + 1)), True),
     ("a?{n}a{n} written out", "match", lambda n: "a?" * n + "a" * n, "a", "", lambda n: "true" if 3 * n < 100000 else "error", False, [100, 1000, 3000, 40000]),
-    ("find_all a*b|a", "all", lambda n: "a*b|a", "a", "", lambda n: str(n), False, [1000, 3000, 10000]),
+    # Each match is settled only at the end of the text.
+    ("find_all a*b|a", "all", lambda n: "a*b|a", "a", "", lambda n: str(n), True),
+    ("find_all a*b|a, b at the end", "all", lambda n: "a*b|a", "a", "b", lambda n: "1", True),
+    ("find_all (a|b)*c|(a)|b", "all", lambda n: "(a|b)*c|(a)|b", "ab", "", lambda n: str(2 * n), True),
+    ("find_all (.*)*x|", "all", lambda n: "(.*)*x|", "a", "", lambda n: str(n + 1), True),
+    ("replace a*b|(a)", "replace", lambda n: "a*b|(a)", "a", "", lambda n: str(3 * n), True),
+    ("split a*b|a", "split", lambda n: "a*b|a", "a", "", lambda n: str(n + 1), True),
+    # One match over the whole text, its groups found block by block.
+    ("find ((a)|(b))*", "find", lambda n: "((a)|(b))*", "ab", "", lambda n: "0:%d" % (2 * n), True),
+    ("300 groups, every byte", "all", lambda n: "(a?)" * 300, "a", "", lambda n: str((n + 299) // 300 + 1), True, [300, 3000, 30000]),
 ]
 
 

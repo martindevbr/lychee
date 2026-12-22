@@ -39,7 +39,7 @@ fn __arm_fault_text(what str, sp int, pc int) str {
 		depth := __tr_depth(t, e, pc - base - (__ld(e) & 0xFFFFFFFF))
 		if depth == 0 || depth & 0x40000000 != 0 {
 			if depth != 0 { sp += (depth & 0x3FFFFFFF) + 8 }
-			text = __tr_line(t, e, -1)
+			text = __tr_line(t, __ld(e + 8) >> 32, -1)
 			if text != "" { text = "${text}\n" }
 			text = "${text}${__trace(sp, __arm_link, false)}"
 		} else {
@@ -56,6 +56,28 @@ fn __arm_fault_text(what str, sp int, pc int) str {
 }
 
 // ---- files ----
+
+// The kernel is built for pages of 4, 16 or 64 KB, and says so in the list that a program is
+// started with: pairs of a kind and a value, AT_PAGESZ is 6.
+global __arm_page int
+
+fn __arm_page_size() int {
+	if __arm_page == 0 { __arm_page = __arm_page_read() }
+	return __arm_page
+}
+
+fn __arm_page_read() int {
+	list := make([]byte, 0)
+	fd := __os_open("/proc/self/auxv", 0)
+	if fd < 0 { return 4096 }
+	while __read_into(fd, list, 1024) > 0 { }
+	__os_close(fd)
+	at := __buf(__addr(list))
+	for k in 0..len(list) / 16 {
+		if __ld(at + 16 * k) == 6 { return __ld(at + 16 * k + 8) }
+	}
+	return 4096
+}
 
 fn __arm_st_mode(st int) int {
 	return __ld(st + 16)

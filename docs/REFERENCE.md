@@ -1,6 +1,6 @@
 # Lychee reference (long form)
 
-The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `lychee spec`. This long form is printed by `lychee spec full`.
+The long description of the language. Sections with a version in their title say what that version brought; all of it is there today. The short form that models read is [SPEC.md](../SPEC.md), printed by `lychee spec`. This long form is printed by `lychee spec full`.
 
 ## Typed JSON, forms and database rows (after 0.10)
 
@@ -94,7 +94,7 @@ trap: index out of bounds at report.lych:8
   at main (report.lych:40)
 ```
 
-A function the compiler copied into its caller (inlining) has no frame of its own: its line appears under the caller's name. The functions of the runtime are left out, a function literal shows as `function literal` and a test as `test`. Frames that repeat one line are counted, and at most 40 lines are shown.
+Calls that the compiler expanded in place are shown like the others, except on chips. The functions of the runtime are left out, a function literal shows as `function literal` and a test as `test`. Frames that repeat one line are counted, and at most 40 lines are shown.
 
 A stack overflow names the function that overflowed:
 
@@ -173,7 +173,12 @@ struct Response { status int, body str, type str, headers map[str]str }
 http_get(url str) !Response
 http_post(url str, content_type str, body str) !Response
 http_fetch(method str, url str, headers map[str]str, body str) !Response
-http_timeout(ms int)                      limit for connecting and for each wait for data
+http_timeout(ms int)                      limit for connecting, for the headers of an answer, and for each wait for data after them
+
+http_stream(method str, url str, headers map[str]str, body str) !HttpStream    .status .type .headers, the body still to come
+http_piece(s HttpStream) !?str            the next bytes of the body, as soon as they are here; none at the end
+http_event(s HttpStream) !?HttpEvent      the next server-sent event: .name .data .id
+http_stop(s HttpStream)                   cuts the answer off, which closes the connection
 ```
 
 ```
@@ -194,7 +199,17 @@ r = http_fetch("DELETE", "https://api.example.com/items/7", h, "")?
 - The default time limit is 30 seconds. `http_timeout(0)` waits without a limit.
 - `https` checks the server's certificate: on Windows SChannel does it against the system's trusted roots; on Linux the client in std/tls does it against the system's bundle (see [LINUX.md](LINUX.md)).
 - The client asks for gzip and unpacks it, 100 MB at most; `content-encoding` and `content-length` are then gone from `headers`. A request that sets `Accept-Encoding` or `Range` itself gets the bytes as they came.
-- There is no HTTP/2 and no proxy support. The body is returned whole, as text.
+- There is no HTTP/2 and no proxy support.
+
+An answer that comes bit by bit, such as the words of a language model, is read with `http_stream`:
+
+```
+s := http_stream("POST", url, headers, body)?
+if s.status != 200 { fail "status ${s.status}" }
+while e := http_event(s)? { print(e.data) }        // or: while piece := http_piece(s)? { print(piece) }
+```
+
+It is a request like that of `http_fetch`, redirects included, but the call returns when the headers are here. Pieces have any size and may end inside a UTF-8 character. Read them to the end, and the connection is kept for the next request, or end with `http_stop`; one that is only forgotten stays open. An answer that breaks off is an error, never a short body. The time limit is for each wait, so set `http_timeout` above the longest silence of the server. The client does not ask for gzip here. `http_event` follows the rules of `text/event-stream`: comments are skipped, several `data` lines are joined with a line break, `name` is `message` when there is none, and an event is at most 16 MB. An event that the server did not end with an empty line before the end of the answer is given too.
 
 Also for servers: `http_write(conn int, data str)` sends raw bytes on a connection from `http_accept` and leaves it open, for answers that `http_send` cannot give (streaming, chunked bodies, several answers on one connection).
 
@@ -226,15 +241,23 @@ struct RunOptions {                       every field may be left out
 	shared bool                           it uses this program's input and outputs; nothing is collected
 	timeout int                           milliseconds until it is stopped; 0 for no limit
 	keep int                              bytes of each output that are kept; 0 keeps all
+	dir str                               the directory it runs in; "" is this one
+	output str                            a file for both outputs, in place of collecting them
+	memory int                            the most bytes of memory; 0 for no limit
+	detached bool                         only for proc_start of std/proc
 }
 ```
 
 - At the time limit the program is stopped, with the programs it started when its outputs are collected (on Windows, always), and `timed_out` is true. What it had written by then is in `out` and `err`.
 - With `keep`, a longer output keeps its first three quarters of that many bytes and the last quarter, with the line `[... 1234 bytes left out ...]` between them. An endless program then costs no more memory than that, about 1 MB and what arrives at once.
+- `dir` is for the program: a relative path of the program itself or of `output` is meant from the directory of this one. `output` is made anew each time, and `out` and `err` are then empty.
+- `memory` holds on Windows for the program and all it starts together, on Linux for each process. An allocation past it fails.
 - With `shared`, Ctrl+C reaches both programs, as with a program started from a script.
 - For a list, `code` is a signed 32-bit number, minus the number of the signal when one ended the program on Linux, and the error has the reason of the system: `cannot run gti: No such file or directory (os error 2)`.
 
-`os_name()` gives `"windows"` or `"linux"`, the system the program was built for.
+`os_name()` gives the system the program was built for: `"windows"`, `"linux"`, `"wasm"` or `"chip"`.
+
+To ask how a program is doing, what it uses, or to leave one running, see [std/proc](modules/proc.md).
 
 `start` shares this program's standard input and outputs. A started process and what it starts end when this program ends: Windows puts them in a job object, Linux in their own process group, which `exit` and `kill` end.
 
@@ -458,7 +481,7 @@ On large lists of structs, `sort_by` is several times faster than `sort` with a 
 A program can run functions on several threads at once. Threads share nothing: each one has its own memory, and a value goes from one thread to another only as a copy. Two threads can never change the same list, map or struct, so there are no data races and no locks to write.
 
 ```
-spawn(f, value) int      runs f(value) on a new thread and returns its number; value is copied
+spawn(f, a, b) int       runs f(a, b) on a new thread and returns its number; the values are copied
 spawn(f) int             the same for a function without parameters
 wait(t)                  waits until thread t has finished
 make(chan T) chan T      a channel that carries values of type T
@@ -476,10 +499,10 @@ cpus() int               number of processors the program may use
 ```
 
 - `f` must return nothing. It may be fallible: an error that leaves it is printed as `error in thread: ...` and ends only that thread. To get results back, pass a channel: `spawn(work, Job{lo: 0, hi: 100, out: results})`, then `recv(results)?`.
-- `f` takes at most one parameter. Pass several values in a struct.
+- After `f` comes one value for each of its parameters, checked as in a call of `f`. They travel as one value, as a struct of them would.
 - The copy is deep: lists, maps, structs, enums, optionals and strings inside the value are copied too. Changing the copy never changes the original. Two references to the same list inside one value arrive as two separate lists.
 - A channel is the one thing threads share. Copying a value that contains a channel copies a handle to the same channel, so `send` on one side reaches `recv` on the other.
-- Named functions and function literals that capture nothing cross threads unchanged, as `f` and inside values. A literal that captures values keeps them in the memory of its thread and cannot cross: written in the `spawn` call it is a compile error, and reached through a variable or a value it stops the program. Pass the values as the argument instead.
+- Named functions and function literals that capture nothing cross threads unchanged, as `f` and inside values. A literal that captures values keeps them in the memory of its thread and cannot cross: written in the `spawn` call it is a compile error, and reached through a variable or a value it stops the program. Pass the values as arguments instead.
 - `send` on a closed channel stops the program with a located message.
 - A channel made without a size takes any number of values, so a producer that is much faster than its consumers fills memory: give it a size, `make(chan T, 100)`. A thread that sends to its own full channel waits for ever.
 - `select` takes nothing out: call `recv` on the channel it names. The channels may carry different types. Where several threads receive from the same channel, another may be faster: use `recv(c, 0)` there, which does not wait.
@@ -562,7 +585,7 @@ A list is one object for as long as it lives. `append(xs, v)`, `remove(xs, i)`, 
 
 The exact rules. `tests/numbers.lych` holds one test for each, and `tests/tools/difftest.py` compares random expressions and programs with a Python model of these rules.
 
-**int** is a 64-bit signed whole number, from -9223372036854775808 to 9223372036854775807. The smallest one cannot be written as a literal: write `-9223372036854775807 - 1`. Hex literals fill the 64 bits, so `0xFFFFFFFFFFFFFFFF` is -1. Digits may be grouped with `_`.
+**int** is a 64-bit signed whole number, from -9223372036854775808 to 9223372036854775807. The smallest one cannot be written in decimal digits: write the smallest one as `0x8000000000000000`. Hex literals fill the 64 bits, so `0xFFFFFFFFFFFFFFFF` is -1. Digits may be grouped with `_`.
 
 | Operation | Result |
 |---|---|
@@ -613,14 +636,14 @@ fn double(n int) int { return n * 2 }
 
 apply(double, 21)                       // 42
 var op fn(int) int = double             // in a variable
-fs[0](5)   adder(3)(4)   (t.op)(1, 2)   // a call of any value that is a function
+fs[0](5)   adder(3)(4)   t.ops[0].run(1, 2)   // a call of any value that is a function
 handlers := [double, square]            // in a list
 struct Route { path str, handler fn(str) str }
 r.handler("x")                          // called through a field
 table := make(map[str]fn(str) str)      // in a map
 ```
 
-Function values compare with `==`: a named function is always the same value, and each evaluation of a capturing literal is a new one. Function literals are described at the top of this file. Library and `extern` functions whose names start with `__`, and builtins such as `len`, cannot be used as values.
+Function values compare with `==`: a named function is always the same value, and each evaluation of a capturing literal is a new one. Function literals are described above. Library and `extern` functions whose names start with `__`, and builtins such as `len`, cannot be used as values.
 
 `sort(xs, before)` sorts any list in place and keeps the order of equal elements. `before` is a `fn(T, T) bool` that tells whether its first argument goes before the second.
 
@@ -748,7 +771,7 @@ test "total" {
 - Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. No global variables (the standard library has `global` declarations; each thread has its own copy of them).
 - Declaration order does not matter. `import` adds the public names of another file; see [Files, imports and packages](#files-imports-and-packages).
 - `name := value` declares a variable (type inferred). `name = value` assigns. `var name Type = value` declares with an explicit type. Also `+= -= *= /=`.
-- No methods, classes, macros, exceptions, null, pointers or inheritance. Call plain functions: `f(x)`, never `x.f()`.
+- No classes, macros, exceptions, null, pointers or inheritance. Functions are plain: write `f(x)`; `x.f()` is accepted and means the same.
 
 ## Types
 
@@ -763,8 +786,10 @@ test "total" {
 | `?T` | optional | `none` or a plain `T` value. For int, float, byte and bool the value is a small object of its own, so a long list of `?int` takes more memory than one of int |
 | `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `{"a": 1}`, `make(map[str]int)` |
 | `chan T` | channel between threads, carries copies of `T` values | `make(chan T)` |
-| `Name` | struct, names start uppercase | `Name{field: value, ...}` all fields required |
+| `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, those that are a struct or an enum must be given |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
+
+A field may be named like a keyword, as fields in the JSON of others are: `struct Rule { for str  in int }`, `Rule{for: "a", in: 1}`, `r.for`. Other names may not.
 
 Structs, enums, lists, maps and strings are references: assigning or passing them does not copy, so a function can modify the caller's struct fields and list elements.
 
@@ -772,11 +797,13 @@ String escapes: `\n \t \r \0 \\ \" \$`. Character literals take the same escapes
 
 ## Operators
 
-Arithmetic `+ - * / %`, bitwise `& | ^ << >>`, comparison `== != < <= > >=`, logic `&& || !`. `+` also joins two `str`. `==` and `!=` work on int, byte, bool, str (by content) and on an optional against `none`. `< <= > >=` work on int, byte and str (byte order). Structs and lists have no `==`. Division by zero, out-of-range indexes and int overflow stop the program with a message, the line number and the calls that led there; `wrapping_add`, `wrapping_sub` and `wrapping_mul` wrap around instead (see [Runtime errors](#runtime-errors-overflow-and-stopping-after-010)).
+Arithmetic `+ - * / %`, bitwise `& | ^ << >>`, comparison `== != < <= > >=`, logic `&& || !`. `+` also joins two `str`. `==` and `!=` compare any two values of the same type by content, structs, lists and maps too. `< <= > >=` work on int, float, byte and str (byte order). Division by zero, out-of-range indexes and int overflow stop the program with a message, the line number and the calls that led there; `wrapping_add`, `wrapping_sub` and `wrapping_mul` wrap around instead (see [Runtime errors](#runtime-errors-overflow-and-stopping-after-010)).
 
 Floats support `+ - * /` and comparisons. An int next to a float becomes a float: `x * 2`, `x + n`. `/` on ints rounds toward zero and `%` takes the sign of its left side; [Numbers](#numbers) has every rule.
 
 Indexing: `xs[i]`, `s[i]` (a byte). Assigning: `xs[i] = v`, `p.field = v`, `xs[i].field += 1`. Copies of a range: `xs[a..b]`, `s[a..]`, `s[..b]`.
+
+Operands, arguments, the fields of a struct literal and the elements of a list are evaluated from left to right, and each has its value before the next one is evaluated. A map literal evaluates all of its keys first, then all of its values. `&&`, `||` and `or` evaluate the right side only when it is needed. In `place = value`, the parts of the place come first, then the value.
 
 ## Control flow
 
@@ -809,7 +836,7 @@ match s {
 }
 ```
 
-`match` is a statement and works only on enums; use `return` inside the arms to produce a value. Enums may contain themselves: `enum Json { Num(int), List([]Json), Object(map[str]Json), Null }`. An enum whose variants carry no values compares with `==`: `if color == Red { }`.
+`match` is a statement and works only on enums; use `return` inside the arms to produce a value. Enums may contain themselves: `enum Json { Num(int), List([]Json), Object(map[str]Json), Null }`. Enums compare with `==`: `if color == Red { }`.
 
 ## Maps
 
@@ -843,6 +870,8 @@ v := f() or 0                  // use a default value
 v := f() catch e { return }    // e is the message (str); the block leaves (return, fail, break, continue, exit(n))
 v := f() catch e { -1 }        // or ends with a value of the same type as the call
 f() catch e { println(e) }     // when the value is not used, the block may simply finish
+v := f() or continue           // also break, return and return x: leave when there is no value
+v := f() or g() or 0           // the first that has a value
 ```
 
 `return f()` in a fallible function passes the error of `f` up without needing `?`.
@@ -858,6 +887,7 @@ A `?T` holds a `T` or `none`. Use it with:
 ```
 if v := maybe { use(v) } else { }     // v is the plain T inside the block
 v := maybe or default_value
+line := read_line() or break          // also continue, return and return x; the same for m[k]
 if maybe == none { }
 var cur ?Node = none
 ```
@@ -898,7 +928,7 @@ sort(xs, (a, b) => a.n < b.n)       stable, in place     sort_by(xs, x => x.n)  
 reverse(xs)   swap(xs, i, j)        in place
 bisect(sorted, v) int               in a sorted list, the first position whose element is not smaller than v
 exit(code int)   flush()
-spawn(f, value) int   wait(t)   send(c, value)   recv(c) !T   recv(c, ms) !T   select(a, b, ms) int   close(c)   cpus() int     threads, see above
+spawn(f, a, b) int   wait(t)   send(c, value)   recv(c) !T   recv(c, ms) !T   select(a, b, ms) int   close(c)   cpus() int     threads, see above
 ```
 
 Building long text: collect into `buf := make([]byte, 0)` with `push`, finish with `str(buf)`.
@@ -913,11 +943,14 @@ file_exists(path str) bool    delete_file(path str) !
 is_dir(path str) bool         false for a link to a directory     delete_dir(path str) !   an empty one
 full_path(path str) !str      with links and `..` resolved
 chmod(path str, mode int) !   permission bits, 493 is rwxr-xr-x; on Windows only the owner's write bit (128) counts
+file_size(path str) !int      in bytes     file_time(path str) !int    of the last change, in ms since 1970
+replace_file(path str, data str) !     readers find the old contents or the new, never a part
+lock_file(path str, ms int) !int      for this program alone; fails when another has it for longer than ms     unlock_file(lock int)
 last_error() str              why the call that just failed did, in the system's words: "Permission denied (os error 13)"
 print_err(text str)           to standard error, as it is, without a line break
 ```
 
-`import "std/http"` (blocking server, one request per connection; the client is described above):
+`import "std/http"` (blocking server, one request per connection; the client is described above, the parallel server below):
 
 ```
 struct Request { method str, path str, query str, body str }    path has no query string; query is the text after '?'
@@ -942,7 +975,7 @@ while true {
 }
 ```
 
-`import "std/db"` (an embedded database in one file, crash safe; details in docs/MODULES.md):
+`import "std/db"` (an embedded database in one file, crash safe; details in docs/modules/db.md):
 
 ```
 db_open(path str) !Db                  creates the file when missing; the log is path-wal; one program at a time
@@ -991,7 +1024,7 @@ http_serve(port int, handler fn(Request) !Response) !
 http_serve(port int, handler fn(Request, T) !Response, state T) !
 ```
 
-`http_serve` never returns; it fails only when the port cannot be opened. It runs one worker thread per processor, answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument; channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
+`http_serve` returns after a request to stop ([Stopping](#stopping)) and fails when the port cannot be opened. It runs one worker thread per processor, answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument; channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
 
 ```
 fn handle(req Request) !Response {
@@ -1020,7 +1053,7 @@ With `LYCHEE_HOST` set, port 0 listens on that address only, like any port. A pr
 
 On Linux each worker has its own listening socket (SO_REUSEPORT) and serves all its connections from one epoll loop, so a handler that takes long (a `sleep`, a slow computation) delays the other connections of its worker. On Windows each worker serves one connection at a time, and a new worker starts when all are busy.
 
-The request body may be up to 16 MB, the request head up to 64 KB with at most 100 header lines; a larger request, a request with `Transfer-Encoding` or with two different `Content-Length` headers closes the connection. A connection that sends nothing for 30 seconds is closed, and so is one that takes nothing of the answer for 30 seconds. Header values of a `Response` cannot break the answer: a value with line breaks becomes several header lines with the same name (several `Set-Cookie`), CR and NUL are dropped. A HEAD request gets the headers without the body.
+The request body may be up to 16 MB, the request head up to 64 KB with at most 100 header lines; `http_max_body(path, bytes)` allows larger bodies below a path. `http_serve` answers a larger request with 413 or 431, one with `Transfer-Encoding` with 411 and one with two different `Content-Length` headers with 400, and closes the connection; [web.md](modules/web.md#limits-of-the-server) has every limit. A connection that sends nothing for 30 seconds is closed, and so is one that takes nothing of the answer for 30 seconds. Header values of a `Response` cannot break the answer: a value with line breaks becomes several header lines with the same name (several `Set-Cookie`), CR and NUL are dropped. A HEAD request gets the headers without the body.
 
 Calling a Windows DLL directly: `extern "kernel32.dll" fn Sleep(ms int)`. Parameter types are `int` or `ptr` (a str or list passes the address of its data); the return type is `int`, `i32` or nothing.
 
@@ -1214,17 +1247,16 @@ The edits are the quick fixes of the language server: a "did you mean" name, a m
 
 ## Common mistakes
 
+Forms of other languages with one obvious meaning are accepted; [the table](#changes-in-03) lists them. These are not:
+
 | Wrong | Right |
 |---|---|
-| `let x = 1;` | `x := 1` |
-| `fn f(a: int) -> int` | `fn f(a int) int` |
-| `x.len()`, `xs.push(v)` | `len(x)`, `xs = append(xs, v)` |
-| `"a" + 1` | `"a${1}"` |
-| `null`, `nil` | `none` |
 | `if x { }` with x int | `if x != 0 { }` |
 | `for (i = 0; i < n; i++)` | `for i in 0..n { }` |
-| `for cond { }`, `loop { }` | `while cond { }`, `while true { }` |
-| `switch`, `case X:`, `Shape.Circle(1)`, `X => ...` | `match v { Circle(r) { } else { } }` |
+| `loop { }` | `while true { }` |
+| `switch x { case 1: }` | `match` for enums, `if` and `else if` for other values |
+| `v := if a { 1 } else { 2 }` | declare `v`, then assign it in each branch |
+| `a, b = b, a` | `swap(xs, i, j)` for elements, or a third variable |
 | `x := 1` twice in one block | second time `x = 2` |
 | ignoring a fallible call | add `?`, `or default`, or `catch e { }` |
 | `maybe?` on an optional | `maybe or default`, or `if v := maybe { }` |

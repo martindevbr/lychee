@@ -1,6 +1,6 @@
-# Lychee on microcontrollers: design plan
+# Lychee on microcontrollers
 
-Status: the first stage works in a simulator: `lychee build --target esp32c3` writes native code for the ESP32-C3 (RISC-V, RV32IMC, no hardware for floats) and `lychee run --target esp32c3` runs it. **It has never run on a real chip**; what that leaves open is listed in [Not tested on hardware](#not-tested-on-hardware). The next two sections describe what exists. From [The strategy](#the-strategy-let-the-compiler-see-everything) on, the page is the plan and the reasoning behind it.
+Status: native programs without an operating system for two chips. `--target esp32s3` (two Xtensa LX7 cores, of which one is used) **was tested on a real board**; `--target esp32c3` (RISC-V, RV32IMC) works in a simulator and **has never run on a chip**: see [Not tested on hardware](#not-tested-on-hardware). `lychee run` uses a simulator for both. The first sections describe what exists. From [The strategy](#the-strategy-let-the-compiler-see-everything) on, the page is the plan and the reasoning behind it.
 
 ## Programs for the ESP32-C3
 
@@ -39,11 +39,11 @@ Besides the traps of every program there are `out of memory`, `stack overflow`, 
 
 | | Flash | RAM: globals and heap | RAM: stack used |
 |---|---|---|---|
-| `examples/hello.lych` | 11,692 | 328 | 192 |
-| `examples/chip/blink.lych` | 11,880 | 64 | 48 |
-| `examples/chip/button.lych` | 12,996 | 232 | 144 |
-| `examples/chip/thermostat.lych`, floats and text | 31,008 | 968 | 384 |
-| `examples/chip/console.lych`, a map and parsing | 41,628 | 1,112 | 448 |
+| `examples/hello.lych` | 11,632 | 488 | 192 |
+| `examples/chip/blink.lych` | 11,904 | 80 | 64 |
+| `examples/chip/button.lych` | 12,808 | 392 | 128 |
+| `examples/chip/thermostat.lych`, floats and text | 30,912 | 1,128 | 336 |
+| `examples/chip/console.lych`, a map and parsing | 40,996 | 1,400 | 400 |
 
 Bytes; about 9 KB are the start, the heap, the traces and the serial port, which every program has. The stack gets 16 KB and the heap what is left of the 368 KB, 360 KB. `LYCHEE_STACK` and `LYCHEE_RAM` change the two when building.
 
@@ -53,14 +53,14 @@ Instructions, without the start of the program, for the pieces of `tests/tools/c
 
 | | ESP32-C3 | x86-64 | |
 |---|---|---|---|
-| `crc`, 4,000 bytes bit by bit | 391,666 | 416,760 | 0.9 |
-| `sort`, insertion into 400 ints | 850,972 | 521,722 | 1.6 |
-| `sieve`, up to 20,000 | 701,705 | 411,773 | 1.7 |
-| `words`, 1,400 updates of a map | 1,504,717 | 609,888 | 2.5 |
-| `fib(18)` | 166,174 | 77,811 | 2.1 |
-| `trees`, 4,095 objects | 1,980,339 | 740,359 | 2.7 |
-| `texts`, numbers to text and back | 2,655,178 | 628,078 | 4.2 |
-| `floats`, 10,000 operations | 4,747,973 | 42,050 | 113 |
+| `crc`, 4,000 bytes bit by bit | 383,458 | 416,760 | 0.9 |
+| `sort`, insertion into 400 ints | 842,083 | 521,722 | 1.6 |
+| `sieve`, up to 20,000 | 382,809 | not counted again | |
+| `words`, 1,400 updates of a map | 1,415,680 | 609,888 | 2.3 |
+| `fib(18)` | 157,780 | 77,811 | 2.0 |
+| `trees`, 4,095 objects | 1,922,332 | 740,359 | 2.6 |
+| `texts`, numbers to text and back | 2,483,810 | 628,078 | 4.0 |
+| `floats`, 10,000 operations | 4,705,361 | 42,050 | 112 |
 
 A float sum or product takes about 220 instructions and a division 1,000. Instructions are not time: reading code from the flash memory, loads and jumps take several cycles on the chip, and nothing here measures that.
 
@@ -70,23 +70,23 @@ A float sum or product takes about 220 instructions and a division 1,000. Instru
 0x3C000000  flash, for reading: 16 bytes of header, arguments, texts and the type table,
             (the code), the table for traces
 0x42000000  the same flash, for running
-0x3FC80000  RAM: the stack, growing down: past its end is no memory, so an overflow is caught
+0x3FC80000  RAM: the stack, growing down: writes to its last 128 bytes are caught
             globals, reached from the register gp
             the heap, up to 0x3FCDC000
 ```
 
 No constant is copied to RAM. An object at or above `gp` is counted; what is below is a constant and is not.
 
-The heap (`std/os_chip_heap.lych`) has blocks in steps of 16 bytes, with their size in the header that every object has anyway, and a list of free ones per size. Memory that was never used is taken first; when it ends, a larger free block is split, and if there is none, free neighbours are joined. Only then is it `out of memory`. A block that stays where it is can still keep a large one from fitting: nothing is ever moved.
+The heap (`std/os_chip_heap.lych`) has blocks in steps of 16 bytes, with their size in the header that every object has anyway, and a list of free ones per size. Free memory is used again before memory that was never used, a larger free block is split when needed, and neighbours are joined each time that half of the memory in use was given back. That keeps what stays in one part of the memory. A block that stays where it is can still keep a large one from fitting: nothing is ever moved.
 
 ### Not tested on hardware
 
 Everything about the board comes from the reference manual and from memory of how its boot code works, and only the simulator has seen it:
 
-- **The start.** The image begins with the two words `0xAEDB041D`, which the boot code of chips from revision 3 on takes as "run this from the flash memory" (direct boot): no second loader and no partition table. The code after it sets the stack, `gp`, the place for exceptions, and turns off the watchdogs of the timers and of the sleep clock (`rv_board` in `compiler/rv.lych`).
-- **The clock** stays as the boot code leaves it, which is slower than the 160 MHz that the chip can do.
+- **The start.** The image begins with the two words `0xAEDB041D`, which the boot code of chips from revision 1.1 on takes as "run this from the flash memory" (direct boot): no second loader and no partition table. The code after it sets the stack, `gp`, the place for exceptions, and turns off the watchdogs of the timers and of the sleep clock (`rv_board` in `compiler/rv.lych`).
+- **The clock** stays as the boot code leaves it, probably at 40 MHz as on the ESP32-S3, where the chip can do 160.
 - **The serial port** is written on both UART0 and the USB of the chip, with the speed that the boot code has set.
-- **Addresses past the end of the RAM**, of which the stack overflow check needs an exception.
+- **A full stack.** On the ESP32-S3 writing below the RAM does nothing and is no error, and the C3 may be the same. So a trigger of the processor watches the last 128 bytes of the stack, set up as the libraries of the maker do it, and the simulator loses writes below the RAM.
 - **Interrupts and sleep.** There are none: `sleep` and `read_line` wait by asking again.
 
 `lychee` never opens a serial port and does not write flash memories; that takes a tool such as `esptool`.
@@ -96,23 +96,75 @@ Everything about the board comes from the reference manual and from memory of ho
 `compiler/rv_sim.lych` runs an image: the processor with exact exceptions (odd addresses, no memory there, writing to flash, unknown instructions), the RAM, the flash at its two addresses, and the serial port, timer, pins and random numbers as far as the library uses them. It does about 100 million instructions a second. `LYCHEE_SIM=report` prints how many a run took and how much RAM, `LYCHEE_SIM=pins` every change of a pin with its time; `LYCHEE_SIM=1000000` stops the program after that many (`"1000000 report"` does both).
 
 - `compiler/rv_tests.lych`: 45 encodings known from elsewhere, the decoder against others, the two against each other on 60,000 random instructions, arithmetic at the edges, exceptions, traces, a full heap, the pins, the ELF file.
-- `tests/tools/chip.py`: the suites and examples that need no threads, files or network, and numbers around the limits of 32 bits, compared with native programs. `--plant` breaks the generator and the system layer in 21 ways, one at a time, and checks that this is noticed.
+- `tests/tools/chip.py`: the suites and examples that need no threads, files or network, and numbers around the limits of 32 bits, compared with native programs. `--plant` breaks the generator and the system layer in two dozen ways, one at a time, and checks that this is noticed.
 - `fuzz_loops.py`, `fuzz_floats.py` and `fuzz_refs.py` with `--chip`: random programs.
 
 ### What is missing
 
-Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), interrupts, sleep modes, setting the clock, the other devices as library functions (SPI, I2C, ADC, PWM: only through registers), threads, floats of 32 bits, lists with elements smaller than 8 bytes other than bytes (a `[]bool` of 20,000 takes 160 KB), and other chips.
+Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), interrupts, sleep modes, setting the clock, the other devices as library functions (ADC, PWM: only through registers), threads, floats of 32 bits, lists with elements smaller than 8 bytes other than `byte` and `bool`, and other chips.
 
-### What the ESP32-S3 would need
+## Programs for the ESP32-S3
 
-The ESP32-S3 has two Xtensa LX7 cores, another instruction set. What stays: the ranges, the choice of instructions on halves of 32 bits (`rv_range`, most of `rv_select` and `rv_arith`), the passes on them, the heap, the floats, the trace table, `std/chip` with other addresses. What is new:
+```
+lychee run --target esp32s3 examples/chip/rainbow.lych                       in the simulator
+lychee build --target esp32s3 examples/chip/rainbow.lych -o rainbow.bin      the flash memory from address 0
+lychee build --target esp32s3 examples/chip/rainbow.lych -o rainbow.ram      a file for the boot code, which loads it into RAM
+esptool --port COM4 write-flash 0x0 rainbow.bin                              onto the board
+esptool --port COM4 --no-stub load-ram rainbow.ram                           once, without touching the flash memory
+```
 
-1. **An encoder and a decoder for the simulator**: instructions of 24 bits, 16 bits in the short forms, so code is not aligned; constants of 32 bits come from tables before the code (`l32r`), within 256 KB behind; branches reach 128 bytes against a constant or register and 2 KB against zero, so long ones need a jump more often.
-2. **Calls.** With the simple convention (`call0`) it is close to RISC-V: 16 registers, 4 of them kept by the called function, and a frame. That is the way to start. The window of registers (`call8`), which the libraries of the maker use, needs handlers for its overflow and another way to read the stack, and becomes necessary with the radio.
-3. **Selection**: no comparison that gives 0 or 1 (a branch or a conditional move instead), so carries take a different form; shifts take their count from a special register, but `src` shifts a pair of registers in one instruction, which helps 64-bit values; products of 32 bits have both halves (`mull`, `muluh`).
-4. **Floats**: the hardware does 32 bits only. A `float` of Lychee has 64, so software stays unless the language gets a second type.
-5. **The board**: the image needs the format that the boot code of this chip loads (whether it can start code in the flash directly, as here, has to be found out), and the caches must be set up before the flash can run code; other addresses for the watchdogs, serial ports, timer and pins; and the second core stays off.
-6. **The window vectors and exception vectors**, at fixed distances from a base address.
+The language, the library, `std/chip` and what is left out are those of the C3, with pins 0 to 21 and 33 to 48 (`pin_out` refuses 26 to 32, which belong to the flash memory; on boards with eight-wire PSRAM 33 to 37 are taken too). A name that ends in `.elf` gives a file for debuggers and disassemblers. Output goes to the USB port of the chip when a computer is there, and to UART0 (115200 baud) otherwise; when both are connected, UART0 gets what it has room for. Input comes from both. When a program ends it sends the byte 4 and its exit code, which terminals do not show.
+
+`examples/chip/cardputer` has a program for a whole device, the M5Stack Cardputer ADV: a calculator with formulas, names, functions and curves, with its own screen, keyboard and letters. `formula.lych` in it knows nothing of the device and is tested on any computer. That the picture and the keys work was confirmed by the owner of the device in general; its command `keys` shows the whole keyboard for a check of each one.
+
+### What it costs there
+
+Cycles at 160 MHz, measured on the board by its timer (`tests/tools/board.py --bench`), beside the same pieces in C (`tests/tools/board/bench.c`, gcc 14.2, `-O2`, no checks of bounds or overflow, memory that is never freed):
+
+| | Lychee | C, `long long` | C, `int` |
+|---|---|---|---|
+| `fib` | 189,120 | 266,880 | 84,320 |
+| `sieve` | 597,600 | 715,040 | 421,920 |
+| `crc` | 539,040 | 292,000 | 200,160 |
+| `sort` | 945,920 | 937,760 | 510,080 |
+| `words` | 2,127,520 |  |  |
+| `texts` | 3,574,720 |  |  |
+| `trees` | 2,855,680 | 199,840 | 150,880 |
+| `floats` | 6,411,200 | 1,933,760 | 1,892,000 |
+
+`trees` is where reference counts and a heap that takes blocks back cost most. A float operation takes about three times as many cycles as in the library of gcc, which is written by hand in assembler; the hardware does floats of 32 bits only, and Lychee has none.
+
+### What the board taught
+
+Facts tried on two ESP32-S3, a board with a serial converter and a Cardputer ADV on its own USB port, some of them other than expected. The suites pass on both:
+
+- **Direct boot works**, and its marks are not where the C3 has them: the two words `0xAEDB041D` stand 1,024 bytes after the start of the flash memory, and the code follows them. The boot code reads the flash memory slowly then (20 MHz, one wire); programs whose loops fit into the 16 KB cache hardly notice.
+- **The boot code leaves the processor at 40 MHz** and has the oscillator of 480 MHz running, so the start only switches to 160 MHz. 240 MHz needs a higher voltage for the core first: switching without it stopped the chip until a reset.
+- **Addresses next to the RAM are no error**: reads give 0 and writes do nothing. So a full stack is found with the two watchpoints of the processor, which cover its last 128 bytes, and large frames write once every 128 bytes so that they cannot step over them. Address 0 is an error.
+- **Words may start at any address**, so there is no `memory access at an odd address` here.
+- **The cache takes the upper half of the last 64 KB of RAM** when code runs from the flash memory; a program in RAM has all of it.
+
+### The memory there
+
+```
+0x3C000000  flash, for reading; 0x42000000 the same, for running
+0x3FC88000  RAM: 16 KB of stack, growing down; with .ram the program; globals; the heap,
+            up to 0x3FCF8000, or 0x3FD00000 with .ram
+```
+
+`examples/hello.lych` takes 10,816 bytes, `examples/chip/console.lych` 37,504.
+
+### How it is tested
+
+`tests/tools/board.py` builds a program, loads it into RAM through the boot code (`tests/tools/rom_serial.py` speaks its protocol, without esptool), and compares output and exit code with the native program. It only touches the board whose port and MAC address are in `LYCHEE_BOARD`. The suites run there, without the test blocks that need more than the RAM of the chip; the fuzzers have `--board`, and `tests/tools/board/endure.lych` replaces and checks records for minutes. `chip.py --target esp32s3` does the same in the simulator (`compiler/xt_sim.lych`), which is stricter than the chip beside the RAM, and counts instructions, not cycles.
+
+### What is missing there
+
+Radio, interrupts, sleep modes, 240 MHz, faster reading of the flash memory, floats of 32 bits, and:
+
+- **The second core.** It waits in reset. It needs a stack and a start of its own (its address goes into `SYSTEM_CORE_1_CONTROL_1`, then its clock and reset), and then `spawn` could use it: the reference counts, the heap and the channels must become safe for two cores (`s32c1i` exchanges a word in one step), where the chip layer has plain loads and stores today. Two threads and no scheduler would be a first step.
+- **The PSRAM** (8 MB on many boards). The controller must be told the timing of the memory, in the way of its kind (four or eight wires), and the pages of the cache mapped behind those of the flash memory. Then it could be a second part of the heap for large blocks. It is slower than the RAM, and pins 33 to 37 are gone with eight wires.
+- **`lychee flash`.** The protocol of the boot code is documented and small: `rom_serial.py` needs about 100 lines for loading into RAM. Writing the flash memory uses three more commands. What `lychee` lacks is access to serial ports on Windows and Linux, with the lines DTR and RTS that reset the board.
 
 The target is a board like the ESP32-S3: two 240 MHz cores, about 512 KB of internal RAM of which a large part is taken by the radio stack, and 4 to 16 MB of flash that the CPU can execute directly.
 
@@ -157,11 +209,11 @@ RAM is the real price of A: a list of 100 ints takes 800 bytes instead of 400. B
 
 ## The strategy: let the compiler see everything
 
-Lychee has no function pointers, closures, dynamic dispatch, recursion through interfaces or runtime code loading in native code. That restriction was chosen so that an AI can reason about a function locally, and it has a second payoff on small devices: **the compiler knows the complete call graph and every allocation site of the program.** Five techniques follow from that single property.
+The compiler sees the whole program at once, with the library, and no code is loaded while it runs. **So it knows every function, every allocation site and nearly every call.** Calls of a function kept in a value are the exception: there it knows only the functions that were made into values. This section was written before function values existed; the techniques below are plans, except the fifth, and the first two have to deal with those calls.
 
 ### 1. Exact stack sizes
 
-With a complete call graph and no indirect calls, the worst-case stack depth of every task is a number the compiler can compute. Stacks are sized to the byte instead of the usual 4 KB guess, and a program whose recursion cannot be bounded is rejected with the cycle named in the error. This analysis exists in tooling for safety-critical C and Ada. It is rarely available in the toolchains people use for ESP32 hobby and product work.
+Where the call graph is complete, the worst-case stack depth of every task is a number the compiler can compute. Stacks are sized to the byte instead of the usual 4 KB guess, and a program whose recursion cannot be bounded is rejected with the cycle named in the error. This analysis exists in tooling for safety-critical C and Ada. It is rarely available in the toolchains people use for ESP32 hobby and product work.
 
 ### 2. Tasks without stacks
 
@@ -173,7 +225,7 @@ A task that waits (for a timer, a socket, a pin) can be compiled into a state ma
 
 Each event handler (one HTTP request, one sensor reading, one loop turn) allocates from its own arena, and the arena is reset when the handler ends. Freeing costs nothing and fragmentation cannot happen, because no long-lived hole is ever created. The compiler checks that no reference to arena memory is stored somewhere that outlives it. The peak size of each arena is reported at build time where it can be bounded, and measured at run time where it cannot.
 
-This requires replacing the 0.1 memory model (a single allocator that never frees), which is acceptable for short desktop programs and unusable on a device that runs for months.
+Today every object is counted and freed on its own, and the heap joins free neighbours.
 
 ### 4. Two code formats in one firmware
 
@@ -192,7 +244,7 @@ The second benefit is the one that makes a complex system practical: **bytecode 
 
 ## What Lychee does not carry
 
-No garbage collector, no object headers, no virtual tables, no exception tables, no runtime type information, no format-string interpreter (interpolation is compiled to direct appends). These are not optimizations to add later. They are absent from the language.
+No garbage collector, no virtual tables, no exception tables, no format-string interpreter (interpolation is compiled to direct appends). Every object does have a header of one word, and a table of types for freeing, copying and printing values is in the flash memory. 
 
 ## Honest limits
 
@@ -202,9 +254,9 @@ No garbage collector, no object headers, no virtual tables, no exception tables,
 
 ## Order of work
 
-1. Introduce an intermediate representation between the checker and the code generators. Version 0.1 goes from the syntax tree straight to x86-64.
+1. An intermediate form between the checker and the code generators: done.
 2. Scoped arenas with escape checking, on the desktop target first, where they are easy to test.
 3. RISC-V (RV32IMC) code generator, first for the ESP32-C3: done for programs without radio. Objects that link with the vendor SDK are still to do.
 4. Stack depth analysis and stackless tasks.
 5. Bytecode format and its interpreter, then live module replacement.
-6. Xtensa LX7 code generator for the ESP32-S3.
+6. Xtensa LX7 code generator for the ESP32-S3: done, with one core and without radio.

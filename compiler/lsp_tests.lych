@@ -121,3 +121,10 @@ test "a file of a package is read with the files beside it" {
 	tool := "tests/packages/shop/stock/tool.lych"
 	assert !ls_check(tool, "fn main() {\n\tprintln(LIMIT)\n}\n", none_open, make(map[str]LdParse), "", false).package
 }
+
+test "fields named like keywords" {
+	a := _checked("struct Rule {\n\tin int\n\tfor str\n}\nfn main() {\n\tr := Rule{in: 1, for: \"a\"}\n\tprintln(r.for, r.in)\n}\n")
+	assert _errors(a) == ""
+	assert contains(_hover(a, 7, 12), "for str") && contains(_hover(a, 6, 12), "in int") && contains(_hover(a, 2, 2), "in int")
+	if f := ls_resolve(a, LD_MAIN_FILE, 7, 12) { assert len(ls_references(a, f.sym)) == 3 } else { assert false }
+}

@@ -4,6 +4,7 @@ import "arm_asm.lych"
 import "arm_emit.lych"
 import "arm_inst.lych"
 import "ir.lych"
+import "opt_flow.lych"
 import "opt_reuse.lych"
 import "regalloc.lych"
 import "x64.lych"
@@ -118,12 +119,14 @@ fn ae_params(e AeEmit) {
 	for k, p in e.f.params {
 		if k >= 8 { break }
 		l := e.al.loc[p]
+		// Nobody reads what the parameter comes with: its home may belong to another now.
+		if e.al.ranges.start[p] != 1 { continue }
 		if l >= 0 && l < AR_FLOAT { ae_move_from(e, l, XS_REG, k) } else { ae_fin(e, p, k) }
 	}
 	ae_pmove(e)
 	for k, p in e.f.params {
 		l := e.al.loc[p]
-		if k < 8 || l < 0 { continue }
+		if k < 8 || l < 0 || e.al.ranges.start[p] != 1 { continue }
 		from := e.frame + 8 * (k - 8)
 		if l < AR_FLOAT {
 			ae_frame_mem(e, AL_X, l, from)
@@ -169,12 +172,22 @@ fn ae_around(e AeEmit, regs []int, words int, load bool) {
 fn ae_stub(e AeEmit, s XmStub) {
 	a := e.a
 	xm_bind(a, s.entry)
-	place := e.g.p.cx.statics.place_pos[s.place] or 0
-	if s.kind == XT_TRAP {
-		ae_static_addr(e, 0, s.msg)
-		ae_static_addr(e, 1, s.place)
-		ae_call(e, e.g.trap)
+	place := (e.g.p.cx.statics.place_pos[ir_place(s.place)] or 0) | (ir_copy(s.place) << 32)
+	if s.kind == XT_TRAP && e.uses[s.reg] > 1 {
+		am_bl(a, s.back)
 		ae_site(e, place, 0)
+		return
+	}
+	if s.kind == XT_TRAP || s.kind == XT_TAIL {
+		ae_static_addr(e, 0, s.msg)
+		ae_static_addr(e, 1, ir_place(s.place))
+		ae_call(e, e.g.trap)
+		if s.kind == XT_TRAP {
+			ae_site(e, place, 0)
+		} else {
+			// A jump and no call: x30 has the return address of the stub that came here.
+			xm_put(a.code, len(a.code) - 4, 0x14000000, 4)
+		}
 		return
 	}
 	set := s.saved
@@ -187,7 +200,7 @@ fn ae_stub(e AeEmit, s XmStub) {
 	words := (len(regs) + 1) & -2
 	if words > 0 { ae_around(e, regs, words, false) }
 	if s.kind == XT_NOTE {
-		ae_static_addr(e, 0, s.place)
+		ae_static_addr(e, 0, ir_place(s.place))
 		ae_call(e, e.g.ovf_log)
 		ae_site(e, place, words)
 	} else {
@@ -214,10 +227,28 @@ fn ae_info(g XmGen, f IrFunc) XmInfo {
 	return q
 }
 
+// Where a jump to block b ends up, as xe_lead: blocks that come to nothing but a jump are left
+// out, and jumps to them go on.
+fn ae_lead(e AeEmit, b int) int {
+	start := b
+	for _ in 0..len(e.f.blocks) {
+		if b == 0 { return b }
+		for i in e.f.blocks[b].insts {
+			if i.op == IR_JMP { break }
+			if i.op != IR_MOV || !ir_is_reg(i.a) { return b }
+			l := e.al.loc[i.d]
+			if l >= 0 && l != e.al.loc[ir_num(i.a)] { return b }
+		}
+		b = op_last(e.f.blocks[b]).x
+	}
+	// A circle of such blocks is a loop that does nothing.
+	return start
+}
+
 fn ae_emit(g XmGen, f IrFunc, al RaAlloc, info XmInfo, reach int) AeEmit {
 	n := len(f.blocks)
 	a := xm_asm([])
-	e := AeEmit{g: g, f: f, al: al, info: info, a: a, reach: reach, traps: make(map[int]int)}
+	e := AeEmit{g: g, f: f, al: al, info: info, a: a, reach: reach, tails: make(map[int]int), traps: make(map[int]int)}
 	for r in am_callee() {
 		if (al.used >> r) & 1 != 0 { append(e.saved, r) }
 	}
@@ -229,12 +260,18 @@ fn ae_emit(g XmGen, f IrFunc, al RaAlloc, info XmInfo, reach int) AeEmit {
 	e.leaf = !info.calls && len(e.saved) + len(e.saved_x) == 0 && below == 0
 	e.frame = below + ae_save_size(e)
 	for _ in 0..n { append(e.blocks, xm_label(a)) }
+	for bi in 0..n { append(e.leads, ae_lead(e, bi)) }
 	ae_prologue(e)
 	ae_params(e)
 	index := 0
 	for bi, b in f.blocks {
 		xm_bind(a, e.blocks[bi])
+		if e.leads[bi] != bi {
+			index += len(b.insts)
+			continue
+		}
 		next := bi + 1
+		while next < n && e.leads[next] != next { next += 1 }
 		if next == n { next = -1 }
 		k := 0
 		while k < len(b.insts) {
@@ -242,7 +279,7 @@ fn ae_emit(g XmGen, f IrFunc, al RaAlloc, info XmInfo, reach int) AeEmit {
 			if k + 1 < len(b.insts) && i.op == IR_BIN && i.sub == IB_FSET {
 				j := b.insts[k + 1]
 				if j.op == IR_BR && j.sub <= CC_NE && j.b == 0 && j.a == ir_reg(i.d) && info.nuse[i.d] == 1 {
-					if j.sub == CC_NE { ae_float_branch(e, i, j.x, j.y, next) } else { ae_float_branch(e, i, j.y, j.x, next) }
+					if j.sub == CC_NE { ae_float_branch(e, i, e.leads[j.x], e.leads[j.y], next) } else { ae_float_branch(e, i, e.leads[j.y], e.leads[j.x], next) }
 					k += 2
 					index += 2
 					continue

@@ -1,0 +1,398 @@
+// Tests of the Xtensa back end for the ESP32-S3, and of its simulator. From the repository root:
+//   lychee test compiler/xt_tests.lych
+// tests/tools/chip.py --target esp32s3 compares whole programs with native ones, and
+// tests/tools/board.py does so on a real board.
+
+import "load.lych"
+import "lyc_chip.lych"
+
+fn xx_image(src str, args []str, out str) !RvImage {
+	r := px_load_source("test.lych", src, LD_BUILD + LD_CHIP + LD_S3, env("LYCHEE_STD") or "std")
+	diags := r.diags
+	if len(diags) == 0 {
+		checked := px_check(r.prog)
+		diags = checked.diags
+		if len(diags) == 0 {
+			cx := lw_new(checked.prog)
+			return lyc_chip_image(cx, lw_program(cx), args, out)
+		}
+	}
+	fail px_diag_text(diags[0])
+}
+
+struct XxRun {
+	out str
+	code int
+	m RvMachine
+}
+
+fn xx_start(img RvImage, limit int) XxRun {
+	r := lyc_xtensa_machine(img)
+	r.m.watch = true
+	xr_run(r, limit)
+	return XxRun{out: str(r.m.out), code: r.m.x[2], m: r.m}
+}
+
+fn xx_run(src str) !XxRun {
+	r := xx_start(xx_image(src, [], "")?, 100000000)
+	if !r.m.stopped { fail "it does not end\n${r.out}" }
+	return r
+}
+
+fn xx_number(b []byte) int {
+	v := 0
+	for k, x in b { v = v | (int(x) << (8 * k)) }
+	return v
+}
+
+// The bytes that a function writes, as one number.
+fn xx_code(f fn([]byte)) int {
+	out := make([]byte, 0)
+	f(out)
+	return xx_number(out)
+}
+
+fn xx_show(i XdInst) str {
+	return "${i.op} ${i.d} ${i.a} ${i.b} ${i.imm} ${i.size}"
+}
+
+test "encodings known from an assembler" {
+	for t in [
+		[xx_code(o => { xa_rrr(o, XA_ADD, 3, 8, 0) }), 0x380A],
+		[xx_code(o => { xa_rrr(o, XA_ADDX4, 8, 0, 3) }), 0xA08030],
+		[xx_code(o => { xa_rrr(o, XA_SUB, 6, 2, 12) }), 0xC062C0],
+		[xx_code(o => { xa_rrr(o, XA_MULL, 9, 5, 1) }), 0x829510],
+		[xx_code(o => { xa_rrr(o, XA_MULUH, 13, 10, 10) }), 0xA2DAA0],
+		[xx_code(o => { xa_rrr(o, XA_QUOS, 9, 13, 11) }), 0xD29DB0],
+		[xx_code(o => { xa_rrr(o, XA_REMU, 3, 9, 7) }), 0xE23970],
+		[xx_code(o => { xa_rrr(o, XA_MOVEQZ, 5, 6, 7) }), 0x835670],
+		[xx_code(o => { xa_rrr(o, XA_SRC, 5, 12, 7) }), 0x815C70],
+		[xx_code(o => { xa_rrr(o, XA_MINU, 3, 4, 5) }), 0x633450],
+		[xx_code(o => { xa_rrr(o, XA_NEG, 3, 0, 5) }), 0x603050],
+		[xx_code(o => { xa_mov(o, 3, 9) }), 0x093D],
+		[xx_code(o => { xa_movi(o, 3, -13) }), 0x337C],
+		[xx_code(o => { xa_movi(o, 2, 1405) }), 0x7DA522],
+		[xx_code(o => { xa_addi(o, 2, 4, 11) }), 0x24BB],
+		[xx_code(o => { xa_addi(o, 9, 13, 27) }), 0x1BCD92],
+		[xx_code(o => { xa_addi(o, 3, 8, -8704) }), 0xDED832],
+		[xx_code(o => { xa_slli(o, 3, 8, 29) }), 0x013830],
+		[xx_code(o => { xa_srai(o, 3, 8, 29) }), 0x313D80],
+		[xx_code(o => { xa_srli(o, 6, 10, 14) }), 0x416EA0],
+		[xx_code(o => { xa_extui(o, 3, 8, 29, 3) }), 0x253D80],
+		[xx_code(o => { xa_ssai(o, 26) }), 0x404A10],
+		[xx_code(o => { xa_mem(o, XA_L8UI, 7, 2, 123) }), 0x7B0272],
+		[xx_code(o => { xa_mem(o, XA_L32I, 2, 4, 836) }), 0xD12422],
+		[xx_code(o => { xa_mem(o, XA_L32I, 11, 2, 24) }), 0x62B8],
+		[xx_code(o => { xa_mem(o, XA_S8I, 6, 10, 88) }), 0x584A62],
+		[xx_code(o => { xa_mem(o, XA_S32I, 8, 0, 248) }), 0x3E6082],
+		[xx_code(o => { xa_mem(o, XA_S32I, 3, 8, 4) }), 0x1839],
+		[xa_branch(XA_BEQ, 0, 3, -31), 0xE11037],
+		[xa_branch(XA_BLTU, 10, 8, -109), 0x933A87],
+		[xa_branch(XA_BANY, 2, 7, 23), 0x178277],
+		[xa_branch(XA_BBCI, 3, 5, 16), 0x106357],
+		[xa_branch(XA_BBSI | 1, 4, 5, -13), 0xF3F457],
+		[xa_branch0(XA_BEQZ, 10, -1474), 0xA3EA16],
+		[xa_branch0(XA_BGEZ, 5, 22), 0x0165D6],
+		[xa_branch0_short(XA_BNEZ, 8, 23), 0x78DC],
+		[xa_branch_const(XA_BEQI, 8, xa_b4(16), 9), 0x09B826],
+		[xa_branch_const(XA_BLTI, 9, xa_b4(64), -54), 0xCAD9A6],
+		[xa_branch_const(XA_BGEUI, 13, xa_b4u(2), -23), 0xE92DF6],
+		[xa_j(89578), 0x577A86],
+		[xa_l32r(4, 400), 0xFF9C41],
+		[xa_call0(396), 0x0018C5],
+		[xa_callx0(7), 0x0007C0],
+	] { assert t[0] == t[1] }
+}
+
+test "encoder and decoder agree on random instructions" {
+	random_seed(21)
+	small := 0
+	three := [XA_ADD, XA_ADDX2, XA_ADDX4, XA_ADDX8, XA_SUB, XA_AND, XA_OR, XA_XOR, XA_MULL, XA_MULUH, XA_MULSH, XA_QUOU, XA_QUOS, XA_REMU, XA_REMS, XA_MOVEQZ, XA_MOVNEZ, XA_MINU, XA_SRC]
+	kinds := [XD_ADD, XD_ADDX, XD_ADDX, XD_ADDX, XD_SUB, XD_AND, XD_OR, XD_XOR, XD_MULL, XD_MULUH, XD_MULSH, XD_QUOU, XD_QUOS, XD_REMU, XD_REMS, XD_MOVEQZ, XD_MOVNEZ, XD_MINU, XD_SRC]
+	for round in 0..60000 {
+		d := random(16)
+		a := random(16)
+		b := random(16)
+		out := make([]byte, 0)
+		want := ""
+		k := random(12)
+		n := 0
+		if k == 0 {
+			op := random(len(three))
+			xa_rrr(out, three[op], d, a, b)
+			if op >= 1 && op <= 3 { n = op }
+			want = "${kinds[op]} ${d} ${a} ${b} ${n}"
+		} else if k == 1 {
+			n = random(4096) - 2048
+			if random(2) == 0 { n = random(150) - 50 }
+			xa_movi(out, d, n)
+			want = "${XD_MOVI} ${d} ${n}"
+		} else if k == 2 {
+			n = random(256) - 128
+			if random(3) == 0 { n = random(18) - 2 }
+			if random(4) == 0 { n = (random(256) - 128) * 256 }
+			xa_addi(out, d, a, n)
+			want = "${XD_ADDI} ${d} ${a} ${n}"
+		} else if k == 3 {
+			n = 1 + random(31)
+			op := random(3)
+			if op == 0 { xa_slli(out, d, a, n) }
+			if op == 1 { xa_srai(out, d, a, n) }
+			if op == 2 { xa_srli(out, d, a, n) }
+			want = "${[XD_SLLI, XD_SRAI, XD_SRLI][op]} ${d} ${a} ${n}"
+			if op == 2 && n > 15 { want = "${XD_EXTUI} ${d} ${a} ${32 - n} ${n}" }
+		} else if k == 4 {
+			width := 1 + random(16)
+			n = random(33 - width)
+			xa_extui(out, d, a, n, width)
+			want = "${XD_EXTUI} ${d} ${a} ${width} ${n}"
+		} else if k == 5 {
+			op := random(4)
+			n = random(256)
+			if op % 2 == 1 { n = n * 4 }
+			if random(2) == 0 { n = random(16) * 4 }
+			xa_mem(out, op * 2, d, a, n)
+			want = "${[XD_L8UI, XD_L32I, XD_S8I, XD_S32I][op]} ${d} ${a} ${n}"
+		} else if k == 6 {
+			op := random(8)
+			n = random(256) - 128
+			xa_put(out, xa_branch([XA_BNONE, XA_BEQ, XA_BLT, XA_BLTU, XA_BANY, XA_BNE, XA_BGE, XA_BGEU][op], a, b, n))
+			want = "${[XD_BNONE, XD_BEQ, XD_BLT, XD_BLTU, XD_BANY, XD_BNE, XD_BGE, XD_BGEU][op]} ${a} ${b} ${n + 4}"
+		} else if k == 7 {
+			op := random(4)
+			n = random(4096) - 2048
+			if op < 2 && random(2) == 0 {
+				n = random(64)
+				xa_half(out, xa_branch0_short([XA_BEQZ, XA_BNEZ][op], a, n))
+			} else {
+				xa_put(out, xa_branch0([XA_BEQZ, XA_BNEZ, XA_BLTZ, XA_BGEZ][op], a, n))
+			}
+			want = "${XD_BEQC + op} ${a} 0 ${n + 4}"
+		} else if k == 8 {
+			op := random(6)
+			c := [-1, 1, 2, 3, 4, 5, 6, 7, 8, 10, 12, 16, 32, 64, 128, 256][random(16)]
+			place := xa_b4(c)
+			if op >= 4 {
+				if c == -1 { c = 32768 }
+				if c == 1 { c = 65536 }
+				place = xa_b4u(c)
+			}
+			n = random(256) - 128
+			xa_put(out, xa_branch_const([XA_BEQI, XA_BNEI, XA_BLTI, XA_BGEI, XA_BLTUI, XA_BGEUI][op], a, place, n))
+			want = "${XD_BEQC + op} ${a} ${c} ${n + 4}"
+		} else if k == 9 {
+			n = random(1 << 18) - (1 << 17)
+			if random(2) == 0 {
+				xa_put(out, xa_j(n))
+				want = "${XD_J} ${n + 4}"
+			} else {
+				xa_put(out, xa_call0(n * 4))
+				want = "${XD_CALL0} ${n * 4 + 4}"
+			}
+		} else if k == 10 {
+			n = 4 * (1 + random(65536))
+			xa_put(out, xa_l32r(d, n))
+			want = "${XD_L32R} ${d} ${-n}"
+		} else {
+			n = random(32)
+			op := random(2)
+			xa_put(out, xa_branch([XA_BBCI, XA_BBSI][op] | (n >> 4), a, n & 15, b))
+			want = "${[XD_BBC, XD_BBS][op]} ${a} ${n} ${b + 4}"
+		}
+		i := xd_decode(xx_number(out))
+		assert i.size == len(out)
+		if i.size == 2 { small += 1 }
+		got := "${i.op} ${i.d} ${i.a} ${i.b} ${i.imm}"
+		if i.op == XD_MOVI || i.op == XD_L32R { got = "${i.op} ${i.d} ${i.imm}" }
+		if i.op == XD_J || i.op == XD_CALL0 { got = "${i.op} ${i.imm}" }
+		if (i.op >= XD_L32I && i.op <= XD_S8I) || i.op == XD_ADDI || i.op == XD_SLLI || i.op == XD_SRAI || i.op == XD_SRLI { got = "${i.op} ${i.d} ${i.a} ${i.imm}" }
+		if i.op >= XD_BEQ && i.op <= XD_BBS { got = "${i.op} ${i.a} ${i.b} ${i.imm}" }
+		if got != want { fail "round ${round}: wrote ${want}, read ${got}" }
+	}
+	assert small > 5000
+}
+
+test "what is not an instruction" {
+	for w in [0x000000, 0xF06D, 0x003000, 0x500000] { assert xd_decode(w).op == XD_NONE }
+	assert xd_decode(0x005000).op == XD_SYSCALL && xd_decode(0x007000).op == XD_WAITI && xd_decode(0x0020C0).op == XD_SYNC
+}
+
+test "arithmetic of the simulator at its edges" {
+	top := 0x80000000
+	ones := 0xFFFFFFFF
+	for t in [
+		[XA_QUOS, top, ones, top], [XA_REMS, top, ones, 0], [XA_QUOS, ones - 6, 2, ones - 2], [XA_REMS, ones - 6, 2, ones],
+		[XA_QUOU, ones, 2, 0x7FFFFFFF], [XA_REMU, ones, 16, 15], [XA_MULUH, ones, ones, ones - 1], [XA_MULSH, top, top, 0x40000000],
+		[XA_MULL, ones, ones, 1], [XA_SUB, 0, 1, ones], [XA_ADD, ones, 1, 0], [XA_ADDX8, 0x20000001, 1, 9], [XA_MINU, ones, 1, 1],
+		[XA_MOVEQZ, 7, 0, 7], [XA_MOVEQZ, 7, 1, 0], [XA_MOVNEZ, 7, 0, 0],
+	] {
+		out := make([]byte, 0)
+		xa_word(out, t[1])
+		xa_word(out, t[2])
+		xa_put(out, xa_l32r(3, 8))
+		// From the next multiple of 4: 12 - 4.
+		xa_put(out, xa_l32r(4, 8))
+		xa_movi(out, 2, 0)
+		xa_rrr(out, t[0], 2, 3, 4)
+		xa_put(out, XA_WAITI)
+		r := xr_new(out, 0x3C000000, 0x42000000, 0x42000008, 4096)
+		xr_run(r, 100)
+		assert r.m.stopped && r.m.x[2] == t[3]
+	}
+}
+
+// The kinds of instructions of a function after xl_legal: t = v op 3, v = v + 1, then what reads t.
+fn xx_legal(first RvInst, change bool, last RvInst) []int {
+	code := [RvInst{op: RV_ENTER, rets: [32, 34, 35]}, first]
+	if change { append(code, RvInst{op: RV_ADDI, d: 32, a: 32, imm: 1}) }
+	append(code, last)
+	append(code, RvInst{op: RV_RET, args: [36, 32]})
+	f := RvFunc{name: "f", code: code, nv: 37, labels: 0}
+	xl_legal(RvHost{static_addr: n => n, global_at: n => n, message: n => n}, f)
+	return map(f.code, i => i.op)
+}
+
+test "two instructions become one only when their operands did not change between" {
+	for change in [false, true] {
+		// (v >> 3) & 7, (v << 2) + w, h + (v < w)
+		field := xx_legal(RvInst{op: RV_SRLI, d: 33, a: 32, imm: 3}, change, RvInst{op: RV_ANDI, d: 36, a: 33, imm: 7})
+		assert contains(field, RV_SRLI) == change
+		sum := xx_legal(RvInst{op: RV_SLLI, d: 33, a: 32, imm: 2}, change, RvInst{op: RV_ADD, d: 36, a: 33, b: 34})
+		assert contains(sum, XT_ADDX) != change && contains(sum, RV_SLLI) == change
+		left := xx_legal(RvInst{op: RV_SLTU, d: 33, a: 32, b: 34}, change, RvInst{op: RV_ADD, d: 36, a: 35, b: 33})
+		assert contains(left, XT_CARRY) != change
+		right := xx_legal(RvInst{op: RV_SLTU, d: 33, a: 34, b: 32}, change, RvInst{op: RV_ADD, d: 36, a: 35, b: 33})
+		assert contains(right, XT_CARRY) != change
+	}
+}
+
+test "branches farther than a branch reaches" {
+	for size in [8, 20, 40, 60, 90, 120, 180, 300] {
+		body := make([]byte, 0)
+		want := 0
+		for round in 0..3 {
+			for k in 0..size { want = (want * 31 + round + k) & 0xFFFFFFF }
+		}
+		for k in 0..size { push(body, "\t\t\tt = (t * 31 + i + xs[${k % 4}] + ${k - k % 4}) & 0xFFFFFFF\n") }
+		src := "fn f(n int, xs []int) int {\n\tt := 0\n\ti := 0\n\twhile i < n {\n\t\tif xs[1] == 1 {\n${str(body)}\t\t}\n\t\ti += 1\n\t}\n\treturn t\n}\nfn main() {\n\tprintln(f(3, [0, 1, 2, 3]), f(3, [0, 7, 2, 3]))\n}\n"
+		assert xx_run(src)?.out == "${want} 0\n"
+	}
+}
+
+test "more code than one table of constants reaches" {
+	// 700 functions of about 400 bytes, each with constants of its own.
+	src := make([]byte, 0)
+	calls := make([]byte, 0)
+	want := 0
+	for k in 0..700 {
+		push(src, "fn f${k}(xs []int) int {\n\tif xs[0] == ${k} { return ${k * 100003 + 5000} }\n")
+		for j in 0..6 { push(src, "\txs[${j + 1}] = xs[${j + 1}] * ${k * 1000 + 70001 + j} + xs[${j}]\n") }
+		push(src, "\treturn xs[1] % ${k * 7 + 100001}\n}\n")
+		if k % 50 == 0 { push(calls, "\tprintln(f${k}([${k}, 1, 2, 3, 4, 5, 6]))\n") } else { push(calls, "\tif len(args()) == ${k + 1} { println(f${k}([1, 2, 3, 4, 5, 6, 7])) }\n") }
+	}
+	img := xx_image("${str(src)}fn main() {\n${str(calls)}}\n", [], "")?
+	assert img.code_end - img.code_at > 270000
+	r := xx_start(img, 10000000)
+	lines := split(r.out, "\n")
+	assert r.code == 0 && len(lines) == 15
+	for k in 0..14 { assert lines[k] == str(k * 50 * 100003 + 5000) }
+}
+
+test "hello world stays small, from the flash memory and from RAM" {
+	src := "fn main() {\n\tprintln(\"hello\", args())\n}\n"
+	img := xx_image(src, ["a", "é"], "")?
+	r := xx_start(img, 1000000)
+	assert r.out == "hello [\"a\", \"é\"]\n" && r.code == 0
+	small := xx_image("fn main() {\n\tprintln(\"hello\")\n}\n", [], "")?
+	r = xx_start(small, 1000000)
+	assert r.out == "hello\n" && len(small.bytes) < 10800 && r.m.count < 17000
+	// Where the boot code looks for its marks.
+	assert xx_number(img.bytes[1024..1028]) == 0xAEDB041D && xx_number(img.bytes[1028..1032]) == 0xAEDB041D
+	ram := xx_image(src, ["a", "é"], "x.ram")?
+	assert ram.data_base == 0x3FC8C000 && ram.heap_lo > ram.data_base + len(ram.bytes) - 16
+	assert xx_start(ram, 1000000).out == "hello [\"a\", \"é\"]\n"
+	// The file for the boot code: header, one part, the sum of its bytes.
+	b := lyc_chip_file(ram, "x.ram")
+	sum := 0xEF
+	for x in ram.bytes { sum = sum ^ int(x) }
+	assert b[0] == 0xE9 && b[1] == 1 && b[12] == 9 && xx_number(b[4..8]) == ram.code_base + ram.entry
+	assert xx_number(b[24..28]) == ram.data_base && xx_number(b[28..32]) == len(ram.bytes) && b[32..32 + len(ram.bytes)] == ram.bytes
+	assert len(b) & 15 == 0 && int(b[len(b) - 1]) == sum
+}
+
+test "traps say what and where, and end with 2" {
+	r := xx_run("fn f(xs []int, i int) int {\n\tprintln(\"at\", i)\n\treturn xs[i]\n}\nfn main() {\n\txs := [1, 2]\n\tprintln(f(xs, len(xs) + 5))\n}\n")?
+	assert r.out == "at 7\ntrap: index out of bounds at test.lych:3\n  at f (test.lych:3)\n  at main (test.lych:7)\n" && r.code == 2
+	r = xx_run("fn main() ! {\n\tfail \"no\"\n}\n")?
+	assert r.out == "error: no\n" && r.code == 1
+	r = xx_run("fn main() {\n\tx := 9223372036854775807\n\tx += len(args()) + 1\n\tprintln(x)\n}\n")?
+	assert contains(r.out, "trap: integer overflow at test.lych:3\n  at main (test.lych:3)\n")
+	r = xx_run("import \"std/chip\"\nfn main() {\n\tprintln(reg_read(0))\n}\n")?
+	assert contains(r.out, "trap: invalid memory access in main\n") && r.code == 2
+	// A word may start anywhere.
+	r = xx_run("import \"std/chip\"\nfn main() {\n\treg_write(0x3FCF0000, 0x04030201)\n\treg_write(0x3FCF0004, 0x08070605)\n\tprintln(reg_read(0x3FCF0003))\n}\n")?
+	assert r.out == "${0x07060504}\n"
+}
+
+test "a full stack is noticed, with small frames and with large ones" {
+	r := xx_run("fn f(n int) int {\n\tif n == 0 { return 0 }\n\treturn f(n + 1) + n % 3 + 1\n}\nfn main() {\n\tprintln(f(1))\n}\n")?
+	assert contains(r.out, "trap: stack overflow in f\n  at f") && contains(r.out, "  at main (test.lych:6)\n") && r.code == 2
+	for vars in [8, 20, 40, 80, 200] {
+		src := make([]byte, 0)
+		push(src, "fn f(n int) int {\n\tif n == 0 { return 0 }\n")
+		for k in 0..vars { push(src, "\tv${k} := f(n - 1) + n * ${k + 3}\n") }
+		push(src, "\treturn 0")
+		for k in 0..vars { push(src, " + v${k}") }
+		push(src, "\n}\nfn main() {\n\tprintln(f(1), f(0))\n\tprintln(f(1000000))\n}\n")
+		r = xx_run(str(src))?
+		assert starts_with(r.out, "${vars * (vars + 5) / 2} 0\ntrap: stack overflow in f\n  at f") && contains(r.out, "  at main (test.lych:${vars + 7})\n") && r.code == 2
+	}
+}
+
+test "the heap: full is an error, and what is freed joins again" {
+	r := xx_run("fn main() {\n\txs := make([]str, 0)\n\tfor i in 0..1000000 { append(xs, \"text number \${i}\") }\n\tprintln(len(xs))\n}\n")?
+	assert contains(r.out, "trap: out of memory in main\n  at main (") && r.code == 2
+	r = xx_run("fn main() {\n\thold := make([]int, 8000, 7)\n\ttotal := 0\n\tfor round in 0..60 {\n\t\tbig := make([]int, 5000 + round * 7 % 1000, round)\n\t\ttotal += sum(big)\n\t\tbig = []\n\t\txs := make([][]int, 0)\n\t\tfor i in 0..60 { append(xs, make([]int, 40 + (i * round) % 90, -1)) }\n\t\tfor x in xs { total += len(x) }\n\t}\n\tprintln(total, sum(hold), live_objects())\n}\n")?
+	assert r.out == "9631810 56000 2\n"
+}
+
+test "pins above 31, and pins that must not be used" {
+	r := xx_run("import \"std/chip\"\nfn main() {\n\tpin_out(48)\n\tpin_set(48, true)\n\tpin_set(48, false)\n\tpin_out(4)\n\tpin_set(4, true)\n\tprintln(pin_get(4))\n\tpin_out(27)\n}\n")?
+	assert r.m.pins[..3] == ["48=1 at 0 ms", "48=0 at 0 ms", "4=1 at 0 ms"]
+	assert starts_with(r.out, "true\ntrap: pins 26 to 32 belong to the flash memory")
+	r = xx_run("import \"std/chip\"\nfn main() {\n\tpin_out(49)\n}\n")?
+	assert starts_with(r.out, "trap: no such pin on this chip (0 to 48)")
+	r = xx_run("import \"std/chip\"\nfn main() {\n\trgb_led(48, 1, 0, 0)\n}\n")?
+	ups := 0
+	for p in r.m.pins { ups += int_of(starts_with(p, "48=1")) }
+	assert r.code == 0 && ups == 24
+}
+
+test "I2C with a device that has registers" {
+	r := xx_run("import \"std/chip\"\nfn main() ! {\n\tb := i2c_open(8, 9, 400000)?\n\tprintln(i2c_scan(b)?)\n\ti2c_write(b, 0x50, [byte(7), byte(0xA5), byte(1), byte(255)])?\n\tfor x in i2c_ask(b, 0x50, [byte(7)], 4)? { print(\"\${int(x)} \") }\n\ti2c_write(b, 0x50, [byte(8)])?\n\tprintln(int(i2c_read(b, 0x50, 1)?[0]))\n\ti2c_write(b, 0x51, [byte(0)]) catch e { println(e) }\n\ti2c_read(b, 200, 1) catch e { println(e) }\n\ti2c_open(8, 9, 5) catch e { println(e) }\n\tprintln(int(i2c_ask(b, 0x50, [byte(9)], 1)?[0]))\n}\n")?
+	assert r.out == "[80]\n165 1 255 0 1\nI2C: nobody answers at address 0x51\nI2C: an address has 7 bits, 0 to 127, not 200\nI2C: 5 clocks a second; 1000 to 400000 are possible\n255\n" && r.code == 0
+	assert r.m.bus.regs[7] == 0xA5 && r.m.bus.regs[9] == 255 && r.m.bus.phase == 0
+}
+
+test "I2C wires that are stuck" {
+	src := "import \"std/chip\"\nfn main() ! {\n\tb := i2c_open(8, 9, 100000)?\n\tprintln(i2c_scan(b)?)\n}\n"
+	for t in [[1, 0, 0], [0, 1000, 1], [0, 5, 2]] {
+		img := xx_image(src, [], "")?
+		r := lyc_xtensa_machine(img)
+		m := r.m
+		m.bus.stuck_scl = t[0] == 1
+		m.bus.stuck_sda = t[1]
+		xr_run(r, 100000000)
+		want := ["error: I2C: the clock (pin 9) is held low: a wire to ground, or a device that hangs\n", "error: I2C: the data wire (pin 8) is held low: a wire to ground, or no power at a device\n", "[80]\n"][t[2]]
+		assert starts_with(str(m.out), want)
+	}
+}
+
+test "SPI sends every byte in order, and takes what comes back" {
+	r := xx_run("import \"std/chip\"\nfn main() ! {\n\ts := spi_open(4, 5, 6, 7, 40000000)?\n\tdata := make([]byte, 0)\n\tfor k in 0..203 { append(data, byte(k)) }\n\tspi_send(s, data)\n\tprintln(spi_move(s, data)? == data, len(spi_move(s, [])?))\n\tt := spi_open(4, 5, -1, -1, 10000000)?\n\tspi_move(t, data) catch e { println(e) }\n\tspi_open(4, 5, -1, -1, 1) catch e { println(e) }\n}\n")?
+	assert r.out == "true 0\nSPI: this bus was opened without a pin for what comes in\nSPI: 1 clocks a second; 10000 to 80000000 are possible\n" && r.code == 0
+	assert len(r.m.bus.sent) == 406
+	for k, x in r.m.bus.sent { assert int(x) == k % 203 }
+	// 80 MHz / 8: a first divider of 1, eight parts, four of them high.
+	assert r.m.devices[0x6002400C] == 0x7 << 12 | 3 << 6 | 7
+}

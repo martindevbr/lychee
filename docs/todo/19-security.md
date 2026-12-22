@@ -35,7 +35,6 @@ The items below are what is still missing.
 **In short:** an attacker should not be able to stop a server with cheap requests. Sizes, silent and slow clients, connections per address, prepared map keys and costly password hashes are covered.
 
 **What is missing:**
-- **`regex_find_all` takes quadratic time** when each match reads to the end of the text. Measured on 22 December 2026 with `a*b|a` on a run of `a`: 0.6 s for 5,000 bytes, 9.8 s for 20,000. A site that searches texts of its users with such a pattern can be stopped with one request.
 - Cycles in long-running servers (item 3.2).
 
 ## 19.8 Capabilities and least privilege (P2, L)

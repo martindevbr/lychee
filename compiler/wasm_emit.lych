@@ -3,6 +3,12 @@
 import "wasm_code.lych"
 import "wasm_cfg.lych"
 
+// A trap that several checks jump to: its message and its place, with the copy above it.
+struct WxTrap {
+	msg int
+	place int
+}
+
 struct WmEmit {
 	g WmGen
 	f IrFunc
@@ -28,7 +34,7 @@ struct WmEmit {
 	loop_of []int
 	// traps at the end of the function: message << 32 | place to number, and the list
 	traps map[int]int
-	trap_list []int
+	trap_list []WxTrap
 }
 
 // Temporaries are registers from f.nv on: one for conversions, three for checked arithmetic,

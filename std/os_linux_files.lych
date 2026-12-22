@@ -2,12 +2,6 @@
 
 // ---- files, used by std/fs ----
 
-// The kind and the permissions of a file in what fstat gives; the size and the times are at the
-// same places on every processor, this is not (std/os_linux_arm64.lych).
-fn __st_mode(st int) int {
-	return __ld(st + 24)
-}
-
 // True when the descriptor is a directory (fstat, st_mode).
 fn __is_dir(fd int) bool {
 	st := __scratch()
@@ -97,6 +91,14 @@ fn __os_mtime(h int) int {
 	return __ld(st + 88)
 }
 
+// The size in bytes and the time of the last change, in milliseconds since 1970, of a file or
+// directory; [] when there is none.
+fn __os_file_info(path str) []int {
+	st := __scratch()
+	if __ok(__syscall(4, __buf(__addr(path)), st, 0, 0, 0, 0)) != 0 { return [] }
+	return [__ld(st + 48), __ld(st + 88) * 1000 + __ld(st + 96) / 1000000]
+}
+
 // Makes a file readable and writable by its owner only (mode 600).
 fn __os_private(path str) {
 	__syscall(90, __buf(__addr(path)), 384, 0, 0, 0, 0)
@@ -177,6 +179,35 @@ fn __os_open_excl(path str) int {
 	return fd
 }
 
+// Opens a file, creating it when missing, and locks it for this program: its descriptor, -1
+// when it cannot be opened, -2 when somebody else has the lock. It is another one than that of
+// __os_open_excl only in what it says.
+fn __os_file_lock(path str) int {
+	// O_RDWR | O_CREAT | O_CLOEXEC
+	fd := __ok(__syscall(2, __buf(__addr(path)), 524354, 420, 0, 0, 0))
+	if fd < 0 { return -1 }
+	// LOCK_EX | LOCK_NB
+	r := __ok(__syscall(73, fd, 6, 0, 0, 0, 0))
+	if r == 0 { return fd }
+	__os_close(fd)
+	if __oserr == 11 { return -2 }
+	return -1
+}
+
+// Gives the lock back at once, also when a program that is just being started has the
+// descriptor for a moment. (LOCK_UN)
+fn __os_file_unlock(h int) {
+	__syscall(73, h, 8, 0, 0, 0, 0)
+	__os_close(h)
+}
+
+// Gives the file at `to` the permissions of the one at `from`.
+fn __os_same_mode(from str, to str) {
+	st := __scratch()
+	if __syscall(4, __buf(__addr(from)), st, 0, 0, 0, 0) != 0 { return }
+	__syscall(90, __buf(__addr(to)), __st_mode(st) & 4095, 0, 0, 0, 0)
+}
+
 // Reads up to n bytes at offset off. Returns the count, less at the end of the file.
 fn __os_pread(h int, p int, n int, off int) int {
 	done := 0
@@ -219,9 +250,7 @@ fn __os_truncate(h int, size int) bool {
 // Creates a file that does not exist yet, for writing. Returns its descriptor, or -1.
 fn __os_create(path str) int {
 	// O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC
-	fd := __syscall(2, __buf(__addr(path)), 524481, 420, 0, 0, 0)
-	if fd < 0 { return -1 }
-	return fd
+	return __ok(__syscall(2, __buf(__addr(path)), 524481, 420, 0, 0, 0))
 }
 
 // Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2
@@ -297,6 +326,27 @@ fn __os_memory() int {
 	return most
 }
 
+// The memory of the machine and what programs can still get of it, in bytes, or the same of the
+// limit of the container.
+fn __os_memory_now() []int {
+	free := 0
+	fd := __os_open("/proc/meminfo", 0)
+	if fd >= 0 {
+		buf := make([]byte, 0)
+		while __read_into(fd, buf, 4096) > 0 { }
+		__os_close(fd)
+		for l in split(str(buf), "\n") {
+			if starts_with(l, "MemAvailable:") { free = parse_int(trim(l[13..find(l, "kB")])) or 0 }
+		}
+	}
+	free = free * 1024
+	for pair in [["/sys/fs/cgroup/memory.max", "/sys/fs/cgroup/memory.current"], ["/sys/fs/cgroup/memory/memory.limit_in_bytes", "/sys/fs/cgroup/memory/memory.usage_in_bytes"]] {
+		most := __first_number(pair[0])
+		if most > 0 { free = min(free, max(most - __first_number(pair[1]), 0)) }
+	}
+	return [__os_memory(), free]
+}
+
 // The first number in a file, 0 when it has none at its start or cannot be read.
 fn __first_number(path str) int {
 	// O_RDONLY | O_CLOEXEC
@@ -323,3 +373,9 @@ fn __first_number(path str) int {
 fn __os_zone(name str) ?[]int { return none }
 fn __os_zone_name() str { return "" }
 fn __os_zone_years(name str, from int, to int) [][]int { return [] }
+
+// The kind and the permissions of a file in what fstat gives; the size and the times are at the
+// same places on every processor, this is not (std/os_linux_arm64.lych).
+fn __st_mode(st int) int {
+	return __ld(st + 24)
+}

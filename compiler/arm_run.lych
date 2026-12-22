@@ -9,7 +9,7 @@
 import "std/fs"
 import "std/host"
 import "arm_decode.lych"
-import "arm_host.lych"
+import "arm_start.lych"
 
 // The variables of this process, as `name=value`. A file of /proc has no size to go by.
 fn _environment() []str {
@@ -37,6 +37,12 @@ fn main() {
 		}
 		return
 	}
+	// How it is started again for a program that may have only so much memory.
+	data := 0
+	if len(a) > 1 && starts_with(a[0], "data=") {
+		data = parse_int(a[0][5..]) or 0
+		remove(a, 0)
+	}
 	if len(a) == 0 || os_name() != "linux" {
 		println("usage, on Linux: arm_run file [arguments]")
 		exit(1)
@@ -47,6 +53,7 @@ fn main() {
 		exit(1)
 	}
 	s := ax_new(full_path(a[0]) or a[0], file, a[1..], _environment())
+	s.host.data = data
 	report := false
 	for w in split(env("LYCHEE_SIM") or "", " ") {
 		if w == "weak" { s.weak = true }

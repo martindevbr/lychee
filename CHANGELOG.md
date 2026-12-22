@@ -4,6 +4,22 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- `std/chip`: I2C on any two pins, with errors that name the wire or the address, and SPI up to 80 MHz.
+- ESP32-S3: output and input over the chip's own USB port, chosen when the program runs.
+- `examples/chip/cardputer`: a calculator with formulas, functions and curves for the M5Stack Cardputer ADV.
+
+## 0.17.0
+
+Connections for every protocol, programs for the ESP32-S3, and a repair that servers should have: a text sent by a stranger could keep `regex_find_all` busy for seconds.
+
+- **A regex can no longer hold a server up.** `regex_find_all`, `regex_replace` and `regex_split` read the text once, however many matches there are: `a*b|a` on 20,000 bytes takes 4 ms in place of 9.8 s. No pattern or text makes a search take more than the length of the text times the size of the pattern. Searches with groups are about 5 times as fast.
+- **Calls and arithmetic are faster:** small recursive functions run several levels without a call, and values share registers better. Sums of long lists use vectors, with the same stop at an overflow. A native hello world is 2 KB larger.
+- Stack traces show every call, also those the compiler expanded in place (not yet on chips).
+- **New module `std/net`:** TCP, TLS (also on an open connection) and UDP, and numbers of 2, 4 and 8 bytes in both orders, for programs that speak any protocol. Certificates are always checked; `net_trust` names an authority of one's own for one host.
+- `ws_connect` opens `wss://`. `http_stream`, `http_piece` and `http_event` read an answer as it comes. `http_timeout` limits the headers of an answer as a whole.
+- **Windows:** `write_file` and `append_file` work while another program or thread has the file open for reading, and two that append to one file do not overwrite each other. Before, the call failed with "used by another process", as it does not on Linux.
+- **New target `esp32s3`:** native programs for the ESP32-S3, tested on a real board, started from flash or RAM (`-o name.ram`), with a simulator for `run` and `test`. The compiler writes every byte; no other tools are needed to build. No radio, no second core and no extra memory yet.
+- `std/chip`: pins above 31, `rgb_led` and `time_us`. Chips have shorter 64-bit arithmetic and a heap that keeps room for large blocks; the ESP32-C3 notices a full stack even where writing below the RAM is no error.
 - AES-GCM is about three times as fast on processors with VAES, and ChaCha20-Poly1305 up to 1.8 times with AVX2 and BMI2; https uses both. The https client on Linux decrypts in place. The http client keeps its receive buffer between requests.
 
 ## 0.16.0

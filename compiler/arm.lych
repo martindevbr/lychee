@@ -21,12 +21,13 @@ import "ir.lych"
 import "lower_state.lych"
 import "opt.lych"
 import "opt_flow.lych"
+import "opt_inline.lych"
 import "regalloc.lych"
 import "x64.lych"
 import "x64_asm.lych"
 
 fn am_prepare(cx LwCx, lowered []?IrFunc) BkProg {
-	p := BkProg{cx: cx, linux: true, funcs: lowered, keep: [], helpers: [cx.index["__arm_copy"], cx.index["__arm_fill"], -1, -1]}
+	p := BkProg{cx: cx, copies: op_copies(true), linux: true, funcs: lowered, keep: [], helpers: [cx.index["__arm_copy"], cx.index["__arm_fill"], -1, -1]}
 	for i, f in cx.prog.funcs {
 		if an_is_stub(f.name) { p.funcs[i] = none }
 	}
@@ -34,7 +35,7 @@ fn am_prepare(cx LwCx, lowered []?IrFunc) BkProg {
 	entry := cx.index["__entry"]
 	main := cx.index["main"] or -1
 	if main >= 0 && !has(cx.statics.funcs, main) { op_exit_releases(p.funcs, entry, main) }
-	op_run(p.funcs, op_opts(env("LYCHEE_OPT") or ""))
+	op_run_noted(p.funcs, op_opts(env("LYCHEE_OPT") or ""), p.copies)
 	p.keep = bk_reached(p, [entry])
 	return p
 }

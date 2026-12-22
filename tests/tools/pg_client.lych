@@ -1,0 +1,170 @@
+// The program that tests/tools/pg_check.py drives.
+//
+//	pg_client hex URL               each line of the input is a query; prints its rows, values in hex
+//	pg_client echo URL TYPE         each line is a value in hex, sent as $1; prints what $1::TYPE::text is
+//	pg_client twice N URL MS        N times: opens, asks twice for its own number, closes
+//	pg_client storm URL THREADS SECONDS
+import "std/postgres"
+import "std/encoding"
+import "std/json"
+
+fn hex(s str) str { return hex_encode(bytes(s)) }
+
+fn rows_text(rows []map[str]str) str {
+	out := make([]str, 0)
+	for r in rows {
+		cells := make([]str, 0)
+		for k, v in r { append(cells, "${k}=${hex(v)}") }
+		append(out, join(cells, ","))
+	}
+	return join(out, ";")
+}
+
+struct Job {
+	db Pg
+	id int
+	until int
+	out chan Tally
+}
+
+struct Tally {
+	right int
+	wrong int
+	moved int
+	unsure int
+	codes map[str]int
+}
+
+fn note(t Tally, e str) {
+	code := pg_code(e)
+	if code == "" { code = e }
+	t.codes[code] = (t.codes[code] or 0) + 1
+}
+
+fn move(j Job, mine str) !bool {
+	from := str(random(10) + 1)
+	to := str(random(10) + 1)
+	return pg_transaction(j.db, () => {
+		pg_exec(j.db, "update accounts set sum = sum - 1 where id = $1", [from])?
+		if random(4) == 0 { fail "changed my mind" }
+		pg_exec(j.db, "update accounts set sum = sum + 1 where id = $1", [to])?
+		pg_exec(j.db, "insert into moves values ($1)", [mine])?
+		return true
+	})?
+}
+
+fn storm(j Job) {
+	t := Tally{codes: make(map[str]int)}
+	n := 0
+	while time_ms() < j.until {
+		n += 1
+		mine := "${j.id}-${n}"
+		way := random(20)
+		if way == 0 {
+			// A statement that takes too long.
+			pg_timeout(j.db, 30)
+			pg_query(j.db, "select pg_sleep(0.2)", []) catch e {
+				note(t, e)
+				[]
+			}
+			pg_timeout(j.db, 5000)
+		} else if way == 1 {
+			pg_exec(j.db, "insert into accounts values (1, 0)", []) catch e {
+				note(t, e)
+				0
+			}
+		} else if way < 6 {
+			ok := move(j, mine) catch e {
+				note(t, e)
+				if pg_code(e) == "08007" { t.unsure += 1 }
+				false
+			}
+			if ok { t.moved += 1 }
+		} else {
+			rows := pg_query(j.db, "select $1 as mine, repeat('x', $2::int) as pad", [mine, str(random(3000))]) catch e {
+				note(t, e)
+				continue
+			}
+			if len(rows) == 1 && (rows[0]["mine"] or "") == mine { t.right += 1 } else { t.wrong += 1 }
+		}
+	}
+	send(j.out, t)
+}
+
+fn hex_way(url str) ! {
+	db := pg_open(url)?
+	for sql in lines(read_all()) {
+		rows := pg_query(db, pg_raw(sql), []) catch e {
+			println("error: ${e}")
+			continue
+		}
+		println(rows_text(rows))
+	}
+	pg_close(db)
+}
+
+fn echo_way(url str, kind str) ! {
+	db := pg_open(url)?
+	for line in lines(read_all()) {
+		value := str(hex_decode(line)?)
+		r := pg_query(db, pg_raw("select $1::${kind}::text as v"), [value]) catch e {
+			println("error: ${e}")
+			continue
+		}
+		println(hex(r[0]["v"] or ""))
+	}
+	pg_close(db)
+}
+
+fn twice(n int, url str, limit int) {
+	for i in 0..n {
+		t0 := time_ms()
+		db := pg_open(url) catch e {
+			println("open ${e} @${time_ms() - t0}")
+			flush()
+			continue
+		}
+		pg_timeout(db, limit)
+		said := make([]str, 0)
+		for k in 0..2 {
+			mine := "${i}.${k}"
+			rows := pg_query(db, "select $1 as mine, 'two' as b", [mine]) catch e {
+				append(said, "error: ${e}")
+				continue
+			}
+			append(said, rows_text(rows))
+		}
+		pg_close(db)
+		println("asked ${join(said, " | ")} @${time_ms() - t0}")
+		flush()
+	}
+}
+
+fn storm_way(url str, n int, seconds int) ! {
+	db := pg_open(url)?
+	pg_timeout(db, 5000)
+	out := make(chan Tally)
+	until := time_ms() + seconds * 1000
+	for i in 0..n { spawn(storm, Job{db: db, id: i, until: until, out: out}) }
+	total := Tally{codes: make(map[str]int)}
+	for i in 0..n {
+		t := recv(out)?
+		total.right += t.right
+		total.wrong += t.wrong
+		total.moved += t.moved
+		total.unsure += t.unsure
+		for k, v in t.codes { total.codes[k] = (total.codes[k] or 0) + v }
+	}
+	last := pg_query(db, "select count(*) as n from pg_stat_activity where application_name = 'storm'", [])?
+	println(json_encode(total))
+	println(last[0]["n"] or "")
+	pg_close(db)
+}
+
+fn main() ! {
+	a := args()
+	if a[0] == "hex" { hex_way(a[1])? }
+	if a[0] == "echo" { echo_way(a[1], a[2])? }
+	if a[0] == "twice" { twice(parse_int(a[1])?, a[2], parse_int(a[3])?) }
+	if a[0] == "storm" { storm_way(a[1], parse_int(a[2])?, parse_int(a[3])?)? }
+}

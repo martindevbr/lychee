@@ -1,6 +1,7 @@
 // A function as a whole: prologue, epilogue, early returns, the code out of line, calls.
 
 import "ir.lych"
+import "opt_flow.lych"
 import "regalloc.lych"
 import "x64.lych"
 import "x64_asm.lych"
@@ -59,7 +60,7 @@ fn xe_early_homes(e XmEmit, insts []IrInst) bool {
 		if !fine || !xe_known(e, i.a) || !xe_known(e, i.b) { return false }
 		d := i.d
 		// Its interval ends in this block, and it has one.
-		if e.info.ndef[d] != 1 || e.al.start[d] > last || e.al.end[d] > last || contains(e.over_v, d) || len(spare) == 0 { return false }
+		if e.info.ndef[d] != 1 || e.al.ranges.start[d] > last || e.al.ranges.end[d] > last || contains(e.over_v, d) || len(spare) == 0 { return false }
 		append(e.over_v, d)
 		append(e.over_l, spare[len(spare) - 1])
 		remove(spare, len(spare) - 1)
@@ -149,7 +150,8 @@ fn xe_params(e XmEmit) {
 	for k, p in e.f.params {
 		if k >= 4 { break }
 		l := xe_loc(e, p)
-		if l < 0 { continue }
+		// Nobody reads what the parameter comes with: its home may belong to another now.
+		if l < 0 || e.al.ranges.start[p] != 1 { continue }
 		if l < RA_XMM {
 			xe_move_from(e, l, XS_REG, regs[k])
 		} else if l < RA_STACK {
@@ -163,7 +165,7 @@ fn xe_params(e XmEmit) {
 		if k < 4 { continue }
 		from := e.frame + 8 * len(e.pushed) + 8 + 8 * k
 		l := xe_loc(e, p)
-		if l < 0 { continue }
+		if l < 0 || e.al.ranges.start[p] != 1 { continue }
 		if l < RA_XMM {
 			xm_load(e.a, l, RA_RSP, from)
 		} else if l < RA_STACK {
@@ -175,10 +177,27 @@ fn xe_params(e XmEmit) {
 	}
 }
 
+// Where a jump to block b ends up.
+fn xe_lead(e XmEmit, b int) int {
+	start := b
+	for _ in 0..len(e.f.blocks) {
+		if b == 0 || e.info.loop_head[b] { return b }
+		for i in e.f.blocks[b].insts {
+			if i.op == IR_JMP { break }
+			if i.op != IR_MOV || !ir_is_reg(i.a) { return b }
+			l := e.al.loc[i.d]
+			if l >= 0 && l != e.al.loc[ir_num(i.a)] { return b }
+		}
+		b = op_last(e.f.blocks[b]).x
+	}
+	// A circle of such blocks is a loop that does nothing.
+	return start
+}
+
 fn xm_emit(g XmGen, f IrFunc, al RaAlloc, info XmInfo, short []bool) XmEmit {
 	n := len(f.blocks)
 	a := xm_asm(short)
-	e := XmEmit{g: g, f: f, al: al, info: info, a: a, traps: make(map[int]int)}
+	e := XmEmit{g: g, f: f, al: al, info: info, a: a, tails: make(map[int]int), traps: make(map[int]int)}
 	// Frame: outgoing arguments at the bottom, then the stack slots of spilled values.
 	e.out_area = 8 * info.out_words
 	for r in ra_callee_order() {
@@ -197,6 +216,14 @@ fn xm_emit(g XmGen, f IrFunc, al RaAlloc, info XmInfo, short []bool) XmEmit {
 		skip[0] = true
 		skip[e.exit] = info.preds[e.exit] == 1
 	}
+	// Blocks that come to nothing but a jump, once copies between registers with the same home
+	// are gone: jumps to them go on to where they lead.
+	e.leads = make([]int, n)
+	for bi in 0..n { e.leads[bi] = xe_lead(e, bi) }
+	for bi in 1..n {
+		if e.leads[bi] != bi { skip[bi] = true }
+	}
+	if resumes { e.other = e.leads[e.other] }
 	index := 0
 	for bi, b in f.blocks {
 		if info.loop_head[bi] && !skip[bi] { xm_align_loop(a) }
@@ -216,7 +243,7 @@ fn xm_emit(g XmGen, f IrFunc, al RaAlloc, info XmInfo, short []bool) XmEmit {
 			if k + 1 < len(insts) {
 				j := insts[k + 1]
 				if i.op == IR_BIN && i.sub == IB_FSET && i.x > CC_NE && j.op == IR_BR && j.sub <= CC_NE && j.b == 0 && j.a == ir_reg(i.d) && info.nuse[i.d] == 1 {
-					if j.sub == CC_NE { xe_float_branch(e, i, j.x, j.y, next) } else { xe_float_branch(e, i, j.y, j.x, next) }
+					if j.sub == CC_NE { xe_float_branch(e, i, e.leads[j.x], e.leads[j.y], next) } else { xe_float_branch(e, i, e.leads[j.y], e.leads[j.x], next) }
 					k += 2
 					index += 2
 					continue
@@ -259,9 +286,9 @@ fn xe_stub(e XmEmit, s XmStub) {
 		regs := [RA_RAX, RA_RCX, RA_RDX, RA_R8, RA_R9, RA_R10, RA_R11]
 		for r in regs { xm_push(a, r) }
 		xm_alu_i(a, 5, RA_RSP, 8)
-		xe_static_addr(e, RA_RCX, s.place)
+		xe_static_addr(e, RA_RCX, ir_place(s.place))
 		xe_call(e, e.g.ovf_log)
-		xe_site(e, e.g.p.cx.statics.place_pos[s.place] or 0, 8)
+		xe_site(e, (e.g.p.cx.statics.place_pos[ir_place(s.place)] or 0) | (ir_copy(s.place) << 32), 8)
 		xm_alu_i(a, 0, RA_RSP, 8)
 		reverse(regs)
 		for r in regs { xm_pop(a, r) }
@@ -272,10 +299,20 @@ fn xe_stub(e XmEmit, s XmStub) {
 		xm_rr(a, 1, 0xF7, 7, s.reg)
 		xm_jmp(a, s.back)
 	} else {
-		xe_static_addr(e, RA_RCX, s.msg)
-		xe_static_addr(e, RA_RDX, s.place)
-		xe_call(e, e.g.trap)
-		xe_site(e, e.g.p.cx.statics.place_pos[s.place] or 0, 0)
+		// As called from the stub, whichever way it goes: a tail leaves the return address.
+		if s.kind == XT_TAIL || e.uses[s.reg] == 1 {
+			xe_static_addr(e, RA_RCX, s.msg)
+			xe_static_addr(e, RA_RDX, ir_place(s.place))
+		}
+		if s.kind == XT_TAIL {
+			xm_b(a, 0xE9)
+			xm_d32(a, 0)
+			append(a.call_at, len(a.code) - 4)
+			append(a.call_to, e.g.trap)
+			return
+		}
+		if e.uses[s.reg] == 1 { xe_call(e, e.g.trap) } else { xm_calls(a, s.back) }
+		xe_site(e, (e.g.p.cx.statics.place_pos[ir_place(s.place)] or 0) | (ir_copy(s.place) << 32), 0)
 	}
 }
 

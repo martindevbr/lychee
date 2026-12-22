@@ -43,7 +43,7 @@ fn main() {
 test "count" { assert count("b a\nb")["b"] == 2 }
 ```
 
-Standard input: `split(read_all(), "\n")` ends with an empty piece, and lines from Windows end in `\r`; `trim(line)` removes it. Line by line, to answer before the input ends:
+Standard input: `lines(read_all())`. Line by line, to answer before the input ends:
 
 ```lychee
 fn main() {

@@ -1,0 +1,265 @@
+// Part of std/tls on Windows: a connection of SChannel that several threads use.
+
+import "std/tls"
+
+// The thread of a WebSocket reads while others write, so its connection lives in a block of
+// shared memory: +0 state (1 open, 2 the server has ended, 3 failed), +8 lock of the context
+// and of the output, +16 context, +32 credentials, +48 header, +56 trailer and +64 most data of
+// a record, +72 the host as a text of the system, +80 1 while SChannel waits for the rest of a
+// message after the handshake. As in std/tls13_records, which std/ws knows: +832 input
+// buffer, +840 its size, +848 first and +856 end of its unread bytes, +864 decrypted bytes
+// not taken yet and +872 their count, +880 output, +888 its length, +896 how much of it is
+// sent, +904 the plain bytes in it. +912 output of SChannel that waits, and +920 its length.
+
+const __SC_IN = 65520
+
+// The block of an open connection, which is t's no more.
+fn __tls_share(t TlsState) int {
+	b := __salloc(928)
+	__st(b, 1)
+	__copy(b + 16, __buf(__addr(t.ctx)), 16)
+	__copy(b + 32, __buf(__addr(t.cred)), 16)
+	__st(b + 48, t.header)
+	__st(b + 56, t.trailer)
+	__st(b + 64, t.max)
+	__st(b + 72, __salloc(len(t.host) + 1))
+	__copy(__ld(b + 72), __buf(__addr(t.host)), len(t.host))
+	n := len(t.enc) - t.epos
+	size := max(n, __SC_IN)
+	__st(b + 832, __salloc(size))
+	__st(b + 840, size)
+	__copy(__ld(b + 832), __buf(__addr(t.enc)) + t.epos, n)
+	__st(b + 856, n)
+	__st(b + 880, __salloc(t.header + t.max + t.trailer))
+	t.on = false
+	return b
+}
+
+// The operations on it, numbered as in __ts_op of std/tls13_records.
+fn __tls_common(op int, t int, fd int, p int, n int) int {
+	if op == 1 { return __sc_take(t, p, n) }
+	if op == 2 { return __sc_room(t) }
+	if op == 3 { return __sc_send(t, fd, p, n) }
+	if op == 5 { __sc_close(t, fd) }
+	if op == 6 {
+		__delete_ctx(t + 16)
+		for at in [72, 832, 880, 912] {
+			if __ld(t + at) != 0 { __sfree(__ld(t + at)) }
+		}
+		__fill(t, 928, 0)
+		__sfree(t)
+	}
+	return 0
+}
+
+// Where to put received bytes. A record is shorter than the buffer, so there is room.
+fn __sc_room(t int) int {
+	b := __ld(t + 832)
+	start := __ld(t + 848)
+	if start > 0 {
+		n := __ld(t + 856) - start
+		__copy(b, b + start, n)
+		__st(t + 848, 0)
+		__st(t + 856, n)
+	}
+	return b + __ld(t + 856)
+}
+
+// Takes up to n decrypted bytes to p: their count, 0 at the end, -1 on failure, -2 when more
+// input is needed.
+fn __sc_take(t int, p int, n int) int {
+	bufs := make([]int, 8)
+	desc := [4 << 32, 0]
+	desc[1] = __buf(__addr(bufs))
+	while true {
+		have := __ld(t + 872)
+		if have > 0 {
+			from := __ld(t + 864)
+			k := min(have, n)
+			__copy(p, from, k)
+			__st(t + 864, from + k)
+			__st(t + 872, have - k)
+			return k
+		}
+		if __ld(t) == 2 { return 0 }
+		if __ld(t) == 3 { return -1 }
+		start := __ld(t + 848)
+		end := __ld(t + 856)
+		if end == start { return -2 }
+		if __ld(t + 80) == 1 {
+			r := __sc_step(t)
+			if r != 1 { return r }
+			continue
+		}
+		bufs[0] = (end - start) | (1 << 32)
+		bufs[1] = __ld(t + 832) + start
+		for i in 2..8 { bufs[i] = 0 }
+		c := __sec(__decrypt(t + 16, desc, 0, 0))
+		if c == 0x80090318 {
+			// The record is not all here. One that fills the buffer is none.
+			if end - start < __ld(t + 840) { return -2 }
+			__st(t, 3)
+			return -1
+		}
+		if c == 0x00090317 {
+			__st(t, 2)
+			return 0
+		}
+		if c != 0 && c != 0x00090321 {
+			__st(t, 3)
+			return -1
+		}
+		extra := 0
+		for i in 0..4 {
+			size := bufs[i * 2] & 0xFFFFFFFF
+			kind := (bufs[i * 2] >> 32) & 0xFFFFFFFF
+			if kind == 1 {
+				__st(t + 864, bufs[i * 2 + 1])
+				__st(t + 872, size)
+			}
+			if kind == 5 { extra = size }
+		}
+		__st(t + 848, end - extra)
+		if c == 0x00090321 { __st(t + 80, 1) }
+	}
+}
+
+// Gives SChannel a message that came after the handshake (session tickets, new keys). Returns
+// 1 when it is done with it, -2 when it needs more, -1 on failure.
+fn __sc_step(t int) int {
+	inb := [0, 0, 0, 0]
+	idesc := [2 << 32, 0]
+	idesc[1] = __buf(__addr(inb))
+	outb := [2 << 32, 0]
+	odesc := [1 << 32, 0]
+	odesc[1] = __buf(__addr(outb))
+	attr := make([]int, 2)
+	expiry := make([]int, 1)
+	end := __ld(t + 856)
+	inb[0] = (end - __ld(t + 848)) | (2 << 32)
+	inb[1] = __ld(t + 832) + __ld(t + 848)
+	// Nobody may encrypt while the keys change.
+	__os_lock(t + 8)
+	c := __sec(__init_ctx(t + 32, t + 16, __ld(t + 72), 8 | 4 | 16 | 256 | 16384 | 32768, 0, 0, __buf(__addr(idesc)), 0, 0, odesc, attr, expiry))
+	if outb[1] != 0 {
+		n := outb[0] & 0xFFFFFFFF
+		if n > 0 && c != 0x80090318 {
+			had := __ld(t + 920)
+			nb := __salloc(had + n)
+			if had > 0 {
+				__copy(nb, __ld(t + 912), had)
+				__sfree(__ld(t + 912))
+			}
+			__copy(nb + had, outb[1], n)
+			__st(t + 912, nb)
+			__st(t + 920, had + n)
+		}
+		__free_ctx_buf(outb[1])
+	}
+	__os_unlock(t + 8)
+	if c == 0x80090318 { return -2 }
+	if (c != 0 && c != 0x00090312) || __ld(t + 920) > 65536 {
+		__st(t, 3)
+		return -1
+	}
+	extra := 0
+	if (inb[2] >> 32) & 0xFFFFFFFF == 5 { extra = inb[2] & 0xFFFFFFFF }
+	__st(t + 848, end - extra)
+	if c == 0 { __st(t + 80, 0) }
+	return 1
+}
+
+// Sends what waits in the output: 1 when nothing is left, 0 when the socket is full, -1 when
+// the connection is broken.
+fn __sc_flush(t int, fd int) int {
+	while __ld(t + 896) < __ld(t + 888) {
+		k := __os_send_nb(fd, __ld(t + 880) + __ld(t + 896), __ld(t + 888) - __ld(t + 896))
+		if k == -2 { return 0 }
+		if k <= 0 { return -1 }
+		__st(t + 896, __ld(t + 896) + k)
+	}
+	__st(t + 888, 0)
+	__st(t + 896, 0)
+	return 1
+}
+
+// Moves output of SChannel, as much as fits, to the output that goes out.
+fn __sc_words(t int) {
+	n := __ld(t + 920)
+	if n == 0 { return }
+	b := __ld(t + 912)
+	k := min(n, __ld(t + 48) + __ld(t + 64) + __ld(t + 56))
+	__copy(__ld(t + 880), b, k)
+	__st(t + 888, k)
+	__copy(b, b + k, n - k)
+	__st(t + 920, n - k)
+	if n == k {
+		__sfree(b)
+		__st(t + 912, 0)
+	}
+}
+
+// Encrypts up to n bytes at p and sends them: the count that went out, -1 when the connection
+// is broken, -2 when the socket is full. After -2 the caller must come back with the same bytes.
+fn __sc_send(t int, fd int, p int, n int) int {
+	__os_lock(t + 8)
+	r := __sc_put(t, fd, p, n)
+	__os_unlock(t + 8)
+	return r
+}
+
+fn __sc_put(t int, fd int, p int, n int) int {
+	if __ld(t) == 3 { return -1 }
+	while true {
+		r := __sc_flush(t, fd)
+		if r == 0 { return -2 }
+		if r < 0 { return -1 }
+		done := __ld(t + 904)
+		if done > 0 {
+			__st(t + 904, 0)
+			return done
+		}
+		if __ld(t + 920) > 0 {
+			__sc_words(t)
+			continue
+		}
+		head := __ld(t + 48)
+		tail := __ld(t + 56)
+		m := min(n, __ld(t + 64))
+		o := __ld(t + 880)
+		__copy(o + head, p, m)
+		bufs := [head | (7 << 32), o, m | (1 << 32), o + head, tail | (6 << 32), o + head + m, 0, 0]
+		desc := [4 << 32, 0]
+		desc[1] = __buf(__addr(bufs))
+		if __encrypt(t + 16, 0, desc, 0) != 0 { return -1 }
+		__st(t + 888, (bufs[0] & 0xFFFFFFFF) + (bufs[2] & 0xFFFFFFFF) + (bufs[4] & 0xFFFFFFFF))
+		__st(t + 904, m)
+	}
+	return -1
+}
+
+// Says close_notify, once, as far as the socket takes it.
+fn __sc_close(t int, fd int) {
+	__os_lock(t + 8)
+	if __ld(t) != 3 && __sc_flush(t, fd) == 1 {
+		kind := [1]
+		tok := [4 | (2 << 32), 0]
+		tok[1] = __buf(__addr(kind))
+		desc := [1 << 32, 0]
+		desc[1] = __buf(__addr(tok))
+		outb := [2 << 32, 0]
+		odesc := [1 << 32, 0]
+		odesc[1] = __buf(__addr(outb))
+		attr := make([]int, 2)
+		expiry := make([]int, 1)
+		if __apply_token(t + 16, desc) == 0 {
+			__init_ctx(t + 32, t + 16, __ld(t + 72), 8 | 4 | 16 | 256 | 16384 | 32768, 0, 0, 0, 0, 0, odesc, attr, expiry)
+			if outb[1] != 0 {
+				__os_send_nb(fd, outb[1], outb[0] & 0xFFFFFFFF)
+				__free_ctx_buf(outb[1])
+			}
+		}
+	}
+	__st(t, 3)
+	__os_unlock(t + 8)
+}

@@ -12,6 +12,14 @@ fn read_file(path str) !str {
 		if got <= 0 { break }
 		done += got
 	}
+	// The files of /proc say that they are empty: what they have is known only by reading.
+	while n == 0 {
+		b := __addr(buf)
+		if __ld(b) + 65536 > __ld(b + 8) { __grow(b, 1, max(__ld(b) * 2, __ld(b) + 65536)) }
+		got := __os_read(h, __ld(b + 16) + __ld(b), 65536)
+		if got <= 0 { break }
+		__st(b, __ld(b) + got)
+	}
 	__os_close(h)
 	if done < n { fail "cannot read ${path}" }
 	return __as_str(buf)
@@ -23,6 +31,79 @@ fn write_file(path str, data str) ! {
 	put := __os_put(h, __buf(__addr(data)), len(data))
 	__os_close(h)
 	if put != len(data) { fail "cannot write ${path}" }
+}
+
+// Writes a file so that whoever reads it finds the old contents or the new, never a part, also
+// after a crash: into a new file beside it, which then takes its place. It needs the right to make
+// files there. A link stays a link.
+fn replace_file(path str, data str) ! {
+	place := __os_full(path)
+	if place == "" { place = path }
+	new := ""
+	h := -1
+	// Another thread, or a program that crashed, may have the first names.
+	for k in 0..100 {
+		new = "${place}.${__os_pid()}-${k}.new"
+		h = __os_create(new)
+		if h != -1 { break }
+	}
+	if h == -1 { fail "cannot create ${new}: ${__os_error()}" }
+	put := __os_put(h, __buf(__addr(data)), len(data))
+	kept := put == len(data) && __os_sync(h)
+	__os_close(h)
+	if !kept {
+		__os_delete(new)
+		fail "cannot write ${new}: is the disk full?"
+	}
+	__os_same_mode(place, new)
+	// Windows refuses while somebody has the old one open, for as long as that takes.
+	end := __os_ticks() + 2000
+	while __os_rename(new, place) != 0 {
+		if __os_name() == "windows" && __os_ticks() < end {
+			__os_sleep(5)
+			continue
+		}
+		why := __os_error()
+		__os_delete(new)
+		fail "cannot replace ${path}: ${why}"
+	}
+	__os_sync_dir(place)
+}
+
+// The size in bytes, without reading the file.
+fn file_size(path str) !int {
+	return __file_info(path)?[0]
+}
+
+// When a file or a directory was last changed, in milliseconds since 1970.
+fn file_time(path str) !int {
+	return __file_info(path)?[1]
+}
+
+fn __file_info(path str) ![]int {
+	x := __os_file_info(path)
+	if len(x) == 0 { fail "cannot find ${path}: ${__os_error()}" }
+	return x
+}
+
+// Locks a file, made when missing, for this program alone: the same call elsewhere, in another
+// program or thread, fails until unlock_file(lock) or the end of this program, however that comes. It
+// waits for at most ms milliseconds. What others do with the file without asking for the
+// lock is not hindered, so give the lock a file of its own.
+fn lock_file(path str, ms int) !int {
+	end := __os_ticks() + ms
+	while true {
+		h := __os_file_lock(path)
+		if h == -1 { fail "cannot open ${path}: ${__os_error()}" }
+		if h != -2 { return h }
+		if __os_ticks() >= end { fail "${path} is locked by another program" }
+		__os_sleep(min(10, max(end - __os_ticks(), 1)))
+	}
+	return 0
+}
+
+fn unlock_file(lock int) {
+	__os_file_unlock(lock)
 }
 
 fn file_exists(path str) bool {

@@ -4,9 +4,12 @@
 // division are not modelled. The timer goes on with the instructions, at 160 million a second,
 // and a little more each time it is read, so that waiting takes less long here than on a chip.
 // A load or store at an odd address, outside of a memory or into the flash memory is an
-// exception, as on the chip or stricter.
+// exception, as on the chip or stricter. In the 64 KB below the RAM a read gives 0 and a write
+// does nothing: so it is on the ESP32-S3, and nobody has tried it on the ESP32-C3. A program
+// that wants to know when its stack is full has to watch for it, with a trigger.
 
 import "rv_decode.lych"
+import "rv_sim_bus.lych"
 
 const RM_RAM = 0x3FC80000
 const RM_DROM = 0x3C000000
@@ -42,6 +45,11 @@ struct RvMachine {
 	pins []str
 	watch bool
 	levels int
+	// address >> bits that the trigger watches for writes, or -1
+	guard int
+	guard_bits int
+	// what hangs on the pins
+	bus RmBus
 }
 
 fn rm_new(image []byte, ram int) RvMachine {
@@ -53,7 +61,7 @@ fn rm_new(image []byte, ram int) RvMachine {
 		}
 		append(words, w)
 	}
-	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: make(map[int]int), devices: make(map[int]int), low_sp: 1 << 40, noise: 12345}
+	m := RvMachine{x: make([]int, 32), pc: RM_IROM + 8, ram: make([]int, ram / 4, 0xDEADBEEF), flash: words, code: make([]?RdInst, len(words) * 2), csr: make(map[int]int), devices: make(map[int]int), low_sp: 1 << 40, noise: 12345, guard: -1, bus: rb_new()}
 	return m
 }
 
@@ -89,7 +97,9 @@ fn rm_device_read(m RvMachine, addr int) int {
 		return m.noise ^ (m.noise >> 15)
 	}
 	// The pins: what the program drives; a pin that is an input reads high.
-	if addr == 0x6000403C { return (m.levels | ((m.devices[0x60004020] or 0) ^ 0x3FFFFF)) & 0x3FFFFF }
+	if addr == 0x6000403C { return (m.levels | ((m.devices[0x60004020] or 0) ^ 0x3FFFFF)) & 0x3FFFFF & (rb_low(m.bus) ^ 0x3FFFFF) }
+	// The SPI controller is always done.
+	if addr == 0x60024000 { return 0 }
 	return m.devices[addr] or 0
 }
 
@@ -112,6 +122,11 @@ fn rm_device_write(m RvMachine, addr int, v int) {
 	if addr == 0x60004024 { m.devices[0x60004020] = (m.devices[0x60004020] or 0) | v }
 	if addr == 0x60004028 { m.devices[0x60004020] = (m.devices[0x60004020] or 0) & (v ^ 0xFFFFFFFF) }
 	m.devices[addr] = v
+	if addr >= 0x60004004 && addr <= 0x60004028 { rb_wires(m.bus, (m.devices[0x60004020] or 0) & (m.levels ^ 0x3FFFFF)) }
+	if addr == 0x60024000 && v & (1 << 24) != 0 {
+		// The bytes stay in the registers: what comes in is what went out.
+		for k in 0..((m.devices[0x6002401C] or 0) + 1) / 8 { append(m.bus.sent, byte(((m.devices[0x60024098 + (k & -4)] or 0) >> ((k & 3) * 8)) & 255)) }
+	}
 }
 
 // The word that holds an address, or -1 when there is no memory to read.
@@ -125,6 +140,7 @@ fn rm_word(m RvMachine, addr int) int {
 	}
 	k := (addr - RM_DROM) >> 2
 	if k >= 0 && k < len(m.flash) { return m.flash[k] }
+	if at >= -65536 { return 0 }
 	return -1
 }
 
@@ -180,6 +196,10 @@ fn rm_store(m RvMachine, i RdInst, addr int) {
 	at := addr - RM_RAM
 	k := at >> 2
 	if at >= 0 && k < len(m.ram) {
+		if m.guard >= 0 && addr >> m.guard_bits == m.guard {
+			rm_exception(m, 3, addr)
+			return
+		}
 		if size == 4 {
 			m.ram[k] = v
 		} else {
@@ -192,6 +212,8 @@ fn rm_store(m RvMachine, i RdInst, addr int) {
 		if sp < m.low_sp { m.low_sp = sp }
 	} else if addr >= RM_DEVICES && addr < RM_DEVICES + 0x100000 && size == 4 {
 		rm_device_write(m, addr, v)
+	} else if at >= -65536 && at < 0 {
+		// Lost.
 	} else {
 		rm_exception(m, 7, addr)
 		return
@@ -286,6 +308,21 @@ fn rm_branch(op int, a int, b int) bool {
 	return _s32(a) >= _s32(b)
 }
 
+// Trigger 0 as the start of a program sets it: writes in machine mode (bits 1 and 6) to a range
+// of addresses (bit 7), whose size is in the lowest bits of tdata2, when tcontrol allows it.
+fn rm_trigger(m RvMachine) {
+	m.guard = -1
+	on := m.csr[0x7A1] or 0
+	if on & 0xC2 != 0xC2 || (m.csr[0x7A5] or 0) & 8 == 0 { return }
+	at := m.csr[0x7A2] or 0
+	m.guard_bits = 1
+	while at & 1 == 1 {
+		at = at >> 1
+		m.guard_bits += 1
+	}
+	m.guard = at >> 1
+}
+
 fn rm_system(m RvMachine, i RdInst) {
 	if i.op == RD_WFI {
 		// Without interrupts nothing wakes it: the program is over, its code in a0.
@@ -300,6 +337,7 @@ fn rm_system(m RvMachine, i RdInst) {
 		if how & 3 == 2 { m.csr[n] = old | v }
 		if how & 3 == 3 { m.csr[n] = old & (v ^ 0xFFFFFFFF) }
 		if i.rd != 0 { m.x[i.rd] = old }
+		if n >= 0x7A0 && n <= 0x7A5 { rm_trigger(m) }
 	} else if i.op == RD_MRET {
 		m.pc = m.csr[0x341] or 0
 		return

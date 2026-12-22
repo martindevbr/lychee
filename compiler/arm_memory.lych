@@ -94,11 +94,18 @@ struct AxHost {
 	path str
 	// limits of sockets in ms, "fd in" or "fd out"
 	limits map[str]int
+	// whether the program has a handler for the stop signals, and whether one was delivered
+	stops bool
 	stop_sent bool
 	trace bool
 	// a place for structures of this side
 	scratch int
 	limit int
+	// RLIMIT_DATA in bytes (0 for none), the pages that count for it, and the limit of what is
+	// started next
+	data int
+	written int
+	limit_next int
 }
 
 fn ax_random(s AxSim, n int) int {

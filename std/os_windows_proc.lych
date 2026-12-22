@@ -1,0 +1,197 @@
+// Operating system layer for Windows: programs that std/proc starts, watches and ends.
+//
+// Each is in a job object from its first moment, with all that it starts. The job ends them
+// when its last handle closes, which is when this program ends, however that comes. That of a
+// detached one does not, and the program itself holds a handle of it, so that others can open the job by
+// its name for as long as it runs.
+//
+// The state of a program, []int: +0 its id and +1 when it started, +2 who started it (when this
+// process started), +3 the number in the name of the job, +4 the handle of the process, +5 1
+// for a detached one, +6 1 once it has ended, +7 its exit code, +8 the most memory in bytes, +9
+// the processor time in milliseconds, +10 the handle of the job.
+
+extern "kernel32.dll" "OpenJobObjectA" fn __open_job(access int, inherit int, name ptr) int
+extern "kernel32.dll" "GetProcessTimes" fn __process_times(h int, made ptr, ended ptr, kernel ptr, user ptr) i32
+extern "kernel32.dll" "GetProcessId" fn __id_of(h int) i32
+extern "kernel32.dll" "K32GetProcessMemoryInfo" fn __process_memory(h int, out ptr, n int) i32
+extern "kernel32.dll" "GetConsoleCP" fn __console_page() i32
+extern "kernel32.dll" "AttachConsole" fn __console_join(id int) i32
+extern "kernel32.dll" "FreeConsole" fn __console_leave() i32
+extern "kernel32.dll" "GenerateConsoleCtrlEvent" fn __console_event(kind int, group int) i32
+
+// When the process of a handle was made, in units of 100 ns.
+fn __born_of(h int) int {
+	made := [0]
+	other := [0]
+	__process_times(h, made, other, other, other)
+	return made[0]
+}
+
+fn __os_proc_born(id int) int {
+	// SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+	h := __open_process(0x101000, 0, id)
+	if h == 0 {
+		// ERROR_ACCESS_DENIED: it is there, and belongs to the system.
+		if __last_err() == 5 { return 1 }
+		return 0
+	}
+	born := 0
+	// WAIT_TIMEOUT: one that ended is still known while somebody has a handle of it.
+	if __wait_one(h, 0) == 258 { born = __born_of(h) }
+	__close_handle(h)
+	return born
+}
+
+fn __job_name(p []int) str {
+	return "Local\\lychee-proc-${p[3]}"
+}
+
+// Starts a program. Returns its state, [] when it cannot be started, or [0] when the file for its
+// outputs cannot be made, with the reason for __os_error.
+fn __os_proc_start(argv []str, env []str, o RunOptions) []int {
+	file := 0
+	if o.output != "" {
+		file = __file_for_child(o.output, 2)
+		if file == -1 { return [0] }
+	}
+	input := __file_for_child("NUL", 3)
+	outs := [file, file]
+	if file == 0 && o.detached { outs = [input, input] }
+	if file == 0 && !o.detached { outs = [__std_copy(1), __std_copy(2)] }
+	number := make([]int, 1)
+	__os_random(__buf(__addr(number)), 7)
+	p := [0, 0, __born_of(-1), number[0], 0, 0, 0, 0, 0, 0, 0]
+	name := __job_name(p)
+	job := __create_job(0, __buf(__addr(name)))
+	info := make([]int, 18)
+	// JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE, JOB_OBJECT_LIMIT_JOB_MEMORY
+	if !o.detached { info[2] = 0x2000 }
+	if o.memory > 0 {
+		info[2] = info[2] | 0x200
+		info[15] = o.memory
+	}
+	pi := make([]int, 3)
+	ok := job != 0 && __job_limit(job, 9, info, 144) != 0
+	if ok {
+		// CREATE_NEW_PROCESS_GROUP, to be asked to end alone. CREATE_NO_WINDOW where it cannot use the
+		// console of this program, or a window would open.
+		flags := 0x200
+		if o.detached || __console_page() == 0 { flags = 0x08000200 }
+		// CREATE_BREAKAWAY_FROM_JOB: out of the job of whoever started this program, if that lets it.
+		ok = o.detached && __start(argv, env, o.dir, input, outs[0], outs[1], flags | 0x01000000, job, pi)
+		if !ok { ok = __start(argv, env, o.dir, input, outs[0], outs[1], flags, job, pi) }
+	}
+	why := 0
+	if !ok { why = __last_err() }
+	__close_handle(input)
+	if file != 0 { __close_handle(file) }
+	if file == 0 && !o.detached {
+		__close_handle(outs[0])
+		__close_handle(outs[1])
+	}
+	if !ok {
+		if job != 0 { __close_handle(job) }
+		__set_last_err(why)
+		return []
+	}
+	__close_handle(pi[1])
+	if o.detached {
+		__dup_handle(-1, job, pi[0], [0], 0, 0, 2)
+		p[5] = 1
+	}
+	p[0] = pi[2] & 0xFFFFFFFF
+	p[1] = __born_of(pi[0])
+	p[4] = pi[0]
+	p[10] = job
+	return p
+}
+
+// Whether the handles in the state are of this program, and not numbers from another one.
+fn __proc_ours(p []int) bool {
+	return p[6] == 0 && p[2] == __born_of(-1) && __id_of(p[4]) & 0xFFFFFFFF == p[0]
+}
+
+fn __wait_until(h int, ms int) bool {
+	end := __os_ticks() + ms
+	while true {
+		left := -1
+		if ms >= 0 { left = min(max(end - __os_ticks(), 0), 1000000000) }
+		if __wait_one(h, left) != 258 { return true }
+		if ms >= 0 && __os_ticks() >= end { return false }
+	}
+	return true
+}
+
+// Whether it has ended, after at most ms milliseconds, or without a limit when ms is negative.
+fn __os_proc_wait(p []int, ms int) bool {
+	if p[6] == 1 { return true }
+	if !__proc_ours(p) {
+		p[7] = -1
+		h := __open_process(0x101000, 0, p[0])
+		if h == 0 { return true }
+		ended := __born_of(h) != p[1] || __wait_until(h, ms)
+		__close_handle(h)
+		return ended
+	}
+	if !__wait_until(p[4], ms) { return false }
+	code := [0]
+	__exit_code(p[4], code)
+	p[7] = code[0] << 32 >> 32
+	// What it left running ends with it, unless it was started to stay.
+	if p[5] == 0 { __job_end(p[10], -9) }
+	__os_proc_use(p)
+	__close_handle(p[4])
+	__close_handle(p[10])
+	p[6] = 1
+	return true
+}
+
+// The bytes of memory that it and what it started use now; brings +8 and +9 up to date.
+fn __os_proc_use(p []int) int {
+	if p[6] == 1 { return 0 }
+	job := p[10]
+	ours := __proc_ours(p)
+	// JOB_OBJECT_QUERY
+	if !ours { job = __open_job(4, 0, __job_name(p)) }
+	if job == 0 { return 0 }
+	info := make([]int, 18)
+	if __job_query(job, 9, info, 144, 0) != 0 { p[8] = max(p[8], info[17]) }
+	if __job_query(job, 1, info, 48, 0) != 0 { p[9] = max(p[9], (info[0] + info[1]) / 10000) }
+	now := 0
+	for id in __job_ids(job) {
+		h := __open_process(0x1000, 0, id)
+		if h == 0 { continue }
+		// PROCESS_MEMORY_COUNTERS_EX: PrivateUsage is its last word.
+		m := make([]int, 10)
+		m[0] = 80
+		if __process_memory(h, m, 80) != 0 { now += m[9] }
+		__close_handle(h)
+	}
+	if !ours { __close_handle(job) }
+	return now
+}
+
+// Asks a program to end, as Ctrl+Break does. Only programs of one console can ask each other: without one
+// this program joins that of the other for a moment. False when it cannot be asked.
+fn __proc_ask(p []int, ours bool) bool {
+	if __console_page() != 0 { return ours && p[5] == 0 && __console_event(1, p[0]) != 0 }
+	if __console_join(p[0]) == 0 { return false }
+	asked := __console_event(1, p[0]) != 0
+	__console_leave()
+	return asked
+}
+
+// Ends it and all that it started. With ms above 0 it is first asked to end and has that long
+// to do so.
+fn __os_proc_stop(p []int, ms int) {
+	if p[6] == 1 { return }
+	ours := __proc_ours(p)
+	job := p[10]
+	// JOB_OBJECT_TERMINATE | JOB_OBJECT_QUERY
+	if !ours { job = __open_job(12, 0, __job_name(p)) }
+	if job == 0 { return }
+	if ms > 0 && !__os_proc_wait(p, 0) && __proc_ask(p, ours) { __os_proc_wait(p, ms) }
+	if ours && p[6] == 1 { return }
+	__job_end(job, -9)
+	if ours { __os_proc_wait(p, 5000) } else { __close_handle(job) }
+}

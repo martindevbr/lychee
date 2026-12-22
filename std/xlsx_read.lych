@@ -1,0 +1,313 @@
+// Part of std/xlsx: from the archive to sheets of text.
+
+// Room for the cells of all sheets together, the empty ones between others counted, and 8 more
+// for each row. A file of a few bytes can put one cell into the last corner of every sheet.
+const __XLSX_ROOM = 40000000
+
+struct XlsxBook {
+	zip Zip
+	// Each part by its name in small letters. It leaves when it is read, so that a file cannot
+	// have one large part read for each of 10,000 sheets.
+	parts map[str]str
+	strings []str
+	// What each style makes of a number: see __xlsx_kind.
+	kinds []int
+	// Days are counted from 1904.
+	mac bool
+	room int
+}
+
+// Reads the bytes of an .xlsx file: its sheets in their order, hidden ones too. Formats, widths,
+// colours, pictures and the text of formulas are left out.
+fn xlsx_parse(data str) ![]Sheet {
+	if starts_with(data, "\xD0\xCF\x11\xE0") { fail "xlsx: this is an old .xls file, or one with a password; save it as .xlsx without a password" }
+	z := zip_from(data) catch e { fail "xlsx: ${e}" }
+	b := XlsxBook{zip: z, room: __XLSX_ROOM}
+	for e in z.entries { b.parts[lower(e.name)] = e.name }
+	return __xlsx_book(b) catch e { fail "xlsx: ${e}" }
+}
+
+fn __xlsx_book(b XlsxBook) ![]Sheet {
+	path := "xl/workbook.xml"
+	for r in __xlsx_links(b, "")? {
+		if r.kind == "officeDocument" { path = r.path }
+	}
+	links := __xlsx_links(b, path)?
+	pages := make(map[str]str)
+	for r in links {
+		// Sheets that are only a chart have no cells.
+		if r.kind == "worksheet" { pages[r.id] = r.path }
+	}
+	x := XmlReader{text: __xlsx_part(b, path)?}
+	out := make([]Sheet, 0)
+	paths := make([]str, 0)
+	while true {
+		e := __xml_next(x)?
+		if e == __XML_END { break }
+		if e != __XML_OPEN { continue }
+		if x.name == "workbookPr" { b.mac = contains(["1", "true"], __xml_attr(x, "date1904")?) }
+		if x.name != "sheet" { continue }
+		id := __xml_attr(x, "id")?
+		if !has(pages, id) { continue }
+		append(out, Sheet{name: __xml_attr(x, "name")?})
+		append(paths, pages[id])
+	}
+	if len(out) == 0 { fail "no sheets in ${path}" }
+	for r in links {
+		if r.kind == "sharedStrings" { __xlsx_strings(b, r.path)? }
+		if r.kind == "styles" { __xlsx_styles(b, r.path)? }
+	}
+	for i, sheet in out { sheet.rows = __xlsx_cells(b, paths[i]) catch e { fail "sheet ${sheet.name}: ${e}" } }
+	return out
+}
+
+fn __xlsx_part(b XlsxBook, path str) !str {
+	key := lower(path)
+	if !has(b.parts, key) { fail "the file has no ${path}, or needs it twice" }
+	name := b.parts[key]
+	delete(b.parts, key)
+	text := zip_read(b.zip, name)?
+	if !__zip_utf8(text) { fail "${path} is not UTF-8" }
+	return text
+}
+
+// ---- which part is which ----
+
+struct XlsxLink {
+	id str
+	kind str
+	path str
+}
+
+// The parts that a part names, in a file beside it; those of the whole archive for "".
+fn __xlsx_links(b XlsxBook, path str) ![]XlsxLink {
+	out := make([]XlsxLink, 0)
+	steps := split(path, "/")
+	file := steps[len(steps) - 1]
+	dir := path[..len(path) - len(file)]
+	list := "${dir}_rels/${file}.rels"
+	if !has(b.parts, lower(list)) { return out }
+	x := XmlReader{text: __xlsx_part(b, list)?}
+	while true {
+		e := __xml_next(x)?
+		if e == __XML_END { return out }
+		if e != __XML_OPEN || x.name != "Relationship" || __xml_attr(x, "TargetMode")? == "External" { continue }
+		target := __xml_attr(x, "Target")?
+		if !starts_with(target, "/") { target = dir + target }
+		if len(target) > 1000 { fail "a name of more than 1,000 bytes in ${list}" }
+		kind := split(__xml_attr(x, "Type")?, "/")
+		append(out, XlsxLink{id: __xml_attr(x, "Id")?, kind: kind[len(kind) - 1], path: __xlsx_walk(target)})
+	}
+	return out
+}
+
+// "xl/worksheets/sheet1.xml" for "/xl/charts/../worksheets/sheet1.xml".
+fn __xlsx_walk(path str) str {
+	steps := make([]str, 0)
+	for step in split(path, "/") {
+		if step == ".." {
+			if len(steps) > 0 { remove(steps, len(steps) - 1) }
+		} else if step != "" && step != "." {
+			append(steps, step)
+		}
+	}
+	return join(steps, "/")
+}
+
+// ---- texts and styles ----
+
+// The texts that cells name by their number.
+fn __xlsx_strings(b XlsxBook, path str) ! {
+	x := XmlReader{text: __xlsx_part(b, path)?}
+	while true {
+		e := __xml_next(x)?
+		if e == __XML_END { return }
+		if e == __XML_OPEN && x.name == "si" {
+			__xlsx_take(b, 1)?
+			append(b.strings, __xlsx_rich(x)?)
+		}
+	}
+}
+
+// The text of the element that was just opened, <si> or <is>. It can be in pieces of different
+// looks. How to pronounce it (rPh) is left out.
+fn __xlsx_rich(x XmlReader) !str {
+	depth := len(x.open)
+	out := ""
+	inside := false
+	aside := 0
+	while true {
+		e := __xml_next(x)?
+		if e == __XML_OPEN {
+			if x.name == "rPh" { aside = len(x.open) }
+			inside = x.name == "t" && aside == 0
+		} else if e == __XML_CLOSE {
+			if len(x.open) < depth { return __xlsx_unescape(out) }
+			if len(x.open) < aside { aside = 0 }
+			inside = false
+		} else if inside {
+			out = __xlsx_longer(out, __xml_text(x)?)?
+		}
+	}
+	return out
+}
+
+// Comments can cut a text into many pieces, and adding each copies what is there: the limit
+// keeps that short. A cell holds 32,767 letters.
+fn __xlsx_longer(s str, more str) !str {
+	if s == "" { return more }
+	if len(s) + len(more) > 200000 { fail "a text of more than 200,000 bytes in pieces" }
+	return s + more
+}
+
+// _x000D_ stands for the byte 13, which XML cannot hold, and _x005F_ for the _ of a text that
+// only looks like that.
+fn __xlsx_unescape(s str) str {
+	if find(s, "_x") < 0 { return s }
+	out := make([]byte, 0)
+	i := 0
+	while i < len(s) {
+		code := __xlsx_escaped(s, i)
+		if code >= 0 {
+			__json_utf8(out, code)
+			i += 7
+		} else {
+			append(out, s[i])
+			i += 1
+		}
+	}
+	return str(out)
+}
+
+// The letter that _x0041_ at i stands for, or -1.
+fn __xlsx_escaped(s str, i int) int {
+	if s[i] != '_' || i + 6 >= len(s) || s[i + 1] != 'x' || s[i + 6] != '_' { return -1 }
+	if s[i + 2..i + 6] == "0000" { return 0 }
+	return __xml_code("#x${s[i + 2..i + 6]}")
+}
+
+fn __xlsx_styles(b XlsxBook, path str) ! {
+	x := XmlReader{text: __xlsx_part(b, path)?}
+	codes := make(map[int]int)
+	part := ""
+	while true {
+		e := __xml_next(x)?
+		if e == __XML_END { return }
+		if e != __XML_OPEN { continue }
+		// The lists are the children of the root.
+		if len(x.open) == 2 { part = x.name }
+		if part == "numFmts" && x.name == "numFmt" {
+			codes[__xlsx_int(__xml_attr(x, "numFmtId")?)] = __xlsx_kind(__xml_attr(x, "formatCode")?)
+		} else if part == "cellXfs" && x.name == "xf" {
+			id := __xlsx_int(__xml_attr(x, "numFmtId")?)
+			append(b.kinds, codes[id] or __xlsx_known(id))
+		}
+	}
+}
+
+// A whole number of up to nine digits, or -1.
+fn __xlsx_int(s str) int {
+	if len(s) > 9 { return -1 }
+	return parse_int(s) or -1
+}
+
+// ---- cells ----
+
+// The rows of a sheet as text, all of the same length.
+fn __xlsx_cells(b XlsxBook, path str) ![][]str {
+	x := XmlReader{text: __xlsx_part(b, path)?}
+	rows := make([][]str, 0)
+	width := 0
+	row := 0
+	column := 0
+	kind := ""
+	style := 0
+	value := ""
+	in_value := false
+	in_sheet := false
+	while true {
+		e := __xml_next(x)?
+		if e == __XML_END { break }
+		if e == __XML_TEXT {
+			if in_value { value = __xlsx_longer(value, __xml_text(x)?)? }
+			continue
+		}
+		if e == __XML_CLOSE {
+			in_value = false
+			if x.name == "sheetData" { in_sheet = false }
+			if x.name != "c" || !in_sheet || value == "" { continue }
+			text := __xlsx_shown(b, value, kind, style)?
+			value = ""
+			if text == "" { continue }
+			if row > len(rows) { __xlsx_take(b, (row - len(rows)) * 8)? }
+			while len(rows) < row { append(rows, []) }
+			cells := rows[row - 1]
+			if column > len(cells) { __xlsx_take(b, column - len(cells))? }
+			while len(cells) < column { append(cells, "") }
+			cells[column - 1] = text
+			width = max(width, column)
+			continue
+		}
+		in_value = false
+		if x.name == "sheetData" {
+			in_sheet = true
+		} else if !in_sheet {
+			continue
+		} else if x.name == "row" {
+			at := __xml_attr(x, "r")?
+			column = 0
+			row += 1
+			if at != "" { row = __xlsx_int(at) }
+			if row < 1 || row > __XLSX_ROWS { fail "a row with a number that no sheet has" }
+		} else if x.name == "c" {
+			at := __xml_attr(x, "r")?
+			column += 1
+			if at != "" { column = __xlsx_column_of(at) }
+			if row < 1 || column < 1 || column > __XLSX_COLUMNS { fail "a cell at a place that no sheet has" }
+			kind = __xml_attr(x, "t")?
+			style = __xlsx_int(__xml_attr(x, "s")?)
+			value = ""
+		} else if x.name == "v" {
+			in_value = true
+		} else if x.name == "is" {
+			value = __xlsx_rich(x)?
+		}
+	}
+	for cells in rows {
+		__xlsx_take(b, width - len(cells))?
+		while len(cells) < width { append(cells, "") }
+	}
+	return rows
+}
+
+fn __xlsx_take(b XlsxBook, n int) ! {
+	b.room -= n
+	if b.room < 0 { fail "too many cells, or a cell too far from the others" }
+}
+
+// 28 for "AB12", or 0.
+fn __xlsx_column_of(at str) int {
+	v := 0
+	for c in upper(at[..min(len(at), 4)]) {
+		if c < 'A' || c > 'Z' { break }
+		v = v * 26 + c - 64
+	}
+	return v
+}
+
+// The text for the value of a cell, by its type and its style.
+fn __xlsx_shown(b XlsxBook, value str, kind str, style int) !str {
+	if kind == "s" {
+		i := __xlsx_int(trim(value))
+		if i < 0 || i >= len(b.strings) { fail "a cell names a text that is not there" }
+		return b.strings[i]
+	}
+	if kind == "inlineStr" || kind == "e" { return value }
+	if kind == "str" { return __xlsx_unescape(value) }
+	if kind == "b" { return str(contains(["1", "true"], trim(value))) }
+	if kind == "d" { return __xlsx_iso(trim(value)) }
+	if style >= 0 && style < len(b.kinds) && b.kinds[style] != 0 {
+		if text := __xlsx_date(value, b.kinds[style], b.mac) { return text }
+	}
+	return __xlsx_number(value)
+}

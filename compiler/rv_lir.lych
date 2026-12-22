@@ -1,5 +1,6 @@
 // Instructions of RISC-V (RV32IM) before registers are chosen: a flat list per function, on values of 32 bits.
 //
+// Xtensa starts from the same list; those with XT_ in their names are its own (xt_legal.lych).
 // A register of the program (ir.lych) has 64 bits and becomes two here. Numbers below 32 are
 // machine registers; x0 is always 0 and stands for every half that is known to be 0.
 
@@ -21,6 +22,9 @@ const RV_DIV = 13
 const RV_DIVU = 14
 const RV_REM = 15
 const RV_REMU = 16
+// d = (a << imm) + b, imm 1 to 3; d = the lowest 32 bits of a:b >> imm, 1 to 31
+const XT_ADDX = 17
+const XT_SRC = 18
 // With a constant of 12 bits: d = a op imm.
 const RV_ADDI = 20
 const RV_SLTI = 21
@@ -74,6 +78,32 @@ const RV_TRAP = 66
 const RV_ENTER = 67
 // the four bytes imm, as they are, for instructions that only rv_stubs.lych uses
 const RV_RAW = 68
+// d = a + 1 or a - 1 when args[0] is below args[1], without sign; else d = a. With x == 1 it is
+// below the constant imm.
+const XT_CARRY = 70
+const XT_BORROW = 71
+// d = imm & 255 bits of a, from bit imm >> 8 on
+const XT_BITS = 72
+// d = 1 when a is 0; d = 1 when it is not
+const XT_ZERO = 73
+const XT_SOME = 74
+// d = address of the globals
+const XT_GLOBALS = 75
+// d = the lowest 32 bits of a:args[0] >> args[1]; d = the highest ones of a:args[0] << args[1]
+const XT_RIGHT = 76
+const XT_LEFT = 77
+// Branches to label x: a against the constant imm, and whether a and b have a common bit.
+const XT_BEQC = 80
+const XT_BNEC = 81
+const XT_BLTC = 82
+const XT_BGEC = 83
+const XT_BLTUC = 84
+const XT_BGEUC = 85
+const XT_BNONE = 86
+const XT_BANY = 87
+// bit imm of a is 0, is 1
+const XT_BBC = 88
+const XT_BBS = 89
 
 struct RvInst {
 	op int
@@ -97,7 +127,7 @@ struct RvFunc {
 }
 
 fn rv_is_alu(op int) bool {
-	return op <= RV_REMU
+	return op < RV_ADDI
 }
 
 fn rv_is_alu_imm(op int) bool {
@@ -105,25 +135,25 @@ fn rv_is_alu_imm(op int) bool {
 }
 
 fn rv_is_branch(op int) bool {
-	return op >= RV_BEQ && op <= RV_BGEU
+	return (op >= RV_BEQ && op <= RV_BGEU) || op >= XT_BEQC
 }
 
 // Whether the instruction writes d.
 fn rv_writes(op int) bool {
-	return op <= RV_LWV || (op >= RV_MV && op <= RV_LG)
+	return op <= RV_LWV || (op >= RV_MV && op <= RV_LG) || (op >= XT_CARRY && op <= XT_LEFT)
 }
 
 // Whether it can go away when nobody reads d.
 fn rv_is_pure(op int) bool {
-	return op < RV_LWV || (op >= RV_MV && op <= RV_LG)
+	return op < RV_LWV || (op >= RV_MV && op <= RV_LG) || (op >= XT_CARRY && op <= XT_LEFT)
 }
 
 fn rv_reads_a(op int) bool {
-	return op <= RV_BGEU || op == RV_MV || op == RV_RETAIN || op == RV_RELEASE || op == RV_CALL
+	return op <= RV_BGEU || op == RV_MV || op == RV_RETAIN || op == RV_RELEASE || op == RV_CALL || (op >= XT_CARRY && op != XT_GLOBALS)
 }
 
 fn rv_reads_b(op int) bool {
-	return op <= RV_REMU || op == RV_SW || op == RV_SB || rv_is_branch(op) || op == RV_SG
+	return op < RV_ADDI || op == RV_SW || op == RV_SB || (op >= RV_BEQ && op <= RV_BGEU) || op == RV_SG || op == XT_BNONE || op == XT_BANY
 }
 
 // Whether nothing falls through to what follows.
@@ -131,13 +161,13 @@ fn rv_ends(op int) bool {
 	return op == RV_J || op == RV_RET || op == RV_TRAP
 }
 
-// The branch with the other answer: beq bne, blt bge, bltu bgeu are pairs.
+// The branch with the other answer: beq bne, blt bge, bltu bgeu are pairs, and those of Xtensa.
 fn rv_inverse(op int) int {
 	return ((op - RV_BEQ) ^ 1) + RV_BEQ
 }
 
 fn rv_name(op int) str {
-	names := ["add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and", "mul", "mulh", "mulhu", "div", "divu", "rem", "remu", "", "", "", "addi", "slti", "sltiu", "xori", "ori", "andi", "slli", "srli", "srai", "", "lw", "lbu", "lw.dev", "sw", "sb", "", "", "", "", "", "beq", "bne", "blt", "bge", "bltu", "bgeu", "", "", "", "", "mv", "li", "static", "fn", "global", "global=", "", "", "", "", "label", "j", "call", "ret", "retain", "release", "trap", "enter", "raw"]
+	names := ["add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and", "mul", "mulh", "mulhu", "div", "divu", "rem", "remu", "addx", "src", "", "addi", "slti", "sltiu", "xori", "ori", "andi", "slli", "srli", "srai", "", "lw", "lbu", "lw.dev", "sw", "sb", "", "", "", "", "", "beq", "bne", "blt", "bge", "bltu", "bgeu", "", "", "", "", "mv", "li", "static", "fn", "global", "global=", "", "", "", "", "label", "j", "call", "ret", "retain", "release", "trap", "enter", "raw", "", "carry", "borrow", "bits", "zero", "some", "globals", "right", "left", "", "", "beqc", "bnec", "bltc", "bgec", "bltuc", "bgeuc", "bnone", "bany", "bbc", "bbs"]
 	return names[op]
 }
 
@@ -162,7 +192,7 @@ fn rv_text(f RvFunc, home []str) str {
 		if rv_reads_b(i.op) { append(parts, show(i.b)) }
 		if rv_is_branch(i.op) || i.op == RV_J { append(parts, "L${i.x}") }
 		if i.op == RV_CALL || (i.op >= RV_LS && i.op <= RV_SG) { append(parts, "#${i.x}") }
-		if rv_is_alu_imm(i.op) || (i.op >= RV_LW && i.op <= RV_SB) || (i.op >= RV_LI && i.op <= RV_SG) { append(parts, str(i.imm)) }
+		if rv_is_alu_imm(i.op) || (i.op >= RV_LW && i.op <= RV_SB) || (i.op >= RV_LI && i.op <= RV_SG) || (i.imm != 0 && (i.op == XT_ADDX || i.op == XT_SRC || i.op >= XT_CARRY)) { append(parts, str(i.imm)) }
 		if len(i.args) > 0 { append(parts, "(${join(map(i.args, show), " ")})") }
 		if len(i.rets) > 0 { append(parts, "-> ${join(map(i.rets, show), " ")}") }
 		push(out, "    ${rv_name(i.op)} ${join(parts, ", ")}\n")

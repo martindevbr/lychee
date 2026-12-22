@@ -1,18 +1,18 @@
 # Lychee on Linux
 
-The compiler can write a Linux x86-64 executable as well as a Windows one. The result is a static ELF64 file with no libc, no dynamic loader and no other file at run time: the program talks to the kernel through system calls only. A hello world is about 8 KB.
+The compiler can write a Linux x86-64 executable as well as a Windows one. The result is a static ELF64 file with no libc, no dynamic loader and no other file at run time: the program talks to the kernel through system calls only. A hello world is about 21 KB.
 
 ## What works
 
 Programs for ARM64 are made with `--target linux-arm64`; [ARM64.md](ARM64.md) has what differs. Everything the Windows target does:
 
 - The whole language and the core library, with reference counting and the leak report of `lychee test`.
-- `std/fs`, `std/json` and `std/http`, with the same functions and the same error messages, including the HTTP client and https.
+- The whole standard library, with the same functions and the same error messages, https included.
 - `run`, `run_input`, `start`, `wait_proc`, `kill` and `exe_path`.
 - `args()`, `read_line()`, `env()`, `time_ms()`, `unix_time()`, `sleep()`, `random()`, `exit()`.
 - Runtime traps with the file and line, and the same exit codes (1 for an error out of `main` or a failed test, 2 for a trap, 4 when the system gives no memory).
 
-The six suites in `tests/` and the programs in `examples/` give the same results on both systems.
+The suites in `tests/` and the programs in `examples/` give the same results on both systems.
 
 ## Building and running
 
@@ -47,13 +47,13 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 - Functions still call each other with the convention used on Windows (arguments in `rcx`, `rdx`, `r8`, `r9`, then the stack). Only Lychee code calls Lychee code, so nothing outside has to agree.
 - The code generator has one more primitive for the library: `__syscall(number, a, b, c, d, e, f)`. It always takes the number and six arguments and returns what the kernel returned, which is a negative error number on failure.
 - The entry code stores the initial stack pointer in the library global `__sp0`. The arguments and the environment are read from there.
-- The part of the standard library that talks to the system lives in two files with the same functions: `std/os_windows.lych` (DLL calls) and `std/os_linux.lych` (system calls). The compiler loads one of them after `std/prelude.lych`. `std/prelude.lych`, `std/fs.lych` and `std/http.lych` call only the `__os_` functions and are the same for both systems.
+- The part of the standard library that talks to the system lives in two sets of files with the same functions: `std/os_windows*.lych` (DLL calls) and `std/os_linux*.lych` (system calls). The compiler loads one of them. The rest of the library calls only the `__os_` functions and is the same for both systems, https clients aside.
 
 ## What differs from Windows
 
 - `extern "x.dll" fn ...` cannot work. A program that calls such a function gets error `E051` when built or checked for Linux. A declaration that is never called is accepted.
 - The Windows functions that the prelude declares for its own use (`GetStdHandle`, `WriteFile`, `ExitProcess`, `VirtualAlloc`, `GetFileType`) do not exist in a Linux build. Calling one is an unknown function there.
-- `env(name)` is case sensitive, like the system. A variable that is set to the empty string returns `""`; on Windows it returns `none`. There is no length limit; on Windows a value of 4096 bytes or more returns `none`.
+- `env(name)` is case sensitive, like the system. A variable that is set to the empty string returns `""`; on Windows it returns `none`.
 - `args()` receives the arguments exactly as the kernel passes them. On Windows they are split from the command line by spaces and double quotes.
 - Paths use `/` only. `\` is an ordinary character in a file name.
 - `write_file` and `append_file` create files with mode 644, and `make_dir` creates directories with mode 755, both reduced by the process umask.
@@ -70,14 +70,13 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 - An end of the connection without `close_notify` is an error, on Windows too: somebody on the way could have cut the answer. It only shows with answers that give no length.
 - `run` and `start` use `fork` and `execve`: through `/bin/sh -c` for a text, directly for a list. Standard output and standard error of `run` are read with `poll`, so neither can fill up and block the command. A started command gets its own process group; `kill` and the end of the program send `SIGKILL` to that group.
 - While `run_input` writes to the command, `SIGPIPE` is ignored, so a command that stops reading does not end the program.
-- `std/db` uses `pread64`, `pwrite64`, `fsync` and `ftruncate`, and takes an exclusive `flock` on the database and its log. On Windows it uses `ReadFile` and `WriteFile` with an offset, `FlushFileBuffers`, `SetEndOfFile` and a `LockFileEx` lock on one byte far past the end of each file. Either lock only keeps a second `db_open` out; other programs can still read the files. A new database file is not followed by an `fsync` of its directory, so after a power loss right after its creation the file itself may be missing.
+- `std/db` uses `pread64`, `pwrite64`, `fsync` and `ftruncate`, and takes an exclusive `flock` on the database and its log. On Windows it uses `ReadFile` and `WriteFile` with an offset, `FlushFileBuffers`, `SetEndOfFile` and a `LockFileEx` lock on one byte far past the end of each file. Either lock only keeps a second `db_open` out; other programs can still read the files. After a new database file its directory is synced too.
 
 ## Known limits
 
 - x86-64 only. No ARM64 output, and no macOS.
 - `read_file` asks the system for the file size first, as on Windows. Files that report size 0 but have content, such as those under `/proc`, read as empty.
-- No signal handling: Ctrl+C ends the program without flushing buffered output. Output to a terminal is flushed at every line, so this matters only for redirected output.
-- Memory comes from `mmap`, 1 MB at a time until the heap has 4 MB, and then by a quarter of what it has, at addresses that are multiples of 2 MB and with `madvise(MADV_HUGEPAGE)`. It is not returned to the system before the thread that owns it ends. [BACKEND.md](BACKEND.md#where-linux-and-short-texts-lost-time) has the reason. A kernel without huge pages, or set to `never`, gives ordinary ones.
-- Reading standard input takes one system call per byte, as on Windows.
-- The main thread stack is the 8 MB the system gives by default. Very deep recursion ends with a segmentation fault instead of a Lychee trap.
-- So far the Linux programs were built on Windows and executed in WSL 2. The compiler running on a Linux host is exercised by the `linux` job of the continuous integration, which builds it and runs the suites natively.
+- Ctrl+C and SIGTERM end the program without flushing buffered output, unless it has called `stopping()`, which `http_serve` does. Output to a terminal is flushed at every line, so this matters only for redirected output.
+- Memory comes from `mmap`, 1 MB at a time until the heap has 4 MB, and then by a quarter of what it has, at addresses that are multiples of 2 MB and with `madvise(MADV_HUGEPAGE)`. It is not returned to the system before the thread that owns it ends; blocks above 512 KB have pages of their own and are. [BACKEND.md](BACKEND.md#where-linux-and-short-texts-lost-time) has the reason. A kernel without huge pages, or set to `never`, gives ordinary ones.
+- The stack of the main thread is the 8 MB the system gives by default. Going over it stops the program with `trap: stack overflow` and the calls.
+- Tested in WSL 2 (Parrot) and on the Ubuntu of the continuous integration, whose `linux` job builds the compiler and runs the suites natively.

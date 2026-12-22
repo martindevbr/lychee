@@ -1,0 +1,285 @@
+// Connections over TCP and TLS, and datagrams over UDP, for programs that speak a protocol of
+// their own. import "std/net"
+//
+//	c := net_connect("127.0.0.1", 6379)?
+//	net_write(c, "PING\r\n")?
+//	println(net_read_line(c)?)
+//	net_close(c)
+//
+// Every call has a time limit, 30 seconds unless net_timeout says otherwise. After any error
+// but "timed out" while reading, the connection is closed. A connection that is sent to another
+// thread goes over to it: the first use there takes it, and copies left behind fail.
+
+import "std/net_conn"
+import "std/net_udp"
+import "std/net_bytes"
+import "std/tls_trust"
+import "std/x509"
+
+// Longest line of net_read_line, in bytes.
+const NET_LINE = 65536
+
+// A port that accepts connections. Any number of threads may use it.
+struct NetListener {
+	// Inside: a channel whose core has the socket.
+	link chan int
+}
+
+// The certificate that a server showed.
+struct NetCert {
+	// Names it is good for, and the moment from which it is not, in seconds since 1970.
+	names []str
+	ends int
+	// The whole of it, as the server sent it (DER).
+	der []byte
+}
+
+// ---- opening ----
+
+// Opens a TCP connection to a name or an address.
+fn net_connect(host str, port int) !NetConn {
+	return __net_share(__net_open(host, port, 30000)?)
+}
+
+// Opens a connection with TLS from the start. The server's certificate has to be valid, from
+// an authority that the system trusts (or the one of net_trust), and for this host.
+fn net_connect_tls(host str, port int) !NetConn {
+	c := __net_open(host, port, 30000)?
+	__net_secure(c, host, "")?
+	return __net_share(c)
+}
+
+// Turns an open connection into one with TLS, after the words that a protocol has for it
+// (STARTTLS, or the SSLRequest of PostgreSQL). host is the name that the certificate must have.
+// Everything the server said before must have been read: more is refused, since anybody on the
+// way could have added it.
+fn net_tls(c NetConn, host str) ! {
+	__net_use(c)?
+	if c.secure { __net_fail(c, "this connection has TLS already")? }
+	__net_secure(c, host, "") catch e { __net_fail(c, e)? }
+}
+
+// Makes this program trust, for one host, only the authorities in a PEM text: for servers with
+// a certificate of one's own. It counts for all threads and for https:// and wss:// too.
+//	net_trust("db.internal", read_file("ca.pem")?)?
+fn net_trust(host str, pem str) ! {
+	__tls_trust(host, pem)?
+}
+
+// Opens a port for connections; 0 takes a free one. It listens on every interface, or on
+// this machine only when LYCHEE_HOST is 127.0.0.1.
+fn net_listen(port int) !NetListener {
+	if port < 0 || port > 65535 { fail "bad port ${port}: ports are 0 to 65535" }
+	if !__os_net_start() { fail "network startup failed" }
+	s := __os_socket()
+	if s == -1 { fail "cannot open socket" }
+	addr := make([]byte, 16)
+	addr[0] = 2
+	addr[2] = byte(port >> 8)
+	addr[3] = byte(port & 255)
+	if !__os_bind(s, __net_interface(addr)) || !__os_listen(s) {
+		__os_sock_close(s)
+		fail "cannot listen on port ${port}"
+	}
+	__os_nonblock(s)
+	return NetListener{link: __net_link(s)}
+}
+
+// The port that a listener has.
+fn net_port(l NetListener) int {
+	return __net_link_port(l.link)
+}
+
+// Waits for the next connection. Fails when the listener was closed, by another thread too.
+fn net_accept(l NetListener) !NetConn {
+	core := __ld(__addr(l.link))
+	failed := 0
+	while true {
+		__os_lock(core)
+		s := __ld(core + 96)
+		k := -1
+		if s >= 0 { k = __os_accept_nb(s) }
+		__os_unlock(core)
+		if s < 0 { fail "the listener is closed" }
+		if k >= 0 {
+			__os_block(k)
+			__os_nodelay(k)
+			host := __os_peer(k)
+			if host == "" { host = "the client" }
+			return __net_share(__net_of(host, k, 30000))
+		}
+		if k == -2 {
+			__os_poll_fd(s, false, 250)
+			continue
+		}
+		// A client that went away already, or no file numbers left: that may pass.
+		failed += 1
+		if failed > 500 { fail "cannot accept connections" }
+		sleep(20)
+	}
+}
+
+// Closes a listener. Connections that it accepted stay open.
+fn net_stop(l NetListener) {
+	__net_unlink(l.link)
+}
+
+// ---- reading and writing ----
+
+// The longest that one call on this connection may take, in milliseconds; 0 waits for ever.
+// A call that moves much data gets a second more for each 16 KB. When a read fails with "timed out" nothing is lost: what came
+// stays for the next one.
+fn net_timeout(c NetConn, ms int) ! {
+	__net_use(c)?
+	c.limit = max(ms, 0)
+	__os_sock_timeout(c.sock, c.limit)
+}
+
+// Sends all of data, a str or a []byte, or fails.
+fn net_write[T](c NetConn, data T) ! {
+	__net_use(c)?
+	n := len(data)
+	if n == 0 { return }
+	// Only for this check: a list of anything but bytes does not compile.
+	var kind byte = data[0..1][0]
+	__net_begin(c.limit)
+	ok := __net_put(c, __buf(__addr(data)), n)
+	__net_until = 0
+	if !ok { __net_fail(c, "connection to ${c.host} failed or timed out while sending")? }
+}
+
+// Reads exactly n bytes.
+fn net_read(c NetConn, n int) !str {
+	__net_use(c)?
+	if n < 0 { __net_fail(c, "net_read: a negative length")? }
+	__net_begin(c.limit)
+	while len(c.buf) - c.pos < n {
+		// A little more than was asked for, or for much data no more than that: it then becomes
+		// the result without a copy. The room grows with what arrives, not with the length.
+		room := 65536
+		if n > room { room = min(n - (len(c.buf) - c.pos), 1048576) }
+		if __net_step(c, room)? == 0 { __net_fail(c, "connection closed by ${c.host}")? }
+	}
+	return __net_give(c, n)
+}
+
+// Reads what there is, at least one byte; "" when the other side has ended.
+fn net_read_some(c NetConn) !str {
+	__net_use(c)?
+	if len(c.buf) == c.pos {
+		__net_begin(c.limit)
+		if __net_step(c, 65536)? == 0 { return "" }
+	}
+	return __net_give(c, len(c.buf) - c.pos)
+}
+
+// Reads a line and returns it without its end, "\n" or "\r\n". Fails when it is longer than
+// NET_LINE, and when the connection ends before the line does.
+fn net_read_line(c NetConn) !str {
+	__net_use(c)?
+	__net_begin(c.limit)
+	seen := 0
+	while true {
+		at := find_from(__as_str(c.buf), "\n", c.pos + seen)
+		seen = len(c.buf) - c.pos
+		if at - c.pos > NET_LINE || (at < 0 && seen > NET_LINE) { __net_fail(c, "a line from ${c.host} is longer than ${NET_LINE} bytes")? }
+		if at >= 0 {
+			line := __net_give(c, at + 1 - c.pos)
+			n := len(line) - 1
+			if n > 0 && line[n - 1] == '\r' { n -= 1 }
+			return line[..n]
+		}
+		if __net_step(c, 65536)? == 0 { __net_fail(c, "connection closed by ${c.host}")? }
+	}
+	return ""
+}
+
+// Waits up to ms for something to read: true when there is, or when the other side has ended.
+fn net_wait(c NetConn, ms int) !bool {
+	__net_use(c)?
+	if len(c.buf) > c.pos || c.ended { return true }
+	until := time_ms() + max(ms, 1)
+	while true {
+		__net_until = until
+		__net_span = c.limit
+		__net_step(c, 65536) catch e {
+			if c.sock < 0 { fail e }
+			// The limit of the socket may be shorter than ms.
+			if time_ms() < until { continue }
+			return false
+		}
+		return true
+	}
+}
+
+// The IPv4 address of the other side, "" when the system does not say.
+fn net_peer(c NetConn) str {
+	if c.sock < 0 { return "" }
+	return __os_peer(c.sock)
+}
+
+// The certificate of the other side, on a connection with TLS. It has been checked.
+fn net_cert(c NetConn) !NetCert {
+	__net_use(c)?
+	if !c.secure { fail "this connection has no TLS" }
+	der := __tls_cert(c.tls)
+	x := x509_parse(der)?
+	return NetCert{names: x.dns, ends: x.not_after, der: der}
+}
+
+// Closes a connection. Closing one twice does nothing.
+fn net_close(c NetConn) {
+	__net_use(c) catch e { return }
+	__net_end(c)
+}
+
+// ---- inside ----
+
+// Gives a connection the core that all its copies share: +96 the number of uses, -1 when closed.
+fn __net_share(c NetConn) NetConn {
+	c.link = __net_link(0)
+	return c
+}
+
+fn __net_end(c NetConn) {
+	__net_shut(c)
+	__xchg(__net_core(c) + 96, -1)
+	c.buf = make([]byte, 0)
+	c.pos = 0
+	c.tls = __tls_none()
+}
+
+fn __net_fail(c NetConn, why str) ! {
+	__net_end(c)
+	fail why
+}
+
+// Receives more in the time of the call: how much, 0 at the end. "timed out" leaves the
+// connection as it is; other failures close it.
+fn __net_step(c NetConn, room int) !int {
+	if c.ended { return 0 }
+	if c.pos > 0 && (c.pos == len(c.buf) || c.pos > 65536) { __net_reset(c) }
+	k := __net_more(c, room)
+	if k > 0 { return k }
+	if k == 0 {
+		c.ended = true
+		return 0
+	}
+	if k == -2 { fail "timed out waiting for ${c.host}" }
+	if c.secure { __net_fail(c, "the TLS connection to ${c.host} broke off: cut without a word, or damaged")? }
+	__net_fail(c, "connection to ${c.host} failed")?
+	return 0
+}
+
+// The next n bytes, which are there.
+fn __net_give(c NetConn, n int) str {
+	if c.pos == 0 && n == len(c.buf) && n > 4096 {
+		// All of it, without a copy.
+		all := __as_str(c.buf)
+		c.buf = make([]byte, 0)
+		return all
+	}
+	out := __as_str(c.buf)[c.pos..c.pos + n]
+	c.pos += n
+	return out
+}

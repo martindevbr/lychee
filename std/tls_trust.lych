@@ -1,0 +1,97 @@
+// Part of std/tls: authorities that a program names itself for a host (net_trust of std/net).
+
+import "std/x509"
+
+// The process block has at +2320 the first entry, in shared memory: +0 the next one, +8 host
+// and +16 PEM text, each a length and its bytes; and at +2328 __tls_own_check as a function
+// value, so that on Windows, where the system checks certificates, only programs that name an
+// authority carry the code that checks them here.
+
+struct TlsOwn {
+	check fn(str, [][]byte) str
+}
+
+fn __tls_shared_text(s str) int {
+	t := __salloc(8 + len(s))
+	__st(t, len(s))
+	__copy(t + 8, __buf(__addr(s)), len(s))
+	return t
+}
+
+fn __tls_text_of(t int) str {
+	b := make([]byte, __ld(t))
+	__copy(__buf(__addr(b)), t + 8, len(b))
+	return __as_str(b)
+}
+
+fn __tls_own_name(host str) str {
+	h := lower(host)
+	if starts_with(h, "[") && ends_with(h, "]") { h = h[1..len(h) - 1] }
+	if ends_with(h, ".") { h = h[..len(h) - 1] }
+	return h
+}
+
+fn __tls_trust(host str, pem str) ! {
+	good := 0
+	for der in pem_certificates(pem) {
+		x509_parse(der) catch e { fail "net_trust: a certificate that cannot be read: ${e}" }
+		good += 1
+	}
+	if good == 0 { fail "net_trust: no certificate in the text; it takes what is in a PEM file, not its name" }
+	if host == "" { fail "net_trust: no host" }
+	p := __proc_block()
+	own := TlsOwn{check: __tls_own_check}
+	__xchg(p + 2328, __ld(__addr(own)))
+	e := __salloc(24)
+	__st(e + 8, __tls_shared_text(__tls_own_name(host)))
+	__st(e + 16, __tls_shared_text(pem))
+	while true {
+		first := __ld(p + 2320)
+		__st(e, first)
+		if __cas(p + 2320, first, e) == first { return }
+	}
+}
+
+// The PEM text for a host, "" when the program named none. The newest counts. Entries stay
+// until the program ends, so this needs no lock.
+fn __tls_own(host str) str {
+	e := __ld(__proc_block() + 2320)
+	if e == 0 { return "" }
+	h := __tls_own_name(host)
+	while e != 0 {
+		if __tls_text_of(__ld(e + 8)) == h { return __tls_text_of(__ld(e + 16)) }
+		e = __ld(e)
+	}
+	return ""
+}
+
+fn __tls_own_roots(pem str) []X509Cert {
+	roots := make([]X509Cert, 0)
+	for der in pem_certificates(pem) {
+		c := x509_parse(der) catch e { continue }
+		append(roots, c)
+	}
+	return roots
+}
+
+// Whether the certificates that a server showed, its own first, lead to the authority named
+// for the host: "", or what is wrong.
+fn __tls_own_check(host str, ders [][]byte) str {
+	chain := make([]X509Cert, 0)
+	for der in ders {
+		c := x509_parse(der) catch e { return "the server sent a certificate that cannot be read" }
+		append(chain, c)
+	}
+	return error_of(x509_verify(chain, __tls_own_roots(__tls_own(host)), host, unix_time())) or ""
+}
+
+// The same through the function value.
+fn __tls_own_call(host str, ders [][]byte) str {
+	f := __ld(__proc_block() + 2328)
+	if f == 0 { return "the authority named for it is not here" }
+	own := TlsOwn{check: __tls_own_none}
+	__st(__addr(own), f)
+	return own.check(host, ders)
+}
+
+fn __tls_own_none(host str, ders [][]byte) str { return "the authority named for it is not here" }

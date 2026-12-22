@@ -1,0 +1,196 @@
+// The system layer for Windows: job objects, so that a program ends with all it started.
+
+import "std/host"
+import "sys.lych"
+
+extern "kernel32.dll" "CreateFileW" fn _create_file(name ptr, access int, share int, security ptr, how int, flags int, template int) int
+extern "kernel32.dll" "CloseHandle" fn _close(h int) i32
+extern "kernel32.dll" "CreateProcessW" fn _create_process(app int, line ptr, pa int, ta int, inherit int, flags int, env int, dir ptr, si ptr, pi ptr) i32
+extern "kernel32.dll" "ResumeThread" fn _resume(h int) i32
+extern "kernel32.dll" "TerminateProcess" fn _end_process(h int, code int) i32
+extern "kernel32.dll" "WaitForSingleObject" fn _wait_one(h int, ms int) i32
+extern "kernel32.dll" "GetExitCodeProcess" fn _exit_code(h int, code ptr) i32
+extern "kernel32.dll" "CreateJobObjectW" fn _create_job(sa int, name int) int
+extern "kernel32.dll" "AssignProcessToJobObject" fn _assign(job int, process int) i32
+extern "kernel32.dll" "TerminateJobObject" fn _end_job(job int, code int) i32
+extern "kernel32.dll" "SetInformationJobObject" fn _limit_job(job int, kind int, info ptr, n int) i32
+extern "kernel32.dll" "QueryInformationJobObject" fn _query_job(job int, kind int, info ptr, n int, got int) i32
+extern "kernel32.dll" "OpenProcess" fn _open_process(access int, inherit int, pid int) int
+extern "kernel32.dll" "GetProcessTimes" fn _times(h int, made ptr, ended ptr, kernel ptr, user ptr) i32
+extern "kernel32.dll" "GetCurrentProcessId" fn _own_pid() i32
+extern "kernel32.dll" "GlobalMemoryStatusEx" fn _memory_status(out ptr) i32
+extern "kernel32.dll" "GetFileAttributesExW" fn _attributes(name ptr, level int, out ptr) i32
+extern "kernel32.dll" "SetEnvironmentVariableW" fn _set_var(name ptr, value ptr) i32
+extern "kernel32.dll" "GetLastError" fn _last_error() i32
+extern "kernel32.dll" "MultiByteToWideChar" fn _to_wide(page int, flags int, p ptr, n int, out ptr, size int) i32
+
+const KILLED_BY_US = 137
+
+// UTF-16 with a zero at the end.
+fn _wide(s str) []byte {
+	out := make([]byte, len(s) * 2 + 2)
+	if s != "" { _to_wide(65001, 0, s, len(s), out, len(s)) }
+	return out
+}
+
+// A command line that a program splits into the same arguments (CommandLineToArgvW).
+fn _line(cmd []str) str {
+	out := make([]str, 0)
+	for a in cmd {
+		if a != "" && !any(bytes(a), c => c <= 32 || c == '"') {
+			append(out, a)
+			continue
+		}
+		b := make([]byte, 0)
+		n := 0
+		for c in a {
+			if c == '"' { push(b, repeat("\\", n + 1)) }
+			if c == '\\' { n += 1 } else { n = 0 }
+			append(b, c)
+		}
+		append(out, "\"${str(b)}${repeat("\\", n)}\"")
+	}
+	return join(out, " ")
+}
+
+fn _spawn(cmd []str, dir str, vars []str, log str, most int) !Proc {
+	// The handles of the file and of an empty input go to the program.
+	sa := [24, 0, 1]
+	out := _create_file(_wide(log), 0x40000000, 3, sa, 2, 128, 0)
+	if out == -1 { fail "cannot create ${log}: error ${_last_error()}" }
+	nul := _create_file(_wide("NUL"), 0x80000000, 3, sa, 3, 128, 0)
+	job := _create_job(0, 0)
+	// It ends with this program: JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.
+	info := make([]int, 18, 0)
+	info[2] = 0x2000
+	if most > 0 {
+		// JOB_OBJECT_LIMIT_JOB_MEMORY
+		info[2] = 0x2200
+		info[15] = most * 1048576
+	}
+	_limit_job(job, 9, info, 144)
+	for v in vars {
+		at := find(v, "=")
+		_set_var(_wide(v[..at]), _wide(v[at + 1..]))
+	}
+	si := make([]int, 13, 0)
+	si[0] = 104
+	// STARTF_USESTDHANDLES
+	si[7] = 256 << 32
+	si[10] = nul
+	si[11] = out
+	si[12] = out
+	pi := make([]int, 3, 0)
+	// CREATE_SUSPENDED until it is in the job, CREATE_NO_WINDOW
+	ok := _create_process(0, _wide(_line(cmd)), 0, 0, 1, 0x08000004, 0, _wide(dir), si, pi)
+	why := _last_error()
+	_close(out)
+	_close(nul)
+	if ok == 0 {
+		_close(job)
+		fail "cannot start ${cmd[0]}: (os error ${why})"
+	}
+	if _assign(job, pi[0]) == 0 {
+		why = _last_error()
+		_end_process(pi[0], KILLED_BY_US)
+		_close(pi[0])
+		_close(pi[1])
+		_close(job)
+		fail "cannot put ${cmd[0]} in a job: (os error ${why})"
+	}
+	_resume(pi[1])
+	_close(pi[1])
+	return Proc{pid: pi[2] & 0xFFFFFFFF, process: pi[0], job: job, born: _made(pi[0])}
+}
+
+fn _detach(cmd []str) ! {
+	si := make([]int, 13, 0)
+	si[0] = 104
+	pi := make([]int, 3, 0)
+	// CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP, and out of the job of whoever calls, which
+	// may not allow it.
+	for flags in [0x09000200, 0x08000200] {
+		if _create_process(0, _wide(_line(cmd)), 0, 0, 0, flags, 0, _wide("."), si, pi) != 0 {
+			_close(pi[0])
+			_close(pi[1])
+			return
+		}
+	}
+	fail "cannot start ${cmd[0]}: (os error ${_last_error()})"
+}
+
+fn _poll(p Proc) int {
+	if _wait_one(p.process, 0) == 258 { return RUNNING }
+	code := [0]
+	_exit_code(p.process, code)
+	return code[0] & 0xFFFFFFFF
+}
+
+fn _usage(ps []Proc) []Usage {
+	return map(ps, p => _usage_of(p))
+}
+
+fn _usage_of(p Proc) Usage {
+	info := make([]int, 18, 0)
+	times := make([]int, 6, 0)
+	_query_job(p.job, 9, info, 144, 0)
+	_query_job(p.job, 1, times, 48, 0)
+	peak := info[17] / 1048576
+	return Usage{now: peak, peak: peak, cpu: (times[0] + times[1]) / 10000}
+}
+
+// Also gives the handles back: once for each program, when it is no longer needed.
+fn _stop(p Proc) {
+	if p.job == 0 { return }
+	_end_job(p.job, KILLED_BY_US)
+	_wait_one(p.process, 5000)
+	_close(p.process)
+	_close(p.job)
+}
+
+fn _made(h int) int {
+	made := [0]
+	other := [0, 0, 0]
+	_times(h, made, other, other, other)
+	return made[0]
+}
+
+fn _born(pid int) int {
+	// SYNCHRONIZE | PROCESS_QUERY_LIMITED_INFORMATION
+	h := _open_process(0x101000, 0, pid)
+	if h == 0 { return 0 }
+	born := 0
+	if _wait_one(h, 0) == 258 { born = _made(h) }
+	_close(h)
+	return born
+}
+
+fn _memory() []int {
+	m := make([]int, 8, 0)
+	m[0] = 64
+	_memory_status(m)
+	return [m[1] / 1048576, m[2] / 1048576]
+}
+
+fn _written(path str) int {
+	data := make([]byte, 40)
+	if _attributes(_wide(path), 0, data) == 0 { return 0 }
+	t := mem_get32(data, 20) | mem_get32(data, 24) << 32
+	return t / 10000 - 11644473600000
+}
+
+fn windows() Sys {
+	return Sys{
+		name: "windows",
+		spawn: _spawn,
+		detach: _detach,
+		poll: _poll,
+		usage: _usage,
+		stop: _stop,
+		born: _born,
+		pid: () => _own_pid(),
+		memory: _memory,
+		ooms: () => 0,
+		written: _written,
+	}
+}
