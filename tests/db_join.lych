@@ -1,0 +1,165 @@
+// Tests of std/db queries over two tables, and of counts and sums by group.
+import "std/db"
+import "std/fs"
+
+fn fresh(name str) !Db {
+	path := "${exe_path()}-${name}.db"
+	delete_file(path) catch e { }
+	delete_file("${path}-wal") catch e { }
+	return db_open(path)?
+}
+
+fn finish(db Db) {
+	path := db.path
+	db_close(db)
+	delete_file(path) catch e { }
+}
+
+// A shop: customers, and orders with the id of their customer.
+fn shop(name str) !Db {
+	db := fresh(name)?
+	for c in [["Ana", "Porto"], ["Rui", "Lisboa"], ["Eva", "Porto"], ["Leo", "Faro"]] {
+		db_insert(db, "customers", db_fields(["name", c[0], "city", c[1]]))?
+	}
+	orders := [["1", "30"], ["2", "5"], ["1", "12"], ["3", "7"], ["2", "50"], ["1", "1"], ["9", "100"], ["", "3"]]
+	for o in orders { db_insert(db, "orders", db_fields(["customer", o[0], "total", o[1]]))? }
+	return db
+}
+
+fn col(rows []map[str]str, field str) str {
+	return join(map(rows, r => r[field] or "-"), " ")
+}
+
+test "each order with its customer" {
+	db := shop("one")?
+	q := Query{table: "orders", join: "customers", on: "customer"}
+	rows := db_select(db, q)
+	assert rows[0] == db_fields(["id", "1", "customer", "1", "total", "30", "customers_id", "1", "customers_name", "Ana", "customers_city", "Porto"])
+	// Orders of customers that do not exist are left out.
+	assert col(rows, "id") == "1 2 3 4 5 6"
+	assert col(rows, "customers_name") == "Ana Rui Ana Eva Rui Ana"
+	assert db_count(db, q) == 6
+	newest := Query{table: "orders", join: "customers", on: "customer", desc: true, limit: 2}
+	assert col(db_select(db, newest), "id") == "6 5"
+	newest.offset = 1
+	assert col(db_select(db, newest), "id") == "5 4"
+	by_name := Query{table: "orders", join: "customers", on: "customer", order: "customers_name"}
+	assert col(db_select(db, by_name), "id") == "1 3 6 4 2 5"
+	by_name.order = "total"
+	by_name.limit = 3
+	assert col(db_select(db, by_name), "total") == "1 5 7"
+	assert len(db_select(db, Query{table: "orders", join: "nothing", on: "customer"})) == 0
+	finish(db)
+}
+
+test "the other way, with and without an index" {
+	db := shop("many")?
+	q := Query{table: "customers", join: "orders", to: "customer"}
+	for step in 0..2 {
+		if step == 1 { db_index(db, "orders", "customer")? }
+		rows := db_select(db, q)
+		assert col(rows, "name") == "Ana Ana Ana Rui Rui Eva"
+		assert col(rows, "orders_id") == "1 3 6 2 5 4"
+		porto := Query{table: "customers", where: "city", eq: "Porto", join: "orders", to: "customer", also: Query{where: "orders_total", min: "10"}}
+		assert col(db_select(db, porto), "orders_total") == "30 12"
+		// The conditions in another order.
+		porto = Query{table: "customers", where: "orders_total", min: "10", join: "orders", to: "customer", also: Query{where: "city", eq: "Porto"}}
+		assert col(db_select(db, porto), "orders_total") == "30 12"
+		assert db_count(db, porto) == 2
+	}
+	// Two fields that are not ids.
+	db_insert(db, "cities", db_fields(["name", "Porto", "zone", "north"]))?
+	near := Query{table: "customers", join: "cities", on: "city", to: "name"}
+	assert col(db_select(db, near), "name") == "Ana Eva"
+	assert col(db_select(db, near), "cities_zone") == "north north"
+	finish(db)
+}
+
+test "counts and sums by group" {
+	db := shop("group")?
+	by := Query{table: "orders", group: "customer", sum: "total"}
+	rows := db_select(db, by)
+	// The groups come in the order of their values, the empty one after the numbers.
+	assert rows[0] == db_fields(["customer", "1", "count", "3", "sum", "43"])
+	assert col(rows, "customer") == "1 2 3 9 "
+	assert col(rows, "sum") == "43 55 7 100 3"
+	assert db_count(db, by) == 5
+	top := Query{table: "orders", group: "customer", order: "count", desc: true, limit: 1}
+	assert db_select(db, top) == [db_fields(["customer", "1", "count", "3"])]
+	assert db_select(db, Query{table: "orders", sum: "total"}) == [db_fields(["count", "8", "sum", "208"])]
+	assert db_select(db, Query{table: "orders", where: "customer", eq: "77", sum: "total"}) == [db_fields(["count", "0", "sum", "0"])]
+	assert len(db_select(db, Query{table: "orders", where: "customer", eq: "77", group: "customer"})) == 0
+	// Through an index, with a second condition.
+	db_index(db, "orders", "customer")?
+	some := Query{table: "orders", where: "customer", max: "2", sum: "total", group: "customer", also: Query{where: "total", min: "10"}}
+	assert col(db_select(db, some), "sum") == "42 50"
+	db_insert(db, "orders", db_fields(["customer", "2", "total", "0.5"]))?
+	db_insert(db, "orders", db_fields(["customer", "2", "total", "none"]))?
+	assert db_select(db, Query{table: "orders", where: "customer", eq: "2", sum: "total"})[0]["sum"] == "55.5"
+	finish(db)
+}
+
+test "groups of joined rows" {
+	db := shop("both")?
+	q := Query{table: "orders", join: "customers", on: "customer", group: "customers_city", sum: "total"}
+	rows := db_select(db, q)
+	assert rows == [db_fields(["customers_city", "Lisboa", "count", "2", "sum", "55"]), db_fields(["customers_city", "Porto", "count", "4", "sum", "50"])]
+	q.order = "count"
+	q.desc = true
+	q.limit = 1
+	assert col(db_select(db, q), "customers_city") == "Porto"
+	finish(db)
+}
+
+struct Line {
+	id int
+	total int
+	customers_name str
+}
+
+struct Sum {
+	customer int
+	count int
+	sum int
+}
+
+test "joined rows and groups as structs" {
+	db := shop("structs")?
+	lines := db_select_as[Line](db, Query{table: "orders", join: "customers", on: "customer", limit: 1})?
+	assert lines == [Line{id: 1, total: 30, customers_name: "Ana"}]
+	sums := db_select_as[Sum](db, Query{table: "orders", where: "customer", eq: "3", group: "customer", sum: "total"})?
+	assert sums == [Sum{customer: 3, count: 1, sum: 7}]
+	db_remove_rows(db, Query{table: "orders", group: "customer"}) catch e {
+		assert e == "db: db_remove_rows takes a query without join, group and sum"
+	}
+	assert db_count(db, Query{table: "orders"}) == 8
+	finish(db)
+}
+
+test "against a join by hand" {
+	db := fresh("random")?
+	db_index(db, "a", "k")?
+	db_index(db, "b", "k")?
+	s := 5
+	db_begin(db)
+	for i in 0..700 {
+		s = (s * 48271) % 2147483647
+		db_insert(db, "a", db_fields(["k", str(s % 90), "n", str(s % 13)]))?
+		if i % 2 == 0 { db_insert(db, "b", db_fields(["k", str(s % 101), "m", str(s % 7)]))? }
+	}
+	db_commit(db)?
+	want := make([]str, 0)
+	for a in db_select(db, Query{table: "a", where: "n", max: "5"}) {
+		for b in db_select(db, Query{table: "b"}) {
+			if a["k"] == b["k"] && b["m"] != "0" { append(want, "${a["id"]}-${b["id"]}") }
+		}
+	}
+	q := Query{table: "a", where: "n", max: "5", join: "b", on: "k", to: "k", also: Query{where: "b_m", min: "1"}}
+	got := map(db_select(db, q), r => "${r["id"]}-${r["b_id"]}")
+	assert len(got) > 500
+	assert got == want
+	q.limit = 40
+	q.offset = 100
+	assert map(db_select(db, q), r => "${r["id"]}-${r["b_id"]}") == want[100..140]
+	finish(db)
+}

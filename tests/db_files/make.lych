@@ -1,0 +1,39 @@
+// Makes the files in this folder, with a released compiler (tests/db_file.lych reads them):
+//
+//     lychee run tests/db_files/make.lych tests/db_files/v0.14
+//
+// NAME.db is a closed database; NAME.db-wal is the log of a program that ended without closing it,
+// with one transaction that is not in NAME.db. It is written for NAME-log.db, which can go: rename
+// NAME-log.db-wal.
+import "std/db"
+import "std/fs"
+
+fn fill(db Db, n int) ! {
+	db_index(db, "notes", "user")?
+	db_begin(db)
+	for i in 0..n {
+		db_insert(db, "notes", db_fields(["user", "u${i % 7}", "body", "note ${i}"]))?
+		db_put(db, "key${i}", "value ${i * i}")?
+	}
+	db_put(db, "long", repeat("0123456789", 900))?
+	db_put(db, "gone", repeat("0123456789", 900))?
+	db_commit(db)?
+	db_delete(db, "gone")?
+	for i in 0..n {
+		if i % 3 == 0 { db_delete(db, "key${i}")? }
+	}
+}
+
+fn main() ! {
+	base := args()[0]
+	db := db_open(base + ".db")?
+	fill(db, 120)?
+	db_close(db)
+	write_file(base + "-log.db", read_file(base + ".db")?)?
+	left := db_open(base + "-log.db")?
+	db_begin(left)
+	db_update(left, "notes", 5, db_fields(["user", "changed"]))?
+	db_put(left, "late", "in the log only")?
+	db_commit(left)?
+	exit(0)
+}

@@ -170,12 +170,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_sign | 410 | Part of std/crypto: ECDSA signatures and keys, and ECDH, in constant time |
 | crypto_x25519 | 150 | Part of std/crypto: X25519 |
 | csv | 110 | CSV text as rows of fields, following RFC 4180 |
-| db | 280 | Embedded database in one file, with a write-ahead log |
-| db_log | 260 | Part of std/db: transactions, the write-ahead log and recovery |
-| db_pages | 500 | Part of std/db: bytes, the frame cache, pages and overflow values |
-| db_rows | 170 | Part of std/db: rows to bytes and back |
-| db_tables | 540 | Part of std/db: tables, indexes and queries |
-| db_tree | 280 | Part of std/db: the tree of keys: find, set, split, unset, walk |
+| db | 350 | Embedded database in one file, with a write-ahead log |
+| db_compact | 160 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
+| db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
+| db_log | 300 | Part of std/db: transactions, the write-ahead log and recovery |
+| db_pages | 530 | Part of std/db: bytes, the frame cache, pages and overflow values |
+| db_rows | 200 | Part of std/db: rows to bytes and back |
+| db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
+| db_tables | 550 | Part of std/db: tables, indexes and queries |
+| db_tree | 380 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | decimal | 300 | Exact decimal numbers, for money |
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
 | encoding | 150 | Hex and base64 text encodings of bytes |
@@ -183,13 +186,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
 | host | 160 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
-| http | 400 | Minimal blocking HTTP/1.1 server |
+| http | 410 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
 | http_client | 600 | HTTP/1.1 client, loaded by import "std/http" |
-| http_conn | 500 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
+| http_conn | 510 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 200 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
-| http_serve | 560 | Part of std/http: http_serve, its workers and the event loop |
+| http_serve | 570 | Part of std/http: http_serve, its workers and the event loop |
 | http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
@@ -210,14 +213,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_text | 80 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_linux | 360 | Operating system layer for Linux x86-64 |
-| os_linux_files | 290 | Operating system layer for Linux: files |
+| os_linux_files | 320 | Operating system layer for Linux: files |
 | os_linux_net | 510 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_run | 310 | Operating system layer for Linux: running other programs |
 | os_wasm | 420 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 410 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 390 | Operating system layer for Windows |
-| os_windows_files | 390 | Operating system layer for Windows: files |
+| os_windows_files | 400 | Operating system layer for Windows: files |
 | os_windows_net | 350 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_run | 430 | Operating system layer for Windows: running other programs |
 | prelude | 370 | Lychee runtime and core library |
@@ -253,7 +256,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tls_wasm | 10 | std/tls for WebAssembly, which has no sockets (compiler/target.lych). std/http_client needs these names to compile; a program that reaches them is refused ... |
 | tls_windows | 280 | TLS for std/http_client on Windows, through SChannel |
 | url | 240 | URLs, percent-encoding and query strings |
-| web | 380 | Websites on top of std/http, safe by default |
+| web | 370 | Websites on top of std/http, safe by default |
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |
 | web_session | 200 | Part of std/web: sessions, logins and cookies |
 | ws | 310 | WebSockets (RFC 6455): the server side on top of http_serve, and a small client for ws:// |

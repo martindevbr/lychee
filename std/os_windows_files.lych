@@ -273,6 +273,16 @@ fn __os_conns() int {
 // The names in a directory are on the disk once a file in it is flushed.
 fn __os_sync_dir(path str) { }
 
+extern "kernel32.dll" "GlobalMemoryStatusEx" fn __memory_status(out ptr) i32
+
+// The memory of the machine in bytes; 0 when the system does not say.
+fn __os_memory() int {
+	s := make([]int, 8)
+	s[0] = 64
+	if __memory_status(s) == 0 { return 0 }
+	return s[1]
+}
+
 // ---- time zones, used by std/time ----
 
 // ICU, part of Windows since version 1703. A calendar of it moves by whole seconds.
