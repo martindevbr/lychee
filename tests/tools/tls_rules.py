@@ -261,7 +261,6 @@ def flipped(s, ms):
 
 TICKET = message(4, bytes(8) + b"\x01a" + b"\x00\x03xyz" + b"\x00\x00")
 HALF = len(answer("hello")) - 3
-HRR = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
 OLD = "does not offer TLS 1.3"
 CLOSED = "connection closed"
 
@@ -303,7 +302,25 @@ HANDSHAKE = [
     ("an extension that was not asked for", {"sh_exts": lambda s: s.hello_extensions() + [extension(41, b"\x00\x00")]}, INVALID, 110),
     ("an extension twice", {"sh_exts": lambda s: s.hello_extensions() + s.hello_extensions()[:1]}, INVALID, 47),
     ("an extension that goes past the message", {"sh_exts": lambda s: s.hello_extensions() + [b"\x00\x33\x00\x90abc"]}, INVALID, 50),
-    ("a HelloRetryRequest", {"sh_random": HRR, "sh_exts": [extension(43, b"\x03\x04"), extension(51, b"\x00\x17")]}, "asks for another group", 40),
+    # HelloRetryRequest and P-256 (4.1.4, 4.2.2, 4.2.8)
+    ("a server that wants P-256", {"retry": RETRY_P256}, OK),
+    ("a server that wants P-256, with a cookie", {"retry": RETRY_P256 + [extension(44, b"\x00\x05hello")]}, OK),
+    ("a server that only wants its cookie back", {"retry": RETRY_P256[:1] + [extension(44, b"\x00\x05hello")]}, OK),
+    ("a request for P-384, which was not offered", {"retry": [RETRY_P256[0], extension(51, b"\x00\x18")]}, "asks for another group", 47),
+    ("a request for X25519, which has its key", {"retry": [RETRY_P256[0], extension(51, b"\x00\x1d")]}, "asks for another group", 47),
+    ("a request that changes nothing", {"retry": RETRY_P256[:1]}, INVALID, 47),
+    ("a request with a key in it", {"retry": [RETRY_P256[0], extension(51, b"\x00\x17\x00\x01x")]}, INVALID, 50),
+    ("a request with an empty cookie", {"retry": RETRY_P256 + [extension(44, b"\x00\x00")]}, INVALID, 50),
+    ("a request with a cookie of another length", {"retry": RETRY_P256 + [extension(44, b"\x00\x09hello")]}, INVALID, 50),
+    ("a request with an extension that was not asked for", {"retry": RETRY_P256 + [extension(41, b"\x00\x00")]}, INVALID, 110),
+    ("two requests", {"retry": RETRY_P256, "retries": 2}, "unexpected message", 10),
+    ("a second cipher after the request", {"retry": RETRY_P256, "sh_suite": b"\x13\x01"}, INVALID, 47),
+    ("another group than the one asked for", {"retry": RETRY_P256, "group": 0x1D, "share": bytes(range(32))}, "no key exchange", 47),
+    ("a point that is not on the curve (4.2.8.2)", {"retry": RETRY_P256, "share": lambda s: s.pub[:64] + bytes([s.pub[64] ^ 1])}, "invalid key", 47),
+    ("the point 0, 0", {"retry": RETRY_P256, "share": b"\x04" + bytes(64)}, "invalid key", 47),
+    ("a point in another form", {"retry": RETRY_P256, "share": lambda s: b"\x06" + s.pub[1:]}, "invalid key", 47),
+    ("a compressed point", {"retry": RETRY_P256, "share": lambda s: b"\x02" + s.pub[1:33]}, "no key exchange", 47),
+    ("the point at infinity", {"retry": RETRY_P256, "share": b"\x00"}, "no key exchange", 47),
     ("a session id longer than the message", {"hello_records": lambda s: record(22, message(2, b"\x03\x03" + bytes(32) + b"\xff" + bytes(20)))}, INVALID, 50),
     ("a ServerHello cut short", {"hello_records": lambda s: record(22, message(2, b"\x03\x03"))}, INVALID, 50),
     ("another message first", {"hello_records": record(22, message(8, bytes(60)))}, INVALID, 10),

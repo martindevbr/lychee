@@ -92,6 +92,21 @@ CASES = [
 		x[0] = x[0] ^ __in_range(n, __m_n(q))
 		show(__bn_bytes(x, k * 8))
 	}""", None),
+    ("ECDH", """for curve in ["P-256", "P-384"] {
+		c := __curve(curve)
+		k := __ld(c + 8)
+		p := make([]int, 3 * k)
+		peer := make([]byte, k * 8)
+		peer[k * 8 - 1] = 9
+		assert __ec_point(c, ecdsa_public(curve, peer)?, __wp(p))
+		n := __bn(secret(k * 8), k)
+		acc := make([]int, 3 * k)
+		__ec_times(c, __wp(p), __wp(n), __wp(acc))
+		zi := __mont_inv(c, acc[2 * k..])
+		x := make([]int, k)
+		__mont_mul(__wp(x), __wp(acc), __wp(zi), c)
+		show(__bn_bytes(x, k * 8))
+	}""", None),
     ("TLS server keys and records", """for suite in [0x1301, 0x1303] {
 		t := __ts_new()
 		__st(t + 8, suite)

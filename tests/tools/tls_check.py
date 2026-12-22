@@ -331,15 +331,6 @@ def run(cmd, data=b"", secs=30, **kw):
         return -1, e.stdout or b"", b"timed out"
 
 
-def no_x25519():
-    """True where the TLS of the system does not offer X25519, as on Windows Server: the server
-    refuses such a client (docs/LIMITS.md), and the checks with it only see to that."""
-    if not NT:
-        return False
-    curves = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-TlsEccCurve"], capture_output=True, text=True).stdout
-    return bool(curves.strip()) and "25519" not in curves
-
-
 def curl():
     exe = shutil.which("curl")
     if not exe:
@@ -348,10 +339,6 @@ def curl():
     base = [exe, "-sS", "--max-time", "30", "--cacert", path("cert.pem")] + (["--ssl-no-revoke"] if NT else [])
     url = "https://localhost:%d" % PORT
     to = ["--resolve", "localhost:%d:127.0.0.1" % PORT]
-    if no_x25519() and b"schannel" in run([exe, "-V"])[1].lower():
-        rc, out, err = run(base + to + [url + "/hello"])
-        check("curl with the TLS of a Windows without X25519 is refused", rc == 35 and out == b"", (rc, out, err))
-        return
     rc, out, err = run(base + to + [url + "/hello", url + "/hello", "-w", "%{num_connects}"])
     check("curl, twice on one connection", rc == 0 and out == b"hello true1hello true0", (rc, out, err))
     body = os.urandom(3000000)
@@ -377,17 +364,20 @@ def openssl():
     for name, args, want in [
         ("AES-128-GCM", ["-ciphersuites", "TLS_AES_128_GCM_SHA256"], b"Cipher is TLS_AES_128_GCM_SHA256"),
         ("ChaCha20-Poly1305", ["-ciphersuites", "TLS_CHACHA20_POLY1305_SHA256"], b"Cipher is TLS_CHACHA20_POLY1305_SHA256"),
-        ("HelloRetryRequest", ["-groups", "P-256:X25519", "-msg"], b"ServerHello"),
+        ("HelloRetryRequest", ["-groups", "P-384:X25519", "-msg"], b"X25519"),
+        ("P-256", ["-groups", "P-256"], b"prime256v1"),
+        # As the TLS of Windows Server 2022, which sends a key for P-384 alone.
+        ("HelloRetryRequest for P-256", ["-groups", "P-384:P-256", "-msg"], b"prime256v1"),
         ("no session id", ["-no_middlebox"], b"TLSv1.3"),
         ("a small record size", ["-max_send_frag", "512"], b"TLSv1.3"),
     ]:
         rc, out, err = run(base + args, get)
         check("openssl: " + name, rc == 0 and b"hello true" in out and want in out, (rc, out[-300:], err[-300:]))
-        if name == "HelloRetryRequest":
+        if name.startswith("HelloRetryRequest"):
             check("openssl: two hellos", out.count(b"ClientHello") >= 2, out.count(b"ClientHello"))
     for name, args, want in [
         ("AES-256 only", ["-ciphersuites", "TLS_AES_256_GCM_SHA384"], b"handshake failure"),
-        ("P-256 only", ["-groups", "P-256"], b"handshake failure"),
+        ("P-384 only", ["-groups", "P-384"], b"handshake failure"),
         ("TLS 1.2", ["-tls1_2"], b"protocol version"),
         ("RSA signatures only", ["-sigalgs", "RSA-PSS+SHA256"], b"handshake failure"),
     ]:
@@ -395,7 +385,7 @@ def openssl():
         check("openssl refused: " + name, rc != 0 and want in err, (rc, err[-300:]))
     ses = path("session")
     rc, out, err = run(base + ["-sess_out", ses], get)
-    for args in ([], ["-groups", "P-256:X25519"]):
+    for args in ([], ["-groups", "P-256"], ["-groups", "P-384:X25519"], ["-groups", "P-384:P-256"]):
         rc, out, err = run(base + ["-sess_in", ses] + args, get)
         check("openssl: resumed %s" % args, b"Reused, TLSv1.3" in out and b"hello true" in out, (rc, out[-300:], err[-300:]))
     # K asks for new keys on both sides, then a request with them. Commands are read only while
@@ -423,10 +413,7 @@ def lychee_client():
     if NT:
         # SChannel trusts only the store of the system, which this test leaves alone.
         rc, out, err = run([client, url + "/hello", "1"], env=env)
-        if no_x25519():
-            check("Lychee client with a Windows without X25519 is refused", b"invalid message" in out + err, (rc, out, err))
-        else:
-            check("Lychee client: SChannel gets as far as the certificate", b"not from a trusted authority" in out + err, (rc, out, err))
+        check("Lychee client: SChannel gets as far as the certificate", b"not from a trusted authority" in out + err, (rc, out, err))
         return
     rc, out, err = run([client, url + "/hello", "20"], env=env)
     check("Lychee client", rc == 0 and b"20 requests" in out, (rc, out, err))
@@ -505,6 +492,9 @@ def damage(rnd, b):
 def damaged():
     p = SERVER
     rnd = random.Random(SEED)
+    # Every second client exchanges keys on P-256.
+    curves = [CTX, tls_wrap.context(DIR)]
+    curves[1].set_ecdh_curve("prime256v1")
     before = rss(p)[0]
     whole = refused = 0
     for k in range(CASES):
@@ -513,7 +503,7 @@ def damaged():
         # After a cut both sides wait for the other.
         s.settimeout(1 if CHECKING else 0.2)
         try:
-            client_bytes(CTX, s, rnd, lambda n, b: damage(rnd, b) if n == stage else b)
+            client_bytes(curves[k % 2], s, rnd, lambda n, b: damage(rnd, b) if n == stage else b)
             whole += 1
         except (OSError, ssl.SSLError):
             refused += 1

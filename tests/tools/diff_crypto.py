@@ -4,7 +4,7 @@
 
 Covers sha256/384/512, hmac, hkdf, pbkdf2, scrypt and fnv1a on every length
 around the block boundaries, chacha20 and poly1305 against references written
-here, and x25519, rsa_verify, rsa_pss_verify and ecdsa_verify against Python
+here, and x25519, ecdh, rsa_verify, rsa_pss_verify and ecdsa_verify against Python
 ints. When the `cryptography` package is installed the two AEADs are compared
 with it too.
 
@@ -67,6 +67,8 @@ fn main() ! {
 			n := ub(p[1])
 			e := ub(p[2])
 			println("${rsa_verify(n, e, p[3], ub(p[4]), ub(p[5]))} ${rsa_pss_verify(n, e, p[3], ub(p[4]), ub(p[5]))}")
+		} else if c == "dh" {
+			println("${hb(ecdsa_public(p[1], ub(p[2])) or [])} ${hb(ecdh(p[1], ub(p[2]), ub(p[3])) or [])}")
 		} else if c == "ec" {
 			println(ecdsa_verify(p[1], ub(p[2]), ub(p[3]), ub(p[4])))
 		} else if c == "cc" {
@@ -599,6 +601,17 @@ def main():
     for name, c in CURVES.items():
         size, q, g = c["size"], c["q"], (c["gx"], c["gy"])
         privs = [1, 2, 3, q - 1, q - 2] + [rng.randrange(1, q) for _ in range(max(6, n // 150))]
+        p = c["p"]
+        for dpriv in privs + [0, q]:
+            own = ec_mul(c, dpriv, g)
+            for peer in rng.sample(privs, 4) + [1, dpriv % q or 1, (q - dpriv) % q or 1]:
+                x, y = ec_mul(c, peer, g)
+                for bx, by in [(x, y), (x, (y + 1) % p), (y, x), (x, p - y), (x + p, y), (0, 0)]:
+                    if bx >= 1 << (8 * size):
+                        continue
+                    good = own is not None and bx < p and on_curve(c, bx, by)
+                    lines.append("dh %s %s %s" % (name, h(dpriv.to_bytes(size, "big")), h(b"\x04" + bx.to_bytes(size, "big") + by.to_bytes(size, "big"))))
+                    want.append("%s %s" % (h(b"\x04" + own[0].to_bytes(size, "big") + own[1].to_bytes(size, "big")) if own else "", h(ec_mul(c, dpriv, (bx, by))[0].to_bytes(size, "big")) if good else ""))
         for dpriv in privs:
             pub = ec_mul(c, dpriv, g)
             key = b"\x04" + pub[0].to_bytes(size, "big") + pub[1].to_bytes(size, "big")

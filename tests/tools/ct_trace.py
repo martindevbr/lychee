@@ -171,6 +171,7 @@ def main():
             ("sign", ["a", "one", "last", "zeros", "b"], True),
             ("sign384", ["a", "one", "last", "b"], True),
             ("public", ["a", "one", "last", "zeros"], True),
+            ("ecdh", ["a", "one", "last", "zeros"], True),
             ("x25519", ["a", "one", "last", "zeros"], True),
             ("hmac", ["a", "one"], True),
             ("aes", ["a", "one", "last"], True),

@@ -337,6 +337,11 @@ def extension(kind, body):
     return struct.pack(">HH", kind, len(body)) + body
 
 
+# The random of a HelloRetryRequest, and one that asks for P-256.
+RETRY = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
+RETRY_P256 = [extension(43, b"\x03\x04"), extension(51, b"\x00\x17")]
+
+
 class Closed(Exception):
     pass
 
@@ -384,7 +389,8 @@ class Server:
     # The messages, each from the transcript so far.
 
     def hello_extensions(self):
-        return [extension(43, b"\x03\x04"), extension(51, b"\x00\x1d\x00\x20" + self.get("share", self.pub))]
+        share = self.get("share", self.pub)
+        return [extension(43, b"\x03\x04"), extension(51, struct.pack(">HH", self.get("group", self.group), len(share)) + share)]
 
     def server_hello(self):
         exts = b"".join(self.get("sh_exts", self.hello_extensions()))
@@ -415,8 +421,8 @@ class Server:
     def m_fin(self):
         return message(20, self.get("fin", hmac.new(label(self.ss, "finished", b"", 32), sha(self.transcript), hashlib.sha256).digest()))
 
-    def start(self):
-        """Reads the ClientHello and makes the handshake keys. Returns the ServerHello."""
+    def read_hello(self):
+        """The next ClientHello, with its extensions in self.offered."""
         kind, hello = self.read()
         n = 4 + int.from_bytes(hello[1:4], "big")
         while len(hello) < n:
@@ -431,12 +437,47 @@ class Server:
             k, m = struct.unpack(">HH", hello[at:at + 4])
             self.offered[k] = hello[at + 4:at + 4 + m]
             at += 4 + m
-        share = self.offered[51][6:38]
+        return hello
+
+    def retry(self, hello):
+        """Sends a HelloRetryRequest and reads the second hello. Returns the transcript up to it,
+        and the hello."""
+        exts = b"".join(self.get("retry", None))
+        m = message(2, b"\x03\x03" + RETRY + bytes([len(self.sid)]) + self.sid + b"\x13\x03\x00" + struct.pack(">H", len(exts)) + exts)
+        if "edit_retry" in self.case:
+            m = self.case["edit_retry"](self, m)
+        first = {k: v for k, v in self.offered.items() if k != 51}
+        self.sock.sendall(record(22, m) * self.case.get("retries", 1) + record(20, b"\x01"))
+        second = self.read_hello()
+        cookie = self.offered.pop(44, None)
+        if second[:39 + len(self.sid)][4:] != hello[:39 + len(self.sid)][4:] or {k: v for k, v in self.offered.items() if k != 51} != first:
+            raise ValueError("the second hello differs from the first")
+        if "edit_retry" not in self.case and cookie != next((e[4:] for e in self.get("retry", None) if e[:2] == b"\x00\x2c"), None):
+            raise ValueError("the cookie did not come back: %r" % cookie)
+        return message(254, sha(hello)) + m, second
+
+    def start(self):
+        """Reads the ClientHello and makes the handshake keys. Returns the ServerHello."""
+        hello = self.read_hello()
+        before = b""
+        if "retry" in self.case:
+            before, hello = self.retry(hello)
+        # The client sends one key.
+        self.group, n = struct.unpack(">HH", self.offered[51][2:6])
+        share = self.offered[51][6:]
+        if len(share) != n:
+            raise ValueError("more than one key")
         priv = sha(b"server key")
-        self.pub = x25519(priv, b"\x09" + bytes(31))
-        shared = x25519(priv, share)
+        if self.group == 0x17:
+            d = int.from_bytes(priv, "big") % N
+            both = lambda p: p[0].to_bytes(32, "big") + p[1].to_bytes(32, "big")
+            self.pub = b"\x04" + both(ec_mul(d, G))
+            shared = both(ec_mul(d, (int.from_bytes(share[1:33], "big"), int.from_bytes(share[33:], "big"))))[:32]
+        else:
+            self.pub = x25519(priv, b"\x09" + bytes(31))
+            shared = x25519(priv, share)
         sh = self.server_hello()
-        self.transcript = hello + sh
+        self.transcript = before + hello + sh
         zero = bytes(32)
         hs = extract(label(extract(zero, zero), "derived", sha(b""), 32), shared)
         self.cs = label(hs, "c hs traffic", sha(self.transcript), 32)
