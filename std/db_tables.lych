@@ -237,6 +237,14 @@ fn __db_walk_rows(db Db, p int, lo str, hi str, rev bool, s DbScan, depth int) b
 		decoded = true
 	} else {
 		a := __db_frame(db, p)
+		if __ldb(a) == 2 {
+			kids := __db_raw_kids(db, a, lo, hi)
+			if rev { reverse(kids) }
+			for k in kids {
+				if __db_walk_rows(db, k, lo, hi, rev, s, depth + 1) { return true }
+			}
+			return false
+		}
 		if __ldb(a) != 1 {
 			c = __db_decode(db, p, a)
 			decoded = true

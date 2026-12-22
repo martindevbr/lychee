@@ -192,12 +192,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | db_compact | 160 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
 | db_found | 100 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
 | db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
-| db_log | 300 | Part of std/db: transactions, the write-ahead log and recovery |
-| db_pages | 530 | Part of std/db: bytes, the frame cache, pages and overflow values |
+| db_log | 320 | Part of std/db: transactions, the write-ahead log and recovery |
+| db_pages | 540 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_rows | 200 | Part of std/db: rows to bytes and back |
 | db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
-| db_tables | 580 | Part of std/db: tables, indexes and queries |
-| db_tree | 380 | Part of std/db: the tree of keys: find, set, split, unset, walk |
+| db_tables | 590 | Part of std/db: tables, indexes and queries |
+| db_tree | 410 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | decimal | 300 | Exact decimal numbers, for money |
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
 | encoding | 150 | Hex and base64 text encodings of bytes |
