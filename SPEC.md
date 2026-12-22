@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (a database in one file), `jobs` (work for later), `postgres`, `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `heap`, `deque`, `bus` (I2C, SPI), `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `log` (logs, metrics), `db` (a database in one file), `jobs` (work for later), `postgres`, `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `special`, `stats`, `fourier`, `heap`, `deque`, `bus` (I2C, SPI), `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
 
 ## Modules in detail
 
@@ -427,3 +427,15 @@ put_u32(buf, v)  get_u32(s, at)
 ### std/solve
 
 `import "std/solve"`, SciPy's names: `brentq(f, lo, hi)?`, `fsolve(f, x0)?`, `roots([1, -3, 2])?`, `quad(f, a, b)?`, `minimize(f, x0)?`, `solve_ivp((t, y) => [-y[0]], [0, 5, 10], y0, 1e-6)?` (y at each time).
+
+### std/special
+
+`import "std/special"`, SciPy's names: `erf erfc erfinv gamma lgamma beta(a, b) betaln gammainc(a, x) gammaincc betainc(a, b, x) gammaincinv(a, p) betaincinv(a, b, p)`.
+
+### std/stats
+
+`import "std/stats"`, SciPy's names, on []float or []int: `mean(xs)? median stdev variance percentile(xs, 95)? describe(xs)? correlation(xs, ys)? linregress(xs, ys)?` (`.slope .intercept .stderr .pvalue`), `histogram(xs, 10)?` (`.counts .edges`), `ttest_ind(xs, ys, false)?.pvalue mannwhitneyu`, `mean_ci(xs, 0.95)?.low`. `norm_dist(mu, sigma)?.cdf(x)`, `pdf ppf(p) rvs(n)`, also `t_dist chi2_dist binom_dist poisson_dist`.
+
+### std/fourier
+
+`import "std/fourier"`, NumPy's names on []float: `s := rfft(xs)` (`s.re s.im`), `irfft(s, len(xs))`, `fft(Spectrum{re: a, im: b})`, `ifft`, `magnitude(s)`, `rfftfreq(n, d)`, `convolve(a, b)`, `correlate(a, b)`, `welch(xs, fs, 256)?` (`.freqs .power`), `hann(n)`, `firwin(101, cutoff, fs)?`, `lfilter(b, a, xs)?`.

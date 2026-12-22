@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **`std/stats`, `std/special`, `std/fourier`:** means, percentiles, regression, histograms, nine distributions with random numbers, tests and confidence intervals; erf, gamma, beta and their incomplete forms; Fourier transforms of any length, convolution, power spectra and filters. All with the names of NumPy and SciPy, and compared with them.
+- PostgreSQL rows into structs take 117 ms in place of 205 for 200,000 rows, level with libpq. Reading floats of up to 18 digits is twice as fast.
 - **New module `std/postgres`:** a client for PostgreSQL with a pool, values always apart from the SQL, rows as maps or structs, transactions, SCRAM and checked TLS.
 - **New module `std/xlsx`:** spreadsheets read as text or structs, and written with widths, formats and a bold header.
 - **New modules `std/log` and `std/jobs`:** log lines as text or JSON with request ids and hidden secrets, counters and times for Prometheus; work for later in a `std/db` table, done at least once, with retries and daily or repeating times.
