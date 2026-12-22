@@ -1,0 +1,46 @@
+// What stops programs and how it is reported, for arm.py: the program starts itself for each.
+// Also functions with more than eight arguments, and frames of every size.
+import "std/fs"
+
+fn deep(n int, x float) int { return deep(n + 1, x * 1.5) + 1 }
+
+fn third(xs []int, i int) int {
+	println("at", i)
+	return xs[i]
+}
+
+fn many(a int, b float, c str, d []int, e int, f int, g float, h int, i int, j float, k str, l int) str {
+	return "${a} ${b} ${c} ${d} ${e} ${f} ${g} ${h} ${i} ${j} ${k} ${l}"
+}
+
+fn work(c chan int) { send(c, deep(0, 1.0)) }
+
+fn child(what str) ! {
+	if what == "overflow" { println(deep(0, 1.0)) }
+	if what == "index" { println(third([1, 2], len(args()) + 6)) }
+	if what == "fail" { fail "no" }
+	if what == "sum" { println(9223372036854775807 - len(args()) + 5) }
+	if what == "thread" {
+		c := make(chan int)
+		spawn(work, c)
+		println(recv(c)?)
+	}
+}
+
+fn main() ! {
+	if len(args()) > 0 {
+		child(args()[0])?
+		return
+	}
+	println(many(1, 2.5, "c", [4], 5, 6, 7.5, 8, 9, 10.5, "k", 12))
+	f := many
+	println(f(-1, -2.5, "", [], 0, 6, 7.5, 8, 90, 100.25, "kk", 120))
+	for what in ["overflow", "index", "fail", "sum", "thread"] {
+		r := run([exe_path(), what])?
+		println(what, r.code, r.out)
+		// How deep the stack goes is not the same: a frame has another size.
+		for line in split(r.err, "\n") {
+			if !contains(line, "more frames") { println(line) }
+		}
+	}
+}

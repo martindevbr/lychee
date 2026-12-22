@@ -8,6 +8,7 @@
 
 import "std/fs"
 import "std/host"
+import "arm_decode.lych"
 import "arm_host.lych"
 
 // The variables of this process, as `name=value`. A file of /proc has no size to go by.
@@ -27,6 +28,15 @@ fn _environment() []str {
 
 fn main() {
 	a := args()
+	if len(a) == 2 && a[0] == "decode" {
+		// For arm.py --llvm: how the simulator reads each word of a file.
+		words := bytes(read_file(a[1]) or "")
+		for k in 0..len(words) / 4 {
+			i := ad_decode(mem_get32(words, 4 * k))
+			println(i.op, i.rd, i.rn, i.rm, i.ra, i.imm, i.size, i.mode, i.shift)
+		}
+		return
+	}
 	if len(a) == 0 || os_name() != "linux" {
 		println("usage, on Linux: arm_run file [arguments]")
 		exit(1)

@@ -113,6 +113,7 @@ struct AdInst {
 	imm int
 	// bytes of an access; for other instructions 8, or 4 for the forms on 32 bits
 	size int
+	// how an address is made (AN_); 1 for adrp, and for the form of add with the stack pointer
 	mode int
 	// kind (0 lsl, 1 lsr, 2 asr, 3 ror) << 6 | count
 	shift int
@@ -225,6 +226,7 @@ fn _data_reg(w int, i AdInst) {
 			// Extended register: only the whole register, shifted by up to 4.
 			if _bits(w, 14, 13) != 3 { i.op = AD_NONE }
 			i.shift = _bits(w, 12, 10)
+			i.mode = 1
 			i.rn = _sp(i.rn)
 			if _bits(w, 29, 29) == 0 { i.rd = _sp(i.rd) }
 		}
