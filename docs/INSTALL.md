@@ -16,7 +16,7 @@ Linux (installs to `~/.local/bin`):
 curl -fsSL https://raw.githubusercontent.com/martindevbr/lychee/main/install.sh | sh
 ```
 
-Both download the latest [release](https://github.com/martindevbr/lychee/releases) and check its SHA-256 sum before installing. Later, `lychee upgrade` does the same in place, and `lychee version` prints the version you have. Releases exist for x86-64 only; to build from source, see [Building from source](#building-from-source).
+Both download the latest [release](https://github.com/martindevbr/lychee/releases) and check its SHA-256 sum before installing. Later, `lychee upgrade` does the same in place, and `lychee version` prints the version you have. Releases exist for Windows on x86-64 and for Linux on x86-64 and [ARM64](ARM64.md); to build from source, see [Building from source](#building-from-source).
 
 Then start a project:
 

@@ -292,13 +292,16 @@ jobs:
           target/release/lychee version
           target/release/lychee run examples/hello.lych
       - name: The compiler builds itself, the same file as on x86-64
+        if: ${{ !cancelled() }}
         run: |
           set -e
           target/release/lychee build compiler/lyc.lych -o target/own
           cmp target/own target/release/lychee
       - name: Programs give what they give on x86-64
+        if: ${{ !cancelled() }}
         run: python3 tests/tools/arm.py --expect arm64/expected.json
       - name: Test suites
+        if: ${{ !cancelled() }}
         run: |
           failed=""
           for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
@@ -307,6 +310,7 @@ jobs:
           done
           test -z "$failed" || { echo "::error::failed:$failed"; exit 1; }
       - name: Threads, channels and servers again and again
+        if: ${{ !cancelled() }}
         # The order of memory shows its errors rarely (docs/ARM64.md).
         run: |
           set -e
@@ -315,11 +319,15 @@ jobs:
           for k in $(seq 40); do target/s_threads; target/t07; done
           for k in $(seq 5); do target/s_http_serve; target/s_ws; target/s_web; done
       - name: Random programs, with the passes and without
+        if: ${{ !cancelled() }}
         run: |
           set -e
           python3 tests/tools/fuzz_loops.py --seed 12 --cases 200
           python3 tests/tools/fuzz_refs.py --seed 12 --programs 60
           python3 tests/tools/fuzz_floats.py --seed 12 --programs 60
+      - name: Install script and upgrade, against a local fake release
+        if: ${{ !cancelled() }}
+        run: sh tests/install/test_install.sh target/release/lychee
 
   same:
     # The compiler for each system is the same file, byte by byte, whichever system built it.
