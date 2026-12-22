@@ -123,7 +123,13 @@ fn __arm_os_poll_wait(p int, ev int, max int, ms int) int {
 	return n
 }
 
-// std/host gives numbers of x86-64, and only what the interpreter asks for.
+// std/host gives numbers of x86-64. Here are the calls that std/bus makes; the interpreter would
+// need many more, and a call with a structure in it would need that changed too.
 fn __arm_os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
+	if n == 0 { return __syscall(0, a, b, c, 0, 0, 0) }
+	if n == 1 { return __syscall(1, a, b, c, 0, 0, 0) }
+	if n == 2 { return __syscall(2, a, b, c, 0, 0, 0) }
+	if n == 3 { return __syscall(3, a, 0, 0, 0, 0, 0) }
+	if n == 16 { return __syscall(16, a, b, c, 0, 0, 0) }
 	return -38
 }

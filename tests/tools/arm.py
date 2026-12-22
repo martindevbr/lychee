@@ -35,7 +35,7 @@ ENV = {**os.environ, "LYCHEE_HOST": "127.0.0.1"}
 SIM = os.path.join(tempfile.gettempdir(), f"lychee-arm-run-{os.getuid() if hasattr(os, 'getuid') else 0}")
 # Thousands of millions of instructions, or limits of time that a simulator does not keep: only
 # when named, or on the processor itself.
-SLOW = {"acme", "proc_module", "password", "linalg", "solve", "db", "tls_server"}
+SLOW = {"acme", "acme_renew", "proc_module", "password", "linalg", "solve", "db", "tls_server"}
 # Its tests build programs for other systems, or start the compiler.
 SKIP = {"loops"} if not HERE else set()
 TRACES = [os.path.join(ROOT, "tests", "tools", "arm_traces.lych")]
@@ -116,6 +116,9 @@ def compare(path, mode, compiler=None):
     if HERE:
         # Nothing to compare with: the tests themselves have to pass.
         return ("" if got[0] == 0 or not test else got[1][-1500:]), note
+    if test:
+        # What suites print besides may have random numbers and ports in it.
+        want, got = [(c, "\n".join(l for l in out.split("\n") if l.startswith(("FAIL", "tests: ")))) for c, out in (want, got)]
     if want != got or got[0] == -99:
         x, y = want[1].split("\n"), got[1].split("\n")
         k = next((k for k, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
