@@ -54,10 +54,8 @@ Each part is a file of `docs/todo/`; open only the one you need.
 ### [4. Web and network](docs/todo/04-web-and-network.md)
 
 - 4.1 Automatic certificates in the field, and what else HTTPS servers lack (P2, M)
-- 4.2 `wss://` in the WebSocket client (P2, S)
 - 4.3 HTTP/2 (P3, L)
 - 4.4 TLS 1.2 on Linux, revocation, missing intermediates (P2, M)
-- 4.5 Plain TCP and UDP for programs, and answers in pieces (P1, M)
 - 4.6 Package manager: removing a package (P3, S)
 
 ### [5. Concurrency](docs/todo/05-concurrency.md)

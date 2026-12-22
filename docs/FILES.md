@@ -34,18 +34,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fixes | 270 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
 | interp | 200 | Runs a program without machine code, by interpreting its optimized form |
-| interp_call | 330 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
+| interp_call | 340 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
 | interp_check | 240 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
 | interp_code | 290 | Part of interp: the optimized form of a function as words that are quick to run |
 | interp_files | 420 | Part of interp: the system that a program sees when it does not meet the real one: that of the playground, and of LYCHEE_INTERP=1 |
-| interp_host | 360 | Part of interp: system calls of the checking mode, which on Linux go to the real system, so that programs with files, sockets and other programs can be ... |
+| interp_host | 370 | Part of interp: system calls of the checking mode, which on Linux go to the real system, so that programs with files, sockets and other programs can be ... |
 | interp_run | 460 | Part of interp: runs the instructions of the current thread |
 | interp_secret | 160 | Part of interp: follows secrets through a program, in the checking mode |
 | interp_shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
 | interp_state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
-| ir | 360 | The intermediate form between the typed tree and machine code |
-| ir_tests | 300 | Tests of the back end written in Lychee, from the lowering to the executable files |
+| ir | 380 | The intermediate form between the typed tree and machine code |
+| ir_tests | 350 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 500 | Source text to tokens |
 | load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
@@ -73,18 +73,19 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lyc_wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
-| opt | 260 | Passes over the intermediate form |
+| opt | 300 | Passes over the intermediate form |
 | opt_flow | 180 | Pass: control flow cleanup; and changes to lists of instructions |
-| opt_fold | 410 | Passes: constants and copies, and dead code |
+| opt_fold | 440 | Passes: constants and copies, and dead code |
 | opt_guards | 550 | Pass: one look before a loop in place of a check in every turn |
 | opt_guards_copy | 160 | Part of the pass opt_guards: writes the copy of the loop and the look before it |
-| opt_inline | 110 | Pass: inlining |
+| opt_inline | 170 | Pass: inlining |
 | opt_ranges | 230 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt_rc | 90 | Pass: reference counts that cancel out |
-| opt_reuse | 430 | Passes: values already at hand, and work moved out of loops |
+| opt_reuse | 470 | Passes: values already at hand, and work moved out of loops |
 | opt_select | 100 | Pass: values chosen without a jump |
 | opt_strength | 320 | Passes: strength reduction, address folding and local rewrites |
-| opt_tests | 310 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
+| opt_sums | 120 | Pass: sums of lists, many numbers at a time |
+| opt_tests | 400 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_values | 390 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | parser | 460 | Tokens to syntax tree, or error messages with fix hints |
 | parser_expr | 460 | Parser of expressions and calls |
@@ -98,7 +99,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | printer | 500 | Syntax tree back to canonical Lychee source |
 | printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
-| regalloc | 490 | Register allocation by linear scan over live intervals |
+| regalloc | 380 | Register allocation by linear scan over live ranges |
+| regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | rv | 380 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | rv_alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in regalloc.lych |
 | rv_arith | 490 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
@@ -115,7 +117,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_tests | 390 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 150 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| std_files | 160 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 150 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 530 | The typed, lowered program that check.lych produces for the code generator |
@@ -124,20 +126,20 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tests | 400 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 80 | Tests of the commands fmt and doc and of the options of test |
 | upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
-| wasm | 480 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
+| wasm | 530 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
 | wasm_cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
 | wasm_code | 150 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
-| wasm_emit | 380 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
-| wasm_func | 320 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
+| wasm_emit | 390 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
+| wasm_func | 330 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
 | wasm_inst | 320 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
 | wasm_loops | 170 | Loops of functions that run once, as functions of their own |
 | wasm_tests | 370 | Tests of the WebAssembly back end |
 | wasm_waits | 210 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
-| x64 | 480 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
-| x64_arith | 290 | Machine code of arithmetic: checked, integer, division, floats |
-| x64_asm | 360 | Encoding of x86-64 instructions, labels and jumps |
-| x64_func | 330 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
-| x64_inst | 340 | Instructions of the intermediate form to machine code |
+| x64 | 530 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
+| x64_arith | 300 | Machine code of arithmetic: checked, integer, division, floats |
+| x64_asm | 370 | Encoding of x86-64 instructions, labels and jumps |
+| x64_func | 370 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
+| x64_inst | 360 | Instructions of the intermediate form to machine code |
 | x64_operands | 430 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
 | xt | 290 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
 | xt_decode | 290 | Decodes instructions of Xtensa LX7, for the simulator |
@@ -195,13 +197,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
 | host | 160 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
-| http | 430 | Minimal blocking HTTP/1.1 server |
+| http | 410 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
-| http_client | 600 | HTTP/1.1 client, loaded by import "std/http" |
+| http_client | 570 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 510 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 200 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
 | http_serve | 570 | Part of std/http: http_serve, its workers and the event loop |
+| http_stream | 220 | Part of std/http: answers that the client reads piece by piece, and server-sent events |
 | http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
@@ -214,6 +217,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | math | 510 | Floating point math in pure Lychee |
 | math_int | 150 | Part of std/math: functions over ints |
 | math_trig | 440 | Part of std/math: trigonometric and hyperbolic functions |
+| net | 280 | Connections over TCP and TLS, and datagrams over UDP, for programs that speak a protocol of their own |
+| net_bytes | 70 | Part of std/net: whole numbers of 2, 4 and 8 bytes inside binary data |
+| net_conn | 300 | Part of std/net: a connection from the inside, with or without TLS, and how long it may take |
+| net_udp | 90 | Part of std/net: datagrams over UDP |
 | os_chip | 260 | System layer for a chip without an operating system: what the ESP32-C3 and the ESP32-S3 share |
 | os_chip_c3 | 70 | The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip |
 | os_chip_float | 310 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
@@ -225,15 +232,15 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_chip_trap | 190 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
 | os_linux | 370 | Operating system layer for Linux x86-64 |
 | os_linux_files | 380 | Operating system layer for Linux: files |
-| os_linux_net | 510 | Operating system layer for Linux: sockets, for std/http and its client |
+| os_linux_net | 550 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_proc | 420 | Operating system layer for Linux: programs that std/proc starts, watches and ends |
 | os_linux_run | 380 | Operating system layer for Linux: running other programs |
-| os_wasm | 420 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_wasm | 430 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 430 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
 | os_windows | 400 | Operating system layer for Windows |
 | os_windows_files | 440 | Operating system layer for Windows: files |
-| os_windows_net | 350 | Operating system layer for Windows: sockets, for std/http and its client |
+| os_windows_net | 390 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_proc | 200 | Operating system layer for Windows: programs that std/proc starts, watches and ends |
 | os_windows_run | 530 | Operating system layer for Windows: running other programs |
 | prelude | 380 | Lychee runtime and core library |
@@ -249,7 +256,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_system | 340 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 480 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 490 | Core library: threads, spawn, wait and channels |
-| prelude_trace | 240 | Core library: recover points and stack traces |
+| prelude_trace | 270 | Core library: recover points and stack traces |
 | proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | regex | 320 | Regular expressions without backtracking blowup |
 | regex_parse | 290 | Part of std/regex: the pattern to a tree |
@@ -266,17 +273,20 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | time_zone_data | 320 | Part of std/time: where the data of a time zone comes from |
 | tls13 | 340 | TLS 1.3 (RFC 8446): the server side for std/http, the same on both systems, and the pieces of the key schedule that the client for Linux (std/tls) shares |
 | tls13_handshake | 560 | Part of std/tls13: the handshake of the server, and session tickets |
-| tls13_records | 430 | Part of std/tls13: the block of a connection, and records in and out |
-| tls_linux | 600 | TLS 1.3 client for std/http_client on Linux, written in Lychee (RFC 8446) |
-| tls_wasm | 10 | std/tls for WebAssembly, which has no sockets (compiler/target.lych). std/http_client needs these names to compile; a program that reaches them is refused ... |
-| tls_windows | 280 | TLS for std/http_client on Windows, through SChannel |
+| tls13_records | 460 | Part of std/tls13: the block of a connection, and records in and out |
+| tls_client | 310 | Part of std/tls on Linux: the handshake of the TLS 1.3 client (RFC 8446) |
+| tls_linux | 350 | TLS 1.3 client for std/net and std/http_client on Linux, written in Lychee (RFC 8446): the state of a connection, records and data |
+| tls_trust | 100 | Part of std/tls: authorities that a program names itself for a host (net_trust of std/net) |
+| tls_wasm | 20 | std/tls for WebAssembly, which has no sockets (compiler/target.lych). std/http_client needs these names to compile; a program that reaches them is refused ... |
+| tls_windows | 350 | TLS for std/net and std/http_client on Windows, through SChannel |
+| tls_windows_shared | 260 | Part of std/tls on Windows: a connection of SChannel that several threads use |
 | url | 240 | URLs, percent-encoding and query strings |
 | web | 370 | Websites on top of std/http, safe by default |
 | web_answer | 290 | Part of std/web: answers, forms with files and static files |
 | web_session | 200 | Part of std/web: sessions, logins and cookies |
-| ws | 310 | WebSockets (RFC 6455): the server side on top of http_serve, and a small client for ws:// |
+| ws | 320 | WebSockets (RFC 6455): the server side on top of http_serve, and a client for ws:// and wss:// |
 | ws_receive | 420 | Part of std/ws: input, frames and their checks |
-| ws_send | 440 | Part of std/ws: output of a connection, and rooms |
+| ws_send | 450 | Part of std/ws: output of a connection, and rooms |
 | x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
 | x509_pem | 120 | Part of std/x509: PEM files, certificates and private keys |
 | x509_request | 80 | Part of std/x509: writing keys as PEM, and requests for a certificate (PKCS #10) |

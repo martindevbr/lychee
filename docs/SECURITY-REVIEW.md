@@ -20,7 +20,7 @@ Every check below is a program in this repository that anyone can run again. The
 
 User code has no pointers and every index is checked. The standard library reaches memory through intrinsics (`__ld`, `__st`, `__copy` and others) that nothing checks in a native program, so a mistake there breaks the promise for everybody.
 
-- **Where it is.** These files of `std/` use raw memory or `extern`: compress, compress_deflate, compress_formats, compress_inflate, compress_sums, crypto, crypto_aes, crypto_bignum, crypto_chacha, crypto_ecdsa, crypto_gcm, crypto_password, crypto_rsa, crypto_rsa_sign, crypto_sha512, crypto_sign, crypto_x25519, db_compact, db_log, db_pages, db_rows, db_spill, db_tables, db_tree, fs, hash, host, http, http_acme, http_client, http_conn, http_gzip, http_serve, http_tls, http_upload, js, linalg, linalg_eigen, linalg_loops, linalg_solve, the, zip_read, zip_write system layers os_linux, os_linux_files, os_linux_net, os_linux_proc, os_linux_run, os_windows, os_windows_files, os_windows_net, os_windows_proc, os_windows_run, os_wasm and os_wasm_files, os_wasm_threads, prelude, prelude_trace, prelude_lists, prelude_text, prelude_sort, prelude_maps, prelude_show, prelude_system, prelude_threads, prelude_copies, tls13, tls13_records, tls13_handshake, tls_linux, tls_windows, ws, ws_send and ws_receive; and of the layer for microcontrollers os_chip, os_chip_c3, os_chip_s3, os_chip_heap, os_chip_math, os_chip_text and os_chip_trap, which the checking mode below does not run (the simulator of the chip stops at addresses outside of memory and at odd ones, not at the end of a block). A unit test (`raw_memory_stays_in_known_files` in `src/main.rs`) fails when another file starts to.
+- **Where it is.** These files of `std/` use raw memory or `extern`: compress, compress_deflate, compress_formats, compress_inflate, compress_sums, crypto, crypto_aes, crypto_bignum, crypto_chacha, crypto_ecdsa, crypto_gcm, crypto_password, crypto_rsa, crypto_rsa_sign, crypto_sha512, crypto_sign, crypto_x25519, db_compact, db_log, db_pages, db_rows, db_spill, db_tables, db_tree, fs, hash, host, http, http_acme, http_client, http_conn, http_gzip, http_serve, http_stream, http_tls, http_upload, js, linalg, linalg_eigen, linalg_loops, linalg_solve, net, net_conn, net_udp, the, zip_read, zip_write system layers os_linux, os_linux_files, os_linux_net, os_linux_proc, os_linux_run, os_windows, os_windows_files, os_windows_net, os_windows_proc, os_windows_run, os_wasm and os_wasm_files, os_wasm_threads, prelude, prelude_trace, prelude_lists, prelude_text, prelude_sort, prelude_maps, prelude_show, prelude_system, prelude_threads, prelude_copies, tls13, tls13_records, tls13_handshake, tls_client, tls_linux, tls_trust, tls_windows, tls_windows_shared, ws, ws_send and ws_receive; and of the layer for microcontrollers os_chip, os_chip_c3, os_chip_s3, os_chip_heap, os_chip_math, os_chip_text and os_chip_trap, which the checking mode below does not run (the simulator of the chip stops at addresses outside of memory and at odd ones, not at the end of a block). A unit test (`raw_memory_stays_in_known_files` in `src/main.rs`) fails when another file starts to.
 - **The checking mode.** The interpreter with `LYCHEE_INTERP=check` looks up every load, store, copy, fill, reference count and system call buffer in a map of what may be touched, byte by byte. Blocks have exactly the size asked for, are surrounded by unusable bytes, and stay unusable after they are freed. List literals keep the rounded size that the compiler gives them. The two functions that read whole words around the last bytes of a text are known to it by name and held to the bytes they were asked for. It runs the optimized form of the program, so an index check removed by mistake would show too. [PLAYGROUND.md](PLAYGROUND.md#checking-memory) describes it.
 - **Found by the suites:** nothing in version 0.12. After the header of a block became one word, two places that still read the old size: the list of started threads could be written past its end. **Found by fuzzing under it, and by reading:** a damaged database file could make lookups read past a page, and ciphers read past a key or a nonce that was too short. Both are fixed: every slot, cell, key and value of a page is checked before use, and a wrong length stops the program with a message.
 - **Machine code.** The routines for AES, AES-GCM, GHASH, SHA-2, ChaCha20, Poly1305, X25519, modular arithmetic and matrices do not run in the interpreter. They were run with every buffer placed right before and right after a page that cannot be touched, for 39 lengths. Nothing was found.
@@ -37,6 +37,7 @@ Each case takes a valid input and changes one to eight places: bytes, bits, piec
 | URL, CSV, base64, hex, numbers, dates | std/url, std/csv, std/encoding, std/time | nothing |
 | Templates, regular expressions | std/template, std/regex | nothing; the time stays in line with the text (`regex_linear.py`) |
 | HTTP requests in pieces of any size, multipart forms | the server of std/http | header lines accepted that other programs read in another way (below) |
+| HTTP answers in pieces against the same answer whole, server-sent events, reads of a connection | std/http, std/net | nothing |
 | HTTP answers, chunked bodies | the client of std/http | a chunk longer than its size, bytes after an answer, headers without an end (below) |
 | WebSocket frames | std/ws | nothing |
 | Database file and its log | std/db | reads past a page, trees and chains that go in circles, lengths that ask for all the memory |
@@ -80,7 +81,7 @@ All 148 roots of a current Linux distribution are read and accepted, and two rea
 
 ## TLS 1.3 client: RFC 8446
 
-`std/tls_linux.lych`. Each line has one or more cases in `tls_rules.py`, with the alert that the client has to send.
+`std/tls_linux.lych`, with the handshake in `std/tls_client.lych`. Each line has one or more cases in `tls_rules.py`, with the alert that the client has to send.
 
 | Rule | State |
 |---|---|
@@ -133,6 +134,20 @@ All 148 roots of a current Linux distribution are read and accepted, and two rea
 - **An error in the code of a handshake** ends that connection with `internal_error` and a line in the log, not the server. None was seen.
 - **Against other clients:** OpenSSL, SChannel through curl, Python's ssl and Lychee's own.
 - **Not done:** tests with tlsfuzzer or BoringSSL's runner, attacks on the timing of a whole handshake over a network, and an outside review.
+
+## Connections of programs: std/net and `wss://`
+
+| What | State |
+|---|---|
+| The certificate of the server | always checked, for the name that the program gives; there is no way around it. `net_trust` replaces the authorities of one host with the ones of a PEM text. On Windows SChannel does not check such a host; std/x509 does, with the rules above, before a byte of the program is sent |
+| Words put before the TLS handshake (STARTTLS) | refused when they were received already; words that come later are no TLS record and end the handshake |
+| An end without `close_notify` | an error, at every byte of a session (`net_check.py`) |
+| Time: a peer that sends or takes a byte now and then, also inside a TLS handshake or a record | ends with the limit of the call. 16 KB of data give a second more |
+| Lengths: a line of 64 KB, headers of 1 MB, an event of 16 MB; an announced length takes no memory | checked |
+| A connection in two threads | one has it, the other gets an error, by one atomic number for each use |
+| After the handshake of `wss://`: tickets are dropped, also in pieces, new keys followed, anything else ends the connection | checked on Linux with 13 cases and 60 damaged streams, in the checking mode; Windows leaves this to SChannel |
+
+The checking mode ran `tests/net.lych` and `net_check.py` whole but for its speed and time parts.
 
 ## Certificates by themselves: RFC 8555
 

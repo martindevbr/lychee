@@ -71,6 +71,12 @@ def native(path, d, test=False, args=(), stdin=b""):
     return subprocess.CompletedProcess([], r.returncode, text(r.stdout), "")
 
 
+def outer(out):
+    """The output with the outermost function alone of each stack trace: the table of a chip
+    does not name the functions that were copied into others, that of a native program does."""
+    return re.sub(r"(?:  (?:at|\.\.\.) .*\n)*  at ([^ \n]+).*\n", r"  at \1\n", out)
+
+
 def compare(path, d):
     path = os.path.relpath(path, ROOT).replace("\\", "/")
     with open(os.path.join(ROOT, path), encoding="utf-8", newline="") as f:
@@ -112,8 +118,8 @@ def compare(path, d):
             os.remove(os.path.join(ROOT, part))
     if test:
         note = " " + a.stdout.strip().split("\n")[-1] + note
-    if (a.returncode, a.stdout) != (b.returncode, b.stdout):
-        x, y = a.stdout.split("\n"), b.stdout.split("\n")
+    if (a.returncode, outer(a.stdout)) != (b.returncode, outer(b.stdout)):
+        x, y = outer(a.stdout).split("\n"), outer(b.stdout).split("\n")
         k = next((k for k, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
         return f"exit codes {a.returncode} and {b.returncode}, line {k + 1}\n  native: {' | '.join(x[k:k + 3])[:500]}\n  chip:   {' | '.join(y[k:k + 3])[:500]}", note
     return "", note

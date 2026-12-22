@@ -409,3 +409,86 @@ test "an empty list beside others, and lists returned as optionals" {
 	assert b == [["y"], ["x"]]
 	assert (maybe_list(v) or []) == [1, 2.5] && maybe_list(-1) == none && (whole(v) or [])[1] / 4 == 0.5
 }
+
+// Sums of lists are made in blocks while nothing can overflow (compiler/opt_sums.lych). They
+// must stop where one addition after the other does, and give the same.
+fn sum_up(xs []int, from int) int {
+	total := from
+	for x in xs { total += x }
+	return total
+}
+
+// The same through a function value, which keeps the loop as it is written.
+fn sum_slowly(xs []int, from int, add fn(int, int) int) int {
+	total := from
+	for x in xs { total = add(total, x) }
+	return total
+}
+
+struct SumCase {
+	xs []int
+	from int
+	out []int
+}
+
+fn sum_fast_case(c SumCase) int {
+	append(c.out, sum_up(c.xs, c.from))
+	return 0
+}
+
+fn sum_slow_case(c SumCase) int {
+	append(c.out, sum_slowly(c.xs, c.from, (a, b) => a + b))
+	return 0
+}
+
+// Sums that start inside the list.
+fn sum_after(xs []int, skip int) int {
+	total := 0
+	if len(xs) < 3 { return 0 }
+	for i in 0..len(xs) - 2 { total += xs[i + 2] }
+	for i in 5..len(xs) { total += xs[i] * 1 }
+	for i in skip..len(xs) { total += xs[i] }
+	return total
+}
+
+test "sums of part of a list" {
+	for n in [0, 3, 40, 47, 48, 49, 50, 51, 55, 64, 200] {
+		xs := make([]int, n)
+		for i in 0..n { xs[i] = i * i + 1 }
+		want := 0
+		if n >= 3 {
+			for i, x in xs {
+				if i >= 2 { want += x }
+				if i >= 5 { want += x }
+				if i >= 7 { want += x }
+			}
+		}
+		assert sum_after(xs, 7) == want
+	}
+}
+
+test "sums in blocks stop where single additions do" {
+	seed := 7
+	stopped := 0
+	for round in 0..3000 {
+		seed = (seed * 1103515245 + 12345) % 2147483648
+		n := seed / 7 % 200
+		xs := make([]int, n)
+		// Sizes around the limits of the routine: 2^55 for a number, 2^62 for the total.
+		shift := [2, 40, 53, 54, 55, 56, 57, 60, 62, 63][round % 10]
+		for i in 0..n {
+			seed = (seed * 1103515245 + 12345) % 2147483648
+			xs[i] = wrapping_mul(seed, 6364136223846793005) >> (63 - shift)
+			if round % 3 == 0 { xs[i] = abs(xs[i] / 2) }
+			if round % 7 == 0 && i != n / 2 { xs[i] = xs[i] % 1000 }
+		}
+		from := [0, 1 << 61, (1 << 62) - 1, 1 << 62, -(1 << 62), 9223372036854775807, -9223372036854775807 - 1, 9223372036854775807 - (1 << 58), (1 << 59) - 9223372036854775807][round / 10 % 9]
+		fast := SumCase{xs: xs, from: from}
+		slow := SumCase{xs: xs, from: from}
+		a := __try(sum_fast_case, fast)
+		b := __try(sum_slow_case, slow)
+		assert (a == "") == (b == "") && fast.out == slow.out
+		if a != "" { stopped += 1 }
+	}
+	assert stopped > 300 && stopped < 2700
+}

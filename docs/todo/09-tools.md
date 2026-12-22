@@ -2,7 +2,7 @@
 
 ## 9.1 Debugger support (P3, L)
 
-**In short:** errors at run time print the calls with their lines. Debug information for debuggers (PDB or CodeView, DWARF) does not exist. In doubt: agents work with tests and prints, so this is for people.
+**In short:** errors at run time print the calls with their lines, inlined ones included except on chips. Debug information for debuggers (PDB or CodeView, DWARF) does not exist. In doubt: agents work with tests and prints, so this is for people.
 
 ## 9.2 Profiler (P3, M)
 

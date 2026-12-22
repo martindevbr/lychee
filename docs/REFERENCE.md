@@ -173,7 +173,12 @@ struct Response { status int, body str, type str, headers map[str]str }
 http_get(url str) !Response
 http_post(url str, content_type str, body str) !Response
 http_fetch(method str, url str, headers map[str]str, body str) !Response
-http_timeout(ms int)                      limit for connecting and for each wait for data
+http_timeout(ms int)                      limit for connecting, for the headers of an answer, and for each wait for data after them
+
+http_stream(method str, url str, headers map[str]str, body str) !HttpStream    .status .type .headers, the body still to come
+http_piece(s HttpStream) !?str            the next bytes of the body, as soon as they are here; none at the end
+http_event(s HttpStream) !?HttpEvent      the next server-sent event: .name .data .id
+http_stop(s HttpStream)                   cuts the answer off, which closes the connection
 ```
 
 ```
@@ -194,7 +199,17 @@ r = http_fetch("DELETE", "https://api.example.com/items/7", h, "")?
 - The default time limit is 30 seconds. `http_timeout(0)` waits without a limit.
 - `https` checks the server's certificate: on Windows SChannel does it against the system's trusted roots; on Linux the client in std/tls does it against the system's bundle (see [LINUX.md](LINUX.md)).
 - The client asks for gzip and unpacks it, 100 MB at most; `content-encoding` and `content-length` are then gone from `headers`. A request that sets `Accept-Encoding` or `Range` itself gets the bytes as they came.
-- There is no HTTP/2 and no proxy support. The body is returned whole, as text.
+- There is no HTTP/2 and no proxy support.
+
+An answer that comes bit by bit, such as the words of a language model, is read with `http_stream`:
+
+```
+s := http_stream("POST", url, headers, body)?
+if s.status != 200 { fail "status ${s.status}" }
+while e := http_event(s)? { print(e.data) }        // or: while piece := http_piece(s)? { print(piece) }
+```
+
+It is a request like that of `http_fetch`, redirects included, but the call returns when the headers are here. Pieces have any size and may end inside a UTF-8 character. Read them to the end, and the connection is kept for the next request, or end with `http_stop`; one that is only forgotten stays open. An answer that breaks off is an error, never a short body. The time limit is for each wait, so set `http_timeout` above the longest silence of the server. The client does not ask for gzip here. `http_event` follows the rules of `text/event-stream`: comments are skipped, several `data` lines are joined with a line break, `name` is `message` when there is none, and an event is at most 16 MB. An event that the server did not end with an empty line before the end of the answer is given too.
 
 Also for servers: `http_write(conn int, data str)` sends raw bytes on a connection from `http_accept` and leaves it open, for answers that `http_send` cannot give (streaming, chunked bodies, several answers on one connection).
 

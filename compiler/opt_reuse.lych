@@ -100,6 +100,37 @@ fn op_unload(known []IrInst, stale int) {
 	op_cut(known, w)
 }
 
+// True for a store to a field of a struct that holds no reference.
+fn op_field(i IrInst) bool {
+	return i.op == IR_STORE && i.sub == IS_OBJ && i.b == 0
+}
+
+// Forgets the fields at offset y, of any struct, and what was read from memory of no known
+// kind. Fields at other offsets stay: two structs are the same object or have nothing in
+// common.
+fn op_unfield(known []IrInst, y int) {
+	w := 0
+	for k in 0..len(known) {
+		e := known[k]
+		if e.op == IR_LOAD && (op_class(e.sub) == OP_REST || (e.sub == IS_OBJ && (e.y == y || e.b != 0))) { continue }
+		if w != k { known[w] = e }
+		w += 1
+	}
+	op_cut(known, w)
+}
+
+// Forgets what was read from global g, or from any with -1.
+fn op_unglobal(known []IrInst, g int) {
+	w := 0
+	for k in 0..len(known) {
+		e := known[k]
+		if e.op == IR_LOADG && (g < 0 || e.x == g) { continue }
+		if w != k { known[w] = e }
+		w += 1
+	}
+	op_cut(known, w)
+}
+
 // Values kept for reuse at most.
 const OP_MOST = 48
 
@@ -155,7 +186,7 @@ fn op_reuse(f IrFunc) bool {
 		for k in 0..len(insts) {
 			i := insts[k]
 			op := i.op
-			shared := op == IR_LOAD || op == IR_UN || (op == IR_BIN && i.sub != IB_SET && i.sub != IB_FSET)
+			shared := op == IR_LOAD || op == IR_LOADG || op == IR_UN || (op == IR_BIN && i.sub != IB_SET && i.sub != IB_FSET)
 			if op == IR_TRAP {
 				if op_known(known, i) >= 0 {
 					changed = true
@@ -176,7 +207,16 @@ fn op_reuse(f IrFunc) bool {
 				op_cut(known, 0)
 			} else {
 				stale := op_changes(i, buf)
-				if stale != 0 { op_unload(known, stale) }
+				if op_field(i) {
+					op_unfield(known, i.y)
+				} else if stale != 0 {
+					op_unload(known, stale)
+				}
+				// What was stored is what a load finds there.
+				if op_field(i) && ir_is_reg(i.c) { append(known, IrInst{op: IR_LOAD, sub: i.sub, d: ir_num(i.c), a: i.a, x: i.x, y: i.y}) }
+				// The end of an object runs code of the runtime, which has globals of its own.
+				if op == IR_STOREG { op_unglobal(known, i.x) }
+				if op == IR_RELEASE { op_unglobal(known, -1) }
 			}
 			d := i.d
 			if d >= 0 {

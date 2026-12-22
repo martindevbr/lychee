@@ -285,6 +285,11 @@ fn xm_jmp(a XmAsm, l int) {
 	xm_jump(a, 0xE9, 0xEB, l)
 }
 
+// A call of a label in the same function. It has no short form.
+fn xm_calls(a XmAsm, l int) {
+	xm_jump(a, 0xE8, 0xE8, l)
+}
+
 fn xm_jcc(a XmAsm, cc int, l int) {
 	c := xm_cc(cc)
 	xm_jump(a, 0x0F80 | c, 0x70 | c, l)
@@ -304,7 +309,7 @@ fn xm_short_jumps(a XmAsm) []bool {
 	out := make([]bool, len(a.jump_at))
 	for k, at in a.jump_at {
 		d := abs(xm_distance(a, k))
-		if d > 120 { continue }
+		if d > 120 || a.code[at - 1] == 0xE8 { continue }
 		to := a.labels[a.jump_to[k]]
 		for p in a.aligns {
 			if p >= min(at, to) && p <= max(at, to) { d += 31 }

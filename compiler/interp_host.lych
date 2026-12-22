@@ -188,10 +188,16 @@ fn _real(vm Vm, w []int) int {
 	// read, recvfrom, write, sendto
 	if n == 0 || n == 45 {
 		if !_pointer(vm, c, 1, a[2], VU_WRITE_MANY) { return VE_FAULT }
+		// recvfrom of a datagram: the address of the sender, and the size of the room for it
+		if n == 45 && a[4] != 0 {
+			size := max(vm_half(vm, a[5]), 0)
+			if !_pointer(vm, c, 4, size, VU_WRITE_MANY) || !_pointer(vm, c, 5, 4, VU_WRITE_MANY) { return VE_FAULT }
+		}
 		return _patient(vm, c, false)
 	}
 	if n == 1 || n == 44 {
 		if !_pointer(vm, c, 1, a[2], VU_READ_MANY) { return VE_FAULT }
+		if n == 44 && a[4] != 0 && !_pointer(vm, c, 4, a[5], VU_READ_MANY) { return VE_FAULT }
 		return _patient(vm, c, true)
 	}
 	// accept, accept4

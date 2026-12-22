@@ -34,7 +34,7 @@ fn wm_is_stub(name str) bool {
 
 // Optimizes a lowered program for this target, as bk_optimize does for the others.
 fn wm_prepare(cx LwCx, lowered []?IrFunc) BkProg {
-	p := BkProg{cx: cx, linux: false, funcs: lowered, keep: [], helpers: []}
+	p := BkProg{cx: cx, copies: op_copies(true), linux: false, funcs: lowered, keep: [], helpers: []}
 	for i, name in cx.names {
 		if !starts_with(name, "__") { continue }
 		if wm_is_stub(name) { p.funcs[i] = none }
@@ -54,7 +54,7 @@ fn wm_prepare(cx LwCx, lowered []?IrFunc) BkProg {
 		held = p.funcs[cx.index["__thr_block"]]
 		p.funcs[cx.index["__thr_block"]] = none
 	}
-	op_run(p.funcs, o)
+	op_run_noted(p.funcs, o, p.copies)
 	if o.ranges {
 		for of in p.funcs {
 			if f := of { wm_signs(f) }
@@ -444,17 +444,64 @@ fn wm_names(g WmGen, out []byte, imports []int, defined []int) {
 	wm_section(out, 0, b)
 }
 
+// The copies and files that call sites mention, numbered as they come up.
+struct WmCopies {
+	g WmGen
+	number []int
+	used []int
+	at map[int]int
+	count int
+	out []byte
+	// the functions copied, and the number of each
+	names []int
+	name_at map[int]int
+}
+
+fn wm_file(c WmCopies, place int) int {
+	file := ir_place(place) >> 20
+	if c.number[file] < 0 {
+		c.number[file] = len(c.used)
+		append(c.used, file)
+	}
+	return c.number[file]
+}
+
+// The number of an inlined copy, from 1; 0 for a function's own code.
+fn wm_copy(c WmCopies, copy int) int {
+	if copy == 0 { return 0 }
+	if has(c.at, copy) { return c.at[copy] }
+	all := c.g.p.copies
+	call := all.ats[copy]
+	up := wm_copy(c, ir_copy(call))
+	c.count += 1
+	c.at[copy] = c.count
+	f := all.funcs[copy]
+	if !has(c.name_at, f) {
+		c.name_at[f] = len(c.names)
+		append(c.names, f)
+	}
+	wm_u(c.out, c.name_at[f])
+	wm_u(c.out, up)
+	wm_u(c.out, wm_file(c, call))
+	wm_u(c.out, call & 0xFFFFF)
+	return c.count
+}
+
 // The custom section "lychee", for stack traces: the names of the source files that have
 // calls, then for each function with calls its number, how many there are, and for each its
 // distance in bytes from the one before (the first: from the start of the module), the file
-// and the line. Line 0 is the call of a loop that wasm_loops.lych made a function: that frame
-// is not one of the program.
+// and twice the line. Line 0 is the call of a loop that wasm_loops.lych made a function: that
+// frame is not one of the program. One more than twice the line says that the call stands in an
+// inlined copy, whose number follows. The names of the functions copied come after those of the
+// files, then the copies: the number of the name of each, the copy around it (from 1, 0 for
+// none), and file and line of the call it replaced.
 fn wm_sites(g WmGen, out []byte, first int, starts []int) {
 	files := g.p.cx.prog.files
 	number := make([]int, len(files), -1)
 	used := make([]int, 0)
 	body := make([]byte, 0)
 	count := 0
+	copies := WmCopies{g: g, number: number, used: used, at: make(map[int]int), name_at: make(map[int]int)}
 	for k, sites in g.sites {
 		if len(sites) == 0 { continue }
 		count += 1
@@ -464,14 +511,11 @@ fn wm_sites(g WmGen, out []byte, first int, starts []int) {
 		for j in 0..len(sites) / 2 {
 			at := starts[k] + sites[2 * j]
 			place := sites[2 * j + 1]
-			file := place >> 20
-			if number[file] < 0 {
-				number[file] = len(used)
-				append(used, file)
-			}
+			copy := wm_copy(copies, ir_copy(place))
 			wm_u(body, at - last)
-			wm_u(body, number[file])
-			wm_u(body, place & 0xFFFFF)
+			wm_u(body, wm_file(copies, place))
+			wm_u(body, (place & 0xFFFFF) * 2 + min(copy, 1))
+			if copy > 0 { wm_u(body, copy) }
 			last = at
 		}
 	}
@@ -479,6 +523,10 @@ fn wm_sites(g WmGen, out []byte, first int, starts []int) {
 	wm_text(b, "lychee")
 	wm_u(b, len(used))
 	for f in used { wm_text(b, files[f]) }
+	wm_u(b, len(copies.names))
+	for f in copies.names { wm_text(b, g.p.cx.names[f]) }
+	wm_u(b, copies.count)
+	push(b, str(copies.out))
 	wm_u(b, count)
 	push(b, str(body))
 	wm_section(out, 0, b)

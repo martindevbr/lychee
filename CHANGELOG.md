@@ -4,6 +4,10 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **Calls and arithmetic are faster:** small recursive functions run several levels without a call, and values share registers better. Sums of long lists use vectors, with the same stop at an overflow. A native hello world is 2 KB larger.
+- Stack traces show every call, also those the compiler expanded in place (not yet on chips).
+- **New module `std/net`:** TCP, TLS (also on an open connection) and UDP, and numbers of 2, 4 and 8 bytes in both orders, for programs that speak any protocol. Certificates are always checked; `net_trust` names an authority of one's own for one host.
+- `ws_connect` opens `wss://`. `http_stream`, `http_piece` and `http_event` read an answer as it comes. `http_timeout` limits the headers of an answer as a whole.
 - **Windows:** `write_file` and `append_file` work while another program or thread has the file open for reading, and two that append to one file do not overwrite each other. Before, the call failed with "used by another process", as it does not on Linux.
 - **New target `esp32s3`:** native programs for the ESP32-S3, tested on a real board, started from flash or RAM (`-o name.ram`), with a simulator for `run` and `test`. The compiler writes every byte; no other tools are needed to build. No radio, no second core and no extra memory yet.
 - `std/chip`: pins above 31, `rgb_led` and `time_us`. Chips have shorter 64-bit arithmetic and a heap that keeps room for large blocks; the ESP32-C3 notices a full stack even where writing below the RAM is no error.

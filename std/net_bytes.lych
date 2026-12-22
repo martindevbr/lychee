@@ -1,0 +1,72 @@
+// Part of std/net: whole numbers of 2, 4 and 8 bytes inside binary data.
+//
+// put_ adds a number to the end of a []byte, get_ reads one at a place of a []byte or a str.
+// The first byte is the highest, the order of nearly every protocol; the names in _le are for
+// the other order. A number that does not fit stops the program, as a place outside does.
+
+fn __net_fits(v int, bits int) {
+	if v < 0 || v >> bits != 0 { __trap("${v} does not fit in ${bits} bits without a sign", "std/net") }
+}
+
+fn put_u16(out []byte, v int) {
+	__net_fits(v, 16)
+	append(out, byte(v >> 8))
+	append(out, byte(v & 255))
+}
+
+fn put_u32(out []byte, v int) {
+	__net_fits(v, 32)
+	for i in 0..4 { append(out, byte((v >> (24 - i * 8)) & 255)) }
+}
+
+// All 64 bits of v: a negative one is written in two's complement.
+fn put_u64(out []byte, v int) {
+	for i in 0..8 { append(out, byte((v >> (56 - i * 8)) & 255)) }
+}
+
+fn put_u16_le(out []byte, v int) {
+	__net_fits(v, 16)
+	append(out, byte(v & 255))
+	append(out, byte(v >> 8))
+}
+
+fn put_u32_le(out []byte, v int) {
+	__net_fits(v, 32)
+	for i in 0..4 { append(out, byte((v >> (i * 8)) & 255)) }
+}
+
+fn put_u64_le(out []byte, v int) {
+	for i in 0..8 { append(out, byte((v >> (i * 8)) & 255)) }
+}
+
+fn get_u16[T](data T, at int) int {
+	return (data[at] << 8) | data[at + 1]
+}
+
+fn get_u32[T](data T, at int) int {
+	return (data[at] << 24) | (data[at + 1] << 16) | (data[at + 2] << 8) | data[at + 3]
+}
+
+// The 8 bytes as an int: from 2^63 on it is negative.
+fn get_u64[T](data T, at int) int {
+	return (get_u32(data, at) << 32) | get_u32(data, at + 4)
+}
+
+fn get_u16_le[T](data T, at int) int {
+	return data[at] | (data[at + 1] << 8)
+}
+
+fn get_u32_le[T](data T, at int) int {
+	return data[at] | (data[at + 1] << 8) | (data[at + 2] << 16) | (data[at + 3] << 24)
+}
+
+fn get_u64_le[T](data T, at int) int {
+	return get_u32_le(data, at) | (get_u32_le(data, at + 4) << 32)
+}
+
+// The number of 16 or 32 bits with its sign: get_i32 of protocols is sign_extend(get_u32(b, at), 32).
+fn sign_extend(v int, bits int) int {
+	if bits < 1 || bits > 63 { return v }
+	if (v >> (bits - 1)) & 1 == 1 { return v - (1 << bits) }
+	return v
+}
