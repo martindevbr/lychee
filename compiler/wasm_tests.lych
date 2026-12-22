@@ -47,6 +47,8 @@ fn wt_bin(sub int, d int, a int, b int) IrInst {
 }
 
 fn wt_graph(name str) IrFunc {
+	// Not ir_reg(4): the Rust compiler folds that to a constant, which lyc cannot hold.
+	reg := map([0, 1, 2, 3, 4], r => ir_reg(r))
 	n := 2 + random(11)
 	blocks := make([]IrBlock, 0)
 	// Block 0 jumps to some node. Node k is block 2k + 1, which counts and computes, and 2k + 2,
@@ -54,25 +56,25 @@ fn wt_graph(name str) IrFunc {
 	last := 2 * n + 1
 	append(blocks, IrBlock{insts: [IrInst{op: IR_JMP, d: -1, x: 1 + 2 * random(n)}]})
 	for k in 0..n {
-		insts := [wt_bin(IB_SUB, WT_FUEL, ir_reg(WT_FUEL), 1)]
+		insts := [wt_bin(IB_SUB, WT_FUEL, reg[WT_FUEL], 1)]
 		for _ in 0..1 + random(3) {
 			d := random(WT_REGS)
-			append(insts, wt_bin([IB_ADD, IB_MUL, IB_XOR, IB_SUB][random(4)], d, ir_reg(random(WT_REGS)), ir_reg(random(WT_REGS))))
-			append(insts, wt_bin(IB_ADD, d, ir_reg(d), 2 * k + 1))
+			append(insts, wt_bin([IB_ADD, IB_MUL, IB_XOR, IB_SUB][random(4)], d, reg[random(WT_REGS)], reg[random(WT_REGS)]))
+			append(insts, wt_bin(IB_ADD, d, reg[d], 2 * k + 1))
 		}
-		append(insts, IrInst{op: IR_BR, sub: CC_LT, d: -1, a: ir_reg(WT_FUEL), b: 0, x: last, y: 2 * k + 2})
+		append(insts, IrInst{op: IR_BR, sub: CC_LT, d: -1, a: reg[WT_FUEL], b: 0, x: last, y: 2 * k + 2})
 		append(blocks, IrBlock{insts: insts})
 		to := 1 + 2 * random(n)
 		if random(4) == 0 {
 			append(blocks, IrBlock{insts: [IrInst{op: IR_JMP, d: -1, x: to}]})
 		} else {
 			other := 1 + 2 * random(n)
-			append(blocks, IrBlock{insts: [IrInst{op: IR_BR, sub: random(10), d: -1, a: ir_reg(random(WT_REGS)), b: ir_reg(random(WT_REGS)), x: to, y: other}]})
+			append(blocks, IrBlock{insts: [IrInst{op: IR_BR, sub: random(10), d: -1, a: reg[random(WT_REGS)], b: reg[random(WT_REGS)], x: to, y: other}]})
 		}
 	}
 	insts := make([]IrInst, 0)
-	for r in 1..WT_REGS { append(insts, wt_bin(IB_XOR, 0, ir_reg(0), ir_reg(r))) }
-	append(insts, IrInst{op: IR_RET, d: -1, a: ir_reg(0), x: 1})
+	for r in 1..WT_REGS { append(insts, wt_bin(IB_XOR, 0, reg[0], reg[r])) }
+	append(insts, IrInst{op: IR_RET, d: -1, a: reg[0], x: 1})
 	append(blocks, IrBlock{insts: insts})
 	if random(3) == 0 {
 		// The first block is a node: jumps go to it as well.

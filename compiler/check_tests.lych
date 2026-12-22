@@ -36,7 +36,10 @@ fn ckt_text(r PxLoaded) str {
 }
 
 fn ckt_check_file(path str) str {
-	return ckt_text(px_load(path, LD_CHECK, "std"))
+	mode := LD_CHECK
+	// Programs for a page import std/js.
+	if starts_with(path, "examples/browser/") { mode += LD_WASM }
+	return ckt_text(px_load(path, mode, "std"))
 }
 
 test "every file that lychee check accepts checks clean" {
