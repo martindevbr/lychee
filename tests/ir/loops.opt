@@ -534,236 +534,293 @@ b7:
 
 fn main() {
 b0:
-    v2 = call __alloc_as(48, 0)
-    store [v2], 3
-    store [v2 + 8], 4
-    v3 = add v2, 24
-    store [v2 + 16], v3
-    store [v2 + 24], 3
-    store [v2 + 32], 1
-    store [v2 + 40], 2
-    v4 = call __alloc_as(48, 1)
-    store [v4], 3
-    store [v4 + 8], 4
-    v5 = add v4, 24
-    store [v4 + 16], v5
-    v6 = call __alloc_as(48, 0)
-    store [v6], 3
-    store [v6 + 8], 4
-    v7 = add v6, 24
-    store [v6 + 16], v7
-    store [v6 + 24], 1
-    store [v6 + 32], 2
-    store [v6 + 40], 3
-    store [v4 + 24], v6
-    v8 = call __alloc_as(48, 0)
-    store [v8], 3
-    store [v8 + 8], 4
-    v9 = add v8, 24
-    store [v8 + 16], v9
-    store [v8 + 24], 4
-    store [v8 + 32], 5
-    store [v8 + 40], 6
-    store [v4 + 32], v8
-    v10 = call __alloc_as(48, 0)
-    store [v10], 3
-    store [v10 + 8], 4
-    v11 = add v10, 24
-    store [v10 + 16], v11
-    store [v10 + 24], 7
-    store [v10 + 32], 8
-    store [v10 + 40], 9
-    store [v4 + 40], v10
-    v88 = 0
-    v89 = 0
-    v93 = load len [v2]
-    v94 = load buf [v2 + 16]
-    v136 = sub v93, v89
-    if v136 Lt 48 then b3 else b1
+    v90 = call __block_zero(48)
+    v91 = load [v90]
+    v94 = or v91, 1
+    store [v90], v94
+    v95 = global 6
+    v96 = add v95, 1
+    global 6 = v96
+    v97 = add v90, 8
+    store [v90 + 8], 3
+    store [v90 + 16], 4
+    v3 = add v90, 32
+    store [v90 + 24], v3
+    store [v90 + 32], 3
+    store [v90 + 40], 1
+    store [v90 + 48], 2
+    v101 = call __block_zero(48)
+    v102 = load [v101]
+    v104 = or v102, 4294967296
+    v105 = or v104, 1
+    store [v101], v105
+    v106 = global 6
+    v107 = add v106, 1
+    global 6 = v107
+    v108 = add v101, 8
+    store [v101 + 8], 3
+    store [v101 + 16], 4
+    v5 = add v101, 32
+    store [v101 + 24], v5
+    v112 = call __block_zero(48)
+    v113 = load [v112]
+    v116 = or v113, 1
+    store [v112], v116
+    v117 = global 6
+    v118 = add v117, 1
+    global 6 = v118
+    v119 = add v112, 8
+    store [v112 + 8], 3
+    store [v112 + 16], 4
+    v7 = add v112, 32
+    store [v112 + 24], v7
+    store [v112 + 32], 1
+    store [v112 + 40], 2
+    store [v112 + 48], 3
+    store [v101 + 32], v119
+    v123 = call __block_zero(48)
+    v124 = load [v123]
+    v127 = or v124, 1
+    store [v123], v127
+    v128 = global 6
+    v129 = add v128, 1
+    global 6 = v129
+    v130 = add v123, 8
+    store [v123 + 8], 3
+    store [v123 + 16], 4
+    v9 = add v123, 32
+    store [v123 + 24], v9
+    store [v123 + 32], 4
+    store [v123 + 40], 5
+    store [v123 + 48], 6
+    store [v101 + 40], v130
+    v134 = call __block_zero(48)
+    v135 = load [v134]
+    v138 = or v135, 1
+    store [v134], v138
+    v139 = global 6
+    v140 = add v139, 1
+    global 6 = v140
+    v141 = add v134, 8
+    store [v134 + 8], 3
+    store [v134 + 16], 4
+    v11 = add v134, 32
+    store [v134 + 24], v11
+    store [v134 + 32], 7
+    store [v134 + 40], 8
+    store [v134 + 48], 9
+    store [v101 + 48], v141
+    v143 = 0
+    v144 = 0
+    v148 = load len [v90 + 8]
+    v149 = load buf [v90 + 24]
+    v296 = sub v148, v144
+    if v296 Lt 48 then b3 else b1
 b1:
-    v137 = shl v89, 3
-    v138 = add v137, v94
-    v88, err v139 = call __sum_run(v138, v136, v88)
-    v89 = sub v93, v139
+    v297 = shl v144, 3
+    v298 = add v297, v149
+    v143, err v299 = call __sum_run(v298, v296, v143)
+    v144 = sub v148, v299
     jmp b3
 b2:  ; depth 1
-    v95 = load [v94 + v89*8]
-    v88 = addo(0) v88, v95
-    v89 = add v89, 1
+    v150 = load [v149 + v144*8]
+    v143 = addo(0) v143, v150
+    v144 = add v144, 1
     jmp b3
 b3:  ; depth 1
-    if v89 Ult v93 then b2 else b4
+    if v144 Ult v148 then b2 else b4
 b4:
-    v13 = call __itoa(v88)
+    v13 = call __itoa(v143)
     v14 = static 1
-    v15 = call __concat(v13, v14)
+    v154 = call __cat3(0, v13, v14, 0)
     release? v13
-    v98 = 0
-    v99 = 0
-    v101 = load len [v2]
-    v103 = load buf [v2 + 16]
-    v140 = sub v101, v99
-    if v140 Lt 48 then b7 else b5
+    v156 = 0
+    v157 = 0
+    v159 = load len [v97]
+    v161 = load buf [v97 + 16]
+    v300 = sub v159, v157
+    if v300 Lt 48 then b7 else b5
 b5:
-    v141 = shl v99, 3
-    v142 = add v141, v103
-    v98, err v143 = call __sum_run(v142, v140, v98)
-    v99 = sub v101, v143
+    v301 = shl v157, 3
+    v302 = add v301, v161
+    v156, err v303 = call __sum_run(v302, v300, v156)
+    v157 = sub v159, v303
     jmp b7
 b6:  ; depth 1
-    v104 = load [v103 + v99*8]
-    v98 = addo(2) v98, v104
-    v99 = add v99, 1
+    v162 = load [v161 + v157*8]
+    v156 = addo(2) v156, v162
+    v157 = add v157, 1
     jmp b7
 b7:  ; depth 1
-    if v99 Lt v101 then b6 else b8
+    if v157 Lt v159 then b6 else b8
 b8:
-    v17 = call __itoa(v98)
-    v18 = call __concat(v15, v17)
-    release? v15
+    v17 = call __itoa(v156)
+    v166 = call __cat3(0, v154, v17, 0)
+    release? v154
     release? v17
     v19 = static 1
-    v20 = call __concat(v18, v19)
-    release? v18
-    v21 = call spread(v2)
+    v169 = call __cat3(0, v166, v19, 0)
+    release? v166
+    v21 = call spread(v97)
     v22 = call __itoa(v21)
-    v23 = call __concat(v20, v22)
-    release? v20
+    v172 = call __cat3(0, v169, v22, 0)
+    release? v169
     release? v22
     v24 = static 1
-    v25 = call __concat(v23, v24)
-    release? v23
-    v108 = 0
-    v109 = 0
-    v113 = load len [v2]
-    v114 = load buf [v2 + 16]
+    v175 = call __cat3(0, v172, v24, 0)
+    release? v172
+    v178 = 0
+    v179 = 0
+    v183 = load len [v97]
+    v184 = load buf [v97 + 16]
     jmp b10
 b9:  ; depth 1
-    v115 = load [v114 + v109*8]
-    v117 = set(gt) v115, 1
-    v108 = addo(3) v108, v117
-    v109 = add v109, 1
+    v185 = load [v184 + v179*8]
+    v187 = set(gt) v185, 1
+    v178 = addo(3) v178, v187
+    v179 = add v179, 1
     jmp b10
 b10:  ; depth 1
-    if v109 Ult v113 then b9 else b11
+    if v179 Ult v183 then b9 else b11
 b11:
-    v27 = call __itoa(v108)
-    v28 = call __concat(v25, v27)
-    release? v25
+    v27 = call __itoa(v178)
+    v190 = call __cat3(0, v175, v27, 0)
+    release? v175
     release? v27
     v29 = static 1
-    v30 = call __concat(v28, v29)
-    release? v28
+    v193 = call __cat3(0, v190, v29, 0)
+    release? v190
     v31 = call sieve(30)
     v32 = call __itoa(v31)
-    v33 = call __concat(v30, v32)
-    release? v30
+    v196 = call __cat3(0, v193, v32, 0)
+    release? v193
     release? v32
     v34 = static 1
-    v35 = call __concat(v33, v34)
-    release? v33
-    v36 = call __alloc_as(56, 0)
-    store [v36], 4
-    store [v36 + 8], 4
-    v37 = add v36, 24
-    store [v36 + 16], v37
-    store [v36 + 24], 1
-    store [v36 + 32], 2
-    store [v36 + 40], 3
-    store [v36 + 48], 4
-    v38 = call __alloc_as(56, 0)
-    store [v38], 4
-    store [v38 + 8], 4
-    v39 = add v38, 24
-    store [v38 + 16], v39
-    store [v38 + 24], 5
-    store [v38 + 32], 6
-    store [v38 + 40], 7
-    store [v38 + 48], 8
-    v40 = call __alloc_as(56, 0)
-    store [v40], 4
-    store [v40 + 8], 4
-    v41 = add v40, 24
-    store [v40 + 16], v41
-    store [v40 + 24], 0
-    store [v40 + 32], 0
-    store [v40 + 40], 0
-    store [v40 + 48], 0
-    v42 = call matmul(v36, v38, v40, 2)
-    release? v36
-    release? v38
-    release? v40
+    v199 = call __cat3(0, v196, v34, 0)
+    release? v196
+    v203 = call __block_zero(56)
+    v204 = load [v203]
+    v207 = or v204, 1
+    store [v203], v207
+    v208 = global 6
+    v209 = add v208, 1
+    global 6 = v209
+    v210 = add v203, 8
+    store [v203 + 8], 4
+    store [v203 + 16], 4
+    v37 = add v203, 32
+    store [v203 + 24], v37
+    store [v203 + 32], 1
+    store [v203 + 40], 2
+    store [v203 + 48], 3
+    store [v203 + 56], 4
+    v214 = call __block_zero(56)
+    v215 = load [v214]
+    v218 = or v215, 1
+    store [v214], v218
+    v219 = global 6
+    v220 = add v219, 1
+    global 6 = v220
+    v221 = add v214, 8
+    store [v214 + 8], 4
+    store [v214 + 16], 4
+    v39 = add v214, 32
+    store [v214 + 24], v39
+    store [v214 + 32], 5
+    store [v214 + 40], 6
+    store [v214 + 48], 7
+    store [v214 + 56], 8
+    v225 = call __block_zero(56)
+    v226 = load [v225]
+    v229 = or v226, 1
+    store [v225], v229
+    v230 = global 6
+    v231 = add v230, 1
+    global 6 = v231
+    v232 = add v225, 8
+    store [v225 + 8], 4
+    store [v225 + 16], 4
+    v41 = add v225, 32
+    store [v225 + 24], v41
+    store [v225 + 32], 0
+    store [v225 + 40], 0
+    store [v225 + 48], 0
+    store [v225 + 56], 0
+    v42 = call matmul(v210, v221, v232, 2)
+    release? v210
+    release? v221
+    release? v232
     v43 = call __itoa(v42)
-    v44 = call __concat(v35, v43)
-    release? v35
+    v235 = call __cat3(0, v199, v43, 0)
+    release? v199
     release? v43
-    call __println(v44)
-    release? v44
-    v119 = 0
-    v120 = 0
-    v122 = load len [v2]
+    call __println(v235)
+    release? v235
+    v237 = 0
+    v238 = 0
+    v240 = load len [v97]
     jmp b13
 b12:  ; depth 1
-    v123 = mul v120, 3
-    v124 = call search(v2, v123)
-    v119 = addo(4) v119, v124
-    v120 = add v120, 1
+    v241 = mul v238, 3
+    v242 = call search(v97, v241)
+    v237 = addo(4) v237, v242
+    v238 = add v238, 1
     jmp b13
 b13:  ; depth 1
-    if v120 Lt v122 then b12 else b14
+    if v238 Lt v240 then b12 else b14
 b14:
-    v46 = call __itoa(v119)
+    v46 = call __itoa(v237)
     v47 = static 1
-    v48 = call __concat(v46, v47)
+    v246 = call __cat3(0, v46, v47, 0)
     release? v46
     v49 = static 5
-    v127 = 0
-    v128 = 0
-    v129 = 0
-    v131 = load len [v49]
-    v133 = load buf [v49 + 16]
+    v248 = 0
+    v249 = 0
+    v250 = 0
+    v252 = load len [v49]
+    v254 = load buf [v49 + 16]
     jmp b20
 b15:  ; depth 1
-    v134 = load8 [v133 + v129*1]
-    if v134 Eq 32 then b16 else b17
+    v255 = load8 [v254 + v250*1]
+    if v255 Eq 32 then b16 else b17
 b16:  ; depth 1
-    v128 = 0
+    v249 = 0
     jmp b19
 b17:  ; depth 1
-    if v128 Ne 0 then b19 else b18
+    if v249 Ne 0 then b19 else b18
 b18:  ; depth 1
-    v128 = 1
-    v127 = addo(6) v127, 1
+    v249 = 1
+    v248 = addo(6) v248, 1
     jmp b19
 b19:  ; depth 1
-    v129 = add v129, 1
+    v250 = add v250, 1
     jmp b20
 b20:  ; depth 1
-    if v129 Lt v131 then b15 else b21
+    if v250 Lt v252 then b15 else b21
 b21:
-    v51 = call __itoa(v127)
-    v52 = call __concat(v48, v51)
-    release? v48
+    v51 = call __itoa(v248)
+    v259 = call __cat3(0, v246, v51, 0)
+    release? v246
     release? v51
     v53 = static 1
-    v54 = call __concat(v52, v53)
-    release? v52
-    v55 = call grid_sum(v4)
+    v262 = call __cat3(0, v259, v53, 0)
+    release? v259
+    v55 = call grid_sum(v108)
     v56 = call __itoa(v55)
-    v57 = call __concat(v54, v56)
-    release? v54
+    v265 = call __cat3(0, v262, v56, 0)
+    release? v262
     release? v56
     v58 = static 1
-    v59 = call __concat(v57, v58)
-    release? v57
-    v60 = call blur(v4, v4, 3, 3)
+    v268 = call __cat3(0, v265, v58, 0)
+    release? v265
+    v60 = call blur(v108, v108, 3, 3)
     v61 = call __itoa(v60)
-    v62 = call __concat(v59, v61)
-    release? v59
+    v271 = call __cat3(0, v268, v61, 0)
+    release? v268
     release? v61
     v63 = static 1
-    v64 = call __concat(v62, v63)
-    release? v62
+    v274 = call __cat3(0, v271, v63, 0)
+    release? v271
     v65 = call __new48(216172782113783809)
     store [v65], 1
     store [v65 + 8], 2
@@ -780,37 +837,37 @@ b21:
     release? v65
     release? v67
     v70 = call __ftoa(v69)
-    v71 = call __concat(v64, v70)
-    release? v64
+    v277 = call __cat3(0, v274, v70, 0)
+    release? v274
     release? v70
     v72 = static 1
-    v73 = call __concat(v71, v72)
-    release? v71
-    v74 = call add_into(v2, v2)
+    v280 = call __cat3(0, v277, v72, 0)
+    release? v277
+    v74 = call add_into(v97, v97)
     v75 = call __itoa(v74)
-    v76 = call __concat(v73, v75)
-    release? v73
+    v283 = call __cat3(0, v280, v75, 0)
+    release? v280
     release? v75
     v77 = static 1
-    v78 = call __concat(v76, v77)
-    release? v76
-    v79 = call running(v2, v2)
+    v286 = call __cat3(0, v283, v77, 0)
+    release? v283
+    v79 = call running(v97, v97)
     v80 = call __itoa(v79)
-    v81 = call __concat(v78, v80)
-    release? v78
+    v289 = call __cat3(0, v286, v80, 0)
+    release? v286
     release? v80
     v82 = static 1
-    v83 = call __concat(v81, v82)
-    release? v81
-    v84 = call insertion(v2)
+    v292 = call __cat3(0, v289, v82, 0)
+    release? v289
+    v84 = call insertion(v97)
     v85 = call __itoa(v84)
-    v86 = call __concat(v83, v85)
-    release? v83
+    v295 = call __cat3(0, v292, v85, 0)
+    release? v292
     release? v85
-    call __println(v86)
+    call __println(v295)
     ret
 }
 
-; homes: v2=rbx v3=rax v4=rsi v5=rax v6=rax v7=rcx v8=rax v9=rcx v10=rax v11=rcx v88=rcx v89=rax v93=r8 v94=r9 v136=rdx v137=rax v138=rax v139=rdx v95=rdx v13=rdi v14=rdx v15=rbp v98=rcx v99=rax v101=r8 v103=r9 v140=rdx v141=rax v142=rax v143=rdx v104=rdx v17=rdi v18=r12 v19=rdx v20=rdi v21=rax v22=rbp v23=r12 v24=rdx v25=rdi v108=rcx v109=rax v113=rdx v114=r8 v115=r9 v117=r9 v27=rbp v28=r12 v29=rdx v30=rdi v31=rax v32=rbp v33=r12 v34=rdx v35=rdi v36=rbp v37=rax v38=r12 v39=rax v40=r13 v41=rax v42=rax v43=rbp v44=r12 v119=rdi v120=rbp v122=r12 v123=rdx v124=rax v46=rdi v47=rdx v48=rbp v49=rax v127=rcx v128=rdx v129=r8 v131=r9 v133=rax v134=rdi v51=rdi v52=r12 v53=rdx v54=rdi v55=rax v56=rbp v57=r12 v58=rdx v59=rdi v60=rax v61=rsi v62=rbp v63=rdx v64=rsi v65=rdi v66=rax v67=rbp v68=rax v69=rax v70=rdi v71=rbp v72=rdx v73=rsi v74=rax v75=rdi v76=rbp v77=rdx v78=rsi v79=rax v80=rdi v81=rbp v82=rdx v83=rsi v84=rax v85=rbx v86=rax
+; homes: v90=rbx v91=rax v94=rax v95=rax v96=rax v97=rsi v3=rax v101=rdi v102=rax v104=rax v105=rax v106=rax v107=rax v108=rbp v5=rax v112=rax v113=rcx v116=rcx v117=rcx v118=rcx v119=rcx v7=rdx v123=rax v124=rcx v127=rcx v128=rcx v129=rcx v130=rcx v9=rdx v134=rax v135=rcx v138=rcx v139=rcx v140=rcx v141=rcx v11=rdx v143=rcx v144=rax v148=r8 v149=r9 v296=rdx v297=rax v298=rax v299=rdx v150=rdx v13=rbx v14=r8 v154=rdi v156=rcx v157=rax v159=r8 v161=r9 v300=rdx v301=rax v302=rax v303=rdx v162=rdx v17=rbx v166=r12 v19=r8 v169=rbx v21=rax v22=rdi v172=r12 v24=r8 v175=rbx v178=rcx v179=rax v183=rdx v184=r8 v185=r9 v187=r9 v27=rdi v190=r12 v29=r8 v193=rbx v31=rax v32=rdi v196=r12 v34=r8 v199=rbx v203=rax v204=rcx v207=rcx v208=rcx v209=rcx v210=rdi v37=rcx v214=rax v215=rcx v218=rcx v219=rcx v220=rcx v221=r12 v39=rcx v225=rax v226=rcx v229=rcx v230=rcx v231=rcx v232=r13 v41=rcx v42=rax v43=rdi v235=r12 v237=rbx v238=rdi v240=r12 v241=rdx v242=rax v46=rbx v47=r8 v246=rdi v49=rax v248=rcx v249=rdx v250=r8 v252=r9 v254=rax v255=rbx v51=rbx v259=r12 v53=r8 v262=rbx v55=rax v56=rdi v265=r12 v58=r8 v268=rbx v60=rax v61=rdi v271=rbp v63=r8 v274=rbx v65=rdi v66=rax v67=rbp v68=rax v69=rax v70=rdi v277=rbp v72=r8 v280=rbx v74=rax v75=rdi v283=rbp v77=r8 v286=rbx v79=rax v80=rdi v289=rbp v82=r8 v292=rbx v84=rax v85=rsi v295=rax
 ; stack slots: 0
 

@@ -515,9 +515,20 @@ Measured on the same desktop, Linux as WSL 2, each process on one core, taking t
 | store the new count | 23 | 5 |
 | `upper` | 20 | 11 |
 
-- The last 1 to 7 bytes of a text went one by one in the hash, the comparison, the copy and `upper`. Words of 2 to 7 letters end such a loop at a place the processor cannot guess. They are now one word, read whole and masked (`__tail`): a text and its room start and end at a multiple of 8. A piece in the middle of a text (`__piece`) comes from the one or two aligned words that hold it. [PLAYGROUND.md](PLAYGROUND.md#checking-memory) has how the checking mode holds both to what they were asked for.
+- The last 1 to 7 bytes of a text went one by one in the hash, the comparison, the copy and `upper`. Words of 2 to 7 letters end such a loop at a place the processor cannot guess. They are now one word, read whole and masked (`__tail`, `__tail_up`): a text and its room start and end at a multiple of 8. [PLAYGROUND.md](PLAYGROUND.md#checking-memory) has how the checking mode holds both to what they were asked for.
 - `m[k] = (m[k] or 0) + 1` and `m[k] += x` find the key once (`map_update` in `lower.rs`), when `m` and `k` are locals, the value is not counted and the rest is arithmetic, which cannot touch the map.
 - Texts of up to 31 bytes are made by `__text`, which knows their block.
+
+**After 0.17** the same program came level with the one of gcc. What was changed, each measured in processor cycles against the library before it:
+
+- **A text is not cleared before it is written** (`__text`): only the word with its end is. In the checking mode a new text holds 0xDD until it is written, so a byte that somebody forgets shows.
+- **`"${a} ${b} ${i}"` is one call**, `__cat3` or `__cat7` of the prelude, which gets the texts and the ints as they are (`te_concat` in `compiler/check_values.lych`). It adds up the lengths, makes the text once and stores the parts from the last to the first, a short one as the word that ends where the part does. There is no text for each int and none in between. A longer chain goes in steps of seven parts.
+- **A part of a text of up to 7 bytes** is one load, one shift and one store (`__part`), and `split` at one byte finds all the separators of a word at once.
+- **Maps.** A place of the table holds the number of the entry in its lower half and the upper half of the hash in its upper half. A key is looked at only when that half agrees, a table grows and closes gaps without the keys, and a key of up to 7 bytes is hashed and compared as one word.
+- **`__free`** gives a text in a block of 64 bytes back without a further call, and frees the parts of structs by turns of a loop instead of calls inside calls (`__free_parts`): dropping a chain of a million structs ended the program with a stack overflow. Links that are lists still recurse.
+- **Blocks and copies of up to 256 bytes** are cleared and copied word by word; starting `rep stosb` or `rep movsb` costs about as much as 30 words. Lists of words that grow are not cleared at all.
+- **Sorting texts** (`sort_strs`, and `sort_by` with a key that is a text) goes by words of eight bytes, highest byte first, with the radix sort of ints; only texts with the same word are looked at again, from the next one on.
+- **Searching** for 2 to 15 bytes compares the first and the last byte at eight places at a time.
 
 **Texts that share the bytes of the text they were cut from** were not built. A piece needs an object of its own all the same, for its length and its address, so only copying the bytes would go away, which for a word is now one load and one store. In exchange a word kept in a map would keep the whole file it came from in memory, and a piece would not end with the zero byte that system calls need. A text without a block of its own (its bytes inside the reference) would remove the allocation, but would give `str` two forms that every function has to tell apart.
 
@@ -564,7 +575,7 @@ gcc also adds the results up in one register, which another order of the sums al
 
 **What costs the most now**, counted by instructions in three programs next to C and Rust:
 
-- **`words`: 3,270 instructions for a line, gcc 2,490.** A third of them make and free short texts, which the C program keeps on the stack; `upper` is 11%, the hash 8%. Jumping instead of calling at the end of runtime functions, and a `__free` without saved registers for texts, took away 3% of the instructions and no time that could be measured. Not kept.
+- **`words`: 2,430 instructions for a line, gcc 1,970**, whose program keeps its texts on the stack; the time was within 5% to 15% of it on a busy machine. It was 3,140 before the changes [above](#where-linux-and-short-texts-lost-time). Texts still take a block of 64 bytes each, with 24 of them for length, capacity and address.
 - **Five bodies (`floats`): 32 ms, Rust 20.** The instructions are the ones the formulas need. Rust has the bodies side by side in the list and works on two numbers at a time; here each is behind a reference. `sqrtsd` waited for the last value of its target register, which cost 5%.
 - **Loops over lists (`loops`):** the matrix product (0.6 ns, gcc 0.37 without checks, Rust with checks 0.9), counting words of a text (0.67, gcc 0.35: no jump there) and insertion sort (0.51, gcc 0.38: a loop that counts down keeps its checks).
 
