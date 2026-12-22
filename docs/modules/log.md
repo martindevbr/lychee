@@ -40,7 +40,7 @@ The time is UTC. What the program printed before comes out first. Lines of sever
 
 **Secrets.** The value of a field is written as `[hidden]` when its name contains `passw`, `pwd`, `passphrase`, `token`, `secret`, `authorization`, `cookie`, `credential`, `apikey` or `privatekey`, in any case, with or without `_`, `-`, `.` and spaces, at any depth of a struct, list or map. That also hides a harmless `tokens: 120`: give it another name. Only names count: a password inside a message, an address or the text of an error is written as it is.
 
-**What a line costs.** A line whose level is off costs 7 ns, but its fields are made before the call: a map of two costs 400 ns, a struct 30. In a loop that counts, ask first: `if log_on("debug") { ... }`, 18 ns. A line that is written takes some 6 microseconds.
+**What a line costs.** A line whose level is off costs 5 to 8 ns, but its fields are made before the call: a map of two costs 400 to 500 ns, a struct 20 to 35. In a loop that counts, ask first: `if log_on("debug") { ... }`, 11 to 18 ns. A line that is written takes 5 to 9 microseconds, as measured on a busy PC.
 
 ## Counters and times
 
@@ -65,7 +65,7 @@ report_seconds_count 4
 
 Names get `_total` or `_seconds` at the end when they lack it, and characters that Prometheus does not take become `_`. The limits of the buckets are 5, 10, 25, 50, 100, 250 and 500 ms, 1, 2.5, 5 and 10 s. Labels are a map or a struct, `""` for none; the same labels in another order are the same series.
 
-Threads share nothing, but these numbers are in shared memory, and every thread adds to them with one atomic instruction: nothing is collected from the threads and nothing is lost when one ends. Adding costs 100 ns without labels, up to 160 ns when four threads add to the same one, and 700 ns with two labels. A program has at most 10,000 series, because labels with text from visitors could fill the memory: further ones are not kept, and `log_refused_total` counts how often that happened. The numbers start at zero with the program, which Prometheus expects.
+Threads share nothing, but these numbers are in shared memory, and every thread adds to them with one atomic instruction: nothing is collected from the threads and nothing is lost when one ends. Adding costs 100 ns without labels, up to 250 ns when four threads add to the same one, and 700 to 1000 ns with two labels. A program has at most 10,000 series, because labels with text from visitors could fill the memory: further ones are not kept, and `log_refused_total` counts how often that happened. The numbers start at zero with the program, which Prometheus expects.
 
 ## Where it works
 

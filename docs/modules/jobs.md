@@ -107,7 +107,7 @@ Once the program is asked to stop (`stopping()`), or the channel of `jobs_serve`
 
 `tests/tools/jobs_kill.py` kills a program thousands of times while it adds and runs jobs: none was lost, and none ended twice. Beside that, `tests/jobs.lych` moves the clock through changes to and from summer time and back by minutes and by years.
 
-- The queue is the table `jobs` with an index on `at`: finding the next job takes the same time whatever waits. A job costs two transactions, about 2.4 ms where a commit takes 0.4 ms; 400 jobs a second were measured.
+- The queue is the table `jobs` with an index on `at`: finding the next job takes the same time whatever waits. A job costs two transactions, about 2.4 ms where a commit takes 0.4 ms; 400 jobs a second were measured, and 45 while other programs kept the disk busy.
 - One program at a time has the database, so one program runs its jobs.
 - Times are whole seconds.
 - With `web_serve` the handler has the database, and nothing calls `jobs_step` between requests: use `http_serve` and `jobs_serve`.
