@@ -17,11 +17,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_generic | 550 | Checks function literals and calls of generic functions, variants and structs |
 | check_json | 460 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check_match | 210 | Checks `match` and `assert`, with the text that a failed assert shows |
-| check_names | 370 | Which definition a name means in a file, private names, and `did you mean` |
+| check_names | 400 | Which definition a name means in a file, private names, and `did you mean` |
 | check_ops | 300 | Checks `make`, fields, struct literals and operators |
 | check_record | 250 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check_scope | 330 | Locals: scopes and slots, what function literals capture, and which values end up inside others |
-| check_state | 350 | What the checker works on: the program before checking, the state of the checker, and errors |
+| check_state | 360 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check_stmt | 400 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check_tests | 280 | Tests of the type checker written in Lychee |
 | check_tree | 320 | The parser's tree to the untyped tree that the checker reads |
@@ -46,8 +46,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ir_tests | 300 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 500 | Source text to tokens |
-| load | 600 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
-| load_dir | 170 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
+| load | 590 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load_dir | 190 | Directories as packages (docs/PACKAGES.md): which files belong to one, how it is loaded, and when a file given alone is read again with the files beside it |
 | load_names | 310 | The names each file sees: private names, clashes, `import as` |
 | lower | 150 | Typed tree to intermediate form |
 | lower_call | 320 | Lowers calls and intrinsics |

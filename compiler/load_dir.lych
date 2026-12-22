@@ -61,7 +61,11 @@ fn ld_members(l PxLoader, dir str, tests bool) []LdMember {
 			continue
 		}
 		p := ld_parse(l, replace(path, "\\", "/"), src, false)
-		if !ld_has_main(p) { append(out, LdMember{path: path, id: id, src: src, parsed: p}) }
+		if ld_has_main(p) {
+			append(l.prog.programs, p)
+			continue
+		}
+		append(out, LdMember{path: path, id: id, src: src, parsed: p})
 	}
 	return out
 }
@@ -96,6 +100,25 @@ fn ld_package(l PxLoader, dir str, tests bool) int {
 		if f != first { append(p.files, f) }
 	}
 	return first
+}
+
+// Loads the package that an import names, as ld_import does, and leaves its name in l.named.
+fn ld_import_package(l PxLoader, dir str, path str, from str, pos int, aliased bool) int {
+	name := ld_package_name(path)
+	if name == "" {
+		if !aliased {
+			ld_diag(l, from, pos, "E002", "the directory of \"${path}\" has no name that Lychee can use", "give it one: `import \"${path}\" as ${px_alias_for(path)}`")
+			return -2
+		}
+		name = "_"
+	}
+	file := ld_package(l, dir, false)
+	if file == -3 {
+		ld_diag(l, from, pos, "E002", "the directory '${replace(dir, "\\", "/")}' has no files for a package", "a package is the .lych files of a directory without `main`; tests (*_test.lych) do not count")
+		return -2
+	}
+	l.named = name
+	return file
 }
 
 // Loads the files beside the main file as one package with it, unless that is a program.
@@ -143,7 +166,7 @@ fn ld_needs_package(path str, prog PxProgram, diags []PxDiag) bool {
 		p := px_parse_outline(read_file(other) or "", n)
 		if ld_has_main(p) { continue }
 		for it in p.unit.items {
-			for d in _defined(it.k) {
+			for d in ld_defined(it.k) {
 				if has(missing, d) { return true }
 			}
 		}
@@ -152,7 +175,7 @@ fn ld_needs_package(path str, prog PxProgram, diags []PxDiag) bool {
 }
 
 // The names that an item of a file defines.
-fn _defined(k PxIk) []str {
+fn ld_defined(k PxIk) []str {
 	match k {
 		ItFn(f) { return [f.name] }
 		ItStruct(n, _, _, _) { return [n] }

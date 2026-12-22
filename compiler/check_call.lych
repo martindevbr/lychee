@@ -489,14 +489,14 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			for k in keys(c.sigs) {
 				if !starts_with(k, "__") && find(k, "[") < 0 { append(cands, px_plain(k)) }
 			}
-			s := px_nearest(name, cands)
+			s := px_nearest(name, ck_seen_names(c, cands))
 			if s != "" {
 				fix = "did you mean `${s}`?"
 			} else {
 				fix = "define it with `fn`, or import the module that has it (see `lychee spec`)"
 			}
 		}
-		ck_error(c, pos, "E011", "unknown function '${name}'", fix)
+		ck_unknown(c, pos, "E011", "function", name, fix)
 		return ck_bad(pos)
 	}
 	sig := c.sigs[name]

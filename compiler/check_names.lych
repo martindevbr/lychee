@@ -5,6 +5,7 @@ import "check_scope.lych"
 import "check_state.lych"
 import "check_types.lych"
 import "load_dir.lych"
+import "paths.lych"
 import "tast.lych"
 
 // ---- the names a file sees ----
@@ -33,7 +34,8 @@ fn ck_seen(c PxCk, name str, f int) PxSeen {
 		return SeMany(v)
 	}
 	if !has(c.m.homes, name) { return SeName(name) }
-	if has(c.m.std_names, name) { return SeName(name) }
+	// `embed` is no function that the library has to define.
+	if name == "embed" || has(c.m.std_names, name) { return SeName(name) }
 	if starts_with(name, "_") { return SePrivate(c.m.homes[name][0].file) }
 	return SeHidden
 }
@@ -167,6 +169,28 @@ fn ck_package_word(path str) str {
 fn ck_package_import(path str) str {
 	if ld_package_name(path) == "" { return "`import \"${path}\" as ${px_alias_for(path)}`" }
 	return "`import \"${path}\"`"
+}
+
+// Reports an unknown name, with the reason when it is that a program defines it.
+fn ck_unknown(c PxCk, pos int, code str, what str, name str, fix str) {
+	for p in c.m.programs {
+		if any(p.unit.items, it => contains(ld_defined(it.k), name)) { fix = "'${name}' is in ${px_base(p.file)}, which defines `main` and so is a program, no part of the package; move one of them" }
+	}
+	ck_error(c, pos, code, "unknown ${what} '${name}'", fix)
+}
+
+// Which of the library's and the program's names, given by their internal names, this file can
+// write as they are.
+fn ck_seen_names(c PxCk, names []str) []str {
+	out := make([]str, 0)
+	for n in names {
+		w := px_plain(n)
+		match ck_seen(c, w, c.file) {
+			SeName(_) { append(out, w) }
+			else { }
+		}
+	}
+	return out
 }
 
 // The import that is missing when an unknown name is that of a package of the program, or "".
