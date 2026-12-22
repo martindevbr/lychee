@@ -1,0 +1,309 @@
+// Part of std/tls on Linux: the handshake of the TLS 1.3 client (RFC 8446).
+
+import "std/tls"
+import "std/crypto"
+import "std/tls13"
+import "std/tls_trust"
+import "std/x509"
+
+// Longest handshake message taken: chains of certificates are a few thousand bytes.
+const __TLS_MESSAGE = 131072
+
+// The next complete handshake message (header included), reading records as needed.
+fn __tls_message(t TlsState, sock int) ![]byte {
+	kind := make([]int, 2)
+	while true {
+		if len(t.hs) >= 4 {
+			n := (t.hs[1] << 16) | (t.hs[2] << 8) | t.hs[3]
+			if n > __TLS_MESSAGE { __tls_bad(t, 47, "the server sent a message that is too long")? }
+			if len(t.hs) >= 4 + n {
+				msg := t.hs[..4 + n]
+				t.hs = t.hs[4 + n..]
+				return msg
+			}
+		}
+		r := __tls_next(t, sock)
+		if r == -2 { fail "timed out" }
+		if r == -3 { fail "the server sent an invalid message" }
+		if r <= 0 { fail "connection closed during the handshake" }
+		data := __tls_take(t, kind) catch e { fail "the server sent an invalid message" }
+		if kind[0] == 20 { continue }
+		if kind[0] == 21 {
+			if len(data) >= 2 && (data[1] == 40 || data[1] == 70 || data[1] == 71) { fail "no TLS version or cipher in common" }
+			if len(data) >= 2 { fail "the server sent alert ${data[1]}" }
+			fail "the server sent an alert"
+		}
+		if kind[0] != 22 || len(data) == 0 { __tls_bad(t, 10, "the server sent an invalid message")? }
+		for b in data { append(t.hs, b) }
+	}
+	fail "unreachable"
+}
+
+// ---- handshake ----
+
+// The ClientHello, with the key pub for a group: X25519 at first, P-256 when the server asks for
+// it. more is an extension to repeat for a server, whole, or empty.
+fn __tls_hello(t TlsState, random []byte, sid []byte, pub []byte, more []byte) []byte {
+	host := t.host
+	group := t.group
+	b := make([]byte, 0)
+	__tls_put(b, 0x0303, 2)
+	for x in random { append(b, x) }
+	append(b, byte(len(sid)))
+	for x in sid { append(b, x) }
+	// Two ciphers, then the only compression, none.
+	for v in [4, 0x1303, 0x1301, 0x0100] { __tls_put(b, v, 2) }
+	ext := make([]byte, 0)
+	if len(__ip4_bytes(host)) != 4 && find(host, ":") < 0 {
+		for v in [0, len(host) + 5, len(host) + 3] { __tls_put(ext, v, 2) }
+		append(ext, 0)
+		__tls_put(ext, len(host), 2)
+		__pushs(ext, host)
+	}
+	// supported_groups: X25519, P-256.
+	for v in [0x000a, 6, 4, 0x001d, 0x0017] { __tls_put(ext, v, 2) }
+	// signature_algorithms.
+	sigs := [0x0403, 0x0503, 0x0804, 0x0805, 0x0806, 0x0401, 0x0501, 0x0601]
+	for v in [0x000d, len(sigs) * 2 + 2, len(sigs) * 2] { __tls_put(ext, v, 2) }
+	for v in sigs { __tls_put(ext, v, 2) }
+	// supported_versions: TLS 1.3 only.
+	__tls_put(ext, 0x002b, 2)
+	__tls_put(ext, 3, 2)
+	append(ext, 2)
+	__tls_put(ext, 0x0304, 2)
+	// key_share.
+	n := len(pub)
+	for v in [0x0033, n + 6, n + 4, group, n] { __tls_put(ext, v, 2) }
+	for x in pub { append(ext, x) }
+	for x in more { append(ext, x) }
+	// ALPN, with the one protocol that the connection is for.
+	a := len(t.alpn)
+	if a > 0 {
+		for v in [0x0010, a + 3, a + 1] { __tls_put(ext, v, 2) }
+		append(ext, byte(a))
+		__pushs(ext, t.alpn)
+	}
+	__tls_put(b, len(ext), 2)
+	for x in ext { append(b, x) }
+	return __ts_message(1, b)
+}
+
+// Checks a list of extensions, m[at..] to the end of the message, with its length in front:
+// each one whole, of a kind in allowed, and none twice. Gives the position of the content of
+// each kind of allowed, or -1; its length is in the two bytes before.
+fn __tls_extensions(t TlsState, m []byte, at int, allowed []int) ![]int {
+	bad := "the server sent an invalid message"
+	out := make([]int, len(allowed), -1)
+	if at + 2 > len(m) || at + 2 + __u16(m, at) != len(m) { __tls_bad(t, 50, bad)? }
+	at += 2
+	while at < len(m) {
+		if at + 4 > len(m) || at + 4 + __u16(m, at + 2) > len(m) { __tls_bad(t, 50, bad)? }
+		known := false
+		for i, kind in allowed {
+			if kind != __u16(m, at) { continue }
+			if out[i] != -1 { __tls_bad(t, 47, bad)? }
+			out[i] = at + 4
+			known = true
+		}
+		// Nothing may be answered that was not asked.
+		if !known { __tls_bad(t, 110, bad)? }
+		at += 4 + __u16(m, at + 2)
+	}
+	return out
+}
+
+// The suite and the server's key for the group from a ServerHello; fails on anything else. sid
+// is the session id of the ClientHello, which the server repeats. From a HelloRetryRequest it
+// gives the extension to repeat (a cookie) or [], and t.group is the group that it asks for.
+fn __tls_server_hello(t TlsState, m []byte, sid []byte) ![]byte {
+	bad := "the server sent an invalid message"
+	if m[0] != 2 { __tls_bad(t, 10, bad)? }
+	if len(m) < 42 { __tls_bad(t, 50, bad)? }
+	retry := __tls_is_retry(m)
+	at := 39 + m[38]
+	if at + 3 > len(m) { __tls_bad(t, 50, bad)? }
+	// An older version answers with other extensions, or none: say so before anything else.
+	old := "no TLS version or cipher in common (the server does not offer TLS 1.3)"
+	if at + 3 == len(m) || !__tls_has_version(m, at + 5) { __tls_bad(t, 70, old)? }
+	allowed := [43, 51]
+	if retry { append(allowed, 44) }
+	x := __tls_extensions(t, m, at + 3, allowed)?
+	v := x[0]
+	if v < 0 || __u16(m, v - 2) != 2 || __u16(m, v) != 0x0304 { __tls_bad(t, 47, old)? }
+	if __u16(m, 4) != 0x0303 || m[39..at] != sid || m[at + 2] != 0 { __tls_bad(t, 47, bad)? }
+	suite := __u16(m, at)
+	if suite != 0x1301 && suite != 0x1303 { __tls_bad(t, 47, "no TLS version or cipher in common")? }
+	// The cipher of a HelloRetryRequest stays.
+	if t.suite != 0 && suite != t.suite { __tls_bad(t, 47, bad)? }
+	t.suite = suite
+	k := x[1]
+	if retry {
+		cookie := x[2]
+		if k >= 0 {
+			// It must ask for a group that was offered and that it has no key for.
+			if __u16(m, k - 2) != 2 { __tls_bad(t, 50, bad)? }
+			if __u16(m, k) != 0x0017 { __tls_bad(t, 47, "no key exchange in common (the server asks for another group)")? }
+			t.group = 0x0017
+		} else if cookie < 0 {
+			__tls_bad(t, 47, bad)?
+		}
+		if cookie < 0 { return [] }
+		n := __u16(m, cookie - 2)
+		if n < 3 || __u16(m, cookie) != n - 2 { __tls_bad(t, 50, bad)? }
+		return m[cookie - 4..cookie + n]
+	}
+	if k < 0 { __tls_bad(t, 109, "no key exchange in common")? }
+	size := 32
+	if t.group == 0x0017 { size = 65 }
+	if __u16(m, k - 2) != size + 4 || __u16(m, k) != t.group || __u16(m, k + 2) != size { __tls_bad(t, 47, "no key exchange in common")? }
+	return m[k + 4..k + 4 + size]
+}
+
+// Whether supported_versions is among the extensions from at on.
+fn __tls_has_version(m []byte, at int) bool {
+	while at + 4 <= len(m) {
+		if __u16(m, at) == 43 { return true }
+		at += 4 + __u16(m, at + 2)
+	}
+	return false
+}
+
+// Makes the handshake for a host on a connected socket. alpn is the protocol to name, or "".
+fn __tls_open(sock int, host str, alpn str) !TlsState {
+	t := TlsState{on: true, host: host, alpn: alpn, enc: make([]byte, 0), hs: make([]byte, 0)}
+	__tls_handshake(t, sock) catch e {
+		__tls_abort(t, sock)
+		fail "TLS with ${host}: ${e}"
+	}
+	return t
+}
+
+fn __tls_handshake(t TlsState, sock int) ! {
+	t.group = 0x001d
+	pair := __tls_pair(t.group)
+	random := random_bytes(32)
+	// A session id of 32 bytes, as middleboxes expect.
+	sid := random_bytes(32)
+	hello := __tls_hello(t, random, sid, pair[1], [])
+	tr := hello[..]
+	// The first record says TLS 1.0, as RFC 8446 recommends for compatibility.
+	var rec []byte = [22, 3, 1]
+	__tls_put(rec, len(hello), 2)
+	for b in hello { append(rec, b) }
+	if !__send_raw(sock, __buf(__addr(rec)), len(rec)) { fail "connection failed during the handshake" }
+	sh := __tls_message(t, sock)?
+	retried := false
+	if __tls_is_retry(sh) {
+		cookie := __tls_server_hello(t, sh, sid)?
+		if len(t.hs) != 0 { __tls_bad(t, 10, "the server sent an invalid message")? }
+		if t.group != 0x001d { pair = __tls_pair(t.group) }
+		// In the transcript the first hello is replaced by its hash.
+		tr = [254, 0, 0, 32]
+		for b in sha256(hello) { append(tr, b) }
+		for b in sh { append(tr, b) }
+		hello = __tls_hello(t, random, sid, pair[1], cookie)
+		for b in hello { append(tr, b) }
+		// change_cipher_spec for middleboxes goes before the second flight.
+		rec = [20, 3, 3, 0, 1, 1, 22, 3, 3]
+		__tls_put(rec, len(hello), 2)
+		for b in hello { append(rec, b) }
+		if !__send_raw(sock, __buf(__addr(rec)), len(rec)) { fail "connection failed during the handshake" }
+		retried = true
+		sh = __tls_message(t, sock)?
+		if __tls_is_retry(sh) { __tls_bad(t, 10, "the server sent an unexpected message")? }
+	}
+	skey := __tls_server_hello(t, sh, sid)?
+	// Keys change here, and a message may not go on across that.
+	if len(t.hs) != 0 { __tls_bad(t, 10, "the server sent an invalid message")? }
+	for b in sh { append(tr, b) }
+	shared := __tls_shared(t.group, pair[0], skey)
+	if len(shared) == 0 { __tls_bad(t, 47, "the server sent an invalid key")? }
+	zero := make([]byte, 32)
+	early := hkdf_extract(zero, zero)
+	empty := sha256([])
+	hsec := hkdf_extract(__tls_label(early, "derived", empty, 32), shared)
+	cs := __tls_label(hsec, "c hs traffic", sha256(tr), 32)
+	ss := __tls_label(hsec, "s hs traffic", sha256(tr), 32)
+	__tls_keys(t, ss, false)
+	__tls_keys(t, cs, true)
+	bad := "the server sent an invalid message"
+	chain := make([]X509Cert, 0)
+	requested := false
+	verified := false
+	// The kinds of message in the only order there is: EncryptedExtensions, CertificateRequest
+	// (which may be missing), Certificate, CertificateVerify, Finished.
+	last := 0
+	while true {
+		m := __tls_message(t, sock)?
+		kind := m[0]
+		if kind == 8 && last == 0 {
+			// server_name, supported_groups, and ALPN when it was asked for.
+			allowed := [0, 10]
+			if t.alpn != "" { append(allowed, 16) }
+			x := __tls_extensions(t, m, 4, allowed)?
+			if len(x) == 3 && x[2] >= 0 {
+				at := x[2]
+				a := len(t.alpn)
+				if __u16(m, at - 2) != a + 3 || __u16(m, at) != a + 1 || m[at + 2] != a || __as_str(m[at + 3..at + 3 + a]) != t.alpn { __tls_bad(t, 47, bad)? }
+			}
+		} else if kind == 13 && last == 8 {
+			if len(m) < 7 || m[4] != 0 || 7 + __u16(m, 5) != len(m) { __tls_bad(t, 50, bad)? }
+			requested = true
+		} else if kind == 11 && (last == 8 || last == 13) {
+			// Certificate: an empty context, then entries of certificate and extensions.
+			if len(m) < 8 || m[4] != 0 || 8 + ((m[5] << 16) | (m[6] << 8) | m[7]) != len(m) { __tls_bad(t, 50, bad)? }
+			at := 8
+			while at < len(m) {
+				if at + 3 > len(m) || len(chain) == 16 { __tls_bad(t, 50, bad)? }
+				n := (m[at] << 16) | (m[at + 1] << 8) | m[at + 2]
+				at += 3
+				if at + n + 2 > len(m) { __tls_bad(t, 50, bad)? }
+				t.alert = 42
+				c := x509_parse(m[at..at + n]) catch e { fail "the server sent a certificate that cannot be read" }
+				append(chain, c)
+				at += n
+				// No extension for certificates was asked for.
+				if __u16(m, at) != 0 { __tls_bad(t, 110, bad)? }
+				at += 2
+			}
+			t.alert = 46
+			own := __tls_own(t.host)
+			roots := __tls_trusted()
+			if own != "" { roots = __tls_own_roots(own) }
+			x509_verify(chain, roots, t.host, unix_time())?
+			t.alert = 0
+		} else if kind == 15 && last == 11 {
+			if len(m) < 8 || 8 + __u16(m, 6) != len(m) { __tls_bad(t, 50, bad)? }
+			if !__tls_check_cv(chain[0], __u16(m, 4), m[8..], tr) { __tls_bad(t, 51, "the server's signature does not match its certificate")? }
+			verified = true
+		} else if kind == 20 && last == 15 && verified {
+			want := hmac_sha256(__tls_label(ss, "finished", [], 32), sha256(tr))
+			if len(m) != 36 || !__cr_same(m[4..], want) { __tls_bad(t, 51, "the server's Finished message is wrong")? }
+			if len(t.hs) != 0 { __tls_bad(t, 10, bad)? }
+			for b in m { append(tr, b) }
+			break
+		} else {
+			__tls_bad(t, 10, "the server sent an unexpected message")?
+		}
+		for b in m { append(tr, b) }
+		last = kind
+	}
+	t.done = true
+	msec := hkdf_extract(__tls_label(hsec, "derived", empty, 32), zero)
+	cap := __tls_label(msec, "c ap traffic", sha256(tr), 32)
+	sap := __tls_label(msec, "s ap traffic", sha256(tr), 32)
+	// change_cipher_spec for middleboxes, then the client's flight under handshake keys.
+	var ccs []byte = [20, 3, 3, 0, 1, 1]
+	if !retried && !__send_raw(sock, __buf(__addr(ccs)), 6) { fail "connection failed during the handshake" }
+	if requested {
+		// No client certificate: an empty Certificate message.
+		var empty_cert []byte = [11, 0, 0, 4, 0, 0, 0, 0]
+		for b in empty_cert { append(tr, b) }
+		if !__tls_write(t, sock, 22, empty_cert) { fail "connection failed during the handshake" }
+	}
+	var fin []byte = [20, 0, 0, 32]
+	for b in hmac_sha256(__tls_label(cs, "finished", [], 32), sha256(tr)) { append(fin, b) }
+	if !__tls_write(t, sock, 22, fin) { fail "connection failed during the handshake" }
+	__tls_keys(t, cap, true)
+	__tls_keys(t, sap, false)
+}

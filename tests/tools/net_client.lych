@@ -1,0 +1,165 @@
+// The program that tests/tools/net_check.py drives: std/net, ws_connect and http_stream as
+// words on the command line. Each word prints one line, and an error prints "error: ..."; the
+// words after it go on.
+import "std/net"
+import "std/http"
+import "std/ws"
+import "std/fs"
+import "std/crypto"
+
+struct State {
+	c ?NetConn
+	u ?Udp
+	ws ?Ws
+	limit int
+}
+
+fn conn(s State) !NetConn {
+	if c := s.c { return c }
+	fail "no connection"
+}
+
+fn sock(s State) !Ws {
+	if w := s.ws { return w }
+	fail "no websocket"
+}
+
+fn sum(data str) str { return "${len(data)} ${hex(sha256(bytes(data)))}" }
+
+fn hex(b []byte) str {
+	d := "0123456789abcdef"
+	out := make([]byte, 0)
+	for c in b[..8] {
+		append(out, d[c >> 4])
+		append(out, d[c & 15])
+	}
+	return str(out)
+}
+
+fn num(a []str, i int) !int { return parse_int(a[i]) }
+
+// The words, each with how many arguments it takes.
+fn step(s State, w str, a []str) !str {
+	if w == "trust" { net_trust(a[0], read_file(a[1])?)? }
+	if w == "limit" {
+		s.limit = num(a, 0)?
+		http_timeout(s.limit)
+		if c := s.c { net_timeout(c, s.limit)? }
+	}
+	if w == "connect" {
+		s.c = net_connect(a[0], num(a, 1)?)?
+		if s.limit > 0 { net_timeout(conn(s)?, s.limit)? }
+	}
+	if w == "tls" { net_tls(conn(s)?, a[0])? }
+	if w == "write" { net_write(conn(s)?, a[0])? }
+	if w == "fill" { net_write(conn(s)?, repeat("0123456789abcdef", num(a, 0)? / 16))? }
+	if w == "line" { return "line ${net_read_line(conn(s)?)?}" }
+	if w == "read" { return "read ${sum(net_read(conn(s)?, num(a, 0)?)?)}" }
+	if w == "some" { return "some ${net_read_some(conn(s)?)?}" }
+	if w == "all" {
+		got := make([]byte, 0)
+		while true {
+			p := net_read_some(conn(s)?)?
+			if p == "" { break }
+			push(got, p)
+		}
+		return "all ${sum(str(got))}"
+	}
+	if w == "frame" {
+		// A line, a length of 4 bytes and that much.
+		c := conn(s)?
+		line := net_read_line(c)?
+		return "frame ${line} ${net_read(c, get_u32(net_read(c, 4)?, 0))?}"
+	}
+	if w == "end" { return "end ${len(net_read_some(conn(s)?)?)}" }
+	if w == "close" { net_close(conn(s)?) }
+	if w == "serve" {
+		// Echoes connections one after the other until one says "stop".
+		l := net_listen(0)?
+		println("port ${net_port(l)}")
+		flush()
+		while true {
+			c := net_accept(l)?
+			if s.limit > 0 { net_timeout(c, s.limit)? }
+			said := ""
+			while true {
+				p := net_read_some(c) catch e {
+					said = "error: ${e}"
+					break
+				}
+				if p == "" || p == "stop" {
+					said = p
+					break
+				}
+				net_write(c, p) catch e { break }
+			}
+			net_close(c)
+			if said == "stop" { break }
+		}
+		net_stop(l)
+	}
+	if w == "udp" {
+		u := udp_open(0)?
+		s.u = u
+		udp_send(u, "127.0.0.1", num(a, 0)?, "hello ${udp_port(u)}")?
+		p := udp_recv(u, 5000)?
+		udp_send(u, p.host, p.port, p.data)?
+		udp_close(u)
+		return "udp ${sum(p.data)} ${p.host}"
+	}
+	if w == "ws" {
+		ws := ws_connect(a[0])?
+		ws.max = 100000000
+		s.ws = ws
+	}
+	if w == "ws_send" { ws_send(sock(s)?, a[0])? }
+	if w == "ws_fill" { ws_send_binary(sock(s)?, repeat("0123456789abcdef", num(a, 0)? / 16))? }
+	if w == "ws_read" { return "ws_read ${sum(ws_read(sock(s)?)?)}" }
+	if w == "ws_text" { return "ws_text ${ws_read(sock(s)?)?}" }
+	if w == "ws_close" { ws_close(sock(s)?, 1000, "bye") }
+	if w == "get" { return "get ${http_get(a[0])?.body}" }
+	if w == "stream" {
+		r := http_stream("GET", a[0], make(map[str]str), "")?
+		println("status ${r.status}")
+		flush()
+		n := 0
+		k := 0
+		while p := http_piece(r)? {
+			n += len(p)
+			k += 1
+			if k <= 3 {
+				println("piece ${p[..min(len(p), 20)]}")
+				flush()
+			}
+		}
+		return "stream ${n}"
+	}
+	return w
+}
+
+const TAKES = "connect2 trust2 limit1 tls1 write1 fill1 read1 udp1 ws1 ws_send1 ws_fill1 get1 stream1"
+
+fn main() ! {
+	s := State{}
+	a := args()
+	times := 1
+	if len(a) > 1 && a[0] == "times" {
+		times = parse_int(a[1])?
+		a = a[2..]
+	}
+	for turn in 0..times {
+		at := 0
+		while at < len(a) {
+			w := a[at]
+			n := 0
+			for t in split(TAKES, " ") {
+				if t[..len(t) - 1] == w { n = parse_int(t[len(t) - 1..])? }
+			}
+			t0 := time_ms()
+			said := step(s, w, a[at + 1..at + 1 + n]) catch e { "error: ${e}" }
+			println("${said} @${time_ms() - t0}")
+			flush()
+			at += 1 + n
+		}
+	}
+}

@@ -91,7 +91,7 @@ fn __ws_flush(core int) int {
 		sent := __ld(core + 96)
 		k := 0
 		if __ld(core + 216) != 0 {
-			k = __http_tls(3, __ld(core + 216), __ld(core + 56), f + 16 + sent, __ld(f + 8) - sent)
+			k = __ws_tls(core, 3, __ld(core + 216), __ld(core + 56), f + 16 + sent, __ld(f + 8) - sent)
 		} else {
 			k = __os_send_nb(__ld(core + 56), f + 16 + sent, __ld(f + 8) - sent)
 		}
@@ -135,18 +135,32 @@ fn __ws_recv(core int, p int, n int) int {
 	fd := __ld(core + 56)
 	if t == 0 { return __os_recv_nb(fd, p, n) }
 	while true {
-		k := __http_tls(1, t, 0, p, n)
+		k := __ws_tls(core, 1, t, 0, p, n)
 		if k == -1 {
 			__os_lock(core)
-			__http_tls(5, t, fd, 0, 0)
+			__ws_tls(core, 5, t, fd, 0, 0)
 			__os_unlock(core)
 		}
 		if k != -2 { return k }
-		q := __http_tls(2, t, 0, 0, 0)
+		q := __ws_tls(core, 2, t, 0, 0, 0)
 		k = __os_recv_nb(fd, q, __ld(t + 840) - __ld(t + 856))
 		if k <= 0 { return k }
 		__st(t + 856, __ld(t + 856) + k)
 	}
+}
+
+// The TLS of a connection: the server's, reached through std/http, or for a client that of
+// std/tls. It goes through a function value, so that a server carries no client.
+struct WsTls {
+	op fn(int, int, int, int, int) int
+}
+
+fn __ws_tls(core int, op int, t int, fd int, p int, n int) int {
+	f := __ld(core + 232)
+	if f == 0 { return __http_tls(op, t, fd, p, n) }
+	w := WsTls{op: __http_no_op}
+	__st(__addr(w), f)
+	return w.op(op, t, fd, p, n)
 }
 
 fn __ws_clear(core int) {

@@ -1,0 +1,218 @@
+// Part of std/http: answers that the client reads piece by piece, and server-sent events.
+//
+//	s := http_stream("POST", url, headers, body)?
+//	while piece := http_piece(s)? { print(piece) }
+
+import "std/http_client"
+
+// An answer whose body is still coming.
+struct HttpStream {
+	status int
+	type str
+	// Names in lower case, as in Response.
+	headers map[str]str
+	// Inside: the connection until the end, and how it ended.
+	conn ?HttpConn
+	cut bool
+	// Inside, for http_event: bytes that are not a whole line yet and the place looked at, whether
+	// the first line has been read, whether a line feed that comes next belongs to the line before.
+	text []byte
+	at int
+	begun bool
+	skip bool
+	id str
+	over bool
+}
+
+// An event of a text/event-stream. name is "message" when the server gives none; id is the last
+// one that the server gave.
+struct HttpEvent {
+	name str
+	data str
+	id str
+}
+
+// Longest event of http_event, and longest line in it.
+const __HTTP_EVENT = 16777216
+
+// Sends a request as http_fetch does, and returns once the headers of the answer are here. The
+// body is read with http_piece or http_event, to its end, or cut off with http_stop.
+fn http_stream(method str, url str, headers map[str]str, body str) !HttpStream {
+	hs := make(map[str]str)
+	for k, v in headers { hs[lower(k)] = v }
+	// Not packed: a packed answer would come in other pieces than it was sent.
+	if !has(hs, "accept-encoding") { hs["accept-encoding"] = "identity" }
+	c := __hc_follow(upper(method), url, hs, body)?
+	res := c.res or Response{}
+	c.net.link = __net_link(0)
+	c.net.turn = 0
+	return HttpStream{status: res.status, type: res.type, headers: res.headers, conn: c}
+}
+
+// The next bytes of the body as soon as they are here, none after the last. Fails when the
+// connection ends before the body does, or when nothing comes for the time of http_timeout.
+fn http_piece(s HttpStream) !?str {
+	if s.cut { fail "the answer was cut off by http_stop" }
+	if c := s.conn {
+		__net_use(c.net)?
+		__net_until = 0
+		piece := __hc_piece(c) catch e {
+			__hc_drop(s, c)
+			s.cut = true
+			fail e
+		}
+		if piece == none {
+			s.conn = none
+			__xchg(__net_core(c.net) + 96, -1)
+			c.net.link = none
+			__hc_done(c)
+		}
+		return piece
+	}
+	return none
+}
+
+// Ends an answer that is not wanted to its end, which closes the connection. After the end it
+// does nothing.
+fn http_stop(s HttpStream) {
+	if c := s.conn {
+		__net_use(c.net) catch e { return }
+		__hc_drop(s, c)
+		s.cut = true
+	}
+}
+
+fn __hc_drop(s HttpStream, c HttpConn) {
+	s.conn = none
+	__xchg(__net_core(c.net) + 96, -1)
+	__hc_close(c)
+}
+
+fn __hc_piece(c HttpConn) !?str {
+	n := c.net
+	host := n.host
+	if c.body == __HTTP_EMPTY { return none }
+	if c.body == __HTTP_CHUNKED && c.left == 0 {
+		c.mark = n.pos
+		e := __hc_line(c, host)?
+		c.left = __hc_chunk_size(__as_str(n.buf)[n.pos..e], host)?
+		n.pos = e + 2
+		if c.left == 0 {
+			c.mark = n.pos
+			__hc_trailer(c, host)?
+			c.body = __HTTP_EMPTY
+			return none
+		}
+	}
+	if c.body == __HTTP_SIZED && c.left == 0 { return none }
+	if n.pos == len(n.buf) {
+		__net_reset(n)
+		k := __hc_more(c)
+		if k == -2 { fail "timed out waiting for ${host}" }
+		if k == 0 && c.body == __HTTP_OPEN { return none }
+		if k <= 0 { fail "connection closed by ${host} before the end of the answer" }
+	}
+	k := len(n.buf) - n.pos
+	if c.body != __HTTP_OPEN { k = min(k, c.left) }
+	piece := __as_str(n.buf)[n.pos..n.pos + k]
+	n.pos += k
+	if c.body != __HTTP_OPEN { c.left -= k }
+	if c.body == __HTTP_CHUNKED && c.left == 0 {
+		__hc_need(c, 2, host)?
+		if n.buf[n.pos] != 13 || n.buf[n.pos + 1] != 10 { fail "bad response from ${host}: a chunk longer than its size" }
+		n.pos += 2
+	}
+	if n.pos > 65536 { __net_reset(n) }
+	return piece
+}
+
+// ---- server-sent events ----
+
+// The next event of a text/event-stream, none after the last. A comment, which servers send to
+// keep the connection open, is no event.
+fn http_event(s HttpStream) !?HttpEvent {
+	name := ""
+	data := make([]byte, 0)
+	some := false
+	while true {
+		line := __hc_event_line(s)?
+		if text := line {
+			if text != "" {
+				colon := find(text, ":")
+				if colon == 0 { continue }
+				field := text
+				value := ""
+				if colon > 0 {
+					field = text[..colon]
+					value = text[colon + 1..]
+					if starts_with(value, " ") { value = value[1..] }
+				}
+				if field == "event" { name = value }
+				if field == "data" {
+					if some { append(data, '\n') }
+					push(data, value)
+					some = true
+					if len(data) > __HTTP_EVENT {
+						http_stop(s)
+						fail "an event is longer than ${__HTTP_EVENT} bytes"
+					}
+				}
+				if field == "id" && find(value, "\x00") < 0 { s.id = value }
+				continue
+			}
+		}
+		// An empty line ends an event, and so does the end of the answer.
+		if some {
+			if name == "" { name = "message" }
+			return HttpEvent{name: name, data: str(data), id: s.id}
+		}
+		if line == none { return none }
+		name = ""
+	}
+}
+
+// The next line without its end: "\n", "\r" or "\r\n". None at the end of the answer.
+fn __hc_event_line(s HttpStream) !?str {
+	from := s.at
+	while true {
+		for i in from..len(s.text) {
+			c := s.text[i]
+			if c != '\n' && c != '\r' { continue }
+			if c == '\n' && s.skip && i == s.at {
+				// The rest of the "\r\n" that ended the line before.
+				s.at = i + 1
+				s.skip = false
+				continue
+			}
+			line := str(s.text[s.at..i])
+			s.at = i + 1
+			s.skip = c == '\r'
+			return __hc_first_line(s, line)
+		}
+		if s.at < len(s.text) { s.skip = false }
+		if s.over {
+			if s.at == len(s.text) { return none }
+			line := str(s.text[s.at..])
+			s.at = len(s.text)
+			return __hc_first_line(s, line)
+		}
+		if s.at > 0 {
+			s.text = s.text[s.at..]
+			s.at = 0
+		}
+		from = len(s.text)
+		if from > __HTTP_EVENT {
+			http_stop(s)
+			fail "a line of an event is longer than ${__HTTP_EVENT} bytes"
+		}
+		if piece := http_piece(s)? { push(s.text, piece) } else { s.over = true }
+	}
+	return none
+}
+
+// A byte order mark may stand before the first line.
+fn __hc_first_line(s HttpStream, line str) str {
+	if !s.begun && starts_with(line, "\xef\xbb\xbf") { line = line[3..] }
+	s.begun = true
+	return line
+}

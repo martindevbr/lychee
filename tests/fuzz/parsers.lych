@@ -352,11 +352,11 @@ const ANSWERS = "HTTP/1.1 200 OK\r\nContent-Length: 5\r\nContent-Type: text/plai
 fn t_response(r Rnd) str {
 	s := mutate(r, pick(r, split(ANSWERS, "|")), ["\r\n", "\r\n\r\n", ": ", "Content-Length: 9\r\n", "Transfer-Encoding: chunked\r\n", "ffffffffffffff\r\n", "0\r\n", "HTTP/1.1 100 C\r\n\r\n", ";"])
 	fds := socket_with(s)
-	c := HttpConn{key: "k", sock: fds[0], secure: false, tls: __tls_none(), buf: make([]byte, 0)}
+	c := HttpConn{key: "k", net: __net_of("test", fds[0], 1000)}
 	res := __hc_response(c, pick(r, ["GET", "HEAD", "POST"]), "test") catch e { Response{} }
 	bad := ""
 	if len(res.body) > len(s) { bad = "a body longer than the answer" }
-	if c.pos > len(c.buf) { bad = "read past the buffer" }
+	if c.net.pos > len(c.net.buf) { bad = "read past the buffer" }
 	close_both(fds)
 	return bad
 }

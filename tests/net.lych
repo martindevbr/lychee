@@ -1,0 +1,613 @@
+// Connections over TCP, TLS and UDP, with the servers on threads of this program. What needs
+// other programs (Python, OpenSSL), large amounts of data or a network that misbehaves is in
+// tests/tools/net_check.py.
+//
+// The certificates are the ones of tests/tls_server.lych, for tests only.
+
+import "std/net"
+import "std/http"
+import "std/ws"
+import "std/tls13"
+import "std/fs"
+
+const CERT = "-----BEGIN CERTIFICATE-----
+MIIBqjCCAVGgAwIBAgIUI1nCy4ZYgLRwLCqFiEMdbg/aZrYwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTIyMTIzNDAxNVoYDzIxMjYxMTI3
+MjM0MDE1WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAATzwwMF+In/HTR2o71RD4cnQ7K3Sa9NLfujWN5SPT+Q7CJRJ83aNt9C
+HOfaP+Mei8rkT7rjwzp1S6suRvzjisDzo38wfTAdBgNVHQ4EFgQUrMwVnwzqd6db
+/XrNaVvj8E5o5z0wHwYDVR0jBBgwFoAUrMwVnwzqd6db/XrNaVvj8E5o5z0wDwYD
+VR0TAQH/BAUwAwEB/zAqBgNVHREEIzAhgglsb2NhbGhvc3SCDiouZXhhbXBsZS50
+ZXN0hwR/AAABMAoGCCqGSM49BAMCA0cAMEQCIDR/p4iZI7hLzJNHqYrXBM3RrBjV
+YD1W++Yr94f6ZsimAiB3Ktk9kE2yNjqyCHGMjtBYVAhRKQ34DLyRVdq8sBNzOQ==
+-----END CERTIFICATE-----"
+
+const KEY = "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg7iSmQs64JNsmmPsM
+IdC7sE56m6hLm2f6/PiRa9I5a4+hRANCAATzwwMF+In/HTR2o71RD4cnQ7K3Sa9N
+LfujWN5SPT+Q7CJRJ83aNt9CHOfaP+Mei8rkT7rjwzp1S6suRvzjisDz
+-----END PRIVATE KEY-----"
+
+const CERT384 = "-----BEGIN CERTIFICATE-----
+MIIB4zCCAWmgAwIBAgIUQMffAON9nVGPOq++IeCcVIa1TdEwCgYIKoZIzj0EAwIw
+FTETMBEGA1UEAwwKb3RoZXIudGVzdDAgFw0yNjEyMjIwMTAyMzFaGA8yMTI2MTEy
+ODAxMDIzMVowFTETMBEGA1UEAwwKb3RoZXIudGVzdDB2MBAGByqGSM49AgEGBSuB
+BAAiA2IABPA0viv8VJZ2JjmyUQgMTo2tqFAdXOYQ9ZIeEGimQnmVCCKl0jXonsXn
+cihFITHPGSgw/EKJ9NbIBzFhb3zHi/ul1osO6Z/cabytyd5lNauZ0fsHdAO6/iwB
+5ywCoLReKKN4MHYwHQYDVR0OBBYEFE4PbCOjHIdCL6+sbOUbXY4OVhycMB8GA1Ud
+IwQYMBaAFE4PbCOjHIdCL6+sbOUbXY4OVhycMA8GA1UdEwEB/wQFMAMBAf8wIwYD
+VR0RBBwwGoIKb3RoZXIudGVzdIIMKi5vdGhlci50ZXN0MAoGCCqGSM49BAMCA2gA
+MGUCMQDHyWgPGtDZJ9OdsDdFQ1pr4DzduuGLKRLE81WDjZ4FD2txfZUNpXdnXMhU
+vunirrACMERdPWUIHDfpVZ03kD7H9ITeR1/m4/tRiIIjJ8S+nBs0zz8ZlH6K7EUI
+ROtGOYLfiA==
+-----END CERTIFICATE-----"
+
+// A listener, and what the test says to its thread and hears from it.
+struct Peer {
+	l NetListener
+	say chan str
+	hear chan str
+}
+
+fn peer() !Peer {
+	return Peer{l: net_listen(0)?, say: make(chan str), hear: make(chan str)}
+}
+
+// Accepts one connection, sends each text of `say` as it is, and closes when it is closed.
+fn speaker(p Peer) {
+	c := net_accept(p.l) catch e { return }
+	for text in p.say { net_write(c, text) catch e { break } }
+	net_close(c)
+	send(p.hear, "closed")
+}
+
+fn echo(l NetListener) {
+	while true {
+		c := net_accept(l) catch e { return }
+		spawn(echo_one, c)
+	}
+}
+
+fn echo_one(c NetConn) {
+	while true {
+		data := net_read_some(c) catch e { break }
+		if data == "" { break }
+		net_write(c, data) catch e { break }
+	}
+	net_close(c)
+}
+
+test "numbers in both orders" {
+	b := make([]byte, 0)
+	put_u16(b, 0x1234)
+	put_u32(b, 0x89ABCDEF)
+	put_u64(b, 0x0102030405060708)
+	assert str(b) == "\x12\x34\x89\xAB\xCD\xEF\x01\x02\x03\x04\x05\x06\x07\x08"
+	assert get_u16(b, 0) == 0x1234
+	assert get_u32(b, 2) == 0x89ABCDEF
+	assert get_u64(b, 6) == 0x0102030405060708
+	assert get_u32(str(b), 2) == 0x89ABCDEF
+	assert signed(get_u32(b, 2), 32) == 0x89ABCDEF - 4294967296
+	assert signed(0x7FFF, 16) == 32767 && signed(0xFFFF, 16) == -1
+	b = []
+	put_u16_le(b, 0x1234)
+	put_u32_le(b, 0x89ABCDEF)
+	put_u64_le(b, -2)
+	assert str(b[..6]) == "\x34\x12\xEF\xCD\xAB\x89"
+	assert get_u16_le(b, 0) == 0x1234
+	assert get_u32_le(b, 2) == 0x89ABCDEF
+	assert get_u64_le(b, 6) == -2
+	b = []
+	put_u64(b, -9223372036854775807)
+	assert get_u64(b, 0) == -9223372036854775807
+}
+
+test "reading in every way, whatever the pieces" {
+	p := peer()?
+	spawn(speaker, p)
+	c := net_connect("127.0.0.1", net_port(p.l))?
+	send(p.say, "one\r\ntwo\nthr")
+	assert net_read_line(c)? == "one"
+	assert net_read_line(c)? == "two"
+	send(p.say, "ee\r")
+	sleep(20)
+	send(p.say, "\n\nabcdefgh")
+	assert net_read_line(c)? == "three"
+	assert net_read_line(c)? == ""
+	assert net_read(c, 0)? == ""
+	assert net_read(c, 3)? == "abc"
+	assert net_read_some(c)? == "defgh"
+	assert !net_wait(c, 30)?
+	send(p.say, "last")
+	assert net_wait(c, 5000)?
+	assert net_read(c, 4)? == "last"
+	close(p.say)
+	assert net_wait(c, 5000)?
+	assert net_read_some(c)? == ""
+	assert net_read_some(c)? == ""
+	assert error_of(net_read(c, 1)) == "connection closed by 127.0.0.1"
+	assert error_of(net_read(c, 1)) == "the connection to 127.0.0.1 is closed"
+	net_close(c)
+	net_stop(p.l)
+	recv(p.hear)?
+}
+
+test "an end in the middle is an error, and no part is lost in silence" {
+	for want in ["line", "bytes"] {
+		p := peer()?
+		spawn(speaker, p)
+		c := net_connect("127.0.0.1", net_port(p.l))?
+		send(p.say, "half")
+		close(p.say)
+		if want == "line" {
+			assert error_of(net_read_line(c)) == "connection closed by 127.0.0.1"
+		} else {
+			assert error_of(net_read(c, 5)) == "connection closed by 127.0.0.1"
+		}
+		net_stop(p.l)
+		recv(p.hear)?
+	}
+}
+
+test "a time limit loses nothing" {
+	p := peer()?
+	spawn(speaker, p)
+	c := net_connect("127.0.0.1", net_port(p.l))?
+	net_timeout(c, 80)?
+	send(p.say, "ab")
+	t0 := time_ms()
+	assert error_of(net_read(c, 4)) == "timed out waiting for 127.0.0.1"
+	assert error_of(net_read_line(c)) == "timed out waiting for 127.0.0.1"
+	assert time_ms() - t0 < 2000
+	send(p.say, "cd")
+	net_timeout(c, 5000)?
+	assert net_read(c, 4)? == "abcd"
+	close(p.say)
+	net_close(c)
+	net_stop(p.l)
+	recv(p.hear)?
+}
+
+fn drip(p Peer) {
+	c := net_accept(p.l) catch e { return }
+	while true {
+		net_write(c, "x") catch e { break }
+		if select(p.say, 40) == 0 { break }
+	}
+	net_close(c)
+	send(p.hear, "closed")
+}
+
+test "a byte now and then does not hold a caller" {
+	p := peer()?
+	spawn(drip, p)
+	c := net_connect("127.0.0.1", net_port(p.l))?
+	net_timeout(c, 400)?
+	t0 := time_ms()
+	assert error_of(net_read(c, 100000)) == "timed out waiting for 127.0.0.1"
+	assert error_of(net_read_line(c)) == "timed out waiting for 127.0.0.1"
+	assert time_ms() - t0 < 2000
+	send(p.say, "stop")
+	net_close(c)
+	net_stop(p.l)
+	recv(p.hear)?
+}
+
+test "a line has a limit" {
+	p := peer()?
+	spawn(speaker, p)
+	c := net_connect("127.0.0.1", net_port(p.l))?
+	send(p.say, repeat("x", NET_LINE) + "\n" + repeat("y", NET_LINE + 1) + "\n")
+	assert len(net_read_line(c)?) == NET_LINE
+	assert error_of(net_read_line(c)) == "a line from 127.0.0.1 is longer than 65536 bytes"
+	assert error_of(net_write(c, "x")) == "the connection to 127.0.0.1 is closed"
+	close(p.say)
+	net_stop(p.l)
+	recv(p.hear)?
+}
+
+test "text and bytes, small and large" {
+	l := net_listen(0)?
+	spawn(echo, l)
+	c := net_connect("localhost", net_port(l))?
+	net_write(c, "")?
+	net_write(c, bytes("\x00\xff"))?
+	assert net_read(c, 2)? == "\x00\xff"
+	big := repeat("0123456789abcdef", 20000)
+	net_write(c, big)?
+	assert net_read(c, len(big))? == big
+	assert net_peer(c) == "127.0.0.1"
+	net_close(c)
+	net_close(c)
+	net_stop(l)
+}
+
+struct Hand {
+	c NetConn
+	done chan str
+}
+
+fn take_over(h Hand) {
+	line := net_read_line(h.c) catch e { e }
+	net_write(h.c, "from the thread\n") catch e { }
+	send(h.done, line)
+}
+
+test "a connection sent to a thread goes over to it" {
+	l := net_listen(0)?
+	spawn(echo, l)
+	c := net_connect("127.0.0.1", net_port(l))?
+	net_write(c, "first\nsecond\n")?
+	// Both lines are in the memory of this connection now.
+	assert net_read_line(c)? == "first"
+	sleep(50)
+	done := make(chan str)
+	t := spawn(take_over, Hand{c: c, done: done})
+	assert recv(done)? == "second"
+	wait(t)
+	gone := "the connection to 127.0.0.1 belongs to another thread now"
+	assert error_of(net_read_line(c)) == gone
+	assert error_of(net_write(c, "x")) == gone
+	assert error_of(net_wait(c, 1)) == gone
+	assert error_of(net_timeout(c, 1)) == gone
+	net_close(c)
+	net_stop(l)
+}
+
+test "a copy that comes too late does not get the connection" {
+	l := net_listen(0)?
+	spawn(echo, l)
+	c := net_connect("127.0.0.1", net_port(l))?
+	box := make(chan NetConn)
+	send(box, c)
+	net_write(c, "mine\n")?
+	late := recv(box)?
+	assert error_of(net_write(late, "x")) == "the connection to 127.0.0.1 belongs to another thread now"
+	net_close(late)
+	assert net_read_line(c)? == "mine"
+	net_close(c)
+	later := recv_copy(c)?
+	assert error_of(net_read_some(later)) == "the connection to 127.0.0.1 is closed"
+	net_stop(l)
+}
+
+fn recv_copy(c NetConn) !NetConn {
+	box := make(chan NetConn)
+	send(box, c)
+	return recv(box)?
+}
+
+struct Waiter {
+	l NetListener
+	out chan str
+}
+
+fn wait_accept(w Waiter) {
+	send(w.out, error_of(net_accept(w.l)) or "a connection")
+}
+
+test "a listener closed by another thread" {
+	l := net_listen(0)?
+	out := make(chan str)
+	spawn(wait_accept, Waiter{l: l, out: out})
+	sleep(30)
+	net_stop(l)
+	assert recv(out, 5000)? == "the listener is closed"
+	assert net_port(l) == 0
+	net_stop(l)
+}
+
+test "what cannot be opened" {
+	assert error_of(net_connect("127.0.0.1", 0)) == "bad port 0: ports are 1 to 65535"
+	assert error_of(net_connect("127.0.0.1", 65536)) == "bad port 65536: ports are 1 to 65535"
+	assert error_of(net_connect("", 80)) == "bad host name ''"
+	assert contains(error_of(net_connect("127.0.0.1\x00.example.com", 80)) or "", "bad host name")
+	l := net_listen(0)?
+	port := net_port(l)
+	assert error_of(net_listen(port)) == "cannot listen on port ${port}"
+	net_stop(l)
+	assert error_of(net_connect("127.0.0.1", port)) == "cannot connect to 127.0.0.1:${port}"
+}
+
+test "datagrams" {
+	a := udp_open(0)?
+	b := udp_open(0)?
+	udp_send(a, "127.0.0.1", udp_port(b), "hello")?
+	got := udp_recv(b, 5000)?
+	assert got.data == "hello" && got.host == "127.0.0.1" && got.port == udp_port(a)
+	// An empty one is one too, and the largest arrives whole.
+	udp_send(b, got.host, got.port, "")?
+	assert udp_recv(a, 5000)?.data == ""
+	big := repeat("x", 65507)
+	udp_send(a, "localhost", udp_port(b), big)?
+	assert udp_recv(b, 5000)?.data == big
+	assert error_of(udp_send(a, "127.0.0.1", udp_port(b), big + "x")) == "a datagram has at most 65507 bytes, not 65508"
+	assert error_of(udp_recv(a, 30)) == "timed out waiting for a datagram"
+	// One that nobody takes is no error of the next call.
+	port := udp_port(b)
+	udp_close(b)
+	udp_send(a, "127.0.0.1", port, "gone")?
+	sleep(20)
+	assert error_of(udp_recv(a, 30)) == "timed out waiting for a datagram"
+	udp_close(a)
+	assert error_of(udp_recv(a, 30)) == "the UDP port is closed"
+	assert error_of(udp_send(a, "127.0.0.1", port, "x")) == "the UDP port is closed"
+}
+
+// ---- TLS ----
+
+fn own(name str) str { return "target/net-${name}" }
+
+// Moves plain bytes between a TLS client and the end of its connection, as the server side of
+// std/tls13 has them.
+fn tls_talk(c NetConn, how str) ! {
+	s := tls_server()
+	if how == "starttls" || how == "smuggle" {
+		assert net_read_line(c)? == "STARTTLS"
+		if how == "starttls" { net_write(c, "go ahead\n")? } else { net_write(c, "go ahead\nEVIL\n")? }
+	}
+	line := make([]byte, 0)
+	while true {
+		data := net_read_some(c)?
+		if data == "" { break }
+		plain := tls_feed(s, bytes(data)) catch e { break }
+		push(line, str(plain))
+		if len(line) == 0 || line[len(line) - 1] != '\n' {
+			net_write(c, tls_reply(s, []))?
+			continue
+		}
+		if str(line) == "cut\n" { break }
+		if str(line) == "big\n" { line = bytes(repeat("0123456789", 100000)) }
+		// Bytes a and b, one of them behind the other's record.
+		net_write(c, tls_reply(s, line))?
+		line = []
+	}
+	tls_free(s)
+	net_close(c)
+}
+
+struct TlsPeer {
+	l NetListener
+	how str
+}
+
+fn tls_accept(p TlsPeer) {
+	while true {
+		c := net_accept(p.l) catch e { return }
+		tls_talk(c, p.how) catch e { }
+		net_close(c)
+	}
+}
+
+fn tls_peer(how str) !NetListener {
+	make_dir("target") catch e { }
+	write_file(own("cert.pem"), CERT)?
+	write_file(own("key.pem"), KEY)?
+	tls_certificate(own("cert.pem"), own("key.pem"))?
+	l := net_listen(0)?
+	spawn(tls_accept, TlsPeer{l: l, how: how})
+	return l
+}
+
+test "TLS: only a trusted certificate, for this name" {
+	l := tls_peer("")?
+	port := net_port(l)
+	// Nobody has signed it.
+	assert contains(error_of(net_connect_tls("localhost", port)) or "", "not from a trusted authority")
+	assert error_of(net_trust("localhost", "ca.pem")) == "net_trust: no certificate in the text; it takes what is in a PEM file, not its name"
+	// Another authority than the one that signed it.
+	net_trust("localhost", CERT384)?
+	assert contains(error_of(net_connect_tls("localhost", port)) or "", "not from a trusted authority")
+	net_trust("localhost", CERT)?
+	c := net_connect_tls("localhost", port)?
+	net_write(c, "hello\n")?
+	assert net_read_line(c)? == "hello"
+	net_write(c, "big\n")?
+	assert len(net_read(c, 1000000)?) == 1000000
+	assert error_of(net_tls(c, "localhost")) == "this connection has TLS already"
+	// The authority counts for its host alone, and the name must still be right.
+	assert contains(error_of(net_connect_tls("127.0.0.1", port)) or "", "TLS with 127.0.0.1: ")
+	net_trust("db.example", CERT)?
+	d := net_connect("127.0.0.1", port)?
+	assert error_of(net_tls(d, "db.example")) == "TLS with db.example: the certificate is for another host name"
+	assert error_of(net_write(d, "x")) == "the connection to 127.0.0.1 is closed"
+	net_stop(l)
+}
+
+test "TLS: an end without the last word is an error" {
+	net_trust("localhost", CERT)?
+	l := tls_peer("")?
+	c := net_connect_tls("localhost", net_port(l))?
+	net_write(c, "cut\n")?
+	assert error_of(net_read_some(c)) == "the TLS connection to localhost broke off: cut without a word, or damaged"
+	net_stop(l)
+}
+
+fn tls_hand(h Hand) {
+	send(h.done, net_read_line(h.c) catch e { e })
+	net_write(h.c, "more\n") catch e { }
+	send(h.done, net_read_line(h.c) catch e { e })
+	net_close(h.c)
+}
+
+test "TLS goes over to a thread too" {
+	net_trust("localhost", CERT)?
+	l := tls_peer("")?
+	c := net_connect_tls("localhost", net_port(l))?
+	net_write(c, "a\nb\n")?
+	assert net_read_line(c)? == "a"
+	done := make(chan str)
+	spawn(tls_hand, Hand{c: c, done: done})
+	assert recv(done)? == "b"
+	assert recv(done)? == "more"
+	net_stop(l)
+}
+
+test "TLS on an open connection" {
+	net_trust("localhost", CERT)?
+	l := tls_peer("starttls")?
+	c := net_connect("127.0.0.1", net_port(l))?
+	net_write(c, "STARTTLS\n")?
+	assert net_read_line(c)? == "go ahead"
+	net_tls(c, "localhost")?
+	net_write(c, "secret\n")?
+	assert net_read_line(c)? == "secret"
+	net_close(c)
+	net_stop(l)
+	// Words put behind the answer, before the handshake, would be taken for the server's.
+	l = tls_peer("smuggle")?
+	c = net_connect("127.0.0.1", net_port(l))?
+	net_write(c, "STARTTLS\n")?
+	assert net_read_line(c)? == "go ahead"
+	assert net_wait(c, 5000)?
+	assert error_of(net_tls(c, "localhost")) == "127.0.0.1 sent more before the TLS handshake: refused"
+	assert error_of(net_write(c, "x")) == "the connection to 127.0.0.1 is closed"
+	net_stop(l)
+}
+
+// ---- https and wss ----
+
+fn chat(ws Ws, name str) ! {
+	ws.max = 4000000
+	while true {
+		m := ws_read(ws)?
+		if ws.binary { ws_send_binary(ws, m)? } else { ws_send(ws, "${name}: ${m}")? }
+	}
+}
+
+fn page(req Request) !Response {
+	if req.path == "/chat" { return ws_accept(req, chat, "s") }
+	return Response{status: 200, body: "secure ${req.https}"}
+}
+
+fn serve() {
+	http_serve(0, page) catch e { println(e) }
+}
+
+struct Many {
+	ws Ws
+	n int
+}
+
+fn talk(m Many) {
+	for i in 0..m.n { ws_send(m.ws, "${i}") catch e { return } }
+}
+
+test "https and wss with an authority of our own" {
+	make_dir("target") catch e { }
+	write_file(own("cert.pem"), CERT)?
+	write_file(own("key.pem"), KEY)?
+	http_tls(own("cert.pem"), own("key.pem"))?
+	net_trust("localhost", CERT)?
+	spawn(serve)
+	port := http_port()?
+	base := "localhost:${port}"
+	assert http_get("https://${base}/")?.body == "secure true"
+	assert contains(error_of(ws_connect("wss://127.0.0.1:${port}/chat")) or "", "TLS with 127.0.0.1")
+	assert contains(error_of(ws_connect("wss://${base}/")) or "", "did not accept a WebSocket at / (status 200)")
+	ws := ws_connect("wss://${base}/chat")?
+	ws.max = 4000000
+	ws_send(ws, "hi")?
+	assert ws_read(ws)? == "s: hi"
+	big := repeat("0123456789", 300000)
+	ws_send_binary(ws, big)?
+	assert ws_read(ws)? == big
+	// Four threads write while this one reads.
+	for t in 0..4 { spawn(talk, Many{ws: ws, n: 500}) }
+	sum := 0
+	for i in 0..2000 { sum += parse_int(ws_read(ws)?[3..])? }
+	assert sum == 4 * 499 * 250
+	ws_close(ws, 1000, "")
+}
+
+// ---- answers in pieces ----
+
+struct Script {
+	l NetListener
+	parts []str
+	next chan int
+}
+
+// Answers one request with the parts, one for each word of the test.
+fn script(s Script) {
+	c := net_accept(s.l) catch e { return }
+	while true {
+		line := net_read_line(c) catch e { return }
+		if line == "" { break }
+	}
+	for p in s.parts {
+		recv(s.next) catch e { break }
+		net_write(c, p) catch e { break }
+	}
+	recv(s.next) catch e { }
+	net_close(c)
+}
+
+fn stream(l NetListener, parts []str) !Script {
+	s := Script{l: l, parts: parts, next: make(chan int)}
+	spawn(script, s)
+	send(s.next, 1)
+	return s
+}
+
+fn none_of(m ?str) str { return m or "(none)" }
+
+test "a chunked answer comes in pieces" {
+	l := net_listen(0)?
+	url := "http://127.0.0.1:${net_port(l)}/"
+	s := stream(l, ["HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nX-A: b\r\n\r\n", "5\r\nhel", "lo\r\n3\r\nabc\r\n", "0\r\n\r\n"])?
+	r := http_stream("get", url, make(map[str]str), "")?
+	assert r.status == 200 && r.headers["x-a"] == "b"
+	send(s.next, 1)
+	assert none_of(http_piece(r)?) == "hel"
+	send(s.next, 1)
+	assert none_of(http_piece(r)?) == "lo"
+	assert none_of(http_piece(r)?) == "abc"
+	send(s.next, 1)
+	assert http_piece(r)? == none
+	assert http_piece(r)? == none
+	http_stop(r)
+	close(s.next)
+	net_stop(l)
+}
+
+test "an answer cut off, by either side" {
+	l := net_listen(0)?
+	url := "http://127.0.0.1:${net_port(l)}/"
+	s := stream(l, ["HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\nhello"])?
+	r := http_stream("GET", url, make(map[str]str), "")?
+	assert none_of(http_piece(r)?) == "hello"
+	close(s.next)
+	assert error_of(http_piece(r)) == "connection closed by 127.0.0.1 before the end of the answer"
+	assert error_of(http_piece(r)) == "the answer was cut off by http_stop"
+	s = stream(l, ["HTTP/1.1 200 OK\r\n\r\nhello"])?
+	q := http_stream("GET", url, make(map[str]str), "")?
+	assert none_of(http_piece(q)?) == "hello"
+	http_stop(q)
+	assert error_of(http_piece(q)) == "the answer was cut off by http_stop"
+	close(s.next)
+	net_stop(l)
+}
+
+test "server-sent events" {
+	l := net_listen(0)?
+	url := "http://127.0.0.1:${net_port(l)}/"
+	body := "\xef\xbb\xbfdata: one\n\n: comment\n\nevent: add\r\ndata: two\r\ndata:three\r\nid: 7\r\n\r\ndata\r\rdata: {\"a\": 1}\nretry: 5\nother: x\n\nevent: empty\n\ndata: end\n"
+	want := ["message|one|", "add|two\nthree|7", "message||7", "message|{\"a\": 1}|7", "message|end|7"]
+	for size in [1, 2, 3, 7, 1000] {
+		parts := ["HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n"]
+		at := 0
+		while at < len(body) {
+			append(parts, body[at..min(at + size, len(body))])
+			at += size
+		}
+		s := stream(l, parts)?
+		r := http_stream("GET", url, make(map[str]str), "")?
+		for i in 0..len(parts) { send(s.next, 1) }
+		close(s.next)
+		got := make([]str, 0)
+		while e := http_event(r)? { append(got, "${e.name}|${e.data}|${e.id}") }
+		assert got == want
+	}
+	net_stop(l)
+}

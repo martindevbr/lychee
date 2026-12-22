@@ -343,8 +343,8 @@ fn __ws_finish(ws Ws, code int, reason str) {
 	__st(core + 64, 2)
 	__ws_clear(core)
 	if __ld(core + 216) != 0 {
-		__http_tls(5, __ld(core + 216), fd, 0, 0)
-		__http_tls(6, __ld(core + 216), 0, 0, 0)
+		__ws_tls(core, 5, __ld(core + 216), fd, 0, 0)
+		__ws_tls(core, 6, __ld(core + 216), 0, 0, 0)
 		__st(core + 216, 0)
 	}
 	__os_shutdown(fd)
@@ -359,7 +359,7 @@ fn __ws_finish(ws Ws, code int, reason str) {
 // Ends the sending side, with the close_notify of TLS before it.
 fn __ws_bye(core int) {
 	__os_lock(core)
-	if __ld(core + 216) != 0 { __http_tls(5, __ld(core + 216), __ld(core + 56), 0, 0) }
+	if __ld(core + 216) != 0 { __ws_tls(core, 5, __ld(core + 216), __ld(core + 56), 0, 0) }
 	__os_unlock(core)
 	__os_shutdown(__ld(core + 56))
 }

@@ -251,6 +251,48 @@ fn __os_nonblock(s int) {
 	__ioctlsocket(s, 2147772030, one)
 }
 
+// Back to waiting in each call.
+fn __os_block(s int) {
+	off := make([]int, 1)
+	__ioctlsocket(s, 2147772030, off)
+}
+
+// ---- datagrams, used by std/net ----
+
+extern "ws2_32.dll" "sendto" fn __sendto(s int, buf int, n int, flags int, addr ptr, size int) i32
+extern "ws2_32.dll" "recvfrom" fn __recvfrom(s int, buf int, n int, flags int, addr ptr, size ptr) i32
+
+// A UDP socket for IPv4 that never waits, or -1.
+fn __os_udp() int {
+	s := __socket(2, 2, 17)
+	if s != -1 { __os_nonblock(s) }
+	return s
+}
+
+// Sends one datagram to an address. Returns the count, -2 when it would wait, -1 on failure.
+fn __os_sendto(s int, p int, n int, addr []byte) int {
+	k := __sendto(s, p, n, 0, addr, len(addr))
+	if k == -1 && __wsa_error() == 10035 { return -2 }
+	return k
+}
+
+// Receives one datagram, and its sender into the 16 bytes of addr. Returns the count, -2 when
+// none is here, -1 on failure.
+fn __os_recvfrom(s int, p int, n int, addr []byte) int {
+	size := make([]int, 1)
+	while true {
+		size[0] = 16
+		k := __recvfrom(s, p, n, 0, addr, size)
+		if k != -1 { return k }
+		e := __wsa_error()
+		if e == 10035 { return -2 }
+		// WSAECONNRESET tells of an earlier datagram that nobody took.
+		if e != 10054 { return -1 }
+	}
+}
+
+// ---- server sockets, used by http_serve ----
+
 // For sockets made non-blocking with __os_nonblock: -2 when the call would wait.
 fn __os_accept_nb(s int) int {
 	c := __accept(s, 0, 0)
