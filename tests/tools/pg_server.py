@@ -10,11 +10,12 @@ import base64
 import glob
 import os
 import shutil
+import signal
 import socket
 import subprocess
 import sys
 import tempfile
-import time
+import threading
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import minitls as M  # noqa: E402
@@ -48,6 +49,9 @@ def key_pem(key):
 
 class Server:
     def __init__(self, tls=True, settings=""):
+        # Stopped by a time limit, this program still stops its server.
+        if threading.current_thread() is threading.main_thread():
+            signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))
         self.bin = programs()
         self.folder = tempfile.mkdtemp(prefix=".lychee-pg-", dir=os.path.expanduser("~"))
         self.data = os.path.join(self.folder, "data")
