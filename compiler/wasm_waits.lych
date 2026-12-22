@@ -1,0 +1,212 @@
+// Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back.
+//
+// JavaScript runs nothing else until the program returns to it. So a thread that waits for a
+// message returns through all its functions, and is called again when there is one
+// (std/os_wasm_threads.lych, __thr_block). In every function that may be on the way, after each call that
+// may wait:
+//
+//   call g            the callee left when __thr_state is 1: save the registers that are
+//   if state == 1     needed from this call on, and the number of the call, and return 0
+//
+// and at its start:
+//
+//   if state == 2     take the registers and the number back and jump to that call, which is
+//                     made again: g goes on inside in the same way, down to __thr_block
+//
+// Since the calls are made again, the stack is as before, for traces too. The other functions
+// have none of this, and neither has a program without threads. wasm_cfg.lych gives the loops
+// that are entered at such a call one entry again.
+
+import "back.lych"
+import "wasm_cfg.lych"
+
+struct WwProg {
+	p BkProg
+	// per function: whether it may wait
+	waits []bool
+	// whether a function that is a value may
+	values bool
+	state int
+	push int
+	pop int
+}
+
+// Makes a program with threads of one that has just been lowered: the functions __thr_NAME
+// take their places. False when nothing calls spawn.
+fn ww_threads(p BkProg, entry int) bool {
+	index := p.cx.index
+	spawn := index["__spawn"] or -1
+	if spawn < 0 || !has(index, "__thr_spawn") || !bk_reached(p, [entry])[spawn] { return false }
+	for i, name in p.cx.names {
+		if !starts_with(name, "__thr_") { continue }
+		to := index["__${name[6..]}"] or -1
+		if to < 0 { continue }
+		if f := p.funcs[i] { p.funcs[to] = op_copy(f) }
+	}
+	return true
+}
+
+fn ww_call_waits(w WwProg, i IrInst) bool {
+	if i.op != IR_CALL { return false }
+	if i.x < 0 { return w.values }
+	return w.waits[i.x]
+}
+
+// Which functions may wait: those that call one, starting from `block`.
+fn ww_find(w WwProg, block int) {
+	cx := w.p.cx
+	w.waits[block] = true
+	changed := true
+	while changed {
+		changed = false
+		for i, of in w.p.funcs {
+			if !w.p.keep[i] { continue }
+			if f := of {
+				for b in f.blocks {
+					for k in b.insts {
+						to := -1
+						if k.op == IR_FNADDR { to = k.x }
+						if k.op == IR_STATIC && cx.statics.kinds[k.x] == LS_FUNC { to = cx.statics.nums[k.x] }
+						if to >= 0 && w.waits[to] && !w.values {
+							w.values = true
+							changed = true
+						}
+						if !w.waits[i] && ww_call_waits(w, k) {
+							w.waits[i] = true
+							changed = true
+						}
+					}
+				}
+			}
+		}
+	}
+}
+
+fn ww_jump(to int) IrInst {
+	return IrInst{op: IR_JMP, d: -1, x: to}
+}
+
+fn ww_put(f IrFunc, insts []IrInst, depth int, cold bool) int {
+	append(f.blocks, IrBlock{insts: insts, depth: depth, cold: cold})
+	return len(f.blocks) - 1
+}
+
+// Puts every call that may wait at the start of a block. Returns these blocks.
+fn ww_split(w WwProg, f IrFunc) []int {
+	out := make([]int, 0)
+	for b in 0..len(f.blocks) {
+		at := b
+		k := 0
+		while k < len(f.blocks[at].insts) {
+			if !ww_call_waits(w, f.blocks[at].insts[k]) {
+				k += 1
+				continue
+			}
+			if k > 0 {
+				old := f.blocks[at]
+				next := ww_put(f, old.insts[k..], old.depth, old.cold)
+				old.insts = old.insts[..k]
+				append(old.insts, ww_jump(next))
+				at = next
+			}
+			append(out, at)
+			k = 1
+		}
+	}
+	return out
+}
+
+// How the function returns when it leaves: with zeros, in the form of its other returns.
+fn ww_leave(f IrFunc) IrInst {
+	r := IrInst{op: IR_RET, d: -1}
+	for b in f.blocks {
+		i := op_last(b)
+		if i.op != IR_RET { continue }
+		r.x = max(r.x, i.x)
+		r.y = max(r.y, i.y)
+	}
+	return r
+}
+
+fn ww_function(w WwProg, f IrFunc) {
+	leave := ww_leave(f)
+	// Block 0 becomes the one that asks how the function is entered.
+	entry := ww_put(f, f.blocks[0].insts, f.blocks[0].depth, f.blocks[0].cold)
+	for b in f.blocks { wc_retarget(op_last(b), 0, entry) }
+	f.blocks[0] = IrBlock{insts: [ww_jump(entry)]}
+	calls := ww_split(w, f)
+	live := ra_liveness(f).into
+	nv := f.nv
+	st := f.nv
+	p := f.nv + 1
+	f.nv += 2
+	back := make([]int, 0)
+	for n, b in calls {
+		blk := f.blocks[b]
+		call := blk.insts[0]
+		saved := make([]int, 0)
+		for v in 0..nv {
+			if (live.data[b * live.words + v / 64] >> (v & 63)) & 1 == 1 { append(saved, v) }
+		}
+		// The rest of the block, after the results are where they belong: a register that the
+		// call reads and writes must still have its old value when it is saved.
+		rest := make([]IrInst, 0)
+		if call.d >= 0 {
+			append(rest, IrInst{op: IR_MOV, d: call.d, a: ir_reg(f.nv)})
+			call.d = f.nv
+			f.nv += 1
+		}
+		if call.y >= 0 {
+			append(rest, IrInst{op: IR_MOV, d: call.y, a: ir_reg(f.nv)})
+			call.y = f.nv
+			f.nv += 1
+		}
+		for i in blk.insts[1..] { append(rest, i) }
+		next := ww_put(f, rest, blk.depth, blk.cold)
+		save := [IrInst{op: IR_CALL, d: p, x: w.push, y: -1, args: [8 * (len(saved) + 1)]}, IrInst{op: IR_STORE, sub: IS_Q8, d: -1, a: ir_reg(p), c: n}]
+		load := make([]IrInst, 0)
+		for k, v in saved {
+			append(save, IrInst{op: IR_STORE, sub: IS_Q8, d: -1, a: ir_reg(p), c: ir_reg(v), y: 8 * (k + 1)})
+			append(load, IrInst{op: IR_LOAD, sub: IS_Q8, d: v, a: ir_reg(p), y: 8 * (k + 1)})
+		}
+		append(save, op_copy_inst(leave, 0))
+		append(load, ww_jump(b))
+		out := ww_put(f, save, 0, true)
+		append(back, ww_put(f, load, 0, true))
+		blk.insts = [call, IrInst{op: IR_LOADG, d: st, x: w.state}, IrInst{op: IR_BR, sub: CC_EQ, d: -1, a: ir_reg(st), b: 1, x: out, y: next}]
+	}
+	// Which call it was: halves of the numbers, not one after the other.
+	n := f.nv
+	f.nv += 1
+	first := ww_pick(f, back, 0, len(back), n)
+	take := ww_put(f, [IrInst{op: IR_CALL, d: p, x: w.pop, y: -1}, IrInst{op: IR_LOAD, sub: IS_Q8, d: n, a: ir_reg(p)}, ww_jump(first)], 0, true)
+	f.blocks[0].insts = [IrInst{op: IR_LOADG, d: st, x: w.state}, IrInst{op: IR_BR, sub: CC_EQ, d: -1, a: ir_reg(st), b: 2, x: take, y: entry}]
+}
+
+// The block that jumps to back[n], for n from lo up to hi.
+fn ww_pick(f IrFunc, back []int, lo int, hi int, n int) int {
+	if hi - lo == 1 { return back[lo] }
+	mid := (lo + hi) / 2
+	a := ww_pick(f, back, lo, mid, n)
+	b := ww_pick(f, back, mid, hi, n)
+	return ww_put(f, [IrInst{op: IR_BR, sub: CC_LT, d: -1, a: ir_reg(n), b: mid, x: a, y: b}], 0, true)
+}
+
+fn ww_global(p BkProg, name str) int {
+	for k, n in p.cx.prog.global_names {
+		if n == name { return k }
+	}
+	return -1
+}
+
+// Gives the functions of an optimized program that may wait the code to leave and come back.
+fn ww_transform(p BkProg) {
+	index := p.cx.index
+	block := index["__thr_block"]
+	w := WwProg{p: p, waits: make([]bool, len(p.funcs)), values: false, state: ww_global(p, "__thr_state"), push: index["__thr_push"], pop: index["__thr_pop"]}
+	ww_find(w, block)
+	for i, of in p.funcs {
+		if !p.keep[i] || !w.waits[i] || i == block { continue }
+		if f := of { ww_function(w, f) }
+	}
+}

@@ -98,7 +98,7 @@ def suites():
 
 
 def programs():
-    return [EDGES] + [f for f in wasm.programs() if not re.search(r"files|input|bench.(numbers|trees|words|pipeline)", f)]
+    return [EDGES] + [f for f in wasm.programs() if not re.search(r"files|input|threads|bench.(numbers|trees|words|pipeline)", f)]
 
 
 def check_all(files, quiet=False):

@@ -270,9 +270,10 @@ Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user
 | `compiler/wasm.lych` | which functions are kept, the type of each register and function, the sections of the module |
 | `compiler/wasm_cfg.lych` | jumps to blocks and loops |
 | `compiler/wasm_loops.lych` | long loops as functions |
+| `compiler/wasm_waits.lych` | functions that may wait save themselves and return to JavaScript |
 | `compiler/wasm_func.lych`, `wasm_inst.lych`, `wasm_emit.lych` | the code of one function: its blocks, instructions with effects, values |
 | `compiler/wasm_code.lych` | what they share: shapes of functions, encoding of numbers, static data |
-| `std/os_wasm.lych`, `std/os_wasm_files.lych`, `std/os_wasm.js` | the system layer over WASI, and the loader |
+| `std/os_wasm.lych`, `std/os_wasm_files.lych`, `std/os_wasm_threads.lych`, `std/os_wasm.js`, `std/os_wasm_threads.js` | the system layer over WASI, and the loader |
 
 **Jumps.** WebAssembly has no jump, only branches out of a `block` or to the start of a `loop`. The method is Ramsey's ("Beyond Relooper", ICFP 2022): walk the dominator tree; a block with one way in stands where the jump to it is, one with several ways in comes after a `block` that the jumps leave, and the target of a backward jump starts a `loop`. It was chosen over the older Relooper because it needs one pass, copies nothing and gives every reducible graph back without a variable that says where to go; Lychee source only makes reducible graphs. A block that leaves a loop is placed after the loop instead of inside, so that loops in a row do not nest. In a graph from elsewhere, each loop with several entries gets one block in front that tests a new register, and only the jumps into that loop go through it.
 

@@ -60,3 +60,24 @@ fn __chip_str_hash(k int) int {
 	h = (h * 0x85EBCA6B) & 0xFFFFFFFF
 	return h ^ (h >> 16)
 }
+
+// Words of a packed message, which start anywhere after a text.
+fn __chip_pk8(v int) {
+	__pkroom(8)
+	p := __pkb + __pkn
+	if p & 3 == 0 {
+		__st(p, v)
+	} else {
+		for k in 0..8 { __stb(p + k, (v >> (k * 8)) & 255) }
+	}
+	__pkn = __pkn + 8
+}
+
+fn __chip_un8() int {
+	p := __upc
+	__upc = p + 8
+	if p & 3 == 0 { return __ld(p) }
+	v := 0
+	for k in 0..8 { v = v | (__ldb(p + k) << (k * 8)) }
+	return v
+}

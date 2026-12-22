@@ -4,6 +4,9 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- Programs with threads run as WebAssembly: every thread is an instance of its own in a Web Worker, with nothing shared, so a page needs no special headers. Programs without `spawn` are byte for byte what they were. The playground compiles them too and has no interpreter any more: a count of primes on many threads takes under a second instead of 83.
+- The interpreter behind `LYCHEE_INTERP=1` and `LYCHEE_INTERP=check` is written in Lychee, with the verdicts of the one in Rust and in less time (288 s instead of 397 for all suites under the check).
+- The compiler is built from the last release of itself by `tools/build.py`; CI, releases and the website no longer need Rust.
 - Inner loops that count up and index lists, grids or tables look once before they start whether any check can fail, and run without checks when none can; otherwise the loop runs as written, with the same stop and message. A mean of four grid neighbors takes a third of the time, a matrix product by hand half ([docs/bench/loops.lych](docs/bench/loops.lych)). Smallest, largest and counts with a condition no longer jump.
 - Map literals: `{"a": 1}`, and `map[str]int{}` as in Go. `error_of(f(x))` gives the message of a failed call, for tests. `for k, v in f()` works on the result of a call, and `[]` goes where an optional list is expected.
 - Whole sessions that change a program of 1,240 lines were measured: they cost 1.4 to 1.6 times those in Python with Claude Haiku and about 1.13 times with Sonnet, with no difference in defects or regressions ([docs/trials](docs/trials/README.md)).
