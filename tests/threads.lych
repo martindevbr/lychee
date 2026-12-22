@@ -375,3 +375,25 @@ test "a channel with room for a few" {
 	assert recv(c)? == 2 && recv(c)? == 3
 	wait(t)
 }
+
+struct Three {
+	a int
+	b int
+	c int
+}
+
+fn short_nap() {
+	sleep(100)
+}
+
+test "many threads at once, and what lies next to their list" {
+	ids := make([]int, 40)
+	// The last word of the block before the list of threads is a large number.
+	s := Three{c: 9000000000}
+	ids[0] = spawn(short_nap)
+	more := make([][]int, 0)
+	for i in 0..8 { append(more, make([]int, 9)) }
+	for i in 1..40 { ids[i] = spawn(short_nap) }
+	for t in ids { wait(t) }
+	assert more == make([][]int, 8, more[0]) && len(more[0]) == 9 && s.c == 9000000000
+}
