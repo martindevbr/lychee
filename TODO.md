@@ -138,8 +138,8 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 - 18.1 Fast float arithmetic in the compiler (P2, M)
 - 18.2 Larger matrices (P3, S)
-- 18.3 Stiff equations and linear programming (P3, M)
-- 18.4 Automatic differentiation (P3, M)
+- 18.3 Equations: what is left (P3, S)
+- 18.4 Exact derivatives (P3, M)
 - 18.8 Parallel loops (P3, M)
 
 ### [19. Security](docs/todo/19-security.md)

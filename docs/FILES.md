@@ -11,7 +11,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | borrow | 430 | Which references need no count of their own |
 | check | 440 | Name resolution and type checking |
 | check_assign | 200 | Checks assignments and the forms that change a value in place |
-| check_call | 570 | Checks calls: the builtins, methods of other languages, and plain functions |
+| check_call | 580 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check_cases | 740 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_expr | 560 | Checks expressions: names, literals, indexing, error handling |
 | check_generic | 570 | Checks function literals and calls of generic functions, variants and structs |
@@ -118,7 +118,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_tests | 420 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 60 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
-| std_files | 200 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
+| std_files | 210 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 150 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 540 | The typed, lowered program that check.lych produces for the code generator |
@@ -228,7 +228,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | linalg_deflate | 210 | Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR steps have isolated them (aggressive early deflation, Braman, ... |
 | linalg_divide | 220 | Part of std/linalg: eigenvalues and vectors of a large symmetric tridiagonal matrix by divide and conquer (Cuppen; Gu and Eisenstat 1995; dstedc of LAPACK) |
 | linalg_eig | 320 | Part of std/linalg: eigenvalues and eigenvectors of any square matrix |
-| linalg_eigen | 190 | Part of std/linalg: eigenvalues of symmetric matrices |
+| linalg_eigen | 170 | Part of std/linalg: eigenvalues of symmetric matrices |
 | linalg_expm | 40 | Part of std/linalg: the exponential of a matrix |
 | linalg_house | 110 | Part of std/linalg: reflections of Householder, one at a time and many at once |
 | linalg_loops | 450 | Part of std/linalg: the loops everything else is made of, on addresses |
@@ -280,10 +280,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_floats | 490 | Core library: floats to text and back, exactly |
 | prelude_format | 200 | Core library: rounding, fmt, repeat and padding |
 | prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
-| prelude_lists | 340 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
-| prelude_maps | 280 | Core library: maps, an insertion-ordered hash table |
+| prelude_lists | 360 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
+| prelude_maps | 340 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 200 | Core library: text form and equality of any value, guided by type descriptors |
-| prelude_sort | 410 | Core library: map, filter, fold and sorting |
+| prelude_sort | 530 | Core library: map, filter, fold and sorting |
 | prelude_system | 340 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 480 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 490 | Core library: threads, spawn, wait and channels |
@@ -292,9 +292,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | regex | 350 | Regular expressions without backtracking blowup |
 | regex_parse | 290 | Part of std/regex: the pattern to a tree |
 | regex_run | 430 | Part of std/regex: runs a compiled pattern over a text |
-| solve | 420 | Equations, integrals, differential equations and minima |
+| solve | 430 | Equations, integrals, differential equations, minima, splines, curve fitting |
 | solve_calculus | 210 | Part of std/solve: integrals and differential equations |
+| solve_fit | 310 | Part of std/solve: fitting a formula to data, minima with bounds, integrals over areas |
+| solve_linprog | 350 | Part of std/solve: linear programming |
 | solve_minima | 180 | Part of std/solve: minima of functions |
+| solve_spline | 170 | Part of std/solve: curves through points |
+| solve_stiff | 340 | Part of std/solve: stiff differential equations, and stopping at an event |
 | sparse | 140 | Sparse matrices: those with so many zeros that only the other numbers are kept |
 | sparse_direct | 260 | Part of std/sparse: linear systems by elimination, in an order that keeps most zeros |
 | sparse_solve | 230 | Part of std/sparse: linear systems by steps that come closer to the solution, each of which costs little more than a product with the matrix |
