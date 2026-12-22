@@ -178,13 +178,15 @@ fn expand(s Sys, p Project, home str, tree str) ![]Task {
 			if r.code != 0 { fail "the list of ${st.name}: ${trim(r.out)}" }
 			files = filter(map(lines(r.out), x => slashes(trim(x))), x => x != "")
 		}
+		// A step without a task is a mistake in the project file, or a file that has moved.
+		if len(files) == 0 { fail "step ${st.name}: no file matches, or its list is empty" }
 		if contains(st.cmd, "{files}") {
-			if len(files) == 0 { fail "${st.name}: no file matches" }
 			cmd := make([]str, 0)
 			for x in _fill_all(st.cmd, words) { if x == "{files}" { for f in files { append(cmd, f) } } else { append(cmd, x) } }
 			append(out, _task(st, words, cmd))
 			continue
 		}
+		had := len(out)
 		for f in files {
 			name := base(f)
 			if dot := last_dot(name) { name = name[..dot] }
@@ -196,6 +198,7 @@ fn expand(s Sys, p Project, home str, tree str) ![]Task {
 			taken[t.name] = true
 			append(out, t)
 		}
+		if len(out) == had { fail "step ${st.name}: `but` leaves nothing" }
 	}
 	for t in out {
 		for e in (p.env or []) { append(t.env, e) }

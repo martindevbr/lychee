@@ -93,6 +93,7 @@ struct Side {
 	past map[str]Past
 	fresh map[str]Past
 	beat int
+	untold str
 	files ?Files
 	common str
 	reach map[str]Reach
@@ -107,7 +108,16 @@ struct Side {
 }
 
 fn tell(d Side, r Result) {
-	append_file("${d.dir}/out-${d.s.name}.txt", json_encode(r) + "\n") catch e { }
+	d.untold += json_encode(r) + "\n"
+	push_told(d, 100)
+}
+
+// Results stay here until they are written: one that is lost would be a task without a result.
+fn push_told(d Side, ms int) bool {
+	if d.untold == "" { return true }
+	if !put_file("${d.dir}/out-${d.s.name}.txt", d.untold, true, ms) { return false }
+	d.untold = ""
+	return true
 }
 
 fn beat(d Side) {
@@ -132,10 +142,10 @@ fn save_past(d Side) {
 		held := read_json(passed_path(d), make(map[str]int))
 		for k, v in d.news { held[k] = v }
 		for k in keys(held) { if held[k] < unix_time() - 14 * DAY { delete(held, k) } }
-		write_file(passed_path(d), json_encode(held)) catch e { }
+		put_file(passed_path(d), json_encode(held), false, 3000)
 		all := read_json(past_path(d), make(map[str]Past))
 		for k, v in d.fresh { all[k] = v }
-		write_file(past_path(d), json_encode(all)) catch e { }
+		put_file(past_path(d), json_encode(all), false, 3000)
 	})
 	d.fresh = make(map[str]Past)
 	d.news = make(map[str]int)

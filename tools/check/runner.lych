@@ -146,6 +146,7 @@ fn run_tasks(d Side, tasks []Task) bool {
 			return false
 		}
 		beat(d)
+		push_told(d, 0)
 		if len(d.fresh) > 30 { save_past(d) }
 	}
 	return true
@@ -225,7 +226,8 @@ fn _reached(d Side, tasks []Task) ![]Task {
 		}
 		append(out, t)
 	}
-	append_file("${d.dir}/out-${d.s.name}.txt", str(told))?
+	d.untold += str(told)
+	push_told(d, 100)
 	return out
 }
 
@@ -246,12 +248,13 @@ fn _work(d Side) ! {
 	mine := filter(all, t => chosen(t.name, d.run.what))
 	// After a runner that died, the rest.
 	done := make([]str, 0)
-	for l in lines(read_file("${d.dir}/out-${d.s.name}.txt") or "") {
+	for l in lines(get_file("${d.dir}/out-${d.s.name}.txt")) {
 		r := json_decode[Result](l) catch e { continue }
 		if contains(["ok", "same", "unreached", "failed", "killed"], r.state) { append(done, r.task) }
 	}
 	work := sum(map(mine, t => (d.past[t.name] or Past{}).ms)) / 1000
-	write_file("${d.dir}/plan-${d.s.name}.json", json_encode(Plan{tasks: map(mine, t => t.name), left_out: map(filter(all, t => !chosen(t.name, d.run.what)), t => t.name), work: work}))?
+	plan := json_encode(Plan{tasks: map(mine, t => t.name), left_out: map(filter(all, t => !chosen(t.name, d.run.what)), t => t.name), work: work})
+	if !put_file("${d.dir}/plan-${d.s.name}.json", plan, false, 10000) { fail "cannot write the plan" }
 	if !run_tasks(d, _reached(d, filter(mine, t => !contains(done, t.name)))?) { fail "cancelled" }
 }
 
@@ -306,7 +309,7 @@ fn run_side(s Sys, home str, id str) ! {
 		if time_ms() - d.beat > 2000 { beat(d) }
 	}
 	if theirs && !side_ended(d, "linux") {
-		append_file("${dir}/out-linux.txt", json_encode(Result{state: "end", note: "not started"}) + "\n") catch e { }
+		put_file("${dir}/out-linux.txt", json_encode(Result{state: "end", note: "not started"}) + "\n", true, 60000)
 	}
 	save_past(d)
 	for x in ["tree", "own"] { wipe("${local}/${x}") }
@@ -315,5 +318,6 @@ fn run_side(s Sys, home str, id str) ! {
 	if bad != "" && bad != "cancelled" { tell(d, Result{task: "(run)", state: "failed", note: bad}) }
 	if bad == "cancelled" && !cancelled(d) { tell(d, Result{task: "(run)", state: "killed", note: "somebody or the system stopped the runner"}) }
 	if bad == "cancelled" || cancelled(d) { tell(d, Result{state: "end", note: "cancelled"}) } else { tell(d, Result{state: "end"}) }
+	push_told(d, 60000)
 	delete_file(entry_path(home, entry)) catch e { }
 }

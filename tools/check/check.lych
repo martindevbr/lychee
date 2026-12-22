@@ -191,7 +191,7 @@ fn check_main(s Sys) {
 		for t in tasks { if chosen(t.name, names) { println(t.name) } }
 	} else if command == "_run" {
 		run_side(s, home, names[0]) catch e {
-			append_file("${home}/runs/${names[0]}/out-${s.name}.txt", json_encode(Result{task: "(run)", state: "failed", note: e}) + "\n" + json_encode(Result{state: "end"}) + "\n") catch x { }
+			put_file("${home}/runs/${names[0]}/out-${s.name}.txt", json_encode(Result{task: "(run)", state: "failed", note: e}) + "\n" + json_encode(Result{state: "end"}) + "\n", true, 60000)
 		}
 	} else {
 		_die(USAGE)

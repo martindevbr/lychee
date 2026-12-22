@@ -45,7 +45,7 @@ fn mind_other(d Side) {
 	}
 	d.since = time_ms()
 	if d.tried > 1 || cancelled(d) {
-		append_file("${d.dir}/out-linux.txt", "\n" + json_encode(Result{task: "(run)", state: "killed", note: "the side in WSL ended: ${why}"}) + "\n" + json_encode(Result{state: "end"}) + "\n") catch e { }
+		put_file("${d.dir}/out-linux.txt", "\n" + json_encode(Result{task: "(run)", state: "killed", note: "the side in WSL ended: ${why}"}) + "\n" + json_encode(Result{state: "end"}) + "\n", true, 60000)
 		d.other_over = true
 		return
 	}

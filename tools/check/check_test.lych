@@ -174,3 +174,75 @@ test "the sum of a task has all that decides its result" {
 	delete_dir(parent(d))?
 	delete_dir(parent(parent(d)))?
 }
+
+test "only a result for every task of the plan is a success" {
+	plan := Plan{tasks: ["a", "b", "c"]}
+	line := (task str, state str) => json_encode(Result{task: task, state: state}) + "\n"
+	three := line("a", "ok") + line("b", "unreached") + line("c", "same")
+	assert exit_code([judge("x", plan, three + line("", "end"))]) == 0
+	assert exit_code([judge("x", plan, three)]) == 3
+	// Run 51: two results were lost, and the runner said that it was done.
+	st := judge("x", plan, line("a", "ok") + line("", "end"))
+	assert st.lost == ["b", "c"] && exit_code([st]) == 1
+	assert exit_code([judge("x", plan, line("a", "ok") + "{\"task\":\"b\",\"sta\n" + line("c", "ok") + line("", "end"))]) == 1
+	// A result of a task that nobody planned does not stand in for another.
+	assert exit_code([judge("x", plan, line("a", "ok") + line("a", "ok") + line("d", "ok") + line("", "end"))]) == 1
+	assert exit_code([judge("x", plan, three + line("d", "failed") + line("", "end"))]) == 1
+	assert exit_code([judge("x", none, line("", "end"))]) == 1
+	assert exit_code([judge("x", Plan{}, line("", "end"))]) == 1
+	// Two sides, one of which has nothing of that name.
+	assert exit_code([judge("x", plan, three + line("", "end")), judge("y", Plan{}, line("", "end"))]) == 0
+}
+
+struct Reading {
+	path str
+	stop chan int
+}
+
+// Has the file open again and again, as everybody does who waits for a run.
+fn read_on(r Reading) {
+	while select(r.stop, 0) < 0 { read_file(r.path) catch e { } }
+}
+
+test "no line is lost while others read the file" {
+	d := "check-test-${random(1000000)}"
+	make_dirs(d)
+	path := "${d}/out.txt"
+	write_file(path, "")?
+	r := Reading{path: path, stop: make(chan int)}
+	readers := map([1, 2, 3], k => spawn(read_on, r))
+	plain := 0
+	for k in 0..300 {
+		append_file(path, "") catch e { plain += 1 }
+		assert put_file(path, "${k}\n", true, 20000)
+	}
+	close(r.stop)
+	for t in readers { wait(t) }
+	assert len(lines(read_file(path)?)) == 300
+	// What this is about: on Windows plain writing fails now and then here.
+	println("of 300 plain writes ${plain} failed")
+	delete_file(path)?
+	delete_dir(d)?
+}
+
+test "a step that finds no file is an error" {
+	d := "check-test-${random(1000000)}/runs/1"
+	make_dirs("${d}/tests")
+	write_file("${d}/tests/a.txt", "")?
+	s := Sys{name: "none", spawn: (a, b, c, e, f) => no_proc(), detach: nothing, poll: q => 0, usage: q => [], stop: q => { }, born: q => 0, pid: () => 0, memory: () => [0, 0], ooms: () => 0, written: q => 0}
+	assert len(expand(s, with_step(Step{name: "{name}", each: ["tests/*.txt"], cmd: ["x"]}), "", d)?) == 1
+	assert error_of(expand(s, with_step(Step{name: "n", each: ["tests/*.lych"], cmd: ["x"]}), "", d)) != none
+	assert error_of(expand(s, with_step(Step{name: "n", each: ["tests/*.lych"], cmd: ["x", "{files}"]}), "", d)) != none
+	assert error_of(expand(s, with_step(Step{name: "{name}", each: ["tests/*.txt"], but: ["a"], cmd: ["x"]}), "", d)) != none
+	wipe(d)
+	delete_dir(parent(d))?
+	delete_dir(parent(parent(d)))?
+}
+
+fn no_proc() !Proc { fail "none" }
+
+fn nothing(cmd []str) ! { }
+
+fn with_step(step Step) Project {
+	return Project{name: "p", words: make(map[str]map[str]str), steps: [step]}
+}

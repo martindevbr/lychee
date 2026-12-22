@@ -146,7 +146,7 @@ fn end_task(d Side, l Live, code int, why str) bool {
 	if again { r.state = "again" } else if killed { r.state = "killed" } else if said != "" { r.state = "failed" }
 	if said != "" {
 		make_dirs("${d.dir}/logs")
-		write_file("${d.dir}/${log_name(d.s.name, name)}", text) catch e { }
+		put_file("${d.dir}/${log_name(d.s.name, name)}", text, false, 1000)
 	}
 	if r.state == "ok" {
 		for key in [(d.reach[name] or Reach{}).key, l.made] { if key != "" { d.news[key] = unix_time() } }
