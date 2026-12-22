@@ -12,9 +12,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check | 440 | Name resolution and type checking, a port of src/check.rs |
 | check_assign | 200 | Checks assignments and the forms that change a value in place |
 | check_call | 520 | Checks calls: the builtins, methods of other languages, and plain functions |
-| check_cases | 700 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
+| check_cases | 720 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_expr | 440 | Checks expressions: names, literals, indexing, error handling |
-| check_generic | 490 | Checks function literals and calls of generic functions, variants and structs |
+| check_generic | 550 | Checks function literals and calls of generic functions, variants and structs |
 | check_json | 460 | Calls with type arguments written, and the JSON and database conversions made for each type |
 | check_match | 210 | Checks `match` and `assert`, with the text that a failed assert shows |
 | check_names | 330 | Which definition a name means in a file, private names, and `did you mean` |
@@ -24,9 +24,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_state | 330 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check_stmt | 400 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check_tests | 270 | Tests of the type checker written in Lychee |
-| check_tree | 310 | The parser's tree to the untyped tree that the checker reads, in the shape of the Rust parser's |
+| check_tree | 320 | The parser's tree to the untyped tree that the checker reads, in the shape of the Rust parser's |
 | check_types | 510 | Types as written to types of the table, and generic types: substitution, instances, unification |
-| check_values | 380 | Typed nodes, and conversions between types |
+| check_values | 400 | Typed nodes, and conversions between types |
 | crypto_code | 340 | Written by src/stubs/gen.py; do not edit |
 | elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker: a port of src/elf.rs |
 | fixes | 260 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
@@ -69,8 +69,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt_tests | 230 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_values | 390 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
 | parser | 460 | Tokens to syntax tree, following src/parser.rs: the same language, the same error messages and fix hints |
-| parser_expr | 450 | Parser of expressions and calls |
-| parser_literal | 140 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
+| parser_expr | 460 | Parser of expressions and calls |
+| parser_literal | 180 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
 | parser_stmt | 290 | Parser of statements and blocks |
 | parser_tokens | 280 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
@@ -78,7 +78,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | pkg | 590 | Packages: libraries kept in git repositories |
 | pkg_tests | 150 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
-| printer | 540 | Syntax tree back to canonical Lychee source |
+| printer | 560 | Syntax tree back to canonical Lychee source |
 | regalloc | 490 | Register allocation by linear scan over live intervals, a port of src/regalloc.rs |
 | rv | 340 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | rv_alloc | 210 | Machine registers of RISC-V for the values of a function, by linear scan as in regalloc.lych |
