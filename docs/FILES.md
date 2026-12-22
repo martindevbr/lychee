@@ -119,7 +119,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | rv_stubs | 320 | Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych |
 | rv_tests | 420 | Tests of the RISC-V back end for chips, and of its simulator |
 | rv_trace | 50 | The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes |
-| size_map | 60 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
+| size_map | 70 | What the bytes of an executable are: the functions with their size and who calls them first, and the tables |
 | stage1 | 40 | The first stage of a build from a released compiler (tools/build.py): only `build`, for Windows and Linux |
 | std_files | 180 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |

@@ -240,6 +240,10 @@ fn lyc_form(what str, path str, mode int) bool {
 		if what == "ir" {
 			print(lw_text(cx, funcs))
 		} else {
+			if what == "map" && mode & LD_CHIP != 0 {
+				print(mp_image(lyc_chip_image(cx, funcs, [], "")))
+				return true
+			}
 			if mode & LD_CHIP != 0 {
 				p := rv_prepare(cx, funcs)
 				if what == "opt" { print(bk_text(p, make([]?RaAlloc, len(funcs)), [])) } else if lyc_xtensa(cx) {
@@ -251,7 +255,7 @@ fn lyc_form(what str, path str, mode int) bool {
 			}
 			if mode & LD_WASM != 0 {
 				if what != "opt" {
-					lyc_error("a program for WebAssembly has no homes and no machine code; use `ir` or `opt`")
+					lyc_error("a program for WebAssembly has no homes, no machine code and no map; use `ir` or `opt`")
 					return false
 				}
 				print(bk_text(wm_prepare(cx, funcs), make([]?RaAlloc, len(funcs)), []))
