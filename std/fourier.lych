@@ -1,0 +1,269 @@
+// The Fourier transform, convolution and spectra. import "std/fourier"
+//
+//	s := rfft(xs)                  the waves in xs: s.re[k] and s.im[k] for k from 0 to n / 2
+//	magnitude(s)  rfftfreq(n, d)   how strong each is, and its frequency for samples d apart
+//	irfft(s, len(xs))              back to the numbers
+//	fft(Spectrum{re: a, im: b})    the same for complex numbers; ifft
+//	convolve(a, b)  correlate(a, b)
+//	welch(xs, fs, 256)?            the power at each frequency: .freqs .power
+//	hann(n) hamming(n) blackman(n) windows; firwin, lfilter
+//
+// The names and the definitions are those of numpy.fft, NumPy and scipy.signal. Every length
+// is fast, primes too.
+
+import "std/math"
+import "std/fourier_run"
+import "std/fourier_signal"
+import "std/linalg_loops"
+
+// Complex numbers: number k is re[k] + i im[k].
+struct Spectrum {
+	re []float
+	im []float
+}
+
+fn __fo_stop(msg str) {
+	__trap(msg, "std/fourier")
+}
+
+// The pairs of a and b, with zeros up to n.
+fn __fo_join(a []float, b []float, n int) []float {
+	out := make([]float, 2 * n)
+	p := __fo_p(out)
+	x := __fo_p(a)
+	y := __fo_p(b)
+	for i in 0..min(n, len(a)) {
+		__st(p + 16 * i, __ld(x + 8 * i))
+		__st(p + 16 * i + 8, __ld(y + 8 * i))
+	}
+	return out
+}
+
+fn __fo_check(z Spectrum, who str) {
+	if len(z.re) != len(z.im) { __fo_stop("${who}: re has ${len(z.re)} numbers and im ${len(z.im)}; they need the same length") }
+}
+
+// The transform: out[k] is the sum of z[j] exp(-2 pi i j k / n).
+fn fft(z Spectrum) Spectrum {
+	__fo_check(z, "fft")
+	n := len(z.re)
+	if n == 0 { return Spectrum{} }
+	xs := __fo_join(z.re, z.im, n)
+	__fo_run(__fo_plan(n), xs)
+	return __fo_split(xs, n, 1.0)
+}
+
+fn __fo_split(xs []float, n int, scale float) Spectrum {
+	re := make([]float, n)
+	im := make([]float, n)
+	x := __fo_p(xs)
+	p := __fo_p(re)
+	q := __fo_p(im)
+	for i in 0..n {
+		__fo_set(p + 8 * i, __fo_at(x + 16 * i) * scale)
+		__fo_set(q + 8 * i, __fo_at(x + 16 * i + 8) * scale)
+	}
+	return Spectrum{re: re, im: im}
+}
+
+// The way back: ifft(fft(z)) is z.
+fn ifft(z Spectrum) Spectrum {
+	__fo_check(z, "ifft")
+	n := len(z.re)
+	if n == 0 { return Spectrum{} }
+	// With the two parts exchanged before and after, the transform goes the other way.
+	xs := __fo_join(z.im, z.re, n)
+	__fo_run(__fo_plan(n), xs)
+	s := __fo_split(xs, n, 1.0 / float(n))
+	return Spectrum{re: s.im, im: s.re}
+}
+
+// The transform of real numbers. The second half of it would mirror the first one, so only
+// the numbers from 0 to n / 2 are given.
+fn rfft(xs []float) Spectrum {
+	n := len(xs)
+	if n == 0 { return Spectrum{} }
+	h := n / 2
+	if n % 2 == 1 {
+		all := __fo_join(xs, make([]float, n), n)
+		__fo_run(__fo_plan(n), all)
+		return __fo_split(all, h + 1, 1.0)
+	}
+	pairs := xs[..]
+	return __fo_real(__fo_plan(h), __fo_roots(n), pairs)
+}
+
+// The transform of 2 h real numbers, taken as h complex ones, which it overwrites.
+fn __fo_real(plan __FoPlan, roots __FoRoots, pairs []float) Spectrum {
+	h := plan.n
+	__fo_run(plan, pairs)
+	re := make([]float, h + 1)
+	im := make([]float, h + 1)
+	x := __fo_p(pairs)
+	p := __fo_p(re)
+	q := __fo_p(im)
+	far := __fo_p(roots.far)
+	close := __fo_p(roots.close)
+	root := [0.0, 0.0]
+	w := __fo_p(root)
+	__fo_set(p, __fo_at(x) + __fo_at(x + 8))
+	__fo_set(p + 8 * h, __fo_at(x) - __fo_at(x + 8))
+	k := 1
+	while 2 * k <= h {
+		a := x + 16 * k
+		b := x + 16 * (h - k)
+		// The transforms of the even and of the odd numbers.
+		er := 0.5 * (__fo_at(a) + __fo_at(b))
+		ei := 0.5 * (__fo_at(a + 8) - __fo_at(b + 8))
+		odd := 0.5 * (__fo_at(a + 8) + __fo_at(b + 8))
+		oi := 0.5 * (__fo_at(b) - __fo_at(a))
+		__fo_take(far, close, roots.bits, k, w)
+		c := __fo_at(w)
+		s := __fo_at(w + 8)
+		tr := odd * c - oi * s
+		ti := odd * s + oi * c
+		__fo_set(p + 8 * k, er + tr)
+		__fo_set(q + 8 * k, ei + ti)
+		__fo_set(p + 8 * (h - k), er - tr)
+		__fo_set(q + 8 * (h - k), ti - ei)
+		k += 1
+	}
+	return Spectrum{re: re, im: im}
+}
+
+// The n real numbers whose rfft is s, which has n / 2 + 1 numbers.
+fn irfft(s Spectrum, n int) []float {
+	__fo_check(s, "irfft")
+	if n < 0 || (n > 0 && len(s.re) != n / 2 + 1) { __fo_stop("irfft: the transform has ${len(s.re)} numbers; for n = ${n} it needs n / 2 + 1") }
+	if n == 0 { return [] }
+	if n % 2 == 0 { return __fo_real_back(__fo_plan(n / 2), __fo_roots(n), s) }
+	all := make([]float, 2 * n)
+	for k in 0..n / 2 + 1 {
+		// Real and imaginary part exchanged, as in ifft.
+		all[2 * k] = s.im[k]
+		all[2 * k + 1] = s.re[k]
+		if k > 0 {
+			all[2 * (n - k)] = -s.im[k]
+			all[2 * (n - k) + 1] = s.re[k]
+		} else {
+			all[0] = 0.0
+		}
+	}
+	__fo_run(__fo_plan(n), all)
+	out := make([]float, n)
+	for i in 0..n { out[i] = all[2 * i + 1] / float(n) }
+	return out
+}
+
+fn __fo_real_back(plan __FoPlan, roots __FoRoots, s Spectrum) []float {
+	h := plan.n
+	out := make([]float, 2 * h)
+	x := __fo_p(out)
+	p := __fo_p(s.re)
+	q := __fo_p(s.im)
+	far := __fo_p(roots.far)
+	close := __fo_p(roots.close)
+	root := [0.0, 0.0]
+	w := __fo_p(root)
+	scale := 0.5 / float(h)
+	// The imaginary part first, for the way back.
+	__fo_set(x, (__fo_at(p) - __fo_at(p + 8 * h)) * scale)
+	__fo_set(x + 8, (__fo_at(p) + __fo_at(p + 8 * h)) * scale)
+	k := 1
+	while 2 * k <= h {
+		ar := __fo_at(p + 8 * k)
+		ai := __fo_at(q + 8 * k)
+		br := __fo_at(p + 8 * (h - k))
+		bi := __fo_at(q + 8 * (h - k))
+		er := ar + br
+		ei := ai - bi
+		dr := ar - br
+		di := ai + bi
+		__fo_take(far, close, roots.bits, k, w)
+		c := __fo_at(w)
+		s := -__fo_at(w + 8)
+		odd := dr * c - di * s
+		oi := dr * s + di * c
+		// Number k of the complex transform is e + i o, and number h - k its mirror.
+		a := x + 16 * k
+		b := x + 16 * (h - k)
+		__fo_set(a, (ei + odd) * scale)
+		__fo_set(a + 8, (er - oi) * scale)
+		__fo_set(b, (odd - ei) * scale)
+		__fo_set(b + 8, (er + oi) * scale)
+		k += 1
+	}
+	__fo_run(plan, out)
+	for i in 0..h {
+		t := __ld(x + 16 * i)
+		__st(x + 16 * i, __ld(x + 16 * i + 8))
+		__st(x + 16 * i + 8, t)
+	}
+	return out
+}
+
+// The absolute value of each number: how strong each wave is.
+fn magnitude(s Spectrum) []float {
+	__fo_check(s, "magnitude")
+	out := make([]float, len(s.re))
+	for i, x in s.re { out[i] = hypot(x, s.im[i]) }
+	return out
+}
+
+// The frequency of each number of rfft for n samples that are d apart, such as d = 1 / 44100.
+fn rfftfreq(n int, d float) []float {
+	out := make([]float, max(n, 0) / 2 + 1)
+	for k in 0..len(out) { out[k] = float(k) / (float(n) * d) }
+	return out
+}
+
+// The same for fft: the second half are the frequencies below 0.
+fn fftfreq(n int, d float) []float {
+	out := make([]float, max(n, 0))
+	for k in 0..len(out) {
+		j := k
+		if 2 * k >= n { j = k - n }
+		out[k] = float(j) / (float(n) * d)
+	}
+	return out
+}
+
+// ---- convolution
+
+// The product of two polynomials, or a list smoothed by the weights of the other: number k is
+// the sum of a[j] b[k - j]. It has len(a) + len(b) - 1 numbers.
+fn convolve(a []float, b []float) []float {
+	if len(a) < len(b) { return convolve(b, a) }
+	if len(b) == 0 { return [] }
+	n := len(a) + len(b) - 1
+	if len(b) <= 200 {
+		// Exact for whole numbers.
+		out := make([]float, n)
+		p := __fo_p(out)
+		x := __fo_p(a)
+		for j, w in b { __la_axpy(p + 8 * j, x, len(a), w) }
+		return out
+	}
+	m := __fo_good((n + 1) / 2)
+	plan := __fo_plan(m)
+	roots := __fo_roots(2 * m)
+	x := a[..]
+	y := b[..]
+	for i in len(x)..2 * m { append(x, 0.0) }
+	for i in len(y)..2 * m { append(y, 0.0) }
+	s := __fo_real(plan, roots, x)
+	t := __fo_real(plan, roots, y)
+	for k, r in s.re {
+		s.re[k] = r * t.re[k] - s.im[k] * t.im[k]
+		s.im[k] = r * t.im[k] + s.im[k] * t.re[k]
+	}
+	return __fo_real_back(plan, roots, s)[..n]
+}
+
+// How well b fits onto a at each shift: number k is the sum of a[j + k - (len(b) - 1)] b[j],
+// so the fit without a shift is at len(b) - 1. As numpy.correlate with mode "full".
+fn correlate(a []float, b []float) []float {
+	back := b[..]
+	reverse(back)
+	return convolve(a, back)
+}

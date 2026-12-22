@@ -1,5 +1,5 @@
 #!/bin/sh
-# Installs the latest Lychee release for the current user, on Linux x86-64:
+# Installs the latest Lychee release for the current user, on Linux, x86-64 or ARM64:
 #   curl -fsSL https://raw.githubusercontent.com/martindevbr/lychee/main/install.sh | sh
 # The compiler goes to ~/.local/bin; LYCHEE_INSTALL_DIR chooses another directory.
 # LYCHEE_RELEASE_URL downloads from another address that has the same files.
@@ -8,7 +8,6 @@ set -eu
 base="${LYCHEE_RELEASE_URL:-https://github.com/martindevbr/lychee/releases/latest/download}"
 base="${base%/}"
 dir="${LYCHEE_INSTALL_DIR:-$HOME/.local/bin}"
-asset=lychee-linux-x86_64.tar.gz
 
 fail() {
 	echo "lychee: $1" >&2
@@ -16,8 +15,9 @@ fail() {
 }
 
 case "$(uname -s)-$(uname -m)" in
-	Linux-x86_64 | Linux-amd64) ;;
-	*) fail "there are releases for Linux and Windows on x86-64 only; elsewhere build from source (see the README)" ;;
+	Linux-x86_64 | Linux-amd64) asset=lychee-linux-x86_64.tar.gz ;;
+	Linux-aarch64 | Linux-arm64) asset=lychee-linux-arm64.tar.gz ;;
+	*) fail "there are releases for Linux on x86-64 and ARM64 and for Windows on x86-64 only; elsewhere build from source (see the README)" ;;
 esac
 
 fetch() {

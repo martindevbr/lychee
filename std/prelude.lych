@@ -331,6 +331,7 @@ fn __free_more(p int, t int) {
 		__release(vals)
 		__release(__ld(p + 24))
 	} else {
+		// Left out of a program that makes no object with type id 3 (compiler/back_parts.lych).
 		__chan_drop(__ld(p))
 	}
 	__release(p)
@@ -504,7 +505,10 @@ fn __ovf_note(where str) {
 ")
 }
 
+// Stops the program with a report. Checks in the code give no place (0, on Windows and Linux):
+// it stands in the table for stack traces, with the call that came here.
 fn __trap(msg str, where str) {
+	if __addr(where) == 0 { where = __trap_place(__sp(), __pc()) }
 	// Under a recover point the report goes straight to __gerr, so that no local of this
 	// frame, which __unwind abandons, holds a reference to it.
 	if __grec != 0 {

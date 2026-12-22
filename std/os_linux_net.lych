@@ -346,8 +346,8 @@ fn __os_connect(addr []byte, timeout_ms int) int {
 		pfd := __scratch()
 		// struct pollfd: the descriptor, then POLLOUT in the events half.
 		__st(pfd, s + (4 << 32))
-		k := __syscall(7, pfd, 1, timeout_ms, 0, 0, 0)
-		while k == -4 { k = __syscall(7, pfd, 1, timeout_ms, 0, 0, 0) }
+		k := __poll(pfd, 1, timeout_ms)
+		while k == -4 { k = __poll(pfd, 1, timeout_ms) }
 		if k <= 0 {
 			__os_close(s)
 			if k == 0 { return -2 }
@@ -541,11 +541,16 @@ fn __os_poll_fd(fd int, out bool, ms int) int {
 	want := 8193
 	if out { want = 8197 }
 	__st(e, fd | want << 32)
-	if __syscall(7, e, 1, ms, 0, 0, 0) <= 0 { return 0 }
+	if __poll(e, 1, ms) <= 0 { return 0 }
 	r := __ldb(e + 6) + __ldb(e + 7) * 256
 	f := 0
 	// POLLIN POLLERR POLLHUP POLLNVAL POLLRDHUP
 	if r & 8249 != 0 { f = 1 }
 	if r & 4 != 0 { f = f | 2 }
 	return f
+}
+
+// Waits until one of n descriptors is ready, ms at most: poll of n records of 8 bytes.
+fn __poll(fds int, n int, ms int) int {
+	return __syscall(7, fds, n, ms, 0, 0, 0)
 }

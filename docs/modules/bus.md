@@ -28,13 +28,14 @@ The errors say what is wrong with the wires: nobody answers at the address, a wi
 A tape keeps what goes over the buses as text, and the text takes the place of the devices later: a driver can be changed and tested without the board.
 
 ```
-t := new_tape()                         keeps
+t := tape_new()                         keeps
 i2c_record(b, t)  spi_record(s, t)  bus_pin_record(p, t)
 tape_text(t)
 
-t := replay(text)?                      answers
+t := tape_read(text)?                 answers
 b := i2c_replay(t)  s := spi_replay(t)  p := bus_pin_replay(t, 34)
-replay_end(t)?                          fails when the recording has more than the program asked for
+tape_end(t)?                           fails when the recording has more than the program asked for
+tape_bytes(data)                         bytes as a tape writes them: " D0 60"
 ```
 
 ```

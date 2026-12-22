@@ -217,6 +217,7 @@ fn __json_tag(r JsonReader) ! {
 	n := len(text)
 	i := r.at + 1
 	start := i
+	// Most keys are shorter than a word.
 	while i < n && text[i] != '"' && text[i] != '\\' { i += 1 }
 	if i < n && text[i] == '"' {
 		r.ks = start
@@ -386,6 +387,48 @@ fn __json_dec_byte(r JsonReader) !byte {
 	return byte(v)
 }
 
+// The number at r.at, moving past it, when it is one of at most 18 digits without an exponent. NaN,
+// and nothing is read, for every other text.
+fn __json_short(r JsonReader) float {
+	text := r.text
+	n := len(text)
+	i := r.at
+	neg := i < n && text[i] == '-'
+	if neg { i += 1 }
+	m := 0
+	from := i
+	while i < n {
+		d := text[i] - 48
+		if d < 0 || d > 9 { break }
+		m = m * 10 + d
+		i += 1
+		if m >= 100000000000000000 { return 0.0 / 0.0 }
+	}
+	exp := 0
+	if i > from && i < n && text[i] == '.' {
+		i += 1
+		from = i
+		while i < n {
+			d := text[i] - 48
+			if d < 0 || d > 9 { break }
+			if m >= 100000000000000000 { return 0.0 / 0.0 }
+			m = m * 10 + d
+			i += 1
+		}
+		exp = from - i
+	}
+	if i == from { return 0.0 / 0.0 }
+	if i < n {
+		c := text[i]
+		if c == '.' || c == 'e' || c == 'E' || c == '+' || c == '-' { return 0.0 / 0.0 }
+	}
+	x := __short_float(m, exp)
+	if x < 0.0 { return 0.0 / 0.0 }
+	r.at = i
+	if neg { return -x }
+	return x
+}
+
 fn __json_dec_float(r JsonReader) !float {
 	c := __json_peek(r)
 	if c == '"' && r.quoted {
@@ -399,6 +442,8 @@ fn __json_dec_float(r JsonReader) !float {
 	}
 	if c != '-' && (c < '0' || c > '9') { fail __json_expected(r, "float") }
 	start := r.at
+	x := __json_short(r)
+	if x == x { return x }
 	__json_number_end(r)
 	return __json_float(r.text, start, r.at) catch e {
 		r.at = start
@@ -476,12 +521,8 @@ fn __json_dec_opt[E](r JsonReader) !?E {
 	return x
 }
 
-fn __json_put_int(buf []byte, n int) {
-	push(buf, __itoa(n))
-}
-
 fn __json_put_byte(buf []byte, b byte) {
-	push(buf, __itoa(int(b)))
+	__json_put_int(buf, int(b))
 }
 
 fn __json_put_bool(buf []byte, b bool) {

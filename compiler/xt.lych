@@ -211,11 +211,13 @@ fn xt_generate(p BkProg, args []str, want bool, ram bool) RvImage {
 	at := make([]int, len(p.funcs), -1)
 	xt_functions(p, h, codes, at, img.listing, want)
 	first := len(codes)
-	append(codes, xs_emit(h, "__start", xs_start(xt_board(), cx.index["__entry"], cx.index["__stop_chip"], rv_global(g, -1))))
-	append(codes, xs_emit(h, "__retain", xs_retain()))
-	append(codes, xs_emit(h, "__release", xs_release(cx.index["__free"])))
+	types_place := -1
+	if types_at >= 0 { types_place = rv_global(g, -1) }
+	append(codes, xs_emit(h, "__start", xs_start(xt_board(), cx.index["__entry"], cx.index["__stop_chip"], types_place)))
+	append(codes, xs_emit(h, "__retain", rv_unless(rv_kept(p, "__free"), xs_retain())))
+	append(codes, xs_emit(h, "__release", rv_unless(rv_kept(p, "__free"), xs_release(cx.index["__free"]))))
 	vector := len(codes)
-	append(codes, xt_vectors(xs_emit(h, "__exception", xs_watch(cx.index["__chip_exception"])), xs_emit(h, "", xs_exception(cx.index["__chip_exception"]))))
+	append(codes, xt_vectors(xs_emit(h, "__exception", xs_watch(cx.index["__chip_exception"], p.calm)), xs_emit(h, "", xs_exception(cx.index["__chip_exception"], p.calm))))
 	helpers := [first + 1, first + 2]
 	messages := map(g.messages, m => rv_static(g, m))
 	rv_room(g, 4 * len(messages))
@@ -227,7 +229,8 @@ fn xt_generate(p BkProg, args []str, want bool, ram bool) RvImage {
 	img.code_at = x.pool_at[0]
 	img.code_end = x.end
 	trace_at := _up(x.end, 4)
-	trace := rt_table(p, codes, x.order, x.starts, img.code_at, 0)
+	var trace []byte = []
+	if rv_kept(p, "__trace_table") { trace = rt_table(p, codes, x.order, x.starts, img.code_at, 0) }
 	globals_at := XT_RAM + stack
 	if ram { globals_at += _up(trace_at + len(trace), 16) }
 	img.globals = g.globals

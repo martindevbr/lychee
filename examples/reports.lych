@@ -1,0 +1,143 @@
+// A small service that sends reports: sales come in, and a report for a customer is made and
+// sent later, again after a failure and after a restart. With log lines and numbers for Prometheus.
+// Run: lychee run examples/reports.lych [port]
+//   curl -d '{"customer":"ann","cents":1990}' localhost:8090/sales
+//   curl -X POST localhost:8090/reports/ann           a report for this customer now
+//   curl localhost:8090/reports                       what waits and what failed
+//   curl localhost:8090/metrics
+// Reports are posted to the address in REPORT_URL, or only named in the log without it. Every
+// night at 02:00 each customer with new sales gets one.
+import "std/http"
+import "std/json"
+import "std/db"
+import "std/jobs"
+import "std/log"
+import "std/time"
+
+struct Sale {
+	customer str
+	cents int
+}
+
+struct Report {
+	customer str
+	sales int
+	cents int
+}
+
+// What a handler asks of the thread that has the database.
+struct Ask {
+	what str
+	sale Sale
+	request str
+	reply chan str
+}
+
+// ---- jobs ----
+
+// On a thread of its own, so a slow receiver holds up nobody.
+fn work(job Job) !str {
+	if job.kind == "night" { return "" }
+	r := job_data[Report](job)?
+	t := time_ms()
+	if url := env("REPORT_URL") {
+		// The receiver sees the same id when a report comes twice, and drops the second.
+		headers := {"Content-Type": "application/json", "Idempotency-Key": "report-${job.id}"}
+		answer := http_fetch("POST", url, headers, json_encode(r))?
+		if answer.status >= 300 { fail "the receiver said ${answer.status}" }
+	}
+	log_time("report_send", "", t)
+	log_info("report sent", r)
+	return ""
+}
+
+// On the thread of the database, together with the end of the job.
+fn done(db Db, job Job, out str) ! {
+	if job.kind == "night" {
+		for row in db_select(db, Query{table: "sales", where: "reported", eq: "0", group: "customer"}) { add_report(db, row["customer"])? }
+	}
+	log_count("jobs_done", {"kind": job.kind}, 1)
+}
+
+// The report and the mark on its sales are one change.
+fn add_report(db Db, customer str) !int {
+	return db_transaction(db, () => {
+		r := Report{customer: customer}
+		for row in db_select(db, Query{table: "sales", where: "customer", eq: customer, also: Query{where: "reported", eq: "0"}}) {
+			r.sales += 1
+			r.cents += parse_int(row["cents"])?
+			db_update(db, "sales", parse_int(row["id"])?, {"reported": "1"})?
+		}
+		if r.sales == 0 { return 0 }
+		return job_add(db, "report", r)?
+	})?
+}
+
+fn answer(db Db, m Ask) ! {
+	log_id(m.request)
+	if m.what == "sale" {
+		id := db_insert(db, "sales", {"customer": m.sale.customer, "cents": "${m.sale.cents}", "reported": "0"})?
+		send(m.reply, "{\"id\":${id}}")
+	} else if m.what == "report" {
+		send(m.reply, "{\"job\":${add_report(db, m.sale.customer)?}}")
+	} else {
+		send(m.reply, db_json(db_select(db, Query{table: "jobs"})))
+	}
+}
+
+fn owner(inbox chan Ask) ! {
+	db := db_open("reports.db")?
+	db_index(db, "sales", "customer")?
+	db_index(db, "sales", "reported")?
+	j := jobs_new(db, work, done)?
+	j.threads = 4
+	jobs_daily(j, "night", "02:00", zone_local()?)?
+	jobs_serve(j, inbox, answer)?
+	db_close(db)
+}
+
+// ---- requests ----
+
+fn ask(inbox chan Ask, what str, sale Sale, request str) !Response {
+	reply := make(chan str)
+	send(inbox, Ask{what: what, sale: sale, request: request, reply: reply})
+	text := recv(reply, 10000) catch e { fail "no answer to ${what}" }
+	return Response{status: 200, type: "application/json", body: text}
+}
+
+fn route(req Request, inbox chan Ask, id str) !Response {
+	none_yet := Sale{customer: ""}
+	if req.path == "/sales" && req.method == "POST" {
+		sale := json_decode[Sale](req.body) catch e { return Response{status: 400, body: e} }
+		if sale.customer == "" || len(sale.customer) > 100 { return Response{status: 400, body: "customer: 1 to 100 bytes"} }
+		return ask(inbox, "sale", sale, id)?
+	}
+	if req.path == "/reports" && req.method == "GET" { return ask(inbox, "list", none_yet, id)? }
+	if starts_with(req.path, "/reports/") && req.method == "POST" { return ask(inbox, "report", Sale{customer: url_decode(req.path[9..])}, id)? }
+	// Only for this machine: a proxy in front should not pass it on.
+	if req.path == "/metrics" { return Response{status: 200, type: "text/plain; version=0.0.4", body: log_metrics()} }
+	return Response{status: 404, body: "not found"}
+}
+
+fn handle(req Request, inbox chan Ask) !Response {
+	t := time_ms()
+	id := log_id(req.headers["x-request-id"] or "")
+	r := route(req, inbox, id)?
+	log_count("http_requests", {"status": r.status}, 1)
+	log_time("http_request", "", t)
+	log_info("request", {"method": req.method, "path": req.path, "status": "${r.status}", "ms": "${time_ms() - t}"})
+	return r
+}
+
+fn main() ! {
+	port := 8090
+	if len(args()) > 0 { port = parse_int(args()[0])? }
+	log_setup(env("LOG_LEVEL") or "info", env("LOG_JSON") != none)?
+	inbox := make(chan Ask)
+	t := spawn(owner, inbox)
+	log_info("reports on http://localhost:${port}", "")
+	http_serve(port, handle, inbox)?
+	// No request is left: let the database end its work.
+	close(inbox)
+	wait(t)
+}

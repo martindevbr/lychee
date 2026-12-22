@@ -10,7 +10,12 @@ fn __pow10(k int) float {
 		p = p * 10000000000000000000000.0
 		k -= 22
 	}
-	for i in 0..k { p = p * 10.0 }
+	// Each of these products is exact.
+	if k & 1 != 0 { p = p * 10.0 }
+	if k & 2 != 0 { p = p * 100.0 }
+	if k & 4 != 0 { p = p * 10000.0 }
+	if k & 8 != 0 { p = p * 100000000.0 }
+	if k & 16 != 0 { p = p * 10000000000000000.0 }
 	return p
 }
 
@@ -22,6 +27,46 @@ fn __int_digits(n int, digits []byte) int {
 	while e > 1 && s[e - 1] == '0' { e -= 1 }
 	for i in 0..e { append(digits, s[i]) }
 	return k
+}
+
+// The fewest digits that read back as x, for an x from 1/64 to below 2^53 that is not whole nor a
+// power of two: x is m / 10^d, and the result is m << 5 | d. 0 for any other x.
+//
+// The whole work fits in 64 bits. x is f / 2^sh: the digits before the point are those of a whole
+// number, and each digit after it comes out of the fraction multiplied by ten. `gap` is half
+// the distance to the next float, in the same units: the digits stop as soon as what is left is
+// inside that gap. m has 17 digits at most.
+fn __float_short(x float) int {
+	bits := __float_bits(x)
+	e := ((bits >> 52) & 2047) - 1075
+	f := (bits & 4503599627370495) | 4503599627370496
+	if bits < 0 || e >= 0 || e < -58 || f == 4503599627370496 || f & ((1 << (0 - e)) - 1) == 0 { return 0 }
+	sh := 1 - e
+	m := f >> (sh - 1)
+	d := 0
+	one := 1 << sh
+	mask := one - 1
+	rest := (f & ((one >> 1) - 1)) * 2
+	gap := 1
+	while true {
+		rest = rest * 10
+		gap = gap * 10
+		d += 1
+		m = m * 10 + (rest >> sh)
+		rest = rest & mask
+		if rest <= gap || rest + gap >= one {
+			even := f & 1 == 0
+			low := rest < gap || (even && rest == gap)
+			high := rest + gap > one || (even && rest + gap == one)
+			if low && high {
+				if rest * 2 > one || (rest * 2 == one && m & 1 == 1) { m += 1 }
+			} else if high {
+				m += 1
+			}
+			if low || high { return m << 5 | d }
+		}
+	}
+	return 0
 }
 
 // The fewest digits that read back as x, for a finite x > 0, appended to `digits`. Returns
@@ -41,46 +86,12 @@ fn __float_digits(x float, digits []byte) int {
 		w := int(x)
 		if float(w) == x { return __int_digits(w, digits) }
 	}
-	if e < 0 && e >= -58 && f != 4503599627370496 && f & ((1 << (0 - e)) - 1) != 0 {
-		// From 1/64 up to 2^53 the whole work fits in 64 bits. x is f / 2^sh: the digits
-		// before the point are those of a whole number, and each digit after it comes out
-		// of the fraction multiplied by ten. `gap` is half the distance to the next float,
-		// in the same units: the digits stop as soon as what is left is inside that gap.
-		sh := 1 - e
-		whole := f >> (sh - 1)
-		k := 0
-		if whole > 0 {
-			t := __itoa(whole)
-			__pushs(digits, t)
-			k = len(t)
-		}
-		one := 1 << sh
-		rest := (f & ((one >> 1) - 1)) * 2
-		gap := 1
-		while true {
-			rest = rest * 10
-			gap = gap * 10
-			d := rest >> sh
-			rest = rest & (one - 1)
-			low := rest < gap || (even && rest == gap)
-			high := rest + gap > one || (even && rest + gap == one)
-			if !low && !high {
-				if d == 0 && len(digits) == 0 {
-					k -= 1
-				} else {
-					append(digits, byte(48 + d))
-				}
-				continue
-			}
-			if low && high {
-				if rest * 2 > one || (rest * 2 == one && d % 2 == 1) { d += 1 }
-			} else if high {
-				d += 1
-			}
-			append(digits, byte(48 + d))
-			break
-		}
-		return k
+	short := __float_short(x)
+	if short != 0 {
+		// m / 10^d
+		t := __itoa(short >> 5)
+		__pushs(digits, t)
+		return len(t) - (short & 31)
 	}
 	if x < 0.015625 && x >= 0.000001 {
 		// Few decimals, like 0.001: the fewest decimals d for which m / 10^d gives back x,
@@ -249,6 +260,42 @@ fn __mul_err(a float, b float, p float) float {
 	return ah * bh - p + ah * bl + al * bh + al * bl
 }
 
+// m * 10^exp as the nearest float, for m from 0 to below 10^18, or -1.0 when only the exact way
+// of __digits_float can tell.
+fn __short_float(m int, exp int) float {
+	if exp < -22 || exp > 22 { return -1.0 }
+	d := __pow10(abs(exp))
+	mh := float(m)
+	if m <= 9007199254740992 {
+		// Both are exact, so there is one rounding.
+		if exp >= 0 { return mh * d }
+		return mh / d
+	}
+	// m * 10^exp or m / 10^-exp in floats of double length (a float and the error of its
+	// rounding), which is more than enough to round correctly unless the exact value lies almost
+	// on a halfway point.
+	if exp == 0 { return mh }
+	ml := float(m - int(mh))
+	q := 0.0
+	lo := 0.0
+	if exp > 0 {
+		q = mh * d
+		lo = __mul_err(mh, d, q) + ml * d
+	} else {
+		q = mh / d
+		lo = (mh - q * d - __mul_err(q, d, q * d) + ml) / d
+	}
+	z := q + lo
+	err := q - z + lo
+	if err < 0.0 { err = -err }
+	zb := __float_bits(z)
+	half := __as_float(((zb >> 52) - 53) << 52)
+	away := err - half
+	if away < 0.0 { away = -away }
+	if zb & 4503599627370495 != 0 && away > half * 0.000000000001 { return z }
+	return -1.0
+}
+
 // digits * 10^exp as the nearest float (ties to even), where digits has no leading zeros.
 // Too large gives inf.
 fn __digits_float(digits []byte, exp int) float {
@@ -263,35 +310,9 @@ fn __digits_float(digits []byte, exp int) float {
 	m := 0
 	k := min(n, 18)
 	for j in 0..k { m = m * 10 + (digits[j] - 48) }
-	if n <= 15 && exp >= -22 && exp <= 22 {
-		if exp >= 0 { return float(m) * __pow10(exp) }
-		return float(m) / __pow10(0 - exp)
-	}
-	if n <= 18 && exp >= -22 && exp <= 22 {
-		// Up to 18 digits and a small power of ten: m * 10^exp or m / 10^-exp in floats of
-		// double length (a float and the error of its rounding), which is more than enough
-		// to round correctly unless the exact value lies almost on a halfway point.
-		if exp == 0 { return float(m) }
-		mh := float(m)
-		ml := float(m - int(mh))
-		d := __pow10(abs(exp))
-		q := 0.0
-		lo := 0.0
-		if exp > 0 {
-			q = mh * d
-			lo = __mul_err(mh, d, q) + ml * d
-		} else {
-			q = mh / d
-			lo = (mh - q * d - __mul_err(q, d, q * d) + ml) / d
-		}
-		z := q + lo
-		err := q - z + lo
-		if err < 0.0 { err = -err }
-		zb := __float_bits(z)
-		half := __as_float(((zb >> 52) - 53) << 52)
-		away := err - half
-		if away < 0.0 { away = -away }
-		if zb & 4503599627370495 != 0 && away > half * 0.000000000001 { return z }
+	if n <= 18 {
+		z := __short_float(m, exp)
+		if z >= 0.0 { return z }
 	}
 	// An estimate, then corrected one step at a time against the exact value.
 	e2 := exp + n - k
@@ -362,6 +383,32 @@ fn __dec_cmp_mid(digits []int, exp int, m int, e int) int {
 	return __dec_cmp(left, right)
 }
 
+// The number text[a..b] when it is the usual kind: at most 18 digits, a point among them or none.
+// -1.0 for every other text.
+fn __float_plain(text str, a int, b int) float {
+	m := 0
+	i := a
+	while i < b {
+		d := text[i] - 48
+		if d < 0 || d > 9 { break }
+		if m >= 100000000000000000 { return -1.0 }
+		m = m * 10 + d
+		i += 1
+	}
+	if i == a { return -1.0 }
+	if i == b { return float(m) }
+	if text[i] != '.' || i + 1 == b { return -1.0 }
+	i += 1
+	point := i
+	while i < b {
+		d := text[i] - 48
+		if d < 0 || d > 9 || m >= 100000000000000000 { return -1.0 }
+		m = m * 10 + d
+		i += 1
+	}
+	return __short_float(m, point - b)
+}
+
 // The number text[a..b] as the nearest float: digits with an optional point and an optional
 // exponent. `strict` is the JSON form: no `+`, digits on both sides of the point, no inf or
 // nan. Fails with an empty message when the text is not a number.
@@ -371,6 +418,11 @@ fn __float_scan(text str, a int, b int, strict bool) !float {
 	if i < b && (text[i] == '-' || (text[i] == '+' && !strict)) {
 		neg = text[i] == '-'
 		i += 1
+	}
+	plain := __float_plain(text, i, b)
+	if plain >= 0.0 {
+		if neg { return -plain }
+		return plain
 	}
 	if !strict && b - i == 3 {
 		if text[i] == 'i' && text[i + 1] == 'n' && text[i + 2] == 'f' {

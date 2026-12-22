@@ -78,7 +78,7 @@ test "what is packed and what is not" {
 		assert gunzip(r.body)? == text() && len(r.body) < 300
 		assert contains(r.headers["vary"], "Accept-Encoding")
 		// Who cannot read it gets it as it is, and caches learn that there are two forms.
-		for no in [["X", "1"], ["Accept-Encoding", "identity"], ["Accept-Encoding", "gzip;q=0, *"], ["Accept-Encoding", "br"]] {
+		for no in [["X", "1"], ["Accept-Encoding", "identity"], ["Accept-Encoding", "gzip;q=0, *"], ["Accept-Encoding", "gzip; q=0.000"], ["Accept-Encoding", "gzip;q=much"], ["Accept-Encoding", "br"]] {
 			q := no[..]
 			if no[0] == "X" { q = ["Accept-Encoding", ""] }
 			r = ask(url + path, q)?

@@ -255,7 +255,7 @@ fn __http_start(w HttpWorker) ! {
 		if plain != -1 { __os_sock_close(plain) }
 	}
 	t0 := time_ms()
-	while __ld(w.ctl) > 0 && time_ms() - t0 < 10000 {
+	while __get_shared(w.ctl) > 0 && time_ms() - t0 < 10000 {
 		if !events { __http_wake(w) }
 		sleep(10)
 	}
@@ -349,7 +349,7 @@ fn __http_worker(w HttpWorker) {
 			break
 		}
 	}
-	if slot != 0 { __st(slot + 8, 0) }
+	if slot != 0 { __set_shared(slot + 8, 0) }
 	__xadd(w.ctl, -1)
 	__http_ended()
 }
@@ -421,7 +421,7 @@ fn __http_wake(w HttpWorker) {
 		if c > 0 && __cas(slot, c, -1) == c {
 			__os_shutdown_both(c)
 			__os_sock_close(c)
-			__st(slot, -2)
+			__set_shared(slot, -2)
 		}
 	}
 }

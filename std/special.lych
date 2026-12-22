@@ -1,0 +1,267 @@
+// The error function, gamma and beta. import "std/special"
+//
+//	erf(x) erfc(x) erfinv(y)              the integral of the bell curve, and its inverse
+//	gamma(x) lgamma(x)                    gamma(n + 1) is n!; lgamma is ln |gamma(x)|
+//	beta(a, b) betaln(a, b)
+//	gammainc(a, x) gammaincc(a, x)        the incomplete gamma function, P and Q = 1 - P
+//	betainc(a, b, x)                      the incomplete beta function
+//	gammaincinv(a, p) betaincinv(a, b, p)     the x that gives p
+//
+// The names, the order of the arguments and the definitions are those of scipy.special: the
+// incomplete functions go from 0 to 1. Outside its domain a function gives nan. For the
+// distributions of statistics see std/stats, which has these names too.
+
+import "std/math"
+import "std/special_inc"
+
+const __SF_SQRT_2PI = 2.5066282746310002
+
+// x with the low half of its digits cleared, so that its square is exact.
+fn __sf_top(x float) float {
+	return __as_float(__float_bits(x) & -134217728)
+}
+
+fn __sf_nan() float {
+	return __as_float(9221120237041090560)
+}
+
+fn __sf_inf() float {
+	return __as_float(9218868437227405312)
+}
+
+// True for a whole number; every float above 2^52 is one.
+fn __sf_whole(x float) bool {
+	return abs(x) >= 4503599627370496.0 || float(int(x)) == x
+}
+
+// ln(1 + x), also for x near 0.
+fn __sf_log1p(x float) float {
+	u := 1.0 + x
+	if u == 1.0 { return x }
+	if abs(x) > 0.5 { return ln(u) }
+	return ln(u) * (x / (u - 1.0))
+}
+
+// ---- the error function, after Sun's fdlibm
+
+// 1 - erf(x) - 0.845... for |x| from 0.84375 to 1.25, where s is |x| - 1.
+fn __sf_erf_mid(s float) float {
+	p := -2.36211856075265944077e-03 + s * (4.14856118683748331666e-01 + s * (-3.72207876035701323847e-01 + s * (3.18346619901161753674e-01 + s * (-1.10894694282396677476e-01 + s * (3.54783043256182359371e-02 + s * -2.16637559486879084300e-03)))))
+	q := 1.0 + s * (1.06420880400844228286e-01 + s * (5.40397917702171048937e-01 + s * (7.18286544141962662868e-02 + s * (1.26171219808761642112e-01 + s * (1.36370839120290507362e-02 + s * 1.19844998467991074170e-02)))))
+	return p / q
+}
+
+// erf(x) = x + x * this, for |x| below 0.84375.
+fn __sf_erf_low(x float) float {
+	z := x * x
+	r := 1.28379167095512558561e-01 + z * (-3.25042107247001499370e-01 + z * (-2.84817495755985104766e-02 + z * (-5.77027029648944159157e-03 + z * -2.37630166566501626084e-05)))
+	s := 1.0 + z * (3.97917223959155352819e-01 + z * (6.50222499887672944485e-02 + z * (5.08130628187576562776e-03 + z * (1.32494738004321644526e-04 + z * -3.96022827877536812320e-06))))
+	return r / s
+}
+
+// erfc(x) for x from 1.25 to 28.
+fn __sf_erfc_high(x float) float {
+	s := 1.0 / (x * x)
+	r := 0.0
+	q := 0.0
+	if x < 2.857142857142857 {
+		r = -9.86494403484714822705e-03 + s * (-6.93858572707181764372e-01 + s * (-1.05586262253232909814e+01 + s * (-6.23753324503260060396e+01 + s * (-1.62396669462573470355e+02 + s * (-1.84605092906711035994e+02 + s * (-8.12874355063065934246e+01 + s * -9.81432934416914548592e+00))))))
+		q = 1.0 + s * (1.96512716674392571292e+01 + s * (1.37657754143519042600e+02 + s * (4.34565877475229228821e+02 + s * (6.45387271733267880336e+02 + s * (4.29008140027567833386e+02 + s * (1.08635005541779435134e+02 + s * (6.57024977031928170135e+00 + s * -6.04244152148580987438e-02)))))))
+	} else {
+		r = -9.86494292470009928597e-03 + s * (-7.99283237680523006574e-01 + s * (-1.77579549177547519889e+01 + s * (-1.60636384855821916062e+02 + s * (-6.37566443368389627722e+02 + s * (-1.02509513161107724954e+03 + s * -4.83519191608651397019e+02)))))
+		q = 1.0 + s * (3.03380607434824582924e+01 + s * (3.25792512996573918826e+02 + s * (1.53672958608443695994e+03 + s * (3.19985821950859553908e+03 + s * (2.55305040643316442583e+03 + s * (4.74528541206955367215e+02 + s * -2.24409524465858183362e+01))))))
+	}
+	z := __sf_top(x)
+	return exp(-z * z - 0.5625) * exp((z - x) * (z + x) + r / q) / x
+}
+
+// The error function, 2 / sqrt(pi) times the integral of exp(-t * t) from 0 to x.
+fn erf(x float) float {
+	if x != x { return x }
+	a := abs(x)
+	if a < 0.84375 { return x + x * __sf_erf_low(x) }
+	y := 1.0
+	if a < 1.25 {
+		y = 8.45062911510467529297e-01 + __sf_erf_mid(a - 1.0)
+	} else if a < 6.0 {
+		y = 1.0 - __sf_erfc_high(a)
+	}
+	if x < 0.0 { return -y }
+	return y
+}
+
+// 1 - erf(x), exact to the last digits also where it is tiny.
+fn erfc(x float) float {
+	if x != x { return x }
+	if x > 28.0 { return 0.0 }
+	if x < -6.0 { return 2.0 }
+	if x >= 1.25 { return __sf_erfc_high(x) }
+	if x <= -1.25 { return 2.0 - __sf_erfc_high(-x) }
+	if x >= 0.84375 { return 1.54937088489532470703e-01 - __sf_erf_mid(x - 1.0) }
+	if x <= -0.84375 { return 1.0 + (8.45062911510467529297e-01 + __sf_erf_mid(-x - 1.0)) }
+	y := __sf_erf_low(x)
+	if x < 0.25 { return 1.0 - (x + x * y) }
+	return 0.5 - (x - 0.5 + x * y)
+}
+
+// The x with erf(x) = y, for y from -1 to 1.
+fn erfinv(y float) float {
+	if !(abs(y) <= 1.0) { return __sf_nan() }
+	if abs(y) <= 0.85 { return __sf_normal_mid(y / 2.0) * 0.7071067811865476 }
+	x := __sf_normal_tail((1.0 - abs(y)) / 2.0) * 0.7071067811865476
+	if y > 0.0 { return -x }
+	return x
+}
+
+// The normal distribution: the x below which lies the part 0.5 + q, for |q| up to 0.425.
+// Algorithm AS 241 of Wichura, with 16 digits.
+fn __sf_normal_mid(q float) float {
+	r := 0.180625 - q * q
+	p := 3.3871328727963666080 + r * (133.14166789178437745 + r * (1971.5909503065514427 + r * (13731.693765509461125 + r * (45921.953931549871457 + r * (67265.770927008700853 + r * (33430.575583588128105 + r * 2509.0809287301226727))))))
+	d := 1.0 + r * (42.313330701600911252 + r * (687.18700749205790830 + r * (5394.1960214247511077 + r * (21213.794301586595867 + r * (39307.895800092710610 + r * (28729.085735721942674 + r * 5226.4952788528545610))))))
+	return q * p / d
+}
+
+// The same for the lower tail: the x, below 0, with the part p below it.
+fn __sf_normal_tail(p float) float {
+	if p <= 0.0 { return -__sf_inf() }
+	r := sqrt(-ln(p))
+	if r <= 5.0 {
+		r -= 1.6
+		n := 1.42343711074968357734 + r * (4.63033784615654529590 + r * (5.76949722146069140550 + r * (3.64784832476320460504 + r * (1.27045825245236838258 + r * (0.241780725177450611770 + r * (0.0227238449892691845833 + r * 7.74545014278341407640e-4))))))
+		d := 1.0 + r * (2.05319162663775882187 + r * (1.67638483018380384940 + r * (0.689767334985100004550 + r * (0.148103976427480074590 + r * (0.0151986665636164571966 + r * (5.47593808499534494600e-4 + r * 1.05075007164441684324e-9))))))
+		return -n / d
+	}
+	r -= 5.0
+	n := 6.65790464350110377720 + r * (5.46378491116411436990 + r * (1.78482653991729133580 + r * (0.296560571828504891230 + r * (0.0265321895265761230930 + r * (1.24266094738807843860e-3 + r * (2.71155556874348757815e-5 + r * 2.01033439929228813265e-7))))))
+	d := 1.0 + r * (0.599832206555887937690 + r * (0.136929880922735805310 + r * (0.0148753612908506148525 + r * (7.86869131145613259100e-4 + r * (1.84631831751005468180e-5 + r * (1.42151175831644588870e-7 + r * 2.04426310338993978564e-15))))))
+	return -n / d
+}
+
+// ---- gamma and beta
+
+// The gamma function: gamma(n + 1) is n! for a whole n. It overflows above 171.6. nan at the
+// negative whole numbers.
+fn gamma(x float) float {
+	if x != x || x == __sf_inf() { return x }
+	if x == 0.0 { return 1.0 / x }
+	if x < 0.0 {
+		if __sf_whole(x) { return __sf_nan() }
+		if x < -184.0 { return __sf_sin_pi(x) * 0.0 }
+		if x > -20.0 {
+			d := x
+			while x < -1.0 {
+				x += 1.0
+				d *= x
+			}
+			return gamma(x + 1.0) / d
+		}
+		// In two steps, since gamma(1 - x) alone may overflow.
+		r := __sf_gamma_large(-x)
+		return -PI / (__sf_sin_pi(-x) * -x * r) / r
+	}
+	if x >= 20.5 {
+		if x > 171.7 { return __sf_inf() }
+		r := __sf_gamma_large(x)
+		return r * r
+	}
+	if __sf_whole(x) {
+		r := 1.0
+		for i in 2..int(x) { r *= float(i) }
+		return r
+	}
+	r := 1.0
+	while x >= 3.0 {
+		x -= 1.0
+		r *= x
+	}
+	if x < 1e-9 { return 1.0 / (x * (1.0 + 0.5772156649015329 * x)) }
+	d := 1.0
+	while x < 2.0 {
+		d *= x
+		x += 1.0
+	}
+	z := x - 2.0
+	p := 1.0 + z * (4.94214826801497100753e-1 + z * (2.07448227648435975150e-1 + z * (4.76367800457137231464e-2 + z * (1.04213797561761569935e-2 + z * (1.19135147006586384913e-3 + z * 1.60119522476751861407e-4)))))
+	q := 1.0 + z * (7.14304917030273074085e-2 + z * (-2.34591795718243348568e-1 + z * (3.58236398605498653373e-2 + z * (1.18139785222060435552e-2 + z * (-4.45641913851797240494e-3 + z * (5.39605580493303397842e-4 + z * -2.31581873324120129819e-5))))))
+	return r * p / (q * d)
+}
+
+// The square root of gamma(x) for x from 20 to 184.
+fn __sf_gamma_large(x float) float {
+	h := pow(x, x / 2.0 - 0.25)
+	return h * exp(-x / 2.0) * sqrt(__SF_SQRT_2PI * exp(__sf_stirling(x)))
+}
+
+// sin(pi x), exact zeros at whole numbers.
+fn __sf_sin_pi(x float) float {
+	n := floor(x + 0.5)
+	r := x - float(n)
+	s := sin(PI * r)
+	if n % 2 != 0 { return -s }
+	return s
+}
+
+// ln(gamma(x)) less the formula of Stirling: 1/12x - 1/360x^3 + ..., for x of 8 or more.
+fn __sf_stirling(x float) float {
+	s := 1.0 / (x * x)
+	return (0.08333333333333333 + s * (-0.002777777777777778 + s * (7.936507936507937e-4 + s * (-5.952380952380953e-4 + s * (8.417508417508417e-4 + s * (-0.0019175269175269176 + s * (0.00641025641025641 + s * -0.029550653594771242))))))) / x
+}
+
+// ln(gamma(1 + z)) for z from -0.25 to 2, with all digits near its zeros at 0 and 1.
+fn __sf_lgamma1p(z float) float {
+	if z <= 0.5 {
+		p := -0.5772156649015329 + z * (-1.5280144326698208 + z * (-0.963719628899137 + z * (0.7933171148175178 + z * (1.3739822084975484 + z * (0.7191230494458446 + z * (0.16641301437061842 + z * (0.015716157346511505 + z * 0.00039818198769203764)))))))
+		q := 1.0 + z * (4.072102697515845 + z * (6.777716645309988 + z * (5.92513223668279 + z * (2.906985069933449 + z * (0.7911132014049239 + z * (0.11000267483869715 + z * (0.006395313251979754 + z * 8.994918704522698e-05)))))))
+		return z * (p / q)
+	}
+	z -= 1.0
+	p := 0.42278433509846713 + z * (1.0322392924250592 + z * (0.9416928598448896 + z * (0.4172589188705117 + z * (0.09527665675843039 + z * (0.010761708654598556 + z * (0.0005126144211989154 + z * 6.546169219546809e-06))))))
+	q := 1.0 + z * (1.678804534788733 + z * (1.1062047574607787 + z * (0.36196916412627267 + z * (0.061244858012688135 + z * (0.005046343841908332 + z * (0.0001674204154721995 + z * 1.2994531242674538e-06))))))
+	return z * (p / q)
+}
+
+// ln |gamma(x)|, which does not overflow. inf at 0 and the negative whole numbers.
+fn lgamma(x float) float {
+	if x != x { return x }
+	if is_inf(x) { return __sf_inf() }
+	if x <= 0.0 {
+		if __sf_whole(x) { return __sf_inf() }
+		if x > -1e-5 { return lgamma(1.0 + x) - ln(-x) }
+		return ln(PI / abs(__sf_sin_pi(x) * x)) - lgamma(-x)
+	}
+	if x < 0.75 { return __sf_lgamma1p(x) - ln(x) }
+	if x <= 3.0 { return __sf_lgamma1p(x - 1.0) }
+	if x < 12.0 { return ln(gamma(x)) }
+	if x > 1e17 { return x * (ln(x) - 1.0) }
+	return (x - 0.5) * (ln(x) - 1.0) + (0.4189385332046727 + __sf_stirling(x))
+}
+
+// gamma(a) divided by the formula of Stirling for it: near 1 for a large a.
+fn __sf_gamma_star(a float) float {
+	if a >= 12.0 { return exp(__sf_stirling(a)) }
+	return gamma(a) * exp(a) / (__SF_SQRT_2PI * pow(a, a - 0.5))
+}
+
+// gamma(a) gamma(b) / gamma(a + b), for a and b above 0.
+fn beta(a float, b float) float {
+	if !(a > 0.0 && b > 0.0) { return __sf_nan() }
+	if max(a, b) < 12.0 { return gamma(a) / gamma(a + b) * gamma(b) }
+	return exp(betaln(a, b))
+}
+
+// ln(beta(a, b)), which does not underflow.
+fn betaln(a float, b float) float {
+	if !(a > 0.0 && b > 0.0) { return __sf_nan() }
+	if a > b { return betaln(b, a) }
+	if is_inf(b) { return -b }
+	if b < 12.0 {
+		if a < 1e-3 { return __sf_lgamma1p(a) - ln(a) + lgamma(b) - lgamma(a + b) }
+		return ln(beta(a, b))
+	}
+	// a^a b^b / (a + b)^(a + b), and the corrections to the formula of Stirling.
+	s := __sf_stirling(b) - __sf_stirling(a + b)
+	rest := -a * ln((a + b) / a) - b * __sf_log1p(a / b)
+	if a >= 12.0 { return rest + 0.5 * ln((a + b) / a / b) + 0.9189385332046727 + (s + __sf_stirling(a)) }
+	return lgamma(a) + (a - a * ln(a + b)) - (b - 0.5) * __sf_log1p(a / b) + s
+}

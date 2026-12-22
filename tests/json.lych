@@ -375,3 +375,37 @@ test "keyword fields in JSON" {
 	if o := q.or { assert o.fn == 2 }
 	assert json_encode(q) == "{\"for\":\"x\",\"in\":[1],\"or\":{\"for\":\"y\",\"in\":[],\"or\":null,\"fn\":2},\"fn\":1}"
 }
+
+test "texts of every length with something to escape at every place" {
+	for n in 0..40 {
+		for at in 0..n + 1 {
+			for c in ["\"", "\\", "\n", "\x00", "\x1f", " ", "\x7f", "\x80", "\xff", "!", "#", "[", "]"] {
+				s := "é"[..n % 2] + "abcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr"[..at] + c + "\x81bcdefghijklmnopqrstuvwxyzabcdefghijklmnopqr"[..n - at]
+				q := json_quote(s)
+				assert json_decode[str](q)? == s
+				assert json_text(json_parse(q)?) == q
+				// Escapes for these alone, one after another.
+				long := 0
+				if c == "\"" || c == "\\" || c == "\n" { long = 1 }
+				if c == "\x00" || c == "\x1f" { long = 5 }
+				assert len(q) == len(s) + 2 + long
+				json_decode[str](q[..len(q) - 1]) catch e {
+					assert contains(e, "unterminated string")
+					continue
+				}
+				assert false
+			}
+		}
+	}
+}
+
+test "numbers one byte at a time" {
+	for x in ["0", "-1", "12.5", "-0.25", "123456789012345678", "1234567890123456789.5", "1e5", "0.1e-3"] {
+		assert json_decode[float](x)? == parse_float(x)?
+		assert json_decode[[]float]("[${x},${x} ]")? == [parse_float(x)?, parse_float(x)?]
+	}
+	for x in ["-", "1.", ".5", "1.5.2", "1-", "1.e5", "+1", "1e", "--1", "1.5-"] {
+		json_decode[float](x) catch e { continue }
+		assert false
+	}
+}

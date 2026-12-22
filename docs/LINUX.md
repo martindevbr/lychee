@@ -1,10 +1,10 @@
 # Lychee on Linux
 
-The compiler can write a Linux x86-64 executable as well as a Windows one. The result is a static ELF64 file with no libc, no dynamic loader and no other file at run time: the program talks to the kernel through system calls only. A hello world is about 21 KB.
+The compiler can write a Linux x86-64 executable as well as a Windows one. The result is a static ELF64 file with no libc, no dynamic loader and no other file at run time: the program talks to the kernel through system calls only. A hello world is about 0.34 KB (342 bytes), a small program with numbers, texts and traces 18 KB.
 
 ## What works
 
-Everything the Windows target does:
+Programs for ARM64 are made with `--target linux-arm64`; [ARM64.md](ARM64.md) has what differs. Everything the Windows target does:
 
 - The whole language and the core library, with reference counting and the leak report of `lychee test`.
 - The whole standard library, with the same functions and the same error messages, https included.
@@ -74,7 +74,7 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 
 ## Known limits
 
-- x86-64 only. No ARM64 output, and no macOS.
+- No macOS.
 - `read_file` asks the system for the file size first, as on Windows. Files that report size 0 but have content, such as those under `/proc`, read as empty.
 - Ctrl+C and SIGTERM end the program without flushing buffered output, unless it has called `stopping()`, which `http_serve` does. Output to a terminal is flushed at every line, so this matters only for redirected output.
 - Memory comes from `mmap`, 1 MB at a time until the heap has 4 MB, and then by a quarter of what it has, at addresses that are multiples of 2 MB and with `madvise(MADV_HUGEPAGE)`. It is not returned to the system before the thread that owns it ends; blocks above 512 KB have pages of their own and are. [BACKEND.md](BACKEND.md#where-linux-and-short-texts-lost-time) has the reason. A kernel without huge pages, or set to `never`, gives ordinary ones.

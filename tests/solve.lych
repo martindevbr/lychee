@@ -209,3 +209,136 @@ test "minimize" {
 	assert contains(why(() => minimize(v => v[0], [1])?), "f goes down without end")
 	assert contains(why(() => minimize(v => ln(v[0]), [-1])?), "start where f is finite")
 }
+
+test "solve_ivp_stiff" {
+	// Robertson's reaction and van der Pol's oscillator, with the values of the test set of
+	// Bari and Hairer.
+	rob := (t float, y []float) => [-0.04 * y[0] + 1e4 * y[1] * y[2], 0.04 * y[0] - 1e4 * y[1] * y[2] - 3e7 * y[1] * y[1], 3e7 * y[1] * y[1]]
+	y := solve_ivp_stiff(rob, [0, 0.4, 1e11], [1, 0, 0], 1e-10)?
+	assert near(y[1][0], 0.98517211386099, 1e-10) && abs(y[1][1] / 3.38639537897e-5 - 1) < 1e-6
+	assert abs(y[2][0] / 0.2083340149701255e-7 - 1) < 1e-3 && near(y[2][2], 0.9999999791665050, 1e-10)
+	calls := [0]
+	vdp := (t float, y []float) => {
+		calls[0] += 1
+		return [y[1], ((1 - y[0] * y[0]) * y[1] - y[0]) / 1e-6]
+	}
+	v := solve_ivp_stiff(vdp, [0, 1, 2], [2, 0], 1e-8)?
+	assert near(v[2][0], 1.706167732170483, 1e-6) && abs(v[2][1] / -0.8928097010247975 - 1) < 1e-5
+	assert calls[0] < 60000
+	// A fast part that dies out, there and back, and the same system without stiffness.
+	z := solve_ivp_stiff((t, y) => [-1e6 * (y[0] - cos(t)) - sin(t)], [0, 1, 1, 10], [5], 1e-8)?
+	assert near(z[1][0], cos(1), 1e-7) && z[2] == z[1] && near(z[3][0], cos(10), 1e-7)
+	assert near(solve_ivp_stiff((t, y) => [y[0]], [1, 0, -1], [E], 1e-10)?[2][0], exp(-1), 1e-8)
+	assert solve_ivp_stiff((t, y) => [0], [0, 1e6], [3], 1e-6)? == [[3], [3]]
+	assert contains(why(() => solve_ivp_stiff((t, y) => [y[0] * y[0]], [0, 2], [1], 1e-6)), "grows without limit")
+	assert contains(why(() => solve_ivp_stiff((t, y) => [1, 2], [0, 2], [1], 1e-6)), "f returns 2 numbers and y has 1")
+	assert contains(why(() => solve_ivp_stiff((t, y) => [1], [0, 2], [1], 0)), "use a number such as 1e-6")
+}
+
+test "solve_ivp_event" {
+	// A ball thrown up touches the ground.
+	e := solve_ivp_event((t, y) => [y[1], -9.81], 0, 100, [0, 20], 1e-8, (t, y) => y[0])?
+	assert e.found && near(e.t, 40 / 9.81, 1e-12) && near(e.y[1], -20, 1e-12)
+	// A quarter of the period of a pendulum: K(sin(1/2)).
+	e = solve_ivp_event((t, y) => [y[1], -sin(y[0])], 0, 100, [1, 0], 1e-11, (t, y) => y[0])?
+	assert near(e.t, 1.6749939207, 1e-7) && abs(e.y[0]) < 1e-9
+	e = solve_ivp_event((t, y) => [1], 0, 3, [0], 1e-6, (t, y) => y[0] - 5)?
+	assert !e.found && e.t == 3 && near(e.y[0], 3, 1e-12)
+}
+
+test "linprog" {
+	r := linprog([-3, -5], Limits{a_ub: [[1, 0], [0, 2], [3, 2]], b_ub: [4, 12, 18]})?
+	assert all_near(r.x, [2, 6], 1e-14) && near(r.fun, -36, 1e-14)
+	// Beale's problem goes round in circles by the simple rule.
+	r = linprog([-0.75, 20, -0.5, 6], Limits{a_ub: [[0.25, -8, -1, 9], [0.5, -12, -0.5, 3], [0, 0, 1, 0]], b_ub: [0, 0, 1]})?
+	assert near(r.fun, -1.25, 1e-14)
+	r = linprog([-10, 57, 9, 24], Limits{a_ub: [[0.5, -5.5, -2.5, 9], [0.5, -1.5, -0.5, 1], [1, 0, 0, 0]], b_ub: [0, 0, 1]})?
+	assert near(r.fun, -1, 1e-13)
+	// Equations, one of them twice, bounds of every kind, a negative right side.
+	inf := 1.0 / 0.0
+	r = linprog([1, 2, -1, 1], Limits{a_eq: [[1, 1, 1, 1], [2, 2, 2, 2]], b_eq: [4, 8], a_ub: [[-1, 0, 0, 0]], b_ub: [2], bounds: [[-inf, inf], [1, inf], [-inf, 3], [-5, 5]]})?
+	assert near(r.fun, -1, 1e-13) && all_near(r.x, [5, 1, 3, -5], 1e-13)
+	assert linprog([1, 1], Limits{})?.x == [0, 0]
+	assert contains(why(() => linprog([1], Limits{a_ub: [[1]], b_ub: [-1]})), "no x meets all the limits")
+	assert contains(why(() => linprog([-1, 0], Limits{a_ub: [[0, 1]], b_ub: [1]})), "goes down without end")
+	assert contains(why(() => linprog([1, 2], Limits{a_ub: [[1]], b_ub: [1]})), "a_ub[0] has 1 numbers and c has 2")
+	assert contains(why(() => linprog([1], Limits{bounds: [[2, 1]]})), "low not above high")
+	assert contains(why(() => linprog([1], Limits{a_eq: [[1]]})), "they need the same count")
+}
+
+test "splines" {
+	xs := [0.0, 1, 2.5, 4, 4.5, 7]
+	cube := (x float) => 2 - x + 3 * x * x - 0.5 * x * x * x
+	s := cubic_spline(xs, map(xs, cube))?
+	// A cubic polynomial comes back as it is, outside too.
+	for x in [-1.0, 0, 0.7, 3, 4.5, 6.9, 7, 9] {
+		assert near(spline_at(s, x), cube(x), 1e-13) && near(spline_slope(s, x), -1 + 6 * x - 1.5 * x * x, 1e-13)
+	}
+	assert near(spline_integral(s, 0, 7), quad(cube, 0, 7)?, 1e-13) && spline_integral(s, 5, 2) == -spline_integral(s, 2, 5)
+	assert near(spline_at(cubic_spline([0, 1, 3], [1, 2, 10])?, 2), 5, 1e-15) && spline_at(cubic_spline([0, 1], [1, 2])?, 0.5) == 1.5
+	// Steps: pchip stays between the points.
+	p := pchip([0, 1, 2, 3], [0, 0, 1, 1])?
+	for i in 0..31 {
+		y := spline_at(p, float(i) / 10)
+		assert y >= 0 && y <= 1
+	}
+	assert interp(2.5, [1, 2, 3], [3, 2, 0])? == 1 && interp(0, [1, 2, 3], [3, 2, 0])? == 3 && interp(9, [1, 2, 3], [3, 2, 0])? == 0
+	assert why(() => cubic_spline([1, 1], [2, 3])) == "cubic_spline: xs[1] is 1.0 after 1.0; xs must go up, without equal ones"
+	assert contains(why(() => pchip([1], [2])), "it needs 2 or more") && contains(why(() => interp(1, [], [])), "1 or more")
+}
+
+test "curve_fit" {
+	// Misra1a, MGH09 and BoxBOD of the reference data of NIST, from their far first guesses.
+	f := curve_fit((x, p) => p[0] * (1 - exp(-p[1] * x)), [77.6, 114.9, 141.1, 190.8, 239.9, 289, 332.8, 378.4, 434.8, 477.3, 536.8, 593.1, 689.1, 760], [10.07, 14.73, 17.94, 23.93, 29.61, 35.18, 40.02, 44.82, 50.76, 55.05, 61.01, 66.4, 75.47, 81.78], [500, 0.0001])?
+	assert near(f.popt[0], 238.94212918, 1e-9) && abs(f.popt[1] / 5.5015643181e-4 - 1) < 1e-9
+	assert near(f.perr[0], 2.7070075241, 1e-8) && abs(f.perr[1] / 7.2668688436e-6 - 1) < 1e-8 && near(f.rss, 0.12455138894, 1e-10)
+	f = curve_fit((x, p) => p[0] * (x * x + x * p[1]) / (x * x + x * p[2] + p[3]), [4.0, 2, 1, 0.5, 0.25, 0.167, 0.125, 0.1, 0.0833, 0.0714, 0.0625], [0.1957, 0.1947, 0.1735, 0.16, 0.0844, 0.0627, 0.0456, 0.0342, 0.0323, 0.0235, 0.0246], [25, 39, 41.5, 39])?
+	assert all_near(f.popt, [0.19280693458, 0.19128232873, 0.12305650693, 0.13606233068], 1e-7)
+	f = curve_fit((x, p) => p[0] * (1 - exp(-p[1] * x)), [1.0, 2, 3, 5, 7, 10], [109, 149, 149, 191, 213, 224], [100, 0.75])?
+	assert near(f.popt[0], 213.80940889, 1e-8) && near(f.popt[1], 0.54723748542, 1e-8)
+	// Several variables, exact data, and a number of small weight.
+	f = curve_fit((x, p) => p[0] + p[1] * x[0] + p[2] * x[1], [[1, 2], [2, 1], [3, 5], [4, 4]], [9, 8, 22, 21], [1, 1, 1])?
+	assert all_near(f.popt, [1, 2, 3], 1e-12) && f.rss < 1e-20
+	f = curve_fit_sigma((x, p) => p[0] * x, [1.0, 2, 3], [2, 4, 100], [1], [1, 1, 1e9])?
+	assert near(f.popt[0], 2, 1e-9)
+	assert contains(why(() => curve_fit((x, p) => p[0] + p[1] + x, [1.0, 2, 3], [1, 2, 4], [1, 1])), "cannot tell the parameters apart")
+	assert contains(why(() => curve_fit((x, p) => p[0] + x, [1.0, 2, 3], [1, 2, 4], [1, 1])), "p[1] makes no difference")
+	assert contains(why(() => curve_fit((x, p) => p[0] + p[1] * x, [1.0], [1], [1, 1])), "1 points cannot tell 2 parameters")
+	assert contains(why(() => curve_fit((x, p) => ln(p[0]) * x, [1.0, 2], [1, 2], [-1])), "not finite at p0")
+}
+
+test "minimize_bounds" {
+	rosen := (v []float) => 100 * pow(v[1] - v[0] * v[0], 2) + pow(1 - v[0], 2)
+	inf := 1.0 / 0.0
+	assert all_near(minimize_bounds(rosen, [-1.2, 1], [[-inf, inf], [-inf, inf]])?, [1, 1], 1e-6)
+	assert all_near(minimize_bounds(rosen, [-1.2, 1], [[-2, 0.5], [-2, 2]])?, [0.5, 0.25], 1e-7)
+	assert all_near(minimize_bounds(rosen, [2, 3], [[1.5, 9], [-inf, inf]])?, [1.5, 2.25], 1e-7)
+	// f has no value outside; the lowest point is a corner; a start outside; a fixed variable.
+	assert all_near(minimize_bounds(v => sqrt(v[0]) + pow(v[1] - 3, 2) + v[2], [-1, 1, 4], [[0, 5], [0, inf], [4, 4]])?, [0, 3, 4], 1e-7)
+	assert minimize_bounds(v => -v[0] * v[0] - v[1], [1, 0], [[0, 5], [0, 3]])? == [5, 3]
+	assert contains(why(() => minimize_bounds(v => v[0], [1], [[-inf, 5]])), "without end")
+	assert contains(why(() => minimize_bounds(v => v[0], [1], [])), "0 bounds for 1 variables")
+}
+
+test "derivatives that the program gives" {
+	rosen := (v []float) => 100 * pow(v[1] - v[0] * v[0], 2) + pow(1 - v[0], 2)
+	slope := (v []float) => [-400 * (v[1] - v[0] * v[0]) * v[0] - 2 * (1 - v[0]), 200 * (v[1] - v[0] * v[0])]
+	assert all_near(minimize_grad(rosen, [-1.2, 1], slope)?, [1, 1], 1e-13)
+	assert contains(why(() => minimize_grad(rosen, [-1.2, 1], v => [slope(v)[0], 3])), "gives 3.0 as derivative 1 at [-1.2, 1.0], and the values of f show -88.0")
+	assert contains(why(() => minimize_grad(rosen, [-1.2, 1], v => [1])), "returns 1 numbers for 2 variables")
+	xs := [77.6, 114.9, 141.1, 190.8, 239.9, 289, 332.8, 378.4, 434.8, 477.3, 536.8, 593.1, 689.1, 760]
+	ys := [10.07, 14.73, 17.94, 23.93, 29.61, 35.18, 40.02, 44.82, 50.76, 55.05, 61.01, 66.4, 75.47, 81.78]
+	f := (x float, p []float) => p[0] * (1 - exp(-p[1] * x))
+	fit := curve_fit_grad(f, xs, ys, [500, 0.0001], (x, p) => [1 - exp(-p[1] * x), p[0] * x * exp(-p[1] * x)])?
+	assert near(fit.popt[0], 238.94212918, 1e-10) && abs(fit.popt[1] / 5.5015643181e-4 - 1) < 1e-10
+	assert near(fit.perr[0], 2.7070075241, 1e-9)
+	assert contains(why(() => curve_fit_grad(f, xs, ys, [500, 0.0001], (x, p) => [1 - exp(-p[1] * x), x])), "for parameter 1 df gives")
+}
+
+test "dblquad" {
+	assert near(dblquad((y, x) => x * y * y, 0, 2, x => 0, x => x)?, 32.0 / 15, 1e-13)
+	inf := 1.0 / 0.0
+	assert near(dblquad((y, x) => exp(-x * x - y * y), -inf, inf, x => -inf, x => inf)?, PI, 1e-10)
+	assert near(dblquad((y, x) => 1, -1, 1, x => -sqrt(1 - x * x), x => sqrt(1 - x * x))?, PI, 1e-9)
+	assert starts_with(why(() => dblquad((y, x) => 1 / y, 0, 1, x => 0, x => 1)), "dblquad: at x = ")
+}
