@@ -1,0 +1,130 @@
+// Reading command lines and writing numbers, dates and tables.
+import "std/time"
+
+// A command line: its words, and its options `key=value`.
+struct Args {
+	words []str
+	options map[str]str
+}
+
+// Splits at spaces. Double quotes keep spaces, anywhere in a word: name="Big saw".
+fn parse_args(line str) !Args {
+	a := Args{words: [], options: make(map[str]str)}
+	word := ""
+	quoted := false
+	started := false
+	for i in 0..len(line) + 1 {
+		if i < len(line) && line[i] == '"' {
+			quoted = !quoted
+			started = true
+		} else if i == len(line) || (is_space(line[i]) && !quoted) {
+			if started { add_word(a, word) }
+			word = ""
+			started = false
+		} else {
+			word += chr(line[i])
+			started = true
+		}
+	}
+	if quoted { fail "a quote is not closed" }
+	return a
+}
+
+fn add_word(a Args, word str) {
+	eq := find(word, "=")
+	if eq > 0 && all(bytes(word[..eq]), is_letter) {
+		a.options[word[..eq]] = word[eq + 1..]
+	} else {
+		append(a.words, word)
+	}
+}
+
+fn option(a Args, key str) ?str {
+	if !has(a.options, key) { return none }
+	return a.options[key]
+}
+
+// Fails when there are fewer words than the usage needs, or options it does not have.
+fn check_args(a Args, least int, most int, options []str, usage str) ! {
+	if len(a.words) < least || len(a.words) > most { fail "usage: ${usage}" }
+	for k in keys(a.options) {
+		if !contains(options, k) { fail "usage: ${usage}" }
+	}
+}
+
+fn parse_number(text str, what str) !int {
+	if !is_digits(text) || len(text) > 9 { fail "bad ${what} ${text}" }
+	return parse_int(text)?
+}
+
+fn parse_money(text str) !int {
+	p := split(text, ".")
+	if len(p) > 2 || !is_digits(p[0]) || len(p[0]) > 9 { fail "bad amount ${text}" }
+	cents := 0
+	if len(p) == 2 {
+		if !is_digits(p[1]) || len(p[1]) > 2 { fail "bad amount ${text}" }
+		cents = parse_int(p[1])?
+		if len(p[1]) == 1 { cents *= 10 }
+	}
+	return parse_int(p[0])? * 100 + cents
+}
+
+fn money(cents int) str {
+	n := abs(cents)
+	sign := ""
+	if cents < 0 { sign = "-" }
+	rest := str(n % 100)
+	if len(rest) == 1 { rest = "0" + rest }
+	return "${sign}${n / 100}.${rest}"
+}
+
+// The number of a day: 2026-01-01 is 20454.
+fn parse_day(text str) !int {
+	d := date_parse_iso(text) catch e { fail "bad date ${text}" }
+	if len(text) != 10 { fail "bad date ${text}" }
+	return date_to_unix(d) / 86400
+}
+
+fn day_text(day int) str {
+	return date_iso(date_from_unix(day * 86400))[..10]
+}
+
+// Characters, not bytes.
+fn width(s str) int {
+	return len(filter(bytes(s), b => b < 128 || b >= 192))
+}
+
+// Lines of cells in columns, two spaces apart, without spaces at the end of a line.
+fn table(rows [][]str) str {
+	if len(rows) == 0 { return "nothing" }
+	widths := make([]int, len(rows[0]))
+	for row in rows {
+		for i, cell in row { widths[i] = max(widths[i], width(cell)) }
+	}
+	out := make([]str, 0)
+	for row in rows {
+		line := ""
+		for i, cell in row { line += cell + repeat(" ", widths[i] + 2 - width(cell)) }
+		append(out, trim(line))
+	}
+	return join(out, "\n")
+}
+
+test "command lines" {
+	a := parse_args("item add \"big saw\" group=tools name=\"A b\" =x")?
+	assert a.words == ["item", "add", "big saw", "=x"]
+	assert a.options["group"] == "tools" && a.options["name"] == "A b"
+	assert parse_args("say \"\"")?.words == ["say", ""]
+}
+
+test "money and days" {
+	assert parse_money("12.5")? == 1250 && parse_money("7")? == 700 && parse_money("0.05")? == 5
+	assert money(1205) == "12.05" && money(-5) == "-0.05"
+	assert day_text(parse_day("2026-02-28")? + 1) == "2026-03-01"
+	for bad in ["1.234", "-1", "", "1."] { assert (parse_money(bad) or -1) == -1 }
+}
+
+test "tables" {
+	assert table([["a", "bcd"], ["efg", ""]]) == "a    bcd\nefg"
+	assert table([]) == "nothing"
+}

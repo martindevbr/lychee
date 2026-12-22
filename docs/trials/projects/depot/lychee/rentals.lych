@@ -1,0 +1,182 @@
+// The life of a rental: quote, book, pick up, extend, return, cancel.
+import "model.lych"
+import "text.lych"
+import "pricing.lych"
+import "stock.lych"
+import "billing.lych"
+import "catalog.lych"
+
+// What a customer asks for: FROM TO CODE[:UNITS]...
+struct Wish {
+	start int
+	end int
+	lines []Line
+}
+
+fn parse_wish(s Store, words []str) !Wish {
+	start := parse_day(words[0])?
+	end := parse_day(words[1])?
+	if end < start { fail "the end is before the start" }
+	w := Wish{start: start, end: end}
+	for word in words[2..] {
+		p := split(word, ":")
+		it := find_item(s, p[0])?
+		units := 1
+		if len(p) > 1 { units = parse_number(p[1], "number")? }
+		if units < 1 || len(p) > 2 { fail "bad number in ${word}" }
+		if any(w.lines, l => l.code == it.code) { fail "${it.code} is there twice" }
+		append(w.lines, Line{code: it.code, units: units, rate: it.rate})
+	}
+	return w
+}
+
+fn price_text(c Customer, w Wish) str {
+	price := rent_price(w.lines, w.start, w.end)
+	off := discount(c.tier, price)
+	out := map(w.lines, l => "${l.code} x${l.units} ${money(line_price(l, w.start, w.end))}")
+	if off > 0 { append(out, "discount ${discount_percent(c.tier, price)}% ${money(-off)}") }
+	append(out, "total ${money(price - off)}")
+	return join(out, "\n")
+}
+
+fn quote_command(s Store, a Args) !str {
+	check_args(a, 5, 99, [], "quote CUSTOMER FROM TO CODE[:UNITS]...")?
+	c := customer_arg(s, a.words[1])?
+	return price_text(c, parse_wish(s, a.words[2..])?)
+}
+
+fn check_free(s Store, lines []Line, start int, end int, except int) ! {
+	for l in lines {
+		free := free_units(s, find_item(s, l.code)?, start, end, except)
+		if l.units > free { fail "only ${max(free, 0)} of ${l.code} free" }
+	}
+}
+
+fn rent_command(s Store, a Args) !str {
+	check_args(a, 5, 99, [], "rent CUSTOMER FROM TO CODE[:UNITS]...")?
+	c := customer_arg(s, a.words[1])?
+	if c.blocked { fail "${c.name} is blocked" }
+	w := parse_wish(s, a.words[2..])?
+	if w.start < s.today { fail "the start is in the past" }
+	check_free(s, w.lines, w.start, w.end, 0)?
+	r := Rental{id: len(s.rentals) + 1, customer: c.id, start: w.start, end: w.end, lines: w.lines, state: Booked}
+	append(s.rentals, r)
+	return "rental ${r.id}\n${price_text(c, w)}"
+}
+
+fn rental_arg(s Store, text str) !Rental {
+	return find_rental(s, parse_number(text, "rental")?)
+}
+
+fn need_state(r Rental, state State) ! {
+	if r.state != state { fail "rental ${r.id} is ${state_name(r.state)}" }
+}
+
+fn pickup_command(s Store, a Args) !str {
+	check_args(a, 2, 2, [], "pickup RENTAL")?
+	r := rental_arg(s, a.words[1])?
+	need_state(r, Booked)?
+	if s.today < r.start { fail "rental ${r.id} starts on ${day_text(r.start)}" }
+	if s.today > r.end { fail "rental ${r.id} ended on ${day_text(r.end)}" }
+	r.state = Out
+	r.picked = s.today
+	return "out, deposit ${money(deposit_of(s, r)?)}"
+}
+
+fn cancel_command(s Store, a Args) !str {
+	check_args(a, 2, 2, [], "cancel RENTAL")?
+	r := rental_arg(s, a.words[1])?
+	need_state(r, Booked)?
+	r.state = Cancelled
+	return "cancelled ${r.id}"
+}
+
+fn extend_command(s Store, a Args) !str {
+	check_args(a, 3, 3, [], "extend RENTAL TO")?
+	r := rental_arg(s, a.words[1])?
+	if r.state != Out { need_state(r, Booked)? }
+	end := parse_day(a.words[2])?
+	if end <= r.end { fail "rental ${r.id} ends on ${day_text(r.end)}" }
+	check_free(s, r.lines, r.end + 1, end, r.id)?
+	c := find_customer(s, r.customer)?
+	before := rent_price(r.lines, r.start, r.end)
+	after := rent_price(r.lines, r.start, end)
+	more := after - discount(c.tier, after) - (before - discount(c.tier, before))
+	r.end = end
+	return "until ${day_text(end)}, ${money(more)} more"
+}
+
+// A rental that comes back early still costs what was booked.
+fn return_command(s Store, a Args) !str {
+	check_args(a, 2, 2, [], "return RENTAL")?
+	r := rental_arg(s, a.words[1])?
+	need_state(r, Out)?
+	r.state = Returned
+	r.returned = s.today
+	v := make_invoice(s, r)?
+	return "returned, deposit ${money(deposit_of(s, r)?)} back\n${invoice_text(s, v)?}"
+}
+
+fn rental_command(s Store, a Args) !str {
+	verb := a.words[1]
+	if verb == "show" { return show_rental(s, a)? }
+	if verb == "list" { return list_rentals(s, a)? }
+	fail "unknown command rental ${verb}"
+}
+
+fn show_rental(s Store, a Args) !str {
+	check_args(a, 3, 3, [], "rental show ID")?
+	r := rental_arg(s, a.words[2])?
+	c := find_customer(s, r.customer)?
+	out := ["rental ${r.id}, ${state_name(r.state)}", "customer ${c.name}", "from ${day_text(r.start)} to ${day_text(r.end)}"]
+	if day := r.picked { append(out, "picked up ${day_text(day)}") }
+	if day := r.returned { append(out, "returned ${day_text(day)}") }
+	append(out, price_text(c, Wish{start: r.start, end: r.end, lines: r.lines}))
+	return join(out, "\n")
+}
+
+fn list_rentals(s Store, a Args) !str {
+	check_args(a, 2, 2, ["state", "customer", "item"], "rental list [state= customer= item=]")?
+	found := s.rentals
+	if v := option(a, "state") {
+		state := state_named(v)?
+		found = filter(found, r => r.state == state)
+	}
+	if v := option(a, "customer") {
+		id := customer_arg(s, v)?.id
+		found = filter(found, r => r.customer == id)
+	}
+	if v := option(a, "item") { found = filter(found, r => units_in(r, v) > 0) }
+	rows := make([][]str, 0)
+	for r in found { append(rows, ["#${r.id}", find_customer(s, r.customer)?.name, day_text(r.start), day_text(r.end), state_name(r.state), lines_text(r.lines)]) }
+	return table(rows)
+}
+
+fn lines_text(lines []Line) str {
+	return join(map(lines, l => "${l.code}:${l.units}"), " ")
+}
+
+// A shop on day 100 with a booked rental of two saws for three days.
+fn test_shop() Store {
+	s := new_store(100)
+	append(s.items, Item{code: "saw", name: "Saw", group: "tools", rate: 1000, deposit: 5000, units: 2})
+	append(s.customers, Customer{id: 1, name: "Ann", tier: Silver})
+	append(s.rentals, Rental{id: 1, customer: 1, start: 100, end: 102, lines: [Line{code: "saw", units: 2, rate: 1000}], state: Booked})
+	return s
+}
+
+test "a rental from booking to return" {
+	s := test_shop()
+	assert pickup_command(s, parse_args("pickup 1")?)? == "out, deposit 100.00"
+	assert extend_command(s, parse_args("extend 1 1970-04-14")?)? == "until 1970-04-14, 19.00 more"
+	s.today = 105
+	return_command(s, parse_args("return 1")?)?
+	assert s.rentals[0].state == Returned && s.rentals[0].returned == 105
+	assert map(s.invoices[0].charges, x => x.amount) == [8000, -400, 6000]
+}
+
+test "nothing free" {
+	s := test_shop()
+	msg := rent_command(s, parse_args("rent 1 1970-04-12 1970-04-14 saw")?) catch e { e }
+	assert msg == "only 0 of saw free" && len(s.rentals) == 1
+}

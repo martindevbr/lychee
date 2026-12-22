@@ -1,0 +1,105 @@
+// CSV in and out, and search.
+import "std/csv"
+import "std/fs"
+import "model.lych"
+import "text.lych"
+import "billing.lych"
+import "catalog.lych"
+
+fn export_command(s Store, a Args) !str {
+	check_args(a, 2, 2, [], "export items|customers|rentals|invoices|payments")?
+	what := a.words[1]
+	rows := make([][]str, 0)
+	if what == "items" {
+		append(rows, ["code", "name", "group", "rate", "deposit", "units"])
+		for it in sorted_items(s) { append(rows, [it.code, it.name, it.group, money(it.rate), money(it.deposit), str(it.units)]) }
+	} else if what == "customers" {
+		append(rows, ["id", "name", "email", "tier", "blocked", "owes"])
+		for c in s.customers { append(rows, [str(c.id), c.name, c.email or "", tier_name(c.tier), yes_no(c.blocked), money(billed(s, c.id) - paid(s, c.id))]) }
+	} else if what == "rentals" {
+		append(rows, ["id", "customer", "from", "to", "state", "code", "units", "rate"])
+		for r in s.rentals {
+			for l in r.lines { append(rows, [str(r.id), str(r.customer), day_text(r.start), day_text(r.end), state_name(r.state), l.code, str(l.units), money(l.rate)]) }
+		}
+	} else if what == "invoices" {
+		append(rows, ["id", "customer", "rental", "day", "text", "amount"])
+		for v in s.invoices {
+			for x in v.charges { append(rows, [str(v.id), str(v.customer), str(v.rental), day_text(v.day), x.text, money(x.amount)]) }
+		}
+	} else if what == "payments" {
+		append(rows, ["customer", "day", "amount", "method", "note"])
+		for p in s.payments { append(rows, [str(p.customer), day_text(p.day), money(p.amount), method_name(p.method), p.note]) }
+	} else {
+		fail "unknown command export ${what}"
+	}
+	return trim(csv_text(rows))
+}
+
+fn yes_no(b bool) str {
+	if b { return "yes" }
+	return "no"
+}
+
+// Adds items from a CSV file, or changes those that exist. Nothing changes when a line is bad.
+fn import_command(s Store, a Args) !str {
+	check_args(a, 2, 2, [], "import FILE")?
+	path := a.words[1]
+	text := read_file(path) catch e { fail "cannot read ${path}" }
+	rows := csv_parse(text) catch e { fail "${path} is not CSV" }
+	if len(rows) == 0 || rows[0] != ["code", "name", "group", "rate", "deposit", "units"] { fail "${path} needs the columns of export items" }
+	read := make([]Item, 0)
+	for i, row in rows[1..] { append(read, item_of(row) catch e { fail "row ${i + 1}: ${e}" }) }
+	added := 0
+	for it in read {
+		if at := index_of(s, it.code) {
+			s.items[at] = it
+		} else {
+			append(s.items, it)
+			added += 1
+		}
+	}
+	return "${added} added, ${len(read) - added} changed"
+}
+
+fn index_of(s Store, code str) ?int {
+	for i, it in s.items {
+		if it.code == code { return i }
+	}
+	return none
+}
+
+fn item_of(row []str) !Item {
+	if len(row) != 6 { fail "6 fields are needed" }
+	if row[0] == "" || contains(row[0], ":") { fail "bad code ${row[0]}" }
+	return Item{code: row[0], name: row[1], group: row[2], rate: parse_money(row[3])?, deposit: parse_money(row[4])?, units: parse_number(row[5], "number")?}
+}
+
+// Items and customers whose texts contain all the words, in upper or lower case.
+fn find_command(s Store, a Args) !str {
+	check_args(a, 2, 99, [], "find WORD...")?
+	wanted := map(a.words[1..], w => lower(w))
+	rows := make([][]str, 0)
+	for it in sorted_items(s) {
+		text := lower("${it.code} ${it.name} ${it.group}")
+		if all(wanted, w => contains(text, w)) { append(rows, ["item", it.code, it.name]) }
+	}
+	for c in s.customers {
+		text := lower("${c.name} ${c.email or ""}")
+		if all(wanted, w => contains(text, w)) { append(rows, ["customer", str(c.id), c.name]) }
+	}
+	return table(rows)
+}
+
+test "a bad row of an import changes nothing" {
+	path := "${exe_path()}-items.csv"
+	s := new_store(1)
+	append(s.items, Item{code: "saw", name: "Saw", group: "tools", rate: 100, units: 1})
+	a := Args{words: ["import", path], options: make(map[str]str)}
+	write_file(path, "code,name,group,rate,deposit,units\nsaw,\"Saw, big\",tools,2.5,0,4\naxe,Axe,tools,x,0,1\n")?
+	assert (import_command(s, a) catch e { e }) == "row 2: bad amount x"
+	assert s.items[0].rate == 100
+	write_file(path, "code,name,group,rate,deposit,units\nsaw,\"Saw, big\",tools,2.5,0,4\naxe,Axe,tools,1,0,1\n")?
+	assert import_command(s, a)? == "1 added, 1 changed"
+	assert export_command(s, parse_args("export items")?)? == "code,name,group,rate,deposit,units\naxe,Axe,tools,1.00,0.00,1\nsaw,\"Saw, big\",tools,2.50,0.00,4"
+	delete_file(path)?
+}

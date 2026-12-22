@@ -1,0 +1,51 @@
+// What a rental costs.
+import "model.lych"
+
+// A full week costs five days.
+fn paid_days(days int) int {
+	return days / 7 * 5 + min(days % 7, 5)
+}
+
+fn line_price(line Line, start int, end int) int {
+	return line.units * line.rate * paid_days(end - start + 1)
+}
+
+fn rent_price(lines []Line, start int, end int) int {
+	return sum(map(lines, l => line_price(l, start, end)))
+}
+
+// Percent off for a customer; large rentals get 5 more.
+fn discount_percent(tier Tier, price int) int {
+	percent := 0
+	match tier {
+		Basic { }
+		Silver { percent = 5 }
+		Gold { percent = 10 }
+	}
+	if price >= 100000 { percent += 5 }
+	return percent
+}
+
+// Rounded half up to a cent.
+fn discount(tier Tier, price int) int {
+	return (price * discount_percent(tier, price) + 50) / 100
+}
+
+// Each day after the end costs one and a half days, without a discount.
+fn late_fee(lines []Line, end int, returned int) int {
+	late := max(returned - end, 0)
+	per_day := sum(map(lines, l => l.units * l.rate))
+	return (per_day * late * 3 + 1) / 2
+}
+
+test "weeks are cheaper" {
+	assert paid_days(1) == 1 && paid_days(5) == 5 && paid_days(6) == 5 && paid_days(7) == 5 && paid_days(8) == 6 && paid_days(14) == 10
+	assert rent_price([Line{code: "a", units: 2, rate: 100}, Line{code: "b", units: 1, rate: 50}], 10, 12) == 750
+}
+
+test "discounts and late fees" {
+	assert discount(Basic, 5000) == 0 && discount(Silver, 5000) == 250 && discount(Gold, 5) == 1
+	assert discount(Basic, 100000) == 5000 && discount(Gold, 100000) == 15000
+	lines := [Line{code: "a", units: 1, rate: 333}]
+	assert late_fee(lines, 10, 10) == 0 && late_fee(lines, 10, 11) == 500 && late_fee(lines, 10, 8) == 0
+}

@@ -1,0 +1,73 @@
+// How many units of an item are free.
+import "model.lych"
+import "text.lych"
+
+// Whether the rental holds its units on this day. Units that are late stay out until they
+// come back, so a rental that is out holds them up to today at least.
+fn holds(s Store, r Rental, day int) bool {
+	match r.state {
+		Booked { return day >= r.start && day <= r.end }
+		Out { return day >= r.start && day <= max(r.end, s.today) }
+		else { return false }
+	}
+}
+
+fn units_in(r Rental, code str) int {
+	n := 0
+	for l in r.lines {
+		if l.code == code { n += l.units }
+	}
+	return n
+}
+
+// Units held on a day by all rentals but the one with the number `except`.
+fn held_units(s Store, code str, day int, except int) int {
+	n := 0
+	for r in s.rentals {
+		if r.id != except && holds(s, r, day) { n += units_in(r, code) }
+	}
+	return n
+}
+
+// The fewest free units on any day from start to end.
+fn free_units(s Store, it Item, start int, end int, except int) int {
+	least := it.units
+	for day in start..end + 1 { least = min(least, it.units - held_units(s, it.code, day, except)) }
+	return least
+}
+
+fn free_command(s Store, a Args) !str {
+	check_args(a, 4, 4, [], "free CODE FROM TO")?
+	it := find_item(s, a.words[1])?
+	start := parse_day(a.words[2])?
+	end := parse_day(a.words[3])?
+	if end < start { fail "the end is before the start" }
+	return "${max(free_units(s, it, start, end, 0), 0)} of ${it.units} free"
+}
+
+// One line per day: the free units and the rentals that hold the others.
+fn calendar_command(s Store, a Args) !str {
+	check_args(a, 4, 4, [], "calendar CODE FROM DAYS")?
+	it := find_item(s, a.words[1])?
+	start := parse_day(a.words[2])?
+	days := parse_number(a.words[3], "number")?
+	if days < 1 || days > 62 { fail "bad number ${days}" }
+	rows := make([][]str, 0)
+	for day in start..start + days {
+		holders := filter(s.rentals, r => holds(s, r, day) && units_in(r, it.code) > 0)
+		append(rows, [day_text(day), str(it.units - held_units(s, it.code, day, 0)), join(map(holders, r => "#${r.id}"), " ")])
+	}
+	return table(rows)
+}
+
+test "free units" {
+	s := new_store(10)
+	saw := Item{code: "saw", rate: 1, units: 3}
+	append(s.items, saw)
+	append(s.rentals, Rental{id: 1, start: 10, end: 12, lines: [Line{code: "saw", units: 2}], state: Booked})
+	append(s.rentals, Rental{id: 2, start: 5, end: 8, lines: [Line{code: "saw", units: 1}], state: Out})
+	assert free_units(s, saw, 9, 9, 0) == 2
+	assert free_units(s, saw, 9, 10, 0) == 0
+	assert free_units(s, saw, 11, 13, 0) == 1
+	assert free_units(s, saw, 11, 13, 1) == 3
+}

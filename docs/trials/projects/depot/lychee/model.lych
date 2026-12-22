@@ -1,0 +1,167 @@
+// The data of the shop and how it is looked up, loaded and saved.
+import "std/fs"
+import "std/json"
+
+enum Tier { Basic, Silver, Gold }
+
+enum State { Booked, Out, Returned, Cancelled }
+
+enum Method { Cash, Card, Transfer }
+
+struct Item {
+	code str
+	name str
+	group str
+	// Cents per day and unit.
+	rate int
+	deposit int
+	units int
+}
+
+struct Customer {
+	id int
+	name str
+	email ?str
+	tier Tier
+	blocked bool
+}
+
+// Some units of an item in a rental, at the rate of the day it was booked.
+struct Line {
+	code str
+	units int
+	rate int
+}
+
+// Days are numbers, see dates. Both ends of a rental are rented days.
+struct Rental {
+	id int
+	customer int
+	start int
+	end int
+	lines []Line
+	state State
+	picked ?int
+	returned ?int
+}
+
+struct Charge {
+	text str
+	group str
+	amount int
+}
+
+struct Invoice {
+	id int
+	customer int
+	rental int
+	day int
+	charges []Charge
+}
+
+struct Payment {
+	customer int
+	day int
+	amount int
+	method Method
+	note str
+}
+
+struct Store {
+	today int
+	items []Item
+	customers []Customer
+	rentals []Rental
+	invoices []Invoice
+	payments []Payment
+}
+
+fn new_store(today int) Store {
+	return Store{today: today}
+}
+
+fn load_store(path str, today int) !Store {
+	if !file_exists(path) { return new_store(today) }
+	return json_decode[Store](read_file(path)?) catch e { fail "cannot read ${path}: ${e}" }
+}
+
+fn save_store(s Store, path str) ! {
+	write_file(path, json_encode(s))?
+}
+
+fn find_item(s Store, code str) !Item {
+	for it in s.items {
+		if it.code == code { return it }
+	}
+	fail "no item ${code}"
+}
+
+fn find_customer(s Store, id int) !Customer {
+	for c in s.customers {
+		if c.id == id { return c }
+	}
+	fail "no customer ${id}"
+}
+
+fn find_rental(s Store, id int) !Rental {
+	for r in s.rentals {
+		if r.id == id { return r }
+	}
+	fail "no rental ${id}"
+}
+
+fn find_invoice(s Store, id int) !Invoice {
+	for v in s.invoices {
+		if v.id == id { return v }
+	}
+	fail "no invoice ${id}"
+}
+
+fn tier_name(t Tier) str {
+	return lower(str(t))
+}
+
+fn state_name(s State) str {
+	return lower(str(s))
+}
+
+fn method_name(m Method) str {
+	return lower(str(m))
+}
+
+fn tier_named(name str) !Tier {
+	if name == "basic" { return Basic }
+	if name == "silver" { return Silver }
+	if name == "gold" { return Gold }
+	fail "no tier ${name}"
+}
+
+fn state_named(name str) !State {
+	if name == "booked" { return Booked }
+	if name == "out" { return Out }
+	if name == "returned" { return Returned }
+	if name == "cancelled" { return Cancelled }
+	fail "no state ${name}"
+}
+
+fn method_named(name str) !Method {
+	if name == "cash" { return Cash }
+	if name == "card" { return Card }
+	if name == "transfer" { return Transfer }
+	fail "no method ${name}"
+}
+
+test "lookups" {
+	s := new_store(1)
+	append(s.items, Item{code: "saw", name: "Saw", group: "tools", rate: 500, units: 2})
+	append(s.customers, Customer{id: 1, name: "Ann", tier: Gold})
+	assert find_item(s, "saw")?.name == "Saw"
+	assert find_customer(s, 1)?.tier == Gold
+	msg := ""
+	find_item(s, "axe") catch e {
+		msg = e
+		Item{}
+	}
+	assert msg == "no item axe"
+	assert json_decode[Store](json_encode(s))? == s
+}

@@ -1,0 +1,157 @@
+// Invoices, payments, deposits and what customers owe.
+import "model.lych"
+import "text.lych"
+import "pricing.lych"
+import "catalog.lych"
+
+// Invoices are due after this many days.
+const DUE = 14
+
+fn deposit_of(s Store, r Rental) !int {
+	total := 0
+	for l in r.lines { total += l.units * find_item(s, l.code)?.deposit }
+	return total
+}
+
+// The invoice of a rental that came back.
+fn make_invoice(s Store, r Rental) !Invoice {
+	c := find_customer(s, r.customer)?
+	v := Invoice{id: len(s.invoices) + 1, customer: c.id, rental: r.id, day: s.today}
+	for l in r.lines {
+		it := find_item(s, l.code)?
+		append(v.charges, Charge{text: "${it.name} x${l.units}", group: it.group, amount: line_price(l, r.start, r.end)})
+	}
+	price := rent_price(r.lines, r.start, r.end)
+	off := discount(c.tier, price)
+	if off > 0 { append(v.charges, Charge{text: "discount", amount: -off}) }
+	late := late_fee(r.lines, r.end, r.returned or r.end)
+	if late > 0 { append(v.charges, Charge{text: "late fee", amount: late}) }
+	append(s.invoices, v)
+	return v
+}
+
+fn invoice_total(v Invoice) int {
+	return sum(map(v.charges, x => x.amount))
+}
+
+fn billed(s Store, customer int) int {
+	return sum(map(filter(s.invoices, v => v.customer == customer), v => invoice_total(v)))
+}
+
+fn paid(s Store, customer int) int {
+	return sum(map(filter(s.payments, p => p.customer == customer), p => p.amount))
+}
+
+// What is left to pay of an invoice. Payments cover the oldest invoices first.
+fn open_amount(s Store, v Invoice) int {
+	left := paid(s, v.customer)
+	for x in s.invoices {
+		if x.customer != v.customer { continue }
+		total := invoice_total(x)
+		if x.id == v.id { return max(total - max(left, 0), 0) }
+		left -= total
+	}
+	return 0
+}
+
+fn is_overdue(s Store, v Invoice) bool {
+	return s.today > v.day + DUE && open_amount(s, v) > 0
+}
+
+fn status_text(s Store, v Invoice) str {
+	open := open_amount(s, v)
+	if open == 0 { return "paid" }
+	if is_overdue(s, v) { return "overdue ${money(open)}" }
+	return "open ${money(open)}"
+}
+
+fn invoice_text(s Store, v Invoice) !str {
+	out := ["invoice ${v.id}, ${day_text(v.day)}, ${find_customer(s, v.customer)?.name}"]
+	for x in v.charges { append(out, "${x.text} ${money(x.amount)}") }
+	append(out, "total ${money(invoice_total(v))}")
+	return join(out, "\n")
+}
+
+fn invoice_command(s Store, a Args) !str {
+	check_args(a, 2, 2, [], "invoice ID")?
+	v := find_invoice(s, parse_number(a.words[1], "invoice")?)?
+	return "${invoice_text(s, v)?}\n${status_text(s, v)}"
+}
+
+fn invoices_command(s Store, a Args) !str {
+	check_args(a, 1, 1, ["customer", "status"], "invoices [customer= status=paid|open|overdue]")?
+	found := s.invoices
+	if v := option(a, "customer") {
+		id := customer_arg(s, v)?.id
+		found = filter(found, x => x.customer == id)
+	}
+	rows := make([][]str, 0)
+	for v in found {
+		status := status_text(s, v)
+		if starts_with(status, option(a, "status") or "") { append(rows, [str(v.id), day_text(v.day), find_customer(s, v.customer)?.name, money(invoice_total(v)), status]) }
+	}
+	return table(rows)
+}
+
+fn pay_command(s Store, a Args) !str {
+	check_args(a, 3, 3, ["method", "note"], "pay CUSTOMER AMOUNT [method=cash|card|transfer note=]")?
+	c := customer_arg(s, a.words[1])?
+	amount := parse_money(a.words[2])?
+	if amount == 0 { fail "bad amount ${a.words[2]}" }
+	method := method_named(option(a, "method") or "cash")?
+	append(s.payments, Payment{customer: c.id, day: s.today, amount: amount, method: method, note: option(a, "note") or ""})
+	return balance_text(s, c)
+}
+
+fn balance_text(s Store, c Customer) str {
+	owes := billed(s, c.id) - paid(s, c.id)
+	if owes > 0 { return "${c.name} owes ${money(owes)}" }
+	if owes < 0 { return "${c.name} has ${money(-owes)} to spare" }
+	return "${c.name} owes nothing"
+}
+
+fn balance_command(s Store, a Args) !str {
+	check_args(a, 2, 2, [], "balance CUSTOMER")?
+	return balance_text(s, customer_arg(s, a.words[1])?)
+}
+
+struct Entry {
+	day int
+	text str
+	amount int
+}
+
+// Invoices and payments of a customer by day, with what is owed after each.
+fn statement_command(s Store, a Args) !str {
+	check_args(a, 2, 2, [], "statement CUSTOMER")?
+	c := customer_arg(s, a.words[1])?
+	entries := make([]Entry, 0)
+	for v in s.invoices {
+		if v.customer == c.id { append(entries, Entry{day: v.day, text: "invoice ${v.id}", amount: invoice_total(v)}) }
+	}
+	for p in s.payments {
+		if p.customer != c.id { continue }
+		text := method_name(p.method)
+		if p.note != "" { text += " (${p.note})" }
+		append(entries, Entry{day: p.day, text: text, amount: -p.amount})
+	}
+	sort_by(entries, e => e.day)
+	rows := make([][]str, 0)
+	owes := 0
+	for e in entries {
+		owes += e.amount
+		append(rows, [day_text(e.day), e.text, money(e.amount), money(owes)])
+	}
+	return "${table(rows)}\n${balance_text(s, c)}"
+}
+
+test "payments cover the oldest invoice first" {
+	s := new_store(30)
+	append(s.customers, Customer{id: 1, name: "Ann", tier: Basic})
+	append(s.invoices, Invoice{id: 1, customer: 1, day: 10, charges: [Charge{text: "x", amount: 1000}]})
+	append(s.invoices, Invoice{id: 2, customer: 1, day: 20, charges: [Charge{text: "x", amount: 500}]})
+	assert map(s.invoices, v => status_text(s, v)) == ["overdue 10.00", "open 5.00"]
+	assert pay_command(s, parse_args("pay 1 12 method=card")?)? == "Ann owes 3.00"
+	assert map(s.invoices, v => status_text(s, v)) == ["paid", "open 3.00"]
+	assert pay_command(s, parse_args("pay 1 4")?)? == "Ann has 1.00 to spare"
+}
