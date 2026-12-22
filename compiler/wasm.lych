@@ -74,6 +74,7 @@ fn wm_prepare(cx LwCx, lowered []?IrFunc) BkProg {
 		for n in ["__thr_main", "__thr_inbox", "__thr_push", "__thr_pop", "__thr_block"] { append(roots, cx.index[n]) }
 	}
 	p.keep = bk_reached(p, roots)
+	bp_layouts(p)
 	if threads { ww_transform(p) }
 	return p
 }

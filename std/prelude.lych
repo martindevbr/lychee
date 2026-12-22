@@ -369,7 +369,10 @@ fn __ovf_note(where str) {
 ")
 }
 
+// Stops the program with a report. Checks in the code give no place (0, on Windows and Linux):
+// it stands in the table for stack traces, with the call that came here.
 fn __trap(msg str, where str) {
+	if __addr(where) == 0 { where = __trap_place(__sp(), __pc()) }
 	// Under a recover point the report goes straight to __gerr, so that no local of this
 	// frame, which __unwind abandons, holds a reference to it.
 	if __grec != 0 {

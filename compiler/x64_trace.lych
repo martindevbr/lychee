@@ -82,7 +82,7 @@ fn _copy(t XmTexts, copy int) int {
 //
 // The frame is what lies between rsp and the return address, in words of 8 bytes; `pushed` is
 // what lies below it during a call, in the same unit. Of a function of the runtime, which no
-// trace shows, only calls are listed that have one of the two flags.
+// trace shows, only calls are listed that have one of the two flags or report an error.
 fn xm_trace_table(g XmGen) int {
 	names := g.p.cx.names
 	// A function that calls nothing and has no frame is never on the way up from an error.
@@ -108,8 +108,10 @@ fn xm_trace_table(g XmGen) int {
 			depth = a.bound_depth[j]
 		}
 		wanted := make([]int, 0)
+		reports := make([]bool, len(a.site_ret))
+		for j in a.site_traps { reports[j] = true }
 		for j, place in a.site_place {
-			if shown != "" || a.site_extra[j] != 0 || ir_copy(place) != 0 { append(wanted, j) }
+			if shown != "" || reports[j] || a.site_extra[j] != 0 || ir_copy(place) != 0 { append(wanted, j) }
 		}
 		xm_num(records, len(wanted))
 		ret := 0
