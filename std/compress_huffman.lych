@@ -1,0 +1,97 @@
+// Part of std/compress: Huffman codes for the numbers that deflate has to write.
+
+// Finds a code length of at most limit bits for each of the symbols 0..n from how often it
+// occurs, into lens. At least two symbols get a code, because some programs want that.
+fn __huf_lengths(freq []int, n int, limit int, lens []int) {
+	// How often and which, in one number each, sorted.
+	used := make([]int, 0)
+	for i in 0..n {
+		lens[i] = 0
+		if freq[i] > 0 { append(used, (freq[i] << 10) | i) }
+	}
+	for i in 0..2 {
+		if len(used) < 2 && freq[i] == 0 { append(used, (1 << 10) | i) }
+	}
+	sort_ints(used)
+	m := len(used)
+	// The lengths without a limit, in place (Moffat and Katajainen).
+	a := map(used, x => x >> 10)
+	root := 0
+	leaf := 0
+	for next in 0..m - 1 {
+		sum := 0
+		for k in 0..2 {
+			if leaf >= m || (root < next && a[root] < a[leaf]) {
+				sum += a[root]
+				a[root] = next
+				root += 1
+			} else {
+				sum += a[leaf]
+				leaf += 1
+			}
+		}
+		a[next] = sum
+	}
+	// a[k] is the parent of node k: turn it into depths, from the root down.
+	a[m - 2] = 0
+	k := m - 3
+	while k >= 0 {
+		a[k] = a[a[k]] + 1
+		k -= 1
+	}
+	count := make([]int, max(limit, 64) + 1)
+	free := 1
+	taken := 0
+	depth := 0
+	root = m - 2
+	while free > 0 {
+		while root >= 0 && a[root] == depth {
+			taken += 1
+			root -= 1
+		}
+		cut := min(depth, limit)
+		if free > taken { count[cut] += free - taken }
+		free = taken * 2
+		taken = 0
+		depth += 1
+	}
+	// Codes cut to the limit take more room than there is: lengthen others until they fit.
+	room := 0
+	for i in 1..limit + 1 { room += count[i] << (limit - i) }
+	while room > 1 << limit {
+		count[limit] -= 1
+		i := limit - 1
+		while count[i] == 0 { i -= 1 }
+		count[i] -= 1
+		count[i + 1] += 2
+		room -= 1
+	}
+	// The rarest symbols get the longest codes.
+	at := 0
+	i := limit
+	while i > 0 {
+		for x in 0..count[i] {
+			lens[used[at] & 1023] = i
+			at += 1
+		}
+		i -= 1
+	}
+}
+
+// The codes for the lengths, with the first bit lowest, as deflate writes them.
+fn __huf_codes(lens []int, n int, codes []int) {
+	count := make([]int, 17)
+	for i in 0..n { count[lens[i]] += 1 }
+	count[0] = 0
+	next := make([]int, 17)
+	for k in 1..16 { next[k] = (next[k - 1] + count[k - 1]) << 1 }
+	for i in 0..n {
+		k := lens[i]
+		if k == 0 { continue }
+		c := next[k]
+		next[k] = c + 1
+		back := 0
+		for b in 0..k { back = back | (((c >> b) & 1) << (k - 1 - b)) }
+		codes[i] = back
+	}
+}
