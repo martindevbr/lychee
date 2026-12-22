@@ -1,13 +1,19 @@
 # 14. Data and other services
 
-## 14.1 Clients for common databases and services (P2, L)
+The order and the reasons are in [LIBRARIES.md](../LIBRARIES.md).
 
-**In short:** real systems often talk to PostgreSQL, MySQL, Redis or S3-style storage. Lychee has its own embedded database but no clients for these.
+## 14.1 A client for PostgreSQL (P1, M)
 
-**Underneath:** each is a wire protocol over TCP, sometimes with TLS. PostgreSQL's protocol is well documented, and Redis's protocol (RESP) is very small. They depend on item 4.5 (plain TCP) and benefit from item 6.5 (typed data mapping).
+**In short:** most systems that exist keep their data in a server, most often PostgreSQL, and Lychee cannot talk to one. Until it can, it only serves new systems on one machine. Number 2 of the list; needs item 4.5.
 
-## 14.2 Email, images, compression, archives (P3, M each)
+## 14.2 Mail (P2, S)
 
-**In short:** sending email (SMTP), reading and resizing images (PNG, JPEG), gzip and zip files are common needs of websites and systems.
+**In short:** sign-up, password reset and reports need SMTP. Number 4 of the list; needs item 4.5.
 
-**Underneath:** each is a self-contained module written in Lychee. Deflate is shared by gzip, zip and PNG, so it should come first.
+## 14.3 Models as a service (P2, M)
+
+**In short:** calling a language model, with tools and with words as they come, the same for several providers. Number 3 of the list; needs item 4.5.
+
+## 14.4 Spreadsheets and PDF (P3, M)
+
+**In short:** what offices send and want back. Numbers 11 and 12 of the list.

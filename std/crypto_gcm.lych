@@ -5,6 +5,8 @@
 // Placeholders for machine code; see __cpu in the prelude.
 fn __aes_ctr_hw(args int) { }
 fn __ghash_hw(y int, powers int, p int, n int) { }
+fn __gcm_key_hw(key int, rounds int, hw int, wide int) { }
+fn __gcm_wide_hw(args int) { }
 
 // ---- AES and GCM ----
 // No table is read at a place that depends on the key or the data, and no branch does either:
@@ -16,58 +18,35 @@ fn __ghash_hw(y int, powers int, p int, n int) { }
 // The key of a GCM context: AES round keys. Without the AES instructions, the round keys as
 // bits, and H for GHASH: its two halves, their sum, and the three with their bits reversed.
 struct GcmKey {
-	rk []int
 	sk []int
 	h []int
-	// With the AES instructions: the round keys in 240 bytes, then H to H^4 times x, 16 bytes
-	// each. Empty without them.
+	rounds int
+	// With the AES instructions, what __gcm_expand makes: 304 bytes, then 512. Empty without them.
 	hw []byte
 }
 
-// hw of a key.
-fn __gcm_hw(rk []int) []byte {
-	hw := make([]byte, 304)
-	p := __cr_p(hw)
-	for i in 0..len(rk) / 2 { __cr_put_be64(p + i * 8, (rk[i * 2] << 32) | rk[i * 2 + 1]) }
-	// H is the encrypted zero block.
-	z := make([]byte, 16)
-	__aes_one(p, len(rk) / 4 - 1, __cr_p(z), __cr_p(z))
-	vh := __cr_be64(__cr_p(z))
-	vl := __cr_be64(__cr_p(z) + 8)
-	// H times x: one bit to the left, reduced without a branch on the bit that falls out.
-	top := vh >> 63
-	h1 := ((vh << 1) | ((vl >> 63) & 1)) ^ (top & (0xC2 << 56))
-	h0 := (vl << 1) ^ (top & 1)
-	__st(p + 240, h0)
-	__st(p + 248, h1)
-	// Each next power is the last one times H.
-	y := make([]byte, 16)
-	b := make([]byte, 16)
-	yp := __cr_p(y)
-	bp := __cr_p(b)
-	for i in 1..4 {
-		__st(yp, 0)
-		__st(yp + 8, 0)
-		__cr_put_be64(bp, __ld(p + 232 + i * 16))
-		__cr_put_be64(bp + 8, __ld(p + 224 + i * 16))
-		__ghash_hw(yp, p + 240, bp, 1)
-		__st(p + 240 + i * 16, __cr_be64(yp + 8))
-		__st(p + 248 + i * 16, __cr_be64(yp))
-	}
-	return hw
+// Writes the round keys in 240 bytes and H to H^4 times x, 16 bytes each, to hw, and the 512
+// bytes of powers for the wide code to wide.
+fn __gcm_expand(key []byte, hw int, wide int) {
+	__gcm_key_hw(__cr_p(key), len(key) / 4 + 6, hw, wide)
 }
 
 fn __gcm_key(key []byte) GcmKey {
-	rk := __aes_expand(key)
-	if __cpu() & 1 != 0 { return GcmKey{rk: rk, sk: [], h: [], hw: __gcm_hw(rk)} }
-	sk := __aes_bits(rk)
+	__aes_size(key)
+	rounds := len(key) / 4 + 6
+	if __cpu() & 1 != 0 {
+		hw := make([]byte, 816)
+		__gcm_expand(key, __cr_p(hw), __cr_p(hw) + 304)
+		return GcmKey{sk: [], h: [], rounds: rounds, hw: hw}
+	}
+	sk := __aes_bits(__aes_expand(key))
 	z := make([]byte, 16)
 	__aes_block(sk, __cr_p(z), __cr_p(z))
 	h1 := __cr_be64(__cr_p(z))
 	h0 := __cr_be64(__cr_p(z) + 8)
 	r0 := __bits_rev(h0)
 	r1 := __bits_rev(h1)
-	return GcmKey{rk: rk, sk: sk, h: [h0, h1, h0 ^ h1, r0, r1, r0 ^ r1], hw: []}
+	return GcmKey{rounds: rounds, sk: sk, h: [h0, h1, h0 ^ h1, r0, r1, r0 ^ r1], hw: []}
 }
 
 // x with its 64 bits in reverse.
@@ -137,24 +116,13 @@ fn __ghash(g GcmKey, y []int, p int) {
 	y[1] = v2
 }
 
+// The next three are for processors without the AES instructions.
 // GHASH over n bytes at p, the last block filled with zeros.
 fn __ghash_padded(g GcmKey, y []int, p int, n int) {
 	full := n / 16
 	rest := n - full * 16
 	b := make([]byte, 16)
 	if rest > 0 { __copy(__cr_p(b), p + full * 16, rest) }
-	if len(g.hw) > 0 {
-		t := make([]byte, 16)
-		tp := __cr_p(t)
-		__cr_put_be64(tp, y[0])
-		__cr_put_be64(tp + 8, y[1])
-		powers := __cr_p(g.hw) + 240
-		__ghash_hw(tp, powers, p, full)
-		if rest > 0 { __ghash_hw(tp, powers, __cr_p(b), 1) }
-		y[0] = __cr_be64(tp)
-		y[1] = __cr_be64(tp + 8)
-		return
-	}
 	for i in 0..full { __ghash(g, y, p + i * 16) }
 	if rest > 0 { __ghash(g, y, __cr_p(b)) }
 }
@@ -167,23 +135,6 @@ fn __gcm_ctr(g GcmKey, j0 []byte, src int, dst int, n int) {
 	kp := __cr_p(ks)
 	c := __cr_be32(cp + 12)
 	done := 0
-	if len(g.hw) > 0 {
-		__cr_put_be64(cp + 8, (__cr_be32(cp + 8) << 32) | ((c + 1) & 0xFFFFFFFF))
-		full := n / 16
-		args := [__cr_p(g.hw), len(g.rk) / 4 - 1, cp, src, dst, full]
-		__aes_ctr_hw(__buf(__addr(args)))
-		rest := n - full * 16
-		if rest > 0 {
-			__cr_put_be64(cp + 8, (__cr_be32(cp + 8) << 32) | ((c + 1 + full) & 0xFFFFFFFF))
-			__copy(kp, src + full * 16, rest)
-			args[3] = kp
-			args[4] = kp
-			args[5] = 1
-			__aes_ctr_hw(__buf(__addr(args)))
-			__copy(dst + full * 16, kp, rest)
-		}
-		return
-	}
 	while done < n {
 		for i in 0..4 {
 			__copy(kp + i * 16, cp, 12)
@@ -214,11 +165,7 @@ fn __gcm_tag(g GcmKey, j0 []byte, aad []byte, c int, n int) []byte {
 	__cr_put_be64(__cr_p(lens) + 8, n * 8)
 	__ghash_padded(g, y, __cr_p(lens), 16)
 	tag := make([]byte, 16)
-	if len(g.hw) > 0 {
-		__aes_one(__cr_p(g.hw), len(g.rk) / 4 - 1, __cr_p(j0), __cr_p(tag))
-	} else {
-		__aes_block(g.sk, __cr_p(j0), __cr_p(tag))
-	}
+	__aes_block(g.sk, __cr_p(j0), __cr_p(tag))
 	s := make([]byte, 16)
 	__cr_put_be64(__cr_p(s), y[0])
 	__cr_put_be64(__cr_p(s) + 8, y[1])
@@ -237,7 +184,13 @@ fn __gcm_j0(nonce []byte) []byte {
 fn __gcm_seal(g GcmKey, nonce []byte, aad []byte, plain []byte) []byte {
 	n := len(plain)
 	j0 := __gcm_j0(nonce)
-	out := make([]byte, n + 16)
+	out := __mk_unset(n + 16)
+	if len(g.hw) > 0 {
+		hw := __cr_p(g.hw)
+		op := __cr_p(out)
+		__gcm_raw(hw, hw + 304, g.rounds, __cr_p(j0), __cr_p(aad), len(aad), __cr_p(plain), op, n, op + n, true)
+		return out
+	}
 	__gcm_ctr(g, j0, __cr_p(plain), __cr_p(out), n)
 	tag := __gcm_tag(g, j0, aad, __cr_p(out), n)
 	__copy(__cr_p(out) + n, __cr_p(tag), 16)
@@ -248,6 +201,16 @@ fn __gcm_open(g GcmKey, nonce []byte, aad []byte, sealed []byte) ![]byte {
 	if len(sealed) < 16 { fail "message too short" }
 	n := len(sealed) - 16
 	j0 := __gcm_j0(nonce)
+	if len(g.hw) > 0 {
+		hw := __cr_p(g.hw)
+		out := __mk_unset(n)
+		mac := make([]byte, 16)
+		__gcm_raw(hw, hw + 304, g.rounds, __cr_p(j0), __cr_p(aad), len(aad), __cr_p(sealed), __cr_p(out), n, __cr_p(mac), false)
+		if __cr_same(mac, sealed[n..]) { return out }
+		// Nobody may see what a changed message decrypts to.
+		__fill(__cr_p(out), n, 0)
+		fail "message authentication failed"
+	}
 	tag := __gcm_tag(g, j0, aad, __cr_p(sealed), n)
 	if !__cr_same(tag, sealed[n..]) { fail "message authentication failed" }
 	out := make([]byte, n)
@@ -255,62 +218,84 @@ fn __gcm_open(g GcmKey, nonce []byte, aad []byte, sealed []byte) ![]byte {
 	return out
 }
 
-// AES-GCM in place on raw memory, for std/tls13: hw is the address of the 304 bytes of
-// __gcm_hw, nonce of 12 bytes, aad of an bytes (at most 16). Encrypts or decrypts the n bytes
-// at p and writes the tag over the ciphertext to tag. The caller compares it when decrypting.
-fn __gcm_raw(hw int, rounds int, nonce int, aad int, an int, p int, n int, tag int, seal bool) {
-	room := make([]byte, 80)
+// AES-GCM on raw memory with the AES instructions, also for std/tls13: hw and wide are what
+// __gcm_expand wrote. Encrypts or decrypts n bytes from src to dst, which may be the same place,
+// and writes the tag over aad and the ciphertext to tag. The caller compares it when decrypting.
+fn __gcm_raw(hw int, wide int, rounds int, nonce int, aad int, an int, src int, dst int, n int, tag int, seal bool) {
+	room := make([]byte, 64)
 	cp := __cr_p(room)
 	ek := cp + 16
-	last := cp + 32
-	y := cp + 48
-	lens := cp + 64
+	y := cp + 32
+	last := cp + 48
+	powers := hw + 240
 	__copy(cp, nonce, 12)
-	__stb(cp + 15, 1)
-	args := [hw, rounds, cp, ek, ek, 1]
+	__gcm_count(cp, 1)
+	args := [hw, rounds, cp, ek, ek, 1, y, wide, int(seal)]
 	ap := __buf(__addr(args))
 	__aes_ctr_hw(ap)
-	full := n / 16
-	rest := n - full * 16
-	__copy(last, aad, an)
-	__ghash_hw(y, hw + 240, last, 1)
-	__cr_put_be64(lens, an * 8)
-	__cr_put_be64(lens + 8, n * 8)
+	__ghash_hw(y, powers, aad, an / 16)
+	if an % 16 > 0 {
+		__copy(last, aad + an / 16 * 16, an % 16)
+		__ghash_hw(y, powers, last, 1)
+	}
+	groups := 0
+	if __cpu() & 64 != 0 { groups = n / 256 }
+	done := groups * 256
+	args[3] = src
+	args[4] = dst
+	if groups > 0 {
+		__gcm_count(cp, 2)
+		args[5] = groups
+		__gcm_wide_hw(ap)
+	}
+	full := (n - done) / 16
+	end := done + full * 16
+	rest := n - end
 	for turn in 0..2 {
 		if (turn == 0) == seal {
-			__stb(cp + 12, 0)
-			__stb(cp + 13, 0)
-			__stb(cp + 14, 0)
-			__stb(cp + 15, 2)
-			args[3] = p
-			args[4] = p
-			args[5] = full
-			__aes_ctr_hw(ap)
+			if full > 0 {
+				__gcm_count(cp, 2 + done / 16)
+				args[3] = src + done
+				args[4] = dst + done
+				args[5] = full
+				__aes_ctr_hw(ap)
+			}
 			if rest > 0 {
-				c := full + 2
-				__stb(cp + 12, (c >> 24) & 255)
-				__stb(cp + 13, (c >> 16) & 255)
-				__stb(cp + 14, (c >> 8) & 255)
-				__stb(cp + 15, c & 255)
-				__copy(last, p + full * 16, rest)
+				__gcm_count(cp, 2 + end / 16)
+				__copy(last, src + end, rest)
 				args[3] = last
 				args[4] = last
 				args[5] = 1
 				__aes_ctr_hw(ap)
-				__copy(p + full * 16, last, rest)
+				__copy(dst + end, last, rest)
 			}
 		} else {
-			__ghash_hw(y, hw + 240, p, full)
+			c := src
+			if seal { c = dst }
+			__ghash_hw(y, powers, c + done, full)
 			if rest > 0 {
-				__fill(last, 16, 0)
-				__copy(last, p + full * 16, rest)
-				__ghash_hw(y, hw + 240, last, 1)
+				__st(last, 0)
+				__st(last + 8, 0)
+				__copy(last, c + end, rest)
+				__ghash_hw(y, powers, last, 1)
 			}
-			__ghash_hw(y, hw + 240, lens, 1)
 		}
 	}
+	__cr_put_be64(last, an * 8)
+	__cr_put_be64(last + 8, n * 8)
+	__ghash_hw(y, powers, last, 1)
 	__st(tag, __ld(y) ^ __ld(ek))
 	__st(tag + 8, __ld(y + 8) ^ __ld(ek + 8))
+	// The mask of the tag and the last bytes of the text stay nowhere.
+	__fill(ek, 48, 0)
+}
+
+// The counter of a block, after the 12 bytes of the nonce at cp.
+fn __gcm_count(cp int, c int) {
+	__stb(cp + 12, (c >> 24) & 255)
+	__stb(cp + 13, (c >> 16) & 255)
+	__stb(cp + 14, (c >> 8) & 255)
+	__stb(cp + 15, c & 255)
 }
 
 // Encrypts with AES-GCM (a 16- or 32-byte key, a 12-byte nonce): ciphertext, then the tag.

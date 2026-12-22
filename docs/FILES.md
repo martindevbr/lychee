@@ -28,13 +28,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_types | 510 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check_values | 400 | Typed nodes, and conversions between types |
 | cover_report | 90 | The report of `lychee test --coverage`: from what test programs noted, the lines that did not run |
-| crypto_code | 340 | Written by tools/gen_stubs.py; do not edit |
+| crypto_code | 540 | Written by tools/gen_stubs.py; do not edit |
 | doc | 170 | `doc`: public names with the comments above them, as text: of a file, a package or a module, or of single functions of the library, wherever they are |
 | elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
 | fixes | 270 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
 | interp | 200 | Runs a program without machine code, by interpreting its optimized form |
-| interp_call | 330 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
+| interp_call | 340 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
 | interp_check | 240 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
 | interp_code | 290 | Part of interp: the optimized form of a function as words that are quick to run |
 | interp_files | 420 | Part of interp: the system that a program sees when it does not meet the real one: that of the playground, and of LYCHEE_INTERP=1 |
@@ -126,16 +126,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tests | 400 | Tests of the Lychee front end written in Lychee |
 | tools_tests | 80 | Tests of the commands fmt and doc and of the options of test |
 | upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
-| wasm | 480 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
+| wasm | 530 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
 | wasm_cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |
 | wasm_code | 150 | What the generator of WebAssembly knows about the module: shapes of functions, numbers as bytes, static data |
-| wasm_emit | 380 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
-| wasm_func | 320 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
+| wasm_emit | 390 | Pushes values in WebAssembly: operands, memory operands, conditions and instructions without effects |
+| wasm_func | 330 | One function in WebAssembly: its blocks as nested code, its locals, and the values that need none |
 | wasm_inst | 320 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
 | wasm_loops | 170 | Loops of functions that run once, as functions of their own |
 | wasm_tests | 360 | Tests of the WebAssembly back end |
 | wasm_waits | 210 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
-| x64 | 520 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
+| x64 | 530 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | x64_arith | 300 | Machine code of arithmetic: checked, integer, division, floats |
 | x64_asm | 370 | Encoding of x86-64 instructions, labels and jumps |
 | x64_func | 370 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
@@ -160,11 +160,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | compress_inflate | 430 | Part of std/compress: unpacking deflate (RFC 1951) in pieces of any size |
 | compress_sums | 60 | Part of std/compress: the checksums at the end of gzip, zlib and zip data |
 | crypto | 130 | Cryptography |
-| crypto_aes | 260 | Part of std/crypto: the AES block cipher, in constant time without its instructions |
+| crypto_aes | 250 | Part of std/crypto: the AES block cipher, in constant time without its instructions |
 | crypto_bignum | 250 | Part of std/crypto: big numbers and arithmetic modulo a number |
-| crypto_chacha | 360 | Part of std/crypto: ChaCha20 and Poly1305 |
+| crypto_chacha | 480 | Part of std/crypto: ChaCha20 and Poly1305 |
 | crypto_ecdsa | 360 | Part of std/crypto: the curves P-256 and P-384, and ECDSA signature checks |
-| crypto_gcm | 320 | Part of std/crypto: AES-GCM |
+| crypto_gcm | 310 | Part of std/crypto: AES-GCM |
 | crypto_password | 220 | Part of std/crypto: password hashing, PBKDF2 and scrypt |
 | crypto_rsa | 110 | Part of std/crypto: RSA signature checks |
 | crypto_rsa_sign | 210 | Part of std/crypto: making RSA signatures (PSS), in constant time |
@@ -188,7 +188,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
 | host | 160 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
-| http | 410 | Minimal blocking HTTP/1.1 server |
+| http | 430 | Minimal blocking HTTP/1.1 server |
 | http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
 | http_client | 600 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 510 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
@@ -231,7 +231,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_floats | 450 | Core library: floats to text and back, exactly |
 | prelude_format | 200 | Core library: rounding, fmt, repeat and padding |
 | prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
-| prelude_lists | 330 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
+| prelude_lists | 340 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 280 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 200 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 410 | Core library: map, filter, fold and sorting |
@@ -254,7 +254,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | time_zone_data | 320 | Part of std/time: where the data of a time zone comes from |
 | tls13 | 340 | TLS 1.3 (RFC 8446): the server side for std/http, the same on both systems, and the pieces of the key schedule that the client for Linux (std/tls) shares |
 | tls13_handshake | 560 | Part of std/tls13: the handshake of the server, and session tickets |
-| tls13_records | 390 | Part of std/tls13: the block of a connection, and records in and out |
+| tls13_records | 430 | Part of std/tls13: the block of a connection, and records in and out |
 | tls_linux | 600 | TLS 1.3 client for std/http_client on Linux, written in Lychee (RFC 8446) |
 | tls_wasm | 10 | std/tls for WebAssembly, which has no sockets (compiler/target.lych). std/http_client needs these names to compile; a program that reaches them is refused ... |
 | tls_windows | 280 | TLS for std/http_client on Windows, through SChannel |

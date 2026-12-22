@@ -12,6 +12,7 @@ compiler/playground.lych to WebAssembly.
     documents.py  the documentation and the index of its search
     home.py       the home page, with the programs of home/
     highlight.py  the colours of Lychee code
+    palettes/     the colors: one file each, and PALETTE below names the one in use
     fonts.py      made the files of static/fonts/; not part of a build
 """
 
@@ -27,16 +28,21 @@ import tempfile
 from pathlib import Path
 
 import home
+import palettes
 from contents import EXAMPLE_STDIN, EXAMPLES, REPO
 from documents import GITHUB, Documents, esc
 
 SITE = REPO / "site"
 
+# The colors of the site: the name of a file in palettes/.
+PALETTE = "night"
+
 SEARCH = """<button type="button" class="find" aria-haspopup="dialog" aria-keyshortcuts="/"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="6.75" cy="6.75" r="4.75" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.4 10.4 14.5 14.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>Search</span></button>"""
 
 
 class Site:
-    def __init__(self, out, lychee):
+    def __init__(self, out, lychee, palette=PALETTE):
+        self.palette = palette
         self.out = Path(out)
         self.lychee = str(Path(lychee).resolve())
         if not Path(self.lychee).exists():
@@ -64,7 +70,7 @@ class Site:
         early = f'<link rel="preload" href="{root}static/fonts/code.woff2" as="font" type="font/woff2" crossorigin>\n' if nav in ("home", "play") else ""
         desc = description or "Lychee is a small compiled language designed to be written by AI coding agents. Try it in the browser."
         if nav == "home":
-            logo = f'<img src="{root}img/lockup-rind.svg" alt="Lychee" width="129" height="36">'
+            logo = self.logo()
         else:
             logo = f'<picture><source media="(prefers-color-scheme: dark)" srcset="{root}img/lockup-dark.svg"><img src="{root}img/lockup-light.svg" alt="Lychee" width="129" height="36"></picture>'
         doc = f"""<!DOCTYPE html>
@@ -177,19 +183,21 @@ class Site:
         (self.out / "img").mkdir()
         for f in ("favicon.ico", "favicon.svg", "lockup-light.svg", "lockup-dark.svg", "social.png"):
             shutil.copyfile(REPO / "assets" / f, self.out / "img" / f)
-        # On the red of the home page the mark is in one color (assets/README.md): the paths of
-        # mark-pale.svg with the letters of lockup-dark.svg.
-        mark = (REPO / "assets/mark-pale.svg").read_text(encoding="utf-8")
-        lockup = (REPO / "assets/lockup-dark.svg").read_text(encoding="utf-8")
-        letters = re.findall(r'<path fill="#ECE5DF".*?/>', lockup, re.S)
-        paths = re.findall(r"<path.*?/>", mark, re.S) + letters
-        head = re.match(r".*?</title>", lockup, re.S).group(0)
-        (self.out / "img" / "lockup-rind.svg").write_text(head + "".join(paths) + "</svg>\n", encoding="utf-8", newline="\n")
+
+    def logo(self):
+        """The lockup in the opening of the home page, with the colors of the palette. On a
+        colored field the mark is in one color and its flesh is a hole (assets/README.md)."""
+        lockup = (REPO / "assets/lockup-light.svg").read_text(encoding="utf-8")
+        for color, part in (("#FFF1EA", "flesh-of"), ("#D92B4B", "rind-of"), ("#1F1B19", "name-of")):
+            lockup = lockup.replace(f'fill="{color}"', f'class="{part}"')
+        return re.sub(r"<title>.*?</title>|\n", "", lockup).replace('width="460" height="128"', 'class="logo" width="129" height="36"')
 
     def build(self):
         if self.out.exists():
             shutil.rmtree(self.out)
         shutil.copytree(SITE / "static", self.out / "static")
+        style = self.out / "static" / "style.css"
+        style.write_text(palettes.read(self.palette) + "\n" + style.read_text(encoding="utf-8"), encoding="utf-8", newline="\n")
         self.build_compiler()
         self.images()
         (self.out / ".nojekyll").write_text("")
@@ -207,8 +215,9 @@ def main():
     ap.add_argument("--lychee", default=str(REPO / "target/release" / exe))
     # Before 0.15 the path of an interpreter; not used any more.
     ap.add_argument("--wasm", help=argparse.SUPPRESS)
+    ap.add_argument("--palette", default=PALETTE, help="a file of site/palettes/ (default: %(default)s)")
     a = ap.parse_args()
-    Site(a.out, a.lychee).build()
+    Site(a.out, a.lychee, a.palette).build()
 
 
 if __name__ == "__main__":

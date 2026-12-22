@@ -32,8 +32,8 @@ The primitives alone ([crypto.lych](../bench/crypto.lych), [crypto.py](../bench/
 
 | | Lychee before | Lychee | OpenSSL 3.5 (`openssl speed`) | OpenSSL from Python |
 |---|---|---|---|---|
-| ChaCha20-Poly1305 | the same | 1,950 MB/s | 2,990 MB/s | 1,530 MB/s |
-| AES-128-GCM | the same | 3,230 MB/s | 5,440 MB/s | 2,620 MB/s |
+| ChaCha20-Poly1305 | the same | 1,950 MB/s, now more: see below | 2,990 MB/s | 1,530 MB/s |
+| AES-128-GCM | the same | 3,230 MB/s, now more: see below | 5,440 MB/s | 2,620 MB/s |
 | SHA-256 | the same | 2,090 MB/s | 2,130 MB/s | 2,000 MB/s |
 | SHA-384 | 155 to 260 MB/s | 666 MB/s | 550 MB/s (busy machine) | 800 to 960 MB/s |
 | X25519, one product | 0.8 ms | 0.047 ms | 0.027 ms | 0.030 ms |
@@ -42,5 +42,26 @@ The primitives alone ([crypto.lych](../bench/crypto.lych), [crypto.py](../bench/
 | RSA 2048, one check | 0.23 ms | 0.057 ms | 0.014 ms | 0.021 ms |
 
 `openssl speed` calls the cipher in a loop with the key already set up; the Lychee and Python figures include the key setup, the additional data and a new buffer for each message. Other programs were running, so figures move by a fifth from run to run.
+
+### The two ciphers, 22 December 2026
+
+[ciphers.py](../bench/ciphers.py) encrypts messages of 16 KB with 13 bytes of additional data for 25 ms at a time, in turns with the same loop over OpenSSL 3.5.9, each held to one processor. OpenSSL has its key set up once and writes to one buffer; Lychee sets up the key and makes a new list for each message. These are 200 turns of each on Windows while eight other jobs used the machine, so the median says how it goes when the core is shared and the best turn how it goes alone. With less beside it, a run of 24 turns gave medians of 3,520 against 2,780 for ChaCha20-Poly1305 and 8,110 against 5,280 for AES-128-GCM.
+
+| MB/s (10^6 bytes) | Lychee 0.15 | Lychee now | OpenSSL |
+|---|---|---|---|
+| ChaCha20-Poly1305, median | 1,410 | 2,000 | 2,120 |
+| ChaCha20-Poly1305, best turn | 1,800 | 3,340 | 2,650 |
+| AES-128-GCM, median | 1,700 | 6,080 | 3,350 |
+| AES-128-GCM, best turn | 2,490 | 7,960 | 4,940 |
+
+What changed:
+
+- **AES-GCM** takes 16 blocks per turn, two in each register (VAES and VPCLMULQDQ on 256 bits). The rounds of the cipher are mixed with the products of the hash, and the 16 products share one reduction. Processors without these instructions run the code from before. The key is now set up by machine code too: a message of 64 bytes takes 0.45 us and not 1.8.
+- **ChaCha20-Poly1305** still makes 512 bytes of the cipher per turn in the vector registers, and hashes 512 bytes meanwhile in the integer ones, which costs 5% more than the cipher alone. Alone the hash takes four blocks side by side, three times as fast as before. A message of 64 bytes takes 0.45 us and not 1.2.
+- When another program shares the core, ChaCha20-Poly1305 gains less, since it now uses nearly all that the core can start in a cycle.
+
+A 200 MB file over https on Linux, from the server on one core with two threads to four `curl`: the processor time per MB went from about 1,025 to 710 us with AES-128-GCM and from 1,275 to 940 us with ChaCha20-Poly1305 (three rounds in turns). Most of what is left is the system's work on the sockets. The client on Linux now decrypts in place: two downloads of the 200 MB took 353 ms and not 398 (median of nine rounds in turns).
+
+### Instructions
 
 The ciphers and hashes use the AES, PCLMULQDQ, SHA and AVX2 instructions, and the public-key part and SHA-512 use plain 64-bit code with `mul` and `adc`, all through machine code made by [tools/gen_stubs.py](../../tools/gen_stubs.py). A check of an ECDSA signature on P-256 takes about 3,700 products of 4 limbs. The code for P-256 and X25519 is still 1.6 to 1.7 times slower than OpenSSL's, which uses the `mulx`, `adcx` and `adox` instructions of newer processors and a large table of the base point; RSA is 4 times slower, as it has no squaring of its own and sets up the modulus for every check.
