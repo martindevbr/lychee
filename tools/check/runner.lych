@@ -12,6 +12,9 @@ import "side.lych"
 import "task.lych"
 import "wsl.lych"
 
+// The most processes that a task may have at once.
+const PROCESSES = 250
+
 // The first of the waiting tasks that may start now (see pick); -1 with a note of the reason, for
 // the others and for whoever asks.
 fn _choose(d Side, waiting []Task, alone map[str]bool, others []Entry) Pick {
@@ -143,6 +146,8 @@ fn run_tasks(d Side, tasks []Task) bool {
 			l.lease.now = us[n].now
 			why := ""
 			if time_ms() - l.start > l.task.secs * 1000 { why = "killed: over its limit of ${l.task.secs} s" }
+			// A program that starts itself again and again, which took WSL down once.
+			if us[n].count > PROCESSES { why = "killed: it has ${us[n].count} processes, the limit is ${PROCESSES}" }
 			if us[n].now > l.most { why = "killed: over its limit of ${l.most} MB" }
 			if why == "" { continue }
 			remove(d.live, n)
