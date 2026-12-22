@@ -106,6 +106,8 @@ class Talk:
         # How many bytes may still be sent, and what is done to them.
         self.left = None
         self.damage = None
+        # The answer to the settings that came last: one end for each of them.
+        self.done = b""
 
     def recv(self, n):
         out = b""
@@ -134,6 +136,8 @@ class Talk:
                     n = struct.unpack(">i", body[at:at + 4])[0]
                     args.append(body[at + 4:at + 4 + max(n, 0)])
                     at += 4 + max(n, 0)
+            if k == b"Q":
+                self.done = msg(b"C", b"SET\0") * (body.count(b";") + 1) + READY
             if k == b"X":
                 raise Gone()
             if k in kinds:
@@ -156,7 +160,7 @@ class Talk:
         """Settings, and each question answered with its own number."""
         while True:
             k, args = self.until(b"Q", b"S")
-            self.send(SET if k == b"Q" else answer(args[0] if args else b"?"))
+            self.send(self.done if k == b"Q" else answer(args[0] if args else b"?"))
 
 
 def right(i, k):
@@ -230,7 +234,7 @@ def fuzz(_):
         t.damage = None
         k, args = t.until(b"Q", b"S")
         while k == b"Q":
-            t.send(SET)
+            t.send(t.done)
             k, args = t.until(b"Q", b"S")
         t.damage = damage
         t.send(answer(args[0]))
@@ -333,6 +337,53 @@ def lies(_):
         s.close()
 
 
+def shifted(_):
+    """One ReadyForQuery too many, and what follows it a little later: every answer would then be
+    taken for the next question's. The wait makes sure that nothing else shows it."""
+    def late(greeting, settings=None, first=None):
+        def talk(t, i):
+            t.startup()
+            t.send(OK + greeting)
+            while True:
+                k, args = t.until(b"Q", b"S")
+                time.sleep(0.15)
+                if k == b"Q":
+                    t.send(settings or t.done)
+                    continue
+                mine = args[0]
+                if first and mine.endswith(b".0"):
+                    for part in first(mine):
+                        t.send(part)
+                        time.sleep(0.15)
+                else:
+                    t.send(answer(mine))
+        return talk
+    whole = answer(b"0.0")
+    after = lambda *parts: (lambda mine: parts)
+    cases = [
+        ("ready twice after signing in", late(GREETING + READY)),
+        ("ready before the settings are done", late(GREETING, READY)),
+        ("ready between the settings", late(GREETING, msg(b"C", b"SET\0") + READY)),
+        ("ready before the answer", late(GREETING, first=after(READY, whole))),
+        ("an end without a beginning", late(GREETING, first=after(msg(b"C", b"SELECT 0\0") + READY, whole))),
+        ("ready before the end", late(GREETING, first=after(msg(b"1") + msg(b"2") + READY, whole))),
+        ("an answer to a statement without values", late(GREETING, first=after(SET, whole))),
+    ]
+    for name, talk in cases:
+        s = False_(talk, True)
+        code, out, err = client("twice", 2, s.url, 1500)
+        good = code == 0 and len(out) == 2
+        for i, line in enumerate(out):
+            line = line.rsplit(" @", 1)[0]
+            if line.startswith("asked "):
+                for k, x in enumerate(line[len("asked "):].split(" | ")):
+                    good = good and (x == right(i, k) or x.startswith("error: postgres: "))
+            else:
+                good = good and line.startswith("open postgres: ")
+        check(name, good, (out, err))
+        s.close()
+
+
 def slow(_):
     """A byte now and then: no longer than the time of the call."""
     if T.slow:
@@ -364,4 +415,4 @@ def slow(_):
     s.close()
 
 
-PARTS = {"cut": cut, "fuzz": fuzz, "lies": lies, "slow": slow}
+PARTS = {"cut": cut, "fuzz": fuzz, "lies": lies, "shifted": shifted, "slow": slow}

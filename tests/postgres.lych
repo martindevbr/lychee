@@ -28,9 +28,9 @@ fn read_message(c NetConn) !str {
 	return kind + net_read(c, get_u32(net_read(c, 4)?, 0) - 4)?
 }
 
-fn say(c NetConn, status int, tag str) ! {
+fn say(c NetConn, status int, tag str, times int) ! {
 	out := make([]byte, 0)
-	message(out, 'C', bytes(tag + "\x00"))
+	for i in 0..times { message(out, 'C', bytes(tag + "\x00")) }
 	message(out, 'Z', [byte(status)])
 	net_write(c, out)?
 }
@@ -42,6 +42,7 @@ fn talk(f Fake, c NetConn) ! {
 	message(out, 'Z', bytes("I"))
 	net_write(c, out)?
 	status := 73
+	described := false
 	while true {
 		m := read_message(c)?
 		if m[0] == 'X' { return }
@@ -55,9 +56,10 @@ fn talk(f Fake, c NetConn) ! {
 				status = 'I'
 			}
 			if tag == "ROLLBACK" && contains(sql, "savepoint") { status = 'T' }
-			say(c, status, tag)?
+			say(c, status, tag, len(split(sql, ";")))?
 			continue
 		}
+		if m[0] == 'D' { described = true }
 		if m[0] == 'P' { send(f.heard, m[2..find_from(m, "\x00", 2)]) }
 		if m[0] == 'B' {
 			at := 7
@@ -75,6 +77,9 @@ fn talk(f Fake, c NetConn) ! {
 		if m[0] != 'S' { continue }
 		a := recv(f.next)?
 		out = []
+		shown := described
+		described = false
+		message(out, '1', [])
 		if starts_with(a[0], "!") {
 			if status == 'T' { status = 'E' }
 			message(out, 'E', bytes("SERROR\x00C${a[0][1..6]}\x00M${a[0][7..]}\x00DKey (a)=(secret)\x00\x00"))
@@ -95,7 +100,8 @@ fn talk(f Fake, c NetConn) ! {
 			put_u32(body, 0)
 			put_u16(body, 0)
 		}
-		message(out, 'T', body)
+		message(out, '2', [])
+		if shown { message(out, 'T', body) }
 		i := 1
 		while i < len(a) {
 			body = []
@@ -112,7 +118,7 @@ fn talk(f Fake, c NetConn) ! {
 			i += len(cols)
 		}
 		net_write(c, out)?
-		say(c, status, "SELECT ${(len(a) - 1) / len(cols)}")?
+		say(c, status, "SELECT ${(len(a) - 1) / len(cols)}", 1)?
 	}
 }
 
@@ -189,8 +195,9 @@ test "addresses that are refused, without a word of them" {
 test "child: SQL put together while the program runs" {
 	a := args()
 	if len(a) == 2 && a[0] == "paste" {
-		f := start_fake()?
-		db := pg_open(url(f))?
+		// Whatever goes wrong here, this program must not run the tests below, which start it.
+		f := start_fake() catch e { exit(7) }
+		db := pg_open(url(f)) catch e { exit(7) }
 		send(f.next, ["n:23", "1"])
 		pg_query(db, "select n from t where a = '${a[1]}'", []) catch e { exit(5) }
 		exit(6)

@@ -160,6 +160,7 @@ The checking mode ran `tests/net.lych` and `net_check.py` whole but for its spee
 | Messages of a hostile server | lengths checked against the message, 1 GB at most for an answer, 64 KB each before we are in; 2,000,000 rounds of SCRAM at most; control characters taken out of errors |
 | A connection after an error | used again only when the server has said that it is ready and nothing is left to read |
 | Text of a column for a list or struct field | must be one JSON value, so that it cannot bring further fields |
+| The order of messages | checked: an answer ends only after its statement was parsed, bound and finished, and the settings after each of them. A "ready" that came too early was taken for the end once, and each later answer then went to the next question (found by the damaged conversations on a slow machine). A whole answer that a hostile server adds later, when nothing was asked, is noticed only if it is there before the next question |
 | Cut after every byte, 600 damaged conversations | an error or the right answer; no answer went to another question |
 
 The checking mode ran `tests/postgres.lych` and `pg_check.py --check` whole, with a real server.
