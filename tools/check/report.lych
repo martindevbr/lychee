@@ -18,6 +18,9 @@ struct State {
 	// Not run: their files, or what is made of them, are those of a run that passed.
 	unreached int
 	same int
+	// Programs that an antivirus did not let run: neither passed nor failed.
+	blocked []str
+	passed map[str]bool
 	// Tasks of the plan without a result: not run yet, or lost when the run is over.
 	lost []str
 	// Failed and killed, in the order they came, and what was said by the way.
@@ -35,7 +38,7 @@ struct State {
 // What the plan and the lines of a runner say. What passed is counted over the tasks of the plan:
 // one without a result is one, whatever the runner says at its end.
 fn judge(system str, plan ?Plan, out str) State {
-	st := State{system: system}
+	st := State{system: system, passed: make(map[str]bool)}
 	results := make(map[str]Result)
 	for l in lines(out) {
 		r := json_decode[Result](l) catch e { continue }
@@ -46,7 +49,7 @@ fn judge(system str, plan ?Plan, out str) State {
 			append(st.notes, r)
 		} else {
 			results[r.task] = r
-			if !contains(["ok", "unreached", "same"], r.state) { append(st.bad, r) }
+			if contains(["ok", "unreached", "same"], r.state) { st.passed[r.task] = true } else if r.state == "blocked" { append(st.blocked, r.task) } else { append(st.bad, r) }
 		}
 	}
 	if p := plan {
@@ -66,7 +69,7 @@ fn judge(system str, plan ?Plan, out str) State {
 // passed or was validly taken from an earlier run, 3 when it is not over, 1 for all else.
 fn exit_code(sides []State) int {
 	if any(sides, st => !st.ended && !st.died) { return 3 }
-	good := all(sides, st => st.ended && st.planned && !st.cancelled && len(st.bad) == 0 && st.ok + st.unreached + st.same == st.tasks)
+	good := all(sides, st => st.ended && st.planned && !st.cancelled && len(st.bad) == 0 && len(st.blocked) == 0 && st.ok + st.unreached + st.same == st.tasks)
 	if good && sum(map(sides, st => st.tasks)) > 0 { return 0 }
 	return 1
 }
@@ -150,6 +153,7 @@ fn summary(st State) str {
 	failed := len(filter(st.bad, r => r.state == "failed"))
 	if failed > 0 { out += ", ${failed} failed" }
 	if len(st.bad) > failed { out += ", ${len(st.bad) - failed} killed" }
+	if len(st.blocked) > 0 { out += ", ${len(st.blocked)} BLOCKED by the antivirus" }
 	if st.cancelled { return "${out}, cancelled with ${len(st.lost)} not run" }
 	if st.ended && len(st.lost) > 0 { return out + ", ended with ${len(st.lost)} WITHOUT A RESULT" }
 	if st.ended { return out + ", done" }
@@ -174,7 +178,7 @@ fn report(s Sys, home str, run Run, from map[str]int, full bool) int {
 		if len(news) > 8 { println("and ${len(news) - 8} more: ${_some(map(news[8..], r => r.task), 20)}") }
 		from[system] = len(st.bad)
 		println(summary(st))
-		if (st.ended || st.died) && !st.cancelled && len(st.lost) > 0 { println("NO RESULT, which is a failure: ${_some(st.lost, 20)}") }
+		if (st.ended || st.died) && !st.cancelled && len(st.lost) > 0 && !any(st.bad, r => r.task == "(run)") { println("NO RESULT, which is a failure: ${_some(st.lost, 20)}") }
 		if st.ended && !st.planned && !st.cancelled { println("NO PLAN: the runner ended before it knew what to run, which is a failure") }
 		if st.ended || full {
 			for n in st.notes {
@@ -182,6 +186,17 @@ fn report(s Sys, home str, run Run, from map[str]int, full bool) int {
 			}
 			if len(st.gone) > 0 { println("  GONE since the last run from this directory, so not tested: ${_some(st.gone, 20)}") }
 			if len(st.left_out) > 0 { println("  NOT run, because it was not asked for: ${_groups(st.left_out)}") }
+		}
+	}
+	for st in sides {
+		if len(st.blocked) == 0 || !(st.ended || full) { continue }
+		println("BLOCKED on ${st.system}, neither passed nor failed: ${_some(st.blocked, 6)}")
+		for o in sides {
+			if o.system == st.system { continue }
+			there := filter(st.blocked, t => has(o.passed, t))
+			missing := filter(st.blocked, t => !has(o.passed, t))
+			println("  of these, ${len(there)} passed on ${o.system} in this run")
+			if len(missing) > 0 { println("  and these did not (yet), or are not there: ${_some(missing, 6)}") }
 		}
 	}
 	if exit_code(sides) == 1 && sum(map(sides, st => st.tasks)) == 0 { println("nothing ran: no task has such a name, or the run failed before; see `check plan`") }

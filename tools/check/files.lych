@@ -26,10 +26,10 @@ fn make_dirs(path str) {
 	make_dir(path) catch e { }
 }
 
-// Removes a file or a directory with all in it. Only what is inside a directory of runs: a
+// Removes a file or a directory with all in it. Only what is inside a directory of runs or builds: a
 // wrong path must not cost anybody a file.
 fn wipe(path str) {
-	if find(path, "/runs/") < 0 || find(path, "..") >= 0 { return }
+	if (find(path, "/runs/") < 0 && find(path, "/built/") < 0) || find(path, "..") >= 0 { return }
 	if is_dir(path) {
 		for n in (list_dir(path) or []) { wipe("${path}/${n}") }
 		delete_dir(path) catch e { }

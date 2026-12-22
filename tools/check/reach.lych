@@ -152,7 +152,7 @@ fn made_key(common str, t Task, f Files, names []str, dir str, printed str) !str
 	for n in list_dir(dir)? {
 		// A new program may be in the hands of a scanner for a moment.
 		data := get_file("${dir}/${n}")
-		if data == "" { fail "killed: ${dir}/${n} cannot be read; the antivirus may block it" }
+		if data == "" { fail "blocked: ${dir}/${n} cannot be read" }
 		push(b, "${n} ${sha256_hex(data)}\n")
 	}
 	return sha256_hex(str(b))

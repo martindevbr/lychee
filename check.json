@@ -53,7 +53,6 @@
   "differ"
  ],
  "killed": [
-  "os error 225",
   "exit code -9",
   "SIGKILL",
   "MemoryError"
@@ -203,6 +202,11 @@
    "LICENSE"
   ]
  },
+ "blocked": [
+  "os error 225",
+  "WinError 225",
+  "Errno 22] Invalid argument: '"
+ ],
  "steps": [
   {"name": "suite:{name}", "each": ["tests/*.lych"], "but": ["std_rules", "embed"], "env": ["LYCHEE_STD={own}/std"], "secs": 300, "reads": ["{file}+", "~{lychee}", "@native"], "make": [["{lychee}", "test", "{file}"], ["{lychee}", "ir", "--test", "{file}"]], "make_env": ["LYCHEE_EXE={made}/t{exe}"], "covers": ["{file}+", "@native"], "unless": ["fn random(", "fn random_float(", "fn __os_random(", "fn time_ms(", "fn unix_ms(", "fn __os_unix_ms(", "fn __os_thread(", "fn __os_run(", "fn __os_spawn(", "fn __os_socket(", "fn __os_sleep(", "fn __os_mtime(", "fn __os_pid(", "fn __os_env(", "unix_time("], "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{made}/t{exe}"]},
   {"name": "suite:{name}", "each": ["tests/std_rules.lych", "tests/embed.lych", "compiler/tests.lych", "compiler/*_tests.lych"], "secs": 300, "reads": ["{lychee}", "@sources"], "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{lychee}", "test", "{file}"]},

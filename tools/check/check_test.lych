@@ -113,13 +113,17 @@ test "a run of a few tasks goes before one of many" {
 
 test "how a program ended" {
 	t := Task{name: "t", must: ["0 failed"], never: ["leaked"]}
-	assert verdict(t, [], 0, "3 passed, 0 failed", 0) == ""
-	assert verdict(t, [], 0, "", 0) == "the output lacks \"0 failed\""
-	assert verdict(t, [], 0, "0 failed, leaked 2", 0) == "the output has \"leaked\""
-	assert verdict(t, [], 1, "0 failed", 0) == "exit code 1"
-	for code in [-9, 137] { assert starts_with(verdict(t, [], code, "", 0), "killed: ") }
-	assert starts_with(verdict(t, [], 1, "", 1), "killed: ")
-	assert verdict(t, ["SIGKILL"], 1, "a child died with SIGKILL", 0) == "killed: SIGKILL"
+	p := with_step(Step{name: "s", cmd: ["x"]})
+	p.killed = ["SIGKILL"]
+	p.blocked = ["os error 225"]
+	assert verdict(t, p, 1, "cannot run t.exe: (os error 225)", 0) == "blocked: os error 225"
+	assert verdict(t, p, 0, "3 passed, 0 failed", 0) == ""
+	assert verdict(t, p, 0, "", 0) == "the output lacks \"0 failed\""
+	assert verdict(t, p, 0, "0 failed, leaked 2", 0) == "the output has \"leaked\""
+	assert verdict(t, p, 1, "0 failed", 0) == "exit code 1"
+	for code in [-9, 137] { assert starts_with(verdict(t, p, code, "", 0), "killed: ") }
+	assert starts_with(verdict(t, p, 1, "", 1), "killed: ")
+	assert verdict(t, p, 1, "a child died with SIGKILL", 0) == "killed: SIGKILL"
 }
 
 test "what is not known counts as large" {
@@ -199,6 +203,9 @@ test "only a result for every task of the plan is a success" {
 	assert exit_code([judge("x", plan, three + line("d", "failed") + line("", "end"))]) == 1
 	assert exit_code([judge("x", none, line("", "end"))]) == 1
 	assert exit_code([judge("x", Plan{}, line("", "end"))]) == 1
+	// Blocked is not passed, and not failed either.
+	kept := judge("x", plan, line("a", "ok") + line("b", "blocked") + line("c", "ok") + line("", "end"))
+	assert kept.blocked == ["b"] && len(kept.bad) == 0 && len(kept.lost) == 0 && exit_code([kept]) == 1
 	// Two sides, one of which has nothing of that name.
 	assert exit_code([judge("x", plan, three + line("", "end")), judge("y", Plan{}, line("", "end"))]) == 0
 }

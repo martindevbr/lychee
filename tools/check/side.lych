@@ -38,7 +38,7 @@ struct Plan {
 }
 
 // States: ok, unreached (its files are those of a run that passed), same (what is made of them is
-// what passed), failed, killed (twice), again (killed once), note, end.
+// what passed), failed, blocked (by an antivirus), killed (twice), again (killed once), note, end.
 struct Result {
 	task str
 	state str
@@ -88,6 +88,7 @@ struct Reach {
 
 struct Side {
 	s Sys
+	written fn(str) int
 	home str
 	dir str
 	// On a disk of this system: tree, logs and temporary files.
@@ -100,6 +101,8 @@ struct Side {
 	fresh map[str]Past
 	beat int
 	untold str
+	// How the last task ended.
+	last str
 	files ?Files
 	common str
 	reach map[str]Reach
@@ -178,7 +181,15 @@ fn cancelled(d Side) bool {
 }
 
 fn copy_file(from str, to str) ! {
-	write_file(to, read_file(from)?)?
+	data := get_file(from)
+	if data == "" { fail "blocked: ${from} is missing or cannot be read" }
+	if !put_file(to, data, false, 5000) { fail "cannot write ${to}" }
+}
+
+// What the build made, for each state of its files, on a disk of this system.
+fn store_of(d Side) str {
+	at := parent(parent(d.local))
+	return "${at}/built/${d.run.key}"
 }
 
 // The tar of Windows itself: the one of Git takes "D:" for the name of a machine.
