@@ -13,6 +13,10 @@ The three files must be identical. Run from anywhere after `cargo build --releas
     python tests/tools/bootstrap.py --time           then compare compile times with lychee
     options: --no-wsl   leave Linux out on Windows
              --keep     leave the compilers in target/bootstrap
+             --other PATH  start from this compiler instead of target/release/lychee, for example
+                        the last release. It may write other code than lyc1 does, so then only
+                        lyc2 and lyc3 must be identical, and of the programs of the repository
+                        `check` compares only those that it accepts
 
 WSL uses the distribution named by LYCHEE_WSL_DISTRO (default: parrot), as lychee does.
 """
@@ -34,6 +38,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 os.environ.setdefault("LYCHEE_HOST", "127.0.0.1")
 WINDOWS = os.name == "nt"
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee.exe" if WINDOWS else "lychee")
+# Set by --other.
+OTHER = False
 DIR = "target/bootstrap"
 SOURCE = "compiler/lyc.lych"
 failed = []
@@ -84,6 +90,9 @@ def bootstrap(s):
         if r.returncode != 0:
             return False
         a, b = digest(s.path(old)), digest(s.path(new))
+        if OTHER and old == "lyc1" and a != b:
+            print("note    %s: lyc1 and lyc2 differ: the other compiler writes other code" % s.target, flush=True)
+            continue
         check(a == b, "%s: %s and %s are the same file (%s)" % (s.target, old, new, a if a == b else a + " and " + b))
     return True
 
@@ -92,7 +101,7 @@ def cross(a, b):
     """The compiler running on one system builds the one for the other."""
     out = "%s/%s-from-%s%s" % (DIR, b.target, a.target, b.ext)
     r = a.run("lyc2", "build", "--target", b.target, SOURCE, "-o", out)
-    check(r.returncode == 0 and digest(out) == digest(b.path("lyc1")), "%s: lyc2 builds the %s compiler, the same file %s" % (a.target, b.target, r.stderr.decode("utf-8", "replace")))
+    check(r.returncode == 0 and digest(out) == digest(b.path("lyc2")), "%s: lyc2 builds the %s compiler, the same file %s" % (a.target, b.target, r.stderr.decode("utf-8", "replace")))
 
 
 def lines(data):
@@ -120,6 +129,9 @@ def suite(s):
     for f in programs:
         a = subprocess.run([LYCHEE, "check", "--target", s.target, f], cwd=ROOT, capture_output=True)
         b = s.run("lyc2", "check", f)
+        if OTHER and a.returncode != 0 and b.returncode == 0:
+            same += 1
+            continue
         if (a.returncode, lines(a.stdout), lines(a.stderr)) == (b.returncode, lines(b.stdout), lines(b.stderr)):
             same += 1
         else:
@@ -153,7 +165,11 @@ def main():
     ap.add_argument("--time", action="store_true")
     ap.add_argument("--no-wsl", action="store_true")
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--other")
     a = ap.parse_args()
+    global LYCHEE, OTHER
+    if a.other:
+        LYCHEE, OTHER = os.path.abspath(a.other), True
     os.makedirs(os.path.join(ROOT, DIR), exist_ok=True)
     systems = [System("windows" if WINDOWS else "linux")]
     if WINDOWS and not a.no_wsl:

@@ -491,9 +491,9 @@ The compiler and its commands are complete. `src/` has only the interpreter beyo
 | `ci.yml` | builds `target/release/lychee` in both jobs; `cargo test` | a seed: a released `lychee` that builds `compiler/lyc.lych` |
 | `pages.yml`, `site/build.py` | `src/interp.rs`, built for `wasm32-wasip1`, runs the playground programs with threads; the others are compiled by `lyc` in the page | threads in the WebAssembly target, or no such programs in the playground |
 | CI steps with `LYCHEE_INTERP=1`, `tests/tools/fuzz_floats.py` | the interpreter is the second opinion on native code | `LYCHEE_OPT=0` against the full optimizer, as `fuzz_loops.py` does; recorded results for floats |
-| `compare_ir.py`, `compare_cli.py`, `compare_lsp.py`, `bootstrap.py`, `fuzz_check.py --lyc` | the Rust compiler is the other side of the comparison | the last release as the other side, which shows what a change alters, and recorded files |
-| `compare_ir.py --record`, `record_std_checks.py`, `add_check_case.py` | record what the Rust compiler says | the same with `lyc`, whose new output is then read in the diff |
-| the other tools of `tests/tools/`, `docs/bench/compare.py`, `docs/bench/linalg.py`, `docs/problems/run.py`, `docs/trials/sessions/run.py`, the tests of `tests/lsp`, `tests/mcp`, `tests/install` and `editors/vscode` | only the path `target/release/lychee` as the default | nothing, if the build script puts `lyc` there |
+| `compare_ir.py`, `compare_cli.py`, `compare_lsp.py`, `bootstrap.py`, `fuzz_check.py --lyc` | the Rust compiler is the other side of the comparison unless told otherwise | nothing: `--other` takes any lychee, or `recorded` |
+| `record_std_checks.py`, `add_check_case.py` | record what `target/release/lychee` says | nothing: `lyc` there gives the same |
+| the other tools of `tests/tools/`, `docs/bench/compare.py`, `docs/bench/linalg.py`, `docs/problems/run.py`, `docs/trials/sessions/run.py`, the tests of `tests/lsp`, `tests/mcp`, `tests/install` and `editors/vscode` | only the path `target/release/lychee` as the default | nothing: `tools/build.py` puts `lyc` there |
 | `src/stubs/gen.py` | uses `rustc` as an assembler, only when the machine code of the primitives changes, and writes `src/stubs/crypto.rs` too | another assembler (`gcc`, `clang`) or bytes written by `compiler/x64.lych`; move it to `tools/` |
 | `Cargo.toml` | holds the version: read by `compiler/paths.lych`, `site/build.py` and `release.yml` | a file `VERSION` |
 | `tools/restructure.py` | edits the lists in `src/main.rs` | it is needed once, before `src/` goes |
@@ -503,13 +503,35 @@ The compiler and its commands are complete. `src/` has only the interpreter beyo
 
 Every test of `cargo test` has a counterpart in Lychee: `every_std_function_checks`, `unread_bodies_are_the_same` and `std_globals_have_one_owner` in `check_tests.lych`, packages and the versions of `upgrade` in `pkg_tests.lych`, the passes and the register allocator in `opt_tests.lych`, constants and divisions in `ir_tests.lych`, positions, addresses and calls around a cursor in `lsp_tests.lych`, JSON in `tests/json.lych`, SHA-256 in `tests/hash.lych`, the edits of `--json` in `tests/mcp`, the templates in the CI step that builds them.
 
+### Comparing without the Rust compiler
+
+`compare_ir.py`, `compare_cli.py`, `compare_lsp.py`, `fuzz_check.py` and `bootstrap.py` take `--lyc PATH`, the compiler to test, and `--other PATH`, any other lychee. With the last release as the other one they show what changed since: which functions compile to other code, which messages and answers differ.
+
+`--other recorded` compares with files instead, and `--record` writes them:
+
+| File | What is in it |
+|---|---|
+| `tests/recorded/cli.txt` | 197 runs of the commands: exit code, output, the files written; packages, and a conversation with `mcp` |
+| `tests/recorded/lsp.txt` | sessions with the language server, 1,137 answers, half-typed documents among them |
+| `tests/recorded/broken.txt` | 448 broken programs that together give nearly every message, with their diagnostics |
+| `tests/ir/*.ir`, `*.opt` | lowered and optimized functions, for `ir_tests.lych` (`compare_ir.py --record`) |
+| `compiler/check_cases.lych` | erroneous programs, for `check_tests.lych` |
+
+They are the same on Windows and Linux: paths, commits, sizes, the version and the words of the system are left out, and so is the text of the library and of the specification, which has other tests. Recorded with `lyc`, they were checked with the Rust compiler. `upgrade` is not in them, because its failures are worded by curl, tar and PowerShell; `tests/install` tests it.
+
+After a change of a message or an answer: `--record`, then read the diff.
+
+### Building without Rust
+
+`python tools/build.py` finds a lychee (`--seed`, `$LYCHEE_SEED`, the PATH, `target/release`), builds the compiler with it, builds it again with the result until two in a row are the same file, and puts that one at `target/release/lychee`, for `--target` windows, linux or both. `cargo build --release` puts the Rust one back. It downloads nothing unless `--download` is given, which takes the release pinned in `tools/seed.json` and checks its SHA-256; none is pinned yet, and that way was only tried with a server on the same machine.
+
 ### The order
 
 Each step leaves the repository whole, and `src/` stays until the last one.
 
-1. **Port the tests of the table above**, and split the long files (`tools/restructure.py`), while the Rust compiler can still confirm both.
-2. **Record what the comparisons know**: the output of every command and of a few sessions of the language server, as files that `lyc` is tested against. The comparison tools get an option for the other compiler, so that any two versions can be compared.
-3. **A build script** (`tools/build.py`): finds a seed (`lychee` on the PATH, or the pinned release, checked against its SHA-256), builds `compiler/lyc.lych` with it, builds it again with the result, compares the two, and puts the last one at `target/release/lychee`. CI uses it in one more job, beside the Rust one.
+1. **Done: the tests of `cargo test` in Lychee.** Splitting the long files (`tools/restructure.py`) is left, and better done while the Rust compiler can still confirm it.
+2. **Done: what the comparisons know is recorded** in `tests/recorded/`, and any two versions can be compared; see below.
+3. **Done: `tools/build.py`** builds the compiler from a seed, and CI runs it beside the Rust build. 0.13.0 cannot be a seed, since it has neither `embed` nor std/process: the first one is the next release.
 4. **A release made with `lyc`**, still with `src/` in the tree: `release.yml` builds both executables in one job, and the bootstrap proves that they are those that the Rust compiler would have built. This release is the first seed. From here on the compiler may use only what the pinned seed understands; a new feature of the language waits for the next release before `compiler/` uses it.
 5. **CI from the seed**: the build script in both jobs, without `cargo`, the `LYCHEE_INTERP` steps replaced; the version moves to `VERSION`; `gen.py` moves to `tools/` with another assembler.
 6. **The playground**: only its programs with threads still use `src/interp.rs`; decide between threads in the WebAssembly target and leaving them out.

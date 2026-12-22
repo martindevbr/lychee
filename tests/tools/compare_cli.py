@@ -1,9 +1,12 @@
 """Compares the commands of the compiler in Lychee with those of the compiler in Rust: what
 they print, their exit codes and the files they write.
 
-    python tests/tools/compare_cli.py [-k] [--only NAME] [-v]
+    python tests/tools/compare_cli.py [-k] [--only NAME] [-v] [--lyc PATH] [--other PATH]
+    python tests/tools/compare_cli.py --lyc PATH --other recorded     with tests/recorded/cli.txt
+    python tests/tools/compare_cli.py --lyc PATH --record             writes that file
 
-Builds compiler/lyc.lych with target/release/lychee (-k keeps the one in target/lyc-ir.exe).
+Builds compiler/lyc.lych with target/release/lychee (-k keeps the one in target/lyc-ir.exe);
+compilers.py says how to name other ones.
 Every case runs once with each compiler, in a directory that is made anew with the same path,
 so paths in messages are the same; INTENDED lists the differences that are meant. `build`, `run`, `test` and the executables themselves are
 compared by compare_ir.py; the language server and `mcp` have tests of their own too.
@@ -21,12 +24,14 @@ import sys
 import tempfile
 import threading
 
+import compilers
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 # Servers of the programs run here listen on this machine only: the firewall never asks.
 os.environ.setdefault("LYCHEE_HOST", "127.0.0.1")
 EXE = ".exe" if os.name == "nt" else ""
-LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
-LYC = os.path.join(ROOT, "target", "lyc-ir" + EXE)
+# Set by main: the other compiler (None for the recorded output), and the one that is tested.
+LYCHEE = LYC = None
 UPGRADE_PORT = 47800 + os.getpid() % 1000
 
 FILES = {
@@ -86,12 +91,19 @@ MCP = [
 ]
 
 
+WORK = ""
+
+
+def as_bytes(text):
+    return text if isinstance(text, bytes) else text.encode("utf-8")
+
+
 def write(root, files):
     for name, text in files.items():
         p = os.path.join(root, name)
         os.makedirs(os.path.dirname(p), exist_ok=True)
         with open(p, "wb") as f:
-            f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
+            f.write(as_bytes(text))
 
 
 def tree(root, skip=()):
@@ -118,7 +130,7 @@ INTENDED = {
 def run(exe, args, cwd, **env):
     r = subprocess.run([exe, *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, timeout=300, env=dict(os.environ, **env))
     err = r.stderr
-    if exe == LYC:
+    if exe == LYC and LYCHEE and compilers.is_rust(LYCHEE) and not compilers.is_rust(LYC):
         for mine, theirs in INTENDED.items():
             err = err.replace(mine, theirs)
     return r.returncode, r.stdout, err
@@ -254,16 +266,55 @@ def upgrades(exe, at):
 
 
 def in_fresh(work, step):
-    """Runs step(directory) for both compilers, each in a new directory of the same name."""
+    """Runs step(directory) for both compilers, each in a new directory of the same name. With
+    the recorded output there is only the tested one, twice."""
     results = []
-    for exe in (LYCHEE, LYC):
+    for exe in (LYCHEE, LYC) if LYCHEE else (LYC,):
         shutil.rmtree(work, onerror=lambda f, p, e: (os.chmod(p, 0o700), f(p)))
         os.makedirs(work)
         results.append(step(exe, work))
-    return results
+    return results if LYCHEE else results * 2
+
+
+# What the tested compiler did, as text by the name of the case, for tests/recorded/cli.txt.
+CASES_DONE = {}
+
+
+def written(name, result):
+    """A result as recorded: exit code, output, and the files that were not there before. Text
+    that comes from the library, the specification and the templates is cut to a line."""
+    work = [(os.path.join(tempfile.gettempdir(), WORK), "(work)")]
+    long = name.startswith(("spec", "summary core", "summary std/", "new ")) or "mcp: answer 13" == name
+    out = ["exit code %s" % (result[0],)]
+    for part, data in zip(["stdout", "stderr"], result[1:3]):
+        if not data:
+            continue
+        text = compilers.tidy(data if isinstance(data, (bytes, str)) else str(data), work)
+        text = re.sub(r"\b[0-9a-f]{12}\b", "(commit)", text)
+        text = re.sub(r"(\.exe)? \(\d+ bytes\)", " (n bytes)", text)
+        # What git says depends on its version.
+        text = re.sub(r"(cannot download \S+: ).*", r"\1(what git says)", text, flags=re.S)
+        lines = text.rstrip("\n").split("\n")
+        if long or sum(map(len, lines)) > 6000:
+            lines = [lines[0][:200]] + (["(more)"] if len(lines) > 1 or len(lines[0]) > 200 else [])
+        out += [part] + ["  " + l for l in lines]
+    for f, data in sorted((result[3] if len(result) > 3 else {}).items()):
+        f = f[2:] if f.startswith("./") else f
+        if f.endswith("/") or f.startswith("cache/") or name.startswith("packages") and f.endswith(".lych") or f in FILES and data == as_bytes(FILES[f]):
+            continue
+        out.append("file " + (f[:-4] if f.endswith(".exe") else f))
+        if f.endswith((".lych", ".mod", ".lock")) and not name.startswith("new "):
+            out += ["  " + l for l in compilers.tidy(data, work).rstrip("\n").split("\n")]
+    return "\n".join(out) + "\n"
 
 
 def report(name, rust, lyc, verbose):
+    if not LYCHEE:
+        key, k = name, 2
+        while key in CASES_DONE:
+            key, k = "%s (%d)" % (name, k), k + 1
+        CASES_DONE[key] = written(name, lyc)
+        return True
     if rust == lyc:
         if verbose:
             print("same       %s (exit code %s)" % (name, rust[0] if isinstance(rust, tuple) else "-"))
@@ -275,9 +326,9 @@ def report(name, rust, lyc, verbose):
         if isinstance(a, dict):
             for k in sorted(set(a) | set(b)):
                 if a.get(k, b"(missing)") != b.get(k, b"(missing)"):
-                    print("  file %s\n    rust: %.300r\n    lyc:  %.300r" % (k, a.get(k, "(missing)"), b.get(k, "(missing)")))
+                    print("  file %s\n    other: %.300r\n    lyc:   %.300r" % (k, a.get(k, "(missing)"), b.get(k, "(missing)")))
         else:
-            print("  %s\n    rust: %.700r\n    lyc:  %.700r" % (part, a, b))
+            print("  %s\n    other: %.700r\n    lyc:   %.700r" % (part, a, b))
     return False
 
 
@@ -286,12 +337,14 @@ def main():
     ap.add_argument("-k", action="store_true")
     ap.add_argument("-v", action="store_true")
     ap.add_argument("--only")
+    compilers.options(ap)
     a = ap.parse_args()
-    if not a.k or not os.path.exists(LYC):
-        subprocess.run([LYCHEE, "build", "compiler/lyc.lych", "-o", LYC], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+    global LYCHEE, LYC, WORK
+    LYCHEE, LYC = compilers.choose(a, a.k)
     same = total = 0
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
         work = os.path.join(d, "work")
+        WORK = os.path.join(os.path.basename(d), "work")
         os.makedirs(work)
 
         def one(args):
@@ -313,7 +366,8 @@ def main():
                 total += 1
                 files = [dict(z[4], **{"cache/" + k: v for k, v in (z[5] or {}).items()}) for z in (x, y)]
                 same += report("packages: " + " ".join(x[0]), x[1:4] + (files[0],), y[1:4] + (files[1],), a.v)
-        if a.only in (None, "upgrade"):
+        # What fails there is said by tools of the system, so it is not recorded.
+        if a.only in (None, "upgrade") and LYCHEE:
             for x, y in zip(*in_fresh(work, upgrades)):
                 total += 1
                 same += report("upgrade: " + x[0], x[1:], y[1:], a.v)
@@ -324,6 +378,14 @@ def main():
             for k, (x, y) in enumerate(zip(rust[1], lyc[1])):
                 total += 1
                 same += report("mcp: answer %d" % k, (0, x), (0, y), False)
+    if a.record:
+        return compilers.write_record("cli.txt", "".join("=== %s\n%s" % x for x in CASES_DONE.items()))
+    if not LYCHEE:
+        want = compilers.blocks(compilers.read_record("cli.txt"))
+        for name, text in CASES_DONE.items():
+            if want.get(name) != text:
+                same -= 1
+                print("DIFFERENT  %s\n--- recorded\n%s--- now\n%s" % (name, want.get(name, "(nothing)\n"), text))
     print("%d of %d commands the same" % (same, total))
     sys.exit(0 if same == total else 1)
 
