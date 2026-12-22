@@ -29,7 +29,7 @@ python tests/tools/bootstrap.py --suite          lyc builds itself, and then run
 
 ## Files
 
-Every file, its length and what it is for: [ARCHITECTURE.md](ARCHITECTURE.md#files).
+Every file, its length and what it is for: [FILES.md](FILES.md).
 
 All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_`, `ckt_` and `irt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `lyc_` in the checker files, `ir_`, `bw_`, `lw_`, `op_`, `ra_`, `bk_`, `xm_`, `xe_`, `pe_` and `el_` in the back end, `pk_`, `fx_`, `sm_`, `nw_`, `mc_` and `up_` in the commands), types with `Px`, `Ir`, `Lw`, `Op`, `Ra`, `Bk`, `Xm` or `Pe`, constants with `TK_`, `PX_`, `TY_`, `TYK_`, `LD_`, `IR_`, `CC_`, `IB_`, `IU_`, `IS_`, `LW_`, `LI_`, `LF_`, `LS_`, `OP_`, `RA_`, `XM_`, `XF_`, `XS_`, `XT_`, `XC_`, `PE_` or `EL_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
 

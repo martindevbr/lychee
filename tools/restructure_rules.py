@@ -33,7 +33,7 @@ CODE = {
         },
         "names": {
             "compiler/parser_tokens.lych": "PxParser px_parser_new",
-            "compiler/parser_literal.lych": "px_struct_lit px_generic_literal_ahead px_generic_call_ahead px_arrow_after_paren px_lambda_new px_lambda_params px_lambda_body px_fn_literal",
+            "compiler/parser_literal.lych": "px_struct_lit px_generic_literal_ahead px_generic_call_ahead px_arrow_after_paren px_lambda_new px_lambda_params px_lambda_body px_fn_literal px_typed_map_ahead px_type_ok px_map_lit",
         },
     },
     "compiler/check.lych": {

@@ -1,4 +1,4 @@
-"""Writes the map of files in docs/ARCHITECTURE.md and the list of open items in TODO.md, and
+"""Writes the list of files in docs/FILES.md and the list of open items in TODO.md, and
 checks the size limit of the code.
 
     python tools/repo_map.py            write the map
@@ -65,11 +65,11 @@ def between(root, path, name, body):
 
 
 def page(root):
-    return between(root, "docs/ARCHITECTURE.md", "map", tables)
+    return between(root, "docs/FILES.md", "map", tables)
 
 
 def write(root):
-    for path, name, body in [("docs/ARCHITECTURE.md", "map", tables), ("TODO.md", "items", items)]:
+    for path, name, body in [("docs/FILES.md", "map", tables), ("TODO.md", "items", items)]:
         old, new = between(root, path, name, body)
         if old != new:
             (root / path).write_text(new, encoding="utf-8", newline="\n")
@@ -87,7 +87,7 @@ def main():
     names = lambda t: re.findall(r"^\| (\w+) \| \d+ \| (.*) \|$", t, re.M)
     old, new = page(root)
     if names(old) != names(new):
-        print("docs/ARCHITECTURE.md is out of date: run python tools/repo_map.py")
+        print("docs/FILES.md is out of date: run python tools/repo_map.py")
         failed = 1
     old, new = between(root, "TODO.md", "items", items)
     if old != new:

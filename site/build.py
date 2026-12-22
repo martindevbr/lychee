@@ -50,6 +50,7 @@ DOCS = [
     ("Inside the compiler", [
         ("how-it-works", "docs/HOW-IT-WORKS.md", "How it works", "The stages of the compiler and facts about the programs it writes."),
         ("architecture", "docs/ARCHITECTURE.md", "Repository map", "Which file to open for what, and the rules for new files."),
+        ("files", "docs/FILES.md", "Files", "Every file of the compiler and the library, and what it is for."),
         ("backend", "docs/BACKEND.md", "Code generator", "Intermediate form, passes, register allocation, x86-64."),
         ("security", "docs/SECURITY-REVIEW.md", "Security review", "What was checked in the parts that meet hostile input, what was found, and what was not checked."),
         ("selfhost", "docs/SELFHOST.md", "Compiler in Lychee", "The compiler written in Lychee, which builds itself."),
