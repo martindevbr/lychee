@@ -3,10 +3,10 @@ import "std/db"
 import "std/fs"
 
 // A fresh path in the temporary directory, with no database or log left there.
+// A database for this run only: the test program has a name of its own in the temporary
+// directory, so two runs at once do not meet.
 fn tmp_db(name str) str {
-	dir := "/tmp"
-	if t := env("TEMP") { dir = t }
-	path := "${dir}/lychee-db-test-${name}.db"
+	path := "${exe_path()}-${name}.db"
 	delete_file(path) catch e { }
 	delete_file("${path}-wal") catch e { }
 	return path
@@ -850,4 +850,50 @@ test "a Db stays in its thread" {
 	assert r.code == 3
 	assert contains(r.err, "a Db works only in the thread that opened it")
 	cleanup(tmp_db("thread"))
+}
+
+test "queries with more than one condition" {
+	path := tmp_db("also")
+	db := db_open(path)?
+	rows := make([]map[str]str, 0)
+	for i in 0..300 {
+		r := db_fields(["board", str(i % 7), "column", ["todo", "doing", "done"][(i * i + i / 5) % 3], "place", str((i * 37) % 101), "title", "t${i % 13}"])
+		r["id"] = str(db_insert(db, "cards", r)?)
+		append(rows, r)
+	}
+	q := Query{table: "cards", where: "board", eq: "3", also: Query{where: "column", eq: "todo"}}
+	want := filter(rows, r => r["board"] == "3" && r["column"] == "todo")
+	assert len(want) > 5
+	three := Query{table: "cards", where: "title", prefix: "t1", desc: true, also: Query{where: "place", min: "20", max: "60", also: Query{where: "board", eq: "2"}}}
+	want3 := filter(rows, r => starts_with(r["title"], "t1") && (parse_int(r["place"]) or 0) >= 20 && (parse_int(r["place"]) or 0) <= 60 && r["board"] == "2")
+	reverse(want3)
+	assert len(want3) > 1
+	by_id := Query{table: "cards", where: "column", eq: rows[41]["column"], also: Query{where: "id", eq: "42"}}
+	// The answers are the same without an index, with one, and with one on each field.
+	for field in ["", "board", "column", "place"] {
+		if field != "" { db_index(db, "cards", field)? }
+		assert db_select(db, q) == want
+		assert db_count(db, q) == len(want)
+		assert db_select(db, three) == want3
+		assert map(db_select(db, by_id), r => r["id"]) == ["42"]
+		q.limit = 2
+		q.offset = 1
+		assert db_select(db, q) == want[1..3]
+		assert db_count(db, q) == 2
+		q.limit = 0
+		q.offset = 0
+		q.order = "place"
+		assert map(db_select(db, q), r => r["place"]) == map(sorted_by_place(want), r => r["place"])
+		q.order = ""
+	}
+	assert db_remove_rows(db, q)? == len(want)
+	assert db_count(db, Query{table: "cards"}) == 300 - len(want)
+	db_close(db)
+	cleanup(path)
+}
+
+fn sorted_by_place(rows []map[str]str) []map[str]str {
+	out := rows[..]
+	sort_by(out, r => parse_int(r["place"]) or 0)
+	return out
 }

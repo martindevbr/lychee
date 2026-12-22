@@ -4018,7 +4018,7 @@ impl Checker {
                 "index_of" | "indexOf" => "use `find(s, sub)`, which returns -1 when absent".to_string(),
                 "get" => "read a map with `m[key] or default`".to_string(),
                 "panic" | "abort" | "die" => "use `fail \"message\"` in a fallible function, or `exit(1)`".to_string(),
-                "read_file" | "write_file" | "append_file" | "file_exists" | "delete_file" | "move_file" | "list_dir" | "make_dir" | "print_err" if !self.sigs.contains_key("read_file") => "add `import \"std/fs\"`".to_string(),
+                "read_file" | "write_file" | "append_file" | "file_exists" | "delete_file" | "move_file" | "list_dir" | "make_dir" | "delete_dir" | "print_err" if !self.sigs.contains_key("read_file") => "add `import \"std/fs\"`".to_string(),
                 "json_encode" | "json_decode" | "json_parse" | "json_text" | "json_get" | "json_quote" | "form_decode" if !self.sigs.contains_key("json_quote") => "add `import \"std/json\"`".to_string(),
                 _ if self.missing_module(&name).is_some() => format!("add `import \"{}\"`", self.missing_module(&name).unwrap()),
                 _ if self.is_self_name(&name) => format!("a function literal cannot call itself; write a named function `fn {}(...)` instead", name),

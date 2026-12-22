@@ -477,16 +477,21 @@ fn web_html(c Ctx, html str) Response {
 	return web_done(c, Response{status: 200, type: "text/html; charset=utf-8", body: __web_inject(html, csrf_field(c))})
 }
 
-// A page from a std/template template. The values also have "csrf", the token. A template
-// error answers 500 and is printed on standard error.
-fn web_page(c Ctx, template str, values map[str]str) Response {
-	return web_page_list(c, template, values, make(map[str][]map[str]str))
+// A page from a std/template template and the fields of a struct or a map; lists may hold
+// lists. The template also has {{csrf}}, the token. A template error answers 500 and is
+// printed on standard error.
+fn web_page[T](c Ctx, template str, values T) Response {
+	return __web_render(c, template, __tpl_of(values) or TplValue{})
 }
 
-// The same with lists for {{#name}} sections.
+// The same with the lists in a map of their own.
 fn web_page_list(c Ctx, template str, values map[str]str, lists map[str][]map[str]str) Response {
-	if !has(values, "csrf") { values["csrf"] = c.csrf }
-	html := template_render_list(template, values, lists) catch e {
+	return __web_render(c, template, __tpl_with_lists(values, lists))
+}
+
+fn __web_render(c Ctx, template str, values TplValue) Response {
+	if !has(values.texts, "csrf") { values.texts["csrf"] = c.csrf }
+	html := __tpl_render(template, values) catch e {
 		__eprint("web: ${e}\n")
 		return web_text(c, 500, "internal error")
 	}

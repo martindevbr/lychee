@@ -3158,7 +3158,7 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			fix = "read a map with `m[key] or default`"
 		} else if name == "panic" || name == "abort" || name == "die" {
 			fix = "use `fail \"message\"` in a fallible function, or `exit(1)`"
-		} else if contains(["read_file", "write_file", "append_file", "file_exists", "delete_file", "move_file", "list_dir", "make_dir", "print_err"], name) && !has(c.sigs, "read_file") {
+		} else if contains(["read_file", "write_file", "append_file", "file_exists", "delete_file", "move_file", "list_dir", "make_dir", "delete_dir", "print_err"], name) && !has(c.sigs, "read_file") {
 			fix = "add `import \"std/fs\"`"
 		} else if contains(["json_encode", "json_decode", "json_parse", "json_text", "json_get", "json_quote", "form_decode"], name) && !has(c.sigs, "json_quote") {
 			fix = "add `import \"std/json\"`"

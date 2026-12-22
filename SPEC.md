@@ -212,40 +212,40 @@ Any status is a result, not an error. Redirects are followed and connections reu
 Parallel server with keep-alive, one worker per processor:
 
 ```
-fn handle(req Request) Response {
+fn handle(req Request) !Response {
 	return Response{status: 200, type: "text/html", body: "<h1>hi</h1>"}   // type defaults to text/plain; also headers map[str]str
 }
-http_serve(8080, handle)?                 // returns after Ctrl+C or SIGTERM, once requests under way are answered
-http_serve(8080, handle2, state)?         // handle2(req Request, s T) Response; each worker gets a copy of state
+http_serve(8080, handle)?                 // returns after Ctrl+C or SIGTERM
+http_serve(8080, handle2, state)?         // handle2(req Request, s T) !Response; each worker gets a copy of state
 ```
 
-A runtime error in a handler answers 500, logs the error and its trace to stderr, and the server goes on. The code after `http_serve` is the shutdown path: close the channel of a thread that owns a database, which then calls `db_close(db)`, and `wait` for it.
+An error that leaves a handler answers 500 and goes to stderr; so does a runtime error, and the server goes on. After `http_serve`, close the channel of a thread that owns a database and `wait` for its `db_close(db)`.
 
 ### std/db
 
-`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none.
+`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`, and one more condition as `also: Query{where: "done", eq: "false"}`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none.
 
 ### std/web
 
 `import "std/web"` (has std/http, std/db, std/template, std/crypto):
 
 ```
-fn handle(req Request, w Web) Response {
+fn handle(req Request, w Web) !Response {
 	c := web(req, w)              // c.form c.files c.query c.session; 403 for a POST without the CSRF token
 	if r := c.stop { return r }   // also static files under w.files
-	if route(c, "GET", "/n/:id") { return web_page(c, TPL, db_fields(["id", c.params["id"]])) }
+	if route(c, "GET", "/n/:id") { return web_page(c, TPL, note) }
 	return web_text(c, 404, "no")  // also web_html web_json web_redirect web_done(c, Response)
 }
 http_serve(8080, handle, web_setup()?)?   // web_serve(port, handle, app): one thread, app may hold a Db
 ```
 
-HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`. Template `{{x}}` escapes for its place in the HTML.
+HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`. A template gets a struct or map: `{{x}}` is a field, escaped for its place in the HTML, `{{#xs}}...{{/xs}}` repeats for a list or shows when x is not empty, `{{^xs}}` when it is.
 
-An upload is `f := c.files["photo"]` (`f.name f.type f.size`); `web_save(f, "photos/${id}")?` keeps it. Bodies above 1 MB need `http_max_body("/upload", 500 * 1048576)` before the server starts.
+Uploads: `web_save(c.files["photo"], "photos/${id}")?`. Bodies above 1 MB need `http_max_body("/upload", 500 * 1048576)` before the server starts.
 
 ### std/ws
 
-`import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread; `ws_messages(ws)` is its messages as a channel, for `select`. `Response{status: 200, file: path}` sends a file of any size.
+`import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread; `ws_messages(ws)` is a channel of messages for `select`. `Response{status: 200, file: path}` sends a file of any size.
 
 ### std/math
 

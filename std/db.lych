@@ -113,6 +113,9 @@ struct Query {
 	desc bool
 	limit int
 	offset int
+	// One more condition that the rows have to pass, which may have another in turn. Only its
+	// where, eq, min, max, prefix and also count.
+	also ?Query
 }
 
 // A row from pairs of names and values: db_fields(["title", t, "done", "0"]).
@@ -1529,12 +1532,6 @@ fn db_index(db Db, table str, field str) ! {
 	__db_end(db)?
 }
 
-// True when the row passes the test of the query.
-fn __db_match(q Query, row map[str]str) bool {
-	if q.where == "" { return true }
-	return __db_match_value(q, row[q.where] or "")
-}
-
 // True when v, the value of the field `where`, passes the test of the query.
 fn __db_match_value(q Query, v str) bool {
 	if e := q.eq {
@@ -1578,7 +1575,28 @@ fn __db_scan_entry(db Db, s DbScan, id int) bool {
 // test without copying the value. Returns true when the scan has enough rows.
 fn __db_scan_row(db Db, s DbScan, id int, vb int, vn int) bool {
 	q := s.q
-	if q.where != "" && q.where != "id" {
+	if !__db_test(db, q, id, vb, vn) { return false }
+	if a := q.also {
+		if !__db_also(db, a, id, vb, vn) { return false }
+	}
+	if s.count_only {
+		s.count += 1
+		return s.want > 0 && s.count >= s.want
+	}
+	append(s.rows, __db_dec_row_at(db, id, vb, vn))
+	return s.want > 0 && len(s.rows) >= s.want
+}
+
+fn __db_also(db Db, q Query, id int, vb int, vn int) bool {
+	if !__db_test(db, q, id, vb, vn) { return false }
+	if a := q.also { return __db_also(db, a, id, vb, vn) }
+	return true
+}
+
+// Whether a row passes the test of one query.
+fn __db_test(db Db, q Query, id int, vb int, vn int) bool {
+	if q.where == "id" { return __db_match_value(q, str(id)) }
+	if q.where != "" {
 		f := __db_field_at(db, vb, vn, q.where)
 		ok := true
 		if f < 0 {
@@ -1589,17 +1607,42 @@ fn __db_scan_row(db Db, s DbScan, id int, vb int, vn int) bool {
 		} else {
 			ok = __db_match_value(q, __db_str(vb + (f >> 32), f & 4294967295))
 		}
-		if !ok { return false }
+		return ok
 	}
-	if s.count_only {
-		if q.where == "id" && !__db_match_value(q, str(id)) { return false }
-		s.count += 1
-		return s.want > 0 && s.count >= s.want
+	return true
+}
+
+// The same query with the condition first that leaves the fewest rows to read: an id, then a
+// value in an index, then the one written first.
+fn __db_lead(db Db, q Query) Query {
+	if q.also == none { return q }
+	indexes := __db_indexes(db, q.table)
+	conds := make([]Query, 0)
+	var next ?Query = q
+	while next != none {
+		c := next or q
+		append(conds, c)
+		next = c.also
 	}
-	row := __db_dec_row_at(db, id, vb, vn)
-	if q.where == "id" && !__db_match(q, row) { return false }
-	append(s.rows, row)
-	return s.want > 0 && len(s.rows) >= s.want
+	best := 0
+	top := -1
+	for i, c in conds {
+		rank := 0
+		if c.eq != none {
+			if c.where == "id" { rank = 3 } else if contains(indexes, c.where) { rank = 2 }
+		} else if contains(indexes, c.where) { rank = 1 }
+		if rank > top {
+			top = rank
+			best = i
+		}
+	}
+	if best == 0 { return q }
+	var rest ?Query = none
+	for i, c in conds {
+		if i != best { rest = Query{table: "", where: c.where, eq: c.eq, min: c.min, max: c.max, prefix: c.prefix, also: rest} }
+	}
+	f := conds[best]
+	return Query{table: q.table, where: f.where, eq: f.eq, min: f.min, max: f.max, prefix: f.prefix, order: q.order, desc: q.desc, limit: q.limit, offset: q.offset, also: rest}
 }
 
 // The rows with lo <= key < hi under page p, in key order or in reverse. Leaves that are
@@ -1786,6 +1829,7 @@ fn __db_select_scan(db Db, q Query, scan DbScan, want int) bool {
 // The rows that pass a query, in its order, after its offset and within its limit.
 fn db_select(db Db, q Query) []map[str]str {
 	__db_check(db)
+	q = __db_lead(db, q)
 	out := make([]map[str]str, 0)
 	order := q.order
 	if order == "" { order = "id" }
@@ -1828,6 +1872,7 @@ fn db_select(db Db, q Query) []map[str]str {
 // counted where they lie: none is decoded or sorted.
 fn db_count(db Db, q Query) int {
 	__db_check(db)
+	q = __db_lead(db, q)
 	skip := max(q.offset, 0)
 	want := 0
 	if q.limit > 0 { want = q.limit + skip }

@@ -76,6 +76,11 @@ fn make_dir(path str) ! {
 	if !__os_mkdir(path) { fail "cannot create directory ${path}" }
 }
 
+// Deletes a directory that has nothing in it.
+fn delete_dir(path str) ! {
+	if !__os_rmdir(path) { fail "cannot delete directory ${path} (is it empty?)" }
+}
+
 // Names of the entries of a directory, sorted.
 fn list_dir(path str) ![]str {
 	if out := __os_dir(path) {

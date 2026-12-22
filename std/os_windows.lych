@@ -285,6 +285,7 @@ extern "kernel32.dll" "ReadFile" fn __read_file(h int, buf int, n int, got ptr, 
 extern "kernel32.dll" "GetFileSizeEx" fn __file_size(h int, size ptr) int
 extern "kernel32.dll" "CloseHandle" fn __close_handle(h int) int
 extern "kernel32.dll" "DeleteFileA" fn __delete_file(name ptr) int
+extern "kernel32.dll" "RemoveDirectoryA" fn __remove_dir(name ptr) i32
 extern "kernel32.dll" "CreateDirectoryA" fn __create_dir(name ptr, sec int) int
 extern "kernel32.dll" "FindFirstFileA" fn __find_first(pattern ptr, data ptr) int
 extern "kernel32.dll" "FindNextFileA" fn __find_next(h int, data ptr) int
@@ -348,6 +349,10 @@ fn __os_exists(path str) bool {
 
 fn __os_delete(path str) bool {
 	return __delete_file(path) != 0
+}
+
+fn __os_rmdir(path str) bool {
+	return __remove_dir(path) != 0
 }
 
 fn __os_mkdir(path str) bool {

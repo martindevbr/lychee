@@ -338,16 +338,28 @@ Compile errors: `regex: missing ) for the group opened at position 3`, `unmatche
 A small text template engine, meant for HTML.
 
 ```
-template_render(source str, values map[str]str) !str
-template_render_list(source str, values map[str]str, lists map[str][]map[str]str) !str
+template_render[T](source str, values T) !str        T is a struct, or a map
 ```
+
+```
+struct Column { name str, cards []Card }
+struct Page { title str, error ?str, columns []Column }
+
+html := template_render("<h1>{{title}}</h1>{{#error}}<p>{{error}}</p>{{/error}}
+{{#columns}}<h2>{{name}}</h2>{{#cards}}<p>{{title}}</p>{{/cards}}{{^cards}}<p>Empty.</p>{{/cards}}{{/columns}}", page)?
+```
+
+The names of a template are the fields of the struct: texts, numbers, bools and optionals, structs, and lists of structs, inside lists as deep as you like. Rows of std/db work too, alone or in a list.
 
 ```
 {{name}}                 the value, escaped for the place where it stands (below)
 {{{name}}}               the value as it is
 {{#items}}...{{/items}}  the body once for each element of the list `items`
 {{^items}}...{{/items}}  the body when the list is empty or not in `lists`
-{{#error}}...{{/error}}  the same with the name of a value: the body when it is not empty, {{^error}} when it is
+{{#error}}...{{/error}}  with another value: the body once when it is something, not none, "", false or 0
+{{^error}}...{{/error}}  the body when it is nothing
+{{.}}                    the element itself, in a list of texts or numbers
+{{user.name}}            a field of a field
 {{url:name}} {{js:name}} {{attr:name}} {{css:name}} {{enc:name}} {{html:name}}   escaping chosen by hand
 ```
 
@@ -369,7 +381,7 @@ The reading of the HTML is simple: it follows tags, attribute names, quotes, `<s
 
 Spaces inside the braces are ignored: `{{ name }}`, `{{ url: name }}`. Inside a section the element's values are searched first, then those of the enclosing sections, then `values`. Sections can be nested and the same list can be used at several levels. A section whose list is missing renders nothing. Inserted values are never searched for tags. There is no way to write a literal `{{`.
 
-The whole template is checked before anything is rendered. A name that is in no scope is found while rendering, so one inside a section that is not rendered is not reported. Errors give the byte position of the tag: `template: unknown name 'x' at position 12`, `unclosed tag`, `empty name`, `bad tag` (a brace inside the name), `section {{/b}} closes {{#a}} opened at position 0`, `section {{/a}} was never opened` and `section {{#a}} is never closed`. `template_render` is `template_render_list` with no lists.
+The whole template is checked before anything is rendered. A name that is in no scope is found while rendering, so one inside a section that is not rendered is not reported. Errors give the byte position of the tag: `template: unknown name 'x' at position 12`, `unclosed tag`, `empty name`, `bad tag` (a brace inside the name), `section {{/b}} closes {{#a}} opened at position 0`, `section {{/a}} was never opened` and `section {{#a}} is never closed`. A name that stands for a list or a struct cannot be printed: the error says to write a section.
 
 ## std/url
 
@@ -494,6 +506,14 @@ struct Query {
 }
 ```
 
+`also` adds a condition, which may have another in turn, and a row has to pass them all:
+
+```
+Query{table: "cards", where: "board", eq: id, also: Query{where: "column", eq: "todo"}}
+```
+
+An `also` uses only `where`, `eq`, `min`, `max`, `prefix` and its own `also`. The order in which the conditions are written does not matter: the query reads the rows of an `id` or of an indexed field with `eq` when there is one, and tests the others on them.
+
 Fields left out of a `Query` literal are empty, zero or `none`, so a query names only what it needs: `Query{table: "posts", desc: true, limit: 20}` is the 20 newest posts. The tests on `where` that are given must all pass. Rows come sorted by `order`, and rows with equal values in id order (reversed with `desc`).
 
 **Order of values.** A value written the way `str(n)` writes a whole number (`"42"`, `"-7"`, not `"007"` or `"4.5"`) compares as that number, and before any other text. Other text compares by its bytes. This order is used by `min`, `max` and `order`. Store numbers as `str(n)` and they sort as numbers.
@@ -513,14 +533,14 @@ Keys of the tables live in the same tree as the keys of `db_put`, under a differ
 - The file does not shrink. Pages freed by deletions are reused by later writes; a page that is only partly empty is not merged with its neighbors.
 - An index keeps the first 400 bytes of a text value. Queries still compare whole values, but rows whose indexed values share their first 400 bytes come out of an index in id order.
 - A page that cannot be read or does not make sense stops the program with exit code 3 and a message naming the file (`db: damaged page 12 in app.db`). Writes report their errors through `!`.
-- No SQL, no joins, one field per index and one field per query test. Combine queries in code, or keep a field that joins the values you test.
+- No SQL, no joins, one field per index, and conditions that all have to hold (`also`), not one or the other. For an OR, join two queries in code.
 
 ## std/web
 
 Websites on top of std/http, with the safe choice as the default and the shortest one. It imports std/http, std/crypto, std/template, std/url, std/encoding, std/fs, std/db, std/json and std/time, so their functions are available too. A complete app with accounts, sessions, uploads, static files and a database is [examples/app.lych](../examples/app.lych).
 
 ```
-fn handle(req Request, w Web) Response {
+fn handle(req Request, w Web) !Response {
 	c := web(req, w)
 	if r := c.stop { return r }
 	if route(c, "GET", "/") { return web_page(c, PAGE, db_fields(["user", c.session["user"] or ""])) }
@@ -605,7 +625,7 @@ web_save(f Upload, path str) !          keeps an uploaded file, in memory or on 
 ```
 
 ```
-fn handle(req Request, w Web) Response {
+fn handle(req Request, w Web) !Response {
 	c := web(req, w)
 	if r := c.stop { return r }
 	if route(c, "POST", "/videos") {
@@ -642,8 +662,7 @@ True when the method and path match. `:name` matches one non-empty segment and `
 
 ```
 web_html(c, html str) Response                          200, text/html
-web_page(c, template str, values map[str]str) Response  a std/template page; values also get "csrf"
-web_page_list(c, template, values, lists) Response
+web_page(c, template str, values T) Response            a std/template page from a struct or a map; {{csrf}} is there too
 web_json(c, status int, body str) Response
 web_text(c, status int, text str) Response              text/plain; also for errors
 web_redirect(c, path str) Response                      303 to a path of this site
@@ -712,7 +731,7 @@ A GET with a `Range` header gets `206 Partial Content` for one range (`bytes=0-9
 ### One thread for the handler
 
 ```
-web_serve(port int, handler fn(Request, T) Response, state T) !
+web_serve(port int, handler fn(Request, T) !Response, state T) !
 ```
 
 Like `http_serve(port, handler, state)`, but the handler runs on the calling thread, one request after the other, and `state` is never copied, so it may hold a `Db`. It returns after Ctrl+C or SIGTERM, as `http_serve` does: close the database after it. The workers of `http_serve` still read and write the connections, so a slow client holds a worker, not the handler. The price is that requests are answered one at a time. It fails when the port cannot be opened.
@@ -768,7 +787,7 @@ fn chat(ws Ws, name str) ! {
 	while true { ws_broadcast("chat", "${name}: ${ws_read(ws)?}") }
 }
 
-fn handle(req Request) Response {
+fn handle(req Request) !Response {
 	if req.path == "/ws" { return ws_accept(req, chat, query_get(req.query, "name") or "guest") }
 	return Response{status: 200, type: "text/html", body: PAGE}
 }
