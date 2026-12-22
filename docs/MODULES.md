@@ -1,6 +1,6 @@
 # Standard library modules
 
-Modules beyond the core. Each is written in Lychee, has no `extern` declarations and works on any operating system (std/crypto asks the system only for random bytes). Import one with `import "std/name"`. `lychee summary std/name` prints its signatures. Names starting with `__` inside a module are internal.
+Modules beyond the core. Each is written in Lychee and gives the same on Windows and Linux; [WASM.md](WASM.md) and [EMBEDDED.md](EMBEDDED.md) say what programs for a page or a chip lack. The core, std/fs, std/json, std/http and threads are in the [reference](REFERENCE.md). Import one with `import "std/name"`. `lychee summary std/name` prints its signatures. Names starting with `__` inside a module are internal.
 
 ## Parts
 

@@ -12,7 +12,7 @@
 | Test blocks and `lychee test` | Working |
 | Diagnostics with fix hints, JSON output | Working |
 | Language server (`lychee lsp`): errors as you type, hover, definition, completion, signature help, outline, references, rename, quick fixes | Working, covered by [tests/lsp](../tests/lsp) |
-| Core library: strings, lists, `remove`, `sort_ints`, `sort_strs`, conversion | Working |
+| Core library: strings with upper and lower case beyond ASCII, lists, sorting, conversion | Working, covered by [tests/text_case.lych](../tests/text_case.lych) and [tests/lists.lych](../tests/lists.lych) |
 | Equality by content for any type, accepted forms from other languages, default field values | Working, covered by [tests/habits.lych](../tests/habits.lych) |
 | Automatic memory release by reference counting, with a leak report in test runs and a compile error for certain cycles | Working, covered by [tests/memory.lych](../tests/memory.lych) |
 | Functions as values, `sort` with a comparison function | Working, covered by [tests/functions.lych](../tests/functions.lych) |
@@ -20,8 +20,8 @@
 | Text form of any value in `print`, `str` and interpolation: structs, enums, lists, maps, optionals | Working, covered by [tests/text.lych](../tests/text.lych) |
 | `std/fs`, `std/http`, `std/json`, direct DLL calls with `extern` | Working |
 | Typed JSON (`json_decode[T]`, `json_encode`), forms into structs, database rows as structs, with the conversions written by the compiler for each type | Working, covered by [tests/json.lych](../tests/json.lych) and [tests/db.lych](../tests/db.lych) |
-| Threads, channels, `http_serve` with keep-alive on every processor | Working, covered by [tests/threads.lych](../tests/threads.lych) and [tests/http_serve.lych](../tests/http_serve.lych) on both systems |
-| HTTP client: `http_get`, `http_post`, `http_fetch`, chunked bodies, redirects, kept connections, time limits | Working, covered by [tests/http_client.lych](../tests/http_client.lych) against a local server |
+| Threads, channels with or without a limit, `select`, `recv` with a time limit, `http_serve` with keep-alive on every processor | Working, covered by [tests/threads.lych](../tests/threads.lych) and [tests/http_serve.lych](../tests/http_serve.lych) on both systems |
+| HTTP client: `http_get`, `http_post`, `http_fetch`, chunked and gzip bodies, redirects, kept connections, time limits | Working, covered by [tests/http_client.lych](../tests/http_client.lych) against a local server |
 | Certificates by themselves (`http_tls_auto`, ACME) | Working against an authority written for the tests, [tests/acme.lych](../tests/acme.lych); not yet tried with Let's Encrypt |
 | https server (`http_tls`): TLS 1.3 in Lychee, the same on both systems | Working, covered by [tests/tls_server.lych](../tests/tls_server.lych) and [tests/tools/tls_check.py](../tests/tools/tls_check.py) against OpenSSL, SChannel and curl; not audited |
 | https client: SChannel on Windows, a TLS 1.3 client in Lychee with certificate checks on Linux | Working, covered by [tests/x509.lych](../tests/x509.lych) and, on Linux, [tests/tls.lych](../tests/tls.lych) against `openssl s_server` |
@@ -32,18 +32,22 @@
 | Templates that escape each value for its place in the HTML: text, attributes, URLs, scripts, event attributes, styles | Working, covered by [tests/template_ctx.lych](../tests/template_ctx.lych) |
 | Arguments, standard input, environment, time, random numbers, number formatting | Working, covered by [tests/library.lych](../tests/library.lych) |
 | Multiple files with `import`, private `_names`, `import "x" as x` with `x.name`, clashes reported where used | Working, covered by [tests/modules.lych](../tests/modules.lych) and the checker cases |
-| Packages from git repositories: `lychee add`, `lychee get`, `lychee.lock` with commits and SHA-256, offline builds that check the hash | Working, covered by the Rust tests with local repositories and by [tests/pkgproj](../tests/pkgproj) |
+| Directories as packages: `import "shop/stock"` gives `stock.take(x)` | Working, covered by [tests/packages.lych](../tests/packages.lych) |
+| Packages from git repositories: `lychee add`, `lychee get`, `lychee.lock` with commits and SHA-256, offline builds that check the hash | Working, covered by [compiler/pkg_tests.lych](../compiler/pkg_tests.lych) and [the recorded commands](../tests/recorded) with local repositories |
+| `lychee fmt`, `doc`, `summary`, `test` with `--only`, `--coverage`, `--slow`, `--bench` and `--seed`, `mcp`, `new`, `upgrade` | Working, covered by [compiler/tools_tests.lych](../compiler/tools_tests.lych), [tests/mcp](../tests/mcp) and [tests/install](../tests/install) |
 | Native Windows x86-64 output without external tools | Working |
 | Native Linux x86-64 output: static ELF, system calls only, no libc | Working, same suites pass on both systems |
-| `std/math`, `std/time`, `std/encoding`, `std/hash`, `std/csv`, `std/regex`, `std/template`, `std/url`, `std/heap`, `std/deque` | Working, see [MODULES.md](MODULES.md) |
+| WebAssembly for pages and node, threads included; JavaScript with `std/js` | Working, covered by [tests/tools/wasm.py](../tests/tools/wasm.py) against native programs, in node and Edge; not tested in Firefox and Safari; see [WASM.md](WASM.md) |
+| Programs for the ESP32-S3 without an operating system, `std/chip` | Working on one core and without radio, covered by [tests/tools/chip.py](../tests/tools/chip.py) in a simulator and [tests/tools/board.py](../tests/tools/board.py) on a board; see [EMBEDDED.md](EMBEDDED.md) |
+| The same for the ESP32-C3 | Working in the simulator; **never run on a chip** |
+| `std/math`, `std/encoding`, `std/hash`, `std/csv`, `std/regex`, `std/template`, `std/url`, `std/heap`, `std/deque` | Working, see [MODULES.md](MODULES.md) |
+| `std/time`: dates, time zones with summer time, ISO 8601 and RFC 2822, patterns in both directions | Working, covered by [tests/time.lych](../tests/time.lych), [tests/time_zone.lych](../tests/time_zone.lych) and comparisons with Python |
+| `std/big`, `std/decimal`: whole numbers of any size, exact fractions, decimals for money | Working, covered by [tests/big.lych](../tests/big.lych), [tests/decimal.lych](../tests/decimal.lych) and comparisons with Python |
+| `std/linalg`, `std/solve`: matrices, equations, integrals, minima | Working, covered by [tests/linalg.lych](../tests/linalg.lych) and [tests/solve.lych](../tests/solve.lych) |
+| `std/ws`: WebSockets with rooms, on the port of the server; a client for `ws://` | Working, covered by [tests/ws.lych](../tests/ws.lych) and [tests/tools/ws_frames.py](../tests/tools/ws_frames.py) |
 | `std/compress`, `std/zip`, `std/args`: gzip, zlib, deflate and zip archives with limits on what unpacks; command-line arguments as a struct or an enum; packed answers of `http_serve` | Working, covered by [tests/compress.lych](../tests/compress.lych), [tests/zip.lych](../tests/zip.lych), [tests/args.lych](../tests/args.lych), [tests/http_gzip.lych](../tests/http_gzip.lych) and comparisons with Python; see [MODULES.md](MODULES.md) |
-| `std/db`: a database in one file with a write-ahead log, crash recovery, transactions, tables of rows, indexes and queries | Working, covered by [tests/db.lych](../tests/db.lych), including simulated crashes; see [MODULES.md](modules/db.md) |
+| `std/db`: a database in one file with a write-ahead log, crash recovery, transactions larger than memory, tables of rows, indexes, queries with a join, counts and sums, files that shrink | Working, covered by [tests/db.lych](../tests/db.lych), [tests/db_join.lych](../tests/db_join.lych) and [tests/tools/db_power.py](../tests/tools/db_power.py), which simulates crashes; see [MODULES.md](modules/db.md) |
 
 ## Roadmap
 
-The full list of what is still missing, explained item by item, is in [TODO.md](../TODO.md).
-
-1. Removing most reference count operations (borrowed values, moves at the last use) and reporting provable cycles at compile time.
-2. Loop optimizations and removal of bounds checks. The design of the code generator is in [BACKEND.md](BACKEND.md).
-3. Microcontrollers: RISC-V first (ESP32-C3), then Xtensa (ESP32-S3). The plan and its open questions are in [EMBEDDED.md](EMBEDDED.md).
-4. One compiler, written in Lychee and built by the release before it. See [SELFHOST.md](SELFHOST.md).
+What is still missing, with priorities, is in [TODO.md](../TODO.md). Which libraries come next is in [LIBRARIES.md](LIBRARIES.md). What to expect of what exists is in [LIMITS.md](LIMITS.md).

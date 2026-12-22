@@ -37,7 +37,7 @@ Milliseconds from the press of Run to the end, compilation included, in Edge on 
 
 A small program takes longer than before, because it is optimized and encoded instead of interpreted.
 
-The first visit downloads 668 KB compressed, and nothing more is loaded later. The interpreter that threads needed before was another 1,100 KB. In Edge, from the press of Run:
+The first visit downloads about 780 KB compressed, 704 KB of them the compiler, and nothing more is loaded later. The interpreter that threads needed before was another 1,100 KB. In Edge, from the press of Run:
 
 | Program with threads | In the interpreter | Now |
 |---|---|---|
@@ -52,7 +52,7 @@ The first visit downloads 668 KB compressed, and nothing more is loaded later. T
 LYCHEE_INTERP=1 lychee test tests/core.lych
 ```
 
-On version 0.12, the language and library suites give the same result as the native programs, except the tests that need the network or start other programs: `http_client`, `http_serve`, `web`, `proc`, the tests of `errors` and `threads` that run the compiler as a child process, and one test of `library` that reads environment variables.
+The language and library suites give the same result as the native programs, except the tests that need the network or start other programs: `http_client`, `http_serve`, `web`, `proc`, the tests of `errors` and `threads` that run the compiler as a child process, and one test of `library` that reads environment variables.
 
 ## Checking memory
 
