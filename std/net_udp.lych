@@ -1,0 +1,93 @@
+// Part of std/net: datagrams over UDP.
+
+import "std/net_conn"
+
+// An open UDP port. Any number of threads may use it.
+struct Udp {
+	// Inside: a channel whose core has the socket.
+	link chan int
+}
+
+// A datagram and who sent it.
+struct UdpPacket {
+	data str
+	host str
+	port int
+}
+
+// Opens a UDP port for IPv4; 0 takes a free one. Like net_listen it is open to every interface,
+// or to this machine only when LYCHEE_HOST is 127.0.0.1.
+fn udp_open(port int) !Udp {
+	if port < 0 || port > 65535 { fail "bad port ${port}: ports are 0 to 65535" }
+	if !__os_net_start() { fail "network startup failed" }
+	s := __os_udp()
+	if s < 0 { fail "cannot open socket" }
+	addr := make([]byte, 16)
+	addr[0] = 2
+	addr[2] = byte(port >> 8)
+	addr[3] = byte(port & 255)
+	if !__os_bind(s, __net_interface(addr)) {
+		__os_sock_close(s)
+		fail "cannot open UDP port ${port}"
+	}
+	return Udp{link: __net_link(s)}
+}
+
+fn udp_port(u Udp) int {
+	return __net_link_port(u.link)
+}
+
+// Sends one datagram, at most 65507 bytes. That it was sent does not say that it arrived.
+fn udp_send(u Udp, host str, port int, data str) ! {
+	if len(data) > 65507 { fail "a datagram has at most 65507 bytes, not ${len(data)}" }
+	if host == "" || any(bytes(host), c => c <= 32 || c == 127) { fail "bad host name '${host}'" }
+	if port < 1 || port > 65535 { fail "bad port ${port}: ports are 1 to 65535" }
+	to := filter(__net_resolve(host, port), a => len(a) == 16 && a[0] == 2)
+	if len(to) == 0 { fail "cannot resolve host ${host} to an IPv4 address" }
+	core := __ld(__addr(u.link))
+	tries := 0
+	while true {
+		__os_lock(core)
+		s := __ld(core + 96)
+		k := -1
+		if s >= 0 { k = __os_sendto(s, __buf(__addr(data)), len(data), to[0]) }
+		__os_unlock(core)
+		if s < 0 { fail "the UDP port is closed" }
+		if k == len(data) { return }
+		tries += 1
+		if k != -2 || tries > 100 { fail "cannot send to ${host}:${port}" }
+		__os_poll_fd(s, true, 50)
+	}
+}
+
+// Waits up to ms milliseconds for the next datagram, 0 for ever, and fails with "timed out".
+fn udp_recv(u Udp, ms int) !UdpPacket {
+	core := __ld(__addr(u.link))
+	until := time_ms() + ms
+	room := make([]byte, 65536)
+	from := make([]byte, 16)
+	while true {
+		__os_lock(core)
+		s := __ld(core + 96)
+		k := -1
+		if s >= 0 { k = __os_recvfrom(s, __buf(__addr(room)), len(room), from) }
+		__os_unlock(core)
+		if s < 0 { fail "the UDP port is closed" }
+		if k >= 0 {
+			host := "${int(from[4])}.${int(from[5])}.${int(from[6])}.${int(from[7])}"
+			return UdpPacket{data: __as_str(room[..k]), host: host, port: from[2] * 256 + from[3]}
+		}
+		if k == -1 { fail "cannot receive on the UDP port" }
+		// Short waits, to see that another thread has closed it.
+		wait := 250
+		if ms > 0 {
+			wait = min(wait, until - time_ms())
+			if wait <= 0 { fail "timed out waiting for a datagram" }
+		}
+		__os_poll_fd(s, false, wait)
+	}
+}
+
+fn udp_close(u Udp) {
+	__net_unlink(u.link)
+}

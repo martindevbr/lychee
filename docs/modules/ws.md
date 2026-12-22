@@ -32,7 +32,7 @@ ws_broadcast(room str, text str)     to every connection in the room, from any t
 ws_broadcast_binary(room str, data str)
 ws_count(room str) int               connections in the room
 ws_messages(ws Ws) chan str          the messages as a channel, to wait for other channels too
-ws_connect(url str) !Ws              a client for ws://, for tests and programs
+ws_connect(url str) !Ws              a client for ws:// and wss:// addresses
 
 struct Ws {
 	req Request      the request that opened it: ws.req.query, ws.req.headers
@@ -74,6 +74,10 @@ fn board(ws Ws, news chan str) ! {
 
 A slow client holds up only itself. From its own thread `ws_send` waits for it when more than 1 MB is waiting, up to 30 seconds without progress. From other threads, and in a broadcast, nothing ever waits: a client that has more than 4 MB waiting is dropped. A broadcast message is stored once for the whole room.
 
+## The client
+
+`ws_connect("wss://example.com/feed")?` gives a `Ws` like that of a server, with `ws_read`, `ws_send`, `ws_messages` and, at the end, `ws_close`. The certificate is checked as for `https://`; `net_trust` of [std/net](net.md) names an authority of your own for a host. Other threads may send on it while this one reads. `http_timeout` limits the time for connecting and for the handshake. Redirects are not followed, and headers of your own cannot be sent yet.
+
 ## Safety
 
 - **Other sites.** Browsers let any page open a WebSocket to any server, with the visitor's cookies, and CSRF tokens do not cover it. `ws_accept` answers 403 when `Origin` is not the `Host` (or the `X-Forwarded-Host` of a proxy). Programs that are not browsers send no `Origin` and pass. To allow another site, check `req.headers["origin"]` yourself and `delete(req.headers, "origin")` before `ws_accept`.
@@ -83,8 +87,8 @@ A slow client holds up only itself. From its own thread `ws_send` waits for it w
 
 ## Limits
 
-One thread per connection. 1,000 open connections took 28 MB of memory on Windows (208 MB reserved) and 17 MB on Linux, and 3 to 6% of one core while idle; they count among the open connections of the server, which `http_max_conns` limits. No compression (`permessage-deflate`) and no HTTP/2. `ws_connect` has no TLS (`wss://`), and a connection it opened stays open until `ws_close`; servers get TLS from a proxy, which passes `ws://` on. For a subprotocol, set it on the answer: `r := ws_accept(...)`, `r.headers["Sec-WebSocket-Protocol"] = "x"`.
+One thread per connection. 1,000 open connections took 28 MB of memory on Windows (208 MB reserved) and 17 MB on Linux, and 3 to 6% of one core while idle; they count among the open connections of the server, which `http_max_conns` limits. No compression (`permessage-deflate`) and no HTTP/2. A connection that `ws_connect` opened stays open until `ws_close`. For a subprotocol, set it on the answer: `r := ws_accept(...)`, `r.headers["Sec-WebSocket-Protocol"] = "x"`.
 
 ## Tests
 
-[tests/ws.lych](../../tests/ws.lych) runs a server on a thread and talks to it with `ws_connect`, which is also the way to test your own handlers. [tests/tools/ws_frames.py](../../tests/tools/ws_frames.py) sends raw bytes with Python's `socket`: 13 handshakes, every illegal frame above, ill-formed UTF-8, a character cut across fragments, 60 random splits of a message, bytes one by one, 200 connections of random bytes, a chat of 20 clients checked for order, a member that does not read, 200 MB to one client, the stop with a connection open, and Range requests with pipelining and stuck downloads.
+[tests/ws.lych](../../tests/ws.lych) runs a server on a thread and talks to it with `ws_connect`, which is also the way to test your own handlers. [tests/tools/net_check.py](../../tests/tools/net_check.py) puts the client in front of a server in Python, over TLS too, that sends the first message with the answer, 20 MB, session tickets in pieces, new keys, records that are not allowed and damaged ones. [tests/tools/ws_frames.py](../../tests/tools/ws_frames.py) sends raw bytes with Python's `socket`: 13 handshakes, every illegal frame above, ill-formed UTF-8, a character cut across fragments, 60 random splits of a message, bytes one by one, 200 connections of random bytes, a chat of 20 clients checked for order, a member that does not read, 200 MB to one client, the stop with a connection open, and Range requests with pipelining and stuck downloads.

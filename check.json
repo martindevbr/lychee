@@ -58,7 +58,7 @@
  ],
  "copies": {
   "tests/tools/interpreter.sh": "ec64caf824c5ba291445d9ad8821f020d9e0d07fc8bd44b25d260bb86c9b913f",
-  ".github/workflows/ci.yml": "5c3418b24ae76d14814e5688f779072356c1b36e8fe3f8e832df3aadf317cbad"
+  ".github/workflows/ci.yml": "32e88dc5dcfe3d684cd656a9bad416f3bac70b396d0e0e7bcac2440bf3ef6e76"
  },
  "steps": [
   {"name": "suite:{name}", "each": ["tests/*.lych", "compiler/tests.lych", "compiler/*_tests.lych"], "secs": 300, "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{lychee}", "test", "{file}"]},
@@ -95,6 +95,8 @@
   {"name": "test_mcp", "cmd": ["{python}", "-X", "utf8", "tests/mcp/test_mcp.py", "{lychee}"]},
   {"name": "ws_frames", "cmd": ["{python}", "tests/tools/ws_frames.py"]},
   {"name": "ws_frames-tls", "cmd": ["{python}", "tests/tools/ws_frames.py", "--tls"]},
+  {"name": "net_check", "secs": 900, "cmd": ["{python}", "tests/tools/net_check.py"]},
+  {"name": "net_check-check", "secs": 1800, "on": ["linux"], "cmd": ["{python}", "tests/tools/net_check.py", "--check"]},
   {"name": "http_limits", "cmd": ["{python}", "tests/tools/http_limits.py"]},
   {"name": "http_limits-tls", "cmd": ["{python}", "tests/tools/http_limits.py", "--tls"]},
   {"name": "tls_check", "cmd": ["{python}", "tests/tools/tls_check.py"]},

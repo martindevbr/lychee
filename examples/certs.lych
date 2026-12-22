@@ -1,0 +1,78 @@
+// Which servers answer, and how long their certificates are still good.
+//
+//	lychee run examples/certs.lych example.com mail.example.com:993
+//	lychee run examples/certs.lych --days 21 < hosts.txt
+//
+// Each host is a name, or name:port when the port is not 443. Those whose certificate ends
+// within --days (14) or that fail are marked, and the exit code is 1: good for a nightly job.
+import "std/net"
+import "std/args"
+import "std/time"
+
+struct Opts {
+	hosts []str
+	days int
+}
+
+struct Job {
+	host str
+	out chan Row
+}
+
+struct Row {
+	host str
+	ends int
+	error str
+}
+
+fn look(host str) !int {
+	port := 443
+	name := host
+	colon := find(host, ":")
+	if colon >= 0 {
+		name = host[..colon]
+		port = parse_int(host[colon + 1..])?
+	}
+	c := net_connect_tls(name, port)?
+	cert := net_cert(c)?
+	net_close(c)
+	return cert.ends
+}
+
+fn work(j Job) {
+	row := Row{host: j.host}
+	row.ends = look(j.host) catch e {
+		row.error = e
+		0
+	}
+	send(j.out, row)
+}
+
+fn main() {
+	o := args_as[Opts]("certs [HOSTS...] [--days N]")
+	soon := o.days
+	if soon == 0 { soon = 14 }
+	hosts := filter(map(o.hosts, h => trim(h)), h => h != "")
+	if len(hosts) == 0 { hosts = filter(map(lines(read_all()), h => trim(h)), h => h != "" && !starts_with(h, "#")) }
+	out := make(chan Row)
+	for h in hosts { spawn(work, Job{host: h, out: out}) }
+	rows := make([]Row, 0)
+	for h in hosts { append(rows, recv(out) or Row{}) }
+	sort_by(rows, r => r.ends)
+	bad := 0
+	for r in rows {
+		left := (r.ends - unix_time()) / 86400
+		if r.error != "" {
+			println("FAIL ${pad_right(r.host, 30)} ${r.error}")
+			bad += 1
+		} else {
+			mark := "ok  "
+			if left < soon {
+				mark = "SOON"
+				bad += 1
+			}
+			println("${mark} ${pad_right(r.host, 30)} until ${date_iso(date_from_unix(r.ends))}, ${left} days")
+		}
+	}
+	if bad > 0 { exit(1) }
+}
