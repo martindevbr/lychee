@@ -388,3 +388,16 @@ fn __os_sync(h int) bool {
 fn __os_truncate(h int, size int) bool {
 	return __wasi_set_size(h, size) == 0
 }
+
+// Asks that the names in the directory of a path reach the disk.
+fn __os_sync_dir(path str) {
+	at := len(path)
+	while at > 0 && path[at - 1] != '/' { at -= 1 }
+	dir := "."
+	if at > 0 { dir = path[..at] }
+	// The right to sync.
+	fd := __wasm_open(dir, 2, 16, 0)
+	if fd < 0 { return }
+	__os_sync(fd)
+	__os_close(fd)
+}

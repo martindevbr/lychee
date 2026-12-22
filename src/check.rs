@@ -63,6 +63,8 @@ const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__add
 
 pub struct Checker {
     pub diags: Vec<Diag>,
+    /// Functions such as `fn usage() { eprintln("usage: ..."); exit(2) }`: a call never returns.
+    nevers: HashSet<String>,
     sigs: HashMap<String, Sig>,
     structs: HashMap<String, Vec<(String, Type)>>,
     enums: HashMap<String, Vec<(String, Vec<Type>)>>,
@@ -290,6 +292,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
         type_files: HashMap::new(),
         qualified: false,
         via_method: false,
+        nevers: HashSet::new(),
     };
     // Names of the standard library, and the file of every type.
     for f in &prog.funcs {
@@ -454,6 +457,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
             c.gfuncs.insert(f.name.clone(), f.clone());
         }
     }
+    c.find_nevers(&prog.funcs);
     // The language server sees the functions as written: generic ones keep their place and
     // the notes of their first instance, and lifted literals are numbered past the end.
     let recording = c.rec.is_some();
@@ -640,17 +644,28 @@ fn assigns(body: &[Stmt], name: &str) -> bool {
     })
 }
 
-/// True when control never continues past the end of the block.
-pub fn diverges(body: &[Stmt]) -> bool {
+/// True when control never continues past the end of the block. `nevers` holds the program's own
+/// functions that always end in `exit`.
+fn diverges(body: &[Stmt], nevers: &HashSet<String>) -> bool {
     match body.last().map(|s| &s.kind) {
         Some(SK::Return(_)) | Some(SK::Fail(_)) | Some(SK::Break) | Some(SK::Continue) => true,
-        Some(SK::If(_, a, b)) | Some(SK::IfLet(_, _, _, a, b)) => !b.is_empty() && diverges(a) && diverges(b),
-        Some(SK::Expr(e)) => matches!(&e.kind, EK::Call(n, _) if n == "exit" || n == "__trap" || n == "ExitProcess"),
+        Some(SK::If(_, a, b)) | Some(SK::IfLet(_, _, _, a, b)) => !b.is_empty() && diverges(a, nevers) && diverges(b, nevers),
+        Some(SK::Expr(e)) => matches!(&e.kind, EK::Call(n, _) if n == "exit" || n == "__trap" || n == "ExitProcess" || nevers.contains(n)),
         Some(SK::While(c, b)) => matches!(c.kind, EK::Bool(true)) && !has_break(b),
         // Without `else` the checker has already required every variant.
-        Some(SK::Match(_, arms, els, _)) => arms.iter().all(|a| diverges(&a.body)) && els.as_ref().map_or(true, |b| diverges(b)),
+        Some(SK::Match(_, arms, els, _)) => arms.iter().all(|a| diverges(&a.body, nevers)) && els.as_ref().map_or(true, |b| diverges(b, nevers)),
         _ => false,
     }
+}
+
+fn has_return(body: &[Stmt]) -> bool {
+    body.iter().any(|s| match &s.kind {
+        SK::Return(_) => true,
+        SK::If(_, a, b) | SK::IfLet(_, _, _, a, b) => has_return(a) || has_return(b),
+        SK::While(_, b) | SK::ForRange(_, _, _, _, _, b) | SK::ForEach(_, _, _, _, b) => has_return(b),
+        SK::Match(_, arms, els, _) => arms.iter().any(|a| has_return(&a.body)) || els.as_ref().map_or(false, |b| has_return(b)),
+        _ => false,
+    })
 }
 
 fn has_break(body: &[Stmt]) -> bool {
@@ -892,6 +907,29 @@ fn int(v: i64, pos: Pos) -> Expr {
 }
 
 impl Checker {
+    /// Collects the functions without a result whose last statement is a call of `exit`, or of
+    /// another such function, and that hold no `return`.
+    fn find_nevers(&mut self, funcs: &[Func]) {
+        loop {
+            let mut found = Vec::new();
+            for f in funcs {
+                if f.ret != Type::Void || f.fallible || f.ext.is_some() || !f.tparams.is_empty() || self.nevers.contains(&f.name) || has_return(&f.body) {
+                    continue;
+                }
+                if let Some(Expr { kind: EK::Call(n, _), pos, .. }) = f.body.last().and_then(|s| if let SK::Expr(e) = &s.kind { Some(e) } else { None }) {
+                    let to = self.resolve(n, *pos);
+                    if to == "exit" || self.nevers.contains(&to) {
+                        found.push(f.name.clone());
+                    }
+                }
+            }
+            if found.is_empty() {
+                return;
+            }
+            self.nevers.extend(found);
+        }
+    }
+
     /// Checks the body of a function: a plain one, or an instance of a generic one with its
     /// type arguments and the parameters that are bound to a known function.
     fn check_func(&mut self, f: &mut Func, tenv: HashMap<String, Type>, known: HashMap<usize, String>, depth: usize, ret_text: String) {
@@ -903,7 +941,7 @@ impl Checker {
         }
         self.read_body(f);
         self.block_noscope(&mut f.body);
-        if f.ret != Type::Void && !diverges(&f.body) {
+        if f.ret != Type::Void && !diverges(&f.body, &self.nevers) {
             self.error(f.pos, "E030", format!("function '{}' must return {} on every path", plain(&f.name), ret_text), "end the function with `return value` or `fail \"message\"`");
         }
         self.report_cycles();
@@ -1340,6 +1378,47 @@ impl Checker {
         }
     }
 
+    /// The signature of a named function that cannot fail, when `e` names one and one that may
+    /// fail is wanted, with the same parameters and result: `lift` makes that one of it.
+    fn lifts(&self, e: &Expr, want: Option<&Type>) -> bool {
+        let (EK::Ident(n), Some(Type::Fn(ps, r, true))) = (&e.kind, want) else { return false };
+        if self.var_type(n).is_some() {
+            return false;
+        }
+        self.sigs.get(&self.resolve(n, e.pos)).map_or(false, |s| !s.ext && !s.fallible && s.tparams.is_empty() && s.params.len() == ps.len() && (s.ret == **r || r.has_var()))
+    }
+
+    /// The function `fname`, which cannot fail, as a value of the type that may: a function
+    /// with the same parameters that calls it.
+    fn lift(&mut self, fname: &str, sig: &Sig, pos: Pos) -> (EK, Type) {
+        let name = format!("__may_{}", fname);
+        let ptys: Vec<Type> = sig.params.iter().map(|p| p.1.clone()).collect();
+        if !self.sigs.contains_key(&name) {
+            let args = ptys.iter().enumerate().map(|(i, t)| Expr::typed(EK::Local(i), pos, t.clone())).collect();
+            let call = Expr::typed(EK::Call(fname.to_string(), args), pos, sig.ret.clone());
+            let kind = if sig.ret == Type::Void { SK::Expr(call) } else { SK::Return(Some(call)) };
+            self.sigs.insert(name.clone(), Sig { fallible: true, ..sig.clone() });
+            self.new_funcs.push(Func {
+                name: name.clone(),
+                tparams: Vec::new(),
+                params: sig.params.clone(),
+                ret: sig.ret.clone(),
+                fallible: true,
+                body: vec![Stmt { kind, pos }],
+                pos,
+                is_test: false,
+                test_name: String::new(),
+                ext: None,
+                unread: None,
+                sym: name.clone(),
+                nslots: ptys.len(),
+                slot_types: ptys.clone(),
+                assigned: Vec::new(),
+            });
+        }
+        (EK::FuncRef(name), Type::Fn(ptys, Box::new(sig.ret.clone()), true))
+    }
+
     /// The type that the call of `name` expects for argument `i`, when the callee is not generic.
     fn expect_arg(&self, name: &str, args: &[Expr], i: usize, pos: Pos) -> Option<Type> {
         if let Some(Type::Fn(ps, _, _)) = self.var_type(name) {
@@ -1352,6 +1431,10 @@ impl Checker {
         }
         if let Some((_, _, tys)) = self.variants.get(name) {
             return tys.get(i).cloned();
+        }
+        // http_serve(port, handler, state): the handler takes the state too.
+        if name == "http_serve" && args.len() == 3 && i == 1 && self.sigs.contains_key("__http_serve_with") {
+            return Some(Type::Fn(vec![Type::Struct("Request".into()), args[2].ty.clone()], Box::new(Type::Struct("Response".into())), true));
         }
         self.sigs.get(&self.resolve(name, pos)).and_then(|s| s.params.get(i).map(|p| p.1.clone()))
     }
@@ -1465,7 +1548,7 @@ impl Checker {
             self.block_noscope(&mut body);
         }
         let ret = if self.infer_ret { Type::Void } else { self.ret.clone() };
-        if ret != Type::Void && ret != Type::Err && !diverges(&body) {
+        if ret != Type::Void && ret != Type::Err && !diverges(&body, &self.nevers) {
             self.error(pos, "E030", format!("this function literal must return {} on every path", ret.show()), "end it with `return value`");
         }
         self.report_cycles();
@@ -2971,6 +3054,9 @@ impl Checker {
                         return self.generic_ref(&fname, pos, expect);
                     }
                     if !sig.ext && (!fname.starts_with("__") || self.is_trusted(pos)) {
+                        if self.lifts(&Expr::new(EK::Ident(name.clone()), pos), expect.as_ref()) {
+                            return self.lift(&fname, &sig, pos);
+                        }
                         let ret = if sig.ret == Type::I32 { Type::Int } else { sig.ret.clone() };
                         let params = sig.params.iter().map(|p| p.1.clone()).collect();
                         return (EK::FuncRef(fname), Type::Fn(params, Box::new(ret), sig.fallible));
@@ -3323,7 +3409,7 @@ impl Checker {
                     lit_to_float(v, &t);
                 }
                 let yields = matches!(body.last().map(|s| &s.kind), Some(SK::Expr(v)) if v.ty != Type::Void && self.assignable(v, &t));
-                if t != Type::Void && t != Type::Err && !discard && !yields && !diverges(&body) {
+                if t != Type::Void && t != Type::Err && !discard && !yields && !diverges(&body, &self.nevers) {
                     self.error(
                         pos,
                         "E023",
@@ -3677,11 +3763,11 @@ impl Checker {
                 let req = Type::Struct("Request".into());
                 let resp = Type::Struct("Response".into());
                 let st = match &f.ty {
-                    Type::Fn(ps, r, false) if ps.len() == 2 && ps[0] == req && **r == resp => ps[1].clone(),
+                    Type::Fn(ps, r, true) if ps.len() == 2 && ps[0] == req && **r == resp => ps[1].clone(),
                     Type::Err => return bad,
                     t => {
                         let t = t.show();
-                        self.error(pos, "E012", format!("http_serve with a state needs a handler fn(Request, T) Response, got {}", t), "write `fn handle(req Request, state T) Response` and call `http_serve(port, handle, state)`");
+                        self.error(pos, "E012", format!("http_serve with a state needs a handler fn(Request, T) !Response, got {}", t), "write `fn handle(req Request, state T) !Response` and call `http_serve(port, handle, state)`");
                         return bad;
                     }
                 };
@@ -3782,7 +3868,12 @@ impl Checker {
         let via_method = std::mem::take(&mut self.via_method);
         // Function literals and the variants of generic enums take their type from the
         // parameter, so they are checked after the other arguments.
-        let deferred: Vec<bool> = args.iter().map(|a| self.deferrable(a)).collect();
+        let deferred: Vec<bool> = (0..args.len())
+            .map(|i| {
+                let want = self.expect_arg(&name, &args, i, pos);
+                self.deferrable(&args[i]) || self.lifts(&args[i], want.as_ref())
+            })
+            .collect();
         for (a, d) in args.iter_mut().zip(&deferred) {
             if !*d {
                 self.expr(a);
@@ -4167,7 +4258,7 @@ impl Checker {
                 "index_of" | "indexOf" => "use `find(s, sub)`, which returns -1 when absent".to_string(),
                 "get" => "read a map with `m[key] or default`".to_string(),
                 "panic" | "abort" | "die" => "use `fail \"message\"` in a fallible function, or `exit(1)`".to_string(),
-                "read_file" | "write_file" | "append_file" | "file_exists" | "delete_file" | "move_file" | "list_dir" | "make_dir" | "print_err" if !self.sigs.contains_key("read_file") => "add `import \"std/fs\"`".to_string(),
+                "read_file" | "write_file" | "append_file" | "file_exists" | "delete_file" | "move_file" | "list_dir" | "make_dir" | "delete_dir" | "print_err" if !self.sigs.contains_key("read_file") => "add `import \"std/fs\"`".to_string(),
                 "json_encode" | "json_decode" | "json_parse" | "json_text" | "json_get" | "json_quote" | "form_decode" if !self.sigs.contains_key("json_quote") => "add `import \"std/json\"`".to_string(),
                 _ if self.missing_module(&name).is_some() => format!("add `import \"{}\"`", self.missing_module(&name).unwrap()),
                 _ if self.is_self_name(&name) => format!("a function literal cannot call itself; write a named function `fn {}(...)` instead", name),

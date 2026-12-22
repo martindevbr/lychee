@@ -148,7 +148,9 @@ fn main() ! {
 }
 ```
 
-### A runtime error in a request handler
+### An error in a request handler
+
+A handler may fail: an error that leaves it, through `?` or `fail`, answers `500 internal server error` and writes `http_serve: GET /report: the message` to stderr. The visitor never sees the message, because it may name files or data. What the visitor should read is an answer: `return web_text(c, 404, "no such report")`. A function that cannot fail may be written without the `!`.
 
 A runtime error inside a handler of `http_serve` (index, division, overflow, missing key, assert, stack overflow) answers `500 Internal Server Error`, writes the request, the error and the trace to stderr, and the worker goes on with the next request:
 
@@ -253,7 +255,7 @@ same_text(a, b) bool                 // compare secrets in constant time; same_b
 `import "std/web"` builds on std/http and makes the safe way the short way: cookies, signed sessions, CSRF protection, forms and uploads, static files and security headers. It also brings std/template, std/crypto, std/db and std/url. The full description, the settings and the limits are in [MODULES.md](MODULES.md#stdweb); a complete app is [examples/app.lych](../examples/app.lych).
 
 ```
-fn handle(req Request, w Web) Response {
+fn handle(req Request, w Web) !Response {
 	c := web(req, w)                    // cookies, session, query, form, files, checks, static files
 	if r := c.stop { return r }         // the answer web() decided: a file, 304, 400, 403, 413
 	if route(c, "GET", "/notes/:id") { return web_page(c, NOTE, db_fields(["id", c.params["id"]])) }
@@ -274,7 +276,7 @@ fn main() ! {
 ```
 
 - `web(req, w)` refuses every POST, PUT, PATCH and DELETE that lacks the session's CSRF token (form field `csrf` or header `X-CSRF-Token`) or comes from another site, with 403 in `c.stop`. HTML answers add the hidden field to their POST forms, so forms need nothing written. `w.no_csrf` lists path prefixes to skip, for APIs with their own tokens.
-- Answers: `web_html(c, html)`, `web_page(c, template, values)`, `web_page_list`, `web_json(c, status, body)`, `web_text(c, status, text)`, `web_redirect(c, path)` (paths of this site only), `web_file(c, path)`, and `web_done(c, r)` for a `Response` made by hand. They add `X-Content-Type-Options`, for HTML a `Content-Security-Policy`, `X-Frame-Options` and `Referrer-Policy`, HSTS with `w.https`, `Cache-Control: no-store`, and the cookies. Return them, not a bare `Response`, or the session changes are lost.
+- Answers: `web_html(c, html)`, `web_page(c, template, values)`, `web_json(c, status, body)`, `web_text(c, status, text)`, `web_redirect(c, path)` (paths of this site only), `web_file(c, path)`, and `web_done(c, r)` for a `Response` made by hand. They add `X-Content-Type-Options`, for HTML a `Content-Security-Policy`, `X-Frame-Options` and `Referrer-Policy`, HSTS with `w.https`, `Cache-Control: no-store`, and the cookies. Return them, not a bare `Response`, or the session changes are lost.
 - `route(c, method, pattern)`: `:name` is one path segment, `*name` the rest; both go to `c.params`. GET also matches HEAD.
 - `web_form[T](c)` reads the form fields (urlencoded or multipart) into a struct, with the rules of `form_decode`: `s := web_form[Signup](c)?`.
 - `c.session` is a `map[str]str` kept in a signed cookie (or in a Db with `w.store`); `web_login(c, user)` starts a new session for the user, `web_logout(c)` ends it. `set_cookie(c, name, value)` sets HttpOnly, SameSite=Lax and Path=/ by itself.
@@ -552,7 +554,7 @@ repeat(s str, n int) str      pad_left(s, width) str      pad_right(s, width) st
 live_objects() int            heap objects alive now
 ```
 
-`import "std/fs"` gained `append_file(path, data) !`, `move_file(from, to) !` (replaces a file that is there, also from another disk), `make_dir(path) !` and `list_dir(path) ![]str` (sorted names).
+`import "std/fs"` gained `append_file(path, data) !`, `move_file(from, to) !` (replaces a file that is there, also from another disk), `delete_dir(path) !` (an empty one), `make_dir(path) !` and `list_dir(path) ![]str` (sorted names).
 
 `import "std/http"`: `Request` gained `headers map[str]str` with lower-case names, and `http_json(conn, status, body)` sends a JSON body.
 
@@ -688,6 +690,7 @@ Indexing: `xs[i]`, `s[i]` (a byte). Assigning: `xs[i] = v`, `p.field = v`, `xs[i
 ```
 if cond { } else if other { } else { }
 while cond { }
+while x := maybe { }                until the optional is none: while line := read_line() { }
 for i in 0..n { }          // i from 0 to n-1
 for x in list { }          // each element; for a str, each byte
 for i, x in list { }       // index and element
@@ -770,8 +773,8 @@ var cur ?Node = none
 ```
 print(x) println(x)                 any value; structs, enums, lists and maps print in literal form
 len(x)                              str, list or map
-append(xs, v) []T                   always write: xs = append(xs, v)
-remove(xs, i) []T                   removes the item at index i: xs = remove(xs, i)
+append(xs, v)                       adds v at the end, in place; xs = append(xs, v) works too
+remove(xs, i)                       removes the item at index i, in place
 make([]T, n) []T                    n items set to 0 / false / none; for str, list or struct items only n = 0
 str(x) str                          text form of any value ([]byte becomes its text)
 int(x) int   byte(x) byte   float(x) float      conversions
@@ -788,7 +791,10 @@ find(s str, sub str) int            index or -1
 find_from(s str, sub str, start int) int
 starts_with(s str, p str) bool      ends_with(s str, p str) bool
 split(s str, sep str) []str         join(xs []str, sep str) str
+lines(s str) []str                  the lines of a text without \n or \r\n; a final line ending adds no empty line
 trim(s str) str   lower(s str) str   upper(s str) str
+is_digits(s str) bool               one or more characters, all of them digits
+is_digit(c byte) bool   is_letter(c byte) bool (ASCII)   is_space(c byte) bool
 replace(s str, old str, new str) str
 min(a, b)   max(a, b)   abs(a)          two ints or two floats (min and max: also two texts)
 min_of(xs) max_of(xs)               smallest and largest element of a list of ints, floats or texts; the list must not be empty
@@ -885,14 +891,14 @@ http_json(conn, 200, db_json(latest))
 
 ```
 struct Response { status int, body str, type str, headers map[str]str }    the same struct as the client's; type defaults to "text/plain"
-http_serve(port int, handler fn(Request) Response) !
-http_serve(port int, handler fn(Request, T) Response, state T) !
+http_serve(port int, handler fn(Request) !Response) !
+http_serve(port int, handler fn(Request, T) !Response, state T) !
 ```
 
 `http_serve` never returns; it fails only when the port cannot be opened. It runs one worker thread per processor, answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument; channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
 
 ```
-fn handle(req Request) Response {
+fn handle(req Request) !Response {
 	if req.path == "/" { return Response{status: 200, type: "text/html", body: "<h1>hi</h1>"} }
 	return Response{status: 404, body: "not found"}
 }

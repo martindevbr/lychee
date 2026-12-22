@@ -4,7 +4,11 @@
 import "std/ws"
 import "std/web"
 
-const FILES = "web-test-ws"
+// Names of files for this run only: the test program has a name of its own in the temporary
+// directory, and two runs at once do not meet.
+fn own(name str) str {
+	return "${exe_path()}-${name}"
+}
 
 fn echo(ws Ws, max int) ! {
 	ws.max = max
@@ -105,7 +109,7 @@ fn serve(s Start) {
 
 // Starts a server and gives the address without its scheme.
 fn start_server(left chan str) str {
-	port := 20000 + random(30000)
+	port := 20000 + random(12000)
 	spawn(serve, Start{port: port, app: App{left: left}})
 	base := "127.0.0.1:${port}"
 	http_timeout(250)
@@ -291,7 +295,7 @@ fn files(req Request, w Web) Response {
 }
 
 fn serve_files(port int) {
-	http_serve(port, files, Web{key: bytes(repeat("k", 32)), files: FILES}) catch e { println(e) }
+	http_serve(port, files, Web{key: bytes(repeat("k", 32)), files: own("files")}) catch e { println(e) }
 }
 
 fn part(url str, spec str) !Response {
@@ -301,10 +305,10 @@ fn part(url str, spec str) !Response {
 }
 
 test "parts of a static file" {
-	make_dir(FILES) catch e { }
+	make_dir(own("files")) catch e { }
 	data := repeat("0123456789", 50000)
-	write_file(FILES + "/big.txt", data)?
-	port := 20000 + random(30000)
+	write_file(own("files") + "/big.txt", data)?
+	port := 20000 + random(12000)
 	spawn(serve_files, port)
 	sleep(300)
 	url := "http://127.0.0.1:${port}/big.txt"
@@ -317,5 +321,5 @@ test "parts of a static file" {
 	r = part(url, "bytes=500000-")?
 	assert r.status == 416 && r.headers["content-range"] == "bytes */500000"
 	assert part(url, "bytes=1-2,5-6")?.status == 200
-	delete_file(FILES + "/big.txt") catch e { }
+	delete_file(own("files") + "/big.txt") catch e { }
 }

@@ -2,9 +2,8 @@
 
 {{about}} It is written in Lychee, a compiled language you may not know.
 
-1. Run `lychee spec` first and read it: it is the whole language. `lychee summary std/db` lists the functions of a module.
-2. `lychee check main.lych` reports errors without running.
-3. `lychee test main.lych` runs the `test` blocks. Add one beside each function you write.
-4. `lychee run main.lych` runs the program.
+1. Run `lychee spec` first and read all of it: it is the whole language. `lychee spec http db` shows how to use modules. Leave `lychee spec full` alone: it is long.
+2. Write the whole change at once: a wrong guess costs one line of error, which ends with `fix:`. Apply that text as written.
+3. Try it with one command: `lychee test main.lych && lychee run main.lych`. Both check first.
 
-Every error ends with `fix:`. Apply that text as written and check again. `lychee check --json main.lych` gives the errors as JSON lines, with `edits` ready to apply.
+`lychee summary main.lych` prints the types and signatures of a file without the bodies: read it before the file. `lychee check --json main.lych` gives the errors as JSON lines, with `edits` ready to apply.

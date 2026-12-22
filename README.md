@@ -12,13 +12,13 @@
 
 **[Try it in the browser](https://martindevbr.github.io/lychee/play/)** · [Website and documentation](https://martindevbr.github.io/lychee/)
 
-Lychee is a small compiled language designed to be written by AI coding agents. A model that has never seen it reads one short specification (about 3,150 tokens, printed by `lychee spec`) and writes working programs, and every compiler error says what to change. The compiler writes native Windows and Linux executables by itself: no LLVM, no C compiler, no linker, no C runtime.
+Lychee is a small compiled language designed to be written by AI coding agents. A model that has never seen it reads one short specification (about 2,400 tokens, printed by `lychee spec`) and writes working programs, and every compiler error says what to change. The compiler writes native Windows and Linux executables by itself: no LLVM, no C compiler, no linker, no C runtime.
 
 ![Where Lychee stands](docs/charts/summary.svg)
 
 Each row sets Lychee against the best other language or library measured for that task: blue where Lychee is ahead, orange where it is behind, gray within 10%. The speed rows are from version 0.10 on one laptop (Intel Core i5-12450HX) and were not measured again since. How each number was taken, and its limits: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 
-**Status: version 0.13, an early base.** It is not faster than Rust in general, and a whole session of a small model costs [about 2.7 times](docs/MEASUREMENTS.md#whole-sessions-of-a-model) one in Python. Read [what works](docs/STATUS.md) and the [limits](docs/LIMITS.md) before using it.
+**Status: version 0.13, an early base.** It is not faster than Rust in general, and a whole session of a small model costs [1.5 to 2 times](docs/MEASUREMENTS.md#whole-sessions-of-a-model) one in Python. Read [what works](docs/STATUS.md) and the [limits](docs/LIMITS.md) before using it.
 
 ## A program
 

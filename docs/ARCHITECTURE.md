@@ -82,11 +82,11 @@ Files that are long on purpose:
 
 | `compiler/` | Lines | What it is |
 |---|---|---|
-| ast | 260 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
+| ast | 270 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | back | 150 | From the lowered program to the homes of its registers: the part of `generate` in src/x64.rs that comes before machine code |
 | borrow | 430 | Which references need no count of their own, a port of src/borrow.rs |
-| check | 5310 | Name resolution and type checking, a port of src/check.rs |
-| check_cases | 690 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
+| check | 5430 | Name resolution and type checking, a port of src/check.rs |
+| check_cases | 700 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_tests | 180 | Tests of the type checker written in Lychee |
 | crypto_code | 340 | Written by src/stubs/gen.py; do not edit |
 | elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker: a port of src/elf.rs |
@@ -102,7 +102,7 @@ Files that are long on purpose:
 | mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | opt | 2270 | Passes over the intermediate form, a port of src/opt.rs, pass by pass and in the same order |
-| parser | 1530 | Tokens to syntax tree, following src/parser.rs: the same language, the same error messages and fix hints |
+| parser | 1550 | Tokens to syntax tree, following src/parser.rs: the same language, the same error messages and fix hints |
 | paths | 160 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pe | 230 | Writes a Windows x86-64 executable (PE32+) directly, without a linker: a port of src/pe.rs |
 | pkg | 600 | Packages: libraries kept in git repositories |
@@ -110,7 +110,7 @@ Files that are long on purpose:
 | printer | 540 | Syntax tree back to canonical Lychee source |
 | regalloc | 490 | Register allocation by linear scan over live intervals, a port of src/regalloc.rs |
 | std_files | 40 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
-| summary | 230 | `summary <file\|module>`: the public signatures of a file, a package, a standard module or the core library |
+| summary | 240 | `summary <file\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 120 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 520 | The typed, lowered program that check.lych produces for the code generator, following what src/check.rs leaves in the Rust syntax tree after checking |
 | tests | 400 | Tests of the Lychee front end written in Lychee |
@@ -129,33 +129,33 @@ Files that are long on purpose:
 |---|---|---|
 | crypto | 2020 | Cryptography |
 | csv | 110 | CSV text as rows of fields, following RFC 4180 |
-| db | 1860 | Embedded database in one file, with a write-ahead log |
+| db | 1990 | Embedded database in one file, with a write-ahead log |
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
 | encoding | 150 | Hex and base64 text encodings of bytes |
 | fs | 120 | File access |
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
-| http | 1800 | Minimal blocking HTTP/1.1 server |
+| http | 1810 | Minimal blocking HTTP/1.1 server |
 | http_client | 550 | HTTP/1.1 client, loaded by import "std/http" |
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
 | json | 890 | JSON values, parsing and writing, and typed conversion |
 | linalg | 1120 | Vectors and matrices of floats |
 | math | 1090 | Floating point math in pure Lychee |
-| os_linux | 1370 | Operating system layer for Linux x86-64 |
+| os_linux | 1380 | Operating system layer for Linux x86-64 |
 | os_wasm | 390 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
-| os_wasm_files | 390 | Operating system layer for WebAssembly: files, for std/fs and std/db |
-| os_windows | 1240 | Operating system layer for Windows |
-| prelude | 3760 | Lychee runtime and core library |
+| os_wasm_files | 400 | Operating system layer for WebAssembly: files, for std/fs and std/db |
+| os_windows | 1250 | Operating system layer for Windows |
+| prelude | 3820 | Lychee runtime and core library |
 | process | 50 | Other programs, started directly instead of through the shell |
 | regex | 860 | Regular expressions without backtracking blowup |
 | solve | 820 | Equations, integrals, differential equations and minima |
-| template | 520 | A small text template engine for HTML |
+| template | 620 | A small text template engine for HTML |
 | time | 190 | Calendar dates in UTC, proleptic Gregorian calendar |
 | tls_linux | 500 | TLS 1.3 client for std/http_client on Linux, written in Lychee (RFC 8446) |
 | tls_wasm | 10 | std/tls for WebAssembly, which has no sockets (compiler/target.lych). std/http_client needs these names to compile; a program that reaches them is refused ... |
 | tls_windows | 280 | TLS for std/http_client on Windows, through SChannel |
 | url | 240 | URLs, percent-encoding and query strings |
-| web | 780 | Websites on top of std/http, safe by default |
+| web | 790 | Websites on top of std/http, safe by default |
 | ws | 1130 | WebSockets (RFC 6455): the server side on top of http_serve, and a small client for ws:// |
 | x509 | 310 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls) |
 

@@ -84,13 +84,14 @@ test "a program that does not exist" {
 
 test "directories, full paths and reasons" {
 	assert os_name() == "windows" || os_name() == "linux"
-	d := "target/files_test"
+	name := "files_test_${unix_time()}_${random(1000000)}"
+	d := "target/${name}"
 	make_dir("target") catch e { }
 	make_dir(d)?
 	assert is_dir(d) && !file_exists(d) && !is_dir("${d}/none")
 	write_file("${d}/a.txt", "x")?
 	assert !is_dir("${d}/a.txt")
-	delete_dir(d) catch e { assert e == "cannot delete directory ${d}" }
+	delete_dir(d) catch e { assert e == "cannot delete directory ${d} (is it empty?)" }
 	assert is_dir(d)
 	chmod("${d}/a.txt", 256)?
 	if env("USER") != "root" && os_name() == "windows" {
@@ -99,8 +100,8 @@ test "directories, full paths and reasons" {
 		assert refused
 	}
 	chmod("${d}/a.txt", 420)?
-	full := replace(full_path("${d}/../files_test/./a.txt")?, "\\", "/")
-	assert ends_with(full, "/target/files_test/a.txt") && len(full) > 25
+	full := replace(full_path("${d}/../${name}/./a.txt")?, "\\", "/")
+	assert ends_with(full, "/target/${name}/a.txt") && len(full) > 25
 	assert read_file(full)? == "x"
 	reason := ""
 	read_file("${d}/none") catch e {

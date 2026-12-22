@@ -1091,6 +1091,45 @@ fn __filled[T](n int, v T) []T {
 	return out
 }
 
+// The lines of a text without their line endings, \n or \r\n. A line ending at the end of the
+// text does not start another line.
+fn lines(s str) []str {
+	out := make([]str, 0)
+	n := len(s)
+	p := __buf(__addr(s))
+	start := 0
+	while start < n {
+		i := __find_byte(p, start, n, 10)
+		end := i
+		if end > start && s[end - 1] == 13 { end -= 1 }
+		append(out, __substr(s, start, end, ""))
+		start = i + 1
+	}
+	return out
+}
+
+fn is_digit(c byte) bool {
+	return c >= 48 && c <= 57
+}
+
+// Whether s has one character or more, all of them digits.
+fn is_digits(s str) bool {
+	for i in 0..len(s) {
+		if !is_digit(s[i]) { return false }
+	}
+	return len(s) > 0
+}
+
+// The 26 letters of ASCII, in either case.
+fn is_letter(c byte) bool {
+	l := int(c) | 32
+	return l >= 97 && l <= 122
+}
+
+fn is_space(c byte) bool {
+	return __is_space(c)
+}
+
 fn __is_space(c int) bool {
 	return c == 32 || c == 9 || c == 10 || c == 13
 }
@@ -3527,7 +3566,8 @@ fn __thread_leaks() int {
 // A channel value is an object of this thread (type id 3) holding the address of a core in
 // shared memory: +0 lock, +8 condition of the receivers, +16 number of channel objects that
 // refer to it (in all threads), +24 first and +32 last message, +40 closed, +48 receivers
-// waiting, +56 most messages that may wait (0: any number), +64 messages waiting, +72
+// and selects waiting, +56 most messages that may wait (0: any number), +64 messages waiting,
+// counted only when there is such a limit, +72
 // condition of the senders, +80 senders waiting, +88 selects waiting: a list of nodes in
 // shared memory, each with the next node and the block that its select sleeps on (lock,
 // condition, 1 once something has happened).
@@ -3546,10 +3586,14 @@ fn __chan_send(w int, v int, d str, defs str, where str) {
 	core := __ld(w)
 	node := __pack_node(v, __buf(__addr(d)), __buf(__addr(defs)))
 	__os_lock(core)
-	while __ld(core + 56) > 0 && __ld(core + 64) >= __ld(core + 56) && __ld(core + 40) == 0 {
-		__st(core + 80, __ld(core + 80) + 1)
-		__os_cond_wait(core + 72, core)
-		__st(core + 80, __ld(core + 80) - 1)
+	cap := __ld(core + 56)
+	if cap > 0 {
+		while __ld(core + 64) >= cap && __ld(core + 40) == 0 {
+			__st(core + 80, __ld(core + 80) + 1)
+			__os_cond_wait(core + 72, core)
+			__st(core + 80, __ld(core + 80) - 1)
+		}
+		__st(core + 64, __ld(core + 64) + 1)
 	}
 	if __ld(core + 40) != 0 {
 		__os_unlock(core)
@@ -3563,9 +3607,8 @@ fn __chan_send(w int, v int, d str, defs str, where str) {
 		__st(tail, node)
 	}
 	__st(core + 32, node)
-	__st(core + 64, __ld(core + 64) + 1)
-	if __ld(core + 88) != 0 { __sel_wake(core) }
 	wake := __ld(core + 48) > 0
+	if wake && __ld(core + 88) != 0 { __sel_wake(core) }
 	__os_unlock(core)
 	if wake { __os_wake(core + 8) }
 }
@@ -3582,7 +3625,15 @@ fn __chan_recv(w int, d str, defs str) !int {
 		__os_cond_wait(core + 8, core)
 		__st(core + 48, __ld(core + 48) - 1)
 	}
-	return __chan_take(core, d, defs)
+	node := __ld(core + 24)
+	next := __ld(node)
+	__st(core + 24, next)
+	if next == 0 { __st(core + 32, 0) }
+	if __ld(core + 56) > 0 { __chan_took(core) }
+	__os_unlock(core)
+	v := __unpack_node(node, __buf(__addr(d)), __buf(__addr(defs)))
+	__sfree(node)
+	return v
 }
 
 // recv(c, ms): fails with "timeout" when nothing comes in time.
@@ -3604,22 +3655,21 @@ fn __chan_recv_ms(w int, ms int, d str, defs str) !int {
 		__os_cond_wait_ms(core + 8, core, left)
 		__st(core + 48, __ld(core + 48) - 1)
 	}
-	return __chan_take(core, d, defs)
-}
-
-// Takes the first message, under the lock of the core, and releases it.
-fn __chan_take(core int, d str, defs str) int {
 	node := __ld(core + 24)
 	next := __ld(node)
 	__st(core + 24, next)
 	if next == 0 { __st(core + 32, 0) }
-	__st(core + 64, __ld(core + 64) - 1)
-	wake := __ld(core + 80) > 0
+	if __ld(core + 56) > 0 { __chan_took(core) }
 	__os_unlock(core)
-	if wake { __os_wake(core + 72) }
 	v := __unpack_node(node, __buf(__addr(d)), __buf(__addr(defs)))
 	__sfree(node)
 	return v
+}
+
+// One message less in a channel with a size, under its lock.
+fn __chan_took(core int) {
+	__st(core + 64, __ld(core + 64) - 1)
+	if __ld(core + 80) > 0 { __os_wake(core + 72) }
 }
 
 fn __chan_close(w int) {
@@ -3687,6 +3737,7 @@ fn __sel_wait(set int, ms int) int {
 				__st(node, __ld(core + 88))
 				__st(node + 8, b)
 				__st(core + 88, node)
+				__st(core + 48, __ld(core + 48) + 1)
 			}
 			__os_unlock(core)
 			if got >= 0 { break }
@@ -3728,7 +3779,12 @@ fn __sel_leave(core int, b int) {
 	at := core + 88
 	while __ld(at) != 0 {
 		node := __ld(at)
-		if __ld(node + 8) == b { __st(at, __ld(node)) } else { at = node }
+		if __ld(node + 8) == b {
+			__st(at, __ld(node))
+			__st(core + 48, __ld(core + 48) - 1)
+		} else {
+			at = node
+		}
 	}
 	__os_unlock(core)
 }

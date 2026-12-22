@@ -48,7 +48,7 @@ fn fetch(dir str, url str) !RunResult {
 fn serve_and_check(leaf_key str, suite str) ! {
 	dir := "/tmp/lychee-tls-${random(1000000000)}"
 	make_certs(dir, leaf_key)?
-	port := 20000 + random(30000)
+	port := 20000 + random(12000)
 	server := start("openssl s_server -quiet -accept ${port} -cert ${dir}/leaf.pem -key ${dir}/leaf.key -www -tls1_3 -ciphersuites ${suite}")?
 	url := "https://localhost:${port}/"
 	ok := RunResult{code: 1}

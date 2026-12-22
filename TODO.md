@@ -38,6 +38,8 @@ Priorities:
 
 ### 1.1 Measure a full agent session again on 0.10 (P1, M)
 
+**Now** (after 0.13): with equal prompts a session costs 1.5 times one in Python on five tasks and 2.0 times on six new ones; the goal is not met. What is left is reasoning about a language the model was not trained on. Next: larger projects, where `lychee summary` is 5 to 21% of the source, larger models, and the skill together with the new specification.
+
 **In short:** we do not know yet whether Lychee is cheaper for a model than Python. The last measurement said it was not.
 
 **Underneath:** a model's cost is not only the program it writes. It also reads the specification, reads compiler errors, and rewrites code that failed. In version 0.9, Lychee programs were about 25% shorter than Python and failed less often. Even so, a whole agent session cost 8 to 11% more tokens, mostly because the model reads `SPEC.md` first. Version 0.10 grew `SPEC.md` from about 2,000 to 2,940 tokens. In exchange, closures and generics made the programs shorter (one report program went from 387 to 272 tokens, against 286 in Python).
@@ -52,6 +54,8 @@ Priorities:
 - Publish the result in the Scoreboard whichever way it goes.
 
 ### 1.2 Shrink what a model must read first (P1, M)
+
+**Done** (after 0.13) for size: `lychee spec` is 2,375 tokens, with threads, packages, JSON of unknown shape and each module on demand.
 
 **In short:** make the specification cheaper to read without making the model guess wrong.
 
