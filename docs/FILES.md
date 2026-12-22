@@ -11,7 +11,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | borrow | 430 | Which references need no count of their own |
 | check | 440 | Name resolution and type checking |
 | check_assign | 200 | Checks assignments and the forms that change a value in place |
-| check_call | 570 | Checks calls: the builtins, methods of other languages, and plain functions |
+| check_call | 580 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check_cases | 740 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
 | check_expr | 560 | Checks expressions: names, literals, indexing, error handling |
 | check_generic | 570 | Checks function literals and calls of generic functions, variants and structs |
@@ -282,9 +282,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | regex | 350 | Regular expressions without backtracking blowup |
 | regex_parse | 290 | Part of std/regex: the pattern to a tree |
 | regex_run | 430 | Part of std/regex: runs a compiled pattern over a text |
-| solve | 430 | Equations, integrals, differential equations and minima |
+| solve | 440 | Equations, integrals, differential equations, minima, splines, curve fitting |
 | solve_calculus | 210 | Part of std/solve: integrals and differential equations |
+| solve_fit | 310 | Part of std/solve: fitting a formula to data, minima with bounds, integrals over areas |
+| solve_linprog | 350 | Part of std/solve: linear programming |
 | solve_minima | 180 | Part of std/solve: minima of functions |
+| solve_spline | 170 | Part of std/solve: curves through points |
+| solve_stiff | 340 | Part of std/solve: stiff differential equations, and stopping at an event |
 | special | 270 | The error function, gamma and beta |
 | special_inc | 300 | Part of std/special: the incomplete gamma and beta functions and their inverses |
 | st7789 | 90 | Driver of the display controller ST7789, colour screens of up to 240 by 320 dots on SPI |
