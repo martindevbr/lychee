@@ -59,7 +59,7 @@
  ],
  "copies": {
   "tests/tools/interpreter.sh": "ec64caf824c5ba291445d9ad8821f020d9e0d07fc8bd44b25d260bb86c9b913f",
-  ".github/workflows/ci.yml": "81abb4576021b1b02e95774e7ba0ac1660fc2ddc013760aa70ea6aced09ca90e"
+  ".github/workflows/ci.yml": "b4865aeeba69b33fa8c0bee2f093ba925d1bf603ecb7c983cd496631998de58e"
  },
  "blocked": [
   "os error 225",
@@ -154,6 +154,8 @@
   {"name": "wasm-library", "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/wasm.py", "--library"]},
   {"name": "bootstrap", "must": ["all passed"], "cmd": ["{python}", "tests/tools/bootstrap.py", "--no-wsl"]},
   {"name": "compare_cli", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/compare_cli.py", "--lyc", "{lychee}", "--other", "recorded"]},
+  {"name": "small_programs", "env": ["PYTHONIOENCODING=utf-8"], "secs": 600, "must": [", 0 failed"], "cmd": ["{python}", "tests/tools/small_programs.py", "{lychee}", "--fuzz", "100"]},
+  {"name": "unset_fields", "env": ["PYTHONIOENCODING=utf-8"], "secs": 900, "must": [", 0 failed"], "cmd": ["{python}", "tests/tools/unset_fields.py", "{lychee}"]},
   {"name": "compare_lsp", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/compare_lsp.py", "--lyc", "{lychee}", "--other", "recorded"]},
   {"name": "fuzz_check", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/fuzz_check.py", "--lyc", "{lychee}", "--other", "recorded"]},
   {"name": "map", "cmd": ["{python}", "tools/repo_map.py", "--check"]},

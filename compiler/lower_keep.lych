@@ -139,7 +139,11 @@ fn lw_lend(l LwLower, e PxTE) int {
 			lw_mov(l, t, ir_reg(slot))
 			return ir_reg(t)
 		}
-		TeField(obj, _, idx) { return lw_note(l, lw_load(l, lw_lend(l, obj), 8 * idx, lw_field_size(l.cx, e.ty)), e.ty) }
+		TeField(obj, name, idx) {
+			x := lw_note(l, lw_load(l, lw_lend(l, obj), 8 * idx, lw_field_size(l.cx, e.ty)), e.ty)
+			lw_unset(l, name, x, e)
+			return x
+		}
 		TeIndex(obj, idx) { return lw_note(l, lw_element(l, lw_lend(l, obj), obj, idx, e.ty, e.pos), e.ty) }
 		else { return lw_expr(l, e) }
 	}

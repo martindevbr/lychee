@@ -70,12 +70,12 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | load_parse | 60 | Part of load: the parse of each file, which one command or the language server keeps for the next program |
 | lower | 150 | Typed tree to intermediate form |
 | lower_call | 320 | Lowers calls and intrinsics |
-| lower_emit | 270 | Writes blocks and instructions, and the reference counting of values |
-| lower_expr | 420 | Lowers expressions |
+| lower_emit | 280 | Writes blocks and instructions, and the reference counting of values |
+| lower_expr | 430 | Lowers expressions |
 | lower_facts | 360 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
-| lower_fields | 190 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
+| lower_fields | 200 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower_keep | 170 | References that a function may borrow, because something else keeps them alive |
-| lower_state | 220 | What the lowering works on: constants, the state of a function, static objects |
+| lower_state | 230 | What the lowering works on: constants, the state of a function, static objects |
 | lower_stmt | 420 | Lowers statements |
 | lsp | 390 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
 | lsp_check | 230 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |

@@ -9,6 +9,10 @@
 // another object, to copy it, gives nothing new, and neither does the copy of an object for
 // another thread. A struct whose address the library takes, or that comes from anywhere but the
 // program text, is left alone. LYCHEE_OPT=parts turns this off.
+//
+// LYCHEE_OPT=fields checks it: every read stays, and stops the program when the field has another
+// value (lw_unset). LYCHEE_OPT=fields,fields:Name#2 also takes field 2 of the struct Name for
+// unset, right or wrong, to show that the check finds that. tests/tools/unset_fields.py uses both.
 
 import "back_parts.lych"
 import "lower_state.lych"
@@ -22,6 +26,9 @@ struct LfFields {
 	// structs that something besides the program text can change
 	open map[str]bool
 	changed bool
+	// LYCHEE_OPT=fields, and the field that is taken for unset in any case
+	check bool
+	planted str
 }
 
 fn _struct(x LfFields, t int) str {
@@ -137,8 +144,13 @@ fn _replace(x LfFields, e PxTE) {
 		TeField(o, _, f) {
 			if e.pos >> 62 != 0 || !_quiet(o) { return }
 			name := _struct(x, o.ty)
-			if name == "" || has(x.open, name) || has(x.given, _key(name, f)) { return }
+			key := _key(name, f)
+			if name == "" || (key != x.planted && (has(x.open, name) || has(x.given, key))) { return }
 			tt := x.cx.prog.types
+			if x.check {
+				if e.ty == TY_STR || e.ty == TY_INT || e.ty == TY_BOOL || tt_is_opt(tt, e.ty) { e.k = TeField(o, LW_UNSET, f) }
+				return
+			}
 			if e.ty == TY_STR { e.k = TeStr("") } else if e.ty == TY_INT { e.k = TeInt(0) } else if e.ty == TY_BOOL { e.k = TeBool(false) } else if tt_is_opt(tt, e.ty) { e.k = TeNone } else { return }
 			x.changed = true
 		}
@@ -172,6 +184,11 @@ fn _fold(x LfFields, e PxTE) {
 fn lf_fields(cx LwCx, live []bool) {
 	if !bp_on() { return }
 	x := LfFields{cx: cx, given: make(map[str]bool), open: make(map[str]bool)}
+	for p in split(env("LYCHEE_OPT") or "", ",") {
+		n := trim(p)
+		if n == "fields" { x.check = true }
+		if starts_with(n, "fields:") { x.planted = n[7..] }
+	}
 	for i, f in cx.prog.funcs {
 		if live[i] { lw_walk(x, f.body, _gives_stmt, _gives_expr) }
 	}
