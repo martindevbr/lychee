@@ -186,7 +186,7 @@ def build(site):
 <section class="wrap board" id="scoreboard">
 <h2>Ahead in {tally["ahead"]}, level in {tally["level"]}, behind in {tally["behind"]}</h2>
 <div class="prose">
-<p>Each row sets Lychee against the best other language or library measured for that task. A red bar to the right is Lychee ahead, a dark bar to the left is Lychee behind, and less than 10% either way is level.</p>
+<p>Each row sets Lychee against the best other language or library measured for that task. A bar to the right is Lychee ahead, a bar to the left is Lychee behind, and less than 10% either way is level.</p>
 <p>Lychee does best where a program allocates. On Linux, C and Rust win most rows, and OpenSSL has the faster ciphers. The figure that matters most to the project is one it has not reached: with a small model, a whole session costs <a href="docs/measurements-models.html#whole-sessions-of-a-model">1.5 to 2 times</a> as much as in Python.</p>
 </div>
 <table class="chart">
