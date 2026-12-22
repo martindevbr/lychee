@@ -145,14 +145,15 @@
     // The imports for a program with threads, with `how` to run them when this instance is main.
     function threads(module, how) {
       if (!uses(module, "lychee_threads")) return {};
-      const h = how();
-      unit = { thread: own.thread, mem, bytes, enter, read: own.away && !node ? undefined : h.read, top: null, parked: false };
+      // Input comes from here, or in a worker of a page through the hub.
+      unit = { thread: own.thread, mem, bytes, enter, read: own.away ? own.read && ((p, n) => own.read(bytes(p, n))) : (p, n) => own.read(bytes(p, n)), top: null, parked: false };
       unit.finish = code => {
         if (!own.crew) { if (code || callbacks === 0) crew.end(); own.finish(code || 0); }
         else if (code === undefined) own.ended(unit);
         else own.stop(code);
       };
       if (!crew) {
+        const h = how();
         const main = {
           report, write: own.write || h.write, input: h.input,
           waits: () => !!unit.top,
@@ -288,12 +289,12 @@
       const wasi = browser();
       own.finish = code => { if (own.exit) own.exit(code); };
       const some = n => { const { input } = own, part = input.bytes.slice(input.read, input.read + n); input.read += part.length; return part; };
+      if (!own.away) own.read = own.read || (b => { const part = some(b.length); b.set(part); return part.length; });
       const turns = threads(module, () => ({
         // Functions of the page cannot go to a worker, so files or `imports` of its own keep the threads here.
         most: typeof Worker === "undefined" || own.imports || (own.wasi && uses(module, "path_open")) ? 0 : navigator.hardwareConcurrency - 1,
         cores: navigator.hardwareConcurrency,
         input: some,
-        read(p, n) { const part = some(n); bytes(p, part.length).set(part); return part.length; },
       }));
       const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi, lychee: own.js === false ? {} : js, ...turns, ...own.imports });
       exports = instance.exports;
@@ -336,12 +337,18 @@
       };
     }
 
+    // Reads standard input into bytes. Windows makes an error of the end of a pipe.
+    const fromNode = fs => b => {
+      try { return fs.readSync(0, b); } catch (e) { if (e.code === "EOF") return 0; throw e; }
+    };
+
     async function inNode() {
       const fs = await import("node:fs");
       // Threads without files: a WASI of node takes a millisecond to make.
       if (own.crew && !uses(own.wasm, "path_open")) {
         own.write = (fd, text) => fs.writeSync(fd, text);
         own.env = process.env;
+        own.read = fromNode(fs);
         return inBrowser("");
       }
       const path = await import("node:path");
@@ -370,15 +377,12 @@
       const direct = Object.fromEntries(Object.entries(wasi.wasiImport).map(([k, f]) => [k, (...a) => f(...a)]));
       const module = own.wasm instanceof WebAssembly.Module ? own.wasm : await WebAssembly.compile(fs.readFileSync(file));
       info = sections(module);
+      own.read = fromNode(fs);
       const cores = os.availableParallelism ? os.availableParallelism() : os.cpus().length;
       const turns = threads(module, () => ({
         most: own.imports ? 0 : cores - 1,
         cores,
         write: (fd, text) => fs.writeSync(fd, text),
-        read(p, n) {
-          // Windows says so when a pipe is over.
-          try { return fs.readSync(0, bytes(p, n)); } catch (e) { if (e.code === "EOF") return 0; throw e; }
-        },
       }));
       const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: { ...direct, ...calls, proc_exit: exit }, lychee: js, ...turns, ...own.imports });
       exports = instance.exports;
