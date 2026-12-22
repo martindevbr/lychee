@@ -8,7 +8,8 @@ division instructions, the known ones on x86-64, are counted.
 
 Needs the Python module capstone (python3-capstone). From the repository root:
 
-    python3 tests/tools/ct_trace.py [--program PATH]        a minute or two
+    python3 tests/tools/ct_trace.py [--program PATH]        about 25 minutes
+    python3 tests/tools/ct_trace.py --only sign             one operation; rsa runs only this way
 
 Exit status 1 when two keys leave different traces, or when the operation that is expected to
 differ does not.
@@ -199,7 +200,8 @@ def main():
             ("chacha", ["a", "one", "last"], True),
             ("check", ["a", "b"], False),
         ]:
-            if a.only and a.only != what:
+            # Half an hour, with some ten million steps for each key: only when asked for.
+            if a.only != what and (a.only or what == "rsa"):
                 continue
             t = time.time()
             exe = rsa_program(tmp) if what == "rsa" else program
