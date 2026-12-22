@@ -1929,7 +1929,7 @@ impl Server {
         let col = t.col(line0, ch);
         let at = Pos { file: MAIN_FILE, line: line0 + 1, col };
         let upto = t.line(line0 + 1).get(..(col - 1) as usize).unwrap_or("");
-        let item = |label: &str, kind: u32, detail: String, sort: &str| obj(vec![("label", js(label)), ("kind", num(kind)), ("detail", js(detail)), ("sortText", js(format!("{}{}", sort, label)))]);
+        let item = |label: &str, kind: u32, detail: String, sort: &str| obj(vec![("label", js(label)), ("kind", num(kind)), ("detail", js(crate::scope::shown(&detail))), ("sortText", js(format!("{}{}", sort, label)))]);
         let mut out = Vec::new();
         // Module names inside `import "`.
         if upto.trim_start().starts_with("import") && upto.matches('"').count() == 1 {
@@ -2492,7 +2492,7 @@ fn outline(an: &Analysis, file: u16) -> Vec<Json> {
         .filter(|&i| toks[i].pos.col == 1 && matches!(toks[i].tok, Tok::Kw("fn") | Tok::Kw("struct") | Tok::Kw("enum") | Tok::Kw("const") | Tok::Kw("test") | Tok::Kw("extern")))
         .collect();
     let sym = |name: String, detail: String, kind: u32, range: Json, sel: Json, children: Vec<Json>| {
-        let mut v = vec![("name", js(name)), ("detail", js(detail)), ("kind", num(kind)), ("range", range), ("selectionRange", sel)];
+        let mut v = vec![("name", js(name)), ("detail", js(crate::scope::shown(&detail))), ("kind", num(kind)), ("range", range), ("selectionRange", sel)];
         if !children.is_empty() {
             v.push(("children", Json::Arr(children)));
         }
