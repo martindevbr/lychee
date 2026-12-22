@@ -46,6 +46,7 @@
 | `std/linalg`, `std/solve`: matrices, equations, integrals, minima | Working, covered by [tests/linalg.lych](../tests/linalg.lych) and [tests/solve.lych](../tests/solve.lych) |
 | `std/ws`: WebSockets with rooms, on the port of the server; a client for `ws://` | Working, covered by [tests/ws.lych](../tests/ws.lych) and [tests/tools/ws_frames.py](../tests/tools/ws_frames.py) |
 | `std/compress`, `std/zip`, `std/args`: gzip, zlib, deflate and zip archives with limits on what unpacks; command-line arguments as a struct or an enum; packed answers of `http_serve` | Working, covered by [tests/compress.lych](../tests/compress.lych), [tests/zip.lych](../tests/zip.lych), [tests/args.lych](../tests/args.lych), [tests/http_gzip.lych](../tests/http_gzip.lych) and comparisons with Python; see [MODULES.md](MODULES.md) |
+| `std/xlsx`: spreadsheets read and written, as text or as structs | Working, covered by [tests/xlsx.lych](../tests/xlsx.lych) and comparisons with openpyxl and XlsxWriter; not tried with files saved by Excel or LibreOffice |
 | `std/db`: a database in one file with a write-ahead log, crash recovery, transactions larger than memory, tables of rows, indexes, queries with a join, counts and sums, files that shrink | Working, covered by [tests/db.lych](../tests/db.lych), [tests/db_join.lych](../tests/db_join.lych) and [tests/tools/db_power.py](../tests/tools/db_power.py), which simulates crashes; see [MODULES.md](modules/db.md) |
 
 ## Roadmap

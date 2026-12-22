@@ -24,6 +24,7 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/csv](modules/csv.md) | CSV text as rows of fields, following RFC 4180. |
 | [std/compress](modules/compress.md) | gzip, zlib and deflate, whole or in pieces, with a limit on what comes out. |
 | [std/zip](modules/zip.md) | Zip archives: read, unpack, write. |
+| [std/xlsx](modules/xlsx.md) | Spreadsheets (.xlsx): read as text or structs, written with widths and formats. |
 | [std/args](modules/args.md) | Command-line arguments as a struct or an enum, with help and errors. |
 | [std/regex](modules/regex.md) | Regular expressions without backtracking blowup. |
 | [std/template](modules/template.md) | A small text template engine for HTML. |
