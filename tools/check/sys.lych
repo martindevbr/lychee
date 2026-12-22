@@ -22,6 +22,8 @@ struct Usage {
 	now int
 	peak int
 	cpu int
+	// Processes, on Linux; 0 where the system does not tell.
+	count int
 }
 
 struct Sys {
@@ -42,6 +44,8 @@ struct Sys {
 	pid fn() int
 	// Total and available memory of the system, in MB.
 	memory fn() []int
+	// Time that the processors were busy and that they had, since the start of the system.
+	ticks fn() []int
 	// How often the system ended a process for want of memory, since it started.
 	ooms fn() int
 	// When a file was written, in milliseconds since 1970, 0 when it is not there.

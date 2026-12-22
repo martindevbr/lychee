@@ -57,6 +57,10 @@ fn lyc_run_exe(bytes []byte, args []str, linux bool, vars map[str]str, source st
 		return 0
 	}
 	here := os_name() == "windows"
+	if linux && bytes[18] == 183 && !tg_on_arm() {
+		lyc_error("a program for ARM64 cannot run on this processor; use `lychee build --target linux-arm64` and copy the file")
+		return 1
+	}
 	if !linux && !here {
 		lyc_error("a Windows program cannot run on this system; use `lychee build --target windows` and copy the file")
 		return 1

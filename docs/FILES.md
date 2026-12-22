@@ -85,9 +85,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lsp_show | 390 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | lsp_tests | 130 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
-| lyc | 600 | The Lychee compiler written in Lychee |
+| lyc | 520 | The Lychee compiler written in Lychee |
 | lyc_chip | 90 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
-| lyc_run | 100 | Part of lyc: runs a program that was just compiled, from a temporary file |
+| lyc_run | 110 | Part of lyc: runs a program that was just compiled, from a temporary file |
 | lyc_test | 90 | Part of lyc: `test` and `check`, for one file or directory or for several |
 | lyc_wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |

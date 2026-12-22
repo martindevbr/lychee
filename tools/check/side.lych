@@ -1,0 +1,220 @@
+// One run on one system: what its parts share, what is known of earlier runs, and its files.
+//
+// HOME/runs/ID holds run.json (what to run), tree.tar (the files as they were at the start),
+// and for each system plan-SYSTEM.json, out-SYSTEM.txt (a line for each thing that happened)
+// and the logs of what did not pass. A file `cancel` there ends the run.
+
+import "std/fs"
+import "std/json"
+import "sys.lych"
+import "files.lych"
+import "queue.lych"
+import "plan.lych"
+import "reach.lych"
+
+struct Run {
+	id str
+	// The directory that it was started in.
+	root str
+	// The commit-like name of the state of the files, and that of what the build reads.
+	tree str
+	key str
+	systems []str
+	what []str
+	started int
+	// Nothing is taken from earlier runs.
+	fresh ?bool
+	// "2/4": of four parts of the tasks, which other machines share out, the second.
+	part ?str
+}
+
+struct Plan {
+	tasks []str
+	left_out []str
+	// Tasks that the last run from the same directory knew and this one does not.
+	gone ?[]str
+	// Seconds of work, as far as they are known.
+	work int
+}
+
+// States: ok, unreached (its files are those of a run that passed), same (what is made of them is
+// what passed), failed, blocked (by an antivirus), killed (twice), again (killed once), note, end.
+struct Result {
+	task str
+	state str
+	ms int
+	mem int
+	note str
+}
+
+// What a task needed before. `ms` is 0 when it is not known.
+struct Past {
+	mem int
+	ms int
+	// Percent of a processor.
+	load int
+	bad bool
+	// The shortest time that it took, on a machine with little else to do.
+	best ?int
+}
+
+struct Live {
+	task Task
+	proc Proc
+	lease Lease
+	start int
+	peak int
+	cpu int
+	ooms int
+	most int
+	alone bool
+	log str
+	// The directory with its files, or that of all files, and one for itself.
+	place str
+	tmp str
+	// What is done: 0 the files, then each command of `make`, then the task itself.
+	stage int
+	printed str
+	made str
+}
+
+// The files of a task and their sum.
+struct Reach {
+	key str
+	names []str
+	// Those that count for the sum.
+	keyed []str
+}
+
+struct Side {
+	s Sys
+	written fn(str) int
+	// Whether the process with this id, started then, is no more.
+	gone fn(int, int) bool
+	home str
+	dir str
+	// On a disk of this system: tree, logs and temporary files.
+	local str
+	run Run
+	project Project
+	entry Entry
+	live []Live
+	past map[str]Past
+	fresh map[str]Past
+	beat int
+	// The last count of the processors, and since when others are let pass.
+	ticks []int
+	yields int
+	started int
+	untold str
+	// How the last task ended.
+	last str
+	files ?Files
+	common str
+	reach map[str]Reach
+	// Until when the results of tasks with these sums hold, and those of this run.
+	passed map[str]int
+	news map[str]int
+	// The side in WSL: how often it was started, and when.
+	other ?Proc
+	tried int
+	since int
+	other_over bool
+}
+
+fn tell(d Side, r Result) {
+	d.untold += json_encode(r) + "\n"
+	push_told(d, 100)
+}
+
+// Results stay here until they are written: one that is lost would be a task without a result.
+fn push_told(d Side, ms int) bool {
+	if d.untold == "" { return true }
+	if !put_file("${d.dir}/out-${d.s.name}.txt", d.untold, true, ms) { return false }
+	d.untold = ""
+	return true
+}
+
+fn beat(d Side) {
+	d.beat = time_ms()
+	d.entry.leases = map(d.live, l => l.lease)
+	s := d.s
+	t := s.ticks()
+	if len(d.ticks) < 2 { d.ticks = [0, 0] }
+	// Over a second at least: the count is coarse.
+	if t[1] - d.ticks[1] > (t[1] / max(time_ms(), 1)) * 1000 {
+		d.entry.busy = (t[0] - d.ticks[0]) * cpus() * 100 / (t[1] - d.ticks[1])
+		d.ticks = t
+	}
+	publish(d.home, d.entry)
+}
+
+fn past_path(d Side) str {
+	return "${d.home}/history-${d.project.name}-${d.s.name}.json"
+}
+
+fn passed_path(d Side) str {
+	return "${d.home}/passed-${d.project.name}-${d.s.name}.json"
+}
+
+const DAY = 86400
+
+fn save_past(d Side) {
+	if len(d.fresh) == 0 && len(d.news) == 0 { return }
+	with_lock(d.home, () => {
+		held := read_json(passed_path(d), make(map[str]int))
+		for k, v in d.news { held[k] = v }
+		for k in keys(held) { if held[k] < unix_time() { delete(held, k) } }
+		put_file(passed_path(d), json_encode(held), false, 3000)
+		all := read_json(past_path(d), make(map[str]Past))
+		for k, v in d.fresh { all[k] = v }
+		put_file(past_path(d), json_encode(all), false, 3000)
+	})
+	d.fresh = make(map[str]Past)
+	d.news = make(map[str]int)
+}
+
+// Whether a task with this sum passed, and that still counts.
+fn holds(d Side, key str) bool {
+	return !(d.run.fresh or false) && (d.passed[key] or 0) > unix_time()
+}
+
+fn is_made(d Side, name str) bool {
+	if b := d.project.build { return contains(b.makes, name) }
+	return false
+}
+
+fn log_name(system str, task str) str {
+	safe := make([]byte, 0)
+	for c in task { if is_letter(c) || is_digit(c) || c == '-' || c == '_' { append(safe, c) } else { append(safe, '.') } }
+	return "logs/${system}-${str(safe)}.txt"
+}
+
+fn cancelled(d Side) bool {
+	return file_exists("${d.dir}/cancel")
+}
+
+fn copy_file(from str, to str) ! {
+	data := get_file(from)
+	if data == "" { fail "blocked: ${from} is missing or cannot be read" }
+	if !put_file(to, data, false, 5000) { fail "cannot write ${to}" }
+}
+
+// What the build made, for each state of its files, on a disk of this system.
+fn store_of(d Side) str {
+	at := parent(parent(d.local))
+	return "${at}/built/${d.run.key}"
+}
+
+// The tar of Windows itself: the one of Git takes "D:" for the name of a machine.
+fn tar(d Side) str {
+	if d.s.name == "windows" { return "${env("SystemRoot") or "C:/Windows"}/System32/tar.exe" }
+	return "/usr/bin/tar"
+}
+
+// A repository without history, for tools that ask git which files there are.
+fn as_repository(d Side, place str) ! {
+	for x in ["objects", "refs"] { make_dirs("${place}/.git/${x}") }
+	write_file("${place}/.git/HEAD", "ref: refs/heads/copy\n")?
+	copy_file("${d.dir}/index", "${place}/.git/index")?
+}
