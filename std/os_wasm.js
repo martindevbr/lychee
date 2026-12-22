@@ -36,7 +36,14 @@
     return { num, text, byte: () => b[at++] };
   }
 
+  // Of each module once: every thread asks.
+  const known = new WeakMap();
   function sections(module) {
+    if (!known.has(module)) known.set(module, read(module));
+    return known.get(module);
+  }
+
+  function read(module) {
     const names = new Map(), places = new Map();
     const [n] = WebAssembly.Module.customSections(module, "name");
     if (n) {
@@ -149,6 +156,7 @@
         const main = {
           report, write: own.write || h.write, input: h.input,
           waits: () => !!unit.top,
+          flush: () => exports.flush(),
           stop(code) { ended = true; crew.end(); own.finish(code); },
         };
         const options = { js: own.js, args: own.args, env: own.env, file: own.file };
@@ -330,6 +338,12 @@
 
     async function inNode() {
       const fs = await import("node:fs");
+      // Threads without files: a WASI of node takes a millisecond to make.
+      if (own.crew && !uses(own.wasm, "path_open")) {
+        own.write = (fd, text) => fs.writeSync(fd, text);
+        own.env = process.env;
+        return inBrowser("");
+      }
       const path = await import("node:path");
       const os = await import("node:os");
       // node warns that its WASI is experimental.

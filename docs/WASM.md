@@ -10,7 +10,7 @@ lyc run --target wasm app.lych a b      builds and runs it in node
 lyc test --target wasm app.lych         runs its test blocks in node
 ```
 
-`lychee`, the compiler in Rust, does not have this target. Nothing else is needed to build: the module is encoded by [compiler/wasm.lych](../compiler/wasm.lych). It needs an engine with multi-value functions, bulk memory and BigInt: Chrome 85, Firefox 79, Safari 15, node 16. Tested here: node 24 on Windows, node 20 on Linux, Edge. Not tested: Firefox, Safari, and WASI hosts without JavaScript such as Wasmtime.
+`lychee`, the compiler in Rust, does not have this target. Nothing else is needed to build: the module is encoded by [compiler/wasm.lych](../compiler/wasm.lych). It needs an engine with multi-value functions, bulk memory and BigInt: Chrome 85, Firefox 79, Safari 15, node 16. Tested here: node 24 on Windows, node 20 on Linux, Edge 159. Not tested: Firefox, Safari, and WASI hosts without JavaScript such as Wasmtime.
 
 ## What is the same
 
@@ -18,12 +18,28 @@ Results, output, exit codes, integer overflow, bounds checks, reference counts a
 
 ## What is not
 
-- **No threads, no other programs, no sockets.** `spawn`, `run`, `exec`, `start`, `http_serve`, `http_get` and what builds on them are compile errors that name the place: `app.lych:4:7 E051 'spawn' needs threads, which a program for WebAssembly does not have | fix: ...`. A channel works within the one thread, with its limit and with `select`; a `recv` or a `send` to a full channel that nothing can end stops the program.
+- **No other programs, no sockets.** `run`, `exec`, `start`, `http_serve`, `http_get` and what builds on them are compile errors that name the place: `app.lych:4:7 E051 'run' needs other programs, which a program for WebAssembly does not have | fix: ...`.
+- **[Threads](#threads)** work, at a higher price for each message. When every thread waits for another one, the program stops and says so.
 - **Files** go through the directories that the host gives. In node those are the current directory, and `/`, or on Windows the drives of the current directory, the temporary directory, the home directory and the arguments. A relative path cannot leave the current directory with `..`. In a page there are no files, unless the page gives some (option `wasi`, as the playground does): opening one fails like a missing file. `db_open` locks a file only against the same program. `chmod` always fails, and `full_path` only takes the `.` and `..` out of a path. `last_error()` has the words and numbers of Linux.
 - **The stack is smaller.** A native program recurses some 500,000 calls deep, one in node about 10,000 (`node --stack-size=3900 app.js`, which `lyc run` uses, gives four times that). A page has what the browser gives. Going over it reads the same, `stack overflow in f`, but `__try`, the recover point of `http_serve`, does not catch it.
 - `exe_path()` is empty, `stopping()` is always false, `cpus()` is 1. `sleep` in a page blocks the page; use a timer.
 - The trace of an error needs the loader. Another WASI host prints the message and the line, not the calls.
 - `LYCHEE_OVF=log` has no effect.
+
+## Threads
+
+`spawn`, `wait`, channels, `select` and `sleep` give what they give in a native program. Each thread is an instance of the module with its own memory, which fits the language: threads share nothing. The instances run in Web Workers (worker threads in node), so they really run at the same time, and a page needs no special headers, because no memory is shared.
+
+- The most workers are one less than the processor has cores; more threads than that take turns. `LYCHEE = { threads: n }` before the loader sets another number. With `threads: 0`, or when the page gives files (option `wasi`) or functions of its own (`imports`), all threads take turns in one place.
+- Threads that take turns change only when one waits (`recv`, `send` to a full channel, `select`, `wait`, `sleep`, reading input). One that computes without end holds up the others in its worker.
+- A message to another worker and the answer take about 40 microseconds, 4 when both threads are in one place, 1 in a native program: give threads large pieces of work. A program that sends a great many small messages can be faster with `threads: 0`.
+- While `main` waits, the page goes on, and functions given to `js_on` run. Such a function can wait itself only when `main` is over.
+- `js` in a thread runs in its worker, which has no `document`.
+- A trap or an `exit` in a thread ends the program as soon as `main` waits or ends. A `send` to a closed channel in another worker is reported with its line but without the calls.
+
+The same work in 11 threads, `docs/bench/parallel.lych`: native 1,402 ms with one thread and 294 with 11; WebAssembly in node 1,711 and 475, start included.
+
+Programs that never call `spawn` have none of this: their modules are the same, byte for byte, as before there were threads, and so is their loader's work.
 
 ## JavaScript
 
@@ -81,13 +97,24 @@ Less the start, that is 1.2 to 1.7 times native, and 2.4 for `floats.lych`, whos
 
 [docs/BACKEND.md](BACKEND.md#webassembly) describes the generator and what another target would need.
 
+**Waiting.** JavaScript hears nothing from other workers until the program has returned to it. So the compiler finds the functions that may wait, through all calls (`compiler/wasm_waits.lych`), and adds to them the code to leave in the middle, with their registers saved, and to come back: when the answer is there, `main` is called again, and each function jumps to the call where it left. The other functions are as they were. Channels are kept by `std/os_wasm_threads.js`, which goes before the loader.
+
+There were other ways. Shared memory (`SharedArrayBuffer`) would make a message ten times cheaper, but a page gets it only with two headers, which GitHub Pages and many other servers cannot send. The stack switching of WebAssembly (JSPI) waits without any code in the program, 0.16 microseconds a time, but not every browser has it:
+
+| | Chrome and Edge | Firefox | Safari |
+|---|---|---|---|
+| What threads use here: workers, messages, multi-value functions | yes; tested in Edge 159 | should work since 79; not tested | should work since 15.5 (a worker that starts workers); not tested |
+| JSPI | since 137; tested in Edge 159 | to our knowledge not in every current version; not tested | to our knowledge not in every current version; not tested |
+| Shared memory without headers | no; tested in Edge 159 | no | no |
+
 ## Tests
 
 ```
-lychee test compiler/wasm_tests.lych          encoding, random graphs of blocks, missing features, std/js
+lychee test compiler/wasm_tests.lych          encoding, random graphs of blocks, missing features, std/js, threads
 python tests/tools/wasm.py                    test suites, examples and benchmarks against native programs
 python tests/tools/wasm.py --graphs 1000      more random graphs, many with loops that have several entries
-python tests/tools/wasm.py --plant            16 errors planted in the generator, each of which must be found
+python tests/tools/wasm.py --plant            22 errors planted in the generator, each of which must be found
 python tests/tools/fuzz_loops.py --wasm       and fuzz_floats.py, fuzz_refs.py: random programs
-python tests/tools/wasm_browser.py            the example page and an error, in a browser without a window
+python tests/tools/fuzz_waits.py              random programs that wait for a thread anywhere, in turns and in workers
+python tests/tools/wasm_browser.py            the example page, an error and threads, in a browser without a window
 ```

@@ -20,9 +20,22 @@ globalThis.LYCHEE_THREADS = function threads(c) {
   const forever = ms => Number(ms) > 1e12;
   const { node } = c;
 
+  // First in, first out. (shift() of an array moves all that is behind when there is much.)
+  class Queue {
+    constructor() { this.list = []; this.head = 0; }
+    get length() { return this.list.length - this.head; }
+    push(x) { this.list.push(x); }
+    shift() {
+      const x = this.list[this.head];
+      this.list[this.head++] = undefined;
+      if (this.head > 1000 && this.head * 2 > this.list.length) { this.list.splice(0, this.head); this.head = 0; }
+      return x;
+    }
+  }
+
   // ---- taking turns ----
 
-  const ready = [];
+  const ready = new Queue();
   // Waits with an end, in no order: there are few.
   let timers = [];
   let running = false, sleeper = 0, over = false, starting = 0;
@@ -57,6 +70,7 @@ globalThis.LYCHEE_THREADS = function threads(c) {
     running = false;
     if (over) return;
     clearTimeout(sleeper);
+    if (door.stay) door.stay();
     if (ready.length) { later(); return; }
     if (timers.length) {
       const ms = Math.min(...timers.map(x => x.at)) - now();
@@ -171,12 +185,12 @@ globalThis.LYCHEE_THREADS = function threads(c) {
   // ---- the hub ----
 
   function makeHub() {
-    const chans = new Map(), threads_ = new Map(), workers = [];
+    const chans = new Map(), alive = new Map(), workers = [];
     let leaked = 0, events = false;
     const { main, most } = c;
     const chan = id => {
       let x = chans.get(id);
-      if (!x) chans.set(id, x = { cap: 0, list: [], refs: 1, closed: false, takers: new Set(), senders: [] });
+      if (!x) chans.set(id, x = { cap: 0, list: new Queue(), refs: 1, closed: false, takers: new Set(), senders: new Queue() });
       return x;
     };
     // Whoever asked is here or in a worker.
@@ -200,7 +214,7 @@ globalThis.LYCHEE_THREADS = function threads(c) {
       close(id) {
         const x = chan(id);
         x.closed = true;
-        for (const s of x.senders.splice(0)) answer(s.u, CLOSED);
+        while (x.senders.length) answer(x.senders.shift().u, CLOSED);
         changed(x);
       },
       send(u, id, data) {
@@ -232,18 +246,18 @@ globalThis.LYCHEE_THREADS = function threads(c) {
         return r ? r[0] : wait(u, list, ms, look, -1);
       },
       join(u, t) {
-        if (!threads_.has(t)) return 0;
-        threads_.set(t, u);
+        if (!alive.has(t)) return 0;
+        alive.set(t, u);
         return null;
       },
       ended(t, live) {
         leaked += live;
-        const u = threads_.get(t);
-        threads_.delete(t);
+        const u = alive.get(t);
+        alive.delete(t);
         if (u) answer(u, 0);
       },
       spawn(t, args, data) {
-        threads_.set(t, null);
+        alive.set(t, null);
         if (most === 0) { begin(t, args, data, { ...c.own, stop: main.stop, ended: u => hub.ended(u.thread, u.live) }); return; }
         // The worker with the fewest threads, or a new one before two have to share.
         let w = null;
@@ -254,10 +268,13 @@ globalThis.LYCHEE_THREADS = function threads(c) {
       },
       leaks: () => leaked,
       events() { events = true; },
+      // node stays while the program waits, and not for threads that go on after main.
+      stay() { if (node) for (const w of workers) w.hold(main.waits()); },
       // Nobody here can run and no time ends a wait. When nothing can come from outside either,
       // the program would stand still for good.
       stuck() {
-        if (events || threads_.size === 0 && !main.waits() || workers.some(w => w.count > w.idle)) return;
+        if (events || alive.size === 0 && !main.waits() || workers.some(w => w.count > w.idle)) return;
+        main.flush();
         main.report("trap: every thread is waiting for another one (deadlock)\n");
         main.stop(2);
       },
@@ -297,6 +314,7 @@ globalThis.LYCHEE_THREADS = function threads(c) {
         x.on("error", failed);
         w.post = m => x.postMessage(m);
         w.end = () => { x.terminate(); };
+        w.hold = on => { if (on) x.ref(); else x.unref(); };
       } else {
         const url = URL.createObjectURL(new Blob([`${text}onmessage = e => { LYCHEE_THREADS({ start: LYCHEE.start, hello: e.data }); };`], { type: "text/javascript" }));
         const x = new Worker(url);

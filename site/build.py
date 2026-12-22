@@ -1,13 +1,12 @@
 """Builds the website of Lychee into _site/: the home page, the playground and the
 documentation, all from files of this repository.
 
-    python site/build.py [--lychee path/to/lychee] [--wasm path/to/lychee.wasm] [--out _site]
+    python site/build.py [--lychee path/to/lychee] [--out _site]
 
 Needs the `markdown` package (pip install markdown). The lychee executable is used to
 print the diagnostics shown on the home page and to build the compiler of the playground:
-compiler/lyc.lych, which then compiles compiler/playground.lych to WebAssembly. lychee.wasm is
-the interpreter that the playground uses for programs with threads (cargo build --release
---target wasm32-wasip1).
+compiler/lyc.lych, which then compiles compiler/playground.lych to WebAssembly.
+
 """
 
 import argparse
@@ -167,10 +166,9 @@ MENU = {slug: SLUG_OF.get(next((d for d, where in PARTS.items() if Path(src).par
 
 
 class Builder:
-    def __init__(self, out, lychee, wasm):
+    def __init__(self, out, lychee):
         self.out = Path(out)
         self.lychee = str(Path(lychee).resolve()) if lychee and (os.sep in lychee or "/" in lychee) else lychee
-        self.wasm = wasm
         self.version = version()
         self.copied = set()
 
@@ -520,7 +518,9 @@ for (const b of document.querySelectorAll('.install [role="tab"]')) b.onclick = 
 
     def build_compiler(self):
         """The compiler of the playground: lychee builds lyc, which builds it for WebAssembly."""
-        shutil.copyfile(REPO / "std/os_wasm.js", self.out / "static" / "loader.js")
+        # As `lyc build --target wasm` writes it for a program with threads.
+        loader = b"".join((REPO / "std" / f).read_bytes() for f in ("os_wasm_threads.js", "os_wasm.js"))
+        (self.out / "static" / "loader.js").write_bytes(loader)
         self.compiler_size = 0
         if not self.lychee or not Path(self.lychee).exists():
             print("note: no lychee executable; the playground will not run", file=sys.stderr)
@@ -543,10 +543,6 @@ for (const b of document.querySelectorAll('.install [role="tab"]')) b.onclick = 
         for f in (SITE / "static").iterdir():
             shutil.copyfile(f, self.out / "static" / f.name)
         self.build_compiler()
-        if self.wasm and Path(self.wasm).exists():
-            shutil.copyfile(self.wasm, self.out / "static" / "interpreter.wasm")
-        else:
-            print("note: no lychee.wasm; the playground will not run programs with threads", file=sys.stderr)
         (self.out / "img").mkdir()
         shutil.copyfile(REPO / "assets/lychee-icon-128.png", self.out / "img/icon-128.png")
         shutil.copyfile(REPO / "assets/banner-light.png", self.out / "img/banner-light.png")
@@ -564,9 +560,10 @@ def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(REPO / "_site"))
     ap.add_argument("--lychee", default=str(REPO / "target/release" / exe))
-    ap.add_argument("--wasm", default=str(REPO / "target/wasm32-wasip1/release/lychee.wasm"))
+    # Before 0.15 the path of an interpreter; not used any more.
+    ap.add_argument("--wasm", help=argparse.SUPPRESS)
     a = ap.parse_args()
-    Builder(a.out, a.lychee, a.wasm).run()
+    Builder(a.out, a.lychee).run()
 
 
 if __name__ == "__main__":

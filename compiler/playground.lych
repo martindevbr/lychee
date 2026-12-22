@@ -4,14 +4,11 @@
 // files in memory: site/static/worker.js.
 //   playground check        the diagnostics on standard error, or `ok`
 //   playground run|test     the module, or the diagnostics
-// The exit code is 0, 1 for errors, or 3 for a correct program that needs something WebAssembly
-// lacks, such as threads: the page then uses the interpreter.
+// The exit code is 0, or 1 for errors, also when a correct program needs what a page lacks.
 
 import "std/fs"
 import "load.lych"
 import "wasm.lych"
-
-const PG_NEEDS_INTERPRETER = 3
 
 fn pg_report(diags []PxDiag) int {
 	for d in diags { print_err("${px_diag_text(d)}\n") }
@@ -28,12 +25,14 @@ fn pg_refused(prog PxProgram, src str) []PxDiag {
 	return [PxDiag{file: "main.lych", line: at, col: 1, code: "E002", msg: "std/js is not available in the playground", fix: "build the program with `lyc build --target wasm` and run it in a page of your own"}]
 }
 
-// Whether the program reaches something that only the interpreter has, or that it explains.
-fn pg_beyond(cx LwCx, t PxTarget) bool {
+// What the program reaches that a page does not have.
+fn pg_beyond(cx LwCx, t PxTarget) []PxDiag {
+	diags := tg_missing(cx, t)
 	for i, f in cx.prog.funcs {
-		if cx.live[i] && f.is_ext && !cx.prog.trusted[f.file] { return true }
+		if !cx.live[i] || !f.is_ext || cx.prog.trusted[f.file] || ends_with(lower(f.dll), ".dll") { continue }
+		append(diags, PxDiag{file: "main.lych", line: px_pos_line(f.pos), col: px_pos_col(f.pos), code: "E051", msg: "extern function '${px_plain(f.name)}' of ${f.dll} is not available in the playground", fix: "build the program with `lyc build --target wasm` and give the function in LYCHEE.imports"})
 	}
-	return len(tg_missing(cx, t)) > 0
+	return diags
 }
 
 fn pg_main(cmd str) int {
@@ -52,7 +51,8 @@ fn pg_main(cmd str) int {
 		return 0
 	}
 	cx := lw_new(out.prog)
-	if pg_beyond(cx, tg_of(mode)) { return PG_NEEDS_INTERPRETER }
+	lacks := pg_beyond(cx, tg_of(mode))
+	if len(lacks) > 0 { return pg_report(lacks) }
 	write_file("main.wasm", str(wm_generate(wm_prepare(cx, lw_program(cx))))) catch e {
 		print_err("lychee: ${e}\n")
 		return 1

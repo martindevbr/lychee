@@ -1,5 +1,5 @@
 """Runs WebAssembly programs in a browser without a window: the page of examples/browser, with a
-task added as a user would, and a program that stops on an error.
+task added as a user would, a program that stops on an error, and one with threads.
 
     python tests/tools/wasm_browser.py
 
@@ -35,6 +35,35 @@ fn main() {
 	for i in 0..9 {
 		println(third(xs, i))
 	}
+}
+"""
+
+
+# The callback comes while main waits, a thread computes, and the page goes on in the meantime.
+THREADS = """import "std/js"
+struct Job {
+	n chan int
+	out chan int
+}
+fn work(j Job) {
+	t := 0
+	for i in 0..(recv(j.n) or 0) { t = (t + i * i) % 1000003 }
+	send(j.out, t)
+}
+fn main() {
+	c := make(chan int)
+	js_on("setTimeout(() => back('x'), 50)", [], _ => { send(c, 7) })
+	println("callback:", recv(c) or 0)
+	j := Job{n: make(chan int, 1), out: make(chan int)}
+	t := spawn(work, j)
+	send(j.n, 30000000)
+	println("thread:", recv(j.out) or 0)
+	wait(t)
+	println("the page went on:", (parse_int(js("return frames_", [])) or 0) > 3)
+	js_on("setTimeout(() => back('later'), 20)", [], s => {
+		spawn((c chan int) => { send(c, 5) }, c)
+		println(s, recv(c) or 0)
+	})
 }
 """
 
@@ -88,8 +117,13 @@ def main():
         with open(os.path.join(site, "error.lych"), "w", encoding="utf-8", newline="\n") as f:
             f.write(ERROR)
         err += wasm.build(os.path.join(site, "error.lych"), os.path.join(site, "error.wasm"))
+        with open(os.path.join(site, "threads.lych"), "w", encoding="utf-8", newline="\n") as f:
+            f.write(THREADS)
+        err += wasm.build(os.path.join(site, "threads.lych"), os.path.join(site, "threads.wasm"))
         if err:
             sys.exit(err)
+        with open(os.path.join(site, "threads.html"), "w", encoding="utf-8") as f:
+            f.write("<!doctype html><pre id=output></pre><script>frames_ = 0; setInterval(() => frames_++, 10)</script><script src=threads.js></script>" + SEND)
         with open(os.path.join(site, "error.html"), "w", encoding="utf-8") as f:
             f.write("<!doctype html><pre id=output></pre><script>LYCHEE = {args: ['x']}</script><script src=error.js></script>" + SEND)
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=site))
@@ -110,8 +144,12 @@ def main():
         want = subprocess.run([exe2, "x"], stdout=subprocess.PIPE, stderr=subprocess.STDOUT).stdout.decode()
         if out != want:
             bad.append(f"the program with an error printed\n{out}\ninstead of\n{want}")
+        got = page(exe, server, "threads.html", os.path.join(d, "profile"))
+        out = html.unescape("".join(re.findall(r"<pre[^>]*>(.*?)</pre>", got, re.S)))
+        if out != "callback: 7\nthread: 752938\nthe page went on: true\nlater 5\n":
+            bad.append(f"the program with threads printed\n{out}")
         server.shutdown()
-    print("\n".join(bad) or f"the page works and the error reads as in the native program, in {os.path.basename(exe)}")
+    print("\n".join(bad) or f"the page works, the error reads as in the native program, and threads run, in {os.path.basename(exe)}")
     sys.exit(1 if bad else 0)
 
 

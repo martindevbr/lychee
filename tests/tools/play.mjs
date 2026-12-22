@@ -1,5 +1,5 @@
 // Runs the playground of a built site in a browser without a window: every example with Run, a
-// check with errors, tests, an endless loop with Stop, and what it costs to load.
+// check with errors, tests, endless loops with Stop, also in a thread, and what it costs to load.
 //
 //   node tests/tools/play.mjs _site [--json file] [--compare file] [--slow] [--program file]
 //
@@ -171,6 +171,17 @@ async function main() {
           say("frames in a second of the endless loop");
           await page.js(`(() => { const t = document.querySelector('#editor textarea'); t.value = 'fn main() { println(6 * 7) }\\n'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
           results["after Stop"] = (await page.run("run")).text;
+          // The same in a thread, which has a worker of its own.
+          await page.js(`(() => { const t = document.querySelector('#editor textarea'); t.value = 'fn spin(c chan int) {\\n\\tsend(c, 1)\\n\\tx := 0\\n\\twhile true { x = (x + 1) % 7 }\\n}\\nfn main() {\\n\\tc := make(chan int)\\n\\tspawn(spin, c)\\n\\tprintln(recv(c) or 0)\\n\\tsleep(1)\\n\\trecv(c) or 0\\n}\\n'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+          await page.js("document.getElementById('output').innerHTML = ''");
+          await page.press("run");
+          const said = await page.until("document.getElementById('output').innerText.startsWith('1')", 10000);
+          const workers = async () => (await tools.send("Target.getTargets", { filter: [{}] })).targetInfos.filter((t) => t.type === "worker" && t.url.startsWith("blob:")).length;
+          const had = await workers();
+          await page.press("stop");
+          await sleep(500);
+          results["endless thread"] = `${said ? "output shown" : "no output: " + await page.js("document.getElementById('output').innerText")}, ${await workers() ? "a worker is left" : "no worker left"}`;
+          if (said && had === 0) console.log("  (the browser does not list the workers of threads)");
           if (Date.now() - t > 60000) problems.push("the page took a minute after Stop");
         }
       });
@@ -193,9 +204,9 @@ async function main() {
   const { load: _load, times: _times, ...texts } = results;
   for (const [k, v] of Object.entries(texts)) if (/no end|fatal/.test(v)) problems.push(`${k}: ${v}`);
   if (texts["endless loop"] !== "output shown, running, stopped, Run is on") problems.push(`endless loop: ${texts["endless loop"]}`);
+  if (texts["endless thread"] !== "output shown, no worker left") problems.push(`endless thread: ${texts["endless thread"]}`);
   if (!texts["after Stop"].startsWith("42")) problems.push(`after Stop: ${texts["after Stop"]}`);
-  // The interpreter is for threads alone. (A site from before has no such mark.)
-  for (const [k, v] of Object.entries(texts)) if (/ · interpreted/.test(v) && k !== "threads run") problems.push(`${k} went to the interpreter`);
+  // A site from before ran some programs in an interpreter, and said so.
   if (compareFile) {
     const other = JSON.parse(fs.readFileSync(compareFile, "utf8"));
     const plain = (s) => String(s).replace(" · interpreted", "");
