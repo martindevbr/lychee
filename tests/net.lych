@@ -87,8 +87,8 @@ test "numbers in both orders" {
 	assert get_u32(b, 2) == 0x89ABCDEF
 	assert get_u64(b, 6) == 0x0102030405060708
 	assert get_u32(str(b), 2) == 0x89ABCDEF
-	assert signed(get_u32(b, 2), 32) == 0x89ABCDEF - 4294967296
-	assert signed(0x7FFF, 16) == 32767 && signed(0xFFFF, 16) == -1
+	assert sign_extend(get_u32(b, 2), 32) == 0x89ABCDEF - 4294967296
+	assert sign_extend(0x7FFF, 16) == 32767 && sign_extend(0xFFFF, 16) == -1
 	b = []
 	put_u16_le(b, 0x1234)
 	put_u32_le(b, 0x89ABCDEF)
