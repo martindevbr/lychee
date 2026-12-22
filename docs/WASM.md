@@ -73,7 +73,7 @@ Time of the whole process in ms, best of 9 runs taken in turns (2 for the interp
 | `trees.lych` | 54 | 135 | 89 | 3,075 |
 | `words.lych` | 104 | 172 | 126 | 8,144 |
 | `pipeline.lych` | 88 | 164 | 118 | 2,374 |
-| `floats.lych` | 175 | 470 | 424 | not measured |
+| `floats.lych` | 175 | 470 | 424 | 13,215 |
 
 Less the start, that is 1.2 to 1.7 times native, and 2.4 for `floats.lych`, whose matrix product pays for the overflow check of each index; the interpreter is 27 to 78 times slower than native. The loader is 14 KB, 5 KB compressed, the same for every program.
 
