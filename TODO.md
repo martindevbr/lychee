@@ -150,4 +150,14 @@ Each part is a file of `docs/todo/`; open only the one you need.
 - 19.10 Proving the compiler correct (P3, L)
 - 19.11 Measuring safety without loss (P1, S)
 
+### [20. Devices and radio](docs/todo/20-devices-and-radio.md)
+
+- 20.1 One description of a device for every system (P1, L)
+- 20.2 The compiler checks the hardware (P1, L)
+- 20.3 Record a device, replay it without one (P2, M)
+- 20.4 Bluetooth Low Energy (P2, L)
+- 20.5 Wi-Fi and the network on chips (P2, L)
+- 20.6 Only what is used (P1, M)
+- 20.7 Faster on the ESP32-S3 (P2, M)
+
 <!-- end of items -->
