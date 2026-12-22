@@ -64,8 +64,9 @@ struct XmEmit {
 	out_area int
 	frame int
 	pushed []int
-	// label of each block
+	// label of each block, and the block that a jump to it goes to
 	blocks []int
+	leads []int
 	stubs []XmStub
 	// The traps: their labels by message << 32 | place, and by copy << 32 | the first. The
 	// copies of one check share the code that loads the message (XT_TAIL).
@@ -105,7 +106,7 @@ fn xm_info(g XmGen, f IrFunc) XmInfo {
 	for bi, b in f.blocks {
 		for i in b.insts {
 			op := i.op
-			if op == IR_CALL {
+			if op == IR_CALL && i.sub >= 0 {
 				q.calls = true
 				count := 0
 				if args := i.args { count = len(args) }
@@ -381,7 +382,7 @@ fn xe_live_across(e XmEmit, pos int) int {
 	al := e.al
 	while e.next_iv < len(al.order) {
 		v := al.order[e.next_iv]
-		if al.start[v] > pos { break }
+		if al.ranges.start[v] > pos { break }
 		r := xe_loc(e, v)
 		if r >= 0 && r < RA_XMM && (RA_CALLER_SAVED >> r) & 1 != 0 { append(e.across, v) }
 		e.next_iv += 1
@@ -390,9 +391,10 @@ fn xe_live_across(e XmEmit, pos int) int {
 	set := 0
 	for k in 0..len(e.across) {
 		v := e.across[k]
-		if al.end[v] < pos + 2 { continue }
+		if al.ranges.end[v] < pos + 2 { continue }
 		e.across[w] = v
 		w += 1
+		if !ra_across(al.ranges, v, pos) { continue }
 		set = set | (1 << xe_loc(e, v))
 	}
 	lw_truncate(e.across, w)

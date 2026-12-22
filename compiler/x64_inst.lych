@@ -42,20 +42,22 @@ fn xe_inst(e XmEmit, i IrInst, pos int, next int) {
 		if !ir_is_reg(i.a) && !ir_is_reg(i.b) {
 			to := i.y
 			if ir_eval(i.sub, i.a, i.b) { to = i.x }
-			if to != next { xm_jmp(a, e.blocks[to]) }
+			if e.leads[to] != next { xm_jmp(a, e.blocks[e.leads[to]]) }
 			return
 		}
+		x := e.leads[i.x]
+		y := e.leads[i.y]
 		xe_cmp(e, i.a, i.b)
-		if i.y == next {
-			xm_jcc(a, i.sub, e.blocks[i.x])
-		} else if i.x == next {
-			xm_jcc(a, ir_negate(i.sub), e.blocks[i.y])
+		if y == next {
+			xm_jcc(a, i.sub, e.blocks[x])
+		} else if x == next {
+			xm_jcc(a, ir_negate(i.sub), e.blocks[y])
 		} else {
-			xm_jcc(a, i.sub, e.blocks[i.x])
-			xm_jmp(a, e.blocks[i.y])
+			xm_jcc(a, i.sub, e.blocks[x])
+			xm_jmp(a, e.blocks[y])
 		}
 	} else if op == IR_JMP {
-		if i.x != next { xm_jmp(a, e.blocks[i.x]) }
+		if e.leads[i.x] != next { xm_jmp(a, e.blocks[e.leads[i.x]]) }
 	} else if op == IR_TRAP {
 		if !ir_is_reg(i.a) && !ir_is_reg(i.b) && !ir_eval(i.sub, i.a, i.b) { return }
 		xe_cmp(e, i.a, i.b)
@@ -174,6 +176,8 @@ fn xe_inst_un(e XmEmit, i IrInst) {
 	if op == IU_SQRT {
 		y := xe_src_x(e, i.a, 0)
 		x := xe_dreg_x(e, i.d)
+		// As for the conversion above: without this each root waits for the last value of x.
+		if x != y { xm_rr(a, 0, 0x0F57, x, x) }
 		xm_sse(a, 0xF2, 0x51, x, y)
 		xe_fin_x(e, i.d, x)
 		return
@@ -253,6 +257,20 @@ fn xe_inst_store(e XmEmit, i IrInst) {
 
 fn xe_inst_call(e XmEmit, i IrInst) {
 	a := e.a
+	if i.sub < 0 {
+		// A routine of the compiler's own (opt_sums.lych).
+		if args := i.args {
+			xe_move(e, XM_S0, args[0])
+			xe_move(e, RA_RDX, args[1])
+			xe_move(e, RA_RAX, args[2])
+		}
+		xe_pmove(e)
+		xe_call(e, i.x)
+		if i.d >= 0 { xe_result(e, i.d, RA_RAX) }
+		if i.y >= 0 { xe_result(e, i.y, RA_RDX) }
+		xe_pmove(e)
+		return
+	}
 	if args := i.args {
 		for k in 4..len(args) {
 			v := args[k]
