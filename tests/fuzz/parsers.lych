@@ -568,6 +568,9 @@ fn t_db(r Rnd, dir str, files []str) str {
 		if below(r, 3) == 0 {
 			put64(b, 48, [0, -1, -2, 1, 9223372036854775807][below(r, 5)])
 			put64(b, 56, __db_sum(9, __buf(__addr(b)) + 48, 8))
+			// The count of free pages, which decides when the file shrinks.
+			put64(b, 64, [0, -1, 30, 1 << 40, -9223372036854775807][below(r, 5)])
+			put64(b, 72, __db_sum(15, __buf(__addr(b)) + 64, 8))
 		}
 	} else if what == 8 {
 		b = b[..below(r, len(b))]
@@ -582,7 +585,15 @@ fn t_db(r Rnd, dir str, files []str) str {
 		}
 		if below(r, 2) == 0 && len(l) > 48 + 4104 {
 			body := len(l) - 48
-			put64(l, len(l) - 16, __db_sum(13, __buf(__addr(l)) + 32, body))
+			if below(r, 2) == 0 {
+				// As a record that was written page by page (std/db_spill).
+				put64(l, 32, __DB_LARGE)
+				h := __db_sum(13, __buf(__addr(l)) + 32, 32)
+				for k in 0..(body - 32) / 4104 { h = wrapping_add(h, __db_slot_sum(k, __buf(__addr(l)) + 64 + k * 4104)) }
+				put64(l, len(l) - 16, h)
+			} else {
+				put64(l, len(l) - 16, __db_sum(13, __buf(__addr(l)) + 32, body))
+			}
 			put64(l, 16, __db_sum(11, __buf(__addr(l)), 16))
 		}
 		log = str(l)
@@ -594,7 +605,7 @@ fn t_db(r Rnd, dir str, files []str) str {
 	job := DbJob{db: db, r: r}
 	// A damaged page stops with a runtime error that says so, as a missing index does.
 	bad := ""
-	for k in 0..4 {
+	for k in 0..5 {
 		job.step = k
 		failed := __try(use_db, job)
 		if failed != "" {
@@ -631,6 +642,19 @@ fn use_db(j DbJob) int {
 		db_select(db, Query{table: "notes", where: "title", eq: "note 3", desc: true})
 		db_select(db, Query{table: "notes", where: "stars", min: "10", order: "title", limit: 9})
 		db_count(db, Query{table: "notes"})
+		db_select(db, Query{table: "notes", join: "notes", on: "stars", group: "title", sum: "notes_stars"})
+	} else if j.step == 3 && below(j.r, 2) == 0 {
+		db_compact(db) catch e { }
+		db_scan(db, "", "", 0)
+	} else if j.step == 4 {
+		// Most of it goes: pages merge.
+		db_begin(db)
+		for i in 0..60 {
+			if i % 9 != 0 { db_delete(db, "key${i}") catch e { } }
+		}
+		db_remove_rows(db, Query{table: "notes", where: "title", min: "note 2"}) catch e { }
+		db_commit(db) catch e { }
+		db_compact(db) catch e { }
 	} else {
 		for i in 0..20 {
 			db_put(db, "key${below(j.r, 70)}", repeat("n", below(j.r, 3000))) catch e { }

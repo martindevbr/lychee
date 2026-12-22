@@ -41,7 +41,7 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 ### [4. Web and network](docs/todo/04-web-and-network.md)
 
-- 4.1 Automatic certificates, and what else HTTPS servers lack (P2, M)
+- 4.1 Automatic certificates in the field, and what else HTTPS servers lack (P2, M)
 - 4.2 `wss://` in the WebSocket client (P2, S)
 - 4.3 Compression and HTTP/2 (P3, L)
 - 4.4 TLS 1.2 on Linux, revocation, missing intermediates (P2, M)
@@ -71,15 +71,14 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 ### [8. Database](docs/todo/08-database.md)
 
-- 8.1 Queries with joins, or a small SQL (P2, L)
-- 8.2 Several programs and compaction (P2, M)
-- 8.3 Faster indexed inserts (P3, S)
+- 8.2 Several programs on one database (P3, M)
+- 8.3 What is still slow or missing (P3, S)
 
 ### [9. Tools](docs/todo/09-tools.md)
 
 - 9.1 Debugger support (P2, L)
 - 9.2 Profiler (P3, M)
-- 9.3 `lychee fmt`, `lychee doc` and test tools (P2, M)
+- 9.3 Documentation as pages (P3, S)
 - 9.4 Compile speed for big projects (P3, M)
 - 9.5 Language server: formatting and workspace search (P3, M)
 

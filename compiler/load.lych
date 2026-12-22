@@ -58,6 +58,8 @@ struct PxLoader {
 	links [][]PxLink
 	// file index of every user file loaded, by its key
 	user_ids map[str]int
+	// directories that an import named, by their key
+	dirs map[str]bool
 	// directory of the main file, where the search for lychee.mod starts
 	main_dir str
 	pkg PxPkg
@@ -98,11 +100,11 @@ struct PxLoaded {
 
 // Index of the main file in a program for Windows or Linux, which is what the language server
 // reads: it follows the files of ld_base. PxLoader.main_file has it for every target.
-const LD_MAIN_FILE = 17
+const LD_MAIN_FILE = 18
 
 // The files that every program for a system starts with: the prelude and the system layer.
 fn ld_base(t PxTarget) []str {
-	files := ["prelude", "prelude_copies", "prelude_decimals", "prelude_floats", "prelude_format", "prelude_lists", "prelude_maps", "prelude_show", "prelude_sort", "prelude_system", "prelude_text", "prelude_threads", "prelude_trace"]
+	files := ["prelude", "prelude_copies", "prelude_decimals", "prelude_floats", "prelude_format", "prelude_large", "prelude_lists", "prelude_maps", "prelude_show", "prelude_sort", "prelude_system", "prelude_text", "prelude_threads", "prelude_trace"]
 	for f in t.layer { append(files, f) }
 	return files
 }
@@ -111,7 +113,7 @@ fn ld_base(t PxTarget) []str {
 // module, named module_part, std/host and std/x509. std/tls has one source per target. std/js is only for
 // programs that run inside JavaScript.
 fn ld_std_hidden() []str {
-	return ["std/http_client", "std/x509", "std/host", "std/tls13", "std/tls", "std/js", "std/chip", "std/http_serve", "std/http_tls", "std/http_conn", "std/http_upload", "std/http_file", "std/web_session", "std/web_answer", "std/ws_send", "std/ws_receive", "std/db_pages", "std/db_tree", "std/db_log", "std/db_rows", "std/db_tables", "std/json_typed", "std/crypto_sha512", "std/crypto_gcm", "std/crypto_chacha", "std/crypto_aes", "std/crypto_x25519", "std/crypto_bignum", "std/crypto_rsa", "std/crypto_ecdsa", "std/crypto_sign", "std/crypto_password", "std/x509_verify", "std/x509_pem", "std/tls13_records", "std/tls13_handshake", "std/template_html", "std/regex_parse", "std/regex_run", "std/math_trig", "std/math_int", "std/linalg_loops", "std/linalg_solve", "std/linalg_eigen", "std/solve_calculus", "std/solve_minima", "std/compress_sums", "std/compress_inflate", "std/compress_huffman", "std/compress_deflate", "std/compress_formats", "std/zip_read", "std/zip_write", "std/http_gzip", "std/big_mul", "std/big_ntt", "std/big_div", "std/big_mod", "std/big_text", "std/big_frac", "std/time_dates", "std/time_text", "std/time_zone", "std/time_zone_data"]
+	return ["std/http_client", "std/x509", "std/host", "std/tls13", "std/tls", "std/js", "std/chip", "std/http_serve", "std/http_tls", "std/http_conn", "std/http_upload", "std/http_file", "std/web_session", "std/web_answer", "std/ws_send", "std/ws_receive", "std/db_pages", "std/db_tree", "std/db_log", "std/db_rows", "std/db_tables", "std/json_typed", "std/crypto_sha512", "std/crypto_gcm", "std/crypto_chacha", "std/crypto_aes", "std/crypto_x25519", "std/crypto_bignum", "std/crypto_rsa", "std/crypto_ecdsa", "std/crypto_sign", "std/crypto_password", "std/x509_verify", "std/x509_pem", "std/tls13_records", "std/tls13_handshake", "std/template_html", "std/regex_parse", "std/regex_run", "std/math_trig", "std/math_int", "std/linalg_loops", "std/linalg_solve", "std/linalg_eigen", "std/solve_calculus", "std/solve_minima", "std/compress_sums", "std/compress_inflate", "std/compress_huffman", "std/compress_deflate", "std/compress_formats", "std/zip_read", "std/zip_write", "std/http_gzip", "std/big_mul", "std/big_ntt", "std/big_div", "std/big_mod", "std/big_text", "std/big_frac", "std/time_dates", "std/time_text", "std/time_zone", "std/time_zone_data", "std/x509_request", "std/http_acme", "std/crypto_rsa_sign", "std/db_spill", "std/db_compact", "std/db_group"]
 }
 
 fn ld_std_modules() []str {
@@ -382,15 +384,19 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 		full = ld_package_file(l, path, from, pos)
 		if full == "" { return -2 }
 	}
+	// Most imports name something that is loaded: no question to the system then.
+	key = ld_key(full)
+	if has(l.dirs, key) { return ld_import_package(l, full, path, from, pos, aliased) }
 	source := px_source_path(full)
-	if source != full || is_dir(full) {
-		found := false
-		if ide := l.ide { found = has(ide.open, ld_key(source)) }
-		if !found && (source == full || !file_exists(source)) && is_dir(full) { return ld_import_package(l, full, path, from, pos, aliased) }
+	id := ld_key(source)
+	if has(l.user_ids, id) { return l.user_ids[id] }
+	open := false
+	if ide := l.ide { open = has(ide.open, id) }
+	if !open && !file_exists(source) && is_dir(full) {
+		l.dirs[key] = true
+		return ld_import_package(l, full, path, from, pos, aliased)
 	}
 	full = source
-	id := ld_key(full)
-	if has(l.user_ids, id) { return l.user_ids[id] }
 	append(l.seen, id)
 	src := ld_open_text(l, id, full) catch e {
 		ld_diag(l, from, pos, "E002", "cannot read '${full}'", "import paths are relative to the importing file")
@@ -400,25 +406,6 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 	l.user_ids[id] = file
 	if !ld_add(l, replace(full, "\\", "/"), src, false, px_dir(full)) { return -2 }
 	l.named = ""
-	return file
-}
-
-// Loads the package that an import names, as ld_import does, and leaves its name in l.named.
-fn ld_import_package(l PxLoader, dir str, path str, from str, pos int, aliased bool) int {
-	name := ld_package_name(path)
-	if name == "" {
-		if !aliased {
-			ld_diag(l, from, pos, "E002", "the directory of \"${path}\" has no name that Lychee can use", "give it one: `import \"${path}\" as ${px_alias_for(path)}`")
-			return -2
-		}
-		name = "_"
-	}
-	file := ld_package(l, dir, false)
-	if file == -3 {
-		ld_diag(l, from, pos, "E002", "the directory '${replace(dir, "\\", "/")}' has no files for a package", "a package is the .lych files of a directory without `main`; tests (*_test.lych) do not count")
-		return -2
-	}
-	l.named = name
 	return file
 }
 
@@ -494,9 +481,9 @@ fn ld_start(std_dir str, mode int) PxLoader {
 }
 
 fn ld_start_with(std_dir str, mode int, ide ?LdIde) PxLoader {
-	prog := PxProgram{funcs: make([]PxPFunc, 0), structs: make([]PxPStruct, 0), enums: make([]PxPEnum, 0), const_names: make([]str, 0), const_vals: make([]PxExpr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]PxType, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]PxParsed, 0), scopes: make([]PxScope, 0), exports: make([]map[str][]str, 0), homes: make(map[str][]PxHome), packages: make([]PxPackage, 0), package_of: make(map[int]int)}
+	prog := PxProgram{funcs: make([]PxPFunc, 0), structs: make([]PxPStruct, 0), enums: make([]PxPEnum, 0), const_names: make([]str, 0), const_vals: make([]PxExpr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]PxType, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]PxParsed, 0), scopes: make([]PxScope, 0), exports: make([]map[str][]str, 0), homes: make(map[str][]PxHome), packages: make([]PxPackage, 0), programs: make([]PxParsed, 0), package_of: make(map[int]int)}
 	prog.check_all = mode & LD_ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
-	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, target: tg_of(mode), diags: make([]PxDiag, 0), links: make([][]PxLink, 0), user_ids: make(map[str]int), pkg: PxPkg{}, ide: ide}
+	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, target: tg_of(mode), diags: make([]PxDiag, 0), links: make([][]PxLink, 0), user_ids: make(map[str]int), dirs: make(map[str]bool), pkg: PxPkg{}, ide: ide}
 	base := ld_base(l.target)
 	l.main_file = len(base)
 	for name in base {

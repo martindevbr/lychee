@@ -236,7 +236,7 @@ fn __chip_chunk(n int) int {
 fn __chip_rawfree(p int) {
 	b := (p - 8) & 4294967295
 	c := __ldb(p - 1)
-	if __memcheck != 0 { __fill(p, __class_size(c) - 8, 221) }
+	if __memcheck & 1 != 0 { __fill(p, __class_size(c) - 8, 221) }
 	size := __class_size(c) & 4294967295
 	__heap_loose = (__heap_loose + size) & 4294967295
 	__heap_put(b, c, size)

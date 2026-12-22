@@ -5,6 +5,7 @@ import "std/json"
 import "packages/shop/stock"
 import "packages/orders"
 import "packages/shop/my-box" as box
+import "packages/words"
 
 // Names of this file do not mix with those of a package.
 fn first(n int) int {
@@ -71,4 +72,11 @@ test "a package may define a name of the core library" {
 	assert stock.both(i) == "tea!"
 	assert join(["a", "b"], "-") == "a-b"
 	assert stock.note() == "kept beside the code"
+}
+
+test "a package does not take words of the language away" {
+	assert len(embed("packages/shop/stock/note.txt")) > 5
+	assert error_of(stock.take(stock.Item{}, 1)) == "only 0 left"
+	assert words.add(1, 2) == 3 && words.length(4) == 4 && words.error_of(5) == 5 && words.embed(6) == 6
+	assert words.sum_of_all() == 18
 }

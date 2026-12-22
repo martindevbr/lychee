@@ -50,6 +50,9 @@ FILES = {
     "fix.lych": 'import "fixlib.lych"\nstruct low { a int }\nenum Kind { dot, Big }\nfn half(n int) !int { return n / 2 }\n\nfn main() {\n\tcount := 4\n\tx := half(count)\n\ty := half(cout) + "é ${cuont} ${half(1)}"\n\tcount := 5\n\tz := len(count)?\n\tvar t string = "a"\n\tvar u Kinf = Big\n\tprintln("é", cuont, x, y); printn(count.lenght)\n}\n',
     "fixlib.lych": "fn helper(n int) int {\n\tvalue := n\n\treturn valu + nope(1)\n}\n",
     "fix2.lych": "pub fn main() {\n\tprintln(1)\n}\nstatic fn b() {}\n",
+    "asserts.lych": 'struct C { n int }\nfn next(c C) int {\n\tc.n += 1\n\tprintln("called", c.n)\n\treturn c.n\n}\nfn may(c C) !int { return next(c) }\ntest "plain" {\n\tc := C{}\n\tassert next(c) == 5\n}\ntest "fallible" {\n\tc := C{}\n\tassert may(c)? == 5\n}\ntest "and" {\n\tc := C{}\n\tassert next(c) == 1 && next(c) == 7\n}\n',
+    "layout.lych": 'fn f(a: int)->int{let b = a.min(2);return b}\nstruct P{a int,b str}   // p\n\n\n\nfn main(){}\n',
+    "tests.lych": '// Half of n.\nfn half(n int) !int {\n\tif n % 2 != 0 { fail "odd" }\n\treturn n / 2\n}\nfn unused() int {\n\treturn 1\n}\ntest "half" { assert half(4)? == 2 }\ntest "Other" { assert 1 == 1 }\ntest "dice" { assert random(1000000) == -1 }\n',
     # A package, a program beside its files, one with a name that two files define, and errors.
     "shop/stock/item.lych": "struct Item { name str, n int }\nenum Size { Big(int), Small }\nconst LIMIT = 3\nfn _low(i Item) bool { return i.n < LIMIT }\n",
     "shop/stock/take.lych": 'import "../../orders"\nfn take(i Item, n int) int {\n\tif _low(i) { return 0 }\n\treturn n + orders.extra()\n}\n',
@@ -65,6 +68,9 @@ FILES = {
     "packs3.lych": 'import "shop/stock"\nimport "orders" as stock\nfn main() {}\n',
     "packs4.lych": 'import "shop/stock"\nfn main() {\n\ti := stock.Item{name: "a", n: 1}\n\ttake(i, 1)\n\tprintln(stock._low(i), LIMIT, stock.tak(i), orders.extra(), extra(), _low(i))\n\tvar o orders.Order = 1\n\tj := Item{name: "b", n: 1}\n\tstock := 3\n\tprintln(stock.LIMIT, take(j, 1))\n}\n',
     "packs5.lych": 'import "twice"\nfn main() { twice.same() }\n',
+    "mixed/a.lych": "fn use() int { return helper() + mian }\nfn embed(n int) int { return n }\nstruct Shape { n int }\n",
+    "mixed/b.lych": "fn helper() int { return 1 }\nfn main() {}\n",
+    "packs6.lych": 'import "mixed"\nfn main() {\n\tprintln(mixed.use(), len(embed("m.lych")), mixed.embed(1))\n\tx := Shap{n: 1}\n\ty := shape(1)\n}\n',
     "fix3.lych": 'fn main() {\n\tif true { println(1) } elif false { println("${x") }\n}\nfn b() { x := "\\q" }\n',
 }
 STD = "core std/http std/http_client std/x509 std/tls13 std/fs std/fs.lych std/json std/math std/time std/encoding std/hash std/csv std/regex std/template std/url std/crypto std/db std/web std/ws std/heap std/deque std/linalg std/solve std/compress std/zip std/args std/tls std/nothing".split()
@@ -81,8 +87,10 @@ CASES = {
     "check": [["check", f] for f in ["main.lych", "syntax.lych", "bad8.lych", "none.lych", "full"]] + [["check", "main.lych", "syntax.lych", "lib.lych"], ["check"], ["check", "--target", "mac", "main.lych"], ["check", "--target=linux", "names.lych"]],
     "build": [["build", "main.lych"], ["build", "m.lych"], ["build", "--target", "linux", "main.lych"], ["build", "main.lych", "-o", "out.bin"], ["build", "main.lych", "-o", "no/dir/x"], ["build", "main.lych", "x", "y"], ["build", "syntax.lych"], ["build", "lib.lych"]],
     "run": [["run", "main.lych"], ["run", "main.lych", "a"], ["run", "sp ace.lych"] + ODD, ["run", "main.lych", "a", "b", "c"], ["run", "trap.lych"], ["run", "fails.lych"], ["run", "syntax.lych"]],
-    "packages": [["run", "packs.lych"], ["run", "shop/stock/tool.lych"], ["build", "shop/stock"], ["test", "shop/stock"], ["test", "shop/stock/take_test.lych"], ["test", "shop/stock/take.lych"], ["summary", "shop/stock"], ["summary", "shop"], ["summary", "packs.lych"], ["check", "shop/stock", "orders", "shop/stock/take.lych", "shop"], ["check", "--json", "packs4.lych"]] + [["check", "packs%d.lych" % k] for k in range(1, 6)],
-    "test": [["test", "main.lych"], ["test", "fails.lych"], ["test", "main.lych", "syntax.lych", "fails.lych"], ["test", "none.lych"]],
+    "test": [["test", "main.lych"], ["test", "fails.lych"], ["test", "main.lych", "syntax.lych", "fails.lych"], ["test", "none.lych"], ["test", "tests.lych", "--only", "HALF", "--coverage"], ["test", "--only", "nope", "tests.lych"], ["test", "tests.lych", "main.lych", "--only", "twice"], ["test", "tests.lych", "--seed", "5"], ["test", "asserts.lych"], ["test", "--only"], ["test", "--what", "main.lych"], ["test", "--json", "tests.lych", "--only", "x"]],
+    "fmt": [["fmt", "--check", "layout.lych", "main.lych"], ["fmt", "--check"], ["fmt", "layout.lych"], ["fmt", "syntax.lych"], ["fmt", "--json", "syntax.lych"], ["fmt", "none.lych"], ["fmt", "--fast"], ["fmt", "sub"]],
+    "doc": [["doc"], ["doc", "sort_by"], ["doc", "http_serve", "len"], ["doc", "tests.lych"], ["doc", "sub/more.lych", "Pair"], ["doc", "nothing_such"], ["doc", "none.lych"], ["doc", "syntax.lych"], ["doc", "std/time", "Date"]],
+    "packages": [["run", "packs.lych"], ["run", "shop/stock/tool.lych"], ["build", "shop/stock"], ["test", "shop/stock"], ["test", "shop/stock/take_test.lych"], ["test", "shop/stock/take.lych"], ["test", "shop/stock", "--coverage"], ["test", "shop/stock", "orders", "tests.lych", "--only", "ha", "--coverage"], ["test", "shop/stock", "--only", "none"], ["doc", "shop/stock"], ["doc", "orders", "extra"], ["doc", "shop"], ["fmt", "--check", "shop", "orders"], ["summary", "shop/stock"], ["summary", "shop"], ["summary", "packs.lych"], ["check", "shop/stock", "orders", "shop/stock/take.lych", "shop"], ["check", "--json", "packs4.lych"]] + [["check", "packs%d.lych" % k] for k in range(1, 6)],
 }
 
 

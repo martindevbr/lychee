@@ -158,10 +158,35 @@ fn __db_indexes(db Db, table str) []str {
 
 fn __db_put_row(db Db, table str, id int, row map[str]str) {
 	__db_set(db, __db_rkey(table, id), __db_enc_row(row))
-	for f in __db_indexes(db, table) { __db_set(db, __db_ikey(table, f, row[f] or "", id), "") }
+	for f in __db_indexes(db, table) { __db_pend(db, __db_ikey(table, f, row[f] or "", id)) }
+}
+
+// Entries of indexes come in any order, and each would change another page. They wait, and are
+// written in order, many to a page: when there are __DB_PENDING of them, before anything reads or
+// removes an entry, and at the commit.
+fn __db_pend(db Db, key str) {
+	append(db.pend, key)
+	if len(db.pend) >= __DB_PENDING { __db_flush(db) }
+}
+
+fn __db_flush(db Db) {
+	if len(db.pend) > 0 {
+		ks := db.pend
+		db.pend = make([]str, 0)
+		sort_strs(ks)
+		for k in ks {
+			__db_set(db, k, "")
+			__db_ease(db, db.room)
+		}
+	}
+	if len(db.seqs) > 0 {
+		for t, id in db.seqs { __db_set(db, "mseq\x00${t}", str(id)) }
+		db.seqs = make(map[str]int)
+	}
 }
 
 fn __db_drop_row(db Db, table str, id int, row map[str]str) {
+	__db_flush(db)
 	__db_unset(db, __db_rkey(table, id))
 	for f in __db_indexes(db, table) { __db_unset(db, __db_ikey(table, f, row[f] or "", id)) }
 }

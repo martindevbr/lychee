@@ -1,0 +1,161 @@
+// Part of std/db: giving free pages back, by moving the last pages of the file into them.
+//
+// The move is one transaction, so a crash leaves the file as it was or as it is after it. The
+// file is cut only when the log holds nothing any more: replaying an older record of the log
+// would need the pages that are gone.
+
+// Makes the file as small as its pages allow: the last ones move to the places of free ones,
+// and the end is cut off. It takes time in line with the size of the file and needs room on the
+// disk for the pages that move. Removing much and committing does it alone in small databases.
+fn db_compact(db Db) ! {
+	__db_check(db)
+	if db.depth > 0 { fail "db: db_compact inside a transaction" }
+	__db_begin(db)
+	__db_move_all(db) catch e {
+		db_rollback(db)
+		fail e
+	}
+	__db_end(db)?
+	__db_checkpoint(db)?
+	if __os_size(db.fd) > db.npages * 4096 { __os_truncate(db.fd, db.npages * 4096) }
+}
+
+// After the log has started again: more than half of the pages free, and so few in use that
+// moving them takes no longer than a commit or two.
+fn __db_tidy(db Db) {
+	if !db.open || db.depth > 0 || db.free == 0 || db.npages < 64 { return }
+	if db.nfree < 0 { __db_count_free(db) }
+	if db.nfree * 2 > db.npages && db.npages - db.nfree <= __DB_FRAMES { db_compact(db) catch e { } }
+}
+
+// The free pages of a file whose first page does not say how many there are.
+fn __db_count_free(db Db) {
+	n := 0
+	p := db.free
+	while p != 0 && n < db.npages {
+		p = __db_view(db, p).next
+		n += 1
+	}
+	db.nfree = n
+}
+
+fn __db_move_all(db Db) ! {
+	db.nodes = make([]?DbNode, 0)
+	db.loaded = 0
+	db.near = none
+	// 0: free or lost, 1: a leaf, 2: a leaf with values in overflow pages, 3: any other page.
+	live := make([]byte, db.npages)
+	__db_mark(db, db.root, live, 0)
+	size := 1
+	for x in live {
+		if x != 0 { size += 1 }
+	}
+	// The new number of each page that moves, 0 for the others.
+	to := make([]int, db.npages)
+	hole := 1
+	for p in size..db.npages {
+		if live[p] == 0 { continue }
+		while live[hole] != 0 { hole += 1 }
+		to[p] = hole
+		hole += 1
+	}
+	if !__db_shift(db, db.root, live, to) { fail "db: cannot write the log of ${db.path}" }
+	if to[db.root] != 0 { db.root = to[db.root] }
+	db.npages = size
+	db.free = 0
+	db.nfree = 0
+	for p in size..len(db.fslot) {
+		if db.fslot[p] != 0 {
+			db.fpage[db.fslot[p] - 1] = 0
+			db.fslot[p] = 0
+		}
+	}
+}
+
+// Marks page p, which something points to, as in use.
+fn __db_mark_one(db Db, p int, live []byte) {
+	if p <= 0 || p >= db.npages || live[p] != 0 { __db_die(db, "damaged tree: two ways to page ${p}") }
+	live[p] = 3
+}
+
+fn __db_mark(db Db, p int, live []byte, depth int) {
+	if depth > __DB_DEPTH { __db_die(db, "damaged tree") }
+	__db_mark_one(db, p, live)
+	a := __db_frame(db, p)
+	if __ldb(a) != 1 {
+		n := __db_decode(db, p, a)
+		if n.kind != 2 { __db_die(db, "damaged tree") }
+		for k in n.kids { __db_mark(db, k, live, depth + 1) }
+		return
+	}
+	chains := make([]int, 0)
+	count := __db_r16(a + 2)
+	__db_slots(db, a, 8, count)
+	for i in 0..count {
+		at := __db_cell(db, a, 8, i)
+		kl := __db_r16(a + at)
+		if __db_r32(a + at + 2) & 2147483648 == 0 { continue }
+		if at + 14 + kl > 4096 { __db_die(db, "damaged page ${p}") }
+		append(chains, __db_r32(a + at + 6 + kl))
+	}
+	live[p] = 1
+	if len(chains) > 0 { live[p] = 2 }
+	for c in chains {
+		q := c
+		while q != 0 {
+			__db_mark_one(db, q, live)
+			f := __db_frame(db, q)
+			if __ldb(f) != 3 { __db_die(db, "damaged overflow chain at page ${q}") }
+			q = __db_r32(f + 4)
+		}
+	}
+}
+
+// Writes page p and what hangs below it under their new numbers, where something changes.
+// False when the disk refuses.
+fn __db_shift(db Db, p int, live []byte, to []int) bool {
+	image := make([]byte, 4096)
+	b := __buf(__addr(image))
+	if live[p] == 1 {
+		__copy(b, __db_frame(db, p), 4096)
+		return to[p] == 0 || __db_spill_page(db, to[p], b)
+	}
+	n := __db_decode(db, p, __db_frame(db, p))
+	changed := to[p] != 0
+	if n.kind == 2 {
+		for i, k in n.kids {
+			// A leaf that stays, with nothing below it, need not be read.
+			if (live[k] != 1 || to[k] != 0) && !__db_shift(db, k, live, to) { return false }
+			if to[k] != 0 {
+				n.kids[i] = to[k]
+				changed = true
+			}
+		}
+	} else {
+		for i, o in n.ovf {
+			if o == 0 { continue }
+			q := o >> 32
+			if to[q] != 0 {
+				n.ovf[i] = (to[q] << 32) | (o & 4294967295)
+				changed = true
+			}
+			while q != 0 {
+				c := __db_decode(db, q, __db_frame(db, q))
+				next := c.next
+				if next != 0 && to[next] != 0 { c.next = to[next] }
+				if to[q] != 0 || c.next != next {
+					__db_encode(c, b)
+					at := q
+					if to[q] != 0 { at = to[q] }
+					if !__db_spill_page(db, at, b) { return false }
+				}
+				q = next
+			}
+		}
+	}
+	if !changed { return true }
+	__db_encode(n, b)
+	at := p
+	if to[p] != 0 { at = to[p] }
+	return __db_spill_page(db, at, b)
+}

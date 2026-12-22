@@ -351,6 +351,11 @@ fn __os_commit(p int, size int) bool {
 	return __syscall(10, p, size, 3, 0, 0, 0) == 0
 }
 
+// Asks for pages of 2 MB, which a kernel without them ignores.
+fn __os_huge(p int, size int) {
+	if size >= 2097152 { __syscall(28, p, size, 14, 0, 0, 0) }
+}
+
 fn __os_drop(p int, size int) bool {
 	return __syscall(28, p, size, 4, 0, 0, 0) == 0
 }

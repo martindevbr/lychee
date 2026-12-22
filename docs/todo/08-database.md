@@ -1,26 +1,16 @@
 # 8. Database
 
-## 8.1 Queries with joins, or a small SQL (P2, L)
+Joins, counts and sums by group, files that shrink and transactions larger than memory are done ([std/db](../modules/db.md)).
 
-**In short:** `std/db` finds rows by one field. It cannot combine tables.
+## 8.2 Several programs on one database (P3, M)
 
-**Underneath:** a plain SQL interface measured 14% more tokens than the function API, and its errors only show when the program runs. A join could be added to the function API: a `Query` that names a second table and the fields to match. It would be executed as an index nested-loop join.
+**In short:** only one program can open a database at a time.
 
-## 8.2 Several programs and compaction (P2, M)
+**Underneath:** a shared lock protocol, or a small server mode. Until then a program that shares its data serves it, with `http_serve` for instance.
 
-**In short:**
-- only one program can open a database at a time;
-- the file never gets smaller;
-- a large transaction keeps all its pages in memory.
+## 8.3 What is still slow or missing (P3, S)
 
-**Underneath:**
-- A shared lock protocol, or a small server mode, for several programs.
-- Vacuum: copy the live pages to a new file.
-- Merging of half-empty pages.
-- Spill of large transactions to the log before commit.
-
-## 8.3 Faster indexed inserts (P3, S)
-
-**In short:** inserting rows with indexes is 1.2 times slower than SQLite.
-
-**Underneath:** batch the index updates in a transaction and sort them, so pages are touched once.
+- Indexed inserts write their index entries in the order of the keys now; the comparison with SQLite has to be measured again on a quiet machine.
+- `db_delete` in a transaction past the limit reads a page for each key: 47 to 59 s for 3.6 million random keys, against 12 to 17 s under the limit.
+- A million random keys in one transaction look 5 to 20% slower than in 0.15.0; the reason is not known.
+- Outer joins, more than one join in a query, indexes over several fields.

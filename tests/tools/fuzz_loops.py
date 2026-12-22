@@ -75,7 +75,11 @@ class Case:
     def turn(self, x):
         """One line of a loop that calls nothing."""
         r, p = self.r, self.place(x)
-        k = r.randrange(28)
+        k = r.randrange(31)
+        if k > 27:
+            # A list of bool has one byte for each element.
+            q = f"{r.choice(['o', 'o', 's.o'])}[{r.choice([x, x, f'{x} + 1', f'{x} - 1', f'{r.choice(self.vars)} * w + {x}'])}]"
+            return r.choice([f"{q} = {p} > {r.choice(self.vars + ['3'])}", f"{q} = !{q}", f"if {q} {{ u += 1 }}", f"if {q} {{ t = wrapping_add(t, {x}) }} else {{ {q} = true }}", f"if len(o) < 60 {{ append(o, {x} > 2) }}", f"o = s.o"])
         if k < 7:
             return f"t = wrapping_add(wrapping_mul(t, 31), {p})"
         if k < 11 and not p.startswith("int("):
@@ -150,7 +154,7 @@ class Case:
         elif k == 11:
             self.line(f"if len({self.lst()}) < 40 {{ append({self.lst()}, {self.val()}) }}")
         elif k == 12:
-            self.line(r.choice(["b = a", "a = b", "s.xs = b", "m[1] = a", "a = make([]int, n)", "b = a[1..]", "s = Box{xs: a, k: 1, w: w, f: f}", "s.k += 1", "a = s.xs"]))
+            self.line(r.choice(["b = a", "a = b", "s.xs = b", "m[1] = a", "a = make([]int, n)", "b = a[1..]", "s = Box{xs: a, k: 1, w: w, f: f, o: o}", "s.k += 1", "a = s.xs"]))
         elif k == 13:
             self.line(r.choice(["shrink(a)", "touch(m)", "if len(b) > 1 { b = remove(b, 1) }"]) if self.size % 2 else "t = wrapping_add(t, len(a))")
         elif k < 16:
@@ -227,6 +231,7 @@ struct Box {
 	k int
 	w int
 	f []int
+	o []bool
 }
 fn shrink(a []int) { if len(a) > 2 { remove(a, 0) } }
 fn touch(m [][]int) { if len(m[0]) < 30 { append(m[0], len(m)) } }
@@ -234,6 +239,11 @@ fn ints(n int, k int) []int {
 	xs := make([]int, n)
 	for i in 0..n { xs[i] = (i * k + 3) % 11 }
 	return xs
+}
+fn bits(xs []bool) int {
+	t := 7
+	for x in xs { if x { t = wrapping_mul(t, 31) } else { t = wrapping_add(t, 5) } }
+	return t
 }
 fn sum(xs []int) int {
 	t := 0
@@ -249,8 +259,8 @@ def program(r, n):
         c = Case(r)
         for _ in range(r.randrange(2, 5)):
             c.stmt(0)
-        src.append(f"fn case{k}(n int) int {{\n\ta := ints(n, 5)\n\tb := ints(n + 2, 7)\n\tc := make([]byte, n + 1)\n\tw := n + 2\n\tf := ints(w * w + 3, 5)\n\ts := Box{{xs: ints(n + 1, 3), k: 0, w: w, f: f}}\n\tz := ints(w * n, 3)\n\tg := make([][]int, 0)\n\tfor i in 0..n + 1 {{ append(g, ints(n + 2, i)) }}\n\tbig := 3074457345618258602\n\tst := n % 3 + 1\n\tu := 0\n\tlow := 99\n\thigh := 0\n\tnear := 9223372036854775000\n\tm := [ints(n, 2), ints(n, 9)]\n\tt := 1\n"
-                   + "\n".join(c.out) + "\n\treturn wrapping_add(t, sum(a) ^ sum(b) ^ sum(s.xs) ^ sum(m[0]) ^ sum(m[1]) ^ len(c) ^ sum(f) ^ sum(z) ^ u ^ low ^ high ^ near ^ sum(g[0]) ^ sum(g[len(g) - 1]))\n}\n")
+        src.append(f"fn case{k}(n int) int {{\n\ta := ints(n, 5)\n\tb := ints(n + 2, 7)\n\tc := make([]byte, n + 1)\n\tw := n + 2\n\tf := ints(w * w + 3, 5)\n\ts := Box{{xs: ints(n + 1, 3), k: 0, w: w, f: f, o: make([]bool, w)}}\n\to := make([]bool, w * n + 1, n > 2)\n\tz := ints(w * n, 3)\n\tg := make([][]int, 0)\n\tfor i in 0..n + 1 {{ append(g, ints(n + 2, i)) }}\n\tbig := 3074457345618258602\n\tst := n % 3 + 1\n\tu := 0\n\tlow := 99\n\thigh := 0\n\tnear := 9223372036854775000\n\tm := [ints(n, 2), ints(n, 9)]\n\tt := 1\n"
+                   + "\n".join(c.out) + "\n\treturn wrapping_add(t, sum(a) ^ sum(b) ^ sum(s.xs) ^ sum(m[0]) ^ sum(m[1]) ^ len(c) ^ sum(f) ^ sum(z) ^ bits(o) ^ bits(s.o) ^ u ^ low ^ high ^ near ^ sum(g[0]) ^ sum(g[len(g) - 1]))\n}\n")
     src.append("fn main() {\n\tk := parse_int(args()[0]) or 0\n\tn := parse_int(args()[1]) or 0\n" +
                "".join(f"\tif k == {k} {{ println(case{k}(n)) }}\n" for k in range(n)) + "}\n")
     return "".join(src)

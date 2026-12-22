@@ -1,0 +1,195 @@
+// Part of std/db: queries with `join`, `group` or `sum`.
+
+// The groups found so far: the value of each, how many rows it has, and the sum of its whole
+// numbers and that of the others.
+struct DbGroups {
+	field str
+	sum str
+	at map[str]int
+	names []str
+	counts []int
+	ints []int
+	floats []float
+}
+
+fn __db_groups(q Query) DbGroups {
+	return DbGroups{field: q.group, sum: q.sum, at: make(map[str]int), names: make([]str, 0), counts: make([]int, 0), ints: make([]int, 0), floats: make([]float, 0)}
+}
+
+fn __db_group_add(g DbGroups, name str, v str) {
+	i := g.at[name] or -1
+	if i < 0 {
+		i = len(g.names)
+		g.at[name] = i
+		append(g.names, name)
+		append(g.counts, 0)
+		append(g.ints, 0)
+		append(g.floats, 0.0)
+	}
+	g.counts[i] += 1
+	if __db_is_int(v) { g.ints[i] += parse_int(v) or 0 } else if v != "" { g.floats[i] += parse_float(v) or 0.0 }
+}
+
+// Adds the encoded row of a scan, without decoding it.
+fn __db_group_row(db Db, g DbGroups, id int, vb int, vn int) {
+	__db_group_add(g, __db_raw_field(db, g.field, id, vb, vn), __db_raw_field(db, g.sum, id, vb, vn))
+}
+
+fn __db_raw_field(db Db, name str, id int, vb int, vn int) str {
+	if name == "" { return "" }
+	if name == "id" { return str(id) }
+	f := __db_field_at(db, vb, vn, name)
+	if f < 0 { return "" }
+	return __db_str(vb + (f >> 32), f & 4294967295)
+}
+
+// One row for each group. A sum over everything is one row even when there is nothing.
+fn __db_group_rows(g DbGroups) []map[str]str {
+	if g.field == "" && len(g.names) == 0 {
+		__db_group_add(g, "", "")
+		g.counts[0] = 0
+	}
+	out := make([]map[str]str, 0)
+	for i, name in g.names {
+		row := make(map[str]str)
+		if g.field != "" { row[g.field] = name }
+		row["count"] = str(g.counts[i])
+		if g.sum != "" {
+			row["sum"] = str(g.ints[i])
+			if g.floats[i] != 0.0 { row["sum"] = str(float(g.ints[i]) + g.floats[i]) }
+		}
+		append(out, row)
+	}
+	return out
+}
+
+fn __db_is_wide(q Query) bool {
+	return q.join != "" || q.group != "" || q.sum != ""
+}
+
+// Rows in the order of a field, or as they are when it is "", reversed with desc, then without
+// the first `offset` and at most `limit`. Rows with equal values keep their order.
+fn __db_ordered(rows []map[str]str, order str, desc bool, offset int, limit int) []map[str]str {
+	if order != "" || desc {
+		by := make(map[str]map[str]str)
+		for i, r in rows {
+			k := __db_be64(i)
+			if order != "" { k = "${__db_enc(r[order] or "", 1 << 40)}${k}" }
+			by[k] = r
+		}
+		ks := keys(by)
+		sort_strs(ks)
+		if desc { reverse(ks) }
+		rows = make([]map[str]str, 0)
+		for k in ks { append(rows, by[k]) }
+	}
+	from := min(max(offset, 0), len(rows))
+	to := len(rows)
+	if limit > 0 { to = min(to, from + limit) }
+	if from == 0 && to == len(rows) { return rows }
+	return rows[from..to]
+}
+
+fn __db_select_wide(db Db, q Query) []map[str]str {
+	order := q.order
+	if q.join == "" {
+		if order == "" { order = q.group }
+		g := __db_groups(q)
+		lead := __db_lead(db, Query{table: q.table, where: q.where, eq: q.eq, min: q.min, max: q.max, prefix: q.prefix, also: q.also})
+		__db_select_scan(db, lead, DbScan{q: lead, rows: make([]map[str]str, 0), leaf: make([]byte, 4096), groups: g}, 0)
+		return __db_ordered(__db_group_rows(g), order, q.desc, q.offset, q.limit)
+	}
+	j := __db_join(db, q)
+	if q.group == "" && q.sum == "" && !starts_with(order, j.mark) {
+		// The rows come in the order of the first table: read no more of them than it takes.
+		j.base.order = order
+		j.base.desc = q.desc
+		want := 0
+		if q.limit > 0 { want = q.limit + max(q.offset, 0) }
+		j.base.limit = want
+		out := make([]map[str]str, 0)
+		while true {
+			rows := db_select(db, j.base)
+			for r in rows { __db_join_row(db, j, r, out) }
+			if want == 0 || len(out) >= want || len(rows) < j.base.limit { break }
+			j.base.offset += j.base.limit
+			j.base.limit *= 4
+		}
+		return __db_ordered(out, "", false, q.offset, q.limit)
+	}
+	rows := make([]map[str]str, 0)
+	for r in db_select(db, j.base) { __db_join_row(db, j, r, rows) }
+	if q.group != "" || q.sum != "" {
+		if order == "" { order = q.group }
+		g := __db_groups(q)
+		for r in rows { __db_group_add(g, r[q.group] or "", r[q.sum] or "") }
+		rows = __db_group_rows(g)
+	}
+	return __db_ordered(rows, order, q.desc, q.offset, q.limit)
+}
+
+// A join under way: the query on the first table, the one on the second, how the names of the
+// fields of the second begin in the result, and rows of the second by the value they match.
+struct DbJoin {
+	base Query
+	other Query
+	mark str
+	on str
+	to str
+	found map[str][]map[str]str
+	all bool
+}
+
+fn __db_join(db Db, q Query) DbJoin {
+	if q.on == "" && q.to == "" { __trap("db: a query with join needs on, the field of ${q.table} that holds the id in ${q.join}, or to, the field of ${q.join} that holds the id in ${q.table}", "std/db") }
+	j := DbJoin{base: Query{table: q.table}, other: Query{table: q.join, desc: q.desc}, mark: "${q.join}_", on: q.on, to: q.to, found: make(map[str][]map[str]str)}
+	if j.on == "" { j.on = "id" }
+	if j.to == "" { j.to = "id" }
+	// Each condition goes to the table it is about.
+	var next ?Query = q
+	while next != none {
+		c := next or q
+		next = c.also
+		if c.where == "" { continue }
+		if starts_with(c.where, j.mark) {
+			j.other = __db_and(j.other, c, c.where[len(j.mark)..])
+		} else {
+			j.base = __db_and(j.base, c, c.where)
+		}
+	}
+	if j.to != "id" && !contains(__db_indexes(db, q.join), j.to) {
+		// No index on the field that has to match: one reading of the table serves all rows.
+		for r in db_select(db, j.other) {
+			v := r[j.to] or ""
+			if !has(j.found, v) { j.found[v] = make([]map[str]str, 0) }
+			append(j.found[v], r)
+		}
+		j.all = true
+	}
+	return j
+}
+
+// The query q with the condition of c, on the field `where`, as one more.
+fn __db_and(q Query, c Query, where str) Query {
+	out := Query{table: q.table, desc: q.desc, where: where, eq: c.eq, min: c.min, max: c.max, prefix: c.prefix}
+	if q.where != "" { out.also = q }
+	return out
+}
+
+// Appends row r of the first table to out, once with each row of the second that matches.
+fn __db_join_row(db Db, j DbJoin, r map[str]str, out []map[str]str) {
+	v := r[j.on] or ""
+	if v == "" { return }
+	if !has(j.found, v) {
+		if j.all { return }
+		// Rows seen before are kept, up to some thousands: many rows match the same few.
+		if len(j.found) >= 4096 { j.found = make(map[str][]map[str]str) }
+		j.found[v] = db_select(db, __db_and(j.other, Query{eq: v}, j.to))
+	}
+	for o in j.found[v] {
+		row := make(map[str]str)
+		for k, x in r { row[k] = x }
+		for k, x in o { row["${j.mark}${k}"] = x }
+		append(out, row)
+	}
+}

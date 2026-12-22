@@ -66,8 +66,8 @@ fn _in_place(b []byte) bool {
 // An empty list for host_more, for at most that many bytes. Give it back with host_end.
 fn host_bytes(most int) []byte {
 	b := make([]byte, 0)
-	at := __os_reserve(most + 8192)
-	if at != 0 && __os_commit(at, 4096) {
+	at := __os_reserve(most + 131072)
+	if at != 0 && __os_commit(at, 65536) {
 		__st(at, most)
 		__st(at + 8, 0)
 		__st(__addr(b) + 16, at + 16)
@@ -88,8 +88,8 @@ fn host_more(b []byte, n int) []byte {
 	}
 	at := __ld(p + 16) - 16
 	// With one byte more, as every buffer has.
-	from := (__ld(p) + 17 + 4095) & -4096
-	to := (n + 17 + 4095) & -4096
+	from := (__ld(p) + 17 + 65535) & -65536
+	to := (n + 17 + 65535) & -65536
 	if to > from && !__os_commit(at + from, to - from) { return b }
 	__st(p + 8, n)
 	__st(p, n)
@@ -100,10 +100,10 @@ fn host_more(b []byte, n int) []byte {
 fn host_clear(b []byte, at int, n int) {
 	if n <= 0 { return }
 	if at < 0 || at > len(b) - n { _mem_bad(at) }
-	if n >= 65536 && _in_place(b) {
+	if n >= 262144 && _in_place(b) {
 		start := __ld(__addr(b) + 16) + at
-		from := (start + 4095) & -4096
-		to := (start + n) & -4096
+		from := (start + 65535) & -65536
+		to := (start + n) & -65536
 		if __os_drop(from, to - from) {
 			__fill(start, from - start, 0)
 			__fill(to, start + n - to, 0)
@@ -121,7 +121,7 @@ fn host_end(b []byte) {
 	most := __ld(at)
 	__st(p, 0)
 	__st(p + 16, p + 24)
-	__os_unpages(at, most + 8192)
+	__os_unpages(at, most + 131072)
 }
 
 // What standard input has now, at most n bytes; none at its end.

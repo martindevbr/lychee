@@ -333,8 +333,10 @@ fn vm_syscall(vm Vm, w []int) int {
 		// mmap: anonymous memory only
 		if w[5] != -1 { return VE_NOSYS }
 		if c == 0 {
-			// Addresses without access, which mprotect makes usable.
-			p := vm_grow(vm, max(b, 0))
+			// Addresses without access, which mprotect makes usable. They come out of the
+			// memory there can be, so half of it stays for what is really used.
+			p := vm_map_again(vm, max(b, 0))
+			if p == 0 && vm.used + max(b, 0) <= VM_MAX_MEM / 2 { p = vm_grow(vm, max(b, 0)) }
 			if p == 0 { return VE_NOMEM }
 			return p
 		}

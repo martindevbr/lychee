@@ -1,0 +1,87 @@
+// Part of lyc: `test` and `check`, for one file or directory or for several.
+
+import "std/fs"
+import "cover_report.lych"
+import "load.lych"
+import "lyc.lych"
+import "lyc_chip.lych"
+import "paths.lych"
+import "test_options.lych"
+
+fn lyc_check(path str, job LycJob) bool {
+	if cx := lyc_front(path, job, lyc_clock()) { return true }
+	return false
+}
+
+fn lyc_test_file(o LycArgs, path str, job LycJob, cover str) int {
+	if o.chip { return lyc_chip(path, job, "", []) }
+	if lyc_interpreted(o) { return lyc_interpret(path, job, []) }
+	if bytes := lyc_compile(path, job) {
+		vars := make(map[str]str)
+		// Test servers listen on this machine only, so the system firewall never asks.
+		if env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
+		if cover != "" { vars["LYCHEE_COVER"] = cover }
+		return lyc_run_bytes(o, bytes, [], vars, "")
+	}
+	return 1
+}
+
+// The command for each file or directory of o.rest. Returns the exit code.
+fn lyc_each(o LycArgs) int {
+	var options ?ToOptions = none
+	if o.cmd == "test" {
+		options = to_parse(o.rest) catch e {
+			lyc_error(e)
+			return 1
+		}
+		if len(o.rest) == 0 {
+			lyc_error("missing file")
+			return 1
+		}
+	}
+	many := len(o.rest) > 1
+	cover := ""
+	if t := options {
+		// The programs note what ran in one file, for one report at the end.
+		if many && t.coverage { cover = px_temp_name("lychee-cover") }
+	}
+	failed := 0
+	// files without a test that --only names
+	missed := 0
+	for f in o.rest {
+		if many {
+			print("${replace(f, "\\", "/")}: ")
+			flush()
+		}
+		mode := LD_CHECK
+		if o.cmd == "test" { mode = LD_TEST }
+		job := lyc_job(o, mode)
+		job.many = many
+		job.tests = options
+		code := 1
+		if o.cmd == "test" {
+			code = lyc_test_file(o, f, job, cover)
+		} else if lyc_check(f, job) {
+			println("ok")
+			code = 0
+		}
+		if !many { return code }
+		if t := options {
+			if t.missed {
+				println("no such test")
+				t.missed = false
+				missed += 1
+				continue
+			}
+		}
+		if code != 0 { failed = 1 }
+	}
+	if cover != "" && file_exists(cover) {
+		files := make([]CrFile, 0)
+		cr_add(files, read_file(cover) or "")
+		print(cr_report(files))
+		delete_file(cover) catch e { }
+	}
+	if missed == len(o.rest) { return 1 }
+	return failed
+}

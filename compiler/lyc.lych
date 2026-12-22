@@ -1,12 +1,7 @@
 // The Lychee compiler written in Lychee. The standard library, the documents and the templates
 // are inside the executable; LYCHEE_STD names a directory to read the library from instead.
 //
-//   lychee build compiler/lyc.lych -o lyc.exe
-//   lychee build <file> [-o out]   compile to a native executable, or to WebAssembly
-//   lychee run <file> [args...]    compile and run
-//   lychee test <file...>          compile and run the test blocks
-//   lychee check <file...>         report errors without building
-// Forms between source and machine code, for tests/tools/compare_ir.py:
+// The commands are in lyc_usage. Forms between source and machine code, for tests/tools/compare_ir.py:
 //   lychee dump <file>        the typed tree of the file's own functions
 //   lychee ir <file>          the lowered form of every function the program reaches
 //   lychee opt <file>         the optimized form of every function that is kept
@@ -20,24 +15,30 @@
 import "std/fs"
 import "load.lych"
 import "pe.lych"
+import "doc.lych"
 import "elf.lych"
 import "lyc_chip.lych"
+import "lyc_test.lych"
 import "lyc_wasm.lych"
 import "fixes.lych"
+import "fmt.lych"
 import "interp.lych"
 import "lsp.lych"
 import "mcp.lych"
 import "new.lych"
 import "summary.lych"
+import "test_options.lych"
 import "upgrade.lych"
 
 fn lyc_usage() str {
 	return "lychee <command> [file.lych] [options]
   build <file> [-o out]       compile to a native executable
   run <file> [args...]        compile and run
-  test <file|dir...>          compile and run the test blocks; a directory is a package
-  check <file|dir...>         report errors without building
+  test <file|dir...>          compile and run the test blocks; --only TEXT, --coverage, --slow, --bench, --seed N
+  check <file|dir...>         report errors without building; a directory is a package
+  fmt [--check] [path...]     put files and directories in the canonical layout; --check only reports
   summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
+  doc <file|dir|module|name...>  the same with their comments; `doc sort_by` finds it in the library
   add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
                               --from <git url or directory> when it is not https://<path>.git
   get                         download the packages that lychee.lock pins (builds stay offline)
@@ -118,6 +119,8 @@ struct LycJob {
 	json bool
 	// one of several files: "errors" stands on its line before they are reported
 	many bool
+	// for `test`
+	tests ?ToOptions
 }
 
 // Loads and checks a program and gathers what the back end needs to know about it. Reports
@@ -128,11 +131,22 @@ fn lyc_front(path str, job LycJob, clock LycClock) ?LwCx {
 	lyc_step(clock, "load")
 	diags := r.diags
 	if len(diags) == 0 {
+		if o := job.tests {
+			to_entry(r.prog, o) catch e {
+				if job.many && o.missed { return none }
+				if job.many { println("errors") }
+				lyc_report([PxDiag{file: replace(path, "\\", "/"), line: 1, col: 1, code: "E002", msg: e, fix: ""}], job.json)
+				return none
+			}
+		}
 		out := px_check(r.prog)
 		lyc_step(clock, "check")
 		diags = out.diags
-		if mode & LD_PACKAGE == 0 && ld_needs_package(path, r.prog, diags) { return lyc_front(path, LycJob{mode: mode + LD_PACKAGE, json: job.json, many: job.many}, clock) }
+		if mode & LD_PACKAGE == 0 && ld_needs_package(path, r.prog, diags) { return lyc_front(path, LycJob{mode: mode + LD_PACKAGE, json: job.json, many: job.many, tests: job.tests}, clock) }
 		if len(diags) == 0 {
+			if o := job.tests {
+				if o.coverage { to_cover(r.prog, out.prog) }
+			}
 			// A check for Windows has nothing left to find.
 			if mode == LD_CHECK || mode == LD_CHECK + LD_PACKAGE { return LwCx{prog: out.prog, index: make(map[str]int), tids: make(map[str]int), statics: lw_statics()} }
 			cx := lw_new(out.prog)
@@ -200,11 +214,6 @@ fn lyc_chip(path str, job LycJob, out str, args []str) int {
 		return 0
 	}
 	return 1
-}
-
-fn lyc_check(path str, job LycJob) bool {
-	if cx := lyc_front(path, job, lyc_clock()) { return true }
-	return false
 }
 
 // Prints the typed tree of the file's own functions; false when it has errors.
@@ -284,8 +293,8 @@ fn lyc_path_hash(path str) int {
 
 // Writes the program to a temporary file, runs it and returns its exit code. A Linux program
 // on Windows runs inside WSL, in the distribution named by LYCHEE_WSL_DISTRO (default:
-// parrot). `stable` is the source file of `lychee run`, or "".
-fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) int {
+// parrot). `vars` are for its environment, and `stable` is the source file of `lychee run`, or "".
+fn lyc_run_exe(bytes []byte, args []str, linux bool, vars map[str]str, stable str) int {
 	// LYCHEE_EXE=file writes the program there instead of running it, for tools that compare.
 	keep := env("LYCHEE_EXE") or ""
 	if keep != "" {
@@ -321,9 +330,6 @@ fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) 
 	line := [exe]
 	if linux && here { line = ["wsl.exe", "-d", env("LYCHEE_WSL_DISTRO") or "parrot", "--exec", lyc_wsl_path(exe)] }
 	for a in args { append(line, a) }
-	vars := make(map[str]str)
-	// Test servers listen on this machine only, so the system firewall never asks.
-	if loopback && env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
 	code := 1
 	r := run(line, RunOptions{env: vars, shared: true}) catch e {
 		lyc_error(e)
@@ -472,19 +478,12 @@ fn lyc_shell_quote(s str) str {
 }
 
 // Runs what lyc_compile made, as lyc_run_exe does.
-fn lyc_run_bytes(o LycArgs, bytes []byte, args []str, loopback bool, stable str) int {
-	if !o.wasm { return lyc_run_exe(bytes, args, o.linux, loopback, stable) }
+fn lyc_run_bytes(o LycArgs, bytes []byte, args []str, vars map[str]str, stable str) int {
+	if !o.wasm { return lyc_run_exe(bytes, args, o.linux, vars, stable) }
 	return lyc_run_wasm(bytes, args) catch e {
 		lyc_error(e)
 		return 1
 	}
-}
-
-fn lyc_test_file(o LycArgs, path str, job LycJob) int {
-	if o.chip { return lyc_chip(path, job, "", []) }
-	if lyc_interpreted(o) { return lyc_interpret(path, job, []) }
-	if bytes := lyc_compile(path, job) { return lyc_run_bytes(o, bytes, [], true, "") }
-	return 1
 }
 
 fn lyc_summary(o LycArgs, path str) int {
@@ -514,6 +513,8 @@ fn lyc_main(o LycArgs) int {
 	}
 	if o.cmd == "mcp" { return mc_run() }
 	if o.cmd == "lsp" { return ls_run(lyc_std()) }
+	if o.cmd == "doc" { return do_command(o.rest) }
+	if o.cmd == "fmt" { return fm_command(o.rest, o.json) }
 	if o.cmd == "upgrade" { return up_command(o.rest) }
 	if o.cmd == "new" { return nw_command(o.rest) }
 	if o.cmd == "add" || o.cmd == "get" { return pk_command(o.cmd, o.rest) }
@@ -532,36 +533,12 @@ fn lyc_main(o LycArgs) int {
 	if o.cmd == "run" {
 		if o.chip { return lyc_chip(path, lyc_job(o, LD_BUILD), "", o.rest[1..]) }
 		if lyc_interpreted(o) { return lyc_interpret(path, lyc_job(o, LD_BUILD), o.rest[1..]) }
-		if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) { return lyc_run_bytes(o, bytes, o.rest[1..], false, path) }
+		if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) { return lyc_run_bytes(o, bytes, o.rest[1..], make(map[str]str), path) }
 		return 1
 	}
 	// A program that the interpreter runs has started itself again: these are its arguments.
 	if o.cmd == "test" && lyc_interpreted(o) && env("LYCHEE_SELF") != none { return lyc_interpret(path, lyc_job(o, LD_TEST), o.rest[1..]) }
-	if o.cmd == "test" || o.cmd == "check" {
-		// Several files are handled in one call.
-		many := len(o.rest) > 1
-		failed := 0
-		for f in o.rest {
-			if many {
-				print("${replace(f, "\\", "/")}: ")
-				flush()
-			}
-			mode := LD_CHECK
-			if o.cmd == "test" { mode = LD_TEST }
-			job := lyc_job(o, mode)
-			job.many = many
-			code := 1
-			if o.cmd == "test" {
-				code = lyc_test_file(o, f, job)
-			} else if lyc_check(f, job) {
-				println("ok")
-				code = 0
-			}
-			if !many { return code }
-			if code != 0 { failed = 1 }
-		}
-		return failed
-	}
+	if o.cmd == "test" || o.cmd == "check" { return lyc_each(o) }
 	ok := false
 	mode := LD_BUILD
 	if o.tests { mode = LD_TEST }

@@ -1,0 +1,211 @@
+// Part of std/crypto: making RSA signatures (PSS), in constant time.
+
+// The primes are handled as numbers of one word more than they need. The result of a Montgomery
+// product is then below the modulus from the start, but for a chance of 1 in 2^64, so the last
+// step of __mont_mul, the one that branches, always goes the same way.
+// Exponents are read four bits at a time, and every entry of the table for each. Preparing a key
+// (rsa_key) is not in constant time; it happens once, when the program loads it.
+
+// A private key ready to sign. The numbers are big-endian; p and q the primes, dp and dq the
+// exponents for them, qi the inverse of q modulo p.
+struct RsaKey {
+	n []byte
+	e []byte
+	p []byte
+	q []byte
+	dp []byte
+	dq []byte
+	qi []byte
+	// Words of a prime, one more than it has, and the tables of __mont for both.
+	k int
+	mp []int
+	mq []int
+}
+
+// Fills in and checks a key whose numbers are given: a signature must be right.
+fn rsa_key(key RsaKey) !RsaKey {
+	bits := len(key.n) * 8
+	if bits < 2048 || bits > 4096 || key.n[0] < 128 { fail "RSA keys must have 2048 to 4096 bits" }
+	half := (len(key.n) + 1) / 2
+	for x in [key.p, key.q] {
+		if len(x) != half || x[half - 1] & 1 == 0 || x[0] < 128 { fail "the primes of the key are not half as long as it" }
+	}
+	if len(key.e) == 0 || len(key.e) > 8 || len(key.dp) > half || len(key.dq) > half || len(key.qi) > half { fail "bad RSA key" }
+	key.k = (half + 7) / 8 + 1
+	key.mp = __rsa_table(key.p, key.k)
+	key.mq = __rsa_table(key.q, key.k)
+	rsa_pss_sign(key, "sha256", make([]byte, 32)) catch e { fail "the numbers of the RSA key do not fit together" }
+	return key
+}
+
+fn __rsa_table(p []byte, k int) []int {
+	m := make([]int, __m_words(k))
+	__mont(__wp(m), __bn(p, k))
+	return m
+}
+
+// A copy of a table with a scratch room of its own, since threads may share the key.
+fn __rsa_mont(t []int) []int {
+	m := t[..]
+	at := __wp(m)
+	__st(at + 24, at + (5 + 3 * __ld(at + 8)) * 8)
+	return m
+}
+
+// o = a + b mod n, for a and b below n, and o = a - b mod n.
+fn __rsa_add(o int, a int, b int, m int) {
+	k := __ld(m + 8)
+	c := 0
+	for i in 0..k {
+		x := __half(a, 2 * i) + __half(b, 2 * i) + c
+		y := __half(a, 2 * i + 1) + __half(b, 2 * i + 1) + (x >> 32)
+		__st(o + i * 8, (x & 0xFFFFFFFF) | (y << 32))
+		c = y >> 32
+	}
+	__mod_cut(o, c, m)
+}
+
+fn __rsa_sub(o int, a int, b int, m int) {
+	k := __ld(m + 8)
+	add := 0 - __w_sub(o, a, b, k)
+	c := 0
+	for i in 0..k {
+		x := __half(o, 2 * i) + (__half(m + 40, 2 * i) & add) + c
+		y := __half(o, 2 * i + 1) + (__half(m + 40, 2 * i + 1) & add) + (x >> 32)
+		__st(o + i * 8, (x & 0xFFFFFFFF) | (y << 32))
+		c = y >> 32
+	}
+}
+
+// x mod p in Montgomery form, for x of twice k - 1 words at most: the upper half times 2^(64(k-1))
+// plus the lower one.
+fn __rsa_enter(m int, x []int) []int {
+	k := __ld(m + 8)
+	low := make([]int, k)
+	high := make([]int, k)
+	for i in 0..k - 1 {
+		low[i] = x[i]
+		if k - 1 + i < len(x) { high[i] = x[k - 1 + i] }
+	}
+	shift := make([]int, k)
+	shift[k - 1] = 1
+	__mont_mul(__wp(shift), __wp(shift), __m_rr(m), m)
+	__mont_mul(__wp(shift), __wp(shift), __m_rr(m), m)
+	// high R^-1 (2^(64(k-1)) R^2) = high 2^(64(k-1)) R.
+	__mont_mul(__wp(high), __wp(high), __wp(shift), m)
+	__mont_mul(__wp(low), __wp(low), __m_rr(m), m)
+	__rsa_add(__wp(low), __wp(low), __wp(high), m)
+	return low
+}
+
+// x^d mod p, in and out in Montgomery form, for d of k words. All of its digits are used.
+fn __rsa_pow(m int, x []int, d []int) []int {
+	k := __ld(m + 8)
+	s := k * 8
+	tab := make([]int, 16 * k)
+	tp := __wp(tab)
+	__copy(tp, __m_one(m), s)
+	for i in 1..16 { __mont_mul(tp + i * s, tp + (i - 1) * s, __wp(x), m) }
+	acc := make([]int, k)
+	pick := make([]int, k)
+	ap := __wp(acc)
+	__copy(ap, tp, s)
+	dp := __wp(d)
+	w := 16 * (k - 1) - 1
+	while w >= 0 {
+		for j in 0..4 { __mont_mul(ap, ap, ap, m) }
+		digit := (__ld(dp + (w >> 4) * 8) >> ((w & 15) * 4)) & 15
+		for i in 0..k {
+			v := 0
+			// All ones when j is the digit.
+			for j in 0..16 { v = v | (__ld(tp + (j * k + i) * 8) & (((j ^ digit) - 1) >> 63)) }
+			pick[i] = v
+		}
+		__mont_mul(ap, ap, __wp(pick), m)
+		w -= 1
+	}
+	__fill(tp, 16 * s, 0)
+	return acc
+}
+
+fn __rsa_leave(m int, x []int) {
+	one := make([]int, len(x))
+	one[0] = 1
+	__mont_mul(__wp(x), __wp(x), __wp(one), m)
+}
+
+// out += a * b, over whole words, for out long enough.
+fn __rsa_muladd(out []int, a []int, b []int) {
+	op := __wp(out)
+	na := 2 * len(a)
+	nb := 2 * len(b)
+	// Halves of 32 bits, one in each word, until the end.
+	t := make([]int, 2 * len(out))
+	tp := __wp(t)
+	for i in 0..len(t) { __st(tp + i * 8, __half(op, i)) }
+	for i in 0..na {
+		x := __half(__wp(a), i)
+		c := 0
+		for j in 0..len(t) - i {
+			y := 0
+			if j < nb { y = __half(__wp(b), j) }
+			at := tp + (i + j) * 8
+			s := __wadd(__wadd(__ld(at), __wmul(x, y)), c)
+			__st(at, s & 0xFFFFFFFF)
+			c = (s >> 32) & 0xFFFFFFFF
+		}
+	}
+	for i in 0..len(out) { __st(op + i * 8, __ld(tp + i * 16) | (__ld(tp + i * 16 + 8) << 32)) }
+	__fill(tp, len(t) * 8, 0)
+}
+
+// msg^d mod n for a message of the length of n, by the Chinese remainder theorem.
+fn __rsa_private(key RsaKey, msg []byte) []byte {
+	k := key.k
+	x := __bn(msg, 2 * (k - 1))
+	pt := __rsa_mont(key.mp)
+	qt := __rsa_mont(key.mq)
+	mp := __wp(pt)
+	mq := __wp(qt)
+	dp := __bn(key.dp, k)
+	dq := __bn(key.dq, k)
+	m1 := __rsa_pow(mp, __rsa_enter(mp, x), dp)
+	m2 := __rsa_pow(mq, __rsa_enter(mq, x), dq)
+	__rsa_leave(mq, m2)
+	// h = (m1 - m2) / q mod p, then the result is m2 + h q.
+	h := __rsa_enter(mp, m2)
+	__rsa_sub(__wp(h), __wp(m1), __wp(h), mp)
+	qi := __bn(key.qi, k)
+	// h in the form times a plain number leaves the form.
+	__mont_mul(__wp(h), __wp(h), __wp(qi), mp)
+	out := make([]int, 2 * k)
+	__copy(__wp(out), __wp(m2), k * 8)
+	q := __bn(key.q, k)
+	__rsa_muladd(out, h[..k - 1], q[..k - 1])
+	sig := __bn_bytes(out, len(key.n))
+	for secret in [pt, qt, dp, dq, m1, m2, h, qi, q, out] { __fill(__wp(secret), len(secret) * 8, 0) }
+	return sig
+}
+
+// Signs a digest with RSA-PSS (RFC 8017): MGF1 with the same hash, and a salt as long as the
+// digest from the system's random numbers. hash is "sha256", "sha384" or "sha512".
+fn rsa_pss_sign(key RsaKey, hash str, digest []byte) ![]byte {
+	if key.k == 0 { fail "rsa_pss_sign: prepare the key with rsa_key" }
+	hl := len(digest)
+	if len(__hash_by(hash, [])) != hl { fail "rsa_pss_sign: the digest is not one of ${hash}" }
+	// The highest bit of n is set, so the encoded message has one bit less.
+	size := len(key.n)
+	salt := random_bytes(hl)
+	h := __hash_by(hash, __cr_cat(__cr_cat(make([]byte, 8), digest), salt))
+	db := make([]byte, size - hl - 1)
+	db[size - 2 * hl - 2] = 1
+	__copy(__cr_p(db) + size - 2 * hl - 1, __cr_p(salt), hl)
+	mask := __mgf1(hash, h, len(db))
+	for i in 0..len(db) { db[i] = byte(db[i] ^ mask[i]) }
+	db[0] = byte(db[0] & 127)
+	em := __cr_cat(__cr_cat(db, h), [0xbc])
+	sig := __rsa_private(key, em)
+	// A fault of the machine in one half would give the key away (Boneh, DeMillo and Lipton).
+	if !rsa_pss_verify(key.n, key.e, hash, digest, sig) { fail "the RSA signature came out wrong" }
+	return sig
+}
