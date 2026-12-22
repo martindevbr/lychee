@@ -374,7 +374,7 @@ fn __sel_add(set int, w int) int {
 		set = more
 	}
 	core := __ld(w)
-	__xadd(core + 16, 1)
+	__chan_hold(core)
 	__st(set + 8 + n * 8, core)
 	__st(set, n + 1)
 	return set
@@ -464,6 +464,11 @@ fn __sel_wake(core int) {
 		__os_unlock(b)
 		node = __ld(node)
 	}
+}
+
+// One more object or message refers to a core.
+fn __chan_hold(core int) {
+	__xadd(core + 16, 1)
 }
 
 // The last channel object of a core went away, in any thread.

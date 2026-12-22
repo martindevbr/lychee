@@ -1,5 +1,5 @@
 // Runs the playground of a built site in a browser without a window: every example with Run, a
-// check with errors, tests, an endless loop with Stop, and what it costs to load.
+// check with errors, tests, endless loops with Stop, also in a thread, and what it costs to load.
 //
 //   node tests/tools/play.mjs _site [--json file] [--compare file] [--slow] [--program file]
 //
@@ -171,7 +171,29 @@ async function main() {
           say("frames in a second of the endless loop");
           await page.js(`(() => { const t = document.querySelector('#editor textarea'); t.value = 'fn main() { println(6 * 7) }\\n'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
           results["after Stop"] = (await page.run("run")).text;
-          if (Date.now() - t > 60000) problems.push("the page took a minute after Stop");
+          // The same in a thread, which has a worker of its own.
+          await page.js(`(() => { const t = document.querySelector('#editor textarea'); t.value = 'fn spin(c chan int) {\\n\\tsend(c, 1)\\n\\tx := 0\\n\\twhile true { x = (x + 1) % 7 }\\n}\\nfn main() {\\n\\tc := make(chan int)\\n\\tspawn(spin, c)\\n\\tprintln(recv(c) or 0)\\n\\tsleep(1)\\n\\trecv(c) or 0\\n}\\n'; t.dispatchEvent(new Event('input', { bubbles: true })); })()`);
+          await page.js("document.getElementById('output').innerHTML = ''");
+          await page.press("run");
+          const said = await page.until("document.getElementById('output').innerText.startsWith('1')", 10000);
+          // Seconds of the processor that the pages took in one second: the thread takes all of it.
+          const used = async () => {
+            const sum = async () => (await tools.send("SystemInfo.getProcessInfo")).processInfo.filter((x) => x.type === "renderer").reduce((n, x) => n + x.cpuTime, 0);
+            const t = Date.now(), before = await sum();
+            await sleep(1000);
+            return (await sum() - before) / ((Date.now() - t) / 1000);
+          };
+          await sleep(3000);
+          const busy = await used();
+          await page.press("stop");
+          // A browser gives a worker two seconds to end by itself.
+          await sleep(3000);
+          const after = await used();
+          times["processor % of an endless thread"] = Math.round(busy * 100);
+          times["processor % after Stop"] = Math.round(after * 100);
+          say("processor % of an endless thread");
+          say("processor % after Stop");
+          results["endless thread"] = `${said ? "output shown" : "no output: " + await page.js("document.getElementById('output').innerText")}, ${after < busy / 3 ? "over" : "goes on"} after Stop`;
         }
       });
     }
@@ -193,13 +215,13 @@ async function main() {
   const { load: _load, times: _times, ...texts } = results;
   for (const [k, v] of Object.entries(texts)) if (/no end|fatal/.test(v)) problems.push(`${k}: ${v}`);
   if (texts["endless loop"] !== "output shown, running, stopped, Run is on") problems.push(`endless loop: ${texts["endless loop"]}`);
+  if (texts["endless thread"] !== "output shown, over after Stop") problems.push(`endless thread: ${texts["endless thread"]}`);
   if (!texts["after Stop"].startsWith("42")) problems.push(`after Stop: ${texts["after Stop"]}`);
-  // The interpreter is for threads alone. (A site from before has no such mark.)
-  for (const [k, v] of Object.entries(texts)) if (/ · interpreted/.test(v) && k !== "threads run") problems.push(`${k} went to the interpreter`);
+  // A site from before ran some programs in an interpreter, and said so.
   if (compareFile) {
     const other = JSON.parse(fs.readFileSync(compareFile, "utf8"));
     const plain = (s) => String(s).replace(" · interpreted", "");
-    for (const k of Object.keys(texts)) if (plain(texts[k]) !== plain(other[k])) problems.push(`${k} differs:\n--- this site\n${texts[k]}\n--- the other\n${other[k]}`);
+    for (const k of Object.keys(texts)) if (k in other && plain(texts[k]) !== plain(other[k])) problems.push(`${k} differs:\n--- this site\n${texts[k]}\n--- the other\n${other[k]}`);
   }
   // The browser may still write to its profile.
   for (let k = 0; k < 20; k++) { try { fs.rmSync(profile, { recursive: true, force: true }); break; } catch { await sleep(300); } }

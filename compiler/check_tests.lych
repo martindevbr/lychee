@@ -61,7 +61,8 @@ test "the standard library inside the compiler is the one of std/" {
 	assert len(names) >= 20
 	for n in names {
 		text := px_wasm_loader()
-		if n != "os_wasm.js" { text = px_std_source(n[..len(n) - 5]) }
+		if n == "os_wasm_threads.js" { text = px_wasm_threads() }
+		if !ends_with(n, ".js") { text = px_std_source(n[..len(n) - 5]) }
 		assert text == read_file("std/${n}")?
 	}
 	assert px_std_source("nothing") == ""

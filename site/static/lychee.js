@@ -395,8 +395,6 @@ export class Runner {
           on("err", data.text + "\n");
           this.busy = null;
           resolve({ code: -1, ms: 0 });
-        } else if (data.type === "interpreter") {
-          moduleOf(`${this.root}static/interpreter.wasm`).then((module) => w.postMessage({ type: "interpreter", module }), failed);
         }
       };
       // The module cannot be loaded.
