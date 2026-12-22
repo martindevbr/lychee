@@ -22,6 +22,9 @@ pub const FREED: u8 = 3;
 /// The size, count and type id in front of a block: single words only.
 pub const HEAD: u8 = 4;
 
+/// Set on a byte that holds a secret, next to its state (see `taint` in src/interp.rs).
+pub const SECRET: u8 = 0x80;
+
 /// Bytes of freed blocks kept unusable before the oldest one is used again.
 const QUARANTINE: usize = 64 << 20;
 
@@ -117,12 +120,25 @@ impl Shadow {
     #[inline]
     pub fn allows(&self, i: usize, n: usize, how: Use) -> bool {
         let Some(s) = self.map.get(i..i + n) else { return n == 0 };
-        s.iter().all(|b| match *b {
+        s.iter().all(|b| match *b & !SECRET {
             RW => true,
             RO => !how.writes(),
             HEAD => matches!(how, Use::Read | Use::Write),
             _ => false,
         })
+    }
+
+    /// Whether one of the n bytes from index i on holds a secret.
+    pub fn secret(&self, i: usize, n: usize) -> bool {
+        self.map.get(i..i.saturating_add(n)).map_or(false, |s| s.iter().any(|b| *b & SECRET != 0))
+    }
+
+    pub fn set_secret(&mut self, i: usize, n: usize, on: bool) {
+        if let Some(s) = self.map.get_mut(i..i.saturating_add(n)) {
+            for b in s {
+                *b = if on { *b | SECRET } else { *b & !SECRET };
+            }
+        }
     }
 
     /// Bytes a block of n takes: the header, the block, and at least 16 unusable bytes.

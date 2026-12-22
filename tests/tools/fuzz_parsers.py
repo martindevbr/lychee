@@ -5,7 +5,7 @@
 Runs tests/tools/fuzz_parsers.lych under LYCHEE_INTERP=check, on Linux only: that is where the
 checking mode has sockets and files. --cases is multiplied by a weight per target, since a case
 of a small parser takes far less time than one of the database. A target fails when a case stops
-with a runtime error, touches memory that is not its own, takes more than 5 seconds, or gives a
+with a runtime error, touches memory that is not its own, takes too long, or gives a
 result that cannot be right. The line to run one case again is printed.
 """
 

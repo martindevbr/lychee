@@ -689,7 +689,10 @@ fn main() ! {
 		t0 := time_ms()
 		failed := __try(run_case, c)
 		if failed == "" { failed = c.bad }
-		if failed == "" && time_ms() - t0 > 5000 { failed = "took ${time_ms() - t0} ms" }
+		// Signature checks take long in the interpreter; everything else is far below its limit.
+		limit := 5000
+		if target == "x509" || target == "signature" { limit = 30000 }
+		if failed == "" && time_ms() - t0 > limit { failed = "took ${time_ms() - t0} ms" }
 		if failed != "" {
 			wrong += 1
 			eprintln("case ${k}: ${failed}")

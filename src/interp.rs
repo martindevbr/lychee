@@ -20,6 +20,8 @@
 //! may touch (src/shadow.rs) and stops with exit code 3 at the first one outside a live
 //! block. On Linux the system calls then go to the real system (src/host.rs), so that programs
 //! with sockets, files and child processes can be checked too. docs/PLAYGROUND.md describes it.
+//! In that mode a program may also mark bytes as secret. What is computed from them is secret
+//! too, and the program stops when a secret decides a branch or an address (`taint`).
 
 use crate::ast::Program;
 use crate::ir::{self, BinOp, Callee, FCc, Inst, Mem, Sz, UnOp, Val, V};
@@ -132,6 +134,8 @@ struct Frame {
     at: u32,
     /// Nonzero for the frame that `__guard(rec, ...)` started: rec.
     guard: i64,
+    /// Which registers hold secrets; empty until a program marks some.
+    taint: Vec<bool>,
 }
 
 struct Thread {
@@ -228,6 +232,10 @@ struct Vm {
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     again: String,
     script: Option<String>,
+    /// Set once the program has marked a secret, with the arguments of the call being made
+    /// that are secret.
+    secrets: bool,
+    secret_args: Vec<bool>,
 }
 
 enum Stop {
@@ -737,7 +745,7 @@ pub fn run(prog: &Program, args: &[String], check: Option<String>) -> i32 {
         sh.mark(at, data.len() - at, shadow::RO);
         sh
     });
-    let mut vm = Vm { mem: data, threads: Vec::new(), cur: 0, next_tid: 2, vfs: Vfs::new(), start: std::time::Instant::now(), rng: seed, stdin_done: false, unmapped: Vec::new(), locks: HashMap::new(), shadow, limits: HashMap::new(), again, script: None };
+    let mut vm = Vm { mem: data, threads: Vec::new(), cur: 0, next_tid: 2, vfs: Vfs::new(), start: std::time::Instant::now(), rng: seed, stdin_done: false, unmapped: Vec::new(), locks: HashMap::new(), shadow, limits: HashMap::new(), again, script: None, secrets: false, secret_args: Vec::new() };
     let entry = cx.index["__entry"];
     let main = Thread::new(BASE, 0);
     vm.threads.push(main);
@@ -936,7 +944,7 @@ fn call(vm: &mut Vm, code: &Code, f: usize, args: &[i64], dst: Option<V>, err: O
     if th.frames.len() >= MAX_FRAMES && !th.overflow {
         th.overflow = true;
         // The function that did not fit is the first line of the trace, as in native programs.
-        th.frames.push(Frame { f: f as u32, block: 0, ip: 0, regs: vec![0; func.nv as usize], dst, err, at: 0, guard });
+        th.frames.push(Frame { f: f as u32, block: 0, ip: 0, regs: vec![0; func.nv as usize], dst, err, at: 0, guard, taint: vec![false; func.nv as usize] });
         return fault(vm, code, "stack overflow");
     }
     if th.frames.len() >= MAX_FRAMES + 10_000 {
@@ -948,7 +956,14 @@ fn call(vm: &mut Vm, code: &Code, f: usize, args: &[i64], dst: Option<V>, err: O
     for (p, a) in func.params.iter().zip(args) {
         regs[*p as usize] = *a;
     }
-    th.frames.push(Frame { f: f as u32, block: 0, ip: 0, regs, dst, err, at: 0, guard });
+    let mut taint = Vec::new();
+    if vm.secrets {
+        taint = vec![false; func.nv as usize];
+        for (p, a) in func.params.iter().zip(vm.secret_args.drain(..)) {
+            taint[*p as usize] = a;
+        }
+    }
+    th.frames.push(Frame { f: f as u32, block: 0, ip: 0, regs, dst, err, at: 0, guard, taint });
 }
 
 fn func_index(code: &Code, addr: i64) -> Option<usize> {
@@ -1034,6 +1049,141 @@ fn fb(x: f64) -> i64 {
     x.to_bits() as i64
 }
 
+/// System call numbers that no Linux has, for tests of the checking mode: the n bytes at p
+/// become secret, or public again.
+const MARK_SECRET: i64 = 9001;
+const MARK_PUBLIC: i64 = 9002;
+
+/// Answers of these are for everybody to see, although they are made from secrets.
+const PUBLIC_ANSWERS: &[&str] = &["__cr_same", "same_bytes", "same_text"];
+
+fn mark_secret(vm: &mut Vm, code: &Code, p: i64, n: i64, on: bool) {
+    let i = vm.may(p, n.max(0) as usize, Use::ReadMany);
+    check_bad(vm, code);
+    if let (Some(i), Some(sh)) = (i, &mut vm.shadow) {
+        sh.set_secret(i, n.max(0) as usize, on);
+    }
+    if !vm.secrets {
+        vm.secrets = true;
+        for fr in vm.threads.iter_mut().flat_map(|t| t.frames.iter_mut()) {
+            fr.taint = vec![false; fr.regs.len()];
+        }
+    }
+}
+
+/// Follows secrets through the next instruction of the running thread, before it runs. A secret
+/// that decides where the program goes, which address it touches, or how long a division
+/// takes ends the program.
+fn taint(vm: &mut Vm, code: &Code) {
+    vm.secret_args.clear();
+    let me = vm.cur;
+    let n = vm.threads[me].frames.len();
+    let fr = &vm.threads[me].frames[n - 1];
+    let inst = &code.funcs[fr.f as usize].as_ref().unwrap().blocks[fr.block as usize].insts[fr.ip as usize];
+    let t = |v: &Val| matches!(v, Val::V(x) if fr.taint[*x as usize]);
+    let mem = |m: &Mem| t(&m.base) || t(&m.idx);
+    let index = |a: i64| a.wrapping_sub(BASE) as usize;
+    let size = |sz: &Sz| match sz {
+        Sz::B1 => 1,
+        Sz::D4 => 4,
+        _ => 8,
+    };
+    let sh = vm.shadow.as_ref().unwrap();
+    // The register that is set and whether it becomes secret; the bytes likewise.
+    let mut reg: Option<(V, bool)> = None;
+    let mut bytes: Option<(usize, usize, bool)> = None;
+    let mut bad = "";
+    match inst {
+        Inst::Mov(d, a) | Inst::Un(_, d, a) => reg = Some((*d, t(a))),
+        Inst::Bin(op, d, a, b) => {
+            let s = t(a) || t(b);
+            if s && matches!(op, BinOp::Div | BinOp::Rem | BinOp::FDiv) {
+                bad = "the time of a division";
+            }
+            reg = Some((*d, s));
+        }
+        Inst::Load(d, m, sz) => {
+            if mem(m) {
+                bad = "the address of a read";
+            }
+            reg = Some((*d, sh.secret(index(addr(&fr.regs, m)), size(sz))));
+        }
+        Inst::Store(m, v, sz) => {
+            if mem(m) {
+                bad = "the address of a write";
+            }
+            bytes = Some((index(addr(&fr.regs, m)), size(sz), t(v)));
+        }
+        Inst::LoadG(d, g) => reg = Some((*d, sh.secret(index(vm.threads[me].gb + 8 * *g as i64), 8))),
+        Inst::StoreG(g, v) => bytes = Some((index(vm.threads[me].gb + 8 * *g as i64), 8, t(v))),
+        Inst::Static(d, _) | Inst::FnAddr(d, _) | Inst::Syscall(d, _) => reg = Some((*d, false)),
+        Inst::Retain(v, _) | Inst::Release(v, _) => {
+            if t(v) {
+                bad = "the address of an object";
+            }
+        }
+        Inst::Call { dst, err, f, args, .. } => {
+            if matches!(f, Callee::Value(v) if t(v)) {
+                bad = "which function is called";
+            }
+            let secret: Vec<bool> = args.iter().map(|a| t(a)).collect();
+            let (dst, err) = (*dst, *err);
+            vm.secret_args = secret;
+            let fr = &mut vm.threads[me].frames[n - 1];
+            for d in [dst, err].into_iter().flatten() {
+                fr.taint[d as usize] = false;
+            }
+        }
+        Inst::TrapIf(_, a, b, _, _) | Inst::Br(_, a, b, _, _) => {
+            if t(a) || t(b) {
+                bad = "a branch";
+            }
+        }
+        Inst::Copy(d, s, k) => {
+            if t(d) || t(s) || t(k) {
+                bad = "the address or the length of a copy";
+            }
+            let (d, s, k) = (index(val(&fr.regs, *d)), index(val(&fr.regs, *s)), val(&fr.regs, *k).max(0) as usize);
+            let from: Vec<bool> = (0..k).map(|i| sh.secret(s.wrapping_add(i), 1)).collect();
+            let sh = vm.shadow.as_mut().unwrap();
+            for (i, on) in from.into_iter().enumerate() {
+                sh.set_secret(d.wrapping_add(i), 1, on);
+            }
+        }
+        Inst::Fill(d, k, v) => {
+            if t(d) || t(k) {
+                bad = "the address or the length of a fill";
+            }
+            bytes = Some((index(val(&fr.regs, *d)), val(&fr.regs, *k).max(0) as usize, t(v)));
+        }
+        Inst::Jmp(_) => {}
+        Inst::Ret(v, e) => {
+            let public = PUBLIC_ANSWERS.contains(&code.prog.funcs[fr.f as usize].name.as_str());
+            let (v, e) = (v.as_ref().map_or(false, |v| t(v)) && !public, e.as_ref().map_or(false, |e| t(e)));
+            let (dst, err) = (fr.dst, fr.err);
+            if n > 1 {
+                let caller = &mut vm.threads[me].frames[n - 2];
+                for (d, on) in [(dst, v), (err, e)] {
+                    if let Some(d) = d {
+                        caller.taint[d as usize] = on;
+                    }
+                }
+            }
+        }
+    }
+    if !bad.is_empty() {
+        stop_bad(vm, code, &format!("a secret decides {}", bad), None);
+    }
+    if let Some((d, on)) = reg {
+        vm.threads[me].frames[n - 1].taint[d as usize] = on;
+    }
+    if let (Some((i, k, on)), Some(sh)) = (bytes, &mut vm.shadow) {
+        if i.checked_add(k).map_or(false, |e| e <= sh.map.len()) {
+            sh.set_secret(i, k, on);
+        }
+    }
+}
+
 /// Runs the current thread for one slice. Returns when the program ends.
 fn slice(vm: &mut Vm, code: &Code) -> Option<Stop> {
     let me = vm.cur;
@@ -1046,6 +1196,9 @@ fn slice(vm: &mut Vm, code: &Code) -> Option<Stop> {
         budget = budget.saturating_sub(1);
         if budget == 0 {
             return None;
+        }
+        if vm.secrets && !vm.threads[me].frames.is_empty() {
+            taint(vm, code);
         }
         let th = &mut vm.threads[me];
         let Some(fr) = th.frames.last_mut() else {
@@ -1246,6 +1399,10 @@ fn slice(vm: &mut Vm, code: &Code) -> Option<Stop> {
             Inst::Syscall(d, a) => {
                 let d = *d;
                 let w: [i64; 7] = [val(r, a[0]), val(r, a[1]), val(r, a[2]), val(r, a[3]), val(r, a[4]), val(r, a[5]), val(r, a[6])];
+                if vm.shadow.is_some() && (w[0] == MARK_SECRET || w[0] == MARK_PUBLIC) {
+                    mark_secret(vm, code, w[1], w[2], w[0] == MARK_SECRET);
+                    continue;
+                }
                 let done = if HOST && vm.shadow.is_some() { real_syscall(vm, code, w) } else { syscall(vm, code, w) };
                 check_bad(vm, code);
                 match done {
