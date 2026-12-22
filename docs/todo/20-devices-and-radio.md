@@ -50,9 +50,9 @@ Not the same thing, but looked at: [SPARK](https://blog.adacore.com/formal-proof
 
 **Left out:** the longest run time (WCET). It needs a model of the cache and the bus of each chip, and nobody asks for it here.
 
-## 20.3 Record a device, replay it without one (P2, S)
+## 20.3 Record a device, replay it without one (P3, S)
 
-**In short:** the traffic of a bus on real hardware is recorded once and becomes a test that runs anywhere. An agent without the board can then change a driver and see whether it still works. A recording is a text file, so it can be read and written by hand. It is one more layer under `std/bus`, and comes with it or right after.
+**In short:** done for I2C, SPI and pins with the tapes of [std/bus](../modules/bus.md). Radio is open.
 
 ## 20.4 Bluetooth Low Energy (P2, L)
 

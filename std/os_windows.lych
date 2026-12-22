@@ -315,6 +315,7 @@ extern "kernel32.dll" "SleepConditionVariableSRW" fn __cv_sleep(cv int, lock int
 extern "kernel32.dll" "WakeConditionVariable" fn __cv_wake(cv int)
 extern "kernel32.dll" "WakeAllConditionVariable" fn __cv_wake_all(cv int)
 extern "kernel32.dll" "GetActiveProcessorCount" fn __cpu_count(group int) i32
+extern "kernel32.dll" "GetProcessAffinityMask" fn __cpu_masks(process int, own int, all int) i32
 extern "kernel32.dll" "VirtualFree" fn __virtual_free(p int, size int, kind int) int
 
 // Starts a thread at __thread_entry with the record t. The stack is the size of the main
@@ -363,6 +364,15 @@ fn __os_wake_all(cv int) {
 }
 
 fn __os_cpus() int {
+	// Where somebody has held the program to some processors, those; the masks do not reach
+	// beyond 64, so without that the count of the system.
+	masks := [0, 0]
+	p := __buf(__addr(masks))
+	if __cpu_masks(-1, p, p + 8) != 0 && masks[0] != masks[1] {
+		n := 0
+		for i in 0..64 { n += (masks[0] >> i) & 1 }
+		return n
+	}
 	return __cpu_count(65535)
 }
 
@@ -392,4 +402,36 @@ fn __os_drop(p int, size int) bool {
 // A call of the Linux system by its number, for std/host; -38, "not supported", elsewhere.
 fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
 	return -38
+}
+
+// Runs f on each of the count jobs, the first at address jobs and each step bytes after the one
+// before, all at the same time, and waits for them. For std/linalg, whose f only computes, on
+// addresses: these threads have no heap and no globals of their own, which makes them quick to
+// start and leaves out what a program needs for spawn.
+fn __os_share(f fn(int), jobs int, step int, count int) {
+	// Of each thread: f, its job and its handle.
+	rs := make([]int, count * 3)
+	p := __buf(__addr(rs))
+	for i in 1..count {
+		r := p + i * 24
+		__st(r, __addr(f))
+		__st(r + 8, jobs + i * step)
+		__st(r + 16, __create_thread(0, 0, __share_entry, r, 0, 0))
+	}
+	f(jobs)
+	for i in 1..count {
+		h := rs[i * 3 + 2]
+		if h == 0 {
+			// The system had no thread for it.
+			f(jobs + i * step)
+			continue
+		}
+		__wait_handle(h, -1)
+		__close_handle(h)
+	}
+}
+
+fn __share_entry(r int) {
+	__call2(__ld(r), __ld(r + 8), 0)
+	__exit_thread(0)
 }

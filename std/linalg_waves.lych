@@ -1,0 +1,182 @@
+// Part of std/linalg: many rotations of the rows of a matrix, saved and then done together. The
+// methods for eigenvalues and singular values make them in waves that run along the matrix.
+//
+// The rows are kept in strips of 16 columns, one after the other, so that a strip with all its
+// rows fits the caches while the waves go over it.
+
+//
+// A rotation costs two multiplications and two sums per pair of numbers. With a factor kept for
+// each row one of the two multiplications goes: for the rows f x and g y,
+//	c f x - s g y = (c f) (x - (s g / c f) y)     s f x + c g y = (c g) (y + (s f / c g) x)
+// Each result is rounded once, however small c is. The factors are multiplied into the rows
+// before they get too small.
+
+struct __LaWaves {
+	rows int
+	cols int
+	data []float
+	factor []float // one for each row
+	ab []float // the numbers of each rotation: s g / c f, s f / c g
+	used int // how many there are
+	at int // the row where the current wave is
+	way int // 1 when it goes down, -1 when it goes up
+	// Of each wave the row where it starts, 1 or -1, where its numbers start in ab and how many
+	// rotations it has.
+	waves []int
+}
+
+// Waves that run together, and how many rows each goes on before the next takes its turn: these
+// rows of a strip fit the first cache.
+const __LA_TEAM = 40
+const __LA_REACH = 120
+
+// The rows of m, or nothing at all when they are not wanted.
+fn __la_waves(m Mat, wanted bool) __LaWaves {
+	z := __LaWaves{rows: m.rows, cols: 0}
+	if !wanted { return z }
+	z.cols = m.cols
+	strips := (m.cols + 15) / 16
+	z.data = make([]float, strips * m.rows * 16)
+	z.factor = make([]float, m.rows, 1)
+	z.ab = make([]float, 2 * min(65536, m.rows * m.rows + 16))
+	from := __la_p(m.data)
+	to := __la_p(z.data)
+	for s in 0..strips {
+		wide := min(16, m.cols - s * 16) * 8
+		for i in 0..m.rows { __copy(to + (s * m.rows + i) * 128, from + (i * m.cols + s * 16) * 8, wide) }
+	}
+	return z
+}
+
+// Starts a wave of rotations at a row, down (1) or up (-1).
+fn __la_wave(z __LaWaves, first int, step int) {
+	if z.cols == 0 { return }
+	z.at = first
+	z.way = step
+	append(z.waves, first)
+	append(z.waves, step)
+	append(z.waves, z.used)
+	append(z.waves, 0)
+}
+
+// The next rotation of the wave: x becomes c x - s y and y becomes s x + c y, for the row x
+// where the wave is and the next one y, where it goes on.
+fn __la_push(z __LaWaves, c float, s float) {
+	if z.cols == 0 { return }
+	if abs(c) < 1e-20 { c = 1e-20 }
+	next := z.at + z.way
+	f := z.factor[z.at]
+	g := z.factor[next]
+	if 2 * z.used == len(z.ab) || min(abs(f), abs(g)) < 1e-120 {
+		__la_flush(z)
+		__la_wave(z, z.at, z.way)
+		f = 1.0
+		g = 1.0
+	}
+	q := s / (c * f * g)
+	z.ab[2 * z.used] = q * g * g
+	z.ab[2 * z.used + 1] = q * f * f
+	z.factor[z.at] = f * c
+	z.factor[next] = g * c
+	z.used += 1
+	z.waves[len(z.waves) - 1] += 1
+	z.at = next
+}
+
+// Does the saved rotations, each strip on its own, on several threads when there is much to do.
+fn __la_flush(z __LaWaves) {
+	strips := (z.cols + 15) / 16
+	parts := 1
+	fast := __cpu() & 32
+	if fast != 0 && z.used * strips > 1000000 { parts = min(cpus(), z.used * strips / 300000) }
+	size := 10 + 3 * __LA_TEAM
+	jobs := make([]int, parts * size)
+	p := __buf(__addr(jobs))
+	for i in 0..parts {
+		at := i * size
+		jobs[at] = __la_p(z.data)
+		jobs[at + 1] = z.rows
+		jobs[at + 2] = strips * i / parts
+		jobs[at + 3] = strips * (i + 1) / parts
+		jobs[at + 4] = __buf(__addr(z.waves))
+		jobs[at + 5] = len(z.waves) / 4
+		jobs[at + 6] = __la_p(z.ab)
+		jobs[at + 7] = __la_p(z.factor)
+		jobs[at + 8] = p + (at + 10) * 8
+		jobs[at + 9] = fast
+	}
+	if parts > 1 { __os_share(__la_strips, p, size * 8, parts) } else { __la_strips(p) }
+	z.factor = make([]float, z.rows, 1)
+	z.used = 0
+	z.waves = make([]int, 0)
+}
+
+// Some of the strips. It may run on a thread without a heap and globals, as __la_mm_part does.
+//
+// One wave after the other would bring all rows of a strip into the first cache for each. So a
+// team of waves in the same direction goes on together, a stretch at a time; each stays one row
+// behind the one before, which has then finished with the rows that it needs.
+fn __la_strips(job int) {
+	rows := __ld(job + 8)
+	waves := __ld(job + 32)
+	n := __ld(job + 40)
+	ab := __ld(job + 48)
+	factor := __ld(job + 56)
+	// Of each wave of the team: the row where it is, how many rotations are left, the next one.
+	team := __ld(job + 64)
+	fast := __ld(job + 72) != 0
+	for s in __ld(job + 16)..__ld(job + 24) {
+		strip := __ld(job) + s * rows * 128
+		from := 0
+		while from < n {
+			step := __ld(waves + from * 32 + 8)
+			most := __ld(waves + from * 32)
+			k := 0
+			while from + k < n && k < __LA_TEAM && __ld(waves + (from + k) * 32 + 8) == step {
+				w := waves + (from + k) * 32
+				if step > 0 { most = min(most, __ld(w)) } else { most = max(most, __ld(w)) }
+				__st(team + k * 24, __ld(w))
+				__st(team + k * 24 + 8, __ld(w + 24))
+				__st(team + k * 24 + 16, ab + __ld(w + 16) * 16)
+				k += 1
+			}
+			from += k
+			busy := k
+			while busy > 0 {
+				most += step * __LA_REACH
+				busy = 0
+				for i in 0..k {
+					q := team + i * 24
+					left := __ld(q + 8)
+					if left == 0 { continue }
+					at := __ld(q)
+					go := min(left, (most - step * i - at) * step)
+					if go > 0 {
+						if fast { __rots_hw(strip + at * 128, step * 128, __ld(q + 16), go) } else { __la_rots(strip + at * 128, step * 128, __ld(q + 16), go) }
+						__st(q, at + step * go)
+						__st(q + 8, left - go)
+						__st(q + 16, __ld(q + 16) + go * 16)
+					}
+					if go < left { busy = 1 }
+				}
+			}
+		}
+		for i in 0..rows {
+			f := __la_g(factor + i * 8)
+			for j in 0..16 { __la_s(strip + (i * 16 + j) * 8, __la_g(strip + (i * 16 + j) * 8) * f) }
+		}
+	}
+}
+
+// The matrix whose column i is row order[i], times sign[order[i]].
+fn __la_columns(z __LaWaves, order []int, sign []float) Mat {
+	__la_flush(z)
+	out := zeros(z.cols, len(order))
+	n := len(order)
+	for s in 0..(z.cols + 15) / 16 {
+		for j in s * 16..min(s * 16 + 16, z.cols) {
+			for i, o in order { out.data[j * n + i] = z.data[(s * z.rows + o) * 16 + j % 16] * sign[o] }
+		}
+	}
+	return out
+}

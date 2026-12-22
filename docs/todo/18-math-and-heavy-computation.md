@@ -8,11 +8,11 @@
 
 **What is missing:** fused multiply-add, `floor`, `ceil` and `round` as one instruction, float registers that survive calls, constants kept in registers inside loops. Vectors are item 2.4.
 
-## 18.2 Larger matrices (P3, M)
+## 18.2 Larger matrices (P3, S)
 
-**In short:** the product is level with NumPy on one thread. The larger decompositions are 2 to 10 times slower.
+**In short:** products and solving are level with NumPy on one thread. Of 1,000 rows, eigenvalues take 1.4 times its time, SVD 1.4 and symmetric eigenvalues 2.0.
 
-**What is missing:** a faster SVD and blocked QR, eigenvalues of matrices that are not symmetric, sparse matrices with conjugate gradient.
+**What is missing:** those three, and sparse matrices, which are being written.
 
 ## 18.3 Stiff equations and linear programming (P3, M)
 
@@ -21,10 +21,6 @@
 ## 18.4 Automatic differentiation (P3, M)
 
 **In short:** exact derivatives of a function written in normal code. In doubt: it serves optimizers and machine learning, which people will not leave Python for.
-
-## 18.7 Statistics (P2, S)
-
-**In short:** what reports and dashboards need and models write by hand today: mean, median, percentiles, deviation, correlation, linear regression, histograms, and random numbers of a normal, Poisson and binomial distribution. Checked against Python's `statistics` and the reference data of NIST. A Fourier transform of floats goes into the same module if it stays small.
 
 ## 18.8 Parallel loops (P3, M)
 
