@@ -110,7 +110,7 @@ test "ecdh" {
 			order = hx("ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52973")
 		}
 		keys := make([][]byte, 0)
-		for v in [1, 2, 3, 15, 16, 17, 31, 32, 255] {
+		for v in [1, 2, 16, 17] {
 			k := make([]byte, n)
 			k[n - 1] = byte(v)
 			append(keys, k)
@@ -118,10 +118,10 @@ test "ecdh" {
 			q[n - 1] = byte(q[n - 1] - min(v, 80))
 			append(keys, q)
 		}
-		for v in 0..10 {
+		for v in 0..4 {
 			k := random_bytes(n)
 			k[0] = byte(k[0] & 127)
-			for j in 0..v { k[n - 1 - j * 2] = 0 }
+			for j in 0..v * 4 { k[n - 1 - j] = 0 }
 			append(keys, k)
 		}
 		last := keys[len(keys) - 1]

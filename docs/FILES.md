@@ -132,7 +132,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_password | 220 | Part of std/crypto: password hashing, PBKDF2 and scrypt |
 | crypto_rsa | 110 | Part of std/crypto: RSA signature checks |
 | crypto_sha512 | 110 | Part of std/crypto: SHA-512 and SHA-384 |
-| crypto_sign | 280 | Part of std/crypto: making ECDSA signatures and keys, in constant time |
+| crypto_sign | 410 | Part of std/crypto: ECDSA signatures and keys, and ECDH, in constant time |
 | crypto_x25519 | 150 | Part of std/crypto: X25519 |
 | csv | 110 | CSV text as rows of fields, following RFC 4180 |
 | db | 280 | Embedded database in one file, with a write-ahead log |
@@ -202,10 +202,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | template | 270 | A small text template engine for HTML |
 | template_html | 350 | Part of std/template: the place of a value in the HTML, and how it is escaped there |
 | time | 190 | Calendar dates in UTC, proleptic Gregorian calendar |
-| tls13 | 260 | TLS 1.3 (RFC 8446): the server side for std/http, the same on both systems, and the pieces of the key schedule that the client for Linux (std/tls) shares |
-| tls13_handshake | 530 | Part of std/tls13: the handshake of the server, and session tickets |
+| tls13 | 310 | TLS 1.3 (RFC 8446): the server side for std/http, the same on both systems, and the pieces of the key schedule that the client for Linux (std/tls) shares |
+| tls13_handshake | 550 | Part of std/tls13: the handshake of the server, and session tickets |
 | tls13_records | 390 | Part of std/tls13: the block of a connection, and records in and out |
-| tls_linux | 580 | TLS 1.3 client for std/http_client on Linux, written in Lychee (RFC 8446) |
+| tls_linux | 600 | TLS 1.3 client for std/http_client on Linux, written in Lychee (RFC 8446) |
 | tls_wasm | 10 | std/tls for WebAssembly, which has no sockets (compiler/target.lych). std/http_client needs these names to compile; a program that reaches them is refused ... |
 | tls_windows | 280 | TLS for std/http_client on Windows, through SChannel |
 | url | 240 | URLs, percent-encoding and query strings |

@@ -354,6 +354,18 @@ def curl():
     check("curl -L over the redirect", out == b"hello true", (rc, out, err))
 
 
+def schannel():
+    """The client of Windows Server 2022 and 2025, which has no X25519."""
+    if not NT:
+        return
+    import tls_schannel
+    groups, keys, result = tls_schannel.handshake(PORT)
+    if result.startswith("no credentials"):
+        print("SChannel here cannot leave X25519 out: %s" % result, flush=True)
+        return
+    check("SChannel without X25519", result == "done" and 0x17 in groups and 0x1D not in groups, (groups, keys, result))
+
+
 def openssl():
     exe = shutil.which("openssl")
     if not exe:
@@ -739,7 +751,7 @@ def main():
         SERVER, CLIENT = p, programs[1]
         try:
             check("the server starts", until(lambda: ask("GET", "/hello")[0] == 200, 10), ask("GET", "/hello"))
-            parts = [python_client, resumed, names, versions, bodies, websockets, redirect, curl, openssl, lychee_client, damaged, garbage, crowd, renewed]
+            parts = [python_client, resumed, names, versions, bodies, websockets, redirect, curl, openssl, schannel, lychee_client, damaged, garbage, crowd, renewed]
             if a.slow:
                 parts.append(slow)
             if CHECKING:
