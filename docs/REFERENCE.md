@@ -1033,9 +1033,42 @@ Clashes:
 
 Inside the compiler a name defined in several files is called `name@k` (k is the file number); messages and printed values show it as written.
 
-### Packages
+### Directories as packages
 
-A package is a git repository of Lychee files. `import "github.com/user/repo"` loads `lib.lych` at the root of the repository; `import "github.com/user/repo/sub/x"` loads `sub/x.lych`. An import is a package when its first part is a host name (it contains a dot and does not end in `.lych`). The same rules apply: `as`, private names and clashes work as with any file, and the package's own imports of other packages are found the same way.
+`import "shop/stock"` with a directory in place of a file makes the `.lych` files of that directory one package:
+
+```
+shop/stock/item.lych        struct Item { name str, left int }
+                            fn _low(i Item) bool { return i.left < 3 }
+
+shop/stock/take.lych        fn take(i Item, n int) int {       // Item and _low need no import
+                                i.left -= n
+                                if _low(i) { println("order more", i.name) }
+                                return i.left
+                            }
+
+main.lych                   import "shop/stock"
+
+                            fn main() {
+                                i := stock.Item{name: "tea", left: 4}
+                                println(stock.take(i, 1), i.take(1))
+                            }
+```
+
+- The name is the last part of the path; `import "shop/stock" as s` chooses another. A directory whose name is no name in Lychee, such as `my-box`, needs `as`. The path is relative to the importing file. When `shop/stock.lych` exists, the import is that file.
+- Files of a package see all of each other's names, private ones too: `_name` stays inside the package. A name is defined once in a package (E015).
+- An import counts for the file that writes it. A package gives away only the names of its own files, not those it imports.
+- `i.take(1)` finds `take` in the package that defines the type of `i`, and a match arm needs no prefix, as with `as`.
+- A variable with the name of the package hides it where it is visible.
+- A file that defines `main` is a program and no part of the package beside it. Files named `*_test.lych` or `*_tests.lych` are left out of an import.
+- `lychee test shop/stock` runs the test blocks of the package, those files included; `lychee check` and `lychee summary` take a directory too. A single file of a package can be given to `check` and `test`: when it lacks a name that a file beside it defines, it is read with its package.
+- Packages may import each other.
+
+A directory is a package only where something imports it, so a directory of separate programs stays that. A program of a few files is shorter with file imports; packages pay when names begin to need prefixes or import lists grow. [PACKAGES.md](PACKAGES.md) has the reasons.
+
+### Packages from git
+
+A package is a git repository of Lychee files. `import "github.com/user/repo"` loads `lib.lych` at the root of the repository; `import "github.com/user/repo/sub/x"` loads `sub/x.lych`, or the directory `sub/x` as a package named `x`; without a `lib.lych` the root is a package named `repo`. An import is a package when its first part is a host name (it contains a dot and does not end in `.lych`). The same rules apply: `as`, private names and clashes work as with any file, and the package's own imports of other packages are found the same way.
 
 ```
 lychee add github.com/user/repo@v1.2.0                downloads it and pins it

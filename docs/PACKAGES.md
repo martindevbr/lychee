@@ -1,6 +1,6 @@
 # Packages: a directory as a namespace
 
-The design of `import "shop/stock"`, before it is built. It answers two problems. A large program in Lychee has one namespace per group of files that import each other, so every name of the compiler carries a prefix (`ck_error`, `LS_FUNC`). And each file lists the files it uses, about 350 import lines in `compiler/`, although nearly all of them say "the files beside me".
+The design of `import "shop/stock"`; the rules for users are in [REFERENCE.md](REFERENCE.md#directories-as-packages). It answers two problems. A large program in Lychee has one namespace per group of files that import each other, so every name of the compiler carries a prefix (`ck_error`, `LS_FUNC`). And each file lists the files it uses, about 350 import lines in `compiler/`, although nearly all of them say "the files beside me".
 
 ## Rules
 
@@ -17,13 +17,14 @@ The rule says "importing", not "every directory". That is the change to the firs
 - **Main files.** A file that defines `main` is a program and never part of a package, also when it lies in the directory. The main file sees only what it imports.
 - **Tests.** Test blocks may stand in any file. Files named `*_test.lych` or `*_tests.lych` are left out when the directory is imported. `lychee test shop/stock` takes the directory with them; `check` and `summary` take a directory too.
 - **One file of a package, given alone** to `check`, `test` or the language server. It is read as a program of its own, as today. Only when it has no `main`, and a name it lacks is defined in a file beside it, is it read again with its package. The second reading happens only to a file that is in error today.
+- **A name of this file wins for `x.f()` too**, as it does today: in a file with its own `take`, `i.take(1)` calls that one, and `stock.take(i, 1)` the other.
 - **A local variable with the package's name** hides it, as it hides an import alias today: `stock := stock.load()` works, and `stock.take(x)` after it is an error that says the variable hides the package and offers `as`.
 - **Cycles** between packages are allowed, as between files: names are settled after everything is loaded, so forbidding them would only add an error that a model has to repair. `compiler/` forbids them to itself in a test.
 - **A directory whose name is no Lychee name** (`my-shop`, `2d`, `map`) needs `as`; the error writes the line.
 - **Packages from git** (`lychee.mod`): `import "github.com/user/repo/x"` is `x.lych` as today, or else the directory `x`. `import "github.com/user/repo"` stays `lib.lych`; without that file the root is a package. The hash already covers all files.
 - **`embed` paths** stay relative to the file that has them.
 - **Two packages with the same name** in one file: E015, use `as`. The same function name in two packages is no clash.
-- **Messages and traces** show names as written and give the file and line, as now. An unknown name that exists in an imported package gets `write stock.take`; in a directory nearby, the import line. The language server completes after `stock.`, and goes to definitions and renames through the whole package.
+- **Messages and traces** show names as written and give the file and line, as now. An unknown name that an imported package has gets `write stock.take`; one of another package of the program, the import line too. The language server completes after `stock.`, goes to definitions, and renames in all files that the open document reaches.
 - **The playground** has one file and no directories, so no packages of its own.
 
 ## Rejected
@@ -38,7 +39,7 @@ Also not taken: paths from the project's root (they need a root, and single prog
 
 - **At run time: none.** Names are settled by the checker; no instruction depends on them.
 - **Tokens of a program** (o200k_base). `examples/board` has 8,824 as four files. Turned into packages of one file each, with every use qualified, it has at most 8,906: 0.9% more. So a program of a few files should not use packages, and SPEC.md will say so. They pay where prefixes or long import lists exist.
-- **SPEC.md**: 5,472 tokens now; the addition may cost 60 at most.
+- **SPEC.md**: 5,472 tokens before, 5,526 with it.
 - **Compile time**: one directory listing per package. Files of a package that nobody uses are still parsed and checked, as an imported file is.
 
 ## The compiler's own files

@@ -333,6 +333,34 @@ fn lits() int {
     diags, _ = c.wait_diags(au)
     check(diags == [], "a file with aliases has no diagnostics: %s" % [d["message"] for d in diags])
 
+    # Directories as packages.
+    pk_path = os.path.join(ROOT, "tests", "packages.lych")
+    ptext = open(pk_path, encoding="utf-8").read().replace("\r\n", "\n")
+    pu = uri(pk_path)
+    pdoc = {"uri": pu}
+    c.notify("textDocument/didOpen", {"textDocument": {"uri": pu, "languageId": "lychee", "version": 1, "text": ptext}})
+    diags, _ = c.wait_diags(pu)
+    check(diags == [], "a file with packages has no diagnostics: %s" % [d["message"] for d in diags])
+
+    def pask(what, needle, offset=0, **more):
+        return c.request("textDocument/" + what, {"textDocument": pdoc, "position": at(ptext, needle, offset), **more})
+
+    d = pask("definition", "stock.take", 7)
+    check(d and d["uri"].endswith("/shop/stock/take.lych"), "definition in a package: %r" % d)
+    d = pask("definition", "stock.take")
+    check(d and d["uri"].endswith("/shop/stock/item.lych"), "definition of a package opens its first file: %r" % d)
+    d = pask("definition", "packages/orders")
+    check(d and d["uri"].endswith("/orders/order.lych"), "definition of an import of a package: %r" % d)
+    h = pask("hover", "stock.take")["contents"]["value"]
+    check("fn take(i Item, n int) !int" in h and "struct Item" in h and "fn _low" not in h, "hover on a package lists its public names")
+    r = pask("rename", "stock.is_low", 7, newName="few")
+    files = sorted(u.rsplit("/", 1)[1] for u in r.get("changes", {}))
+    check(files == ["packages.lych", "take.lych"], "rename of a name of a package: %s" % files)
+    ptext = ptext.replace("\ti := stock.Item", "\tstock.\n\ti := stock.Item", 1)
+    c.notify("textDocument/didChange", {"textDocument": {"uri": pu, "version": 2}, "contentChanges": [{"text": ptext}]})
+    comp = labels(pask("completion", "\tstock.\n", 7))
+    check({"take", "Item", "LIMIT", "Big", "describe"} <= set(comp) and "_low" not in comp and "println" not in comp, "completion of the names of a package")
+
     def ahover(needle, offset=0, nth=0):
         r = c.request("textDocument/hover", {"textDocument": adoc, "position": at(atext, needle, offset, nth)})
         return r["contents"]["value"] if r else ""

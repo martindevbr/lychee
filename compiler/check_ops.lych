@@ -92,6 +92,12 @@ fn ck_field(c PxCk, obj PxU, name str, pos int, fok bool, discard bool, expect i
 		return te_at(TeField(o, name, 0), TY_ERR, pos)
 	}
 	fix := "only structs have fields"
+	match obj.k {
+		UIdent(n) {
+			if ck_alias_file(c, n) >= 0 { fix = "the variable ${n} hides the import of that name here; rename the variable" }
+		}
+		else { }
+	}
 	if name == "len" || name == "length" || name == "size" { fix = "use `len(x)`" }
 	ck_error(c, pos, "E022", "${ck_show(c, t)} has no fields", fix)
 	return te_at(TeField(o, name, 0), TY_ERR, pos)

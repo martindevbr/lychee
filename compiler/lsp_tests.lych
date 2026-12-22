@@ -8,7 +8,7 @@
 import "lsp.lych"
 
 fn _checked(src str) LsCheck {
-	return ls_check("t.lych", src, make(map[str]str), make(map[str]LdParse), "")
+	return ls_check("t.lych", src, make(map[str]str), make(map[str]LdParse), "", false)
 }
 
 // The diagnostics as `line:col code`.
@@ -79,7 +79,7 @@ test "names in generic functions and function literals" {
 test "a second check uses the parses of the first" {
 	parses := make(map[str]LdParse)
 	for k in 0..3 {
-		a := ls_check("t.lych", "import \"std/json\"\nfn main() {\n\tprintln(json_encode([${k}]), map([1], x => x + n${k}))\n}\n", make(map[str]str), parses, "")
+		a := ls_check("t.lych", "import \"std/json\"\nfn main() {\n\tprintln(json_encode([${k}]), map([1], x => x + n${k}))\n}\n", make(map[str]str), parses, "", false)
 		assert len(a.diags) == 1
 		assert a.diags[0].d.msg == "unknown name 'n${k}'"
 	}
@@ -92,4 +92,32 @@ test "a check for a normal build records nothing" {
 	c := ck_new(r.prog)
 	ck_program(c, r.prog)
 	assert len(c.rec.notes) == 0 && len(c.rec.decls) == 0
+}
+
+fn _refs(a LsCheck, line int, col int) str {
+	f := ls_resolve(a, LD_MAIN_FILE, line, col) or LsFound{sym: LsSym{}, spot: LsSpot{}}
+	return join(map(ls_references(a, f.sym), s => "${px_base(a.prog.files[s.file])}:${px_pos_line(s.pos)}"), " ")
+}
+
+test "names of a package" {
+	src := "import \"tests/packages/shop/stock\"\nfn main() {\n\ti := stock.Item{name: \"a\", left: 3}\n\tprintln(stock.take(i, 1) or 0, stock.LIMIT)\n\tstock.\n}\n"
+	a := _checked(src)
+	assert contains(_hover(a, 4, 18), "fn take(i Item, n int) !int")
+	assert contains(_hover(a, 4, 12), "const LIMIT = 10") && !contains(_hover(a, 4, 12), "fn _low")
+	assert contains(_hover(a, 1, 14), "struct Item")
+	assert _refs(a, 4, 18) == "t.lych:4 take.lych:6 order.lych:20"
+	assert _refs(a, 3, 14) == "t.lych:3 item.lych:3 item.lych:20 take.lych:6 take.lych:12 take.lych:28 take.lych:32 take.lych:41 order.lych:11"
+}
+
+test "a file of a package is read with the files beside it" {
+	path := "tests/packages/shop/stock/item.lych"
+	src := read_file(path)?
+	none_open := make(map[str]str)
+	assert !ls_check(path, src, none_open, make(map[str]LdParse), "", false).package
+	a := ls_check(path, "${src}\nfn gone(i Item) bool {\n\treturn is_low(i) && i.take(0)? == 0\n}\n", none_open, make(map[str]LdParse), "", false)
+	assert a.package && _errors(a) == "25:31 E021"
+	assert contains(_hover(a, 25, 10), "fn is_low(i Item) bool")
+	// A program in the same directory is on its own.
+	tool := "tests/packages/shop/stock/tool.lych"
+	assert !ls_check(tool, "fn main() {\n\tprintln(LIMIT)\n}\n", none_open, make(map[str]LdParse), "", false).package
 }

@@ -609,3 +609,4 @@ From here:
 - [The specification](../SPEC.md) has the whole language on a few pages. You have seen about half of it.
 - [Standard modules](MODULES.md) has the details of `std/web`, `std/db`, `std/ws` and the others.
 - [examples/board](../examples/board) is a larger application in the same style: boards with members, comments, files, a history, search and people who see each other, in four files.
+- [examples/shop](../examples/shop) shows how a larger program is divided: `import "stock"` with a directory gives its names as `stock.take(...)`, and the files in it share theirs ([Directories as packages](REFERENCE.md#directories-as-packages)).

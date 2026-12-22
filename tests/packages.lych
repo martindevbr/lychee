@@ -1,0 +1,74 @@
+// Directories as packages: `import "dir/name"` gives `name.x`, and the files of a package see
+// each other's names.
+
+import "std/json"
+import "packages/shop/stock"
+import "packages/orders"
+import "packages/shop/my-box" as box
+
+// Names of this file do not mix with those of a package.
+fn first(n int) int {
+	return n + 1
+}
+
+test "functions, types and constants of a package" {
+	i := stock.Item{name: "tea", left: 8}
+	assert stock.take(i, 2)? == 6
+	assert i.take(1)? == 5
+	assert first(1) == 2
+	assert stock.LIMIT == 10
+	assert !stock.is_low(i)
+	assert box.open() == 1
+	why := ""
+	i.take(9) catch e {
+		why = e
+		0
+	}
+	assert why == "only 5 left"
+}
+
+test "generic names of a package" {
+	assert stock.first([4, 5]) == 4
+	assert stock.first[str](["a"]) == "a"
+	p := stock.Pair[int, str]{a: 1, b: "x"}
+	assert p.a == 1 && p.b == "x"
+	assert json_decode[stock.Item]("{\"name\":\"a\",\"left\":2}")? == stock.Item{name: "a", left: 2}
+	xs := [stock.Item{name: "b", left: 1}]
+	assert map(xs, i => i.name) == ["b"]
+}
+
+test "enums of two packages with the same variants" {
+	assert stock.describe(stock.Big(2)) == "big 2, limit 10"
+	assert stock.describe(stock.Small) == "small"
+	var s orders.Size = orders.Big
+	n := 0
+	match s {
+		Big { n = 1 }
+		Tiny { n = 2 }
+	}
+	assert n == 1
+	match stock.Big(3) {
+		stock.Big(k) { n = k }
+		else { }
+	}
+	assert n == 3
+}
+
+test "packages that import each other" {
+	o := orders.Order{item: stock.Item{name: "tea", left: 3}, n: 2}
+	assert orders.take(o) == 1 && o.take() == -1
+}
+
+test "functions as values, and a variable with the name of a package" {
+	f := stock.take
+	assert f(stock.Item{name: "a", left: 3}, 1)? == 2
+	stock := stock.LIMIT
+	assert stock == 10
+}
+
+test "a package may define a name of the core library" {
+	i := stock.Item{name: "tea", left: 1}
+	assert stock.both(i) == "tea!"
+	assert join(["a", "b"], "-") == "a-b"
+	assert stock.note() == "kept beside the code"
+}

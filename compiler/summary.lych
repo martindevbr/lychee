@@ -1,4 +1,4 @@
-// `summary <file|module>`: the public signatures of a file, a package, a standard module or
+// `summary <file|dir|module>`: the public signatures of a file, a package, a standard module or
 // the core library.
 
 import "std/fs"
@@ -10,6 +10,8 @@ struct SmState {
 	seen []str
 	project ?PkProject
 	verified []str
+	// only the names of the file itself
+	alone bool
 	// errors, when a file cannot be read or parsed
 	diags []PxDiag
 }
@@ -25,9 +27,30 @@ fn sm_summary(s SmState, path str) str {
 	if pk_is_package(path) && !file_exists(path) && !is_dir(path) {
 		r := pk_resolve(s.project, pk_cache_dir(), path, s.verified)
 		if r.file == "" { return sm_fail(s, path, r.msg, r.fix) }
-		return sm_file(s, r.file)
+		return _file_or_dir(s, r.file)
 	}
-	return sm_file(s, path)
+	return _file_or_dir(s, path)
+}
+
+// The summary of a file, or of a package: that of its files one after another, without what
+// they import, since a package gives away only its own names.
+fn _file_or_dir(s SmState, path str) str {
+	if !is_dir(path) { return sm_file(s, path) }
+	out := make([]byte, 0)
+	for n in ld_dir_names(path) {
+		if ld_test_name(n) { continue }
+		file := px_join(path, n)
+		p := px_parse_outline(ld_read(file) or "", n)
+		if ld_has_main(p) { continue }
+		st := SmState{seen: [""], alone: true}
+		push(out, sm_file(st, file))
+		if len(st.diags) > 0 {
+			s.diags = st.diags
+			return ""
+		}
+	}
+	if len(out) == 0 { return sm_fail(s, path, "the directory '${path}' has no files for a package", "") }
+	return str(out)
 }
 
 fn sm_fail(s SmState, path str, msg str, fix str) str {
@@ -108,7 +131,10 @@ fn sm_member(m PxMember) str {
 // The file of an import in the file at `path`, or "" for one that cannot be found.
 fn sm_import(s SmState, path str, import_path str) str {
 	if pk_is_package(import_path) { return pk_resolve(s.project, pk_cache_dir(), import_path, s.verified).file }
-	return px_source_path(px_join(px_dir(path), import_path))
+	full := px_join(px_dir(path), import_path)
+	file := px_source_path(full)
+	if !file_exists(file) && is_dir(full) { return "" }
+	return file
 }
 
 fn sm_file(s SmState, path str) str {
@@ -136,9 +162,9 @@ fn sm_file(s SmState, path str) str {
 				if standard && starts_with(q, "${key}_") { continue }
 				if standard || starts_with(q, "std/") {
 					push(out, "import \"${q}\"\n")
-				} else if alias == "" {
+				} else if alias == "" && !s.alone {
 					file := sm_import(s, path, q)
-					if file != "" && !contains(s.seen, full_path(file) or file) {
+					if file != "" && !is_dir(file) && !contains(s.seen, full_path(file) or file) {
 						push(passed, sm_file(s, file))
 						if len(s.diags) > 0 { return "" }
 					}
