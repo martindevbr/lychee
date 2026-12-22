@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **std/db:** rows go straight into structs, with a seventh of the work and less than half the memory; queries for a few rows through an index and ordered lists take a third or less; single commits take about half the time on Linux. File formats are unchanged, and every commit still waits for the disk.
 - `lychee check` and the language server read only what a program reaches: checking a small program takes a third of the work, and 151 files in one command 1.7 s in place of 12.5. On Windows, `run` and `test` of an unchanged program start several times faster.
 - **Texts and memory:** the `words` benchmark takes about the time of C, building and freeing trees and writing reports less. Repaired: freeing a chain of a million structs no longer overflows the stack.
 - A web server is about half its former size: a field that no code ever sets is read as empty, and what only it needs is left out.

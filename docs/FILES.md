@@ -219,13 +219,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | csv | 110 | CSV text as rows of fields, following RFC 4180 |
 | db | 350 | Embedded database in one file, with a write-ahead log |
 | db_compact | 160 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
+| db_found | 100 | Part of std/db: the rows that a query finds, kept as they are stored until it is known which of them are wanted, and read from there into structs |
 | db_group | 200 | Part of std/db: queries with `join`, `group` or `sum` |
-| db_log | 300 | Part of std/db: transactions, the write-ahead log and recovery |
-| db_pages | 530 | Part of std/db: bytes, the frame cache, pages and overflow values |
+| db_log | 320 | Part of std/db: transactions, the write-ahead log and recovery |
+| db_pages | 540 | Part of std/db: bytes, the frame cache, pages and overflow values |
 | db_rows | 200 | Part of std/db: rows to bytes and back |
 | db_spill | 180 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
-| db_tables | 550 | Part of std/db: tables, indexes and queries |
-| db_tree | 380 | Part of std/db: the tree of keys: find, set, split, unset, walk |
+| db_tables | 590 | Part of std/db: tables, indexes and queries |
+| db_tree | 410 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | decimal | 300 | Exact decimal numbers, for money |
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
 | encoding | 150 | Hex and base64 text encodings of bytes |
@@ -314,7 +315,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_format | 260 | Core library: rounding, fmt, repeat and padding |
 | prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 410 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
-| prelude_maps | 340 | Core library: maps, an insertion-ordered hash table |
+| prelude_maps | 400 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 200 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 530 | Core library: map, filter, fold and sorting |
 | prelude_system | 340 | Core library: arguments, input, time, random numbers, environment and other programs |

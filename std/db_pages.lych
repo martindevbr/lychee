@@ -25,7 +25,7 @@ fn __db_r32(b int) int {
 // A new string with the n bytes at address p.
 fn __db_str(p int, n int) str {
 	r := make([]byte, n)
-	__copy(__buf(__addr(r)), p, n)
+	__move(__buf(__addr(r)), p, n)
 	return __as_str(r)
 }
 
@@ -33,6 +33,18 @@ fn __db_str(p int, n int) str {
 fn __db_cmp(a int, n int, b int, m int) int {
 	k := min(n, m)
 	i := 0
+	while i + 8 <= k {
+		d := __ld(a + i) ^ __ld(b + i)
+		if d != 0 {
+			// The lowest byte that differs comes first.
+			while d & 255 == 0 {
+				d = d >> 8
+				i += 1
+			}
+			return __ldb(a + i) - __ldb(b + i)
+		}
+		i += 8
+	}
 	while i < k {
 		x := __ldb(a + i)
 		y := __ldb(b + i)
@@ -109,9 +121,12 @@ fn __db_ins_int(xs []int, i int, v int) {
 fn __db_lower(keys []str, k str) int {
 	lo := 0
 	hi := len(keys)
+	b := __buf(__addr(k))
+	n := len(k)
 	while lo < hi {
 		mid := (lo + hi) >> 1
-		if __strcmp(keys[mid], k) < 0 { lo = mid + 1 } else { hi = mid }
+		x := keys[mid]
+		if __db_cmp(__buf(__addr(x)), len(x), b, n) < 0 { lo = mid + 1 } else { hi = mid }
 	}
 	return lo
 }
@@ -120,9 +135,12 @@ fn __db_lower(keys []str, k str) int {
 fn __db_upper(keys []str, k str) int {
 	lo := 0
 	hi := len(keys)
+	b := __buf(__addr(k))
+	n := len(k)
 	while lo < hi {
 		mid := (lo + hi) >> 1
-		if __strcmp(keys[mid], k) <= 0 { lo = mid + 1 } else { hi = mid }
+		x := keys[mid]
+		if __db_cmp(__buf(__addr(x)), len(x), b, n) <= 0 { lo = mid + 1 } else { hi = mid }
 	}
 	return lo
 }
@@ -329,7 +347,7 @@ fn __db_encode(n DbNode, b int) {
 				__db_w32(b + at + 2, len(n.vals[i]))
 			}
 			at += 6
-			__copy(b + at, __buf(__addr(k)), kl)
+			__move(b + at, __buf(__addr(k)), kl)
 			at += kl
 			if o != 0 {
 				__db_w32(b + at, o >> 32)
@@ -337,7 +355,7 @@ fn __db_encode(n DbNode, b int) {
 				at += 8
 			} else {
 				v := n.vals[i]
-				__copy(b + at, __buf(__addr(v)), len(v))
+				__move(b + at, __buf(__addr(v)), len(v))
 				at += len(v)
 			}
 		}
@@ -349,7 +367,7 @@ fn __db_encode(n DbNode, b int) {
 			__db_w16(b + 12 + i * 2, at)
 			kl := len(k)
 			__db_w16(b + at, kl)
-			__copy(b + at + 2, __buf(__addr(k)), kl)
+			__move(b + at + 2, __buf(__addr(k)), kl)
 			at += 2 + kl
 			__db_w32(b + at, n.kids[i + 1])
 			at += 4
