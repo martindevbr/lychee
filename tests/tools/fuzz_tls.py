@@ -47,7 +47,8 @@ def damage(rnd, b):
 def case(rnd, i):
     """The chain, and what the server does otherwise."""
     chain = [tls_rules.leaf()] if rnd.randrange(2) else tls_rules.under(tls_rules.CA)
-    how = {}
+    # After a message cut short both sides wait for the other: not for long.
+    how = {"timeout": 6}
     kind = rnd.randrange(7)
 
     def edit(s, m):

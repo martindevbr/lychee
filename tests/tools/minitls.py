@@ -535,7 +535,7 @@ class Server:
         return data
 
     def run(self):
-        self.sock.settimeout(20)
+        self.sock.settimeout(self.case.get("timeout", 20))
         try:
             self.handshake()
             self.request()
