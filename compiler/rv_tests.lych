@@ -320,6 +320,9 @@ test "the heap: full is an error, and what is freed joins again" {
 	// Small blocks, freed, become room for large ones, again and again.
 	r = rx_run("fn main() {\n\tfor round in 0..5 {\n\t\txs := make([]str, 0)\n\t\tfor i in 0..2500 { append(xs, \"text number \${i}\") }\n\t\txs = []\n\t\tbig := make([]int, 20000 + round * 500)\n\t\tbig[len(big) - 1] = round\n\t\tprintln(len(big), sum(big), live_objects())\n\t}\n}\n")?
 	assert r.code == 0 && starts_with(r.out, "20000 0 ") && contains(r.out, "\n22000 4 ")
+	// Large blocks divided, and joined again.
+	r = rx_run("fn main() {\n\thold := make([]int, 8000, 7)\n\ttotal := 0\n\tfor round in 0..60 {\n\t\tbig := make([]int, 5000 + round * 7 % 1000, round)\n\t\ttotal += sum(big)\n\t\tbig = []\n\t\txs := make([][]int, 0)\n\t\tfor i in 0..60 { append(xs, make([]int, 40 + (i * round) % 90, -1)) }\n\t\tfor x in xs { total += len(x) }\n\t}\n\tprintln(total, sum(hold), live_objects())\n}\n")?
+	assert r.out == "9631810 56000 2\n"
 }
 
 test "pins and time" {
