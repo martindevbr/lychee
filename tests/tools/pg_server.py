@@ -73,8 +73,8 @@ class Server:
         self.write("data/server.pem", M.pem(M.cert(M.name("localhost"), root, key, root_key, exts)))
         self.write("data/server.key", key_pem(key))
         self.root = os.path.join(self.folder, "root.pem")
-        self.start()
         try:
+            self.start()
             self.fill()
         except BaseException:
             self.close()
@@ -98,9 +98,11 @@ class Server:
         return r.stdout
 
     def start(self):
+        self.starting = True
         # The server keeps its output open, so it must not be a pipe of ours.
         with open(os.path.join(self.folder, "start"), "w") as f:
             subprocess.run([os.path.join(self.bin, "pg_ctl"), "-D", self.data, "-w", "-l", os.path.join(self.folder, "log"), "start"], stdout=f, stderr=f, check=True)
+        self.starting = False
 
     def stop(self, mode="fast"):
         self.run("pg_ctl", "-D", self.data, "-w", "-m", mode, "stop")
@@ -123,6 +125,9 @@ class Server:
         return "postgres://%s@%s:%d/shop%s" % (who, host, self.port, more and "?" + more)
 
     def close(self):
+        if self.starting:
+            # Interrupted: it cannot be stopped before it has written its number down.
+            time.sleep(2)
         try:
             self.stop("immediate")
         except RuntimeError:
