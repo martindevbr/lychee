@@ -107,9 +107,9 @@ def compare(path, mode, compiler=None):
         if err:
             return err[:1500], ""
         # Programs write files where they are; the tests read those of the repository.
-        cwd = ROOT if test else d
-        want = run([a], cwd=cwd)
-        got = run([*simulator(), b], mode, cwd=cwd)
+        places = [ROOT, ROOT] if test else [tempfile.mkdtemp(dir=d) for _ in "12"]
+        want = run([a], cwd=places[0])
+        got = run([*simulator(), b], mode, cwd=places[1])
     note = " " + want[1].strip().split("\n")[-1] if test else ""
     if HERE:
         # Nothing to compare with: the tests themselves have to pass.
