@@ -27,7 +27,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
 WORK = os.path.join(ROOT, "target", "fmt")
 # The compiler carries the text of these files, so a new layout of theirs is another compiler.
-EMBEDDED = ("std/", "templates/", "tests/embed")
+EMBEDDED = ("std/", "templates/", "tests/embed", "compiler/cover_report.lych")
 WORD = re.compile(r"\w+")
 SYMBOLS = ["=>", "->", ":=", "==", "!=", "<=", ">=", "&&", "||", "<<", ">>", "..", "+=", "-=", "*=", "/=", "%=", "++", "--"]
 
