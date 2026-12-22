@@ -1,0 +1,114 @@
+// std/zip. tests/tools/diff_zip.py compares it with zipfile and has the archives made to do harm.
+// Run with: lychee test tests/zip.lych
+import "std/zip"
+import "std/fs"
+
+fn own(name str) str {
+	return "${exe_path()}-${name}"
+}
+
+fn some_files() map[str]str {
+	m := make(map[str]str)
+	m["a.txt"] = repeat("hello ", 1000)
+	m["dir/b"] = "x"
+	m["dir/sub/ünï"] = ""
+	m["empty/"] = ""
+	return m
+}
+
+test "an archive in memory" {
+	files := some_files()
+	data := zip_files(files)?
+	assert len(data) < 1000
+	z := zip_from(data)?
+	assert map(z.entries, e => e.name) == keys(files)
+	for name, text in files { assert zip_read(z, name)? == text }
+	assert z.entries[0].size == 6000 && z.entries[0].packed < 100
+	assert abs(z.entries[0].time - unix_time()) < 10
+	e := zip_read(z, "nope") catch x { x }
+	assert e == "the archive has no nope"
+}
+
+test "directories and files" {
+	// The plain interpreter has its files in memory and no directories.
+	if exe_path() == "" { return }
+	dir := own("in")
+	make_dir(dir)?
+	make_dir("${dir}/sub")?
+	make_dir("${dir}/sub/empty")?
+	write_file("${dir}/a", repeat("0123456789", 60000))?
+	write_file("${dir}/sub/b", "b")?
+	zip_dir(dir, own("a.zip"))?
+	out := own("out")
+	unzip(own("a.zip"), out)?
+	assert read_file("${out}/a")? == read_file("${dir}/a")?
+	assert read_file("${out}/sub/b")? == "b" && is_dir("${out}/sub/empty")
+	// Again, over what is there.
+	write_file("${out}/a", "old")?
+	unzip(own("a.zip"), out)?
+	assert len(read_file("${out}/a")?) == 600000
+	z := zip_open(own("a.zip"))?
+	z.max = 600000
+	e := ""
+	zip_extract(z, out) catch x { e = x }
+	assert e == "the archive unpacks to more than 600000 bytes; allow more with z.max"
+	z.max = 600001
+	zip_extract(z, out)?
+	zip_close(z)
+	delete_file(own("a.zip"))?
+	for d in [dir, out] {
+		for f in ["a", "sub/b"] { delete_file("${d}/${f}")? }
+		for f in ["sub/empty", "sub", "."] { delete_dir("${d}/${f}") catch x { delete_dir(d)? } }
+	}
+}
+
+test "names that leave the directory" {
+	for name in ["../a", "a/../b", "/a", "a//b", ".", "..", "", "C:a", "a\nb", "a\\b", "a/."] {
+		m := make(map[str]str)
+		m[name] = "x"
+		e := zip_files(m) catch x { x }
+		assert contains(e, "is not safe")
+	}
+	m := make(map[str]str)
+	m["aa/bb"] = "x"
+	good := zip_files(m)?
+	for bad in ["../bb", "/a/bb", "aa/..", "aa//b", "a\\../", "aa\x00bb"] {
+		z := zip_from(replace(good, "aa/bb", bad)) catch x {
+			assert contains(x, "not safe")
+			continue
+		}
+		println(z.entries)
+		assert false
+	}
+	// A backslash in an archive is a separator, as old programs for Windows write it.
+	assert zip_from(replace(good, "aa/bb", "aa\\bb"))?.entries[0].name == "aa/bb"
+}
+
+test "an archive cut or changed anywhere" {
+	data := zip_files(some_files())?
+	for i in 0..len(data) {
+		zip_from(data[..i]) catch x { continue }
+		assert false
+	}
+	for i in 0..len(data) {
+		b := bytes(data)
+		b[i] = byte(b[i] ^ 65)
+		z := zip_from(str(b)) catch x { continue }
+		// What still opens gives the right bytes or an error.
+		for e in z.entries {
+			text := zip_read(z, e.name) catch x { continue }
+			assert contains(map(keys(some_files()), k => some_files()[k]), text)
+		}
+	}
+}
+
+test "names from before UTF-8" {
+	m := make(map[str]str)
+	m["xy.txt"] = "1"
+	b := bytes(replace(zip_files(m)?, "xy.txt", "\x81\x94.txt"))
+	// Without the mark of UTF-8 these two bytes are letters of the first PCs.
+	b[7] = 0
+	b[find(str(b), "PK\x01\x02") + 9] = 0
+	z := zip_from(str(b))?
+	assert z.entries[0].name == "üö.txt" && zip_read(z, "üö.txt")? == "1"
+}

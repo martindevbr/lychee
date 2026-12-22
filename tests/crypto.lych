@@ -4,6 +4,7 @@
 
 import "std/crypto"
 import "std/encoding"
+import "std/x509"
 
 fn hx(s str) []byte {
 	return hex_decode(replace(s, " ", "")) or []
@@ -300,4 +301,68 @@ test "ecdsa signatures check, and bad keys are refused" {
 	// q - 1 is a key: the point is that of 1 with the other y.
 	order[31] = 0x50
 	assert ecdsa_public("P-256", order)?[..33] == hx("046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296")
+}
+
+// ---- RSA signatures ----
+// The key is for these tests only.
+
+const RSA = "-----BEGIN PRIVATE KEY-----
+MIIEvgIBADANBgkqhkiG9w0BAQEFAASCBKgwggSkAgEAAoIBAQDK09kvuy7NKj21
+nB2RiODsU1ghhDlry1vktqwtYZ4jGf+A2TCH/PTFsDrBkcEKVyj69HsIDols88xb
+5ZNlmC7Nvl9P8YfcNZJYPR6TqrSoMengVBFfGKWZl1Nalgl0q7VYUFBdzWmXXQIl
+0qyolO1nA7YDkLCYJEcqYajaFP6rYJJTHRk/mflQ3qXZLMxzkUszKhOZ2Jbg+ug7
+CFRd/xS2cTe9sOzqIPdDBtIJcJLdKMjmMCt1oEC/tqhx0i4psRrBYvGdVHM09gba
+bHFF7snQmJFCm8dd89uYAu9AqhWyGbNj0uQ6hqsiXy8rmDM9nMXq5ko/PFVJ/h2p
+7MmCHazVAgMBAAECggEAJZk/Y9B+ZMRtk46o0Ytu7IgnqHDnJxMXyg5N3QzBQI8H
+dOZuD2tmIYZhYfQntYfCPkEXVH9DXOnVynxEhlr/ZB7j8sEalwjsQ8SyuBt3KU21
+ZeMXpEoAmrf5WOvCvXi+IWyj9TuIlSlF5maHIKoY1xWSRldqUQ26joHzh9fH/NMR
+yi8ir+ePIjrSm9HjaAVIUFiiU0Z/b0sjunyhoRMgxP+pt3hzjKQZ8Km7pGZs5Y73
+tm2RJq6pEwpbx1C69HcT26IWQRGM/SwyARoxcrpPl5A5BFjCtVB4KIZ51JPwUzy4
+9LxSDNU3RPP0BqZFHKshitaLAJqLgYh2CU29bi2FiQKBgQDsmh+QfZHK5/0+zEvd
+S5x+3YiwcWP+nLvBmX+W18CsPPCCyCQoqK33JvKficCvBRPdPoxgvm3sanUXTWhZ
+1SjE3q23tCwy9iYcIhK2FX1DVPITNZpjKr4LqiGRhvbJwPzTuuANdVUwkFaJv8At
+fSwPQOpsXxyrn1KNw/2QgJ8i7QKBgQDbdNrvvemVcOeUf/gqrnX+sFuI7oV4GV+2
+TwITksa6GvmA6dnurVs9adjiIdSUs+i0myob9DWrUd7E0r+I2zQuspCFXIwKxSdU
+s41s4wpCiIeCZ++0mWKctVCNDAddrk13mfXiE9g7HQq6PQVGTV2Us59fvBF6mbaL
+Y3CC1BhsiQKBgC5LLbfgyeDwqV1bLdDb1YABKpiTZyRPWHFV7l/+UQWiWtDMBj8q
+WfeM2FYc5uWX0b4tWdwoBmwGnGh1zeAd0/9JLqZOC4PhI63HgO+9nqfI/CCEEXQr
+zcmMfUrzJGBvcUigPOyFM6jv5O7I5PpBjphhdDzGE18FKmrwmTFn6Ts1AoGBAKaM
+e6+gmIpCom3v5J43wvLkUsOMCZ0I3LuWIIRMSydoW1x7nVpnFCx6jQ+pDxU/qGaQ
+r5eBcc2wF3mWW6f4fBTIjae4gcuWrm+4yKcPc3Tk+rp8OM397nnxnM0+iMSPCNmw
+7YuC9gJ+2upWbw9YnaHB5D0alMVPrNsCP5v6bQLJAoGBANXypR584AhJ7V8xRuFw
+JnaJ2at2PF2Lzr/ugjd3XtczdGfwYXd86JWF+oiA9t6rNsOCGBJo0JFKn9XBxv4q
+q9kgcjkOorRLOrY4Rc7Ps3FHqTIkrbrumwQ6nv7F5CUfK5X16wAVXVVMQNh71MBr
+K+v2/sapbELhbKRGiC5u9BZw
+-----END PRIVATE KEY-----"
+
+test "rsa signatures" {
+	key := pem_rsa_key("text\n" + RSA)? or RsaKey{}
+	assert len(key.n) == 256 && hex_encode(key.e) == "010001"
+	for hash in ["sha256", "sha384", "sha512"] {
+		for i in 0..3 {
+			m := random_bytes(20)
+			d := sha256(m)
+			if hash == "sha384" { d = sha384(m) }
+			if hash == "sha512" { d = sha512(m) }
+			sig := rsa_pss_sign(key, hash, d)?
+			assert len(sig) == 256 && rsa_pss_verify(key.n, key.e, hash, d, sig)
+			// The salt is new each time.
+			assert rsa_pss_sign(key, hash, d)? != sig
+			d[0] = byte(d[0] ^ 1)
+			assert !rsa_pss_verify(key.n, key.e, hash, d, sig)
+		}
+	}
+	assert (error_of(rsa_pss_sign(key, "sha384", sha256([]))) or "") == "rsa_pss_sign: the digest is not one of sha384"
+	assert (error_of(rsa_pss_sign(RsaKey{}, "sha256", sha256([]))) or "") != ""
+	// Any number changed is noticed when the key is loaded.
+	for i in 0..7 {
+		parts := [key.n[..], key.e[..], key.p[..], key.q[..], key.dp[..], key.dq[..], key.qi[..]]
+		x := parts[i]
+		x[len(x) - 2] = byte(x[len(x) - 2] ^ 4)
+		bad := RsaKey{n: parts[0], e: parts[1], p: parts[2], q: parts[3], dp: parts[4], dq: parts[5], qi: parts[6]}
+		assert (error_of(rsa_key(bad)) or "") != ""
+	}
+	assert pem_rsa_key("nothing")? == none
+	damaged := RSA[..200] + RSA[260..]
+	assert (error_of(pem_rsa_key(damaged)) or "") != "" || (pem_rsa_key(damaged) or none) == none
 }

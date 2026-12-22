@@ -18,10 +18,14 @@ import "std/encoding"
 import "std/template"
 import "std/regex"
 import "std/time"
+import "std/decimal"
+import "std/big"
 import "std/crypto"
 import "std/x509"
 import "std/tls"
 import "std/fs"
+import "std/compress"
+import "std/zip"
 
 // ---- random numbers and changes ----
 
@@ -564,6 +568,9 @@ fn t_db(r Rnd, dir str, files []str) str {
 		if below(r, 3) == 0 {
 			put64(b, 48, [0, -1, -2, 1, 9223372036854775807][below(r, 5)])
 			put64(b, 56, __db_sum(9, __buf(__addr(b)) + 48, 8))
+			// The count of free pages, which decides when the file shrinks.
+			put64(b, 64, [0, -1, 30, 1 << 40, -9223372036854775807][below(r, 5)])
+			put64(b, 72, __db_sum(15, __buf(__addr(b)) + 64, 8))
 		}
 	} else if what == 8 {
 		b = b[..below(r, len(b))]
@@ -578,7 +585,15 @@ fn t_db(r Rnd, dir str, files []str) str {
 		}
 		if below(r, 2) == 0 && len(l) > 48 + 4104 {
 			body := len(l) - 48
-			put64(l, len(l) - 16, __db_sum(13, __buf(__addr(l)) + 32, body))
+			if below(r, 2) == 0 {
+				// As a record that was written page by page (std/db_spill).
+				put64(l, 32, __DB_LARGE)
+				h := __db_sum(13, __buf(__addr(l)) + 32, 32)
+				for k in 0..(body - 32) / 4104 { h = wrapping_add(h, __db_slot_sum(k, __buf(__addr(l)) + 64 + k * 4104)) }
+				put64(l, len(l) - 16, h)
+			} else {
+				put64(l, len(l) - 16, __db_sum(13, __buf(__addr(l)) + 32, body))
+			}
 			put64(l, 16, __db_sum(11, __buf(__addr(l)), 16))
 		}
 		log = str(l)
@@ -590,7 +605,7 @@ fn t_db(r Rnd, dir str, files []str) str {
 	job := DbJob{db: db, r: r}
 	// A damaged page stops with a runtime error that says so, as a missing index does.
 	bad := ""
-	for k in 0..4 {
+	for k in 0..5 {
 		job.step = k
 		failed := __try(use_db, job)
 		if failed != "" {
@@ -627,6 +642,19 @@ fn use_db(j DbJob) int {
 		db_select(db, Query{table: "notes", where: "title", eq: "note 3", desc: true})
 		db_select(db, Query{table: "notes", where: "stars", min: "10", order: "title", limit: 9})
 		db_count(db, Query{table: "notes"})
+		db_select(db, Query{table: "notes", join: "notes", on: "stars", group: "title", sum: "notes_stars"})
+	} else if j.step == 3 && below(j.r, 2) == 0 {
+		db_compact(db) catch e { }
+		db_scan(db, "", "", 0)
+	} else if j.step == 4 {
+		// Most of it goes: pages merge.
+		db_begin(db)
+		for i in 0..60 {
+			if i % 9 != 0 { db_delete(db, "key${i}") catch e { } }
+		}
+		db_remove_rows(db, Query{table: "notes", where: "title", min: "note 2"}) catch e { }
+		db_commit(db) catch e { }
+		db_compact(db) catch e { }
 	} else {
 		for i in 0..20 {
 			db_put(db, "key${below(j.r, 70)}", repeat("n", below(j.r, 3000))) catch e { }
@@ -639,6 +667,116 @@ fn use_db(j DbJob) int {
 }
 
 // ---- running ----
+
+// Packed data in one of three formats, changed, unpacked whole and in pieces: both give the same.
+fn t_compress(r Rnd) str {
+	text := pick(r, ["", "a", repeat("abc", 200), "the quick brown fox jumps over the lazy dog", str(bytes(repeat("\x00\x01\x02\xff", 30))), JSON_SEEDS, "${JSON_SEEDS}${repeat("-", 40000)}${JSON_SEEDS}"])
+	format := pick(r, ["gzip", "zlib", "deflate"])
+	p := packer(format)
+	data := pack(p, text)
+	data += pack_end(p)
+	if below(r, 3) > 0 { data = mutate(r, data, ["\x1f\x8b\x08\x00", "\x78\x9c", "\x00\x00\xff\xff", "\x05\xc0", "\x03\x00", "\xed\xff\xff"]) }
+	limit := pick(r, ["1000", "60000"])
+	whole := unpacker(format)
+	whole.max = parse_int(limit) or 0
+	one := unpack(whole, data) catch e { "error" }
+	if len(one) > whole.max { return "more came out than the limit" }
+	parts := unpacker(format)
+	parts.max = whole.max
+	two := ""
+	at := 0
+	while at < len(data) {
+		n := 1 + below(r, 40)
+		two += unpack(parts, data[at..min(at + n, len(data))]) catch e {
+			two = "error"
+			break
+		}
+		at += n
+	}
+	if one != two { return "in pieces of data something else comes out: ${len(one)} and ${len(two)} bytes" }
+	return ""
+}
+
+fn t_zip(r Rnd) str {
+	m := make(map[str]str)
+	for i in 0..below(r, 4) { m[pick(r, ["a", "b/c", "b/", "ü"])] = repeat("text ", below(r, 300)) }
+	data := zip_files(m) catch e { return "cannot write: ${e}" }
+	data = mutate(r, data, ["PK\x01\x02", "PK\x03\x04", "PK\x05\x06", "PK\x06\x06", "PK\x06\x07", "\xff\xff\xff\xff", "\x01\x00\x10\x00", "../"])
+	z := zip_from(data) catch e { return "" }
+	for e in z.entries {
+		if starts_with(e.name, "/") || contains("/${e.name}/", "/../") { return "a name that leaves the directory: ${e.name}" }
+		z.max = 5000
+		text := zip_read(z, e.name) catch x { continue }
+		if len(text) != e.size { return "not the size that the archive tells" }
+	}
+	return ""
+}
+
+// n in `size` bytes, the highest first.
+fn be(n int, size int) str {
+	b := make([]byte, 0)
+	for i in 0..size { append(b, byte((n >> (8 * (size - 1 - i))) & 255)) }
+	return str(b)
+}
+
+// A block of a time zone file with changes at `times`, among three offsets.
+fn tz_block(times []int, wide int) str {
+	s := "TZif2" + repeat(chr(0), 15) + join(map([0, 0, 0, len(times), 3, 12], n => be(n, 4)), "")
+	for t in times { s += be(t, wide) }
+	for i in 0..len(times) { s += chr(1 + i % 2) }
+	return s + be(-11188, 4) + be(0, 2) + be(-10800, 4) + be(4, 2) + be(-7200, 4) + be(264, 2) + "LMT" + chr(0) + "-03" + chr(0) + "-02" + chr(0)
+}
+
+fn t_zones(r Rnd) str {
+	rules := ["<-03>3", "EST5EDT,M3.2.0,M11.1.0", "EST5EDT,0/0,J365/25", "<-02>2<-01>,M3.5.0/-1,M10.5.0/0", "IST-1GMT0,M10.5.0,M3.5.0/1", "AAA-24:59:59BBB,J60/167,59/-167"]
+	rule := pick(r, rules)
+	z := zone_fixed(0)
+	if below(r, 3) == 0 {
+		z = zone_rule(mutate(r, rule, [",", "/", "M", "J", ".", "<", ">", ":", "-", "+", "M13.6.7", "167"])) catch e { return "" }
+	} else {
+		data := tz_block([-2000000000, 5000], 4) + tz_block([-1767214412, -1206957600, 700000000, 720000000, 1500000000], 8) + "\n${rule}\n"
+		if below(r, 4) > 0 { data = mutate(r, data, ["TZif", chr(0), chr(255), be(1, 4), be(1 << 62, 8), "\n", ",M3.2.0"]) }
+		z = zone_parse(data) catch e { return "" }
+	}
+	if len(z.offs) != len(z.times) + 1 { return "a zone of ${len(z.times)} changes and ${len(z.offs)} offsets" }
+	for t in [0, -1767214412, 720000000, 1 << 40, -(1 << 40), 5049129600, 4102444800, below(r, 1 << 41) - (1 << 40)] {
+		d := zone_date(z, t)
+		if !contains(zone_times(z, d), t) { return "the time ${t} of ${z.times} ${z.offs} is not among its own" }
+		u := zone_unix(z, d)
+		if zone_date(z, u) != d { return "zone_unix gives another date for ${t}" }
+		if d.year >= 0 && d.year < 10000 && abs(zone_offset(z, t)) < 86400 && (iso_to_unix(iso_text(t, z)) or 1) != t { return "iso_text of ${t} reads as another time: ${iso_text(t, z)}" }
+	}
+	return ""
+}
+
+fn t_dates(r Rnd) str {
+	tokens := ["-", ":", "T", "Z", "W", "+", ",", ".", " ", "(", ")", "00", "24", "60", "Feb", "GMT", "%Y", "%d", "%"]
+	s := mutate(r, pick(r, ["2026-12-18T17:43:56-03:00", "20261218T204356.5Z", "2026-W51-5T20:43Z", "2026W515T2043+0530"]), tokens)
+	t := iso_to_unix(s) or 0
+	if (iso_to_unix(iso_text(t, zone_fixed(0))) or 1) != t { return "ISO '${s}' reads as ${t}, which does not come back" }
+	s = mutate(r, pick(r, ["Fri, 18 Dec 2026 17:43:56 -0300", "18 Dec 26 17:43 EST", "Fri, 18 Dec 2026 (a (b)) 17:43:56 GMT"]), tokens)
+	t = rfc2822_to_unix(s) or 0
+	if (rfc2822_to_unix(rfc2822_text(t, zone_fixed(3600))) or 1) != t { return "RFC 2822 '${s}' reads as ${t}, which does not come back" }
+	s = mutate(r, "18/12/2026 17:43:56", tokens)
+	d := date_parse(s, "%d/%m/%Y %H:%M:%S") or date_new(2026, 1, 1)
+	if (date_parse(date_format(d, "%d/%m/%Y %H:%M:%S"), "%d/%m/%Y %H:%M:%S") or date_new(1, 1, 1)) != d { return "the date '${s}' does not come back" }
+	date_parse_iso(mutate(r, "2026-12-18 17:43:56", tokens)) catch e { return "" }
+	return ""
+}
+
+fn t_exact(r Rnd) str {
+	tokens := ["-", "+", ".", "e", "E", "/", "0", "9", "000000000", "e9999", "e-9999", "1e10001"]
+	s := mutate(r, pick(r, ["12.50", "-0.001", "1.5e3", "123456789012345678901234567890", "7e-20"]), tokens)
+	x := dec_parse(s) or dec(0)
+	if (dec_parse(dec_text(x)) or dec(1)) != x { return "the decimal '${s}' does not come back" }
+	s = mutate(r, repeat("1234567890", below(r, 200)), tokens)
+	n := big_parse(s) or big(0)
+	if (big_parse(big_text(n)) or big(1)) != n { return "the number '${s}' does not come back" }
+	s = mutate(r, pick(r, ["3/4", "-6/8", "0.75", "12"]), tokens)
+	f := frac_parse(s) or frac(0, 1)
+	if (frac_parse(frac_text(f)) or frac(1, 1)) != f { return "the fraction '${s}' does not come back" }
+	return ""
+}
 
 struct Case {
 	target str
@@ -658,6 +796,8 @@ fn run_case(c Case) int {
 	if t == "url" { c.bad = t_url(r) }
 	if t == "csv" { c.bad = t_csv(r) }
 	if t == "encoding" { c.bad = t_encoding(r) }
+	if t == "compress" { c.bad = t_compress(r) }
+	if t == "zip" { c.bad = t_zip(r) }
 	if t == "numbers" { c.bad = t_numbers(r) }
 	if t == "template" { c.bad = t_template(r) }
 	if t == "regex" { c.bad = t_regex(r) }
@@ -670,6 +810,9 @@ fn run_case(c Case) int {
 	if t == "signature" { c.bad = t_signature(r) }
 	if t == "hello" { c.bad = t_hello(r) }
 	if t == "records" { c.bad = t_records(r) }
+	if t == "zones" { c.bad = t_zones(r) }
+	if t == "dates" { c.bad = t_dates(r) }
+	if t == "exact" { c.bad = t_exact(r) }
 	if t == "db" { c.bad = t_db(r, c.dir, c.files) }
 	return 0
 }

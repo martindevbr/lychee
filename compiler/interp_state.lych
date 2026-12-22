@@ -26,6 +26,10 @@ const VM_SLICE = 20000
 const VM_MAX_MEM = 0x40000000
 const VM_MAX_MEM_CHECK = 0xC0000000
 
+// Regions from this size on go back to the system when the program gives them back. For
+// smaller ones, such as the stacks of threads, clearing them costs less.
+const VM_LARGE = 0x1000000
+
 // A frame is VF_SIZE words of VmThread.frames.
 const VF_SIZE = 8
 const VF_FUNC = 0
@@ -181,31 +185,44 @@ fn vm_grow(vm Vm, n int) int {
 	if n < 0 || n > most || at + n > most { return 0 }
 	end := (at + n + 4095) & -4096
 	if end > len(vm.mem) {
-		size := len(vm.mem) * 2
-		while size < end { size = size * 2 }
-		size = min(size, most)
-		mem := make([]byte, size)
-		mem_copy(mem, 0, vm.mem, 0, vm.used)
-		vm.mem = mem
-		if vm.check { vs_grow(vm.shadow, size, vm.used) }
+		size := min(max((len(vm.mem) / 4 * 5 + 1048575) & -1048576, end), most)
+		vm.mem = host_more(vm.mem, size)
+		if vm.check { vm.shadow.map = host_more(vm.shadow.map, size) }
+		if len(vm.mem) < size || (vm.check && len(vm.shadow.map) < size) { return 0 }
 	}
 	vm.used = end
 	return VM_BASE + at
 }
 
-// Zeroed pages: a region given back earlier, or new memory.
-fn vm_map(vm Vm, n int) int {
-	n = (n + 4095) & -4096
+// A region of this size that was given back earlier, taken out of the list, or 0. A large one
+// is zero and cannot be used yet.
+fn _region(vm Vm, n int) int {
 	for k, size in vm.free_size {
 		if size != n { continue }
 		p := vm.free_at[k]
 		remove(vm.free_at, k)
 		remove(vm.free_size, k)
-		mem_fill(vm.mem, p - VM_BASE, n, 0)
-		vm_mark(vm, p, n, VS_RW)
 		return p
 	}
-	p := vm_grow(vm, n)
+	return 0
+}
+
+// Addresses without access: a large region given back earlier, or 0.
+fn vm_map_again(vm Vm, n int) int {
+	n = (n + 4095) & -4096
+	if n < VM_LARGE { return 0 }
+	return _region(vm, n)
+}
+
+// Zeroed pages: a region given back earlier, or new memory.
+fn vm_map(vm Vm, n int) int {
+	n = (n + 4095) & -4096
+	p := _region(vm, n)
+	if p == 0 {
+		p = vm_grow(vm, n)
+	} else if n < VM_LARGE {
+		mem_fill(vm.mem, p - VM_BASE, n, 0)
+	}
 	if p != 0 { vm_mark(vm, p, n, VS_RW) }
 	return p
 }
@@ -215,7 +232,13 @@ fn vm_unmap(vm Vm, p int, n int) {
 	if p < VM_BASE || p % 4096 != 0 || n <= 4096 || vm_place(vm, p, n) < 0 { return }
 	append(vm.free_at, p)
 	append(vm.free_size, n)
-	vm_mark(vm, p, n, VS_FREED)
+	if n < VM_LARGE {
+		vm_mark(vm, p, n, VS_FREED)
+		return
+	}
+	// Zero is also the state of a byte that cannot be used.
+	host_clear(vm.mem, p - VM_BASE, n)
+	if vm.check { host_clear(vm.shadow.map, p - VM_BASE, n) }
 }
 
 // A text object that is never freed, laid out as a literal.

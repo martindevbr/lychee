@@ -88,6 +88,8 @@ struct HttpServerConn {
 	linger int
 	// The control block of the server, 0 once a WebSocket has the connection.
 	ctl int
+	// Where the connections of this client address are counted, 0 when they are not.
+	seat int
 	// The WebSocket that takes the connection over (Response.upgrade).
 	up int
 	// The TLS side, none for plain http, and HttpWorker.to_https.
@@ -186,7 +188,7 @@ fn __http_start(w HttpWorker) ! {
 	if !__os_net_start() { fail "network startup failed" }
 	w.tls = __ld(__proc_block() + 2232) != 0
 	to_https := __xchg(__proc_block() + 2248, 0)
-	if to_https != 0 && !w.tls { fail "http_to_https: call http_tls(cert, key) before the server starts" }
+	if to_https != 0 && !w.tls { fail "http_to_https: call http_tls(cert, key) or http_tls_auto before the server starts" }
 	events := __os_events()
 	port := w.port
 	n := cpus()
@@ -197,7 +199,7 @@ fn __http_start(w HttpWorker) ! {
 	room := __os_room(most)
 	if room < most && __ld(__proc_block() + 2088) != 0 { __eprint("http_serve: the system allows ${room} connections, not ${most} (see ulimit -n)\n") }
 	slots := room + __HTTP_OVER + 2 * n + 2
-	w.ctl = __salloc(32 + slots * 16)
+	w.ctl = __salloc(32 + slots * 16 + __HTTP_SEATS * 8)
 	__st(w.ctl + 16, room)
 	__st(w.ctl + 24, slots)
 	// From here on, Ctrl+C and SIGTERM ask the server to stop instead of ending the program.
@@ -235,6 +237,10 @@ fn __http_start(w HttpWorker) ! {
 		spawn(__http_worker, w)
 	}
 	if free { __st(__proc_block() + 2120, w.port) }
+	if w.tls {
+		h := __http_ways()
+		h.auto()
+	}
 	looked := time_ms()
 	while !stopping() {
 		sleep(50)

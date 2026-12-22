@@ -275,7 +275,11 @@ fn __web_static(c Ctx) ?Response {
 	}
 	inm := c.req.headers["if-none-match"] or ""
 	ims := c.req.headers["if-modified-since"] or ""
-	if (inm != "" && contains(inm, etag)) || (inm == "" && ims == modified) {
+	// The browser may have the packed form, which has a tag of its own.
+	packed := __http_packed_tag(etag)
+	if contains(inm, packed) { headers["ETag"] = packed }
+	if contains(inm, packed) || (inm != "" && contains(inm, etag)) || (inm == "" && ims == modified) {
+		if __http_packs(content_type(full)) { headers["Vary"] = "Accept-Encoding" }
 		return __web_finish(c, Response{status: 304, headers: headers}, true)
 	}
 	return __web_finish(c, Response{status: 200, type: content_type(full), file: full, headers: headers}, true)

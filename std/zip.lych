@@ -1,0 +1,95 @@
+// Zip archives: reading, unpacking and writing them. import "std/zip"
+//
+// The names inside an archive come from a stranger. One that leads out of the directory, or that
+// Windows takes for a device, refuses the whole archive; nothing is ever written through a link.
+// What unpacks is limited, because a small archive can hold terabytes of zeros.
+
+import "std/compress"
+import "std/fs"
+import "std/time"
+import "std/zip_read"
+import "std/zip_write"
+
+// Unpacks an archive into a directory, which is made when it is missing. Files that are there
+// already are replaced. It may give 1 GB in all; for more, open it with zip_open and set z.max.
+fn unzip(path str, dir str) ! {
+	z := zip_open(path)?
+	zip_extract(z, dir) catch e {
+		zip_close(z)
+		fail e
+	}
+	zip_close(z)
+}
+
+// Packs a directory with everything below it into a new archive. Links are left out.
+fn zip_dir(dir str, path str) ! {
+	w := zip_create(path)?
+	__zip_tree(w, dir, "", full_path(path)?) catch e {
+		__zip_abandon(w)
+		fail e
+	}
+	zip_finish(w)?
+}
+
+fn __zip_tree(w ZipWriter, dir str, prefix str, self str) ! {
+	names := list_dir(dir)?
+	here := full_path(dir)?
+	if len(names) == 0 && prefix != "" { zip_add(w, prefix, "")? }
+	for name in names {
+		p := "${dir}/${name}"
+		if is_dir(p) {
+			__zip_tree(w, p, "${prefix}${name}/", self)?
+			continue
+		}
+		// The full path of a link is that of what it points to; one to nothing has none.
+		real := full_path(p) or ""
+		if real == "" && file_exists(p) { fail "cannot find the full path of ${p}" }
+		if real == __zip_join(here, name) && real != self { zip_add_file(w, "${prefix}${name}", p)? }
+	}
+}
+
+fn __zip_join(dir str, name str) str {
+	if os_name() == "windows" { return "${dir}\\${name}" }
+	if ends_with(dir, "/") { return dir + name }
+	return "${dir}/${name}"
+}
+
+// An archive with these files, by name, as a str: for an answer of a server.
+fn zip_files(files map[str]str) !str {
+	w := __zip_writer(-1, "")
+	for name, data in files { zip_add(w, name, data)? }
+	zip_finish(w)?
+	return __as_str(w.out)
+}
+
+// ---- names ----
+
+// The name of an entry with / between its parts, or "" when it must not be used: a path from
+// the root or with a drive, a part that is empty, "." or "..", a control byte, and on Windows
+// the bytes and names that mean something there. A directory keeps its / at the end.
+fn __zip_name(raw str) str {
+	name := replace(raw, "\\", "/")
+	windows := os_name() == "windows"
+	body := name
+	if ends_with(body, "/") { body = body[..len(body) - 1] }
+	if body == "" || len(body) > 4096 { return "" }
+	for part in split(body, "/") {
+		if part == "" || part == "." || part == ".." { return "" }
+		for c in part {
+			if c < 32 || c == 127 { return "" }
+			if windows && contains(":*?\"<>|", chr(c)) { return "" }
+		}
+		if windows && __zip_device(part) { return "" }
+	}
+	// C:name has no / and still leaves the directory on Windows, wherever it is unpacked.
+	if len(body) > 1 && body[1] == ':' { return "" }
+	return name
+}
+
+fn __zip_device(part str) bool {
+	last := part[len(part) - 1]
+	if last == '.' || last == ' ' { return true }
+	stem := upper(trim(split(part, ".")[0]))
+	if contains(["CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$"], stem) { return true }
+	return len(stem) == 4 && (starts_with(stem, "COM") || starts_with(stem, "LPT")) && stem[3] >= '0' && stem[3] <= '9'
+}

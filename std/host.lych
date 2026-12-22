@@ -49,6 +49,81 @@ fn mem_copy(to []byte, at int, from []byte, start int, n int) {
 	__copy(__ld(__addr(to) + 16) + at, __ld(__addr(from) + 16) + start, n)
 }
 
+// ---- bytes that grow in place ----
+//
+// A list that grows by moving leaves its old copies behind, together as large as itself. Here
+// addresses for the most that it may become are set aside at once, and get memory as it grows.
+// Where the system cannot do that the list moves, as others do.
+//
+// The buffer starts 16 bytes into the addresses, after their number and a word that is 0: the
+// size class that no other block has.
+
+fn _in_place(b []byte) bool {
+	p := __addr(b)
+	return __ld(p + 16) != p + 24 && __ldb(__ld(p + 16) - 1) == 0
+}
+
+// An empty list for host_more, for at most that many bytes. Give it back with host_end.
+fn host_bytes(most int) []byte {
+	b := make([]byte, 0)
+	at := __os_reserve(most + 131072)
+	if at != 0 && __os_commit(at, 65536) {
+		__st(at, most)
+		__st(at + 8, 0)
+		__st(__addr(b) + 16, at + 16)
+		__st(__addr(b) + 8, 0)
+	}
+	return b
+}
+
+// The list with n bytes, the new ones zero: the same one, or a copy where it cannot grow in
+// place. The old one unchanged when the system has no more memory.
+fn host_more(b []byte, n int) []byte {
+	if n <= len(b) { return b }
+	p := __addr(b)
+	if !_in_place(b) || n > __ld(__ld(p + 16) - 16) {
+		more := make([]byte, n)
+		mem_copy(more, 0, b, 0, len(b))
+		return more
+	}
+	at := __ld(p + 16) - 16
+	// With one byte more, as every buffer has.
+	from := (__ld(p) + 17 + 65535) & -65536
+	to := (n + 17 + 65535) & -65536
+	if to > from && !__os_commit(at + from, to - from) { return b }
+	__st(p + 8, n)
+	__st(p, n)
+	return b
+}
+
+// Makes n bytes zero. Many at once give their memory back until they are written again.
+fn host_clear(b []byte, at int, n int) {
+	if n <= 0 { return }
+	if at < 0 || at > len(b) - n { _mem_bad(at) }
+	if n >= 262144 && _in_place(b) {
+		start := __ld(__addr(b) + 16) + at
+		from := (start + 65535) & -65536
+		to := (start + n) & -65536
+		if __os_drop(from, to - from) {
+			__fill(start, from - start, 0)
+			__fill(to, start + n - to, 0)
+			return
+		}
+	}
+	mem_fill(b, at, n, 0)
+}
+
+// Gives the memory of a list from host_bytes back; it is empty then.
+fn host_end(b []byte) {
+	if !_in_place(b) { return }
+	p := __addr(b)
+	at := __ld(p + 16) - 16
+	most := __ld(at)
+	__st(p, 0)
+	__st(p + 16, p + 24)
+	__os_unpages(at, most + 131072)
+}
+
 // What standard input has now, at most n bytes; none at its end.
 fn host_input(n int) []byte {
 	flush()

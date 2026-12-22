@@ -14,14 +14,15 @@
 | 10,000 rows read by id | 19 | 149 | 150 |
 | Query on a field without an index | 10 | 11 | 9 |
 
+The rows with an indexed field were measured again after 0.14, when the entries of an index began to be written in order (medians of three runs on a desktop, 100,000 rows): 245 ms, against 343 ms with 0.14 and 326 ms with SQLite in WAL mode.
+
 With a million keys (one run each, WAL for SQLite): inserting in one transaction took 2.8 s against 26.6 s, point reads 8.2 s against 22.5 s, the indexed table insert 7.1 s against 21.5 s, 1,000 indexed queries of 1,000 rows 3.6 s against 9.2 s, and the query without an index 0.34 s against 0.12 s.
 
 What the numbers mean, and what they do not:
 
 - Every SQLite call goes through Python, which costs about 2.7 microseconds per statement on this machine (measured with `select ?`). Point reads and reads by id are dominated by it, so the distance to SQLite called from C or Rust is smaller than the table shows. No such comparison was made.
 - SQLite's default cache of 2 MB is smaller than these databases, which hurts its large inserts. With a 64 MB cache SQLite inserted the 100,000 keys in 0.63 s and read them in 1.0 s.
-- std/db keeps all pages changed by a transaction in memory: the million-key transaction peaked at 248 MB. Loading the same million keys in commits of 1,000 keys used 61 MB but took 77 s, because every commit of scattered keys rewrites about a thousand pages. SQLite took 17 to 18 s for 200,000 keys that way, std/db 12.7 s.
-- Inserting rows with an index is where SQLite is ahead: each row of std/db costs three tree updates (the row, the index entry, the table's id counter) on decoded pages.
+- std/db keeps the pages changed by a transaction in memory until they take a quarter of what the machine has, and writes them to the log from then on. On a desktop with 32 GB the transaction of a million random keys peaked at 204 MB and one of four million at 765 MB, as with 0.15 and in about the same time (11 to 14 s for the four million). With the limit forced down to 32,768 pages the four million took 18 to 25 s and 683 MB at the peak, which includes deleting nine tenths of them afterwards. Loading the same million keys in commits of 1,000 keys used 61 MB but took 77 s, because every commit of scattered keys rewrites about a thousand pages. SQLite took 17 to 18 s for 200,000 keys that way, std/db 12.7 s.
 - Commit times depend on how fast the disk confirms a sync, which varied a lot between runs.
 
 Crash safety was tested in two ways. The suite in [tests/db.lych](../../tests/db.lych) restores the files to their state at chosen moments (log synced but main file not written, log cut at a dozen points, a byte of the log flipped, half-written pages in the main file, a log that is garbage) and checks that each transaction is fully there or fully absent. [docs/bench/db_crash.sh](../bench/db_crash.sh) kills a writer process ([db_crash.lych](../bench/db_crash.lych)) at random moments and checks after each kill that the database holds exactly the last committed transaction, its keys, its rows and its index. On Windows [docs/bench/db_crash.ps1](../bench/db_crash.ps1) does the same with `Stop-Process -Force`. Both passed 200 kills, on Windows and on Linux (WSL 2, ext4), in each of several runs. Power loss was not tested: it depends on the disk honoring the sync.

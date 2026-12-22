@@ -259,6 +259,10 @@ fn sort_by[T, K](xs []T, key fn(T) K) {
 fn __msort[T](xs []T, before fn(T, T) bool) {
 	n := len(xs)
 	if n < 2 { return }
+	if __wide(xs) == 0 {
+		__msort_small(xs, before)
+		return
+	}
 	src := xs[..]
 	dst := xs[..]
 	ea := __ld(__addr(src) + 16)
@@ -316,6 +320,38 @@ fn __msort[T](xs []T, before fn(T, T) bool) {
 		width = width * 2
 	}
 	__copy(__ld(__addr(xs) + 16), ea, n * 8)
+}
+
+// The same for elements of one byte, by index.
+fn __msort_small[T](xs []T, before fn(T, T) bool) {
+	n := len(xs)
+	src := xs[..]
+	dst := xs[..]
+	width := 1
+	while width < n {
+		for lo in 0..(n + 2 * width - 1) / (2 * width) {
+			a := lo * 2 * width
+			mid := min(a + width, n)
+			hi := min(a + 2 * width, n)
+			b := mid
+			for k in a..hi {
+				if a < mid && (b == hi || !before(src[b], src[a])) {
+					dst[k] = src[a]
+					a += 1
+				} else {
+					dst[k] = src[b]
+					b += 1
+				}
+			}
+		}
+		swap := src
+		src = dst
+		dst = swap
+		width = width * 2
+	}
+	if len(xs) == n {
+		for k in 0..n { xs[k] = src[k] }
+	}
 }
 
 // ---- numbers and text formatting ----

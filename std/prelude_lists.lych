@@ -14,8 +14,10 @@ fn __mk(n int, es int, where str, tid int) int {
 	if n > 1 << 44 { __trap("length too large", where) }
 	// Texts of up to 7 bytes would fit 48 bytes, but take 64 like the others: the class is
 	// then the same for nearly every short text and the data does not cross a cache line.
-	p := __alloc_as(max(24 + n * es + 1, 41), tid)
-	room := __room(p) - 24
+	size := max(24 + n * es + 1, 41)
+	p := __alloc_as(size, tid)
+	room := 0
+	if size > __LARGE { room = __large_size(p) - 24 } else { room = __room(p) - 24 }
 	if es == 8 { room = room >> 3 } else { room -= 1 }
 	__st(p, n)
 	__st(p + 8, room)
@@ -184,9 +186,14 @@ fn __bstr(b []byte) str {
 // The list object stays where it is. The first buffer of a list is part of its object and
 // is not freed here.
 fn __grow(xs int, es int, want int) {
+	size := max(want, 4) * es + 1
+	if size > __LARGE {
+		__large_grow(xs, es, size)
+		return
+	}
 	n := __ld(xs)
 	old := __ld(xs + 16)
-	nb := __raw(max(want, 4) * es + 1)
+	nb := __raw(size)
 	__copy(nb, old, n * es)
 	room := __room(nb)
 	if es == 8 { room = room >> 3 } else { room -= 1 }

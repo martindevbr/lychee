@@ -1,0 +1,238 @@
+// The options of `lychee test`: which tests run, how often, what they cost and which lines they
+// leave out. The entry function that runs the tests is written here, for the tests chosen.
+//
+// Coverage: before each statement of the program's own files a call marks one byte of a text
+// constant, which lies in the data section and so is one for all threads. The table that says
+// which byte is which statement is a text constant too, read when the tests are done.
+
+import "ast.lych"
+import "check_state.lych"
+import "lexer.lych"
+import "load.lych"
+import "parser.lych"
+import "tast.lych"
+import "tast_walk.lych"
+
+struct ToOptions {
+	// run only the tests with this text in their names, in upper or lower case; "" for all
+	only str
+	slow bool
+	bench bool
+	coverage bool
+	// where random() starts in each test, or "" for a new place each time
+	seed str
+	// set by to_entry: the program has no test with that name
+	missed bool
+}
+
+// Takes the options out of the words after `test`, wherever they stand, and leaves the files.
+fn to_parse(words []str) !ToOptions {
+	o := ToOptions{}
+	k := 0
+	while k < len(words) {
+		w := words[k]
+		if w == "--only" || w == "--seed" {
+			if k + 1 == len(words) { fail "${w} needs a value" }
+			if w == "--only" { o.only = words[k + 1] } else { o.seed = words[k + 1] }
+			if w == "--seed" && (!is_digits(o.seed) || len(o.seed) > 18) { fail "--seed needs a number" }
+			remove(words, k + 1)
+		} else if w == "--slow" {
+			o.slow = true
+		} else if w == "--bench" {
+			o.bench = true
+		} else if w == "--coverage" {
+			o.coverage = true
+		} else if starts_with(w, "--") {
+			fail "unknown option '${w}'; lychee test takes --only TEXT, --slow, --coverage, --bench and --seed N"
+		} else {
+			k += 1
+			continue
+		}
+		remove(words, k)
+	}
+	if o.bench && o.coverage { fail "--bench measures and --coverage slows down: use one of them" }
+	return o
+}
+
+// ---- the entry function ----
+
+// Puts the entry function for these options in the place of the loader's. The tests that are
+// left out are still checked, but not compiled. Fails when none is left.
+fn to_entry(prog PxProgram, o ToOptions) ! {
+	file := len(prog.files) - 1
+	src := make([]byte, 0)
+	names := make([]str, 0)
+	chosen := 0
+	push(src, "fn __run_tests() int {\n\tt := __TestRun{seed: ")
+	if o.seed == "" { push(src, "__os_ticks() % 1000000") } else { push(src, o.seed) }
+	push(src, "}\n")
+	for f in prog.funcs {
+		if !f.is_test { continue }
+		append(names, f.test_name)
+		if !contains(lower(f.test_name), lower(o.only)) { continue }
+		chosen += 1
+		push(src, "\t__run_test(t, \"${ld_escape_source(f.test_name)}\", ${f.name})\n")
+	}
+	if chosen == 0 && o.only != "" {
+		o.missed = true
+		if len(names) == 0 { fail "there are no tests" }
+		more := ""
+		if len(names) > 20 { more = " and ${len(names) - 20} more" }
+		fail "no test has \"${o.only}\" in its name; there are ${join(map(names[..min(20, len(names))], n => "\"${n}\""), ", ")}${more}"
+	}
+	if o.slow { push(src, "\t__run_slowest(t)\n") }
+	push(src, "\treturn t.failed\n}\nfn __entry() {\n\t__os_guard(true)\n\t__memcheck = 1\n\tfailed := __run_tests()\n\t__cleanups()\n")
+	// Objects still alive after every test has returned were never released, in this thread or
+	// in the threads the tests started.
+	push(src, "\tleaked := __live + __thread_leaks()\n\tif leaked != 0 { println(\"leaked: \${leaked} objects\") }\n")
+	push(src, "\tprintln(\"tests: \${${chosen} - failed} passed, \${failed} failed\")\n")
+	if o.coverage { push(src, "\t__cover_done()\n") }
+	push(src, "\tif failed > 0 { exit(1) }\n\texit(0)\n}\n")
+	push(src, "fn __cleanups() {\n")
+	for f in prog.funcs {
+		if starts_with(f.name, "__cleanup_") { push(src, "\t${f.name}()\n") }
+	}
+	push(src, "}\n")
+	// What only a benchmark needs is not compiled into other tests.
+	run := embed("test_run.txt")
+	if !o.bench { run = replace(run, "	if ok { __run_timed(name, f, ms) }\n", "") }
+	push(src, run)
+	// Names of the program and of this code must not meet.
+	if o.coverage { push(src, replace(replace(embed("test_cover.txt") + embed("cover_report.lych"), "cr_", "__cr_"), "CrFile", "__CrFile")) }
+	r := px_parse(str(src), "<entry>")
+	if len(r.diags) > 0 { fail "internal: ${px_diag_text(r.diags[0])}" }
+	prog.parses[file] = r
+	prog.funcs = filter(prog.funcs, f => f.file != file)
+	for it in r.unit.items {
+		pos := px_pos(r.ids.lines[it.id], r.ids.cols[it.id])
+		match it.k {
+			ItFn(f) {
+				if b := f.body { append(prog.funcs, PxPFunc{name: f.name, tparams: f.tparams, params: map(f.params, p => p.name), ptys: map(f.params, p => p.ty), ret: f.ret, fallible: f.fallible, body: b, file: file, pos: pos, sym: f.name}) }
+			}
+			ItStruct(name, tps, ms, _) { append(prog.structs, PxPStruct{name: name, tparams: tps, fields: map(ms, m => m.name), ftys: map(ms, m => m.types[0]), file: file, pos: pos}) }
+			else { }
+		}
+	}
+}
+
+// ---- coverage ----
+
+struct ToCover {
+	// the function being marked: its file, and the byte of each statement by file and position
+	file int
+	at map[int]int
+	// line of each byte, by file
+	points []ToPoint
+}
+
+struct ToPoint {
+	file int
+	pos int
+	bit int
+}
+
+fn to_mark(cv ToCover, body []PxTS) {
+	old := body[..]
+	while len(body) > 0 { remove(body, len(body) - 1) }
+	for s in old {
+		key := (cv.file << 48) | s.pos
+		if !has(cv.at, key) {
+			cv.at[key] = len(cv.points)
+			append(cv.points, ToPoint{file: cv.file, pos: s.pos, bit: len(cv.points)})
+		}
+		call := PxTE{k: TeCall("__cover_hit", [PxTE{k: TeInt(cv.at[key]), ty: TY_INT, pos: s.pos}]), ty: TY_VOID, pos: s.pos}
+		append(body, PxTS{k: TsExpr(call), pos: s.pos})
+		append(body, s)
+	}
+}
+
+// Marks the blocks inside a statement; the walk then goes into them.
+fn to_mark_inside(cv ToCover, s PxTS) {
+	match s.k {
+		TsIf(_, a, b) {
+			to_mark(cv, a)
+			to_mark(cv, b)
+		}
+		TsIfLet(_, _, _, a, b) {
+			to_mark(cv, a)
+			to_mark(cv, b)
+		}
+		TsWhile(_, b) { to_mark(cv, b) }
+		TsForEach(_, _, _, _, b) { to_mark(cv, b) }
+		TsForRange(_, _, _, _, _, b) { to_mark(cv, b) }
+		TsMatch(_, arms, _, els, _) {
+			for a in arms { to_mark(cv, a.body) }
+			to_mark(cv, els)
+		}
+		else { }
+	}
+}
+
+fn to_mark_catch(cv ToCover, e PxTE) {
+	match e.k {
+		TeCatch(_, _, _, body) { to_mark(cv, body) }
+		else { }
+	}
+}
+
+// The function or test of a file in which a line is, by the order of the text.
+struct ToPart {
+	name str
+	line int
+	is_test bool
+	// it has statements
+	body bool
+}
+
+fn to_parts(p PxParsed) []ToPart {
+	out := make([]ToPart, 0)
+	for it in p.unit.items {
+		line := p.ids.lines[it.id]
+		match it.k {
+			ItFn(f) {
+				if b := f.body { append(out, ToPart{name: f.name, line: line, body: len(b.stmts) > 0}) }
+			}
+			ItTest(n, _) { append(out, ToPart{name: n, line: line, is_test: true}) }
+			else { append(out, ToPart{line: line}) }
+		}
+	}
+	return out
+}
+
+// Marks the statements of the program's own files, and writes the table for the report: for
+// each file `F path`, for each function `N name` and then `line:column byte` for its statements.
+fn to_cover(prog PxProgram, out PxTProg) {
+	cv := ToCover{at: make(map[int]int)}
+	for f in out.funcs {
+		if out.trusted[f.file] || f.is_ext { continue }
+		cv.file = f.file
+		to_mark(cv, f.body)
+		lw_walk(cv, f.body, (c, s) => to_mark_inside(c, s), (c, e) => to_mark_catch(c, e))
+	}
+	sort(cv.points, (a, b) => a.file < b.file || (a.file == b.file && a.pos < b.pos))
+	table := make([]byte, 0)
+	k := 0
+	for file, name in out.files {
+		if out.trusted[file] { continue }
+		push(table, "F ${name}\n")
+		parts := to_parts(prog.parses[file])
+		for i, part in parts {
+			end := 1 << 40
+			if i + 1 < len(parts) { end = parts[i + 1].line }
+			if part.body { push(table, "N ${part.name}\n") }
+			while k < len(cv.points) && cv.points[k].file == file && px_pos_line(cv.points[k].pos) < end {
+				if part.body { push(table, "${px_pos_line(cv.points[k].pos)}:${px_pos_col(cv.points[k].pos)} ${cv.points[k].bit}\n") }
+				k += 1
+			}
+		}
+	}
+	for f in out.funcs {
+		if f.name == "__cover_bytes" { to_constant(f, repeat("0", len(cv.points))) }
+		if f.name == "__cover_table" { to_constant(f, str(table)) }
+	}
+}
+
+// Makes a function without parameters return a text.
+fn to_constant(f PxTFunc, text str) {
+	f.body[0] = PxTS{k: TsReturn(PxTE{k: TeStr(text), ty: TY_STR, pos: f.pos}), pos: f.pos}
+}

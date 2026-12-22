@@ -25,6 +25,11 @@ jobs:
           echo "sums=$(cd target/release && sha256sum -t lychee lychee.exe | tr -d '*' | tr -s ' \n' ' ')" >> "$GITHUB_OUTPUT"
       - name: Map of the files and their length
         run: python tools/repo_map.py --check
+      - name: Layout of the code, and that formatting changes no program
+        shell: bash
+        run: |
+          target/release/lychee.exe fmt --check compiler std examples templates
+          python tests/tools/fmt_check.py --rounds 1
       - name: Language test suites
         shell: bash
         run: |
@@ -39,6 +44,7 @@ jobs:
           for f in examples/*.lych docs/tokens/*.lych docs/trials/*/*.lych docs/bench/*.lych; do
             target/release/lychee.exe check "$f"
           done
+          (cd examples/shop && ../../target/release/lychee.exe test main.lych stock orders)
       - name: Project templates
         shell: bash
         run: |
@@ -73,6 +79,7 @@ jobs:
           python tests/tools/http_limits.py --tls
           python tests/tools/check_tutorial.py
           python tests/tools/db_power.py
+          python tests/tools/db_model.py --seeds 5
           (cd examples/board && ../../target/release/lychee.exe test main.lych)
           python tests/tools/check_aslr.py target/release/lychee.exe
           node editors/vscode/test/client_test.js target/release/lychee.exe
@@ -155,6 +162,7 @@ jobs:
           for f in examples/*.lych docs/tokens/*.lych docs/trials/*/*.lych docs/bench/*.lych; do
             target/release/lychee check "$f"
           done
+          (cd examples/shop && ../../target/release/lychee test main.lych stock orders)
       - name: The programs, commands and links of the skill
         run: python3 tests/tools/check_skill.py target/release/lychee
       - name: Project templates
@@ -202,12 +210,15 @@ jobs:
           python3 tests/lsp/test_lsp.py target/release/lychee
           python3 tests/mcp/test_mcp.py target/release/lychee
           python3 tests/tools/ws_frames.py
+          python3 tests/tools/diff_compress.py
+          python3 tests/tools/diff_zip.py
           python3 tests/tools/http_limits.py
           python3 tests/tools/tls_check.py
           python3 tests/tools/ws_frames.py --tls
           python3 tests/tools/http_limits.py --tls
           python3 tests/tools/check_tutorial.py
           python3 tests/tools/db_power.py
+          python3 tests/tools/db_model.py --seeds 5
           (cd examples/board && ../../target/release/lychee test main.lych)
           python3 tests/tools/check_aslr.py target/release/lychee
           node editors/vscode/test/client_test.js target/release/lychee

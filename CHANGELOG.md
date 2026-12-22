@@ -1,9 +1,30 @@
 # Changelog
 
-Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `Cargo.toml`.
+Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
 ## Unreleased
 
+- **WebAssembly programs could count wrong.** `if x != 0 { n += 1 }` with a byte `x`, and tests such as `flags & 8 != 0` kept as a value, gave the number itself where 1 was meant. Programs in 0.15.0 and before have it, and so did the playground; native programs do not.
+- A `[]bool` takes one byte for each element instead of eight: a sieve to 5 million takes a third of the time and a sixth of the memory. Large lists grow in place, without old copies: 100 million appends need 765 MB instead of 1,806.
+- **The database joins, counts and shrinks.** A `Query` can name a second table (`join`, `on`, `to`) and count and add up by group; the file gives back the space of what was deleted (`db_compact`, or by itself); a transaction may be larger than memory and goes to the log when it takes a quarter of the machine's. Inserts in a table with an index are faster. Files of older versions open as they are.
+- `http_serve` gives one client address at most a quarter of its connections.
+- A file or package that defines a function with a name such as `size`, `add`, `length` or `error_of` no longer takes the built-in form of that name away from the files that import it (E011 in 0.15.0).
+- **A failed `assert` no longer runs its expression a second time.** Effects happen once, and the message shows the values that were compared. All versions since at least 0.13 had this.
+- `lychee fmt` puts files and directories in the canonical layout, `--check` only reports; `lychee doc` prints functions with their comments; `lychee test` takes `--only`, `--coverage`, `--slow`, `--bench` and `--seed`.
+- **Certificates by themselves.** `http_tls_auto(AutoTls{names: ["example.com"], email: "...", agree_terms: true})?` in place of `http_tls`: the server asks Let's Encrypt for its certificate, proves the names on port 80, and renews it without a restart (ACME, RFC 8555). `staging: true` is for trying out. The owner of the site has to agree to the authority's terms. It was tested against an authority of our own, not yet against Let's Encrypt.
+- `http_tls` takes RSA keys of 2048 to 4096 bits. `rsa_pss_sign` and `rsa_key` in std/crypto; `pem_rsa_key`, `pem_key`, `pem_encode` and `x509_request` in std/x509.
+- New modules `std/big` (integers of any size and exact fractions) and `std/decimal` (exact decimals for money, with the rounding named). `std/time` has time zones with daylight saving time, ISO 8601 and RFC 2822 in both directions, patterns such as `%d/%m/%Y`, sums, differences and ISO weeks. All three give the results of Python over 330,000 compared cases.
+- The website has a new design, a search over the documentation, and a home page whose programs are checked by the compiler when it is built.
+- The checking interpreter needs a fifth of the memory it did (2.1 GB instead of 9.9 for the tests of the database), and refuses memory that was set aside but not made usable.
+- New modules: `std/compress` (gzip, zlib and deflate, in pieces too, with a limit on what unpacks), `std/zip`, and `std/args`, which reads the arguments of a command into a struct or an enum from its usage text.
+- `http_serve` and files are sent with gzip when the client takes it, it pays and it is safe: an answer to a request with a cookie or `Authorization`, or one that sets a cookie, is left alone (BREACH). `Response{gzip: true}` allows it. The http client unpacks answers.
+
+## 0.15.0
+
+The first version made without Rust: this compiler was built by 0.14.0, and then by itself.
+
+- **Packages:** `import "shop/stock"` takes a directory as a namespace, used as `stock.take(x)`. The files of a package see each other without imports, and names that start with `_` stay inside. Programs of one or a few files need none of it and are unchanged. It costs nothing at run time. See [docs/PACKAGES.md](docs/PACKAGES.md) and [examples/shop](examples/shop).
+- A new logo: a half-peeled lychee, in flat shapes ([assets](assets/README.md)).
 - **The compiler is written in Lychee alone.** The one in Rust is gone; its last commit has the tag `last-rust`.
 - The https server also exchanges keys on P-256, so programs that use the TLS of Windows Server 2022 and 2025 can connect to it. The https client on Linux connects to servers that lack X25519. `ecdh` in std/crypto.
 - Programs with threads run as WebAssembly: every thread is an instance of its own in a Web Worker, with nothing shared, so a page needs no special headers. Programs without `spawn` are byte for byte what they were. The playground compiles them too and has no interpreter any more: a count of primes on many threads takes under a second instead of 83.
@@ -13,7 +34,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 - Map literals: `{"a": 1}`, and `map[str]int{}` as in Go. `error_of(f(x))` gives the message of a failed call, for tests. `for k, v in f()` works on the result of a call, and `[]` goes where an optional list is expected.
 - Whole sessions that change a program of 1,240 lines were measured: they cost 1.4 to 1.6 times those in Python with Claude Haiku and about 1.13 times with Sonnet, with no difference in defects or regressions ([docs/trials](docs/trials/README.md)).
 - The compiler in Lychee and the library are in files of at most 600 lines, one responsibility each; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says which to open. `TODO.md` lists only what is open.
-- **Microcontrollers, first stage:** `lyc build --target esp32c3` makes programs for the ESP32-C3 without an operating system, as a flash image or ELF file, and `lyc run` and `lyc test` run them in a simulator. Results, checks and traces are those of a computer; ints stay 64-bit. `std/chip` has pins and registers. A blink takes 11.8 KB of flash. **Not yet tested on hardware.** See [docs/EMBEDDED.md](docs/EMBEDDED.md).
+- **Microcontrollers, first stage:** `lychee build --target esp32c3` makes programs for the ESP32-C3 without an operating system, as a flash image or ELF file, and `lychee run` and `lychee test` run them in a simulator. Results, checks and traces are those of a computer; ints stay 64-bit. `std/chip` has pins and registers. A blink takes 11.8 KB of flash. **Not yet tested on hardware.** See [docs/EMBEDDED.md](docs/EMBEDDED.md).
 - Linux: from 4 MB on, the heap uses huge pages: `pipeline` takes 76 ms instead of 110 and peaks at 151 MB instead of 138. Programs with little memory use what they did.
 - Text and maps: comparing, hashing and joining short texts work on whole words, and `m[k] = (m[k] or 0) + 1` and `m[k] += x` look the key up once. `words` went from 105 to 61 ms on Windows and from 90 to 57 on Linux.
 - Division: tests of a divisor for 0 and -1 go away where its range rules them out, and the slow 64-bit divide is out of line. The primes are within 3 to 7% of Rust.

@@ -338,6 +338,28 @@ fn __os_unpages(p int, size int) {
 	__syscall(11, p, size, 0, 0, 0, 0)
 }
 
+// Addresses without memory, or 0: mmap without access and with MAP_NORESERVE. __os_commit
+// makes pages of them usable and zero; __os_drop gives the memory of usable pages back, which
+// are then zero again (madvise, MADV_DONTNEED). Both work on whole pages.
+fn __os_reserve(size int) int {
+	p := __syscall(9, 0, size, 0, 16418, -1, 0)
+	if p < 0 { return 0 }
+	return p
+}
+
+fn __os_commit(p int, size int) bool {
+	return __syscall(10, p, size, 3, 0, 0, 0) == 0
+}
+
+// Asks for pages of 2 MB, which a kernel without them ignores.
+fn __os_huge(p int, size int) {
+	if size >= 2097152 { __syscall(28, p, size, 14, 0, 0, 0) }
+}
+
+fn __os_drop(p int, size int) bool {
+	return __syscall(28, p, size, 4, 0, 0, 0) == 0
+}
+
 // A call of the Linux system by its number, for std/host; -38, "not supported", elsewhere.
 fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
 	return __syscall(n, a, b, c, d, e, f)

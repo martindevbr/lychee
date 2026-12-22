@@ -172,6 +172,12 @@ fn tt_is_chan(tt PxTypes, t int) bool {
 	return tt.kind[t] == TYK_CHAN
 }
 
+// Elements of these types take one byte in a list, not eight. A []byte is a text as well; a
+// []bool is not.
+fn tt_is_small(t int) bool {
+	return t == TY_BYTE || t == TY_BOOL
+}
+
 fn tt_is_list(tt PxTypes, t int) bool {
 	return tt.kind[t] == TYK_LIST
 }

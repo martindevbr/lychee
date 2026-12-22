@@ -272,3 +272,128 @@ fn __os_conns() int {
 
 // The names in a directory are on the disk once a file in it is flushed.
 fn __os_sync_dir(path str) { }
+
+extern "kernel32.dll" "GlobalMemoryStatusEx" fn __memory_status(out ptr) i32
+
+// The memory of the machine in bytes; 0 when the system does not say.
+fn __os_memory() int {
+	s := make([]int, 8)
+	s[0] = 64
+	if __memory_status(s) == 0 { return 0 }
+	return s[1]
+}
+
+// ---- time zones, used by std/time ----
+
+// ICU, part of Windows since version 1703. A calendar of it moves by whole seconds.
+extern "icuin.dll" "ucal_getDefaultTimeZone" fn __icu_default(name ptr, size int, status ptr) i32
+extern "icuin.dll" "ucal_getCanonicalTimeZoneID" fn __icu_canonical(name ptr, n int, out ptr, size int, known ptr, status ptr) i32
+extern "icuin.dll" "ucal_open" fn __icu_open(name ptr, n int, locale ptr, kind int, status ptr) int
+extern "icuin.dll" "ucal_close" fn __icu_close(cal int)
+extern "icuin.dll" "ucal_setDateTime" fn __icu_set(cal int, year int, month int, day int, hour int, minute int, second int, status ptr)
+extern "icuin.dll" "ucal_get" fn __icu_get(cal int, field int, status ptr) i32
+extern "icuin.dll" "ucal_add" fn __icu_add(cal int, field int, n int, status ptr)
+extern "icuin.dll" "ucal_getTimeZoneTransitionDate" fn __icu_change(cal int, kind int, out ptr, status ptr) i32
+
+// The IANA name of the time zone of the computer, or "".
+fn __os_zone_name() str {
+	wide := make([]byte, 256)
+	status := make([]int, 1)
+	n := __icu_default(wide, 128, status)
+	if n < 1 || n > 127 || (status[0] & 0xFFFFFFFF) > 0 && (status[0] & 0x80000000) == 0 { return "" }
+	out := make([]byte, 0)
+	for i in 0..n { append(out, wide[2 * i]) }
+	return str(out)
+}
+
+extern "icuin.dll" "ucal_getTZDataVersion" fn __icu_version(status ptr) int
+extern "icuin.dll" "ucal_getWindowsTimeZoneID" fn __icu_windows(name ptr, n int, out ptr, size int, status ptr) i32
+extern "kernel32.dll" "GetTimeZoneInformationForYear" fn __zone_year(year int, zone ptr, out ptr) i32
+
+// Two bytes for each character of a name of a zone, and two zeros.
+fn __zone_wide(name str) []byte {
+	wide := make([]byte, 0)
+	for c in name {
+		append(wide, c)
+		append(wide, 0)
+	}
+	append(wide, 0)
+	append(wide, 0)
+	return wide
+}
+
+// The offsets of a zone in seconds by ICU: the first year that its data may not know, the
+// first offset, then the time of each change up to the year 2137, in seconds since 1970, and
+// the offset from then on. none for an unknown name.
+fn __os_zone(name str) ?[]int {
+	wide := __zone_wide(name)
+	status := make([]int, 1)
+	known := make([]int, 1)
+	__icu_canonical(wide, len(name), make([]byte, 256), 128, known, status)
+	if status[0] & 0xFFFFFFFF != 0 || known[0] & 255 == 0 { return none }
+	version := __icu_version(status)
+	cal := __icu_open(wide, len(name), "en", 1, status)
+	if cal == 0 || version == 0 { return none }
+	year := 0
+	for i in 0..4 { year = year * 10 + __ldb(version + i) - 48 }
+	// "2022g": from the fifth edition on, the data knows the whole year.
+	if __ldb(version + 4) >= 'e' { year += 1 }
+	// The offset is ZONE_OFFSET and DST_OFFSET together, in milliseconds.
+	__icu_set(cal, 1800, 0, 1, 0, 0, 0, status)
+	off := (__icu_get(cal, 15, status) + __icu_get(cal, 16, status)) / 1000
+	out := [year, off]
+	now := -5364662400 - off
+	change := make([]int, 1)
+	while __icu_change(cal, 0, change, status) & 255 != 0 {
+		t := int(__as_float(change[0]) / 1000.0)
+		if t >= 5301590400 || t <= now { break }
+		while now < t {
+			step := min(t - now, 2000000000)
+			// 13: SECOND
+			__icu_add(cal, 13, step, status)
+			now += step
+		}
+		append(out, t)
+		append(out, (__icu_get(cal, 15, status) + __icu_get(cal, 16, status)) / 1000)
+	}
+	__icu_close(cal)
+	if (status[0] & 0xFFFFFFFF) > 0 && status[0] & 0x80000000 == 0 { return none }
+	return out
+}
+
+// What the registry says about a zone in the years from..to: for each the offset of winter and
+// that of summer in seconds, and for the start of summer and the start of winter month, week
+// (5 is the last), weekday and second of the day, with month 0 for a year without summer time.
+// Windows Update keeps the registry current, and ICU not. [] when Windows has no such zone.
+fn __os_zone_years(name str, from int, to int) [][]int {
+	status := make([]int, 1)
+	zone := make([]byte, 432)
+	key := make([]byte, 256)
+	n := __icu_windows(__zone_wide(name), len(name), key, 128, status)
+	out := make([][]int, 0)
+	if n < 1 || n > 127 || status[0] & 0xFFFFFFFF != 0 { return out }
+	for i in 0..2 * n { zone[172 + i] = key[i] }
+	for y in from..to + 1 {
+		info := make([]byte, 172)
+		if __zone_year(y, zone, info) == 0 { return [] }
+		row := [-60 * (__zone_long(info, 0) + __zone_long(info, 84)), -60 * (__zone_long(info, 0) + __zone_long(info, 168))]
+		for at in [152, 68] {
+			// Year, month, weekday, day, hour, minute, second and millisecond, of two bytes.
+			f := make([]int, 0)
+			for i in 0..8 { append(f, info[at + 2 * i] + 256 * info[at + 2 * i + 1]) }
+			if f[0] != 0 { return [] }
+			append(row, f[1])
+			append(row, f[3])
+			append(row, f[2])
+			// Midnight at the end of a day is written as 23:59:59.999.
+			append(row, f[4] * 3600 + f[5] * 60 + f[6] + (f[7] + 1) / 1000)
+		}
+		if row[2] == 0 || row[6] == 0 { row = [row[0], row[0], 0, 0, 0, 0, 0, 0, 0, 0] }
+		append(out, row)
+	}
+	return out
+}
+
+fn __zone_long(b []byte, at int) int {
+	return (b[at] | (b[at + 1] << 8) | (b[at + 2] << 16) | (b[at + 3] << 24)) << 32 >> 32
+}

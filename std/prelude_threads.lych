@@ -142,7 +142,7 @@ fn __spawn(f int, arg int, kind int, d str, defs str) int {
 	if kind & 1 != 0 { __st(t + 16, __pack_node(arg, __buf(__addr(d)), __buf(__addr(defs)))) }
 	__st(t + 24, __salloc(__gsize()))
 	__st(t + 32, __types)
-	__st(t + 40, __memcheck)
+	__st(t + 40, __memcheck & 1)
 	__st(t + 48, __tty)
 	__st(t + 56, __sp0)
 	__st(t + 64, __proc)
@@ -156,7 +156,7 @@ fn __spawn(f int, arg int, kind int, d str, defs str) int {
 	// What this thread printed so far comes out before what the new one prints.
 	flush()
 	if !__os_thread(t) { __trap("the system cannot start another thread", "") }
-	if __kids == 0 || __nkids * 8 + 8 > __room(__kids) {
+	if __kids == 0 || __nkids * 8 + 8 > __large_size(__kids) {
 		nb := __raw(max(64, __nkids * 16))
 		if __kids != 0 {
 			__copy(nb, __kids, __nkids * 8)
@@ -218,7 +218,7 @@ fn __thread_run(t int) {
 	// Idle connections and other library state of this thread.
 	__cleanups()
 	flush()
-	if __memcheck != 0 && __live != 0 { __xadd(__proc + 32, __live) }
+	if __memcheck & 1 != 0 && __live != 0 { __xadd(__proc + 32, __live) }
 	// Nothing of this thread's heap is reachable from another thread: give it all back.
 	p := __chunks
 	while p != 0 {
@@ -226,6 +226,7 @@ fn __thread_run(t int) {
 		__os_unpages(p, __ld(p + 8))
 		p = next
 	}
+	__large_end()
 }
 
 // Objects that threads which already ended never released (test runs).
@@ -373,7 +374,7 @@ fn __chan_room(w int, ms int) bool {
 fn __sel_add(set int, w int) int {
 	n := 0
 	if set != 0 { n = __ld(set) }
-	if set == 0 || n * 8 + 16 > __room(set) {
+	if set == 0 || n * 8 + 16 > __large_size(set) {
 		more := __raw(max(48, n * 16 + 16))
 		if set != 0 {
 			__copy(more, set, n * 8 + 8)

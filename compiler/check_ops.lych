@@ -42,7 +42,7 @@ fn ck_make(c PxCk, t int, un PxU, pos int) PxTE {
 	tid := 0
 	if tt_counted(tt, elem) { tid = 1 }
 	size := 8
-	if elem == TY_BYTE { size = 1 }
+	if tt_is_small(elem) { size = 1 }
 	return te_call("__mk", [n, te_int(size, pos), here, te_int(tid, pos)], t, pos)
 }
 
@@ -92,6 +92,12 @@ fn ck_field(c PxCk, obj PxU, name str, pos int, fok bool, discard bool, expect i
 		return te_at(TeField(o, name, 0), TY_ERR, pos)
 	}
 	fix := "only structs have fields"
+	match obj.k {
+		UIdent(n) {
+			if ck_alias_file(c, n) >= 0 { fix = "the variable ${n} hides the import of that name here; rename the variable" }
+		}
+		else { }
+	}
 	if name == "len" || name == "length" || name == "size" { fix = "use `len(x)`" }
 	ck_error(c, pos, "E022", "${ck_show(c, t)} has no fields", fix)
 	return te_at(TeField(o, name, 0), TY_ERR, pos)
@@ -105,10 +111,10 @@ fn ck_struct_lit(c PxCk, name str, names []str, uvals []PxU, pos int) PxTE {
 fn ck_struct_lit_v(c PxCk, name str, names []str, uvals []PxU, pre []PxTE, checked bool, pos int) PxTE {
 	tt := c.tt
 	if !has(c.structs, name) {
-		s := px_nearest(name, keys(c.structs))
+		s := px_nearest(name, ck_seen_names(c, keys(c.structs)))
 		fix := "define `struct ${name} { ... }`"
 		if s != "" { fix = "did you mean `${s}`?" }
-		ck_error(c, pos, "E014", "unknown struct '${name}'", fix)
+		ck_unknown(c, pos, "E014", "struct", name, fix)
 		return te_at(TeInt(0), TY_ERR, pos)
 	}
 	di := c.structs[name]

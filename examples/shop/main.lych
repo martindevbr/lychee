@@ -1,0 +1,19 @@
+// A program of several packages: each directory is one, and `import "stock"` gives its names as
+// `stock.x`. Run: lychee run main.lych   Test a package: lychee test stock
+import "stock"
+import "orders"
+
+fn main() ! {
+	shelf := [stock.Item{name: "tea", left: 5, price: 300}, stock.Item{name: "cups", left: 1, price: 900}]
+	todo := [orders.Order{item: "tea", n: 4}, orders.Order{item: "cups", n: 2}, orders.Order{item: "pots", n: 1}]
+	for o in todo {
+		total := orders.place(shelf, o) catch e {
+			println("${o.n} x ${o.item}: ${e}")
+			continue
+		}
+		println("${o.n} x ${o.item}: ${orders.money(total)}")
+	}
+	for i in shelf {
+		if i.is_low() { println("order more ${i.name}") }
+	}
+}

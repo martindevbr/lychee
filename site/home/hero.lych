@@ -1,0 +1,18 @@
+struct Item { name str  qty int }
+
+fn parse(line str) !Item {
+	parts := split(line, "=")
+	if len(parts) != 2 { fail "no quantity in '${line}'" }
+	qty := parse_int(trim(parts[1]))?
+	return Item{name: trim(parts[0]), qty: qty}
+}
+
+fn main() {
+	for line in ["lychees = 40", "mangoes = many", "plums"] {
+		item := parse(line) catch e {
+			println("skipped: ${e}")
+			continue
+		}
+		println("${item.qty} ${item.name}")
+	}
+}

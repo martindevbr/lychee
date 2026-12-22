@@ -4,9 +4,16 @@
 // new lists are compared too.
 import "std/crypto"
 import "std/encoding"
+import "std/x509"
 
 fn main() ! {
 	what := args()[0]
+	if what == "rsa" {
+		// The library of this run says begin and end itself, around the part with the secrets of
+		// the signature that loading a key makes (see ct_trace.py).
+		println(len((pem_rsa_key(args()[1])? or RsaKey{}).n))
+		return
+	}
 	key := hex_decode(args()[1])?
 	digest := sha256(bytes(args()[2]))
 	// Tables are made at the first use, and are not secret.

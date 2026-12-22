@@ -1,0 +1,160 @@
+// Part of std/zip: writing an archive.
+
+struct ZipWriter {
+	// Inside: the open file, or -1 and the bytes in out; its path; the bytes written; the list of
+	// files, which goes to the end, and how many there are.
+	file int
+	path str
+	out []byte
+	at int
+	list []byte
+	count int
+	names map[str]bool
+}
+
+// Starts a new archive, replacing a file that is there: then zip_add and zip_add_file for each
+// file, and zip_finish, without which it is no archive.
+fn zip_create(path str) !ZipWriter {
+	h := __os_open(path, 1)
+	if h == -1 { fail "cannot create ${path}" }
+	return __zip_writer(h, path)
+}
+
+fn __zip_writer(h int, path str) ZipWriter {
+	return ZipWriter{file: h, path: path, out: make([]byte, 0), list: make([]byte, 0), names: make(map[str]bool)}
+}
+
+// Adds a file with these bytes. The name has / between its parts; one that ends with / is an
+// empty directory.
+fn zip_add(w ZipWriter, name str, data str) ! {
+	at := __zip_begin(w, name)?
+	packed := data
+	method := 0
+	if len(data) > 0 {
+		packed = deflate(data)
+		method = 8
+		if len(packed) >= len(data) {
+			packed = data
+			method = 0
+		}
+	}
+	__zip_write(w, packed)?
+	__zip_end(w, name, at, method, __crc32(0, __buf(__addr(data)), len(data)), len(packed), len(data), unix_time())?
+}
+
+// Adds a file of the disk, of any size, in pieces.
+fn zip_add_file(w ZipWriter, name str, path str) ! {
+	h := __os_open(path, 0)
+	if h == -1 { fail "cannot open ${path}" }
+	__zip_add_open(w, name, path, h) catch e {
+		__os_close(h)
+		fail e
+	}
+	__os_close(h)
+}
+
+fn __zip_add_open(w ZipWriter, name str, path str, h int) ! {
+	at := __zip_begin(w, name)?
+	start := w.at
+	p := packer("deflate")
+	buf := make([]byte, 262144)
+	crc := 0
+	size := 0
+	while true {
+		n := __os_read(h, __buf(__addr(buf)), len(buf))
+		if n < 0 { fail "cannot read ${path}" }
+		if n == 0 { break }
+		crc = __crc32(crc, __buf(__addr(buf)), n)
+		size += n
+		__zip_write(w, pack(p, __str_at(__buf(__addr(buf)), n)))?
+	}
+	__zip_write(w, pack_end(p))?
+	__zip_end(w, name, at, 8, crc, w.at - start, size, __os_mtime(h))?
+}
+
+// Writes the list of files and closes the archive.
+fn zip_finish(w ZipWriter) ! {
+	at := w.at
+	end := make([]byte, 0)
+	push(end, "PK\x05\x06\x00\x00\x00\x00")
+	__zip_put(end, w.count, 2)
+	__zip_put(end, w.count, 2)
+	__zip_put(end, len(w.list), 4)
+	__zip_put(end, at, 4)
+	__zip_put(end, 0, 2)
+	__zip_write(w, "${str(w.list)}${str(end)}") catch e {
+		__zip_abandon(w)
+		fail e
+	}
+	if w.file != -1 { __os_close(w.file) }
+	w.file = -2
+}
+
+// Closes and deletes an archive that will not be finished.
+fn __zip_abandon(w ZipWriter) {
+	if w.file < 0 { return }
+	__os_close(w.file)
+	__os_delete(w.path)
+	w.file = -2
+}
+
+// ---- the format ----
+
+fn __zip_put(out []byte, v int, n int) {
+	for i in 0..n { append(out, byte((v >> (i * 8)) & 255)) }
+}
+
+fn __zip_write(w ZipWriter, data str) ! {
+	if w.file == -2 { fail "the archive is finished" }
+	if w.at + len(data) > 0xFFFFFFFF { fail "archives above 4 GB are not supported" }
+	if w.file == -1 {
+		push(w.out, data)
+	} else if !__os_pwrite(w.file, __buf(__addr(data)), len(data), w.at) {
+		fail "cannot write ${w.path}"
+	}
+	w.at += len(data)
+}
+
+// The header of a file, whose checksum and sizes are filled in after its data. Returns its place.
+fn __zip_begin(w ZipWriter, name str) !int {
+	if name == "" || __zip_name(name) != name || len(name) > 65535 { fail "the name ${__zip_shown(name)} is not safe in an archive: use a path below a directory, with /" }
+	if has(w.names, name) { fail "the archive has ${name} already" }
+	if w.count == 65535 { fail "archives with more than 65535 files are not supported" }
+	w.names[name] = true
+	at := w.at
+	__zip_write(w, "PK\x03\x04${repeat("\x00", 26)}${name}")?
+	return at
+}
+
+fn __zip_end(w ZipWriter, name str, at int, method int, crc int, packed int, size int, time int) ! {
+	if size > 0xFFFFFFFE || packed > 0xFFFFFFFE { fail "files above 4 GB are not supported" }
+	d := date_from_unix(max(time, 315532800))
+	// Version 2.0, names in UTF-8, then what is only known now.
+	h := make([]byte, 0)
+	__zip_put(h, 20, 2)
+	__zip_put(h, 0x800, 2)
+	__zip_put(h, method, 2)
+	__zip_put(h, (d.hour << 11) | (d.minute << 5) | (d.second / 2), 2)
+	__zip_put(h, (min(d.year - 1980, 127) << 9) | (d.month << 5) | d.day, 2)
+	__zip_put(h, crc, 4)
+	__zip_put(h, packed, 4)
+	__zip_put(h, size, 4)
+	__zip_put(h, len(name), 2)
+	__zip_put(h, 0, 2)
+	if w.file == -1 {
+		for i, b in h { w.out[at + 4 + i] = b }
+	} else if !__os_pwrite(w.file, __buf(__addr(h)), len(h), at + 4) {
+		fail "cannot write ${w.path}"
+	}
+	// The same in the list, where a file made by Unix has its mode: 644, or 755 for a directory.
+	l := w.list
+	push(l, "PK\x01\x02\x14\x03")
+	push(l, str(h))
+	__zip_put(l, 0, 6)
+	mode := 0x81A4
+	if ends_with(name, "/") { mode = 0x41ED }
+	__zip_put(l, mode << 16, 4)
+	__zip_put(l, at, 4)
+	push(l, name)
+	w.count += 1
+}

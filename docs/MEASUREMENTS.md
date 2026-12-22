@@ -4,7 +4,7 @@ Every number of the [README](../README.md) chart, with how it was taken and its 
 
 ## Scoreboard
 
-Where Lychee stands against other languages, updated at each version. This table is for version 0.14; a section names the version where a number is older. Every number is measured with files in this repository; the sections below explain each one and its limits.
+Where Lychee stands against other languages, updated at each version. This table is for version 0.15; a section names the version where a number is older. Every number is measured with files in this repository; the sections below explain each one and its limits.
 
 | Measure | Lychee | Python | Rust | Verdict |
 |---|---|---|---|---|
@@ -35,7 +35,7 @@ Where Lychee stands against other languages, updated at each version. This table
 | **Numbers** | | | | |
 | Largest error of the math functions, in units of the last place | 0.5 to 0.9; 1.3 for `atan2`, 2.0 for `sinh` and `tanh` | 0.5 to 1 (C library) | 0.5 to 1 | level; it was up to 4, and wrong on large arguments |
 | Random expressions and programs giving the result of a Python model | 400,000 of 400,000 | | not measured | after the fixes listed under [Numbers and algorithms](measurements/numbers.md) |
-| Ten math and logic problems, tokens of the solutions | 5,554 | 4,739 | not written | 17% more than Python, **goal not met** |
+| Ten math and logic problems, tokens of the solutions | 5,243 | 4,719 | not written | 11% more than Python, **goal not met** |
 | The same ten problems, run time | 0.22 s | 2.7 s | not written | 12 times faster than Python |
 | **Network** | | | | |
 | HTTP GET on a kept local connection | 60 us | 290 us | 53 us | 1.1 times the Rust time, 5 times faster than Python |
@@ -46,7 +46,7 @@ Where Lychee stands against other languages, updated at each version. This table
 | 100,000 inserts in one transaction | 0.31 s | 1.5 s | not measured | 5 times faster |
 | 100,000 point reads | 0.11 s | 1.7 s | not measured | much faster, but Python's cost per call is included |
 | Commits per second, each synced to disk | 1,000 | 1,100 (WAL), 320 (default) | not measured | same as SQLite's WAL mode |
-| Rows with an indexed field, inserted in one transaction | 0.58 s | 0.48 s | not measured | 1.2 times slower |
+| Rows with an indexed field, inserted in one transaction | 0.25 s | 0.33 s | not measured | 1.3 times faster |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
 | Language tests passing | 411 on each system (386 language and library, 25 of the compiler in Lychee) | | | |
@@ -137,5 +137,6 @@ Each part is a file of `docs/measurements/`; open only the one you need.
 | [HTTP client](measurements/http-client.md) | A local server (docs/bench/http_server.lych) answers each GET with 1 KB. |
 | [HTTPS and cryptography](measurements/crypto.md) | Ryzen 5 5600GT, 21 December 2026, while other programs used half of the machine or more, so rounds differ by up to a factor of 1.7 and only the direction is certain. |
 | [Numbers and algorithms](measurements/numbers.md) | After 0.11 the numbers and the algorithms of the library were checked against Python and measured. |
+| [Big integers, fractions, decimals and time zones](measurements/exact-numbers.md) | std/big, std/decimal and std/time against Python: differences found, speed, tokens. |
 | [Linear algebra and solvers](measurements/linalg.md) | Without the machine code (as on a processor without FMA) `matmul` of 1000 rows takes 228 ms and `solve` 116 ms. |
 | [Database](measurements/database.md) | With a million keys (one run each, WAL for SQLite) |

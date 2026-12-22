@@ -239,7 +239,10 @@ fn _check(s LsServer, d LsDoc) {
 		if o.uri != d.uri { open[o.key] = o.text }
 	}
 	started := time_ms()
-	a := ls_check(d.path, d.text, open, d.parses, s.std_dir)
+	// Once a document was read with its package it stays there.
+	package := false
+	if c := d.check { package = c.package }
+	a := ls_check(d.path, d.text, open, d.parses, s.std_dir, package)
 	d.check = a
 	if (env("LYCHEE_TIME") or "") != "" { print_err("lychee lsp: checked ${d.path} in ${time_ms() - started} ms\n") }
 	_notify("textDocument/publishDiagnostics", js_obj(["uri", fx_quote(d.uri), "diagnostics", js_list(map(a.diags, x => ls_diag(a, x)))]))
@@ -327,7 +330,13 @@ fn _module(s LsServer, d LsDoc, path str) str {
 	} else if pk_is_package(path) {
 		target = ls_package_file(px_dir(d.path), path)
 	} else {
-		target = px_source_path(px_join(px_dir(d.path), path))
+		target = ls_import_file(px_dir(d.path), path)
+	}
+	// A package opens at its first file.
+	if is_dir(target) {
+		names := filter(ld_dir_names(target), n => !ld_test_name(n))
+		if len(names) == 0 { return "null" }
+		target = px_join(target, names[0])
 	}
 	if target == "" { return "null" }
 	return js_obj(["uri", fx_quote(_path_uri(s, target)), "range", ls_range_of(0, 0, 0, 0)])

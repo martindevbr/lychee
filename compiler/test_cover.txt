@@ -1,0 +1,36 @@
+
+fn __cover_bytes() str { return "" }
+fn __cover_table() str { return "" }
+
+fn __cover_hit(k int) { __stb(__buf(__addr(__cover_bytes())) + k, 49) }
+
+// Prints the report, or adds what ran to the file that LYCHEE_COVER names, for the compiler
+// to put the programs of one `lychee test` together.
+fn __cover_done() {
+	// Never so: the calls are put in after the program is checked, and only what is called is.
+	if __memcheck == 0 { __cover_hit(0) }
+	bytes := __cover_bytes()
+	out := make([]byte, 0)
+	for row in split(__cover_table(), "\n") {
+		if row != "" && is_digit(row[0]) {
+			space := find(row, " ")
+			push(out, row[..space + 1])
+			append(out, bytes[parse_int(row[space + 1..]) or 0])
+		} else {
+			push(out, row)
+		}
+		append(out, '\n')
+	}
+	text := str(out)
+	if path := env("LYCHEE_COVER") {
+		h := __os_open(path, 2)
+		if h != -1 {
+			__os_put(h, __buf(__addr(text)), len(text))
+			__os_close(h)
+			return
+		}
+	}
+	files := make([]CrFile, 0)
+	cr_add(files, text)
+	print(cr_report(files))
+}

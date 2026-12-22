@@ -42,7 +42,13 @@ fn ckt_check_file(path str) str {
 	// Programs for a page import std/js.
 	if starts_with(path, "examples/browser/") { mode += LD_WASM }
 	if starts_with(path, "examples/chip/") { mode += LD_CHIP }
-	return ckt_text(px_load(path, mode, "std"))
+	r := px_load(path, mode, "std")
+	if len(r.diags) > 0 { return ckt_text(r) }
+	diags := px_check(r.prog).diags
+	// As the command does: a file of a package may need the files beside it.
+	if ld_needs_package(path, r.prog, diags) { return ckt_text(px_load(path, mode + LD_PACKAGE, "std")) }
+	if len(diags) == 0 { return "ok" }
+	return join(map(diags, d => px_diag_text(d)), "\n")
 }
 
 test "every file that lychee check accepts checks clean" {
@@ -208,7 +214,7 @@ fn ckt_pkg_expected() []str {
 		"tests/pkgproj/t.lych:1:1 E002 lychee.lock has example.com/acme/old v1.0.0 but lychee.mod asks for v2.0.0 | fix: run `lychee get`",
 		"tests/pkgproj/t.lych:1:1 E002 package 'example.com/acme/nolock' is not in lychee.lock | fix: run `lychee get`",
 		"tests/pkgproj/t.lych:1:1 E002 package 'example.com/nobody/thing/x' is not in lychee.mod | fix: run `lychee add example.com/nobody/thing@<version>`",
-		"tests/pkgproj/t.lych:1:1 E002 package 'example.com/acme/good' v1.0.0 has no file 'nope.lych' | fix: the path after the package names a file in its repository",
+		"tests/pkgproj/t.lych:1:1 E002 package 'example.com/acme/good' v1.0.0 has no file 'nope.lych' | fix: the path after the package names a file or a directory in its repository",
 		"t.lych:1:1 E002 package 'github.com/user/repo' needs a lychee.mod in the project's directory | fix: run `lychee add github.com/user/repo@<version>` there",
 	]
 }

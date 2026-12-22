@@ -6,7 +6,7 @@ The TLS 1.3 server behind `http_tls` ([HTTPS server](../REFERENCE.md#https-serve
 |---|---|
 | Key exchange | X25519 or P-256. X25519 when the client sent keys for both, P-256 when it sent one for that alone, as the TLS of Windows Server 2025 does; a HelloRetryRequest, for X25519 if the client has it, when it sent neither (Windows Server 2022) |
 | Ciphers | TLS_AES_128_GCM_SHA256, TLS_CHACHA20_POLY1305_SHA256. ChaCha20 when the client puts it first or the processor has no AES instructions |
-| Certificates | ECDSA P-256 with SHA-256, P-384 with SHA-384 |
+| Certificates | ECDSA P-256 with SHA-256, P-384 with SHA-384, RSA of 2048 to 4096 bits with PSS and SHA-256 |
 | Extensions | SNI, ALPN (`http/1.1`), session tickets, KeyUpdate in both directions |
 | Refused with an alert | TLS 1.2 and older (`protocol_version`), no common cipher, group or signature (`handshake_failure`), ALPN without `http/1.1`, everything malformed |
 | Not supported | TLS_AES_256_GCM_SHA384, P-384 and post-quantum key exchange, early data (dropped when a client sends it), client certificates, OCSP stapling, certificate compression |

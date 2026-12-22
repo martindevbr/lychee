@@ -178,7 +178,7 @@ def resumed():
 
 
 def names():
-    for name, want in [("localhost", "cert"), ("a.example.test", "cert"), ("other.test", "cert384"), ("x.other.test", "cert384")]:
+    for name, want in [("localhost", "cert"), ("a.example.test", "cert"), ("other.test", "cert384"), ("x.other.test", "cert384"), ("big.test", "rsa2048_cert")]:
         with tls(name=name) as s:
             der = ssl.PEM_cert_to_DER_cert(open(path(want + ".pem")).read())
             check("certificate for " + name, s.getpeercert(True) == der)
@@ -747,7 +747,7 @@ def main():
         server, env = [programs[0]], dict(os.environ, LYCHEE_HOST="127.0.0.1")
         if CHECKING:
             server, env["LYCHEE_INTERP"] = [lychee, "run", os.path.join(ROOT, "tests", "tools", "tls_server.lych")], "check"
-        p = subprocess.Popen(server + [str(PORT), str(PLAIN), "live.pem", "live.key", "cert384.pem", "key384.pem"], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=open(path("err"), "ab"), **flags)
+        p = subprocess.Popen(server + [str(PORT), str(PLAIN), "live.pem", "live.key", "cert384.pem", "key384.pem", "rsa2048_cert.pem", "rsa2048_key.pem"], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=open(path("err"), "ab"), **flags)
         SERVER, CLIENT = p, programs[1]
         try:
             check("the server starts", until(lambda: ask("GET", "/hello")[0] == 200, 10), ask("GET", "/hello"))

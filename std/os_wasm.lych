@@ -171,6 +171,15 @@ fn __os_chunk(size int) int { return __os_pages(size) }
 
 fn __os_unpages(p int, size int) { }
 
+// There are no addresses apart from memory: whoever asks for some does without.
+fn __os_reserve(size int) int { return 0 }
+
+fn __os_commit(p int, size int) bool { return false }
+
+fn __os_huge(p int, size int) { }
+
+fn __os_drop(p int, size int) bool { return false }
+
 // No signals and no faults reach the program: the host stops it.
 fn __os_guard(main bool) { }
 fn __os_on_stop() { }

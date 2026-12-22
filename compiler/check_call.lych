@@ -44,9 +44,9 @@ fn ck_bad(pos int) PxTE {
 	return te_at(TeInt(0), TY_ERR, pos)
 }
 
-// Lowered list operation by element type: byte, counted reference, or 8-byte value.
+// Lowered list operation by element type: 1-byte value, counted reference, or 8-byte value.
 fn ck_list_fn(c PxCk, base str, e int) str {
-	if e == TY_BYTE { return "${base}1" }
+	if tt_is_small(e) { return "${base}1" }
 	if tt_counted(c.tt, e) { return "${base}r" }
 	return "${base}8"
 }
@@ -489,14 +489,14 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			for k in keys(c.sigs) {
 				if !starts_with(k, "__") && find(k, "[") < 0 { append(cands, px_plain(k)) }
 			}
-			s := px_nearest(name, cands)
+			s := px_nearest(name, ck_seen_names(c, cands))
 			if s != "" {
 				fix = "did you mean `${s}`?"
 			} else {
 				fix = "define it with `fn`, or import the module that has it (see `lychee spec`)"
 			}
 		}
-		ck_error(c, pos, "E011", "unknown function '${name}'", fix)
+		ck_unknown(c, pos, "E011", "function", name, fix)
 		return ck_bad(pos)
 	}
 	sig := c.sigs[name]

@@ -8,7 +8,8 @@ division instructions, the known ones on x86-64, are counted.
 
 Needs the Python module capstone (python3-capstone). From the repository root:
 
-    python3 tests/tools/ct_trace.py [--program PATH]        a minute or two
+    python3 tests/tools/ct_trace.py [--program PATH]        about 25 minutes
+    python3 tests/tools/ct_trace.py --only sign             one operation
 
 Exit status 1 when two keys leave different traces, or when the operation that is expected to
 differ does not.
@@ -17,6 +18,7 @@ import argparse
 import array
 import ctypes
 import os
+import shutil
 import signal
 import subprocess
 import sys
@@ -27,6 +29,7 @@ import capstone
 from capstone import x86
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+LYCHEE = os.path.join(ROOT, "target", "release", "lychee")
 libc = ctypes.CDLL(None, use_errno=True)
 libc.ptrace.argtypes = [ctypes.c_long, ctypes.c_long, ctypes.c_void_p, ctypes.c_void_p]
 libc.ptrace.restype = ctypes.c_long
@@ -88,6 +91,28 @@ def message(program, key, size):
     for n in range(100, 1000):
         if subprocess.run([program, "size", key, str(n)], stdout=subprocess.PIPE).stdout.strip() == size:
             return str(n)
+
+
+def rsa_program(folder):
+    """The program with a library that marks the part of an RSA signature that sees the key: the
+    rest, a check of the signature, depends on its public numbers. The exponents are cut to 16 of
+    their 256 digits, which all take the same steps; whole ones would take hours."""
+    std = os.path.join(folder, "std")
+    shutil.copytree(os.path.join(ROOT, "std"), std)
+    path = os.path.join(std, "crypto_rsa_sign.lych")
+    text = open(path, encoding="utf-8").read()
+    line = "\tsig := __rsa_private(key, em)\n"
+    assert text.count(line) == 1
+    digits = "\tw := 16 * (k - 1) - 1\n"
+    assert text.count(digits) == 1
+    text = text.replace(digits, "\tw := 15\n")
+    with open(path, "w", encoding="utf-8") as f:
+        f.write(text.replace(line, '\t__eprint("begin\\n")\n%s\t__eprint("end\\n")\n' % line))
+    out = os.path.join(folder, "ct-rsa")
+    subprocess.run([LYCHEE, "build", os.path.join(ROOT, "tests", "tools", "ct_trace.lych"), "-o", out], check=True, stdout=subprocess.DEVNULL, env=dict(os.environ, LYCHEE_STD=std))
+    for k in "ab":
+        KEYS["rsa " + k] = subprocess.run(["openssl", "genrsa", "2048"], check=True, capture_output=True, text=True).stdout
+    return out
 
 
 def trace(program, what, key):
@@ -166,10 +191,11 @@ def main():
         program = a.program and os.path.abspath(a.program)
         if not program:
             program = os.path.join(tmp, "ct")
-            subprocess.run([os.path.join(ROOT, "target", "release", "lychee"), "build", os.path.join(ROOT, "tests", "tools", "ct_trace.lych"), "-o", program], check=True, stdout=subprocess.DEVNULL)
+            subprocess.run([LYCHEE, "build", os.path.join(ROOT, "tests", "tools", "ct_trace.lych"), "-o", program], check=True, stdout=subprocess.DEVNULL)
         for what, keys, same in [
             ("sign", ["a", "one", "last", "zeros", "b"], True),
             ("sign384", ["a", "one", "last", "b"], True),
+            ("rsa", ["rsa a", "rsa b"], True),
             ("public", ["a", "one", "last", "zeros"], True),
             ("ecdh", ["a", "one", "last", "zeros"], True),
             ("x25519", ["a", "one", "last", "zeros"], True),
@@ -181,10 +207,11 @@ def main():
             if a.only and a.only != what:
                 continue
             t = time.time()
-            first, divs, names = trace(program, what, keys[0])
+            exe = rsa_program(tmp) if what == "rsa" else program
+            first, divs, names = trace(exe, what, keys[0])
             differ = ""
             for k in keys[1:]:
-                other, _, more = trace(program, what, k)
+                other, _, more = trace(exe, what, k)
                 if other != first:
                     at = next((i for i, (x, y) in enumerate(zip(first, other)) if x != y), min(len(first), len(other)))
                     back = at

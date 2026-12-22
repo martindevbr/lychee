@@ -1,7 +1,9 @@
 // The names each file sees: private names, clashes, `import as`.
 
+import "check_names.lych"
 import "check_state.lych"
 import "load.lych"
+import "paths.lych"
 
 fn ld_user(l PxLoader, f int) bool {
 	return f < len(l.prog.trusted) && !l.prog.trusted[f]
@@ -14,9 +16,10 @@ fn ld_note_def(files_of map[str][]int, n str, f int) {
 }
 
 // The internal name of a definition in file f: name@f when several user files define it,
-// except in the main file.
+// except in the main file, and always for what the compiler answers itself.
 fn ld_rename(l PxLoader, files_of map[str][]int, n str, f int) str {
-	if f != l.main_file && len(files_of[px_written(n)]) > 1 { return "${n}@${f}" }
+	// Without a file, `embed` and `error_of` are the calls that the compiler answers.
+	if n == "embed" || n == "error_of" || (f != l.main_file && (len(files_of[px_written(n)]) > 1 || ck_is_foreign(n))) { return "${n}@${f}" }
 	return n
 }
 
@@ -96,10 +99,13 @@ fn ld_finish(l PxLoader) {
 			ld_own_add(l, own, prog.const_names[i], f)
 		}
 	}
+	ld_defined_twice(l, own)
 	// Files that import each other see the same names, unless two files define one name.
-	clash := false
+	// Names of packages do not mix with those of other files, but where a file of a package is
+	// also imported as a file.
+	clash := ld_mixed(l)
 	for w, fs in files_of {
-		if len(fs) > 1 && !starts_with(w, "_") { clash = true }
+		if len(fs) > 1 && !starts_with(w, "_") && len(filter(fs, f => ck_package(prog, f) < 0)) > 1 { clash = true }
 	}
 	for f in 0..nfiles { append(prog.scopes, PxScope{user: ld_user(l, f), names: make(map[str][]str), aliases: make(map[str]int), links: l.links[f]}) }
 	for sc in prog.scopes {
@@ -108,6 +114,93 @@ fn ld_finish(l PxLoader) {
 		}
 	}
 	if clash { ld_by_growth(l, own) } else { ld_by_reach(l, own) }
+	if len(prog.packages) > 0 { ld_package_names(l, own) }
+}
+
+// Reports a name that two files of one package define.
+fn ld_defined_twice(l PxLoader, own []LdOwn) {
+	prog := l.prog
+	for p in prog.packages {
+		first := make(map[str]int)
+		for f in p.files {
+			for w in own[f].ws {
+				if !has(first, w) {
+					first[w] = f
+				} else if first[w] != f {
+					ld_diag(l, prog.files[f], ld_place(prog, w, f), "E015", "'${w}' is defined twice in the package \"${p.path}\"; the other one is in ${px_base(prog.files[first[w]])}", "remove or rename one definition: the files of a package share their names")
+				}
+			}
+		}
+	}
+}
+
+// Where a file defines a name.
+fn ld_place(prog PxProgram, w str, file int) int {
+	for f in prog.funcs {
+		if f.file == file && !f.is_test && px_written(f.name) == w { return f.pos }
+	}
+	for s in prog.structs {
+		if s.file == file && px_written(s.name) == w { return s.pos }
+	}
+	for e in prog.enums {
+		if e.file == file && (px_written(e.name) == w || any(e.variants, v => px_written(v) == w)) { return e.pos }
+	}
+	ids := prog.parses[file].ids
+	for it in prog.parses[file].unit.items {
+		match it.k {
+			ItConst(n, _) {
+				if n == w { return px_pos(ids.lines[it.id], ids.cols[it.id]) }
+			}
+			else { }
+		}
+	}
+	return px_pos(1, 1)
+}
+
+// Whether a file outside a package imports one of its files by name.
+fn ld_mixed(l PxLoader) bool {
+	for f, links in l.links {
+		for lk in links {
+			p := ck_package(l.prog, lk.file)
+			if lk.alias == "" && p >= 0 && ck_package(l.prog, f) != p { return true }
+		}
+	}
+	return false
+}
+
+fn ld_public_names(p PxPackage, own []LdOwn) map[str][]str {
+	m := make(map[str][]str)
+	for f in p.files {
+		for i, w in own[f].ws {
+			if !starts_with(w, "_") { ld_put(m, w, own[f].ns[i]) }
+		}
+	}
+	return m
+}
+
+// The files of a package export its public names, all of them, and see all its names; those
+// come before the ones that a file gets from the files it imports.
+fn ld_package_names(l PxLoader, own []LdOwn) {
+	prog := l.prog
+	for k, p in prog.packages {
+		public := ld_public_names(p, own)
+		inside := make(map[str][]str)
+		for f in p.files {
+			for i, w in own[f].ws { ld_put(inside, w, own[f].ns[i]) }
+		}
+		for f in p.files {
+			prog.exports[f] = public
+			sc := prog.scopes[f]
+			if !any(sc.links, lk => lk.alias == "" && ck_package(prog, lk.file) != k) {
+				sc.names = inside
+				continue
+			}
+			names := make(map[str][]str)
+			for w, ns in sc.names { names[w] = ns }
+			for w, ns in inside { names[w] = ns }
+			sc.names = names
+		}
+	}
 }
 
 // Marks the files whose names file f takes over: f, and what it imports without an alias.
@@ -159,7 +252,13 @@ fn ld_by_growth(l PxLoader, own []LdOwn) {
 	prog := l.prog
 	nfiles := len(prog.files)
 	exports := prog.exports
+	public := map(prog.packages, p => ld_public_names(p, own))
 	for f in 0..nfiles {
+		k := ck_package(prog, f)
+		if k >= 0 {
+			append(exports, public[k])
+			continue
+		}
 		m := make(map[str][]str)
 		for k, w in own[f].ws {
 			if !starts_with(w, "_") { ld_put(m, w, own[f].ns[k]) }
@@ -169,6 +268,7 @@ fn ld_by_growth(l PxLoader, own []LdOwn) {
 	while true {
 		changed := false
 		for f in 0..nfiles {
+			if ck_package(prog, f) >= 0 { continue }
 			for lk in l.links[f] {
 				g := lk.file
 				if lk.alias != "" || g == f || !ld_user(l, g) { continue }

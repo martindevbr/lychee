@@ -211,6 +211,8 @@ A `Response` with `file` sends that file instead of `body`, from any handler of 
 
 A GET with a `Range` header gets `206 Partial Content` for one range (`bytes=0-99`, `bytes=100-`, `bytes=-100`), and `416` with `Content-Range: bytes */SIZE` when the range starts after the end. Several ranges, other units and malformed headers get the whole file, which the standard allows. `If-Range` is compared with the `ETag` (exactly; a weak one never matches) and the `Last-Modified` of the answer, so a download interrupted before the file changed starts again; `web_file` and static files set both. On Windows a file being sent cannot be deleted, renamed or opened by `write_file` until the client has it. A handler called directly, as in a test, returns `file` and an empty `body`.
 
+Text files up to 4 MB go out packed with gzip to browsers that take it. Pages do not: they carry the CSRF token of the session beside text from the request, and packing the two together gives the token away (BREACH). `r.gzip = true` packs an answer that has no such secret; see [REFERENCE.md](../REFERENCE.md#packed-answers).
+
 ## One thread for the handler
 
 ```
@@ -246,7 +248,7 @@ std/http enforces these for every server, and std/web adds the body limit of `ma
 | Time for a whole request | 30 s, and 1 s more per 1,000 bytes received: then 408 | none |
 | Open connections, WebSockets included | 10,000 on Linux, 2,000 on Windows: then 503 | none |
 
-`http_serve` answers a request over a limit (431 for the head and the header lines, 413 for the body) before it reads the rest, and closes the connection. `http_max_conns(n)`, before the server starts, changes the number of open connections. On Linux the server raises its own limit of open files as far as the system lets it, and never accepts more connections than fit; on Windows each connection takes a thread.
+`http_serve` answers a request over a limit (431 for the head and the header lines, 413 for the body) before it reads the rest, and closes the connection. `http_max_conns(n)`, before the server starts, changes the number of open connections. One client address gets at most a quarter of them (at least 8); addresses of a private network or of the machine itself, where a proxy is, are not counted. On Linux the server raises its own limit of open files as far as the system lets it, and never accepts more connections than fit; on Windows each connection takes a thread.
 
 Memory follows what a client sends, not the length it announces. A client that sends requests and takes no answers has its next requests wait after 1 MB of answers, and is closed when it sends more than 1 MB on top. The buffers of large requests, and on Windows the threads of a wave of connections, are given back after it.
 

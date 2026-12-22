@@ -9,7 +9,9 @@ python tools/build.py                            the compiler, to target/release
 lychee test compiler/tests.lych                  tests of the front end (from the repository root)
 lychee test compiler/check_tests.lych            of the checker; also ir_tests, opt_tests, pkg_tests,
                                                  lsp_tests, wasm_tests and rv_tests
-lychee run compiler/fmt.lych file.lych           print the formatted file, or the errors and exit code 1
+lychee fmt compiler std tests                    puts the files in the canonical form below
+python tests/tools/fmt_check.py                  that `fmt` changes no program: spoils the layout of the
+                                                 repository, formats it, and compares the executables
 lychee dump|ir|opt|homes|code file.lych          print the typed tree, the lowered form, the optimized
                                                  form, that with the homes of registers, or with the code
 python tests/tools/bootstrap.py --suite          the compiler builds itself, and then runs every test
@@ -56,6 +58,8 @@ After a change of a message or an answer: `--record`, then read the diff.
 All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_`, `ckt_` and `irt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `lyc_` in the checker files, `ir_`, `bw_`, `lw_`, `op_`, `ra_`, `bk_`, `xm_`, `xe_`, `pe_` and `el_` in the back end, `pk_`, `fx_`, `sm_`, `nw_`, `mc_` and `up_` in the commands), types with `Px`, `Ir`, `Lw`, `Op`, `Ra`, `Bk`, `Xm` or `Pe`, constants with `TK_`, `PX_`, `TY_`, `TYK_`, `LD_`, `IR_`, `CC_`, `IB_`, `IU_`, `IS_`, `LW_`, `LI_`, `LF_`, `LS_`, `OP_`, `RA_`, `XM_`, `XF_`, `XS_`, `XT_`, `XC_`, `PE_` or `EL_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
 
 ## Canonical form
+
+`lychee fmt` prints this form with two exceptions, because it has no types and must not change a program: `x.f(a)` and `Shape.Dot` stay as they were written, and a struct or enum on one line stays on it. `px_print`, which the tests use, rewrites both.
 
 The printer writes the canonical form of a tree. Printing a tree and parsing the text gives an equal tree, and formatting twice gives the same text as formatting once. The repository's own files in `std/`, `examples/` and `tests/` (except `tests/habits.lych`, which tests foreign forms) and the files of `compiler/` come out unchanged.
 
@@ -144,4 +148,4 @@ The parse of every file is kept between two checks of a document and used again 
 | `interp_files`, `interp_host` | the system: files in memory, or the real one on Linux |
 | `std/host` | words in a list of bytes, and system calls; hidden, and the only part that uses raw memory |
 
-Registers of all frames of a thread stand in one list, operations with a constant on the right have a form of their own, and the look at the map takes eight bytes at once when they are plain memory. The number of a block stands in the unusable bytes in front of it, so finding a block needs no table.
+Registers of all frames of a thread stand in one list, operations with a constant on the right have a form of their own, and the look at the map takes eight bytes at once when they are plain memory. The number of a block stands in the unusable bytes in front of it, so finding a block is one look. What is known of it, for the reports, takes 24 bytes in one table, and each call stack that made or freed blocks is kept once: a suite can have four million blocks. The memory, its map and that table are lists that grow in place (`host_bytes`): addresses for all that they may become are set aside at the start. A list that grows by moving leaves copies behind that take as much as itself. Freed blocks of 64 KB and more give their pages back after they have waited.

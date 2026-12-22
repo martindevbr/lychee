@@ -41,7 +41,8 @@ struct Ws {
 // +112 input that came with the request, +120 its length, +128 word that counts the workers
 // of http_serve, +136 first output, +144 and +152 used while parked in std/http, +160 thread
 // record, +168 rooms joined, +176 owner thread, +184 reader, +192 1 for a client, +200 close
-// code, +208 the thread of ws_messages, +216 the TLS side of the connection (std/tls13), or 0.
+// code, +208 the thread of ws_messages, +216 the TLS side of the connection (std/tls13), or 0,
+// +224 the count of the open connections of its client address, or 0.
 // The owner reads from it; whatever writes to it holds the lock.
 //
 // The reader, a raw block of the owner thread: +0 buffer, +8 its size, +16 first and +24 end
@@ -262,6 +263,7 @@ fn __ws_main[T](job WsJob[T]) {
 		__ws_finish(job.ws, code, "")
 	}
 	__xadd(__ld(core + 128) + 8, -1)
+	if __ld(core + 224) != 0 { __xadd(__ld(core + 224), -1) }
 	__xadd(__ld(core + 128), -1)
 	__http_ended()
 }

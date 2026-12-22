@@ -1,4 +1,4 @@
-# Lychee Lang 0.14
+# Lychee Lang 0.15
 
 A small compiled language, statically typed. It reads like Go without its ceremony: what is not described here works as you expect from Go. Files end in `.lych`. `lychee run f.lych a b` compiles and runs with the arguments `a b`; `lychee test f.lych` runs the `test` blocks. Both check first, so one command that runs the program on a sample input is enough.
 
@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `db` (a database in one file), `time` (dates), `csv`, `regex`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee spec full` is the reference, rarely needed.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `db` (a database in one file), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
 
 ## Modules in detail
 
@@ -164,6 +164,8 @@ run(["prog", x], RunOptions{input: s, env: vars, timeout: 5000}) !RunResult    e
 
 `import "file.lych"` adds the public names of a file and of the files it imports. `import "file.lych" as f` gives them only as `f.name`, `f.Type{...}`, `f.Variant`, `f.decode[f.Row](t)`. Names starting with `_` stay in their file. A file's own names win; a name that two imports define is an error where it is used: import one with `as`. `x.f()` also finds `f` in the file of x's type.
 
+`import "shop/stock"`, a directory, is a package: its files share their names without imports, and others write `stock.take(x)`, `stock.Item{...}`. `_names` stay in the package. A few files need no packages.
+
 Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and `lychee.lock`; then `import "github.com/user/repo"` loads its `lib.lych`, `"github.com/user/repo/x"` its `x.lych`. `lychee summary github.com/user/repo` prints its public signatures.
 
 ### std/json
@@ -182,11 +184,65 @@ Enums encode as `"Name"` or `{"Name": value}`. Errors name the field: `field "[0
 
 ### std/time
 
-`import "std/time"`: `Date{year, month, day, hour, minute, second, weekday}` (weekday 0 is Sunday), `date_parse_iso("2026-01-05")?` (fails for a day that does not exist; also with a time), `date_iso(d) str`, `date_from_unix(t) Date`, `date_to_unix(d) int`, `days_in_month(year, month)`, `is_leap_year(year)`, `weekday_name(n)`, `month_name(n)`. Days between two dates: subtract their `date_to_unix` and divide by 86400.
+`import "std/time"`. A moment is an int, seconds since 1970 (`unix_time()`); a `Date{year, month, day, hour, minute, second, weekday}` (weekday 0 is Sunday) is what calendar and clock show.
+
+```
+z := zone_load("America/Sao_Paulo")?     // zone_local()?  zone_fixed(-10800)  zone_fixed(0) is UTC
+d := zone_date(z, t)                     // the Date there; in UTC date_from_unix(t)
+t = zone_unix(z, d)                      // and back, summer time included; in UTC date_to_unix(d)
+date_new(2026, 1, 5)  date_add_days(d, n)  date_add_months(d, n)  days_between(a, b)  months_between(a, b)    // t + 3600 is an hour later
+date_format(d, "%d/%m/%Y %H:%M")   date_parse("18/12/2026", "%d/%m/%Y")?   date_iso(d)   date_parse_iso("2026-01-05")?    // without a zone
+iso_text(t, z)   iso_to_unix("2026-12-18T17:43:56-03:00")?      // ISO 8601 with an offset
+rfc2822_text(t, z)   rfc2822_to_unix(s)?                        // mail, RSS, HTTP
+iso_week(d).week   day_of_year(d)   days_in_month(year, month)   is_leap_year(year)   weekday_name(n)   month_name(n)
+```
+
+### std/big
+
+`import "std/big"`: whole numbers of any size and exact fractions. Operators work on int and float only, so these are functions; `==` compares.
+
+```
+f := big(1)                                       // from an int or text; big_parse(s)? for text from outside
+for i in 1..101 { f = big_mul(f, big(i)) }        // big_add big_sub big_mul big_div big_rem big_mod big_gcd (a, b)
+println(big_text(f))                              // digits; big_int(x)? big_float(x)
+big_pow(x, n int)  big_pow_mod(b, e, m)  big_inv_mod(a, m)  big_isqrt(x)  big_cmp(a, b) < 0  big_neg(x)  big_abs(x)
+x := frac(1, 3)                                   // frac_of(a Big, b Big); frac_parse("3/4")? "0.75"
+println(frac_text(frac_add(x, frac(1, 2))))       // 5/6; frac_sub frac_mul frac_div frac_cmp (a, b), frac_pow(x, n), frac_float(x), x.num x.den
+```
+
+`fold(xs, frac(0, 1), frac_add)` sums a list, `sort(xs, big_less)` or `frac_less` sorts one.
+
+### std/decimal
+
+`import "std/decimal"`: exact decimal numbers, for money. 1.5 and 1.50 are the same number, and `==` compares.
+
+```
+price := dec("19.90")                             // from text, an int or a float; dec_parse(s)? for text from outside
+total := dec_mul(price, dec(3))                   // dec_add dec_sub dec_mul are exact; dec_sum(xs) dec_neg(x) dec_cmp(a, b) < 0 dec_sign(x)
+tax := dec_round(dec_mul(total, dec("0.175")), 2, HalfUp)    // or HalfEven HalfDown RoundUp RoundDown RoundCeil RoundFloor
+dec_div(total, dec(7), 2, HalfUp)                 // places and rounding always given
+dec_split(total, 3, 2)                            // parts that add up: 100 gives 33.34 33.33 33.33
+println(dec_fmt(total, 2), dec_group(total, 2, ".", ","), dec_text(total))     // 59.70 59,70 59.7
+dec_of_units(1250, 2)   dec_units(x, 2)?          // 12.5 from 1250 cents and back
+```
+
+In JSON structs keep it in a `str` field: `dec(item.price)`, `dec_text(x)`; a JSON number read into a `float` field is exact with `dec(x)` up to 15 digits. In database rows an `int` field of `dec_units(x, 2)?` cents sorts right, text does not.
 
 ### std/csv
 
 `import "std/csv"`: `csv_parse(text) ![][]str`, rows of fields, quotes and line breaks handled; `csv_text(rows) str`.
+
+### std/args
+
+`import "std/args"`, options of a command-line tool as a struct: `struct Opts { files []str  out ?str  verbose bool }`, `o := args_as[Opts]("wc FILES... [--out FILE] [-v|--verbose]")`. Commands as an enum: `enum Cmd { Add(str) List Done(int) }`, `match args_as[Cmd]("todo add TEXT | todo list | todo done N") {...}`. `--help` prints the usage; wrong arguments print what is wrong and end the program with code 2.
+
+### std/compress
+
+`import "std/compress"`: `gzip(data) str`, `gunzip(data) !str` (100 MB at most; `gunzip_max(data, n)?` for more), `zlib_compress zlib_decompress deflate inflate` alike, `gzip_file(from, to)?`, `gunzip_file(from, to, max)?`. In pieces: `p := packer("gzip")`, `pack(p, s)`, `pack_end(p)`; `u := unpacker("gzip")`, `unpack(u, s)?`, `unpack_end(u)?`. http_serve and the http client use gzip by themselves.
+
+### std/zip
+
+`import "std/zip"`: `unzip(path, dir)?`, `zip_dir(dir, path)?`, `zip_files(map of name to text)? str`; `z := zip_open(path)?` or `zip_from(data)?`, `z.entries` (`.name .size`), `zip_read(z, name)?`, `zip_close(z)`; `w := zip_create(path)?`, `zip_add(w, name, data)?`, `zip_finish(w)?`.
 
 ### std/regex
 
@@ -254,7 +310,7 @@ http_serve(8080, handle)?                 // returns after Ctrl+C or SIGTERM
 http_serve(8080, handle2, state)?         // handle2(req Request, s T) !Response; each worker gets a copy of state
 ```
 
-`http_tls("fullchain.pem", "key.pem")?` before it (or `web_serve`) serves https, TLS 1.3 with a P-256 key; `http_to_https(80)` also sends plain http there.
+`http_tls("fullchain.pem", "key.pem")?` before it (or `web_serve`) serves https, TLS 1.3 with a P-256 key; `http_to_https(80)` also sends plain http there. `http_tls_auto(AutoTls{names: ["example.com"], agree_terms: true})?` in their place gets and renews the certificate from Let's Encrypt by itself and opens port 80 too; ask the owner of the site before agreeing to its terms.
 
 Port 0 takes a free port; `http_port()?` returns it once the server, running on another thread, accepts connections.
 
@@ -262,7 +318,7 @@ An error that leaves a handler answers 500 and goes to stderr; so does a runtime
 
 ### std/db
 
-`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`, and one more condition as `also: Query{where: "done", eq: "false"}`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none.
+`import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`, one more condition as `also: Query{where: "done", eq: "false"}`, a second table as `join: "users", on: "user"`, which adds its fields as `users_name`, and `group: "user", sum: "total"`, which gives rows with `count` and `sum`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none.
 
 ### std/web
 

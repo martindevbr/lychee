@@ -4,6 +4,7 @@ import "ast.lych"
 import "check_scope.lych"
 import "check_state.lych"
 import "check_types.lych"
+import "paths.lych"
 import "tast.lych"
 
 // ---- the names a file sees ----
@@ -32,9 +33,16 @@ fn ck_seen(c PxCk, name str, f int) PxSeen {
 		return SeMany(v)
 	}
 	if !has(c.m.homes, name) { return SeName(name) }
-	if has(c.m.std_names, name) { return SeName(name) }
+	// These are no functions that the library has to define.
+	if name == "embed" || name == "error_of" || ck_is_foreign(name) || has(c.m.std_names, name) { return SeName(name) }
 	if starts_with(name, "_") { return SePrivate(c.m.homes[name][0].file) }
 	return SeHidden
+}
+
+// Names from other languages that the checker reads as Lychee's own (`xs.push_back(v)`), unless
+// the program has a function of that name.
+fn ck_is_foreign(n str) bool {
+	return contains(["add", "push_back", "length", "size", "count", "to_string", "toString", "to_str", "string", "includes", "contains_key", "has_key"], n)
 }
 
 // The internal name of a name written in the file being checked; "" with c.m.scope_err set to
@@ -79,10 +87,17 @@ fn ck_resolve(c PxCk, name str) str {
 fn ck_file_label(c PxCk, from int, f int) str {
 	if ck_user_scope(c, from) {
 		for l in c.m.fscopes[from].links {
-			if l.file == f { return l.path }
+			if l.file == f || (l.package && ck_same_package(c, l.file, f)) { return l.path }
 		}
 	}
+	k := c.m.package_of[f] or -1
+	if k >= 0 && !ck_same_package(c, from, f) { return c.m.packages[k].path }
 	return c.files[f]
+}
+
+fn ck_same_package(c PxCk, f int, g int) bool {
+	k := c.m.package_of[f] or -1
+	return k >= 0 && k == (c.m.package_of[g] or -1)
 }
 
 fn ck_exports_has(c PxCk, g int, name str, n str) bool {
@@ -122,6 +137,10 @@ fn ck_ambiguous(c PxCk, name str, cands []str, pos int) {
 
 fn ck_private_error(c PxCk, name str, f int, pos int) {
 	label := ck_file_label(c, c.file, f)
+	if has(c.m.package_of, f) {
+		ck_error(c, pos, "E052", "'${name}' is private to the package \"${label}\"", "names starting with `_` are seen only in their own package; use a public name of \"${label}\", or rename it there without `_`")
+		return
+	}
 	ck_error(c, pos, "E052", "'${name}' is private to \"${label}\"", "names starting with `_` are seen only in their own file; use a public name of \"${label}\", or rename it there without `_`")
 }
 
@@ -130,11 +149,63 @@ fn ck_hidden_fix(c PxCk, name str) str {
 	if !has(c.m.homes, name) { return "" }
 	if ck_user_scope(c, c.file) {
 		for l in c.m.fscopes[c.file].links {
-			if l.alias != "" && l.file < len(c.m.exports) && has(c.m.exports[l.file], name) { return "write `${l.alias}.${name}`: \"${l.path}\" is imported as ${l.alias}" }
+			if l.alias == "" || l.file >= len(c.m.exports) || !has(c.m.exports[l.file], name) { continue }
+			if ck_var_type(c, l.alias) >= 0 { return "`${l.alias}.${name}` is in \"${l.path}\", but a variable is called ${l.alias} here; rename the variable" }
+			if l.package { return "write `${l.alias}.${name}`: it is in the package \"${l.path}\"" }
+			return "write `${l.alias}.${name}`: \"${l.path}\" is imported as ${l.alias}"
 		}
 	}
 	f := c.m.homes[name][0].file
+	if has(c.m.package_of, f) {
+		p := c.m.packages[c.m.package_of[f]]
+		path := px_rel_path(c.files[c.file], p.path)
+		return "add ${ck_package_import(path)} and write `${ck_package_word(path)}.${name}`"
+	}
 	return "'${name}' is defined in \"${px_rel_path(c.files[c.file], c.files[f])}\"; import that file"
+}
+
+// The name that an import of a package gives, and the import.
+fn ck_package_word(path str) str {
+	name := ld_package_name(path)
+	if name == "" { return px_alias_for(path) }
+	return name
+}
+
+fn ck_package_import(path str) str {
+	if ld_package_name(path) == "" { return "`import \"${path}\" as ${px_alias_for(path)}`" }
+	return "`import \"${path}\"`"
+}
+
+// Reports an unknown name, with the reason when it is that a program defines it.
+fn ck_unknown(c PxCk, pos int, code str, what str, name str, fix str) {
+	for p in c.m.programs {
+		if any(p.unit.items, it => contains(px_defined(it.k), name)) { fix = "'${name}' is in ${px_base(p.file)}, which defines `main` and so is a program, no part of the package; move one of them" }
+	}
+	if has(c.m.homes, name) && ck_user_scope(c, c.file) && !has(c.m.fscopes[c.file].names, name) { fix = ck_hidden_fix(c, name) }
+	ck_error(c, pos, code, "unknown ${what} '${name}'", fix)
+}
+
+// Which of the library's and the program's names, given by their internal names, this file can
+// write as they are.
+fn ck_seen_names(c PxCk, names []str) []str {
+	out := make([]str, 0)
+	for n in names {
+		w := px_plain(n)
+		match ck_seen(c, w, c.file) {
+			SeName(_) { append(out, w) }
+			else { }
+		}
+	}
+	return out
+}
+
+// The import that is missing when an unknown name is that of a package of the program, or "".
+fn ck_missing_package(c PxCk, name str) str {
+	for p in c.m.packages {
+		path := px_rel_path(c.files[c.file], p.path)
+		if ck_package_word(path) == name { return "add ${ck_package_import(path)}" }
+	}
+	return ""
 }
 
 // The file that alias a names in the file being checked, or -1.
@@ -157,7 +228,7 @@ fn ck_member(c PxCk, a str, g int, name str, pos int) str {
 	}
 	if has(c.m.homes, name) && starts_with(name, "_") {
 		for h in c.m.homes[name] {
-			if h.file == g {
+			if h.file == g || ck_same_package(c, h.file, g) {
 				ck_private_error(c, name, g, pos)
 				return ""
 			}
@@ -179,7 +250,9 @@ fn ck_type_name(c PxCk, n str, pos int, what str) str {
 		a := n[..dot]
 		g := ck_alias_file(c, a)
 		if g < 0 {
-			ck_error(c, pos, "E014", "unknown ${what} '${n}'", "import the file as ${a}: `import \"...\" as ${a}`")
+			fix := ck_missing_package(c, a)
+			if fix == "" { fix = "import the file as ${a}: `import \"...\" as ${a}`" }
+			ck_error(c, pos, "E014", "unknown ${what} '${n}'", fix)
 			return ""
 		}
 		return ck_member(c, a, g, n[dot + 1..], pos)
