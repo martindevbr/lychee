@@ -112,7 +112,7 @@ Files that are long on purpose:
 | mcp | 360 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | opt | 2270 | Passes over the intermediate form, a port of src/opt.rs, pass by pass and in the same order |
-| opt_tests | 220 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
+| opt_tests | 230 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | parser | 1590 | Tokens to syntax tree, following src/parser.rs: the same language, the same error messages and fix hints |
 | paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pe | 230 | Writes a Windows x86-64 executable (PE32+) directly, without a linker: a port of src/pe.rs |
