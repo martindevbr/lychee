@@ -1,0 +1,142 @@
+// Sparse matrices: those with so many zeros that only the other numbers are kept.
+// import "std/sparse"
+//
+//	a := csr(3, 3, [0, 1, 2, 2], [0, 1, 2, 0], [4, 5, 6, 1])      the numbers with their rows and columns
+//	y := spmv(a, [1, 2, 3])                a times a vector
+//	x := cg(a, b, 1e-10)?                  a x = b for a symmetric positive definite a
+//	x = gmres(a, b, 1e-10)?                for any other a
+//	x = spsolve(a, b)?                     without a tolerance; needs more memory
+//
+// The names are those of SciPy. The names of std/linalg come with this module.
+
+import "std/linalg"
+import "std/sparse_solve"
+import "std/sparse_direct"
+
+// Row i holds data[k] in column indices[k], for k from indptr[i] to indptr[i + 1]; the columns of
+// a row go up.
+struct Csr {
+	rows int
+	cols int
+	indptr []int
+	indices []int
+	data []float
+}
+
+fn __sp_stop(msg str) {
+	__trap(msg, "std/sparse")
+}
+
+fn __sp_size(a Csr) str {
+	return "${a.rows}x${a.cols}"
+}
+
+// The matrix with the number data[k] in row row[k] and column col[k]. Numbers for the same place
+// are added, which is what meshes and graphs want.
+fn csr(rows int, cols int, row []int, col []int, data []float) Csr {
+	n := len(data)
+	if rows < 0 || cols < 0 { __sp_stop("csr: negative size ${rows}x${cols}") }
+	if len(row) != n || len(col) != n { __sp_stop("csr: row, col and data have ${len(row)}, ${len(col)} and ${n} numbers; they need the same length") }
+	for k in 0..n {
+		if row[k] < 0 || row[k] >= rows || col[k] < 0 || col[k] >= cols { __sp_stop("csr: number ${k} is at (${row[k]}, ${col[k]}), outside a ${rows}x${cols} matrix") }
+	}
+	// Transposing twice sorts the columns of each row, without comparing anything.
+	t := __sp_flip(cols, rows, col, row, data)
+	a := sp_transpose(t)
+	// Neighbors at the same place become one.
+	out := 0
+	from := 0
+	for i in 0..rows {
+		end := a.indptr[i + 1]
+		first := out
+		for k in from..end {
+			if out > first && a.indices[out - 1] == a.indices[k] {
+				a.data[out - 1] += a.data[k]
+			} else {
+				a.indices[out] = a.indices[k]
+				a.data[out] = a.data[k]
+				out += 1
+			}
+		}
+		from = end
+		a.indptr[i + 1] = out
+	}
+	if out == n { return a }
+	return Csr{rows: rows, cols: cols, indptr: a.indptr, indices: a.indices[..out], data: a.data[..out]}
+}
+
+// The numbers collected by the first of their two places, in the order in which they come.
+fn __sp_flip(rows int, cols int, row []int, col []int, data []float) Csr {
+	ptr := make([]int, rows + 1)
+	for i in row { ptr[i + 1] += 1 }
+	for i in 0..rows { ptr[i + 1] += ptr[i] }
+	at := ptr[..]
+	out := Csr{rows: rows, cols: cols, indptr: ptr, indices: make([]int, len(data)), data: make([]float, len(data))}
+	for k, i in row {
+		to := at[i]
+		out.indices[to] = col[k]
+		out.data[to] = data[k]
+		at[i] = to + 1
+	}
+	return out
+}
+
+// Stops the program unless the lists of a fit its size: they can be changed by anyone.
+fn __sp_ok(a Csr, who str) {
+	if a.rows < 0 || a.cols < 0 || len(a.indptr) != a.rows + 1 || len(a.indices) != len(a.data) || a.indptr[0] != 0 || a.indptr[a.rows] != len(a.data) {
+		__sp_stop("${who}: a Csr of ${__sp_size(a)} whose lists have ${len(a.indptr)}, ${len(a.indices)} and ${len(a.data)} numbers is not one that csr made")
+	}
+}
+
+fn sp_transpose(a Csr) Csr {
+	__sp_ok(a, "sp_transpose")
+	row := make([]int, len(a.data))
+	for i in 0..a.rows {
+		for k in a.indptr[i]..a.indptr[i + 1] { row[k] = i }
+	}
+	return __sp_flip(a.cols, a.rows, a.indices, row, a.data)
+}
+
+// The numbers of m that are not zero.
+fn to_sparse(m Mat) Csr {
+	a := Csr{rows: m.rows, cols: m.cols, indptr: [0], indices: make([]int, 0), data: make([]float, 0)}
+	for i in 0..m.rows {
+		for j, v in row(m, i) {
+			if v != 0.0 {
+				append(a.indices, j)
+				append(a.data, v)
+			}
+		}
+		append(a.indptr, len(a.data))
+	}
+	return a
+}
+
+fn to_dense(a Csr) Mat {
+	__sp_ok(a, "to_dense")
+	m := zeros(a.rows, a.cols)
+	for i in 0..a.rows {
+		for k in a.indptr[i]..a.indptr[i + 1] { m.data[i * a.cols + a.indices[k]] = a.data[k] }
+	}
+	return m
+}
+
+// The product of a sparse matrix and a vector.
+fn spmv(a Csr, x []float) []float {
+	__sp_ok(a, "spmv")
+	if len(x) != a.cols { __sp_stop("spmv: a is ${__sp_size(a)} and x has ${len(x)} numbers; it needs one per column of a") }
+	y := make([]float, a.rows)
+	__sp_mul(a, x, y)
+	return y
+}
+
+fn __sp_mul(a Csr, x []float, y []float) {
+	from := 0
+	for i in 0..a.rows {
+		s := 0.0
+		end := a.indptr[i + 1]
+		for k in from..end { s += a.data[k] * x[a.indices[k]] }
+		y[i] = s
+		from = end
+	}
+}

@@ -6,7 +6,7 @@
 // message comes in time.
 fn ws_read(ws Ws) !str {
 	core := __ws_core(ws)
-	if __ld(core + 64) != 0 { fail __ws_over(core) }
+	if __get_shared(core + 64) != 0 { fail __ws_over(core) }
 	if !__ws_is_mine(core) { __trap("ws_read: only the thread of the connection reads; other threads may use ws_send", "std/ws") }
 	rd := __ld(core + 184)
 	if ws.timeout > 0 { __st(rd + 56, time_ms()) }
@@ -34,7 +34,7 @@ struct WsPump {
 fn ws_messages(ws Ws) chan str {
 	core := __ws_core(ws)
 	out := make(chan str, 16)
-	if __ld(core + 64) != 0 {
+	if __get_shared(core + 64) != 0 {
 		close(out)
 		return out
 	}
@@ -61,8 +61,8 @@ fn __ws_pump(p WsPump) {
 	while true {
 		m := ws_read(p.ws) catch e { break }
 		// The handler is behind: wait for it, but not after the end.
-		while !__chan_room(__addr(p.out), 250) && __ld(core + 64) == 0 { }
-		if __ld(core + 64) == 2 { break }
+		while !__chan_room(__addr(p.out), 250) && __get_shared(core + 64) == 0 { }
+		if __get_shared(core + 64) == 2 { break }
 		if !__chan_room(__addr(p.out), 0) { break }
 		send(p.out, m)
 	}
@@ -227,7 +227,7 @@ fn __ws_fill(ws Ws, core int, rd int, idle bool) ! {
 	closing := __ld(rd + 48) != 0
 	while true {
 		if !closing && __ws_stop(core) { __ws_say_close(core, 1001, "server stopping") }
-		state := __ld(core + 64)
+		state := __get_shared(core + 64)
 		if state == 2 || (state == 1 && !closing) {
 			// Cut inside a message, the rest of the input has no frame at its start.
 			if !idle { __st(rd + 40, -1) }
@@ -278,7 +278,7 @@ fn __ws_fill(ws Ws, core int, rd int, idle bool) ! {
 fn __ws_look(core int) {
 	rd := __ld(core + 184)
 	if __ws_stop(core) { __ws_say_close(core, 1001, "server stopping") }
-	if __ld(core + 64) != 0 || __ld(rd + 40) < 0 { return }
+	if __get_shared(core + 64) != 0 || __ld(rd + 40) < 0 { return }
 	if __ld(rd + 24) == __ld(rd + 16) {
 		k := __ws_recv(core, __ld(rd), __ld(rd + 8))
 		if k == -2 { return }
@@ -319,7 +319,7 @@ fn __ws_finish(ws Ws, code int, reason str) {
 	__ws_say_close(core, code, reason)
 	limit := time_ms() + 5000
 	while __ws_flush(core) == 0 && time_ms() < limit { __os_poll_fd(fd, true, 100) }
-	if __ld(core + 64) != 2 && __ld(rd + 40) != -2 {
+	if __get_shared(core + 64) != 2 && __ld(rd + 40) != -2 {
 		limit = time_ms() + 2000
 		if __ld(rd + 40) == -1 {
 			// Broken input cannot be read as frames. It is dropped for a moment, because closing
@@ -340,7 +340,7 @@ fn __ws_finish(ws Ws, code int, reason str) {
 	}
 	__ws_leave_all(core)
 	__os_lock(core)
-	__st(core + 64, 2)
+	__set_shared(core + 64, 2)
 	__ws_clear(core)
 	if __ld(core + 216) != 0 {
 		__ws_tls(core, 5, __ld(core + 216), fd, 0, 0)

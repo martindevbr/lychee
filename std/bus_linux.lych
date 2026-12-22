@@ -1,0 +1,106 @@
+// The wires of std/bus on Linux: the devices /dev/i2c-* and /dev/spidev*, by calls of the system.
+
+import "std/host"
+
+struct __Wire {
+	fd int
+}
+
+struct __Line {
+	fd int
+	hz int
+}
+
+fn __wire_pins(sda int, scl int, hz int) !__Wire {
+	fail "I2C: Linux has the bus by name and not by pins: i2c_open_dev(\"/dev/i2c-1\")"
+}
+
+fn __line_pins(sck int, mosi int, miso int, cs int, hz int) !__Line {
+	fail "SPI: Linux has the bus by name and not by pins: spi_open_dev(\"/dev/spidev0.0\", ${hz})"
+}
+
+fn __bus_open(kind str, path str) !int {
+	name := "${path}\0"
+	fd := __os_syscall(2, __ld(__addr(name) + 16), 2, 0, 0, 0, 0)
+	if fd == -13 { fail "${kind}: no right to use ${path}; its group is often i2c, spi or gpio" }
+	if fd < 0 { fail "${kind}: cannot open ${path} (error ${-fd})" }
+	return fd
+}
+
+fn __wire_dev(path str) !__Wire {
+	return __Wire{fd: __bus_open("I2C", path)?}
+}
+
+fn __bus_place(b []byte) int { return __ld(__addr(b) + 16) }
+
+// The messages for I2C_RDWR: 16 bytes each, with the address, 1 for reading, the length and
+// where the bytes are.
+fn __wire_messages(addr int, data []byte, room []byte) []byte {
+	m := make([]byte, 0)
+	if len(data) > 0 || len(room) == 0 { m = make([]byte, 16) }
+	if len(m) > 0 {
+		mem_put32(m, 0, addr)
+		mem_put32(m, 4, len(data))
+		if len(data) > 0 { mem_put64(m, 8, __bus_place(data)) }
+	}
+	if len(room) > 0 {
+		at := len(m)
+		for _ in 0..16 { append(m, 0) }
+		mem_put32(m, at, addr | 1 << 16)
+		mem_put32(m, at + 4, len(room))
+		mem_put64(m, at + 8, __bus_place(room))
+	}
+	return m
+}
+
+fn __wire_ask(b __Wire, addr int, data []byte, out []byte, n int) !bool {
+	if len(data) > 8192 || n > 8192 { fail "I2C: Linux takes at most 8192 bytes at once" }
+	for _ in 0..n { append(out, 0) }
+	m := __wire_messages(addr, data, out)
+	// 16 bytes would do; the checking mode counts on 60 for every such call.
+	all := make([]byte, 64)
+	mem_put64(all, 0, __bus_place(m))
+	mem_put32(all, 8, len(m) / 16)
+	r := __os_syscall(16, b.fd, 0x0707, __bus_place(all), 0, 0, 0)
+	// No such device, or no answer from it.
+	if r == -6 || r == -121 { return false }
+	if r == -110 { fail "I2C: the bus is stuck: a wire that is held low" }
+	if r == -25 { fail "I2C: this is not an I2C bus" }
+	if r < 0 { fail "I2C: Linux answers with error ${-r}" }
+	return true
+}
+
+fn __line_dev(path str, hz int) !__Line {
+	return __Line{fd: __bus_open("SPI", path)?, hz: hz}
+}
+
+// One transfer for SPI_IOC_MESSAGE: the two places, the length, the speed and the
+// bits of a word. `out` is empty when nobody wants what comes in.
+fn __line_transfer(data []byte, at int, out []byte, n int, hz int) []byte {
+	// 32 bytes, and room as in __wire_ask
+	t := make([]byte, 64)
+	mem_put64(t, 0, __bus_place(data) + at)
+	if len(out) > 0 { mem_put64(t, 8, __bus_place(out) + at) }
+	mem_put32(t, 16, n)
+	mem_put32(t, 20, hz)
+	t[26] = 8
+	return t
+}
+
+fn __line_move(s __Line, data []byte, out []byte, both bool) ! {
+	if both { for _ in 0..len(data) { append(out, 0) } }
+	at := 0
+	while at < len(data) {
+		// What the driver of the system takes at once, unless it was told otherwise.
+		n := min(len(data) - at, 4096)
+		t := __line_transfer(data, at, out, n, s.hz)
+		r := __os_syscall(16, s.fd, 0x40206B00, __bus_place(t), 0, 0, 0)
+		if r == -25 { fail "SPI: this is not an SPI bus" }
+		if r < 0 { fail "SPI: Linux answers with error ${-r}" }
+		at += n
+	}
+}
+
+fn __bus_pin_open(pin int) ! { fail "pin ${pin}: std/bus has no pins on Linux yet" }
+
+fn __bus_pin_set(pin int, on bool) { }

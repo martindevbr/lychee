@@ -1,0 +1,264 @@
+// Part of std/sparse: linear systems by elimination, in an order that keeps most zeros.
+
+// The x with a x = b for a square a, as exact as solve of std/linalg. It needs memory for the
+// numbers that elimination fills in: for the grid of a flat problem some 30 times those of a, for a
+// solid one many more, where cg and gmres go on.
+fn spsolve(a Csr, b []float) ![]float {
+	__sp_system(a, b, 0.5, "spsolve")?
+	f := __sp_factor(a)?
+	x := __sp_back(f, b)
+	r := make([]float, a.rows)
+	before := __sp_left(a, b, x, r)
+	// Refinement, as in solve.
+	for step in 0..10 {
+		if before == 0.0 { break }
+		d := __sp_back(f, r)
+		y := vec_add(x, d)
+		size := __sp_left(a, b, y, r)
+		if !(size < before) { break }
+		x = y
+		if size > before / 2.0 { break }
+		before = size
+	}
+	if !(__sp_left(a, b, x, r) <= 1e-9 * (norm(b) + norm(a.data) * norm(x))) { fail "spsolve: the matrix is singular, or so nearly that no digit would be right" }
+	return x
+}
+
+// The factors p a^T q = l u by columns: those of a^T are the rows of a. Column k of l and u is
+// that of row order[k] of a, and row i of a^T became row place[i].
+struct __SpLu {
+	order []int
+	place []int
+	lp []int
+	li []int
+	lx []float
+	up []int
+	ui []int
+	ux []float
+	diag []float
+}
+
+// The method of Gilbert and Peierls: for each column it first finds which numbers will not be
+// zero, so the work goes with those and not with the size.
+fn __sp_factor(a Csr) !__SpLu {
+	n := a.rows
+	f := __SpLu{order: __sp_order(a), place: make([]int, n, -1), lp: [0], li: [], lx: [], up: [0], ui: [], ux: [], diag: make([]float, n)}
+	x := make([]float, n)
+	seen := make([]int, n, -1)
+	found := make([]int, n)
+	stack := make([]int, n)
+	next := make([]int, n)
+	for k, col in f.order {
+		// found[top..] are the rows with numbers, each before those that it changes.
+		top := n
+		size := 0.0
+		for e in a.indptr[col]..a.indptr[col + 1] {
+			size = max(size, abs(a.data[e]))
+			start := a.indices[e]
+			if seen[start] == k { continue }
+			seen[start] = k
+			stack[0] = start
+			next[0] = 0
+			if f.place[start] >= 0 { next[0] = f.lp[f.place[start]] }
+			depth := 0
+			while depth >= 0 {
+				i := stack[depth]
+				c := f.place[i]
+				end := 0
+				if c >= 0 { end = f.lp[c + 1] }
+				deeper := false
+				p := next[depth]
+				while p < end {
+					j := f.li[p]
+					p += 1
+					if seen[j] != k {
+						seen[j] = k
+						next[depth] = p
+						depth += 1
+						stack[depth] = j
+						next[depth] = 0
+						if f.place[j] >= 0 { next[depth] = f.lp[f.place[j]] }
+						deeper = true
+						break
+					}
+				}
+				if !deeper {
+					top -= 1
+					found[top] = i
+					depth -= 1
+				}
+			}
+		}
+		for e in a.indptr[col]..a.indptr[col + 1] { x[a.indices[e]] = a.data[e] }
+		best := -1
+		big := 0.0
+		for q in top..n {
+			i := found[q]
+			c := f.place[i]
+			v := x[i]
+			if c < 0 {
+				if abs(v) > big {
+					big = abs(v)
+					best = i
+				}
+				continue
+			}
+			append(f.ui, c)
+			append(f.ux, v)
+			if v != 0.0 {
+				for p in f.lp[c]..f.lp[c + 1] { x[f.li[p]] -= f.lx[p] * v }
+			}
+		}
+		if !(big > 8.0 * __LA_EPS * size) || big - big != 0.0 { fail "spsolve: the matrix is singular: row ${col} is a combination of others, or nearly" }
+		// The diagonal keeps the order that has few numbers; it will do unless it is small.
+		if seen[col] == k && f.place[col] < 0 && abs(x[col]) >= 0.1 * big { best = col }
+		pivot := x[best]
+		f.diag[k] = pivot
+		for q in top..n {
+			i := found[q]
+			if f.place[i] < 0 && i != best && x[i] != 0.0 {
+				append(f.li, i)
+				append(f.lx, x[i] / pivot)
+			}
+			x[i] = 0.0
+		}
+		f.place[best] = k
+		append(f.lp, len(f.li))
+		append(f.up, len(f.ui))
+	}
+	for p, i in f.li { f.li[p] = f.place[i] }
+	return f
+}
+
+// The solution of a x = b: with a = q u^T l^T p, two triangles, each by sums along columns.
+fn __sp_back(f __SpLu, b []float) []float {
+	n := len(b)
+	y := make([]float, n)
+	for k, row in f.order {
+		s := b[row]
+		for p in f.up[k]..f.up[k + 1] { s -= f.ux[p] * y[f.ui[p]] }
+		y[k] = s / f.diag[k]
+	}
+	k := n - 1
+	while k >= 0 {
+		s := y[k]
+		for p in f.lp[k]..f.lp[k + 1] { s -= f.lx[p] * y[f.li[p]] }
+		y[k] = s
+		k -= 1
+	}
+	x := make([]float, n)
+	for i, at in f.place { x[i] = y[at] }
+	return x
+}
+
+// An order of the unknowns for elimination: nested dissection. A set of unknowns whose removal
+// cuts the graph of a in two goes last, and each half is ordered in the same way. The set is the
+// middle layer of a walk through the graph from a far end.
+fn __sp_order(a Csr) []int {
+	n := a.rows
+	t := sp_transpose(a)
+	order := make([]int, n)
+	// The unknowns of a part stand together in nodes, and part says which it is.
+	nodes := make([]int, n)
+	for i in 0..n { nodes[i] = i }
+	part := make([]int, n)
+	level := make([]int, n, -1)
+	parts := 1
+	todo := [0, n]
+	while len(todo) > 0 {
+		hi := todo[len(todo) - 1]
+		lo := todo[len(todo) - 2]
+		remove(todo, len(todo) - 1)
+		remove(todo, len(todo) - 1)
+		if hi - lo <= 8 {
+			for k in lo..hi { order[k] = nodes[k] }
+			continue
+		}
+		own := part[nodes[lo]]
+		walk := __sp_walk(a, t, nodes[lo], own, part, level)
+		if len(walk) == hi - lo {
+			for i in walk { level[i] = -1 }
+			walk = __sp_walk(a, t, walk[len(walk) - 1], own, part, level)
+		}
+		last := level[walk[len(walk) - 1]]
+		if len(walk) < hi - lo {
+			// Two parts that nothing connects.
+			for i in walk { part[i] = parts }
+			parts += 1
+			rest := filter(nodes[lo..hi], i => level[i] < 0)
+			for k, i in walk { nodes[lo + k] = i }
+			for k, i in rest { nodes[lo + len(walk) + k] = i }
+			for i in walk { level[i] = -1 }
+			append(todo, lo)
+			append(todo, lo + len(walk))
+			append(todo, lo + len(walk))
+			append(todo, hi)
+			continue
+		}
+		if last < 2 {
+			for k, i in walk {
+				order[hi - 1 - k] = i
+				level[i] = -1
+			}
+			continue
+		}
+		mid := min(max(level[walk[len(walk) / 2]], 1), last - 1)
+		first := make([]int, 0)
+		second := make([]int, 0)
+		cut := make([]int, 0)
+		for i in walk {
+			if level[i] < mid {
+				append(first, i)
+			} else if level[i] > mid {
+				append(second, i)
+			} else if __sp_touches(a, i, level, mid + 1) || __sp_touches(t, i, level, mid + 1) {
+				append(cut, i)
+			} else {
+				append(first, i)
+			}
+		}
+		for i in first { part[i] = parts }
+		for i in second { part[i] = parts + 1 }
+		for i in cut { part[i] = -1 }
+		parts += 2
+		for i in walk { level[i] = -1 }
+		for k, i in first { nodes[lo + k] = i }
+		between := lo + len(first)
+		for k, i in second { nodes[between + k] = i }
+		end := between + len(second)
+		for k, i in cut { order[end + k] = i }
+		append(todo, lo)
+		append(todo, between)
+		append(todo, between)
+		append(todo, end)
+	}
+	return order
+}
+
+// The unknowns of a part in the order of their distance from start, which level gets.
+fn __sp_walk(a Csr, t Csr, start int, own int, part []int, level []int) []int {
+	out := [start]
+	level[start] = 0
+	at := 0
+	while at < len(out) {
+		i := out[at]
+		at += 1
+		for m in [a, t] {
+			for k in m.indptr[i]..m.indptr[i + 1] {
+				j := m.indices[k]
+				if level[j] < 0 && part[j] == own {
+					level[j] = level[i] + 1
+					append(out, j)
+				}
+			}
+		}
+	}
+	return out
+}
+
+fn __sp_touches(a Csr, i int, level []int, far int) bool {
+	for k in a.indptr[i]..a.indptr[i + 1] {
+		if level[a.indices[k]] == far { return true }
+	}
+	return false
+}

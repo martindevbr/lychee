@@ -6,6 +6,9 @@
 #   sh tests/install/test_install.sh [target/release/lychee]
 
 set -u
+# The archive for this processor, as install.sh chooses it.
+asset=lychee-linux-x86_64.tar.gz
+case "$(uname -m)" in aarch64 | arm64) asset=lychee-linux-arm64.tar.gz ;; esac
 root="$(cd "$(dirname "$0")/../.." && pwd)"
 exe="${1:-$root/target/release/lychee}"
 case "$exe" in
@@ -32,7 +35,7 @@ check() {
 hash() { sha256sum "$1" | cut -d ' ' -f 1; }
 
 sums() {
-	printf '%s  lychee-linux-x86_64.tar.gz\n0000000000000000000000000000000000000000000000000000000000000000  lychee-windows-x86_64.zip\n' "$1" > "$release/SHA256SUMS"
+	printf "%s  $asset\n0000000000000000000000000000000000000000000000000000000000000000  lychee-windows-x86_64.zip\n" "$1" > "$release/SHA256SUMS"
 }
 
 # A release whose lychee is the given compiler with $2 appended, so that each release is a
@@ -45,9 +48,9 @@ release() {
 	chmod 755 "$work/pack/lychee"
 	cp "$root/LICENSE" "$work/pack/"
 	echo "Lychee $1" > "$work/pack/README.txt"
-	tar -czf "$release/lychee-linux-x86_64.tar.gz" -C "$work/pack" lychee LICENSE README.txt
+	tar -czf "$release/$asset" -C "$work/pack" lychee LICENSE README.txt
 	echo "$1" > "$release/VERSION"
-	sums "$(hash "$release/lychee-linux-x86_64.tar.gz")"
+	sums "$(hash "$release/$asset")"
 	hash "$work/pack/lychee"
 }
 

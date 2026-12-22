@@ -1,10 +1,10 @@
 # Measurements
 
-Every number of the [README](../README.md) chart, with how it was taken and its limits. All numbers below come from this repository and can be reproduced. They were taken on one laptop and are indications, not a benchmark suite.
+Every number of the [README](../README.md) chart, with how it was taken and its limits. All numbers below come from this repository and can be reproduced. They were taken on a desktop or a laptop, which each section names, and are indications, not a benchmark suite.
 
 ## Scoreboard
 
-Where Lychee stands against other languages, updated at each version. This table is for version 0.15; a section names the version where a number is older. Every number is measured with files in this repository; the sections below explain each one and its limits.
+Where Lychee stands against other languages, updated at each version. The rows are from different versions, up to 0.16: the speed of whole programs is from the days before 0.14, and a section names the version or the day of its numbers. Every number is measured with files in this repository; the sections below explain each one and its limits.
 
 | Measure | Lychee | Python | Rust | Verdict |
 |---|---|---|---|---|
@@ -30,7 +30,7 @@ Where Lychee stands against other languages, updated at each version. This table
 | HTTP server, same, Linux (WSL 2) | 81k to 92k requests/s | 1.4k | 75k to 81k | ahead of Rust, load generator is the limit |
 | CPU-parallel (primes, 12 threads) | 0.31 s | 14 s (processes) | 0.25 s | 1.24 times the Rust time on Windows, 1.5 times on Linux; level on one thread |
 | Build of a small program | 0.05 to 0.2 s | none | 0.4 s | faster than Rust |
-| Hello world executable | 16 KB | none | 130 KB | 8 times smaller than Rust; 5.5 KB before stack traces and overflow reports |
+| Hello world executable, Windows | 1.024 KB, the floor of the format in its normal form | none | 130 KB | 23 KB in 0.17; [how the others were built](measurements/size.md) |
 | Safety cost: overflow checks on `+ - *` | 0 to 1% on four benchmarks, 3 to 4% on calls and arithmetic | | | Rust release builds do not check; **goal of under 2% not met on one program** |
 | **Numbers** | | | | |
 | Largest error of the math functions, in units of the last place | 0.5 to 0.9; 1.3 for `atan2`, 2.0 for `sinh` and `tanh` | 0.5 to 1 (C library) | 0.5 to 1 | level; it was up to 4, and wrong on large arguments |
@@ -40,17 +40,17 @@ Where Lychee stands against other languages, updated at each version. This table
 | **Network** | | | | |
 | HTTP GET on a kept local connection | 60 us | 290 us | 53 us | 1.1 times the Rust time, 5 times faster than Python |
 | HTTPS request with a new TLS 1.3 handshake, Linux, local server | 0.88 ms | 1.34 ms | not measured | 1.5 times faster than Python with OpenSSL; it was 3 times slower |
-| ChaCha20-Poly1305, Linux | 1,950 MB/s | 2,990 MB/s | none in std | raw OpenSSL 1.5 times faster, **behind**; it was 5.5 times before the AVX2 code |
-| AES-128-GCM, Linux | 3,230 MB/s | 5,440 MB/s | none in std | raw OpenSSL 1.7 times faster, **behind**; it was 30 times before the AES instructions |
+| ChaCha20-Poly1305, messages of 16 KB, Windows, after 0.16 | 2,000 MB/s | 2,120 MB/s (OpenSSL) | none in std | level with OpenSSL; it was 5.5 times slower |
+| AES-128-GCM, the same | 6,080 MB/s | 3,350 MB/s (OpenSSL) | none in std | ahead of OpenSSL on a processor with VAES; it was 30 times slower before the AES instructions |
 | **Database** (std/db against SQLite called from Python) | | | | |
 | 100,000 inserts in one transaction | 0.31 s | 1.5 s | not measured | 5 times faster |
 | 100,000 point reads | 0.11 s | 1.7 s | not measured | much faster, but Python's cost per call is included |
 | Commits per second, each synced to disk | 1,000 | 1,100 (WAL), 320 (default) | not measured | same as SQLite's WAL mode |
 | Rows with an indexed field, inserted in one transaction | 0.25 s | 0.33 s | not measured | 1.3 times faster |
 | **Reach** | | | | |
-| Systems | Windows, Linux | many | many | behind |
+| Systems | Windows, Linux, WebAssembly, two ESP32 chips | many | many | behind |
 | Language tests passing | 411 on each system (386 language and library, 25 of the compiler in Lychee) | | | |
-| Compiler written in Lychee itself | the whole compiler, with its commands and the language server; it builds itself | | | met; releases are still built from Rust |
+| Compiler written in Lychee itself | the whole compiler, with its commands and the language server; it builds itself | | | met; each release is built by the one before |
 
 The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one desktop. The database figures are medians of three runs on a laptop that was busy with other work; [Database](measurements/database.md) has the details.
 
@@ -71,7 +71,7 @@ The model figures come from eleven sessions of one model (Claude Haiku) on six t
 | parallel, 12 threads | Windows | 0.31 s |  |  | **0.25 s** | 0.28 s | 0.36 s | 0.37 s | 14.11 s |
 | parallel, 12 threads | Linux | 0.40 s | 0.29 s | 0.27 s | **0.27 s** |  | 0.37 s | 0.51 s | 10.89 s |
 
-Lychee is ahead of Rust on allocation on both systems and on text on Windows, and ahead of Go in 9 of the 12 rows. It is behind C on every Linux program but start-up, by 2.6 times on `words`, where it is now level with Go, and behind Rust on `numbers` and `pipeline` on both systems. The Lychee cells of `words` and `pipeline` were measured again after the work described under [Numbers and algorithms](measurements/numbers.md), in pairs against the compiler of 0.11 on the same core (Windows 132 to 108 ms and 198 to 153 ms, Linux 131 to 103 ms and 250 to 181 ms); the other languages and the charts are from the session of 20 December.
+Lychee is ahead of Rust on allocation on both systems and on text on Windows, level with it on calls and arithmetic on Windows (1.08 times its time), and behind it on `pipeline` and, on Linux, on `numbers` and `words`. It is ahead of Go in five of the six Windows rows. Against C built by gcc it is ahead on start-up and `pipeline`, level on `trees`, and behind on `numbers` (1.6 times) and `words` (2.1 times). The session is of 21 December 2026 on Windows and 22 December on Linux, with the compiler just before version 0.14.
 
 ### Charts
 
@@ -83,27 +83,27 @@ How many times better or worse Lychee does than the best other language measured
 
 ![Calls and arithmetic](charts/numbers.svg)
 
-Recursive calls and a loop over a list: Lychee takes 1.2 times the Rust time and twice the time of C built by gcc.
+Recursive calls and a loop over a list: Lychee takes 1.1 times the Rust time, and 1.6 times the time of C built by gcc.
 
 ![Allocation](charts/trees.svg)
 
-Building and dropping millions of small tree nodes: Lychee is level with Go, takes 1.5 times the time of C with `malloc`, and is 1.4 to 4.7 times faster than Rust with `Box`.
+Building and dropping millions of small tree nodes: Lychee is level with C and `malloc`, ahead of Go, and 2.2 to 6 times faster than Rust with `Box`.
 
 ![Text and maps](charts/words.svg)
 
-Formatting, splitting and counting strings in a hash map: Lychee beats Rust, Java, JavaScript and Python on Windows, and C is 3 times faster than Lychee on Linux.
+Formatting, splitting and counting strings in a hash map: Lychee is ahead of every other language on Windows; on Linux Rust is 1.1 times faster and C 2.1 times.
 
 ![Closures and generics](charts/pipeline.svg)
 
-Filter, map, fold and sort with function literals: Rust is 2.2 to 3.2 times faster than Lychee and C 1.5 times, while Lychee is ahead of Go, Java, JavaScript and Python.
+Filter, map, fold and sort with function literals: Rust is 1.1 to 1.5 times faster than Lychee, which is ahead of C, Go, Java, JavaScript and Python.
 
 ![Start-up](charts/hello.svg)
 
-The time to run a program that prints one line, which every other speed figure includes: native programs start in about a millisecond on Linux, while Java and Node take 75 to 145 ms.
+The time to run a program that prints one line, which every other speed figure includes: on Linux native programs take about a millisecond, Java 27 and Node 86.
 
 ![CPU-parallel](charts/parallel.svg)
 
-Counting primes on 1 and 12 threads: Lychee, Rust and C built by clang are close; Go, Java and C built by gcc are slower, most likely because they use the 64-bit divide where LLVM and Lychee switch to the 32-bit one when the numbers fit.
+Counting primes on 1 and 12 threads: with 12, Rust, C and Go are ahead of Lychee, by 1.1 to 1.5 times.
 
 ![Tokens](charts/tokens.svg)
 
@@ -117,8 +117,6 @@ Requests per second of a small HTTP server: Lychee is ahead of a Rust server wri
 
 std/db against SQLite driven from Python: faster on most operations, slower on commits one by one and on inserting indexed rows.
 
-
-All numbers below come from this repository and can be reproduced. They were taken on one laptop and are indications, not a benchmark suite.
 
 ## Parts
 

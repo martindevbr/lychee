@@ -1,0 +1,134 @@
+// std/sparse. Run with: lychee test tests/sparse.lych
+// tests/tools/diff_sparse.py compares it with SciPy.
+import "std/sparse"
+
+// The heat equation on a grid of n x n points, with a wind that makes it not symmetric.
+fn grid(n int, wind float) Csr {
+	row := make([]int, 0)
+	col := make([]int, 0)
+	data := make([]float, 0)
+	put := (i int, j int, v float) => {
+		append(row, i)
+		append(col, j)
+		append(data, v)
+	}
+	for y in 0..n {
+		for x in 0..n {
+			i := y * n + x
+			put(i, i, 4)
+			if x > 0 { put(i, i - 1, -1 - wind) }
+			if x < n - 1 { put(i, i + 1, wind - 1) }
+			if y > 0 { put(i, i - n, -1) }
+			if y < n - 1 { put(i, i + n, -1) }
+		}
+	}
+	return csr(n * n, n * n, row, col, data)
+}
+
+// A random matrix with about per numbers in each row, and a diagonal as large as asked.
+fn scatter(rows int, cols int, per int, heavy float) Csr {
+	row := make([]int, 0)
+	col := make([]int, 0)
+	data := make([]float, 0)
+	for i in 0..rows {
+		for k in 0..per {
+			append(row, i)
+			append(col, random(cols))
+			append(data, random_float() * 2 - 1)
+		}
+		if heavy != 0 && i < cols {
+			append(row, i)
+			append(col, i)
+			append(data, heavy)
+		}
+	}
+	return csr(rows, cols, row, col, data)
+}
+
+fn some(n int) []float {
+	return map(make([]float, n), x => random_float() * 2 - 1)
+}
+
+fn left(a Csr, x []float, b []float) float {
+	return norm(vec_sub(spmv(a, x), b)) / norm(b)
+}
+
+test "csr sorts, adds what is in the same place, and turns back" {
+	a := csr(3, 4, [2, 0, 2, 0, 2], [3, 1, 0, 1, 3], [1, 2, 3, 4, 5])
+	assert a.indptr == [0, 1, 1, 3] && a.indices == [1, 0, 3] && a.data == [6, 3, 6]
+	assert to_dense(a) == mat([[0, 6, 0, 0], [0, 0, 0, 0], [3, 0, 0, 6]]) && to_sparse(to_dense(a)) == a
+	assert spmv(a, [1, 2, 3, 4]) == [12, 0, 27] && to_dense(sp_transpose(a)) == transpose(to_dense(a))
+	e := csr(0, 0, [], [], [])
+	assert to_dense(e) == zeros(0, 0) && spmv(csr(2, 0, [], [], []), []) == [0, 0] && spsolve(e, [])? == []
+	random_seed(1)
+	for s in [[1, 1, 1], [5, 9, 3], [40, 23, 6], [23, 40, 1]] {
+		m := scatter(s[0], s[1], s[2], 0)
+		x := some(s[1])
+		assert norm(vec_sub(spmv(m, x), matvec(to_dense(m), x))) < 1e-13 && sp_transpose(sp_transpose(m)) == m
+	}
+}
+
+test "cg on a grid and on least squares" {
+	random_seed(2)
+	for n in [1, 2, 9, 40] {
+		a := grid(n, 0)
+		b := some(n * n)
+		x := cg(a, b, 1e-10)?
+		assert left(a, x, b) <= 1.01e-10
+		assert norm(vec_sub(x, spsolve(a, b)?)) < 1e-7 * norm(x)
+	}
+	assert cg(grid(3, 0), make([]float, 9), 1e-10)? == make([]float, 9)
+	assert starts_with(error_of(cg(grid(3, 0.5), some(9), 1e-10)) or "", "cg: a is not symmetric; use gmres")
+	assert error_of(cg(csr(2, 2, [0, 1], [0, 1], [1, -1]), [1, 1], 1e-10)) == "cg: a is not positive definite; use gmres"
+	assert starts_with(error_of(cg(grid(20, 0), some(400), 1e-19)) or "", "cg: rounding keeps the residual at ")
+}
+
+test "gmres and spsolve on matrices that are not symmetric" {
+	random_seed(3)
+	for n in [2, 9, 30] {
+		a := grid(n, 0.7)
+		b := some(n * n)
+		assert left(a, gmres(a, b, 1e-10)?, b) <= 1.01e-10
+		assert left(a, spsolve(a, b)?, b) < 1e-14
+	}
+	for n in [1, 2, 7, 30, 200] {
+		a := scatter(n, n, 3, 4)
+		b := some(n)
+		assert left(a, gmres(a, b, 1e-12)?, b) <= 1.01e-12 && left(a, spsolve(a, b)?, b) < 1e-14
+		// Without help from the diagonal, next to solve of std/linalg.
+		c := scatter(n, n, 6, 0)
+		if x := spsolve_or(c, b) { assert left(c, x, b) < 1e-9 && solve(to_dense(c), b)? != [] }
+	}
+	// Zeros on the diagonal, and rows in very different units.
+	p := csr(3, 3, [0, 1, 2], [1, 2, 0], [2, 4, 8])
+	assert spsolve(p, [2, 4, 8])? == [1, 1, 1] && left(p, gmres(p, [2, 4, 8], 1e-10)?, [2, 4, 8]) < 1e-10
+	assert spsolve(csr(2, 2, [0, 1], [0, 1], [1e-200, 1e200]), [1e-200, 1e200])? == [1, 1]
+	// Problems that nothing connects.
+	q := csr(30, 30, make([]int, 0), make([]int, 0), make([]float, 0))
+	assert spsolve_or(q, some(30)) == none
+	d := csr(30, 30, map(some(30), x => 0), map(some(30), x => 0), some(30))
+	assert spsolve_or(d, some(30)) == none
+}
+
+fn spsolve_or(a Csr, b []float) ?[]float {
+	x := spsolve(a, b) catch e { return none }
+	return x
+}
+
+test "singular matrices and wrong input" {
+	random_seed(4)
+	assert starts_with(error_of(spsolve(csr(2, 2, [0, 0, 1, 1], [0, 1, 0, 1], [1, 2, 2, 4]), [1, 1])) or "", "spsolve: the matrix is singular")
+	assert starts_with(error_of(gmres(csr(2, 2, [0, 0, 1, 1], [0, 1, 0, 1], [1, 2, 2, 4]), [1, 1], 1e-10)) or "", "gmres: the residual stays at ")
+	for n in [3, 10, 60] {
+		// A row that is the sum of two others.
+		m := to_dense(scatter(n, n, 3, 3))
+		for j in 0..n { set(m, n - 1, j, m.get(0, j) + m.get(1, j)) }
+		assert starts_with(error_of(spsolve(to_sparse(m), some(n))) or "", "spsolve: the matrix is singular")
+	}
+	a := grid(2, 0)
+	assert error_of(spsolve(a, [1])) == "spsolve: a is 4x4 and b has 1 numbers; it needs one per row of a"
+	assert error_of(cg(csr(1, 2, [], [], []), [1], 0.1)) == "cg: a is 1x2; it must be square"
+	assert error_of(gmres(a, [1, 0.0 / 0.0, 1, 1], 0.1)) == "gmres: b[1] is nan; every number must be finite"
+	assert error_of(gmres(csr(1, 1, [0], [0], [1.0 / 0.0]), [1], 0.1)) == "gmres: data[0] of a is inf; every number must be finite"
+	assert error_of(cg(a, [1, 1, 1, 1], 0)) == "cg: rtol is 0.0; it must be between 0 and 1, such as 1e-10"
+}

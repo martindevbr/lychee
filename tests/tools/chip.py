@@ -35,7 +35,7 @@ TARGET = os.environ.get("CHIP_TARGET", "esp32c3")
 ENV = {**wasm.ENV, "LYCHEE_RAM": str(64 << 20), "LYCHEE_STACK": str(1 << 20), "LYCHEE_SIM": os.environ.get("LYCHEE_SIM") or str(LIMIT)}
 SKIP = wasm.SKIP | {"db", "library", "compress", "zip", "large"}
 # Thousands of millions of instructions, for floats in software: only when named.
-SLOW = {"linalg", "solve"}
+SLOW = {"linalg", "solve", "special", "stats", "fourier"}
 
 # How the error of a program begins that needs more memory than a board has (board.py).
 TIGHT = "NEEDS MORE MEMORY"
@@ -205,9 +205,9 @@ PLANTS = [
     ("release forgets a register", "compiler/rv_stubs.lych", "regs := [1, 10, 11, 12, 13, 14, 15,", "regs := [1, 10, 11, 12, 13, 14, 14,"),
     ("a full stack is not watched on the C3", "compiler/rv_stubs.lych", "ru_li(s, 10, 0xC2)", "ru_li(s, 10, 0xC1)"),
     ("a large frame passes the watched addresses of the C3", "compiler/rv_emit.lych", "rv_store_frame(e, 1, at)", ""),
-    ("the last byte read over I2C is answered as if more came", "std/chip_i2c.lych", "__i2c_take(b, k + 1 < n)", "__i2c_take(b, true)"),
-    ("nobody at an I2C address counts as somebody", "std/chip_i2c.lych", "took := !pin_get(b.sda)", "took := true"),
-    ("SPI sends its first 64 bytes again", "std/chip_spi.lych", "p = (p + 64) & 0xFFFFFFFF", ""),
+    ("the last byte read over I2C is answered as if more came", "std/bus_chip.lych", "__i2c_take(b, k + 1 < n)", "__i2c_take(b, true)"),
+    ("nobody at an I2C address counts as somebody", "std/bus_chip.lych", "took := !pin_get(b.sda)", "took := true"),
+    ("SPI sends its first 64 bytes again", "std/bus_chip.lych", "p = (p + 64) & 0xFFFFFFFF", ""),
     ("what is left of a divided block is lost", "std/os_chip_heap.lych", "__heap_give((b + size) & 4294967295, (have - size) & 4294967295, false)", ""),
     ("a block that was taken stays in the list", "std/os_chip_heap.lych", "__st(prev, next)", ""),
     ("a half of rounding goes up instead of to even", "std/os_chip_float.lych", "if low == 0x200 { sig = sig & -2 }", ""),
