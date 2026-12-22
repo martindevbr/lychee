@@ -194,7 +194,7 @@ def check_all(files, compiler=None, quiet=False):
 # Errors for --plant: what, the file, the text and what takes its place.
 PLANTS = [
     ("a function that waits forgets one register in seven", "compiler/wasm_waits.lych", "& 1 == 1 { append(saved, v) }", "& 1 == 1 && v % 7 != 3 { append(saved, v) }"),
-    ("function values are taken as never waiting", "compiler/wasm_waits.lych", "w.values = true", "w.values = false"),
+    ("function values are taken as never waiting", "compiler/wasm_waits.lych", "{ return w.values }", "{ return false }"),
     ("a call that waited is made again with the number of the one after it", "compiler/wasm_waits.lych", "{ return back[lo] }", "{ return back[min(lo + 1, len(back) - 1)] }"),
     ("a channel with a limit takes one more", "std/os_wasm_threads.js", "x.cap && x.list.length >= x.cap", "x.cap && x.list.length > x.cap"),
     ("select looks at the last channel first", "std/os_wasm_threads.js", "list.findIndex(", "list.findLastIndex("),
