@@ -35,7 +35,7 @@ Each case takes a valid input and changes one to eight places: bytes, bits, piec
 | Packed data (gzip, zlib, deflate), whole and in pieces | std/compress | nothing |
 | Zip archives | std/zip | nothing |
 | URL, CSV, base64, hex, numbers, dates | std/url, std/csv, std/encoding, std/time | nothing |
-| Templates, regular expressions | std/template, std/regex | nothing; the time stays in line with the text (`regex_linear.py`) |
+| Templates, regular expressions | std/template, std/regex | nothing; the time stays in line with the text, for every pattern and all matches (`regex_linear.py`) |
 | HTTP requests in pieces of any size, multipart forms | the server of std/http | header lines accepted that other programs read in another way (below) |
 | HTTP answers in pieces against the same answer whole, server-sent events, reads of a connection | std/http, std/net | nothing |
 | HTTP answers, chunked bodies | the client of std/http | a chunk longer than its size, bytes after an answer, headers without an end (below) |

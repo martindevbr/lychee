@@ -294,6 +294,55 @@ test "pathological patterns finish at once" {
 	assert fm(re("(a+)+c"), repeat("a", 2000) + "c").end == 2001
 }
 
+// Matches as "start:end".
+fn spans(p str, text str) []str {
+	out := make([]str, 0)
+	for m in regex_find_all(re(p), text) { append(out, "${m.start}:${m.end}") }
+	return out
+}
+
+test "a match found while a better one is still possible" {
+	assert spans("a*b|a", "aaa") == ["0:1", "1:2", "2:3"]
+	assert spans("a*b|a", "aaab") == ["0:4"]
+	assert spans("a*b|a", "aabaa") == ["0:3", "3:4", "4:5"]
+	assert spans("a*b|", "aabaa") == ["0:3", "3:3", "4:4", "5:5"]
+	assert spans("a+b|a*", "aacaab") == ["0:2", "2:2", "3:6", "6:6"]
+	assert spans("(?:a|b)*c|ab|b", "abbabcab") == ["0:6", "6:8"]
+	assert spans("(?:a|b)*c|ab|b", "abbab") == ["0:2", "2:3", "3:5"]
+	assert spans("a.*z|a|b.*y|b", "abab") == ["0:1", "1:2", "2:3", "3:4"]
+	assert spans("a.*z|a|b.*y|b", "abaybx") == ["0:1", "1:4", "4:5"]
+	assert spans("^a*b|a", "aa") == ["0:1", "1:2"]
+	assert spans("a*$|a", "aab") == ["0:1", "1:2", "3:3"]
+	assert replaced("(a)*b|(a)", "aab aa", "<$1$2>") == "<a> <a><a>"
+	assert pieces("a*b|a", "xayaabz") == ["x", "y", "z"]
+	n := 100000
+	text := repeat("a", n)
+	assert len(regex_find_all(re("a*b|a"), text)) == n
+	assert len(regex_replace(re("a*b|(a)"), text, "$1$1")) == 2 * n
+	assert len(regex_split(re("a*b|a"), text)) == n + 1
+}
+
+test "groups of a long match" {
+	// A match of more than 256 bytes is run again in blocks to find its groups.
+	for n in [255, 256, 257, 512, 513, 1000, 70000] {
+		text := "xb" + repeat("a", n) + "cd"
+		m := fm(re("(b)(a)*((a)|c)(d)"), text)
+		assert m.start == 1 && m.end == n + 4
+		assert m.groups == ["b", "a", "c", "", "d"]
+		m = fm(re("(b)(a+?)(a*)c"), text)
+		assert len(m.groups[1]) == 1 && len(m.groups[2]) == n - 1
+		m = fm(re("(a{20})(a*)(a{30})c"), text)
+		assert len(m.groups[0]) == 20 && len(m.groups[1]) == n - 50 && len(m.groups[2]) == 30
+	}
+	many := regex_compile(repeat("(a?)", 1000))?
+	m := fm(many, repeat("a", 600))
+	assert m.end == 600 && len(m.groups) == 1000 && m.groups[599] == "a" && m.groups[600] == ""
+}
+
+test "repeats of nothing" {
+	assert found("(?:(?:(?:(?:){1000}){1000}){1000}){1000}a", "ba") == "a"
+}
+
 test "longer inputs" {
 	text := repeat("lorem ipsum dolor sit amet ", 400)
 	assert len(regex_find_all(re("\\w+"), text)) == 2000
