@@ -84,6 +84,7 @@ const STD: &[(&str, &str)] = &[
 const HIDDEN: &[(&str, &str)] = &[
     ("std/http_client", include_str!("../std/http_client.lych")),
     ("std/x509", include_str!("../std/x509.lych")),
+    ("std/host", include_str!("../std/host.lych")),
     ("std/tls13", include_str!("../std/tls13.lych")),
     ("std/http_serve", include_str!("../std/http_serve.lych")),
     ("std/http_tls", include_str!("../std/http_tls.lych")),
@@ -1054,7 +1055,7 @@ mod tests {
     /// needs it is added here on purpose, and one that no longer does is taken out.
     #[test]
     fn raw_memory_stays_in_known_files() {
-        const RAW: &[&str] = &["crypto", "crypto_aes", "crypto_bignum", "crypto_chacha", "crypto_ecdsa", "crypto_gcm", "crypto_password", "crypto_rsa", "crypto_sha512", "crypto_sign", "crypto_x25519", "db_log", "db_pages", "db_rows", "db_tables", "db_tree", "fs", "hash", "http", "http_client", "http_conn", "http_serve", "http_tls", "http_upload", "js", "linalg", "linalg_eigen", "linalg_loops", "linalg_solve", "os_chip", "os_chip_heap", "os_chip_math", "os_chip_text", "os_chip_trap", "os_linux", "os_linux_files", "os_linux_net", "os_linux_run", "os_wasm", "os_wasm_files", "os_windows", "os_windows_files", "os_windows_net", "os_windows_run", "prelude", "prelude_copies", "prelude_lists", "prelude_maps", "prelude_show", "prelude_sort", "prelude_system", "prelude_text", "prelude_threads", "prelude_trace", "tls13", "tls13_handshake", "tls13_records", "tls_linux", "tls_windows", "ws", "ws_receive", "ws_send"];
+        const RAW: &[&str] = &["crypto", "crypto_aes", "crypto_bignum", "crypto_chacha", "crypto_ecdsa", "crypto_gcm", "crypto_password", "crypto_rsa", "crypto_sha512", "crypto_sign", "crypto_x25519", "db_log", "db_pages", "db_rows", "db_tables", "db_tree", "fs", "hash", "host", "http", "http_client", "http_conn", "http_serve", "http_tls", "http_upload", "js", "linalg", "linalg_eigen", "linalg_loops", "linalg_solve", "os_chip", "os_chip_heap", "os_chip_math", "os_chip_text", "os_chip_trap", "os_linux", "os_linux_files", "os_linux_net", "os_linux_run", "os_wasm", "os_wasm_files", "os_windows", "os_windows_files", "os_windows_net", "os_windows_run", "prelude", "prelude_copies", "prelude_lists", "prelude_maps", "prelude_show", "prelude_sort", "prelude_system", "prelude_text", "prelude_threads", "prelude_trace", "tls13", "tls13_handshake", "tls13_records", "tls_linux", "tls_windows", "ws", "ws_receive", "ws_send"];
         // Intrinsics that take or give an address, and functions of the library that do.
         const NAMES: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__fill", "__addr", "__syscall", "__take_str", "__take_bytes", "__settid", "__call2", "__callf", "__buf", "__word", "__alloc", "__raw", "__rawfree", "__release", "__salloc", "__sfree", "__chunk", "__xchg", "__cas", "__xadd", "__move", "__memeq", "__mk", "__str_at"];
         let mut found = Vec::new();

@@ -1,0 +1,39 @@
+// Part of interp: system calls of the checking mode, which on Linux go to the real system, so
+// that programs with files, sockets and other programs can be checked too.
+
+import "std/fs"
+import "std/host"
+import "interp_state.lych"
+import "interp_files.lych"
+import "interp_secret.lych"
+
+struct VmHost {
+	// the shell command that runs this program again, and the script made of it for exe_path
+	again str
+	script str
+	// limits set with SO_RCVTIMEO and SO_SNDTIMEO, in milliseconds, by descriptor and direction
+	limits map[str]int
+	stopped bool
+}
+
+fn vm_environment() []str {
+	return []
+}
+
+fn vm_host_end(vm Vm) {
+	if vm.host.script != "" { delete_file(vm.host.script) catch e { } }
+}
+
+// Answers a system call of the current thread into register d. False when it has to wait and
+// must be made again.
+fn vm_system(vm Vm, w []int, d int) bool {
+	th := vm_me(vm)
+	if vm.check && (w[0] == VX_MARK_SECRET || w[0] == VX_MARK_PUBLIC) {
+		vm_mark_secret(vm, w[1], w[2], w[0] == VX_MARK_SECRET)
+		return true
+	}
+	r := vm_syscall(vm, w)
+	if vm.check { vm_check_bad(vm) }
+	vm_give(th, d, r)
+	return true
+}

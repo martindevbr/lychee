@@ -24,6 +24,7 @@ import "elf.lych"
 import "lyc_chip.lych"
 import "lyc_wasm.lych"
 import "fixes.lych"
+import "interp.lych"
 import "lsp.lych"
 import "mcp.lych"
 import "new.lych"
@@ -428,6 +429,18 @@ fn lyc_build(o LycArgs) int {
 	return 1
 }
 
+// Whether LYCHEE_INTERP asks for the interpreter, which runs programs for Linux.
+fn lyc_interpreted(o LycArgs) bool {
+	return !o.wasm && !o.chip && (env("LYCHEE_INTERP") or "0") != "0"
+}
+
+// Interprets a program and gives its exit code.
+fn lyc_interpret(path str, job LycJob, args []str) int {
+	job.mode = job.mode & 3 + LD_LINUX
+	if cx := lyc_front(path, job, lyc_clock()) { return vm_run(cx, lw_program(cx), args, "") }
+	return 1
+}
+
 // Runs what lyc_compile made, as lyc_run_exe does.
 fn lyc_run_bytes(o LycArgs, bytes []byte, args []str, loopback bool, stable str) int {
 	if !o.wasm { return lyc_run_exe(bytes, args, o.linux, loopback, stable) }
@@ -439,6 +452,7 @@ fn lyc_run_bytes(o LycArgs, bytes []byte, args []str, loopback bool, stable str)
 
 fn lyc_test_file(o LycArgs, path str, job LycJob) int {
 	if o.chip { return lyc_chip(path, job, "", []) }
+	if lyc_interpreted(o) { return lyc_interpret(path, job, []) }
 	if bytes := lyc_compile(path, job) { return lyc_run_bytes(o, bytes, [], true, "") }
 	return 1
 }
@@ -487,6 +501,7 @@ fn lyc_main(o LycArgs) int {
 	if o.cmd == "build" { return lyc_build(o) }
 	if o.cmd == "run" {
 		if o.chip { return lyc_chip(path, lyc_job(o, LD_BUILD), "", o.rest[1..]) }
+		if lyc_interpreted(o) { return lyc_interpret(path, lyc_job(o, LD_BUILD), o.rest[1..]) }
 		if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) { return lyc_run_bytes(o, bytes, o.rest[1..], false, path) }
 		return 1
 	}
