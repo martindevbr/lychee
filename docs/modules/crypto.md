@@ -1,6 +1,6 @@
 # std/crypto
 
-Hashes, message authentication, encryption, key exchange and signatures, written in Lychee. It is the cryptography under the https server, and under the https client on Linux. It has not been audited. X25519, ECDH and ECDSA signatures take the same steps and touch the same addresses for every key; see "Time and keys" below.
+Hashes, message authentication, encryption, key exchange and signatures, written in Lychee. It is the cryptography under the https server, and under the https client on Linux. It has not been audited. X25519, ECDH, ECDSA and RSA signatures take the same steps and touch the same addresses for every key; see "Time and keys" below.
 
 ```
 random_bytes(n int) []byte                       from the system: getrandom on Linux, BCryptGenRandom on Windows
@@ -19,6 +19,8 @@ x25519(scalar []byte, point []byte) []byte       RFC 7748
 x25519_base(scalar []byte) []byte                public value of a private scalar
 ecdh(curve str, key []byte, point []byte) ![]byte    shared secret on "P-256" or "P-384"; fails when the point is not on the curve
 rsa_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool        PKCS #1 v1.5
+rsa_pss_sign(key RsaKey, hash str, digest []byte) ![]byte                       a signature with a new salt
+rsa_key(key RsaKey) !RsaKey                      checks and prepares a key given as its numbers; pem_rsa_key of std/x509 does it
 rsa_pss_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool    PSS, MGF1, salt as long as the digest
 ecdsa_verify(curve str, key []byte, digest []byte, sig []byte) bool             "P-256" or "P-384"
 ecdsa_sign(curve str, key []byte, digest []byte) ![]byte     a DER signature; key is the private number, 32 or 48 bytes
@@ -35,7 +37,7 @@ same_text(a str, b str) bool
 
 The signature checks accept one form of each signature: an RSA signature is as long as the modulus (RFC 8017), and an ECDSA signature is exact DER. A key or a nonce of a wrong length stops the program with a message.
 
-`hash` is `"sha256"`, `"sha384"` or `"sha512"` and `digest` is the hash of the signed message. RSA keys are the big-endian modulus and exponent; an ECDSA key is the uncompressed point (`04`, x, y) and the signature is DER. SHA-256 itself is in std/hash. `ecdsa_sign` takes its nonce from the key and the digest (RFC 6979), so it needs no random numbers and gives the same signature each time; `pem_private_key` of std/x509 reads a key from a file. There are no RSA signatures.
+`hash` is `"sha256"`, `"sha384"` or `"sha512"` and `digest` is the hash of the signed message. RSA keys are the big-endian modulus and exponent; an ECDSA key is the uncompressed point (`04`, x, y) and the signature is DER. SHA-256 itself is in std/hash. `ecdsa_sign` takes its nonce from the key and the digest (RFC 6979), so it needs no random numbers and gives the same signature each time; `pem_private_key` of std/x509 reads a key from a file. `rsa_pss_sign` takes about 2 ms with 2048 bits and 12 with 4096; it checks each signature before it gives it away, so that a fault of the machine cannot reveal the key. There are no PKCS #1 v1.5 signatures.
 
 **Time and keys.** `ecdsa_sign`, `ecdsa_public`, `ecdh`, `x25519`, HMAC, HKDF, ChaCha20-Poly1305 and AES-GCM have no branch and no memory address that depends on the key or the nonce. [tests/tools/ct_trace.py](../../tests/tools/ct_trace.py) checks it on Linux, once a week in CI or by hand because it takes minutes: it runs each operation one instruction at a time with keys such as 1, the largest one and random ones, and compares every instruction address and every memory address. A P-256 signature is the same 767,091 addresses for each. This covers neither power or electromagnetic measurements, nor faults, nor what the processor does by speculation, and copies of keys in freed memory are only partly erased. [tests/tools/constant_time.py](../../tests/tools/constant_time.py) checks the same functions, as Lychee code, by following secrets through the interpreter.
 

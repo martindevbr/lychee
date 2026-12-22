@@ -498,14 +498,14 @@ fn ck_valid_type(c PxCk, t int, pos int, ext bool) {
 			} else if n == "dict" || n == "Map" || n == "HashMap" || n == "object" || n == "table" {
 				fix = "use `map[str]V` or `map[int]V`"
 			} else {
-				s := px_nearest(n, keys(c.structs))
+				s := px_nearest(n, ck_seen_names(c, keys(c.structs)))
 				if s != "" {
 					fix = "did you mean `${s}`?"
 				} else {
 					fix = "define `struct ${n} { ... }`"
 				}
 			}
-			ck_error(c, pos, "E014", "unknown type '${n}'", fix)
+			ck_unknown(c, pos, "E014", "type", n, fix)
 		}
 	} else if (t == TY_PTR || t == TY_I32) && !ext {
 		ck_error(c, pos, "E014", "type '${ck_show(c, t)}' is only valid in extern declarations", "use `int`")

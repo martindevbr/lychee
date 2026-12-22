@@ -7,7 +7,7 @@ Run `lychee spec` and read it. Write the program in Lychee, then use
 `lychee test` and `lychee run` until it works. Apply the "fix:" text of each error.
 ```
 
-`lychee mcp` gives the same as tools, over the Model Context Protocol: `spec`, `summary`, `check` (which can apply the mechanical fixes itself), `test` and `run`, with a time limit and long output cut in the middle. In Claude Code:
+`lychee mcp` gives the same as tools, over the Model Context Protocol: `spec`, `summary`, `check` (which can apply the mechanical fixes itself), `test` (all tests or some, with the lines they leave out) and `run`, with a time limit and long output cut in the middle. In Claude Code:
 
 ```
 claude mcp add lychee -- lychee mcp

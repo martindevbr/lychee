@@ -4,6 +4,15 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **WebAssembly programs could count wrong.** `if x != 0 { n += 1 }` with a byte `x`, and tests such as `flags & 8 != 0` kept as a value, gave the number itself where 1 was meant. Programs in 0.15.0 and before have it, and so did the playground; native programs do not.
+- A `[]bool` takes one byte for each element instead of eight: a sieve to 5 million takes a third of the time and a sixth of the memory. Large lists grow in place, without old copies: 100 million appends need 765 MB instead of 1,806.
+- **The database joins, counts and shrinks.** A `Query` can name a second table (`join`, `on`, `to`) and count and add up by group; the file gives back the space of what was deleted (`db_compact`, or by itself); a transaction may be larger than memory and goes to the log when it takes a quarter of the machine's. Inserts in a table with an index are faster. Files of older versions open as they are.
+- `http_serve` gives one client address at most a quarter of its connections.
+- A file or package that defines a function with a name such as `size`, `add`, `length` or `error_of` no longer takes the built-in form of that name away from the files that import it (E011 in 0.15.0).
+- **A failed `assert` no longer runs its expression a second time.** Effects happen once, and the message shows the values that were compared. All versions since at least 0.13 had this.
+- `lychee fmt` puts files and directories in the canonical layout, `--check` only reports; `lychee doc` prints functions with their comments; `lychee test` takes `--only`, `--coverage`, `--slow`, `--bench` and `--seed`.
+- **Certificates by themselves.** `http_tls_auto(AutoTls{names: ["example.com"], email: "...", agree_terms: true})?` in place of `http_tls`: the server asks Let's Encrypt for its certificate, proves the names on port 80, and renews it without a restart (ACME, RFC 8555). `staging: true` is for trying out. The owner of the site has to agree to the authority's terms. It was tested against an authority of our own, not yet against Let's Encrypt.
+- `http_tls` takes RSA keys of 2048 to 4096 bits. `rsa_pss_sign` and `rsa_key` in std/crypto; `pem_rsa_key`, `pem_key`, `pem_encode` and `x509_request` in std/x509.
 - New modules `std/big` (integers of any size and exact fractions) and `std/decimal` (exact decimals for money, with the rounding named). `std/time` has time zones with daylight saving time, ISO 8601 and RFC 2822 in both directions, patterns such as `%d/%m/%Y`, sums, differences and ISO weeks. All three give the results of Python over 330,000 compared cases.
 - The website has a new design, a search over the documentation, and a home page whose programs are checked by the compiler when it is built.
 - The checking interpreter needs a fifth of the memory it did (2.1 GB instead of 9.9 for the tests of the database), and refuses memory that was set aside but not made usable.

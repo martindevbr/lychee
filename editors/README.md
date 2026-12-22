@@ -20,7 +20,7 @@ What it does:
 - **Completion**: locals in scope, functions, struct fields and functions that take the value after `.`, variants after `EnumName.`, keywords, types, module names inside `import "`, and functions of standard modules not imported yet (accepting one adds the `import` line).
 - **Signature help** inside a call, **document symbols** (the outline), **find references** and **rename**.
 
-There is no formatting yet: the only formatter is written in Lychee (`compiler/fmt.lych`) and is not part of the compiler.
+The server does not format yet; `lychee fmt file.lych` does.
 
 The server keeps unsaved text: if `a.lych` imports `b.lych` and both are open, an edit to `b.lych` rechecks `a.lych` at once. With `LYCHEE_TIME=1` in its environment the server writes how long each check took to standard error.
 

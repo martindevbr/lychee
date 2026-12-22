@@ -1,5 +1,6 @@
 // The names each file sees: private names, clashes, `import as`.
 
+import "check_names.lych"
 import "check_state.lych"
 import "load.lych"
 import "paths.lych"
@@ -15,9 +16,10 @@ fn ld_note_def(files_of map[str][]int, n str, f int) {
 }
 
 // The internal name of a definition in file f: name@f when several user files define it,
-// except in the main file.
+// except in the main file, and always for what the compiler answers itself.
 fn ld_rename(l PxLoader, files_of map[str][]int, n str, f int) str {
-	if f != l.main_file && len(files_of[px_written(n)]) > 1 { return "${n}@${f}" }
+	// Without a file, `embed` and `error_of` are the calls that the compiler answers.
+	if n == "embed" || n == "error_of" || (f != l.main_file && (len(files_of[px_written(n)]) > 1 || ck_is_foreign(n))) { return "${n}@${f}" }
 	return n
 }
 

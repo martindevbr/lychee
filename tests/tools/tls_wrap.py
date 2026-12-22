@@ -19,6 +19,7 @@ def fixtures(folder):
 def context(folder, **kw):
     c = ssl.create_default_context(cafile=os.path.join(folder, "cert.pem"), **kw)
     c.load_verify_locations(os.path.join(folder, "cert384.pem"))
+    c.load_verify_locations(os.path.join(folder, "rsa2048_cert.pem"))
     c.set_alpn_protocols(["http/1.1"])
     return c
 

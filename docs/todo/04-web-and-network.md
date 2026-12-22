@@ -1,12 +1,10 @@
 # 4. Web and network
 
-## 4.1 Automatic certificates, and what else HTTPS servers lack (P2, M)
+## 4.1 Automatic certificates in the field, and what else HTTPS servers lack (P2, M)
 
-**In short:** `http_tls` serves HTTPS from certificate files, but the owner of the site has to get the files and renew them.
+**In short:** `http_tls_auto` gets and renews certificates (ACME, HTTP-01), and `http_tls` takes P-256, P-384 and RSA keys.
 
-**What is missing:**
-- certificates from Let's Encrypt, asked for and renewed by the server (ACME);
-- RSA keys, X25519MLKEM768 key exchange, AES-256-GCM, OCSP stapling.
+**What is missing:** a first run against Let's Encrypt's staging side with a real name, which only the owner of a name can start; an outside audit; servers on IPv6; wildcard names (DNS-01); renewal hints (ARI); P-384 and X25519MLKEM768 key exchange, AES-256-GCM, `wss://` in `ws_connect`.
 
 ## 4.2 `wss://` in the WebSocket client (P2, S)
 

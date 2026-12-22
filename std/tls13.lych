@@ -3,7 +3,7 @@
 //
 // It has not been audited. Key exchange X25519 or P-256, with a HelloRetryRequest when the client sends
 // no key for it; ciphers TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256; certificates
-// with P-256 or P-384 keys; SNI, ALPN http/1.1, sessions resumed with tickets (always with a
+// with P-256, P-384 or RSA keys; SNI, ALPN http/1.1, sessions resumed with tickets (always with a
 // new key exchange), KeyUpdate. No TLS 1.2, no early data, no client certificates.
 //
 // Nothing here waits for a socket. std/http puts what it receives into the input buffer of a
@@ -104,8 +104,9 @@ fn __tls_check_cv(leaf X509Cert, alg int, sig []byte, transcript []byte) bool {
 // The process block has at +2216 the first site, at +2224 the newest ticket key. A site, one
 // call of http_tls, in shared memory and never freed: +0 next, +8 its certificate now, +16 and
 // +24 the texts of the two paths, +32 the hash of the files last looked at. A certificate: +0
-// curve (0 P-256, 1 P-384), +8 the Certificate message and +16 its length, +24 the DNS names,
-// one per line, +32 the private key. A certificate replaced by a newer one stays in memory,
+// its kind (0 P-256, 1 P-384, 2 RSA), +8 the Certificate message and +16 its length, +24 the DNS names,
+// one per line, +32 the private key, for RSA the
+// address of its numbers, each with its length before it. A certificate replaced by a newer one stays in memory,
 // since handshakes may still use it: a few KB at each renewal.
 
 // A text in shared memory: its length, then the bytes.
@@ -148,12 +149,19 @@ fn __ts_cert(chain str, key str, chain_name str, key_name str) !int {
 	ders := pem_certificates(chain)
 	if len(ders) == 0 { fail "no certificate in ${chain_name} (expected -----BEGIN CERTIFICATE-----)" }
 	leaf := x509_parse(ders[0]) catch e { fail "cannot read the certificate in ${chain_name}: ${e}" }
-	if leaf.key_alg == "rsa" { fail "${chain_name}: RSA certificates are not supported; use one for a P-256 key (certbot: --key-type ecdsa)" }
 	if leaf.key_alg == "" { fail "${chain_name}: unsupported kind of key; use a certificate for a P-256 key" }
 	if !leaf.server_ok || !leaf.use_ok { fail "${chain_name}: the certificate is not meant for a server (its key usage does not allow it)" }
-	k := pem_private_key(key) catch e { fail "${key_name}: ${e}" }
-	pub := ecdsa_public(k.curve, k.key) catch e { fail "${key_name}: ${e}" }
-	if k.curve != leaf.key_alg || pub != leaf.key { fail "the key in ${key_name} does not belong to the first certificate in ${chain_name}" }
+	rsa := pem_rsa_key(key) catch e { fail "${key_name}: ${e}" }
+	k := EcKey{curve: "rsa"}
+	fits := false
+	if r := rsa {
+		fits = leaf.key_alg == "rsa" && r.n == leaf.key && r.e == leaf.key_e
+	} else {
+		k = pem_private_key(key) catch e { fail "${key_name}: ${e}" }
+		pub := ecdsa_public(k.curve, k.key) catch e { fail "${key_name}: ${e}" }
+		fits = k.curve == leaf.key_alg && pub == leaf.key
+	}
+	if !fits { fail "the key in ${key_name} does not belong to the first certificate in ${chain_name}" }
 	if unix_time() > leaf.not_after { __eprint("http_tls: the certificate in ${chain_name} has expired\n") }
 	list := make([]byte, 0)
 	for der in ders {
@@ -175,7 +183,35 @@ fn __ts_cert(chain str, key str, chain_name str, key_name str) !int {
 	__st(c + 16, len(msg))
 	__st(c + 24, __ts_text(join(leaf.dns, "\n")))
 	__copy(c + 32, __buf(__addr(k.key)), len(k.key))
+	if r := rsa {
+		__st(c, 2)
+		__st(c + 32, __ts_rsa_put(r))
+	}
 	return c
+}
+
+// An RSA key in shared memory: its numbers, and the tables that rsa_key made.
+fn __ts_rsa_put(r RsaKey) int {
+	parts := [r.n, r.e, r.p, r.q, r.dp, r.dq, r.qi]
+	at := __salloc(80)
+	for i, x in parts { __st(at + i * 8, __ts_text(__as_str(x))) }
+	for i, t in [r.mp, r.mq] {
+		p := __salloc(len(t) * 8)
+		__copy(p, __buf(__addr(t)), len(t) * 8)
+		__st(at + 56 + i * 8, p)
+	}
+	__st(at + 72, r.k)
+	return at
+}
+
+fn __ts_rsa(at int) RsaKey {
+	x := make([][]byte, 0)
+	for i in 0..7 { append(x, __as_bytes(__ts_str(__ld(at + i * 8)))) }
+	k := __ld(at + 72)
+	r := RsaKey{n: x[0], e: x[1], p: x[2], q: x[3], dp: x[4], dq: x[5], qi: x[6], k: k, mp: make([]int, __m_words(k)), mq: make([]int, __m_words(k))}
+	__copy(__buf(__addr(r.mp)), __ld(at + 56), len(r.mp) * 8)
+	__copy(__buf(__addr(r.mq)), __ld(at + 64), len(r.mq) * 8)
+	return r
 }
 
 // Adds a site with the files of a certificate chain and its key.

@@ -9,6 +9,7 @@ import "std/http_conn"
 import "std/http_upload"
 import "std/http_file"
 import "std/http_gzip"
+import "std/http_acme"
 
 struct Request {
 	method str
@@ -322,6 +323,16 @@ fn __http_count(tag int, now int, span int) int {
 	return n
 }
 
+// An address of this machine or of a private network, where a proxy in front of the server is.
+fn __http_private(ip str) bool {
+	if ip == "" || ip == "::1" || starts_with(ip, "127.") || starts_with(ip, "10.") || starts_with(ip, "192.168.") { return true }
+	if starts_with(ip, "172.") {
+		n := parse_int(split(ip, ".")[1]) or 0
+		return n >= 16 && n < 32
+	}
+	return contains(ip, ":") && (starts_with(lower(ip), "fc") || starts_with(lower(ip), "fd"))
+}
+
 // ---- request limits and header safety ----
 // A request may have up to 100 header lines. Transfer-Encoding (chunked request bodies) is
 // refused, and so are two Content-Length headers that disagree: a proxy in front could
@@ -340,6 +351,8 @@ const __HTTP_BUF = 16368
 const __HTTP_BODY = 16777216
 // Bytes of answers that may wait for a client before its next request is answered.
 const __HTTP_AHEAD = 1048576
+// Counts of the open connections of each client address, by a hash of it.
+const __HTTP_SEATS = 16384
 // Connections above the limit that get a 503 they can read; any more just close.
 const __HTTP_OVER = 256
 

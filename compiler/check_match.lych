@@ -99,8 +99,6 @@ fn ck_split_and(e PxTE, out []PxTE) {
 	append(out, e)
 }
 
-// For `assert a == b` and friends: an expression producing ": <a> == <b>" from the
-// operands, which are evaluated a second time only when the assertion has failed.
 fn ck_is_zero(e PxTE) bool {
 	match e.k {
 		TeInt(n) { return n == 0 }
@@ -116,80 +114,156 @@ fn ck_missing_module(c PxCk, name str) str {
 	return ""
 }
 
-fn ck_assert_detail(c PxCk, cond PxTE) ?PxTE {
-	pos := cond.pos
-	op := ""
-	l := cond
-	r := cond
-	match cond.k {
-		TeCall(n, a) {
-			if n == "__streq" || n == "__eq" {
-				op = "=="
-				l = a[0]
-				r = a[1]
-			}
+// One part of an assert, taken apart: what is compared, and what to do with it.
+struct CkAssert {
+	// values that are kept in slots before the comparison
+	lets []PxTS
+	cond PxTE
+	// the text ": <a> == <b>", or none when the values have no text form
+	detail ?PxTE
+}
+
+// Whether evaluating e again later gives the same value and does nothing: constants and what is
+// read or computed from locals. A call may do anything.
+fn ck_repeatable(e PxTE) bool {
+	match e.k {
+		TeInt(_) { return true }
+		TeFloat(_) { return true }
+		TeStr(_) { return true }
+		TeBool(_) { return true }
+		TeNone { return true }
+		TeLocal(_) { return true }
+		TeField(x, _, _) { return ck_repeatable(x) }
+		TeIndex(x, i) { return ck_repeatable(x) && ck_repeatable(i) }
+		TeUnary(_, x) { return ck_repeatable(x) }
+		TeBinary(_, x, y) { return ck_repeatable(x) && ck_repeatable(y) }
+		TeLen(x) { return ck_repeatable(x) }
+		TeCast(x) { return ck_repeatable(x) }
+		TeList(xs) { return all(xs, x => ck_repeatable(x)) }
+		TeEnum(_, xs) { return all(xs, x => ck_repeatable(x)) }
+		TeStruct(_, _, _, xs) { return all(xs, x => ck_repeatable(x)) }
+		TeCall(n, xs) { return n == "__i2f" && ck_repeatable(xs[0]) }
+		else { return false }
+	}
+}
+
+// Whether e is the same whatever is evaluated after it: a constant, or a local, which nothing
+// but its own function changes.
+fn ck_steady(e PxTE) bool {
+	match e.k {
+		TeInt(_) { return true }
+		TeFloat(_) { return true }
+		TeStr(_) { return true }
+		TeBool(_) { return true }
+		TeLocal(_) { return true }
+		else { return false }
+	}
+}
+
+// The value of e in a slot of its own.
+fn ck_keep(c PxCk, a CkAssert, e PxTE) PxTE {
+	if ck_steady(e) { return e }
+	slot := ck_fresh(c)
+	c.slot_types[slot] = e.ty
+	append(a.lets, PxTS{k: TsLet("", e, slot), pos: e.pos})
+	return te_at(TeLocal(slot), e.ty, e.pos)
+}
+
+// The two operands of a part, evaluated once: when one of them may do something, both are kept
+// in slots, in their order, for the comparison and for the message.
+fn ck_keep_both(c PxCk, a CkAssert, l PxTE, r PxTE) []PxTE {
+	if ck_repeatable(l) && ck_repeatable(r) { return [l, r] }
+	x := ck_keep(c, a, l)
+	return [x, ck_keep(c, a, r)]
+}
+
+// The operands in the place of the first two arguments of a call.
+fn ck_with_two(call PxTE, two []PxTE) PxTE {
+	match call.k {
+		TeCall(n, args) {
+			out := two[..]
+			for x in args[2..] { append(out, x) }
+			return te_at(TeCall(n, out), call.ty, call.pos)
 		}
+		else { return call }
+	}
+}
+
+// Takes apart `a == b` and friends, `contains(text, part)` and everything else.
+fn ck_assert_part(c PxCk, cond PxTE) CkAssert {
+	out := CkAssert{cond: cond}
+	call := cond
+	turned := false
+	match cond.k {
 		TeUnary(u, inner) {
 			if u == "!" {
-				match inner.k {
-					TeCall(n, a) {
-						if n == "__streq" || n == "__eq" {
-							op = "!="
-							l = a[0]
-							r = a[1]
-						}
-					}
-					else { }
-				}
-			}
-		}
-		TeBinary(o, bl, br) {
-			if ck_cmp_op(o) {
-				op = o
-				l = bl
-				r = br
-				match bl.k {
-					TeCall(n, a) {
-						if n == "__strcmp" {
-							l = a[0]
-							r = a[1]
-						}
-						// contains(text, part) is find(text, part) >= 0; the position says nothing.
-						if n == "find" && o == ">=" && ck_is_zero(br) {
-							op = "contains"
-							l = a[0]
-							r = a[1]
-						}
-					}
-					TeLen(x) {
-						// Enums without values compare by tag; show the variants.
-						match br.k {
-							TeLen(y) {
-								if tt_is_named(c.tt, x.ty) {
-									l = x
-									r = y
-								}
-							}
-							else { }
-						}
-					}
-					else { }
-				}
+				call = inner
+				turned = true
 			}
 		}
 		else { }
 	}
-	if op == "" { return none }
-	if !ck_printable(c, l.ty) || !ck_printable(c, r.ty) { return none }
-	if op != "contains" && l.ty == TY_STR && r.ty == TY_STR {
-		// Texts that print alike but differ are shown with escapes, decided at run time.
-		return te_call("__astr", [l, r, te_str(op, pos)], TY_STR, pos)
+	match call.k {
+		TeCall(n, a) {
+			if (n == "__streq" || n == "__eq") && ck_printable(c, a[0].ty) && ck_printable(c, a[1].ty) {
+				two := ck_keep_both(c, out, a[0], a[1])
+				out.cond = ck_with_two(call, two)
+				if turned { out.cond = te_at(TeUnary("!", out.cond), TY_BOOL, cond.pos) }
+				op := "=="
+				if turned { op = "!=" }
+				out.detail = ck_assert_detail(c, op, two, cond.pos)
+			}
+		}
+		TeBinary(o, l, r) {
+			if turned || !ck_cmp_op(o) { return out }
+			match l.k {
+				TeCall(n, a) {
+					// contains(text, part) is find(text, part) >= 0; the position says nothing.
+					if n == "__strcmp" || (n == "find" && o == ">=" && ck_is_zero(r)) {
+						if !ck_printable(c, a[0].ty) || !ck_printable(c, a[1].ty) { return out }
+						two := ck_keep_both(c, out, a[0], a[1])
+						out.cond = te_at(TeBinary(o, ck_with_two(l, two), r), cond.ty, cond.pos)
+						op := o
+						if n == "find" { op = "contains" }
+						out.detail = ck_assert_detail(c, op, two, cond.pos)
+						return out
+					}
+				}
+				TeLen(x) {
+					// Enums without values compare by tag; show the variants.
+					match r.k {
+						TeLen(y) {
+							if tt_is_named(c.tt, x.ty) {
+								two := ck_keep_both(c, out, x, y)
+								out.cond = te_at(TeBinary(o, te_at(TeLen(two[0]), l.ty, l.pos), te_at(TeLen(two[1]), r.ty, r.pos)), cond.ty, cond.pos)
+								out.detail = ck_assert_detail(c, o, two, cond.pos)
+								return out
+							}
+						}
+						else { }
+					}
+				}
+				else { }
+			}
+			if !ck_printable(c, l.ty) || !ck_printable(c, r.ty) { return out }
+			two := ck_keep_both(c, out, l, r)
+			out.cond = te_at(TeBinary(o, two[0], two[1]), cond.ty, cond.pos)
+			out.detail = ck_assert_detail(c, o, two, cond.pos)
+		}
+		else { }
 	}
-	left := ck_assert_show(c, l, pos)
-	right := ck_assert_show(c, r, pos)
-	msg := te_join(te_str(": ", pos), left, pos)
+	return out
+}
+
+// The text ": <a> == <b>" for a comparison that failed.
+fn ck_assert_detail(c PxCk, op str, two []PxTE, pos int) PxTE {
+	if op != "contains" && two[0].ty == TY_STR && two[1].ty == TY_STR {
+		// Texts that print alike but differ are shown with escapes, decided at run time.
+		return te_call("__astr", [two[0], two[1], te_str(op, pos)], TY_STR, pos)
+	}
+	msg := te_join(te_str(": ", pos), ck_assert_show(c, two[0], pos), pos)
 	msg = te_join(msg, te_str(" ${op} ", pos), pos)
-	return te_join(msg, right, pos)
+	return te_join(msg, ck_assert_show(c, two[1], pos), pos)
 }
 
 // Function values compare but have no text form.

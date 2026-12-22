@@ -17,6 +17,7 @@ import argparse
 import os
 import random
 import signal
+import shutil
 import socket
 import subprocess
 import sys
@@ -442,6 +443,58 @@ def crowded(p):
     [s.close() for s in cs]
 
 
+def greedy(p):
+    """A server with http_max_conns(50) for which only 127.0.0.1 is private: another address
+    gets 12 places."""
+    def hold(ip, n):
+        cs = []
+        for _ in range(n):
+            s = socket.create_connection(("127.0.0.1", PORT), timeout=10, source_address=(ip, 0))
+            s.sendall(head("GET", "/", None))
+            cs.append(s)
+        return cs
+
+    def served(cs):
+        got = 0
+        for s in cs:
+            try:
+                got += s.recv(4096).startswith(b"HTTP/1.1 200")
+            except OSError:
+                pass
+        return got
+
+    a = hold("127.0.0.7", 30)
+    check("one address gets a quarter of the places", served(a) == 12)
+    b = hold("127.0.0.8", 5)
+    check("another address is served", served(b) == 5)
+    c = hold("127.0.0.1", 20)
+    check("a proxy is not counted", served(c) == 20)
+    [s.close() for s in a]
+    n = []
+
+    def again():
+        d = hold("127.0.0.7", 12)
+        n.append(served(d))
+        [s.close() for s in d]
+        return n[-1] == 12
+    check("the places come back", until(again), n)
+    # A WebSocket keeps its place, and gives it back.
+    ws = socket.create_connection(("127.0.0.1", PORT), timeout=10, source_address=("127.0.0.9", 0))
+    ws.sendall(b"GET /ws HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n")
+    check("WebSocket", b" 101 " in ws.recv(4096))
+    e = hold("127.0.0.9", 14)
+    check("a WebSocket counts", served(e) == 11)
+    [s.close() for s in e + [ws]]
+
+    def all_again():
+        d = hold("127.0.0.9", 12)
+        ok = served(d) == 12
+        [s.close() for s in d]
+        return ok
+    check("and gives its place back", until(all_again))
+    [s.close() for s in b + c]
+
+
 def wave(p):
     """What a thousand connections leave behind."""
     before = rss(p)[0]
@@ -550,6 +603,23 @@ def main():
         finally:
             p.kill()
             p.wait()
+        if not a.server and not a.tls:
+            # The clients here have addresses of this machine: a copy of std/ that takes them for others.
+            shutil.copytree(os.path.join(ROOT, "std"), os.path.join(tmp, "std"))
+            f = os.path.join(tmp, "std", "http.lych")
+            text = open(f, encoding="utf-8").read()
+            assert 'starts_with(ip, "127.")' in text
+            with open(f, "w", encoding="utf-8", newline="\n") as out:
+                out.write(text.replace('starts_with(ip, "127.")', 'ip == "127.0.0.1"'))
+            other = os.path.join(tmp, "greedy" + exe)
+            subprocess.run([lychee, "build", os.path.join(ROOT, "tests", "tools", "upload_server.lych"), "-o", other], check=True, stdout=subprocess.DEVNULL, env=dict(os.environ, LYCHEE_STD=os.path.join(tmp, "std")))
+            p = start(other, "50")
+            try:
+                greedy(p)
+                check("greedy server alive", p.poll() is None, p.returncode)
+            finally:
+                p.kill()
+                p.wait()
         if not NT:
             few_files(server)
         log = open(os.path.join(CWD, "err"), encoding="utf-8", errors="replace").read()

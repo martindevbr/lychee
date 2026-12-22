@@ -1,0 +1,562 @@
+// A certificate authority for tests/acme.lych, and as a program of its own: ACME (RFC 8555) with
+// proofs over HTTP, strict about nonces, signatures, addresses and the order of things. It listens
+// on this machine only and its certificates are worth nothing.
+//
+// The first part of the path is a mode, so that one authority serves many tests at once:
+// http://127.0.0.1:PORT/good/dir plays by the rules, /huge/dir answers without end, and so on (see
+// spoil below).
+//
+//	lychee run tests/tools/acme_ca.lych PORT PROOF_PORT ROOT.pem
+
+import "std/web"
+import "std/x509"
+import "std/time"
+import "std/fs"
+
+struct Ca {
+	// The port where the proofs are looked for, in place of 80.
+	proof_port int
+	key EcKey
+	root []byte
+	serial int
+	// Nonces given and not used yet.
+	nonces map[str]bool
+	// Accounts by thumbprint, orders by number, times that something was asked, by mode.
+	accounts map[str]CaAccount
+	orders map[str]CaOrder
+	seen map[str]int
+	// What was refused and why, for the tests.
+	log []str
+}
+
+struct CaAccount {
+	x str
+	y str
+	print str
+	contact []str
+}
+
+struct CaOrder {
+	print str
+	names []str
+	status str
+	// The state of each name, its token, and why it failed.
+	proofs []str
+	tokens []str
+	why str
+	polls int
+	chain str
+}
+
+struct CaProblem {
+	type str
+	detail str
+	status int
+}
+
+struct CaDir {
+	newNonce str
+	newAccount str
+	newOrder str
+	revokeCert str
+	keyChange str
+	meta map[str]Json
+}
+
+struct CaJws {
+	protected str
+	payload str
+	signature str
+}
+
+struct CaJwk {
+	kty str
+	crv str
+	x str
+	y str
+}
+
+struct CaHead {
+	alg str
+	nonce str
+	url str
+	jwk ?CaJwk
+	kid ?str
+}
+
+struct CaNewAccount {
+	termsOfServiceAgreed ?bool
+	contact ?[]str
+}
+
+struct CaId {
+	type str
+	value str
+}
+
+struct CaNewOrder {
+	identifiers []CaId
+}
+
+struct CaFinalize {
+	csr str
+}
+
+// ---- DER ----
+
+fn tlv(tag int, body []byte) []byte {
+	out := [byte(tag)]
+	if len(body) < 128 {
+		append(out, byte(len(body)))
+	} else {
+		append(out, 0x82)
+		append(out, byte(len(body) >> 8))
+		append(out, byte(len(body) & 255))
+		if len(body) < 256 { out = [byte(tag), 0x81, byte(len(body))] }
+	}
+	for b in body { append(out, b) }
+	return out
+}
+
+fn glue(parts [][]byte) []byte {
+	out := make([]byte, 0)
+	for p in parts {
+		for b in p { append(out, b) }
+	}
+	return out
+}
+
+fn der_hex(s str) []byte {
+	return hex_decode(s) or []
+}
+
+struct Tlv {
+	tag int
+	body []byte
+	rest []byte
+	whole []byte
+}
+
+// The first element of b. Only the shortest form of a length.
+fn take(b []byte) !Tlv {
+	if len(b) < 2 { fail "cut short" }
+	n := int(b[1])
+	at := 2
+	if n > 128 {
+		k := n - 128
+		if k > 2 || len(b) < 2 + k { fail "bad length" }
+		n = 0
+		for i in 0..k { n = n * 256 + b[2 + i] }
+		at += k
+		if n < 128 || (k == 2 && n < 256) { fail "a length that is not the shortest" }
+	}
+	if at + n > len(b) { fail "longer than what holds it" }
+	return Tlv{tag: b[0], body: b[at..at + n], rest: b[at + n..], whole: b[..at + n]}
+}
+
+fn need(t Tlv, tag int) !Tlv {
+	if t.tag != tag { fail "tag ${t.tag} where ${tag} belongs" }
+	return t
+}
+
+// The key and the names of a request for a certificate, after checking all of it.
+struct Csr {
+	key []byte
+	spki []byte
+	names []str
+}
+
+fn read_csr(der []byte) !Csr {
+	top := need(take(der)?, 0x30)?
+	if len(top.rest) != 0 { fail "bytes after the request" }
+	info := need(take(top.body)?, 0x30)?
+	alg := need(take(info.rest)?, 0x30)?
+	if hex_encode(alg.body) != "06082a8648ce3d040302" { fail "the signature is not ECDSA with SHA-256" }
+	sig := need(take(alg.rest)?, 3)?
+	if len(sig.rest) != 0 || sig.body[0] != 0 { fail "bad signature bits" }
+	version := need(take(info.body)?, 2)?
+	if hex_encode(version.body) != "00" { fail "the version is not 0" }
+	subject := need(take(version.rest)?, 0x30)?
+	spki := need(take(subject.rest)?, 0x30)?
+	kind := need(take(spki.body)?, 0x30)?
+	if hex_encode(kind.body) != "06072a8648ce3d020106082a8648ce3d030107" { fail "not a P-256 key" }
+	bits := need(take(kind.rest)?, 3)?
+	key := bits.body[1..]
+	if !ecdsa_verify("P-256", key, sha256(info.whole), sig.body[1..]) { fail "the signature does not fit" }
+	attrs := need(take(spki.rest)?, 0xa0)?
+	attr := need(take(attrs.body)?, 0x30)?
+	oid := need(take(attr.body)?, 6)?
+	if hex_encode(oid.body) != "2a864886f70d01090e" { fail "no extensions asked for" }
+	exts := need(take(need(take(oid.rest)?, 0x31)?.body)?, 0x30)?
+	ext := need(take(exts.body)?, 0x30)?
+	id := need(take(ext.body)?, 6)?
+	if hex_encode(id.body) != "551d11" || len(exts.body) != len(ext.whole) { fail "other extensions than the names" }
+	list := need(take(need(take(id.rest)?, 4)?.body)?, 0x30)?
+	names := make([]str, 0)
+	rest := list.body
+	while len(rest) > 0 {
+		n := need(take(rest)?, 0x82)?
+		append(names, str(n.body))
+		rest = n.rest
+	}
+	return Csr{key: key, spki: spki.whole, names: names}
+}
+
+fn der_time(t int) []byte {
+	iso := replace(replace(replace(date_iso(date_from_unix(t)), "-", ""), ":", ""), "T", "")
+	return tlv(23, bytes("${iso[2..14]}Z"))
+}
+
+const EC_SHA256 = "300a06082a8648ce3d040302"
+
+fn certificate(ca Ca, subject []byte, spki []byte, exts []byte, from int, to int) []byte {
+	ca.serial += 1
+	issuer := tlv(0x30, tlv(0x31, tlv(0x30, glue([der_hex("0603550403"), tlv(12, bytes("Lychee test authority"))]))))
+	if len(subject) == 1 { subject = issuer }
+	tbs := tlv(0x30, glue([
+		der_hex("a003020102"), tlv(2, glue([der_hex("01"), random_bytes(8)])), der_hex(EC_SHA256), issuer,
+		tlv(0x30, glue([der_time(from), der_time(to)])), subject, spki, tlv(0xa3, tlv(0x30, exts)),
+	]))
+	sig := ecdsa_sign("P-256", ca.key.key, sha256(tbs)) or []
+	return tlv(0x30, glue([tbs, der_hex(EC_SHA256), tlv(3, glue([der_hex("00"), sig]))]))
+}
+
+fn spki_of(key EcKey) []byte {
+	return tlv(0x30, glue([der_hex("301306072a8648ce3d020106082a8648ce3d030107"), tlv(3, glue([der_hex("00"), ecdsa_public("P-256", key.key) or []]))]))
+}
+
+fn new_key() EcKey {
+	k := random_bytes(32)
+	k[0] = byte(k[0] & 127)
+	return EcKey{curve: "P-256", key: k}
+}
+
+fn new_ca(proof_port int) Ca {
+	ca := Ca{proof_port: proof_port, key: new_key()}
+	now := unix_time()
+	// Basic constraints and key usage of an authority.
+	exts := glue([der_hex("300f0603551d130101ff040530030101ff"), der_hex("300e0603551d0f0101ff040403020106")])
+	ca.root = certificate(ca, [0], spki_of(ca.key), exts, now - 3600, now + 86400)
+	return ca
+}
+
+fn leaf(ca Ca, names []str, spki []byte, from int, to int) []byte {
+	list := glue(map(names, n => tlv(0x82, bytes(n))))
+	// The names are critical because the subject is empty; then digital signatures, TLS servers.
+	exts := glue([
+		tlv(0x30, glue([der_hex("0603551d110101ff"), tlv(4, tlv(0x30, list))])),
+		der_hex("300e0603551d0f0101ff040403020780"), der_hex("30130603551d25040c300a06082b06010505070301"),
+	])
+	return certificate(ca, tlv(0x30, []), spki, exts, from, to)
+}
+
+// ---- answers ----
+
+fn reply(ca Ca, status int, type str, body str, headers map[str]str) Response {
+	n := base64url_encode(random_bytes(16))
+	ca.nonces[n] = true
+	headers["Replay-Nonce"] = n
+	headers["Cache-Control"] = "no-store"
+	return Response{status: status, type: type, body: body, headers: headers}
+}
+
+fn problem(ca Ca, status int, kind str, detail str) Response {
+	append(ca.log, "${kind}: ${detail}")
+	return reply(ca, status, "application/problem+json", json_encode(CaProblem{type: "urn:ietf:params:acme:error:${kind}", detail: detail, status: status}), make(map[str]str))
+}
+
+fn quoted(xs []str) str {
+	return "[" + join(map(xs, x => json_quote(x)), ",") + "]"
+}
+
+// ---- the authority ----
+
+fn times(ca Ca, what str) int {
+	ca.seen[what] = (ca.seen[what] or 0) + 1
+	return ca.seen[what]
+}
+
+fn authority(req Request, ca Ca) !Response {
+	base := "http://${req.headers["host"] or ""}"
+	p := split(req.path, "/")
+	if req.path == "/root.pem" { return Response{status: 200, body: pem_encode("CERTIFICATE", ca.root)} }
+	if req.path == "/seen" { return Response{status: 200, body: "${ca.seen[req.query] or 0}"} }
+	if req.path == "/log" { return Response{status: 200, body: join(ca.log, "\n")} }
+	if len(p) < 3 { return Response{status: 404} }
+	mode := p[1]
+	at := "${base}/${mode}"
+	what := p[2]
+	times(ca, "${mode}/${what}")
+	if r := spoil(req, ca, mode, what, at) { return r }
+	if what == "dir" && req.method == "GET" {
+		meta := make(map[str]Json)
+		meta["termsOfService"] = JStr("${at}/terms")
+		meta["externalAccountRequired"] = JBool(mode == "byhand")
+		return Response{status: 200, type: "application/json", body: json_encode(CaDir{newNonce: "${at}/nonce", newAccount: "${at}/account", newOrder: "${at}/order", revokeCert: "${at}/revoke", keyChange: "${at}/change", meta: meta})}
+	}
+	if what == "nonce" && (req.method == "HEAD" || req.method == "GET") { return reply(ca, 200, "text/plain", "", make(map[str]str)) }
+	if req.method != "POST" { return Response{status: 405} }
+	r := signed(req, ca, mode, what, base, p)?
+	// Every third answer has some of its bytes changed, cut out or put in twice.
+	if mode == "noise" && random(3) == 0 {
+		for i in 0..random(3) + 1 { r.body = damaged(r.body) }
+		if random(4) == 0 { r.headers["Location"] = web_clean(damaged(r.headers["Location"] or "http://x/")) }
+	}
+	return r
+}
+
+fn damaged(s str) str {
+	if s == "" { return s }
+	at := random(len(s))
+	n := min(random(20) + 1, len(s) - at)
+	kind := random(5)
+	if kind == 0 { return s[..at] + s[at + n..] }
+	if kind == 1 { return s[..at] + s[at..at + n] + s[at..] }
+	if kind == 2 { return s[..at] + chr(random(256)) + s[at + 1..] }
+	if kind == 3 { return s[..at] + ["null", "[]", "{", "\"", "-1", "1e999", "\\u0000", "true"][random(8)] + s[at..] }
+	return s[..at]
+}
+
+fn web_clean(s str) str {
+	return replace(replace(replace(s, "\n", ""), "\r", ""), "\0", "")
+}
+
+fn signed(req Request, ca Ca, mode str, what str, base str, p []str) !Response {
+	if (req.headers["content-type"] or "") != "application/jose+json" { return problem(ca, 415, "malformed", "the content type is not application/jose+json") }
+	jws := json_decode[CaJws](req.body) catch e { return problem(ca, 400, "malformed", "not a JWS: ${e}") }
+	head := json_decode[CaHead](str(base64url_decode(jws.protected) or [])) catch e { return problem(ca, 400, "malformed", "bad protected header: ${e}") }
+	if head.alg != "ES256" { return problem(ca, 400, "badSignatureAlgorithm", head.alg) }
+	if head.url != base + req.path { return problem(ca, 403, "unauthorized", "signed for ${head.url}, sent to ${base}${req.path}") }
+	if !has(ca.nonces, head.nonce) { return problem(ca, 400, "badNonce", "unknown or used nonce") }
+	delete(ca.nonces, head.nonce)
+	if mode == "oldnonce" && times(ca, "refused") % 3 != 0 { return problem(ca, 400, "badNonce", "too old") }
+	x := ""
+	y := ""
+	print := ""
+	if k := head.jwk {
+		if head.kid != none { return problem(ca, 400, "malformed", "both jwk and kid") }
+		if what != "account" { return problem(ca, 400, "malformed", "jwk instead of kid") }
+		if k.kty != "EC" || k.crv != "P-256" { return problem(ca, 400, "badPublicKey", k.crv) }
+		x = k.x
+		y = k.y
+		print = base64url_encode(sha256(bytes("{\"crv\":\"P-256\",\"kty\":\"EC\",\"x\":\"${x}\",\"y\":\"${y}\"}")))
+	} else if kid := head.kid {
+		print = split(kid, "/acct/")[len(split(kid, "/acct/")) - 1]
+		if what == "account" || !has(ca.accounts, print) || kid != "${base}/${mode}/acct/${print}" { return problem(ca, 400, "accountDoesNotExist", kid) }
+		x = ca.accounts[print].x
+		y = ca.accounts[print].y
+	} else {
+		return problem(ca, 400, "malformed", "neither jwk nor kid")
+	}
+	key := glue([der_hex("04"), base64url_decode(x) or [], base64url_decode(y) or []])
+	raw := base64url_decode(jws.signature) or []
+	if len(raw) != 64 || len(key) != 65 { return problem(ca, 400, "malformed", "a signature or a key of a wrong length") }
+	if !ecdsa_verify("P-256", key, sha256(bytes("${jws.protected}.${jws.payload}")), tlv(0x30, glue([der_number(raw[..32]), der_number(raw[32..])]))) { return problem(ca, 403, "unauthorized", "the signature does not fit") }
+	payload := str(base64url_decode(jws.payload) or bytes("?"))
+
+	if what == "account" {
+		n := json_decode[CaNewAccount](payload) catch e { return problem(ca, 400, "malformed", e) }
+		h := make(map[str]str)
+		h["Location"] = "${base}/${mode}/acct/${print}"
+		status := 200
+		if !has(ca.accounts, print) {
+			if !(n.termsOfServiceAgreed or false) { return problem(ca, 403, "userActionRequired", "the terms of service must be agreed to") }
+			for c in (n.contact or []) {
+				if !starts_with(c, "mailto:") { return problem(ca, 400, "unsupportedContact", c) }
+			}
+			ca.accounts[print] = CaAccount{x: x, y: y, print: print, contact: n.contact or []}
+			status = 201
+		}
+		return reply(ca, status, "application/json", "{\"status\":\"valid\",\"contact\":${quoted(ca.accounts[print].contact)}}", h)
+	}
+	if what == "order" && len(p) == 3 {
+		n := json_decode[CaNewOrder](payload) catch e { return problem(ca, 400, "malformed", e) }
+		if len(n.identifiers) == 0 { return problem(ca, 400, "malformed", "no names") }
+		o := CaOrder{print: print, status: "pending"}
+		for i in n.identifiers {
+			if i.type != "dns" { return problem(ca, 400, "unsupportedIdentifier", i.type) }
+			append(o.names, i.value)
+			append(o.proofs, "pending")
+			append(o.tokens, base64url_encode(random_bytes(24)))
+		}
+		id := "${len(ca.orders) + 1}"
+		ca.orders[id] = o
+		h := make(map[str]str)
+		h["Location"] = "${base}/${mode}/order/${id}"
+		return reply(ca, 201, "application/json", order_text(ca, mode, base, id), h)
+	}
+	if len(p) < 4 || !has(ca.orders, p[3]) { return problem(ca, 404, "malformed", "no such thing: ${req.path}") }
+	id := p[3]
+	o := ca.orders[id]
+	if o.print != print { return problem(ca, 403, "unauthorized", "the order of another account") }
+	h := make(map[str]str)
+	if what == "order" {
+		if payload != "" { return problem(ca, 400, "malformed", "a reading request has no payload") }
+		// Some time passes between the request and the certificate.
+		if o.status == "processing" {
+			o.polls += 1
+			if o.polls > 1 { o.status = "valid" }
+			h["Retry-After"] = "1"
+		}
+		return reply(ca, 200, "application/json", order_text(ca, mode, base, id), h)
+	}
+	if what == "cert" {
+		if payload != "" || o.status != "valid" { return problem(ca, 403, "malformed", "there is no certificate") }
+		return reply(ca, 200, "application/pem-certificate-chain", o.chain, h)
+	}
+	if what == "finalize" {
+		if o.status != "ready" { return problem(ca, 403, "orderNotReady", o.status) }
+		f := json_decode[CaFinalize](payload) catch e { return problem(ca, 400, "malformed", e) }
+		c := read_csr(base64url_decode(f.csr) or []) catch e { return problem(ca, 400, "badCSR", e) }
+		if c.names != o.names { return problem(ca, 400, "badCSR", "names ${c.names}, not ${o.names}") }
+		if c.key == key { return problem(ca, 400, "badCSR", "the key of the account") }
+		now := unix_time()
+		life := 90 * 86400
+		if mode == "short" {
+			life = 12
+			// The interpreter needs longer for everything.
+			if env("LYCHEE_INTERP") != none { life = 90 }
+		}
+		from := now - 1
+		names := o.names
+		spki := c.spki
+		if mode == "wrongkey" { spki = spki_of(new_key()) }
+		if mode == "wrongname" { names = ["other.test"] }
+		if mode == "expired" {
+			from = now - 100
+			life = 50
+		}
+		cert := pem_encode("CERTIFICATE", leaf(ca, names, spki, from, from + life))
+		o.chain = cert + "\n" + pem_encode("CERTIFICATE", ca.root)
+		if mode == "sneaky" { o.chain = pem_key(new_key())? + "text\n" + o.chain + pem_encode("EC PRIVATE KEY", [1, 2]) }
+		if mode == "many" { o.chain = repeat(cert, 11) }
+		if mode == "loose" { o.chain = cert + pem_encode("CERTIFICATE", new_ca(0).root) }
+		if mode == "nothing" { o.chain = "" }
+		if mode == "junk" { o.chain = pem_encode("CERTIFICATE", random_bytes(500)) }
+		o.status = "processing"
+		return reply(ca, 200, "application/json", order_text(ca, mode, base, id), h)
+	}
+	k := parse_int(p[len(p) - 1]) or -1
+	if len(p) != 5 || k < 0 || k >= len(o.names) { return problem(ca, 404, "malformed", "no such thing: ${req.path}") }
+	if what == "proof" {
+		if payload != "" { return problem(ca, 400, "malformed", "a reading request has no payload") }
+		return reply(ca, 200, "application/json", proof_text(mode, base, id, k, o), h)
+	}
+	if what == "challenge" {
+		if payload != "{}" { return problem(ca, 400, "malformed", "the payload is not {}") }
+		if o.proofs[k] != "pending" { return problem(ca, 400, "malformed", "answered already") }
+		look(ca, mode, o, k)
+		return reply(ca, 200, "application/json", challenge_text(mode, base, id, k, o), h)
+	}
+	return problem(ca, 404, "malformed", "no such thing: ${req.path}")
+}
+
+fn der_number(raw []byte) []byte {
+	at := 0
+	while at < 31 && raw[at] == 0 { at += 1 }
+	if raw[at] >= 128 { return tlv(2, glue([der_hex("00"), raw[at..]])) }
+	return tlv(2, raw[at..])
+}
+
+// Looks for the proof as the world would, but on proof_port of this machine.
+fn look(ca Ca, mode str, o CaOrder, k int) {
+	h := make(map[str]str)
+	h["Host"] = o.names[k]
+	why := ""
+	url := "http://127.0.0.1:${ca.proof_port}/.well-known/acme-challenge/"
+	r := http_fetch("GET", url + o.tokens[k], h, "") catch e {
+		why = "${o.names[k]}: ${e}"
+		Response{}
+	}
+	if why == "" && r.status != 200 { why = "${o.names[k]}: status ${r.status}" }
+	if why == "" && r.body != "${o.tokens[k]}.${o.print}" { why = "${o.names[k]}: a wrong answer" }
+	// The answer is there for this token alone.
+	other := http_fetch("GET", url + "x" + o.tokens[k][1..], h, "") or Response{}
+	if why == "" && o.tokens[k][0] != 'x' && other.status != 404 { why = "an answer for another token" }
+	if mode == "unproved" { why = "DNS problem: no address\r\n\x1b[31m for this name" }
+	o.proofs[k] = "valid"
+	if why != "" {
+		o.proofs[k] = "invalid"
+		o.status = "invalid"
+		o.why = why
+		append(ca.log, why)
+	}
+	if all(o.proofs, s => s == "valid") { o.status = "ready" }
+}
+
+fn error_text(o CaOrder) str {
+	if o.why == "" { return "" }
+	return ",\"error\":${json_encode(CaProblem{type: "urn:ietf:params:acme:error:dns", detail: o.why, status: 400})}"
+}
+
+fn challenge_text(mode str, base str, id str, k int, o CaOrder) str {
+	token := o.tokens[k]
+	if mode == "badtoken" { token = "a/../b\r\nX: y" }
+	status := o.proofs[k]
+	return "{\"type\":\"http-01\",\"url\":\"${base}/${mode}/challenge/${id}/${k}\",\"status\":\"${status}\",\"token\":${json_quote(token)}${error_text(o)}}"
+}
+
+fn proof_text(mode str, base str, id str, k int, o CaOrder) str {
+	name := o.names[k]
+	if mode == "othername" { name = "bank.example" }
+	list := "{\"type\":\"dns-01\",\"url\":\"${base}/${mode}/dns\",\"status\":\"pending\",\"token\":\"abc\"}"
+	if mode != "nohttp" { list += "," + challenge_text(mode, base, id, k, o) }
+	return "{\"identifier\":{\"type\":\"dns\",\"value\":${json_quote(name)}},\"status\":\"${o.proofs[k]}\",\"expires\":\"2030-01-01T00:00:00Z\",\"challenges\":[${list}]}"
+}
+
+fn order_text(ca Ca, mode str, base str, id str) str {
+	o := ca.orders[id]
+	at := "${base}/${mode}"
+	ids := join(map(o.names, n => "{\"type\":\"dns\",\"value\":${json_quote(n)}}"), ",")
+	proofs := make([]str, 0)
+	for k in 0..len(o.names) { append(proofs, "${at}/proof/${id}/${k}") }
+	if mode == "plenty" { for k in 0..1000 { append(proofs, "${at}/proof/${id}/0") } }
+	finalize := "${at}/finalize/${id}"
+	if mode == "elsewhere" { finalize = "http://example.com/finalize" }
+	cert := ""
+	if o.status == "valid" { cert = ",\"certificate\":\"${at}/cert/${id}\"" }
+	return "{\"status\":\"${o.status}\",\"identifiers\":[${ids}],\"authorizations\":${quoted(proofs)},\"finalize\":\"${finalize}\"${cert}${error_text(o)}}"
+}
+
+// Answers that break the rules, by mode.
+fn spoil(req Request, ca Ca, mode str, what str, at str) ?Response {
+	h := make(map[str]str)
+	if mode == "limited" && what == "order" {
+		h["Retry-After"] = "7200"
+		return reply(ca, 429, "application/problem+json", json_encode(CaProblem{type: "urn:ietf:params:acme:error:rateLimited", detail: "too many certificates already issued", status: 429}), h)
+	}
+	if mode == "moved" && what == "order" {
+		h["Location"] = "${at}/order/1"
+		return reply(ca, 307, "text/plain", "", h)
+	}
+	if mode == "movedir" && what == "dir" {
+		h["Location"] = "/good/dir"
+		return Response{status: 302, headers: h}
+	}
+	if mode == "huge" && what == "dir" { return Response{status: 200, body: repeat("[", 30000000)} }
+	if mode == "hugeorder" && what == "order" { return reply(ca, 201, "application/json", "{\"status\":\"" + repeat("x", 3000000) + "\"}", h) }
+	if mode == "deep" && what == "dir" { return Response{status: 200, body: "{\"x\":" + repeat("[", 900000)} }
+	if mode == "page" && what == "dir" { return Response{status: 200, type: "text/html", body: "<h1>It works</h1>"} }
+	if mode == "empty" && what == "dir" { return Response{status: 200, body: "{}"} }
+	if mode == "types" && what == "dir" { return Response{status: 200, body: "{\"newNonce\":[1],\"newAccount\":{},\"newOrder\":7}"} }
+	if mode == "nononce" && what == "nonce" { return Response{status: 200} }
+	if mode == "badnonce" && what == "nonce" {
+		h["Replay-Nonce"] = "a\",\"x\":\"b"
+		return Response{status: 200, headers: h}
+	}
+	if mode == "noaccount" && what == "account" { return reply(ca, 201, "application/json", "{}", h) }
+	if mode == "broken" && what == "order" { return problem(ca, 500, "serverInternal", "") }
+	if mode == "html" && what == "order" { return Response{status: 502, type: "text/html", body: "<html>Bad gateway</html>"} }
+	if mode == "crlf" && what == "account" {
+		h["Location"] = "${at}/acct/1\" ,\"alg\":\"none"
+		return reply(ca, 201, "application/json", "{}", h)
+	}
+	return none
+}
+
+fn main() ! {
+	a := args()
+	ca := new_ca(parse_int(a[1])?)
+	write_file(a[2], pem_encode("CERTIFICATE", ca.root))?
+	web_serve(parse_int(a[0])?, authority, ca)?
+}

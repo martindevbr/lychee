@@ -16,14 +16,9 @@
 
 **Underneath:** sampling the instruction pointer with a timer and mapping it back to functions, or emitting perf maps on Linux. It also guides the speed work in section 2.
 
-## 9.3 `lychee fmt`, `lychee doc` and test tools (P2, M)
+## 9.3 Documentation as pages (P3, S)
 
-**In short:** there is no formatter command, no generated documentation, and the test runner has no filters, coverage or benchmarks.
-
-**Underneath:**
-- `lychee fmt` from the formatter already written in `compiler/fmt.lych`.
-- `lychee doc`, which turns the `//` comments above functions into pages; `lychee summary` is already a start.
-- Test filters by name, code coverage, property-based tests (random inputs) and a `bench` block that times code the way `test` checks it.
+**In short:** `lychee fmt`, `lychee doc` and the filters, coverage and benchmarks of `lychee test` are done. `lychee doc` prints text only; it does not write pages.
 
 ## 9.4 Compile speed for big projects (P3, M)
 

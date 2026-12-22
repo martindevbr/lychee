@@ -10,6 +10,8 @@ global __tty int
 global __free_lists int
 global __live int
 global __types int
+// Bit 0: freed memory is filled, for tests. Bit 1: this thread has made a large block
+// (prelude_large). One test when a block is freed asks for both.
 global __memcheck int
 // Linux: the stack pointer at process start, saved by the entry code (argc, argv, envp).
 global __sp0 int
@@ -69,7 +71,8 @@ fn __class_size(c int) int {
 	return 64 << (c - 4)
 }
 
-// Bytes of payload that the block of an object or a raw block has room for.
+// Bytes of payload that the block of an object or a raw block has room for. For one that may be
+// large, asked for more than __LARGE bytes, it is __large_size.
 fn __room(p int) int {
 	return __class_size(__ldb(p - 1)) - 8
 }
@@ -105,7 +108,8 @@ fn __alloc_as(n int, tid int) int {
 			__fill(b + 8, size - 8, 0)
 		}
 	} else {
-		b = __chunk(size)
+		if n > __LARGE { b = __large(n) }
+		if b != 0 { c = __LARGE_CLASS } else { b = __chunk(size) }
 	}
 	__st(b, 1 | (tid << 32) | (c << 56))
 	__live = __live + 1
@@ -200,7 +204,8 @@ fn __raw(n int) int {
 		__st(slot, __ld(b))
 		__fill(b, size, 0)
 	} else {
-		b = __chunk(size)
+		if n > __LARGE { b = __large(n) }
+		if b != 0 { c = __LARGE_CLASS } else { b = __chunk(size) }
 	}
 	__st(b, c << 56)
 	return b + 8
@@ -209,7 +214,13 @@ fn __raw(n int) int {
 fn __rawfree(p int) {
 	b := p - 8
 	c := __ldb(p - 1)
-	if __memcheck != 0 { __fill(b, __class_size(c), 221) }
+	if __memcheck != 0 {
+		if c == __LARGE_CLASS {
+			__large_free(p)
+			return
+		}
+		if __memcheck & 1 != 0 { __fill(b, __class_size(c), 221) }
+	}
 	slot := __free_lists + c * 8
 	__st(b, __ld(slot))
 	__st(slot, b)

@@ -168,7 +168,7 @@ fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
 				f = "__substr"
 			} else if tt_is_list(tt, t) {
 				e := tt.a[t]
-				if e == TY_BYTE {
+				if tt_is_small(e) {
 					f = "__substr"
 				} else if tt_counted(tt, e) {
 					f = "__subslicer"
@@ -424,7 +424,7 @@ fn ck_ident(c PxCk, name str, pos int, expect int) PxTE {
 		}
 	}
 	names := ck_visible_names(c)
-	for k in keys(c.consts) { append(names, k) }
+	for k in ck_seen_names(c, keys(c.consts)) { append(names, k) }
 	fix := ck_missing_package(c, name)
 	if fix != "" {
 		// A package of the program that this file does not import.
@@ -442,6 +442,6 @@ fn ck_ident(c PxCk, name str, pos int, expect int) PxTE {
 			fix = "declare it first: `${name} := value`"
 		}
 	}
-	ck_error(c, pos, "E010", "unknown name '${name}'", fix)
+	ck_unknown(c, pos, "E010", "name", name, fix)
 	return te_at(TeInt(0), TY_ERR, pos)
 }

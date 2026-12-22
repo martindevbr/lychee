@@ -229,8 +229,8 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 			chain := make([]PxTS, 0)
 			i := total - 1
 			while i >= 0 {
-				part := parts[i]
-				var detail ?PxTE = ck_assert_detail(c, part)
+				part := ck_assert_part(c, parts[i])
+				detail := part.detail
 				if total > 1 && detail == none { detail = te_str(": part ${i + 1} of ${total}", pos) }
 				here := ck_here(c, pos)
 				failure := TsBreak
@@ -243,8 +243,13 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 					if d := detail { msg = te_join(msg, d, pos) }
 					failure = TsExpr(te_call("__trap", [msg, here], TY_VOID, pos))
 				}
-				negated := te_at(TeUnary("!", part), TY_BOOL, pos)
+				negated := te_at(TeUnary("!", part.cond), TY_BOOL, pos)
 				chain = [PxTS{k: TsIf(negated, [PxTS{k: failure, pos: pos}], chain), pos: pos}]
+				if len(part.lets) > 0 {
+					// `if true { a := f(); b := g(); if !(a == b) { ... } else { the next part } }`
+					append(part.lets, chain[0])
+					chain = [PxTS{k: TsIf(te_at(TeBool(true), TY_BOOL, pos), part.lets, []), pos: pos}]
+				}
 				i -= 1
 			}
 			return chain[0]

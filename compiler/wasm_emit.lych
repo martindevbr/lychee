@@ -182,17 +182,25 @@ fn wx_small(e WmEmit, v int) bool {
 	return i.op == IR_LOAD && i.sub == IS_B1
 }
 
-// Pushes the i32 1 when a cc b holds, else 0.
-fn wx_cond(e WmEmit, cc int, a int, b int) {
+// Pushes an i32 for a test: 0 when a cc b does not hold, and any other number when it does.
+fn wx_cond(e WmEmit, cc int, a int, b int) { wx_compare(e, cc, a, b, false) }
+
+// The same; with one, what is pushed when a cc b holds is 1, as a value of type bool needs.
+fn wx_compare(e WmEmit, cc int, a int, b int, one bool) {
 	if b == 0 && cc < 2 {
 		if wx_small(e, a) {
 			i := e.made[ir_num(a)]
 			if cc == CC_EQ && i.op == IR_BIN && i.sub == IB_SET {
-				wx_cond(e, ir_negate(i.x), i.a, i.b)
+				wx_compare(e, ir_negate(i.x), i.a, i.b, one)
 				return
 			}
 			wx_val(e, a, WT_I32)
-			if cc == CC_EQ { wx_op(e, 0x45) }
+			if cc == CC_EQ {
+				wx_op(e, 0x45)
+			} else if one && !(i.op == IR_BIN && (i.sub == IB_SET || i.sub == IB_FSET)) {
+				wx_const(e, 0, WT_I32)
+				wx_op(e, 0x47)
+			}
 			return
 		}
 		if cc == CC_EQ {
@@ -271,7 +279,7 @@ fn wx_load(e WmEmit, i IrInst, want int) int {
 fn wx_bin(e WmEmit, i IrInst, want int) int {
 	op := i.sub
 	if op == IB_SET {
-		wx_cond(e, i.x, i.a, i.b)
+		wx_compare(e, i.x, i.a, i.b, true)
 		return WT_I32
 	}
 	if op >= IB_FADD {

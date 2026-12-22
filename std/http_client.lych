@@ -54,6 +54,9 @@ struct HttpConn {
 
 global __http_pool ?[]HttpConn
 global __http_limit int
+// For std/http_acme: the time_ms() when a request must be over, and the most bytes it reads, or 0.
+global __http_until int
+global __http_most int
 // Resolved addresses per "host port", with the time they were looked up.
 global __http_names ?map[str]HttpAddrs
 
@@ -280,6 +283,8 @@ fn __cleanup_http() {
 
 // Receives more bytes into c.buf. Returns the count, 0 at the end, negative on failure.
 fn __hc_more(c HttpConn) int {
+	if __http_until != 0 && time_ms() > __http_until { return -2 }
+	if __http_most != 0 && len(c.buf) > __http_most + 65536 { return -1 }
 	if c.secure { return __tls_recv(c.tls, c.sock, c.buf) }
 	return __recv_into(c.sock, c.buf, 65536)
 }
@@ -369,11 +374,13 @@ fn __hc_body_len(c HttpConn, n int, host str) !str {
 		c.pos += n
 		return body
 	}
+	if __http_most != 0 && n > __http_most { fail "the answer of ${host} is too long" }
 	body := make([]byte, have)
 	__copy(__buf(__addr(body)), __buf(__addr(c.buf)) + c.pos, have)
 	c.pos += have
 	while len(body) < n {
 		k := 0
+		if __http_until != 0 && time_ms() > __http_until { fail "timed out waiting for ${host}" }
 		if c.secure {
 			k = __tls_recv(c.tls, c.sock, body)
 		} else {
