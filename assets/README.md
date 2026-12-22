@@ -1,12 +1,12 @@
 # The logo
 
-A lychee cut in half: the bumpy rind, the white flesh, the dark seed. The cut also splits the rind into two halves that stand around the seed as a pair of brackets around a value.
+A half-peeled lychee: the round white fruit in a thin ring, sitting in what is left of its bumpy red rind. The torn edge is two uneven scoops that meet in one flap, left of the middle.
 
 | File | Use |
 |---|---|
 | `mark.svg` | the mark in color, on light and dark backgrounds |
 | `mark-ink.svg`, `mark-pale.svg` | the mark in one color, for light and for dark backgrounds |
-| `favicon.svg` | a simpler drawing with a thinner rind and fewer bumps, for 16 to 24 pixels |
+| `favicon.svg` | a simpler drawing with a thicker ring, a wider flap and fewer bumps, for 16 to 24 pixels |
 | `lockup-light.svg`, `lockup-dark.svg` | the mark with the name, for light and for dark backgrounds |
 | `banner-light.svg`, `banner-dark.svg` | the top of the README |
 | `social.svg`, `social.png` | the preview of a link, 1280 x 640 |
@@ -18,9 +18,8 @@ The SVG files are the source. After changing one, run `python assets/render.py`;
 
 | | Hex | Where |
 |---|---|---|
-| Rind | `#D92B4B` | rind and leaf, the same on light and dark |
-| Flesh | `#FFF1EA` | inside the fruit and in the cut |
-| Seed | `#2A1518` | the seed |
+| Rind | `#D92B4B` | rind and ring, the same on light and dark |
+| Flesh | `#FFF1EA` | the fruit |
 | Ink | `#1F1B19` | the name and the one-color mark on light |
 | Pale | `#ECE5DF` | the name and the one-color mark on dark |
 
@@ -30,7 +29,7 @@ The SVG files are the source. After changing one, run `python assets/render.py`;
 - Smallest size: `favicon.svg` 16 pixels, `mark.svg` 28 pixels, the lockup 28 pixels high.
 - In one color the flesh is a hole: the background shows through it.
 - On a photograph or a colored surface use a one-color mark.
-- Do not change the colors, add gradients, shadows or an outline, tilt or stretch it, close the cut, take the leaf away, or put a face on it.
+- Do not change the colors, add gradients, shadows or an outline, tilt, mirror or stretch it, take the ring away, even out the torn edge, or add a leaf, a seed, braces or a face.
 - Do not set the name again in another font, and do not put a slogan inside the lockup.
 
 ## The letters
