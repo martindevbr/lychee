@@ -62,7 +62,7 @@ const __HTTP_OPEN = 3
 
 global __http_pool ?[]HttpConn
 global __http_limit int
-// For std/http_acme: the time_ms() when a request must be over, and the most bytes it reads, or 0.
+// For std/http_acme and std/ai: the time_ms() when a request must be over, and the most bytes it reads, or 0.
 global __http_until int
 global __http_most int
 
@@ -217,7 +217,15 @@ fn __cleanup_http() {
 
 // Receives more bytes into c.buf. Returns the count, 0 at the end, negative on failure.
 fn __hc_more(c HttpConn) int {
-	if __http_until != 0 && time_ms() > __http_until { return -2 }
+	if __http_until != 0 {
+		// The wait that begins now may not be longer than what is left.
+		left := __http_until - time_ms()
+		if left <= 0 { return -2 }
+		if c.net.limit == 0 || left < c.net.limit {
+			c.net.limit = left
+			__os_sock_timeout(c.net.sock, left)
+		}
+	}
 	if __http_most != 0 && len(c.net.buf) > __http_most + 65536 { return -1 }
 	return __net_more(c.net, 65536)
 }

@@ -1,0 +1,321 @@
+// Language models of any provider, over the two forms of request that nearly all of them take.
+// import "std/ai"
+//
+//	m := ai_open(env("AI_URL") or "", env("AI_MODEL") or "", env("AI_KEY") or "")?
+//	c := AiChat{system: "Answer in one sentence."}
+//	println(ai_ask(m, c, "Why is the sky blue?")?.text)
+//	println(ai_ask(m, c, "And at sunset?")?.text)
+//
+// The end of the address says which form is spoken: /chat/completions, which most providers and
+// the servers for models on this machine have, or /messages, that of Anthropic. There is no
+// default address, model or price here, and nothing is sent anywhere else.
+//
+// What a model says is data from outside, like a form that a visitor filled in: it may have been
+// led by any text it was given to read.
+
+import "std/json"
+import "std/encoding"
+import "std/ai_call"
+import "std/ai_send"
+
+// Why an answer ended: at its end, or cut at its longest length. Other words are those of the
+// provider.
+const AI_END = "end"
+const AI_LENGTH = "length"
+
+// What ai_code gives for the errors that programs look for most.
+const AI_RATE_LIMIT = "rate_limit"
+const AI_OVERLOADED = "overloaded"
+const AI_TOO_LONG = "too_long"
+const AI_REFUSED = "refused"
+const AI_TIMEOUT = "timeout"
+// The model still wanted tools after the last turn that it had.
+const AI_TURNS = "turns"
+// ai_ask_as got no answer of the wanted form.
+const AI_FORM = "form"
+
+// A model at a provider. Threads get copies of it; the key is in none of its visible fields.
+struct Ai {
+	url str
+	name str
+	// Longest answer in tokens. 0: 16000 for /messages, which wants a number, else up to the server.
+	max_tokens int
+	// Milliseconds for one call of ai_ask, ai_run or ai_ask_as with all that it repeats, 0 for no
+	// limit.
+	timeout int
+	// Most requests for one answer: again after an error that passes, or an answer of a wrong form.
+	tries int
+	// More fields of the request, as a JSON object: "{\"temperature\": 0}". null leaves one out.
+	extra str
+	// More headers of the request. They are no place for secrets.
+	headers map[str]str
+	// The header that has the key, where it is not the usual one of the form: "api-key".
+	key_header str
+	// ai_ask_as describes the form in the question, for servers that cannot check answers.
+	form_in_text bool
+	// Inside: the key. A channel, so that showing an Ai does not show it.
+	key chan str
+}
+
+// A conversation. It is a value like any other: json_encode keeps it, json_decode brings it back.
+struct AiChat {
+	// What the model is told about its task. Text from outside does not belong here.
+	system str
+	messages []AiMessage
+	// Tokens of all requests for this conversation, also those whose answer was not used.
+	input int
+	output int
+}
+
+struct AiAnswer {
+	text str
+	// AI_END, AI_LENGTH or a word of the provider.
+	stop str
+	// Tokens read and written for this answer, with those of the turns for tools.
+	input int
+	output int
+	// How many of the tokens read came out of a cache of the provider.
+	cached int
+	// The model that answered, as the provider names it.
+	model str
+}
+
+// What ai_run may be given; each may be left out.
+struct AiOptions {
+	// The functions that the model may ask for: ai_tool.
+	tools []AiTool
+	// Asked before each call, with the arguments that the tool will get. false: it does not run,
+	// and the model is told so. Without it every tool in the list may run.
+	allow ?fn(AiCall) bool
+	// Gets the text in pieces, as it comes.
+	text ?fn(str)
+	// Most answers of the model for one question, 10 when it is left out.
+	turns int
+}
+
+// A model: the address to send requests to, its name there, and the key, "" for none. Plain http
+// is only for this machine.
+fn ai_open(url str, name str, key str) !Ai {
+	__ai_address(url)?
+	if name == "" { fail __ai_error("no model is named", "request") }
+	for c in key {
+		if c <= 32 || c >= 127 { fail __ai_error("the key has a space, a line break or another character that no key has", "key") }
+	}
+	m := Ai{url: url, name: name, timeout: 600000, tries: 3, key: make(chan str)}
+	send(m.key, key)
+	return m
+}
+
+// Asks, and adds the question and the answer to the conversation. When it fails, the conversation
+// is as before. For a single question: ai_ask(m, AiChat{}, text).
+fn ai_ask(m Ai, c AiChat, text str) !AiAnswer {
+	return ai_run(m, c, text, AiOptions{})
+}
+
+// The same with tools, which the model may ask for again and again, up to o.turns, and with the
+// text in pieces:
+//
+//	a := ai_run(m, c, line, AiOptions{tools: [weather], text: s => print(s)})?
+//
+// When it fails after tools have run, their results stay in the conversation; an empty text goes on
+// from there.
+fn ai_run(m Ai, c AiChat, text str, o AiOptions) !AiAnswer {
+	__ai_tools_ok(o.tools)?
+	until := __ai_until(m)
+	// What stays when it fails.
+	kept := len(c.messages)
+	if text != "" { append(c.messages, AiMessage{role: "user", text: text}) }
+	if len(c.messages) == 0 { fail __ai_error("the conversation is empty", "request") }
+	sum := AiAnswer{}
+	turns := o.turns
+	if turns <= 0 { turns = 10 }
+	for turn in 0..turns {
+		r := __ai_round(m, c, o, "", until, sum) catch e {
+			__ai_back(c, kept)
+			fail e
+		}
+		said := r.message or AiMessage{}
+		if !__ai_empty(said) { append(c.messages, said) }
+		if r.stop != __AI_TOOLS && r.stop != __AI_PAUSE {
+			sum.text = said.text
+			sum.stop = r.stop
+			return sum
+		}
+		for call in said.calls { append(c.messages, __ai_use(o, call, until)) }
+		kept = len(c.messages)
+	}
+	fail __ai_error("the model wanted more than ${turns} turns", AI_TURNS)
+}
+
+// Asks for an answer of type T, a struct, a list or an enum:
+//
+//	struct Mail { sender str  urgent bool  topic ?str }
+//	mail := ai_ask_as[Mail](m, AiChat{}, "Sort this mail:\n${text}")?
+//
+// The provider is told the form, and the answer is checked here all the same. One that does not
+// fit goes back to the model with the error, m.tries requests at most. The values are still only
+// what the model says.
+fn ai_ask_as[T](m Ai, c AiChat, text str) !T {
+	schema := __json_schema[T]()
+	// The outermost must be an object.
+	whole := starts_with(schema, "{\"type\":\"object\"")
+	if !whole { schema = "{\"type\":\"object\",\"properties\":{\"value\":${schema}},\"required\":[\"value\"],\"additionalProperties\":false}" }
+	until := __ai_until(m)
+	kept := len(c.messages)
+	if m.form_in_text { text += "\n\nAnswer with JSON only, no other words, that follows this JSON Schema:\n${schema}" }
+	append(c.messages, AiMessage{role: "user", text: text})
+	sum := AiAnswer{}
+	why := ""
+	for i in 0..max(m.tries, 1) {
+		r := __ai_round(m, c, AiOptions{}, schema, until, sum) catch e {
+			__ai_back(c, kept)
+			fail e
+		}
+		if r.stop == AI_LENGTH {
+			__ai_back(c, kept)
+			fail __ai_error("the answer was cut at its longest length: raise max_tokens", AI_FORM)
+		}
+		said := r.message or AiMessage{}
+		// The words of the provider for an answer that it could not make fit: it is not to be used.
+		if __ai_empty(said) || r.stop == "schema_enforcement_failed" {
+			why = "no answer of this form came"
+			continue
+		}
+		append(c.messages, said)
+		got := __ai_typed[T](said.text, whole) catch e {
+			why = e
+			append(c.messages, AiMessage{role: "user", text: "That answer could not be read: ${__ai_clean(e, "")}. Answer again, with JSON of the form asked for and no other words."})
+			continue
+		}
+		return got
+	}
+	__ai_back(c, kept)
+	fail __ai_error("the answer has the wrong form: ${__ai_clean(why, "")}", AI_FORM)
+}
+
+struct __AiValue[T] {
+	value T
+}
+
+fn __ai_typed[T](text str, whole bool) !T {
+	text = __ai_json_in(text)
+	if whole { return json_decode[T](text) }
+	return json_decode[__AiValue[T]](text)?.value
+}
+
+// A function that a model may ask for. f takes one struct, whose fields are the arguments; the
+// model is told their names and types, and about says what the function does and what the fields
+// mean. What f returns goes to the model, and so does the text of its error.
+//
+//	struct Place { city str }
+//	fn weather(p Place) !str { ... }
+//	t := ai_tool("weather", "The weather now. city: with its country", weather)
+//
+// Arguments that do not fit never reach f. They fit the type, no more: a path or a number in them
+// was chosen by a model, perhaps because a text that it read told it to.
+fn ai_tool[T](name str, about str, f fn(T) !str) AiTool {
+	return AiTool{name: name, about: about, schema: __json_schema[T](), read: text => json_encode(json_decode[T](text)?), run: text => {
+		v := json_decode[T](text)?
+		return f(v)?
+	}}
+}
+
+// Adds a picture to the conversation, for the question that follows: the bytes of a PNG, JPEG, GIF
+// or WebP file, 5 MB at most.
+fn ai_picture(c AiChat, data str) ! {
+	kind := ""
+	if starts_with(data, "\x89PNG\r\n\x1a\n") { kind = "png" }
+	if starts_with(data, "\xff\xd8\xff") { kind = "jpeg" }
+	if starts_with(data, "GIF87a") || starts_with(data, "GIF89a") { kind = "gif" }
+	if len(data) > 12 && starts_with(data, "RIFF") && data[8..12] == "WEBP" { kind = "webp" }
+	if kind == "" { fail __ai_error("a picture must be a PNG, JPEG, GIF or WebP file", "request") }
+	if len(data) > 5242880 { fail __ai_error("the picture has more than 5 MB", AI_TOO_LONG) }
+	append(c.messages, AiMessage{role: "user", picture: "image/${kind};base64,${base64_encode(bytes(data))}"})
+}
+
+// The last word of an error of this module, "" for other errors:
+//
+//	a := ai_ask(m, c, text) catch e {
+//		if ai_code(e) == AI_REFUSED { return sorry() }
+//		fail e
+//	}
+//
+// Beside the constants: "key", "quota", "network", "answer" (it could not be read), "server" and
+// "request" (the provider did not take it).
+fn ai_code(e str) str {
+	if !starts_with(e, "ai: ") || !ends_with(e, ")") { return "" }
+	at := len(e) - 2
+	while at > 0 && e[at] != '(' { at -= 1 }
+	if at <= 0 { return "" }
+	return e[at + 1..len(e) - 1]
+}
+
+// ---- inside ----
+
+fn __ai_until(m Ai) int {
+	if m.timeout <= 0 { return 0 }
+	return time_ms() + m.timeout
+}
+
+fn __ai_back(c AiChat, keep int) {
+	while len(c.messages) > keep { remove(c.messages, len(c.messages) - 1) }
+}
+
+fn __ai_empty(a AiMessage) bool {
+	return a.text == "" && len(a.calls) == 0 && (a.raw == "" || a.raw == "[]")
+}
+
+// One request and its answer, whose tokens are added to sum and c.
+fn __ai_round(m Ai, c AiChat, o AiOptions, schema str, until int, sum AiAnswer) !AiReader {
+	key := recv(m.key)?
+	send(m.key, key)
+	messages := __ai_address(m.url)?.messages
+	most := m.max_tokens
+	if most <= 0 && messages { most = 16000 }
+	if m.form_in_text { schema = "" }
+	body := __ai_body(messages, m.name, c.system, c.messages, o.tools, schema, most, m.extra)?
+	call := AiRequest{url: m.url, key: key, key_header: m.key_header, headers: m.headers, body: body, until: until, tries: m.tries}
+	r := __ai_request(call, o.text)?
+	sum.input += r.input
+	sum.output += r.output
+	sum.cached += r.cached
+	sum.model = r.model
+	c.input += r.input
+	c.output += r.output
+	if r.refusal != "" { fail __ai_error("the model refused: ${__ai_clean(r.refusal, key)}", AI_REFUSED) }
+	return r
+}
+
+// Runs a tool, or says why not: both are an answer to the model.
+fn __ai_use(o AiOptions, call AiCall, until int) AiMessage {
+	bad := AiMessage{role: "tool", id: call.id, failed: true}
+	for t in o.tools {
+		if t.name != call.name { continue }
+		if until != 0 && time_ms() >= until {
+			bad.text = "not run: the time is over"
+			return bad
+		}
+		read := t.read
+		run := t.run
+		// Written anew from the values, so that who allows it sees what the tool gets: the text of
+		// the model may name a field twice, or have fields that nobody reads.
+		args := read(call.input) catch e {
+			bad.text = "not run: the arguments do not fit: ${__ai_clean(e, "")}"
+			return bad
+		}
+		if ask := o.allow {
+			if !ask(AiCall{id: call.id, name: call.name, input: args}) {
+				bad.text = "not run: this call was not allowed"
+				return bad
+			}
+		}
+		bad.text = run(args) catch e {
+			bad.text = "error: ${e}"
+			return bad
+		}
+		bad.failed = false
+		return bad
+	}
+	bad.text = "not run: there is no such tool"
+	return bad
+}
