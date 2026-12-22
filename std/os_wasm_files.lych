@@ -75,7 +75,7 @@ fn __wasm_preopens() {
 	__wasm_ndirs = n
 }
 
-fn __wasm_lower(c int) int {
+fn __fold_case(c int) int {
 	if c >= 'A' && c <= 'Z' { return c + 32 }
 	return c
 }
@@ -87,7 +87,7 @@ fn __wasm_under(p int, n int, q int, size int, drive bool) bool {
 	for i in 0..size {
 		a := __ldb(p + i)
 		b := __ldb(q + i)
-		if a != b && !(drive && __wasm_lower(a) == __wasm_lower(b)) { return false }
+		if a != b && !(drive && __fold_case(a) == __fold_case(b)) { return false }
 	}
 	return n == size || __ldb(p + size) == '/' || __ldb(q + size - 1) == '/'
 }

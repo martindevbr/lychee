@@ -1069,7 +1069,7 @@ mod tests {
     #[test]
     fn std_globals_have_one_owner() {
         // A program has the system layer of one target.
-        for layer in ["os_windows", "os_linux", "os_wasm"] {
+        for layer in ["os_windows", "os_linux", "os_wasm", "os_chip"] {
             let mut owner = std::collections::HashMap::new();
             for e in std::fs::read_dir("std").unwrap() {
                 let path = e.unwrap().path();

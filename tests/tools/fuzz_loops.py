@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 
+import chip
 import wasm
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -167,6 +168,7 @@ def main():
     ap.add_argument("--seed", type=int, default=random.randrange(1 << 30))
     ap.add_argument("--cases", type=int, default=400)
     ap.add_argument("--wasm", action="store_true", help="native against WebAssembly in node")
+    ap.add_argument("--chip", action="store_true", help="native against the ESP32-C3 in the simulator")
     a = ap.parse_args()
     print("seed", a.seed, flush=True)
     r = random.Random(a.seed)
@@ -178,7 +180,10 @@ def main():
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(program(r, n))
             exes = []
-            for tag, opt in (("full", ""), ("wasm" if a.wasm else "plain", "reuse,ranges")):
+            for tag, opt in (("full", ""), ("chip" if a.chip else "wasm" if a.wasm else "plain", "reuse,ranges")):
+                if tag == "chip":
+                    exes.append([wasm.lyc(), "run", "--target", "esp32c3", path])
+                    continue
                 if tag == "wasm":
                     err = wasm.build(path, os.path.join(d, f"w{done}.wasm"))
                     if err:
@@ -197,23 +202,27 @@ def main():
                     for exe in exes:
                         try:
                             p = subprocess.run([*exe, str(k), str(size)], capture_output=True, text=True, timeout=4)
-                            got.append((p.returncode, p.stdout, p.stderr))
+                            # A chip has one serial port for both.
+                            got.append((p.returncode, p.stdout + p.stderr, "") if a.chip else (p.returncode, p.stdout, p.stderr))
                         except subprocess.TimeoutExpired:
                             got.append("time")
                     if "time" in got:
                         skipped += 1
                         if got[0] != got[1]:
                             print("one of the two did not end:", k, size)
+                            if a.chip:
+                                # Slow is not that slow.
+                                sys.exit(1)
                         continue
                     stopped += got[0][0] != 0
                     if got[0] != got[1]:
                         keep = os.path.join(ROOT, "target", "fuzz_loops_fail.lych")
                         with open(path, encoding="utf-8") as i, open(keep, "w", encoding="utf-8", newline="\n") as o:
                             o.write(i.read())
-                        print(f"DIFFERENT: case {k}, n = {size}, program in {keep}\n  {'native' if a.wasm else 'all passes'}: {got[0]}\n  {'wasm' if a.wasm else 'without'}: {got[1]}")
+                        print(f"DIFFERENT: case {k}, n = {size}, program in {keep}\n  {'native' if a.wasm or a.chip else 'all passes'}: {got[0]}\n  {'chip' if a.chip else 'wasm' if a.wasm else 'without'}: {got[1]}")
                         sys.exit(1)
             done += n
-    print(f"{done} functions, 4 sizes each: the same {'native and as WebAssembly' if a.wasm else 'with and without the passes'}; {stopped} runs stopped with an error, {skipped} left out for time")
+    print(f"{done} functions, 4 sizes each: the same {'native and as WebAssembly' if a.wasm else 'native and on the chip' if a.chip else 'with and without the passes'}; {stopped} runs stopped with an error, {skipped} left out for time")
 
 
 main()

@@ -339,9 +339,11 @@ struct LwReach {
 }
 
 // The functions that every program needs, whatever it calls. The last ones are of the system
-// layer for WebAssembly, whose generator calls them by itself.
+// layers for WebAssembly and for chips, whose generators call them by themselves.
 fn lw_roots() []str {
-	return ["__entry", "__trap", "__alloc_as", "__new32", "__new48", "__free", "__setgb", "__ovf_note", "__main_failed", "__wasm_xchg", "__wasm_cas", "__wasm_xadd", "__wasm_stop_word", "__wasm_trace", "__wasm_copy", "__wasm_fill", "__wasm_mulh", "__wasm_mulo"]
+	return ["__entry", "__trap", "__alloc_as", "__new32", "__new48", "__free", "__setgb", "__ovf_note", "__main_failed", "__wasm_copy", "__wasm_fill", "__wasm_mulh", "__wasm_mulo",
+		"__chip_copy", "__chip_fill", "__chip_div", "__chip_rem", "__chip_mulo", "__chip_fadd", "__chip_fsub", "__chip_fmul", "__chip_fdiv", "__chip_fsqrt",
+		"__chip_feq", "__chip_flt", "__chip_fle", "__chip_i2f", "__chip_f2i", "__trap_at", "__chip_exception"]
 }
 
 // The function that an expression names, or "": a call, or a function used as a value, which
@@ -874,6 +876,7 @@ fn lw_finish(l LwLower) IrFunc {
 		}
 	}
 	l.f.blocks = blocks
+	for slot, ty in l.slot_types { lw_note(l, ir_reg(slot), ty) }
 	return l.f
 }
 
@@ -881,6 +884,19 @@ fn lw_finish(l LwLower) IrFunc {
 fn lw_new_reg(l LwLower) int {
 	l.f.nv += 1
 	return l.f.nv - 1
+}
+
+// Notes in the function that a value has a type of which some back end can make use.
+fn lw_note(l LwLower, v int, ty int) int {
+	if !ir_is_reg(v) { return v }
+	kind := IK_ANY
+	if l.cx.counts[ty] != LW_PLAIN { kind = IK_ADDRESS }
+	if ty == TY_BYTE || ty == TY_BOOL { kind = IK_BYTE }
+	if kind != IK_ANY {
+		while len(l.f.kinds) <= ir_num(v) { append(l.f.kinds, IK_ANY) }
+		l.f.kinds[ir_num(v)] = kind
+	}
+	return v
 }
 
 fn lw_mov(l LwLower, d int, s int) {
@@ -1591,8 +1607,8 @@ fn lw_lend(l LwLower, e PxTE) int {
 			lw_mov(l, t, ir_reg(slot))
 			return ir_reg(t)
 		}
-		TeField(obj, _, idx) { return lw_load(l, lw_lend(l, obj), 8 * idx, IS_Q8) }
-		TeIndex(obj, idx) { return lw_element(l, lw_lend(l, obj), obj, idx, e.pos) }
+		TeField(obj, _, idx) { return lw_note(l, lw_load(l, lw_lend(l, obj), 8 * idx, IS_Q8), e.ty) }
+		TeIndex(obj, idx) { return lw_note(l, lw_element(l, lw_lend(l, obj), obj, idx, e.pos), e.ty) }
 		else { return lw_expr(l, e) }
 	}
 }
@@ -1716,7 +1732,7 @@ fn lw_call(l LwLower, idx int, args []PxTE, value int, callee ?PxTE) int {
 	i.args = vals
 	lw_emit(l, i)
 	res := 0
-	if i.d >= 0 { res = ir_reg(i.d) }
+	if i.d >= 0 { res = lw_note(l, ir_reg(i.d), ret) }
 	if ret == TY_I32 { res = lw_un(l, IU_SEXT32, res) }
 	addr := res
 	if value >= 0 {
@@ -1961,7 +1977,7 @@ fn lw_expr(l LwLower, e PxTE) int {
 		TeField(obj, _, idx) {
 			o := lw_eval_ref(l, obj)
 			fresh := l.fresh
-			x := lw_load(l, o, 8 * idx, IS_Q8)
+			x := lw_note(l, lw_load(l, o, 8 * idx, IS_Q8), e.ty)
 			kind := l.cx.counts[e.ty]
 			if kind != LW_PLAIN { lw_retain(l, x, kind) }
 			if fresh { lw_release(l, o) }
@@ -1972,7 +1988,7 @@ fn lw_expr(l LwLower, e PxTE) int {
 			fresh := l.fresh
 			mark := len(l.temps)
 			if fresh { lw_hold(l, o) }
-			x := lw_element(l, o, obj, idx, e.pos)
+			x := lw_note(l, lw_element(l, o, obj, idx, e.pos), e.ty)
 			lw_truncate(l.temps, mark)
 			kind := l.cx.counts[e.ty]
 			if kind != LW_PLAIN { lw_retain(l, x, kind) }
@@ -2085,7 +2101,10 @@ fn lw_list(l LwLower, ty int, items []PxTE) int {
 	// The length, the capacity (whatever the block has room for, as in `__mk` of the prelude)
 	// and the address of the elements, which start inside the object.
 	lw_store(l, p, LW_LEN, n, IS_Q8)
-	room := lw_block_size(lw_block_class(words * 8)) - 8 - LW_INLINE
+	block := lw_block_size(lw_block_class(words * 8))
+	// The heap of a chip (std/os_chip_heap.lych) has blocks in steps of 16 bytes.
+	if has(l.cx.index, "__heap_take") { block = (words * 8 + 23) & -16 }
+	room := block - 8 - LW_INLINE
 	if bytes { room -= 1 } else { room = room >> 3 }
 	lw_store(l, p, LW_CAP, room, IS_Q8)
 	first := lw_bin(l, IB_ADD, 0, p, LW_INLINE)

@@ -1,0 +1,15 @@
+// The light of the board on and off, twice a second.
+import "std/chip"
+
+// GPIO 8 on the boards of Espressif; another board names its own.
+const LED = 8
+
+fn main() {
+	pin_out(LED)
+	on := false
+	while true {
+		on = !on
+		pin_set(LED, on)
+		sleep(250)
+	}
+}

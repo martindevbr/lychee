@@ -1,0 +1,75 @@
+// Numbers around the limits of 32 bits whose range the compiler can tell. What a chip of 32
+// bits computes with halves (compiler/rv_range.lych, rv_arith.lych) must be what a computer
+// prints; chip.py compares the two.
+
+import "std/math"
+
+fn bit(b bool) str {
+	if b { return "1" }
+	return "0"
+}
+
+// Generic, so that each pair of shapes below is compiled for itself, with its own ranges.
+fn pair[A, B](xs []int, f fn(int) A, g fn(int) B, name str) {
+	sum := 0
+	line := ""
+	for x in xs {
+		for y in xs {
+			a := int(f(x))
+			b := int(g(y))
+			line = "${bit(a < b)}${bit(a <= b)}${bit(a == b)}${bit(a != b)}"
+			if a > b { line = line + ">" }
+			if a >= b { line = line + "=" }
+			if a == b { line = line + "e" }
+			for v in [wrapping_add(a, b), wrapping_sub(a, b), wrapping_mul(a, b), a & b, a | b, a ^ b, a >> 31, b << 1, a >> (y & 63), a << (x & 63), min(a, b), max(a, b)] {
+				sum = wrapping_add(wrapping_mul(sum, 1000003), v)
+			}
+			if b != 0 && !(b == -1 && a < -9000000000000000000) { sum = wrapping_add(wrapping_mul(sum, 1000003), wrapping_add(wrapping_mul(a / b, 7), a % b)) }
+			for k in 0..len(line) { sum = wrapping_add(wrapping_mul(sum, 31), int(line[k])) }
+		}
+	}
+	println(name, sum)
+}
+
+fn row[A](xs []int, f fn(int) A, name str) {
+	pair(xs, f, x => x & 0xFFFFFFFF, "${name} word")
+	pair(xs, f, x => (x & 0xFFFFFFFF) + 1, "${name} word + 1")
+	pair(xs, f, x => (x & 0xFFFFFFFF) - 1, "${name} word - 1")
+	pair(xs, f, x => x >> 32, "${name} high")
+	pair(xs, f, x => (x >> 32) - 1, "${name} high - 1")
+	pair(xs, f, x => (x >> 32) + 1, "${name} high + 1")
+	pair(xs, f, x => (x & 0x7FFFFFFF) + 1, "${name} half + 1")
+	pair(xs, f, x => 0 - (x & 255), "${name} minus")
+	pair(xs, f, x => x % 5000000000, "${name} rest")
+	pair(xs, f, x => x, "${name} all")
+}
+
+// Sums and products whose exact result is half way between two floats, or next to that.
+fn halves() {
+	ones := [1.0, 3.0, 4503599627370497.0, 9007199254740991.0, 1.5, 0.1]
+	for a in ones {
+		line := ""
+		for n in [1, 10, 11, 40, 52, 53, 54, 55, 60, 63, 64, 70, 100] {
+			small := pow(2.0, -float(n))
+			for b in [small, small * (1.0 + pow(2.0, -27.0)), small * (1.0 + pow(2.0, -52.0)), small * 1.5] {
+				for v in [a + b, a - b, b - a, a * (1.0 + b), a / (1.0 + b), sqrt(a + b)] { line = "${line} ${v}" }
+			}
+		}
+		println(line)
+	}
+}
+
+fn main() {
+	halves()
+	xs := [0, 1, -1, 2, 5, 255, 256, 2047, 2048, 0x7FFFFFFF, 0x80000000, 0x80000001, 0xFFFFFFFE, 0xFFFFFFFF, 0x100000000, 0x100000001, 0x1FFFFFFFF, 4999999999, 0x7FFFFFFF00000000, 0x7FFFFFFFFFFFFFFF, -0x80000000, -0x80000001, -0xFFFFFFFF, -0x100000000, -4999999999, -9223372036854775807]
+	row(xs, x => x & 0xFFFFFFFF, "word")
+	row(xs, x => (x & 0xFFFFFFFF) + 1, "word + 1")
+	row(xs, x => (x & 0xFFFFFFFF) - 1, "word - 1")
+	row(xs, x => x >> 32, "high")
+	row(xs, x => (x >> 32) - 1, "high - 1")
+	row(xs, x => (x >> 32) + 1, "high + 1")
+	row(xs, x => (x & 0x7FFFFFFF) + 1, "half + 1")
+	row(xs, x => 0 - (x & 255), "minus")
+	row(xs, x => x % 5000000000, "rest")
+	row(xs, x => x, "all")
+}

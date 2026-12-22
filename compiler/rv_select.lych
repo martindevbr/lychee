@@ -1,0 +1,487 @@
+// From the optimized form to RISC-V instructions on halves of 32 bits: operands, control flow, memory and calls.
+//
+// rv_arith.lych has the arithmetic. What the ranges (rv_range.lych) say of a value decides how
+// many registers it takes: none is wasted on an upper half that is 0 or only repeats the sign.
+
+import "rv_range.lych"
+import "rv_lir.lych"
+import "rv_arith.lych"
+
+// How a value of 64 bits is kept.
+// it does not exist
+const RW_NONE = 0
+// 0 to 2^32 - 1: the lower half; the upper one is 0
+const RW_ZERO = 1
+// -2^31 to 2^31 - 1: the lower half; the upper one repeats its sign
+const RW_SIGN = 2
+const RW_WIDE = 3
+
+// What a function takes and gives.
+struct RvSig {
+	// RW_ of each parameter
+	params []int
+	val int
+	err bool
+}
+
+struct RvPair {
+	lo int
+	hi int
+}
+
+struct RvSel {
+	p BkProg
+	r RrProg
+	sigs []RvSig
+	f IrFunc
+	rf RrFunc
+	me int
+	out []RvInst
+	nv int
+	labels int
+	// where the instruction being translated stands
+	b int
+	k int
+	depth int
+	// constants already in a register, since the last label
+	consts map[int]int
+	// message << 32 | place to label, and the list
+	traps map[int]int
+	trap_list []int
+}
+
+fn rw_of(r OpRange) int {
+	if r.lo > r.hi || (r.lo >= 0 && r.hi <= 4294967295) { return RW_ZERO }
+	if r.lo >= -2147483648 && r.hi <= 2147483647 { return RW_SIGN }
+	return RW_WIDE
+}
+
+fn rs_emit(s RvSel, i RvInst) {
+	i.depth = s.depth
+	append(s.out, i)
+	if i.op == RV_LABEL || i.op == RV_CALL {
+		if len(s.consts) > 0 { s.consts = make(map[int]int) }
+	}
+}
+
+fn rs_temp(s RvSel) int {
+	s.nv += 1
+	return s.nv - 1
+}
+
+fn rs_label(s RvSel) int {
+	s.labels += 1
+	return s.labels - 1
+}
+
+fn rs_place(s RvSel, l int) {
+	rs_emit(s, RvInst{op: RV_LABEL, x: l})
+}
+
+fn rs_jump(s RvSel, l int) {
+	rs_emit(s, RvInst{op: RV_J, x: l})
+}
+
+// d = a op b in a new value.
+fn rs_op(s RvSel, op int, a int, b int) int {
+	d := rs_temp(s)
+	rs_emit(s, RvInst{op: op, d: d, a: a, b: b})
+	return d
+}
+
+fn rs_imm(s RvSel, op int, a int, imm int) int {
+	if imm == 0 && (op == RV_ADDI || op == RV_XORI || op == RV_ORI || op >= RV_SLLI) { return a }
+	if a == 0 && op != RV_XORI && op != RV_ORI && op != RV_ADDI && op != RV_SLTI && op != RV_SLTIU { return 0 }
+	d := rs_temp(s)
+	rs_emit(s, RvInst{op: op, d: d, a: a, imm: imm})
+	return d
+}
+
+fn rs_mv(s RvSel, d int, a int) {
+	if d != a { rs_emit(s, RvInst{op: RV_MV, d: d, a: a}) }
+}
+
+fn rs_branch(s RvSel, op int, a int, b int, l int) {
+	rs_emit(s, RvInst{op: op, a: a, b: b, x: l})
+}
+
+// A constant of 32 bits in a register.
+fn rs_li(s RvSel, v int) int {
+	v = (v << 32) >> 32
+	if v == 0 { return 0 }
+	if has(s.consts, v) { return s.consts[v] }
+	d := rs_temp(s)
+	rs_emit(s, RvInst{op: RV_LI, d: d, imm: v})
+	s.consts[v] = d
+	return d
+}
+
+fn rs_fits12(v int) bool {
+	return v >= -2048 && v <= 2047
+}
+
+// ---- operands ----
+
+fn rs_range(s RvSel, v int) OpRange {
+	return op_at(s.rf.ranges, v, s.b, s.k)
+}
+
+fn rs_base(s RvSel, r int) int {
+	return rw_of(s.rf.ranges.base[r] or s.r.empty)
+}
+
+fn rs_lo_reg(r int) int {
+	return 32 + 2 * r
+}
+
+fn rs_lo(s RvSel, v int) int {
+	if ir_is_reg(v) { return rs_lo_reg(ir_num(v)) }
+	return rs_li(s, v)
+}
+
+// The upper half of an operand; x0 when it is 0.
+fn rs_hi(s RvSel, v int) int {
+	if !ir_is_reg(v) { return rs_li(s, v >> 32) }
+	if rw_of(rs_range(s, v)) == RW_ZERO { return 0 }
+	r := ir_num(v)
+	if rs_base(s, r) == RW_WIDE { return rs_lo_reg(r) + 1 }
+	return rs_imm(s, RV_SRAI, rs_lo_reg(r), 31)
+}
+
+fn rs_pair(s RvSel, v int) RvPair {
+	return RvPair{lo: rs_lo(s, v), hi: rs_hi(s, v)}
+}
+
+// Whether register d needs its upper half.
+fn rs_wide(s RvSel, d int) bool {
+	return rs_base(s, d) == RW_WIDE
+}
+
+fn rs_set(s RvSel, d int, p RvPair) {
+	if rs_wide(s, d) {
+		// The lower half may be what the upper one is copied from.
+		hi := p.hi
+		if hi == rs_lo_reg(d) && p.lo != hi { hi = rs_op(s, RV_ADD, hi, 0) }
+		rs_mv(s, rs_lo_reg(d), p.lo)
+		rs_mv(s, rs_lo_reg(d) + 1, hi)
+	} else {
+		rs_mv(s, rs_lo_reg(d), p.lo)
+	}
+	rs_forget(s, rs_lo_reg(d))
+}
+
+fn rs_forget(s RvSel, r int) { }
+
+// A result of 32 bits kept as cls says (RW_ZERO or RW_SIGN).
+fn rs_set32(s RvSel, d int, lo int, cls int) {
+	hi := 0
+	if cls == RW_SIGN && rs_wide(s, d) { hi = rs_imm(s, RV_SRAI, lo, 31) }
+	rs_set(s, d, RvPair{lo: lo, hi: hi})
+}
+
+// ---- memory ----
+
+// The base register and the constant of a memory operand; the constant leaves room for the
+// second half of a word of 8 bytes.
+fn rs_mem(s RvSel, i IrInst) RvPair {
+	disp := i.y
+	base := 0
+	if ir_is_reg(i.a) { base = rs_lo(s, i.a) } else { disp = wrapping_add(disp, i.a) }
+	if ir_is_reg(i.b) {
+		at := rs_lo(s, i.b)
+		if i.x > 1 { at = rs_imm(s, RV_SLLI, at, op_ctz(i.x)) }
+		if base == 0 { base = at } else { base = rs_op(s, RV_ADD, base, at) }
+	} else {
+		disp = wrapping_add(disp, wrapping_mul(i.b, i.x))
+	}
+	disp = (disp << 32) >> 32
+	if disp < -2048 || disp > 2040 {
+		// The upper part in a register, which other accesses near it can share.
+		up := (disp + 2048) & -4096
+		big := rs_li(s, up)
+		if base == 0 { base = big } else { base = rs_op(s, RV_ADD, base, big) }
+		disp -= up
+	}
+	return RvPair{lo: base, hi: disp}
+}
+
+fn rs_load(s RvSel, i IrInst) {
+	m := rs_mem(s, i)
+	lo := rs_temp(s)
+	if i.sub == IS_B1 {
+		rs_emit(s, RvInst{op: RV_LBU, d: lo, a: m.lo, imm: m.hi})
+		rs_set32(s, i.d, lo, RW_ZERO)
+		return
+	}
+	rs_emit(s, RvInst{op: RV_LW, d: lo, a: m.lo, imm: m.hi})
+	if i.sub == IS_D4 {
+		rs_set32(s, i.d, lo, RW_SIGN)
+	} else if rs_wide(s, i.d) {
+		hi := rs_temp(s)
+		rs_emit(s, RvInst{op: RV_LW, d: hi, a: m.lo, imm: m.hi + 4})
+		rs_set(s, i.d, RvPair{lo: lo, hi: hi})
+	} else {
+		rs_set(s, i.d, RvPair{lo: lo, hi: 0})
+	}
+}
+
+fn rs_store(s RvSel, i IrInst) {
+	m := rs_mem(s, i)
+	lo := rs_lo(s, i.c)
+	if i.sub == IS_B1 {
+		rs_emit(s, RvInst{op: RV_SB, a: m.lo, b: lo, imm: m.hi})
+		return
+	}
+	hi := 0
+	if i.sub != IS_D4 { hi = rs_hi(s, i.c) }
+	rs_emit(s, RvInst{op: RV_SW, a: m.lo, b: lo, imm: m.hi})
+	if i.sub != IS_D4 { rs_emit(s, RvInst{op: RV_SW, a: m.lo, b: hi, imm: m.hi + 4}) }
+}
+
+// ---- calls ----
+
+// The words of an argument that is kept as cls says.
+fn rs_words(s RvSel, v int, cls int, out []int) {
+	if cls == RW_NONE { return }
+	append(out, rs_lo(s, v))
+	if cls == RW_WIDE { append(out, rs_hi(s, v)) }
+}
+
+// Calls a function, or the address in reg when to is -1; the result goes to d, the error to
+// err, each -1 for none.
+fn rs_call(s RvSel, to int, reg int, args []int, d int, err int, place int) {
+	sig := RvSig{val: RW_WIDE, err: true}
+	if to >= 0 { sig = s.sigs[to] }
+	words := make([]int, 0)
+	for k, a in args {
+		cls := RW_WIDE
+		if to >= 0 { cls = sig.params[k] }
+		rs_words(s, a, cls, words)
+	}
+	rets := make([]int, 0)
+	lo := 0
+	hi := 0
+	if sig.val != RW_NONE {
+		lo = rs_temp(s)
+		append(rets, lo)
+		if sig.val == RW_WIDE {
+			hi = rs_temp(s)
+			append(rets, hi)
+		}
+	}
+	e := 0
+	if sig.err {
+		e = rs_temp(s)
+		append(rets, e)
+	}
+	rs_emit(s, RvInst{op: RV_CALL, a: reg, x: to, imm: place, args: words, rets: rets})
+	if d >= 0 {
+		if sig.val == RW_SIGN { rs_set32(s, d, lo, RW_SIGN) } else { rs_set(s, d, RvPair{lo: lo, hi: hi}) }
+	}
+	if err >= 0 { rs_set(s, err, RvPair{lo: e, hi: 0}) }
+}
+
+// Functions whose code is one instruction. True when it was one.
+fn rs_inline_call(s RvSel, i IrInst) bool {
+	if i.x < 0 { return false }
+	name := s.p.cx.names[i.x]
+	if !starts_with(name, "__") { return false }
+	args := i.args or []
+	if name == "__reg_get" {
+		d := rs_temp(s)
+		rs_emit(s, RvInst{op: RV_LWV, d: d, a: rs_lo(s, args[0])})
+		if i.d >= 0 { rs_set32(s, i.d, d, RW_ZERO) }
+		return true
+	}
+	if name == "__reg_set" {
+		rs_emit(s, RvInst{op: RV_SW, a: rs_lo(s, args[0]), b: rs_lo(s, args[1])})
+		return true
+	}
+	if name == "__divu32" || name == "__remu32" {
+		op := RV_DIVU
+		if name == "__remu32" { op = RV_REMU }
+		if i.d >= 0 { rs_set32(s, i.d, rs_op(s, op, rs_lo(s, args[0]), rs_lo(s, args[1])), RW_ZERO) }
+		return true
+	}
+	return false
+}
+
+// A helper of the system layer, by name.
+fn rs_helper(s RvSel, name str, args []int, d int, err int) {
+	rs_call(s, s.p.cx.index[name], 0, args, d, err, 0)
+}
+
+// The label of the code that stops with a message, at the end of the function.
+fn rs_trap(s RvSel, msg int, place int) int {
+	key := (msg << 32) | place
+	if !has(s.traps, key) {
+		s.traps[key] = rs_label(s)
+		append(s.trap_list, key)
+	}
+	return s.traps[key]
+}
+
+// ---- a function ----
+
+fn rs_inst(s RvSel, i IrInst) {
+	op := i.op
+	if op == IR_MOV {
+		// Only the halves that the target keeps.
+		if rs_wide(s, i.d) { rs_set(s, i.d, rs_pair(s, i.a)) } else { rs_set(s, i.d, RvPair{lo: rs_lo(s, i.a), hi: 0}) }
+	} else if op == IR_BIN {
+		ra_bin(s, i)
+	} else if op == IR_UN {
+		ra_un(s, i)
+	} else if op == IR_LOAD {
+		rs_load(s, i)
+	} else if op == IR_STORE {
+		rs_store(s, i)
+	} else if op == IR_LOADG {
+		lo := rs_temp(s)
+		rs_emit(s, RvInst{op: RV_LG, d: lo, x: i.x})
+		hi := 0
+		if rs_wide(s, i.d) && rw_of(s.r.globals[i.x]) == RW_WIDE {
+			hi = rs_temp(s)
+			rs_emit(s, RvInst{op: RV_LG, d: hi, x: i.x, imm: 4})
+		} else if rw_of(s.r.globals[i.x]) == RW_SIGN {
+			rs_set32(s, i.d, lo, RW_SIGN)
+			return
+		}
+		rs_set(s, i.d, RvPair{lo: lo, hi: hi})
+	} else if op == IR_STOREG {
+		lo := rs_lo(s, i.a)
+		rs_emit(s, RvInst{op: RV_SG, b: lo, x: i.x})
+		if rw_of(s.r.globals[i.x]) == RW_WIDE { rs_emit(s, RvInst{op: RV_SG, b: rs_hi(s, i.a), x: i.x, imm: 4}) }
+	} else if op == IR_STATIC || op == IR_FNADDR {
+		d := rs_temp(s)
+		if op == IR_STATIC { rs_emit(s, RvInst{op: RV_LS, d: d, x: i.x}) } else { rs_emit(s, RvInst{op: RV_LF, d: d, x: i.x}) }
+		rs_set(s, i.d, RvPair{lo: d, hi: 0})
+	} else if op == IR_RETAIN {
+		rs_emit(s, RvInst{op: RV_RETAIN, a: rs_lo(s, i.a)})
+	} else if op == IR_RELEASE {
+		rs_emit(s, RvInst{op: RV_RELEASE, a: rs_lo(s, i.a)})
+	} else if op == IR_CALL {
+		if rs_inline_call(s, i) { return }
+		reg := 0
+		if i.x < 0 { reg = rs_lo(s, i.a) }
+		rs_call(s, i.x, reg, i.args or [], i.d, i.y, i.sub)
+	} else if op == IR_TRAP {
+		rs_compare(s, i.sub, i.a, i.b, rs_trap(s, i.x, s.p.cx.statics.place_pos[i.y] or 0))
+	} else if op == IR_COPY {
+		rs_helper(s, "__chip_copy", [i.a, i.b, i.c], -1, -1)
+	} else if op == IR_FILL {
+		rs_helper(s, "__chip_fill", [i.a, i.b, i.c], -1, -1)
+	}
+}
+
+fn rs_ret(s RvSel, i IrInst) {
+	sig := s.sigs[s.me]
+	words := make([]int, 0)
+	if sig.val != RW_NONE {
+		v := 0
+		if i.x == 1 { v = i.a }
+		rs_words(s, v, sig.val, words)
+	}
+	if sig.err {
+		e := 0
+		if i.y == 1 { e = i.b }
+		append(words, rs_lo(s, e))
+	}
+	rs_emit(s, RvInst{op: RV_RET, args: words})
+}
+
+fn rs_function(p BkProg, r RrProg, sigs []RvSig, me int, f IrFunc, rf RrFunc) RvFunc {
+	s := RvSel{p: p, r: r, sigs: sigs, f: f, rf: rf, me: me, out: [], nv: 32 + 2 * f.nv, labels: len(f.blocks), consts: make(map[int]int), traps: make(map[int]int), trap_list: []}
+	rf.ranges.budget = 200000
+	// The parameters, each in the halves that the caller gives; the register may need more.
+	words := make([]int, 0)
+	fix := make([]RvPair, 0)
+	for k, v in f.params {
+		cls := sigs[me].params[k]
+		if cls == RW_NONE { continue }
+		if cls != RW_WIDE && rs_wide(s, v) {
+			t := rs_temp(s)
+			append(words, t)
+			append(fix, RvPair{lo: t, hi: k})
+			continue
+		}
+		append(words, rs_lo_reg(v))
+		if cls == RW_WIDE {
+			if rs_wide(s, v) { append(words, rs_lo_reg(v) + 1) } else { append(words, rs_temp(s)) }
+		}
+	}
+	rs_emit(s, RvInst{op: RV_ENTER, rets: words})
+	for x in fix { rs_set32(s, f.params[x.hi], x.lo, sigs[me].params[x.hi]) }
+	for b, blk in f.blocks {
+		s.depth = blk.depth
+		s.b = b
+		rs_place(s, b)
+		for k, i in blk.insts {
+			s.k = k
+			if i.op == IR_JMP {
+				if i.x != b + 1 { rs_jump(s, i.x) }
+			} else if i.op == IR_BR {
+				if i.x == b + 1 {
+					rs_compare(s, ir_negate(i.sub), i.a, i.b, i.y)
+				} else {
+					rs_compare(s, i.sub, i.a, i.b, i.x)
+					if i.y != b + 1 { rs_jump(s, i.y) }
+				}
+			} else if i.op == IR_RET {
+				rs_ret(s, i)
+			} else {
+				rs_inst(s, i)
+			}
+		}
+	}
+	s.depth = 0
+	for key in s.trap_list {
+		rs_place(s, s.traps[key])
+		rs_emit(s, RvInst{op: RV_TRAP, x: key >> 32, imm: key & 4294967295})
+	}
+	return RvFunc{name: f.name, code: s.out, nv: s.nv, labels: s.labels}
+}
+
+// The shapes of all functions.
+fn rs_sigs(p BkProg, r RrProg) []RvSig {
+	out := make([]RvSig, 0)
+	for i, tf in p.cx.prog.funcs {
+		sig := RvSig{params: [], val: RW_NONE, err: tf.fallible}
+		if f := r.funcs[i] {
+			if ir := p.funcs[i] {
+				read := make([]bool, ir.nv)
+				uses := make([]int, 0)
+				gives := false
+				for b in ir.blocks {
+					for k in b.insts {
+						ir_uses(k, uses)
+						if k.op == IR_RET {
+							if k.x == 1 { gives = true }
+							if k.y == 1 { sig.err = true }
+						}
+					}
+				}
+				for u in uses { read[u] = true }
+				for k, v in ir.params {
+					cls := RW_WIDE
+					if !f.open { cls = rw_of(f.params[k]) }
+					if !f.open && !read[v] { cls = RW_NONE }
+					append(sig.params, cls)
+				}
+				if gives { sig.val = rw_of(f.ret) }
+				if f.tabled {
+					sig.val = RW_WIDE
+					sig.err = true
+				}
+			}
+		} else {
+			// Machine code (rv_stubs.lych): words of 32 bits, but for __guard.
+			cls := RW_ZERO
+			if starts_with(tf.name, "__guard") { cls = RW_WIDE }
+			for _ in tf.ptys { append(sig.params, cls) }
+			if tf.ret != TY_VOID { sig.val = cls }
+		}
+		append(out, sig)
+	}
+	return out
+}

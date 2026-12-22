@@ -1,0 +1,384 @@
+// Machine code of one RISC-V function: frame, moves around calls, and jumps of the right size.
+
+import "rv_enc.lych"
+import "rv_alloc.lych"
+
+// Places in the code that need an address from elsewhere.
+// `jal ra` to function to
+const RX_CALL = 0
+// `jal t0` to a short helper: RH_ constants
+const RX_HELPER = 1
+// lui and addi for the address of the code of function to; reg is the register
+const RX_FUNC = 2
+// lui and addi for a place of the image: RA_ constants of rv_stubs.lych
+const RX_IMAGE = 3
+
+const RH_RETAIN = 0
+const RH_RELEASE = 1
+const RH_TRAP = 2
+
+struct RvFix {
+	at int
+	kind int
+	to int
+	reg int
+}
+
+struct RvCode {
+	name str
+	bytes []byte
+	frame int
+	fixes []RvFix
+	// offset of the instruction after a call << 32 | packed place
+	sites []int
+}
+
+// What the code of a function needs from the whole program.
+struct RvHost {
+	// address of static object n
+	static_addr fn(int) int
+	// offset of global n from gp
+	global_at fn(int) int
+	// number of a message (a static) for the trap helper
+	message fn(int) int
+}
+
+// A branch whose size is not known yet: it stands before byte `at` of the code without branches.
+struct RvJump {
+	at int
+	op int
+	a int
+	b int
+	label int
+	size int
+}
+
+struct RvEmit {
+	h RvHost
+	loc []int
+	al RvAlloc
+	frame int
+	out []byte
+	jumps []RvJump
+	// per label: the byte it stands before, and how many branches come before it
+	label_at []int
+	label_after []int
+	fixes []RvFix
+	// how many branches come before each fix and site
+	fix_after []int
+	sites []int
+	site_after []int
+}
+
+fn rv_home(e RvEmit, v int) int {
+	if v < 32 { return v }
+	return e.loc[v]
+}
+
+fn rv_op(e RvEmit, op int, d int, a int, b int, imm int) {
+	rv_put(e.out, op, d, a, b, imm)
+}
+
+fn rv_fix(e RvEmit, kind int, to int, reg int) {
+	append(e.fixes, RvFix{at: len(e.out), kind: kind, to: to, reg: reg})
+	append(e.fix_after, len(e.jumps))
+}
+
+fn rv_jump_to(e RvEmit, op int, a int, b int, label int) {
+	append(e.jumps, RvJump{at: len(e.out), op: op, a: a, b: b, label: label, size: 2})
+}
+
+// ---- the frame ----
+
+fn rv_slot_at(e RvEmit, home int) int {
+	return 4 * (max(e.al.extra, 0) + home - RV_SLOT)
+}
+
+fn rv_load_frame(e RvEmit, r int, off int) {
+	if rs_fits(off) {
+		rv_op(e, RV_LW, r, 2, 0, off)
+		return
+	}
+	rv_put_li(e.out, r, off)
+	rv_op(e, RV_ADD, r, r, 2, 0)
+	rv_op(e, RV_LW, r, r, 0, 0)
+}
+
+fn rv_store_frame(e RvEmit, r int, off int) {
+	if rs_fits(off) {
+		rv_op(e, RV_SW, 0, 2, r, off)
+		return
+	}
+	rv_put_li(e.out, RV_LINK, off)
+	rv_op(e, RV_ADD, RV_LINK, RV_LINK, 2, 0)
+	rv_op(e, RV_SW, 0, RV_LINK, r, 0)
+}
+
+fn rs_fits(v int) bool {
+	return v >= -2048 && v <= 2047
+}
+
+// The register that holds v, which may first come from the frame into scratch.
+fn rv_in(e RvEmit, v int, scratch int) int {
+	h := rv_home(e, v)
+	if h < 32 { return h }
+	rv_load_frame(e, scratch, rv_slot_at(e, h))
+	return scratch
+}
+
+// The register that receives d, and what stores it when d lives in the frame.
+fn rv_dest(e RvEmit, d int) int {
+	h := rv_home(e, d)
+	if h >= RV_SLOT || h < 0 { return RV_T5 }
+	return h
+}
+
+fn rv_done(e RvEmit, d int) {
+	h := rv_home(e, d)
+	if h >= RV_SLOT { rv_store_frame(e, RV_T5, rv_slot_at(e, h)) }
+}
+
+fn rv_saved_list(al RvAlloc) []int {
+	return filter(rv_callee_order(), r => (al.saved >> r) & 1 != 0)
+}
+
+fn rv_frame_size(al RvAlloc) int {
+	words := max(al.extra, 0) + al.slots
+	for r in rv_saved_list(al) { words += 1 }
+	if words == 0 && !al.calls { return 0 }
+	return (4 * (words + 1) + 15) & -16
+}
+
+// The return address goes to the highest word of the frame, the saved registers below it. The
+// first instruction makes the frame, or its upper part when it is large.
+fn rv_top(e RvEmit) int {
+	return min(e.frame, 512)
+}
+
+fn rv_prologue(e RvEmit) {
+	if e.frame == 0 { return }
+	top := rv_top(e)
+	rv_op(e, RV_ADDI, 2, 2, 0, -top)
+	rv_op(e, RV_SW, 0, 2, 1, top - 4)
+	for k, r in rv_saved_list(e.al) { rv_op(e, RV_SW, 0, 2, r, top - 8 - 4 * k) }
+	if e.frame > top {
+		rv_put_li(e.out, RV_T5, top - e.frame)
+		rv_op(e, RV_ADD, 2, 2, RV_T5, 0)
+	}
+}
+
+fn rv_epilogue(e RvEmit) {
+	if e.frame != 0 {
+		top := rv_top(e)
+		if e.frame > top {
+			rv_put_li(e.out, RV_T5, e.frame - top)
+			rv_op(e, RV_ADD, 2, 2, RV_T5, 0)
+		}
+		for k, r in rv_saved_list(e.al) { rv_op(e, RV_LW, r, 2, 0, top - 8 - 4 * k) }
+		rv_op(e, RV_LW, 1, 2, 0, top - 4)
+		rv_op(e, RV_ADDI, 2, 2, 0, top)
+	}
+	// ret
+	rv_half(e.out, 0x8082)
+}
+
+// ---- moves ----
+
+// Moves between registers as if all at once.
+fn rv_shuffle(e RvEmit, dst []int, src []int) {
+	while len(dst) > 0 {
+		done := false
+		for k in 0..len(dst) {
+			if !contains(src, dst[k]) || dst[k] == src[k] {
+				if dst[k] != src[k] { rv_op(e, RV_MV, dst[k], src[k], 0, 0) }
+				remove(dst, k)
+				remove(src, k)
+				done = true
+				break
+			}
+		}
+		if done { continue }
+		// A circle: one value waits in the scratch register.
+		rv_op(e, RV_MV, RV_T6, src[0], 0, 0)
+		src[0] = RV_T6
+	}
+}
+
+// Words into the argument registers, and beyond them to the bottom of the frame.
+fn rv_pass(e RvEmit, args []int, stack bool) {
+	dst := make([]int, 0)
+	src := make([]int, 0)
+	for k, a in args {
+		if k >= 8 && stack { rv_store_frame(e, rv_in(e, a, RV_T5), 4 * (k - 8)) }
+	}
+	for k, a in args {
+		if k < 8 && rv_home(e, a) < 32 {
+			append(dst, 10 + k)
+			append(src, rv_home(e, a))
+		}
+	}
+	rv_shuffle(e, dst, src)
+	for k, a in args {
+		if k < 8 && rv_home(e, a) >= 32 { rv_load_frame(e, 10 + k, rv_slot_at(e, rv_home(e, a))) }
+	}
+}
+
+// Words from the argument registers, and with `stack` from the frame of the caller, to their homes.
+fn rv_receive(e RvEmit, rets []int, stack bool) {
+	dst := make([]int, 0)
+	src := make([]int, 0)
+	for k, r in rets {
+		h := rv_home(e, r)
+		if k >= 8 || h < 0 { continue }
+		if h >= 32 {
+			rv_store_frame(e, 10 + k, rv_slot_at(e, h))
+		} else {
+			append(dst, h)
+			append(src, 10 + k)
+		}
+	}
+	rv_shuffle(e, dst, src)
+	for k, r in rets {
+		if k < 8 || !stack || rv_home(e, r) < 0 { continue }
+		rv_load_frame(e, rv_dest(e, r), e.frame + 4 * (k - 8))
+		rv_done(e, r)
+	}
+}
+
+// ---- instructions ----
+
+fn rv_inst(e RvEmit, i RvInst) {
+	op := i.op
+	if op == RV_LABEL {
+		e.label_at[i.x] = len(e.out)
+		e.label_after[i.x] = len(e.jumps)
+	} else if rv_is_branch(op) {
+		a := rv_in(e, i.a, RV_T5)
+		b := rv_in(e, i.b, RV_T6)
+		// The short form compares with x0 on the right.
+		if a == 0 && op <= RV_BNE { rv_jump_to(e, op, b, a, i.x) } else { rv_jump_to(e, op, a, b, i.x) }
+	} else if op == RV_J {
+		rv_jump_to(e, op, 0, 0, i.x)
+	} else if op == RV_SW || op == RV_SB {
+		a := rv_in(e, i.a, RV_T5)
+		rv_op(e, op, 0, a, rv_in(e, i.b, RV_T6), i.imm)
+	} else if op == RV_LI {
+		rv_put_li(e.out, rv_dest(e, i.d), i.imm)
+		rv_done(e, i.d)
+	} else if op == RV_LS {
+		f := e.h.static_addr
+		rv_put_li(e.out, rv_dest(e, i.d), f(i.x))
+		rv_done(e, i.d)
+	} else if op == RV_LF {
+		rv_fix(e, RX_FUNC, i.x, rv_dest(e, i.d))
+		rv_put_address(e.out, rv_dest(e, i.d))
+		rv_done(e, i.d)
+	} else if op == RV_LG || op == RV_SG {
+		f := e.h.global_at
+		off := f(i.x) + i.imm
+		// More than 256 globals do not occur.
+		assert rs_fits(off)
+		if op == RV_SG {
+			rv_op(e, RV_SW, 0, 3, rv_in(e, i.b, RV_T5), off)
+		} else {
+			rv_op(e, RV_LW, rv_dest(e, i.d), 3, 0, off)
+			rv_done(e, i.d)
+		}
+	} else if op == RV_CALL {
+		rv_call(e, i)
+	} else if op == RV_ENTER {
+		rv_prologue(e)
+		rv_receive(e, i.rets, true)
+	} else if op == RV_RET {
+		rv_pass(e, i.args, false)
+		rv_epilogue(e)
+	} else if op == RV_RETAIN || op == RV_RELEASE {
+		a := rv_in(e, i.a, RV_T6)
+		if a != RV_T6 { rv_op(e, RV_MV, RV_T6, a, 0, 0) }
+		rv_fix(e, RX_HELPER, op - RV_RETAIN, 0)
+		rv_word(e.out, 0)
+	} else if op == RV_TRAP {
+		f := e.h.message
+		rv_fix(e, RX_HELPER, RH_TRAP, 0)
+		rv_word(e.out, 0)
+		rv_half(e.out, f(i.x))
+		rv_word(e.out, i.imm)
+	} else if op == RV_RAW {
+		rv_word(e.out, i.imm)
+	} else {
+		a := rv_in(e, i.a, RV_T5)
+		b := 0
+		if rv_reads_b(op) { b = rv_in(e, i.b, RV_T6) }
+		rv_op(e, op, rv_dest(e, i.d), a, b, i.imm)
+		rv_done(e, i.d)
+	}
+}
+
+fn rv_call(e RvEmit, i RvInst) {
+	if i.x < 0 {
+		// The address waits in t0 while the arguments move.
+		a := rv_in(e, i.a, RV_LINK)
+		for k, v in i.args {
+			if k >= 8 { rv_store_frame(e, rv_in(e, v, RV_T5), 4 * (k - 8)) }
+		}
+		if a != RV_LINK { rv_op(e, RV_MV, RV_LINK, a, 0, 0) }
+		rv_pass(e, i.args[..min(8, len(i.args))], false)
+		// c.jalr t0
+		rv_half(e.out, 0x9002 | (RV_LINK << 7))
+	} else {
+		rv_pass(e, i.args, true)
+		rv_fix(e, RX_CALL, i.x, 0)
+		rv_word(e.out, 0)
+	}
+	if i.imm & 0xFFFFF != 0 {
+		append(e.sites, len(e.out) << 32 | i.imm)
+		append(e.site_after, len(e.jumps))
+	}
+	rv_receive(e, i.rets, false)
+}
+
+// ---- jumps ----
+
+// Finds the sizes of the branches, the smallest first, and puts them into the code.
+fn rv_finish(e RvEmit, name str) RvCode {
+	n := len(e.jumps)
+	// Bytes of the branches before branch k.
+	before := make([]int, n + 1)
+	grown := true
+	while grown {
+		grown = false
+		for k in 0..n { before[k + 1] = before[k] + e.jumps[k].size }
+		for k, j in e.jumps {
+			off := e.label_at[j.label] + before[e.label_after[j.label]] - j.at - before[k]
+			size := 0
+			if j.op == RV_J { size = rv_jump_size(off) } else { size = rv_branch_size(j.op, j.a, j.b, off) }
+			if size > j.size {
+				j.size = size
+				grown = true
+			}
+		}
+	}
+	out := make([]byte, 0)
+	at := 0
+	for k, j in e.jumps {
+		while at < j.at {
+			append(out, e.out[at])
+			at += 1
+		}
+		off := e.label_at[j.label] + before[e.label_after[j.label]] - j.at - before[k]
+		if j.op == RV_J { rv_put_jump(out, off, j.size) } else { rv_put_branch(out, j.op, j.a, j.b, off, j.size) }
+	}
+	while at < len(e.out) {
+		append(out, e.out[at])
+		at += 1
+	}
+	for k, x in e.fixes { x.at += before[e.fix_after[k]] }
+	for k, x in e.sites { e.sites[k] = x + (before[e.site_after[k]] << 32) }
+	return RvCode{name: name, bytes: out, frame: e.frame, fixes: e.fixes, sites: e.sites}
+}
+
+fn rv_emit(h RvHost, f RvFunc, al RvAlloc) RvCode {
+	e := RvEmit{h: h, loc: al.loc, al: al, frame: rv_frame_size(al), out: [], label_at: make([]int, f.labels), label_after: make([]int, f.labels)}
+	for i in f.code { rv_inst(e, i) }
+	return rv_finish(e, f.name)
+}

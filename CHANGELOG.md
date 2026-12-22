@@ -2,6 +2,13 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `Cargo.toml`.
 
+## Unreleased
+
+- **Microcontrollers, first stage:** `lyc build --target esp32c3` makes programs for the ESP32-C3 without an operating system, as a flash image or ELF file, and `lyc run` and `lyc test` run them in a simulator. Results, checks and traces are those of a computer; ints stay 64-bit. `std/chip` has pins and registers. A blink takes 11.8 KB of flash. **Not yet tested on hardware.** See [docs/EMBEDDED.md](docs/EMBEDDED.md).
+- Linux: from 4 MB on, the heap uses huge pages: `pipeline` takes 76 ms instead of 110 and peaks at 151 MB instead of 138. Programs with little memory use what they did.
+- Text and maps: comparing, hashing and joining short texts work on whole words, and `m[k] = (m[k] or 0) + 1` and `m[k] += x` look the key up once. `words` went from 105 to 61 ms on Windows and from 90 to 57 on Linux.
+- Division: tests of a divisor for 0 and -1 go away where its range rules them out, and the slow 64-bit divide is out of line. The primes are within 3 to 7% of Rust.
+
 ## 0.14.0
 
 **Security.** The parts that meet hostile input were reviewed ([docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md)), by the project itself and not by an outside party. Programs built with an earlier version should be built again. Fixed:

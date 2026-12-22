@@ -510,6 +510,8 @@ Then a target is a triple such as `riscv32-esp32c3-baremetal` or `arm64-macos`, 
 
 ### 10.2 Microcontrollers (P1, L)
 
+**Progress** (after 0.13): works in a simulator for the ESP32-C3: RV32IMC generator, system layer, `std/chip`, simulator in Lychee. Missing: a test on a real chip, clock, interrupts, sleep, device libraries, radio, smaller list elements, and Xtensa for the ESP32-S3.
+
 **In short:** run Lychee firmware on chips with a few hundred kilobytes of RAM or less. That covers the ESP32 family, STM32 and other Cortex-M boards, Raspberry Pi Pico (RP2040 and RP2350), nRF52 and nRF53, and even 8-bit AVR (Arduino Uno). The ESP32 work is paused at a bytecode virtual machine prototype.
 
 **Underneath:**

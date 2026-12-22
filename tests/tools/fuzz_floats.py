@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 
+import chip
 import wasm
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -116,6 +117,7 @@ def main():
     ap.add_argument("--seed", type=int, default=random.randrange(1 << 30))
     ap.add_argument("--programs", type=int, default=100)
     ap.add_argument("--wasm", action="store_true", help="native against WebAssembly in node")
+    ap.add_argument("--chip", action="store_true", help="native against the ESP32-C3 in the simulator")
     a = ap.parse_args()
     print("seed", a.seed, flush=True)
     r = random.Random(a.seed)
@@ -126,7 +128,9 @@ def main():
             path = os.path.join(d, "p.lych")
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(src)
-            got = [subprocess.run([LYCHEE, "run", path], capture_output=True, text=True, env={**os.environ, "LYCHEE_INTERP": m}) for m in ("0" if a.wasm else "01")]
+            got = [subprocess.run([LYCHEE, "run", path], capture_output=True, text=True, env={**os.environ, "LYCHEE_INTERP": m}) for m in ("0" if a.wasm or a.chip else "01")]
+            if a.chip:
+                got.append(chip.result(path))
             if a.wasm:
                 got.append(wasm.result(path, os.path.join(d, "p.wasm")))
             if "E0" in got[0].stderr:
