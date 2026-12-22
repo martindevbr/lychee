@@ -65,7 +65,7 @@ fn to_entry(prog PxProgram, o ToOptions) ! {
 	chosen := 0
 	push(src, "fn __run_tests() int {\n\tt := __TestRun{seed: ")
 	if o.seed == "" { push(src, "__os_ticks() % 1000000") } else { push(src, o.seed) }
-	push(src, ", bench: ${o.bench}}\n")
+	push(src, "}\n")
 	for f in prog.funcs {
 		if !f.is_test { continue }
 		append(names, f.test_name)
@@ -93,7 +93,10 @@ fn to_entry(prog PxProgram, o ToOptions) ! {
 		if starts_with(f.name, "__cleanup_") { push(src, "\t${f.name}()\n") }
 	}
 	push(src, "}\n")
-	push(src, embed("test_run.txt"))
+	// What only a benchmark needs is not compiled into other tests.
+	run := embed("test_run.txt")
+	if !o.bench { run = replace(run, "	if ok { __run_timed(name, f, ms) }\n", "") }
+	push(src, run)
 	if o.coverage { push(src, embed("test_cover.txt")) }
 	r := px_parse(str(src), "<entry>")
 	if len(r.diags) > 0 { fail "internal: ${px_diag_text(r.diags[0])}" }

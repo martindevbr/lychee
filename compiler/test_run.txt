@@ -1,6 +1,5 @@
 struct __TestRun {
 	seed int
-	bench bool
 	failed int
 	names []str
 	times []int
@@ -19,7 +18,7 @@ fn __run_test(t __TestRun, name str, f fn() !) {
 		println("FAIL ${name}: ${e}${again}")
 	}
 	ms := __os_ticks() - t0
-	if t.bench && ok { __run_timed(name, f, ms) }
+	if ok { __run_timed(name, f, ms) }
 	append(t.names, name)
 	append(t.times, ms)
 }
