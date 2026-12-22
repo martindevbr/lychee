@@ -397,3 +397,49 @@ test "many threads at once, and what lies next to their list" {
 	for t in ids { wait(t) }
 	assert more == make([][]int, 8, more[0]) && len(more[0]) == 9 && s.c == 9000000000
 }
+
+enum Reply[T] { Empty, Got(T) }
+enum Outcome[T, E] { Ok(T), Err(E) }
+
+test "a variant takes its type from the channel" {
+	c := make(chan Reply[int])
+	send(c, Empty)
+	send(c, Reply.Empty)
+	send(c, Got(4))
+	assert recv(c)? == Empty
+	assert recv(c)? == Reply.Empty
+	assert recv(c)? == Got(4)
+	d := make(chan Outcome[int, str])
+	send(d, Ok(3))
+	send(d, Err("x"))
+	assert recv(d)? == Ok(3)
+	assert recv(d)? == Err("x")
+	xs := make([]Outcome[int, str], 0)
+	append(xs, Ok(1))
+	assert len(xs) == 1
+}
+
+fn report(name str, xs []int, k float, out chan str) { send(out, "${name} ${sum(xs)} ${k}") }
+fn risky(a int, out chan int) ! {
+	if a == 0 { fail "zero" }
+	send(out, a)
+}
+fn vary(a Reply[int], b ?str, out chan bool) { send(out, a == Empty && b == none) }
+
+test "spawn with several values" {
+	out := make(chan str)
+	xs := [1, 2, 3]
+	wait(spawn(report, "a" + str(1), xs, 2, out))
+	assert recv(out)? == "a1 6 2.0"
+	n := make(chan int)
+	wait(spawn(risky, 4, n))
+	assert recv(n)? == 4
+	b := make(chan bool)
+	wait(spawn(vary, Empty, none, b))
+	assert recv(b)?
+	wait(spawn(fn(a int, b int, c chan int) { send(c, a * b) }, 6, 7, n))
+	assert recv(n)? == 42
+	f := risky
+	wait(spawn(f, 5, n))
+	assert recv(n)? == 5
+}

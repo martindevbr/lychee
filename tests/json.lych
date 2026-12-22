@@ -337,3 +337,36 @@ test "conversion frees its memory" {
 	}
 	assert live_objects() == before
 }
+
+struct Rule {
+	for str
+	match []str
+	in ?int
+	or bool
+	if fn(int) int
+	fn int
+	enum str
+	struct float
+	type str
+	none bool
+}
+
+test "fields named like keywords" {
+	r := Rule{for: "a", match: ["b"], in: 3, or: true, if: x => x + 1, fn: 7, enum: "e", type: "t"}
+	assert r.for == "a" && r.match[0] == "b" && r.in == 3 && r.or && r.if(1) == 2
+	r.fn += 1
+	x := r.fn
+	y := r.for
+	assert x == 8 && y == "a" && !r.none
+	assert "${r.enum}${r.struct}" == "e0.0"
+	n := (r.in or r.fn)
+	assert n == 3
+}
+
+struct Quoted { for str  in []int  or ?Quoted  fn int }
+test "keyword fields in JSON" {
+	q := json_decode[Quoted]("{\"for\": \"x\", \"in\": [1], \"or\": {\"for\": \"y\", \"in\": [], \"fn\": 2}, \"fn\": 1}")?
+	assert q.for == "x" && q.in == [1] && q.fn == 1
+	if o := q.or { assert o.fn == 2 }
+	assert json_encode(q) == "{\"for\":\"x\",\"in\":[1],\"or\":{\"for\":\"y\",\"in\":[],\"or\":null,\"fn\":2},\"fn\":1}"
+}

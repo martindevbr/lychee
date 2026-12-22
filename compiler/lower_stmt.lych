@@ -51,7 +51,7 @@ fn lw_cond(l LwLower, c PxTE, t int, e int) {
 			}
 			cc := lw_cc(op)
 			if cc >= 0 && x.ty != TY_FLOAT && l.cx.counts[x.ty] == LW_PLAIN && l.cx.counts[y.ty] == LW_PLAIN {
-				a := lw_expr(l, x)
+				a := lw_operand(l, x, [y])
 				b := lw_expr(l, y)
 				lw_br(l, cc, a, b, t, e)
 				return
@@ -224,7 +224,7 @@ fn lw_assign(l LwLower, target PxTE, e PxTE, pos int) {
 			}
 		}
 		TeField(obj, _, idx) {
-			o := lw_eval_ref(l, obj)
+			o := lw_operand_ref(l, obj, [e])
 			fresh := l.fresh
 			mark := len(l.temps)
 			if fresh { lw_hold(l, o) }
@@ -240,11 +240,11 @@ fn lw_assign(l LwLower, target PxTE, e PxTE, pos int) {
 			if fresh { lw_release(l, o) }
 		}
 		TeIndex(obj, idx) {
-			o := lw_eval_ref(l, obj)
+			o := lw_operand_ref(l, obj, [idx, e])
 			fresh := l.fresh
 			mark := len(l.temps)
 			if fresh { lw_hold(l, o) }
-			i := lw_expr(l, idx)
+			i := lw_operand(l, idx, [e])
 			v := lw_expr(l, e)
 			lw_truncate(l.temps, mark)
 			n := lw_load(l, o, LW_LEN, IS_LEN)

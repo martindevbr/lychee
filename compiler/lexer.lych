@@ -292,7 +292,8 @@ fn px_lex_run(lx PxLexer) ! {
 			lx.col += lx.i - start
 			word := src[start..lx.i]
 			kind := TK_IDENT
-			if has(lx.kws, word) { kind = TK_KW }
+			// After a dot a keyword is the name of a field: `x.in`.
+			if has(lx.kws, word) && !(start > 0 && src[start - 1] == '.' && px_at(src, start - 2) != '.') { kind = TK_KW }
 			px_push(lx, PxTok{kind: kind, text: word, line: line, col: col})
 			continue
 		}

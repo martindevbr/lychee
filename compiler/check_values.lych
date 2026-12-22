@@ -91,6 +91,31 @@ fn ck_assignable(c PxCk, from PxTE, to int) bool {
 	return false
 }
 
+// The function whose call e is, as programs write it, or "".
+fn ck_called(e PxTE) str {
+	match e.k {
+		TeCall(n, _) {
+			if starts_with(n, "__msort") || n == "__sort_by" { return "sort" }
+			if n == "__map_del" { return "delete" }
+			if n == "__chan_send" { return "send" }
+			if n == "__chan_close" { return "close" }
+			if n == "__println" || n == "__print" || n == "__eprintln" || n == "__wait" { return n[2..] }
+			if starts_with(n, "__") { return "" }
+			return px_plain(n)
+		}
+		else { return "" }
+	}
+}
+
+// What to do when the call e, which returns nothing, stands where a value is needed.
+fn ck_nothing_fix(e PxTE) str {
+	name := ck_called(e)
+	if name == "" { return "the call returns nothing; do not use it as a value" }
+	if contains(["sort", "sort_ints", "sort_strs", "sort_by", "reverse", "swap"], name) { return "it changes the list itself: write `${name}(...)` on a line of its own, then use the list" }
+	if name == "delete" { return "it changes the map itself: write `delete(m, key)` on a line of its own, then use the map" }
+	return "call it on a line of its own; to use a result, '${name}' has to return one"
+}
+
 // Reports a mismatch with the most likely repair.
 fn ck_mismatch(c PxCk, e PxTE, want int, what str) {
 	got := e.ty
@@ -128,7 +153,7 @@ fn ck_mismatch(c PxCk, e PxTE, want int, what str) {
 	} else if got == TY_STR && tt_is_list(tt, want) && tt.a[want] == TY_BYTE {
 		fix = "convert with `bytes(x)`"
 	} else if got == TY_VOID {
-		fix = "the call returns nothing; do not use it as a value"
+		fix = ck_nothing_fix(e)
 	}
 	ck_error(c, e.pos, "E012", "${what}: expected ${ck_show(c, want)}, got ${ck_show(c, got)}", fix)
 }
@@ -381,6 +406,12 @@ fn ck_to_str(c PxCk, e PxTE) PxTE {
 	if tt_is_list(tt, t) || tt_is_map(tt, t) || tt_is_opt(tt, t) || tt_is_named(tt, t) || tt_is_chan(tt, t) {
 		// Any other value prints through a runtime walk guided by a type descriptor.
 		return te_call("__show", [e, te_str(ck_desc(c, t), pos), te_int(0, pos), te_str(ck_defs(c), pos)], TY_STR, pos)
+	}
+	if t == TY_VOID {
+		name := ck_called(e)
+		if name == "" { name = "the call" } else { name = "'${name}'" }
+		ck_error(c, pos, "E012", "${name} returns nothing: there is no value to convert to str", ck_nothing_fix(e))
+		return te_str("", pos)
 	}
 	ck_error(c, pos, "E012", "cannot convert ${ck_show(c, t)} to str", "only int, float, byte, bool, str and []byte convert to str")
 	return te_str("", pos)
