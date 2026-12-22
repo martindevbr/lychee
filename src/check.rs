@@ -3714,6 +3714,26 @@ impl Checker {
                 return r;
             }
         }
+        // A program's own function of this name wins here too.
+        if !known && name == "embed" {
+            if !self.arity(&name, &args, 1, "embed(\"file\")", pos) {
+                return bad;
+            }
+            let EK::Str(path) = &args[0].kind else {
+                self.error(pos, "E012", "embed needs the path as plain text in quotes", "the file is read when the program is compiled: write `embed(\"file.txt\")`");
+                return bad;
+            };
+            let path = String::from_utf8_lossy(path).to_string();
+            // Relative to the source file, as an import is.
+            let from = std::path::Path::new(&self.files[pos.file as usize]);
+            return match std::fs::read(from.parent().unwrap_or(std::path::Path::new("")).join(&path)) {
+                Ok(data) => (EK::Str(data), Type::Str),
+                Err(_) => {
+                    self.error(pos, "E002", format!("cannot read '{}'", path), "embed paths are relative to the source file");
+                    bad
+                }
+            };
+        }
         match name.as_str() {
             "print" | "println" | "eprintln" => {
                 // Several values print separated by spaces; none prints an empty line.

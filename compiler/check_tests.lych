@@ -50,6 +50,13 @@ test "every file that lychee check accepts checks clean" {
 	}
 }
 
+test "the standard library inside the compiler is the one of std/" {
+	names := list_dir("std")?
+	assert len(names) >= 20
+	for n in names { assert px_std_source(n[..len(n) - 5]) == read_file("std/${n}")? }
+	assert px_std_source("nothing") == ""
+}
+
 test "standard modules checked as user files give the Rust diagnostics" {
 	// As a user file a standard module may not use `__` names or globals.
 	want := ckt_std_expected()

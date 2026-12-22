@@ -1,0 +1,318 @@
+"""Compares the commands of the compiler in Lychee with those of the compiler in Rust: what
+they print, their exit codes and the files they write.
+
+    python tests/tools/compare_cli.py [-k] [--only NAME] [-v]
+
+Builds compiler/lyc.lych with target/release/lychee (-k keeps the one in target/lyc-ir.exe).
+Every case runs once with each compiler, in a directory that is made anew with the same path,
+so paths in messages are the same. `build`, `run`, `test` and the executables themselves are
+compared by compare_ir.py; the language server and `mcp` have tests of their own too.
+"""
+import argparse
+import functools
+import hashlib
+import http.server
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import tempfile
+import threading
+
+ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
+# Servers of the programs run here listen on this machine only: the firewall never asks.
+os.environ.setdefault("LYCHEE_HOST", "127.0.0.1")
+EXE = ".exe" if os.name == "nt" else ""
+LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
+LYC = os.path.join(ROOT, "target", "lyc-ir" + EXE)
+UPGRADE_PORT = 47800 + os.getpid() % 1000
+
+FILES = {
+    "main.lych": 'import "lib.lych"\nimport "sub/more"\n\nfn main() {\n\tprintln(args(), twice(4), more())\n\tif len(args()) > 2 { exit(9) }\n}\n\ntest "twice" { assert twice(2) == 4 }\n',
+    "lib.lych": "// Twice.\nfn twice(n int) int { return n * 2 }\nfn _hidden() {}\n",
+    "sub/more.lych": 'import "../lib"\nstruct Pair[A] { a A  b ?str }\nenum Shape { Dot, Many([]Shape, map[str]float) }\nfn more() int { return twice(1) }\n',
+    "names.lych": 'const A = -5\nconst B = 1.5\nconst C = "x\\n\\"é\\x01\\\\"\nconst D = true\nconst _P = 1\nconst E = \'a\'\nextern "user32.dll" fn MessageBeep(k int) i32\nfn g[A, B](x A, f fn(A) !B) !B { return f(x)? }\nfn k(c chan int) ! {}\ntest "a \\"b\\"" {}\n',
+    "syntax.lych": "fn main() {\n\tx := (1\n}\n",
+    "trap.lych": "fn main() {\n\txs := [1]\n\tprintln(xs[len(xs)])\n}\n",
+    "fails.lych": 'fn main() ! { fail "no" }\ntest "bad" { assert 1 == 2 }\n',
+    "sp ace.lych": "fn main() { println(args()) }\n",
+    "bad8.lych": b'fn main() { println("\xff") }\n',
+    "full/x.txt": "x",
+    # Every kind of fix that is an edit, and errors in an imported file.
+    "fix.lych": 'import "fixlib.lych"\nstruct low { a int }\nenum Kind { dot, Big }\nfn half(n int) !int { return n / 2 }\n\nfn main() {\n\tcount := 4\n\tx := half(count)\n\ty := half(cout) + "é ${cuont} ${half(1)}"\n\tcount := 5\n\tz := len(count)?\n\tvar t string = "a"\n\tvar u Kinf = Big\n\tprintln("é", cuont, x, y); printn(count.lenght)\n}\n',
+    "fixlib.lych": "fn helper(n int) int {\n\tvalue := n\n\treturn valu + nope(1)\n}\n",
+    "fix2.lych": "pub fn main() {\n\tprintln(1)\n}\nstatic fn b() {}\n",
+    "fix3.lych": 'fn main() {\n\tif true { println(1) } elif false { println("${x") }\n}\nfn b() { x := "\\q" }\n',
+}
+STD = "core std/http std/http_client std/x509 std/fs std/fs.lych std/json std/math std/time std/encoding std/hash std/csv std/regex std/template std/url std/crypto std/db std/web std/ws std/heap std/deque std/linalg std/solve std/process std/tls std/nothing".split()
+ODD = ["x y", 'a"b', "%PATH%", "a&b|c", "\\", "end\\", "^", "", "$HOME", "ç日本"]
+
+FIXES = ["fix.lych", "fix2.lych", "fix3.lych", "syntax.lych", "bad8.lych", "none.lych", "main.lych"]
+
+CASES = {
+    "json": [["check", "--json", f] for f in FIXES] + [["check", f] for f in FIXES[:3]] + [["--json", "check", "fix.lych"], ["build", "--json", "--target", "linux", "fix.lych"], ["test", "--json", "fix2.lych", "fails.lych"], ["summary", "--json", "syntax.lych"], ["check", "fix.lych", "--json"], ["run", "main.lych", "--json"], ["--json"]],
+    "version": [["version"], ["--version"], ["help"], ["--help"], ["nothing"], []],
+    "spec": [["spec"], ["spec", "full"], ["spec", "all"], ["spec", "x"], ["spec", "http"], ["spec", "std/http", "db"], ["spec", "json"], ["spec", "heap", "x"], ["spec", "full", "http"], ["spec", "std/std/ws", "fs", "solve"], ["spec", "http_client"], ["spec", ""]],
+    "summary": [["summary", m] for m in STD + ["main.lych", "names.lych", "sub/more.lych", "syntax.lych", "bad8.lych", "none.lych", "full", "example.com/a/b"]] + [["summary"]],
+    "new": [["new"], ["new", "site"], ["new", "zoo", "z"], ["new", "site", "full"], ["new", "site", "lib.lych"]] + [["new", t, "made/%s" % t] for t in ["site", "api", "cli", "worker"]],
+    "check": [["check", f] for f in ["main.lych", "syntax.lych", "bad8.lych", "none.lych", "full"]] + [["check", "main.lych", "syntax.lych", "lib.lych"], ["check"], ["check", "--target", "mac", "main.lych"], ["check", "--target=linux", "names.lych"]],
+    "build": [["build", "main.lych"], ["build", "--target", "linux", "main.lych"], ["build", "main.lych", "-o", "out.bin"], ["build", "main.lych", "-o", "no/dir/x"], ["build", "main.lych", "x", "y"], ["build", "syntax.lych"], ["build", "lib.lych"]],
+    "run": [["run", "main.lych"], ["run", "main.lych", "a"], ["run", "sp ace.lych"] + ODD, ["run", "main.lych", "a", "b", "c"], ["run", "trap.lych"], ["run", "fails.lych"], ["run", "syntax.lych"]],
+    "test": [["test", "main.lych"], ["test", "fails.lych"], ["test", "main.lych", "syntax.lych", "fails.lych"], ["test", "none.lych"]],
+}
+
+
+def rpc(method, id=1, **params):
+    return json.dumps({"jsonrpc": "2.0", "id": id, "method": method, "params": params})
+
+
+def tool(name, **args):
+    return rpc("tools/call", name=name, arguments=args)
+
+
+# Messages for `mcp`, one conversation.
+MCP = [
+    rpc("initialize", protocolVersion="2025-06-18"), rpc("initialize", id="é", protocolVersion="1"), rpc("ping", id=1.5), rpc("ping", id=None), rpc("tools/list"), rpc("nothing/here"),
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}', '{"id":7}', "{}", "[]", "3", "not json", "", '[{"id":1,"method":"ping"},{"method":"x"},{"id":2,"method":"y"}]', '{"id":1,"method":"tools/call"}',
+    tool("spec"), tool("spec", topic="full"), tool("spec", topic="http, db"), tool("spec", topic="x"), tool("spec", topic=3), tool("spec", topic=" "), tool("summary", module="std/json"), tool("summary", module="names.lych"), tool("summary", module="none.lych"), tool("summary"), tool("nothing"), tool("check"),
+    tool("check", file="a", source="b"), tool("check", source="x", fix=True), tool("check", source="fn main() { println(1) }"), tool("check", file="syntax.lych"), tool("check", file="fix.lych"), tool("check", file="none.lych"),
+    tool("check", file="fix.lych", fix=True), tool("check", file="fix2.lych", fix=True), tool("check", file="fix3.lych", fix=True), tool("check", file="main.lych", fix=True), tool("check", file="bad8.lych", fix=True), tool("check", file="fix.lych"),
+    tool("test", file="main.lych"), tool("test", file="fails.lych"), tool("test", file="syntax.lych"), tool("test", source="fn f() {}"), tool("run", file="main.lych", args=["a", 'b "c"', "ç", 4]), tool("run", file="trap.lych"), tool("run", file="fails.lych"),
+    tool("run", file="lib.lych"), tool("run", source='fn main() { println(read_line() or "none"); println(read_line() or "none") }', stdin="one\ntwo"), tool("run", source="fn main() { exit(3) }"), tool("run", source="fn main() { }"),
+    tool("run", source='fn main() { print(repeat("é", 9000)) }'), tool("run", source="fn main() { print(str([byte(255), 65, byte(226), byte(130)])) }"), tool("run", source="fn main() { sleep(60000) }", timeout=0.5),
+]
+
+
+def write(root, files):
+    for name, text in files.items():
+        p = os.path.join(root, name)
+        os.makedirs(os.path.dirname(p), exist_ok=True)
+        with open(p, "wb") as f:
+            f.write(text if isinstance(text, bytes) else text.encode("utf-8"))
+
+
+def tree(root, skip=()):
+    out = {}
+    for d, _, files in os.walk(root):
+        rel = os.path.relpath(d, root).replace("\\", "/")
+        if any(rel == s or rel.startswith(s + "/") for s in skip):
+            continue
+        out[rel + "/"] = None
+        for f in files:
+            with open(os.path.join(d, f), "rb") as h:
+                out[rel + "/" + f] = h.read()
+    return out
+
+
+def run(exe, args, cwd, **env):
+    r = subprocess.run([exe, *args], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, timeout=300, env=dict(os.environ, **env))
+    return r.returncode, r.stdout, r.stderr
+
+
+def talk(exe, at):
+    write(at, FILES)
+    r = subprocess.run([exe, "mcp"], cwd=at, input="\n".join(MCP).encode() + b"\n", capture_output=True, timeout=300)
+    # The directory of a program given as text is in its messages, with a name made up each time.
+    out = [re.sub(rb"[^ \"]*lychee-mcp-[0-9-]+(\\\\|/)", b"(temp)/", x) for x in r.stdout.split(b"\n")]
+    return r.returncode, out, r.stderr, tree(at)
+
+
+def git(at, *args):
+    who = {"GIT_AUTHOR_NAME": "t", "GIT_AUTHOR_EMAIL": "t@t", "GIT_COMMITTER_NAME": "t", "GIT_COMMITTER_EMAIL": "t@t", "GIT_AUTHOR_DATE": "2026-01-01T00:00:00Z", "GIT_COMMITTER_DATE": "2026-01-01T00:00:00Z"}
+    subprocess.run(["git", "-c", "core.autocrlf=false", *args], cwd=at, env=dict(os.environ, **who), check=True, capture_output=True)
+
+
+def repo(at, files, tag):
+    if not os.path.exists(os.path.join(at, ".git")):
+        os.makedirs(at)
+        git(at, "init", "-q", ".")
+    write(at, files)
+    git(at, "add", ".")
+    git(at, "commit", "-q", "-m", tag)
+    git(at, "tag", tag)
+
+
+def packages(exe, at):
+    """`add`, `get` and builds with packages from git repositories in this directory, whose
+    commits are the same each time. Every step's output, and the files at the end of each."""
+    util, csv, proj, cache = (os.path.join(at, *p) for p in [("repos", "util"), ("repos", "csv"), ("proj",), ("cache",)])
+    repo(util, {"lib.lych": 'fn shout(s str) str {\n\treturn upper(s) + "!"\n}\n'}, "v0.1.0")
+    needs = "name example.com/acme/csv\nversion 1.0.0\nlychee 0.10\nrequire example.com/acme/util v0.1.0 from file://%s\n" % util.replace("\\", "/")
+    lib = 'import "example.com/acme/util"\n\nfn parse(line str) []str { return split(line, ",") }\nfn loud(s str) str { return shout(s) }\nfn _own() {}\n'
+    repo(csv, {"lib.lych": lib, "extra/more.lych": "fn count(s str) int { return len(s) }\n", "lychee.mod": needs, "bin.dat": b"\x00\xff\r\n"}, "v1.0.0")
+    write(proj, {
+        "main.lych": 'import "example.com/acme/csv" as csv\nimport "example.com/acme/csv/extra/more"\nfn main() { println(csv.parse("a,b"), csv.loud("hi"), count("abc")) }\n',
+        "bad.lych": 'import "example.com/acme/csv"\nimport "example.com/nobody/x"\nfn main() { _own() }\n',
+        "own.lych": 'import "example.com/acme/csv"\nfn main() { _own(); shouted() }\n',
+    })
+    out = []
+
+    def do(*args, cwd=proj):
+        code, o, e = run(exe, args, cwd, LYCHEE_PKG=cache)
+        out.append((args, code, o, e, tree(proj), {k: v for k, v in tree(cache).items() if ".tmp-" not in k} if os.path.exists(cache) else None))
+
+    source = ["--from", "../repos/csv"]
+    do("check", "main.lych")
+    do("get")
+    do("add")
+    do("add", "example.com/acme/csv", *source)
+    do("add", "../evil@v1")
+    do("add", "example.com/acme/csv@-x", *source)
+    do("add", "example.com/acme/csv@v9.9.9", *source)
+    do("add", "example.com/acme/csv@v1.0.0", "--from", "../repos/none")
+    do("add", "example.com/acme/csv@v1.0.0", *source)
+    lock = tree(proj).get("./lychee.lock", b"").decode()
+    kept = [l.split()[2] for l in lock.splitlines() if not l.startswith("//")]
+    for f in ["main.lych", "bad.lych", "own.lych"]:
+        do("check", f)
+        do("check", "--json", f)
+    do("run", "main.lych")
+    do("summary", "example.com/acme/csv")
+    do("summary", "main.lych")
+    do("summary", "example.com/acme/csv/extra/none")
+    do("get")
+    if len(kept) == 2:
+        # A changed file and a missing package are downloaded again.
+        write(os.path.join(cache, "example.com", "acme", "csv@" + kept[0]), {"lib.lych": lib + "// changed\n"})
+        do("check", "main.lych")
+        do("get")
+        shutil.rmtree(os.path.join(cache, "example.com", "acme", "util@" + kept[1]))
+        do("check", "main.lych")
+        do("get")
+        do("check", "main.lych")
+    # A newer version that needs a newer version of the other one, then an older one again.
+    repo(util, {"lib.lych": 'fn shout(s str) str { return upper(s) + "!!" }\n'}, "v0.2.0")
+    repo(csv, {"lychee.mod": needs.replace("v0.1.0", "v0.2.0")}, "v1.10.0")
+    do("add", "example.com/acme/csv@v1.10.0", "--from=../repos/csv")
+    do("run", "main.lych")
+    do("add", "example.com/acme/csv@v1.0.0", *source)
+    repo(csv, {"lychee.mod": "name example.com/acme/csv\nversion 2.0.0\nlychee 99.0\n"}, "v2.0.0")
+    do("add", "example.com/acme/csv@v2.0.0", *source)
+    repo(csv, {"lychee.mod": "nonsense here\n"}, "v3.0.0")
+    do("add", "example.com/acme/csv@v3.0.0", *source)
+    # Files written by hand.
+    good = tree(proj)["./lychee.lock"]
+    write(proj, {"lychee.lock": good.replace(b"v1.0.0", b"v0.9.0")})
+    do("check", "main.lych")
+    do("get")
+    write(proj, {"lychee.lock": re.sub(rb"sha256-....", b"sha256-0000", good)})
+    do("get")
+    write(proj, {"lychee.lock": b"one two\n"})
+    do("check", "main.lych")
+    do("get")
+    write(proj, {"lychee.lock": b""})
+    do("check", "main.lych")
+    do("get")
+    write(proj, {"lychee.mod": b"name x\nrequire a\n"})
+    do("check", "main.lych")
+    do("summary", "main.lych")
+    do("get")
+    return out
+
+
+def upgrades(exe, at):
+    """`upgrade` as far as it goes without replacing anything: from a server on this machine
+    that has the files given. tests/install tests the rest."""
+    release = os.path.join(at, "release")
+    os.makedirs(release)
+    handler = functools.partial(type("Quiet", (http.server.SimpleHTTPRequestHandler,), {"log_message": lambda *a: None}), directory=release)
+    server = http.server.ThreadingHTTPServer(("127.0.0.1", UPGRADE_PORT), handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    # The upgrade is asked of a copy, in case it does replace it.
+    copy = os.path.join(at, "lychee" + EXE)
+    shutil.copy(exe, copy)
+    before = open(copy, "rb").read()
+    out = []
+    asset = "lychee-windows-x86_64.zip" if os.name == "nt" else "lychee-linux-x86_64.tar.gz"
+    try:
+        for files, args in [({}, []), ({}, ["--now"]), ({"VERSION": "<html>"}, []), ({"VERSION": "0.0.1\n"}, []), ({"VERSION": "99.0.0"}, []), ({"SHA256SUMS": "ab  x\n"}, []),
+                            ({"SHA256SUMS": "AB" * 32 + " *" + asset + "\n"}, []), ({asset: "not an archive"}, []),
+                            ({"SHA256SUMS": hashlib.sha256(b"not an archive").hexdigest() + "  " + asset + "\n"}, []), ({"VERSION": "0.0.1"}, ["--force"])]:
+            write(release, files)
+            code, o, e = run(copy, ["upgrade"] + args, at, LYCHEE_RELEASE_URL="http://127.0.0.1:%d/" % UPGRADE_PORT)
+            e = re.sub(rb"lychee-upgrade-[0-9-]+", b"(temp)", e)
+            out.append((" ".join(list(files) + args), code, o, e, {"same executable": open(copy, "rb").read() == before}))
+    finally:
+        server.shutdown()
+        server.server_close()
+    return out
+
+
+def in_fresh(work, step):
+    """Runs step(directory) for both compilers, each in a new directory of the same name."""
+    results = []
+    for exe in (LYCHEE, LYC):
+        shutil.rmtree(work, onerror=lambda f, p, e: (os.chmod(p, 0o700), f(p)))
+        os.makedirs(work)
+        results.append(step(exe, work))
+    return results
+
+
+def report(name, rust, lyc, verbose):
+    if rust == lyc:
+        if verbose:
+            print("same       %s (exit code %s)" % (name, rust[0] if isinstance(rust, tuple) else "-"))
+        return True
+    print("DIFFERENT  " + name)
+    for part, a, b in zip(["exit code", "stdout", "stderr", "files"], rust, lyc):
+        if a == b:
+            continue
+        if isinstance(a, dict):
+            for k in sorted(set(a) | set(b)):
+                if a.get(k, b"(missing)") != b.get(k, b"(missing)"):
+                    print("  file %s\n    rust: %.300r\n    lyc:  %.300r" % (k, a.get(k, "(missing)"), b.get(k, "(missing)")))
+        else:
+            print("  %s\n    rust: %.700r\n    lyc:  %.700r" % (part, a, b))
+    return False
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("-k", action="store_true")
+    ap.add_argument("-v", action="store_true")
+    ap.add_argument("--only")
+    a = ap.parse_args()
+    if not a.k or not os.path.exists(LYC):
+        subprocess.run([LYCHEE, "build", "compiler/lyc.lych", "-o", LYC], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
+    same = total = 0
+    with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as d:
+        work = os.path.join(d, "work")
+        os.makedirs(work)
+
+        def one(args):
+            def step(exe, at):
+                write(at, FILES)
+                return run(exe, args, at) + (tree(at),)
+
+            return step
+
+        for group, cases in CASES.items():
+            if a.only and a.only != group:
+                continue
+            for args in cases:
+                total += 1
+                same += report(" ".join(args) or "(no arguments)", *in_fresh(work, one(args)), a.v)
+        if a.only in (None, "packages") and shutil.which("git"):
+            rust, lyc = in_fresh(work, packages)
+            for x, y in zip(rust, lyc):
+                total += 1
+                files = [dict(z[4], **{"cache/" + k: v for k, v in (z[5] or {}).items()}) for z in (x, y)]
+                same += report("packages: " + " ".join(x[0]), x[1:4] + (files[0],), y[1:4] + (files[1],), a.v)
+        if a.only in (None, "upgrade"):
+            for x, y in zip(*in_fresh(work, upgrades)):
+                total += 1
+                same += report("upgrade: " + x[0], x[1:], y[1:], a.v)
+        if a.only in (None, "mcp"):
+            rust, lyc = in_fresh(work, talk)
+            total += 1
+            same += report("mcp: %d messages, exit code and files" % len(MCP), rust[:1] + (len(rust[1]),) + rust[2:], lyc[:1] + (len(lyc[1]),) + lyc[2:], a.v)
+            for k, (x, y) in enumerate(zip(rust[1], lyc[1])):
+                total += 1
+                same += report("mcp: answer %d" % k, (0, x), (0, y), False)
+    print("%d of %d commands the same" % (same, total))
+    sys.exit(0 if same == total else 1)
+
+
+main()

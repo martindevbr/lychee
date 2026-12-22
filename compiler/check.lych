@@ -7,6 +7,8 @@
 // as written, since what they mean depends on types. So each function body is first
 // converted to that shape (PxU, below) using the parser notes, then checked.
 
+import "std/fs"
+import "paths.lych"
 import "parser.lych"
 import "tast.lych"
 
@@ -2732,6 +2734,25 @@ fn ck_list_fn(c PxCk, base str, e int) str {
 	return "${base}8"
 }
 
+// `embed("file")`: the contents of a file as a text of the program.
+fn ck_embed(c PxCk, args []PxTE, pos int) PxTE {
+	if !ck_arity(c, "embed", args, 1, "embed(\"file\")", pos) { return ck_bad(pos) }
+	match args[0].k {
+		TeStr(path) {
+			// Relative to the source file, as an import is.
+			text := read_file(px_join(px_dir(c.files[c.file]), path)) catch e {
+				ck_error(c, pos, "E002", "cannot read '${path}'", "embed paths are relative to the source file")
+				return ck_bad(pos)
+			}
+			return te_at(TeStr(text), TY_STR, pos)
+		}
+		else {
+			ck_error(c, pos, "E012", "embed needs the path as plain text in quotes", "the file is read when the program is compiled: write `embed(\"file.txt\")`")
+			return ck_bad(pos)
+		}
+	}
+}
+
 // `spawn(f, value)`, `wait(t)`, `send(c, value)`, `recv(c)`, `select(a, b)` and `close(c)`. The values cross
 // to another thread as copies, built by `__pack` and `__unpack` from a type descriptor.
 fn ck_thread_builtin(c PxCk, name str, args []PxTE, pos int, fok bool) ?PxTE {
@@ -2919,6 +2940,8 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 	if !known || name == "#recv" || (name == "http_serve" && len(args) == 3) {
 		if r := ck_thread_builtin(c, name, args, pos, fok) { return r }
 	}
+	// A program's own function of this name wins here too.
+	if !known && name == "embed" { return ck_embed(c, args, pos) }
 	if name == "print" || name == "println" || name == "eprintln" {
 		// Several values print separated by spaces; none prints an empty line.
 		acc := te_str("", pos)

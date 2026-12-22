@@ -46,6 +46,9 @@ jobs:
           set -e
           python tests/tools/compare_ir.py --only file
           python tests/tools/bootstrap.py --no-wsl
+          python tests/tools/compare_cli.py
+          python tests/tools/fuzz_check.py --seed 3 --files 200 --lyc target/lyc-ir.exe
+          python -X utf8 tests/mcp/test_mcp.py target/lyc-ir.exe
       - name: Language server
         shell: bash
         run: |
@@ -164,6 +167,10 @@ jobs:
           set -e
           python3 tests/tools/compare_ir.py --only file --target linux
           python3 tests/tools/bootstrap.py
+          python3 tests/tools/compare_cli.py
+          python3 tests/tools/fuzz_check.py --seed 3 --files 200 --lyc target/lyc-ir
+          python3 tests/mcp/test_mcp.py target/lyc-ir
+          sh tests/install/test_install.sh target/lyc-ir
       - name: Language server
         run: |
           set -e

@@ -9,8 +9,9 @@
 // the `__` intrinsics and globals.
 
 import "std/fs"
-import "std/hash"
 import "check.lych"
+import "pkg.lych"
+import "std_files.lych"
 
 const LD_BUILD = 0
 const LD_TEST = 1
@@ -26,7 +27,7 @@ struct PxLoader {
 	tests []str
 	// public names of the standard library loaded so far
 	core map[str]bool
-	// directory of the standard library files
+	// directory of the standard library files, or "" for the ones inside this program
 	std_dir str
 	linux bool
 	diags []PxDiag
@@ -34,22 +35,15 @@ struct PxLoader {
 	links [][]PxLink
 	// file index of every user file loaded, by its key
 	user_ids map[str]int
+	// directory of the main file, where the search for lychee.mod starts
+	main_dir str
 	pkg PxPkg
 }
 
-// Packages, following src/pkg.rs: the project of the main file, read at the first package
-// import, and the cache.
+// Packages: the project of the main file, read at the first package import, and the cache.
 struct PxPkg {
-	// directory of the main file, where the search for lychee.mod starts
-	main_dir str
 	read bool
-	found bool
-	req_paths []str
-	req_versions []str
-	lock_paths []str
-	lock_versions []str
-	lock_commits []str
-	lock_hashes []str
+	project ?PkProject
 	// packages whose hash was checked
 	verified []str
 	// the cache directory, or "" for the one of the environment
@@ -62,7 +56,7 @@ struct PxLoaded {
 }
 
 fn ld_std_modules() []str {
-	return ["std/http", "std/fs", "std/json", "std/math", "std/time", "std/encoding", "std/hash", "std/csv", "std/regex", "std/template", "std/url", "std/crypto", "std/db", "std/web", "std/ws", "std/heap", "std/deque", "std/linalg", "std/solve"]
+	return ["std/http", "std/fs", "std/json", "std/math", "std/time", "std/encoding", "std/hash", "std/csv", "std/regex", "std/template", "std/url", "std/crypto", "std/db", "std/web", "std/ws", "std/heap", "std/deque", "std/linalg", "std/solve", "std/process"]
 }
 
 fn ld_diag(l PxLoader, file str, pos int, code str, msg str, fix str) {
@@ -191,21 +185,6 @@ fn ld_add(l PxLoader, name str, src str, trusted bool, dir str) bool {
 	return true
 }
 
-// The directory part of a path, "" when there is none.
-fn ld_dir(path str) str {
-	k := len(path) - 1
-	while k >= 0 {
-		if path[k] == '/' || path[k] == '\\' { return path[..k] }
-		k -= 1
-	}
-	return ""
-}
-
-fn ld_absolute(p str) bool {
-	if starts_with(p, "/") || starts_with(p, "\\") { return true }
-	return len(p) >= 2 && p[1] == ':'
-}
-
 // A path without "." and ".." parts, with forward slashes and in lower case, to tell
 // whether two import paths name the same file.
 fn ld_key(p str) str {
@@ -220,6 +199,19 @@ fn ld_key(p str) str {
 		append(out, s)
 	}
 	return join(out, "/")
+}
+
+// The source of a standard file, by its name without the extension.
+fn ld_std_text(l PxLoader, name str) !str {
+	if l.std_dir != "" { return read_file("${l.std_dir}/${name}.lych")? }
+	return px_std_source(name)
+}
+
+// The text of a source file. Fails with the reason alone.
+fn ld_read(path str) !str {
+	text := read_file(path) catch e { fail last_error() }
+	if !px_is_utf8(text) { fail "stream did not contain valid UTF-8" }
+	return text
 }
 
 // Loads an import unless it is loaded already: the file index of a user file, -1 for a
@@ -241,7 +233,7 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 				file = "tls_windows"
 				if l.linux { file = "tls_linux" }
 			}
-			src := read_file("${l.std_dir}/${file}.lych") catch e {
+			src := ld_std_text(l, file) catch e {
 				ld_diag(l, from, pos, "E002", "cannot read the standard module '${key}' from ${l.std_dir}", "run from the repository root")
 				return -2
 			}
@@ -253,26 +245,23 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 		ld_diag(l, from, pos, "E002", "unknown standard module '${path}'", "available: ${join(mods, ", ")}")
 		return -2
 	}
-	// A forward slash between the directory and the path works on both systems.
-	full := path
-	if ld_is_package(path) {
+	full := px_join(dir, path)
+	if pk_is_package(path) {
 		full = ld_package_file(l, path, from, pos)
 		if full == "" { return -2 }
-	} else if dir != "" && !ld_absolute(path) {
-		full = "${dir}/${path}"
 	}
-	base := full[len(ld_dir(full))..]
+	base := full[len(px_dir(full))..]
 	if find(base, ".") <= 0 { full = "${full}.lych" }
 	id := ld_key(full)
 	if has(l.user_ids, id) { return l.user_ids[id] }
 	append(l.seen, id)
-	src := read_file(full) catch e {
+	src := ld_read(full) catch e {
 		ld_diag(l, from, pos, "E002", "cannot read '${full}'", "import paths are relative to the importing file")
 		return -2
 	}
 	file := len(l.prog.files)
 	l.user_ids[id] = file
-	if !ld_add(l, replace(full, "\\", "/"), src, false, ld_dir(full)) { return -2 }
+	if !ld_add(l, replace(full, "\\", "/"), src, false, px_dir(full)) { return -2 }
 	return file
 }
 
@@ -428,180 +417,26 @@ fn ld_finish(l PxLoader) {
 	}
 }
 
-// ---- packages, following src/pkg.rs ----
-
-// True for an import of a package: its first part is a host name, as in github.com/user/repo.
-fn ld_is_package(path str) bool {
-	parts := split(path, "/")
-	first := parts[0]
-	return contains(first, ".") && !starts_with(first, ".") && !ends_with(first, ".lych") && len(parts) > 1 && parts[1] != ""
-}
-
-// The words of a line, split at spaces and tabs.
-fn ld_words(line str) []str {
-	out := make([]str, 0)
-	for w in split(replace(trim(line), "\t", " "), " ") {
-		if w != "" { append(out, w) }
-	}
-	return out
-}
-
-// The directory above, for a path that may be relative.
-fn ld_parent(d str) str {
-	if d == "" || d == "." { return ".." }
-	if d == ".." || ends_with(d, "/..") { return "${d}/.." }
-	return ld_dir(d)
-}
-
-fn ld_join(d str, name str) str {
-	if d == "" { return name }
-	return "${d}/${name}"
-}
-
-fn ld_cache_dir() str {
-	c := env("LYCHEE_PKG") or ""
-	if c != "" { return c }
-	la := env("LOCALAPPDATA") or ""
-	if la != "" { return "${la}/lychee/pkg" }
-	home := env("HOME") or (env("USERPROFILE") or ".")
-	return "${home}/.lychee/pkg"
-}
-
-fn ld_pkg_dir(cache str, path str, commit str) str {
-	return "${cache}/${path}@${commit}"
-}
-
-// Reads lychee.mod and lychee.lock of the project above the main file; "" or an error.
-fn ld_read_project(l PxLoader) str {
-	pk := l.pkg
-	pk.read = true
-	d := pk.main_dir
-	root := ""
-	for k in 0..40 {
-		if file_exists(ld_join(d, "lychee.mod")) {
-			root = d
-			pk.found = true
-			break
-		}
-		d = ld_parent(d)
-	}
-	if !pk.found { return "" }
-	text := read_file(ld_join(root, "lychee.mod")) catch e { return "cannot read lychee.mod: ${e}" }
-	for n, line in split(replace(text, "\r", ""), "\n") {
-		t := trim(line)
-		if t == "" || starts_with(t, "//") { continue }
-		w := ld_words(t)
-		if len(w) == 2 && (w[0] == "name" || w[0] == "version" || w[0] == "lychee") { continue }
-		if w[0] == "require" && (len(w) == 3 || (len(w) == 5 && w[3] == "from")) {
-			append(pk.req_paths, w[1])
-			append(pk.req_versions, w[2])
-			continue
-		}
-		pk.found = false
-		pk.read = false
-		return "lychee.mod: line ${n + 1}: expected `name x`, `version x`, `lychee x` or `require path version [from source]`"
-	}
-	lock := read_file(ld_join(root, "lychee.lock")) or ""
-	for n, line in split(replace(lock, "\r", ""), "\n") {
-		t := trim(line)
-		if t == "" || starts_with(t, "//") { continue }
-		w := ld_words(t)
-		if len(w) != 4 && !(len(w) == 6 && w[4] == "from") {
-			pk.found = false
-			pk.read = false
-			return "lychee.lock: line ${n + 1}: expected `path version commit hash [from url]`"
-		}
-		append(pk.lock_paths, w[0])
-		append(pk.lock_versions, w[1])
-		append(pk.lock_commits, w[2])
-		append(pk.lock_hashes, w[3])
-	}
-	return ""
-}
-
-// The files under dir, `.git` left out, as paths relative to it.
-fn ld_files_under(dir str, rel str, out []str) {
-	names := list_dir(dir) catch e { return }
-	for n in names {
-		if n == ".git" { continue }
-		r := n
-		if rel != "" { r = "${rel}/${n}" }
-		// Listing a file fails.
-		sub := list_dir("${dir}/${n}") catch e {
-			append(out, r)
-			continue
-		}
-		ld_files_under("${dir}/${n}", r, out)
-	}
-}
-
-// sha256-<hex> of the files under dir: for each in path order, its path, a line break, its
-// length in bytes, a line break and its bytes. "" when a file cannot be read.
-fn ld_hash_dir(dir str) str {
-	files := make([]str, 0)
-	ld_files_under(dir, "", files)
-	sort_strs(files)
-	parts := make([]str, 0)
-	for f in files {
-		c := read_file("${dir}/${f}") catch e { return "" }
-		append(parts, "${f}\n${len(c)}\n")
-		append(parts, c)
-	}
-	return "sha256-${sha256_hex(join(parts, ""))}"
-}
-
-fn ld_pkg_fail(l PxLoader, from str, pos int, msg str, fix str) str {
-	ld_diag(l, from, pos, "E002", msg, fix)
-	return ""
-}
+// ---- packages ----
 
 // The file of a package import, from the cache, checked against lychee.lock; "" after an error.
 fn ld_package_file(l PxLoader, path str, from str, pos int) str {
 	pk := l.pkg
 	if !pk.read {
-		err := ld_read_project(l)
-		if err != "" { return ld_pkg_fail(l, from, pos, err, "fix lychee.mod") }
-	}
-	parts := split(path, "/")
-	module := join(parts[..min(3, len(parts))], "/")
-	if !pk.found { return ld_pkg_fail(l, from, pos, "package '${path}' needs a lychee.mod in the project's directory", "run `lychee add ${module}@<version>` there") }
-	// The packages of the project and the ones they need, which only the lock lists.
-	req := -1
-	for k, p in pk.req_paths {
-		if (path == p || starts_with(path, "${p}/")) && (req < 0 || len(p) > len(pk.req_paths[req])) { req = k }
-	}
-	lk := -1
-	for k, p in pk.lock_paths {
-		if (path == p || starts_with(path, "${p}/")) && (lk < 0 || len(p) > len(pk.lock_paths[lk])) { lk = k }
-	}
-	if req < 0 && lk < 0 { return ld_pkg_fail(l, from, pos, "package '${path}' is not in lychee.mod", "run `lychee add ${module}@<version>`") }
-	if req >= 0 && (lk < 0 || len(pk.lock_paths[lk]) < len(pk.req_paths[req])) {
-		lk = -1
-		for k, p in pk.lock_paths {
-			if p == pk.req_paths[req] && lk < 0 { lk = k }
+		pk.read = true
+		root := pk_find_root(l.main_dir)
+		if root != "" {
+			pk.project = pk_load_project(root) catch e {
+				pk.read = false
+				ld_diag(l, from, pos, "E002", e, "fix lychee.mod")
+				return ""
+			}
 		}
-		if lk < 0 { return ld_pkg_fail(l, from, pos, "package '${pk.req_paths[req]}' is not in lychee.lock", "run `lychee get`") }
 	}
-	lpath := pk.lock_paths[lk]
-	lver := pk.lock_versions[lk]
-	for k, p in pk.req_paths {
-		if p == lpath && pk.req_versions[k] != lver { return ld_pkg_fail(l, from, pos, "lychee.lock has ${lpath} ${lver} but lychee.mod asks for ${pk.req_versions[k]}", "run `lychee get`") }
-	}
-	cache := pk.cache
-	if cache == "" { cache = ld_cache_dir() }
-	dir := ld_pkg_dir(cache, lpath, pk.lock_commits[lk])
-	listing := list_dir(dir) catch e { return ld_pkg_fail(l, from, pos, "package '${lpath}' ${lver} is not downloaded", "run `lychee get`") }
-	if !contains(pk.verified, lpath) {
-		if ld_hash_dir(dir) != pk.lock_hashes[lk] { return ld_pkg_fail(l, from, pos, "package '${lpath}' ${lver} in the cache does not match lychee.lock", "run `lychee get` to download it again") }
-		append(pk.verified, lpath)
-	}
-	name := path[len(lpath)..]
-	while starts_with(name, "/") { name = name[1..] }
-	if name == "" { name = "lib.lych" }
-	if find(name[len(ld_dir(name))..], ".") <= 0 { name = "${name}.lych" }
-	file := "${dir}/${name}"
-	if !file_exists(file) { return ld_pkg_fail(l, from, pos, "package '${lpath}' ${lver} has no file '${name}'", "the path after the package names a file in its repository") }
-	return file
+	if pk.cache == "" { pk.cache = pk_cache_dir() }
+	r := pk_resolve(pk.project, pk.cache, path, pk.verified)
+	if r.file == "" { ld_diag(l, from, pos, "E002", r.msg, r.fix) }
+	return r.file
 }
 
 fn ld_escape_source(s str) str {
@@ -651,11 +486,11 @@ fn ld_entry_main(l PxLoader, mode int) str {
 // The loader with the prelude and the operating system layer added.
 fn ld_start(std_dir str, mode int) PxLoader {
 	prog := PxProgram{funcs: make([]PxPFunc, 0), structs: make([]PxPStruct, 0), enums: make([]PxPEnum, 0), const_names: make([]str, 0), const_vals: make([]PxExpr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]PxType, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]PxParsed, 0), scopes: make([]PxScope, 0), exports: make([]map[str][]str, 0), homes: make(map[str][]PxHome)}
-	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, linux: mode & LD_LINUX != 0, diags: make([]PxDiag, 0), links: make([][]PxLink, 0), user_ids: make(map[str]int), pkg: PxPkg{req_paths: make([]str, 0), req_versions: make([]str, 0), lock_paths: make([]str, 0), lock_versions: make([]str, 0), lock_commits: make([]str, 0), lock_hashes: make([]str, 0), verified: make([]str, 0)}}
+	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, linux: mode & LD_LINUX != 0, diags: make([]PxDiag, 0), links: make([][]PxLink, 0), user_ids: make(map[str]int), pkg: PxPkg{}}
 	layer := "os_windows"
 	if l.linux { layer = "os_linux" }
 	for name in ["prelude", layer] {
-		src := read_file("${std_dir}/${name}.lych") catch e {
+		src := ld_std_text(l, name) catch e {
 			ld_diag(l, "std/${name}", px_pos(1, 1), "E002", "cannot read ${std_dir}/${name}.lych", "run from the repository root")
 			return l
 		}
@@ -670,11 +505,9 @@ fn px_load(path str, mode int, std_dir str) PxLoaded {
 	l := ld_start(std_dir, mode)
 	prog := l.prog
 	if len(l.diags) > 0 { return PxLoaded{prog: prog, diags: l.diags} }
-	src := read_file(path) catch e {
+	src := ld_read(path) catch e {
 		append(prog.files, path)
-		msg := "cannot read file: The system cannot find the file specified. (os error 2)"
-		if file_exists(path) { msg = "cannot read file: ${e}" }
-		ld_diag(l, path, px_pos(1, 1), "E002", msg, "")
+		ld_diag(l, path, px_pos(1, 1), "E002", "cannot read file: ${e}", "")
 		return PxLoaded{prog: prog, diags: l.diags}
 	}
 	return ld_main(l, path, src, mode)
@@ -698,8 +531,8 @@ fn px_load_source_in(path str, src str, mode int, std_dir str, cache str) PxLoad
 
 fn ld_main(l PxLoader, path str, src str, mode int) PxLoaded {
 	prog := l.prog
-	l.pkg.main_dir = ld_dir(path)
-	if !ld_add(l, replace(path, "\\", "/"), src, false, ld_dir(path)) { return PxLoaded{prog: prog, diags: l.diags} }
+	l.main_dir = px_dir(path)
+	if !ld_add(l, replace(path, "\\", "/"), src, false, px_dir(path)) { return PxLoaded{prog: prog, diags: l.diags} }
 	ld_finish(l)
 	entry := ld_entry(l, mode & 3)
 	if entry == "" { return PxLoaded{prog: prog, diags: l.diags} }

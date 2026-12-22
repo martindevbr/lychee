@@ -1,0 +1,17 @@
+// Files inside the executable: embed("path") reads them when the program is compiled.
+
+import "std/fs"
+import "embed/lib.lych"
+
+test "embed gives the contents of a file" {
+	text := embed("embed/note.txt")
+	assert starts_with(text, "first line\n")
+	assert contains(text, "\${not code}")
+	assert text == read_file("tests/embed/note.txt")?
+	assert len(bytes(embed("embed/note.txt"))) == len(text)
+}
+
+test "the path is relative to the file that has the call" {
+	assert note() == embed("embed/note.txt")
+	assert contains(embed("embed.lych"), "relative to the file")
+}

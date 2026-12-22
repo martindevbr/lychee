@@ -1,0 +1,384 @@
+// `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC
+// message per line. A port of src/mcp.rs. A coding agent gets the specification, the checker,
+// the tests and a run of the program as tools, with short plain-text answers.
+//
+// Programs run with the rights of this process, as with `run`; asking the person before a
+// tool runs is the client's part. What the server adds is a time limit and a limit on the
+// output it passes on, so that an endless program costs neither the session nor its tokens.
+//
+// Each compilation is a process of its own, this executable again, so that a crash of the
+// compiler is an answer and not the end of the server.
+
+import "std/fs"
+import "std/json"
+import "std/process"
+import "fixes.lych"
+import "summary.lych"
+
+struct McState {
+	// a directory for the files of this server, removed when it ends
+	dir str
+}
+
+// An answer of a tool, and whether it is an error.
+struct McAnswer {
+	text str
+	bad bool
+}
+
+// ---- JSON ----
+
+fn mc_get(j Json, key str) Json {
+	return json_get(j, key) or JNull
+}
+
+fn mc_text(j Json) ?str {
+	match j {
+		JStr(s) { return s }
+		else { return none }
+	}
+}
+
+fn mc_true(j Json) bool {
+	match j {
+		JBool(b) { return b }
+		else { return false }
+	}
+}
+
+// An object from its members: name, value as JSON text, name, value and so on.
+fn mc_obj(members []str) str {
+	parts := make([]str, 0)
+	for k in 0..len(members) / 2 { append(parts, "${fx_quote(members[2 * k])}:${members[2 * k + 1]}") }
+	return "{${join(parts, ",")}}"
+}
+
+fn mc_prop(kind str, about str) str {
+	return mc_obj(["type", fx_quote(kind), "description", fx_quote(about)])
+}
+
+fn mc_tool(name str, about str, read_only bool, props []str, required str) str {
+	schema := ["type", "\"object\"", "properties", mc_obj(props)]
+	if required != "" {
+		append(schema, "required")
+		append(schema, "[${fx_quote(required)}]")
+	}
+	return mc_obj(["name", fx_quote(name), "description", fx_quote(about), "inputSchema", mc_obj(schema), "annotations", mc_obj(["readOnlyHint", str(read_only)])])
+}
+
+fn mc_tools() str {
+	file := mc_prop("string", "Path of the .lych file")
+	source := mc_prop("string", "Program text, instead of a file")
+	seconds := mc_prop("number", "Seconds before it is stopped; 30 if left out, at most 600")
+	words := mc_obj(["type", "\"array\"", "items", mc_obj(["type", "\"string\""]), "description", "\"Arguments of the program\""])
+	return "[${join([
+		mc_tool("spec", "The Lychee specification: the whole language and the core library. Read it once before writing Lychee.", true, ["topic", mc_prop("string", "Instead, the section of a module: http, web, ws, db, math, linalg, solve, heap or deque; or `full`, the long reference")], ""),
+		mc_tool("summary", "Public functions and types of a module or file: std/http, std/db, core, or a path.", true, ["module", mc_prop("string", "Module name or path")], "module"),
+		mc_tool("check", "Compile without running. Answers `ok` or one line per error, each with its fix.", false, ["file", file, "source", source, "fix", mc_prop("boolean", "Apply the mechanical fixes to the file, then check again")], ""),
+		mc_tool("test", "Compile and run the test blocks.", false, ["file", file, "source", source, "timeout", seconds], ""),
+		mc_tool("run", "Compile and run the program. Answers with its output and exit code.", false, ["file", file, "source", source, "args", words, "stdin", mc_prop("string", "Text for standard input"), "timeout", seconds], ""),
+	], ",")}]"
+}
+
+// ---- compiling ----
+
+// The diagnostics of a compilation as `--json` prints them.
+struct McEdit {
+	line int
+	col int
+	end_col int
+	text str
+}
+
+struct McDiag {
+	file str
+	line int
+	col int
+	code str
+	message str
+	fix str
+	edits ?[]McEdit
+}
+
+struct McBuild {
+	ok bool
+	diags []McDiag
+	// what to answer when it is not ok
+	text str
+}
+
+// Runs this compiler with a command on a file. With `exe`, the program is written there.
+fn mc_compile(cmd str, path str, exe str) McBuild {
+	args := [exe_path(), cmd, "--json", path]
+	vars := make(map[str]str)
+	vars["LYCHEE_EXE"] = exe
+	vars["LYCHEE_TIME"] = ""
+	if cmd == "build" {
+		append(args, "-o")
+		append(args, exe)
+	}
+	crashed := McBuild{text: "the compiler crashed on this program; please report it at https://github.com/martindevbr/lychee/issues"}
+	r := exec(args, Exec{env: vars}) catch e { return McBuild{text: e} }
+	if r.code == 0 { return McBuild{ok: true} }
+	if r.code != 1 { return crashed }
+	b := McBuild{}
+	lines := make([]str, 0)
+	for line in split(r.err, "\n") {
+		if line == "" { continue }
+		d := json_decode[McDiag](line) catch e { return crashed }
+		append(b.diags, d)
+		append(lines, px_diag_text(PxDiag{file: d.file, line: d.line, col: d.col, code: d.code, msg: d.message, fix: d.fix}))
+	}
+	if len(lines) == 0 { return crashed }
+	b.text = join(lines, "\n")
+	return b
+}
+
+// Applies the mechanical fixes and checks again, until nothing more can be applied.
+fn mc_fix(path str) str {
+	applied := 0
+	for _ in 0..8 {
+		b := mc_compile("check", path, "")
+		if b.ok {
+			if applied == 0 { return "ok" }
+			return "ok, after ${applied} fixes written to ${path}"
+		}
+		old := ld_read(path) catch e { return b.text }
+		// Only the file asked for is changed.
+		edits := make([]McEdit, 0)
+		for d in b.diags {
+			if d.file != replace(path, "\\", "/") { continue }
+			if es := d.edits {
+				for e in es { append(edits, e) }
+			}
+		}
+		sort(edits, (a, b2) => a.line > b2.line || (a.line == b2.line && a.col > b2.col))
+		lines := split(old, "\n")
+		last_line := -1
+		last_col := 0
+		count := 0
+		for e in edits {
+			if e.line > len(lines) { continue }
+			l := lines[e.line - 1]
+			// From the end of the file to its start, and never two over the same bytes.
+			free := e.line != last_line || e.end_col - 1 < last_col
+			if free && e.end_col - 1 <= len(l) {
+				lines[e.line - 1] = "${l[..e.col - 1]}${e.text}${l[e.end_col - 1..]}"
+				last_line = e.line
+				last_col = e.col - 1
+				count += 1
+			}
+		}
+		new := join(lines, "\n")
+		if count == 0 || new == old {
+			if applied == 0 { return b.text }
+			return "${applied} fixes written to ${path}; left:\n${b.text}"
+		}
+		write_file(path, new) catch e { return "cannot write ${path}: ${last_error()}\n${b.text}" }
+		applied += count
+	}
+	return "${applied} fixes written to ${path}; left:\n${mc_compile("check", path, "").text}"
+}
+
+// ---- running ----
+
+fn mc_execute(exe str, words []str, stdin str, seconds float, test_run bool) McAnswer {
+	vars := make(map[str]str)
+	// Test servers listen on this machine only, so the system firewall never asks.
+	if test_run && env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
+	args := [exe]
+	for w in words { append(args, w) }
+	// The first 6000 bytes of each output and the last 2000 of a longer one are passed on.
+	r := exec(args, Exec{input: stdin, env: vars, timeout: max(int(seconds * 1000.0), 1), keep: 8000}) catch e { return McAnswer{text: "cannot run the program: ${replace(e, "cannot run ${exe}: ", "")}", bad: true} }
+	s := sm_trim_end(px_lossy(r.out))
+	err := px_lossy(r.err)
+	if trim(err) != "" {
+		if s != "" { s = "${s}\n" }
+		s = "${s}stderr:\n${sm_trim_end(err)}"
+	}
+	end := ""
+	if r.timed_out {
+		limit := str(seconds)
+		if ends_with(limit, ".0") { limit = limit[..len(limit) - 2] }
+		end = "stopped after ${limit} seconds; `timeout` allows more"
+	} else if r.code < 0 && os_name() == "linux" {
+		end = "exit code unknown (stopped by a signal)"
+	} else if r.code != 0 {
+		end = "exit code ${r.code}"
+	}
+	if end != "" {
+		if s != "" { s = "${s}\n" }
+		s = "${s}${end}"
+	}
+	if s == "" { s = "no output, exit code 0" }
+	return McAnswer{text: s, bad: r.timed_out || r.code != 0}
+}
+
+// ---- the tools ----
+
+// The path to compile: the file given, or the source text written to one.
+fn mc_input(st McState, args Json) !str {
+	file := mc_text(mc_get(args, "file"))
+	source := mc_text(mc_get(args, "source"))
+	if f := file {
+		if source == none { return f }
+	}
+	if s := source {
+		if file == none {
+			p := px_join(st.dir, "main.lych")
+			write_file(p, s) catch e { fail "cannot write ${p}: ${last_error()}" }
+			return p
+		}
+	}
+	fail "give either `file` or `source`"
+}
+
+// The answer of a tool. Fails for a call that is wrong in itself.
+fn mc_call(st McState, name str, args Json) !McAnswer {
+	if name == "spec" {
+		words := filter(split(replace(mc_text(mc_get(args, "topic")) or "", ",", " "), " "), w => w != "")
+		text := sm_spec(words) catch e { return McAnswer{text: e, bad: true} }
+		return McAnswer{text: text}
+	}
+	if name == "summary" {
+		if m := mc_text(mc_get(args, "module")) {
+			s := SmState{}
+			text := sm_summary(s, m)
+			if len(s.diags) == 0 { return McAnswer{text: text} }
+			return McAnswer{text: join(map(s.diags, d => px_diag_text(d)), "\n"), bad: true}
+		}
+		fail "give `module`, such as std/http"
+	}
+	if name == "check" && mc_true(mc_get(args, "fix")) {
+		if path := mc_text(mc_get(args, "file")) {
+			s := mc_fix(path)
+			return McAnswer{text: s, bad: !starts_with(s, "ok")}
+		}
+		fail "`fix` changes a file: give `file`, not `source`"
+	}
+	if name == "check" {
+		b := mc_compile("check", mc_input(st, args)?, "")
+		if b.ok { return McAnswer{text: "ok"} }
+		return McAnswer{text: b.text, bad: true}
+	}
+	if name != "test" && name != "run" { fail "unknown tool '${name}'" }
+	path := mc_input(st, args)?
+	exe := px_join(st.dir, "program")
+	if os_name() == "windows" { exe = "${exe}.exe" }
+	cmd := "build"
+	if name == "test" { cmd = "test" }
+	b := mc_compile(cmd, path, exe)
+	if !b.ok { return McAnswer{text: b.text, bad: true} }
+	chmod(exe, 493) catch e { }
+	words := make([]str, 0)
+	match mc_get(args, "args") {
+		JList(items) {
+			for w in items {
+				if s := mc_text(w) { append(words, s) }
+			}
+		}
+		else { }
+	}
+	limit := 30.0
+	match mc_get(args, "timeout") {
+		JNum(n) {
+			if n > 0.0 { limit = min(n, 600.0) }
+		}
+		else { }
+	}
+	return mc_execute(exe, words, mc_text(mc_get(args, "stdin")) or "", limit, name == "test")
+}
+
+// ---- messages ----
+
+fn mc_reply(id str, key str, value str) str {
+	return mc_obj(["jsonrpc", "\"2.0\"", "id", id, key, value])
+}
+
+fn mc_error(id str, code int, msg str) str {
+	return mc_reply(id, "error", mc_obj(["code", str(code), "message", fx_quote(msg)]))
+}
+
+// The answer to a message, or "" for one that gets none.
+fn mc_answer(st McState, msg Json) str {
+	id_value := mc_get(msg, "id")
+	id := json_text(id_value)
+	method := mc_text(mc_get(msg, "method")) or ""
+	if mc_text(mc_get(msg, "method")) == none {
+		// An answer to something: this server asks nothing.
+		if id != "null" { return "" }
+		return mc_error(id, -32600, "not a request")
+	}
+	if id == "null" { return "" }
+	params := mc_get(msg, "params")
+	if method == "initialize" {
+		// Protocol versions whose messages for tools are the ones used here, newest first.
+		versions := ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"]
+		version := mc_text(mc_get(params, "protocolVersion")) or ""
+		if !contains(versions, version) { version = versions[0] }
+		about := "Lychee is a small compiled language that you probably have not seen. Call `spec` once and read it before writing any: it is the whole language. Then `check` after each edit, `test` for the test blocks, `run` for the program. Every error ends with `fix:`, the change to make; `check` with fix=true makes the mechanical ones itself."
+		return mc_reply(id, "result", mc_obj(["protocolVersion", fx_quote(version), "capabilities", "{\"tools\":{}}", "serverInfo", mc_obj(["name", "\"lychee\"", "version", fx_quote(px_version())]), "instructions", fx_quote(about)]))
+	}
+	if method == "ping" { return mc_reply(id, "result", "{}") }
+	if method == "tools/list" { return mc_reply(id, "result", mc_obj(["tools", mc_tools()])) }
+	if method != "tools/call" { return mc_error(id, -32601, "unknown method '${method}'") }
+	a := mc_call(st, mc_text(mc_get(params, "name")) or "", mc_get(params, "arguments")) catch e { return mc_error(id, -32602, e) }
+	return mc_reply(id, "result", mc_obj(["content", "[${mc_obj(["type", "\"text\"", "text", fx_quote(a.text)])}]", "isError", str(a.bad)]))
+}
+
+// Runs the server until the client closes its end. Returns the exit code.
+fn mc_run() int {
+	st := McState{}
+	for k in 0..1000 {
+		// The name must not exist yet: nobody else can then have prepared what is in it.
+		st.dir = px_temp_name("lychee-mcp")
+		made := true
+		make_dir(st.dir) catch e { made = false }
+		if made { break }
+		if k == 999 {
+			print_err("lychee: cannot create a temporary directory: ${last_error()}\n")
+			return 1
+		}
+	}
+	while true {
+		if line := read_line() {
+			text := trim(px_lossy(line))
+			if text == "" { continue }
+			out := ""
+			bad := false
+			msg := json_parse(text) catch e {
+				bad = true
+				JNull
+			}
+			if bad {
+				out = mc_error("null", -32700, "not JSON")
+			} else {
+				out = mc_message(st, msg)
+			}
+			if out != "" {
+				println(out)
+				flush()
+			}
+		} else {
+			break
+		}
+	}
+	px_delete_tree(st.dir)
+	return 0
+}
+
+// One message, or several in one list, which version 2025-03-26 allows.
+fn mc_message(st McState, msg Json) str {
+	match msg {
+		JList(ms) {
+			all := make([]str, 0)
+			for m in ms {
+				a := mc_answer(st, m)
+				if a != "" { append(all, a) }
+			}
+			if len(all) == 0 { return "" }
+			return "[${join(all, ",")}]"
+		}
+		else { return mc_answer(st, msg) }
+	}
+}
