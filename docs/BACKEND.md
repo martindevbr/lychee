@@ -623,6 +623,8 @@ Rust with `-O` uses SSE2 only. The five bodies of `floats` gain nothing: their n
 
 **`floor`, `ceil` and `round`** are a conversion and a comparison. The comparison is now added instead of jumped over (`op_steps`): for a million numbers in no order, `floor` went from 6.3 to 1.3 ns and `round` from 7.3 to 2.2, with `int(x)` at 1.0. `roundsd` would need SSE4.1 and a test for it, for the 0.2 ns between `floor` and `int`.
 
+**What the processor has** is read from the word `__cpu_bits` of the main thread, by its place in the image, and not from the globals of the running thread: `std/linalg` starts threads that have none (`__os_share`), and it cannot know which of its loops became vectors.
+
 **Where loops start.** The emitter aligns loops to 32 bytes from the start of the code, but on Linux the code used to start behind the headers, at 8 past a multiple of 32, so no loop was aligned. The same 28 bytes took 0.6 or 1.05 ns for a step, by chance. The code now starts at 256.
 
 `tests/tools/fuzz_vectors.py` writes random loops, with lists that overlap, numbers near the ends of the range, NaN and both zeros, and compares each with and without the pass, with SSE2 only, in the interpreter and as WebAssembly.

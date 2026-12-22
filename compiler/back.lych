@@ -111,8 +111,10 @@ fn bk_reached(p BkProg, roots []int) []bool {
 					op := i.op
 					to := -1
 					if op == IR_CALL && i.sub == OP_VECTOR {
-						to = cx.index["__cpu"] or -1
+						to = cx.index["__cpu_crypto"] or -1
 					} else if op == IR_BIN && i.sub == IB_FMA {
+						ask := cx.index["__cpu_crypto"] or -1
+						if ask >= 0 && !keep[ask] { bk_work(p, work, ask, n) }
 						to = cx.index["__fma_soft"] or -1
 					} else if op == IR_CALL || op == IR_FNADDR {
 						to = i.x

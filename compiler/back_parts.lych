@@ -485,6 +485,8 @@ fn bp_uses_globals(p BkProg) bool {
 			for b in f.blocks {
 				for n in b.insts {
 					if n.op == IR_LOADG || n.op == IR_STOREG { return true }
+					// The word with what the processor has (xe_cpu).
+					if (n.op == IR_CALL && n.sub == OP_VECTOR) || (n.op == IR_BIN && n.sub == IB_FMA) { return true }
 				}
 			}
 		} else if p.cx.names[i] == "__gsize" {
