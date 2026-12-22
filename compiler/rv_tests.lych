@@ -343,7 +343,7 @@ test "the heap: full is an error, and what is freed joins again" {
 test "the heap of the prelude is not used" {
 	// Its blocks have other headers, with which the walk over the heap of the chip goes wrong.
 	img := rx_image("import \"std/json\"\nfn main() ! {\n\tm := make(map[str]int)\n\tfor w in split(upper(\"a b a c\"), \" \") { m[w] = (m[w] or 0) + 1 }\n\tprintln(m, json_parse(\"[1, 2.5, \\\"x\\\"]\")?, replace(\"abc\", \"b\", \"x\"), \"abcdef\"[1..4])\n}\n", [])?
-	assert !contains(img.names, "__fresh")
+	assert !contains(img.names, "__block")
 	r := rx_start(img, 10000000)
 	assert r.code == 0 && starts_with(r.out, "{\"A\": 2, \"B\": 1, \"C\": 1} ")
 }

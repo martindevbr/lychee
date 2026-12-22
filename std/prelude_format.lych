@@ -29,8 +29,6 @@ fn fmt(x float, decimals int) str {
 	neg := x < 0.0
 	if neg { x = -x }
 	// t: the digits of x * 10^d rounded to a whole number.
-	t := make([]byte, 0)
-	done := false
 	if d <= 15 {
 		// Float arithmetic decides when x * 10^d is not close to a tie.
 		y := x * __pow10(d)
@@ -41,12 +39,11 @@ fn fmt(x float, decimals int) str {
 			if gap < 0.0 { gap = -gap }
 			if gap > y * 0.000000000000001 {
 				if fr > 0.5 { w += 1 }
-				__pushs(t, __itoa(w))
-				done = true
+				return __fixed(w, d, neg)
 			}
 		}
 	}
-	if !done { t = __fmt_exact(x, d) }
+	t := __fmt_exact(x, d)
 	nonzero := false
 	for c in t {
 		if c != '0' { nonzero = true }
@@ -63,6 +60,28 @@ fn fmt(x float, decimals int) str {
 		for i in max(n - d, 0)..n { append(out, t[i]) }
 	}
 	return __as_str(out)
+}
+
+// The text of w / 10^d for w >= 0, with d decimals; a zero has no sign.
+fn __fixed(w int, d int, neg bool) str {
+	n := max(__digits(w), d + 1)
+	if d > 0 { n += 1 }
+	if neg && w != 0 { n += 1 }
+	r := __text(n)
+	at := r + 24 + n
+	if neg && w != 0 { __stb(r + 24, '-') }
+	for k in 0..d {
+		q := w / 10
+		at -= 1
+		__stb(at, 48 + w - q * 10)
+		w = q
+	}
+	if d > 0 {
+		at -= 1
+		__stb(at, '.')
+	}
+	__digits_put(at, w)
+	return __take_str(r)
 }
 
 // The digits of x * 10^d rounded to a whole number, a tie going up, for a finite x >= 0.
@@ -116,19 +135,64 @@ fn __fmt_exact(x float, d int) []byte {
 }
 
 fn repeat(s str, n int) str {
-	buf := make([]byte, 0)
-	for i in 0..n { push(buf, s) }
-	return str(buf)
+	m := len(s)
+	if n <= 0 || m == 0 { return "" }
+	if n > (1 << 44) / m { __trap("length too large", "repeat") }
+	size := n * m
+	r := __text(size)
+	d := r + 24
+	if m == 1 {
+		__spread(d, size, s[0])
+		return __take_str(r)
+	}
+	__move(d, __buf(__addr(s)), m)
+	// What is there already is copied behind itself.
+	done := m
+	while done < size {
+		k := min(done, size - done)
+		__move(d + done, d, k)
+		done += k
+	}
+	return __take_str(r)
+}
+
+// Puts the byte c into n bytes.
+fn __spread(d int, n int, c int) {
+	if n > 256 {
+		__fill(d, n, c)
+		return
+	}
+	w := c * 72340172838076673
+	while n >= 8 {
+		__st(d, w)
+		d += 8
+		n -= 8
+	}
+	while n > 0 {
+		__stb(d, c)
+		d += 1
+		n -= 1
+	}
 }
 
 // Pads with spaces on the left up to width.
 fn pad_left(s str, width int) str {
-	return repeat(" ", width - len(s)) + s
+	n := len(s)
+	if width <= n { return s }
+	r := __text(width)
+	__spread(r + 24, width - n, ' ')
+	__move(r + 24 + width - n, __buf(__addr(s)), n)
+	return __take_str(r)
 }
 
 // Pads with spaces on the right up to width.
 fn pad_right(s str, width int) str {
-	return s + repeat(" ", width - len(s))
+	n := len(s)
+	if width <= n { return s }
+	r := __text(width)
+	__move(r + 24, __buf(__addr(s)), n)
+	__spread(r + 24 + n, width - n, ' ')
+	return __take_str(r)
 }
 
 // A text for a failed assertion that compares texts. With esc, its invisible parts are written

@@ -1,0 +1,20 @@
+// repeat, padding and rounding.
+// Run with: lychee test tests/text_format.lych
+
+fn glued(parts []str) str {
+	b := make([]byte, 0)
+	for p in parts {
+		for c in bytes(p) { append(b, c) }
+	}
+	return str(b)
+}
+
+test "repeat, padding and rounding" {
+	for n in 0..70 {
+		assert len(repeat("x", n)) == n && len(repeat("abc", n)) == 3 * n
+		assert pad_left("ab", n) == glued([repeat(" ", max(n - 2, 0)), "ab"])
+		assert pad_right("ab", n) == glued(["ab", repeat(" ", max(n - 2, 0))])
+	}
+	assert repeat("abc", 200) == join(make([]str, 200, "abc"), "") && repeat("x", -1) == "" && repeat("", 9) == ""
+	assert fmt(-0.001, 2) == "0.00" && fmt(-9.995, 2) == "-9.99" && fmt(0.5, 0) == "1" && fmt(1234.5, 1) == "1234.5" && fmt(0.05, 1) == "0.1"
+}

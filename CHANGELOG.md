@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **Texts and memory:** the `words` benchmark takes about the time of C, building and freeing trees and writing reports less. Repaired: freeing a chain of a million structs no longer overflows the stack.
+- A web server is about half its former size: a field that no code ever sets is read as empty, and what only it needs is left out.
 - **Loops over `[]float` and `[]int` use vectors** where the result stays the same to the last bit: `y[i] += a * x[i]` takes a quarter of the time. AVX2 is chosen when the program runs, SSE2 always works. `fma(a, b, c)` in std/math, which is never used by itself; `floor`, `ceil` and `round` without jumps; loops on Linux are really aligned; a loop that tests for primes is level with Rust's.
 - **Linux on ARM64** (`--target linux-arm64`, and `lychee` itself): the test suites pass on an ARM64 server. Not yet tried on a Raspberry Pi or on kernels with pages of 16 or 64 KB; ciphers and matrices do not use the special instructions of the processor yet.
 - `minimize_grad` and `curve_fit_grad` take the derivatives from the program and check them. `curve_fit` is about 3 times as fast, `convolve` with few weights 2 to 3 times.
