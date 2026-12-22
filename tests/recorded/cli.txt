@@ -1,0 +1,1544 @@
+=== check --json fix.lych
+exit code 1
+stderr
+  {"file":"fix.lych","line":2,"col":1,"code":"E014","message":"struct name 'low' must start with an uppercase letter","fix":"capitalize the name","edits":[{"line":2,"col":8,"end_line":2,"end_col":11,"text":"Low"}]}
+  {"file":"fix.lych","line":3,"col":1,"code":"E014","message":"variant name 'dot' must start with an uppercase letter","fix":"capitalize the name","edits":[{"line":3,"col":13,"end_line":3,"end_col":16,"text":"Dot"}]}
+  {"file":"fixlib.lych","line":3,"col":9,"code":"E010","message":"unknown name 'valu'","fix":"did you mean `value`?","edits":[{"line":3,"col":9,"end_line":3,"end_col":13,"text":"value"}]}
+  {"file":"fixlib.lych","line":3,"col":16,"code":"E011","message":"unknown function 'nope'","fix":"define it with `fn`, or import the module that has it (see `lychee spec`)"}
+  {"file":"fix.lych","line":8,"col":7,"code":"E020","message":"the error of 'half' is not handled","fix":"add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`","edits":[{"line":8,"col":18,"end_line":8,"end_col":18,"text":"?"}]}
+  {"file":"fix.lych","line":9,"col":12,"code":"E010","message":"unknown name 'cout'","fix":"did you mean `count`?","edits":[{"line":9,"col":12,"end_line":9,"end_col":16,"text":"count"}]}
+  {"file":"fix.lych","line":9,"col":7,"code":"E020","message":"the error of 'half' is not handled","fix":"add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`","edits":[{"line":9,"col":17,"end_line":9,"end_col":17,"text":"?"}]}
+  {"file":"fix.lych","line":9,"col":26,"code":"E010","message":"unknown name 'cuont'","fix":"did you mean `count`?","edits":[{"line":9,"col":26,"end_line":9,"end_col":31,"text":"count"}]}
+  {"file":"fix.lych","line":9,"col":35,"code":"E020","message":"the error of 'half' is not handled","fix":"add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`","edits":[{"line":9,"col":42,"end_line":9,"end_col":42,"text":"?"}]}
+  {"file":"fix.lych","line":10,"col":2,"code":"E017","message":"'count' is already declared in this block","fix":"use `count = value` to assign","edits":[{"line":10,"col":8,"end_line":10,"end_col":10,"text":"="}]}
+  {"file":"fix.lych","line":11,"col":7,"code":"E012","message":"len needs a str, list or map, got int","fix":""}
+  {"file":"fix.lych","line":11,"col":17,"code":"E020","message":"'?' applies only to a call of a fallible function","fix":"remove the '?'","edits":[{"line":11,"col":17,"end_line":11,"end_col":18,"text":""}]}
+  {"file":"fix.lych","line":13,"col":2,"code":"E014","message":"unknown type 'Kinf'","fix":"define `struct Kinf { ... }`"}
+  {"file":"fix.lych","line":14,"col":16,"code":"E010","message":"unknown name 'cuont'","fix":"did you mean `count`?","edits":[{"line":14,"col":16,"end_line":14,"end_col":21,"text":"count"}]}
+  {"file":"fix.lych","line":14,"col":42,"code":"E022","message":"int has no fields","fix":"only structs have fields"}
+  {"file":"fix.lych","line":14,"col":30,"code":"E011","message":"unknown function 'printn'","fix":"define it with `fn`, or import the module that has it (see `lychee spec`)"}
+file 
+=== check --json fix2.lych
+exit code 1
+stderr
+  {"file":"fix2.lych","line":1,"col":1,"code":"E001","message":"unexpected 'pub' at top level","fix":"there are no visibility modifiers; remove this word","edits":[{"line":1,"col":1,"end_line":1,"end_col":5,"text":""}]}
+file 
+=== check --json fix3.lych
+exit code 1
+stderr
+  {"file":"fix3.lych","line":2,"col":47,"code":"E001","message":"this `${` has no `}`","fix":"for the characters themselves write `\\${`"}
+file 
+=== check --json syntax.lych
+exit code 1
+stderr
+  {"file":"syntax.lych","line":3,"col":1,"code":"E001","message":"expected ')', found '}'","fix":""}
+file 
+=== check --json bad8.lych
+exit code 1
+stderr
+  {"file":"bad8.lych","line":1,"col":1,"code":"E002","message":"cannot read file: stream did not contain valid UTF-8","fix":""}
+file 
+=== check --json none.lych
+exit code 1
+stderr
+  {"file":"none.lych","line":1,"col":1,"code":"E002","message":"cannot read file: (error of the system)","fix":""}
+file 
+=== check --json main.lych
+exit code 0
+stdout
+  ok
+file 
+=== check fix.lych
+exit code 1
+stderr
+  fix.lych:2:1 E014 struct name 'low' must start with an uppercase letter | fix: capitalize the name
+  fix.lych:3:1 E014 variant name 'dot' must start with an uppercase letter | fix: capitalize the name
+  fixlib.lych:3:9 E010 unknown name 'valu' | fix: did you mean `value`?
+  fixlib.lych:3:16 E011 unknown function 'nope' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+  fix.lych:8:7 E020 the error of 'half' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`
+  fix.lych:9:12 E010 unknown name 'cout' | fix: did you mean `count`?
+  fix.lych:9:7 E020 the error of 'half' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`
+  fix.lych:9:26 E010 unknown name 'cuont' | fix: did you mean `count`?
+  fix.lych:9:35 E020 the error of 'half' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`
+  fix.lych:10:2 E017 'count' is already declared in this block | fix: use `count = value` to assign
+  fix.lych:11:7 E012 len needs a str, list or map, got int
+  fix.lych:11:17 E020 '?' applies only to a call of a fallible function | fix: remove the '?'
+  fix.lych:13:2 E014 unknown type 'Kinf' | fix: define `struct Kinf { ... }`
+  fix.lych:14:16 E010 unknown name 'cuont' | fix: did you mean `count`?
+  fix.lych:14:42 E022 int has no fields | fix: only structs have fields
+  fix.lych:14:30 E011 unknown function 'printn' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)
+file 
+=== check fix2.lych
+exit code 1
+stderr
+  fix2.lych:1:1 E001 unexpected 'pub' at top level | fix: there are no visibility modifiers; remove this word
+file 
+=== check fix3.lych
+exit code 1
+stderr
+  fix3.lych:2:47 E001 this `${` has no `}` | fix: for the characters themselves write `\${`
+file 
+=== --json check fix.lych
+exit code 1
+stderr
+  {"file":"fix.lych","line":2,"col":1,"code":"E014","message":"struct name 'low' must start with an uppercase letter","fix":"capitalize the name","edits":[{"line":2,"col":8,"end_line":2,"end_col":11,"text":"Low"}]}
+  {"file":"fix.lych","line":3,"col":1,"code":"E014","message":"variant name 'dot' must start with an uppercase letter","fix":"capitalize the name","edits":[{"line":3,"col":13,"end_line":3,"end_col":16,"text":"Dot"}]}
+  {"file":"fixlib.lych","line":3,"col":9,"code":"E010","message":"unknown name 'valu'","fix":"did you mean `value`?","edits":[{"line":3,"col":9,"end_line":3,"end_col":13,"text":"value"}]}
+  {"file":"fixlib.lych","line":3,"col":16,"code":"E011","message":"unknown function 'nope'","fix":"define it with `fn`, or import the module that has it (see `lychee spec`)"}
+  {"file":"fix.lych","line":8,"col":7,"code":"E020","message":"the error of 'half' is not handled","fix":"add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`","edits":[{"line":8,"col":18,"end_line":8,"end_col":18,"text":"?"}]}
+  {"file":"fix.lych","line":9,"col":12,"code":"E010","message":"unknown name 'cout'","fix":"did you mean `count`?","edits":[{"line":9,"col":12,"end_line":9,"end_col":16,"text":"count"}]}
+  {"file":"fix.lych","line":9,"col":7,"code":"E020","message":"the error of 'half' is not handled","fix":"add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`","edits":[{"line":9,"col":17,"end_line":9,"end_col":17,"text":"?"}]}
+  {"file":"fix.lych","line":9,"col":26,"code":"E010","message":"unknown name 'cuont'","fix":"did you mean `count`?","edits":[{"line":9,"col":26,"end_line":9,"end_col":31,"text":"count"}]}
+  {"file":"fix.lych","line":9,"col":35,"code":"E020","message":"the error of 'half' is not handled","fix":"add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`","edits":[{"line":9,"col":42,"end_line":9,"end_col":42,"text":"?"}]}
+  {"file":"fix.lych","line":10,"col":2,"code":"E017","message":"'count' is already declared in this block","fix":"use `count = value` to assign","edits":[{"line":10,"col":8,"end_line":10,"end_col":10,"text":"="}]}
+  {"file":"fix.lych","line":11,"col":7,"code":"E012","message":"len needs a str, list or map, got int","fix":""}
+  {"file":"fix.lych","line":11,"col":17,"code":"E020","message":"'?' applies only to a call of a fallible function","fix":"remove the '?'","edits":[{"line":11,"col":17,"end_line":11,"end_col":18,"text":""}]}
+  {"file":"fix.lych","line":13,"col":2,"code":"E014","message":"unknown type 'Kinf'","fix":"define `struct Kinf { ... }`"}
+  {"file":"fix.lych","line":14,"col":16,"code":"E010","message":"unknown name 'cuont'","fix":"did you mean `count`?","edits":[{"line":14,"col":16,"end_line":14,"end_col":21,"text":"count"}]}
+  {"file":"fix.lych","line":14,"col":42,"code":"E022","message":"int has no fields","fix":"only structs have fields"}
+  {"file":"fix.lych","line":14,"col":30,"code":"E011","message":"unknown function 'printn'","fix":"define it with `fn`, or import the module that has it (see `lychee spec`)"}
+file 
+=== build --json --target linux fix.lych
+exit code 1
+stderr
+  {"file":"fix.lych","line":2,"col":1,"code":"E014","message":"struct name 'low' must start with an uppercase letter","fix":"capitalize the name","edits":[{"line":2,"col":8,"end_line":2,"end_col":11,"text":"Low"}]}
+  {"file":"fix.lych","line":3,"col":1,"code":"E014","message":"variant name 'dot' must start with an uppercase letter","fix":"capitalize the name","edits":[{"line":3,"col":13,"end_line":3,"end_col":16,"text":"Dot"}]}
+  {"file":"fixlib.lych","line":3,"col":9,"code":"E010","message":"unknown name 'valu'","fix":"did you mean `value`?","edits":[{"line":3,"col":9,"end_line":3,"end_col":13,"text":"value"}]}
+  {"file":"fixlib.lych","line":3,"col":16,"code":"E011","message":"unknown function 'nope'","fix":"define it with `fn`, or import the module that has it (see `lychee spec`)"}
+  {"file":"fix.lych","line":8,"col":7,"code":"E020","message":"the error of 'half' is not handled","fix":"add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`","edits":[{"line":8,"col":18,"end_line":8,"end_col":18,"text":"?"}]}
+  {"file":"fix.lych","line":9,"col":12,"code":"E010","message":"unknown name 'cout'","fix":"did you mean `count`?","edits":[{"line":9,"col":12,"end_line":9,"end_col":16,"text":"count"}]}
+  {"file":"fix.lych","line":9,"col":7,"code":"E020","message":"the error of 'half' is not handled","fix":"add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`","edits":[{"line":9,"col":17,"end_line":9,"end_col":17,"text":"?"}]}
+  {"file":"fix.lych","line":9,"col":26,"code":"E010","message":"unknown name 'cuont'","fix":"did you mean `count`?","edits":[{"line":9,"col":26,"end_line":9,"end_col":31,"text":"count"}]}
+  {"file":"fix.lych","line":9,"col":35,"code":"E020","message":"the error of 'half' is not handled","fix":"add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`","edits":[{"line":9,"col":42,"end_line":9,"end_col":42,"text":"?"}]}
+  {"file":"fix.lych","line":10,"col":2,"code":"E017","message":"'count' is already declared in this block","fix":"use `count = value` to assign","edits":[{"line":10,"col":8,"end_line":10,"end_col":10,"text":"="}]}
+  {"file":"fix.lych","line":11,"col":7,"code":"E012","message":"len needs a str, list or map, got int","fix":""}
+  {"file":"fix.lych","line":11,"col":17,"code":"E020","message":"'?' applies only to a call of a fallible function","fix":"remove the '?'","edits":[{"line":11,"col":17,"end_line":11,"end_col":18,"text":""}]}
+  {"file":"fix.lych","line":13,"col":2,"code":"E014","message":"unknown type 'Kinf'","fix":"define `struct Kinf { ... }`"}
+  {"file":"fix.lych","line":14,"col":16,"code":"E010","message":"unknown name 'cuont'","fix":"did you mean `count`?","edits":[{"line":14,"col":16,"end_line":14,"end_col":21,"text":"count"}]}
+  {"file":"fix.lych","line":14,"col":42,"code":"E022","message":"int has no fields","fix":"only structs have fields"}
+  {"file":"fix.lych","line":14,"col":30,"code":"E011","message":"unknown function 'printn'","fix":"define it with `fn`, or import the module that has it (see `lychee spec`)"}
+file 
+=== test --json fix2.lych fails.lych
+exit code 1
+stdout
+  fix2.lych: errors
+  fails.lych: FAIL bad: assert failed at fails.lych:2: 1 == 2
+  tests: 0 passed, 1 failed
+stderr
+  {"file":"fix2.lych","line":1,"col":1,"code":"E001","message":"unexpected 'pub' at top level","fix":"there are no visibility modifiers; remove this word","edits":[{"line":1,"col":1,"end_line":1,"end_col":5,"text":""}]}
+file 
+=== summary --json syntax.lych
+exit code 1
+stderr
+  {"file":"syntax.lych","line":3,"col":1,"code":"E001","message":"expected ')', found '}'","fix":""}
+file 
+=== check fix.lych --json
+exit code 1
+stderr
+  {"file":"fix.lych","line":2,"col":1,"code":"E014","message":"struct name 'low' must start with an uppercase letter","fix":"capitalize the name","edits":[{"line":2,"col":8,"end_line":2,"end_col":11,"text":"Low"}]}
+  {"file":"fix.lych","line":3,"col":1,"code":"E014","message":"variant name 'dot' must start with an uppercase letter","fix":"capitalize the name","edits":[{"line":3,"col":13,"end_line":3,"end_col":16,"text":"Dot"}]}
+  {"file":"fixlib.lych","line":3,"col":9,"code":"E010","message":"unknown name 'valu'","fix":"did you mean `value`?","edits":[{"line":3,"col":9,"end_line":3,"end_col":13,"text":"value"}]}
+  {"file":"fixlib.lych","line":3,"col":16,"code":"E011","message":"unknown function 'nope'","fix":"define it with `fn`, or import the module that has it (see `lychee spec`)"}
+  {"file":"fix.lych","line":8,"col":7,"code":"E020","message":"the error of 'half' is not handled","fix":"add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`","edits":[{"line":8,"col":18,"end_line":8,"end_col":18,"text":"?"}]}
+  {"file":"fix.lych","line":9,"col":12,"code":"E010","message":"unknown name 'cout'","fix":"did you mean `count`?","edits":[{"line":9,"col":12,"end_line":9,"end_col":16,"text":"count"}]}
+  {"file":"fix.lych","line":9,"col":7,"code":"E020","message":"the error of 'half' is not handled","fix":"add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`","edits":[{"line":9,"col":17,"end_line":9,"end_col":17,"text":"?"}]}
+  {"file":"fix.lych","line":9,"col":26,"code":"E010","message":"unknown name 'cuont'","fix":"did you mean `count`?","edits":[{"line":9,"col":26,"end_line":9,"end_col":31,"text":"count"}]}
+  {"file":"fix.lych","line":9,"col":35,"code":"E020","message":"the error of 'half' is not handled","fix":"add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`","edits":[{"line":9,"col":42,"end_line":9,"end_col":42,"text":"?"}]}
+  {"file":"fix.lych","line":10,"col":2,"code":"E017","message":"'count' is already declared in this block","fix":"use `count = value` to assign","edits":[{"line":10,"col":8,"end_line":10,"end_col":10,"text":"="}]}
+  {"file":"fix.lych","line":11,"col":7,"code":"E012","message":"len needs a str, list or map, got int","fix":""}
+  {"file":"fix.lych","line":11,"col":17,"code":"E020","message":"'?' applies only to a call of a fallible function","fix":"remove the '?'","edits":[{"line":11,"col":17,"end_line":11,"end_col":18,"text":""}]}
+  {"file":"fix.lych","line":13,"col":2,"code":"E014","message":"unknown type 'Kinf'","fix":"define `struct Kinf { ... }`"}
+  {"file":"fix.lych","line":14,"col":16,"code":"E010","message":"unknown name 'cuont'","fix":"did you mean `count`?","edits":[{"line":14,"col":16,"end_line":14,"end_col":21,"text":"count"}]}
+  {"file":"fix.lych","line":14,"col":42,"code":"E022","message":"int has no fields","fix":"only structs have fields"}
+  {"file":"fix.lych","line":14,"col":30,"code":"E011","message":"unknown function 'printn'","fix":"define it with `fn`, or import the module that has it (see `lychee spec`)"}
+file 
+=== run main.lych --json
+exit code 0
+stdout
+  [] 8 2
+file 
+=== --json
+exit code 0
+stderr
+  lychee <command> [file.lych] [options]
+    build <file> [-o out]       compile to a native executable
+    run <file> [args...]        compile and run
+    test <file...>              compile and run the test blocks
+    check <file...>             report errors without building
+    summary <file|module>       print public signatures only: a file, a package, a std module, or core
+    add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
+                                --from <git url or directory> when it is not https://<path>.git
+    get                         download the packages that lychee.lock pins (builds stay offline)
+    spec [module...|all|full]   print the short specification, the part of a module such as http, or the long reference
+    lsp                         language server for editors, on stdin and stdout
+    mcp                         the compiler as tools for a coding agent (Model Context Protocol)
+    version                     print the compiler version
+    new <template> <dir>        start a project: site, api, cli or worker
+    upgrade [--force]           replace this lychee with the latest release
+  options, right after the command:
+    --json                      diagnostics as JSON lines
+    --target windows|linux|wasm  system the program is built for; default: this one
+file 
+=== version
+exit code 0
+stdout
+  lychee (version)
+file 
+=== --version
+exit code 0
+stdout
+  lychee (version)
+file 
+=== help
+exit code 0
+stderr
+  lychee <command> [file.lych] [options]
+    build <file> [-o out]       compile to a native executable
+    run <file> [args...]        compile and run
+    test <file...>              compile and run the test blocks
+    check <file...>             report errors without building
+    summary <file|module>       print public signatures only: a file, a package, a std module, or core
+    add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
+                                --from <git url or directory> when it is not https://<path>.git
+    get                         download the packages that lychee.lock pins (builds stay offline)
+    spec [module...|all|full]   print the short specification, the part of a module such as http, or the long reference
+    lsp                         language server for editors, on stdin and stdout
+    mcp                         the compiler as tools for a coding agent (Model Context Protocol)
+    version                     print the compiler version
+    new <template> <dir>        start a project: site, api, cli or worker
+    upgrade [--force]           replace this lychee with the latest release
+  options, right after the command:
+    --json                      diagnostics as JSON lines
+    --target windows|linux|wasm  system the program is built for; default: this one
+file 
+=== --help
+exit code 0
+stderr
+  lychee <command> [file.lych] [options]
+    build <file> [-o out]       compile to a native executable
+    run <file> [args...]        compile and run
+    test <file...>              compile and run the test blocks
+    check <file...>             report errors without building
+    summary <file|module>       print public signatures only: a file, a package, a std module, or core
+    add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
+                                --from <git url or directory> when it is not https://<path>.git
+    get                         download the packages that lychee.lock pins (builds stay offline)
+    spec [module...|all|full]   print the short specification, the part of a module such as http, or the long reference
+    lsp                         language server for editors, on stdin and stdout
+    mcp                         the compiler as tools for a coding agent (Model Context Protocol)
+    version                     print the compiler version
+    new <template> <dir>        start a project: site, api, cli or worker
+    upgrade [--force]           replace this lychee with the latest release
+  options, right after the command:
+    --json                      diagnostics as JSON lines
+    --target windows|linux|wasm  system the program is built for; default: this one
+file 
+=== nothing
+exit code 1
+stderr
+  lychee <command> [file.lych] [options]
+    build <file> [-o out]       compile to a native executable
+    run <file> [args...]        compile and run
+    test <file...>              compile and run the test blocks
+    check <file...>             report errors without building
+    summary <file|module>       print public signatures only: a file, a package, a std module, or core
+    add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
+                                --from <git url or directory> when it is not https://<path>.git
+    get                         download the packages that lychee.lock pins (builds stay offline)
+    spec [module...|all|full]   print the short specification, the part of a module such as http, or the long reference
+    lsp                         language server for editors, on stdin and stdout
+    mcp                         the compiler as tools for a coding agent (Model Context Protocol)
+    version                     print the compiler version
+    new <template> <dir>        start a project: site, api, cli or worker
+    upgrade [--force]           replace this lychee with the latest release
+  options, right after the command:
+    --json                      diagnostics as JSON lines
+    --target windows|linux|wasm  system the program is built for; default: this one
+file 
+=== (no arguments)
+exit code 0
+stderr
+  lychee <command> [file.lych] [options]
+    build <file> [-o out]       compile to a native executable
+    run <file> [args...]        compile and run
+    test <file...>              compile and run the test blocks
+    check <file...>             report errors without building
+    summary <file|module>       print public signatures only: a file, a package, a std module, or core
+    add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
+                                --from <git url or directory> when it is not https://<path>.git
+    get                         download the packages that lychee.lock pins (builds stay offline)
+    spec [module...|all|full]   print the short specification, the part of a module such as http, or the long reference
+    lsp                         language server for editors, on stdin and stdout
+    mcp                         the compiler as tools for a coding agent (Model Context Protocol)
+    version                     print the compiler version
+    new <template> <dir>        start a project: site, api, cli or worker
+    upgrade [--force]           replace this lychee with the latest release
+  options, right after the command:
+    --json                      diagnostics as JSON lines
+    --target windows|linux|wasm  system the program is built for; default: this one
+file 
+=== spec
+exit code 0
+stdout
+  # Lychee Lang 0.13
+  (more)
+file 
+=== spec full
+exit code 0
+stdout
+  # Lychee reference (long form)
+  (more)
+file 
+=== spec all
+exit code 0
+stdout
+  # Lychee Lang 0.13
+  (more)
+file 
+=== spec x
+exit code 1
+stderr
+  lychee: no module 'x'; sections: threads, packages, json, time, csv, regex, http, db, web, ws, math, heap, deque, linalg, solve, also `all` and `full`
+file 
+=== spec http
+exit code 0
+stdout
+  ### http
+  (more)
+file 
+=== spec std/http db
+exit code 0
+stdout
+  ### http
+  (more)
+file 
+=== spec json
+exit code 0
+stdout
+  ### json
+  (more)
+file 
+=== spec heap x
+exit code 1
+stderr
+  lychee: no module 'x'; sections: threads, packages, json, time, csv, regex, http, db, web, ws, math, heap, deque, linalg, solve, also `all` and `full`
+file 
+=== spec full http
+exit code 1
+stderr
+  lychee: no module 'full'; sections: threads, packages, json, time, csv, regex, http, db, web, ws, math, heap, deque, linalg, solve, also `all` and `full`
+file 
+=== spec std/std/ws fs solve
+exit code 0
+stdout
+  ### ws
+  (more)
+file 
+=== spec http_client
+exit code 1
+stderr
+  lychee: no module 'http_client'; sections: threads, packages, json, time, csv, regex, http, db, web, ws, math, heap, deque, linalg, solve, also `all` and `full`
+file 
+=== spec 
+exit code 1
+stderr
+  lychee: no module ''; sections: threads, packages, json, time, csv, regex, http, db, web, ws, math, heap, deque, linalg, solve, also `all` and `full`
+file 
+=== summary core
+exit code 0
+stdout
+  struct RunResult { code int, out str, err str }
+  (more)
+file 
+=== summary std/http
+exit code 0
+stdout
+  import "std/tls"
+  (more)
+file 
+=== summary std/http_client
+exit code 0
+stdout
+  import "std/tls"
+  (more)
+file 
+=== summary std/x509
+exit code 0
+stdout
+  import "std/crypto"
+  (more)
+file 
+=== summary std/fs
+exit code 0
+stdout
+  fn read_file(path str) !str
+  (more)
+file 
+=== summary std/fs.lych
+exit code 0
+stdout
+  fn read_file(path str) !str
+  (more)
+file 
+=== summary std/json
+exit code 0
+stdout
+  struct JsonReader { text str, at int, depth int, ks int, ke int, key str, loose bool, blank bool }
+  (more)
+file 
+=== summary std/math
+exit code 0
+stdout
+  const PI = ?
+  (more)
+file 
+=== summary std/time
+exit code 0
+stdout
+  struct Date { year int, month int, day int, hour int, minute int, second int, weekday int }
+  (more)
+file 
+=== summary std/encoding
+exit code 0
+stdout
+  fn hex_encode(data []byte) str
+  (more)
+file 
+=== summary std/hash
+exit code 0
+stdout
+  fn sha256(data []byte) []byte
+  (more)
+file 
+=== summary std/csv
+exit code 0
+stdout
+  fn csv_parse(text str) ![][]str
+  (more)
+file 
+=== summary std/regex
+exit code 0
+stdout
+  struct Regex { pattern str, ops []int, xs []int, ys []int, classes [][]bool, groups int, first []bool, anchored bool }
+  (more)
+file 
+=== summary std/template
+exit code 0
+stdout
+  import "std/json"
+  (more)
+file 
+=== summary std/url
+exit code 0
+stdout
+  struct Url { scheme str, host str, port int, path str, query str, fragment str }
+  (more)
+file 
+=== summary std/crypto
+exit code 0
+stdout
+  import "std/hash"
+  (more)
+file 
+=== summary std/db
+exit code 0
+stdout
+  import "std/json"
+  (more)
+file 
+=== summary std/web
+exit code 0
+stdout
+  import "std/http"
+  (more)
+file 
+=== summary std/ws
+exit code 0
+stdout
+  import "std/http"
+  (more)
+file 
+=== summary std/heap
+exit code 0
+stdout
+  struct Heap[K, T] { keys []K, items []T }
+  (more)
+file 
+=== summary std/deque
+exit code 0
+stdout
+  struct Deque[T] { front []T, back []T }
+  (more)
+file 
+=== summary std/linalg
+exit code 0
+stdout
+  struct Mat { rows int, cols int, data []float }
+  (more)
+file 
+=== summary std/solve
+exit code 0
+stdout
+  import "std/math"
+  (more)
+file 
+=== summary std/process
+exit code 0
+stdout
+  struct Exec { input str, env map[str]str, shared bool, timeout int, keep int }
+  (more)
+file 
+=== summary std/tls
+exit code 1
+stderr
+  std/tls:1:1 E002 cannot read file: (error of the system)
+file 
+=== summary std/nothing
+exit code 1
+stderr
+  std/nothing:1:1 E002 cannot read file: (error of the system)
+file 
+=== summary main.lych
+exit code 0
+stdout
+  fn main()
+  test "twice"
+  fn twice(n int) int
+  struct Pair[A] { a A, b ?str }
+  enum Shape { Dot, Many([]Shape, map[str]float) }
+  fn more() int
+file 
+=== summary names.lych
+exit code 0
+stdout
+  const A = -5
+  const B = ?
+  const C = "x\n\"é\u{1}\\"
+  const D = true
+  const E = 97
+  extern "user32.dll" fn MessageBeep(k int) i32
+  fn g[A, B](x A, f fn(A) !B) !B
+  fn k(c chan int) !
+  test "a "b""
+file 
+=== summary sub/more.lych
+exit code 0
+stdout
+  struct Pair[A] { a A, b ?str }
+  enum Shape { Dot, Many([]Shape, map[str]float) }
+  fn more() int
+  fn twice(n int) int
+file 
+=== summary syntax.lych
+exit code 1
+stderr
+  syntax.lych:3:1 E001 expected ')', found '}'
+file 
+=== summary bad8.lych
+exit code 1
+stderr
+  bad8.lych:1:1 E002 cannot read file: stream did not contain valid UTF-8
+file 
+=== summary none.lych
+exit code 1
+stderr
+  none.lych:1:1 E002 cannot read file: (error of the system)
+file 
+=== summary full
+exit code 1
+stderr
+  full:1:1 E002 cannot read file: (error of the system)
+file 
+=== summary example.com/a/b
+exit code 1
+stderr
+  example.com/a/b:1:1 E002 package 'example.com/a/b' needs a lychee.mod in the project's directory | fix: run `lychee add example.com/a/b@<version>` there
+file 
+=== summary
+exit code 1
+stderr
+  lychee: missing file
+  lychee <command> [file.lych] [options]
+    build <file> [-o out]       compile to a native executable
+    run <file> [args...]        compile and run
+    test <file...>              compile and run the test blocks
+    check <file...>             report errors without building
+    summary <file|module>       print public signatures only: a file, a package, a std module, or core
+    add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
+                                --from <git url or directory> when it is not https://<path>.git
+    get                         download the packages that lychee.lock pins (builds stay offline)
+    spec [module...|all|full]   print the short specification, the part of a module such as http, or the long reference
+    lsp                         language server for editors, on stdin and stdout
+    mcp                         the compiler as tools for a coding agent (Model Context Protocol)
+    version                     print the compiler version
+    new <template> <dir>        start a project: site, api, cli or worker
+    upgrade [--force]           replace this lychee with the latest release
+  options, right after the command:
+    --json                      diagnostics as JSON lines
+    --target windows|linux|wasm  system the program is built for; default: this one
+file 
+=== new
+exit code 1
+stderr
+  usage: lychee new <template> <dir>
+  templates:
+    site     A website with a form: std/http, std/db and std/template.
+    api      A JSON API over std/http that keeps items in std/db.
+    cli      A command-line tool that reads arguments and files.
+    worker   A pool of threads fed by channels.
+file 
+=== new site
+exit code 1
+stderr
+  usage: lychee new <template> <dir>
+  (more)
+file 
+=== new zoo z
+exit code 1
+stderr
+  lychee: unknown template 'zoo'
+  (more)
+file 
+=== new site full
+exit code 1
+stderr
+  lychee: full is not empty; choose a new directory
+file 
+=== new site lib.lych
+exit code 1
+stderr
+  lychee: cannot create lib.lych: (error of the system)
+file 
+=== new site made/site
+exit code 0
+stdout
+  created made/site from the site template
+  (more)
+file 
+file made/site/.gitignore
+file made/site/.mcp.json
+file made/site/AGENTS.md
+file made/site/CLAUDE.md
+file made/site/main.lych
+=== new api made/api
+exit code 0
+stdout
+  created made/api from the api template
+  (more)
+file 
+file made/api/.gitignore
+file made/api/.mcp.json
+file made/api/AGENTS.md
+file made/api/CLAUDE.md
+file made/api/main.lych
+=== new cli made/cli
+exit code 0
+stdout
+  created made/cli from the cli template
+  (more)
+file 
+file made/cli/.gitignore
+file made/cli/.mcp.json
+file made/cli/AGENTS.md
+file made/cli/CLAUDE.md
+file made/cli/main.lych
+=== new worker made/worker
+exit code 0
+stdout
+  created made/worker from the worker template
+  (more)
+file 
+file made/worker/.gitignore
+file made/worker/.mcp.json
+file made/worker/AGENTS.md
+file made/worker/CLAUDE.md
+file made/worker/main.lych
+=== check main.lych
+exit code 0
+stdout
+  ok
+file 
+=== check syntax.lych
+exit code 1
+stderr
+  syntax.lych:3:1 E001 expected ')', found '}'
+file 
+=== check bad8.lych
+exit code 1
+stderr
+  bad8.lych:1:1 E002 cannot read file: stream did not contain valid UTF-8
+file 
+=== check none.lych
+exit code 1
+stderr
+  none.lych:1:1 E002 cannot read file: (error of the system)
+file 
+=== check full
+exit code 1
+stderr
+  full:1:1 E002 cannot read file: (error of the system)
+file 
+=== check main.lych syntax.lych lib.lych
+exit code 1
+stdout
+  main.lych: ok
+  syntax.lych: errors
+  lib.lych: ok
+stderr
+  syntax.lych:3:1 E001 expected ')', found '}'
+file 
+=== check
+exit code 1
+stderr
+  lychee: missing file
+  lychee <command> [file.lych] [options]
+    build <file> [-o out]       compile to a native executable
+    run <file> [args...]        compile and run
+    test <file...>              compile and run the test blocks
+    check <file...>             report errors without building
+    summary <file|module>       print public signatures only: a file, a package, a std module, or core
+    add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
+                                --from <git url or directory> when it is not https://<path>.git
+    get                         download the packages that lychee.lock pins (builds stay offline)
+    spec [module...|all|full]   print the short specification, the part of a module such as http, or the long reference
+    lsp                         language server for editors, on stdin and stdout
+    mcp                         the compiler as tools for a coding agent (Model Context Protocol)
+    version                     print the compiler version
+    new <template> <dir>        start a project: site, api, cli or worker
+    upgrade [--force]           replace this lychee with the latest release
+  options, right after the command:
+    --json                      diagnostics as JSON lines
+    --target windows|linux|wasm  system the program is built for; default: this one
+file 
+=== check --target mac main.lych
+exit code 1
+stderr
+  lychee: unknown target 'mac'; use `--target windows`, `--target linux` or `--target wasm`
+file 
+=== check --target=linux names.lych
+exit code 0
+stdout
+  ok
+file 
+=== build main.lych
+exit code 0
+stdout
+  main (n bytes)
+file 
+file main
+=== build m.lych
+exit code 0
+stdout
+  m (n bytes)
+file 
+file m
+=== build --target linux main.lych
+exit code 0
+stdout
+  main (n bytes)
+file 
+file main
+=== build main.lych -o out.bin
+exit code 0
+stdout
+  out.bin (n bytes)
+file 
+file out.bin
+=== build main.lych -o no/dir/x
+exit code 1
+stderr
+  lychee: cannot write no/dir/x: (error of the system)
+file 
+=== build main.lych x y
+exit code 1
+stderr
+  lychee: unexpected arguments after the file: x y; options such as --target go before it: lychee build --target linux main.lych -o out
+file 
+=== build syntax.lych
+exit code 1
+stderr
+  syntax.lych:3:1 E001 expected ')', found '}'
+file 
+=== build lib.lych
+exit code 1
+stderr
+  lib.lych:1:1 E040 missing `fn main()` | fix: add `fn main() { ... }`, or use `lychee test` to run only the tests
+file 
+=== run main.lych
+exit code 0
+stdout
+  [] 8 2
+file 
+=== run main.lych a
+exit code 0
+stdout
+  ["a"] 8 2
+file 
+=== run sp ace.lych x y a"b %PATH% a&b|c \ end\ ^  $HOME ç日本
+exit code 0
+stdout
+  ["x y", "a"b", "%PATH%", "a&b|c", "\", "end\", "^", "", "$HOME", "ç日本"]
+file 
+=== run main.lych a b c
+exit code 9
+stdout
+  ["a", "b", "c"] 8 2
+file 
+=== run trap.lych
+exit code 2
+stderr
+  trap: index out of bounds at trap.lych:3
+    at main (trap.lych:3)
+file 
+=== run fails.lych
+exit code 1
+stderr
+  error: no
+file 
+=== run syntax.lych
+exit code 1
+stderr
+  syntax.lych:3:1 E001 expected ')', found '}'
+file 
+=== test main.lych
+exit code 0
+stdout
+  tests: 1 passed, 0 failed
+file 
+=== test fails.lych
+exit code 1
+stdout
+  FAIL bad: assert failed at fails.lych:2: 1 == 2
+  tests: 0 passed, 1 failed
+file 
+=== test main.lych syntax.lych fails.lych
+exit code 1
+stdout
+  main.lych: tests: 1 passed, 0 failed
+  syntax.lych: errors
+  fails.lych: FAIL bad: assert failed at fails.lych:2: 1 == 2
+  tests: 0 passed, 1 failed
+stderr
+  syntax.lych:3:1 E001 expected ')', found '}'
+file 
+=== test none.lych
+exit code 1
+stderr
+  none.lych:1:1 E002 cannot read file: (error of the system)
+file 
+=== packages: check main.lych
+exit code 1
+stderr
+  main.lych:1:1 E002 package 'example.com/acme/csv' needs a lychee.mod in the project's directory | fix: run `lychee add example.com/acme/csv@<version>` there
+file 
+=== packages: get
+exit code 1
+stderr
+  lychee: no lychee.mod here; add a package first: `lychee add github.com/user/repo@v1.0.0`
+file 
+=== packages: add
+exit code 1
+stderr
+  lychee: write the package: `lychee add github.com/user/repo@v1.0.0`
+file 
+=== packages: add example.com/acme/csv --from ../repos/csv
+exit code 1
+stderr
+  lychee: write the version: `lychee add example.com/acme/csv@v1.0.0`
+file 
+=== packages: add ../evil@v1
+exit code 1
+stderr
+  lychee: '../evil@v1' is not a package path and version, like github.com/user/repo@v1.2.0
+file 
+=== packages: add example.com/acme/csv@-x --from ../repos/csv
+exit code 1
+stderr
+  lychee: 'example.com/acme/csv@-x' is not a package path and version, like github.com/user/repo@v1.2.0
+file 
+=== packages: add example.com/acme/csv@v9.9.9 --from ../repos/csv
+exit code 1
+stderr
+  lychee: (work)/proj/../repos/csv has no version v9.9.9: fatal: invalid reference: v9.9.9
+file 
+=== packages: add example.com/acme/csv@v1.0.0 --from ../repos/none
+exit code 1
+stderr
+  lychee: cannot download (work)/proj/../repos/none: (what git says)
+file 
+=== packages: add example.com/acme/csv@v1.0.0 --from ../repos/csv
+exit code 0
+stdout
+  downloaded example.com/acme/csv v1.0.0 (commit)
+  downloaded example.com/acme/util v0.1.0 (commit)
+  ok
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: check main.lych (2)
+exit code 0
+stdout
+  ok
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: check --json main.lych
+exit code 0
+stdout
+  ok
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: check bad.lych
+exit code 1
+stderr
+  bad.lych:2:1 E002 package 'example.com/nobody/x' is not in lychee.mod | fix: run `lychee add example.com/nobody/x@<version>`
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: check --json bad.lych
+exit code 1
+stderr
+  {"file":"bad.lych","line":2,"col":1,"code":"E002","message":"package 'example.com/nobody/x' is not in lychee.mod","fix":"run `lychee add example.com/nobody/x@<version>`"}
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: check own.lych
+exit code 1
+stderr
+  own.lych:2:13 E052 '_own' is private to "example.com/acme/csv" | fix: names starting with `_` are seen only in their own file; use a public name of "example.com/acme/csv", or rename it there without `_`
+  own.lych:2:21 E011 unknown function 'shouted' | fix: did you mean `shout`?
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: check --json own.lych
+exit code 1
+stderr
+  {"file":"own.lych","line":2,"col":13,"code":"E052","message":"'_own' is private to \"example.com/acme/csv\"","fix":"names starting with `_` are seen only in their own file; use a public name of \"example.com/acme/csv\", or rename it there without `_`"}
+  {"file":"own.lych","line":2,"col":21,"code":"E011","message":"unknown function 'shouted'","fix":"did you mean `shout`?","edits":[{"line":2,"col":21,"end_line":2,"end_col":28,"text":"shout"}]}
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: run main.lych
+exit code 0
+stdout
+  ["a", "b"] HI! 3
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: summary example.com/acme/csv
+exit code 0
+stdout
+  fn parse(line str) []str
+  fn loud(s str) str
+  fn shout(s str) str
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: summary main.lych
+exit code 0
+stdout
+  fn main()
+  fn count(s str) int
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: summary example.com/acme/csv/extra/none
+exit code 1
+stderr
+  example.com/acme/csv/extra/none:1:1 E002 package 'example.com/acme/csv' v1.0.0 has no file 'extra/none.lych' | fix: the path after the package names a file in its repository
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: get (2)
+exit code 0
+stdout
+  ok
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: check main.lych (3)
+exit code 1
+stderr
+  main.lych:1:1 E002 package 'example.com/acme/csv' v1.0.0 in the cache does not match lychee.lock | fix: run `lychee get` to download it again
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: get (3)
+exit code 0
+stdout
+  downloaded example.com/acme/csv v1.0.0 (commit)
+  ok
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: check main.lych (4)
+exit code 1
+stderr
+  (work)/cache/example.com/acme/csv@(commit)/lib.lych:1:1 E002 package 'example.com/acme/util' v0.1.0 is not downloaded | fix: run `lychee get`
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: get (4)
+exit code 0
+stdout
+  downloaded example.com/acme/util v0.1.0 (commit)
+  ok
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: check main.lych (5)
+exit code 0
+stdout
+  ok
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: add example.com/acme/csv@v1.10.0 --from=../repos/csv
+exit code 0
+stdout
+  downloaded example.com/acme/csv v1.10.0 (commit)
+  downloaded example.com/acme/util v0.2.0 (commit)
+  ok
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.10.0 (commit) sha256-(hash)
+  example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.10.0 from ../repos/csv
+=== packages: run main.lych (2)
+exit code 0
+stdout
+  ["a", "b"] HI!! 3
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.10.0 (commit) sha256-(hash)
+  example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.10.0 from ../repos/csv
+=== packages: add example.com/acme/csv@v1.0.0 --from ../repos/csv (2)
+exit code 0
+stdout
+  downloaded example.com/acme/csv v1.0.0 (commit)
+  ok
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: add example.com/acme/csv@v2.0.0 --from ../repos/csv
+exit code 1
+stderr
+  lychee: example.com/acme/csv v2.0.0 needs lychee 99.0 or newer; this is (version)
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: add example.com/acme/csv@v3.0.0 --from ../repos/csv
+exit code 1
+stderr
+  lychee: lychee.mod of example.com/acme/csv: line 1: expected `name x`, `version x`, `lychee x` or `require path version [from source]`
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: check main.lych (6)
+exit code 1
+stderr
+  main.lych:1:1 E002 lychee.lock has example.com/acme/csv v0.9.0 but lychee.mod asks for v1.0.0 | fix: run `lychee get`
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v0.9.0 (commit) sha256-(hash)
+  example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: get (5)
+exit code 0
+stdout
+  downloaded example.com/acme/csv v1.0.0 (commit)
+  ok
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: get (6)
+exit code 1
+stderr
+  lychee: example.com/acme/csv v1.0.0 at commit (commit) does not match the hash in lychee.lock; its history was rewritten or the lock was edited
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.2.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: check main.lych (7)
+exit code 1
+stderr
+  main.lych:1:1 E002 lychee.lock: line 1: expected `path version commit hash [from url]` | fix: fix lychee.mod
+file 
+file lychee.lock
+  one two
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: get (7)
+exit code 1
+stderr
+  lychee: lychee.lock: line 1: expected `path version commit hash [from url]`
+file 
+file lychee.lock
+  one two
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: check main.lych (8)
+exit code 1
+stderr
+  main.lych:1:1 E002 package 'example.com/acme/csv' is not in lychee.lock | fix: run `lychee get`
+file 
+file lychee.lock
+  
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: get (8)
+exit code 0
+stdout
+  downloaded example.com/acme/csv v1.0.0 (commit)
+  downloaded example.com/acme/util v0.1.0 (commit)
+  ok
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name proj
+  version 0.1.0
+  lychee (version)
+  require example.com/acme/csv v1.0.0 from ../repos/csv
+=== packages: check main.lych (9)
+exit code 1
+stderr
+  main.lych:1:1 E002 lychee.mod: line 2: expected `name x`, `version x`, `lychee x` or `require path version [from source]` | fix: fix lychee.mod
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name x
+  require a
+=== packages: summary main.lych (2)
+exit code 1
+stderr
+  main.lych:1:1 E002 lychee.mod: line 2: expected `name x`, `version x`, `lychee x` or `require path version [from source]`
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name x
+  require a
+=== packages: get (9)
+exit code 1
+stderr
+  lychee: lychee.mod: line 2: expected `name x`, `version x`, `lychee x` or `require path version [from source]`
+file 
+file lychee.lock
+  // Written by `lychee add` and `lychee get`: the exact commit and the SHA-256 of every package.
+  example.com/acme/csv v1.0.0 (commit) sha256-(hash)
+  example.com/acme/util v0.1.0 (commit) sha256-(hash) from file://(work)/repos/util
+file lychee.mod
+  name x
+  require a
+=== mcp: 53 messages, exit code and files
+exit code 0
+stdout
+  49
+file 
+file fix.lych
+  import "fixlib.lych"
+  struct Low { a int }
+  enum Kind { Dot, Big }
+  fn half(n int) !int { return n / 2 }
+  
+  fn main() {
+  	count := 4
+  	x := half(count)?
+  	y := half(count)? + "é ${count} ${half(1)?}"
+  	count = 5
+  	z := len(count)
+  	var t string = "a"
+  	var u Kinf = Big
+  	println("é", count, x, y); printn(count.lenght)
+  }
+file fix2.lych
+  fn main() {
+  	println(1)
+  }
+  fn b() {}
+=== mcp: answer 0
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"protocolVersion":"2025-06-18","capabilities":{"tools":{}},"serverInfo":{"name":"lychee","version":"(version)"},"instructions":"Lychee is a small compiled language that you probably have not seen. Call `spec` once and read it before writing any: it is the whole language. Then `check` after each edit, `test` for the test blocks, `run` for the program. Every error ends with `fix:`, the change to make; `check` with fix=true makes the mechanical ones itself."}}
+=== mcp: answer 1
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":"é","result":{"protocolVersion":"2025-11-25","capabilities":{"tools":{}},"serverInfo":{"name":"lychee","version":"(version)"},"instructions":"Lychee is a small compiled language that you probably have not seen. Call `spec` once and read it before writing any: it is the whole language. Then `check` after each edit, `test` for the test blocks, `run` for the program. Every error ends with `fix:`, the change to make; `check` with fix=true makes the mechanical ones itself."}}
+=== mcp: answer 2
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1.5,"result":{}}
+=== mcp: answer 3
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"tools":[{"name":"spec","description":"The Lychee specification: the whole language and the core library. Read it once before writing Lychee.","inputSchema":{"type":"object","properties":{"topic":{"type":"string","description":"Instead, how to use a module, such as http, db, time or csv, or `threads`, `packages`; or `full`, the long reference"}}},"annotations":{"readOnlyHint":true}},{"name":"summary","description":"Public functions and types of a module or file: std/http, std/db, core, or a path.","inputSchema":{"type":"object","properties":{"module":{"type":"string","description":"Module name or path"}},"required":["module"]},"annotations":{"readOnlyHint":true}},{"name":"check","description":"Compile without running. Answers `ok` or one line per error, each with its fix.","inputSchema":{"type":"object","properties":{"file":{"type":"string","description":"Path of the .lych file"},"source":{"type":"string","description":"Program text, instead of a file"},"fix":{"type":"boolean","description":"Apply the mechanical fixes to the file, then check again"}}},"annotations":{"readOnlyHint":false}},{"name":"test","description":"Compile and run the test blocks.","inputSchema":{"type":"object","properties":{"file":{"type":"string","description":"Path of the .lych file"},"source":{"type":"string","description":"Program text, instead of a file"},"timeout":{"type":"number","description":"Seconds before it is stopped; 30 if left out, at most 600"}}},"annotations":{"readOnlyHint":false}},{"name":"run","description":"Compile and run the program. Answers with its output and exit code.","inputSchema":{"type":"object","properties":{"file":{"type":"string","description":"Path of the .lych file"},"source":{"type":"string","description":"Program text, instead of a file"},"args":{"type":"array","items":{"type":"string"},"description":"Arguments of the program"},"stdin":{"type":"string","description":"Text for standard input"},"timeout":{"type":"number","description":"Seconds before it is stopped; 30 if left out, at most 600"}}},"annotations":{"readOnlyHint":false}}]}}
+=== mcp: answer 4
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"error":{"code":-32601,"message":"unknown method 'nothing/here'"}}
+=== mcp: answer 5
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"not a request"}}
+=== mcp: answer 6
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":null,"error":{"code":-32600,"message":"not a request"}}
+=== mcp: answer 7
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":null,"error":{"code":-32700,"message":"not JSON"}}
+=== mcp: answer 8
+exit code 0
+stdout
+  [{"jsonrpc":"2.0","id":1,"result":{}},{"jsonrpc":"2.0","id":2,"error":{"code":-32601,"message":"unknown method 'y'"}}]
+=== mcp: answer 9
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unknown tool ''"}}
+=== mcp: answer 10
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang 0.13\n\nA small compiled language, statically typed. It reads like Go without its ceremony: what is not described here
+  (more)
+=== mcp: answer 11
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee reference (long form)\n\nThe complete description of the language. The short form that models read is [SPEC.md](../SPEC.md)
+  (more)
+=== mcp: answer 12
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"### http\n\n`import \"std/http\"`. A server with state in memory, one request at a time:\n\n```\nstruct Note { id int  text str }\nstruct Input { text str }\nstruct Problem { error str }\nstruct State { next int  notes []Note }\n\nfn reply(conn int, status int, json str) { http_send(conn, status, \"application/json\", json) }    // sends and closes\n\nfn handle(conn int, req Request, s State) {\n\tif req.path == \"/notes\" && req.method == \"POST\" {\n\t\tgot := json_decode[Input](req.body) catch e {\n\t\t\treply(conn, 400, json_encode(Problem{error: e}))\n\t\t\treturn\n\t\t}\n\t\tnote := Note{id: s.next, text: got.text}\n\t\tappend(s.notes, note)\n\t\ts.next += 1\n\t\treply(conn, 201, json_encode(note))\n\t} else if req.path == \"/notes\" && req.method == \"GET\" {\n\t\tword := query_get(req.query, \"word\") or \"\"        // ?word=x, decoded\n\t\treply(conn, 200, json_encode(filter(s.notes, n => contains(n.text, word))))\n\t} else {\n\t\treply(conn, 404, json_encode(Problem{error: \"not found\"}))\n\t}\n}\n\nfn main() ! {\n\tserver := http_listen(8080)?\n\ts := State{next: 1}\n\twhile true {\n\t\tconn := http_accept(server)?\n\t\treq := http_read(conn) catch e { continue }\n\t\thandle(conn, req, s)\n\t}\n}\n```\n\n`req.method`, `req.path` (without the query), `req.query` (`\"\"` if none), `req.body`, `req.headers` (a map with lower-case names). Also `http_redirect(conn, url)`, `html_escape(s)`, `url_decode(s)`, and `query_get` for a form body. `http_serve` below gives each worker its own copy of the state, so data in memory needs this loop.\n\nClient, http and https:\n\n```\nr := http_get(url)?                          // r.status r.body r.type r.headers (lower-case names)\nr = http_post(url, \"application/json\", body)?\nr = http_fetch(\"PUT\", url, headers, body)?   // headers map[str]str\n```\n\nAny status is a result, not an error. Redirects are followed and connections reused. `http_timeout(ms)` sets the limit for each wait (default 30 s).\n\nParallel server with keep-alive, one worker per processor:\n\n```\nfn handle(req Request) !Response {\n\treturn Response{status: 200, type: \"text/html\", body: \"<h1>hi</h1>\"}   // type defaults to text/plain; also headers map[str]str\n}\nhttp_serve(8080, handle)?                 // returns after Ctrl+C or SIGTERM\nhttp_serve(8080, handle2, state)?         // handle2(req Request, s T) !Response; each worker gets a copy of state\n```\n\nPort 0 takes a free port; `http_port()?` returns it once the server, running on another thread, accepts connections.\n\nAn error that leaves a handler answers 500 and goes to stderr; so does a runtime error, and the server goes on. After `http_serve`, close the channel of a thread that owns a database and `wait` for its `db_close(db)`.\n\n### db\n\n`import \"std/db\"`: a crash-safe database in one file. `db := db_open(\"app.db\")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `\"id\"`: `id := db_insert(db, \"notes\", db_fields([\"title\", t]))?`, `db_row(db, \"notes\", id) ?map[str]str`, `db_update(db, \"notes\", id, changes)?`, `db_remove(db, \"notes\", id)?`, `db_index(db, \"notes\", \"user\")?`, `db_select(db, Query{table: \"notes\", where: \"user\", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`, and one more condition as `also: Query{where: \"done\", eq: \"false\"}`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, \"notes\", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, \"notes\", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none.\n"}],"isError":false}}
+=== mcp: answer 13
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"no module 'x'; sections: threads, packages, json, time, csv, regex, http, db, web, ws, math, heap, deque, linalg, solve, also `all` 
+  (more)
+=== mcp: answer 14
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang 0.13\n\nA small compiled language, statically typed. It reads like Go without its ceremony: what is not described here
+  (more)
+=== mcp: answer 15
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"# Lychee Lang 0.13\n\nA small compiled language, statically typed. It reads like Go without its ceremony: what is not described here
+  (more)
+=== mcp: answer 16
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"struct JsonReader { text str, at int, depth int, ks int, ke int, key str, loose bool, blank bool }\nenum Json { JNull, JBool(bool), JNum(float), JStr(str), JList([]Json), JObj(map[str]Json) }\nfn json_parse(text str) !Json\nfn json_text(j Json) str\nfn json_quote(s str) str\nfn json_get(j Json, key str) ?Json\nfn json_encode[T](v T) str\nfn json_decode[T](text str) !T\nfn form_decode[T](text str) !T\n"}],"isError":false}}
+=== mcp: answer 17
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"const A = -5\nconst B = ?\nconst C = \"x\\n\\\"é\\u{1}\\\\\"\nconst D = true\nconst E = 97\nextern \"user32.dll\" fn MessageBeep(k int) i32\nfn g[A, B](x A, f fn(A) !B) !B\nfn k(c chan int) !\ntest \"a \"b\"\"\n"}],"isError":false}}
+=== mcp: answer 18
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"none.lych:1:1 E002 cannot read file: (error of the system)"}],"isError":true}}
+=== mcp: answer 19
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"give `module`, such as std/http"}}
+=== mcp: answer 20
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"unknown tool 'nothing'"}}
+=== mcp: answer 21
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"give either `file` or `source`"}}
+=== mcp: answer 22
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"give either `file` or `source`"}}
+=== mcp: answer 23
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"error":{"code":-32602,"message":"`fix` changes a file: give `file`, not `source`"}}
+=== mcp: answer 24
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"ok"}],"isError":false}}
+=== mcp: answer 25
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"syntax.lych:3:1 E001 expected ')', found '}'"}],"isError":true}}
+=== mcp: answer 26
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"fix.lych:2:1 E014 struct name 'low' must start with an uppercase letter | fix: capitalize the name\nfix.lych:3:1 E014 variant name 'dot' must start with an uppercase letter | fix: capitalize the name\nfixlib.lych:3:9 E010 unknown name 'valu' | fix: did you mean `value`?\nfixlib.lych:3:16 E011 unknown function 'nope' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)\nfix.lych:8:7 E020 the error of 'half' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`\nfix.lych:9:12 E010 unknown name 'cout' | fix: did you mean `count`?\nfix.lych:9:7 E020 the error of 'half' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`\nfix.lych:9:26 E010 unknown name 'cuont' | fix: did you mean `count`?\nfix.lych:9:35 E020 the error of 'half' is not handled | fix: add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `half(...)?`\nfix.lych:10:2 E017 'count' is already declared in this block | fix: use `count = value` to assign\nfix.lych:11:7 E012 len needs a str, list or map, got int\nfix.lych:11:17 E020 '?' applies only to a call of a fallible function | fix: remove the '?'\nfix.lych:13:2 E014 unknown type 'Kinf' | fix: define `struct Kinf { ... }`\nfix.lych:14:16 E010 unknown name 'cuont' | fix: did you mean `count`?\nfix.lych:14:42 E022 int has no fields | fix: only structs have fields\nfix.lych:14:30 E011 unknown function 'printn' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)"}],"isError":true}}
+=== mcp: answer 27
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"none.lych:1:1 E002 cannot read file: (error of the system)"}],"isError":true}}
+=== mcp: answer 28
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"10 fixes written to fix.lych; left:\nfixlib.lych:3:9 E010 unknown name 'valu' | fix: did you mean `value`?\nfixlib.lych:3:16 E011 unknown function 'nope' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)\nfix.lych:8:18 E021 '?' needs a fallible function around it | fix: mark this function's return type with '!' (for example `fn main() !`), or handle the error with `or default` / `catch e { }`\nfix.lych:9:18 E021 '?' needs a fallible function around it | fix: mark this function's return type with '!' (for example `fn main() !`), or handle the error with `or default` / `catch e { }`\nfix.lych:9:44 E021 '?' needs a fallible function around it | fix: mark this function's return type with '!' (for example `fn main() !`), or handle the error with `or default` / `catch e { }`\nfix.lych:11:7 E012 len needs a str, list or map, got int\nfix.lych:13:2 E014 unknown type 'Kinf' | fix: define `struct Kinf { ... }`\nfix.lych:14:42 E022 int has no fields | fix: only structs have fields\nfix.lych:14:30 E011 unknown function 'printn' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)"}],"isError":true}}
+=== mcp: answer 29
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"ok, after 2 fixes written to fix2.lych"}],"isError":false}}
+=== mcp: answer 30
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"fix3.lych:2:47 E001 this `${` has no `}` | fix: for the characters themselves write `\\${`"}],"isError":true}}
+=== mcp: answer 31
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"ok"}],"isError":false}}
+=== mcp: answer 32
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"bad8.lych:1:1 E002 cannot read file: stream did not contain valid UTF-8"}],"isError":true}}
+=== mcp: answer 33
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"fixlib.lych:3:9 E010 unknown name 'valu' | fix: did you mean `value`?\nfixlib.lych:3:16 E011 unknown function 'nope' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)\nfix.lych:8:18 E021 '?' needs a fallible function around it | fix: mark this function's return type with '!' (for example `fn main() !`), or handle the error with `or default` / `catch e { }`\nfix.lych:9:18 E021 '?' needs a fallible function around it | fix: mark this function's return type with '!' (for example `fn main() !`), or handle the error with `or default` / `catch e { }`\nfix.lych:9:44 E021 '?' needs a fallible function around it | fix: mark this function's return type with '!' (for example `fn main() !`), or handle the error with `or default` / `catch e { }`\nfix.lych:11:7 E012 len needs a str, list or map, got int\nfix.lych:13:2 E014 unknown type 'Kinf' | fix: define `struct Kinf { ... }`\nfix.lych:14:42 E022 int has no fields | fix: only structs have fields\nfix.lych:14:30 E011 unknown function 'printn' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)"}],"isError":true}}
+=== mcp: answer 34
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"tests: 1 passed, 0 failed"}],"isError":false}}
+=== mcp: answer 35
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"FAIL bad: assert failed at fails.lych:2: 1 == 2\ntests: 0 passed, 1 failed\nexit code 1"}],"isError":true}}
+=== mcp: answer 36
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"syntax.lych:3:1 E001 expected ')', found '}'"}],"isError":true}}
+=== mcp: answer 37
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"tests: 0 passed, 0 failed"}],"isError":false}}
+=== mcp: answer 38
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"[\"a\", \"b \"c\"\", \"ç\"] 8 2\nexit code 9"}],"isError":true}}
+=== mcp: answer 39
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"stderr:\ntrap: index out of bounds at trap.lych:3\n  at main (trap.lych:3)\nexit code 2"}],"isError":true}}
+=== mcp: answer 40
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"stderr:\nerror: no\nexit code 1"}],"isError":true}}
+=== mcp: answer 41
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"lib.lych:1:1 E040 missing `fn main()` | fix: add `fn main() { ... }`, or use `lychee test` to run only the tests"}],"isError":true}}
+=== mcp: answer 42
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"one\ntwo"}],"isError":false}}
+=== mcp: answer 43
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"exit code 3"}],"isError":true}}
+=== mcp: answer 44
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"no output, exit code 0"}],"isError":false}}
+=== mcp: answer 45
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"éééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé\n[... 10000 bytes left out ...]\néééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééééé"}],"isError":false}}
+=== mcp: answer 46
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"�A�"}],"isError":false}}
+=== mcp: answer 47
+exit code 0
+stdout
+  {"jsonrpc":"2.0","id":1,"result":{"content":[{"type":"text","text":"stopped after 0.5 seconds; `timeout` allows more"}],"isError":true}}
+=== mcp: answer 48
+exit code 0

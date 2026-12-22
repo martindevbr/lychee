@@ -66,6 +66,94 @@ test "the standard library inside the compiler is the one of std/" {
 	assert px_std_source("nothing") == ""
 }
 
+// Programs check only the library functions they reach, so an error in another one would go
+// unseen: this checks them all, for every target.
+test "every function of the library checks" {
+	imports := join(map(ld_std_modules(), m => "import \"${m}\"\n"), "")
+	for target in [0, LD_LINUX, LD_WASM] {
+		text := ckt_text(px_load_source("t.lych", imports, LD_CHECK + LD_ALL + target, ""))
+		if text != "ok" { println(text) }
+		assert text == "ok"
+	}
+	// The test itself sees an error that nobody reaches.
+	r := px_load_source("t.lych", imports, LD_CHECK + LD_ALL, "")
+	for f in r.prog.funcs {
+		if f.name == "url_encode" { f.ret = TyName("int") }
+	}
+	assert contains(ckt_text(r), "std/url:")
+}
+
+// Reading the library without its function bodies, and the bodies later, gives the tree of
+// reading it whole.
+test "bodies that are read later are the same" {
+	unread := 0
+	for n in list_dir("std")? {
+		if !ends_with(n, ".lych") { continue }
+		src := read_file("std/${n}")?
+		whole := px_parse(src, n)
+		outline := px_parse_outline(src, n)
+		assert len(whole.diags) == 0 && len(outline.diags) == 0
+		assert len(whole.unit.items) == len(outline.unit.items)
+		next := 0
+		for k, it in outline.unit.items {
+			match it.k {
+				ItFn(f) {
+					if next < len(outline.unread) && outline.unread[next].line == outline.ids.lines[it.id] {
+						f.body = px_parse_body(outline, outline.unread[next], outline.diags)
+						next += 1
+					}
+				}
+				else { }
+			}
+			assert outline.ids.lines[it.id] == whole.ids.lines[whole.unit.items[k].id]
+		}
+		assert next == len(outline.unread) && len(outline.diags) == 0
+		unread += next
+		// Printed text has no numbers of nodes, which differ; the places are compared through the
+		// checker's tree of every body.
+		assert ckt_bodies(outline) == ckt_bodies(whole)
+	}
+	assert unread > 1000
+}
+
+// The bodies of a file's functions with the place of every node.
+fn ckt_bodies(p PxParsed) []str {
+	out := make([]str, 0)
+	cv := PxConv{ids: p.ids, notes: p.notes}
+	for it in p.unit.items {
+		match it.k {
+			ItFn(f) {
+				if b := f.body { append(out, "${f.name} ${cv_block(cv, b)}") }
+			}
+			else { }
+		}
+	}
+	return out
+}
+
+// The prelude, a system layer and the modules share one namespace of globals, and a second
+// declaration silently becomes the same variable. In 0.11 and 0.12 the table of threads and
+// the table of child process groups were one, so a Linux program that had used spawn sent
+// SIGKILL to other processes when it ended.
+test "every global of the library has one owner" {
+	for target in [0, LD_LINUX, LD_WASM] {
+		layer := tg_of(target).layer
+		owner := make(map[str]str)
+		for n in list_dir("std")? {
+			file := n[..len(n) - 5]
+			if starts_with(file, "os_") && !contains(layer, file) { continue }
+			for line in split(read_file("std/${n}")?, "\n") {
+				if !starts_with(line, "global ") { continue }
+				g := split(line, " ")[1]
+				if has(owner, g) { println("global ${g} is declared in ${owner[g]} and in ${n}") }
+				assert !has(owner, g)
+				owner[g] = n
+			}
+		}
+		assert len(owner) > 10
+	}
+}
+
 test "standard modules checked as user files give the Rust diagnostics" {
 	// As a user file a standard module may not use `__` names or globals.
 	want := ckt_std_expected()
