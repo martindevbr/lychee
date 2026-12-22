@@ -1,0 +1,294 @@
+// Part of interp: what a running program is made of: its memory, threads and frames, and
+// how memory is reached.
+//
+// Memory is one list of bytes that starts at address VM_BASE; what lies below, 0 included,
+// cannot be touched. Objects have the layout of native programs. A function has the address
+// VM_CODE + 16 * its number, which only calls read.
+
+import "std/fs"
+import "std/host"
+import "lower_state.lych"
+import "interp_shadow.lych"
+import "interp_files.lych"
+import "interp_host.lych"
+import "interp_secret.lych"
+
+const VM_BASE = 65536
+const VM_CODE = 0x700000000000
+// The count of static objects, which never comes to zero.
+const VM_IMMORTAL = 0x40000000
+// Frames of one thread before a stack overflow is reported.
+const VM_MAX_FRAMES = 100000
+// Instructions a thread runs before the next one takes its turn.
+const VM_SLICE = 20000
+// The most memory a program can have; more in the checking mode, which uses freed blocks
+// again only later.
+const VM_MAX_MEM = 0x40000000
+const VM_MAX_MEM_CHECK = 0xC0000000
+
+// A frame is VF_SIZE words of VmThread.frames.
+const VF_SIZE = 8
+const VF_FUNC = 0
+// where to go on in Vm.code
+const VF_IP = 1
+// the first of its registers in VmThread.regs
+const VF_BASE = 2
+// registers of the caller that receive the result and the error, or -1
+const VF_DST = 3
+const VF_ERR = 4
+// packed place of the call it is making, for stack traces
+const VF_AT = 5
+// the record of `__guard`, when it started this frame, or 0
+const VF_GUARD = 6
+// registers it has
+const VF_REGS = 7
+
+struct VmThread {
+	// its frames, innermost last, and how many words of the list they take
+	frames []int
+	used int
+	regs []int
+	// where the thread's globals are
+	gb int
+	// the futex word it sleeps on, or -1, and when it wakes up by itself, or 0
+	wait int
+	until int
+	// word that is cleared and woken when the thread ends
+	ctid int
+	done bool
+	overflow bool
+	// checking mode: the last thing it did was a system call that has to wait, and since when
+	blocked bool
+	since int
+	// which registers hold secrets, once the program has marked some
+	secret []byte
+}
+
+struct Vm {
+	cx LwCx
+	funcs []?IrFunc
+	// VN_ number of the functions that the interpreter answers itself
+	natives []int
+	// the decoded functions one after the other (interp_code), where each starts, or -1
+	code []int
+	starts []int
+	statics []int
+	mem []byte
+	// how much of it is given out
+	used int
+	threads []VmThread
+	cur int
+	next_tid int
+	// the exit code, once the program has ended
+	ended bool
+	exit int
+	trap int
+	fault int
+	free int
+	ovf_msg int
+	stop_word int
+	nglobals int
+	// globals of the prelude that the checking mode keeps up to date
+	live_count int
+	free_lists int
+	started int
+	// regions given back, by address and size
+	free_at []int
+	free_size []int
+	files VmFiles
+	check bool
+	shadow VmShadow
+	host VmHost
+	secrets VmSecrets
+}
+
+// ---- memory ----
+
+// The place in vm.mem of n bytes at an address, or -1.
+fn vm_place(vm Vm, a int, n int) int {
+	i := wrapping_sub(a, VM_BASE)
+	if i < 0 || n < 0 || i > len(vm.mem) - n { return -1 }
+	return i
+}
+
+// The same when the program may use them this way (VU_). In the checking mode a refusal is
+// kept for the report.
+fn vm_may(vm Vm, a int, n int, how int) int {
+	i := vm_place(vm, a, n)
+	if !vm.check { return i }
+	if n == 0 { return 0 }
+	if i >= 0 && vs_allows(vm.shadow, i, n, how) { return i }
+	vm.shadow.bad = true
+	vm.shadow.bad_at = a
+	vm.shadow.bad_size = n
+	vm.shadow.bad_use = how
+	return -1
+}
+
+// The word at an address; 0 with vm_may's refusal when it cannot be read.
+fn vm_word(vm Vm, a int) int {
+	i := vm_may(vm, a, 8, VU_READ)
+	if i < 0 { return 0 }
+	return mem_get64(vm.mem, i)
+}
+
+fn vm_put(vm Vm, a int, v int) bool {
+	i := vm_may(vm, a, 8, VU_WRITE)
+	if i < 0 { return false }
+	mem_put64(vm.mem, i, v)
+	return true
+}
+
+// The 32 bits at an address, or -1.
+fn vm_half(vm Vm, a int) int {
+	i := vm_may(vm, a, 4, VU_READ)
+	if i < 0 { return -1 }
+	return mem_get32(vm.mem, i)
+}
+
+fn vm_put_half(vm Vm, a int, v int) bool {
+	i := vm_may(vm, a, 4, VU_WRITE)
+	if i < 0 { return false }
+	mem_put32(vm.mem, i, v)
+	return true
+}
+
+// Where the text that ends with a zero at an address ends, as a place, or -1.
+fn vm_text_end(vm Vm, a int) int {
+	i := vm_may(vm, a, 1, VU_READ_MANY)
+	if i < 0 { return -1 }
+	k := i
+	while k < len(vm.mem) && vm.mem[k] != 0 { k += 1 }
+	if k == len(vm.mem) || vm_may(vm, a, k + 1 - i, VU_READ_MANY) < 0 { return -1 }
+	return k
+}
+
+fn vm_text(vm Vm, a int) ?str {
+	k := vm_text_end(vm, a)
+	if k < 0 { return none }
+	return str(vm.mem[a - VM_BASE..k])
+}
+
+fn vm_mark(vm Vm, a int, n int, state int) {
+	if vm.check { vs_mark(vm.shadow, a - VM_BASE, n, state) }
+}
+
+// Zeroed memory after all there is, a multiple of 4096 bytes; its address, or 0.
+fn vm_grow(vm Vm, n int) int {
+	most := VM_MAX_MEM
+	if vm.check { most = VM_MAX_MEM_CHECK }
+	at := (vm.used + 4095) & -4096
+	if n < 0 || n > most || at + n > most { return 0 }
+	end := (at + n + 4095) & -4096
+	if end > len(vm.mem) {
+		size := len(vm.mem) * 2
+		while size < end { size = size * 2 }
+		size = min(size, most)
+		mem := make([]byte, size)
+		mem_copy(mem, 0, vm.mem, 0, vm.used)
+		vm.mem = mem
+		if vm.check { vs_grow(vm.shadow, size, vm.used) }
+	}
+	vm.used = end
+	return VM_BASE + at
+}
+
+// Zeroed pages: a region given back earlier, or new memory.
+fn vm_map(vm Vm, n int) int {
+	n = (n + 4095) & -4096
+	for k, size in vm.free_size {
+		if size != n { continue }
+		p := vm.free_at[k]
+		remove(vm.free_at, k)
+		remove(vm.free_size, k)
+		mem_fill(vm.mem, p - VM_BASE, n, 0)
+		vm_mark(vm, p, n, VS_RW)
+		return p
+	}
+	p := vm_grow(vm, n)
+	if p != 0 { vm_mark(vm, p, n, VS_RW) }
+	return p
+}
+
+fn vm_unmap(vm Vm, p int, n int) {
+	n = (n + 4095) & -4096
+	if p < VM_BASE || p % 4096 != 0 || n <= 4096 || vm_place(vm, p, n) < 0 { return }
+	append(vm.free_at, p)
+	append(vm.free_size, n)
+	vm_mark(vm, p, n, VS_FREED)
+}
+
+// A text object that is never freed, laid out as a literal.
+fn vm_text_object(vm Vm, s str) int {
+	p := vm_grow(vm, 41 + len(s))
+	if p == 0 { return 0 }
+	o := p + 16
+	i := o - VM_BASE
+	mem_put64(vm.mem, i - 8, VM_IMMORTAL)
+	mem_put64(vm.mem, i, len(s))
+	mem_put64(vm.mem, i + 8, len(s))
+	mem_put64(vm.mem, i + 16, o + 24)
+	mem_copy(vm.mem, i + 24, bytes(s), 0, len(s))
+	if vm.check { vs_head(vm.shadow, i) }
+	vm_mark(vm, o, 25 + len(s), VS_RO)
+	return o
+}
+
+// ---- threads ----
+
+fn vm_thread(gb int, ctid int) VmThread {
+	return VmThread{frames: make([]int, 0), regs: make([]int, 256), gb: gb, wait: -1, ctid: ctid, secret: make([]byte, 0)}
+}
+
+fn vm_me(vm Vm) VmThread {
+	return vm.threads[vm.cur]
+}
+
+// The word `field` (VF_) of the innermost frame of a thread, or 0 without one.
+fn vm_top(th VmThread, field int) int {
+	if th.used == 0 { return 0 }
+	return th.frames[th.used - VF_SIZE + field]
+}
+
+fn vm_set_top(th VmThread, field int, v int) {
+	th.frames[th.used - VF_SIZE + field] = v
+}
+
+// Sets register d of the innermost frame, unless d is -1 or the thread has none.
+fn vm_give(th VmThread, d int, v int) {
+	if d >= 0 && th.used > 0 { th.regs[vm_top(th, VF_BASE) + d] = v }
+}
+
+// A new frame, whose words are all to be set but VF_AT and VF_GUARD; where it starts.
+fn vm_push(th VmThread) int {
+	at := th.used
+	while len(th.frames) < at + VF_SIZE { append(th.frames, 0) }
+	th.used = at + VF_SIZE
+	th.frames[at + VF_AT] = 0
+	th.frames[at + VF_GUARD] = 0
+	return at
+}
+
+// The function at an address, or -1.
+fn vm_func_at(vm Vm, a int) int {
+	d := wrapping_sub(a, VM_CODE)
+	if d < 0 || d % 16 != 0 || d / 16 >= len(vm.funcs) { return -1 }
+	return d / 16
+}
+
+// Microseconds on a clock that never goes back, and since 1970.
+fn vm_clock(vm Vm, id int) int {
+	ts := make([]byte, 16)
+	if host_call(228, [id, 0, 0, 0, 0, 0], ts, 2) == 0 { return mem_get64(ts, 0) * 1000000 + mem_get64(ts, 8) / 1000 }
+	if id == 0 { return unix_time() * 1000000 + time_ms() % 1000 * 1000 }
+	return time_ms() * 1000
+}
+
+fn vm_sleep(us int) {
+	if us <= 0 { return }
+	flush()
+	ts := make([]byte, 16)
+	mem_put64(ts, 0, us / 1000000)
+	mem_put64(ts, 8, us % 1000000 * 1000)
+	if host_call(35, [0, 0, 0, 0, 0, 0], ts, 1) == -38 { sleep((us + 999) / 1000) }
+}

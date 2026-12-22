@@ -31,6 +31,17 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker: a port of src/elf.rs |
 | fixes | 260 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | fmt | 30 | Formats a Lychee file: lychee run compiler/fmt.lych file.lych Prints the canonical source, which also rewrites the accepted foreign forms (`let`, `->`, ... |
+| interp | 200 | Runs a program without machine code, by interpreting its optimized form |
+| interp_call | 330 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
+| interp_check | 240 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
+| interp_code | 290 | Part of interp: the optimized form of a function as words that are quick to run |
+| interp_files | 400 | Part of interp: the system that a program sees when it does not meet the real one: that of the playground, and of LYCHEE_INTERP=1 |
+| interp_host | 340 | Part of interp: system calls of the checking mode, which on Linux go to the real system, so that programs with files, sockets and other programs can be ... |
+| interp_run | 460 | Part of interp: runs the instructions of the current thread |
+| interp_secret | 160 | Part of interp: follows secrets through a program, in the checking mode |
+| interp_shadow | 230 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for, a port of src/shadow.rs |
+| interp_state | 290 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
+| interp_tests | 70 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir | 360 | The intermediate form between the typed tree and machine code, a port of src/ir.rs |
 | ir_tests | 300 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
@@ -53,7 +64,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lsp_show | 380 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | lsp_tests | 100 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
-| lyc | 530 | The Lychee compiler written in Lychee |
+| lyc | 560 | The Lychee compiler written in Lychee |
 | lyc_chip | 50 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | lyc_wasm | 40 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 360 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
@@ -146,6 +157,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | fs | 120 | File access |
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
+| host | 90 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
 | http | 400 | Minimal blocking HTTP/1.1 server |
 | http_client | 590 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 500 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
@@ -163,7 +175,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | math | 510 | Floating point math in pure Lychee |
 | math_int | 150 | Part of std/math: functions over ints |
 | math_trig | 440 | Part of std/math: trigonometric and hyperbolic functions |
-| os_chip | 260 | System layer for a chip without an operating system: the ESP32-C3 (RISC-V, RV32IMC) |
+| os_chip | 270 | System layer for a chip without an operating system: the ESP32-C3 (RISC-V, RV32IMC) |
 | os_chip_float | 310 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
 | os_chip_heap | 190 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
 | os_chip_lacks | 60 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
@@ -174,9 +186,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_linux_files | 280 | Operating system layer for Linux: files |
 | os_linux_net | 510 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_run | 310 | Operating system layer for Linux: running other programs |
-| os_wasm | 400 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
+| os_wasm | 410 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 400 | Operating system layer for WebAssembly: files, for std/fs and std/db |
-| os_windows | 370 | Operating system layer for Windows |
+| os_windows | 380 | Operating system layer for Windows |
 | os_windows_files | 270 | Operating system layer for Windows: files |
 | os_windows_net | 350 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_run | 430 | Operating system layer for Windows: running other programs |

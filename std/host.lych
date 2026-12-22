@@ -1,0 +1,86 @@
+// What the interpreter of the compiler needs from the machine: words in a list of bytes, and
+// on Linux the calls of the system with buffers in such a list. No program needs it.
+//
+// The functions on bytes check their place, so what uses them is as safe as an index. A
+// system call is not: whoever makes one says which arguments are places in the buffer, and
+// has to see to it that the system stays inside.
+
+fn _mem_bad(at int) {
+	println("std/host: place ${at} is outside the bytes")
+	exit(2)
+}
+
+// The 8 bytes from place `at` on as an int, lowest first.
+fn mem_get64(b []byte, at int) int {
+	p := __addr(b)
+	if at < 0 || at + 8 > __ld(p) { _mem_bad(at) }
+	return __ld(__ld(p + 16) + at)
+}
+
+fn mem_put64(b []byte, at int, v int) {
+	p := __addr(b)
+	if at < 0 || at + 8 > __ld(p) { _mem_bad(at) }
+	__st(__ld(p + 16) + at, v)
+}
+
+// The 4 bytes from place `at` on, from 0 to 4294967295.
+fn mem_get32(b []byte, at int) int {
+	return int(b[at]) | int(b[at + 1]) << 8 | int(b[at + 2]) << 16 | int(b[at + 3]) << 24
+}
+
+fn mem_put32(b []byte, at int, v int) {
+	b[at] = byte(v)
+	b[at + 1] = byte(v >> 8)
+	b[at + 2] = byte(v >> 16)
+	b[at + 3] = byte(v >> 24)
+}
+
+fn mem_fill(b []byte, at int, n int, v int) {
+	if n <= 0 { return }
+	if at < 0 || at > len(b) - n { _mem_bad(at) }
+	__fill(__ld(__addr(b) + 16) + at, n, v)
+}
+
+// Copies n bytes between two lists, or to a place before the bytes in the same one.
+fn mem_copy(to []byte, at int, from []byte, start int, n int) {
+	if n <= 0 { return }
+	if at < 0 || at > len(to) - n { _mem_bad(at) }
+	if start < 0 || start > len(from) - n { _mem_bad(start) }
+	__copy(__ld(__addr(to) + 16) + at, __ld(__addr(from) + 16) + start, n)
+}
+
+// What standard input has now, at most n bytes; none at its end.
+fn host_input(n int) []byte {
+	flush()
+	b := make([]byte, n)
+	k := __os_stdin(__ld(__addr(b) + 16), n)
+	return b[..max(k, 0)]
+}
+
+// System call n of Linux with the six arguments in a. Bit k of `places` says that a[k] is a
+// place in the bytes of mem, which becomes its address. -38, "not supported", elsewhere.
+fn host_call(n int, a []int, mem []byte, places int) int {
+	flush()
+	base := __ld(__addr(mem) + 16)
+	v := [0, 0, 0, 0, 0, 0]
+	for k in 0..6 {
+		v[k] = a[k]
+		if (places >> k) & 1 == 1 {
+			if a[k] < 0 || a[k] > len(mem) { _mem_bad(a[k]) }
+			v[k] += base
+		}
+	}
+	return __os_syscall(n, v[0], v[1], v[2], v[3], v[4], v[5])
+}
+
+// Runs the program at the text `path` in place of this one, with the texts at the places in
+// args and vars. Returns only when that fails.
+fn host_exec(mem []byte, path int, args []int, vars []int) int {
+	flush()
+	base := __ld(__addr(mem) + 16)
+	lists := [make([]int, 0), make([]int, 0)]
+	for p in args { append(lists[0], base + p) }
+	for p in vars { append(lists[1], base + p) }
+	for l in lists { append(l, 0) }
+	return __os_syscall(59, base + path, __ld(__addr(lists[0]) + 16), __ld(__addr(lists[1]) + 16), 0, 0, 0)
+}
