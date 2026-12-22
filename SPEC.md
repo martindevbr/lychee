@@ -120,7 +120,8 @@ split(s, sep) []str    keeps empty pieces     join(xs, sep) str    any elements 
 lower(s)   upper(s)    accents too     replace(s, old, new)     repeat(s, n)   pad_left(s, width)   pad_right(s, width)
 contains(s, sub)   starts_with(s, p)   ends_with(s, p)   find(s, sub) int    -1 if absent     find_from(s, sub, start)
 chr(b) str   bytes(s) []byte     time_ms()   unix_time()   sleep(ms)
-run(cmd) !RunResult    through the shell; r.code r.out r.err     run_input(cmd, stdin) !RunResult
+run(["git", "log", name]) !RunResult    a program and its arguments, no shell: safe for user input; r.code r.out r.err
+run("a | b")    a line for the shell; so do run_input(cmd, stdin) !RunResult and
 start(cmd) !int   wait_proc(p) int   kill(p)   exe_path() str    started processes end with the program
 stopping() bool    true after Ctrl+C or SIGTERM; the first call takes them over, so the program ends itself
 ```
@@ -238,7 +239,7 @@ fn handle(req Request, w Web) Response {
 http_serve(8080, handle, web_setup()?)?   // web_serve(port, handle, app): one thread, app may hold a Db
 ```
 
-HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`. Template `{{x}}` escapes for its place in the HTML.
+HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`; before the check `if web_limit(c, "login", 10, 600) { return web_text(c, 429, "wait") }` (per client address, in 600 seconds). Template `{{x}}` escapes for its place in the HTML.
 
 An upload is `f := c.files["photo"]` (`f.name f.type f.size`); `web_save(f, "photos/${id}")?` keeps it. Bodies above 1 MB need `http_max_body("/upload", 500 * 1048576)` before the server starts.
 

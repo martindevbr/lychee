@@ -2874,6 +2874,8 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 		defs := te_str(ck_defs(c), pos)
 		return te_call("__list_has", [args[0], v, d, defs], TY_BOOL, pos)
 	}
+	// A program and its arguments, for no shell: one text for the system layer.
+	if (name == "run" || name == "run_input" || name == "start") && tt_is_list(tt, first) && tt.a[first] == TY_STR { args[0] = te_call("__arg_list", [args[0]], TY_STR, pos) }
 	// A database row from a struct of plain fields, or from a map[str]str as it is.
 	if name == "__db_row" && n == 1 && ck_trusted(c) {
 		t := args[0].ty

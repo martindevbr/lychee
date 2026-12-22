@@ -422,7 +422,7 @@ test "security headers" {
 	assert h["Permissions-Policy"] == "camera=()"
 }
 
-test "sessions are signed" {
+test "sessions are encrypted" {
 	w := test_web()
 	c := web(req("GET", "/"), w)
 	c.session["user"] = "ann"
@@ -431,13 +431,29 @@ test "sessions are signed" {
 	r := req("GET", "/")
 	r.headers["cookie"] = cookie
 	assert web(r, w).session["user"] == "ann"
-	// One changed byte, another key, or the signature of another cookie: a new session.
+	// Nothing in it can be read, and the same session gives another cookie each time.
 	value := cookie[8..]
-	dot := find(value, ".")
-	for v in [value[..dot - 1] + "A" + value[dot - 1..], value[..dot] + ".AAAA", value[..dot], "x." + value[dot + 1..], ""] {
+	data := base64url_decode(value)?
+	assert !contains(str(data), "ann") && !contains(str(data), "user") && !contains(str(data), "_exp")
+	d := web(req("GET", "/"), w)
+	d.session["user"] = "ann"
+	assert web_text(d, 200, "ok").headers["Set-Cookie"][..60] != set[..60]
+	// Any changed byte, or a piece of it: a new session.
+	for i in 0..len(data) {
+		data[i] = byte(data[i] ^ 1)
+		r.headers["cookie"] = "session=${base64url_encode(data)}"
+		assert len(web(r, w).session) == 0
+		data[i] = byte(data[i] ^ 1)
+	}
+	for v in [value[..len(value) - 4], value[4..], value + "AAAA", "AAAA", "x.y", ""] {
 		r.headers["cookie"] = "session=${v}"
 		assert len(web(r, w).session) == 0
 	}
+	// A cookie of the site over http is not one of the site over https.
+	w1 := test_web()
+	w1.https = true
+	r.headers["cookie"] = "__Host-session=${value}"
+	assert len(web(r, w1).session) == 0
 	w2 := test_web()
 	w2.key = bytes("another key that is long enough!")
 	r.headers["cookie"] = cookie
@@ -445,6 +461,63 @@ test "sessions are signed" {
 	// An unchanged session is not sent again.
 	c = web(r, w)
 	assert !has(web_text(c, 200, "ok").headers, "Set-Cookie")
+}
+
+test "the client address behind proxies" {
+	w := test_web()
+	r := req("GET", "/")
+	cases := [
+		// connection, X-Forwarded-For, client
+		["203.0.113.7", "", "203.0.113.7"],
+		["203.0.113.7", "1.2.3.4", "203.0.113.7"],
+		["127.0.0.1", "", "127.0.0.1"],
+		["127.0.0.1", "198.51.100.2", "198.51.100.2"],
+		// What the client wrote there itself comes first.
+		["10.0.0.3", "1.1.1.1, 198.51.100.2", "198.51.100.2"],
+		["10.0.0.3", "1.1.1.1, 198.51.100.2, 172.17.0.5", "198.51.100.2"],
+		["172.32.0.1", "1.1.1.1", "172.32.0.1"],
+		["192.168.1.9", "2001:DB8:1:2:3:4:5:6", "2001:db8:1:2:"],
+		["192.168.1.9", "2001:db8::7:8:9", "2001:db8:"],
+		["192.168.1.9", "  ", "192.168.1.9"],
+	]
+	for x in cases {
+		r.ip = x[0]
+		delete(r.headers, "x-forwarded-for")
+		if x[1] != "" { r.headers["x-forwarded-for"] = x[1] }
+		assert web(r, w).ip == x[2]
+	}
+}
+
+test "limits by client address" {
+	w := test_web()
+	r := req("GET", "/")
+	r.ip = "203.0.113.20"
+	c := web(r, w)
+	for i in 0..5 { assert !web_limit(c, "login", 5, 60) }
+	assert web_limit(c, "login", 5, 60) && web_limit(c, "login", 5, 60)
+	// Another thing, or another client, has a count of its own.
+	assert !web_limit(c, "signup", 5, 60)
+	r.ip = "203.0.113.21"
+	assert !web_limit(web(r, w), "login", 5, 60)
+	// The time over, it starts again.
+	assert !web_limit(c, "short", 1, 1) && web_limit(c, "short", 1, 1)
+	sleep(1100)
+	assert !web_limit(c, "short", 1, 1)
+	// Many other clients do not wipe out a high count.
+	for i in 0..30000 {
+		c.ip = "10.${i / 65536}.${i / 256 % 256}.${i % 256}"
+		web_limit(c, "login", 5, 60)
+	}
+	c.ip = "203.0.113.20"
+	assert web_limit(c, "login", 5, 60)
+	// Every request of one client, with Web.rate.
+	w.rate = 3
+	r.ip = "203.0.113.22"
+	for i in 0..3 { assert web(r, w).stop == none }
+	stopped := web(r, w).stop or Response{}
+	assert stopped.status == 429
+	r.ip = "203.0.113.23"
+	assert web(r, w).stop == none
 }
 
 // ---- with a server ----
@@ -525,15 +598,18 @@ test "sessions: login, data, logout and tampering" {
 	cookie = cookie_of(c1, "session")
 	c2 := form_post(s.base, "/count", cookie, "csrf=${csrf}")?
 	assert c2.body == "2"
-	// A tampered cookie: the value of user changed by hand.
-	value := cookie[8..]
-	dot := find(value, ".")
-	forged := "session=" + base64url_encode(bytes("_exp=9999999999&_sid=AAAAAAAAAAAAAAAAAAAAAAAA&user=admin")) + value[dot..]
+	// A cookie written by hand.
+	forged := "session=" + base64url_encode(bytes("_exp=9999999999&_sid=AAAAAAAAAAAAAAAAAAAAAAAA&user=admin"))
 	assert starts_with(http_fetch("GET", "${s.base}/me", hdrs(["Cookie", forged]), "")?.body, "user= ")
-	// Signed with the right key but past its end.
-	old := base64url_encode(bytes("_exp=1000&_sid=AAAAAAAAAAAAAAAAAAAAAAAA&user=ann"))
-	expired := "session=${old}." + base64url_encode(hmac_sha256(test_web().key, bytes("session|" + old)))
-	assert starts_with(http_fetch("GET", "${s.base}/me", hdrs(["Cookie", expired]), "")?.body, "user= ")
+	// Made with the right key: good until its end, and not after.
+	for exp in [1000, 9999999999] {
+		salt := repeat("s", 16)
+		sealed := chacha20_poly1305_seal(hmac_sha256(test_web().key, bytes("session cookie|" + salt)), make([]byte, 12), bytes("session"), bytes("_exp=${exp}&_sid=AAAAAAAAAAAAAAAAAAAAAAAA&user=ann"))
+		made := "session=${base64url_encode(bytes(salt + str(sealed)))}"
+		who := "user= "
+		if exp > 1000 { who = "user=ann " }
+		assert starts_with(http_fetch("GET", "${s.base}/me", hdrs(["Cookie", made]), "")?.body, who)
+	}
 	// Logout.
 	out := form_post(s.base, "/logout", cookie, "csrf=${csrf}")?
 	assert out.body == "bye"
@@ -548,7 +624,8 @@ test "sessions in a database, with web_serve" {
 	r := form_post(s.base, "/login", v.cookie, "user=bob&csrf=${v.csrf}")?
 	cookie := cookie_of(r, "session")
 	// The cookie holds only the id and the end time.
-	data := str(base64url_decode(cookie[8..find(cookie, ".")]) or [])
+	assert len(base64url_decode(cookie[8..])?) == 16 + len("_exp=1234567890&_sid=") + 24 + 16
+	data := str(base64url_decode(cookie[8..]) or [])
 	assert !contains(data, "bob")
 	me := http_fetch("GET", "${s.base}/me", hdrs(["Cookie", cookie]), "")?
 	assert starts_with(me.body, "user=bob ")

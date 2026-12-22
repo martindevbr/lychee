@@ -2,7 +2,7 @@
 
     python3 tests/tools/fuzz_parsers.py [--seed N] [--cases N] [--jobs N] [--only a,b] [path to lychee]
 
-Runs tests/tools/fuzz_parsers.lych under LYCHEE_INTERP=check, on Linux only: that is where the
+Runs tests/fuzz/parsers.lych under LYCHEE_INTERP=check, on Linux only: that is where the
 checking mode has sockets and files. --cases is multiplied by a weight per target, since a case
 of a small parser takes far less time than one of the database. A target fails when a case stops
 with a runtime error, touches memory that is not its own, takes too long, or gives a
@@ -17,7 +17,7 @@ import sys
 import tempfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
-PROGRAM = os.path.join(ROOT, "tests", "tools", "fuzz_parsers.lych")
+PROGRAM = os.path.join(ROOT, "tests", "fuzz", "parsers.lych")
 CERTS = os.path.join(ROOT, "tests", "x509.lych")
 
 TARGETS = {

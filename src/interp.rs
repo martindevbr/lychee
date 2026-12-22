@@ -1808,6 +1808,12 @@ fn real_syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
             ptr!(1, a[2], Use::WriteMany);
         }
         5 => ptr!(1, 144, Use::WriteMany),
+        // stat, access
+        4 => {
+            text!(0);
+            ptr!(1, 144, Use::WriteMany);
+        }
+        21 => text!(0),
         16 => ptr!(2, 60, Use::WriteMany),
         // connect, bind
         42 | 49 => ptr!(1, a[2], Use::ReadMany),
@@ -1818,6 +1824,12 @@ fn real_syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
                 vm.limits.insert((a[0], a[2] == 21), if ms == 0 { -1 } else { ms });
             }
             ptr!(3, a[4], Use::ReadMany);
+        }
+        // getpeername
+        52 => {
+            let len = vm.ld32(a[2]).unwrap_or(0) as i64;
+            ptr!(1, len, Use::WriteMany);
+            ptr!(2, 4, Use::WriteMany);
         }
         55 => {
             let len = vm.ld32(a[4]).unwrap_or(0) as i64;
@@ -1894,7 +1906,7 @@ fn real_syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
             return Ok(sys(n, a));
         }
         293 => ptr!(0, 8, Use::WriteMany),
-        // socketpair, for tests/tools/fuzz_parsers.lych
+        // socketpair, for tests/fuzz/parsers.lych
         53 => ptr!(3, 8, Use::WriteMany),
         79 => ptr!(0, a[1], Use::WriteMany),
         // sched_getaffinity: two processors, so that servers start two workers

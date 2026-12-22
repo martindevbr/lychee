@@ -8,6 +8,8 @@ struct Request {
 	body str
 	// Header names in lower case.
 	headers map[str]str
+	// Address of the client, or of the proxy in front of this server (see Ctx.ip of std/web).
+	ip str
 	// Under the paths of http_max_body: the parts of a multipart form, or one part with the
 	// body when it is neither a form, JSON nor text. body is then empty.
 	parts []Upload
@@ -116,7 +118,7 @@ fn http_read(conn int) !Request {
 	}
 	body := ""
 	if need > 0 { body = str(buf)[start..start + need] }
-	return Request{method: parts[0], path: path, query: query, body: body, headers: headers}
+	return Request{method: parts[0], path: path, query: query, body: body, headers: headers, ip: __os_peer(conn)}
 }
 
 fn __send_all(conn int, data str) {
@@ -301,6 +303,8 @@ struct HttpServerConn {
 	ctl int
 	// The WebSocket that takes the connection over (Response.upgrade).
 	up int
+	// Address of the client.
+	ip str
 }
 
 // Serves forever on port, calling handler for each request. Fails only when the port
@@ -707,7 +711,7 @@ fn __http_linger_nb(cn HttpServerConn, now int) {
 // The record of a new connection. When too many are open it holds a 503 answer to send, and
 // keep is false.
 fn __http_conn_new(fd int, w HttpWorker) HttpServerConn {
-	cn := HttpServerConn{fd: fd, buf: __raw(__HTTP_BUF), cap: __HTTP_BUF, out: make([]byte, 0), keep: true, last: time_ms(), file: -1, ctl: w.ctl, temps: make([]str, 0)}
+	cn := HttpServerConn{fd: fd, buf: __raw(__HTTP_BUF), cap: __HTTP_BUF, out: make([]byte, 0), keep: true, last: time_ms(), file: -1, ctl: w.ctl, temps: make([]str, 0), ip: __os_peer(fd)}
 	open := __xadd(w.ctl + 8, 1)
 	if open >= __ld(w.ctl + 16) {
 		__http_refuse(cn, 503)
@@ -1104,7 +1108,7 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 			if need > limit { return __http_refuse(cn, 413) }
 			if head + need > cn.end && has(headers, "expect") && lower(headers["expect"]) == "100-continue" { push(cn.out, "HTTP/1.1 100 Continue\r\n\r\n") }
 			if files {
-				cn.load = __http_load_new(Request{method: method, path: path, query: query, headers: headers, parts: make([]Upload, 0)}, need, keep)
+				cn.load = __http_load_new(Request{method: method, path: path, query: query, headers: headers, ip: cn.ip, parts: make([]Upload, 0)}, need, keep)
 				cn.start = head
 				if cn.cap < __HTTP_PIECE { __http_grow(cn, __HTTP_PIECE) }
 				continue
@@ -1120,7 +1124,7 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 		cn.want = 0
 		cn.start = head + need
 		cn.scan = cn.start
-		done := __http_respond(cn, w, state, Request{method: method, path: path, query: query, body: body, headers: headers}, keep)
+		done := __http_respond(cn, w, state, Request{method: method, path: path, query: query, body: body, headers: headers, ip: cn.ip}, keep)
 		if done != 0 { return done == 1 }
 	}
 }
@@ -1711,6 +1715,48 @@ fn __http_type(path str) str {
 	if e == "mp4" { return "video/mp4" }
 	if e == "webm" { return "video/webm" }
 	return "application/octet-stream"
+}
+
+// ---- counts for web_limit of std/web ----
+
+// One more for a tag, whose count starts again after span milliseconds. Returns the count.
+// The table is in shared memory, at +2200 of the process block: a lock, then 8192 rows of 8 places of
+// 3 words: tag, when its time is over, count. A new tag takes a free place of its row, or the
+// one with the lowest count: an attacker with many addresses pushes out small counts first.
+fn __http_count(tag int, now int, span int) int {
+	slot := __proc_block() + 2200
+	if __ld(slot) == 0 {
+		t := __salloc(16 + 8192 * 192)
+		if __cas(slot, 0, t) != 0 { __sfree(t) }
+	}
+	t := __ld(slot)
+	row := t + 16 + (tag & 8191) * 192
+	__os_lock(t)
+	at := row
+	least := 9223372036854775807
+	for i in 0..8 {
+		p := row + i * 24
+		over := __ld(p + 8) <= now
+		if __ld(p) == tag && !over {
+			at = p
+			break
+		}
+		n := __ld(p + 16)
+		if over { n = -1 }
+		if n < least {
+			least = n
+			at = p
+		}
+	}
+	if __ld(at) != tag || __ld(at + 8) <= now {
+		__st(at, tag)
+		__st(at + 8, now + span)
+		__st(at + 16, 0)
+	}
+	n := __ld(at + 16) + 1
+	__st(at + 16, n)
+	__os_unlock(t)
+	return n
 }
 
 // ---- request limits and header safety ----

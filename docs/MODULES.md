@@ -509,6 +509,7 @@ fn handle(req Request, w Web) Response {
 	if route(c, "GET", "/") { return web_page(c, PAGE, db_fields(["user", c.session["user"] or ""])) }
 	if route(c, "GET", "/notes/:id") { return web_text(c, 200, "note ${c.params["id"]}") }
 	if route(c, "POST", "/login") {
+		if web_limit(c, "login", 10, 600) { return web_text(c, 429, "too many attempts; wait ten minutes") }
 		if password_check(c.form["password"] or "", stored_hash) { web_login(c, c.form["name"] or "") }
 		return web_redirect(c, "/")
 	}
@@ -530,7 +531,7 @@ web_setup() !Web           the key from WEB_KEY (32 characters or more), else fr
 web_csp() str              the default Content-Security-Policy
 
 struct Web {
-	key []byte             signs session cookies and CSRF tokens; web() stops the program without one
+	key []byte             encrypts session cookies and signs CSRF tokens; web() stops the program without one
 	https bool             Secure cookies, the __Host-session name, HSTS; set it behind a TLS proxy too
 	files str              directory of static files served at their path, "" for none
 	cache int              max-age of static files in seconds; 0 sends no-cache (checked each time by ETag)
@@ -539,6 +540,7 @@ struct Web {
 	csp str                Content-Security-Policy of HTML answers; "" is web_csp()
 	headers map[str]str    added to every answer, replacing the defaults; a value "" removes one
 	no_csrf []str          path prefixes whose unsafe requests skip the CSRF check, such as "/api/"
+	rate int               most requests a minute from one client address, more get 429; 0 is no limit
 	store ?Db              keep sessions in this database instead of in the cookie (web_serve only)
 }
 ```
@@ -552,6 +554,7 @@ web(req Request, w Web) Ctx
 
 struct Ctx {
 	req Request    method str    path str
+	ip str                     address of the client, also behind a proxy (see Limits)
 	query map[str]str          the query string, decoded
 	form map[str]str           fields of a urlencoded or multipart body
 	files map[str]Upload       files of a multipart body, by field name
@@ -568,6 +571,7 @@ struct Upload { name str, type str, size int, data str, path str, field str, is_
 `web` reads the cookies, checks the session cookie, parses the query and the form and checks the request. It sets `c.stop`, which the handler returns first, when:
 
 - the request is a GET or HEAD for a file under `w.files` (the file, or 304);
+- the client address has sent more than `rate` requests in a minute: 429;
 - the body is larger than `max_body`, or than what `http_max_body` allows on that path: 413;
 - a multipart body is malformed: 400 with the reason;
 - the method is not GET, HEAD, OPTIONS or TRACE and the path does not start with one of `no_csrf`, and the request comes from another site (`Sec-Fetch-Site: cross-site`, or an `Origin` that is `null` or not the `Host` or `X-Forwarded-Host`), or it lacks the session's CSRF token in the form field `csrf` or the header `X-CSRF-Token`: 403.
@@ -650,14 +654,30 @@ A header already in the answer is kept, and `w.headers` replaces the defaults fo
 
 ### Sessions
 
-The session cookie is `session` (`__Host-session` with `w.https`), HttpOnly, SameSite=Lax, Path=/, with Max-Age of the session lifetime. Its value is the session data, its end time and a random 144-bit id, in base64url, then a dot and an HMAC-SHA256 of it under the key. A cookie that was changed, signed with another key, cut or past its end gives a new, empty session, without an error. The CSRF token is an HMAC of the session id, so it is tied to the session and needs no storage.
+The session cookie is `session` (`__Host-session` with `w.https`), HttpOnly, SameSite=Lax, Path=/, with Max-Age of the session lifetime. Its value is the session data, its end time and a random 144-bit id, encrypted with ChaCha20-Poly1305: 16 random bytes, from which and from the key the cookie gets a key of its own, then the sealed text, in base64url. The visitor can neither read nor change it. A cookie that was changed, made with another key, cut or past its end gives a new, empty session, without an error. The CSRF token is an HMAC of the session id, so it is tied to the session and needs no storage.
 
 ```
 web_login(c Ctx, user str)     new session id and CSRF token, then session["user"] = user
 web_logout(c Ctx)              drops the data and starts a new session
 ```
 
-Call `web_login` after checking a password: the new id means that an id known before the login (session fixation) is worth nothing. Session data lives in the cookie by default: it is signed, not encrypted, so the visitor can read it, and a browser keeps at most about 4 KB per cookie. Keep ids and small values there. With `w.store` set to a Db, the cookie carries only the id and the end time and the data is kept under the key `session:<id>`; `web_logout` then deletes it, so an old cookie is refused even though its signature is good. Rows of sessions that expire without a logout stay in the database. A Db cannot go to the threads of `http_serve`, so use `store` with `web_serve` or a loop of your own.
+Call `web_login` after checking a password: the new id means that an id known before the login (session fixation) is worth nothing. Session data lives in the cookie by default, and a browser keeps at most about 4 KB per cookie. Keep ids and small values there. The visitor can keep an old cookie and send it again until it ends, so nothing that may be spent once, such as a credit, belongs in it. With `w.store` set to a Db, the cookie carries only the id and the end time and the data is kept under the key `session:<id>`; `web_logout` then deletes it, so an old cookie is refused even though it opens. Rows of sessions that expire without a logout stay in the database. A Db cannot go to the threads of `http_serve`, so use `store` with `web_serve` or a loop of your own.
+
+### Limits
+
+```
+web_limit(c Ctx, what str, most int, seconds int) bool
+```
+
+Counts one more `what` from the address of this client and is true when that makes more than `most` within `seconds`, which start at the first one. Call it before the expensive or guessable part:
+
+```
+if web_limit(c, "login", 10, 600) { return web_text(c, 429, "too many attempts; wait ten minutes") }
+```
+
+`w.rate` does the same for every request, 429 included in `c.stop`. The counts are in memory shared by the threads of the program, 65,536 of them in 1.5 MB made at the first use; they start again when the program does, and several programs each have their own.
+
+The address is `c.ip`. It is that of the connection, unless the connection comes from this machine or a private network (127, 10, 172.16 to 172.31, 192.168): then a proxy is taken to be in front, and the client is the last address of `X-Forwarded-For` that is not private. What a client writes there itself comes before it and is ignored. A proxy that does not send the header makes all clients one. A server that is reached from outside through address translation that hides the client, as some container setups do, sees a private address too, and there a client could name any address. IPv6 clients are counted by their first 64 bits. The limit is per address: it slows down guessing from one place, not from thousands at once, and people behind one address share it, so leave room.
 
 ### Cookies
 

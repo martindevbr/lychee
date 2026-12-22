@@ -2950,28 +2950,50 @@ struct RunResult {
 	err str
 }
 
-// Runs a command line through the shell (cmd.exe /c on Windows, /bin/sh -c on Linux) with
-// an empty standard input and waits for it. Fails only when it cannot be started.
+// The list of run(["git", "log", name]) as one text, each part with a zero byte before it,
+// which is how the system layer knows a program and its arguments from a line for the shell.
+// The compiler calls it. A part with a zero byte cannot be passed to any program: the text is
+// then one zero byte, and nothing runs.
+fn __arg_list(parts []str) str {
+	b := make([]byte, 0)
+	for p in parts {
+		if find(p, "\x00") >= 0 { return "\x00" }
+		append(b, 0)
+		push(b, p)
+	}
+	if len(b) == 0 { append(b, 0) }
+	return str(b)
+}
+
+fn __cannot_run(cmd str) str {
+	if cmd == "\x00" { return "cannot run a program without a name, or an argument with a zero byte" }
+	return "cannot run ${trim(replace(cmd, "\x00", " "))}"
+}
+
+// Runs a program and waits for it, with an empty standard input. run(["git", "log", name])
+// starts the program with exactly these arguments and no shell: the form for anything that
+// comes from outside. run("git log | sort") gives a line to the shell (cmd.exe /c on Windows,
+// /bin/sh -c on Linux). Fails only when it cannot be started.
 fn run(cmd str) !RunResult {
 	return run_input(cmd, "")
 }
 
-// As run, with input on the command's standard input.
+// As run, with input on the program's standard input.
 fn run_input(cmd str, input str) !RunResult {
 	flush()
 	out := make([]byte, 0)
 	err := make([]byte, 0)
 	code := __os_run(cmd, input, out, err)
-	if code == -1 { fail "cannot run ${cmd}" }
+	if code == -1 { fail __cannot_run(cmd) }
 	return RunResult{code: code, out: __as_str(out), err: __as_str(err)}
 }
 
-// Starts a command line through the shell without waiting. It shares this program's input
+// Starts a program, given as for run, without waiting. It shares this program's input
 // and outputs. Returns a process number for wait_proc and kill. (spawn and wait are for threads.)
 fn start(cmd str) !int {
 	flush()
 	p := __os_spawn(cmd)
-	if p == -1 { fail "cannot run ${cmd}" }
+	if p == -1 { fail __cannot_run(cmd) }
 	return p
 }
 

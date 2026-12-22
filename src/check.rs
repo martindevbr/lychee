@@ -3630,6 +3630,11 @@ impl Checker {
             ("contains" | "includes" | "has", Some(Type::Slice(_))) if args.len() == 2 && !known => "__contains_list".to_string(),
             _ => name,
         };
+        // A program and its arguments, for no shell: one text for the system layer.
+        if matches!(name.as_str(), "run" | "run_input" | "start") && matches!(&first, Some(Type::Slice(t)) if **t == Type::Str) {
+            let list = std::mem::replace(&mut args[0], int(0, pos));
+            args[0] = call("__arg_list", vec![list], Type::Str, pos);
+        }
         if name == "__contains_str" {
             let sub = args.pop().unwrap();
             let s = args.pop().unwrap();

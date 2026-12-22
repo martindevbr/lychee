@@ -201,23 +201,26 @@ In the core library:
 
 ```
 struct RunResult { code int, out str, err str }
-run(cmd str) !RunResult                   runs a command line and waits for it
-run_input(cmd str, input str) !RunResult  the same with input on its standard input
-start(cmd str) !int                       starts it without waiting; returns a process number
+run(["git", "log", name]) !RunResult      runs a program with these arguments and waits for it
+run("git log | sort") !RunResult          gives a line to the shell and waits for it
+run_input(cmd, input str) !RunResult      either form, with input on its standard input
+start(cmd) !int                           either form, without waiting; returns a process number
 wait_proc(p int) int                      waits for a started process; its exit code
 kill(p int)                               ends it and the processes it started
 exe_path() str                            path of this program's executable
 ```
 
-The command line goes to the shell: `cmd.exe /d /s /c` on Windows, `/bin/sh -c` on Linux, so pipes, redirections and built-in commands work. `run` gives the command an empty standard input and collects standard output and standard error separately. The call fails only when the command cannot be started; a command that does not exist is exit code 127 on Linux (1 on Windows) with the shell's message in `err`. A process ended by a signal on Linux has code 128 plus the signal number.
+**Give a list to anything that comes from outside.** `run(["git", "log", name])` starts the program itself with exactly these arguments: no shell sees them, so `name` can hold spaces, quotes, `;` or `$(...)` and is still one argument. It can still be an option of that program when it starts with `-`: put `"--"` before it where the program knows that. The first element is a path, or a name looked up in the directories of `PATH`; the current directory is not searched. On Windows `.exe`, `.com`, `.bat` and `.cmd` are tried when there is no extension. A batch file always goes through `cmd.exe`, which reads the line again: the arguments are written so that they arrive unchanged there too, and one with a line break, which cannot be, is an error. So is an argument with a zero byte.
+
+A text goes to the shell: `cmd.exe /d /s /c` on Windows, `/bin/sh -c` on Linux, so pipes, redirections and built-in commands work. `run` gives the command an empty standard input and collects standard output and standard error separately. The call fails only when the program cannot be started, which with a list includes a program that does not exist; for the shell, a command that does not exist is exit code 127 on Linux (1 on Windows) with the shell's message in `err`. A process ended by a signal on Linux has code 128 plus the signal number.
 
 `start` shares this program's standard input and outputs. A started process and what it starts end when this program ends: Windows puts them in a job object, Linux in their own process group, which `exit` and `kill` end.
 
 ```
-r := run("git rev-parse HEAD")?
+r := run(["git", "rev-parse", branch])?
 if r.code != 0 { fail r.err }
 commit := trim(r.out)
-server := start("\"${exe_path()}\" serve 8080")?
+server := start([exe_path(), "serve", "8080"])?
 ...
 kill(server)
 ```
@@ -240,7 +243,7 @@ same_text(a, b) bool                 // compare secrets in constant time; same_b
 
 ## Websites: std/web
 
-`import "std/web"` builds on std/http and makes the safe way the short way: cookies, signed sessions, CSRF protection, forms and uploads, static files and security headers. It also brings std/template, std/crypto, std/db and std/url. The full description, the settings and the limits are in [MODULES.md](MODULES.md#stdweb); a complete app is [examples/app.lych](../examples/app.lych).
+`import "std/web"` builds on std/http and makes the safe way the short way: cookies, encrypted sessions, CSRF protection, forms and uploads, static files and security headers. It also brings std/template, std/crypto, std/db and std/url. The full description, the settings and the limits are in [MODULES.md](MODULES.md#stdweb); a complete app is [examples/app.lych](../examples/app.lych).
 
 ```
 fn handle(req Request, w Web) Response {
@@ -249,6 +252,7 @@ fn handle(req Request, w Web) Response {
 	if route(c, "GET", "/notes/:id") { return web_page(c, NOTE, db_fields(["id", c.params["id"]])) }
 	if route(c, "POST", "/login") {
 		user := c.form["name"] or ""
+		if web_limit(c, "login", 10, 600) { return web_text(c, 429, "too many attempts; wait ten minutes") }
 		if password_check(c.form["password"] or "", hash_of(user)) { web_login(c, user) }
 		return web_redirect(c, "/")
 	}
@@ -267,7 +271,8 @@ fn main() ! {
 - Answers: `web_html(c, html)`, `web_page(c, template, values)`, `web_page_list`, `web_json(c, status, body)`, `web_text(c, status, text)`, `web_redirect(c, path)` (paths of this site only), `web_file(c, path)`, and `web_done(c, r)` for a `Response` made by hand. They add `X-Content-Type-Options`, for HTML a `Content-Security-Policy`, `X-Frame-Options` and `Referrer-Policy`, HSTS with `w.https`, `Cache-Control: no-store`, and the cookies. Return them, not a bare `Response`, or the session changes are lost.
 - `route(c, method, pattern)`: `:name` is one path segment, `*name` the rest; both go to `c.params`. GET also matches HEAD.
 - `web_form[T](c)` reads the form fields (urlencoded or multipart) into a struct, with the rules of `form_decode`: `s := web_form[Signup](c)?`.
-- `c.session` is a `map[str]str` kept in a signed cookie (or in a Db with `w.store`); `web_login(c, user)` starts a new session for the user, `web_logout(c)` ends it. `set_cookie(c, name, value)` sets HttpOnly, SameSite=Lax and Path=/ by itself.
+- `c.session` is a `map[str]str` kept in an encrypted cookie (or in a Db with `w.store`); `web_login(c, user)` starts a new session for the user, `web_logout(c)` ends it. `set_cookie(c, name, value)` sets HttpOnly, SameSite=Lax and Path=/ by itself.
+- `web_limit(c, what, most, seconds)` counts one more `what` from this client address and is true above `most` in that time: call it before a password is checked. `w.rate` limits all requests of one address per minute. `c.ip` is that address, also behind a proxy.
 - Static files under `w.files` get their content type, ETag, Last-Modified and 304, and paths with `..`, encoded dots or slashes, backslashes, drive letters, dot files or device names never reach the disk.
 
 std/template escapes each `{{value}}` for its place in the HTML: text and attributes, the start of a URL (`javascript:` is blocked), script strings, event attributes, styles and unquoted attributes. `{{url:x}}`, `{{js:x}}`, `{{attr:x}}`, `{{css:x}}`, `{{enc:x}}` and `{{html:x}}` choose by hand. Details in [MODULES.md](MODULES.md#stdtemplate).

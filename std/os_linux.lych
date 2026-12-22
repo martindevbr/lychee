@@ -334,6 +334,15 @@ fn __os_send(s int, p int, n int) int {
 	}
 }
 
+// The IPv4 address of the other end of a connection as text, or "".
+fn __os_peer(s int) str {
+	a := __scratch()
+	__st(a, 0)
+	__st(a + 16, 16)
+	if __syscall(52, s, a, a + 16, 0, 0, 0) != 0 || __ldb(a) != 2 { return "" }
+	return "${__ldb(a + 4)}.${__ldb(a + 5)}.${__ldb(a + 6)}.${__ldb(a + 7)}"
+}
+
 // Ends the sending side of a connection.
 fn __os_shutdown(s int) {
 	__syscall(48, s, 1, 0, 0, 0, 0)
@@ -668,9 +677,44 @@ fn __read_into(fd int, buf []byte, room int) int {
 	return k
 }
 
-// The arguments of /bin/sh -c cmd, as the array that execve takes. The strings must stay alive.
-fn __sh_argv(cmd str) []int {
-	return [__buf(__addr("sh")), __buf(__addr("-c")), __buf(__addr(cmd)), 0]
+// What execve runs for a command: the path of the file, then the arguments from the name of
+// the program on. A text that starts with a zero byte is a list (__arg_list in the prelude).
+// Empty when there is no such program.
+fn __exec_parts(cmd str) []str {
+	if !starts_with(cmd, "\x00") { return ["/bin/sh", "sh", "-c", cmd] }
+	parts := split(cmd, "\x00")
+	parts[0] = __find_program(parts[1])
+	if parts[0] == "" { return [] }
+	return parts
+}
+
+// The file of a program: a path as it is, a name in the directories of PATH, leaving out the
+// ones that depend on the current directory. "" when it is not there.
+fn __find_program(name str) str {
+	if name == "" { return "" }
+	if find(name, "/") >= 0 {
+		if __can_run(name) { return name }
+		return ""
+	}
+	for d in split(env("PATH") or "/usr/local/bin:/usr/bin:/bin", ":") {
+		if starts_with(d, "/") && __can_run("${d}/${name}") { return "${d}/${name}" }
+	}
+	return ""
+}
+
+// True for a regular file that this user may execute.
+fn __can_run(path str) bool {
+	st := __scratch()
+	if __syscall(4, __buf(__addr(path)), st, 0, 0, 0, 0) != 0 || __ld(st + 24) & 61440 != 32768 { return false }
+	return __syscall(21, __buf(__addr(path)), 1, 0, 0, 0, 0) == 0
+}
+
+// The arguments of parts as the array that execve takes. The strings must stay alive.
+fn __exec_argv(parts []str) []int {
+	out := make([]int, 0)
+	for i in 1..len(parts) { append(out, __buf(__addr(parts[i]))) }
+	append(out, 0)
+	return out
 }
 
 // The exit code from a wait status; a signal gives 128 plus its number, as in the shell.
@@ -685,22 +729,24 @@ fn __wait_pid(pid int) int {
 	return __exit_status(st[0] & 0xFFFFFFFF)
 }
 
-// Runs cmd through the shell with input on its standard input, collecting its two outputs.
-// Returns the exit code, or -1 when the program cannot be started.
+// Runs cmd, a line for the shell or a list, with input on its standard input, collecting its
+// two outputs. Returns the exit code, or -1 when the program cannot be started.
 fn __os_run(cmd str, input str, out []byte, err []byte) int {
+	parts := __exec_parts(cmd)
+	if len(parts) == 0 { return -1 }
 	pin := __pipe()
 	pout := __pipe()
 	perr := __pipe()
 	if len(pin) == 0 || len(pout) == 0 || len(perr) == 0 { return -1 }
-	argv := __sh_argv(cmd)
+	argv := __exec_argv(parts)
 	envp := __sp0 + 16 + __ld(__sp0) * 8
-	shell := "/bin/sh"
+	file := parts[0]
 	pid := __syscall(57, 0, 0, 0, 0, 0, 0)
 	if pid == 0 {
 		__syscall(33, pin[0], 0, 0, 0, 0, 0)
 		__syscall(33, pout[1], 1, 0, 0, 0, 0)
 		__syscall(33, perr[1], 2, 0, 0, 0, 0)
-		__syscall(59, __buf(__addr(shell)), __buf(__addr(argv)), envp, 0, 0, 0)
+		__syscall(59, __buf(__addr(file)), __buf(__addr(argv)), envp, 0, 0, 0)
 		__syscall(60, 127, 0, 0, 0, 0, 0)
 	}
 	__os_close(pin[0])
@@ -778,18 +824,20 @@ fn __kid(old int, new int) {
 	}
 }
 
-// Starts cmd through the shell with this program's standard input and outputs, in a new
+// Starts cmd, as __os_run does, with this program's standard input and outputs, in a new
 // process group. Returns its id for __os_wait and __os_kill, or -1. It gets SIGKILL when
 // this program ends (PR_SET_PDEATHSIG).
 fn __os_spawn(cmd str) int {
-	argv := __sh_argv(cmd)
+	parts := __exec_parts(cmd)
+	if len(parts) == 0 { return -1 }
+	argv := __exec_argv(parts)
 	envp := __sp0 + 16 + __ld(__sp0) * 8
-	shell := "/bin/sh"
+	file := parts[0]
 	pid := __syscall(57, 0, 0, 0, 0, 0, 0)
 	if pid == 0 {
 		__syscall(109, 0, 0, 0, 0, 0, 0)
 		__syscall(157, 1, 9, 0, 0, 0, 0)
-		__syscall(59, __buf(__addr(shell)), __buf(__addr(argv)), envp, 0, 0, 0)
+		__syscall(59, __buf(__addr(file)), __buf(__addr(argv)), envp, 0, 0, 0)
 		__syscall(60, 127, 0, 0, 0, 0, 0)
 	}
 	if pid < 0 { return -1 }

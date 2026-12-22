@@ -371,14 +371,18 @@ HANDSHAKE = [
 ]
 
 
-def run_cases(cases, lychee, check):
-    """cases: (name, chain, key, overrides, host, want, alert). Returns the number that failed."""
+def run_client(cases, lychee, check):
+    """Runs the client once against a server per case: (name, chain, key, overrides, host, ...).
+    Returns its lines, its exit code, its errors, and the alert and the error of each server."""
     sock, port = listen()
     said = []
 
     def serve():
         for c in cases:
-            conn, _ = sock.accept()
+            try:
+                conn, _ = sock.accept()
+            except OSError:
+                return
             s = Server(conn, c[1], c[2], c[3])
             err = None
             try:
@@ -403,13 +407,20 @@ def run_cases(cases, lychee, check):
         else:
             subprocess.run([lychee, "build", src, "-o", exe], check=True, stdout=subprocess.DEVNULL)
             cmd = [exe]
-        r = subprocess.run(cmd + ["https://%s:%d/" % (c[4], port) for c in cases], env=env, capture_output=True, text=True, timeout=1200)
-    lines = r.stdout.splitlines()
-    t.join(30)
+        r = subprocess.run(cmd + ["https://%s:%d/" % (c[4], port) for c in cases], env=env, capture_output=True, text=True, errors="replace", timeout=1200)
+    if r.returncode == 0:
+        t.join(30)
+    sock.close()
+    return r.stdout.splitlines(), r.returncode, r.stderr, said
+
+
+def run_cases(cases, lychee, check):
+    """cases: (name, chain, key, overrides, host, want, alert). Returns the number that failed."""
+    lines, code, err, said = run_client(cases, lychee, check)
     failed = 0
-    if r.returncode != 0:
+    if code != 0:
         failed += 1
-        print("FAIL the client ended with %d after %d cases\n%s" % (r.returncode, len(lines), r.stderr[-3000:]))
+        print("FAIL the client ended with %d after %d cases\n%s" % (code, len(lines), err[-3000:]))
     for i, c in enumerate(cases):
         got = lines[i] if i < len(lines) else "(nothing)"
         alert, err = said[i] if i < len(said) else (None, "no connection")
