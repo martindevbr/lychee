@@ -21,4 +21,4 @@ python tests/tools/compare_ir.py --record             after changing the code th
 python tools/repo_map.py                              after adding, removing or renaming a file, or an item of docs/todo/
 ```
 
-Tests start servers: set `LYCHEE_HOST=127.0.0.1` so that they listen on this machine only. The style of the code is what `lychee run compiler/fmt.lych file.lych` prints.
+Tests start servers: set `LYCHEE_HOST=127.0.0.1` so that they listen on this machine only. `target/release/lychee fmt file.lych` puts a file in the style of the code.

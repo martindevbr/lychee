@@ -28,9 +28,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_types | 510 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check_values | 400 | Typed nodes, and conversions between types |
 | crypto_code | 340 | Written by tools/gen_stubs.py; do not edit |
+| doc | 140 | `doc`: public names with the comments above them, as text: of a file or a module, or of single functions of the library, wherever they are |
 | elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
 | fixes | 260 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
-| fmt | 30 | Formats a Lychee file: lychee run compiler/fmt.lych file.lych Prints the canonical source, which also rewrites the accepted foreign forms (`let`, `->`, ... |
+| fmt | 200 | `fmt`: files in the canonical layout, in place, and `fmt --check` for CI |
 | interp | 200 | Runs a program without machine code, by interpreting its optimized form |
 | interp_call | 330 | Part of interp: calls, the functions that the interpreter answers itself, runtime errors and stack traces |
 | interp_check | 240 | Part of interp: the allocator of the checking mode, and how a program that it caught ends |
@@ -64,10 +65,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lsp_show | 380 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
 | lsp_tests | 100 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
 | lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
-| lyc | 560 | The Lychee compiler written in Lychee |
+| lyc | 590 | The Lychee compiler written in Lychee |
 | lyc_chip | 50 | What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator |
 | lyc_wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
-| mcp | 360 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
+| mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | opt | 260 | Passes over the intermediate form |
 | opt_flow | 180 | Pass: control flow cleanup; and changes to lists of instructions |
@@ -92,7 +93,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | pkg | 590 | Packages: libraries kept in git repositories |
 | pkg_tests | 150 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
-| printer | 560 | Syntax tree back to canonical Lychee source |
+| printer | 500 | Syntax tree back to canonical Lychee source |
+| printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
 | regalloc | 490 | Register allocation by linear scan over live intervals |
 | rv | 350 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | rv_alloc | 210 | Machine registers of RISC-V for the values of a function, by linear scan as in regalloc.lych |
@@ -115,7 +117,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
 | tast | 520 | The typed, lowered program that check.lych produces for the code generator |
 | tast_walk | 130 | Walks over the typed tree |
+| test_options | 230 | The options of `lychee test`: which tests run, how often, what they cost and which lines they leave out |
 | tests | 400 | Tests of the Lychee front end written in Lychee |
+| tools_tests | 80 | Tests of the commands fmt and doc and of the options of test |
 | upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
 | wasm | 480 | WebAssembly: from the optimized form (ir.lych) to a module, encoded here byte by byte |
 | wasm_cfg | 340 | The shape of a function's blocks as WebAssembly wants it: from a graph with jumps to nested blocks and loops |

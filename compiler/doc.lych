@@ -1,0 +1,139 @@
+// `doc`: public names with the comments above them, as text: of a file or a module, or of
+// single functions of the library, wherever they are.
+
+import "std/fs"
+import "ast.lych"
+import "check_names.lych"
+import "lexer.lych"
+import "load.lych"
+import "lsp_show.lych"
+import "parser.lych"
+import "printer.lych"
+import "summary.lych"
+
+struct DoEntry {
+	name str
+	text str
+}
+
+// The comment right above an item, without what a blank line separates from it.
+fn do_comment(lead []str) str {
+	from := 0
+	for i, c in lead {
+		if c == "" { from = i + 1 }
+	}
+	return join(map(lead[from..], c => c + "\n"), "")
+}
+
+// Fields or variants with their comments: on one line when there are none.
+fn do_members(head str, ms []PxMember, fields bool) str {
+	pr := PxPr{}
+	push(pr.buf, head)
+	if any(ms, m => m.trail != "" || any(m.lead, c => c != "")) {
+		px_members(pr, map(ms, m => PxMember{name: m.name, types: m.types, lead: filter(m.lead, c => c != ""), trail: m.trail}), [], fields)
+	} else {
+		px_flat_members(pr, ms, fields)
+	}
+	return str(pr.buf) + "\n"
+}
+
+// The public names of a source text, in its order. The library's extern functions stay out.
+fn do_entries(p PxParsed, standard bool) []DoEntry {
+	out := make([]DoEntry, 0)
+	for it in p.unit.items {
+		e := DoEntry{}
+		match it.k {
+			ItFn(f) {
+				if !(standard && f.is_extern) { e = DoEntry{name: f.name, text: sm_function(f)} }
+			}
+			ItStruct(n, tps, ms, _) { e = DoEntry{name: n, text: do_members("struct ${n}${px_tparams_text(tps)} ", ms, true)} }
+			ItEnum(n, tps, ms, _) { e = DoEntry{name: n, text: do_members("enum ${n}${px_tparams_text(tps)} ", ms, false)} }
+			ItConst(n, x) { e = DoEntry{name: n, text: "const ${n} = ${sm_const(p, x)}\n"} }
+			else { }
+		}
+		if e.name == "" || starts_with(e.name, "_") { continue }
+		e.text = do_comment(it.lead) + e.text
+		append(out, e)
+	}
+	return out
+}
+
+// The library as `summary` names it: the core and the modules a program can import.
+fn do_modules() []str {
+	out := ["core"]
+	for m in ld_std_modules() { append(out, m) }
+	return out
+}
+
+// The entries of a module or file. Fails when it cannot be read or parsed.
+fn do_module(path str) ![]DoEntry {
+	key := path
+	while ends_with(key, ".lych") { key = key[..len(key) - 5] }
+	src := sm_std(key)
+	standard := src != ""
+	name := replace(path, "\\", "/")
+	if !standard { src = ld_read(path) catch e { fail "cannot read ${name}: ${e}" } }
+	p := px_parse(src, name)
+	if len(p.diags) > 0 { fail px_diag_text(p.diags[0]) }
+	out := do_entries(p, standard)
+	if key == "core" {
+		// The functions of the compiler itself, which have no source.
+		for b in ls_builtins() { append(out, DoEntry{name: b.name, text: "// ${b.doc}\nfn ${b.name}(${join(b.params, ", ")}) ${b.ret}\n"}) }
+	}
+	return out
+}
+
+// A word that names a file or a module, not a function.
+fn do_is_module(w str) bool {
+	return contains(w, "/") || contains(w, "\\") || ends_with(w, ".lych") || w == "core"
+}
+
+// The text for the words after `doc`: files and modules, names, or both. Names are looked for
+// in the files and modules given, or else in the whole library.
+fn do_text(words []str) !str {
+	modules := filter(words, w => do_is_module(w))
+	names := filter(words, w => !do_is_module(w))
+	whole := len(modules) == 0
+	if whole { modules = do_modules() }
+	found := make(map[str]bool)
+	all := make([]str, 0)
+	out := make([]str, 0)
+	for m in modules {
+		entries := do_module(m)?
+		texts := make([]str, 0)
+		for e in entries {
+			append(all, e.name)
+			if len(names) == 0 || contains(names, e.name) {
+				append(texts, e.text)
+				found[e.name] = true
+			}
+		}
+		if len(texts) == 0 { continue }
+		head := ""
+		if whole && m != "core" { head = "import \"${m}\"\n" }
+		append(out, head + join(texts, "\n"))
+	}
+	for n in names {
+		if has(found, n) { continue }
+		near := px_nearest(n, all)
+		if near != "" { near = "; did you mean `${near}`?" }
+		where := join(modules, ", ")
+		if whole { where = "the library" }
+		fail "no public name '${n}' in ${where}${near}"
+	}
+	if len(out) == 0 { fail "${join(modules, ", ")} has no public names" }
+	return join(out, "\n")
+}
+
+fn do_command(words []str) int {
+	if len(words) == 0 {
+		print_err("usage: lychee doc <file|module|function...>, such as `lychee doc sort_by` or `lychee doc std/time`\n")
+		return 1
+	}
+	text := do_text(words) catch e {
+		print_err("lychee: ${e}\n")
+		return 1
+	}
+	print(text)
+	return 0
+}

@@ -57,6 +57,9 @@ def main():
         assert c.tool("spec", topic="nothing")[1]
         assert "json_encode" in c.tool("summary", module="std/json")[0] or "json" in c.tool("summary", module="std/json")[0]
         assert c.tool("summary", module="std/nothing")[1]
+        s, bad = c.tool("summary", names="sort_by, len")
+        assert not bad and "fn sort_by[T, K]" in s and "fn len(" in s and "// " in s and "fn sort(" not in s, s
+        assert c.tool("summary", names="nothing_like_it")[1] and c.tool("summary", module="std/time", names="Date")[0].count("fn ") == 0
 
         hello = 'fn main() {\n\tprintln("olá", args(), read_line() or "end")\n}\n'
         assert c.tool("check", source=hello) == ("ok", False)
@@ -72,6 +75,11 @@ def main():
         assert bad and "index out of bounds" in s and "exit code 2" in s, s
         s, bad = c.tool("test", source='fn two() int { return 2 }\ntest "a" { assert two() == 2 }\ntest "b" { assert two() == 3 }\n')
         assert bad and "1 passed, 1 failed" in s, s
+        two = 'fn two(n int) int {\n\tif n > 5 {\n\t\treturn 9\n\t}\n\treturn 2\n}\ntest "a" { assert two(1) == 2 }\ntest "b" { assert two(1) == 3 }\n'
+        s, bad = c.tool("test", source=two, only="A", coverage=True)
+        assert not bad and "tests: 1 passed, 0 failed" in s and "two 3" in s, s
+        s, bad = c.tool("test", source=two, only="zz")
+        assert bad and 'no test has "zz"' in s and '"a", "b"' in s, s
 
         # An endless program ends at its limit, and its output is cut in the middle.
         t = time.time()

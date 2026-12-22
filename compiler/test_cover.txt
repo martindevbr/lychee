@@ -1,0 +1,82 @@
+
+fn __cover_bytes() str { return "" }
+fn __cover_table() str { return "" }
+
+fn __cover_hit(k int) { __stb(__buf(__addr(__cover_bytes())) + k, 49) }
+
+// A line counts as run when every statement on it ran.
+fn __cover_report() {
+	// Never so: the calls are put in after the program is checked, and only what is called is.
+	if __memcheck == 0 { __cover_hit(0) }
+	bytes := __cover_bytes()
+	lines := 0
+	missed := 0
+	out := make([]str, 0)
+	file := ""
+	parts := make([]str, 0)
+	never := make([]str, 0)
+	name := ""
+	// of the function: runs of lines that did not run, and how many lines there are and ran
+	spans := make([]str, 0)
+	from := 0
+	to := 0
+	all := 0
+	ran := 0
+	called := false
+	rows := split(__cover_table() + "F ", "\n")
+	k := 0
+	while k < len(rows) {
+		row := rows[k]
+		k += 1
+		if is_digit(row[0]) {
+			line := parse_int(row[..find(row, " ")]) or 0
+			hit := true
+			k -= 1
+			while k < len(rows) && starts_with(rows[k], "${line} ") {
+				if bytes[parse_int(rows[k][find(rows[k], " ") + 1..]) or 0] != '1' { hit = false } else { called = true }
+				k += 1
+			}
+			all += 1
+			if hit {
+				ran += 1
+				if from > 0 { append(spans, __cover_span(from, to)) }
+				from = 0
+			} else {
+				if from == 0 { from = line }
+				to = line
+			}
+			continue
+		}
+		// The end of a function.
+		if from > 0 { append(spans, __cover_span(from, to)) }
+		from = 0
+		if name != "" && !called { append(never, name) } else if len(spans) > 0 { append(parts, "${name} ${join(spans, " ")}") }
+		lines += all
+		missed += all - ran
+		all = 0
+		ran = 0
+		called = false
+		spans = []
+		name = ""
+		if row[0] == 'N' {
+			name = row[2..]
+			continue
+		}
+		if len(never) > 0 { append(parts, "never called: ${join(never, " ")}") }
+		if len(parts) > 0 { append(out, "${file}: ${join(parts, ", ")}") }
+		parts = []
+		never = []
+		file = row[2..]
+	}
+	if missed == 0 && len(out) == 0 {
+		println("coverage: every line ran, ${lines} of them")
+		return
+	}
+	println("coverage: ${lines - missed} of ${lines} lines ran; these did not:")
+	for o in out { println(o) }
+}
+
+fn __cover_span(from int, to int) str {
+	if from == to { return "${from}" }
+	return "${from}-${to}"
+}

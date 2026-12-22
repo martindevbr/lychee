@@ -50,6 +50,8 @@ FILES = {
     "fix.lych": 'import "fixlib.lych"\nstruct low { a int }\nenum Kind { dot, Big }\nfn half(n int) !int { return n / 2 }\n\nfn main() {\n\tcount := 4\n\tx := half(count)\n\ty := half(cout) + "é ${cuont} ${half(1)}"\n\tcount := 5\n\tz := len(count)?\n\tvar t string = "a"\n\tvar u Kinf = Big\n\tprintln("é", cuont, x, y); printn(count.lenght)\n}\n',
     "fixlib.lych": "fn helper(n int) int {\n\tvalue := n\n\treturn valu + nope(1)\n}\n",
     "fix2.lych": "pub fn main() {\n\tprintln(1)\n}\nstatic fn b() {}\n",
+    "layout.lych": 'fn f(a: int)->int{let b = a.min(2);return b}\nstruct P{a int,b str}   // p\n\n\n\nfn main(){}\n',
+    "tests.lych": '// Half of n.\nfn half(n int) !int {\n\tif n % 2 != 0 { fail "odd" }\n\treturn n / 2\n}\nfn unused() int {\n\treturn 1\n}\ntest "half" { assert half(4)? == 2 }\ntest "Other" { assert 1 == 1 }\ntest "dice" { assert random(1000000) == -1 }\n',
     "fix3.lych": 'fn main() {\n\tif true { println(1) } elif false { println("${x") }\n}\nfn b() { x := "\\q" }\n',
 }
 STD = "core std/http std/http_client std/x509 std/tls13 std/fs std/fs.lych std/json std/math std/time std/encoding std/hash std/csv std/regex std/template std/url std/crypto std/db std/web std/ws std/heap std/deque std/linalg std/solve std/tls std/nothing".split()
@@ -66,7 +68,9 @@ CASES = {
     "check": [["check", f] for f in ["main.lych", "syntax.lych", "bad8.lych", "none.lych", "full"]] + [["check", "main.lych", "syntax.lych", "lib.lych"], ["check"], ["check", "--target", "mac", "main.lych"], ["check", "--target=linux", "names.lych"]],
     "build": [["build", "main.lych"], ["build", "m.lych"], ["build", "--target", "linux", "main.lych"], ["build", "main.lych", "-o", "out.bin"], ["build", "main.lych", "-o", "no/dir/x"], ["build", "main.lych", "x", "y"], ["build", "syntax.lych"], ["build", "lib.lych"]],
     "run": [["run", "main.lych"], ["run", "main.lych", "a"], ["run", "sp ace.lych"] + ODD, ["run", "main.lych", "a", "b", "c"], ["run", "trap.lych"], ["run", "fails.lych"], ["run", "syntax.lych"]],
-    "test": [["test", "main.lych"], ["test", "fails.lych"], ["test", "main.lych", "syntax.lych", "fails.lych"], ["test", "none.lych"]],
+    "test": [["test", "main.lych"], ["test", "fails.lych"], ["test", "main.lych", "syntax.lych", "fails.lych"], ["test", "none.lych"], ["test", "tests.lych", "--only", "HALF", "--coverage"], ["test", "--only", "nope", "tests.lych"], ["test", "tests.lych", "main.lych", "--only", "twice"], ["test", "tests.lych", "--seed", "5"], ["test", "--only"], ["test", "--what", "main.lych"], ["test", "--json", "tests.lych", "--only", "x"]],
+    "fmt": [["fmt", "--check", "layout.lych", "main.lych"], ["fmt", "--check"], ["fmt", "layout.lych"], ["fmt", "syntax.lych"], ["fmt", "--json", "syntax.lych"], ["fmt", "none.lych"], ["fmt", "--fast"], ["fmt", "sub"]],
+    "doc": [["doc"], ["doc", "sort_by"], ["doc", "http_serve", "len"], ["doc", "tests.lych"], ["doc", "sub/more.lych", "Pair"], ["doc", "nothing_such"], ["doc", "none.lych"], ["doc", "syntax.lych"], ["doc", "std/time", "Date"]],
 }
 
 
