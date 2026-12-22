@@ -1,66 +1,37 @@
 # 2. Speed
 
-Current position (pinned to one core): Lychee is faster than Rust on allocation-heavy (`trees`) and text-and-map (`words`) programs. It is 1.25 times slower on pure calls and arithmetic (`numbers`) and 2.3 times slower on a pipeline of function literals. (After 0.12, on another machine: 1.2 and 1.5 times.)
+The branch `agente-estrutura` (calls and arithmetic, sums of lists) was not merged when this was written. Its own notes put `numbers` on Linux at 95 to 106 ms, from 137, where gcc took 107 in the session of 20 December. That was a busy machine: item 2.7 settles it.
 
-## 2.1 Loop optimizations (P1, L)
+## 2.1 Loops: what is left (P2, M)
 
-**Now** (after 0.14): invariant values, running sums and rows leave the innermost loops that count up. Unrolling checked sums made them slower, and vectors would save at most 19 of the 129 ms of `numbers`. Open: loops that count down, and loops with calls or `append`.
+**In short:** invariant values, running sums, rows and the checks of the index leave the innermost loops that count up. A `[]bool` takes a byte for each element.
 
-**In short:** the compiler translates loops almost literally. Rust's compiler (LLVM) rewrites them to do less work.
+**What is missing:** loops that count down (insertion sort keeps its checks), and loops with calls or `append` in them. Unrolling checked sums was tried and made them slower. The table of fourteen loops against C and Rust is in [BACKEND.md](../BACKEND.md); the binary search is 1.3 times slower than gcc for a reason not found.
 
-**Underneath:** the missing passes are these.
-- **Loop-invariant code motion:** compute once, before the loop, what does not change inside it.
-- **Strength reduction:** replace `i * 8` by a running sum.
-- **Induction variable simplification.**
-- **Unrolling:** do several iterations per jump.
+## 2.3 Function literals without overhead (P3, M)
 
-The IR in `compiler/ir.lych` and the passes in `compiler/opt.lych` are where they belong. Loops must first be recognized in the control flow graph, using dominators and back edges.
+**In short:** the literals given to `map`, `filter` and `sort_by` are copied into the loops. What is left are large ones and those kept in variables: each that captures something allocates an object, and calls through it are indirect.
 
-**Why:** this is most of the remaining gap on `numbers`.
-
-**Done so far** (after 0.11): division and remainder by a power of two of a value the range pass shows is never negative are one shift and one mask (a loop of `i % 8` and `i / 16` went from 399 to 145 ms). Division by other constants was already a multiplication. After 0.12: lengths and element addresses, multiplications and float operations that do not change leave the loop (`opt::hoist`), and values at hand are reused (`opt::reuse`). Still missing: checked operations such as `i * n` in the inner loop of a matrix product, running sums in place of `k * n`, and unrolling.
-
-## 2.2 Bounds check removal (P1, M)
-
-**Now** (after 0.14): one look before the loop replaces the checks inside it, also for `make([]bool, n + 1)` with `j <= n`. Open: `[]bool` in bytes instead of words, which is what the sieve lacks against C.
-
-**In short:** every `xs[i]` checks that `i` is inside the list. When the compiler can prove it, the check is wasted work.
-
-**Underneath:** in `for i in 0..len(xs)` the index is always valid, as long as the list's length does not change inside the loop. A range analysis can track the known minimum and maximum of each integer and drop the check when it is proven safe. A check can also be hoisted out of a loop by checking the largest index once.
-
-**Done** (0.13) for an index bounded by a loop or an `if` against the length of the same list, also through additions, subtractions and halving (`Ranges::below` in `compiler/opt.lych`). Not yet: a list whose length the loop may change through a call or `append`, a length kept in another variable than the list was made with (`make([]bool, n + 1)` and `j <= n`), and checking the largest index once before the loop.
-
-## 2.3 Function literals without overhead (P1, M)
-
-**In short:** `map(xs, x => x * 2)` is already compiled into a plain loop. A literal that captures variables still allocates an environment object each time it is created, and calls through function values are indirect.
-
-**Underneath:**
-- Escape analysis: a literal that never outlives the call that receives it can keep its environment on the stack.
-- Inlining of small functions called through a known value.
-
-**Measured** (0.13): the literals of `pipeline` are already copied into the loops of `map`, `filter` and `best`; its remaining gap (86 against 66 ms) is reference counts, objects of their own for each struct (item 3.3) and page faults, not calls. What is left here are the literals that are not copied: large ones, and those kept in variables.
+Measured (0.13): calls are not what separates `pipeline` from Rust, so do this only when a program shows that it matters.
 
 ## 2.4 Vector instructions (SIMD) (P2, L)
 
-**In short:** modern processors can add 4 to 16 numbers in one instruction. Lychee uses one number per instruction.
+**In short:** modern processors handle 4 to 16 numbers in one instruction. The compiler uses one number per instruction; only the routines for ciphers, hashes, matrices and sums do more.
 
-**Underneath:** the cheapest wins come first. Byte searches (`find`, `split`, `contains`), copies and comparisons of strings can use SSE2 and AVX2 in the runtime, written by hand through new intrinsics. Then simple loop vectorization: loops with no dependency between iterations, over lists of int or float.
+**Underneath:** first loops with no dependency between turns over lists of float, then counts and smallest or largest of ints, where Rust is about twice as fast. Text search works on 8 bytes at a time; SSE2 would roughly double it.
 
-**Done in the runtime, without SIMD** (after 0.11): one-byte search tests 8 bytes per step with word arithmetic, longer patterns use Horspool's skip table with a linear fallback, and comparison, `upper` and `lower` work a word at a time. `find` of a byte in 7 MB went from 8.3 to 0.45 ms, of a 23-byte pattern from 14 to 2.1 ms. SSE2 would roughly double these again.
+## 2.5 Faster cryptography (P3, M)
 
-## 2.5 Faster cryptography (P2, M)
+**In short:** with the branch `agente-ws` (not merged when this was written) AES-GCM and ChaCha20-Poly1305 are level with OpenSSL or ahead of it on processors with AVX2. Behind: an RSA check (4 times), an ECDSA P-256 check and an X25519 product (1.6 to 1.7 times).
 
-**In short:** the ciphers and the checks of the handshake are now within 1.7 times of OpenSSL, except RSA (4 times).
-
-**How:**
-- `mulx` and `adx`, a squaring of its own for RSA, SHA-512 with AVX2.
+**How:** `mulx` and `adx`, a squaring of its own for RSA, SHA-512 with AVX2.
 
 ## 2.6 Better register allocation and instruction choice (P3, M)
 
-**In short:** the allocator is a linear scan, which is fast to run but leaves some values in memory that could stay in registers.
+**In short:** the branch `agente-estrutura` lets values share a register in the gaps of each other. Left: splitting the life of a value, and addresses such as `[base + index*8 + disp]`. Measure with a profiler (item 9.2) before choosing.
 
-**Underneath:**
-- Live range splitting.
-- Coalescing of copies.
-- Better use of x86 addressing modes (`[base + index*8 + disp]`) and of `lea`.
-- Measure with a profiler before choosing what to do.
+## 2.7 Measure again for the chart (P1, S)
+
+**In short:** the goal is to be as fast as the fastest languages, and the figures that say how far it is are older than the work that closed the gap. The speed rows of the README are from just before 0.14, and other programs used the machine during most later sessions.
+
+**How:** on a machine with nothing else running, after the speed branches are merged: `docs/bench/measure.py` in all languages in turns, `docs/charts/make_charts.py`, the ciphers, std/db against SQLite with an index, the HTTP servers, and the size of a hello world (the table says 16 KB; 22,016 bytes were measured on Windows on 22 December). Publish it whichever way it goes.

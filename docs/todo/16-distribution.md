@@ -6,15 +6,10 @@
 
 ## 16.2 Antivirus and code signing on Windows (P2, S)
 
-**In short:** executables written directly by a custom compiler are often flagged by antivirus programs and by SmartScreen, because they look unusual and are unsigned.
+**In short:** Windows Defender sometimes removes fresh programs by guesswork, also ours, because they are unsigned and nobody has seen them.
 
-**Underneath:**
-- Make the PE files look standard: correct checksum, a rich header is not needed, a version resource, a manifest.
-- Sign the compiler releases with a code-signing certificate.
-- Report false positives to the vendors. Test with Windows Defender in CI.
+**What is missing:** a version resource and a checksum in the file (it has a manifest), a code-signing certificate for the releases, which the owner has to buy, and reports of false positives to the vendors.
 
 ## 16.3 Smaller executables (P3, S)
 
-**In short:** "hello world" is 5.5 KB, and a guestbook site is 27 KB. That is already small, but the runtime parts that a program does not use (threads, for example) are always included.
-
-**Underneath:** a reachability pass over the whole program that drops unused runtime and library functions, including those reached only through the thread machinery.
+**In short:** a hello world is 22 KB on Windows and 20 KB on Linux. It was 5.5 KB before stack traces and overflow reports. The code for threads is added only to programs that use it. Find what the rest is, before deciding whether it can go.
