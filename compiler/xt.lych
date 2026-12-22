@@ -1,0 +1,273 @@
+// Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM.
+//
+// The passes, the ranges, the choice of instructions and the registers are those of RISC-V
+// (rv.lych); xt_legal, xt_emit, xt_enc and xt_stubs have what differs.
+//
+// The image for the flash memory runs from there ("direct boot"): the boot code finds two magic
+// words 1024 bytes after the start and jumps to what follows them. The one for RAM is loaded
+// over the serial port (tests/tools/rom_serial.py) or by the boot code from address 0 of the
+// flash memory, and lies above the stack. The bytes of both are the same: header, constants,
+// the constants of the code, the code, the table for stack traces.
+
+import "check.lych"
+import "rv.lych"
+import "xt_legal.lych"
+import "xt_stubs.lych"
+import "xt_image.lych"
+
+// The RAM for data; the same memory is seen for running at a distance.
+const XT_RAM = 0x3FC88000
+const XT_RAM_CODE = 0x6F0000
+// 416 KB, and the half of the last 64 KB that the cache of the flash memory does not take.
+const XT_RAM_SIZE = 0x68000
+const XT_HOLE = 0x400
+// Where the processor goes on an exception, from the start of a table at a multiple of 1024.
+const XT_VECTOR = 0x300
+// The code that shares one table of constants, for which `l32r` reaches 256 KB back.
+const XT_CLUSTER = 200000
+
+// What the chip needs before the program runs: its watchdogs would restart it, and the boot
+// code leaves the processor at 40 MHz.
+fn xt_board() [][]int {
+	unlock := 0x50D83AA1
+	return [
+		// the watchdog of the clock that runs in sleep, and the one that watches it
+		[0x600080B0, unlock],
+		[0x60008098, 0],
+		[0x600080B0, 0],
+		[0x600080B8, 0x8F1D312A],
+		[0x600080B4, 0, 1 << 31],
+		[0x600080B8, 0],
+		// the watchdogs of the two groups of timers
+		[0x6001F064, unlock],
+		[0x6001F048, 0],
+		[0x6001F064, 0],
+		[0x60020064, unlock],
+		[0x60020048, 0],
+		[0x60020064, 0],
+		// When the boot code has started the 480 MHz oscillator: a third of it.
+		[0x6000E040, 1 << 24, 0, 0],
+		[0x600C0010, 3, 1],
+		[0x600C0060, 0xFFF, 1 << 10],
+	]
+}
+
+fn xt_functions(p BkProg, h RvHost, out []RvCode, at []int, listing []str, want bool) {
+	index := p.cx.index
+	open := make([]int, 0)
+	for n in index {
+		if starts_with(n, "__chip_") && !contains(rv_word_calls(), n) { append(open, index[n]) }
+	}
+	words := map(rv_word_calls(), n => index[n])
+	r := rr_program(p, open, words)
+	r.funnel = true
+	sigs := rs_sigs(p, r)
+	bank := xt_bank()
+	for i, name in p.cx.names {
+		if !p.keep[i] { continue }
+		if f := p.funcs[i] {
+			if rf := r.funcs[i] {
+				l := rs_function(p, r, sigs, i, f, rf)
+				rl_optimize(l)
+				xl_legal(h, l)
+				al := rv_allocate(l, bank)
+				if want { append(listing, rv_text(l, xt_homes(al))) }
+				at[i] = len(out)
+				append(out, xt_emit(h, l, al))
+			}
+		} else {
+			at[i] = len(out)
+			append(out, xs_emit(h, name, xs_function(px_plain(name))))
+		}
+	}
+}
+
+fn xt_homes(al RvAlloc) []str {
+	out := make([]str, 0)
+	for v, l in al.loc {
+		if v == 0 { append(out, "0") } else if v < 32 { append(out, "a${v & 15}") } else if l >= RV_SLOT { append(out, "[${l - RV_SLOT}]") } else { append(out, "a${l & 15}") }
+	}
+	return out
+}
+
+// Where the code goes: the order of the functions, the start of each, and the tables of
+// constants between them.
+struct XtPlaces {
+	order []int
+	starts []int
+	// per function the table it uses
+	pool []int
+	pool_at []int
+	pools [][]RvLit
+	// per table, the place of each constant in it, by kind and value
+	known []map[int]int
+	end int
+}
+
+fn xt_key(l RvLit) int {
+	return (l.kind << 40) | (l.v & 0xFFFFFFFF)
+}
+
+fn _up(n int, to int) int {
+	return (n + to - 1) & (0 - to)
+}
+
+// Lays out the functions from offset `from` of the image on. Function `vector` must stand at an
+// address that is XT_VECTOR above a multiple of 1024; `base` is the address of offset 0.
+fn xt_layout(codes []RvCode, from int, base int, vector int) XtPlaces {
+	x := XtPlaces{order: [], starts: make([]int, len(codes)), pool: make([]int, len(codes)), pool_at: [], pools: [], known: [], end: 0}
+	// Which functions share a table.
+	size := XT_CLUSTER
+	for k, c in codes {
+		if size + len(c.bytes) > XT_CLUSTER && (k == 0 || size > 0) {
+			append(x.pools, [])
+			append(x.known, make(map[int]int))
+			size = 0
+		}
+		size += len(c.bytes)
+		n := len(x.pools) - 1
+		x.pool[k] = n
+		if k == vector { continue }
+		for l in c.lits { xt_add_lit(x, n, l) }
+	}
+	// The vector can end up behind any function, so its constants are in all tables.
+	for n in 0..len(x.pools) {
+		for l in codes[vector].lits { xt_add_lit(x, n, l) }
+	}
+	pc := from
+	last := -1
+	placed := false
+	for k, c in codes {
+		if k == vector { continue }
+		if x.pool[k] != last {
+			last = x.pool[k]
+			pc = _up(pc, 4)
+			append(x.pool_at, pc)
+			pc += 4 * len(x.pools[last])
+		}
+		pc = _up(pc, 4)
+		slot := _up(base + pc - XT_VECTOR, 1024) + XT_VECTOR - base
+		if !placed && (pc + len(c.bytes) > slot) {
+			pc = xt_put_vector(x, codes, vector, slot, last)
+			placed = true
+		}
+		append(x.order, k)
+		x.starts[k] = pc
+		pc += len(c.bytes)
+	}
+	if !placed { pc = xt_put_vector(x, codes, vector, _up(base + pc - XT_VECTOR, 1024) + XT_VECTOR - base, last) }
+	x.end = pc
+	return x
+}
+
+fn xt_put_vector(x XtPlaces, codes []RvCode, vector int, at int, pool int) int {
+	append(x.order, vector)
+	x.starts[vector] = at
+	x.pool[vector] = pool
+	return _up(at + len(codes[vector].bytes), 4)
+}
+
+fn xt_add_lit(x XtPlaces, n int, l RvLit) {
+	key := xt_key(l)
+	if has(x.known[n], key) { return }
+	x.known[n][key] = len(x.pools[n])
+	append(x.pools[n], l)
+}
+
+// The image for RAM, or for the flash memory.
+fn xt_generate(p BkProg, args []str, want bool, ram bool) RvImage {
+	cx := p.cx
+	// Room for the text of an overflow, which the selection adds.
+	ovf := lw_static_str(cx.statics, "integer overflow")
+	stack := rv_setting("LYCHEE_STACK", RV_STACK) & -16
+	img := RvImage{bytes: [], data_base: RV_FLASH_DATA, code_base: RV_FLASH_CODE, stack: stack}
+	hole := XT_HOLE
+	if ram {
+		img.data_base = XT_RAM + stack
+		img.code_base = img.data_base + XT_RAM_CODE
+		hole = 0
+	}
+	g := RvGen{p: p, data: [], base: img.data_base, hole: hole, static_at: make([]int, len(cx.statics.kinds), -1), global_at: make([]int, len(cx.prog.global_names), -1), globals: 0, messages: [], func_words: []}
+	assert ovf < len(g.static_at)
+	types_at := rv_begin(g, args)
+	h := RvHost{static_addr: n => rv_static(g, n), global_at: n => rv_global(g, n), message: n => rv_message(g, n)}
+	codes := make([]RvCode, 0)
+	at := make([]int, len(p.funcs), -1)
+	xt_functions(p, h, codes, at, img.listing, want)
+	first := len(codes)
+	append(codes, xs_emit(h, "__start", xs_start(xt_board(), cx.index["__entry"], cx.index["__stop_chip"], rv_global(g, -1))))
+	append(codes, xs_emit(h, "__retain", xs_retain()))
+	append(codes, xs_emit(h, "__release", xs_release(cx.index["__free"])))
+	vector := len(codes)
+	append(codes, xs_emit(h, "__exception", xs_exception(cx.index["__chip_exception"])))
+	helpers := [first + 1, first + 2]
+	messages := map(g.messages, m => rv_static(g, m))
+	rv_room(g, 4 * len(messages))
+	messages_at := len(g.data)
+	for m in messages { rv_word(g.data, m) }
+	if len(g.data) < hole + 16 { rv_room(g, hole + 16) }
+
+	x := xt_layout(codes, len(g.data), img.code_base, vector)
+	img.code_at = x.pool_at[0]
+	img.code_end = x.end
+	trace_at := _up(x.end, 4)
+	trace := rt_table(p, codes, x.order, x.starts, img.code_at, 0)
+	globals_at := XT_RAM + stack
+	if ram { globals_at += _up(trace_at + len(trace), 16) }
+	img.globals = g.globals
+	img.heap_lo = _up(globals_at + g.globals, 16)
+	img.heap_hi = XT_RAM + rv_setting("LYCHEE_RAM", XT_RAM_SIZE)
+	places := [globals_at, img.heap_lo, img.heap_hi, img.data_base + types_at, img.data_base, img.code_base + img.code_at, img.data_base + trace_at, img.data_base + messages_at, img.code_base + x.starts[vector] - XT_VECTOR]
+	func_at := (f int) => img.code_base + x.starts[at[f]]
+	value := (l RvLit) => {
+		if l.kind == 0 { return l.v }
+		if l.kind == 1 { return func_at(l.v) }
+		return places[l.v]
+	}
+
+	out := img.bytes
+	push(out, str(g.data))
+	pool := -1
+	for k in x.order {
+		if x.pool[k] != pool {
+			pool = x.pool[k]
+			while len(out) < x.pool_at[pool] { append(out, 0) }
+			for l in x.pools[pool] { rv_word(out, value(l)) }
+		}
+		while len(out) < x.starts[k] { append(out, 0) }
+		c := codes[k]
+		base := len(out)
+		push(out, str(c.bytes))
+		for f in c.fixes {
+			here := base + f.at
+			if f.kind == RX_LIT {
+				word := x.pool_at[pool] + 4 * x.known[pool][xt_key(c.lits[f.to])]
+				xe_set(out, here, xe_l32r(f.reg, _up(here, 4) - word), 3)
+			} else {
+				to := 0
+				if f.kind == RX_CALL { to = x.starts[at[f.to]] } else { to = x.starts[helpers[f.to]] }
+				xe_set(out, here, xe_call0(to - ((here & -4) + 4)), 3)
+			}
+		}
+		append(img.sizes, len(c.bytes))
+		append(img.names, c.name)
+	}
+	for k in 0..len(g.func_words) / 2 { rv_set_word(out, g.func_words[2 * k], func_at(g.func_words[2 * k + 1])) }
+	while len(out) < trace_at { append(out, 0) }
+	push(out, str(trace))
+	while len(out) & 15 != 0 { append(out, 0) }
+	img.entry = x.starts[first]
+	if !ram { xt_direct_boot(out, img.code_base + img.entry) }
+	return img
+}
+
+// What the boot code jumps to: it loads the address of the start from word 2 of the image.
+fn xt_direct_boot(out []byte, entry int) {
+	rv_set_word(out, 8, entry)
+	rv_set_word(out, XT_HOLE, RV_MAGIC)
+	rv_set_word(out, XT_HOLE + 4, RV_MAGIC)
+	code := make([]byte, 0)
+	xe_put(code, xe_l32r(2, XT_HOLE + 8 - 8))
+	xe_put(code, xe_jx(2))
+	for k, b in code { out[XT_HOLE + 8 + k] = b }
+}

@@ -36,6 +36,9 @@ struct RvImage {
 	heap_lo int
 	heap_hi int
 	stack int
+	// the addresses of the first byte, for reading and for running
+	data_base int
+	code_base int
 	// size of each function and its name, for a report
 	sizes []int
 	names []str
@@ -44,8 +47,11 @@ struct RvImage {
 
 struct RvGen {
 	p BkProg
-	// constants, from RV_HEADER of the image on
+	// constants, from RV_HEADER of the image on, and the address of the first byte
 	data []byte
+	base int
+	// where the boot code of the ESP32-S3 looks for its own 16 bytes, or 0
+	hole int
 	static_at []int
 	global_at []int
 	globals int
@@ -59,6 +65,10 @@ struct RvGen {
 fn rv_prepare(cx LwCx, lowered []?IrFunc) BkProg {
 	p := BkProg{cx: cx, linux: false, funcs: lowered, keep: [], helpers: []}
 	stubs := ru_names()
+	if has(cx.index, "__messages") {
+		append(stubs, "__messages")
+		append(stubs, "__cycles")
+	}
 	for i, name in cx.names {
 		if starts_with(name, "__") && contains(stubs, px_plain(name)) { p.funcs[i] = none }
 	}
@@ -137,14 +147,24 @@ fn rv_reached(p BkProg) []bool {
 
 // ---- constants and globals ----
 
+// Makes room for n bytes at a multiple of 8 that do not reach over the hole.
+fn rv_room(g RvGen, n int) {
+	while len(g.data) % 8 != 0 { append(g.data, 0) }
+	if len(g.data) < g.hole + 16 && len(g.data) + n > g.hole {
+		while len(g.data) < g.hole + 16 { append(g.data, 0) }
+	}
+}
+
 fn rv_static(g RvGen, id int) int {
 	if g.static_at[id] < 0 {
 		st := g.p.cx.statics
-		while len(g.data) % 8 != 0 { append(g.data, 0) }
+		size := 16
+		if st.kinds[id] == LS_STR { size = 33 + len(st.texts[id]) }
+		rv_room(g, size)
 		// The header: class 0, which nothing counts or frees.
 		rv_word(g.data, XM_IMMORTAL)
 		rv_word(g.data, 0)
-		at := RV_FLASH_DATA + len(g.data)
+		at := g.base + len(g.data)
 		if st.kinds[id] == LS_STR {
 			s := st.texts[id]
 			for w in [len(s), 0, len(s), 0, at + 24, 0] { rv_word(g.data, w) }
@@ -229,7 +249,7 @@ fn rv_functions(p BkProg, h RvHost, out []RvCode, at []int, listing []str, want 
 			if rf := r.funcs[i] {
 				l := rs_function(p, r, sigs, i, f, rf)
 				rl_optimize(l)
-				al := rv_allocate(l)
+				al := rv_allocate(l, rv_bank())
 				if want { append(listing, rv_text(l, rv_homes(al))) }
 				at[i] = len(out)
 				append(out, rv_emit(h, l, al))
@@ -251,7 +271,9 @@ fn rv_homes(al RvAlloc) []str {
 
 // The arguments that args() of the program gives: their number, then each with its length.
 fn rv_arguments(g RvGen, args []str) {
-	while len(g.data) % 4 != 0 { append(g.data, 0) }
+	size := 4
+	for a in args { size += len(a) + 8 }
+	rv_room(g, size)
 	rv_set_word(g.data, 12, len(g.data))
 	rv_word(g.data, len(args))
 	for a in args {
@@ -261,24 +283,28 @@ fn rv_arguments(g RvGen, args []str) {
 	}
 }
 
+// The header, the arguments and the type table, whose offset it returns.
+fn rv_begin(g RvGen, args []str) int {
+	for w in [RV_MAGIC, RV_MAGIC, 0, 0] { rv_word(g.data, w) }
+	rv_arguments(g, args)
+	table := xm_type_table(g.p.cx)
+	rv_room(g, len(table) * 8)
+	at := len(g.data)
+	for w in table {
+		rv_word(g.data, w)
+		rv_word(g.data, w >> 32)
+	}
+	return at
+}
+
 fn rv_generate(p BkProg, args []str, want bool) RvImage {
 	cx := p.cx
 	// Room for the text of an overflow, which the selection adds.
 	ovf := lw_static_str(cx.statics, "integer overflow")
-	g := RvGen{p: p, data: [], static_at: make([]int, len(cx.statics.kinds), -1), global_at: make([]int, len(cx.prog.global_names), -1), globals: 0, messages: [], func_words: []}
+	g := RvGen{p: p, data: [], base: RV_FLASH_DATA, hole: 0, static_at: make([]int, len(cx.statics.kinds), -1), global_at: make([]int, len(cx.prog.global_names), -1), globals: 0, messages: [], func_words: []}
 	assert ovf < len(g.static_at)
-	img := RvImage{bytes: []}
-	rv_word(g.data, RV_MAGIC)
-	rv_word(g.data, RV_MAGIC)
-	rv_word(g.data, 0)
-	rv_word(g.data, 0)
-	rv_arguments(g, args)
-	while len(g.data) % 8 != 0 { append(g.data, 0) }
-	types_at := len(g.data)
-	for w in xm_type_table(cx) {
-		rv_word(g.data, w)
-		rv_word(g.data, w >> 32)
-	}
+	img := RvImage{bytes: [], data_base: RV_FLASH_DATA, code_base: RV_FLASH_CODE}
+	types_at := rv_begin(g, args)
 	h := RvHost{static_addr: n => rv_static(g, n), global_at: n => rv_global(g, n), message: n => rv_message(g, n)}
 	codes := make([]RvCode, 0)
 	at := make([]int, len(p.funcs), -1)
@@ -311,7 +337,7 @@ fn rv_generate(p BkProg, args []str, want bool) RvImage {
 		pc += len(codes[k].bytes)
 	}
 	code_end := pc
-	trace := rt_table(p, codes, order, starts, code_at)
+	trace := rt_table(p, codes, order, starts, code_at, 1)
 	trace_at := (code_end + 3) & -4
 
 	img.stack = rv_setting("LYCHEE_STACK", RV_STACK) & -16

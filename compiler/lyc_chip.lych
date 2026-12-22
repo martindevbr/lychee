@@ -4,32 +4,46 @@ import "std/fs"
 import "rv.lych"
 import "rv_elf.lych"
 import "rv_sim.lych"
+import "xt.lych"
 
-// The image of a lowered program, with arguments for args().
-fn lyc_chip_image(cx LwCx, funcs []?IrFunc, args []str) RvImage {
-	return rv_generate(rv_prepare(cx, funcs), args, false)
+// Whether the program is for the ESP32-S3, by what its system layer has.
+fn lyc_xtensa(cx LwCx) bool {
+	return has(cx.index, "__messages")
 }
 
-// The bytes of the file that `build` writes: an ELF file when its name ends in .elf, else the
-// image as it goes into the flash memory from address 0.
+// The image of a lowered program, with arguments for args(). `out` is the file it goes to: for
+// the ESP32-S3 a name that ends in .ram asks for the image for RAM.
+fn lyc_chip_image(cx LwCx, funcs []?IrFunc, args []str, out str) RvImage {
+	p := rv_prepare(cx, funcs)
+	if lyc_xtensa(cx) { return xt_generate(p, args, false, ends_with(out, ".ram")) }
+	return rv_generate(p, args, false)
+}
+
+// The bytes of the file that `build` writes: an ELF file when its name ends in .elf, the file
+// for the boot code of the ESP32-S3 when it ends in .ram, else the image as it goes into the
+// flash memory from address 0.
 fn lyc_chip_file(img RvImage, out str) []byte {
+	if ends_with(out, ".ram") { return xi_image([XiPart{addr: img.data_base, bytes: img.bytes}], img.code_base + img.entry) }
 	if ends_with(out, ".elf") { return rv_elf(img) }
 	return img.bytes
 }
 
+// The most bytes of code: how far a call reaches.
+fn lyc_chip_code(cx LwCx) int {
+	if lyc_xtensa(cx) { return 524288 }
+	return 1048575
+}
+
 fn lyc_chip_report(img RvImage, out str) str {
-	return "${replace(out, "\\", "/")} (${len(img.bytes)} bytes of flash; RAM: ${img.globals} for globals, ${img.stack} for the stack, ${img.heap_hi - img.heap_lo} for the heap)"
+	memory := "flash"
+	if ends_with(out, ".ram") { memory = "RAM for the program" }
+	return "${replace(out, "\\", "/")} (${len(img.bytes)} bytes of ${memory}; RAM: ${img.globals} for globals, ${img.stack} for the stack, ${img.heap_hi - img.heap_lo} for the heap)"
 }
 
 // Runs an image in the simulator and returns its exit code. With LYCHEE_SIM=report, prints on
 // standard error what it took; a number is the most instructions to run, "1000 report"
 // both; with LYCHEE_SIM=pins, prints every change of a pin.
 fn lyc_simulate(img RvImage) int {
-	keep := env("LYCHEE_EXE") or ""
-	if keep != "" {
-		write_file(keep, str(lyc_chip_file(img, keep))) catch e { return 1 }
-		return 0
-	}
 	mode := env("LYCHEE_SIM") or ""
 	limit := parse_int(split(mode, " ")[0]) or 1 << 60
 	m := rm_new(img.bytes, img.heap_hi - RM_RAM)

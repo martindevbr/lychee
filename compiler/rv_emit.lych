@@ -31,6 +31,14 @@ struct RvCode {
 	fixes []RvFix
 	// offset of the instruction after a call << 32 | packed place
 	sites []int
+	// constants that are loaded from memory (Xtensa)
+	lits []RvLit
+}
+
+struct RvLit {
+	// 0: the number v; 1: the address of the code of function v; 2: a place of the image
+	kind int
+	v int
 }
 
 // What the code of a function needs from the whole program.
@@ -68,6 +76,7 @@ struct RvEmit {
 	fix_after []int
 	sites []int
 	site_after []int
+	lits []RvLit
 }
 
 fn rv_home(e RvEmit, v int) int {
@@ -139,7 +148,7 @@ fn rv_done(e RvEmit, d int) {
 }
 
 fn rv_saved_list(al RvAlloc) []int {
-	return filter(rv_callee_order(), r => (al.saved >> r) & 1 != 0)
+	return filter(al.bank.callee, r => (al.saved >> r) & 1 != 0)
 }
 
 fn rv_frame_size(al RvAlloc) int {
@@ -339,8 +348,18 @@ fn rv_call(e RvEmit, i RvInst) {
 
 // ---- jumps ----
 
+// The bytes that a jump over a distance takes, and the jump itself.
+fn rv_any_size(j RvJump, off int) int {
+	if j.op == RV_J { return rv_jump_size(off) }
+	return rv_branch_size(j.op, j.a, j.b, off)
+}
+
+fn rv_put_any(out []byte, j RvJump, off int) {
+	if j.op == RV_J { rv_put_jump(out, off, j.size) } else { rv_put_branch(out, j.op, j.a, j.b, off, j.size) }
+}
+
 // Finds the sizes of the branches, the smallest first, and puts them into the code.
-fn rv_finish(e RvEmit, name str) RvCode {
+fn rv_finish(e RvEmit, name str, size_of fn(RvJump, int) int, put fn([]byte, RvJump, int)) RvCode {
 	n := len(e.jumps)
 	// Bytes of the branches before branch k.
 	before := make([]int, n + 1)
@@ -350,8 +369,7 @@ fn rv_finish(e RvEmit, name str) RvCode {
 		for k in 0..n { before[k + 1] = before[k] + e.jumps[k].size }
 		for k, j in e.jumps {
 			off := e.label_at[j.label] + before[e.label_after[j.label]] - j.at - before[k]
-			size := 0
-			if j.op == RV_J { size = rv_jump_size(off) } else { size = rv_branch_size(j.op, j.a, j.b, off) }
+			size := size_of(j, off)
 			if size > j.size {
 				j.size = size
 				grown = true
@@ -366,7 +384,7 @@ fn rv_finish(e RvEmit, name str) RvCode {
 			at += 1
 		}
 		off := e.label_at[j.label] + before[e.label_after[j.label]] - j.at - before[k]
-		if j.op == RV_J { rv_put_jump(out, off, j.size) } else { rv_put_branch(out, j.op, j.a, j.b, off, j.size) }
+		put(out, j, off)
 	}
 	while at < len(e.out) {
 		append(out, e.out[at])
@@ -374,11 +392,11 @@ fn rv_finish(e RvEmit, name str) RvCode {
 	}
 	for k, x in e.fixes { x.at += before[e.fix_after[k]] }
 	for k, x in e.sites { e.sites[k] = x + (before[e.site_after[k]] << 32) }
-	return RvCode{name: name, bytes: out, frame: e.frame, fixes: e.fixes, sites: e.sites}
+	return RvCode{name: name, bytes: out, frame: e.frame, fixes: e.fixes, sites: e.sites, lits: e.lits}
 }
 
 fn rv_emit(h RvHost, f RvFunc, al RvAlloc) RvCode {
 	e := RvEmit{h: h, loc: al.loc, al: al, frame: rv_frame_size(al), out: [], label_at: make([]int, f.labels), label_after: make([]int, f.labels)}
 	for i in f.code { rv_inst(e, i) }
-	return rv_finish(e, f.name)
+	return rv_finish(e, f.name, rv_any_size, rv_put_any)
 }

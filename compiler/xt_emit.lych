@@ -1,0 +1,508 @@
+// Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size.
+//
+// Calls are the plain ones (call0): a0 gets the return address, a2 to a7 have the first six
+// words of arguments and the results, a12 to a15 are kept by the called function. a8 and a9 are
+// scratch here. In this file and in the lists of instructions a0 is register 16, because 0
+// stands for the constant 0.
+
+import "rv_emit.lych"
+import "xt_enc.lych"
+
+const XT_A0 = 16
+const XT_S0 = 8
+const XT_S1 = 9
+
+// `l32r` of constant `to` of the function; the kinds before are those of rv_emit.lych.
+const RX_LIT = 4
+
+fn xt_bank() RvBank {
+	return RvBank{caller: [7, 6, 5, 4, 3, 2, 11, 10], callee: [12, 13, 14, 15], first: 2, words: 6, link: XT_A0}
+}
+
+fn xt_rrr(e RvEmit, op int, d int, a int, b int) {
+	xe_rrr(e.out, op, d & 15, a & 15, b & 15)
+}
+
+fn xt_mov(e RvEmit, d int, a int) {
+	if d != a { xe_mov(e.out, d & 15, a & 15) }
+}
+
+// d = a constant of the program that is known at the end.
+fn xt_lit(e RvEmit, d int, kind int, v int) {
+	at := -1
+	for k, l in e.lits {
+		if l.kind == kind && l.v == v { at = k }
+	}
+	if at < 0 {
+		at = len(e.lits)
+		append(e.lits, RvLit{kind: kind, v: v})
+	}
+	rv_fix(e, RX_LIT, at, d & 15)
+	xe_put(e.out, 0)
+}
+
+fn xt_li(e RvEmit, d int, v int) {
+	v = (v << 32) >> 32
+	if xe_fits_movi(v) { xe_movi(e.out, d & 15, v) } else { xt_lit(e, d, 0, v) }
+}
+
+// d = a + v
+fn xt_addi(e RvEmit, d int, a int, v int) {
+	if v == 0 {
+		xt_mov(e, d, a)
+		return
+	}
+	hi := (v + 128) & -256
+	while hi != 0 {
+		step := min(max(hi, -32768), 32512)
+		xe_addi(e.out, d & 15, a & 15, step)
+		a = d
+		hi -= step
+	}
+	lo := v - ((v + 128) & -256)
+	if lo != 0 { xe_addi(e.out, d & 15, a & 15, lo) }
+}
+
+// A load or store at any distance; `far` is a register for the address when it needs one.
+fn xt_mem(e RvEmit, op int, r int, base int, off int, far int) {
+	if !xe_fits_mem(op, off) {
+		hi := off & -256
+		xt_addi(e, far, base, hi)
+		base = far
+		off -= hi
+	}
+	xe_mem(e.out, op, r & 15, base & 15, off)
+}
+
+// ---- the frame ----
+
+fn xt_load_frame(e RvEmit, r int, off int) {
+	xt_mem(e, XE_L32I, r, 1, off, r)
+}
+
+fn xt_store_frame(e RvEmit, r int, off int) {
+	far := XT_S0
+	if r == XT_S0 { far = XT_S1 }
+	xt_mem(e, XE_S32I, r, 1, off, far)
+}
+
+// The register that holds v, which may first come into scratch.
+fn xt_in(e RvEmit, v int, scratch int) int {
+	if v == 0 {
+		xe_movi(e.out, scratch, 0)
+		return scratch
+	}
+	h := rv_home(e, v)
+	if h < 32 { return h }
+	xt_load_frame(e, scratch, rv_slot_at(e, h))
+	return scratch
+}
+
+fn xt_dest(e RvEmit, d int) int {
+	h := rv_home(e, d)
+	if h >= RV_SLOT || h < 0 { return XT_S0 }
+	return h
+}
+
+fn xt_done(e RvEmit, d int) {
+	h := rv_home(e, d)
+	if h >= RV_SLOT { xt_store_frame(e, XT_S0, rv_slot_at(e, h)) }
+}
+
+// d = v, wherever the two are.
+fn xt_copy(e RvEmit, d int, v int) {
+	h := rv_home(e, d)
+	if v == 0 {
+		r := xt_dest(e, d)
+		xe_movi(e.out, r & 15, 0)
+		xt_done(e, d)
+	} else if h >= RV_SLOT {
+		xt_store_frame(e, xt_in(e, v, XT_S0), rv_slot_at(e, h))
+	} else {
+		xt_mov(e, h, xt_in(e, v, h))
+	}
+}
+
+// The first instruction makes the upper part of the frame, so that the return address and the
+// saved registers are near.
+fn xt_top(frame int) int {
+	return min(frame, 128)
+}
+
+fn xt_prologue(e RvEmit) {
+	if e.frame == 0 { return }
+	top := xt_top(e.frame)
+	xe_addi(e.out, 1, 1, -top)
+	xe_mem(e.out, XE_S32I, 0, 1, top - 4)
+	for k, r in rv_saved_list(e.al) { xe_mem(e.out, XE_S32I, r, 1, top - 8 - 4 * k) }
+	if e.frame > top { xt_addi(e, 1, 1, top - e.frame) }
+}
+
+fn xt_epilogue(e RvEmit) {
+	if e.frame != 0 {
+		top := xt_top(e.frame)
+		if e.frame > top { xt_addi(e, 1, 1, e.frame - top) }
+		for k, r in rv_saved_list(e.al) { xe_mem(e.out, XE_L32I, r, 1, top - 8 - 4 * k) }
+		xe_mem(e.out, XE_L32I, 0, 1, top - 4)
+		xt_addi(e, 1, 1, top)
+	}
+	// ret.n
+	xe_half(e.out, 0xF00D)
+}
+
+// ---- moves ----
+
+// Moves between registers as if all at once; a circle goes through a9.
+fn xt_shuffle(e RvEmit, dst []int, src []int) {
+	while len(dst) > 0 {
+		done := false
+		for k in 0..len(dst) {
+			if !contains(src, dst[k]) || dst[k] == src[k] {
+				xt_mov(e, dst[k], src[k])
+				remove(dst, k)
+				remove(src, k)
+				done = true
+				break
+			}
+		}
+		if done { continue }
+		xt_mov(e, XT_S1, src[0])
+		src[0] = XT_S1
+	}
+}
+
+// Words beyond the registers go to the bottom of the frame.
+fn xt_pass_stack(e RvEmit, args []int) {
+	words := e.al.bank.words
+	for k, a in args {
+		if k >= words { xt_store_frame(e, xt_in(e, a, XT_S0), 4 * (k - words)) }
+	}
+}
+
+// Words into the argument registers.
+fn xt_pass(e RvEmit, args []int) {
+	dst := make([]int, 0)
+	src := make([]int, 0)
+	args = args[..min(len(args), e.al.bank.words)]
+	for k, a in args {
+		if a != 0 && rv_home(e, a) < 32 {
+			append(dst, 2 + k)
+			append(src, rv_home(e, a))
+		}
+	}
+	xt_shuffle(e, dst, src)
+	for k, a in args {
+		if a == 0 { xe_movi(e.out, 2 + k, 0) } else if rv_home(e, a) >= 32 { xt_load_frame(e, 2 + k, rv_slot_at(e, rv_home(e, a))) }
+	}
+}
+
+// Words from the argument registers, and with `stack` from the frame of the caller, to their homes.
+fn xt_receive(e RvEmit, rets []int, stack bool) {
+	words := e.al.bank.words
+	dst := make([]int, 0)
+	src := make([]int, 0)
+	for k, r in rets {
+		h := rv_home(e, r)
+		if k >= words || h < 0 { continue }
+		if h >= 32 {
+			xt_store_frame(e, 2 + k, rv_slot_at(e, h))
+		} else {
+			append(dst, h)
+			append(src, 2 + k)
+		}
+	}
+	xt_shuffle(e, dst, src)
+	for k, r in rets {
+		if k < words || !stack || rv_home(e, r) < 0 { continue }
+		xt_load_frame(e, xt_dest(e, r), e.frame + 4 * (k - words))
+		xt_done(e, r)
+	}
+}
+
+// ---- instructions that become several ----
+
+// The instructions that `f` writes, apart from the code.
+fn xt_part(e RvEmit, f fn(RvEmit)) []byte {
+	whole := e.out
+	e.out = []
+	f(e)
+	part := e.out
+	e.out = whole
+	return part
+}
+
+// Skips the bytes of `part` when a is not below b, without sign.
+fn xt_unless_below(e RvEmit, a int, b int, part []byte) {
+	xe_put(e.out, xe_branch(XE_BGEU, a & 15, b & 15, len(part) - 1))
+	push(e.out, str(part))
+}
+
+// d = 1 when a is below b, else 0; or the other way round.
+fn xt_below(e RvEmit, i RvInst) {
+	a := xt_in(e, i.a, XT_S0)
+	b := xt_in(e, i.b, XT_S1)
+	d := xt_dest(e, i.d)
+	yes := XE_BLT
+	if i.op == RV_SLTU { yes = XE_BLTU }
+	// bge and bgeu
+	if i.x == 1 { yes += 8 }
+	if d != a && d != b {
+		// d = 1, and 0 when it does not jump over that.
+		xe_movi(e.out, d & 15, 1)
+		xe_put(e.out, xe_branch(yes, a & 15, b & 15, 1))
+		xe_movi(e.out, d & 15, 0)
+	} else {
+		xe_put(e.out, xe_branch(yes, a & 15, b & 15, 4))
+		xe_movi(e.out, d & 15, 0)
+		xe_put(e.out, xe_j(1))
+		xe_movi(e.out, d & 15, 1)
+	}
+	xt_done(e, i.d)
+}
+
+fn xt_carry(e RvEmit, i RvInst) {
+	step := 1
+	if i.op == XT_BORROW { step = -1 }
+	x := xt_in(e, i.args[0], XT_S0)
+	y := xt_in(e, i.args[1], XT_S1)
+	d := xt_dest(e, i.d)
+	h := rv_home(e, i.a)
+	if d == h {
+		xt_unless_below(e, x, y, xt_part(e, f => { xe_addi(f.out, d & 15, d & 15, step) }))
+		return
+	}
+	get := (f RvEmit) => { xt_mov(f, d, xt_in(f, i.a, d)) }
+	if d != x && d != y {
+		get(e)
+		xt_unless_below(e, x, y, xt_part(e, f => { xe_addi(f.out, d & 15, d & 15, step) }))
+	} else {
+		// The target is one of the two that are compared: compare first.
+		plain := xt_part(e, get)
+		more := plain[..]
+		xe_addi(more, d & 15, d & 15, step)
+		xe_put(more, xe_j(len(plain) - 1))
+		xt_unless_below(e, x, y, more)
+		push(e.out, str(plain))
+	}
+	xt_done(e, i.d)
+}
+
+fn xt_shift(e RvEmit, i RvInst) {
+	op := i.op
+	n := 0
+	if op == XT_LEFT || op == XT_RIGHT { n = xt_in(e, i.args[1], XT_S0) } else { n = xt_in(e, i.b, XT_S0) }
+	left := op == RV_SLL || op == XT_LEFT
+	set := XE_SSR
+	if left { set = XE_SSL }
+	xe_put(e.out, set | ((n & 15) << 8))
+	a := xt_in(e, i.a, XT_S0)
+	d := xt_dest(e, i.d)
+	if op == RV_SLL {
+		xt_rrr(e, XE_SLL, d, a, 0)
+	} else if op == RV_SRL {
+		xt_rrr(e, XE_SRL, d, 0, a)
+	} else if op == RV_SRA {
+		xt_rrr(e, XE_SRA, d, 0, a)
+	} else {
+		xt_rrr(e, XE_SRC, d, a, xt_in(e, i.args[0], XT_S1))
+	}
+	xt_done(e, i.d)
+}
+
+// Two registers in, one out, in one instruction.
+fn xt_two(e RvEmit, op int, i RvInst) {
+	a := xt_in(e, i.a, XT_S0)
+	b := xt_in(e, i.b, XT_S1)
+	xt_rrr(e, op, xt_dest(e, i.d), a, b)
+	xt_done(e, i.d)
+}
+
+fn xt_one(e RvEmit, i RvInst) {
+	op := i.op
+	a := xt_in(e, i.a, XT_S0)
+	d := xt_dest(e, i.d)
+	if op == RV_ADDI { xt_addi(e, d, a, i.imm) }
+	if op == RV_SLLI { xe_slli(e.out, d & 15, a & 15, i.imm) }
+	if op == RV_SRLI { xe_srli(e.out, d & 15, a & 15, i.imm) }
+	if op == RV_SRAI { xe_srai(e.out, d & 15, a & 15, i.imm) }
+	if op == XT_BITS { xe_extui(e.out, d & 15, a & 15, i.imm >> 8, i.imm & 255) }
+	if op == XT_ZERO {
+		// 32 zeros above the highest 1, or fewer.
+		xe_put(e.out, XE_NSAU | ((a & 15) << 8) | ((d & 15) << 4))
+		xe_srli(e.out, d & 15, d & 15, 5)
+	}
+	if op == XT_SOME {
+		xe_movi(e.out, XT_S1, 1)
+		xt_rrr(e, XE_MINU, d, a, XT_S1)
+	}
+	xt_done(e, i.d)
+}
+
+// ---- instructions ----
+
+fn xt_memory(e RvEmit, i RvInst) {
+	op := i.op
+	// What a device sees comes in the order of the program.
+	if op == RV_LWV || (op == RV_SW && i.x == 1) { xe_put(e.out, XE_MEMW) }
+	a := xt_in(e, i.a, XT_S0)
+	if op == RV_SW || op == RV_SB {
+		b := xt_in(e, i.b, XT_S1)
+		how := XE_S32I
+		if op == RV_SB { how = XE_S8I }
+		xt_mem(e, how, b, a, i.imm, XT_S0)
+		return
+	}
+	how := XE_L32I
+	if op == RV_LBU { how = XE_L8UI }
+	d := xt_dest(e, i.d)
+	xt_mem(e, how, d, a, i.imm, XT_S0)
+	xt_done(e, i.d)
+}
+
+fn xt_branch(e RvEmit, i RvInst) {
+	a := xt_in(e, i.a, XT_S0)
+	b := i.imm
+	if rv_reads_b(i.op) { b = xt_in(e, i.b, XT_S1) & 15 }
+	rv_jump_to(e, i.op, a & 15, b, i.x)
+}
+
+fn xt_inst(e RvEmit, i RvInst) {
+	op := i.op
+	if op == RV_LABEL {
+		e.label_at[i.x] = len(e.out)
+		e.label_after[i.x] = len(e.jumps)
+	} else if rv_is_branch(op) {
+		xt_branch(e, i)
+	} else if op == RV_J {
+		rv_jump_to(e, op, 0, 0, i.x)
+	} else if op >= RV_LW && op <= RV_SB {
+		xt_memory(e, i)
+	} else if op == RV_MV {
+		xt_copy(e, i.d, i.a)
+	} else if op == RV_LI || op == RV_LS {
+		v := i.imm
+		if op == RV_LS {
+			f := e.h.static_addr
+			v = f(i.x)
+		}
+		xt_li(e, xt_dest(e, i.d), v)
+		xt_done(e, i.d)
+	} else if op == RV_LF || op == XT_GLOBALS {
+		kind := 1
+		if op == XT_GLOBALS { kind = 2 }
+		xt_lit(e, xt_dest(e, i.d), kind, i.x)
+		xt_done(e, i.d)
+	} else if op == RV_CALL {
+		xt_call(e, i)
+	} else if op == RV_ENTER {
+		xt_prologue(e)
+		xt_receive(e, i.rets, true)
+	} else if op == RV_RET {
+		xt_pass(e, i.args)
+		xt_epilogue(e)
+	} else if op == RV_RETAIN || op == RV_RELEASE {
+		xt_mov(e, XT_S0, xt_in(e, i.a, XT_S0))
+		rv_fix(e, RX_HELPER, op - RV_RETAIN, 0)
+		xe_put(e.out, 0)
+	} else if op == RV_TRAP {
+		// An exception, so that no register is lost: std/os_chip_s3.lych reads what follows.
+		f := e.h.message
+		xe_put(e.out, XE_SYSCALL)
+		xe_half(e.out, f(i.x))
+		xe_word(e.out, i.imm)
+	} else if op == RV_RAW {
+		xe_put(e.out, i.imm)
+	} else if op == XT_CARRY || op == XT_BORROW {
+		xt_carry(e, i)
+	} else if op == RV_SLL || op == RV_SRL || op == RV_SRA || op == XT_LEFT || op == XT_RIGHT {
+		xt_shift(e, i)
+	} else if op == RV_SLT || op == RV_SLTU {
+		xt_below(e, i)
+	} else if op == RV_SUB && i.a == 0 {
+		b := xt_in(e, i.b, XT_S1)
+		xt_rrr(e, XE_NEG, xt_dest(e, i.d), 0, b)
+		xt_done(e, i.d)
+	} else if op == XT_ADDX {
+		xt_two(e, XE_ADDX2 + (i.imm - 1) * 0x100000, i)
+	} else if op == XT_SRC {
+		xe_ssai(e.out, i.imm)
+		xt_two(e, XE_SRC, i)
+	} else if rv_is_alu(op) {
+		xt_two(e, [XE_ADD, XE_SUB, 0, 0, 0, XE_XOR, 0, 0, XE_OR, XE_AND, XE_MULL, XE_MULSH, XE_MULUH, XE_QUOS, XE_QUOU, XE_REMS, XE_REMU][op], i)
+	} else {
+		xt_one(e, i)
+	}
+}
+
+fn xt_call(e RvEmit, i RvInst) {
+	xt_pass_stack(e, i.args)
+	if i.x < 0 {
+		// The address waits in a8 while the arguments move.
+		xt_mov(e, XT_S0, xt_in(e, i.a, XT_S0))
+		xt_pass(e, i.args)
+		xe_put(e.out, xe_callx0(XT_S0))
+	} else {
+		xt_pass(e, i.args)
+		rv_fix(e, RX_CALL, i.x, 0)
+		xe_put(e.out, 0)
+	}
+	if i.imm & 0xFFFFF != 0 {
+		append(e.sites, len(e.out) << 32 | i.imm)
+		append(e.site_after, len(e.jumps))
+	}
+	xt_receive(e, i.rets, false)
+}
+
+// ---- jumps ----
+
+// Whether a branch compares with 0, which reaches farther.
+fn xt_with_zero(j RvJump) bool {
+	return j.op >= XT_BEQC && j.op <= XT_BGEC && j.b == 0
+}
+
+// The bytes of a jump over `off` bytes from its start: 6 for a branch over a jump.
+fn xt_size(j RvJump, off int) int {
+	if j.op == RV_J { return 3 }
+	off -= 4
+	if xt_with_zero(j) {
+		if j.op <= XT_BNEC && off >= 0 && off <= 63 { return 2 }
+		if off >= -2048 && off <= 2047 { return 3 }
+		return 6
+	}
+	if off >= -128 && off <= 127 { return 3 }
+	return 6
+}
+
+// The 3 bytes of a branch.
+fn xt_branch_bits(op int, a int, b int, off int) int {
+	if op >= XT_BEQC && op <= XT_BGEUC {
+		k := op - XT_BEQC
+		if b == 0 && k <= 3 { return xe_branch0([XE_BEQZ, XE_BNEZ, XE_BLTZ, XE_BGEZ][k], a, off) }
+		place := 0
+		if k <= 3 { place = xe_b4(b) } else { place = xe_b4u(b) }
+		return xe_branch_const([XE_BEQI, XE_BNEI, XE_BLTI, XE_BGEI, XE_BLTUI, XE_BGEUI][k], a, place, off)
+	}
+	if op >= XT_BNONE { return xe_branch([XE_BNONE, XE_BANY][op - XT_BNONE], a, b, off) }
+	return xe_branch([XE_BEQ, XE_BNE, XE_BLT, XE_BGE, XE_BLTU, XE_BGEU][op - RV_BEQ], a, b, off)
+}
+
+fn xt_put_jump(out []byte, j RvJump, off int) {
+	off -= 4
+	if j.op == RV_J {
+		assert off >= -131072 && off <= 131071
+		xe_put(out, xe_j(off))
+	} else if j.size == 2 {
+		xe_half(out, xe_branch0_short([XE_BEQZ, XE_BNEZ][j.op - XT_BEQC], j.a, off))
+	} else if j.size == 3 {
+		xe_put(out, xt_branch_bits(j.op, j.a, j.b, off))
+	} else {
+		xe_put(out, xt_branch_bits(rv_inverse(j.op), j.a, j.b, 2))
+		xe_put(out, xe_j(off - 3))
+	}
+}
+
+fn xt_emit(h RvHost, f RvFunc, al RvAlloc) RvCode {
+	e := RvEmit{h: h, loc: al.loc, al: al, frame: rv_frame_size(al), out: [], label_at: make([]int, f.labels), label_after: make([]int, f.labels), lits: []}
+	for i in f.code { xt_inst(e, i) }
+	return rv_finish(e, f.name, xt_size, xt_put_jump)
+}

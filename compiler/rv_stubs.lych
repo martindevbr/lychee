@@ -285,7 +285,7 @@ fn ru_function(name str) RvStub {
 }
 
 fn ru_emit(h RvHost, name str, s RvStub) RvCode {
-	e := RvEmit{h: h, loc: [], al: RvAlloc{}, frame: s.frame, out: [], label_at: make([]int, 10), label_after: make([]int, 10)}
+	e := RvEmit{h: h, loc: [], al: RvAlloc{bank: rv_bank()}, frame: s.frame, out: [], label_at: make([]int, 10), label_after: make([]int, 10)}
 	k := 0
 	for n in 0..len(s.code) + 1 {
 		while k < len(s.marks) && s.marks[k].at == n {
@@ -296,5 +296,5 @@ fn ru_emit(h RvHost, name str, s RvStub) RvCode {
 		}
 		if n < len(s.code) { rv_inst(e, s.code[n]) }
 	}
-	return rv_finish(e, name)
+	return rv_finish(e, name, rv_any_size, rv_put_any)
 }

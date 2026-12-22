@@ -296,7 +296,8 @@ fn rs_inline_call(s RvSel, i IrInst) bool {
 		return true
 	}
 	if name == "__reg_set" {
-		rs_emit(s, RvInst{op: RV_SW, a: rs_lo(s, args[0]), b: rs_lo(s, args[1])})
+		// x: a device, not memory
+		rs_emit(s, RvInst{op: RV_SW, a: rs_lo(s, args[0]), b: rs_lo(s, args[1]), x: 1})
 		return true
 	}
 	if name == "__divu32" || name == "__remu32" {

@@ -273,8 +273,9 @@ fn rs_shift(s RvSel, op int, x RvPair, n int) RvPair {
 	if n == 0 { return x }
 	if op == IB_SHL {
 		if n >= 32 { return RvPair{lo: 0, hi: rs_imm(s, RV_SLLI, x.lo, n - 32)} }
-		up := rs_imm(s, RV_SRLI, x.lo, 32 - n)
-		if x.hi != 0 { up = rs_op(s, RV_OR, rs_imm(s, RV_SLLI, x.hi, n), up) }
+		up := 0
+		if x.hi == 0 || !s.r.funnel { up = rs_imm(s, RV_SRLI, x.lo, 32 - n) } else { up = rs_pair_shift(s, x, 32 - n) }
+		if x.hi != 0 && !s.r.funnel { up = rs_op(s, RV_OR, rs_imm(s, RV_SLLI, x.hi, n), up) }
 		return RvPair{lo: rs_imm(s, RV_SLLI, x.lo, n), hi: up}
 	}
 	right := RV_SRLI
@@ -284,9 +285,17 @@ fn rs_shift(s RvSel, op int, x RvPair, n int) RvPair {
 		if op == IB_SAR && x.hi != 0 { top = rs_imm(s, RV_SRAI, x.hi, 31) }
 		return RvPair{lo: rs_imm(s, right, x.hi, n - 32), hi: top}
 	}
-	low := rs_imm(s, RV_SRLI, x.lo, n)
-	if x.hi != 0 { low = rs_op(s, RV_OR, low, rs_imm(s, RV_SLLI, x.hi, 32 - n)) }
+	low := 0
+	if x.hi == 0 || !s.r.funnel { low = rs_imm(s, RV_SRLI, x.lo, n) } else { low = rs_pair_shift(s, x, n) }
+	if x.hi != 0 && !s.r.funnel { low = rs_op(s, RV_OR, low, rs_imm(s, RV_SLLI, x.hi, 32 - n)) }
 	return RvPair{lo: low, hi: rs_imm(s, right, x.hi, n)}
+}
+
+// The lowest 32 bits of a pair shifted right by 1 to 31, in one instruction.
+fn rs_pair_shift(s RvSel, x RvPair, n int) int {
+	d := rs_temp(s)
+	rs_emit(s, RvInst{op: XT_SRC, d: d, a: x.hi, b: x.lo, imm: n})
+	return d
 }
 
 // A shift by a value from 0 to 63.
@@ -312,6 +321,20 @@ fn rs_shift_by(s RvSel, i IrInst) {
 	}
 	rs_jump(s, end)
 	rs_place(s, small)
+	if s.r.funnel {
+		if i.sub == IB_SHL {
+			rs_emit(s, RvInst{op: XT_LEFT, d: hi, a: x.hi, args: [x.lo, n]})
+			rs_emit(s, RvInst{op: RV_SLL, d: lo, a: x.lo, b: n})
+		} else {
+			rs_emit(s, RvInst{op: XT_RIGHT, d: lo, a: x.hi, args: [x.lo, n]})
+			op := RV_SRL
+			if i.sub == IB_SAR { op = RV_SRA }
+			rs_emit(s, RvInst{op: op, d: hi, a: x.hi, b: n})
+		}
+		rs_place(s, end)
+		rs_set(s, i.d, RvPair{lo: lo, hi: hi})
+		return
+	}
 	rest := rs_imm(s, RV_XORI, n, 31)
 	if i.sub == IB_SHL {
 		cross := rs_op(s, RV_SRL, rs_imm(s, RV_SRLI, x.lo, 1), rest)
@@ -395,7 +418,11 @@ fn ra_bin(s RvSel, i IrInst) {
 		if ir_is_reg(i.b) { rs_shift_by(s, i) } else { rs_set(s, i.d, rs_shift(s, op, rs_pair(s, i.a), i.b & 63)) }
 	} else if op == IB_ROL32 {
 		x := rs_lo(s, i.a)
-		if ir_is_reg(i.b) {
+		if s.r.funnel && (ir_is_reg(i.b) || i.b & 31 != 0) {
+			d := rs_temp(s)
+			if ir_is_reg(i.b) { rs_emit(s, RvInst{op: XT_LEFT, d: d, a: x, args: [x, rs_lo(s, i.b)]}) } else { rs_emit(s, RvInst{op: XT_SRC, d: d, a: x, b: x, imm: 32 - (i.b & 31)}) }
+			rs_set(s, i.d, RvPair{lo: d, hi: 0})
+		} else if ir_is_reg(i.b) {
 			n := rs_lo(s, i.b)
 			rs_set(s, i.d, RvPair{lo: rs_op(s, RV_OR, rs_op(s, RV_SLL, x, n), rs_op(s, RV_SRL, x, rs_op(s, RV_SUB, 0, n))), hi: 0})
 		} else {
