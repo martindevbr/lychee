@@ -121,7 +121,7 @@ def bench():
             r = subprocess.run([lyc(), "build", "--target", "esp32c3", path, "-o", os.path.join(d, "a.bin")], cwd=ROOT, capture_output=True, text=True, env=env)
             flash = int(re.search(r"\((\d+) bytes", r.stdout).group(1))
             # blink never ends: its limit.
-            mode = "5000000" if "blink" in path else "report"
+            mode = "5000000 report" if "blink" in path else "report"
             r = subprocess.run([lyc(), "run", "--target", "esp32c3", path, *args], cwd=ROOT, capture_output=True, text=True, env={**env, "LYCHEE_SIM": mode})
             m = re.search(r"(\d+) instructions; RAM used: stack (\d+), globals and heap (\d+)", r.stderr)
             if args and r.stdout != native(src, d, args=args).stdout:
@@ -141,7 +141,7 @@ PLANTS = [
     ("a shift by 32 or more keeps the upper half", "compiler/rv_arith.lych", "rs_emit(s, RvInst{op: RV_MV, d: hi, a: 0})", "rs_emit(s, RvInst{op: RV_MV, d: hi, a: x.hi})"),
     ("a value that lives across a call gets a register that calls change", "compiler/rv_alloc.lych", "permitted = callee_mask", "permitted = all"),
     ("a value read in a loop is not kept until its end", "compiler/rv_alloc.lych", "rv_touch(s, v, 2 * r.to - 1)", "rv_touch(s, v, 2 * r.from)"),
-    ("moves in a circle lose a value", "compiler/rv_emit.lych", "\t\tsrc[0] = RV_T6\n", ""),
+    ("moves in a circle lose a value", "compiler/rv_emit.lych", "rv_op(e, RV_MV, RV_T6, src[0], 0, 0)", ""),
     ("long branches are taken as short", "compiler/rv_enc.lych", "if off >= -4096 && off <= 4094 { return 4 }", "if off >= -8192 && off <= 8190 { return 4 }"),
     ("copies are followed after the original changed", "compiler/rv_flow.lych", "if from[m] == x { from[m] = -1 }", ""),
     ("release forgets a register", "compiler/rv_stubs.lych", "regs := [1, 10, 11, 12, 13, 14, 15,", "regs := [1, 10, 11, 12, 13, 14, 14,"),

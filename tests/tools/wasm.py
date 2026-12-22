@@ -219,8 +219,9 @@ def plant(cases, part, plants, flag, suites_differ, own):
     tools = os.path.join(ROOT, "tests", "tools")
     tests = [("loops", ["fuzz_loops.py", "--cases", str(cases)]), ("floats", ["fuzz_floats.py", "--programs", str(cases // 4)]), ("refs", ["fuzz_refs.py", "--programs", str(cases // 4)])]
     missed = 0
-    for what, file, old, new in plants:
-        if part not in what:
+    # First nothing is broken: the tests must be silent then.
+    for what, file, old, new in [("nothing", "SPEC.md", "", "")] + plants:
+        if file != "SPEC.md" and part not in what:
             continue
         shutil.rmtree(base, ignore_errors=True)
         # The compiler embeds files of the other directories.
@@ -232,10 +233,10 @@ def plant(cases, part, plants, flag, suites_differ, own):
         path = os.path.join(base, file)
         with open(path, encoding="utf-8") as f:
             src = f.read()
-        if src.count(old) != 1:
+        if old and src.count(old) != 1:
             sys.exit(f"--plant: {file} does not have this text once: {old}")
         with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write(src.replace(old, new))
+            f.write(src.replace(old, new) if old else src)
         env = {**os.environ, "LYC": lyc("target/plant/compiler", os.path.join(base, "lyc" + EXE)), "LYCHEE_STD": os.path.join(base, "std")}
         found = []
         for name, args in tests:
@@ -250,6 +251,10 @@ def plant(cases, part, plants, flag, suites_differ, own):
         for k in ("LYC", "LYCHEE_STD"):
             del os.environ[k]
         del own["LYCHEE_STD"]
+        if file == "SPEC.md":
+            if found:
+                sys.exit(f"without any error, these differ: {', '.join(found)}")
+            continue
         missed += not found
         print(f"{'found' if found else 'MISSED'}  {what}: {', '.join(found)}", flush=True)
     shutil.rmtree(base, ignore_errors=True)
