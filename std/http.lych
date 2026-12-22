@@ -280,6 +280,8 @@ struct HttpServerConn {
 	out []byte
 	sent int
 	keep bool
+	// The request being answered is HTTP/1.0, whose clients must be told that a connection stays.
+	old bool
 	// Waiting until the socket can take more output.
 	waiting bool
 	// time_ms() of the last bytes read or written; a connection silent for __HTTP_READ_MS closes
@@ -1280,6 +1282,7 @@ fn __http_step(cn HttpServerConn, w HttpWorker, state int) bool {
 		}
 		// HTTP/1.0 closes after each request unless it asks to keep the connection.
 		keep := !(q + 8 < head && __ldb(b + q + 8) == 48 && __ldb(b + q + 7) == 46)
+		cn.old = !keep
 		while q < head && __ldb(b + q) != 10 { q += 1 }
 		q += 1
 		headers := make(map[str]str)
@@ -1370,7 +1373,7 @@ fn __http_respond(cn HttpServerConn, w HttpWorker, state int, req Request, keep 
 		__http_put_header(out, "Content-Type", ctype)
 		push(out, "\r\nContent-Length: ")
 		if cn.file == -1 { push(out, __itoa(len(r.body))) } else { push(out, __itoa(cn.stop - cn.pos)) }
-		if !keep { push(out, "\r\nConnection: close") }
+		if !keep { push(out, "\r\nConnection: close") } else if cn.old { push(out, "\r\nConnection: keep-alive") }
 	}
 	for k, v in r.headers {
 		// Written above already; a response passed on from the client has them too.

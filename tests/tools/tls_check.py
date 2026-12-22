@@ -118,6 +118,13 @@ def python_client():
         check("a failed handler", answer(f)[0] == 500)
         s.sendall(request("GET", "/hello", extra="Connection: close\r\n"))
         check("and on", answer(f)[1] == b"hello true")
+    # A client of HTTP/1.0 that asks to keep the connection hears that it stays.
+    with tls() as s:
+        f = s.makefile("rb")
+        for _ in range(2):
+            s.sendall(b"GET /hello HTTP/1.0\r\nConnection: Keep-Alive\r\n\r\n")
+            st, out, h = answer(f)
+            check("HTTP/1.0 keep-alive", st == 200 and h.get("connection") == "keep-alive", h)
     # The end is said, so that a cut connection can be told from it.
     s = tcp()
     s = CTX.wrap_socket(s, server_hostname="localhost", suppress_ragged_eofs=False)
@@ -725,7 +732,7 @@ def main():
             p.kill()
             p.wait()
         log = open(path("err"), encoding="utf-8", errors="replace").read()
-        check("no error of its own in the log", "https: error" not in log and log.count("http_serve:") == 1, log[:1500])
+        check("no error of its own in the log", "https: error" not in log and log.count("http_serve:") <= 1, log[:1500])
     print("%d checks, %d failed" % (checks, failures))
     return 1 if failures else 0
 

@@ -224,12 +224,44 @@ kill(server)
 
 ### Cryptography
 
-`import "std/crypto"`: SHA-384 and SHA-512, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, RSA and ECDSA signature checks, `random_bytes(n)`, and password hashing with scrypt, all written in Lychee. The functions are listed in [MODULES.md](MODULES.md).
+`import "std/crypto"`: SHA-384 and SHA-512, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, ECDSA signatures, RSA and ECDSA signature checks, `random_bytes(n)`, and password hashing with scrypt, all written in Lychee. The functions are listed in [MODULES.md](MODULES.md).
 
 ```
 h := password_hash(pw)              // store h: "$scrypt$ln=15,r=8,p=1$<salt>$<hash>"
 if password_check(pw, h) { }        // constant-time; false for a malformed hash
 same_text(a, b) bool                 // compare secrets in constant time; same_bytes for []byte
+```
+
+## HTTPS server
+
+```
+fn main() ! {
+	http_tls("fullchain.pem", "privkey.pem")?     // before the server starts
+	http_to_https(80)                             // optional: plain http on port 80 is sent to https
+	http_serve(443, handle)?                      // or web_serve: the handlers stay the same
+}
+```
+
+`http_tls` makes the servers started after it speak https by themselves, with no proxy in front: keep-alive, files, uploads, WebSockets (`wss://`), the time limits and the stop work as over plain http. `req.https` is true, and std/web sets its `https` option by itself, which gives cookies `Secure` and answers HSTS. It fails when a file cannot be read, when the key does not belong to the certificate, and for keys it cannot use, and says what to do.
+
+- **Files.** The first is the certificate followed by the ones that signed it, in PEM, as certbot writes `fullchain.pem`; the second is the private key, PKCS #8 or SEC 1, without a password. Keys are P-256 or P-384. RSA keys are refused: `certbot --key-type ecdsa`, or for a try-out on this machine `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout key.pem -out cert.pem -days 30 -subj /CN=localhost -addext subjectAltName=DNS:localhost`.
+- **Renewal.** The files are looked at every 5 seconds. New ones that fit together are used for new connections without a restart; otherwise the old certificate stays, and standard error says why. The process must still be allowed to read the key.
+- **Several sites.** Each call of `http_tls` adds a certificate, and the name that the client asks for (SNI) chooses among them. The first is used for unknown names.
+- **Plain http.** `http_to_https(80)` answers each request there with a 308 to the same address under https, on the port of the server that starts next. Someone who speaks plain http to the https port gets the same answer.
+- **Clients** need TLS 1.3 with X25519, which browsers, curl and the usual libraries have had since about 2018 to 2020. Older ones are refused with the alert `protocol_version`.
+- **Ports.** On Linux, ports below 1024 need root or `sudo setcap cap_net_bind_service=+ep ./app` after each build.
+- **Not here:** getting certificates (ACME), TLS 1.2, HTTP/2, client certificates, and https for `http_listen` with `http_accept`.
+
+**The TLS code has not been audited.** It is written in Lychee for this library ([std/tls13](MODULES.md#stdtls13)) and tested against OpenSSL, SChannel, curl and damaged input, but no outside expert has reviewed it. Where a mistake would be costly, put a proxy with an established TLS library in front, such as Caddy or nginx.
+
+With certbot, take the first certificate before the server runs (`certbot certonly --standalone --key-type ecdsa -d example.com`), and for renewals answer the challenge in the handler and use `--webroot -w acme`:
+
+```
+if starts_with(req.path, "/.well-known/acme-challenge/") {
+	token := req.path[28..]
+	if contains(token, "/") || contains(token, "\\") { return Response{status: 404} }
+	return Response{status: 200, type: "text/plain", file: "acme/.well-known/acme-challenge/${token}"}
+}
 ```
 
 ## Files and WebSockets

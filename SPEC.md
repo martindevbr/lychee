@@ -218,6 +218,8 @@ http_serve(8080, handle)?                 // returns after Ctrl+C or SIGTERM, on
 http_serve(8080, handle2, state)?         // handle2(req Request, s T) Response; each worker gets a copy of state
 ```
 
+`http_tls("fullchain.pem", "key.pem")?` before `http_serve` or `web_serve` makes the server speak https by itself (TLS 1.3, a P-256 key; renewed files are used without a restart), and `http_to_https(80)` also sends plain http there.
+
 A runtime error in a handler answers 500, logs the error and its trace to stderr, and the server goes on. The code after `http_serve` is the shutdown path: close the channel of a thread that owns a database, which then calls `db_close(db)`, and `wait` for it.
 
 ### std/db

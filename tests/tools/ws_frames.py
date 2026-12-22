@@ -373,6 +373,8 @@ def answer(s, method="GET"):
 
 
 def files(pub):
+    # std/web knows that the site is on https.
+    check("HSTS over https only", ("strict-transport-security" in get("/hello")[2]) == (tls_wrap.CONTEXT is not None))
     big = os.urandom(1 << 20) * 5 + b"tail"
     size = len(big)
     with open(os.path.join(pub, "big.bin"), "wb") as f:

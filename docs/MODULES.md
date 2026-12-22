@@ -100,7 +100,7 @@ fnv1a(s str) int                        32-bit FNV-1a of the text bytes, from 0 
 
 ## std/crypto
 
-Hashes, message authentication, encryption, key exchange and signature checks, written in Lychee. It is the cryptography under https on Linux. The code avoids branches on secret data in X25519, but it was not reviewed for side channels; it is meant for clients, not for keeping long-term secrets.
+Hashes, message authentication, encryption, key exchange and signatures, written in Lychee. It is the cryptography under the https server, and under the https client on Linux. It has not been audited. X25519 and ECDSA signatures take the same steps and touch the same addresses for every key; see "Time and keys" below.
 
 ```
 random_bytes(n int) []byte                       from the system: getrandom on Linux, BCryptGenRandom on Windows
@@ -120,6 +120,8 @@ x25519_base(scalar []byte) []byte                public value of a private scala
 rsa_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool        PKCS #1 v1.5
 rsa_pss_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool    PSS, MGF1, salt as long as the digest
 ecdsa_verify(curve str, key []byte, digest []byte, sig []byte) bool             "P-256" or "P-384"
+ecdsa_sign(curve str, key []byte, digest []byte) ![]byte     a DER signature; key is the private number, 32 or 48 bytes
+ecdsa_public(curve str, key []byte) ![]byte      the public point of a private key
 password_hash(password str) str                  scrypt, a random salt, the parameters in the text
 password_check(password str, hash str) bool      false for a wrong password or a malformed hash
 scrypt(password, salt []byte, n, r, p, klen int) []byte                  RFC 7914
@@ -132,13 +134,15 @@ same_text(a str, b str) bool
 
 The signature checks read numbers leniently: an RSA signature may come without its leading zero bytes, and the two numbers of an ECDSA signature may have extra leading zeros or a wrong outer length byte as long as they fill the signature. Neither lets a signature pass for another key or message.
 
-`hash` is `"sha256"`, `"sha384"` or `"sha512"` and `digest` is the hash of the signed message. RSA keys are the big-endian modulus and exponent; an ECDSA key is the uncompressed point (`04`, x, y) and the signature is DER. SHA-256 itself is in std/hash. There is no signing and no key generation besides X25519.
+`hash` is `"sha256"`, `"sha384"` or `"sha512"` and `digest` is the hash of the signed message. RSA keys are the big-endian modulus and exponent; an ECDSA key is the uncompressed point (`04`, x, y) and the signature is DER. SHA-256 itself is in std/hash. `ecdsa_sign` takes its nonce from the key and the digest (RFC 6979), so it needs no random numbers and gives the same signature each time; `pem_private_key` of std/x509 reads a key from a file. There are no RSA signatures.
 
-Speed, on 16 KB messages (see [Measurements](MEASUREMENTS.md#https-and-cryptography)): ChaCha20-Poly1305 about 1,950 MB/s, AES-128-GCM about 3,200 MB/s and SHA-256 about 2,000 MB/s on a processor with the AES, SHA and AVX2 instructions. Without them they run at about 150, 75 and 120 MB/s, and AES reads lookup tables, so its time can depend on the key. SHA-384 and SHA-512 run at about 670 MB/s. One X25519 product takes about 0.05 ms, an ECDSA check 0.09 ms on P-256 and 0.29 ms on P-384, and an RSA 2048 check 0.06 ms; these need no special instructions. The first ECDSA check on a curve in each thread also makes a table that is kept (3 to 4 KB). The signature checks take a time that depends on the numbers, which are public; they must not be used as a base for signing.
+**Time and keys.** In compiled programs `ecdsa_sign`, `ecdsa_public`, `x25519`, HMAC, ChaCha20-Poly1305 and, on processors with the AES instructions, AES-GCM have no branch and no memory address that depends on the key or the nonce. [tests/tools/ct_trace.py](../tests/tools/ct_trace.py) checks it on Linux: it runs each operation one instruction at a time with keys such as 1, the largest one and random ones, and compares every instruction address and every memory address. A P-256 signature is the same 767,091 addresses for each. This covers neither power or electromagnetic measurements, nor faults, nor what the processor does by speculation, and copies of keys in freed memory are only partly erased. The interpreter gives no such guarantee.
+
+Speed, on 16 KB messages (see [Measurements](MEASUREMENTS.md#https-and-cryptography)): ChaCha20-Poly1305 about 1,950 MB/s, AES-128-GCM about 3,200 MB/s and SHA-256 about 2,000 MB/s on a processor with the AES, SHA and AVX2 instructions. Without them they run at about 150, 75 and 120 MB/s, and AES reads lookup tables, so its time can depend on the key. SHA-384 and SHA-512 run at about 670 MB/s. One X25519 product takes about 0.05 ms, an ECDSA check 0.09 ms on P-256 and 0.29 ms on P-384, and an RSA 2048 check 0.06 ms; these need no special instructions. The first ECDSA check on a curve in each thread also makes a table that is kept (3 to 4 KB). The signature checks take a time that depends on the numbers, which are public. A P-256 signature takes about 0.04 ms; the first one in a program also makes a table of 64 KB in 1 ms.
 
 ## std/x509
 
-Certificates in DER form, for the TLS client of Linux. It works on Windows too.
+Certificates in DER form and private keys, for the TLS client of Linux and the https server.
 
 ```
 struct X509Cert { der, tbs, sig_alg, sig, issuer, subject, not_before, not_after, key_alg, key, key_e, is_ca, dns, ips, server_ok, sign_ok }
@@ -147,9 +151,33 @@ x509_signed_by(c X509Cert, issuer X509Cert) bool
 x509_host_ok(c X509Cert, host str) bool          DNS names with a leading `*.` for one label, IPv4 addresses
 x509_verify(chain []X509Cert, roots []X509Cert, host str, now int) !
 pem_certificates(text str) [][]byte              the DER of each CERTIFICATE block
+pem_private_key(text str) !EcKey                 .curve and .key of a P-256 or P-384 key, PKCS #8 or SEC 1, for ecdsa_sign
 ```
 
 `x509_verify` takes the chain as a server sends it, its own certificate first, and fails with the reason: wrong host, expired, not meant for a server, not from a trusted authority. It checks every signature, the validity dates of each certificate, the CA flag and key usage of the issuers and the extended key usage of the server certificate. It does not check revocation or name constraints, and it does not fetch missing intermediates.
+
+## std/tls13
+
+The TLS 1.3 server behind `http_tls` ([HTTPS server](REFERENCE.md#https-server)), the same code on Windows and Linux. std/http imports it; programs do not need to. **It has not been audited.**
+
+| | |
+|---|---|
+| Key exchange | X25519; a HelloRetryRequest when the client supports it and sent no key for it |
+| Ciphers | TLS_AES_128_GCM_SHA256, TLS_CHACHA20_POLY1305_SHA256. ChaCha20 when the client puts it first or the processor has no AES instructions |
+| Certificates | ECDSA P-256 with SHA-256, P-384 with SHA-384 |
+| Extensions | SNI, ALPN (`http/1.1`), session tickets, KeyUpdate in both directions |
+| Refused with an alert | TLS 1.2 and older (`protocol_version`), no common cipher, group or signature (`handshake_failure`), ALPN without `http/1.1`, everything malformed |
+| Not supported | TLS_AES_256_GCM_SHA384, P-256 and post-quantum key exchange, early data (dropped when a client sends it), client certificates, OCSP stapling, certificate compression |
+
+**Sessions.** After a handshake the client gets a ticket, good for 12 hours, with which it connects again without certificate and signature but always with a new key exchange, so a stolen ticket key does not open recorded connections. The ticket key is random, lives only in the memory of the process and changes every 12 hours; after a restart, or at another server of the same site, a client makes a full handshake.
+
+**Structure.** The code never waits for a socket: std/http gives it the bytes that arrive and sends what it wants sent. A connection is one block of shared memory with keys, record numbers and buffers, about 5 KB while idle and 33 KB once large records came, so a WebSocket thread can take it over. An error in the code of a handshake is caught, ends that connection with `internal_error` and is logged as `https: error in a handshake`. A server that never calls `http_tls` does not carry this code: its executable is the same size as before.
+
+**Limits.** A handshake has the 30 seconds of a request, then the connection closes. A connection over `http_max_conns` is closed without the 503 of plain http, which would cost a handshake. Records above 16 KB, 32 records in a row without data, and a ClientHello above 64 KB end the connection. The server changes its key after 8 million records.
+
+`tls_certificate(cert, key)`, `tls_server()`, `tls_feed(s, bytes)`, `tls_reply(s, data)` and `tls_free(s)` run a connection in memory, for tests.
+
+**Tests.** [tests/crypto.lych](../tests/crypto.lych) has the signatures of RFC 6979. [tests/tls_server.lych](../tests/tls_server.lych) has a client of its own that checks what the server sends, and the alert for each kind of wrong message, 6,000 damaged ClientHellos and 3,000 streams of random and wrongly placed records. [tests/tools/tls_check.py](../tests/tools/tls_check.py) uses sockets and other people's clients: Python's ssl, curl, `openssl s_client`, Lychee's client; then 400 handshakes of OpenSSL with the bytes cut, changed, repeated or reordered on the way, floods, 300 clients that stop half way, renewed certificates and the stop. [ws_frames.py](../tests/tools/ws_frames.py) and [http_limits.py](../tests/tools/http_limits.py) run whole over https with `--tls`.
 
 ## std/heap
 
@@ -531,7 +559,7 @@ web_csp() str              the default Content-Security-Policy
 
 struct Web {
 	key []byte             signs session cookies and CSRF tokens; web() stops the program without one
-	https bool             Secure cookies, the __Host-session name, HSTS; set it behind a TLS proxy too
+	https bool             Secure cookies, the __Host-session name, HSTS; set by http_tls, set it yourself behind a TLS proxy
 	files str              directory of static files served at their path, "" for none
 	cache int              max-age of static files in seconds; 0 sends no-cache (checked each time by ETag)
 	max_body int           largest request body; 0 is 1 MB, 16 MB the most (see Large uploads)
