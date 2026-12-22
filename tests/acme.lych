@@ -1,0 +1,292 @@
+// Certificates that the server gets by itself (std/http_acme), from the authority of
+// tests/tools/acme_ca.lych, which runs in this program. Nothing here leaves this machine.
+
+import "std/http"
+import "std/x509"
+import "std/crypto"
+import "std/encoding"
+import "std/fs"
+import "tools/acme_ca.lych" as acme
+
+test "client process" {
+	a := args()
+	if len(a) == 2 && a[0] == "get" {
+		r := http_get(a[1]) catch e {
+			print(e)
+			exit(1)
+		}
+		print("${r.status} ${r.body}")
+		exit(0)
+	}
+}
+
+// ---- keys and requests ----
+
+test "keys and requests" {
+	for curve in ["P-256", "P-384"] {
+		n := 32
+		if curve == "P-384" { n = 48 }
+		k := random_bytes(n)
+		k[0] = 7
+		key := EcKey{curve: curve, key: k}
+		text := pem_key(key)?
+		assert starts_with(text, "-----BEGIN PRIVATE KEY-----\nMIG")
+		assert pem_private_key(text)? == key
+		assert all(split(text, "\n"), l => len(l) <= 64)
+	}
+	key := acme.new_key()
+	names := ["example.com", "www.example.com", repeat("a", 60) + ".example.com"]
+	c := acme.read_csr(x509_request(names, key)?)?
+	assert c.names == names && c.key == ecdsa_public("P-256", key.key)?
+	// Many names, for lengths of two bytes.
+	many := make([]str, 0)
+	for i in 0..100 { append(many, "name-${i}.example.com") }
+	assert acme.read_csr(x509_request(many, key)?)?.names == many
+	// openssl reads both, where it is.
+	v := run(["openssl", "version"]) catch e { RunResult{code: 1} }
+	if v.code != 0 { return }
+	write_file("acme-x.der", str(x509_request(names, key)?))?
+	write_file("acme-x.key", pem_key(key)?)?
+	r := run(["openssl", "req", "-inform", "DER", "-in", "acme-x.der", "-noout", "-verify", "-text"])?
+	assert r.code == 0 && contains(r.out, "DNS:www.example.com")
+	r = run(["openssl", "pkey", "-in", "acme-x.key", "-check", "-noout"])?
+	assert r.code == 0
+	delete_file("acme-x.der")?
+	delete_file("acme-x.key")?
+}
+
+fn refused(o AutoTls) str {
+	return error_of(http_tls_auto(o)) or ""
+}
+
+test "what http_tls_auto refuses" {
+	assert contains(refused(AutoTls{names: ["example.com"]}), "terms of service (https://letsencrypt.org/repository/), and the owner of the site has to agree")
+	assert starts_with(refused(AutoTls{agree_terms: true}), "http_tls_auto: give the names")
+	for bad in ["", "example.com/", "https://example.com", "exa mple.com", "a..b", "-a.com", "a-.com", "ação.com", "a.com:443", repeat("a", 64) + ".com", "../x", "a.com\n"] {
+		assert contains(refused(AutoTls{names: [bad], agree_terms: true}), "bad name")
+	}
+	assert contains(refused(AutoTls{names: ["*.example.com"], agree_terms: true}), "proof in the DNS")
+	assert contains(refused(AutoTls{names: ["192.0.2.1"], agree_terms: true}), "certificates for addresses")
+	for bad in ["me", "@x", "a b@c", "a@b,c@d", "a@b?subject=x", "a@b\r\n"] {
+		assert contains(refused(AutoTls{names: ["a.test"], email: bad, agree_terms: true}), "bad email")
+	}
+	assert contains(refused(AutoTls{names: ["a.test"], ca: "http://ca.example/dir", agree_terms: true}), "is not https")
+	assert contains(refused(AutoTls{names: ["a.test"], ca: "https://ca.example/dir", staging: true, agree_terms: true}), "leave out ca or staging")
+}
+
+// ---- the whole way ----
+
+struct Ports {
+	proof int
+	out chan int
+}
+
+fn serve_ca(p Ports) {
+	spawn(tell, p.out)
+	web_serve(0, acme.authority, acme.new_ca(p.proof)) catch e { println(e) }
+}
+
+fn tell(out chan int) {
+	send(out, http_port() or 0)
+}
+
+fn hello(req Request) !Response {
+	return Response{status: 200, body: "hello ${req.https}"}
+}
+
+fn serve_site(n int) {
+	http_serve(0, hello) catch e { println(e) }
+}
+
+fn ask(url str, host str) !Response {
+	h := make(map[str]str)
+	h["Host"] = host
+	return http_fetch("GET", url, h, "")
+}
+
+fn until(ms int, f fn() bool) bool {
+	t := time_ms()
+	while time_ms() - t < ms {
+		if f() { return true }
+		sleep(50)
+	}
+	return false
+}
+
+// The modes that must fail, and a part of what the server says about each.
+const FAILS = "limited|too many certificates already issued
+moved|the certificate authority answered 307
+movedir|the certificate authority answered 302
+huge|too long
+hugeorder|too long
+deep|not the directory
+page|not the directory
+empty|not the directory
+types|not the directory
+nononce|gave no nonce
+badnonce|gave no nonce
+noaccount|no address for the account
+crlf|accountDoesNotExist
+broken|answered 500
+html|answered 502
+byhand|account made by hand
+unproved|DNS problem: no address[31m for this name
+badtoken|bad token
+othername|asks about bank.example
+nohttp|no proof over port 80
+plenty|1001 authorizations for 1 names
+elsewhere|http://example.com/finalize is not https
+wrongkey|for another key
+wrongname|without wrongname.test
+expired|not valid now
+many|sent 11 certificates
+loose|do not belong together
+nothing|sent 0 certificates
+junk|bad certificate"
+
+fn fails() [][]str {
+	return map(split(FAILS, "\n"), l => split(l, "|"))
+}
+
+fn asked(ca str, what str) int {
+	r := http_get("${ca}/seen?${what}") or Response{}
+	return parse_int(r.body) or 0
+}
+
+// A chain with its key, as the server keeps it.
+fn good(path str, name str, root X509Cert) bool {
+	text := read_file(path) catch e { return false }
+	ders := pem_certificates(text)
+	if len(ders) == 0 { return false }
+	leaf := x509_parse(ders[0]) catch e { return false }
+	k := pem_private_key(text) catch e { return false }
+	x509_verify([leaf], [root], name, unix_time()) catch e { return false }
+	return (ecdsa_public(k.curve, k.key) or []) == leaf.key
+}
+
+fn clear(dir str) {
+	for f in (list_dir(dir) or []) {
+		delete_file("${dir}/${f}") catch e { clear("${dir}/${f}") }
+	}
+	delete_dir(dir) catch e { }
+}
+
+// Answers with damage: an attempt may fail, and may not stop the program or keep what is wrong.
+fn damaged_answers(ca str, root X509Cert, dir str, files str, plain int) ! {
+	n := 30 * (parse_int(env("ACME_CASES") or "1") or 1)
+	if env("LYCHEE_INTERP") != none { n = n / 3 }
+	names := make([]str, 0)
+	for i in 0..n { append(names, "n${i}.test") }
+	for x in names { http_tls_auto(AutoTls{names: [x], ca: "${ca}/noise/dir", folder: dir, agree_terms: true})? }
+	http_to_https(plain)
+	spawn(serve_site, 0)
+	http_port()?
+	assert until(n * 60000, () => all(names, x => file_exists("${files}/${x}.pem") || file_exists("${files}/${x}.pem.wait")))
+	got := 0
+	for x in names {
+		if file_exists("${files}/${x}.pem") {
+			assert good("${files}/${x}.pem", x, root)
+			got += 1
+			continue
+		}
+		why := split(read_file("${files}/${x}.pem.wait")?, "\n")[3]
+		if contains(why, "trap") || contains(why, "fault") { println(x, why) }
+		assert !contains(why, "trap") && !contains(why, "fault")
+	}
+	assert got < n
+}
+
+test "certificates from an authority, good and bad" {
+	proof := 20000 + random(20000)
+	out := make(chan int)
+	spawn(serve_ca, Ports{proof: proof, out: out})
+	ca := "http://127.0.0.1:${recv(out)?}"
+	root := x509_parse(pem_certificates(http_get("${ca}/root.pem")?.body)[0])?
+	dir := "acme-test-${random(1000000000)}"
+	files := "${dir}/${replace(ca[7..], ":", "_")}"
+	http_tls_auto(AutoTls{names: ["localhost", "WWW.site.test"], email: "me@site.test", ca: "${ca}/good/dir", folder: dir, agree_terms: true})?
+	http_tls_auto(AutoTls{names: ["old.test"], ca: "${ca}/oldnonce/dir", folder: dir, agree_terms: true})?
+	http_tls_auto(AutoTls{names: ["sneaky.test"], ca: "${ca}/sneaky/dir", folder: dir, agree_terms: true})?
+	for f in fails() { http_tls_auto(AutoTls{names: ["${f[0]}.test"], ca: "${ca}/${f[0]}/dir", folder: dir, agree_terms: true})? }
+	// The last in the row, since its time is short.
+	http_tls_auto(AutoTls{names: ["short.test"], ca: "${ca}/short/dir", folder: dir, agree_terms: true, retry: 1})?
+	// This one failed a moment ago, before a restart, and must wait.
+	write_file("${files}/again.test.pem.wait", "${unix_time() + 1000}\n3\nagain.test\nno luck\n")?
+	http_tls_auto(AutoTls{names: ["again.test"], ca: "${ca}/again/dir", folder: dir, agree_terms: true})?
+	http_to_https(proof)
+	spawn(serve_site, 0)
+	port := http_port()?
+	plain := "http://127.0.0.1:${proof}"
+
+	// Before the first certificate: no redirect to an address that does not work yet.
+	early := ask("${plain}/", "localhost")?
+	assert early.status == 503 || early.status == 0 || good("${files}/localhost.pem", "localhost", root)
+	assert until(30000, () => good("${files}/localhost.pem", "localhost", root))
+	assert good("${files}/localhost.pem", "www.site.test", root)
+	assert until(5000, () => starts_with(error_of(ask("${plain}/a?b=c", "localhost")) or "", "TLS with localhost: the certificate is not from"))
+	// The folder has the account and nothing half done.
+	assert starts_with(read_file("${files}/account.key")?, "-----BEGIN PRIVATE KEY-----")
+	assert ask("${plain}/.well-known/acme-challenge/", "localhost")?.status == 404
+
+	// The client of Linux trusts the test authority when it is told to.
+	if starts_with(exe_path(), "/") {
+		write_file("${dir}/root.pem", pem_encode("CERTIFICATE", root.der))?
+		vars := make(map[str]str)
+		vars["SSL_CERT_FILE"] = "${dir}/root.pem"
+		r := run([exe_path(), "get", "https://localhost:${port}/"], RunOptions{env: vars})?
+		assert r.out == "200 hello true"
+	}
+
+	assert until(60000, () => all(fails(), f => file_exists("${files}/${f[0]}.test.pem.wait")))
+	for f in fails() {
+		lines := split(read_file("${files}/${f[0]}.test.pem.wait")?, "\n")
+		if !contains(lines[3], f[1]) { println(f[0], lines[3]) }
+		assert contains(lines[3], f[1])
+		assert lines[1] == "1" && !file_exists("${files}/${f[0]}.test.pem")
+		left := parse_int(lines[0])? - unix_time()
+		// Five minutes, and as long as the authority says when it does.
+		if f[0] == "limited" { assert left > 7000 && left <= 7200 } else { assert left > 200 && left <= 330 }
+	}
+	assert good("${files}/old.test.pem", "old.test", root)
+	assert until(60000, () => file_exists("${files}/short.test.pem"))
+	// Only certificates are kept of what the authority sends, and the key is ours.
+	assert good("${files}/sneaky.test.pem", "sneaky.test", root)
+	assert len(split(read_file("${files}/sneaky.test.pem")?, "PRIVATE KEY")) == 3
+	assert len(pem_certificates(read_file("${files}/sneaky.test.pem")?)) == 2
+	assert asked(ca, "again/dir") == 0 && asked(ca, "good/order") > 0
+
+	// A certificate of 12 seconds is renewed before its end, more than once, each with a new key.
+	keys := make([]str, 0)
+	t := time_ms()
+	while len(keys) < 3 && time_ms() - t < 400000 {
+		assert good("${files}/short.test.pem", "short.test", root)
+		k := split(read_file("${files}/short.test.pem")?, "-----END")[0]
+		if !contains(keys, k) { append(keys, k) }
+		sleep(100)
+	}
+	assert len(keys) == 3
+	for f in list_dir(files)? { assert !starts_with(f, ".new") }
+
+	// A new start with the same folder uses the certificate that is there, and asks for one only
+	// when the names have changed.
+	orders := asked(ca, "good/order")
+	http_tls_auto(AutoTls{names: ["localhost", "www.site.test"], ca: "${ca}/good/dir", folder: dir, agree_terms: true})?
+	http_tls_auto(AutoTls{names: ["sneaky.test", "more.test"], ca: "${ca}/changed/dir", folder: dir, agree_terms: true})?
+	http_to_https(proof + 1)
+	spawn(serve_site, 0)
+	http_port()?
+	// Its proof has to be on the port that the authority looks at: here it is not, so it fails.
+	assert until(20000, () => asked(ca, "changed/order") > 0)
+	assert asked(ca, "good/order") == orders
+	assert good("${files}/localhost.pem", "localhost", root) && good("${files}/sneaky.test.pem", "sneaky.test", root)
+
+	// The authority had nothing to say about nonces, signatures, addresses, requests or proofs,
+	// but for what its modes ask for.
+	expected := ["badNonce: too old", "serverInternal", "accountDoesNotExist: ${ca}/crlf/", "DNS problem"]
+	for l in split(http_get("${ca}/log")?.body, "\n") {
+		if l != "" && !any(expected, e => starts_with(l, e)) && !contains(l, "[31m") && !contains(l, "more.test") { println(l) }
+		assert l == "" || any(expected, e => starts_with(l, e)) || contains(l, "[31m") || contains(l, "more.test")
+	}
+	damaged_answers(ca, root, dir, files, proof + 2)?
+	clear(dir)
+}

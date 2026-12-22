@@ -151,7 +151,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | compress_huffman | 100 | Part of std/compress: Huffman codes for the numbers that deflate has to write |
 | compress_inflate | 430 | Part of std/compress: unpacking deflate (RFC 1951) in pieces of any size |
 | compress_sums | 60 | Part of std/compress: the checksums at the end of gzip, zlib and zip data |
-| crypto | 120 | Cryptography |
+| crypto | 130 | Cryptography |
 | crypto_aes | 260 | Part of std/crypto: the AES block cipher, in constant time without its instructions |
 | crypto_bignum | 250 | Part of std/crypto: big numbers and arithmetic modulo a number |
 | crypto_chacha | 360 | Part of std/crypto: ChaCha20 and Poly1305 |
@@ -159,6 +159,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_gcm | 320 | Part of std/crypto: AES-GCM |
 | crypto_password | 220 | Part of std/crypto: password hashing, PBKDF2 and scrypt |
 | crypto_rsa | 110 | Part of std/crypto: RSA signature checks |
+| crypto_rsa_sign | 210 | Part of std/crypto: making RSA signatures (PSS), in constant time |
 | crypto_sha512 | 110 | Part of std/crypto: SHA-512 and SHA-384 |
 | crypto_sign | 410 | Part of std/crypto: ECDSA signatures and keys, and ECDH, in constant time |
 | crypto_x25519 | 150 | Part of std/crypto: X25519 |
@@ -177,12 +178,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | heap | 70 | A priority queue: items come out smallest key first |
 | host | 160 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
 | http | 400 | Minimal blocking HTTP/1.1 server |
-| http_client | 590 | HTTP/1.1 client, loaded by import "std/http" |
+| http_acme | 540 | Part of std/http: certificates asked for and renewed by the server itself, with ACME (RFC 8555) |
+| http_client | 600 | HTTP/1.1 client, loaded by import "std/http" |
 | http_conn | 500 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_gzip | 200 | Part of std/http: answers packed with gzip, when that is safe and pays, and the client that unpacks them |
 | http_serve | 560 | Part of std/http: http_serve, its workers and the event loop |
-| http_tls | 170 | Part of std/http: https for http_serve, and the redirect to it |
+| http_tls | 190 | Part of std/http: https for http_serve, and the redirect to it |
 | http_upload | 390 | Part of std/http: large uploads that go to files |
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
 | json | 370 | JSON values, parsing and writing, and typed conversion |
@@ -238,8 +240,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | time_text | 280 | Part of std/time: ISO 8601, RFC 2822, and dates in a form of your own |
 | time_zone | 100 | Part of std/time: time zones, and the calendar of a zone |
 | time_zone_data | 320 | Part of std/time: where the data of a time zone comes from |
-| tls13 | 310 | TLS 1.3 (RFC 8446): the server side for std/http, the same on both systems, and the pieces of the key schedule that the client for Linux (std/tls) shares |
-| tls13_handshake | 550 | Part of std/tls13: the handshake of the server, and session tickets |
+| tls13 | 340 | TLS 1.3 (RFC 8446): the server side for std/http, the same on both systems, and the pieces of the key schedule that the client for Linux (std/tls) shares |
+| tls13_handshake | 560 | Part of std/tls13: the handshake of the server, and session tickets |
 | tls13_records | 390 | Part of std/tls13: the block of a connection, and records in and out |
 | tls_linux | 600 | TLS 1.3 client for std/http_client on Linux, written in Lychee (RFC 8446) |
 | tls_wasm | 10 | std/tls for WebAssembly, which has no sockets (compiler/target.lych). std/http_client needs these names to compile; a program that reaches them is refused ... |
@@ -252,7 +254,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | ws_receive | 420 | Part of std/ws: input, frames and their checks |
 | ws_send | 440 | Part of std/ws: output of a connection, and rooms |
 | x509 | 340 | X.509 certificates: DER parsing, signature checks and chain validation for https on Linux (std/tls), and the PEM files of servers (std/tls13) |
-| x509_pem | 90 | Part of std/x509: PEM files, certificates and private keys |
+| x509_pem | 120 | Part of std/x509: PEM files, certificates and private keys |
+| x509_request | 80 | Part of std/x509: writing keys as PEM, and requests for a certificate (PKCS #10) |
 | x509_verify | 170 | Part of std/x509: chains of certificates up to a root, and name constraints |
 | zip | 100 | Zip archives: reading, unpacking and writing them |
 | zip_read | 310 | Part of std/zip: reading an archive and unpacking it |

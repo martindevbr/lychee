@@ -186,7 +186,7 @@ fn __http_start(w HttpWorker) ! {
 	if !__os_net_start() { fail "network startup failed" }
 	w.tls = __ld(__proc_block() + 2232) != 0
 	to_https := __xchg(__proc_block() + 2248, 0)
-	if to_https != 0 && !w.tls { fail "http_to_https: call http_tls(cert, key) before the server starts" }
+	if to_https != 0 && !w.tls { fail "http_to_https: call http_tls(cert, key) or http_tls_auto before the server starts" }
 	events := __os_events()
 	port := w.port
 	n := cpus()
@@ -235,6 +235,10 @@ fn __http_start(w HttpWorker) ! {
 		spawn(__http_worker, w)
 	}
 	if free { __st(__proc_block() + 2120, w.port) }
+	if w.tls {
+		h := __http_ways()
+		h.auto()
+	}
 	looked := time_ms()
 	while !stopping() {
 		sleep(50)

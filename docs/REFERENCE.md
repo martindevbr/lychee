@@ -257,7 +257,7 @@ page := embed("page.html")                the contents of the file, as a str
 
 ### Cryptography
 
-`import "std/crypto"`: SHA-384 and SHA-512, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, ECDH, ECDSA signatures, RSA and ECDSA signature checks, `random_bytes(n)`, and password hashing with scrypt, all written in Lychee. The functions are listed in [MODULES.md](MODULES.md).
+`import "std/crypto"`: SHA-384 and SHA-512, HMAC, HKDF, ChaCha20-Poly1305, AES-GCM, X25519, ECDH, ECDSA and RSA-PSS signatures and their checks, `random_bytes(n)`, and password hashing with scrypt, all written in Lychee. The functions are listed in [MODULES.md](MODULES.md).
 
 ```
 h := password_hash(pw)              // store h: "$scrypt$ln=15,r=8,p=1$<salt>$<hash>"
@@ -277,18 +277,48 @@ fn main() ! {
 
 `http_tls` makes the servers started after it speak https by themselves, with no proxy in front: keep-alive, files, uploads, WebSockets (`wss://`), the time limits and the stop work as over plain http. `req.https` is true, and std/web sets its `https` option by itself, which gives cookies `Secure` and answers HSTS. It fails when a file cannot be read, when the key does not belong to the certificate, and for keys it cannot use, and says what to do.
 
-- **Files.** The first is the certificate followed by the ones that signed it, in PEM, as certbot writes `fullchain.pem`; the second is the private key, PKCS #8 or SEC 1, without a password. Keys are P-256 or P-384. RSA keys are refused: `certbot --key-type ecdsa`, or for a try-out on this machine `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout key.pem -out cert.pem -days 30 -subj /CN=localhost -addext subjectAltName=DNS:localhost`.
+- **Files.** The first is the certificate followed by the ones that signed it, in PEM, as certbot writes `fullchain.pem`; the second is the private key, PKCS #8 or SEC 1, without a password. Keys are P-256, P-384, or RSA of 2048 to 4096 bits. P-256 is the best choice (`certbot --key-type ecdsa`): a handshake with an RSA key costs the server many times as much. For a try-out on this machine `openssl req -x509 -newkey ec -pkeyopt ec_paramgen_curve:P-256 -nodes -keyout key.pem -out cert.pem -days 30 -subj /CN=localhost -addext subjectAltName=DNS:localhost`.
 - **Renewal.** The files are looked at every 5 seconds. New ones that fit together are used for new connections without a restart; otherwise the old certificate stays, and standard error says why. The process must still be allowed to read the key.
 - **Several sites.** Each call of `http_tls` adds a certificate, and the name that the client asks for (SNI) chooses among them. The first is used for unknown names.
 - **Free ports.** `http_serve(0, ...)` and `http_port()` work the same over https.
 - **Plain http.** `http_to_https(80)` answers each request there with a 308 to the same address under https, on the port of the server that starts next. Someone who speaks plain http to the https port gets the same answer.
 - **Clients** need TLS 1.3 with X25519 or P-256 for the key exchange, which browsers, curl, Windows and the usual libraries have had since about 2018 to 2021. Older ones are refused with the alert `protocol_version`.
 - **Ports.** On Linux, ports below 1024 need root or `sudo setcap cap_net_bind_service=+ep ./app` after each build.
-- **Not here:** getting certificates (ACME), TLS 1.2, HTTP/2, client certificates, and https for `http_listen` with `http_accept`.
+- **Not here:** TLS 1.2, HTTP/2, client certificates, and https for `http_listen` with `http_accept`.
 
 **The TLS code has not been audited.** It is written in Lychee for this library ([std/tls13](modules/tls13.md)) and tested against OpenSSL, SChannel, curl and damaged input, but no outside expert has reviewed it. Where a mistake would be costly, put a proxy with an established TLS library in front, such as Caddy or nginx.
 
-With certbot, take the first certificate before the server runs (`certbot certonly --standalone --key-type ecdsa -d example.com`), and for renewals answer the challenge in the handler and use `--webroot -w acme`:
+### Certificates by themselves
+
+```
+fn main() ! {
+	http_tls_auto(AutoTls{names: ["example.com", "www.example.com"], email: "owner@example.com", agree_terms: true})?
+	http_serve(443, handle)?                      // or web_serve
+}
+```
+
+In place of `http_tls`: the server asks Let's Encrypt for a certificate, proves on port 80 that the names are its own, and renews it when a third of its time is left, without a restart (ACME, RFC 8555, with HTTP-01). What it needs:
+
+- **The names lead to this machine**, and ports 80 and 443 are open to the world. Port 80 is opened by itself and sends everything else to https; `http_to_https(8080)` after the call chooses another one, for a machine where port 80 arrives at 8080. Lychee servers listen on IPv4 only: a name that also has an IPv6 address (AAAA) of this machine is looked for there first, which costs time or fails, so leave that record out. On Linux the trusted authorities of the system must be installed (`ca-certificates`), which small container images leave out.
+- **`agree_terms: true`** says that the owner of the site has read the [terms of service](https://letsencrypt.org/repository/) of the authority and agrees. Without it the call fails and says so. A program, or an agent that writes one, cannot agree in the place of the owner: ask first.
+- **`folder`**, `.certs` when left out, is kept between starts, also when the program runs in a container. It has the key of the account and one file for each site with its key and certificates, readable only by the user of the program (on Windows, by whoever may read the folder above). Without it each start asks for new certificates, and Let's Encrypt gives only five a week for the same names. Keep it out of version control. `std/web` never serves it, because its name starts with a dot.
+
+The server answers at once. Until the first certificate is there, usually some seconds, port 80 answers 503 and https is refused; with a certificate from an earlier start, https works from the first moment. What happens is written to standard error:
+
+```
+http_tls_auto: asking acme-v02.api.letsencrypt.org for a certificate for example.com, www.example.com
+http_tls_auto: example.com has a certificate; it is renewed in 59 days
+```
+
+**Try with `staging: true` first.** The trying-out side of Let's Encrypt has generous limits; browsers do not trust its certificates, which are kept apart and never used once `staging` is gone.
+
+**When it fails**, the site goes on with the certificate that it has, and the reason is in standard error, as in `DNS problem: NXDOMAIN looking up A for www.example.com`. The next attempt is after 5 minutes, then 10, 20 and so on up to half a day, or as long as the authority says. This survives a restart, so that a program that is started again and again does not use up the limits of the authority: after a repair, delete the `.wait` file that the message names and start again.
+
+`email` may be left out. `ca` is the directory of another authority that speaks ACME; accounts made by hand (external account binding) are not supported. Nor are certificates for `*.example.com`, which need a proof in the DNS, and for IP addresses. Several calls add several sites, one certificate each; one call takes up to 100 names. Two servers behind one name cannot both get certificates this way, since the proof arrives at either.
+
+### With certbot
+
+Take the first certificate before the server runs (`certbot certonly --standalone --key-type ecdsa -d example.com`), and for renewals answer the challenge in the handler and use `--webroot -w acme`:
 
 ```
 if starts_with(req.path, "/.well-known/acme-challenge/") {

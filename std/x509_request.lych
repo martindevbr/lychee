@@ -1,0 +1,79 @@
+// Part of std/x509: writing keys as PEM, and requests for a certificate (PKCS #10).
+
+// DER as a block of a PEM text, "CERTIFICATE" for example.
+fn pem_encode(label str, der []byte) str {
+	text := base64_encode(der)
+	out := "-----BEGIN ${label}-----\n"
+	at := 0
+	while at < len(text) {
+		out += text[at..min(at + 64, len(text))] + "\n"
+		at += 64
+	}
+	return out + "-----END ${label}-----\n"
+}
+
+// One DER element with this content.
+fn __der_make(tag int, body []byte) []byte {
+	out := make([]byte, 0)
+	append(out, byte(tag))
+	n := len(body)
+	if n < 128 {
+		append(out, byte(n))
+	} else if n < 256 {
+		append(out, 0x81)
+		append(out, byte(n))
+	} else {
+		append(out, 0x82)
+		append(out, byte(n >> 8))
+		append(out, byte(n & 255))
+	}
+	return __cr_cat(out, body)
+}
+
+// A SEQUENCE of elements.
+fn __der_seq(parts [][]byte) []byte {
+	body := make([]byte, 0)
+	for p in parts { body = __cr_cat(body, p) }
+	return __der_make(0x30, body)
+}
+
+fn __der_oid(code str) []byte {
+	return __der_make(6, hex_decode(code) or [])
+}
+
+fn __der_small(n int) []byte {
+	return __der_make(2, [byte(n)])
+}
+
+// The algorithm of a key: an elliptic curve, and which.
+fn __der_curve(curve str) []byte {
+	kind := "2a8648ce3d030107"
+	if curve == "P-384" { kind = "2b81040022" }
+	return __der_seq([__der_oid("2a8648ce3d0201"), __der_oid(kind)])
+}
+
+// A private key as PEM text, in the PKCS #8 form that pem_private_key and other programs read.
+fn pem_key(key EcKey) !str {
+	pub := __cr_cat([0], ecdsa_public(key.curve, key.key)?)
+	inner := __der_seq([__der_small(1), __der_make(4, key.key), __der_make(0xa1, __der_make(3, pub))])
+	return pem_encode("PRIVATE KEY", __der_seq([__der_small(0), __der_curve(key.curve), __der_make(4, inner)]))
+}
+
+// A request for a certificate with these DNS names, in DER, signed with the key.
+fn x509_request(names []str, key EcKey) ![]byte {
+	pub := __cr_cat([0], ecdsa_public(key.curve, key.key)?)
+	list := make([][]byte, 0)
+	for n in names { append(list, __der_make(0x82, bytes(n))) }
+	// The subject is empty: authorities read the names from the extension.
+	alt := __der_seq([__der_oid("551d11"), __der_make(4, __der_seq(list))])
+	wish := __der_seq([__der_oid("2a864886f70d01090e"), __der_make(0x31, __der_seq([alt]))])
+	info := __der_seq([__der_small(0), __der_seq([]), __der_seq([__der_curve(key.curve), __der_make(3, pub)]), __der_make(0xa0, wish)])
+	digest := sha256(info)
+	kind := "2a8648ce3d040302"
+	if key.curve == "P-384" {
+		digest = sha384(info)
+		kind = "2a8648ce3d040303"
+	}
+	sig := __cr_cat([0], ecdsa_sign(key.curve, key.key, digest)?)
+	return __der_seq([info, __der_seq([__der_oid(kind)]), __der_make(3, sig)])
+}

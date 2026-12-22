@@ -310,7 +310,7 @@ http_serve(8080, handle)?                 // returns after Ctrl+C or SIGTERM
 http_serve(8080, handle2, state)?         // handle2(req Request, s T) !Response; each worker gets a copy of state
 ```
 
-`http_tls("fullchain.pem", "key.pem")?` before it (or `web_serve`) serves https, TLS 1.3 with a P-256 key; `http_to_https(80)` also sends plain http there.
+`http_tls("fullchain.pem", "key.pem")?` before it (or `web_serve`) serves https, TLS 1.3 with a P-256 key; `http_to_https(80)` also sends plain http there. `http_tls_auto(AutoTls{names: ["example.com"], agree_terms: true})?` in their place gets and renews the certificate from Let's Encrypt by itself and opens port 80 too; ask the owner of the site before agreeing to its terms.
 
 Port 0 takes a free port; `http_port()?` returns it once the server, running on another thread, accepts connections.
 

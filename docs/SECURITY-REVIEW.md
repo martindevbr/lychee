@@ -12,15 +12,15 @@ Every check below is a program in this repository that anyone can run again. The
 | Parsers | `tests/tools/fuzz_parsers.py`, `tests/tools/fuzz_tls.py` | 20 parsers, 300 to 32,000 damaged inputs each, and 400 damaged handshakes |
 | TLS 1.3 server | `tests/tls_server.lych`, `tests/tools/tls_check.py --check` | 6,000 damaged hellos, 3,000 streams of random records, 400 damaged handshakes of OpenSSL; much longer runs by hand (below) |
 | Certificates and TLS 1.3 client | `tests/tools/tls_rules.py` | 181 cases, one rule each |
-| Constant time | `tests/tools/constant_time.py` | 15 uses of secrets, 11 planted leaks |
-| Constant time of the machine code | `tests/tools/ct_trace.py`, once a week | every instruction and address of 9 operations, for 2 to 5 keys each |
+| Constant time | `tests/tools/constant_time.py` | 16 uses of secrets, 11 planted leaks |
+| Constant time of the machine code | `tests/tools/ct_trace.py`, once a week | every instruction and address of 10 operations, for 2 to 5 keys each |
 | Arithmetic of the cryptography | `tests/tools/diff_crypto.py`, `diff_stubs.py` | against Python and the `cryptography` package |
 
 ## Raw memory
 
 User code has no pointers and every index is checked. The standard library reaches memory through intrinsics (`__ld`, `__st`, `__copy` and others) that nothing checks in a native program, so a mistake there breaks the promise for everybody.
 
-- **Where it is.** These files of `std/` use raw memory or `extern`: crypto, crypto_sha512, crypto_chacha, crypto_aes, crypto_gcm, crypto_x25519, crypto_bignum, crypto_rsa, crypto_ecdsa, crypto_sign, crypto_password, db_pages, db_tree, db_log, db_tables, db_rows, fs, hash, compress, compress_sums, compress_inflate, compress_deflate, compress_formats, zip_read, zip_write, host, http, http_serve, http_tls, http_conn, http_gzip, http_upload, http_client, js, linalg, linalg_loops, linalg_solve, linalg_eigen, the system layers os_linux, os_linux_files, os_linux_net, os_linux_run, os_windows, os_windows_files, os_windows_net, os_windows_run, os_wasm and os_wasm_files, os_wasm_threads, prelude, prelude_trace, prelude_lists, prelude_text, prelude_sort, prelude_maps, prelude_show, prelude_system, prelude_threads, prelude_copies, tls13, tls13_records, tls13_handshake, tls_linux, tls_windows, ws, ws_send and ws_receive; and of the layer for microcontrollers os_chip, os_chip_heap, os_chip_math, os_chip_text and os_chip_trap, which the checking mode below does not run (the simulator of the chip stops at addresses outside of memory and at odd ones, not at the end of a block). A unit test (`raw_memory_stays_in_known_files` in `src/main.rs`) fails when another file starts to.
+- **Where it is.** These files of `std/` use raw memory or `extern`: crypto, crypto_sha512, crypto_chacha, crypto_aes, crypto_gcm, crypto_x25519, crypto_bignum, crypto_rsa, crypto_rsa_sign, crypto_ecdsa, crypto_sign, crypto_password, db_pages, db_tree, db_log, db_tables, db_rows, fs, hash, compress, compress_sums, compress_inflate, compress_deflate, compress_formats, zip_read, zip_write, host, http, http_acme, http_serve, http_tls, http_conn, http_gzip, http_upload, http_client, js, linalg, linalg_loops, linalg_solve, linalg_eigen, the system layers os_linux, os_linux_files, os_linux_net, os_linux_run, os_windows, os_windows_files, os_windows_net, os_windows_run, os_wasm and os_wasm_files, os_wasm_threads, prelude, prelude_trace, prelude_lists, prelude_text, prelude_sort, prelude_maps, prelude_show, prelude_system, prelude_threads, prelude_copies, tls13, tls13_records, tls13_handshake, tls_linux, tls_windows, ws, ws_send and ws_receive; and of the layer for microcontrollers os_chip, os_chip_heap, os_chip_math, os_chip_text and os_chip_trap, which the checking mode below does not run (the simulator of the chip stops at addresses outside of memory and at odd ones, not at the end of a block). A unit test (`raw_memory_stays_in_known_files` in `src/main.rs`) fails when another file starts to.
 - **The checking mode.** The interpreter with `LYCHEE_INTERP=check` looks up every load, store, copy, fill, reference count and system call buffer in a map of what may be touched, byte by byte. Blocks have exactly the size asked for, are surrounded by unusable bytes, and stay unusable after they are freed. List literals keep the rounded size that the compiler gives them. The two functions that read whole words around the last bytes of a text are known to it by name and held to the bytes they were asked for. It runs the optimized form of the program, so an index check removed by mistake would show too. [PLAYGROUND.md](PLAYGROUND.md#checking-memory) describes it.
 - **Found by the suites:** nothing in version 0.12. After the header of a block became one word, two places that still read the old size: the list of started threads could be written past its end. **Found by fuzzing under it, and by reading:** a damaged database file could make lookups read past a page, and ciphers read past a key or a nonce that was too short. Both are fixed: every slot, cell, key and value of a page is checked before use, and a wrong length stops the program with a message.
 - **Machine code.** The routines for AES, GHASH, SHA-2, ChaCha20, Poly1305, X25519, modular arithmetic and matrices do not run in the interpreter. They were run with every buffer placed right before and right after a page that cannot be touched, for 39 lengths. Nothing was found.
@@ -134,6 +134,25 @@ All 148 roots of a current Linux distribution are read and accepted, and two rea
 - **Against other clients:** OpenSSL, SChannel through curl, Python's ssl and Lychee's own.
 - **Not done:** tests with tlsfuzzer or BoringSSL's runner, attacks on the timing of a whole handshake over a network, and an outside review.
 
+## Certificates by themselves: RFC 8555
+
+`std/http_acme.lych`, behind `http_tls_auto`. Everything that the authority sends is treated as hostile, although it comes over https with a checked certificate. `tests/acme.lych` runs it against an authority of its own (`tests/tools/acme_ca.lych`) that is strict about nonces, signatures, addresses, requests and the order of steps, and that has 30 ways to answer wrongly.
+
+| What | State |
+|---|---|
+| Answers: at most 1 MB and 60 seconds each, 5 minutes for each decision; redirects not followed; only https | checked |
+| Nonces, tokens: only the letters of base64url, so that nothing can be added to a header, a path or JSON | checked |
+| The key authorization is given on port 80 for the token of now only, and for names of this site only | checked |
+| The certificate: for our new key, all names, valid now, at most 10, each signed by the next; only certificates are kept of what was sent | checked |
+| A runtime error while reading an answer | ends the attempt, not the program |
+| Keys: of the account and of the certificate never the same; a new one for each certificate | done |
+| Files: readable by the user only from the first byte (Linux), whole or not at all; the old certificate stays until then | done |
+| Pauses after failures, also over a restart; `Retry-After`, a week at most | done |
+| Damaged answers: 600 attempts with changed, cut and repeated bytes, natively, and the suite under the checking mode | nothing found |
+| Terms of service | the program has to say that the owner agrees; there is no default |
+
+Not done: a run against Let's Encrypt itself or its test server Pebble, which this project's tests may not reach; the address that each site is asked for (`ca`) is trusted to name the account; revocation; certificates for the trying-out side are only told apart by their folder.
+
 ## Constant time
 
 Under the checking mode a program can mark bytes as secret. The interpreter follows everything computed from them, through registers and memory, and stops the program when a secret decides a branch, an address, the length of a copy, or the operands of a division.
@@ -141,8 +160,9 @@ Under the checking mode a program can mark bytes as secret. The interpreter foll
 - **Clean:** SHA-256, SHA-384, SHA-512, HMAC, HKDF, PBKDF2, ChaCha20, Poly1305, both AEAD ciphers, X25519, the steps of ECDSA signatures and of ECDH that see the key or the nonce, the comparisons `same_bytes` and `same_text`, and the key schedule and records of TLS on both sides.
 - **Changed to get there:** AES without the AES instructions, and its key schedule always, read tables at addresses that depend on the key. AES now runs on bits and GHASH on multiplications. On processors without the AES instructions that takes AES-128-GCM from about 64 to 38 MB/s; with them nothing changes. The last step of Poly1305 had a branch.
 - **ECDSA signatures** take their nonce from the key and the message (RFC 6979), so a weak random generator cannot give the key away. The arithmetic modulo a number had branches in the form that the interpreter runs; it has none now.
+- **RSA signatures** are made by the two primes, one after the other, with exponents read four bits at a time and every table entry read for each. The final step of the general product has a branch; the primes are handled with one word more than they need, which makes that branch go the same way but for a chance of 1 in 2^64. Every signature is checked before it is used, against faults. Loading a key is not in constant time.
 - **Not for secrets:** the checks of RSA and ECDSA signatures, which handle public numbers only. scrypt reads memory by the password, by design (RFC 7914).
-- **Machine code:** the routines were read. Their branches are loops over public lengths, and the one over the bits of X25519 has a fixed count. `ct_trace.py` runs the finished program one instruction at a time and compares the addresses of all instructions and of all memory for different keys: a P-256 signature (about 770,000 addresses), a P-384 signature (2,290,000), a public key, ECDH on P-256, X25519, HMAC, AES-GCM and ChaCha20-Poly1305 are the same for every key, the smallest and the largest included.
+- **Machine code:** the routines were read. Their branches are loops over public lengths, and the one over the bits of X25519 has a fixed count. `ct_trace.py` runs the finished program one instruction at a time and compares the addresses of all instructions and of all memory for different keys: a P-256 signature (about 770,000 addresses), a P-384 signature (2,290,000), the part of an RSA signature that sees the key (with exponents cut to 16 digits), a public key, ECDH on P-256, X25519, HMAC, AES-GCM and ChaCha20-Poly1305 are the same for every key, the smallest and the largest included.
 - What a processor does below the level of instructions (speculation, power, frequency) was not looked at.
 
 ## Web applications
