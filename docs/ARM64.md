@@ -2,7 +2,7 @@
 
 `lychee build --target linux-arm64 prog.lych` writes a static program for Linux on 64-bit ARM: servers such as AWS Graviton and Ampere, and the Raspberry Pi with a 64-bit system. Any computer that runs `lychee` can make one.
 
-**It has not run on a real processor yet.** Everything below was tested in a simulator that is part of this repository, on x86-64. The CI job `arm64` runs the suites on a machine with ARM64; until its result is noted here, take the target as untested.
+**It is new.** It was written and tested in a simulator that is part of this repository, on x86-64, and first ran on a real processor on 22 December 2026: the test suites passed on a server of GitHub (`ubuntu-24.04-arm`), where the CI job `arm64` now repeats them. It has not been tried on a Raspberry Pi, on kernels with pages of 16 or 64 KB, or under load for long.
 
 ## What works
 
@@ -18,9 +18,9 @@ Bytes of the program, and instructions for the pieces of work in `tests/tools/ch
 
 | | ARM64 | x86-64 | |
 |---|---|---|---|
-| `lychee` itself, bytes | 3,840,600 | 3,779,360 | 1.02 |
-| `hello`, bytes | 20,688 | 19,944 | 1.04 |
-| `chip_bench`, bytes | 47,720 | 48,352 | 0.99 |
+| `lychee` itself, bytes | 4,403,431 | 4,271,634 | 1.03 |
+| `hello`, bytes | 390 | 334 | 1.17 |
+| `chip_bench`, bytes | 41,911 | 40,767 | 1.03 |
 | `crc` | 337,783 | 416,821 | 0.81 |
 | `words`, updates of a map | 538,064 | 618,317 | 0.87 |
 | `trees`, objects | 667,946 | 756,703 | 0.88 |
@@ -99,7 +99,7 @@ What was run is in the list below. Times are not among it: the simulator says no
 
 ## What is missing
 
-- **A run on real hardware**, with pages of 16 and 64 KB as well.
+- **A run with pages of 16 and 64 KB**, on a Raspberry Pi, and measurements of time.
 - **Speed work for the processor**: the atomic instructions of ARMv8.1, which scale better with many cores; AES, SHA-256 and NEON for `std/crypto` and `std/linalg`; `madd`; the return before the prologue that x86-64 has.
 - **The checking mode** of the interpreter (`LYCHEE_INTERP=check`) on ARM64: it makes the system calls of x86-64.
 - **Other systems on ARM64**: macOS and Windows.
