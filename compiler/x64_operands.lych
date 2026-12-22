@@ -130,8 +130,9 @@ fn xm_info(g XmGen, f IrFunc) XmInfo {
 			t := op_succ(last, k)
 			if t < 0 { continue }
 			q.preds[t] += 1
-			// The first block of each loop, the target of a jump from further down.
-			if t <= bi && f.blocks[t].depth > 0 && !f.blocks[t].cold { q.loop_head[t] = true }
+			// The first block of each loop, the target of a jump from further down. Cold blocks
+			// stand at the end and jump back into the middle.
+			if t <= bi && f.blocks[t].depth > 0 && !f.blocks[t].cold && !b.cold { q.loop_head[t] = true }
 		}
 	}
 	return q

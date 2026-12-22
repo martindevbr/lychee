@@ -537,6 +537,10 @@ test "one more or one less without a jump, as in floor" {
 	assert turned[1].sub == IB_XOR && turned[2].b == ir_reg(turned[1].d)
 	assert steps(CC_NE, 1, 2, 1)[1].sub == IB_XOR && steps(CC_EQ, 1, 2, 1)[1].sub == IB_ADDO
 	assert op_last(IrBlock{insts: steps(CC_NE, 2, 1, 2)}).op == IR_BR
+	// The other way gives another value.
+	other := _func([0, 1, 4], 9, [[_bin(IB_FSET, 3, _reg(0), _reg(1)), _br(CC_NE, _reg(3), 0, 1, 2)], [_bin(IB_ADDO, 2, _reg(4), 1), _jmp(3)], [_mov(2, _reg(1)), _jmp(3)], [_ret(_reg(2))]])
+	other.blocks[0].insts[0].x = CC_GT
+	assert !op_select(other, true)
 }
 
 test "calls that are one operation" {
@@ -556,4 +560,27 @@ test "calls that are one operation" {
 	assert !op_reuse(h)
 	h.blocks[0].insts[1].c = _reg(2)
 	assert op_reuse(h)
+}
+
+test "a fused operation leaves a loop only when all three operands do" {
+	stays := _turns([_at(4, 0, 0), _bin(IB_FMA, 5, _reg(0), _reg(1)), _put(1, 0, 5)])
+	stays.blocks[1].insts[1].c = _reg(4)
+	op_hoist(stays)
+	assert any(stays.blocks[1].insts, i => i.sub == IB_FMA && i.op == IR_BIN)
+	leaves := _turns([_at(4, 0, 0), _bin(IB_FMA, 5, _reg(0), _reg(1)), _put(1, 0, 5)])
+	leaves.blocks[1].insts[1].c = _reg(2)
+	op_hoist(leaves)
+	assert !any(leaves.blocks[1].insts, i => i.sub == IB_FMA && i.op == IR_BIN)
+}
+
+test "a counter that grows through a copy keeps its lowest value" {
+	// v1 = 3; while v1 < v0 { trap if v1 == 0; v2 = v1 + step; v1 = v2 }
+	left := (step int) => {
+		f := _func([0], 9, [[_mov(1, 3), _jmp(1)], [_br(CC_LT, _reg(1), _reg(0), 2, 3)], [IrInst{op: IR_TRAP, sub: CC_EQ, d: -1, a: _reg(1)}, _bin(IB_ADDO, 2, _reg(1), step), _mov(1, _reg(2)), _jmp(1)], [_ret(_reg(1))]])
+		op_ranges(f)
+		n := 0
+		for b in f.blocks { n += len(filter(b.insts, i => i.op == IR_TRAP)) }
+		return n
+	}
+	assert left(2) == 0 && left(-1) == 1
 }
