@@ -34,7 +34,7 @@ done
 
 step "every suite with each access to memory checked"
 python3 tests/tools/memory_check.py "$lychee"
-for f in tests/*.lych compiler/ir_tests.lych compiler/lsp_tests.lych; do
+for f in tests/*.lych compiler/ir_tests.lych compiler/lsp_tests.lych compiler/interp_tests.lych; do
 	echo "$f"
 	LYCHEE_INTERP=check "$lychee" test "$f"
 done

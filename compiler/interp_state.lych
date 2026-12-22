@@ -181,13 +181,10 @@ fn vm_grow(vm Vm, n int) int {
 	if n < 0 || n > most || at + n > most { return 0 }
 	end := (at + n + 4095) & -4096
 	if end > len(vm.mem) {
-		size := len(vm.mem) * 2
-		while size < end { size = size * 2 }
-		size = min(size, most)
-		mem := make([]byte, size)
-		mem_copy(mem, 0, vm.mem, 0, vm.used)
-		vm.mem = mem
-		if vm.check { vs_grow(vm.shadow, size, vm.used) }
+		size := min(max((len(vm.mem) / 4 * 5 + 1048575) & -1048576, end), most)
+		vm.mem = host_more(vm.mem, size)
+		if vm.check { vm.shadow.map = host_more(vm.shadow.map, size) }
+		if len(vm.mem) < size || (vm.check && len(vm.shadow.map) < size) { return 0 }
 	}
 	vm.used = end
 	return VM_BASE + at

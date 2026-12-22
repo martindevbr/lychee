@@ -42,6 +42,41 @@ fn main() {
 	println(sum(p, 5))
 }
 """, ["read of 8 bytes", "0 bytes after the end of a block of 40 bytes from __raw", "at main"]),
+    # Memory that waited long enough goes back to the system, and is no block then. Blocks of
+    # nearly the same size take turns in it, and each is zero at the start.
+    ("large blocks in turns", """
+fn main() {
+	bad := 0
+	for r in 0..100 {
+		n := 2000000 + r * 64
+		p := __raw(n)
+		for k in [0, 65528, n - 8] {
+			if __ld(p + k) != 0 { bad += 1 }
+			__st(p + k, -1)
+		}
+		__rawfree(p)
+	}
+	println(bad)
+	if bad > 0 { exit(5) }
+}
+""", None),
+    ("a large block freed long ago", """
+fn main() {
+	p := __raw(3000000)
+	__st(p + 1000000, 7)
+	__rawfree(p)
+	for r in 0..40 { __rawfree(__raw(5000000)) }
+	println(__ld(p + 1000000))
+}
+""", ["read of 8 bytes", "no block is near that address", "at main"]),
+    ("past the end of a large block that was used before", """
+fn main() {
+	for r in 0..40 { __rawfree(__raw(5000000)) }
+	p := __raw(4999000)
+	__st(p + 4998992, 1)
+	__stb(p + 4999000, 1)
+}
+""", ["write of 1 bytes", "0 bytes after the end of a block of 4999000 bytes from __raw"]),
     # A native block has 48 bytes here: only the exact size of the checking mode shows it.
     ("a byte past the end, inside the rounding", """
 fn main() {

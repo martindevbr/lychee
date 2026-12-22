@@ -341,6 +341,12 @@ fn vm_syscall(vm Vm, w []int) int {
 		vm_unmap(vm, a, max(b, 0))
 		return 0
 	}
+	if n == 28 {
+		// madvise: MADV_DONTNEED makes the pages zero, any other advice changes nothing
+		b = max(b, 0)
+		if c == 4 && vm_place(vm, a, b) >= 0 { host_clear(vm.mem, a - VM_BASE, b) }
+		return 0
+	}
 	// ioctl: no terminal
 	if n == 16 { return -25 }
 	if n == 35 {
@@ -391,8 +397,8 @@ fn vm_syscall(vm Vm, w []int) int {
 		for k in i..i + max(b, 0) { vm.mem[k] = byte(random(256)) }
 		return max(b, 0)
 	}
-	// mprotect, madvise, signals (none reaches the program), kill, fsync, fdatasync, chmod,
+	// mprotect, signals (none reaches the program), kill, fsync, fdatasync, chmod,
 	// setpgid, prctl, arch_prctl
-	if contains([10, 28, 13, 14, 131, 62, 74, 75, 90, 109, 157, 158], n) { return 0 }
+	if contains([10, 13, 14, 131, 62, 74, 75, 90, 109, 157, 158], n) { return 0 }
 	return VE_NOSYS
 }
