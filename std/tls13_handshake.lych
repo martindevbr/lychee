@@ -124,7 +124,7 @@ fn __ts_hello(m []byte) TlsHello {
 			for i in 0..(e - list[0]) / 2 {
 				v := __u16(m, list[0] + i * 2)
 				if kind == 13 {
-					if v == 0x0403 || v == 0x0503 { append(h.sigs, v) }
+					if v == 0x0403 || v == 0x0503 || v == 0x0804 { append(h.sigs, v) }
 				} else if v == 0x001d {
 					h.x25519 = true
 				} else if v == 0x0017 {
@@ -402,6 +402,7 @@ fn __ts_answer(s TlsServer, msg []byte) {
 	}
 	sig := 0x0403
 	if __ld(cert) == 1 { sig = 0x0503 }
+	if __ld(cert) == 2 { sig = 0x0804 }
 	if psk < 0 && !contains(h.sigs, sig) {
 		__ts_fail(t, 40)
 		return
@@ -442,8 +443,14 @@ fn __ts_answer(s TlsServer, msg []byte) {
 		var signed []byte = []
 		if sig == 0x0403 {
 			signed = ecdsa_sign("P-256", __ts_bytes(cert + 32, 32), sha256(content)) or []
+		} else if sig == 0x0804 {
+			signed = rsa_pss_sign(__ts_rsa(__ld(cert + 32)), "sha256", sha256(content)) or []
 		} else {
 			signed = ecdsa_sign("P-384", __ts_bytes(cert + 32, 48), sha384(content)) or []
+		}
+		if len(signed) == 0 {
+			__ts_fail(t, 80)
+			return
 		}
 		cv := make([]byte, 0)
 		__tls_put(cv, sig, 2)

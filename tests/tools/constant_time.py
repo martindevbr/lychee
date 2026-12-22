@@ -13,6 +13,7 @@ of compiler/crypto_code.lych are not covered: their few branches are loops over 
 """
 
 import os
+import re
 import subprocess
 import sys
 import tempfile
@@ -45,6 +46,12 @@ fn main() ! {
 	println("done")
 }
 """
+
+def rsa_key():
+    """The RSA key of tests/crypto.lych, as a constant for a case."""
+    text = open(os.path.join(ROOT, "tests", "crypto.lych"), encoding="utf-8").read()
+    return re.search(r'const RSA = "[^"]*"', text).group(0)
+
 
 # name, code, what the report says (None: nothing is found), imports
 CASES = [
@@ -107,6 +114,14 @@ CASES = [
 		__mont_mul(__wp(x), __wp(acc), __wp(zi), c)
 		show(__bn_bytes(x, k * 8))
 	}""", None),
+    ("RSA signatures, but for the check at their end, which sees public numbers", """key := pem_rsa_key(RSA)? or RsaKey{}
+	for part in [key.p, key.q, key.dp, key.dq, key.qi] { hide(part) }
+	__syscall(9001, __wp(key.mp) + 40, 24 * key.k, 0, 0, 0, 0)
+	__syscall(9001, __wp(key.mq) + 40, 24 * key.k, 0, 0, 0, 0)
+	__syscall(9001, __wp(key.mp), 8, 0, 0, 0, 0)
+	__syscall(9001, __wp(key.mq), 8, 0, 0, 0, 0)
+	em := make([]byte, 256, 7)
+	show(__rsa_private(key, em))""", None, 'import "std/x509"\n' + rsa_key()),
     ("TLS server keys and records", """for suite in [0x1301, 0x1303] {
 		t := __ts_new()
 		__st(t + 8, suite)
