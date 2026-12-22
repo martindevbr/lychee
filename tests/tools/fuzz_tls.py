@@ -47,8 +47,9 @@ def damage(rnd, b):
 def case(rnd, i):
     """The chain, and what the server does otherwise."""
     chain = [tls_rules.leaf()] if rnd.randrange(2) else tls_rules.under(tls_rules.CA)
-    how = {}
-    kind = rnd.randrange(6)
+    # After a message cut short both sides wait for the other: not for long.
+    how = {"timeout": 6}
+    kind = rnd.randrange(7)
 
     def edit(s, m):
         body = damage(rnd, m[4:])
@@ -69,6 +70,17 @@ def case(rnd, i):
         how["order"] = [rnd.choice(["ee", "request", "cert", "cv", "fin"]) for _ in range(rnd.randrange(1, 8))]
     elif kind == 4:
         how["hello_records"] = lambda s: damage(rnd, record(22, s.server_hello())) if rnd.randrange(3) == 0 else record(22, edit(s, s.server_hello()))
+    elif kind == 5:
+        # Key exchange on P-256, asked for by a request that may be damaged.
+        cookie = rnd.randbytes(rnd.randrange(1, 300))
+        how["retry"] = RETRY_P256 + rnd.choice([[], [extension(44, len(cookie).to_bytes(2, "big") + cookie)]])
+        what = rnd.randrange(4)
+        if what < 2:
+            how["edit_retry"] = edit
+        elif what == 2:
+            how["share"] = lambda s: damage(rnd, s.pub)
+        else:
+            how["edit_cv"] = edit
     else:
         def app(s):
             for _ in range(rnd.randrange(1, 6)):

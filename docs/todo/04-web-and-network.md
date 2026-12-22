@@ -6,7 +6,7 @@
 
 **What is missing:**
 - certificates from Let's Encrypt, asked for and renewed by the server (ACME);
-- RSA keys, P-256 and X25519MLKEM768 key exchange, AES-256-GCM, OCSP stapling.
+- RSA keys, X25519MLKEM768 key exchange, AES-256-GCM, OCSP stapling.
 
 ## 4.2 `wss://` in the WebSocket client (P2, S)
 

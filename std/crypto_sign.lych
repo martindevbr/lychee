@@ -1,4 +1,4 @@
-// Part of std/crypto: making ECDSA signatures and keys, in constant time.
+// Part of std/crypto: ECDSA signatures and keys, and ECDH, in constant time.
 
 // Everything here that touches the private key or the nonce takes the same steps and reads the
 // same addresses whatever their values: no branch, index or shift count comes from them
@@ -282,4 +282,125 @@ fn ecdsa_sign(curve str, key []byte, digest []byte) ![]byte {
 	var out []byte = [0x30, 0]
 	out[1] = byte(len(body))
 	return __cr_cat(out, body)
+}
+
+// ---- key exchange on the same curves ----
+
+// o = a + b for points as X, Y and Z with x = X/Z and y = Y/Z, for any two points: the complete
+// formulas for a = -3 (Renes, Costello and Batina, 2016, algorithm 4). o may be a or b. room is
+// 8k words.
+fn __ec_sum(c int, o int, a int, b int, room int) {
+	s := __ld(c + 8) * 8
+	t0 := room
+	t1 := room + s
+	t2 := room + 2 * s
+	t3 := room + 3 * s
+	t4 := room + 4 * s
+	x := room + 5 * s
+	y := room + 6 * s
+	z := room + 7 * s
+	bb := __c_b(c)
+	__mont_mul(t0, a, b, c)
+	__mont_mul(t1, a + s, b + s, c)
+	__mont_mul(t2, a + 2 * s, b + 2 * s, c)
+	__mod_add(t3, a, a + s, c)
+	__mod_add(t4, b, b + s, c)
+	__mont_mul(t3, t3, t4, c)
+	__mod_add(t4, t0, t1, c)
+	__mod_sub(t3, t3, t4, c)
+	__mod_add(t4, a + s, a + 2 * s, c)
+	__mod_add(x, b + s, b + 2 * s, c)
+	__mont_mul(t4, t4, x, c)
+	__mod_add(x, t1, t2, c)
+	__mod_sub(t4, t4, x, c)
+	__mod_add(x, a, a + 2 * s, c)
+	__mod_add(y, b, b + 2 * s, c)
+	__mont_mul(x, x, y, c)
+	__mod_add(y, t0, t2, c)
+	__mod_sub(y, x, y, c)
+	__mont_mul(z, bb, t2, c)
+	__mod_sub(x, y, z, c)
+	__mod_add(z, x, x, c)
+	__mod_add(x, x, z, c)
+	__mod_sub(z, t1, x, c)
+	__mod_add(x, t1, x, c)
+	__mont_mul(y, bb, y, c)
+	__mod_add(t1, t2, t2, c)
+	__mod_add(t2, t1, t2, c)
+	__mod_sub(y, y, t2, c)
+	__mod_sub(y, y, t0, c)
+	__mod_add(t1, y, y, c)
+	__mod_add(y, t1, y, c)
+	__mod_add(t1, t0, t0, c)
+	__mod_add(t0, t1, t0, c)
+	__mod_sub(t0, t0, t2, c)
+	__mont_mul(t1, t4, y, c)
+	__mont_mul(t2, t0, y, c)
+	__mont_mul(y, x, z, c)
+	__mod_add(y, y, t2, c)
+	__mont_mul(x, t3, x, c)
+	__mod_sub(x, x, t1, c)
+	__mont_mul(z, t4, z, c)
+	__mont_mul(t1, t3, t0, c)
+	__mod_add(z, z, t1, c)
+	__copy(o, x, 3 * s)
+}
+
+// acc = the scalar of k words at n times the point at p (Z is 1), four bits at a time from the
+// top. Every step doubles four times and adds one of 16 multiples, 0 included, and reads all of
+// them to find it: steps and addresses are the same for every scalar.
+fn __ec_times(c int, p int, n int, acc int) {
+	k := __ld(c + 8)
+	s := k * 8
+	room := make([]int, (48 + 3 + 8) * k)
+	tab := __wp(room)
+	q := tab + 48 * s
+	work := q + 3 * s
+	__copy(tab + s, __m_one(c), s)
+	__copy(tab + 3 * s, p, 3 * s)
+	for j in 2..16 { __ec_sum(c, tab + j * 3 * s, tab + (j - 1) * 3 * s, p, work) }
+	__copy(acc, tab, 3 * s)
+	w := 16 * k - 1
+	while w >= 0 {
+		for i in 0..4 { __ec_sum(c, acc, acc, acc, work) }
+		d := (__ld(n + (w >> 4) * 8) >> ((w & 15) * 4)) & 15
+		for i in 0..3 * k {
+			v := 0
+			for j in 0..16 { v = v | (__ld(tab + (j * 3 * k + i) * 8) & (((j ^ d) - 1) >> 63)) }
+			__st(q + i * 8, v)
+		}
+		__ec_sum(c, acc, acc, q, work)
+		w -= 1
+	}
+	__fill(q, 11 * s, 0)
+}
+
+// The shared secret of ECDH on "P-256" or "P-384": the x of key times point, 32 or 48 bytes.
+// key is the private number and point the public key of the other side, uncompressed (04, x, y);
+// ecdsa_public gives the public key of a private one. Fails when the point is not on the curve,
+// before the key is used. Hash the result, as TLS does, before it serves as a key.
+fn ecdh(curve str, key []byte, point []byte) ![]byte {
+	c := __curve(curve)
+	if c == 0 { fail "ecdh: unknown curve ${curve}" }
+	k := __ld(c + 8)
+	p := make([]int, 3 * k)
+	// The point at infinity has no such form, and the curves have no points of a small order.
+	if !__ec_point(c, point, __wp(p)) { fail "not a point of ${curve}" }
+	d := __ec_secret(c, key) or []
+	if len(d) == 0 { fail "not a private key of ${curve}" }
+	acc := make([]int, 3 * k)
+	ap := __wp(acc)
+	__ec_times(c, __wp(p), __wp(d), ap)
+	zi := __mont_inv(c, acc[2 * k..])
+	x := make([]int, k)
+	one := make([]int, k)
+	one[0] = 1
+	__mont_mul(__wp(x), ap, __wp(zi), c)
+	__mont_mul(__wp(x), __wp(x), __wp(one), c)
+	out := __bn_bytes(x, k * 8)
+	__fill(__wp(d), k * 8, 0)
+	__fill(ap, 3 * k * 8, 0)
+	__fill(__wp(zi), k * 8, 0)
+	__fill(__wp(x), k * 8, 0)
+	return out
 }

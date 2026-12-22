@@ -1,7 +1,7 @@
 // TLS 1.3 (RFC 8446): the server side for std/http, the same on both systems, and the pieces
 // of the key schedule that the client for Linux (std/tls) shares. import "std/tls13"
 //
-// It has not been audited. Key exchange X25519, with a HelloRetryRequest when the client sends
+// It has not been audited. Key exchange X25519 or P-256, with a HelloRetryRequest when the client sends
 // no key for it; ciphers TLS_AES_128_GCM_SHA256 and TLS_CHACHA20_POLY1305_SHA256; certificates
 // with P-256 or P-384 keys; SNI, ALPN http/1.1, sessions resumed with tickets (always with a
 // new key exchange), KeyUpdate. No TLS 1.2, no early data, no client certificates.
@@ -47,6 +47,57 @@ fn __tls_put(out []byte, v int, n int) {
 
 fn __u16(b []byte, at int) int {
 	return b[at] * 256 + b[at + 1]
+}
+
+// The random of a ServerHello that is a HelloRetryRequest.
+const __TLS_RETRY = "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c"
+
+fn __tls_is_retry(m []byte) bool {
+	return len(m) >= 42 && m[0] == 2 && hex_encode(m[6..38]) == __TLS_RETRY
+}
+
+// A new key for one key exchange, private and public: X25519 for the group 0x001d, P-256 for
+// 0x0017.
+fn __tls_pair(group int) [][]byte {
+	while true {
+		priv := random_bytes(32)
+		if group == 0x001d { return [priv, x25519_base(priv)] }
+		// Almost every number of 32 bytes is a key.
+		pub := ecdsa_public("P-256", priv) or []
+		if len(pub) > 0 { return [priv, pub] }
+	}
+}
+
+// The secret shared with the owner of the public key, or [] when that is no key: a point that is
+// not on the curve, or an X25519 key that gives zeros (RFC 8446, 4.2.8.2 and 7.4.2). The private
+// key serves once and is erased.
+fn __tls_shared(group int, priv []byte, key []byte) []byte {
+	var shared []byte = []
+	if group == 0x001d {
+		shared = x25519(priv, key)
+		if __cr_same(shared, make([]byte, 32)) { shared = [] }
+	} else {
+		shared = ecdh("P-256", priv, key) or []
+	}
+	__fill(__buf(__addr(priv)), len(priv), 0)
+	return shared
+}
+
+// For the client: checks the CertificateVerify signature of a server.
+fn __tls_check_cv(leaf X509Cert, alg int, sig []byte, transcript []byte) bool {
+	content := make([]byte, 0)
+	for i in 0..64 { append(content, 32) }
+	__pushs(content, "TLS 1.3, server CertificateVerify")
+	append(content, 0)
+	for b in sha256(transcript) { append(content, b) }
+	if alg == 0x0403 && leaf.key_alg == "P-256" { return ecdsa_verify("P-256", leaf.key, sha256(content), sig) }
+	if alg == 0x0503 && leaf.key_alg == "P-384" { return ecdsa_verify("P-384", leaf.key, sha384(content), sig) }
+	if leaf.key_alg == "rsa" {
+		if alg == 0x0804 { return rsa_pss_verify(leaf.key, leaf.key_e, "sha256", sha256(content), sig) }
+		if alg == 0x0805 { return rsa_pss_verify(leaf.key, leaf.key_e, "sha384", sha384(content), sig) }
+		if alg == 0x0806 { return rsa_pss_verify(leaf.key, leaf.key_e, "sha512", sha512(content), sig) }
+	}
+	return false
 }
 
 // ---- the certificates of the server ----

@@ -11,9 +11,9 @@ Every check below is a program in this repository that anyone can run again. The
 | Machine code routines | `tests/tools/stub_bounds.py` | 14 routines, each buffer against a closed page |
 | Parsers | `tests/tools/fuzz_parsers.py`, `tests/tools/fuzz_tls.py` | 18 parsers, 300 to 32,000 damaged inputs each, and 400 damaged handshakes |
 | TLS 1.3 server | `tests/tls_server.lych`, `tests/tools/tls_check.py --check` | 6,000 damaged hellos, 3,000 streams of random records, 400 damaged handshakes of OpenSSL; much longer runs by hand (below) |
-| Certificates and TLS 1.3 client | `tests/tools/tls_rules.py` | 164 cases, one rule each |
-| Constant time | `tests/tools/constant_time.py` | 14 uses of secrets, 11 planted leaks |
-| Constant time of the machine code | `tests/tools/ct_trace.py`, once a week | every instruction and address of 7 operations, for 2 to 5 keys each |
+| Certificates and TLS 1.3 client | `tests/tools/tls_rules.py` | 181 cases, one rule each |
+| Constant time | `tests/tools/constant_time.py` | 15 uses of secrets, 11 planted leaks |
+| Constant time of the machine code | `tests/tools/ct_trace.py`, once a week | every instruction and address of 9 operations, for 2 to 5 keys each |
 | Arithmetic of the cryptography | `tests/tools/diff_crypto.py`, `diff_stubs.py` | against Python and the `cryptography` package |
 
 ## Raw memory
@@ -88,8 +88,8 @@ All 148 roots of a current Linux distribution are read and accepted, and two rea
 | No other record between the pieces of a handshake message (5.1) | checked, new |
 | ServerHello: legacy version, echo of the session id, compression, cipher offered, no extension that was not asked for, none twice (4.1.3, 4.2) | checked; the cipher was before, the rest is new |
 | Downgrade (4.1.3) | only TLS 1.3 is accepted, whatever the server random says |
-| Key share: the group offered, its length, no result of zeros (4.2.8, 7.4.2) | checked |
-| HelloRetryRequest (4.1.4) | not supported: the connection fails with a clear message |
+| Key share: the group asked for, its length, no result of zeros, a point on the curve for P-256 (4.2.8, 4.2.8.2, 7.4.2) | checked |
+| HelloRetryRequest (4.1.4, 4.2.2) | followed once, for P-256 or to repeat a cookie; one that asks for anything else, or changes nothing, is refused, and the cipher stays |
 | EncryptedExtensions: allowed extensions, the ALPN protocol offered (4.3.1, RFC 7301) | checked, new |
 | The only order of messages there is, each once (4, 4.4) | checked, new |
 | CertificateRequest answered with an empty certificate (4.4.2) | done |
@@ -100,7 +100,7 @@ All 148 roots of a current Linux distribution are read and accepted, and two rea
 | New keys before the limit of AES-GCM (5.5) | after 2^24 records, new |
 | Alerts sent on failure (6.2) | done, new |
 | An end without `close_notify` is an error (6.1) | done, new, on Windows too |
-| 0-RTT, resumption, client certificates, P-256 key exchange | not offered |
+| 0-RTT, resumption, client certificates | not offered |
 
 ## TLS 1.3 server: RFC 8446
 
@@ -114,7 +114,7 @@ All 148 roots of a current Linux distribution are read and accepted, and two rea
 | ClientHello: every length, no extension twice, compression, the pre-shared key last (4.1.2, 4.2) | checked |
 | Only TLS 1.3 (4.2.1) | others get `protocol_version`; there is no older version to be talked down to |
 | Missing `supported_groups`, `key_share`, `signature_algorithms` or `psk_key_exchange_modes` (9.2) | refused |
-| Key share: length, one per group, no result of zeros (4.2.8, 7.4.2) | checked |
+| Key share: length, one per group, only for groups in the list; no result of zeros (X25519); a point in the uncompressed form, with coordinates below p and on the curve (P-256), before the key of the server is used (4.2.8, 4.2.8.2, 7.4.2) | checked. A new key for each connection |
 | HelloRetryRequest, once, with the hash of the first hello in the transcript (4.1.4, 4.4.1) | done; the second hello must have the key and the same cipher, and other differences from the first are not looked for |
 | ALPN without `http/1.1` (RFC 7301) | refused |
 | Client's Finished, compared in constant time (4.4.4) | checked |
@@ -136,11 +136,11 @@ All 148 roots of a current Linux distribution are read and accepted, and two rea
 
 Under the checking mode a program can mark bytes as secret. The interpreter follows everything computed from them, through registers and memory, and stops the program when a secret decides a branch, an address, the length of a copy, or the operands of a division.
 
-- **Clean:** SHA-256, SHA-384, SHA-512, HMAC, HKDF, PBKDF2, ChaCha20, Poly1305, both AEAD ciphers, X25519, the steps of ECDSA signatures that see the key or the nonce, the comparisons `same_bytes` and `same_text`, and the key schedule and records of TLS on both sides.
+- **Clean:** SHA-256, SHA-384, SHA-512, HMAC, HKDF, PBKDF2, ChaCha20, Poly1305, both AEAD ciphers, X25519, the steps of ECDSA signatures and of ECDH that see the key or the nonce, the comparisons `same_bytes` and `same_text`, and the key schedule and records of TLS on both sides.
 - **Changed to get there:** AES without the AES instructions, and its key schedule always, read tables at addresses that depend on the key. AES now runs on bits and GHASH on multiplications. On processors without the AES instructions that takes AES-128-GCM from about 64 to 38 MB/s; with them nothing changes. The last step of Poly1305 had a branch.
 - **ECDSA signatures** take their nonce from the key and the message (RFC 6979), so a weak random generator cannot give the key away. The arithmetic modulo a number had branches in the form that the interpreter runs; it has none now.
 - **Not for secrets:** the checks of RSA and ECDSA signatures, which handle public numbers only. scrypt reads memory by the password, by design (RFC 7914).
-- **Machine code:** the routines were read. Their branches are loops over public lengths, and the one over the bits of X25519 has a fixed count. `ct_trace.py` runs the finished program one instruction at a time and compares the addresses of all instructions and of all memory for different keys: a P-256 signature (about 770,000 addresses), a P-384 signature (2,290,000), a public key, X25519, HMAC, AES-GCM and ChaCha20-Poly1305 are the same for every key, the smallest and the largest included.
+- **Machine code:** the routines were read. Their branches are loops over public lengths, and the one over the bits of X25519 has a fixed count. `ct_trace.py` runs the finished program one instruction at a time and compares the addresses of all instructions and of all memory for different keys: a P-256 signature (about 770,000 addresses), a P-384 signature (2,290,000), a public key, ECDH on P-256, X25519, HMAC, AES-GCM and ChaCha20-Poly1305 are the same for every key, the smallest and the largest included.
 - What a processor does below the level of instructions (speculation, power, frequency) was not looked at.
 
 ## Web applications

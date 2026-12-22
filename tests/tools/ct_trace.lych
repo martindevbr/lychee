@@ -24,11 +24,13 @@ fn main() ! {
 		println(len(ecdsa_sign(curve, key, digest)?))
 		return
 	}
+	point := ecdsa_public("P-256", other)?
 	n := 0
 	eprintln("begin")
 	if what == "sign" { n = len(ecdsa_sign("P-256", key, digest)?) }
 	if what == "sign384" { n = len(ecdsa_sign("P-384", key, digest)?) }
 	if what == "public" { n = len(ecdsa_public("P-256", key)?) }
+	if what == "ecdh" { n = len(ecdh("P-256", key, point)?) }
 	if what == "x25519" { n = len(x25519(key, other)) }
 	if what == "hmac" { n = len(hmac_sha256(key, other)) }
 	if what == "aes" { n = len(aes_gcm_seal(key[..16], other[..12], [], other)) }

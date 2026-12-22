@@ -107,8 +107,9 @@ MC4CAQAwBQYDK2VwBCIEIJ2dT8qGyonfQb/BHvYGoQegumtJIUHS2lHh5nsbKlRi
 struct Hello {
 	suites []int
 	groups []int
-	// Groups with a key; 29 gets a real one.
+	// Groups with a key; 29 and 23 get a real one, or point for 23 when it is not empty.
 	shares []int
+	point []byte
 	versions []int
 	sigs []int
 	sni str
@@ -143,6 +144,8 @@ struct Client {
 	named bool
 	resumed bool
 	retried bool
+	// Group of the key exchange, or the one that a HelloRetryRequest asks for.
+	group int
 	master []byte
 	ticket []byte
 	psk []byte
@@ -221,7 +224,13 @@ fn client_hello(c Client, h Hello) []byte {
 	keys := make([]byte, 0)
 	for g in h.shares {
 		put(keys, g, 2)
-		if g == 29 { add(keys, vec(x25519_base(c.priv), 2)) } else { add(keys, vec(random_bytes(65), 2)) }
+		if g == 29 {
+			add(keys, vec(x25519_base(c.priv), 2))
+		} else if g == 23 && len(h.point) > 0 {
+			add(keys, vec(h.point, 2))
+		} else if g == 23 {
+			add(keys, vec(ecdsa_public("P-256", c.priv) or [], 2))
+		} else { add(keys, vec(random_bytes(65), 2)) }
 	}
 	add(x, ext(51, vec(keys, 2)))
 	names := make([]byte, 0)
@@ -324,7 +333,8 @@ fn server_hello(c Client, m []byte, h Hello) ! {
 		at += 4
 		if kind == 43 { assert u16(m, at) == 0x0304 }
 		if kind == 51 {
-			assert u16(m, at) == 29
+			c.group = u16(m, at)
+			assert c.group == 29 || c.group == 23
 			if n == 2 { c.retried = true } else { key = m[at + 4..at + n] }
 		}
 		if kind == 41 { c.resumed = u16(m, at) == 0 }
@@ -335,7 +345,9 @@ fn server_hello(c Client, m []byte, h Hello) ! {
 	zero := make([]byte, 32)
 	early := hkdf_extract(zero, zero)
 	if c.resumed { early = hkdf_extract(zero, h.psk) }
-	hs := hkdf_extract(label(early, "derived", sha256([]), 32), x25519(c.priv, key))
+	var shared []byte = []
+	if c.group == 29 { shared = x25519(c.priv, key) } else { shared = ecdh("P-256", c.priv, key)? }
+	hs := hkdf_extract(label(early, "derived", sha256([]), 32), shared)
 	c.secret = hs
 	read_keys(c, label(hs, "s hs traffic", sha256(c.tr), 32))
 	write_keys(c, label(hs, "c hs traffic", sha256(c.tr), 32))
@@ -400,7 +412,10 @@ fn finished(c Client) []byte {
 }
 
 fn new_client() Client {
-	return Client{s: tls_server(), priv: random_bytes(32), tr: []}
+	priv := random_bytes(32)
+	// A key for P-256 too, whose order starts with ffffffff.
+	priv[0] = byte(priv[0] & 127)
+	return Client{s: tls_server(), priv: priv, tr: []}
 }
 
 // The handshake up to the server's flight.
@@ -422,7 +437,7 @@ fn hello_done(c Client, h Hello, m []byte, wire []byte) ! {
 		// The second hello has a key for the group the server named.
 		c.tr = cat([254, 0, 0, 32], sha256(m))
 		add(c.tr, r.data)
-		h.shares = [29]
+		h.shares = [c.group]
 		m2 := client_hello(c, h)
 		hello_done(c, h, m2, record(22, m2))?
 		return
@@ -572,18 +587,18 @@ test "the certificate for a name, else the first" {
 }
 
 test "HelloRetryRequest" {
-	for shares in [[23], make([]int, 0), [0x11ec, 23]] {
+	for shares in [[24], make([]int, 0), [0x11ec, 24]] {
 		h := usual()
 		h.shares = shares
 		c := connect(h)?
-		assert c.retried
+		assert c.retried && c.group == 29
 		talk(c, 1000)?
 		tls_free(c.s)
 	}
 	// Without the key again, or with another cipher, the second one is refused.
 	for bad in 0..2 {
 		h := usual()
-		h.shares = [23]
+		h.shares = [24]
 		h.suites = [0x1301]
 		c := new_client()
 		assert alert_of(c.s, record(22, client_hello(c, h))) == "none"
@@ -606,9 +621,13 @@ test "refusals" {
 	h.suites = [0x1302, 0xc02b]
 	assert refused(h) == "alert 40"
 	h = usual()
-	h.groups = [23, 24]
-	h.shares = [23]
+	h.groups = [24, 25]
+	h.shares = [24]
 	assert refused(h) == "alert 40"
+	// A key for a group that is not in the list.
+	h.groups = [29, 24]
+	h.shares = [23]
+	assert refused(h) == "alert 47"
 	h.groups = []
 	assert refused(h) == "alert 109"
 	h = usual()
@@ -634,6 +653,78 @@ test "refusals" {
 	h.versions = [0x0303]
 	assert alert_of(c.s, record(22, client_hello(c, h))) == "alert 70"
 	tls_free(c.s)
+}
+
+// The client of Windows Server 2025 and 2022: P-384 and P-256 only, with a key for both or for
+// the first alone.
+test "key exchange on P-256" {
+	for shares in [[24, 23], [23, 24], [24]] {
+		h := usual()
+		h.groups = [24, 23]
+		h.shares = shares
+		c := connect(h)?
+		assert c.group == 23 && c.retried == (len(shares) == 1)
+		talk(c, 40000)?
+		h.ticket = c.ticket
+		h.psk = c.psk
+		h.shares = shares
+		d := connect(h)?
+		assert d.resumed && d.group == 23
+		tls_free(c.s)
+		tls_free(d.s)
+	}
+	// X25519 comes first when there is a key for both, whatever the order.
+	h := usual()
+	h.shares = [23, 29]
+	c := connect(h)?
+	assert c.group == 29 && !c.retried
+	tls_free(c.s)
+	// A key that is there is taken rather than asking for one of X25519.
+	h.shares = [23]
+	c = connect(h)?
+	assert c.group == 23 && !c.retried
+	tls_free(c.s)
+	// After a HelloRetryRequest only the group asked for will do.
+	h.shares = [24]
+	c = new_client()
+	assert alert_of(c.s, record(22, client_hello(c, h))) == "none"
+	h.shares = [23]
+	assert alert_of(c.s, record(22, client_hello(c, h))) == "alert 47"
+	tls_free(c.s)
+}
+
+test "points that are none are refused" {
+	h := usual()
+	h.groups = [23]
+	h.shares = [23]
+	good := ecdsa_public("P-256", sha256([]))?
+	p := hex_decode("ffffffff00000001000000000000000000000000ffffffffffffffffffffffff")?
+	zero := make([]byte, 32)
+	b := hex_decode("66485c780e2f83d72433bd5d84a06bb6541c2af31dae871728bf856a174f93f4")?
+	off := good[..]
+	off[64] = byte(off[64] ^ 1)
+	swapped := cat([4], cat(good[33..], good[1..33]))
+	hybrid := good[..]
+	hybrid[0] = byte(6 + (good[64] & 1))
+	points := [
+		// Not on the curve: one bit, the halves in the wrong order, 0 and 0, and p + 0 with the
+		// right y for x = 0, which is a point only when numbers are not checked to be below p.
+		off, swapped, cat([4], cat(zero, zero)), cat([4], cat(p, b)),
+		cat([4], cat(p, p)), cat([4], make([]byte, 64, 255)),
+		// Infinity, with one byte or filled up, and forms that TLS 1.3 does not have.
+		[0], cat([0], make([]byte, 64)), cat([2], good[1..33]), hybrid,
+		good[..64], cat(good, [0]), good[1..],
+	]
+	for i, x in points {
+		h.point = x
+		if refused(h) != "alert 47" { println("point", i) }
+		assert refused(h) == "alert 47"
+	}
+	// The same with x = 0, a point like others.
+	h.point = cat([4], cat(zero, b))
+	assert refused(h) == "none"
+	h.point = good
+	assert refused(h) == "none"
 }
 
 test "a key of all zeros is refused" {
@@ -699,7 +790,7 @@ test "sessions are resumed" {
 	assert d.resumed
 	tls_free(d.s)
 	// Also after a HelloRetryRequest.
-	h.shares = [23]
+	h.shares = [24]
 	d = connect(h)?
 	assert d.resumed && d.retried
 	talk(d, 100)?
@@ -728,7 +819,7 @@ test "early data is dropped" {
 	for retry in 0..2 {
 		h := usual()
 		h.extra = ext(42, [])
-		if retry == 1 { h.shares = [23] }
+		if retry == 1 { h.shares = [24] }
 		c := new_client()
 		m := client_hello(c, h)
 		early := record(23, random_bytes(1000))
@@ -875,6 +966,7 @@ test "damaged hellos never stop the server" {
 	passed := 0
 	for i in 0..cases(6000) {
 		c := new_client()
+		h.shares = [[29], [23], [24], [23, 29]][i % 4]
 		m := client_hello(c, h)
 		body := damage(m[4..])
 		if random(4) == 0 { body = damage(body) }
@@ -940,8 +1032,5 @@ test "http_tls on a free port" {
 	// Plain http is sent to https, where the client finds a certificate that it cannot trust:
 	// the handshake got that far on both systems.
 	r := http_get("http://localhost:${port}/hello") catch e { Response{body: e} }
-	// The client of Windows Server offers P-256 and P-384 only, which the server refuses: it
-	// has X25519 (docs/LIMITS.md).
-	refused := ends_with(exe_path(), ".exe") && r.body == "TLS with localhost: the server sent an invalid message"
-	assert refused || r.body == "TLS with localhost: the certificate is not from a trusted authority"
+	assert r.body == "TLS with localhost: the certificate is not from a trusted authority"
 }
