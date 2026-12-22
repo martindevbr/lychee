@@ -288,11 +288,12 @@ fn _work(d Side) ! {
 	if !run_tasks(d, _reached(d, filter(mine, t => !contains(done, t.name)))?) { fail "cancelled" }
 }
 
-// Removes the directories of runs whose runner has gone, on a disk that only this system sees.
+// Removes the directories that runners left which are gone, on a disk that only this system sees.
+// Each says in its directory which process it is; without that it is left alone.
 fn _sweep(d Side, runs str) {
-	busy := map(entries(d.s, d.home, d.entry), e => e.run)
 	for n in (list_dir(runs) or []) {
-		if n != d.run.id && !contains(busy, n) { wipe("${runs}/${n}") }
+		who := read_json("${runs}/${n}/runner.json", make([]int, 0))
+		if n != d.run.id && len(who) == 2 && d.gone(who[0], who[1]) { wipe("${runs}/${n}") }
 	}
 }
 
@@ -314,19 +315,23 @@ fn run_side(s Sys, home str, id str) ! {
 	if starts_with(home, "/mnt/") {
 		user := env("HOME") or ""
 		if user == "" { fail "HOME is not set" }
-		own := "${user}/.lychee-check"
-		make_dirs(own)
+		top := "${user}/.lychee-check"
+		make_dirs(top)
 		// Nobody else looks at the files of a run or puts some there.
-		chmod(own, 448)?
+		chmod(top, 448)?
+		// Another HOME has runs with the same numbers.
+		own := "${top}/${sha256_hex(home)[..8]}"
 		local = "${own}/runs/${id}"
 	}
 	pid := s.pid()
 	entry := Entry{run: id, system: s.name, pid: pid, born: s.born(pid), total: s.memory()[0]}
-	d := Side{s: s, written: s.written, home: home, dir: dir, local: local, run: run, project: project, entry: entry}
+	d := Side{s: s, written: s.written, gone: (p, b) => s.born(p) != b, home: home, dir: dir, local: local, run: run, project: project, entry: entry}
 	d.past = read_json(past_path(d), make(map[str]Past))
 	before := read_json(entry_path(home, entry), Entry{})
 	if before.pid != 0 && s.born(before.pid) != before.born { reap(s, before) }
 	beat(d)
+	make_dirs(local)
+	put_file("${local}/runner.json", json_encode([pid, entry.born]), false, 1000)
 	if local != dir { _sweep(d, parent(local)) }
 	_prune(d)
 	ours := contains(run.systems, s.name)

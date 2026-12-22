@@ -158,6 +158,7 @@ fn summary(st State) str {
 	if st.ended && len(st.lost) > 0 { return out + ", ended with ${len(st.lost)} WITHOUT A RESULT" }
 	if st.ended { return out + ", done" }
 	if st.died { return out + ", THE RUNNER DIED: start again" }
+	if st.planned && len(st.lost) == 0 { return out + ", all done; it waits for the other side" }
 	if len(st.running) > 0 { out += ", running ${_some(st.running, 4)}" } else { out += ", nothing running" }
 	if st.waits != "" { out += " (the next one: ${st.waits})" }
 	if st.work_left > 0 { out += ", at least ${st.work_left} s of work left, some of it side by side" }
