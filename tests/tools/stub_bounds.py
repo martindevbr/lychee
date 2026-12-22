@@ -137,6 +137,14 @@ def main(name):
                 run(buf(0, 8 * n), n)
             elif name == "over":
                 run(buf(0, 8 * n, ones), n, 1 << 62)
+            elif name == "fft4":
+                # The first pass of a transform of 8 n numbers, and the last one.
+                run(words(0, [buf(1, 128 * n, ones), 16, 32 * n, buf(2, 128 * n, ones), 32 * n, buf(3, 96 * n, ones), 48, 2 * n]))
+                run(words(0, [buf(1, 128 * n, ones), 64, 16, buf(2, 128 * n, ones), 32 * n, buf(3, 48, ones), 0, 2 * n]))
+            elif name == "total":
+                run(buf(0, 32 * n, ones), 4 * n, 1 << 62, buf(1, 64, ones))
+            elif name == "moment":
+                run(words(0, [buf(1, 32 * n, ones), buf(2, 32 * n, ones), 4 * n, 0, 0, buf(3, 96, ones)]))
             elif name == "both":
                 run(words(0, [buf(1, 32 * n, ones), 8 * n, n, buf(2, 8 * n, ones), buf(3, 8 * n, ones), buf(4, 32, ones), buf(5, 32, ones)]))
             elif name == "flip":
@@ -155,7 +163,7 @@ def main(name):
     print("%-9s %d cases" % (name, cases))
 
 
-NEEDS = {"aes_ctr": "aes", "gcm_key": "pclmulqdq", "gcm_wide": "vaes", "poly1305_wide": "avx2", "chacha20_poly1305": "avx2", "ghash": "pclmulqdq", "sha256": "sha_ni", "chacha20": "avx2", "gemm": "fma", "dot": "fma", "axpy": "fma", "rot": "fma", "rots": "fma", "amax": "fma", "peak": "fma", "over": "fma", "flip": "fma", "both": "fma"}
+NEEDS = {"aes_ctr": "aes", "gcm_key": "pclmulqdq", "gcm_wide": "vaes", "poly1305_wide": "avx2", "chacha20_poly1305": "avx2", "ghash": "pclmulqdq", "sha256": "sha_ni", "chacha20": "avx2", "gemm": "fma", "dot": "fma", "axpy": "fma", "rot": "fma", "rots": "fma", "amax": "fma", "peak": "fma", "over": "fma", "flip": "fma", "both": "fma", "total": "fma", "moment": "fma", "fft4": "fma"}
 
 
 def able(name):
@@ -165,7 +173,7 @@ def able(name):
     return NEEDS[name] in flags
 
 
-NAMES = ["aes_ctr", "gcm_key", "gcm_wide", "poly1305_wide", "chacha20_poly1305", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "mont_mul", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot", "rots", "amax", "peak", "over", "flip", "both"]
+NAMES = ["aes_ctr", "gcm_key", "gcm_wide", "poly1305_wide", "chacha20_poly1305", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "mont_mul", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot", "rots", "amax", "peak", "over", "flip", "both", "total", "moment", "fft4"]
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:

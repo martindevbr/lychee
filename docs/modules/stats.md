@@ -24,7 +24,7 @@ running_merge(a, b Running) Running      what two of them saw together
 
 - **Percentile**: position `(n - 1) * q / 100` of the sorted list, in a straight line between its neighbours; NumPy's `linear`, also called type 7. Excel's `PERCENTILE.INC` is the same. `median` is `percentile(xs, 50)`.
 - **Histogram**: bins of the same width from the smallest number to the largest. A number on an edge belongs to the bin above it, except the largest one, which is in the last bin.
-- **Sums carry their rounding errors along** (Neumaier), so `mean` is right to the last digit or two and `stdev` does not suffer from numbers far from 0. `Running` uses Welford's method, with up to 2 digits less.
+- **Sums carry their rounding errors along** (Knuth's exact sum), in four lanes, number i in lane i mod 4: a fixed order, so the bits are the same with vector instructions and without, on every system. This is why `mean` is right to the last digit or two and `stdev` does not suffer from numbers far from 0. `Running` uses Welford's method, with up to 2 digits less.
 - `linregress` takes its errors from the residuals. With two points, or no spread in y, `pvalue` is 1.
 
 ## Distributions
@@ -81,8 +81,8 @@ The distributions agree with mpmath to 9e-14 or better, tails down to 1e-290 inc
 
 | | std/stats | NumPy, SciPy |
 |---|---|---|
-| `mean` | 1.1 | 0.3, without the correction |
-| `stdev` | 2.4 | 3.5 |
+| `mean` | 0.5 | 0.3 to 1.6, without the correction |
+| `stdev` | 1.5 | 3.5 to 6 |
 | `median` | 10.5 | 8.7 |
 | `histogram`, 50 bins | 4.5 | 9.9 |
 | `linregress` | 15 | 14 |
