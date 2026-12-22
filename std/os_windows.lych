@@ -129,6 +129,13 @@ fn __os_pages(size int) int {
 	return VirtualAlloc(0, size, 12288, 4)
 }
 
+// The heap grows by 1 MB at a time.
+fn __os_chunk_size(have int) int { return 1048576 }
+
+fn __os_chunk_round(n int) int { return (n + 65535) & -65536 }
+
+fn __os_chunk(size int) int { return __os_pages(size) }
+
 // Writes to standard output (fd 1) or standard error (fd 2).
 fn __os_write(fd int, p int, n int) {
 	h := GetStdHandle(-10 - fd)

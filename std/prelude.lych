@@ -15,22 +15,29 @@ global __memcheck int
 global __sp0 int
 // The blocks of the system that hold this thread's heap, linked through their first word.
 global __chunks int
-// Size of those blocks: 0 is 1 MB. A thread that waits on one connection asks for less.
+// Their total size.
+global __heap int
+// Size of those blocks: 0 lets the system layer choose. A thread that waits on one connection asks for less.
 global __hsize int
 
-// Raw zeroed pages from the system. The main thread never returns them; a thread made by
-// spawn returns all of them when it ends.
+// Raw zeroed memory. It comes from the system in chunks, which a thread made by spawn returns
+// when it ends and the main thread never does. The system says how large they are, by what the
+// thread has already. A request of more than half a chunk gets one of its own, and what is left
+// of the current one stays in use.
 fn __chunk(n int) int {
 	n = (n + 7) & -8
 	if __hp + n > __hend {
-		size := 1048576
-		if __hsize != 0 { size = __hsize }
-		if n + 32 > size { size = (n + 32 + 65535) & -65536 }
-		p := __os_pages(size)
+		size := __hsize
+		if size == 0 { size = __os_chunk_size(__heap) }
+		own := n > size >> 1
+		if own { size = __os_chunk_round(n + 32) }
+		p := __os_chunk(size)
 		if p == 0 { __os_exit(4) }
+		__heap = __heap + size
 		__st(p, __chunks)
 		__st(p + 8, size)
 		__chunks = p
+		if own { return p + 32 }
 		__hp = p + 32
 		__hend = p + size
 	}
