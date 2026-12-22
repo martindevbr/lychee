@@ -11,9 +11,10 @@
 // `imports` for `extern` functions, and `wasi`, a function of ({ mem, bytes, base }) that returns calls
 // of WASI to use instead of the ones here (base), for files. With LYCHEE = { library: true } nothing
 // runs; LYCHEE.start(options) then runs a program, any number of times, and gives the promise of
-// its exit code. `js: false` keeps programs from running JavaScript.
-"use strict";
-(() => {
+// its exit code. `js: false` keeps programs from running JavaScript. A program with threads has
+// std/os_wasm_threads.js in front of this file; `threads` is an option for it.
+(function loader() {
+  "use strict";
   const decoder = new TextDecoder();
   const encoder = new TextEncoder();
   // What proc_exit throws to leave the program.
@@ -59,6 +60,8 @@
   // One run of a program with the options `own`.
   function program(own, node) {
     let exports, info, callbacks = 0, ended = false, report;
+    // The threads that take turns here and the instance of this program among them, when it has any.
+    let crew = own.crew, unit;
     const mem = () => new DataView(exports.memory.buffer);
     const bytes = (p, n) => new Uint8Array(exports.memory.buffer, p >>> 0, n >>> 0);
 
@@ -104,9 +107,9 @@
       if (list.some(f => f[0] === "__trap" || f[0] === "__main_failed")) report(trace(list));
       // The end of main: only functions of the runtime are left, and they return. Then the program
       // stays while something of js_on may still call it.
-      const over = code === 0 && list.every(f => f[0] === "exit" || f[0].startsWith("__"));
+      const over = !own.crew && code === 0 && list.every(f => f[0] === "exit" || f[0].startsWith("__"));
       ended = !over || callbacks === 0;
-      if (node && ended) process.exit(code);
+      if (node && ended && !own.crew) process.exit(code);
       if (!over) throw new Exit(code);
     }
 
@@ -126,6 +129,43 @@
         report("trap: " + what + (inner ? " in " + inner.slice(5).split(/[\n ]/)[0] : "") + "\n" + trace(list));
         return 2;
       }
+    }
+
+    // ---- threads ----
+
+    const uses = (module, name) => WebAssembly.Module.imports(module).some(i => i.name === name || i.module === name);
+
+    // The imports for a program with threads, with `how` to run them when this instance is main.
+    function threads(module, how) {
+      if (!uses(module, "lychee_threads")) return {};
+      const h = how();
+      unit = { thread: own.thread, mem, bytes, enter, read: own.away && !node ? undefined : h.read, top: null, parked: false };
+      unit.finish = code => {
+        if (!own.crew) { if (code || callbacks === 0) crew.end(); own.finish(code || 0); }
+        else if (code === undefined) own.ended(unit);
+        else own.stop(code);
+      };
+      if (!crew) {
+        const main = {
+          report, write: own.write || h.write, input: h.input,
+          waits: () => !!unit.top,
+          stop(code) { ended = true; crew.end(); own.finish(code); },
+        };
+        const options = { js: own.js, args: own.args, env: own.env, file: own.file };
+        crew = LYCHEE_THREADS({ start: o => program(o, o.node).start(), source: loader, node, module, options, own: { ...own, wasm: module, node }, most: own.threads ?? Math.max(h.most, 0), cores: h.cores, main });
+      }
+      return { lychee_threads: crew.calls(unit) };
+    }
+
+    // Starts it. The promise of the exit code, when this is main.
+    function live(start) {
+      unit.exports = exports;
+      if (own.begun) return own.begun(unit);
+      return new Promise(done => {
+        const finish = own.finish;
+        own.finish = code => { finish(code); done(code); };
+        crew.run(unit, start);
+      });
     }
 
     // ---- std/js ----
@@ -149,10 +189,12 @@
         let back;
         if (entry) {
           callbacks++;
+          if (crew) crew.events();
           back = v => {
             if (ended) return;
             const n = keep(v);
-            const code = enter(() => exports.table.get(entry)(BigInt(handler), BigInt(n), 0n));
+            const f = () => exports.table.get(entry)(BigInt(handler), BigInt(n), 0n);
+            const code = crew ? crew.called(unit, f) : enter(f);
             if (code !== undefined) own.finish(code);
           };
         }
@@ -167,11 +209,11 @@
     function browser() {
       const args = ["main", ...(own.args || [])].map(s => encoder.encode(s + "\0"));
       const env = Object.entries(own.env || {}).map(([k, v]) => encoder.encode(k + "=" + v + "\0"));
-      const input = encoder.encode(own.stdin || "");
-      let read = 0;
+      // Shared by the threads.
+      const input = own.input || (own.input = { bytes: encoder.encode(own.stdin || ""), read: 0 });
       const text = [new TextDecoder(), new TextDecoder(), new TextDecoder()];
       let line = "";
-      const write = own.write || ((fd, s) => {
+      const write = own.write = own.write || ((fd, s) => {
         const box = typeof document === "object" && document.getElementById("output");
         if (box) { box.append(s); return; }
         line += s;
@@ -209,9 +251,9 @@
         },
         fd_read(fd, iov, n, out) {
           if (fd !== 0) return EBADF;
-          const part = input.subarray(read, read + mem().getUint32(iov + 4, true));
+          const part = input.bytes.subarray(input.read, input.read + mem().getUint32(iov + 4, true));
           bytes(mem().getUint32(iov, true), part.length).set(part);
-          read += part.length;
+          input.read += part.length;
           mem().setUint32(out, part.length, true);
           return 0;
         },
@@ -235,9 +277,19 @@
       if (typeof source === "string" || source instanceof URL) source = await (await fetch(source)).arrayBuffer();
       const module = source instanceof WebAssembly.Module ? source : await WebAssembly.compile(source);
       info = sections(module);
-      const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: browser(), lychee: own.js === false ? {} : js, ...own.imports });
-      exports = instance.exports;
+      const wasi = browser();
       own.finish = code => { if (own.exit) own.exit(code); };
+      const some = n => { const { input } = own, part = input.bytes.slice(input.read, input.read + n); input.read += part.length; return part; };
+      const turns = threads(module, () => ({
+        // Functions of the page cannot go to a worker, so files or `imports` of its own keep the threads here.
+        most: typeof Worker === "undefined" || own.imports || (own.wasi && uses(module, "path_open")) ? 0 : navigator.hardwareConcurrency - 1,
+        cores: navigator.hardwareConcurrency,
+        input: some,
+        read(p, n) { const part = some(n); bytes(p, part.length).set(part); return part.length; },
+      }));
+      const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: wasi, lychee: own.js === false ? {} : js, ...turns, ...own.imports });
+      exports = instance.exports;
+      if (crew) return live(() => exports._start());
       const code = enter(() => exports._start()) || 0;
       own.finish(code);
       return code;
@@ -284,8 +336,8 @@
       const warn = process.emitWarning;
       process.emitWarning = (w, ...rest) => { if (!String(w).includes("WASI")) warn.call(process, w, ...rest); };
       const { WASI } = await import("node:wasi");
-      const file = process.argv[1].replace(/\.js$/, "") + ".wasm";
-      const args = process.argv.slice(2);
+      const file = own.file = own.file || process.argv[1].replace(/\.js$/, "") + ".wasm";
+      const args = own.args = own.args || process.argv.slice(2);
       // The program sees the files of the computer, as a native one does. On Windows there is one
       // directory at the top for each drive that is named somewhere.
       const calls = {}, preopens = { ".": process.cwd() };
@@ -302,21 +354,37 @@
       // Each call goes through a function of JavaScript: called directly from a program, those of
       // node 20 can crash it after a garbage collection.
       const direct = Object.fromEntries(Object.entries(wasi.wasiImport).map(([k, f]) => [k, (...a) => f(...a)]));
-      const module = await WebAssembly.compile(fs.readFileSync(file));
+      const module = own.wasm instanceof WebAssembly.Module ? own.wasm : await WebAssembly.compile(fs.readFileSync(file));
       info = sections(module);
-      const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: { ...direct, ...calls, proc_exit: exit }, lychee: js, ...own.imports });
+      const cores = os.availableParallelism ? os.availableParallelism() : os.cpus().length;
+      const turns = threads(module, () => ({
+        most: own.imports ? 0 : cores - 1,
+        cores,
+        write: (fd, text) => fs.writeSync(fd, text),
+        read(p, n) {
+          // Windows says so when a pipe is over.
+          try { return fs.readSync(0, bytes(p, n)); } catch (e) { if (e.code === "EOF") return 0; throw e; }
+        },
+      }));
+      const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: { ...direct, ...calls, proc_exit: exit }, lychee: js, ...turns, ...own.imports });
       exports = instance.exports;
       own.finish = code => { if (ended) process.exit(code); process.exitCode = code; };
+      if (crew) {
+        // It wants the memory, and an entry to call: ours can be left and called again.
+        wasi.start({ exports: { memory: exports.memory, _start() { } } });
+        return live(() => exports._start());
+      }
       own.finish(enter(() => wasi.start(instance)) || 0);
     }
 
-    return { inBrowser, inNode };
+    return { start: () => (node ? inNode() : inBrowser(globalThis.document && document.currentScript ? document.currentScript.src : String(globalThis.location))) };
   }
 
   // All the calls in the stack of an error, for the ones of the engine as well.
   Error.stackTraceLimit = Infinity;
   const page = globalThis.LYCHEE || {};
-  if (page.library) page.start = own => program(own, false).inBrowser("");
-  else if (typeof process === "object" && process.versions && process.versions.node) program(page, true).inNode();
-  else program(page, false).inBrowser(typeof document === "object" && document.currentScript ? document.currentScript.src : String(globalThis.location));
+  // `node` is its module for threads there.
+  if (page.library) page.start = own => program(own, own.node).start();
+  else if (typeof process === "object" && process.versions && process.versions.node) import("node:worker_threads").then(node => program(page, node).start());
+  else program(page, null).start();
 })();

@@ -16,11 +16,18 @@ fn lyc_loader_name(out str) str {
 	return "${out}.js"
 }
 
-// Writes a module and its loader, which is the same for every program. Fails with the reason.
+// Whether a module imports what a program with threads needs.
+fn lyc_has_threads(bytes []byte) bool {
+	return contains(str(bytes), "\x0Elychee_threads")
+}
+
+// Writes a module and its loader. Fails with the reason.
 fn lyc_write_wasm(bytes []byte, out str) ! {
 	write_file(out, str(bytes)) catch e { fail "cannot write ${out}: ${last_error()}" }
 	js := lyc_loader_name(out)
-	write_file(js, px_wasm_loader()) catch e { fail "cannot write ${js}: ${last_error()}" }
+	loader := px_wasm_loader()
+	if lyc_has_threads(bytes) { loader = "${px_wasm_threads()}${loader}" }
+	write_file(js, loader) catch e { fail "cannot write ${js}: ${last_error()}" }
 }
 
 // Runs a module with node, from a temporary file, and returns its exit code. The stack is the

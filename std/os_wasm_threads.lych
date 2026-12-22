@@ -1,0 +1,224 @@
+// Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module.
+//
+// A thread has a memory of its own, so nothing is shared even in the machine. Channels live in
+// JavaScript (std/os_wasm_threads.js), which gives them numbers; a value crosses as the bytes
+// that __pack of the prelude writes. The instances run in Web Workers, or take turns in one.
+//
+// An instance cannot stop in the middle to wait: JavaScript hears of other threads only when
+// the program has returned to it. So a function that may wait can leave and come back:
+// compiler/wasm_waits.lych adds the code. __thr_state says which way it goes.
+//
+// The compiler puts the function __thr_NAME in the place of __NAME of the prelude or of
+// os_wasm.lych, and only in programs that reach spawn: the others do not have any of this.
+
+// 0: as usual. 1: every function returns at once, after it has saved its registers. 2: every
+// function takes its registers back and goes on at the call where it left.
+global __thr_state int
+// The saved registers: a raw block, its size and how much is used.
+global __thr_buf int
+global __thr_cap int
+global __thr_top int
+
+// Numbers of channels are made here and not in JavaScript, so that a new one needs no answer.
+extern "lychee_threads" "new" fn __thx_new(cap int) int
+extern "lychee_threads" "hold" fn __thx_hold(id int)
+extern "lychee_threads" "drop" fn __thx_drop(id int)
+extern "lychee_threads" "send" fn __thx_send(id int, p ptr, n ptr, where ptr, size ptr) i32
+extern "lychee_threads" "recv" fn __thx_recv(id int, ms int) i32
+extern "lychee_threads" "take" fn __thx_take(p ptr)
+extern "lychee_threads" "close" fn __thx_close(id int)
+extern "lychee_threads" "select" fn __thx_select(ids ptr, n ptr, ms int) i32
+extern "lychee_threads" "spawn" fn __thx_spawn(f ptr, kind ptr, d ptr, defs ptr, p ptr, n ptr) i32
+extern "lychee_threads" "join" fn __thx_join(t ptr) i32
+extern "lychee_threads" "sleep" fn __thx_sleep(ms int) i32
+extern "lychee_threads" "stdin" fn __thx_stdin(p ptr, n ptr) i32
+extern "lychee_threads" "done" fn __thx_done(live int)
+extern "lychee_threads" "leaks" fn __thx_leaks() i32
+extern "lychee_threads" "cpus" fn __thx_cpus() i32
+// What the thing that was waited for gave.
+extern "lychee_threads" "result" fn __thx_result() i32
+
+// The answer of a call above that has to wait; other answers are not below -2.
+const __THR_WAIT = -3
+// A time without an end, as the compiler passes it to __sel_wait.
+const __THR_EVER = 4611686018427387904
+
+// ---- leaving and coming back ----
+
+// Leaves the program, and gives the result when JavaScript has called it again. Every caller
+// has the code of wasm_waits.lych around this call.
+fn __thr_block() int {
+	if __thr_state == 2 {
+		__thr_state = 0
+		return __thx_result()
+	}
+	__thr_state = 1
+	return 0
+}
+
+fn __thr_answer(r int) int {
+	if r == __THR_WAIT { return __thr_block() }
+	return r
+}
+
+// Room for n bytes of registers of a function that leaves. The innermost one comes first.
+fn __thr_push(n int) int {
+	if __thr_top + n + 8 > __thr_cap {
+		cap := max(max(__thr_cap * 2, __thr_top + n + 8), 4000)
+		b := __raw(cap)
+		if __thr_buf != 0 {
+			__copy(b, __thr_buf, __thr_top)
+			__rawfree(__thr_buf)
+		}
+		__thr_buf = b
+		__thr_cap = cap
+	}
+	p := __thr_buf + __thr_top
+	__thr_top = __thr_top + n + 8
+	__st(__thr_buf + __thr_top - 8, n)
+	return p
+}
+
+fn __thr_pop() int {
+	n := __ld(__thr_buf + __thr_top - 8)
+	__thr_top = __thr_top - n - 8
+	return __thr_buf + __thr_top
+}
+
+// ---- threads ----
+
+fn __thr_spawn(f int, arg int, kind int, d str, defs str) int {
+	__fn_alone(f)
+	__pkn = 0
+	if kind & 1 != 0 {
+		__pkdefs = __buf(__addr(defs))
+		__pack(arg, __buf(__addr(d)))
+	}
+	if __memcheck != 0 { kind = kind | 16 }
+	if __tty != 0 { kind = kind | 32 }
+	// What this thread printed so far comes out before what the new one prints.
+	flush()
+	t := __thx_spawn(f, kind, __buf(__addr(d)), __buf(__addr(defs)), __pkb, __pkn)
+	if __kids == 0 || __nkids * 8 + 8 > __room(__kids) {
+		nb := __raw(max(64, __nkids * 16))
+		if __kids != 0 {
+			__copy(nb, __kids, __nkids * 8)
+			__rawfree(__kids)
+		}
+		__kids = nb
+	}
+	__st(__kids + __nkids * 8, t)
+	__nkids = __nkids + 1
+	return __nkids
+}
+
+fn __thr_wait(id int, where str) {
+	if id < 1 || id > __nkids || __ld(__kids + (id - 1) * 8) == 0 { __trap("wait: ${id} is not a running thread started here", where) }
+	__thr_answer(__thx_join(__ld(__kids + (id - 1) * 8)))
+	__st(__kids + (id - 1) * 8, 0)
+	while __nkids > 0 && __ld(__kids + (__nkids - 1) * 8) == 0 { __nkids = __nkids - 1 }
+}
+
+// JavaScript asks for the place of the packed argument in a new instance.
+fn __thr_inbox(n int) int {
+	__pkroom(n)
+	return __pkb
+}
+
+fn __thr_nothing() ! { }
+
+// Where a new thread starts, as __thread_run of the prelude.
+fn __thr_main(f int, kind int, d int, defs int) {
+	__memcheck = (kind >> 4) & 1
+	__tty = (kind >> 5) & 1
+	__seed = __wadd(__wmul(__thx_new(-1) + __os_ticks(), 6364136223846793005), 1442695040888963407)
+	// The type of a call must fit exactly here. Every function that is a value can fail for the
+	// caller, and gives no error when it cannot.
+	if kind & 1 == 0 {
+		fs := [__thr_nothing]
+		__st(__buf(__addr(fs)), f)
+		g := fs[0]
+		g() catch e { __eprint("error in thread: ${e}\n") }
+	} else {
+		__upc = __pkb
+		__pkdefs = defs
+		arg := __unpack(d)
+		e := __callf(f, arg)
+		if e != 0 {
+			msg := __as_str(e)
+			__eprint("error in thread: ${msg}\n")
+			__dec(e)
+		}
+		if kind & 4 != 0 { __dec(arg) }
+	}
+	__cleanups()
+	flush()
+	__thx_done(__live)
+}
+
+fn __thr_thread_leaks() int {
+	return __thx_leaks()
+}
+
+fn __thr_os_cpus() int {
+	return __thx_cpus()
+}
+
+fn __thr_os_sleep(ms int) {
+	if ms > 0 { __thr_answer(__thx_sleep(ms)) }
+}
+
+fn __thr_os_stdin(p int, n int) int {
+	return __thr_answer(__thx_stdin(p, n))
+}
+
+// ---- channels ----
+// A channel value is an object of this thread (type id 3) with the number of the channel.
+
+fn __thr_chan_hold(id int) {
+	__thx_hold(id)
+}
+
+fn __thr_chan_drop(id int) {
+	__thx_drop(id)
+}
+
+fn __thr_chan_new(cap int) int {
+	w := __alloc_as(8, 3)
+	__st(w, __thx_new(max(cap, 0)))
+	return w
+}
+
+fn __thr_chan_send(w int, v int, d str, defs str, where str) {
+	__pkn = 0
+	__pkdefs = __buf(__addr(defs))
+	__pack(v, __buf(__addr(d)))
+	if __thr_answer(__thx_send(__ld(w), __pkb, __pkn, __buf(__addr(where)), len(where))) != 0 { __trap("send on a closed channel", where) }
+}
+
+fn __thr_chan_recv(w int, d str, defs str) !int {
+	return __chan_recv_ms(w, __THR_EVER, d, defs)?
+}
+
+fn __thr_chan_recv_ms(w int, ms int, d str, defs str) !int {
+	n := __thr_answer(__thx_recv(__ld(w), ms))
+	if n == -1 { fail "channel closed" }
+	if n == -2 { fail "timeout" }
+	__pkroom(n)
+	__thx_take(__pkb)
+	__upc = __pkb
+	__pkdefs = __buf(__addr(defs))
+	return __unpack(__buf(__addr(d)))
+}
+
+fn __thr_chan_close(w int) {
+	__thx_close(__ld(w))
+}
+
+fn __thr_sel_wait(set int, ms int) int {
+	n := __ld(set)
+	got := __thr_answer(__thx_select(set + 8, n, ms))
+	for i in 0..n { __chan_drop(__ld(set + 8 + i * 8)) }
+	__rawfree(set)
+	return got
+}
