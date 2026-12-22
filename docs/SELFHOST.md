@@ -1,6 +1,6 @@
 # Self-hosting Lychee: the compiler in Lychee
 
-The directory `compiler/` holds a Lychee compiler written in Lychee, from the source text to the executable file: lexer, syntax tree, parser, printer, a formatter, the loader, the type checker, the lowering to the intermediate form, the optimizer, the register allocator, the emitter of machine code and the writers of Windows and Linux executables. It builds programs, and itself. It accepts exactly the language of the Rust compiler in `src/` (stage 0), reports the same syntax and type errors with the same text and positions, prints any file back in one canonical form, produces the same typed program, and writes the same executable files, byte by byte. The other commands of `lychee` (language server, packages, projects and so on) are still only in Rust; see [What remains](#what-remains).
+The directory `compiler/` holds a Lychee compiler written in Lychee, from the source text to the executable file: lexer, syntax tree, parser, printer, a formatter, the loader, the type checker, the lowering to the intermediate form, the optimizer, the register allocator, the emitter of machine code and the writers of Windows and Linux executables. It builds programs, and itself. It also builds WebAssembly, which the Rust compiler does not. It accepts exactly the language of the Rust compiler in `src/` (stage 0), reports the same syntax and type errors with the same text and positions, prints any file back in one canonical form, produces the same typed program, and writes the same executable files, byte by byte. The other commands of `lychee` (language server, packages, projects and so on) are still only in Rust; see [What remains](#what-remains).
 
 ```
 lychee test compiler/tests.lych                 front end tests (from the repository root)
@@ -18,7 +18,7 @@ python tests/tools/compare_ir.py                 compare forms and files with th
 python tests/tools/bootstrap.py --suite          lyc builds itself, and then runs the test suite
 ```
 
-`lyc` takes `--target windows|linux` right after the command, and for `ir` to `code` `--test`, for the program that runs the file's tests. It runs on both systems and builds for both from either. `LYCHEE_OPT`, `LYCHEE_OVF` and `LYCHEE_TIME` work as in the Rust compiler. It reads the standard library from the directory named by `LYCHEE_STD`, or from `std/` under the current directory, beside the executable, or beside the directory of the executable. Like `lychee check`, it writes diagnostics to standard error and `ok` to standard output.
+`lyc` takes `--target windows|linux|wasm` right after the command, and for `ir` to `code` `--test`, for the program that runs the file's tests. It runs on both systems and builds for both from either. `LYCHEE_OPT`, `LYCHEE_OVF` and `LYCHEE_TIME` work as in the Rust compiler. It reads the standard library from the directory named by `LYCHEE_STD`, or from `std/` under the current directory, beside the executable, or beside the directory of the executable. Like `lychee check`, it writes diagnostics to standard error and `ok` to standard output.
 
 ## Files
 
@@ -42,7 +42,10 @@ python tests/tools/bootstrap.py --suite          lyc builds itself, and then run
 | `compiler/crypto_code.lych` | 314 | machine code of the crypto primitives, written by `src/stubs/gen.py` |
 | `compiler/pe.lych` | 231 | Windows executables |
 | `compiler/elf.lych` | 98 | Linux executables |
-| `compiler/lyc.lych` | 430 | the command line |
+| `compiler/target.lych` | 125 | what each system has: its layer, what it lacks |
+| `compiler/wasm.lych`, `wasm_cfg.lych`, `wasm_loops.lych`, `wasm_emit.lych` | 2,115 | WebAssembly modules ([BACKEND.md](BACKEND.md#webassembly)), which the Rust compiler does not make |
+| `compiler/wasm_tests.lych` | 226 | tests of those, which need node |
+| `compiler/lyc.lych` | 507 | the command line |
 | `compiler/check_tests.lych` | 169 | checker tests |
 | `compiler/ir_tests.lych` | 296 | back end tests, with the cases in `tests/ir/` |
 | `compiler/check_cases.lych` | 649 | erroneous programs and the Rust compiler's output for them |
@@ -396,7 +399,7 @@ The compiler is complete. What `lychee` has beyond it, with the size of the Rust
 | `--json` diagnostics with fixes as edits | about 60 in `diag.rs` and `main.rs` | the quick fixes of the language server (`quick_fix`, in its count) |
 | packages, `add` and `get` (`pkg.rs`) | 782 | reading packages is in `load.lych`; downloading runs git |
 | interpreter (`interp.rs`), `LYCHEE_INTERP=1` | 1,437 | byte-addressed memory and threads by turns |
-| playground (`site/`, the interpreter as WebAssembly) | none of its own | a back end for WebAssembly, since `lyc` only makes x86-64 code |
+| playground (`site/`, the interpreter as WebAssembly) | none of its own | `lyc` has a back end for WebAssembly ([WASM.md](WASM.md)) and runs as WebAssembly itself; the page has to be changed to use it |
 | `mcp` (`mcp.rs`) | 362 | |
 | `upgrade` (`upgrade.rs`) | 271 | replacing the running file |
 | `summary` (in `main.rs`) | about 170 | |

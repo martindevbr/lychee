@@ -11,7 +11,7 @@
 // one back where it was.)
 //
 // A function called more often gets this only for loops with a loop inside, and the first call
-// makes 64 turns: a short loop is then done in one call.
+// makes 8 turns: a short loop is then done in one call.
 //
 // The new function takes the registers that the loop reads as parameters and returns the ones
 // it changes, with a number that says where the loop went: -1 for "call again".
@@ -87,7 +87,7 @@ fn wl_split(f IrFunc, me int, base int, around int, once bool, out []WlLoop) {
 	nv := f.nv
 	f.nv += 2
 	limit := 1
-	if !once { limit = 64 }
+	if !once { limit = 8 }
 	if around != -1 { limit = 1 << 62 }
 	for h in heads {
 		mine := filter(s.order, b => wc_in_loop(s, b, h))
