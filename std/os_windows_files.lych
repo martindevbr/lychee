@@ -11,16 +11,15 @@ extern "kernel32.dll" "CreateDirectoryA" fn __create_dir(name ptr, sec int) int
 extern "kernel32.dll" "FindFirstFileA" fn __find_first(pattern ptr, data ptr) int
 extern "kernel32.dll" "FindNextFileA" fn __find_next(h int, data ptr) int
 extern "kernel32.dll" "FindClose" fn __find_close(h int) int
-extern "kernel32.dll" "SetFilePointer" fn __seek(h int, lo int, hi int, method int) int
 
 // Opens a file and returns its handle, or -1. Mode 0 reads, 1 creates or truncates
 // for writing, 2 writes at the end and creates the file when missing.
 fn __os_open(path str, mode int) int {
 	if mode == 0 { return __create_file(path, 0x80000000, 3, 0, 3, 128, 0) }
-	if mode == 1 { return __create_file(path, 0x40000000, 0, 0, 2, 128, 0) }
-	h := __create_file(path, 0x40000000, 0, 0, 4, 128, 0)
-	if h != -1 { __seek(h, 0, 0, 2) }
-	return h
+	// Others may have the file open, as on Linux.
+	if mode == 1 { return __create_file(path, 0x40000000, 3, 0, 2, 128, 0) }
+	// FILE_APPEND_DATA | SYNCHRONIZE: every write goes to the end, wherever that is by then.
+	return __create_file(path, 0x100004, 3, 0, 4, 128, 0)
 }
 
 fn __os_size(h int) int {

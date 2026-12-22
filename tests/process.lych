@@ -130,3 +130,44 @@ test "directories, full paths and reasons" {
 	delete_dir(d)?
 	assert !is_dir(d)
 }
+
+struct Shared {
+	path str
+	mark str
+	done chan int
+}
+
+fn read_often(s Shared) {
+	n := 0
+	while !file_exists("${s.path}.stop") {
+		n += len(read_file(s.path) catch e { "" })
+	}
+	send(s.done, n)
+}
+
+fn add_lines(s Shared) {
+	lost := 0
+	for i in 0..200 {
+		append_file(s.path, "${s.mark}${i}\n") catch e { lost += 1 }
+	}
+	send(s.done, lost)
+}
+
+// A program that reads a file does not keep another one from writing it, and what two of them
+// append does not overwrite each other.
+test "files that others have open" {
+	path := "${exe_path()}-shared.txt"
+	write_file(path, "")?
+	read := make(chan int, 4)
+	done := make(chan int, 4)
+	for _ in 0..3 { spawn(read_often, Shared{path: path, mark: "", done: read}) }
+	for m in ["a", "b"] { spawn(add_lines, Shared{path: path, mark: m, done: done}) }
+	assert recv(done)? + recv(done)? == 0
+	write_file("${path}.stop", "")?
+	for _ in 0..3 { recv(read)? }
+	all := lines(read_file(path)?)
+	assert len(all) == 400
+	assert len(filter(all, l => starts_with(l, "a"))) == 200
+	delete_file(path)?
+	delete_file("${path}.stop")?
+}
