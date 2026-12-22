@@ -52,26 +52,46 @@ fn _arrow(c int) int {
 	return c
 }
 
-// The next key that was pressed, as a character or one of the names above; 0 when none waits.
-// Ctrl, Opt and Alt are 3, 4 and 5.
-fn key(k Keys) !int {
+struct Event {
+	// the place on the keyboard, 14 to a row from the top left, and whether it went down
+	place int
+	down bool
+}
+
+// The next key that went down or up. Shift and Fn are followed on the way.
+fn key_event(k Keys) !?Event {
 	while true {
 		e := int(i2c_ask(k.bus, _CHIP, [4], 1)?[0])
-		if e == 0 { return 0 }
+		if e == 0 { return none }
 		// Bit 7: pressed; the rest counts the places, ten to a row of the controller.
-		at := (e & 127) - 1
-		place := key_place(at)
+		place := key_place((e & 127) - 1)
 		if place < 0 { continue }
-		c := int(_PLAIN[place])
 		down := e & 128 != 0
-		if c == 2 {
-			k.shift = down
-		} else if c == 1 {
-			k.second = down
-		} else if down {
-			if k.second { return _arrow(c) }
-			if k.shift { return int(_SHIFTED[place]) }
-			return c
+		if _PLAIN[place] == 2 { k.shift = down }
+		if _PLAIN[place] == 1 { k.second = down }
+		return Event{place: place, down: down}
+	}
+	return none
+}
+
+// What a key means now: a character or one of the names above. Fn, Shift, Ctrl, Opt and Alt
+// are 1 to 5.
+fn key_meaning(k Keys, place int) int {
+	c := int(_PLAIN[place])
+	if c < 6 { return c }
+	if k.second { return _arrow(c) }
+	if k.shift { return int(_SHIFTED[place]) }
+	return c
+}
+
+// The next key that was pressed; 0 when none waits. Shift and Fn alone are none.
+fn key(k Keys) !int {
+	while true {
+		e := key_event(k)?
+		if x := e {
+			if x.down && _PLAIN[x.place] > 2 { return key_meaning(k, x.place) }
+		} else {
+			return 0
 		}
 	}
 	return 0

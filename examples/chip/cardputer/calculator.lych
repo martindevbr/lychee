@@ -200,6 +200,60 @@ fn plot(c Calc, text str) ! {
 
 // ---- keys ----
 
+// The name of a key, short enough for its place on the picture.
+fn key_name(c int) str {
+	names := ["", "fn", "sh", "ct", "op", "al", "", "", "<-", "tb", "ok"]
+	if c < len(names) { return names[c] }
+	if c == ' ' { return "sp" }
+	if c == ESC { return "esc" }
+	if c >= UP && c <= RIGHT { return ["up", "dn", "lf", "rt"][c - UP] }
+	return str([byte(c)])
+}
+
+// The whole keyboard: a key is green once it was pressed, and says what it gives with Shift or
+// Fn when one of them was held. Enter twice in a row ends it.
+fn try_keys(c Calc) ! {
+	names := make([]str, 0)
+	for place in 0..56 { append(names, key_name(key_meaning(Keys{bus: c.keys.bus}, place))) }
+	seen := make([]bool, 56)
+	enters := 0
+	last := "press every key"
+	while enters < 2 {
+		s := c.screen
+		box(s, 0, 0, WIDTH, HEIGHT, PAPER)
+		count := 0
+		for place in 0..56 {
+			x := place % 14 * 17 + 1
+			y := place / 14 * 24 + 1
+			colour := DIM
+			if seen[place] {
+				colour = GOOD
+				count += 1
+			}
+			box(s, x, y, 16, 22, colour)
+			box(s, x + 1, y + 1, 14, 20, PAPER)
+			write(s, x + 9 - 3 * len(names[place]), y + 7, names[place], colour, 1)
+		}
+		write(s, 2, 102, last, LINE, 2)
+		write(s, 2, 124, "${count} of 56      Enter twice to end", DIM, 1)
+		screen_show(s)
+		var e ?Event = none
+		while e == none {
+			sleep(3)
+			e = key_event(c.keys)?
+		}
+		if x := e {
+			if !x.down { continue }
+			seen[x.place] = true
+			meaning := key_meaning(c.keys, x.place)
+			names[x.place] = key_name(meaning)
+			last = "key ${names[x.place]}"
+			println("key at", x.place, names[x.place])
+			if meaning == ENTER { enters += 1 } else { enters = 0 }
+		}
+	}
+}
+
 fn wait_key(c Calc) !int {
 	while true {
 		k := key(c.keys)?
@@ -224,7 +278,11 @@ fn enter(c Calc) {
 	}
 	say(c, text, INK, false)
 	if text == "help" {
-		for t in ["f(x) = x^2 - 2", "plot f(x)", "plot sin(x), 0, 10", "sqrt sin cos tan exp ln log abs", "names  clear  ans"] { say(c, t, DIM, false) }
+		for t in ["f(x) = x^2 - 2", "plot f(x)", "plot sin(x), 0, 10", "sqrt sin cos tan exp ln log abs", "names  keys  clear"] { say(c, t, DIM, false) }
+		return
+	}
+	if text == "keys" {
+		try_keys(c) catch e { say(c, e, BAD, false) }
 		return
 	}
 	if text == "names" {
