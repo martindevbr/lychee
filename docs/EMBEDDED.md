@@ -1,4 +1,4 @@
-# Lychee on microcontrollers: design plan
+# Lychee on microcontrollers
 
 Status: native programs without an operating system for two chips. `--target esp32s3` (two Xtensa LX7 cores, of which one is used) **was tested on a real board**; `--target esp32c3` (RISC-V, RV32IMC) works in a simulator and **has never run on a chip**: see [Not tested on hardware](#not-tested-on-hardware). `lychee run` uses a simulator for both. The first sections describe what exists. From [The strategy](#the-strategy-let-the-compiler-see-everything) on, the page is the plan and the reasoning behind it.
 
@@ -101,7 +101,7 @@ Everything about the board comes from the reference manual and from memory of ho
 
 ### What is missing
 
-Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), interrupts, sleep modes, setting the clock, the other devices as library functions (SPI, I2C, ADC, PWM: only through registers), threads, floats of 32 bits, lists with elements smaller than 8 bytes other than bytes (a `[]bool` of 20,000 takes 160 KB), and other chips.
+Radio (Wi-Fi and Bluetooth need the closed libraries of the maker and their system), interrupts, sleep modes, setting the clock, the other devices as library functions (ADC, PWM: only through registers), threads, floats of 32 bits, lists with elements smaller than 8 bytes other than `byte` and `bool`, and other chips.
 
 ## Programs for the ESP32-S3
 
@@ -113,7 +113,9 @@ esptool --port COM4 write-flash 0x0 rainbow.bin                              ont
 esptool --port COM4 --no-stub load-ram rainbow.ram                           once, without touching the flash memory
 ```
 
-The language, the library, `std/chip` and what is left out are those of the C3, with pins 0 to 21 and 33 to 48 (`pin_out` refuses 26 to 32, which belong to the flash memory; on boards with eight-wire PSRAM 33 to 37 are taken too). A name that ends in `.elf` gives a file for debuggers and disassemblers. The serial port is UART0, at the speed that the boot code leaves (115200 from the flash memory), and the USB port of the chip. When a program ends it sends the byte 4 and its exit code, which terminals do not show.
+The language, the library, `std/chip` and what is left out are those of the C3, with pins 0 to 21 and 33 to 48 (`pin_out` refuses 26 to 32, which belong to the flash memory; on boards with eight-wire PSRAM 33 to 37 are taken too). A name that ends in `.elf` gives a file for debuggers and disassemblers. Output goes to the USB port of the chip when a computer is there, and to UART0 (115200 baud) otherwise; when both are connected, UART0 gets what it has room for. Input comes from both. When a program ends it sends the byte 4 and its exit code, which terminals do not show.
+
+`examples/chip/cardputer` has a program for a whole device, the M5Stack Cardputer ADV: a calculator with formulas, names, functions and curves, with its own screen, keyboard and letters. `formula.lych` in it knows nothing of the device and is tested on any computer. That the picture and the keys work was confirmed by the owner of the device in general; its command `keys` shows the whole keyboard for a check of each one.
 
 ### What it costs there
 
@@ -134,7 +136,7 @@ Cycles at 160 MHz, measured on the board by its timer (`tests/tools/board.py --b
 
 ### What the board taught
 
-Facts tried on an ESP32-S3 revision v0.2, some of them other than expected:
+Facts tried on two ESP32-S3, a board with a serial converter and a Cardputer ADV on its own USB port, some of them other than expected. The suites pass on both:
 
 - **Direct boot works**, and its marks are not where the C3 has them: the two words `0xAEDB041D` stand 1,024 bytes after the start of the flash memory, and the code follows them. The boot code reads the flash memory slowly then (20 MHz, one wire); programs whose loops fit into the 16 KB cache hardly notice.
 - **The boot code leaves the processor at 40 MHz** and has the oscillator of 480 MHz running, so the start only switches to 160 MHz. 240 MHz needs a higher voltage for the core first: switching without it stopped the chip until a reset.
@@ -207,11 +209,11 @@ RAM is the real price of A: a list of 100 ints takes 800 bytes instead of 400. B
 
 ## The strategy: let the compiler see everything
 
-Lychee has no function pointers, closures, dynamic dispatch, recursion through interfaces or runtime code loading in native code. That restriction was chosen so that an AI can reason about a function locally, and it has a second payoff on small devices: **the compiler knows the complete call graph and every allocation site of the program.** Five techniques follow from that single property.
+The compiler sees the whole program at once, with the library, and no code is loaded while it runs. **So it knows every function, every allocation site and nearly every call.** Calls of a function kept in a value are the exception: there it knows only the functions that were made into values. This section was written before function values existed; the techniques below are plans, except the fifth, and the first two have to deal with those calls.
 
 ### 1. Exact stack sizes
 
-With a complete call graph and no indirect calls, the worst-case stack depth of every task is a number the compiler can compute. Stacks are sized to the byte instead of the usual 4 KB guess, and a program whose recursion cannot be bounded is rejected with the cycle named in the error. This analysis exists in tooling for safety-critical C and Ada. It is rarely available in the toolchains people use for ESP32 hobby and product work.
+Where the call graph is complete, the worst-case stack depth of every task is a number the compiler can compute. Stacks are sized to the byte instead of the usual 4 KB guess, and a program whose recursion cannot be bounded is rejected with the cycle named in the error. This analysis exists in tooling for safety-critical C and Ada. It is rarely available in the toolchains people use for ESP32 hobby and product work.
 
 ### 2. Tasks without stacks
 
@@ -223,7 +225,7 @@ A task that waits (for a timer, a socket, a pin) can be compiled into a state ma
 
 Each event handler (one HTTP request, one sensor reading, one loop turn) allocates from its own arena, and the arena is reset when the handler ends. Freeing costs nothing and fragmentation cannot happen, because no long-lived hole is ever created. The compiler checks that no reference to arena memory is stored somewhere that outlives it. The peak size of each arena is reported at build time where it can be bounded, and measured at run time where it cannot.
 
-This requires replacing the 0.1 memory model (a single allocator that never frees), which is acceptable for short desktop programs and unusable on a device that runs for months.
+Today every object is counted and freed on its own, and the heap joins free neighbours.
 
 ### 4. Two code formats in one firmware
 
@@ -242,7 +244,7 @@ The second benefit is the one that makes a complex system practical: **bytecode 
 
 ## What Lychee does not carry
 
-No garbage collector, no object headers, no virtual tables, no exception tables, no runtime type information, no format-string interpreter (interpolation is compiled to direct appends). These are not optimizations to add later. They are absent from the language.
+No garbage collector, no virtual tables, no exception tables, no format-string interpreter (interpolation is compiled to direct appends). Every object does have a header of one word, and a table of types for freeing, copying and printing values is in the flash memory. 
 
 ## Honest limits
 
@@ -252,7 +254,7 @@ No garbage collector, no object headers, no virtual tables, no exception tables,
 
 ## Order of work
 
-1. Introduce an intermediate representation between the checker and the code generators. Version 0.1 goes from the syntax tree straight to x86-64.
+1. An intermediate form between the checker and the code generators: done.
 2. Scoped arenas with escape checking, on the desktop target first, where they are easy to test.
 3. RISC-V (RV32IMC) code generator, first for the ESP32-C3: done for programs without radio. Objects that link with the vendor SDK are still to do.
 4. Stack depth analysis and stackless tasks.

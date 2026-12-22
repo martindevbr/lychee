@@ -3,6 +3,7 @@
 // http_port() tells the port of one server: so the tests are files of their own.
 
 import "std/http"
+import "std/net"
 import "std/x509"
 import "std/crypto"
 import "std/fs"
@@ -77,8 +78,20 @@ struct Authority {
 	proof int
 }
 
+// A port that nobody has now: other tests of this machine open some too. It is below those that
+// the systems give out, or the next server on port 0 could get this one.
+fn free_port() !int {
+	for _ in 0..50 {
+		l := net_listen(20000 + random(12000)) catch e { continue }
+		port := net_port(l)
+		net_stop(l)
+		return port
+	}
+	fail "no free port"
+}
+
 fn authority() !Authority {
-	proof := 20000 + random(12000)
+	proof := free_port()?
 	out := make(chan int)
 	spawn(serve_ca, Ports{proof: proof, out: out})
 	ca := "http://127.0.0.1:${recv(out)?}"

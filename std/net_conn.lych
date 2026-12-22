@@ -1,0 +1,305 @@
+// Part of std/net: a connection from the inside, with or without TLS, and how long it may take.
+// The http client and ws_connect stand on this too.
+
+import "std/tls"
+
+// A TCP connection, plain or with TLS. What is in it is for std/net alone.
+struct NetConn {
+	// The other side, for messages.
+	host str
+	sock int
+	secure bool
+	tls TlsState
+	// Received bytes; those from pos on are not read yet.
+	buf []byte
+	pos int
+	// The time limit of a call in milliseconds, which the socket has too; 0 is none.
+	limit int
+	// The other side has ended.
+	ended bool
+	// For connections that programs hold: a channel whose core has the number of uses so far,
+	// shared by all copies, and the number that this copy knows (__net_use).
+	link ?chan int
+	turn int
+}
+
+// ---- time ----
+// A call has a moment when it must be over. The socket's own limit stops a wait that begins
+// with the call; later ones, in a call that has gone on for a while, get what is left. So a
+// call that finds its bytes at once costs no system call more, and one that is fed a byte a
+// second ends in time. Data that arrives moves the moment, by a second for each 16 KB, so
+// that much data over a slow line is not cut off.
+
+// time_ms() when the call under way must be over, 0 for no such moment.
+global __net_until int
+// The time limit of the socket in use.
+global __net_span int
+
+// Begins a call that may take ms, on a socket whose own limit is ms.
+fn __net_begin(ms int) {
+	__net_span = ms
+	__net_until = 0
+	if ms > 0 { __net_until = time_ms() + ms }
+}
+
+// How long the socket may wait now: its own limit, less, or -1 when the time is over.
+fn __net_left() int {
+	left := __net_until - time_ms()
+	if left < 0 { return -1 }
+	// A little late is better than one more system call in every short wait.
+	if __net_span > 0 && left > __net_span - 20 { return __net_span }
+	return left
+}
+
+// Receives into the free room at the end of buf, growing it to room bytes free first.
+// Returns the count, 0 when the peer closed, -1 on failure, -2 when the time limit passed.
+fn __recv_into(sock int, buf []byte, room int) int {
+	b := __addr(buf)
+	n := __ld(b)
+	if __net_until != 0 {
+		left := __net_left()
+		if left < 0 { return -2 }
+		if left != __net_span && __os_poll_fd(sock, false, left) == 0 { return -2 }
+	}
+	if n + room > __ld(b + 8) { __grow(b, 1, n + room) }
+	k := __os_recv(sock, __ld(b + 16) + n, room)
+	if k > 0 {
+		__st(b, n + k)
+		if __net_until != 0 { __net_until += k >> 4 }
+		return k
+	}
+	if k == 0 { return 0 }
+	if __os_timed_out(k) { return -2 }
+	return -1
+}
+
+// Sends n bytes from address p. False when the connection failed or the time was over: then
+// nobody knows how much arrived, and the connection is of no more use.
+fn __send_raw(sock int, p int, n int) bool {
+	sent := 0
+	while sent < n {
+		m := n - sent
+		cut := false
+		if __net_until != 0 {
+			left := __net_left()
+			if left < 0 { return false }
+			// In pieces, to look at the time between them.
+			m = min(m, 262144)
+			cut = left != __net_span
+			if cut { __os_sock_timeout(sock, max(left, 1)) }
+		}
+		k := __os_send(sock, p + sent, m)
+		if cut { __os_sock_timeout(sock, __net_span) }
+		if k <= 0 { return false }
+		sent += k
+		if __net_until != 0 { __net_until += k >> 4 }
+	}
+	return true
+}
+
+// ---- names ----
+
+// Resolved addresses per "host port", with the time they were looked up.
+global __net_names ?map[str]NetAddrs
+
+struct NetAddrs {
+	at int
+	addrs [][]byte
+}
+
+// The addresses of a host, looked up again after a minute. At most 256 names are kept.
+fn __net_resolve(host str, port int) [][]byte {
+	if __net_names == none { __net_names = make(map[str]NetAddrs) }
+	names := __net_names or make(map[str]NetAddrs)
+	key := "${host} ${port}"
+	now := time_ms()
+	if has(names, key) {
+		e := names[key]
+		if now - e.at < 60000 { return e.addrs }
+	}
+	addrs := __os_resolve(host, port)
+	if len(addrs) > 0 {
+		if len(names) >= 256 { delete(names, keys(names)[0]) }
+		names[key] = NetAddrs{at: now, addrs: addrs}
+	}
+	return addrs
+}
+
+// The test runner calls it before counting live objects, and every thread when it ends.
+fn __cleanup_net() {
+	__net_names = none
+}
+
+// Servers listen on every interface, or only on this machine when LYCHEE_HOST is
+// 127.0.0.1 (lychee test sets it, so test servers never meet the system firewall).
+fn __net_interface(addr []byte) []byte {
+	h := env("LYCHEE_HOST") or ""
+	if h == "" { return addr }
+	if h == "localhost" { h = "127.0.0.1" }
+	parts := split(h, ".")
+	if len(parts) != 4 { return addr }
+	for i, p in parts {
+		v := parse_int(p) or -1
+		if v < 0 || v > 255 { return addr }
+		addr[4 + i] = byte(v)
+	}
+	return addr
+}
+
+// ---- opening and closing ----
+
+// Opens a plain connection. Calls on it may take limit milliseconds each, 0 for ever, and
+// opening it takes no longer than that for all addresses of the host together.
+fn __net_open(host str, port int, limit int) !NetConn {
+	// The system reads a name up to its first zero byte, and we would check another one.
+	if host == "" || any(bytes(host), c => c <= 32 || c == 127) { fail "bad host name '${host}'" }
+	if port < 1 || port > 65535 { fail "bad port ${port}: ports are 1 to 65535" }
+	wait := limit
+	if wait == 0 { wait = 120000 }
+	until := time_ms() + wait
+	addrs := __net_resolve(host, port)
+	if len(addrs) == 0 { fail "cannot resolve host ${host}" }
+	sock := -1
+	timed := false
+	for i, a in addrs {
+		// What is left, shared among the addresses not tried yet.
+		left := (until - time_ms()) / (len(addrs) - i)
+		if left <= 0 {
+			timed = true
+			break
+		}
+		sock = __os_connect(a, left)
+		if sock >= 0 { break }
+		if sock == -2 { timed = true }
+	}
+	if sock < 0 {
+		if names := __net_names { delete(names, "${host} ${port}") }
+		if timed { fail "timed out connecting to ${host}:${port}" }
+		fail "cannot connect to ${host}:${port}"
+	}
+	return __net_of(host, sock, limit)
+}
+
+// The connection of a socket.
+fn __net_of(host str, sock int, limit int) NetConn {
+	__os_sock_timeout(sock, limit)
+	return NetConn{host: host, sock: sock, tls: __tls_none(), limit: limit}
+}
+
+// Turns a plain connection into one with TLS: the certificate must be good for name. alpn is
+// the protocol to name in the handshake, or "". On failure the connection is closed.
+fn __net_secure(c NetConn, name str, alpn str) ! {
+	if starts_with(name, "[") && ends_with(name, "]") { name = name[1..len(name) - 1] }
+	if len(c.buf) > c.pos {
+		// Whoever sits between could have put them there, to be taken for words of the server.
+		__net_shut(c)
+		fail "${c.host} sent more before the TLS handshake: refused"
+	}
+	__net_begin(c.limit)
+	c.tls = __tls_open(c.sock, name, alpn) catch e {
+		__net_shut(c)
+		fail e
+	}
+	c.secure = true
+	__net_until = 0
+}
+
+// Closes a connection, with the last word of TLS before it. It does not wait long for that.
+fn __net_shut(c NetConn) {
+	if c.sock < 0 { return }
+	if c.secure {
+		__net_span = c.limit
+		__net_until = time_ms() + 1000
+		__tls_close(c.tls, c.sock)
+		c.secure = false
+	}
+	__net_until = 0
+	__os_sock_close(c.sock)
+	c.sock = -1
+}
+
+// ---- bytes ----
+
+// Receives more bytes into c.buf, about room at most. Returns the count, 0 at the end,
+// -1 on failure, -2 when the time is over.
+fn __net_more(c NetConn, room int) int {
+	if c.secure { return __tls_recv(c.tls, c.sock, c.buf) }
+	return __recv_into(c.sock, c.buf, room)
+}
+
+// Sends n bytes from address p.
+fn __net_put(c NetConn, p int, n int) bool {
+	if c.secure { return __tls_send(c.tls, c.sock, p, n) }
+	return __send_raw(c.sock, p, n)
+}
+
+fn __net_puts(c NetConn, data str) bool {
+	return __net_put(c, __buf(__addr(data)), len(data))
+}
+
+// Drops the bytes before c.pos.
+fn __net_reset(c NetConn) {
+	n := len(c.buf)
+	if c.pos == n && n <= 65536 {
+		// The next bytes use the same room; those past the length must be zero.
+		__fill(__buf(__addr(c.buf)), n, 0)
+		__st(__addr(c.buf), 0)
+		c.pos = 0
+		return
+	}
+	rest := __as_str(c.buf)[c.pos..]
+	c.buf = make([]byte, 0)
+	c.pos = 0
+	if len(rest) > 0 { __pushs(c.buf, rest) }
+}
+
+// ---- what threads share ----
+// A channel is counted in every thread that has it, so its core serves as memory that lives as
+// long as any copy (as in std/ws): +0 lock, +16 references, and +96 a word of ours, the socket
+// or -1. The socket is used and closed under the lock: its number never means another file.
+
+fn __net_link(word int) chan int {
+	link := make(chan int)
+	core := __salloc(104)
+	__st(core + 16, 1)
+	__st(core + 96, word)
+	w := __addr(link)
+	__sfree(__ld(w))
+	__st(w, core)
+	return link
+}
+
+fn __net_link_port(link chan int) int {
+	core := __ld(__addr(link))
+	__os_lock(core)
+	s := __ld(core + 96)
+	port := 0
+	if s >= 0 { port = __os_sock_port(s) }
+	__os_unlock(core)
+	return port
+}
+
+fn __net_unlink(link chan int) {
+	core := __ld(__addr(link))
+	__os_lock(core)
+	s := __ld(core + 96)
+	if s >= 0 { __os_sock_close(s) }
+	__st(core + 96, -1)
+	__os_unlock(core)
+}
+
+// The core that the copies of a connection share: +96 the number of uses, -1 when closed.
+fn __net_core(c NetConn) int {
+	if l := c.link { return __ld(__addr(l)) }
+	__trap("a NetConn comes from net_connect or net_accept", "std/net")
+	return 0
+}
+
+// Takes a connection for one call. Only the copy that knows the number of uses may go on, so
+// of copies in several threads the first to be used has it from then on.
+fn __net_use(c NetConn) ! {
+	had := __cas(__net_core(c) + 96, c.turn, c.turn + 1)
+	if had == -1 { fail "the connection to ${c.host} is closed" }
+	if had != c.turn { fail "the connection to ${c.host} belongs to another thread now" }
+	c.turn += 1
+}

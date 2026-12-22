@@ -1,0 +1,275 @@
+// Part of std/xlsx: from sheets of text to the archive.
+
+const __XLSX_HEAD = "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\n"
+const __XLSX_MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+const __XLSX_KINDS = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+const __XLSX_LINKS = "http://schemas.openxmlformats.org/package/2006/relationships"
+const __XLSX_TYPES = "http://schemas.openxmlformats.org/package/2006/content-types"
+const __XLSX_TYPE = "application/vnd.openxmlformats-officedocument.spreadsheetml"
+
+// The looks that cells need, each once: "b" for bold letters or " ", then the format.
+struct XlsxLooks {
+	places map[str]int
+	list []str
+}
+
+// The bytes of an .xlsx file. By their look, "12.50" becomes a number, "true" a boolean, and
+// "2026-12-22" or "2026-12-22 14:30" a date. 007 and numbers of more than 15 digits stay text,
+// and so does what starts with =: text from outside cannot become a formula.
+fn xlsx_text(sheets []Sheet) !str {
+	if len(sheets) == 0 { fail "xlsx: a file needs a sheet" }
+	looks := XlsxLooks{}
+	__xlsx_look(looks, " ")
+	files := make(map[str]str)
+	// Programs look for this one first; it is filled in below.
+	files["[Content_Types].xml"] = ""
+	files["_rels/.rels"] = "${__XLSX_HEAD}<Relationships xmlns=\"${__XLSX_LINKS}\">${__xlsx_link(1, "officeDocument", "xl/workbook.xml")}</Relationships>"
+	types := make([]byte, 0)
+	links := make([]byte, 0)
+	book := make([]byte, 0)
+	names := make(map[str]bool)
+	for i, sheet in sheets {
+		n := i + 1
+		name := sheet.name
+		if name == "" { name = "Sheet${n}" }
+		__xlsx_named(name, names)?
+		files["xl/worksheets/sheet${n}.xml"] = __xlsx_page(sheet, looks) catch e { fail "xlsx: ${name}, ${e}" }
+		push(types, "<Override PartName=\"/xl/worksheets/sheet${n}.xml\" ContentType=\"${__XLSX_TYPE}.worksheet+xml\"/>")
+		push(links, __xlsx_link(n, "worksheet", "worksheets/sheet${n}.xml"))
+		push(book, "<sheet name=\"")
+		__xml_put(book, name)
+		push(book, "\" sheetId=\"${n}\" r:id=\"rId${n}\"/>")
+	}
+	push(types, "<Override PartName=\"/xl/workbook.xml\" ContentType=\"${__XLSX_TYPE}.sheet.main+xml\"/><Override PartName=\"/xl/styles.xml\" ContentType=\"${__XLSX_TYPE}.styles+xml\"/>")
+	push(links, __xlsx_link(len(sheets) + 1, "styles", "styles.xml"))
+	files["[Content_Types].xml"] = "${__XLSX_HEAD}<Types xmlns=\"${__XLSX_TYPES}\"><Default Extension=\"rels\" ContentType=\"application/vnd.openxmlformats-package.relationships+xml\"/><Default Extension=\"xml\" ContentType=\"application/xml\"/>${str(types)}</Types>"
+	files["xl/workbook.xml"] = "${__XLSX_HEAD}<workbook xmlns=\"${__XLSX_MAIN}\" xmlns:r=\"${__XLSX_KINDS}\"><sheets>${str(book)}</sheets></workbook>"
+	files["xl/_rels/workbook.xml.rels"] = "${__XLSX_HEAD}<Relationships xmlns=\"${__XLSX_LINKS}\">${str(links)}</Relationships>"
+	files["xl/styles.xml"] = __xlsx_look_list(looks)
+	return zip_files(files) catch e { fail "xlsx: ${e}" }
+}
+
+fn __xlsx_link(id int, kind str, target str) str {
+	return "<Relationship Id=\"rId${id}\" Type=\"${__XLSX_KINDS}/${kind}\" Target=\"${target}\"/>"
+}
+
+// Excel refuses a whole file for the name of a sheet.
+fn __xlsx_named(name str, names map[str]bool) ! {
+	for c in name {
+		if c < 32 || contains("[]:*?/\\", chr(c)) { fail "xlsx: the name of a sheet cannot have [ ] : * ? / or \\: ${name}" }
+	}
+	if !__zip_utf8(name) || __xlsx_letters(name) > 31 { fail "xlsx: the name of a sheet has 31 letters at most: ${name}" }
+	if name[0] == '\'' || name[len(name) - 1] == '\'' { fail "xlsx: the name of a sheet cannot start or end with ': ${name}" }
+	if has(names, lower(name)) { fail "xlsx: two sheets with the name ${name}" }
+	names[lower(name)] = true
+}
+
+// ---- one sheet ----
+
+fn __xlsx_page(sheet Sheet, looks XlsxLooks) !str {
+	if len(sheet.rows) > __XLSX_ROWS { fail "more than ${__XLSX_ROWS} rows" }
+	for f in sheet.formats {
+		if len(f) > 255 || !__zip_utf8(f) || any(bytes(f), c => c < 32) { fail "a format that spreadsheets do not take" }
+	}
+	out := make([]byte, 0)
+	push(out, "${__XLSX_HEAD}<worksheet xmlns=\"${__XLSX_MAIN}\">")
+	__xlsx_widths(out, sheet)
+	push(out, "<sheetData>")
+	for i, row in sheet.rows {
+		if len(row) > __XLSX_COLUMNS { fail "row ${i + 1}: more than ${__XLSX_COLUMNS} cells" }
+		line := str(i + 1)
+		push(out, "<row r=\"")
+		push(out, line)
+		push(out, "\">")
+		for k, cell in row {
+			if cell == "" { continue }
+			format := ""
+			if k < len(sheet.formats) { format = sheet.formats[k] }
+			push(out, "<c r=\"")
+			push(out, __xlsx_column_name(k))
+			push(out, line)
+			__xlsx_cell(out, looks, cell, format, i == 0 && !sheet.plain) catch e { fail "cell ${__xlsx_column_name(k)}${line}: ${e}" }
+		}
+		push(out, "</row>")
+	}
+	push(out, "</sheetData></worksheet>")
+	return str(out)
+}
+
+// The rest of a cell, after its place.
+fn __xlsx_cell(out []byte, looks XlsxLooks, cell str, format str, head bool) ! {
+	if !head && format != "text" {
+		if cell == "true" || cell == "false" {
+			n := "0"
+			if cell == "true" { n = "1" }
+			push(out, "\" t=\"b\"><v>${n}</v></c>")
+			return
+		}
+		kind := __xlsx_kind(format)
+		if __xlsx_is_number(cell) {
+			code := format
+			if code == "" || kind != 0 { code = __xlsx_zeros(cell) }
+			__xlsx_put_number(out, __xlsx_look(looks, " " + code), cell)
+			return
+		}
+		// A time alone is one only where the format says so: 10:30 can be a result too.
+		if kind != 0 || (format == "" && len(cell) >= 10) {
+			if day := __xlsx_serial(cell) {
+				code := format
+				if code == "" {
+					code = "yyyy-mm-dd"
+					if len(cell) > 10 { code = "yyyy-mm-dd hh:mm:ss" }
+				}
+				__xlsx_put_number(out, __xlsx_look(looks, " " + code), __xlsx_number(str(day)))
+				return
+			}
+		}
+	}
+	if !__zip_utf8(cell) { fail "the text is not UTF-8" }
+	if __xlsx_letters(cell) > 32767 { fail "more than 32,767 letters, all that a cell holds" }
+	look := " "
+	if head { look = "b" } else if format == "text" { look = " @" }
+	push(out, "\" s=\"")
+	push(out, str(__xlsx_look(looks, look)))
+	push(out, "\" t=\"inlineStr\"><is><t xml:space=\"preserve\">")
+	__xml_put(out, __xlsx_escape(cell))
+	push(out, "</t></is></c>")
+}
+
+fn __xlsx_put_number(out []byte, look int, value str) {
+	push(out, "\" s=\"")
+	push(out, str(look))
+	push(out, "\"><v>")
+	push(out, value)
+	push(out, "</v></c>")
+}
+
+// Whether a text is a number that a spreadsheet keeps as it is.
+fn __xlsx_is_number(s str) bool {
+	digits := 0
+	point := -1
+	start := 0
+	if s[0] == '-' { start = 1 }
+	for i in start..len(s) {
+		if is_digit(s[i]) {
+			digits += 1
+		} else if s[i] == '.' && point < 0 && i > start && i + 1 < len(s) {
+			point = i
+		} else {
+			// 1.5e-7, as str writes it.
+			if len(s) > 30 || !contains(s, "e") || !is_digit(s[start]) { return false }
+			v := parse_float(s) catch e { return false }
+			return str(v) == s
+		}
+	}
+	if digits == 0 || digits > 15 || s == "-0" { return false }
+	return s[start] != '0' || digits == 1 || point == start + 1
+}
+
+// The format that keeps the zeros at the end of 12.50, 0.00; "" when there are none.
+fn __xlsx_zeros(cell str) str {
+	point := find(cell, ".")
+	if point < 0 || !ends_with(cell, "0") { return "" }
+	return "0.${repeat("0", len(cell) - point - 1)}"
+}
+
+// What XML cannot hold as _x0001_, and a text that already looks like that so that it stays.
+fn __xlsx_escape(s str) str {
+	plain := find(s, "_x") < 0
+	for c in s {
+		if c < 32 && c != 10 && c != 9 { plain = false }
+	}
+	if plain { return s }
+	out := make([]byte, 0)
+	for i, c in s {
+		if c < 32 && c != 10 && c != 9 {
+			push(out, "_x00${__xlsx_hex(c / 16)}${__xlsx_hex(c % 16)}_")
+		} else if c == '_' && __xlsx_escaped(s, i) >= 0 {
+			push(out, "_x005F_")
+		} else {
+			append(out, c)
+		}
+	}
+	return str(out)
+}
+
+fn __xlsx_hex(n int) str {
+	return "0123456789ABCDEF"[n..n + 1]
+}
+
+// "AB" for 27.
+fn __xlsx_column_name(column int) str {
+	if column < 26 { return chr(65 + column) }
+	return __xlsx_column_name(column / 26 - 1) + chr(65 + column % 26)
+}
+
+// The letters of a text as spreadsheets count them: one outside the first 65,536 is two.
+fn __xlsx_letters(s str) int {
+	n := 0
+	for c in s {
+		if c & 0xC0 != 0x80 { n += 1 }
+		if c >= 0xF0 { n += 1 }
+	}
+	return n
+}
+
+fn __xlsx_widths(out []byte, sheet Sheet) {
+	widths := make([]int, 0)
+	for row in sheet.rows {
+		for k, cell in row {
+			if k == len(widths) { append(widths, 0) }
+			// No wider than 60 by itself; a letter has four bytes at most.
+			if len(cell) > widths[k] && widths[k] < 60 { widths[k] = max(widths[k], min(__xlsx_letters(cell[..min(len(cell), 240)]), 60)) }
+		}
+	}
+	while len(widths) < min(len(sheet.widths), __XLSX_COLUMNS) { append(widths, 0) }
+	if len(widths) == 0 { return }
+	push(out, "<cols>")
+	for k, w in widths {
+		// Capital and bold letters are wider than digits, in which a width is counted.
+		width := max(w + 2, 9)
+		if k < len(sheet.widths) && sheet.widths[k] > 0 { width = min(sheet.widths[k], 255) }
+		push(out, "<col min=\"${k + 1}\" max=\"${k + 1}\" width=\"${width}\" customWidth=\"1\"/>")
+	}
+	push(out, "</cols>")
+}
+
+// ---- looks ----
+
+fn __xlsx_look(looks XlsxLooks, look str) int {
+	if has(looks.places, look) { return looks.places[look] }
+	looks.places[look] = len(looks.list)
+	append(looks.list, look)
+	return len(looks.list) - 1
+}
+
+fn __xlsx_look_list(looks XlsxLooks) str {
+	codes := make([]byte, 0)
+	cells := make([]byte, 0)
+	n := 0
+	for look in looks.list {
+		id := 0
+		if look[1..] == "@" {
+			id = 49
+		} else if len(look) > 1 {
+			// Numbers below 164 have a meaning already.
+			id = 164 + n
+			n += 1
+			push(codes, "<numFmt numFmtId=\"${id}\" formatCode=\"")
+			__xml_put(codes, look[1..])
+			push(codes, "\"/>")
+		}
+		font := 0
+		if look[0] == 'b' { font = 1 }
+		push(cells, "<xf numFmtId=\"${id}\" fontId=\"${font}\" fillId=\"0\" borderId=\"0\" xfId=\"0\" applyNumberFormat=\"1\" applyFont=\"1\"/>")
+	}
+	formats := ""
+	if n > 0 { formats = "<numFmts count=\"${n}\">${str(codes)}</numFmts>" }
+	font := "<sz val=\"11\"/><name val=\"Calibri\"/><family val=\"2\"/></font>"
+	fonts := "<fonts count=\"2\"><font>${font}<font><b/>${font}</fonts>"
+	fills := "<fills count=\"2\"><fill><patternFill patternType=\"none\"/></fill><fill><patternFill patternType=\"gray125\"/></fill></fills>"
+	borders := "<borders count=\"1\"><border><left/><right/><top/><bottom/><diagonal/></border></borders>"
+	base := "<cellStyleXfs count=\"1\"><xf numFmtId=\"0\" fontId=\"0\" fillId=\"0\" borderId=\"0\"/></cellStyleXfs>"
+	named := "<cellStyles count=\"1\"><cellStyle name=\"Normal\" xfId=\"0\" builtinId=\"0\"/></cellStyles>"
+	return "${__XLSX_HEAD}<styleSheet xmlns=\"${__XLSX_MAIN}\">${formats}${fonts}${fills}${borders}${base}<cellXfs count=\"${len(looks.list)}\">${str(cells)}</cellXfs>${named}</styleSheet>"
+}

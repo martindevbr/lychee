@@ -40,7 +40,8 @@ const IR_RETAIN = 9
 // drops a reference to a and frees the object when it was the last one; sub as above
 const IR_RELEASE = 10
 // d (or -1), y the register of the error (or -1) = function x, or the address in a when x
-// is -1, of args; sub is the place of the call (lw_pack), for stack traces
+// is -1, of args; sub is the place of the call (lw_pack), for stack traces, with the copy it
+// stands in above it (ir_copy)
 const IR_CALL = 11
 // stops the program when a sub b holds (sub is a condition), with message x and place y
 const IR_TRAP = 12
@@ -183,6 +184,17 @@ fn ir_is_reg(v int) bool {
 	return v >> 32 == IR_TAG
 }
 
+// The place of a call, a trap or a checked operation: a position, or the number of a static
+// object. Above it, in the high 32 bits, stands the inlined copy that the instruction belongs
+// to (OpCopies in opt_inline.lych), 0 for the function's own code.
+fn ir_place(v int) int {
+	return v & 4294967295
+}
+
+fn ir_copy(v int) int {
+	return v >> 32
+}
+
 // The register of an operand for which `ir_is_reg` holds.
 fn ir_num(v int) int {
 	return v & 4294967295
@@ -287,13 +299,19 @@ fn ir_cc_name(cc int) str {
 
 fn ir_bin_name(i IrInst) str {
 	n := ["add", "sub", "mul", "and", "or", "xor", "shl", "sar", "shr", "div", "rem", "mulh", "addo", "subo", "mulo", "rol32", "min", "max", "set", "fadd", "fsub", "fmul", "fdiv", "fset"][i.sub]
-	if ir_unchecked(i.sub) >= 0 { return "${n}(${i.x})" }
+	if ir_unchecked(i.sub) >= 0 { return "${n}(${ir_at(i.x)})" }
 	if i.sub == IB_SET || i.sub == IB_FSET { return "${n}(${lower(ir_cc_name(i.x))})" }
 	return n
 }
 
 fn ir_un_name(op int) str {
 	return ["neg", "not", "fneg", "i2f", "f2i", "sqrt", "sext32"][op]
+}
+
+// A place, and the copy it belongs to.
+fn ir_at(v int) str {
+	if ir_copy(v) == 0 { return str(v) }
+	return "${ir_place(v)} in copy ${ir_copy(v)}"
 }
 
 fn ir_size(sz int) str {
@@ -329,7 +347,7 @@ fn ir_text(i IrInst, names []str) str {
 		if i.x >= 0 { target = names[i.x] }
 		return "${s}call ${target}(${ir_vals(i.args or [])})"
 	}
-	if op == IR_TRAP { return "trap if ${ir_val(i.a)} ${ir_cc_name(i.sub)} ${ir_val(i.b)} (static ${i.x}, ${i.y})" }
+	if op == IR_TRAP { return "trap if ${ir_val(i.a)} ${ir_cc_name(i.sub)} ${ir_val(i.b)} (static ${i.x}, ${ir_at(i.y)})" }
 	if op == IR_COPY { return "copy ${ir_vals([i.a, i.b, i.c])}" }
 	if op == IR_FILL { return "fill ${ir_vals([i.a, i.b, i.c])}" }
 	if op == IR_SYSCALL { return "v${i.d} = syscall ${ir_vals(i.args or [])}" }

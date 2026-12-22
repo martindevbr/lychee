@@ -5,7 +5,7 @@ b0:
 b1:
     ret 0
 b2:
-    if v6 Eq 1 then b3 else b14
+    if v6 Eq 1 then b3 else b34
 b3:
     v8 = load [v0 + 8]
     v9 = load [v0 + 16]
@@ -14,56 +14,140 @@ b3:
     if v23 Eq 0 then b4 else b5
 b4:
     v11 = 0
-    jmp b8
+    jmp b18
 b5:
-    if v23 Eq 1 then b6 else b7
+    if v23 Eq 1 then b6 else b17
 b6:
     v25 = load [v8 + 8]
     v26 = load [v8 + 16]
     v27 = load [v8 + 24]
-    v28 = call tags(v25)
+    v57 = load [v25]
+    if v57 Eq 0 then b7 else b8
+b7:
+    v28 = 0
+    jmp b11
+b8:
+    if v57 Eq 1 then b9 else b10
+b9:
+    v59 = load [v25 + 8]
+    v60 = load [v25 + 16]
+    v61 = load [v25 + 24]
+    v62 = call tags(v59)
+    v63 = load ref [v60 + 16]
+    v64 = load len [v63]
+    v65 = addo(0) v62, v64
+    v66 = call tags(v61)
+    v28 = addo(0) v65, v66
+    jmp b11
+b10:
+    v28 = 0
+    jmp b11
+b11:
     v29 = load ref [v26 + 16]
     v30 = load len [v29]
     v31 = addo(0) v28, v30
-    v32 = call tags(v27)
+    v74 = load [v27]
+    if v74 Eq 0 then b12 else b13
+b12:
+    v32 = 0
+    jmp b16
+b13:
+    if v74 Eq 1 then b14 else b15
+b14:
+    v76 = load [v27 + 8]
+    v77 = load [v27 + 16]
+    v78 = load [v27 + 24]
+    v79 = call tags(v76)
+    v80 = load ref [v77 + 16]
+    v81 = load len [v80]
+    v82 = addo(0) v79, v81
+    v83 = call tags(v78)
+    v32 = addo(0) v82, v83
+    jmp b16
+b15:
+    v32 = 0
+    jmp b16
+b16:
     v11 = addo(0) v31, v32
-    jmp b8
-b7:
+    jmp b18
+b17:
     v11 = 0
-    jmp b8
-b8:
+    jmp b18
+b18:
     v12 = load ref [v9 + 16]
     v13 = load len [v12]
     v14 = addo(0) v11, v13
     v40 = load [v10]
-    if v40 Eq 0 then b9 else b10
-b9:
+    if v40 Eq 0 then b19 else b20
+b19:
     v15 = 0
-    jmp b13
-b10:
-    if v40 Eq 1 then b11 else b12
-b11:
+    jmp b33
+b20:
+    if v40 Eq 1 then b21 else b32
+b21:
     v42 = load [v10 + 8]
     v43 = load [v10 + 16]
     v44 = load [v10 + 24]
-    v45 = call tags(v42)
+    v91 = load [v42]
+    if v91 Eq 0 then b22 else b23
+b22:
+    v45 = 0
+    jmp b26
+b23:
+    if v91 Eq 1 then b24 else b25
+b24:
+    v93 = load [v42 + 8]
+    v94 = load [v42 + 16]
+    v95 = load [v42 + 24]
+    v96 = call tags(v93)
+    v97 = load ref [v94 + 16]
+    v98 = load len [v97]
+    v99 = addo(0) v96, v98
+    v100 = call tags(v95)
+    v45 = addo(0) v99, v100
+    jmp b26
+b25:
+    v45 = 0
+    jmp b26
+b26:
     v46 = load ref [v43 + 16]
     v47 = load len [v46]
     v48 = addo(0) v45, v47
-    v49 = call tags(v44)
+    v108 = load [v44]
+    if v108 Eq 0 then b27 else b28
+b27:
+    v49 = 0
+    jmp b31
+b28:
+    if v108 Eq 1 then b29 else b30
+b29:
+    v110 = load [v44 + 8]
+    v111 = load [v44 + 16]
+    v112 = load [v44 + 24]
+    v113 = call tags(v110)
+    v114 = load ref [v111 + 16]
+    v115 = load len [v114]
+    v116 = addo(0) v113, v115
+    v117 = call tags(v112)
+    v49 = addo(0) v116, v117
+    jmp b31
+b30:
+    v49 = 0
+    jmp b31
+b31:
     v15 = addo(0) v48, v49
-    jmp b13
-b12:
+    jmp b33
+b32:
     v15 = 0
-    jmp b13
-b13:
+    jmp b33
+b33:
     v16 = addo(0) v14, v15
     ret v16
-b14:
+b34:
     ret
 }
 
-; homes: v0=rcx v6=rax v8=rax v9=rbx v10=rsi v23=rcx v11=rdi v25=rcx v26=rbp v27=r12 v28=rax v29=rcx v30=rcx v31=rbp v32=rax v12=rax v13=rax v14=rdi v40=rax v15=rbx v42=rcx v43=rbp v44=rsi v45=rax v46=rcx v47=rcx v48=rbp v49=rax v16=rax
+; homes: v0=rcx v6=rax v8=rax v9=rbx v10=rsi v23=rcx v11=rax v25=rcx v26=rdi v27=rbp v57=rax v28=rax v59=rax v60=r12 v61=r13 v62=rax v63=rcx v64=rcx v65=r12 v66=rax v29=rcx v30=rcx v31=rdi v74=rax v32=rax v76=rcx v77=r12 v78=rbp v79=rax v80=rcx v81=rcx v82=r12 v83=rax v12=rcx v13=rcx v14=rbx v40=rax v15=rax v42=rax v43=rdi v44=rsi v91=rcx v45=rax v93=rcx v94=rbp v95=r12 v96=rax v97=rcx v98=rcx v99=rbp v100=rax v46=rcx v47=rcx v48=rdi v108=rax v49=rax v110=rcx v111=rbp v112=rsi v113=rax v114=rcx v115=rcx v116=rbp v117=rax v16=rax
 ; stack slots: 0
 
 fn make_items(v0) {
@@ -125,7 +209,7 @@ b7:
     ret v7
 }
 
-; homes: v0=rbx v6=r8 v7=rsi v2=rdi v3=rbp v8=r12 v9=rax v11=rax v23=r13 v25=rax v33=r8 v27=rax v30=r13 v12=r12 v13=rax v14=rax v37=r13 v39=rax v47=r8 v41=rax v44=r13 v17=rax v18=rax
+; homes: v0=rbx v6=r8 v7=rsi v2=rdi v3=rbp v8=r12 v9=rax v11=rax v23=rdi v25=rax v33=r8 v27=rax v30=rdi v12=rdi v13=rax v14=rax v37=r12 v39=rax v47=r8 v41=rax v44=r12 v17=rax v18=rax
 ; stack slots: 0
 
 fn pick(v0, v1) {
@@ -268,6 +352,6 @@ b4:
     ret
 }
 
-; homes: v1=rbx v3=rax v4=rax v40=rax v39=rcx v43=rdx v44=r8 v45=r8 v7=rsi v8=rdx v9=rdi v10=rsi v11=rax v12=rsi v13=rbp v14=rdx v15=rsi v16=rdi v17=rax v18=rdi v19=rbp v20=rdx v21=rsi v23=rax v24=rax v25=rax v26=rcx v53=rdi v28=rbp v29=rdx v30=rsi v31=rdi v32=rbp v33=rdx v34=rsi v35=rcx v36=rbx v37=rax
+; homes: v1=rbx v3=rax v4=rax v40=rax v39=rcx v43=rdx v44=rax v45=rax v7=rsi v8=rdx v9=rdi v10=rsi v11=rax v12=rsi v13=rbp v14=rdx v15=rsi v16=rdi v17=rax v18=rdi v19=rbp v20=rdx v21=rsi v23=rax v24=rax v25=rax v26=rcx v53=rdi v28=rbp v29=rdx v30=rsi v31=rdi v32=rbp v33=rdx v34=rsi v35=rcx v36=rbx v37=rax
 ; stack slots: 0
 

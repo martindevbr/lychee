@@ -1,4 +1,4 @@
-# Lychee Lang 0.16
+# Lychee Lang 0.17
 
 A small compiled language, statically typed. It reads like Go without its ceremony: what is not described here works as you expect from Go. Files end in `.lych`. `lychee run f.lych a b` compiles and runs with the arguments `a b`; `lychee test f.lych` runs the `test` blocks. Both check first, so one command that runs the program on a sample input is enough.
 
@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `db` (a database in one file), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `db` (a database in one file), `postgres`, `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `xlsx` (spreadsheets), `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `heap`, `deque`, `bus` (I2C, SPI), `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
 
 ## Modules in detail
 
@@ -138,7 +138,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 Threads share nothing; values cross between them as deep copies, so there are no data races.
 
 ```
-t := spawn(f, x)       // an int; runs f(x) on a new thread; f returns nothing; x is copied; spawn(f) for fn()
+t := spawn(f, x, y)    // an int; runs f(x, y) on a new thread; f returns nothing; the values are copied
                        // f is a named function or a literal that captures nothing
 wait(t)                // waits for it to end
 c := make(chan int)    // channel; copies of the value inside it keep the same channel
@@ -150,7 +150,7 @@ for v in c { }         // until closed and empty
 cpus()                 // processors
 ```
 
-Return results through a channel passed in `x` (put several values in a struct).
+Return results through a channel that f gets.
 
 Child processes, and an orderly end (no import needed):
 
@@ -228,6 +228,22 @@ dec_of_units(1250, 2)   dec_units(x, 2)?          // 12.5 from 1250 cents and ba
 
 In JSON structs keep it in a `str` field: `dec(item.price)`, `dec_text(x)`; a JSON number read into a `float` field is exact with `dec(x)` up to 15 digits. In database rows an `int` field of `dec_units(x, 2)?` cents sorts right, text does not.
 
+### std/proc
+
+`import "std/proc"`: programs in the background. They end with this one, and everything they started with them.
+
+```
+p := proc_start(["prog", x], RunOptions{dir: d, env: vars, output: "log.txt", memory: 500 * 1048576})?    // each may be left out
+proc_wait(p, ms) ?int       // exit code, none while it runs; 0 only asks, -1 waits for ever
+proc_use(p).memory          // bytes; also .peak .cpu_ms
+proc_stop(p, 5000)          // asks it to end, then ends it and all it started; 0 at once
+RunOptions{detached: true}  // stays when this program ends
+proc_id()   proc_born(id)   // own id; when a process started, 0 for none: ids are used again
+memory_total()   memory_free()
+```
+
+`run` takes `dir`, `output` and `memory` too. In `std/fs`: `file_size(path)?`, `file_time(path)?` (ms since 1970), `replace_file(path, data)?` (never half written), `l := lock_file(path, ms)?` (between programs), `unlock_file(l)`.
+
 ### std/csv
 
 `import "std/csv"`: `csv_parse(text) ![][]str`, rows of fields, quotes and line breaks handled; `csv_text(rows) str`.
@@ -243,6 +259,14 @@ In JSON structs keep it in a `str` field: `dec(item.price)`, `dec_text(x)`; a JS
 ### std/zip
 
 `import "std/zip"`: `unzip(path, dir)?`, `zip_dir(dir, path)?`, `zip_files(map of name to text)? str`; `z := zip_open(path)?` or `zip_from(data)?`, `z.entries` (`.name .size`), `zip_read(z, name)?`, `zip_close(z)`; `w := zip_create(path)?`, `zip_add(w, name, data)?`, `zip_finish(w)?`.
+
+### std/xlsx
+
+`import "std/xlsx"`: `xlsx_parse(read_file(path)?)?` gives `[]Sheet{name str, rows [][]str}`, dates as `2026-12-22`; `xlsx_rows[Item](sheets[0])?` structs by the header row. `write_file(path, xlsx_text([xlsx_sheet("Items", items)])?)?`, or from text `Sheet{name: "Sums", rows: rows, widths: [20], formats: ["", "#,##0.00"]}`: numbers and dates by their look.
+
+### std/bus
+
+`b := i2c_open(sda, scl, hz)?` on a chip or `i2c_open_dev("/dev/i2c-1")?`, `i2c_scan(b)?`, `i2c_write(b, addr, bytes)?`, `i2c_read(b, addr, n)?`, `i2c_ask(b, addr, bytes, n)?`; `s := spi_open(sck, mosi, miso, cs, hz)?`, `spi_send(s, bytes)?`, `spi_move(s, bytes)?`. Without the device: `t := replay(text)?`, `i2c_replay(t)`, `replay_end(t)?`; the text: `t := new_tape()`, `i2c_record(b, t)`, `tape_text(t)`. Drivers: std/bmi270, std/st7789.
 
 ### std/regex
 
@@ -298,7 +322,7 @@ r = http_post(url, "application/json", body)?
 r = http_fetch("PUT", url, headers, body)?   // headers map[str]str
 ```
 
-Any status is a result, not an error. Redirects are followed and connections reused. `http_timeout(ms)` sets the limit for each wait (default 30 s).
+Any status is a result, not an error. Redirects are followed and connections reused. `http_timeout(ms)` sets the limit for each wait (default 30 s). `s := http_stream("POST", url, headers, body)?` gives the body as it comes: `while p := http_piece(s)? { }`, or `http_event(s)?` with `.name .data` for server-sent events; `http_stop(s)` cuts it off.
 
 Parallel server with keep-alive, one worker per processor:
 
@@ -320,6 +344,18 @@ An error that leaves a handler answers 500 and goes to stderr; so does a runtime
 
 `import "std/db"`: a crash-safe database in one file. `db := db_open("app.db")?`, `db_put(db, k, v)?`, `db_get(db, k) ?str`, `db_delete(db, k)?`, `db_prefix(db, p, 0) []DbItem` (`.key .value`). Rows are `map[str]str` with an `"id"`: `id := db_insert(db, "notes", db_fields(["title", t]))?`, `db_row(db, "notes", id) ?map[str]str`, `db_update(db, "notes", id, changes)?`, `db_remove(db, "notes", id)?`, `db_index(db, "notes", "user")?`, `db_select(db, Query{table: "notes", where: "user", eq: u, desc: true, limit: 20}) []map[str]str` (also `min max prefix order offset`, one more condition as `also: Query{where: "done", eq: "false"}`, a second table as `join: "users", on: "user"`, which adds its fields as `users_name`, and `group: "user", sum: "total"`, which gives rows with `count` and `sum`). Structs of int, float, bool, str fields and optionals of them work as rows: `db_insert(db, "notes", note)?`, `db_select_as[Note](db, q)? []Note`, `db_row_as[Note](db, "notes", id)? ?Note`. `db_transaction(db, () => { ...; return id })?` keeps all of its changes or none.
 
+### std/postgres
+
+```
+import "std/postgres"
+db := pg_open("postgres://user:pw@host/db")?  // a pool
+pg_query(db, "select id from notes where owner = $1", [name])?  // values only as $1; maps, no NULLs
+pg_query_as[Note](db, sql, [])?  pg_one(db, sql, args)? ?map  pg_one_as[Note]
+pg_exec(db, sql, args)? int  pg_insert(db, "notes", note)? id  pg_script(db, SCHEMA)?
+pg_transaction(db, () => { ...; return id })?
+pg_code(e) == PG_UNIQUE
+```
+
 ### std/web
 
 `import "std/web"` (has std/http, std/db, std/template, std/crypto):
@@ -340,7 +376,19 @@ Uploads: `web_save(c.files["photo"], "photos/${id}")?`. Bodies above 1 MB need `
 
 ### std/ws
 
-`import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread; `ws_messages(ws)` is a channel of messages for `select`. `Response{status: 200, file: path}` sends a file of any size.
+`import "std/ws"`, WebSockets: a handler answers `return ws_accept(req, chat, state)`, which runs `fn chat(ws Ws, state T) !` on its own thread. `ws_read(ws)?` waits for a message (str) and fails once the client is gone; `ws_send(ws, text)?`, `ws_join(ws, "room")`, `ws_broadcast("room", text)` from any thread; `ws_connect("wss://...")?` is a client. `ws_messages(ws)` is a channel of messages for `select`. `Response{status: 200, file: path}` sends a file of any size.
+
+### std/net
+
+```
+import "std/net"
+c := net_connect(host, port)?  // net_connect_tls; net_tls(c, host)?
+net_write(c, data)?  net_read(c, n)?  net_read_line(c)?
+net_read_some(c)?  // "" at end
+l := net_listen(port)?  net_accept(l)?
+u := udp_open(0)?  udp_send(u, host, port, s)?  udp_recv(u, ms)?.data
+put_u32(buf, v)  get_u32(s, at)
+```
 
 ### std/math
 

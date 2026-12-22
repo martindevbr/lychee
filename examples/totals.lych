@@ -1,0 +1,101 @@
+// Totals of a spreadsheet: reads orders from an .xlsx file and writes another with a sheet of
+// totals for each customer and one for each month. The columns can stand in any order.
+// Run: lychee run examples/totals.lych orders.xlsx totals.xlsx
+// Without arguments it makes orders.xlsx first, to have something to read.
+import "std/decimal"
+import "std/fs"
+import "std/xlsx"
+
+struct Order {
+	customer str
+	date str
+	// Read as text and added as a decimal, so that no cent is lost.
+	amount str
+	paid bool
+}
+
+struct Total {
+	name str
+	orders int
+	open_orders int
+	sum Decimal
+}
+
+fn sample() []Order {
+	names := ["Ana Lima", "Bolt & Sons", "Café Müller"]
+	out := make([]Order, 0)
+	for i in 0..40 {
+		append(out, Order{customer: names[i * 7 % 3], date: "2026-${pad(1 + i % 12)}-${pad(1 + i * 5 % 28)}", amount: fmt(float(1999 + i * 1310) / 100, 2), paid: i % 4 != 0})
+	}
+	return out
+}
+
+fn pad(n int) str {
+	if n < 10 { return "0${n}" }
+	return str(n)
+}
+
+// The orders of every sheet that has some.
+fn read_orders(data str) ![]Order {
+	out := make([]Order, 0)
+	for sheet in xlsx_parse(data)? {
+		for o in xlsx_rows[Order](sheet)? {
+			if len(o.date) < 10 { fail "${sheet.name}: '${o.date}' is no date" }
+			append(out, o)
+		}
+	}
+	return out
+}
+
+fn totals(orders []Order, key fn(Order) str) ![]Total {
+	by := make(map[str]Total)
+	for o in orders {
+		k := key(o)
+		if !has(by, k) { by[k] = Total{name: k, sum: dec(0)} }
+		t := by[k]
+		t.orders += 1
+		if !o.paid { t.open_orders += 1 }
+		t.sum = dec_add(t.sum, dec_parse(o.amount)?)
+	}
+	return map(keys(by), k => by[k])
+}
+
+fn table(name str, first str, ts []Total) Sheet {
+	rows := [[first, "Orders", "Not paid", "Sum"]]
+	for t in ts { append(rows, [t.name, str(t.orders), str(t.open_orders), dec_fmt(t.sum, 2)]) }
+	return Sheet{name: name, rows: rows, formats: ["text", "", "", "#,##0.00"]}
+}
+
+fn report(orders []Order) !str {
+	customers := totals(orders, o => o.customer)?
+	sort(customers, (a, b) => dec_cmp(a.sum, b.sum) > 0)
+	months := totals(orders, o => o.date[..7])?
+	sort_by(months, t => t.name)
+	return xlsx_text([table("Customers", "Customer", customers), table("Months", "Month", months)])
+}
+
+fn main() ! {
+	from := "orders.xlsx"
+	to := "totals.xlsx"
+	if len(args()) == 2 {
+		from = args()[0]
+		to = args()[1]
+	} else {
+		sheet := xlsx_sheet("Orders", sample())
+		sheet.formats = ["", "dd/mm/yyyy", "#,##0.00", ""]
+		write_file(from, xlsx_text([sheet])?)?
+	}
+	orders := read_orders(read_file(from)?)?
+	write_file(to, report(orders)?)?
+	println("${len(orders)} orders from ${from}, totals in ${to}")
+}
+
+test "totals" {
+	page := Sheet{name: "May", rows: [["Paid", "Amount", "Customer", "Date"], ["true", "0.1", "a", "2026-05-01"], ["false", "0.2", "a", "2026-05-02"], ["true", "1200", "b", "2026-06-01"]]}
+	orders := read_orders(xlsx_text([page])?)?
+	got := xlsx_parse(report(orders)?)?
+	assert got[0].rows == [["Customer", "Orders", "Not paid", "Sum"], ["b", "1", "0", "1200"], ["a", "2", "1", "0.3"]]
+	assert got[1].rows[1..] == [["2026-05", "2", "1", "0.3"], ["2026-06", "1", "0", "1200"]]
+	page.rows[1][3] = "soon"
+	assert error_of(read_orders(xlsx_text([page])?)) == "May: 'soon' is no date"
+}

@@ -385,3 +385,31 @@ test "the ELF file" {
 	assert size == len(img.bytes) && b[148..148 + size] == img.bytes
 	assert str(b[w(w(32) + 5 * 40 + 16)..]) != "" && contains(str(b), "\0main\0")
 }
+
+test "I2C with a device that has registers" {
+	r := rx_run("import \"std/bus\"\nfn main() ! {\n\tb := i2c_open(8, 9, 400000)?\n\tprintln(i2c_scan(b)?)\n\ti2c_write(b, 0x50, [byte(7), byte(0xA5), byte(1), byte(255)])?\n\tfor x in i2c_ask(b, 0x50, [byte(7)], 4)? { print(\"\${int(x)} \") }\n\ti2c_write(b, 0x50, [byte(8)])?\n\tprintln(int(i2c_read(b, 0x50, 1)?[0]))\n\ti2c_write(b, 0x51, [byte(0)]) catch e { println(e) }\n\ti2c_read(b, 200, 1) catch e { println(e) }\n\ti2c_open(8, 9, 5) catch e { println(e) }\n\tprintln(int(i2c_ask(b, 0x50, [byte(9)], 1)?[0]))\n}\n")?
+	assert r.out == "[80]\n165 1 255 0 1\nI2C: nobody answers at address 0x51\nI2C: an address has 7 bits, 0 to 127, not 200\nI2C: 5 clocks a second; 1000 to 400000 are possible\n255\n" && r.code == 0
+	assert r.m.bus.regs[7] == 0xA5 && r.m.bus.regs[9] == 255 && r.m.bus.phase == 0
+}
+
+test "I2C wires that are stuck" {
+	src := "import \"std/bus\"\nfn main() ! {\n\tb := i2c_open(8, 9, 100000)?\n\tprintln(i2c_scan(b)?)\n}\n"
+	for t in [[1, 0, 0], [0, 1000, 1], [0, 5, 2]] {
+		img := rx_image(src, [])?
+		m := rm_new(img.bytes, img.heap_hi - RM_RAM)
+		m.bus.stuck_scl = t[0] == 1
+		m.bus.stuck_sda = t[1]
+		rm_run(m, 100000000)
+		want := ["error: I2C: the clock (pin 9) is held low: a wire to ground, or a device that hangs\n", "error: I2C: the data wire (pin 8) is held low: a wire to ground, or no power at a device\n", "[80]\n"][t[2]]
+		assert starts_with(str(m.out), want)
+	}
+}
+
+test "SPI sends every byte in order, and takes what comes back" {
+	r := rx_run("import \"std/bus\"\nfn main() ! {\n\ts := spi_open(4, 5, 6, 7, 40000000)?\n\tdata := make([]byte, 0)\n\tfor k in 0..203 { append(data, byte(k)) }\n\tspi_send(s, data)?\n\tprintln(spi_move(s, data)? == data, len(spi_move(s, [])?))\n\tt := spi_open(4, 5, -1, -1, 10000000)?\n\tspi_move(t, data) catch e { println(e) }\n\tspi_open(4, 5, -1, -1, 1) catch e { println(e) }\n}\n")?
+	assert r.out == "true 0\nSPI: this bus was opened without a pin for what comes in\nSPI: 1 clocks a second; 10000 to 80000000 are possible\n" && r.code == 0
+	assert len(r.m.bus.sent) == 406
+	for k, x in r.m.bus.sent { assert int(x) == k % 203 }
+	// 80 MHz / 8: a first divider of 1, eight parts, four of them high.
+	assert r.m.devices[0x6002400C] == 0x7 << 12 | 3 << 6 | 7
+}

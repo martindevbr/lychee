@@ -181,8 +181,18 @@ fn xe_arith(e XmEmit, op int, d int, x int, y int) {
 		x = y
 		y = t
 	}
-	ra := xe_src(e, x, XM_S0)
 	rd := xe_dreg(e, d, XM_S0)
+	if op == IB_SUB && !ir_is_reg(x) && ir_is_reg(y) {
+		// d = c - y, with c put where the result goes.
+		rb := xe_src(e, y, XM_S1)
+		if rd != rb {
+			xm_mov_i(a, rd, x)
+			xm_alu(a, 0x29, rd, rb)
+			xe_fin(e, d, rd)
+			return
+		}
+	}
+	ra := xe_src(e, x, XM_S0)
 	if xm_imm(y) {
 		if op == IB_ADD || op == IB_SUB {
 			c := y

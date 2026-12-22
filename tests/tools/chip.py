@@ -71,6 +71,12 @@ def native(path, d, test=False, args=(), stdin=b""):
     return subprocess.CompletedProcess([], r.returncode, text(r.stdout), "")
 
 
+def outer(out):
+    """The output with the outermost function alone of each stack trace: the table of a chip
+    does not name the functions that were copied into others, that of a native program does."""
+    return re.sub(r"(?:  (?:at|\.\.\.) .*\n)*  at ([^ \n]+).*\n", r"  at \1\n", out)
+
+
 def compare(path, d):
     path = os.path.relpath(path, ROOT).replace("\\", "/")
     with open(os.path.join(ROOT, path), encoding="utf-8", newline="") as f:
@@ -112,8 +118,8 @@ def compare(path, d):
             os.remove(os.path.join(ROOT, part))
     if test:
         note = " " + a.stdout.strip().split("\n")[-1] + note
-    if (a.returncode, a.stdout) != (b.returncode, b.stdout):
-        x, y = a.stdout.split("\n"), b.stdout.split("\n")
+    if (a.returncode, outer(a.stdout)) != (b.returncode, outer(b.stdout)):
+        x, y = outer(a.stdout).split("\n"), outer(b.stdout).split("\n")
         k = next((k for k, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
         return f"exit codes {a.returncode} and {b.returncode}, line {k + 1}\n  native: {' | '.join(x[k:k + 3])[:500]}\n  chip:   {' | '.join(y[k:k + 3])[:500]}", note
     return "", note
@@ -199,6 +205,9 @@ PLANTS = [
     ("release forgets a register", "compiler/rv_stubs.lych", "regs := [1, 10, 11, 12, 13, 14, 15,", "regs := [1, 10, 11, 12, 13, 14, 14,"),
     ("a full stack is not watched on the C3", "compiler/rv_stubs.lych", "ru_li(s, 10, 0xC2)", "ru_li(s, 10, 0xC1)"),
     ("a large frame passes the watched addresses of the C3", "compiler/rv_emit.lych", "rv_store_frame(e, 1, at)", ""),
+    ("the last byte read over I2C is answered as if more came", "std/bus_chip.lych", "__i2c_take(b, k + 1 < n)", "__i2c_take(b, true)"),
+    ("nobody at an I2C address counts as somebody", "std/bus_chip.lych", "took := !pin_get(b.sda)", "took := true"),
+    ("SPI sends its first 64 bytes again", "std/bus_chip.lych", "p = (p + 64) & 0xFFFFFFFF", ""),
     ("what is left of a divided block is lost", "std/os_chip_heap.lych", "__heap_give((b + size) & 4294967295, (have - size) & 4294967295, false)", ""),
     ("a block that was taken stays in the list", "std/os_chip_heap.lych", "__st(prev, next)", ""),
     ("a half of rounding goes up instead of to even", "std/os_chip_float.lych", "if low == 0x200 { sig = sig & -2 }", ""),

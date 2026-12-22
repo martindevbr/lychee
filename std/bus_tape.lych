@@ -1,0 +1,185 @@
+// Recordings of std/bus: what went over a bus as lines of text, and the same lines in the place of the device.
+//
+//   # a line that starts with # is a remark
+//   i2c 0x69 send 00 get 24           two hexadecimal digits a byte
+//   i2c 0x69 send 7D 0E
+//   i2c 0x50 get fails I2C: nobody answers at address 0x50
+//   pin 34 low
+//   spi send 2A 00*3 (F8 00)*120      a byte or a pair many times
+//   spi send 9F 00 get 00 EF
+
+struct Tape {
+	lines []str
+	// for a replay: the line that comes next, counted from 1 in the text
+	at int
+}
+
+const __TAPE_MOST = 1000000
+
+fn new_tape() Tape {
+	return Tape{}
+}
+
+fn __tape_add(t Tape, line str) { append(t.lines, line) }
+
+// The recording as text.
+fn tape_text(t Tape) str {
+	return "${join(t.lines, "\n")}\n"
+}
+
+fn __two(v byte) str {
+	d := "0123456789ABCDEF"
+	return "${d[int(v) / 16..int(v) / 16 + 1]}${d[int(v) % 16..int(v) % 16 + 1]}"
+}
+
+// How often the unit of `size` bytes at a place repeats from there on.
+fn __tape_run(data []byte, at int, size int) int {
+	n := 1
+	k := at + size
+	while k + size <= len(data) {
+		for j in 0..size { if data[k + j] != data[at + j] { return n } }
+		n += 1
+		k += size
+	}
+	return n
+}
+
+// Bytes as the tape writes them, each with a space before it.
+fn tape_bytes(data []byte) str {
+	out := make([]byte, 0)
+	k := 0
+	while k < len(data) {
+		one := __tape_run(data, k, 1)
+		two := __tape_run(data, k, 2)
+		if one > 3 {
+			push(out, " ${__two(data[k])}*${one}")
+			k += one
+		} else if two > 3 {
+			push(out, " (${__two(data[k])} ${__two(data[k + 1])})*${two}")
+			k += two * 2
+		} else {
+			push(out, " ${__two(data[k])}")
+			k += 1
+		}
+	}
+	return str(out)
+}
+
+fn __tape_digit(c int) int {
+	if c >= '0' && c <= '9' { return c - '0' }
+	if c >= 'A' && c <= 'F' { return c - 'A' + 10 }
+	if c >= 'a' && c <= 'f' { return c - 'a' + 10 }
+	return -1
+}
+
+fn __tape_byte(w str) !byte {
+	if len(w) != 2 || __tape_digit(w[0]) < 0 || __tape_digit(w[1]) < 0 { fail "'${w}' is not a byte: two hexadecimal digits" }
+	return byte(__tape_digit(w[0]) * 16 + __tape_digit(w[1]))
+}
+
+// Reads what tape_bytes writes.
+fn __tape_read(text str) ![]byte {
+	out := make([]byte, 0)
+	words := split(text, " ")
+	k := 0
+	while k < len(words) {
+		w := words[k]
+		k += 1
+		if w == "" { continue }
+		unit := make([]byte, 0)
+		if starts_with(w, "(") {
+			append(unit, __tape_byte(w[1..])?)
+			if k == len(words) { fail "a ) is missing" }
+			w = words[k]
+			k += 1
+			end := find(w, ")")
+			if end < 0 { fail "a ) is missing" }
+			append(unit, __tape_byte(w[..end])?)
+			w = w[end + 1..]
+			if !starts_with(w, "*") { fail "a pair needs its number, as in (F8 00)*120" }
+		} else {
+			star := find(w, "*")
+			if star < 0 { star = len(w) }
+			append(unit, __tape_byte(w[..star])?)
+			w = w[star..]
+		}
+		times := 1
+		if w != "" { times = parse_int(w[1..]) catch e { fail "'${w[1..]}' is not a number of times" } }
+		if times < 1 || len(out) + times * len(unit) > __TAPE_MOST { fail "${times} times is not possible" }
+		for _ in 0..times { for b in unit { append(out, b) } }
+	}
+	return out
+}
+
+// Cuts a line into what the program asked, up to "get", and what the device gave.
+fn __tape_cut(line str) []str {
+	for word in [" get", " fails "] {
+		at := find(line, word)
+		if at >= 0 {
+			if word == " get" { at += 4 }
+			return [line[..at], line[at..]]
+		}
+	}
+	return [line, ""]
+}
+
+// Checks a line; the bytes of the program are read, so that two ways to write them are the same.
+fn __tape_ask(line str) !str {
+	at := find(line, " send")
+	if at < 0 { return line }
+	end := len(line)
+	if ends_with(line, " get") { end -= 4 }
+	if end < at + 5 { fail "nothing between send and get" }
+	return "${line[..at]} send${tape_bytes(__tape_read(line[at + 5..end])?)}${line[end..]}"
+}
+
+fn __tape_check(line str) ! {
+	w := split(line, " ")
+	good := len(w) > 1 && (w[0] == "spi" && w[1] == "send" || w[0] == "pin" && len(w) == 3 && (w[2] == "low" || w[2] == "high"))
+	if w[0] == "i2c" && len(w) > 2 { good = len(w[1]) == 4 && starts_with(w[1], "0x") && (w[2] == "send" || w[2] == "get") }
+	if !good { fail "not a line of a recording" }
+	parts := __tape_cut(line)
+	__tape_ask(parts[0])?
+	if !contains(parts[1], "fails ") { __tape_read(parts[1])? }
+}
+
+// Reads a recording, to take the place of the devices.
+fn replay(text str) !Tape {
+	t := Tape{at: 0}
+	for k, l in split(replace(text, "\r", ""), "\n") {
+		l = trim(l)
+		if l != "" && !starts_with(l, "#") {
+			__tape_check(l) catch e { fail "recording, line ${k + 1}: ${e}" }
+		} else {
+			l = ""
+		}
+		append(t.lines, l)
+	}
+	__tape_skip(t)
+	return t
+}
+
+fn __tape_skip(t Tape) {
+	while t.at < len(t.lines) && t.lines[t.at] == "" { t.at += 1 }
+}
+
+// What the device gave to a question, of n bytes.
+fn __tape_play(t Tape, ask str, n int) ![]byte {
+	if t.at >= len(t.lines) { fail "the recording is over, but the program goes on with\n  ${ask}" }
+	line := t.lines[t.at]
+	parts := __tape_cut(line)
+	if __tape_ask(parts[0])? != ask { fail "the recording has in line ${t.at + 1}\n  ${line}\nbut the program asked\n  ${ask}" }
+	t.at += 1
+	number := t.at
+	__tape_skip(t)
+	at := find(parts[1], "fails ")
+	if at >= 0 { fail parts[1][at + 6..] }
+	out := __tape_read(parts[1])?
+	if len(out) != n { fail "the recording gives ${len(out)} bytes in line ${number}, but the program asked for ${n}" }
+	return out
+}
+
+// Fails when the program did not ask for everything that the recording has.
+fn replay_end(t Tape) ! {
+	if t.at < len(t.lines) { fail "the recording goes on in line ${t.at + 1} with\n  ${t.lines[t.at]}" }
+}
