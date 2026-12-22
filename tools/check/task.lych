@@ -8,11 +8,11 @@ import "plan.lych"
 import "reach.lych"
 import "side.lych"
 
-// What to set aside for a task: a little more than it took before; what is not known counts
-// as large.
+// What to set aside for a task: a little more memory than it took before; what is not known counts
+// as large. Of the processors no more than a third, whatever was measured.
 fn need_of(t Task, p Past) Lease {
 	if p.ms == 0 { return Lease{task: t.name, mem: max(t.mem, 2500), load: max(t.load, 100)} }
-	return Lease{task: t.name, mem: p.mem + p.mem / 4 + 50, load: min(max(max(p.load, t.load), 50), processors() * 60)}
+	return Lease{task: t.name, mem: p.mem + p.mem / 4 + 50, load: min(max(max(p.load, t.load), 50), cpus() * 100 / 3)}
 }
 
 // What is not known counts as a minute.
@@ -171,9 +171,10 @@ fn end_task(d Side, l Live, code int, why str) bool {
 	// The peak goes down slowly: the next run may need what an earlier one did.
 	p := Past{mem: max(l.peak, old.mem * 9 / 10), ms: ms, load: old.load, bad: said != "", best: old.best}
 	// On a full machine it takes longer and seems to need fewer processors: the best time counts.
-	if ms <= (old.best or ms) {
+	// And only one of some seconds, which is no second try: a short one says nothing.
+	if ms >= 3000 && ms <= (old.best or ms) && !l.alone {
 		p.best = ms
-		p.load = l.cpu * 100 / max(ms, 1)
+		p.load = min(l.cpu * 100 / ms, cpus() * 100)
 	}
 	if killed { p = Past{mem: max(l.peak, old.mem), ms: max(ms, old.ms), load: max(old.load, 100), bad: true, best: old.best} }
 	// Only a whole run says what a task needs.

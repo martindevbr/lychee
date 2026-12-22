@@ -12,39 +12,37 @@ import "side.lych"
 import "task.lych"
 import "wsl.lych"
 
-struct Choice {
-	// Place in the list of waiting tasks, -1 when none may start now.
-	at int
-	need Lease
+// The first of the waiting tasks that may start now (see pick); -1 with a note of the reason, for
+// the others and for whoever asks.
+fn _choose(d Side, waiting []Task, alone map[str]bool, others []Entry) Pick {
+	s := d.s
+	// The count of Windows has that of WSL in it, so they are not added.
+	busy := d.entry.busy or 0
+	for e in others { busy = max(busy, e.busy or 0) }
+	if time_ms() - d.started < 3000 { busy = processors() * 100 }
+	m := Look{free: s.memory()[1], cpus: processors(), busy: busy, now: unix_time()}
+	needs := make([]Lease, 0)
+	for t in waiting[..min(len(waiting), 40)] {
+		// What was killed runs with nothing of this run beside it.
+		if (alone[t.name] or false) && len(d.live) > 0 { break }
+		append(needs, _need(d, t, alone[t.name] or false))
+	}
+	yielding := 0
+	if d.yields != 0 { yielding = (time_ms() - d.yields) / 1000 }
+	p := pick(d.entry, needs, others, m, yielding)
+	if p.at < 0 && p.why != "" {
+		d.entry.why = p.why
+		if len(d.live) == 0 { d.entry.why = "${p.why}; ${holders(others)}" }
+	}
+	if starts_with(p.why, "the turn") || starts_with(p.why, "run ") { if d.yields == 0 { d.yields = time_ms() } } else if p.at < 0 { d.yields = 0 }
+	return p
 }
 
-// The first of the waiting tasks that may start now; else notes why not, for the others and for
-// whoever asks.
-fn _choose(d Side, waiting []Task, alone map[str]bool, others []Entry) Choice {
-	s := d.s
-	no := Choice{at: -1, need: Lease{}}
-	free := s.memory()[1]
-	for k in 0..min(len(waiting), 12) {
-		t := waiting[k]
-		solo := alone[t.name] or false
-		// What was killed gets half of the machine, and nothing of this run beside it.
-		if solo && len(d.live) > 0 { return no }
-		need := need_of(t, d.past[t.name] or Past{})
-		if solo { need = Lease{task: t.name, mem: max(need.mem, budget(d.entry.total) / 2), load: max(need.load, processors() * 50)} }
-		why := refusal(d.entry, others, need, free, processors(), unix_time())
-		if why == "" { return Choice{at: k, need: need} }
-		if k == 0 {
-			d.entry.why = why
-			if len(d.live) == 0 { d.entry.why = "${why}; ${holders(others)}" }
-		}
-		if d.entry.since == 0 {
-			d.entry.since = unix_time()
-			d.entry.want = need
-		}
-		// A task that has waited long is not passed by smaller ones for ever.
-		if unix_time() - d.entry.since > PATIENCE { return no }
-	}
-	return no
+fn _need(d Side, t Task, solo bool) Lease {
+	need := need_of(t, d.past[t.name] or Past{})
+	// What was killed gets half of the machine.
+	if solo { return Lease{task: t.name, mem: max(need.mem, budget(d.entry.total) / 2), load: need.load} }
+	return need
 }
 
 // Starts what fits. `waiting` has the tasks in the order to start them. Many runners ask all the
@@ -61,9 +59,12 @@ fn _admit(d Side, waiting []Task, alone map[str]bool, number int) int {
 			if c.at < 0 { return }
 			t := waiting[c.at]
 			remove(waiting, c.at)
-			start_task(d, t, c.need, alone[t.name] or false, count[0])
+			start_task(d, t, _need(d, t, alone[t.name] or false), alone[t.name] or false, count[0])
 			count[0] += 1
 			count[1] = 1
+			d.yields = 0
+			d.started = time_ms()
+			if c.late { tell(d, Result{state: "note", note: "the queue let ${t.name} wait for ${waited(d.entry, unix_time())} s while the machine was idle: ${d.entry.why or "no reason"}"}) }
 			d.entry.since = 0
 			d.entry.want = none
 			d.entry.why = none

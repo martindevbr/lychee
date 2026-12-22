@@ -186,6 +186,14 @@ fn _written(path str) int {
 	return mem_get64(mem, at + 88) * 1000 + mem_get64(mem, at + 96) / 1000000
 }
 
+// The first line of /proc/stat: user, nice, system, idle, waiting for a disk, ...
+fn _ticks() []int {
+	f := filter(split(lines(_slurp("/proc/stat"))[0], " "), x => is_digits(x))
+	n := map(f[..min(len(f), 8)], x => parse_int(x) or 0)
+	all := sum(n)
+	return [all - n[3] - n[4], all]
+}
+
 fn linux() Sys {
 	return Sys{
 		name: "linux",
@@ -197,6 +205,7 @@ fn linux() Sys {
 		born: _born,
 		pid: () => _call(39, 0, 0, 0),
 		memory: _memory,
+		ticks: _ticks,
 		ooms: () => _field(_slurp("/proc/vmstat"), "\noom_kill "),
 		written: _written,
 	}

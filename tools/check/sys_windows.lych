@@ -19,6 +19,7 @@ extern "kernel32.dll" "OpenProcess" fn _open_process(access int, inherit int, pi
 extern "kernel32.dll" "GetProcessTimes" fn _times(h int, made ptr, ended ptr, kernel ptr, user ptr) i32
 extern "kernel32.dll" "GetCurrentProcessId" fn _own_pid() i32
 extern "kernel32.dll" "GlobalMemoryStatusEx" fn _memory_status(out ptr) i32
+extern "kernel32.dll" "GetSystemTimes" fn _system_times(idle ptr, kernel ptr, user ptr) i32
 extern "kernel32.dll" "GetFileAttributesExW" fn _attributes(name ptr, level int, out ptr) i32
 extern "kernel32.dll" "SetEnvironmentVariableW" fn _set_var(name ptr, value ptr) i32
 extern "kernel32.dll" "SetEnvironmentVariableW" fn _drop_var(name ptr, value int) i32
@@ -187,6 +188,15 @@ fn _written(path str) int {
 	return t / 10000 - 11644473600000
 }
 
+fn _ticks() []int {
+	idle := [0]
+	kernel := [0]
+	user := [0]
+	_system_times(idle, kernel, user)
+	// The time of the kernel has that of being idle in it.
+	return [kernel[0] + user[0] - idle[0], kernel[0] + user[0]]
+}
+
 fn windows() Sys {
 	return Sys{
 		name: "windows",
@@ -198,6 +208,7 @@ fn windows() Sys {
 		born: _born,
 		pid: () => _own_pid(),
 		memory: _memory,
+		ticks: _ticks,
 		ooms: () => 0,
 		written: _written,
 	}
