@@ -10,7 +10,7 @@ The three files must be identical. Run from anywhere after `cargo build --releas
                                                      Windows, for Linux inside WSL as well
     python tests/tools/bootstrap.py --suite          then run every test file with lyc2, and
                                                      check that it reports errors as lychee does
-    python tests/tools/bootstrap.py --time           then compare compile times with lychee
+    python tests/tools/bootstrap.py --time           then compare times and memory with lychee
     options: --no-wsl   leave Linux out on Windows
              --keep     leave the compilers in target/bootstrap
              --other PATH  start from this compiler instead of target/release/lychee, for example
@@ -139,24 +139,39 @@ def suite(s):
     check(same == len(programs), "%s: %d programs checked with the same output and exit code" % (s.target, same))
 
 
+def peak(p):
+    """The most memory a process that has ended held at once, in MB."""
+    if not WINDOWS:
+        return 0
+    import ctypes
+
+    counters = (ctypes.c_size_t * 9)()
+    ctypes.windll.kernel32.K32GetProcessMemoryInfo(ctypes.c_void_p(int(p._handle)), ctypes.byref(counters), ctypes.sizeof(counters))
+    # PROCESS_MEMORY_COUNTERS: two 32-bit numbers, then PeakWorkingSetSize.
+    return counters[1] / 1048576
+
+
 def times(s):
-    print("\ncompile time on %s, `build` as a whole, median (fastest) of 15 runs in ms:" % s.target)
-    for f in ["examples/hello.lych", "examples/app.lych", "compiler/tests.lych", SOURCE]:
-        cells = []
-        for name in ["lychee", "lyc2"]:
-            ts = []
-            for _ in range(15):
-                cmd = [LYCHEE] if name == "lychee" else [os.path.join(ROOT, s.path("lyc2"))]
+    print("\non %s, the whole run of the command in ms, median (fastest) of 15, and the most memory:" % s.target)
+    # The dirty bit of a disk cache or an antivirus scan falls on whoever is first: they take turns.
+    rows = [["version"]] + [["build", f, "-o", DIR + "/timed"] for f in ["examples/hello.lych", "examples/app.lych", SOURCE]] + [["check", SOURCE], ["test", "compiler/tests.lych"]]
+    compilers = {"lychee": LYCHEE, "lyc2": os.path.join(ROOT, s.path("lyc2"))}
+    for args in rows:
+        ts = {n: [] for n in compilers}
+        mem = {}
+        for _ in range(15):
+            for name, exe in compilers.items():
                 env = dict(os.environ, LYCHEE_EXE=os.path.join(ROOT, DIR, "timed"))
-                args = ["test", f] if f == "compiler/tests.lych" else ["build", f, "-o", "%s/timed" % DIR]
                 t = time.perf_counter()
-                r = subprocess.run(cmd + args, cwd=ROOT, capture_output=True, env=env)
-                ts.append((time.perf_counter() - t) * 1000)
-                if r.returncode != 0:
-                    check(False, "%s cannot build %s" % (name, f))
+                p = subprocess.Popen([exe] + args, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env)
+                p.communicate()
+                ts[name].append((time.perf_counter() - t) * 1000)
+                mem[name] = peak(p)
+                if p.returncode != 0:
+                    check(False, "%s cannot %s" % (name, " ".join(args)))
                     return
-            cells.append("%s %.0f (%.0f)" % (name, statistics.median(ts), min(ts)))
-        print("  %-28s %s" % (f, "   ".join(cells)))
+        print("  %-32s %s" % (" ".join(args[:2]), "   ".join("%s %5.1f (%5.1f) %4.0f MB" % (n, statistics.median(t), min(t), mem[n]) for n, t in ts.items())))
+    print("  size of the compiler             " + "   ".join("%s %.2f MB" % (n, os.path.getsize(p) / 1e6) for n, p in compilers.items()))
 
 
 def main():

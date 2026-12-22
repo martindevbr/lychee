@@ -331,14 +331,18 @@ So are the programs under `docs/problems`, `docs/tokens`, `docs/trials`, `site` 
 
 Lychee's clock counts whole milliseconds. The Lychee code keeps up because it looks names up once, walks each loop body once in the lowering where `src/lower.rs` walks it twice, clones no types, and allocates nothing for operands.
 
-Whole commands, `build` of one file from start to end, in ms (median and fastest of 15 runs; a test program for `tests.lych`):
+Whole commands from start to end on an idle machine (Windows, `bootstrap.py --time`): median of 15 runs in ms, fastest in brackets, and the most memory held at once:
 
-| | lychee | lyc |
-|---|---|---|
-| `examples/hello.lych` | 35 (31) | 46 (39) |
-| `examples/app.lych` | 185 (134) | 239 (172) |
-| `compiler/tests.lych` | 227 (123) | 235 (217) |
-| `compiler/lyc.lych` | 320 (303) | 338 (301) |
+| | lychee (Rust) | | lyc | |
+|---|---|---|---|---|
+| `version`, which is starting the process | 6.9 (6.3) | 4 MB | 5.1 (4.6) | 3 MB |
+| `build examples/hello.lych` | 15.6 (14.6) | 7 MB | 13.6 (13.2) | 7 MB |
+| `build examples/app.lych` | 80.8 (77.4) | 22 MB | 81.8 (78.9) | 23 MB |
+| `build compiler/lyc.lych`, 28,000 lines with the library | 385.6 (376.5) | 74 MB | 353.4 (343.6) | 86 MB |
+| `check compiler/lyc.lych` | 210.8 (207.3) | 52 MB | 159.3 (152.8) | 60 MB |
+| size of the compiler | 4.36 MB | | 2.55 MB | |
+
+As an everyday compiler `lyc` is as fast as the Rust build, a little faster where checking dominates, with a sixth more memory on the largest program. `run` and `test` take 50 ms and more on Windows in both, which is the system looking at the new executable.
 
 ## Measurements of the front end
 
