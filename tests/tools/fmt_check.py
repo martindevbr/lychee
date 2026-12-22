@@ -16,6 +16,7 @@ parse must be reported and left alone, byte for byte, and the formatter must not
 """
 import argparse
 import collections
+import concurrent.futures
 import os
 import random
 import re
@@ -25,6 +26,7 @@ import sys
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
+JOBS = min(4, os.cpu_count() or 1)
 WORK = os.path.join(ROOT, "target", "fmt")
 # The compiler carries the text of these files, so a new layout of theirs is another compiler.
 EMBEDDED = ("std/", "templates/", "tests/embed", "compiler/cover_report.lych")
@@ -135,10 +137,10 @@ def read(p):
 
 
 def hashes(tool, tree, files):
-    out = []
-    for k in range(0, len(files), 40):
-        out += run([tool, *files[k:k + 40]], tree)[0].splitlines()
-    return out
+    # Compiling takes nearly all the time. Small parts, since the compiler itself is one of the files.
+    parts = [files[k:k + 10] for k in range(0, len(files), 10)]
+    with concurrent.futures.ThreadPoolExecutor(JOBS) as pool:
+        return [l for out in pool.map(lambda p: run([tool, *p], tree)[0].splitlines(), parts) for l in out]
 
 
 def comments(data):

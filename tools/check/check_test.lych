@@ -1,0 +1,126 @@
+// Tests of the core: lychee test tools/check/check_test.lych
+
+import "std/fs"
+import "files.lych"
+import "queue.lych"
+import "plan.lych"
+import "report.lych"
+import "runner.lych"
+import "sys.lych"
+
+test "patterns" {
+	assert matches("*.lych", "a.lych") && !matches("*.lych", "a.lychee")
+	assert matches("suite:*", "suite:db") && !matches("suite:*", "interp:db")
+	assert matches("a*b*c", "a--b--c") && !matches("a*b*c", "a--c--b")
+	assert matches("*_tests*", "ir_tests.lych") && matches("x", "x") && !matches("x", "xy")
+	assert !matches("ab*ba", "aba")
+}
+
+test "what the command line names" {
+	assert chosen("suite:db_file", ["db"]) && chosen("suite:db", ["suite:*"]) && chosen("x", [])
+	assert !chosen("suite:json", ["db", "interp:*"])
+}
+
+test "paths" {
+	assert in_wsl("D:\\a\\b") == "/mnt/d/a/b" && in_wsl("/home/x") == "/home/x"
+	assert parent("a/b/c") == "a/b" && base("a/b/c.lych") == "c.lych"
+	assert last_dot("a.b.lych") == 3 && last_dot("a") == none
+	assert log_name("linux", "interp:a/b") == "logs/linux-interp.a.b.txt"
+}
+
+test "nothing outside a directory of runs is removed" {
+	d := "check-test-${random(1000000)}"
+	make_dirs("${d}/keep")
+	write_file("${d}/keep/x", "1")?
+	wipe("${d}/keep")
+	wipe("${d}/runs/../keep")
+	assert file_exists("${d}/keep/x")
+	make_dirs("${d}/runs/1/a/b")
+	write_file("${d}/runs/1/a/y", "1")?
+	wipe("${d}/runs/1")
+	assert !is_dir("${d}/runs/1") && is_dir("${d}/runs")
+	delete_file("${d}/keep/x")?
+	for x in ["keep", "runs", ""] { delete_dir("${d}/${x}")? }
+}
+
+fn entry(run str, system str, leases []Lease, want ?Lease, since int) Entry {
+	return Entry{run: run, system: system, total: 15000, leases: leases, want: want, since: since}
+}
+
+fn lease(mem int, cores int) Lease {
+	return Lease{task: "t", mem: mem, load: cores * 100, now: mem}
+}
+
+test "the budget" {
+	me := entry("1", "linux", [], none, 0)
+	small := lease(1000, 1)
+	assert refusal(me, [], small, 14000, 10, 100) == ""
+	// Two thirds of 15000 MB for one system.
+	other := entry("2", "linux", [lease(9500, 1)], none, 0)
+	assert refusal(me, [other], small, 14000, 10, 100) == "memory"
+	other.leases = [lease(8000, 1)]
+	assert refusal(me, [other], small, 14000, 10, 100) == ""
+	assert refusal(me, [other], small, 1500, 10, 100) == "memory in use by others"
+	// The rest of what was set aside is counted, although it is not used yet.
+	other.leases[0].now = 0
+	assert refusal(me, [other], small, 9000, 10, 100) == "memory in use by others"
+	other.leases = [lease(100, 10)]
+	assert refusal(me, [other], small, 14000, 10, 100) == "processors"
+	// The same on the other system: the processors are the same ones, the memory is another.
+	other = entry("2", "windows", [lease(9500, 1)], none, 0)
+	other.total = 32000
+	assert refusal(me, [other], small, 14000, 10, 100) == ""
+}
+
+test "a task larger than the budget runs when nothing else does" {
+	me := entry("1", "linux", [], none, 0)
+	assert refusal(me, [], lease(12000, 1), 14000, 10, 100) == ""
+	me.leases = [lease(10, 1)]
+	assert refusal(me, [], lease(12000, 1), 14000, 10, 100) == "memory"
+}
+
+test "runs take turns, and who waits long is not passed" {
+	me := entry("1", "linux", [lease(100, 1), lease(100, 1)], none, 0)
+	other := entry("2", "linux", [], lease(100, 1), 90)
+	assert refusal(me, [other], lease(100, 1), 14000, 10, 100) == "the turn of run 2"
+	me.leases = []
+	other.want = lease(9900, 1)
+	assert refusal(me, [other], lease(500, 1), 14000, 10, 95) == ""
+	assert refusal(me, [other], lease(500, 1), 14000, 10, 200) == "memory kept for run 2"
+}
+
+test "a run of a few tasks goes before one of many" {
+	long := entry("1", "linux", [lease(100, 1)], none, 0)
+	long.left = 900
+	short := entry("2", "linux", [], lease(100, 1), 90)
+	short.left = 20
+	assert refusal(long, [short], lease(100, 1), 14000, 10, 100) == "run 2 is short and goes first"
+	long.leases = []
+	long.since = 1
+	long.want = lease(9000, 1)
+	assert refusal(short, [long], lease(2000, 1), 14000, 10, 100) == ""
+}
+
+test "how a program ended" {
+	t := Task{name: "t", must: ["0 failed"], never: ["leaked"]}
+	assert verdict(t, [], 0, "3 passed, 0 failed", 0) == ""
+	assert verdict(t, [], 0, "", 0) == "the output lacks \"0 failed\""
+	assert verdict(t, [], 0, "0 failed, leaked 2", 0) == "the output has \"leaked\""
+	assert verdict(t, [], 1, "0 failed", 0) == "exit code 1"
+	for code in [-9, 137] { assert starts_with(verdict(t, [], code, "", 0), "killed: ") }
+	assert starts_with(verdict(t, [], 1, "", 1), "killed: ")
+	assert verdict(t, ["SIGKILL"], 1, "a child died with SIGKILL", 0) == "killed: SIGKILL"
+}
+
+test "what is not known counts as large" {
+	t := Task{name: "t"}
+	assert need_of(t, Past{}).mem == 2500
+	assert need_of(t, Past{mem: 100, ms: 5, load: 100}).mem == 175
+}
+
+test "the lines of a log that matter" {
+	log := "one\ntwo\n\nFAIL x: 1 is not 2\nafter\n"
+	assert excerpt(log, ["FAIL"]) == "    FAIL x: 1 is not 2\n    after"
+	assert excerpt("1\n2\n3\n4\n5\n6\n", ["FAIL"]) == "    2\n    3\n    4\n    5\n    6"
+	assert excerpt("", ["FAIL"]) == ""
+}

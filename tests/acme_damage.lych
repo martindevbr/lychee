@@ -1,0 +1,37 @@
+// http_tls_auto against an authority whose answers are damaged. ACME_CASES multiplies the cases.
+
+import "std/http"
+import "std/x509"
+import "std/fs"
+import "tools/acme_site.lych"
+
+// Answers with damage: an attempt may fail, and may not stop the program or keep what is wrong.
+fn damaged_answers(ca str, root X509Cert, dir str, files str, plain int) ! {
+	n := 30 * (parse_int(env("ACME_CASES") or "1") or 1)
+	if env("LYCHEE_INTERP") != none { n = n / 3 }
+	names := make([]str, 0)
+	for i in 0..n { append(names, "n${i}.test") }
+	for x in names { http_tls_auto(AutoTls{names: [x], ca: "${ca}/noise/dir", folder: dir, agree_terms: true})? }
+	http_to_https(plain)
+	spawn(serve_site, 0)
+	http_port()?
+	assert until(n * 60000, () => all(names, x => file_exists("${files}/${x}.pem") || file_exists("${files}/${x}.pem.wait")))
+	got := 0
+	for x in names {
+		if file_exists("${files}/${x}.pem") {
+			assert good("${files}/${x}.pem", x, root)
+			got += 1
+			continue
+		}
+		why := split(read_file("${files}/${x}.pem.wait")?, "\n")[3]
+		if contains(why, "trap") || contains(why, "fault") { println(x, why) }
+		assert !contains(why, "trap") && !contains(why, "fault")
+	}
+	assert got < n
+}
+
+test "damaged answers of an authority" {
+	a := authority()?
+	damaged_answers(a.ca, a.root, a.dir, a.files, a.proof)?
+	clear(a.dir)
+}

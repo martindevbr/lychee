@@ -1,5 +1,6 @@
 // Certificates that the server gets by itself (std/http_acme), from the authority of
-// tests/tools/acme_ca.lych, which runs in this program. Nothing here leaves this machine.
+// tests/tools/acme_ca.lych, which runs in this program. Nothing here leaves this machine. Damaged
+// answers and renewal take long and are tests of their own: acme_damage.lych, acme_renew.lych.
 
 import "std/http"
 import "std/x509"
@@ -7,6 +8,7 @@ import "std/crypto"
 import "std/encoding"
 import "std/fs"
 import "tools/acme_ca.lych" as acme
+import "tools/acme_site.lych"
 
 test "client process" {
 	a := args()
@@ -77,43 +79,6 @@ test "what http_tls_auto refuses" {
 
 // ---- the whole way ----
 
-struct Ports {
-	proof int
-	out chan int
-}
-
-fn serve_ca(p Ports) {
-	spawn(tell, p.out)
-	web_serve(0, acme.authority, acme.new_ca(p.proof)) catch e { println(e) }
-}
-
-fn tell(out chan int) {
-	send(out, http_port() or 0)
-}
-
-fn hello(req Request) !Response {
-	return Response{status: 200, body: "hello ${req.https}"}
-}
-
-fn serve_site(n int) {
-	http_serve(0, hello) catch e { println(e) }
-}
-
-fn ask(url str, host str) !Response {
-	h := make(map[str]str)
-	h["Host"] = host
-	return http_fetch("GET", url, h, "")
-}
-
-fn until(ms int, f fn() bool) bool {
-	t := time_ms()
-	while time_ms() - t < ms {
-		if f() { return true }
-		sleep(50)
-	}
-	return false
-}
-
 // The modes that must fail, and a part of what the server says about each.
 const FAILS = "limited|too many certificates already issued
 moved|the certificate authority answered 307
@@ -149,68 +114,17 @@ fn fails() [][]str {
 	return map(split(FAILS, "\n"), l => split(l, "|"))
 }
 
-fn asked(ca str, what str) int {
-	r := http_get("${ca}/seen?${what}") or Response{}
-	return parse_int(r.body) or 0
-}
-
-// A chain with its key, as the server keeps it.
-fn good(path str, name str, root X509Cert) bool {
-	text := read_file(path) catch e { return false }
-	ders := pem_certificates(text)
-	if len(ders) == 0 { return false }
-	leaf := x509_parse(ders[0]) catch e { return false }
-	k := pem_private_key(text) catch e { return false }
-	x509_verify([leaf], [root], name, unix_time()) catch e { return false }
-	return (ecdsa_public(k.curve, k.key) or []) == leaf.key
-}
-
-fn clear(dir str) {
-	for f in (list_dir(dir) or []) {
-		delete_file("${dir}/${f}") catch e { clear("${dir}/${f}") }
-	}
-	delete_dir(dir) catch e { }
-}
-
-// Answers with damage: an attempt may fail, and may not stop the program or keep what is wrong.
-fn damaged_answers(ca str, root X509Cert, dir str, files str, plain int) ! {
-	n := 30 * (parse_int(env("ACME_CASES") or "1") or 1)
-	if env("LYCHEE_INTERP") != none { n = n / 3 }
-	names := make([]str, 0)
-	for i in 0..n { append(names, "n${i}.test") }
-	for x in names { http_tls_auto(AutoTls{names: [x], ca: "${ca}/noise/dir", folder: dir, agree_terms: true})? }
-	http_to_https(plain)
-	spawn(serve_site, 0)
-	http_port()?
-	assert until(n * 60000, () => all(names, x => file_exists("${files}/${x}.pem") || file_exists("${files}/${x}.pem.wait")))
-	got := 0
-	for x in names {
-		if file_exists("${files}/${x}.pem") {
-			assert good("${files}/${x}.pem", x, root)
-			got += 1
-			continue
-		}
-		why := split(read_file("${files}/${x}.pem.wait")?, "\n")[3]
-		if contains(why, "trap") || contains(why, "fault") { println(x, why) }
-		assert !contains(why, "trap") && !contains(why, "fault")
-	}
-	assert got < n
-}
-
 test "certificates from an authority, good and bad" {
-	proof := 20000 + random(20000)
-	out := make(chan int)
-	spawn(serve_ca, Ports{proof: proof, out: out})
-	ca := "http://127.0.0.1:${recv(out)?}"
-	root := x509_parse(pem_certificates(http_get("${ca}/root.pem")?.body)[0])?
-	dir := "acme-test-${random(1000000000)}"
-	files := "${dir}/${replace(ca[7..], ":", "_")}"
+	a := authority()?
+	proof := a.proof
+	ca := a.ca
+	root := a.root
+	dir := a.dir
+	files := a.files
 	http_tls_auto(AutoTls{names: ["localhost", "WWW.site.test"], email: "me@site.test", ca: "${ca}/good/dir", folder: dir, agree_terms: true})?
 	http_tls_auto(AutoTls{names: ["old.test"], ca: "${ca}/oldnonce/dir", folder: dir, agree_terms: true})?
 	http_tls_auto(AutoTls{names: ["sneaky.test"], ca: "${ca}/sneaky/dir", folder: dir, agree_terms: true})?
 	for f in fails() { http_tls_auto(AutoTls{names: ["${f[0]}.test"], ca: "${ca}/${f[0]}/dir", folder: dir, agree_terms: true})? }
-	// The last in the row, since its time is short.
-	http_tls_auto(AutoTls{names: ["short.test"], ca: "${ca}/short/dir", folder: dir, agree_terms: true, retry: 1})?
 	// This one failed a moment ago, before a restart, and must wait.
 	write_file("${files}/again.test.pem.wait", "${unix_time() + 1000}\n3\nagain.test\nno luck\n")?
 	http_tls_auto(AutoTls{names: ["again.test"], ca: "${ca}/again/dir", folder: dir, agree_terms: true})?
@@ -249,23 +163,12 @@ test "certificates from an authority, good and bad" {
 		if f[0] == "limited" { assert left > 7000 && left <= 7200 } else { assert left > 200 && left <= 330 }
 	}
 	assert good("${files}/old.test.pem", "old.test", root)
-	assert until(60000, () => file_exists("${files}/short.test.pem"))
 	// Only certificates are kept of what the authority sends, and the key is ours.
 	assert good("${files}/sneaky.test.pem", "sneaky.test", root)
 	assert len(split(read_file("${files}/sneaky.test.pem")?, "PRIVATE KEY")) == 3
 	assert len(pem_certificates(read_file("${files}/sneaky.test.pem")?)) == 2
 	assert asked(ca, "again/dir") == 0 && asked(ca, "good/order") > 0
 
-	// A certificate of 12 seconds is renewed before its end, more than once, each with a new key.
-	keys := make([]str, 0)
-	t := time_ms()
-	while len(keys) < 3 && time_ms() - t < 400000 {
-		assert good("${files}/short.test.pem", "short.test", root)
-		k := split(read_file("${files}/short.test.pem")?, "-----END")[0]
-		if !contains(keys, k) { append(keys, k) }
-		sleep(100)
-	}
-	assert len(keys) == 3
 	for f in list_dir(files)? { assert !starts_with(f, ".new") }
 
 	// A new start with the same folder uses the certificate that is there, and asks for one only
@@ -288,6 +191,5 @@ test "certificates from an authority, good and bad" {
 		if l != "" && !any(expected, e => starts_with(l, e)) && !contains(l, "[31m") && !contains(l, "more.test") { println(l) }
 		assert l == "" || any(expected, e => starts_with(l, e)) || contains(l, "[31m") || contains(l, "more.test")
 	}
-	damaged_answers(ca, root, dir, files, proof + 2)?
 	clear(dir)
 }

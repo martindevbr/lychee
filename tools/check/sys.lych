@@ -1,0 +1,51 @@
+// What the tool needs from the system. Each main file (main_windows, main_linux) fills it in,
+// because an `extern` of a DLL cannot be in a program for Linux.
+
+// A program that was started: with what it starts it is one session (Linux) or job (Windows).
+struct Proc {
+	pid int
+	// Handles, on Windows.
+	process int
+	job int
+	// When it started, so that a process id that was given out again is not taken for it.
+	born int
+	// A variable ("NAME=value") that only this program and what it starts have: by it, on Linux,
+	// those are found that left the session.
+	mark str
+	// What the system says about it after its end, on Linux.
+	peak int
+	cpu int
+}
+
+// Memory in MB, processor time in milliseconds.
+struct Usage {
+	now int
+	peak int
+	cpu int
+}
+
+struct Sys {
+	name str
+	// Starts a command in a directory with variables ("NAME=value"), the first of which is its
+	// mark, both outputs in a file, and the most memory it may have, in MB: all its processes
+	// together on Windows, each of them on Linux, where the runner watches the sum.
+	spawn fn([]str, str, []str, str, int) !Proc
+	// Starts a command that outlives this program and has no window.
+	detach fn([]str) !
+	// The exit code once it has ended, minus the signal that ended it; -1000 before.
+	poll fn(Proc) int
+	usage fn([]Proc) []Usage
+	// Ends a program and everything it started, and nothing else.
+	stop fn(Proc)
+	// When the process with this id started, 0 when there is none.
+	born fn(int) int
+	pid fn() int
+	// Total and available memory of the system, in MB.
+	memory fn() []int
+	// How often the system ended a process for want of memory, since it started.
+	ooms fn() int
+	// When a file was written, in milliseconds since 1970, 0 when it is not there.
+	written fn(str) int
+}
+
+const RUNNING = -1000

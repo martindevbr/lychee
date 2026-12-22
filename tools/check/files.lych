@@ -1,0 +1,129 @@
+// Files and paths, and the lock that all runners of a machine share.
+
+import "std/fs"
+import "std/json"
+
+// Slashes only: every system takes them.
+fn slashes(path str) str {
+	return replace(path, "\\", "/")
+}
+
+fn parent(path str) str {
+	for k in 0..len(path) {
+		if path[len(path) - 1 - k] == '/' { return path[..len(path) - 1 - k] }
+	}
+	return "."
+}
+
+fn base(path str) str {
+	return split(path, "/")[len(split(path, "/")) - 1]
+}
+
+// Makes a directory and those above it.
+fn make_dirs(path str) {
+	if path == "" || is_dir(path) { return }
+	make_dirs(parent(path))
+	make_dir(path) catch e { }
+}
+
+// Removes a file or a directory with all in it. Only what is inside a directory of runs: a
+// wrong path must not cost anybody a file.
+fn wipe(path str) {
+	if find(path, "/runs/") < 0 || find(path, "..") >= 0 { return }
+	if is_dir(path) {
+		for n in (list_dir(path) or []) { wipe("${path}/${n}") }
+		delete_dir(path) catch e { }
+		return
+	}
+	delete_file(path) catch e {
+		chmod(path, 420) catch e2 { }
+		delete_file(path) catch e2 { }
+	}
+}
+
+// A path of Windows as Linux in WSL sees it.
+fn in_wsl(path str) str {
+	p := slashes(path)
+	if len(p) > 1 && p[1] == ':' { return "/mnt/${lower(p[..1])}${p[2..]}" }
+	return p
+}
+
+// A file that another program may be writing at this moment: a few tries until it is whole.
+fn read_json[T](path str, none_yet T) T {
+	for k in 0..6 {
+		if !file_exists(path) { return none_yet }
+		v := json_decode[T](read_file(path) or "") catch e {
+			sleep(15)
+			continue
+		}
+		return v
+	}
+	return none_yet
+}
+
+// Whether `text` is what `pattern` says, where each * stands for any characters.
+fn matches(pattern str, text str) bool {
+	parts := split(pattern, "*")
+	if len(parts) == 1 { return pattern == text }
+	if !starts_with(text, parts[0]) { return false }
+	at := len(parts[0])
+	for k in 1..len(parts) - 1 {
+		i := find_from(text, parts[k], at)
+		if i < 0 { return false }
+		at = i + len(parts[k])
+	}
+	last := parts[len(parts) - 1]
+	return len(text) - at >= len(last) && ends_with(text, last)
+}
+
+// The files of a directory tree that a pattern names; a * in it stands for part of one name.
+fn glob(root str, pattern str) []str {
+	found := [""]
+	for part in split(pattern, "/") {
+		next := make([]str, 0)
+		for d in found {
+			if find(part, "*") < 0 {
+				p := d + part
+				if is_dir("${root}/${p}") || file_exists("${root}/${p}") { append(next, p) }
+				continue
+			}
+			for n in (list_dir("${root}/${d}") or []) {
+				if matches(part, n) { append(next, d + n) }
+			}
+		}
+		found = map(next, p => p + "/")
+	}
+	return map(found, p => p[..len(p) - 1])
+}
+
+// ---- the lock ----
+//
+// Making a directory either works or fails, also between Windows and WSL, where the locks of
+// one system are unknown to the other. It is held for a few milliseconds. When whoever holds it
+// dies, the directory stays: after ten seconds without a change of its number it is taken away.
+// Should two take it away at the same moment, both admit a task: the budget is exceeded once,
+// and nothing is damaged, since each runner writes only its own file.
+
+fn with_lock(home str, work fn()) bool {
+	path := "${home}/queue/lock"
+	seen := ""
+	since := time_ms()
+	while true {
+		if error_of(make_dir(path)) == none { break }
+		held := read_file("${home}/queue/turn") or ""
+		if held != seen {
+			seen = held
+			since = time_ms()
+		}
+		if time_ms() - since > 10000 {
+			delete_dir(path) catch e { }
+			since = time_ms()
+			continue
+		}
+		sleep(3 + random(12))
+	}
+	write_file("${home}/queue/turn", "${time_ms()} ${random(1000000000)}") catch e { }
+	work()
+	delete_dir(path) catch e { }
+	return true
+}
