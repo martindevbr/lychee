@@ -30,7 +30,7 @@ from wasm import LYCHEE, ROOT, lyc
 LIMIT = 10 ** 10
 
 ENV = {**wasm.ENV, "LYCHEE_RAM": str(64 << 20), "LYCHEE_STACK": str(1 << 20), "LYCHEE_SIM": os.environ.get("LYCHEE_SIM") or str(LIMIT)}
-SKIP = wasm.SKIP | {"db", "library", "password", "x509"}
+SKIP = wasm.SKIP | {"db", "library"}
 # Thousands of millions of instructions, for floats in software: only when named.
 SLOW = {"linalg", "solve"}
 
@@ -143,6 +143,8 @@ def bench():
 
 # Errors for --plant: what, the file, the text and what takes its place.
 PLANTS = [
+    ("short texts are stored as words that start anywhere", "std/os_chip_text.lych", "\t__move(d, s, n)\n", "\tif n > 0 { __st(d, __tail(s, n)) }\n"),
+    ("texts get blocks with the headers of a computer", "std/os_chip_text.lych", "fn __chip_text(", "fn __chip_text_("),
     ("the carry of a sum is taken from the wrong operand", "compiler/rv_arith.lych", "rs_op(s, RV_SLTU, r.lo, bl)) }", "rs_op(s, RV_SLTU, al, bl)) }"),
     ("the borrow of a difference is lost", "compiler/rv_arith.lych", "borrow := rs_op(s, RV_SLTU, al, bl)", "borrow := 0"),
     ("numbers up to 2^33 are compared by their lower half", "compiler/rv_arith.lych", "x.hi <= 4294967295 && y.hi <= 4294967295", "x.hi <= 8589934591 && y.hi <= 8589934591"),
@@ -177,7 +179,7 @@ def main():
     if a.plant is not None:
         # A program that never ends stops here.
         os.environ["LYCHEE_SIM"] = ENV["LYCHEE_SIM"] = str(4 * 10 ** 9)
-        quick = [f for f in suites() if os.path.basename(f) not in ("json.lych", "regex.lych")]
+        quick = [f for f in suites() if os.path.basename(f) not in ("json.lych", "regex.lych", "password.lych", "x509.lych")]
         wasm.plant(a.cases, a.plant, PLANTS, "--chip", lambda: tests_fail() or check_all(programs()[:2] + quick, quiet=True), ENV)
     bad = check_all([os.path.abspath(f) for f in a.files] or suites() + programs())
     print(f"{bad} different" if bad else "all the same")
