@@ -742,7 +742,11 @@ def main():
                 if a.only and a.only != name:
                     continue
                 t = time.time()
-                part()
+                try:
+                    part()
+                except (OSError, ssl.SSLError) as e:
+                    check("%s went to its end" % name, False, repr(e))
+                    until(lambda: p.poll() is not None, 2)
                 if a.times:
                     print("%s: %.1f s" % (name, time.time() - t), flush=True)
                 if p.poll() is not None:

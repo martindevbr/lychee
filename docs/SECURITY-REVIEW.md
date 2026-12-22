@@ -10,15 +10,17 @@ Every check below is a program in this repository that anyone can run again. The
 | The checking mode itself | `tests/tools/memory_check.py` | 19 planted bugs, all caught |
 | Machine code routines | `tests/tools/stub_bounds.py` | 14 routines, each buffer against a closed page |
 | Parsers | `tests/tools/fuzz_parsers.py`, `tests/tools/fuzz_tls.py` | 18 parsers, 300 to 32,000 damaged inputs each, and 400 damaged handshakes |
+| TLS 1.3 server | `tests/tls_server.lych`, `tests/tools/tls_check.py --check` | 6,000 damaged hellos, 3,000 streams of random records, 400 damaged handshakes of OpenSSL; much longer runs by hand (below) |
 | Certificates and TLS 1.3 client | `tests/tools/tls_rules.py` | 164 cases, one rule each |
-| Constant time | `tests/tools/constant_time.py` | 12 uses of secrets, 7 planted leaks |
+| Constant time | `tests/tools/constant_time.py` | 14 uses of secrets, 7 planted leaks |
+| Constant time of the machine code | `tests/tools/ct_trace.py`, once a week | every instruction and address of 7 operations, for 2 to 5 keys each |
 | Arithmetic of the cryptography | `tests/tools/diff_crypto.py`, `diff_stubs.py` | against Python and the `cryptography` package |
 
 ## Raw memory
 
 User code has no pointers and every index is checked. The standard library reaches memory through intrinsics (`__ld`, `__st`, `__copy` and others) that nothing checks in a native program, so a mistake there breaks the promise for everybody.
 
-- **Where it is.** Thirteen files of `std/` use raw memory or `extern`: crypto, db, fs, hash, http, http_client, linalg, os_linux, os_windows, prelude, tls_linux, tls_windows and ws. A unit test (`raw_memory_stays_in_known_files` in `src/main.rs`) fails when another file starts to.
+- **Where it is.** These files of `std/` use raw memory or `extern`: crypto, db, fs, hash, http, http_client, js, linalg, the system layers os_linux, os_windows, os_wasm and os_wasm_files, prelude, tls13, tls_linux, tls_windows and ws. A unit test (`raw_memory_stays_in_known_files` in `src/main.rs`) fails when another file starts to.
 - **The checking mode.** The interpreter with `LYCHEE_INTERP=check` looks up every load, store, copy, fill, reference count and system call buffer in a map of what may be touched, byte by byte. Blocks have exactly the size asked for, are surrounded by unusable bytes, and stay unusable after they are freed. List literals keep the rounded size that the compiler gives them. It runs the optimized form of the program, so an index check removed by mistake would show too. [PLAYGROUND.md](PLAYGROUND.md#checking-memory) describes it.
 - **Found by the suites:** nothing in version 0.12. After the header of a block became one word, two places that still read the old size: the list of started threads could be written past its end. **Found by fuzzing under it, and by reading:** a damaged database file could make lookups read past a page, and ciphers read past a key or a nonce that was too short. Both are fixed: every slot, cell, key and value of a page is checked before use, and a wrong length stops the program with a message.
 - **Machine code.** The routines for AES, GHASH, SHA-2, ChaCha20, Poly1305, X25519, modular arithmetic and matrices do not run in the interpreter. They were run with every buffer placed right before and right after a page that cannot be touched, for 39 lengths. Nothing was found.
@@ -37,6 +39,7 @@ Each case takes a valid input and changes one to eight places: bytes, bits, piec
 | WebSocket frames | std/ws | nothing |
 | Database file and its log | std/db | reads past a page, trees and chains that go in circles, lengths that ask for all the memory |
 | PEM, certificates, signatures, stored password hashes | std/x509, std/crypto | two PEM marks that share their dashes ended the program; for certificates see the rules below |
+| TLS records, the ClientHello, Finished, KeyUpdate and tickets that a client sends | std/tls13, the https server | nothing |
 | TLS records, the ServerHello, encrypted messages | std/tls on Linux | messages cut short ended in a runtime error instead of a failed connection |
 
 A damaged database is a runtime error that names the file and closes the database. Under `http_serve` that ends one request and not the program.
@@ -99,14 +102,45 @@ All 148 roots of a current Linux distribution are read and accepted, and two rea
 | An end without `close_notify` is an error (6.1) | done, new, on Windows too |
 | 0-RTT, resumption, client certificates, P-256 key exchange | not offered |
 
+## TLS 1.3 server: RFC 8446
+
+`std/tls13.lych`, behind `http_tls`, on both systems. Each line has cases in `tests/tls_server.lych`, whose client is written there and checks what the server sends, with the alert of each refusal.
+
+| Rule | State |
+|---|---|
+| Record sizes, types and versions; no empty handshake records; padding (5.1, 5.2, 5.4) | checked |
+| `change_cipher_spec`: one byte 1, only between the ClientHello and Finished (5) | checked |
+| No message across a change of keys, nothing between the pieces of a message (5.1) | checked |
+| ClientHello: every length, no extension twice, compression, the pre-shared key last (4.1.2, 4.2) | checked |
+| Only TLS 1.3 (4.2.1) | others get `protocol_version`; there is no older version to be talked down to |
+| Missing `supported_groups`, `key_share`, `signature_algorithms` or `psk_key_exchange_modes` (9.2) | refused |
+| Key share: length, one per group, no result of zeros (4.2.8, 7.4.2) | checked |
+| HelloRetryRequest, once, with the hash of the first hello in the transcript (4.1.4, 4.4.1) | done; the second hello must have the key and the same cipher, and other differences from the first are not looked for |
+| ALPN without `http/1.1` (RFC 7301) | refused |
+| Client's Finished, compared in constant time (4.4.4) | checked |
+| Early data (4.2.10) | never accepted; at most 64 KB of it are dropped |
+| Resumption: only with a new key exchange, tickets sealed with a key of this process, 12 hours at most, for the same site; the binder in constant time (4.2.11, 4.6.1) | done. A ticket can be used more than once, which only links the connections, since there is no early data |
+| KeyUpdate in both directions, whole and alone in its record (4.6.3) | done |
+| New keys before the limit of AES-GCM (5.5) | after 2^23 records |
+| Records without data | 32 in a row end the connection |
+| `close_notify` in both directions (6.1) | sent; a client that ends without it is treated as one that ended |
+| Certificate and key: that they belong together, key usage, dates | checked when they are loaded; an expired one gives a warning |
+| Time for a handshake | 30 seconds, whether the client is silent or sends a byte now and then |
+
+- **Raw memory.** The suite ran whole under the checking mode, 300 damaged hellos and 150 streams in CI and @@INMEM@@ by hand. `tls_check.py --check` puts a server in that mode behind real sockets, where OpenSSL's handshakes and requests arrive cut, changed, repeated and out of order: @@SOCK@@. Nothing was found. A reading past the end of a record, planted by hand, stopped both.
+- **An error in the code of a handshake** ends that connection with `internal_error` and a line in the log, not the server. None was seen.
+- **Against other clients:** OpenSSL, SChannel through curl, Python's ssl and Lychee's own.
+- **Not done:** tests with tlsfuzzer or BoringSSL's runner, attacks on the timing of a whole handshake over a network, and an outside review.
+
 ## Constant time
 
 Under the checking mode a program can mark bytes as secret. The interpreter follows everything computed from them, through registers and memory, and stops the program when a secret decides a branch, an address, the length of a copy, or the operands of a division.
 
-- **Clean:** SHA-256, SHA-384, SHA-512, HMAC, HKDF, PBKDF2, ChaCha20, Poly1305, both AEAD ciphers, X25519, the comparisons `same_bytes` and `same_text`, and the key schedule and records of TLS.
+- **Clean:** SHA-256, SHA-384, SHA-512, HMAC, HKDF, PBKDF2, ChaCha20, Poly1305, both AEAD ciphers, X25519, the steps of ECDSA signatures that see the key or the nonce, the comparisons `same_bytes` and `same_text`, and the key schedule and records of TLS on both sides.
 - **Changed to get there:** AES without the AES instructions, and its key schedule always, read tables at addresses that depend on the key. AES now runs on bits and GHASH on multiplications. On processors without the AES instructions that takes AES-128-GCM from about 64 to 38 MB/s; with them nothing changes. The last step of Poly1305 had a branch.
-- **Not for secrets:** the arithmetic modulo a number (`__mont_mul` and what is built on it) in the form that the interpreter runs, and the checks of RSA and ECDSA signatures, which handle public numbers only. scrypt reads memory by the password, by design (RFC 7914).
-- **Machine code:** the routines were read. Their branches are loops over public lengths, and the one over the bits of X25519 has a fixed count. No tool followed secrets through them.
+- **ECDSA signatures** take their nonce from the key and the message (RFC 6979), so a weak random generator cannot give the key away. The arithmetic modulo a number had branches in the form that the interpreter runs; it has none now.
+- **Not for secrets:** the checks of RSA and ECDSA signatures, which handle public numbers only. scrypt reads memory by the password, by design (RFC 7914).
+- **Machine code:** the routines were read. Their branches are loops over public lengths, and the one over the bits of X25519 has a fixed count. `ct_trace.py` runs the finished program one instruction at a time and compares the addresses of all instructions and of all memory for different keys: a P-256 signature (about 770,000 addresses), a P-384 signature (2,290,000), a public key, X25519, HMAC, AES-GCM and ChaCha20-Poly1305 are the same for every key, the smallest and the largest included.
 - What a processor does below the level of instructions (speculation, power, frequency) was not looked at.
 
 ## Web applications
@@ -122,6 +156,6 @@ Under the checking mode a program can mark bytes as secret. The interpreter foll
 - The compiler: that the machine code it writes does what the interpreter did ([TODO](../TODO.md) 19.10). The differential tests of the optimizer cover part of it.
 - Certificate revocation and the other lines marked "not" above.
 - The answers of name servers: they are read without memory errors, but an attacker on the way can forge them, as with any DNS without DNSSEC; https does not rely on them.
-- Secrets left in freed memory. Keys are not wiped when a connection ends.
+- Secrets left in freed memory. The keys of a connection of the https server are wiped when it ends, and the numbers of a signature after it; copies in lists of the key schedule, and the keys of the client, are not.
 - Known attacks as packaged by others (tlsfuzzer, Wycheproof, x509-limbo): the tests here are the project's own.
 - Resource limits of the client: an answer without an end is read until the memory is full.
