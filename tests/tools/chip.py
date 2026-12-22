@@ -1,0 +1,190 @@
+"""Programs for the ESP32-C3, run in the simulator of lyc, against native ones.
+
+    python tests/tools/chip.py                    the test suites that need no threads, files or
+                                                  network, the examples of the site, the integer
+                                                  edges and hello: the same output and exit code
+    python tests/tools/chip.py tests/core.lych    these files only
+    python tests/tools/chip.py --plant [TEXT]     breaks the generator and the system layer in
+                                                  several ways, one at a time, and checks that
+                                                  the tests notice
+    python tests/tools/chip.py --bench            flash, RAM and instructions of small programs
+
+The random programs of the other tools run against it with --chip: fuzz_loops.py, fuzz_floats.py
+and fuzz_refs.py. A chip has one serial port, so standard output and errors are compared as one
+text. The memory is larger than that of the chip here (LYCHEE_RAM, LYCHEE_STACK): suites hold
+more than a firmware does. As in wasm.py, test blocks that need what the chip lacks are left
+out on both sides.
+"""
+import argparse
+import os
+import re
+import subprocess
+import sys
+import tempfile
+
+import wasm
+from wasm import LYCHEE, ROOT, lyc
+
+# The most instructions a program may run, about two minutes: what goes on longer has no end.
+# The slow suites below need up to 100 times 10 ** 9.
+LIMIT = 10 ** 10
+
+ENV = {**wasm.ENV, "LYCHEE_RAM": str(64 << 20), "LYCHEE_STACK": str(1 << 20), "LYCHEE_SIM": os.environ.get("LYCHEE_SIM") or str(LIMIT)}
+SKIP = wasm.SKIP | {"db", "library"}
+# Thousands of millions of instructions, for floats in software: only when named.
+SLOW = {"linalg", "solve"}
+
+EDGES = os.path.join(ROOT, "tests", "tools", "chip_edges.lych")
+
+
+def text(data):
+    return data.decode("utf-8", "replace").replace("\r\n", "\n")
+
+
+def result(path, test=False, args=(), stdin=b"", timeout=3600, opt=""):
+    """Compiles path and runs it in the simulator: exit code and output, as CompletedProcess."""
+    r = subprocess.run([lyc(), "test" if test else "run", "--target", "esp32c3", path, *args], cwd=ROOT, capture_output=True, input=stdin, timeout=timeout, env={**ENV, "LYCHEE_OPT": opt})
+    return subprocess.CompletedProcess([], r.returncode, text(r.stdout), text(r.stderr))
+
+
+def native(path, d, test=False, args=(), stdin=b""):
+    exe = os.path.join(d, "n.exe")
+    r = subprocess.run([LYCHEE, "test" if test else "build", path] + ([] if test else ["-o", exe]), cwd=ROOT, capture_output=True, env={**wasm.ENV, "LYCHEE_EXE": exe})
+    if r.returncode:
+        sys.exit(text(r.stderr)[:2000])
+    os.chmod(exe, 0o755)
+    r = subprocess.run([exe, *args], cwd=ROOT, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, input=stdin, timeout=300, env=wasm.ENV)
+    return subprocess.CompletedProcess([], r.returncode, text(r.stdout), "")
+
+
+def compare(path, d):
+    path = os.path.relpath(path, ROOT).replace("\\", "/")
+    with open(os.path.join(ROOT, path), encoding="utf-8", newline="") as f:
+        src = f.read().replace("\r\n", "\n")
+    test = re.search(r"^fn main\(", src, re.M) is None
+    use, note = path, ""
+    if os.path.basename(path)[:-5] in SLOW:
+        ENV["LYCHEE_SIM"] = str(20 * LIMIT)
+    b = result(path, test)
+    if " E051 " in b.stderr and test:
+        lines = [int(m) for m in re.findall(re.escape(path) + r":(\d+):\d+ E051", b.stderr)]
+        src, n = wasm.without(src, lines)
+        use = os.path.join(os.path.dirname(path), "chip_part_" + os.path.basename(path)).replace("\\", "/")
+        with open(os.path.join(ROOT, use), "w", encoding="utf-8", newline="\n") as f:
+            f.write(src)
+        note = f" ({n} tests need what the chip lacks)"
+    try:
+        if note:
+            b = result(use, test)
+        if b.stderr:
+            return b.stderr[:1500], note
+        a = native(use, d, test)
+    except subprocess.TimeoutExpired:
+        return "it does not end", note
+    finally:
+        if note:
+            os.remove(os.path.join(ROOT, use))
+    if test:
+        note = " " + a.stdout.strip().split("\n")[-1] + note
+    if (a.returncode, a.stdout) != (b.returncode, b.stdout):
+        x, y = a.stdout.split("\n"), b.stdout.split("\n")
+        k = next((k for k, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
+        return f"exit codes {a.returncode} and {b.returncode}, line {k + 1}\n  native: {' | '.join(x[k:k + 3])[:500]}\n  chip:   {' | '.join(y[k:k + 3])[:500]}", note
+    return "", note
+
+
+def suites():
+    return [f for f in wasm.suites() if os.path.basename(f)[:-5] not in SKIP | SLOW]
+
+
+def programs():
+    return [EDGES] + [f for f in wasm.programs() if not re.search(r"files|input|bench.(numbers|trees|words|pipeline)", f)]
+
+
+def check_all(files, quiet=False):
+    bad = 0
+    with tempfile.TemporaryDirectory() as d:
+        for f in files:
+            err, note = compare(f, d)
+            if err and quiet:
+                return err
+            bad += bool(err)
+            if not quiet:
+                name = os.path.relpath(f, ROOT).replace("\\", "/")
+                print(f"{'DIFFERENT' if err else 'same'}  {name}{note}{chr(10) + err if err else ''}", flush=True)
+    return "" if quiet else bad
+
+
+def tests_fail():
+    """rv_tests.lych of the broken copy."""
+    env = {k: v for k, v in ENV.items() if k not in ("LYCHEE_RAM", "LYCHEE_STACK")}
+    return subprocess.run([LYCHEE, "test", "target/plant/compiler/rv_tests.lych"], cwd=ROOT, capture_output=True, env=env).returncode
+
+
+def bench():
+    """Instructions and sizes of small programs; the native ones only as a check of the results."""
+    src = "tests/tools/chip_bench.lych"
+    env = {k: v for k, v in ENV.items() if k not in ("LYCHEE_RAM", "LYCHEE_STACK", "LYCHEE_SIM")}
+    print("| Program | Flash | RAM, globals and heap | Stack | Instructions |\n|---|---|---|---|---|")
+    with tempfile.TemporaryDirectory() as d:
+        rows = [("examples/hello.lych", []), ("examples/chip/blink.lych", [])] + [(src, [n]) for n in "none fib sieve crc sort words texts trees floats".split()]
+        for path, args in rows:
+            r = subprocess.run([lyc(), "build", "--target", "esp32c3", path, "-o", os.path.join(d, "a.bin")], cwd=ROOT, capture_output=True, text=True, env=env)
+            flash = int(re.search(r"\((\d+) bytes", r.stdout).group(1))
+            # blink never ends: its limit.
+            mode = "5000000 report" if "blink" in path else "report"
+            r = subprocess.run([lyc(), "run", "--target", "esp32c3", path, *args], cwd=ROOT, capture_output=True, text=True, env={**env, "LYCHEE_SIM": mode})
+            m = re.search(r"(\d+) instructions; RAM used: stack (\d+), globals and heap (\d+)", r.stderr)
+            if args and r.stdout != native(src, d, args=args).stdout:
+                sys.exit(f"{args[0]}: another result than native")
+            n, stack, heap = m.groups()
+            print(f"| {' '.join([os.path.basename(path)[:-5], *args])} | {flash:,} | {int(heap):,} | {stack} | {int(n):,}{'' if mode == 'report' else ', stopped'} |")
+
+
+# Errors for --plant: what, the file, the text and what takes its place.
+PLANTS = [
+    ("short texts are stored as words that start anywhere", "std/os_chip_text.lych", "\t__move(d, s, n)\n", "\tif n > 0 { __st(d, __tail(s, n)) }\n"),
+    ("texts get blocks with the headers of a computer", "std/os_chip_text.lych", "fn __chip_text(", "fn __chip_text_("),
+    ("the carry of a sum is taken from the wrong operand", "compiler/rv_arith.lych", "rs_op(s, RV_SLTU, r.lo, bl)) }", "rs_op(s, RV_SLTU, al, bl)) }"),
+    ("the borrow of a difference is lost", "compiler/rv_arith.lych", "borrow := rs_op(s, RV_SLTU, al, bl)", "borrow := 0"),
+    ("numbers up to 2^33 are compared by their lower half", "compiler/rv_arith.lych", "x.hi <= 4294967295 && y.hi <= 4294967295", "x.hi <= 8589934591 && y.hi <= 8589934591"),
+    ("a range that grows downwards is not widened there", "compiler/rv_range.lych", "if lo >= r.lo && hi <= r.hi { return r }", "if hi <= r.hi { return r }"),
+    ("the parameters of functions that are values count as known", "compiler/rv_range.lych", "g.open = true", "g.open = false"),
+    ("a checked sum that can only fall is not checked", "compiler/rv_arith.lych", "rs_op(s, RV_AND, rs_imm(s, RV_XORI, r.hi, -1), ah), 0, stop)", "0, 0, stop)"),
+    ("a shift to the left by 32 or more keeps the lower half", "compiler/rv_arith.lych", "rs_emit(s, RvInst{op: RV_MV, d: lo, a: 0})", "rs_emit(s, RvInst{op: RV_MV, d: lo, a: x.lo})"),
+    ("a value that lives across a call gets a register that calls change", "compiler/rv_alloc.lych", "permitted = callee_mask", "permitted = all"),
+    ("a value read in a loop is not kept until its end", "compiler/rv_alloc.lych", "rv_touch(s, v, 2 * r.to - 1)", "rv_touch(s, v, 2 * r.from)"),
+    ("moves in a circle lose a value", "compiler/rv_emit.lych", "rv_op(e, RV_MV, RV_T6, src[0], 0, 0)", ""),
+    ("long branches are taken as short", "compiler/rv_enc.lych", "if off >= -4096 && off <= 4094 { return 4 }", "if off >= -8192 && off <= 8190 { return 4 }"),
+    ("copies are followed after the original changed", "compiler/rv_flow.lych", "if from[m] == x { from[m] = -1 }", ""),
+    ("release forgets a register", "compiler/rv_stubs.lych", "regs := [1, 10, 11, 12, 13, 14, 15,", "regs := [1, 10, 11, 12, 13, 14, 14,"),
+    ("what is left of a divided block is lost", "std/os_chip_heap.lych", "__heap_give(b + size, have - size)", ""),
+    ("a block that was taken stays in the list", "std/os_chip_heap.lych", "__st(prev, next)", ""),
+    ("a half of rounding goes up instead of to even", "std/os_chip_float.lych", "if low == 0x200 { sig = sig & -2 }", ""),
+    ("the lost bits of a shifted float are dropped", "std/os_chip_float.lych", "if r << n != a { r = r | 1 }", ""),
+    ("the estimate of a long division is not corrected", "std/os_chip_math.lych", "if (n - q * d) ^ low >= d ^ low { q += 1 }", ""),
+    ("a product of two halves loses its carry", "std/os_chip_math.lych", "u := al * bh + (t & 0xFFFFFFFF)", "u := al * bh"),
+]
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("files", nargs="*")
+    ap.add_argument("--bench", action="store_true", help="flash, RAM and instructions of small programs")
+    ap.add_argument("--plant", nargs="?", const="", metavar="TEXT", help="all the errors, or those with TEXT in their name")
+    ap.add_argument("--cases", type=int, default=40, help="functions of fuzz_loops for each error of --plant")
+    a = ap.parse_args()
+    if a.bench:
+        return bench()
+    if a.plant is not None:
+        # A program that never ends stops here.
+        os.environ["LYCHEE_SIM"] = ENV["LYCHEE_SIM"] = str(4 * 10 ** 9)
+        quick = [f for f in suites() if os.path.basename(f) not in ("json.lych", "regex.lych", "password.lych", "x509.lych")]
+        wasm.plant(a.cases, a.plant, PLANTS, "--chip", lambda: tests_fail() or check_all(programs()[:2] + quick, quiet=True), ENV)
+    bad = check_all([os.path.abspath(f) for f in a.files] or suites() + programs())
+    print(f"{bad} different" if bad else "all the same")
+    sys.exit(1 if bad else 0)
+
+
+if __name__ == "__main__":
+    main()

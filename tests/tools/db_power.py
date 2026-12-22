@@ -13,6 +13,7 @@ committed, and the one under way whole or not at all. Run from the repository ro
 Needs target/release/lychee. Exit status 1 when a state is wrong.
 """
 import argparse
+import glob
 import os
 import random
 import re
@@ -144,13 +145,18 @@ def build(tmp):
     subprocess.run([LYCHEE, "build", "compiler/lyc.lych", "-o", lyc], cwd=ROOT, check=True, stdout=subprocess.DEVNULL)
     shutil.copytree(os.path.join(ROOT, "std"), os.path.join(tmp, "std"))
     for osname in ("os_windows", "os_linux"):
-        p = os.path.join(tmp, "std", osname + ".lych")
-        s = open(p, encoding="utf-8").read()
-        for f in ("pwrite", "sync", "truncate", "open_excl", "delete", "sync_dir"):
-            s, k = re.subn(r"^fn __os_%s\(" % f, "fn __os_%s0(" % f, s, flags=re.M)
-            assert k == 1, f
-        s = s.replace("	__os_sync(fd)\n", "	__os_sync0(fd)\n")
-        open(p, "w", encoding="utf-8", newline="\n").write(s + TRACE)
+        # The system layer is one file or several.
+        found = []
+        for p in sorted(glob.glob(os.path.join(tmp, "std", osname + "*.lych"))):
+            s = open(p, encoding="utf-8").read()
+            for f in ("pwrite", "sync", "truncate", "open_excl", "delete", "sync_dir"):
+                s, k = re.subn(r"^fn __os_%s\(" % f, "fn __os_%s0(" % f, s, flags=re.M)
+                found += [f] * k
+            s = s.replace("	__os_sync(fd)\n", "	__os_sync0(fd)\n")
+            if os.path.basename(p) == osname + ".lych":
+                s += TRACE
+            open(p, "w", encoding="utf-8", newline="\n").write(s)
+        assert sorted(found) == ["delete", "open_excl", "pwrite", "sync", "sync_dir", "truncate"], found
     p = os.path.join(tmp, "std", "db.lych")
     s = open(p, encoding="utf-8").read()
     s, k = re.subn(r"const __DB_LOG_LIMIT = \d+", "const __DB_LOG_LIMIT = 90000", s)

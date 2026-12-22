@@ -1,0 +1,171 @@
+// Instructions of RISC-V (RV32IM) before registers are chosen: a flat list per function, on values of 32 bits.
+//
+// A register of the program (ir.lych) has 64 bits and becomes two here. Numbers below 32 are
+// machine registers; x0 is always 0 and stands for every half that is known to be 0.
+
+// Instructions with two registers: d = a op b.
+const RV_ADD = 0
+const RV_SUB = 1
+const RV_SLL = 2
+const RV_SLT = 3
+const RV_SLTU = 4
+const RV_XOR = 5
+const RV_SRL = 6
+const RV_SRA = 7
+const RV_OR = 8
+const RV_AND = 9
+const RV_MUL = 10
+const RV_MULH = 11
+const RV_MULHU = 12
+const RV_DIV = 13
+const RV_DIVU = 14
+const RV_REM = 15
+const RV_REMU = 16
+// With a constant of 12 bits: d = a op imm.
+const RV_ADDI = 20
+const RV_SLTI = 21
+const RV_SLTIU = 22
+const RV_XORI = 23
+const RV_ORI = 24
+const RV_ANDI = 25
+const RV_SLLI = 26
+const RV_SRLI = 27
+const RV_SRAI = 28
+// Loads: d = memory at a + imm. RV_LWV is a register of a device.
+const RV_LW = 30
+const RV_LBU = 31
+const RV_LWV = 32
+// Stores: memory at a + imm = b.
+const RV_SW = 33
+const RV_SB = 34
+// Branches to label x when a op b.
+const RV_BEQ = 40
+const RV_BNE = 41
+const RV_BLT = 42
+const RV_BGE = 43
+const RV_BLTU = 44
+const RV_BGEU = 45
+// d = a
+const RV_MV = 50
+// d = imm, any 32 bits
+const RV_LI = 51
+// d = address of static object x
+const RV_LS = 52
+// d = address of the code of function x
+const RV_LF = 53
+// d = global x, half imm; global x, half imm = b
+const RV_LG = 54
+const RV_SG = 55
+// label x
+const RV_LABEL = 60
+// to label x
+const RV_J = 61
+// Calls function x, or with x == -1 the address in a. args and rets are the words of the
+// arguments and results; imm is the place for traces.
+const RV_CALL = 62
+// returns the words of args
+const RV_RET = 63
+// adds a reference to the object at a, or takes one away
+const RV_RETAIN = 64
+const RV_RELEASE = 65
+// stops with message x (a static) at place imm (packed)
+const RV_TRAP = 66
+// words of the parameters: rets, at the start of a function
+const RV_ENTER = 67
+// the four bytes imm, as they are, for instructions that only rv_stubs.lych uses
+const RV_RAW = 68
+
+struct RvInst {
+	op int
+	d int
+	a int
+	b int
+	imm int
+	x int
+	// nesting depth of loops
+	depth int
+	args []int
+	rets []int
+}
+
+struct RvFunc {
+	name str
+	code []RvInst
+	// number of values, the 32 machine registers included
+	nv int
+	labels int
+}
+
+fn rv_is_alu(op int) bool {
+	return op <= RV_REMU
+}
+
+fn rv_is_alu_imm(op int) bool {
+	return op >= RV_ADDI && op <= RV_SRAI
+}
+
+fn rv_is_branch(op int) bool {
+	return op >= RV_BEQ && op <= RV_BGEU
+}
+
+// Whether the instruction writes d.
+fn rv_writes(op int) bool {
+	return op <= RV_LWV || (op >= RV_MV && op <= RV_LG)
+}
+
+// Whether it can go away when nobody reads d.
+fn rv_is_pure(op int) bool {
+	return op < RV_LWV || (op >= RV_MV && op <= RV_LG)
+}
+
+fn rv_reads_a(op int) bool {
+	return op <= RV_BGEU || op == RV_MV || op == RV_RETAIN || op == RV_RELEASE || op == RV_CALL
+}
+
+fn rv_reads_b(op int) bool {
+	return op <= RV_REMU || op == RV_SW || op == RV_SB || rv_is_branch(op) || op == RV_SG
+}
+
+// Whether nothing falls through to what follows.
+fn rv_ends(op int) bool {
+	return op == RV_J || op == RV_RET || op == RV_TRAP
+}
+
+// The branch with the other answer: beq bne, blt bge, bltu bgeu are pairs.
+fn rv_inverse(op int) int {
+	return ((op - RV_BEQ) ^ 1) + RV_BEQ
+}
+
+fn rv_name(op int) str {
+	names := ["add", "sub", "sll", "slt", "sltu", "xor", "srl", "sra", "or", "and", "mul", "mulh", "mulhu", "div", "divu", "rem", "remu", "", "", "", "addi", "slti", "sltiu", "xori", "ori", "andi", "slli", "srli", "srai", "", "lw", "lbu", "lw.dev", "sw", "sb", "", "", "", "", "", "beq", "bne", "blt", "bge", "bltu", "bgeu", "", "", "", "", "mv", "li", "static", "fn", "global", "global=", "", "", "", "", "label", "j", "call", "ret", "retain", "release", "trap", "enter", "raw"]
+	return names[op]
+}
+
+// The text of a function, for `lyc code --target esp32c3`. `home` has the machine register or
+// stack slot of each value, or is empty.
+fn rv_text(f RvFunc, home []str) str {
+	show := (v int) => {
+		if v < len(home) { return home[v] }
+		if v < 32 { return "x${v}" }
+		return "v${v}"
+	}
+	out := make([]byte, 0)
+	push(out, "fn ${f.name}\n")
+	for i in f.code {
+		if i.op == RV_LABEL {
+			push(out, "L${i.x}:\n")
+			continue
+		}
+		parts := make([]str, 0)
+		if rv_writes(i.op) { append(parts, show(i.d)) }
+		if rv_reads_a(i.op) { append(parts, show(i.a)) }
+		if rv_reads_b(i.op) { append(parts, show(i.b)) }
+		if rv_is_branch(i.op) || i.op == RV_J { append(parts, "L${i.x}") }
+		if i.op == RV_CALL || (i.op >= RV_LS && i.op <= RV_SG) { append(parts, "#${i.x}") }
+		if rv_is_alu_imm(i.op) || (i.op >= RV_LW && i.op <= RV_SB) || (i.op >= RV_LI && i.op <= RV_SG) { append(parts, str(i.imm)) }
+		if len(i.args) > 0 { append(parts, "(${join(map(i.args, show), " ")})") }
+		if len(i.rets) > 0 { append(parts, "-> ${join(map(i.rets, show), " ")}") }
+		push(out, "    ${rv_name(i.op)} ${join(parts, ", ")}\n")
+	}
+	return str(out)
+}

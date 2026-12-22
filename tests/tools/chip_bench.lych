@@ -1,0 +1,109 @@
+// Small pieces of work for chip.py --bench: chip_bench NAME. "none" does nothing.
+
+struct Tree {
+	left ?Tree
+	right ?Tree
+}
+
+fn fib(n int) int {
+	if n < 2 { return n }
+	return fib(n - 1) + fib(n - 2)
+}
+
+fn sieve(n int) int {
+	composite := make([]bool, n)
+	count := 0
+	for i in 2..n {
+		if composite[i] { continue }
+		count += 1
+		j := i * i
+		while j < n {
+			composite[j] = true
+			j += i
+		}
+	}
+	return count
+}
+
+fn crc(data []byte) int {
+	c := 0xFFFFFFFF
+	for b in data {
+		c = c ^ int(b)
+		for _ in 0..8 {
+			if c & 1 != 0 { c = (c >> 1) ^ 0xEDB88320 } else { c = c >> 1 }
+		}
+	}
+	return c ^ 0xFFFFFFFF
+}
+
+fn sorted(n int) int {
+	xs := make([]int, 0)
+	x := 1
+	for _ in 0..n {
+		x = (x * 1103515245 + 12345) % 2147483648
+		append(xs, x)
+	}
+	// Insertion, in place.
+	for i in 1..n {
+		v := xs[i]
+		j := i
+		while j > 0 && xs[j - 1] > v {
+			xs[j] = xs[j - 1]
+			j -= 1
+		}
+		xs[j] = v
+	}
+	return xs[n / 2]
+}
+
+fn words(rounds int) int {
+	text := "the quick brown fox jumps over the lazy dog and the other dog sleeps"
+	count := make(map[str]int)
+	for _ in 0..rounds {
+		for w in split(text, " ") { count[w] = (count[w] or 0) + 1 }
+	}
+	return (count["the"] or 0) + len(count)
+}
+
+fn texts(n int) int {
+	total := 0
+	for i in 0..n {
+		s := "item ${i}: ${i * 37} units"
+		total += len(s) + (parse_int(s[5..5 + len(str(i))]) or 0)
+	}
+	return total
+}
+
+fn grow(depth int) Tree {
+	if depth == 0 { return Tree{} }
+	return Tree{left: grow(depth - 1), right: grow(depth - 1)}
+}
+
+fn nodes(t Tree) int {
+	n := 1
+	if l := t.left { n += nodes(l) }
+	if r := t.right { n += nodes(r) }
+	return n
+}
+
+fn floats(n int) float {
+	x := 0.5
+	s := 0.0
+	for i in 0..n {
+		x = 3.7 * x * (1.0 - x)
+		s += x / (1.0 + float(i))
+	}
+	return s
+}
+
+fn main() {
+	what := args()[0]
+	if what == "fib" { println(fib(18)) }
+	if what == "sieve" { println(sieve(20000)) }
+	if what == "crc" { println(crc(make([]byte, 4000, 7))) }
+	if what == "sort" { println(sorted(400)) }
+	if what == "words" { println(words(100)) }
+	if what == "texts" { println(texts(500)) }
+	if what == "trees" { println(nodes(grow(11))) }
+	if what == "floats" { println(floats(2000)) }
+}

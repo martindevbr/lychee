@@ -1,0 +1,261 @@
+// System layer for a chip without an operating system: the ESP32-C3 (RISC-V, RV32IMC).
+// The serial port is standard input and output, a timer is the clock, and there is one thread.
+// os_chip_heap.lych has the memory, os_chip_trap.lych the report of errors, os_chip_math.lych
+// and os_chip_float.lych the arithmetic that the processor lacks. What a chip does not have
+// (compiler/target.lych) is a compile error, so the bodies at the end never run.
+//
+// The compiler puts the function __chip_NAME in the place of the prelude's __NAME or NAME.
+
+// ---- placeholders for machine code of the compiler ----
+
+// A 32-bit read or write of a device register: never moved, repeated or left out.
+fn __reg_get(addr int) int { return 0 }
+fn __reg_set(addr int, v int) { }
+// The first and the last address of the heap.
+fn __heap_lo() int { return 0 }
+fn __heap_hi() int { return 0 }
+// The words after the header of the image: arguments that the builder put there.
+fn __boot_args() int { return 0 }
+// Stops the processor for good, with a code for a simulator to read.
+fn __halt(code int) { }
+
+fn __setgb(block int) { }
+
+// ---- the serial port ----
+// UART0, which the boot code of the chip leaves at 115200 baud, and the USB port that many
+// boards have instead (it drops what nobody reads).
+
+const __UART_FIFO = 0x60000000
+const __UART_STATUS = 0x6000001C
+const __USB_FIFO = 0x60043000
+const __USB_CONF = 0x60043004
+
+fn __serial_byte(c int) {
+	// The transmitter holds 128 bytes; bits 16 to 25 count them.
+	while (__reg_get(__UART_STATUS) >> 16) & 1023 >= 126 { }
+	__reg_set(__UART_FIFO, c)
+	// Bit 1: there is room.
+	if __reg_get(__USB_CONF) & 2 != 0 { __reg_set(__USB_FIFO, c) }
+}
+
+fn __serial_put(p int, n int) {
+	for i in 0..n { __serial_byte(__ldb(p + i)) }
+	// The USB port sends what it has.
+	__reg_set(__USB_CONF, 1)
+}
+
+fn __serial_text(s str) {
+	__serial_put(__buf(__addr(s)), len(s))
+}
+
+// The next byte that came in, or -1 when there is none.
+fn __serial_get() int {
+	if __reg_get(__UART_STATUS) & 1023 != 0 { return __reg_get(__UART_FIFO) & 255 }
+	if __reg_get(__USB_CONF) & 4 != 0 { return __reg_get(__USB_FIFO) & 255 }
+	return -1
+}
+
+fn __os_write(fd int, p int, n int) {
+	__serial_put(p, n)
+}
+
+// Output goes out at once: there is no buffer to flush.
+fn __chip_print(s str) {
+	__serial_text(s)
+}
+
+fn __chip_eprint(s str) {
+	__serial_text(s)
+}
+
+fn __chip_flush() { }
+
+fn __os_tty() bool { return false }
+
+// Waits for a byte. The character 4 (Ctrl+D) is the end of the input.
+fn __os_stdin(p int, n int) int {
+	while true {
+		c := __serial_get()
+		if c == 4 { return 0 }
+		if c >= 0 {
+			__stb(p, c)
+			return 1
+		}
+	}
+	return 0
+}
+
+global __chip_ended bool
+
+fn __chip_next() int {
+	if __chip_ended { return -1 }
+	while true {
+		c := __serial_get()
+		if c == 4 {
+			__chip_ended = true
+			return -1
+		}
+		if c >= 0 { return c }
+	}
+	return -1
+}
+
+fn __chip_read_line() ?str {
+	line := make([]byte, 0)
+	c := __chip_next()
+	if c < 0 { return none }
+	while c >= 0 && c != 10 {
+		append(line, byte(c))
+		c = __chip_next()
+	}
+	if len(line) > 0 && line[len(line) - 1] == 13 { remove(line, len(line) - 1) }
+	return str(line)
+}
+
+fn __chip_read_bytes(n int) []byte {
+	out := make([]byte, 0)
+	while len(out) < n {
+		c := __chip_next()
+		if c < 0 { break }
+		append(out, byte(c))
+	}
+	return out
+}
+
+fn __chip_read_all() str {
+	return str(read_bytes(1 << 40))
+}
+
+// ---- time ----
+// The system timer counts 16 million times a second from the start of the chip.
+
+const __TIMER = 0x60023000
+
+fn __timer_ticks() int {
+	// Asks for the value of unit 0 and waits until it is there.
+	__reg_set(__TIMER + 4, 1 << 30)
+	while __reg_get(__TIMER + 4) & (1 << 29) == 0 { }
+	return (__reg_get(__TIMER + 64) << 32) | __reg_get(__TIMER + 68)
+}
+
+fn __os_ticks() int {
+	return __timer_ticks() / 16000
+}
+
+fn __os_sleep(ms int) {
+	end := __timer_ticks() + ms * 16000
+	while __timer_ticks() < end { }
+}
+
+// ---- process ----
+
+fn __os_exit(code int) {
+	__halt(code)
+}
+
+fn __os_guard(main bool) { }
+fn __os_on_stop() { }
+fn __os_restack() { }
+
+fn __os_name() str {
+	return "chip"
+}
+
+fn __os_args() []str {
+	out := make([]str, 0)
+	p := __boot_args()
+	n := __reg_get(p)
+	p += 4
+	for _ in 0..n {
+		size := __reg_get(p)
+		append(out, __str_at(p + 4, size))
+		p += 4 + ((size + 3) & -4)
+	}
+	return out
+}
+
+fn __os_env(name str) ?str { return none }
+fn __os_exe() str { return "" }
+fn __os_cpus() int { return 1 }
+fn __os_error() str { return "not available on this chip" }
+
+// A starting point for random numbers and hashes, from the noise source of the chip.
+fn __chip_hash_seed() int {
+	a := __reg_get(0x600260B0)
+	b := __reg_get(0x600260B0)
+	return (a << 32 | b) ^ __timer_ticks() | 1
+}
+
+// ---- one thread ----
+
+fn __chip_xchg(p int, v int) int {
+	old := __ld(p)
+	__st(p, v)
+	return old
+}
+
+fn __chip_cas(p int, old int, new int) int {
+	v := __ld(p)
+	if v == old { __st(p, new) }
+	return v
+}
+
+fn __chip_xadd(p int, v int) int {
+	old := __ld(p)
+	__st(p, old + v)
+	return old
+}
+
+global __chip_stop int
+
+fn __chip_stop_word() int {
+	if __chip_stop == 0 { __chip_stop = __raw(16) }
+	return __chip_stop
+}
+
+// Shared memory is the heap.
+fn __os_pages(size int) int {
+	return __raw(size)
+}
+
+fn __os_unpages(p int, size int) { }
+fn __os_lock(p int) { }
+fn __os_unlock(p int) { }
+fn __os_wake(cv int) { }
+fn __os_wake_all(cv int) { }
+
+// Channels keep their messages in the same heap as everything else.
+fn __chip_salloc(n int) int {
+	return __raw(n)
+}
+
+fn __chip_sfree(q int) {
+	__rawfree(q)
+}
+
+fn __os_cond_wait(cv int, lock int) {
+	__serial_text("trap: every thread is waiting for another one (deadlock)\n")
+	__halt(2)
+}
+
+fn __os_cond_wait_ms(cv int, lock int, ms int) {
+	if ms > 1000000000000 { __os_cond_wait(cv, lock) }
+	__os_sleep(ms)
+}
+
+// ---- what a chip lacks (compiler/target.lych) ----
+
+fn __os_unix_time() int { return 0 }
+fn __os_unix_ms() int { return 0 }
+fn __os_random(p int, n int) bool { return false }
+fn __os_pid() int { return 1 }
+fn __os_alive(pid int) bool { return false }
+fn __os_thread(t int) bool { return false }
+fn __os_join(t int) { }
+fn __os_thread_end(t int) { }
+fn __os_shell(cmd str) []str { return [cmd] }
+fn __os_shell_code(code int) int { return code }
+fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, keep int, shared bool, st []int) int { return -1 }
+fn __os_spawn(argv []str) int { return -1 }
+fn __os_wait(p int) int { return -1 }
+fn __os_kill(p int) { }

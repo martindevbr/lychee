@@ -5,6 +5,8 @@ docs/ARCHITECTURE.md.
     python tools/restructure.py --plan      say what would be written, and write nothing
     python tools/restructure.py             do it, in the tree this file is in
     python tools/restructure.py --root DIR  in another copy of the repository
+    python tools/restructure.py --join COMMIT   for a branch from before the split: brings it
+                                            over it (see join below)
     options: --only code|docs   one half
              --accept-neighbours   a declaration the table does not list, in a section that is
                                    split by name, goes with the declaration before it
@@ -22,6 +24,7 @@ Afterwards:
 import argparse
 import os
 import re
+import subprocess
 import sys
 from collections import Counter, OrderedDict
 from pathlib import Path
@@ -400,49 +403,73 @@ def replace_once(text, pattern, to, what):
 
 
 def embed(root, new):
-    """The lists of the files of std/ inside the compilers."""
+    """The lists that name the files of std/: in both compilers, in the unit test that keeps raw
+    memory in known files, and in the security review."""
     std = sorted({p.name for p in (root / "std").glob("*.lych")} | {p[4:] for p in new if p.startswith("std/")})
     names = [n[:-5] for n in std]
 
     def first(base):
         return [base] + [n for n in names if n.startswith(base + "_")]
 
+    def edit(path, pattern, to, what):
+        text = new.get(path) or (root / path).read_text(encoding="utf-8")
+        new[path] = replace_once(text, pattern, to, "%s in %s" % (what, path))
+
     prelude, win, lin = first("prelude"), first("os_windows"), first("os_linux")
     if len(win) != len(lin):
         problem("the system layers have %d and %d files: src/main.rs needs the same number" % (len(win), len(lin)))
     parts = [p[4:-5] for p in new if p.startswith("std/") and not is_base(p) and any(p in r["files"] for r in rules.CODE.values())]
+    quoted = lambda xs: ", ".join('"%s"' % x for x in xs)
 
-    path = root / "src/main.rs"
-    text = new.get("src/main.rs") or path.read_text(encoding="utf-8")
-    row = '    ("std/%s", include_str!("../std/%s.lych")),\n'
-    for const, files in [("PRELUDE", prelude), ("OS_WINDOWS", win), ("OS_LINUX", lin)]:
-        text = replace_once(text, r"^const %s: &\[\(&str, &str\)\] = &\[\n.*?^\];" % const, "const %s: &[(&str, &str)] = &[\n%s];" % (const, "".join(row % (f, f) for f in files)), "the list %s in src/main.rs" % const)
-    text = replace_once(text, r"^const HIDDEN: &\[\(&str, &str\)\] = &\[\n(.*?)^\];", lambda m: "const HIDDEN: &[(&str, &str)] = &[\n%s%s];" % (m.group(1), "".join(row % (f, f) for f in parts if '"std/%s"' % f not in m.group(1))), "the list HIDDEN in src/main.rs")
-    new["src/main.rs"] = text
+    rust, row = "src/main.rs", '    ("std/%s", include_str!("../std/%s.lych")),\n'
+    if (root / rust).exists():
+        for const, files in [("PRELUDE", prelude), ("OS_WINDOWS", win), ("OS_LINUX", lin)]:
+            edit(rust, r"^const %s: &\[\(&str, &str\)\] = &\[\n.*?^\];" % const, "const %s: &[(&str, &str)] = &[\n%s];" % (const, "".join(row % (f, f) for f in files)), "the list " + const)
+        edit(rust, r"^const HIDDEN: &\[\(&str, &str\)\] = &\[\n(.*?)^\];", lambda m: "const HIDDEN: &[(&str, &str)] = &[\n%s%s];" % (m.group(1), "".join(row % (f, f) for f in parts if '"std/%s"' % f not in m.group(1))), "the list HIDDEN")
 
     load = "compiler/load.lych"
-    text = new.get(load) or (root / load).read_text(encoding="utf-8")
-    quoted = lambda xs: ", ".join('"%s"' % x for x in xs)
-    text = replace_once(text, r'^\tfiles := \["prelude"[^\n]*\]$', "\tfiles := [%s]" % quoted(prelude), "ld_base")
-    text = replace_once(text, r'^fn ld_std_hidden\(\) \[\]str \{\n\treturn \[(.*?)\]', lambda m: "fn ld_std_hidden() []str {\n\treturn [%s%s]" % (m.group(1), "".join(', "std/%s"' % p for p in parts if '"std/%s"' % p not in m.group(1))), "ld_std_hidden")
-    new[load] = text
+    edit(load, r"^const LD_MAIN_FILE = \d+", "const LD_MAIN_FILE = %d" % (len(prelude) + len(win)), "LD_MAIN_FILE")
+    edit(load, r"(^fn ld_base\(t PxTarget\) \[\]str \{\n\tfiles := )\[[^\]]*\]", lambda m: m.group(1) + "[%s]" % quoted(prelude), "the prelude in ld_base")
+    edit(load, r"^fn ld_std_hidden\(\) \[\]str \{\n\treturn \[(.*?)\]", lambda m: "fn ld_std_hidden() []str {\n\treturn [%s%s]" % (m.group(1), "".join(', "std/%s"' % p for p in parts if '"std/%s"' % p not in m.group(1))), "ld_std_hidden")
+    for base, files in [("os_linux", lin), ("os_windows", win)]:
+        edit("compiler/target.lych", r'layer: \["%s"[^\]]*\]' % base, "layer: [%s]" % quoted(files), "the layer " + base)
+    text = (root / "compiler/std_files.lych").read_text(encoding="utf-8")
+    rows = "".join('\tif name == "%s" { return embed("../std/%s.lych") }\n' % (n, n) for n in names if 'embed("../std/%s.lych")' % n not in text)
+    edit("compiler/std_files.lych", r'^\treturn ""\n\}', rows + '\treturn ""\n}', "the end of px_std_source")
 
-    # The files of each system layer are in the table of targets.
-    target = "compiler/target.lych"
-    text = new.get(target) or (root / target).read_text(encoding="utf-8")
-    for files in (win, lin):
-        text = replace_once(text, r'layer: \["%s"[^\]]*\]' % files[0], "layer: [%s]" % quoted(files), "the layer %s" % files[0])
-    new[target] = text
+    # The files that use raw memory: those of a file that was split and still do.
+    if not (root / rust).exists():
+        return
+    text = new[rust]
+    m = re.search(r"const RAW: &\[&str\] = &\[(.*?)\];", text, re.S)
+    n = re.search(r"const NAMES: &\[&str\] = &\[(.*?)\];", text, re.S)
+    if not m or not n:
+        problem("cannot find RAW and NAMES in raw_memory_stays_in_known_files in src/main.rs")
+        return
+    known, raw_names = re.findall(r'"(\w+)"', m.group(1)), set(re.findall(r'"(\w+)"', n.group(1)))
 
-    # The compiler in Lychee carries the library itself once it has this file.
-    files = "compiler/std_files.lych"
-    if (root / files).exists():
-        text = (root / files).read_text(encoding="utf-8")
-        rows = "".join('\tif name == "%s" { return embed("../std/%s.lych") }\n' % (n, n) for n in names if 'embed("../std/%s.lych")' % n not in text)
-        new[files] = replace_once(text, r'^\treturn ""\n\}', rows + '\treturn ""\n}', "the end of px_std_source")
-    summary = "compiler/summary.lych"
-    if (root / summary).exists():
-        fix_summary(root, new, summary)
+    def raw(name):
+        path = "std/%s.lych" % name
+        lines = [x.split("//")[0] for x in (new.get(path) or (root / path).read_text(encoding="utf-8")).split("\n")]
+        return any(x.startswith("extern ") or raw_names & set(re.findall(r"[A-Za-z0-9_]+", x)) for x in lines)
+
+    split = {src[4:-5]: [f[4:-5] for f in r["files"] if f in new] for src, r in rules.CODE.items() if src.startswith("std/") and src in new}
+    after = {k: [f for f in [k] + split.get(k, []) if raw(f)] for k in known}
+    for k, files in split.items():
+        if k not in known and any(raw(f) for f in [k] + files):
+            problem("std/%s.lych uses raw memory and RAW in src/main.rs does not name it" % k)
+    new[rust] = text[: m.start(1)] + quoted(sorted({f for fs in after.values() for f in fs})) + text[m.end(1) :]
+    review = "docs/SECURITY-REVIEW.md"
+    if (root / review).exists():
+        text = (root / review).read_text(encoding="utf-8")
+        i = text.find("These files of `std/` use raw memory")
+        j = text.find("A unit test", i)
+        if i < 0 or j < 0:
+            problem("cannot find the list of files that use raw memory in " + review)
+            return
+        words_of = lambda t: re.sub(r"\b(%s)\b" % "|".join(sorted(map(re.escape, split), key=len, reverse=True)), lambda m: ", ".join(after.get(m.group(1)) or [m.group(1)]), t)
+        if split:
+            new[review] = text[:i] + words_of(text[i:j]) + text[j:]
 
 
 def surroundings(root, new):
@@ -461,31 +488,6 @@ def surroundings(root, new):
     if "repo_map.py" not in text:
         step = "      - name: Map of the files and their length\n        run: python tools/repo_map.py --check\n"
         new[path] = replace_once(text, r"^      - name: Compiler unit tests\n", lambda m: step + m.group(0), "the step 'Compiler unit tests' in ci.yml")
-
-
-def fix_summary(root, new, path):
-    """`lyc summary` shows a module with its parts, as std_text and summary_file do in src/main.rs."""
-    text = new.get(path) or (root / path).read_text(encoding="utf-8")
-    if "sm_with_parts" in text:
-        return
-    text = replace_once(text, r'^\tif key == "core".*?^\}', '''\tif key == "core" || key == "std/prelude" { return sm_with_parts("prelude", ld_base(tg_of(0))) }
-	names := map(ld_std_hidden(), m => m[4..])
-	if key != "std/tls" && (contains(ld_std_modules(), key) || contains(ld_std_hidden(), key)) { return sm_with_parts(key[4..], names) }
-	return ""
-}
-
-// The source of a standard file followed by the parts of it that are in the list.
-fn sm_with_parts(name str, files []str) str {
-	texts := [px_std_source(name)]
-	for f in files {
-		if starts_with(f, "${name}_") { append(texts, px_std_source(f)) }
-	}
-	return join(texts, "")
-}''', "sm_std in " + path)
-    text = replace_once(text, r'^\t\t\t\tif q == "std/http_client" \{ client = true \}\n', '\t\t\t\tif standard && starts_with(q, "${key}_") { continue }\n', "the client in " + path)
-    text = replace_once(text, r"^\tclient := false\n", "", "client := false in " + path)
-    text = replace_once(text, r'^\t// std/http lists its client too[^\n]*\n\tif standard && client[^\n]*\n', "", "the list of the client in " + path)
-    new[path] = text
 
 
 # ---- documents ----
@@ -655,17 +657,58 @@ def document_index(root, src, rule, parts, index):
     return "\n\n".join(out) + "\n"
 
 
+# ---- branches from before the split ----
+
+
+def join(root, split, accept):
+    """Brings the branch checked out here over the commit of the split, whose parent P is the
+    last one with the long files. P is merged first, as any merge; its conflicts are the real
+    ones, in the files the branch knows: solve them, commit, and run this again. Then the long
+    files of the result are split by the same table, which is what the branch would be had it
+    been written after the split, and that is committed as the merge of the split."""
+
+    def git(*args, ok=True):
+        r = subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True, encoding="utf-8")
+        if ok and r.returncode != 0:
+            sys.exit("git %s: %s" % (" ".join(args), (r.stdout + r.stderr).strip()))
+        return r
+
+    if git("status", "--porcelain", "--untracked-files=no").stdout.strip():
+        sys.exit("commit what is changed here first")
+    split = git("rev-parse", split + "^{commit}").stdout.strip()
+    before = git("rev-parse", split + "^").stdout.strip()
+    if git("merge-base", "--is-ancestor", split, "HEAD", ok=False).returncode == 0:
+        sys.exit("this branch has the split already")
+    if git("merge-base", "--is-ancestor", before, "HEAD", ok=False).returncode != 0:
+        r = git("merge", "--no-edit", before, ok=False)
+        if r.returncode != 0:
+            sys.exit("solve these conflicts, commit, and run this again:\n" + r.stdout)
+    # The tools of the split itself, then its own table on the files of the branch.
+    r = subprocess.run([sys.executable, str(Path(__file__).resolve()), "--root", str(root)] + (["--accept-neighbours"] if accept else []))
+    if r.returncode != 0:
+        sys.exit("nothing was committed: add the new declarations to tools/restructure_rules.py, commit, and run this again")
+    git("add", "-A")
+    tree = git("write-tree").stdout.strip()
+    commit = git("commit-tree", tree, "-p", "HEAD", "-p", split, "-m", "Merge the split of the long files").stdout.strip()
+    git("reset", "--hard", commit)
+    print("the split is merged. Build, record again what names lines (tools/restructure.py says how),\nand merge this branch as any other")
+    return 0
+
+
 # ---- the command ----
 
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent))
+    ap.add_argument("--join", metavar="COMMIT")
     ap.add_argument("--plan", action="store_true")
     ap.add_argument("--only", choices=["code", "docs"])
     ap.add_argument("--accept-neighbours", action="store_true")
     a = ap.parse_args()
     root = Path(a.root).resolve()
+    if a.join:
+        return join(root, a.join, a.accept_neighbours)
     new = {}
     if a.only != "docs":
         new.update(run_code(root, a.accept_neighbours))

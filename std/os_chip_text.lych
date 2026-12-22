@@ -1,0 +1,62 @@
+// Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four.
+
+fn __chip_move(d int, s int, n int) {
+	if n > 0 { __copy(d, s, n) }
+}
+
+fn __chip_memeq(p int, q int, n int) bool {
+	end := p + n
+	if (p | q) & 3 == 0 {
+		while p + 4 <= end {
+			if __reg_get(p) != __reg_get(q) { return false }
+			p += 4
+			q += 4
+		}
+	}
+	while p < end {
+		if __ldb(p) != __ldb(q) { return false }
+		p += 1
+		q += 1
+	}
+	return true
+}
+
+// The object of a text: the heap of a chip has its own sizes and lists, so there is no short way
+// to a block of 64 bytes here.
+fn __chip_text(n int) int {
+	return __mk(n, 1, "", 0)
+}
+
+// The prelude stores up to 7 bytes as one word of 8, wherever it starts.
+fn __chip_put(d int, s int, n int, end int) {
+	__move(d, s, n)
+}
+
+fn __chip_texteq(p int, q int, n int) bool {
+	return __memeq(p, q, n)
+}
+
+fn __chip_find_byte(p int, i int, n int, c int) int {
+	while i < n && __ldb(p + i) != c { i += 1 }
+	return i
+}
+
+// Words of 32 bits, mixed by a multiplication each (after MurmurHash3).
+fn __chip_str_hash(k int) int {
+	n := __ld(k)
+	p := __ld(k + 16) & 0xFFFFFFFF
+	h := (__hseed ^ n) & 0xFFFFFFFF
+	i := 0
+	while i + 4 <= n {
+		h = ((h ^ __reg_get(p + i)) * 0xCC9E2D51) & 0xFFFFFFFF
+		h = h ^ (h >> 15)
+		i += 4
+	}
+	while i < n {
+		h = ((h ^ __ldb(p + i)) * 0x1B873593) & 0xFFFFFFFF
+		h = h ^ (h >> 13)
+		i += 1
+	}
+	h = (h * 0x85EBCA6B) & 0xFFFFFFFF
+	return h ^ (h >> 16)
+}

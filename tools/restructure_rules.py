@@ -19,7 +19,8 @@ CODE = {
         "files": {
             "compiler/parser_tokens.lych": "What the parser is made of: reading tokens, layout of bracketed items, node ids and comments.",
             "compiler/parser_stmt.lych": "Parser of statements and blocks.",
-            "compiler/parser_expr.lych": "Parser of expressions, literals of structs and functions, and calls.",
+            "compiler/parser_expr.lych": "Parser of expressions and calls.",
+            "compiler/parser_literal.lych": "Parser of the literals of structs and functions, and of the tokens that tell them apart.",
         },
         "sections": {
             "": "compiler/parser.lych",
@@ -30,7 +31,10 @@ CODE = {
             "statements": "compiler/parser_stmt.lych",
             "expressions": "compiler/parser_expr.lych",
         },
-        "names": {"compiler/parser_tokens.lych": "PxParser px_parser_new"},
+        "names": {
+            "compiler/parser_tokens.lych": "PxParser px_parser_new",
+            "compiler/parser_literal.lych": "px_struct_lit px_generic_literal_ahead px_generic_call_ahead px_arrow_after_paren px_lambda_new px_lambda_params px_lambda_body px_fn_literal",
+        },
     },
     "compiler/check.lych": {
         "files": {
@@ -38,12 +42,14 @@ CODE = {
             "compiler/check_tree.lych": "The parser's tree to the untyped tree that the checker reads, in the shape of the Rust parser's.",
             "compiler/check_names.lych": "Which definition a name means in a file, private names, and `did you mean`.",
             "compiler/check_types.lych": "Types as written to types of the table, and generic types: substitution, instances, unification.",
-            "compiler/check_values.lych": "Typed nodes, conversions between types, slots of locals and what function literals capture.",
+            "compiler/check_scope.lych": "Locals: scopes and slots, what function literals capture, and which values end up inside others.",
+            "compiler/check_values.lych": "Typed nodes, and conversions between types.",
             "compiler/check_expr.lych": "Checks expressions: names, literals, indexing, error handling.",
             "compiler/check_ops.lych": "Checks `make`, fields, struct literals and operators.",
             "compiler/check_call.lych": "Checks calls: the builtins, methods of other languages, and plain functions.",
             "compiler/check_generic.lych": "Checks function literals and calls of generic functions, variants and structs.",
-            "compiler/check_stmt.lych": "Checks statements: blocks, conditions, loops, `match`, `assert`.",
+            "compiler/check_stmt.lych": "Checks statements: blocks, conditions and loops, and which of them end a function.",
+            "compiler/check_match.lych": "Checks `match` and `assert`, with the text that a failed assert shows.",
             "compiler/check_assign.lych": "Checks assignments and the forms that change a value in place.",
             "compiler/check_json.lych": "Calls with type arguments written, and the JSON and database conversions made for each type.",
         },
@@ -56,9 +62,9 @@ CODE = {
             "the names a file sees, following src/check.rs": "compiler/check_names.lych",
             "did you mean": "compiler/check_names.lych",
             "types": "compiler/check_types.lych",
-            "frames of function literals": "compiler/check_values.lych",
+            "frames of function literals": "compiler/check_scope.lych",
             "generic types": "compiler/check_types.lych",
-            "scopes and slots": "compiler/check_values.lych",
+            "scopes and slots": "compiler/check_scope.lych",
             "typed nodes": "compiler/check_values.lych",
             "expressions": None,
             "calls": "compiler/check_call.lych",
@@ -69,23 +75,23 @@ CODE = {
         },
         "names": {
             "compiler/check_state.lych": "ck_new ck_upper",
+            "compiler/check_scope.lych": "ck_direct ck_held_locals ck_store_edges px_assigns px_is_name px_stmt_assigns ck_cycles ck_stable",
             "compiler/check_expr.lych": "ck_list ck_expr ck_kind ck_try ck_ident",
             "compiler/check_ops.lych": "ck_make ck_field ck_struct_lit ck_struct_lit_v ck_cmp_op ck_binary",
+            "compiler/check_match.lych": "ck_match ck_split_and ck_is_zero ck_missing_module ck_assert_detail ck_printable ck_assert_show",
             "compiler/check_assign.lych": "ck_in_place ck_act_in_place ck_assign ck_same_change te_same_place",
         },
     },
     "compiler/load.lych": {
         "files": {
             "compiler/load_names.lych": "The names each file sees, following src/scope.rs: private names, clashes, `import as`.",
-            "compiler/load_pkg.lych": "Packages, following src/pkg.rs: lychee.mod, lychee.lock and the cache.",
         },
         "sections": {
             "": "compiler/load.lych",
             "the names each file sees, following src/scope.rs": "compiler/load_names.lych",
-            "packages, following src/pkg.rs": "compiler/load_pkg.lych",
             "packages": "compiler/load.lych",
         },
-        "names": {"compiler/load.lych": "ld_escape_source ld_entry ld_entry_main ld_start px_load px_load_source px_load_source_in ld_main"},
+        "names": {},
     },
     "compiler/lower.lych": {
         "files": {
@@ -123,6 +129,7 @@ CODE = {
             "compiler/opt_strength.lych": "Passes: strength reduction, address folding and local rewrites.",
             "compiler/opt_rc.lych": "Pass: reference counts that cancel out.",
             "compiler/opt_reuse.lych": "Passes: values already at hand, and work moved out of loops.",
+            "compiler/opt_values.lych": "Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way.",
             "compiler/opt_ranges.lych": "Pass: overflow and bounds checks that the values prove unnecessary.",
             "compiler/opt_inline.lych": "Pass: inlining.",
         },
@@ -137,10 +144,14 @@ CODE = {
             "address folding": "compiler/opt_strength.lych",
             "local rewrites": "compiler/opt_strength.lych",
             "values already at hand": "compiler/opt_reuse.lych",
-            "overflow and bounds checks that the values prove unnecessary": "compiler/opt_ranges.lych",
+            "overflow and bounds checks that the values prove unnecessary": None,
             "inlining": "compiler/opt_inline.lych",
         },
-        "names": {"compiler/opt_flow.lych": "op_last"},
+        "names": {
+            "compiler/opt_flow.lych": "op_last",
+            "compiler/opt_values.lych": "OpRange OpRanges op_bounds op_add_out op_sub_out op_bounds_mul op_mul_out op_bounds_fit op_base op_range op_result op_result_bin op_writes op_unchanged op_at op_anywhere op_fact op_narrowed op_find_defs op_new_ranges",
+            "compiler/opt_ranges.lych": "op_sum_below op_less op_less_def op_pow2_div op_has_checks op_ranges op_settled",
+        },
     },
     "compiler/x64.lych": {
         "files": {
@@ -175,6 +186,7 @@ CODE = {
             "std/prelude_sort.lych": "Core library: map, filter, fold and sorting.",
             "std/prelude_maps.lych": "Core library: maps, an insertion-ordered hash table.",
             "std/prelude_floats.lych": "Core library: floats to text and back, exactly.",
+            "std/prelude_decimals.lych": "Core library: whole numbers of any length in base 10^9, for the exact text of floats.",
             "std/prelude_format.lych": "Core library: rounding, fmt, repeat and padding.",
             "std/prelude_show.lych": "Core library: text form and equality of any value, guided by type descriptors.",
             "std/prelude_system.lych": "Core library: arguments, input, time, random numbers, environment and other programs.",
@@ -202,7 +214,8 @@ CODE = {
         },
         "names": {
             "std/prelude_trace.lych": "__sp __pc __code_start __trace_table __str_at __tr_func __tr_site __tr_depth __tr_text __tr_line __tr_more __trace",
-            "std/prelude_lists.lych": "__mk __itoa __btoa __move __substr __subslice __subslicer __concat __concat3 __concat4 __streq __bstr __grow __grow8 __grow1 __put8 __putr __put1 __append8 __appendr __append1 __putm __strcmp __del8 __delr __del1 __remove8 __remover __remove1",
+            "std/prelude_lists.lych": "__mk __tail __itoa __piece __put __btoa __move __substr __subslice __subslicer __concat __concat3 __concat4 __streq __bstr __grow __grow8 __grow1 __put8 __putr __put1 __append8 __appendr __append1 __putm __strcmp __del8 __delr __del1 __remove8 __remover __remove1",
+            "std/prelude_decimals.lych": "__BN __dec_of __dec_copy __dec_mul __dec_mul_pow2 __dec_mul_pow5 __dec_mul_pow10 __dec_top __dec_cmp __dec_cmp_sum __dec_add __dec_sub __dec_text",
             "std/prelude_sort.lych": "sort_ints sort_strs __radix __sort_by",
             "std/prelude_show.lych": "__clip",
         },
@@ -259,6 +272,7 @@ CODE = {
     "std/http.lych": {
         "files": {
             "std/http_serve.lych": "Part of std/http: http_serve, its workers and the event loop.",
+            "std/http_tls.lych": "Part of std/http: https for http_serve, and the redirect to it.",
             "std/http_conn.lych": "Part of std/http: one connection of http_serve, from the bytes read to the answer sent.",
             "std/http_upload.lych": "Part of std/http: large uploads that go to files.",
             "std/http_file.lych": "Part of std/http: files as answers, ranges and content types.",
@@ -266,13 +280,16 @@ CODE = {
         "sections": {
             "": "std/http.lych",
             "parallel server with keep-alive": None,
+            "https": None,
             "large uploads": "std/http_upload.lych",
+            "counts for web_limit of std/web": "std/http.lych",
             "files": "std/http_file.lych",
             "request limits and header safety": "std/http.lych",
         },
         "names": {
             "std/http.lych": "__http_reason",
-            "std/http_serve.lych": "HttpWorker HttpServerConn http_serve __http_serve_with __http_none __http_none2 __http_call HttpJob __http_run __http_answer __http_start __http_bind __http_worker __http_linger __http_spawn __http_ended __http_reap __http_lost_max __http_wake __http_loop",
+            "std/http_serve.lych": "HttpWorker HttpServerConn http_serve http_port __http_failed __http_serve_with __http_none __http_none2 __http_call HttpJob __http_run __http_answer __http_start __http_bind __http_worker __http_linger __http_spawn __http_ended __http_reap __http_lost_max __http_wake __http_loop",
+            "std/http_tls.lych": "http_tls http_to_https HttpTls __http_no_op __http_no_hs __http_ways __http_tls __http_sock __http_recv __http_left __http_put __http_bye __http_redirect_https",
             "std/http_conn.lych": "__http_linger_nb __http_conn_new __http_conn_free __http_pace __http_refuse __http_room __http_grow __http_go __http_send __http_flush __http_flush_file __http_file_end __http_upgrade __http_park __http_parked __http_head_end __http_str __http_lower __http_step __http_respond",
         },
     },
@@ -286,6 +303,7 @@ CODE = {
             "the request": "std/web.lych",
             "routes": "std/web.lych",
             "sessions": "std/web_session.lych",
+            "limits": "std/web.lych",
             "cookies": "std/web_session.lych",
             "answers": "std/web_answer.lych",
             "forms with files": "std/web_answer.lych",
@@ -345,10 +363,13 @@ CODE = {
         "files": {
             "std/crypto_sha512.lych": "Part of std/crypto: SHA-512 and SHA-384.",
             "std/crypto_chacha.lych": "Part of std/crypto: ChaCha20 and Poly1305.",
-            "std/crypto_aes.lych": "Part of std/crypto: AES and GCM.",
+            "std/crypto_aes.lych": "Part of std/crypto: the AES block cipher, in constant time without its instructions.",
+            "std/crypto_gcm.lych": "Part of std/crypto: AES-GCM.",
             "std/crypto_x25519.lych": "Part of std/crypto: X25519.",
             "std/crypto_bignum.lych": "Part of std/crypto: big numbers and arithmetic modulo a number.",
-            "std/crypto_sign.lych": "Part of std/crypto: RSA and ECDSA signature checks.",
+            "std/crypto_rsa.lych": "Part of std/crypto: RSA signature checks.",
+            "std/crypto_ecdsa.lych": "Part of std/crypto: the curves P-256 and P-384, and ECDSA signature checks.",
+            "std/crypto_sign.lych": "Part of std/crypto: making ECDSA signatures and keys, in constant time.",
             "std/crypto_password.lych": "Part of std/crypto: password hashing, PBKDF2 and scrypt.",
         },
         "sections": {
@@ -357,14 +378,55 @@ CODE = {
             "SHA-512 and SHA-384": "std/crypto_sha512.lych",
             "HMAC and HKDF": "std/crypto.lych",
             "ChaCha20 and Poly1305 (RFC 8439)": "std/crypto_chacha.lych",
-            "AES and GCM": "std/crypto_aes.lych",
+            "AES and GCM": None,
             "X25519 (RFC 7748). In Lychee, field elements are 16 limbs of 16 bits": "std/crypto_x25519.lych",
             "big numbers: little-endian words of 64 bits, in lists or at an address": "std/crypto_bignum.lych",
-            "RSA": "std/crypto_sign.lych",
-            "ECDSA on P-256 and P-384": "std/crypto_sign.lych",
+            "RSA": "std/crypto_rsa.lych",
+            "ECDSA on P-256 and P-384": "std/crypto_ecdsa.lych",
+            "ECDSA signatures": "std/crypto_sign.lych",
             "password hashing: PBKDF2 (RFC 8018) and scrypt (RFC 7914)": "std/crypto_password.lych",
         },
-        "names": {"std/crypto_aes.lych": "__aes_ctr_hw __ghash_hw"},
+        "names": {
+            "std/crypto_aes.lych": "__aes_ortho __aes_sbox __aes_sub_key __aes_expand __aes_spread __aes_bits __aes_four __aes_block __aes_one",
+            "std/crypto_gcm.lych": "__aes_ctr_hw __ghash_hw GcmKey __gcm_hw __gcm_key __bits_rev __bits_mul __shr __ghash __ghash_padded __gcm_ctr __gcm_tag __gcm_j0 __gcm_seal __gcm_open __gcm_raw aes_gcm_seal aes_gcm_open",
+        },
+    },
+    "std/x509.lych": {
+        "files": {
+            "std/x509_verify.lych": "Part of std/x509: chains of certificates up to a root, and name constraints.",
+            "std/x509_pem.lych": "Part of std/x509: PEM files, certificates and private keys.",
+        },
+        "sections": {"": "std/x509.lych", "name constraints (RFC 5280, 4.2.1.10)": None},
+        "names": {
+            "std/x509_verify.lych": "x509_verify X509Walk __x509_path __x509_signed __x509_issuer_ok __x509_key_ok X509Subtree __x509_names_ok __x509_name_ok __x509_within",
+            "std/x509_pem.lych": "pem_certificates __pem_blocks EcKey pem_private_key __pkcs8_kind __pkcs8_key __ec_key",
+        },
+    },
+    "std/tls13.lych": {
+        "files": {
+            "std/tls13_records.lych": "Part of std/tls13: the block of a connection, and records in and out.",
+            "std/tls13_handshake.lych": "Part of std/tls13: the handshake of the server, and session tickets.",
+        },
+        "sections": {
+            "": "std/tls13.lych",
+            "shared with the client": "std/tls13.lych",
+            "the certificates of the server": "std/tls13.lych",
+            "the block of a connection": "std/tls13_records.lych",
+            "input": "std/tls13_records.lych",
+            "output": "std/tls13_records.lych",
+            "the handshake": "std/tls13_handshake.lych",
+            "session tickets": "std/tls13_handshake.lych",
+            "without sockets, for tests": "std/tls13.lych",
+        },
+        "names": {},
+    },
+    "std/template.lych": {
+        "files": {"std/template_html.lych": "Part of std/template: the place of a value in the HTML, and how it is escaped there."},
+        "sections": {"": None},
+        "names": {
+            "std/template.lych": "TplPiece __tpl_err __tpl_scan TplValue __tpl_of __tpl_text __tpl_read __tpl_lookup __tpl_field __tpl_plain __tpl_run __tpl_render template_render template_render_list __tpl_with_lists",
+            "std/template_html.lych": "__tpl_prefix __tpl_alnum __tpl_hex2 escape_attr __tpl_attr escape_js __tpl_js __tpl_css __tpl_enc safe_url TplHtml __tpl_is_url_attr __tpl_ctx_at __tpl_js_quote __tpl_name_byte __tpl_follow __tpl_contexts __tpl_value __tpl_escape",
+        },
     },
     "std/regex.lych": {
         "files": {

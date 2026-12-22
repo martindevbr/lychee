@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 
+import chip
 import wasm
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -51,7 +52,7 @@ class Case:
     def stmt(self, depth):
         r = self.r
         self.size += 1
-        k = r.randrange(22)
+        k = r.randrange(24)
         if k < 10:
             # Mostly under a test that makes the index right, so that runs get far; the test
             # is also what the compiler may conclude from.
@@ -79,6 +80,18 @@ class Case:
             if r.random() < 0.3:
                 self.line("} else {")
                 self.block(depth)
+            self.line("}")
+        elif k > 21:
+            # Divisors and comparisons that the bounds of a variable may settle, or not.
+            self.n += 1
+            d, c, x = f"d{self.n}", r.choice([1, 2, 3, -1]), self.val()
+            self.line(f"{d} := {r.choice([-3, -2, -1, 0, 1, 2, 3, x])}")
+            self.line(f"for q{self.n} in 0..{r.randrange(1, 6)} {{")
+            self.line(f"\tif {d} {r.choice(['<', '<=', '>', '>=', '==', '!='])} {r.randrange(-3, 6)} {{ t = wrapping_add(t, 3) }} else {{ t = wrapping_add(t, 5) }}")
+            ops, e = ["<", "<=", ">", ">=", "==", "!="], r.randrange(-3, 6)
+            self.line(f"\tif {d} {r.choice(ops)} {e} {{ if {d} {r.choice(ops)} {e + r.randrange(-1, 2)} {{ t = wrapping_add(t, 11) }} else {{ t = wrapping_mul(t, 13) }} }}")
+            self.line(f"\t{r.choice(['', f'if {d} != 0 ', f'if {d} > 0 ', f'if {d} != 0 && {d} != 0 - 1 '])}{{ t = wrapping_add(t, ({x}) {r.choice('/%')} {d}) }}".replace("\t{", "\tif true {"))
+            self.line(f"\t{d} += {c}")
             self.line("}")
         elif k == 16 and self.ind > 1 and depth > 0:
             self.line(f"if {self.r.choice(self.vars)} > {r.randrange(1, 7)} {{ {r.choice(['break', 'continue'])} }}")
@@ -167,6 +180,7 @@ def main():
     ap.add_argument("--seed", type=int, default=random.randrange(1 << 30))
     ap.add_argument("--cases", type=int, default=400)
     ap.add_argument("--wasm", action="store_true", help="native against WebAssembly in node")
+    ap.add_argument("--chip", action="store_true", help="native against the ESP32-C3 in the simulator")
     a = ap.parse_args()
     print("seed", a.seed, flush=True)
     r = random.Random(a.seed)
@@ -178,7 +192,10 @@ def main():
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(program(r, n))
             exes = []
-            for tag, opt in (("full", ""), ("wasm" if a.wasm else "plain", "reuse,ranges")):
+            for tag, opt in (("full", ""), ("chip" if a.chip else "wasm" if a.wasm else "plain", "reuse,ranges")):
+                if tag == "chip":
+                    exes.append([wasm.lyc(), "run", "--target", "esp32c3", path])
+                    continue
                 if tag == "wasm":
                     err = wasm.build(path, os.path.join(d, f"w{done}.wasm"))
                     if err:
@@ -197,23 +214,27 @@ def main():
                     for exe in exes:
                         try:
                             p = subprocess.run([*exe, str(k), str(size)], capture_output=True, text=True, timeout=4)
-                            got.append((p.returncode, p.stdout, p.stderr))
+                            # A chip has one serial port for both.
+                            got.append((p.returncode, p.stdout + p.stderr, "") if a.chip else (p.returncode, p.stdout, p.stderr))
                         except subprocess.TimeoutExpired:
                             got.append("time")
                     if "time" in got:
                         skipped += 1
                         if got[0] != got[1]:
                             print("one of the two did not end:", k, size)
+                            if a.chip:
+                                # Slow is not that slow.
+                                sys.exit(1)
                         continue
                     stopped += got[0][0] != 0
                     if got[0] != got[1]:
                         keep = os.path.join(ROOT, "target", "fuzz_loops_fail.lych")
                         with open(path, encoding="utf-8") as i, open(keep, "w", encoding="utf-8", newline="\n") as o:
                             o.write(i.read())
-                        print(f"DIFFERENT: case {k}, n = {size}, program in {keep}\n  {'native' if a.wasm else 'all passes'}: {got[0]}\n  {'wasm' if a.wasm else 'without'}: {got[1]}")
+                        print(f"DIFFERENT: case {k}, n = {size}, program in {keep}\n  {'native' if a.wasm or a.chip else 'all passes'}: {got[0]}\n  {'chip' if a.chip else 'wasm' if a.wasm else 'without'}: {got[1]}")
                         sys.exit(1)
             done += n
-    print(f"{done} functions, 4 sizes each: the same {'native and as WebAssembly' if a.wasm else 'with and without the passes'}; {stopped} runs stopped with an error, {skipped} left out for time")
+    print(f"{done} functions, 4 sizes each: the same {'native and as WebAssembly' if a.wasm else 'native and on the chip' if a.chip else 'with and without the passes'}; {stopped} runs stopped with an error, {skipped} left out for time")
 
 
 main()

@@ -262,6 +262,32 @@ Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user
 
 **Traces.** A program cannot read its stack. The compiler writes the offset, file and line of every call to the custom section `lychee`, and the loader puts them together with the stack of a JavaScript `Error`. This costs nothing while the program runs.
 
+## RISC-V for chips
+
+`--target esp32c3`, also only in the compiler in Lychee; [docs/EMBEDDED.md](EMBEDDED.md) has the user's side, the memory and the reasons. The optimized form has values of 64 bits and the chip registers of 32, so there is one more form between the two:
+
+| File | Contents |
+|---|---|
+| `compiler/rv.lych` | which functions are kept, constants and globals, the image |
+| `compiler/rv_range.lych` | the range of every register, parameter, result and global, through the whole program |
+| `compiler/rv_lir.lych` | the second form: a flat list of RISC-V instructions on values of 32 bits |
+| `compiler/rv_select.lych`, `rv_arith.lych` | from the first form to the second |
+| `compiler/rv_flow.lych`, `rv_alloc.lych` | what is needed later, copies and unused instructions, linear scan |
+| `compiler/rv_emit.lych`, `rv_enc.lych`, `rv_stubs.lych` | frames, moves around calls, the size of jumps; encoding, 2 bytes where possible; the start, exceptions and short helpers |
+| `compiler/rv_trace.lych`, `rv_elf.lych` | the table for traces, the ELF file |
+| `compiler/rv_decode.lych`, `rv_sim.lych` | the simulator, which shares nothing with the encoder |
+| `std/os_chip*.lych` | the system layer: serial port and time, heap, traps, division, floats |
+
+**Halves.** Register `v` becomes the values `32 + 2v` and `33 + 2v`. When its range is from 0 to 2^32 - 1 the upper half is `x0`, and when it is from -2^31 to 2^31 - 1 it is the sign of the lower one, made where somebody asks for it. Parameters and results that always fit travel in one register. The ranges must hold whatever the order of the calls, so the analysis starts from no value at all and only grows; a range that keeps growing goes to the next of a few sizes. Functions that are values, or that machine code calls, take any 64-bit numbers.
+
+**Checks.** The carry of a sum is `sltu`. An overflow shows in the signs: with a second operand of known sign two of them are enough, else three. `add`, `sub` and products of numbers that cannot leave 64 bits have none.
+
+**Counts of references and traps** are calls of three short functions with `jal t0`, so that `ra` stays and a function without other calls needs no frame. The object is in `t6`. After the call for a trap come the number of the message and the place, which the trap reads as data.
+
+**Traces.** Each frame has its size in the table, and the return address at its top; the start of each function makes the frame first of all, so the walk is right at any instruction where a load can fail.
+
+**Finding an error.** `lyc code` prints the second form with the registers. `tests/tools/chip.py FILE` compares a file with native, and the fuzzers with `--chip` keep the program that differs in `target/`.
+
 ## Adding a target
 
 What the compiler knows about a system, apart from its code generator, is one entry of `tg_of` in [compiler/target.lych](../compiler/target.lych): its name for `--target`, the files of its system layer, the file that `std/tls` stands for, and what it lacks. A new target supplies:
@@ -269,10 +295,10 @@ What the compiler knows about a system, apart from its code generator, is one en
 1. **An entry in `tg_of`** and a bit for it in the modes of `load.lych` (`LD_WASM`).
 2. **A system layer** `std/os_<name>.lych`, also in `compiler/std_files.lych`, with every `__os_` function that `std/os_linux.lych` defines, with the same signatures. What the system does not have gets a body that does nothing and a line in `lacks`: the functions, what they are for, and the `fix:`. `tg_missing` then reports each place in the user's files from which the library reaches one. Memory starts with `__os_pages`, output with `__os_write`, the end with `__os_exit`; a system without files can begin with these.
 3. **A code generator** from the optimized functions of a `BkProg` to bytes: `xm_generate` with `ra_allocate` for a machine with registers, or `wm_generate`. `src/interp.rs` says in the fewest lines what each instruction means. What it needs of the program around them: the type table (`xm_type_table`), the static objects (`xm_static_at` has the layout), the globals, `__types` set before `__entry`, and the position of each call for the trace.
-4. **The primitives**: `__setgb __gsize __xchg __cas __xadd __pause __guard __unwind __sp __pc __code_start __trace_table __stop_word`, and `__trace` if the stack is not laid out as on x86-64. They can be machine code (`bk_is_stub`) or Lychee: a function `__wasm_NAME` of the layer takes the place of `__NAME`. What the generator calls by itself goes into `lw_roots`, else its body is never read.
+4. **The primitives**: `__setgb __gsize __xchg __cas __xadd __pause __guard __unwind __sp __pc __code_start __trace_table __stop_word`, and `__trace` if the stack is not laid out as on x86-64. They can be machine code (`bk_is_stub`) or Lychee: a function of the layer with the prefix of the target (`__wasm_NAME`, `__chip_NAME`) takes the place of `__NAME` or `NAME` of the prelude. What the generator calls by itself goes into `lw_roots`, else its body is never read.
 5. **Instructions the machine lacks** as functions of the layer (`BkProg.helpers`), and passes it is better off without (`OpOpts`).
 6. **A file format**, like `pe.lych`, `elf.lych` and the end of `wasm.lych`.
-7. **A line in `lyc_compile`**, and tests: `tests/tools/wasm.py` compares any program with the native one, and the random programs of `fuzz_loops.py`, `fuzz_floats.py` and `fuzz_refs.py` found most of the errors planted in this generator.
+7. **A line in `lyc_compile`**, and tests: `tests/tools/wasm.py` compares any program with the native one, and the random programs of `fuzz_loops.py`, `fuzz_floats.py` and `fuzz_refs.py` found most of the errors planted in the two generators that exist besides x86-64.
 
 ## Debugging
 
@@ -383,6 +409,40 @@ Time, as the median over 101 pairs of runs of the ratio new / old, in alternatin
 | Header of one word, with `__new32` and `__new48` | 13% less time |
 
 The last one was kept. It needs nothing from the program and helps the others too. New / old time, median of 41 pairs in alternating order (quartiles): `pipeline` 0.87 (0.84 to 0.90), `trees` 0.92 (0.86 to 0.96), `words` 0.91 (0.85 to 0.93), `objects` 0.99 (0.97 to 1.03). Rust now takes 0.88 (0.82 to 0.93) of the time of `pipeline`, before 0.78.
+
+### Where Linux and short texts lost time
+
+Measured on the same desktop, Linux as WSL 2, each process on one core, taking turns with Rust and C. Medians of 9 to 21 runs, in milliseconds; the machine had other work, so compare within a row.
+
+| Program | System | Before | After | Rust | C (gcc) |
+|---|---|---|---|---|---|
+| `pipeline` | Linux | 131 | 86 | 99 | |
+| `pipeline` | Windows | 77 | 76 | 71 | |
+| `words` | Linux | 128 (best 89) | 67 (best 51) | 84 (best 77) | 50 (best 42) |
+| `words` | Windows | 97 | 57 | 192 | |
+| primes, 1 thread | Linux | 1,288 | 1,245 | 1,217 | |
+| primes, 12 threads | Linux | 297 | 249 | 234 | |
+| primes, 12 threads | Windows | 244 | 235 | 226 | |
+
+**Page faults.** The first use of a page of 4 KB makes the kernel provide it, at about 2 microseconds under WSL. `pipeline` had 35,458 faults and spent 68 of its 131 ms in the kernel, where Rust had 22,653. For 128 MB, touching ordinary pages took 55 to 62 ms, asking for them in advance (`MAP_POPULATE`) 43 to 50, and huge pages of 2 MB 12. So the heap asks for huge pages from 4 MB on: 976 faults, 24 ms in the kernel, and 151 MB of memory at the peak instead of 138. `hello` and `trees` have the same faults and memory as before. On Windows huge pages need a privilege that programs do not have.
+
+**Primes.** The slices, the threads and the channel cost nothing that can be measured: each thread sends one message, and the ratio to Rust with 12 threads was close to that with one. The loop did more work per turn, which shows most when two threads share a core. It jumped over the 64-bit form of the divide, which is now out of line, and tested the divisor for 0 and for -1. `ranges` removes those tests, and any comparison with a constant, when the range of the value settles them: `d` starts at 3 and only grows. What is left is the overflow checks of `d * d` and `d += 2`.
+
+**Short texts.** The parts of `words` on Linux, in milliseconds (before pieces were read through aligned words, which costs 4% on Windows):
+
+| Part | Before | After |
+|---|---|---|
+| put the line together | 16 | 12 |
+| `split`: find the spaces, make the pieces | 8 + 18 | 7 + 12 |
+| look the word up | 10 | 7 |
+| store the new count | 23 | 5 |
+| `upper` | 20 | 11 |
+
+- The last 1 to 7 bytes of a text went one by one in the hash, the comparison, the copy and `upper`. Words of 2 to 7 letters end such a loop at a place the processor cannot guess. They are now one word, read whole and masked (`__tail`): a text and its room start and end at a multiple of 8. A piece in the middle of a text (`__piece`) comes from the one or two aligned words that hold it. [PLAYGROUND.md](PLAYGROUND.md#checking-memory) has how the checking mode holds both to what they were asked for.
+- `m[k] = (m[k] or 0) + 1` and `m[k] += x` find the key once (`map_update` in `lower.rs`), when `m` and `k` are locals, the value is not counted and the rest is arithmetic, which cannot touch the map.
+- Texts of up to 31 bytes are made by `__text`, which knows their block.
+
+**Texts that share the bytes of the text they were cut from** were not built. A piece needs an object of its own all the same, for its length and its address, so only copying the bytes would go away, which for a word is now one load and one store. In exchange a word kept in a map would keep the whole file it came from in memory, and a piece would not end with the zero byte that system calls need. A text without a block of its own (its bytes inside the reference) would remove the allocation, but would give `str` two forms that every function has to tell apart.
 
 ### Structs inside lists: a design that was not built
 

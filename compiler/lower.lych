@@ -157,6 +157,10 @@ struct LwLower {
 	// owned temporaries (operands) that are still waiting to be consumed
 	temps []int
 	loops []LwLoop
+	// the value that the only map read in the expression being lowered gives, when `known`
+	// (lw_map_update)
+	given int
+	known bool
 	// error register of the fallible call lowered last, or -1
 	last_err int
 	// second result of lw_eval_ref: the caller must release the value
@@ -339,9 +343,11 @@ struct LwReach {
 }
 
 // The functions that every program needs, whatever it calls. The last ones are of the system
-// layer for WebAssembly, whose generator calls them by itself.
+// layers for WebAssembly and for chips, whose generators call them by themselves.
 fn lw_roots() []str {
-	return ["__entry", "__trap", "__alloc_as", "__new32", "__new48", "__free", "__setgb", "__ovf_note", "__main_failed", "__wasm_xchg", "__wasm_cas", "__wasm_xadd", "__wasm_stop_word", "__wasm_trace", "__wasm_copy", "__wasm_fill", "__wasm_mulh", "__wasm_mulo"]
+	return ["__entry", "__trap", "__alloc_as", "__new32", "__new48", "__free", "__setgb", "__ovf_note", "__main_failed", "__wasm_copy", "__wasm_fill", "__wasm_mulh", "__wasm_mulo",
+		"__chip_copy", "__chip_fill", "__chip_div", "__chip_rem", "__chip_mulo", "__chip_fadd", "__chip_fsub", "__chip_fmul", "__chip_fdiv", "__chip_fsqrt",
+		"__chip_feq", "__chip_flt", "__chip_fle", "__chip_i2f", "__chip_f2i", "__trap_at", "__chip_exception"]
 }
 
 // The function that an expression names, or "": a call, or a function used as a value, which
@@ -787,7 +793,7 @@ fn lw_func(cx LwCx, k int) IrFunc {
 	if cx.borrowing { plan = bw_plan(cx.prog.types, cx.counts, f, lw_reach(cx, lw_effects(cx, f.body, lw_hidden(cx, f, alone), -1))) }
 	params := make([]int, 0)
 	for p in 0..len(f.params) { append(params, p) }
-	l := LwLower{cx: cx, f: IrFunc{name: f.name, params: params, blocks: [], nv: f.nslots}, out: [], dead: false, order: [], depth: 0, slot_types: f.slot_types, fallible: f.fallible, void: f.ret == TY_VOID, owned: [], temps: [], loops: [], last_err: -1, fresh: false, addr: 0, alone: alone, plan: plan, ovf: cx.ovf && !(trusted && starts_with(f.name, "__")), at: lw_pack(f.file, px_pos_line(f.pos)), file: f.file, main: f.name == "main" && f.fallible && !trusted}
+	l := LwLower{cx: cx, f: IrFunc{name: f.name, params: params, blocks: [], nv: f.nslots}, out: [], dead: false, order: [], depth: 0, slot_types: f.slot_types, fallible: f.fallible, void: f.ret == TY_VOID, owned: [], temps: [], loops: [], given: 0, known: false, last_err: -1, fresh: false, addr: 0, alone: alone, plan: plan, ovf: cx.ovf && !(trusted && starts_with(f.name, "__")), at: lw_pack(f.file, px_pos_line(f.pos)), file: f.file, main: f.name == "main" && f.fallible && !trusted}
 	entry := lw_block_new(l)
 	append(l.order, entry)
 	l.out = l.f.blocks[entry].insts
@@ -874,6 +880,7 @@ fn lw_finish(l LwLower) IrFunc {
 		}
 	}
 	l.f.blocks = blocks
+	for slot, ty in l.slot_types { lw_note(l, ir_reg(slot), ty) }
 	return l.f
 }
 
@@ -881,6 +888,19 @@ fn lw_finish(l LwLower) IrFunc {
 fn lw_new_reg(l LwLower) int {
 	l.f.nv += 1
 	return l.f.nv - 1
+}
+
+// Notes in the function that a value has a type of which some back end can make use.
+fn lw_note(l LwLower, v int, ty int) int {
+	if !ir_is_reg(v) { return v }
+	kind := IK_ANY
+	if l.cx.counts[ty] != LW_PLAIN { kind = IK_ADDRESS }
+	if ty == TY_BYTE || ty == TY_BOOL { kind = IK_BYTE }
+	if kind != IK_ANY {
+		while len(l.f.kinds) <= ir_num(v) { append(l.f.kinds, IK_ANY) }
+		l.f.kinds[ir_num(v)] = kind
+	}
+	return v
 }
 
 fn lw_mov(l LwLower, d int, s int) {
@@ -1228,6 +1248,7 @@ fn lw_stmt(l LwLower, s PxTS) {
 		TsBreak { lw_exit_loop(l, true) }
 		TsContinue { lw_exit_loop(l, false) }
 		TsExpr(e) {
+			if lw_map_update(l, e) { return }
 			v := lw_expr(l, e)
 			if l.cx.counts[e.ty] != LW_PLAIN { lw_release(l, v) }
 		}
@@ -1591,8 +1612,8 @@ fn lw_lend(l LwLower, e PxTE) int {
 			lw_mov(l, t, ir_reg(slot))
 			return ir_reg(t)
 		}
-		TeField(obj, _, idx) { return lw_load(l, lw_lend(l, obj), 8 * idx, IS_Q8) }
-		TeIndex(obj, idx) { return lw_element(l, lw_lend(l, obj), obj, idx, e.pos) }
+		TeField(obj, _, idx) { return lw_note(l, lw_load(l, lw_lend(l, obj), 8 * idx, IS_Q8), e.ty) }
+		TeIndex(obj, idx) { return lw_note(l, lw_element(l, lw_lend(l, obj), obj, idx, e.pos), e.ty) }
 		else { return lw_expr(l, e) }
 	}
 }
@@ -1620,6 +1641,67 @@ fn lw_lent(a PxTE) PxTE {
 	match a.k {
 		TeDataPtr(x) { return x }
 		else { return a }
+	}
+}
+
+// How often e reads the place m[k] of a map, for two locals. At least 2 stands for anything
+// that is not arithmetic on locals, constants and that place.
+fn lw_reads_place(e PxTE, m int, k int) int {
+	match e.k {
+		TeInt(_) { return 0 }
+		TeFloat(_) { return 0 }
+		TeBool(_) { return 0 }
+		TeLocal(_) { return 0 }
+		TeUnary(_, x) { return lw_reads_place(x, m, k) }
+		TeBinary(_, a, b) { return lw_reads_place(a, m, k) + lw_reads_place(b, m, k) }
+		TeCall(n, xs) {
+			if n == "__i2f" { return lw_reads_place(xs[0], m, k) }
+			if n == "__map_get" && lw_local(xs[0]) == m && lw_local(xs[1]) == k { return 1 }
+			return 2
+		}
+		TeMapOr(slot, d) {
+			match slot.k {
+				TeCall(_, xs) {
+					if lw_local(xs[0]) == m && lw_local(xs[1]) == k && lw_reads_place(d, m, k) == 0 { return 1 }
+				}
+				else { }
+			}
+			return 2
+		}
+		else { return 2 }
+	}
+}
+
+// `m[k] = (m[k] or 0) + 1` and `m[k] += x`: finds the key once. When it is there, the new value
+// goes to the address where the old one was read; else the statement runs as written. True
+// when e was such a statement, and has been lowered.
+fn lw_map_update(l LwLower, e PxTE) bool {
+	match e.k {
+		TeCall(name, args) {
+			if name != "__map_set" || l.cx.counts[args[2].ty] != LW_PLAIN { return false }
+			m := lw_local(args[0])
+			k := lw_local(args[1])
+			if m < 0 || k < 0 || lw_reads_place(args[2], m, k) != 1 { return false }
+			l.at = lw_pack(l.file, px_pos_line(e.pos))
+			p := lw_new_reg(l)
+			lw_emit(l, IrInst{op: IR_CALL, sub: l.at, d: p, x: l.cx.index["__map_slot"], y: -1, args: [ir_reg(m), ir_reg(k)]})
+			hit := lw_block_new(l)
+			miss := lw_block_new(l)
+			end := lw_block_new(l)
+			lw_br(l, CC_NE, ir_reg(p), 0, hit, miss)
+			lw_place(l, hit)
+			l.given = lw_load(l, ir_reg(p), 0, IS_Q8)
+			l.known = true
+			v := lw_expr(l, args[2])
+			l.known = false
+			lw_store(l, ir_reg(p), 0, v, IS_Q8)
+			lw_jmp(l, end)
+			lw_place(l, miss)
+			lw_expr(l, e)
+			lw_place(l, end)
+			return true
+		}
+		else { return false }
 	}
 }
 
@@ -1716,7 +1798,7 @@ fn lw_call(l LwLower, idx int, args []PxTE, value int, callee ?PxTE) int {
 	i.args = vals
 	lw_emit(l, i)
 	res := 0
-	if i.d >= 0 { res = ir_reg(i.d) }
+	if i.d >= 0 { res = lw_note(l, ir_reg(i.d), ret) }
 	if ret == TY_I32 { res = lw_un(l, IU_SEXT32, res) }
 	addr := res
 	if value >= 0 {
@@ -1953,6 +2035,7 @@ fn lw_expr(l LwLower, e PxTE) int {
 			return ir_reg(d)
 		}
 		TeCall(name, args) {
+			if l.known && name == "__map_get" { return l.given }
 			l.at = lw_pack(l.file, px_pos_line(e.pos))
 			i := l.cx.index[name]
 			if i < 0 { return lw_intrinsic(l, i, args, e.pos) }
@@ -1961,7 +2044,7 @@ fn lw_expr(l LwLower, e PxTE) int {
 		TeField(obj, _, idx) {
 			o := lw_eval_ref(l, obj)
 			fresh := l.fresh
-			x := lw_load(l, o, 8 * idx, IS_Q8)
+			x := lw_note(l, lw_load(l, o, 8 * idx, IS_Q8), e.ty)
 			kind := l.cx.counts[e.ty]
 			if kind != LW_PLAIN { lw_retain(l, x, kind) }
 			if fresh { lw_release(l, o) }
@@ -1972,7 +2055,7 @@ fn lw_expr(l LwLower, e PxTE) int {
 			fresh := l.fresh
 			mark := len(l.temps)
 			if fresh { lw_hold(l, o) }
-			x := lw_element(l, o, obj, idx, e.pos)
+			x := lw_note(l, lw_element(l, o, obj, idx, e.pos), e.ty)
 			lw_truncate(l.temps, mark)
 			kind := l.cx.counts[e.ty]
 			if kind != LW_PLAIN { lw_retain(l, x, kind) }
@@ -2050,7 +2133,10 @@ fn lw_expr(l LwLower, e PxTE) int {
 			lw_place(l, ok)
 			return ir_reg(r)
 		}
-		TeMapOr(slot, other) { return lw_map_or(l, slot, other, l.cx.counts[e.ty], e.pos) }
+		TeMapOr(slot, other) {
+			if l.known { return l.given }
+			return lw_map_or(l, slot, other, l.cx.counts[e.ty], e.pos)
+		}
 		TeCatch(inner, _, slot, body) { return lw_catch(l, inner, slot, body, e.ty) }
 		TeFuncRef(name) { return lw_static_addr(l, lw_static_func(l.cx.statics, l.cx.index[name])) }
 		TeClosure(name, envname, vals) {
@@ -2085,7 +2171,10 @@ fn lw_list(l LwLower, ty int, items []PxTE) int {
 	// The length, the capacity (whatever the block has room for, as in `__mk` of the prelude)
 	// and the address of the elements, which start inside the object.
 	lw_store(l, p, LW_LEN, n, IS_Q8)
-	room := lw_block_size(lw_block_class(words * 8)) - 8 - LW_INLINE
+	block := lw_block_size(lw_block_class(words * 8))
+	// The heap of a chip (std/os_chip_heap.lych) has blocks in steps of 16 bytes.
+	if has(l.cx.index, "__heap_take") { block = (words * 8 + 23) & -16 }
+	room := block - 8 - LW_INLINE
 	if bytes { room -= 1 } else { room = room >> 3 }
 	lw_store(l, p, LW_CAP, room, IS_Q8)
 	first := lw_bin(l, IB_ADD, 0, p, LW_INLINE)

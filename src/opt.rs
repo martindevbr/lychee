@@ -1233,6 +1233,18 @@ impl Rng {
     }
 }
 
+/// What a signed comparison gives when the ranges of its sides settle it.
+fn settled(cc: Cc, a: Rng, b: Rng) -> Option<bool> {
+    let pick = |yes: bool, no: bool| if yes { Some(true) } else if no { Some(false) } else { None };
+    match cc {
+        Cc::Eq => pick(a.lo == a.hi && b.lo == b.hi && a.lo == b.lo, a.hi < b.lo || b.hi < a.lo),
+        Cc::Lt => pick(a.hi < b.lo, a.lo >= b.hi),
+        Cc::Le => pick(a.hi <= b.lo, a.lo > b.hi),
+        Cc::Ne | Cc::Ge | Cc::Gt => settled(cc.negate(), a, b).map(|v| !v),
+        _ => None,
+    }
+}
+
 /// Exact bounds of `a op b` for + - *, which may not fit in 64 bits.
 fn arith_bounds(op: BinOp, a: Rng, b: Rng) -> (i128, i128) {
     let (al, ah, bl, bh) = (a.lo as i128, a.hi as i128, b.lo as i128, b.hi as i128);
@@ -1719,9 +1731,10 @@ fn pow2_div(i: &Inst) -> bool {
 /// values bounded by the test of the loop or `if` they sit under, such as `i + 1` below
 /// `while i < n`. A value that is never negative is also divided by a power of two with one
 /// shift, and its remainder taken with one mask, instead of the five instructions that round
-/// a negative value toward zero.
+/// a negative value toward zero. The tests of a divisor for 0 and for -1 go away when its range
+/// has neither.
 pub fn ranges(f: &mut Func) -> bool {
-    if !f.blocks.iter().any(|b| b.insts.iter().any(|i| pow2_div(i) || matches!(i, Inst::TrapIf(Cc::Uge, ..)) || matches!(i, Inst::Bin(op, ..) if op.checked().is_some()))) {
+    if !f.blocks.iter().any(|b| b.insts.iter().any(|i| pow2_div(i) || matches!(i, Inst::TrapIf(..)) || matches!(i, Inst::Bin(op, ..) if op.checked().is_some()))) {
         return false;
     }
     let n = f.blocks.len();
@@ -1746,6 +1759,7 @@ pub fn ranges(f: &mut Func) -> bool {
     let mut plain = Vec::new();
     let mut shifts = Vec::new();
     let mut inside = Vec::new();
+    let mut jumps = Vec::new();
     {
         let mut rs = Ranges { f, preds, idom, defs, base: vec![None; nv], busy: vec![false; nv], budget: 200_000, depth: 0 };
         for b in 0..n {
@@ -1753,6 +1767,22 @@ pub fn ranges(f: &mut Func) -> bool {
                 if let Inst::TrapIf(Cc::Uge, a, Val::V(len), ..) = rs.f.blocks[b].insts[k] {
                     if rs.defs[len as usize].len() == 1 && rs.at(a, b, k).lo >= 0 && rs.below(a, 0, len, b, k, 8) {
                         inside.push((b, k));
+                    }
+                    continue;
+                }
+                if let Inst::TrapIf(cc, a, c @ Val::I(_), ..) = rs.f.blocks[b].insts[k] {
+                    let r = rs.at(a, b, k);
+                    let c = rs.val(c);
+                    if settled(cc, r, c) == Some(false) {
+                        inside.push((b, k));
+                    }
+                    continue;
+                }
+                if let Inst::Br(cc, a, c @ Val::I(_), yes, no) = rs.f.blocks[b].insts[k] {
+                    let r = rs.at(a, b, k);
+                    let c = rs.val(c);
+                    if let Some(v) = settled(cc, r, c) {
+                        jumps.push((b, k, if v { yes } else { no }));
                     }
                     continue;
                 }
@@ -1789,10 +1819,16 @@ pub fn ranges(f: &mut Func) -> bool {
             }
         }
     }
+    for (b, k, to) in &jumps {
+        f.blocks[*b].insts[*k] = Inst::Jmp(*to);
+    }
     for (b, k) in inside.iter().rev() {
         f.blocks[*b].insts.remove(*k);
     }
-    !plain.is_empty() || !shifts.is_empty() || !inside.is_empty()
+    if !jumps.is_empty() {
+        cleanup(f);
+    }
+    !plain.is_empty() || !shifts.is_empty() || !inside.is_empty() || !jumps.is_empty()
 }
 
 // ---- inlining ----

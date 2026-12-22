@@ -951,6 +951,8 @@ enum Stub {
     Trap { entry: u32, msg: usize, place: usize },
     /// `LYCHEE_OVF=log`: reports an overflow and goes back.
     Note { entry: u32, back: u32, place: usize },
+    /// The 64-bit divide of rax by `reg`, for operands that do not fit in 32 bits.
+    Divide { entry: u32, back: u32, reg: u8 },
 }
 
 struct Emit<'e> {
@@ -1525,6 +1527,13 @@ impl<'e> Emit<'e> {
                     for r in regs.iter().rev() {
                         self.a.pop(*r);
                     }
+                    self.a.jmp(back);
+                }
+                Stub::Divide { entry, back, reg } => {
+                    self.a.bind(entry);
+                    self.a.b(0x48);
+                    self.a.b(0x99);
+                    self.a.rr(true, &[0xF7], 7, reg);
                     self.a.jmp(back);
                 }
                 Stub::Trap { entry, msg, place } => {
@@ -2125,12 +2134,8 @@ impl<'e> Emit<'e> {
                     self.a.jcc(Cc::Ne, slow);
                     self.a.rr(false, &[0x31], RDX, RDX);
                     self.a.rr(false, &[0xF7], 6, rb);
-                    self.a.jmp(done);
-                    self.a.bind(slow);
-                    self.a.b(0x48);
-                    self.a.b(0x99);
-                    self.a.rr(true, &[0xF7], 7, rb);
                     self.a.bind(done);
+                    self.stubs.push(Stub::Divide { entry: slow, back: done, reg: rb });
                 }
                 self.fin(d, if op == BinOp::Div { RAX } else { RDX });
             }

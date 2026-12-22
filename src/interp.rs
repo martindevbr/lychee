@@ -74,6 +74,10 @@ enum Native {
     /// `__alloc_as(n, type id)`, `__new32(head)` and `__new48(head)`: objects whose type is known.
     Typed,
     Sized(i64),
+    /// `__text(n)`: the object of a text of n bytes.
+    Text,
+    /// `__tail` (true: only at a multiple of 8) and `__piece`: 1 to 7 bytes of a text as a word.
+    Masked(bool),
     /// `__room`: the bytes of a block, which has no size class to tell them.
     Room,
 }
@@ -86,6 +90,9 @@ fn native_of(name: &str, check: bool) -> Native {
             "__new32" => return Native::Sized(24),
             "__new48" => return Native::Sized(40),
             "__room" => return Native::Room,
+            "__text" => return Native::Text,
+            "__tail" => return Native::Masked(true),
+            "__piece" => return Native::Masked(false),
             "__raw" => return Native::New(Kind::Raw),
             "__salloc" => return Native::New(Kind::Shared),
             "__chunk" => return Native::New(Kind::Chunk),
@@ -313,6 +320,32 @@ impl Vm {
                 i64::from_le_bytes(self.mem[i..i + 8].try_into().unwrap())
             }
         })
+    }
+
+    /// `__tail` and `__piece` of the prelude: the n bytes at a, 1 to 7, as a word with zeros
+    /// above them. A native program reads the whole aligned words that hold them. This looks
+    /// at the n bytes as at any others, so what lies around them cannot matter, and refuses
+    /// the rest of those words where it is not of the same block: a header or freed memory.
+    /// Blocks start at a multiple of 8 and their real size is one (`block_size`), so a word
+    /// with one byte of a block has no byte of another.
+    fn masked(&self, a: i64, n: i64, aligned: bool) -> Result<i64, String> {
+        if !(1..=7).contains(&n) {
+            return Err(format!("a masked read of {} bytes, where only 1 to 7 are right", n));
+        }
+        if aligned && a % 8 != 0 {
+            return Err(format!("a masked read at {:#x}, which is not a multiple of 8", a));
+        }
+        let Some(i) = self.may(a, n as usize, Use::ReadMany) else { return Ok(0) };
+        let (from, to) = (i & !7, (i + n as usize + 7) & !7);
+        if let Some(sh) = &self.shadow {
+            let around = |s: &u8| matches!(*s & !shadow::SECRET, shadow::NONE | shadow::RW | shadow::RO);
+            if to > self.mem.len() || !sh.map.get(from..to.min(sh.map.len())).map_or(false, |s| s.iter().all(around)) {
+                return Err(format!("a masked read at {:#x} reaches the memory of another block", a));
+            }
+        }
+        let mut w = [0; 8];
+        w[..n as usize].copy_from_slice(&self.mem[i..i + n as usize]);
+        Ok(i64::from_le_bytes(w))
     }
 
     fn st(&mut self, a: i64, v: i64, sz: Sz) -> Option<()> {
@@ -955,6 +988,32 @@ fn call(vm: &mut Vm, code: &Code, f: usize, args: &[i64], dst: Option<V>, err: O
             let p = new_native(vm, code, Kind::Object, n);
             let _ = vm.st(p - 8, 1 | tid << 32 | CHECKED_CLASS << 56, Sz::Q8);
             return set(vm, p);
+        }
+        Native::Text => {
+            // One byte more than the text, for the zero after it, and no room beyond that.
+            let n = arg(0);
+            let p = new_native(vm, code, Kind::Object, n.saturating_add(25));
+            for (at, v) in [(0, n), (8, n), (16, p + 24)] {
+                let _ = vm.st(p + at, v, Sz::Q8);
+            }
+            return set(vm, p);
+        }
+        Native::Masked(aligned) => {
+            let (p, n) = (arg(0), arg(1));
+            if vm.secrets && vm.secret_args.iter().any(|s| *s) {
+                stop_bad(vm, code, "a secret decides the address or the length of a masked read", None);
+            }
+            let v = vm.masked(p, n, aligned);
+            check_bad(vm, code);
+            let v = v.unwrap_or_else(|e| stop_bad(vm, code, &e, None));
+            // What comes from secret bytes stays secret.
+            if vm.secrets && vm.shadow.as_ref().map_or(false, |sh| sh.secret((p - BASE) as usize, n as usize)) {
+                let me = vm.cur;
+                if let (Some(d), Some(fr)) = (dst, vm.threads[me].frames.last_mut()) {
+                    fr.taint[d as usize] = true;
+                }
+            }
+            return set(vm, v);
         }
         Native::Room => {
             let Some(n) = vm.shadow.as_ref().and_then(|s| s.blocks.get(&arg(0))).filter(|b| b.live).map(|b| b.n) else {
