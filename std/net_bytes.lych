@@ -64,8 +64,8 @@ fn get_u64_le[T](data T, at int) int {
 	return get_u32_le(data, at) | (get_u32_le(data, at + 4) << 32)
 }
 
-// The number of 16 or 32 bits with its sign: get_i32 of protocols is signed(get_u32(b, at), 32).
-fn signed(v int, bits int) int {
+// The number of 16 or 32 bits with its sign: get_i32 of protocols is sign_extend(get_u32(b, at), 32).
+fn sign_extend(v int, bits int) int {
 	if bits < 1 || bits > 63 { return v }
 	if (v >> (bits - 1)) & 1 == 1 { return v - (1 << bits) }
 	return v
