@@ -69,6 +69,9 @@ struct Step {
 	// The directory to run in, from the root.
 	dir ?str
 	on ?[]str
+	// A command that says with its exit code whether this machine has what the step needs. Where it
+	// has not, the step is left out, and every report says so.
+	when ?[]str
 	env ?[]str
 	// The files that a task reads (see reach.lych); it runs in a directory with these alone.
 	// "~file" is there, but does not count: something made of others that are in the list.
@@ -169,13 +172,20 @@ fn finish(s Sys, cmd []str, dir str, vars []str, log str) !RunResult {
 }
 
 // The tasks of the project for a system, in the order of the file. Its files are in `tree`.
-fn expand(s Sys, p Project, home str, tree str) ![]Task {
+fn expand(s Sys, p Project, home str, tree str, lacking []str) ![]Task {
 	out := make([]Task, 0)
 	taken := make(map[str]bool)
 	sets := p.sets or make(map[str][]str)
 	for st in p.steps {
 		if !contains(st.on or [s.name], s.name) { continue }
 		words := words_of(p, s.name, home, tree)
+		if w := st.when {
+			r := finish(s, located(_fill_all(w, words), tree), tree, [], "${tree}-list.txt")?
+			if r.code != 0 {
+				append(lacking, st.name)
+				continue
+			}
+		}
 		files := [""]
 		if g := st.each {
 			files = make([]str, 0)

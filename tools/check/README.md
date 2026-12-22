@@ -38,6 +38,7 @@ sh tools/check/run.sh CHECK ...      both, for a machine that does nothing else,
 | `words` | what `{word}` stands for in commands, per system. `{home}`, `{tree}` (the copy of the files), `{tmp}` (a directory for this task alone), `{file}` and `{name}` are always there |
 | `build` | done once for each state of the files that it `reads`; what it `makes` is kept |
 | `each`, `list`, `but` | files, or the lines that a command prints; one task for each, without those named in `but` |
+| `when` | a command that fails where the machine lacks what the step needs; the report names such steps |
 | `on`, `env` | systems; variables |
 | `dir` | the directory to run in, from the root |
 | `reads` | the files a task gets: `src/*` (a * also stands for slashes), `src/main.c+` with all that it leads to (`follow`), `-src/old/*` without these, `@name` a list in `sets`, `~out/shop` there but not counted, since what it is made of is in the list. Without `reads` a task gets all files and always runs |

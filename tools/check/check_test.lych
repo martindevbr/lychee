@@ -401,10 +401,10 @@ test "a step that finds no file is an error" {
 	make_dirs("${d}/tests")
 	write_file("${d}/tests/a.txt", "")?
 	s := Sys{name: "none", spawn: (a, b, c, e, f) => no_proc(), detach: nothing, poll: q => 0, usage: q => [], stop: q => { }, born: q => 0, pid: () => 0, memory: () => [0, 0], ticks: () => [0, 0], ooms: () => 0, written: q => 0}
-	assert len(expand(s, with_step(Step{name: "{name}", each: ["tests/*.txt"], cmd: ["x"]}), "", d)?) == 1
-	assert error_of(expand(s, with_step(Step{name: "n", each: ["tests/*.lych"], cmd: ["x"]}), "", d)) != none
-	assert error_of(expand(s, with_step(Step{name: "n", each: ["tests/*.lych"], cmd: ["x", "{files}"]}), "", d)) != none
-	assert error_of(expand(s, with_step(Step{name: "{name}", each: ["tests/*.txt"], but: ["a"], cmd: ["x"]}), "", d)) != none
+	assert len(expand(s, with_step(Step{name: "{name}", each: ["tests/*.txt"], cmd: ["x"]}), "", d, [])?) == 1
+	assert error_of(expand(s, with_step(Step{name: "n", each: ["tests/*.lych"], cmd: ["x"]}), "", d, [])) != none
+	assert error_of(expand(s, with_step(Step{name: "n", each: ["tests/*.lych"], cmd: ["x", "{files}"]}), "", d, [])) != none
+	assert error_of(expand(s, with_step(Step{name: "{name}", each: ["tests/*.txt"], but: ["a"], cmd: ["x"]}), "", d, [])) != none
 	wipe(d)
 	delete_dir(parent(d))?
 	delete_dir(parent(parent(d)))?

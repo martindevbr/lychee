@@ -59,7 +59,7 @@
  ],
  "copies": {
   "tests/tools/interpreter.sh": "ec64caf824c5ba291445d9ad8821f020d9e0d07fc8bd44b25d260bb86c9b913f",
-  ".github/workflows/ci.yml": "d1925dfa295efdd3771acae7c4b4188b369fdf841d1e5a190f979e32a2ea8e9c"
+  ".github/workflows/ci.yml": "e854b9faf4ba57bab018604d9150a4b3b3361851cc485f2c0c2dfcf8e6d1b6e2"
  },
  "blocked": [
   "os error 225",
@@ -286,7 +286,7 @@
   {"name": "fuzz_check-more", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_check.py", "--seed", "12", "--files", "1500"]},
   {"name": "example:totals", "must": ["passed, 0 failed"], "cmd": ["{lychee}", "test", "examples/totals.lych"]},
   {"name": "example:totals-run", "cmd": ["{lychee}", "run", "examples/totals.lych"]},
-  {"name": "diff_xlsx", "on": ["linux"], "must": [" 0 files differ"], "cmd": ["{python}", "tests/tools/diff_xlsx.py", "{lychee}"]},
+  {"name": "diff_xlsx", "on": ["linux"], "when": ["{python}", "-c", "import openpyxl"], "must": [" 0 files differ"], "cmd": ["{python}", "tests/tools/diff_xlsx.py", "{lychee}"]},
   {"name": "diff_compress", "on": ["linux"], "cmd": ["{python}", "tests/tools/diff_compress.py"]},
   {"name": "diff_zip", "on": ["linux"], "cmd": ["{python}", "tests/tools/diff_zip.py"]},
   {"name": "fuzz_loops", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_loops.py", "--seed", "12", "--cases", "200"]},
