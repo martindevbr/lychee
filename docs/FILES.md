@@ -72,6 +72,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lower_emit | 270 | Writes blocks and instructions, and the reference counting of values |
 | lower_expr | 420 | Lowers expressions |
 | lower_facts | 360 | Facts about the program that the lowering needs: reachable functions, what each may change, slots that own their value |
+| lower_fields | 180 | Fields that no program text ever gives another value than the empty one: a read of them is that value |
 | lower_keep | 170 | References that a function may borrow, because something else keeps them alive |
 | lower_state | 220 | What the lowering works on: constants, the state of a function, static objects |
 | lower_stmt | 420 | Lowers statements |
