@@ -115,8 +115,8 @@ test "directories and appending" {
 	assert names == ["a.txt", "b.txt"]
 	delete_file("${dir}/a.txt")?
 	delete_file("${dir}/b.txt")?
+	assert len(list_dir(dir)?) == 0
 	delete_dir(dir)?
 	assert (list_dir(dir) or ["gone"]) == ["gone"]
-	assert len(list_dir(dir)?) == 0
 	assert len(list_dir("no/such/dir") or ["x"]) == 1
 }
