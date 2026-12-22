@@ -38,7 +38,7 @@ fn fx_flatten(toks []PxTok, nested bool, out []PxTok) {
 
 // Lexes a file that may not lex: the line of each error is blanked out (keeping every
 // position) and lexing starts again, so one bad text does not hide the whole file. The errors
-// are added to diags.
+// are added to diags; after 20 of them there are no tokens.
 fn fx_lex(src str, file str, diags []PxDiag) []PxTok {
 	text := src
 	for _ in 0..20 {
@@ -51,7 +51,7 @@ fn fx_lex(src str, file str, diags []PxDiag) []PxTok {
 		lines[k] = repeat(" ", len(lines[k]))
 		text = join(lines, "\n")
 	}
-	return []
+	return [PxTok{kind: TK_EOF, line: 1, col: 1, end_line: 1}]
 }
 
 fn fx_file(src str) FxFile {

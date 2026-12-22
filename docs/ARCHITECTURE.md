@@ -27,7 +27,7 @@ Which file to open for what. Read this page and then only the files it names: ev
 | a rule of the type checker, a message, a builtin | the `compiler/check*` file of that kind of code, `src/check.rs`; then add a case with `tests/tools/add_check_case.py` |
 | the code that comes out | `compiler/lower*`, `compiler/opt*`, `compiler/regalloc`, `compiler/x64*`; `src/lower.rs`, `src/opt.rs`, `src/regalloc.rs`, `src/x64.rs`; [BACKEND.md](BACKEND.md) |
 | the executable file | `compiler/pe`, `compiler/elf`; `src/pe.rs`, `src/elf.rs` |
-| a command | `compiler/lyc`; `src/main.rs`, `src/pkg.rs`, `src/lsp.rs`, `src/mcp.rs` |
+| a command | `compiler/lyc` and the file of its name; the language server is `compiler/lsp*`; `src/main.rs`, `src/pkg.rs`, `src/lsp.rs`, `src/mcp.rs` |
 | imports, packages, which names a file sees | `compiler/load*`; `src/main.rs`, `src/scope.rs`, `src/pkg.rs` |
 
 The two compilers must write the same bytes and the same messages, so a change to one is a change to both, in functions with matching names (`ck_binary` and `fn binary`, `lw_match` and the case of `match` in `src/lower.rs`).
@@ -83,8 +83,9 @@ Files that are long on purpose:
 | ast | 260 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
 | back | 120 | From the lowered program to the homes of its registers: the part of `generate` in src/x64.rs that comes before machine code |
 | borrow | 430 | Which references need no count of their own, a port of src/borrow.rs |
-| check | 5310 | Name resolution and type checking, a port of src/check.rs |
+| check | 5340 | Name resolution and type checking, a port of src/check.rs |
 | check_cases | 690 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
+| check_record | 250 | What a check records for the language server: every local declaration, every checked expression with its type and what its name refers to, and the types of ... |
 | check_tests | 180 | Tests of the type checker written in Lychee |
 | crypto_code | 340 | Written by src/stubs/gen.py; do not edit |
 | elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker: a port of src/elf.rs |
@@ -92,21 +93,30 @@ Files that are long on purpose:
 | fmt | 30 | Formats a Lychee file: lychee run compiler/fmt.lych file.lych Prints the canonical source, which also rewrites the accepted foreign forms (`let`, `->`, ... |
 | ir | 340 | The intermediate form between the typed tree and machine code, a port of src/ir.rs |
 | ir_tests | 300 | Tests of the back end written in Lychee, from the lowering to the executable files |
+| json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 500 | Source text to tokens, following src/lexer.rs |
-| load | 620 | The loader, following src/main.rs: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with ... |
+| load | 680 | The loader, following src/main.rs: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with ... |
 | lower | 2270 | Typed tree to intermediate form, a port of src/lower.rs, function by function |
+| lsp | 380 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
+| lsp_check | 220 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
+| lsp_complete | 490 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
+| lsp_names | 490 | Part of lsp: what the name at a place of the source refers to, from the notes of the checker and, where it left none, from the tokens around the name |
+| lsp_refs | 170 | Part of lsp: where a symbol is defined and every place it is written, for "go to definition", "find references" and "rename" |
+| lsp_show | 380 | Part of lsp: a symbol as text: the labels of functions, the page of a hover, the diagnostics and the outline of a document |
+| lsp_tests | 100 | Tests of the language server written in Lychee: positions, parsing that goes on after errors, what the checker records, and the answers about a small document |
+| lsp_text | 160 | Part of lsp: positions, ranges and addresses of files as the protocol writes them |
 | lyc | 460 | The Lychee compiler written in Lychee |
-| mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
+| mcp | 360 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
 | opt | 2260 | Passes over the intermediate form, a port of src/opt.rs, pass by pass and in the same order |
-| parser | 1530 | Tokens to syntax tree, following src/parser.rs: the same language, the same error messages and fix hints |
-| paths | 160 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
+| parser | 1580 | Tokens to syntax tree, following src/parser.rs: the same language, the same error messages and fix hints |
+| paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
 | pe | 230 | Writes a Windows x86-64 executable (PE32+) directly, without a linker: a port of src/pe.rs |
 | pkg | 600 | Packages: libraries kept in git repositories |
 | printer | 540 | Syntax tree back to canonical Lychee source |
 | regalloc | 490 | Register allocation by linear scan over live intervals, a port of src/regalloc.rs |
 | std_files | 30 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
-| summary | 230 | `summary <file\|module>`: the public signatures of a file, a package, a standard module or the core library |
+| summary | 240 | `summary <file\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | tast | 520 | The typed, lowered program that check.lych produces for the code generator, following what src/check.rs leaves in the Rust syntax tree after checking |
 | tests | 400 | Tests of the Lychee front end written in Lychee |
 | upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
@@ -129,7 +139,7 @@ Files that are long on purpose:
 | math | 1090 | Floating point math in pure Lychee |
 | os_linux | 1370 | Operating system layer for Linux x86-64 |
 | os_windows | 1240 | Operating system layer for Windows |
-| prelude | 3760 | Lychee runtime and core library |
+| prelude | 3780 | Lychee runtime and core library |
 | process | 50 | Other programs, started directly instead of through the shell |
 | regex | 860 | Regular expressions without backtracking blowup |
 | solve | 820 | Equations, integrals, differential equations and minima |

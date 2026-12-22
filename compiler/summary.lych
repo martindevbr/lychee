@@ -38,13 +38,19 @@ fn sm_fail(s SmState, path str, msg str, fix str) str {
 // The source of a standard module with that of its parts, by its import path, or "" for any
 // other path.
 fn sm_std(key str) str {
-	if key == "core" || key == "std/prelude" { return px_std_source("prelude") }
-	if key == "std/tls" || !(contains(ld_std_modules(), key) || contains(ld_std_hidden(), key)) { return "" }
-	src := px_std_source(key[4..])
-	for h in ld_std_hidden() {
-		if starts_with(h, "${key}_") { src += px_std_source(h[4..]) }
+	if key == "core" || key == "std/prelude" { return sm_with_parts("prelude", ld_base(false)) }
+	names := map(ld_std_hidden(), m => m[4..])
+	if key != "std/tls" && (contains(ld_std_modules(), key) || contains(ld_std_hidden(), key)) { return sm_with_parts(key[4..], names) }
+	return ""
+}
+
+// The source of a standard file followed by the parts of it that are in the list.
+fn sm_with_parts(name str, files []str) str {
+	texts := [px_std_source(name)]
+	for f in files {
+		if starts_with(f, "${name}_") { append(texts, px_std_source(f)) }
 	}
-	return src
+	return join(texts, "")
 }
 
 // A text as a literal, with the escapes of Rust's debug form.
@@ -102,9 +108,7 @@ fn sm_member(m PxMember) str {
 // The file of an import in the file at `path`, or "" for one that cannot be found.
 fn sm_import(s SmState, path str, import_path str) str {
 	if pk_is_package(import_path) { return pk_resolve(s.project, pk_cache_dir(), import_path, s.verified).file }
-	file := px_join(px_dir(path), import_path)
-	if find(px_base(file), ".") <= 0 { return "${file}.lych" }
-	return file
+	return px_source_path(px_join(px_dir(path), import_path))
 }
 
 fn sm_file(s SmState, path str) str {

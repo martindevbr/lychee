@@ -2036,16 +2036,16 @@ impl Server {
             }
             out.push(it);
         }
-        for s in an.prog.structs.iter().filter(|s| an.visible_def(MAIN_FILE, &s.name)) {
+        for s in an.prog.structs.iter().filter(|s| !s.name.starts_with("__") && an.visible_def(MAIN_FILE, &s.name)) {
             out.push(item(plain(&s.name), 22, "struct".into(), "1"));
         }
-        for e in an.prog.enums.iter().filter(|e| an.visible_def(MAIN_FILE, &e.name)) {
+        for e in an.prog.enums.iter().filter(|e| !e.name.starts_with("__") && an.visible_def(MAIN_FILE, &e.name)) {
             out.push(item(plain(&e.name), 13, "enum".into(), "1"));
             for (v, tys) in &e.variants {
                 out.push(item(plain(v), 20, format!("{} of {}", variant_label(plain(v), tys), plain(&e.name)), "1"));
             }
         }
-        for (n, e) in an.prog.consts.iter().filter(|c| an.visible_def(MAIN_FILE, &c.0)) {
+        for (n, e) in an.prog.consts.iter().filter(|c| !c.0.starts_with("__") && an.visible_def(MAIN_FILE, &c.0)) {
             out.push(item(plain(n), 21, format!("const {}", e.ty.show()), "1"));
         }
         // Import aliases.

@@ -20,6 +20,9 @@ fn px_absolute(p str) bool {
 
 // The path b inside the directory a, as the system writes it. An absolute b stands alone.
 fn px_join(a str, b str) str {
+	// On Windows `/x` is on the drive of a.
+	rooted := os_name() == "windows" && len(a) >= 2 && a[1] == ':' && len(b) > 0 && (b[0] == '/' || b[0] == '\\') && !(len(b) > 1 && (b[1] == '/' || b[1] == '\\'))
+	if rooted { return a[..2] + b }
 	if a == "" || px_absolute(b) { return b }
 	last := a[len(a) - 1]
 	if last == '/' || (last == '\\' && os_name() == "windows") { return a + b }
@@ -32,6 +35,19 @@ fn px_base(path str) str {
 	d := px_dir(path)
 	if len(d) < len(path) && (path[len(d)] == '/' || path[len(d)] == '\\') { return path[len(d) + 1..] }
 	return path
+}
+
+// The path of an import, with `.lych` added when its last part has no extension. A dot at the
+// start of a name makes none.
+fn px_source_path(path str) str {
+	p := path
+	while len(p) > 1 && (p[len(p) - 1] == '/' || p[len(p) - 1] == '\\') { p = p[..len(p) - 1] }
+	base := px_base(p)
+	if base == "" || base == "." || base == ".." { return path }
+	k := len(base) - 1
+	while k > 0 && base[k] != '.' { k -= 1 }
+	if k > 0 { return path }
+	return "${p}.lych"
 }
 
 // Creates a directory and the ones above it that are missing. Fails with the system's reason.

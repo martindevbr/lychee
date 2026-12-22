@@ -12,6 +12,7 @@ import "paths.lych"
 import "parser.lych"
 import "tast.lych"
 import "lower.lych"
+import "check_record.lych"
 
 // ---- the program before checking ----
 
@@ -540,6 +541,9 @@ struct PxCk {
 	depth int
 	// expected type of the expression checked next, or -1
 	expect int
+	// what the language server learns from the check; nothing is noted without `recording`
+	recording bool
+	rec CkRecord
 }
 
 struct PxNames {
@@ -1664,6 +1668,7 @@ fn ck_declare(c PxCk, name str, ty int, pos int) int {
 	c.nslots += 1
 	append(c.slot_types, ty)
 	append(c.slot_names, name)
+	if c.recording { ck_note_decl(c, name, slot, ty, pos) }
 	top[name] = slot
 	return slot
 }
@@ -2082,7 +2087,9 @@ fn ck_expr(c PxCk, u PxU) PxTE {
 	expect := c.expect
 	c.expect = -1
 	r := ck_kind(c, u, fok, discard, expect)
-	return PxTE{k: r.k, ty: r.ty, pos: u.pos}
+	e := PxTE{k: r.k, ty: r.ty, pos: u.pos}
+	if c.recording { ck_note(c, u, e) }
+	return e
 }
 
 fn ck_kind(c PxCk, u PxU, fok bool, discard bool, expect int) PxTE {
@@ -3338,6 +3345,7 @@ fn ck_lambda(c PxCk, names []str, types []?PxType, full bool, ret_t PxType, fall
 	fr.infer_ret = infer
 	fr.self_name = self_name
 	ck_restore(c, fr)
+	if c.recording { ck_note_enter(c) }
 	for k, name in names { ck_declare(c, name, ptys[k], pos) }
 	id := c.nlambda
 	c.nlambda += 1
@@ -3372,6 +3380,7 @@ fn ck_lambda(c PxCk, names []str, types []?PxType, full bool, ret_t PxType, fall
 	cur := c.outer[k]
 	remove(c.outer, k)
 	ck_restore(c, cur)
+	if c.recording { ck_note_leave(c) }
 	has_env := len(inner.cap_names) > 0
 	pnames := names[..]
 	fptys := ptys[..]
@@ -4280,6 +4289,7 @@ fn ck_match(c PxCk, u PxU, arms []PxUArm, has_else bool, els []PxUS, pos int) Px
 		if found >= 0 {
 			tys = vtys[found]
 			tag = found
+			if c.recording { ck_note_arm(c, arm, vnames[found], t) }
 			if contains(seen, arm.variant) { ck_error(c, arm.pos, "E024", "variant '${arm.variant}' appears twice in this match", "keep one arm") }
 			append(seen, arm.variant)
 			if len(arm.binds) != len(tys) {
@@ -4485,7 +4495,7 @@ fn ck_upper(s str) bool {
 }
 
 fn ck_new(prog PxProgram) PxCk {
-	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: make([]map[str]int, 0), slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), touched: make([]int, 0), outer: make([]PxFrame, 0), expect: -1, gfuncs: make(map[str]PxPFunc), g_ptys: make(map[str][]int), g_ret: make(map[str]int), gstructs: make(map[str]PxPStruct), redirect_pos: -1, gs_ftys: make(map[str][]int), genums: make(map[str]PxPEnum), ge_vtys: make(map[str][][]int), inst_gen: make(map[str]str), inst_args: make(map[str][]int), pending: make([]PxPending, 0), new_funcs: make([]PxTFunc, 0), new_structs: make([]PxTStruct, 0), new_enums: make([]PxTEnum, 0), env_fns: make(map[str]bool), parses: prog.parses, json_ok: make(map[str]bool), m: PxNames{fscopes: prog.scopes, exports: prog.exports, homes: prog.homes, std_names: make(map[str]bool), type_files: make(map[str]int)}}
+	return PxCk{tt: tt_new(), diags: make([]PxDiag, 0), sigs: make(map[str]PxSig), structs: make(map[str]int), s_fields: make([][]str, 0), s_ftys: make([][]int, 0), enums: make(map[str]int), e_names: make([][]str, 0), e_tys: make([][][]int, 0), variants: make(map[str]PxVariant), consts: make(map[str]PxTE), globals: make(map[str]int), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted, scopes: make([]map[str]int, 0), slot_types: make([]int, 0), assigned: make([]int, 0), slot_names: make([]str, 0), holder: make([]int, 0), held: make([]int, 0), edge_pos: make([]int, 0), tenv: make(map[str]int), known: make(map[int]str), env: -1, env_name: "", cap_names: make([]str, 0), cap_tys: make([]int, 0), cap_vals: make([]PxTE, 0), captured: make([]int, 0), touched: make([]int, 0), outer: make([]PxFrame, 0), expect: -1, gfuncs: make(map[str]PxPFunc), g_ptys: make(map[str][]int), g_ret: make(map[str]int), gstructs: make(map[str]PxPStruct), redirect_pos: -1, gs_ftys: make(map[str][]int), genums: make(map[str]PxPEnum), ge_vtys: make(map[str][][]int), inst_gen: make(map[str]str), inst_args: make(map[str][]int), pending: make([]PxPending, 0), new_funcs: make([]PxTFunc, 0), new_structs: make([]PxTStruct, 0), new_enums: make([]PxTEnum, 0), env_fns: make(map[str]bool), parses: prog.parses, json_ok: make(map[str]bool), rec: ck_record_new(), m: PxNames{fscopes: prog.scopes, exports: prog.exports, homes: prog.homes, std_names: make(map[str]bool), type_files: make(map[str]int)}}
 }
 
 // Registers or replaces the fields of a struct.
@@ -4514,7 +4524,10 @@ fn ck_put_enum(c PxCk, name str, variants []str, vtys [][]int) {
 }
 
 fn px_check(prog PxProgram) PxCheckOut {
-	c := ck_new(prog)
+	return ck_program(ck_new(prog), prog)
+}
+
+fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 	tt := c.tt
 	out := PxTProg{types: tt, funcs: make([]PxTFunc, 0), structs: make([]PxTStruct, 0), enums: make([]PxTEnum, 0), const_names: make([]str, 0), const_vals: make([]PxTE, 0), global_names: make([]str, 0), global_tys: make([]int, 0), files: prog.files, trusted: prog.trusted}
 	// Names of the standard library, and the file of every type.
@@ -4626,6 +4639,7 @@ fn px_check(prog PxProgram) PxCheckOut {
 			ck_valid_type(c, id, s.pos, false)
 			append(ftys, id)
 		}
+		if c.recording { append(c.rec.struct_tys, ck_note_types(c, s.ftys, s.tparams, ftys)) }
 		if len(s.tparams) == 0 {
 			ck_put_struct(c, s.name, s.fields, ftys)
 			append(out.structs, PxTStruct{name: s.name, fields: s.fields, ftys: ftys, file: s.file, pos: s.pos})
@@ -4643,6 +4657,7 @@ fn px_check(prog PxProgram) PxCheckOut {
 				append(ids, id)
 			}
 			append(vtys, ids)
+			if c.recording { append(c.rec.variant_tys, ck_note_types(c, tys, e.tparams, ids)) }
 		}
 		if len(e.tparams) == 0 {
 			if !has(c.structs, e.name) {
@@ -4718,6 +4733,11 @@ fn px_check(prog PxProgram) PxCheckOut {
 			c.g_ret[f.name] = ret
 		}
 	}
+	if c.recording {
+		c.rec.func_tys = fptys
+		c.rec.func_rets = frets
+		c.rec.consts = out.const_vals
+	}
 	// The functions of the program are all checked; of the library, the ones that the program
 	// reaches, each when a checked body first names it. LYCHEE_CHECK=all checks every function
 	// of the library, for those who work on it.
@@ -4739,7 +4759,11 @@ fn px_check(prog PxProgram) PxCheckOut {
 			next += 1
 			f := prog.funcs[i]
 			if f.is_ext || len(f.tparams) > 0 { continue }
+			// The language server reports on the program. The library is not checked again at every
+			// edit, except for its generic functions, whose errors are those of a call.
+			if c.recording && !all && prog.trusted[f.file] { continue }
 			c.redirect_pos = -1
+			if c.recording { ck_note_func(c, i) }
 			tf := ck_body(c, prog, f, f.name, fptys[i], frets[i], make(map[str]int), make(map[int]str), 0, ck_show(c, frets[i]))
 			bodies[i] = tf
 			lw_walk(r, tf.body, (x, s) => { }, ck_reach_expr)
@@ -4751,6 +4775,7 @@ fn px_check(prog PxProgram) PxCheckOut {
 			c.redirect_pos = p.site_pos
 			c.redirect_file = p.site_file
 			c.redirect_name = px_plain(p.name)
+			if c.recording { ck_note_instance(c, p.name, r.index) }
 			tf := ck_body(c, prog, p.tmpl, p.name, p.ptys, p.ret, p.tenv, p.known, p.depth, p.ret_text)
 			append(insts, tf)
 			lw_walk(r, tf.body, (x, s) => { }, ck_reach_expr)

@@ -11,7 +11,7 @@ Build and check, from the root of the repository:
 ```
 cargo build --release                                 the compiler, target/release/lychee
 target/release/lychee test tests/json.lych            one test file; run those of what you changed
-target/release/lychee test compiler/check_tests.lych  the checker in Lychee (also tests, ir_tests)
+target/release/lychee test compiler/check_tests.lych  the checker in Lychee (also tests, ir_tests, lsp_tests)
 cargo test --release                                  tests of the Rust compiler; checks all of std/
 python tests/tools/compare_ir.py --only file          both compilers write the same files
 python tests/tools/bootstrap.py --suite               the compiler in Lychee builds itself and runs every test

@@ -421,7 +421,7 @@ fn px_escape(lx PxLexer, c int, line int, col int) !int {
 	if c == 'r' { return 13 }
 	if c == '0' { return 0 }
 	if c == '\\' || c == '"' || c == '\'' || c == '$' { return c }
-	fail px_lex_fail(lx, line, col, "unknown escape '\\${chr(c)}'", "valid escapes: \\n \\t \\r \\0 \\\\ \\\" \\' \\$")
+	fail px_lex_fail(lx, line, col, "unknown escape '\\${px_latin1(c)}'", "valid escapes: \\n \\t \\r \\0 \\\\ \\\" \\' \\$")
 }
 
 // Reads a string body after the opening quote. `${expr}` becomes a code part.

@@ -407,7 +407,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
     for (i, (name, t)) in prog.globals.iter().enumerate() {
         c.globals.insert(name.clone(), (i, t.clone()));
     }
-    for (name, e) in &prog.consts {
+    for (name, e) in prog.consts.iter_mut() {
         let ty = match e.kind {
             EK::Int(_) => Type::Int,
             EK::Float(_) => Type::Float,
@@ -418,9 +418,8 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
                 Type::Err
             }
         };
-        let mut e = e.clone();
         e.ty = ty;
-        c.consts.insert(name.clone(), e);
+        c.consts.insert(name.clone(), e.clone());
     }
     for f in prog.funcs.iter_mut() {
         let trusted = c.trusted[f.pos.file as usize];
@@ -479,6 +478,11 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
             t += 1;
             let f = &mut prog.funcs[fi];
             if f.ext.is_some() || !f.tparams.is_empty() {
+                continue;
+            }
+            // The language server reports on the program. The library is not checked again at
+            // every edit, except for its generic functions, whose errors are those of a call.
+            if recording && !all && c.trusted[f.pos.file as usize] {
                 continue;
             }
             let ret_text = f.ret.show();

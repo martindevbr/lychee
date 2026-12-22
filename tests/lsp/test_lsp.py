@@ -142,7 +142,7 @@ def labels(result):
 
 
 def main():
-    exe = sys.argv[1] if len(sys.argv) > 1 else default_exe()
+    exe = os.path.abspath(sys.argv[1]) if len(sys.argv) > 1 else default_exe()
     # Packages of the fixture project tests/pkgproj come from its own cache.
     os.environ["LYCHEE_PKG"] = os.path.join(ROOT, "tests", "pkgproj", "cache")
     c = Client(exe)

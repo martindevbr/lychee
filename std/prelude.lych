@@ -2660,6 +2660,27 @@ fn read_line() ?str {
 	return str(line)
 }
 
+// The next n bytes of standard input; fewer only at its end.
+fn read_bytes(n int) []byte {
+	flush()
+	out := make([]byte, 0)
+	b := __addr(out)
+	if n > 0 { __grow(b, 1, n) }
+	while __ld(b) < n {
+		if __ip == __ie {
+			if __ib == 0 { __ib = __chunk(65536) }
+			__ip = 0
+			__ie = max(__os_stdin(__ib, 65536), 0)
+			if __ie == 0 { break }
+		}
+		k := min(n - __ld(b), __ie - __ip)
+		__copy(__ld(b + 16) + __ld(b), __ib + __ip, k)
+		__st(b, __ld(b) + k)
+		__ip = __ip + k
+	}
+	return out
+}
+
 // All that is left of standard input.
 fn read_all() str {
 	flush()
