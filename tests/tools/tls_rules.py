@@ -1,0 +1,444 @@
+"""The rules of certificates (RFC 5280, RFC 6125) and of the TLS 1.3 client (RFC 8446), one by one.
+
+    python3 tests/tools/tls_rules.py [--check] [--only text] [path to lychee]
+
+Each case is a server that does one thing: most of them one thing wrong, which the client of
+std/http has to refuse with the right message and, where the RFC names one, the right alert.
+The rest are unusual and right, and have to work. The server and its certificates come from
+minitls.py. Linux only (or WSL): on Windows the client is SChannel. --check runs the client in
+the interpreter with every access to memory checked.
+"""
+
+import argparse
+import os
+import struct
+import subprocess
+import sys
+import tempfile
+import threading
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from minitls import *  # noqa: E402,F403
+
+ROOT = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+
+CLIENT = """import "std/http"
+fn main() {
+	for url in args() {
+		r := http_get(url) catch e {
+			println("error", e)
+			flush_line()
+			continue
+		}
+		println(r.status, r.body)
+	}
+}
+fn flush_line() { }
+"""
+
+# ---- certificates ----
+
+ROOT_KEY, MID_KEY, LEAF_KEY, OTHER_KEY = EcKey("root"), EcKey("mid"), EcKey("leaf"), EcKey("other")
+ROOT_NAME, MID_NAME, LEAF_NAME = name("Test Root"), name("Test Intermediate", "Test"), name("localhost")
+CA = [basic(), usage(0x06)]
+GOOD = [basic(False), usage(0x80), ext_usage(SERVER_AUTH), san("localhost")]
+
+ROOT_CERT = cert(ROOT_NAME, ROOT_NAME, ROOT_KEY, ROOT_KEY, CA)
+OLD_ROOT = cert(name("Old Root"), name("Old Root"), OTHER_KEY, OTHER_KEY, CA, NOW - 90 * DAY, NOW - DAY)
+# Same name and key as an expired root: the good one has to be found.
+TWIN_OLD = cert(name("Twin"), name("Twin"), OTHER_KEY, OTHER_KEY, CA, NOW - 90 * DAY, NOW - DAY)
+TWIN = cert(name("Twin"), name("Twin"), OTHER_KEY, OTHER_KEY, CA)
+SMALL_RSA = RsaKey("small", 1024)
+BIG_RSA = RsaKey("big", 2048)
+
+
+def leaf(exts=GOOD, key=LEAF_KEY, issuer=ROOT_NAME, signer=ROOT_KEY, subject=LEAF_NAME, **kw):
+    return cert(subject, issuer, key, signer, exts, **kw)
+
+
+def mid(exts=CA, key=MID_KEY, issuer=ROOT_NAME, signer=ROOT_KEY, subject=MID_NAME, **kw):
+    return cert(subject, issuer, key, signer, exts, **kw)
+
+
+def under(ca_exts, leaf_exts=GOOD, subject=LEAF_NAME, **kw):
+    """A chain of an intermediate with these extensions and a leaf."""
+    return [leaf(leaf_exts, issuer=MID_NAME, signer=MID_KEY, subject=subject), mid(ca_exts, **kw)]
+
+
+def named(*names, **kw):
+    return [basic(False), san(*names, **kw)]
+
+
+def broken_signature():
+    c = bytearray(leaf())
+    c[-1] ^= 1
+    return bytes(c)
+
+
+def long_chain(n):
+    """n intermediates in a row."""
+    out, issuer, signer = [], ROOT_NAME, ROOT_KEY
+    for i in range(n):
+        k, nm = EcKey("step%d" % i), name("Step %d" % i)
+        out.insert(0, cert(nm, issuer, k, signer, CA))
+        issuer, signer = nm, k
+    return [leaf(issuer=issuer, signer=signer)] + out
+
+
+UNTRUSTED = "not from a trusted authority"
+HOST = "for another host name"
+EXPIRED = "expired or is not valid yet"
+UNREADABLE = "certificate that cannot be read"
+CRITICAL = "critical extension that is not supported"
+SERVER = "not meant for a server"
+ISSUE = "may not issue certificates"
+NAMES = "may not issue certificates for this name"
+KEY = "key that is not accepted"
+INVALID = "invalid message"
+OK = "200 hello"
+
+UNKNOWN_EXT = "1.3.6.1.4.1.99999.1"
+TWO_ALGS = seq(oid("1.2.840.10045.4.3.3"))
+MIDDLE = [san("localhost"), basic(False)]
+
+# name, chain, what the client says, alert (None: not looked at), url host, key of the server
+CERTS = [
+    ("a plain chain", lambda: [leaf()], OK),
+    ("a chain with an intermediate", lambda: under(CA), OK),
+    ("intermediates out of order, with one that does not belong", lambda: [long_chain(3)[0], OLD_ROOT] + long_chain(3)[:0:-1], OK),
+    ("the root sent too", lambda: [leaf(), ROOT_CERT], OK),
+    ("RSA leaf, PSS signature", lambda: [leaf(key=BIG_RSA)], OK, None, "localhost", BIG_RSA),
+    ("RSA authority", lambda: [leaf(issuer=name("RSA Root"), signer=BIG_RSA)], OK),
+    ("two roots of one name, the first expired", lambda: [leaf(issuer=name("Twin"), signer=OTHER_KEY)], OK),
+    # Signatures and issuers (RFC 5280, 6.1.3 a)
+    ("broken signature", lambda: [broken_signature()], UNTRUSTED, 46),
+    ("signed by a stranger with the name of the root", lambda: [leaf(signer=OTHER_KEY)], UNTRUSTED, 46),
+    ("self-signed", lambda: [cert(LEAF_NAME, LEAF_NAME, LEAF_KEY, LEAF_KEY, GOOD)], UNTRUSTED),
+    ("the intermediate is missing", lambda: under(CA)[:1], UNTRUSTED),
+    ("two different signature algorithms (4.1.1.2)", lambda: [leaf(inner_alg=TWO_ALGS)], UNREADABLE, 42),
+    ("an RSA key of 1024 bits in the leaf", lambda: [leaf(key=SMALL_RSA)], KEY, None, "localhost", SMALL_RSA),
+    ("an RSA key of 1024 bits in an authority", lambda: [leaf(issuer=MID_NAME, signer=SMALL_RSA), mid(key=SMALL_RSA)], KEY),
+    # Validity (4.1.2.5, 6.1.3 a 2)
+    ("expired", lambda: [leaf(nb=NOW - 9 * DAY, na=NOW - DAY)], EXPIRED),
+    ("not valid yet", lambda: [leaf(nb=NOW + DAY)], EXPIRED),
+    ("expired intermediate", lambda: under(CA, nb=NOW - 9 * DAY, na=NOW - DAY), "intermediate certificate has expired"),
+    ("expired root", lambda: [leaf(issuer=name("Old Root"), signer=OTHER_KEY)], "root certificate has expired"),
+    ("a time with a sign in it", lambda: [leaf(raw_validity=seq(tlv(0x17, b"-10101000000Z"), when(NOW + DAY)))], UNREADABLE),
+    ("a time not in Z form", lambda: [leaf(raw_validity=seq(tlv(0x17, b"2001010000+0100"[:13]), when(NOW + DAY)))], UNREADABLE),
+    ("a generalized time", lambda: [leaf(raw_validity=seq(tlv(0x18, b"20200101000000Z"), tlv(0x18, b"20991231235959Z")))], OK),
+    # Names (RFC 6125, 6.4; RFC 5280, 4.2.1.6)
+    ("another host", lambda: [leaf(named("example.com"))], HOST),
+    ("only the common name says localhost", lambda: [leaf([basic(False)])], HOST),
+    ("capital letters", lambda: [leaf(named("LocalHost"))], OK),
+    ("a zero byte in the name", lambda: [leaf(named("localhost\x00.example.com"))], HOST),
+    ("a wildcard for one label", lambda: [leaf(named("*.sub.localhost"))], OK, None, "a.sub.localhost"),
+    ("a wildcard does not cover two labels", lambda: [leaf(named("*.sub.localhost"))], HOST, None, "a.b.sub.localhost"),
+    ("a wildcard does not cover the name itself", lambda: [leaf(named("*.sub.localhost"))], HOST, None, "sub.localhost"),
+    ("a wildcard right under the top", lambda: [leaf(named("*.localhost"))], HOST, None, "a.localhost"),
+    ("a wildcard alone", lambda: [leaf(named("*"))], HOST),
+    ("a wildcard inside a label", lambda: [leaf(named("a*.sub.localhost"))], HOST, None, "ab.sub.localhost"),
+    ("a wildcard that is not the first label", lambda: [leaf(named("a.*.localhost"))], HOST, None, "a.sub.localhost"),
+    ("an address", lambda: [leaf(named(ips=[(127, 0, 0, 1)]))], OK, None, "127.0.0.1"),
+    ("another address", lambda: [leaf(named(ips=[(127, 0, 0, 2)]))], HOST, None, "127.0.0.1"),
+    ("an address written as a DNS name", lambda: [leaf(named("127.0.0.1"))], HOST, None, "127.0.0.1"),
+    # Basic constraints and path length (4.2.1.9, 6.1.4 k to m)
+    ("an intermediate that is no authority", lambda: under([basic(False), usage(0x06)]), ISSUE),
+    ("an intermediate without basic constraints", lambda: under([usage(0x06)]), ISSUE),
+    ("a leaf that issues", lambda: [leaf(issuer=LEAF_NAME, signer=OTHER_KEY, subject=name("x")), leaf(key=OTHER_KEY)], ISSUE),
+    ("path length 0 with a leaf below", lambda: under([basic(True, 0), usage(0x06)]), OK),
+    ("path length 0 with an intermediate below", lambda: [leaf(issuer=name("Low"), signer=OTHER_KEY), cert(name("Low"), MID_NAME, OTHER_KEY, MID_KEY, CA), mid([basic(True, 0), usage(0x06)])], "longer than an authority allows"),
+    ("path length 1 with an intermediate below", lambda: [leaf(issuer=name("Low"), signer=OTHER_KEY), cert(name("Low"), MID_NAME, OTHER_KEY, MID_KEY, CA), mid([basic(True, 1), usage(0x06)])], OK),
+    ("a chain of nine", lambda: long_chain(7), OK),
+    ("a chain of twelve", lambda: long_chain(10), "chain is too long"),
+    # Key usage (4.2.1.3, 6.1.4 n) and extended key usage (4.2.1.12)
+    ("an authority that may not sign certificates", lambda: under([basic(), usage(0x80)]), ISSUE),
+    ("a leaf that may not sign (RFC 8446, 4.4.2.2)", lambda: [leaf([basic(False), usage(0x20), san("localhost")])], SERVER),
+    ("a leaf for clients only", lambda: [leaf([ext_usage(CLIENT_AUTH), san("localhost")])], SERVER),
+    ("a leaf for any use", lambda: [leaf([ext_usage("2.5.29.37.0"), san("localhost")])], OK),
+    ("an intermediate for clients only", lambda: under(CA + [ext_usage(CLIENT_AUTH)]), ISSUE),
+    # Critical extensions (4.2)
+    ("an unknown critical extension in the leaf", lambda: [leaf(GOOD + [ext(UNKNOWN_EXT, b"\x05\x00", True)])], CRITICAL),
+    ("an unknown extension that is not critical", lambda: [leaf(GOOD + [ext(UNKNOWN_EXT, b"\x05\x00")])], OK),
+    ("an unknown critical extension in an intermediate", lambda: under(CA + [ext(UNKNOWN_EXT, b"\x05\x00", True)]), CRITICAL),
+    ("policy constraints, critical", lambda: under(CA + [ext("2.5.29.36", seq(tlv(0x80, b"\x00")), True)]), CRITICAL),
+    ("certificate policies, critical", lambda: [leaf(GOOD + [ext("2.5.29.32", seq(seq(oid("2.23.140.1.2.1"))), True)])], OK),
+    ("the same extension twice", lambda: [leaf(GOOD + [san("example.com")])], UNREADABLE),
+    ("extensions in version 1", lambda: [leaf(version=0)], UNREADABLE),
+    # Name constraints (4.2.1.10)
+    ("a permitted name", lambda: under(CA + [constraints([dns_tree("localhost")])]), OK),
+    ("a name that is not permitted", lambda: under(CA + [constraints([dns_tree("example.com")])]), NAMES),
+    ("an excluded name", lambda: under(CA + [constraints(excluded=[dns_tree("localhost")])]), NAMES),
+    ("constraints that are not critical hold too", lambda: under(CA + [constraints(excluded=[dns_tree("localhost")], critical=False)]), NAMES),
+    ("a name below an excluded one", lambda: under(CA + [constraints(excluded=[dns_tree("localhost")])], named("a.sub.localhost")), NAMES, None, "a.sub.localhost"),
+    ("a name that only ends like a permitted one", lambda: under(CA + [constraints([dns_tree("host")])]), NAMES),
+    ("a wildcard over an excluded name", lambda: under(CA + [constraints(excluded=[dns_tree("b.sub.localhost")])], named("*.sub.localhost")), NAMES, None, "a.sub.localhost"),
+    ("an address outside the permitted ones", lambda: under(CA + [constraints([tlv(0x87, bytes([10, 0, 0, 0, 255, 0, 0, 0]))])], named(ips=[(127, 0, 0, 1)])), NAMES, None, "127.0.0.1"),
+    ("an address inside the permitted ones", lambda: under(CA + [constraints([tlv(0x87, bytes([127, 0, 0, 0, 255, 0, 0, 0]))])], named(ips=[(127, 0, 0, 1)])), OK, None, "127.0.0.1"),
+    ("a subject outside the permitted names", lambda: under(CA + [constraints([tlv(0xA4, name("x", "Other")[:0] + seq(tlv(0x31, seq(oid("2.5.4.10"), tlv(12, b"Other")))))])]), NAMES),
+    ("a subject inside the permitted names", lambda: under(CA + [constraints([tlv(0xA4, seq(tlv(0x31, seq(oid("2.5.4.10"), tlv(12, b"Good")))))])], subject=name("localhost", "Good")), OK),
+    ("a kind of name that cannot be compared, constrained", lambda: under(CA + [constraints([tlv(0x81, b"example.com")])], [san("localhost", others=[tlv(0x81, b"a@example.com")])]), NAMES),
+    # Encoding (4.1, X.690 10.1)
+    ("bytes after the certificate", lambda: [leaf(tail=b"\x00")], UNREADABLE),
+    ("not a certificate", lambda: [b"\x30\x03\x02\x01\x00"], UNREADABLE),
+    ("an empty certificate", lambda: [b""], UNREADABLE),
+    ("a length in more bytes than needed", lambda: [leaf(spki=b"\x30\x81" + LEAF_KEY.spki()[1:])], UNREADABLE),
+    ("a key that is not on its curve", lambda: [leaf(spki=LEAF_KEY.spki()[:-1] + bytes([LEAF_KEY.spki()[-1] ^ 1]))], "signature does not match"),
+    ("no certificate at all", lambda: [], "no certificate"),
+]
+
+# ---- the handshake ----
+
+
+def pieces(sizes):
+    """Sends the flight in records of these sizes, over and over."""
+    def go(s, ms):
+        data, i = b"".join(ms), 0
+        while data:
+            n = sizes[i % len(sizes)]
+            s.send(22, data[:n])
+            data, i = data[n:], i + 1
+    return go
+
+
+def with_between(kind, data):
+    """The flight, with something between two pieces of a message."""
+    def go(s, ms):
+        flight = b"".join(ms)
+        s.send(22, flight[:50])
+        s.send(kind, data)
+        s.send(22, flight[50:])
+    return go
+
+
+def raw_between(data):
+    def go(s, ms):
+        s.send(22, ms[0])
+        s.sock.sendall(data)
+        for m in ms[1:]:
+            s.send(22, m)
+    return go
+
+
+def app(*steps):
+    def go(s):
+        for step in steps:
+            step(s)
+    return go
+
+
+def data(body):
+    return lambda s: s.send(23, body)
+
+
+def key_update(asks, body=None, more=b""):
+    def go(s):
+        s.send(22, message(24, bytes([asks]) if body is None else body) + more)
+        s.writer = s.writer.update()
+    return go
+
+
+def expect_update(s):
+    # The client answers a KeyUpdate that asks with one of its own, then changes keys.
+    kind, body = s.read()
+    if (kind, body) != (22, message(24, b"\x00")):
+        raise ValueError("no KeyUpdate from the client: %r" % ((kind, body),))
+    s.reader = s.reader.update()
+
+
+def close_notify(s):
+    s.send(21, b"\x01\x00")
+
+
+def raw(b):
+    return lambda s: s.sock.sendall(b)
+
+
+def flipped(s, ms):
+    r = bytearray(s.writer.seal(22, ms[0]))
+    r[-1] ^= 1
+    s.sock.sendall(bytes(r))
+
+
+TICKET = message(4, bytes(8) + b"\x01a" + b"\x00\x03xyz" + b"\x00\x00")
+HALF = len(answer("hello")) - 3
+HRR = bytes.fromhex("cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c")
+OLD = "does not offer TLS 1.3"
+CLOSED = "connection closed"
+
+HANDSHAKE = [
+    # name, what the server does otherwise, what the client says, alert
+    # Records (5.1, 5.2, 5.4)
+    ("the flight in one record", {"flight": pieces([16384])}, OK),
+    ("the flight in tiny records", {"flight": pieces([1, 2, 3, 100])}, OK),
+    ("padding", {"flight": lambda s, ms: [s.sock.sendall(s.writer.seal(22, m, 300)) for m in ms]}, OK),
+    ("a record that does not authenticate", {"flight": flipped}, INVALID, 20),
+    ("a record of padding only", {"flight": lambda s, ms: s.sock.sendall(s.writer.seal(0, b"", 20))}, INVALID, 10),
+    ("an empty piece of a handshake message", {"flight": lambda s, ms: s.send(22, b"")}, INVALID, 10),
+    ("a record longer than 2^14 + 256", {"flight": lambda s, ms: s.sock.sendall(record(23, bytes(16641)))}, INVALID, 22),
+    ("a content longer than 2^14", {"flight": lambda s, ms: s.send(22, message(8, bytes(16381)))}, INVALID, 22),
+    ("a record of no known type", {"flight": lambda s, ms: s.sock.sendall(record(99, b"x"))}, INVALID, 10),
+    ("a plain record after the keys", {"flight": lambda s, ms: s.sock.sendall(record(22, ms[0]))}, INVALID, 10),
+    ("application data during the handshake", {"flight": lambda s, ms: s.send(23, b"x")}, INVALID, 10),
+    ("another record between the pieces of a message", {"flight": with_between(23, b"x")}, INVALID, 10),
+    ("an answer in plain HTTP", {"hello_records": b"HTTP/1.1 400 Bad Request\r\n\r\n"}, INVALID, 10),
+    # change_cipher_spec (5, D.4)
+    ("no change_cipher_spec", {"after_hello": b""}, OK),
+    ("change_cipher_spec in the middle", {"flight": raw_between(record(20, b"\x01"))}, OK),
+    ("change_cipher_spec with another content", {"after_hello": record(20, b"\x02")}, INVALID, 10),
+    ("change_cipher_spec of two bytes", {"after_hello": record(20, b"\x01\x01")}, INVALID, 10),
+    ("change_cipher_spec inside an encrypted record", {"flight": lambda s, ms: s.send(20, b"\x01")}, INVALID, 10),
+    # ServerHello (4.1.3, 4.2)
+    ("another legacy version", {"sh_version": b"\x03\x04"}, INVALID, 47),
+    ("another session id", {"sh_sid": bytes(32)}, INVALID, 47),
+    ("no session id", {"sh_sid": b""}, INVALID, 47),
+    ("a compression method", {"sh_compression": b"\x01"}, INVALID, 47),
+    ("a cipher that was not offered", {"sh_suite": b"\x13\x02"}, "cipher in common", 47),
+    ("an old server: no supported_versions (downgrade)", {"sh_exts": lambda s: s.hello_extensions()[1:]}, OLD, 70),
+    ("an old server with the mark of a downgrade", {"sh_exts": [], "sh_random": bytes(24) + b"DOWNGRD\x01"}, OLD, 70),
+    ("TLS 1.2 in supported_versions", {"sh_exts": lambda s: [extension(43, b"\x03\x03"), s.hello_extensions()[1]]}, OLD, 47),
+    ("no key share", {"sh_exts": lambda s: s.hello_extensions()[:1]}, "no key exchange", 109),
+    ("a key share of another group", {"sh_exts": lambda s: [s.hello_extensions()[0], extension(51, b"\x00\x17\x00\x20" + s.pub)]}, "no key exchange", 47),
+    ("a key share of a wrong length", {"sh_exts": lambda s: [s.hello_extensions()[0], extension(51, b"\x00\x1d\x00\x1f" + s.pub[:31])]}, "no key exchange", 47),
+    ("a key share of zeros (7.4.2)", {"share": bytes(32)}, "invalid key", 47),
+    ("an extension that was not asked for", {"sh_exts": lambda s: s.hello_extensions() + [extension(41, b"\x00\x00")]}, INVALID, 110),
+    ("an extension twice", {"sh_exts": lambda s: s.hello_extensions() + s.hello_extensions()[:1]}, INVALID, 47),
+    ("an extension that goes past the message", {"sh_exts": lambda s: s.hello_extensions() + [b"\x00\x33\x00\x90abc"]}, INVALID, 50),
+    ("a HelloRetryRequest", {"sh_random": HRR, "sh_exts": [extension(43, b"\x03\x04"), extension(51, b"\x00\x17")]}, "asks for another group", 40),
+    ("a session id longer than the message", {"hello_records": lambda s: record(22, message(2, b"\x03\x03" + bytes(32) + b"\xff" + bytes(20)))}, INVALID, 50),
+    ("a ServerHello cut short", {"hello_records": lambda s: record(22, message(2, b"\x03\x03"))}, INVALID, 50),
+    ("another message first", {"hello_records": record(22, message(8, bytes(60)))}, INVALID, 10),
+    ("more bytes with the ServerHello (5.1)", {"hello_records": lambda s: record(22, s.server_hello() + message(8, b"\x00\x00"))}, INVALID, 10),
+    ("a message of 16 MB announced", {"hello_records": record(22, b"\x02\xff\xff\xff" + bytes(100))}, "too long", 47),
+    # Alerts (6)
+    ("the server refuses", {"hello_records": record(21, b"\x02\x28")}, "no TLS version or cipher in common"),
+    ("the server fails", {"flight": lambda s, ms: s.send(21, b"\x02\x50")}, "sent alert 80"),
+    ("the connection ends in the handshake", {"flight": lambda s, ms: s.sock.shutdown(1)}, CLOSED),
+    # EncryptedExtensions (4.3.1)
+    ("empty EncryptedExtensions", {"ee_exts": []}, OK),
+    ("server_name and supported_groups", {"ee_exts": [extension(0, b""), extension(10, b"\x00\x02\x00\x1d")]}, OK),
+    ("a protocol that was not offered (RFC 7301)", {"ee_exts": [extension(16, b"\x00\x03\x02h2")]}, INVALID, 47),
+    ("two protocols", {"ee_exts": [extension(16, b"\x00\x0c\x02h2\x08http/1.1")]}, INVALID, 47),
+    ("key_share in EncryptedExtensions", {"ee_exts": [extension(51, b"\x00\x00")]}, INVALID, 110),
+    ("EncryptedExtensions with a wrong length", {"edit_ee": lambda s, m: message(8, b"\x00\x09\x00")}, INVALID, 50),
+    # The order of messages (4, 4.4)
+    ("a request for a client certificate", {"order": ["ee", "request", "cert", "cv", "fin"]}, OK),
+    ("a request with a context", {"order": ["ee", "request", "cert", "cv", "fin"], "request_context": b"\x01a"}, INVALID, 50),
+    ("no EncryptedExtensions", {"order": ["cert", "cv", "fin"]}, "unexpected message", 10),
+    ("no certificate", {"order": ["ee", "fin"]}, "unexpected message", 10),
+    ("no CertificateVerify", {"order": ["ee", "cert", "fin"]}, "unexpected message", 10),
+    ("CertificateVerify before the certificate", {"order": ["ee", "cv", "cert", "fin"]}, "unexpected message", 10),
+    ("two certificates messages", {"order": ["ee", "cert", "cert", "cv", "fin"]}, "unexpected message", 10),
+    ("a request after the certificate", {"order": ["ee", "cert", "request", "cv", "fin"]}, "unexpected message", 10),
+    ("a message with no meaning here", {"edit_ee": lambda s, m: message(1, bytes(40))}, "unexpected message", 10),
+    # Certificate and CertificateVerify (4.4.2, 4.4.3)
+    ("a certificate with a context", {"cert_context": b"\x01a"}, INVALID, 50),
+    ("an extension of a certificate not asked for", {"cert_exts": extension(5, b"\x01\x00\x00\x00")}, INVALID, 110),
+    ("a certificate longer than its message", {"edit_cert": lambda s, m: message(11, b"\x00\x00\x00\x08\x00\x01\x00abcde")}, INVALID, 50),
+    ("a list of certificates longer than its message", {"edit_cert": lambda s, m: message(11, b"\x00\xff\xff\xff")}, INVALID, 50),
+    ("an empty Certificate message", {"edit_cert": lambda s, m: message(11, b"")}, INVALID, 50),
+    ("the signature of another key", {"cv_key": OTHER_KEY}, "signature does not match", 51),
+    ("a signature over another transcript", {"cv_transcript": lambda s: s.transcript + b"x"}, "signature does not match", 51),
+    ("the signature of a client", {"cv_text": b"TLS 1.3, client CertificateVerify"}, "signature does not match", 51),
+    ("the scheme of another key", {"cv_scheme": 0x0804}, "signature does not match", 51),
+    ("a scheme that was not offered (SHA-1)", {"cv_scheme": 0x0203}, "signature does not match", 51),
+    ("a signature cut short", {"edit_cv": lambda s, m: message(15, m[4:-5])}, INVALID, 50),
+    ("a CertificateVerify of two bytes", {"edit_cv": lambda s, m: message(15, b"\x04\x03")}, INVALID, 50),
+    # Finished and the transcript (4.4.1, 4.4.4)
+    ("a wrong Finished", {"fin": bytes(32)}, "Finished message is wrong", 51),
+    ("a short Finished", {"fin": lambda s: hmac.new(label(s.ss, "finished", b"", 32), sha(s.transcript), hashlib.sha256).digest()[:16]}, "Finished message is wrong", 51),
+    ("another hello in the transcript", {"fin": lambda s: hmac.new(label(s.ss, "finished", b"", 32), sha(s.transcript[1:]), hashlib.sha256).digest()}, "Finished message is wrong", 51),
+    ("more bytes after Finished in its record", {"flight": lambda s, ms: s.send(22, b"".join(ms) + TICKET)}, INVALID, 10),
+    # After the handshake (4.6, 5, 6.1)
+    ("a ticket before the answer", {"app": app(lambda s: s.send(22, TICKET), data(answer("hello")), close_notify)}, OK),
+    ("a ticket in two records", {"app": app(lambda s: s.send(22, TICKET[:5]), lambda s: s.send(22, TICKET[5:]), data(answer("hello")), close_notify)}, OK),
+    ("empty application data", {"app": app(data(b""), data(answer("hello")), close_notify)}, OK),
+    ("the server changes its keys", {"app": app(data(answer("hello")[:20]), key_update(0), data(answer("hello")[20:]), close_notify)}, OK),
+    ("the server asks for new keys", {"app": app(key_update(1), data(answer("hello")), expect_update, close_notify)}, OK),
+    ("a KeyUpdate of 2", {"app": app(key_update(2), data(answer("hello")))}, CLOSED, 47),
+    ("a KeyUpdate of two bytes", {"app": app(key_update(0, b"\x00\x00"), data(answer("hello")))}, CLOSED, 47),
+    ("more bytes after a KeyUpdate", {"app": app(key_update(0, None, TICKET), data(answer("hello")))}, CLOSED, 10),
+    ("a request for a certificate after the handshake", {"app": app(lambda s: s.send(22, message(13, b"\x00\x00\x00")), data(answer("hello")))}, CLOSED, 10),
+    ("a ClientHello from the server", {"app": app(lambda s: s.send(22, message(1, bytes(40))), data(answer("hello")))}, CLOSED, 10),
+    ("data inside a handshake message", {"app": app(lambda s: s.send(22, TICKET[:5]), data(answer("hello")))}, CLOSED, 10),
+    ("change_cipher_spec after the handshake", {"app": app(raw(record(20, b"\x01")), data(answer("hello")))}, CLOSED, 10),
+    ("a changed record", {"app": app(raw(record(23, bytes(40))), data(answer("hello")))}, CLOSED, 20),
+    ("user_canceled, then close_notify", {"app": app(data(answer("hello", False)), lambda s: s.send(21, b"\x01\x5a"), close_notify)}, OK),
+    # Truncation (6.1)
+    ("a body that ends with close_notify", {"app": app(data(answer("hello", False)), close_notify)}, OK),
+    ("a body that ends with the connection", {"app": app(data(answer("hello", False)))}, CLOSED),
+    ("a body that ends with an alert", {"app": app(data(answer("hello", False)), lambda s: s.send(21, b"\x02\x50"))}, CLOSED),
+    ("a body shorter than its length", {"app": app(data(answer("hello")[:HALF]), close_notify)}, CLOSED),
+]
+
+
+def run_cases(cases, lychee, check):
+    """cases: (name, chain, key, overrides, host, want, alert). Returns the number that failed."""
+    sock, port = listen()
+    said = []
+
+    def serve():
+        for c in cases:
+            conn, _ = sock.accept()
+            s = Server(conn, c[1], c[2], c[3])
+            err = None
+            try:
+                s.run()
+            except Exception as e:  # a server that could not go on is a failure of the case
+                err = "%s: %s" % (type(e).__name__, e)
+            said.append((s.alert, err))
+
+    t = threading.Thread(target=serve, daemon=True)
+    t.start()
+    with tempfile.TemporaryDirectory() as d:
+        roots = os.path.join(d, "roots.pem")
+        with open(roots, "w") as f:
+            f.write("".join(pem(c) for c in (OLD_ROOT, TWIN_OLD, TWIN, ROOT_CERT, cert(name("RSA Root"), name("RSA Root"), BIG_RSA, BIG_RSA, CA))))
+        src, exe = os.path.join(d, "client.lych"), os.path.join(d, "client")
+        with open(src, "w") as f:
+            f.write(CLIENT.replace("\t\t\tflush_line()\n", "").replace("fn flush_line() { }\n", ""))
+        env = dict(os.environ, SSL_CERT_FILE=roots)
+        if check:
+            env["LYCHEE_INTERP"] = "check"
+            cmd = [lychee, "run", src]
+        else:
+            subprocess.run([lychee, "build", src, "-o", exe], check=True, stdout=subprocess.DEVNULL)
+            cmd = [exe]
+        r = subprocess.run(cmd + ["https://%s:%d/" % (c[4], port) for c in cases], env=env, capture_output=True, text=True, timeout=1200)
+    lines = r.stdout.splitlines()
+    t.join(30)
+    failed = 0
+    if r.returncode != 0:
+        failed += 1
+        print("FAIL the client ended with %d after %d cases\n%s" % (r.returncode, len(lines), r.stderr[-3000:]))
+    for i, c in enumerate(cases):
+        got = lines[i] if i < len(lines) else "(nothing)"
+        alert, err = said[i] if i < len(said) else (None, "no connection")
+        good = c[5] in got and (c[6] is None or alert == (2, c[6])) and (err is None or c[5] != OK)
+        if not good:
+            failed += 1
+            print("FAIL %s: wanted %r and alert %s, got %r and alert %s%s" % (c[0], c[5], c[6], got, alert, "; server: " + err if err else ""))
+    return failed
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--check", action="store_true")
+    ap.add_argument("--only", default="")
+    ap.add_argument("lychee", nargs="?", default=os.path.join(ROOT, "target", "release", "lychee"))
+    a = ap.parse_args()
+    if not sys.platform.startswith("linux"):
+        sys.exit("tls_rules.py runs on Linux (or in WSL)")
+    cases = []
+    for c in CERTS:
+        c = c + (None,) * (6 - len(c))
+        cases.append((c[0], c[1], c[5] or LEAF_KEY, {}, c[4] or "localhost", c[2], c[3]))
+    for c in HANDSHAKE:
+        cases.append((c[0], lambda: [leaf()], LEAF_KEY, c[1], "localhost", c[2], c[3] if len(c) > 3 else None))
+    cases = [(n, chain(), k, o, h, w, al) for n, chain, k, o, h, w, al in cases if a.only in n]
+    failed = run_cases(cases, os.path.abspath(a.lychee), a.check)
+    print("tls rules: %d cases, %d failed" % (len(cases), failed))
+    sys.exit(failed > 0)
+
+
+if __name__ == "__main__":
+    main()

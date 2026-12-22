@@ -195,7 +195,7 @@ fn __tls_send(t TlsState, sock int, data str) bool {
 }
 
 // Receives and decrypts. Appends the plain bytes to out and returns their count; 0 when
-// the server ended the connection, -1 on failure, -2 when the time limit passed.
+// the server ended the connection with close_notify, -1 on failure, -2 when the time limit passed.
 fn __tls_recv(t TlsState, sock int, out []byte) int {
 	bufs := make([]int, 8)
 	desc := make([]int, 2)
@@ -239,7 +239,9 @@ fn __tls_recv(t TlsState, sock int, out []byte) int {
 			if c != 0x80090318 { return -1 }
 		}
 		k := __recv_into(sock, t.enc, 32768)
-		if k <= 0 { return k }
+		// The end of the connection without close_notify: somebody may have cut it.
+		if k == 0 { return -1 }
+		if k < 0 { return k }
 	}
 	return -1
 }

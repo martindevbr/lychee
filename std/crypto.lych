@@ -1328,7 +1328,7 @@ fn __rsa_open(n []byte, e []byte, sig []byte) ?[]byte {
 	while at < len(n) && n[at] == 0 { at += 1 }
 	nb := n[at..]
 	size := len(nb)
-	if size < 64 || len(sig) > size || len(e) > 8 { return none }
+	if size < 64 || len(sig) != size || len(e) > 8 { return none }
 	k := (size + 7) / 8
 	nn := __bn(nb, k)
 	if nn[0] & 1 == 0 { return none }
@@ -1705,6 +1705,8 @@ fn __der_int(b []byte, at int, out []int) ?[]byte {
 	if at + 2 > len(b) || b[at] != 2 { return none }
 	n := b[at + 1]
 	if n >= 128 || n == 0 || at + 2 + n > len(b) { return none }
+	// Not negative, and no zero byte that is not needed.
+	if b[at + 2] >= 128 || (n > 1 && b[at + 2] == 0 && b[at + 3] < 128) { return none }
 	out[0] = at + 2 + n
 	return b[at + 2..at + 2 + n]
 }
@@ -1727,9 +1729,10 @@ fn __ecdsa(c int, key []byte, digest []byte, sig []byte) bool {
 	if len(sig) < 8 || sig[0] != 0x30 { return false }
 	body := 2
 	if sig[1] >= 128 {
-		if sig[1] != 0x81 { return false }
+		if sig[1] != 0x81 || sig[2] < 128 { return false }
 		body = 3
 	}
+	if sig[body - 1] != len(sig) - body { return false }
 	next := make([]int, 1)
 	rb := __der_int(sig, body, next) or []
 	sb := __der_int(sig, next[0], next) or []

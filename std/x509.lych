@@ -32,6 +32,16 @@ struct X509Cert {
 	server_ok bool
 	// False when a key usage is present without certificate signing.
 	sign_ok bool
+	// False when a key usage is present without digital signatures, which TLS 1.3 needs.
+	use_ok bool
+	// How many certificates may follow this authority before the last one, or -1.
+	path_len int
+	// Names this authority may or may not issue for, and the tags of the names of this
+	// certificate that are neither DNS names nor addresses.
+	subtrees []X509Subtree
+	other_names []int
+	// A critical extension is there that this module does not know: the certificate is refused.
+	strange bool
 }
 
 // One DER element: its tag, where its content starts and ends, where the element began.
@@ -43,8 +53,9 @@ struct DerItem {
 }
 
 fn __der(b []byte, at int, limit int) !DerItem {
-	if at + 2 > limit { fail "truncated DER" }
+	if at < 0 || at + 2 > limit { fail "truncated DER" }
 	tag := b[at]
+	if tag & 31 == 31 { fail "bad DER tag" }
 	var n int = b[at + 1]
 	p := at + 2
 	if n >= 128 {
@@ -53,6 +64,8 @@ fn __der(b []byte, at int, limit int) !DerItem {
 		n = 0
 		for i in 0..k { n = n * 256 + b[p + i] }
 		p += k
+		// DER has one way to write a length, the shortest.
+		if n < 128 || b[p - k] == 0 { fail "bad DER length" }
 	}
 	if p + n > limit { fail "truncated DER" }
 	return DerItem{tag: tag, at: p, end: p + n, start: at}
@@ -65,6 +78,10 @@ fn __der_hex(b []byte, d DerItem) str {
 // Seconds since 1970 of a UTCTime or GeneralizedTime in Z form.
 fn __der_time(b []byte, d DerItem) !int {
 	s := __as_str(b[d.at..d.end])
+	if len(s) == 0 || s[len(s) - 1] != 'Z' { fail "bad time" }
+	for c in s[..len(s) - 1] {
+		if c < '0' || c > '9' { fail "bad time" }
+	}
 	if d.tag == 0x17 {
 		if len(s) != 13 { fail "bad time" }
 		y := parse_int(s[0..2])?
@@ -73,14 +90,13 @@ fn __der_time(b []byte, d DerItem) !int {
 	} else if d.tag != 0x18 || len(s) != 15 {
 		fail "bad time"
 	}
-	if s[14] != 'Z' { fail "bad time" }
 	y := parse_int(s[0..4])?
 	mo := parse_int(s[4..6])?
 	day := parse_int(s[6..8])?
 	h := parse_int(s[8..10])?
 	mi := parse_int(s[10..12])?
 	sec := parse_int(s[12..14])?
-	if mo < 1 || mo > 12 || day < 1 || day > 31 { fail "bad time" }
+	if mo < 1 || mo > 12 || day < 1 || day > 31 || h > 23 || mi > 59 || sec > 59 { fail "bad time" }
 	// Days from the civil date (H. Hinnant's algorithm).
 	yy := y
 	if mo <= 2 { yy -= 1 }
@@ -115,20 +131,31 @@ fn __sig_alg(oid str) str {
 fn x509_parse(der []byte) !X509Cert {
 	n := len(der)
 	top := __der(der, 0, n)?
-	if top.tag != 0x30 { fail "not a certificate" }
+	if top.tag != 0x30 || top.end != n { fail "not a certificate" }
 	tbs := __der(der, top.at, top.end)?
 	alg := __der(der, tbs.end, top.end)?
 	sigbits := __der(der, alg.end, top.end)?
-	if tbs.tag != 0x30 || alg.tag != 0x30 || sigbits.tag != 3 || sigbits.end == sigbits.at { fail "not a certificate" }
-	c := X509Cert{der: der, tbs: der[tbs.start..tbs.end], sig: der[sigbits.at + 1..sigbits.end], server_ok: true, sign_ok: true}
+	if tbs.tag != 0x30 || alg.tag != 0x30 || sigbits.tag != 3 || sigbits.end == sigbits.at || sigbits.end != top.end { fail "not a certificate" }
+	// Whole bytes only: no unused bits at the end.
+	if der[sigbits.at] != 0 { fail "bad signature" }
+	c := X509Cert{der: der, tbs: der[tbs.start..tbs.end], sig: der[sigbits.at + 1..sigbits.end], server_ok: true, sign_ok: true, use_ok: true, path_len: -1}
 	oid := __der(der, alg.at, alg.end)?
 	c.sig_alg = __sig_alg(__der_hex(der, oid))
 	at := tbs.at
 	e := tbs.end
 	item := __der(der, at, e)?
 	// Version [0], then the serial number and the signature algorithm.
-	if item.tag == 0xa0 { item = __der(der, item.end, e)? }
+	version := 0
+	if item.tag == 0xa0 {
+		v := __der(der, item.at, item.end)?
+		if v.tag != 2 || v.end != v.at + 1 || der[v.at] > 2 { fail "bad version" }
+		version = der[v.at]
+		item = __der(der, item.end, e)?
+	}
+	if item.tag != 2 { fail "bad serial number" }
 	item = __der(der, item.end, e)?
+	// The signed part names the same algorithm as the signature.
+	if der[item.start..item.end] != der[alg.start..alg.end] { fail "two signature algorithms" }
 	issuer := __der(der, item.end, e)?
 	c.issuer = der[issuer.start..issuer.end]
 	validity := __der(der, issuer.end, e)?
@@ -139,15 +166,17 @@ fn x509_parse(der []byte) !X509Cert {
 	subject := __der(der, validity.end, e)?
 	c.subject = der[subject.start..subject.end]
 	spki := __der(der, subject.end, e)?
+	if issuer.tag != 0x30 || validity.tag != 0x30 || subject.tag != 0x30 || spki.tag != 0x30 { fail "not a certificate" }
 	kalg := __der(der, spki.at, spki.end)?
 	kbits := __der(der, kalg.end, spki.end)?
 	koid := __der(der, kalg.at, kalg.end)?
 	kind := __der_hex(der, koid)
-	if kbits.tag != 3 || kbits.end == kbits.at { fail "bad public key" }
+	if kbits.tag != 3 || kbits.end == kbits.at || der[kbits.at] != 0 { fail "bad public key" }
 	if kind == "2a864886f70d010101" {
 		seq := __der(der, kbits.at + 1, kbits.end)?
 		mod := __der(der, seq.at, seq.end)?
 		ex := __der(der, mod.end, seq.end)?
+		if seq.tag != 0x30 || mod.tag != 2 || ex.tag != 2 || mod.at == mod.end || ex.at == ex.end || der[mod.at] >= 128 || der[ex.at] >= 128 { fail "bad public key" }
 		c.key_alg = "rsa"
 		c.key = __der_uint(der, mod)
 		c.key_e = __der_uint(der, ex)
@@ -160,10 +189,12 @@ fn x509_parse(der []byte) !X509Cert {
 	}
 	// Extensions in [3].
 	next := spki.end
+	seen := make([]str, 0)
 	while next < e {
 		x := __der(der, next, e)?
 		next = x.end
 		if x.tag != 0xa3 { continue }
+		if version != 2 || len(seen) > 0 { fail "extensions out of place" }
 		list := __der(der, x.at, x.end)?
 		p := list.at
 		while p < list.end {
@@ -171,33 +202,58 @@ fn x509_parse(der []byte) !X509Cert {
 			p = ext.end
 			id := __der(der, ext.at, ext.end)?
 			val := __der(der, id.end, ext.end)?
-			if val.tag == 1 { val = __der(der, val.end, ext.end)? }
-			__x509_ext(c, __der_hex(der, id), der, val)?
+			critical := false
+			if val.tag == 1 {
+				critical = val.end > val.at && der[val.at] != 0
+				val = __der(der, val.end, ext.end)?
+			}
+			if id.tag != 6 || val.tag != 4 { fail "bad extension" }
+			name := __der_hex(der, id)
+			if contains(seen, name) { fail "the same extension twice" }
+			append(seen, name)
+			if !__x509_ext(c, name, der, val)? && critical { c.strange = true }
 		}
 	}
 	return c
 }
 
-fn __x509_ext(c X509Cert, id str, der []byte, val DerItem) ! {
+// Reads one extension. False when it is not one that this module takes into account.
+fn __x509_ext(c X509Cert, id str, der []byte, val DerItem) !bool {
 	if id == "551d11" {
 		names := __der(der, val.at, val.end)?
 		p := names.at
 		while p < names.end {
 			g := __der(der, p, names.end)?
 			p = g.end
-			if g.tag == 0x82 { append(c.dns, lower(__as_str(der[g.at..g.end]))) }
-			if g.tag == 0x87 { append(c.ips, der[g.at..g.end]) }
+			if g.tag == 0x82 {
+				append(c.dns, lower(__as_str(der[g.at..g.end])))
+			} else if g.tag == 0x87 {
+				append(c.ips, der[g.at..g.end])
+			} else {
+				append(c.other_names, g.tag)
+			}
 		}
 	} else if id == "551d13" {
 		bc := __der(der, val.at, val.end)?
 		if bc.at < bc.end {
 			flag := __der(der, bc.at, bc.end)?
 			if flag.tag == 1 && flag.end > flag.at && der[flag.at] != 0 { c.is_ca = true }
+			if c.is_ca && flag.end < bc.end {
+				n := __der(der, flag.end, bc.end)?
+				if n.tag != 2 || n.end == n.at || der[n.at] >= 128 { fail "bad path length" }
+				c.path_len = 0
+				for i in n.at..n.end { c.path_len = min(c.path_len * 256 + der[i], 1000000) }
+			}
 		}
 	} else if id == "551d0f" {
 		ku := __der(der, val.at, val.end)?
-		// Bit 5, keyCertSign, in the first byte after the count of unused bits.
-		if ku.end - ku.at >= 2 { c.sign_ok = der[ku.at + 1] & 4 != 0 }
+		if ku.tag != 3 { fail "bad key usage" }
+		// Bit 0, digitalSignature, and bit 5, keyCertSign, in the first byte after the count of
+		// unused bits.
+		bits := 0
+		if ku.end - ku.at >= 2 { bits = der[ku.at + 1] }
+		c.use_ok = bits & 128 != 0
+		c.sign_ok = bits & 4 != 0
 	} else if id == "551d25" {
 		eku := __der(der, val.at, val.end)?
 		ok := false
@@ -209,7 +265,28 @@ fn __x509_ext(c X509Cert, id str, der []byte, val DerItem) ! {
 			if h == "2b06010505070301" || h == "551d2500" { ok = true }
 		}
 		c.server_ok = ok
+	} else if id == "551d1e" {
+		nc := __der(der, val.at, val.end)?
+		p := nc.at
+		while p < nc.end {
+			// [0] permitted, [1] excluded: lists of subtrees, each a SEQUENCE that starts with a name.
+			list := __der(der, p, nc.end)?
+			p = list.end
+			q := list.at
+			while q < list.end {
+				tree := __der(der, q, list.end)?
+				q = tree.end
+				g := __der(der, tree.at, tree.end)?
+				// The distances that may follow are not in use (RFC 5280 wants the defaults).
+				if tree.tag != 0x30 || g.end != tree.end || (list.tag != 0xa0 && list.tag != 0xa1) { fail "bad name constraints" }
+				append(c.subtrees, X509Subtree{excluded: list.tag == 0xa1, kind: g.tag, base: der[g.at..g.end]})
+			}
+		}
+	} else {
+		// Policies, 551d20, and 551d36, which limits them: any policy is accepted here.
+		return id == "551d20" || id == "551d36"
 	}
+	return true
 }
 
 // True when issuer's key made the signature of c.
@@ -232,7 +309,7 @@ fn __ip4_bytes(s str) []byte {
 	out := make([]byte, 0)
 	for p in parts {
 		v := parse_int(p) or -1
-		if v < 0 || v > 255 || len(p) == 0 { return [] }
+		if v < 0 || v > 255 || p[0] == '-' { return [] }
 		append(out, byte(v))
 	}
 	return out
@@ -242,6 +319,8 @@ fn __ip4_bytes(s str) []byte {
 // label) or, for an IPv4 address, an IP address entry.
 fn x509_host_ok(c X509Cert, host str) bool {
 	h := lower(host)
+	// The dot at the end of a full name is not part of it.
+	if ends_with(h, ".") { h = h[..len(h) - 1] }
 	ip := __ip4_bytes(h)
 	if len(ip) == 4 {
 		for a in c.ips {
@@ -260,33 +339,174 @@ fn x509_host_ok(c X509Cert, host str) bool {
 }
 
 // Checks a chain as a server sent it (its own certificate first) against trusted roots at
-// time now. The error says what is wrong.
+// time now, by the rules of RFC 5280, section 6, but for policies and revocation. The error
+// says what is wrong.
 fn x509_verify(chain []X509Cert, roots []X509Cert, host str, now int) ! {
 	if len(chain) == 0 { fail "no certificate" }
 	leaf := chain[0]
 	if now < leaf.not_before || now > leaf.not_after { fail "the certificate has expired or is not valid yet" }
 	if !x509_host_ok(leaf, host) { fail "the certificate is for another host name" }
-	if !leaf.server_ok { fail "the certificate is not meant for a server" }
-	cur := leaf
-	for depth in 0..10 {
-		for r in roots {
-			if r.subject == cur.issuer && x509_signed_by(cur, r) {
-				if now < r.not_before || now > r.not_after { fail "the root certificate has expired" }
-				return
-			}
-		}
-		found := false
-		for k, c in chain {
-			if k == 0 || c.subject != cur.issuer || !c.is_ca || !c.sign_ok { continue }
-			if !x509_signed_by(cur, c) { continue }
-			if now < c.not_before || now > c.not_after { fail "an intermediate certificate has expired" }
-			cur = c
-			found = true
-			break
-		}
-		if !found { fail "the certificate is not from a trusted authority" }
+	if !leaf.server_ok || !leaf.use_ok { fail "the certificate is not meant for a server" }
+	if leaf.strange { fail "the certificate has a critical extension that is not supported" }
+	if !__x509_key_ok(leaf) { fail "the certificate has a key that is not accepted" }
+	w := X509Walk{chain: chain, roots: roots, now: now, left: 32, why: "the certificate is not from a trusted authority"}
+	if !__x509_path(w, [leaf]) { fail w.why }
+}
+
+// The search for a path from a certificate to a root.
+struct X509Walk {
+	chain []X509Cert
+	roots []X509Cert
+	now int
+	// Signature checks still allowed: a server cannot make a client do more.
+	left int
+	why str
+}
+
+// Tries every issuer of the last certificate of path, roots first, until one leads to a root.
+fn __x509_path(w X509Walk, path []X509Cert) bool {
+	cur := path[len(path) - 1]
+	for r in w.roots {
+		if r.subject != cur.issuer || !__x509_issuer_ok(w, path, r, "the root certificate has expired") { continue }
+		if __x509_signed(w, cur, r) { return true }
 	}
-	fail "the certificate chain is too long"
+	if len(path) > 8 {
+		w.why = "the certificate chain is too long"
+		return false
+	}
+	for k, c in w.chain {
+		if k == 0 || c.subject != cur.issuer { continue }
+		used := false
+		for p in path {
+			if p.der == c.der { used = true }
+		}
+		if used { continue }
+		if !c.is_ca || !c.sign_ok || !c.server_ok {
+			w.why = "a certificate of the chain may not issue certificates"
+			continue
+		}
+		if !__x509_issuer_ok(w, path, c, "an intermediate certificate has expired") || !__x509_signed(w, cur, c) { continue }
+		append(path, c)
+		if __x509_path(w, path) { return true }
+		remove(path, len(path) - 1)
+	}
+	return false
+}
+
+fn __x509_signed(w X509Walk, c X509Cert, issuer X509Cert) bool {
+	if w.left == 0 { return false }
+	w.left -= 1
+	return x509_signed_by(c, issuer)
+}
+
+// What must hold for c to stand above the certificates of path, but for the signature.
+fn __x509_issuer_ok(w X509Walk, path []X509Cert, c X509Cert, expired str) bool {
+	if w.now < c.not_before || w.now > c.not_after {
+		w.why = expired
+		return false
+	}
+	if c.strange {
+		w.why = "a certificate of the chain has a critical extension that is not supported"
+		return false
+	}
+	if !__x509_key_ok(c) {
+		w.why = "a certificate of the chain has a key that is not accepted"
+		return false
+	}
+	// Certificates between c and the last one; those a CA issues to itself do not count.
+	below := 0
+	for k, p in path {
+		if k > 0 && p.subject != p.issuer { below += 1 }
+	}
+	if c.path_len >= 0 && below > c.path_len {
+		w.why = "the certificate chain is longer than an authority allows"
+		return false
+	}
+	for k, p in path {
+		if (k == 0 || p.subject != p.issuer) && !__x509_names_ok(c, p) {
+			w.why = "an authority of the chain may not issue certificates for this name"
+			return false
+		}
+	}
+	return true
+}
+
+// Keys and exponents that signatures may rely on: RSA of 2048 to 8192 bits, or a curve.
+fn __x509_key_ok(c X509Cert) bool {
+	if c.key_alg != "rsa" { return c.key_alg != "" }
+	n := len(c.key)
+	e := len(c.key_e)
+	if n < 256 || n > 1024 || e < 1 || e > 8 { return false }
+	return c.key_e[e - 1] & 1 == 1 && (e > 1 || c.key_e[0] > 1)
+}
+
+// ---- name constraints (RFC 5280, 4.2.1.10) ----
+
+// One subtree of names that an authority may, or may not, issue for.
+struct X509Subtree {
+	excluded bool
+	// The tag of its kind of name: 0x82 DNS, 0x87 address and mask, 0xa4 directory name.
+	kind int
+	base []byte
+}
+
+fn __x509_names_ok(ca X509Cert, c X509Cert) bool {
+	if len(ca.subtrees) == 0 { return true }
+	for name in c.dns {
+		if !__x509_name_ok(ca, 0x82, bytes(name)) { return false }
+	}
+	for ip in c.ips {
+		if !__x509_name_ok(ca, 0x87, ip) { return false }
+	}
+	// An empty name is a SEQUENCE of nothing.
+	if len(c.subject) > 2 && !__x509_name_ok(ca, 0xa4, c.subject) { return false }
+	// Names of kinds that are not compared here: refused when the authority limits them.
+	for kind in c.other_names {
+		for s in ca.subtrees {
+			if s.kind == kind { return false }
+		}
+	}
+	return true
+}
+
+fn __x509_name_ok(ca X509Cert, kind int, name []byte) bool {
+	limited := false
+	inside := false
+	for s in ca.subtrees {
+		if s.kind != kind { continue }
+		hit := __x509_within(kind, name, s.base, s.excluded)
+		if s.excluded {
+			if hit { return false }
+		} else {
+			limited = true
+			if hit { inside = true }
+		}
+	}
+	return inside || !limited
+}
+
+fn __x509_within(kind int, name []byte, base []byte, excluded bool) bool {
+	if kind == 0x82 {
+		n := __as_str(name)
+		b := lower(__as_str(base))
+		if b == "" || n == b { return true }
+		// A wildcard stands also for the names below an excluded one.
+		if excluded && starts_with(n, "*.") && ends_with(".${b}", n[1..]) { return true }
+		if b[0] == '.' { return ends_with(n, b) }
+		return ends_with(n, ".${b}")
+	}
+	if kind == 0x87 {
+		if len(base) != 2 * len(name) { return false }
+		for i, x in name {
+			if (x ^ base[i]) & base[len(name) + i] != 0 { return false }
+		}
+		return true
+	}
+	// Directory names: the parts of base are the first parts of the name.
+	x := __der(name, 0, len(name)) catch e { return false }
+	y := __der(base, 0, len(base)) catch e { return excluded }
+	n := y.end - y.at
+	return n <= x.end - x.at && name[x.at..x.at + n] == base[y.at..y.end]
 }
 
 // The DER contents of the CERTIFICATE blocks of a PEM text.
