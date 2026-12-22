@@ -24,9 +24,9 @@ Values live in virtual registers, written `v0`, `v1` and so on. Every value is o
 | Instruction | Meaning |
 |---|---|
 | `Mov(d, a)` | copy or constant |
-| `Bin(op, d, a, b)` | `Add Sub Mul And Or Xor Shl Sar Shr`, unchecked `Div Rem`, `MulH` (high half of the signed product), `Set(cc)` (1 when the comparison holds), the float forms `FAdd FSub FMul FDiv FSet(cc)`, and `AddO SubO MulO`, which stop the program with "integer overflow" and their place when the result does not fit |
+| `Bin(op, d, a, b)` | `Add Sub Mul And Or Xor Shl Sar Shr`, unchecked `Div Rem`, `MulH` (high half of the signed product), `Min Max` (signed), `Set(cc)` (1 when the comparison holds), the float forms `FAdd FSub FMul FDiv FSet(cc)`, and `AddO SubO MulO`, which stop the program with "integer overflow" and their place when the result does not fit |
 | `Un(op, d, a)` | `Neg`, `Not` (boolean), `FNeg`, `I2F`, `F2I`, `Sqrt`, `Sext32` |
-| `Load(d, mem, size)`, `Store(mem, a, size)` | memory at `base + index * scale + disp`; sizes are 8 bytes, 4 bytes (sign extended on load, used for type ids), 1 byte (zero extended), and `Len`, 8 bytes known to hold a length or a tag (0 to 2^48) |
+| `Load(d, mem, size)`, `Store(mem, a, size)` | memory at `base + index * scale + disp`; sizes are 8 bytes, 4 bytes (sign extended on load, used for type ids), 1 byte (zero extended). Four kinds of 8 bytes say what is there: `Len` a length or a tag (0 to 2^48), `Buf` the address of elements, `Obj` a plain field of a struct, `Ref` a reference in a field or an element |
 | `LoadG`, `StoreG` | a global of the standard library |
 | `Static(d, id)` | address of a static object: a string literal, the shared object of an enum variant without payload, or a named function used as a value |
 | `FnAddr(d, f)` | address of a function's code, stored in the environment of a function literal |
@@ -138,11 +138,35 @@ Functions are optimized callees first. Each pass is a function over one `Func`, 
 7. **Reference counts** (`rc`). A retain and a later release of the same register in the same block are both removed when nothing in between can run other code, write memory or release anything: no call, no store, no other release, no copy, fill or system call. Loads, arithmetic, other retains and traps may sit in between. This removes the counting around `a.b.c`, `len(a.b)` and `a.b[i]`. Counts on a register that is known to hold a static object are removed too.
 8. **Overflow checks** (`ranges`), right after constant propagation. For each `AddO SubO MulO` it computes the range of both operands where they are read, and turns the instruction into the plain one when the exact result fits in 64 bits. The range of a register comes from all its writes: constants, byte and 4-byte loads, `Len` loads, `&` with a value that is not negative, shifts by constants, `%` and `/` by constants, comparisons, and the arithmetic of operands with known ranges (a checked result cannot leave the 64-bit range, since it would have stopped the program). A register whose only other write is `x = x + c` (checked, `c` constant) keeps the lowest of its other writes as lower bound: a loop counter. Then the tests on the way narrow it: walking up the dominator tree from the use, every block entered from a single branch on `x < y`, `x <= c`, `x > y`, `x >= c`, `x == c` or `x < len` unsigned adds that bound, as long as no write of `x` can reach the use from the start of that block without passing it again (a backward search that stops at the block). `i + 1` under `while i < n`, `n - 1` under `if n > 0`, `i * 8` with `i` below a length, `c - 48` of a byte and `seed * 1103515245` with `seed` a remainder by 2^31 all lose their check. A budget on the searches keeps huge functions fast to compile. The same ranges turn `x / 2^k` and `x % 2^k` into one shift and one mask when `x` is never negative, where the general form needs five instructions to round a negative value toward zero.
 9. **Local rewrites** (`forward`, `fuse`). `t = a + b; x = t` becomes `x = a + b`, which turns `total = total + x` into one instruction on `total`. A comparison whose only use is the branch after it becomes a compare-and-branch.
-10. **Values at hand** (`reuse`), before the overflow checks. In a block, and in the blocks only it leads to, a computed or loaded value is taken from the register that has it, and a bounds check that already passed is dropped. A store may change any loaded value, but one through an element address (`Sz::Buf`) or to a struct field (`Sz::Obj`) changes no length and no element address. A call forgets everything.
-11. **Hoisting** (`hoist`), right after `reuse`. Lengths and element addresses leave a loop that holds no call, raw store, copy or fill, when every turn reads them before the loop can end elsewhere; multiplications and float operations leave it when their operands come from outside. Checked operations stay, since a loop that makes no turn must not stop the program.
-12. **Bounds checks** (`Ranges::below`, in `ranges`). The check of `xs[i]` goes away when `i` is never negative and `i < len` follows from the tests on the way there, through additions and subtractions that cannot wrap. `tests/tools/fuzz_loops.py` compares random programs with and without passes 8 and 10 to 12.
+10. **Values at hand** (`reuse`), before the overflow checks. In a block, and in the blocks only it leads to, a computed or loaded value is taken from the register that has it, and a bounds check that already passed is dropped. What a store may change depends on the kinds of the two (`changes`): writing an element changes no length, no element address, no field and no reference; writing a reference changes only references; writing raw memory may change all. A call forgets everything.
+11. **Hoisting** (`hoist`), right after `reuse`. Lengths, element addresses and fields leave a loop that changes none of their kind, when every turn reads them before the loop can end elsewhere; multiplications and float operations leave it when their operands come from outside. Checked operations stay, since a loop that makes no turn must not stop the program.
+12. **Bounds checks** (`Ranges::below`, in `ranges`). The check of `xs[i]` goes away when `i` is never negative and `i < len` follows from the tests on the way there, through additions and subtractions that cannot wrap. `tests/tools/fuzz_loops.py` compares random programs with and without passes 8 and 10 to 14.
+13. **One look before a loop** (`guards`), after the bounds checks. See [below](#one-look-before-a-loop).
+14. **Values chosen without a jump** (`select`), after the local rewrites, which leave one instruction of `n += 1`. `if x < low { low = x }` and an inlined `min(a, b)` become `Min` or `Max`, which is a comparison and a conditional move. `if x > limit { n += 1 }` in a loop becomes `t = x > limit; n = n + t`, with the overflow check it had. An `if` with an `else`, as in a binary search, keeps its jump; gcc and Rust do the same there.
 
-What is not done: no common subexpression elimination, no hoisting out of loops, no removal of bounds checks, no removal of count operations across calls, and no range information across calls (`fib(n - 1) + fib(n - 2)` keeps its check).
+What is not done: no unrolling and no vectors (see [Ordinary loops](#ordinary-loops)), no removal of count operations across calls, and no range information across calls (`fib(n - 1) + fib(n - 2)` keeps its check).
+
+### One look before a loop
+
+`guards` gives an inner loop that counts up a second copy without the checks that one look before it settles. For `t += a[i * n + k] * b[k * n + j]` with `k` from 0 to `n`:
+
+```
+    if 0 < n, (n - 1) + i * n < len(a), (n - 1) * n + j < len(b), and n, i, j, i * n are from 0 to 2^31 - 1
+        p = i * n; q = 0
+        for k in 0..n { t += a[p + k] * b[q + j]; q += n }         no check but those of t and of the product
+    else
+        for k in 0..n { t += a[i * n + k] * b[k * n + j] }         the loop as it was written
+```
+
+**The same stops.** A check cannot simply move ahead of the loop: the program must stop at the turn where the index leaves the list, after what the turns before did, and with the message of the first check that fails. So nothing moves. The copy runs only when no removed check can fail in any turn, and in every other case the original does, with every check in its place.
+
+**What is looked at.** The loop has one test `k < n` (or `<=`), one place at the end of a turn where `k` grows by a constant or a value from outside, and no call and no raw store. An index must have the form `a * k + b + c`, with `a` and `b` from outside and `c` constant (`Form`). It is smallest at the first `k` and largest at the last, so two comparisons with the length cover all turns. All parts must be from 0 to 2^31 - 1, tested together with one comparison of their bits combined by `or`; then no sum or product overflows, neither in the look nor in the loop, and the checked operations that make the index lose their check too.
+
+**Only checks that every turn makes** are looked at. A check under an `if` stays in the copy, since the condition may be there to protect it, and a look that fails for a program that would not stop costs the whole gain. So the slow path runs only where a program is about to stop, leaves the loop early, or uses numbers above 2^31.
+
+**Less work in the copy.** `g[y - 1]` in a loop over `x` is the same row in every turn when the loop stores no reference (`Sz::Ref`). Its check becomes one of the conditions, and the row, its length and the address of its elements are read once, after that condition. A row whose check stays in the loop is not read before it. `k * n` with `n` from outside becomes a running sum.
+
+**What it costs.** The code of such loops twice, at most 96 instructions each. The look takes as long as two or three turns, so a loop of fewer than 8 constant turns is left alone. Building the compiler takes 1.9% longer; its file has the same size, and `docs/bench/loops.lych` grew from 52,736 to 53,760 bytes. It is off for chips, where memory for code is small and a comparison of 64 bits is long.
 
 ## Register allocation (`src/regalloc.rs`)
 
@@ -322,7 +346,7 @@ b2:
 
 To read the machine code, write the bytes to a file and give it to a disassembler, for example `objdump -D -b binary -mi386:x86-64 -Mintel code.bin`.
 
-`LYCHEE_OPT` turns passes off. `LYCHEE_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`, `ranges`. When a program misbehaves, `LYCHEE_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
+`LYCHEE_OPT` turns passes off. `LYCHEE_OPT=0` turns all of them off, which leaves lowering, allocation and emission. Otherwise it is a list of names separated by commas: `consts`, `copies`, `dce`, `rc`, `inline`, `strength`, `addr`, `peep`, `early`, `ranges`, `reuse`, `guards`, `select`. When a program misbehaves, `LYCHEE_OPT=0` tells whether a pass is involved, and turning them off one at a time finds which.
 
 `LYCHEE_TIME=1` prints the time spent in the checker and in the back end, the size of the code and of the stack trace table.
 
@@ -443,6 +467,35 @@ Measured on the same desktop, Linux as WSL 2, each process on one core, taking t
 - Texts of up to 31 bytes are made by `__text`, which knows their block.
 
 **Texts that share the bytes of the text they were cut from** were not built. A piece needs an object of its own all the same, for its length and its address, so only copying the bytes would go away, which for a word is now one load and one store. In exchange a word kept in a map would keep the whole file it came from in memory, and a piece would not end with the zero byte that system calls need. A text without a block of its own (its bytes inside the reference) would remove the allocation, but would give `str` two forms that every function has to tell apart.
+
+### Ordinary loops
+
+`docs/bench/loops.lych` has fourteen loops as people write them, next to the same in C and Rust; `python docs/bench/loops.py` runs them in turns. Nanoseconds per step on Linux, lists of 4,000 numbers that fit in the first cache, one core. "Rust, checked" stops at an overflow as Lychee does (`-C overflow-checks=on`):
+
+| Loop | Before | Now | gcc -O2 | Rust | Rust, checked | What the others do that is not done here |
+|---|---|---|---|---|---|---|
+| sum of a list, two forms | 0.21 | 0.21 | 0.24 | 0.06 | 0.22 | Rust without checks uses vectors |
+| smallest and largest | 0.64 | 0.43 | 0.43 | 0.25 | 0.28 | Rust: the same moves, several numbers in each turn |
+| count above a limit | 0.43 | 0.43 | 0.43 | 0.22 | 0.37 | Rust without checks: several numbers in each turn |
+| the same, numbers in no order | 2.73 | 0.43 | 0.43 | 0.23 | 2.71 | with checks, Rust jumps |
+| sieve | 1.88 | 1.80 | 1.27 | 1.73 | 1.75 | `[]bool` takes 8 bytes for each element here, 1 there |
+| matrix product, `xs[i * n + j]` | 1.03 | 0.56 | 0.35 | 0.49 | 0.86 | no checks of the product and the sum |
+| binary search | 36 | 36 | 29 | 22 | 24 | all have jumps; what makes the difference was not found |
+| words of a text | 0.61 | 0.61 | 0.34 | 0.42 | 0.48 | Rust: vectors. gcc: the count without a jump |
+| sum of a grid, `g[i][j]` | 0.51 | 0.29 | 0.29 | 0.12 | 0.28 | Rust without checks uses vectors |
+| mean of four neighbors in a grid | 2.15 | 0.71 | 0.65 | 1.40 | 1.33 | |
+| product of two lists of float | 0.64 | 0.64 | 0.65 | 0.65 | 0.65 | |
+| `a[i] = a[i] + b[i]` | 0.61 | 0.47 | 0.40 | 0.27 | 0.41 | Rust without checks uses vectors |
+| running sum into a list | 0.43 | 0.32 | 0.27 | 0.31 | 0.43 | |
+| insertion sort | 0.46 | 0.49 | 0.34 | 0.48 | 0.38 | the loop counts down, so it keeps its checks |
+
+Differences below 10% are the place of the code in memory: the same binary search takes 33 or 36.
+
+**Tried before anything was built.** Without any bounds check, `matmul` takes 0.81 and `blur` 1.71; reading rows once and running sums were worth as much again. Four additions per turn, written by hand, made the sum slower (0.38): each addition waits for the one before, and the checked sum already takes one per cycle.
+
+**`numbers` against C.** On Linux 129 ms against 81: `fib` 88 and 50, filling the list 6 and 15, summing it 35 and 16. gcc turns the 21 instructions of `fib` into 297 by expanding it into itself about ten levels deep; without that it takes 78, and Rust 70. The sum is made of vectors there, since the length is a constant. Rust takes 27 ms for it, and 34 with checks.
+
+**Vectors** are not worth it yet. A checked sum must stop at the first number where the sum so far overflows, and sums of every fourth number do not show that, so a loop with vectors needs a test that all numbers are small and the plain loop behind it. The most it could give is 19 of the 129 ms of `numbers`, and a factor of up to 4 only for plain sums of lists that fit in the cache.
 
 ### Structs inside lists: a design that was not built
 

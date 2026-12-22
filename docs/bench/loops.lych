@@ -1,0 +1,200 @@
+// Ordinary loops, one line per loop: its name and the nanoseconds of one step, the best of
+// several rounds. loops.c and loops.rs are the same; loops.py runs them in turns.
+
+fn sum_each(xs []int) int {
+	t := 0
+	for x in xs { t += x }
+	return t
+}
+
+fn sum_index(xs []int) int {
+	t := 0
+	for i in 0..len(xs) { t += xs[i] }
+	return t
+}
+
+fn spread(xs []int) int {
+	lo := xs[0]
+	hi := xs[0]
+	for x in xs {
+		if x < lo { lo = x }
+		if x > hi { hi = x }
+	}
+	return hi - lo
+}
+
+fn count_above(xs []int, limit int) int {
+	n := 0
+	for x in xs {
+		if x > limit { n += 1 }
+	}
+	return n
+}
+
+fn sieve(n int) int {
+	composite := make([]bool, n + 1)
+	count := 0
+	for i in 2..n + 1 {
+		if !composite[i] {
+			count += 1
+			j := i * i
+			while j <= n {
+				composite[j] = true
+				j += i
+			}
+		}
+	}
+	return count
+}
+
+fn matmul(a []int, b []int, c []int, n int) int {
+	for i in 0..n {
+		for j in 0..n {
+			t := 0
+			for k in 0..n { t += a[i * n + k] * b[k * n + j] }
+			c[i * n + j] = t
+		}
+	}
+	return c[n + 1]
+}
+
+fn search(xs []int, v int) int {
+	lo := 0
+	hi := len(xs)
+	while lo < hi {
+		mid := (lo + hi) / 2
+		if xs[mid] < v { lo = mid + 1 } else { hi = mid }
+	}
+	return lo
+}
+
+fn search_all(xs []int) int {
+	t := 0
+	for v in 0..len(xs) { t += search(xs, v * 3) }
+	return t
+}
+
+fn words_in(s str) int {
+	n := 0
+	inside := false
+	for i in 0..len(s) {
+		if s[i] == ' ' {
+			inside = false
+		} else if !inside {
+			inside = true
+			n += 1
+		}
+	}
+	return n
+}
+
+fn grid_sum(g [][]int) int {
+	t := 0
+	for i in 0..len(g) {
+		for j in 0..len(g[i]) { t += g[i][j] }
+	}
+	return t
+}
+
+fn blur(g [][]int, out [][]int, w int, h int) int {
+	for y in 1..h - 1 {
+		for x in 1..w - 1 {
+			out[y][x] = (g[y - 1][x] + g[y + 1][x] + g[y][x - 1] + g[y][x + 1]) / 4
+		}
+	}
+	return out[1][1]
+}
+
+fn dot(a []float, b []float) float {
+	t := 0.0
+	for i in 0..len(a) { t += a[i] * b[i] }
+	return t
+}
+
+fn add_into(a []int, b []int) int {
+	for i in 0..min(len(a), len(b)) { a[i] = a[i] + b[i] }
+	return a[1]
+}
+
+fn running(xs []int, out []int) int {
+	t := 0
+	for i, x in xs {
+		t += x
+		out[i] = t
+	}
+	return t
+}
+
+fn insertion(xs []int) int {
+	for i in 1..len(xs) {
+		v := xs[i]
+		j := i - 1
+		while j >= 0 && xs[j] > v {
+			xs[j + 1] = xs[j]
+			j -= 1
+		}
+		xs[j + 1] = v
+	}
+	return xs[0]
+}
+
+// The best of nine rounds of about 20 ms, for a function that takes `steps` steps.
+fn bench(name str, steps int, f fn() int) {
+	reps := 1
+	while true {
+		t := time_ms()
+		for r in 0..reps { f() }
+		if time_ms() - t >= 20 { break }
+		reps *= 2
+	}
+	best := 1e18
+	keep := 0
+	for round in 0..9 {
+		t := time_ms()
+		for r in 0..reps { keep = keep ^ f() }
+		best = min(best, float(time_ms() - t))
+	}
+	println("${name} ${fmt(best * 1e6 / (float(reps) * steps), 3)} ${f()}")
+}
+
+fn main() {
+	n := 4000
+	xs := make([]int, n)
+	ys := make([]int, n)
+	up := make([]int, n)
+	for i in 0..n {
+		xs[i] = i * 7919 % 1000
+		ys[i] = i % 3
+		up[i] = i * 3
+	}
+	fs := map(xs, x => float(x))
+	m := 100
+	a := make([]int, m * m)
+	b := make([]int, m * m)
+	c := make([]int, m * m)
+	g := make([][]int, 0)
+	out := make([][]int, 0)
+	for i in 0..m {
+		append(g, make([]int, m, i))
+		append(out, make([]int, m))
+		for j in 0..m {
+			a[i * m + j] = i + j
+			b[i * m + j] = i - j
+		}
+	}
+	text := repeat("some words of a text ", 200)
+	bench("sum_each", n, () => sum_each(xs))
+	bench("sum_index", n, () => sum_index(xs))
+	bench("spread", n, () => spread(xs))
+	bench("count_above", n, () => count_above(xs, 500))
+	bench("sieve", 100000, () => sieve(100000))
+	bench("matmul", m * m * m, () => matmul(a, b, c, m))
+	bench("search", n, () => search_all(up))
+	bench("words_in", len(text), () => words_in(text))
+	bench("grid_sum", m * m, () => grid_sum(g))
+	bench("blur", m * m, () => blur(g, out, m, m))
+	bench("dot", n, () => int(dot(fs, fs)))
+	bench("add_into", n, () => add_into(up[..], ys))
+	bench("running", n, () => running(xs, ys))
+	bench("insertion", 400 * 100, () => insertion(xs[..400]))
+}
