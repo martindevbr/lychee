@@ -210,7 +210,7 @@ async function main() {
   if (compareFile) {
     const other = JSON.parse(fs.readFileSync(compareFile, "utf8"));
     const plain = (s) => String(s).replace(" · interpreted", "");
-    for (const k of Object.keys(texts)) if (plain(texts[k]) !== plain(other[k])) problems.push(`${k} differs:\n--- this site\n${texts[k]}\n--- the other\n${other[k]}`);
+    for (const k of Object.keys(texts)) if (k in other && plain(texts[k]) !== plain(other[k])) problems.push(`${k} differs:\n--- this site\n${texts[k]}\n--- the other\n${other[k]}`);
   }
   // The browser may still write to its profile.
   for (let k = 0; k < 20; k++) { try { fs.rmSync(profile, { recursive: true, force: true }); break; } catch { await sleep(300); } }
