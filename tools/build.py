@@ -9,7 +9,8 @@ again, and again, until two builds in a row are the same file: that one was writ
 and nothing of the seed is left in it but its trust. Without --seed these are tried in order:
 $LYCHEE_SEED, `lychee` on the PATH, and target/release/lychee, which may be the one that
 `cargo build --release` made. A seed that cannot build the compiler, because it is older than
-something compiler/ uses, is passed over.
+something compiler/ uses, first builds it with the files of tools/seed/ in place of the parts
+that are new, and is passed over when that fails too.
 
     --download   also try the release pinned in tools/seed.json, whose archive must have the
                  SHA-256 written there. Nothing is downloaded without this option
@@ -17,6 +18,7 @@ something compiler/ uses, is passed over.
     --keep       leave the steps in target/build
 """
 import argparse
+import glob
 import hashlib
 import io
 import json
@@ -49,7 +51,7 @@ def digest(path):
         return hashlib.sha256(f.read()).hexdigest()
 
 
-def build(compiler, target, out):
+def build(compiler, target, out, cwd=ROOT):
     """Why `compiler` cannot build the compiler, or None."""
     env = dict(os.environ)
     # What changes the output of a build has no place here.
@@ -57,7 +59,7 @@ def build(compiler, target, out):
         env.pop(k, None)
     started = time.perf_counter()
     try:
-        r = subprocess.run([compiler, "build", "--target", target, SOURCE, "-o", out], cwd=ROOT, env=env, capture_output=True)
+        r = subprocess.run([compiler, "build", "--target", target, SOURCE, "-o", out], cwd=cwd, env=env, capture_output=True)
     except OSError as e:
         return str(e)
     if r.returncode != 0 or not os.path.exists(out):
@@ -106,6 +108,32 @@ def download():
     return out
 
 
+def first_step(seed):
+    """A compiler built by a seed that cannot build compiler/ as it is, because a part of it uses
+    something newer: from a copy where the files of tools/seed/ take the place of those parts.
+    Its path, or None. It only has to build the real compiler."""
+    parts = sorted(glob.glob(os.path.join(ROOT, "tools", "seed", "*.lych")))
+    if not parts:
+        return None
+    copy = os.path.join(WORK, "first")
+    # The compiler embeds files of the other directories.
+    for d in ["compiler", "std", "templates"]:
+        shutil.copytree(os.path.join(ROOT, d), os.path.join(copy, d))
+    os.makedirs(os.path.join(copy, "docs"))
+    for f in ["VERSION", "SPEC.md", os.path.join("docs", "REFERENCE.md")]:
+        shutil.copyfile(os.path.join(ROOT, f), os.path.join(copy, f))
+    for p in parts:
+        shutil.copyfile(p, os.path.join(copy, "compiler", os.path.basename(p)))
+    step("  first without what it does not know yet: " + ", ".join(os.path.basename(p) for p in parts))
+    out = os.path.join(WORK, "lyc0" + (".exe" if HOST == "windows" else ""))
+    why = build(seed, HOST, out, copy)
+    shutil.rmtree(copy, ignore_errors=True)
+    if why:
+        step("  it cannot build that either: " + why)
+        return None
+    return out
+
+
 def fixed_point(seed):
     """Builds the compiler until it is written by itself. Its path, or None."""
     step("seed: " + seed)
@@ -114,6 +142,11 @@ def fixed_point(seed):
     for k in range(1, 5):
         out = os.path.join(WORK, "lyc%d%s" % (k, ext))
         why = build(compiler, HOST, out)
+        if why and k == 1:
+            first = first_step(seed)
+            if first:
+                compiler = first
+                why = build(compiler, HOST, out)
         if why:
             if k == 1:
                 step("  it cannot build the compiler: " + why)
