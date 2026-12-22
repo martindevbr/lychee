@@ -15,6 +15,7 @@ import "opt_rc.lych"
 import "opt_reuse.lych"
 import "opt_select.lych"
 import "opt_strength.lych"
+import "opt_sums.lych"
 
 const OP_MIN = 0x8000000000000000
 const OP_MAX = 9223372036854775807
@@ -48,10 +49,13 @@ struct OpOpts {
 	guards bool
 	// smaller, larger and counted values without a jump
 	select bool
+	// sums of lists with vectors, by the routine at index sum_run; -1 for a target without it
+	sums bool
+	sum_run int
 }
 
 fn op_all(on bool) OpOpts {
-	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on}
+	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, sum_run: -1}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -74,14 +78,35 @@ fn op_opts(text str) OpOpts {
 		if n == "reuse" { o.reuse = false }
 		if n == "guards" { o.guards = false }
 		if n == "select" { o.select = false }
+		if n == "sums" { o.sums = false }
 	}
 	return o
 }
 
 // Largest weighted size of a function that is copied into its callers.
 const OP_INLINE_LIMIT = 16
-// The same for a function that calls itself and is expanded once into itself.
+// The same for a function that calls itself and is expanded into itself, and how much of it
+// there may be then.
 const OP_RECURSIVE_LIMIT = 24
+const OP_RECURSIVE_ROOM = 180
+
+// How often a function of that size is expanded into itself: each time, every call left in it
+// becomes a copy of the function as it was written.
+fn op_rounds(f IrFunc, me int, cost int) int {
+	calls := 0
+	for b in f.blocks { calls += len(filter(b.insts, i => i.op == IR_CALL && i.x == me)) }
+	own := cost - 5 * calls
+	rounds := 0
+	copies := 1
+	leaves := calls
+	while rounds < 3 {
+		copies += leaves
+		leaves *= calls
+		if own * copies + 5 * leaves > OP_RECURSIVE_ROOM { break }
+		rounds += 1
+	}
+	return rounds
+}
 
 // Optimizes every function, callees before callers, so that a call can be replaced by the
 // finished body of a small callee.
@@ -98,16 +123,26 @@ fn op_run_noted(funcs []?IrFunc, o OpOpts, copies OpCopies) {
 			recursive := op_calls(f, i)
 			cost := op_cost(f)
 			if o.inline && recursive && cost <= OP_RECURSIVE_LIMIT {
-				// A small function that calls itself receives one copy of its own body at each
-				// of those calls: one level of the recursion then runs without a call.
+				// A small function that calls itself receives a copy of its own body at each
+				// of those calls, up to three deep: those levels then run without a call.
 				funcs[i] = op_copy(f)
 				inlinable[i] = true
-				for _ in 0..op_x() { op_inline(f, funcs, inlinable, copies) }
+				for _ in 0..op_rounds(f, i, cost) { op_inline(f, funcs, inlinable, copies) }
 				inlinable[i] = false
 				op_simplify(f, o)
 				funcs[i] = f
 			}
 			inlinable[i] = o.inline && !recursive && cost <= OP_INLINE_LIMIT
+		}
+	}
+	// At the end, since it makes functions longer and copies of them would cost more.
+	if o.sum_run < 0 { return }
+	for of in funcs {
+		if f := of {
+			if !op_sums(f, o.sum_run) { continue }
+			op_propagate(f, o.consts, o.copies)
+			op_dce(f)
+			op_cleanup(f)
 		}
 	}
 }
@@ -263,5 +298,3 @@ fn op_cost(f IrFunc) int {
 	}
 	return cost
 }
-
-fn op_x() int { return parse_int(env("LYCHEE_X") or "1") or 1 }

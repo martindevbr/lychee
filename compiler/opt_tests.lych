@@ -306,3 +306,98 @@ test "values that live at the same time never share a home" {
 	}
 	assert a.nslots > 0
 }
+
+test "a home is free again in the gaps of a register" {
+	// v1 = v0 + 1; global = v1; v2 = v0 + 2; global = v2; v1 = v2; ret v1
+	use := (v int) => IrInst{op: IR_STOREG, d: -1, a: _reg(v), x: 0}
+	f := _func([0], 3, [[_bin(IB_ADD, 1, _reg(0), 1), use(1), _bin(IB_ADD, 2, _reg(0), 2), use(2), _mov(1, _reg(2)), _ret(_reg(1))]])
+	r := ra_ranges(f, ra_liveness(f))
+	assert !ra_meet(r, 1, 2) && ra_meet(r, 0, 1) && !ra_meet(r, 0, 2)
+	a := ra_allocate(f)
+	assert a.loc[1] == a.loc[2] && a.loc[0] != a.loc[1]
+	// A parameter that is written before it is read does not keep what it came with.
+	g := _func([0], 1, [[_mov(0, 5), _ret(_reg(0))]])
+	assert ra_ranges(g, ra_liveness(g)).start[0] == 3
+}
+
+// ---- functions that call themselves ----
+
+test "how often a function is expanded into itself" {
+	// if v0 < 2 { ret v0 }; ret t(v0 - 1) + t(v0 - 2)
+	self := (d int, v int) => IrInst{op: IR_CALL, d: d, x: 0, y: -1, args: [_reg(v)]}
+	two := _func([0], 6, [[_br(CC_LT, _reg(0), 2, 1, 2)], [_ret(_reg(0))], [_bin(IB_ADD, 1, _reg(0), -1), self(2, 1), _bin(IB_ADD, 3, _reg(0), -2), self(4, 3), _bin(IB_ADDO, 5, _reg(2), _reg(4)), _ret(_reg(5))]])
+	assert op_rounds(two, 0, op_cost(two)) == 3
+	assert op_rounds(two, 0, 90) == 0 && op_rounds(two, 0, 60) == 1 && op_rounds(two, 0, 30) == 2
+	copies := op_copies(true)
+	funcs := make([]?IrFunc, 0)
+	append(funcs, two)
+	op_run_noted(funcs, op_all(true), copies)
+	// 1 + 2 + 4 + 8 bodies, and the calls of the last ones.
+	assert len(copies.funcs) == 15
+	calls := 0
+	for b in two.blocks { calls += len(filter(b.insts, i => i.op == IR_CALL)) }
+	assert calls == 16
+	// Each copy names the one around it, up to the function itself.
+	for k in 1..15 { assert ir_copy(copies.ats[k]) < k }
+}
+
+// ---- sums ----
+
+// v2 = 0; v3 = 0; while v3 < v1 { v4 = load [v0 + v3*8]; v2 += v4; v3 += 1 }; ret v2
+fn _adding(add int, size int, step int) IrFunc {
+	f := _func([0, 1], 5, [[_mov(2, 0), _mov(3, 0), _jmp(2)], [IrInst{op: IR_LOAD, sub: size, d: 4, a: _reg(0), b: _reg(3), x: 8}, _bin(add, 2, _reg(2), _reg(4)), _bin(IB_ADD, 3, _reg(3), step), _jmp(2)], [_br(CC_LT, _reg(3), _reg(1), 1, 3)], [_ret(_reg(2))]])
+	f.blocks[1].depth = 1
+	f.blocks[2].depth = 1
+	return f
+}
+
+test "only a plain checked sum of words is made with vectors" {
+	f := _adding(IB_ADDO, IS_Q8, 1)
+	assert op_sums(f, 7) && len(f.blocks) == 6
+	calls := 0
+	for b in f.blocks { calls += len(filter(b.insts, i => i.op == IR_CALL && i.sub == OP_LEAF && i.x == 7)) }
+	assert calls == 1
+	assert !op_sums(_adding(IB_ADD, IS_Q8, 1), 7)
+	assert !op_sums(_adding(IB_SUBO, IS_Q8, 1), 7)
+	assert !op_sums(_adding(IB_ADDO, IS_D4, 1), 7)
+	assert !op_sums(_adding(IB_ADDO, IS_Q8, 2), 7)
+}
+
+// ---- values at hand ----
+
+// The block after op_reuse.
+fn _reused(insts []IrInst) []IrInst {
+	f := _func([0, 1], 9, [insts])
+	op_reuse(f)
+	return f.blocks[0].insts
+}
+
+fn _is_mov(i IrInst) bool {
+	return i.op == IR_MOV
+}
+
+fn _field(base int, disp int, v int) IrInst {
+	return IrInst{op: IR_STORE, sub: IS_OBJ, d: -1, a: _reg(base), x: 1, y: disp, c: _reg(v)}
+}
+
+test "a store to a field changes that field of any struct and no other" {
+	// v2 = v0.8; v1.16 = v2; v3 = v0.8
+	assert _is_mov(_reused([_load(2, 0, 8, IS_OBJ), _field(1, 16, 2), _load(3, 0, 8, IS_OBJ), _ret(_reg(3))])[2])
+	// v2 = v0.8; v1.8 = v4; v3 = v0.8: v0 and v1 may be the same.
+	assert !_is_mov(_reused([_load(2, 0, 8, IS_OBJ), _field(1, 8, 4), _load(3, 0, 8, IS_OBJ), _ret(_reg(3))])[2])
+	// v0.8 = v4; v3 = v0.8 is v4, unless v4 is written in between.
+	assert _reused([_field(0, 8, 4), _load(3, 0, 8, IS_OBJ), _ret(_reg(3))])[1] == _mov(3, _reg(4))
+	assert !_is_mov(_reused([_field(0, 8, 4), _mov(4, 1), _load(3, 0, 8, IS_OBJ), _ret(_reg(3))])[2])
+	// A word read without a kind may be any field.
+	assert !_is_mov(_reused([_load(2, 0, 8, IS_Q8), _field(1, 16, 2), _load(3, 0, 8, IS_Q8), _ret(_reg(3))])[2])
+}
+
+test "a global is read once until something may change it" {
+	get := (d int, g int) => IrInst{op: IR_LOADG, d: d, x: g}
+	put := (g int) => IrInst{op: IR_STOREG, d: -1, a: 5, x: g}
+	assert _reused([get(2, 1), put(3), get(4, 1), _ret(_reg(4))])[2] == _mov(4, _reg(2))
+	assert _reused([get(2, 1), put(1), get(4, 1), _ret(_reg(4))])[2].op == IR_LOADG
+	assert _reused([get(2, 1), get(4, 3), _ret(_reg(4))])[1].op == IR_LOADG
+	assert _reused([get(2, 1), IrInst{op: IR_RELEASE, d: -1, a: _reg(0)}, get(4, 1), _ret(_reg(4))])[2].op == IR_LOADG
+	assert _reused([get(2, 1), IrInst{op: IR_CALL, d: -1, x: 0, y: -1}, get(4, 1), _ret(_reg(4))])[2].op == IR_LOADG
+}

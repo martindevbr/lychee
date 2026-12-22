@@ -162,7 +162,7 @@ fn op_inline_block(cb IrBlock, b IrBlock, call IrInst, base int, entry int, afte
 			continue
 		}
 		j := op_copy_inst(i, base)
-		if j.op == IR_CALL { j.sub = op_place_in(into, j.sub) }
+		if j.op == IR_CALL && j.sub >= 0 { j.sub = op_place_in(into, j.sub) }
 		if j.op == IR_TRAP { j.y = op_place_in(into, j.y) }
 		if op_checked(j) { j.x = op_place_in(into, j.x) }
 		if j.op == IR_JMP || j.op == IR_BR { j.x += entry }

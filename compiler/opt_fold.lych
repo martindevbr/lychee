@@ -272,6 +272,10 @@ struct OpFacts {
 	// the registers with a local value, and how many of them are copies of each register
 	keys []int
 	sources []int
+	// per register that is written once, as a register written once plus a constant: which, or
+	// `none_yet`, and the constant
+	base []int
+	plus []int
 	changed bool
 }
 
@@ -310,6 +314,11 @@ fn op_written(c OpFacts, d int) {
 	while len(c.keys) > w { remove(c.keys, len(c.keys) - 1) }
 }
 
+// True for the plain sum of a register and a constant.
+fn op_is_offset(i IrInst) bool {
+	return i.op == IR_BIN && i.sub == IB_ADD && ir_is_reg(i.a) && !ir_is_reg(i.b)
+}
+
 // Replaces registers by the constant or the register they are a copy of, then folds what
 // became constant. A register written exactly once is known everywhere it is read, because
 // the lowering never reads a register before the write that defines it. A register written
@@ -318,9 +327,13 @@ fn op_propagate(f IrFunc, consts bool, copies bool) bool {
 	if !consts && !copies { return false }
 	ndef := op_def_counts(f)
 	missing := ir_reg(f.nv)
-	c := OpFacts{none_yet: missing, fact: make([]int, f.nv, missing), local: make([]int, f.nv, missing), keys: [], sources: make([]int, f.nv)}
+	c := OpFacts{none_yet: missing, fact: make([]int, f.nv, missing), local: make([]int, f.nv, missing), keys: [], sources: make([]int, f.nv), base: make([]int, f.nv, missing), plus: make([]int, f.nv)}
 	for b in f.blocks {
 		for i in b.insts {
+			if consts && op_is_offset(i) && ndef[i.d] == 1 && ndef[ir_num(i.a)] == 1 {
+				c.base[i.d] = i.a
+				c.plus[i.d] = i.b
+			}
 			if i.op != IR_MOV || ndef[i.d] != 1 { continue }
 			if ir_is_reg(i.a) {
 				u := ir_num(i.a)
@@ -346,6 +359,19 @@ fn op_propagate(f IrFunc, consts bool, copies bool) bool {
 				}
 			}
 			if consts {
+				// (x + 1) + 2 is x + 3.
+				if op_is_offset(i) && c.base[ir_num(i.a)] != c.none_yet {
+					sum := wrapping_add(i.b, c.plus[ir_num(i.a)])
+					if op_fits32(sum) {
+						i.a = c.base[ir_num(i.a)]
+						i.b = sum
+						c.changed = true
+						if c.base[i.d] != c.none_yet {
+							c.base[i.d] = i.a
+							c.plus[i.d] = sum
+						}
+					}
+				}
 				r := op_fold(i)
 				if r != OP_SAME { c.changed = true }
 				if r == OP_REMOVE { continue }
