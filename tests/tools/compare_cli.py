@@ -283,9 +283,7 @@ CASES_DONE = {}
 def written(name, result):
     """A result as recorded: exit code, output, and the files that were not there before. Text
     that comes from the library, the specification and the templates is cut to a line."""
-    at = os.path.join(tempfile.gettempdir(), WORK)
-    # The system may name the directory of temporary files in a short form, `RUNNER~1`.
-    work = [(at, "(work)"), (os.path.join(os.path.realpath(tempfile.gettempdir()), WORK), "(work)")]
+    work = [(os.path.join(tempfile.gettempdir(), WORK), "(work)")]
     long = name.startswith(("spec", "summary core", "summary std/", "new ")) or "mcp: answer 13" == name
     out = ["exit code %s" % (result[0],)]
     for part, data in zip(["stdout", "stderr"], result[1:3]):
