@@ -1,0 +1,80 @@
+// Linux system calls for ARM64: std/os_linux*.lych name them by their numbers on x86-64, and here those become the ones of ARM64.
+//
+// Newer processors got a shorter list from Linux: of several calls that do the same only the most
+// general one is there. A call that is missing is made of the general one with more arguments. What
+// needs another structure in memory is a function of std/os_linux_arm64.lych instead.
+
+import "ir.lych"
+
+// How the arguments change. The path is relative to the current directory: AT_FDCWD.
+const AS_SAME = 0
+// f(a, b, c) becomes f(AT_FDCWD, a, b, c)
+const AS_AT = 1
+// f(a, b) with two paths
+const AS_AT2 = 2
+// unlinkat with AT_REMOVEDIR
+const AS_RMDIR = 3
+// newfstatat with AT_SYMLINK_NOFOLLOW
+const AS_LSTAT = 4
+// clone with SIGCHLD alone
+const AS_FORK = 5
+// openat, whose flags for directories have other bits
+const AS_OPEN = 6
+const AS_FDCWD = -100
+
+// x86-64 number, ARM64 number, AS_
+fn as_table() [][]int {
+	return [
+		[0, 63, 0], [1, 64, 0], [2, 56, 6], [3, 57, 0], [4, 79, 1], [5, 80, 0], [6, 79, 4], [8, 62, 0], [9, 222, 0], [10, 226, 0], [11, 215, 0],
+		[13, 134, 0], [14, 135, 0], [16, 29, 0], [17, 67, 0], [18, 68, 0], [28, 233, 0], [33, 24, 0], [35, 101, 0], [39, 172, 0], [41, 198, 0], [42, 203, 0],
+		[43, 202, 0], [44, 206, 0], [45, 207, 0], [48, 210, 0], [49, 200, 0], [50, 201, 0], [51, 204, 0], [52, 205, 0], [53, 199, 0], [54, 208, 0], [55, 209, 0],
+		[57, 220, 5], [59, 221, 0], [60, 93, 0], [61, 260, 0], [62, 129, 0], [72, 25, 0], [73, 32, 0], [74, 82, 0], [77, 46, 0], [80, 49, 0], [82, 276, 2],
+		[83, 34, 1], [84, 35, 3], [87, 35, 1], [89, 78, 1], [90, 53, 1], [98, 165, 0], [109, 154, 0], [110, 173, 0], [112, 157, 0], [128, 137, 0], [131, 132, 0], [157, 167, 0], [202, 98, 0], [204, 123, 0],
+		[217, 61, 0], [228, 113, 0], [231, 94, 0], [233, 21, 0], [288, 242, 0], [289, 74, 0], [291, 20, 0], [293, 59, 0], [302, 261, 0], [318, 278, 0],
+		// ppoll and epoll_pwait, which only std/os_linux_arm64.lych uses
+		[271, 73, 0], [281, 22, 0],
+	]
+}
+
+// O_DIRECTORY and O_NOFOLLOW are 0x10000 and 0x20000 on x86-64, 0x4000 and 0x8000 here.
+fn as_open_flags(v int) int {
+	return (v & (0x30000 ^ -1)) | ((v & 0x30000) >> 2)
+}
+
+fn _translate(i IrInst, map_ map[int][]int) {
+	args := i.args or []
+	assert len(args) == 7 && !ir_is_reg(args[0])
+	row := map_[args[0]] or []
+	if len(row) == 0 {
+		println("internal: system call ${args[0]} has no number for ARM64 (compiler/arm_sys.lych)")
+		exit(3)
+	}
+	a := args[1..]
+	how := row[2]
+	if how == AS_AT || how == AS_RMDIR || how == AS_LSTAT || how == AS_OPEN {
+		if how == AS_OPEN && !ir_is_reg(a[1]) { a[1] = as_open_flags(a[1]) }
+		if how == AS_RMDIR { a[1] = 0x200 }
+		if how == AS_LSTAT { a[2] = 0x100 }
+		a = [AS_FDCWD, a[0], a[1], a[2], a[3], a[4]]
+	} else if how == AS_AT2 {
+		a = [AS_FDCWD, a[0], AS_FDCWD, a[1], 0, 0]
+	} else if how == AS_FORK {
+		a = [17, 0, 0, 0, 0, 0]
+	}
+	i.args = [row[1], a[0], a[1], a[2], a[3], a[4], a[5]]
+}
+
+fn as_translate(funcs []?IrFunc, keep []bool) {
+	rows := make(map[int][]int)
+	for r in as_table() { rows[r[0]] = r }
+	for k, of in funcs {
+		if !keep[k] { continue }
+		if f := of {
+			for b in f.blocks {
+				for i in b.insts {
+					if i.op == IR_SYSCALL { _translate(i, rows) }
+				}
+			}
+		}
+	}
+}

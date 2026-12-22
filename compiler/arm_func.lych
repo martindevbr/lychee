@@ -1,0 +1,294 @@
+// An ARM64 function as a whole: its frame, the code out of line, calls.
+
+import "arm_asm.lych"
+import "arm_emit.lych"
+import "arm_inst.lych"
+import "ir.lych"
+import "opt_flow.lych"
+import "opt_reuse.lych"
+import "regalloc.lych"
+import "x64.lych"
+import "x64_asm.lych"
+import "x64_operands.lych"
+
+// ---- the frame ----
+// From the stack pointer up: arguments of calls beyond the eighth, spilled values, float
+// registers and registers of the caller, and in the last word the return address. That is where
+// the stack trace looks for it, as on x86-64. A function that calls nothing and needs no
+// register of the caller has no frame, and its return address stays in x30.
+
+// The part with the registers goes first, so that the pairs are within reach; it is a multiple
+// of 16, as the stack pointer must be all the time.
+fn ae_save_size(e AeEmit) int {
+	if e.leaf { return 0 }
+	return (8 * (len(e.saved) + len(e.saved_x) + 1) + 15) & -16
+}
+
+// Notes for the trace table how far the return address is from the stack pointer from here on.
+// The first note of a function is the place where it will be, the second, with the same
+// distance, says that it is there: before that it is only in x30 (std/os_linux_arm64.lych).
+fn ae_bound(e AeEmit, depth int) {
+	append(e.a.bound_at, len(e.a.code))
+	append(e.a.bound_depth, depth)
+}
+
+// Loads or stores the registers of the caller: the return address last in memory.
+fn ae_saves(e AeEmit, load bool) {
+	a := e.a
+	size := ae_save_size(e)
+	x := AS_X
+	d := AS_D
+	xx := AP_STORE
+	dd := AP_STORE_D
+	if load {
+		x = AL_X
+		d = AL_D
+		xx = AP_LOAD
+		dd = AP_LOAD_D
+	}
+	at := size - 8
+	n := len(e.saved)
+	k := 0
+	if n > 0 {
+		at -= 8
+		am_pair(a, xx, e.saved[0], AR_LR, AR_SP, at)
+		k = 1
+	} else {
+		am_mem(a, x, AR_LR, AR_SP, at)
+	}
+	while k + 1 < n {
+		at -= 16
+		am_pair(a, xx, e.saved[k], e.saved[k + 1], AR_SP, at)
+		k += 2
+	}
+	if k < n {
+		at -= 8
+		am_mem(a, x, e.saved[k], AR_SP, at)
+	}
+	m := len(e.saved_x)
+	k = 0
+	while k + 1 < m {
+		at -= 16
+		am_pair(a, dd, e.saved_x[k], e.saved_x[k + 1], AR_SP, at)
+		k += 2
+	}
+	if k < m {
+		at -= 8
+		am_mem(a, d, e.saved_x[k], AR_SP, at)
+	}
+}
+
+fn ae_prologue(e AeEmit) {
+	if e.leaf { return }
+	a := e.a
+	size := ae_save_size(e)
+	am_rri(a, AO_SUB, AR_SP, AR_SP, size)
+	ae_bound(e, size - 8)
+	ae_saves(e, false)
+	ae_bound(e, size - 8)
+	// The page below the stack of a thread catches an overflow, so none may be passed over.
+	depth := size
+	left := e.frame - size
+	while left >= 4096 {
+		am_rri(a, AO_SUB, AR_SP, AR_SP, 4096)
+		depth += 4096
+		ae_bound(e, depth - 8)
+		am_mem(a, AS_X, AR_ZR, AR_SP, 0)
+		left -= 4096
+	}
+	if left > 0 {
+		am_rri(a, AO_SUB, AR_SP, AR_SP, left)
+		ae_bound(e, depth + left - 8)
+	}
+}
+
+fn ae_epilogue(e AeEmit) {
+	if !e.leaf {
+		size := ae_save_size(e)
+		if e.frame > size { am_add_off(e.a, AR_SP, AR_SP, e.frame - size, AR_S1) }
+		ae_saves(e, true)
+		am_rri(e.a, AO_ADD, AR_SP, AR_SP, size)
+	}
+	// ret
+	am_w(e.a, 0xD65F03C0)
+}
+
+// Moves the parameters from the argument registers and the caller's frame to their homes.
+fn ae_params(e AeEmit) {
+	for k, p in e.f.params {
+		if k >= 8 { break }
+		l := e.al.loc[p]
+		// Nobody reads what the parameter comes with: its home may belong to another now.
+		if e.al.ranges.start[p] != 1 { continue }
+		if l >= 0 && l < AR_FLOAT { ae_move_from(e, l, XS_REG, k) } else { ae_fin(e, p, k) }
+	}
+	ae_pmove(e)
+	for k, p in e.f.params {
+		l := e.al.loc[p]
+		if k < 8 || l < 0 || e.al.ranges.start[p] != 1 { continue }
+		from := e.frame + 8 * (k - 8)
+		if l < AR_FLOAT {
+			ae_frame_mem(e, AL_X, l, from)
+		} else {
+			ae_frame_mem(e, AL_X, AR_S0, from)
+			ae_fin(e, p, AR_S0)
+		}
+	}
+}
+
+// ---- calls and addresses ----
+
+// Records the call just emitted for the stack trace table.
+fn ae_site(e AeEmit, place int, extra int) {
+	append(e.a.site_ret, len(e.a.code))
+	append(e.a.site_place, place)
+	append(e.a.site_extra, extra)
+}
+
+fn ae_static_addr(e AeEmit, r int, id int) {
+	xm_data_ref(e.a, len(e.a.code), xm_static_at(e.g, id))
+	am_address(e.a, r)
+}
+
+fn ae_call(e AeEmit, f int) {
+	append(e.a.call_at, len(e.a.code))
+	append(e.a.call_to, f)
+	am_w(e.a, 0x94000000)
+}
+
+// Saves or restores registers below the frame, two by two, in `words` words.
+fn ae_around(e AeEmit, regs []int, words int, load bool) {
+	op := AP_STORE
+	if load { op = AP_LOAD } else { am_rri(e.a, AO_SUB, AR_SP, AR_SP, 8 * words) }
+	for k in 0..words / 2 {
+		second := AR_ZR
+		if 2 * k + 1 < len(regs) { second = regs[2 * k + 1] }
+		am_pair(e.a, op, regs[2 * k], second, AR_SP, 16 * k)
+	}
+	if load { am_rri(e.a, AO_ADD, AR_SP, AR_SP, 8 * words) }
+}
+
+fn ae_stub(e AeEmit, s XmStub) {
+	a := e.a
+	xm_bind(a, s.entry)
+	place := (e.g.p.cx.statics.place_pos[ir_place(s.place)] or 0) | (ir_copy(s.place) << 32)
+	if s.kind == XT_TRAP && e.uses[s.reg] > 1 {
+		am_bl(a, s.back)
+		ae_site(e, place, 0)
+		return
+	}
+	if s.kind == XT_TRAP || s.kind == XT_TAIL {
+		ae_static_addr(e, 0, s.msg)
+		ae_static_addr(e, 1, ir_place(s.place))
+		ae_call(e, e.g.trap)
+		if s.kind == XT_TRAP {
+			ae_site(e, place, 0)
+		} else {
+			// A jump and no call: x30 has the return address of the stub that came here.
+			xm_put(a.code, len(a.code) - 4, 0x14000000, 4)
+		}
+		return
+	}
+	set := s.saved
+	// The report of an overflow (LYCHEE_OVF=log) can come anywhere: it keeps everything.
+	if s.kind == XT_NOTE { set = AR_CALLER_SAVED | (1 << AR_S0) }
+	regs := make([]int, 0)
+	for r in 0..17 {
+		if (set >> r) & 1 != 0 { append(regs, r) }
+	}
+	words := (len(regs) + 1) & -2
+	if words > 0 { ae_around(e, regs, words, false) }
+	if s.kind == XT_NOTE {
+		ae_static_addr(e, 0, ir_place(s.place))
+		ae_call(e, e.g.ovf_log)
+		ae_site(e, place, words)
+	} else {
+		am_mov(a, 0, s.reg)
+		ae_call(e, e.g.free)
+		ae_site(e, 0, words)
+	}
+	if words > 0 { ae_around(e, regs, words, true) }
+	am_b(a, s.back)
+}
+
+// ---- the function ----
+
+// As xm_info, for what this processor needs: whether x30 is written, and words for arguments.
+fn ae_info(g XmGen, f IrFunc) XmInfo {
+	q := xm_info(g, f)
+	q.out_words = 0
+	for b in f.blocks {
+		for i in b.insts {
+			if i.op == IR_CALL { q.out_words = max(q.out_words, len(i.args or []) - 8) }
+			if i.op == IR_COPY || i.op == IR_FILL || (i.op == IR_BIN && i.sub == IB_REM) { q.calls = true }
+		}
+	}
+	return q
+}
+
+// Where a jump to block b ends up, as xe_lead: blocks that come to nothing but a jump are left
+// out, and jumps to them go on.
+fn ae_lead(e AeEmit, b int) int {
+	start := b
+	for _ in 0..len(e.f.blocks) {
+		if b == 0 { return b }
+		for i in e.f.blocks[b].insts {
+			if i.op == IR_JMP { break }
+			if i.op != IR_MOV || !ir_is_reg(i.a) { return b }
+			l := e.al.loc[i.d]
+			if l >= 0 && l != e.al.loc[ir_num(i.a)] { return b }
+		}
+		b = op_last(e.f.blocks[b]).x
+	}
+	// A circle of such blocks is a loop that does nothing.
+	return start
+}
+
+fn ae_emit(g XmGen, f IrFunc, al RaAlloc, info XmInfo, reach int) AeEmit {
+	n := len(f.blocks)
+	a := xm_asm([])
+	e := AeEmit{g: g, f: f, al: al, info: info, a: a, reach: reach, tails: make(map[int]int), traps: make(map[int]int)}
+	for r in am_callee() {
+		if (al.used >> r) & 1 != 0 { append(e.saved, r) }
+	}
+	for x in 8..16 {
+		if (al.used_x >> x) & 1 != 0 { append(e.saved_x, x) }
+	}
+	e.out_area = 8 * info.out_words
+	below := (e.out_area + 8 * al.nslots + 15) & -16
+	e.leaf = !info.calls && len(e.saved) + len(e.saved_x) == 0 && below == 0
+	e.frame = below + ae_save_size(e)
+	for _ in 0..n { append(e.blocks, xm_label(a)) }
+	for bi in 0..n { append(e.leads, ae_lead(e, bi)) }
+	ae_prologue(e)
+	ae_params(e)
+	index := 0
+	for bi, b in f.blocks {
+		xm_bind(a, e.blocks[bi])
+		if e.leads[bi] != bi {
+			index += len(b.insts)
+			continue
+		}
+		next := bi + 1
+		while next < n && e.leads[next] != next { next += 1 }
+		if next == n { next = -1 }
+		k := 0
+		while k < len(b.insts) {
+			i := b.insts[k]
+			if k + 1 < len(b.insts) && i.op == IR_BIN && i.sub == IB_FSET {
+				j := b.insts[k + 1]
+				if j.op == IR_BR && j.sub <= CC_NE && j.b == 0 && j.a == ir_reg(i.d) && info.nuse[i.d] == 1 {
+					if j.sub == CC_NE { ae_float_branch(e, i, e.leads[j.x], e.leads[j.y], next) } else { ae_float_branch(e, i, e.leads[j.y], e.leads[j.x], next) }
+					k += 2
+					index += 2
+					continue
+				}
+			}
+			ae_inst(e, i, ra_pos(index), next)
+			k += 1
+			index += 1
+		}
+	}
+	for s in e.stubs { ae_stub(e, s) }
+	return e
+}

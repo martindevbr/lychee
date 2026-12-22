@@ -1,6 +1,7 @@
 // What the compiler knows about each system it builds for, besides the code generator itself.
 // docs/BACKEND.md, "Adding a target", says what a new one must supply.
 
+import "std/host"
 import "lexer.lych"
 import "check.lych"
 import "lower.lych"
@@ -34,8 +35,12 @@ struct PxTarget {
 	lacks []PxLack
 }
 
-// The target of a mode of px_load (LD_LINUX, LD_WASM, LD_CHIP and LD_S3 of load.lych).
+// With LD_LINUX of load.lych: for ARM64 instead of x86-64.
+const LD_ARM = 512
+
+// The target of a mode of px_load (LD_LINUX, LD_WASM, LD_CHIP, LD_S3 of load.lych, LD_ARM).
 fn tg_of(mode int) PxTarget {
+	if mode & LD_ARM != 0 { return PxTarget{name: "linux-arm64", system: "Linux on ARM64", layer: ["os_linux", "os_linux_files", "os_linux_net", "os_linux_run", "os_linux_proc", "os_linux_arm64"], tls: "tls_linux", prefix: "__arm_", js: false, dlls: false, lacks: []} }
 	if mode & 32 != 0 {
 		native := "or build a native program with `--target windows` or `--target linux`"
 		s3 := mode & 256 != 0
@@ -68,7 +73,7 @@ fn tg_of(mode int) PxTarget {
 // The file of std/ that std/bus_wires stands for: how std/bus reaches a bus there.
 fn tg_bus(t PxTarget) str {
 	if t.chip { return "bus_chip" }
-	if t.name == "linux" { return "bus_linux" }
+	if t.name == "linux" || t.name == "linux-arm64" { return "bus_linux" }
 	return "bus_none"
 }
 
@@ -150,4 +155,10 @@ fn tg_missing(cx LwCx, t PxTarget) []PxDiag {
 		}
 	}
 	return diags
+}
+
+// Whether this compiler is itself a program for ARM64, and so runs on such a processor: there
+// std/host makes few system calls, and getpid is none of them (std/os_linux_arm64.lych).
+fn tg_on_arm() bool {
+	return os_name() == "linux" && host_call(39, [0, 0, 0, 0, 0, 0], make([]byte, 8), 0) == -38
 }

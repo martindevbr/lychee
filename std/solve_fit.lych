@@ -20,21 +20,58 @@ fn curve_fit[X](f fn(X, []float) float, xs []X, ys []float, p0 []float) !Fit {
 // Only the sizes relative to each other matter, as in SciPy: the errors of the parameters
 // come from how well the curve fits.
 fn curve_fit_sigma[X](f fn(X, []float) float, xs []X, ys []float, p0 []float, sigma []float) !Fit {
-	if len(xs) != len(ys) || len(sigma) != len(ys) { fail "curve_fit: there are ${len(xs)} xs, ${len(ys)} ys and ${len(sigma)} sigma; they need the same count" }
+	__sv_fit_ok(len(xs), ys, sigma)?
+	rest := (p []float) => {
+		out := make([]float, len(ys))
+		for i, x in xs { out[i] = (f(x, p) - ys[i]) / sigma[i] }
+		return out
+	}
+	return __sv_fit(rest, (p, r, both) => __sv_slopes(rest, p, r, p0, both), p0, len(ys))?
+}
+
+// curve_fit with the derivatives of f: df(x, p) gives one for each parameter. Faster, and it
+// finds the last digits. df is compared with f at p0, so a slip in it is an error.
+fn curve_fit_grad[X](f fn(X, []float) float, xs []X, ys []float, p0 []float, df fn(X, []float) []float) !Fit {
+	m := len(ys)
+	n := len(p0)
+	__sv_fit_ok(len(xs), ys, make([]float, m, 1.0))?
+	rest := (p []float) => {
+		out := make([]float, m)
+		for i, x in xs { out[i] = f(x, p) - ys[i] }
+		return out
+	}
+	slopes := (p []float, r []float, both bool) => {
+		j := make([][]float, 0)
+		for c in 0..n { append(j, make([]float, m)) }
+		for i, x in xs {
+			g := df(x, p)
+			// A list of the wrong length is found out below.
+			for c in 0..min(n, len(g)) { j[c][i] = g[c] }
+		}
+		return j
+	}
+	if m > 0 && len(df(xs[0], p0[..])) != n { fail "curve_fit_grad: df returns ${len(df(xs[0], p0[..]))} numbers for ${n} parameters" }
+	r := rest(p0[..])
+	if m > 0 && !__sv_bad(norm(r)) {
+		mine := slopes(p0[..], r, true)
+		seen := __sv_slopes(rest, p0[..], r, p0, true)
+		for c in 0..n { __sv_same_slopes("curve_fit_grad: for parameter ${c} df gives", mine[c], seen[c], p0)? }
+	}
+	return __sv_fit(rest, slopes, p0, m)?
+}
+
+fn __sv_fit_ok(n int, ys []float, sigma []float) ! {
+	if n != len(ys) || len(sigma) != len(ys) { fail "curve_fit: there are ${n} xs, ${len(ys)} ys and ${len(sigma)} sigma; they need the same count" }
 	for i, y in ys {
 		if __sv_bad(y) { fail "curve_fit: ys[${i}] is ${y}; leave out what is missing first" }
 		if !(sigma[i] > 0.0) || __sv_bad(sigma[i]) { fail "curve_fit: sigma[${i}] is ${sigma[i]}; it must be above 0" }
 	}
-	return __sv_fit(p => {
-		out := make([]float, len(ys))
-		for i, x in xs { out[i] = (f(x, p) - ys[i]) / sigma[i] }
-		return out
-	}, p0, len(ys))?
 }
 
 // The method of Levenberg and Marquardt, on residuals: steps between the one that solves the
-// straightened problem and a short one straight down.
-fn __sv_fit(f fn([]float) []float, p0 []float, m int) !Fit {
+// straightened problem and a short one straight down. slopes gives the derivatives of the
+// residuals, a list for each parameter, from both sides when the last digits count.
+fn __sv_fit(f fn([]float) []float, slopes fn([]float, []float, bool) [][]float, p0 []float, m int) !Fit {
 	n := len(p0)
 	if n == 0 { fail "curve_fit: p0 is empty; it needs a first guess for each parameter" }
 	if m < n { fail "curve_fit: ${m} points cannot tell ${n} parameters" }
@@ -45,22 +82,33 @@ fn __sv_fit(f fn([]float) []float, p0 []float, m int) !Fit {
 	first := size
 	scale := make([]float, n)
 	damp := 1e-3
-	j := __sv_slopes(f, p, p0, m)?
 	small := 0
+	near := false
+	before := 1.0 / 0.0
 	for turn in 0..1000 {
-		for c in 0..n { scale[c] = max(scale[c], norm(col(j, c))) }
+		j := slopes(p, r, near)
+		for c in 0..n {
+			s := norm(j[c])
+			if __sv_bad(s) { fail "curve_fit: f is not finite near p = ${p}; start from another p0" }
+			scale[c] = max(scale[c], s)
+		}
+		// What J and r say, in n rows: the damping needs no more, whatever m is.
+		// Those of the last turn serve for the errors, when they are the exact ones.
+		kept := make([][]float, 0)
+		if near { kept = map(j, v => v[..]) }
+		down := vec_scale(r, -1.0)
+		small_j := __sv_triangle(j, down)
 		done := false
 		while true {
-			// The straightened problem with a row more for each parameter that holds it back.
-			a := zeros(m + n, n)
-			b := make([]float, m + n)
-			for i in 0..m {
-				b[i] = -r[i]
-				for c in 0..n {
-					if scale[c] > 0.0 { a.data[i * n + c] = j.data[i * n + c] / scale[c] }
+			a := zeros(2 * n, n)
+			b := make([]float, 2 * n)
+			for c in 0..n {
+				b[c] = down[c]
+				for k in c..n {
+					if scale[k] > 0.0 { a.data[c * n + k] = small_j.data[c * n + k] / scale[k] }
 				}
+				a.data[(n + c) * n + c] = sqrt(damp)
 			}
-			for c in 0..n { a.data[(m + c) * n + c] = sqrt(damp) }
 			d := lstsq(a, b)?
 			q := p[..]
 			step := 0.0
@@ -70,62 +118,100 @@ fn __sv_fit(f fn([]float) []float, p0 []float, m int) !Fit {
 			}
 			w := f(q[..])
 			now := norm(w)
-			if now < size {
+			// Near the end the digits of the sum of squares show no gain, those of p still do.
+			if now < size || (step < 1e-5 && now <= size * (1.0 + 1e-12)) {
 				gone := 1.0 - now / size
 				p = q
 				r = w
 				size = now
 				damp = max(damp / 10.0, 1e-20)
-				if gone < 1e-13 { small += 1 } else { small = 0 }
-				done = small >= 2 || size == 0.0 || size < 1e-15 * first
+				if near && gone < 1e-13 { small += 1 } else { small = 0 }
+				// What is still to come, when the steps go on getting shorter like this.
+				rate := step / max(before, 1e-300)
+				rest := 1.0
+				if rate < 0.5 { rest = step * rate / (1.0 - rate) }
+				before = step
+				done = (near && rest < 1e-11) || small >= 6 || size == 0.0 || size < 1e-15 * first
+				if step < 1e-5 { near = true }
 				break
 			}
 			if step < 1e-15 || damp > 1e20 {
-				done = true
+				done = near
+				near = true
+				damp = 1e-3
 				break
 			}
 			damp *= 10.0
 		}
-		if done { return __sv_fit_errors(f, p, p0, m, size)? }
-		j = __sv_slopes(f, p, p0, m)?
+		if done && len(kept) == 0 { kept = slopes(p, r, true) }
+		if done { return __sv_fit_errors(kept, p, m, size)? }
 	}
 	fail "curve_fit: no convergence after 1000 steps, at ${p}; start from another p0"
 }
 
-// The derivatives of f by each parameter.
-fn __sv_slopes(f fn([]float) []float, p []float, p0 []float, m int) !Mat {
-	n := len(p)
-	j := zeros(m, n)
-	for c in 0..n {
-		h := 6e-6 * max(abs(p[c]), 1e-3 * abs(p0[c]))
-		if h == 0.0 { h = 6e-6 }
+// The derivatives of f, a list for each parameter: from both sides, or from r = f(p) and one.
+fn __sv_slopes(f fn([]float) []float, p []float, r []float, p0 []float, both bool) [][]float {
+	out := make([][]float, 0)
+	for c in 0..len(p) {
+		h := max(abs(p[c]), 1e-3 * abs(p0[c]))
+		if h == 0.0 { h = 1.0 }
+		if both { h *= 6e-6 } else { h *= 1.5e-8 }
 		q := p[..]
 		q[c] = p[c] + h
 		high := q[c]
 		up := f(q[..])
-		q[c] = p[c] - h
-		down := f(q[..])
-		for i in 0..m {
-			v := (up[i] - down[i]) / (high - q[c])
-			if __sv_bad(v) { fail "curve_fit: f is not finite near p = ${p}; start from another p0" }
-			j.data[i * n + c] = v
+		if both {
+			q[c] = p[c] - h
+			down := f(q[..])
+			d := 1.0 / (high - q[c])
+			for i, v in up { up[i] = (v - down[i]) * d }
+		} else {
+			d := 1.0 / (high - p[c])
+			for i, v in up { up[i] = (v - r[i]) * d }
 		}
+		append(out, up)
 	}
-	return j
+	return out
 }
 
-fn __sv_fit_errors(f fn([]float) []float, p []float, p0 []float, m int, size float) !Fit {
+// Turns the columns (Householder) so that only a triangle is left, which it returns, and b
+// with them. Overwrites both.
+fn __sv_triangle(cols [][]float, b []float) Mat {
+	n := len(cols)
+	r := zeros(n, n)
+	for k in 0..n {
+		v := cols[k]
+		for i in 0..k { v[i] = 0.0 }
+		size := norm(v)
+		if size == 0.0 { continue }
+		if v[k] > 0.0 { size = -size }
+		r.data[k * n + k] = size
+		v[k] -= size
+		half := -size * v[k]
+		for j in k + 1..n {
+			c := cols[j]
+			t := -dot(v, c) / half
+			for i, x in v { c[i] += t * x }
+			r.data[k * n + j] = c[k]
+		}
+		t := -dot(v, b) / half
+		for i, x in v { b[i] += t * x }
+	}
+	return r
+}
+
+fn __sv_fit_errors(j [][]float, p []float, m int, size float) !Fit {
 	n := len(p)
-	j := __sv_slopes(f, p, p0, m)?
 	scale := make([]float, n)
 	for c in 0..n {
-		scale[c] = norm(col(j, c))
+		scale[c] = norm(j[c])
 		if scale[c] == 0.0 { fail "curve_fit: p[${c}] makes no difference near ${p}; leave it out, or start from another p0" }
-		for i in 0..m { j.data[i * n + c] /= scale[c] }
+		if __sv_bad(scale[c]) { fail "curve_fit: f is not finite near p = ${p}; start from another p0" }
+		j[c] = vec_scale(j[c], 1.0 / scale[c])
 	}
-	// With j = q r the covariance is (r^T r)^-1.
+	// With J = q r the covariance is (r^T r)^-1.
 	same := "curve_fit: the points cannot tell the parameters apart near ${p}: some of them do the same; use fewer, or another p0"
-	back := inv(qr(j).r) catch e { fail same }
+	back := inv(__sv_triangle(j, make([]float, m))) catch e { fail same }
 	// The derivatives have about 9 digits, so what is singular looks as if it had a rest.
 	if norm(back.data) > 1e9 { fail same }
 	out := Fit{popt: p, perr: make([]float, n), pcov: matmul(back, transpose(back)), rss: size * size}

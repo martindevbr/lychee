@@ -258,7 +258,7 @@ fn __os_thread(t int) bool {
 // Waits until the kernel has cleared the thread id of record t (FUTEX_WAIT).
 fn __os_join(t int) {
 	while true {
-		v := __ld(t + 80) & 4294967295
+		v := __get_shared(t + 80) & 4294967295
 		if v == 0 { return }
 		__syscall(202, t + 80, 0, v, 0, 0, 0)
 	}

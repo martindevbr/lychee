@@ -36,16 +36,16 @@ Bytes, 0.17 and now:
 
 | Program | Linux, 0.17 | now | Windows, 0.17 | now |
 |---|---|---|---|---|
-| `examples/hello.lych` | 23,136 | 17,529 | 25,088 | 18,944 |
-| `examples/primes.lych` | 22,832 | 17,752 | 24,576 | 18,944 |
-| `examples/shapes.lych` | 37,976 | 29,641 | 41,472 | 31,744 |
-| `examples/site.lych` | 64,968 | 51,484 | 70,144 | 55,808 |
-| `examples/api.lych` | 101,080 | 82,499 | 107,520 | 87,552 |
-| `examples/notes.lych` | 248,376 | 202,530 | 251,392 | 203,776 |
-| `examples/server.lych` | 241,024 | 152,803 | 193,536 | 154,112 |
-| `examples/board` | 696,328 | 548,851 | 674,816 | 543,744 |
+| `examples/hello.lych` | 23,136 | 17,056 | 25,088 | 18,432 |
+| `examples/primes.lych` | 22,832 | 16,871 | 24,576 | 17,920 |
+| `examples/shapes.lych` | 37,976 | 28,692 | 41,472 | 30,720 |
+| `examples/site.lych` | 64,968 | 49,255 | 70,144 | 52,736 |
+| `examples/api.lych` | 101,080 | 72,847 | 107,520 | 77,312 |
+| `examples/notes.lych` | 248,376 | 176,647 | 251,392 | 177,664 |
+| `examples/server.lych` | 241,024 | 130,067 | 193,536 | 131,072 |
+| `examples/board` | 696,328 | 497,631 | 674,816 | 492,544 |
 
-The table for stack traces has a fifth of its former size: in `notes` that is all of the difference. A server without https also loses 22 KB of encryption that a clean-up for connections of the client led to, now that the compiler sees that there never is one. The jump from hello to 17 KB is what a program needs that can stop with an error: the heap, the texts and the trace.
+Where it went, in `notes`: the table for stack traces has a fifth of its former size (46 KB less), a check no longer carries its place as a text (18 KB), and the description of types has only those that are printed or compared (4 KB). A server without https also loses 22 KB of encryption, to which only a clean-up for connections of the client led, now that the compiler sees that there never is one. The jump from 342 bytes to 17 KB is what a program needs that can stop with an error: the heap, the texts and the trace. A command that counts lines in the files of its arguments takes 21 KB for Linux.
 
 ## Time to start
 

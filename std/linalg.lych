@@ -70,17 +70,9 @@ struct Svd {
 }
 
 const __LA_EPS = 2.220446049250313e-16
-// The bits of a float without its sign compare like the absolute values, as ints. Unlike
-// abs, this has no branch that random signs would make the processor guess.
-const __LA_ABS = 0x7FFFFFFFFFFFFFFF
 
 fn __la_stop(msg str) {
 	__trap(msg, "std/linalg")
-}
-
-// Address of the numbers of a list.
-fn __la_p(xs []float) int {
-	return __buf(__addr(xs))
 }
 
 // Every function that reads the elements through addresses calls this first: the fields of

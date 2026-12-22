@@ -14,6 +14,7 @@ import subprocess
 import sys
 import tempfile
 
+import arm
 import chip
 import wasm
 
@@ -119,6 +120,7 @@ def main():
     ap.add_argument("--wasm", action="store_true", help="native against WebAssembly in node")
     ap.add_argument("--chip", action="store_true", help="native against a chip in the simulator: CHIP_TARGET, else the ESP32-C3")
     ap.add_argument("--board", action="store_true", help="native against a real ESP32-S3 (board.py), for few cases")
+    ap.add_argument("--arm", action="store_true", help="native against Linux on ARM64, on the processor or in the simulator")
     a = ap.parse_args()
     if a.board:
         a.chip = True
@@ -132,7 +134,9 @@ def main():
             path = os.path.join(d, "p.lych")
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(src)
-            got = [subprocess.run([LYCHEE, "run", path], capture_output=True, text=True, env={**os.environ, "LYCHEE_INTERP": m}) for m in ("0" if a.wasm or a.chip else "01")]
+            got = [subprocess.run([LYCHEE, "run", path], capture_output=True, text=True, env={**os.environ, "LYCHEE_INTERP": m}) for m in ("0" if a.wasm or a.chip or a.arm else "01")]
+            if a.arm:
+                got.append(arm.result(path))
             if a.chip:
                 got.append(chip.result(path))
             if a.wasm:
@@ -154,4 +158,5 @@ def main():
     print(f"{a.programs} programs, {lines} lines of floats ({nans} NaN): the same in both")
 
 
-main()
+if __name__ == "__main__":
+    main()

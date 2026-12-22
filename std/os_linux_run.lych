@@ -251,7 +251,7 @@ fn __os_run(argv []str, env []str, o RunOptions, out []byte, err []byte, st []in
 			fds[0] = (rout & 0xFFFFFFFF) | (1 << 32)
 			fds[1] = (rerr & 0xFFFFFFFF) | (1 << 32)
 			fds[2] = (win & 0xFFFFFFFF) | (4 << 32)
-			k := __syscall(7, pfd, 3, 50, 0, 0, 0)
+			k := __poll(pfd, 3, 50)
 			if ms > 0 && __os_ticks() > end {
 				st[2] = 2
 				break

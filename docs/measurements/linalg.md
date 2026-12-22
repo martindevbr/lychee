@@ -106,7 +106,7 @@ Without the machine code (as on a processor without FMA) `matmul` of 1000 rows t
 | 300 and 150 | 11,000 | 36,300 |
 | `cubic_spline` through 1,000 points | 24 | 290 |
 | its value at 1,000 places | 24 | 32 |
-| `curve_fit`, 1,000 points and 2 parameters (SciPy's function works on the whole array) | 1,700 | 625 |
+| `curve_fit`, 1,000 points and 2 parameters (SciPy's function works on the whole array) | 620 | 625 |
 | `dblquad(exp(-x * x - y * y))` over a square | 10 | 208 |
 
 Tokens (o200k_base) of the same small program:

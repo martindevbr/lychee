@@ -249,7 +249,7 @@ fn __ws_main[T](job WsJob[T]) {
 	failed := __try(call, job)
 	if failed == "" { failed = job.failed }
 	code := 1000
-	if failed != "" && __ld(core + 64) == 0 && failed != __WS_IDLE {
+	if failed != "" && __get_shared(core + 64) == 0 && failed != __WS_IDLE {
 		// An error of the program, not the end of the connection.
 		if !ends_with(failed, "\n") { failed = failed + "\n" }
 		__eprint("websocket: ${job.ws.req.path}: ${failed}")

@@ -203,6 +203,16 @@ fn __tr_line(t int, name int, file int, line int) str {
 	return "  at ${__tr_text(t, name)} (${where}:${line})"
 }
 
+// "file:line" of the call that led to the function whose stack pointer is sp and that has pc in
+// its code.
+fn __trap_place(sp int, pc int) str {
+	t := __trace_table()
+	at := make([]int, 5)
+	if !__tr_look(t, pc - __code_start(), false, at, 0) { return "?" }
+	if !__tr_look(t, __ld(sp + at[0]) - __code_start(), false, at, 0) || at[3] == 0 { return "?" }
+	return "${__tr_text(t, __tr_word(t + __tr_word(t + 12) + at[2] * 4))}:${at[3]}"
+}
+
 fn __tr_more(out []byte, n int, what str) {
 	if n == 0 { return }
 	push(out, "  ... ")

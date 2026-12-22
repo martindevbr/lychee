@@ -4,6 +4,9 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **Linux on ARM64** (`--target linux-arm64`, and `lychee` itself): the test suites pass on an ARM64 server. Not yet tried on a Raspberry Pi or on kernels with pages of 16 or 64 KB; ciphers and matrices do not use the special instructions of the processor yet.
+- `minimize_grad` and `curve_fit_grad` take the derivatives from the program and check them. `curve_fit` is about 3 times as fast, `convolve` with few weights 2 to 3 times.
+- Servers and commands are smaller too: checks carry no text for their place, and tables list only what is used. See [size.md](docs/measurements/size.md) for a table next to C, Rust and Go.
 - **JSON, floats and channels:** long texts are written into JSON with a fifth of the work, lists of numbers read with half, nested values written with 44% less. A million floats of 17 digits are read in 97 ms in place of 219. On Linux, 200,000 messages through 12 workers take 119 ms in place of 1,527.
 - **Hello world is 342 bytes on Linux** (it was 21 KB) and 1,024 on Windows, the least that an ordinary executable has there; 357 as WebAssembly. No option is needed and no protection is given up: the start of a program, its handlers and tables are left out where the compiler proves that nothing can reach them. The table for stack traces takes a fifth of the room, so larger programs shrink too: `examples/notes` from 248 to 203 KB, the compiler by a tenth.
 - `lychee map FILE` prints what is in a program and why, byte by byte.

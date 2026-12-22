@@ -32,9 +32,11 @@ HELLO = 'fn main() { println("Hello, world!") }\n'
 SIZES = [
     (HELLO, {"linux": 400, "windows": 1024, "wasm": 400, "esp32c3": 768, "esp32s3": 2100}),
     # A loop with numbers and texts; a list and an index that may fail; files, JSON, web pages.
-    ("examples/hello.lych", {"linux": 18400, "windows": 20480, "wasm": 8000}),
-    ("examples/primes.lych", {"linux": 18400, "windows": 20480}),
-    ("examples/totals.lych", {"linux": 300000, "windows": 300000}),
+    ("examples/hello.lych", {"linux": 17900, "windows": 19456, "wasm": 8400}),
+    ("examples/primes.lych", {"linux": 17900, "windows": 19456}),
+    ("examples/totals.lych", {"linux": 265000, "windows": 270000}),
+    ("examples/server.lych", {"linux": 140000, "windows": 140000}),
+    ("examples/notes.lych", {"linux": 185000, "windows": 187000}),
 ]
 
 BORDER = {

@@ -277,6 +277,89 @@ jobs:
           python3 tests/tools/check_aslr.py target/release/lychee
           node editors/vscode/test/client_test.js target/release/lychee
 
+  # A compiler for ARM64 made on x86-64, with what programs print there. The next job runs both
+  # on the processor itself.
+  arm64-build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the compiler, and with it the one for ARM64
+        run: |
+          set -e
+          python3 tools/build.py --download
+          mkdir -p arm64
+          target/release/lychee build --target linux-arm64 compiler/lyc.lych -o arm64/lychee
+          target/release/lychee test compiler/arm_tests.lych
+          python3 tests/tools/arm.py --record arm64/expected.json
+      - name: The simulator reads the code as LLVM does
+        run: python3 tests/tools/arm.py --llvm
+      - name: Threads in the simulator, with memory out of order
+        run: python3 tests/tools/arm.py --weak tests/threads.lych tests/http_client.lych site/examples/07-threads.lych
+      - uses: actions/upload-artifact@v4
+        with:
+          name: lychee-arm64
+          path: arm64
+
+  arm64:
+    needs: arm64-build
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 40
+    env:
+      LYCHEE_HOST: 127.0.0.1
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: lychee-arm64
+          path: arm64
+      - name: The processor, and the first program
+        run: |
+          set -e
+          uname -a; getconf PAGESIZE; lscpu | head -20
+          mkdir -p target/release
+          cp arm64/lychee target/release/lychee
+          chmod +x target/release/lychee
+          target/release/lychee version
+          target/release/lychee run examples/hello.lych
+      - name: The compiler builds itself, the same file as on x86-64
+        if: ${{ !cancelled() }}
+        run: |
+          set -e
+          target/release/lychee build compiler/lyc.lych -o target/own
+          cmp target/own target/release/lychee
+      - name: Programs give what they give on x86-64
+        if: ${{ !cancelled() }}
+        run: python3 tests/tools/arm.py --expect arm64/expected.json
+      - name: Test suites
+        if: ${{ !cancelled() }}
+        run: |
+          failed=""
+          for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
+            echo "$f"
+            timeout 600 target/release/lychee test "$f" || failed="$failed $f"
+          done
+          test -z "$failed" || { echo "::error::failed:$failed"; exit 1; }
+      - name: Threads, channels and servers again and again
+        if: ${{ !cancelled() }}
+        # The order of memory shows its errors rarely (docs/ARM64.md).
+        run: |
+          set -e
+          target/release/lychee build site/examples/07-threads.lych -o target/t07
+          for f in threads http_serve ws web; do LYCHEE_EXE=target/s_$f target/release/lychee test tests/$f.lych; chmod +x target/s_$f; done
+          for k in $(seq 40); do target/s_threads; target/t07; done
+          for k in $(seq 5); do target/s_http_serve; target/s_ws; target/s_web; done
+      - name: Random programs, with the passes and without
+        if: ${{ !cancelled() }}
+        run: |
+          set -e
+          python3 tests/tools/fuzz_loops.py --seed 12 --cases 200
+          python3 tests/tools/fuzz_refs.py --seed 12 --programs 60
+          python3 tests/tools/fuzz_floats.py --seed 12 --programs 60
+      - name: Install script and upgrade, against a local fake release
+        if: ${{ !cancelled() }}
+        run: sh tests/install/test_install.sh target/release/lychee
+
   same:
     # The compiler for each system is the same file, byte by byte, whichever system built it.
     needs: [test, linux]

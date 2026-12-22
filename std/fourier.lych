@@ -14,6 +14,7 @@
 import "std/math"
 import "std/fourier_run"
 import "std/fourier_signal"
+import "std/linalg_loops"
 
 // Complex numbers: number k is re[k] + i im[k].
 struct Spectrum {
@@ -116,7 +117,7 @@ fn __fo_real(plan __FoPlan, roots __FoRoots, pairs []float) Spectrum {
 		ei := 0.5 * (__fo_at(a + 8) - __fo_at(b + 8))
 		odd := 0.5 * (__fo_at(a + 8) + __fo_at(b + 8))
 		oi := 0.5 * (__fo_at(b) - __fo_at(a))
-		__fo_take(far, close, roots.size, k, w)
+		__fo_take(far, close, roots.bits, k, w)
 		c := __fo_at(w)
 		s := __fo_at(w + 8)
 		tr := odd * c - oi * s
@@ -178,7 +179,7 @@ fn __fo_real_back(plan __FoPlan, roots __FoRoots, s Spectrum) []float {
 		ei := ai - bi
 		dr := ar - br
 		di := ai + bi
-		__fo_take(far, close, roots.size, k, w)
+		__fo_take(far, close, roots.bits, k, w)
 		c := __fo_at(w)
 		s := -__fo_at(w + 8)
 		odd := dr * c - di * s
@@ -235,12 +236,12 @@ fn convolve(a []float, b []float) []float {
 	if len(a) < len(b) { return convolve(b, a) }
 	if len(b) == 0 { return [] }
 	n := len(a) + len(b) - 1
-	if len(b) <= 60 {
+	if len(b) <= 200 {
 		// Exact for whole numbers.
 		out := make([]float, n)
-		for j, w in b {
-			for i, x in a { out[i + j] += x * w }
-		}
+		p := __fo_p(out)
+		x := __fo_p(a)
+		for j, w in b { __la_axpy(p + 8 * j, x, len(a), w) }
 		return out
 	}
 	m := __fo_good((n + 1) / 2)

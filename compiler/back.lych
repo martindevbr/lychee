@@ -60,6 +60,7 @@ fn bk_optimize(cx LwCx, lowered []?IrFunc, linux bool) BkProg {
 	if o.sums { o.sum_run = cx.index["__sum_run"] or -1 }
 	op_run_noted(p.funcs, o, p.copies)
 	bp_keep(p, roots, o)
+	bp_layouts(p)
 	// Without globals there is no block of them to set up.
 	if len(roots) > 1 && !bp_uses_globals(p) { p.keep[roots[1]] = false }
 	return p

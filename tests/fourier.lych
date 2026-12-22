@@ -81,10 +81,10 @@ test "large primes and powers" {
 test "convolution" {
 	assert convolve([1, 2, 3], [0, 1, 0.5]) == [0, 1, 2.5, 4, 1.5] && convolve([], [1]) == []
 	assert correlate([1, 2, 3], [0, 1, 0.5]) == [0.5, 2, 3.5, 3, 0]
-	// The two ways, below and above 60 weights.
+	// The two ways, below and above 200 weights.
 	a := noise(500)
-	b := noise(61)
-	parts := make([]float, 560)
+	b := noise(201)
+	parts := make([]float, 700)
 	for i, x in convolve(a, b[..40]) { parts[i] += x }
 	for i, x in convolve(a, b[40..]) { parts[i + 40] += x }
 	assert far(convolve(a, b), parts) < 1e-13 && convolve(a, b) == convolve(b, a)
