@@ -1,0 +1,190 @@
+// Part of std/postgres: values between the text of PostgreSQL and that of programs.
+
+import "std/json"
+import "std/encoding"
+
+// ---- to the server ----
+
+// Bytes as a value for a bytea column: pg_exec(db, "... values ($1)", [pg_bytes(data)])
+fn pg_bytes(data str) str {
+	return "\\x" + hex_encode(bytes(data))
+}
+
+// Texts as a value for an array: "where id = any($1)", [pg_array(ids)]
+fn pg_array[T](xs []T) str {
+	out := make([]byte, 0)
+	append(out, '{')
+	for i, x in xs {
+		if i > 0 { append(out, ',') }
+		text := str(x)
+		if text == PG_NULL {
+			push(out, "NULL")
+			continue
+		}
+		append(out, '"')
+		for c in text {
+			if c == '"' || c == '\\' { append(out, '\\') }
+			append(out, c)
+		}
+		append(out, '"')
+	}
+	append(out, '}')
+	return str(out)
+}
+
+// A name in SQL, whatever its letters.
+fn __pg_name(name str) str {
+	return "\"" + replace(name, "\"", "\"\"") + "\""
+}
+
+// The fields of a JSON object as names and values.
+fn __pg_fields(text str, names []str, args []str) ! {
+	r := JsonReader{text: text}
+	if __json_peek(r) != '{' { fail "postgres: pg_insert takes a struct or a map" }
+	r.at += 1
+	r.depth += 1
+	if __json_empty(r, '}') { return }
+	while true {
+		__json_key(r)?
+		name := __json_key_text(r)
+		c := __json_peek(r)
+		value := ""
+		if c == '"' {
+			value = __json_string(r)?
+		} else {
+			at := r.at
+			__json_skip(r)?
+			value = r.text[at..r.at]
+		}
+		if c != 'n' && !(name == "id" && (value == "" || value == "0")) {
+			append(names, name)
+			append(args, value)
+		}
+		if !__json_next(r, '}')? { return }
+	}
+}
+
+// ---- from the server ----
+
+// The numbers of the types whose text changes. They are fixed (catalog/pg_type.dat).
+const __PG_BOOL = 16
+const __PG_BYTEA = 17
+const __PG_JSON_TYPE = 114
+const __PG_JSONB = 3802
+const __PG_TIMESTAMP = 1114
+const __PG_TIMESTAMPTZ = 1184
+
+// The type of the elements of an array type, 0 for a type that is none we know.
+fn __pg_elem(oid int) int {
+	// Pairs: bool bytea name int8 int2 int4 text oid json float4 float8 varchar bpchar date time
+	// timestamp timestamptz timetz interval numeric uuid jsonb.
+	known := [1000, 16, 1001, 17, 1003, 19, 1016, 20, 1005, 21, 1007, 23, 1009, 25, 1028, 26, 199, 114, 1021, 700, 1022, 701, 1015, 1043, 1014, 1042, 1182, 1082, 1183, 1083, 1115, 1114, 1185, 1184, 1270, 1266, 1187, 1186, 1231, 1700, 2951, 2950, 3807, 3802]
+	i := 0
+	while i < len(known) {
+		if known[i] == oid { return known[i + 1] }
+		i += 2
+	}
+	return 0
+}
+
+fn __pg_is_number(oid int) bool {
+	return (oid >= 20 && oid <= 26 && oid != 22 && oid != 24 && oid != 25) || oid == 700 || oid == 701
+}
+
+// What programs get for the text of a value.
+fn __pg_value(oid int, elem int, text str) !str {
+	if elem != 0 { return __pg_list(elem, text) }
+	if oid == __PG_BOOL {
+		if text == "t" { return "true" }
+		if text == "f" { return "false" }
+	}
+	if oid == __PG_BYTEA && starts_with(text, "\\x") { return __as_str(hex_decode(text[2..])?) }
+	if oid == __PG_TIMESTAMP || oid == __PG_TIMESTAMPTZ { return __pg_time(text) }
+	return text
+}
+
+// "2026-01-05 10:00:00.5+00" as ISO 8601: "2026-01-05T10:00:00.5+00:00". What ISO 8601 cannot
+// say (infinity, years before 1 and after 9999) stays.
+fn __pg_time(text str) str {
+	n := len(text)
+	if n < 19 || text[10] != ' ' || text[4] != '-' || text[n - 1] == 'C' { return text }
+	out := "${text[..10]}T${text[11..]}"
+	if out[n - 3] == '+' || out[n - 3] == '-' { out += ":00" }
+	return out
+}
+
+// Reads the text of an array, {1,2,NULL} or {"a b",{...}}, and gives it as JSON.
+struct PgArray {
+	text str
+	at int
+	elem int
+	out []byte
+	depth int
+}
+
+fn __pg_list(elem int, text str) !str {
+	a := PgArray{text: text, elem: elem, out: make([]byte, 0)}
+	// Bounds that do not start at 1 stand before it: [0:1]={5,6}
+	if starts_with(text, "[") { a.at = find(text, "=") + 1 }
+	__pg_list_at(a)?
+	if a.at != len(text) { fail "postgres: an array that cannot be read (22P02)" }
+	return __as_str(a.out)
+}
+
+fn __pg_list_at(a PgArray) ! {
+	bad := "postgres: an array that cannot be read (22P02)"
+	s := a.text
+	n := len(s)
+	a.depth += 1
+	if a.at >= n || s[a.at] != '{' || a.depth > 6 { fail bad }
+	a.at += 1
+	append(a.out, '[')
+	if a.at < n && s[a.at] == '}' {
+		a.at += 1
+		a.depth -= 1
+		append(a.out, ']')
+		return
+	}
+	while true {
+		if a.at >= n { fail bad }
+		if s[a.at] == '{' {
+			__pg_list_at(a)?
+		} else if s[a.at] == '"' {
+			item := make([]byte, 0)
+			a.at += 1
+			while a.at < n && s[a.at] != '"' {
+				if s[a.at] == '\\' { a.at += 1 }
+				if a.at >= n { fail bad }
+				append(item, s[a.at])
+				a.at += 1
+			}
+			a.at += 1
+			__pg_item(a, __as_str(item))?
+		} else {
+			from := a.at
+			while a.at < n && s[a.at] != ',' && s[a.at] != '}' { a.at += 1 }
+			item := s[from..a.at]
+			if item == "NULL" { push(a.out, "null") } else { __pg_item(a, item)? }
+		}
+		if a.at >= n { fail bad }
+		c := s[a.at]
+		a.at += 1
+		if c == '}' { break }
+		if c != ',' { fail bad }
+		append(a.out, ',')
+	}
+	a.depth -= 1
+	append(a.out, ']')
+}
+
+fn __pg_item(a PgArray, text str) ! {
+	e := a.elem
+	value := __pg_value(e, 0, text)?
+	// NaN and Infinity are no numbers in JSON.
+	plain := e == __PG_BOOL || e == __PG_JSON_TYPE || e == __PG_JSONB
+	if __pg_is_number(e) && len(value) > 0 {
+		last := value[len(value) - 1]
+		plain = is_digit(last)
+	}
+	if plain { push(a.out, value) } else { __json_quote(a.out, value) }
+}

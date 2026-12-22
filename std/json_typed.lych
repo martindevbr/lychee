@@ -55,10 +55,17 @@ fn form_decode[T](text str) !T {
 // Like json_decode, with strings accepted for numbers and bools and missing fields left zero.
 // For values that were stored as text, such as form fields and database rows.
 fn __json_decode_loose[T](text str) !T {
-	r := JsonReader{text: text, at: 0, loose: true}
+	r := JsonReader{text: text, at: 0, loose: true, quoted: true}
 	v := __json_dec[T](r) catch e { fail __json_error(e) }
 	if __json_peek(r) >= 0 { fail __json_error(__json_fail(r, "unexpected text after the value")) }
 	return v
+}
+
+// Like json_decode, for a row of std/postgres: strings are accepted for numbers and bools, and
+// for a list or an object the string that holds its JSON.
+fn __json_decode_row[T](text str) !T {
+	r := JsonReader{text: text, at: 0, quoted: true}
+	return __json_dec[T](r) catch e { fail __json_error(e) }
 }
 
 fn __json_form_unescape(s str) str {
@@ -120,7 +127,7 @@ fn __json_peek(r JsonReader) int {
 fn __json_found(r JsonReader) str {
 	c := __json_peek(r)
 	if c == '"' {
-		if r.loose {
+		if r.quoted {
 			at := r.at
 			s := __json_string(r) or ""
 			r.at = at
@@ -149,6 +156,20 @@ fn __json_expected(r JsonReader, what str) str {
 
 // Opens a list or an object.
 fn __json_open(r JsonReader, c int, what str) ! {
+	if r.quoted && !r.loose && __json_peek(r) == '"' {
+		at := r.at
+		inner := __json_string(r)?
+		// It must be one value: anything behind it would be read as the next fields.
+		one := JsonReader{text: inner}
+		ok := __json_peek(one) == c
+		if ok { __json_skip(one)? }
+		if !ok || __json_peek(one) >= 0 {
+			r.at = at
+			fail __json_expected(r, what)
+		}
+		r.text = inner + r.text[r.at..]
+		r.at = 0
+	}
 	if __json_peek(r) != c { fail __json_expected(r, what) }
 	if r.depth >= __JSON_DEPTH { fail __json_fail(r, "too deeply nested") }
 	r.depth += 1
@@ -308,10 +329,10 @@ fn __json_loose(r JsonReader) !str {
 
 fn __json_dec_int(r JsonReader) !int {
 	c := __json_peek(r)
-	if c == '"' && r.loose {
+	if c == '"' && r.quoted {
 		at := r.at
 		s := __json_loose(r)?
-		if s == "" { return 0 }
+		if s == "" && r.loose { return 0 }
 		return parse_int(s) catch e {
 			r.at = at
 			fail __json_expected(r, "int")
@@ -367,10 +388,10 @@ fn __json_dec_byte(r JsonReader) !byte {
 
 fn __json_dec_float(r JsonReader) !float {
 	c := __json_peek(r)
-	if c == '"' && r.loose {
+	if c == '"' && r.quoted {
 		at := r.at
 		s := __json_loose(r)?
-		if s == "" { return 0.0 }
+		if s == "" && r.loose { return 0.0 }
 		return __json_float(s, 0, len(s)) catch e {
 			r.at = at
 			fail __json_expected(r, "float")
@@ -389,11 +410,11 @@ fn __json_dec_bool(r JsonReader) !bool {
 	c := __json_peek(r)
 	if c == 't' && __json_word(r, "true") { return true }
 	if c == 'f' && __json_word(r, "false") { return false }
-	if c == '"' && r.loose {
+	if c == '"' && r.quoted {
 		at := r.at
 		s := lower(__json_loose(r)?)
 		if s == "true" || s == "on" || s == "1" || s == "yes" { return true }
-		if s == "false" || s == "off" || s == "0" || s == "no" || s == "" { return false }
+		if s == "false" || s == "off" || s == "0" || s == "no" || (s == "" && r.loose) { return false }
 		r.at = at
 	}
 	fail __json_expected(r, "bool")
@@ -451,7 +472,7 @@ fn __json_dec_opt[E](r JsonReader) !?E {
 	text := __json_peek(r) == '"'
 	x := __json_dec[E](r)?
 	// An input left empty in a form is no number, not 0.
-	if text && r.blank { return none }
+	if text && r.blank && r.loose { return none }
 	return x
 }
 
