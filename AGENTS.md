@@ -11,6 +11,8 @@ Tests run in the background through one queue for the machine, `check start` and
 ```
 python tools/build.py                                 the compiler, target/release/lychee; it needs a lychee to
                                                       start from: one on the PATH, --seed PATH, or --download
+python tools/build.py --quick                         the same in a second, by the one built before: while you
+                                                      work on compiler/ or std/
 target/release/lychee test tests/json.lych            one test file; run those of what you changed
 target/release/lychee test compiler/check_tests.lych  the checker in Lychee (also tests and the other *_tests)
 target/release/lychee test tests/std_rules.lych       after touching raw memory in std/
