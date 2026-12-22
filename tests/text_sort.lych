@@ -1,0 +1,44 @@
+// Sorting by texts, against a sort with a function.
+// Run with: lychee test tests/text_sort.lych
+
+struct Row {
+	key str
+	at int
+}
+
+fn lcg(x int) int {
+	return (x * 1103515245 + 12345) % 2147483648
+}
+
+test "texts sort by their bytes, and equal ones keep their order" {
+	seed := 11
+	for round in 0..60 {
+		n := round * 5
+		if round > 55 { n = 4000 }
+		rows := make([]Row, 0)
+		for i in 0..n {
+			seed = lcg(seed)
+			b := make([]byte, 0)
+			if round % 3 == 0 { push(b, "the same start") }
+			for _ in 0..seed / 65536 % (1 + round % 19) {
+				seed = lcg(seed)
+				append(b, byte([0, 97, 98, 255][seed / 65536 % (1 + round % 4)]))
+			}
+			append(rows, Row{key: str(b), at: i})
+		}
+		texts := map(rows, r => r.key)
+		by_function := rows[..]
+		sort(by_function, (a, b) => a.key < b.key)
+		sort_by(rows, r => r.key)
+		sort_strs(texts)
+		for i in 0..n {
+			assert rows[i].at == by_function[i].at && texts[i] == rows[i].key
+			if i > 0 { assert texts[i - 1] <= texts[i] }
+		}
+	}
+	// Each a start of the next: every text ends inside the part that is alike.
+	xs := make([]str, 0)
+	for i in 0..600 { append(xs, repeat("a", i * 263 % 600)) }
+	sort_strs(xs)
+	for i in 0..600 { assert len(xs[i]) == i }
+}
