@@ -4,6 +4,10 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+## 0.18.0
+
+Ten new modules: PostgreSQL, spreadsheets, statistics, logs, jobs, processes and devices. And the forms that models try first now simply work.
+
 - **`std/stats`, `std/special`, `std/fourier`:** means, percentiles, regression, histograms, nine distributions with random numbers, tests and confidence intervals; erf, gamma, beta and their incomplete forms; Fourier transforms of any length, convolution, power spectra and filters. All with the names of NumPy and SciPy, and compared with them.
 - PostgreSQL rows into structs take 117 ms in place of 205 for 200,000 rows, level with libpq. Reading floats of up to 18 digits is twice as fast.
 - **New module `std/postgres`:** a client for PostgreSQL with a pool, values always apart from the SQL, rows as maps or structs, transactions, SCRAM and checked TLS.

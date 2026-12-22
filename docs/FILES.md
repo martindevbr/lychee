@@ -165,8 +165,8 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | bmi270 | 110 | Driver of the motion sensor BMI270 on I2C: identity, clock and temperature; acceleration and rotation once it has its program |
 | bus | 190 | I2C and SPI for sensors and displays: the same driver on a microcontroller, on Linux, and against a recording on any computer |
 | bus_chip | 260 | The wires of std/bus on a microcontroller: I2C at any two pins, SPI by a controller of the chip |
-| bus_linux | 100 | The wires of std/bus on Linux: the devices /dev/i2c-* and /dev/spidev*, by calls of the system |
-| bus_none | 20 | The wires of std/bus where a system has none for programs: Windows and WebAssembly |
+| bus_linux | 110 | The wires of std/bus on Linux: the devices /dev/i2c-* and /dev/spidev*, by calls of the system |
+| bus_none | 30 | The wires of std/bus where a system has none for programs: Windows and WebAssembly |
 | bus_tape | 180 | Recordings of std/bus: what went over a bus as lines of text, and the same lines in the place of the device |
 | chip | 100 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3 |
 | compress | 150 | Compressed data: gzip, zlib and bare deflate, whole or in pieces |
