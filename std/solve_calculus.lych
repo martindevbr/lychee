@@ -1,0 +1,214 @@
+// Part of std/solve: integrals and differential equations.
+
+// ---- integrals
+
+// The nodes and weights of the rule of Gauss and Kronrod with 7 and 15 points.
+fn __sv_gk() [][]float {
+	return [
+		[0.991455371120812639, 0.949107912342758525, 0.864864423359769073, 0.741531185599394440, 0.586087235467691130, 0.405845151377397167, 0.207784955007898468, 0.0],
+		[0.022935322010529225, 0.063092092629978553, 0.104790010322250184, 0.140653259715525919, 0.169004726639267903, 0.190350578064785410, 0.204432940075298892, 0.209482141084727828],
+		[0.0, 0.129484966168869693, 0.0, 0.279705391489276668, 0.0, 0.381830050505118945, 0.0, 0.417959183673469388],
+	]
+}
+
+// A piece of the interval: its integral, the estimated error and the integral of |f|.
+struct __SvPart {
+	a float
+	b float
+	value float
+	err float
+	size float
+}
+
+// The integral of f from a to b, where either may be infinite (1.0 / 0.0). The error is about
+// 1e-10 of the integral of |f| or less. f is never evaluated at a or b.
+fn quad(f fn(float) float, a float, b float) !float {
+	if a != a || b != b { fail "quad: a limit is nan" }
+	inf := 1.0 / 0.0
+	if a == b { return 0.0 }
+	if a > b { return -(quad(f, b, a)?) }
+	if a == -inf && b == inf { return quad(f, -inf, 0.0)? + quad(f, 0.0, inf)? }
+	if b == inf { return __sv_quad(t => f(a + t / (1.0 - t)) / ((1.0 - t) * (1.0 - t)), 0.0, 1.0)? }
+	if a == -inf { return __sv_quad(t => f(b - t / (1.0 - t)) / ((1.0 - t) * (1.0 - t)), 0.0, 1.0)? }
+	return __sv_quad(f, a, b)?
+}
+
+fn __sv_quad(f fn(float) float, a float, b float) !float {
+	rule := __sv_gk()
+	parts := [__sv_part(f, a, b, rule)?]
+	while true {
+		value := 0.0
+		err := 0.0
+		size := 0.0
+		worst := 0
+		for i, p in parts {
+			value += p.value
+			err += p.err
+			size += p.size
+			if p.err > parts[worst].err { worst = i }
+		}
+		if err <= 1e-10 * abs(value) || err <= 1e-13 * size { return value }
+		p := parts[worst]
+		mid := p.a + (p.b - p.a) / 2.0
+		if len(parts) >= 3000 || mid <= p.a || mid >= p.b {
+			fail "quad: no convergence: ${value} with an error of ${err}, the largest near ${mid}; split the integral where f jumps or grows without limit, or check that it is finite"
+		}
+		parts[worst] = __sv_part(f, p.a, mid, rule)?
+		append(parts, __sv_part(f, mid, p.b, rule)?)
+	}
+	return 0.0
+}
+
+fn __sv_part(f fn(float) float, a float, b float, rule [][]float) !__SvPart {
+	mid := a + (b - a) / 2.0
+	half := (b - a) / 2.0
+	x := rule[0]
+	wk := rule[1]
+	wg := rule[2]
+	low := make([]float, 8)
+	high := make([]float, 8)
+	k := 0.0
+	g := 0.0
+	size := 0.0
+	for i in 0..8 {
+		u := f(mid - half * x[i])
+		v := u
+		if i < 7 { v = f(mid + half * x[i]) }
+		if __sv_bad(u) || __sv_bad(v) { fail "quad: f is not finite near ${mid}; split the integral there, or check the limits" }
+		low[i] = u
+		high[i] = v
+		w := 1.0
+		if i == 7 { w = 0.5 }
+		k += w * wk[i] * (u + v)
+		g += w * wg[i] * (u + v)
+		size += w * wk[i] * (abs(u) + abs(v))
+	}
+	// The estimate of QUADPACK: the difference of the two rules overstates the error of the
+	// better one where f is smooth.
+	spread := 0.0
+	for i in 0..8 {
+		w := 1.0
+		if i == 7 { w = 0.5 }
+		spread += w * wk[i] * (abs(low[i] - k / 2.0) + abs(high[i] - k / 2.0))
+	}
+	err := abs(k - g)
+	if spread != 0.0 && err != 0.0 {
+		r := 200.0 * err / spread
+		err = spread * min(1.0, r * sqrt(r))
+	}
+	return __SvPart{a: a, b: b, value: k * half, err: err * half, size: size * half}
+}
+
+// ---- differential equations
+
+// Solves y' = f(t, y) from y = y0 at ts[0], and returns y at each time of ts, which may go up
+// or down: solve_ivp(f, [0, 10], y0, 1e-6)?[1] is y at 10. y is a list, one number per
+// equation; an equation with y'' becomes two, for y and its speed.
+//
+// tol is the error allowed in each step, relative for numbers above 1 and absolute below:
+// 1e-6 is a good start, and 1e-12 about the smallest that makes sense. The method is the pair
+// of Dormand and Prince of orders 5 and 4, which chooses its steps by itself.
+fn solve_ivp(f fn(float, []float) []float, ts []float, y0 []float, tol float) ![][]float {
+	if len(ts) == 0 { return [] }
+	if !(tol >= 1e-15 && tol < 1.0) { fail "solve_ivp: tol is ${tol}; use a number such as 1e-6" }
+	up := ts[len(ts) - 1] >= ts[0]
+	for i, t in ts {
+		if __sv_bad(t) || (i > 0 && t != ts[i - 1] && (t > ts[i - 1]) != up) { fail "solve_ivp: ts[${i}] is ${t}; the times must be finite and go in one direction" }
+	}
+	n := len(y0)
+	t := ts[0]
+	y := y0[..]
+	out := [y0[..]]
+	if len(ts) == 1 { return out }
+	k1 := __sv_rate(f, t, y, n)?
+	for v in k1 {
+		if __sv_bad(v) { fail "solve_ivp: f(${t}, y0) is ${k1}; it must be finite" }
+	}
+	dir := 1.0
+	if !up { dir = -1.0 }
+	h := __sv_first_step(f, t, y, k1, dir, tol)?
+	refused := false
+	for goal in ts[1..] {
+		steps := 0
+		while t != goal {
+			steps += 1
+			if steps > 500000 { fail "solve_ivp: 500000 steps towards t = ${goal} only reached ${t}; the equations are stiff (some part changes far faster than the rest), or tol is too small" }
+			rest := abs(goal - t)
+			step := h
+			last := h >= rest * 0.999999
+			if last { step = rest }
+			if !last && step <= 16.0 * __SV_EPS * abs(t) || step == 0.0 { fail "solve_ivp: the steps became too small at t = ${t}, where y is ${y}: the solution grows without limit there, or f jumps" }
+			s := step * dir
+			k2 := __sv_rate(f, t + s * 0.2, __sv_go(y, s, [0.2], [k1]), n)?
+			k3 := __sv_rate(f, t + s * 0.3, __sv_go(y, s, [3.0 / 40.0, 9.0 / 40.0], [k1, k2]), n)?
+			k4 := __sv_rate(f, t + s * 0.8, __sv_go(y, s, [44.0 / 45.0, -56.0 / 15.0, 32.0 / 9.0], [k1, k2, k3]), n)?
+			k5 := __sv_rate(f, t + s * 8.0 / 9.0, __sv_go(y, s, [19372.0 / 6561.0, -25360.0 / 2187.0, 64448.0 / 6561.0, -212.0 / 729.0], [k1, k2, k3, k4]), n)?
+			k6 := __sv_rate(f, t + s, __sv_go(y, s, [9017.0 / 3168.0, -355.0 / 33.0, 46732.0 / 5247.0, 49.0 / 176.0, -5103.0 / 18656.0], [k1, k2, k3, k4, k5]), n)?
+			z := __sv_go(y, s, [35.0 / 384.0, 500.0 / 1113.0, 125.0 / 192.0, -2187.0 / 6784.0, 11.0 / 84.0], [k1, k3, k4, k5, k6])
+			k7 := __sv_rate(f, t + s, z, n)?
+			e := 0.0
+			for i in 0..n {
+				d := 71.0 / 57600.0 * k1[i] - 71.0 / 16695.0 * k3[i] + 71.0 / 1920.0 * k4[i] - 17253.0 / 339200.0 * k5[i] + 22.0 / 525.0 * k6[i] - k7[i] / 40.0
+				q := s * d / (tol * (1.0 + max(abs(y[i]), abs(z[i]))))
+				e += q * q
+			}
+			e = sqrt(e / float(max(n, 1)))
+			if e <= 1.0 {
+				if last { t = goal } else { t += s }
+				y = z
+				k1 = k7
+				grow := 5.0
+				if e > 0.0 { grow = min(5.0, max(0.2, 0.9 * pow(e, -0.2))) }
+				if refused { grow = min(grow, 1.0) }
+				refused = false
+				// A step cut short to land on a time says little about the next one.
+				if last { h = max(h, step * grow) } else { h = step * grow }
+			} else {
+				refused = true
+				shrink := 0.1
+				if !__sv_bad(e) { shrink = max(0.1, 0.9 * pow(e, -0.2)) }
+				h = step * shrink
+			}
+		}
+		append(out, y[..])
+	}
+	return out
+}
+
+fn __sv_rate(f fn(float, []float) []float, t float, y []float, n int) ![]float {
+	k := f(t, y)
+	if len(k) != n { fail "solve_ivp: f returns ${len(k)} numbers and y has ${n}; it needs the rate of change of each" }
+	return k
+}
+
+// y + s * (w[0] ks[0] + w[1] ks[1] + ...)
+fn __sv_go(y []float, s float, w []float, ks [][]float) []float {
+	out := make([]float, len(y))
+	for i in 0..len(y) {
+		sum := 0.0
+		for j, k in ks { sum += w[j] * k[i] }
+		out[i] = y[i] + s * sum
+	}
+	return out
+}
+
+// A first step from the size of y, of its rate and of the change of that rate (Hairer).
+fn __sv_first_step(f fn(float, []float) []float, t float, y []float, k []float, dir float, tol float) !float {
+	n := len(y)
+	d0 := 0.0
+	d1 := 0.0
+	for i in 0..n {
+		w := 1.0 + abs(y[i])
+		d0 = max(d0, abs(y[i]) / w)
+		d1 = max(d1, abs(k[i]) / w)
+	}
+	h := 1e-6
+	if d0 > 1e-5 && d1 > 1e-5 { h = 0.01 * d0 / d1 }
+	k2 := __sv_rate(f, t + h * dir, __sv_go(y, h * dir, [1.0], [k]), n)?
+	d2 := 0.0
+	for i in 0..n { d2 = max(d2, abs(k2[i] - k[i]) / (1.0 + abs(y[i])) / h) }
+	big := max(d1, d2)
+	if __sv_bad(big) { return h }
+	if big <= 1e-15 { return max(1e-6, h * 1e-3) }
+	return min(100.0 * h, pow(tol / big, 0.2))
+}

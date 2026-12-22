@@ -1,0 +1,241 @@
+// Part of std/linalg: the loops everything else is made of, on addresses.
+
+// The sum of x[i] * y[i].
+fn __la_dot(x int, y int, n int) float {
+	if __cpu() & 32 != 0 { return __dot_hw(x, y, n) }
+	s := 0.0
+	for i in 0..n { s += __as_float(__ld(x + i * 8)) * __as_float(__ld(y + i * 8)) }
+	return s
+}
+
+// y[i] += s * x[i]
+fn __la_axpy(y int, x int, n int, s float) {
+	if __cpu() & 32 != 0 {
+		__axpy_hw(y, x, n, s)
+		return
+	}
+	for i in 0..n { __st(y + i * 8, __float_bits(__as_float(__ld(y + i * 8)) + s * __as_float(__ld(x + i * 8)))) }
+}
+
+// The pair x[i], y[i] becomes c x - s y, s x + c y.
+fn __la_rot(x int, y int, n int, c float, s float) {
+	if __cpu() & 32 != 0 {
+		cs := [c, s]
+		__rot_hw(x, y, n, __la_p(cs))
+		return
+	}
+	for i in 0..n {
+		a := __as_float(__ld(x + i * 8))
+		b := __as_float(__ld(y + i * 8))
+		__st(x + i * 8, __float_bits(c * a - s * b))
+		__st(y + i * 8, __float_bits(s * a + c * b))
+	}
+}
+
+// Machine code (src/stubs/gen.py) takes the place of these.
+fn __dot_hw(x int, y int, n int) float { return 0.0 }
+fn __axpy_hw(y int, x int, n int, s float) { }
+fn __rot_hw(x int, y int, n int, cs int) { }
+fn __gemm_hw(args int) { }
+
+// C += A B, or C -= A B when neg is true, for A of m rows and k columns and B of k rows and n
+// columns. la, lb and lc are the bytes from one row to the next. C overlaps neither A nor B.
+//
+// The method is that of GotoBLAS: B is cut into blocks of 256 rows, copied into panels of 12
+// columns, and A into blocks that fit the second level cache. The kernel then keeps 4x12
+// elements of C in registers.
+fn __la_mm(neg bool, m int, n int, k int, a int, la int, b int, lb int, c int, lc int) {
+	if m <= 0 || n <= 0 || k <= 0 { return }
+	if __cpu() & 32 == 0 || m * k * n < 800 {
+		__la_mm_plain(neg, m, n, k, a, la, b, lb, c, lc)
+		return
+	}
+	sign := 0.0
+	if neg { sign = -0.0 }
+	kc := min(k, 256)
+	nc := min(n, 1536)
+	mc := min(m, 96)
+	pack_b := make([]float, kc * ((nc + 11) / 12 * 12))
+	pb := __la_p(pack_b)
+	// Rows of A that are close to each other are read where they are.
+	near := la <= 1024 || m <= 4
+	pack_a := make([]float, 0)
+	if near { pack_a = make([]float, 4 * kc) } else { pack_a = make([]float, mc * kc) }
+	pa := __la_p(pack_a)
+	// The kernel writes whole 4x12 blocks; the edges go through here.
+	edge := make([]float, max(4 * ((nc + 11) / 12 * 12), (mc + 3) / 4 * 48))
+	pe := __la_p(edge)
+	args := make([]int, 11)
+	argp := __buf(__addr(args))
+	args[10] = __float_bits(sign)
+	jc := 0
+	while jc < n {
+		nb := min(nc, n - jc)
+		panels := (nb + 11) / 12
+		whole := nb / 12
+		rest := nb - whole * 12
+		pc := 0
+		while pc < k {
+			kb := min(kc, k - pc)
+			for j in 0..panels {
+				src := b + pc * lb + (jc + j * 12) * 8
+				dst := pb + j * kb * 96
+				for p in 0..kb {
+					if j < whole {
+						__st(dst, __ld(src))
+						__st(dst + 8, __ld(src + 8))
+						__st(dst + 16, __ld(src + 16))
+						__st(dst + 24, __ld(src + 24))
+						__st(dst + 32, __ld(src + 32))
+						__st(dst + 40, __ld(src + 40))
+						__st(dst + 48, __ld(src + 48))
+						__st(dst + 56, __ld(src + 56))
+						__st(dst + 64, __ld(src + 64))
+						__st(dst + 72, __ld(src + 72))
+						__st(dst + 80, __ld(src + 80))
+						__st(dst + 88, __ld(src + 88))
+					} else {
+						for q in 0..rest { __st(dst + q * 8, __ld(src + q * 8)) }
+						for q in rest..12 { __st(dst + q * 8, 0) }
+					}
+					src += lb
+					dst += 96
+				}
+			}
+			ic := 0
+			while ic < m {
+				mb := min(mc, m - ic)
+				blocks := mb / 4
+				ap := a + ic * la + pc * 8
+				lap := la
+				if !near {
+					lap = kb * 8
+					for i in 0..blocks * 4 { __copy(pa + i * lap, ap + i * la, lap) }
+					ap = pa
+				}
+				cp := c + ic * lc + jc * 8
+				args[0] = kb
+				args[1] = ap
+				args[2] = lap
+				args[3] = pb
+				args[4] = kb * 96
+				args[5] = 96
+				args[6] = cp
+				args[7] = lc
+				args[8] = whole
+				args[9] = blocks
+				__gemm_hw(argp)
+				if rest > 0 && blocks > 0 {
+					// The last columns, fewer than 12.
+					__fill(pe, blocks * 4 * 96, 0)
+					args[3] = pb + whole * kb * 96
+					args[6] = pe
+					args[7] = 96
+					args[8] = 1
+					__gemm_hw(argp)
+					__la_add(blocks * 4, rest, pe, 96, cp + whole * 96, lc)
+				}
+				left := mb - blocks * 4
+				if left > 0 {
+					// The last rows, fewer than 4.
+					lap = kb * 8
+					for i in 0..left { __copy(pa + i * lap, a + (ic + blocks * 4 + i) * la + pc * 8, lap) }
+					__fill(pa + left * lap, (4 - left) * lap, 0)
+					__fill(pe, 4 * panels * 96, 0)
+					args[1] = pa
+					args[2] = lap
+					args[3] = pb
+					args[6] = pe
+					args[7] = panels * 96
+					args[8] = panels
+					args[9] = 1
+					__gemm_hw(argp)
+					__la_add(left, nb, pe, panels * 96, cp + blocks * 4 * lc, lc)
+				}
+				ic += mc
+			}
+			pc += kc
+		}
+		jc += nc
+	}
+}
+
+// C += E, for m rows and n columns.
+fn __la_add(m int, n int, e int, le int, c int, lc int) {
+	for i in 0..m {
+		for j in 0..n {
+			q := c + i * lc + j * 8
+			__st(q, __float_bits(__as_float(__ld(q)) + __as_float(__ld(e + i * le + j * 8))))
+		}
+	}
+}
+
+// __la_mm for small sizes and for processors without FMA: four rows of B at a time.
+fn __la_mm_plain(neg bool, m int, n int, k int, a int, la int, b int, lb int, c int, lc int) {
+	s := 1.0
+	if neg { s = -1.0 }
+	pc := 0
+	while pc < k {
+		end := min(pc + 64, k)
+		for i in 0..m {
+			ai := a + i * la
+			ci := c + i * lc
+			p := pc
+			while p + 4 <= end {
+				a0 := s * __as_float(__ld(ai + p * 8))
+				a1 := s * __as_float(__ld(ai + p * 8 + 8))
+				a2 := s * __as_float(__ld(ai + p * 8 + 16))
+				a3 := s * __as_float(__ld(ai + p * 8 + 24))
+				b0 := b + p * lb
+				b1 := b0 + lb
+				b2 := b1 + lb
+				b3 := b2 + lb
+				for j in 0..n {
+					o := j * 8
+					t := a0 * __as_float(__ld(b0 + o)) + a1 * __as_float(__ld(b1 + o)) + a2 * __as_float(__ld(b2 + o)) + a3 * __as_float(__ld(b3 + o))
+					__st(ci + o, __float_bits(__as_float(__ld(ci + o)) + t))
+				}
+				p += 4
+			}
+			while p < end {
+				f := s * __as_float(__ld(ai + p * 8))
+				bp := b + p * lb
+				for j in 0..n { __st(ci + j * 8, __float_bits(__as_float(__ld(ci + j * 8)) + f * __as_float(__ld(bp + j * 8)))) }
+				p += 1
+			}
+		}
+		pc = end
+	}
+}
+
+// B becomes the X with T X = B, for the triangle in t: the lower one with ones on the
+// diagonal, or the upper one. Halving the triangle leaves the work to __la_mm.
+fn __la_trsm(lower bool, n int, nb int, t int, lt int, b int, lb int) {
+	if n > 24 {
+		h := n / 2
+		low := b + h * lb
+		t22 := t + h * lt + h * 8
+		if lower {
+			__la_trsm(lower, h, nb, t, lt, b, lb)
+			__la_mm(true, n - h, nb, h, t + h * lt, lt, b, lb, low, lb)
+			__la_trsm(lower, n - h, nb, t22, lt, low, lb)
+		} else {
+			__la_trsm(lower, n - h, nb, t22, lt, low, lb)
+			__la_mm(true, h, nb, n - h, t + h * 8, lt, low, lb, b, lb)
+			__la_trsm(lower, h, nb, t, lt, b, lb)
+		}
+		return
+	}
+	for r in 0..n {
+		i := r
+		if !lower { i = n - 1 - r }
+		bi := b + i * lb
+		if lower {
+			for p in 0..i { __la_axpy(bi, b + p * lb, nb, -__as_float(__ld(t + i * lt + p * 8))) }
+		} else {
+			for p in i + 1..n { __la_axpy(bi, b + p * lb, nb, -__as_float(__ld(t + i * lt + p * 8))) }
+			d := __as_float(__ld(t + i * lt + i * 8))
+			for j in 0..nb { __st(bi + j * 8, __float_bits(__as_float(__ld(bi + j * 8)) / d)) }
+		}
+	}
+}

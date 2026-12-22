@@ -1,0 +1,285 @@
+// Part of std/crypto: making ECDSA signatures and keys, in constant time.
+
+// Everything here that touches the private key or the nonce takes the same steps and reads the
+// same addresses whatever their values: no branch, index or shift count comes from them
+// (tests/tools/ct_trace.py compares the instructions and addresses of signatures with
+// different keys). The products and sums modulo p and q are the machine code of __mont_mul,
+// __mod_add and __mod_sub, which for 4 and 6 words chooses with conditional moves.
+
+// The multiples 1 to 15 of 16^w times the base point, for each of the 16k four-bit digits w of
+// a scalar: x and y in Montgomery form. Made once for the program, in about a millisecond, and
+// kept in shared memory at +2200 (P-256) or +2208 (P-384) of the process block.
+fn __comb(curve str) int {
+	slot := __proc_block() + 2200
+	if curve == "P-384" { slot += 8 }
+	if __ld(slot) != 0 { return __ld(slot) }
+	c := __curve(curve)
+	k := __ld(c + 8)
+	s := k * 8
+	n := 16 * k * 15
+	points := make([]int, n * 3 * k)
+	pp := __wp(points)
+	base := make([]int, 3 * k)
+	next := make([]int, 3 * k)
+	bp := __wp(base)
+	np := __wp(next)
+	__copy(bp, __c_g(c), 3 * s)
+	for w in 0..16 * k {
+		row := pp + w * 15 * 3 * s
+		__copy(row, bp, 3 * s)
+		for j in 1..15 { __ec_add(c, row + j * 3 * s, row + (j - 1) * 3 * s, bp, false) }
+		__ec_add(c, np, row + 14 * 3 * s, bp, false)
+		__copy(bp, np, 3 * s)
+	}
+	// One inversion for all: products of the first z, then from the last point back.
+	pre := make([]int, n * k)
+	rp := __wp(pre)
+	__copy(rp, pp + 2 * s, s)
+	for i in 1..n { __mont_mul(rp + i * s, rp + (i - 1) * s, pp + i * 3 * s + 2 * s, c) }
+	inv := __mont_inv(c, pre[(n - 1) * k..])
+	ip := __wp(inv)
+	zi := make([]int, k)
+	zp := __wp(zi)
+	t := __salloc(n * 2 * s)
+	i := n - 1
+	while i >= 0 {
+		p := pp + i * 3 * s
+		if i > 0 { __mont_mul(zp, ip, rp + (i - 1) * s, c) } else { __copy(zp, ip, s) }
+		__mont_mul(ip, ip, p + 2 * s, c)
+		o := t + i * 2 * s
+		__mont_mul(o + s, zp, zp, c)
+		__mont_mul(o, p, o + s, c)
+		__mont_mul(o + s, o + s, zp, c)
+		__mont_mul(o + s, p + s, o + s, c)
+		i -= 1
+	}
+	if __cas(slot, 0, t) != 0 { __sfree(t) }
+	return __ld(slot)
+}
+
+// acc = the scalar of k words at n times the base point, as X, Y and Z with x = X/Z and
+// y = Y/Z. Additions use the complete formulas for a = -3 (Renes, Costello and Batina, 2016,
+// algorithm 5), which have no special cases; a digit of 0 adds a point like the others and
+// its result is dropped with a mask.
+fn __ec_base(c int, tab int, n int, acc int) {
+	k := __ld(c + 8)
+	s := k * 8
+	room := make([]int, 10 * k)
+	q := __wp(room)
+	r := q + 2 * s
+	t0 := q + 5 * s
+	t1 := q + 6 * s
+	t2 := q + 7 * s
+	t3 := q + 8 * s
+	t4 := q + 9 * s
+	x3 := r
+	y3 := r + s
+	z3 := r + 2 * s
+	x1 := acc
+	y1 := acc + s
+	z1 := acc + 2 * s
+	b := __c_b(c)
+	__fill(acc, 3 * s, 0)
+	__copy(y1, __m_one(c), s)
+	for w in 0..16 * k {
+		d := (__ld(n + (w >> 4) * 8) >> ((w & 15) * 4)) & 15
+		row := tab + w * 15 * 2 * s
+		for i in 0..2 * k {
+			v := 0
+			at := row + i * 8
+			for j in 1..16 {
+				// All ones when j is d.
+				v = v | (__ld(at) & (((j ^ d) - 1) >> 63))
+				at += 2 * s
+			}
+			__st(q + i * 8, v)
+		}
+		x2 := q
+		y2 := q + s
+		__mont_mul(t0, x1, x2, c)
+		__mont_mul(t1, y1, y2, c)
+		__mod_add(t3, x2, y2, c)
+		__mod_add(t4, x1, y1, c)
+		__mont_mul(t3, t3, t4, c)
+		__mod_add(t4, t0, t1, c)
+		__mod_sub(t3, t3, t4, c)
+		__mont_mul(t4, y2, z1, c)
+		__mod_add(t4, t4, y1, c)
+		__mont_mul(y3, x2, z1, c)
+		__mod_add(y3, y3, x1, c)
+		__mont_mul(z3, b, z1, c)
+		__mod_sub(x3, y3, z3, c)
+		__mod_add(z3, x3, x3, c)
+		__mod_add(x3, x3, z3, c)
+		__mod_sub(z3, t1, x3, c)
+		__mod_add(x3, t1, x3, c)
+		__mont_mul(y3, b, y3, c)
+		__mod_add(t1, z1, z1, c)
+		__mod_add(t2, t1, z1, c)
+		__mod_sub(y3, y3, t2, c)
+		__mod_sub(y3, y3, t0, c)
+		__mod_add(t1, y3, y3, c)
+		__mod_add(y3, t1, y3, c)
+		__mod_add(t1, t0, t0, c)
+		__mod_add(t0, t1, t0, c)
+		__mod_sub(t0, t0, t2, c)
+		__mont_mul(t1, t4, y3, c)
+		__mont_mul(t2, t0, y3, c)
+		__mont_mul(y3, x3, z3, c)
+		__mod_add(y3, y3, t2, c)
+		__mont_mul(x3, t3, x3, c)
+		__mod_sub(x3, x3, t1, c)
+		__mont_mul(z3, t4, z3, c)
+		__mont_mul(t1, t3, t0, c)
+		__mod_add(z3, z3, t1, c)
+		keep := (d - 1) >> 63
+		for i in 0..3 * k {
+			v := __ld(r + i * 8)
+			__st(acc + i * 8, v ^ ((v ^ __ld(acc + i * 8)) & keep))
+		}
+	}
+	__fill(q, 10 * s, 0)
+}
+
+// 1 when 0 < a < n, both of k words, else 0.
+fn __in_range(a []int, n int) int {
+	k := len(a)
+	t := make([]int, k)
+	below := __w_sub(__wp(t), __wp(a), n, k)
+	any := 0
+	for v in a { any = any | v }
+	return below & (((any | __wsub(0, any)) >> 63) & 1)
+}
+
+// A private key as words, or none when it does not fit the curve c.
+fn __ec_secret(c int, key []byte) ?[]int {
+	k := __ld(c + 8)
+	if len(key) != k * 8 { return none }
+	d := __bn(key, k)
+	if __in_range(d, __m_n(__c_q(c))) == 0 { return none }
+	return d
+}
+
+// The public key, an uncompressed point, of a private key: 32 bytes for "P-256", 48 for
+// "P-384", big-endian.
+fn ecdsa_public(curve str, key []byte) ![]byte {
+	c := __curve(curve)
+	if c == 0 { fail "ecdsa_public: unknown curve ${curve}" }
+	k := __ld(c + 8)
+	d := __ec_secret(c, key) or []
+	if len(d) == 0 { fail "not a private key of ${curve}" }
+	acc := make([]int, 3 * k)
+	ap := __wp(acc)
+	__ec_base(c, __comb(curve), __wp(d), ap)
+	__fill(__wp(d), k * 8, 0)
+	zi := __mont_inv(c, acc[2 * k..])
+	one := make([]int, k)
+	one[0] = 1
+	var out []byte = [4]
+	for i in 0..2 {
+		v := make([]int, k)
+		__mont_mul(__wp(v), ap + i * k * 8, __wp(zi), c)
+		__mont_mul(__wp(v), __wp(v), __wp(one), c)
+		for x in __bn_bytes(v, k * 8) { append(out, x) }
+	}
+	return out
+}
+
+fn __hmac_by(n int, key []byte, data []byte) []byte {
+	if n == 48 { return hmac_sha384(key, data) }
+	if n == 64 { return hmac_sha512(key, data) }
+	return hmac_sha256(key, data)
+}
+
+// Signs a digest with ECDSA: the signature in DER. The nonce comes from the key and the digest
+// (RFC 6979, with the hash whose digests have this length: 32, 48 or 64 bytes), so no random
+// number is needed and the same input gives the same signature.
+fn ecdsa_sign(curve str, key []byte, digest []byte) ![]byte {
+	c := __curve(curve)
+	if c == 0 { fail "ecdsa_sign: unknown curve ${curve}" }
+	hn := len(digest)
+	if hn != 32 && hn != 48 && hn != 64 { fail "ecdsa_sign: the digest must come from SHA-256, SHA-384 or SHA-512" }
+	k := __ld(c + 8)
+	size := k * 8
+	qm := __c_q(c)
+	d := __ec_secret(c, key) or []
+	if len(d) == 0 { fail "not a private key of ${curve}" }
+	// The digest, which is public, cut to the size of the order and reduced once.
+	cut := digest
+	if hn > size { cut = digest[..size] }
+	e := __bn(cut, k)
+	qn := make([]int, k)
+	__copy(__wp(qn), __m_n(qm), size)
+	if !__bn_less(e, qn) { __bn_sub(e, qn) }
+	// RFC 6979, section 3.2.
+	tail := __cr_cat(key, __bn_bytes(e, size))
+	v := make([]byte, hn)
+	for i in 0..hn { v[i] = 1 }
+	hk := make([]byte, hn)
+	for i in 0..2 {
+		m := __cr_cat(v, [byte(i)])
+		hk = __hmac_by(hn, hk, __cr_cat(m, tail))
+		v = __hmac_by(hn, hk, v)
+	}
+	tab := __comb(curve)
+	acc := make([]int, 3 * k)
+	x := make([]int, k)
+	xp := __wp(x)
+	one := make([]int, k)
+	one[0] = 1
+	dp := __wp(d)
+	r := make([]int, k)
+	s := make([]int, k)
+	rr := __m_rr(qm)
+	while true {
+		t := make([]byte, 0)
+		while len(t) < size {
+			v = __hmac_by(hn, hk, v)
+			t = __cr_cat(t, v)
+		}
+		n := __bn(t[..size], k)
+		np := __wp(n)
+		// Taking or refusing a candidate tells nothing about the one that is used.
+		if __in_range(n, __m_n(qm)) == 1 {
+			__ec_base(c, tab, np, __wp(acc))
+			zi := __mont_inv(c, acc[2 * k..])
+			__mont_mul(xp, __wp(acc), __wp(zi), c)
+			__mont_mul(xp, xp, __wp(one), c)
+			// r is part of the signature.
+			__copy(__wp(r), xp, size)
+			if !__bn_less(r, qn) { __bn_sub(r, qn) }
+			// s = (e + r d) / n
+			__mont_mul(xp, dp, rr, qm)
+			__mont_mul(xp, xp, __wp(r), qm)
+			__mod_add(xp, xp, __wp(e), qm)
+			__mont_mul(np, np, rr, qm)
+			ni := __mont_inv(qm, n)
+			__mont_mul(__wp(s), xp, __wp(ni), qm)
+			__fill(np, size, 0)
+			__fill(__wp(ni), size, 0)
+			__fill(xp, size, 0)
+			if !__bn_zero(r) && !__bn_zero(s) { break }
+		}
+		hk = __hmac_by(hn, hk, __cr_cat(v, [0]))
+		v = __hmac_by(hn, hk, v)
+	}
+	__fill(dp, size, 0)
+	__fill(__cr_p(tail), len(tail), 0)
+	body := make([]byte, 0)
+	for num in [r, s] {
+		b := __bn_bytes(num, size)
+		at := 0
+		while at < size - 1 && b[at] == 0 { at += 1 }
+		append(body, 2)
+		if b[at] >= 128 {
+			append(body, byte(size - at + 1))
+			append(body, 0)
+		} else {
+			append(body, byte(size - at))
+		}
+		for x in b[at..] { append(body, x) }
+	}
+	var out []byte = [0x30, 0]
+	out[1] = byte(len(body))
+	return __cr_cat(out, body)
+}

@@ -1,0 +1,250 @@
+// Part of std/crypto: big numbers and arithmetic modulo a number.
+
+// A number from big-endian bytes, in k words. Bytes beyond k words must be zero.
+fn __bn(b []byte, k int) []int {
+	out := make([]int, k)
+	n := len(b)
+	for i in 0..n {
+		l := i / 8
+		if l < k { out[l] = out[l] | (b[n - 1 - i] << (8 * (i % 8))) }
+	}
+	return out
+}
+
+// The number as n big-endian bytes.
+fn __bn_bytes(a []int, n int) []byte {
+	out := make([]byte, n)
+	for i in 0..n {
+		l := i / 8
+		if l < len(a) { out[n - 1 - i] = byte((a[l] >> (8 * (i % 8))) & 255) }
+	}
+	return out
+}
+
+// a < b as unsigned words.
+fn __ult(a int, b int) bool {
+	return (a ^ (1 << 63)) < (b ^ (1 << 63))
+}
+
+// a < b, for numbers of the same length.
+fn __bn_less(a []int, b []int) bool {
+	i := len(a) - 1
+	while i >= 0 {
+		if a[i] != b[i] { return __ult(a[i], b[i]) }
+		i -= 1
+	}
+	return false
+}
+
+// a -= b, for b not above a.
+fn __bn_sub(a []int, b []int) {
+	borrow := 0
+	for i in 0..len(a) {
+		x := a[i]
+		d := __wsub(x, b[i])
+		out := 0
+		if __ult(x, b[i]) || (d == 0 && borrow == 1) { out = 1 }
+		a[i] = __wsub(d, borrow)
+		borrow = out
+	}
+}
+
+// a += b; returns the carry.
+fn __bn_add(a []int, b []int) int {
+	c := 0
+	for i in 0..len(a) {
+		s := __wadd(a[i], b[i])
+		out := 0
+		if __ult(s, b[i]) || (s == -1 && c == 1) { out = 1 }
+		a[i] = __wadd(s, c)
+		c = out
+	}
+	return c
+}
+
+fn __bn_zero(a []int) bool {
+	return __w_zero(__buf(__addr(a)), len(a))
+}
+
+// Bit count of the number.
+fn __bn_bits(a []int) int {
+	i := len(a) - 1
+	while i >= 0 {
+		if a[i] != 0 {
+			b := 64
+			while (a[i] >> (b - 1)) & 1 == 0 { b -= 1 }
+			return i * 64 + b
+		}
+		i -= 1
+	}
+	return 0
+}
+
+// True when the k words at p are zero.
+fn __w_zero(p int, k int) bool {
+	d := 0
+	for i in 0..k { d = d | __ld(p + i * 8) }
+	return d == 0
+}
+
+fn __w_same(p int, q int, k int) bool {
+	d := 0
+	for i in 0..k { d = d | (__ld(p + i * 8) ^ __ld(q + i * 8)) }
+	return d == 0
+}
+
+// Arithmetic modulo an odd n of k words in Montgomery form, R = 2^(64k). The time of
+// __mont_mul, __mod_add and __mod_sub does not depend on the numbers for k of 4 and 6, those of
+// the curves; for other k the numbers must be public. What it needs sits at one address m, in
+// 5k + 7 words:
+//   -1/n modulo 2^64, k, 1 for the prime of P-256 (whose products take a shorter way), the
+//   address of the scratch room, 0
+//   n (at __m_n), R mod n, which is 1 in the form (__m_one), and R^2 mod n, to enter the
+//   form (__m_rr)
+//   scratch room for a product, 2k + 2 words
+fn __m_words(k int) int { return 5 * k + 7 }
+fn __m_n(m int) int { return m + 40 }
+fn __m_one(m int) int { return m + 40 + __ld(m + 8) * 8 }
+fn __m_rr(m int) int { return m + 40 + __ld(m + 8) * 16 }
+
+// Address of the words of a number.
+fn __wp(a []int) int {
+	return __buf(__addr(a))
+}
+
+// r = 2r mod n, for r below n.
+fn __bn_double(r []int, n []int) {
+	c := 0
+	for j in 0..len(r) {
+		v := r[j]
+		r[j] = (v << 1) | c
+		c = (v >> 63) & 1
+	}
+	if c == 1 || !__bn_less(r, n) { __bn_sub(r, n) }
+}
+
+// Fills the words at m for the modulus n: odd, of 2 words or more, the highest not 0. R mod n
+// comes from the highest power of two below n, doubled up to 2^(64k); R^2 mod n is then the
+// Montgomery form of 2^(64k), reached by squaring and doubling over the bits of 64k.
+fn __mont(m int, n []int) {
+	k := len(n)
+	x := 1
+	for i in 0..6 { x = __wmul(x, __wsub(2, __wmul(n[0], x))) }
+	__st(m, __wsub(0, x))
+	__st(m + 8, k)
+	__st(m + 16, 0)
+	__st(m + 24, m + (5 + 3 * k) * 8)
+	__st(m + 32, 0)
+	__copy(__m_n(m), __wp(n), k * 8)
+	top := __bn_bits(n) - 1
+	r := make([]int, k)
+	r[top / 64] = 1 << (top % 64)
+	for i in 0..64 * k - top { __bn_double(r, n) }
+	__copy(__m_one(m), __wp(r), k * 8)
+	e := 64 * k
+	i := 62
+	while (e >> i) & 1 == 0 { i -= 1 }
+	while i >= 0 {
+		__mont_mul(__wp(r), __wp(r), __wp(r), m)
+		if (e >> i) & 1 == 1 { __bn_double(r, n) }
+		i -= 1
+	}
+	__copy(__m_rr(m), __wp(r), k * 8)
+}
+
+// Half j, of 32 bits, of the words at p.
+fn __half(p int, j int) int {
+	return (__ld(p + (j >> 1) * 8) >> (32 * (j & 1))) & 0xFFFFFFFF
+}
+
+// Writes a * b / R mod n to o; all are addresses, m from __mont, a and b below n. o may be a or
+// b. Machine code; this body works on halves of 32 bits.
+fn __mont_mul(o int, a int, b int, m int) {
+	k := __ld(m + 8) * 2
+	np := m + 40
+	ninv := __ld(m) & 0xFFFFFFFF
+	tp := __ld(m + 24)
+	__fill(tp, (k + 2) * 8, 0)
+	for i in 0..k {
+		bi := __half(b, i)
+		c := 0
+		for j in 0..k {
+			s := __wadd(__wadd(__ld(tp + j * 8), __wmul(__half(a, j), bi)), c)
+			__st(tp + j * 8, s & 0xFFFFFFFF)
+			c = (s >> 32) & 0xFFFFFFFF
+		}
+		s := __ld(tp + k * 8) + c
+		__st(tp + k * 8, s & 0xFFFFFFFF)
+		__st(tp + k * 8 + 8, s >> 32)
+		q := __wmul(__ld(tp), ninv) & 0xFFFFFFFF
+		s = __wadd(__ld(tp), __wmul(q, __half(np, 0)))
+		c = (s >> 32) & 0xFFFFFFFF
+		for j in 1..k {
+			s = __wadd(__wadd(__ld(tp + j * 8), __wmul(q, __half(np, j))), c)
+			__st(tp + j * 8 - 8, s & 0xFFFFFFFF)
+			c = (s >> 32) & 0xFFFFFFFF
+		}
+		s = __ld(tp + k * 8) + c
+		__st(tp + k * 8 - 8, s & 0xFFFFFFFF)
+		__st(tp + k * 8, __ld(tp + k * 8 + 8) + (s >> 32))
+	}
+	for i in 0..k / 2 { __st(o + i * 8, __ld(tp + i * 16) | (__ld(tp + i * 16 + 8) << 32)) }
+	__mod_cut(o, __ld(tp + k * 8), m)
+}
+
+// o -= n when the number at o, with the carry c above it, is not below n. Without a branch on
+// the numbers, which may be secret.
+fn __mod_cut(o int, c int, m int) {
+	k := __ld(m + 8)
+	borrow := 0
+	for i in 0..2 * k { borrow = ((__half(o, i) - __half(m + 40, i) - borrow) >> 32) & 1 }
+	// All ones when c covers the borrow, or there is none.
+	keep := ((c - borrow) >> 63) ^ -1
+	borrow = 0
+	for i in 0..k {
+		x := __half(o, 2 * i) - (__half(m + 40, 2 * i) & keep) - borrow
+		y := __half(o, 2 * i + 1) - (__half(m + 40, 2 * i + 1) & keep) - ((x >> 32) & 1)
+		__st(o + i * 8, (x & 0xFFFFFFFF) | (y << 32))
+		borrow = (y >> 32) & 1
+	}
+}
+
+// o = a - b over k words; returns the borrow.
+fn __w_sub(o int, a int, b int, k int) int {
+	borrow := 0
+	for i in 0..2 * k {
+		d := __half(a, i) - __half(b, i) - borrow
+		borrow = (d >> 32) & 1
+		if i & 1 == 0 {
+			__st(o + i * 4, (__ld(o + i * 4) & (-1 << 32)) | (d & 0xFFFFFFFF))
+		} else {
+			__st(o + i * 4 - 4, (__ld(o + i * 4 - 4) & 0xFFFFFFFF) | (d << 32))
+		}
+	}
+	return borrow
+}
+
+// o = a + b mod n and o = a - b mod n, for k of 4 or 6. Machine code.
+fn __mod_add(o int, a int, b int, m int) {
+	k := __ld(m + 8)
+	c := 0
+	for i in 0..k {
+		x := __half(a, 2 * i) + __half(b, 2 * i) + c
+		y := __half(a, 2 * i + 1) + __half(b, 2 * i + 1) + (x >> 32)
+		__st(o + i * 8, (x & 0xFFFFFFFF) | (y << 32))
+		c = y >> 32
+	}
+	__mod_cut(o, c, m)
+}
+
+fn __mod_sub(o int, a int, b int, m int) {
+	k := __ld(m + 8)
+	add := 0 - __w_sub(o, a, b, k)
+	c := 0
+	for i in 0..k {
+		x := __half(o, 2 * i) + (__half(m + 40, 2 * i) & add) + c
+		y := __half(o, 2 * i + 1) + (__half(m + 40, 2 * i + 1) & add) + (x >> 32)
+		__st(o + i * 8, (x & 0xFFFFFFFF) | (y << 32))
+		c = y >> 32
+	}
+}

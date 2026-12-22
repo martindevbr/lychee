@@ -33,12 +33,30 @@ use std::path::{Path, PathBuf};
 const VERSION: &str = env!("CARGO_PKG_VERSION");
 const PRELUDE: &[(&str, &str)] = &[
     ("std/prelude", include_str!("../std/prelude.lych")),
+    ("std/prelude_copies", include_str!("../std/prelude_copies.lych")),
+    ("std/prelude_decimals", include_str!("../std/prelude_decimals.lych")),
+    ("std/prelude_floats", include_str!("../std/prelude_floats.lych")),
+    ("std/prelude_format", include_str!("../std/prelude_format.lych")),
+    ("std/prelude_lists", include_str!("../std/prelude_lists.lych")),
+    ("std/prelude_maps", include_str!("../std/prelude_maps.lych")),
+    ("std/prelude_show", include_str!("../std/prelude_show.lych")),
+    ("std/prelude_sort", include_str!("../std/prelude_sort.lych")),
+    ("std/prelude_system", include_str!("../std/prelude_system.lych")),
+    ("std/prelude_text", include_str!("../std/prelude_text.lych")),
+    ("std/prelude_threads", include_str!("../std/prelude_threads.lych")),
+    ("std/prelude_trace", include_str!("../std/prelude_trace.lych")),
 ];
 const OS_WINDOWS: &[(&str, &str)] = &[
     ("std/os_windows", include_str!("../std/os_windows.lych")),
+    ("std/os_windows_files", include_str!("../std/os_windows_files.lych")),
+    ("std/os_windows_net", include_str!("../std/os_windows_net.lych")),
+    ("std/os_windows_run", include_str!("../std/os_windows_run.lych")),
 ];
 const OS_LINUX: &[(&str, &str)] = &[
     ("std/os_linux", include_str!("../std/os_linux.lych")),
+    ("std/os_linux_files", include_str!("../std/os_linux_files.lych")),
+    ("std/os_linux_net", include_str!("../std/os_linux_net.lych")),
+    ("std/os_linux_run", include_str!("../std/os_linux_run.lych")),
 ];
 const STD: &[(&str, &str)] = &[
     ("std/http", include_str!("../std/http.lych")),
@@ -67,6 +85,45 @@ const HIDDEN: &[(&str, &str)] = &[
     ("std/http_client", include_str!("../std/http_client.lych")),
     ("std/x509", include_str!("../std/x509.lych")),
     ("std/tls13", include_str!("../std/tls13.lych")),
+    ("std/http_serve", include_str!("../std/http_serve.lych")),
+    ("std/http_tls", include_str!("../std/http_tls.lych")),
+    ("std/http_conn", include_str!("../std/http_conn.lych")),
+    ("std/http_upload", include_str!("../std/http_upload.lych")),
+    ("std/http_file", include_str!("../std/http_file.lych")),
+    ("std/web_session", include_str!("../std/web_session.lych")),
+    ("std/web_answer", include_str!("../std/web_answer.lych")),
+    ("std/ws_send", include_str!("../std/ws_send.lych")),
+    ("std/ws_receive", include_str!("../std/ws_receive.lych")),
+    ("std/db_pages", include_str!("../std/db_pages.lych")),
+    ("std/db_tree", include_str!("../std/db_tree.lych")),
+    ("std/db_log", include_str!("../std/db_log.lych")),
+    ("std/db_rows", include_str!("../std/db_rows.lych")),
+    ("std/db_tables", include_str!("../std/db_tables.lych")),
+    ("std/json_typed", include_str!("../std/json_typed.lych")),
+    ("std/crypto_sha512", include_str!("../std/crypto_sha512.lych")),
+    ("std/crypto_gcm", include_str!("../std/crypto_gcm.lych")),
+    ("std/crypto_chacha", include_str!("../std/crypto_chacha.lych")),
+    ("std/crypto_aes", include_str!("../std/crypto_aes.lych")),
+    ("std/crypto_x25519", include_str!("../std/crypto_x25519.lych")),
+    ("std/crypto_bignum", include_str!("../std/crypto_bignum.lych")),
+    ("std/crypto_rsa", include_str!("../std/crypto_rsa.lych")),
+    ("std/crypto_ecdsa", include_str!("../std/crypto_ecdsa.lych")),
+    ("std/crypto_sign", include_str!("../std/crypto_sign.lych")),
+    ("std/crypto_password", include_str!("../std/crypto_password.lych")),
+    ("std/x509_verify", include_str!("../std/x509_verify.lych")),
+    ("std/x509_pem", include_str!("../std/x509_pem.lych")),
+    ("std/tls13_records", include_str!("../std/tls13_records.lych")),
+    ("std/tls13_handshake", include_str!("../std/tls13_handshake.lych")),
+    ("std/template_html", include_str!("../std/template_html.lych")),
+    ("std/regex_parse", include_str!("../std/regex_parse.lych")),
+    ("std/regex_run", include_str!("../std/regex_run.lych")),
+    ("std/math_trig", include_str!("../std/math_trig.lych")),
+    ("std/math_int", include_str!("../std/math_int.lych")),
+    ("std/linalg_loops", include_str!("../std/linalg_loops.lych")),
+    ("std/linalg_solve", include_str!("../std/linalg_solve.lych")),
+    ("std/linalg_eigen", include_str!("../std/linalg_eigen.lych")),
+    ("std/solve_calculus", include_str!("../std/solve_calculus.lych")),
+    ("std/solve_minima", include_str!("../std/solve_minima.lych")),
 ];
 const TLS_WINDOWS: &str = include_str!("../std/tls_windows.lych");
 const TLS_LINUX: &str = include_str!("../std/tls_linux.lych");
@@ -997,7 +1054,7 @@ mod tests {
     /// needs it is added here on purpose, and one that no longer does is taken out.
     #[test]
     fn raw_memory_stays_in_known_files() {
-        const RAW: &[&str] = &["crypto", "db", "fs", "hash", "http", "http_client", "js", "linalg", "os_chip", "os_chip_heap", "os_chip_math", "os_chip_text", "os_chip_trap", "os_linux", "os_wasm", "os_wasm_files", "os_windows", "prelude", "tls13", "tls_linux", "tls_windows", "ws"];
+        const RAW: &[&str] = &["crypto", "crypto_aes", "crypto_bignum", "crypto_chacha", "crypto_ecdsa", "crypto_gcm", "crypto_password", "crypto_rsa", "crypto_sha512", "crypto_sign", "crypto_x25519", "db_log", "db_pages", "db_rows", "db_tables", "db_tree", "fs", "hash", "http", "http_client", "http_conn", "http_serve", "http_tls", "http_upload", "js", "linalg", "linalg_eigen", "linalg_loops", "linalg_solve", "os_chip", "os_chip_heap", "os_chip_math", "os_chip_text", "os_chip_trap", "os_linux", "os_linux_files", "os_linux_net", "os_linux_run", "os_wasm", "os_wasm_files", "os_windows", "os_windows_files", "os_windows_net", "os_windows_run", "prelude", "prelude_copies", "prelude_lists", "prelude_maps", "prelude_show", "prelude_sort", "prelude_system", "prelude_text", "prelude_threads", "prelude_trace", "tls13", "tls13_handshake", "tls13_records", "tls_linux", "tls_windows", "ws", "ws_receive", "ws_send"];
         // Intrinsics that take or give an address, and functions of the library that do.
         const NAMES: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__fill", "__addr", "__syscall", "__take_str", "__take_bytes", "__settid", "__call2", "__callf", "__buf", "__word", "__alloc", "__raw", "__rawfree", "__release", "__salloc", "__sfree", "__chunk", "__xchg", "__cas", "__xadd", "__move", "__memeq", "__mk", "__str_at"];
         let mut found = Vec::new();

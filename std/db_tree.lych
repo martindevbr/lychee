@@ -1,0 +1,282 @@
+// Part of std/db: the tree of keys: find, set, split, unset, walk.
+
+fn __db_value(db Db, n DbNode, i int) str {
+	o := n.ovf[i]
+	if o != 0 { return __db_ovf_read(db, o) }
+	return n.vals[i]
+}
+
+// Levels a tree can have. A page holds at least three children, so a sound file, of at most
+// 2^32 pages, never comes near it: a deeper walk goes round in circles.
+const __DB_DEPTH = 32
+
+// The value stored for key k. Pages that are not decoded are searched where they lie.
+fn __db_find(db Db, k str) ?str {
+	kb := __buf(__addr(k))
+	kl := len(k)
+	p := db.root
+	for depth in 0..__DB_DEPTH {
+		if c := __db_cached(db, p) {
+			if c.kind == 2 {
+				p = c.kids[__db_upper(c.keys, k)]
+			} else {
+				i := __db_lower(c.keys, k)
+				if i < len(c.keys) && c.keys[i] == k { return __db_value(db, c, i) }
+				return none
+			}
+		} else {
+			a := __db_frame(db, p)
+			kind := __ldb(a)
+			count := __db_r16(a + 2)
+			if kind == 2 {
+				__db_slots(db, a, 12, count)
+				lo := 0
+				hi := count
+				while lo < hi {
+					mid := (lo + hi) >> 1
+					at := a + __db_cell(db, a, 12, mid)
+					n := __db_r16(at)
+					if at - a + 6 + n > 4096 { __db_die(db, "damaged page ${p}") }
+					if __db_cmp(at + 2, n, kb, kl) <= 0 { lo = mid + 1 } else { hi = mid }
+				}
+				if lo == 0 {
+					p = __db_r32(a + 8)
+				} else {
+					// Its key was compared, and so checked, on the way.
+					at := a + __db_cell(db, a, 12, lo - 1)
+					p = __db_r32(at + 2 + __db_r16(at))
+				}
+			} else if kind == 1 {
+				lo := __db_raw_lower(db, a, count, k)
+				if lo == count { return none }
+				at := a + __db_cell(db, a, 8, lo)
+				n := __db_r16(at)
+				if at - a + 6 + n > 4096 { __db_die(db, "damaged page ${p}") }
+				if __db_cmp(at + 6, n, kb, kl) != 0 { return none }
+				vl := __db_r32(at + 2)
+				if vl & 2147483648 != 0 && at - a + 14 + n > 4096 { __db_die(db, "damaged page ${p}") }
+				if vl & 2147483648 != 0 { return __db_ovf_read(db, (__db_r32(at + 6 + n) << 32) | __db_r32(at + 10 + n)) }
+				if at - a + 6 + n + vl > 4096 { __db_die(db, "damaged page ${p}") }
+				return __db_str(at + 6 + n, vl)
+			} else {
+				__db_die(db, "damaged page ${p}")
+			}
+		}
+	}
+	__db_die(db, "damaged tree")
+	return none
+}
+
+// Stores k = v. The caller has begun a transaction.
+fn __db_set(db Db, k str, v str) {
+	path := make([]DbNode, 0)
+	idxs := make([]int, 0)
+	rightmost := true
+	n := __db_node(db, db.root)
+	while n.kind == 2 {
+		i := __db_upper(n.keys, k)
+		if i != len(n.keys) { rightmost = false }
+		append(path, n)
+		append(idxs, i)
+		if len(path) > __DB_DEPTH { __db_die(db, "damaged tree") }
+		n = __db_node(db, n.kids[i])
+	}
+	if n.kind != 1 { __db_die(db, "damaged tree") }
+	__db_touch(db, n)
+	o := 0
+	vv := v
+	if 8 + len(k) + len(v) > __DB_MAX_KEY {
+		o = __db_ovf_write(db, v)
+		vv = ""
+	}
+	i := __db_lower(n.keys, k)
+	if i < len(n.keys) && n.keys[i] == k {
+		old := n.ovf[i]
+		n.size -= __db_leaf_cell(len(k), len(n.vals[i]), old)
+		if old != 0 { __db_ovf_free(db, old) }
+		n.vals[i] = vv
+		n.ovf[i] = o
+		n.size += __db_leaf_cell(len(k), len(vv), o)
+	} else {
+		__db_ins_str(n.keys, i, k)
+		__db_ins_str(n.vals, i, vv)
+		__db_ins_int(n.ovf, i, o)
+		n.size += __db_leaf_cell(len(k), len(vv), o)
+	}
+	if n.size > 4096 { __db_split(db, path, idxs, n, rightmost && i == len(n.keys) - 1) }
+}
+
+// Splits a page that has grown past its size, and its parents when they grow past theirs.
+// At the right edge of the tree (keys added in order) the left part is kept full.
+fn __db_split(db Db, path []DbNode, idxs []int, n DbNode, at_end bool) {
+	while n.size > 4096 {
+		right := __db_alloc(db, n.kind)
+		sep := ""
+		count := len(n.keys)
+		if n.kind == 1 {
+			m := count - 1
+			if !at_end {
+				half := n.size / 2
+				acc := 8
+				m = 0
+				while m < count - 1 && acc < half {
+					acc += __db_leaf_cell(len(n.keys[m]), len(n.vals[m]), n.ovf[m])
+					m += 1
+				}
+				if m == 0 { m = 1 }
+			}
+			right.keys = n.keys[m..]
+			right.vals = n.vals[m..]
+			right.ovf = n.ovf[m..]
+			n.keys = n.keys[..m]
+			n.vals = n.vals[..m]
+			n.ovf = n.ovf[..m]
+			sep = right.keys[0]
+		} else {
+			m := count - 2
+			if !at_end {
+				half := n.size / 2
+				acc := 12
+				m = 0
+				while m < count - 2 && acc < half {
+					acc += 8 + len(n.keys[m])
+					m += 1
+				}
+				if m == 0 { m = 1 }
+			}
+			sep = n.keys[m]
+			right.keys = n.keys[m + 1..]
+			right.kids = n.kids[m + 1..]
+			n.keys = n.keys[..m]
+			n.kids = n.kids[..m + 1]
+		}
+		n.size = __db_node_size(n)
+		right.size = __db_node_size(right)
+		if len(path) == 0 {
+			root := __db_alloc(db, 2)
+			append(root.keys, sep)
+			append(root.kids, n.page)
+			append(root.kids, right.page)
+			root.size = 20 + len(sep)
+			db.root = root.page
+			return
+		}
+		parent := path[len(path) - 1]
+		pi := idxs[len(idxs) - 1]
+		remove(path, len(path) - 1)
+		remove(idxs, len(idxs) - 1)
+		__db_touch(db, parent)
+		__db_ins_str(parent.keys, pi, sep)
+		__db_ins_int(parent.kids, pi + 1, right.page)
+		parent.size += 8 + len(sep)
+		n = parent
+	}
+}
+
+// Removes key k. Returns false when it is not there. The caller has begun a transaction.
+fn __db_unset(db Db, k str) bool {
+	path := make([]DbNode, 0)
+	idxs := make([]int, 0)
+	n := __db_node(db, db.root)
+	while n.kind == 2 {
+		i := __db_upper(n.keys, k)
+		append(path, n)
+		append(idxs, i)
+		if len(path) > __DB_DEPTH { __db_die(db, "damaged tree") }
+		n = __db_node(db, n.kids[i])
+	}
+	if n.kind != 1 { __db_die(db, "damaged tree") }
+	i := __db_lower(n.keys, k)
+	if i >= len(n.keys) || n.keys[i] != k { return false }
+	__db_touch(db, n)
+	o := n.ovf[i]
+	n.size -= __db_leaf_cell(len(k), len(n.vals[i]), o)
+	if o != 0 { __db_ovf_free(db, o) }
+	remove(n.keys, i)
+	remove(n.vals, i)
+	remove(n.ovf, i)
+	if len(n.keys) > 0 || n.page == db.root { return true }
+	// An empty leaf leaves the tree, and so does a branch left without children.
+	__db_free(db, n.page)
+	while len(path) > 0 {
+		parent := path[len(path) - 1]
+		pi := idxs[len(idxs) - 1]
+		remove(path, len(path) - 1)
+		remove(idxs, len(idxs) - 1)
+		__db_touch(db, parent)
+		remove(parent.kids, pi)
+		if len(parent.keys) > 0 {
+			ki := max(pi - 1, 0)
+			parent.size -= 8 + len(parent.keys[ki])
+			remove(parent.keys, ki)
+		}
+		if len(parent.kids) > 0 {
+			// A root with one child gives its place to the child.
+			while parent.page == db.root && parent.kind == 2 && len(parent.kids) == 1 {
+				db.root = parent.kids[0]
+				__db_free(db, parent.page)
+				parent = __db_node(db, db.root)
+			}
+			return true
+		}
+		if parent.page == db.root {
+			parent.kind = 1
+			parent.size = 8
+			return true
+		}
+		__db_free(db, parent.page)
+	}
+	return true
+}
+
+// Appends to out the items with lo <= key < hi (hi "" for no end) under page p, in key
+// order or in reverse, until out holds `limit` items (0 for no limit). Returns true when
+// the walk is over: the limit is reached or a key past the range was seen.
+fn __db_walk(db Db, p int, lo str, hi str, rev bool, limit int, out []DbItem, depth int) bool {
+	if depth > __DB_DEPTH { __db_die(db, "damaged tree") }
+	n := __db_view(db, p)
+	if n.kind == 2 {
+		first := __db_upper(n.keys, lo)
+		last := len(n.keys)
+		if hi != "" { last = __db_upper(n.keys, hi) }
+		if rev {
+			c := last
+			while c >= first {
+				if __db_walk(db, n.kids[c], lo, hi, rev, limit, out, depth + 1) { return true }
+				c -= 1
+			}
+		} else {
+			for c in first..last + 1 {
+				if __db_walk(db, n.kids[c], lo, hi, rev, limit, out, depth + 1) { return true }
+			}
+		}
+		return false
+	}
+	if n.kind != 1 { __db_die(db, "damaged tree") }
+	if rev {
+		i := len(n.keys) - 1
+		if hi != "" { i = __db_lower(n.keys, hi) - 1 }
+		while i >= 0 {
+			if __strcmp(n.keys[i], lo) < 0 { return true }
+			append(out, DbItem{key: n.keys[i], value: __db_value(db, n, i)})
+			if limit > 0 && len(out) >= limit { return true }
+			i -= 1
+		}
+		return false
+	}
+	i := __db_lower(n.keys, lo)
+	while i < len(n.keys) {
+		k := n.keys[i]
+		if hi != "" && __strcmp(k, hi) >= 0 { return true }
+		append(out, DbItem{key: k, value: __db_value(db, n, i)})
+		if limit > 0 && len(out) >= limit { return true }
+		i += 1
+	}
+	return false
+}
+
+fn __db_range(db Db, lo str, hi str, rev bool, limit int) []DbItem {
+	out := make([]DbItem, 0)
+	__db_walk(db, db.root, lo, hi, rev, limit, out, 0)
+	return out
+}

@@ -1,0 +1,273 @@
+// Core library: copies of values between threads.
+
+fn __pk8(v int) {
+	__pkroom(8)
+	__st(__pkb + __pkn, v)
+	__pkn = __pkn + 8
+}
+
+fn __pkput(p int, n int) {
+	__pkroom(n)
+	__copy(__pkb + __pkn, p, n)
+	__pkn = __pkn + n
+}
+
+fn __pkroom(n int) {
+	if __pkn + n <= __pkc { return }
+	cap := max(max(__pkc * 2, __pkn + n), 4096)
+	nb := __raw(cap)
+	if __pkb != 0 {
+		__copy(nb, __pkb, __pkn)
+		__rawfree(__pkb)
+	}
+	__pkb = nb
+	__pkc = __room(nb)
+}
+
+// Address right after the type descriptor that starts at the raw address d.
+fn __dend(d int) int {
+	c := __ldb(d)
+	// [ and ?
+	if c == 91 || c == 63 { return __dend(d + 1) }
+	// { key value: keys are one letter
+	if c == 123 { return __dend(d + 2) }
+	// @Name;
+	if c == 64 {
+		while __ldb(d) != 59 { d += 1 }
+		return d + 1
+	}
+	return d + 1
+}
+
+// True when values of the descriptor at d are counted references: s [ { ? @ c.
+fn __dref(d int) bool {
+	c := __ldb(d)
+	return c == 115 || c == 91 || c == 123 || c == 63 || c == 64 || c == 99
+}
+
+// The layout line of the struct or enum named by the descriptor at d ("@Name;"): the address
+// of its kind letter, S or E.
+fn __dlook(d int) int {
+	n := 0
+	while __ldb(d + 1 + n) != 59 { n += 1 }
+	p := __pkdefs
+	while __ldb(p) != 0 {
+		if __ldb(p) == 10 && __ldb(p + 1 + n) == 61 && __memeq(p + 1, d + 1, n) { return p + 2 + n }
+		p += 1
+	}
+	__trap("internal: unknown type in a copy", "")
+	return 0
+}
+
+fn __dtid(p int) int {
+	t := 0
+	q := p + 1
+	while __ldb(q) != 59 {
+		t = t * 10 + __ldb(q) - 48
+		q += 1
+	}
+	return t
+}
+
+// Address of the first field descriptor of a layout line.
+fn __dfields(p int) int {
+	q := p + 1
+	while __ldb(q) != 59 { q += 1 }
+	return q + 1
+}
+
+// Skips to the fields of variant `tag` of an enum layout.
+fn __dvariant(f int, tag int) int {
+	for t in 0..tag {
+		while __ldb(f) != 124 { f += 1 }
+		f += 1
+	}
+	return f
+}
+
+// Writes a copy of v, described by the descriptor at d, to the packing buffer.
+fn __pack(v int, d int) {
+	c := __ldb(d)
+	// s: length, bytes
+	if c == 115 {
+		n := __ld(v)
+		__pk8(n)
+		__pkput(__ld(v + 16), n)
+		return
+	}
+	// ?: 0 for none, else 1 and the value
+	if c == 63 {
+		if v == 0 {
+			__pk8(0)
+			return
+		}
+		__pk8(1)
+		__pack(v, d + 1)
+		return
+	}
+	// [: length, elements
+	if c == 91 {
+		n := __ld(v)
+		__pk8(n)
+		b := __ld(v + 16)
+		if __ldb(d + 1) == 121 {
+			__pkput(b, n)
+		} else if !__dref(d + 1) && __ldb(d + 1) != 70 {
+			__pkput(b, n * 8)
+		} else {
+			for k in 0..n { __pack(__ld(b + k * 8), d + 1) }
+		}
+		return
+	}
+	// {: length, then key and value of each entry in order
+	if c == 123 {
+		__map_compact(v)
+		n := __ld(v)
+		__pk8(n)
+		for k in 0..n {
+			__pack(__ld(__ld(v + 8) + k * 8), d + 1)
+			__pack(__ld(__ld(v + 16) + k * 8), d + 2)
+		}
+		return
+	}
+	// F: a function travels as the address of its static object
+	if c == 70 {
+		__fn_alone(v)
+		__pk8(v)
+		return
+	}
+	// c: a channel travels as its core, with one more reference on it
+	if c == 99 {
+		core := __ld(v)
+		__xadd(core + 16, 1)
+		__pk8(core)
+		return
+	}
+	// @: the fields of a struct; the tag, then the fields, of an enum
+	if c == 64 {
+		p := __dlook(d)
+		f := __dfields(p)
+		i := 0
+		stop := 10
+		if __ldb(p) == 69 {
+			tag := __ld(v)
+			__pk8(tag)
+			f = __dvariant(f, tag)
+			i = 1
+			stop = 124
+		}
+		while __ldb(f) != stop {
+			__pack(__ld(v + i * 8), f)
+			f = __dend(f) + 1
+			i += 1
+		}
+		return
+	}
+	__pk8(v)
+}
+
+fn __un8() int {
+	v := __ld(__upc)
+	__upc = __upc + 8
+	return v
+}
+
+// Builds, in this thread's heap, the value that __pack wrote at __upc. The result holds one reference.
+fn __unpack(d int) int {
+	c := __ldb(d)
+	if c == 115 {
+		n := __un8()
+		p := __mk(n, 1, "", 0)
+		__copy(p + 24, __upc, n)
+		__upc = __upc + n
+		return p
+	}
+	if c == 63 {
+		if __un8() == 0 { return 0 }
+		return __unpack(d + 1)
+	}
+	if c == 91 {
+		n := __un8()
+		if __ldb(d + 1) == 121 {
+			p := __mk(n, 1, "", 0)
+			__copy(p + 24, __upc, n)
+			__upc = __upc + n
+			return p
+		}
+		if !__dref(d + 1) {
+			p := __mk(n, 8, "", 0)
+			__copy(p + 24, __upc, n * 8)
+			__upc = __upc + n * 8
+			return p
+		}
+		p := __mk(n, 8, "", 1)
+		for k in 0..n { __st(p + 24 + k * 8, __unpack(d + 1)) }
+		return p
+	}
+	if c == 123 {
+		n := __un8()
+		kind := 0
+		if __ldb(d + 1) == 115 { kind = 1 }
+		vr := 0
+		if __dref(d + 2) { vr = 1 }
+		m := __map_new(kind, vr)
+		for k in 0..n {
+			key := __unpack(d + 1)
+			val := __unpack(d + 2)
+			__map_set(m, key, val)
+			if kind == 1 { __dec(key) }
+			if vr == 1 { __dec(val) }
+		}
+		return m
+	}
+	if c == 99 {
+		w := __alloc_as(8, 3)
+		__st(w, __un8())
+		return w
+	}
+	if c == 64 {
+		p := __dlook(d)
+		f := __dfields(p)
+		i := 0
+		stop := 10
+		tag := 0
+		if __ldb(p) == 69 {
+			tag = __un8()
+			f = __dvariant(f, tag)
+			i = 1
+			stop = 124
+		}
+		nf := 0
+		q := f
+		while __ldb(q) != stop {
+			q = __dend(q) + 1
+			nf += 1
+		}
+		o := __alloc_as((i + nf) * 8, __dtid(p))
+		if i == 1 { __st(o, tag) }
+		while __ldb(f) != stop {
+			__st(o + i * 8, __unpack(f))
+			f = __dend(f) + 1
+			i += 1
+		}
+		return o
+	}
+	return __un8()
+}
+
+// A message: a shared block with the next message, the size, then the packed bytes.
+fn __pack_node(v int, d int, defs int) int {
+	__pkn = 0
+	__pkdefs = defs
+	__pack(v, d)
+	node := __salloc(16 + __pkn)
+	__st(node + 8, __pkn)
+	__copy(node + 16, __pkb, __pkn)
+	return node
+}
+
+fn __unpack_node(node int, d int, defs int) int {
+	__upc = node + 16
+	__pkdefs = defs
+	return __unpack(d)
+}

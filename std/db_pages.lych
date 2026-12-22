@@ -1,0 +1,500 @@
+// Part of std/db: bytes, the frame cache, pages and overflow values.
+
+// ---- bytes ----
+
+fn __db_w16(b int, v int) {
+	__stb(b, v & 255)
+	__stb(b + 1, (v >> 8) & 255)
+}
+
+fn __db_w32(b int, v int) {
+	__stb(b, v & 255)
+	__stb(b + 1, (v >> 8) & 255)
+	__stb(b + 2, (v >> 16) & 255)
+	__stb(b + 3, (v >> 24) & 255)
+}
+
+fn __db_r16(b int) int {
+	return __ldb(b) | (__ldb(b + 1) << 8)
+}
+
+fn __db_r32(b int) int {
+	return __ldb(b) | (__ldb(b + 1) << 8) | (__ldb(b + 2) << 16) | (__ldb(b + 3) << 24)
+}
+
+// A new string with the n bytes at address p.
+fn __db_str(p int, n int) str {
+	r := make([]byte, n)
+	__copy(__buf(__addr(r)), p, n)
+	return __as_str(r)
+}
+
+// Compares the n bytes at a with the m bytes at b, like __strcmp.
+fn __db_cmp(a int, n int, b int, m int) int {
+	k := min(n, m)
+	i := 0
+	while i < k {
+		x := __ldb(a + i)
+		y := __ldb(b + i)
+		if x != y { return x - y }
+		i += 1
+	}
+	return n - m
+}
+
+// 8 bytes, most significant first, so that byte order is number order for v >= 0.
+fn __db_be64(v int) str {
+	r := make([]byte, 8)
+	for i in 0..8 { r[i] = byte((v >> (56 - i * 8)) & 255) }
+	return __as_str(r)
+}
+
+fn __db_unbe64(s str, at int) int {
+	v := 0
+	for i in 0..8 { v = (v << 8) | s[at + i] }
+	return v
+}
+
+// Checksum of n bytes at p, n a multiple of 8, continuing from h.
+fn __db_sum(h int, p int, n int) int {
+	i := 0
+	while i < n {
+		h = __wmul(h ^ __ld(p + i), 1099511628211)
+		h = h ^ ((h >> 29) & 34359738367)
+		i += 8
+	}
+	return h
+}
+
+// The smallest key greater than every key that starts with s, or "" when there is none.
+fn __db_after(s str) str {
+	b := bytes(s)
+	while len(b) > 0 {
+		last := b[len(b) - 1]
+		if last < 255 {
+			b[len(b) - 1] = byte(last + 1)
+			return str(b)
+		}
+		remove(b, len(b) - 1)
+	}
+	return ""
+}
+
+// ---- lists ----
+
+// Inserts v at position i, moving the elements after it.
+fn __db_ins_str(xs []str, i int, v str) {
+	append(xs, v)
+	b := __buf(__addr(xs))
+	j := len(xs) - 1
+	while j > i {
+		__st(b + j * 8, __ld(b + (j - 1) * 8))
+		j -= 1
+	}
+	__st(b + i * 8, __addr(v))
+}
+
+fn __db_ins_int(xs []int, i int, v int) {
+	append(xs, v)
+	b := __buf(__addr(xs))
+	j := len(xs) - 1
+	while j > i {
+		__st(b + j * 8, __ld(b + (j - 1) * 8))
+		j -= 1
+	}
+	__st(b + i * 8, v)
+}
+
+// Index of the first key >= k.
+fn __db_lower(keys []str, k str) int {
+	lo := 0
+	hi := len(keys)
+	while lo < hi {
+		mid := (lo + hi) >> 1
+		if __strcmp(keys[mid], k) < 0 { lo = mid + 1 } else { hi = mid }
+	}
+	return lo
+}
+
+// Index of the first key > k: in a branch, the child that holds k.
+fn __db_upper(keys []str, k str) int {
+	lo := 0
+	hi := len(keys)
+	while lo < hi {
+		mid := (lo + hi) >> 1
+		if __strcmp(keys[mid], k) <= 0 { lo = mid + 1 } else { hi = mid }
+	}
+	return lo
+}
+
+// ---- errors ----
+
+// Stops with a runtime error: a page could not be read or does not make sense. Under
+// http_serve that ends one request and not the program, so the database is closed first, with
+// what was not committed dropped: nothing more is written to a damaged file.
+fn __db_die(db Db, what str) {
+	if db.open {
+		db.open = false
+		__os_close(db.fd)
+		__os_close(db.wal)
+	}
+	__trap("db: ${what} in ${db.path}", "std/db")
+}
+
+fn __db_check(db Db) {
+	if !db.open { __db_die(db, "database used after db_close") }
+	// A copy in another thread has its own cache of the same file: the two would overwrite
+	// each other's pages.
+	// The files stay open, for the thread that owns them.
+	if db.owner != __free_lists { __trap("db: a Db works only in the thread that opened it: open it there and let the others ask over a channel, or serve with web_serve, which runs the handler on one thread, in ${db.path}", "std/db") }
+}
+
+// ---- the frame cache ----
+
+fn __db_faddr(db Db, f int) int {
+	return __buf(__addr(db.fblocks[f / 63])) + (f % 63) * 4096
+}
+
+// Address of the image of page p as it is on disk, read into a frame when missing. The
+// address is good until the next call, which may reuse the frame.
+fn __db_frame(db Db, p int) int {
+	if p < len(db.fslot) {
+		s := db.fslot[p]
+		if s != 0 {
+			db.fref[s - 1] = 1
+			return __db_faddr(db, s - 1)
+		}
+	}
+	if p <= 0 || p >= db.npages { __db_die(db, "page ${p} out of range") }
+	f := len(db.fpage)
+	if f < __DB_FRAMES {
+		if f % 63 == 0 { append(db.fblocks, make([]byte, 63 * 4096)) }
+		append(db.fpage, 0)
+		append(db.fref, 0)
+	} else {
+		while db.fref[db.hand] == 1 {
+			db.fref[db.hand] = 0
+			db.hand = (db.hand + 1) % f
+		}
+		f = db.hand
+		db.hand = (f + 1) % len(db.fpage)
+		old := db.fpage[f]
+		if old != 0 { db.fslot[old] = 0 }
+		db.fpage[f] = 0
+	}
+	a := __db_faddr(db, f)
+	if __os_pread(db.fd, a, 4096, p * 4096) != 4096 { __db_die(db, "cannot read page ${p}") }
+	while len(db.fslot) <= p { append(db.fslot, 0) }
+	db.fslot[p] = f + 1
+	db.fpage[f] = p
+	db.fref[f] = 1
+	return a
+}
+
+// After a commit: the new image of a page goes into its frame, if it has one.
+fn __db_frame_update(db Db, p int, image int) {
+	if p < len(db.fslot) {
+		s := db.fslot[p]
+		if s != 0 { __copy(__db_faddr(db, s - 1), image, 4096) }
+	}
+}
+
+// ---- pages ----
+
+fn __db_leaf_cell(klen int, vlen int, ovf int) int {
+	if ovf != 0 { return 16 + klen }
+	return 8 + klen + vlen
+}
+
+fn __db_node_size(n DbNode) int {
+	if n.kind == 1 {
+		s := 8
+		for i, k in n.keys { s += __db_leaf_cell(len(k), len(n.vals[i]), n.ovf[i]) }
+		return s
+	}
+	s := 12
+	for k in n.keys { s += 8 + len(k) }
+	return s
+}
+
+fn __db_new_node(p int, kind int) DbNode {
+	return DbNode{page: p, kind: kind, keys: make([]str, 0), vals: make([]str, 0), ovf: make([]int, 0), kids: make([]int, 0)}
+}
+
+// Checks that the n slots of the page at b, from offset first on, lie inside the page.
+fn __db_slots(db Db, b int, first int, n int) {
+	if first + n * 2 > 4096 { __db_die(db, "damaged page") }
+}
+
+// Offset of cell i of the page at b, checked to lie inside the page. __db_slots has checked
+// the slots.
+fn __db_cell(db Db, b int, first int, i int) int {
+	off := __db_r16(b + first + i * 2)
+	if off < first || off + 6 > 4096 { __db_die(db, "damaged page") }
+	return off
+}
+
+// Decodes the page image at b, which is page p.
+fn __db_decode(db Db, p int, b int) DbNode {
+	kind := __ldb(b)
+	n := __db_new_node(p, kind)
+	count := __db_r16(b + 2)
+	if kind == 1 {
+		__db_slots(db, b, 8, count)
+		size := 8
+		for i in 0..count {
+			at := __db_cell(db, b, 8, i)
+			kl := __db_r16(b + at)
+			vl := __db_r32(b + at + 2)
+			at += 6
+			if at + kl > 4096 { __db_die(db, "damaged page ${p}") }
+			append(n.keys, __db_str(b + at, kl))
+			at += kl
+			if vl & 2147483648 != 0 {
+				if at + 8 > 4096 { __db_die(db, "damaged page ${p}") }
+				append(n.vals, "")
+				append(n.ovf, (__db_r32(b + at) << 32) | __db_r32(b + at + 4))
+				size += 16 + kl
+			} else {
+				if at + vl > 4096 { __db_die(db, "damaged page ${p}") }
+				append(n.vals, __db_str(b + at, vl))
+				append(n.ovf, 0)
+				size += 8 + kl + vl
+			}
+		}
+		n.size = size
+		// Cells that overlap could hold more than fits when the page is written again.
+		if size > 4096 { __db_die(db, "damaged page ${p}") }
+	} else if kind == 2 {
+		__db_slots(db, b, 12, count)
+		append(n.kids, __db_r32(b + 8))
+		size := 12
+		for i in 0..count {
+			at := __db_cell(db, b, 12, i)
+			kl := __db_r16(b + at)
+			if at + 2 + kl + 4 > 4096 { __db_die(db, "damaged page ${p}") }
+			append(n.keys, __db_str(b + at + 2, kl))
+			append(n.kids, __db_r32(b + at + 2 + kl))
+			size += 8 + kl
+		}
+		if size > 4096 { __db_die(db, "damaged page ${p}") }
+		n.size = size
+	} else if kind == 3 {
+		if count > 4088 { __db_die(db, "damaged page ${p}") }
+		n.next = __db_r32(b + 4)
+		n.data = __db_str(b + 8, count)
+	} else if kind == 4 {
+		n.next = __db_r32(b + 4)
+	} else {
+		__db_die(db, "damaged page ${p}")
+	}
+	return n
+}
+
+// Writes the page image of n at address b (4096 bytes).
+fn __db_encode(n DbNode, b int) {
+	__fill(b, 4096, 0)
+	__stb(b, n.kind)
+	count := len(n.keys)
+	if n.kind == 1 {
+		__db_w16(b + 2, count)
+		at := 8 + count * 2
+		for i, k in n.keys {
+			__db_w16(b + 8 + i * 2, at)
+			kl := len(k)
+			o := n.ovf[i]
+			__db_w16(b + at, kl)
+			if o != 0 {
+				__db_w32(b + at + 2, 2147483648)
+			} else {
+				__db_w32(b + at + 2, len(n.vals[i]))
+			}
+			at += 6
+			__copy(b + at, __buf(__addr(k)), kl)
+			at += kl
+			if o != 0 {
+				__db_w32(b + at, o >> 32)
+				__db_w32(b + at + 4, o & 4294967295)
+				at += 8
+			} else {
+				v := n.vals[i]
+				__copy(b + at, __buf(__addr(v)), len(v))
+				at += len(v)
+			}
+		}
+	} else if n.kind == 2 {
+		__db_w16(b + 2, count)
+		__db_w32(b + 8, n.kids[0])
+		at := 12 + count * 2
+		for i, k in n.keys {
+			__db_w16(b + 12 + i * 2, at)
+			kl := len(k)
+			__db_w16(b + at, kl)
+			__copy(b + at + 2, __buf(__addr(k)), kl)
+			at += 2 + kl
+			__db_w32(b + at, n.kids[i + 1])
+			at += 4
+		}
+	} else if n.kind == 3 {
+		d := n.data
+		__db_w16(b + 2, len(d))
+		__db_w32(b + 4, n.next)
+		__copy(b + 8, __buf(__addr(d)), len(d))
+	} else {
+		__db_w32(b + 4, n.next)
+	}
+}
+
+// Writes the meta page image at address b.
+fn __db_encode_meta(db Db, b int) {
+	__fill(b, 4096, 0)
+	magic := "LYCHDB01"
+	__copy(b, __buf(__addr(magic)), 8)
+	__st(b + 8, 4096)
+	__st(b + 16, db.root)
+	__st(b + 24, db.npages)
+	__st(b + 32, db.free)
+	__st(b + 40, __db_sum(7, b, 40))
+	// Files made before 0.14 have zeros here.
+	__st(b + 48, db.salt)
+	__st(b + 56, __db_sum(9, b + 48, 8))
+}
+
+// The decoded page if there is one: changed pages are only there.
+fn __db_cached(db Db, p int) ?DbNode {
+	if p < len(db.nodes) { return db.nodes[p] }
+	return none
+}
+
+// The page decoded, without keeping it: for reading.
+fn __db_view(db Db, p int) DbNode {
+	if c := __db_cached(db, p) { return c }
+	return __db_decode(db, p, __db_frame(db, p))
+}
+
+// The page decoded and kept: for changing.
+fn __db_node(db Db, p int) DbNode {
+	if c := __db_cached(db, p) { return c }
+	n := __db_decode(db, p, __db_frame(db, p))
+	while len(db.nodes) <= p { append(db.nodes, none) }
+	db.nodes[p] = n
+	db.loaded += 1
+	return n
+}
+
+// Marks a page as changed in this transaction.
+fn __db_touch(db Db, n DbNode) {
+	if n.dirty { return }
+	n.dirty = true
+	append(db.dirty, n.page)
+}
+
+// Drops clean decoded leaves when there are too many. Runs only between operations.
+fn __db_trim(db Db) {
+	if db.loaded <= __DB_NODES { return }
+	kept := 0
+	for i in 0..len(db.nodes) {
+		if c := db.nodes[i] {
+			if c.dirty || c.kind == 2 {
+				kept += 1
+			} else {
+				db.nodes[i] = none
+			}
+		}
+	}
+	db.loaded = kept
+}
+
+// Places a new decoded page, changed, in the cache.
+fn __db_place(db Db, n DbNode) {
+	p := n.page
+	while len(db.nodes) <= p { append(db.nodes, none) }
+	wasdirty := false
+	if o := db.nodes[p] {
+		wasdirty = o.dirty
+	} else {
+		db.loaded += 1
+	}
+	db.nodes[p] = n
+	n.dirty = true
+	if !wasdirty { append(db.dirty, p) }
+}
+
+// A new page of the given kind, taken from the free list or added at the end.
+fn __db_alloc(db Db, kind int) DbNode {
+	p := db.free
+	if p != 0 {
+		f := __db_view(db, p)
+		if f.kind != 4 { __db_die(db, "free list points to a used page ${p}") }
+		db.free = f.next
+	} else {
+		p = db.npages
+		db.npages += 1
+	}
+	n := __db_new_node(p, kind)
+	if kind == 1 { n.size = 8 }
+	if kind == 2 { n.size = 12 }
+	__db_place(db, n)
+	return n
+}
+
+// Puts page p on the free list.
+fn __db_free(db Db, p int) {
+	n := __db_new_node(p, 4)
+	n.next = db.free
+	__db_place(db, n)
+	db.free = p
+}
+
+// ---- overflow values ----
+
+// Stores a long value in a chain of overflow pages. Returns (first page << 32) | length.
+fn __db_ovf_write(db Db, v str) int {
+	n := len(v)
+	count := (n + 4087) / 4088
+	pages := make([]DbNode, 0)
+	for i in 0..count { append(pages, __db_alloc(db, 3)) }
+	for i in 0..count {
+		lo := i * 4088
+		pages[i].data = v[lo..min(n, lo + 4088)]
+		if i + 1 < count { pages[i].next = pages[i + 1].page }
+	}
+	return (pages[0].page << 32) | n
+}
+
+fn __db_ovf_read(db Db, o int) str {
+	n := o & 4294967295
+	if n > db.npages * 4088 { __db_die(db, "damaged overflow chain") }
+	out := make([]byte, n)
+	ob := __buf(__addr(out))
+	done := 0
+	p := o >> 32
+	while p != 0 && done < n {
+		if c := __db_cached(db, p) {
+			if c.kind != 3 || len(c.data) == 0 || done + len(c.data) > n { __db_die(db, "damaged overflow chain at page ${p}") }
+			__copy(ob + done, __buf(__addr(c.data)), len(c.data))
+			done += len(c.data)
+			p = c.next
+		} else {
+			a := __db_frame(db, p)
+			k := __db_r16(a + 2)
+			if __ldb(a) != 3 || k == 0 || k > 4088 || done + k > n { __db_die(db, "damaged overflow chain at page ${p}") }
+			__copy(ob + done, a + 8, k)
+			done += k
+			p = __db_r32(a + 4)
+		}
+	}
+	if done != n { __db_die(db, "damaged overflow chain") }
+	return __as_str(out)
+}
+
+fn __db_ovf_free(db Db, o int) {
+	p := o >> 32
+	while p != 0 {
+		pg := __db_view(db, p)
+		if pg.kind != 3 { __db_die(db, "damaged overflow chain at page ${p}") }
+		next := pg.next
+		__db_free(db, p)
+		p = next
+	}
+}

@@ -1,0 +1,93 @@
+// Part of std/x509: PEM files, certificates and private keys.
+
+// The DER contents of the CERTIFICATE blocks of a PEM text.
+fn pem_certificates(text str) [][]byte {
+	return __pem_blocks(text, "CERTIFICATE")
+}
+
+fn __pem_blocks(text str, label str) [][]byte {
+	out := make([][]byte, 0)
+	begin := "-----BEGIN ${label}-----"
+	end := "-----END ${label}-----"
+	at := 0
+	while true {
+		a := find_from(text, begin, at)
+		if a < 0 { break }
+		b := find_from(text, end, a + len(begin))
+		if b < 0 { break }
+		body := make([]byte, 0)
+		for ch in text[a + len(begin)..b] {
+			if ch != '\n' && ch != '\r' && ch != ' ' && ch != '\t' { append(body, ch) }
+		}
+		der := base64_decode(__as_str(body)) or []
+		if len(der) > 0 { append(out, der) }
+		at = b + len(end)
+	}
+	return out
+}
+
+// A private key for ecdsa_sign.
+struct EcKey {
+	// "P-256" or "P-384".
+	curve str
+	key []byte
+}
+
+// The first private key of a PEM text: PKCS #8 (BEGIN PRIVATE KEY) or SEC 1 (BEGIN EC PRIVATE
+// KEY), P-256 or P-384. The error says what to do about any other.
+fn pem_private_key(text str) !EcKey {
+	if contains(text, "-----BEGIN ENCRYPTED PRIVATE KEY-----") || contains(text, "Proc-Type: 4,ENCRYPTED") { fail "the private key has a password; remove it with: openssl pkey -in key.pem -out plain.pem" }
+	rsa := "RSA keys are not supported; use a P-256 key (certbot: --key-type ecdsa; openssl: -newkey ec -pkeyopt ec_paramgen_curve:P-256)"
+	if contains(text, "-----BEGIN RSA PRIVATE KEY-----") { fail rsa }
+	for der in __pem_blocks(text, "EC PRIVATE KEY") { return __ec_key(der, "") catch e { fail "the private key is damaged" } }
+	for der in __pem_blocks(text, "PRIVATE KEY") {
+		kind := __pkcs8_kind(der) catch e { fail "the private key is damaged" }
+		if kind == "2a864886f70d010101" || kind == "2a864886f70d01010a" { fail rsa }
+		if kind == "2a8648ce3d030107" || kind == "2b81040022" { return __pkcs8_key(der, kind) catch e { fail "the private key is damaged" } }
+		fail "unsupported kind of private key; use a P-256 key"
+	}
+	if contains(text, "PRIVATE KEY-----") { fail "the private key is damaged" }
+	fail "no private key found (expected -----BEGIN PRIVATE KEY----- or -----BEGIN EC PRIVATE KEY-----)"
+}
+
+// The curve of a PKCS #8 key, or its algorithm when that is not an elliptic curve, as hex.
+fn __pkcs8_kind(der []byte) !str {
+	top := __der(der, 0, len(der))?
+	version := __der(der, top.at, top.end)?
+	alg := __der(der, version.end, top.end)?
+	oid := __der(der, alg.at, alg.end)?
+	kind := __der_hex(der, oid)
+	if kind != "2a8648ce3d0201" { return kind }
+	return __der_hex(der, __der(der, oid.end, alg.end)?)
+}
+
+fn __pkcs8_key(der []byte, curve str) !EcKey {
+	top := __der(der, 0, len(der))?
+	version := __der(der, top.at, top.end)?
+	alg := __der(der, version.end, top.end)?
+	key := __der(der, alg.end, top.end)?
+	if key.tag != 4 { fail "bad key" }
+	return __ec_key(der[key.at..key.end], curve)
+}
+
+// An ECPrivateKey of SEC 1: a version, the number, and maybe the curve.
+fn __ec_key(der []byte, curve str) !EcKey {
+	top := __der(der, 0, len(der))?
+	version := __der(der, top.at, top.end)?
+	num := __der(der, version.end, top.end)?
+	if top.tag != 0x30 || num.tag != 4 { fail "bad key" }
+	if curve == "" && num.end < top.end {
+		p := __der(der, num.end, top.end)?
+		if p.tag == 0xa0 { curve = __der_hex(der, __der(der, p.at, p.end)?) }
+	}
+	n := num.end - num.at
+	name := ""
+	if curve == "2a8648ce3d030107" || (curve == "" && n == 32) { name = "P-256" }
+	if curve == "2b81040022" || (curve == "" && n == 48) { name = "P-384" }
+	size := 32
+	if name == "P-384" { size = 48 }
+	if name == "" || n == 0 || n > size { fail "bad key" }
+	key := make([]byte, size)
+	for i in 0..n { key[size - n + i] = der[num.at + i] }
+	return EcKey{curve: name, key: key}
+}

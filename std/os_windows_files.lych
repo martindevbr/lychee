@@ -1,0 +1,274 @@
+// Operating system layer for Windows: files.
+
+// ---- files, used by std/fs ----
+
+extern "kernel32.dll" "CreateFileA" fn __create_file(name ptr, access int, share int, sec int, disp int, flags int, tmpl int) int
+extern "kernel32.dll" "ReadFile" fn __read_file(h int, buf int, n int, got ptr, ov int) int
+extern "kernel32.dll" "GetFileSizeEx" fn __file_size(h int, size ptr) int
+extern "kernel32.dll" "CloseHandle" fn __close_handle(h int) int
+extern "kernel32.dll" "DeleteFileA" fn __delete_file(name ptr) int
+extern "kernel32.dll" "CreateDirectoryA" fn __create_dir(name ptr, sec int) int
+extern "kernel32.dll" "FindFirstFileA" fn __find_first(pattern ptr, data ptr) int
+extern "kernel32.dll" "FindNextFileA" fn __find_next(h int, data ptr) int
+extern "kernel32.dll" "FindClose" fn __find_close(h int) int
+extern "kernel32.dll" "SetFilePointer" fn __seek(h int, lo int, hi int, method int) int
+
+// Opens a file and returns its handle, or -1. Mode 0 reads, 1 creates or truncates
+// for writing, 2 writes at the end and creates the file when missing.
+fn __os_open(path str, mode int) int {
+	if mode == 0 { return __create_file(path, 0x80000000, 3, 0, 3, 128, 0) }
+	if mode == 1 { return __create_file(path, 0x40000000, 0, 0, 2, 128, 0) }
+	h := __create_file(path, 0x40000000, 0, 0, 4, 128, 0)
+	if h != -1 { __seek(h, 0, 0, 2) }
+	return h
+}
+
+fn __os_size(h int) int {
+	size := make([]int, 1)
+	__file_size(h, size)
+	return size[0]
+}
+
+extern "kernel32.dll" "GetFileTime" fn __file_time(h int, made int, used int, written ptr) int
+
+// Time of the last change of an open file, in seconds since 1970, or 0.
+fn __os_mtime(h int) int {
+	t := make([]int, 1)
+	if __file_time(h, 0, 0, t) == 0 { return 0 }
+	return (t[0] - 116444736000000000) / 10000000
+}
+
+// Makes a file private to its owner. On Windows a new file takes the permissions of its
+// directory, which under the user's profile are already private; nothing to do.
+fn __os_private(path str) { }
+
+// Reads up to n bytes. Returns the count, 0 at the end of the file or on failure.
+fn __os_read(h int, p int, n int) int {
+	got := __scratch()
+	if __read_file(h, p, n, got, 0) == 0 { return 0 }
+	return __ld(got)
+}
+
+// Writes n bytes. Returns the count written, or -1.
+fn __os_put(h int, p int, n int) int {
+	got := __scratch()
+	if WriteFile(h, p, n, got, 0) == 0 { return -1 }
+	return __ld(got)
+}
+
+fn __os_close(h int) {
+	__close_handle(h)
+}
+
+// True when path is a file that can be opened for reading.
+fn __os_exists(path str) bool {
+	h := __create_file(path, 0x80000000, 3, 0, 3, 128, 0)
+	if h == -1 { return false }
+	__close_handle(h)
+	return true
+}
+
+fn __os_delete(path str) bool {
+	return __delete_file(path) != 0
+}
+
+fn __os_mkdir(path str) bool {
+	return __create_dir(path, 0) != 0
+}
+
+// Names of the entries of a directory in system order, or none when it cannot be listed.
+fn __os_dir(path str) ?[]str {
+	data := make([]byte, 320)
+	h := __find_first("${path}/*", data)
+	if h == -1 { return none }
+	out := make([]str, 0)
+	while true {
+		name := make([]byte, 0)
+		i := 44
+		while data[i] != 0 {
+			append(name, data[i])
+			i += 1
+		}
+		s := str(name)
+		if s != "." && s != ".." { append(out, s) }
+		if __find_next(h, data) == 0 { break }
+	}
+	__find_close(h)
+	return out
+}
+
+extern "kernel32.dll" "GetLastError" fn __last_err() i32
+extern "kernel32.dll" "SetLastError" fn __set_last_err(code int)
+extern "kernel32.dll" "FormatMessageW" fn __format_msg(flags int, src int, id int, lang int, buf int, n int, args int) i32
+extern "kernel32.dll" "GetFileAttributesA" fn __attributes(path ptr) i32
+extern "kernel32.dll" "SetFileAttributesA" fn __set_attributes(path ptr, a int) i32
+extern "kernel32.dll" "RemoveDirectoryA" fn __remove_dir(path ptr) int
+extern "kernel32.dll" "GetFinalPathNameByHandleA" fn __final_path(h int, buf ptr, n int, flags int) i32
+
+fn __os_name() str {
+	return "windows"
+}
+
+// The system's words for the last thing that failed in this thread, with its number.
+fn __os_error() str {
+	code := __last_err()
+	wide := make([]byte, 4096)
+	text := make([]byte, 6144)
+	// FORMAT_MESSAGE_FROM_SYSTEM | FORMAT_MESSAGE_IGNORE_INSERTS
+	n := __format_msg(4608, 0, code, 0, __buf(__addr(wide)), 2048, 0)
+	k := __from_wide(65001, 0, __buf(__addr(wide)), n, __buf(__addr(text)), 6144, 0, 0)
+	return "${trim(str(text)[..max(k, 0)])} (os error ${code})"
+}
+
+// True for a directory itself; false for a link to one.
+fn __os_is_dir(path str) bool {
+	a := __attributes(path)
+	return a != -1 && a & 1040 == 16
+}
+
+fn __os_rmdir(path str) bool {
+	return __remove_dir(path) != 0
+}
+
+// Of the permission bits, Windows has whether a file may be written: the owner's bit 128.
+fn __os_chmod(path str, mode int) bool {
+	// FILE_ATTRIBUTE_NORMAL or FILE_ATTRIBUTE_READONLY
+	if mode & 128 != 0 { return __set_attributes(path, 128) != 0 }
+	return __set_attributes(path, 1) != 0
+}
+
+// The full path with links and `..` resolved, or "".
+fn __os_full(path str) str {
+	// FILE_FLAG_BACKUP_SEMANTICS opens directories too.
+	h := __create_file(path, 0, 7, 0, 3, 33554432, 0)
+	if h == -1 { return "" }
+	buf := make([]byte, 32768)
+	n := __final_path(h, buf, 32768, 0)
+	__close_handle(h)
+	if n <= 0 || n >= 32768 { return "" }
+	s := str(buf)[..n]
+	if starts_with(s, "\\\\?\\") && !starts_with(s, "\\\\?\\UNC") { return s[4..] }
+	return s
+}
+
+// ---- positional file access, used by std/db ----
+
+extern "kernel32.dll" "WriteFile" fn __write_file_at(h int, buf int, n int, got ptr, ov int) int
+extern "kernel32.dll" "FlushFileBuffers" fn __flush_file(h int) int
+extern "kernel32.dll" "SetFilePointerEx" fn __seek_ex(h int, dist int, out int, method int) int
+extern "kernel32.dll" "SetEndOfFile" fn __set_eof(h int) int
+
+global __ovl int
+
+// An OVERLAPPED block that carries the file offset of one read or write.
+fn __overlapped(off int) int {
+	if __ovl == 0 { __ovl = __chunk(32) }
+	__fill(__ovl, 32, 0)
+	__st(__ovl + 16, off)
+	return __ovl
+}
+
+extern "kernel32.dll" "LockFileEx" fn __lock_file(h int, flags int, reserved int, lo int, hi int, ov int) int
+
+// Opens a file for reading and writing, creating it when missing, and locks one byte far
+// past its end (LOCKFILE_EXCLUSIVE_LOCK | LOCKFILE_FAIL_IMMEDIATELY) so a second open of
+// this kind fails while the handle lives. Plain reads of the file still work. Returns the
+// handle, or -1.
+fn __os_open_excl(path str) int {
+	h := __create_file(path, 0xC0000000, 3, 0, 4, 128, 0)
+	if h == -1 { return -1 }
+	if __lock_file(h, 3, 0, 1, 0, __overlapped(4611686018427387904)) == 0 {
+		__close_handle(h)
+		return -1
+	}
+	return h
+}
+
+// Reads up to n bytes at offset off. Returns the count, less at the end of the file.
+fn __os_pread(h int, p int, n int, off int) int {
+	done := 0
+	got := __scratch()
+	while done < n {
+		if __read_file(h, p + done, n - done, got, __overlapped(off + done)) == 0 { return done }
+		k := __ld(got) & 4294967295
+		if k == 0 { return done }
+		done += k
+	}
+	return done
+}
+
+// Writes n bytes at offset off. Returns true when all were written.
+fn __os_pwrite(h int, p int, n int, off int) bool {
+	done := 0
+	got := __scratch()
+	while done < n {
+		if __write_file_at(h, p + done, n - done, got, __overlapped(off + done)) == 0 { return false }
+		k := __ld(got) & 4294967295
+		if k == 0 { return false }
+		done += k
+	}
+	return true
+}
+
+// Waits until the data written to the file is on the disk.
+fn __os_sync(h int) bool {
+	return __flush_file(h) != 0
+}
+
+// Sets the length of the file.
+fn __os_truncate(h int, size int) bool {
+	if __seek_ex(h, size, 0, 0) == 0 { return false }
+	return __set_eof(h) != 0
+}
+
+// ---- files of uploads, used by std/http ----
+
+extern "kernel32.dll" "MoveFileExA" fn __move_file(from ptr, to ptr, flags int) i32
+extern "kernel32.dll" "GetCurrentProcessId" fn __process_id() i32
+extern "kernel32.dll" "OpenProcess" fn __open_process(access int, inherit int, id int) int
+
+// Creates a file that does not exist yet, for writing. Returns its handle, or -1.
+fn __os_create(path str) int {
+	return __create_file(path, 0x40000000, 0, 0, 1, 128, 0)
+}
+
+// Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2
+// when the two places are on different disks (here the system copies the file itself).
+fn __os_rename(from str, to str) int {
+	// MOVEFILE_REPLACE_EXISTING | MOVEFILE_COPY_ALLOWED
+	if __move_file(from, to, 3) != 0 { return 0 }
+	return -1
+}
+
+// A directory for this program only (see __os_private).
+fn __os_mkdir_private(path str) {
+	__create_dir(path, 0)
+}
+
+fn __os_pid() int {
+	return __process_id() & 0xFFFFFFFF
+}
+
+// Whether a process with this id is running.
+fn __os_alive(pid int) bool {
+	// PROCESS_QUERY_LIMITED_INFORMATION; an ended process may still be known, with a result.
+	h := __open_process(4096, 0, pid)
+	if h == 0 { return false }
+	code := make([]int, 1)
+	__exit_code(h, code)
+	__close_handle(h)
+	return code[0] == 259
+}
+
+// Makes room for n open connections and returns how many the system allows.
+fn __os_room(n int) int {
+	return n
+}
+
+// Connections of a server unless http_max_conns says otherwise. Each one takes a thread here.
+fn __os_conns() int {
+	return 2000
+}
+
+// The names in a directory are on the disk once a file in it is flushed.
+fn __os_sync_dir(path str) { }

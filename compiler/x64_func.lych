@@ -1,0 +1,334 @@
+// A function as a whole: prologue, epilogue, early returns, the code out of line, calls.
+
+import "ir.lych"
+import "regalloc.lych"
+import "x64.lych"
+import "x64_asm.lych"
+import "x64_inst.lych"
+import "x64_operands.lych"
+
+// ---- return ahead of the prologue ----
+
+// True for a constant, and for one of the first four parameters that is never written again.
+fn xe_plain(e XmEmit, v int) bool {
+	if !ir_is_reg(v) { return true }
+	x := ir_num(v)
+	for k, p in e.f.params {
+		if k < 4 && p == x { return e.info.ndef[x] == 1 }
+	}
+	return false
+}
+
+// True for a block that only returns: plain values, or a static object.
+fn xe_leaves(e XmEmit, b int) bool {
+	insts := e.f.blocks[b].insts
+	last := insts[len(insts) - 1]
+	if last.op != IR_RET { return false }
+	if len(insts) == 1 { return xe_plain(e, last.a) && xe_plain(e, last.b) }
+	return len(insts) == 2 && insts[0].op == IR_STATIC && last.x == 1 && last.a == ir_reg(insts[0].d) && !ir_is_reg(last.b)
+}
+
+fn xe_known(e XmEmit, v int) bool {
+	return !ir_is_reg(v) || contains(e.over_v, ir_num(v))
+}
+
+// Gives the values of the entry block to registers that hold no parameter, in e.over_v and
+// e.over_l. False when that cannot be done.
+fn xe_early_homes(e XmEmit, insts []IrInst) bool {
+	regs := ra_arg_regs()
+	for k, p in e.f.params {
+		if k < 4 {
+			append(e.over_v, p)
+			append(e.over_l, regs[k])
+		}
+	}
+	spare := regs[len(e.over_v)..]
+	append(spare, RA_RAX)
+	n := len(insts)
+	last := ra_pos(n - 1)
+	for k in 0..n - 1 {
+		i := insts[k]
+		fine := false
+		if i.op == IR_LOAD {
+			fine = ir_is_reg(i.a)
+		} else if i.op == IR_BIN {
+			fine = ir_is_reg(i.a) && (i.sub == IB_ADD || i.sub == IB_SUB || i.sub == IB_AND || i.sub == IB_OR || i.sub == IB_XOR)
+		} else {
+			fine = i.op == IR_MOV
+		}
+		if !fine || !xe_known(e, i.a) || !xe_known(e, i.b) { return false }
+		d := i.d
+		// Its interval ends in this block, and it has one.
+		if e.info.ndef[d] != 1 || e.al.start[d] > last || e.al.end[d] > last || contains(e.over_v, d) || len(spare) == 0 { return false }
+		append(e.over_v, d)
+		append(e.over_l, spare[len(spare) - 1])
+		remove(spare, len(spare) - 1)
+	}
+	br := insts[n - 1]
+	return ir_is_reg(br.a) && xe_known(e, br.a) && xe_known(e, br.b)
+}
+
+// Emits a return ahead of the prologue for functions that start with a test and leave at
+// once on one side of it, like the base case of a recursion: that path then pays for no
+// saved register and no frame. The entry block may compute up to a few values without
+// effects. Sets e.exit to the block that returns and e.other to the block where the other
+// side continues; false when the function is not like that.
+fn xe_early_return(e XmEmit) bool {
+	insts := e.f.blocks[0].insts
+	n := len(insts)
+	br := insts[n - 1]
+	if n > 3 || br.op != IR_BR { return false }
+	cc := br.sub
+	if br.x != 0 && xe_leaves(e, br.x) {
+		e.exit = br.x
+		e.other = br.y
+	} else if br.y != 0 && xe_leaves(e, br.y) {
+		e.exit = br.y
+		e.other = br.x
+		cc = ir_negate(cc)
+	} else {
+		return false
+	}
+	if !xe_early_homes(e, insts) {
+		e.over_v = []
+		e.over_l = []
+		return false
+	}
+	for k in 0..n - 1 { xe_inst(e, insts[k], 0, -1) }
+	xe_cmp(e, br.a, br.b)
+	slow := xm_label(e.a)
+	xm_jcc(e.a, ir_negate(cc), slow)
+	leave := e.f.blocks[e.exit].insts
+	ret := leave[len(leave) - 1]
+	if len(leave) == 2 {
+		xe_static_addr(e, RA_RAX, leave[0].x)
+	} else if ret.x == 1 {
+		xe_move(e, RA_RAX, ret.a)
+	}
+	if ret.y == 1 { xe_move(e, RA_RDX, ret.b) }
+	xe_pmove(e)
+	xm_b(e.a, 0xC3)
+	xm_bind(e.a, slow)
+	e.over_v = []
+	e.over_l = []
+	return true
+}
+
+// ---- the function as a whole ----
+
+fn xe_bound(e XmEmit, depth int) {
+	append(e.a.bound_at, len(e.a.code))
+	append(e.a.bound_depth, depth)
+}
+
+fn xe_prologue(e XmEmit) {
+	depth := 0
+	for r in e.pushed {
+		xm_push(e.a, r)
+		depth += 8
+		xe_bound(e, depth)
+	}
+	// Windows grows the stack one page at a time: touch every page of a large frame.
+	left := e.frame
+	while left >= 4096 {
+		xm_alu_i(e.a, 5, RA_RSP, 4096)
+		depth += 4096
+		xe_bound(e, depth)
+		xm_store(e.a, RA_RSP, 0, RA_RAX)
+		left -= 4096
+	}
+	if left > 0 {
+		xm_alu_i(e.a, 5, RA_RSP, left)
+		xe_bound(e, depth + left)
+	}
+}
+
+// Moves the parameters from the argument registers and the caller's frame to their homes.
+fn xe_params(e XmEmit) {
+	regs := ra_arg_regs()
+	for k, p in e.f.params {
+		if k >= 4 { break }
+		l := xe_loc(e, p)
+		if l < 0 { continue }
+		if l < RA_XMM {
+			xe_move_from(e, l, XS_REG, regs[k])
+		} else if l < RA_STACK {
+			xm_movq_xr(e.a, l - RA_XMM, regs[k])
+		} else {
+			xm_store(e.a, RA_RSP, xe_slot(e, l), regs[k])
+		}
+	}
+	xe_pmove(e)
+	for k, p in e.f.params {
+		if k < 4 { continue }
+		from := e.frame + 8 * len(e.pushed) + 8 + 8 * k
+		l := xe_loc(e, p)
+		if l < 0 { continue }
+		if l < RA_XMM {
+			xm_load(e.a, l, RA_RSP, from)
+		} else if l < RA_STACK {
+			xm_load_x(e.a, l - RA_XMM, RA_RSP, -1, 1, from)
+		} else {
+			xm_load(e.a, XM_S0, RA_RSP, from)
+			xm_store(e.a, RA_RSP, xe_slot(e, l), XM_S0)
+		}
+	}
+}
+
+fn xm_emit(g XmGen, f IrFunc, al RaAlloc, info XmInfo, short []bool) XmEmit {
+	n := len(f.blocks)
+	a := xm_asm(short)
+	e := XmEmit{g: g, f: f, al: al, info: info, a: a, traps: make(map[int]int)}
+	// Frame: outgoing arguments at the bottom, then the stack slots of spilled values.
+	e.out_area = 8 * info.out_words
+	for r in ra_callee_order() {
+		if (al.used >> r) & 1 != 0 { append(e.pushed, r) }
+	}
+	e.frame = e.out_area + 8 * al.nslots
+	if info.calls && (8 + 8 * len(e.pushed) + e.frame) % 16 != 0 { e.frame += 8 }
+	for _ in 0..n { append(e.blocks, xm_label(a)) }
+	resumes := (len(e.pushed) > 0 || e.frame != 0) && g.early && xe_early_return(e)
+	xe_prologue(e)
+	xe_params(e)
+	// When nothing jumps back to the entry block, the early return has replaced it, and the
+	// returning block with it unless some other block reaches that one too.
+	skip := make([]bool, n)
+	if resumes && info.preds[0] == 0 {
+		skip[0] = true
+		skip[e.exit] = info.preds[e.exit] == 1
+	}
+	index := 0
+	for bi, b in f.blocks {
+		if info.loop_head[bi] && !skip[bi] { xm_align_loop(a) }
+		xm_bind(a, e.blocks[bi])
+		next := bi + 1
+		while next < n && skip[next] { next += 1 }
+		if next == n { next = -1 }
+		if skip[bi] {
+			index += len(b.insts)
+			if bi == 0 && e.other != next { xm_jmp(a, e.blocks[e.other]) }
+			continue
+		}
+		insts := b.insts
+		k := 0
+		while k < len(insts) {
+			i := insts[k]
+			if k + 1 < len(insts) {
+				j := insts[k + 1]
+				if i.op == IR_BIN && i.sub == IB_FSET && i.x > CC_NE && j.op == IR_BR && j.sub <= CC_NE && j.b == 0 && j.a == ir_reg(i.d) && info.nuse[i.d] == 1 {
+					if j.sub == CC_NE { xe_float_branch(e, i, j.x, j.y, next) } else { xe_float_branch(e, i, j.y, j.x, next) }
+					k += 2
+					index += 2
+					continue
+				}
+				if i.op == IR_LOAD && i.sub >= IS_Q8 && xe_fusable(e, i, j) {
+					e.pending = i
+					k += 1
+					index += 1
+					continue
+				}
+			}
+			xe_inst(e, i, ra_pos(index), next)
+			k += 1
+			index += 1
+		}
+	}
+	for s in e.stubs { xe_stub(e, s) }
+	return e
+}
+
+fn xe_stub(e XmEmit, s XmStub) {
+	a := e.a
+	xm_bind(a, s.entry)
+	if s.kind == XT_RELEASE {
+		regs := make([]int, 0)
+		for r in ra_caller_order() {
+			if (s.saved >> r) & 1 != 0 { append(regs, r) }
+		}
+		for r in regs { xm_push(a, r) }
+		xm_mov(a, RA_RCX, s.reg)
+		odd := len(regs) % 2
+		if odd == 1 { xm_alu_i(a, 5, RA_RSP, 8) }
+		xe_call(e, e.g.free)
+		xe_site(e, 0, len(regs) + odd)
+		if odd == 1 { xm_alu_i(a, 0, RA_RSP, 8) }
+		reverse(regs)
+		for r in regs { xm_pop(a, r) }
+		xm_jmp(a, s.back)
+	} else if s.kind == XT_NOTE {
+		regs := [RA_RAX, RA_RCX, RA_RDX, RA_R8, RA_R9, RA_R10, RA_R11]
+		for r in regs { xm_push(a, r) }
+		xm_alu_i(a, 5, RA_RSP, 8)
+		xe_static_addr(e, RA_RCX, s.place)
+		xe_call(e, e.g.ovf_log)
+		xe_site(e, e.g.p.cx.statics.place_pos[s.place] or 0, 8)
+		xm_alu_i(a, 0, RA_RSP, 8)
+		reverse(regs)
+		for r in regs { xm_pop(a, r) }
+		xm_jmp(a, s.back)
+	} else if s.kind == XT_DIVIDE {
+		xm_b(a, 0x48)
+		xm_b(a, 0x99)
+		xm_rr(a, 1, 0xF7, 7, s.reg)
+		xm_jmp(a, s.back)
+	} else {
+		xe_static_addr(e, RA_RCX, s.msg)
+		xe_static_addr(e, RA_RDX, s.place)
+		xe_call(e, e.g.trap)
+		xe_site(e, e.g.p.cx.statics.place_pos[s.place] or 0, 0)
+	}
+}
+
+// Records the call just emitted for the stack trace table.
+fn xe_site(e XmEmit, place int, extra int) {
+	append(e.a.site_ret, len(e.a.code))
+	append(e.a.site_place, place)
+	append(e.a.site_extra, extra)
+}
+
+fn xe_static_addr(e XmEmit, r int, id int) {
+	off := xm_static_at(e.g, id)
+	xm_data_ref(e.a, xm_rip(e.a, 0x8D, r), off)
+}
+
+// `op reg, [global g of the running thread]`. Linux: the FS base of each thread is its
+// globals block, so the global is fs:[8 * g]. Windows: the ArbitraryUserPointer word of the
+// thread environment block (gs:[0x28]) holds the address of the block, so the access is
+// `mov r11, gs:[0x28]` then `op reg, [r11 + 8 * g]`.
+fn xe_tls(e XmEmit, op int, reg int, g int) {
+	a := e.a
+	if e.g.p.linux {
+		xm_b(a, 0x64)
+		xm_rex(a, 1, reg, 0, 0, false)
+		xm_b(a, op)
+		xm_b(a, ((reg & 7) << 3) | 4)
+		xm_b(a, 0x25)
+		xm_d32(a, 8 * g)
+	} else {
+		xm_hex(a.code, "65 4C8B1C25 28000000")
+		xm_rm(a, 1, op, reg, RA_R11, -1, 1, 8 * g)
+	}
+}
+
+fn xe_call(e XmEmit, f int) {
+	slot := e.g.import_of[f]
+	if slot < 0 {
+		xm_call_ref(e.a, f)
+		return
+	}
+	xm_b(e.a, 0xFF)
+	xm_b(e.a, 0x15)
+	xm_d32(e.a, 0)
+	append(e.a.iat_at, len(e.a.code) - 4)
+	append(e.a.iat_to, slot)
+}
+
+fn xe_epilogue(e XmEmit) {
+	if e.frame != 0 { xm_alu_i(e.a, 0, RA_RSP, e.frame) }
+	k := len(e.pushed) - 1
+	while k >= 0 {
+		xm_pop(e.a, e.pushed[k])
+		k -= 1
+	}
+	xm_b(e.a, 0xC3)
+}

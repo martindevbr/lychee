@@ -1,0 +1,87 @@
+// Pass: reference counts that cancel out.
+
+import "ir.lych"
+import "opt_flow.lych"
+import "opt_fold.lych"
+
+// Removes count operations that cannot matter:
+// - on a static object, which is never freed;
+// - a retain followed in the same block by a release of the same register, when no
+//   instruction in between can run other code, write memory or release anything.
+fn op_rc(f IrFunc) bool {
+	ndef := op_def_counts(f)
+	fixed := make([]bool, f.nv)
+	for b in f.blocks {
+		for i in b.insts {
+			if i.op == IR_STATIC { fixed[i.d] = ndef[i.d] == 1 }
+		}
+	}
+	changed := false
+	// open retains: their place and their register
+	at := make([]int, 0)
+	regs := make([]int, 0)
+	for b in f.blocks {
+		insts := b.insts
+		has_counts := false
+		for i in insts {
+			if i.op == IR_RETAIN || i.op == IR_RELEASE { has_counts = true }
+		}
+		if !has_counts { continue }
+		dead := make([]bool, len(insts))
+		op_empty(at, regs)
+		for k, i in insts {
+			op := i.op
+			if op == IR_RETAIN {
+				if ir_is_reg(i.a) {
+					v := ir_num(i.a)
+					if fixed[v] {
+						dead[k] = true
+					} else {
+						append(at, k)
+						append(regs, v)
+					}
+				}
+			} else if op == IR_RELEASE && ir_is_reg(i.a) {
+				v := ir_num(i.a)
+				if fixed[v] {
+					dead[k] = true
+				} else {
+					p := len(regs) - 1
+					while p >= 0 && regs[p] != v { p -= 1 }
+					if p >= 0 {
+						dead[at[p]] = true
+						dead[k] = true
+						remove(at, p)
+						remove(regs, p)
+					} else {
+						op_empty(at, regs)
+					}
+				}
+			} else if op == IR_RELEASE || op == IR_CALL || op == IR_STORE || op == IR_STOREG || op == IR_COPY || op == IR_FILL || op == IR_SYSCALL {
+				op_empty(at, regs)
+			}
+			if i.d >= 0 && len(regs) > 0 {
+				p := len(regs) - 1
+				while p >= 0 {
+					if regs[p] == i.d {
+						remove(at, p)
+						remove(regs, p)
+					}
+					p -= 1
+				}
+			}
+		}
+		if op_any(dead) {
+			op_sweep(insts, dead)
+			changed = true
+		}
+	}
+	return changed
+}
+
+fn op_empty(xs []int, ys []int) {
+	while len(xs) > 0 {
+		remove(xs, len(xs) - 1)
+		remove(ys, len(ys) - 1)
+	}
+}

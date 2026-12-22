@@ -1,0 +1,197 @@
+// Core library: rounding, fmt, repeat and padding.
+
+fn floor(x float) int {
+	i := int(x)
+	if float(i) > x { return i - 1 }
+	return i
+}
+
+fn ceil(x float) int {
+	i := int(x)
+	if float(i) < x { return i + 1 }
+	return i
+}
+
+// The nearest int; a half goes away from zero: round(2.5) is 3 and round(-2.5) is -3.
+fn round(x float) int {
+	i := int(x)
+	d := x - float(i)
+	if d >= 0.5 { return i + 1 }
+	if d <= -0.5 { return i - 1 }
+	return i
+}
+
+// A float with a fixed number of decimals: fmt(3.14159, 2) is "3.14". The exact value of x
+// is rounded to the nearest; a tie goes away from zero, so fmt(0.125, 2) is "0.13".
+fn fmt(x float, decimals int) str {
+	if x != x || x - x != 0.0 { return str(x) }
+	d := max(decimals, 0)
+	neg := x < 0.0
+	if neg { x = -x }
+	// t: the digits of x * 10^d rounded to a whole number.
+	t := make([]byte, 0)
+	done := false
+	if d <= 15 {
+		// Float arithmetic decides when x * 10^d is not close to a tie.
+		y := x * __pow10(d)
+		if y < 4503599627370496.0 {
+			w := int(y)
+			fr := y - float(w)
+			gap := fr - 0.5
+			if gap < 0.0 { gap = -gap }
+			if gap > y * 0.000000000000001 {
+				if fr > 0.5 { w += 1 }
+				__pushs(t, __itoa(w))
+				done = true
+			}
+		}
+	}
+	if !done { t = __fmt_exact(x, d) }
+	nonzero := false
+	for c in t {
+		if c != '0' { nonzero = true }
+	}
+	out := make([]byte, 0)
+	if neg && nonzero { append(out, '-') }
+	n := len(t)
+	// The digits before the point: all but the last d, or a zero.
+	if n <= d { append(out, '0') }
+	for i in 0..n - d { append(out, t[i]) }
+	if d > 0 {
+		append(out, '.')
+		for i in n..d { append(out, '0') }
+		for i in max(n - d, 0)..n { append(out, t[i]) }
+	}
+	return __as_str(out)
+}
+
+// The digits of x * 10^d rounded to a whole number, a tie going up, for a finite x >= 0.
+fn __fmt_exact(x float, d int) []byte {
+	bits := __float_bits(x)
+	be := (bits >> 52) & 2047
+	f := bits & 4503599627370495
+	e := -1074
+	if be > 0 {
+		f = f | 4503599627370496
+		e = be - 1075
+	}
+	t := make([]byte, 0)
+	if f == 0 { return t }
+	while e < 0 && f % 2 == 0 {
+		f = f / 2
+		e += 1
+	}
+	// x is f * 2^e. With e < 0 that is f * 5^-e / 10^-e: a whole number with s = -e decimals.
+	big := __dec_of(f)
+	s := 0
+	if e >= 0 {
+		__dec_mul_pow2(big, e)
+	} else {
+		s = 0 - e
+		__dec_mul_pow5(big, s)
+	}
+	__dec_text(big, t)
+	if s <= d {
+		for i in s..d { append(t, '0') }
+		return t
+	}
+	keep := len(t) - (s - d)
+	if keep < 0 { return make([]byte, 0) }
+	up := t[keep] >= '5'
+	u := t[..keep]
+	if !up { return u }
+	j := keep - 1
+	while j >= 0 && u[j] == '9' {
+		u[j] = '0'
+		j -= 1
+	}
+	if j >= 0 {
+		u[j] = byte(u[j] + 1)
+		return u
+	}
+	v := make([]byte, 0)
+	append(v, '1')
+	__pushs(v, __as_str(u))
+	return v
+}
+
+fn repeat(s str, n int) str {
+	buf := make([]byte, 0)
+	for i in 0..n { push(buf, s) }
+	return str(buf)
+}
+
+// Pads with spaces on the left up to width.
+fn pad_left(s str, width int) str {
+	return repeat(" ", width - len(s)) + s
+}
+
+// Pads with spaces on the right up to width.
+fn pad_right(s str, width int) str {
+	return s + repeat(" ", width - len(s))
+}
+
+// A text for a failed assertion that compares texts. With esc, its invisible parts are written
+// out: \r \n \t, \xNN for other control characters and for bytes that are not UTF-8. Without,
+// it is what shows on a screen: no carriage returns, tabs as spaces, no spaces at the end of a
+// line, no control characters and no bytes that are not UTF-8.
+fn __seen(s str, esc bool) str {
+	out := ""
+	sp := ""
+	at := 0
+	while at < len(s) {
+		b := int(s[at])
+		n := 1
+		if b >= 0xC2 && b < 0xF5 {
+			n = 2
+			if b >= 0xE0 { n = 3 }
+			if b >= 0xF0 { n = 4 }
+			if at + n > len(s) { n = 1 }
+			for k in 1..n {
+				if s[at + k] & 192 != 128 { n = 1 }
+			}
+		}
+		one := s[at..at + 1]
+		piece := ""
+		if n > 1 {
+			piece = s[at..at + n]
+		} else if esc {
+			piece = one
+			if b == 10 {
+				piece = "\\n"
+			} else if b == 13 {
+				piece = "\\r"
+			} else if b == 9 {
+				piece = "\\t"
+			} else if b == 34 || b == 92 {
+				piece = "\\" + one
+			} else if b < 32 || b >= 127 {
+				piece = "\\x" + "0123456789abcdef"[b >> 4..(b >> 4) + 1] + "0123456789abcdef"[b & 15..(b & 15) + 1]
+			}
+		} else if b == 32 || b == 9 {
+			sp += " "
+		} else if b == 10 || (b > 32 && b < 127) {
+			piece = one
+		}
+		if b == 10 { sp = "" }
+		if piece != "" && b != 10 {
+			out += sp
+			sp = ""
+		}
+		out += piece
+		at += n
+	}
+	return out
+}
+
+// The message of a failed assertion that compares two texts: ": "a" == "b"". Texts that look
+// the same on a screen but are not are shown with escapes, so that the difference can be seen.
+fn __astr(a str, b str, op str) str {
+	x := a
+	y := b
+	if a != b && __seen(a, false) == __seen(b, false) {
+		x = __seen(a, true)
+		y = __seen(b, true)
+	}
+	return ": \"" + __clip(x) + "\" " + op + " \"" + __clip(y) + "\""
+}

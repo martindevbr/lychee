@@ -1,0 +1,114 @@
+// Part of std/crypto: RSA signature checks.
+
+fn __hash_by(name str, data []byte) []byte {
+	if name == "sha384" { return sha384(data) }
+	if name == "sha512" { return sha512(data) }
+	return sha256(data)
+}
+
+// sig^e mod n as bytes of the length of n, or none when sig is out of range.
+fn __rsa_open(n []byte, e []byte, sig []byte) ?[]byte {
+	at := 0
+	while at < len(n) && n[at] == 0 { at += 1 }
+	nb := n[at..]
+	size := len(nb)
+	if size < 64 || size > 1024 || len(sig) != size || len(e) > 8 { return none }
+	k := (size + 7) / 8
+	nn := __bn(nb, k)
+	if nn[0] & 1 == 0 { return none }
+	s := __bn(sig, k)
+	if !__bn_less(s, nn) { return none }
+	room := make([]int, __m_words(k))
+	m := __wp(room)
+	__mont(m, nn)
+	x := make([]int, k)
+	__mont_mul(__wp(x), __wp(s), __m_rr(m), m)
+	// The exponent is short: one bit at a time.
+	ee := __bn(e, 1)
+	r := make([]int, k)
+	__copy(__wp(r), __m_one(m), k * 8)
+	i := __bn_bits(ee) - 1
+	while i >= 0 {
+		__mont_mul(__wp(r), __wp(r), __wp(r), m)
+		if (ee[0] >> i) & 1 == 1 { __mont_mul(__wp(r), __wp(r), __wp(x), m) }
+		i -= 1
+	}
+	// Out of the form: times 1.
+	__fill(__wp(x), k * 8, 0)
+	x[0] = 1
+	__mont_mul(__wp(r), __wp(r), __wp(x), m)
+	return __bn_bytes(r, size)
+}
+
+// Checks an RSA PKCS #1 v1.5 signature over a digest made with hash ("sha256", "sha384"
+// or "sha512"). n and e are the big-endian modulus and exponent.
+fn rsa_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool {
+	em := __rsa_open(n, e, sig) or []
+	if len(em) == 0 { return false }
+	prefix := "3031300d060960864801650304020105000420"
+	if hash == "sha384" { prefix = "3041300d060960864801650304020205000430" }
+	if hash == "sha512" { prefix = "3051300d060960864801650304020305000440" }
+	info := make([]byte, 0)
+	for i in 0..len(prefix) / 2 { append(info, byte(__cr_hexv(prefix[2 * i]) * 16 + __cr_hexv(prefix[2 * i + 1]))) }
+	for b in digest { append(info, b) }
+	if len(em) < len(info) + 11 { return false }
+	want := make([]byte, len(em))
+	want[1] = 1
+	for i in 2..len(em) - len(info) - 1 { want[i] = 255 }
+	__copy(__cr_p(want) + len(em) - len(info), __cr_p(info), len(info))
+	return __cr_same(em, want)
+}
+
+fn __cr_hexv(c int) int {
+	if c >= 97 { return c - 87 }
+	return c - 48
+}
+
+// MGF1 mask of n bytes.
+fn __mgf1(hash str, seed []byte, n int) []byte {
+	out := make([]byte, 0)
+	c := 0
+	while len(out) < n {
+		b := seed[..]
+		append(b, byte(c >> 24))
+		append(b, byte((c >> 16) & 255))
+		append(b, byte((c >> 8) & 255))
+		append(b, byte(c & 255))
+		for x in __hash_by(hash, b) {
+			if len(out) < n { append(out, x) }
+		}
+		c += 1
+	}
+	return out
+}
+
+// Checks an RSA-PSS signature (MGF1 with the same hash, salt as long as the digest).
+fn rsa_pss_verify(n []byte, e []byte, hash str, digest []byte, sig []byte) bool {
+	full := __rsa_open(n, e, sig) or []
+	if len(full) == 0 { return false }
+	at := 0
+	while at < len(n) && n[at] == 0 { at += 1 }
+	bits := __bn_bits(__bn(n[at..], (len(n) - at + 7) / 8))
+	embits := bits - 1
+	emlen := (embits + 7) / 8
+	em := full[len(full) - emlen..]
+	if len(full) > emlen && full[0] != 0 { return false }
+	hl := len(digest)
+	if emlen < 2 * hl + 2 || em[emlen - 1] != 0xbc { return false }
+	db := em[..emlen - hl - 1]
+	h := em[emlen - hl - 1..emlen - 1]
+	top := 8 * emlen - embits
+	if top > 0 && (db[0] >> (8 - top)) != 0 { return false }
+	mask := __mgf1(hash, h, len(db))
+	for i in 0..len(db) { db[i] = byte(db[i] ^ mask[i]) }
+	if top > 0 { db[0] = byte(db[0] & (255 >> top)) }
+	ps := len(db) - hl - 1
+	for i in 0..ps {
+		if db[i] != 0 { return false }
+	}
+	if db[ps] != 1 { return false }
+	m := make([]byte, 8)
+	for b in digest { append(m, b) }
+	for b in db[ps + 1..] { append(m, b) }
+	return __cr_same(__hash_by(hash, m), h)
+}

@@ -1,0 +1,183 @@
+// Part of std/solve: minima of functions.
+
+// The x between a and b where f is lowest: exact when f only goes down and then up in
+// between, otherwise some low point. x has about 8 good digits, as many as the values of f
+// can tell. Brent's method.
+fn minimize_scalar(f fn(float) float, a float, b float) !float {
+	if __sv_bad(a) || __sv_bad(b) || a > b { fail "minimize_scalar: the range is ${a} to ${b}; it must be finite and go up" }
+	golden := 0.3819660112501051
+	x := a + golden * (b - a)
+	w := x
+	v := x
+	fx := f(x)
+	if fx != fx { fail "minimize_scalar: f(${x}) is nan" }
+	fw := fx
+	fv := fx
+	d := 0.0
+	e := 0.0
+	for step in 0..1000 {
+		mid := a + (b - a) / 2.0
+		tol := 1.5e-8 * abs(x) + 1e-10 * (b - a) + 1e-300
+		if abs(x - mid) <= 2.0 * tol - (b - a) / 2.0 { return x }
+		turn := true
+		if abs(e) > tol {
+			// The lowest point of the parabola through x, w and v.
+			r := (x - w) * (fx - fv)
+			q := (x - v) * (fx - fw)
+			p := (x - v) * q - (x - w) * r
+			q = 2.0 * (q - r)
+			if q > 0.0 { p = -p }
+			q = abs(q)
+			before := e
+			e = d
+			if abs(p) < abs(q * before / 2.0) && p > q * (a - x) && p < q * (b - x) {
+				turn = false
+				d = p / q
+				u := x + d
+				if u - a < 2.0 * tol || b - u < 2.0 * tol {
+					d = tol
+					if x > mid { d = -tol }
+				}
+			}
+		}
+		if turn {
+			e = b - x
+			if x >= mid { e = a - x }
+			d = golden * e
+		}
+		u := x + d
+		if abs(d) < tol {
+			u = x + tol
+			if d < 0.0 { u = x - tol }
+		}
+		fu := f(u)
+		if fu != fu { fail "minimize_scalar: f(${u}) is nan" }
+		if fu <= fx {
+			if u >= x { a = x } else { b = x }
+			v = w
+			fv = fw
+			w = x
+			fw = fx
+			x = u
+			fx = fu
+		} else {
+			if u < x { a = u } else { b = u }
+			if fu <= fw || w == x {
+				v = w
+				fv = fw
+				w = u
+				fw = fu
+			} else if fu <= fv || v == x || v == w {
+				v = u
+				fv = fu
+			}
+		}
+	}
+	return x
+}
+
+// The variables of minimize are the ones of f divided by their sizes at the start, so that
+// one of a million and one of a millionth count the same.
+fn __sv_times(u []float, s []float) []float {
+	out := make([]float, len(u))
+	for i, v in u { out[i] = v * s[i] }
+	return out
+}
+
+// The derivatives of f, from its values on both sides of u.
+fn __sv_grad(f fn([]float) float, u []float, s []float) []float {
+	g := make([]float, len(u))
+	for i in 0..len(u) {
+		p := u[..]
+		h := 6e-6 * max(abs(u[i]), 1.0)
+		p[i] = u[i] + h
+		up := f(__sv_times(p, s))
+		hi := p[i]
+		p[i] = u[i] - h
+		g[i] = (up - f(__sv_times(p, s))) / (hi - p[i])
+	}
+	return g
+}
+
+// The x, starting from x0, where f is lowest: a low point near x0, not always the lowest of
+// all. f should change smoothly; x has about 8 good digits. Quasi-Newton (BFGS), with
+// derivatives taken from f itself.
+fn minimize(f fn([]float) float, x0 []float) ![]float {
+	n := len(x0)
+	s := make([]float, n, 1.0)
+	x := make([]float, n)
+	for i, v in x0 {
+		if v != 0.0 {
+			s[i] = abs(v)
+			x[i] = v / s[i]
+		}
+	}
+	y := f(x0[..])
+	if __sv_bad(y) { fail "minimize: f(x0) is ${y}; start where f is finite" }
+	first := y
+	g := __sv_grad(f, x, s)
+	h := eye(n)
+	// Before the first step nothing is known about how the slope changes.
+	fresh := true
+	still := 0
+	for step in 0..1000 + 200 * n {
+		size := norm(g)
+		if size == 0.0 { return __sv_times(x, s) }
+		if __sv_bad(size) { fail "minimize: f is not finite near ${__sv_times(x, s)}" }
+		p := vec_scale(matvec(h, g), -1.0)
+		if fresh { p = vec_scale(g, -0.1 / size) }
+		down := dot(g, p)
+		// A step that goes down enough, and far enough for the slope to flatten.
+		low := 0.0
+		high := 1.0 / 0.0
+		t := 1.0
+		best := x
+		by := y
+		bg := g
+		for turn in 0..80 {
+			z := vec_add(x, vec_scale(p, t))
+			w := f(__sv_times(z, s))
+			if !(w <= y + 1e-4 * t * down) {
+				high = t
+			} else {
+				zg := __sv_grad(f, z, s)
+				if w < by {
+					best = z
+					by = w
+					bg = zg
+				}
+				if !(dot(zg, p) < 0.9 * down) { break }
+				low = t
+			}
+			if high < 1.0 / 0.0 { t = (low + high) / 2.0 } else { t = 2.0 * low }
+		}
+		if by < -1e300 || low > 1e20 { fail "minimize: f goes down without end, to ${by} at ${__sv_times(best, s)}; it has no minimum in this direction" }
+		gone := y - by
+		if !(gone > 0.0) {
+			// Nothing lower: as low as the digits of f allow, or a bad direction.
+			if abs(down) <= 1e-7 * (abs(y) + abs(first - y)) { return __sv_times(x, s) }
+			if fresh { fail "minimize: no lower point near ${__sv_times(x, s)}, where f is ${y} but not flat; f may jump there" }
+			h = eye(n)
+			fresh = true
+			continue
+		}
+		dx := vec_sub(best, x)
+		dg := vec_sub(bg, g)
+		x = best
+		y = by
+		g = bg
+		if gone <= 1e-15 * abs(y) + 1e-20 * abs(first - y) { still += 1 } else { still = 0 }
+		if still == 3 { return __sv_times(x, s) }
+		c := dot(dx, dg)
+		if c > 1e-14 * norm(dx) * norm(dg) {
+			if fresh { h = mat_scale(eye(n), c / dot(dg, dg)) }
+			fresh = false
+			hd := matvec(h, dg)
+			k := (1.0 + dot(dg, hd) / c) / c
+			for i in 0..n {
+				for j in 0..n { h.data[i * n + j] += k * dx[i] * dx[j] - (dx[i] * hd[j] + hd[i] * dx[j]) / c }
+			}
+		}
+	}
+	fail "minimize: no convergence; f is still going down at ${__sv_times(x, s)}, where it is ${y}"
+}

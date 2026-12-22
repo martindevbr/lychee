@@ -1,0 +1,204 @@
+// Part of std/linalg: eigenvalues and singular values.
+
+// The eigenvalues, smallest first, and eigenvectors of a symmetric matrix:
+// a = vectors diag(values) transpose(vectors).
+fn eigh(a Mat) !Eigh {
+	__la_symmetric(a, "eigh")?
+	n := a.rows
+	scale := __la_max(a.data)
+	if scale == 0.0 { return Eigh{values: make([]float, n), vectors: eye(n)} }
+	// Reflections turn a into a matrix with a diagonal d and a second one e beside it.
+	w := a.data[..]
+	for i, v in w { w[i] = v / scale }
+	wp := __la_p(w)
+	d := make([]float, n)
+	e := make([]float, n)
+	tau := make([]float, n)
+	p := make([]float, n)
+	pp := __la_p(p)
+	for k in 0..n - 2 {
+		at := k * n + k + 1
+		m := n - k - 1
+		vp := wp + at * 8
+		alpha := w[at]
+		tail := norm(w[at + 1..(k + 1) * n])
+		if tail == 0.0 {
+			e[k] = alpha
+			continue
+		}
+		beta := norm([alpha, tail])
+		if alpha > 0.0 { beta = -beta }
+		e[k] = beta
+		t := (beta - alpha) / beta
+		tau[k] = t
+		for i in at + 1..(k + 1) * n { w[i] = w[i] / (alpha - beta) }
+		w[at] = 1.0
+		for i in 0..m { p[i] = t * __la_dot(wp + ((k + 1 + i) * n + k + 1) * 8, vp, m) }
+		__la_axpy(pp, vp, m, -0.5 * t * __la_dot(pp, vp, m))
+		for i in 0..m {
+			r := wp + ((k + 1 + i) * n + k + 1) * 8
+			__la_axpy(r, pp, m, -w[at + i])
+			__la_axpy(r, vp, m, -p[i])
+		}
+	}
+	if n > 1 { e[n - 2] = w[(n - 2) * n + n - 1] }
+	for i in 0..n { d[i] = w[i * n + i] }
+	// The rows of z are the eigenvectors while the rotations are applied.
+	z := eye(n)
+	zp := __la_p(z.data)
+	for s in 2..n {
+		k := n - 1 - s
+		if tau[k] == 0.0 { continue }
+		for i in k + 1..n { __la_mirror(wp + (k * n + k + 1) * 8, zp + (i * n + k + 1) * 8, n - k - 1, tau[k]) }
+	}
+	__la_ql(d, e, zp)?
+	order := make([]int, n)
+	for i in 0..n { order[i] = i }
+	sort_by(order, i => d[i])
+	out := zeros(n, n)
+	values := make([]float, n)
+	for i, o in order {
+		values[i] = d[o] * scale
+		for j in 0..n { out.data[j * n + i] = z.data[o * n + j] }
+	}
+	return Eigh{values: values, vectors: out}
+}
+
+// The implicit QL method for a tridiagonal matrix; the rows at zp follow the rotations.
+fn __la_ql(d []float, e []float, zp int) ! {
+	n := len(d)
+	for l in 0..n {
+		turns := 0
+		while true {
+			m := l
+			while m < n - 1 && abs(e[m]) > __LA_EPS * (abs(d[m]) + abs(d[m + 1])) { m += 1 }
+			if m == l { break }
+			turns += 1
+			if turns > 80 { fail "eigh: no convergence" }
+			g := (d[l + 1] - d[l]) / (2.0 * e[l])
+			r := sqrt(g * g + 1.0)
+			if g < 0.0 { r = -r }
+			g = d[m] - d[l] + e[l] / (g + r)
+			s := 1.0
+			c := 1.0
+			q := 0.0
+			i := m - 1
+			while i >= l {
+				f := s * e[i]
+				b := c * e[i]
+				r = sqrt(f * f + g * g)
+				e[i + 1] = r
+				if r == 0.0 {
+					d[i + 1] -= q
+					e[m] = 0.0
+					break
+				}
+				s = f / r
+				c = g / r
+				g = d[i + 1] - q
+				r = (d[i] - g) * s + 2.0 * c * b
+				q = s * r
+				d[i + 1] = g + q
+				g = c * r - b
+				__la_rot(zp + i * n * 8, zp + (i + 1) * n * 8, n, c, s)
+				i -= 1
+			}
+			if i >= l { continue }
+			d[l] -= q
+			e[l] = g
+			e[m] = 0.0
+		}
+	}
+}
+
+// The singular values, largest first, and their vectors, for any size: u is rows x k, vt is
+// k x cols, with k the smaller of rows and cols. The rank is the number of values above
+// 1e-14 * s[0].
+fn svd(a Mat) !Svd {
+	__la_ok(a, "svd")
+	__la_finite(a.data, "svd")?
+	if a.rows < a.cols {
+		t := svd(transpose(a))?
+		return Svd{u: transpose(t.vt), s: t.s, vt: transpose(t.u)}
+	}
+	n := a.cols
+	scale := __la_max(a.data)
+	if scale == 0.0 { scale = 1.0 }
+	scaled := a.data[..]
+	for i, v in scaled { scaled[i] = v / scale }
+	f := qr(Mat{rows: a.rows, cols: n, data: scaled})
+	// Jacobi's method: rotations make the rows of r orthogonal, two at a time.
+	w := f.r.data
+	wp := __la_p(w)
+	turned := eye(n)
+	tp := __la_p(turned.data)
+	tol := __LA_EPS * sqrt(float(max(n, 4)))
+	turns := 0
+	moved := true
+	while moved {
+		moved = false
+		turns += 1
+		if turns > 60 { fail "svd: no convergence" }
+		for p in 0..n {
+			x := wp + p * n * 8
+			for q in p + 1..n {
+				y := wp + q * n * 8
+				g := __la_dot(x, y, n)
+				if g == 0.0 { continue }
+				aa := __la_dot(x, x, n)
+				bb := __la_dot(y, y, n)
+				// A row that shrinks to nothing (a is singular) never gets orthogonal.
+				if aa < 1e-290 { __fill(x, n * 8, 0) }
+				if bb < 1e-290 { __fill(y, n * 8, 0) }
+				if min(aa, bb) < 1e-290 { continue }
+				if abs(g) <= tol * sqrt(aa) * sqrt(bb) { continue }
+				moved = true
+				z := (bb - aa) / (2.0 * g)
+				t := 1.0 / (abs(z) + sqrt(1.0 + z * z))
+				if z < 0.0 { t = -t }
+				c := 1.0 / sqrt(1.0 + t * t)
+				__la_rot(x, y, n, c, c * t)
+				__la_rot(tp + p * n * 8, tp + q * n * 8, n, c, c * t)
+			}
+		}
+	}
+	size := make([]float, n)
+	order := make([]int, n)
+	for i in 0..n {
+		size[i] = norm(w[i * n..(i + 1) * n])
+		order[i] = i
+	}
+	sort_by(order, i => -size[i])
+	s := make([]float, n)
+	vt := zeros(n, n)
+	ut := zeros(n, n)
+	for i, o in order {
+		s[i] = size[o] * scale
+		for c in 0..n { ut.data[i * n + c] = turned.data[o * n + c] }
+		if size[o] > 0.0 {
+			for c in 0..n { vt.data[i * n + c] = w[o * n + c] / size[o] }
+		} else {
+			__la_complete(vt, i)
+		}
+	}
+	return Svd{u: matmul(f.q, transpose(ut)), s: s, vt: vt}
+}
+
+// Fills row i with a unit vector orthogonal to the rows before it.
+fn __la_complete(m Mat, i int) {
+	n := m.cols
+	p := __la_p(m.data)
+	for c in 0..n {
+		for k in 0..n { m.data[i * n + k] = 0.0 }
+		m.data[i * n + c] = 1.0
+		for pass in 0..2 {
+			for r in 0..i { __la_mirror(p + r * n * 8, p + i * n * 8, n, 1.0) }
+		}
+		size := norm(row(m, i))
+		// Some axis is at least this far from the space of the rows before.
+		if size * size * float(n) >= 0.5 {
+			for k in 0..n { m.data[i * n + k] /= size }
+			return
+		}
+	}
+}

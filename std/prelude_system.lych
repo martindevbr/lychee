@@ -1,0 +1,315 @@
+// Core library: arguments, input, time, random numbers, environment and other programs.
+
+// ---- program environment ----
+
+global __seed int
+
+// Command line arguments, without the program name.
+fn args() []str {
+	return __os_args()
+}
+
+// One line from standard input without the line ending, or none at the end of input.
+fn read_line() ?str {
+	flush()
+	line := make([]byte, 0)
+	any := false
+	while true {
+		if __ip == __ie {
+			if __ib == 0 { __ib = __chunk(65536) }
+			__ip = 0
+			__ie = max(__os_stdin(__ib, 65536), 0)
+			if __ie == 0 { break }
+		}
+		any = true
+		from := __ip
+		while __ip < __ie && __ldb(__ib + __ip) != 10 { __ip = __ip + 1 }
+		n := __ip - from
+		b := __addr(line)
+		if __ld(b) + n > __ld(b + 8) { __grow(b, 1, (__ld(b) + n) * 2) }
+		__copy(__ld(b + 16) + __ld(b), __ib + from, n)
+		__st(b, __ld(b) + n)
+		if __ip < __ie {
+			__ip = __ip + 1
+			break
+		}
+	}
+	if !any { return none }
+	n := len(line)
+	if n > 0 && line[n - 1] == 13 { return str(line)[..n - 1] }
+	return str(line)
+}
+
+// The next n bytes of standard input; fewer only at its end.
+fn read_bytes(n int) []byte {
+	flush()
+	out := make([]byte, 0)
+	b := __addr(out)
+	while __ld(b) < n {
+		if __ip == __ie {
+			if __ib == 0 { __ib = __chunk(65536) }
+			__ip = 0
+			__ie = max(__os_stdin(__ib, 65536), 0)
+			if __ie == 0 { break }
+		}
+		k := min(n - __ld(b), __ie - __ip)
+		// The list grows with what arrives: n may come from whoever sends it.
+		if __ld(b) + k > __ld(b + 8) { __grow(b, 1, max(__ld(b) * 2, __ld(b) + k)) }
+		__copy(__ld(b + 16) + __ld(b), __ib + __ip, k)
+		__st(b, __ld(b) + k)
+		__ip = __ip + k
+	}
+	return out
+}
+
+// All that is left of standard input.
+fn read_all() str {
+	flush()
+	out := make([]byte, 0)
+	b := __addr(out)
+	while true {
+		n := __ie - __ip
+		if n > 0 {
+			if __ld(b) + n > __ld(b + 8) { __grow(b, 1, (__ld(b) + n) * 2) }
+			__copy(__ld(b + 16) + __ld(b), __ib + __ip, n)
+			__st(b, __ld(b) + n)
+		}
+		if __ib == 0 { __ib = __chunk(65536) }
+		__ip = 0
+		__ie = max(__os_stdin(__ib, 65536), 0)
+		if __ie == 0 { return str(out) }
+	}
+}
+
+// Standard input read ahead of read_line: the buffer, the next byte, the end of what is there.
+global __ib int
+global __ip int
+global __ie int
+
+// Milliseconds since the system started. Use differences to measure time.
+fn time_ms() int {
+	return __os_ticks()
+}
+
+// Seconds since 1970-01-01 UTC.
+fn unix_time() int {
+	return __os_unix_time()
+}
+
+// True once the program has been asked to stop: Ctrl+C, SIGTERM or SIGHUP on Linux, Ctrl+C,
+// Ctrl+Break or closing the console window on Windows. The first call takes these over from
+// the system, which would otherwise end the program at once: a program that calls it
+// decides when to stop. http_serve calls it and returns when asked to stop.
+fn stopping() bool {
+	w := __stop_word()
+	if __ld(w + 8) == 0 {
+		__st(w + 8, 1)
+		__os_on_stop()
+	}
+	return __ld(w) != 0
+}
+
+// Two words in the data section, shared by every thread: set when asked to stop, and set
+// once the handlers are in place (machine code from the compiler).
+fn __stop_word() int { return 0 }
+
+fn sleep(ms int) {
+	flush()
+	__os_sleep(ms)
+}
+
+// The next 64 pseudo-random bits (xorshift64*). The first call takes a starting point
+// that differs from run to run and from thread to thread.
+fn __random_bits() int {
+	if __seed == 0 { __seed = __hash_seed() }
+	x := __seed
+	x = x ^ (x << 13)
+	x = x ^ ((x >> 7) & 0x01FFFFFFFFFFFFFF)
+	x = x ^ (x << 17)
+	__seed = x
+	return __wmul(x, 2685821657736338717)
+}
+
+// A pseudo-random int from 0 to n-1, each as likely as the others. Not for cryptography.
+fn random(n int) int {
+	if n <= 0 { return 0 }
+	while true {
+		v := (__random_bits() >> 1) & 9223372036854775807
+		r := v % n
+		// The values past the last whole multiple of n would favour the small results.
+		if v - r <= 9223372036854775807 - (n - 1) { return r }
+	}
+	return 0
+}
+
+// A pseudo-random float from 0.0 up to, not including, 1.0.
+fn random_float() float {
+	return float((__random_bits() >> 11) & 9007199254740991) / 9007199254740992.0
+}
+
+// Starts random() and random_float() again from a known point: the same seed gives the
+// same numbers, in this thread.
+fn random_seed(seed int) {
+	x := __wmul(seed ^ 6364136223846793005, -7046029254386353131)
+	x = x ^ ((x >> 32) & 4294967295)
+	if x == 0 { x = 1 }
+	__seed = x
+}
+
+// Value of an environment variable, or none.
+fn env(name str) ?str {
+	return __os_env(name)
+}
+
+// ---- other programs ----
+
+// What a finished program left: its exit code and everything it wrote.
+struct RunResult {
+	code int
+	out str
+	err str
+	// It was stopped at the time limit of RunOptions.
+	timed_out bool
+}
+
+// How run runs a program. Every field may be left out.
+struct RunOptions {
+	// Its standard input.
+	input str
+	// Variables added to its environment, or replaced there.
+	env map[str]str
+	// It uses the standard input and outputs of this program, and nothing is collected.
+	shared bool
+	// Milliseconds after which it is stopped, with what it started; 0 for no limit.
+	timeout int
+	// Bytes of each output that are kept, the first three quarters and the last, with a line
+	// between them that says how many were left out; 0 keeps all.
+	keep int
+}
+
+// Runs a program and waits for it. run(["git", "log", name]) starts the program with exactly
+// these arguments and no shell: the form for anything that comes from outside.
+// run("git log | sort") gives a line to the shell (cmd.exe /c on Windows, /bin/sh -c on Linux).
+// Either form takes RunOptions{...} as a second argument. Fails only when it cannot be started.
+// The compiler calls the functions below for a list and for options.
+fn run(cmd str) !RunResult {
+	return __run_with(cmd, RunOptions{})
+}
+
+fn __run_with(cmd str, o RunOptions) !RunResult {
+	__run_env_ok(o)?
+	r := __run_as(__os_shell(cmd), o)
+	if r == none { fail "cannot run ${cmd}" }
+	x := r or RunResult{}
+	x.code = __os_shell_code(x.code)
+	return x
+}
+
+fn __run_list(args []str) !RunResult {
+	return __run_list_with(args, RunOptions{})
+}
+
+fn __run_list_with(args []str, o RunOptions) !RunResult {
+	__run_args_ok(args)?
+	__run_env_ok(o)?
+	r := __run_as(args, o)
+	if r == none { fail "cannot run ${args[0]}: ${__os_error()}" }
+	return r or RunResult{}
+}
+
+// The text of an argument ends at a zero byte for every program, which would then see another
+// one than this program gave.
+fn __run_args_ok(args []str) ! {
+	if len(args) == 0 || args[0] == "" { fail "run needs the name of a program" }
+	for a in args {
+		if find(a, "\0") >= 0 { fail "cannot run ${args[0]}: an argument has a zero byte" }
+	}
+}
+
+// The system would take a zero byte, or `=` in a name, for the start of something else.
+fn __run_env_ok(o RunOptions) ! {
+	for k, v in o.env {
+		if k == "" || find(k, "=") >= 0 || find(k, "\0") >= 0 || find(v, "\0") >= 0 { fail "run: bad environment variable ${k}" }
+	}
+}
+
+// None when the program cannot be started.
+fn __run_as(argv []str, o RunOptions) ?RunResult {
+	flush()
+	env := make([]str, 0)
+	for k, v in o.env { append(env, "${k}=${v}") }
+	out := make([]byte, 0)
+	err := make([]byte, 0)
+	st := [0, 0, 0]
+	code := __os_run(argv, env, o.input, out, err, o.timeout, o.keep, o.shared, st)
+	if st[2] == 1 { return none }
+	return RunResult{code: code, out: __left_out(out, o.keep, st[0]), err: __left_out(err, o.keep, st[1]), timed_out: st[2] == 2}
+}
+
+fn __left_out(text []byte, keep int, n int) str {
+	s := __as_str(text)
+	if n == 0 { return s }
+	at := keep - keep / 4
+	return "${s[..at]}\n[... ${n} bytes left out ...]\n${s[at..]}"
+}
+
+// As run, with input on the program's standard input.
+fn run_input(cmd str, input str) !RunResult {
+	return __run_with(cmd, RunOptions{input: input})
+}
+
+fn __run_input_list(args []str, input str) !RunResult {
+	return __run_list_with(args, RunOptions{input: input})
+}
+
+// Shortens a buffer of more than `most` bytes to `keep`: the first three quarters of them and
+// the last. Returns how many it took out of the middle.
+fn __cut(buf []byte, keep int, most int) int {
+	b := __addr(buf)
+	n := __ld(b)
+	if n <= most { return 0 }
+	p := __ld(b + 16)
+	tail := keep / 4
+	__copy(p + keep - tail, p + n - tail, tail)
+	// The bytes after the end stay zero.
+	__fill(p + keep, n - keep, 0)
+	__st(b, keep)
+	return n - keep
+}
+
+// Starts a program, given as for run, without waiting. It shares this program's input and
+// outputs. Returns a process number for wait_proc and kill. (spawn and wait are for threads.)
+fn start(cmd str) !int {
+	flush()
+	p := __os_spawn(__os_shell(cmd))
+	if p == -1 { fail "cannot run ${cmd}" }
+	return p
+}
+
+fn __start_list(args []str) !int {
+	__run_args_ok(args)?
+	flush()
+	p := __os_spawn(args)
+	if p == -1 { fail "cannot run ${args[0]}: ${__os_error()}" }
+	return p
+}
+
+// Waits for a started process to end and returns its exit code.
+fn wait_proc(p int) int {
+	return __os_wait(p)
+}
+
+// Ends a started process and the processes it started.
+fn kill(p int) {
+	__os_kill(p)
+}
+
+// Path of the executable file of this program.
+fn exe_path() str {
+	return __os_exe()
+}
+
+// The system this program was built for: "windows" or "linux".
+fn os_name() str {
+	return __os_name()
+}

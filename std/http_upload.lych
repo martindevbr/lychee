@@ -1,0 +1,387 @@
+// Part of std/http: large uploads that go to files.
+
+// Accepts request bodies of up to `bytes` bytes on this path and the paths below it ("/" is
+// every path); elsewhere the limit is 16 MB. The most specific path wins. Call it before the
+// server starts. A larger body answers 413 before it is read. On these paths the files of a
+// multipart form go to disk while they arrive, so an upload of any size takes little memory:
+// c.files["x"].path, or req.parts. So does a body that is not a form, JSON or text, as
+// req.parts[0].path. The files are deleted once the handler returns: keep one with web_save
+// or move_file. Forms, JSON and text stay in req.body, up to 16 MB.
+fn http_max_body(path str, bytes int) {
+	if !starts_with(path, "/") { __trap("http_max_body: the path must start with /, got ${path}", "std/http") }
+	p := __proc_block()
+	base := path
+	while ends_with(base, "/") { base = base[..len(base) - 1] }
+	// A list in the process block (+2080): next, limit, length and bytes of the path. Entries are
+	// only added, the newest first, so workers read it without a lock.
+	e := __salloc(24 + len(base))
+	__st(e + 8, max(bytes, 0))
+	__st(e + 16, len(base))
+	__copy(e + 24, __buf(__addr(base)), len(base))
+	while true {
+		first := __ld(p + 2080)
+		__st(e, first)
+		if __cas(p + 2080, first, e) == first { break }
+	}
+	__http_sweep()
+}
+
+// The most connections, WebSockets included, that http_serve keeps open; more get a 503. The
+// default is 10,000 on Linux, or what the limit of open files allows, and 2,000 on Windows,
+// where each one takes a thread. Call it before the server starts.
+fn http_max_conns(n int) {
+	__st(__proc_block() + 2088, max(n, 1))
+}
+
+// The limit set for a path, or -1.
+fn __http_limit(path str) int {
+	e := __ld(__proc_block() + 2080)
+	best := -1
+	limit := -1
+	while e != 0 {
+		n := __ld(e + 16)
+		if n > best && n <= len(path) && __memeq(e + 24, __buf(__addr(path)), n) && (n == len(path) || path[n] == '/') {
+			best = n
+			limit = __ld(e + 8)
+		}
+		e = __ld(e)
+	}
+	return limit
+}
+
+// Bodies that stay in memory also where files go to disk.
+fn __http_in_memory(ctype str) bool {
+	t := lower(ctype)
+	return starts_with(t, "application/x-www-form-urlencoded") || starts_with(t, "text/") || contains(t, "json")
+}
+
+// The directory of files on their way, below the current directory: on the same disk as the
+// data of the program, so that keeping a file only renames it. std/web never serves names
+// that start with a dot.
+const __HTTP_TEMP = ".uploads"
+
+// Deletes the files that a program killed in the middle of an upload left behind: those whose
+// process, the first part of their name, is gone. A file of this process id from before this
+// process (in a container every program is number 1) has not been written to for a while.
+fn __http_sweep() {
+	p := __proc_block()
+	if __xchg(p + 2112, 1) != 0 { return }
+	me := __os_pid()
+	now := unix_time()
+	names := __os_dir(__HTTP_TEMP) or []
+	for name in names {
+		pid := parse_int(split(name, "-")[0]) or 0
+		if pid <= 0 || !ends_with(name, ".part") { continue }
+		path := "${__HTTP_TEMP}/${name}"
+		if pid != me && __os_alive(pid) { continue }
+		if pid == me {
+			h := __os_open(path, 0)
+			if h == -1 { continue }
+			old := now - __os_mtime(h) > 600
+			__os_close(h)
+			if !old { continue }
+		}
+		__os_delete(path)
+	}
+}
+
+// Deletes the files of the last upload that the handler did not move.
+fn __http_drop_temps(cn HttpServerConn) {
+	if len(cn.temps) == 0 { return }
+	for p in cn.temps { __os_delete(p) }
+	cn.temps = make([]str, 0)
+}
+
+// Ends an upload that did not arrive whole, and deletes its files.
+fn __http_load_end(cn HttpServerConn) {
+	if l := cn.load {
+		if l.file != -1 { __os_close(l.file) }
+		l.file = -1
+		cn.load = none
+	}
+	if cn.file == -1 { __http_drop_temps(cn) }
+}
+
+// A body being read: a multipart form, or any other body that goes to one file.
+struct HttpLoad {
+	req Request
+	keep bool
+	// Bytes of the body still to come after those given to __http_load.
+	left int
+	// 0 while more is needed, 1 when complete, else the status of the answer, and why.
+	status int
+	why str
+	// What comes next: 0 the whole body is one file, 1 the first boundary, 2 the data of a part,
+	// 3 what follows a boundary, 4 the headers of a part, 5 nothing that matters.
+	state int
+	// "\r\n--boundary"
+	delim str
+	// Files go to disk; otherwise everything stays in memory.
+	disk bool
+	// The part being read (state 2): the bytes in memory, or the open file.
+	part Upload
+	text []byte
+	file int
+	parts int
+	// Bytes of text fields so far.
+	fields int
+}
+
+fn __http_load_new(req Request, need int, keep bool) HttpLoad {
+	l := HttpLoad{req: req, keep: keep, left: need, disk: true, part: Upload{}, file: -1, text: make([]byte, 0)}
+	ctype := req.headers["content-type"] or ""
+	if starts_with(lower(ctype), "multipart/form-data") {
+		__http_boundary(l, ctype)
+	} else {
+		l.part = Upload{type: __http_clean(ctype), is_file: true}
+	}
+	return l
+}
+
+fn __http_boundary(l HttpLoad, ctype str) {
+	boundary := __http_param(ctype, "boundary") or ""
+	if boundary == "" || len(boundary) > 70 {
+		__http_load_fail(l, 400, "multipart form without a boundary")
+		return
+	}
+	l.state = 1
+	l.delim = "\r\n--" + boundary
+}
+
+// The parts of a multipart body that is in memory.
+fn __http_multipart(ctype str, body str) ![]Upload {
+	l := HttpLoad{req: Request{parts: make([]Upload, 0)}, part: Upload{}, file: -1, text: make([]byte, 0)}
+	__http_boundary(l, ctype)
+	if l.status == 0 { __http_load(l, none, __buf(__addr(body)), len(body)) }
+	if l.status != 1 { fail l.why }
+	return l.req.parts
+}
+
+fn __http_load_fail(l HttpLoad, status int, why str) int {
+	l.status = status
+	l.why = why
+	return 0
+}
+
+// Reads the next n bytes of a body, at p, and returns how many it is done with: a boundary or
+// the headers of a part may be cut at the end, and come again with what follows. l.left says
+// how many bytes come after these.
+fn __http_load(l HttpLoad, cn ?HttpServerConn, p int, n int) int {
+	i := 0
+	last := l.left == 0
+	d := __buf(__addr(l.delim))
+	dn := len(l.delim)
+	while l.status == 0 {
+		have := n - i
+		if l.state == 0 {
+			if l.file == -1 && !__http_part_open(l, cn) { return i }
+			if !__http_part_data(l, p + i, have) { return i }
+			if last {
+				__http_part_end(l)
+				l.status = 1
+			}
+			return n
+		}
+		if l.state == 5 {
+			if last { l.status = 1 }
+			return n
+		}
+		if l.state == 1 {
+			// The first boundary has no line before it, unless some text comes first.
+			if have < dn - 2 && !last { return i }
+			if have >= dn - 2 && __memeq(p + i, d + 2, dn - 2) {
+				i += dn - 2
+				l.state = 3
+				continue
+			}
+			l.part = Upload{}
+			l.state = 2
+			continue
+		}
+		if l.state == 2 {
+			at := __find(p + i, have, d, dn, 0)
+			if at < 0 {
+				if last {
+					if l.parts == 0 { return __http_load_fail(l, 400, "multipart form without parts") }
+					return __http_load_fail(l, 400, "multipart form cut short")
+				}
+				// The end may be the start of a boundary.
+				k := max(have - dn + 1, 0)
+				if !__http_part_data(l, p + i, k) { return i }
+				return i + k
+			}
+			if !__http_part_data(l, p + i, at) { return i }
+			__http_part_end(l)
+			i += at + dn
+			l.state = 3
+			continue
+		}
+		if l.state == 3 {
+			if have < 2 {
+				if last { return __http_load_fail(l, 400, "multipart form cut short") }
+				return i
+			}
+			c := __ldb(p + i)
+			c2 := __ldb(p + i + 1)
+			if c == '-' && c2 == '-' {
+				l.state = 5
+			} else if c == 13 && c2 == 10 {
+				l.state = 4
+			} else {
+				return __http_load_fail(l, 400, "bad multipart boundary line")
+			}
+			i += 2
+			continue
+		}
+		head := __http_head_end(p, i, min(n, i + 8196))
+		if head < 0 {
+			if have > 8192 || last { return __http_load_fail(l, 400, "bad multipart part headers") }
+			return i
+		}
+		l.parts += 1
+		if l.parts > 1000 { return __http_load_fail(l, 400, "too many parts in a multipart form") }
+		l.part = __http_part_head(__http_str(p + i, head - 4 - i))
+		if l.part.field == "" { return __http_load_fail(l, 400, "multipart part without a name") }
+		if l.disk && l.part.is_file && !__http_part_open(l, cn) { return i }
+		i = head
+		l.state = 2
+	}
+	return i
+}
+
+// The headers of a part, as an Upload without its data.
+fn __http_part_head(text str) Upload {
+	u := Upload{}
+	for line in split(text, "\r\n") {
+		colon := find(line, ":")
+		if colon < 0 { continue }
+		name := lower(trim(line[..colon]))
+		v := trim(line[colon + 1..])
+		if name == "content-disposition" {
+			u.field = __http_param(v, "name") or ""
+			if f := __http_param(v, "filename") {
+				u.name = __http_file_name(f)
+				u.is_file = true
+			}
+		} else if name == "content-type" {
+			u.type = __http_clean(v)
+		}
+	}
+	if u.is_file && u.type == "" { u.type = "application/octet-stream" }
+	return u
+}
+
+// Opens a new file for the part. Its name is the process and random digits: nothing from the
+// client.
+fn __http_part_open(l HttpLoad, cn ?HttpServerConn) bool {
+	rnd := make([]byte, 16)
+	if !__os_random(__buf(__addr(rnd)), 16) { __trap("the system gives no random bytes", "std/http") }
+	name := make([]byte, 0)
+	for b in rnd {
+		append(name, "0123456789abcdef"[b >> 4])
+		append(name, "0123456789abcdef"[b & 15])
+	}
+	path := "${__HTTP_TEMP}/${__os_pid()}-${str(name)}.part"
+	h := __os_create(path)
+	if h == -1 {
+		__os_mkdir_private(__HTTP_TEMP)
+		h = __os_create(path)
+	}
+	if h == -1 {
+		__eprint("http_serve: cannot create ${path} for an upload\n")
+		__http_load_fail(l, 507, "cannot store the upload")
+		return false
+	}
+	if c := cn { append(c.temps, path) }
+	l.file = h
+	l.part.path = path
+	return true
+}
+
+// Takes n more bytes of the part.
+fn __http_part_data(l HttpLoad, p int, n int) bool {
+	if n == 0 || (l.state == 2 && l.part.field == "") { return true }
+	l.part.size += n
+	if l.file != -1 {
+		if __os_put(l.file, p, n) == n { return true }
+		__eprint("http_serve: cannot write ${l.part.path} for an upload; is the disk full?\n")
+		__http_load_fail(l, 507, "cannot store the upload")
+		return false
+	}
+	if l.disk {
+		// Text fields stay in memory, 1 MB in all.
+		l.fields += n
+		if l.fields > 1048576 {
+			__http_load_fail(l, 413, "form fields too large")
+			return false
+		}
+	}
+	b := __addr(l.text)
+	if len(l.text) + n > __ld(b + 8) { __grow(b, 1, len(l.text) + n) }
+	__copy(__buf(b) + len(l.text), p, n)
+	__st(b, len(l.text) + n)
+	return true
+}
+
+fn __http_part_end(l HttpLoad) {
+	if l.state == 2 && l.part.field == "" { return }
+	if l.file != -1 {
+		__os_close(l.file)
+		l.file = -1
+	} else {
+		l.part.data = __as_str(l.text)
+		l.text = make([]byte, 0)
+	}
+	append(l.req.parts, l.part)
+}
+
+// The value of a parameter such as name="x" in a header value like
+// `form-data; name="a"; filename="b.txt"`. Quotes and \ escapes are undone.
+fn __http_param(v str, key str) ?str {
+	n := len(v)
+	i := find(v, ";")
+	if i < 0 { return none }
+	i += 1
+	while i < n {
+		while i < n && (v[i] == ' ' || v[i] == '\t' || v[i] == ';') { i += 1 }
+		s := i
+		while i < n && v[i] != '=' && v[i] != ';' { i += 1 }
+		name := lower(trim(v[s..i]))
+		value := make([]byte, 0)
+		if i < n && v[i] == '=' {
+			i += 1
+			if i < n && v[i] == '"' {
+				i += 1
+				while i < n && v[i] != '"' {
+					if v[i] == '\\' && i + 1 < n { i += 1 }
+					append(value, v[i])
+					i += 1
+				}
+				i += 1
+			} else {
+				while i < n && v[i] != ';' {
+					append(value, v[i])
+					i += 1
+				}
+			}
+		}
+		if name == key { return trim(str(value)) }
+	}
+	return none
+}
+
+// A file name without folders, control characters, leading dots and spaces, at most 200
+// bytes.
+fn __http_file_name(s str) str {
+	base := s
+	for i, c in s {
+		if c == '/' || c == '\\' { base = s[i + 1..] }
+	}
+	out := make([]byte, 0)
+	for c in base {
+		if c < 32 || c == 127 || c == ':' || c == '"' || c == '<' || c == '>' || c == '|' || c == '*' || c == '?' { continue }
+		if len(out) == 0 && (c == '.' || c == ' ') { continue }
+		if len(out) < 200 { append(out, c) }
+	}
+	return str(out)
+}

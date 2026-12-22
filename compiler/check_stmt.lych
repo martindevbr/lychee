@@ -1,0 +1,402 @@
+// Checks statements: blocks, conditions and loops, and which of them end a function.
+
+import "check_assign.lych"
+import "check_expr.lych"
+import "check_match.lych"
+import "check_names.lych"
+import "check_scope.lych"
+import "check_state.lych"
+import "check_tree.lych"
+import "check_types.lych"
+import "check_values.lych"
+import "tast.lych"
+
+fn ck_block(c PxCk, body []PxUS) []PxTS {
+	ck_push(c)
+	out := ck_block_noscope(c, body)
+	ck_pop(c)
+	return out
+}
+
+fn ck_block_noscope(c PxCk, body []PxUS) []PxTS {
+	out := make([]PxTS, 0)
+	for s in body { append(out, ck_stmt(c, s)) }
+	return out
+}
+
+fn ck_cond(c PxCk, u PxU) PxTE {
+	e := ck_expr(c, u)
+	ck_want(c, e, TY_BOOL, "condition")
+	return e
+}
+
+fn ck_edge(c PxCk, holder int, held int, pos int) {
+	append(c.holder, holder)
+	append(c.held, held)
+	append(c.edge_pos, pos)
+}
+
+// True for a call or a method call, or an access through one.
+fn ck_has_call(u PxU) bool {
+	match u.k {
+		UCall(n, a) { return true }
+		UMethod(r, n, a) { return true }
+		UField(o, n) { return ck_has_call(o) }
+		UIndex(o, i) { return ck_has_call(o) || ck_has_call(i) }
+		else { return false }
+	}
+}
+
+fn ck_stmt(c PxCk, s PxUS) PxTS {
+	pos := s.pos
+	tt := c.tt
+	match s.k {
+		UsLet(name, annot, u) {
+			// The declared type is resolved first: the value may take its type from it.
+			at := -1
+			if a := annot { at = ck_type_written(c, a, pos) }
+			c.expect = at
+			match u.k {
+				ULambda(ns, ts, full, r, fl, eb, body) { c.binding = name }
+				else { }
+			}
+			e := ck_expr(c, u)
+			c.binding = ""
+			ty := e.ty
+			if at >= 0 {
+				ty = at
+				ck_valid_type(c, ty, pos, false)
+				e = ck_lit_to_float(c, e, ty)
+				ck_want(c, e, ty, "value of '${name}'")
+			} else if ty == TY_NONE {
+				ck_error(c, pos, "E018", "cannot infer the type of '${name}' from none", "write `var ${name} ?Type = none`")
+				ty = TY_ERR
+			} else if ty == TY_EMPTY {
+				ck_error(c, pos, "E018", "cannot infer the element type of '${name}' from []", "write `${name} := make([]T, 0)` with the element type, or `var ${name} []T = []`")
+				ty = TY_ERR
+			} else if ty == TY_VOID {
+				ck_error(c, pos, "E012", "the right side returns nothing", "call it as a statement, without `:=`")
+				ty = TY_ERR
+			}
+			slot := ck_declare(c, name, ty, pos)
+			match e.k {
+				TeStruct(n, names, idx, vals) {
+					for v in vals {
+						for b in ck_held_locals(v) { ck_edge(c, slot, b, pos) }
+					}
+				}
+				TeEnum(tag, items) {
+					for v in items {
+						for b in ck_held_locals(v) { ck_edge(c, slot, b, pos) }
+					}
+				}
+				TeList(items) {
+					for v in items {
+						for b in ck_held_locals(v) { ck_edge(c, slot, b, pos) }
+					}
+				}
+				TeClosure(n, env, vals) {
+					for b in ck_held_locals(e) { ck_edge(c, slot, b, pos) }
+				}
+				else { }
+			}
+			return PxTS{k: TsLet(name, e, slot), pos: pos}
+		}
+		UsAssign(target, value) { return ck_assign(c, target, value, pos) }
+		UsIf(cu, a, b) {
+			cond := ck_cond(c, cu)
+			then := ck_block(c, a)
+			return PxTS{k: TsIf(cond, then, ck_block(c, b)), pos: pos}
+		}
+		UsIfLet(name, u, a, b) {
+			e := ck_expr(c, u)
+			inner := TY_ERR
+			if tt_is_opt(tt, e.ty) {
+				inner = tt.a[e.ty]
+			} else if e.ty != TY_ERR {
+				ck_error(c, pos, "E012", "`if ${name} := ...` needs an optional value, got ${ck_show(c, e.ty)}", "use a plain `if condition { }`")
+			}
+			ck_push(c)
+			box := ck_box_of(inner)
+			if box != "" {
+				// The test gives the box; the name is the value in it.
+				held := ck_held(c, inner)
+				bslot := ck_declare(c, "", held, pos)
+				vslot := ck_declare(c, name, inner, pos)
+				body := [PxTS{k: TsLet(name, te_at(TeField(te_at(TeLocal(bslot), held, pos), "v", 0), inner, pos), vslot), pos: pos}]
+				for x in ck_block_noscope(c, a) { append(body, x) }
+				ck_pop(c)
+				return PxTS{k: TsIfLet(name, bslot, e, body, ck_block(c, b)), pos: pos}
+			}
+			slot := ck_declare(c, name, inner, pos)
+			then := ck_block_noscope(c, a)
+			ck_pop(c)
+			return PxTS{k: TsIfLet(name, slot, e, then, ck_block(c, b)), pos: pos}
+		}
+		UsWhile(cu, body) {
+			cond := ck_cond(c, cu)
+			c.loops += 1
+			b := ck_block(c, body)
+			c.loops -= 1
+			return PxTS{k: TsWhile(cond, b), pos: pos}
+		}
+		UsForRange(name, lu, hu, body) {
+			lo := ck_expr(c, lu)
+			ck_want(c, lo, TY_INT, "range start")
+			hi := ck_expr(c, hu)
+			ck_want(c, hi, TY_INT, "range end")
+			ck_push(c)
+			slot := ck_declare(c, name, TY_INT, pos)
+			hislot := ck_fresh(c)
+			c.loops += 1
+			b := ck_block_noscope(c, body)
+			c.loops -= 1
+			ck_pop(c)
+			return PxTS{k: TsForRange(name, slot, lo, hi, hislot, b), pos: pos}
+		}
+		UsForEach(idx, var_name, u, body) { return ck_for_each(c, idx, var_name, u, body, pos) }
+		UsReturn(ue) {
+			if u := ue {
+				// `return f()` with a fallible f passes the error up, like `return f()?`.
+				if c.fallible {
+					match u.k {
+						UCall(n, args) {
+							fname := ck_resolve(c, n)
+							if has(c.sigs, fname) && c.sigs[fname].fallible { u = PxU{k: UTry(u), pos: pos} }
+						}
+						UGenCall(n, targs, args) {
+							fname := ck_callee(c, n)
+							if has(c.sigs, fname) && c.sigs[fname].fallible { u = PxU{k: UTry(u), pos: pos} }
+						}
+						else { }
+					}
+				}
+				if !c.infer_ret && c.ret != TY_VOID { c.expect = c.ret }
+				e := ck_expr(c, u)
+				if c.infer_ret {
+					// An arrow literal returns the type of its first returned value.
+					c.infer_ret = false
+					if e.ty == TY_VOID {
+						// The body is a call that returns nothing.
+						c.ret = TY_VOID
+						return PxTS{k: TsExpr(ck_act_in_place(c, e, pos)), pos: pos}
+					}
+					if e.ty == TY_NONE || e.ty == TY_EMPTY {
+						ck_error(c, pos, "E018", "cannot infer the result type of this function literal", "write the literal with its types: `fn(x int) ?T { ... }`")
+						c.ret = TY_ERR
+						return PxTS{k: TsReturn(e), pos: pos}
+					}
+					c.ret = e.ty
+					return PxTS{k: TsReturn(e), pos: pos}
+				}
+				if c.ret == TY_VOID {
+					ck_error(c, pos, "E012", "this function returns nothing", "declare a return type: `fn f() int`")
+				} else {
+					e = ck_lit_to_float(c, e, c.ret)
+					ck_want(c, e, c.ret, "return value")
+				}
+				return PxTS{k: TsReturn(e), pos: pos}
+			}
+			if c.infer_ret {
+				c.infer_ret = false
+				c.ret = TY_VOID
+			} else if c.ret != TY_VOID {
+				ck_error(c, pos, "E012", "missing return value of type ${ck_show(c, c.ret)}", "write `return value`")
+			}
+			return PxTS{k: TsReturn(none), pos: pos}
+		}
+		UsFail(u) {
+			e := ck_expr(c, u)
+			ck_want(c, e, TY_STR, "error message")
+			if !c.fallible { ck_error(c, pos, "E021", "`fail` needs a fallible function", "mark the return type with '!': `fn f() !int`") }
+			return PxTS{k: TsFail(e), pos: pos}
+		}
+		UsBreak {
+			if c.loops == 0 { ck_error(c, pos, "E019", "break/continue outside of a loop", "") }
+			return PxTS{k: TsBreak, pos: pos}
+		}
+		UsContinue {
+			if c.loops == 0 { ck_error(c, pos, "E019", "break/continue outside of a loop", "") }
+			return PxTS{k: TsContinue, pos: pos}
+		}
+		UsAssert(u) {
+			cond := ck_cond(c, u)
+			// Lower to `if !cond { fail/trap }`, adding the compared values to the message.
+			// `a && b` is `assert a` and then `assert b`, each saying which part failed.
+			parts := make([]PxTE, 0)
+			ck_split_and(cond, parts)
+			total := len(parts)
+			chain := make([]PxTS, 0)
+			i := total - 1
+			while i >= 0 {
+				part := parts[i]
+				var detail ?PxTE = ck_assert_detail(c, part)
+				if total > 1 && detail == none { detail = te_str(": part ${i + 1} of ${total}", pos) }
+				here := ck_here(c, pos)
+				failure := TsBreak
+				if c.is_test {
+					msg := te_join(te_str("assert failed at ", pos), here, pos)
+					if d := detail { msg = te_join(msg, d, pos) }
+					failure = TsFail(msg)
+				} else {
+					msg := te_str("assert failed", pos)
+					if d := detail { msg = te_join(msg, d, pos) }
+					failure = TsExpr(te_call("__trap", [msg, here], TY_VOID, pos))
+				}
+				negated := te_at(TeUnary("!", part), TY_BOOL, pos)
+				chain = [PxTS{k: TsIf(negated, [PxTS{k: failure, pos: pos}], chain), pos: pos}]
+				i -= 1
+			}
+			return chain[0]
+		}
+		UsExpr(u) {
+			// `append(xs, v)`, `remove(xs, i)` and `push(buf, s)` change the list itself, so as
+			// statements they need no result: they become calls that return nothing.
+			c.discard = true
+			return PxTS{k: TsExpr(ck_act_in_place(c, ck_expr(c, u), pos)), pos: pos}
+		}
+		UsMatch(u, arms, has_else, els) { return ck_match(c, u, arms, has_else, els, pos) }
+	}
+}
+
+fn ck_for_each(c PxCk, idx str, var_name str, u PxU, body []PxUS, pos int) PxTS {
+	tt := c.tt
+	e := ck_expr(c, u)
+	if tt_is_chan(tt, e.ty) {
+		// `for v in c { body }` receives until the channel is closed and empty:
+		// `if true { ch := c; while true { v := recv(ch) catch e { break }; body } }`.
+		if idx != "" { ck_error(c, pos, "E012", "a channel has no index", "write `for v in channel { }`") }
+		get := PxU{k: UCall("#recv", [PxU{k: UIdent("#ch"), pos: pos}]), pos: pos}
+		first := PxUS{k: UsLet(var_name, none, PxU{k: UCatch(get, "#e", [PxUS{k: UsBreak, pos: pos}]), pos: pos}), pos: pos}
+		inner := [first]
+		for st in body { append(inner, st) }
+		lp := PxUS{k: UsWhile(PxU{k: UBool(true), pos: pos}, inner), pos: pos}
+		bind := PxUS{k: UsLet("#ch", none, u), pos: pos}
+		return ck_stmt(c, PxUS{k: UsIf(PxU{k: UBool(true), pos: pos}, [bind, lp], []), pos: pos})
+	}
+	slots := [0, 0, 0]
+	if tt_is_map(tt, e.ty) {
+		k := tt.a[e.ty]
+		v := tt.b[e.ty]
+		// Iterate a snapshot of the keys; with two names the second is the value.
+		direct := false
+		match e.k {
+			TeLocal(s) { direct = true }
+			TeGlobal(i) { direct = true }
+			TeField(o, n, i) { direct = true }
+			else { }
+		}
+		if idx != "" && !direct {
+			// `for k, v in f() { }`: `if true { m := f(); for k, v in m { } }`.
+			bind := PxUS{k: UsLet("#map", none, u), pos: pos}
+			lp := PxUS{k: UsForEach(idx, var_name, PxU{k: UIdent("#map"), pos: pos}, body), pos: pos}
+			return ck_stmt(c, PxUS{k: UsIf(PxU{k: UBool(true), pos: pos}, [bind, lp], []), pos: pos})
+		}
+		m := e
+		keys_call := te_call("__map_keys", [m], tt_list(tt, k), pos)
+		ck_push(c)
+		slots[0] = ck_fresh(c)
+		slots[2] = ck_fresh(c)
+		c.slot_types[slots[2]] = keys_call.ty
+		has_first := false
+		first := PxTS{k: TsBreak, pos: pos}
+		if idx != "" {
+			slots[1] = ck_declare(c, idx, k, pos)
+			vslot := ck_declare(c, var_name, v, pos)
+			key := te_at(TeLocal(slots[1]), k, pos)
+			get := te_call("__map_get", [m, key, ck_here(c, pos)], v, pos)
+			first = PxTS{k: TsLet(var_name, get, vslot), pos: pos}
+			has_first = true
+		} else {
+			slots[1] = ck_declare(c, var_name, k, pos)
+		}
+		c.loops += 1
+		b := ck_block_noscope(c, body)
+		c.loops -= 1
+		ck_pop(c)
+		if has_first {
+			all := [first]
+			for st in b { append(all, st) }
+			b = all
+		}
+		return PxTS{k: TsForEach("", var_name, keys_call, slots, b), pos: pos}
+	}
+	elem := TY_ERR
+	if e.ty == TY_STR {
+		elem = TY_BYTE
+	} else if tt_is_list(tt, e.ty) {
+		elem = tt.a[e.ty]
+	} else if e.ty != TY_ERR {
+		ck_error(c, pos, "E012", "cannot iterate over ${ck_show(c, e.ty)}", "iterate a slice, a str, or a range `a..b`")
+	}
+	ck_push(c)
+	if idx != "" {
+		slots[0] = ck_declare(c, idx, TY_INT, pos)
+	} else {
+		slots[0] = ck_fresh(c)
+	}
+	slots[1] = ck_declare(c, var_name, elem, pos)
+	slots[2] = ck_fresh(c)
+	c.slot_types[slots[2]] = e.ty
+	c.loops += 1
+	b := ck_block_noscope(c, body)
+	c.loops -= 1
+	ck_pop(c)
+	return PxTS{k: TsForEach(idx, var_name, e, slots, b), pos: pos}
+}
+
+// True when control never continues past the end of the block. c.nevers holds the program's own
+// functions that always end in `exit`.
+fn ck_diverges(c PxCk, body []PxTS) bool {
+	if len(body) == 0 { return false }
+	match body[len(body) - 1].k {
+		TsReturn(e) { return true }
+		TsFail(e) { return true }
+		TsBreak { return true }
+		TsContinue { return true }
+		TsIf(cond, a, b) { return len(b) > 0 && ck_diverges(c, a) && ck_diverges(c, b) }
+		TsIfLet(n, slot, e, a, b) { return len(b) > 0 && ck_diverges(c, a) && ck_diverges(c, b) }
+		TsExpr(e) {
+			match e.k {
+				TeCall(n, args) { return n == "exit" || n == "__trap" || n == "ExitProcess" || has(c.nevers, n) }
+				else { return false }
+			}
+		}
+		TsWhile(cond, b) {
+			match cond.k {
+				TeBool(v) { return v && !ck_has_break(b) }
+				else { return false }
+			}
+		}
+		// Without `else` the checker has already required every variant.
+		TsMatch(e, arms, has_else, els, slot) {
+			for a in arms {
+				if !ck_diverges(c, a.body) { return false }
+			}
+			return !has_else || ck_diverges(c, els)
+		}
+		else { return false }
+	}
+}
+
+fn ck_has_break(body []PxTS) bool {
+	for s in body {
+		match s.k {
+			TsBreak { return true }
+			TsIf(cond, a, b) {
+				if ck_has_break(a) || ck_has_break(b) { return true }
+			}
+			TsIfLet(n, slot, e, a, b) {
+				if ck_has_break(a) || ck_has_break(b) { return true }
+			}
+			TsMatch(e, arms, has_else, els, slot) {
+				for a in arms {
+					if ck_has_break(a.body) { return true }
+				}
+				if has_else && ck_has_break(els) { return true }
+			}
+			else { }
+		}
+	}
+	return false
+}

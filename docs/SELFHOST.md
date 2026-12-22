@@ -29,56 +29,7 @@ python tests/tools/bootstrap.py --suite          lyc builds itself, and then run
 
 ## Files
 
-| File | Lines | Contents |
-|---|---|---|
-| `compiler/lexer.lych` | 450 | source text to tokens, `PxDiag` and its text form |
-| `compiler/ast.lych` | 262 | the syntax tree |
-| `compiler/parser.lych` | 1498 | tokens to tree, syntax errors, error recovery |
-| `compiler/printer.lych` | 539 | tree to canonical source |
-| `compiler/fmt.lych` | 27 | the formatter program |
-| `compiler/tests.lych` | 392 | front end tests |
-| `compiler/tast.lych` | 524 | type table, typed tree, its text form |
-| `compiler/check.lych` | 5245 | conversion to the Rust tree shape, name resolution, type checking, sugar to plain calls |
-| `compiler/load.lych` | 541 | loader: prelude, system layer, imports, entry function |
-| `compiler/ir.lych` | 345 | the intermediate form: instructions, what they read and write, text form |
-| `compiler/borrow.lych` | 433 | which references need no count of their own |
-| `compiler/lower.lych` | 2264 | typed tree to intermediate form |
-| `compiler/opt.lych` | 2260 | the passes over the intermediate form |
-| `compiler/regalloc.lych` | 488 | liveness, intervals, linear scan |
-| `compiler/back.lych` | 121 | the order of the back end, and which functions are kept |
-| `compiler/x64.lych` | 2154 | machine code: encoding, emitter, type table, stack trace table |
-| `compiler/crypto_code.lych` | 339 | machine code of the crypto primitives, written by `src/stubs/gen.py` |
-| `compiler/pe.lych` | 231 | Windows executables |
-| `compiler/elf.lych` | 98 | Linux executables |
-| `compiler/target.lych` | 125 | what each system has: its layer, what it lacks |
-| `compiler/wasm.lych`, `wasm_*.lych` | 2,130 | WebAssembly modules ([BACKEND.md](BACKEND.md#webassembly)), which the Rust compiler does not make |
-| `compiler/wasm_tests.lych` | 226 | tests of those, which need node |
-| `compiler/lyc_wasm.lych` | 48 | writes a module with its loader and runs it in node |
-| `compiler/rv.lych`, `rv_*.lych` | 3,680 | RISC-V code for the ESP32-C3 and its simulator ([BACKEND.md](BACKEND.md#risc-v-for-chips)), which the Rust compiler does not have |
-| `compiler/lyc_chip.lych` | 60 | writes the image or ELF file, or runs it in the simulator |
-| `compiler/playground.lych` | 75 | the compiler of the playground, itself built as WebAssembly |
-| `compiler/std_files.lych` | 34 | the standard library inside the compiler |
-| `compiler/paths.lych` | 156 | paths, directories, the encoding of text |
-| `compiler/pkg.lych` | 595 | packages: lychee.mod, lychee.lock, the cache, `add` and `get` |
-| `compiler/fixes.lych` | 259 | fixes as edits, `--json` diagnostics |
-| `compiler/summary.lych` | 231 | `summary` |
-| `compiler/new.lych` | 79 | `new` |
-| `compiler/mcp.lych` | 384 | `mcp` |
-| `compiler/check_record.lych` | 254 | what a check records for the language server |
-| `compiler/json.lych` | 59 | JSON for `mcp` and `lsp` |
-| `compiler/lsp.lych` | 384 | the language server: messages and documents |
-| `compiler/lsp_check.lych` | 222 | one check of a document |
-| `compiler/lsp_names.lych` | 488 | what a name refers to |
-| `compiler/lsp_refs.lych` | 170 | definition, references |
-| `compiler/lsp_show.lych` | 383 | hover, labels, outline |
-| `compiler/lsp_complete.lych` | 492 | completion, signature help |
-| `compiler/lsp_text.lych` | 163 | positions, addresses of files |
-| `compiler/lsp_tests.lych` | 95 | language server tests |
-| `compiler/upgrade.lych` | 185 | `upgrade` |
-| `compiler/lyc.lych` | 459 | the command line |
-| `compiler/check_tests.lych` | 176 | checker tests |
-| `compiler/ir_tests.lych` | 296 | back end tests, with the cases in `tests/ir/` |
-| `compiler/check_cases.lych` | 689 | erroneous programs and the Rust compiler's output for them |
+Every file, its length and what it is for: [ARCHITECTURE.md](ARCHITECTURE.md#files).
 
 All names share one namespace with the standard library and with each other, so functions start with `px_` (`pxt_`, `ckt_` and `irt_` in the tests, `cv_` `ck_` `tt_` `te_` `ts_` `ld_` `lyc_` in the checker files, `ir_`, `bw_`, `lw_`, `op_`, `ra_`, `bk_`, `xm_`, `xe_`, `pe_` and `el_` in the back end, `pk_`, `fx_`, `sm_`, `nw_`, `mc_` and `up_` in the commands), types with `Px`, `Ir`, `Lw`, `Op`, `Ra`, `Bk`, `Xm` or `Pe`, constants with `TK_`, `PX_`, `TY_`, `TYK_`, `LD_`, `IR_`, `CC_`, `IB_`, `IU_`, `IS_`, `LW_`, `LI_`, `LF_`, `LS_`, `OP_`, `RA_`, `XM_`, `XF_`, `XS_`, `XT_`, `XC_`, `PE_` or `EL_`, and enum variants with a prefix per enum: `Ty` types, `Ex` expressions, `St` statements, `El` else branches, `It` items, `Pt` string parts, `U` and `Us` the checker's input tree, `Te` and `Ts` the typed tree.
 

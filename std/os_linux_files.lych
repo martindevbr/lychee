@@ -1,0 +1,281 @@
+// Operating system layer for Linux: files.
+
+// ---- files, used by std/fs ----
+
+// True when the descriptor is a directory (fstat, st_mode).
+fn __is_dir(fd int) bool {
+	st := __scratch()
+	if __syscall(5, fd, st, 0, 0, 0, 0) != 0 { return false }
+	return __ld(st + 24) & 61440 == 16384
+}
+
+// The number of the last system call that failed in this thread, for __os_error.
+global __oserr int
+
+// The result of a system call: -1 when it failed, with the reason kept.
+fn __ok(r int) int {
+	if r >= 0 { return r }
+	__oserr = 0 - r
+	return -1
+}
+
+fn __os_name() str {
+	return "linux"
+}
+
+// The system's words for the last thing that failed in this thread, with its number.
+fn __os_error() str {
+	names := "1 Operation not permitted;2 No such file or directory;4 Interrupted system call;5 Input/output error;7 Argument list too long;8 Exec format error;9 Bad file descriptor;11 Resource temporarily unavailable;12 Cannot allocate memory;13 Permission denied;16 Device or resource busy;17 File exists;18 Invalid cross-device link;20 Not a directory;21 Is a directory;22 Invalid argument;23 Too many open files in system;24 Too many open files;26 Text file busy;27 File too large;28 No space left on device;30 Read-only file system;32 Broken pipe;36 File name too long;39 Directory not empty;40 Too many levels of symbolic links;122 Disk quota exceeded"
+	for e in split(names, ";") {
+		at := find(e, " ")
+		if e[..at] == str(__oserr) { return "${e[at + 1..]} (os error ${__oserr})" }
+	}
+	return "Unknown error ${__oserr} (os error ${__oserr})"
+}
+
+// True for a directory itself; false for a link to one (lstat).
+fn __os_is_dir(path str) bool {
+	st := __scratch()
+	if __ok(__syscall(6, __buf(__addr(path)), st, 0, 0, 0, 0)) != 0 { return false }
+	return __ld(st + 24) & 61440 == 16384
+}
+
+fn __os_rmdir(path str) bool {
+	return __ok(__syscall(84, __buf(__addr(path)), 0, 0, 0, 0, 0)) == 0
+}
+
+fn __os_chmod(path str, mode int) bool {
+	return __ok(__syscall(90, __buf(__addr(path)), mode, 0, 0, 0, 0)) == 0
+}
+
+// The full path with links and `..` resolved, or "".
+fn __os_full(path str) str {
+	// O_PATH | O_CLOEXEC; the system then tells the name of what the descriptor stands for.
+	fd := __ok(__syscall(2, __buf(__addr(path)), 2621440, 0, 0, 0, 0))
+	if fd < 0 { return "" }
+	link := "/proc/self/fd/${fd}"
+	buf := make([]byte, 4096)
+	n := __ok(__syscall(89, __buf(__addr(link)), __buf(__addr(buf)), 4095, 0, 0, 0))
+	__os_close(fd)
+	if n <= 0 { return "" }
+	return str(buf)[..n]
+}
+
+// Opens a file and returns its descriptor, or -1. Mode 0 reads, 1 creates or truncates
+// for writing, 2 writes at the end and creates the file when missing.
+fn __os_open(path str, mode int) int {
+	flags := 0
+	if mode == 1 { flags = 577 }
+	if mode == 2 { flags = 1089 }
+	fd := __ok(__syscall(2, __buf(__addr(path)), flags, 420, 0, 0, 0))
+	if fd < 0 { return -1 }
+	if mode == 0 && __is_dir(fd) {
+		__os_close(fd)
+		return __ok(-21)
+	}
+	// O_APPEND already writes at the end; the seek keeps the position visible too.
+	if mode == 2 { __syscall(8, fd, 0, 2, 0, 0, 0) }
+	return fd
+}
+
+fn __os_size(h int) int {
+	st := __scratch()
+	if __syscall(5, h, st, 0, 0, 0, 0) != 0 { return 0 }
+	return __ld(st + 48)
+}
+
+// Time of the last change of an open file, in seconds since 1970, or 0.
+fn __os_mtime(h int) int {
+	st := __scratch()
+	if __syscall(5, h, st, 0, 0, 0, 0) != 0 { return 0 }
+	return __ld(st + 88)
+}
+
+// Makes a file readable and writable by its owner only (mode 600).
+fn __os_private(path str) {
+	__syscall(90, __buf(__addr(path)), 384, 0, 0, 0, 0)
+}
+
+// Reads up to n bytes. Returns the count, 0 at the end of the file or on failure.
+fn __os_read(h int, p int, n int) int {
+	while true {
+		k := __syscall(0, h, p, n, 0, 0, 0)
+		if k == -4 { continue }
+		if k < 0 { return 0 }
+		return k
+	}
+}
+
+// Writes n bytes. Returns the count written, or -1.
+fn __os_put(h int, p int, n int) int {
+	return __write_all(h, p, n)
+}
+
+fn __os_close(h int) {
+	__syscall(3, h, 0, 0, 0, 0, 0)
+}
+
+// True when path is a file that can be opened for reading.
+fn __os_exists(path str) bool {
+	fd := __os_open(path, 0)
+	if fd == -1 { return false }
+	__os_close(fd)
+	return true
+}
+
+fn __os_delete(path str) bool {
+	return __ok(__syscall(87, __buf(__addr(path)), 0, 0, 0, 0, 0)) == 0
+}
+
+fn __os_mkdir(path str) bool {
+	return __ok(__syscall(83, __buf(__addr(path)), 493, 0, 0, 0, 0)) == 0
+}
+
+// Names of the entries of a directory in system order, or none when it cannot be listed.
+fn __os_dir(path str) ?[]str {
+	// O_RDONLY | O_DIRECTORY
+	fd := __ok(__syscall(2, __buf(__addr(path)), 65536, 0, 0, 0, 0))
+	if fd < 0 { return none }
+	out := make([]str, 0)
+	buf := make([]byte, 8192)
+	b := __buf(__addr(buf))
+	while true {
+		n := __syscall(217, fd, b, 8192, 0, 0, 0)
+		if n <= 0 { break }
+		// Each record: inode, offset, record length (2 bytes at 16), type, name from byte 19.
+		at := 0
+		while at < n {
+			s := __cstr(b + at + 19)
+			if s != "." && s != ".." { out = append(out, s) }
+			at += __ldb(b + at + 16) + __ldb(b + at + 17) * 256
+		}
+	}
+	__os_close(fd)
+	return out
+}
+
+// ---- positional file access, used by std/db ----
+
+// Opens a file for reading and writing, creating it when missing, and takes an exclusive
+// advisory lock (flock) so a second program cannot open it the same way. Returns the
+// descriptor, or -1.
+fn __os_open_excl(path str) int {
+	// O_RDWR | O_CREAT | O_CLOEXEC
+	fd := __syscall(2, __buf(__addr(path)), 524354, 420, 0, 0, 0)
+	if fd < 0 { return -1 }
+	// LOCK_EX | LOCK_NB
+	if __syscall(73, fd, 6, 0, 0, 0, 0) != 0 {
+		__os_close(fd)
+		return -1
+	}
+	return fd
+}
+
+// Reads up to n bytes at offset off. Returns the count, less at the end of the file.
+fn __os_pread(h int, p int, n int, off int) int {
+	done := 0
+	while done < n {
+		k := __syscall(17, h, p + done, n - done, off + done, 0, 0)
+		if k == -4 { continue }
+		if k <= 0 { return done }
+		done += k
+	}
+	return done
+}
+
+// Writes n bytes at offset off. Returns true when all were written.
+fn __os_pwrite(h int, p int, n int, off int) bool {
+	done := 0
+	while done < n {
+		k := __syscall(18, h, p + done, n - done, off + done, 0, 0)
+		if k == -4 { continue }
+		if k <= 0 { return false }
+		done += k
+	}
+	return true
+}
+
+// Waits until the data written to the file is on the disk.
+fn __os_sync(h int) bool {
+	while true {
+		k := __syscall(74, h, 0, 0, 0, 0, 0)
+		if k != -4 { return k == 0 }
+	}
+}
+
+// Sets the length of the file.
+fn __os_truncate(h int, size int) bool {
+	return __syscall(77, h, size, 0, 0, 0, 0) == 0
+}
+
+// ---- files of uploads, used by std/http ----
+
+// Creates a file that does not exist yet, for writing. Returns its descriptor, or -1.
+fn __os_create(path str) int {
+	// O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC
+	fd := __syscall(2, __buf(__addr(path)), 524481, 420, 0, 0, 0)
+	if fd < 0 { return -1 }
+	return fd
+}
+
+// Gives a file another name, replacing a file that has it. 0 when done, -1 when it failed, -2
+// when the two places are on different disks.
+fn __os_rename(from str, to str) int {
+	r := __syscall(82, __buf(__addr(from)), __buf(__addr(to)), 0, 0, 0, 0)
+	if r == 0 { return 0 }
+	// EXDEV
+	if r == -18 { return -2 }
+	return __ok(r)
+}
+
+// A directory that only this user can open (mode 700).
+fn __os_mkdir_private(path str) {
+	__syscall(83, __buf(__addr(path)), 448, 0, 0, 0, 0)
+}
+
+fn __os_pid() int {
+	return __syscall(39, 0, 0, 0, 0, 0, 0)
+}
+
+// Whether a process with this id is running.
+fn __os_alive(pid int) bool {
+	// ESRCH: no such process. Another user's process answers EPERM.
+	return __syscall(62, pid, 0, 0, 0, 0, 0) != -3
+}
+
+// Makes room for n open connections and returns how many the system allows: every one is a
+// file descriptor, and 64 are left for the rest of the program. A process may raise its own
+// limit (RLIMIT_NOFILE), often 1024, up to the hard one.
+fn __os_room(n int) int {
+	lim := __scratch()
+	__st(lim, 0)
+	if __syscall(302, 0, 7, 0, lim, 0, 0) != 0 { return n }
+	have := __ld(lim)
+	hard := __ld(lim + 8)
+	// -1 is no limit.
+	if have >= 0 && have < n + 64 {
+		if hard >= 0 { have = min(n + 64, hard) } else { have = n + 64 }
+		__st(lim, have)
+		__syscall(302, 0, 7, lim, 0, 0, 0)
+	}
+	if have < 0 { return n }
+	return max(min(n, have - 64), 16)
+}
+
+// Connections of a server unless http_max_conns says otherwise.
+fn __os_conns() int {
+	return 10000
+}
+
+// Waits until the names in the directory of a path are on the disk.
+fn __os_sync_dir(path str) {
+	at := len(path)
+	while at > 0 && path[at - 1] != '/' { at -= 1 }
+	dir := "."
+	if at > 0 { dir = path[..at] }
+	// O_RDONLY | O_DIRECTORY | O_CLOEXEC
+	fd := __syscall(2, __buf(__addr(dir)), 589824, 0, 0, 0, 0)
+	if fd < 0 { return }
+	__os_sync(fd)
+	__os_close(fd)
+}
