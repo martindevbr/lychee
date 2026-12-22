@@ -1,0 +1,336 @@
+// A simulator of ARM64 programs: the instructions on registers of 128 bits, with those for AES, for products of polynomials and for SHA-256.
+//
+// Decoding and meaning are from the pseudocode of the manual, and share nothing with
+// arm_crypto.lych, which emits them, or with std/crypto. A register is two ints: t.d has the low
+// half, t.hi the high one.
+
+import "arm_decode.lych"
+import "arm_memory.lych"
+
+// Memory: 16 bytes, or two times 16.
+const AD_LDRQ = 100
+const AD_STRQ = 101
+const AD_LDPQ = 102
+const AD_STPQ = 103
+// ---- 16 bytes at once
+const AD_VEOR = 110
+const AD_VORR = 111
+const AD_VAND = 112
+// four words of 32 bits
+const AD_VADD = 113
+const AD_VRBIT = 114
+const AD_VREV32 = 115
+// the bytes from imm on of n and then m
+const AD_VEXT = 116
+const AD_VZERO = 117
+// general registers: into every part (size), out of part imm, into part imm
+const AD_VDUP = 118
+const AD_VUMOV = 119
+const AD_VINS = 120
+const AD_PMULL = 121
+const AD_PMULL2 = 122
+const AD_AESE = 123
+const AD_AESMC = 124
+const AD_SHA256H = 125
+const AD_SHA256H2 = 126
+const AD_SHA256SU0 = 127
+const AD_SHA256SU1 = 128
+
+// ---- decoding ----
+
+fn _bits(w int, hi int, lo int) int {
+	return (w >> lo) & ((1 << (hi - lo + 1)) - 1)
+}
+
+// The instructions of the group "Advanced SIMD" that are known, or AD_NONE.
+fn av_decode(w int, i AdInst) {
+	i.rd = _bits(w, 4, 0)
+	i.rn = _bits(w, 9, 5)
+	i.rm = _bits(w, 20, 16)
+	i.size = 16
+	three := w & 0xFFE0FC00
+	two := w & 0xFFFFFC00
+	if three == 0x6E201C00 { i.op = AD_VEOR }
+	if three == 0x4EA01C00 { i.op = AD_VORR }
+	if three == 0x4E201C00 { i.op = AD_VAND }
+	if three == 0x4EA08400 { i.op = AD_VADD }
+	if three == 0x0EE0E000 { i.op = AD_PMULL }
+	if three == 0x4EE0E000 { i.op = AD_PMULL2 }
+	if three == 0x5E004000 { i.op = AD_SHA256H }
+	if three == 0x5E005000 { i.op = AD_SHA256H2 }
+	if three == 0x5E006000 { i.op = AD_SHA256SU1 }
+	if two == 0x6E605800 { i.op = AD_VRBIT }
+	if two == 0x6E200800 { i.op = AD_VREV32 }
+	if two == 0x4E284800 { i.op = AD_AESE }
+	if two == 0x4E286800 { i.op = AD_AESMC }
+	if two == 0x5E282800 { i.op = AD_SHA256SU0 }
+	if w & 0xFFE08400 == 0x6E000000 {
+		i.op = AD_VEXT
+		i.imm = _bits(w, 14, 11)
+	}
+	if w & 0xFFFFFFE0 == 0x6F00E400 { i.op = AD_VZERO }
+	// The part of a register: the lowest bit that is set tells the size, those above it the place.
+	place := _bits(w, 20, 16)
+	log := 0
+	while log < 4 && (place >> log) & 1 == 0 { log += 1 }
+	if log != 2 && log != 3 { return }
+	small := w & 0xFFE0FC00
+	if small == 0x4E000C00 { i.op = AD_VDUP }
+	if small == 0x4E001C00 { i.op = AD_VINS }
+	if (small == 0x0E003C00 && log == 2) || (small == 0x4E003C00 && log == 3) { i.op = AD_VUMOV }
+	if i.op >= AD_VDUP && i.op <= AD_VINS {
+		i.size = 1 << log
+		i.imm = place >> (log + 1)
+	}
+}
+
+// Whether a processor with these bits of HWCAP has the instruction: AES is bit 3, PMULL 4, SHA2 6.
+fn av_has(op int, hwcap int) bool {
+	if op == AD_AESE || op == AD_AESMC { return hwcap & 8 != 0 }
+	if op == AD_PMULL || op == AD_PMULL2 { return hwcap & 16 != 0 }
+	return op < AD_SHA256H || hwcap & 64 != 0
+}
+
+// ---- parts ----
+
+fn _byte(lo int, hi int, k int) int {
+	if k < 8 { return (lo >> (8 * k)) & 255 }
+	return (hi >> (8 * (k - 8))) & 255
+}
+
+fn _set(t AxThread, d int, bytes []int) {
+	lo := 0
+	hi := 0
+	for k in 0..8 {
+		lo = lo | (bytes[k] << (8 * k))
+		hi = hi | (bytes[k + 8] << (8 * k))
+	}
+	t.d[d] = lo
+	t.hi[d] = hi
+}
+
+fn _bytes_of(t AxThread, r int) []int {
+	out := make([]int, 16)
+	for k in 0..16 { out[k] = _byte(t.d[r], t.hi[r], k) }
+	return out
+}
+
+fn _words(t AxThread, r int) []int {
+	return [t.d[r] & 0xFFFFFFFF, (t.d[r] >> 32) & 0xFFFFFFFF, t.hi[r] & 0xFFFFFFFF, (t.hi[r] >> 32) & 0xFFFFFFFF]
+}
+
+fn _set_words(t AxThread, d int, w []int) {
+	t.d[d] = (w[0] & 0xFFFFFFFF) | (w[1] << 32)
+	t.hi[d] = (w[2] & 0xFFFFFFFF) | (w[3] << 32)
+}
+
+// ---- AES ----
+
+// The product in the field of AES.
+fn _times(a int, b int) int {
+	r := 0
+	for k in 0..8 {
+		if (b >> k) & 1 == 1 { r = r ^ a }
+		a = a << 1
+		if a & 256 != 0 { a = a ^ 0x11B }
+	}
+	return r
+}
+
+// The S-box: the inverse, then a turn and sum of its bits.
+fn av_sbox() []int {
+	out := make([]int, 256)
+	for x in 0..256 {
+		inv := 0
+		for y in 1..256 {
+			if _times(x, y) == 1 { inv = y }
+		}
+		r := 0x63
+		for k in 0..5 { r = r ^ ((inv << k | inv >> (8 - k)) & 255) }
+		out[x] = r
+	}
+	return out
+}
+
+fn _aes(s AxSim, t AxThread, i AdInst) {
+	n := _bytes_of(t, i.rn)
+	out := make([]int, 16)
+	if i.op == AD_AESE {
+		if len(s.sbox) == 0 { s.sbox = av_sbox() }
+		d := _bytes_of(t, i.rd)
+		for c in 0..4 {
+			for r in 0..4 {
+				from := r + 4 * ((c + r) % 4)
+				out[r + 4 * c] = s.sbox[d[from] ^ n[from]]
+			}
+		}
+	} else {
+		for c in 0..4 {
+			for r in 0..4 {
+				a := n[4 * c + r]
+				b := n[4 * c + (r + 1) % 4]
+				out[4 * c + r] = _times(a, 2) ^ _times(b, 3) ^ n[4 * c + (r + 2) % 4] ^ n[4 * c + (r + 3) % 4]
+			}
+		}
+	}
+	_set(t, i.rd, out)
+}
+
+// ---- polynomials ----
+
+fn _polynomial(t AxThread, d int, a int, b int) {
+	lo := 0
+	hi := 0
+	for k in 0..64 {
+		if (b >> k) & 1 == 1 {
+			lo = lo ^ (a << k)
+			if k > 0 { hi = hi ^ ((a >> (64 - k)) & ax_ones(k)) }
+		}
+	}
+	t.d[d] = lo
+	t.hi[d] = hi
+}
+
+// ---- SHA-256 ----
+
+fn _ror(x int, n int) int {
+	return ((x >> n) | (x << (32 - n))) & 0xFFFFFFFF
+}
+
+// SHA256hash of the manual: four rounds. x is the half a b c d and y the half e f g h.
+fn _rounds(x []int, y []int, w []int) {
+	for e in 0..4 {
+		choose := ((y[1] ^ y[2]) & y[0]) ^ y[2]
+		major := (x[0] & x[1]) | ((x[0] | x[1]) & x[2])
+		big1 := _ror(y[0], 6) ^ _ror(y[0], 11) ^ _ror(y[0], 25)
+		big0 := _ror(x[0], 2) ^ _ror(x[0], 13) ^ _ror(x[0], 22)
+		sum := y[3] + big1 + choose + w[e]
+		x3 := (sum + x[3]) & 0xFFFFFFFF
+		y3 := (sum + big0 + major) & 0xFFFFFFFF
+		// The eight words move one place up, and the last one becomes the first.
+		for k in 0..3 { y[3 - k] = y[2 - k] }
+		y[0] = x3
+		for k in 0..3 { x[3 - k] = x[2 - k] }
+		x[0] = y3
+	}
+}
+
+fn _sha(t AxThread, i AdInst) {
+	d := _words(t, i.rd)
+	n := _words(t, i.rn)
+	m := _words(t, i.rm)
+	if i.op == AD_SHA256H {
+		_rounds(d, n, m)
+		_set_words(t, i.rd, d)
+	} else if i.op == AD_SHA256H2 {
+		_rounds(n, d, m)
+		_set_words(t, i.rd, d)
+	} else if i.op == AD_SHA256SU0 {
+		from := [d[1], d[2], d[3], n[0]]
+		for k, x in from { d[k] += _ror(x, 7) ^ _ror(x, 18) ^ (x >> 3) }
+		_set_words(t, i.rd, d)
+	} else {
+		more := [n[1], n[2], n[3], m[0]]
+		last := [m[2], m[3], 0, 0]
+		for k in 0..4 {
+			x := last[k]
+			d[k] = (d[k] + more[k] + (_ror(x, 17) ^ _ror(x, 19) ^ (x >> 10))) & 0xFFFFFFFF
+			if k < 2 { last[k + 2] = d[k] }
+		}
+		_set_words(t, i.rd, d)
+	}
+}
+
+// ---- running ----
+
+fn av_run(s AxSim, t AxThread, i AdInst) {
+	op := i.op
+	if op == AD_AESE || op == AD_AESMC {
+		_aes(s, t, i)
+	} else if op == AD_PMULL {
+		_polynomial(t, i.rd, t.d[i.rn], t.d[i.rm])
+	} else if op == AD_PMULL2 {
+		_polynomial(t, i.rd, t.hi[i.rn], t.hi[i.rm])
+	} else if op >= AD_SHA256H {
+		_sha(t, i)
+	} else if op <= AD_VAND {
+		a := t.d[i.rn]
+		b := t.d[i.rm]
+		c := t.hi[i.rn]
+		e := t.hi[i.rm]
+		if op == AD_VEOR {
+			t.d[i.rd] = a ^ b
+			t.hi[i.rd] = c ^ e
+		} else if op == AD_VORR {
+			t.d[i.rd] = a | b
+			t.hi[i.rd] = c | e
+		} else {
+			t.d[i.rd] = a & b
+			t.hi[i.rd] = c & e
+		}
+	} else if op == AD_VADD {
+		a := _words(t, i.rn)
+		for k, x in _words(t, i.rm) { a[k] += x }
+		_set_words(t, i.rd, a)
+	} else if op == AD_VRBIT {
+		b := _bytes_of(t, i.rn)
+		for k, x in b {
+			r := 0
+			for j in 0..8 { r = r | (((x >> j) & 1) << (7 - j)) }
+			b[k] = r
+		}
+		_set(t, i.rd, b)
+	} else if op == AD_VREV32 {
+		b := _bytes_of(t, i.rn)
+		out := make([]int, 16)
+		for k in 0..16 { out[k] = b[k ^ 3] }
+		_set(t, i.rd, out)
+	} else if op == AD_VEXT {
+		all := _bytes_of(t, i.rn)
+		for x in _bytes_of(t, i.rm) { append(all, x) }
+		_set(t, i.rd, all[i.imm..i.imm + 16])
+	} else if op == AD_VZERO {
+		t.d[i.rd] = 0
+		t.hi[i.rd] = 0
+	} else if op == AD_VDUP {
+		v := t.x[i.rn]
+		if i.size == 4 { v = (v & 0xFFFFFFFF) | (v << 32) }
+		t.d[i.rd] = v
+		t.hi[i.rd] = v
+	} else if op == AD_VUMOV {
+		v := t.d[i.rn]
+		if i.size == 8 && i.imm == 1 { v = t.hi[i.rn] }
+		if i.size == 4 { v = _words(t, i.rn)[i.imm] }
+		if i.rd != 31 { t.x[i.rd] = v }
+		if s.weak { t.when[i.rd] = s.clock }
+	} else {
+		v := t.x[i.rn]
+		if i.size == 8 {
+			if i.imm == 0 { t.d[i.rd] = v } else { t.hi[i.rd] = v }
+		} else {
+			w := _words(t, i.rd)
+			w[i.imm] = v
+			_set_words(t, i.rd, w)
+		}
+	}
+}
+
+// 16 bytes as two loads or stores of 8: the processor promises no more.
+fn av_memory(s AxSim, t AxThread, i AdInst, p int, from int) {
+	pair := i.op == AD_LDPQ || i.op == AD_STPQ
+	regs := [i.rd]
+	if pair { append(regs, i.ra) }
+	how := AX_READ
+	if i.op == AD_STRQ || i.op == AD_STPQ { how = AX_WRITE }
+	if ax_place(s, p, 16 * len(regs), how) < 0 { return }
+	for k, r in regs {
+		at := p + 16 * k
+		if how == AX_WRITE {
+			ax_store(s, t, at, 8, t.d[r])
+			ax_store(s, t, at + 8, 8, t.hi[r])
+		} else {
+			t.d[r] = ax_load(s, t, at, 8, from, 33)
+			t.hi[r] = ax_load(s, t, at + 8, 8, from, 33)
+		}
+	}
+}

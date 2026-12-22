@@ -12,6 +12,7 @@
 // code of this compiler runs in the process.
 
 import "arm_asm.lych"
+import "arm_crypto.lych"
 import "arm_func.lych"
 import "arm_stubs.lych"
 import "arm_sys.lych"
@@ -28,10 +29,15 @@ import "regalloc.lych"
 import "x64.lych"
 import "x64_asm.lych"
 
+// Whether the machine code of a function comes from the compiler.
+fn _is_code(name str) bool {
+	return an_is_stub(name) || aq_is(name)
+}
+
 fn am_prepare(cx LwCx, lowered []?IrFunc) BkProg {
 	p := BkProg{cx: cx, copies: op_copies(true), linux: true, funcs: lowered, keep: [], helpers: [cx.index["__arm_copy"], cx.index["__arm_fill"], -1, -1]}
 	for i, f in cx.prog.funcs {
-		if an_is_stub(f.name) { p.funcs[i] = none }
+		if _is_code(f.name) { p.funcs[i] = none }
 	}
 	entry := cx.index["__entry"]
 	main := cx.index["main"] or -1
@@ -137,12 +143,13 @@ fn am_generate(p BkProg, listing bool) XmGen {
 	stop_at := -1
 	code_at := -1
 	for i, f in prog.funcs {
-		if !p.keep[i] || !an_is_stub(f.name) { continue }
+		if !p.keep[i] || !_is_code(f.name) { continue }
 		while len(out.code) % 16 != 0 { am_word_to(out.code, 0xD503201F) }
 		at := len(out.code)
 		g.fn_off[i] = at
 		a := xm_asm([])
-		needs := an_stub(a, f.name, len(prog.global_names))
+		needs := AN_NONE
+		if aq_is(f.name) { aq_stub(a, f.name, out.consts) } else { needs = an_stub(a, f.name, len(prog.global_names)) }
 		ok := am_resolve(a)
 		assert ok
 		xm_append(g, a)

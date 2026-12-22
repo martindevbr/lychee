@@ -280,11 +280,28 @@ fn xe_float(e XmEmit, op int, d int, x int, y int) {
 	xe_fin_x(e, d, xd)
 }
 
+// r11 = what the processor has, as __cpu gives it. Not from the globals of the thread: std/linalg
+// has threads without any (__os_share). The word is the one of the main thread, found from the
+// code, and whoever finds it empty fills it; they all write the same.
+fn xe_cpu(e XmEmit, cpu int) {
+	a := e.a
+	ask := xm_label(a)
+	back := xm_label(a)
+	xm_data_ref(a, xm_rip(a, 0x8B, XM_S1), XM_ZEROS + 8 * cpu)
+	xm_alu(a, 0x85, XM_S1, XM_S1)
+	xm_jcc(a, CC_EQ, ask)
+	xm_bind(a, back)
+	append(e.stubs, XmStub{kind: XT_CPU, entry: ask, back: back})
+}
+
 // d = a * b + c, rounded once: the instruction, or the function where the processor has none.
 fn xe_fma(e XmEmit, i IrInst) {
 	a := e.a
 	cpu := e.g.cpu_bits
-	if cpu >= 0 { xe_tls(e, 0x8B, XM_S0, cpu) }
+	if cpu >= 0 {
+		xe_cpu(e, cpu)
+		xm_mov(a, XM_S0, XM_S1)
+	}
 	xm_movaps(a, 0, xe_src_x(e, i.c, 0))
 	x := i.a
 	y := i.b
