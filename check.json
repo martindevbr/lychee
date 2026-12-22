@@ -58,7 +58,7 @@
  ],
  "copies": {
   "tests/tools/interpreter.sh": "ec64caf824c5ba291445d9ad8821f020d9e0d07fc8bd44b25d260bb86c9b913f",
-  ".github/workflows/ci.yml": "22da9d75af4e5e7cdca690cd65d3e3f402b023dd245c017063176f51eed5cab2"
+  ".github/workflows/ci.yml": "5c3418b24ae76d14814e5688f779072356c1b36e8fe3f8e832df3aadf317cbad"
  },
  "steps": [
   {"name": "suite:{name}", "each": ["tests/*.lych", "compiler/tests.lych", "compiler/*_tests.lych"], "secs": 300, "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{lychee}", "test", "{file}"]},
@@ -74,6 +74,7 @@
   {"name": "interp-example:{name}", "each": ["site/examples/*.lych"], "but": ["*mistakes*"], "on": ["linux"], "cmd": ["bash", "-c", "root=$PWD; ended() { code=0; (cd \"$TMPDIR\" && env ${3:+\"$3\"} timeout -s KILL 60 \"$root/$1\" run \"$root/$2\" < /dev/null 2>&1) || code=$?; echo \"exit $code\"; }; diff <(ended \"$1\" \"$2\") <(ended \"$1\" \"$2\" LYCHEE_INTERP=1)", "_", "{lychee}", "{file}"]},
   {"name": "fuzz_floats", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_floats.py", "--seed", "12", "--programs", "80"]},
   {"name": "chip:{name}", "copy": "chip", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, chip; print('\\n'.join(os.path.relpath(f, chip.ROOT) for f in chip.suites() + chip.programs()))"], "env": ["LYC={tree}/{lychee}"], "secs": 1800, "on": ["linux"], "must": ["all the same"], "cmd": ["{python}", "tests/tools/chip.py", "{file}"]},
+  {"name": "chip-s3:{name}", "copy": "chip", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, chip; print('\\n'.join(os.path.relpath(f, chip.ROOT) for f in chip.suites() + chip.programs()))"], "env": ["CHIP_TARGET=esp32s3", "LYC={tree}/{lychee}"], "secs": 1800, "on": ["linux"], "must": ["all the same"], "cmd": ["{python}", "tests/tools/chip.py", "{file}"]},
   {"name": "wasm:{name}", "copy": "wasm", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, wasm; print('\\n'.join(os.path.relpath(f, wasm.ROOT) for f in wasm.suites() + wasm.programs()))"], "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "must": ["all the same"], "cmd": ["{python}", "tests/tools/wasm.py", "{file}"]},
   {"name": "bootstrap", "must": ["all passed"], "cmd": ["{python}", "tests/tools/bootstrap.py", "--no-wsl"]},
   {"name": "compare_cli", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/compare_cli.py", "--lyc", "{lychee}", "--other", "recorded"]},

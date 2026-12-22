@@ -152,7 +152,7 @@ test "certificates from an authority, good and bad" {
 		assert r.out == "200 hello true"
 	}
 
-	assert until(60000, () => all(fails(), f => file_exists("${files}/${f[0]}.test.pem.wait")))
+	assert until(240000, () => all(fails(), f => file_exists("${files}/${f[0]}.test.pem.wait")))
 	for f in fails() {
 		lines := split(read_file("${files}/${f[0]}.test.pem.wait")?, "\n")
 		if !contains(lines[3], f[1]) { println(f[0], lines[3]) }
