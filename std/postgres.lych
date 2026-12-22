@@ -41,11 +41,35 @@ fn pg_query(db Pg, sql str, args []str) ![]map[str]str {
 // A column that is missing is an error, and so is NULL unless the field is optional. A field may
 // be a list or a struct for a column that is an array or json.
 fn pg_query_as[T](db Pg, sql str, args []str) ![]T {
+	a := __pg_run(db, __pg_sql(sql), args, __PG_VALUES)?
 	out := make([]T, 0)
-	for text in __pg_run(db, __pg_sql(sql), args, __PG_JSON)?.texts {
-		append(out, __json_decode_row[T](text) catch e { fail "postgres: ${e}" })
+	fields := __row_names[T]()
+	places := __row_places(fields, map(a.cols, c => c.name))
+	row := __row_of(__as_str(a.raw), len(fields), false)
+	n := len(places)
+	for i in 0..a.read {
+		for k, at in places {
+			if at >= 0 { row.at[at] = a.cuts[i * n + k] }
+		}
+		row.bad = false
+		append(out, __row_dec[T](row) catch e { __json_decode_row[T](__pg_row_json(a, i)) catch e { fail "postgres: ${e}" } })
 	}
 	return out
+}
+
+// A row as a JSON object with a text for each value.
+fn __pg_row_json(a PgAnswer, row int) str {
+	out := make([]byte, 0)
+	append(out, '{')
+	for k, col in a.cols {
+		if k > 0 { append(out, ',') }
+		__json_quote(out, col.name)
+		append(out, ':')
+		w := a.cuts[row * len(a.cols) + k]
+		if w < 0 { push(out, "null") } else { __json_quote(out, __as_str(a.raw)[w >> 32..(w >> 32) + (w & 0xFFFFFFFF)]) }
+	}
+	append(out, '}')
+	return __as_str(out)
 }
 
 // The only row of a query, or none. More than one row is an error.

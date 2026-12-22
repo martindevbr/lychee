@@ -24,14 +24,20 @@ struct PgCol {
 	name str
 	oid int
 	elem int
+	// Programs get another text than the one that the server sends.
+	differs bool
 }
 
 // What comes back from a statement.
 struct PgAnswer {
 	cols []PgCol
-	// With __PG_MAPS, and with __PG_JSON each row as a JSON object.
+	// With __PG_MAPS.
 	rows []map[str]str
-	texts []str
+	// With __PG_VALUES: how many rows, for each of their values where it begins in `raw` << 32 | its
+	// length, or -1 for NULL, and the bytes.
+	read int
+	cuts []int
+	raw []byte
 	// Rows that were changed or read, by the count of the server, and the tag that has it.
 	count int
 	tag str
@@ -42,7 +48,7 @@ struct PgAnswer {
 
 const __PG_COUNT = 0
 const __PG_MAPS = 1
-const __PG_JSON = 2
+const __PG_VALUES = 2
 
 // The longest message, and the longest answer, that is taken. PostgreSQL itself has 1 GB for a
 // value. Memory grows with what arrives, not with the length announced.
@@ -346,7 +352,9 @@ fn __pg_columns(p PgConn, a PgAnswer, how int) ! {
 		// One would hide the other.
 		if has(seen, name) && how != __PG_COUNT && a.error == "" { a.error = "postgres: two columns have the name ${__pg_clean(name)}: rename one with `as` (42701)" }
 		seen[name] = true
-		append(cols, PgCol{name: name, oid: oid, elem: __pg_elem(oid)})
+		elem := __pg_elem(oid)
+		differs := elem != 0 || oid == __PG_BOOL || oid == __PG_BYTEA || oid == __PG_TIMESTAMP || oid == __PG_TIMESTAMPTZ
+		append(cols, PgCol{name: name, oid: oid, elem: elem, differs: differs})
 	}
 	a.cols = cols
 }
@@ -357,37 +365,55 @@ fn __pg_row(p PgConn, a PgAnswer, how int) ! {
 	b := p.net.buf
 	n := __pg_int(p, 2)?
 	if n != len(a.cols) { __pg_broken(p, "a row with another number of columns", "08P01")? }
+	if how == __PG_VALUES {
+		__pg_values(p, a)?
+		return
+	}
 	row := make(map[str]str)
-	out := make([]byte, 0)
-	if how == __PG_JSON { append(out, '{') }
-	for i, col in a.cols {
+	for col in a.cols {
 		size := __pg_int(p, 4)?
-		empty := size == 0xFFFFFFFF
-		value := ""
-		if !empty {
-			if size > p.end - p.at { __pg_broken(p, "a value longer than its message", "08P01")? }
-			value = __as_str(b)[p.at..p.at + size]
-			p.at += size
-			if col.elem != 0 || col.oid == __PG_BOOL || col.oid == __PG_BYTEA || col.oid == __PG_TIMESTAMP || col.oid == __PG_TIMESTAMPTZ {
-				value = __pg_value(col.oid, col.elem, value) catch e {
-					if a.error == "" { a.error = e }
-					""
-				}
-			}
-		}
-		if how == __PG_MAPS {
-			if !empty { row[col.name] = value }
+		if size == 0xFFFFFFFF { continue }
+		if size > p.end - p.at { __pg_broken(p, "a value longer than its message", "08P01")? }
+		value := __as_str(b)[p.at..p.at + size]
+		p.at += size
+		if col.differs { value = __pg_value_of(a, col, value) }
+		row[col.name] = value
+	}
+	append(a.rows, row)
+}
+
+fn __pg_value_of(a PgAnswer, col PgCol, text str) str {
+	return __pg_value(col.oid, col.elem, text) catch e {
+		if a.error == "" { a.error = e }
+		""
+	}
+}
+
+// Keeps the values of a row as they came, for structs.
+fn __pg_values(p PgConn, a PgAnswer) ! {
+	b := p.net.buf
+	// The same bytes in raw are this much further on.
+	move := len(a.raw) - p.at
+	at := p.at
+	end := p.end
+	__net_copy(p.net, at, end, a.raw)
+	for col in a.cols {
+		if at + 4 > end { __pg_broken(p, "a message of the server that is too short", "08P01")? }
+		size := get_u32(b, at)
+		at += 4
+		if size == 0xFFFFFFFF {
+			append(a.cuts, -1)
 			continue
 		}
-		if i > 0 { append(out, ',') }
-		__json_quote(out, col.name)
-		append(out, ':')
-		if empty { push(out, "null") } else { __json_quote(out, value) }
+		if size > end - at { __pg_broken(p, "a value longer than its message", "08P01")? }
+		if col.differs {
+			value := __pg_value_of(a, col, __as_str(b)[at..at + size])
+			append(a.cuts, (len(a.raw) << 32) | len(value))
+			push(a.raw, value)
+		} else {
+			append(a.cuts, ((at + move) << 32) | size)
+		}
+		at += size
 	}
-	if how == __PG_MAPS {
-		append(a.rows, row)
-	} else {
-		append(out, '}')
-		append(a.texts, __as_str(out))
-	}
+	a.read += 1
 }
