@@ -1,0 +1,94 @@
+// Part of std/jobs: jobs that come again and again.
+//
+// The program says at each start which there are; the table "jobs_times" remembers the last time
+// that each ran, as a number: of the interval since 1970, or of the day in the zone. A time
+// is due when its number is past that one. Times missed while the program was off give one job.
+
+struct JobTime {
+	kind str
+	// The row in "jobs_times".
+	id int
+	slot int
+	// Every so many seconds, or 0: each day at `clock` seconds after midnight in `zone`.
+	every int
+	clock int
+	zone Zone
+}
+
+// Adds a job of this kind every so many seconds, at multiples of them: 600 is at 12:00, 12:10,
+// 12:20. A job whose turn comes while the one before still waits or runs is left out.
+fn jobs_every(j Jobs, kind str, seconds int) ! {
+	if seconds < 1 { fail "jobs: an interval of ${seconds} seconds" }
+	__jobs_plan(j, "${kind} every ${seconds}", JobTime{kind: kind, every: seconds, zone: zone_fixed(0)})?
+}
+
+// Adds a job of this kind each day when clocks in the zone show `clock`, as "06:00": once a day,
+// also on the days when clocks change. A time that clocks skip that day is taken an hour later,
+// one that they show twice the first time.
+fn jobs_daily(j Jobs, kind str, clock str, zone Zone) ! {
+	p := split(clock, ":")
+	ok := len(p) == 2
+	if ok { ok = is_digits(p[0]) && is_digits(p[1]) && len(p[0]) < 3 && len(p[1]) == 2 }
+	seconds := 0
+	if ok { seconds = parse_int(p[0])? * 3600 + parse_int(p[1])? * 60 }
+	if !ok || seconds >= 86400 || parse_int(p[1])? > 59 { fail "jobs: '${clock}' is not a time of day like 06:00" }
+	__jobs_plan(j, "${kind} daily ${clock} ${zone.name}", JobTime{kind: kind, clock: seconds, zone: zone})?
+}
+
+fn __jobs_plan(j Jobs, name str, t JobTime) ! {
+	rows := db_select(j.db, Query{table: "jobs_times", where: "name", eq: name})
+	if len(rows) > 0 {
+		t.id = __job_int(rows[0], "id")
+		t.slot = __job_int(rows[0], "slot")
+	} else {
+		// A new one waits for its next time.
+		t.slot = __job_slot(t, __jobs_now(j))
+		t.id = db_insert(j.db, "jobs_times", {"name": name, "slot": str(t.slot), "job": "0"})?
+	}
+	append(j.times, t)
+}
+
+// The number of the last time at or before now.
+fn __job_slot(t JobTime, now int) int {
+	if t.every > 0 { return now / t.every }
+	day := date_to_unix(zone_date(t.zone, now)) / 86400 + 1
+	while __job_slot_time(t, day) > now { day -= 1 }
+	return day
+}
+
+// When the time with this number is.
+fn __job_slot_time(t JobTime, slot int) int {
+	if t.every > 0 { return slot * t.every }
+	return zone_unix(t.zone, date_from_unix(slot * 86400 + t.clock))
+}
+
+// 2026-01-01: a clock that shows less was not set yet.
+const __JOB_CLOCK_SET = 1767225600
+
+fn __jobs_times_step(j Jobs, now int) ! {
+	if now < __JOB_CLOCK_SET { return }
+	for t in j.times {
+		slot := __job_slot(t, now)
+		if slot == t.slot { continue }
+		// A clock that was set back: an interval goes on from here, and a day that has had its
+		// job has no other, unless the clock had been wrong by days.
+		if slot < t.slot {
+			if t.every == 0 && slot == t.slot - 1 { continue }
+			db_update(j.db, "jobs_times", t.id, {"slot": str(slot)})?
+			t.slot = slot
+			continue
+		}
+		row := db_row(j.db, "jobs_times", t.id) or make(map[str]str)
+		before := db_row(j.db, "jobs", __job_int(row, "job")) or {"at": "failed"}
+		db_transaction(j.db, () => {
+			changes := {"slot": str(slot)}
+			if (before["at"] or "") == "failed" {
+				id := db_insert(j.db, "jobs", {"kind": t.kind, "data": "null", "at": str(now), "due": str(__job_slot_time(t, slot)), "set": str(now), "try": "0", "error": ""})?
+				changes["job"] = str(id)
+			}
+			db_update(j.db, "jobs_times", t.id, changes)?
+			return true
+		})?
+		t.slot = slot
+	}
+}
