@@ -257,6 +257,8 @@ The HTTP client now exists, so this is possible. Simplicity matters more than fe
 
 ### 5.1 `select` and timeouts on channels (P2, M)
 
+**Done** (after 0.13): `select(a, b, ms)`, `recv(c, ms)`, limits with `make(chan T, n)`, and `ws_messages`. The cost of these to plain `send` and `recv` is not measured yet.
+
 **In short:** a thread can wait on one channel only, and forever.
 
 **Underneath:**

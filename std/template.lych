@@ -7,7 +7,9 @@
 // gets every sign escaped. {{url:x}} {{js:x}} {{attr:x}} {{css:x}} {{enc:x}} {{html:x}}
 // choose the escaping by hand. {{{name}}} inserts the value as it is.
 // {{#items}}...{{/items}} repeats its body for each element of a list, and
-// {{^items}}...{{/items}} renders its body when the list is empty or missing.
+// {{^items}}...{{/items}} renders its body when the list is empty or missing. With the name
+// of a value instead of a list, the body of {{#error}} is rendered when the value is not empty
+// and that of {{^error}} when it is.
 // A template is split into pieces first, so every error is found before any output.
 
 // One piece of a template. kind: 0 text, 1 escaped value, 2 raw value, 3 section,
@@ -478,7 +480,9 @@ fn __tpl_run(pieces []TplPiece, from int, to int, scopes []map[str]str, lists ma
 			}
 		} else if pc.kind == 3 || pc.kind == 4 {
 			items := lists[pc.text] or []
-			if pc.kind == 3 {
+			if len(items) == 0 && !has(lists, pc.text) && (__tpl_lookup(scopes, pc.text) or "") != "" {
+				if pc.kind == 3 { buf = __tpl_run(pieces, i + 1, pc.end, scopes, lists, buf)? }
+			} else if pc.kind == 3 {
 				for item in items {
 					scopes = append(scopes, item)
 					buf = __tpl_run(pieces, i + 1, pc.end, scopes, lists, buf)?

@@ -60,6 +60,25 @@ fn patient(ws Ws, n int) ! {
 	}
 }
 
+// Waits for its client and for another thread at the same time.
+fn both(ws Ws, news chan str) ! {
+	msgs := ws_messages(ws)
+	quiet := 0
+	while quiet < 3 {
+		i := select(msgs, news, 100)
+		if i == 0 {
+			m := recv(msgs)?
+			if m == "bye" { return }
+			ws_send(ws, "you: ${m}")?
+		}
+		if i == 1 { ws_send(ws, "news: ${recv(news)?}")? }
+		if i == -1 {
+			quiet += 1
+			ws_send(ws, "quiet")?
+		}
+	}
+}
+
 struct App {
 	left chan str
 }
@@ -70,6 +89,7 @@ fn handle(req Request, app App) Response {
 	if req.path == "/room" { return ws_accept(req, room, query_get(req.query, "name") or "") }
 	if req.path == "/watched" { return ws_accept(req, watched, app.left) }
 	if req.path == "/pushed" { return ws_accept(req, pushed, 0) }
+	if req.path == "/both" { return ws_accept(req, both, app.left) }
 	if req.path == "/patient" { return ws_accept(req, patient, 0) }
 	return Response{status: 200, body: "plain"}
 }
@@ -195,6 +215,38 @@ test "ws.timeout" {
 	ws.timeout = 0
 	assert ws_read(ws)? == "tick"
 	ws_close(ws, 1000, "")
+}
+
+test "a handler that waits for its client and for a channel" {
+	news := make(chan str)
+	base := start_server(news)
+	ws := ws_connect("ws://${base}/both")?
+	big := repeat("a", 300000)
+	// More than the channel of messages holds.
+	for i in 0..60 { ws_send(ws, "${i}")? }
+	for i in 0..60 { assert ws_read(ws)? == "you: ${i}" }
+	send(news, "one")
+	assert ws_read(ws)? == "news: one"
+	ws_send(ws, big)?
+	assert ws_read(ws)? == "you: ${big}"
+	assert ws_read(ws)? == "quiet"
+	ws_send(ws, "bye")?
+	e := ws_read(ws) catch x { x }
+	assert e == "websocket closed (1000)"
+	ws_close(ws, 1000, "")
+	// The client goes first; the handler ends by itself, the next one works.
+	for i in 0..20 {
+		c := ws_connect("ws://${base}/both")?
+		ws_send(c, "x")?
+		assert ws_read(c)? == "you: x"
+		ws_close(c, 1000, "")
+	}
+	// The client side can wait the same way.
+	c := ws_connect("ws://${base}/both")?
+	msgs := ws_messages(c)
+	assert select(msgs, 5000) == 0 && recv(msgs)? == "quiet"
+	ws_close(c, 1000, "")
+	while select(msgs) == 0 { recv(msgs) catch x { break } }
 }
 
 fn upgrade(origin str) Request {

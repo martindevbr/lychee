@@ -2548,6 +2548,12 @@ impl Checker {
 
     /// For `assert a == b` and friends: an expression producing ": <a> == <b>" from the operands.
     /// The operands are evaluated a second time, only when the assertion has already failed.
+    /// The module whose functions start like this name, when the program does not import it.
+    fn missing_module(&self, name: &str) -> Option<&'static str> {
+        const OF: [(&str, &str, &str); 4] = [("db_", "db_open", "std/db"), ("web_", "web_setup", "std/web"), ("ws_", "ws_accept", "std/ws"), ("http_", "http_serve", "std/http")];
+        OF.iter().find(|m| name.starts_with(m.0) && !self.sigs.contains_key(m.1)).map(|m| m.2)
+    }
+
     fn assert_detail(&mut self, cond: &Expr) -> Option<Expr> {
         let pos = cond.pos;
         let (op, l, r): (&str, &Expr, &Expr) = match &cond.kind {
@@ -2558,6 +2564,8 @@ impl Checker {
             },
             EK::Binary(op, l, r) if matches!(*op, "==" | "!=" | "<" | "<=" | ">" | ">=") => match (&l.kind, &r.kind) {
                 (EK::Call(n, a), _) if n == "__strcmp" => (*op, &a[0], &a[1]),
+                // contains(text, part) is find(text, part) >= 0; the position says nothing.
+                (EK::Call(n, a), EK::Int(0)) if n == "find" && *op == ">=" => ("contains", &a[0], &a[1]),
                 // Enums without values compare by tag; show the variants.
                 (EK::Len(x), EK::Len(y)) if matches!(x.ty, Type::Struct(_)) => (*op, &**x, &**y),
                 _ => (*op, &**l, &**r),
@@ -2904,7 +2912,7 @@ impl Checker {
                 self.expr(&mut n);
                 self.want(&n, &Type::Int, "length");
                 if let Type::Chan(_) = &t {
-                    return (EK::Call("__chan_new".into(), Vec::new()), t);
+                    return (EK::Call("__chan_new".into(), vec![*n]), t);
                 }
                 if let Type::Map(k, v) = &t {
                     let kind = if **k == Type::Str { 1 } else { 0 };
@@ -3419,7 +3427,7 @@ impl Checker {
         true
     }
 
-    /// `spawn(f, value)`, `send(c, value)`, `recv(c)` and `close(c)`. The values cross to
+    /// `spawn(f, value)`, `send(c, value)`, `recv(c)`, `select(a, b)` and `close(c)`. The values cross to
     /// another thread as copies, built by `__pack` and `__unpack` from a type descriptor.
     fn thread_builtin(&mut self, name: &str, args: &mut Vec<Expr>, pos: Pos, fok: bool) -> Option<(EK, Type)> {
         let bad = Some((EK::Int(0), Type::Err));
@@ -3514,14 +3522,37 @@ impl Checker {
                 let here = self.here(pos);
                 Some((EK::Call("__wait".into(), vec![t, here]), Type::Void))
             }
+            // select(a, b, ms): the position of the first channel with something to receive.
+            "select" => {
+                let usage = "usage: select(a, b) waits until channel a (0) or b (1) has a message or is closed; select(a, b, ms) gives -1 after ms milliseconds";
+                let ms = if args.len() > 1 && args.last().is_some_and(|a| a.ty == Type::Int) { args.pop().unwrap() } else { int(1 << 62, pos) };
+                if args.is_empty() {
+                    self.error(pos, "E013", "select needs a channel", usage);
+                    return bad;
+                }
+                let mut set = int(0, pos);
+                for c in args.drain(..) {
+                    match &c.ty {
+                        Type::Chan(_) => {}
+                        Type::Err => return bad,
+                        t => {
+                            let t = t.show();
+                            self.error(pos, "E012", format!("select needs channels, got {}", t), usage);
+                            return bad;
+                        }
+                    }
+                    set = Expr::typed(EK::Call("__sel_add".into(), vec![set, c]), pos, Type::Int);
+                }
+                Some((EK::Call("__sel_wait".into(), vec![set, ms]), Type::Int))
+            }
             "send" | "recv" | "#recv" | "close" => {
                 let n = if name == "send" { 2 } else { 1 };
                 let usage = match name {
                     "send" => "send(channel, value)",
                     "close" => "close(channel)",
-                    _ => "recv(channel)",
+                    _ => "recv(channel), or recv(channel, ms) to wait for ms milliseconds at most",
                 };
-                if args.len() != n {
+                if args.len() != n && !(name == "recv" && args.len() == 2) {
                     self.error(pos, "E013", format!("{} takes {} argument(s), got {}", name, n, args.len()), format!("usage: {}", usage));
                     return bad;
                 }
@@ -3549,8 +3580,15 @@ impl Checker {
                         if !fok {
                             self.error(pos, "E020", "the error of 'recv' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `recv(...)?`");
                         }
+                        let ms = args.pop();
+                        if let Some(ms) = &ms {
+                            self.want(ms, &Type::Int, "milliseconds to wait");
+                        }
                         let [d, defs] = self.copy_args(&t, pos);
-                        Some((EK::Call("__chan_recv".into(), vec![c, d, defs]), t))
+                        match ms {
+                            Some(ms) => Some((EK::Call("__chan_recv_ms".into(), vec![c, ms, d, defs]), t)),
+                            None => Some((EK::Call("__chan_recv".into(), vec![c, d, defs]), t)),
+                        }
                     }
                 }
             }
@@ -3948,6 +3986,9 @@ impl Checker {
                 "index_of" | "indexOf" => "use `find(s, sub)`, which returns -1 when absent".to_string(),
                 "get" => "read a map with `m[key] or default`".to_string(),
                 "panic" | "abort" | "die" => "use `fail \"message\"` in a fallible function, or `exit(1)`".to_string(),
+                "read_file" | "write_file" | "append_file" | "file_exists" | "delete_file" | "move_file" | "list_dir" | "make_dir" | "print_err" if !self.sigs.contains_key("read_file") => "add `import \"std/fs\"`".to_string(),
+                "json_encode" | "json_decode" | "json_parse" | "json_text" | "json_get" | "json_quote" | "form_decode" if !self.sigs.contains_key("json_quote") => "add `import \"std/json\"`".to_string(),
+                _ if self.missing_module(&name).is_some() => format!("add `import \"{}\"`", self.missing_module(&name).unwrap()),
                 _ if self.is_self_name(&name) => format!("a function literal cannot call itself; write a named function `fn {}(...)` instead", name),
                 _ => {
                     let hint = if self.var_type(&name).is_some() { Some(format!("'{}' is a variable, not a function", name)) } else { None };

@@ -2,6 +2,13 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `Cargo.toml`.
 
+## Unreleased
+
+- `select(a, b, ms)` waits for the first of several channels that can receive, or gives -1 when the time is over; `recv(c, ms)?` fails with "timeout"; `make(chan T, n)` makes `send` wait while n values are waiting (before, `n` was accepted and ignored). `ws_messages(ws)` gives the messages of a WebSocket as a channel.
+- `db_transaction(db, () => { ... })?` keeps all of its changes or none. Before, an error between `db_begin` and `db_commit` lost every later write. A `Db` used in another thread stops with a message; before, it was copied without a word and could damage the file.
+- Templates accept `{{#error}}...{{/error}}` for a plain value. `unix_ms()` in std/time. An unknown function names the import that has it, and a failed `assert contains(...)` shows both texts.
+- [docs/TUTORIAL.md](docs/TUTORIAL.md) builds a shared shopping list step by step, checked by CI, and [examples/board](examples/board) is a team board of about 800 lines.
+
 ## 0.13.0
 
 - **Linux, serious:** a program that had used `spawn` sent SIGKILL to other processes of the same user when it ended, often to all of them. The table of threads and the table of child process groups were two globals with one name. Versions 0.11.0 and 0.12.0 have it; programs built for Linux with them should be built again. Windows programs are not affected.

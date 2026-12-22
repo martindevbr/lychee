@@ -368,9 +368,14 @@ spawn(f, value) int      runs f(value) on a new thread and returns its number; v
 spawn(f) int             the same for a function without parameters
 wait(t)                  waits until thread t has finished
 make(chan T) chan T      a channel that carries values of type T
-send(c, value)           puts a copy of value into the channel; never waits
+make(chan T, n) chan T   the same with room for n values: send waits while n are waiting
+send(c, value)           puts a copy of value into the channel; does not wait without that n
 recv(c) !T               takes the oldest value, waiting until there is one; fails "channel closed"
                          once the channel is closed and empty
+recv(c, ms) !T           waits for ms milliseconds at most, then fails "timeout"; 0 only looks
+select(a, b, ...) int    waits until one of the channels has a value or is closed, and returns
+                         its position: 0 for the first; the first ready one in the order written
+select(a, b, ..., ms)    the same for ms milliseconds at most, then -1
 close(c)                 no more sends; receivers get what is left, then the error
 for v in c { }           receives until the channel is closed and empty
 cpus() int               number of processors the program may use
@@ -382,11 +387,25 @@ cpus() int               number of processors the program may use
 - A channel is the one thing threads share. Copying a value that contains a channel copies a handle to the same channel, so `send` on one side reaches `recv` on the other.
 - Named functions and function literals that capture nothing cross threads unchanged, as `f` and inside values. A literal that captures values keeps them in the memory of its thread and cannot cross: written in the `spawn` call it is a compile error, and reached through a variable or a value it stops the program. Pass the values as the argument instead.
 - `send` on a closed channel stops the program with a located message.
-- Channels have no capacity limit: `send` returns at once. A producer that is much faster than its consumers fills memory.
+- A channel made without a size takes any number of values, so a producer that is much faster than its consumers fills memory: give it a size, `make(chan T, 100)`. A thread that sends to its own full channel waits for ever.
+- `select` takes nothing out: call `recv` on the channel it names. The channels may carry different types. Where several threads receive from the same channel, another may be faster: use `recv(c, 0)` there, which does not wait.
 - The process ends when `main` returns, even if other threads are still running. Their unflushed output is lost; `wait` for them first.
 - `wait` takes each number once. Waiting for a number that `spawn` did not return in this thread stops the program.
 - In `lychee test`, objects that a thread never freed are added to the `leaked:` count.
 - A thread costs a system thread and its own heap (1 MB of address space at first, given back when the thread ends). Start a few per processor, not one per item: split the work into slices and use a channel of jobs.
+
+Waiting for two things at once, with a time limit:
+
+```
+fn log(j Jobs) {
+	while true {
+		i := select(j.lines, j.stop, 5000)
+		if i == 0 { println(recv(j.lines) or "") }
+		if i == 1 { return }
+		if i == -1 { println("nothing for 5 seconds") }
+	}
+}
+```
 
 Splitting a computation:
 
@@ -778,7 +797,7 @@ sort(xs, (a, b) => a.n < b.n)       stable, in place     sort_by(xs, x => x.n)  
 reverse(xs)   swap(xs, i, j)        in place
 bisect(sorted, v) int               in a sorted list, the first position whose element is not smaller than v
 exit(code int)   flush()
-spawn(f, value) int   wait(t)   send(c, value)   recv(c) !T   close(c)   cpus() int     threads, see above
+spawn(f, value) int   wait(t)   send(c, value)   recv(c) !T   recv(c, ms) !T   select(a, b, ms) int   close(c)   cpus() int     threads, see above
 ```
 
 Building long text: collect into `buf := make([]byte, 0)` with `push`, finish with `str(buf)`.
@@ -833,6 +852,7 @@ db_delete(db Db, key str) !bool        false when absent
 db_scan(db Db, from str, to str, limit int) []DbItem     from <= key < to in byte order; to "" is no end; limit 0 is all
 db_prefix(db Db, prefix str, limit int) []DbItem        struct DbItem { key str, value str }
 db_begin(db Db)    db_commit(db Db) !    db_rollback(db Db)     group changes; they nest, the outer commit writes
+db_transaction(db, () => { ... return x }) !T     the same as one call: rolls back when a step fails
 
 db_fields(pairs []str) map[str]str                  db_fields(["title", t, "user", u])
 db_insert(db Db, table str, row T) !int   row: map[str]str or a struct; returns the new id (1, 2, 3...) and sets row["id"]

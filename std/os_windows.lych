@@ -261,6 +261,12 @@ fn __os_unix_time() int {
 	return ft[0] / 10000000 - 11644473600
 }
 
+fn __os_unix_ms() int {
+	ft := make([]int, 1)
+	__filetime(ft)
+	return ft[0] / 10000 - 11644473600000
+}
+
 fn __os_sleep(ms int) {
 	__sleep(ms)
 }
@@ -1035,6 +1041,11 @@ fn __os_unlock(p int) {
 // Releases the lock, waits for a wake on cv, takes the lock again.
 fn __os_cond_wait(cv int, lock int) {
 	__cv_sleep(cv, lock, -1, 0)
+}
+
+// The same, for ms at most.
+fn __os_cond_wait_ms(cv int, lock int, ms int) {
+	__cv_sleep(cv, lock, min(ms, 0x7FFFFFFF), 0)
 }
 
 fn __os_wake(cv int) {
