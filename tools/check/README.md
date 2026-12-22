@@ -34,6 +34,7 @@ HOME/bin/check wait 17 --for 300     exit code: 0 passed, 1 not, 3 not over yet
 | `build` | done once for each state of the files that it `reads`; what it `makes` is kept |
 | `each`, `list`, `but` | files, or the lines that a command prints; one task for each, without those named in `but` |
 | `on`, `env` | systems; variables |
+| `copy` | a name: the tasks of this step run in a copy of the files of its own, since they write some that others would see |
 | `secs`, `mem` | time limit (900); memory to set aside while nothing is known (2500 MB) |
 | `must`, `never` | texts that the output of a success has, and does not have |
 | `signs`, `killed` | texts that mark the lines worth showing; texts that say that a program was killed and did not fail |

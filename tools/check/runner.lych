@@ -136,7 +136,7 @@ fn _start(d Side, t Task, lease Lease, alone bool, number int) {
 	l := Live{task: t, proc: Proc{}, lease: lease, start: time_ms(), ooms: s.ooms(), most: most, alone: alone, log: "${d.local}/logs/${number}.txt"}
 	vars := ["TMPDIR=${tmp}", "TEMP=${tmp}", "TMP=${tmp}"]
 	for e in t.env { append(vars, fill(e, {"tmp": tmp})) }
-	l.proc = s.spawn(map(t.cmd, x => fill(x, {"tmp": tmp})), "${d.local}/tree", vars, l.log, l.most) catch e {
+	l.proc = s.spawn(map(t.cmd, x => fill(x, {"tmp": tmp})), "${d.local}/${t.copy}", vars, l.log, l.most) catch e {
 		tell(d, Result{task: t.name, state: "failed", note: e})
 		return
 	}
@@ -309,18 +309,21 @@ fn _build(d Side, b Build) ! {
 	tree := "${d.local}/tree"
 	if !file_exists("${store}/done") {
 		words := words_of(d.project, d.s.name, d.home, tree)
-		t := Task{name: "build", cmd: map(b.cmd, x => fill(x, words)), env: d.project.env or [], secs: 900}
+		t := Task{name: "build", copy: "tree", cmd: map(b.cmd, x => fill(x, words)), env: d.project.env or [], secs: 900}
 		_unpack(d)?
 		if !run_tasks(d, [t]) { fail "cancelled" }
 		make_dirs(store)
 		for f in b.makes { copy_file("${tree}/${f}", "${store}/${base(f)}") catch e { fail "the build made no ${f}" } }
 		write_file("${store}/done", d.run.root)?
 	}
-	if !is_dir(tree) { return }
-	for f in b.makes {
-		make_dirs(parent("${tree}/${f}"))
-		copy_file("${store}/${base(f)}", "${tree}/${f}")?
-		chmod("${tree}/${f}", 493)?
+	for c in copies(d.project, d.s.name) {
+		place := "${d.local}/${c}"
+		if !is_dir(place) { continue }
+		for f in b.makes {
+			make_dirs(parent("${place}/${f}"))
+			copy_file("${store}/${base(f)}", "${place}/${f}")?
+			chmod("${place}/${f}", 493)?
+		}
 	}
 }
 
@@ -328,15 +331,19 @@ fn copy_file(from str, to str) ! {
 	write_file(to, read_file(from)?)?
 }
 
+// The files as they were at the start, in each copy that the project asks for.
 fn _unpack(d Side) ! {
 	make_dirs("${d.local}/logs")
-	if is_dir("${d.local}/tree") { return }
-	make_dirs("${d.local}/tree")
 	// The tar of Windows itself: the one of Git takes "D:" for the name of a machine.
 	tar := "tar"
 	if d.s.name == "windows" { tar = "${env("SystemRoot") or "C:/Windows"}/System32/tar.exe" }
-	r := run([tar, "xf", "${d.dir}/tree.tar", "-C", "${d.local}/tree"])?
-	if r.code != 0 { fail "cannot unpack the files: ${trim(r.err)}" }
+	for c in copies(d.project, d.s.name) {
+		place := "${d.local}/${c}"
+		if is_dir(place) { continue }
+		make_dirs(place)
+		r := run([tar, "xf", "${d.dir}/tree.tar", "-C", place])?
+		if r.code != 0 { fail "cannot unpack the files: ${trim(r.err)}" }
+	}
 }
 
 // The tasks of this side, after the build.
@@ -451,7 +458,7 @@ fn run_side(s Sys, home str, id str) ! {
 		append_file("${dir}/out-linux.txt", json_encode(Result{state: "end", note: "not started"}) + "\n") catch e { }
 	}
 	_save_past(d)
-	wipe("${local}/tree")
+	for c in copies(project, s.name) { wipe("${local}/${c}") }
 	wipe("${local}/tmp")
 	if local != dir { wipe(local) }
 	if bad != "" && bad != "cancelled" { tell(d, Result{task: "(run)", state: "failed", note: bad}) }

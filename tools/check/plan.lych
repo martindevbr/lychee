@@ -40,6 +40,9 @@ struct Step {
 	cmd []str
 	on ?[]str
 	env ?[]str
+	// The name of a copy of the files for the tasks of this step, because they write some
+	// that others would see. Without it they use the one that all others do.
+	copy ?str
 	// Limits: seconds, and memory in MB.
 	secs ?int
 	mem ?int
@@ -52,6 +55,8 @@ struct Task {
 	name str
 	cmd []str
 	env []str
+	// Where it runs: "tree", or "tree-" and the name of a copy.
+	copy str
 	secs int
 	mem int
 	must []str
@@ -108,13 +113,26 @@ fn finish(s Sys, cmd []str, dir str, vars []str, log str) !RunResult {
 	return RunResult{code: code, out: read_file(log) or ""}
 }
 
-// The tasks of the project for a system, in the order of the file.
+// The directories with the files that the tasks of a system need, beside each other.
+fn copies(p Project, system str) []str {
+	out := ["tree"]
+	for st in p.steps {
+		if c := st.copy {
+			if contains(st.on or [system], system) && !contains(out, "tree-${c}") { append(out, "tree-${c}") }
+		}
+	}
+	return out
+}
+
+// The tasks of the project for a system, in the order of the file. Its files are in `tree`.
 fn expand(s Sys, p Project, home str, tree str) ![]Task {
 	out := make([]Task, 0)
 	taken := make(map[str]bool)
-	words := words_of(p, s.name, home, tree)
 	for st in p.steps {
 		if !contains(st.on or [s.name], s.name) { continue }
+		place := tree
+		if c := st.copy { place = "${tree}-${c}" }
+		words := words_of(p, s.name, home, place)
 		files := [""]
 		if g := st.each {
 			files = make([]str, 0)
@@ -123,7 +141,7 @@ fn expand(s Sys, p Project, home str, tree str) ![]Task {
 			}
 		}
 		if l := st.list {
-			r := finish(s, _command(l, words, tree), tree, [], "${tree}/../list.txt")?
+			r := finish(s, _command(l, words_of(p, s.name, home, tree), tree), tree, [], "${tree}-list.txt")?
 			if r.code != 0 { fail "the list of ${st.name}: ${trim(r.out)}" }
 			files = filter(map(lines(r.out), x => slashes(trim(x))), x => x != "")
 		}
@@ -139,7 +157,7 @@ fn expand(s Sys, p Project, home str, tree str) ![]Task {
 			full := fill(st.name, words)
 			if has(taken, full) { full += "@${f}" }
 			taken[full] = true
-			append(out, Task{name: full, cmd: _command(st.cmd, words, tree), env: env, secs: st.secs or 900, mem: st.mem or 0, must: st.must or [], never: st.never or []})
+			append(out, Task{name: full, cmd: _command(st.cmd, words, place), env: env, copy: base(place), secs: st.secs or 900, mem: st.mem or 0, must: st.must or [], never: st.never or []})
 		}
 	}
 	return out
