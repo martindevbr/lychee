@@ -91,6 +91,36 @@ test "eigh by divide and conquer" {
 	}
 }
 
+// The size of what is wrong in the factors of a, and in their vectors.
+fn off(a Mat, f Svd) float {
+	k := len(f.s)
+	us := transpose(f.u)
+	for i, v in f.s {
+		assert v >= 0 && (i == 0 || v <= f.s[i - 1])
+		for j in 0..us.cols { us.data[i * us.cols + j] *= v }
+	}
+	wrong := far(matmul(transpose(us), f.vt), a) / (max_of(f.s) + 1e-300)
+	return wrong + far(matmul(transpose(f.u), f.u), eye(k)) + far(matmul(f.vt, transpose(f.vt)), eye(k))
+}
+
+test "svd by divide and conquer" {
+	// 1 on the diagonal and above it: the values are 2 cos(k pi / (2 n + 1)).
+	n := 170
+	a := eye(n)
+	for i in 1..n { set(a, i - 1, i, 1) }
+	f := svd(a)?
+	assert off(a, f) < 3e-14
+	for i, v in f.s { assert abs(v - 2 * cos(float(i + 1) * PI / float(2 * n + 1))) < 1e-14 }
+	// A zero on the diagonal, equal values, no number but zero, and sizes that are not square.
+	set(a, 80, 80, 0)
+	assert off(a, svd(a)?) < 3e-14 && svd(zeros(n, n))?.s == make([]float, n) && off(eye(n), svd(eye(n))?) < 1e-15
+	random_seed(26)
+	for s in [[129, 129], [300, 140], [140, 300]] {
+		b := rand(s[0], s[1])
+		assert off(b, svd(b)?) < 1e-13 && off(mat_scale(b, 1e300), svd(mat_scale(b, 1e300))?) < 1e-13
+	}
+}
+
 test "expm" {
 	assert expm(zeros(3, 3))? == eye(3) && expm(zeros(0, 0))? == zeros(0, 0)
 	assert far(expm(mat([[1, 0], [0, -2]]))?, mat([[E, 0], [0, exp(-2)]])) < 1e-15

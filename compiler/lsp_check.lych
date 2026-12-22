@@ -64,7 +64,7 @@ fn ls_check(path str, text str, open map[str]str, parses map[str]LdParse, std_di
 
 fn ls_check_as(path str, text str, open map[str]str, parses map[str]LdParse, std_dir str, package bool) LsCheck {
 	ide := LdIde{open: open, texts: make([]str, 0), parses: parses}
-	l := ld_start_with(std_dir, ls_mode(), ide)
+	l := ld_start_with(std_dir, ls_mode(), ide, make(map[str]LdParse))
 	l.main_dir = px_dir(path)
 	l.user_ids[ld_key(path)] = LD_MAIN_FILE
 	ld_add(l, replace(path, "\\", "/"), text, false, px_dir(path))

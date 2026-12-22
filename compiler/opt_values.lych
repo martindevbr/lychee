@@ -129,8 +129,14 @@ fn op_base(c OpRanges, x int) OpRange {
 		b := at >> 32
 		k := (at & 4294967295) - 1
 		i := c.blocks[b].insts[k]
-		if i.op == IR_BIN && i.sub == IB_ADDO && i.a == ir_reg(x) && !ir_is_reg(i.b) {
-			if i.b >= 0 { up = true } else { down = true }
+		// `t = x + 2; x = t`, as it comes from lowering, is one of them too.
+		step := i
+		if i.op == IR_MOV && ir_is_reg(i.a) {
+			t := c.def_from[ir_num(i.a)]
+			if c.def_from[ir_num(i.a) + 1] == t + 1 && c.def_at[t] != 0 { step = c.blocks[c.def_at[t] >> 32].insts[(c.def_at[t] & 4294967295) - 1] }
+		}
+		if step.op == IR_BIN && step.sub == IB_ADDO && step.a == ir_reg(x) && !ir_is_reg(step.b) {
+			if step.b >= 0 { up = true } else { down = true }
 			continue
 		}
 		one := op_result(c, i, b, k)

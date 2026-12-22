@@ -17,6 +17,21 @@ fn why[T](f fn() !T) str {
 	return ""
 }
 
+test "the sums of floats and of ints have the same bits" {
+	// Floats go through vector instructions from 32 numbers on, ints never.
+	random_seed(9)
+	for n in [1, 5, 31, 32, 33, 64, 71, 1000] {
+		is := map(make([]int, n), x => random(1000000007) - 400000000)
+		xs := map(is, i => float(i))
+		assert mean(xs)? == mean(is)? && pstdev(xs)? == pstdev(is)?
+		if n > 2 { assert correlation(xs, map(xs, x => x * x))? == correlation(is, map(xs, x => x * x))? }
+	}
+	big := make([]float, 40, 1.7e308)
+	assert abs(mean(big)? / 1.7e308 - 1) < 1e-15
+	big[37] = 0.0 / 0.0
+	assert starts_with(error_of(mean(big)) or "", "mean: number 37 is nan")
+}
+
 test "one list" {
 	xs := [3, 1, 4, 1, 5, 9, 2, 6]
 	assert mean(xs)? == 3.875 && median(xs)? == 3.5 && xs[0] == 3

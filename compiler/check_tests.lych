@@ -28,9 +28,15 @@ fn ckt_walk(dir str, w CktWalk) {
 
 // The diagnostics of a loaded program, one per line, or "ok".
 fn ckt_text(r PxLoaded) str {
+	return ckt_text_as(r, false)
+}
+
+// With `only`, the functions of the library stay unread as in `lychee check`.
+fn ckt_text_as(r PxLoaded, only bool) str {
 	lines := make([]str, 0)
 	for d in r.diags { append(lines, px_diag_text(d)) }
 	if len(lines) == 0 {
+		r.prog.errors_only = only
 		for d in px_check(r.prog).diags { append(lines, px_diag_text(d)) }
 	}
 	if len(lines) == 0 { return "ok" }
@@ -38,16 +44,28 @@ fn ckt_text(r PxLoaded) str {
 }
 
 fn ckt_check_file(path str) str {
+	return ckt_check_noting(path, make(map[str]bool), make(map[str]LdParse))
+}
+
+// Checks a file, and when it is clean notes in `clean` every file of its program: an import is
+// checked as strictly as the file of `main`, with the names that it imports itself.
+fn ckt_check_noting(path str, clean map[str]bool, kept map[str]LdParse) str {
 	mode := LD_CHECK
 	// Programs for a page import std/js.
 	if starts_with(path, "examples/browser/") { mode += LD_WASM }
 	if starts_with(path, "examples/chip/") { mode += LD_CHIP }
-	r := px_load(path, mode, "std")
+	r := px_load_kept(path, mode, "std", kept)
 	if len(r.diags) > 0 { return ckt_text(r) }
+	r.prog.errors_only = ld_errors_only(r.prog, mode)
 	diags := px_check(r.prog).diags
 	// As the command does: a file of a package may need the files beside it.
-	if ld_needs_package(path, r.prog, diags) { return ckt_text(px_load(path, mode + LD_PACKAGE, "std")) }
-	if len(diags) == 0 { return "ok" }
+	if ld_needs_package(path, r.prog, diags) { return ckt_text(px_load_kept(path, mode + LD_PACKAGE, "std", kept)) }
+	if len(diags) == 0 {
+		if mode == LD_CHECK {
+			for f in r.prog.files { clean[ld_clean(f)] = true }
+		}
+		return "ok"
+	}
 	return join(map(diags, d => px_diag_text(d)), "\n")
 }
 
@@ -55,8 +73,15 @@ test "every file that lychee check accepts checks clean" {
 	w := CktWalk{files: make([]str, 0)}
 	for d in ["examples", "tests", "docs", "compiler"] { ckt_walk(d, w) }
 	assert len(w.files) >= 55
+	// The compiler first: with it most files of compiler/ are done. Checking each on its own,
+	// with all that it imports, took three quarters of the time of this suite.
+	clean := make(map[str]bool)
+	kept := make(map[str]LdParse)
+	assert ckt_check_noting("compiler/lyc.lych", clean, kept) == "ok"
+	assert has(clean, "compiler/x64_arith.lych")
 	for f in w.files {
-		text := ckt_check_file(f)
+		if has(clean, f) { continue }
+		text := ckt_check_noting(f, clean, kept)
 		if text != "ok" { println("${f}: ${text}") }
 		assert text == "ok"
 	}
@@ -117,21 +142,26 @@ test "bodies that are read later are the same" {
 		}
 		assert next == len(outline.unread) && len(outline.diags) == 0
 		unread += next
-		// Printed text has no numbers of nodes, which differ; the places are compared through the
-		// checker's tree of every body.
+		// The checker's tree of a body has the places of the nodes and not their numbers, which
+		// differ.
 		assert ckt_bodies(outline) == ckt_bodies(whole)
 	}
 	assert unread > 1000
 }
 
+struct CktBody {
+	name str
+	body []PxUS
+}
+
 // The bodies of a file's functions with the place of every node.
-fn ckt_bodies(p PxParsed) []str {
-	out := make([]str, 0)
+fn ckt_bodies(p PxParsed) []CktBody {
+	out := make([]CktBody, 0)
 	cv := PxConv{ids: p.ids, notes: p.notes}
 	for it in p.unit.items {
 		match it.k {
 			ItFn(f) {
-				if b := f.body { append(out, "${f.name} ${cv_block(cv, b)}") }
+				if b := f.body { append(out, CktBody{name: f.name, body: cv_block(cv, b)}) }
 			}
 			else { }
 		}
@@ -179,8 +209,9 @@ test "erroneous programs give the recorded diagnostics" {
 	assert len(srcs) == len(want)
 	assert len(srcs) >= 120
 	failed := 0
+	kept := make(map[str]LdParse)
 	for k, src in srcs {
-		got := ckt_text(px_load_source("t.lych", src, LD_CHECK, "std"))
+		got := ckt_text_as(px_load_source_kept("t.lych", src, LD_CHECK, "std", "", kept), true)
 		if got != want[k] {
 			println("case ${k}:\n${src}--- want\n${want[k]}\n--- got\n${got}")
 			failed += 1
@@ -270,12 +301,4 @@ test "checking a large file frees its memory" {
 	}
 	assert ckt_text(px_load_source("t.lych", "fn f() int {\n\tx := q\n}\n", LD_CHECK, "std")) != "ok"
 	assert live_objects() == before
-}
-
-test "speed of checking" {
-	t0 := time_ms()
-	rounds := 5
-	for k in 0..rounds { ckt_check_file("compiler/parser.lych") }
-	t1 := time_ms()
-	println("check of std/prelude.lych, std/os_windows.lych and compiler/parser.lych with its imports: ${(t1 - t0) / rounds} ms per run")
 }

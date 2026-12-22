@@ -1,0 +1,47 @@
+// Searching and replacing, against the plain search.
+// Run with: lychee test tests/text_find.lych
+
+fn lcg(x int) int {
+	return (x * 1103515245 + 12345) % 2147483648
+}
+
+// n letters out of the first k from 'a' on, and what the next numbers start from.
+fn letters(seed int, n int, k int) str {
+	b := make([]byte, 0)
+	for _ in 0..n {
+		seed = lcg(seed)
+		append(b, byte(97 + seed / 65536 % k))
+	}
+	return str(b)
+}
+
+fn slow_find(s str, sub str, i int) int {
+	while i + len(sub) <= len(s) {
+		if s[i..i + len(sub)] == sub { return i }
+		i += 1
+	}
+	return -1
+}
+
+test "find and replace against the plain search" {
+	seed := 7
+	for round in 0..3000 {
+		seed = lcg(seed)
+		n := seed / 65536 % 90
+		if round % 100 == 0 { n = 3000 }
+		s := letters(seed, n, 1 + round % 4)
+		m := 1 + round % 11
+		if round % 13 == 0 { m = 20 }
+		if n <= m { continue }
+		from := seed / 1024 % (n - m)
+		for sub in [s[from..from + m], s[from..from + m] + "a", "z" + s[..m]] {
+			assert find_from(s, sub, round % 5) == slow_find(s, sub, round % 5)
+			assert replace(s, sub, "<>") == join(split(s, sub), "<>")
+		}
+	}
+	assert replace("aaa", "a", "bb") == "bbbbbb" && replace("abc", "abc", "") == "" && replace("abc", "x", "y") == "abc"
+}
+
+test "trim" {
+	assert trim("  a b\t\n") == "a b" && trim("ab") == "ab" && trim(" \n") == ""
+}

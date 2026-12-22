@@ -43,8 +43,20 @@ struct PgAnswer {
 	tag str
 	// The first error of the server, or of a value that cannot be read.
 	error str
-	done int
+	// How far the exchange is: nothing yet, parsed, bound, at its end. ReadyForQuery ends an answer
+	// only then, or after an error: one that comes too early belongs to something else, and all
+	// later answers would be taken for those of the next questions.
+	step int
+	// How many statements have ended.
+	ends int
 }
+
+const __PG_START = 0
+const __PG_PARSED = 1
+const __PG_BOUND = 2
+const __PG_ENDED = 3
+// The server has reported an error, and skips the rest.
+const __PG_FAILED = 4
 
 const __PG_COUNT = 0
 const __PG_MAPS = 1
@@ -290,14 +302,18 @@ fn __pg_answer(p PgConn, a PgAnswer, how int, extended bool, parts int) ! {
 			fail e
 		}
 		k := p.kind
+		if k == 'N' || k == 'S' || k == 'A' { continue }
+		__pg_in_order(p, a, how, extended)?
 		if k == 'D' {
 			if how != __PG_COUNT && a.error == "" { __pg_row(p, a, how)? }
-		} else if k == 'C' {
-			tag := __pg_text(p)?
-			a.tag = tag
-			words := split(tag, " ")
-			a.count += parse_int(words[len(words) - 1]) or 0
+		} else if k == 'C' || k == 'I' {
+			if k == 'C' {
+				a.tag = __pg_text(p)?
+				words := split(a.tag, " ")
+				a.count += parse_int(words[len(words) - 1]) or 0
+			}
 			done += 1
+			a.ends += 1
 			if parts > 0 && done == parts { return }
 		} else if k == 'T' {
 			__pg_columns(p, a, how)?
@@ -306,10 +322,8 @@ fn __pg_answer(p PgConn, a PgAnswer, how int, extended bool, parts int) ! {
 			if a.error == "" { a.error = e }
 			if parts > 0 { return }
 		} else if k == 'Z' {
-			if parts > 0 || p.end - p.at != 1 { __pg_broken(p, "an unexpected message of the server", "08P01")? }
-			p.status = p.net.buf[p.at]
-			if p.status != 'I' && p.status != 'T' && p.status != 'E' { __pg_broken(p, "an unexpected message of the server", "08P01")? }
-			if len(p.net.buf) > p.net.pos { __pg_extra(p)? }
+			if parts > 0 { __pg_strange(p)? }
+			__pg_ready(p)?
 			return
 		} else if k == 'G' || k == 'W' {
 			// COPY FROM STDIN wants data. After a refusal in this kind of exchange the server skips
@@ -318,16 +332,53 @@ fn __pg_answer(p PgConn, a PgAnswer, how int, extended bool, parts int) ! {
 			if a.error == "" { a.error = "postgres: COPY to or from the client is not supported (0A000)" }
 			if extended && parts == 0 { no += __PG_SYNC }
 			__pg_send(p, bytes(no))?
-		} else if k == 'H' {
-			if a.error == "" { a.error = "postgres: COPY to or from the client is not supported (0A000)" }
-		} else if !(k == '1' || k == '2' || k == '3' || k == 'n' || k == 's' || k == 'I' || k == 't' || k == 'N' || k == 'S' || k == 'A' || k == 'd' || k == 'c') {
-			__pg_broken(p, "an unexpected message of the server", "08P01")?
-		}
-		if parts > 0 && k == 'I' {
-			done += 1
-			if done == parts { return }
+		} else if k == 'H' && a.error == "" {
+			a.error = "postgres: COPY to or from the client is not supported (0A000)"
 		}
 	}
+}
+
+fn __pg_strange(p PgConn) ! {
+	__pg_broken(p, "an unexpected message of the server", "08P01")?
+}
+
+// Whether the message may come now. The statements of __pg_ask are parsed and bound, described
+// if we asked for it, and end; those of __pg_simple only end.
+fn __pg_in_order(p PgConn, a PgAnswer, how int, extended bool) ! {
+	k := p.kind
+	open := a.step == __PG_BOUND || (!extended && a.step != __PG_FAILED)
+	ok := false
+	if k == 'E' {
+		ok = true
+		a.step = __PG_FAILED
+	} else if k == 'Z' {
+		ok = a.step == __PG_ENDED || a.step == __PG_FAILED
+	} else if k == '1' {
+		ok = extended && a.step == __PG_START
+		a.step = __PG_PARSED
+	} else if k == '2' {
+		// The next one of __pg_ask_many begins with it too.
+		ok = extended && (a.step == __PG_PARSED || (how == __PG_COUNT && a.step == __PG_ENDED))
+		a.step = __PG_BOUND
+	} else if k == 'C' || k == 'I' {
+		ok = open
+		a.step = __PG_ENDED
+	} else if k == 'T' {
+		ok = open && !(extended && how == __PG_COUNT)
+	} else if k == 'n' {
+		ok = open && extended && how != __PG_COUNT
+	} else if k == 'D' || k == 'G' || k == 'W' || k == 'H' || k == 'd' || k == 'c' {
+		ok = open
+	}
+	if !ok { __pg_strange(p)? }
+}
+
+// The end of an exchange, in the message that was read: how the server stands, and nothing more.
+fn __pg_ready(p PgConn) ! {
+	if p.end - p.at != 1 { __pg_strange(p)? }
+	p.status = p.net.buf[p.at]
+	if p.status != 'I' && p.status != 'T' && p.status != 'E' { __pg_strange(p)? }
+	if len(p.net.buf) > p.net.pos { __pg_extra(p)? }
 }
 
 // Behind the end of an answer only messages may come that belong to none: notices, changed

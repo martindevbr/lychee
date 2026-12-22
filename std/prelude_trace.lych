@@ -54,7 +54,7 @@ fn __fault_text(what str, sp int, pc int) str {
 		while e < len(t) && t[e] != 10 && t[e] != 32 { e += 1 }
 		name = t[5..e]
 	}
-	return "trap: ${what} in ${name}\n${t}"
+	return __trap_text("trap: ${what} in ", name, t)
 }
 
 // True when pc is an address in the code of the program.
@@ -64,7 +64,7 @@ fn __in_code(pc int) bool {
 
 // A failed `?` or `fail` in main: the error, the place and the calls that led there.
 fn __main_failed(e str) {
-	__eprint("error: ${e}\n${__trace(__sp(), __pc(), false)}")
+	__eprint(__trap_text("error: ", e, __trace(__sp(), __pc(), false)))
 	exit(1)
 }
 

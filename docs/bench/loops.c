@@ -1,4 +1,5 @@
 // The loops of loops.lych. gcc -O2 loops.c -o loops
+#include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -49,6 +50,14 @@ NI i64 insertion(i64 *xs, i64 n) {
     for (i64 i = 1; i < n; i++) { i64 v = xs[i], j = i - 1; while (j >= 0 && xs[j] > v) { xs[j + 1] = xs[j]; j--; } xs[j + 1] = v; }
     return xs[0];
 }
+NI double axpy(double *y, double a, const double *x, i64 n) { for (i64 i = 0; i < n; i++) y[i] += a * x[i]; return y[7]; }
+NI double stencil(const double *u, double *v, double k, i64 n) { for (i64 i = 1; i < n - 1; i++) v[i] = u[i] + k * (u[i - 1] - 2.0 * u[i] + u[i + 1]); return v[7]; }
+NI double lengths(const double *x, const double *y, double *out, i64 n) { for (i64 i = 0; i < n; i++) out[i] = sqrt(x[i] * x[i] + y[i] * y[i]); return out[7]; }
+NI double matmul_rows(const double *a, const double *b, double *c, i64 n) {
+    for (i64 i = 0; i < n * n; i++) c[i] = 0;
+    for (i64 i = 0; i < n; i++) for (i64 k = 0; k < n; k++) { double t = a[i * n + k]; for (i64 j = 0; j < n; j++) c[i * n + j] += t * b[k * n + j]; }
+    return c[n + 1];
+}
 static double now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return t.tv_sec * 1e3 + t.tv_nsec / 1e6; }
 #define BENCH(name, steps, expr) do { \
     i64 reps = 1; volatile i64 keep = 0; \
@@ -85,5 +94,13 @@ int main(void) {
     BENCH("dot", n, (i64)dot(fs, fs, n));
     BENCH("add_into", n, add_copy(up, ys, n));
     BENCH("running", n, running(xs, ys, n));
+    double *gs = malloc(n * 8), *hs = calloc(n, 8), *fa = malloc(m * m * 8), *fb = malloc(m * m * 8), *fc = malloc(m * m * 8);
+    for (i64 i = 0; i < n; i++) gs[i] = ys[i];
+    for (i64 i = 0; i < m * m; i++) { fa[i] = a[i]; fb[i] = b[i]; }
+    volatile double zero = 0, k = 0.25;
+    BENCH("axpy", n, (i64)axpy(gs, zero, fs, n));
+    BENCH("stencil", n, (i64)stencil(fs, hs, k, n));
+    BENCH("lengths", n, (i64)lengths(fs, gs, hs, n));
+    BENCH("matmul_rows", m * m * m, (i64)matmul_rows(fa, fb, fc, m));
     BENCH("insertion", 400 * 100, insert_copy(xs, 400));
 }

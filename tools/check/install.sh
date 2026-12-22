@@ -32,7 +32,8 @@ case "$1" in
 	"$1" build "$here/main_windows.lych" -o "$2/bin/new.exe"
 	put "$2/bin/new.exe" "$2/bin/check.exe"
 	keep "$1" "$2/seed/lychee.exe"
-	keep "${3:?the lychee of the same release for Linux}" "$2/seed/lychee-linux"
+	# Only for tasks in WSL.
+	if [ -n "${3:-}" ]; then keep "$3" "$2/seed/lychee-linux"; fi
 	;;
 *)
 	keep "$1" "$2/seed/lychee-linux"

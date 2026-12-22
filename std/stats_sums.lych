@@ -1,0 +1,99 @@
+// Part of std/stats: sums that carry their rounding errors along.
+//
+// The numbers are added up in four lanes: number i goes to lane i mod 4, and the lanes are added at
+// the end. That order is part of what the functions are, so the result is the same bits with
+// vector instructions (AVX2) and without, on every system.
+
+// Machine code (tools/gen_stubs.py) takes the place of these.
+fn __total_hw(x int, n int, m float, out int) { }
+fn __moment_hw(args int) { }
+
+// Whether T is float, and not int.
+fn __st_real[T](xs []T) bool {
+	zero := make([]T, 1)
+	return len("${zero[0]}") > 1
+}
+
+// s[i] += x, with the error of that added to s[i + 4].
+fn __st_carry(s []float, i int, x float) {
+	a := s[i]
+	t := a + x
+	z := t - a
+	s[i + 4] += (a - (t - z)) + (x - z)
+	s[i] = t
+}
+
+// The four lanes together.
+fn __st_joined(s []float) float {
+	for i in 1..4 {
+		__st_carry(s, 0, s[i])
+		s[4] += s[i + 4]
+	}
+	return s[0] + s[4]
+}
+
+// The sum of x - m over xs.
+fn __st_sum[T](xs []T, m float) float {
+	n := len(xs)
+	s := make([]float, 8)
+	from := 0
+	if n >= 32 && __cpu() & 32 != 0 && __st_real(xs) {
+		from = n & -4
+		__total_hw(__buf(__addr(xs)), from, m, __buf(__addr(s)))
+	}
+	// One lane after the other gives the same sums as all at once.
+	for lane in 0..4 {
+		a := s[lane]
+		c := s[lane + 4]
+		i := from + lane
+		while i < n {
+			x := float(xs[i]) - m
+			t := a + x
+			z := t - a
+			c += (a - (t - z)) + (x - z)
+			a = t
+			i += 4
+		}
+		s[lane] = a
+		s[lane + 4] = c
+	}
+	return __st_joined(s)
+}
+
+// The sum of (x - mx) (y - my), where mx and my are the means as far as a float can hold them:
+// what they miss is taken away at the end.
+fn __st_products[A, B](xs []A, ys []B, mx float, my float) float {
+	n := len(xs)
+	s := make([]float, 12)
+	from := 0
+	if n >= 32 && __cpu() & 32 != 0 && __st_real(xs) && __st_real(ys) {
+		from = n & -4
+		args := [__buf(__addr(xs)), __buf(__addr(ys)), from, __float_bits(mx), __float_bits(my), __buf(__addr(s))]
+		__moment_hw(__buf(__addr(args)))
+	}
+	for lane in 0..4 {
+		a := s[lane]
+		c := s[lane + 4]
+		off := s[lane + 8]
+		i := from + lane
+		while i < n {
+			d := float(xs[i]) - mx
+			off += d
+			x := d * (float(ys[i]) - my)
+			t := a + x
+			z := t - a
+			c += (a - (t - z)) + (x - z)
+			a = t
+			i += 4
+		}
+		s[lane] = a
+		s[lane + 4] = c
+		s[lane + 8] = off
+	}
+	return __st_joined(s) - (s[8] + s[9] + s[10] + s[11]) * __st_sum(ys, my) / float(n)
+}
+
+// The sum of (x - m)^2.
+fn __st_squares[T](xs []T, m float) float {
+	return __st_products(xs, xs, m, m)
+}

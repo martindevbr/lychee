@@ -101,6 +101,8 @@ struct XmGen {
 	// result, to find every place in a program that relies on wrapping; the function that
 	// prints, or -1
 	ovf_log int
+	// the global __cpu_bits, or -1
+	cpu_bits int
 	// whether functions may return ahead of their prologue
 	early bool
 	frames []XmFrame
@@ -209,6 +211,13 @@ fn xm_type_table(cx LwCx) []int {
 	return table
 }
 
+// What the processor has, or -1 when the program may not look: LYCHEE_OPT=avx builds one that
+// uses what every processor has.
+fn xm_cpu_bits(prog PxTProg) int {
+	if contains(split(env("LYCHEE_OPT") or "", ","), "avx") { return -1 }
+	return xm_global(prog, "__cpu_bits")
+}
+
 fn xm_global(prog PxTProg, name str) int {
 	for i, n in prog.global_names {
 		if n == name { return i }
@@ -267,7 +276,7 @@ fn xm_generate(p BkProg, listing bool) XmGen {
 	out := XmOutput{}
 	log := -1
 	if (env("LYCHEE_OVF") or "") == "log" { log = cx.index["__ovf_note"] or -1 }
-	g := XmGen{p: p, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lw_static_str(cx.statics, "integer overflow"), ovf_log: log, early: op_opts(env("LYCHEE_OPT") or "").early}
+	g := XmGen{p: p, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lw_static_str(cx.statics, "integer overflow"), ovf_log: log, early: op_opts(env("LYCHEE_OPT") or "").early, cpu_bits: xm_cpu_bits(prog)}
 	g.static_off = make([]int, len(cx.statics.kinds), -1)
 	for i, f in prog.funcs {
 		if p.keep[i] && f.is_ext {
@@ -460,6 +469,9 @@ fn xm_stub(name str, nglobals int, linux bool) str {
 	if name == "__over_hw" { return XC_OVER }
 	if name == "__flip_hw" { return XC_FLIP }
 	if name == "__both_hw" { return XC_BOTH }
+	if name == "__total_hw" { return XC_TOTAL }
+	if name == "__moment_hw" { return XC_MOMENT }
+	if name == "__fft4_hw" { return XC_FFT4 }
 	// The bodies of these in std/crypto are the same operations in Lychee.
 	if name == "__mont_mul" { return XC_MONT_MUL }
 	if name == "__mod_add" { return XC_MOD_ADD }

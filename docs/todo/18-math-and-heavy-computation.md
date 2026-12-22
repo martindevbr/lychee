@@ -10,9 +10,9 @@
 
 ## 18.2 Larger matrices (P3, S)
 
-**In short:** products, factors and solving are near NumPy on one thread, and `std/sparse` exists.
+**In short:** level with NumPy on one thread for most of it, and `std/sparse` exists.
 
-**What is missing:** svd by divide and conquer (1.4 to 1.7 times NumPy's time from 300 rows), eig of 1,000 rows (1.4), a comparison on all threads on a quiet machine, `cg`, `spsolve` and `csr` (1.7, 2 and 5 times SciPy's time), products of two sparse matrices.
+**What is missing:** `eig` of 1,000 rows (1.5 times NumPy's time), `cholesky` and `eigvals` of 100 rows, a comparison on all threads on a quiet machine, products of two sparse matrices, and `cg`, `spsolve` and `csr` (1.7, 2 and 5 times SciPy's time).
 
 ## 18.3 Equations: what is left (P3, S)
 

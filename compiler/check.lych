@@ -283,9 +283,11 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 			next += 1
 			f := prog.funcs[i]
 			if f.is_ext || len(f.tparams) > 0 { continue }
-			// The language server reports on the program. The library is not checked again at every
-			// edit, except for its generic functions, whose errors are those of a call.
-			if c.recording && !all && prog.trusted[f.file] { continue }
+			// `check` and the language server report on the program. The library is not checked
+			// again each time, except for its generic functions, whose errors are those of a call.
+			// The entry is made from the program: `check` reports what is wrong there.
+			own := !prog.trusted[f.file] || (!c.recording && prog.files[f.file] == "<entry>")
+			if (c.recording || prog.errors_only) && !all && !own { continue }
 			c.redirect_pos = -1
 			if c.recording { ck_note_func(c, i) }
 			tf := ck_body(c, prog, f, f.name, fptys[i], frets[i], make(map[str]int), make(map[int]str), 0, ck_show(c, frets[i]))

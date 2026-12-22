@@ -59,3 +59,28 @@ test "a map against lists, through growth, deletes and holes" {
 	assert keys(m) == ks
 	for i, k in ks { assert m[k] == vs[i] }
 }
+
+test "equal texts from different places are one key, at every length" {
+	line := ""
+	for i in 0..40 { line += chr(97 + i % 26) }
+	m := make(map[str]int)
+	for n in 0..40 {
+		cut := line[..n]
+		built := make([]byte, 0)
+		for k in 0..n { append(built, byte(97 + k % 26)) }
+		piece := split("${line[..n]},rest", ",")[0]
+		for key in [cut, str(built), piece, lower(upper(cut)), " ${cut}"[1..], cut] { m[key] = (m[key] or 0) + 1 }
+		assert len(m) == n + 1 && m[cut] == 6 && has(m, piece)
+	}
+	assert m[""] == 6 && m["a"] == 6 && m["abcdefg"] == 6 && m["abcdefgh"] == 6
+	for n in 0..40 {
+		if n % 2 == 0 { delete(m, line[..n]) }
+	}
+	assert len(m) == 20 && !has(m, "") && m["abc"] == 6 && !has(m, "ab")
+	counts := make(map[str]int)
+	for w in split(upper("a b a c"), " ") { counts[w] = (counts[w] or 0) + 1 }
+	assert str(counts) == "{\"A\": 2, \"B\": 1, \"C\": 1}"
+	// A zero byte at the end makes another key.
+	z := {"a": 1, "a\0": 2, "\0": 3, "": 4}
+	assert len(z) == 4 && z["a" + chr(0)] == 2 && z[chr(0)] == 3 && z[line[..0]] == 4
+}

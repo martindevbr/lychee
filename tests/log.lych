@@ -65,6 +65,11 @@ fn write(what str) ! {
 			log_warn("w-${l}", "")
 			log_error("e-${l}", "")
 		}
+	} else if what == "memory" {
+		log_info("first", {"a": "b"})
+		before := live_objects()
+		for i in 0..20 { log_info("again", {"token": EVIL, "a": EVIL}) }
+		println(live_objects() <= before + 1)
 	} else if what == "threads" {
 		ts := map([1, 2, 3, 4], n => spawn(many, n))
 		for t in ts { wait(t) }
@@ -207,8 +212,13 @@ test "counters and times" {
 	bad := chr(239) + chr(191) + chr(189)
 	assert contains(out, "orders_total{path=\"/x\\\"\\\\\\n${bad}${bad}é\",status=\"200\"} 2")
 	assert contains(out, "_9_bad_n__me_total{a_b=\"2\",le_=\"x\"} 1")
-	assert contains(out, "threads_total{n=\"0\"} 2000") && contains(out, "threads_total{n=\"1\"} 2000")
-	assert contains(out, "thread_time_seconds_count 4000")
+	// As WebAssembly each thread has a memory of its own, and numbers of its own.
+	if os_name() == "wasm" {
+		assert !contains(text, "threads_total") && !contains(text, "thread_time_seconds")
+	} else {
+		assert contains(out, "threads_total{n=\"0\"} 2000") && contains(out, "threads_total{n=\"1\"} 2000")
+		assert contains(out, "thread_time_seconds_count 4000")
+	}
 	assert contains(out, "# TYPE wait_seconds histogram")
 	assert contains(out, "wait_seconds_bucket{kind=\"pdf\",le=\"0.005\"} 1")
 	assert contains(out, "wait_seconds_bucket{kind=\"pdf\",le=\"2.5\"} 3") || contains(out, "wait_seconds_bucket{kind=\"pdf\",le=\"5\"} 3")
@@ -240,8 +250,10 @@ test "memory is given back" {
 	}
 	assert live_objects() == before
 	log_setup("info", false)?
-	log_info("first", {"a": "b"})
-	before = live_objects()
-	for i in 0..20 { log_info("again", {"token": EVIL, "a": EVIL}) }
-	assert live_objects() <= before + 1
+}
+
+test "lines give back their memory" {
+	if exe_path() == "" { return }
+	r := run([exe_path(), "write", "memory"])?
+	assert len(lines(r.err)) == 21 && trim(r.out) == "true"
 }

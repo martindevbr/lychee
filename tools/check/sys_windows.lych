@@ -19,8 +19,10 @@ extern "kernel32.dll" "OpenProcess" fn _open_process(access int, inherit int, pi
 extern "kernel32.dll" "GetProcessTimes" fn _times(h int, made ptr, ended ptr, kernel ptr, user ptr) i32
 extern "kernel32.dll" "GetCurrentProcessId" fn _own_pid() i32
 extern "kernel32.dll" "GlobalMemoryStatusEx" fn _memory_status(out ptr) i32
+extern "kernel32.dll" "GetSystemTimes" fn _system_times(idle ptr, kernel ptr, user ptr) i32
 extern "kernel32.dll" "GetFileAttributesExW" fn _attributes(name ptr, level int, out ptr) i32
 extern "kernel32.dll" "SetEnvironmentVariableW" fn _set_var(name ptr, value ptr) i32
+extern "kernel32.dll" "SetEnvironmentVariableW" fn _drop_var(name ptr, value int) i32
 extern "kernel32.dll" "GetLastError" fn _last_error() i32
 extern "kernel32.dll" "MultiByteToWideChar" fn _to_wide(page int, flags int, p ptr, n int, out ptr, size int) i32
 
@@ -69,9 +71,12 @@ fn _spawn(cmd []str, dir str, vars []str, log str, most int) !Proc {
 		info[15] = most * 1048576
 	}
 	_limit_job(job, 9, info, 144)
+	// The program gets the variables of this one, so they are set here for that moment.
+	before := make(map[str]str)
 	for v in vars {
-		at := find(v, "=")
-		_set_var(_wide(v[..at]), _wide(v[at + 1..]))
+		name := v[..find(v, "=")]
+		if old := env(name) { before[name] = old }
+		_set_var(_wide(name), _wide(v[len(name) + 1..]))
 	}
 	si := make([]int, 13, 0)
 	si[0] = 104
@@ -84,6 +89,10 @@ fn _spawn(cmd []str, dir str, vars []str, log str, most int) !Proc {
 	// CREATE_SUSPENDED until it is in the job, CREATE_NO_WINDOW
 	ok := _create_process(0, _wide(_line(cmd)), 0, 0, 1, 0x08000004, 0, _wide(dir), si, pi)
 	why := _last_error()
+	for v in vars {
+		name := v[..find(v, "=")]
+		if has(before, name) { _set_var(_wide(name), _wide(before[name])) } else { _drop_var(_wide(name), 0) }
+	}
 	_close(out)
 	_close(nul)
 	if ok == 0 {
@@ -179,6 +188,15 @@ fn _written(path str) int {
 	return t / 10000 - 11644473600000
 }
 
+fn _ticks() []int {
+	idle := [0]
+	kernel := [0]
+	user := [0]
+	_system_times(idle, kernel, user)
+	// The time of the kernel has that of being idle in it.
+	return [kernel[0] + user[0] - idle[0], kernel[0] + user[0]]
+}
+
 fn windows() Sys {
 	return Sys{
 		name: "windows",
@@ -190,6 +208,7 @@ fn windows() Sys {
 		born: _born,
 		pid: () => _own_pid(),
 		memory: _memory,
+		ticks: _ticks,
 		ooms: () => 0,
 		written: _written,
 	}

@@ -21,6 +21,10 @@ fn __fo_p(xs []float) int {
 	return __buf(__addr(xs))
 }
 
+fn __fo_ints(xs []int) int {
+	return __buf(__addr(xs))
+}
+
 fn __fo_at(p int) float {
 	return __as_float(__ld(p))
 }
@@ -248,14 +252,40 @@ fn __fo_pass3(from int, to int, rest int, done int, roots int) {
 	}
 }
 
+// Machine code (tools/gen_stubs.py) takes the place of this. It makes the operations of
+// __fo_pass4 in the same order, so the results have the same bits.
+fn __fft4_hw(args int) { }
+
 fn __fo_pass4(from int, to int, rest int, done int, roots int) {
 	a := rest * 16
 	b := a * done
-	for k in 0..done {
+	fast := __cpu() & 32 != 0
+	first := 0
+	args := [from, 16, a, to, b, roots, 48, rest & -2]
+	p := __fo_ints(args)
+	if fast && rest == 1 && done > 1 {
+		// The last pass: the groups lie one behind the other and share their roots.
+		first = done & -2
+		args[1] = 64
+		args[6] = 0
+		args[7] = first
+		__fft4_hw(p)
+	}
+	for k in first..done {
 		x := from + k * 4 * a
 		y := to + k * a
 		w := roots
-		for i in 0..rest {
+		start := 0
+		if fast && rest > 1 {
+			args[0] = x
+			args[3] = y
+			__fft4_hw(p)
+			start = rest & -2
+			x += start * 16
+			y += start * 16
+			w += start * 48
+		}
+		for i in start..rest {
 			ar := __fo_at(x)
 			ai := __fo_at(x + 8)
 			x2 := x + 2 * a

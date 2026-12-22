@@ -37,8 +37,7 @@ NO = "refused"      # the program must not compile
 YES = "passes"      # it must, and its tests must pass; without a test it is the body of one
 
 CLAIMS = [
-    (LIMITS, "macOS and ARM processors are missing", NO, "--target macos"),
-    (LIMITS, "ARM processors are missing", NO, "--target linux-arm64"),
+    (LIMITS, "macOS and Windows on ARM are missing", NO, "--target macos"),
     (LIMITS, "No `a, b = b, a`", NO, "a := 1\n b := 2\n a, b = b, a"),
     (LIMITS, "no `fn f() (int, int)`", NO, "fn f() (int, int) { return 1, 2 }"),
     (LIMITS, "A `for` range goes up by one", NO, "for i in 0..9 step 2 { }"),

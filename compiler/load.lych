@@ -15,6 +15,7 @@ import "fixes.lych"
 import "lexer.lych"
 import "load_dir.lych"
 import "load_names.lych"
+import "load_parse.lych"
 import "parser.lych"
 import "paths.lych"
 import "pkg.lych"
@@ -67,20 +68,8 @@ struct PxLoader {
 	named str
 	// set by the language server: errors do not stop loading, and open documents replace files
 	ide ?LdIde
-}
-
-struct LdIde {
-	// text of the documents that are open, by their key
-	open map[str]str
-	// text of every loaded file, by file index
-	texts []str
-	// the parse of every file of the check before, by name: most files are the same again
-	parses map[str]LdParse
-}
-
-struct LdParse {
-	src str
-	parsed PxParsed
+	// the parses of library files, by name, for the next program that the same command loads
+	kept map[str]LdParse
 }
 
 // Packages: the project of the main file, read at the first package import, and the cache.
@@ -113,7 +102,7 @@ fn ld_base(t PxTarget) []str {
 // module, named module_part, std/host and std/x509. std/tls has one source per target. std/js is only for
 // programs that run inside JavaScript.
 fn ld_std_hidden() []str {
-	return ["std/http_client", "std/x509", "std/host", "std/tls13", "std/tls", "std/js", "std/chip", "std/http_serve", "std/http_tls", "std/http_conn", "std/http_upload", "std/http_file", "std/web_session", "std/web_answer", "std/ws_send", "std/ws_receive", "std/db_pages", "std/db_tree", "std/db_log", "std/db_rows", "std/db_tables", "std/json_typed", "std/crypto_sha512", "std/crypto_gcm", "std/crypto_chacha", "std/crypto_aes", "std/crypto_x25519", "std/crypto_bignum", "std/crypto_rsa", "std/crypto_ecdsa", "std/crypto_sign", "std/crypto_password", "std/x509_verify", "std/x509_pem", "std/tls13_records", "std/tls13_handshake", "std/template_html", "std/regex_parse", "std/regex_run", "std/math_trig", "std/math_int", "std/linalg_loops", "std/linalg_solve", "std/linalg_eigen", "std/solve_calculus", "std/solve_minima", "std/compress_sums", "std/compress_inflate", "std/compress_huffman", "std/compress_deflate", "std/compress_formats", "std/zip_read", "std/zip_write", "std/http_gzip", "std/big_mul", "std/big_ntt", "std/big_div", "std/big_mod", "std/big_text", "std/big_frac", "std/time_dates", "std/time_text", "std/time_zone", "std/time_zone_data", "std/x509_request", "std/http_acme", "std/crypto_rsa_sign", "std/db_spill", "std/db_compact", "std/db_group", "std/net_conn", "std/net_udp", "std/net_bytes", "std/http_stream", "std/tls_client", "std/tls_trust", "std/tls_windows_shared", "std/chip_i2c", "std/chip_spi", "std/postgres_wire", "std/postgres_conn", "std/postgres_values", "std/postgres_pool", "std/postgres_md5", "std/xlsx_read", "std/xlsx_write", "std/xlsx_values", "std/xlsx_xml", "std/bus_wires", "std/bus_tape", "std/log_metrics", "std/jobs_times", "std/special_inc", "std/stats_dist", "std/stats_random", "std/stats_tests", "std/fourier_run", "std/fourier_signal", "std/json_rows", "std/linalg_house", "std/linalg_eig", "std/linalg_schur", "std/linalg_deflate", "std/linalg_qr", "std/linalg_waves", "std/linalg_svd", "std/linalg_expm", "std/complex", "std/linalg_divide", "std/sparse_solve", "std/sparse_direct", "std/solve_stiff", "std/solve_linprog", "std/solve_spline", "std/solve_fit", "std/json_text"]
+	return ["std/http_client", "std/x509", "std/host", "std/tls13", "std/tls", "std/js", "std/chip", "std/http_serve", "std/http_tls", "std/http_conn", "std/http_upload", "std/http_file", "std/web_session", "std/web_answer", "std/ws_send", "std/ws_receive", "std/db_pages", "std/db_tree", "std/db_log", "std/db_rows", "std/db_tables", "std/json_typed", "std/crypto_sha512", "std/crypto_gcm", "std/crypto_chacha", "std/crypto_aes", "std/crypto_x25519", "std/crypto_bignum", "std/crypto_rsa", "std/crypto_ecdsa", "std/crypto_sign", "std/crypto_password", "std/x509_verify", "std/x509_pem", "std/tls13_records", "std/tls13_handshake", "std/template_html", "std/regex_parse", "std/regex_run", "std/math_trig", "std/math_int", "std/linalg_loops", "std/linalg_solve", "std/linalg_eigen", "std/solve_calculus", "std/solve_minima", "std/compress_sums", "std/compress_inflate", "std/compress_huffman", "std/compress_deflate", "std/compress_formats", "std/zip_read", "std/zip_write", "std/http_gzip", "std/big_mul", "std/big_ntt", "std/big_div", "std/big_mod", "std/big_text", "std/big_frac", "std/time_dates", "std/time_text", "std/time_zone", "std/time_zone_data", "std/x509_request", "std/http_acme", "std/crypto_rsa_sign", "std/db_spill", "std/db_compact", "std/db_group", "std/net_conn", "std/net_udp", "std/net_bytes", "std/http_stream", "std/tls_client", "std/tls_trust", "std/tls_windows_shared", "std/chip_i2c", "std/chip_spi", "std/postgres_wire", "std/postgres_conn", "std/postgres_values", "std/postgres_pool", "std/postgres_md5", "std/xlsx_read", "std/xlsx_write", "std/xlsx_values", "std/xlsx_xml", "std/bus_wires", "std/bus_tape", "std/log_metrics", "std/jobs_times", "std/special_inc", "std/stats_dist", "std/stats_random", "std/stats_tests", "std/fourier_run", "std/fourier_signal", "std/json_rows", "std/linalg_house", "std/linalg_eig", "std/linalg_schur", "std/linalg_deflate", "std/linalg_qr", "std/linalg_waves", "std/linalg_svd", "std/linalg_expm", "std/complex", "std/linalg_divide", "std/sparse_solve", "std/sparse_direct", "std/solve_stiff", "std/solve_linprog", "std/solve_spline", "std/solve_fit", "std/json_text", "std/math_fma", "std/stats_sums", "std/linalg_divide_svd"]
 }
 
 fn ld_std_modules() []str {
@@ -122,39 +111,6 @@ fn ld_std_modules() []str {
 
 fn ld_diag(l PxLoader, file str, pos int, code str, msg str, fix str) {
 	append(l.diags, PxDiag{file: file, line: px_pos_line(pos), col: px_pos_col(pos), code: code, msg: msg, fix: fix})
-}
-
-// The text of a standard file is read without the bodies of its functions.
-fn ld_parse(l PxLoader, name str, src str, trusted bool) PxParsed {
-	if ide := l.ide { return ld_parse_again(ide, name, src, trusted) }
-	if trusted && name != "<entry>" && !l.prog.check_all { return px_parse_outline(src, name) }
-	return px_parse(src, name)
-}
-
-// The parse of a file for the language server, which goes on after errors. The one of the
-// check before is used when the text is the same.
-fn ld_parse_again(ide LdIde, name str, src str, trusted bool) PxParsed {
-	if name == "<entry>" { return px_parse(src, name) }
-	r := PxParsed{file: name, unit: PxUnit{}, ids: PxIds{}}
-	if has(ide.parses, name) && ide.parses[name].src == src {
-		r = ide.parses[name].parsed
-	} else {
-		if trusted {
-			r = px_parse_outline(src, name)
-		} else {
-			lexed := make([]PxDiag, 0)
-			r = px_parse_tokens(fx_lex(src, name, lexed), name, true)
-			for d in r.diags { append(lexed, d) }
-			r.diags = lexed
-		}
-		ide.parses[name] = LdParse{src: src, parsed: r}
-	}
-	// Reading a body that was left out adds its nodes: to a copy, so that the next check
-	// starts from the same place.
-	if len(r.unread) == 0 { return r }
-	notes := make(map[int]PxNote)
-	for k, v in r.notes { notes[k] = v }
-	return PxParsed{file: name, unit: r.unit, ids: PxIds{lines: r.ids.lines[..], cols: r.ids.cols[..]}, diags: r.diags, notes: notes, src: r.src, unread: r.unread}
 }
 
 // Adds one file. False when it, or a file it imports, has errors (then in l.diags) that stop
@@ -478,13 +434,13 @@ fn ld_entry_main(l PxLoader, mode int) str {
 
 // The loader with the prelude and the operating system layer added.
 fn ld_start(std_dir str, mode int) PxLoader {
-	return ld_start_with(std_dir, mode, none)
+	return ld_start_with(std_dir, mode, none, make(map[str]LdParse))
 }
 
-fn ld_start_with(std_dir str, mode int, ide ?LdIde) PxLoader {
+fn ld_start_with(std_dir str, mode int, ide ?LdIde, kept map[str]LdParse) PxLoader {
 	prog := PxProgram{funcs: make([]PxPFunc, 0), structs: make([]PxPStruct, 0), enums: make([]PxPEnum, 0), const_names: make([]str, 0), const_vals: make([]PxExpr, 0), const_files: make([]int, 0), global_names: make([]str, 0), global_tys: make([]PxType, 0), files: make([]str, 0), trusted: make([]bool, 0), parses: make([]PxParsed, 0), scopes: make([]PxScope, 0), exports: make([]map[str][]str, 0), homes: make(map[str][]PxHome), packages: make([]PxPackage, 0), programs: make([]PxParsed, 0), package_of: make(map[int]int)}
 	prog.check_all = mode & LD_ALL != 0 || (env("LYCHEE_CHECK") or "") == "all"
-	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, target: tg_of(mode), diags: make([]PxDiag, 0), links: make([][]PxLink, 0), user_ids: make(map[str]int), dirs: make(map[str]bool), pkg: PxPkg{}, ide: ide}
+	l := PxLoader{prog: prog, seen: make([]str, 0), tests: make([]str, 0), core: make(map[str]bool), std_dir: std_dir, target: tg_of(mode), diags: make([]PxDiag, 0), links: make([][]PxLink, 0), user_ids: make(map[str]int), dirs: make(map[str]bool), pkg: PxPkg{}, ide: ide, kept: kept}
 	base := ld_base(l.target)
 	l.main_file = len(base)
 	for name in base {
@@ -525,7 +481,12 @@ fn ld_replace(prog PxProgram, prefix str) {
 // Loads a program for checking or building. std_dir is the directory of the standard
 // library sources, normally "std" from the repository root.
 fn px_load(path str, mode int, std_dir str) PxLoaded {
-	l := ld_start(std_dir, mode)
+	return px_load_kept(path, mode, std_dir, make(map[str]LdParse))
+}
+
+// The same for one of several programs, which share the parses of the library in `kept`.
+fn px_load_kept(path str, mode int, std_dir str, kept map[str]LdParse) PxLoaded {
+	l := ld_start_with(std_dir, mode, none, kept)
 	prog := l.prog
 	if len(l.diags) > 0 { return PxLoaded{prog: prog, diags: l.diags} }
 	if is_dir(path) { return ld_dir_main(l, path, mode) }
@@ -547,10 +508,23 @@ fn px_load_source(path str, src str, mode int, std_dir str) PxLoaded {
 // Loads a program whose main file has the given text, with packages from the cache directory
 // given, as px_load_source does.
 fn px_load_source_in(path str, src str, mode int, std_dir str, cache str) PxLoaded {
-	l := ld_start(std_dir, mode)
+	return px_load_source_kept(path, src, mode, std_dir, cache, make(map[str]LdParse))
+}
+
+// The same for one of several programs, which share the parses of the library in `kept`.
+fn px_load_source_kept(path str, src str, mode int, std_dir str, cache str, kept map[str]LdParse) PxLoaded {
+	l := ld_start_with(std_dir, mode, none, kept)
 	l.pkg.cache = cache
 	if len(l.diags) > 0 { return PxLoaded{prog: l.prog, diags: l.diags} }
 	return ld_main(l, path, src, mode)
+}
+
+// Whether a check of the program alone finds every error: the library inside the compiler was
+// checked when that was built. What a target lacks, and the functions of DLLs that Linux does
+// not have, are found among all functions that the program reaches.
+fn ld_errors_only(prog PxProgram, mode int) bool {
+	if mode & (LD_WASM + LD_CHIP + LD_RAW + LD_ALL) != 0 || mode & 3 != LD_CHECK { return false }
+	return mode & LD_LINUX == 0 || !any(prog.funcs, f => f.is_ext && !prog.trusted[f.file])
 }
 
 fn ld_main(l PxLoader, path str, src str, mode int) PxLoaded {

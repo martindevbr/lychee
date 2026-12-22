@@ -5,12 +5,17 @@ Runs the tests of a project in the background, on one machine that several peopl
 - **One queue for the machine.** Runs of all worktrees, on Windows and in WSL, share one budget of memory and processors. A task starts only when what it needed before fits; what is not known counts as large. There is no daemon: a run is a process that writes its own file in the queue, and the others notice when it is gone.
 - **Runs do not wait for you.** `check start` returns at once with a number. `check wait 17` returns at the first new failure, with the lines that matter and the path of the log.
 - **A run has its own copy of the files**, as they were at the start, so you can go on editing.
+- **Only what a change can reach runs.** A step names the files that its tasks read, and each task runs in a directory with these files and no others: a file that is missing in the list is missing for the program, so the list cannot be wrong in silence. A task whose files are all those of a run that passed is not run again.
+- **Passed means passed.** What passed, what was not reached by a change and what is the same program as one that passed are counted apart. The exit code is 0 only when that makes up every task of the plan; a task without a result is a failure, and so is a step that finds no file.
 - **Killed is not failed.** A task that the system ended, that passed its time or its memory, is tried once more with nothing of its run beside it and half the budget set aside, and is reported as killed when that happens again.
 
 ```
 sh tools/check/install.sh LYCHEE HOME [LYCHEE_FOR_LINUX]     once for a machine
 HOME/bin/check start                 every task; check start db 'interp:*' for some
 HOME/bin/check wait 17 --for 300     exit code: 0 passed, 1 not, 3 not over yet
+HOME/bin/check quiet --for 10        no task starts for 10 minutes, after the running ones have ended: for measuring
+HOME/bin/check start --fresh         takes nothing from earlier runs; --part 2/4 is the second of four parts
+sh tools/check/run.sh CHECK ...      both, for a machine that does nothing else, such as one of a CI
 ```
 
 ## The project file
@@ -34,8 +39,13 @@ HOME/bin/check wait 17 --for 300     exit code: 0 passed, 1 not, 3 not over yet
 | `build` | done once for each state of the files that it `reads`; what it `makes` is kept |
 | `each`, `list`, `but` | files, or the lines that a command prints; one task for each, without those named in `but` |
 | `on`, `env` | systems; variables |
-| `copy` | a name: the tasks of this step run in a copy of the files of its own, since they write some that others would see |
-| `secs`, `mem` | time limit (900); memory to set aside while nothing is known (2500 MB) |
+| `dir` | the directory to run in, from the root |
+| `reads` | the files a task gets: `src/*` (a * also stands for slashes), `src/main.c+` with all that it leads to (`follow`), `-src/old/*` without these, `@name` a list in `sets`, `~out/shop` there but not counted, since what it is made of is in the list. Without `reads` a task gets all files and always runs |
+| `follow` | how a file names others: `files`, `marks` (what stands before the name, at the start of a line; with * anywhere), `ends`, and `tries`, the paths to look for. A name that is not found makes the task depend on every file, unless `ignore` |
+| `make`, `make_env`, `covers`, `unless` | commands that write what `cmd` runs to `{made}`; the files that these speak for, which are gone when `cmd` runs; texts in what they print, or after `file: ` in the file of the task, that say that the network, the clock or chance have a part in the result. When what is made is the same byte by byte, and none of `unless` is there, the result holds |
+| `repeats` | for a step without `make`: its result is decided by the files alone. Such results count for 14 days, others for one |
+| `versions`, `minds` | commands that print the versions of the programs used, and starts of names of variables: both are part of every sum |
+| `secs`, `mem`, `load` | time limit (900); memory to set aside while nothing is known (2500 MB); percent of a processor to set aside at least |
 | `must`, `never` | texts that the output of a success has, and does not have |
 | `signs`, `killed` | texts that mark the lines worth showing; texts that say that a program was killed and did not fail |
 | `copies` | files whose content a step repeats, with their SHA-256: a run fails when one changes |
@@ -44,8 +54,8 @@ HOME/bin/check wait 17 --for 300     exit code: 0 passed, 1 not, 3 not over yet
 
 ## What it does to the machine
 
-It writes only in HOME and, in WSL, in `~/.lychee-check`. It ends only processes that it started, known by their job (Windows) or by their session and a variable of their environment (Linux), with process ids checked against the time they started. A task may not have more memory than twice what it needed before, or 4 GB: a job object holds all its processes to that on Windows, `RLIMIT_DATA` each of them on Linux, where the runner also watches their sum. It uses no network and no special rights.
+It writes only in HOME and, in WSL, in `~/.lychee-check`. It ends only processes that it started, known by their job (Windows) or by their session and a variable of their environment (Linux), with process ids checked against the time they started. A task may not have more memory than twice what it needed before, or 4 GB: a job object holds all its processes to that on Windows, `RLIMIT_DATA` each of them on Linux, where the runner also watches their sum. On Linux it may not have more than 250 processes either. The tool uses no network and no special rights.
 
 ## The files
 
-`check.lych` has the commands, `runner` a run, `queue` the budget, `plan` the project file, `report` what is printed, `files` paths and the lock, `sys` what is needed from the system and `sys_windows`, `sys_linux` that. `check_test.lych` has the tests.
+`check.lych` has the commands, `runner` a run on one system, `task` one task, `side` what they share, `wsl` the Linux side of a run on Windows, `queue` the budget, `plan` the project file, `reach` selection, `report` what is printed, `files` paths and the lock, `sys` what is needed from the system and `sys_windows`, `sys_linux` that. `check_test.lych` has the tests.

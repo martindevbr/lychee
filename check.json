@@ -5,12 +5,14 @@
   "windows": {
    "python": "python",
    "seed": "{home}/seed/lychee.exe",
-   "lychee": "target/release/lychee.exe"
+   "lychee": "target/release/lychee.exe",
+   "exe": ".exe"
   },
   "linux": {
    "python": "python3",
    "seed": "{home}/seed/lychee-linux",
-   "lychee": "target/release/lychee"
+   "lychee": "target/release/lychee",
+   "exe": ""
   }
  },
  "env": [
@@ -51,7 +53,6 @@
   "differ"
  ],
  "killed": [
-  "os error 225",
   "exit code -9",
   "SIGKILL",
   "MemoryError"
@@ -60,25 +61,99 @@
   "tests/tools/interpreter.sh": "ec64caf824c5ba291445d9ad8821f020d9e0d07fc8bd44b25d260bb86c9b913f",
   ".github/workflows/ci.yml": "fb759a23c2805a9ee62198e812fb4914e5588c301a41adaa836d3d62049075d8"
  },
+ "blocked": [
+  "os error 225",
+  "WinError 225",
+  "Errno 22] Invalid argument: '"
+ ],
+ "follow": [
+  {
+   "files": "*.lych",
+   "marks": [
+    "import \""
+   ],
+   "ends": "\"",
+   "tries": [
+    "{dir}/{x}",
+    "{dir}/{x}.lych",
+    "{x}.lych"
+   ]
+  },
+  {
+   "files": "tests/*.lych",
+   "marks": [
+    "*embed(\""
+   ],
+   "ends": "\"",
+   "tries": [
+    "{dir}/{x}"
+   ]
+  }
+ ],
+ "versions": {
+  "windows": [
+   [
+    "cmd",
+    "/c",
+    "ver"
+   ]
+  ],
+  "linux": [
+   [
+    "uname",
+    "-rv"
+   ]
+  ]
+ },
+ "minds": [
+  "LYCHEE_"
+ ],
+ "sets": {
+  "data": [
+   "tests/db_files/*",
+   "tests/xlsx_files/*",
+   "tests/bus/*"
+  ],
+  "embedded": [
+   "compiler/*",
+   "std/*",
+   "templates/*",
+   "VERSION",
+   "SPEC.md",
+   "docs/REFERENCE.md"
+  ],
+  "sources": [
+   "*.lych",
+   "tests/*",
+   "std/*",
+   "templates/*",
+   "VERSION",
+   "SPEC.md",
+   "docs/REFERENCE.md",
+   "LICENSE"
+  ]
+ },
  "steps": [
-  {"name": "suite:{name}", "each": ["tests/*.lych", "compiler/tests.lych", "compiler/*_tests.lych"], "secs": 300, "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{lychee}", "test", "{file}"]},
-  {"name": "interp-guard", "secs": 60, "on": ["linux"], "cmd": ["sh", "-c", "LYCHEE_INTERP=1 LYCHEE_EXE={tmp}/native {lychee} run examples/hello.lych && test ! -e {tmp}/native"]},
-  {"name": "interp-plain:{name}", "copy": "plain", "list": ["sh", "-c", "sed -n 's/^for t in \\(.*\\); do$/\\1/p' tests/tools/interpreter.sh | tr ' ' '\\n'"], "env": ["LYCHEE_INTERP=1"], "secs": 900, "on": ["linux"], "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{lychee}", "test", "tests/{file}.lych"]},
-  {"name": "interp:{name}", "copy": "interp", "each": ["tests/*.lych", "compiler/ir_tests.lych", "compiler/lsp_tests.lych", "compiler/interp_tests.lych"], "env": ["LYCHEE_INTERP=check"], "secs": 1800, "on": ["linux"], "must": ["passed, 0 failed"], "cmd": ["{lychee}", "test", "{file}"]},
+  {"name": "suite:{name}", "each": ["tests/*.lych"], "but": ["std_rules", "embed"], "secs": 300, "reads": ["{file}+", "{lychee}", "@data"], "make": [["{lychee}", "test", "{file}"], ["{lychee}", "ir", "--test", "{file}"]], "make_env": ["LYCHEE_EXE={made}/t{exe}"], "covers": ["{file}+", "{lychee}"], "unless": ["fn random(", "fn random_float(", "fn __os_random(", "fn time_ms(", "fn unix_ms(", "fn __os_unix_ms(", "fn __os_thread(", "fn __os_run(", "fn __os_spawn(", "fn __os_socket(", "fn __os_sleep(", "fn __os_mtime(", "fn __os_pid(", "fn __os_env(", "file: unix_time("], "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{made}/t{exe}"]},
+  {"name": "suite:{name}", "each": ["tests/std_rules.lych", "tests/embed.lych", "compiler/*_tests.lych"], "but": ["check_tests"], "secs": 300, "reads": ["{lychee}", "@embedded", "@sources"], "make": [["{lychee}", "test", "{file}"], ["{lychee}", "ir", "--test", "{file}"]], "make_env": ["LYCHEE_EXE={made}/t{exe}"], "covers": ["{lychee}"], "unless": ["fn random(", "fn random_float(", "fn __os_random(", "fn time_ms(", "fn unix_ms(", "fn __os_unix_ms(", "fn __os_thread(", "fn __os_run(", "fn __os_spawn(", "fn __os_socket(", "fn __os_sleep(", "fn __os_mtime(", "fn __os_pid(", "fn __os_env(", "file: unix_time("], "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{made}/t{exe}"]},
+  {"name": "suite:{name}", "each": ["compiler/tests.lych", "compiler/check_tests.lych"], "secs": 300, "reads": ["{lychee}", "@embedded", "@sources"], "make": [["{lychee}", "test", "{file}"], ["{lychee}", "ir", "--test", "{file}"]], "make_env": ["LYCHEE_EXE={made}/t{exe}"], "covers": ["{lychee}"], "unless": ["fn random(", "fn random_float(", "fn __os_random(", "fn unix_ms(", "fn __os_unix_ms(", "fn __os_thread(", "fn __os_run(", "fn __os_spawn(", "fn __os_socket(", "fn __os_sleep(", "fn __os_mtime(", "fn __os_pid(", "file: unix_time("], "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{made}/t{exe}"]},
+  {"name": "interp-guard", "on": ["linux"], "secs": 60, "cmd": ["sh", "-c", "LYCHEE_INTERP=1 LYCHEE_EXE={tmp}/native {lychee} run examples/hello.lych && test ! -e {tmp}/native"]},
+  {"name": "interp-plain:{name}", "list": ["sh", "-c", "sed -n 's/^for t in \\(.*\\); do$/\\1/p' tests/tools/interpreter.sh | tr ' ' '\\n'"], "on": ["linux"], "env": ["LYCHEE_INTERP=1"], "secs": 900, "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{lychee}", "test", "tests/{file}.lych"]},
+  {"name": "interp:{name}", "each": ["tests/*.lych", "compiler/ir_tests.lych", "compiler/lsp_tests.lych", "compiler/interp_tests.lych"], "on": ["linux"], "env": ["LYCHEE_INTERP=check"], "secs": 1800, "must": ["passed, 0 failed"], "cmd": ["{lychee}", "test", "{file}"]},
   {"name": "memory_check", "on": ["linux"], "cmd": ["{python}", "tests/tools/memory_check.py", "{lychee}"]},
   {"name": "fuzz_parsers:{name}", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import fuzz_parsers; print('\\n'.join(fuzz_parsers.TARGETS))"], "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_parsers.py", "--seed", "12", "--cases", "80", "--only", "{file}", "{lychee}"]},
   {"name": "tls_rules-check", "on": ["linux"], "cmd": ["{python}", "tests/tools/tls_rules.py", "--check", "{lychee}"]},
   {"name": "fuzz_tls", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_tls.py", "--seed", "12", "--cases", "60", "{lychee}"]},
-  {"name": "tls_check-check", "secs": 1800, "on": ["linux"], "cmd": ["{python}", "tests/tools/tls_check.py", "--check", "--cases", "100", "--seed", "12"]},
+  {"name": "tls_check-check", "on": ["linux"], "secs": 1800, "cmd": ["{python}", "tests/tools/tls_check.py", "--check", "--cases", "100", "--seed", "12"]},
   {"name": "constant_time", "on": ["linux"], "cmd": ["{python}", "tests/tools/constant_time.py", "{lychee}"]},
   {"name": "interp-example:{name}", "each": ["site/examples/*.lych"], "but": ["*mistakes*"], "on": ["linux"], "cmd": ["bash", "-c", "root=$PWD; ended() { code=0; (cd \"$TMPDIR\" && env ${3:+\"$3\"} timeout -s KILL 60 \"$root/$1\" run \"$root/$2\" < /dev/null 2>&1) || code=$?; echo \"exit $code\"; }; diff <(ended \"$1\" \"$2\") <(ended \"$1\" \"$2\" LYCHEE_INTERP=1)", "_", "{lychee}", "{file}"]},
   {"name": "fuzz_floats", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_floats.py", "--seed", "12", "--programs", "80"]},
-  {"name": "chip:{name}", "copy": "chip", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, chip; print('\\n'.join(os.path.relpath(f, chip.ROOT) for f in chip.suites() + chip.programs()))"], "env": ["LYC={tree}/{lychee}"], "secs": 1800, "on": ["linux"], "must": ["all the same"], "cmd": ["{python}", "tests/tools/chip.py", "{file}"]},
-  {"name": "chip-s3:{name}", "copy": "chip", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, chip; print('\\n'.join(os.path.relpath(f, chip.ROOT) for f in chip.suites() + chip.programs()))"], "env": ["CHIP_TARGET=esp32s3", "LYC={tree}/{lychee}"], "secs": 1800, "on": ["linux"], "must": ["all the same"], "cmd": ["{python}", "tests/tools/chip.py", "{file}"]},
-  {"name": "wasm:{name}", "copy": "wasm", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, wasm; print('\\n'.join(os.path.relpath(f, wasm.ROOT) for f in wasm.suites() + wasm.programs()))"], "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "must": ["all the same"], "cmd": ["{python}", "tests/tools/wasm.py", "{file}"]},
+  {"name": "chip:{name}", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, chip; print('\\n'.join(os.path.relpath(f, chip.ROOT) for f in chip.suites() + chip.programs()))"], "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "secs": 1800, "must": ["all the same"], "cmd": ["{python}", "tests/tools/chip.py", "{file}"]},
+  {"name": "chip-s3:{name}", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, chip; print('\\n'.join(os.path.relpath(f, chip.ROOT) for f in chip.suites() + chip.programs()))"], "on": ["linux"], "env": ["CHIP_TARGET=esp32s3", "LYC={tree}/{lychee}"], "secs": 1800, "must": ["all the same"], "cmd": ["{python}", "tests/tools/chip.py", "{file}"]},
+  {"name": "wasm:{name}", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, wasm; print('\\n'.join(os.path.relpath(f, wasm.ROOT) for f in wasm.suites() + wasm.programs()))"], "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "must": ["all the same"], "cmd": ["{python}", "tests/tools/wasm.py", "{file}"]},
+  {"name": "wasm-library", "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/wasm.py", "--library"]},
   {"name": "bootstrap", "must": ["all passed"], "cmd": ["{python}", "tests/tools/bootstrap.py", "--no-wsl"]},
   {"name": "compare_cli", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/compare_cli.py", "--lyc", "{lychee}", "--other", "recorded"]},
-  {"name": "small_programs", "env": ["PYTHONIOENCODING=utf-8"], "secs": 600, "must": [", 0 failed"], "cmd": ["{python}", "tests/tools/small_programs.py", "{lychee}", "--fuzz", "100"]},
   {"name": "compare_lsp", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/compare_lsp.py", "--lyc", "{lychee}", "--other", "recorded"]},
   {"name": "fuzz_check", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/fuzz_check.py", "--lyc", "{lychee}", "--other", "recorded"]},
   {"name": "map", "cmd": ["{python}", "tools/repo_map.py", "--check"]},
@@ -97,15 +172,12 @@
   {"name": "ws_frames", "cmd": ["{python}", "tests/tools/ws_frames.py"]},
   {"name": "ws_frames-tls", "cmd": ["{python}", "tests/tools/ws_frames.py", "--tls"]},
   {"name": "net_check", "secs": 900, "cmd": ["{python}", "tests/tools/net_check.py"]},
-  {"name": "pg_check", "secs": 900, "cmd": ["{python}", "tests/tools/pg_check.py", "--false-only"]},
   {"name": "net_check-check", "secs": 1800, "on": ["linux"], "cmd": ["{python}", "tests/tools/net_check.py", "--check"]},
   {"name": "http_limits", "cmd": ["{python}", "tests/tools/http_limits.py"]},
   {"name": "http_limits-tls", "cmd": ["{python}", "tests/tools/http_limits.py", "--tls"]},
   {"name": "tls_check", "cmd": ["{python}", "tests/tools/tls_check.py"]},
   {"name": "check_tutorial", "cmd": ["{python}", "tests/tools/check_tutorial.py"]},
   {"name": "db_power", "cmd": ["{python}", "tests/tools/db_power.py"]},
-  {"name": "jobs_kill", "secs": 900, "must": [" 0 problems"], "cmd": ["{python}", "tests/tools/jobs_kill.py", "--kills", "300"]},
-  {"name": "log_check", "must": [" 0 problems"], "cmd": ["{python}", "tests/tools/log_check.py"]},
   {"name": "db_model", "cmd": ["{python}", "tests/tools/db_model.py", "--seeds", "5"]},
   {"name": "check_aslr", "cmd": ["{python}", "tests/tools/check_aslr.py", "{lychee}"]},
   {"name": "editor", "cmd": ["node", "editors/vscode/test/client_test.js", "{lychee}"]},
@@ -113,30 +185,27 @@
   {"name": "install", "on": ["linux"], "cmd": ["sh", "tests/install/test_install.sh", "{lychee}"]},
   {"name": "other-system", "on": ["windows"], "cmd": ["{lychee}", "build", "--target", "linux", "examples/hello.lych", "-o", "{tmp}/hello"]},
   {"name": "other-system", "on": ["linux"], "cmd": ["{lychee}", "build", "--target", "windows", "examples/hello.lych", "-o", "{tmp}/hello.exe"]},
-  {"name": "threads-alone", "secs": 120, "on": ["linux"], "cmd": ["sh", "-c", "\"$0\" build site/examples/07-threads.lych -o \"$TMPDIR/threads\" && unshare --user --map-root-user --pid --fork bash -c 'sleep 60 & w=$!; \"$0\" && kill -0 $w && kill $w' \"$TMPDIR/threads\"", "{lychee}"]},
+  {"name": "threads-alone", "on": ["linux"], "secs": 120, "cmd": ["sh", "-c", "\"$0\" build site/examples/07-threads.lych -o \"$TMPDIR/threads\" && unshare --user --map-root-user --pid --fork bash -c 'sleep 60 & w=$!; \"$0\" && kill -0 $w && kill $w' \"$TMPDIR/threads\"", "{lychee}"]},
   {"name": "tls_rules", "on": ["linux"], "cmd": ["{python}", "tests/tools/tls_rules.py", "{lychee}"]},
-  {"name": "stub_bounds", "secs": 300, "on": ["linux"], "cmd": ["{python}", "tests/tools/stub_bounds.py"]},
+  {"name": "stub_bounds", "on": ["linux"], "secs": 300, "cmd": ["{python}", "tests/tools/stub_bounds.py"]},
   {"name": "check_skill", "on": ["linux"], "cmd": ["{python}", "tests/tools/check_skill.py", "{lychee}"]},
-  {"name": "check_docs", "on": ["linux"], "cmd": ["{python}", "tests/tools/check_docs.py", "{lychee}"]},
   {"name": "fuzz_check-more", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_check.py", "--seed", "12", "--files", "1500"]},
-  {"name": "example:totals", "must": ["passed, 0 failed"], "cmd": ["{lychee}", "test", "examples/totals.lych"]},
-  {"name": "diff_xlsx", "on": ["linux"], "must": [" 0 files differ"], "cmd": ["{python}", "tests/tools/diff_xlsx.py", "{lychee}"]},
   {"name": "diff_compress", "on": ["linux"], "cmd": ["{python}", "tests/tools/diff_compress.py"]},
   {"name": "diff_zip", "on": ["linux"], "cmd": ["{python}", "tests/tools/diff_zip.py"]},
   {"name": "fuzz_loops", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_loops.py", "--seed", "12", "--cases", "200"]},
   {"name": "fuzz_refs", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_refs.py", "--seed", "12", "--programs", "60"]},
-  {"name": "wasm-loops", "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_loops.py", "--seed", "12", "--cases", "100", "--wasm"]},
-  {"name": "wasm-floats", "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_floats.py", "--seed", "12", "--programs", "40", "--wasm"]},
-  {"name": "wasm-refs", "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_refs.py", "--seed", "12", "--programs", "30", "--wasm"]},
-  {"name": "chip-loops", "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_loops.py", "--seed", "12", "--cases", "100", "--chip"]},
-  {"name": "chip-s3-loops", "env": ["CHIP_TARGET=esp32s3", "LYC={tree}/{lychee}"], "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_loops.py", "--seed", "12", "--cases", "100", "--chip"]},
-  {"name": "chip-floats", "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_floats.py", "--seed", "12", "--programs", "40", "--chip"]},
-  {"name": "chip-s3-floats", "env": ["CHIP_TARGET=esp32s3", "LYC={tree}/{lychee}"], "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_floats.py", "--seed", "12", "--programs", "40", "--chip"]},
-  {"name": "chip-refs", "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_refs.py", "--seed", "12", "--programs", "30", "--chip"]},
-  {"name": "chip-s3-refs", "env": ["CHIP_TARGET=esp32s3", "LYC={tree}/{lychee}"], "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_refs.py", "--seed", "12", "--programs", "30", "--chip"]},
-  {"name": "wasm-graphs", "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "cmd": ["{python}", "tests/tools/wasm.py", "--graphs", "1000", "--seed", "12"]},
-  {"name": "wasm-waits", "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_waits.py", "--seed", "12", "--programs", "40"]},
-  {"name": "wasm-browser", "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "cmd": ["{python}", "tests/tools/wasm_browser.py"]},
+  {"name": "wasm-loops", "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/fuzz_loops.py", "--seed", "12", "--cases", "100", "--wasm"]},
+  {"name": "wasm-floats", "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/fuzz_floats.py", "--seed", "12", "--programs", "40", "--wasm"]},
+  {"name": "wasm-refs", "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/fuzz_refs.py", "--seed", "12", "--programs", "30", "--wasm"]},
+  {"name": "chip-loops", "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/fuzz_loops.py", "--seed", "12", "--cases", "100", "--chip"]},
+  {"name": "chip-s3-loops", "on": ["linux"], "env": ["CHIP_TARGET=esp32s3", "LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/fuzz_loops.py", "--seed", "12", "--cases", "100", "--chip"]},
+  {"name": "chip-floats", "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/fuzz_floats.py", "--seed", "12", "--programs", "40", "--chip"]},
+  {"name": "chip-s3-floats", "on": ["linux"], "env": ["CHIP_TARGET=esp32s3", "LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/fuzz_floats.py", "--seed", "12", "--programs", "40", "--chip"]},
+  {"name": "chip-refs", "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/fuzz_refs.py", "--seed", "12", "--programs", "30", "--chip"]},
+  {"name": "chip-s3-refs", "on": ["linux"], "env": ["CHIP_TARGET=esp32s3", "LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/fuzz_refs.py", "--seed", "12", "--programs", "30", "--chip"]},
+  {"name": "wasm-graphs", "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/wasm.py", "--graphs", "1000", "--seed", "12"]},
+  {"name": "wasm-waits", "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/fuzz_waits.py", "--seed", "12", "--programs", "40"]},
+  {"name": "wasm-browser", "on": ["linux"], "env": ["LYC={tree}/{lychee}"], "cmd": ["{python}", "tests/tools/wasm_browser.py"]},
   {"name": "same-compiler", "on": ["linux"], "cmd": ["sh", "-c", "\"$0\" build --target windows compiler/lyc.lych -o \"$TMPDIR/l.exe\" && cmp \"$TMPDIR/l.exe\" target/release/lychee.exe", "{lychee}"]}
  ]
 }

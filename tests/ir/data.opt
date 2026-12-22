@@ -260,17 +260,17 @@ b0:
     retain v1
     store ref [v0], v1
     v6 = static 0
-    v7 = call __concat(v1, v6)
+    v12 = call __cat3(0, v1, v6, 0)
     v8 = v1
-    v1 = v7
+    v1 = v12
     release? v8
-    v9 = call __concat(v3, v7)
+    v15 = call __cat3(0, v3, v12, 0)
     release? v3
-    release? v7
-    ret v9
+    release? v12
+    ret v15
 }
 
-; homes: v0=rcx v1=rbx v3=rsi v6=rdx v7=rdi v8=rax v9=rax
+; homes: v0=rcx v1=rbx v3=rsi v6=r8 v12=rdi v8=rax v15=rax
 ; stack slots: 0
 
 fn count(v0) {
@@ -278,12 +278,12 @@ b0:
     v5 = call __map_new(1, 0)
     v2 = 0
     v7 = load len [v0]
+    v8 = load buf [v0 + 16]
     jmp b14
 b1:  ; depth 1
-    v8 = load buf [v0 + 16]
     v9 = load ref [v8 + v2*8]
-    v21 = load [v5 + 48]
-    if v21 Ne 0 then b2 else b3
+    v20 = load [v5 + 48]
+    if v20 Ne 0 then b2 else b3
 b2:  ; depth 1
     v10 = call __map_slot_s(v5, v9)
     jmp b4
@@ -298,8 +298,8 @@ b5:  ; depth 1
     store [v10], v12
     jmp b13
 b6:  ; depth 1
-    v27 = load [v5 + 48]
-    if v27 Ne 0 then b7 else b8
+    v26 = load [v5 + 48]
+    if v26 Ne 0 then b7 else b8
 b7:  ; depth 1
     v13 = call __map_slot_s(v5, v9)
     jmp b9
@@ -322,15 +322,12 @@ b13:  ; depth 1
     v2 = add v2, 1
     jmp b14
 b14:  ; depth 1
-    if v2 Ult v7 then b15 else b16
-b15:  ; depth 1
-    v17 = load len [v0]
-    if v2 Ult v17 then b1 else b16
-b16:
+    if v2 Ult v7 then b1 else b15
+b15:
     ret v5
 }
 
-; homes: v0=rbx v5=rsi v2=rdi v7=rbp v8=rax v9=r12 v21=rax v10=rax v11=rcx v12=rcx v27=rax v13=rax v14=rax v16=r8 v17=rax
+; homes: v0=rbx v5=rsi v2=rdi v7=rbp v8=rbx v9=r12 v20=rax v10=rax v11=rcx v12=rcx v26=rax v13=rax v14=rax v16=r8
 ; stack slots: 0
 
 fn best(v0) {
@@ -369,14 +366,18 @@ b6:
 
 fn raw() {
 b0:
-    v2 = call __alloc_as(48, 0)
-    store [v2], 3
-    store [v2 + 8], 4
-    v3 = add v2, 24
-    store [v2 + 16], v3
-    store [v2 + 24], 1
-    store [v2 + 32], 2
-    store [v2 + 40], 3
+    v17 = call __block_zero(48)
+    v18 = load [v17]
+    v21 = or v18, 1
+    store [v17], v21
+    v24 = add v17, 8
+    store [v17 + 8], 3
+    store [v17 + 16], 4
+    v3 = add v17, 32
+    store [v17 + 24], v3
+    store [v17 + 32], 1
+    store [v17 + 40], 2
+    store [v17 + 48], 3
     v4 = call __new48(216172782113783809)
     store [v4], 3
     store [v4 + 8], 15
@@ -385,9 +386,9 @@ b0:
     store8 [v4 + 24], 7
     store8 [v4 + 25], 8
     store8 [v4 + 26], 9
-    v6 = load len [v2]
+    v6 = load len [v17 + 8]
     trap if v6 Ule 2 (static 0, 1)
-    v7 = load buf [v2 + 16]
+    v7 = load buf [v17 + 24]
     v8 = load [v7 + 16]
     v9 = and v8, 255
     v10 = load len [v4]
@@ -397,11 +398,11 @@ b0:
     v12 = static 2
     v13 = call __substr(v4, 0, 2, v12)
     release? v4
-    release? v2
+    release? v24
     ret v13
 }
 
-; homes: v2=rbx v3=rax v4=rsi v5=rax v6=rax v7=rax v8=rax v9=rax v10=rcx v11=rcx v12=r9 v13=rax
+; homes: v17=rbx v18=rax v21=rax v24=rsi v3=rax v4=rdi v5=rax v6=rax v7=rax v8=rax v9=rax v10=rcx v11=rcx v12=r9 v13=rax
 ; stack slots: 0
 
 fn main() {
@@ -417,7 +418,7 @@ b0:
 b1:
     v55 = load ref [v5]
     v56 = static 2
-    v6 = call __concat3(v55, v56, v53)
+    v6 = call __cat3(0, v55, v56, v53)
     jmp b3
 b2:
     v58 = load ref [v5]
@@ -426,54 +427,54 @@ b2:
     jmp b3
 b3:
     v7 = static 3
-    v8 = call __concat(v6, v7)
+    v61 = call __cat3(0, v6, v7, 0)
     release? v6
     v9 = static 4
-    v60 = 0
-    v61 = 0
-    v65 = load len [v9]
-    v66 = load buf [v9 + 16]
+    v63 = 0
+    v64 = 0
+    v68 = load len [v9]
+    v69 = load buf [v9 + 16]
     jmp b8
 b4:  ; depth 1
-    v67 = load8 [v66 + v61*1]
-    if v67 Eq 97 then b6 else b5
+    v70 = load8 [v69 + v64*1]
+    if v70 Eq 97 then b6 else b5
 b5:  ; depth 1
-    if v67 Eq 101 then b6 else b7
+    if v70 Eq 101 then b6 else b7
 b6:  ; depth 1
-    v60 = addo(5) v60, 1
+    v63 = addo(5) v63, 1
     jmp b7
 b7:  ; depth 1
-    v61 = add v61, 1
+    v64 = add v64, 1
     jmp b8
 b8:  ; depth 1
-    if v61 Ult v65 then b4 else b9
+    if v64 Ult v68 then b4 else b9
 b9:
-    v11 = call __itoa(v60)
-    v12 = call __concat(v8, v11)
-    release? v8
+    v11 = call __itoa(v63)
+    v74 = call __cat3(0, v61, v11, 0)
+    release? v61
     release? v11
     v13 = static 3
-    v14 = call __concat(v12, v13)
-    release? v12
+    v77 = call __cat3(0, v74, v13, 0)
+    release? v74
     v15 = call total(v1)
     v16 = call __itoa(v15)
-    v17 = call __concat(v14, v16)
-    release? v14
+    v80 = call __cat3(0, v77, v16, 0)
+    release? v77
     release? v16
     v18 = static 3
-    v19 = call __concat(v17, v18)
-    release? v17
+    v83 = call __cat3(0, v80, v18, 0)
+    release? v80
     v21 = load len [v1]
     trap if v21 Ule 1 (static 0, 1)
     v22 = load buf [v1 + 16]
     v23 = load ref [v22 + 8]
     v24 = static 6
     v25 = call swap_name(v23, v24)
-    v26 = call __concat(v19, v25)
-    release? v19
+    v86 = call __cat3(0, v83, v25, 0)
+    release? v83
     release? v25
-    call __println(v26)
-    release? v26
+    call __println(v86)
+    release? v86
     v27 = call __new32(144115235320496129)
     store [v27], 2
     v28 = call __new48(216172786408751105)
@@ -494,7 +495,7 @@ b9:
     release? v27
     v34 = call __ftoa(v33)
     v35 = static 3
-    v36 = call __concat(v34, v35)
+    v89 = call __cat3(0, v34, v35, 0)
     release? v34
     v37 = static 9
     v38 = static 3
@@ -509,26 +510,26 @@ b10:
     v42 = static 10
     jmp b11
 b11:
-    v44 = call __concat(v36, v42)
-    release? v36
+    v92 = call __cat3(0, v89, v42, 0)
+    release? v89
     release? v42
     v45 = static 3
-    v46 = call __concat(v44, v45)
-    release? v44
+    v95 = call __cat3(0, v92, v45, 0)
+    release? v92
     v47 = call raw()
     retain v47
-    v71 = load len [v47]
-    v72 = static 11
-    v73 = call __substr(v47, 0, v71, v72)
+    v98 = load len [v47]
+    v99 = static 11
+    v100 = call __substr(v47, 0, v98, v99)
     release? v47
     release? v47
-    v49 = call __concat(v46, v73)
-    release? v46
-    release? v73
-    call __println(v49)
+    v103 = call __cat3(0, v95, v100, 0)
+    release? v95
+    release? v100
+    call __println(v103)
     ret
 }
 
-; homes: v1=rbx v3=rax v4=rax v5=rax v53=r8 v55=rcx v56=rdx v6=rsi v58=rsi v7=rdx v8=rdi v9=rax v60=rcx v61=rdx v65=r8 v66=rax v67=r9 v11=rsi v12=rbp v13=rdx v14=rsi v15=rax v16=rdi v17=rbp v18=rdx v19=rsi v21=rax v22=rax v23=rcx v24=rdx v25=rbx v26=rdi v27=rbx v28=rsi v29=rax v30=rax v31=rax v32=rax v33=rax v34=rbx v35=rdx v36=rsi v37=rcx v38=rdx v39=rbx v40=rdi v41=rax v42=rbx v44=rdi v45=rdx v46=rbx v47=rsi v71=r8 v72=r9 v73=rdi v49=rax
+; homes: v1=rbx v3=rax v4=rax v5=rax v53=r9 v55=rdx v56=r8 v6=rsi v58=rsi v7=r8 v61=rdi v9=rax v63=rcx v64=rdx v68=r8 v69=rax v70=r9 v11=rsi v74=rbp v13=r8 v77=rsi v15=rax v16=rdi v80=rbp v18=r8 v83=rsi v21=rax v22=rax v23=rcx v24=rdx v25=rbx v86=rdi v27=rbx v28=rsi v29=rax v30=rax v31=rax v32=rax v33=rax v34=rbx v35=r8 v89=rsi v37=rcx v38=rdx v39=rbx v40=rdi v41=rax v42=rbx v92=rdi v45=r8 v95=rbx v47=rsi v98=r8 v99=r9 v100=rdi v103=rax
 ; stack slots: 0
 
