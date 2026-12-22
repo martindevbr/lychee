@@ -170,6 +170,21 @@ fn __wide_buf() int {
 	return __wbuf
 }
 
+// A word for what the system insists on telling and nobody reads: machine code from the compiler.
+fn __sink() int { return 0 }
+
+// Writes a constant text to standard output for a program that prints nothing else but at its
+// end (compiler/back_parts.lych): n bytes at p, or for a console the same text as wn units of
+// UTF-16 at w. As __os_write, without memory of its own.
+fn __os_say(p int, n int, w int, wn int) {
+	h := GetStdHandle(-11)
+	if GetFileType(h) == 2 && __con_mode(h, __sink()) != 0 {
+		__con_write(h, w, wn, __sink(), 0)
+	} else {
+		WriteFile(h, p, n, __sink(), 0)
+	}
+}
+
 fn __os_exit(code int) {
 	ExitProcess(code)
 }

@@ -9,6 +9,7 @@
 // for running, so no constant is copied to RAM. In RAM come the stack, which grows down to the
 // lowest address and faults there, the globals, and the heap.
 
+import "back_parts.lych"
 import "check.lych"
 import "x64.lych"
 import "rv_select.lych"
@@ -85,6 +86,9 @@ fn rv_prepare(cx LwCx, lowered []?IrFunc) BkProg {
 	o.guards = false
 	o.rounds = 1
 	o.select = false
+	roots := [entry, cx.index["__chip_exception"]]
+	bp_texts(p, roots)
+	bp_calm(p)
 	op_run(p.funcs, o)
 	p.keep = rv_reached(p)
 	return p
@@ -114,19 +118,27 @@ fn rv_needs(i IrInst) str {
 	return ""
 }
 
-fn rv_machine_calls() []str {
-	return ["__entry", "__free", "__trap_at", "__chip_exception"]
-}
-
 // The functions that take words of 32 bits, whatever the program gives them: addresses, sizes
 // and bytes.
 fn rv_word_calls() []str {
 	return ["__free", "__trap_at", "__chip_exception", "__chip_copy", "__chip_fill"]
 }
 
+fn rv_kept(p BkProg, name str) bool {
+	i := p.cx.index[name] or -1
+	return i >= 0 && p.keep[i]
+}
+
+// Machine code that nothing uses, in the place of `s`.
+fn rv_unless(kept bool, s RvStub) RvStub {
+	if kept { return s }
+	return ru_new(0)
+}
+
 fn rv_reached(p BkProg) []bool {
 	index := p.cx.index
-	roots := map(rv_machine_calls(), n => index[n])
+	roots := [index["__entry"]]
+	if !p.calm { append(roots, index["__chip_exception"]) }
 	keep := bk_reached(p, roots)
 	while true {
 		more := roots[..]
@@ -161,6 +173,12 @@ fn rv_room(g RvGen, n int) {
 fn rv_static(g RvGen, id int) int {
 	if g.static_at[id] < 0 {
 		st := g.p.cx.statics
+		if st.kinds[id] == LS_BYTES {
+			rv_room(g, len(st.texts[id]))
+			g.static_at[id] = g.base + len(g.data)
+			push(g.data, st.texts[id])
+			return g.static_at[id]
+		}
 		size := 16
 		if st.kinds[id] == LS_STR { size = 33 + len(st.texts[id]) }
 		rv_room(g, size)
@@ -289,7 +307,8 @@ fn rv_arguments(g RvGen, args []str) {
 // The header, the arguments and the type table, whose offset it returns.
 fn rv_begin(g RvGen, args []str) int {
 	for w in [RV_MAGIC, RV_MAGIC, 0, 0] { rv_word(g.data, w) }
-	rv_arguments(g, args)
+	if rv_kept(g.p, "__boot_args") { rv_arguments(g, args) }
+	if !bp_reads(g.p, "__types") { return -1 }
 	table := xm_type_table(g.p.cx)
 	rv_room(g, len(table) * 8)
 	at := len(g.data)
@@ -314,12 +333,12 @@ fn rv_generate(p BkProg, args []str, want bool) RvImage {
 	rv_functions(p, h, codes, at, img.listing, want)
 	// The code of the machine: the start first.
 	first := len(codes)
-	append(codes, ru_emit(h, "__start", ru_start(rv_board(), cx.index["__entry"])))
-	append(codes, ru_emit(h, "__exception", ru_exception(cx.index["__chip_exception"])))
+	append(codes, ru_emit(h, "__start", ru_start(rv_board(), cx.index["__entry"], types_at >= 0)))
+	append(codes, ru_emit(h, "__exception", ru_exception(cx.index["__chip_exception"], p.calm)))
 	helpers := [len(codes), len(codes) + 1, len(codes) + 2]
-	append(codes, ru_emit(h, "__retain", ru_retain()))
-	append(codes, ru_emit(h, "__release", ru_release(cx.index["__free"])))
-	append(codes, ru_emit(h, "__trap_code", ru_trap(cx.index["__trap_at"], RV_FLASH_DATA - RV_FLASH_CODE)))
+	append(codes, ru_emit(h, "__retain", rv_unless(rv_kept(p, "__free"), ru_retain())))
+	append(codes, ru_emit(h, "__release", rv_unless(rv_kept(p, "__free"), ru_release(cx.index["__free"]))))
+	append(codes, ru_emit(h, "__trap_code", rv_unless(rv_kept(p, "__trap_at"), ru_trap(cx.index["__trap_at"], RV_FLASH_DATA - RV_FLASH_CODE))))
 	messages := map(g.messages, m => rv_static(g, m))
 	while len(g.data) % 4 != 0 { append(g.data, 0) }
 	messages_at := len(g.data)
@@ -340,7 +359,8 @@ fn rv_generate(p BkProg, args []str, want bool) RvImage {
 		pc += len(codes[k].bytes)
 	}
 	code_end := pc
-	trace := rt_table(p, codes, order, starts, code_at, 1)
+	var trace []byte = []
+	if rv_kept(p, "__trace_table") { trace = rt_table(p, codes, order, starts, code_at, 1) }
 	trace_at := (code_end + 3) & -4
 
 	img.stack = rv_setting("LYCHEE_STACK", RV_STACK) & -16

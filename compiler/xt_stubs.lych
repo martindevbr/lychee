@@ -30,7 +30,7 @@ fn xs_ret(s RvStub) {
 }
 
 // The first instructions: registers, memory, the watchdogs, the clock, then the program.
-// `types` is the place of the global __types.
+// `types` is the place of the global __types, or -1.
 fn xs_start(board [][]int, entry int, stop int, types int) RvStub {
 	s := ru_new(0)
 	// No interrupts, no window of registers, no loop that the boot code left behind.
@@ -84,8 +84,10 @@ fn xs_start(board [][]int, entry int, stop int, types int) RvStub {
 	ru_imm(s, RV_ADDI, 4, 4, 4)
 	append(s.code, RvInst{op: RV_J, x: 0})
 	ru_label(s, 1)
-	ru_address(s, 4, RA_TYPES)
-	ru_store(s, 3, types, 4)
+	if types >= 0 {
+		ru_address(s, 4, RA_TYPES)
+		ru_store(s, 3, types, 4)
+	}
 	ru_call(s, entry)
 	ru_li(s, 2, 0)
 	ru_call(s, stop)
@@ -101,18 +103,23 @@ fn xs_halt(s RvStub) {
 
 // The processor comes here on an exception, also on `syscall`, the end of a trap. Nothing goes
 // on after the report, so the stack for it is the end of the heap.
-fn xs_exception(report int) RvStub {
-	return xs_report(report, XA_EXCCAUSE, XA_EPC1)
+fn xs_exception(report int, calm bool) RvStub {
+	return xs_report(report, calm, XA_EXCCAUSE, XA_EPC1)
 }
 
 // It comes here when the program writes to a watched address: the end of the stack.
-fn xs_watch(report int) RvStub {
-	return xs_report(report, 0, XA_EPC6)
+fn xs_watch(report int, calm bool) RvStub {
+	return xs_report(report, calm, 0, XA_EPC6)
 }
 
-// `cause` is the register of the cause, or 0 for a full stack.
-fn xs_report(report int, cause int, epc int) RvStub {
+// `cause` is the register of the cause, or 0 for a full stack. A program that
+// cannot fault (calm) only stops here.
+fn xs_report(report int, calm bool, cause int, epc int) RvStub {
 	s := ru_new(0)
+	if calm {
+		xs_halt(s)
+		return s
+	}
 	if cause != 0 { xs_sr_get(s, 2, cause) } else { ru_li(s, 2, 64) }
 	xs_sr_get(s, 3, XA_EXCVADDR)
 	xs_mov(s, 4, 1)

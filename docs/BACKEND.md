@@ -285,6 +285,25 @@ Reserving a register cost one of the eight callee-saved registers: the hot map l
 
 **Division.** A division or remainder by a variable now tests whether both operands fit in 32 bits without sign (`(a | b) >> 32 == 0`) and then uses the 32-bit unsigned divide, as LLVM does on x86-64. On the trial division benchmark this made Lychee as fast as Rust (1.28 s against 1.29 s on one thread, before 2.13 s).
 
+## Parts of the runtime (`compiler/back_parts.lych`)
+
+Every program starts with the whole runtime in reach: a handler for faults that prints a trace needs texts, texts need the heap, the heap needs locks. What nothing reaches is left out (`bk_reached`), so a part goes when the last reference to it goes. There is no option for it: the passes run for every program, and `LYCHEE_OPT=parts` turns them off to compare. `lychee map FILE` prints what is left, with its size and the calls that first lead there.
+
+- **Texts at the end** (`bp_texts`). When every call that prints is one of a chain of constants after which the program ends, the texts of a chain are joined and written by one call of `__os_say`: the same single write that the buffer would have made at the end, through the same loop for interrupted and partial writes. Nothing but releases may stand between the chain and the end. A program that prints anywhere else keeps the buffer. The bytes are a static of the kind `LS_BYTES`, without the header of an object; for a console of Windows there is the same text in UTF-16.
+- **Globals** (`bp_globals`). A global that no kept function sets to anything but 0 is read as 0, and one that nobody reads is not written. So `flush` disappears where nothing prints into the buffer, the end of process groups where nothing starts a program, and the way back to a recover point where there is none.
+- **The end** (`bp_ends`, `bp_entry`). Nothing follows a call that ends the program, and what only the entry calls stands in the entry.
+- **The handler for faults** (`bp_guard`). It is left out only when nothing in the program can fault. The proof looks at the finished form of every function that the entry can reach, and all of this must hold:
+  - only these instructions occur: copies, arithmetic without checks and without division, globals, jumps, returns, calls by name, the address of bytes that only the system reads, and accesses to such bytes at a constant place inside them;
+  - no function calls itself, directly or in a circle, and no function is called through a value;
+  - the functions of the system it calls are the few of `_faults`, on Linux the calls `write` and `exit_group`; no function of a DLL that the program declares;
+  - its frames, counted as if every register needed a place and 256 bytes more for each call, take at most 4096 bytes together.
+
+  Anything else keeps the handler, also what is harmless but not listed: an index, a checked `+`, a division, an object on the heap. A signal SIGSEGV that another program sends then ends such a program as the system does it, without a report. On a chip the same proof leaves out the report of exceptions, and the processor stops if one comes all the same.
+
+Tables follow the functions that read them: the table of types is written when `__free` is there, the one for traces when `__trace` is, and the block of globals is set up when a function uses a global. `tests/tools/small_programs.py` compares programs with and without all this: at the border of the proof, in every way that output can fail, and random ones.
+
+**The files.** Zeros are not in the file: globals are memory behind the data. A program with data that changes (texts as objects) has two segments or sections, as before. One without has its constants behind the code, in the part that can be read and run and never written. For Linux that is one segment and the mark that the stack holds no code. For Windows it is one section, `.text`, with the import tables in it, as Microsoft's linker makes with `/MERGE:.rdata=.text`: the system writes the addresses of the imports before the program starts and takes the right to write away again. 512 bytes of headers and one block of 512 are the least that a file with these alignments can have. The manifest, which asks for UTF-8 in the functions that take text, is there when a program calls one. The block of relocations always is: without one Windows would not move the image to a random address.
+
 ## WebAssembly
 
 Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user's side). It takes the optimized form and ends the same way as the others, with the bytes of a file:
