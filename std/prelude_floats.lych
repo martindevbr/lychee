@@ -29,6 +29,46 @@ fn __int_digits(n int, digits []byte) int {
 	return k
 }
 
+// The fewest digits that read back as x, for an x from 1/64 to below 2^53 that is not whole nor a
+// power of two: x is m / 10^d, and the result is m << 5 | d. 0 for any other x.
+//
+// The whole work fits in 64 bits. x is f / 2^sh: the digits before the point are those of a whole
+// number, and each digit after it comes out of the fraction multiplied by ten. `gap` is half
+// the distance to the next float, in the same units: the digits stop as soon as what is left is
+// inside that gap. m has 17 digits at most.
+fn __float_short(x float) int {
+	bits := __float_bits(x)
+	e := ((bits >> 52) & 2047) - 1075
+	f := (bits & 4503599627370495) | 4503599627370496
+	if bits < 0 || e >= 0 || e < -58 || f == 4503599627370496 || f & ((1 << (0 - e)) - 1) == 0 { return 0 }
+	sh := 1 - e
+	m := f >> (sh - 1)
+	d := 0
+	one := 1 << sh
+	mask := one - 1
+	rest := (f & ((one >> 1) - 1)) * 2
+	gap := 1
+	while true {
+		rest = rest * 10
+		gap = gap * 10
+		d += 1
+		m = m * 10 + (rest >> sh)
+		rest = rest & mask
+		if rest <= gap || rest + gap >= one {
+			even := f & 1 == 0
+			low := rest < gap || (even && rest == gap)
+			high := rest + gap > one || (even && rest + gap == one)
+			if low && high {
+				if rest * 2 > one || (rest * 2 == one && m & 1 == 1) { m += 1 }
+			} else if high {
+				m += 1
+			}
+			if low || high { return m << 5 | d }
+		}
+	}
+	return 0
+}
+
 // The fewest digits that read back as x, for a finite x > 0, appended to `digits`. Returns
 // k, where x is 0.<digits> * 10^k. Of several shortest texts it gives the nearest to x.
 fn __float_digits(x float, digits []byte) int {
@@ -46,46 +86,12 @@ fn __float_digits(x float, digits []byte) int {
 		w := int(x)
 		if float(w) == x { return __int_digits(w, digits) }
 	}
-	if e < 0 && e >= -58 && f != 4503599627370496 && f & ((1 << (0 - e)) - 1) != 0 {
-		// From 1/64 up to 2^53 the whole work fits in 64 bits. x is f / 2^sh: the digits
-		// before the point are those of a whole number, and each digit after it comes out
-		// of the fraction multiplied by ten. `gap` is half the distance to the next float,
-		// in the same units: the digits stop as soon as what is left is inside that gap.
-		sh := 1 - e
-		whole := f >> (sh - 1)
-		k := 0
-		if whole > 0 {
-			t := __itoa(whole)
-			__pushs(digits, t)
-			k = len(t)
-		}
-		one := 1 << sh
-		rest := (f & ((one >> 1) - 1)) * 2
-		gap := 1
-		while true {
-			rest = rest * 10
-			gap = gap * 10
-			d := rest >> sh
-			rest = rest & (one - 1)
-			low := rest < gap || (even && rest == gap)
-			high := rest + gap > one || (even && rest + gap == one)
-			if !low && !high {
-				if d == 0 && len(digits) == 0 {
-					k -= 1
-				} else {
-					append(digits, byte(48 + d))
-				}
-				continue
-			}
-			if low && high {
-				if rest * 2 > one || (rest * 2 == one && d % 2 == 1) { d += 1 }
-			} else if high {
-				d += 1
-			}
-			append(digits, byte(48 + d))
-			break
-		}
-		return k
+	short := __float_short(x)
+	if short != 0 {
+		// m / 10^d
+		t := __itoa(short >> 5)
+		__pushs(digits, t)
+		return len(t) - (short & 31)
 	}
 	if x < 0.015625 && x >= 0.000001 {
 		// Few decimals, like 0.001: the fewest decimals d for which m / 10^d gives back x,

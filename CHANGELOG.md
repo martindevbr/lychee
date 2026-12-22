@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **JSON, floats and channels:** long texts are written into JSON with a fifth of the work, lists of numbers read with half, nested values written with 44% less. A million floats of 17 digits are read in 97 ms in place of 219. On Linux, 200,000 messages through 12 workers take 119 ms in place of 1,527.
 - **Hello world is 342 bytes on Linux** (it was 21 KB) and 1,024 on Windows, the least that an ordinary executable has there; 357 as WebAssembly. No option is needed and no protection is given up: the start of a program, its handlers and tables are left out where the compiler proves that nothing can reach them. The table for stack traces takes a fifth of the room, so larger programs shrink too: `examples/notes` from 248 to 203 KB, the compiler by a tenth.
 - `lychee map FILE` prints what is in a program and why, byte by byte.
 - **`std/solve`:** stiff differential equations, stopping at an event, linear programming, curve fitting with errors, splines, minima with bounds, double integrals. Unknown names such as `mean`, `erf` and `rfft` say which module has them.

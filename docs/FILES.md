@@ -225,9 +225,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | jobs | 320 | Work for later, kept in a table of std/db until it is done |
 | jobs_times | 90 | Part of std/jobs: jobs that come again and again |
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
-| json | 380 | JSON values, parsing and writing, and typed conversion |
+| json | 360 | JSON values, parsing and writing, and typed conversion |
 | json_rows | 150 | Part of std/json: rows of a database read straight into structs |
-| json_typed | 540 | Part of std/json: json_decode, json_encode and form_decode for any type |
+| json_text | 140 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
+| json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |
 | linalg | 260 | Vectors and matrices of floats |
 | linalg_deflate | 210 | Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR steps have isolated them (aggressive early deflation, Braman, ... |
 | linalg_divide | 220 | Part of std/linalg: eigenvalues and vectors of a large symmetric tridiagonal matrix by divide and conquer (Cuppen; Gu and Eisenstat 1995; dstedc of LAPACK) |
@@ -279,9 +280,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
 | postgres_wire | 420 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
 | prelude | 380 | Lychee runtime and core library |
+| prelude_channels | 330 | Core library: channels, and select over several of them |
 | prelude_copies | 280 | Core library: copies of values between threads |
 | prelude_decimals | 160 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
-| prelude_floats | 490 | Core library: floats to text and back, exactly |
+| prelude_floats | 500 | Core library: floats to text and back, exactly |
 | prelude_format | 200 | Core library: rounding, fmt, repeat and padding |
 | prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
 | prelude_lists | 360 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
@@ -290,7 +292,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | prelude_sort | 530 | Core library: map, filter, fold and sorting |
 | prelude_system | 340 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 480 | Core library: functions over texts, and small ones over numbers and lists |
-| prelude_threads | 490 | Core library: threads, spawn, wait and channels |
+| prelude_threads | 290 | Core library: threads, spawn and wait, and the memory that threads share |
 | prelude_trace | 280 | Core library: recover points and stack traces |
 | proc | 80 | Programs that are started without waiting for them: how they are doing, what they use, and an end that reaches all they started |
 | regex | 350 | Regular expressions without backtracking blowup |
