@@ -41,6 +41,12 @@ fn __chip_find_byte(p int, i int, n int, c int) int {
 	return i
 }
 
+// The prelude hashes a short key without __str_hash, in words of 64 bits: here every key goes the
+// way of the long ones, so that a search and __map_set take the same hash.
+fn __chip_map_slot_s(m int, k int) int {
+	return __map_slot_long(m, k)
+}
+
 // Words of 32 bits, mixed by a multiplication each (after MurmurHash3).
 fn __chip_str_hash(k int) int {
 	n := __ld(k)
