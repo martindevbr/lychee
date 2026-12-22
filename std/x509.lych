@@ -335,6 +335,7 @@ fn pem_private_key(text str) !EcKey {
 		if kind == "2a8648ce3d030107" || kind == "2b81040022" { return __pkcs8_key(der, kind) catch e { fail "the private key is damaged" } }
 		fail "unsupported kind of private key; use a P-256 key"
 	}
+	if contains(text, "PRIVATE KEY-----") { fail "the private key is damaged" }
 	fail "no private key found (expected -----BEGIN PRIVATE KEY----- or -----BEGIN EC PRIVATE KEY-----)"
 }
 

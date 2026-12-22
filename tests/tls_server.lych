@@ -1,0 +1,915 @@
+// The TLS 1.3 server of std/tls13 against a client written here, in memory: no sockets. The
+// client checks what the server sends, and the server must refuse what a hostile client sends
+// with the right alert, whatever the bytes. "alert 80" would be an error in its own code.
+// tests/tools/tls_check.py has the tests with sockets and other clients.
+//
+// The certificates and keys are for these tests only, made with openssl for 100 years.
+
+import "std/http"
+import "std/tls13"
+import "std/crypto"
+import "std/x509"
+import "std/encoding"
+import "std/fs"
+
+const CERT = "-----BEGIN CERTIFICATE-----
+MIIBqjCCAVGgAwIBAgIUI1nCy4ZYgLRwLCqFiEMdbg/aZrYwCgYIKoZIzj0EAwIw
+FDESMBAGA1UEAwwJbG9jYWxob3N0MCAXDTI2MTIyMTIzNDAxNVoYDzIxMjYxMTI3
+MjM0MDE1WjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIBBggqhkjO
+PQMBBwNCAATzwwMF+In/HTR2o71RD4cnQ7K3Sa9NLfujWN5SPT+Q7CJRJ83aNt9C
+HOfaP+Mei8rkT7rjwzp1S6suRvzjisDzo38wfTAdBgNVHQ4EFgQUrMwVnwzqd6db
+/XrNaVvj8E5o5z0wHwYDVR0jBBgwFoAUrMwVnwzqd6db/XrNaVvj8E5o5z0wDwYD
+VR0TAQH/BAUwAwEB/zAqBgNVHREEIzAhgglsb2NhbGhvc3SCDiouZXhhbXBsZS50
+ZXN0hwR/AAABMAoGCCqGSM49BAMCA0cAMEQCIDR/p4iZI7hLzJNHqYrXBM3RrBjV
+YD1W++Yr94f6ZsimAiB3Ktk9kE2yNjqyCHGMjtBYVAhRKQ34DLyRVdq8sBNzOQ==
+-----END CERTIFICATE-----"
+
+const KEY = "-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQg7iSmQs64JNsmmPsM
+IdC7sE56m6hLm2f6/PiRa9I5a4+hRANCAATzwwMF+In/HTR2o71RD4cnQ7K3Sa9N
+LfujWN5SPT+Q7CJRJ83aNt9CHOfaP+Mei8rkT7rjwzp1S6suRvzjisDz
+-----END PRIVATE KEY-----"
+
+const SEC1 = "-----BEGIN EC PRIVATE KEY-----
+MHcCAQEEIO4kpkLOuCTbJpj7DCHQu7BOepuoS5tn+vz4kWvSOWuPoAoGCCqGSM49
+AwEHoUQDQgAE88MDBfiJ/x00dqO9UQ+HJ0Oyt0mvTS37o1jeUj0/kOwiUSfN2jbf
+Qhzn2j/jHovK5E+648M6dUurLkb844rA8w==
+-----END EC PRIVATE KEY-----"
+
+const LOCKED = "-----BEGIN ENCRYPTED PRIVATE KEY-----
+MIH0MF8GCSqGSIb3DQEFDTBSMDEGCSqGSIb3DQEFDDAkBBBX1aK2VlSYiFH0RsxX
+UmB2AgIIADAMBggqhkiG9w0CCQUAMB0GCWCGSAFlAwQBAgQQE+45nySaGCUsVlWh
+BzAC1wSBkPdTZm9NxLMkKvq/eFDAuuLTCUr/9sCNx6JMK2KRTeZwokbSyUVJQV+z
+I70zItwamflsfcRx1boiAR1t+L/qccp/tyZ4uqDSOwjINgMTxdw1PC4UEyLha4vP
+bl6IGu3wwx2/DG5p29le3vxbXy0OaxKcNqxDZXIUzALasw8307siWU/gDVi1URSW
+c3AWRSrgkA==
+-----END ENCRYPTED PRIVATE KEY-----"
+
+const CERT384 = "-----BEGIN CERTIFICATE-----
+MIIB4zCCAWmgAwIBAgIUQMffAON9nVGPOq++IeCcVIa1TdEwCgYIKoZIzj0EAwIw
+FTETMBEGA1UEAwwKb3RoZXIudGVzdDAgFw0yNjEyMjIwMTAyMzFaGA8yMTI2MTEy
+ODAxMDIzMVowFTETMBEGA1UEAwwKb3RoZXIudGVzdDB2MBAGByqGSM49AgEGBSuB
+BAAiA2IABPA0viv8VJZ2JjmyUQgMTo2tqFAdXOYQ9ZIeEGimQnmVCCKl0jXonsXn
+cihFITHPGSgw/EKJ9NbIBzFhb3zHi/ul1osO6Z/cabytyd5lNauZ0fsHdAO6/iwB
+5ywCoLReKKN4MHYwHQYDVR0OBBYEFE4PbCOjHIdCL6+sbOUbXY4OVhycMB8GA1Ud
+IwQYMBaAFE4PbCOjHIdCL6+sbOUbXY4OVhycMA8GA1UdEwEB/wQFMAMBAf8wIwYD
+VR0RBBwwGoIKb3RoZXIudGVzdIIMKi5vdGhlci50ZXN0MAoGCCqGSM49BAMCA2gA
+MGUCMQDHyWgPGtDZJ9OdsDdFQ1pr4DzduuGLKRLE81WDjZ4FD2txfZUNpXdnXMhU
+vunirrACMERdPWUIHDfpVZ03kD7H9ITeR1/m4/tRiIIjJ8S+nBs0zz8ZlH6K7EUI
+ROtGOYLfiA==
+-----END CERTIFICATE-----"
+
+const KEY384 = "-----BEGIN PRIVATE KEY-----
+MIG2AgEAMBAGByqGSM49AgEGBSuBBAAiBIGeMIGbAgEBBDClPi6ADrqZr6+G6VQG
+552cT6yuN6hIa16QQ5VFyYLB8wDlrzoxoxz1JM2Clbpnf+qhZANiAATwNL4r/FSW
+diY5slEIDE6NrahQHVzmEPWSHhBopkJ5lQgipdI16J7F53IoRSExzxkoMPxCifTW
+yAcxYW98x4v7pdaLDumf3Gm8rcneZTWrmdH7B3QDuv4sAecsAqC0Xig=
+-----END PRIVATE KEY-----"
+
+const RSA_CERT = "-----BEGIN CERTIFICATE-----
+MIICGTCCAYKgAwIBAgIULmkzpD7oOCq/gH9yJNTtRobZVGgwDQYJKoZIhvcNAQEL
+BQAwEzERMA8GA1UEAwwIcnNhLnRlc3QwIBcNMjYxMjIyMDEwMjMxWhgPMjEyNjEx
+MjgwMTAyMzFaMBMxETAPBgNVBAMMCHJzYS50ZXN0MIGfMA0GCSqGSIb3DQEBAQUA
+A4GNADCBiQKBgQDATpw+k+gREpaOBAirPidcAjbR5YYQdV5AhA0fShfudb+mKtpO
+wQiXBUX/BBSF0J/Q4PjN8dYGtQoplrVKoRe8bxYkksdeGaxA8179Ezx+F955MBNx
+ssDdCQh4CnFZzmODMphm2ZXeTOAz7q/aaKzNSr2REZQbS5gBwfXmMHNd0QIDAQAB
+o2gwZjAdBgNVHQ4EFgQUV0K+1VXczcX4ekFo3S/FEpE5FegwHwYDVR0jBBgwFoAU
+V0K+1VXczcX4ekFo3S/FEpE5FegwDwYDVR0TAQH/BAUwAwEB/zATBgNVHREEDDAK
+gghyc2EudGVzdDANBgkqhkiG9w0BAQsFAAOBgQBl/SczO98GvnqYSGRZNecbWhqL
+FnrrRrv5m9UgASg9xPHvvmrmKMMed86yPu6YNhP4ZYsgNT9w4O1RACMusHrXi+jK
+iaffIB/H+KwmifwB+NXrHtFtUcQydsokUECzxLXBqaTzkk9kkCfrXta5VUGUzY80
+wpO52rGHmLzzv64FJA==
+-----END CERTIFICATE-----"
+
+const RSA_KEY = "-----BEGIN PRIVATE KEY-----
+MIICdwIBADANBgkqhkiG9w0BAQEFAASCAmEwggJdAgEAAoGBAMBOnD6T6BESlo4E
+CKs+J1wCNtHlhhB1XkCEDR9KF+51v6Yq2k7BCJcFRf8EFIXQn9Dg+M3x1ga1CimW
+tUqhF7xvFiSSx14ZrEDzXv0TPH4X3nkwE3GywN0JCHgKcVnOY4MymGbZld5M4DPu
+r9porM1KvZERlBtLmAHB9eYwc13RAgMBAAECgYBql6gXL5iETg9RbH75nBvo7flA
+4r4qxUOW8xrq6wDU1kOCcWJMIMcIHo4ryjEt8vOCrhB65r9BPHwDjVuzoBMtEz/M
+CKvtoG328G3A3EEi11NYLKIUnTKjGAjUARiw7cvReBlvh2JhuxAGXrXG2EV7nG0r
+/GBR2yb/gccHdD9/oQJBAOO79+zP38taPP9/yklS2Qn0bxPrHPqy7QKEqtS6qpVT
+dPIwVE6UHOBw4PUACX5ZULwVuVRUUlShHjxh7HHF4O0CQQDYLPpl1i+OlJpL/IGM
+mesEQhPrg+xBRUG9ux9hvX3x3Z3HAON5sweIsjwxfHj+MnpUuKs0G058iGWJ9SnF
+Kyf1AkBLSmK+LT+c+HmAMxyKv1Q4IVLz7+BF1g/brEbaS9iHw+6+/1FwJTGi1k7Z
+USjSV+8EL950zefmSNo5Nlq4hqZFAkEAjdSEvIfYT92jljMm9A6QKQ0JcL3vJavA
+xDCfGEtw9F0IhWZJ2LDjQoZeA8G8yFpp9Gfsu5Um24HJzMezDg+QeQJBAL6nmoGV
+W/wtdSACiqWhKIuRX+QNdfRlXDM0JFzWYSJsCRv/+czNxcdBacqT7iZKsSuEGnPP
+DazWSPJsZp4XF/Q=
+-----END PRIVATE KEY-----"
+
+const ED_KEY = "-----BEGIN PRIVATE KEY-----
+MC4CAQAwBQYDK2VwBCIEIJ2dT8qGyonfQb/BHvYGoQegumtJIUHS2lHh5nsbKlRi
+-----END PRIVATE KEY-----"
+
+// ---- a client, only for these tests ----
+
+struct Hello {
+	suites []int
+	groups []int
+	// Groups with a key; 29 gets a real one.
+	shares []int
+	versions []int
+	sigs []int
+	sni str
+	alpn []str
+	sid int
+	compression []byte
+	// Raw extensions before the pre-shared key.
+	extra []byte
+	ticket []byte
+	psk []byte
+	// Changes the binder.
+	spoil bool
+}
+
+struct Client {
+	s TlsServer
+	priv []byte
+	suite int
+	tr []byte
+	secret []byte
+	// Traffic secrets, keys and record numbers of both directions.
+	ws []byte
+	wk []byte
+	wi []byte
+	wn int
+	rs []byte
+	rk []byte
+	ri []byte
+	rn int
+	cert []byte
+	alpn bool
+	named bool
+	resumed bool
+	retried bool
+	master []byte
+	ticket []byte
+	psk []byte
+}
+
+fn usual() Hello {
+	return Hello{suites: [0x1301, 0x1303], groups: [23, 29], shares: [29], versions: [0x0304, 0x0303], sigs: [0x0804, 0x0403, 0x0503], sni: "localhost", alpn: ["h2", "http/1.1"], sid: 32, compression: [0], extra: [], ticket: [], psk: []}
+}
+
+fn put(out []byte, v int, n int) {
+	for i in 0..n { append(out, byte((v >> (8 * (n - 1 - i))) & 255)) }
+}
+
+fn add(out []byte, data []byte) {
+	for b in data { append(out, b) }
+}
+
+// data behind its length in w bytes.
+fn vec(data []byte, w int) []byte {
+	out := make([]byte, 0)
+	put(out, len(data), w)
+	add(out, data)
+	return out
+}
+
+fn ints(xs []int, w int) []byte {
+	out := make([]byte, 0)
+	for x in xs { put(out, x, w) }
+	return out
+}
+
+fn ext(kind int, data []byte) []byte {
+	out := make([]byte, 0)
+	put(out, kind, 2)
+	add(out, vec(data, 2))
+	return out
+}
+
+fn cat(a []byte, b []byte) []byte {
+	out := a[..]
+	add(out, b)
+	return out
+}
+
+fn label(secret []byte, name str, ctx []byte, n int) []byte {
+	info := make([]byte, 0)
+	put(info, n, 2)
+	add(info, vec(bytes("tls13 " + name), 1))
+	add(info, vec(ctx, 1))
+	return hkdf_expand(secret, info, n)
+}
+
+fn message(kind int, body []byte) []byte {
+	out := [byte(kind)]
+	add(out, vec(body, 3))
+	return out
+}
+
+fn record(kind int, data []byte) []byte {
+	out := [byte(kind), 3, 3]
+	add(out, vec(data, 2))
+	return out
+}
+
+fn client_hello(c Client, h Hello) []byte {
+	b := [byte(3), 3]
+	add(b, random_bytes(32))
+	add(b, vec(make([]byte, h.sid, 7), 1))
+	add(b, vec(ints(h.suites, 2), 2))
+	add(b, vec(h.compression, 1))
+	x := make([]byte, 0)
+	if h.sni != "" { add(x, ext(0, vec(cat([0], vec(bytes(h.sni), 2)), 2))) }
+	if len(h.groups) > 0 { add(x, ext(10, vec(ints(h.groups, 2), 2))) }
+	if len(h.sigs) > 0 { add(x, ext(13, vec(ints(h.sigs, 2), 2))) }
+	if len(h.versions) > 0 { add(x, ext(43, vec(ints(h.versions, 2), 1))) }
+	keys := make([]byte, 0)
+	for g in h.shares {
+		put(keys, g, 2)
+		if g == 29 { add(keys, vec(x25519_base(c.priv), 2)) } else { add(keys, vec(random_bytes(65), 2)) }
+	}
+	add(x, ext(51, vec(keys, 2)))
+	names := make([]byte, 0)
+	for a in h.alpn { add(names, vec(bytes(a), 1)) }
+	if len(names) > 0 { add(x, ext(16, vec(names, 2))) }
+	add(x, ext(45, [1, 1]))
+	add(x, h.extra)
+	if len(h.ticket) == 0 {
+		add(b, vec(x, 2))
+		return message(1, b)
+	}
+	id := vec(h.ticket, 2)
+	put(id, 12345, 4)
+	add(x, ext(41, cat(vec(id, 2), vec(vec(make([]byte, 32), 1), 2))))
+	add(b, vec(x, 2))
+	m := message(1, b)
+	early := hkdf_extract(make([]byte, 32), h.psk)
+	key := label(label(early, "res binder", sha256([]), 32), "finished", [], 32)
+	binder := hmac_sha256(key, sha256(cat(c.tr, m[..len(m) - 35])))
+	if h.spoil { binder[5] = byte(binder[5] ^ 1) }
+	return cat(m[..len(m) - 32], binder)
+}
+
+fn nonce(iv []byte, n int) []byte {
+	out := iv[..]
+	for i in 0..8 { out[11 - i] = byte(out[11 - i] ^ ((n >> (8 * i)) & 255)) }
+	return out
+}
+
+fn key_size(c Client) int {
+	if c.suite == 0x1301 { return 16 }
+	return 32
+}
+
+fn write_keys(c Client, secret []byte) {
+	c.ws = secret
+	c.wk = label(secret, "key", [], key_size(c))
+	c.wi = label(secret, "iv", [], 12)
+	c.wn = 0
+}
+
+fn read_keys(c Client, secret []byte) {
+	c.rs = secret
+	c.rk = label(secret, "key", [], key_size(c))
+	c.ri = label(secret, "iv", [], 12)
+	c.rn = 0
+}
+
+fn seal(c Client, kind int, data []byte, pad int) []byte {
+	inner := data[..]
+	append(inner, byte(kind))
+	add(inner, make([]byte, pad))
+	head := [byte(23), 3, 3]
+	put(head, len(inner) + 16, 2)
+	n := nonce(c.wi, c.wn)
+	c.wn += 1
+	if c.suite == 0x1301 { return cat(head, aes_gcm_seal(c.wk, n, head, inner)) }
+	return cat(head, chacha20_poly1305_seal(c.wk, n, head, inner))
+}
+
+struct Rec {
+	kind int
+	data []byte
+}
+
+// The first record of what the server sent, decrypted once there are keys. Takes it from buf.
+fn next_record(c Client, buf []byte) !Rec {
+	if len(buf) < 5 { fail "no record" }
+	n := buf[3] * 256 + buf[4]
+	head := buf[..5]
+	data := buf[5..5 + n]
+	rest := buf[5 + n..]
+	for i in 0..len(rest) { buf[i] = rest[i] }
+	while len(buf) > len(rest) { remove(buf, len(buf) - 1) }
+	if len(c.rk) == 0 || head[0] == 20 { return Rec{kind: head[0], data: data} }
+	assert head[0] == 23
+	k := nonce(c.ri, c.rn)
+	c.rn += 1
+	plain := make([]byte, 0)
+	if c.suite == 0x1301 { plain = aes_gcm_open(c.rk, k, head, data)? } else { plain = chacha20_poly1305_open(c.rk, k, head, data)? }
+	end := len(plain) - 1
+	while plain[end] == 0 { end -= 1 }
+	return Rec{kind: plain[end], data: plain[..end]}
+}
+
+fn u16(b []byte, at int) int {
+	return b[at] * 256 + b[at + 1]
+}
+
+// Reads a ServerHello and sets the handshake keys, or notes a HelloRetryRequest.
+fn server_hello(c Client, m []byte, h Hello) ! {
+	assert m[0] == 2 && m[4..6] == [byte(3), 3] && m[38] == h.sid
+	at := 39 + m[38]
+	c.suite = u16(m, at)
+	at += 5
+	key := make([]byte, 0)
+	while at < len(m) {
+		kind := u16(m, at)
+		n := u16(m, at + 2)
+		at += 4
+		if kind == 43 { assert u16(m, at) == 0x0304 }
+		if kind == 51 {
+			assert u16(m, at) == 29
+			if n == 2 { c.retried = true } else { key = m[at + 4..at + n] }
+		}
+		if kind == 41 { c.resumed = u16(m, at) == 0 }
+		at += n
+	}
+	if len(key) == 0 { return }
+	add(c.tr, m)
+	zero := make([]byte, 32)
+	early := hkdf_extract(zero, zero)
+	if c.resumed { early = hkdf_extract(zero, h.psk) }
+	hs := hkdf_extract(label(early, "derived", sha256([]), 32), x25519(c.priv, key))
+	c.secret = hs
+	read_keys(c, label(hs, "s hs traffic", sha256(c.tr), 32))
+	write_keys(c, label(hs, "c hs traffic", sha256(c.tr), 32))
+}
+
+// Everything the server says after its ServerHello, checked.
+fn server_flight(c Client, buf []byte) ! {
+	hs := make([]byte, 0)
+	done := false
+	verified := false
+	while !done {
+		while len(hs) < 4 || len(hs) < 4 + hs[1] * 65536 + u16(hs, 2) {
+			r := next_record(c, buf)?
+			if r.kind == 20 { continue }
+			assert r.kind == 22
+			add(hs, r.data)
+		}
+		n := 4 + hs[1] * 65536 + u16(hs, 2)
+		m := hs[..n]
+		hs = hs[n..]
+		if m[0] == 8 {
+			at := 6
+			while at < len(m) {
+				if u16(m, at) == 16 {
+					assert str(m[at + 7..at + 4 + u16(m, at + 2)]) == "http/1.1"
+					c.alpn = true
+				}
+				if u16(m, at) == 0 { c.named = true }
+				at += 4 + u16(m, at + 2)
+			}
+		}
+		if m[0] == 11 { c.cert = m[11..11 + m[8] * 65536 + u16(m, 9)] }
+		if m[0] == 15 {
+			leaf := x509_parse(c.cert)?
+			text := repeat(" ", 64) + "TLS 1.3, server CertificateVerify"
+			signed := cat(cat(bytes(text), [0]), sha256(c.tr))
+			digest := sha256(signed)
+			if leaf.key_alg == "P-384" { digest = sha384(signed) }
+			assert u16(m, 4) == 0x0403 || leaf.key_alg == "P-384"
+			assert ecdsa_verify(leaf.key_alg, leaf.key, digest, m[8..])
+			verified = true
+		}
+		if m[0] == 20 {
+			assert m[4..] == hmac_sha256(label(c.rs, "finished", [], 32), sha256(c.tr))
+			done = true
+		}
+		add(c.tr, m)
+	}
+	assert verified != c.resumed && hs == []
+}
+
+// The client's Finished, after which both sides have their data keys.
+fn finished(c Client) []byte {
+	fin := message(20, hmac_sha256(label(c.ws, "finished", [], 32), sha256(c.tr)))
+	c.master = hkdf_extract(label(c.secret, "derived", sha256([]), 32), make([]byte, 32))
+	th := sha256(c.tr)
+	out := seal(c, 22, fin, 0)
+	read_keys(c, label(c.master, "s ap traffic", th, 32))
+	write_keys(c, label(c.master, "c ap traffic", th, 32))
+	add(c.tr, fin)
+	return out
+}
+
+fn new_client() Client {
+	return Client{s: tls_server(), priv: random_bytes(32), tr: []}
+}
+
+// The handshake up to the server's flight.
+fn begin(h Hello) !Client {
+	c := new_client()
+	m := client_hello(c, h)
+	hello_done(c, h, m, cat(record(22, m), record(20, [1])))?
+	return c
+}
+
+fn hello_done(c Client, h Hello, m []byte, wire []byte) ! {
+	assert tls_feed(c.s, wire)? == []
+	buf := tls_reply(c.s, [])
+	r := next_record(c, buf)?
+	assert r.kind == 22
+	was := c.retried
+	server_hello(c, m0(c, m, r.data), h)?
+	if c.retried && !was {
+		// The second hello has a key for the group the server named.
+		c.tr = cat([254, 0, 0, 32], sha256(m))
+		add(c.tr, r.data)
+		h.shares = [29]
+		m2 := client_hello(c, h)
+		hello_done(c, h, m2, record(22, m2))?
+		return
+	}
+	server_flight(c, buf)?
+	assert len(buf) == 0
+}
+
+// Puts the client's hello into the transcript before the answer is read, unless it is replaced.
+fn m0(c Client, hello []byte, answer []byte) []byte {
+	if hex_encode(answer[6..38]) != "cf21ad74e59a6111be1d8c021e65b891c2a211167abb8c5e079e09e2c8a8339c" { add(c.tr, hello) }
+	return answer
+}
+
+fn connect(h Hello) !Client {
+	c := begin(h)?
+	assert tls_feed(c.s, finished(c))? == []
+	r := next_record(c, tls_reply(c.s, []))?
+	assert r.kind == 22 && r.data[0] == 4
+	n := r.data[12]
+	k := 13 + n
+	c.ticket = r.data[k + 2..k + 2 + u16(r.data, k)]
+	c.psk = label(label(c.master, "res master", sha256(c.tr), 32), "resumption", r.data[13..k], 32)
+	return c
+}
+
+// Sends data and gets it back.
+fn talk(c Client, n int) ! {
+	data := random_bytes(n)
+	wire := make([]byte, 0)
+	at := 0
+	while at < n {
+		k := min(n - at, 16384)
+		add(wire, seal(c, 23, data[at..at + k], random(3)))
+		at += k
+	}
+	assert tls_feed(c.s, wire)? == data
+	buf := tls_reply(c.s, data)
+	got := make([]byte, 0)
+	while len(got) < n {
+		r := next_record(c, buf)?
+		if r.kind == 23 { add(got, r.data) } else {
+			assert r.kind == 22 && r.data == [byte(24), 0, 0, 1, 0]
+			read_keys(c, label(c.rs, "traffic upd", [], 32))
+		}
+	}
+	assert got == data && len(buf) == 0
+}
+
+fn alert_of(s TlsServer, wire []byte) str {
+	tls_feed(s, wire) catch e { return e }
+	return "none"
+}
+
+// The answer to a hello: the alert, or "none".
+fn refused(h Hello) str {
+	c := new_client()
+	a := alert_of(c.s, record(22, client_hello(c, h)))
+	tls_free(c.s)
+	return a
+}
+
+fn setup() ! {
+	dir := "tls-test-${random(1000000000)}"
+	make_dir(dir)?
+	write_file("${dir}/a.pem", CERT)?
+	write_file("${dir}/a.key", KEY)?
+	write_file("${dir}/b.pem", CERT384)?
+	write_file("${dir}/b.key", KEY384)?
+	tls_certificate("${dir}/a.pem", "${dir}/a.key")?
+	tls_certificate("${dir}/b.pem", "${dir}/b.key")?
+	for f in ["a.pem", "a.key", "b.pem", "b.key"] { delete_file("${dir}/${f}")? }
+	r := run("rmdir ${dir}")?
+	assert r.code == 0
+}
+
+test "private keys in PEM files" {
+	k := pem_private_key(KEY)?
+	assert k.curve == "P-256" && len(k.key) == 32
+	assert pem_private_key(SEC1)? == k
+	assert pem_private_key(CERT + "\n" + replace(KEY, "\n", "\r\n"))? == k
+	assert pem_private_key(KEY384)?.curve == "P-384"
+	errors := [LOCKED, "has a password", RSA_KEY, "RSA keys are not supported", ED_KEY, "unsupported kind", CERT, "no private key found", replace(KEY, "MIG", "MIH"), "damaged", KEY[..80] + KEY[150..], "damaged"]
+	for i in 0..len(errors) / 2 {
+		msg := ""
+		pem_private_key(errors[2 * i]) catch e { msg = e }
+		if !contains(msg, errors[2 * i + 1]) { println(i, msg) }
+		assert contains(msg, errors[2 * i + 1])
+	}
+}
+
+test "certificates and keys that do not fit" {
+	write_file("tls-x.pem", CERT)?
+	write_file("tls-x.key", KEY384)?
+	msg := ""
+	http_tls("tls-x.pem", "tls-x.key") catch e { msg = e }
+	assert msg == "http_tls: the key in tls-x.key does not belong to the first certificate in tls-x.pem"
+	http_tls("tls-none.pem", "tls-x.key") catch e { msg = e }
+	assert msg == "http_tls: cannot read tls-none.pem"
+	http_tls("tls-x.key", "tls-x.key") catch e { msg = e }
+	assert starts_with(msg, "http_tls: no certificate in tls-x.key")
+	write_file("tls-x.pem", RSA_CERT)?
+	http_tls("tls-x.pem", "tls-x.key") catch e { msg = e }
+	assert contains(msg, "RSA certificates are not supported")
+	delete_file("tls-x.pem")?
+	delete_file("tls-x.key")?
+	setup()?
+}
+
+test "handshake with both ciphers, data both ways" {
+	for suite in [0x1301, 0x1303] {
+		h := usual()
+		h.suites = [0x5a5a, suite, 0xc02b]
+		c := connect(h)?
+		assert c.suite == suite && c.alpn && c.named && !c.resumed && !c.retried
+		assert c.cert == pem_certificates(CERT)[0]
+		for n in [1, 15, 16, 100, 16384, 16385, 100000] { talk(c, n)? }
+		// close_notify
+		assert alert_of(c.s, seal(c, 21, [1, 0], 0)) == "closed"
+		tls_free(c.s)
+	}
+}
+
+test "names, ALPN and session id are optional" {
+	h := usual()
+	h.sni = ""
+	h.alpn = []
+	h.sid = 0
+	c := connect(h)?
+	assert !c.alpn && !c.named
+	talk(c, 10)?
+	tls_free(c.s)
+}
+
+test "the certificate for a name, else the first" {
+	for pair in [["localhost", "1"], ["a.example.test", "1"], ["other.test", "2"], ["WWW.Other.Test", "2"], ["a.b.other.test", "0"], ["nowhere.invalid", "0"]] {
+		h := usual()
+		h.sni = pair[0]
+		c := connect(h)?
+		want := CERT
+		if pair[1] == "2" { want = CERT384 }
+		assert c.cert == pem_certificates(want)[0]
+		assert c.named == (pair[1] != "0")
+		talk(c, 100)?
+		tls_free(c.s)
+	}
+}
+
+test "HelloRetryRequest" {
+	for shares in [[23], make([]int, 0), [0x11ec, 23]] {
+		h := usual()
+		h.shares = shares
+		c := connect(h)?
+		assert c.retried
+		talk(c, 1000)?
+		tls_free(c.s)
+	}
+	// Without the key again, or with another cipher, the second one is refused.
+	for bad in 0..2 {
+		h := usual()
+		h.shares = [23]
+		c := new_client()
+		assert alert_of(c.s, record(22, client_hello(c, h))) == "none"
+		if bad == 1 {
+			h.shares = [29]
+			h.suites = [0x1303]
+		}
+		assert alert_of(c.s, record(22, client_hello(c, h))) == "alert 47"
+		tls_free(c.s)
+	}
+}
+
+test "refusals" {
+	h := usual()
+	h.versions = [0x0303, 0x0302]
+	assert refused(h) == "alert 70"
+	h.versions = []
+	assert refused(h) == "alert 70"
+	h = usual()
+	h.suites = [0x1302, 0xc02b]
+	assert refused(h) == "alert 40"
+	h = usual()
+	h.groups = [23, 24]
+	h.shares = [23]
+	assert refused(h) == "alert 40"
+	h.groups = []
+	assert refused(h) == "alert 109"
+	h = usual()
+	h.sigs = [0x0804, 0x0503]
+	assert refused(h) == "alert 40"
+	h.sigs = []
+	assert refused(h) == "alert 109"
+	h = usual()
+	h.alpn = ["h2"]
+	assert refused(h) == "alert 120"
+	h = usual()
+	h.compression = [1, 0]
+	assert refused(h) == "alert 47"
+	h = usual()
+	h.extra = ext(0, vec(cat([0], vec(bytes("x"), 2)), 2))
+	assert refused(h) == "alert 47"
+	h = usual()
+	h.shares = [29, 29]
+	assert refused(h) == "alert 47"
+	// The alert is a record in the clear.
+	c := new_client()
+	h = usual()
+	h.versions = [0x0303]
+	assert alert_of(c.s, record(22, client_hello(c, h))) == "alert 70"
+	tls_free(c.s)
+}
+
+test "a key of all zeros is refused" {
+	c := new_client()
+	m := client_hello(c, usual())
+	pub := x25519_base(c.priv)
+	at := 0
+	while m[at..at + 32] != pub { at += 1 }
+	for i in 0..32 { m[at + i] = 0 }
+	assert alert_of(c.s, record(22, m)) == "alert 47"
+	tls_free(c.s)
+}
+
+test "a hello in small pieces" {
+	for size in [1, 7, 100] {
+		h := usual()
+		c := new_client()
+		m := client_hello(c, h)
+		wire := make([]byte, 0)
+		at := 0
+		while at < len(m) {
+			add(wire, record(22, m[at..min(at + size, len(m))]))
+			at += size
+		}
+		// And a byte at a time.
+		for b in wire[..len(wire) - 1] { assert tls_feed(c.s, [b])? == [] }
+		hello_done(c, h, m, wire[len(wire) - 1..])?
+		for b in finished(c) { assert tls_feed(c.s, [b])? == [] }
+		r := next_record(c, tls_reply(c.s, []))?
+		assert r.kind == 22
+		talk(c, 40000)?
+		tls_free(c.s)
+	}
+}
+
+test "new keys when asked" {
+	c := connect(usual())?
+	for ask in [0, 1, 1, 0, 1] {
+		wire := seal(c, 22, [byte(24), 0, 0, 1, byte(ask)], 0)
+		assert tls_feed(c.s, wire)? == []
+		// No answer before there is data to send.
+		assert tls_reply(c.s, []) == []
+		write_keys(c, label(c.ws, "traffic upd", [], 32))
+		before := c.rs
+		talk(c, 20000)?
+		assert (before != c.rs) == (ask == 1)
+	}
+	tls_free(c.s)
+}
+
+test "sessions are resumed" {
+	h := usual()
+	first := connect(h)?
+	h.ticket = first.ticket
+	h.psk = first.psk
+	c := connect(h)?
+	assert c.resumed && c.cert == []
+	talk(c, 5000)?
+	// Each session gives a ticket for the next.
+	h.ticket = c.ticket
+	h.psk = c.psk
+	d := connect(h)?
+	assert d.resumed
+	tls_free(d.s)
+	// Also after a HelloRetryRequest.
+	h.shares = [23]
+	d = connect(h)?
+	assert d.resumed && d.retried
+	talk(d, 100)?
+	tls_free(d.s)
+	// A ticket of another site, and one with a changed byte, mean a full handshake.
+	h.shares = [29]
+	h.sni = "other.test"
+	d = connect(h)?
+	assert !d.resumed
+	tls_free(d.s)
+	h.sni = "localhost"
+	h.ticket = c.ticket[..]
+	h.ticket[20] = byte(h.ticket[20] ^ 1)
+	d = connect(h)?
+	assert !d.resumed
+	tls_free(d.s)
+	// A client that has the ticket and not its secret is refused.
+	h.ticket = c.ticket
+	h.spoil = true
+	assert refused(h) == "alert 51"
+	tls_free(first.s)
+	tls_free(c.s)
+}
+
+test "early data is dropped" {
+	for retry in 0..2 {
+		h := usual()
+		h.extra = ext(42, [])
+		if retry == 1 { h.shares = [23] }
+		c := new_client()
+		m := client_hello(c, h)
+		early := record(23, random_bytes(1000))
+		if retry == 1 {
+			assert tls_feed(c.s, cat(record(22, m), cat(early, early)))? == []
+			r := next_record(c, tls_reply(c.s, []))?
+			c.tr = cat([254, 0, 0, 32], sha256(m))
+			add(c.tr, r.data)
+			h.shares = [29]
+			h.extra = []
+			m = client_hello(c, h)
+			hello_done(c, h, m, record(22, m))?
+		} else {
+			hello_done(c, h, m, cat(record(22, m), cat(early, early)))?
+			assert tls_feed(c.s, early)? == []
+		}
+		assert tls_feed(c.s, finished(c))? == []
+		tls_reply(c.s, [])
+		c.rn = 1
+		talk(c, 100)?
+		// Not after the handshake, and not without end.
+		assert alert_of(c.s, early) == "alert 20"
+		tls_free(c.s)
+	}
+	h := usual()
+	h.extra = ext(42, [])
+	c := begin(h)?
+	last := "none"
+	for i in 0..10 {
+		if last == "none" { last = alert_of(c.s, record(23, random_bytes(16000))) }
+	}
+	assert last == "alert 20"
+	tls_free(c.s)
+}
+
+test "wrong records before the handshake ends" {
+	good := client_hello(new_client(), usual())
+	cases := [
+		"alert 10", hex_encode(record(23, [1, 2, 3])),
+		"alert 10", hex_encode(record(22, [])),
+		"alert 10", hex_encode(record(24, [1])),
+		"alert 10", hex_encode(record(20, [2])),
+		"alert 10", hex_encode(record(22, message(2, [1, 2]))),
+		"alert 10", hex_encode(record(22, cat(good, [0]))),
+		"none", "160203",
+		"alert 50", "1602030005",
+		"alert 22", "16030140010100",
+		"alert 50", "160301000401020000",
+		"alert 50", hex_encode(record(22, message(1, [3, 3]))),
+		"closed", hex_encode(record(21, [2, 48])),
+		"none", "1603010100",
+	]
+	for i in 0..len(cases) / 2 {
+		s := tls_server()
+		got := alert_of(s, hex_decode(cases[2 * i + 1])?)
+		if got != cases[2 * i] { println(i, got, cases[2 * i]) }
+		assert got == cases[2 * i]
+		tls_free(s)
+	}
+	// Finished with a wrong value, data instead of it, and two messages in one record.
+	c := begin(usual())?
+	assert alert_of(c.s, seal(c, 22, message(20, make([]byte, 32)), 0)) == "alert 51"
+	tls_free(c.s)
+	c = begin(usual())?
+	assert alert_of(c.s, seal(c, 23, [1], 0)) == "alert 10"
+	tls_free(c.s)
+	c = begin(usual())?
+	wire := finished(c)
+	wire[10] = byte(wire[10] ^ 1)
+	assert alert_of(c.s, wire) == "alert 20"
+	tls_free(c.s)
+}
+
+test "wrong records after the handshake" {
+	names := ["changed", "again", "out of order", "too long", "short", "plain", "empty type", "hello", "bad update", "long update", "many empty", "alert", "bad alert"]
+	want := ["alert 20", "alert 20", "alert 20", "alert 22", "alert 20", "alert 10", "alert 10", "alert 10", "alert 47", "alert 10", "alert 10", "alert -1", "alert 50"]
+	for i, name in names {
+		c := connect(usual())?
+		a := seal(c, 23, bytes("one"), 0)
+		b := seal(c, 23, bytes("two"), 0)
+		wire := a
+		if name == "changed" { a[9] = byte(a[9] ^ 128) }
+		if name == "again" { wire = cat(a, a) }
+		if name == "out of order" { wire = b }
+		if name == "too long" { wire = [23, 3, 3, 65, 1] }
+		if name == "short" { wire = record(23, make([]byte, 16)) }
+		if name == "plain" { wire = record(22, [1, 0, 0, 0]) }
+		c.wn = 0
+		if name == "empty type" { wire = seal(c, 0, [], 20) }
+		if name == "hello" { wire = seal(c, 22, client_hello(c, usual()), 0) }
+		if name == "bad update" { wire = seal(c, 22, [24, 0, 0, 1, 2], 0) }
+		if name == "long update" { wire = seal(c, 22, [24, 0, 0, 1, 0, 24], 0) }
+		if name == "many empty" {
+			wire = []
+			for k in 0..33 { add(wire, seal(c, 23, [], 0)) }
+		}
+		if name == "alert" { wire = seal(c, 21, [2, 80], 0) }
+		if name == "bad alert" { wire = seal(c, 21, [2], 0) }
+		got := alert_of(c.s, wire)
+		if got != want[i] { println(name, got) }
+		assert got == want[i]
+		// And it stays so.
+		assert alert_of(c.s, a) == want[i]
+		tls_free(c.s)
+	}
+}
+
+// One random change to some bytes.
+fn damage(b []byte) []byte {
+	if len(b) == 0 { return b }
+	kind := random(6)
+	at := random(len(b))
+	if kind == 0 { return b[..at] }
+	out := b[..]
+	if kind == 1 { out[at] = byte(random(256)) }
+	if kind == 2 { out[at] = byte(out[at] ^ (1 << random(8))) }
+	if kind == 3 {
+		n := min(random(40) + 1, len(b) - at)
+		return cat(b[..at], b[at + n..])
+	}
+	if kind == 4 { return cat(b[..at], cat(random_bytes(random(40) + 1), b[at..])) }
+	if kind == 5 {
+		for i in at..min(at + 4, len(b)) { out[i] = [byte(0), 255, 1, 127][random(4)] }
+	}
+	return out
+}
+
+test "damaged hellos never stop the server" {
+	random_seed(7)
+	h := usual()
+	first := connect(h)?
+	h.ticket = first.ticket
+	h.psk = first.psk
+	passed := 0
+	for i in 0..6000 {
+		c := new_client()
+		m := client_hello(c, h)
+		body := damage(m[4..])
+		if random(4) == 0 { body = damage(body) }
+		wire := make([]byte, 0)
+		if i % 3 == 0 {
+			// The damage may be in the length too.
+			wire = record(22, damage(m))
+		} else {
+			wire = record(22, message(1, body))
+		}
+		// After a good length only the content is wrong: the server must decide now.
+		a := alert_of(c.s, wire)
+		if a == "none" { passed += 1 }
+		// 80 is an error in the server's own code.
+		if a == "alert 80" { println(hex_encode(wire)) }
+		assert a != "alert 80"
+		if i % 3 != 0 && a != "none" { assert starts_with(a, "alert ") }
+		tls_reply(c.s, [])
+		tls_free(c.s)
+	}
+	assert passed > 50
+	tls_free(first.s)
+}
+
+test "random bytes never stop the server" {
+	random_seed(8)
+	for i in 0..3000 {
+		c := new_client()
+		if i % 3 == 0 {
+			c = begin(usual())?
+			if i % 2 == 0 { tls_feed(c.s, finished(c))? }
+		}
+		wire := make([]byte, 0)
+		for k in 0..random(5) + 1 {
+			data := random_bytes(random(300))
+			kind := 20 + random(4)
+			if random(3) == 0 && len(c.wk) > 0 { add(wire, seal(c, 20 + random(5), data, random(9))) } else if random(2) == 0 { add(wire, record(kind, data)) } else { add(wire, data) }
+		}
+		at := 0
+		a := "none"
+		while at < len(wire) && a == "none" {
+			n := min(random(200) + 1, len(wire) - at)
+			a = alert_of(c.s, wire[at..at + n])
+			at += n
+		}
+		assert a != "alert 80"
+		tls_free(c.s)
+	}
+}

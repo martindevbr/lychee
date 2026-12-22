@@ -37,6 +37,8 @@ fn handle(req Request, w Web) Response {
 
 fn main() ! {
 	a := args()
+	// Over https when the tool says so (--tls).
+	if c := env("TLS_CERT") { http_tls(c, env("TLS_KEY") or "")? }
 	make_dir("kept") catch e { }
 	w := Web{key: bytes(repeat("k", 32)), no_csrf: ["/"], files: "."}
 	http_max_body("/up", 2000 * 1048576)
