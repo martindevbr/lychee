@@ -31,6 +31,21 @@ fn __db_wal_header(db Db) ! {
 	if !__os_sync(db.wal) { fail "db: cannot sync the log of ${db.path}" }
 	if !__os_truncate(db.wal, 32) { fail "db: cannot shorten the log of ${db.path}" }
 	db.walsize = 32
+	db.walroom = 32
+}
+
+// Called before the sync of a record that ends at `end`. A sync takes about twice as long when the
+// file has grown, because the system then has to write down its new size and where it lies. So
+// the log grows in steps, twice as far each time: zeros behind the record, which are no
+// record for who reads the log. The first record of a log gets none, for programs that commit
+// once. When the zeros cannot be written nothing is lost: the next record grows the file itself.
+fn __db_log_ahead(db Db, end int) {
+	if end <= db.walroom { return }
+	db.walroom = end
+	if db.walsize <= 32 || end >= __DB_LOG_LIMIT { return }
+	n := min(max(end, 32768), 1048576)
+	zeros := make([]byte, n)
+	if __os_pwrite(db.wal, __buf(__addr(zeros)), n, end) { db.walroom = end + n }
 }
 
 // Writes the changed pages: first a log record, synced, then the main file.
@@ -84,6 +99,7 @@ fn __db_commit_whole(db Db) ! {
 	at += 16
 	ok = ok && __os_pwrite(db.wal, b, at, off)
 	off += at
+	if ok { __db_log_ahead(db, off) }
 	if !ok || !__os_sync(db.wal) {
 		db_rollback(db)
 		fail "db: cannot write the log of ${db.path}"

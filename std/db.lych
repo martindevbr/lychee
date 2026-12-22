@@ -99,6 +99,8 @@ struct Db {
 	// The epoch of the main file and the log.
 	salt int
 	walsize int
+	// How far the log has been written, with zeros behind its last record (__db_log_ahead).
+	walroom int
 	root int
 	npages int
 	free int
@@ -258,6 +260,7 @@ fn db_rollback(db Db) {
 	}
 	__db_unspill(db)
 	if db.open { __os_truncate(db.wal, db.walsize) }
+	db.walroom = db.walsize
 	db.root = db.snap[0]
 	db.npages = db.snap[1]
 	db.free = db.snap[2]
