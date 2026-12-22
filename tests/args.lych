@@ -134,6 +134,8 @@ struct ToolOptions {
 }
 
 test "help, errors and exit codes" {
+	// The interpreter starts no processes.
+	if exe_path() == "" { return }
 	r := run("\"${exe_path()}\" tool f --n 5")?
 	assert r.code == 0 && trim(r.out) == "file f 5"
 	r = run("\"${exe_path()}\" tool --help")?

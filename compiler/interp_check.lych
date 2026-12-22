@@ -11,20 +11,23 @@ import "interp_secret.lych"
 const VM_BAD_ACCESS = 3
 
 // The innermost functions of the current thread, for the history of a block: the number of
-// each plus 1.
-fn _who(vm Vm) []int {
+// the call stack.
+fn _who(vm Vm) int {
 	th := vm_me(vm)
-	out := make([]int, 0)
-	at := th.used - VF_SIZE
-	while at >= 0 && len(out) < 6 {
-		append(out, th.frames[at + VF_FUNC] + 1)
-		at -= VF_SIZE
-	}
-	return out
+	return vs_stack(vm.shadow, _two(th, 1), _two(th, 3), _two(th, 5))
 }
 
-fn _names(vm Vm, who []int) str {
-	return join(map(who, f => vm.cx.prog.funcs[f - 1].name), " < ")
+// The functions of the k-th and the next frame from the innermost one on, plus 1, in a word.
+fn _two(th VmThread, k int) int {
+	at := th.used - k * VF_SIZE
+	if at < 0 { return 0 }
+	v := th.frames[at + VF_FUNC] + 1
+	if at >= VF_SIZE { v = v | (th.frames[at - VF_SIZE + VF_FUNC] + 1) << 32 }
+	return v
+}
+
+fn _names(vm Vm, stack int) str {
+	return join(map(vs_stack_of(vm.shadow, stack), f => vm.cx.prog.funcs[f - 1].name), " < ")
 }
 
 // Ends the program with what it did, where, and the history of block k unless it is -1.
@@ -32,11 +35,11 @@ fn vm_stop_bad(vm Vm, what str, k int) {
 	flush()
 	print_err("memory check: ${what}\n${vm_trace(vm, true)}")
 	if k >= 0 {
-		b := vm.shadow.blocks[k]
+		b := vs_block(vm.shadow, k)
 		print_err("  the block was made in ${_names(vm, b.made)}\n")
 		if !b.live {
 			by := "the end of its thread"
-			if len(b.freed) > 0 { by = _names(vm, b.freed) }
+			if b.freed != 0 { by = _names(vm, b.freed) }
 			print_err("  and freed in ${by}\n")
 		}
 	}
@@ -89,8 +92,14 @@ fn _new_block(vm Vm, n int, kind int, owner int) int {
 	n = max(n, 1)
 	if n > VM_MAX_MEM_CHECK { return 0 }
 	total := vs_total(n)
-	i := vs_reuse(s, total)
-	if i == 0 {
+	made := _who(vm)
+	k := vs_enter(s, 0, n, kind, owner, made)
+	i := 0
+	// Memory that was never used, or that went back to the system, is zero, and so is its map.
+	clean := k == 0 || total >= VS_LARGE
+	if k != 0 {
+		i = vs_at(s, k)
+	} else {
 		if s.end - s.next < total {
 			want := max(total, 1048576)
 			p := vm_grow(vm, want)
@@ -99,11 +108,15 @@ fn _new_block(vm Vm, n int, kind int, owner int) int {
 			s.end = s.next + want
 		}
 		i = s.next + 16
+		k = vs_enter(s, i, n, kind, owner, made)
+		if k == 0 { return 0 }
 		s.next += total
 	}
 	mem := vm.mem
-	mem_fill(mem, i - 16, total, 0)
-	mem_fill(s.map, i - 16, total, VS_NONE)
+	if !clean {
+		mem_fill(mem, i - 16, total, 0)
+		mem_fill(s.map, i - 16, total, VS_NONE)
+	}
 	mem_fill(s.map, i, n, VS_RW)
 	if kind != VK_CHUNK {
 		vs_head(s, i)
@@ -111,39 +124,29 @@ fn _new_block(vm Vm, n int, kind int, owner int) int {
 		if kind == VK_OBJECT { head += 1 }
 		mem_put64(mem, i - 8, head)
 	}
-	b := VmBlock{at: i, size: n, kind: kind, owner: owner, live: true, made: _who(vm)}
-	k := len(s.blocks)
-	if len(s.spare) > 0 {
-		k = s.spare[len(s.spare) - 1]
-		remove(s.spare, len(s.spare) - 1)
-		s.blocks[k] = b
-	} else {
-		append(s.blocks, b)
-	}
 	mem_put64(mem, i - 16, k)
 	return VM_BASE + i
 }
 
 // Gives the block at p back. What is wrong with that, or "".
-fn _end_block(vm Vm, p int, kind int, by []int) str {
+fn _end_block(vm Vm, p int, kind int, by int) str {
 	s := vm.shadow
 	k := vs_find(s, vm.mem, p - VM_BASE)
 	if k < 0 { return "free of ${vm_hex(p)}, where no block starts" }
-	b := s.blocks[k]
-	if !b.live { return "free of a block that was freed before" }
-	if b.kind != kind { return "a block from ${vs_maker(b.kind)} given to ${vs_freer(kind)}" }
-	b.live = false
-	b.freed = by
-	mem_fill(s.map, b.at - 8, b.size + 8, VS_FREED)
-	mem_fill(vm.mem, b.at - 8, b.size + 8, 0xDD)
-	vs_retire(s, k)
+	if !vs_live(s, k) { return "free of a block that was freed before" }
+	if vs_kind(s, k) != kind { return "a block from ${vs_maker(vs_kind(s, k))} given to ${vs_freer(kind)}" }
+	mem_fill(s.map, vs_at(s, k) - 8, vs_size(s, k) + 8, VS_FREED)
+	mem_fill(vm.mem, vs_at(s, k) - 8, vs_size(s, k) + 8, 0xDD)
+	vs_retire(s, vm.mem, k, by)
 	return ""
 }
 
 // The blocks of a thread that ended go away with it.
 fn vm_end_heap(vm Vm, owner int) {
-	mine := filter(vm.shadow.blocks, b => b.live && b.size >= 0 && b.owner == owner)
-	for b in mine { _end_block(vm, VM_BASE + b.at, b.kind, []) }
+	s := vm.shadow
+	for k in 1..s.count {
+		if vs_is_of(s, k, owner) { _end_block(vm, VM_BASE + vs_at(s, k), vs_kind(s, k), 0) }
+	}
 }
 
 fn _make(vm Vm, kind int, n int) int {
@@ -184,8 +187,8 @@ fn vm_checked_native(vm Vm, kind int, args []int, dst int) {
 		vm_give(th, dst, p)
 	} else if kind == VN_ROOM {
 		k := vs_find(vm.shadow, vm.mem, a - VM_BASE)
-		if k < 0 || !vm.shadow.blocks[k].live { vm_stop_bad(vm, "the size of ${vm_hex(a)}, where no live block starts", k) }
-		vm_give(th, dst, vm.shadow.blocks[k].size)
+		if k < 0 || !vs_live(vm.shadow, k) { vm_stop_bad(vm, "the size of ${vm_hex(a)}, where no live block starts", k) }
+		vm_give(th, dst, vs_size(vm.shadow, k))
 	} else if kind == VN_TAIL || kind == VN_PIECE {
 		if vm.secrets.on && any(vm.secrets.args, x => x) { vm_stop_bad(vm, "a secret decides the address or the length of a masked read", -1) }
 		vm_give(th, dst, _masked(vm, a, args[1], kind == VN_TAIL))
