@@ -112,7 +112,7 @@ fn _wait(s Sys, home str, run Run, seconds int) int {
 
 fn _list(s Sys, home str) {
 	for e in entries(s, home, Entry{run: "none", system: s.name}) {
-		println("run ${e.run} (${e.system}): ${len(e.leases)} tasks, ${sum(map(e.leases, l => l.mem))} MB set aside, ${sum(map(e.leases, l => l.cores))} processors: ${join(map(e.leases, l => l.task), ", ")}")
+		println("run ${e.run} (${e.system}): ${len(e.leases)} tasks, ${sum(map(e.leases, l => l.mem))} MB set aside, ${sum(map(e.leases, l => l.load))}% of a processor: ${join(map(e.leases, l => l.task), ", ")}")
 	}
 }
 

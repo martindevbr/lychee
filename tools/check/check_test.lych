@@ -48,7 +48,7 @@ fn entry(run str, system str, leases []Lease, want ?Lease, since int) Entry {
 }
 
 fn lease(mem int, cores int) Lease {
-	return Lease{task: "t", mem: mem, cores: cores, now: mem}
+	return Lease{task: "t", mem: mem, load: cores * 100, now: mem}
 }
 
 test "the budget" {
@@ -103,7 +103,7 @@ test "how a program ended" {
 test "what is not known counts as large" {
 	t := Task{name: "t"}
 	assert need_of(t, Past{}).mem == 2500
-	assert need_of(t, Past{mem: 100, ms: 5, cores: 1}).mem == 175
+	assert need_of(t, Past{mem: 100, ms: 5, load: 100}).mem == 175
 }
 
 test "the lines of a log that matter" {

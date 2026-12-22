@@ -12,9 +12,10 @@ import "files.lych"
 
 struct Lease {
 	task str
-	// What was set aside for it, in MB and processors, and what it uses now.
+	// What was set aside for it, in MB, and what it uses now.
 	mem int
-	cores int
+	// Percent of a processor.
+	load int
 	now int
 	proc ?Proc
 }
@@ -30,6 +31,7 @@ struct Entry {
 	// What it waits for, and since when (time_ms is per system, so this is unix time); since is
 	// 0 when it waits for nothing.
 	want ?Lease
+	why ?str
 	since int
 }
 
@@ -64,9 +66,11 @@ fn entries(s Sys, home str, mine Entry) []Entry {
 		if !ends_with(n, ".json") || path == entry_path(home, mine) { continue }
 		e := read_json(path, Entry{})
 		if e.run == "" {
-			// Written by another version of this tool, or damaged: it counts as large, for a while.
+			// Written by another version of this tool, or damaged.
 			if clock - s.written(path) > SILENT { delete_file(path) catch x { } }
-			append(out, Entry{run: n, system: s.name, leases: [Lease{task: "unknown", mem: 4000, cores: 4}]})
+			other := "windows"
+			if ends_with(n, "-linux.json") { other = "linux" }
+			append(out, Entry{run: split(n, "-")[0], system: other, leases: [Lease{task: "unknown", mem: 2500, load: 200}]})
 			continue
 		}
 		dead := clock - s.written(path) > SILENT
@@ -83,8 +87,8 @@ fn _mem(e Entry) int {
 	return sum(map(e.leases, l => l.mem))
 }
 
-fn _cores(e Entry) int {
-	return sum(map(e.leases, l => l.cores))
+fn _load(e Entry) int {
+	return sum(map(e.leases, l => l.load))
 }
 
 // Two thirds of the memory: the rest is for the system, its disk cache and the people.
@@ -100,7 +104,7 @@ fn refusal(mine Entry, others []Entry, need Lease, free int, cpus int, now int) 
 	used := sum(map(here, e => _mem(e)))
 	running := sum(map(here, e => len(e.leases)))
 	everywhere := sum(map(others, e => _mem(e))) + _mem(mine)
-	cores := sum(map(others, e => _cores(e))) + _cores(mine)
+	load := sum(map(others, e => _load(e))) + _load(mine)
 	largest := mine.total
 	for e in others { largest = max(largest, e.total) }
 	for e in others {
@@ -108,15 +112,15 @@ fn refusal(mine Entry, others []Entry, need Lease, free int, cpus int, now int) 
 		if e.since == 0 { continue }
 		older := e.since < mine.since || mine.since == 0
 		// Whoever has more running lets the others go first.
-		if _cores(mine) > 0 && _cores(e) + want.cores <= _cores(mine) { return "the turn of run ${e.run}" }
+		if _load(mine) > 0 && _load(e) + want.load <= _load(mine) { return "the turn of run ${e.run}" }
 		if older && now - e.since > PATIENCE && e.system == mine.system && used + need.mem + want.mem > budget(mine.total) {
 			return "memory kept for run ${e.run}"
 		}
 	}
 	// One task may always run, however large: it would wait for ever.
-	if running == 0 && cores < cpus && (free == 0 || free > need.mem || everywhere == 0) { return "" }
+	if running == 0 && load < cpus * 100 && (free == 0 || free > need.mem || everywhere == 0) { return "" }
 	if used + need.mem > budget(mine.total) || everywhere + need.mem > budget(largest) { return "memory" }
-	if cores + need.cores > cpus { return "processors" }
+	if load + need.load > cpus * 100 { return "processors" }
 	// What was set aside and is not in use yet will be.
 	coming := sum(map(here, e => sum(map(e.leases, l => max(l.mem - l.now, 0)))))
 	if free - coming - need.mem < mine.total / 16 { return "memory in use by others" }

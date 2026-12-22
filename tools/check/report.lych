@@ -22,6 +22,7 @@ struct State {
 	// Of a run whose process is gone without an end.
 	died bool
 	running []str
+	waits str
 	work_left int
 }
 
@@ -29,7 +30,7 @@ fn state_of(s Sys, home str, run Run, system str) State {
 	st := State{system: system}
 	dir := "${home}/runs/${run.id}"
 	project := read_json("${dir}/project.json", Project{})
-	past := read_json("${home}/past-${project.name}-${system}.json", make(map[str]Past))
+	past := read_json("${home}/history-${project.name}-${system}.json", make(map[str]Past))
 	done := make(map[str]bool)
 	for l in lines(read_file("${dir}/out-${system}.txt") or "") {
 		r := json_decode[Result](l) catch e { continue }
@@ -56,11 +57,16 @@ fn state_of(s Sys, home str, run Run, system str) State {
 	if !st.ended {
 		if file_exists(path) {
 			e := read_json(path, Entry{})
+			st.waits = e.why or ""
 			st.running = map(e.leases, l => l.task)
 			if e.system == s.name { st.died = s.born(e.pid) != e.born } else { st.died = unix_time() * 1000 - s.written(path) > SILENT }
 		} else {
-			// Not there yet, or gone; the runner of Windows starts the other one after the build.
-			st.died = unix_time() - run.started > 120 && !file_exists("${home}/queue/${run.id}-windows.json")
+			// Not there yet, or gone: another runner takes away the file of one that died. The
+			// one on Windows starts the other after the build, and looks after it.
+			begun := st.planned || unix_time() - run.started > 20
+			st.died = begun && !(system == "linux" && file_exists("${home}/queue/${run.id}-windows.json"))
+			// It may have written its end since the file was read.
+			if st.died && find(read_file("${dir}/out-${system}.txt") or "", "\"state\":\"end\"") >= 0 { return state_of(s, home, run, system) }
 		}
 	}
 	return st
@@ -115,7 +121,8 @@ fn summary(st State) str {
 	if st.cancelled { return out + ", cancelled" }
 	if st.ended { return out + ", done" }
 	if st.died { return out + ", THE RUNNER DIED: start again" }
-	if len(st.running) > 0 { out += ", running ${_some(st.running, 4)}" } else { out += ", waiting for its turn" }
+	if len(st.running) > 0 { out += ", running ${_some(st.running, 4)}" } else { out += ", nothing running" }
+	if st.waits != "" { out += " (the next one: ${st.waits})" }
 	if st.work_left > 0 { out += ", at least ${st.work_left} s of work left, some of it side by side" }
 	return out
 }
@@ -154,5 +161,7 @@ fn _groups(names []str) str {
 		g := split(n, ":")[0]
 		count[g] = (count[g] or 0) + 1
 	}
-	return join(map(keys(count), g => "${g} ${count[g]}"), ", ")
+	kinds := map(keys(count), g => "${g} ${count[g]}")
+	if len(kinds) <= 12 { return join(kinds, ", ") }
+	return "${len(names)} tasks: ${join(kinds[..12], ", ")} and ${len(kinds) - 12} more kinds"
 }
