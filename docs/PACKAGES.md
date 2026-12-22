@@ -52,7 +52,7 @@ A plan. `tools/seed.json` pins 0.15.0, the first release that knows packages, so
 | `syntax` | lexer, ast, parser*, printer | paths |
 | `tree` | types and the typed tree: tast, tast_walk | |
 | `check` | check* | paths, syntax, tree |
-| `load` | load*, std_files, target, pkg, fixes, summary | paths, syntax, tree, check |
+| `load` | load*, std_files, target, pkg, fixes, summary, doc | paths, syntax, tree, check |
 | `ir` | ir | |
 | `lower` | lower*, borrow | tree, ir |
 | `opt` | opt*, regalloc, back | ir, lower |
