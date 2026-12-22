@@ -45,7 +45,7 @@ The primitives alone ([crypto.lych](../bench/crypto.lych), [crypto.py](../bench/
 
 ### The two ciphers, 22 December 2026
 
-Each program encrypted messages of 16 KB with 13 bytes of additional data for 25 ms at a time, 200 times, in turns with the others, held to one processor, on Windows with OpenSSL 3.5.9 called through its C interface. OpenSSL had its key set up once and wrote to one buffer; Lychee sets up the key and makes a new list for each message. Eight other jobs used the machine, so the median says how it goes when the core is shared and the best turn how it goes alone.
+[ciphers.py](../bench/ciphers.py) encrypts messages of 16 KB with 13 bytes of additional data for 25 ms at a time, in turns with the same loop over OpenSSL 3.5.9, each held to one processor. OpenSSL has its key set up once and writes to one buffer; Lychee sets up the key and makes a new list for each message. These are 200 turns of each on Windows while eight other jobs used the machine, so the median says how it goes when the core is shared and the best turn how it goes alone. With less beside it, a run of 24 turns gave medians of 3,520 against 2,780 for ChaCha20-Poly1305 and 8,110 against 5,280 for AES-128-GCM.
 
 | MB/s (10^6 bytes) | Lychee 0.15 | Lychee now | OpenSSL |
 |---|---|---|---|
