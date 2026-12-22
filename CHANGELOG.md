@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **A failed `assert` no longer runs its expression a second time.** Effects happen once, and the message shows the values that were compared. All versions since at least 0.13 had this.
+- `lychee fmt` puts files and directories in the canonical layout, `--check` only reports; `lychee doc` prints functions with their comments; `lychee test` takes `--only`, `--coverage`, `--slow`, `--bench` and `--seed`.
 - **Certificates by themselves.** `http_tls_auto(AutoTls{names: ["example.com"], email: "...", agree_terms: true})?` in place of `http_tls`: the server asks Let's Encrypt for its certificate, proves the names on port 80, and renews it without a restart (ACME, RFC 8555). `staging: true` is for trying out. The owner of the site has to agree to the authority's terms. It was tested against an authority of our own, not yet against Let's Encrypt.
 - `http_tls` takes RSA keys of 2048 to 4096 bits. `rsa_pss_sign` and `rsa_key` in std/crypto; `pem_rsa_key`, `pem_key`, `pem_encode` and `x509_request` in std/x509.
 - New modules `std/big` (integers of any size and exact fractions) and `std/decimal` (exact decimals for money, with the rounding named). `std/time` has time zones with daylight saving time, ISO 8601 and RFC 2822 in both directions, patterns such as `%d/%m/%Y`, sums, differences and ISO weeks. All three give the results of Python over 330,000 compared cases.
