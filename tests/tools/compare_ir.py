@@ -186,6 +186,8 @@ def renumber(text):
     def new(m):
         return re.sub(r"\d+", lambda d: str(ids.setdefault(d.group(0), len(ids))), m.group(0))
 
+    # Copies are numbered in the order they are made, over the whole program.
+    text = re.sub(r" in copy \d+", "", text)
     return re.sub(r"\(static \d+, \d+\)|= static \d+$|(?<= (?:add|sub|mul)o)\(\d+\)", new, text, flags=re.M)
 
 
