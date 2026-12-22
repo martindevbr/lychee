@@ -18,9 +18,9 @@ Bytes of the program, and instructions for the pieces of work in `tests/tools/ch
 
 | | ARM64 | x86-64 | |
 |---|---|---|---|
-| `lychee` itself, bytes | 3,396,240 | 3,342,128 | 1.02 |
-| `hello`, bytes | 18,088 | 17,328 | 1.04 |
-| `chip_bench`, bytes | 45,280 | 45,888 | 0.99 |
+| `lychee` itself, bytes | 3,840,600 | 3,779,360 | 1.02 |
+| `hello`, bytes | 20,688 | 19,944 | 1.04 |
+| `chip_bench`, bytes | 47,720 | 48,352 | 0.99 |
 | `crc` | 337,647 | 416,696 | 0.81 |
 | `words`, updates of a map | 533,906 | 609,775 | 0.88 |
 | `trees`, objects | 659,754 | 740,319 | 0.89 |
@@ -92,7 +92,9 @@ lychee test compiler/arm_tests.lych         encodings, constants, arithmetic, co
 
 What was run is in the list below. Times are not among it: the simulator says nothing about them.
 
-- All suites of `tests/` give the native output, https, WebSockets, the database and child processes included.
+- The suites of `tests/` give the native output: https, WebSockets, the database and child processes included. The slowest ones ran test by test. Tests that wait for something with a limit of a second or less may fail in the simulator, which is some fifty times slower than a processor.
+- `lychee` for ARM64 compiled itself and the one for x86-64, and both were byte for byte what x86-64 had made.
+- `compiler/tests.lych` and `compiler/check_tests.lych` take too long for the simulator and wait for the CI job.
 - 373,808 instructions of two programs are read the same by llvm-objdump 19 and by the simulator, which was written from the manual and not from the encoder.
 
 ## What is missing

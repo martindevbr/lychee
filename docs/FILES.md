@@ -11,7 +11,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | arm_decode | 410 | Decodes ARM64 instructions, for the simulator |
 | arm_emit | 320 | The state of the ARM64 emitter of a function, and where its values are: registers, stack slots, memory |
 | arm_func | 260 | An ARM64 function as a whole: its frame, the code out of line, calls |
-| arm_host | 590 | A simulator of ARM64 programs: system calls, threads, signals and the start |
+| arm_host | 600 | A simulator of ARM64 programs: system calls, threads, signals and the start |
 | arm_inst | 440 | Instructions of the intermediate form as ARM64 instructions |
 | arm_memory | 260 | A simulator of ARM64 programs: its state, its memory, and the order in which threads see it |
 | arm_run | 60 | Runs a program for Linux on ARM64 on Linux on another processor: arm_run [weak] file [arguments] |

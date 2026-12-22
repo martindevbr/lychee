@@ -33,8 +33,9 @@ LYCHEE = os.environ.get("LYCHEE") or os.path.join(ROOT, "target", "release", "ly
 HERE = platform.machine() == "aarch64"
 ENV = {**os.environ, "LYCHEE_HOST": "127.0.0.1"}
 SIM = os.path.join(tempfile.gettempdir(), f"lychee-arm-run-{os.getuid() if hasattr(os, 'getuid') else 0}")
-# Thousands of millions of instructions: only when named, or on the processor itself.
-SLOW = {"password", "linalg", "solve", "db", "tls_server"}
+# Thousands of millions of instructions, or limits of time that a simulator does not keep: only
+# when named, or on the processor itself.
+SLOW = {"acme", "password", "linalg", "solve", "db", "tls_server"}
 # Its tests build programs for other systems, or start the compiler.
 SKIP = {"loops"} if not HERE else set()
 TRACES = [os.path.join(ROOT, "tests", "tools", "arm_traces.lych")]
