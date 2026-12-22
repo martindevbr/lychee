@@ -217,7 +217,7 @@ fn xt_generate(p BkProg, args []str, want bool, ram bool) RvImage {
 	img.globals = g.globals
 	img.heap_lo = _up(globals_at + g.globals, 16)
 	img.heap_hi = XT_RAM + rv_setting("LYCHEE_RAM", XT_RAM_SIZE)
-	places := [globals_at, img.heap_lo, img.heap_hi, img.data_base + types_at, img.data_base, img.code_base + img.code_at, img.data_base + trace_at, img.data_base + messages_at, img.code_base + x.starts[vector] - XT_VECTOR]
+	places := [globals_at, img.heap_lo, img.heap_hi, img.data_base + types_at, img.data_base, img.code_base + img.code_at, img.data_base + trace_at, img.data_base + messages_at, img.code_base + x.starts[vector] - XT_VECTOR, XT_RAM + stack]
 	func_at := (f int) => img.code_base + x.starts[at[f]]
 	value := (l RvLit) => {
 		if l.kind == 0 { return l.v }
