@@ -2,9 +2,11 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `Cargo.toml`.
 
-## Unreleased
+## 0.15.0
 
-- A new logo: a lychee cut open, in three flat shapes ([assets](assets/README.md)).
+The first version made without Rust: this compiler was built by 0.14.0, and then by itself.
+
+- **Packages:** `import "shop/stock"` takes a directory as a namespace, used as `stock.take(x)`. The files of a package see each other without imports, and names that start with `_` stay inside. Programs of one or a few files need none of it and are unchanged. It costs nothing at run time. See [docs/PACKAGES.md](docs/PACKAGES.md) and [examples/shop](examples/shop).
 - **The compiler is written in Lychee alone.** The one in Rust is gone; its last commit has the tag `last-rust`.
 - The https server also exchanges keys on P-256, so programs that use the TLS of Windows Server 2022 and 2025 can connect to it. The https client on Linux connects to servers that lack X25519. `ecdh` in std/crypto.
 - Programs with threads run as WebAssembly: every thread is an instance of its own in a Web Worker, with nothing shared, so a page needs no special headers. Programs without `spawn` are byte for byte what they were. The playground compiles them too and has no interpreter any more: a count of primes on many threads takes under a second instead of 83.
@@ -14,7 +16,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 - Map literals: `{"a": 1}`, and `map[str]int{}` as in Go. `error_of(f(x))` gives the message of a failed call, for tests. `for k, v in f()` works on the result of a call, and `[]` goes where an optional list is expected.
 - Whole sessions that change a program of 1,240 lines were measured: they cost 1.4 to 1.6 times those in Python with Claude Haiku and about 1.13 times with Sonnet, with no difference in defects or regressions ([docs/trials](docs/trials/README.md)).
 - The compiler in Lychee and the library are in files of at most 600 lines, one responsibility each; [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) says which to open. `TODO.md` lists only what is open.
-- **Microcontrollers, first stage:** `lyc build --target esp32c3` makes programs for the ESP32-C3 without an operating system, as a flash image or ELF file, and `lyc run` and `lyc test` run them in a simulator. Results, checks and traces are those of a computer; ints stay 64-bit. `std/chip` has pins and registers. A blink takes 11.8 KB of flash. **Not yet tested on hardware.** See [docs/EMBEDDED.md](docs/EMBEDDED.md).
+- **Microcontrollers, first stage:** `lychee build --target esp32c3` makes programs for the ESP32-C3 without an operating system, as a flash image or ELF file, and `lychee run` and `lychee test` run them in a simulator. Results, checks and traces are those of a computer; ints stay 64-bit. `std/chip` has pins and registers. A blink takes 11.8 KB of flash. **Not yet tested on hardware.** See [docs/EMBEDDED.md](docs/EMBEDDED.md).
 - Linux: from 4 MB on, the heap uses huge pages: `pipeline` takes 76 ms instead of 110 and peaks at 151 MB instead of 138. Programs with little memory use what they did.
 - Text and maps: comparing, hashing and joining short texts work on whole words, and `m[k] = (m[k] or 0) + 1` and `m[k] += x` look the key up once. `words` went from 105 to 61 ms on Windows and from 90 to 57 on Linux.
 - Division: tests of a divisor for 0 and -1 go away where its range rules them out, and the slow 64-bit divide is out of line. The primes are within 3 to 7% of Rust.

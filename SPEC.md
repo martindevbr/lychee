@@ -1,4 +1,4 @@
-# Lychee Lang 0.14
+# Lychee Lang 0.15
 
 A small compiled language, statically typed. It reads like Go without its ceremony: what is not described here works as you expect from Go. Files end in `.lych`. `lychee run f.lych a b` compiles and runs with the arguments `a b`; `lychee test f.lych` runs the `test` blocks. Both check first, so one command that runs the program on a sample input is enough.
 
