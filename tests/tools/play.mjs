@@ -176,13 +176,24 @@ async function main() {
           await page.js("document.getElementById('output').innerHTML = ''");
           await page.press("run");
           const said = await page.until("document.getElementById('output').innerText.startsWith('1')", 10000);
-          const workers = async () => (await tools.send("Target.getTargets", { filter: [{}] })).targetInfos.filter((t) => t.type === "worker" && t.url.startsWith("blob:")).length;
-          const had = await workers();
+          // Seconds of the processor that the pages took in one second: the thread takes all of it.
+          const used = async () => {
+            const sum = async () => (await tools.send("SystemInfo.getProcessInfo")).processInfo.filter((x) => x.type === "renderer").reduce((n, x) => n + x.cpuTime, 0);
+            const t = Date.now(), before = await sum();
+            await sleep(1000);
+            return (await sum() - before) / ((Date.now() - t) / 1000);
+          };
+          await sleep(3000);
+          const busy = await used();
           await page.press("stop");
-          await sleep(500);
-          results["endless thread"] = `${said ? "output shown" : "no output: " + await page.js("document.getElementById('output').innerText")}, ${await workers() ? "a worker is left" : "no worker left"}`;
-          if (said && had === 0) console.log("  (the browser does not list the workers of threads)");
-          if (Date.now() - t > 60000) problems.push("the page took a minute after Stop");
+          // A browser gives a worker two seconds to end by itself.
+          await sleep(3000);
+          const after = await used();
+          times["processor % of an endless thread"] = Math.round(busy * 100);
+          times["processor % after Stop"] = Math.round(after * 100);
+          say("processor % of an endless thread");
+          say("processor % after Stop");
+          results["endless thread"] = `${said ? "output shown" : "no output: " + await page.js("document.getElementById('output').innerText")}, ${after < busy / 3 ? "over" : "goes on"} after Stop`;
         }
       });
     }
@@ -204,7 +215,7 @@ async function main() {
   const { load: _load, times: _times, ...texts } = results;
   for (const [k, v] of Object.entries(texts)) if (/no end|fatal/.test(v)) problems.push(`${k}: ${v}`);
   if (texts["endless loop"] !== "output shown, running, stopped, Run is on") problems.push(`endless loop: ${texts["endless loop"]}`);
-  if (texts["endless thread"] !== "output shown, no worker left") problems.push(`endless thread: ${texts["endless thread"]}`);
+  if (texts["endless thread"] !== "output shown, over after Stop") problems.push(`endless thread: ${texts["endless thread"]}`);
   if (!texts["after Stop"].startsWith("42")) problems.push(`after Stop: ${texts["after Stop"]}`);
   // A site from before ran some programs in an interpreter, and said so.
   if (compareFile) {
