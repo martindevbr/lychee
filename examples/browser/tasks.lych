@@ -1,0 +1,41 @@
+// A page whose logic is in Lychee. Build it and serve the directory:
+//   lyc build --target wasm examples/browser/tasks.lych
+//   python -m http.server 8000 --bind 127.0.0.1 --directory examples/browser
+import "std/js"
+
+struct App {
+	tasks []str
+	seconds int
+}
+
+fn set_text(id str, text str) {
+	js("document.getElementById(a[0]).textContent = a[1]", [id, text])
+}
+
+fn show(app App) {
+	js("document.getElementById('list').replaceChildren(...a.map(t => { const li = document.createElement('li'); li.textContent = t; return li }))", app.tasks)
+	set_text("count", "${len(app.tasks)} tasks")
+}
+
+fn main() {
+	app := App{}
+	// An event.
+	js_on("document.getElementById('form').onsubmit = e => { e.preventDefault(); back(e.target.task.value); e.target.reset() }", [], text => {
+		if trim(text) == "" { return }
+		append(app.tasks, trim(text))
+		show(app)
+	})
+	// A timer.
+	js_on("setInterval(() => back(''), 1000)", [], _ => {
+		app.seconds += 1
+		set_text("time", "${app.seconds} s")
+	})
+	// A request.
+	js_on("fetch(a[0]).then(r => r.ok ? r.text() : '').then(back, () => back(''))", ["tasks.txt"], text => {
+		for line in split(trim(text), "\n") {
+			if line != "" { append(app.tasks, line) }
+		}
+		show(app)
+	})
+	show(app)
+}

@@ -94,15 +94,16 @@
     return out;
   }
 
-  // The program ends itself. After the report of an error comes the stack, which it cannot see.
+  // proc_exit. After the report of an error comes the stack, which the program cannot see.
   function exit(code) {
-    const limit = Error.stackTraceLimit;
-    Error.stackTraceLimit = Infinity;
-    const list = code ? frames(new Error().stack) : [];
-    Error.stackTraceLimit = limit;
+    const list = frames(new Error().stack);
     if (list.some(f => f[0] === "__trap" || f[0] === "__main_failed")) report(trace(list));
-    ended = code !== 0 || callbacks === 0;
-    throw new Exit(code);
+    // The end of main: only functions of the runtime are left, and they return. Then the program
+    // stays while something of js_on may still call it.
+    const over = code === 0 && list.every(f => f[0] === "exit" || f[0].startsWith("__"));
+    ended = !over || callbacks === 0;
+    if (node && ended) process.exit(code);
+    if (!over) throw new Exit(code);
   }
 
   // Runs something that enters the program. The code it ended with, or undefined when it is
@@ -292,16 +293,18 @@
     const wasi = new WASI({ version: "preview1", args: [path.basename(file), ...args], env: process.env, preopens });
     if (process.platform === "win32") Object.assign(calls, listing(wasi.wasiImport, fs, Object.values(preopens)));
     report = s => fs.writeSync(2, s);
+    // Each call goes through a function of JavaScript: called directly from a program, those of
+    // node 20 can crash it after a garbage collection.
+    const direct = Object.fromEntries(Object.entries(wasi.wasiImport).map(([k, f]) => [k, (...a) => f(...a)]));
     const module = await WebAssembly.compile(fs.readFileSync(file));
     info = sections(module);
-    const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: { ...wasi.wasiImport, ...calls, proc_exit: exit }, lychee: js, ...own.imports });
+    const instance = await WebAssembly.instantiate(module, { wasi_snapshot_preview1: { ...direct, ...calls, proc_exit: exit }, lychee: js, ...own.imports });
     exports = instance.exports;
-    // The program goes on while something of js_on may still call it.
     own.finish = code => { if (ended) process.exit(code); process.exitCode = code; };
     own.finish(enter(() => wasi.start(instance)) || 0);
   }
 
-  // The number of calls in the stack of an error, for the engine's own errors.
+  // All the calls in the stack of an error, for the ones of the engine as well.
   Error.stackTraceLimit = Infinity;
   if (node) inNode();
   else inBrowser(typeof document === "object" && document.currentScript ? document.currentScript.src : String(globalThis.location));

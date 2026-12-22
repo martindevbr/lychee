@@ -29,7 +29,7 @@ import tempfile
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
-LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
+LYCHEE = os.environ.get("LYCHEE") or os.path.join(ROOT, "target", "release", "lychee" + EXE)
 LYC = os.path.join(ROOT, "target", "lyc-wasm" + EXE)
 NODE = os.environ.get("NODE") or shutil.which("node") or "node"
 ENV = {**os.environ, "LYCHEE_HOST": "127.0.0.1"}
@@ -66,9 +66,10 @@ def command(out):
     return [NODE, "--stack-size=3900", out[:-5] + ".js"]
 
 
-def run(cmd, cwd, stdin="", timeout=300):
+def run(cmd, cwd, stdin="", timeout=300, temp=None):
+    env = {**ENV, "TEMP": temp, "TMP": temp, "TMPDIR": temp} if temp else ENV
     try:
-        r = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=timeout, input=stdin.encode(), env=ENV)
+        r = subprocess.run(cmd, cwd=cwd, capture_output=True, timeout=timeout, input=stdin.encode(), env=env)
     except subprocess.TimeoutExpired:
         return ("time", "", "")
     return (r.returncode, r.stdout.decode("utf-8", "replace").replace("\r\n", "\n"), r.stderr.decode("utf-8", "replace").replace("\r\n", "\n"))
@@ -142,9 +143,10 @@ def compare(path, d, compiler=None):
         r = subprocess.run([LYCHEE, "test" if test else "build", use] + ([] if test else ["-o", exe]), cwd=ROOT, capture_output=True, text=True, env={**ENV, "LYCHEE_EXE": exe}, encoding="utf-8", errors="replace")
         if r.returncode:
             return r.stderr[:1500], note
+        os.chmod(exe, 0o755)
         # Tests read files of the repository; other programs may write some, each in its own place.
         with tempfile.TemporaryDirectory() as one, tempfile.TemporaryDirectory() as two:
-            a, b = run([exe], ROOT if test else one), run(command(wasm), ROOT if test else two)
+            a, b = run([exe], ROOT if test else one, temp=one), run(command(wasm), ROOT if test else two, temp=two)
         os.remove(exe)
     finally:
         if note:
@@ -169,7 +171,7 @@ def programs():
     # What prints times or needs threads is left out.
     site = [f for f in sorted(glob.glob(os.path.join(ROOT, "site", "examples", "*.lych"))) if not re.search("mistakes|threads", f)]
     bench = [os.path.join(ROOT, "docs", "bench", n + ".lych") for n in ("hello", "numbers", "trees", "words", "pipeline")]
-    return site + bench
+    return [os.path.join(ROOT, "tests", "tools", "int_edges.lych")] + site + bench
 
 
 def check_all(files, compiler=None, quiet=False):
@@ -199,7 +201,7 @@ PLANTS = [
     ("a load moves past a store", "compiler/wasm_emit.lych", "if i.sub == IS_BUF || i.sub == IS_OBJ { return 2 }\n\t\treturn 3", "return 0"),
     ("a value moves past a write of what it is made from", "compiler/wasm_emit.lych", "if j.d >= 0 && contains(mine, j.d) { break }", ""),
     ("an object is freed at a count of 1", "compiler/wasm_emit.lych", "\t\twx_val(e, ir_reg(q), WT_I32)\n\t\twx_op(e, 0x45)", "\t\twx_val(e, ir_reg(q), WT_I32)\n\t\twx_const(e, 1, WT_I32)\n\t\twx_op(e, 0x46)"),
-    ("the logical shift is arithmetic", "compiler/wasm_emit.lych", "\treturn 0x86 + op - IB_SHL", "\treturn 0x86 + min(op - IB_SHL, 1)"),
+    ("the shift to the right loses the sign", "compiler/wasm_emit.lych", "\treturn 0x86 + op - IB_SHL", "\tif op == IB_SAR { return 0x88 }\n\treturn 0x86 + op - IB_SHL"),
     ("a loop does not return what only the code after it reads", "compiler/wasm_loops.lych", "for t in exits { wanted = wanted || wl_has(live, t, v) }", ""),
     ("a loop loses a value that it writes in some turns only", "compiler/wasm_loops.lych", "(read[v] || written[v])", "read[v]"),
     ("a loop that ran out of turns counts as over", "compiler/wasm_loops.lych", "a: ir_reg(code), b: -1, x: again, y: again + 1}", "a: ir_reg(code), b: -2, x: again, y: again + 1}"),
@@ -208,13 +210,15 @@ PLANTS = [
 ]
 
 
-def plant(cases):
+def plant(cases, part):
     """Breaks a copy of the compiler in one way after another and runs the tests with it."""
     base = os.path.join(ROOT, "target", "plant")
     tools = os.path.join(ROOT, "tests", "tools")
     tests = [("loops", ["fuzz_loops.py", "--cases", str(cases)]), ("floats", ["fuzz_floats.py", "--programs", str(cases // 4)]), ("refs", ["fuzz_refs.py", "--programs", str(cases // 4)])]
     missed = 0
     for what, file, old, new in PLANTS:
+        if part not in what:
+            continue
         shutil.rmtree(base, ignore_errors=True)
         for d in ("compiler", "std"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(base, d))
@@ -234,7 +238,7 @@ def plant(cases):
         # The suites, until one differs.
         os.environ.update(LYC=env["LYC"], LYCHEE_STD=env["LYCHEE_STD"])
         ENV["LYCHEE_STD"] = env["LYCHEE_STD"]
-        if check_all(suites(), quiet=True):
+        if check_all(programs()[:1] + suites(), quiet=True):
             found.append("suites")
         for k in ("LYC", "LYCHEE_STD"):
             del os.environ[k]
@@ -250,13 +254,13 @@ def main():
     ap.add_argument("files", nargs="*")
     ap.add_argument("--graphs", type=int, default=0)
     ap.add_argument("--seed", type=int, default=7)
-    ap.add_argument("--plant", action="store_true")
+    ap.add_argument("--plant", nargs="?", const="", metavar="TEXT", help="all the errors, or those with TEXT in their name")
     ap.add_argument("--cases", type=int, default=40, help="functions of fuzz_loops for each error of --plant")
     a = ap.parse_args()
     if a.graphs:
         sys.exit(subprocess.run([LYCHEE, "run", "compiler/wasm_tests.lych", str(a.graphs), str(a.seed)], cwd=ROOT).returncode)
-    if a.plant:
-        plant(a.cases)
+    if a.plant is not None:
+        plant(a.cases, a.plant)
     lyc()
     bad = check_all([os.path.abspath(f) for f in a.files] or suites() + programs())
     print(f"{bad} different" if bad else "all the same")
