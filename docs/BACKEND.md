@@ -402,7 +402,7 @@ Measured on the same desktop, Linux as WSL 2, each process on one core, taking t
 
 **Primes.** The slices, the threads and the channel cost nothing that can be measured: each thread sends one message, and the ratio to Rust with 12 threads was close to that with one. The loop did more work per turn, which shows most when two threads share a core. It jumped over the 64-bit form of the divide, which is now out of line, and tested the divisor for 0 and for -1. `ranges` removes those tests, and any comparison with a constant, when the range of the value settles them: `d` starts at 3 and only grows. What is left is the overflow checks of `d * d` and `d += 2`.
 
-**Short texts.** The parts of `words` on Linux, in milliseconds:
+**Short texts.** The parts of `words` on Linux, in milliseconds (before pieces were read through aligned words, which costs 4% on Windows):
 
 | Part | Before | After |
 |---|---|---|
@@ -412,7 +412,7 @@ Measured on the same desktop, Linux as WSL 2, each process on one core, taking t
 | store the new count | 23 | 5 |
 | `upper` | 20 | 11 |
 
-- The last 1 to 7 bytes of a text went one by one in the hash, the comparison, the copy and `upper`. Words of 2 to 7 letters end such a loop at a place the processor cannot guess. They are now one word, read whole and masked (`__tail`): a text and its room end at a multiple of 8 bytes from its start. A piece in the middle of a text (`__put`) is read so only when the 8 bytes lie in one page.
+- The last 1 to 7 bytes of a text went one by one in the hash, the comparison, the copy and `upper`. Words of 2 to 7 letters end such a loop at a place the processor cannot guess. They are now one word, read whole and masked (`__tail`): a text and its room start and end at a multiple of 8. A piece in the middle of a text (`__piece`) comes from the one or two aligned words that hold it. [PLAYGROUND.md](PLAYGROUND.md#checking-memory) has how the checking mode holds both to what they were asked for.
 - `m[k] = (m[k] or 0) + 1` and `m[k] += x` find the key once (`map_update` in `lower.rs`), when `m` and `k` are locals, the value is not counted and the rest is arithmetic, which cannot touch the map.
 - Texts of up to 31 bytes are made by `__text`, which knows their block.
 

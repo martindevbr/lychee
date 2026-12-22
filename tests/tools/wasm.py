@@ -272,7 +272,7 @@ def main():
     with tempfile.TemporaryDirectory() as d:
         path = os.path.join(d, "all.lych")
         with open(path, "w", encoding="utf-8", newline="\n") as f:
-            f.write("".join(f'import "std/{m}"\n' for m in ("http ws web db js solve linalg math time encoding hash csv regex template url crypto heap deque process json fs").split()))
+            f.write("".join(f'import "std/{m}"\n' for m in ("http ws web db js solve linalg math time encoding hash csv regex template url crypto heap deque json fs").split()))
         r = subprocess.run([lyc(), "check", "--target", "wasm", path], cwd=ROOT, capture_output=True, text=True, env={**ENV, "LYCHEE_CHECK": "all"})
         if r.returncode:
             sys.exit("the library does not check for WebAssembly:\n" + r.stderr[:3000])

@@ -7,12 +7,12 @@ Every check below is a program in this repository that anyone can run again. The
 | What | Tool | Size of the run |
 |---|---|---|
 | Raw memory in the standard library | `LYCHEE_INTERP=check` on every file of `tests/` | all suites, on Linux |
-| The checking mode itself | `tests/tools/memory_check.py` | 19 planted bugs, all caught |
+| The checking mode itself | `tests/tools/memory_check.py` | 28 planted bugs, all caught |
 | Machine code routines | `tests/tools/stub_bounds.py` | 14 routines, each buffer against a closed page |
 | Parsers | `tests/tools/fuzz_parsers.py`, `tests/tools/fuzz_tls.py` | 18 parsers, 300 to 32,000 damaged inputs each, and 400 damaged handshakes |
 | TLS 1.3 server | `tests/tls_server.lych`, `tests/tools/tls_check.py --check` | 6,000 damaged hellos, 3,000 streams of random records, 400 damaged handshakes of OpenSSL; much longer runs by hand (below) |
 | Certificates and TLS 1.3 client | `tests/tools/tls_rules.py` | 164 cases, one rule each |
-| Constant time | `tests/tools/constant_time.py` | 14 uses of secrets, 7 planted leaks |
+| Constant time | `tests/tools/constant_time.py` | 14 uses of secrets, 11 planted leaks |
 | Constant time of the machine code | `tests/tools/ct_trace.py`, once a week | every instruction and address of 7 operations, for 2 to 5 keys each |
 | Arithmetic of the cryptography | `tests/tools/diff_crypto.py`, `diff_stubs.py` | against Python and the `cryptography` package |
 
@@ -21,7 +21,7 @@ Every check below is a program in this repository that anyone can run again. The
 User code has no pointers and every index is checked. The standard library reaches memory through intrinsics (`__ld`, `__st`, `__copy` and others) that nothing checks in a native program, so a mistake there breaks the promise for everybody.
 
 - **Where it is.** These files of `std/` use raw memory or `extern`: crypto, db, fs, hash, http, http_client, js, linalg, the system layers os_linux, os_windows, os_wasm and os_wasm_files, prelude, tls13, tls_linux, tls_windows and ws. A unit test (`raw_memory_stays_in_known_files` in `src/main.rs`) fails when another file starts to.
-- **The checking mode.** The interpreter with `LYCHEE_INTERP=check` looks up every load, store, copy, fill, reference count and system call buffer in a map of what may be touched, byte by byte. Blocks have exactly the size asked for, are surrounded by unusable bytes, and stay unusable after they are freed. List literals keep the rounded size that the compiler gives them. It runs the optimized form of the program, so an index check removed by mistake would show too. [PLAYGROUND.md](PLAYGROUND.md#checking-memory) describes it.
+- **The checking mode.** The interpreter with `LYCHEE_INTERP=check` looks up every load, store, copy, fill, reference count and system call buffer in a map of what may be touched, byte by byte. Blocks have exactly the size asked for, are surrounded by unusable bytes, and stay unusable after they are freed. List literals keep the rounded size that the compiler gives them. The two functions that read whole words around the last bytes of a text are known to it by name and held to the bytes they were asked for. It runs the optimized form of the program, so an index check removed by mistake would show too. [PLAYGROUND.md](PLAYGROUND.md#checking-memory) describes it.
 - **Found by the suites:** nothing in version 0.12. After the header of a block became one word, two places that still read the old size: the list of started threads could be written past its end. **Found by fuzzing under it, and by reading:** a damaged database file could make lookups read past a page, and ciphers read past a key or a nonce that was too short. Both are fixed: every slot, cell, key and value of a page is checked before use, and a wrong length stops the program with a message.
 - **Machine code.** The routines for AES, GHASH, SHA-2, ChaCha20, Poly1305, X25519, modular arithmetic and matrices do not run in the interpreter. They were run with every buffer placed right before and right after a page that cannot be touched, for 39 lengths. Nothing was found.
 

@@ -199,6 +199,13 @@ fn main() {
 	println(__piece(p + 9, 2))
 }
 """, ["read of 2 bytes", "a freed block of 13 bytes"]),
+    ("a piece that ends after a literal and its zero", """
+fn main() {
+	s := "abc"
+	println(__piece(__buf(__addr(s)), 4))
+	println(__piece(__buf(__addr(s)), 5))
+}
+""", ["read of 5 bytes", "byte 4 is not allowed"]),
     ("a masked read of what the masked word would hold, done by hand", """
 fn main() {
 	p := __raw(13)
