@@ -41,4 +41,4 @@
 
 **In short:** `lychee add` and `lychee get` download, pin and check packages from git. What is around them is missing.
 
-**What is missing:** `lychee remove` and pruning of packages no longer needed, a registry or search, mirrors. Every concept costs model tokens, so each has to earn its place. The rules and their reasons are in [the reference](../REFERENCE.md#packages) and [the research notes](../research/07-modules-and-packages.md).
+**What is missing:** `lychee remove` and pruning of packages no longer needed, a registry or search, mirrors. Every concept costs model tokens, so each has to earn its place. The rules and their reasons are in [the reference](../REFERENCE.md#packages-from-git) and [the research notes](../research/07-modules-and-packages.md).

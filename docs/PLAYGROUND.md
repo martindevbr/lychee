@@ -21,7 +21,7 @@ This page is also about the interpreter of the compiler ([compiler/interp.lych](
 - **No `std/js`**: a link to the playground could otherwise run JavaScript on this site.
 - `sleep` in a program without threads waits by spinning, which keeps one processor core busy.
 - The stack is that of a Web Worker, several thousand calls deep.
-- Standard input is the text of the stdin box, given in full when the program starts; a program cannot wait for typing.
+- Standard input is the text of the Input box, given in full when the program starts; a program cannot wait for typing.
 
 ## Speed
 
@@ -98,9 +98,10 @@ node tests/tools/play.mjs _site
 
 | File of `site/static/` | What it does |
 |---|---|
+| `play.js`, `output.js` | the page of the playground, and what shows the output of a program, which the home page uses too |
 | `lychee.js` | the editor, and `Runner`, which loads the modules once and gives them to the worker |
 | `worker.js` | runs in a Web Worker, so that an endless loop holds up nothing on the page: compiles, runs, and sends the output in batches. Stop ends the worker |
 | `files.js` | files in memory, as calls of WASI |
 | `loader.js` | [std/os_wasm_threads.js](../std/os_wasm_threads.js) and [std/os_wasm.js](../std/os_wasm.js), which run any program made with `--target wasm` |
 
-The site itself, documentation included, is made by `site/build.py` from the Markdown files of the repository and published to GitHub Pages by `.github/workflows/pages.yml` on every push to `main`.
+The site itself, documentation included, is made by `site/build.py` from the Markdown files of the repository and the programs of `site/home/`, and published to GitHub Pages by `.github/workflows/pages.yml` on every push to `main`.

@@ -1,0 +1,27 @@
+import "std/web"
+
+struct Entry { name str  text str }
+struct App { web Web  db Db }
+
+const PAGE = "<h1>Guestbook</h1>
+{{#entries}}<p><b>{{name}}</b> {{text}}</p>{{/entries}}
+<form method=\"post\">
+<input name=\"name\" required>
+<input name=\"text\" required> <button>Sign</button>
+</form>"
+
+fn handle(req Request, app App) !Response {
+	c := web(req, app.web)
+	if r := c.stop { return r }
+	if route(c, "POST", "/") {
+		db_insert(app.db, "entries", web_form[Entry](c)?)?
+		return web_redirect(c, "/")
+	}
+	entries := db_select_as[Entry](app.db, Query{table: "entries"})?
+	return web_page(c, PAGE, {"entries": entries})
+}
+
+fn main() ! {
+	app := App{web: web_setup()?, db: db_open("guests.db")?}
+	web_serve(8080, handle, app)?
+}

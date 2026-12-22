@@ -1,65 +1,41 @@
-// Colours the Lychee code blocks of a page and gives the complete programs a link to the
-// playground. Also marks the section of the page being read in the table of contents.
-import { highlight, looksLikeLychee, codeLink } from "./lychee.js";
+// The contents list of a page follows the reading.
+const toc = document.getElementById("toc");
+const menu = document.getElementById("menu");
 
-const ROOT = document.documentElement.dataset.root || "./";
+// The current page is in view in a long menu, without moving the page itself.
+const here = menu?.querySelector("[aria-current]");
+if (here && here.offsetTop > menu.clientHeight - 80) menu.scrollTop = here.offsetTop - menu.clientHeight / 3;
 
-for (const code of document.querySelectorAll("pre > code")) {
-  const pre = code.parentElement;
-  const lang = (/language-(\w+)/.exec(code.className) || [])[1];
-  const text = code.textContent;
-  const isLychee = lang === "lychee" || (!lang && looksLikeLychee(text));
-  if (!isLychee || pre.classList.contains("plain")) continue;
-  code.innerHTML = highlight(text.replace(/\n$/, ""));
-  pre.classList.add("lychee");
-  if (/\bfn main\(\)/.test(text) && pre.closest(".doc")) {
-    const a = document.createElement("a");
-    a.className = "try";
-    a.textContent = "Run in the playground";
-    a.href = `${ROOT}play/`;
-    a.onclick = async (e) => {
-      e.preventDefault();
-      location.href = await codeLink(ROOT, text);
-    };
-    pre.append(a);
-  }
-}
-
-for (const pre of document.querySelectorAll("pre.copy")) {
-  const b = document.createElement("button");
-  b.className = "copy-btn";
-  b.type = "button";
-  b.textContent = "Copy";
-  b.onclick = async () => {
-    try {
-      await navigator.clipboard.writeText(pre.querySelector("code").textContent.trim());
-      b.textContent = "Copied";
-    } catch {
-      b.textContent = "Select and copy";
-    }
-    setTimeout(() => (b.textContent = "Copy"), 1800);
+if (toc) {
+  const links = [...toc.querySelectorAll("a")];
+  const heads = links.map((a) => document.getElementById(decodeURIComponent(a.hash.slice(1))));
+  let current = null;
+  const follow = () => {
+    // The last heading above the upper third of the window; at the end of the page, the last one.
+    const line = innerHeight / 3;
+    let k = heads.findLastIndex((h) => h && h.getBoundingClientRect().top < line);
+    if (scrollY > 0 && scrollY + innerHeight >= document.documentElement.scrollHeight - 2) k = heads.length - 1;
+    const a = links[k] ?? null;
+    if (a === current) return;
+    current?.removeAttribute("aria-current");
+    current = a;
+    if (!a) return;
+    a.setAttribute("aria-current", "true");
+    const top = a.offsetTop, room = toc.clientHeight;
+    if (top < toc.scrollTop + 40 || top > toc.scrollTop + room - 60) toc.scrollTop = top - room / 2;
   };
-  pre.append(b);
-}
-
-const toc = document.querySelector(".toc");
-if (toc && "IntersectionObserver" in window) {
-  const links = new Map([...toc.querySelectorAll("a")].map((a) => [decodeURIComponent(a.hash.slice(1)), a]));
-  const seen = new Set();
-  const obs = new IntersectionObserver(
-    (entries) => {
-      for (const e of entries) (e.isIntersecting ? seen.add(e.target.id) : seen.delete(e.target.id));
-      let first = null;
-      for (const h of heads) if (seen.has(h.id)) {
-        first = h.id;
-        break;
-      }
-      if (!first) return;
-      for (const a of links.values()) a.classList.remove("here");
-      links.get(first)?.classList.add("here");
-    },
-    { rootMargin: "0px 0px -70% 0px" },
-  );
-  const heads = [...document.querySelectorAll(".doc h2[id], .doc h3[id]")].filter((h) => links.has(h.id));
-  for (const h of heads) obs.observe(h);
+  let asked = false;
+  addEventListener("scroll", () => {
+    if (asked) return;
+    asked = true;
+    requestAnimationFrame(() => {
+      asked = false;
+      follow();
+    });
+  }, { passive: true });
+  follow();
+  // A choice closes the list where it lies over the page.
+  toc.addEventListener("click", (e) => {
+    if (e.target.closest("a") && toc.matches(":popover-open")) toc.hidePopover();
+  });
 }

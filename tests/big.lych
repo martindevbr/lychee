@@ -1,0 +1,148 @@
+// std/big. Run with: lychee test tests/big.lych
+// tests/tools/diff_big.py compares it with Python on many more numbers.
+import "std/big"
+
+// A number of `limbs` limbs from a fixed series.
+fn number(limbs int, seed int) Big {
+	x := seed
+	out := make([]int, 0)
+	for i in 0..limbs {
+		x = (x * 1103515245 + 12345) & 0x7FFFFFFF
+		append(out, x >> 1)
+	}
+	out[limbs - 1] = out[limbs - 1] | 1
+	return Big{neg: false, limbs: out}
+}
+
+fn factorial(n int) Big {
+	f := big(1)
+	for i in 2..n + 1 { f = big_mul(f, big(i)) }
+	return f
+}
+
+test "text and ints" {
+	for s in ["0", "1", "-1", "999999999", "1000000000", "1073741823", "1073741824", "-1152921504606846976", "123456789012345678901234567890"] { assert big_text(big(s)) == s }
+	assert big_text(big("-000")) == "0"
+	assert big(-5) == big("-5")
+	assert big_int(big("9223372036854775807"))? == 9223372036854775807
+	assert big_int(big("-9223372036854775808"))? == -9223372036854775807 - 1
+	assert error_of(big_int(big("9223372036854775808"))) == "the number has 64 bits and does not fit in an int"
+	assert error_of(big_int(big("-9223372036854775809"))) != none
+	for s in ["", "-", "+1", "1.0", " 1", "1 ", "0x10", "1_000"] { assert error_of(big_parse(s)) == "not a whole number: '${s}'" }
+	long := repeat("1234567890", 500)
+	assert big_text(big(long)) == long
+}
+
+test "factorials" {
+	assert big_text(factorial(25)) == "15511210043330985984000000"
+	f := factorial(300)
+	assert len(big_text(f)) == 615
+	for i in 2..301 { f = big_div(f, big(i)) }
+	assert f == big(1)
+}
+
+test "signs of division" {
+	for a in [-7, -6, -1, 0, 1, 6, 7] {
+		for b in [-3, -2, 2, 3] {
+			assert big_div(big(a), big(b)) == big(a / b)
+			assert big_rem(big(a), big(b)) == big(a % b)
+			m := big_mod(big(a), big(b))
+			assert big_sign(m) == 0 || big_sign(m) == big_sign(big(b))
+			assert big_sign(big_rem(big_sub(big(a), m), big(b))) == 0
+		}
+	}
+}
+
+// (a + b)(a - b) = a^2 - b^2, and division undoes the product, at sizes on both sides of each
+// change of method.
+test "every size" {
+	for n in [1, 2, 3, 47, 48, 49, 95, 97, 160, 700, 1100] {
+		for m in [1, 2, 47, 81, 161, n] {
+			a := number(n, 3)
+			b := number(m, 5)
+			assert big_mul(big_add(a, b), big_sub(a, b)) == big_sub(big_mul(a, a), big_pow(b, 2))
+			d := big_divmod(big_add(big_mul(a, b), big(1)), b)
+			if m > 1 || b.limbs[0] > 1 { assert d.quo == a && d.rem == big(1) }
+		}
+	}
+}
+
+test "transforms" {
+	a := number(5000, 1)
+	b := number(4000, 2)
+	p := big_mul(a, b)
+	// The same product modulo a prime that is not one of the transforms.
+	m := big(1000000007)
+	assert big_mod(p, m) == big_mod(big_mul(big_mod(a, m), big_mod(b, m)), m)
+	assert big_mul(big_sub(a, b), big_sub(a, b)) == big_add(big_sub(big_mul(a, a), big_shl(p, 1)), big_mul(b, b))
+	ones := big_sub(big_shl(big(1), 30 * 4096), big(1))
+	assert big_mul(ones, ones) == big_add(big_sub(big_shl(big(1), 60 * 4096), big_shl(big(1), 30 * 4096 + 1)), big(1))
+}
+
+test "powers, modulo and not" {
+	assert big_text(big_pow(big(-3), 41)) == "-36472996377170786403"
+	assert big_pow(big(0), 0) == big(1)
+	assert big_pow(big(-2), 101) == big_neg(big_shl(big(1), 101))
+	p := big_sub(big_pow(big(2), 521), big(1))
+	assert big_pow_mod(big(3), big_sub(p, big(1)), p) == big(1)
+	even := big("1000000000000000000000")
+	assert big_pow_mod(big(7), big(1000), even) == big_mod(big_pow(big(7), 1000), even)
+	assert big_pow_mod(big(5), big(0), big(1)) == big(0)
+	x := big_inv_mod(big("123456789123456789"), p)
+	assert big_mod(big_mul(x, big("123456789123456789")), p) == big(1)
+	assert big_inv_mod(big(6), big(9)) == big(0)
+}
+
+test "gcd and square root" {
+	a := number(60, 7)
+	b := big_add(a, big(1))
+	g := number(33, 11)
+	assert big_gcd(big_mul(a, g), big_neg(big_mul(b, g))) == g
+	assert big_gcd(big(0), big(-4)) == big(4)
+	for n in [1, 2, 30, 100] {
+		r := number(n, 13)
+		q := big_mul(r, r)
+		assert big_isqrt(q) == r
+		assert big_isqrt(big_sub(q, big(1))) == big_sub(r, big(1))
+		assert big_isqrt(big_add(q, r)) == r
+	}
+	assert big_isqrt(big(0)) == big(0)
+}
+
+test "shifts and order" {
+	for n in [-9, -8, -1, 0, 1, 8, 9] {
+		for s in [0, 1, 2, 3, 40] { assert big_shr(big(n), s) == big(n >> s) }
+	}
+	assert big_shr(big_shl(big(-5), 1000), 1000) == big(-5)
+	xs := [big("99999999999999999999"), big(-3), big(0), big("-99999999999999999999"), big(7)]
+	sort(xs, big_less)
+	assert map(xs, big_text) == ["-99999999999999999999", "-3", "0", "7", "99999999999999999999"]
+	assert big_bits(big(255)) == 8 && big_bits(big(-256)) == 9 && big_bits(big(0)) == 0
+}
+
+test "floats" {
+	assert big_float(big("9007199254740993")) == 9007199254740992.0
+	assert big_float(big("9007199254740995")) == 9007199254740996.0
+	assert big_float(big_pow(big(10), 300)) == 1.0e300
+	assert str(big_float(big_pow(big(10), 400))) == str(1.0e308 * 10.0)
+	assert frac_float(frac(1, 3)) == 1.0 / 3.0
+	tiny := frac_of(big(1), big_shl(big(1), 1074))
+	assert frac_float(tiny) == 5.0e-324
+	assert frac_float(frac_div(tiny, frac(2, 1))) == 0.0
+}
+
+test "fractions" {
+	assert frac(6, -8) == frac(-3, 4)
+	assert frac_text(frac_add(frac(1, 2), frac(1, 3))) == "5/6"
+	assert frac_text(frac_sub(frac(1, 2), frac(1, 2))) == "0"
+	assert frac_text(frac_pow(frac(-2, 3), -3)) == "-27/8"
+	assert frac_text(frac_div(frac(3, 4), frac(-9, 8))) == "-2/3"
+	assert frac_parse("0.75")? == frac(3, 4) && frac_parse("-6/8")? == frac(-3, 4) && frac_parse("5")? == frac(5, 1)
+	for s in ["1/0", "1/-2", "a", "1.", ".5", "-.5", "1/2/3", ""] { assert error_of(frac_parse(s)) != none }
+	assert frac_floor(frac(-7, 2)) == big(-4) && frac_floor(frac(7, 2)) == big(3)
+	assert frac_less(frac(1, 3), frac(1, 2)) && frac_cmp(frac(2, 4), frac(1, 2)) == 0
+	// The harmonic number of 60, whose parts do not fit in an int.
+	h := frac(0, 1)
+	for i in 1..61 { h = frac_add(h, frac(1, i)) }
+	assert frac_text(h) == "15117092380124150817026911/3230237388259077233637600"
+}

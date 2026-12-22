@@ -1,0 +1,16 @@
+import "std/fs"
+
+fn bill(path str) !int {
+	total := 0
+	for line in lines(read_file(path)) {
+		price := line.strip()
+		if price != "" { total += parse_int(price) }
+	}
+	total := total + total / 5
+	return total
+}
+
+fn main() ! {
+	write_file("prices.txt", "250\n120\n 30\n")?
+	println("with tax: ${bill("prices.txt")?}")
+}

@@ -1,0 +1,47 @@
+/* The playground: the program at the left, what it printed at the right. */
+
+.play { height: 100dvh; display: flex; flex-direction: column; }
+.play .bar, .play .tools { width: 100%; padding-inline: clamp(12px, 2vw, 28px); }
+.play .bar { height: 60px; flex: none; }
+.bench { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.tools { display: flex; align-items: center; gap: 8px 12px; padding-block: 0 12px; }
+.tools select { font: 16px/1.25 var(--head); color: var(--ink); background: var(--sheet); border: 1px solid var(--line); border-radius: 4px; height: 40px; padding: 0 10px; width: 280px; min-width: 0; }
+.acts, .more { display: flex; align-items: center; gap: 8px; }
+.acts .primary { min-width: 76px; }
+.more { margin-left: auto; }
+#stdin-toggle[aria-expanded="true"] { background: var(--tint); border-color: var(--ink-3); }
+#shared { font: 16px/1.25 var(--head); color: var(--ink-2); order: -1; }
+
+.panes { flex: 1; min-height: 0; display: grid; grid-template-columns: minmax(0, 13fr) minmax(0, 9fr); border-top: 1px solid var(--line); }
+.panes .editor { min-height: 0; }
+.side { display: flex; flex-direction: column; min-height: 0; background: var(--seed); color: var(--on-seed); }
+.side .output { flex: 1; min-height: 0; }
+.side .output:empty { display: none; }
+.empty { display: none; padding: 16px 20px; font: 17px/1.5 var(--text); color: var(--on-seed-2); }
+.output:empty + .empty { display: block; }
+.empty p { margin: 0 0 14px; max-width: 28em; }
+.empty a { color: var(--on-seed); }
+.empty kbd { border-color: currentColor; }
+#stdin-box { flex: none; background: var(--tint); color: var(--ink); border-left: 1px solid var(--line); }
+#stdin-box label { display: block; font: 16px/1.25 var(--head); color: var(--ink-2); padding: 12px 20px 0; }
+#stdin { display: block; width: 100%; height: 130px; border: 0; padding: 6px 20px 14px; resize: vertical; font-size: 14.5px; line-height: 1.6; background: none; color: inherit; outline-offset: -3px; border-radius: 0; }
+#stdin::placeholder { color: var(--ink-3); opacity: 1; }
+
+@media (max-width: 800px) {
+  .play { height: auto; min-height: 100dvh; }
+  .tools { flex-wrap: wrap; position: sticky; top: 0; z-index: 4; background: var(--page); padding-block: 8px; border-bottom: 1px solid var(--line); }
+  .tools select { width: 100%; }
+  .panes { grid-template-columns: minmax(0, 1fr); grid-template-rows: 56dvh auto; border-top: 0; }
+  .side { min-height: 34dvh; }
+  #stdin-box { border-left: 0; border-top: 1px solid var(--line); }
+}
+@media (max-width: 800px) and (pointer: coarse) {
+  /* Below 16px a phone zooms into the field. */
+  .editor, #stdin { font-size: 16px; }
+}
+@media (max-width: 420px) {
+  .tools button { padding-inline: 11px; font-size: 15px; }
+  .acts, .more { gap: 6px; }
+  .acts .primary { min-width: 58px; }
+}
+@media (scripting: none) { .bench { display: none; } }

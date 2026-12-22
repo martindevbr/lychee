@@ -1,0 +1,166 @@
+// Part of std/big: exact fractions.
+
+// A fraction in lowest terms. den is above 0.
+struct Frac {
+	num Big
+	den Big
+}
+
+// num / den, reduced: frac(6, -8) is -3/4.
+fn frac(num int, den int) Frac {
+	return frac_of(big(num), big(den))
+}
+
+// The same from two Bigs.
+fn frac_of(num Big, den Big) Frac {
+	if len(den.limbs) == 0 { __trap("a fraction with denominator 0", "std/big") }
+	g := __big_gcdm(num.limbs, den.limbs)
+	return __frac_make(num.neg != den.neg, __big_exact(num.limbs, g), __big_exact(den.limbs, g))
+}
+
+fn __frac_make(neg bool, num []int, den []int) Frac {
+	return Frac{num: __big_of(neg, num), den: Big{neg: false, limbs: den}}
+}
+
+// a / g, for a divisor g.
+fn __big_exact(a []int, g []int) []int {
+	if len(g) == 1 && g[0] == 1 { return a }
+	return __big_divm(a, g).quo
+}
+
+// Reads "3/4", "-3/4", "3" or "0.75".
+fn frac_parse(s str) !Frac {
+	at := find(s, "/")
+	if at >= 0 {
+		den := big_parse(s[at + 1..])?
+		if len(den.limbs) == 0 || den.neg { fail "the denominator of '${s}' must be above 0" }
+		return frac_of(big_parse(s[..at])?, den)
+	}
+	dot := find(s, ".")
+	if dot < 0 { return Frac{num: big_parse(s)?, den: big(1)} }
+	after := s[dot + 1..]
+	if !is_digits(after) || dot == 0 || s[..dot] == "-" { fail "not a fraction: '${s}'" }
+	return frac_of(big_parse(s[..dot] + after)?, big_pow(big(10), len(after)))
+}
+
+// "3/4", or "3" for a whole number.
+fn frac_text(x Frac) str {
+	if len(x.den.limbs) == 1 && x.den.limbs[0] == 1 { return big_text(x.num) }
+	return "${big_text(x.num)}/${big_text(x.den)}"
+}
+
+// The nearest float.
+fn frac_float(x Frac) float {
+	return __big_ratio(x.num.neg, x.num.limbs, x.den.limbs)
+}
+
+fn frac_neg(x Frac) Frac {
+	return Frac{num: big_neg(x.num), den: x.den}
+}
+
+fn frac_add(a Frac, b Frac) Frac {
+	if len(a.num.limbs) <= 1 && len(b.num.limbs) <= 1 && len(a.den.limbs) == 1 && len(b.den.limbs) == 1 {
+		x := __frac_small(a.num) * b.den.limbs[0] + __frac_small(b.num) * a.den.limbs[0]
+		y := a.den.limbs[0] * b.den.limbs[0]
+		g := __big_gcd1(y, abs(x))
+		return __frac_make(x < 0, __big_small(abs(x) / g), __big_small(y / g))
+	}
+	// The common part of the denominators is divided out before the products, not after.
+	g := big_gcd(a.den, b.den)
+	s := big_div(a.den, g)
+	num := big_add(big_mul(a.num, big_div(b.den, g)), big_mul(b.num, s))
+	h := big_gcd(num, g)
+	return Frac{num: big_div(num, h), den: big_mul(s, big_div(b.den, h))}
+}
+
+fn __frac_small(x Big) int {
+	if len(x.limbs) == 0 { return 0 }
+	if x.neg { return -x.limbs[0] }
+	return x.limbs[0]
+}
+
+fn frac_sub(a Frac, b Frac) Frac {
+	return frac_add(a, frac_neg(b))
+}
+
+fn frac_mul(a Frac, b Frac) Frac {
+	g := __big_gcdm(a.num.limbs, b.den.limbs)
+	h := __big_gcdm(b.num.limbs, a.den.limbs)
+	num := __big_mulm(__big_exact(a.num.limbs, g), __big_exact(b.num.limbs, h))
+	den := __big_mulm(__big_exact(a.den.limbs, h), __big_exact(b.den.limbs, g))
+	return __frac_make(a.num.neg != b.num.neg, num, den)
+}
+
+// a / b. Stops the program when b is 0.
+fn frac_div(a Frac, b Frac) Frac {
+	if len(b.num.limbs) == 0 { __trap("division by zero", "std/big") }
+	return frac_mul(a, __frac_make(b.num.neg, b.den.limbs, b.num.limbs))
+}
+
+// x to the power n, also below 0.
+fn frac_pow(x Frac, n int) Frac {
+	if n < 0 { return frac_pow(frac_div(frac(1, 1), x), -n) }
+	return Frac{num: big_pow(x.num, n), den: big_pow(x.den, n)}
+}
+
+// -1 for a < b, 0 for a == b, 1 for a > b.
+fn frac_cmp(a Frac, b Frac) int {
+	return big_cmp(big_mul(a.num, b.den), big_mul(b.num, a.den))
+}
+
+// a < b, for sort(xs, frac_less).
+fn frac_less(a Frac, b Frac) bool {
+	return frac_cmp(a, b) < 0
+}
+
+// The largest whole number not above x.
+fn frac_floor(x Frac) Big {
+	return big_div(big_sub(x.num, big_mod(x.num, x.den)), x.den)
+}
+
+// The float nearest to num / den; of two as near, the even one. The quotient is taken with 60
+// bits, or as many as a float below 2^-1022 has, and the last bit says if something is left.
+fn __big_ratio(neg bool, num []int, den []int) float {
+	if len(num) == 0 { return 0.0 }
+	e := max(__big_len2(num) - __big_len2(den) - 60, -1076)
+	if e > 1000 { return __big_signed(neg, 1.0e308 * 10.0) }
+	a := num
+	b := den
+	if e < 0 { a = __big_shlm(num, -e) } else { b = __big_shlm(den, e) }
+	p := __big_divm(a, b)
+	q := 0
+	i := len(p.quo) - 1
+	while i >= 0 {
+		q = (q << 30) | p.quo[i]
+		i -= 1
+	}
+	if len(p.rem) > 0 { q = q | 1 }
+	if e == -1076 && q < 1 << 55 {
+		half := q & 7
+		q = q >> 2
+		if half == 3 || half == 6 || half == 7 { q += 1 }
+		e = -1074
+	}
+	f := float(q)
+	while e >= 500 {
+		f *= __big_two(500)
+		e -= 500
+	}
+	while e <= -500 {
+		f /= __big_two(500)
+		e += 500
+	}
+	if e < 0 { f /= __big_two(-e) } else { f *= __big_two(e) }
+	return __big_signed(neg, f)
+}
+
+fn __big_signed(neg bool, f float) float {
+	if neg { return -f }
+	return f
+}
+
+fn __big_two(n int) float {
+	f := 1.0
+	for i in 0..n { f *= 2.0 }
+	return f
+}
