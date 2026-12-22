@@ -100,7 +100,8 @@ def result(path, test=False, args=(), stdin=b"", mode="", opt="", compiler=None)
 def compare(path, mode, compiler=None):
     path = os.path.relpath(path, ROOT)
     with open(os.path.join(ROOT, path), encoding="utf-8", newline="") as f:
-        test = re.search(r"^fn main\(", f.read(), re.M) is None
+        # Some suites have programs with a `main` in their texts.
+        test = os.path.dirname(path) == "tests" or path.endswith("tests.lych") or re.search(r"^fn main\(", f.read(), re.M) is None
     with tempfile.TemporaryDirectory() as d:
         a, b = os.path.join(d, "x"), os.path.join(d, "arm")
         err = build(path, a, "linux" if not HERE else "linux-arm64", test) or build(path, b, "linux-arm64", test, compiler=compiler)
@@ -114,7 +115,7 @@ def compare(path, mode, compiler=None):
     if HERE:
         # Nothing to compare with: the tests themselves have to pass.
         return ("" if got[0] == 0 or not test else got[1][-1500:]), note
-    if want != got:
+    if want != got or got[0] == -99:
         x, y = want[1].split("\n"), got[1].split("\n")
         k = next((k for k, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
         return f"exit codes {want[0]} and {got[0]}, line {k + 1}\n  native: {' | '.join(x[k:k + 4])[:700]}\n  arm64:  {' | '.join(y[k:k + 4])[:700]}", note
