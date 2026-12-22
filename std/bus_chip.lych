@@ -1,0 +1,257 @@
+// The wires of std/bus on a microcontroller: I2C at any two pins, SPI by a controller of the chip.
+//
+// ---- I2C ----
+// The program drives the wires itself and counts cycles, so nothing depends on which controller
+// a chip has. Nobody ever drives a wire high: a device or a resistor does, and that is how
+// a missing or stuck one shows.
+
+import "std/chip"
+
+struct __Wire {
+	sda int
+	scl int
+	// half a clock, in cycles of 160 MHz
+	half int
+}
+
+fn __i2c_wait(b __Wire) {
+	t := __board_cycles()
+	while (__board_cycles() - t) & 0xFFFFFFFF < b.half { }
+}
+
+fn __i2c_pull(pin int) { __pin_bit(0x24, pin) }
+
+fn __i2c_free(pin int) { __pin_bit(0x28, pin) }
+
+// Lets the clock rise. A device may hold it for a while.
+fn __i2c_rise(b __Wire) ! {
+	__i2c_free(b.scl)
+	if !pin_get(b.scl) {
+		end := time_us() + 25000
+		while !pin_get(b.scl) {
+			if time_us() > end { fail "I2C: the clock (pin ${b.scl}) is held low: a wire to ground, or a device that hangs" }
+		}
+	}
+	__i2c_wait(b)
+}
+
+fn __i2c_start(b __Wire) ! {
+	__i2c_free(b.sda)
+	__i2c_wait(b)
+	__i2c_rise(b)?
+	if !pin_get(b.sda) { fail "I2C: the data wire (pin ${b.sda}) is low where it should be free" }
+	__i2c_pull(b.sda)
+	__i2c_wait(b)
+	__i2c_pull(b.scl)
+}
+
+fn __i2c_stop(b __Wire) ! {
+	__i2c_pull(b.sda)
+	__i2c_wait(b)
+	__i2c_rise(b)?
+	__i2c_free(b.sda)
+	__i2c_wait(b)
+}
+
+// Sends a byte; whether somebody took it.
+fn __i2c_put(b __Wire, v int) !bool {
+	for k in 0..8 {
+		one := (v >> (7 - k)) & 1 == 1
+		if one { __i2c_free(b.sda) } else { __i2c_pull(b.sda) }
+		__i2c_wait(b)
+		__i2c_rise(b)?
+		if one && !pin_get(b.sda) {
+			__i2c_free(b.scl)
+			fail "I2C: another master uses the bus"
+		}
+		__i2c_pull(b.scl)
+	}
+	__i2c_free(b.sda)
+	__i2c_wait(b)
+	__i2c_rise(b)?
+	took := !pin_get(b.sda)
+	__i2c_pull(b.scl)
+	return took
+}
+
+fn __i2c_take(b __Wire, more bool) !int {
+	v := 0
+	__i2c_free(b.sda)
+	for _ in 0..8 {
+		__i2c_wait(b)
+		__i2c_rise(b)?
+		v = v << 1
+		if pin_get(b.sda) { v += 1 }
+		__i2c_pull(b.scl)
+	}
+	if more { __i2c_pull(b.sda) }
+	__i2c_wait(b)
+	__i2c_rise(b)?
+	__i2c_pull(b.scl)
+	__i2c_free(b.sda)
+	return v
+}
+
+// The address with the direction; false when nobody answers.
+fn __i2c_call(b __Wire, addr int, read bool) !bool {
+	__i2c_start(b)?
+	low := 0
+	if read { low = 1 }
+	return __i2c_put(b, addr << 1 | low)?
+}
+
+// A device that was cut off in the middle of a byte gets nine clocks to finish it.
+fn __wire_pins(sda int, scl int, hz int) !__Wire {
+	if hz < 1000 || hz > 400000 { fail "I2C: ${hz} clocks a second; 1000 to 400000 are possible" }
+	b := __Wire{sda: sda, scl: scl, half: 80000000 / hz}
+	for pin in [sda, scl] {
+		pin_in(pin, true)
+		pin_set(pin, false)
+		// The output register, which stays 0: what changes is whether the pin drives.
+		reg_write(__GPIO + 0x554 + pin * 4, __board_simple())
+	}
+	__i2c_wait(b)
+	__i2c_rise(b)?
+	for _ in 0..9 {
+		if pin_get(sda) { break }
+		__i2c_pull(scl)
+		__i2c_wait(b)
+		__i2c_rise(b)?
+	}
+	if !pin_get(sda) { fail "I2C: the data wire (pin ${sda}) is held low: a wire to ground, or no power at a device" }
+	__i2c_start(b)?
+	__i2c_stop(b)?
+	return b
+}
+
+fn __wire_dev(path str) !__Wire {
+	fail "I2C: a chip has no ${path}; open the bus at its pins with i2c_open"
+}
+
+// Sends bytes, then reads n without letting the bus go; either may be none. False when nobody
+// answers.
+fn __wire_ask(b __Wire, addr int, data []byte, out []byte, n int) !bool {
+	if len(data) > 0 || n == 0 {
+		if !__i2c_call(b, addr, false)? {
+			__i2c_stop(b)?
+			return false
+		}
+		for k, v in data {
+			if !__i2c_put(b, int(v))? {
+				__i2c_stop(b)?
+				fail "I2C: the device at ${__bus_hex(addr)} refused byte ${k + 1} of ${len(data)}"
+			}
+		}
+	}
+	if n > 0 {
+		if !__i2c_call(b, addr, true)? {
+			__i2c_stop(b)?
+			return false
+		}
+		for k in 0..n { append(out, byte(__i2c_take(b, k + 1 < n)?)) }
+	}
+	__i2c_stop(b)?
+	return true
+}
+
+// ---- SPI ----
+
+struct __Line {
+	sck int
+	mosi int
+	// -1 for none
+	miso int
+	cs int
+}
+
+const __SPI = 0x60024000
+
+// Puts a signal of the controller on a pin, as an output.
+fn __spi_pin(pin int, signal int) {
+	pin_out(pin)
+	// The pin drives because std/chip says so and not the controller.
+	reg_write(__GPIO + 0x554 + pin * 4, signal | __board_simple() << 2)
+}
+
+// Mode 0, up to 80 million clocks a second. There is one bus; opening it again moves it.
+fn __line_pins(sck int, mosi int, miso int, cs int, hz int) !__Line {
+	if hz < 10000 || hz > 80000000 { fail "SPI: ${hz} clocks a second; 10000 to 80000000 are possible" }
+	__board_spi_on()
+	if cs >= 0 {
+		pin_set(cs, true)
+		pin_out(cs)
+	}
+	reg_write(__SPI + 0xE8, 7)
+	reg_write(__SPI + 0xE0, 0)
+	reg_write(__SPI + 0x14, 0)
+	reg_write(__SPI + 0x30, 0)
+	// All chip selects of the controller off: cs is a plain pin.
+	reg_write(__SPI + 0x20, 0x3F)
+	// 80 MHz through a first divider and one of 2 to 64.
+	n := (80000000 + hz - 1) / hz
+	if n == 1 {
+		reg_write(__SPI + 0xC, 1 << 31)
+	} else {
+		pre := (n + 63) / 64
+		k := (n + pre - 1) / pre
+		reg_write(__SPI + 0xC, (pre - 1) << 18 | (k - 1) << 12 | (k / 2 - 1) << 6 | (k - 1))
+	}
+	__spi_pin(sck, __board_spi_signal(0))
+	__spi_pin(mosi, __board_spi_signal(2))
+	if miso >= 0 {
+		pin_in(miso, false)
+		reg_write(__GPIO + 0x154 + __board_spi_signal(1) * 4, miso | __board_input())
+	}
+	return __Line{sck: sck, mosi: mosi, miso: miso, cs: cs}
+}
+
+// Sends n bytes, up to 64, that wait in the registers of the controller, and with `both` takes
+// as many.
+fn __spi_go(n int, both bool) {
+	user := 1 << 27
+	if both { user = 1 << 27 | 1 << 28 | 1 }
+	__reg_set(__SPI + 0x10, user)
+	__reg_set(__SPI + 0x1C, n * 8 - 1)
+	__reg_set(__SPI + 0x30, 3 << 29)
+	__reg_set(__SPI + 0x30, 0)
+	// The settings go over to the part that runs with the clock of the bus.
+	__reg_set(__SPI, 1 << 23)
+	while __reg_get(__SPI) & (1 << 23) != 0 { }
+	__reg_set(__SPI, 1 << 24)
+}
+
+fn __spi_end() {
+	while __reg_get(__SPI) & (1 << 24) != 0 { }
+}
+
+// Sends bytes with cs low from the first to the last, and with `both` adds those that came to out.
+fn __line_move(s __Line, data []byte, out []byte, both bool) ! {
+	if both && s.miso < 0 { fail "SPI: this bus was opened without a pin for what comes in" }
+	if s.cs >= 0 { pin_set(s.cs, false) }
+	p := __buf(__addr(data)) & 0xFFFFFFFF
+	left := len(data)
+	while left > 0 {
+		n := min(left, 64)
+		__spi_end()
+		for k in 0..(n + 3) >> 2 { __reg_set(__SPI + 0x98 + k * 4, __word_get(p + k * 4)) }
+		__spi_go(n, both)
+		if both {
+			__spi_end()
+			for k in 0..n { append(out, byte(__reg_get(__SPI + 0x98 + (k & -4)) >> ((k & 3) * 8) & 255)) }
+		}
+		p = (p + 64) & 0xFFFFFFFF
+		left -= n
+	}
+	__spi_end()
+	if s.cs >= 0 { pin_set(s.cs, true) }
+}
+
+fn __line_dev(path str, hz int) !__Line {
+	fail "SPI: a chip has no ${path}; open the bus at its pins with spi_open"
+}
+
+// ---- pins ----
+
+fn __bus_pin_open(pin int) ! { pin_out(pin) }
+
+fn __bus_pin_set(pin int, on bool) { pin_set(pin, on) }

@@ -1,0 +1,31 @@
+// What the recordings in this directory hold: the same calls run on the device and in the tests.
+import "std/bmi270"
+import "std/st7789"
+
+fn use_sensor(b I2c) !str {
+	m := bmi270_open(b, 0x69)?
+	out := make([]str, 0)
+	before := bmi270_ticks(m)?
+	sleep(100)
+	steps := (bmi270_ticks(m)? - before) & 0xFFFFFF
+	append(out, "100 ms of the chip are ${steps} steps of the sensor, ${fmt(float(steps) * 0.0390625, 1)} ms")
+	append(out, "${fmt(bmi270_celsius(m)?, 2)} C")
+	bmi270_acceleration(m) catch e { append(out, e) }
+	i2c_read(b, 0x50, 1) catch e { append(out, e) }
+	return join(out, "\n")
+}
+
+fn use_screen(bus Spi, dc BusPin, reset BusPin) ! {
+	s := st7789_open(bus, dc, reset, 240, 135, 40, 53, true)?
+	st7789_fill(s, 0, 0, 240, 135, st7789_colour(0, 40, 90))?
+	st7789_fill(s, 100, 50, 40, 30, st7789_colour(255, 200, 0))?
+	dots := make([]byte, 0)
+	for y in 0..4 {
+		for x in 0..8 {
+			c := st7789_colour(x * 32, y * 64, 128)
+			append(dots, byte(c >> 8))
+			append(dots, byte(c & 255))
+		}
+	}
+	st7789_draw(s, 232, 131, 8, 4, dots)?
+}

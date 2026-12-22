@@ -1,0 +1,89 @@
+// Driver of the display controller ST7789, colour screens of up to 240 by 320 dots on SPI. import "std/st7789"
+//
+//   s := st7789_open(spi, dc, reset, 240, 135, 40, 53, true)?     the glass of an M5Stack Cardputer
+//   st7789_fill(s, 0, 0, 240, 135, st7789_colour(0, 80, 160))?
+//   st7789_draw(s, 10, 10, 60, 40, dots)?       two bytes a dot, the upper one first
+//
+// The driver never switches a backlight: that is a pin of the board.
+
+import "std/bus"
+
+struct St7789 {
+	bus Spi
+	dc BusPin
+	width int
+	height int
+	// where the glass begins in the memory of the controller
+	left int
+	top int
+}
+
+// 5 bits of red, 6 of green and 5 of blue, from 0 to 255 each.
+fn st7789_colour(red int, green int, blue int) int {
+	return (red & 248) << 8 | (green & 252) << 3 | (blue & 255) >> 3
+}
+
+fn __st7789_command(s St7789, c int, data []byte) ! {
+	bus_pin_set(s.dc, false)?
+	spi_send(s.bus, [byte(c)])?
+	bus_pin_set(s.dc, true)?
+	if len(data) > 0 { spi_send(s.bus, data)? }
+}
+
+// Starts the controller. `dc` is its pin for command or data. left and top say where the glass
+// begins in the memory, `lying` turns the picture by a quarter. The screen shows what the
+// memory holds from before until something is drawn: fill it first, then light it.
+fn st7789_open(bus Spi, dc BusPin, reset BusPin, width int, height int, left int, top int, lying bool) !St7789 {
+	s := St7789{bus: bus, dc: dc, width: width, height: height, left: left, top: top}
+	bus_pin_set(reset, false)?
+	sleep(10)
+	bus_pin_set(reset, true)?
+	sleep(120)
+	// out of sleep
+	__st7789_command(s, 0x11, [])?
+	sleep(120)
+	// 16 bits a dot
+	__st7789_command(s, 0x3A, [0x55])?
+	way := 0
+	if lying { way = 0x60 }
+	__st7789_command(s, 0x36, [byte(way)])?
+	// These glasses show colours the other way round; the ordinary mode; on
+	__st7789_command(s, 0x21, [])?
+	__st7789_command(s, 0x13, [])?
+	__st7789_command(s, 0x29, [])?
+	return s
+}
+
+// Opens a part of the memory for dots.
+fn __st7789_window(s St7789, x int, y int, w int, h int) ! {
+	if x < 0 || y < 0 || w < 1 || h < 1 || x + w > s.width || y + h > s.height { fail "${w} by ${h} dots at ${x}, ${y} are outside the screen of ${s.width} by ${s.height}" }
+	for t in [[0x2A, x + s.left, w], [0x2B, y + s.top, h]] {
+		last := t[1] + t[2] - 1
+		__st7789_command(s, t[0], [byte(t[1] >> 8), byte(t[1] & 255), byte(last >> 8), byte(last & 255)])?
+	}
+}
+
+// Draws w by h dots, row after row, at x, y.
+fn st7789_draw(s St7789, x int, y int, w int, h int, dots []byte) ! {
+	if len(dots) != w * h * 2 { fail "${w} by ${h} dots are ${w * h * 2} bytes, not ${len(dots)}" }
+	__st7789_window(s, x, y, w, h)?
+	__st7789_command(s, 0x2C, dots)?
+}
+
+// Fills a part with one colour, without a picture of it in memory.
+fn st7789_fill(s St7789, x int, y int, w int, h int, colour int) ! {
+	__st7789_window(s, x, y, w, h)?
+	row := make([]byte, 0)
+	left := w * h
+	for _ in 0..min(left, 512) {
+		append(row, byte(colour >> 8 & 255))
+		append(row, byte(colour & 255))
+	}
+	__st7789_command(s, 0x2C, [])?
+	while left > 0 {
+		n := min(left, 512)
+		if n < 512 { row = row[..n * 2] }
+		spi_send(s.bus, row)?
+		left -= n
+	}
+}
