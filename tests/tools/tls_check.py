@@ -10,6 +10,9 @@ http_limits.py run over https with --tls. From the repository root:
 
     python tests/tools/tls_check.py                  a minute or two
     python tests/tools/tls_check.py --slow           also the limits that take 30 seconds
+    python tests/tools/tls_check.py --check --cases 2000 --seed 5    the hostile side against a
+                                                     server in the interpreter that looks up every
+                                                     access to memory (docs/PLAYGROUND.md); Linux
     python tests/tools/tls_check.py --server PATH --client PATH    programs built before
 
 The certificates come from tests/tls_server.lych. Exit status 1 when a check fails.
@@ -39,6 +42,9 @@ ROOT = tls_wrap.ROOT
 NT = os.name == "nt"
 PORT = 0
 PLAIN = 0
+CASES = 400
+SEED = 11
+CHECKING = False
 DIR = ""
 failures = 0
 checks = 0
@@ -482,14 +488,14 @@ def damage(rnd, b):
 
 def damaged():
     p = SERVER
-    rnd = random.Random(11)
+    rnd = random.Random(SEED)
     before = rss(p)[0]
     whole = refused = 0
-    for k in range(400):
+    for k in range(CASES):
         stage = rnd.randrange(3)
         s = tcp()
         # After a cut both sides wait for the other.
-        s.settimeout(0.2)
+        s.settimeout(1 if CHECKING else 0.2)
         try:
             client_bytes(CTX, s, rnd, lambda n, b: damage(rnd, b) if n == stage else b)
             whole += 1
@@ -505,14 +511,14 @@ def damaged():
     with tcp() as s:
         s.settimeout(10)
         check("undamaged", b"hello true" in client_bytes(CTX, s, rnd, lambda n, b: b))
-    check("damage is noticed", refused > 300, (whole, refused))
+    check("damage is noticed", refused > CASES * 3 // 4, (whole, refused))
     alive("damaged connections")
     check("memory after damaged connections", until(lambda: rss(p)[0] - before < 40), (before, rss(p)[0]))
 
 
 def garbage():
-    rnd = random.Random(12)
-    for k in range(400):
+    rnd = random.Random(SEED + 1)
+    for k in range(CASES):
         s = tcp()
         s.settimeout(0.5)
         try:
@@ -678,20 +684,30 @@ def stop(p):
 
 
 def main():
-    global PORT, PLAIN, DIR, CTX, ANY, SERVER, CLIENT
+    global PORT, PLAIN, DIR, CTX, ANY, SERVER, CLIENT, CASES, SEED, CHECKING
     a = argparse.ArgumentParser()
     a.add_argument("--server")
     a.add_argument("--client")
     a.add_argument("--slow", action="store_true")
+    a.add_argument("--check", action="store_true")
+    a.add_argument("--cases", type=int, default=400)
+    a.add_argument("--seed", type=int, default=11)
+    a.add_argument("--lychee")
     a.add_argument("--times", action="store_true", help="the time of each part")
     a.add_argument("--only", help="name of one part, such as curl")
     a = a.parse_args()
+    CASES, SEED, CHECKING = a.cases, a.seed, a.check
+    if CHECKING and not sys.platform.startswith("linux"):
+        sys.exit("--check runs on Linux (or in WSL): elsewhere that mode has no network")
     exe = ".exe" if NT else ""
     with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp:
         DIR = tmp
-        lychee = os.path.join(ROOT, "target", "release", "lychee" + exe)
+        lychee = os.path.abspath(a.lychee or os.path.join(ROOT, "target", "release", "lychee" + exe))
         programs = []
         for given, source in ((a.server, "tests/tools/tls_server.lych"), (a.client, "docs/bench/https_get.lych")):
+            if CHECKING:
+                programs.append(None)
+                continue
             out = given and os.path.abspath(given)
             if not out:
                 out = path(os.path.basename(source)[:-5] + exe)
@@ -708,13 +724,19 @@ def main():
             s2.bind(("127.0.0.1", 0))
             PORT, PLAIN = s.getsockname()[1], s2.getsockname()[1]
         flags = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if NT else {}
-        p = subprocess.Popen([programs[0], str(PORT), str(PLAIN), "live.pem", "live.key", "cert384.pem", "key384.pem"], cwd=tmp, env=dict(os.environ, LYCHEE_HOST="127.0.0.1"), stdout=subprocess.PIPE, stderr=open(path("err"), "ab"), **flags)
+        server, env = [programs[0]], dict(os.environ, LYCHEE_HOST="127.0.0.1")
+        if CHECKING:
+            server, env["LYCHEE_INTERP"] = [lychee, "run", os.path.join(ROOT, "tests", "tools", "tls_server.lych")], "check"
+        p = subprocess.Popen(server + [str(PORT), str(PLAIN), "live.pem", "live.key", "cert384.pem", "key384.pem"], cwd=tmp, env=env, stdout=subprocess.PIPE, stderr=open(path("err"), "ab"), **flags)
         SERVER, CLIENT = p, programs[1]
         try:
             check("the server starts", until(lambda: ask("GET", "/hello")[0] == 200, 10), ask("GET", "/hello"))
             parts = [python_client, resumed, names, versions, bodies, websockets, redirect, curl, openssl, lychee_client, damaged, garbage, crowd, renewed]
             if a.slow:
                 parts.append(slow)
+            if CHECKING:
+                # What needs speed or much memory is left out, not what a stranger can send.
+                parts = [python_client, resumed, names, versions, websockets, redirect, curl, openssl, damaged, garbage]
             for part in parts:
                 name = getattr(part, "__name__", "")
                 if a.only and a.only != name:
@@ -732,6 +754,7 @@ def main():
             p.kill()
             p.wait()
         log = open(path("err"), encoding="utf-8", errors="replace").read()
+        check("no wrong access to memory", "memory check" not in log, log[-1500:])
         check("no error of its own in the log", "https: error" not in log and log.count("http_serve:") <= 1, log[:1500])
     print("%d checks, %d failed" % (checks, failures))
     return 1 if failures else 0

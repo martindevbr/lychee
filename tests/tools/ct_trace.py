@@ -75,14 +75,24 @@ KEYS = {
 }
 
 
-def message(program, key):
+# For P-384, 48 bytes: two random keys, the smallest and the largest.
+KEYS384 = {
+    "a": "5b" + os.urandom(47).hex(),
+    "b": "00" + os.urandom(47).hex(),
+    "one": "00" * 47 + "01",
+    "last": "ffffffffffffffffffffffffffffffffffffffffffffffffc7634d81f4372ddf581a0db248b0a77aecec196accc52972",
+}
+
+
+def message(program, key, size):
     for n in range(100, 1000):
-        if subprocess.run([program, "size", KEYS[key], str(n)], stdout=subprocess.PIPE).stdout.strip() == b"70":
+        if subprocess.run([program, "size", key, str(n)], stdout=subprocess.PIPE).stdout.strip() == size:
             return str(n)
 
 
 def trace(program, what, key):
-    n = message(program, key) if what == "sign" else "100"
+    secret = (KEYS384 if what == "sign384" else KEYS)[key]
+    n = message(program, secret, b"102" if what == "sign384" else b"70") if what.startswith("sign") else "100"
     r, w = os.pipe()
     pid = os.fork()
     if pid == 0:
@@ -91,7 +101,7 @@ def trace(program, what, key):
         # No random addresses, so that those of two runs can be compared.
         libc.personality(0x0040000)
         libc.ptrace(TRACEME, 0, None, None)
-        os.execve(program, [program, what, KEYS[key], n], {})
+        os.execve(program, [program, what, secret, n], {})
     os.close(w)
     os.waitpid(pid, 0)
     regs = Regs()
@@ -159,6 +169,7 @@ def main():
             subprocess.run([os.path.join(ROOT, "target", "release", "lychee"), "build", os.path.join(ROOT, "tests", "tools", "ct_trace.lych"), "-o", program], check=True, stdout=subprocess.DEVNULL)
         for what, keys, same in [
             ("sign", ["a", "one", "last", "zeros", "b"], True),
+            ("sign384", ["a", "one", "last", "b"], True),
             ("public", ["a", "one", "last", "zeros"], True),
             ("x25519", ["a", "one", "last", "zeros"], True),
             ("hmac", ["a", "one"], True),
