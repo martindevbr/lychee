@@ -6,7 +6,7 @@ import "load.lych"
 import "lyc_chip.lych"
 
 fn rx_front(src str) !LwCx {
-	r := px_load_source("test.lych", src, LD_BUILD + LD_CHIP, "std")
+	r := px_load_source("test.lych", src, LD_BUILD + LD_CHIP, env("LYCHEE_STD") or "std")
 	diags := r.diags
 	if len(diags) == 0 {
 		out := px_check(r.prog)
