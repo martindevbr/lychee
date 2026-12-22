@@ -98,6 +98,22 @@ A `str` and a `[]byte` have the same layout, so `__as_str` and `__as_bytes` stay
 
 **Blocks.** Every object has this header of one word. Blocks come in 32, 48 and 64 bytes (classes 2 to 4) and in powers of two from 128 (class 5 on), header included, and go back to a free list per class. A struct of three fields, an enum value with two parts and a function literal with two captured values take 32 bytes. The compiler knows the size of such an object and calls `__new32` or `__new48` with the finished header; everything else goes through `__alloc_as`. The header was two words until it held the class in place of the size, and those objects took 48 bytes.
 
+**Large blocks** (`std/prelude_large.lych`). A block for more than 512 KB has pages of its own, at the start of reserved addresses for 64 times as much. When its list grows, `__large_grow` gives it more pages behind the ones it has, so nothing is copied and no old buffer stays; that holds for a list whose elements are still inside its object as well. When the addresses run out the list moves once. Its class is 255, and how much it holds stands in front of it (`__large_size`). Freed ones wait for the next list with their memory, up to 64 MB for each thread; what is more goes back to the system, unless the program keeps asking for as much again.
+
+Small blocks pay for this with one comparison where a list is made or grows. `__rawfree` has none: it already tested `__memcheck` for test runs, and the first large block of a thread sets another bit of it. Where addresses cannot be reserved, as in WebAssembly, on chips and under a limit of the address space, large blocks are powers of two like the others.
+
+What it gives, before and after, on Linux (medians of 9 pairs):
+
+| Program | Time | Peak |
+|---|---|---|
+| append 100 million ints | 337 to 213 ms | 1,806 to 765 MB |
+| append 300 million bytes | 559 to 503 ms | 816 to 289 MB |
+| two lists of 30 million that grow in turns | 176 to 116 ms | 1,001 to 462 MB |
+| `make([]int, 60000000)`, then 30 million more | 99 to 47 ms | 748 to 234 MB |
+| a list of 1 million built 50 times | 126 to 103 ms | 22 to 11 MB |
+| a list of 20 million made 10 times | 252 to 245 ms | 258 to 154 MB |
+| a map of 5 million ints | 585 to 577 ms | 507 to 303 MB |
+
 **Statement forms.** The checker no longer rewrites `append(xs, v)` into `xs = append(xs, v)`. A bare `append`, `remove` or `push`, and an assignment back to the same variable or field (`xs = append(xs, v)`, `a.b = append(a.b, v)`), become calls of `__put8/__putr/__put1`, `__del8/__delr/__del1` or `__pushs`, which return nothing: no reference is taken and dropped, nothing is stored, and a parameter that is only appended to stays borrowed. Used as a value, `append` still returns the list (`__append8` and the others: the statement form, then one more reference).
 
 **`for` over a list.** The loop reads the length once, before the first iteration, and visits those positions: elements appended by the body are not visited, so appending to the list being walked terminates. Before each iteration the position is compared with that first length and with the current length, so a body that removes elements ends the loop when the list has become shorter than the position reached. Each element is read from the list as it is at that moment.
@@ -322,7 +338,7 @@ Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user
 What the compiler knows about a system, apart from its code generator, is one entry of `tg_of` in [compiler/target.lych](../compiler/target.lych): its name for `--target`, the files of its system layer, the file that `std/tls` stands for, and what it lacks. A new target supplies:
 
 1. **An entry in `tg_of`** and a bit for it in the modes of `load.lych` (`LD_WASM`).
-2. **A system layer** `std/os_<name>.lych`, also in `compiler/std_files.lych`, with every `__os_` function that `std/os_linux.lych` defines, with the same signatures. What the system does not have gets a body that does nothing and a line in `lacks`: the functions, what they are for, and the `fix:`. `tg_missing` then reports each place in the user's files from which the library reaches one. Memory starts with `__os_pages`, output with `__os_write`, the end with `__os_exit`; a system without files can begin with these.
+2. **A system layer** `std/os_<name>.lych`, also in `compiler/std_files.lych`, with every `__os_` function that `std/os_linux.lych` defines, with the same signatures. What the system does not have gets a body that does nothing and a line in `lacks`: the functions, what they are for, and the `fix:`. `tg_missing` then reports each place in the user's files from which the library reaches one. Memory starts with `__os_pages`, output with `__os_write`, the end with `__os_exit`; a system without files can begin with these. `__os_reserve` may give 0: then large lists grow by moving, and nobody calls `__os_commit`, `__os_drop` and `__os_huge`. Where it does not, the sizes it gets are multiples of 64 KB, which is right for pages of 4, 16 and 64 KB.
 3. **A code generator** from the optimized functions of a `BkProg` to bytes: `xm_generate` with `ra_allocate` for a machine with registers, or `wm_generate`. `compiler/interp.lych` says in the fewest lines what each instruction means. What it needs of the program around them: the type table (`xm_type_table`), the static objects (`xm_static_at` has the layout), the globals, `__types` set before `__entry`, and the position of each call for the trace.
 4. **The primitives**: `__setgb __gsize __xchg __cas __xadd __pause __guard __unwind __sp __pc __code_start __trace_table __stop_word`, and `__trace` if the stack is not laid out as on x86-64. They can be machine code (`bk_is_stub`) or Lychee: a function of the layer with the prefix of the target (`__wasm_NAME`, `__chip_NAME`) takes the place of `__NAME` or `NAME` of the prelude. What the generator calls by itself goes into `lw_roots`, else its body is never read.
 5. **Instructions the machine lacks** as functions of the layer (`BkProg.helpers`), and passes it is better off without (`OpOpts`).

@@ -40,7 +40,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp_run | 460 | Part of interp: runs the instructions of the current thread |
 | interp_secret | 160 | Part of interp: follows secrets through a program, in the checking mode |
 | interp_shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
-| interp_state | 300 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
+| interp_state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
 | ir | 360 | The intermediate form between the typed tree and machine code |
 | ir_tests | 300 | Tests of the back end written in Lychee, from the lowering to the executable files |
@@ -186,30 +186,31 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | math | 510 | Floating point math in pure Lychee |
 | math_int | 150 | Part of std/math: functions over ints |
 | math_trig | 440 | Part of std/math: trigonometric and hyperbolic functions |
-| os_chip | 270 | System layer for a chip without an operating system: the ESP32-C3 (RISC-V, RV32IMC) |
+| os_chip | 280 | System layer for a chip without an operating system: the ESP32-C3 (RISC-V, RV32IMC) |
 | os_chip_float | 310 | Floats of 64 bits without hardware (IEEE 754, to the nearest, ties to even), with the results of x86-64 |
 | os_chip_heap | 190 | The heap of a chip: a fixed piece of memory, blocks in steps of 16 bytes, neighbours joined when it is full |
 | os_chip_lacks | 60 | What a chip without an operating system does not have, for std modules that name it: files and sockets |
 | os_chip_math | 160 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
 | os_chip_text | 80 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
-| os_linux | 360 | Operating system layer for Linux x86-64 |
+| os_linux | 370 | Operating system layer for Linux x86-64 |
 | os_linux_files | 280 | Operating system layer for Linux: files |
 | os_linux_net | 510 | Operating system layer for Linux: sockets, for std/http and its client |
 | os_linux_run | 310 | Operating system layer for Linux: running other programs |
 | os_wasm | 420 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 400 | Operating system layer for WebAssembly: files, for std/fs and std/db |
 | os_wasm_threads | 220 | Threads and channels for WebAssembly, for programs that call spawn: each thread is an instance of the module |
-| os_windows | 390 | Operating system layer for Windows |
+| os_windows | 400 | Operating system layer for Windows |
 | os_windows_files | 270 | Operating system layer for Windows: files |
 | os_windows_net | 350 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_run | 430 | Operating system layer for Windows: running other programs |
-| prelude | 370 | Lychee runtime and core library |
+| prelude | 380 | Lychee runtime and core library |
 | prelude_copies | 280 | Core library: copies of values between threads |
 | prelude_decimals | 160 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
 | prelude_floats | 450 | Core library: floats to text and back, exactly |
 | prelude_format | 200 | Core library: rounding, fmt, repeat and padding |
-| prelude_lists | 320 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
+| prelude_large | 190 | Core library: large blocks of the heap, which grow in place |
+| prelude_lists | 330 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 280 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 200 | Core library: text form and equality of any value, guided by type descriptors |
 | prelude_sort | 410 | Core library: map, filter, fold and sorting |
