@@ -197,7 +197,7 @@ class Builder:
 <meta property="og:image" content="https://martindevbr.github.io/lychee/img/social.png">
 <meta property="og:image:width" content="1280">
 <meta property="og:image:height" content="640">
-<meta property="og:image:alt" content="The Lychee logo: a cut lychee beside the name">
+<meta property="og:image:alt" content="The Lychee logo: a half-peeled lychee beside the name">
 <meta name="twitter:card" content="summary_large_image">
 <link rel="icon" href="{root}img/favicon.ico" sizes="16x16 24x24 32x32 48x48">
 <link rel="icon" type="image/svg+xml" href="{root}img/favicon.svg">
@@ -206,7 +206,7 @@ class Builder:
 <body class="{body_class}">
 <a class="skip" href="#main">Skip to content</a>
 <header class="bar">
-<a class="brand" href="{root}"><picture><source media="(prefers-color-scheme: dark)" srcset="{root}img/lockup-dark.svg"><img src="{root}img/lockup-light.svg" alt="Lychee" width="108" height="32"></picture> <span class="v">{self.version}</span></a>
+<a class="brand" href="{root}"><picture><source media="(prefers-color-scheme: dark)" srcset="{root}img/lockup-dark.svg"><img src="{root}img/lockup-light.svg" alt="Lychee" width="115" height="32"></picture> <span class="v">{self.version}</span></a>
 <nav aria-label="Site">{"".join(items)}</nav>
 </header>
 {body}
