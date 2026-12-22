@@ -213,7 +213,9 @@ fn _with_sets(list []str, sets map[str][]str) []str {
 	for x in list {
 		if starts_with(x, "@") {
 			// A name that is not there stays, and names no file: the task gets too little and fails.
-			for y in (sets[x[1..]] or [x]) { append(out, y) }
+			inside := sets[x[1..]] or []
+			if len(inside) == 0 { append(out, x) }
+			for y in _with_sets(inside, sets) { append(out, y) }
 		} else {
 			append(out, x)
 		}

@@ -250,7 +250,14 @@ fn _work(d Side) ! {
 		if contains(["ok", "same", "unreached", "failed", "killed"], r.state) { append(done, r.task) }
 	}
 	work := sum(map(mine, t => (d.past[t.name] or Past{}).ms)) / 1000
-	plan := json_encode(Plan{tasks: map(mine, t => t.name), left_out: map(filter(all, t => !chosen(t.name, d.run.what)), t => t.name), work: work})
+	// A task that is no more is told, since a success says nothing about it.
+	known := "${d.home}/tasks-${d.project.name}-${base(d.run.root)}-${d.s.name}.json"
+	before := read_json(known, make([]str, 0))
+	now := make(map[str]bool)
+	for t in all { now[t.name] = true }
+	gone := filter(before, n => !has(now, n))
+	put_file(known, json_encode(keys(now)), false, 1000)
+	plan := json_encode(Plan{tasks: map(mine, t => t.name), left_out: map(filter(all, t => !chosen(t.name, d.run.what)), t => t.name), work: work, gone: gone})
 	if !put_file("${d.dir}/plan-${d.s.name}.json", plan, false, 10000) { fail "cannot write the plan" }
 	if !run_tasks(d, _reached(d, filter(mine, t => !contains(done, t.name)))?) { fail "cancelled" }
 }

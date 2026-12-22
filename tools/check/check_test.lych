@@ -90,6 +90,15 @@ test "runs take turns, and who waits long is not passed" {
 	assert refusal(me, [other], lease(500, 1), 14000, 10, 200) == "memory kept for run 2"
 }
 
+test "a task that needs many processors gets them in the end" {
+	me := entry("1", "linux", [lease(100, 5)], none, 0)
+	other := entry("2", "linux", [lease(100, 1)], lease(100, 4), 90)
+	assert refusal(me, [other], lease(100, 1), 14000, 10, 95) == "the turn of run 2"
+	other.leases = [lease(100, 5)]
+	assert refusal(me, [other], lease(100, 1), 14000, 12, 95) == ""
+	assert refusal(me, [other], lease(100, 1), 14000, 12, 200) == "processors kept for run 2"
+}
+
 test "a run of a few tasks goes before one of many" {
 	long := entry("1", "linux", [lease(100, 1)], none, 0)
 	long.left = 900

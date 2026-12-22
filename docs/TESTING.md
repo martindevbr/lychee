@@ -12,6 +12,6 @@ check cancel 17
 
 - Do not start `interpreter.sh`, `chip.py`, `wasm.py` or a loop over the suites by hand: they would not be in the queue, and the memory of WSL is shared.
 - FAILED is a fault. KILLED is a lack of time or memory, twice: look at what else runs (`check list`) and at the limit in `check.json`.
-- "NOT run" names what was left out. Before a push, `check start` without names. It does not have every step of `.github/workflows/ci.yml` yet: the random programs for WebAssembly and the chip, templates, examples, tutorial, `ws_frames.py`, `http_limits.py`, the installer and the editor client run only there.
+- Without names everything is asked for, and what your change cannot reach is not run again: the first line says how many tasks passed now, how many were not reached since they passed, and how many are the same program as one that passed. `--fresh` runs all. "NOT run" names what you did not ask for. The CI runs the same tasks, with `--fresh`.
 - The compiler is built first, from the released one, once for each state of `compiler/` and `std/`. The tool itself is built with the released compiler too, never with the one under test.
-- A new file in `tests/` is found by itself. A new kind of test is a step in [check.json](../check.json). When `interpreter.sh` changes, bring its steps there up to date; the run says so.
+- A new file in `tests/` is found by itself. A new kind of test is a step in [check.json](../check.json), not in `ci.yml`; its `reads` has to name every file that it needs, since it gets no others ([README](../tools/check/README.md)). A task that fails only here, because a file is not there, lacks one in `reads`. When `interpreter.sh` changes, bring its steps there up to date; the run says so.

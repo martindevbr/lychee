@@ -99,7 +99,7 @@ fn next_stage(d Side, l Live) !bool {
 		}
 		if len(t.make) == 0 { as_repository(d, l.place)? }
 	} else {
-		l.printed += read_file(l.log)?
+		l.printed += get_file(l.log)
 	}
 	if l.stage > 0 && l.stage == len(t.make) {
 		if f := d.files {
@@ -135,10 +135,13 @@ fn end_task(d Side, l Live, code int, why str) bool {
 	s.stop(l.proc)
 	if why != "" && l.proc.pid != 0 { s.poll(l.proc) }
 	ms := time_ms() - l.start
-	text := read_file(l.log) or ""
+	text := get_file(l.log)
 	said := why
 	if why == "same" { said = "" } else if said == "" { said = verdict(l.task, d.project.killed or [], code, text, s.ooms() - l.ooms) }
-	if starts_with(why, "exit code") { for k in (d.project.killed or []) { if find(why, k) >= 0 { said = "killed: ${why}" } } }
+	if starts_with(why, "exit code") {
+		if find(why, "killed: ") >= 0 { said = why[find(why, "killed: ")..] }
+		for k in (d.project.killed or []) { if find(why, k) >= 0 { said = "killed: ${why}" } }
+	}
 	if said != "" && l.peak > l.most * 9 / 10 { said = "killed: at its limit of ${l.most} MB" }
 	name := l.task.name
 	killed := starts_with(said, "killed")
@@ -160,9 +163,12 @@ fn end_task(d Side, l Live, code int, why str) bool {
 	}
 	old := d.past[name] or Past{}
 	// The peak goes down slowly: the next run may need what an earlier one did.
+	p := Past{mem: max(l.peak, old.mem * 9 / 10), ms: ms, load: old.load, bad: said != "", best: old.best}
 	// On a full machine it takes longer and seems to need fewer processors: the best time counts.
-	best := max(min(ms, old.best or ms), 1)
-	p := Past{mem: max(l.peak, old.mem * 9 / 10), ms: ms, load: l.cpu * 100 / best, bad: said != "", best: best}
+	if ms <= (old.best or ms) {
+		p.best = ms
+		p.load = l.cpu * 100 / max(ms, 1)
+	}
 	if killed { p = Past{mem: max(l.peak, old.mem), ms: max(ms, old.ms), load: max(old.load, 100), bad: true, best: old.best} }
 	// Only a whole run says what a task needs.
 	if why != "same" {

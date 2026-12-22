@@ -149,6 +149,11 @@ fn key_of(common str, t Task, f Files, names []str) str {
 fn made_key(common str, t Task, f Files, names []str, dir str, printed str) !str {
 	b := make([]byte, 0)
 	push(b, "made ${key_of(common, t, f, names)}\n${sha256_hex(printed)}\n")
-	for n in list_dir(dir)? { push(b, "${n} ${sha256_hex(read_file("${dir}/${n}")?)}\n") }
+	for n in list_dir(dir)? {
+		// A new program may be in the hands of a scanner for a moment.
+		data := get_file("${dir}/${n}")
+		if data == "" { fail "killed: ${dir}/${n} cannot be read; the antivirus may block it" }
+		push(b, "${n} ${sha256_hex(data)}\n")
+	}
 	return sha256_hex(str(b))
 }

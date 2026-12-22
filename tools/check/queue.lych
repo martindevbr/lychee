@@ -129,9 +129,12 @@ fn refusal(mine Entry, others []Entry, need Lease, free int, cpus int, now int) 
 		if _short(e, mine) { return "run ${e.run} is short and goes first" }
 		older := e.since < mine.since || mine.since == 0
 		// Whoever has more running lets the others go first.
-		if _load(mine) > 0 && _load(e) + want.load <= _load(mine) { return "the turn of run ${e.run}" }
+		if _load(mine) > 0 && _load(e) + min(want.load, 100) <= _load(mine) { return "the turn of run ${e.run}" }
 		if older && now - e.since > PATIENCE && e.system == mine.system && used + need.mem + want.mem > budget(mine.total) {
 			return "memory kept for run ${e.run}"
+		}
+		if older && now - e.since > PATIENCE && _load(mine) > 0 && load + need.load + want.load > cpus * 100 {
+			return "processors kept for run ${e.run}"
 		}
 	}
 	// One task may always run, however large: it would wait for ever.
