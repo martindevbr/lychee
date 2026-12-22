@@ -4,7 +4,9 @@
     python tests/tools/fuzz_check.py --lyc PATH --other recorded     the programs of
                                                tests/recorded/broken.txt and their diagnostics
     python tests/tools/fuzz_check.py --lyc PATH --record    chooses such programs, by the messages
-                                               they give, and writes that file
+                                               they give, and writes that file; with
+                                               --other recorded, the same programs again: a
+                                               diff that shows what changed
 
 Takes the Lychee programs of the repository and damages them: tokens deleted, doubled,
 swapped, replaced by tokens of other files, lines moved, brackets nested deeply, bytes
@@ -186,11 +188,13 @@ def main():
         LYCHEE = os.path.abspath(a.other)
     if (a.record or a.other == "recorded") and not a.lyc:
         sys.exit("give the compiler to test with --lyc")
-    if a.other == "recorded" and not a.record:
+    if a.other == "recorded":
         want = ["=== " + p for p in compilers.read_record("broken.txt").split("\n=== ")]
         want[0] = want[0].replace("=== === ", "=== ", 1)
         with tempfile.TemporaryDirectory() as d:
             got = recorded(a.lyc, d, [json.loads(w.split("\n", 1)[0].split(" ", 2)[2]) for w in want])
+        if a.record:
+            return compilers.write_record("broken.txt", "\n".join(x.rstrip("\n") for x in got) + "\n")
         bad = [(w, g) for w, g in zip(want, got) if w.strip() != g.strip()]
         for w, g in bad[:10]:
             print("--- recorded\n%s\n--- now\n%s" % (w, g.split("\n", 1)[1]))

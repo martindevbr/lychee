@@ -251,6 +251,14 @@ fn px_sym_len(c int, d int) int {
 	return 0
 }
 
+// True when the last token is a dot on this line. On another line the name after the dot is
+// still to be written, and a statement follows.
+fn px_after_dot(lx PxLexer) bool {
+	if len(lx.toks) == 0 { return false }
+	t := lx.toks[len(lx.toks) - 1]
+	return t.kind == TK_SYM && t.text == "." && t.line == lx.line
+}
+
 fn px_lex_run(lx PxLexer) ! {
 	src := lx.src
 	n := len(src)
@@ -293,7 +301,7 @@ fn px_lex_run(lx PxLexer) ! {
 			word := src[start..lx.i]
 			kind := TK_IDENT
 			// After a dot a keyword is the name of a field: `x.in`.
-			if has(lx.kws, word) && !(start > 0 && src[start - 1] == '.' && px_at(src, start - 2) != '.') { kind = TK_KW }
+			if has(lx.kws, word) && !px_after_dot(lx) { kind = TK_KW }
 			px_push(lx, PxTok{kind: kind, text: word, line: line, col: col})
 			continue
 		}
