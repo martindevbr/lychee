@@ -44,4 +44,31 @@ Also not taken: paths from the project's root (they need a root, and single prog
 
 ## The compiler's own files
 
-The release pinned in `tools/seed.json`, 0.14.0, does not know packages, and it builds `compiler/stage1.lych`, which reaches the syntax, the checker, the lowering, the optimizer and the x86-64 back end. Until a release has packages and is pinned, those files can move into directories (0.14.0 imports `"../ir/ir.lych"`) but have to keep file imports and prefixes. The interpreter, the language server, WebAssembly, RISC-V and the commands are outside stage 1, and can become packages at once.
+A plan, for the release after the one that has packages is pinned in `tools/seed.json`: 0.14.0 does not know them, and builds `compiler/stage1.lych`, which reaches the first eight packages of this list. Each package uses only those above it.
+
+| Package | Files | Uses |
+|---|---|---|
+| `paths` | paths, encoding, the name a path gives a package | |
+| `syntax` | lexer, ast, parser*, printer | paths |
+| `tree` | types and the typed tree: tast, tast_walk | |
+| `check` | check* | paths, syntax, tree |
+| `load` | load*, std_files, target, pkg, fixes, summary | paths, syntax, tree, check |
+| `ir` | ir | |
+| `lower` | lower*, borrow | tree, ir |
+| `opt` | opt*, regalloc, back | ir, lower |
+| `x64` | x64*, crypto_code, pe, elf | tree, ir, lower, opt |
+| `interp` | interp* | paths, ir, lower, opt, x64 |
+| `wasm` | wasm* | tree, check, ir, lower, opt, x64 |
+| `riscv` | rv* | tree, check, ir, lower, opt, x64 |
+| `server` | lsp*, json, mcp: what speaks JSON over standard input | paths, syntax, tree, check, load |
+
+In `compiler/` itself stay the programs (`lyc`, `stage1`, `playground`, `fmt`), the commands and the tests, which are main files or test several packages. So `compiler/*_tests.lych` keeps its paths.
+
+**Names.** Of 2,300 global names about 1,390 lose their prefix: `ck_member_type` is `member_type` in its package and `check.member_type` outside. These stay:
+
+- the prefixes that tell groups apart inside a package: the variants `Ex` `St` `Te` `Ts` `U` `Ty`, the constants `TK_` `TY_` `IR_` `IB_` `CC_` and the like, `te_` for making typed nodes, `tt_` for the table of types;
+- some 280 names whose short form is taken: by a word of the language or the library (`px_match`, `op_swap`), by a second name of the package (`cv_expr` beside `ck_expr`), or by a local variable where it is used (`ck_body`).
+
+Tried on a copy: 1.9% fewer tokens, no import cycles, the same compile time within the noise. The compiler is the same 2,146 functions with the same lowered code but for positions and numbers of texts and types; its optimized code differs in places, since the order of functions decides what is inlined first. The programs it writes are the same bytes.
+
+**The commits.** First the small changes by hand: a file `missing.lych` for the check of what a target lacks, which made `load` use `lower`; the name of a package moves to `paths`; three local variables called `ir`, `check` and `syntax`. Then one commit made by `python tools/repackage.py --move` and nothing else. Then the documents, and a test that the packages have no cycles. `--bring` takes a branch from before over the move; its first lines say how.
