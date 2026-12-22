@@ -3,9 +3,10 @@ fuzz_check and bootstrap.
 
     --lyc PATH     the compiler that is tested. Without it the tool builds compiler/lyc.lych with
                    the other compiler, to target/lyc-ir (-k keeps the one that is there)
-    --other PATH   what it is compared with: target/release/lychee without it, which after
-                   `cargo build --release` is the compiler in Rust. Any lychee will do, such as
-                   the last release: what the two do differently is then what changed since
+    --other PATH   what it is compared with, any lychee, such as the last release: what the two
+                   do differently is then what changed since. Without it that is the compiler in
+                   Rust, when `cargo build --release` put it at target/release/lychee, and
+                   otherwise the files of tests/recorded
     --other recorded   the files of tests/recorded, for compare_cli, compare_lsp and fuzz_check.
                    They need no other compiler
     --record       writes those files, with what the tested compiler does. Read the diff
@@ -35,6 +36,7 @@ RECORDED = os.path.join(ROOT, "tests", "recorded")
 def options(ap, recorded=True):
     ap.add_argument("--lyc", help="the compiler to test, instead of building compiler/lyc.lych")
     ap.add_argument("--other", help="the compiler to compare with (target/release/lychee)" + (", or `recorded`" if recorded else ""))
+    ap.set_defaults(no_record=not recorded)
     if recorded:
         ap.add_argument("--record", action="store_true", help="write tests/recorded with what the tested compiler does")
 
@@ -44,6 +46,13 @@ def choose(a, keep=False):
     other = os.path.abspath(a.other) if a.other and a.other != "recorded" else LYCHEE
     if a.other == "recorded" or getattr(a, "record", False):
         other = None
+    elif not a.other and os.path.exists(LYCHEE) and not is_rust(LYCHEE):
+        # What tools/build.py puts there is compiler/ itself: nothing to compare it with.
+        if a.no_record:
+            sys.exit("name the compiler to compare with, --other PATH: the last release, for example. "
+                     "`python tools/build.py --download --keep` leaves the pinned one in target/build")
+        other, a.other = None, "recorded"
+        print("compared with tests/recorded", flush=True)
     lyc = os.path.abspath(a.lyc) if a.lyc else LYC
     if not a.lyc and not (keep and os.path.exists(LYC)):
         r = subprocess.run([other or LYCHEE, "build", "compiler/lyc.lych", "-o", LYC], cwd=ROOT, capture_output=True)
