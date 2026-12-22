@@ -52,10 +52,12 @@ struct OpOpts {
 	// sums of lists with vectors, by the routine at index sum_run; -1 for a target without it
 	sums bool
 	sum_run int
+	// how deep a function that calls itself is expanded into itself; less where room is short
+	rounds int
 }
 
 fn op_all(on bool) OpOpts {
-	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, sum_run: -1}
+	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, sum_run: -1, rounds: 3}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -127,7 +129,7 @@ fn op_run_noted(funcs []?IrFunc, o OpOpts, copies OpCopies) {
 				// of those calls, up to three deep: those levels then run without a call.
 				funcs[i] = op_copy(f)
 				inlinable[i] = true
-				for _ in 0..op_rounds(f, i, cost) { op_inline(f, funcs, inlinable, copies) }
+				for _ in 0..min(op_rounds(f, i, cost), o.rounds) { op_inline(f, funcs, inlinable, copies) }
 				inlinable[i] = false
 				op_simplify(f, o)
 				funcs[i] = f
