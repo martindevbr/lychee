@@ -383,8 +383,9 @@ fn keep_starting(w Work) {
 	// Long ones, while others run short ones and wait for the end of their output.
 	for _ in 0..5 {
 		p := proc_start(me(["sleep", str(LONG)]), RunOptions{output: w.file}) catch e {
+			println("a start failed: ${e}")
 			send(w.done, -1)
-			return
+			continue
 		}
 		send(w.done, p.id)
 	}
