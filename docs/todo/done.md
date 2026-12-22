@@ -49,4 +49,4 @@ Items of the list that are finished, with the version. What an item left open is
 | 18.9 Measuring the math | std/linalg and std/solve against NumPy and SciPy, [numbers](../measurements/linalg.md) | 0.13 |
 | 19.7 Limits against cheap attacks | sizes, slow clients, connections per address, seeded hashes; the regex case is still open | 0.11 to unreleased |
 | 19.9 Reproducible builds | CI compares the compiler built on both systems, byte by byte | 0.15 |
-- 4.2 and 4.5: `std/net` (TCP, TLS, UDP), `wss://` in `ws_connect`, answers in pieces with `http_stream`.
+| 4.2, 4.5 TCP, TLS and UDP for programs | `std/net`, `wss://` in `ws_connect`, answers in pieces with `http_stream` | unreleased |
