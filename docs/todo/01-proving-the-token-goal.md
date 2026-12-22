@@ -4,7 +4,7 @@
 
 **In short:** the central promise of the project is that a model spends fewer tokens in Lychee than in any other language, and measurements say that it does not yet.
 
-**Now** (0.14): with equal prompts a session costs 1.5 times one in Python on five tasks and 2.0 times on six new ones; the goal is not met. What is left is reasoning about a language the model was not trained on. Next: larger projects, where `lychee summary` is 5 to 21% of the source, larger models, and the skill together with the new specification.
+**Now** (after 0.14): not met anywhere it was measured. With equal prompts and Claude Haiku a session costs 1.5 times one in Python on five small tasks, 2.0 times on six others, and 1.4 to 1.6 times when it changes a program of 1,240 lines; with Sonnet about 1.13 times. Correctness is the same. What is left is reasoning about a language the model was not trained on, which the language itself hardly changes. Not measured: a program too large to read whole, and default values of struct fields (`currency str = "EUR"`), which sessions missed when old data files had to load.
 
 **How:**
 - [docs/trials/sessions/run.py](../trials/sessions/run.py) runs fresh sessions with hidden tests and equal prompts; the numbers are in [the measurements](../measurements/models.md).
