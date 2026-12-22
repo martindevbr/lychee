@@ -84,6 +84,14 @@ fn __la_form(vs Mat, tau []float, off int, count int) Mat {
 	n := vs.cols
 	q := zeros(count, n)
 	for i in 0..count { q.data[i * n + i] = 1.0 }
+	__la_onto(vs, tau, off, q, true)
+	return q
+}
+
+// Each row of q, as a column, multiplied by H0 H1 H2 .... For a q that begins as the identity the
+// work leaves out what is still zero.
+fn __la_onto(vs Mat, tau []float, off int, q Mat, identity bool) {
+	n := vs.cols
 	k := len(tau)
 	// Any number of them can go together here; the kernel likes multiples of 12.
 	nb := 24
@@ -92,8 +100,8 @@ fn __la_form(vs Mat, tau []float, off int, count int) Mat {
 	while at > 0 {
 		at -= nb
 		s := off + at
-		o := (s * n + s) * 8
-		__la_block(count - s, n - s, min(nb, k - at), __la_p(vs.data) + (at * n + s) * 8, n * 8, tau, at, true, __la_p(q.data) + o, n * 8)
+		top := 0
+		if identity { top = s }
+		__la_block(q.rows - top, n - s, min(nb, k - at), __la_p(vs.data) + (at * n + s) * 8, n * 8, tau, at, true, __la_p(q.data) + (top * n + s) * 8, n * 8)
 	}
-	return q
 }

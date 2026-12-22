@@ -60,6 +60,37 @@ test "matrices with many zero eigenvalues and singular values" {
 	}
 }
 
+test "eigh by divide and conquer" {
+	// The second difference has the values 2 - 2 cos(k pi / (n + 1)).
+	n := 180
+	a := zeros(n, n)
+	for i in 0..n {
+		set(a, i, i, 2)
+		if i > 0 {
+			set(a, i, i - 1, -1)
+			set(a, i - 1, i, -1)
+		}
+	}
+	for i, v in eigh(a)?.values { assert abs(v - 2 + 2 * cos(float(i + 1) * PI / float(n + 1))) < 1e-14 }
+	assert eigh(eye(n))?.values == make([]float, n, 1) && eigh(eye(n))?.vectors == eye(n)
+	// Blocks that hardly touch have nearly equal values in bunches.
+	for touch in [0, 1e-14, 1e-8] {
+		w := zeros(189, 189)
+		for i in 0..189 {
+			set(w, i, i, abs(float(i % 21 - 10)))
+			if i == 0 { continue }
+			beside := 1.0
+			if i % 21 == 0 { beside = touch }
+			set(w, i, i - 1, beside)
+			set(w, i - 1, i, beside)
+		}
+		e := eigh(w)?
+		d := zeros(189, 189)
+		for i, v in e.values { set(d, i, i, v) }
+		assert far(matmul(transpose(e.vectors), e.vectors), eye(189)) < 1e-14 && far(matmul(w, e.vectors), matmul(e.vectors, d)) < 1e-13
+	}
+}
+
 test "expm" {
 	assert expm(zeros(3, 3))? == eye(3) && expm(zeros(0, 0))? == zeros(0, 0)
 	assert far(expm(mat([[1, 0], [0, -2]]))?, mat([[E, 0], [0, exp(-2)]])) < 1e-15

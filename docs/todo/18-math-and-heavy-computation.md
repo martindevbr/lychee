@@ -10,9 +10,7 @@
 
 ## 18.2 Larger matrices (P3, S)
 
-**In short:** products and solving are level with NumPy on one thread. Of 1,000 rows, eigenvalues take 1.4 times its time, SVD 1.4 and symmetric eigenvalues 2.0.
-
-**What is missing:** those three, and sparse matrices, which are being written.
+**In short:** products, solving and symmetric eigenvalues are level with NumPy on one thread, and `std/sparse` exists. SVD and eigenvalues of other matrices take about 1.4 times its time at 1,000 rows.
 
 ## 18.3 Stiff equations and linear programming (P3, M)
 

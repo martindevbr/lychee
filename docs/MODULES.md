@@ -20,6 +20,7 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/heap](modules/heap.md) | A priority queue: items come out smallest key first. |
 | [std/deque](modules/deque.md) | A queue with two ends: push and pop at the front and at the back. |
 | [std/linalg](modules/linalg.md) | Vectors and matrices of floats. |
+| [std/sparse](modules/sparse.md) | Large matrices that are mostly zeros, and systems with them. |
 | [std/solve](modules/solve.md) | Equations, integrals, differential equations and minima. |
 | [std/special](modules/special.md) | The error function, gamma, beta and their incomplete forms. |
 | [std/stats](modules/stats.md) | Statistics: means, percentiles, regression, distributions, random numbers, tests. |

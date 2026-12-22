@@ -226,10 +226,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | json_typed | 540 | Part of std/json: json_decode, json_encode and form_decode for any type |
 | linalg | 260 | Vectors and matrices of floats |
 | linalg_deflate | 210 | Part of std/linalg: finds eigenvalues at the end of a Hessenberg matrix before the shifted QR steps have isolated them (aggressive early deflation, Braman, ... |
+| linalg_divide | 220 | Part of std/linalg: eigenvalues and vectors of a large symmetric tridiagonal matrix by divide and conquer (Cuppen; Gu and Eisenstat 1995; dstedc of LAPACK) |
 | linalg_eig | 320 | Part of std/linalg: eigenvalues and eigenvectors of any square matrix |
-| linalg_eigen | 160 | Part of std/linalg: eigenvalues of symmetric matrices |
+| linalg_eigen | 190 | Part of std/linalg: eigenvalues of symmetric matrices |
 | linalg_expm | 40 | Part of std/linalg: the exponential of a matrix |
-| linalg_house | 100 | Part of std/linalg: reflections of Householder, one at a time and many at once |
+| linalg_house | 110 | Part of std/linalg: reflections of Householder, one at a time and many at once |
 | linalg_loops | 450 | Part of std/linalg: the loops everything else is made of, on addresses |
 | linalg_qr | 170 | Part of std/linalg: QR factors and least squares |
 | linalg_schur | 500 | Part of std/linalg: the real Schur form of a square matrix, a = z t z^T with z orthogonal and t upper triangular but for 2x2 blocks on its diagonal, one for ... |
@@ -294,6 +295,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | solve | 420 | Equations, integrals, differential equations and minima |
 | solve_calculus | 210 | Part of std/solve: integrals and differential equations |
 | solve_minima | 180 | Part of std/solve: minima of functions |
+| sparse | 140 | Sparse matrices: those with so many zeros that only the other numbers are kept |
+| sparse_direct | 260 | Part of std/sparse: linear systems by elimination, in an order that keeps most zeros |
+| sparse_solve | 230 | Part of std/sparse: linear systems by steps that come closer to the solution, each of which costs little more than a product with the matrix |
 | special | 270 | The error function, gamma and beta |
 | special_inc | 300 | Part of std/special: the incomplete gamma and beta functions and their inverses |
 | st7789 | 90 | Driver of the display controller ST7789, colour screens of up to 240 by 320 dots on SPI |
