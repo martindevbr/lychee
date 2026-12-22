@@ -79,8 +79,9 @@ What stays counted: a value stored in a second place, a value from a map or a gl
 A list is one object that never moves, so every variable, field, element and parameter that holds it sees what any of them appends or removes. Its payload is three words, then the first elements:
 
 ```
-p - 16   size of the block (0 for a static object)
-p - 8    reference count (4 bytes), type id (4 bytes): 0 plain elements or a string, 1 references
+p - 8    reference count (4 bytes)
+p - 4    type id (3 bytes): 0 plain elements or a string, 1 references
+p - 1    size class of the block (1 byte), 0 for a static object
 p        length
 p + 8    capacity
 p + 16   address of the elements
@@ -90,6 +91,8 @@ p + 24   the elements, as long as they fit in the block the object was created i
 `make`, a list literal, a slice and every string create the object with its elements inside, in one allocation, and set the capacity to whatever the block has room for (`make([]int, 0)` holds three elements before it needs anything else). When a list outgrows that room, `__grow` of the prelude moves the elements to a raw block (`__raw`, no count, not seen by `live_objects()`), stores its address at `p + 16` and frees the previous raw block. `__free` releases the elements of a list of references and then the raw block, which it recognizes by an address other than `p + 24`.
 
 A `str` and a `[]byte` have the same layout with elements of one byte, so `__as_str` and `__as_bytes` stay casts without a copy. A byte buffer has one byte more than its capacity and the bytes from the length on are zero: the address of the elements is a zero-terminated string for a system call or a DLL (`DataPtr` loads `[p + 16]`). A string literal is a static object of the same shape whose third word holds the address of its own bytes; the file writers fill that word in (`Output::data_ptrs`), which is possible because both executables are loaded at a fixed address.
+
+**Blocks.** Every object has this header of one word. Blocks come in 32, 48 and 64 bytes (classes 2 to 4) and in powers of two from 128 (class 5 on), header included, and go back to a free list per class. A struct of three fields, an enum value with two parts and a function literal with two captured values take 32 bytes. The compiler knows the size of such an object and calls `__new32` or `__new48` with the finished header; everything else goes through `__alloc_as`. The header was two words until it held the class in place of the size, and those objects took 48 bytes.
 
 **Statement forms.** The checker no longer rewrites `append(xs, v)` into `xs = append(xs, v)`. A bare `append`, `remove` or `push`, and an assignment back to the same variable or field (`xs = append(xs, v)`, `a.b = append(a.b, v)`), become calls of `__put8/__putr/__put1`, `__del8/__delr/__del1` or `__pushs`, which return nothing: no reference is taken and dropped, nothing is stored, and a parameter that is only appended to stays borrowed. Used as a value, `append` still returns the list (`__append8` and the others: the statement form, then one more reference).
 
@@ -331,7 +334,40 @@ Time, as the median over 101 pairs of runs of the ratio new / old, in alternatin
 | `docs/bench/pipeline.lych` | 0.99 | 0.95 to 1.03 |
 | `docs/bench/words.lych` | 1.01 | 0.95 to 1.08 |
 
-`pipeline` has one count left in its loops, the one `filter` needs because the element is then in two lists, and it still takes 1.4 times as long as Rust. Its time is not in the counts: each of the two million orders is a block of its own, where Rust stores them side by side.
+`pipeline` has one count left in its loops, the one `filter` needs because the element is then in two lists, and at that point still took 1.3 to 1.4 times as long as Rust. The next section is about the rest.
+
+**Where `pipeline` loses to Rust.** The same Rust program with every struct in an `Rc`, which is what a Lychee struct is, takes 252 ms where plain Rust takes 73 and Lychee took 96. So layout decides, and objects one by one are already cheaper here than there. By stage, in milliseconds (Lychee before, Rust): build 30 and 16, filter 10 and 12, map 6 and 2, sort 25 and 31, best 9 and 1.3. What was tried:
+
+| Change | Effect on `pipeline` |
+|---|---|
+| Orders of two fields instead of three, which puts them in 32-byte blocks | 10% less time |
+| Three lists of ints in place of the objects, the most that storing structs inside lists could give while building | build 22 instead of 30 ms |
+| Prefetching the objects ahead of a loop, in a Rust model of `best` | nothing steady; loops over 1,000 elements take 70% longer |
+| Header of one word, with `__new32` and `__new48` | 13% less time |
+
+The last one was kept. It needs nothing from the program and helps the others too. New / old time, median of 41 pairs in alternating order (quartiles): `pipeline` 0.87 (0.84 to 0.90), `trees` 0.92 (0.86 to 0.96), `words` 0.91 (0.85 to 0.93), `objects` 0.99 (0.97 to 1.03). Rust now takes 0.88 (0.82 to 0.93) of the time of `pipeline`, before 0.78.
+
+### Structs inside lists: a design that was not built
+
+A `[]Order` could hold the three words of each order side by side instead of the addresses of the objects. This is what it would take, and why it stopped here.
+
+**When no program could tell.** Structs are references: a change through one name shows through every other. Two copies of a struct cannot be told apart when its fields never change, since `==` compares by content and nothing in the language asks whether two values are the same object. So the candidates are structs none of whose fields any assignment in the program writes, which the compiler already knows (`borrow::field_ids`).
+
+**Layout.** The list keeps its three words; an element takes as many words as the struct has fields. Reading `xs[i]` gives an address inside the buffer, borrowed under the rules of `borrow.rs`. A value stored anywhere else (a field, a map, another list, a variable that outlives the borrow) is copied: into a new object, or into the other list.
+
+**Traps.**
+
+- An address inside a buffer has no header. Every place that may count it, free it or read its type id must know statically that it is one. A function that receives an `Order` cannot know whether the caller had an object or an element, so its parameter must be borrowed in all cases, and "store the parameter" must mean "copy it".
+- `append` moves the buffer when it grows. A borrowed element then points to freed memory, so the borrow has to end at any `append` a function can reach, not only where an element is dropped. That takes away most of what the borrowed locals gained.
+- A field that is a reference has to be counted for each copy. Copying an order with a name costs a count and three words, where sharing costs a count. Only structs of plain fields gain clearly.
+- One assignment to a field, anywhere in the program or in a library it imports, changes the layout and the speed of every list of that struct. Nothing in the text shows why.
+- Every generic function of the prelude moves elements as single words: `sort`, `sort_by`, `reverse`, `swap`, `remove`, `map`, slices, the copies between threads, `json`, printing and comparing. Each needs a second form, in the prelude and in both compilers.
+- Sorting moves whole elements. Lychee sorts the million orders in 25 ms where Rust takes 31, because it moves addresses.
+- Memory stops being shared. `filter` copies what it keeps, and a list that holds the same large struct a thousand times stores it a thousand times.
+
+**What it could give.** After the smaller header the stages differ from Rust by about 7 ms in the build, 3 in `map` and 7 in `best`, and Lychee is about 8 ms ahead in `filter` and `sort`, an advantage this layout would give up. That leaves about 8 of 75 ms, for structs of plain fields that never change. Not built.
+
+**Functions that call themselves** now start at a multiple of 32 bytes, as functions with loops do. `fib` has the same machine code at every address, and takes 90 ms from offsets 0 and 32 of a cache line and 96 to 102 from most others, so its time used to depend on the size of the code before it.
 
 ## Things to know
 

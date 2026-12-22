@@ -202,6 +202,49 @@ fn maybe(n N) !N {
 """
 
 
+def sizes():
+    """Structs, enums, lists and function literals of every size around those of the heap's
+    blocks. The last field of a struct can fail, which leaves an object half made."""
+    kinds = [("int", "n.v + {i}"), ("N", "n"), ("str", 'n.name + "{i}"'), ("[]int", "[n.v, {i}]"), ("?N", "none")]
+    o = []
+    for k in range(1, 18):
+        fs = [kinds[(i * 2 + k) % 5] for i in range(k)]
+        o.append(f"struct W{k} {{\n" + "".join(f"\tf{i} {t}\n" for i, (t, _) in enumerate(fs)) + "\tend N\n}")
+        lit = ", ".join(f"f{i}: " + v.replace("{i}", str(i)) for i, (_, v) in enumerate(fs))
+        o.append(f"fn wide{k}(n N) !W{k} {{ return W{k}{{{lit}, end: maybe(n)?}} }}")
+        o.append(f"enum V{k} {{\n\tP{k}({', '.join(t for t, _ in fs)})\n\tQ{k}\n}}")
+        ints = ", ".join(str(i * 3 + 1) for i in range(k))
+        caught = "\n".join(f"\tc{i} := n.v + {i}" for i in range(k))
+        o.append(f"""fn size{k}(n N) str {{
+	w := opt{k}(n)
+	t := "${{w}}"
+	v := P{k}({", ".join(v.replace("{i}", str(i)) for i, (_, v) in enumerate(fs))})
+	u := "${{v}}"
+	xs := [{ints}]
+	ys := [{", ".join(["n"] * k)}]
+	zs := make([]int, {k})
+	bs := bytes(repeat("x", {k * 2 - 1}))
+	for i in 0..{k + 3} {{
+		append(xs, i)
+		append(ys, node(i))
+		append(zs, i)
+		append(bs, 'y')
+	}}
+{caught}
+	f := () => {" + ".join(f"c{i}" for i in range(k))}
+	// Both compilers of a comparison share the heap, so what it must hold is checked here.
+	fresh := {k}
+	for i in 0..{k} {{
+		if zs[i] == 0 {{ fresh -= 1 }}
+	}}
+	if t != "${{w}}" || u != "${{v}}" || fresh != 0 || xs[..{k}] != [{ints}] || len(ys) != {2 * k + 3} || ys[{2 * k + 2}].v != {k + 2} ||
+		str(bs) != repeat("x", {k * 2 - 1}) + repeat("y", {k + 3}) || f() != {k} * n.v + {k * (k - 1) // 2} {{ println("BROKEN BLOCK {k}") }}
+	return "${{t}} ${{v}} ${{xs}} ${{total(ys)}} ${{zs}} ${{str(bs)}} ${{f()}}"
+}}
+fn opt{k}(n N) ?W{k} {{ return wide{k}(n) catch e {{ return none }} }}""")
+    return "\n".join(o) + "\n"
+
+
 class Gen:
     def __init__(self, r):
         self.r, self.k = r, 0
@@ -226,7 +269,7 @@ class Gen:
         """A statement about fields, chains, enums and last uses."""
         r, t = self.r, "\t" * ind
         n, l, b, e = r.choice(ns), self.lst(), r.choice(self.bs), r.choice(self.es)
-        k = r.randrange(36)
+        k = r.randrange(38)
         if k < 2:
             v = self.new("n")
             out.append(f"{t}{v} := {self.value(ns)}")
@@ -313,6 +356,8 @@ class Gen:
         elif k == 24:
             v = self.new("a")
             out.append(f"{t}{v} := {n}\n{t}{v} = {self.value(ns)}\n{t}println({v}.name)\n{t}{v} = {self.value(ns)}\n{t}append({l}, {v})")
+        elif k in (35, 36):
+            out.append(f"{t}println(size{r.randrange(1, 18)}({self.value(ns)}))")
         elif k == 28:
             # The local that keeps a value alive is used for the last time before the value is.
             v, w, x = self.new("o"), self.new("w"), self.new("x")
@@ -418,7 +463,7 @@ class Gen:
 
 
 def program(r, n):
-    src = [HEAD]
+    src = [HEAD, sizes()]
     for i in range(n):
         g, out = Gen(r), []
         g.stmts(["seed"], [], 1, out)
@@ -449,7 +494,7 @@ def main():
                 print(got[1].stderr[:1200])
                 sys.exit("the generator wrote a program that does not compile")
             same = (got[0].returncode, got[0].stdout, got[0].stderr) == (got[1].returncode, got[1].stdout, got[1].stderr)
-            if not same or got[1].returncode or "leaked" in got[0].stdout:
+            if not same or got[1].returncode or "leaked" in got[0].stdout or "BROKEN" in got[0].stdout:
                 keep = os.path.join(ROOT, "target", "fuzz_refs_fail.lych")
                 with open(keep, "w", encoding="utf-8", newline="\n") as f:
                     f.write(src)
