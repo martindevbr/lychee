@@ -82,8 +82,19 @@ def digest(path):
 
 
 def bootstrap(s):
-    r = subprocess.run([LYCHEE, "build", "--target", s.target, SOURCE, "-o", s.path("lyc1")], cwd=ROOT, capture_output=True)
-    check(r.returncode == 0, "%s: lychee builds lyc1 %s" % (s.target, r.stderr.decode("utf-8", "replace")))
+    if OTHER:
+        # An older compiler builds the first stage, which carries the library of this tree
+        # (tools/build.py), and that builds the whole.
+        r = subprocess.run([LYCHEE, "build", "--target", s.target, "compiler/stage1.lych", "-o", s.path("stage1")], cwd=ROOT, capture_output=True)
+        check(r.returncode == 0, "%s: the other compiler builds the first stage %s" % (s.target, r.stderr.decode("utf-8", "replace")))
+        if r.returncode != 0:
+            return False
+        r = s.run("stage1", s.target, SOURCE, s.path("lyc1"))
+    else:
+        r = subprocess.run([LYCHEE, "build", "--target", s.target, SOURCE, "-o", s.path("lyc1")], cwd=ROOT, capture_output=True)
+    check(r.returncode == 0, "%s: lyc1 is built %s" % (s.target, r.stderr.decode("utf-8", "replace")))
+    if r.returncode != 0:
+        return False
     for old, new in [("lyc1", "lyc2"), ("lyc2", "lyc3")]:
         r = s.run(old, "build", SOURCE, "-o", s.path(new))
         check(r.returncode == 0, "%s: %s builds %s %s" % (s.target, old, new, r.stderr.decode("utf-8", "replace")))
