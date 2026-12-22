@@ -148,7 +148,7 @@ fn summary(st State) str {
 	failed := len(filter(st.bad, r => r.state == "failed"))
 	if failed > 0 { out += ", ${failed} failed" }
 	if len(st.bad) > failed { out += ", ${len(st.bad) - failed} killed" }
-	if st.cancelled { return out + ", cancelled" }
+	if st.cancelled { return "${out}, cancelled with ${len(st.lost)} not run" }
 	if st.ended && len(st.lost) > 0 { return out + ", ended with ${len(st.lost)} WITHOUT A RESULT" }
 	if st.ended { return out + ", done" }
 	if st.died { return out + ", THE RUNNER DIED: start again" }
@@ -172,7 +172,7 @@ fn report(s Sys, home str, run Run, from map[str]int, full bool) int {
 		if len(news) > 8 { println("and ${len(news) - 8} more: ${_some(map(news[8..], r => r.task), 20)}") }
 		from[system] = len(st.bad)
 		println(summary(st))
-		if (st.ended || st.died) && len(st.lost) > 0 { println("NO RESULT, which is a failure: ${_some(st.lost, 20)}") }
+		if (st.ended || st.died) && !st.cancelled && len(st.lost) > 0 { println("NO RESULT, which is a failure: ${_some(st.lost, 20)}") }
 		if st.ended && !st.planned && !st.cancelled { println("NO PLAN: the runner ended before it knew what to run, which is a failure") }
 		if st.ended || full {
 			for n in st.notes {

@@ -63,7 +63,7 @@ fn start_task(d Side, t Task, lease Lease, alone bool, number int) {
 fn begin_stage(d Side, l Live) ! {
 	s := d.s
 	t := l.task
-	words := {"tmp": l.tmp, "made": "${l.tmp}/made"}
+	words := {"tmp": l.tmp, "made": "${l.tmp}/made", "own": l.place}
 	vars := ["TMPDIR=${l.tmp}", "TEMP=${l.tmp}", "TMP=${l.tmp}"]
 	for e in t.env { append(vars, fill(e, words)) }
 	cmd := t.cmd
@@ -109,15 +109,18 @@ fn next_stage(d Side, l Live) !bool {
 			source := read_file("${l.place}/${t.file}") or ""
 			chance := any(t.unless, x => find(l.printed, x) >= 0 || find(source, x) >= 0)
 			made := "${l.tmp}/made"
-			l.made = made_key(d.common, t, f, filter(r.names, n => !has(covered, n)), made, l.printed)?
-			if holds(d, l.made, !chance) && !(d.run.fresh or false) {
+			l.made = made_key(d.common, t, f, filter(r.keyed, n => !has(covered, n)), made, l.printed)?
+			if chance {
+				// The network, the clock or chance have a part in the result: it runs.
+				l.made = ""
+			} else if holds(d, l.made) {
 				d.news[r.key] = d.passed[l.made] or 0
 				return true
 			}
 			for x in list_dir(made)? { chmod("${made}/${x}", 493)? }
 			// The program runs without them: were it to read one, its result would not be decided by
 			// what was made.
-			if !t.stays { for x in r.names { if has(covered, x) { delete_file("${l.place}/${x}") catch e { } } } }
+			for x in r.names { if has(covered, x) { delete_file("${l.place}/${x}") catch e { } } }
 		}
 	}
 	l.stage += 1
@@ -149,7 +152,11 @@ fn end_task(d Side, l Live, code int, why str) bool {
 		put_file("${d.dir}/${log_name(d.s.name, name)}", text, false, 1000)
 	}
 	if r.state == "ok" {
-		for key in [(d.reach[name] or Reach{}).key, l.made] { if key != "" { d.news[key] = unix_time() } }
+		// Without `make`, `repeats` says it; with it, that nothing in what was made speaks against it.
+		sure := l.task.repeats && (len(l.task.make) == 0 || l.made != "")
+		days := 1
+		if sure { days = 14 }
+		for key in [(d.reach[name] or Reach{}).key, l.made] { if key != "" { d.news[key] = unix_time() + days * DAY } }
 	}
 	old := d.past[name] or Past{}
 	// The peak goes down slowly: the next run may need what an earlier one did.

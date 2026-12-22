@@ -246,3 +246,12 @@ fn nothing(cmd []str) ! { }
 fn with_step(step Step) Project {
 	return Project{name: "p", words: make(map[str]map[str]str), steps: [step]}
 }
+
+test "parts have every task once" {
+	tasks := map([1, 2, 3, 4, 5, 6, 7], k => Task{name: str(k)})
+	names := make([]str, 0)
+	for k in 1..4 { for t in part_of(tasks, "${k}/3")? { append(names, t.name) } }
+	sort_strs(names)
+	assert names == ["1", "2", "3", "4", "5", "6", "7"]
+	for bad in ["0/3", "4/3", "1", "a/b"] { assert error_of(part_of(tasks, bad)) != none }
+}

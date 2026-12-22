@@ -20,6 +20,8 @@ struct Project {
 	killed ?[]str
 	// Files that a step repeats a part of, with the SHA-256 they had then.
 	copies ?map[str]str
+	// Names for lists of files: "@name" in `reads` and `covers`.
+	sets ?map[str][]str
 	follow ?[]Follow
 	// Commands per system that print the versions of the programs that tasks use.
 	versions ?map[str][][]str
@@ -61,18 +63,18 @@ struct Step {
 	on ?[]str
 	env ?[]str
 	// The files that a task reads (see reach.lych); it runs in a directory with these alone.
+	// "~file" is there, but does not count: something made of others that are in the list.
 	// Without them it gets all files, and runs each time.
 	reads ?[]str
 	// Commands that make what `cmd` runs, in {made}, for which files of `reads` they speak, and
 	// texts in what they print that say that the result is not decided by the files alone.
-	// Those files are gone when `cmd` runs, unless it `stays` for the reason given.
+	// Those files are gone when `cmd` runs.
 	make ?[][]str
 	make_env ?[]str
 	covers ?[]str
-	stays ?str
 	unless ?[]str
 	// The result is decided by the files alone: no network, clock, chance or thread. That is for a
-	// step without `make`. Other results hold for a day only.
+	// step without `make`. Other results count for a day, and only when no file has changed.
 	repeats ?bool
 	// Limits: seconds, and memory in MB.
 	secs ?int
@@ -98,7 +100,6 @@ struct Task {
 	make [][]str
 	make_env []str
 	covers []str
-	stays bool
 	unless []str
 	repeats bool
 	secs int
@@ -163,6 +164,7 @@ fn finish(s Sys, cmd []str, dir str, vars []str, log str) !RunResult {
 fn expand(s Sys, p Project, home str, tree str) ![]Task {
 	out := make([]Task, 0)
 	taken := make(map[str]bool)
+	sets := p.sets or make(map[str][]str)
 	for st in p.steps {
 		if !contains(st.on or [s.name], s.name) { continue }
 		words := words_of(p, s.name, home, tree)
@@ -183,7 +185,7 @@ fn expand(s Sys, p Project, home str, tree str) ![]Task {
 		if contains(st.cmd, "{files}") {
 			cmd := make([]str, 0)
 			for x in _fill_all(st.cmd, words) { if x == "{files}" { for f in files { append(cmd, f) } } else { append(cmd, x) } }
-			append(out, _task(st, words, cmd))
+			append(out, _task(st, words, cmd, sets))
 			continue
 		}
 		had := len(out)
@@ -193,7 +195,7 @@ fn expand(s Sys, p Project, home str, tree str) ![]Task {
 			if any(st.but or [], x => matches(x, name)) { continue }
 			words["file"] = f
 			words["name"] = name
-			t := _task(st, words, _fill_all(st.cmd, words))
+			t := _task(st, words, _fill_all(st.cmd, words), sets)
 			if has(taken, t.name) { t.name += "@${f}" }
 			taken[t.name] = true
 			append(out, t)
@@ -206,18 +208,43 @@ fn expand(s Sys, p Project, home str, tree str) ![]Task {
 	return out
 }
 
-fn _task(st Step, words map[str]str, cmd []str) Task {
+fn _with_sets(list []str, sets map[str][]str) []str {
+	out := make([]str, 0)
+	for x in list {
+		if starts_with(x, "@") {
+			// A name that is not there stays, and names no file: the task gets too little and fails.
+			for y in (sets[x[1..]] or [x]) { append(out, y) }
+		} else {
+			append(out, x)
+		}
+	}
+	return out
+}
+
+fn _task(st Step, words map[str]str, cmd []str, sets map[str][]str) Task {
 	t := Task{name: fill(st.name, words), cmd: cmd, env: _fill_all(st.env or [], words), dir: st.dir or ".", secs: st.secs or 900, mem: st.mem or 0, load: st.load or 0, must: st.must or [], never: st.never or []}
 	t.file = words["file"] or ""
 	t.what = [t.file, st.dir or "", str(st.cmd), str(st.make), str(st.env), str(st.must), str(st.never)]
-	if r := st.reads { t.reads = _fill_all(r, words) }
+	if r := st.reads { t.reads = _fill_all(_with_sets(r, sets), words) }
 	t.make = map(st.make or [], c => _fill_all(c, words))
 	t.make_env = _fill_all(st.make_env or [], words)
-	t.stays = st.stays != none
-	t.covers = _fill_all(st.covers or [], words)
+	t.covers = _fill_all(_with_sets(st.covers or [], sets), words)
 	t.unless = st.unless or []
 	t.repeats = st.repeats or len(t.make) > 0
 	return t
+}
+
+// The tasks of one part of several, "2/4". They are dealt out in turns, so that those of one
+// kind, which stand together, are spread; together the parts have every task once.
+fn part_of(tasks []Task, part str) ![]Task {
+	w := split(part, "/")
+	if len(w) != 2 || !is_digits(w[0]) || !is_digits(w[1]) { fail "--part takes K/N, such as 2/4" }
+	k := parse_int(w[0])?
+	n := parse_int(w[1])?
+	if k < 1 || k > n { fail "--part ${part}: there is no such part" }
+	out := make([]Task, 0)
+	for i, t in tasks { if i % n == k - 1 { append(out, t) } }
+	return out
 }
 
 // Whether the words of a command line name a task: a pattern with *, or a part of its name.

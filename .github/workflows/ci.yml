@@ -2,7 +2,12 @@ name: CI
 
 # The compiler is written in Lychee, so a compiler builds it: tools/build.py downloads the
 # release pinned in tools/seed.json, checks its SHA-256 and builds compiler/ with it until the
-# result writes itself. That one, at target/release/lychee, runs everything below.
+# result writes itself.
+#
+# What is tested stands in check.json, and tools/check runs it, here as on the machine of whoever
+# makes a change (docs/TESTING.md): a new test is a step there, not here. The tool is built
+# by the pinned release and not by the compiler under test. Each job takes a part of the tasks,
+# dealt out by the tool, so together they run every task once; nothing is taken from earlier runs.
 
 on:
   push:
@@ -10,239 +15,72 @@ on:
   pull_request:
 
 jobs:
-  test:
-    runs-on: windows-latest
-    outputs:
-      sums: ${{ steps.build.outputs.sums }}
+  linux:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/4, 2/4, 3/4, 4/4]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      PYTHONIOENCODING: utf-8
     steps:
       - uses: actions/checkout@v4
-      - name: Build the compiler from the pinned release
-        id: build
+      - name: The tool, built by the pinned release
+        run: |
+          python3 tools/build.py --download --keep --target both
+          sh tools/check/install.sh target/build/seed-lychee "$HOME/check"
+          # One test runs a program in a PID namespace of its own.
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - name: Tests, part ${{ matrix.part }}
+        run: sh tools/check/run.sh "$HOME/check/bin/check" --part ${{ matrix.part }}
+
+  windows:
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/2, 2/2]
+    runs-on: windows-latest
+    timeout-minutes: 30
+    env:
+      PYTHONIOENCODING: utf-8
+    steps:
+      - uses: actions/checkout@v4
+      - name: The tool, built by the pinned release
+        shell: bash
+        run: |
+          python tools/build.py --download --keep --target both
+          sh tools/check/install.sh target/build/seed-lychee.exe "$RUNNER_TEMP/check"
+      - name: Tests, part ${{ matrix.part }}
+        shell: bash
+        run: sh tools/check/run.sh "$RUNNER_TEMP/check/bin/check.exe" --on windows --part ${{ matrix.part }}
+
+  # The compiler for each system is the same file, byte by byte, whichever system built it.
+  built:
+    strategy:
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+    runs-on: ${{ matrix.os }}
+    outputs:
+      ubuntu-latest: ${{ steps.build.outputs.ubuntu-latest }}
+      windows-latest: ${{ steps.build.outputs.windows-latest }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: build
         shell: bash
         run: |
           set -e
           python tools/build.py --download --target both
-          echo "sums=$(cd target/release && sha256sum -t lychee lychee.exe | tr -d '*' | tr -s ' \n' ' ')" >> "$GITHUB_OUTPUT"
-      - name: Map of the files and their length
-        run: python tools/repo_map.py --check
-      - name: Layout of the code, and that formatting changes no program
-        shell: bash
-        run: |
-          target/release/lychee.exe fmt --check compiler std examples templates
-          python tests/tools/fmt_check.py --rounds 1
-      - name: Language test suites
-        shell: bash
-        run: |
-          set -e
-          for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
-            target/release/lychee.exe test "$f"
-          done
-      - name: Check examples
-        shell: bash
-        run: |
-          set -e
-          for f in examples/*.lych docs/tokens/*.lych docs/trials/*/*.lych docs/bench/*.lych; do
-            target/release/lychee.exe check "$f"
-          done
-          (cd examples/shop && ../../target/release/lychee.exe test main.lych stock orders)
-      - name: Project templates
-        shell: bash
-        run: |
-          set -e
-          lychee="$PWD/target/release/lychee.exe"
-          for t in site api cli worker; do
-            "$lychee" new $t "$RUNNER_TEMP/new-$t"
-            cd "$RUNNER_TEMP/new-$t"
-            "$lychee" check main.lych
-            "$lychee" test main.lych
-            cd - > /dev/null
-          done
-      - name: The compiler builds itself, and answers as recorded
-        shell: bash
-        run: |
-          set -e
-          python tests/tools/bootstrap.py --no-wsl
-          export PYTHONIOENCODING=utf-8
-          for t in compare_cli compare_lsp fuzz_check; do
-            python tests/tools/$t.py --lyc target/release/lychee.exe --other recorded
-          done
-      - name: Language server
-        shell: bash
-        run: |
-          set -e
-          python tests/lsp/test_lsp.py target/release/lychee.exe
-          python -X utf8 tests/mcp/test_mcp.py target/release/lychee.exe
-          python tests/tools/ws_frames.py
-          python tests/tools/http_limits.py
-          python tests/tools/tls_check.py
-          python tests/tools/ws_frames.py --tls
-          python tests/tools/http_limits.py --tls
-          python tests/tools/check_tutorial.py
-          python tests/tools/db_power.py
-          python tests/tools/db_model.py --seeds 5
-          (cd examples/board && ../../target/release/lychee.exe test main.lych)
-          python tests/tools/check_aslr.py target/release/lychee.exe
-          node editors/vscode/test/client_test.js target/release/lychee.exe
-      - name: Run hello
-        run: target/release/lychee.exe run examples/hello.lych
-      - name: Install script and upgrade, against a local fake release
-        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/install/test_install.ps1 target/release/lychee.exe
-      - name: Linux output from Windows
-        run: target/release/lychee.exe build --target linux examples/hello.lych -o target/hello
-
-  linux:
-    runs-on: ubuntu-latest
-    outputs:
-      sums: ${{ steps.build.outputs.sums }}
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build the compiler from the pinned release
-        id: build
-        shell: bash
-        run: |
-          set -e
-          python3 tools/build.py --download --target both
-          echo "sums=$(cd target/release && sha256sum -t lychee lychee.exe | tr -d '*' | tr -s ' \n' ' ')" >> "$GITHUB_OUTPUT"
-      - name: Language test suites
-        run: |
-          set -e
-          for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
-            target/release/lychee test "$f"
-          done
-      - name: A program with threads leaves other processes alone
-        timeout-minutes: 2
-        # In 0.11 and 0.12 such a program killed every process of the user when it ended. It
-        # runs in its own PID namespace, next to a process that must survive it.
-        run: |
-          target/release/lychee build site/examples/07-threads.lych -o "$RUNNER_TEMP/threads"
-          sudo unshare --pid --fork bash -c 'sleep 60 & w=$!; "$0" && kill -0 $w && kill $w' "$RUNNER_TEMP/threads"
-      - name: The rules of certificates and of TLS 1.3, one by one
-        timeout-minutes: 15
-        run: python3 tests/tools/tls_rules.py target/release/lychee
-      - name: The machine code of the primitives stays inside its buffers
-        timeout-minutes: 5
-        run: python3 tests/tools/stub_bounds.py
-      - name: What the interpreter checks, memory and secrets above all
-        timeout-minutes: 45
-        run: sh tests/tools/interpreter.sh target/release/lychee
-      - name: Random loops with and without the loop passes
-        timeout-minutes: 5
-        run: python3 tests/tools/fuzz_loops.py --seed 12 --cases 200
-      - name: Damaged programs get diagnostics
-        timeout-minutes: 8
-        run: python3 tests/tools/fuzz_check.py --seed 12 --files 1500
-      - name: Random programs over shared lists, with and without borrowed references
-        timeout-minutes: 5
-        run: python3 tests/tools/fuzz_refs.py --seed 12 --programs 60
-      - name: WebAssembly programs give what native ones give
-        timeout-minutes: 15
-        # The compiler in Lychee builds them and node runs them (docs/WASM.md). The browser part
-        # uses the Chrome of the runner.
-        run: |
-          set -e
-          python3 tests/tools/wasm.py
-          python3 tests/tools/wasm.py --graphs 1000 --seed 12
-          python3 tests/tools/fuzz_loops.py --seed 12 --cases 100 --wasm
-          python3 tests/tools/fuzz_floats.py --seed 12 --programs 40 --wasm
-          python3 tests/tools/fuzz_refs.py --seed 12 --programs 30 --wasm
-          python3 tests/tools/fuzz_waits.py --seed 12 --programs 40
-          python3 tests/tools/wasm_browser.py
-      - name: Programs for the ESP32-C3 give what native ones give, in the simulator
-        timeout-minutes: 15
-        run: |
-          set -e
-          target/release/lychee test compiler/rv_tests.lych
-          python3 tests/tools/chip.py
-          python3 tests/tools/fuzz_loops.py --seed 12 --cases 100 --chip
-          python3 tests/tools/fuzz_floats.py --seed 12 --programs 40 --chip
-          python3 tests/tools/fuzz_refs.py --seed 12 --programs 30 --chip
-      - name: The same for the ESP32-S3
-        timeout-minutes: 15
-        env:
-          CHIP_TARGET: esp32s3
-        run: |
-          set -e
-          target/release/lychee test compiler/xt_tests.lych
-          python3 tests/tools/chip.py
-          python3 tests/tools/fuzz_loops.py --seed 12 --cases 100 --chip
-          python3 tests/tools/fuzz_floats.py --seed 12 --programs 40 --chip
-          python3 tests/tools/fuzz_refs.py --seed 12 --programs 30 --chip
-      - name: Check examples
-        run: |
-          set -e
-          for f in examples/*.lych docs/tokens/*.lych docs/trials/*/*.lych docs/bench/*.lych; do
-            target/release/lychee check "$f"
-          done
-          (cd examples/shop && ../../target/release/lychee test main.lych stock orders)
-      - name: The programs, commands and links of the skill
-        run: python3 tests/tools/check_skill.py target/release/lychee
-      - name: Project templates
-        run: |
-          set -e
-          lychee="$PWD/target/release/lychee"
-          for t in site api cli worker; do
-            "$lychee" new $t "$RUNNER_TEMP/new-$t"
-            cd "$RUNNER_TEMP/new-$t"
-            "$lychee" check main.lych
-            "$lychee" test main.lych
-            cd - > /dev/null
-          done
-      - name: Run the examples
-        run: |
-          set -e
-          target/release/lychee run examples/hello.lych
-          target/release/lychee run examples/primes.lych
-          target/release/lychee run examples/shapes.lych
-      - name: HTTP server
-        run: |
-          set -e
-          target/release/lychee build examples/api.lych -o /tmp/api
-          cd /tmp
-          ./api 18090 &
-          sleep 1
-          curl -sf -d '{"title": "from CI"}' http://127.0.0.1:18090/tasks
-          curl -sf http://127.0.0.1:18090/tasks | grep -q '"from CI"'
-          kill $!
-      - name: Install script and upgrade, against a local fake release
-        run: sh tests/install/test_install.sh target/release/lychee
-      - name: Windows output from Linux
-        run: target/release/lychee build --target windows examples/hello.lych -o /tmp/hello.exe
-      - name: The compiler builds itself, and answers as recorded
-        run: |
-          set -e
-          python3 tests/tools/bootstrap.py
-          export PYTHONIOENCODING=utf-8
-          for t in compare_cli compare_lsp fuzz_check; do
-            python3 tests/tools/$t.py --lyc target/release/lychee --other recorded
-          done
-      - name: Language server
-        run: |
-          set -e
-          python3 tests/lsp/test_lsp.py target/release/lychee
-          python3 tests/mcp/test_mcp.py target/release/lychee
-          python3 tests/tools/ws_frames.py
-          python3 tests/tools/diff_compress.py
-          python3 tests/tools/diff_zip.py
-          python3 tests/tools/http_limits.py
-          python3 tests/tools/tls_check.py
-          python3 tests/tools/ws_frames.py --tls
-          python3 tests/tools/http_limits.py --tls
-          python3 tests/tools/check_tutorial.py
-          python3 tests/tools/db_power.py
-          python3 tests/tools/db_model.py --seeds 5
-          (cd examples/board && ../../target/release/lychee test main.lych)
-          python3 tests/tools/check_aslr.py target/release/lychee
-          node editors/vscode/test/client_test.js target/release/lychee
+          echo "${{ matrix.os }}=$(cd target/release && sha256sum -t lychee lychee.exe | tr -d '*' | tr -s ' \n' ' ')" >> "$GITHUB_OUTPUT"
 
   same:
-    # The compiler for each system is the same file, byte by byte, whichever system built it.
-    needs: [test, linux]
+    needs: [built, linux, windows]
     runs-on: ubuntu-latest
     steps:
       - name: Compare what both systems built
         env:
-          ON_WINDOWS: ${{ needs.test.outputs.sums }}
-          ON_LINUX: ${{ needs.linux.outputs.sums }}
+          ON_WINDOWS: ${{ needs.built.outputs.windows-latest }}
+          ON_LINUX: ${{ needs.built.outputs.ubuntu-latest }}
         run: |
           echo "$ON_WINDOWS"
           echo "$ON_LINUX"

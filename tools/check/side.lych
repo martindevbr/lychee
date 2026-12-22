@@ -24,6 +24,8 @@ struct Run {
 	started int
 	// Nothing is taken from earlier runs.
 	fresh ?bool
+	// "2/4": of four parts of the tasks, which other machines share out, the second.
+	part ?str
 }
 
 struct Plan {
@@ -78,6 +80,8 @@ struct Live {
 struct Reach {
 	key str
 	names []str
+	// Those that count for the sum.
+	keyed []str
 }
 
 struct Side {
@@ -97,7 +101,7 @@ struct Side {
 	files ?Files
 	common str
 	reach map[str]Reach
-	// When the tasks with these sums passed, and those of this run.
+	// Until when the results of tasks with these sums hold, and those of this run.
 	passed map[str]int
 	news map[str]int
 	// The side in WSL: how often it was started, and when.
@@ -141,7 +145,7 @@ fn save_past(d Side) {
 	with_lock(d.home, () => {
 		held := read_json(passed_path(d), make(map[str]int))
 		for k, v in d.news { held[k] = v }
-		for k in keys(held) { if held[k] < unix_time() - 14 * DAY { delete(held, k) } }
+		for k in keys(held) { if held[k] < unix_time() { delete(held, k) } }
 		put_file(passed_path(d), json_encode(held), false, 3000)
 		all := read_json(past_path(d), make(map[str]Past))
 		for k, v in d.fresh { all[k] = v }
@@ -151,11 +155,9 @@ fn save_past(d Side) {
 	d.news = make(map[str]int)
 }
 
-// Whether a task with this sum passed, recently enough for one whose result chance may change.
-fn holds(d Side, key str, repeats bool) bool {
-	at := d.passed[key] or 0
-	if repeats { return at > unix_time() - 14 * DAY }
-	return at > unix_time() - DAY
+// Whether a task with this sum passed, and that still counts.
+fn holds(d Side, key str) bool {
+	return !(d.run.fresh or false) && (d.passed[key] or 0) > unix_time()
 }
 
 fn is_made(d Side, name str) bool {

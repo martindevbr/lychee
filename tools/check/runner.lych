@@ -106,12 +106,6 @@ fn run_tasks(d Side, tasks []Task) bool {
 					i += 1
 					continue
 				}
-			} else if l.stage > 0 && l.stage <= len(l.task.make) && l.task.stays && code > 0 {
-				// The task itself says what is wrong.
-				s.stop(l.proc)
-				l.stage = len(l.task.make) + 1
-				begin_stage(d, l) catch e { why = "exit code -1: ${e}" }
-				if why == "" { continue }
 			}
 			remove(d.live, i)
 			changed = true
@@ -216,10 +210,12 @@ fn _reached(d Side, tasks []Task) ![]Task {
 		// Without a list it gets all files, and runs each time.
 		d.reach[t.name] = Reach{names: keys(files.sums)}
 		if reads := t.reads {
-			names := expand_files(files, reads)
-			key := key_of(d.common, t, files, names)
-			d.reach[t.name] = Reach{key: key, names: names}
-			if holds(d, key, t.repeats) && !(d.run.fresh or false) {
+			keyed := expand_files(files, filter(reads, x => !starts_with(x, "~")))
+			names := keyed[..]
+			for x in expand_files(files, map(filter(reads, x => starts_with(x, "~")), x => x[1..])) { if !contains(names, x) { append(names, x) } }
+			key := key_of(d.common, t, files, keyed)
+			d.reach[t.name] = Reach{key: key, names: names, keyed: keyed}
+			if holds(d, key) {
 				push(told, json_encode(Result{task: t.name, state: "unreached"}) + "\n")
 				continue
 			}
@@ -245,7 +241,8 @@ fn _tasks(d Side) ![]Task {
 
 fn _work(d Side) ! {
 	all := _tasks(d)?
-	mine := filter(all, t => chosen(t.name, d.run.what))
+	named := filter(all, t => chosen(t.name, d.run.what))
+	mine := part_of(named, d.run.part or "1/1")?
 	// After a runner that died, the rest.
 	done := make([]str, 0)
 	for l in lines(get_file("${d.dir}/out-${d.s.name}.txt")) {
