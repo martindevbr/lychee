@@ -183,7 +183,13 @@ fn __db_frame(db Db, p int) int {
 		db.fpage[f] = 0
 	}
 	a := __db_faddr(db, f)
-	if __os_pread(db.fd, a, 4096, p * 4096) != 4096 { __db_die(db, "cannot read page ${p}") }
+	got := 0
+	if p < len(db.slots) && db.slots[p] != 0 {
+		got = __os_pread(db.wal, a, 4096, db.walsize + 40 + db.slots[p] * 4104)
+	} else {
+		got = __os_pread(db.fd, a, 4096, p * 4096)
+	}
+	if got != 4096 { __db_die(db, "cannot read page ${p}") }
 	while len(db.fslot) <= p { append(db.fslot, 0) }
 	db.fslot[p] = f + 1
 	db.fpage[f] = p
@@ -358,6 +364,9 @@ fn __db_encode_meta(db Db, b int) {
 	// Files made before 0.14 have zeros here.
 	__st(b + 48, db.salt)
 	__st(b + 56, __db_sum(9, b + 48, 8))
+	// Files made before this count was kept have zeros here.
+	__st(b + 64, db.nfree)
+	__st(b + 72, __db_sum(15, b + 64, 8))
 }
 
 // The decoded page if there is one: changed pages are only there.
@@ -391,6 +400,7 @@ fn __db_touch(db Db, n DbNode) {
 
 // Drops clean decoded leaves when there are too many. Runs only between operations.
 fn __db_trim(db Db) {
+	db.near = none
 	if db.loaded <= __DB_NODES { return }
 	kept := 0
 	for i in 0..len(db.nodes) {
@@ -427,6 +437,7 @@ fn __db_alloc(db Db, kind int) DbNode {
 		f := __db_view(db, p)
 		if f.kind != 4 { __db_die(db, "free list points to a used page ${p}") }
 		db.free = f.next
+		if db.nfree > 0 { db.nfree -= 1 }
 	} else {
 		p = db.npages
 		db.npages += 1
@@ -440,10 +451,12 @@ fn __db_alloc(db Db, kind int) DbNode {
 
 // Puts page p on the free list.
 fn __db_free(db Db, p int) {
+	db.near = none
 	n := __db_new_node(p, 4)
 	n.next = db.free
 	__db_place(db, n)
 	db.free = p
+	if db.nfree >= 0 { db.nfree += 1 }
 }
 
 // ---- overflow values ----

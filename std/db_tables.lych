@@ -10,9 +10,13 @@ fn db_insert[T](db Db, table str, row T) !int {
 fn __db_insert(db Db, table str, row map[str]str) !int {
 	__db_name("table", table)?
 	__db_begin(db)
-	sk := "mseq\x00${table}"
-	id := (parse_int(__db_find(db, sk) or "0") or 0) + 1
-	__db_set(db, sk, str(id))
+	id := 1
+	if has(db.seqs, table) {
+		id = db.seqs[table] + 1
+	} else {
+		id = (parse_int(__db_find(db, "mseq\x00${table}") or "0") or 0) + 1
+	}
+	db.seqs[table] = id
 	row["id"] = str(id)
 	__db_put_row(db, table, id, row)
 	__db_end(db)?
@@ -37,11 +41,20 @@ fn __db_update(db Db, table str, id int, changes map[str]str) !bool {
 	found := false
 	if row := __db_get_row(db, table, id) {
 		found = true
-		__db_drop_row(db, table, id, row)
+		// Only the entries of the indexed fields that change.
+		for f in __db_indexes(db, table) {
+			if !has(changes, f) || f == "id" { continue }
+			old := row[f] or ""
+			new := changes[f]
+			if old == new { continue }
+			__db_flush(db)
+			__db_unset(db, __db_ikey(table, f, old, id))
+			__db_pend(db, __db_ikey(table, f, new, id))
+		}
 		for k, v in changes {
 			if k != "id" { row[k] = v }
 		}
-		__db_put_row(db, table, id, row)
+		__db_set(db, __db_rkey(table, id), __db_enc_row(row))
 	}
 	__db_end(db)?
 	return found
@@ -70,10 +83,17 @@ fn db_index(db Db, table str, field str) ! {
 		append(fields, field)
 		__db_set(db, "midx\x00${table}", join(fields, "\x00"))
 		pre := "r${table}\x00"
-		for it in __db_range(db, pre, __db_after(pre), false, 0) {
-			id := __db_unbe64(it.key, len(pre))
-			row := __db_dec_row(db, id, it.value)
-			__db_set(db, __db_ikey(table, field, row[field] or "", id), "")
+		from := pre
+		while true {
+			items := __db_range(db, from, __db_after(pre), false, 1000)
+			for it in items {
+				if len(it.key) != len(pre) + 8 { __db_die(db, "damaged row key") }
+				id := __db_unbe64(it.key, len(pre))
+				row := __db_dec_row(db, id, it.value)
+				__db_pend(db, __db_ikey(table, field, row[field] or "", id))
+			}
+			if len(items) < 1000 { break }
+			from = items[999].key + "\x00"
 		}
 	}
 	__db_end(db)?
@@ -109,6 +129,8 @@ struct DbScan {
 	// For db_count: the rows that pass are counted, not decoded.
 	count_only bool
 	count int
+	// For `group` and `sum`: the rows that pass are added up here instead.
+	groups ?DbGroups
 }
 
 // An index entry found: tests the row it points to.
@@ -125,6 +147,10 @@ fn __db_scan_row(db Db, s DbScan, id int, vb int, vn int) bool {
 	if !__db_test(db, q, id, vb, vn) { return false }
 	if a := q.also {
 		if !__db_also(db, a, id, vb, vn) { return false }
+	}
+	if g := s.groups {
+		__db_group_row(db, g, id, vb, vn)
+		return false
 	}
 	if s.count_only {
 		s.count += 1
@@ -318,13 +344,6 @@ fn __db_numeric_prefix(p str) bool {
 	return true
 }
 
-// Rows of a table that pass the query, sorted by `order` (the id when empty), largest
-// first with `desc`, after skipping `offset` rows and at most `limit` rows (0: all).
-//
-// The test is on the field `where`: equal to `eq`, between `min` and `max` (both included)
-// and starting with `prefix`, for those of them that are given. Whole numbers compare by
-// value and before any text; other text compares by bytes. A missing field is "".
-// A field with db_index, or "id", reads only the matching rows; any other field reads all.
 // Runs the scan of a query: by id, or through the index of the field it tests. `want` is
 // how many rows are enough (0: all), used when they come in the order asked for, or when
 // they are only counted. Returns true when the rows came in the order of the query.
@@ -356,6 +375,7 @@ fn __db_select_scan(db Db, q Query, scan DbScan, want int) bool {
 		if in_order || scan.count_only { scan.want = want }
 		if __strcmp(lo, hi) < 0 { __db_walk_rows(db, db.root, lo, hi, in_order && q.desc, scan, 0) }
 	} else {
+		if len(db.pend) > 0 { __db_flush(db) }
 		ip := "i${t}\x00${q.where}\x00"
 		lo := ip
 		hi := __db_after(ip)
@@ -380,52 +400,35 @@ fn __db_select_scan(db Db, q Query, scan DbScan, want int) bool {
 	return in_order
 }
 
-// The rows that pass a query, in its order, after its offset and within its limit.
+// Rows of a table that pass the query, sorted by `order` (the id when empty), largest
+// first with `desc`, after skipping `offset` rows and at most `limit` rows (0: all).
+//
+// The test is on the field `where`: equal to `eq`, between `min` and `max` (both included)
+// and starting with `prefix`, for those of them that are given. Whole numbers compare by
+// value and before any text; other text compares by bytes. A missing field is "".
+// A field with db_index, or "id", reads only the matching rows; any other field reads all.
+// With `join`, `group` or `sum`: std/db_group.
 fn db_select(db Db, q Query) []map[str]str {
 	__db_check(db)
+	if __db_is_wide(q) { return __db_select_wide(db, q) }
 	q = __db_lead(db, q)
-	out := make([]map[str]str, 0)
-	order := q.order
-	if order == "" { order = "id" }
 	want := 0
 	if q.limit > 0 { want = q.limit + max(q.offset, 0) }
-	rows := make([]map[str]str, 0)
-	in_order := __db_select_scan(db, q, DbScan{q: q, rows: rows, leaf: make([]byte, 4096)}, want)
-	if !in_order {
-		// Sort keys: the value in query order, then the id, so no two rows share one.
-		by := make(map[str]map[str]str)
-		for r in rows {
-			k := __db_be64(parse_int(r["id"] or "0") or 0)
-			if order != "id" { k = "${__db_enc(r[order] or "", 1 << 40)}${k}" }
-			by[k] = r
-		}
-		ks := keys(by)
-		sort_strs(ks)
-		rows = make([]map[str]str, 0)
-		if q.desc {
-			i := len(ks) - 1
-			while i >= 0 {
-				append(rows, by[ks[i]])
-				i -= 1
-			}
-		} else {
-			for k in ks { append(rows, by[k]) }
-		}
-	}
-	skip := max(q.offset, 0)
-	for i, r in rows {
-		if i >= skip {
-			if q.limit > 0 && len(out) >= q.limit { break }
-			append(out, r)
-		}
-	}
-	return out
+	scan := DbScan{q: q, rows: make([]map[str]str, 0), leaf: make([]byte, 4096)}
+	if __db_select_scan(db, q, scan, want) { return __db_ordered(scan.rows, "", false, q.offset, q.limit) }
+	rows := scan.rows
+	order := q.order
+	if order == "id" { order = "" }
+	// Through an index the rows come in the order of its values.
+	if scan.index { sort_by(rows, r => parse_int(r["id"] or "0") or 0) }
+	return __db_ordered(rows, order, q.desc, q.offset, q.limit)
 }
 
 // Number of rows that pass the test of the query, after offset and limit. The rows are
 // counted where they lie: none is decoded or sorted.
 fn db_count(db Db, q Query) int {
 	__db_check(db)
+	if __db_is_wide(q) { return len(__db_select_wide(db, q)) }
 	q = __db_lead(db, q)
 	skip := max(q.offset, 0)
 	want := 0
@@ -440,6 +443,7 @@ fn db_count(db Db, q Query) int {
 // Removes the rows that pass the test of the query, within its offset and limit.
 // Returns how many were removed.
 fn db_remove_rows(db Db, q Query) !int {
+	if __db_is_wide(q) { fail "db: db_remove_rows takes a query without join, group and sum" }
 	__db_begin(db)
 	rows := db_select(db, q)
 	for r in rows {

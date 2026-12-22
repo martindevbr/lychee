@@ -69,13 +69,26 @@ fn __db_find(db Db, k str) ?str {
 
 // Stores k = v. The caller has begun a transaction.
 fn __db_set(db Db, k str, v str) {
+	if near := db.near {
+		// The next key is often in the same leaf. A leaf that would grow past its size needs the
+		// way down to it, below.
+		if __strcmp(k, db.near_lo) >= 0 && (db.near_hi == "" || __strcmp(k, db.near_hi) < 0) && near.size + len(k) + len(v) + 8 <= 4096 && len(k) + len(v) + 8 <= __DB_MAX_KEY {
+			__db_touch(db, near)
+			__db_put_leaf(db, near, k, v)
+			return
+		}
+	}
 	path := make([]DbNode, 0)
 	idxs := make([]int, 0)
 	rightmost := true
+	lo := ""
+	hi := ""
 	n := __db_node(db, db.root)
 	while n.kind == 2 {
 		i := __db_upper(n.keys, k)
 		if i != len(n.keys) { rightmost = false }
+		if i > 0 { lo = n.keys[i - 1] }
+		if i < len(n.keys) { hi = n.keys[i] }
 		append(path, n)
 		append(idxs, i)
 		if len(path) > __DB_DEPTH { __db_die(db, "damaged tree") }
@@ -83,6 +96,19 @@ fn __db_set(db Db, k str, v str) {
 	}
 	if n.kind != 1 { __db_die(db, "damaged tree") }
 	__db_touch(db, n)
+	i := __db_put_leaf(db, n, k, v)
+	if n.size > 4096 {
+		db.near = none
+		__db_split(db, path, idxs, n, rightmost && i == len(n.keys) - 1)
+	} else {
+		db.near = n
+		db.near_lo = lo
+		db.near_hi = hi
+	}
+}
+
+// Puts k = v into the leaf n, and returns its position.
+fn __db_put_leaf(db Db, n DbNode, k str, v str) int {
 	o := 0
 	vv := v
 	if 8 + len(k) + len(v) > __DB_MAX_KEY {
@@ -103,7 +129,7 @@ fn __db_set(db Db, k str, v str) {
 		__db_ins_int(n.ovf, i, o)
 		n.size += __db_leaf_cell(len(k), len(vv), o)
 	}
-	if n.size > 4096 { __db_split(db, path, idxs, n, rightmost && i == len(n.keys) - 1) }
+	return i
 }
 
 // Splits a page that has grown past its size, and its parents when they grow past theirs.
@@ -188,6 +214,7 @@ fn __db_unset(db Db, k str) bool {
 	if n.kind != 1 { __db_die(db, "damaged tree") }
 	i := __db_lower(n.keys, k)
 	if i >= len(n.keys) || n.keys[i] != k { return false }
+	db.near = none
 	__db_touch(db, n)
 	o := n.ovf[i]
 	n.size -= __db_leaf_cell(len(k), len(n.vals[i]), o)
@@ -195,7 +222,11 @@ fn __db_unset(db Db, k str) bool {
 	remove(n.keys, i)
 	remove(n.vals, i)
 	remove(n.ovf, i)
-	if len(n.keys) > 0 || n.page == db.root { return true }
+	if n.page == db.root { return true }
+	if len(n.keys) > 0 {
+		__db_merge(db, path, idxs, n)
+		return true
+	}
 	// An empty leaf leaves the tree, and so does a branch left without children.
 	__db_free(db, n.page)
 	while len(path) > 0 {
@@ -211,12 +242,7 @@ fn __db_unset(db Db, k str) bool {
 			remove(parent.keys, ki)
 		}
 		if len(parent.kids) > 0 {
-			// A root with one child gives its place to the child.
-			while parent.page == db.root && parent.kind == 2 && len(parent.kids) == 1 {
-				db.root = parent.kids[0]
-				__db_free(db, parent.page)
-				parent = __db_node(db, db.root)
-			}
+			__db_merge(db, path, idxs, parent)
 			return true
 		}
 		if parent.page == db.root {
@@ -227,6 +253,57 @@ fn __db_unset(db Db, k str) bool {
 		__db_free(db, parent.page)
 	}
 	return true
+}
+
+// A page that has become less than a third full goes together with a neighbour when both fit in
+// one page with some room left, and then perhaps its parent with one of its own. path and idxs
+// lead to n.
+fn __db_merge(db Db, path []DbNode, idxs []int, n DbNode) {
+	while len(path) > 0 && n.size < __DB_SMALL {
+		parent := path[len(path) - 1]
+		pi := idxs[len(idxs) - 1]
+		remove(path, len(path) - 1)
+		remove(idxs, len(idxs) - 1)
+		merged := false
+		for k in [pi, pi - 1] {
+			// Of children k and k + 1, one is n.
+			if k < 0 || k + 1 >= len(parent.kids) { continue }
+			left := __db_node(db, parent.kids[k])
+			right := __db_node(db, parent.kids[k + 1])
+			if left.kind != right.kind || left.page == right.page { __db_die(db, "damaged tree") }
+			sep := parent.keys[k]
+			size := left.size + right.size - 8
+			if left.kind == 2 { size += 4 + len(sep) }
+			if size > __DB_ROOMY { continue }
+			if left.kind == 2 { append(left.keys, sep) }
+			for i, x in right.keys {
+				append(left.keys, x)
+				if left.kind == 1 {
+					append(left.vals, right.vals[i])
+					append(left.ovf, right.ovf[i])
+				}
+			}
+			for x in right.kids { append(left.kids, x) }
+			left.size = size
+			__db_touch(db, left)
+			__db_free(db, right.page)
+			remove(parent.keys, k)
+			remove(parent.kids, k + 1)
+			parent.size -= 8 + len(sep)
+			__db_touch(db, parent)
+			merged = true
+			break
+		}
+		if !merged { return }
+		n = parent
+	}
+	// A root with one child gives its place to the child.
+	r := __db_node(db, db.root)
+	while r.kind == 2 && len(r.kids) == 1 {
+		db.root = r.kids[0]
+		__db_free(db, r.page)
+		r = __db_node(db, db.root)
+	}
 }
 
 // Appends to out the items with lo <= key < hi (hi "" for no end) under page p, in key

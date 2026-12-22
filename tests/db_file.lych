@@ -1,0 +1,159 @@
+// Tests of the file of std/db: files of older versions, files that shrink, transactions larger
+// than memory. tests/tools/db_model.py and tests/tools/db_power.py go further.
+import "std/db"
+import "std/fs"
+
+fn tmp_db(name str) str {
+	path := "${exe_path()}-${name}.db"
+	cleanup(path)
+	return path
+}
+
+fn cleanup(path str) {
+	delete_file(path) catch e { }
+	delete_file("${path}-wal") catch e { }
+}
+
+fn size_of(path str) !int { return len(read_file(path)?) }
+
+// What tests/db_files/make.lych wrote.
+fn check_old(db Db, with_log bool) ! {
+	for i in 0..120 {
+		want := "value ${i * i}"
+		if i % 3 == 0 { want = "none" }
+		assert (db_get(db, "key${i}") or "none") == want
+	}
+	assert db_get(db, "long") == repeat("0123456789", 900)
+	assert db_get(db, "gone") == none
+	assert db_count(db, Query{table: "notes"}) == 120
+	if with_log {
+		assert db_get(db, "late") == "in the log only"
+		assert map(db_select(db, Query{table: "notes", where: "user", eq: "changed"}), r => r["id"]) == ["5"]
+		assert db_count(db, Query{table: "notes", where: "user", eq: "u4"}) == 16
+	} else {
+		assert db_get(db, "late") == none
+		assert db_count(db, Query{table: "notes", where: "user", eq: "u4"}) == 17
+	}
+}
+
+fn old_file(name str, file str, log str) ! {
+	path := tmp_db(name)
+	write_file(path, file)?
+	if log != "" { write_file("${path}-wal", log)? }
+	db := db_open(path)?
+	check_old(db, log != "")?
+	// It goes on as any other: written to, compacted, opened again.
+	id := db_insert(db, "notes", db_fields(["user", "new", "body", "x"]))?
+	assert id == 121
+	db_compact(db)?
+	assert size_of(path)? < len(file)
+	db_remove(db, "notes", id)?
+	db_close(db)
+	db = db_open(path)?
+	check_old(db, log != "")?
+	db_close(db)
+	cleanup(path)
+}
+
+test "files of version 0.13" {
+	file := embed("db_files/v0.13.db")
+	old_file("v13", file, "")?
+	old_file("v13log", file, embed("db_files/v0.13.db-wal"))?
+}
+
+test "files of version 0.14" {
+	file := embed("db_files/v0.14.db")
+	old_file("v14", file, "")?
+	old_file("v14log", file, embed("db_files/v0.14.db-wal"))?
+}
+
+test "a file shrinks when most of it is deleted" {
+	path := tmp_db("shrink")
+	db := db_open(path)?
+	db_begin(db)
+	for i in 0..30000 { db_put(db, "k${i}", "value ${i}")? }
+	for i in 0..20 { db_put(db, "long${i}", repeat("${i},", 40000))? }
+	db_commit(db)?
+	db_close(db)
+	full := size_of(path)?
+	db = db_open(path)?
+	for i in 0..20 {
+		if i != 7 { db_delete(db, "long${i}")? }
+	}
+	db_begin(db)
+	for i in 0..30000 {
+		if i % 20 != 0 { db_delete(db, "k${i}")? }
+	}
+	db_commit(db)?
+	db_close(db)
+	small := size_of(path)?
+	assert small * 8 < full
+	db = db_open(path)?
+	assert len(db_scan(db, "k", "l", 0)) == 1500
+	assert db_get(db, "k29980") == "value 29980"
+	assert db_get(db, "long7") == repeat("7,", 40000)
+	db_close(db)
+	cleanup(path)
+}
+
+test "db_compact while the program runs" {
+	path := tmp_db("compact")
+	db := db_open(path)?
+	db_index(db, "t", "g")?
+	db_transaction(db, () => {
+		for i in 0..5000 { db_insert(db, "t", db_fields(["g", str(i % 10), "text", repeat("x", i % 100)]))? }
+		return true
+	})?
+	full := size_of(path)?
+	assert db_remove_rows(db, Query{table: "t", where: "g", max: "7"})? == 4000
+	db_compact(db)?
+	assert size_of(path)? < full / 2
+	assert db_count(db, Query{table: "t"}) == 1000
+	assert db_count(db, Query{table: "t", where: "g", eq: "8"}) == 500
+	assert db_insert(db, "t", db_fields(["g", "7"]))? == 5001
+	// Nothing to give back: it changes nothing.
+	db_compact(db)?
+	before := size_of(path)?
+	db_compact(db)?
+	assert size_of(path)? == before
+	db_begin(db)
+	db_compact(db) catch e { assert e == "db: db_compact inside a transaction" }
+	db_rollback(db)
+	db_close(db)
+	cleanup(path)
+}
+
+test "a transaction larger than its memory" {
+	path := tmp_db("large")
+	copy := tmp_db("largecopy")
+	db := db_open(path)?
+	db_put(db, "before", "1")?
+	text := repeat("0123456789", 100)
+	db.room = 1000
+	db_begin(db)
+	for i in 0..25000 { db_put(db, "k${(i * 7919) % 25000}", "${i}${text}")? }
+	// It is in the log already, and a program that dies here leaves nothing of it.
+	assert size_of("${path}-wal")? > 10000000
+	assert starts_with(db_get(db, "k7919") or "", "10123456789")
+	write_file(copy, read_file(path)?)?
+	write_file("${copy}-wal", read_file("${path}-wal")?)?
+	other := db_open(copy)?
+	assert len(db_scan(other, "", "", 0)) == 1
+	db_close(other)
+	db_rollback(db)
+	assert len(db_scan(db, "", "", 0)) == 1
+	db_begin(db)
+	for i in 0..25000 { db_put(db, "k${(i * 7919) % 25000}", "${i}${text}")? }
+	for i in 0..25000 {
+		if i % 2 == 0 { db_delete(db, "k${i}")? }
+	}
+	db_commit(db)?
+	assert len(db_scan(db, "", "", 0)) == 12501
+	assert starts_with(db_get(db, "k7919") or "", "10123456789")
+	db_close(db)
+	db = db_open(path)?
+	assert len(db_scan(db, "", "", 0)) == 12501
+	db_close(db)
+	cleanup(path)
+	cleanup(copy)
+}

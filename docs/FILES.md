@@ -148,21 +148,24 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | crypto_sign | 410 | Part of std/crypto: ECDSA signatures and keys, and ECDH, in constant time |
 | crypto_x25519 | 150 | Part of std/crypto: X25519 |
 | csv | 110 | CSV text as rows of fields, following RFC 4180 |
-| db | 280 | Embedded database in one file, with a write-ahead log |
-| db_log | 260 | Part of std/db: transactions, the write-ahead log and recovery |
-| db_pages | 500 | Part of std/db: bytes, the frame cache, pages and overflow values |
-| db_rows | 170 | Part of std/db: rows to bytes and back |
-| db_tables | 540 | Part of std/db: tables, indexes and queries |
-| db_tree | 280 | Part of std/db: the tree of keys: find, set, split, unset, walk |
+| db | 340 | Embedded database in one file, with a write-ahead log |
+| db_compact | 160 | Part of std/db: giving free pages back, by moving the last pages of the file into them |
+| db_group | 190 | Part of std/db: queries with `join`, `group` or `sum` |
+| db_log | 300 | Part of std/db: transactions, the write-ahead log and recovery |
+| db_pages | 510 | Part of std/db: bytes, the frame cache, pages and overflow values |
+| db_rows | 200 | Part of std/db: rows to bytes and back |
+| db_spill | 150 | Part of std/db: transactions larger than memory, whose pages go to the log before the commit |
+| db_tables | 550 | Part of std/db: tables, indexes and queries |
+| db_tree | 360 | Part of std/db: the tree of keys: find, set, split, unset, walk |
 | deque | 60 | A queue with two ends: push and pop at the front and at the back |
 | encoding | 150 | Hex and base64 text encodings of bytes |
 | fs | 120 | File access |
 | hash | 140 | Hash functions |
 | heap | 70 | A priority queue: items come out smallest key first |
 | host | 90 | What the interpreter of the compiler needs from the machine: words in a list of bytes, and on Linux the calls of the system with buffers in such a list |
-| http | 400 | Minimal blocking HTTP/1.1 server |
+| http | 410 | Minimal blocking HTTP/1.1 server |
 | http_client | 590 | HTTP/1.1 client, loaded by import "std/http" |
-| http_conn | 500 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
+| http_conn | 510 | Part of std/http: one connection of http_serve, from the bytes read to the answer sent |
 | http_file | 120 | Part of std/http: files as answers, ranges and content types |
 | http_serve | 560 | Part of std/http: http_serve, its workers and the event loop |
 | http_tls | 170 | Part of std/http: https for http_serve, and the redirect to it |
@@ -224,7 +227,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | tls_wasm | 10 | std/tls for WebAssembly, which has no sockets (compiler/target.lych). std/http_client needs these names to compile; a program that reaches them is refused ... |
 | tls_windows | 280 | TLS for std/http_client on Windows, through SChannel |
 | url | 240 | URLs, percent-encoding and query strings |
-| web | 380 | Websites on top of std/http, safe by default |
+| web | 370 | Websites on top of std/http, safe by default |
 | web_answer | 280 | Part of std/web: answers, forms with files and static files |
 | web_session | 200 | Part of std/web: sessions, logins and cookies |
 | ws | 310 | WebSockets (RFC 6455): the server side on top of http_serve, and a small client for ws:// |

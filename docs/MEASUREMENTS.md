@@ -46,7 +46,7 @@ Where Lychee stands against other languages, updated at each version. This table
 | 100,000 inserts in one transaction | 0.31 s | 1.5 s | not measured | 5 times faster |
 | 100,000 point reads | 0.11 s | 1.7 s | not measured | much faster, but Python's cost per call is included |
 | Commits per second, each synced to disk | 1,000 | 1,100 (WAL), 320 (default) | not measured | same as SQLite's WAL mode |
-| Rows with an indexed field, inserted in one transaction | 0.58 s | 0.48 s | not measured | 1.2 times slower |
+| Rows with an indexed field, inserted in one transaction | 0.25 s | 0.33 s | not measured | 1.3 times faster |
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
 | Language tests passing | 411 on each system (386 language and library, 25 of the compiler in Lychee) | | | |

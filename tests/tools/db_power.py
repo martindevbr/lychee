@@ -28,7 +28,9 @@ EXE = ".exe" if os.name == "nt" else ""
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
 
 # Transactions of several sizes, a log that starts again many times, and closing and opening
-# in between. The mark says that a commit has returned.
+# in between. Every ninth transaction writes a long value, which the next one deletes: much of the
+# file is free then, and it shrinks, alone or, after a few more transactions, by db_compact. Most transactions are larger than the
+# memory they may use, 3 pages here. The mark says that a commit has returned.
 WRITER = '''import "std/db"
 
 fn main() ! {
@@ -42,8 +44,11 @@ fn main() ! {
 			db_put(db, "n", str(n))?
 			for k in 0..(n * 7) % 5 + 1 { db_put(db, "k${n}-${k}", repeat("${n};", (n * 131) % 2500))? }
 			if n > 12 { for k in 0..5 { db_delete(db, "k${n - 12}-${k}")? } }
+			if n % 9 == 4 { db_put(db, "big", repeat("${n}.", 150000 - n % 2 * 100000))? }
+			if n % 9 == 5 { db_delete(db, "big")? }
 			db_commit(db)?
 			if __os_mark(n) { }
+			if n % 18 == 15 { db_compact(db)? }
 		}
 		if round % 2 == 0 { db_close(db) } else { __os_leave(db.fd, db.wal) }
 	}
@@ -52,7 +57,7 @@ fn main() ! {
 
 CHECKER = '''import "std/db"
 
-fn check(path str) !str {
+fn check(path str, moment int) !str {
 	db := db_open(path)?
 	n := parse_int(db_get(db, "n") or "0")?
 	keys := 0
@@ -64,9 +69,17 @@ fn check(path str) !str {
 	}
 	found := len(db_scan(db, "", "", 0))
 	if n > 0 { found -= 1 }
+	if n % 9 == 4 {
+		found -= 1
+		if db_get(db, "big") != repeat("${n}.", 150000 - n % 2 * 100000) { fail "n=${n}: the long value is wrong" }
+	}
 	if found != keys { fail "n=${n}: ${found} keys, not ${keys}" }
 	// It goes on from here.
 	db_put(db, "n", str(n + 1000))?
+	if moment % 3 == 0 {
+		db_compact(db)?
+		if len(db_scan(db, "k", "l", 0)) != keys { fail "n=${n}: compacting lost keys" }
+	}
 	db_close(db)
 	again := db_open(path)?
 	if db_get(again, "n") != str(n + 1000) { fail "a write after the repair is lost" }
@@ -75,10 +88,12 @@ fn check(path str) !str {
 }
 
 fn main() {
+	moment := 0
 	while true {
+		moment += 1
 		path := read_line() or ""
 		if path == "" { break }
-		println(check(path) catch e { "ERROR ${e}" })
+		println(check(path, moment) catch e { "ERROR ${e}" })
 		flush()
 	}
 }
@@ -159,8 +174,9 @@ def build(tmp):
         assert sorted(found) == ["delete", "open_excl", "pwrite", "sync", "sync_dir", "truncate"], found
     p = os.path.join(tmp, "std", "db.lych")
     s = open(p, encoding="utf-8").read()
-    s, k = re.subn(r"const __DB_LOG_LIMIT = \d+", "const __DB_LOG_LIMIT = 90000", s)
-    assert k == 1
+    for name, n in (("LOG_LIMIT", 90000), ("DIRTY", 3), ("PENDING", 3)):
+        s, k = re.subn(r"const __DB_%s = \d+" % name, "const __DB_%s = %d" % (name, n), s)
+        assert k == 1, name
     # Test functions of the traced system layer, under names a program may use.
     s += '\nfn db_mark(n int) { __os_mark(n) }\nfn db_leave(db Db) { __os_leave(db.fd, db.wal) }\n'
     open(p, "w", encoding="utf-8", newline="\n").write(s)

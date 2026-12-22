@@ -17,6 +17,9 @@
 // epoch has nothing that the main file lacks: it is what a deleted or replaced database left
 // behind, and is dropped.
 //
+// A transaction that changes more than __DB_DIRTY pages writes them to the log before its
+// commit (std/db_spill).
+//
 // Memory: page images as they are on disk sit in a frame cache of __DB_FRAMES pages,
 // replaced by the clock method. Lookups binary-search those images in place. A page that
 // is changed is decoded into a DbNode; changed pages stay in memory until the commit, and
@@ -41,13 +44,30 @@ import "std/json"
 import "std/db_pages"
 import "std/db_tree"
 import "std/db_log"
+import "std/db_spill"
+import "std/db_compact"
+import "std/db_group"
 import "std/db_rows"
 import "std/db_tables"
 
 const __DB_FRAMES = 4095
 const __DB_NODES = 1024
 const __DB_MAX_KEY = 1000
+// A page with fewer bytes than the first looks for a neighbour to share a page with, which then
+// has at most the second.
+const __DB_SMALL = 1365
+const __DB_ROOMY = 3400
 const __DB_LOG_LIMIT = 4194304
+// Changed pages a transaction keeps in memory before they go to the log. Fewer save memory, but
+// changes in random order to a larger part of the database then write its pages again and again.
+const __DB_DIRTY = 32768
+// Entries of indexes that wait to be written in order (std/db_rows).
+const __DB_PENDING = 20000
+// How a record of the log starts: one written in one go, and one written page by page
+// (std/db_spill); and the last word of both.
+const __DB_RECORD = 4848196440093917516
+const __DB_LARGE = 4848196440093917260
+const __DB_END = 5642810640193604677
 const __DB_IDX_TEXT = 400
 
 // One page, decoded. kind: 1 leaf, 2 branch, 3 overflow, 4 free.
@@ -80,12 +100,14 @@ struct Db {
 	root int
 	npages int
 	free int
+	// How many pages are free, -1 when it is not known.
+	nfree int
 	// Decoded pages by page number: every changed page and some clean ones.
 	nodes []?DbNode
 	loaded int
 	dirty []int
 	depth int
-	// root, npages and free when the transaction began, for db_rollback.
+	// root, npages, free and nfree when the transaction began, for db_rollback.
 	snap []int
 	// Frame cache: blocks of 63 page images, the page in each frame (0: none), the frame
 	// of each page plus one (0: none), the clock bits and the clock hand.
@@ -96,6 +118,22 @@ struct Db {
 	hand int
 	// table -> indexed fields, filled when first needed.
 	idx map[str][]str
+	// What the transaction under way still has to write: entries of indexes, and the last id
+	// given in each table.
+	pend []str
+	seqs map[str]int
+	// The leaf that __db_set used last and the keys it may hold, from the first to before the
+	// second ("" for no end). None when the tree has changed otherwise.
+	near ?DbNode
+	near_lo str
+	near_hi str
+	// How many changed pages stay in memory, and the record of the transaction under way that
+	// has pages in the log already: the slot of each page (0: none), the checksum of each slot,
+	// and room for one.
+	room int
+	slots []int
+	sums []int
+	slot []byte
 	page []byte
 	open bool
 	// The thread that opened it, known by the address of its heap.
@@ -121,6 +159,14 @@ struct Query {
 	// One more condition that the rows have to pass, which may have another in turn. Only its
 	// where, eq, min, max, prefix and also count.
 	also ?Query
+	// A second table: its rows whose field `to` equals the field `on` of the first ("" is the
+	// id, for one of the two). Its fields are named TABLE_FIELD, in the rows and in the query.
+	join str
+	on str
+	to str
+	// One row for each value of a field, with "count" and, for the numbers in `sum`, "sum".
+	group str
+	sum str
 }
 
 // A row from pairs of names and values: db_fields(["title", t, "done", "0"]).
@@ -146,7 +192,7 @@ fn db_open(path str) !Db {
 		__os_close(fd)
 		fail "db: cannot open ${path}-wal"
 	}
-	db := Db{path: path, fd: fd, wal: wal, nodes: make([]?DbNode, 0), dirty: make([]int, 0), snap: [0, 0, 0], fblocks: make([][]byte, 0), fpage: make([]int, 0), fslot: make([]int, 0), fref: make([]int, 0), idx: make(map[str][]str), page: make([]byte, 4096), open: true, owner: __free_lists}
+	db := Db{path: path, fd: fd, wal: wal, nodes: make([]?DbNode, 0), dirty: make([]int, 0), snap: [0, 0, 0, 0], fblocks: make([][]byte, 0), fpage: make([]int, 0), fslot: make([]int, 0), fref: make([]int, 0), idx: make(map[str][]str), pend: make([]str, 0), seqs: make(map[str]int), room: __DB_DIRTY, slots: make([]int, 0), sums: make([]int, 0), slot: make([]byte, 4104), page: make([]byte, 4096), open: true, owner: __free_lists}
 	__db_recover(db) catch e {
 		// The log stays: it may have what the main file lacks.
 		if db.open { __db_shut(db) }
@@ -159,6 +205,7 @@ fn db_close(db Db) {
 	if !db.open { return }
 	if db.depth > 0 { db_rollback(db) }
 	__db_checkpoint(db) catch e { }
+	__db_tidy(db)
 	if !db.open { return }
 	clean := db.walsize <= 32
 	__os_close(db.fd)
@@ -196,11 +243,24 @@ fn db_rollback(db Db) {
 		}
 	}
 	db.dirty = make([]int, 0)
+	// Pages that were changed, written to the log and read again are clean, but not of the file.
+	for p, k in db.slots {
+		if k != 0 && p < len(db.nodes) {
+			if db.nodes[p] != none { db.loaded -= 1 }
+			db.nodes[p] = none
+		}
+	}
+	__db_unspill(db)
+	if db.open { __os_truncate(db.wal, db.walsize) }
 	db.root = db.snap[0]
 	db.npages = db.snap[1]
 	db.free = db.snap[2]
+	db.nfree = db.snap[3]
 	db.depth = 0
 	db.idx = make(map[str][]str)
+	db.pend = make([]str, 0)
+	db.seqs = make(map[str]int)
+	db.near = none
 }
 
 // Runs f as one change: everything it writes is saved together when it returns, and nothing of

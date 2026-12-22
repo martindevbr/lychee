@@ -1,0 +1,150 @@
+// Part of std/db: transactions larger than memory, whose pages go to the log before the commit.
+//
+// The record of such a transaction grows page by page: each page has one slot of 4104 bytes, its
+// number and its image, and is written there again when it changes again. Slot 0 is for the meta
+// page. The header comes last, at the commit, with the count of slots and before the checksum,
+// so until then there is no record. The checksum adds up one of each slot, in any order.
+
+// The checksum of slot k, whose 4104 bytes are at b.
+fn __db_slot_sum(k int, b int) int {
+	return __db_sum(__wmul(k * 2 + 1, -7046029254386353131), b, 4104)
+}
+
+// The slot of page p in the record under way, a new one when it has none.
+fn __db_slot_of(db Db, p int) int {
+	if len(db.sums) == 0 { append(db.sums, 0) }
+	while len(db.slots) <= p { append(db.slots, 0) }
+	if db.slots[p] == 0 && p != 0 {
+		db.slots[p] = len(db.sums)
+		append(db.sums, 0)
+	}
+	return db.slots[p]
+}
+
+// Writes the image of page p at address image into its slot. False when the disk refuses.
+fn __db_spill_page(db Db, p int, image int) bool {
+	k := __db_slot_of(db, p)
+	b := __buf(__addr(db.slot))
+	__st(b, p)
+	__copy(b + 8, image, 4096)
+	db.sums[k] = __db_slot_sum(k, b)
+	if !__os_pwrite(db.wal, b, 4104, db.walsize + 32 + k * 4104) { return false }
+	__db_frame_update(db, p, image)
+	return true
+}
+
+// Between two operations of a transaction: when it has changed many pages, they go to the log
+// and their decoded forms are dropped.
+fn __db_ease(db Db) {
+	if len(db.dirty) > db.room {
+		if __db_spill(db) { __db_trim(db) }
+	} else if db.loaded > len(db.dirty) + 2 * __DB_NODES {
+		__db_trim(db)
+	}
+}
+
+// Writes every changed page to the log, 64 consecutive slots at a time. False when the disk
+// refuses: the pages that could not be written stay in memory, and the commit tries again.
+fn __db_spill(db Db) bool {
+	db.near = none
+	pages := db.dirty
+	sort_ints(pages)
+	buf := make([]byte, 64 * 4104)
+	b := __buf(__addr(buf))
+	i := 0
+	while i < len(pages) {
+		first := __db_slot_of(db, pages[i])
+		m := 0
+		while m < 64 && i + m < len(pages) && __db_slot_of(db, pages[i + m]) == first + m {
+			p := pages[i + m]
+			a := b + m * 4104
+			if c := __db_cached(db, p) {
+				__db_encode(c, a + 8)
+			} else {
+				__db_die(db, "changed page ${p} left the cache")
+			}
+			__st(a, p)
+			db.sums[first + m] = __db_slot_sum(first + m, a)
+			__db_frame_update(db, p, a + 8)
+			m += 1
+		}
+		if !__os_pwrite(db.wal, b, m * 4104, db.walsize + 32 + first * 4104) {
+			db.dirty = pages[i..]
+			return false
+		}
+		for p in pages[i..i + m] {
+			if c := __db_cached(db, p) { c.dirty = false }
+		}
+		i += m
+	}
+	db.dirty = make([]int, 0)
+	return true
+}
+
+// Forgets the record under way. The images of its pages in the frames were never in the file.
+fn __db_unspill(db Db) {
+	if len(db.sums) == 0 { return }
+	for p, k in db.slots {
+		if k != 0 && p < len(db.fslot) && db.fslot[p] != 0 {
+			db.fpage[db.fslot[p] - 1] = 0
+			db.fslot[p] = 0
+		}
+	}
+	db.slots = make([]int, 0)
+	db.sums = make([]int, 0)
+}
+
+// The commit of a transaction that has pages in the log already.
+fn __db_commit_spilled(db Db) ! {
+	b := __buf(__addr(db.page))
+	ok := __db_spill(db)
+	__db_encode_meta(db, b)
+	ok = ok && __db_spill_page(db, 0, b)
+	total := len(db.sums)
+	__st(b, __DB_LARGE)
+	__st(b + 8, db.salt)
+	__st(b + 16, total)
+	__st(b + 24, 0)
+	h := __db_sum(13, b, 32)
+	for s in db.sums { h = __wadd(h, s) }
+	end := db.walsize + 32 + total * 4104
+	__st(b + 32, h)
+	__st(b + 40, __DB_END)
+	ok = ok && __os_pwrite(db.wal, b + 32, 16, end) && __os_pwrite(db.wal, b, 32, db.walsize)
+	if !ok || !__os_sync(db.wal) {
+		db_rollback(db)
+		fail "db: cannot write the log of ${db.path}"
+	}
+	start := db.walsize + 32
+	db.walsize = end + 16
+	// The record is safe: now the pages go to their place, in runs of consecutive pages.
+	__db_encode_meta(db, b)
+	ok = __os_pwrite(db.fd, b, 4096, 0)
+	buf := make([]byte, 255 * 4096)
+	rb := __buf(__addr(buf))
+	p := 1
+	while p < len(db.slots) {
+		run := 0
+		first := p
+		while p < len(db.slots) && db.slots[p] != 0 && run < 255 {
+			if p < len(db.fslot) && db.fslot[p] != 0 {
+				__copy(rb + run * 4096, __db_faddr(db, db.fslot[p] - 1), 4096)
+			} else if __os_pread(db.wal, rb + run * 4096, 4096, start + db.slots[p] * 4104 + 8) != 4096 {
+				ok = false
+			}
+			run += 1
+			p += 1
+		}
+		if run == 0 {
+			p += 1
+		} else if !ok || !__os_pwrite(db.fd, rb, run * 4096, first * 4096) {
+			// The log has the changes: closed without touching it, the next db_open replays it.
+			__db_shut(db)
+			fail "db: cannot write ${db.path}; the database is closed and db_open replays its log"
+		}
+	}
+	db.slots = make([]int, 0)
+	db.sums = make([]int, 0)
+	db.snap = [db.root, db.npages, db.free, db.nfree]
+	__db_trim(db)
+}

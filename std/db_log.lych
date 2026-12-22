@@ -4,12 +4,15 @@ fn __db_begin(db Db) {
 	__db_check(db)
 	if db.depth == 0 {
 		__db_trim(db)
-		db.snap = [db.root, db.npages, db.free]
+		db.snap = [db.root, db.npages, db.free, db.nfree]
+	} else {
+		__db_ease(db)
 	}
 	db.depth += 1
 }
 
 fn __db_end(db Db) ! {
+	if db.depth == 1 { __db_flush(db) }
 	db.depth -= 1
 	if db.depth == 0 { __db_commit(db)? }
 }
@@ -29,7 +32,15 @@ fn __db_wal_header(db Db) ! {
 
 // Writes the changed pages: first a log record, synced, then the main file.
 fn __db_commit(db Db) ! {
-	if len(db.dirty) == 0 { return }
+	if len(db.sums) > 0 { __db_commit_spilled(db)? } else { __db_commit_whole(db)? }
+	if db.walsize > __DB_LOG_LIMIT {
+		__db_checkpoint(db)?
+		__db_tidy(db)
+	}
+}
+
+fn __db_commit_whole(db Db) ! {
+	if len(db.dirty) == 0 && db.npages == db.snap[1] { return }
 	pages := db.dirty[..]
 	sort_ints(pages)
 	// Record: magic, salt, page count, 0; then page number and image for each page,
@@ -39,7 +50,7 @@ fn __db_commit(db Db) ! {
 	room := 32 + chunk * 4104 + 16
 	buf := make([]byte, room)
 	b := __buf(__addr(buf))
-	__st(b, 4848196440093917516)
+	__st(b, __DB_RECORD)
 	__st(b + 8, db.salt)
 	__st(b + 16, total)
 	__st(b + 24, 0)
@@ -66,7 +77,7 @@ fn __db_commit(db Db) ! {
 	}
 	h = __db_sum(h, b, at)
 	__st(b + at, h)
-	__st(b + at + 8, 5642810640193604677)
+	__st(b + at + 8, __DB_END)
 	at += 16
 	ok = ok && __os_pwrite(db.wal, b, at, off)
 	off += at
@@ -94,7 +105,7 @@ fn __db_commit(db Db) ! {
 		if !__os_pwrite(db.fd, b, run * 4096, start * 4096) { ok = false }
 	}
 	db.dirty = make([]int, 0)
-	db.snap = [db.root, db.npages, db.free]
+	db.snap = [db.root, db.npages, db.free, db.nfree]
 	__db_trim(db)
 	// The pages are in the log, which replays them on the next open.
 	if !ok {
@@ -105,7 +116,6 @@ fn __db_commit(db Db) ! {
 		db.open = false
 		fail "db: cannot write ${db.path}; the database is closed and db_open replays its log"
 	}
-	if db.walsize > __DB_LOG_LIMIT { __db_checkpoint(db)? }
 }
 
 // The main file holds every change: sync it and start the log again.
@@ -165,29 +175,47 @@ fn __db_main_epoch(db Db) int {
 // before epochs. Returns whether there were any.
 fn __db_replay(db Db, old bool) !bool {
 	size := __os_size(db.wal)
-	head := make([]byte, 32)
-	hb := __buf(__addr(head))
+	buf := make([]byte, 255 * 4104)
+	b := __buf(__addr(buf))
 	off := 32
 	while off + 48 <= size {
-		if __os_pread(db.wal, hb, 32, off) != 32 { break }
-		n := __ld(hb + 16)
-		if __ld(hb) != 4848196440093917516 || __ld(hb + 8) != db.salt || n <= 0 || n > (size - off) / 4104 { break }
-		body := n * 4104
-		rec := make([]byte, 32 + body + 16)
-		rb := __buf(__addr(rec))
-		if __os_pread(db.wal, rb, 32 + body + 16, off) != 32 + body + 16 { break }
-		if __ld(rb + 32 + body) != __db_sum(13, rb, 32 + body) || __ld(rb + 40 + body) != 5642810640193604677 { break }
-		// The first page of a record is the meta page.
-		if old && __ld(rb + 40 + 48) != 0 { break }
-		// Its count of pages: a page that is new to the file is in the record.
-		pages := __ld(rb + 40 + 24)
-		if __ld(rb + 32) != 0 || pages > __os_size(db.fd) / 4096 + n { fail "db: the log of ${db.path} is damaged" }
-		for k in 0..n {
-			e := rb + 32 + k * 4104
-			if __ld(e) < 0 || __ld(e) >= pages { fail "db: the log of ${db.path} is damaged" }
-			if !__os_pwrite(db.fd, e + 8, 4096, __ld(e) * 4096) { fail "db: cannot write ${db.path}" }
+		if __os_pread(db.wal, b, 32, off) != 32 { break }
+		n := __ld(b + 16)
+		large := __ld(b) == __DB_LARGE
+		if (__ld(b) != __DB_RECORD && !large) || __ld(b + 8) != db.salt || n <= 0 || n > (size - off - 48) / 4104 { break }
+		// First its checksum, then its pages: a record may be longer than memory.
+		h := __db_sum(13, b, 32)
+		meta := make([]int, 3)
+		done := 0
+		while done < n {
+			m := min(n - done, 255)
+			if __os_pread(db.wal, b, m * 4104, off + 32 + done * 4104) != m * 4104 { return off > 32 }
+			// The first page of a record is the meta page.
+			if done == 0 { meta = [__ld(b), __ld(b + 8 + 24), __ld(b + 8 + 48)] }
+			if large {
+				for k in 0..m { h = __wadd(h, __db_slot_sum(done + k, b + k * 4104)) }
+			} else {
+				h = __db_sum(h, b, m * 4104)
+			}
+			done += m
 		}
-		off += 48 + body
+		end := off + 32 + n * 4104
+		if __os_pread(db.wal, b, 16, end) != 16 || __ld(b) != h || __ld(b + 8) != __DB_END { break }
+		if old && meta[2] != 0 { break }
+		// Its count of pages: a page that is new to the file is in the record.
+		if meta[0] != 0 || meta[1] > __os_size(db.fd) / 4096 + n { fail "db: the log of ${db.path} is damaged" }
+		done = 0
+		while done < n {
+			m := min(n - done, 255)
+			if __os_pread(db.wal, b, m * 4104, off + 32 + done * 4104) != m * 4104 { fail "db: cannot read the log of ${db.path}" }
+			for k in 0..m {
+				e := b + k * 4104
+				if __ld(e) < 0 || __ld(e) >= meta[1] { fail "db: the log of ${db.path} is damaged" }
+				if !__os_pwrite(db.fd, e + 8, 4096, __ld(e) * 4096) { fail "db: cannot write ${db.path}" }
+			}
+			done += m
+		}
+		off = end + 16
 	}
 	return off > 32
 }
@@ -226,7 +254,10 @@ fn __db_recover(db Db) ! {
 	db.root = __ld(b + 16)
 	db.npages = __ld(b + 24)
 	db.free = __ld(b + 32)
-	db.snap = [db.root, db.npages, db.free]
+	db.nfree = -1
+	if __ld(b + 72) == __db_sum(15, b + 64, 8) { db.nfree = __ld(b + 64) }
+	if db.free == 0 { db.nfree = 0 }
+	db.snap = [db.root, db.npages, db.free, db.nfree]
 	if applied || epoch == 0 || (ours && size > 32) {
 		if epoch == 0 { db.salt = __db_random_epoch() }
 		__db_next_epoch(db)?
@@ -236,6 +267,8 @@ fn __db_recover(db Db) ! {
 		db.salt = epoch
 		__db_wal_header(db)?
 	}
+	// Pages past the last one: a compaction that ended before it could cut them off.
+	if __os_size(db.fd) > db.npages * 4096 { __os_truncate(db.fd, db.npages * 4096) }
 	// The name of a new log has to be on the disk too.
 	if size == 0 { __os_sync_dir(db.path) }
 }
@@ -247,7 +280,8 @@ fn __db_create(db Db) ! {
 	db.root = 1
 	db.npages = 2
 	db.free = 0
-	db.snap = [db.root, db.npages, db.free]
+	db.nfree = 0
+	db.snap = [db.root, db.npages, db.free, db.nfree]
 	b := __buf(__addr(db.page))
 	leaf := __db_new_node(1, 1)
 	leaf.size = 8

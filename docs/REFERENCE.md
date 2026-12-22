@@ -301,7 +301,7 @@ if starts_with(req.path, "/.well-known/acme-challenge/") {
 
 `Response{status: 200, file: "intro.mp4"}` from a handler of `http_serve` or `web_serve` sends the file in pieces, with its content type and `Range` requests. `import "std/ws"` adds WebSockets on the same port: `return ws_accept(req, chat, state)` runs `fn chat(ws Ws, state T) !` on a thread of its own, with `ws_read`, `ws_send` and rooms for `ws_broadcast`. Both are described in [MODULES.md](modules/ws.md); a chat with its page is [examples/chat.lych](../examples/chat.lych).
 
-`http_max_body("/upload", 500 * 1048576)`, before the server starts, lets that path and those below it take larger bodies than the 16 MB of the others. The files of a form then go to disk while they arrive, and are deleted after the handler unless it keeps them. `http_max_conns(n)` changes how many connections may be open. See [MODULES.md](modules/web.md#large-uploads).
+`http_max_body("/upload", 500 * 1048576)`, before the server starts, lets that path and those below it take larger bodies than the 16 MB of the others. The files of a form then go to disk while they arrive, and are deleted after the handler unless it keeps them. `http_max_conns(n)` changes how many connections may be open; one client address gets a quarter of them. See [MODULES.md](modules/web.md#large-uploads).
 
 ## Websites: std/web
 
@@ -910,6 +910,7 @@ while true {
 ```
 db_open(path str) !Db                  creates the file when missing; the log is path-wal; one program at a time
 db_close(db Db)                        writes everything, removes the log
+db_compact(db Db) !                    gives the space of deleted data back at once; it also happens by itself when most of the file is free
 db_put(db Db, key str, value str) !    keys up to 999 bytes, values of any length; any bytes
 db_get(db Db, key str) ?str
 db_delete(db Db, key str) !bool        false when absent
@@ -930,10 +931,10 @@ db_count(db Db, q Query) int
 db_remove_rows(db Db, q Query) !int
 db_json(rows []map[str]str) str                     JSON array of objects, every value a JSON string
 
-struct Query { table str, where str, eq ?str, min ?str, max ?str, prefix ?str, order str, desc bool, limit int, offset int }
+struct Query { table str, where str, eq ?str, min ?str, max ?str, prefix ?str, order str, desc bool, limit int, offset int, also ?Query, join str, on str, to str, group str, sum str }
 ```
 
-A row is a `map[str]str` and always has an `"id"`. Tables need no declaration. A `Query` tests the field `where` against the given `eq`, `min` and `max` (both included) and `prefix`; with `where` empty every row passes. Rows come sorted by `order` (the id when empty), largest first with `desc`, then `offset` rows are skipped and at most `limit` returned (0: all). Values written as `str(n)` compare as numbers and before other text; other text compares by bytes. `where` on `"id"` or on a field with `db_index` reads only the matching rows. Each change outside `db_begin`/`db_commit` waits for the disk, so put many changes in one transaction. A damaged page is a runtime error, like an index out of range, and closes the database.
+A row is a `map[str]str` and always has an `"id"`. Tables need no declaration. A `Query` tests the field `where` against the given `eq`, `min` and `max` (both included) and `prefix`; with `where` empty every row passes. Rows come sorted by `order` (the id when empty), largest first with `desc`, then `offset` rows are skipped and at most `limit` returned (0: all). Values written as `str(n)` compare as numbers and before other text; other text compares by bytes. `where` on `"id"` or on a field with `db_index` reads only the matching rows. `also` is one more condition. `join: "users", on: "user"` adds to each row the row of `users` with the id in `user`, its fields named `users_name`, usable in the whole query; `join: "posts", to: "user"` goes the other way. `group: "user", sum: "total"` gives one row for each value, with `"count"` and `"sum"`; `sum` alone, one row for all. Each change outside `db_begin`/`db_commit` waits for the disk, so put many changes in one transaction. A damaged page is a runtime error, like an index out of range, and closes the database.
 
 ```
 db := db_open("blog.db")?

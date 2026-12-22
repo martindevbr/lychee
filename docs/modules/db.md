@@ -20,9 +20,14 @@ db_close(db)
 ```
 db_open(path str) !Db        opens the file, creating it when missing; replays the log after a crash
 db_close(db Db)              writes everything to the main file, removes the log, closes
+db_compact(db Db) !          makes the file as small as its content allows
 ```
 
 The database is the file at `path` and its log `path-wal`, created next to it. Only one program at a time can have a database open: a second `db_open` of the same file, from any program, fails until the first one closes it. Using a `Db` after `db_close` stops the program. Without `db_close` nothing committed is lost: the next `db_open` replays the log. A file that is not a database makes `db_open` fail with `db: app.db is not a database or its first page is damaged`.
+
+Pages that deletions leave less than a third full join a neighbour, and pages that become free are used by later writes. The file gets smaller by itself when more than half of its pages are free and at most 16 MB are in use, at a `db_close` or when the log starts over. `db_compact` does it at any time while the program runs, for a file of any size: the last pages move into the free places, in one transaction, and the end of the file is cut off. It takes time in line with the size of the file.
+
+Files of older versions open as they are. A file that this version wrote opens in older versions too once it was closed with `db_close`; before that its log may hold a large transaction, which only this version reads.
 
 ## Keys and values
 
@@ -97,6 +102,12 @@ struct Query {
 	desc bool        largest first
 	limit int        at most this many rows; 0 means all
 	offset int       skip this many rows first
+	also ?Query      one more condition
+	join str         a second table
+	on str           the field of table that matches; "" means the id
+	to str           the field of join that matches; "" means the id
+	group str        one row for each value of this field
+	sum str          the field to add up
 }
 ```
 
@@ -108,6 +119,28 @@ Query{table: "cards", where: "board", eq: id, also: Query{where: "column", eq: "
 
 An `also` uses only `where`, `eq`, `min`, `max`, `prefix` and its own `also`. The order in which the conditions are written does not matter: the query reads the rows of an `id` or of an indexed field with `eq` when there is one, and tests the others on them.
 
+**Two tables.** `join` names a second table, and `on` the field of the first that holds its id. Each row of the result has the fields of both, those of the second as `TABLE_FIELD`:
+
+```
+// The newest 20 posts, each with "users_name" and the other fields of its author.
+db_select(db, Query{table: "posts", join: "users", on: "user", desc: true, limit: 20})
+// The other way: the users of a city, once for each of their posts.
+db_select(db, Query{table: "users", where: "city", eq: "Porto", join: "posts", to: "user"})
+```
+
+With both `on` and `to`, neither is the id. Rows without a match are left out. `where`, `order`, `group`, `sum` and the conditions of `also` take fields of either table, those of the second by the same long name (`where: "users_city"`). The first table is read through the index of its condition, and then the second by id or by the index on `to`; without that index it is read once as a whole. So give as `table` the one whose condition leaves the fewest rows. One `join` per query.
+
+**Counts and sums.** With `group` the result has one row for each value of that field, with the value, `"count"` and, when `sum` names a field, `"sum"`. `order` can be `"count"` or `"sum"`; without it the rows come in the order of the values. `sum` alone gives one row for everything.
+
+```
+// The ten customers who paid the most.
+db_select(db, Query{table: "orders", where: "paid", eq: "1", join: "customers", on: "customer", group: "customers_name", sum: "total", order: "sum", desc: true, limit: 10})
+// How much there is in all.
+db_select(db, Query{table: "orders", sum: "total"})[0]["sum"]
+```
+
+Text that is not a number counts as zero. Whole numbers add up exactly; with fractions the sum is a float, so store money in cents. `db_count` gives the number of joined rows or of groups, `db_select_as` reads them into structs with these field names, and `db_remove_rows` refuses such queries. Without a join nothing but the groups is kept in memory; the rows of a join are, except with a `limit` in the order of the first table.
+
 Fields left out of a `Query` literal are empty, zero or `none`, so a query names only what it needs: `Query{table: "posts", desc: true, limit: 20}` is the 20 newest posts. The tests on `where` that are given must all pass. Rows come sorted by `order`, and rows with equal values in id order (reversed with `desc`).
 
 **Order of values.** A value written the way `str(n)` writes a whole number (`"42"`, `"-7"`, not `"007"` or `"4.5"`) compares as that number, and before any other text. Other text compares by its bytes. This order is used by `min`, `max` and `order`. Store numbers as `str(n)` and they sort as numbers.
@@ -116,15 +149,15 @@ Fields left out of a `Query` literal are empty, zero or `none`, so a query names
 
 ## How it works
 
-The file is a B+tree of 4096-byte pages. A commit first appends the images of the changed pages to the log, as one record with a checksum, and waits until the log is on the disk (`FlushFileBuffers` on Windows, `fsync` on Linux). Then it writes the pages into the main file. When the log passes 4 MB the main file is synced and the log starts over. `db_open` replays every complete record of the log, so after a crash, at any moment, each transaction is either fully there or not at all; a record cut short or damaged is ignored with every record after it. A page image of the main file that a crash left half written is replaced by the log. The log and the main file carry the same number, a random one for each database that goes up each time the log starts over, so a log that a deleted or replaced file left behind is dropped and never mixed into another database. A file that is no database is refused and left as it is, with its log. `tests/tools/db_power.py` checks this by losing, at hundreds of moments of a run, any part of what was not synced yet. Up to 4095 page images (16 MB) are cached in memory and searched in place; the pages a transaction changes stay in memory until it commits.
+The file is a B+tree of 4096-byte pages. A commit first appends the images of the changed pages to the log, as one record with a checksum, and waits until the log is on the disk (`FlushFileBuffers` on Windows, `fsync` on Linux). Then it writes the pages into the main file. When the log passes 4 MB the main file is synced and the log starts over. `db_open` replays every complete record of the log, so after a crash, at any moment, each transaction is either fully there or not at all; a record cut short or damaged is ignored with every record after it. A page image of the main file that a crash left half written is replaced by the log. The log and the main file carry the same number, a random one for each database that goes up each time the log starts over, so a log that a deleted or replaced file left behind is dropped and never mixed into another database. A file that is no database is refused and left as it is, with its log. `tests/tools/db_power.py` checks this by losing, at hundreds of moments of a run, any part of what was not synced yet. Up to 4095 page images (16 MB) are cached in memory and searched in place; the pages a transaction changes stay in memory until it commits, or until there are 32,768 of them (128 MB): then they go to the log, where they count for nothing until the commit adds the head of the record. The entries of indexes wait in memory and are written in order, 20,000 at a time, before anything reads them and at the commit, so that rows in any order change each page of an index only once or twice. `tests/tools/db_model.py` compares random work with a map, on a copy of the library with limits a thousand times smaller, and checks that each page of the file is used exactly once.
 
 Keys of the tables live in the same tree as the keys of `db_put`, under a different first byte, so they never collide. A row is one entry; an index is one entry per row, its key built from the value and the id.
 
 ## Limits
 
 - One program at a time, and one thread: there is no sharing between processes and no locking inside a program.
-- The pages a transaction changes stay in memory until the commit: a transaction of a million new short keys and values takes about 250 MB. Commit in batches of some thousands when loading a lot of data.
-- The file does not shrink. Pages freed by deletions are reused by later writes; a page that is only partly empty is not merged with its neighbors.
+- A transaction of any size works, and takes up to about 500 MB of memory. Past 128 MB of changed pages it is slow when its keys come in random order, since the same pages are written many times: four million random keys took 98 s, and 15 s with all pages in memory. Sort such keys before loading them.
+- A program that shares its data with others has to serve it, with `http_serve` for instance.
 - An index keeps the first 400 bytes of a text value. Queries still compare whole values, but rows whose indexed values share their first 400 bytes come out of an index in id order.
 - A page that cannot be read or does not make sense is a runtime error naming the file (`trap: db: damaged page 12 in app.db`): it stops the program, or ends one request of `http_serve`, and closes the database. Writes report their errors through `!`.
-- No SQL, no joins, one field per index, and conditions that all have to hold (`also`), not one or the other. For an OR, join two queries in code.
+- No SQL, one join per query and no outer join, one field per index, and conditions that all have to hold (`also`), not one or the other. For an OR, join two queries in code.
