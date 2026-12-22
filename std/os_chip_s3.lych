@@ -1,40 +1,72 @@
 // The ESP32-S3: its serial ports, pins and exceptions, for os_chip.lych and std/chip.
 
-// ---- the serial port ----
-// UART0, which the boot code of the chip leaves at 115200 baud, and the USB port that many
-// boards have instead (it drops what nobody reads).
+// ---- the serial ports ----
+// UART0, which the boot code of the chip leaves at 115200 baud, and the USB port of the chip.
+// Which of the two has somebody at the other end shows when the program runs: a computer at the
+// USB port sends a mark each millisecond. Then the USB port gets everything and UART0 what it
+// has room for; without a computer there, or when nobody takes the bytes for 50 ms, UART0 gets
+// everything.
 
 const __UART_FIFO = 0x60000000
 const __UART_STATUS = 0x6000001C
 const __USB_FIFO = 0x60038000
 const __USB_CONF = 0x60038004
+const __USB_RAW = 0x60038008
+
+// Nobody read the USB port the last time.
+global __usb_full bool
+
+// Whether the USB port takes a byte now; waits a little for it.
+fn __usb_room() bool {
+	// Bit 1: a mark of a computer has come since the start.
+	if __reg_get(__USB_RAW) & 2 == 0 { return false }
+	if __reg_get(__USB_CONF) & 2 == 0 {
+		if __usb_full { return false }
+		end := __timer_ticks() + 800000
+		while __reg_get(__USB_CONF) & 2 == 0 {
+			if __timer_ticks() > end {
+				__usb_full = true
+				return false
+			}
+		}
+	}
+	__usb_full = false
+	return true
+}
 
 fn __serial_byte(c int) {
+	usb := __usb_room()
+	if usb { __reg_set(__USB_FIFO, c) }
 	// The transmitter holds 128 bytes; bits 16 to 25 count them.
-	while (__reg_get(__UART_STATUS) >> 16) & 1023 >= 126 { }
+	while (__reg_get(__UART_STATUS) >> 16) & 1023 >= 126 {
+		if usb { return }
+	}
 	__reg_set(__UART_FIFO, c)
-	// Bit 1: there is room.
-	if __reg_get(__USB_CONF) & 2 != 0 { __reg_set(__USB_FIFO, c) }
+}
+
+// Sends what the USB port has gathered.
+fn __serial_send() {
+	__reg_set(__USB_CONF, 1)
 }
 
 fn __serial_put(p int, n int) {
 	for i in 0..n { __serial_byte(__ldb(p + i)) }
-	// The USB port sends what it has.
-	__reg_set(__USB_CONF, 1)
+	__serial_send()
 }
 
 // The next byte that came in, or -1 when there is none.
 fn __serial_get() int {
-	if __reg_get(__UART_STATUS) & 1023 != 0 { return __reg_get(__UART_FIFO) & 255 }
 	if __reg_get(__USB_CONF) & 4 != 0 { return __reg_get(__USB_FIFO) & 255 }
+	if __reg_get(__UART_STATUS) & 1023 != 0 { return __reg_get(__UART_FIFO) & 255 }
 	return -1
 }
 
 // The end of a program, which nothing follows. The byte 4 and the exit code tell the computer
-// at the other end of UART0 that it is over; a terminal shows neither.
+// at the other end that it is over; a terminal shows neither.
 fn __stop_chip(code int) {
-	__reg_set(__UART_FIFO, 4)
-	__reg_set(__UART_FIFO, code & 255)
+	__serial_byte(4)
+	__serial_byte(code & 255)
+	__serial_send()
 	__halt(code)
 }
 
@@ -94,3 +126,18 @@ fn __board_pad(pin int) int {
 
 // The number that connects a pin to the output register, for GPIO_FUNC_OUT_SEL.
 fn __board_simple() int { return 256 }
+
+// Bit in GPIO_FUNC_IN_SEL that takes a signal from a pin.
+fn __board_input() int { return 128 }
+
+// ---- the SPI controller ----
+
+// Its clock on, and all its registers as after a start.
+fn __board_spi_on() {
+	__reg_set(0x600C0018, __reg_get(0x600C0018) | 64)
+	__reg_set(0x600C0020, __reg_get(0x600C0020) | 64)
+	__reg_set(0x600C0020, __reg_get(0x600C0020) & (64 ^ 0xFFFFFFFF))
+}
+
+// Its signals: the clock (0), what comes in (1), what goes out (2).
+fn __board_spi_signal(k int) int { return 101 + k }

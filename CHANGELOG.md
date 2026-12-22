@@ -4,6 +4,10 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- `std/chip`: I2C on any two pins, with errors that name the wire or the address, and SPI up to 80 MHz.
+- ESP32-S3: output and input over the chip's own USB port, chosen when the program runs.
+- `examples/chip/cardputer`: a calculator with formulas, functions and curves for the M5Stack Cardputer ADV.
+
 ## 0.17.0
 
 Connections for every protocol, programs for the ESP32-S3, and a repair that servers should have: a text sent by a stranger could keep `regex_find_all` busy for seconds.
