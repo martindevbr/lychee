@@ -2101,7 +2101,10 @@ fn lw_list(l LwLower, ty int, items []PxTE) int {
 	// The length, the capacity (whatever the block has room for, as in `__mk` of the prelude)
 	// and the address of the elements, which start inside the object.
 	lw_store(l, p, LW_LEN, n, IS_Q8)
-	room := lw_block_size(lw_block_class(words * 8)) - 8 - LW_INLINE
+	block := lw_block_size(lw_block_class(words * 8))
+	// The heap of a chip (std/os_chip_heap.lych) has blocks in steps of 16 bytes.
+	if has(l.cx.index, "__heap_take") { block = (words * 8 + 23) & -16 }
+	room := block - 8 - LW_INLINE
 	if bytes { room -= 1 } else { room = room >> 3 }
 	lw_store(l, p, LW_CAP, room, IS_Q8)
 	first := lw_bin(l, IB_ADD, 0, p, LW_INLINE)

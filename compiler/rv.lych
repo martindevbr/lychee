@@ -286,7 +286,7 @@ fn rv_generate(p BkProg, args []str, want bool) RvImage {
 	helpers := [len(codes), len(codes) + 1, len(codes) + 2]
 	append(codes, ru_emit(h, "__retain", ru_retain()))
 	append(codes, ru_emit(h, "__release", ru_release(cx.index["__free"])))
-	append(codes, ru_emit(h, "__trap_code", ru_trap(cx.index["__trap_at"])))
+	append(codes, ru_emit(h, "__trap_code", ru_trap(cx.index["__trap_at"], RV_FLASH_DATA - RV_FLASH_CODE)))
 	messages := map(g.messages, m => rv_static(g, m))
 	while len(g.data) % 4 != 0 { append(g.data, 0) }
 	messages_at := len(g.data)

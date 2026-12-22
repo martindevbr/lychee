@@ -1,0 +1,347 @@
+// Tests of the RISC-V back end for chips, and of its simulator. From the repository root:
+//   lychee test compiler/rv_tests.lych
+// tests/tools/chip.py compares whole programs with native ones.
+
+import "load.lych"
+import "lyc_chip.lych"
+
+fn rx_front(src str) !LwCx {
+	r := px_load_source("test.lych", src, LD_BUILD + LD_CHIP, "std")
+	diags := r.diags
+	if len(diags) == 0 {
+		out := px_check(r.prog)
+		diags = out.diags
+		if len(diags) == 0 { return lw_new(out.prog) }
+	}
+	fail px_diag_text(diags[0])
+}
+
+fn rx_image(src str, args []str) !RvImage {
+	cx := rx_front(src)?
+	return lyc_chip_image(cx, lw_program(cx), args)
+}
+
+struct RxRun {
+	out str
+	code int
+	m RvMachine
+}
+
+fn rx_start(img RvImage, limit int) RxRun {
+	m := rm_new(img.bytes, img.heap_hi - RM_RAM)
+	m.watch = true
+	rm_run(m, limit)
+	return RxRun{out: str(m.out), code: m.x[10], m: m}
+}
+
+fn rx_run(src str) !RxRun {
+	r := rx_start(rx_image(src, [])?, 100000000)
+	if !r.m.stopped { fail "it does not end\n${r.out}" }
+	return r
+}
+
+// The bytes of one instruction, lowest first, as one number.
+fn rx_code(op int, d int, a int, b int, imm int) int {
+	out := make([]byte, 0)
+	rv_put(out, op, d, a, b, imm)
+	return rx_number(out)
+}
+
+fn rx_number(b []byte) int {
+	v := 0
+	for k, x in b { v = v | (int(x) << (8 * k)) }
+	return v
+}
+
+fn rx_branch(op int, a int, b int, off int, size int) int {
+	out := make([]byte, 0)
+	if op == RV_J { rv_put_jump(out, off, size) } else { rv_put_branch(out, op, a, b, off, size) }
+	return rx_number(out)
+}
+
+fn rx_show(i RdInst) str {
+	return "${i.op} ${i.rd} ${i.rs1} ${i.rs2} ${i.imm}"
+}
+
+// One form for the ways to write the same: a move, and operands in either order.
+fn rx_same(op int, d int, a int, b int, imm int) str {
+	if op == RD_ADDI && imm == 0 {
+		op = RD_ADD
+		b = 0
+	}
+	if (op == RD_ADD || op == RD_AND || op == RD_OR || op == RD_XOR) && a > b { return "${op} ${d} ${b} ${a} 0" }
+	return "${op} ${d} ${a} ${b} ${imm}"
+}
+
+test "encodings known from the manual and from disassemblies" {
+	// a0 is x10, s0 x8, ra x1, sp x2
+	for t in [
+		[rv_long(RV_ADDI, 0, 0, 0, 0), 0x00000013],
+		[rv_long(RV_ADDI, 2, 2, 0, -16), 0xFF010113],
+		[rv_long(RV_ADD, 10, 10, 11, 0), 0x00B50533],
+		[rv_long(RV_SUB, 10, 10, 11, 0), 0x40B50533],
+		[rv_long(RV_SLTU, 10, 10, 11, 0), 0x00B53533],
+		[rv_long(RV_MUL, 10, 10, 11, 0), 0x02B50533],
+		[rv_long(RV_MULHU, 10, 10, 11, 0), 0x02B53533],
+		[rv_long(RV_DIVU, 10, 10, 11, 0), 0x02B55533],
+		[rv_long(RV_REMU, 10, 10, 11, 0), 0x02B57533],
+		[rv_long(RV_SLTIU, 10, 10, 0, 1), 0x00153513],
+		[rv_long(RV_SRAI, 10, 10, 0, 31), 0x41F55513],
+		[rv_long(RV_LW, 10, 2, 0, 0), 0x00012503],
+		[rv_long(RV_LBU, 10, 10, 0, 0), 0x00054503],
+		[rv_long(RV_SW, 0, 2, 10, 0), 0x00A12023],
+		[rv_long(RV_SB, 0, 10, 11, 0), 0x00B50023],
+		[rv_lui(10, 0x12345000), 0x12345537],
+		[rv_jal(1, 0), 0x000000EF],
+		[rx_branch(RV_BEQ, 10, 11, 8, 4), 0x00B50463],
+		[rx_branch(RV_BLTU, 10, 11, 8, 4), 0x00B56463],
+		// 2 bytes
+		[rx_code(RV_ADDI, 2, 2, 0, -16), 0x1141],
+		[rx_code(RV_ADDI, 2, 2, 0, 16), 0x0141],
+		[rx_code(RV_ADDI, 2, 2, 0, -32), 0x1101],
+		[rx_code(RV_ADDI, 2, 2, 0, 32), 0x6105],
+		[rx_code(RV_ADDI, 8, 2, 0, 32), 0x1000],
+		[rx_code(RV_ADDI, 10, 0, 0, 0), 0x4501],
+		[rx_code(RV_ADDI, 10, 10, 0, -1), 0x157D],
+		[rx_code(RV_MV, 10, 11, 0, 0), 0x852E],
+		[rx_code(RV_ADD, 10, 10, 11, 0), 0x952E],
+		[rx_code(RV_SUB, 10, 10, 11, 0), 0x8D0D],
+		[rx_code(RV_XOR, 10, 10, 11, 0), 0x8D2D],
+		[rx_code(RV_OR, 10, 10, 11, 0), 0x8D4D],
+		[rx_code(RV_AND, 10, 10, 11, 0), 0x8D6D],
+		[rx_code(RV_ANDI, 10, 10, 0, 1), 0x8905],
+		[rx_code(RV_SRLI, 10, 10, 0, 1), 0x8105],
+		[rx_code(RV_SRAI, 10, 10, 0, 1), 0x8505],
+		[rx_code(RV_SLLI, 15, 15, 0, 2), 0x078A],
+		[rx_code(RV_LW, 10, 10, 0, 0), 0x4108],
+		[rx_code(RV_SW, 0, 2, 1, 12), 0xC606],
+		[rx_code(RV_LW, 1, 2, 0, 12), 0x40B2],
+		[rx_code(RV_SW, 0, 2, 8, 24), 0xCC22],
+		[rx_code(RV_LW, 8, 2, 0, 24), 0x4462],
+		[rx_branch(RV_J, 0, 0, 0, 2), 0xA001],
+		[rx_branch(RV_J, 0, 0, -2, 2), 0xBFFD],
+		[rx_branch(RV_BNE, 10, 0, -2, 2), 0xFD7D],
+	] { assert t[0] == t[1] }
+	lui := make([]byte, 0)
+	rv_put_li(lui, 10, 4096)
+	assert rx_number(lui) == 0x6505
+}
+
+test "the decoder reads known encodings" {
+	assert rx_show(rd_decode(0x00B50463)) == "${RD_BEQ} 8 10 11 8"
+	assert rx_show(rd_decode(0x12345537)) == "${RD_LUI} 10 ${rd_decode(0x12345537).rs1} ${rd_decode(0x12345537).rs2} ${0x12345000}"
+	assert rx_show(rd_decode(0x1141)) == "${RD_ADDI} 2 2 0 -16"
+	assert rx_show(rd_decode(0x1101)) == "${RD_ADDI} 2 2 0 -32"
+	assert rx_show(rd_decode(0x6105)) == "${RD_ADDI} 2 2 0 32"
+	assert rx_show(rd_decode(0x1000)) == "${RD_ADDI} 8 2 0 32"
+	assert rx_show(rd_decode(0x40B2)) == "${RD_LW} 1 2 0 12"
+	assert rx_show(rd_decode(0xC606)) == "${RD_SW} 0 2 1 12"
+	assert rx_show(rd_decode(0x6505)) == "${RD_LUI} 10 0 0 4096"
+	assert rx_show(rd_decode(0x8082)) == "${RD_JALR} 0 1 0 0"
+	assert rx_show(rd_decode(0xBFFD)) == "${RD_JAL} 0 0 0 -2"
+	assert rx_show(rd_decode(0xFD7D)) == "${RD_BNE} 0 10 0 -2"
+	assert rx_show(rd_decode(0x8505)) == "${RD_SRAI} 10 10 0 1"
+	assert rd_decode(0x30200073).op == RD_MRET && rd_decode(0x10500073).op == RD_WFI
+	// What is not an instruction of this chip: zeros, ones, a float load, c.addiw of 64 bits
+	// is c.jal here.
+	assert rd_decode(0).op == RD_NONE && rd_decode(0xFFFFFFFF).op == RD_NONE && rd_decode(0x00052507).op == RD_NONE
+	assert rd_decode(0x2001).op == RD_JAL
+}
+
+test "encoder and decoder agree on random instructions" {
+	random_seed(11)
+	kinds := [RD_ADD, RD_SUB, RD_SLL, RD_SLT, RD_SLTU, RD_XOR, RD_SRL, RD_SRA, RD_OR, RD_AND, RD_MUL, RD_MULH, RD_MULHU, RD_DIV, RD_DIVU, RD_REM, RD_REMU]
+	small := 0
+	for round in 0..60000 {
+		// Often the registers and numbers that the 2-byte forms can take.
+		lim := 32
+		if round % 2 == 0 { lim = 16 }
+		d := random(lim)
+		a := random(lim)
+		b := random(lim)
+		if random(3) == 0 { a = d }
+		if random(4) == 0 { a = 2 }
+		imm := random(4096) - 2048
+		if random(2) == 0 { imm = random(80) * 4 - 100 }
+		if random(3) == 0 { imm = random(70) - 35 }
+		out := make([]byte, 0)
+		want := ""
+		k := random(29)
+		if k < 17 {
+			rv_put(out, k, d, a, b, 0)
+			want = rx_same(kinds[k], d, a, b, 0)
+		} else if k < 23 {
+			rv_put(out, RV_ADDI + k - 17, d, a, 0, imm)
+			want = rx_same([RD_ADDI, RD_SLTI, RD_SLTIU, RD_XORI, RD_ORI, RD_ANDI][k - 17], d, a, 0, imm)
+		} else if k < 26 {
+			imm = random(32)
+			rv_put(out, RV_SLLI + k - 23, d, a, 0, imm)
+			want = rx_same([RD_SLLI, RD_SRLI, RD_SRAI][k - 23], d, a, 0, imm)
+		} else if k == 26 {
+			op := random(2)
+			rv_put(out, RV_LW + op, d, a, 0, imm)
+			want = "${[RD_LW, RD_LBU][op]} ${d} ${a} 0 ${imm}"
+		} else if k == 27 {
+			op := random(2)
+			rv_put(out, RV_SW + op, 0, a, b, imm)
+			want = "${[RD_SW, RD_SB][op]} 0 ${a} ${b} ${imm}"
+		} else {
+			op := random(6)
+			off := imm * 2
+			if op > 1 { b = 9 }
+			size := rv_branch_size(RV_BEQ + op, a, b, off)
+			rv_put_branch(out, RV_BEQ + op, a, b, off, size)
+			assert size <= 4
+			want = "${[RD_BEQ, RD_BNE, RD_BLT, RD_BGE, RD_BLTU, RD_BGEU][op]} 0 ${a} ${b} ${off}"
+		}
+		i := rd_decode(rx_number(out))
+		assert i.size == len(out)
+		if i.size == 2 { small += 1 }
+		if i.size == 4 {
+			// The fields that this format does not have hold other bits.
+			if (i.op >= RD_SLTI && i.op <= RD_LBU) || i.op == RD_ADDI || i.op == RD_LW { i.rs2 = 0 }
+			if i.op == RD_SW || i.op == RD_SB || (i.op >= RD_BEQ && i.op <= RD_BGEU) { i.rd = 0 }
+			if i.op == RD_ADD || (i.op >= RD_SUB && i.op <= RD_AND) || (i.op >= RD_MUL && i.op <= RD_REMU) { i.imm = 0 }
+		}
+		got := rx_same(i.op, i.rd, i.rs1, i.rs2, i.imm)
+		// x0 as a target: nothing happens, whatever the numbers.
+		if got != want { fail "round ${round}: wrote ${want}, read ${got}" }
+	}
+	assert small > 2000
+}
+
+test "jumps of every distance, and numbers of 32 bits" {
+	random_seed(12)
+	for _ in 0..3000 {
+		off := (random(1 << 20) - (1 << 19)) * 2
+		if random(2) == 0 { off = (random(4000) - 2000) * 2 }
+		i := rd_decode(rx_branch(RV_J, 0, 0, off, rv_jump_size(off)))
+		assert i.op == RD_JAL && i.rd == 0 && i.imm == off
+		v := random(1 << 32)
+		if random(3) == 0 { v = random(100) << 12 }
+		out := make([]byte, 0)
+		rv_put_li(out, 10, v)
+		append(out, 0x73)
+		append(out, 0)
+		append(out, 0x50)
+		append(out, 0x10)
+		assert rx_words(out).x[10] == v
+	}
+}
+
+// Runs bare machine code from the start address.
+fn rx_words(code []byte) RvMachine {
+	img := make([]byte, 8)
+	push(img, str(code))
+	m := rm_new(img, 65536)
+	rm_run(m, 100000)
+	assert m.stopped
+	return m
+}
+
+fn rx_asm(insts [][]int) RvMachine {
+	out := make([]byte, 0)
+	for i in insts {
+		if len(i) == 1 { rv_word(out, i[0]) } else if len(i) == 2 { rv_put_li(out, i[0], i[1]) } else { rv_put(out, i[0], i[1], i[2], i[3], i[4]) }
+	}
+	rv_word(out, 0x10500073)
+	return rx_words(out)
+}
+
+test "arithmetic of the simulator at its edges" {
+	top := 0x80000000
+	ones := 0xFFFFFFFF
+	for t in [
+		[RV_DIV, top, ones, top], [RV_REM, top, ones, 0], [RV_DIV, 7, 0, ones], [RV_REM, 7, 0, 7],
+		[RV_DIVU, 7, 0, ones], [RV_REMU, 7, 0, 7], [RV_DIV, ones - 6, 2, ones - 2], [RV_REM, ones - 6, 2, ones],
+		[RV_MULHU, ones, ones, ones - 1], [RV_MULH, ones, ones, 0], [RV_MULH, top, top, 0x40000000],
+		[RV_MUL, ones, ones, 1], [RV_SRA, top, 31, ones], [RV_SRL, top, 31, 1], [RV_SLL, 1, 33, 2],
+		[RV_SLT, top, 1, 1], [RV_SLTU, top, 1, 0], [RV_SUB, 0, 1, ones], [RV_ADD, ones, 1, 0],
+	] { assert rx_asm([[11, t[1]], [12, t[2]], [t[0], 10, 11, 12, 0]]).x[10] == t[3] }
+	assert rx_asm([[RV_ADDI, 0, 0, 0, 5], [RV_ADD, 10, 0, 0, 0]]).x[10] == 0
+	assert rx_asm([[11, 0], [RV_SLTIU, 10, 11, 0, -1]]).x[10] == 1
+}
+
+test "the simulator refuses bad addresses" {
+	ram := RM_RAM
+	for t in [
+		// address, operation, cause
+		[ram + 2, RV_LW, 4], [ram + 1, RV_SW, 6], [ram + 65536, RV_LW, 5], [ram + 65536, RV_SB, 7], [ram - 4, RV_SW, 7],
+		[ram - 4, RV_LW, 5], [0, RV_LW, 5], [0, RV_SB, 7], [RM_DROM, RV_SW, 7], [RM_DROM + 100000, RV_LBU, 5], [RM_IROM, RV_SW, 7],
+	] {
+		insts := [[11, t[0]], [t[1], 10, 11, 0, 0]]
+		if t[1] == RV_SW || t[1] == RV_SB { insts = [[11, t[0]], [t[1], 0, 11, 10, 0]] }
+		m := rx_asm(insts)
+		assert m.csr[0x342] == t[2] && m.csr[0x343] == t[0]
+	}
+	assert !has(rx_asm([[11, ram + 65532], [RV_SW, 0, 11, 11, 0], [RV_LBU, 10, 11, 0, 3]]).csr, 0x342)
+	// an instruction that does not exist, and a jump out of the memory
+	assert rx_asm([[0xFFFFFFFF]]).csr[0x342] == 2
+	assert rx_asm([[0x00000067]]).csr[0x342] == 1
+}
+
+test "hello world stays small" {
+	img := rx_image("fn main() {\n\tprintln(\"hello\")\n}\n", [])?
+	r := rx_start(img, 1000000)
+	assert r.out == "hello\n" && r.code == 0
+	assert len(img.bytes) < 11500 && img.globals < 128 && r.m.count < 20000
+}
+
+test "traps say what and where, and end with 2" {
+	r := rx_run("fn f(xs []int, i int) int {\n\tprintln(\"at\", i)\n\treturn xs[i]\n}\nfn main() {\n\txs := [1, 2]\n\tprintln(f(xs, len(xs) + 5))\n}\n")?
+	assert r.out == "at 7\ntrap: index out of bounds at test.lych:3\n  at f (test.lych:3)\n  at main (test.lych:7)\n" && r.code == 2
+	r = rx_run("fn main() ! {\n\tfail \"no\"\n}\n")?
+	assert r.out == "error: no\n" && r.code == 1
+	r = rx_run("fn f(n int) int {\n\tif n == 0 { return 0 }\n\treturn f(n + 1) + n % 3 + 1\n}\nfn main() {\n\tprintln(f(1))\n}\n")?
+	assert contains(r.out, "trap: stack overflow in f\n  at f\n  at f (test.lych:3)\n") && r.code == 2
+	r = rx_run("fn main() {\n\tx := 9223372036854775807\n\tx += len(args()) + 1\n\tprintln(x)\n}\n")?
+	assert contains(r.out, "trap: integer overflow at test.lych:3\n  at main (test.lych:3)\n")
+	r = rx_run("import \"std/chip\"\nfn main() {\n\tprintln(reg_read(0x3FC80001))\n}\n")?
+	assert contains(r.out, "trap: memory access at an odd address in main\n") && r.code == 2
+}
+
+test "the heap: full is an error, and what is freed joins again" {
+	r := rx_run("fn main() {\n\txs := make([]str, 0)\n\tfor i in 0..1000000 { append(xs, \"text number \${i}\") }\n\tprintln(len(xs))\n}\n")?
+	assert contains(r.out, "trap: out of memory") && contains(r.out, "  at main (test.lych:3)\n") && r.code == 2
+	// Small blocks, freed, become room for large ones, again and again.
+	r = rx_run("fn main() {\n\tfor round in 0..5 {\n\t\txs := make([]str, 0)\n\t\tfor i in 0..2500 { append(xs, \"text number \${i}\") }\n\t\txs = []\n\t\tbig := make([]int, 20000 + round * 500)\n\t\tbig[len(big) - 1] = round\n\t\tprintln(len(big), sum(big), live_objects())\n\t}\n}\n")?
+	assert r.code == 0 && starts_with(r.out, "20000 0 ") && contains(r.out, "\n22000 4 ")
+}
+
+test "pins and time" {
+	img := rx_image(read_file("examples/chip/blink.lych")?, [])?
+	r := rx_start(img, 3000000)
+	assert !r.m.stopped
+	assert r.m.pins[..4] == ["8=1 at 0 ms", "8=0 at 250 ms", "8=1 at 500 ms", "8=0 at 750 ms"]
+	r = rx_run("import \"std/chip\"\nfn main() {\n\tpin_in(9, true)\n\tprintln(pin_get(9))\n\tpin_out(9)\n\tprintln(pin_get(9))\n\tpin_set(9, true)\n\tprintln(pin_get(9))\n\tpin_set(40, true)\n}\n")?
+	assert starts_with(r.out, "true\nfalse\ntrue\ntrap: no such pin on this chip (0 to 21)")
+}
+
+test "arguments, and what a chip lacks" {
+	src := "fn main() {\n\tprintln(join(args(), \"|\"))\n}\n"
+	assert rx_start(rx_image(src, ["a", "", "é d"])?, 1000000).out == "a||é d\n"
+	assert rx_start(rx_image(src, [])?, 1000000).out == "\n"
+	cx := rx_front("import \"std/fs\"\nfn work(n int) { println(n) }\nfn main() ! {\n\tt := spawn(work, 1)\n\twait(t)\n\tprintln(read_file(\"x\")?, run(\"ls\")?.out)\n}\n")?
+	texts := map(tg_missing(cx, tg_of(LD_CHIP)), d => px_diag_text(d))
+	assert len(texts) == 3 && starts_with(texts[0], "test.lych:4:7 E051 'spawn' needs threads, which a program for the ESP32-C3 does not have | fix: ")
+	// The registers are not for programs of a system.
+	r := px_load_source("test.lych", "import \"std/chip\"\nfn main() { pin_out(8) }\n", LD_BUILD, "std")
+	assert len(r.diags) == 1 && r.diags[0].code == "E002"
+}
+
+test "the ELF file" {
+	img := rx_image("fn main() { println(1) }\n", [])?
+	b := rv_elf(img)
+	w := (at int) => rx_number(b[at..at + 4])
+	assert str(b[..4]) == "\x7fELF" && b[4] == 1 && rx_number(b[18..20]) == 243
+	assert w(24) == RV_FLASH_CODE + img.entry && w(32) + 7 * 40 == len(b)
+	// The program headers hold the image, in order.
+	size := 0
+	for k in 0..3 {
+		at := 52 + 32 * k
+		assert w(at) == 1 && w(at + 4) == 148 + size && (w(at + 8) & 0xFFFFFF) == size
+		size += w(at + 16)
+	}
+	assert size == len(img.bytes) && b[148..148 + size] == img.bytes
+	assert str(b[w(w(32) + 5 * 40 + 16)..]) != "" && contains(str(b), "\0main\0")
+}

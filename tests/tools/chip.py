@@ -27,13 +27,15 @@ from wasm import LYCHEE, ROOT, lyc
 
 ENV = {**wasm.ENV, "LYCHEE_RAM": str(64 << 20), "LYCHEE_STACK": str(1 << 20)}
 SKIP = wasm.SKIP | {"db", "library", "password", "x509"}
+# Thousands of millions of instructions, for floats in software: only when named.
+SLOW = {"linalg"}
 
 
 def text(data):
     return data.decode("utf-8", "replace").replace("\r\n", "\n")
 
 
-def result(path, test=False, args=(), stdin=b"", timeout=300, opt=""):
+def result(path, test=False, args=(), stdin=b"", timeout=1500, opt=""):
     """Compiles path and runs it in the simulator: exit code and output, as CompletedProcess."""
     r = subprocess.run([lyc(), "test" if test else "run", "--target", "esp32c3", path, *args], cwd=ROOT, capture_output=True, input=stdin, timeout=timeout, env={**ENV, "LYCHEE_OPT": opt})
     return subprocess.CompletedProcess([], r.returncode, text(r.stdout), text(r.stderr))
@@ -84,7 +86,7 @@ def compare(path, d):
 
 
 def suites():
-    return [f for f in wasm.suites() if os.path.basename(f)[:-5] not in SKIP]
+    return [f for f in wasm.suites() if os.path.basename(f)[:-5] not in SKIP | SLOW]
 
 
 def programs():

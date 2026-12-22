@@ -18,6 +18,7 @@ import subprocess
 import sys
 import tempfile
 
+import chip
 import wasm
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
@@ -482,6 +483,7 @@ def main():
     ap.add_argument("--programs", type=int, default=100)
     ap.add_argument("--lychee", default=LYCHEE, help="path of the compiler")
     ap.add_argument("--wasm", action="store_true", help="native against WebAssembly in node")
+    ap.add_argument("--chip", action="store_true", help="native against the ESP32-C3 in the simulator")
     a = ap.parse_args()
     print("seed", a.seed, flush=True)
     r = random.Random(a.seed)
@@ -492,7 +494,9 @@ def main():
             path = os.path.join(d, "p.lych")
             with open(path, "w", encoding="utf-8", newline="\n") as f:
                 f.write(src)
-            got = [subprocess.run([a.lychee, "test", path], capture_output=True, text=True, errors="replace", timeout=60, env={**os.environ, "LYCHEE_OPT": o}) for o in ([""] if a.wasm else ["", "borrow"])]
+            got = [subprocess.run([a.lychee, "test", path], capture_output=True, text=True, errors="replace", timeout=60, env={**os.environ, "LYCHEE_OPT": o}) for o in ([""] if a.wasm or a.chip else ["", "borrow"])]
+            if a.chip:
+                got.append(chip.result(path, test=True))
             if a.wasm:
                 got.append(wasm.result(path, os.path.join(d, "p.wasm"), test=True))
             if " E0" in got[1].stderr:
@@ -510,7 +514,7 @@ def main():
                 print(got[0].stdout[-200:], got[0].stderr[-300:])
                 sys.exit(f"{'DIFFERENT' if not same else 'BOTH FAIL'}, exit codes {got[0].returncode} and {got[1].returncode}, program in {keep}")
             lines += got[0].stdout.count("\n")
-    print(f"{a.programs} programs, {lines} lines: the same {'native and as WebAssembly' if a.wasm else 'with and without borrowing'}, nothing lost or used after it was freed")
+    print(f"{a.programs} programs, {lines} lines: the same {'native and as WebAssembly' if a.wasm else 'native and on the chip' if a.chip else 'with and without borrowing'}, nothing lost or used after it was freed")
 
 
 main()

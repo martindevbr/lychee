@@ -139,14 +139,16 @@ fn __heap_take(c int) int {
 		if b != 0 { return b }
 		if round == 0 { __heap_join() }
 	}
-	__trap("out of memory", "a block of ${size} bytes")
+	__trap_in("out of memory", __sp(), __pc(), 0, false)
 	return 0
 }
 
 fn __heap_block(n int) int {
 	b := __heap_take(__class(n))
-	size := __class_size(__ldb(b + 7))
-	__fill(b + 8, size - 8, 0)
+	c := __ldb(b + 7)
+	__fill(b + 8, __class_size(c) - 8, 0)
+	// It is no longer a free one.
+	__st(b, c << 56)
 	return b
 }
 

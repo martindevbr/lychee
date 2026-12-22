@@ -50,7 +50,8 @@ fn __f_round(sign int, exp int, sig int) int {
 	} else if exp > 0x7FD || (exp == 0x7FD && sig + 0x200 < 0) {
 		return sign | __F_INF
 	}
-	sig = (sig + 0x200) >> 10
+	// The sum may reach bit 63, which is no sign here.
+	sig = ((sig + 0x200) >> 10) & 0x3FFFFFFFFFFFFF
 	if low == 0x200 { sig = sig & -2 }
 	if sig == 0 { exp = 0 }
 	return __f_pack(sign, exp, sig)

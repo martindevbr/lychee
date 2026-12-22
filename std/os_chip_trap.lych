@@ -138,7 +138,9 @@ fn __walk(sp int, pc int, ra int, fault bool, place int, named bool) {
 // pointer, an address in the function and the register ra.
 fn __trap_at(msg int, place int, sp int, pc int, ra int) {
 	if __grec != 0 {
-		__gerr = "trap: ${__as_str(msg)}\n"
+		t := __trace_table()
+		file := t + __reg_get(t + __reg_get(t + 4) + (place >> 20) * 4)
+		__gerr = "trap: ${__as_str(msg)} at ${__str_at(file + 1, __ldb(file))}:${place & 0xFFFFF}\n"
 		__unwind(__grec)
 	}
 	__serial_text("trap: ")
@@ -178,16 +180,23 @@ fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
 	what := "invalid memory access"
 	if cause == 2 { what = "invalid instruction" }
 	if cause == 4 || cause == 6 { what = "memory access at an odd address" }
-	if (cause == 5 || cause == 7) && addr - sp > -65536 && addr - sp < 65536 { what = "stack overflow" }
+	if (cause == 5 || cause == 7) && addr < 0x3FC80000 && addr > 0x3FC70000 { what = "stack overflow" }
+	__trap_in(what, sp, pc, ra, true)
+}
+
+// Stops with the name of the function when there is no place to tell. The heap may be full:
+// what a recover point gets then has no text of its own.
+fn __trap_in(what str, sp int, pc int, ra int, fault bool) {
 	if __grec != 0 {
-		__gerr = "trap: ${what}\n"
+		__gerr = "trap\n"
+		if fault { __gerr = "trap: ${what}\n" }
 		__unwind(__grec)
 	}
 	__serial_text("trap: ")
 	__serial_text(what)
 	__serial_text(" in ")
-	__walk(sp, pc, ra, true, 0, true)
+	__walk(sp, pc, ra, fault, 0, true)
 	__serial_text("\n")
-	__walk(sp, pc, ra, true, 0, false)
+	__walk(sp, pc, ra, fault, 0, false)
 	__halt(2)
 }

@@ -190,13 +190,16 @@ fn ru_release(free int) RvStub {
 }
 
 // After `jal t0` come the number of the message (2 bytes) and the place (4 bytes).
-fn ru_trap(report int) RvStub {
+fn ru_trap(report int, to_data int) RvStub {
 	s := ru_new(0)
 	ru_op(s, RV_MV, 14, 1, 0)
 	ru_address(s, 10, RA_MESSAGES)
-	ru_imm(s, RV_LBU, 12, RV_LINK, 1)
+	// The code can be read at the other address of the flash memory.
+	ru_li(s, 15, to_data)
+	ru_op(s, RV_ADD, 15, 15, RV_LINK)
+	ru_imm(s, RV_LBU, 12, 15, 1)
 	ru_imm(s, RV_SLLI, 12, 12, 8)
-	ru_imm(s, RV_LBU, 13, RV_LINK, 0)
+	ru_imm(s, RV_LBU, 13, 15, 0)
 	ru_op(s, RV_OR, 12, 12, 13)
 	ru_imm(s, RV_SLLI, 12, 12, 2)
 	ru_op(s, RV_ADD, 10, 10, 12)
@@ -204,7 +207,7 @@ fn ru_trap(report int) RvStub {
 	ru_li(s, 11, 0)
 	for k in 0..4 {
 		ru_imm(s, RV_SLLI, 11, 11, 8)
-		ru_imm(s, RV_LBU, 12, RV_LINK, 5 - k)
+		ru_imm(s, RV_LBU, 12, 15, 5 - k)
 		ru_op(s, RV_OR, 11, 11, 12)
 	}
 	ru_op(s, RV_MV, 12, 2, 0)
