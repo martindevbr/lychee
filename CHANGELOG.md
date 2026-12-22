@@ -1,12 +1,13 @@
 # Changelog
 
-Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `Cargo.toml`.
+Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `VERSION`.
 
 ## 0.15.0
 
 The first version made without Rust: this compiler was built by 0.14.0, and then by itself.
 
 - **Packages:** `import "shop/stock"` takes a directory as a namespace, used as `stock.take(x)`. The files of a package see each other without imports, and names that start with `_` stay inside. Programs of one or a few files need none of it and are unchanged. It costs nothing at run time. See [docs/PACKAGES.md](docs/PACKAGES.md) and [examples/shop](examples/shop).
+- A new logo: a half-peeled lychee, in flat shapes ([assets](assets/README.md)).
 - **The compiler is written in Lychee alone.** The one in Rust is gone; its last commit has the tag `last-rust`.
 - The https server also exchanges keys on P-256, so programs that use the TLS of Windows Server 2022 and 2025 can connect to it. The https client on Linux connects to servers that lack X25519. `ecdh` in std/crypto.
 - Programs with threads run as WebAssembly: every thread is an instance of its own in a Web Worker, with nothing shared, so a page needs no special headers. Programs without `spawn` are byte for byte what they were. The playground compiles them too and has no interpreter any more: a count of primes on many threads takes under a second instead of 83.
