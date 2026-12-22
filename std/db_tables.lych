@@ -123,6 +123,10 @@ struct DbScan {
 	q Query
 	want int
 	pre int
+	found DbFound
+	// For db_select: rows that come in the order of the query are read into maps at once.
+	maps bool
+	direct bool
 	rows []map[str]str
 	leaf []byte
 	index bool
@@ -156,8 +160,12 @@ fn __db_scan_row(db Db, s DbScan, id int, vb int, vn int) bool {
 		s.count += 1
 		return s.want > 0 && s.count >= s.want
 	}
-	append(s.rows, __db_dec_row_at(db, id, vb, vn))
-	return s.want > 0 && len(s.rows) >= s.want
+	if s.direct {
+		append(s.rows, __db_dec_row_at(db, id, vb, vn))
+		return s.want > 0 && len(s.rows) >= s.want
+	}
+	__db_keep(s.found, id, vb, vn)
+	return s.want > 0 && len(s.found.ids) >= s.want
 }
 
 fn __db_also(db Db, q Query, id int, vb int, vn int) bool {
@@ -374,6 +382,7 @@ fn __db_select_scan(db Db, q Query, scan DbScan, want int) bool {
 			}
 		}
 		in_order = order == "id"
+		scan.direct = in_order && scan.maps
 		scan.pre = len(pre)
 		if in_order || scan.count_only { scan.want = want }
 		if __strcmp(lo, hi) < 0 { __db_walk_rows(db, db.root, lo, hi, in_order && q.desc, scan, 0) }
@@ -395,6 +404,7 @@ fn __db_select_scan(db Db, q Query, scan DbScan, want int) bool {
 		}
 		// With an equality test the entries of the value come in id order.
 		in_order = q.eq != none && order == "id"
+		scan.direct = in_order && scan.maps
 		scan.index = true
 		if in_order || scan.count_only { scan.want = want }
 		__db_walk_rows(db, db.root, lo, hi, in_order && q.desc, scan, 0)
@@ -413,17 +423,16 @@ fn __db_select_scan(db Db, q Query, scan DbScan, want int) bool {
 fn db_select(db Db, q Query) []map[str]str {
 	__db_check(db)
 	if __db_is_wide(q) { return __db_select_wide(db, q) }
-	q = __db_lead(db, q)
-	want := 0
-	if q.limit > 0 { want = q.limit + max(q.offset, 0) }
-	scan := DbScan{q: q, rows: make([]map[str]str, 0), leaf: make([]byte, 4096)}
-	if __db_select_scan(db, q, scan, want) { return __db_ordered(scan.rows, "", false, q.offset, q.limit) }
-	rows := scan.rows
-	order := q.order
-	if order == "id" { order = "" }
-	// Through an index the rows come in the order of its values.
-	if scan.index { sort_by(rows, r => parse_int(r["id"] or "0") or 0) }
-	return __db_ordered(rows, order, q.desc, q.offset, q.limit)
+	scan := __db_find_rows(db, q, true)
+	if scan.direct { return __db_ordered(scan.rows, "", false, q.offset, q.limit) }
+	found := scan.found
+	out := make([]map[str]str, 0)
+	b := __buf(__addr(found.text))
+	for i in found.picked {
+		w := found.cuts[i]
+		append(out, __db_dec_row_at(db, found.ids[i], b + (w >> 32), w & 4294967295))
+	}
+	return out
 }
 
 // Number of rows that pass the test of the query, after offset and limit. The rows are
@@ -435,7 +444,7 @@ fn db_count(db Db, q Query) int {
 	skip := max(q.offset, 0)
 	want := 0
 	if q.limit > 0 { want = q.limit + skip }
-	scan := DbScan{q: q, rows: make([]map[str]str, 0), leaf: make([]byte, 4096), count_only: true}
+	scan := DbScan{q: q, found: DbFound{}, leaf: make([]byte, 4096), count_only: true}
 	__db_select_scan(db, q, scan, want)
 	n := max(scan.count - skip, 0)
 	if q.limit > 0 { n = min(n, q.limit) }
@@ -478,14 +487,37 @@ fn __db_quote(buf []byte, s str) {
 // row does not have are zero.
 fn db_select_as[T](db Db, q Query) ![]T {
 	out := make([]T, 0)
-	for row in db_select(db, q) { append(out, __db_struct[T](row)?) }
+	if __db_is_wide(q) {
+		for row in db_select(db, q) { append(out, __db_struct[T](row)?) }
+		return out
+	}
+	__db_check(db)
+	found := __db_find_rows(db, q, false).found
+	fields := __row_names[T]()
+	row := __row_of(__as_str(found.text), len(fields), true)
+	places := make([]int, 0)
+	for i in found.picked {
+		w := found.cuts[i]
+		from := 0
+		if i > 0 { from = __db_cut_end(found.cuts[i - 1]) }
+		__db_places(db, row, fields, places, from, w)
+		append(out, __row_dec[T](row) catch e { __db_struct[T](__db_dec_row(db, found.ids[i], row.text[w >> 32..__db_cut_end(w)]))? })
+	}
 	return out
 }
 
 // The row with this id as a struct, or none.
 fn db_row_as[T](db Db, table str, id int) !?T {
-	if row := db_row(db, table, id) {
-		v := __db_struct[T](row)?
+	__db_check(db)
+	if s := __db_find(db, __db_rkey(table, id)) {
+		text := make([]byte, 0)
+		__json_put_int(text, id)
+		n := len(text)
+		push(text, s)
+		fields := __row_names[T]()
+		row := __row_of(__as_str(text), len(fields), true)
+		__db_places(db, row, fields, make([]int, 0), 0, (n << 32) | len(s))
+		v := __row_dec[T](row) catch e { __db_struct[T](__db_dec_row(db, id, s))? }
 		return v
 	}
 	return none
