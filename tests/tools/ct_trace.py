@@ -9,7 +9,7 @@ division instructions, the known ones on x86-64, are counted.
 Needs the Python module capstone (python3-capstone). From the repository root:
 
     python3 tests/tools/ct_trace.py [--program PATH]        about 25 minutes
-    python3 tests/tools/ct_trace.py --only sign             one operation; rsa runs only this way
+    python3 tests/tools/ct_trace.py --only sign             one operation
 
 Exit status 1 when two keys leave different traces, or when the operation that is expected to
 differ does not.
@@ -95,13 +95,17 @@ def message(program, key, size):
 
 def rsa_program(folder):
     """The program with a library that marks the part of an RSA signature that sees the key: the
-    rest, a check of the signature, depends on its public numbers."""
+    rest, a check of the signature, depends on its public numbers. The exponents are cut to 16 of
+    their 256 digits, which all take the same steps; whole ones would take hours."""
     std = os.path.join(folder, "std")
     shutil.copytree(os.path.join(ROOT, "std"), std)
     path = os.path.join(std, "crypto_rsa_sign.lych")
     text = open(path, encoding="utf-8").read()
     line = "\tsig := __rsa_private(key, em)\n"
     assert text.count(line) == 1
+    digits = "\tw := 16 * (k - 1) - 1\n"
+    assert text.count(digits) == 1
+    text = text.replace(digits, "\tw := 15\n")
     with open(path, "w", encoding="utf-8") as f:
         f.write(text.replace(line, '\t__eprint("begin\\n")\n%s\t__eprint("end\\n")\n' % line))
     out = os.path.join(folder, "ct-rsa")
@@ -200,8 +204,7 @@ def main():
             ("chacha", ["a", "one", "last"], True),
             ("check", ["a", "b"], False),
         ]:
-            # Half an hour, with some ten million steps for each key: only when asked for.
-            if a.only != what and (a.only or what == "rsa"):
+            if a.only and a.only != what:
                 continue
             t = time.time()
             exe = rsa_program(tmp) if what == "rsa" else program

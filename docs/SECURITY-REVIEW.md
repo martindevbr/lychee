@@ -13,7 +13,7 @@ Every check below is a program in this repository that anyone can run again. The
 | TLS 1.3 server | `tests/tls_server.lych`, `tests/tools/tls_check.py --check` | 6,000 damaged hellos, 3,000 streams of random records, 400 damaged handshakes of OpenSSL; much longer runs by hand (below) |
 | Certificates and TLS 1.3 client | `tests/tools/tls_rules.py` | 181 cases, one rule each |
 | Constant time | `tests/tools/constant_time.py` | 16 uses of secrets, 11 planted leaks |
-| Constant time of the machine code | `tests/tools/ct_trace.py`, once a week | every instruction and address of 9 operations, RSA by hand, for 2 to 5 keys each |
+| Constant time of the machine code | `tests/tools/ct_trace.py`, once a week | every instruction and address of 10 operations, for 2 to 5 keys each |
 | Arithmetic of the cryptography | `tests/tools/diff_crypto.py`, `diff_stubs.py` | against Python and the `cryptography` package |
 
 ## Raw memory
@@ -160,7 +160,7 @@ Under the checking mode a program can mark bytes as secret. The interpreter foll
 - **ECDSA signatures** take their nonce from the key and the message (RFC 6979), so a weak random generator cannot give the key away. The arithmetic modulo a number had branches in the form that the interpreter runs; it has none now.
 - **RSA signatures** are made by the two primes, one after the other, with exponents read four bits at a time and every table entry read for each. The final step of the general product has a branch; the primes are handled with one word more than they need, which makes that branch go the same way but for a chance of 1 in 2^64. Every signature is checked before it is used, against faults. Loading a key is not in constant time.
 - **Not for secrets:** the checks of RSA and ECDSA signatures, which handle public numbers only. scrypt reads memory by the password, by design (RFC 7914).
-- **Machine code:** the routines were read. Their branches are loops over public lengths, and the one over the bits of X25519 has a fixed count. `ct_trace.py` runs the finished program one instruction at a time and compares the addresses of all instructions and of all memory for different keys: a P-256 signature (about 770,000 addresses), a P-384 signature (2,290,000), a public key, ECDH on P-256, X25519, HMAC, AES-GCM and ChaCha20-Poly1305 are the same for every key, the smallest and the largest included.
+- **Machine code:** the routines were read. Their branches are loops over public lengths, and the one over the bits of X25519 has a fixed count. `ct_trace.py` runs the finished program one instruction at a time and compares the addresses of all instructions and of all memory for different keys: a P-256 signature (about 770,000 addresses), a P-384 signature (2,290,000), the part of an RSA signature that sees the key (with exponents cut to 16 digits), a public key, ECDH on P-256, X25519, HMAC, AES-GCM and ChaCha20-Poly1305 are the same for every key, the smallest and the largest included.
 - What a processor does below the level of instructions (speculation, power, frequency) was not looked at.
 
 ## Web applications
