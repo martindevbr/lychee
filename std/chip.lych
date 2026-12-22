@@ -4,6 +4,7 @@
 //   pin_set(8, true)         ... at 3.3 V
 //   pin_in(9, true)          pin 9 is an input, held high inside the chip until something pulls it low
 //   if !pin_get(9) { }       ... the button to ground is pressed
+//   time_us()                microseconds since the start
 //   reg_write(0x60004008, 1) any register of the reference manual, 32 bits at a time
 //
 // sleep(ms), time_ms(), read_line() and println() of the core work as everywhere: the serial
@@ -52,6 +53,11 @@ fn pin_set(pin int, on bool) {
 fn pin_get(pin int) bool {
 	__pin_check(pin)
 	return (reg_read(__GPIO + 0x3C + (pin >> 5) * 4) >> (pin & 31)) & 1 == 1
+}
+
+// Microseconds since the start of the chip, for short times; time_ms() has milliseconds.
+fn time_us() int {
+	return __timer_ticks() / 16
 }
 
 // Reads a register of 32 bits, once, in the order written.

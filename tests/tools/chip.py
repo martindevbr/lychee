@@ -1,4 +1,5 @@
-"""Programs for the ESP32-C3, run in the simulator of lyc, against native ones.
+"""Programs for the ESP32-C3 and, with --target esp32s3, the ESP32-S3, run in the simulator of lyc,
+against native ones. tests/tools/board.py runs the same programs on a real ESP32-S3.
 
     python tests/tools/chip.py                    the test suites that need no threads, files or
                                                   network, the examples of the site, the integer
@@ -29,10 +30,15 @@ from wasm import LYCHEE, ROOT, lyc
 # The slow suites below need up to 100 times 10 ** 9.
 LIMIT = 10 ** 10
 
+TARGET = "esp32c3"
+
 ENV = {**wasm.ENV, "LYCHEE_RAM": str(64 << 20), "LYCHEE_STACK": str(1 << 20), "LYCHEE_SIM": os.environ.get("LYCHEE_SIM") or str(LIMIT)}
 SKIP = wasm.SKIP | {"db", "library"}
 # Thousands of millions of instructions, for floats in software: only when named.
 SLOW = {"linalg", "solve"}
+
+# How the error of a program begins that needs more memory than a board has (board.py).
+TIGHT = "NEEDS MORE MEMORY"
 
 EDGES = os.path.join(ROOT, "tests", "tools", "chip_edges.lych")
 
@@ -43,7 +49,7 @@ def text(data):
 
 def result(path, test=False, args=(), stdin=b"", timeout=3600, opt=""):
     """Compiles path and runs it in the simulator: exit code and output, as CompletedProcess."""
-    r = subprocess.run([lyc(), "test" if test else "run", "--target", "esp32c3", path, *args], cwd=ROOT, capture_output=True, input=stdin, timeout=timeout, env={**ENV, "LYCHEE_OPT": opt})
+    r = subprocess.run([lyc(), "test" if test else "run", "--target", TARGET, path, *args], cwd=ROOT, capture_output=True, input=stdin, timeout=timeout, env={**ENV, "LYCHEE_OPT": opt})
     return subprocess.CompletedProcess([], r.returncode, text(r.stdout), text(r.stderr))
 
 
@@ -63,18 +69,30 @@ def compare(path, d):
         src = f.read().replace("\r\n", "\n")
     test = re.search(r"^fn main\(", src, re.M) is None
     use, note = path, ""
+    part = os.path.join(os.path.dirname(path), f"chip_part_{os.getpid()}_" + os.path.basename(path)).replace("\\", "/")
     if os.path.basename(path)[:-5] in SLOW:
         ENV["LYCHEE_SIM"] = str(20 * LIMIT)
-    b = result(path, test)
-    if " E051 " in b.stderr and test:
-        lines = [int(m) for m in re.findall(re.escape(path) + r":(\d+):\d+ E051", b.stderr)]
-        src, n = wasm.without(src, lines)
-        use = os.path.join(os.path.dirname(path), "chip_part_" + os.path.basename(path)).replace("\\", "/")
-        with open(os.path.join(ROOT, use), "w", encoding="utf-8", newline="\n") as f:
-            f.write(src)
-        note = f" ({n} tests need what the chip lacks)"
     try:
-        if note:
+        b = result(path, test)
+        # Without the test blocks that need what the chip lacks, or (on a board) more memory
+        # than it has, until the rest runs.
+        left = src
+        while test:
+            lines = [int(m) for m in re.findall(re.escape(use) + r":(\d+):\d+ E051", b.stderr)]
+            why = "what the chip lacks"
+            if b.stderr.startswith(TIGHT):
+                lines = [int(m) for m in re.findall(r"  at [^\n]*\(" + re.escape(use) + r":(\d+)\)", b.stdout)][-1:]
+                why = "more memory"
+                if not lines:
+                    # In a library function that is part of the test: try them one by one.
+                    lines = tight_tests(left, part)
+            if not lines:
+                break
+            left, n = wasm.without(left, lines)
+            use = part
+            note += f" ({n} tests need {why})"
+            with open(os.path.join(ROOT, use), "w", encoding="utf-8", newline="\n") as f:
+                f.write(left)
             b = result(use, test)
         if b.stderr:
             return b.stderr[:1500], note
@@ -82,8 +100,8 @@ def compare(path, d):
     except subprocess.TimeoutExpired:
         return "it does not end", note
     finally:
-        if note:
-            os.remove(os.path.join(ROOT, use))
+        if os.path.exists(os.path.join(ROOT, part)):
+            os.remove(os.path.join(ROOT, part))
     if test:
         note = " " + a.stdout.strip().split("\n")[-1] + note
     if (a.returncode, a.stdout) != (b.returncode, b.stdout):
@@ -91,6 +109,18 @@ def compare(path, d):
         k = next((k for k, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
         return f"exit codes {a.returncode} and {b.returncode}, line {k + 1}\n  native: {' | '.join(x[k:k + 3])[:500]}\n  chip:   {' | '.join(y[k:k + 3])[:500]}", note
     return "", note
+
+
+def tight_tests(src, part):
+    """A line of each test block that needs too much memory even when it runs alone."""
+    tests = [n + 2 for n, row in enumerate(src.split("\n")) if row.startswith("test ")]
+    out = []
+    for at in tests:
+        with open(os.path.join(ROOT, part), "w", encoding="utf-8", newline="\n") as f:
+            f.write(wasm.without(src, [n for n in tests if n != at])[0])
+        if result(part, True).stderr.startswith(TIGHT):
+            out.append(at)
+    return out
 
 
 def suites():
@@ -129,11 +159,11 @@ def bench():
     with tempfile.TemporaryDirectory() as d:
         rows = [("examples/hello.lych", []), ("examples/chip/blink.lych", [])] + [(src, [n]) for n in "none fib sieve crc sort words texts trees floats".split()]
         for path, args in rows:
-            r = subprocess.run([lyc(), "build", "--target", "esp32c3", path, "-o", os.path.join(d, "a.bin")], cwd=ROOT, capture_output=True, text=True, env=env)
+            r = subprocess.run([lyc(), "build", "--target", TARGET, path, "-o", os.path.join(d, "a.bin")], cwd=ROOT, capture_output=True, text=True, env=env)
             flash = int(re.search(r"\((\d+) bytes", r.stdout).group(1))
             # blink never ends: its limit.
             mode = "5000000 report" if "blink" in path else "report"
-            r = subprocess.run([lyc(), "run", "--target", "esp32c3", path, *args], cwd=ROOT, capture_output=True, text=True, env={**env, "LYCHEE_SIM": mode})
+            r = subprocess.run([lyc(), "run", "--target", TARGET, path, *args], cwd=ROOT, capture_output=True, text=True, env={**env, "LYCHEE_SIM": mode})
             m = re.search(r"(\d+) instructions; RAM used: stack (\d+), globals and heap (\d+)", r.stderr)
             if args and r.stdout != native(src, d, args=args).stdout:
                 sys.exit(f"{args[0]}: another result than native")
@@ -168,12 +198,15 @@ PLANTS = [
 
 
 def main():
+    global TARGET
     ap = argparse.ArgumentParser()
     ap.add_argument("files", nargs="*")
+    ap.add_argument("--target", default=TARGET, help="esp32c3 or esp32s3")
     ap.add_argument("--bench", action="store_true", help="flash, RAM and instructions of small programs")
     ap.add_argument("--plant", nargs="?", const="", metavar="TEXT", help="all the errors, or those with TEXT in their name")
     ap.add_argument("--cases", type=int, default=40, help="functions of fuzz_loops for each error of --plant")
     a = ap.parse_args()
+    TARGET = a.target
     if a.bench:
         return bench()
     if a.plant is not None:

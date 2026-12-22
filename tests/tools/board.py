@@ -7,7 +7,7 @@
 
 Every program goes into RAM over the serial port (rom_serial.py): the flash memory of the board
 is not written. LYCHEE_BOARD names the port and the MAC address of the only board that is used.
-A program that needs more RAM than the chip has is reported as such and is no difference.
+Test blocks that need more RAM than the chip has are left out on both sides, and counted.
 """
 import argparse
 import os
@@ -22,6 +22,8 @@ import rom_serial
 from wasm import ROOT, lyc
 
 SPEED = 2000000
+# Test suites go deeper than a firmware does.
+STACK = 48 << 10
 # Seconds that a program may run.
 LIMIT = 120
 
@@ -82,7 +84,7 @@ def build(path, test=False, args=(), opt="", env=None):
     """The image for RAM of a program, or the message of the compiler."""
     with tempfile.TemporaryDirectory() as d:
         ram = os.path.join(d, "a.ram")
-        env = {**chip.wasm.ENV, "LYCHEE_OPT": opt, "LYCHEE_EXE": ram, **(env or {})}
+        env = {**chip.wasm.ENV, "LYCHEE_STACK": str(STACK), "LYCHEE_OPT": opt, "LYCHEE_EXE": ram, **(env or {})}
         r = subprocess.run([lyc(), "test" if test else "run", "--target", "esp32s3", path, *args], cwd=ROOT, capture_output=True, env=env)
         if r.returncode:
             return None, chip.text(r.stderr)
@@ -100,8 +102,34 @@ def result(path, test=False, args=(), stdin=b"", timeout=None, opt=""):
     if code is None:
         return subprocess.CompletedProcess([], 1, out, f"it did not end\n{out[-600:]}")
     if "trap: out of memory" in out:
-        return subprocess.CompletedProcess([], code, out, "NEEDS MORE MEMORY " + out[out.index("trap: out"):][:200])
+        return subprocess.CompletedProcess([], code, out, chip.TIGHT + " " + out[out.index("trap: out"):][:200])
     return subprocess.CompletedProcess([], code, out, "")
+
+
+def bench(a):
+    """Cycles at 160 MHz of the pieces of chip_bench.lych, measured on the chip by its timer."""
+    import flash_run
+    with open(os.path.join(ROOT, "tests/tools/chip_bench.lych"), encoding="utf-8", newline="") as f:
+        src = f.read().replace("\r\n", "\n")
+    work = src[:src.index("fn main()")]
+    calls = dict(re.findall(r'what == "(\w+)" \{ println\((.*)\) \}', src))
+    body = "".join(f'\tt{k} := time_us()\n\tr{k} := {c}\n\tprintln("{n}", time_us() - t{k}, r{k})\n' for k, (n, c) in enumerate(calls.items()))
+    use = "tests/tools/chip_bench_part.lych"
+    with open(os.path.join(ROOT, use), "w", encoding="utf-8", newline="\n") as f:
+        f.write('import "std/chip"\n' + work + "fn main() {\n" + body + "}\n")
+    try:
+        if a.flash:
+            out = chip.text(flash_run.run(use))
+        else:
+            out = result(use).stdout
+    finally:
+        os.remove(os.path.join(ROOT, use))
+    for line in out.split("\n"):
+        p = line.split()
+        if len(p) == 3 and p[0] in calls:
+            print(f"| {p[0]} | {int(p[1]) * 160:,} | {p[2]}")
+    if "trap" in out:
+        print(out)
 
 
 def main():
@@ -109,11 +137,15 @@ def main():
     ap.add_argument("files", nargs="*")
     ap.add_argument("--run", action="store_true")
     ap.add_argument("--test", action="store_true", help="with --run: the test blocks of the file")
+    ap.add_argument("--bench", action="store_true")
+    ap.add_argument("--flash", action="store_true", help="with --bench: from the flash memory, which is written")
     ap.add_argument("--limit", type=float, help="seconds that a program may run")
     a, rest = ap.parse_known_args()
     global LIMIT
     LIMIT = a.limit or LIMIT
     try:
+        if a.bench:
+            return bench(a)
         if a.run:
             t = time.time()
             r = result(a.files[0], a.test, a.files[1:] + rest)

@@ -5,6 +5,7 @@ import "rv.lych"
 import "rv_elf.lych"
 import "rv_sim.lych"
 import "xt.lych"
+import "xt_sim.lych"
 
 // Whether the program is for the ESP32-S3, by what its system layer has.
 fn lyc_xtensa(cx LwCx) bool {
@@ -43,13 +44,36 @@ fn lyc_chip_report(img RvImage, out str) str {
 // Runs an image in the simulator and returns its exit code. With LYCHEE_SIM=report, prints on
 // standard error what it took; a number is the most instructions to run, "1000 report"
 // both; with LYCHEE_SIM=pins, prints every change of a pin.
-fn lyc_simulate(img RvImage) int {
+fn lyc_simulate(img RvImage, xtensa bool) int {
 	mode := env("LYCHEE_SIM") or ""
 	limit := parse_int(split(mode, " ")[0]) or 1 << 60
-	m := rm_new(img.bytes, img.heap_hi - RM_RAM)
+	base := RM_RAM
+	step := rm_run
+	result := 10
+	var m ?RvMachine = none
+	if xtensa {
+		base = XR_RAM
+		result = 2
+		r := lyc_xtensa_machine(img)
+		m = r.m
+		step = (_m RvMachine, n int) => xr_run(r, n)
+	}
+	m = m or rm_new(img.bytes, img.heap_hi - RM_RAM)
+	if x := m { return lyc_simulated(img, x, step, mode, limit, base, result) }
+	return 1
+}
+
+// The processor of an ESP32-S3 where its boot code starts an image.
+fn lyc_xtensa_machine(img RvImage) XrMachine {
+	start := img.code_base + img.entry
+	if img.data_base < XR_RAM { start = img.code_base + XT_HOLE + 8 }
+	return xr_new(img.bytes, img.data_base, img.code_base, start, img.heap_hi - XR_RAM)
+}
+
+fn lyc_simulated(img RvImage, m RvMachine, step fn(RvMachine, int) bool, mode str, limit int, base int, result int) int {
 	m.watch = mode == "pins"
 	while !m.stopped && m.count < limit {
-		rm_run(m, min(2000000, limit - m.count))
+		step(m, min(2000000, limit - m.count))
 		if len(m.out) > 0 {
 			print(str(m.out))
 			flush()
@@ -58,10 +82,10 @@ fn lyc_simulate(img RvImage) int {
 		for p in m.pins { print_err("pin ${p}\n") }
 		m.pins = []
 	}
-	if ends_with(mode, "report") { print_err("${m.count} instructions; RAM used: stack ${RM_RAM + img.stack - m.low_sp}, globals and heap ${max(m.top + 4 - RM_RAM - img.stack, img.globals)}\n") }
+	if ends_with(mode, "report") { print_err("${m.count} instructions; RAM used: stack ${base + img.stack - m.low_sp}, globals and heap ${max(m.top + 4 - base - img.stack, img.globals)}\n") }
 	if !m.stopped {
 		print_err("simulator: stopped after ${m.count} instructions\n")
 		return 1
 	}
-	return m.x[10]
+	return m.x[result]
 }
