@@ -25,6 +25,11 @@ jobs:
           echo "sums=$(cd target/release && sha256sum -t lychee lychee.exe | tr -d '*' | tr -s ' \n' ' ')" >> "$GITHUB_OUTPUT"
       - name: Map of the files and their length
         run: python tools/repo_map.py --check
+      - name: Layout of the code, and that formatting changes no program
+        shell: bash
+        run: |
+          target/release/lychee.exe fmt --check compiler std examples templates
+          python tests/tools/fmt_check.py --rounds 1
       - name: Language test suites
         shell: bash
         run: |

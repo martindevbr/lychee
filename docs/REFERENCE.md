@@ -1137,16 +1137,48 @@ Packages are kept in a cache: `%LOCALAPPDATA%\lychee\pkg` on Windows, `~/.lychee
 
 `test "name" { ... }` blocks sit next to the code. `assert cond` fails the test; `?` is allowed inside. Outside tests, a failed `assert` stops the program. A failed comparison shows both values; for `assert a && b` the message names the part that failed (with its values if it is a comparison), and two texts that print alike but differ are shown with escapes (`\r`, `\t`, `\xff`).
 
+`lychee test main.lych` runs the tests of the file and of the files it imports, `lychee test shop/stock` those of a package. An operand of an `assert` is evaluated once, and the message shows the value that was compared. Options, before or after the files and directories:
+
+- `--only TEXT` runs the tests whose name contains the text, in upper or lower case, and compiles only what they reach.
+- `--coverage` ends with the lines that no test ran, by function, and the functions that were never called:
+
+  ```
+  coverage: 20 of 25 lines ran; these did not:
+  shop.lych: price 14 20-22, load 31, never called: main report
+  ```
+
+  A line counts only when every statement on it ran, so `if n < 0 { fail "negative" }` is listed until a test makes it fail. The lines of the tests themselves are not counted, nor is a program that stops before its end. With several files or directories there is one report for all: a statement ran when a test of any of them ran it.
+- `--slow` lists the five slowest tests with their milliseconds.
+- `--bench` runs each test again and again and prints the median and the best time of one run: a benchmark is a test, chosen with `--only`. The checks inside it are timed too.
+- `--seed N` repeats the random numbers of a failed test. Every run starts `random()` somewhere else, and a failure of a test that used it ends with the `--seed` to give. So a test with random inputs is a loop:
+
+  ```
+  test "sorting keeps every element" {
+  	for round in 0..200 {
+  		xs := map(make([]int, random(20)), x => random(100))
+  		ys := xs[..]
+  		sort_ints(ys)
+  		assert sum(ys) == sum(xs)
+  	}
+  }
+  ```
+
 ## Commands
 
 ```
 lychee run file.lych        compile and run
 lychee test file.lych       run the test blocks; prints failures and a summary line
 lychee check file.lych      errors only
+lychee fmt [path...]        put files, or the .lych files of directories, in the canonical layout; the current
+                            directory without a path, `-` for standard input to standard output
+lychee fmt --check          only report the files that are not, with the first line; exit code 1 if any
 lychee build file.lych      write file.exe
 lychee summary file.lych    public signatures of a file without bodies, with the names it passes on
 lychee summary std/http    signatures of a standard module: std/http, std/fs, core
 lychee summary github.com/user/repo   public signatures of a package
+lychee doc sort_by http_serve         signature and comment of functions of the library
+lychee doc file.lych [name...]        public names of a file with the comments above them; also std/http, a
+                                      directory or github.com/user/repo
 lychee add path@version     download a package and pin it in lychee.mod and lychee.lock
 lychee get                  download the packages lychee.lock pins
 lychee lsp                  language server for editors (LSP on stdin and stdout); setup in editors/README.md
@@ -1158,6 +1190,8 @@ lychee upgrade              replace this lychee with the latest release
 `lychee new` writes `main.lych` (a working program with tests), `AGENTS.md` (how a coding agent should work on it, in about 150 tokens), `CLAUDE.md` (which points to `AGENTS.md`), `.mcp.json` (which offers `lychee mcp` to a client that reads it) and `.gitignore` into a new or empty directory. The templates: `site` is a page with a form stored in std/db and rendered with std/template; `api` is a JSON API over std/db; `cli` reads arguments and files; `worker` is a pool of threads fed by channels.
 
 Errors come one per line as `file:line:col CODE message | fix: what to change`. Apply the fix text and run again.
+
+`lychee fmt` prints the names of the files it changed. It changes layout, and spellings carried over from other languages (`let x = 1`, `a and b`, `-> int`), never what a program means: the new text is parsed and compared with the old before it is written, and a file with errors is reported and left alone. Comments stay, a run of blank lines becomes one, a struct or enum written on one line stays on it, and lists keep their line breaks. Files whose name starts with a dot are left out. There are no settings.
 
 ### JSON diagnostics
 
