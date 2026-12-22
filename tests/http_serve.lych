@@ -1,6 +1,6 @@
 // http_serve against the HTTP client. The server is this test program itself, started
-// again with `serve PORT` (http_serve with a state) or `plain PORT` (without one): the
-// first test turns into the server and never returns.
+// again with `serve PORT` (http_serve with a state) or `plain PORT` (without one), and PORT 0
+// plus a file where it writes the port it got: the first test turns into the server.
 
 import "std/http"
 import "std/fs"
@@ -74,15 +74,23 @@ fn plain(req Request) Response {
 	return Response{status: 200, body: "plain ${req.path}"}
 }
 
+// Tells the test, through a file, the port that http_serve got from port 0.
+fn announce(path str) {
+	write_file("${path}.tmp", "${http_port() or 0}") catch e { }
+	move_file("${path}.tmp", path) catch e { }
+}
+
 test "server process" {
 	a := args()
-	if len(a) == 2 && a[0] == "serve" {
+	if len(a) >= 2 && a[0] == "serve" {
+		if len(a) == 3 { spawn(announce, a[2]) }
 		asks := make(chan chan int)
 		spawn(counter, asks)
 		http_serve(parse_int(a[1])?, handle, App{asks: asks}) catch e { exit(3) }
 		exit(0)
 	}
-	if len(a) == 2 && a[0] == "plain" {
+	if len(a) >= 2 && a[0] == "plain" {
+		if len(a) == 3 { spawn(announce, a[2]) }
 		http_serve(parse_int(a[1])?, plain) catch e { exit(3) }
 		exit(0)
 	}
@@ -93,7 +101,7 @@ struct Server {
 	base str
 }
 
-// Starts the server on a free port and waits until it answers.
+// Starts the server on a port the system chooses and waits until it accepts connections.
 fn start_server(mode str) !Server {
 	return start_logged(mode, "", "")
 }
@@ -101,11 +109,28 @@ fn start_server(mode str) !Server {
 // The same, with the server's stderr going to a file when log is not empty, and a word for
 // the shell before the command.
 fn start_logged(mode str, log str, before str) !Server {
+	file := "${exe_path()}-port-${random(1000000000)}"
+	to := ""
+	if log != "" { to = " 2> ${log}" }
+	pid := start("${before}\"${exe_path()}\" ${mode} 0 ${file}${to}")?
+	for k in 0..1000 {
+		port := parse_int(read_file(file) or "") or 0
+		if port > 0 {
+			delete_file(file) catch e { }
+			return Server{pid: pid, base: "http://127.0.0.1:${port}"}
+		}
+		sleep(10)
+	}
+	kill(pid)
+	fail "the test server did not start"
+}
+
+// Starts the server on a port chosen by the test, as a program does that is given one, and
+// tries again on another when the port is taken.
+fn start_fixed(mode str) !Server {
 	for attempt in 0..5 {
 		port := 20000 + random(12000)
-		to := ""
-		if log != "" { to = " 2> ${log}" }
-		pid := start("${before}\"${exe_path()}\" ${mode} ${port}${to}")?
+		pid := start("\"${exe_path()}\" ${mode} ${port}")?
 		base := "http://127.0.0.1:${port}"
 		// A refused connection takes a second on Windows: give the server time to listen,
 		// and try with a short limit.
@@ -130,6 +155,12 @@ fn start_logged(mode str, log str, before str) !Server {
 fn stop_server(s Server) {
 	kill(s.pid)
 	wait_proc(s.pid)
+}
+
+test "a server on a fixed port" {
+	s := start_fixed("serve")?
+	assert http_get("${s.base}/hello?name=fixed")?.body == "hello fixed"
+	stop_server(s)
 }
 
 test "status, body, content type and query" {
@@ -285,7 +316,6 @@ test "stack overflows in a row on one worker are each reported and recovered" {
 // for that one, and after it ran out, the client sent the request again on a new connection.
 test "a kept connection takes the time limit of each request" {
 	s := start_server("serve")?
-	// Empty the pool: start_server's connection was opened under a limit of 250 ms.
 	http_timeout(250)
 	first := http_get("${s.base}/slow") catch e { Response{status: -1, body: e} }
 	assert first.status == -1

@@ -99,30 +99,21 @@ fn handle(req Request, app App) Response {
 }
 
 struct Start {
-	port int
 	app App
 }
 
 fn serve(s Start) {
-	http_serve(s.port, handle, s.app) catch e { println(e) }
+	http_serve(0, handle, s.app) catch e { println(e) }
 }
 
-// Starts a server and gives the address without its scheme.
-fn start_server(left chan str) str {
-	port := 20000 + random(12000)
-	spawn(serve, Start{port: port, app: App{left: left}})
-	base := "127.0.0.1:${port}"
-	http_timeout(250)
-	for i in 0..100 {
-		if (http_get("http://${base}/") or Response{}).status == 200 { break }
-		sleep(20)
-	}
-	http_timeout(30000)
-	return base
+// Starts a server on a free port and gives the address without its scheme.
+fn start_server(left chan str) !str {
+	spawn(serve, Start{app: App{left: left}})
+	return "127.0.0.1:${http_port()?}"
 }
 
 test "messages of every size, text and binary" {
-	base := start_server(make(chan str))
+	base := start_server(make(chan str))?
 	ws := ws_connect("ws://${base}/echo")?
 	for n in [0, 1, 125, 126, 65535, 65536, 1000000] {
 		data := repeat("a", n)
@@ -147,7 +138,7 @@ test "messages of every size, text and binary" {
 }
 
 test "a message over the limit" {
-	base := start_server(make(chan str))
+	base := start_server(make(chan str))?
 	ws := ws_connect("ws://${base}/small")?
 	ws_send(ws, "0123456789")?
 	assert ws_read(ws)? == "0123456789"
@@ -158,7 +149,7 @@ test "a message over the limit" {
 }
 
 test "rooms" {
-	base := start_server(make(chan str))
+	base := start_server(make(chan str))?
 	a := ws_connect("ws://${base}/room?name=a")?
 	b := ws_connect("ws://${base}/room?name=b")?
 	assert ws_read(a)? == "in" && ws_read(b)? == "in"
@@ -173,6 +164,11 @@ test "rooms" {
 	ws_send(a, "/leave")?
 	ws_send(b, "alone")?
 	assert ws_read(b)? == "b: alone"
+	// The server thread of a takes "/leave" at its own pace.
+	for i in 0..100 {
+		if ws_count("room") == 1 { break }
+		sleep(10)
+	}
 	assert ws_count("room") == 1
 	ws_close(b, 1000, "")
 	for i in 0..100 {
@@ -186,7 +182,7 @@ test "rooms" {
 
 test "the handler sees its request, its state and the end" {
 	left := make(chan str)
-	base := start_server(left)
+	base := start_server(left)?
 	ws := ws_connect("ws://${base}/watched?q=42")?
 	assert ws_read(ws)? == "/watched 42"
 	ws_close(ws, 3005, "bye")
@@ -195,7 +191,7 @@ test "the handler sees its request, its state and the end" {
 }
 
 test "another thread sends, and ws_close" {
-	base := start_server(make(chan str))
+	base := start_server(make(chan str))?
 	ws := ws_connect("ws://${base}/pushed")?
 	for i in 0..20 { assert ws_read(ws)? == "push ${i}" }
 	ws_send(ws, "stop")?
@@ -206,7 +202,7 @@ test "another thread sends, and ws_close" {
 }
 
 test "ws.timeout" {
-	base := start_server(make(chan str))
+	base := start_server(make(chan str))?
 	ws := ws_connect("ws://${base}/patient")?
 	assert ws_read(ws)? == "tick"
 	ws_send(ws, "mine")?
@@ -223,7 +219,7 @@ test "ws.timeout" {
 
 test "a handler that waits for its client and for a channel" {
 	news := make(chan str)
-	base := start_server(news)
+	base := start_server(news)?
 	ws := ws_connect("ws://${base}/both")?
 	big := repeat("a", 300000)
 	// More than the channel of messages holds.
@@ -277,7 +273,7 @@ test "the handshake" {
 }
 
 test "addresses that ws_connect refuses" {
-	base := start_server(make(chan str))
+	base := start_server(make(chan str))?
 	for url in ["ws://${base}/plain", "wss://${base}/echo", "http://${base}/echo"] {
 		ok := true
 		ws_connect(url) catch e {
@@ -294,8 +290,8 @@ fn files(req Request, w Web) Response {
 	return web_text(c, 404, "no")
 }
 
-fn serve_files(port int) {
-	http_serve(port, files, Web{key: bytes(repeat("k", 32)), files: own("files")}) catch e { println(e) }
+fn serve_files() {
+	http_serve(0, files, Web{key: bytes(repeat("k", 32)), files: own("files")}) catch e { println(e) }
 }
 
 fn part(url str, spec str) !Response {
@@ -308,9 +304,8 @@ test "parts of a static file" {
 	make_dir(own("files")) catch e { }
 	data := repeat("0123456789", 50000)
 	write_file(own("files") + "/big.txt", data)?
-	port := 20000 + random(12000)
-	spawn(serve_files, port)
-	sleep(300)
+	spawn(serve_files)
+	port := http_port()?
 	url := "http://127.0.0.1:${port}/big.txt"
 	assert http_get(url)?.body == data
 	r := part(url, "bytes=5-9")?

@@ -908,6 +908,20 @@ fn main() ! {
 }
 ```
 
+Port 0 asks the system for a free port, which is what a test wants. `http_port() !int` returns it once the server accepts connections, and forgets it, so each server is reported once; it waits 10 seconds at most and fails if no server was started on port 0 or none could open a port. The server runs on a thread of its own, and the test asks for its port before it starts the next server. It works the same with `web_serve`, with a state and with `ws_accept`:
+
+```
+fn serve() { http_serve(0, handle) catch e { println(e) } }
+
+test "hello" {
+	spawn(serve)
+	r := http_get("http://127.0.0.1:${http_port()?}/hello")?
+	assert r.status == 200
+}
+```
+
+With `LYCHEE_HOST` set, port 0 listens on that address only, like any port. A program that runs the server as a separate process has it write `http_port()` to a file for the test, from a thread started before `http_serve` (see `tests/http_serve.lych`).
+
 On Linux each worker has its own listening socket (SO_REUSEPORT) and serves all its connections from one epoll loop, so a handler that takes long (a `sleep`, a slow computation) delays the other connections of its worker. On Windows each worker serves one connection at a time, and a new worker starts when all are busy.
 
 The request body may be up to 16 MB, the request head up to 64 KB with at most 100 header lines; a larger request, a request with `Transfer-Encoding` or with two different `Content-Length` headers closes the connection. A connection that sends nothing for 30 seconds is closed, and so is one that takes nothing of the answer for 30 seconds. Header values of a `Response` cannot break the answer: a value with line breaks becomes several header lines with the same name (several `Set-Cookie`), CR and NUL are dropped. A HEAD request gets the headers without the body.
