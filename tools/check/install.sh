@@ -36,6 +36,8 @@ case "$1" in
 	if [ -n "${3:-}" ]; then keep "$3" "$2/seed/lychee-linux"; fi
 	;;
 *)
+	# The one for Windows too, for a CI that builds once for both.
+	"$1" build --target windows "$here/main_windows.lych" -o "$2/bin/check.exe"
 	keep "$1" "$2/seed/lychee-linux"
 	ln -sf "$name" "$2/bin/check"
 	;;
