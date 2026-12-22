@@ -138,3 +138,72 @@ test "from left to right" {
 	assert int(b) + (bad() catch e { b = byte(1); 1 }) == 8
 	assert 2.0 * 1.5 == 3.0
 }
+
+struct Node { name str  next ?Node  kids []Node  pick fn(str) ?str }
+fn first[T](xs []?T) !T {
+	for x in xs {
+		v := x or continue
+		return v
+	}
+	fail "none"
+}
+fn walk(n Node, out []str) {
+	append(out, n.name + "!")
+	walk(n.next or return, out)
+	append(out, "back")
+}
+fn deep(n Node) str {
+	a := n.next or return "a" + n.name
+	b := a.next or return "b" + a.name
+	c := (b.next or return "c" + b.name).name
+	return c
+}
+fn texts(m map[str][]str, k str) []str {
+	xs := m[k] or return [k + "?"]
+	return xs
+}
+fn parse(s str) !int {
+	n := parse_int(s) or return parse_int(s + "0")?
+	return n
+}
+fn go(xs []str) int {
+	n := 0
+	i := 0
+	while i < len(xs) {
+		i += 1
+		t := "v" + xs[i - 1]
+		n += len(t) * (parse_int(xs[i - 1]) or continue)
+		if n > 100 { break }
+	}
+	return n
+}
+fn lam(xs []str) []int { return map(xs, s => { n := parse_int(s) or return -1; return n }) }
+fn send_all(c chan str, xs []str) ! {
+	for x in xs { send(c, x) }
+	close(c)
+}
+fn boom(a []int, b str, c ?[]str) ! { fail "${sum(a)} ${b} ${c}" }
+test "leaving from inside an expression" {
+	var ns []?str = [none, "a" + str(1)]
+	assert first(ns)? == "a1"
+	c := Node{name: "c", pick: s => s + "1"}
+	b := Node{name: "b", next: c, pick: s => none}
+	a := Node{name: "a", next: b, kids: [b, c], pick: s => s + "2"}
+	out := make([]str, 0)
+	walk(a, out)
+	assert out == ["a!", "b!", "c!", "back", "back"]
+	assert deep(a) == "cc" && deep(b) == "bc" && deep(c) == "ac"
+	assert a.kids[1].pick("x" + str(1)) == "x11"
+	assert (a.kids[0].pick("x") or a.kids[1].pick("y") or "z") == "y1"
+	assert texts({"a": ["1"]}, "a") == ["1"] && texts({"a": ["1"]}, "b") == ["b?"]
+	assert parse("5")? == 5 && error_of(parse("x")) != none
+	assert go(["1", "x", "20", "300", "7"]) == 2 + 3 * 20 + 4 * 300
+	assert lam(["1", "x"]) == [1, -1]
+	ch := make(chan str)
+	t := spawn(send_all, ch, ["p" + str(1), "q"])
+	got := make([]str, 0)
+	while true { append(got, recv(ch) or break) }
+	wait(t)
+	assert got == ["p1", "q"]
+	wait(spawn(boom, [1, 2], "b" + str(2), none))
+}
