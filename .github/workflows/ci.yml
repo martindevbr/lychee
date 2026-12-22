@@ -177,6 +177,8 @@ jobs:
           (cd examples/shop && ../../target/release/lychee test main.lych stock orders)
       - name: The programs, commands and links of the skill
         run: python3 tests/tools/check_skill.py target/release/lychee
+      - name: The programs, claims, sizes and links of the documents
+        run: python3 tests/tools/check_docs.py target/release/lychee
       - name: Project templates
         run: |
           set -e
@@ -194,6 +196,8 @@ jobs:
           target/release/lychee run examples/hello.lych
           target/release/lychee run examples/primes.lych
           target/release/lychee run examples/shapes.lych
+          target/release/lychee test examples/totals.lych
+          (cd "$RUNNER_TEMP" && "$OLDPWD/target/release/lychee" run "$OLDPWD/examples/totals.lych")
       - name: HTTP server
         run: |
           set -e

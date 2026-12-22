@@ -1,0 +1,104 @@
+// A small web service on PostgreSQL: items with a stock, and orders that take from it.
+//
+//	DATABASE_URL=postgres://app:secret@localhost/shop lychee run examples/orders.lych
+//	curl -d '{"name": "tea", "price": "4.50", "stock": 3}' localhost:8080/items
+//	curl -d '{"item": 1, "count": 2, "customer": "ann"}' localhost:8080/orders
+//	curl 'localhost:8080/orders?customer=ann'
+//
+// Each worker of http_serve gets a copy of db, and all copies are one pool of connections.
+import "std/http"
+import "std/json"
+import "std/postgres"
+
+const SCHEMA = "
+create table if not exists items (
+	id bigserial primary key,
+	name text not null unique,
+	price numeric(12, 2) not null check (price >= 0),
+	stock int not null check (stock >= 0)
+);
+create table if not exists orders (
+	id bigserial primary key,
+	item bigint not null references items,
+	count int not null check (count > 0),
+	customer text not null,
+	at timestamptz not null default now()
+);
+create index if not exists orders_customer on orders (customer, id)"
+
+struct Item {
+	id ?int
+	name str
+	// Exact in the database, so it stays text here: dec(item.price) of std/decimal computes with it.
+	price str
+	stock int
+}
+
+struct NewOrder {
+	item int
+	count int
+	customer str
+}
+
+struct Order {
+	id int
+	name str
+	count int
+	total str
+	at str
+}
+
+fn answer(status int, json str) Response {
+	return Response{status: status, type: "application/json", body: json}
+}
+
+// Takes from the stock and writes the order, both or none. The update waits for other orders of
+// the same item, so two of them never take the last piece.
+fn order(db Pg, o NewOrder) !int {
+	return pg_transaction(db, () => {
+		if pg_exec(db, "update items set stock = stock - $1 where id = $2", [str(o.count), str(o.item)])? == 0 { fail "no such item" }
+		return pg_insert(db, "orders", o)?
+	})?
+}
+
+fn route(req Request, db Pg) !Response {
+	at := "${req.method} ${req.path}"
+	if at == "GET /items" { return answer(200, json_encode(pg_query_as[Item](db, "select id, name, price, stock from items order by name", [])?)) }
+	if at == "POST /items" {
+		item := json_decode[Item](req.body) catch e { return answer(400, json_encode({"error": e})) }
+		return answer(201, json_encode({"id": pg_insert(db, "items", item)?}))
+	}
+	if at == "GET /orders" {
+		who := query_get(req.query, "customer") or ""
+		found := pg_query_as[Order](db, "
+			select o.id, i.name, o.count, o.count * i.price as total, o.at
+			from orders o join items i on i.id = o.item
+			where o.customer = $1 order by o.id desc limit 50", [who])?
+		return answer(200, json_encode(found))
+	}
+	if at == "POST /orders" {
+		o := json_decode[NewOrder](req.body) catch e { return answer(400, json_encode({"error": e})) }
+		return answer(201, json_encode({"id": order(db, o)?}))
+	}
+	return answer(404, json_encode({"error": "not found"}))
+}
+
+fn handle(req Request, db Pg) !Response {
+	return route(req, db) catch e {
+		code := pg_code(e)
+		if e == "no such item" { return answer(404, json_encode({"error": e})) }
+		if code == PG_UNIQUE { return answer(409, json_encode({"error": "there is one with this name"})) }
+		if code == PG_CHECK { return answer(409, json_encode({"error": "not enough in stock, or a number out of range"})) }
+		// Values that the types of the columns cannot hold.
+		if starts_with(code, "22") { return answer(400, json_encode({"error": "a value that does not fit"})) }
+		fail e
+	}
+}
+
+fn main() ! {
+	db := pg_open(env("DATABASE_URL") or "postgres://postgres@localhost/postgres")?
+	pg_script(db, SCHEMA)?
+	port := parse_int(env("PORT") or "8080")?
+	http_serve(port, handle, db)?
+	pg_close(db)
+}

@@ -75,7 +75,9 @@ fn ck_stmt(c PxCk, s PxUS) PxTS {
 				ck_error(c, pos, "E018", "cannot infer the element type of '${name}' from []", "write `${name} := make([]T, 0)` with the element type, or `var ${name} []T = []`")
 				ty = TY_ERR
 			} else if ty == TY_VOID {
-				ck_error(c, pos, "E012", "the right side returns nothing", "call it as a statement, without `:=`")
+				fix := "call it as a statement, without `:=`"
+				if ck_called(e) != "" { fix = ck_nothing_fix(e) }
+				ck_error(c, pos, "E012", "the right side returns nothing", fix)
 				ty = TY_ERR
 			}
 			slot := ck_declare(c, name, ty, pos)
@@ -332,7 +334,9 @@ fn ck_for_each(c PxCk, idx str, var_name str, u PxU, body []PxUS, pos int) PxTS 
 	} else if tt_is_list(tt, e.ty) {
 		elem = tt.a[e.ty]
 	} else if e.ty != TY_ERR {
-		ck_error(c, pos, "E012", "cannot iterate over ${ck_show(c, e.ty)}", "iterate a slice, a str, or a range `a..b`")
+		fix := "iterate a slice, a str, or a range `a..b`"
+		if e.ty == TY_VOID { fix = ck_nothing_fix(e) }
+		ck_error(c, pos, "E012", "cannot iterate over ${ck_show(c, e.ty)}", fix)
 	}
 	ck_push(c)
 	if idx != "" {
@@ -384,24 +388,57 @@ fn ck_diverges(c PxCk, body []PxTS) bool {
 	}
 }
 
+// True when a statement of the body, or a `catch` or `or break` in an expression of it, ends the
+// loop around the body.
 fn ck_has_break(body []PxTS) bool {
 	for s in body {
-		match s.k {
-			TsBreak { return true }
-			TsIf(cond, a, b) {
-				if ck_has_break(a) || ck_has_break(b) { return true }
-			}
-			TsIfLet(n, slot, e, a, b) {
-				if ck_has_break(a) || ck_has_break(b) { return true }
-			}
-			TsMatch(e, arms, has_else, els, slot) {
-				for a in arms {
-					if ck_has_break(a.body) { return true }
-				}
-				if has_else && ck_has_break(els) { return true }
-			}
-			else { }
-		}
+		if ck_breaks(s) { return true }
 	}
 	return false
+}
+
+fn ck_breaks(s PxTS) bool {
+	match s.k {
+		TsBreak { return true }
+		TsContinue { return false }
+		TsIf(cond, a, b) { return ck_expr_breaks(cond) || ck_has_break(a) || ck_has_break(b) }
+		TsIfLet(n, slot, e, a, b) { return ck_expr_breaks(e) || ck_has_break(a) || ck_has_break(b) }
+		TsMatch(e, arms, has_else, els, slot) { return ck_expr_breaks(e) || any(arms, a => ck_has_break(a.body)) || (has_else && ck_has_break(els)) }
+		TsLet(n, e, slot) { return ck_expr_breaks(e) }
+		TsAssign(t, e) { return ck_expr_breaks(t) || ck_expr_breaks(e) }
+		TsExpr(e) { return ck_expr_breaks(e) }
+		TsFail(e) { return ck_expr_breaks(e) }
+		TsReturn(r) {
+			if e := r { return ck_expr_breaks(e) }
+			return false
+		}
+		// The body of an inner loop ends that loop; its header is evaluated outside of it.
+		TsWhile(cond, b) { return ck_expr_breaks(cond) }
+		TsForRange(n, slot, lo, hi, hislot, b) { return ck_expr_breaks(lo) || ck_expr_breaks(hi) }
+		TsForEach(i, n, e, slots, b) { return ck_expr_breaks(e) }
+	}
+}
+
+fn ck_expr_breaks(e PxTE) bool {
+	match e.k {
+		TeCatch(x, n, slot, body) { return ck_expr_breaks(x) || ck_has_break(body) }
+		TeLeave(s) { return ck_breaks(s) }
+		TeOr(a, b, fallible) { return ck_expr_breaks(a) || ck_expr_breaks(b) }
+		TeMapOr(a, b) { return ck_expr_breaks(a) || ck_expr_breaks(b) }
+		TeBinary(op, a, b) { return ck_expr_breaks(a) || ck_expr_breaks(b) }
+		TeIndex(a, b) { return ck_expr_breaks(a) || ck_expr_breaks(b) }
+		TeUnary(op, x) { return ck_expr_breaks(x) }
+		TeTry(x) { return ck_expr_breaks(x) }
+		TeLen(x) { return ck_expr_breaks(x) }
+		TeCast(x) { return ck_expr_breaks(x) }
+		TeDataPtr(x) { return ck_expr_breaks(x) }
+		TeField(x, n, i) { return ck_expr_breaks(x) }
+		TeCall(n, xs) { return any(xs, x => ck_expr_breaks(x)) }
+		TeCallValue(f, xs) { return ck_expr_breaks(f) || any(xs, x => ck_expr_breaks(x)) }
+		TeList(xs) { return any(xs, x => ck_expr_breaks(x)) }
+		TeEnum(tag, xs) { return any(xs, x => ck_expr_breaks(x)) }
+		TeStruct(n, names, idx, xs) { return any(xs, x => ck_expr_breaks(x)) }
+		TeClosure(n, env, xs) { return any(xs, x => ck_expr_breaks(x)) }
+		else { return false }
+	}
 }

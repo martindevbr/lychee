@@ -326,6 +326,12 @@ fn ck_generic_call(c PxCk, gname str, us []PxU, args []PxTE, deferred []bool, po
 	missing := ck_missing(tps, b)
 	if len(missing) > 0 {
 		if ck_any_err(c, args) { return ck_bad(pos) }
+		for k, a in args {
+			if a.ty == TY_VOID {
+				ck_mismatch(c, a, gp[k], "argument '${g.params[k]}' of ${name}")
+				return ck_bad(pos)
+			}
+		}
 		r := ck_subst_partial(c, gr, b, tps, pos)
 		ck_error(c, pos, "E018", "cannot infer ${join(missing, ", ")} for '${name}'", "write the types: `${name}[${join(tps, ", ")}](...)`, or declare the result with its type: `var x ${ck_show(c, r)} = ${name}(...)`")
 		return ck_bad(pos)
@@ -368,6 +374,14 @@ fn ck_start_from(c PxCk, before int, gp []int, args []PxTE, deferred []bool, tps
 	}
 }
 
+// A function literal that calls f with n arguments.
+fn ck_wrapped(f str, n int) str {
+	if n == 1 { return "x => ${f}(x)" }
+	names := make([]str, 0)
+	for k in 0..n { append(names, chr('a' + k)) }
+	return "(${join(names, ", ")}) => ${f}(${join(names, ", ")})"
+}
+
 // A generic function used as a value where a function type is expected.
 fn ck_generic_ref(c PxCk, gname str, pos int, expect int) PxTE {
 	g := c.gfuncs[gname]
@@ -378,7 +392,7 @@ fn ck_generic_ref(c PxCk, gname str, pos int, expect int) PxTE {
 	if expect >= 0 { ck_unify(c, tt_fn(c.tt, gp, gr, g.fallible), expect, tps, b) }
 	if len(ck_missing(tps, b)) > 0 {
 		n := px_plain(gname)
-		ck_error(c, pos, "E018", "cannot infer the types of '${n}' used as a value", "use it where its function type is known, or wrap it: `x => ${n}(x)`")
+		ck_error(c, pos, "E018", "cannot infer the types of '${n}' used as a value", "use it where its function type is known, or wrap it: `${ck_wrapped(n, len(gp))}`")
 		return ck_bad(pos)
 	}
 	ptys := make([]int, 0)

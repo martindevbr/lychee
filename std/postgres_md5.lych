@@ -1,0 +1,68 @@
+// Part of std/postgres: MD5 (RFC 1321), which only old servers ask for. It protects nothing: do
+// not use it for anything else.
+
+fn __pg_md5(data []byte) str {
+	mask := 0xFFFFFFFF
+	m := data[..]
+	append(m, 128)
+	while len(m) % 64 != 56 { append(m, 0) }
+	for i in 0..8 { append(m, byte(((len(data) * 8) >> (i * 8)) & 255)) }
+	turns := [7, 12, 17, 22, 5, 9, 14, 20, 4, 11, 16, 23, 6, 10, 15, 21]
+	k := make([]int, 64)
+	for i in 0..64 { k[i] = __pg_md5_sine(i) }
+	h := [0x67452301, 0xEFCDAB89, 0x98BADCFE, 0x10325476]
+	at := 0
+	while at < len(m) {
+		a := h[0]
+		b := h[1]
+		c := h[2]
+		d := h[3]
+		for i in 0..64 {
+			f := 0
+			g := 0
+			if i < 16 {
+				f = (b & c) | ((b ^ mask) & d)
+				g = i
+			} else if i < 32 {
+				f = (d & b) | ((d ^ mask) & c)
+				g = (5 * i + 1) & 15
+			} else if i < 48 {
+				f = b ^ c ^ d
+				g = (3 * i + 5) & 15
+			} else {
+				f = c ^ (b | (d ^ mask))
+				g = (7 * i) & 15
+			}
+			p := at + g * 4
+			w := m[p] | (m[p + 1] << 8) | (m[p + 2] << 16) | (m[p + 3] << 24)
+			x := (a + f + k[i] + w) & mask
+			r := turns[(i >> 4) * 4 + (i & 3)]
+			a = d
+			d = c
+			c = b
+			b = (b + (((x << r) | (x >> (32 - r))) & mask)) & mask
+		}
+		h[0] = (h[0] + a) & mask
+		h[1] = (h[1] + b) & mask
+		h[2] = (h[2] + c) & mask
+		h[3] = (h[3] + d) & mask
+		at += 64
+	}
+	out := make([]byte, 0)
+	for x in h {
+		for i in 0..4 {
+			b := (x >> (i * 8)) & 255
+			append(out, "0123456789abcdef"[b >> 4])
+			append(out, "0123456789abcdef"[b & 15])
+		}
+	}
+	return str(out)
+}
+
+// The constants of RFC 1321, floor(2^32 * abs(sin(i + 1))).
+fn __pg_md5_sine(i int) int {
+	t := "d76aa478e8c7b756242070dbc1bdceeef57c0faf4787c62aa8304613fd469501698098d88b44f7afffff5bb1895cd7be6b901122fd987193a679438e49b40821f61e2562c040b340265e5a51e9b6c7aad62f105d02441453d8a1e681e7d3fbc821e1cde6c33707d6f4d50d87455a14eda9e3e905fcefa3f8676f02d98d2a4c8afffa39428771f6816d9d6122fde5380ca4beea444bdecfa9f6bb4b60bebfbc70289b7ec6eaa127fad4ef308504881d05d9d4d039e6db99e51fa27cf8c4ac5665f4292244432aff97ab9423a7fc93a039655b59c38f0ccc92ffeff47d85845dd16fa87e4ffe2ce6e0a30143144e0811a1f7537e82bd3af2352ad7d2bbeb86d391"
+	v := 0
+	for j in 0..8 { v = v * 16 + __json_hex(t[i * 8 + j]) }
+	return v
+}

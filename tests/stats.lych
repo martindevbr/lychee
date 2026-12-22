@@ -1,8 +1,8 @@
 // std/stats. Run with: lychee test tests/stats.lych
 // tests/tools/diff_stats.py compares it with Python's statistics, NumPy and SciPy, and
 // tests/tools/special_accuracy.py measures the distributions against mpmath.
-import "std/fs"
 import "std/stats"
+// Its own test runs with these.
 import "../examples/measurements.lych"
 
 fn near(a float, b float, tol float) bool {
@@ -198,11 +198,4 @@ test "errors say what to do" {
 	assert contains(why(() => mean_ci([1, 2], 95)), "a part of 1, such as 0.95")
 	assert contains(why(() => proportion_ci(11, 10, 0.9)), "count goes from 0 to n")
 	assert contains(why(() => mannwhitneyu([1, 1, 1], [1, 1])), "all numbers are the same")
-}
-
-test "the example reads its file" {
-	text := report(read_file("examples/measurements.csv")?, "machine")?
-	assert contains(text, "pressure: 118 values, 2 missing\n  mean 6.207 (95% between 6.180 and 6.234), deviation 0.147")
-	assert contains(text, "weight = 44.278 + 0.0321 * temperature    slope +- 0.0032, correlation 0.68, p < 0.0001")
-	assert contains(text, "weight of machine A and B: 50.040 and 50.109, no clear difference, p = 0.0584")
 }

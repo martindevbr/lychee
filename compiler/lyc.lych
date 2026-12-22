@@ -467,7 +467,9 @@ fn lyc_interpret(path str, job LycJob, args []str) int {
 		// LYCHEE_SELF: what follows the file are arguments, for `test` too.
 		what := "run"
 		if job.mode & 3 == LD_TEST { what = "test" }
-		again = "env \"LYCHEE_SELF=$0\" ${lyc_shell_quote(exe_path())} ${what} ${lyc_shell_quote(path)}"
+		// By its full path in a program that was started in another directory.
+		rel := lyc_shell_quote(path)
+		again = "env \"LYCHEE_SELF=$0\" ${lyc_shell_quote(exe_path())} ${what} \"\$(if [ -e ${rel} ]; then echo ${rel}; else echo ${lyc_shell_quote(full_path(path) or path)}; fi)\""
 	}
 	if cx := lyc_front(path, job, lyc_clock()) { return vm_run(cx, lw_program(cx), args, again) }
 	return 1

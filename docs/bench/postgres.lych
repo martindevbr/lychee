@@ -1,0 +1,42 @@
+// std/postgres for docs/bench/postgres.py: postgres URL WAY N
+import "std/postgres"
+
+struct Item {
+	id int
+	name str
+	price float
+	note ?str
+}
+
+fn main() ! {
+	a := args()
+	db := pg_open(a[0])?
+	way := a[1]
+	n := parse_int(a[2])?
+	t0 := time_ms()
+	seen := 0
+	if way == "one" {
+		for i in 0..n {
+			if r := pg_one(db, "select id, name, price, note from items where id = $1", [str(i % 1000 + 1)])? { seen += len(r["name"] or "") }
+		}
+	}
+	if way == "maps" {
+		for r in pg_query(db, "select id, name, price, note from items limit $1", [str(n)])? { seen += len(r["name"] or "") }
+	}
+	if way == "structs" {
+		for r in pg_query_as[Item](db, "select id, name, price, note from items limit $1", [str(n)])? { seen += len(r.name) }
+	}
+	if way == "insert" {
+		pg_transaction(db, () => {
+			for i in 0..n { pg_exec(db, "insert into fresh (name, price) values ($1, $2)", ["name ${i}", "1.5"])? }
+			return true
+		})?
+		seen = n
+	}
+	if way == "many" {
+		rows := make([][]str, 0)
+		for i in 0..n { append(rows, ["name ${i}", "1.5"]) }
+		seen = pg_exec_many(db, "insert into fresh (name, price) values ($1, $2)", rows)?
+	}
+	println("${max(time_ms() - t0, 1)} ${seen}")
+}
