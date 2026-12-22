@@ -22,10 +22,6 @@
 
 **In short:** exact derivatives of a function written in normal code. In doubt: it serves optimizers and machine learning, which people will not leave Python for.
 
-## 18.7 Statistics (P2, S)
-
-**In short:** what reports and dashboards need and models write by hand today: mean, median, percentiles, deviation, correlation, linear regression, histograms, and random numbers of a normal, Poisson and binomial distribution. Checked against Python's `statistics` and the reference data of NIST. A Fourier transform of floats goes into the same module if it stays small.
-
 ## 18.8 Parallel loops (P3, M)
 
 **In short:** a loop marked as independent splits over the cores, and the compiler checks that its turns do not write to the same data. Threads share nothing, so today each worker needs copies and a channel. Needs item 5.5.
