@@ -1,0 +1,302 @@
+// Part of std/postgres: the pool of connections that threads share, and transactions.
+
+import "std/net_conn"
+import "std/postgres_conn"
+import "std/postgres_wire"
+
+// A database: a pool of connections to it. All copies, in any thread, are the same pool.
+//
+// At any moment there are as many messages in the two channels as connections are not in use: an
+// open one in `idle`, or a place where one may be opened in `free`.
+struct Pg {
+	idle chan PgConn
+	free chan int
+	// The address with its password: a channel, so that showing a Pg shows none of it. Whoever
+	// reads it puts it back.
+	conf chan PgConf
+	// Closed when the database is.
+	gate chan int
+	limit int
+	size int
+}
+
+// The connections that this thread has in transactions, one for each database.
+global __pg_held ?[]PgHeld
+
+struct PgHeld {
+	db int
+	conn PgConn
+	depth int
+}
+
+fn __cleanup_pg() {
+	__pg_held = none
+}
+
+// Opens a database: postgres://user:password@host:port/name. A first connection is made at once,
+// to see that it works; more follow when several threads need them, 10 at most, or ?pool=N.
+// Connections to other machines use TLS with the certificate checked, and the password is
+// proved by SCRAM: docs/modules/postgres.md has the settings.
+fn pg_open(url str) !Pg {
+	conf := __pg_conf(url)?
+	db := Pg{idle: make(chan PgConn), free: make(chan int), conf: make(chan PgConf), gate: make(chan int), limit: 30000, size: conf.pool}
+	first := __pg_connect(conf, db.limit)?
+	send(db.conf, conf)
+	for i in 1..conf.pool { send(db.free, 1) }
+	send(db.idle, first)
+	return db
+}
+
+// Closes the database for all threads. Statements under way end first; later ones fail.
+fn pg_close(db Pg) {
+	close(db.gate)
+	__pg_drain(db)
+}
+
+fn __pg_drain(db Pg) {
+	while select(db.idle, 0) == 0 {
+		p := recv(db.idle, 0) catch e { return }
+		__pg_leave(p)
+	}
+}
+
+// Sets the longest time for each statement, in milliseconds, 0 for none; the default is 30
+// seconds. It counts for this copy of db. The server stops the statement: pg_code(e) is
+// PG_CANCELED then.
+fn pg_timeout(db Pg, ms int) {
+	db.limit = max(ms, 0)
+}
+
+// ---- the pool ----
+
+// A connection for one statement or one transaction.
+fn __pg_take(db Pg) !PgConn {
+	start := time_ms()
+	while true {
+		if select(db.gate, 0) == 0 { fail "postgres: the database is closed (08003)" }
+		left := db.limit - (time_ms() - start)
+		if db.limit == 0 { left = 1000 }
+		i := select(db.idle, db.free, db.gate, max(left, 0))
+		if i == 0 {
+			p := recv(db.idle, 0) catch e { continue }
+			// The server says nothing to a connection that rests, unless it ends it.
+			if len(p.net.buf) > p.net.pos || __os_poll_fd(p.net.sock, false, 0) != 0 {
+				__pg_leave(p)
+				send(db.free, 1)
+				continue
+			}
+			if p.limit != db.limit {
+				p.limit = db.limit
+				__pg_settings(p, "") catch e {
+					__pg_give(db, p)
+					fail e
+				}
+			}
+			return p
+		}
+		if i == 1 {
+			recv(db.free, 0) catch e { continue }
+			conf := recv(db.conf) catch e { fail "postgres: the database is closed (08003)" }
+			send(db.conf, conf)
+			return __pg_connect(conf, db.limit) catch e {
+				send(db.free, 1)
+				fail e
+			}
+		}
+		if i == -1 && db.limit > 0 { fail "postgres: all ${db.size} connections of the pool are in use (53300)" }
+	}
+	fail "unreachable"
+}
+
+// Puts a connection back, when the next one may use it.
+fn __pg_give(db Pg, p PgConn) {
+	if __pg_gone(p) || p.status != 'I' {
+		__pg_leave(p)
+		send(db.free, 1)
+		return
+	}
+	send(db.idle, p)
+	if select(db.gate, 0) == 0 { __pg_drain(db) }
+}
+
+// Ends a connection with a word to the server.
+fn __pg_leave(p PgConn) {
+	if __pg_gone(p) { return }
+	__net_use(p.net) catch e { return }
+	__net_begin(200)
+	__net_puts(p.net, "X\x00\x00\x00\x04")
+	__net_end(p.net)
+}
+
+fn __pg_id(db Pg) int {
+	return __pg_core(db.gate)
+}
+
+fn __pg_held_of(db Pg) ?PgHeld {
+	if have := __pg_held {
+		for h in have {
+			if h.db == __pg_id(db) { return h }
+		}
+	}
+	return none
+}
+
+// ---- statements ----
+
+fn __pg_run(db Pg, sql str, args []str, how int) !PgAnswer {
+	return __pg_with(db, p => __pg_ask(p, sql, args, how))
+}
+
+fn __pg_run_many(db Pg, sql str, rows [][]str) !int {
+	if len(rows) == 0 { return 0 }
+	return __pg_with(db, p => __pg_ask_many(p, sql, rows))?.count
+}
+
+fn __pg_run_script(db Pg, sql str) ! {
+	__pg_with(db, p => __pg_simple(p, sql))?
+}
+
+// Runs f with the connection of the transaction under way, or one of the pool.
+fn __pg_with(db Pg, f fn(PgConn) !PgAnswer) !PgAnswer {
+	if h := __pg_held_of(db) {
+		if __pg_gone(h.conn) { fail "postgres: the connection of this transaction is lost (08003)" }
+		a := f(h.conn)?
+		if a.error != "" { fail a.error }
+		return a
+	}
+	p := __pg_take(db)?
+	a := f(p) catch e {
+		__pg_give(db, p)
+		fail e
+	}
+	open := !__pg_gone(p) && p.status != 'I'
+	__pg_give(db, p)
+	if a.error != "" { fail a.error }
+	if open { fail "postgres: a transaction was begun by hand, and is undone: use pg_transaction (25001)" }
+	return a
+}
+
+// ---- transactions ----
+
+struct PgTry[T] {
+	f fn() !T
+	out []T
+	error ?str
+}
+
+fn __pg_try[T](t PgTry[T]) int {
+	f := t.f
+	append(t.out, f() catch e {
+		t.error = e
+		return 0
+	})
+	return 0
+}
+
+// Runs f, whose statements on db are all kept, or none when it fails:
+//	id := pg_transaction(db, () => {
+//		id := pg_insert(db, "orders", order)?
+//		pg_exec(db, "update stock set n = n - 1 where item = $1", [item])?
+//		return id
+//	})?
+// f returns a value, true when there is nothing to tell. One inside another keeps or loses its
+// own part. Other threads, and other databases, are not part of it.
+fn pg_transaction[T](db Pg, f fn() !T) !T {
+	if h := __pg_held_of(db) { return __pg_inner(h, f) }
+	p := __pg_take(db)?
+	__pg_word(p, "begin") catch e {
+		__pg_give(db, p)
+		fail e
+	}
+	if __pg_held == none { __pg_held = make([]PgHeld, 0) }
+	have := __pg_held or make([]PgHeld, 0)
+	append(have, PgHeld{db: __pg_id(db), conn: p})
+	t := PgTry[T]{f: f, out: make([]T, 0)}
+	trap := ""
+	if __grec == 0 {
+		// A runtime error ends the program, and the server undoes the rest.
+		__pg_try(t)
+	} else {
+		var run fn(PgTry[T]) int = __pg_try
+		trap = __try(run, t)
+	}
+	for i, h in have {
+		if h.db == __pg_id(db) {
+			remove(have, i)
+			break
+		}
+	}
+	if trap != "" {
+		// Of http_serve, for instance, which goes on with the next request.
+		__net_end(p.net)
+		__pg_give(db, p)
+		__pg_again(trap)
+	}
+	if e := t.error {
+		if !__pg_gone(p) { __pg_word(p, "rollback") catch x { __net_end(p.net) } }
+		__pg_give(db, p)
+		fail e
+	}
+	done := __pg_finish(p)
+	__pg_give(db, p)
+	if done != "" { fail done }
+	return t.out[0]
+}
+
+// Commits, and says why it did not work. After an error that f has caught, the server answers
+// "commit" with a rollback, and no error.
+fn __pg_finish(p PgConn) str {
+	if __pg_gone(p) { return "postgres: the connection of this transaction is lost: nothing of it is saved (08003)" }
+	if p.status == 'I' { return "postgres: the transaction was ended inside of pg_transaction (25P01)" }
+	if p.status == 'E' {
+		__pg_word(p, "rollback") catch e { __net_end(p.net) }
+		return "postgres: a statement of the transaction had failed: nothing of it is saved (25P02)"
+	}
+	a := __pg_simple(p, "commit") catch e { return "postgres: the connection broke during the commit: the changes may be saved or not (08007)" }
+	if a.error != "" { return a.error }
+	if a.tag != "COMMIT" { return "postgres: the transaction was not saved (25P02)" }
+	return ""
+}
+
+fn __pg_word(p PgConn, sql str) ! {
+	a := __pg_simple(p, sql)?
+	if a.error != "" { fail a.error }
+}
+
+// A transaction inside another one: a savepoint.
+fn __pg_inner[T](h PgHeld, f fn() !T) !T {
+	if __pg_gone(h.conn) { fail "postgres: the connection of this transaction is lost (08003)" }
+	h.depth += 1
+	name := "lychee_${h.depth}"
+	__pg_word(h.conn, "savepoint ${name}") catch e {
+		h.depth -= 1
+		fail e
+	}
+	v := f() catch e {
+		h.depth -= 1
+		if !__pg_gone(h.conn) { __pg_word(h.conn, "rollback to savepoint ${name}; release savepoint ${name}") catch x { } }
+		fail e
+	}
+	h.depth -= 1
+	if h.conn.status == 'E' {
+		__pg_word(h.conn, "rollback to savepoint ${name}; release savepoint ${name}") catch e { }
+		fail "postgres: a statement of the transaction had failed: nothing of it is saved (25P02)"
+	}
+	__pg_word(h.conn, "release savepoint ${name}")?
+	return v
+}
+
+// Goes on with a runtime error that was held up.
+fn __pg_again(trap str) {
+	if __grec != 0 {
+		__gerr = trap
+		__unwind(__grec)
+	}
+	__eprint(trap)
+	__os_exit(2)
+}
+
+// The address of what the copies of a channel share: the same for all copies of a Pg.
+fn __pg_core(c chan int) int {
+	return __ld(__addr(c))
+}

@@ -1,0 +1,393 @@
+// Part of std/postgres: messages of the protocol (version 3.0), queries and their answers.
+
+import "std/net"
+import "std/net_conn"
+import "std/json"
+import "std/postgres_values"
+
+// An open connection to a server.
+struct PgConn {
+	net NetConn
+	// Where the server is: 'I' outside of a transaction, 'T' in one, 'E' in one that has failed.
+	status int
+	// The longest that a statement may take, in milliseconds, as the server knows it; 0 for ever.
+	limit int
+	// The message being read: its kind, and where its content lies in the buffer.
+	kind int
+	at int
+	end int
+	// Bytes of the answer so far.
+	got int
+}
+
+struct PgCol {
+	name str
+	oid int
+	elem int
+}
+
+// What comes back from a statement.
+struct PgAnswer {
+	cols []PgCol
+	// With __PG_MAPS, and with __PG_JSON each row as a JSON object.
+	rows []map[str]str
+	texts []str
+	// Rows that were changed or read, by the count of the server, and the tag that has it.
+	count int
+	tag str
+	// The first error of the server, or of a value that cannot be read.
+	error str
+	done int
+}
+
+const __PG_COUNT = 0
+const __PG_MAPS = 1
+const __PG_JSON = 2
+
+// The longest message, and the longest answer, that is taken. PostgreSQL itself has 1 GB for a
+// value. Memory grows with what arrives, not with the length announced.
+const __PG_MOST = 1073741824
+// How much longer than the server we wait for its answer that the time is over.
+const __PG_GRACE = 500
+
+// ---- messages ----
+
+// Begins one exchange with the server, which has the time of p.limit.
+fn __pg_begin(p PgConn, limit int) ! {
+	wait := 0
+	if limit > 0 { wait = limit + __PG_GRACE }
+	if p.net.limit != wait { net_timeout(p.net, wait) catch e { fail "postgres: ${e} (08003)" } }
+	__net_use(p.net) catch e { fail "postgres: ${e} (08003)" }
+	__net_begin(wait)
+	p.got = 0
+}
+
+// The connection cannot be used any more.
+fn __pg_broken(p PgConn, why str, code str) ! {
+	__net_end(p.net)
+	fail "postgres: ${why} (${code})"
+}
+
+fn __pg_gone(p PgConn) bool { return p.net.sock < 0 }
+
+// Starts a message of a kind, and returns where its length goes.
+fn __pg_open_message(out []byte, kind int) int {
+	append(out, byte(kind))
+	put_u32(out, 0)
+	return len(out) - 4
+}
+
+fn __pg_close_message(out []byte, at int) ! {
+	n := len(out) - at
+	if n > __PG_MOST { fail "postgres: a value or a statement is too long (54000)" }
+	for i in 0..4 { out[at + i] = byte((n >> (24 - i * 8)) & 255) }
+}
+
+// A text with the zero that ends it. One inside would end it early.
+fn __pg_put_text(out []byte, s str) ! {
+	if find(s, "\x00") >= 0 { fail "postgres: a zero byte in a name or in SQL (22021)" }
+	push(out, s)
+	append(out, 0)
+}
+
+fn __pg_send(p PgConn, out []byte) ! {
+	if !__net_puts(p.net, __as_str(out)) {
+		// The server may have said why it went: that it stops, for instance.
+		__pg_broken(p, "the connection to ${p.net.host} broke while sending", "08006")?
+	}
+}
+
+// Waits for n bytes from c.pos on.
+fn __pg_need(p PgConn, n int) ! {
+	c := p.net
+	while len(c.buf) - c.pos < n {
+		k := __net_step(c, max(65536, min(n - (len(c.buf) - c.pos), 1048576))) catch e {
+			__pg_broken(p, e, "08006")?
+			0
+		}
+		if k == 0 { __pg_broken(p, "connection closed by ${c.host}", "08006")? }
+	}
+}
+
+// Reads the next message: its kind goes to p.kind, and p.at to p.end is its content, good until
+// the next call. most is the longest content that is taken.
+fn __pg_next(p PgConn, most int) ! {
+	c := p.net
+	__pg_need(p, 5)?
+	n := get_u32(c.buf, c.pos + 1)
+	p.kind = c.buf[c.pos]
+	if n < 4 || n - 4 > most { __pg_broken(p, "a message of the server with a wrong length", "08P01")? }
+	__pg_need(p, n + 1)?
+	p.at = c.pos + 5
+	p.end = c.pos + 1 + n
+	c.pos = p.end
+	p.got += n + 1
+	if p.got > __PG_MOST { __pg_broken(p, "the answer is longer than 1 GB: read it in parts", "54000")? }
+}
+
+// The text up to a zero in the message, taken from p.at on.
+fn __pg_text(p PgConn) !str {
+	b := p.net.buf
+	from := p.at
+	at := from
+	while at < p.end && b[at] != 0 { at += 1 }
+	if at >= p.end { __pg_broken(p, "a message of the server without its end", "08P01")? }
+	p.at = at + 1
+	return __as_str(b)[from..at]
+}
+
+fn __pg_int(p PgConn, size int) !int {
+	if p.at + size > p.end { __pg_broken(p, "a message of the server that is too short", "08P01")? }
+	at := p.at
+	p.at += size
+	if size == 2 { return get_u16(p.net.buf, at) }
+	return get_u32(p.net.buf, at)
+}
+
+// An ErrorResponse as text: the message, the hint, and the code at the end. The detail is left
+// out, because it has values of the rows in it.
+fn __pg_error(p PgConn) !str {
+	what := "unknown error"
+	hint := ""
+	code := "XX000"
+	while p.at < p.end && p.net.buf[p.at] != 0 {
+		field := p.net.buf[p.at]
+		p.at += 1
+		text := __pg_text(p)?
+		if field == 'M' { what = __pg_clean(text) }
+		if field == 'H' { hint = __pg_clean(text) }
+		if field == 'C' && len(text) == 5 && all(bytes(text), c => is_digit(c) || (c >= 'A' && c <= 'Z')) { code = text }
+	}
+	if hint != "" { what += "; ${hint}" }
+	return "postgres: ${what} (${code})"
+}
+
+// Text of the server for messages: one line, not too long.
+fn __pg_clean(s str) str {
+	n := min(len(s), 1000)
+	while n < len(s) && n > 0 && (s[n] & 192) == 128 { n -= 1 }
+	out := make([]byte, 0)
+	for c in s[..n] {
+		if c < 32 || c == 127 { append(out, ' ') } else { append(out, c) }
+	}
+	return str(out)
+}
+
+// ---- statements ----
+
+// Parse, then one Bind and Execute for the values.
+fn __pg_put_parse(out []byte, sql str) ! {
+	at := __pg_open_message(out, 'P')
+	append(out, 0)
+	__pg_put_text(out, sql)?
+	put_u16(out, 0)
+	__pg_close_message(out, at)?
+}
+
+fn __pg_put_bind(out []byte, args []str) ! {
+	if len(args) > 65535 { fail "postgres: more than 65535 values (54000)" }
+	at := __pg_open_message(out, 'B')
+	put_u16(out, 0)
+	put_u16(out, 0)
+	put_u16(out, len(args))
+	for a in args {
+		if a == PG_NULL {
+			put_u32(out, 0xFFFFFFFF)
+			continue
+		}
+		put_u32(out, len(a))
+		push(out, a)
+	}
+	put_u16(out, 0)
+	__pg_close_message(out, at)?
+}
+
+fn __pg_put_execute(out []byte) {
+	push(out, "E\x00\x00\x00\x09\x00\x00\x00\x00\x00")
+}
+
+const __PG_DESCRIBE = "D\x00\x00\x00\x06P\x00"
+const __PG_SYNC = "S\x00\x00\x00\x04"
+const __PG_FLUSH = "H\x00\x00\x00\x04"
+
+// One statement with its values. An error of the server is in the answer; when this fails, the
+// connection is gone, or nothing was sent.
+fn __pg_ask(p PgConn, sql str, args []str, how int) !PgAnswer {
+	out := make([]byte, 0)
+	__pg_put_parse(out, sql)?
+	__pg_put_bind(out, args)?
+	if how != __PG_COUNT { push(out, __PG_DESCRIBE) }
+	__pg_put_execute(out)
+	push(out, __PG_SYNC)
+	__pg_begin(p, p.limit)?
+	__pg_send(p, out)?
+	a := PgAnswer{}
+	__pg_answer(p, a, how, true, 0)?
+	return a
+}
+
+// Statements without values, in one text.
+fn __pg_simple(p PgConn, sql str) !PgAnswer {
+	out := make([]byte, 0)
+	at := __pg_open_message(out, 'Q')
+	__pg_put_text(out, sql)?
+	__pg_close_message(out, at)?
+	__pg_begin(p, p.limit)?
+	__pg_send(p, out)?
+	a := PgAnswer{}
+	__pg_answer(p, a, __PG_COUNT, false, 0)?
+	return a
+}
+
+// The same statement for many lists of values. The server's short answers are read after each
+// part, since both sides would wait for ever if both only sent.
+fn __pg_ask_many(p PgConn, sql str, rows [][]str) !PgAnswer {
+	a := PgAnswer{}
+	out := make([]byte, 0)
+	__pg_put_parse(out, sql)?
+	i := 0
+	part := 0
+	__pg_begin(p, p.limit)?
+	while i < len(rows) && a.error == "" {
+		__pg_put_bind(out, rows[i]) catch e {
+			a.error = e
+			break
+		}
+		__pg_put_execute(out)
+		i += 1
+		part += 1
+		if part == 1000 || len(out) > 262144 || i == len(rows) {
+			push(out, __PG_FLUSH)
+			__pg_send(p, out)?
+			out = make([]byte, 0)
+			__pg_answer(p, a, __PG_COUNT, true, part)?
+			part = 0
+		}
+	}
+	// Sync ends the transaction around them. A value that could not be sent fails it first.
+	out = make([]byte, 0)
+	if a.error != "" { __pg_put_parse(out, "this ends the transaction")? }
+	push(out, __PG_SYNC)
+	__pg_send(p, out)?
+	__pg_answer(p, a, __PG_COUNT, true, 0)?
+	return a
+}
+
+// Reads an answer up to the end: ReadyForQuery, or with parts, after so many statements or an
+// error. extended: the statement came in the messages of __pg_ask.
+fn __pg_answer(p PgConn, a PgAnswer, how int, extended bool, parts int) ! {
+	done := 0
+	while true {
+		__pg_next(p, __PG_MOST) catch e {
+			// What the server said last explains more than that it is gone.
+			if a.error != "" { fail a.error }
+			fail e
+		}
+		k := p.kind
+		if k == 'D' {
+			if how != __PG_COUNT && a.error == "" { __pg_row(p, a, how)? }
+		} else if k == 'C' {
+			tag := __pg_text(p)?
+			a.tag = tag
+			words := split(tag, " ")
+			a.count += parse_int(words[len(words) - 1]) or 0
+			done += 1
+			if parts > 0 && done == parts { return }
+		} else if k == 'T' {
+			__pg_columns(p, a, how)?
+		} else if k == 'E' {
+			e := __pg_error(p)?
+			if a.error == "" { a.error = e }
+			if parts > 0 { return }
+		} else if k == 'Z' {
+			if parts > 0 || p.end - p.at != 1 { __pg_broken(p, "an unexpected message of the server", "08P01")? }
+			p.status = p.net.buf[p.at]
+			if p.status != 'I' && p.status != 'T' && p.status != 'E' { __pg_broken(p, "an unexpected message of the server", "08P01")? }
+			if len(p.net.buf) > p.net.pos { __pg_extra(p)? }
+			return
+		} else if k == 'G' || k == 'W' {
+			// COPY FROM STDIN wants data. After a refusal in this kind of exchange the server skips
+			// everything up to a Sync, and the first one it has ignored.
+			no := "f\x00\x00\x00\x19COPY is not supported\x00"
+			if a.error == "" { a.error = "postgres: COPY to or from the client is not supported (0A000)" }
+			if extended && parts == 0 { no += __PG_SYNC }
+			__pg_send(p, bytes(no))?
+		} else if k == 'H' {
+			if a.error == "" { a.error = "postgres: COPY to or from the client is not supported (0A000)" }
+		} else if !(k == '1' || k == '2' || k == '3' || k == 'n' || k == 's' || k == 'I' || k == 't' || k == 'N' || k == 'S' || k == 'A' || k == 'd' || k == 'c') {
+			__pg_broken(p, "an unexpected message of the server", "08P01")?
+		}
+		if parts > 0 && k == 'I' {
+			done += 1
+			if done == parts { return }
+		}
+	}
+}
+
+// Behind the end of an answer only messages may come that belong to none: notices, changed
+// settings, notifications. An answer that nobody asked for would be taken for the next one.
+fn __pg_extra(p PgConn) ! {
+	k := p.net.buf[p.net.pos]
+	if k != 'N' && k != 'S' && k != 'A' && k != 'E' { __pg_broken(p, "an answer of the server that nobody asked for", "08P01")? }
+}
+
+fn __pg_columns(p PgConn, a PgAnswer, how int) ! {
+	n := __pg_int(p, 2)?
+	cols := make([]PgCol, 0)
+	seen := make(map[str]bool)
+	for i in 0..n {
+		name := __pg_text(p)?
+		__pg_int(p, 4)?
+		__pg_int(p, 2)?
+		oid := __pg_int(p, 4)?
+		__pg_int(p, 2)?
+		__pg_int(p, 4)?
+		if __pg_int(p, 2)? != 0 { __pg_broken(p, "a column in a form that was not asked for", "08P01")? }
+		// One would hide the other.
+		if has(seen, name) && how != __PG_COUNT && a.error == "" { a.error = "postgres: two columns have the name ${__pg_clean(name)}: rename one with `as` (42701)" }
+		seen[name] = true
+		append(cols, PgCol{name: name, oid: oid, elem: __pg_elem(oid)})
+	}
+	a.cols = cols
+}
+
+// Reads a row into the answer. A value that cannot be read is an error of the answer; a message
+// that is wrong breaks the connection.
+fn __pg_row(p PgConn, a PgAnswer, how int) ! {
+	b := p.net.buf
+	n := __pg_int(p, 2)?
+	if n != len(a.cols) { __pg_broken(p, "a row with another number of columns", "08P01")? }
+	row := make(map[str]str)
+	out := make([]byte, 0)
+	if how == __PG_JSON { append(out, '{') }
+	for i, col in a.cols {
+		size := __pg_int(p, 4)?
+		empty := size == 0xFFFFFFFF
+		value := ""
+		if !empty {
+			if size > p.end - p.at { __pg_broken(p, "a value longer than its message", "08P01")? }
+			value = __as_str(b)[p.at..p.at + size]
+			p.at += size
+			if col.elem != 0 || col.oid == __PG_BOOL || col.oid == __PG_BYTEA || col.oid == __PG_TIMESTAMP || col.oid == __PG_TIMESTAMPTZ {
+				value = __pg_value(col.oid, col.elem, value) catch e {
+					if a.error == "" { a.error = e }
+					""
+				}
+			}
+		}
+		if how == __PG_MAPS {
+			if !empty { row[col.name] = value }
+			continue
+		}
+		if i > 0 { append(out, ',') }
+		__json_quote(out, col.name)
+		append(out, ':')
+		if empty { push(out, "null") } else { __json_quote(out, value) }
+	}
+	if how == __PG_MAPS {
+		append(a.rows, row)
+	} else {
+		append(out, '}')
+		append(a.texts, __as_str(out))
+	}
+}

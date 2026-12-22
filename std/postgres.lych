@@ -1,0 +1,136 @@
+// A client for PostgreSQL. import "std/postgres"
+//
+//	db := pg_open("postgres://app:secret@db.example.com/shop")?
+//	for r in pg_query(db, "select id, title from notes where owner = $1", [name])? {
+//		println(r["id"] or "", r["title"] or "")
+//	}
+//
+// Values never go into the SQL: they stand in it as $1, $2 and travel beside it, always as
+// text, which the server reads as the type that the place needs. SQL that was put together
+// while the program ran stops the program (see pg_raw), so that the wrong way does not work.
+//
+// A Pg is a pool of connections. Any thread may use it, and http_serve gives each worker a copy.
+
+import "std/json"
+import "std/postgres_pool"
+import "std/postgres_wire"
+import "std/postgres_values"
+
+// NULL in a list of values: [title, note or PG_NULL].
+const PG_NULL = "\x00NULL"
+
+// What pg_code gives for the errors that programs look for most.
+const PG_UNIQUE = "23505"
+const PG_FOREIGN_KEY = "23503"
+const PG_NOT_NULL = "23502"
+const PG_CHECK = "23514"
+// Two transactions got in each other's way: run it again.
+const PG_SERIALIZATION = "40001"
+const PG_DEADLOCK = "40P01"
+// pg_timeout was over, or somebody cancelled it.
+const PG_CANCELED = "57014"
+
+// The rows of a query, each a map from the name of a column to its value as text. NULL is no
+// entry: r["note"] or "". A bool is "true" or "false", a bytea its bytes, a time ISO 8601 (in
+// UTC when it has a zone), an array a JSON list.
+fn pg_query(db Pg, sql str, args []str) ![]map[str]str {
+	return __pg_run(db, __pg_sql(sql), args, __PG_MAPS)?.rows
+}
+
+// The rows as structs, whose fields have the names of the columns: `pg_query_as[Note](...)`.
+// A column that is missing is an error, and so is NULL unless the field is optional. A field may
+// be a list or a struct for a column that is an array or json.
+fn pg_query_as[T](db Pg, sql str, args []str) ![]T {
+	out := make([]T, 0)
+	for text in __pg_run(db, __pg_sql(sql), args, __PG_JSON)?.texts {
+		append(out, __json_decode_row[T](text) catch e { fail "postgres: ${e}" })
+	}
+	return out
+}
+
+// The only row of a query, or none. More than one row is an error.
+fn pg_one(db Pg, sql str, args []str) !?map[str]str {
+	rows := pg_query(db, sql, args)?
+	if len(rows) == 0 { return none }
+	if len(rows) > 1 { fail __pg_too_many(len(rows)) }
+	return rows[0]
+}
+
+fn pg_one_as[T](db Pg, sql str, args []str) !?T {
+	rows := pg_query_as[T](db, sql, args)?
+	if len(rows) == 0 { return none }
+	if len(rows) > 1 { fail __pg_too_many(len(rows)) }
+	return rows[0]
+}
+
+fn __pg_too_many(n int) str {
+	return "postgres: the query gave ${n} rows where one was expected (21000)"
+}
+
+// Runs a statement and returns how many rows it changed.
+fn pg_exec(db Pg, sql str, args []str) !int {
+	return __pg_run(db, __pg_sql(sql), args, __PG_COUNT)?.count
+}
+
+// Runs a statement once for each list of values, all of them or none, and returns how many rows
+// changed. It does not wait for the server in between: for many rows it is much faster.
+fn pg_exec_many(db Pg, sql str, rows [][]str) !int {
+	return __pg_run_many(db, __pg_sql(sql), rows)
+}
+
+// Runs several statements without values, such as a file with the tables:
+// pg_script(db, embed("schema.sql"))?
+fn pg_script(db Pg, sql str) ! {
+	__pg_run_script(db, __pg_sql(sql))?
+}
+
+// Adds a row to a table and returns the "id" that it got. row is a struct or a map: its fields
+// are the columns. A field that is none is left out, and so is an "id" of 0 or "", so that the
+// column gets its default. Lists and structs are written as JSON.
+fn pg_insert[T](db Pg, table str, row T) !int {
+	names := make([]str, 0)
+	args := make([]str, 0)
+	__pg_fields(json_encode(row), names, args)?
+	into := join(map(split(table, "."), __pg_name), ".")
+	sql := "insert into ${into} default values returning id"
+	if len(names) > 0 {
+		places := make([]str, 0)
+		for i in 0..len(names) { append(places, "$" + str(i + 1)) }
+		sql = "insert into ${into} (${join(map(names, __pg_name), ", ")}) values (${join(places, ", ")}) returning id"
+	}
+	got := __pg_run(db, sql, args, __PG_MAPS)?.rows
+	if len(got) == 0 { fail "postgres: no row was added to ${table} (02000)" }
+	return parse_int(got[0]["id"] or "") catch e { fail "postgres: the id of ${table} is no whole number; use pg_query with `returning`" }
+}
+
+// The code of five characters that PostgreSQL gives an error, "" when the text has none:
+//	pg_insert(db, "users", u) catch e {
+//		if pg_code(e) == PG_UNIQUE { return taken() }
+//		fail e
+//	}
+// Codes that start with "08" mean that the connection failed.
+fn pg_code(e str) str {
+	n := len(e)
+	if n < 7 || e[n - 1] != ')' || e[n - 7] != '(' { return "" }
+	for c in e[n - 6..n - 1] {
+		if !is_digit(c) && !(c >= 'A' && c <= 'Z') { return "" }
+	}
+	return e[n - 6..n - 1]
+}
+
+// Lets SQL through that the program has put together: for names of columns or an order that
+// change. Nothing in it may come from outside.
+fn pg_raw(sql str) str {
+	return __PG_RAW + sql
+}
+
+const __PG_RAW = "\x00raw\x00"
+
+// The SQL to send. A text that stands in the program is a static object, whose size class, the
+// byte before it, is 0: anything else was made while the program ran, perhaps from input.
+fn __pg_sql(sql str) str {
+	if __ldb(__addr(sql) - 1) == 0 { return sql }
+	if starts_with(sql, __PG_RAW) { return sql[len(__PG_RAW)..] }
+	__trap("this SQL was put together while the program ran: write $1, $2 for values and pass them in the list; pg_raw(sql) is for a text that has to change itself and has nothing from outside in it", "std/postgres")
+	return ""
+}
