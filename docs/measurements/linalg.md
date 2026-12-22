@@ -67,7 +67,7 @@ With all 12 threads of the 6 cores (`python docs/bench/linalg.py threads`). Open
 
 Without the machine code (as on a processor without FMA) `matmul` of 1000 rows takes 228 ms on one thread and `solve` 116 ms. The plain triple loop written in Lychee takes 900 ms.
 
-**Size.** The program `println(matmul(eye(3), eye(3)).data)` has 55,808 bytes on Windows; it had 55,296 before products ran on several threads. The threads of std/linalg have no heap and no globals, so none of what `spawn` needs comes with them.
+**Size.** The program `println(matmul(eye(3), eye(3)).data)` has 57,344 bytes on Windows and 55,016 on Linux; it had 55,296 and 54,248 before products ran on several threads. The threads of std/linalg have no heap and no globals, so none of what `spawn` needs comes with them.
 
 **Accuracy** of std/linalg / LAPACK, in units of 2^-52 times the size of the matrix (Frobenius norm): how far the factors multiplied together are from the matrix, and how far the vectors are from orthogonal, added up over all of them. For `eig` it is the worst residual of a vector. The rotations of `svd` and `eigh` cost three to four times the error of LAPACK at 1000 rows.
 
