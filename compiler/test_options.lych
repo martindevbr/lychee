@@ -71,7 +71,7 @@ fn to_entry(prog PxProgram, o ToOptions) ! {
 		append(names, f.test_name)
 		if !contains(lower(f.test_name), lower(o.only)) { continue }
 		chosen += 1
-		push(src, "\t__test_do(t, \"${ld_escape_source(f.test_name)}\", ${f.name})\n")
+		push(src, "\t__run_test(t, \"${ld_escape_source(f.test_name)}\", ${f.name})\n")
 	}
 	if chosen == 0 && o.only != "" {
 		o.missed = true
@@ -80,7 +80,7 @@ fn to_entry(prog PxProgram, o ToOptions) ! {
 		if len(names) > 20 { more = " and ${len(names) - 20} more" }
 		fail "no test has \"${o.only}\" in its name; there are ${join(map(names[..min(20, len(names))], n => "\"${n}\""), ", ")}${more}"
 	}
-	if o.slow { push(src, "\t__test_slowest(t)\n") }
+	if o.slow { push(src, "\t__run_slowest(t)\n") }
 	push(src, "\treturn t.failed\n}\nfn __entry() {\n\t__os_guard(true)\n\t__memcheck = 1\n\tfailed := __run_tests()\n\t__cleanups()\n")
 	// Objects still alive after every test has returned were never released, in this thread or
 	// in the threads the tests started.
