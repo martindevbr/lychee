@@ -241,6 +241,31 @@ test "arithmetic of the simulator at its edges" {
 	}
 }
 
+// The kinds of instructions of a function after xl_legal: t = v op 3, v = v + 1, then what reads t.
+fn xx_legal(first RvInst, change bool, last RvInst) []int {
+	code := [RvInst{op: RV_ENTER, rets: [32, 34, 35]}, first]
+	if change { append(code, RvInst{op: RV_ADDI, d: 32, a: 32, imm: 1}) }
+	append(code, last)
+	append(code, RvInst{op: RV_RET, args: [36, 32]})
+	f := RvFunc{name: "f", code: code, nv: 37, labels: 0}
+	xl_legal(RvHost{static_addr: n => n, global_at: n => n, message: n => n}, f)
+	return map(f.code, i => i.op)
+}
+
+test "two instructions become one only when their operands did not change between" {
+	for change in [false, true] {
+		// (v >> 3) & 7, (v << 2) + w, h + (v < w)
+		field := xx_legal(RvInst{op: RV_SRLI, d: 33, a: 32, imm: 3}, change, RvInst{op: RV_ANDI, d: 36, a: 33, imm: 7})
+		assert contains(field, RV_SRLI) == change
+		sum := xx_legal(RvInst{op: RV_SLLI, d: 33, a: 32, imm: 2}, change, RvInst{op: RV_ADD, d: 36, a: 33, b: 34})
+		assert contains(sum, XT_ADDX) != change && contains(sum, RV_SLLI) == change
+		left := xx_legal(RvInst{op: RV_SLTU, d: 33, a: 32, b: 34}, change, RvInst{op: RV_ADD, d: 36, a: 35, b: 33})
+		assert contains(left, XT_CARRY) != change
+		right := xx_legal(RvInst{op: RV_SLTU, d: 33, a: 34, b: 32}, change, RvInst{op: RV_ADD, d: 36, a: 35, b: 33})
+		assert contains(right, XT_CARRY) != change
+	}
+}
+
 test "branches farther than a branch reaches" {
 	for size in [8, 20, 40, 60, 90, 120, 180, 300] {
 		body := make([]byte, 0)
