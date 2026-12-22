@@ -13,6 +13,8 @@
 // bits wide in the IR and 32 bits in memory instructions. Objects have the same layout in
 // memory as in native programs, so the prelude runs unchanged.
 
+import "back_parts.lych"
+import "back_texts.lych"
 import "check.lych"
 import "wasm_func.lych"
 import "wasm_loops.lych"
@@ -54,14 +56,19 @@ fn wm_prepare(cx LwCx, lowered []?IrFunc) BkProg {
 		held = p.funcs[cx.index["__thr_block"]]
 		p.funcs[cx.index["__thr_block"]] = none
 	}
+	// flush is exported: the host calls it when the engine stops the program.
+	roots := [entry, cx.index["flush"]]
+	if !threads { bp_texts(p, roots) }
 	op_run_noted(p.funcs, o, p.copies)
+	if !threads {
+		bp_keep(p, roots, o)
+		bp_calm(p)
+	}
 	if o.ranges {
 		for of in p.funcs {
 			if f := of { wm_signs(f) }
 		}
 	}
-	// flush is exported: the host calls it when the engine stops the program.
-	roots := [entry, cx.index["flush"]]
 	if threads {
 		p.funcs[cx.index["__thr_block"]] = held
 		for n in ["__thr_main", "__thr_inbox", "__thr_push", "__thr_pop", "__thr_block"] { append(roots, cx.index[n]) }
@@ -292,7 +299,9 @@ fn wm_finish(g WmGen) []byte {
 	}
 
 	// The type table that __free reads; the global __types has its address.
-	for w in xm_type_table(cx) { wm_word(g.data, w, 8) }
+	if bp_reads(p, "__types") {
+		for w in xm_type_table(cx) { wm_word(g.data, w, 8) }
+	}
 	types_global := -1
 	for k, n in prog.global_names {
 		if n == "__types" { types_global = k }
@@ -334,10 +343,12 @@ fn wm_finish(g WmGen) []byte {
 			slots[s.slot - 1] = s.index
 		}
 	}
-	b = []
-	xm_hex(b, "01 70 00")
-	wm_u(b, len(slots) + 1)
-	wm_section(out, 4, b)
+	if !p.calm || js {
+		b = []
+		xm_hex(b, "01 70 00")
+		wm_u(b, len(slots) + 1)
+		wm_section(out, 4, b)
+	}
 	b = []
 	xm_hex(b, "01 00")
 	wm_u(b, (WM_BASE + len(g.data) + 65535) >> 16)
@@ -414,11 +425,14 @@ fn wm_finish(g WmGen) []byte {
 	xm_hex(b, "01 00 41")
 	wm_s(b, WM_BASE)
 	append(b, 0x0B)
-	wm_u(b, len(g.data))
-	push(b, str(g.data))
-	wm_section(out, 11, b)
+	// Memory starts as zeros.
+	filled := len(g.data)
+	while filled > 0 && g.data[filled - 1] == 0 { filled -= 1 }
+	wm_u(b, filled)
+	push(b, str(g.data[..filled]))
+	if filled > 0 { wm_section(out, 11, b) }
 	wm_names(g, out, imports, defined)
-	wm_sites(g, out, len(imports), map(starts, s => s + code_at))
+	if !p.calm { wm_sites(g, out, len(imports), map(starts, s => s + code_at)) }
 	return out
 }
 

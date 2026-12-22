@@ -125,6 +125,11 @@ fn wm_static(g WmGen, id int) int {
 	if g.static_at[id] >= 0 { return g.static_at[id] }
 	st := g.p.cx.statics
 	while len(g.data) % 8 != 0 { append(g.data, 0) }
+	if st.kinds[id] == LS_BYTES {
+		g.static_at[id] = WM_BASE + len(g.data)
+		push(g.data, st.texts[id])
+		return g.static_at[id]
+	}
 	wm_word(g.data, 0, 8)
 	wm_word(g.data, XM_IMMORTAL, 8)
 	at := WM_BASE + len(g.data)
