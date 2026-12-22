@@ -150,6 +150,8 @@ fn __pg_connect(conf PgConf, limit int) !PgConn {
 fn __pg_settings(p PgConn, limit int, sql str) ! {
 	a := __pg_simple(p, "${sql}set statement_timeout to ${limit}")?
 	if a.error != "" { fail a.error }
+	// An end that came too early is not the one of these.
+	if a.tag != "SET" || a.ends != len(split(sql, ";")) { __pg_strange(p)? }
 	p.limit = limit
 }
 
@@ -185,7 +187,10 @@ fn __pg_enter(conf PgConf, p PgConn) ! {
 	// ReadyForQuery, after settings and the key for cancelling, which is not used.
 	while true {
 		__pg_next(p, 65536)?
-		if p.kind == 'Z' { break }
+		if p.kind == 'Z' {
+			__pg_ready(p)?
+			return
+		}
 		if p.kind == 'E' { fail __pg_error(p)? }
 		if p.kind != 'S' && p.kind != 'K' && p.kind != 'N' { __pg_broken(p, "an unexpected message of the server", "08P01")? }
 	}

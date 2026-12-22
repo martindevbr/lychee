@@ -152,7 +152,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm_inst | 320 | Instructions with effects in WebAssembly: checked arithmetic, traps, reference counts, calls, stores |
 | wasm_loops | 170 | Loops of functions that run once, as functions of their own |
 | wasm_tests | 370 | Tests of the WebAssembly back end |
-| wasm_waits | 210 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
+| wasm_waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
 | x64 | 470 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | x64_arith | 300 | Machine code of arithmetic: checked, integer, division, floats |
 | x64_asm | 370 | Encoding of x86-64 instructions, labels and jumps |
@@ -293,7 +293,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | postgres_md5 | 70 | Part of std/postgres: MD5 (RFC 1321), which only old servers ask for |
 | postgres_pool | 300 | Part of std/postgres: the pool of connections that threads share, and transactions |
 | postgres_values | 190 | Part of std/postgres: values between the text of PostgreSQL and that of programs |
-| postgres_wire | 420 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
+| postgres_wire | 470 | Part of std/postgres: messages of the protocol (version 3.0), queries and their answers |
 | prelude | 380 | Lychee runtime and core library |
 | prelude_channels | 330 | Core library: channels, and select over several of them |
 | prelude_copies | 280 | Core library: copies of values between threads |
