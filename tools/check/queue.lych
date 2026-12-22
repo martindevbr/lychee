@@ -141,9 +141,10 @@ fn _room(all []Entry, load int, m Look) bool {
 	return sum(map(all, e => _load(e))) + load <= m.cpus * 100 && m.busy < m.cpus * 110
 }
 
-// Whether a runner that waits could start what it wants now. Nobody has to wait for one who cannot.
+// Whether a runner that waits could start what it wants now, or something smaller for the
+// processors. Nobody has to wait for one who cannot.
 fn _could(all []Entry, e Entry, m Look) bool {
-	if want := e.want { return e.since > 0 && _used(all, e.system) + want.mem <= budget(e.total) && _room(all, want.load, m) }
+	if want := e.want { return e.since > 0 && _used(all, e.system) + want.mem <= budget(e.total) && _room(all, min(want.load, 100), m) }
 	return false
 }
 
