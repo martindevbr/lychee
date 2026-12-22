@@ -47,6 +47,8 @@ const MAX_MEM: usize = 1 << 30;
 const MAX_MEM_CHECK: usize = if cfg!(target_pointer_width = "64") { 3usize.wrapping_shl(30) } else { 1 << 30 };
 /// Exit code of a program that the checking mode stopped.
 const BAD_ACCESS: i32 = 3;
+/// Size class in the headers of the checking mode. Not 0, which is that of static objects.
+const CHECKED_CLASS: i64 = 127;
 /// System calls of the checking mode go to the real system.
 const HOST: bool = cfg!(all(target_os = "linux", target_arch = "x86_64"));
 
@@ -69,12 +71,21 @@ enum Native {
     /// The allocator, replaced in the checking mode only.
     New(Kind),
     Drop(Kind),
+    /// `__alloc_as(n, type id)`, `__new32(head)` and `__new48(head)`: objects whose type is known.
+    Typed,
+    Sized(i64),
+    /// `__room`: the bytes of a block, which has no size class to tell them.
+    Room,
 }
 
 fn native_of(name: &str, check: bool) -> Native {
     if check {
         match name {
             "__alloc" => return Native::New(Kind::Object),
+            "__alloc_as" => return Native::Typed,
+            "__new32" => return Native::Sized(24),
+            "__new48" => return Native::Sized(40),
+            "__room" => return Native::Room,
             "__raw" => return Native::New(Kind::Raw),
             "__salloc" => return Native::New(Kind::Shared),
             "__chunk" => return Native::New(Kind::Chunk),
@@ -144,6 +155,8 @@ struct Thread {
     gb: i64,
     /// Futex word the thread sleeps on.
     wait: Option<i64>,
+    /// When it wakes up by itself.
+    until: Option<std::time::Instant>,
     /// Word cleared and woken when the thread ends (CLONE_CHILD_CLEARTID).
     ctid: i64,
     done: bool,
@@ -156,7 +169,7 @@ struct Thread {
 
 impl Thread {
     fn new(gb: i64, ctid: i64) -> Thread {
-        Thread { frames: Vec::new(), gb, wait: None, ctid, done: false, overflow: false, blocked: false, since: None }
+        Thread { frames: Vec::new(), gb, wait: None, until: None, ctid, done: false, overflow: false, blocked: false, since: None }
     }
 }
 
@@ -290,7 +303,7 @@ impl Vm {
 
     fn ld(&self, a: i64, sz: Sz) -> Option<i64> {
         Some(match sz {
-            Sz::B1 => self.mem[self.may(a, 1, Use::ReadMany)?] as i64,
+            Sz::B1 => self.mem[self.may(a, 1, Use::Byte)?] as i64,
             Sz::D4 => {
                 let i = self.may(a, 4, Use::Read)?;
                 i32::from_le_bytes(self.mem[i..i + 4].try_into().unwrap()) as i64
@@ -305,7 +318,7 @@ impl Vm {
     fn st(&mut self, a: i64, v: i64, sz: Sz) -> Option<()> {
         match sz {
             Sz::B1 => {
-                let i = self.may(a, 1, Use::WriteMany)?;
+                let i = self.may(a, 1, Use::PutByte)?;
                 self.mem[i] = v as u8;
             }
             Sz::D4 => {
@@ -384,7 +397,9 @@ impl Vm {
     fn immortal_str(&mut self, s: &[u8]) -> i64 {
         let Some(p) = self.grow(16 + 24 + s.len() + 1) else { return 0 };
         let o = p + 16;
-        self.mark(p, 16, shadow::HEAD);
+        if let Some(sh) = &mut self.shadow {
+            sh.head((o - BASE) as usize);
+        }
         self.mark(o, 24 + s.len() + 1, shadow::RW);
         let _ = self.st32(o - 8, IMMORTAL);
         let _ = self.st(o, s.len() as i64, Sz::Q8);
@@ -396,9 +411,9 @@ impl Vm {
         o
     }
 
-    /// Makes a block of n zeroed bytes in the checking mode. The size word in front of it
-    /// counts the header, as in the allocators of the prelude, but no rounding: a list or a
-    /// text whose capacity comes from it has no room beyond the block.
+    /// Makes a block of n zeroed bytes in the checking mode. Its header is that of the prelude
+    /// with a size class of its own; `__room` gives exactly n, so a list or a text whose
+    /// capacity comes from it has no room beyond the block.
     fn new_block(&mut self, n: i64, kind: Kind, owner: i64, made: Who) -> Option<i64> {
         let n = usize::try_from(n.max(1)).ok()?;
         if n > MAX_MEM_CHECK {
@@ -426,15 +441,13 @@ impl Vm {
         let sh = self.shadow.as_mut().unwrap();
         sh.mark(i - 16, total, shadow::NONE);
         if kind != Kind::Chunk {
-            sh.mark(i - 16, 16, shadow::HEAD);
+            sh.head(i);
         }
         sh.mark(i, n, shadow::RW);
         sh.blocks.insert(p, Block { n, kind, owner, live: true, made, freed: [0; 6] });
         if kind != Kind::Chunk {
-            let _ = self.st(p - 16, n as i64 + 16, Sz::Q8);
-        }
-        if kind == Kind::Object {
-            let _ = self.st32(p - 8, 1);
+            let count = (kind == Kind::Object) as i64;
+            let _ = self.st(p - 8, count | CHECKED_CLASS << 56, Sz::Q8);
         }
         Some(p)
     }
@@ -453,9 +466,9 @@ impl Vm {
         b.freed = freed;
         let n = b.n;
         let i = (p - BASE) as usize;
-        sh.mark(i - 16, n + 16, shadow::FREED);
+        sh.mark(i - 8, n + 8, shadow::FREED);
         sh.retire(p, n);
-        self.mem[i - 16..i + n].fill(0xDD);
+        self.mem[i - 8..i + n].fill(0xDD);
         Ok(())
     }
 
@@ -554,14 +567,14 @@ fn stop_bad(vm: &Vm, code: &Code, what: &str, about: Option<&Block>) -> ! {
 fn check_bad(vm: &Vm, code: &Code) {
     let Some(sh) = &vm.shadow else { return };
     let Some((a, n, how)) = sh.bad.take() else { return };
-    let verb = if matches!(how, Use::Write | Use::WriteMany) { "write" } else { "read" };
+    let verb = if matches!(how, Use::Write | Use::PutByte | Use::WriteMany) { "write" } else { "read" };
     // The first byte that is not allowed says more than the first byte of the access.
     let state = |k: i64| vm.ok(a.wrapping_add(k), 1).and_then(|i| sh.map.get(i).copied());
     let first = (0..n as i64).find(|k| state(*k).map_or(true, |_| !sh.allows((a + k - BASE) as usize, 1, how))).unwrap_or(0);
     let (place, block) = sh.describe(a.wrapping_add(first));
     let place = match state(first) {
         Some(shadow::RO) => "constant data of the program".to_string(),
-        Some(shadow::HEAD) => format!("the header of a block; {}", place),
+        Some(shadow::HEAD | shadow::CLASS | shadow::TYPE) => format!("the header of a block; {}", place),
         _ => place,
     };
     stop_bad(vm, code, &format!("{} of {} bytes at {:#x}, where byte {} is not allowed: {}", verb, n, a, first, place), block)
@@ -574,12 +587,11 @@ pub fn run(prog: &Program, args: &[String], check: Option<String>) -> i32 {
     let check = check.is_some();
     let opts = opt::Opts::from_env();
     let ovf = std::env::var("LYCHEE_OVF").map_or(true, |v| v != "0");
-    let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default(), resizes: Vec::new(), drops: Vec::new(), ovf };
+    let mut cx = Cx { prog, index: HashMap::new(), tids: HashMap::new(), statics: Statics::default(), resizes: Vec::new(), drops: Vec::new(), fields: Default::default(), sets: Vec::new(), ovf };
     for (i, f) in prog.funcs.iter().enumerate() {
         cx.index.insert(&f.name, i);
     }
-    cx.resizes = lower::resizers(prog, &cx.index);
-    cx.drops = lower::droppers(prog, &cx.index);
+    lower::summarize(&mut cx);
     let live = lower::reachable(prog, &cx.index);
 
     // The type table read by `__free`, as in x64::generate.
@@ -737,7 +749,7 @@ pub fn run(prog: &Program, args: &[String], check: Option<String>) -> i32 {
         sh.mark(0, types_off, shadow::RW);
         sh.mark(types_off, types_end - types_off, shadow::RO);
         for (from, to) in spans {
-            sh.mark(from - 16, 16, shadow::HEAD);
+            sh.head(from);
             sh.mark(from, to - from, shadow::RO);
         }
         sh.mark((stop_word - BASE) as usize, 16, shadow::RW);
@@ -766,6 +778,13 @@ fn schedule(vm: &mut Vm, code: &Code) -> Stop {
     let mut idle = 0;
     loop {
         let n = vm.threads.len();
+        let first = vm.threads.iter().filter_map(|t| t.until).min();
+        if first.map_or(false, |f| f <= std::time::Instant::now()) {
+            for t in vm.threads.iter_mut().filter(|t| t.until == first) {
+                t.wait = None;
+                t.until = None;
+            }
+        }
         let mut found = false;
         for k in 0..n {
             let t = (vm.cur + k) % n;
@@ -778,6 +797,11 @@ fn schedule(vm: &mut Vm, code: &Code) -> Stop {
         if !found {
             if vm.threads.iter().all(|t| t.done) {
                 return Stop::Exit(0);
+            }
+            if let Some(f) = first {
+                let _ = std::io::stdout().flush();
+                std::thread::sleep(f.saturating_duration_since(std::time::Instant::now()));
+                continue;
             }
             eprintln!("trap: every thread is waiting for another one (deadlock)");
             return Stop::Exit(2);
@@ -792,6 +816,27 @@ fn schedule(vm: &mut Vm, code: &Code) -> Stop {
         }
         vm.cur = (vm.cur + 1) % vm.threads.len();
     }
+}
+
+/// A block made in place of the allocators of the prelude, with their counts kept up to date.
+fn new_native(vm: &mut Vm, code: &Code, kind: Kind, n: i64) -> i64 {
+    let gb = vm.threads[vm.cur].gb;
+    // The address of the free lists tells threads apart (std/ws.lych).
+    let lists = gb + 8 * code.free_lists as i64;
+    if kind != Kind::Chunk && vm.ld(lists, Sz::Q8) == Some(0) {
+        let l = vm.new_block(512, Kind::Chunk, gb, who(vm)).unwrap_or(0);
+        let _ = vm.st(lists, l, Sz::Q8);
+    }
+    let w = who(vm);
+    let Some(p) = vm.new_block(n, kind, if kind == Kind::Shared { 0 } else { gb }, w) else {
+        stop_bad(vm, code, &format!("no memory for a block of {} bytes", n), None);
+    };
+    if kind == Kind::Object {
+        let live = gb + 8 * code.live_count as i64;
+        let n = vm.ld(live, Sz::Q8).unwrap_or(0);
+        let _ = vm.st(live, n + 1, Sz::Q8);
+    }
+    p
 }
 
 /// Calls function `f` in the running thread: a native answers at once, a Lychee function
@@ -896,23 +941,30 @@ fn call(vm: &mut Vm, code: &Code, f: usize, args: &[i64], dst: Option<V>, err: O
             vm.cur = me;
             return set(vm, tid);
         }
-        Native::New(kind) => {
-            let gb = vm.threads[vm.cur].gb;
-            // The address of the free lists tells threads apart (std/ws.lych).
-            let lists = gb + 8 * code.free_lists as i64;
-            if kind != Kind::Chunk && vm.ld(lists, Sz::Q8) == Some(0) {
-                let l = vm.new_block(512, Kind::Chunk, gb, who(vm)).unwrap_or(0);
-                let _ = vm.st(lists, l, Sz::Q8);
+        Native::Typed | Native::Sized(_) => {
+            // The object is that of __alloc; the type id is in the header, at p - 4.
+            let (mut n, tid) = if let Native::Sized(n) = code.natives[f] { (n, arg(0) >> 32 & 0xFF_FFFF) } else { (arg(0), arg(1)) };
+            // A struct has the bytes of its fields, not those of the rounded size.
+            if let (Native::Sized(_), Some(s)) = (code.natives[f], code.prog.structs.get((tid as usize).wrapping_sub(FIRST_USER_TID))) {
+                n = s.fields.len() as i64 * 8;
             }
-            let w = who(vm);
-            let Some(p) = vm.new_block(arg(0), kind, if kind == Kind::Shared { 0 } else { gb }, w) else {
-                stop_bad(vm, code, &format!("no memory for a block of {} bytes", arg(0)), None);
+            // The compiler gives a list literal the capacity of its whole block.
+            if tid < 4 {
+                n = lower::block_size(lower::block_class(n)) - 8;
+            }
+            let p = new_native(vm, code, Kind::Object, n);
+            let _ = vm.st(p - 8, 1 | tid << 32 | CHECKED_CLASS << 56, Sz::Q8);
+            return set(vm, p);
+        }
+        Native::Room => {
+            let Some(n) = vm.shadow.as_ref().and_then(|s| s.blocks.get(&arg(0))).filter(|b| b.live).map(|b| b.n) else {
+                let about = vm.shadow.as_ref().and_then(|s| s.blocks.get(&arg(0)));
+                stop_bad(vm, code, &format!("the size of {:#x}, where no live block starts", arg(0)), about);
             };
-            if kind == Kind::Object {
-                let live = gb + 8 * code.live_count as i64;
-                let n = vm.ld(live, Sz::Q8).unwrap_or(0);
-                let _ = vm.st(live, n + 1, Sz::Q8);
-            }
+            return set(vm, n as i64);
+        }
+        Native::New(kind) => {
+            let p = new_native(vm, code, kind, arg(0));
             return set(vm, p);
         }
         Native::Drop(kind) => {
@@ -990,6 +1042,7 @@ fn wake(vm: &mut Vm, addr: i64, n: i64) -> i64 {
     for t in vm.threads.iter_mut() {
         if k < n && t.wait == Some(addr) {
             t.wait = None;
+            t.until = None;
             k += 1;
         }
     }
@@ -1670,7 +1723,15 @@ fn syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
                     if cur != v as u32 {
                         EAGAIN
                     } else {
-                        vm.threads[vm.cur].wait = Some(p);
+                        let mut until = None;
+                        if a[3] != 0 {
+                            let (Some(s), Some(ns)) = (vm.ld(a[3], Sz::Q8), vm.ld(a[3] + 8, Sz::Q8)) else { return Ok(EFAULT) };
+                            let span = std::time::Duration::new(s.max(0) as u64, ns.clamp(0, 999_999_999) as u32);
+                            until = std::time::Instant::now().checked_add(span);
+                        }
+                        let th = &mut vm.threads[vm.cur];
+                        th.wait = Some(p);
+                        th.until = until;
                         0
                     }
                 }
@@ -1790,7 +1851,9 @@ fn real_syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
             // The executable is the interpreter: exe_path gives a script that runs the program.
             if vm.cstr(a[0]).as_deref() == Some("/proc/self/exe") {
                 use std::os::unix::fs::PermissionsExt;
-                if vm.script.is_none() {
+                // A program started by itself has the script of the first, so that both see one path.
+                let first = std::env::var("LYCHEE_SELF").ok().filter(|p| vm.script.is_none() && std::path::Path::new(p).is_file());
+                if vm.script.is_none() && first.is_none() {
                     let p = std::env::temp_dir().join(format!("lychee-check-{}", std::process::id())).to_string_lossy().to_string();
                     let made = std::fs::write(&p, format!("#!/bin/sh\nexec {} \"$@\"\n", vm.again));
                     if made.and_then(|_| std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o755))).is_err() {
@@ -1798,7 +1861,7 @@ fn real_syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
                     }
                     vm.script = Some(p);
                 }
-                let p = vm.script.clone().unwrap().into_bytes();
+                let p = first.or(vm.script.clone()).unwrap().into_bytes();
                 let len = p.len().min(a[2].max(0) as usize);
                 let Some(i) = vm.may(a[1], len, Use::WriteMany) else { return Ok(EFAULT) };
                 vm.mem[i..i + len].copy_from_slice(&p[..len]);
@@ -1808,8 +1871,8 @@ fn real_syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
             ptr!(1, a[2], Use::WriteMany);
         }
         5 => ptr!(1, 144, Use::WriteMany),
-        // stat, access
-        4 => {
+        // stat, lstat, access
+        4 | 6 => {
             text!(0);
             ptr!(1, 144, Use::WriteMany);
         }
@@ -1825,8 +1888,8 @@ fn real_syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
             }
             ptr!(3, a[4], Use::ReadMany);
         }
-        // getpeername
-        52 => {
+        // getsockname, getpeername
+        51 | 52 => {
             let len = vm.ld32(a[2]).unwrap_or(0) as i64;
             ptr!(1, len, Use::WriteMany);
             ptr!(2, 4, Use::WriteMany);
@@ -1866,9 +1929,10 @@ fn real_syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
             if a[1] != 0 {
                 ptr!(1, 4, Use::WriteMany);
             }
+            let waits = a[2] & 1 == 0;
             a[2] |= 1;
             let r = sys(n, a);
-            return if r == 0 { Err(Stop::Again) } else { Ok(r) };
+            return if r == 0 && waits { Err(Stop::Again) } else { Ok(r) };
         }
         // fork: only the thread that calls it goes on in the child
         57 => {

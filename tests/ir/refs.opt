@@ -1,0 +1,276 @@
+fn tags(v0) {
+b0:
+    v6 = load [v0]
+    if v6 Eq 0 then b1 else b2
+b1:
+    ret 0
+b2:
+    if v6 Eq 1 then b3 else b14
+b3:
+    v8 = load [v0 + 8]
+    v9 = load [v0 + 16]
+    v10 = load [v0 + 24]
+    v23 = load [v8]
+    if v23 Eq 0 then b4 else b5
+b4:
+    v11 = 0
+    jmp b8
+b5:
+    if v23 Eq 1 then b6 else b7
+b6:
+    v25 = load [v8 + 8]
+    v26 = load [v8 + 16]
+    v27 = load [v8 + 24]
+    v28 = call tags(v25)
+    v29 = load [v26 + 16]
+    v30 = load len [v29]
+    v31 = addo(0) v28, v30
+    v32 = call tags(v27)
+    v11 = addo(0) v31, v32
+    jmp b8
+b7:
+    v11 = 0
+    jmp b8
+b8:
+    v12 = load [v9 + 16]
+    v13 = load len [v12]
+    v14 = addo(0) v11, v13
+    v40 = load [v10]
+    if v40 Eq 0 then b9 else b10
+b9:
+    v15 = 0
+    jmp b13
+b10:
+    if v40 Eq 1 then b11 else b12
+b11:
+    v42 = load [v10 + 8]
+    v43 = load [v10 + 16]
+    v44 = load [v10 + 24]
+    v45 = call tags(v42)
+    v46 = load [v43 + 16]
+    v47 = load len [v46]
+    v48 = addo(0) v45, v47
+    v49 = call tags(v44)
+    v15 = addo(0) v48, v49
+    jmp b13
+b12:
+    v15 = 0
+    jmp b13
+b13:
+    v16 = addo(0) v14, v15
+    ret v16
+b14:
+    ret
+}
+
+; homes: v0=rcx v6=rax v8=rax v9=rbx v10=rsi v23=rcx v11=rdi v25=rcx v26=rbp v27=r12 v28=rax v29=rcx v30=rcx v31=rbp v32=rax v12=rax v13=rax v14=rdi v40=rax v15=rbx v42=rcx v43=rbp v44=rsi v45=rax v46=rcx v47=rcx v48=rbp v49=rax v16=rax
+; stack slots: 0
+
+fn make_items(v0) {
+b0:
+    v6 = static 0
+    v7 = call __mk(0, 8, v6, 1)
+    v2 = 0
+    v3 = 0
+    jmp b6
+b1:  ; depth 1
+    v8 = call __new32(144115231025528833)
+    v9 = static 1
+    store [v8], v9
+    retain? v2
+    store [v8 + 8], v2
+    v11 = static 2
+    store [v8 + 16], v11
+    v23 = load [v7]
+    v25 = load [v7 + 8]
+    if v23 Eq v25 then b2 else b3
+b2:  ; depth 1
+    v33 = shl v23, 1
+    call __grow(v7, 8, v33)
+    jmp b3
+b3:  ; depth 1
+    v27 = load [v7 + 16]
+    store [v27 + v23*8], v8
+    v30 = add v23, 1
+    store [v7], v30
+    store8 [v7 - 4], 1
+    v12 = call __new32(144115231025528833)
+    v13 = static 3
+    store [v12], v13
+    store [v12 + 8], 0
+    v14 = static 4
+    store [v12 + 16], v14
+    v37 = load [v7]
+    v39 = load [v7 + 8]
+    if v37 Eq v39 then b4 else b5
+b4:  ; depth 1
+    v47 = shl v37, 1
+    call __grow(v7, 8, v47)
+    jmp b5
+b5:  ; depth 1
+    v41 = load [v7 + 16]
+    store [v41 + v37*8], v12
+    v44 = add v37, 1
+    store [v7], v44
+    store8 [v7 - 4], 1
+    v17 = load len [v7]
+    trap if v3 Uge v17 (static 5, 6)
+    v18 = load buf [v7 + 16]
+    v2 = load [v18 + v3*8]
+    v3 = add v3, 1
+    jmp b6
+b6:  ; depth 1
+    if v3 Lt v0 then b1 else b7
+b7:
+    ret v7
+}
+
+; homes: v0=rbx v6=r8 v7=rsi v2=rdi v3=rbp v8=r12 v9=rax v11=rax v23=r13 v25=rax v33=r8 v27=rax v30=r13 v12=r12 v13=rax v14=rax v37=r13 v39=rax v47=r8 v41=rax v44=r13 v17=rax v18=rax
+; stack slots: 0
+
+fn pick(v0, v1) {
+b0:
+    v3 = call __new32(144115231025528833)
+    v4 = load len [v0]
+    trap if v1 Uge v4 (static 0, 1)
+    v5 = load buf [v0 + 16]
+    v6 = load [v5 + v1*8]
+    v7 = load [v6]
+    retain v7
+    store [v3], v7
+    store [v3 + 8], 0
+    v8 = static 2
+    store [v3 + 16], v8
+    if v1 Gt 3 then b1 else b2
+b1:
+    v9 = call __new48(216172829358424065)
+    store [v9], 1
+    v10 = static 3
+    store [v9 + 8], v10
+    store [v9 + 16], v3
+    v12 = static 3
+    store [v9 + 24], v12
+    ret v9
+b2:
+    v13 = call __new48(216172829358424065)
+    store [v13], 1
+    v14 = call __new48(216172829358424065)
+    store [v14], 1
+    v15 = static 3
+    store [v14 + 8], v15
+    v16 = load len [v0]
+    trap if v1 Uge v16 (static 0, 4)
+    v17 = load buf [v0 + 16]
+    v18 = load [v17 + v1*8]
+    retain v18
+    store [v14 + 16], v18
+    v19 = static 3
+    store [v14 + 24], v19
+    store [v13 + 8], v14
+    store [v13 + 16], v3
+    v21 = static 3
+    store [v13 + 24], v21
+    ret v13
+}
+
+; homes: v0=rbx v1=rsi v3=rdi v4=rax v5=rax v6=rax v7=rax v8=rax v9=rax v10=rcx v12=rcx v13=rbp v14=rax v15=rcx v16=rcx v17=rcx v18=rcx v19=rcx v21=rax
+; stack slots: 0
+
+fn drop_first(v0) {
+b0:
+    v2 = load len [v0]
+    trap if v2 Ule 0 (static 0, 1)
+    v3 = load buf [v0 + 16]
+    v4 = load [v3]
+    retain v4
+    v5 = static 2
+    call __delr(v0, 0, v5)
+    v6 = load [v4]
+    retain v6
+    release? v4
+    ret v6
+}
+
+; homes: v0=rcx v2=rax v3=rax v4=rbx v5=r8 v6=rax
+; stack slots: 0
+
+fn main() {
+b0:
+    v1 = call make_items(5)
+    v3 = load len [v1]
+    trap if v3 Ule 8 (static 0, 1)
+    v4 = load buf [v1 + 16]
+    v40 = load [v4 + 64]
+    v39 = 0
+    jmp b3
+b1:  ; depth 1
+    v43 = v40
+    if v40 Ne 0 then b2 else b3
+b2:  ; depth 1
+    v44 = load [v43]
+    v45 = load len [v44]
+    v39 = addo(2) v39, v45
+    v40 = load [v43 + 8]
+    jmp b3
+b3:  ; depth 1
+    if v40 Ne 0 then b1 else b4
+b4:
+    v7 = call __itoa(v39)
+    v8 = static 3
+    v9 = call __concat(v7, v8)
+    release? v7
+    v10 = call pick(v1, 1)
+    v11 = call tags(v10)
+    release? v10
+    v12 = call __itoa(v11)
+    v13 = call __concat(v9, v12)
+    release? v9
+    release? v12
+    v14 = static 3
+    v15 = call __concat(v13, v14)
+    release? v13
+    v16 = call pick(v1, 4)
+    v17 = call tags(v16)
+    release? v16
+    v18 = call __itoa(v17)
+    v19 = call __concat(v15, v18)
+    release? v15
+    release? v18
+    v20 = static 3
+    v21 = call __concat(v19, v20)
+    release? v19
+    v23 = load len [v1]
+    trap if v23 Ule 0 (static 0, 1)
+    v24 = load buf [v1 + 16]
+    v25 = load [v24]
+    v26 = static 4
+    v53 = load [v25 + 16]
+    retain v53
+    v55 = load [v25 + 16]
+    store field [v25 + 16], v26
+    release? v55
+    v28 = call __concat(v21, v53)
+    release? v21
+    release? v53
+    v29 = static 3
+    v30 = call __concat(v28, v29)
+    release? v28
+    v31 = call drop_first(v1)
+    v32 = call __concat(v30, v31)
+    release? v30
+    release? v31
+    v33 = static 3
+    v34 = call __concat(v32, v33)
+    release? v32
+    v35 = load len [v1]
+    v36 = call __itoa(v35)
+    v37 = call __concat(v34, v36)
+    release? v34
+    release? v36
+    call __println(v37)
+    ret
+}
+
+; homes: v1=rbx v3=rax v4=rax v40=rax v39=rcx v43=rdx v44=r8 v45=r8 v7=rsi v8=rdx v9=rdi v10=rsi v11=rax v12=rsi v13=rbp v14=rdx v15=rsi v16=rdi v17=rax v18=rdi v19=rbp v20=rdx v21=rsi v23=rax v24=rax v25=rax v26=rcx v53=rdi v55=rdx v28=rbp v29=rdx v30=rsi v31=rdi v32=rbp v33=rdx v34=rsi v35=rcx v36=rbx v37=rax
+; stack slots: 0
+

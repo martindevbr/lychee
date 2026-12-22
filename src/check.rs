@@ -63,6 +63,8 @@ const INTRINSICS: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__add
 
 pub struct Checker {
     pub diags: Vec<Diag>,
+    /// Functions such as `fn usage() { eprintln("usage: ..."); exit(2) }`: a call never returns.
+    nevers: HashSet<String>,
     sigs: HashMap<String, Sig>,
     structs: HashMap<String, Vec<(String, Type)>>,
     enums: HashMap<String, Vec<(String, Vec<Type>)>>,
@@ -132,7 +134,7 @@ pub struct Checker {
     redirect: Option<(Pos, String)>,
     /// Per file: the names a user file sees, see scope.rs.
     file_scopes: Vec<Option<FileScope>>,
-    exports: Vec<HashMap<String, Vec<String>>>,
+    exports: Vec<std::sync::Arc<HashMap<String, Vec<String>>>>,
     homes: HashMap<String, Vec<(u16, String)>>,
     /// Names defined by the standard library.
     std_names: HashSet<String>,
@@ -290,6 +292,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
         type_files: HashMap::new(),
         qualified: false,
         via_method: false,
+        nevers: HashSet::new(),
     };
     // Names of the standard library, and the file of every type.
     for f in &prog.funcs {
@@ -407,7 +410,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
     for (i, (name, t)) in prog.globals.iter().enumerate() {
         c.globals.insert(name.clone(), (i, t.clone()));
     }
-    for (name, e) in &prog.consts {
+    for (name, e) in prog.consts.iter_mut() {
         let ty = match e.kind {
             EK::Int(_) => Type::Int,
             EK::Float(_) => Type::Float,
@@ -418,9 +421,8 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
                 Type::Err
             }
         };
-        let mut e = e.clone();
         e.ty = ty;
-        c.consts.insert(name.clone(), e);
+        c.consts.insert(name.clone(), e.clone());
     }
     for f in prog.funcs.iter_mut() {
         let trusted = c.trusted[f.pos.file as usize];
@@ -454,23 +456,55 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
             c.gfuncs.insert(f.name.clone(), f.clone());
         }
     }
+    c.find_nevers(&prog.funcs);
     // The language server sees the functions as written: generic ones keep their place and
     // the notes of their first instance, and lifted literals are numbered past the end.
     let recording = c.rec.is_some();
     let gindex: HashMap<String, usize> = prog.funcs.iter().enumerate().filter(|(_, f)| !f.tparams.is_empty()).map(|(i, f)| (f.name.clone(), i)).collect();
-    for (fi, f) in prog.funcs.iter_mut().enumerate() {
-        if f.ext.is_some() || !f.tparams.is_empty() {
+    // The functions of the program are all checked; of the library, the ones that the program
+    // reaches, each when a checked body first names it.
+    let all = check_everything();
+    let index: HashMap<String, usize> = prog.funcs.iter().enumerate().map(|(i, f)| (f.name.clone(), i)).collect();
+    let mut reach = Reach { index, wanted: vec![false; prog.funcs.len()], todo: Vec::new() };
+    for (i, f) in prog.funcs.iter().enumerate() {
+        if all || !c.trusted[f.pos.file as usize] {
+            reach.want(i);
+        }
+    }
+    for name in crate::lower::ROOTS {
+        reach.name(name);
+    }
+    // Instances of generic functions come in the order they were first called.
+    let (mut t, mut k, mut lifted) = (0, 0, 0);
+    loop {
+        if t < reach.todo.len() {
+            let fi = reach.todo[t];
+            t += 1;
+            let f = &mut prog.funcs[fi];
+            if f.ext.is_some() || !f.tparams.is_empty() {
+                continue;
+            }
+            // The language server reports on the program. The library is not checked again at
+            // every edit, except for its generic functions, whose errors are those of a call.
+            if recording && !all && c.trusted[f.pos.file as usize] {
+                continue;
+            }
+            let ret_text = f.ret.show();
+            c.redirect = None;
+            c.func = fi;
+            c.quiet = false;
+            c.check_func(f, HashMap::new(), HashMap::new(), 0, ret_text);
+            reach.body(&f.body);
             continue;
         }
-        let ret_text = f.ret.show();
-        c.redirect = None;
-        c.func = fi;
-        c.quiet = false;
-        c.check_func(f, HashMap::new(), HashMap::new(), 0, ret_text);
-    }
-    // Instances of generic functions, in the order they were first called.
-    let mut k = 0;
-    while k < c.pending.len() {
+        if lifted < c.new_funcs.len() {
+            reach.body(&c.new_funcs[lifted].body);
+            lifted += 1;
+            continue;
+        }
+        if k == c.pending.len() {
+            break;
+        }
         let p = std::mem::replace(&mut c.pending[k], Pending { func: empty_func(), tenv: HashMap::new(), known: HashMap::new(), depth: 0, ret_text: String::new(), site: None });
         let mut f = p.func;
         c.redirect = p.site.map(|s| (s, plain(&f.name).to_string()));
@@ -481,6 +515,7 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
             c.func = gindex.get(&g).copied().unwrap_or(usize::MAX);
         }
         c.check_func(&mut f, p.tenv, p.known, p.depth, p.ret_text);
+        reach.body(&f.body);
         if !recording {
             prog.funcs.push(f);
         }
@@ -489,8 +524,12 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
     if recording {
         return (c.diags, c.rec);
     }
-    // Only instances of generic definitions are compiled.
-    prog.funcs.retain(|f| f.tparams.is_empty());
+    // Only instances of generic definitions are compiled, and only what was checked.
+    let mut i = 0;
+    prog.funcs.retain(|f| {
+        i += 1;
+        f.tparams.is_empty() && (f.ext.is_some() || i > reach.wanted.len() || reach.wanted[i - 1])
+    });
     prog.structs.retain(|s| s.tparams.is_empty());
     prog.enums.retain(|e| e.tparams.is_empty());
     prog.funcs.append(&mut c.new_funcs);
@@ -501,6 +540,36 @@ fn run(prog: &mut Program, rec: Option<Record>) -> (Vec<Diag>, Option<Record>) {
     prog.structs.append(&mut c.new_structs);
     prog.enums.append(&mut c.new_enums);
     (c.diags, c.rec)
+}
+
+/// LYCHEE_CHECK=all checks every function of the library, for those who work on it.
+pub fn check_everything() -> bool {
+    std::env::var("LYCHEE_CHECK").map_or(false, |v| v == "all")
+}
+
+/// The functions of the program that a checked body names, in the order they were met.
+struct Reach {
+    index: HashMap<String, usize>,
+    wanted: Vec<bool>,
+    todo: Vec<usize>,
+}
+
+impl Reach {
+    fn want(&mut self, i: usize) {
+        if !std::mem::replace(&mut self.wanted[i], true) {
+            self.todo.push(i);
+        }
+    }
+
+    fn name(&mut self, name: &str) {
+        if let Some(&i) = self.index.get(name) {
+            self.want(i);
+        }
+    }
+
+    fn body(&mut self, body: &[Stmt]) {
+        crate::lower::called(body, &mut |name| self.name(name));
+    }
 }
 
 /// Finds a variable for a function literal in frame `k` or the frames around it. A local of an
@@ -561,6 +630,7 @@ fn empty_func() -> Func {
         test_name: String::new(),
         ext: None,
         sym: String::new(),
+        unread: None,
         nslots: 0,
         slot_types: Vec::new(),
         assigned: Vec::new(),
@@ -578,17 +648,28 @@ fn assigns(body: &[Stmt], name: &str) -> bool {
     })
 }
 
-/// True when control never continues past the end of the block.
-pub fn diverges(body: &[Stmt]) -> bool {
+/// True when control never continues past the end of the block. `nevers` holds the program's own
+/// functions that always end in `exit`.
+fn diverges(body: &[Stmt], nevers: &HashSet<String>) -> bool {
     match body.last().map(|s| &s.kind) {
         Some(SK::Return(_)) | Some(SK::Fail(_)) | Some(SK::Break) | Some(SK::Continue) => true,
-        Some(SK::If(_, a, b)) | Some(SK::IfLet(_, _, _, a, b)) => !b.is_empty() && diverges(a) && diverges(b),
-        Some(SK::Expr(e)) => matches!(&e.kind, EK::Call(n, _) if n == "exit" || n == "__trap" || n == "ExitProcess"),
+        Some(SK::If(_, a, b)) | Some(SK::IfLet(_, _, _, a, b)) => !b.is_empty() && diverges(a, nevers) && diverges(b, nevers),
+        Some(SK::Expr(e)) => matches!(&e.kind, EK::Call(n, _) if n == "exit" || n == "__trap" || n == "ExitProcess" || nevers.contains(n)),
         Some(SK::While(c, b)) => matches!(c.kind, EK::Bool(true)) && !has_break(b),
         // Without `else` the checker has already required every variant.
-        Some(SK::Match(_, arms, els, _)) => arms.iter().all(|a| diverges(&a.body)) && els.as_ref().map_or(true, |b| diverges(b)),
+        Some(SK::Match(_, arms, els, _)) => arms.iter().all(|a| diverges(&a.body, nevers)) && els.as_ref().map_or(true, |b| diverges(b, nevers)),
         _ => false,
     }
+}
+
+fn has_return(body: &[Stmt]) -> bool {
+    body.iter().any(|s| match &s.kind {
+        SK::Return(_) => true,
+        SK::If(_, a, b) | SK::IfLet(_, _, _, a, b) => has_return(a) || has_return(b),
+        SK::While(_, b) | SK::ForRange(_, _, _, _, _, b) | SK::ForEach(_, _, _, _, b) => has_return(b),
+        SK::Match(_, arms, els, _) => arms.iter().any(|a| has_return(&a.body)) || els.as_ref().map_or(false, |b| has_return(b)),
+        _ => false,
+    })
 }
 
 fn has_break(body: &[Stmt]) -> bool {
@@ -666,6 +747,25 @@ fn call(name: &str, args: Vec<Expr>, ty: Type, pos: Pos) -> Expr {
     Expr::typed(EK::Call(name.to_string(), args), pos, ty)
 }
 
+/// `t` with float in the place of int, for a number or a list of numbers at any depth.
+fn as_floats(t: &Type) -> Type {
+    match t {
+        Type::Int | Type::Byte => Type::Float,
+        Type::Slice(e) => Type::Slice(Box::new(as_floats(e))),
+        _ => t.clone(),
+    }
+}
+
+/// Whether `lit_to_float` can give `e` the type `to`, a float or a list of floats.
+fn fits_floats(e: &Expr, to: &Type) -> bool {
+    match (to, &e.kind) {
+        _ if e.ty == *to => true,
+        (Type::Float, _) => matches!(e.ty, Type::Int | Type::Byte),
+        (Type::Slice(t), EK::ArrayLit(items)) => items.iter().all(|i| fits_floats(i, t)),
+        _ => false,
+    }
+}
+
 /// A list of floats, or of lists of floats.
 fn is_float_list(t: &Type) -> bool {
     matches!(t, Type::Slice(e) if **e == Type::Float || is_float_list(e))
@@ -685,6 +785,9 @@ fn lit_to_float(e: &mut Expr, to: &Type) {
                 *e = Expr::typed(EK::StructLit(name.into(), vec![("v".into(), 0, v)]), pos, to.clone());
             }
             return;
+        }
+        if matches!(**t, Type::Slice(_)) {
+            return lit_to_float(e, t);
         }
     }
     if *to == Type::Float {
@@ -803,11 +906,45 @@ fn mentions(t: &Type, n: &str) -> bool {
     }
 }
 
+/// The parts of `a && b && c` in the order they are evaluated.
+fn split_and(e: Expr, out: &mut Vec<Expr>) {
+    match e.kind {
+        EK::Binary("&&", l, r) => {
+            split_and(*l, out);
+            split_and(*r, out);
+        }
+        _ => out.push(e),
+    }
+}
+
 fn int(v: i64, pos: Pos) -> Expr {
     Expr::typed(EK::Int(v), pos, Type::Int)
 }
 
 impl Checker {
+    /// Collects the functions without a result whose last statement is a call of `exit`, or of
+    /// another such function, and that hold no `return`.
+    fn find_nevers(&mut self, funcs: &[Func]) {
+        loop {
+            let mut found = Vec::new();
+            for f in funcs {
+                if f.ret != Type::Void || f.fallible || f.ext.is_some() || !f.tparams.is_empty() || self.nevers.contains(&f.name) || has_return(&f.body) {
+                    continue;
+                }
+                if let Some(Expr { kind: EK::Call(n, _), pos, .. }) = f.body.last().and_then(|s| if let SK::Expr(e) = &s.kind { Some(e) } else { None }) {
+                    let to = self.resolve(n, *pos);
+                    if to == "exit" || self.nevers.contains(&to) {
+                        found.push(f.name.clone());
+                    }
+                }
+            }
+            if found.is_empty() {
+                return;
+            }
+            self.nevers.extend(found);
+        }
+    }
+
     /// Checks the body of a function: a plain one, or an instance of a generic one with its
     /// type arguments and the parameters that are bound to a known function.
     fn check_func(&mut self, f: &mut Func, tenv: HashMap<String, Type>, known: HashMap<usize, String>, depth: usize, ret_text: String) {
@@ -817,14 +954,35 @@ impl Checker {
         for (name, t) in &f.params {
             self.declare(name, t.clone(), f.pos);
         }
+        self.read_body(f);
         self.block_noscope(&mut f.body);
-        if f.ret != Type::Void && !diverges(&f.body) {
+        if f.ret != Type::Void && !diverges(&f.body, &self.nevers) {
             self.error(f.pos, "E030", format!("function '{}' must return {} on every path", plain(&f.name), ret_text), "end the function with `return value` or `fail \"message\"`");
         }
         self.report_cycles();
         f.nslots = self.nslots;
         f.slot_types = self.slot_types.clone();
         f.assigned = self.assigned.clone();
+    }
+
+    /// Parses the body of a function of the library that was left unread.
+    fn read_body(&mut self, f: &mut Func) {
+        if let Some((src, pos)) = f.unread.take() {
+            match crate::parser::parse_body(src, pos) {
+                Ok(body) => f.body = body,
+                Err(d) => self.diags.push(d),
+            }
+        }
+    }
+
+    /// A generic function, with its body.
+    fn generic(&mut self, name: &str) -> Func {
+        let mut g = self.gfuncs[name].clone();
+        if g.unread.is_some() {
+            self.read_body(&mut g);
+            self.gfuncs.insert(name.to_string(), g.clone());
+        }
+        g
     }
 
     /// Reference counting cannot free values that refer to each other. Reports the cycles that
@@ -1149,6 +1307,37 @@ impl Checker {
         }
     }
 
+    /// `max(1, x)` with a float x: a type parameter that was bound to int by one value and to
+    /// float by another is float, when the ints can become floats. `more` holds types that
+    /// come from the place where the result goes.
+    fn widen(&self, pats: &[&Type], args: &[&Expr], more: &HashMap<String, Type>, tps: &[String], b: &mut HashMap<String, Type>) {
+        fn with(pat: &Type, n: &str, wide: &Type) -> Option<Type> {
+            match pat {
+                Type::Struct(m) if m == n => Some(wide.clone()),
+                Type::Slice(p) => with(p, n, wide).map(|t| Type::Slice(Box::new(t))),
+                _ => None,
+            }
+        }
+        for n in tps {
+            let Some(wide) = b.get(n).map(as_floats) else { continue };
+            let mut seen = more.get(n) == Some(&wide);
+            let mut fits = true;
+            for (pat, a) in pats.iter().zip(args) {
+                let mut own = HashMap::new();
+                self.unify(pat, &a.ty, tps, &mut own);
+                let Some(t) = own.get(n) else { continue };
+                if *t == wide {
+                    seen = true;
+                } else {
+                    fits = fits && with(pat, n, &wide).map_or(false, |to| fits_floats(a, &to));
+                }
+            }
+            if seen && fits {
+                b.insert(n.clone(), wide);
+            }
+        }
+    }
+
     /// A type as written with the parameters bound so far; the others become `Var`.
     fn subst_partial(&mut self, t: &Type, b: &HashMap<String, Type>, tps: &[String], pos: Pos) -> Type {
         match t {
@@ -1204,10 +1393,45 @@ impl Checker {
         }
     }
 
-    /// A list literal used where a list of floats is expected: its ints are floats, so it is
-    /// checked with that type in mind, like the expressions above.
-    fn takes_floats(&self, e: &Expr, t: Option<&Type>) -> bool {
-        matches!(&e.kind, EK::ArrayLit(items) if !items.is_empty()) && t.map_or(false, is_float_list)
+    /// The signature of a named function that cannot fail, when `e` names one and one that may
+    /// fail is wanted, with the same parameters and result: `lift` makes that one of it.
+    fn lifts(&self, e: &Expr, want: Option<&Type>) -> bool {
+        let (EK::Ident(n), Some(Type::Fn(ps, r, true))) = (&e.kind, want) else { return false };
+        if self.var_type(n).is_some() {
+            return false;
+        }
+        self.sigs.get(&self.resolve(n, e.pos)).map_or(false, |s| !s.ext && !s.fallible && s.tparams.is_empty() && s.params.len() == ps.len() && (s.ret == **r || r.has_var()))
+    }
+
+    /// The function `fname`, which cannot fail, as a value of the type that may: a function
+    /// with the same parameters that calls it.
+    fn lift(&mut self, fname: &str, sig: &Sig, pos: Pos) -> (EK, Type) {
+        let name = format!("__may_{}", fname);
+        let ptys: Vec<Type> = sig.params.iter().map(|p| p.1.clone()).collect();
+        if !self.sigs.contains_key(&name) {
+            let args = ptys.iter().enumerate().map(|(i, t)| Expr::typed(EK::Local(i), pos, t.clone())).collect();
+            let call = Expr::typed(EK::Call(fname.to_string(), args), pos, sig.ret.clone());
+            let kind = if sig.ret == Type::Void { SK::Expr(call) } else { SK::Return(Some(call)) };
+            self.sigs.insert(name.clone(), Sig { fallible: true, ..sig.clone() });
+            self.new_funcs.push(Func {
+                name: name.clone(),
+                tparams: Vec::new(),
+                params: sig.params.clone(),
+                ret: sig.ret.clone(),
+                fallible: true,
+                body: vec![Stmt { kind, pos }],
+                pos,
+                is_test: false,
+                test_name: String::new(),
+                ext: None,
+                unread: None,
+                sym: name.clone(),
+                nslots: ptys.len(),
+                slot_types: ptys.clone(),
+                assigned: Vec::new(),
+            });
+        }
+        (EK::FuncRef(name), Type::Fn(ptys, Box::new(sig.ret.clone()), true))
     }
 
     /// The type that the call of `name` expects for argument `i`, when the callee is not generic.
@@ -1222,6 +1446,10 @@ impl Checker {
         }
         if let Some((_, _, tys)) = self.variants.get(name) {
             return tys.get(i).cloned();
+        }
+        // http_serve(port, handler, state): the handler takes the state too.
+        if name == "http_serve" && args.len() == 3 && i == 1 && self.sigs.contains_key("__http_serve_with") {
+            return Some(Type::Fn(vec![Type::Struct("Request".into()), args[2].ty.clone()], Box::new(Type::Struct("Response".into())), true));
         }
         self.sigs.get(&self.resolve(name, pos)).and_then(|s| s.params.get(i).map(|p| p.1.clone()))
     }
@@ -1335,7 +1563,7 @@ impl Checker {
             self.block_noscope(&mut body);
         }
         let ret = if self.infer_ret { Type::Void } else { self.ret.clone() };
-        if ret != Type::Void && ret != Type::Err && !diverges(&body) {
+        if ret != Type::Void && ret != Type::Err && !diverges(&body, &self.nevers) {
             self.error(pos, "E030", format!("this function literal must return {} on every path", ret.show()), "end it with `return value`");
         }
         self.report_cycles();
@@ -1363,6 +1591,7 @@ impl Checker {
             test_name: String::new(),
             ext: None,
             sym: lifted.clone(),
+            unread: None,
             nslots: fr.nslots,
             slot_types: fr.slot_types,
             assigned: fr.assigned,
@@ -1388,7 +1617,7 @@ impl Checker {
     /// with what is known by then.
     #[allow(clippy::too_many_arguments)]
     fn generic_call(&mut self, gname: &str, mut args: Vec<Expr>, deferred: Vec<bool>, pos: Pos, fok: bool, expect: Option<Type>, targs: Vec<Type>) -> (EK, Type) {
-        let g = self.gfuncs[gname].clone();
+        let g = self.generic(gname);
         let name = plain(gname).to_string();
         let bad = (EK::Int(0), Type::Err);
         if g.fallible && !fok {
@@ -1400,11 +1629,16 @@ impl Checker {
             return bad;
         }
         let tps = g.tparams.clone();
+        let given = !targs.is_empty();
         let mut b: HashMap<String, Type> = tps.iter().cloned().zip(targs).collect();
         for (i, a) in args.iter().enumerate() {
             if !deferred[i] {
                 self.unify(&g.params[i].1, &a.ty, &tps, &mut b);
             }
+        }
+        if !given {
+            let (pats, vals): (Vec<&Type>, Vec<&Expr>) = (0..args.len()).filter(|i| !deferred[*i]).map(|i| (&g.params[i].1, &args[i])).unzip();
+            self.widen(&pats, &vals, &HashMap::new(), &tps, &mut b);
         }
         if let Some(x) = &expect {
             self.unify(&g.ret, x, &tps, &mut b);
@@ -1412,7 +1646,16 @@ impl Checker {
         for i in 0..args.len() {
             if deferred[i] {
                 self.expect = Some(self.subst_partial(&g.params[i].1, &b, &tps, pos));
+                let before = self.diags.len();
                 self.expr(&mut args[i]);
+                // `fold(prices, 0, (acc, x) => acc + x)`: the 0 made the total an int.
+                if let Some(v) = args.iter().enumerate().find_map(|(k, a)| if let (false, EK::Int(v), Type::Struct(n)) = (deferred[k], &a.kind, &g.params[k].1) { if tps.contains(n) { Some(*v) } else { None } } else { None }) {
+                    for d in self.diags.iter_mut().skip(before) {
+                        if d.msg == "return value: expected int, got float" {
+                            d.fix = format!("start from `{}.0` instead of `{}`", v, v);
+                        }
+                    }
+                }
                 let t = args[i].ty.clone();
                 self.unify(&g.params[i].1, &t, &tps, &mut b);
             }
@@ -1444,7 +1687,7 @@ impl Checker {
 
     /// A generic function used as a value where a function type is expected.
     fn generic_ref(&mut self, gname: &str, pos: Pos, expect: Option<Type>) -> (EK, Type) {
-        let g = self.gfuncs[gname].clone();
+        let g = self.generic(gname);
         let tps = g.tparams.clone();
         let mut b = HashMap::new();
         if let Some(x) = &expect {
@@ -1510,6 +1753,7 @@ impl Checker {
         }
         let tps = self.genums[en].tparams.clone();
         let mut b = HashMap::new();
+        let mut more = HashMap::new();
         for (i, a) in args.iter().enumerate() {
             if !deferred[i] {
                 self.unify(&tys[i], &a.ty, &tps, &mut b);
@@ -1517,8 +1761,11 @@ impl Checker {
         }
         if let Some(inst) = self.expected_inst(&expect, en) {
             let pat = Type::Gen(en.to_string(), tps.iter().map(|t| Type::Struct(t.clone())).collect());
-            self.unify(&pat, &Type::Struct(inst), &tps, &mut b);
+            self.unify(&pat, &Type::Struct(inst.clone()), &tps, &mut b);
+            self.unify(&pat, &Type::Struct(inst), &tps, &mut more);
         }
+        let (pats, vals): (Vec<&Type>, Vec<&Expr>) = (0..args.len()).filter(|i| !deferred[*i]).map(|i| (&tys[i], &args[i])).unzip();
+        self.widen(&pats, &vals, &more, &tps, &mut b);
         for i in 0..args.len() {
             if deferred[i] {
                 self.expect = Some(self.subst_partial(&tys[i], &b, &tps, pos));
@@ -1558,6 +1805,7 @@ impl Checker {
             }
         }
         let mut b = HashMap::new();
+        let mut more = HashMap::new();
         for (k, f) in fields.iter().enumerate() {
             if let (false, Some(p)) = (deferred[k], pat_of(&f.0)) {
                 self.unify(&p, &f.2.ty, &tps, &mut b);
@@ -1565,8 +1813,12 @@ impl Checker {
         }
         if let Some(inst) = self.expected_inst(&expect, &name) {
             let pat = Type::Gen(name.clone(), tps.iter().map(|t| Type::Struct(t.clone())).collect());
-            self.unify(&pat, &Type::Struct(inst), &tps, &mut b);
+            self.unify(&pat, &Type::Struct(inst.clone()), &tps, &mut b);
+            self.unify(&pat, &Type::Struct(inst), &tps, &mut more);
         }
+        let known: Vec<(Type, &Expr)> = fields.iter().enumerate().filter(|(k, _)| !deferred[*k]).filter_map(|(_, f)| pat_of(&f.0).map(|p| (p, &f.2))).collect();
+        let (pats, vals): (Vec<&Type>, Vec<&Expr>) = known.iter().map(|(p, e)| (p, *e)).unzip();
+        self.widen(&pats, &vals, &more, &tps, &mut b);
         for k in 0..fields.len() {
             if deferred[k] {
                 self.expect = match pat_of(&fields[k].0) {
@@ -2025,6 +2277,8 @@ impl Checker {
             (Type::Int, Type::Byte) => "convert with `byte(x)`".to_string(),
             (Type::Int, Type::Float) | (Type::Byte, Type::Float) => "convert with `float(x)`, or write the literal with a decimal point: 2.0".to_string(),
             (Type::Float, Type::Int) => "convert with `int(x)` (drops the fraction)".to_string(),
+            (Type::Slice(a), Type::Slice(b)) if **a == Type::Int && **b == Type::Float => "convert with `map(xs, x => float(x))`".to_string(),
+            (Type::Slice(a), Type::Slice(b)) if **a == Type::Float && **b == Type::Int => "convert with `map(xs, x => int(x))` (drops the fractions), or make the other list a `[]float`".to_string(),
             (Type::Float, Type::Str) => "convert with `str(x)` or interpolate: \"${x}\"".to_string(),
             (Type::Str, Type::Float) => "convert with `parse_float(s)?`".to_string(),
             (Type::Opt(t), w) if **t == *w => "unwrap the optional: `if v := x { ... }` or `x or default`".to_string(),
@@ -2136,10 +2390,14 @@ impl Checker {
                 }
                 // A function literal or a variant of a generic enum takes its type from the
                 // target, which is then checked first.
-                let mut late = self.deferrable(e) || matches!(&target.kind, EK::Ident(n) if self.takes_floats(e, self.var_type(n).as_ref()));
+                let mut late = self.deferrable(e);
                 if !late {
                     self.expr(e);
                 }
+                let name = match &target.kind {
+                    EK::Ident(n) => Some(n.clone()),
+                    _ => None,
+                };
                 let is_const = matches!(&target.kind, EK::Ident(n) if self.var_type(n).is_none() && self.consts.contains_key(n));
                 if is_const {
                     if late {
@@ -2249,7 +2507,12 @@ impl Checker {
                 }
                 let t = target.ty.clone();
                 lit_to_float(e, &t);
-                self.want(e, &t, "assigned value");
+                match &name {
+                    Some(n) if t == Type::Int && e.ty == Type::Float => {
+                        self.error(e.pos, "E012", "assigned value: expected int, got float", format!("declare `{}` as a float, as in `{} := 0.0`, or convert with `int(x)` (drops the fraction)", n, n));
+                    }
+                    _ => self.want(e, &t, "assigned value"),
+                }
                 // Remember which local ends up stored inside which, for the cycle check.
                 let appended = match &e.kind {
                     EK::Call(n, a) if n.starts_with("__append") && a.len() == 2 => Some(a[1].clone()),
@@ -2456,25 +2719,36 @@ impl Checker {
             SK::Assert(e) => {
                 self.cond(e);
                 // Lower to `if !cond { fail/trap }`, adding the compared values to the message.
+                // `a && b` is `assert a` and then `assert b`, each saying which part failed.
                 let cond = std::mem::replace(e, int(0, pos));
-                let detail = self.assert_detail(&cond);
-                let here = self.here(pos);
-                let failure = if self.is_test {
-                    let mut msg = Expr::typed(EK::Str(b"assert failed at ".to_vec()), pos, Type::Str);
-                    msg = call("__concat", vec![msg, here], Type::Str, pos);
-                    if let Some(d) = detail {
-                        msg = call("__concat", vec![msg, d], Type::Str, pos);
+                let mut parts = Vec::new();
+                split_and(cond, &mut parts);
+                let total = parts.len();
+                let mut chain: Vec<Stmt> = Vec::new();
+                for (i, part) in parts.into_iter().enumerate().rev() {
+                    let mut detail = self.assert_detail(&part);
+                    if detail.is_none() && total > 1 {
+                        detail = Some(Expr::typed(EK::Str(format!(": part {} of {}", i + 1, total).into_bytes()), pos, Type::Str));
                     }
-                    SK::Fail(msg)
-                } else {
-                    let mut msg = Expr::typed(EK::Str(b"assert failed".to_vec()), pos, Type::Str);
-                    if let Some(d) = detail {
-                        msg = call("__concat", vec![msg, d], Type::Str, pos);
-                    }
-                    SK::Expr(call("__trap", vec![msg, here], Type::Void, pos))
-                };
-                let not = Expr::typed(EK::Unary("!", Box::new(cond)), pos, Type::Bool);
-                s.kind = SK::If(not, vec![Stmt { kind: failure, pos }], Vec::new());
+                    let here = self.here(pos);
+                    let failure = if self.is_test {
+                        let mut msg = Expr::typed(EK::Str(b"assert failed at ".to_vec()), pos, Type::Str);
+                        msg = call("__concat", vec![msg, here], Type::Str, pos);
+                        if let Some(d) = detail {
+                            msg = call("__concat", vec![msg, d], Type::Str, pos);
+                        }
+                        SK::Fail(msg)
+                    } else {
+                        let mut msg = Expr::typed(EK::Str(b"assert failed".to_vec()), pos, Type::Str);
+                        if let Some(d) = detail {
+                            msg = call("__concat", vec![msg, d], Type::Str, pos);
+                        }
+                        SK::Expr(call("__trap", vec![msg, here], Type::Void, pos))
+                    };
+                    let not = Expr::typed(EK::Unary("!", Box::new(part)), pos, Type::Bool);
+                    chain = vec![Stmt { kind: SK::If(not, vec![Stmt { kind: failure, pos }], chain), pos }];
+                }
+                s.kind = chain.pop().unwrap().kind;
             }
             SK::Expr(e) => {
                 self.discard = true;
@@ -2548,6 +2822,12 @@ impl Checker {
 
     /// For `assert a == b` and friends: an expression producing ": <a> == <b>" from the operands.
     /// The operands are evaluated a second time, only when the assertion has already failed.
+    /// The module whose functions start like this name, when the program does not import it.
+    fn missing_module(&self, name: &str) -> Option<&'static str> {
+        const OF: [(&str, &str, &str); 4] = [("db_", "db_open", "std/db"), ("web_", "web_setup", "std/web"), ("ws_", "ws_accept", "std/ws"), ("http_", "http_serve", "std/http")];
+        OF.iter().find(|m| name.starts_with(m.0) && !self.sigs.contains_key(m.1)).map(|m| m.2)
+    }
+
     fn assert_detail(&mut self, cond: &Expr) -> Option<Expr> {
         let pos = cond.pos;
         let (op, l, r): (&str, &Expr, &Expr) = match &cond.kind {
@@ -2558,6 +2838,8 @@ impl Checker {
             },
             EK::Binary(op, l, r) if matches!(*op, "==" | "!=" | "<" | "<=" | ">" | ">=") => match (&l.kind, &r.kind) {
                 (EK::Call(n, a), _) if n == "__strcmp" => (*op, &a[0], &a[1]),
+                // contains(text, part) is find(text, part) >= 0; the position says nothing.
+                (EK::Call(n, a), EK::Int(0)) if n == "find" && *op == ">=" => ("contains", &a[0], &a[1]),
                 // Enums without values compare by tag; show the variants.
                 (EK::Len(x), EK::Len(y)) if matches!(x.ty, Type::Struct(_)) => (*op, &**x, &**y),
                 _ => (*op, &**l, &**r),
@@ -2569,6 +2851,10 @@ impl Checker {
             return None;
         }
         let lit = |s: String| Expr::typed(EK::Str(s.into_bytes()), pos, Type::Str);
+        if op != "contains" && l.ty == Type::Str && r.ty == Type::Str {
+            // Texts that print alike but differ are shown with escapes, decided at run time.
+            return Some(call("__astr", vec![l.clone(), r.clone(), lit(op.to_string())], Type::Str, pos));
+        }
         let show = |c: &mut Checker, e: &Expr| {
             let quoted = e.ty == Type::Str;
             // Long values are cut so that one failed assertion stays readable.
@@ -2798,6 +3084,9 @@ impl Checker {
                         return self.generic_ref(&fname, pos, expect);
                     }
                     if !sig.ext && (!fname.starts_with("__") || self.is_trusted(pos)) {
+                        if self.lifts(&Expr::new(EK::Ident(name.clone()), pos), expect.as_ref()) {
+                            return self.lift(&fname, &sig, pos);
+                        }
                         let ret = if sig.ret == Type::I32 { Type::Int } else { sig.ret.clone() };
                         let params = sig.params.iter().map(|p| p.1.clone()).collect();
                         return (EK::FuncRef(fname), Type::Fn(params, Box::new(ret), sig.fallible));
@@ -2886,7 +3175,7 @@ impl Checker {
                     };
                     let mut args = args;
                     for (i, a) in args.iter_mut().enumerate() {
-                        if self.deferrable(a) || self.takes_floats(a, ps.get(i)) {
+                        if self.deferrable(a) {
                             self.expect = ps.get(i).cloned();
                         }
                         self.expr(a);
@@ -2904,7 +3193,7 @@ impl Checker {
                 self.expr(&mut n);
                 self.want(&n, &Type::Int, "length");
                 if let Type::Chan(_) = &t {
-                    return (EK::Call("__chan_new".into(), Vec::new()), t);
+                    return (EK::Call("__chan_new".into(), vec![*n]), t);
                 }
                 if let Type::Map(k, v) = &t {
                     let kind = if **k == Type::Str { 1 } else { 0 };
@@ -3039,6 +3328,10 @@ impl Checker {
                     return (EK::ArrayLit(items), Type::EmptyList);
                 }
                 let mut want_elem = match &expect {
+                    Some(Type::Opt(o)) if matches!(**o, Type::Slice(_)) => match &**o {
+                        Type::Slice(t) => Some((**t).clone()),
+                        _ => None,
+                    },
                     Some(Type::Slice(t)) => Some((**t).clone()),
                     _ => None,
                 };
@@ -3053,8 +3346,10 @@ impl Checker {
                     }
                 }
                 let mut elem = Type::Err;
-                for (i, e) in items.iter_mut().enumerate() {
-                    self.expect = if i == 0 { want_elem.clone() } else { want_elem.clone().or_else(|| Some(elem.clone())) };
+                for i in 0..items.len() {
+                    let (before, rest) = items.split_at_mut(i);
+                    let e = &mut rest[0];
+                    self.expect = if i == 0 { want_elem.clone() } else { want_elem.clone().or_else(|| if as_floats(&elem) == elem { Some(elem.clone()) } else { None }) };
                     if first != Some(i) {
                         self.expr(e);
                     }
@@ -3075,6 +3370,16 @@ impl Checker {
                             elem = Type::Err;
                         }
                     } else {
+                        if elem == Type::EmptyList && matches!(e.ty, Type::Slice(_)) {
+                            // `[[], [1]]`: the first item that is not empty has the type.
+                            elem = e.ty.clone();
+                        } else if e.ty != elem && e.ty == as_floats(&elem) && want_elem.as_ref() != Some(&elem) && before.iter().all(|b| b.ty == Type::EmptyList || fits_floats(b, &e.ty)) {
+                            // One float makes floats of the ints before it: `[1, 2.5]`.
+                            for b in before.iter_mut() {
+                                lit_to_float(b, &e.ty);
+                            }
+                            elem = e.ty.clone();
+                        }
                         let t = elem.clone();
                         lit_to_float(e, &t);
                         self.want(e, &t, "list element");
@@ -3094,7 +3399,7 @@ impl Checker {
             EK::Binary(op, mut l, mut r) => {
                 let lt = self.expr(&mut l);
                 let optionals = matches!(&lt, Type::Slice(t) if matches!(**t, Type::Opt(_))) && matches!(r.kind, EK::ArrayLit(_));
-                if optionals || self.deferrable(&r) || self.takes_floats(&r, Some(&lt)) {
+                if optionals || self.deferrable(&r) {
                     self.expect = Some(lt.clone());
                 }
                 let rt = self.expr(&mut r);
@@ -3134,7 +3439,7 @@ impl Checker {
                     lit_to_float(v, &t);
                 }
                 let yields = matches!(body.last().map(|s| &s.kind), Some(SK::Expr(v)) if v.ty != Type::Void && self.assignable(v, &t));
-                if t != Type::Void && t != Type::Err && !discard && !yields && !diverges(&body) {
+                if t != Type::Void && t != Type::Err && !discard && !yields && !diverges(&body, &self.nevers) {
                     self.error(
                         pos,
                         "E023",
@@ -3419,7 +3724,7 @@ impl Checker {
         true
     }
 
-    /// `spawn(f, value)`, `send(c, value)`, `recv(c)` and `close(c)`. The values cross to
+    /// `spawn(f, value)`, `send(c, value)`, `recv(c)`, `select(a, b)` and `close(c)`. The values cross to
     /// another thread as copies, built by `__pack` and `__unpack` from a type descriptor.
     fn thread_builtin(&mut self, name: &str, args: &mut Vec<Expr>, pos: Pos, fok: bool) -> Option<(EK, Type)> {
         let bad = Some((EK::Int(0), Type::Err));
@@ -3488,11 +3793,11 @@ impl Checker {
                 let req = Type::Struct("Request".into());
                 let resp = Type::Struct("Response".into());
                 let st = match &f.ty {
-                    Type::Fn(ps, r, false) if ps.len() == 2 && ps[0] == req && **r == resp => ps[1].clone(),
+                    Type::Fn(ps, r, true) if ps.len() == 2 && ps[0] == req && **r == resp => ps[1].clone(),
                     Type::Err => return bad,
                     t => {
                         let t = t.show();
-                        self.error(pos, "E012", format!("http_serve with a state needs a handler fn(Request, T) Response, got {}", t), "write `fn handle(req Request, state T) Response` and call `http_serve(port, handle, state)`");
+                        self.error(pos, "E012", format!("http_serve with a state needs a handler fn(Request, T) !Response, got {}", t), "write `fn handle(req Request, state T) !Response` and call `http_serve(port, handle, state)`");
                         return bad;
                     }
                 };
@@ -3514,14 +3819,37 @@ impl Checker {
                 let here = self.here(pos);
                 Some((EK::Call("__wait".into(), vec![t, here]), Type::Void))
             }
+            // select(a, b, ms): the position of the first channel with something to receive.
+            "select" => {
+                let usage = "usage: select(a, b) waits until channel a (0) or b (1) has a message or is closed; select(a, b, ms) gives -1 after ms milliseconds";
+                let ms = if args.len() > 1 && args.last().is_some_and(|a| a.ty == Type::Int) { args.pop().unwrap() } else { int(1 << 62, pos) };
+                if args.is_empty() {
+                    self.error(pos, "E013", "select needs a channel", usage);
+                    return bad;
+                }
+                let mut set = int(0, pos);
+                for c in args.drain(..) {
+                    match &c.ty {
+                        Type::Chan(_) => {}
+                        Type::Err => return bad,
+                        t => {
+                            let t = t.show();
+                            self.error(pos, "E012", format!("select needs channels, got {}", t), usage);
+                            return bad;
+                        }
+                    }
+                    set = Expr::typed(EK::Call("__sel_add".into(), vec![set, c]), pos, Type::Int);
+                }
+                Some((EK::Call("__sel_wait".into(), vec![set, ms]), Type::Int))
+            }
             "send" | "recv" | "#recv" | "close" => {
                 let n = if name == "send" { 2 } else { 1 };
                 let usage = match name {
                     "send" => "send(channel, value)",
                     "close" => "close(channel)",
-                    _ => "recv(channel)",
+                    _ => "recv(channel), or recv(channel, ms) to wait for ms milliseconds at most",
                 };
-                if args.len() != n {
+                if args.len() != n && !(name == "recv" && args.len() == 2) {
                     self.error(pos, "E013", format!("{} takes {} argument(s), got {}", name, n, args.len()), format!("usage: {}", usage));
                     return bad;
                 }
@@ -3549,8 +3877,15 @@ impl Checker {
                         if !fok {
                             self.error(pos, "E020", "the error of 'recv' is not handled", "add `?` to pass it up, `or default` for a fallback value, or `catch e { ... }`: `recv(...)?`");
                         }
+                        let ms = args.pop();
+                        if let Some(ms) = &ms {
+                            self.want(ms, &Type::Int, "milliseconds to wait");
+                        }
                         let [d, defs] = self.copy_args(&t, pos);
-                        Some((EK::Call("__chan_recv".into(), vec![c, d, defs]), t))
+                        match ms {
+                            Some(ms) => Some((EK::Call("__chan_recv_ms".into(), vec![c, ms, d, defs]), t)),
+                            None => Some((EK::Call("__chan_recv".into(), vec![c, d, defs]), t)),
+                        }
                     }
                 }
             }
@@ -3563,7 +3898,12 @@ impl Checker {
         let via_method = std::mem::take(&mut self.via_method);
         // Function literals and the variants of generic enums take their type from the
         // parameter, so they are checked after the other arguments.
-        let deferred: Vec<bool> = (0..args.len()).map(|i| self.deferrable(&args[i]) || self.takes_floats(&args[i], self.expect_arg(&name, &args, i, pos).as_ref())).collect();
+        let deferred: Vec<bool> = (0..args.len())
+            .map(|i| {
+                let want = self.expect_arg(&name, &args, i, pos);
+                self.deferrable(&args[i]) || self.lifts(&args[i], want.as_ref())
+            })
+            .collect();
         for (a, d) in args.iter_mut().zip(&deferred) {
             if !*d {
                 self.expr(a);
@@ -3630,11 +3970,19 @@ impl Checker {
             ("contains" | "includes" | "has", Some(Type::Slice(_))) if args.len() == 2 && !known => "__contains_list".to_string(),
             _ => name,
         };
-        // A program and its arguments, for no shell: one text for the system layer.
-        if matches!(name.as_str(), "run" | "run_input" | "start") && matches!(&first, Some(Type::Slice(t)) if **t == Type::Str) {
-            let list = std::mem::replace(&mut args[0], int(0, pos));
-            args[0] = call("__arg_list", vec![list], Type::Str, pos);
-        }
+        // `run` has forms for a list (a program and its arguments, for no shell) and for options,
+        // functions of their own in the prelude. Messages keep the name that was written.
+        let shown = plain(&name).to_string();
+        let list = matches!(&first, Some(Type::Slice(t)) if **t == Type::Str);
+        let form = match (name.as_str(), list, args.len()) {
+            ("run", true, 1) => "__run_list",
+            ("run", true, 2) => "__run_list_with",
+            ("run", false, 2) => "__run_with",
+            ("run_input", true, 2) => "__run_input_list",
+            ("start", true, 1) => "__start_list",
+            _ => "",
+        };
+        let name = if form == "" { name } else { form.to_string() };
         if name == "__contains_str" {
             let sub = args.pop().unwrap();
             let s = args.pop().unwrap();
@@ -3680,6 +4028,26 @@ impl Checker {
             if let Some(r) = self.thread_builtin(&name, &mut args, pos, fok) {
                 return r;
             }
+        }
+        // A program's own function of this name wins here too.
+        if !known && name == "embed" {
+            if !self.arity(&name, &args, 1, "embed(\"file\")", pos) {
+                return bad;
+            }
+            let EK::Str(path) = &args[0].kind else {
+                self.error(pos, "E012", "embed needs the path as plain text in quotes", "the file is read when the program is compiled: write `embed(\"file.txt\")`");
+                return bad;
+            };
+            let path = String::from_utf8_lossy(path).to_string();
+            // Relative to the source file, as an import is.
+            let from = std::path::Path::new(&self.files[pos.file as usize]);
+            return match std::fs::read(from.parent().unwrap_or(std::path::Path::new("")).join(&path)) {
+                Ok(data) => (EK::Str(data), Type::Str),
+                Err(_) => {
+                    self.error(pos, "E002", format!("cannot read '{}'", path), "embed paths are relative to the source file");
+                    bad
+                }
+            };
         }
         match name.as_str() {
             "print" | "println" | "eprintln" => {
@@ -3774,7 +4142,7 @@ impl Checker {
                     return bad;
                 }
                 // A merge sort compiled for this element type and this function.
-                if let (Some(g), Type::Slice(elem), false) = (self.gfuncs.get("__msort").cloned(), &xs.ty, f.ty.has_err() || xs.ty.has_err()) {
+                if let (Some(g), Type::Slice(elem), false) = (self.gfuncs.contains_key("__msort").then(|| self.generic("__msort")), &xs.ty, f.ty.has_err() || xs.ty.has_err()) {
                     let tenv: HashMap<String, Type> = [(g.tparams[0].clone(), (**elem).clone())].into_iter().collect();
                     let ptys = vec![xs.ty.clone(), f.ty.clone()];
                     let known = vec![None, self.known_fn(&f)];
@@ -3932,7 +4300,11 @@ impl Checker {
                 "length" | "size" | "count" => "use `len(x)`".to_string(),
                 "index_of" | "indexOf" => "use `find(s, sub)`, which returns -1 when absent".to_string(),
                 "get" => "read a map with `m[key] or default`".to_string(),
+                "exec" | "system" | "popen" | "subprocess" => "use `run([\"git\", \"log\", name])?`: r.code r.out r.err".to_string(),
                 "panic" | "abort" | "die" => "use `fail \"message\"` in a fallible function, or `exit(1)`".to_string(),
+                "read_file" | "write_file" | "append_file" | "file_exists" | "delete_file" | "move_file" | "list_dir" | "make_dir" | "delete_dir" | "print_err" if !self.sigs.contains_key("read_file") => "add `import \"std/fs\"`".to_string(),
+                "json_encode" | "json_decode" | "json_parse" | "json_text" | "json_get" | "json_quote" | "form_decode" if !self.sigs.contains_key("json_quote") => "add `import \"std/json\"`".to_string(),
+                _ if self.missing_module(&name).is_some() => format!("add `import \"{}\"`", self.missing_module(&name).unwrap()),
                 _ if self.is_self_name(&name) => format!("a function literal cannot call itself; write a named function `fn {}(...)` instead", name),
                 _ => {
                     let hint = if self.var_type(&name).is_some() { Some(format!("'{}' is a variable, not a function", name)) } else { None };
@@ -3946,7 +4318,7 @@ impl Checker {
             self.error(pos, "E011", format!("unknown function '{}'", name), fix);
             return bad;
         };
-        if !self.is_trusted(pos) && name.starts_with("__") {
+        if !self.is_trusted(pos) && form == "" && name.starts_with("__") {
             self.error(pos, "E050", format!("'{}' is reserved for the standard library", name), "");
         }
         let ret = if sig.ret == Type::I32 { Type::Int } else { sig.ret.clone() };
@@ -3954,19 +4326,19 @@ impl Checker {
             self.error(
                 pos,
                 "E020",
-                format!("the error of '{}' is not handled", plain(&name)),
-                format!("add `?` to pass it up, `or default` for a fallback value, or `catch e {{ ... }}`: `{}(...)?`", plain(&name)),
+                format!("the error of '{}' is not handled", shown),
+                format!("add `?` to pass it up, `or default` for a fallback value, or `catch e {{ ... }}`: `{}(...)?`", shown),
             );
         }
         if args.len() != sig.params.len() {
             let ps: Vec<String> = sig.params.iter().map(|p| format!("{} {}", p.0, p.1.show())).collect();
-            self.error(pos, "E013", format!("{} takes {} argument(s), got {}", plain(&name), sig.params.len(), args.len()), format!("signature: fn {}({})", plain(&name), ps.join(", ")));
+            self.error(pos, "E013", format!("{} takes {} argument(s), got {}", shown, sig.params.len(), args.len()), format!("signature: fn {}({})", shown, ps.join(", ")));
             return (EK::Call(name, args), ret);
         }
         let mut out = Vec::new();
         for (mut a, (pname, pt)) in args.into_iter().zip(sig.params.iter()) {
             lit_to_float(&mut a, pt);
-            self.want(&a, pt, &format!("argument '{}' of {}", pname, plain(&name)));
+            self.want(&a, pt, &format!("argument '{}' of {}", pname, shown));
             if *pt == Type::Ptr && matches!(a.ty, Type::Str | Type::Slice(_)) {
                 let p = a.pos;
                 out.push(Expr::typed(EK::DataPtr(Box::new(a)), p, Type::Int));
@@ -4113,7 +4485,7 @@ impl Checker {
     }
 
     fn db_generic(&mut self, gname: &str, t: &Type, pos: Pos) -> String {
-        let g = self.gfuncs[gname].clone();
+        let g = self.generic(gname);
         let tenv: HashMap<String, Type> = [(g.tparams[0].clone(), t.clone())].into_iter().collect();
         let row = Type::Map(Box::new(Type::Str), Box::new(Type::Str));
         let (ptys, ret) = if gname == "__db_row_of" { (vec![t.clone()], row) } else { (vec![row], t.clone()) };
@@ -4204,7 +4576,7 @@ impl Checker {
 
     fn json_generic(&mut self, kind: &str, arg: &Type, whole: &Type, dec: bool, pos: Pos) -> String {
         let gname = format!("__json_{}_{}", if dec { "dec" } else { "enc" }, kind);
-        let g = self.gfuncs[&gname].clone();
+        let g = self.generic(&gname);
         let tenv: HashMap<String, Type> = [(g.tparams[0].clone(), arg.clone())].into_iter().collect();
         let (ptys, ret) = if dec { (vec![Type::Struct("JsonReader".into())], whole.clone()) } else { (vec![Type::Slice(Box::new(Type::Byte)), whole.clone()], Type::Void) };
         let n = ptys.len();

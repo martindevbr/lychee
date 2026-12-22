@@ -3,10 +3,10 @@ import "std/db"
 import "std/fs"
 
 // A fresh path in the temporary directory, with no database or log left there.
+// A database for this run only: the test program has a name of its own in the temporary
+// directory, so two runs at once do not meet.
 fn tmp_db(name str) str {
-	dir := "/tmp"
-	if t := env("TEMP") { dir = t }
-	path := "${dir}/lychee-db-test-${name}.db"
+	path := "${exe_path()}-${name}.db"
 	delete_file(path) catch e { }
 	delete_file("${path}-wal") catch e { }
 	return path
@@ -410,13 +410,87 @@ test "recovery: a database created and never closed" {
 	db := db_open(path)?
 	db_put(db, "x", "1")?
 	log := read_file("${path}-wal")?
+	main := read_file(path)?
 	db_close(db)
-	write_file(path, "")?
+	write_file(path, main)?
 	write_file("${path}-wal", log)?
-	db = db_open(path)?
-	assert (db_get(db, "x") or "") == "1"
-	db_close(db)
+	again := db_open(path)?
+	assert (db_get(again, "x") or "") == "1"
+	db_close(again)
 	cleanup(path)
+}
+
+test "a deleted database does not come back from its log" {
+	c := crash_setup("deleted")?
+	for main in ["", repeat("\x00", 8192)] {
+		crash_files(c, main, c.log_c)?
+		assert crash_state(c.path)? == ""
+	}
+	delete_file(c.path)?
+	write_file("${c.path}-wal", c.log_c)?
+	db := db_open(c.path)?
+	assert db_get(db, "a") == none
+	db_put(db, "new", "1")?
+	// Not even when the new database crashes in turn.
+	main := read_file(c.path)?
+	log := read_file("${c.path}-wal")?
+	db_close(db)
+	crash_files(c, main, log)?
+	again := db_open(c.path)?
+	assert len(db_scan(again, "", "", 0)) == 1
+	db_close(again)
+	cleanup(c.path)
+}
+
+test "a log beside another database is dropped" {
+	c := crash_setup("other1")?
+	d := crash_setup("other2")?
+	// The databases have the same history, and still their logs are not exchanged.
+	crash_files(c, c.main_a, d.log_c)?
+	assert crash_state(c.path)? == "a"
+	// A copy of the file from before the log started again.
+	assert crash_state(c.path)? == "a"
+	later := read_file(c.path)?
+	db := db_open(c.path)?
+	db_put(db, "c", "3")?
+	log := read_file("${c.path}-wal")?
+	db_close(db)
+	for i in 0..2 {
+		again := db_open(c.path)?
+		db_put(again, "z", "${i}")?
+		db_close(again)
+	}
+	newest := read_file(c.path)?
+	crash_files(c, newest, log)?
+	assert crash_state(c.path)? == "ac"
+	last := db_open(c.path)?
+	assert db_get(last, "z") == "1"
+	db_close(last)
+	crash_files(c, later, log)?
+	assert crash_state(c.path)? == "ac"
+	cleanup(c.path)
+	cleanup(d.path)
+}
+
+test "a file that is no database is left alone, and so is its log" {
+	c := crash_setup("text")?
+	for text in ["my notes\n", repeat("my notes\n", 1000)] {
+		crash_files(c, text, "x")?
+		e := ""
+		db_open(c.path) catch x {
+			e = x
+			continue
+		}
+		assert false
+	}
+	crash_files(c, "my notes\n", c.log_b[..100])?
+	db_open(c.path) catch e {
+		assert contains(e, "is not a database")
+		assert read_file(c.path)? == "my notes\n" && len(read_file("${c.path}-wal")?) == 100
+		cleanup(c.path)
+		return
+	}
+	assert false
 }
 
 // ---- tables ----
@@ -818,4 +892,108 @@ test "a damaged file is an error" {
 	write_file(path, str(good[..first]))?
 	assert use(path)? == "refused"
 	cleanup(path)
+}
+fn transfer(db Db, amount int) !int {
+	return db_transaction(db, () => {
+		a := parse_int(db_get(db, "a") or "0")?
+		db_put(db, "a", str(a - amount))?
+		if amount > a { fail "not enough" }
+		db_put(db, "b", str(parse_int(db_get(db, "b") or "0")? + amount))?
+		return a - amount
+	})
+}
+
+test "db_transaction keeps all or nothing" {
+	path := tmp_db("transaction")
+	db := db_open(path)?
+	db_put(db, "a", "10")?
+	assert transfer(db, 4)? == 6
+	e := ""
+	transfer(db, 7) catch x {
+		e = x
+		0
+	}
+	assert e == "not enough" && db_get(db, "a") == "6" && db_get(db, "b") == "4"
+	// Two inside one: the failure of the second undoes the first.
+	db_transaction(db, () => {
+		transfer(db, 1)?
+		return transfer(db, 100)
+	}) catch x {
+		e = "both: ${x}"
+		0
+	}
+	assert e == "both: not enough" && db_get(db, "a") == "6"
+	// Writes after a failure are saved one by one again.
+	db_put(db, "c", "x")?
+	db_close(db)
+	again := db_open(path)?
+	assert db_get(again, "a") == "6" && db_get(again, "b") == "4" && db_get(again, "c") == "x"
+	db_close(again)
+	cleanup(path)
+}
+
+fn child_other_thread(db Db) {
+	println(db_get(db, "a"))
+}
+
+test "child: a Db in another thread" {
+	if len(args()) != 1 || args()[0] != "db-thread" { return }
+	path := tmp_db("thread")
+	db := db_open(path)?
+	wait(spawn(child_other_thread, db))
+}
+
+test "a Db stays in its thread" {
+	// The interpreter of the playground starts no processes.
+	if exe_path() == "" { return }
+	r := run("\"${exe_path()}\" db-thread")?
+	assert r.code == 2
+	assert contains(r.err, "a Db works only in the thread that opened it")
+	cleanup(tmp_db("thread"))
+}
+
+test "queries with more than one condition" {
+	path := tmp_db("also")
+	db := db_open(path)?
+	rows := make([]map[str]str, 0)
+	for i in 0..300 {
+		r := db_fields(["board", str(i % 7), "column", ["todo", "doing", "done"][(i * i + i / 5) % 3], "place", str((i * 37) % 101), "title", "t${i % 13}"])
+		r["id"] = str(db_insert(db, "cards", r)?)
+		append(rows, r)
+	}
+	q := Query{table: "cards", where: "board", eq: "3", also: Query{where: "column", eq: "todo"}}
+	want := filter(rows, r => r["board"] == "3" && r["column"] == "todo")
+	assert len(want) > 5
+	three := Query{table: "cards", where: "title", prefix: "t1", desc: true, also: Query{where: "place", min: "20", max: "60", also: Query{where: "board", eq: "2"}}}
+	want3 := filter(rows, r => starts_with(r["title"], "t1") && (parse_int(r["place"]) or 0) >= 20 && (parse_int(r["place"]) or 0) <= 60 && r["board"] == "2")
+	reverse(want3)
+	assert len(want3) > 1
+	by_id := Query{table: "cards", where: "column", eq: rows[41]["column"], also: Query{where: "id", eq: "42"}}
+	// The answers are the same without an index, with one, and with one on each field.
+	for field in ["", "board", "column", "place"] {
+		if field != "" { db_index(db, "cards", field)? }
+		assert db_select(db, q) == want
+		assert db_count(db, q) == len(want)
+		assert db_select(db, three) == want3
+		assert map(db_select(db, by_id), r => r["id"]) == ["42"]
+		q.limit = 2
+		q.offset = 1
+		assert db_select(db, q) == want[1..3]
+		assert db_count(db, q) == 2
+		q.limit = 0
+		q.offset = 0
+		q.order = "place"
+		assert map(db_select(db, q), r => r["place"]) == map(sorted_by_place(want), r => r["place"])
+		q.order = ""
+	}
+	assert db_remove_rows(db, q)? == len(want)
+	assert db_count(db, Query{table: "cards"}) == 300 - len(want)
+	db_close(db)
+	cleanup(path)
+}
+
+fn sorted_by_place(rows []map[str]str) []map[str]str {
+	out := rows[..]
+	sort_by(out, r => parse_int(r["place"]) or 0)
+	return out
 }

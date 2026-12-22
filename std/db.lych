@@ -11,6 +11,12 @@
 // replays every complete record of the log, so a crash at any point leaves either the old
 // or the new state of each transaction. A record is complete when its checksum matches.
 //
+// The log belongs to one state of one file: both carry the same epoch, a random number when
+// the database is made and one more each time the log starts again. The main file is on the
+// disk with its epoch before a log of that epoch gets its first record, so a log of any other
+// epoch has nothing that the main file lacks: it is what a deleted or replaced database left
+// behind, and is dropped.
+//
 // Memory: page images as they are on disk sit in a frame cache of __DB_FRAMES pages,
 // replaced by the clock method. Lookups binary-search those images in place. A page that
 // is changed is decoded into a DbNode; changed pages stay in memory until the commit, and
@@ -63,6 +69,7 @@ struct Db {
 	path str
 	fd int
 	wal int
+	// The epoch of the main file and the log.
 	salt int
 	walsize int
 	root int
@@ -86,6 +93,8 @@ struct Db {
 	idx map[str][]str
 	page []byte
 	open bool
+	// The thread that opened it, known by the address of its heap.
+	owner int
 }
 
 struct DbItem {
@@ -104,6 +113,9 @@ struct Query {
 	desc bool
 	limit int
 	offset int
+	// One more condition that the rows have to pass, which may have another in turn. Only its
+	// where, eq, min, max, prefix and also count.
+	also ?Query
 }
 
 // A row from pairs of names and values: db_fields(["title", t, "done", "0"]).
@@ -260,6 +272,10 @@ fn __db_die(db Db, what str) {
 
 fn __db_check(db Db) {
 	if !db.open { __db_die(db, "database used after db_close") }
+	// A copy in another thread has its own cache of the same file: the two would overwrite
+	// each other's pages.
+	// The files stay open, for the thread that owns them.
+	if db.owner != __free_lists { __trap("db: a Db works only in the thread that opened it: open it there and let the others ask over a channel, or serve with web_serve, which runs the handler on one thread, in ${db.path}", "std/db") }
 }
 
 // ---- the frame cache ----
@@ -468,6 +484,9 @@ fn __db_encode_meta(db Db, b int) {
 	__st(b + 24, db.npages)
 	__st(b + 32, db.free)
 	__st(b + 40, __db_sum(7, b, 40))
+	// Files made before 0.14 have zeros here.
+	__st(b + 48, db.salt)
+	__st(b + 56, __db_sum(9, b + 48, 8))
 }
 
 // The decoded page if there is one: changed pages are only there.
@@ -1005,28 +1024,63 @@ fn __db_commit(db Db) ! {
 // The main file holds every change: sync it and start the log again.
 fn __db_checkpoint(db Db) ! {
 	if db.walsize <= 32 { return }
-	if !__os_sync(db.fd) { fail "db: cannot sync ${db.path}" }
-	db.salt += 1
-	__db_wal_header(db)?
+	__db_next_epoch(db)?
 }
 
-// Replays the complete records of the log into the main file.
-fn __db_recover(db Db) ! {
+// Everything of the log is in the main file: waits until that is on the disk, then starts a
+// new log.
+fn __db_next_epoch(db Db) ! {
+	if !__os_sync(db.fd) { fail "db: cannot sync ${db.path}" }
+	b := __buf(__addr(db.page))
+	db.salt += 1
+	__db_encode_meta(db, b)
+	if !__os_pwrite(db.fd, b, 4096, 0) || !__os_sync(db.fd) {
+		// Which epoch the file has is not known, but it has every change.
+		__db_shut(db)
+		fail "db: cannot write ${db.path}; the database is closed"
+	}
+	__db_wal_header(db) catch e {
+		__db_shut(db)
+		fail e
+	}
+}
+
+// Closes the files and leaves the log as it is.
+fn __db_shut(db Db) {
+	__os_close(db.fd)
+	__os_close(db.wal)
+	db.open = false
+}
+
+// The epoch of the main file: -1 when it is empty, -2 when its first page is damaged, 0 when
+// it was written before epochs.
+fn __db_main_epoch(db Db) int {
+	size := __os_size(db.fd)
+	if size == 0 { return -1 }
+	b := __buf(__addr(db.page))
+	got := __os_pread(db.fd, b, 4096, 0)
+	if got == 4096 {
+		zero := true
+		for i in 0..512 {
+			if __ld(b + i * 8) != 0 { zero = false }
+		}
+		// Making it was cut short.
+		if zero { return -1 }
+	}
+	if got < 4096 || __as_str(db.page)[..8] != "LYCHDB01" || __ld(b + 40) != __db_sum(7, b, 40) { return -2 }
+	if __ld(b + 56) != __db_sum(9, b + 48, 8) { return 0 }
+	// Epochs are above 0: anything else would read as one of the answers above.
+	if __ld(b + 48) < 1 { return -2 }
+	return __ld(b + 48)
+}
+
+// Copies the complete records of the log into the main file. old: only when they were written
+// before epochs. Returns whether there were any.
+fn __db_replay(db Db, old bool) !bool {
 	size := __os_size(db.wal)
 	head := make([]byte, 32)
 	hb := __buf(__addr(head))
-	valid := false
-	if size >= 32 && __os_pread(db.wal, hb, 32, 0) == 32 {
-		valid = __as_str(head)[..8] == "LYCHWAL1" && __ld(hb + 16) == __db_sum(11, hb, 16)
-	}
-	if !valid {
-		db.salt = unix_time()
-		__db_wal_header(db)?
-		return
-	}
-	db.salt = __ld(hb + 8)
 	off := 32
-	applied := false
 	while off + 48 <= size {
 		if __os_pread(db.wal, hb, 32, off) != 32 { break }
 		n := __ld(hb + 16)
@@ -1036,18 +1090,87 @@ fn __db_recover(db Db) ! {
 		rb := __buf(__addr(rec))
 		if __os_pread(db.wal, rb, 32 + body + 16, off) != 32 + body + 16 { break }
 		if __ld(rb + 32 + body) != __db_sum(13, rb, 32 + body) || __ld(rb + 40 + body) != 5642810640193604677 { break }
+		// The first page of a record is the meta page.
+		if old && __ld(rb + 40 + 48) != 0 { break }
+		// Its count of pages: a page that is new to the file is in the record.
+		pages := __ld(rb + 40 + 24)
+		if __ld(rb + 32) != 0 || pages > __os_size(db.fd) / 4096 + n { fail "db: the log of ${db.path} is damaged" }
 		for k in 0..n {
 			e := rb + 32 + k * 4104
-			if __ld(e) < 0 || __ld(e) > 4294967295 { fail "db: the log of ${db.path} is damaged" }
+			if __ld(e) < 0 || __ld(e) >= pages { fail "db: the log of ${db.path} is damaged" }
 			if !__os_pwrite(db.fd, e + 8, 4096, __ld(e) * 4096) { fail "db: cannot write ${db.path}" }
 		}
-		applied = true
 		off += 48 + body
 	}
-	if applied && !__os_sync(db.fd) { fail "db: cannot sync ${db.path}" }
-	db.salt += 1
-	db.walsize = off
+	return off > 32
+}
+
+fn __db_random_epoch() int {
+	raw := make([]int, 1)
+	if !__os_random(__buf(__addr(raw)), 8) { __trap("the system gives no random bytes", "std/db") }
+	return (raw[0] & 0x3FFFFFFFFFFFFFFF) | 1
+}
+
+// Brings the main file and the log together, after a clean end or a crash, and reads the meta
+// page.
+fn __db_recover(db Db) ! {
+	epoch := __db_main_epoch(db)
+	size := __os_size(db.wal)
+	b := __buf(__addr(db.page))
+	head := make([]byte, 32)
+	hb := __buf(__addr(head))
+	db.salt = 0
+	if size >= 32 && __os_pread(db.wal, hb, 32, 0) == 32 && __as_str(head)[..8] == "LYCHWAL1" && __ld(hb + 16) == __db_sum(11, hb, 16) { db.salt = __ld(hb + 8) }
+	// A damaged first page is repaired from the log, whatever its epoch was.
+	ours := db.salt != 0 && (epoch < 1 || epoch == db.salt)
+	applied := false
+	if ours { applied = __db_replay(db, epoch == -1)? }
+	if epoch == -1 && !applied {
+		__db_create(db)?
+		return
+	}
+	if applied || epoch < 1 {
+		epoch = __db_main_epoch(db)
+		if epoch < 0 { fail "db: ${db.path} is not a database or its first page is damaged" }
+	}
+	// Without a root inside the file, or with a count of pages that the file does not have.
+	n := __ld(b + 24)
+	if __ld(b + 8) != 4096 || n < 2 || n > __os_size(db.fd) / 4096 || __ld(b + 16) < 1 || __ld(b + 16) >= n || __ld(b + 32) < 0 || __ld(b + 32) >= n { fail "db: ${db.path} is not a database or its first page is damaged" }
+	db.root = __ld(b + 16)
+	db.npages = __ld(b + 24)
+	db.free = __ld(b + 32)
+	db.snap = [db.root, db.npages, db.free]
+	if applied || epoch == 0 || (ours && size > 32) {
+		if epoch == 0 { db.salt = __db_random_epoch() }
+		__db_next_epoch(db)?
+	} else if ours {
+		db.walsize = 32
+	} else {
+		db.salt = epoch
+		__db_wal_header(db)?
+	}
+	// The name of a new log has to be on the disk too.
+	if size == 0 { __os_sync_dir(db.path) }
+}
+
+// A new database: an empty leaf as the root, then the meta page. It is on the disk before the
+// log may hold anything: a log found next to an empty file is never needed.
+fn __db_create(db Db) ! {
+	db.salt = __db_random_epoch()
+	db.root = 1
+	db.npages = 2
+	db.free = 0
+	db.snap = [db.root, db.npages, db.free]
+	b := __buf(__addr(db.page))
+	leaf := __db_new_node(1, 1)
+	leaf.size = 8
+	__db_encode(leaf, b)
+	// In this order: with the meta page the file is a database.
+	ok := __os_pwrite(db.fd, b, 4096, 4096) && __os_sync(db.fd)
+	__db_encode_meta(db, b)
+	if !ok || !__os_pwrite(db.fd, b, 4096, 0) || !__os_sync(db.fd) { fail "db: cannot write ${db.path}" }
 	__db_wal_header(db)?
+	__os_sync_dir(db.path)
 }
 
 // ---- public: opening ----
@@ -1062,46 +1185,20 @@ fn db_open(path str) !Db {
 		__os_close(fd)
 		fail "db: cannot open ${path}-wal"
 	}
-	db := Db{path: path, fd: fd, wal: wal, nodes: make([]?DbNode, 0), dirty: make([]int, 0), snap: [0, 0, 0], fblocks: make([][]byte, 0), fpage: make([]int, 0), fslot: make([]int, 0), fref: make([]int, 0), idx: make(map[str][]str), page: make([]byte, 4096), open: true}
+	db := Db{path: path, fd: fd, wal: wal, nodes: make([]?DbNode, 0), dirty: make([]int, 0), snap: [0, 0, 0], fblocks: make([][]byte, 0), fpage: make([]int, 0), fslot: make([]int, 0), fref: make([]int, 0), idx: make(map[str][]str), page: make([]byte, 4096), open: true, owner: __free_lists}
 	__db_recover(db) catch e {
-		db_close(db)
+		// The log stays: it may have what the main file lacks.
+		if db.open { __db_shut(db) }
 		fail e
 	}
-	if __os_size(fd) < 4096 {
-		// A new database: the meta page and an empty leaf as the root.
-		db.npages = 1
-		__db_begin(db)
-		leaf := __db_alloc(db, 1)
-		db.root = leaf.page
-		__db_end(db) catch e {
-			db_close(db)
-			fail e
-		}
-		return db
-	}
-	b := __buf(__addr(db.page))
-	ok := __os_pread(fd, b, 4096, 0) == 4096 && __as_str(db.page)[..8] == "LYCHDB01" && __ld(b + 40) == __db_sum(7, b, 40) && __ld(b + 8) == 4096
-	// Without a root inside the file, or with a count of pages that the file does not have.
-	if ok {
-		n := __ld(b + 24)
-		ok = n > 1 && n <= __os_size(fd) / 4096 && __ld(b + 16) > 0 && __ld(b + 16) < n && __ld(b + 32) >= 0 && __ld(b + 32) < n
-	}
-	if !ok {
-		db_close(db)
-		fail "db: ${path} is not a database or its first page is damaged"
-	}
-	db.root = __ld(b + 16)
-	db.npages = __ld(b + 24)
-	db.free = __ld(b + 32)
-	db.snap = [db.root, db.npages, db.free]
 	return db
 }
 
-// Writes everything to the main file and closes it. A transaction still open is dropped.
 fn db_close(db Db) {
 	if !db.open { return }
 	if db.depth > 0 { db_rollback(db) }
 	__db_checkpoint(db) catch e { }
+	if !db.open { return }
 	clean := db.walsize <= 32
 	__os_close(db.fd)
 	__os_close(db.wal)
@@ -1143,6 +1240,30 @@ fn db_rollback(db Db) {
 	db.free = db.snap[2]
 	db.depth = 0
 	db.idx = make(map[str][]str)
+}
+
+// Runs f as one change: everything it writes is saved together when it returns, and nothing of
+// it when it fails. The value of f is the result. Inside another transaction it is part of
+// that one.
+//
+//	id := db_transaction(db, () => {
+//		id := db_insert(db, "orders", order)?
+//		db_update(db, "stock", item, left)?
+//		return id
+//	})?
+fn db_transaction[T](db Db, f fn() !T) !T {
+	if db.depth > 0 { return f()? }
+	db_begin(db)
+	v := f() catch e {
+		db_rollback(db)
+		fail e
+	}
+	if db.depth != 1 {
+		db_rollback(db)
+		fail "db: db_begin and db_commit do not match inside db_transaction"
+	}
+	db_commit(db)?
+	return v
 }
 
 // ---- public: keys and values ----
@@ -1452,12 +1573,6 @@ fn db_index(db Db, table str, field str) ! {
 	__db_end(db)?
 }
 
-// True when the row passes the test of the query.
-fn __db_match(q Query, row map[str]str) bool {
-	if q.where == "" { return true }
-	return __db_match_value(q, row[q.where] or "")
-}
-
 // True when v, the value of the field `where`, passes the test of the query.
 fn __db_match_value(q Query, v str) bool {
 	if e := q.eq {
@@ -1501,7 +1616,28 @@ fn __db_scan_entry(db Db, s DbScan, id int) bool {
 // test without copying the value. Returns true when the scan has enough rows.
 fn __db_scan_row(db Db, s DbScan, id int, vb int, vn int) bool {
 	q := s.q
-	if q.where != "" && q.where != "id" {
+	if !__db_test(db, q, id, vb, vn) { return false }
+	if a := q.also {
+		if !__db_also(db, a, id, vb, vn) { return false }
+	}
+	if s.count_only {
+		s.count += 1
+		return s.want > 0 && s.count >= s.want
+	}
+	append(s.rows, __db_dec_row_at(db, id, vb, vn))
+	return s.want > 0 && len(s.rows) >= s.want
+}
+
+fn __db_also(db Db, q Query, id int, vb int, vn int) bool {
+	if !__db_test(db, q, id, vb, vn) { return false }
+	if a := q.also { return __db_also(db, a, id, vb, vn) }
+	return true
+}
+
+// Whether a row passes the test of one query.
+fn __db_test(db Db, q Query, id int, vb int, vn int) bool {
+	if q.where == "id" { return __db_match_value(q, str(id)) }
+	if q.where != "" {
 		f := __db_field_at(db, vb, vn, q.where)
 		ok := true
 		if f < 0 {
@@ -1512,17 +1648,42 @@ fn __db_scan_row(db Db, s DbScan, id int, vb int, vn int) bool {
 		} else {
 			ok = __db_match_value(q, __db_str(vb + (f >> 32), f & 4294967295))
 		}
-		if !ok { return false }
+		return ok
 	}
-	if s.count_only {
-		if q.where == "id" && !__db_match_value(q, str(id)) { return false }
-		s.count += 1
-		return s.want > 0 && s.count >= s.want
+	return true
+}
+
+// The same query with the condition first that leaves the fewest rows to read: an id, then a
+// value in an index, then the one written first.
+fn __db_lead(db Db, q Query) Query {
+	if q.also == none { return q }
+	indexes := __db_indexes(db, q.table)
+	conds := make([]Query, 0)
+	var next ?Query = q
+	while next != none {
+		c := next or q
+		append(conds, c)
+		next = c.also
 	}
-	row := __db_dec_row_at(db, id, vb, vn)
-	if q.where == "id" && !__db_match(q, row) { return false }
-	append(s.rows, row)
-	return s.want > 0 && len(s.rows) >= s.want
+	best := 0
+	top := -1
+	for i, c in conds {
+		rank := 0
+		if c.eq != none {
+			if c.where == "id" { rank = 3 } else if contains(indexes, c.where) { rank = 2 }
+		} else if contains(indexes, c.where) { rank = 1 }
+		if rank > top {
+			top = rank
+			best = i
+		}
+	}
+	if best == 0 { return q }
+	var rest ?Query = none
+	for i, c in conds {
+		if i != best { rest = Query{table: "", where: c.where, eq: c.eq, min: c.min, max: c.max, prefix: c.prefix, also: rest} }
+	}
+	f := conds[best]
+	return Query{table: q.table, where: f.where, eq: f.eq, min: f.min, max: f.max, prefix: f.prefix, order: q.order, desc: q.desc, limit: q.limit, offset: q.offset, also: rest}
 }
 
 // The rows with lo <= key < hi under page p, in key order or in reverse. Leaves that are
@@ -1716,6 +1877,7 @@ fn __db_select_scan(db Db, q Query, scan DbScan, want int) bool {
 // The rows that pass a query, in its order, after its offset and within its limit.
 fn db_select(db Db, q Query) []map[str]str {
 	__db_check(db)
+	q = __db_lead(db, q)
 	out := make([]map[str]str, 0)
 	order := q.order
 	if order == "" { order = "id" }
@@ -1758,6 +1920,7 @@ fn db_select(db Db, q Query) []map[str]str {
 // counted where they lie: none is decoded or sorted.
 fn db_count(db Db, q Query) int {
 	__db_check(db)
+	q = __db_lead(db, q)
 	skip := max(q.offset, 0)
 	want := 0
 	if q.limit > 0 { want = q.limit + skip }

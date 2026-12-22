@@ -85,6 +85,35 @@ fn list_dir(path str) ![]str {
 	fail "cannot list ${path}"
 }
 
+// True for a directory; false for a file, for nothing, and for a link to a directory.
+fn is_dir(path str) bool {
+	return __os_is_dir(path)
+}
+
+// Removes an empty directory.
+fn delete_dir(path str) ! {
+	if !__os_rmdir(path) { fail "cannot delete directory ${path} (is it empty?)" }
+}
+
+// The full path of a file or directory that exists, with links and `..` resolved.
+fn full_path(path str) !str {
+	p := __os_full(path)
+	if p == "" { fail "cannot find ${path}" }
+	return p
+}
+
+// Sets the permission bits of a file, as in chmod(path, 493) for rwxr-xr-x. Windows has only
+// one of them: without the bit 128, that the owner may write, the file is read-only.
+fn chmod(path str, mode int) ! {
+	if !__os_chmod(path, mode) { fail "cannot change the permissions of ${path}" }
+}
+
+// Why the last call that failed did, in the words of the system, as in "No such file or
+// directory (os error 2)". Ask right after the failure.
+fn last_error() str {
+	return __os_error()
+}
+
 // Writes text to standard error as it is, without a line break. Text printed before comes first.
 fn print_err(text str) {
 	__eprint(text)

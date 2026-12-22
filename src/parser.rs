@@ -32,6 +32,12 @@ pub fn parse_partial(tokens: Vec<Token>) -> (Unit, Vec<Diag>) {
     parse_items(tokens, true)
 }
 
+/// The body of a function whose text was left unread by `lexer::lex_outline`.
+pub fn parse_body(src: &str, pos: Pos) -> Result<Vec<Stmt>, Diag> {
+    let tokens = crate::lexer::lex(src.as_bytes(), pos.file, pos.line, pos.col)?;
+    Parser { t: tokens, i: 0, no_struct: false, skipped: None }.block()
+}
+
 /// Most brackets open at once, and most operators in one expression or `else` in one chain.
 /// The parser and the checker call themselves for each: more would end their stack.
 const DEPTH: usize = 200;
@@ -308,6 +314,7 @@ impl Parser {
                 test_name: name,
                 ext: None,
                 sym: String::new(),
+                unread: None,
                 nslots: 0,
                 slot_types: Vec::new(),
                 assigned: Vec::new(),
@@ -386,7 +393,7 @@ impl Parser {
         };
         let body = if ext.is_some() { Vec::new() } else { self.block()? };
         let sym = name.clone();
-        Ok(Func { name, tparams, params, ret, fallible, body, pos, is_test: false, test_name: String::new(), ext, sym, nslots: 0, slot_types: Vec::new(), assigned: Vec::new() })
+        Ok(Func { name, tparams, params, ret, fallible, body, pos, is_test: false, test_name: String::new(), ext, sym, unread: None, nslots: 0, slot_types: Vec::new(), assigned: Vec::new() })
     }
 
     fn ty(&mut self) -> R<Type> {
@@ -562,6 +569,16 @@ impl Parser {
         let kind = if self.eat_kw("if") {
             self.if_stmt()?
         } else if self.eat_kw("while") {
+            // `while x := maybe { }` is `while true { if x := maybe { } else { break } }`.
+            if matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Sym(":=")) {
+                let n = self.ident()?;
+                self.next();
+                let c = self.cond()?;
+                let body = self.block()?;
+                let stop = vec![Stmt { kind: SK::Break, pos }];
+                let get = Stmt { kind: SK::IfLet(n, 0, c, body, stop), pos };
+                return Ok(Stmt { kind: SK::While(Expr::new(EK::Bool(true), pos), vec![get]), pos });
+            }
             let c = self.cond()?;
             SK::While(c, self.block()?)
         } else if self.eat_kw("for") {
@@ -745,13 +762,19 @@ impl Parser {
             let pos = self.pos();
             return Ok(SK::While(Expr::new(EK::Bool(true), pos), self.block()?));
         }
-        if !(matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Kw("in") | Tok::Sym(","))) {
+        if !(matches!(self.peek(), Tok::Ident(_)) && (matches!(self.peek_at(1), Tok::Kw("in") | Tok::Sym(",")) || (matches!(self.peek_at(1), Tok::Sym(":=")) && matches!(self.peek_at(2), Tok::Ident(w) if w == "range")))) {
             let c = self.cond()?;
             return Ok(SK::While(c, self.block()?));
         }
         let first = self.ident()?;
         let second = if self.eat_sym(",") { Some(self.ident()?) } else { None };
-        if !self.eat_kw("in") {
+        // Go's `for i, x := range xs` is accepted. With one name Go gives the index, so that
+        // form is an error with the two readings to choose from.
+        let range = self.is_sym(":=") && matches!(self.peek_at(1), Tok::Ident(w) if w == "range");
+        if range && second.is_some() {
+            self.next();
+            self.next();
+        } else if !self.eat_kw("in") {
             return self.err("`for` iterates with 'in'; it does not take a condition", "a loop with a condition is `while cond { }`; iteration is `for x in items { }`, `for i, x in items { }` or `for i in 0..n { }`");
         }
         let saved = std::mem::replace(&mut self.no_struct, true);
@@ -762,6 +785,9 @@ impl Parser {
                 let b = self.bin(0)?;
                 if second.is_some() {
                     return self.err("a range loop has a single variable", "write `for i in 0..n { }`");
+                }
+                if self.is_ident("step") || self.is_ident("by") {
+                    return self.err("a range goes up by one, without a step", "use `while i < n { ... i += 2 }`, or compute the value: `for k in 0..5 { i := k * 2 }`");
                 }
                 Ok((a, Some(b)))
             } else {

@@ -137,7 +137,8 @@ enum PxSk {
 	StExpr(PxExpr)
 	// bound name of `if v := opt` or "", condition, then, else
 	StIf(str, PxExpr, PxBlock, PxElse)
-	StWhile(PxExpr, PxBlock)
+	// The name of `while x := maybe { }`, or "".
+	StWhile(str, PxExpr, PxBlock)
 	// for i in lo..hi
 	StForRange(str, PxExpr, PxExpr, PxBlock)
 	// for [index,] name in collection; index is "" when absent
@@ -259,4 +260,7 @@ struct PxParsed {
 	diags []PxDiag
 	// notes by node id
 	notes map[int]PxNote
+	// for a file of the library: its text, and the function bodies left unread in it
+	src str
+	unread []PxUnread
 }

@@ -1,0 +1,184 @@
+// `upgrade`: replaces the running compiler with the latest GitHub release. A port of
+// src/upgrade.rs.
+//
+// The download is left to the system: PowerShell's Invoke-WebRequest on Windows, curl or wget
+// on Linux. The archive is checked against the release's SHA-256 sums before anything is
+// replaced. On Windows a running exe cannot be overwritten but can be renamed, so the old one
+// is moved aside first.
+//
+// LYCHEE_RELEASE_URL replaces the download address (the tests point it at a local server).
+
+import "std/fs"
+import "std/hash"
+import "paths.lych"
+
+fn up_windows() bool {
+	return os_name() == "windows"
+}
+
+// Runs the command with the words after `upgrade`; returns the exit code.
+fn up_command(args []str) int {
+	force := false
+	for a in args {
+		if a == "--force" {
+			force = true
+			continue
+		}
+		print_err("lychee: unknown option '${a}' for upgrade; usage: lychee upgrade [--force]\n")
+		return 1
+	}
+	dir := px_temp_name("lychee-upgrade")
+	code := 0
+	msg := up_run(dir, px_version(), force) catch e {
+		code = 1
+		e
+	}
+	px_delete_tree(dir)
+	if code == 0 { println(msg) } else { print_err("lychee: upgrade failed: ${msg}\n") }
+	return code
+}
+
+fn up_run(dir str, current str, force bool) !str {
+	base := env("LYCHEE_RELEASE_URL") or "https://github.com/martindevbr/lychee/releases/latest/download"
+	while ends_with(base, "/") { base = base[..len(base) - 1] }
+	asset := "lychee-linux-x86_64.tar.gz"
+	exe := "lychee"
+	if up_windows() {
+		asset = "lychee-windows-x86_64.zip"
+		exe = "lychee.exe"
+	}
+	px_make_dirs(dir) catch e { fail "cannot create ${dir}: ${e}" }
+	latest := trim(up_fetch("${base}/VERSION", px_join(dir, "VERSION"))?)
+	new := up_numbers(latest) or []
+	now := up_numbers(current) or []
+	if len(new) == 0 || len(now) == 0 { fail "${base}/VERSION does not hold a version" }
+	order := up_compare(new, now)
+	if !force && order == 0 { return "lychee ${current} is the latest release" }
+	if !force && order < 0 { return "lychee ${current} is newer than the latest release, ${latest}; nothing to do" }
+	sums := up_fetch("${base}/SHA256SUMS", px_join(dir, "SHA256SUMS"))?
+	want := up_sum(sums, asset)
+	if want == "" { fail "SHA256SUMS has no line for ${asset}" }
+	archive := px_join(dir, asset)
+	up_download("${base}/${asset}", archive)?
+	data := read_file(archive) catch e { fail "cannot read ${archive}: ${last_error()}" }
+	got := sha256_hex(data)
+	if got != want { fail "${asset} has SHA-256 ${got}, but the release lists ${want}" }
+	unpacked := px_join(dir, "unpacked")
+	up_extract(archive, unpacked)?
+	file := px_join(unpacked, exe)
+	r := run([file, "version"]) catch e { fail "cannot run the new ${exe}: ${replace(e, "cannot run ${file}: ", "")}" }
+	shown := trim(px_lossy(r.out))
+	if r.code != 0 || !starts_with(shown, "lychee ") { fail "the new ${exe} does not answer `version`" }
+	me := exe_path()
+	up_replace(me, file)?
+	return "upgraded ${me} from ${current} to ${shown[7..]}"
+}
+
+// The numbers of a version such as 0.10.0. Fails for any other text.
+fn up_numbers(s str) ![]int {
+	while starts_with(s, "v") { s = s[1..] }
+	out := make([]int, 0)
+	for p in split(s, ".") {
+		if p == "" || starts_with(p, "-") { fail "not a version" }
+		append(out, parse_int(p)?)
+	}
+	return out
+}
+
+// Below 0 when a is older than b, 0 when they are the same.
+fn up_compare(a []int, b []int) int {
+	for k in 0..min(len(a), len(b)) {
+		if a[k] < b[k] { return -1 }
+		if a[k] > b[k] { return 1 }
+	}
+	return len(a) - len(b)
+}
+
+// The sum listed for `name` in a file written by sha256sum, or "".
+fn up_sum(sums str, name str) str {
+	for line in px_lines(sums) {
+		w := px_words(line)
+		if len(w) < 2 || len(w[0]) != 64 { continue }
+		file := w[1]
+		while starts_with(file, "*") { file = file[1..] }
+		if file == name { return lower(w[0]) }
+	}
+	return ""
+}
+
+fn up_fetch(url str, to str) !str {
+	up_download(url, to)?
+	return read_file(to) catch e { fail "cannot read ${to}: ${last_error()}" }
+}
+
+// Text for a PowerShell single-quoted string.
+fn up_quote(s str) str {
+	return "'${replace(s, "'", "''")}'"
+}
+
+fn up_powershell(script str) ! {
+	r := run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]) catch e { fail "cannot start PowerShell: ${replace(e, "cannot run powershell.exe: ", "")}" }
+	if r.code == 0 { return }
+	for line in px_lines(px_lossy(r.err)) {
+		if trim(line) != "" { fail trim(line) }
+	}
+	fail "PowerShell failed"
+}
+
+fn up_download(url str, to str) ! {
+	if up_windows() {
+		up_powershell("$ProgressPreference = 'SilentlyContinue'; [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor 3072; Invoke-WebRequest -UseBasicParsing -Uri ${up_quote(url)} -OutFile ${up_quote(to)}") catch e { fail "cannot download ${url}: ${e}" }
+		return
+	}
+	for args in [["curl", "-fsSL", "-o", to, url], ["wget", "-q", "-O", to, url]] {
+		started := true
+		r := run(args, RunOptions{shared: true}) catch e {
+			started = false
+			RunResult{}
+		}
+		if !started { continue }
+		if r.code == 0 { return }
+		fail "${args[0]} could not download ${url}"
+	}
+	fail "neither curl nor wget is installed"
+}
+
+fn up_extract(archive str, to str) ! {
+	if up_windows() {
+		up_powershell("Expand-Archive -LiteralPath ${up_quote(archive)} -DestinationPath ${up_quote(to)} -Force") catch e { fail "cannot unpack ${archive}: ${e}" }
+		return
+	}
+	px_make_dirs(to) catch e { fail "cannot create ${to}: ${e}" }
+	r := run(["tar", "-xzf", archive, "-C", to], RunOptions{shared: true}) catch e { fail "cannot unpack ${archive}" }
+	if r.code != 0 { fail "cannot unpack ${archive}" }
+}
+
+fn up_copy(from str, to str) ! {
+	write_file(to, read_file(from) catch e { fail last_error() }) catch e { fail last_error() }
+}
+
+// Windows: the running exe is renamed to `lychee.old.exe` (removed by the next upgrade), and
+// the new one copied to its place; if the copy fails, the old one is put back. Linux: the new
+// file is written next to the old one and renamed over it, which replaces it in one step; the
+// running process keeps the old file until it exits.
+fn up_replace(exe str, new str) ! {
+	if up_windows() {
+		old := "${exe}.old.exe"
+		if ends_with(lower(exe), ".exe") { old = "${exe[..len(exe) - 4]}.old.exe" }
+		delete_file(old) catch e { }
+		move_file(exe, old) catch e { fail "cannot move ${exe} aside: ${last_error()}" }
+		up_copy(new, exe) catch e {
+			move_file(old, exe) catch e2 { }
+			fail "cannot write ${exe}: ${e}"
+		}
+		return
+	}
+	tmp := px_join(px_dir(exe), ".lychee-new-${unix_time()}-${random(1000000000)}")
+	up_copy(new, tmp) catch e { fail "cannot write ${tmp}: ${e}" }
+	chmod(tmp, 493) catch e { }
+	move_file(tmp, exe) catch e {
+		why := last_error()
+		delete_file(tmp) catch e2 { }
+		fail "cannot replace ${exe}: ${why}"
+	}
+}

@@ -1,6 +1,5 @@
-// The Lychee compiler written in Lychee. It reads the standard library from the directory
-// named by LYCHEE_STD, or from std/ under the current directory, beside its own file, or
-// beside the directory of that.
+// The Lychee compiler written in Lychee. The standard library, the documents and the templates
+// are inside the executable; LYCHEE_STD names a directory to read the library from instead.
 //
 //   lychee build compiler/lyc.lych -o lyc.exe
 //   lyc build <file> [-o out]   compile to a native executable
@@ -22,37 +21,39 @@ import "std/fs"
 import "load.lych"
 import "pe.lych"
 import "elf.lych"
+import "fixes.lych"
+import "lsp.lych"
+import "mcp.lych"
+import "new.lych"
+import "summary.lych"
+import "upgrade.lych"
 
 fn lyc_usage() str {
-	return "lyc <command> [file.lych] [options]
+	return "lychee <command> [file.lych] [options]
   build <file> [-o out]       compile to a native executable
   run <file> [args...]        compile and run
   test <file...>              compile and run the test blocks
   check <file...>             report errors without building
-  dump|ir|opt|homes|code <file>  print a form between source and machine code
+  summary <file|module>       print public signatures only: a file, a package, a std module, or core
+  add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
+                              --from <git url or directory> when it is not https://<path>.git
+  get                         download the packages that lychee.lock pins (builds stay offline)
+  spec [module...|all|full]   print the short specification, the part of a module such as http, or the long reference
+  lsp                         language server for editors, on stdin and stdout
+  mcp                         the compiler as tools for a coding agent (Model Context Protocol)
+  version                     print the compiler version
+  new <template> <dir>        start a project: site, api, cli or worker
+  upgrade [--force]           replace this lychee with the latest release
 options, right after the command:
-  --target windows|linux      system the program is built for; default: this one
-  --test                      dump to code: the program that runs the test blocks"
+  --json                      diagnostics as JSON lines
+  --target windows|linux      system the program is built for; default: this one"
 }
 
 // ---- where things are ----
 
-// True when this compiler runs on Windows, where its own path starts with a drive.
-fn lyc_on_windows() bool {
-	p := exe_path()
-	return len(p) > 1 && (p[1] == ':' || p[0] == '\\')
-}
-
-// The directory of the standard library.
+// The directory of the standard library, or "" for the one inside this program.
 fn lyc_std() str {
-	d := env("LYCHEE_STD") or ""
-	if d != "" { return d }
-	if file_exists("std/prelude.lych") { return "std" }
-	here := ld_dir(exe_path())
-	for x in ["${here}/std", "${ld_dir(here)}/std"] {
-		if file_exists("${x}/prelude.lych") { return x }
-	}
-	return "std"
+	return env("LYCHEE_STD") or ""
 }
 
 fn lyc_error(text str) {
@@ -97,9 +98,29 @@ fn lyc_linux_diags(cx LwCx) []PxDiag {
 	return diags
 }
 
+// Writes diagnostics to standard error, one per line, or one JSON object per line.
+fn lyc_report(diags []PxDiag, json bool) {
+	if json {
+		print_err(fx_json_lines(diags))
+		return
+	}
+	for d in diags { print_err("${px_diag_text(d)}\n") }
+}
+
+// What a command does with a program.
+struct LycJob {
+	// LD_ constants
+	mode int
+	// diagnostics as JSON
+	json bool
+	// one of several files: "errors" stands on its line before they are reported
+	many bool
+}
+
 // Loads and checks a program and gathers what the back end needs to know about it. Reports
 // its errors on standard error and returns none when it has any.
-fn lyc_front(path str, mode int, clock LycClock) ?LwCx {
+fn lyc_front(path str, job LycJob, clock LycClock) ?LwCx {
+	mode := job.mode
 	r := px_load(path, mode, lyc_std())
 	lyc_step(clock, "load")
 	diags := r.diags
@@ -115,15 +136,16 @@ fn lyc_front(path str, mode int, clock LycClock) ?LwCx {
 			if len(diags) == 0 { return cx }
 		}
 	}
-	for d in diags { print_err("${px_diag_text(d)}\n") }
+	if job.many { println("errors") }
+	lyc_report(diags, job.json)
 	return none
 }
 
 // The bytes of the executable of a program, or none after reporting its errors.
-fn lyc_compile(path str, mode int) ?[]byte {
+fn lyc_compile(path str, job LycJob) ?[]byte {
 	clock := lyc_clock()
-	linux := mode & LD_LINUX != 0
-	if cx := lyc_front(path, mode, clock) {
+	linux := job.mode & LD_LINUX != 0
+	if cx := lyc_front(path, job, clock) {
 		funcs := lw_program(cx)
 		lyc_step(clock, "lower")
 		p := bk_optimize(cx, funcs, linux)
@@ -139,14 +161,14 @@ fn lyc_compile(path str, mode int) ?[]byte {
 	return none
 }
 
-fn lyc_check(path str, mode int) bool {
-	if cx := lyc_front(path, mode, lyc_clock()) { return true }
+fn lyc_check(path str, job LycJob) bool {
+	if cx := lyc_front(path, job, lyc_clock()) { return true }
 	return false
 }
 
 // Prints the typed tree of the file's own functions; false when it has errors.
 fn lyc_dump(path str) bool {
-	if cx := lyc_front(path, LD_CHECK, lyc_clock()) {
+	if cx := lyc_front(path, LycJob{mode: LD_CHECK}, lyc_clock()) {
 		p := cx.prog
 		for f in p.funcs {
 			if !p.trusted[f.file] { print("${px_dump_func(p.types, f)}\n") }
@@ -160,7 +182,7 @@ fn lyc_dump(path str) bool {
 // the homes of its registers, "code" that and the machine code. False when it has errors.
 fn lyc_form(what str, path str, mode int) bool {
 	clock := lyc_clock()
-	if cx := lyc_front(path, mode, clock) {
+	if cx := lyc_front(path, LycJob{mode: mode}, clock) {
 		funcs := lw_program(cx)
 		lyc_step(clock, "lower")
 		if what == "ir" {
@@ -184,34 +206,6 @@ fn lyc_form(what str, path str, mode int) bool {
 
 // ---- running ----
 
-// A word of a command line for the shell of this system, which passes it on unchanged.
-fn lyc_quote(s str) str {
-	if !lyc_on_windows() { return "'${replace(s, "'", "'\\''")}'" }
-	// First as a program splits its command line: in quotes, a quote as \", and the
-	// backslashes before a quote doubled. Then every character that cmd.exe acts on gets a ^.
-	word := make([]byte, 0)
-	append(word, '"')
-	slashes := 0
-	for c in s {
-		if c == '\\' {
-			slashes += 1
-			continue
-		}
-		if c == '"' { slashes = slashes * 2 + 1 }
-		push(word, repeat("\\", slashes))
-		slashes = 0
-		append(word, c)
-	}
-	push(word, repeat("\\", slashes * 2))
-	append(word, '"')
-	out := make([]byte, 0)
-	for c in word {
-		if contains("()%!^\"<>&|", chr(c)) { append(out, '^') }
-		append(out, c)
-	}
-	return str(out)
-}
-
 // Path of a Windows file as the Linux side of WSL sees it: C:\x\y becomes /mnt/c/x/y.
 fn lyc_wsl_path(p str) str {
 	s := replace(p, "\\", "/")
@@ -220,13 +214,7 @@ fn lyc_wsl_path(p str) str {
 }
 
 fn lyc_make_executable(path str) {
-	if lyc_on_windows() { return }
-	run("chmod 755 ${lyc_quote(path)}") catch e { }
-}
-
-fn lyc_temp_dir() str {
-	if lyc_on_windows() { return env("TEMP") or (env("TMP") or ".") }
-	return env("TMPDIR") or "/tmp"
+	chmod(path, 493) catch e { }
 }
 
 // A number for a path, the same in every run.
@@ -246,51 +234,46 @@ fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) 
 		write_file(keep, str(bytes)) catch e { return 1 }
 		return 0
 	}
-	here := lyc_on_windows()
+	here := os_name() == "windows"
 	if !linux && !here {
 		lyc_error("a Windows program cannot run on this system; use `lychee build --target windows` and copy the file")
 		return 1
 	}
 	ext := ".exe"
 	if linux { ext = "" }
-	exe := "${lyc_temp_dir()}/lychee-${unix_time()}-${random(1000000000)}${ext}"
+	exe := "${px_temp_name("lychee")}${ext}"
 	data := str(bytes)
 	written := false
 	// `run` of one source file always uses the same path, so the Windows firewall asks about
 	// a server once and remembers the answer. A second run at the same time finds the file in
 	// use and takes the other name.
 	if stable != "" {
-		fixed := "${lyc_temp_dir()}/lychee-run-${lyc_path_hash(stable)}${ext}"
+		fixed := px_join(px_temp_dir(), "lychee-run-${lyc_path_hash(stable)}${ext}")
 		written = true
 		write_file(fixed, data) catch e { written = false }
 		if written { exe = fixed }
 	}
 	if !written {
 		write_file(exe, data) catch e {
-			lyc_error(e)
+			lyc_error("cannot write ${exe}: ${last_error()}")
 			return 1
 		}
 	}
 	lyc_make_executable(exe)
-	line := ""
-	if linux && here {
-		line = "wsl.exe -d ${env("LYCHEE_WSL_DISTRO") or "parrot"} --exec ${lyc_quote(lyc_wsl_path(exe))}"
-	} else if here {
-		line = lyc_quote(replace(exe, "/", "\\"))
-	} else {
-		line = "exec ${lyc_quote(exe)}"
-	}
-	for a in args { line = "${line} ${lyc_quote(a)}" }
-	if loopback && env("LYCHEE_HOST") == none {
-		// Test servers listen on this machine only, so the system firewall never asks.
-		if here { line = "set LYCHEE_HOST=127.0.0.1&& ${line}" } else { line = "export LYCHEE_HOST=127.0.0.1; ${line}" }
-	}
+	line := [exe]
+	if linux && here { line = ["wsl.exe", "-d", env("LYCHEE_WSL_DISTRO") or "parrot", "--exec", lyc_wsl_path(exe)] }
+	for a in args { append(line, a) }
+	vars := make(map[str]str)
+	// Test servers listen on this machine only, so the system firewall never asks.
+	if loopback && env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
 	code := 1
-	p := start(line) catch e {
+	r := run(line, RunOptions{env: vars, shared: true}) catch e {
 		lyc_error(e)
-		-1
+		RunResult{code: 1}
 	}
-	if p != -1 { code = wait_proc(p) }
+	code = r.code
+	// A program that a signal ended has no exit code of its own.
+	if !here && code < 0 { code = 1 }
 	delete_file(exe) catch e { }
 	return code
 }
@@ -300,6 +283,7 @@ fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) 
 struct LycArgs {
 	cmd str
 	linux bool
+	json bool
 	tests bool
 	// the file and what follows it
 	rest []str
@@ -308,38 +292,52 @@ struct LycArgs {
 // Options stand right after the command: after the file, a word belongs to the program run.
 fn lyc_args() LycArgs {
 	all := args()
-	o := LycArgs{linux: !lyc_on_windows()}
-	if len(all) == 0 { return o }
-	o.cmd = all[0]
+	o := LycArgs{linux: os_name() == "linux"}
+	// `--json` may stand before or after the command, and before `--target`.
 	k := 1
-	while k < len(all) {
+	if len(all) > 0 && all[0] == "--json" { k += 1 }
+	if len(all) > k && all[k] == "--json" { k += 1 }
+	if k < len(all) && (all[k] == "--target" || starts_with(all[k], "--target=")) {
 		value := ""
-		if all[k] == "--test" && contains(["ir", "opt", "homes", "code"], o.cmd) {
-			o.tests = true
-			k += 1
-			continue
-		} else if all[k] == "--target" {
-			if k + 1 < len(all) { value = all[k + 1] }
-			k += 2
-		} else if starts_with(all[k], "--target=") {
+		if all[k] != "--target" {
 			value = all[k][9..]
-			k += 1
-		} else {
-			break
+		} else if k + 1 < len(all) {
+			value = all[k + 1]
+			remove(all, k + 1)
 		}
+		remove(all, k)
 		if value != "windows" && value != "linux" {
 			lyc_error("unknown target '${value}'; use `--target windows` or `--target linux`")
 			exit(1)
 		}
 		o.linux = value == "linux"
 	}
-	if k < len(all) { o.rest = all[k..] }
+	for i in 0..min(3, len(all)) {
+		if all[i] == "--json" {
+			o.json = true
+			remove(all, i)
+			break
+		}
+	}
+	if len(all) == 0 { return o }
+	o.cmd = all[0]
+	o.rest = all[1..]
+	if len(o.rest) > 0 && o.rest[0] == "--test" && contains(["ir", "opt", "homes", "code"], o.cmd) {
+		o.tests = true
+		o.rest = o.rest[1..]
+	}
 	return o
+}
+
+// The job of a command with its options.
+fn lyc_job(o LycArgs, mode int) LycJob {
+	if o.linux { mode += LD_LINUX }
+	return LycJob{mode: mode, json: o.json}
 }
 
 // The name of the executable of a source file: another extension, or none for Linux.
 fn lyc_out_name(path str, linux bool) str {
-	at := len(ld_dir(path))
+	at := len(px_dir(path))
 	name := path[at..]
 	dot := len(name) - 1
 	while dot > 1 && name[dot] != '.' { dot -= 1 }
@@ -348,7 +346,7 @@ fn lyc_out_name(path str, linux bool) str {
 	return path[..at] + name
 }
 
-fn lyc_build(o LycArgs, mode int) int {
+fn lyc_build(o LycArgs) int {
 	path := o.rest[0]
 	out := lyc_out_name(path, o.linux)
 	if len(o.rest) == 3 && o.rest[1] == "-o" {
@@ -357,9 +355,9 @@ fn lyc_build(o LycArgs, mode int) int {
 		lyc_error("unexpected arguments after the file: ${join(o.rest[1..], " ")}; options such as --target go before it: lychee build --target linux ${path} -o out")
 		return 1
 	}
-	if bytes := lyc_compile(path, mode) {
+	if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) {
 		write_file(out, str(bytes)) catch e {
-			lyc_error(e)
+			lyc_error("cannot write ${out}: ${last_error()}")
 			return 1
 		}
 		if o.linux { lyc_make_executable(out) }
@@ -369,15 +367,42 @@ fn lyc_build(o LycArgs, mode int) int {
 	return 1
 }
 
-fn lyc_test_file(o LycArgs, path str, mode int, many bool) int {
-	if bytes := lyc_compile(path, mode) { return lyc_run_exe(bytes, [], o.linux, true, "") }
-	if many { println("errors") }
+fn lyc_test_file(o LycArgs, path str, job LycJob) int {
+	if bytes := lyc_compile(path, job) { return lyc_run_exe(bytes, [], o.linux, true, "") }
+	return 1
+}
+
+fn lyc_summary(o LycArgs, path str) int {
+	s := SmState{}
+	text := sm_summary(s, path)
+	if len(s.diags) == 0 {
+		print(text)
+		return 0
+	}
+	lyc_report(s.diags, o.json)
 	return 1
 }
 
 // The exit code of the command.
 fn lyc_main(o LycArgs) int {
-	if !contains(["build", "run", "test", "check", "dump", "ir", "opt", "homes", "code"], o.cmd) {
+	if o.cmd == "version" || o.cmd == "--version" {
+		println("lychee ${px_version()}")
+		return 0
+	}
+	if o.cmd == "spec" {
+		text := sm_spec(o.rest) catch e {
+			lyc_error(e)
+			return 1
+		}
+		print(text)
+		return 0
+	}
+	if o.cmd == "mcp" { return mc_run() }
+	if o.cmd == "lsp" { return ls_run(lyc_std()) }
+	if o.cmd == "upgrade" { return up_command(o.rest) }
+	if o.cmd == "new" { return nw_command(o.rest) }
+	if o.cmd == "add" || o.cmd == "get" { return pk_command(o.cmd, o.rest) }
+	if !contains(["build", "run", "test", "check", "summary", "dump", "ir", "opt", "homes", "code"], o.cmd) {
 		print_err("${lyc_usage()}\n")
 		if o.cmd == "" || o.cmd == "help" || o.cmd == "--help" { return 0 }
 		return 1
@@ -387,11 +412,10 @@ fn lyc_main(o LycArgs) int {
 		return 1
 	}
 	path := o.rest[0]
-	target := 0
-	if o.linux { target = LD_LINUX }
-	if o.cmd == "build" { return lyc_build(o, LD_BUILD + target) }
+	if o.cmd == "summary" { return lyc_summary(o, path) }
+	if o.cmd == "build" { return lyc_build(o) }
 	if o.cmd == "run" {
-		if bytes := lyc_compile(path, LD_BUILD + target) { return lyc_run_exe(bytes, o.rest[1..], o.linux, false, path) }
+		if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) { return lyc_run_exe(bytes, o.rest[1..], o.linux, false, path) }
 		return 1
 	}
 	if o.cmd == "test" || o.cmd == "check" {
@@ -403,14 +427,16 @@ fn lyc_main(o LycArgs) int {
 				print("${replace(f, "\\", "/")}: ")
 				flush()
 			}
-			code := 0
+			mode := LD_CHECK
+			if o.cmd == "test" { mode = LD_TEST }
+			job := lyc_job(o, mode)
+			job.many = many
+			code := 1
 			if o.cmd == "test" {
-				code = lyc_test_file(o, f, LD_TEST + target, many)
-			} else if lyc_check(f, LD_CHECK + target) {
+				code = lyc_test_file(o, f, job)
+			} else if lyc_check(f, job) {
 				println("ok")
-			} else {
-				if many { println("errors") }
-				code = 1
+				code = 0
 			}
 			if !many { return code }
 			if code != 0 { failed = 1 }
@@ -420,7 +446,7 @@ fn lyc_main(o LycArgs) int {
 	ok := false
 	mode := LD_BUILD
 	if o.tests { mode = LD_TEST }
-	if o.cmd == "dump" { ok = lyc_dump(path) } else { ok = lyc_form(o.cmd, path, mode + target) }
+	if o.cmd == "dump" { ok = lyc_dump(path) } else { ok = lyc_form(o.cmd, path, lyc_job(o, mode).mode) }
 	if ok { return 0 }
 	return 1
 }

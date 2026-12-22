@@ -18,7 +18,7 @@ jobs:
         shell: bash
         run: |
           set -e
-          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych compiler/ir_tests.lych; do
+          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych compiler/ir_tests.lych compiler/lsp_tests.lych; do
             target/release/lychee.exe test "$f"
           done
       - name: Check examples
@@ -46,6 +46,12 @@ jobs:
           set -e
           python tests/tools/compare_ir.py --only file
           python tests/tools/bootstrap.py --no-wsl
+          python tests/tools/compare_cli.py
+          python tests/tools/fuzz_check.py --seed 3 --files 200 --lyc target/lyc-ir.exe
+          python -X utf8 tests/mcp/test_mcp.py target/lyc-ir.exe
+          python -X utf8 tests/tools/compare_lsp.py -k
+          python tests/lsp/test_lsp.py target/lyc-ir.exe
+          node editors/vscode/test/client_test.js target/lyc-ir.exe
       - name: Language server
         shell: bash
         run: |
@@ -54,6 +60,9 @@ jobs:
           python -X utf8 tests/mcp/test_mcp.py target/release/lychee.exe
           python tests/tools/ws_frames.py
           python tests/tools/http_limits.py
+          python tests/tools/check_tutorial.py
+          python tests/tools/db_power.py
+          (cd examples/board && ../../target/release/lychee.exe test main.lych)
           python tests/tools/check_aslr.py target/release/lychee.exe
           node editors/vscode/test/client_test.js target/release/lychee.exe
       - name: Run hello
@@ -74,7 +83,7 @@ jobs:
       - name: Language test suites
         run: |
           set -e
-          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych compiler/ir_tests.lych; do
+          for f in tests/*.lych compiler/tests.lych compiler/check_tests.lych compiler/ir_tests.lych compiler/lsp_tests.lych; do
             target/release/lychee test "$f"
           done
       - name: A program with threads leaves other processes alone
@@ -89,7 +98,7 @@ jobs:
         # The suites below need neither the network nor child processes (docs/PLAYGROUND.md).
         run: |
           set -e
-          for t in algorithms checks closures values optnum collections core crypto csv db encoding functions generics habits hash json lists math memory modules numbers regex template template_ctx text time types url x509; do
+          for t in algorithms checks closures values optnum collections core crypto csv db encoding functions generics habits hash json lists math memory modules numbers regex template template_ctx text text_case time types url x509; do
             LYCHEE_INTERP=1 target/release/lychee test "tests/$t.lych"
           done
       - name: Every test suite with each access to memory checked
@@ -100,7 +109,7 @@ jobs:
         run: |
           set -e
           python3 tests/tools/memory_check.py target/release/lychee
-          for f in tests/*.lych; do
+          for f in tests/*.lych compiler/ir_tests.lych compiler/lsp_tests.lych; do
             echo "$f"
             LYCHEE_INTERP=check target/release/lychee test "$f"
           done
@@ -152,6 +161,8 @@ jobs:
           for f in examples/*.lych docs/tokens/*.lych docs/trials/*/*.lych docs/bench/*.lych; do
             target/release/lychee check "$f"
           done
+      - name: The programs, commands and links of the skill
+        run: python3 tests/tools/check_skill.py target/release/lychee
       - name: Project templates
         run: |
           set -e
@@ -188,6 +199,13 @@ jobs:
           set -e
           python3 tests/tools/compare_ir.py --only file --target linux
           python3 tests/tools/bootstrap.py
+          python3 tests/tools/compare_cli.py
+          python3 tests/tools/fuzz_check.py --seed 3 --files 200 --lyc target/lyc-ir
+          python3 tests/mcp/test_mcp.py target/lyc-ir
+          python3 tests/tools/compare_lsp.py -k
+          python3 tests/lsp/test_lsp.py target/lyc-ir
+          node editors/vscode/test/client_test.js target/lyc-ir
+          sh tests/install/test_install.sh target/lyc-ir
       - name: Language server
         run: |
           set -e
@@ -195,5 +213,8 @@ jobs:
           python3 tests/mcp/test_mcp.py target/release/lychee
           python3 tests/tools/ws_frames.py
           python3 tests/tools/http_limits.py
+          python3 tests/tools/check_tutorial.py
+          python3 tests/tools/db_power.py
+          (cd examples/board && ../../target/release/lychee test main.lych)
           python3 tests/tools/check_aslr.py target/release/lychee
           node editors/vscode/test/client_test.js target/release/lychee

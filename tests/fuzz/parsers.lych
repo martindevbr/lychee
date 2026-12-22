@@ -299,7 +299,7 @@ fn t_multipart(r Rnd) str {
 	return ""
 }
 
-fn echo(req Request) Response {
+fn echo(req Request) !Response {
 	h := make(map[str]str)
 	h["X-Path"] = req.path
 	for k, v in req.headers { h[k] = v }
@@ -541,8 +541,11 @@ fn put64(b []byte, at int, v int) {
 fn t_db(r Rnd, dir str, files []str) str {
 	path := "${dir}/case.db"
 	b := bytes(files[0])
+	// Now and then the file goes missing, or is another one, and its log stays.
+	if below(r, 40) == 0 { b = [] }
 	log := ""
 	what := below(r, 10)
+	if len(b) == 0 { what = 9 }
 	if what < 7 {
 		// A few bytes of one or two pages, most often in the header and the slots of a page.
 		for k in 0..1 + below(r, 4) {
@@ -557,12 +560,22 @@ fn t_db(r Rnd, dir str, files []str) str {
 		// Numbers of the first page, with a right checksum.
 		put64(b, 16 + 8 * below(r, 3), [0, 1, 2, -1, 1 << 40, 1 << 62, below(r, 40)][below(r, 7)])
 		put64(b, 40, __db_sum(7, __buf(__addr(b)), 40))
+		// The epoch, which ties the file to its log.
+		if below(r, 3) == 0 {
+			put64(b, 48, [0, -1, -2, 1, 9223372036854775807][below(r, 5)])
+			put64(b, 56, __db_sum(9, __buf(__addr(b)) + 48, 8))
+		}
 	} else if what == 8 {
 		b = b[..below(r, len(b))]
 	} else {
 		// The log, with its checksum made right again half of the time.
 		l := bytes(files[1])
 		for k in 0..1 + below(r, 3) { l[below(r, min(len(l), 80))] = byte(below(r, 256)) }
+		// Page numbers and the count of pages of the record, in place of random bytes.
+		if below(r, 2) == 0 {
+			l = bytes(files[1])
+			put64(l, [32 + 32, 32 + 32 + 4104, 32 + 40 + 24, 32 + 16][below(r, 4)], [0, 1, 7, -1, 1 << 31, 1 << 40, 1 << 62][below(r, 7)])
+		}
 		if below(r, 2) == 0 && len(l) > 48 + 4104 {
 			body := len(l) - 48
 			put64(l, len(l) - 16, __db_sum(13, __buf(__addr(l)) + 32, body))

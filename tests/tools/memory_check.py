@@ -114,10 +114,10 @@ fn main() {
     ("copy past the end of the source", """
 fn main() {
 	s := repeat("x", 50)
-	p := __raw(200)
-	__copy(p, __buf(__addr(s)), 60)
+	p := __raw(5000)
+	__copy(p, __buf(__addr(s)), 5000)
 }
-""", ["read of 60 bytes"]),
+""", ["read of 5000 bytes"]),
     ("fill past the end", """
 fn main() {
 	p := __raw(64)

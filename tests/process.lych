@@ -1,0 +1,132 @@
+// Programs started without a shell, with options, and what std/fs knows about files besides their contents.
+
+import "std/fs"
+
+// The other side: the tests start this program again with these arguments.
+test "child process" {
+	a := args()
+	if len(a) == 0 { return }
+	if a[0] == "words" {
+		for w in a[1..] { println("[${w}]") }
+		exit(len(a) - 1)
+	}
+	if a[0] == "env" {
+		println(env(a[1]) or "none", env("PATH") != none)
+		exit(0)
+	}
+	if a[0] == "echo" {
+		while true {
+			line := read_line() or "end"
+			println(line)
+			if line == "end" { break }
+		}
+		print_err("done")
+		exit(0)
+	}
+	if a[0] == "flood" {
+		while true { println("again and again") }
+	}
+	if a[0] == "pieces" {
+		// Lengths and lines take turns, as in the messages of a language server.
+		n := parse_int(read_line() or "") or 0
+		println(str(read_bytes(n)))
+		println(read_line() or "none")
+		println(len(read_bytes(1 << 62)), len(read_bytes(5)), len(read_bytes(0)))
+		exit(0)
+	}
+	if a[0] == "sleep" { sleep(60000) }
+}
+
+fn clean(s str) str {
+	return replace(s, "\r", "")
+}
+
+test "standard input in pieces of a given length" {
+	r := run([exe_path(), "pieces"], RunOptions{input: "7\nab\r\ncd\0rest\n" + repeat("x", 70000)})?
+	assert clean(r.out) == "ab\ncd\0\nrest\n70000 0 0\n"
+}
+
+test "arguments arrive as they were given" {
+	words := ["a b", "", "ç日本", "say \"hi\"", "end\\", "a b\\", "x\\\"y", "a\\\\b", "%PATH%", "$HOME", "a&b|c>d", "'q'", "^", "*"]
+	all := [exe_path(), "words"]
+	for w in words { append(all, w) }
+	r := run(all)?
+	want := ""
+	for w in words { want = "${want}[${w}]\n" }
+	assert clean(r.out) == want
+	assert r.code == len(words)
+	assert !r.timed_out
+}
+
+test "input, both outputs and the environment" {
+	r := run([exe_path(), "echo"], RunOptions{input: "one\ntwo\n"})?
+	assert clean(r.out) == "one\ntwo\nend\n" && r.err == "done" && r.code == 0
+	big := repeat("0123456789abcdef\n", 30000)
+	assert len(clean(run([exe_path(), "echo"], RunOptions{input: big})?.out)) == len(big) + 4
+	vars := make(map[str]str)
+	vars["LYCHEE_TEST_VAR"] = "a = é"
+	r = run([exe_path(), "env", "LYCHEE_TEST_VAR"], RunOptions{env: vars})?
+	assert clean(r.out) == "a = é true\n"
+	r = run([exe_path(), "env", "LYCHEE_TEST_VAR"])?
+	assert clean(r.out) == "none true\n"
+	assert env("LYCHEE_TEST_VAR") == none
+}
+
+test "a time limit and a limit on the output" {
+	t := time_ms()
+	r := run([exe_path(), "sleep"], RunOptions{timeout: 200})?
+	assert r.timed_out && time_ms() - t < 10000
+	r = run([exe_path(), "sleep"], RunOptions{timeout: 200, shared: true})?
+	assert r.timed_out && time_ms() - t < 10000
+	r = run([exe_path(), "flood"], RunOptions{timeout: 500, keep: 800})?
+	assert r.timed_out && starts_with(r.out, "again and again")
+	assert contains(r.out, " bytes left out ...]\n") && len(r.out) < 900
+	r = run([exe_path(), "echo"], RunOptions{input: "0123456789\n", keep: 8, timeout: 60000})?
+	assert !r.timed_out && starts_with(r.out, "012345\n[... ") && ends_with(clean(r.out), "d\n")
+	assert run([exe_path(), "words", "x"], RunOptions{timeout: 60000, shared: true})?.code == 1
+}
+
+test "a program that does not exist" {
+	msg := ""
+	run(["lychee-no-such-program"]) catch e { msg = e }
+	assert starts_with(msg, "cannot run lychee-no-such-program: ") && ends_with(msg, "(os error 2)")
+	var nothing []str = []
+	run(nothing) catch e { msg = e }
+	assert msg == "run needs the name of a program"
+}
+
+test "directories, full paths and reasons" {
+	assert os_name() == "windows" || os_name() == "linux"
+	name := "files_test_${unix_time()}_${random(1000000)}"
+	d := "target/${name}"
+	make_dir("target") catch e { }
+	make_dir(d)?
+	assert is_dir(d) && !file_exists(d) && !is_dir("${d}/none")
+	write_file("${d}/a.txt", "x")?
+	assert !is_dir("${d}/a.txt")
+	delete_dir(d) catch e { assert e == "cannot delete directory ${d} (is it empty?)" }
+	assert is_dir(d)
+	chmod("${d}/a.txt", 256)?
+	if env("USER") != "root" && os_name() == "windows" {
+		refused := false
+		write_file("${d}/a.txt", "y") catch e { refused = true }
+		assert refused
+	}
+	chmod("${d}/a.txt", 420)?
+	full := replace(full_path("${d}/../${name}/./a.txt")?, "\\", "/")
+	assert ends_with(full, "/target/${name}/a.txt") && len(full) > 25
+	assert read_file(full)? == "x"
+	reason := ""
+	read_file("${d}/none") catch e {
+		reason = last_error()
+		""
+	}
+	assert ends_with(reason, " (os error 2)") && len(reason) > 20
+	full_path("${d}/none") catch e {
+		assert e == "cannot find ${d}/none"
+		""
+	}
+	delete_file("${d}/a.txt")?
+	delete_dir(d)?
+	assert !is_dir(d)
+}

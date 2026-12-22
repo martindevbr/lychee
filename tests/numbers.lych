@@ -358,3 +358,54 @@ test "ints in a list of floats" {
 	assert one_and(v) == [1, 2.5] && apply_to(x => [0, x[0]], [k, v]) == [0, 7]
 	assert rows_of([[1]], 2) == [[2], [2.5, 2]]
 }
+
+struct Range[T] {
+	low T
+	high T
+}
+
+enum Chain[T] {
+	End
+	Link(T, Chain[T])
+}
+
+fn maybe_list(v float) ?[]float {
+	if v < 0 { return none }
+	return [1, v]
+}
+
+fn whole(v float) ?[]float { return [1, 2] }
+
+test "a float makes floats of the ints beside it" {
+	v := 2.5
+	n := 3
+	xs := [1, v]
+	assert xs == [1.0, 2.5] && [n, 1, v] == [3.0, 1, 2.5] && [[1], [2, v]] == [[1.0], [2, 2.5]]
+	assert [[1, 2], [v]][0] == [1.0, 2] && sum([1, v]) == 3.5 && max_of([3, v]) == 3
+	assert max(1, v) == 2.5 && max(v, 1) == 2.5 && min(n, v) == 2.5 && max(n, v) / 2 == 1.5
+	assert max(1, 2) / 2 == 1
+	assert contains([1, v], 1) && bisect([1, v], 2) == 1
+	m := make(map[str]float)
+	m["a"] = max(0, m["a"] or 0)
+	m["a"] = max(0, (m["a"] or 0) - v)
+	assert m["a"] == 0.0
+	r := Range{low: 0, high: v}
+	assert r.low / 2 == 0.0 && r.high == 2.5
+	var c Chain[float] = Link(1, Link(v, End))
+	match c {
+		Link(x, rest) { assert x / 2 == 0.5 }
+		End { assert false }
+	}
+	var w Range[float] = Range{low: 1, high: 2}
+	assert w.low / 2 == 0.5
+}
+
+test "an empty list beside others, and lists returned as optionals" {
+	v := 2.5
+	a := [[], [1], [], [v]]
+	assert a == [[], [1.0], [], [2.5]] && corner([[], [3, 4]]) == 4 && [[], [1]][1][0] / 2 == 0
+	b := [[], ["x"]]
+	append(b[0], "y")
+	assert b == [["y"], ["x"]]
+	assert (maybe_list(v) or []) == [1, 2.5] && maybe_list(-1) == none && (whole(v) or [])[1] / 4 == 0.5
+}

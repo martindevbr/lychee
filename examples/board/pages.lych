@@ -1,0 +1,157 @@
+// The pages. Templates escape every {{value}} for the place where it stands; {{{value}}} is
+// HTML made by another template of this file.
+import "std/web"
+import "store.lych"
+
+const FRAME = "<!doctype html>
+<html lang=\"en\"><head><meta charset=\"utf-8\"><title>{{title}}</title>
+<meta name=\"viewport\" content=\"width=device-width\">
+<link rel=\"stylesheet\" href=\"/board.css\"><script src=\"/board.js\" defer></script></head><body>
+<header><a href=\"/\">Boards</a>{{#user}}<form method=\"post\" action=\"/logout\"><span>{{user}}</span> <button>Log out</button></form>{{/user}}</header>
+<main>{{#error}}<p class=\"error\" role=\"alert\">{{error}}</p>{{/error}}{{{body}}}</main>
+</body></html>"
+
+const LOGIN = "<h1>Team board</h1>
+<form class=\"stack\" method=\"post\" action=\"/login\">
+<label>Name <input name=\"name\" value=\"{{name}}\" autocomplete=\"username\" required></label>
+<label>Password <input name=\"password\" type=\"password\" autocomplete=\"current-password\" required></label>
+<p><button>Log in</button> <button formaction=\"/signup\">Sign up</button></p>
+</form>"
+
+const BOARDS = "<h1>Your boards</h1>
+<ul>{{#boards}}<li><a href=\"/boards/{{id}}\">{{title}}</a></li>{{/boards}}</ul>
+{{^boards}}<p>None yet.</p>{{/boards}}
+<form method=\"post\" action=\"/boards\"><input name=\"title\" aria-label=\"Title\" placeholder=\"New board\" required> <button>Create</button></form>"
+
+const BOARD = "<h1>{{title}}</h1>
+<p class=\"people\">Members: {{members}}. <span id=\"here\"></span></p>
+<form method=\"get\" action=\"/boards/{{id}}\"><input name=\"q\" type=\"search\" aria-label=\"Search\" placeholder=\"Search\" value=\"{{q}}\"> <button>Search</button> <a href=\"/boards/{{id}}/cards.csv\">CSV</a></form>
+<div id=\"board\" data-board=\"{{id}}\">{{{columns}}}</div>
+<form method=\"post\" action=\"/boards/{{id}}/cards\"><input name=\"title\" aria-label=\"Title\" placeholder=\"New card\" required> <button>Add card</button></form>
+<form method=\"post\" action=\"/boards/{{id}}/members\"><input name=\"name\" aria-label=\"Name\" placeholder=\"Name of a person\" required> <button>Add to the board</button></form>"
+
+const COLUMNS = "{{#columns}}<section><h2>{{name}}</h2>
+{{#cards}}<a class=\"card\" href=\"/cards/{{id}}\">{{title}}{{#who}}<small>{{who}}</small>{{/who}}{{#due}}<small class=\"due\">{{due}}</small>{{/due}}</a>
+{{/cards}}{{^cards}}<p>Nothing here.</p>{{/cards}}</section>{{/columns}}
+<section class=\"history\"><h2>Lately</h2><ul>{{#events}}<li>{{at}} <b>{{user}}</b> {{text}}</li>{{/events}}</ul></section>"
+
+const CARD = "<p><a href=\"/boards/{{board}}\">Back to the board</a></p>
+<form class=\"stack\" method=\"post\" action=\"/cards/{{id}}\">
+<label>Title <input name=\"title\" value=\"{{title}}\" required></label>
+<label>Text <textarea name=\"text\" rows=\"5\">{{text}}</textarea></label>
+<label>Who <select name=\"who\"><option value=\"\">nobody</option>{{#people}}<option value=\"{{id}}\"{{#selected}} selected{{/selected}}>{{name}}</option>{{/people}}</select></label>
+<label>Due <input name=\"due\" type=\"date\" value=\"{{due}}\"></label>
+<p><button>Save</button></p></form>
+<form method=\"post\" action=\"/cards/{{id}}/move\">Now in {{column}}. Move to
+{{#others}}<button name=\"column\" value=\"{{.}}\">{{.}}</button> {{/others}}</form>
+<h2>Files</h2>
+<ul>{{#files}}<li><a href=\"/files/{{id}}\">{{name}}</a> {{size}}</li>{{/files}}</ul>
+<form method=\"post\" action=\"/cards/{{id}}/files\" enctype=\"multipart/form-data\"><input name=\"file\" type=\"file\" aria-label=\"File\" required> <button>Attach</button></form>
+<h2>Comments</h2>
+{{#comments}}<p class=\"comment\"><b>{{user}}</b> <small>{{at}}</small><br>{{text}}</p>{{/comments}}
+<form class=\"stack\" method=\"post\" action=\"/cards/{{id}}/comments\"><textarea name=\"text\" rows=\"2\" aria-label=\"Comment\" required></textarea><p><button>Comment</button></p></form>
+<form method=\"post\" action=\"/cards/{{id}}/delete\"><button class=\"danger\">Delete the card</button></form>"
+
+// A page around the HTML of its body.
+fn page(c Ctx, title str, body str, error str) Response {
+	return web_page(c, FRAME, db_fields(["title", title, "body", body, "error", error, "user", c.session["name"] or ""]))
+}
+
+fn login_page(c Ctx, error str) !Response {
+	return page(c, "Log in", template_render(LOGIN, db_fields(["name", c.form["name"] or ""]))?, error)
+}
+
+struct Boards {
+	boards []Board
+}
+
+fn boards_page(c Ctx, db Db, user int, error str) !Response {
+	return page(c, "Boards", template_render(BOARDS, Boards{boards: boards_of(db, user)?})?, error)
+}
+
+// 2026-01-31 14:05
+fn when(t int) str {
+	return replace(date_iso(date_from_unix(t))[..16], "T", " ")
+}
+
+// What the columns show: a card with the name of its person, an event with that of its user.
+struct Tile {
+	id int
+	title str
+	who str
+	due ?str
+}
+
+struct Column {
+	name str
+	cards []Tile
+}
+
+struct Line {
+	at str
+	user str
+	text str
+}
+
+struct Columns {
+	columns []Column
+	events []Line
+}
+
+// The columns and the history: the part of the board that board.js asks for again.
+fn columns_html(db Db, board int, q str) !str {
+	v := Columns{}
+	for name in columns() {
+		cards := filter(cards_in(db, board, name)?, k => matches(k, q))
+		append(v.columns, Column{name: name, cards: map(cards, k => Tile{id: k.id, title: k.title, who: name_of(db, k.who), due: k.due})})
+	}
+	v.events = map(last_events(db, board)?, e => Line{at: when(e.at), user: name_of(db, e.user), text: e.text})
+	return template_render(COLUMNS, v)
+}
+
+fn board_page(c Ctx, db Db, b Board, error str) !Response {
+	q := trim(c.query["q"] or "")
+	names := map(members_of(db, b.id)?, u => u.name)
+	v := db_fields(["id", str(b.id), "title", b.title, "members", join(names, ", "), "q", q, "columns", columns_html(db, b.id, q)?])
+	return page(c, b.title, template_render(BOARD, v)?, error)
+}
+
+fn size_text(n int) str {
+	if n < 1024 { return "${n} bytes" }
+	if n < 1048576 { return "${n / 1024} KB" }
+	return "${fmt(n / 1048576.0, 1)} MB"
+}
+
+struct Person {
+	id int
+	name str
+	selected bool
+}
+
+struct Attached {
+	id int
+	name str
+	size str
+}
+
+struct CardPage {
+	id int
+	board int
+	title str
+	text str
+	due ?str
+	column str
+	people []Person
+	others []str
+	files []Attached
+	comments []Line
+}
+
+fn card_page(c Ctx, db Db, k Card, error str) !Response {
+	v := CardPage{id: k.id, board: k.board, title: k.title, text: k.text, due: k.due, column: k.column}
+	v.people = map(members_of(db, k.board)?, u => Person{id: u.id, name: u.name, selected: k.who == u.id})
+	v.others = filter(columns(), x => x != k.column)
+	v.files = map(rows_of[File](db, "files", "card", k.id)?, f => Attached{id: f.id, name: f.name, size: size_text(f.size)})
+	v.comments = map(rows_of[Comment](db, "comments", "card", k.id)?, x => Line{user: name_of(db, x.user), at: when(x.at), text: x.text})
+	return page(c, k.title, template_render(CARD, v)?, error)
+}

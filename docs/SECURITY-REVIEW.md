@@ -19,8 +19,8 @@ Every check below is a program in this repository that anyone can run again. The
 User code has no pointers and every index is checked. The standard library reaches memory through intrinsics (`__ld`, `__st`, `__copy` and others) that nothing checks in a native program, so a mistake there breaks the promise for everybody.
 
 - **Where it is.** Thirteen files of `std/` use raw memory or `extern`: crypto, db, fs, hash, http, http_client, linalg, os_linux, os_windows, prelude, tls_linux, tls_windows and ws. A unit test (`raw_memory_stays_in_known_files` in `src/main.rs`) fails when another file starts to.
-- **The checking mode.** The interpreter with `LYCHEE_INTERP=check` looks up every load, store, copy, fill, reference count and system call buffer in a map of what may be touched, byte by byte. Blocks have exactly the size asked for, are surrounded by unusable bytes, and stay unusable after they are freed. It runs the optimized form of the program, so an index check removed by mistake would show too. [PLAYGROUND.md](PLAYGROUND.md#checking-memory) describes it.
-- **Found by the suites:** nothing. **Found by fuzzing under it, and by reading:** a damaged database file could make lookups read past a page, and ciphers read past a key or a nonce that was too short. Both are fixed: every slot, cell, key and value of a page is checked before use, and a wrong length stops the program with a message.
+- **The checking mode.** The interpreter with `LYCHEE_INTERP=check` looks up every load, store, copy, fill, reference count and system call buffer in a map of what may be touched, byte by byte. Blocks have exactly the size asked for, are surrounded by unusable bytes, and stay unusable after they are freed. List literals keep the rounded size that the compiler gives them. It runs the optimized form of the program, so an index check removed by mistake would show too. [PLAYGROUND.md](PLAYGROUND.md#checking-memory) describes it.
+- **Found by the suites:** nothing in version 0.12. After the header of a block became one word, two places that still read the old size: the list of started threads could be written past its end. **Found by fuzzing under it, and by reading:** a damaged database file could make lookups read past a page, and ciphers read past a key or a nonce that was too short. Both are fixed: every slot, cell, key and value of a page is checked before use, and a wrong length stops the program with a message.
 - **Machine code.** The routines for AES, GHASH, SHA-2, ChaCha20, Poly1305, X25519, modular arithmetic and matrices do not run in the interpreter. They were run with every buffer placed right before and right after a page that cannot be touched, for 39 lengths. Nothing was found.
 
 ## Parsers
@@ -36,7 +36,7 @@ Each case takes a valid input and changes one to eight places: bytes, bits, piec
 | HTTP answers, chunked bodies | the client of std/http | a chunk longer than its size, bytes after an answer, headers without an end (below) |
 | WebSocket frames | std/ws | nothing |
 | Database file and its log | std/db | reads past a page, trees and chains that go in circles, lengths that ask for all the memory |
-| PEM, certificates, signatures, stored password hashes | std/x509, std/crypto | nothing by fuzzing; see the rules below |
+| PEM, certificates, signatures, stored password hashes | std/x509, std/crypto | two PEM marks that share their dashes ended the program; for certificates see the rules below |
 | TLS records, the ServerHello, encrypted messages | std/tls on Linux | messages cut short ended in a runtime error instead of a failed connection |
 
 A damaged database is a runtime error that names the file and closes the database. Under `http_serve` that ends one request and not the program.
@@ -111,7 +111,7 @@ Under the checking mode a program can mark bytes as secret. The interpreter foll
 
 ## Web applications
 
-- **Commands.** `run`, `run_input` and `start` take a list, `run(["git", "log", name])`, and then no shell reads the arguments. On Windows a program undoes the quoting of its command line itself, and batch files are read again by `cmd.exe`, whose rules differ; `tests/proc.lych` covers both with 44 hard arguments, and 12,000 random ones made of the characters that matter were tried once by hand. Programs are never looked for in the current directory.
+- **Commands.** `run` and `start` take a list, `run(["git", "log", name])`, and then no shell reads the arguments. A zero byte in an argument or in a variable of the environment is an error, since the system would read what follows as something else. On Windows a program undoes the quoting of its command line itself, and batch files are read again by `cmd.exe`, whose rules differ; `tests/proc.lych` covers both with 44 hard arguments, and 12,000 random ones made of the characters that matter were tried once by hand. Programs are never looked for in the current directory.
 - **Sessions** are encrypted with ChaCha20-Poly1305, with a key for each cookie made from the key of the site and 16 random bytes.
 - **Limits** per client address: `web_limit` for logins and `Web.rate` for all requests. They do not stop an attack from many addresses, and a limit per account is left to the program, since it lets anybody lock an account.
 

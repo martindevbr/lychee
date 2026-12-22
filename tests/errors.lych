@@ -29,7 +29,7 @@ test "child process" {
 	a := args()
 	if len(a) == 1 {
 		crash(a[0])
-		exit(0)
+		crash3(a[0])
 	}
 }
 
@@ -203,4 +203,80 @@ test "a stack overflow is reported with the function and the calls" {
 	assert ends_with(t, " more frames of the line above
   at down2 (tests/errors.lych:137)
 ")
+}
+
+// ---- the message of a failed assert ----
+
+fn crash3(what str) {
+	n := len(args())
+	text := "a"
+	if what == "and" { assert n == 1 && n == 5 && n == 1 }
+	if what == "and2" { assert n == 1 && n > 0 && n > 3 }
+	if what == "and3" { assert n == 1 && len(what) > 10 }
+	if what == "and4" { assert n == 1 && (n == 2 || n == 3) && n == 1 }
+	if what == "crlf" { assert text + "\r\n" == "a\n" }
+	if what == "tab" { assert text + "\tb\"" == "a b\"" }
+	if what == "space" { assert text + " " == "a" }
+	if what == "bytes" { assert text + "\xff" == "a\xc3" }
+	if what == "plain" { assert text + "b" == "ac" }
+	if what == "same" { assert text + "\t" != "a\t" }
+	exit(0)
+}
+
+test "a failed assert with && says which part failed" {
+	assert stderr_of("and", 2)? == "trap: assert failed: 1 == 5 at tests/errors.lych:213\n  at crash3 (tests/errors.lych:213)\n  at test (tests/errors.lych:32)\n"
+	e := stderr_of("and2", 2)?
+	assert starts_with(e, "trap: assert failed: 1 > 3 at tests/errors.lych:")
+	e = stderr_of("and3", 2)?
+	assert starts_with(e, "trap: assert failed: 4 > 10 at tests/errors.lych:")
+	e = stderr_of("and4", 2)?
+	assert starts_with(e, "trap: assert failed: part 2 of 3 at tests/errors.lych:")
+}
+
+test "texts that print alike are shown with escapes" {
+	assert starts_with(stderr_of("crlf", 2)?, "trap: assert failed: \"a\\r\\n\" == \"a\\n\" at ")
+	assert starts_with(stderr_of("tab", 2)?, "trap: assert failed: \"a\\tb\\\"\" == \"a b\\\"\" at ")
+	assert starts_with(stderr_of("space", 2)?, "trap: assert failed: \"a \" == \"a\" at ")
+	assert starts_with(stderr_of("bytes", 2)?, "trap: assert failed: \"a\\xff\" == \"a\\xc3\" at ")
+	assert starts_with(stderr_of("plain", 2)?, "trap: assert failed: \"ab\" == \"ac\" at ")
+	assert starts_with(stderr_of("same", 2)?, "trap: assert failed: \"a\t\" != \"a\t\" at ")
+}
+
+fn give_up(msg str) {
+	eprintln(msg)
+	exit(3)
+}
+
+fn give_up_twice(msg str) {
+	give_up(msg + "!")
+}
+
+// A call of a function that always ends in `exit` leaves a catch block and ends a function.
+fn whole(s str) int {
+	n := parse_int(s) catch e { give_up_twice(e) }
+	if n >= 0 { return n }
+	give_up("negative")
+}
+
+test "functions that never return" {
+	assert whole("12") == 12
+}
+
+fn next_of(xs []int) ?int {
+	if len(xs) == 0 { return none }
+	x := xs[0]
+	remove(xs, 0)
+	return x
+}
+
+test "while with a binding" {
+	xs := [1, 2, 3, 4, 5]
+	seen := make([]int, 0)
+	while x := next_of(xs) {
+		if x == 2 { continue }
+		if x == 5 { break }
+		append(seen, x)
+	}
+	assert seen == [1, 3, 4] && xs == []
+	while x := next_of(xs) { assert x < 0 }
 }

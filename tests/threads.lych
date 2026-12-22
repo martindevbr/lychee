@@ -257,3 +257,143 @@ test "generic structs and enums cross threads" {
 	got := recv(b)?
 	assert got.shape == Rect(2.5, 4.0)
 }
+
+fn send_later(p Later) {
+	sleep(p.ms)
+	send(p.out, p.value)
+}
+
+struct Later {
+	ms int
+	value int
+	out chan int
+}
+
+fn error_of(c chan int, ms int) str {
+	recv(c, ms) catch e { return e }
+	return ""
+}
+
+test "recv with a time limit" {
+	c := make(chan int)
+	t0 := time_ms()
+	assert error_of(c, 60) == "timeout"
+	assert time_ms() - t0 >= 50
+	assert error_of(c, 0) == "timeout" && error_of(c, -5) == "timeout"
+	send(c, 7)
+	assert recv(c, 0)? == 7
+	t := spawn(send_later, Later{ms: 30, value: 8, out: c})
+	assert recv(c, 10000)? == 8
+	wait(t)
+	assert (recv(c, 1) or -1) == -1
+	close(c)
+	assert error_of(c, 1000) == "channel closed"
+}
+
+test "select" {
+	a := make(chan int)
+	b := make(chan str)
+	assert select(a, b, 0) == -1
+	t0 := time_ms()
+	assert select(a, b, 50) == -1 && time_ms() - t0 >= 40
+	send(b, "x")
+	assert select(a, b) == 1 && recv(b)? == "x"
+	// The first one written wins, and select takes nothing out.
+	send(b, "y")
+	send(a, 1)
+	assert select(a, b) == 0 && select(a, b) == 0 && select(b, a) == 0
+	assert recv(a)? == 1 && select(a, b, 1000) == 1
+	recv(b)?
+	t := spawn(send_later, Later{ms: 30, value: 5, out: a})
+	assert select(b, a) == 1 && recv(a)? == 5
+	wait(t)
+	assert select(a, a, b, 5) == -1
+	// A closed channel is ready: its recv fails at once.
+	close(b)
+	assert select(a, b) == 1
+	assert (recv(b) or "end") == "end"
+	assert select(a, -100) == -1
+	assert select(make(chan int), 1) == -1
+}
+
+struct Merge {
+	xs chan int
+	ys chan int
+	stop chan bool
+	out chan int
+}
+
+fn count_to(p Later) {
+	for i in 0..p.value { send(p.out, 1) }
+}
+
+fn merge(m Merge) {
+	n := 0
+	while true {
+		i := select(m.xs, m.ys, m.stop)
+		if i == 0 { n += recv(m.xs, 0) or 0 }
+		if i == 1 { n += recv(m.ys, 0) or 0 }
+		if i == 2 {
+			send(m.out, n)
+			return
+		}
+	}
+}
+
+test "stress: selects and senders on many threads" {
+	m := Merge{xs: make(chan int), ys: make(chan int, 3), stop: make(chan bool), out: make(chan int)}
+	ts := make([]int, 0)
+	readers := make([]int, 0)
+	// Several selects on the same channels: one that finds nothing left waits again.
+	for i in 0..4 { append(readers, spawn(merge, m)) }
+	for i in 0..6 {
+		append(ts, spawn(count_to, Later{value: 5000, out: m.xs}))
+		append(ts, spawn(count_to, Later{value: 5000, out: m.ys}))
+	}
+	for t in ts { wait(t) }
+	while select(m.xs, 0) == 0 || select(m.ys, 0) == 0 { sleep(1) }
+	close(m.stop)
+	total := 0
+	for r in readers { total += recv(m.out)? }
+	for r in readers { wait(r) }
+	assert total == 60000
+}
+
+test "a channel with room for a few" {
+	c := make(chan int, 2)
+	send(c, 1)
+	send(c, 2)
+	done := make(chan int)
+	t := spawn((p Merge) => {
+		send(p.xs, 3)
+		send(p.ys, time_ms())
+	}, Merge{xs: c, ys: done, stop: make(chan bool), out: done})
+	// The third one waits until something is taken.
+	assert select(done, 80) == -1
+	assert recv(c)? == 1
+	assert select(done, 5000) == 0
+	assert recv(c)? == 2 && recv(c)? == 3
+	wait(t)
+}
+
+struct Three {
+	a int
+	b int
+	c int
+}
+
+fn short_nap() {
+	sleep(100)
+}
+
+test "many threads at once, and what lies next to their list" {
+	ids := make([]int, 40)
+	// The last word of the block before the list of threads is a large number.
+	s := Three{c: 9000000000}
+	ids[0] = spawn(short_nap)
+	more := make([][]int, 0)
+	for i in 0..8 { append(more, make([]int, 9)) }
+	for i in 1..40 { ids[i] = spawn(short_nap) }
+	for t in ids { wait(t) }
+	assert more == make([][]int, 8, more[0]) && len(more[0]) == 9 && s.c == 9000000000
+}

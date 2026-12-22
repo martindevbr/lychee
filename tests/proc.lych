@@ -91,25 +91,38 @@ test "arguments arrive as they are, without a shell" {
 test "what cannot be started is an error" {
 	msg := ""
 	run(["no-such-program-here", "x"]) catch e { msg = e }
-	assert msg == "cannot run no-such-program-here x"
+	assert starts_with(msg, "cannot run no-such-program-here: ") && ends_with(msg, "(os error 2)")
 	start(["./no-such-program-here"]) catch e { msg = e }
-	assert msg == "cannot run ./no-such-program-here"
+	assert starts_with(msg, "cannot run ./no-such-program-here: ")
 	// The current directory is not searched, and a line for the shell is not a program.
 	write_file("lychee-here.exe", "x")?
 	msg = ""
 	run(["lychee-here.exe"]) catch e { msg = e }
 	delete_file("lychee-here.exe")?
-	assert msg == "cannot run lychee-here.exe"
+	assert starts_with(msg, "cannot run lychee-here.exe: ")
 	run(["echo x & echo y"]) catch e { msg = e }
-	assert msg == "cannot run echo x & echo y"
-	for bad in [[""], ["sort", "a\x00b"]] {
-		run(bad) catch e { msg = e }
-		assert starts_with(msg, "cannot run a program without a name")
+	assert starts_with(msg, "cannot run echo x & echo y: ")
+	run([""]) catch e { msg = e }
+	assert msg == "run needs the name of a program"
+	run(["sort", "a\x00b"]) catch e { msg = e }
+	assert msg == "cannot run sort: an argument has a zero byte"
+	for name in ["", "A=B", "A\0B"] {
+		vars := make(map[str]str)
+		vars[name] = "x"
+		run(["sort"], RunOptions{env: vars}) catch e { msg = e }
+		assert starts_with(msg, "run: bad environment variable")
 	}
 	var none_at_all []str = []
 	msg = ""
 	run(none_at_all) catch e { msg = e }
-	assert starts_with(msg, "cannot run a program without a name")
+	assert msg == "run needs the name of a program"
+}
+
+test "a line for the shell with options" {
+	r := run("echo hello", RunOptions{timeout: 20000})?
+	assert clean(r.out) == "hello" && !r.timed_out
+	s := run("sort", RunOptions{input: "b\na\n"})?
+	assert split(clean(s.out), "\n") == ["a", "b"]
 }
 
 // On Windows cmd.exe reads the line of a batch file again, by rules of its own.

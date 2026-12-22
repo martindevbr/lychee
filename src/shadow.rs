@@ -19,8 +19,12 @@ pub const RW: u8 = 1;
 pub const RO: u8 = 2;
 /// Part of a block that was freed.
 pub const FREED: u8 = 3;
-/// The size, count and type id in front of a block: single words only.
+/// The count and the type id in front of a block: single words only.
 pub const HEAD: u8 = 4;
+/// The last byte of that word, the size class, which may also be read alone.
+pub const CLASS: u8 = 5;
+/// The low byte of the type id, which may also be written alone (`__settid`).
+pub const TYPE: u8 = 6;
 
 /// Set on a byte that holds a secret, next to its state (see `taint` in src/interp.rs).
 pub const SECRET: u8 = 0x80;
@@ -77,14 +81,16 @@ pub struct Block {
 pub enum Use {
     Read,
     Write,
-    /// More than one word, or a single byte: never a header.
+    Byte,
+    PutByte,
+    /// Any number of bytes: never a header.
     ReadMany,
     WriteMany,
 }
 
 impl Use {
     fn writes(self) -> bool {
-        matches!(self, Use::Write | Use::WriteMany)
+        matches!(self, Use::Write | Use::PutByte | Use::WriteMany)
     }
 }
 
@@ -109,6 +115,13 @@ impl Shadow {
         Shadow { map: Vec::new(), blocks: HashMap::new(), waiting: VecDeque::new(), held: 0, bins: HashMap::new(), next: 0, end: 0, bad: Cell::new(None) }
     }
 
+    /// The header of the block at index i: one word, whose last byte is the size class.
+    pub fn head(&mut self, i: usize) {
+        self.mark(i - 8, 7, HEAD);
+        self.mark(i - 4, 1, TYPE);
+        self.mark(i - 1, 1, CLASS);
+    }
+
     pub fn mark(&mut self, i: usize, n: usize, state: u8) {
         if self.map.len() < i + n {
             self.map.resize(i + n, NONE);
@@ -124,6 +137,8 @@ impl Shadow {
             RW => true,
             RO => !how.writes(),
             HEAD => matches!(how, Use::Read | Use::Write),
+            CLASS => matches!(how, Use::Read | Use::Write | Use::Byte),
+            TYPE => matches!(how, Use::Read | Use::Write | Use::PutByte),
             _ => false,
         })
     }
@@ -141,7 +156,7 @@ impl Shadow {
         }
     }
 
-    /// Bytes a block of n takes: the header, the block, and at least 16 unusable bytes.
+    /// Bytes a block of n takes: 16 with the header at their end, the block, and at least 16 unusable bytes.
     pub fn total(n: usize) -> usize {
         (16 + n + 15) / 16 * 16 + 16
     }

@@ -64,6 +64,12 @@ fn month_name(month int) str {
 	return names[month - 1]
 }
 
+// Milliseconds since 1970-01-01 00:00:00 UTC, for times that are stored. time_ms() counts from
+// the start of the system: only its differences mean something.
+fn unix_ms() int {
+	return __os_unix_ms()
+}
+
 // Breaks seconds since 1970-01-01 00:00:00 UTC into calendar fields. Negative times work.
 fn date_from_unix(t int) Date {
 	days := __time_div(t, 86400)
