@@ -349,8 +349,17 @@ test "at most ten syntax errors" {
 	assert r.diags[9].line == 29
 }
 
+// The core library as one text.
+fn pxt_prelude() !str {
+	texts := make([]str, 0)
+	for n in list_dir("std")? {
+		if starts_with(n, "prelude") { append(texts, read_file("std/${n}")?) }
+	}
+	return join(texts, "\n")
+}
+
 test "parsing a large file frees its memory" {
-	src := read_file("std/prelude.lych")?
+	src := pxt_prelude()?
 	before := live_objects()
 	for k in 0..3 {
 		r := px_parse(src, "std/prelude.lych")
@@ -371,7 +380,7 @@ fn pxt_diag_count(src str) int {
 }
 
 test "speed of lexing and parsing the prelude" {
-	src := read_file("std/prelude.lych")?
+	src := pxt_prelude()?
 	// time_ms() advances in steps of about 16 ms, so time many rounds.
 	rounds := 200
 	t0 := time_ms()
