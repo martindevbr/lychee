@@ -397,7 +397,68 @@ fn ld_finish(l PxLoader) {
 			ld_own_add(l, own, prog.const_names[i], f)
 		}
 	}
-	// Exports grow until they stop changing, which also settles import cycles.
+	// Files that import each other see the same names, unless two files define one name.
+	clash := false
+	for w, fs in files_of {
+		if len(fs) > 1 && !starts_with(w, "_") { clash = true }
+	}
+	for f in 0..nfiles { append(prog.scopes, PxScope{user: ld_user(l, f), names: make(map[str][]str), aliases: make(map[str]int), links: l.links[f]}) }
+	for sc in prog.scopes {
+		for lk in sc.links {
+			if lk.alias != "" { sc.aliases[lk.alias] = lk.file }
+		}
+	}
+	if clash { ld_by_growth(l, own) } else { ld_by_reach(l, own) }
+}
+
+// Marks the files whose names file f takes over: f, and what it imports without an alias.
+fn ld_reach(l PxLoader, f int, seen []bool) {
+	if seen[f] { return }
+	seen[f] = true
+	for lk in l.links[f] {
+		if lk.alias == "" && ld_user(l, lk.file) { ld_reach(l, lk.file, seen) }
+	}
+}
+
+// What each file exports and what it sees, when no two files define the same public name: the
+// names of every file it reaches. Files that reach the same ones share the table, so a
+// program of many files that import each other costs one table.
+fn ld_by_reach(l PxLoader, own []LdOwn) {
+	prog := l.prog
+	nfiles := len(prog.files)
+	shared := make(map[str]map[str][]str)
+	for f in 0..nfiles {
+		seen := make([]bool, nfiles)
+		ld_reach(l, f, seen)
+		key := str(seen)
+		if !has(shared, key) {
+			m := make(map[str][]str)
+			for g in 0..nfiles {
+				if !seen[g] { continue }
+				for k, w in own[g].ws {
+					if !starts_with(w, "_") { m[w] = [own[g].ns[k]] }
+				}
+			}
+			shared[key] = m
+		}
+		table := shared[key]
+		append(prog.exports, table)
+		private := any(own[f].ws, w => starts_with(w, "_"))
+		if !private {
+			prog.scopes[f].names = table
+			continue
+		}
+		names := prog.scopes[f].names
+		for w, ns in table { names[w] = ns }
+		for k, w in own[f].ws { names[w] = [own[f].ns[k]] }
+	}
+}
+
+// The same when a name has more than one definition: exports grow until they stop changing,
+// which also settles import cycles.
+fn ld_by_growth(l PxLoader, own []LdOwn) {
+	prog := l.prog
+	nfiles := len(prog.files)
 	exports := prog.exports
 	for f in 0..nfiles {
 		m := make(map[str][]str)
@@ -431,17 +492,11 @@ fn ld_finish(l PxLoader) {
 		if !changed { break }
 	}
 	for f in 0..nfiles {
-		sc := PxScope{user: ld_user(l, f), names: make(map[str][]str), aliases: make(map[str]int), links: make([]PxLink, 0)}
-		append(prog.scopes, sc)
+		sc := prog.scopes[f]
 		if !sc.user { continue }
 		for k, w in own[f].ws { sc.names[w] = [own[f].ns[k]] }
 		for lk in l.links[f] {
-			append(sc.links, lk)
-			if lk.alias != "" {
-				sc.aliases[lk.alias] = lk.file
-				continue
-			}
-			if !ld_user(l, lk.file) { continue }
+			if lk.alias != "" || !ld_user(l, lk.file) { continue }
 			el := exports[lk.file]
 			for w, vs in el {
 				if has(own[f].has, w) { continue }

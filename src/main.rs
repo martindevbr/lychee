@@ -135,6 +135,8 @@ struct Loader {
     links: Vec<Vec<(u16, String, Option<String>)>>,
     /// Canonical path and file index of every user file loaded.
     user_files: Vec<(String, u16)>,
+    /// The same by the path as joined, which spares asking the system for it again.
+    by_path: std::collections::HashMap<PathBuf, u16>,
     /// Directory of the main file, where the search for lychee.mod starts.
     main_dir: Option<PathBuf>,
     /// The project of the main file, read at the first package import.
@@ -157,7 +159,7 @@ struct Ide {
 
 impl Loader {
     fn new(ide: Option<Ide>, os: Os) -> Loader {
-        Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new(), ide, os, links: Vec::new(), user_files: Vec::new(), main_dir: None, project: None, verified: Vec::new() }
+        Loader { prog: Program::default(), seen: Vec::new(), tests: Vec::new(), core: Vec::new(), ide, os, links: Vec::new(), user_files: Vec::new(), by_path: Default::default(), main_dir: None, project: None, verified: Vec::new() }
     }
 
     /// The file of a package import, from the cache, checked against lychee.lock.
@@ -320,8 +322,12 @@ impl Loader {
         if full.extension().is_none() {
             full.set_extension("lych");
         }
+        if let Some(f) = self.by_path.get(&full) {
+            return Ok(Some(*f));
+        }
         let id = full.canonicalize().unwrap_or(full.clone()).to_string_lossy().to_string();
         if let Some(u) = self.user_files.iter().find(|u| u.0 == id) {
+            self.by_path.insert(full, u.1);
             return Ok(Some(u.1));
         }
         let open = self.ide.as_ref().and_then(|ide| ide.open.iter().find(|o| o.0 == id)).map(|o| o.1.clone());
@@ -335,6 +341,7 @@ impl Loader {
         let parent = full.parent().map(|p| p.to_path_buf());
         let file = self.prog.files.len() as u16;
         self.user_files.push((self.seen.last().cloned().unwrap_or_default(), file));
+        self.by_path.insert(full.clone(), file);
         self.add(&display, &src, false, parent.as_deref())?;
         Ok(Some(file))
     }

@@ -132,7 +132,7 @@ pub struct Checker {
     redirect: Option<(Pos, String)>,
     /// Per file: the names a user file sees, see scope.rs.
     file_scopes: Vec<Option<FileScope>>,
-    exports: Vec<HashMap<String, Vec<String>>>,
+    exports: Vec<std::sync::Arc<HashMap<String, Vec<String>>>>,
     homes: HashMap<String, Vec<(u16, String)>>,
     /// Names defined by the standard library.
     std_names: HashSet<String>,

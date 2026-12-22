@@ -8,7 +8,8 @@
 //! the names as written into internal names with the scope of the file they are written in.
 
 use crate::ast::*;
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap, HashSet};
+use std::sync::Arc;
 
 /// True for a name that is visible only in its own file.
 pub fn is_private(name: &str) -> bool {
@@ -130,7 +131,74 @@ pub fn build(prog: &mut Program, links: &[Vec<(u16, String, Option<String>)>], m
             add(&prog.consts[i].0.clone(), f, &mut own);
         }
     }
-    // Exports grow until they stop changing, which also settles import cycles.
+    // Files that import each other see the same names, unless two files define one name.
+    let clash = files_of.iter().any(|(w, fs)| fs.len() > 1 && !is_private(w));
+    let (exports, names) = if clash { by_growth(nfiles, links, &own, prog) } else { by_reach(nfiles, links, &own, prog) };
+    let mut scopes: Vec<Option<FileScope>> = vec![None; nfiles];
+    for (f, names) in names.into_iter().enumerate() {
+        if !user(f as u16, prog) {
+            continue;
+        }
+        let mut sc = FileScope { names, ..FileScope::default() };
+        for (g, path, alias) in links.get(f).map(|v| v.as_slice()).unwrap_or(&[]) {
+            sc.links.push((*g, path.clone(), alias.clone()));
+            if let Some(a) = alias {
+                sc.aliases.insert(a.clone(), *g);
+            }
+        }
+        scopes[f] = Some(sc);
+    }
+    prog.scopes = scopes;
+    prog.exports = exports;
+    prog.homes = homes;
+}
+
+type Names = Vec<Arc<HashMap<String, Vec<String>>>>;
+
+/// The files whose names file `f` takes over: imported without an alias.
+fn passed_on<'a>(links: &'a [Vec<(u16, String, Option<String>)>], prog: &'a Program, f: usize) -> impl Iterator<Item = usize> + 'a {
+    let user = |g: u16| !prog.trusted.get(g as usize).copied().unwrap_or(true);
+    links.get(f).map(|v| v.as_slice()).unwrap_or(&[]).iter().filter(move |l| l.2.is_none() && l.0 as usize != f && user(l.0)).map(|l| l.0 as usize)
+}
+
+/// What each file exports and what it sees, when no two files define the same public name:
+/// the names of every file it reaches. Files that reach the same ones share the table, so
+/// a program of many files that import each other costs one table.
+fn by_reach(nfiles: usize, links: &[Vec<(u16, String, Option<String>)>], own: &[Vec<(String, String)>], prog: &Program) -> (Names, Names) {
+    let mut shared: HashMap<Vec<usize>, Arc<HashMap<String, Vec<String>>>> = HashMap::new();
+    let (mut exports, mut names) = (Vec::new(), Vec::new());
+    for f in 0..nfiles {
+        let mut seen = vec![false; nfiles];
+        let mut work = vec![f];
+        while let Some(g) = work.pop() {
+            if !std::mem::replace(&mut seen[g], true) {
+                work.extend(passed_on(links, prog, g));
+            }
+        }
+        let reach: Vec<usize> = (0..nfiles).filter(|&g| seen[g]).collect();
+        let table = shared
+            .entry(reach)
+            .or_insert_with_key(|reach| {
+                let public = reach.iter().flat_map(|&g| &own[g]).filter(|(w, _)| !is_private(w));
+                Arc::new(public.map(|(w, n)| (w.clone(), vec![n.clone()])).collect())
+            })
+            .clone();
+        let mut private = own[f].iter().filter(|(w, _)| is_private(w)).peekable();
+        names.push(if private.peek().is_none() {
+            table.clone()
+        } else {
+            let mut all = (*table).clone();
+            all.extend(private.map(|(w, n)| (w.clone(), vec![n.clone()])));
+            Arc::new(all)
+        });
+        exports.push(table);
+    }
+    (exports, names)
+}
+
+/// The same when a name has more than one definition: exports grow until they stop changing,
+/// which also settles import cycles.
+fn by_growth(nfiles: usize, links: &[Vec<(u16, String, Option<String>)>], own: &[Vec<(String, String)>], prog: &Program) -> (Names, Names) {
     let mut exports: Vec<HashMap<String, Vec<String>>> = vec![HashMap::new(); nfiles];
     for f in 0..nfiles {
         for (w, n) in &own[f] {
@@ -139,20 +207,14 @@ pub fn build(prog: &mut Program, links: &[Vec<(u16, String, Option<String>)>], m
             }
         }
     }
+    // A file's own name hides an imported one.
+    let mine: Vec<HashSet<&str>> = own.iter().map(|o| o.iter().map(|(w, _)| w.as_str()).collect()).collect();
     loop {
         let mut changed = false;
         for f in 0..nfiles {
-            let Some(ls) = links.get(f) else { continue };
-            for (g, _, alias) in ls {
-                if alias.is_some() || *g as usize == f || !user(*g, prog) {
-                    continue;
-                }
-                let from: Vec<(String, String)> = exports[*g as usize].iter().flat_map(|(w, ns)| ns.iter().map(move |n| (w.clone(), n.clone()))).collect();
+            for g in passed_on(links, prog, f) {
+                let from: Vec<(String, String)> = exports[g].iter().filter(|(w, _)| !mine[f].contains(w.as_str())).flat_map(|(w, ns)| ns.iter().map(move |n| (w.clone(), n.clone()))).collect();
                 for (w, n) in from {
-                    // A file's own name hides an imported one.
-                    if own[f].iter().any(|o| o.0 == w) {
-                        continue;
-                    }
                     changed |= put(&mut exports[f], &w, &n);
                 }
             }
@@ -161,41 +223,19 @@ pub fn build(prog: &mut Program, links: &[Vec<(u16, String, Option<String>)>], m
             break;
         }
     }
-    let mut scopes: Vec<Option<FileScope>> = vec![None; nfiles];
+    let mut names = Vec::new();
     for f in 0..nfiles {
-        if !user(f as u16, prog) {
-            continue;
-        }
-        let mut sc = FileScope::default();
-        for (w, n) in &own[f] {
-            sc.names.insert(w.clone(), vec![n.clone()]);
-        }
-        for (g, path, alias) in links.get(f).map(|v| v.as_slice()).unwrap_or(&[]) {
-            sc.links.push((*g, path.clone(), alias.clone()));
-            if let Some(a) = alias {
-                sc.aliases.insert(a.clone(), *g);
-                continue;
-            }
-            if !user(*g, prog) {
-                continue;
-            }
-            for (w, ns) in &exports[*g as usize] {
-                if own[f].iter().any(|o| &o.0 == w) {
-                    continue;
-                }
-                let e = sc.names.entry(w.clone()).or_default();
+        let mut all: HashMap<String, Vec<String>> = own[f].iter().map(|(w, n)| (w.clone(), vec![n.clone()])).collect();
+        for g in passed_on(links, prog, f) {
+            for (w, ns) in exports[g].iter().filter(|(w, _)| !mine[f].contains(w.as_str())) {
                 for n in ns {
-                    if !e.contains(n) {
-                        e.push(n.clone());
-                    }
+                    put(&mut all, w, n);
                 }
             }
         }
-        scopes[f] = Some(sc);
+        names.push(Arc::new(all));
     }
-    prog.scopes = scopes;
-    prog.exports = exports;
-    prog.homes = homes;
+    (exports.into_iter().map(Arc::new).collect(), names)
 }
 
 fn put(m: &mut HashMap<String, Vec<String>>, w: &str, n: &str) -> bool {
