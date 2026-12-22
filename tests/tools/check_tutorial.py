@@ -46,7 +46,7 @@ count = 0
 
 
 def fail(where, text):
-    print("FAIL docs/TUTORIAL.md:%d: %s" % (where, text))
+    print("FAIL %s:%d: %s" % (os.path.relpath(PAGE, ROOT), where, text))
     sys.exit(1)
 
 
@@ -91,7 +91,7 @@ class Program:
     def add(self, code, where):
         name, body, lead, quoted = None, [], [], False
         for line in code.split("\n"):
-            m = not quoted and re.match(r'(fn|const|struct|enum|test|import)\s+("[^"]*"|\w+)', line)
+            m = not quoted and re.match(r'(fn|const|struct|enum|test|import|extern)\s+("[^"]*"|\w+)', line)
             if m:
                 name = m.group(1) + " " + m.group(2)
                 # The std/web of a later step brings what the std/db of an earlier one did.
@@ -106,7 +106,7 @@ class Program:
                 body.append(line)
             quotes = len(re.findall(r'(?<!\\)"', line))
             quoted = quoted != (quotes % 2 == 1)
-            one_line = m and m.group(1) in ("import", "const") and not quoted
+            one_line = m and m.group(1) in ("import", "const", "extern") and not quoted
             if not quoted and (line == "}" or one_line or (m and line.endswith("}")) or (name.startswith("const") and not m)):
                 self.items[name] = "\n".join(body)
                 name, body = None, []

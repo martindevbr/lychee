@@ -1,0 +1,169 @@
+// Spreadsheets of Excel, LibreOffice and others: .xlsx files. import "std/xlsx"
+//
+//	sheets := xlsx_parse(read_file("stock.xlsx")?)?
+//	for row in sheets[0].rows { println(row) }                 // lists of text
+//	struct Item { name str  qty int  price ?float }
+//	items := xlsx_rows[Item](sheets[0])?                       // the first row names the columns
+//	write_file("out.xlsx", xlsx_text([xlsx_sheet("Items", items)])?)?
+
+import "std/json"
+import "std/xlsx_read"
+import "std/xlsx_values"
+import "std/xlsx_write"
+import "std/xlsx_xml"
+import "std/zip"
+
+struct Sheet {
+	name str
+	// Every row has as many cells as the widest one. A cell is text: a number as str writes it
+	// ("12.5", "3"), "true" or "false", a date as "2026-12-22" or "2026-12-22 14:30:00", a time as
+	// "14:30:00", for a formula what it gave when the file was saved, "" for nothing.
+	rows [][]str
+	// For writing; all may be left out. The width of each column in letters; 0 fits the text.
+	widths []int
+	// How each column shows its values, as spreadsheets write it: "0.00", "#,##0.00", "dd/mm/yyyy".
+	// "" goes by the look of each cell, and "text" keeps everything as text.
+	formats []str
+	// The first row is one like the others, not a header in bold letters.
+	plain bool
+}
+
+// One field of a struct: its value as text, and the first letter of what JSON makes of it.
+struct XlsxField {
+	name str
+	value str
+	kind byte
+}
+
+// What a table in a spreadsheet can hold.
+const __XLSX_ROWS = 1048576
+const __XLSX_COLUMNS = 16384
+
+// The rows of a sheet as structs. The first row that has something names the columns: a field
+// unit_price takes the column "unit_price" or "Unit price". A field without a column is an
+// error unless it is optional; other columns are left out, and so are empty rows. An empty
+// cell is none, or zero in a field that is not optional.
+fn xlsx_rows[T](sheet Sheet) ![]T {
+	zero := __json_decode_loose[T]("{}") catch e { fail "xlsx: the fields of a row are int, float, bool, byte, str and optionals of them" }
+	out := make([]T, 0)
+	head := 0
+	while head < len(sheet.rows) && __xlsx_blank(sheet.rows[head]) { head += 1 }
+	if head == len(sheet.rows) { return out }
+	names := sheet.rows[head]
+	fields := make([]XlsxField, 0)
+	columns := make([]int, 0)
+	for f in __xlsx_fields(json_encode(zero))? {
+		at := __xlsx_column(names, f.name)
+		if at < 0 {
+			if f.kind == 'n' { continue }
+			fail "xlsx: ${sheet.name} has no column ${f.name}, only ${join(filter(names, x => x != ""), ", ")}"
+		}
+		append(fields, f)
+		append(columns, at)
+	}
+	for i in head + 1..len(sheet.rows) {
+		row := sheet.rows[i]
+		if __xlsx_blank(row) { continue }
+		buf := make([]byte, 0)
+		append(buf, '{')
+		for k, at in columns {
+			if k > 0 { append(buf, ',') }
+			__json_quote(buf, fields[k].name)
+			append(buf, ':')
+			cell := ""
+			if at < len(row) { cell = row[at] }
+			// 'n' is the null of an optional field.
+			if cell == "" && fields[k].kind == 'n' { push(buf, "null") } else { __json_quote(buf, cell) }
+		}
+		append(buf, '}')
+		append(out, __json_decode_loose[T](str(buf)) catch e { fail "xlsx: ${sheet.name}, row ${i + 1}: ${e}" })
+	}
+	return out
+}
+
+// A sheet of structs, or of rows of std/db: a header with the names of the fields, and a row
+// for each. Text stays text, also when it looks like a number. For a str field with dates, give
+// its column a format such as "yyyy-mm-dd" in the formats of the sheet.
+fn xlsx_sheet[T](name str, rows []T) Sheet {
+	sheet := Sheet{name: name}
+	head := make([]str, 0)
+	place := make(map[str]int)
+	found := make([][]XlsxField, 0)
+	if len(rows) == 0 { append(found, __xlsx_zero[T]()) }
+	for r in rows { append(found, __xlsx_fields(json_encode(r)) or []) }
+	for fields in found {
+		for f in fields {
+			if !has(place, f.name) {
+				place[f.name] = len(head)
+				append(head, f.name)
+				append(sheet.formats, "")
+			}
+			if f.kind == '"' { sheet.formats[place[f.name]] = "text" }
+		}
+	}
+	append(sheet.rows, head)
+	if len(rows) == 0 { return sheet }
+	for fields in found {
+		row := make([]str, 0)
+		while len(row) < len(head) { append(row, "") }
+		for f in fields { row[place[f.name]] = f.value }
+		append(sheet.rows, row)
+	}
+	return sheet
+}
+
+fn __xlsx_zero[T]() []XlsxField {
+	v := __json_decode_loose[T]("{}") catch e { return [] }
+	return __xlsx_fields(json_encode(v)) or []
+}
+
+// The fields of a JSON object, with values as text: numbers as str writes them.
+fn __xlsx_fields(text str) ![]XlsxField {
+	out := make([]XlsxField, 0)
+	r := JsonReader{text: text, at: 0}
+	__json_open(r, '{', "an object")?
+	if __json_empty(r, '}') { return out }
+	while true {
+		__json_key(r)?
+		name := __json_key_text(r)
+		c := byte(max(__json_peek(r), 0))
+		start := r.at
+		value := ""
+		if c == '"' {
+			value = __json_string(r)?
+		} else {
+			__json_skip(r)?
+			value = text[start..r.at]
+			if c == 'n' { value = "" }
+			if (c == '-' || is_digit(c)) && contains(value, "e") { value = str(parse_float(value)?) }
+		}
+		append(out, XlsxField{name: name, value: value, kind: c})
+		if !__json_next(r, '}')? { return out }
+	}
+	return out
+}
+
+// The column with the name of a field, or -1: exactly that name, or else one that differs in
+// capital letters, spaces and signs.
+fn __xlsx_column(names []str, field str) int {
+	for i, n in names {
+		if n == field { return i }
+	}
+	want := __xlsx_bare(field)
+	for i, n in names {
+		if __xlsx_bare(n) == want { return i }
+	}
+	return -1
+}
+
+fn __xlsx_bare(s str) str {
+	out := make([]byte, 0)
+	for c in lower(s) {
+		if is_letter(c) || is_digit(c) || c >= 128 { append(out, c) }
+	}
+	return str(out)
+}
+
+fn __xlsx_blank(row []str) bool {
+	return all(row, x => x == "")
+}

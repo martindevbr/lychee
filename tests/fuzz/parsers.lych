@@ -28,6 +28,7 @@ import "std/compress"
 import "std/net"
 import "std/postgres"
 import "std/zip"
+import "std/xlsx"
 
 // ---- random numbers and changes ----
 
@@ -843,6 +844,48 @@ fn t_zip(r Rnd) str {
 	return ""
 }
 
+// A spreadsheet with changes in one of its parts, or in the archive.
+fn t_xlsx(r Rnd) str {
+	files := {
+		"xl/workbook.xml": "<workbook xmlns:r=\"r\"><workbookPr date1904=\"0\"/><sheets><sheet name=\"One &amp; 2\" r:id=\"a\"/><sheet name=\"Two\" r:id=\"d\"/></sheets></workbook>",
+		"_rels/.rels": "<Relationships><Relationship Id=\"r\" Type=\"x/officeDocument\" Target=\"xl/workbook.xml\"/></Relationships>",
+		"xl/_rels/workbook.xml.rels": "<Relationships><Relationship Id=\"a\" Type=\"x/worksheet\" Target=\"s.xml\"/><Relationship Id=\"d\" Type=\"x/worksheet\" Target=\"../xl/s2.xml\"/><Relationship Id=\"b\" Type=\"x/sharedStrings\" Target=\"/xl/t.xml\"/><Relationship Id=\"c\" Type=\"x/styles\" Target=\"styles.xml\"/></Relationships>",
+		"xl/s.xml": "<?xml version=\"1.0\"?><worksheet><sheetData><row r=\"1\"><c r=\"A1\" t=\"s\"><v>0</v></c><c r=\"C1\" t=\"b\"><v>1</v></c></row><row r=\"3\"><c r=\"B3\" s=\"1\"><v>46378.5</v></c><c s=\"3\"><f>A1+1</f><v>1.5E-3</v></c><c t=\"inlineStr\"><is><t>a&#65;_x000D_</t></is></c></row></sheetData></worksheet>",
+		"xl/s2.xml": "<worksheet><!-- x --><sheetData><row><c t=\"d\"><v>2026-12-22T14:30:00</v></c><c t=\"str\"><v><![CDATA[<x>]]></v></c><c s=\"2\"><v>0.6</v></c></row></sheetData></worksheet>",
+		"xl/t.xml": "<sst><si><t>plain</t></si><si><r><t>two </t></r><rPh><t>aloud</t></rPh><r><t>looks</t></r></si></sst>",
+		"xl/styles.xml": "<styleSheet><numFmts><numFmt numFmtId=\"164\" formatCode=\"[Red]d&quot;x&quot;\\m/yy;@\"/></numFmts><cellXfs><xf numFmtId=\"0\"/><xf numFmtId=\"164\"/><xf numFmtId=\"20\"/><xf numFmtId=\"46\"/></cellXfs></styleSheet>",
+	}
+	tokens := ["<", ">", "/>", "</", "&", "&amp;", "&#x41;", "&#1114112;", ";", "\"", "'", "=", " ", "<!--", "-->", "<![CDATA[", "]]>", "<!DOCTYPE x>", "<?", "?>", "<c>", "</c>", "<v>", "</v>", "<row>", "</row>", "<row r=\"1048576\">", "<c r=\"XFD9\">", "<is>", "<t>", "_x0000_", "_xD800_", "[h]", "am/pm", "\\", "xl/", "../", " t=\"s\"", " s=\"1\"", "<a:b xmlns:a=\"\">"]
+	names := keys(files)
+	whole := below(r, 8) == 0
+	if !whole {
+		for k in 0..1 + below(r, 2) {
+			name := pick(r, names)
+			files[name] = mutate(r, files[name], tokens)
+		}
+	}
+	data := zip_files(files) catch e { return "cannot write: ${e}" }
+	if whole { data = mutate(r, data, ["PK\x01\x02", "\xff\xff\xff\xff", "xl/"]) }
+	z := zip_from(data) catch e { return "" }
+	z.max = 1000000
+	// xlsx_parse with less room, since a million empty rows take long here.
+	b := XlsxBook{zip: z, room: 30000}
+	for e in z.entries { b.parts[lower(e.name)] = e.name }
+	sheets := __xlsx_book(b) catch e { return "" }
+	for i, s in sheets {
+		s.name = "S${i}"
+		s.plain = true
+		for row in s.rows {
+			if len(row) != len(s.rows[0]) { return "rows of different lengths" }
+			while len(s.formats) < len(row) { append(s.formats, "text") }
+		}
+	}
+	again := xlsx_text(sheets) catch e { return "cannot write what was read: ${e}" }
+	back := xlsx_parse(again) catch e { return "cannot read what was written: ${e}" }
+	if map(back, s => s.rows) != map(sheets, s => s.rows) { return "other cells after writing and reading" }
+	return ""
+}
+
 // n in `size` bytes, the highest first.
 fn be(n int, size int) str {
 	b := make([]byte, 0)
@@ -929,6 +972,7 @@ fn run_case(c Case) int {
 	if t == "encoding" { c.bad = t_encoding(r) }
 	if t == "compress" { c.bad = t_compress(r) }
 	if t == "zip" { c.bad = t_zip(r) }
+	if t == "xlsx" { c.bad = t_xlsx(r) }
 	if t == "numbers" { c.bad = t_numbers(r) }
 	if t == "template" { c.bad = t_template(r) }
 	if t == "regex" { c.bad = t_regex(r) }

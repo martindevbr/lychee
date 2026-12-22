@@ -9,7 +9,7 @@ You were not trained on it: it reads like Go with Rust's `?` and `match`, and th
 
 ## Work loop
 
-1. Run `lychee spec` once and read all of it: it is the whole language, with std/fs and std/json. For other modules add their names: `lychee spec; lychee spec http`. Where a module has no section, `lychee summary std/time` lists its functions. Leave `lychee spec full` alone: it is long.
+1. Run `lychee spec` once and read all of it: it is the whole language, with std/fs and std/json. For other modules add their names: `lychee spec; lychee spec http`. Where a module has no section, `lychee summary std/hash` lists its functions. Leave `lychee spec full` alone: it is long.
 2. Write the whole program at once, without deliberating over syntax: a wrong guess costs one line of error with its `fix:`.
 3. Try it with a single command: `lychee test main.lych && printf 'input\n' | lychee run main.lych args`. Both compile first, so skip `lychee check`.
    `--only TEXT` runs the tests with that in their name, `--coverage` lists what no test ran, and `lychee doc sort_by` says what a library function does.
