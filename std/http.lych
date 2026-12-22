@@ -1753,11 +1753,11 @@ fn __http_type(path str) str {
 // ---- counts for web_limit of std/web ----
 
 // One more for a tag, whose count starts again after span milliseconds. Returns the count.
-// The table is in shared memory, at +2200 of the process block: a lock, then 8192 rows of 8 places of
+// The table is in shared memory, at +2304 of the process block: a lock, then 8192 rows of 8 places of
 // 3 words: tag, when its time is over, count. A new tag takes a free place of its row, or the
 // one with the lowest count: an attacker with many addresses pushes out small counts first.
 fn __http_count(tag int, now int, span int) int {
-	slot := __proc_block() + 2200
+	slot := __proc_block() + 2304
 	if __ld(slot) == 0 {
 		t := __salloc(16 + 8192 * 192)
 		if __cas(slot, 0, t) != 0 { __sfree(t) }
