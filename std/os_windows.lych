@@ -129,8 +129,11 @@ fn __os_pages(size int) int {
 	return VirtualAlloc(0, size, 12288, 4)
 }
 
-// The heap grows by 1 MB at a time.
-fn __os_chunk_size(have int) int { return 1048576 }
+// The heap grows by 1 MB at a time up to 4 MB, and then by a quarter of what it has. Pages
+// that are never touched take no memory.
+fn __os_chunk_size(have int) int {
+	return min(max((have >> 2) & -1048576, 1048576), 67108864)
+}
 
 fn __os_chunk_round(n int) int { return (n + 65535) & -65536 }
 

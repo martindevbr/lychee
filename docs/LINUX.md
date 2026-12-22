@@ -76,7 +76,7 @@ The output of `build --target linux` has no extension, so the `*.exe` line of `.
 - x86-64 only. No ARM64 output, and no macOS.
 - `read_file` asks the system for the file size first, as on Windows. Files that report size 0 but have content, such as those under `/proc`, read as empty.
 - No signal handling: Ctrl+C ends the program without flushing buffered output. Output to a terminal is flushed at every line, so this matters only for redirected output.
-- Memory comes from `mmap` in blocks of 1 MB or more and is never returned to the system, the same policy as on Windows.
+- Memory comes from `mmap`, 1 MB at a time until the heap has 4 MB, and then by a quarter of what it has, at addresses that are multiples of 2 MB and with `madvise(MADV_HUGEPAGE)`. It is not returned to the system before the thread that owns it ends. [BACKEND.md](BACKEND.md#where-linux-and-short-texts-lost-time) has the reason. A kernel without huge pages, or set to `never`, gives ordinary ones.
 - Reading standard input takes one system call per byte, as on Windows.
 - The main thread stack is the 8 MB the system gives by default. Very deep recursion ends with a segmentation fault instead of a Lychee trap.
 - So far the Linux programs were built on Windows and executed in WSL 2. The compiler running on a Linux host is exercised by the `linux` job of the continuous integration, which builds it and runs the suites natively.

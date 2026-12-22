@@ -384,6 +384,40 @@ Time, as the median over 101 pairs of runs of the ratio new / old, in alternatin
 
 The last one was kept. It needs nothing from the program and helps the others too. New / old time, median of 41 pairs in alternating order (quartiles): `pipeline` 0.87 (0.84 to 0.90), `trees` 0.92 (0.86 to 0.96), `words` 0.91 (0.85 to 0.93), `objects` 0.99 (0.97 to 1.03). Rust now takes 0.88 (0.82 to 0.93) of the time of `pipeline`, before 0.78.
 
+### Where Linux and short texts lost time
+
+Measured on the same desktop, Linux as WSL 2, each process on one core, taking turns with Rust and C. Medians of 9 to 21 runs, in milliseconds; the machine had other work, so compare within a row.
+
+| Program | System | Before | After | Rust | C (gcc) |
+|---|---|---|---|---|---|
+| `pipeline` | Linux | 131 | 86 | 99 | |
+| `pipeline` | Windows | 77 | 76 | 71 | |
+| `words` | Linux | 128 (best 89) | 67 (best 51) | 84 (best 77) | 50 (best 42) |
+| `words` | Windows | 97 | 57 | 192 | |
+| primes, 1 thread | Linux | 1,288 | 1,245 | 1,217 | |
+| primes, 12 threads | Linux | 297 | 249 | 234 | |
+| primes, 12 threads | Windows | 244 | 235 | 226 | |
+
+**Page faults.** The first use of a page of 4 KB makes the kernel provide it, at about 2 microseconds under WSL. `pipeline` had 35,458 faults and spent 68 of its 131 ms in the kernel, where Rust had 22,653. For 128 MB, touching ordinary pages took 55 to 62 ms, asking for them in advance (`MAP_POPULATE`) 43 to 50, and huge pages of 2 MB 12. So the heap asks for huge pages from 4 MB on: 976 faults, 24 ms in the kernel, and 151 MB of memory at the peak instead of 138. `hello` and `trees` have the same faults and memory as before. On Windows huge pages need a privilege that programs do not have.
+
+**Primes.** The slices, the threads and the channel cost nothing that can be measured: each thread sends one message, and the ratio to Rust with 12 threads was close to that with one. The loop did more work per turn, which shows most when two threads share a core. It jumped over the 64-bit form of the divide, which is now out of line, and tested the divisor for 0 and for -1. `ranges` removes those tests, and any comparison with a constant, when the range of the value settles them: `d` starts at 3 and only grows. What is left is the overflow checks of `d * d` and `d += 2`.
+
+**Short texts.** The parts of `words` on Linux, in milliseconds:
+
+| Part | Before | After |
+|---|---|---|
+| put the line together | 16 | 12 |
+| `split`: find the spaces, make the pieces | 8 + 18 | 7 + 12 |
+| look the word up | 10 | 7 |
+| store the new count | 23 | 5 |
+| `upper` | 20 | 11 |
+
+- The last 1 to 7 bytes of a text went one by one in the hash, the comparison, the copy and `upper`. Words of 2 to 7 letters end such a loop at a place the processor cannot guess. They are now one word, read whole and masked (`__tail`): a text and its room end at a multiple of 8 bytes from its start. A piece in the middle of a text (`__put`) is read so only when the 8 bytes lie in one page.
+- `m[k] = (m[k] or 0) + 1` and `m[k] += x` find the key once (`map_update` in `lower.rs`), when `m` and `k` are locals, the value is not counted and the rest is arithmetic, which cannot touch the map.
+- Texts of up to 31 bytes are made by `__text`, which knows their block.
+
+**Texts that share the bytes of the text they were cut from** were not built. A piece needs an object of its own all the same, for its length and its address, so only copying the bytes would go away, which for a word is now one load and one store. In exchange a word kept in a map would keep the whole file it came from in memory, and a piece would not end with the zero byte that system calls need. A text without a block of its own (its bytes inside the reference) would remove the allocation, but would give `str` two forms that every function has to tell apart.
+
 ### Structs inside lists: a design that was not built
 
 A `[]Order` could hold the three words of each order side by side instead of the addresses of the objects. This is what it would take, and why it stopped here.
