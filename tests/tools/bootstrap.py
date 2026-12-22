@@ -10,9 +10,13 @@ The three files must be identical. Run from anywhere after `cargo build --releas
                                                      Windows, for Linux inside WSL as well
     python tests/tools/bootstrap.py --suite          then run every test file with lyc2, and
                                                      check that it reports errors as lychee does
-    python tests/tools/bootstrap.py --time           then compare compile times with lychee
+    python tests/tools/bootstrap.py --time           then compare times and memory with lychee
     options: --no-wsl   leave Linux out on Windows
              --keep     leave the compilers in target/bootstrap
+             --other PATH  start from this compiler instead of target/release/lychee, for example
+                        the last release. It may write other code than lyc1 does, so then only
+                        lyc2 and lyc3 must be identical, and of the programs of the repository
+                        `check` compares only those that it accepts
 
 WSL uses the distribution named by LYCHEE_WSL_DISTRO (default: parrot), as lychee does.
 """
@@ -34,6 +38,8 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 os.environ.setdefault("LYCHEE_HOST", "127.0.0.1")
 WINDOWS = os.name == "nt"
 LYCHEE = os.path.join(ROOT, "target", "release", "lychee.exe" if WINDOWS else "lychee")
+# Set by --other.
+OTHER = False
 DIR = "target/bootstrap"
 SOURCE = "compiler/lyc.lych"
 failed = []
@@ -84,6 +90,9 @@ def bootstrap(s):
         if r.returncode != 0:
             return False
         a, b = digest(s.path(old)), digest(s.path(new))
+        if OTHER and old == "lyc1" and a != b:
+            print("note    %s: lyc1 and lyc2 differ: the other compiler writes other code" % s.target, flush=True)
+            continue
         check(a == b, "%s: %s and %s are the same file (%s)" % (s.target, old, new, a if a == b else a + " and " + b))
     return True
 
@@ -92,7 +101,7 @@ def cross(a, b):
     """The compiler running on one system builds the one for the other."""
     out = "%s/%s-from-%s%s" % (DIR, b.target, a.target, b.ext)
     r = a.run("lyc2", "build", "--target", b.target, SOURCE, "-o", out)
-    check(r.returncode == 0 and digest(out) == digest(b.path("lyc1")), "%s: lyc2 builds the %s compiler, the same file %s" % (a.target, b.target, r.stderr.decode("utf-8", "replace")))
+    check(r.returncode == 0 and digest(out) == digest(b.path("lyc2")), "%s: lyc2 builds the %s compiler, the same file %s" % (a.target, b.target, r.stderr.decode("utf-8", "replace")))
 
 
 def lines(data):
@@ -101,7 +110,7 @@ def lines(data):
 
 def suite(s):
     """The test files of the repository, built and run by lyc2, with the result lychee gives."""
-    files = sorted(glob.glob("tests/*.lych", root_dir=ROOT)) + ["compiler/tests.lych", "compiler/check_tests.lych", "compiler/ir_tests.lych", "compiler/lsp_tests.lych"]
+    files = sorted(glob.glob("tests/*.lych", root_dir=ROOT) + glob.glob("compiler/*tests.lych", root_dir=ROOT))
     total = 0
     for f in files:
         f = f.replace("\\", "/")
@@ -120,6 +129,9 @@ def suite(s):
     for f in programs:
         a = subprocess.run([LYCHEE, "check", "--target", s.target, f], cwd=ROOT, capture_output=True)
         b = s.run("lyc2", "check", f)
+        if OTHER and a.returncode != 0 and b.returncode == 0:
+            same += 1
+            continue
         if (a.returncode, lines(a.stdout), lines(a.stderr)) == (b.returncode, lines(b.stdout), lines(b.stderr)):
             same += 1
         else:
@@ -127,24 +139,39 @@ def suite(s):
     check(same == len(programs), "%s: %d programs checked with the same output and exit code" % (s.target, same))
 
 
+def peak(p):
+    """The most memory a process that has ended held at once, in MB."""
+    if not WINDOWS:
+        return 0
+    import ctypes
+
+    counters = (ctypes.c_size_t * 9)()
+    ctypes.windll.kernel32.K32GetProcessMemoryInfo(ctypes.c_void_p(int(p._handle)), ctypes.byref(counters), ctypes.sizeof(counters))
+    # PROCESS_MEMORY_COUNTERS: two 32-bit numbers, then PeakWorkingSetSize.
+    return counters[1] / 1048576
+
+
 def times(s):
-    print("\ncompile time on %s, `build` as a whole, median (fastest) of 15 runs in ms:" % s.target)
-    for f in ["examples/hello.lych", "examples/app.lych", "compiler/tests.lych", SOURCE]:
-        cells = []
-        for name in ["lychee", "lyc2"]:
-            ts = []
-            for _ in range(15):
-                cmd = [LYCHEE] if name == "lychee" else [os.path.join(ROOT, s.path("lyc2"))]
+    print("\non %s, the whole run of the command in ms, median (fastest) of 15, and the most memory:" % s.target)
+    # The dirty bit of a disk cache or an antivirus scan falls on whoever is first: they take turns.
+    rows = [["version"]] + [["build", f, "-o", DIR + "/timed"] for f in ["examples/hello.lych", "examples/app.lych", SOURCE]] + [["check", SOURCE], ["test", "compiler/tests.lych"]]
+    compilers = {"lychee": LYCHEE, "lyc2": os.path.join(ROOT, s.path("lyc2"))}
+    for args in rows:
+        ts = {n: [] for n in compilers}
+        mem = {}
+        for _ in range(15):
+            for name, exe in compilers.items():
                 env = dict(os.environ, LYCHEE_EXE=os.path.join(ROOT, DIR, "timed"))
-                args = ["test", f] if f == "compiler/tests.lych" else ["build", f, "-o", "%s/timed" % DIR]
                 t = time.perf_counter()
-                r = subprocess.run(cmd + args, cwd=ROOT, capture_output=True, env=env)
-                ts.append((time.perf_counter() - t) * 1000)
-                if r.returncode != 0:
-                    check(False, "%s cannot build %s" % (name, f))
+                p = subprocess.Popen([exe] + args, cwd=ROOT, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, env=env)
+                p.communicate()
+                ts[name].append((time.perf_counter() - t) * 1000)
+                mem[name] = peak(p)
+                if p.returncode != 0:
+                    check(False, "%s cannot %s" % (name, " ".join(args)))
                     return
-            cells.append("%s %.0f (%.0f)" % (name, statistics.median(ts), min(ts)))
-        print("  %-28s %s" % (f, "   ".join(cells)))
+        print("  %-32s %s" % (" ".join(args[:2]), "   ".join("%s %5.1f (%5.1f) %4.0f MB" % (n, statistics.median(t), min(t), mem[n]) for n, t in ts.items())))
+    print("  size of the compiler             " + "   ".join("%s %.2f MB" % (n, os.path.getsize(p) / 1e6) for n, p in compilers.items()))
 
 
 def main():
@@ -153,7 +180,11 @@ def main():
     ap.add_argument("--time", action="store_true")
     ap.add_argument("--no-wsl", action="store_true")
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--other")
     a = ap.parse_args()
+    global LYCHEE, OTHER
+    if a.other:
+        LYCHEE, OTHER = os.path.abspath(a.other), True
     os.makedirs(os.path.join(ROOT, DIR), exist_ok=True)
     systems = [System("windows" if WINDOWS else "linux")]
     if WINDOWS and not a.no_wsl:

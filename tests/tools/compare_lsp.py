@@ -3,8 +3,12 @@ the same messages go to both, and every answer must be the same text.
 
     python tests/tools/compare_lsp.py [-k] [--seed N] [--edits N] [--only PART] [-v]
     python tests/tools/compare_lsp.py -k --time
+    python tests/tools/compare_lsp.py --lyc PATH --other recorded    the messages and answers of
+                                                                     tests/recorded/lsp.txt
+    python tests/tools/compare_lsp.py --lyc PATH --record            writes that file
 
-Builds compiler/lyc.lych with target/release/lychee (-k keeps the one in target/lyc-ir).
+Builds compiler/lyc.lych with target/release/lychee (-k keeps the one in target/lyc-ir);
+compilers.py says how to name two other compilers.
 Each file is opened as it is and asked about at its names; then come random edits, half of
 them small steps of typing and half damage (a cut line, a lost bracket, text in the wrong
 place), each followed by questions near the edit. Nothing is written into the repository:
@@ -19,18 +23,19 @@ import os
 import queue
 import random
 import re
-import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 
+import compilers
+
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 NO_ANSWER = "(no answer in 60 s)"
 EXE = ".exe" if os.name == "nt" else ""
-LYCHEE = os.path.join(ROOT, "target", "release", "lychee" + EXE)
-LYC = os.environ.get("LYC") or os.path.join(ROOT, "target", "lyc-ir" + EXE)
+# Set by main: the other compiler (None for the recorded answers), and the one that is tested.
+LYCHEE = LYC = None
 os.environ["LYCHEE_PKG"] = os.path.join(ROOT, "tests", "pkgproj", "cache")
 
 FILES = ["tests/lsp/*.lych", "tests/modules/*.lych", "tests/modules.lych", "tests/pkgproj/*.lych", "tests/errors.lych", "tests/generics.lych", "tests/closures.lych", "tests/threads.lych", "examples/*.lych", "examples/board/*.lych", "std/json.lych", "compiler/ast.lych", "compiler/pkg.lych"]
@@ -52,7 +57,11 @@ def uri(path):
 
 class Server:
     def __init__(self, exe):
-        self.p = subprocess.Popen([exe, "lsp"], cwd=ROOT, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        # "Go to definition" writes the library to the directory of temporary files, each server
+        # to one of its own: the libraries of two versions differ.
+        self.temp = tempfile.TemporaryDirectory(ignore_cleanup_errors=True)
+        env = dict(os.environ, TEMP=self.temp.name, TMP=self.temp.name, TMPDIR=self.temp.name)
+        self.p = subprocess.Popen([exe, "lsp"], cwd=ROOT, env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
         self.q = queue.Queue()
         self.err = []
         threading.Thread(target=self.read, daemon=True).start()
@@ -70,7 +79,7 @@ class Server:
                 if not line:
                     break
                 size = int(line.split(b":")[1])
-            self.q.put(self.p.stdout.read(size).decode("utf-8", "backslashreplace"))
+            self.q.put(self.p.stdout.read(size).decode("utf-8", "backslashreplace").replace(uri(self.temp.name), "file:///(temp)"))
 
     def send(self, body):
         try:
@@ -92,7 +101,8 @@ class Pair:
 
     def __init__(self, args):
         self.args = args
-        self.servers = [Server(LYCHEE), Server(LYC)]
+        self.servers = [Server(e) for e in (LYCHEE, LYC) if e]
+        self.log = []
         self.id = 0
         self.count = 0
         self.bad = []
@@ -104,21 +114,23 @@ class Pair:
         for s in self.servers:
             s.send(body)
         a = None
+        self.log.append("> " + place(json.dumps(json.loads(body), ensure_ascii=False)))
         for _ in range(answers):
-            a, b = (s.take() for s in self.servers)
+            a, b = (self.servers[0].take(), self.servers[-1].take()) if LYCHEE else [self.servers[0].take()] * 2
+            self.log.append("< " + lasting(b))
             self.count += 1
             if a != b:
                 self.differ(method, params, a, b)
             if a is None or b is None or NO_ANSWER in (a, b):
-                err = b"".join(self.servers[1].err).decode("utf-8", "replace")
-                sys.exit("%s: a server ended or hangs\n  rust   %s\n  lychee %s\n%s" % (self.where, (a or "ended")[:200], (b or "ended")[:200], err[-3000:]))
+                err = b"".join(self.servers[-1].err).decode("utf-8", "replace")
+                sys.exit("%s: a server ended or hangs\n  other  %s\n  lychee %s\n%s" % (self.where, (a or "ended")[:200], (b or "ended")[:200], err[-3000:]))
         return a
 
     def differ(self, method, params, a, b):
         if self.args.verbose or len(self.bad) < 10:
             k = next((i for i in range(min(len(a or ""), len(b or ""))) if a[i] != b[i]), min(len(a or ""), len(b or "")))
             short = {k: v for k, v in params.items() if k != "contentChanges" and not (k == "textDocument" and "text" in v)}
-            print("DIFF %s %s %s\n  rust   %s\n  lychee %s" % (self.where, method, json.dumps(short)[:300], (a or "")[max(0, k - 80):k + 200], (b or "")[max(0, k - 80):k + 200]))
+            print("DIFF %s %s %s\n  other  %s\n  lychee %s" % (self.where, method, json.dumps(short)[:300], (a or "")[max(0, k - 80):k + 200], (b or "")[max(0, k - 80):k + 200]))
         self.bad.append((self.where, method))
 
     def ask(self, method, params, answers=1):
@@ -148,14 +160,50 @@ class Pair:
         self.ask("textDocument/codeAction", {"textDocument": {"uri": u}, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 100000, "character": 0}}, "context": {"diagnostics": []}})
 
 
-def write_library():
-    """The servers write the library out for "go to definition" when its files there are not
-    those they carry. Two that do so at the same time disturb each other, so it is done here."""
-    version = re.search(r'^version = "([^"]+)"', open(os.path.join(ROOT, "Cargo.toml"), encoding="utf-8").read(), re.M).group(1)
-    out = os.path.join(tempfile.gettempdir(), "lychee-" + version, "std")
-    os.makedirs(out, exist_ok=True)
-    for path in glob.glob(os.path.join(ROOT, "std", "*.lych")):
-        shutil.copyfile(path, os.path.join(out, os.path.basename(path)))
+def place(text):
+    """A message without the path of the repository on this machine."""
+    return text.replace(uri(ROOT), "file:///(root)").replace(ROOT.replace("\\", "/"), "(root)")
+
+
+def lasting(text):
+    """An answer without what changes for other reasons: what the library offers, and where its
+    definitions are."""
+    if not text or text == NO_ANSWER:
+        return "(nothing)"
+    m = json.loads(text)
+    result = m.get("result")
+    if isinstance(result, dict) and "items" in result:
+        # Names of the program sort under 0 and 1, those of the library after them.
+        result["items"] = [{k: v for k, v in i.items() if k != "documentation"} for i in result["items"] if i.get("sortText", "2")[0] in "01"]
+    for x in result if isinstance(result, list) else [result]:
+        if isinstance(x, dict) and "(temp)" in str(x.get("uri")):
+            x["range"] = "(somewhere)"
+    if isinstance(result, dict) and len(str(result.get("contents"))) > 1500:
+        result["contents"] = "(long)"
+    text = place(json.dumps(m, ensure_ascii=False, separators=(",", ":")))
+    return compilers.tidy(re.sub(r"\((?:root|temp)\)[^'\" ]*", lambda x: x.group(0).replace("\\\\", "/"), text))
+
+
+def replay():
+    """Sends the recorded messages and compares the answers with the recorded ones."""
+    s = Server(LYC)
+    same = total = 0
+    sent = ""
+    for line in compilers.read_record("lsp.txt").rstrip("\n").split("\n"):
+        if line.startswith("> "):
+            sent = line
+            s.send(line[2:].replace("file:///(root)", uri(ROOT)).encode("utf-8"))
+        else:
+            total += 1
+            got = lasting(s.take())
+            if got == line[2:]:
+                same += 1
+            elif total - same <= 10:
+                k = next((i for i, (x, y) in enumerate(zip(got, line[2:])) if x != y), 0)
+                print("DIFF %s\n  recorded %s\n  now      %s" % (sent[:300], line[2:][max(0, k - 80):k + 200], got[max(0, k - 80):k + 200]))
+    s.p.stdin.close()
+    print("%d of %d answers the same" % (same, total))
+    sys.exit(same != total)
 
 
 def position(text, i):
@@ -192,7 +240,7 @@ def session(pair, rng, name, text, edits):
     pair.open(u, text)
     pair.document(u)
     names = [m.start() for m in re.finditer(r"[A-Za-z_]\w*", text)]
-    for i in rng.sample(names, min(len(names), 120)):
+    for i in rng.sample(names, min(len(names), 120 if LYCHEE else 30)):
         pair.questions(u, position(text, i + rng.randrange(2)), rng.random() < 0.25)
     original = text
     for k in range(edits):
@@ -241,7 +289,7 @@ def measure(args):
     for name in ["compiler/check.lych", "examples/app.lych", "examples/hello.lych"]:
         path = os.path.join(ROOT, name)
         text = open(path, encoding="utf-8", newline="").read()
-        for label, exe in [("Rust", LYCHEE), ("Lychee", LYC)]:
+        for label, exe in [(compilers.side(LYCHEE), LYCHEE), ("lyc", LYC)]:
             s = Server(exe)
             u = uri(path)
             times = []
@@ -268,16 +316,18 @@ def main():
     ap.add_argument("--only", default="", help="only files with this in their name")
     ap.add_argument("--time", action="store_true")
     ap.add_argument("-v", "--verbose", action="store_true")
+    compilers.options(ap)
     args = ap.parse_args()
-    if not args.k:
-        subprocess.run([LYCHEE, "build", os.path.join(ROOT, "compiler", "lyc.lych"), "-o", LYC], check=True, stdout=subprocess.DEVNULL)
+    global LYCHEE, LYC
+    LYCHEE, LYC = compilers.choose(args, args.k)
+    if args.other == "recorded" and not args.record:
+        return replay()
     if args.time:
         return measure(args)
     texts = dict(EXTRA)
-    for pattern in FILES:
+    for pattern in ["tests/lsp/*.lych"] if args.record else FILES:
         for path in sorted(glob.glob(os.path.join(ROOT, pattern))):
             texts[os.path.relpath(path, ROOT).replace("\\", "/")] = open(path, encoding="utf-8").read()
-    write_library()
     pair = Pair(args)
     if not args.only:
         odd_messages(pair)
@@ -288,9 +338,11 @@ def main():
     pair.ask("shutdown", None)
     pair.message("exit", None, 0)
     codes = [s.p.wait(timeout=20) for s in pair.servers]
-    if codes != [0, 0]:
+    if any(codes):
         print("exit codes: %s" % codes)
         pair.bad.append(("the end", "exit"))
+    if args.record:
+        return compilers.write_record("lsp.txt", "\n".join(pair.log) + "\n")
     print("%d of %d answers the same" % (pair.count - len(pair.bad), pair.count))
     sys.exit(1 if pair.bad else 0)
 

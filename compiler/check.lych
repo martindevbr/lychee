@@ -73,6 +73,8 @@ struct PxProgram {
 	exports []map[str][]str
 	// every definition of a user file by the name as written
 	homes map[str][]PxHome
+	// the functions of the library are all read and checked, not only those that are reached
+	check_all bool
 }
 
 // The names one file sees. A standard file has none: the standard library shares one
@@ -4823,7 +4825,7 @@ fn ck_program(c PxCk, prog PxProgram) PxCheckOut {
 	// The functions of the program are all checked; of the library, the ones that the program
 	// reaches, each when a checked body first names it. LYCHEE_CHECK=all checks every function
 	// of the library, for those who work on it.
-	all := (env("LYCHEE_CHECK") or "") == "all"
+	all := prog.check_all
 	r := CkReach{index: make(map[str]int), wanted: make([]bool, len(prog.funcs)), todo: []}
 	for i, f in prog.funcs { r.index[f.name] = i }
 	for i, f in prog.funcs {
