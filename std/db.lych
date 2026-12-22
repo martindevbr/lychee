@@ -258,17 +258,24 @@ fn __db_upper(keys []str, k str) int {
 
 // ---- errors ----
 
-// Stops the program: a page could not be read or does not make sense.
+// Stops with a runtime error: a page could not be read or does not make sense. Under
+// http_serve that ends one request and not the program, so the database is closed first, with
+// what was not committed dropped: nothing more is written to a damaged file.
 fn __db_die(db Db, what str) {
-	__eprint("db: ${what} in ${db.path}\n")
-	exit(3)
+	if db.open {
+		db.open = false
+		__os_close(db.fd)
+		__os_close(db.wal)
+	}
+	__trap("db: ${what} in ${db.path}", "std/db")
 }
 
 fn __db_check(db Db) {
 	if !db.open { __db_die(db, "database used after db_close") }
 	// A copy in another thread has its own cache of the same file: the two would overwrite
 	// each other's pages.
-	if db.owner != __free_lists { __db_die(db, "a Db works only in the thread that opened it: open it there and let the others ask over a channel, or serve with web_serve, which runs the handler on one thread") }
+	// The files stay open, for the thread that owns them.
+	if db.owner != __free_lists { __trap("db: a Db works only in the thread that opened it: open it there and let the others ask over a channel, or serve with web_serve, which runs the handler on one thread, in ${db.path}", "std/db") }
 }
 
 // ---- the frame cache ----
@@ -343,7 +350,13 @@ fn __db_new_node(p int, kind int) DbNode {
 	return DbNode{page: p, kind: kind, keys: make([]str, 0), vals: make([]str, 0), ovf: make([]int, 0), kids: make([]int, 0)}
 }
 
-// Offset of cell i of the page at b, checked to lie inside the page.
+// Checks that the n slots of the page at b, from offset first on, lie inside the page.
+fn __db_slots(db Db, b int, first int, n int) {
+	if first + n * 2 > 4096 { __db_die(db, "damaged page") }
+}
+
+// Offset of cell i of the page at b, checked to lie inside the page. __db_slots has checked
+// the slots.
 fn __db_cell(db Db, b int, first int, i int) int {
 	off := __db_r16(b + first + i * 2)
 	if off < first || off + 6 > 4096 { __db_die(db, "damaged page") }
@@ -356,6 +369,7 @@ fn __db_decode(db Db, p int, b int) DbNode {
 	n := __db_new_node(p, kind)
 	count := __db_r16(b + 2)
 	if kind == 1 {
+		__db_slots(db, b, 8, count)
 		size := 8
 		for i in 0..count {
 			at := __db_cell(db, b, 8, i)
@@ -378,7 +392,10 @@ fn __db_decode(db Db, p int, b int) DbNode {
 			}
 		}
 		n.size = size
+		// Cells that overlap could hold more than fits when the page is written again.
+		if size > 4096 { __db_die(db, "damaged page ${p}") }
 	} else if kind == 2 {
+		__db_slots(db, b, 12, count)
 		append(n.kids, __db_r32(b + 8))
 		size := 12
 		for i in 0..count {
@@ -389,6 +406,7 @@ fn __db_decode(db Db, p int, b int) DbNode {
 			append(n.kids, __db_r32(b + at + 2 + kl))
 			size += 8 + kl
 		}
+		if size > 4096 { __db_die(db, "damaged page ${p}") }
 		n.size = size
 	} else if kind == 3 {
 		if count > 4088 { __db_die(db, "damaged page ${p}") }
@@ -575,20 +593,21 @@ fn __db_ovf_write(db Db, v str) int {
 
 fn __db_ovf_read(db Db, o int) str {
 	n := o & 4294967295
+	if n > db.npages * 4088 { __db_die(db, "damaged overflow chain") }
 	out := make([]byte, n)
 	ob := __buf(__addr(out))
 	done := 0
 	p := o >> 32
 	while p != 0 && done < n {
 		if c := __db_cached(db, p) {
-			if c.kind != 3 || done + len(c.data) > n { __db_die(db, "damaged overflow chain at page ${p}") }
+			if c.kind != 3 || len(c.data) == 0 || done + len(c.data) > n { __db_die(db, "damaged overflow chain at page ${p}") }
 			__copy(ob + done, __buf(__addr(c.data)), len(c.data))
 			done += len(c.data)
 			p = c.next
 		} else {
 			a := __db_frame(db, p)
 			k := __db_r16(a + 2)
-			if __ldb(a) != 3 || k > 4088 || done + k > n { __db_die(db, "damaged overflow chain at page ${p}") }
+			if __ldb(a) != 3 || k == 0 || k > 4088 || done + k > n { __db_die(db, "damaged overflow chain at page ${p}") }
 			__copy(ob + done, a + 8, k)
 			done += k
 			p = __db_r32(a + 4)
@@ -617,12 +636,16 @@ fn __db_value(db Db, n DbNode, i int) str {
 	return n.vals[i]
 }
 
+// Levels a tree can have. A page holds at least three children, so a sound file, of at most
+// 2^32 pages, never comes near it: a deeper walk goes round in circles.
+const __DB_DEPTH = 32
+
 // The value stored for key k. Pages that are not decoded are searched where they lie.
 fn __db_find(db Db, k str) ?str {
 	kb := __buf(__addr(k))
 	kl := len(k)
 	p := db.root
-	while true {
+	for depth in 0..__DB_DEPTH {
 		if c := __db_cached(db, p) {
 			if c.kind == 2 {
 				p = c.kids[__db_upper(c.keys, k)]
@@ -636,32 +659,32 @@ fn __db_find(db Db, k str) ?str {
 			kind := __ldb(a)
 			count := __db_r16(a + 2)
 			if kind == 2 {
+				__db_slots(db, a, 12, count)
 				lo := 0
 				hi := count
 				while lo < hi {
 					mid := (lo + hi) >> 1
 					at := a + __db_cell(db, a, 12, mid)
-					if __db_cmp(at + 2, __db_r16(at), kb, kl) <= 0 { lo = mid + 1 } else { hi = mid }
+					n := __db_r16(at)
+					if at - a + 6 + n > 4096 { __db_die(db, "damaged page ${p}") }
+					if __db_cmp(at + 2, n, kb, kl) <= 0 { lo = mid + 1 } else { hi = mid }
 				}
 				if lo == 0 {
 					p = __db_r32(a + 8)
 				} else {
+					// Its key was compared, and so checked, on the way.
 					at := a + __db_cell(db, a, 12, lo - 1)
 					p = __db_r32(at + 2 + __db_r16(at))
 				}
 			} else if kind == 1 {
-				lo := 0
-				hi := count
-				while lo < hi {
-					mid := (lo + hi) >> 1
-					at := a + __db_cell(db, a, 8, mid)
-					if __db_cmp(at + 6, __db_r16(at), kb, kl) < 0 { lo = mid + 1 } else { hi = mid }
-				}
+				lo := __db_raw_lower(db, a, count, k)
 				if lo == count { return none }
 				at := a + __db_cell(db, a, 8, lo)
 				n := __db_r16(at)
+				if at - a + 6 + n > 4096 { __db_die(db, "damaged page ${p}") }
 				if __db_cmp(at + 6, n, kb, kl) != 0 { return none }
 				vl := __db_r32(at + 2)
+				if vl & 2147483648 != 0 && at - a + 14 + n > 4096 { __db_die(db, "damaged page ${p}") }
 				if vl & 2147483648 != 0 { return __db_ovf_read(db, (__db_r32(at + 6 + n) << 32) | __db_r32(at + 10 + n)) }
 				if at - a + 6 + n + vl > 4096 { __db_die(db, "damaged page ${p}") }
 				return __db_str(at + 6 + n, vl)
@@ -670,6 +693,7 @@ fn __db_find(db Db, k str) ?str {
 			}
 		}
 	}
+	__db_die(db, "damaged tree")
 	return none
 }
 
@@ -684,8 +708,10 @@ fn __db_set(db Db, k str, v str) {
 		if i != len(n.keys) { rightmost = false }
 		append(path, n)
 		append(idxs, i)
+		if len(path) > __DB_DEPTH { __db_die(db, "damaged tree") }
 		n = __db_node(db, n.kids[i])
 	}
+	if n.kind != 1 { __db_die(db, "damaged tree") }
 	__db_touch(db, n)
 	o := 0
 	vv := v
@@ -786,8 +812,10 @@ fn __db_unset(db Db, k str) bool {
 		i := __db_upper(n.keys, k)
 		append(path, n)
 		append(idxs, i)
+		if len(path) > __DB_DEPTH { __db_die(db, "damaged tree") }
 		n = __db_node(db, n.kids[i])
 	}
+	if n.kind != 1 { __db_die(db, "damaged tree") }
 	i := __db_lower(n.keys, k)
 	if i >= len(n.keys) || n.keys[i] != k { return false }
 	__db_touch(db, n)
@@ -834,7 +862,8 @@ fn __db_unset(db Db, k str) bool {
 // Appends to out the items with lo <= key < hi (hi "" for no end) under page p, in key
 // order or in reverse, until out holds `limit` items (0 for no limit). Returns true when
 // the walk is over: the limit is reached or a key past the range was seen.
-fn __db_walk(db Db, p int, lo str, hi str, rev bool, limit int, out []DbItem) bool {
+fn __db_walk(db Db, p int, lo str, hi str, rev bool, limit int, out []DbItem, depth int) bool {
+	if depth > __DB_DEPTH { __db_die(db, "damaged tree") }
 	n := __db_view(db, p)
 	if n.kind == 2 {
 		first := __db_upper(n.keys, lo)
@@ -843,16 +872,17 @@ fn __db_walk(db Db, p int, lo str, hi str, rev bool, limit int, out []DbItem) bo
 		if rev {
 			c := last
 			while c >= first {
-				if __db_walk(db, n.kids[c], lo, hi, rev, limit, out) { return true }
+				if __db_walk(db, n.kids[c], lo, hi, rev, limit, out, depth + 1) { return true }
 				c -= 1
 			}
 		} else {
 			for c in first..last + 1 {
-				if __db_walk(db, n.kids[c], lo, hi, rev, limit, out) { return true }
+				if __db_walk(db, n.kids[c], lo, hi, rev, limit, out, depth + 1) { return true }
 			}
 		}
 		return false
 	}
+	if n.kind != 1 { __db_die(db, "damaged tree") }
 	if rev {
 		i := len(n.keys) - 1
 		if hi != "" { i = __db_lower(n.keys, hi) - 1 }
@@ -877,7 +907,7 @@ fn __db_walk(db Db, p int, lo str, hi str, rev bool, limit int, out []DbItem) bo
 
 fn __db_range(db Db, lo str, hi str, rev bool, limit int) []DbItem {
 	out := make([]DbItem, 0)
-	__db_walk(db, db.root, lo, hi, rev, limit, out)
+	__db_walk(db, db.root, lo, hi, rev, limit, out, 0)
 	return out
 }
 
@@ -1038,8 +1068,10 @@ fn __db_main_epoch(db Db) int {
 		if zero { return -1 }
 	}
 	if got < 4096 || __as_str(db.page)[..8] != "LYCHDB01" || __ld(b + 40) != __db_sum(7, b, 40) { return -2 }
-	if __ld(b + 56) == __db_sum(9, b + 48, 8) { return __ld(b + 48) }
-	return 0
+	if __ld(b + 56) != __db_sum(9, b + 48, 8) { return 0 }
+	// Epochs are above 0: anything else would read as one of the answers above.
+	if __ld(b + 48) < 1 { return -2 }
+	return __ld(b + 48)
 }
 
 // Copies the complete records of the log into the main file. old: only when they were written
@@ -1060,8 +1092,12 @@ fn __db_replay(db Db, old bool) !bool {
 		if __ld(rb + 32 + body) != __db_sum(13, rb, 32 + body) || __ld(rb + 40 + body) != 5642810640193604677 { break }
 		// The first page of a record is the meta page.
 		if old && __ld(rb + 40 + 48) != 0 { break }
+		// Its count of pages: a page that is new to the file is in the record.
+		pages := __ld(rb + 40 + 24)
+		if __ld(rb + 32) != 0 || pages > __os_size(db.fd) / 4096 + n { fail "db: the log of ${db.path} is damaged" }
 		for k in 0..n {
 			e := rb + 32 + k * 4104
+			if __ld(e) < 0 || __ld(e) >= pages { fail "db: the log of ${db.path} is damaged" }
 			if !__os_pwrite(db.fd, e + 8, 4096, __ld(e) * 4096) { fail "db: cannot write ${db.path}" }
 		}
 		off += 48 + body
@@ -1097,7 +1133,9 @@ fn __db_recover(db Db) ! {
 		epoch = __db_main_epoch(db)
 		if epoch < 0 { fail "db: ${db.path} is not a database or its first page is damaged" }
 	}
-	if __ld(b + 8) != 4096 { fail "db: ${db.path} is not a database or its first page is damaged" }
+	// Without a root inside the file, or with a count of pages that the file does not have.
+	n := __ld(b + 24)
+	if __ld(b + 8) != 4096 || n < 2 || n > __os_size(db.fd) / 4096 || __ld(b + 16) < 1 || __ld(b + 16) >= n || __ld(b + 32) < 0 || __ld(b + 32) >= n { fail "db: ${db.path} is not a database or its first page is damaged" }
 	db.root = __ld(b + 16)
 	db.npages = __ld(b + 24)
 	db.free = __ld(b + 32)
@@ -1261,7 +1299,10 @@ fn db_delete(db Db, key str) !bool {
 fn __db_items(db Db, lo str, hi str, limit int) []DbItem {
 	__db_check(db)
 	items := __db_range(db, lo, hi, false, limit)
-	for it in items { it.key = it.key[1..] }
+	for it in items {
+		if it.key == "" { __db_die(db, "damaged page") }
+		it.key = it.key[1..]
+	}
 	return items
 }
 
@@ -1647,7 +1688,8 @@ fn __db_lead(db Db, q Query) Query {
 
 // The rows with lo <= key < hi under page p, in key order or in reverse. Leaves that are
 // not decoded are read where they lie, from a copy. Returns true when the scan is over.
-fn __db_walk_rows(db Db, p int, lo str, hi str, rev bool, s DbScan) bool {
+fn __db_walk_rows(db Db, p int, lo str, hi str, rev bool, s DbScan, depth int) bool {
+	if depth > __DB_DEPTH { __db_die(db, "damaged tree") }
 	c := DbNode{}
 	decoded := false
 	if d := __db_cached(db, p) {
@@ -1669,17 +1711,18 @@ fn __db_walk_rows(db Db, p int, lo str, hi str, rev bool, s DbScan) bool {
 		if rev {
 			k := last
 			while k >= first {
-				if __db_walk_rows(db, c.kids[k], lo, hi, rev, s) { return true }
+				if __db_walk_rows(db, c.kids[k], lo, hi, rev, s, depth + 1) { return true }
 				k -= 1
 			}
 		} else {
 			for k in first..last + 1 {
-				if __db_walk_rows(db, c.kids[k], lo, hi, rev, s) { return true }
+				if __db_walk_rows(db, c.kids[k], lo, hi, rev, s, depth + 1) { return true }
 			}
 		}
 		return false
 	}
 	if decoded {
+		if c.kind != 1 { __db_die(db, "damaged tree") }
 		count := len(c.keys)
 		i := __db_lower(c.keys, lo)
 		step := 1
@@ -1719,9 +1762,10 @@ fn __db_walk_rows(db Db, p int, lo str, hi str, rev bool, s DbScan) bool {
 		at := b + __db_cell(db, b, 8, i)
 		kl := __db_r16(at)
 		vl := __db_r32(at + 2)
+		if at - b + 6 + kl > 4096 { __db_die(db, "damaged page ${p}") }
 		if rev && __db_cmp(at + 6, kl, lb, len(lo)) < 0 { return true }
 		if !rev && hi != "" && __db_cmp(at + 6, kl, hb, len(hi)) >= 0 { return true }
-		if kl < s.pre + 8 || at - b + 6 + kl > 4096 { __db_die(db, "damaged page ${p}") }
+		if kl < s.pre + 8 { __db_die(db, "damaged page ${p}") }
 		id := 0
 		if s.index {
 			for j in 0..8 { id = (id << 8) | __ldb(at + 6 + kl - 8 + j) }
@@ -1731,6 +1775,7 @@ fn __db_walk_rows(db Db, p int, lo str, hi str, rev bool, s DbScan) bool {
 		}
 		for j in 0..8 { id = (id << 8) | __ldb(at + 6 + s.pre + j) }
 		if vl & 2147483648 != 0 {
+			if at - b + 14 + kl > 4096 { __db_die(db, "damaged page ${p}") }
 			v := __db_ovf_read(db, (__db_r32(at + 6 + kl) << 32) | __db_r32(at + 10 + kl))
 			if __db_scan_row(db, s, id, __buf(__addr(v)), len(v)) { return true }
 		} else {
@@ -1744,13 +1789,16 @@ fn __db_walk_rows(db Db, p int, lo str, hi str, rev bool, s DbScan) bool {
 
 // In the image of a leaf at b with count cells, the index of the first key >= k.
 fn __db_raw_lower(db Db, b int, count int, k str) int {
+	__db_slots(db, b, 8, count)
 	kb := __buf(__addr(k))
 	lo := 0
 	hi := count
 	while lo < hi {
 		mid := (lo + hi) >> 1
 		at := b + __db_cell(db, b, 8, mid)
-		if __db_cmp(at + 6, __db_r16(at), kb, len(k)) < 0 { lo = mid + 1 } else { hi = mid }
+		n := __db_r16(at)
+		if at - b + 6 + n > 4096 { __db_die(db, "damaged page") }
+		if __db_cmp(at + 6, n, kb, len(k)) < 0 { lo = mid + 1 } else { hi = mid }
 	}
 	return lo
 }
@@ -1800,7 +1848,7 @@ fn __db_select_scan(db Db, q Query, scan DbScan, want int) bool {
 		in_order = order == "id"
 		scan.pre = len(pre)
 		if in_order || scan.count_only { scan.want = want }
-		if __strcmp(lo, hi) < 0 { __db_walk_rows(db, db.root, lo, hi, in_order && q.desc, scan) }
+		if __strcmp(lo, hi) < 0 { __db_walk_rows(db, db.root, lo, hi, in_order && q.desc, scan, 0) }
 	} else {
 		ip := "i${t}\x00${q.where}\x00"
 		lo := ip
@@ -1821,7 +1869,7 @@ fn __db_select_scan(db Db, q Query, scan DbScan, want int) bool {
 		in_order = q.eq != none && order == "id"
 		scan.index = true
 		if in_order || scan.count_only { scan.want = want }
-		__db_walk_rows(db, db.root, lo, hi, in_order && q.desc, scan)
+		__db_walk_rows(db, db.root, lo, hi, in_order && q.desc, scan, 0)
 	}
 	return in_order
 }

@@ -132,20 +132,20 @@ same_text(a str, b str) bool
 
 **Passwords.** `password_hash` runs scrypt with N = 2^15, r = 8, p = 1 (32 MB of memory, about 0.2 s on a laptop) over a random 16-byte salt and returns text such as `$scrypt$ln=15,r=8,p=1$<salt>$<hash>`, the salt and the 32-byte hash in base64 without padding. Store that text; `password_check` reads the parameters back from it, so hashes made with other parameters keep working when the defaults change. It refuses hashes that ask for more than ln=20, r=32 or p=16, so a changed row in a database cannot make one check take minutes or gigabytes, and compares in constant time. scrypt was chosen over Argon2id because it needs only SHA-256 and Salsa20/8, both small, and it has official test vectors (RFC 7914), which tests/password.lych checks along with the PBKDF2 vectors of the same RFC. With 32 MB per check, a server that checks many logins at once needs that much memory for each.
 
-The signature checks read numbers leniently: an RSA signature may come without its leading zero bytes, and the two numbers of an ECDSA signature may have extra leading zeros or a wrong outer length byte as long as they fill the signature. Neither lets a signature pass for another key or message.
+The signature checks accept one form of each signature: an RSA signature is as long as the modulus (RFC 8017), and an ECDSA signature is exact DER. A key or a nonce of a wrong length stops the program with a message.
 
 `hash` is `"sha256"`, `"sha384"` or `"sha512"` and `digest` is the hash of the signed message. RSA keys are the big-endian modulus and exponent; an ECDSA key is the uncompressed point (`04`, x, y) and the signature is DER. SHA-256 itself is in std/hash. `ecdsa_sign` takes its nonce from the key and the digest (RFC 6979), so it needs no random numbers and gives the same signature each time; `pem_private_key` of std/x509 reads a key from a file. There are no RSA signatures.
 
-**Time and keys.** In compiled programs `ecdsa_sign`, `ecdsa_public`, `x25519`, HMAC, ChaCha20-Poly1305 and, on processors with the AES instructions, AES-GCM have no branch and no memory address that depends on the key or the nonce. [tests/tools/ct_trace.py](../tests/tools/ct_trace.py) checks it on Linux, once a week in CI or by hand because it takes minutes: it runs each operation one instruction at a time with keys such as 1, the largest one and random ones, and compares every instruction address and every memory address. A P-256 signature is the same 767,091 addresses for each. This covers neither power or electromagnetic measurements, nor faults, nor what the processor does by speculation, and copies of keys in freed memory are only partly erased. The interpreter gives no such guarantee.
+**Time and keys.** `ecdsa_sign`, `ecdsa_public`, `x25519`, HMAC, HKDF, ChaCha20-Poly1305 and AES-GCM have no branch and no memory address that depends on the key or the nonce. [tests/tools/ct_trace.py](../tests/tools/ct_trace.py) checks it on Linux, once a week in CI or by hand because it takes minutes: it runs each operation one instruction at a time with keys such as 1, the largest one and random ones, and compares every instruction address and every memory address. A P-256 signature is the same 767,091 addresses for each. This covers neither power or electromagnetic measurements, nor faults, nor what the processor does by speculation, and copies of keys in freed memory are only partly erased. [tests/tools/constant_time.py](../tests/tools/constant_time.py) checks the same functions, as Lychee code, by following secrets through the interpreter.
 
-Speed, on 16 KB messages (see [Measurements](MEASUREMENTS.md#https-and-cryptography)): ChaCha20-Poly1305 about 1,950 MB/s, AES-128-GCM about 3,200 MB/s and SHA-256 about 2,000 MB/s on a processor with the AES, SHA and AVX2 instructions. Without them they run at about 150, 75 and 120 MB/s, and AES reads lookup tables, so its time can depend on the key. SHA-384 and SHA-512 run at about 670 MB/s. One X25519 product takes about 0.05 ms, an ECDSA check 0.09 ms on P-256 and 0.29 ms on P-384, and an RSA 2048 check 0.06 ms; these need no special instructions. The first ECDSA check on a curve in each thread also makes a table that is kept (3 to 4 KB). The signature checks take a time that depends on the numbers, which are public. A P-256 signature takes about 0.04 ms; the first one in a program also makes a table of 64 KB in 1 ms.
+Speed, on 16 KB messages (see [Measurements](MEASUREMENTS.md#https-and-cryptography)): ChaCha20-Poly1305 about 1,950 MB/s, AES-128-GCM about 3,200 MB/s and SHA-256 about 2,000 MB/s on a processor with the AES, SHA and AVX2 instructions. Without them they run at about 150, 38 and 120 MB/s. No branch or address in the ciphers and hashes depends on a key or a message, with those instructions or without them ([SECURITY-REVIEW.md](SECURITY-REVIEW.md#constant-time)). SHA-384 and SHA-512 run at about 670 MB/s. One X25519 product takes about 0.05 ms, an ECDSA check 0.09 ms on P-256 and 0.29 ms on P-384, and an RSA 2048 check 0.06 ms; these need no special instructions. The first ECDSA check on a curve in each thread also makes a table that is kept (3 to 4 KB). The signature checks take a time that depends on the numbers, which are public. A P-256 signature takes about 0.04 ms; the first one in a program also makes a table of 64 KB in 1 ms.
 
 ## std/x509
 
 Certificates in DER form and private keys, for the TLS client of Linux and the https server.
 
 ```
-struct X509Cert { der, tbs, sig_alg, sig, issuer, subject, not_before, not_after, key_alg, key, key_e, is_ca, dns, ips, server_ok, sign_ok }
+struct X509Cert { der, tbs, sig_alg, sig, issuer, subject, not_before, not_after, key_alg, key, key_e, is_ca, path_len, dns, ips, server_ok, sign_ok, ... }
 x509_parse(der []byte) !X509Cert
 x509_signed_by(c X509Cert, issuer X509Cert) bool
 x509_host_ok(c X509Cert, host str) bool          DNS names with a leading `*.` for one label, IPv4 addresses
@@ -154,7 +154,7 @@ pem_certificates(text str) [][]byte              the DER of each CERTIFICATE blo
 pem_private_key(text str) !EcKey                 .curve and .key of a P-256 or P-384 key, PKCS #8 or SEC 1, for ecdsa_sign
 ```
 
-`x509_verify` takes the chain as a server sends it, its own certificate first, and fails with the reason: wrong host, expired, not meant for a server, not from a trusted authority. It checks every signature, the validity dates of each certificate, the CA flag and key usage of the issuers and the extended key usage of the server certificate. It does not check revocation or name constraints, and it does not fetch missing intermediates.
+`x509_verify` takes the chain as a server sends it, its own certificate first, and fails with the reason: wrong host, expired, not meant for a server, not from a trusted authority. It follows RFC 5280: every signature, the validity dates, the CA flag, path length, key usage and extended key usage, name constraints, critical extensions and key sizes. It does not check revocation or certificate policies, and it does not fetch missing intermediates. [SECURITY-REVIEW.md](SECURITY-REVIEW.md#certificates-rfc-5280-and-rfc-6125) lists each rule.
 
 ## std/tls13
 
@@ -559,7 +559,7 @@ Keys of the tables live in the same tree as the keys of `db_put`, under a differ
 - The pages a transaction changes stay in memory until the commit: a transaction of a million new short keys and values takes about 250 MB. Commit in batches of some thousands when loading a lot of data.
 - The file does not shrink. Pages freed by deletions are reused by later writes; a page that is only partly empty is not merged with its neighbors.
 - An index keeps the first 400 bytes of a text value. Queries still compare whole values, but rows whose indexed values share their first 400 bytes come out of an index in id order.
-- A page that cannot be read or does not make sense stops the program with exit code 3 and a message naming the file (`db: damaged page 12 in app.db`). Writes report their errors through `!`.
+- A page that cannot be read or does not make sense is a runtime error naming the file (`trap: db: damaged page 12 in app.db`): it stops the program, or ends one request of `http_serve`, and closes the database. Writes report their errors through `!`.
 - No SQL, no joins, one field per index, and conditions that all have to hold (`also`), not one or the other. For an OR, join two queries in code.
 
 ## std/js
@@ -570,38 +570,6 @@ Only for programs built with `lyc build --target wasm`; see [WASM.md](WASM.md#ja
 js(code str, args []str) str                  runs JavaScript, the body of a function of `a`, the list of texts; returns its result as text
 js_on(code str, args []str, f fn(str)) str    the same, and back(text) in the code, now or later, calls f(text)
 ```
-
-## std/process
-
-Other programs, started directly instead of through the shell. For a command line with pipes and redirections, `run` of the core is shorter.
-
-```
-exec(args []str, o Exec) !ExecResult      runs a program and waits for it
-
-struct Exec {                             every field may be left out
-	input str                             its standard input
-	env map[str]str                       variables added to its environment, or replaced
-	shared bool                           it uses this program's input and outputs; nothing is collected
-	timeout int                           milliseconds until it is stopped; 0 for no limit
-	keep int                              bytes of each output that are kept; 0 keeps all
-}
-struct ExecResult { code int, out str, err str, timed_out bool }
-```
-
-```
-r := exec(["git", "log", "-1", "--format=%s"], Exec{})?
-if r.code != 0 { fail r.err }
-vars := make(map[str]str)
-vars["PORT"] = "8080"
-code := exec(["server", "--name", "a \"b\" & c"], Exec{env: vars, shared: true})?.code
-```
-
-- `args[0]` is a path, or a name that the system looks up in `PATH`. Every other item arrives in the program as one argument, whatever characters it has; nothing is expanded.
-- `exec` fails only when the program cannot be started, with the reason of the system: `cannot run gti: No such file or directory (os error 2)`.
-- `code` is a signed 32-bit number. On Linux a program that a signal ended gives minus the number of the signal, so that it differs from every exit code.
-- At the time limit the program is stopped, with the programs it started when its outputs are collected (on Windows, always), and `timed_out` is true. What it had written by then is in `out` and `err`.
-- With `keep`, a longer output keeps its first three quarters of that many bytes and the last quarter, with the line `[... 1234 bytes left out ...]` between them. An endless program then costs no memory.
-- With `shared`, Ctrl+C reaches both programs, as with a program started from a script.
 
 ## std/web
 
@@ -614,6 +582,7 @@ fn handle(req Request, w Web) !Response {
 	if route(c, "GET", "/") { return web_page(c, PAGE, db_fields(["user", c.session["user"] or ""])) }
 	if route(c, "GET", "/notes/:id") { return web_text(c, 200, "note ${c.params["id"]}") }
 	if route(c, "POST", "/login") {
+		if web_limit(c, "login", 10, 600) { return web_text(c, 429, "too many attempts; wait ten minutes") }
 		if password_check(c.form["password"] or "", stored_hash) { web_login(c, c.form["name"] or "") }
 		return web_redirect(c, "/")
 	}
@@ -635,7 +604,7 @@ web_setup() !Web           the key from WEB_KEY (32 characters or more), else fr
 web_csp() str              the default Content-Security-Policy
 
 struct Web {
-	key []byte             signs session cookies and CSRF tokens; web() stops the program without one
+	key []byte             encrypts session cookies and signs CSRF tokens; web() stops the program without one
 	https bool             Secure cookies, the __Host-session name, HSTS; set by http_tls, set it yourself behind a TLS proxy
 	files str              directory of static files served at their path, "" for none
 	cache int              max-age of static files in seconds; 0 sends no-cache (checked each time by ETag)
@@ -644,6 +613,7 @@ struct Web {
 	csp str                Content-Security-Policy of HTML answers; "" is web_csp()
 	headers map[str]str    added to every answer, replacing the defaults; a value "" removes one
 	no_csrf []str          path prefixes whose unsafe requests skip the CSRF check, such as "/api/"
+	rate int               most requests a minute from one client address, more get 429; 0 is no limit
 	store ?Db              keep sessions in this database instead of in the cookie (web_serve only)
 }
 ```
@@ -657,6 +627,7 @@ web(req Request, w Web) Ctx
 
 struct Ctx {
 	req Request    method str    path str
+	ip str                     address of the client, also behind a proxy (see Limits)
 	query map[str]str          the query string, decoded
 	form map[str]str           fields of a urlencoded or multipart body
 	files map[str]Upload       files of a multipart body, by field name
@@ -673,6 +644,7 @@ struct Upload { name str, type str, size int, data str, path str, field str, is_
 `web` reads the cookies, checks the session cookie, parses the query and the form and checks the request. It sets `c.stop`, which the handler returns first, when:
 
 - the request is a GET or HEAD for a file under `w.files` (the file, or 304);
+- the client address has sent more than `rate` requests in a minute: 429;
 - the body is larger than `max_body`, or than what `http_max_body` allows on that path: 413;
 - a multipart body is malformed: 400 with the reason;
 - the method is not GET, HEAD, OPTIONS or TRACE and the path does not start with one of `no_csrf`, and the request comes from another site (`Sec-Fetch-Site: cross-site`, or an `Origin` that is `null` or not the `Host` or `X-Forwarded-Host`), or it lacks the session's CSRF token in the form field `csrf` or the header `X-CSRF-Token`: 403.
@@ -754,14 +726,30 @@ A header already in the answer is kept, and `w.headers` replaces the defaults fo
 
 ### Sessions
 
-The session cookie is `session` (`__Host-session` with `w.https`), HttpOnly, SameSite=Lax, Path=/, with Max-Age of the session lifetime. Its value is the session data, its end time and a random 144-bit id, in base64url, then a dot and an HMAC-SHA256 of it under the key. A cookie that was changed, signed with another key, cut or past its end gives a new, empty session, without an error. The CSRF token is an HMAC of the session id, so it is tied to the session and needs no storage.
+The session cookie is `session` (`__Host-session` with `w.https`), HttpOnly, SameSite=Lax, Path=/, with Max-Age of the session lifetime. Its value is the session data, its end time and a random 144-bit id, encrypted with ChaCha20-Poly1305: 16 random bytes, from which and from the key the cookie gets a key of its own, then the sealed text, in base64url. The visitor can neither read nor change it. A cookie that was changed, made with another key, cut or past its end gives a new, empty session, without an error. The CSRF token is an HMAC of the session id, so it is tied to the session and needs no storage.
 
 ```
 web_login(c Ctx, user str)     new session id and CSRF token, then session["user"] = user
 web_logout(c Ctx)              drops the data and starts a new session
 ```
 
-Call `web_login` after checking a password: the new id means that an id known before the login (session fixation) is worth nothing. Session data lives in the cookie by default: it is signed, not encrypted, so the visitor can read it, and a browser keeps at most about 4 KB per cookie. Keep ids and small values there. With `w.store` set to a Db, the cookie carries only the id and the end time and the data is kept under the key `session:<id>`; `web_logout` then deletes it, so an old cookie is refused even though its signature is good. Rows of sessions that expire without a logout stay in the database. A Db cannot go to the threads of `http_serve`, so use `store` with `web_serve` or a loop of your own.
+Call `web_login` after checking a password: the new id means that an id known before the login (session fixation) is worth nothing. Session data lives in the cookie by default, and a browser keeps at most about 4 KB per cookie. Keep ids and small values there. The visitor can keep an old cookie and send it again until it ends, so nothing that may be spent once, such as a credit, belongs in it. With `w.store` set to a Db, the cookie carries only the id and the end time and the data is kept under the key `session:<id>`; `web_logout` then deletes it, so an old cookie is refused even though it opens. Rows of sessions that expire without a logout stay in the database. A Db cannot go to the threads of `http_serve`, so use `store` with `web_serve` or a loop of your own.
+
+### Limits
+
+```
+web_limit(c Ctx, what str, most int, seconds int) bool
+```
+
+Counts one more `what` from the address of this client and is true when that makes more than `most` within `seconds`, which start at the first one. Call it before the expensive or guessable part:
+
+```
+if web_limit(c, "login", 10, 600) { return web_text(c, 429, "too many attempts; wait ten minutes") }
+```
+
+`w.rate` does the same for every request, 429 included in `c.stop`. The counts are in memory shared by the threads of the program, 65,536 of them in 1.5 MB made at the first use; they start again when the program does, and several programs each have their own.
+
+The address is `c.ip`. It is that of the connection, unless the connection comes from this machine or a private network (127, 10, 172.16 to 172.31, 192.168): then a proxy is taken to be in front, and the client is the last address of `X-Forwarded-For` that is not private. What a client writes there itself comes before it and is ignored. A proxy that does not send the header makes all clients one. A server that is reached from outside through address translation that hides the client, as some container setups do, sees a private address too, and there a client could name any address. IPv6 clients are counted by their first 64 bits. The limit is per address: it slows down guessing from one place, not from thousands at once, and people behind one address share it, so leave room.
 
 ### Cookies
 

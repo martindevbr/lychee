@@ -3970,6 +3970,19 @@ impl Checker {
             ("contains" | "includes" | "has", Some(Type::Slice(_))) if args.len() == 2 && !known => "__contains_list".to_string(),
             _ => name,
         };
+        // `run` has forms for a list (a program and its arguments, for no shell) and for options,
+        // functions of their own in the prelude. Messages keep the name that was written.
+        let shown = plain(&name).to_string();
+        let list = matches!(&first, Some(Type::Slice(t)) if **t == Type::Str);
+        let form = match (name.as_str(), list, args.len()) {
+            ("run", true, 1) => "__run_list",
+            ("run", true, 2) => "__run_list_with",
+            ("run", false, 2) => "__run_with",
+            ("run_input", true, 2) => "__run_input_list",
+            ("start", true, 1) => "__start_list",
+            _ => "",
+        };
+        let name = if form == "" { name } else { form.to_string() };
         if name == "__contains_str" {
             let sub = args.pop().unwrap();
             let s = args.pop().unwrap();
@@ -4287,6 +4300,7 @@ impl Checker {
                 "length" | "size" | "count" => "use `len(x)`".to_string(),
                 "index_of" | "indexOf" => "use `find(s, sub)`, which returns -1 when absent".to_string(),
                 "get" => "read a map with `m[key] or default`".to_string(),
+                "exec" | "system" | "popen" | "subprocess" => "use `run([\"git\", \"log\", name])?`: r.code r.out r.err".to_string(),
                 "panic" | "abort" | "die" => "use `fail \"message\"` in a fallible function, or `exit(1)`".to_string(),
                 "read_file" | "write_file" | "append_file" | "file_exists" | "delete_file" | "move_file" | "list_dir" | "make_dir" | "delete_dir" | "print_err" if !self.sigs.contains_key("read_file") => "add `import \"std/fs\"`".to_string(),
                 "json_encode" | "json_decode" | "json_parse" | "json_text" | "json_get" | "json_quote" | "form_decode" if !self.sigs.contains_key("json_quote") => "add `import \"std/json\"`".to_string(),
@@ -4304,7 +4318,7 @@ impl Checker {
             self.error(pos, "E011", format!("unknown function '{}'", name), fix);
             return bad;
         };
-        if !self.is_trusted(pos) && name.starts_with("__") {
+        if !self.is_trusted(pos) && form == "" && name.starts_with("__") {
             self.error(pos, "E050", format!("'{}' is reserved for the standard library", name), "");
         }
         let ret = if sig.ret == Type::I32 { Type::Int } else { sig.ret.clone() };
@@ -4312,19 +4326,19 @@ impl Checker {
             self.error(
                 pos,
                 "E020",
-                format!("the error of '{}' is not handled", plain(&name)),
-                format!("add `?` to pass it up, `or default` for a fallback value, or `catch e {{ ... }}`: `{}(...)?`", plain(&name)),
+                format!("the error of '{}' is not handled", shown),
+                format!("add `?` to pass it up, `or default` for a fallback value, or `catch e {{ ... }}`: `{}(...)?`", shown),
             );
         }
         if args.len() != sig.params.len() {
             let ps: Vec<String> = sig.params.iter().map(|p| format!("{} {}", p.0, p.1.show())).collect();
-            self.error(pos, "E013", format!("{} takes {} argument(s), got {}", plain(&name), sig.params.len(), args.len()), format!("signature: fn {}({})", plain(&name), ps.join(", ")));
+            self.error(pos, "E013", format!("{} takes {} argument(s), got {}", shown, sig.params.len(), args.len()), format!("signature: fn {}({})", shown, ps.join(", ")));
             return (EK::Call(name, args), ret);
         }
         let mut out = Vec::new();
         for (mut a, (pname, pt)) in args.into_iter().zip(sig.params.iter()) {
             lit_to_float(&mut a, pt);
-            self.want(&a, pt, &format!("argument '{}' of {}", pname, plain(&name)));
+            self.want(&a, pt, &format!("argument '{}' of {}", pname, shown));
             if *pt == Type::Ptr && matches!(a.ty, Type::Str | Type::Slice(_)) {
                 let p = a.pos;
                 out.push(Expr::typed(EK::DataPtr(Box::new(a)), p, Type::Int));

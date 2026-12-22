@@ -839,6 +839,13 @@ test "wrong records after the handshake" {
 	}
 }
 
+// Cases of the random tests: a twentieth in the interpreter, which is slow, and a multiple with
+// TLS_CASES=10 or the like.
+fn cases(n int) int {
+	if env("LYCHEE_INTERP") != none { n = n / 20 }
+	return n * (parse_int(env("TLS_CASES") or "1") or 1)
+}
+
 // One random change to some bytes.
 fn damage(b []byte) []byte {
 	if len(b) == 0 { return b }
@@ -860,13 +867,13 @@ fn damage(b []byte) []byte {
 }
 
 test "damaged hellos never stop the server" {
-	random_seed(7)
+	random_seed(parse_int(env("TLS_SEED") or "7")?)
 	h := usual()
 	first := connect(h)?
 	h.ticket = first.ticket
 	h.psk = first.psk
 	passed := 0
-	for i in 0..6000 {
+	for i in 0..cases(6000) {
 		c := new_client()
 		m := client_hello(c, h)
 		body := damage(m[4..])
@@ -888,13 +895,13 @@ test "damaged hellos never stop the server" {
 		tls_reply(c.s, [])
 		tls_free(c.s)
 	}
-	assert passed > 50
+	assert passed > cases(6000) / 120
 	tls_free(first.s)
 }
 
 test "random bytes never stop the server" {
-	random_seed(8)
-	for i in 0..3000 {
+	random_seed(parse_int(env("TLS_SEED") or "8")?)
+	for i in 0..cases(3000) {
 		c := new_client()
 		if i % 3 == 0 {
 			c = begin(usual())?

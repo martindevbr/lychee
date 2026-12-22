@@ -202,26 +202,46 @@ Also for servers: `http_write(conn int, data str)` sends raw bytes on a connecti
 In the core library:
 
 ```
-struct RunResult { code int, out str, err str }
-run(cmd str) !RunResult                   runs a command line and waits for it
-run_input(cmd str, input str) !RunResult  the same with input on its standard input
-start(cmd str) !int                       starts it without waiting; returns a process number
+struct RunResult { code int, out str, err str, timed_out bool }
+run(["git", "log", name]) !RunResult      runs a program with these arguments and waits for it
+run("git log | sort") !RunResult          gives a line to the shell and waits for it
+run_input(cmd, input str) !RunResult      either form, with input on its standard input
+start(cmd) !int                           either form, without waiting; returns a process number
 wait_proc(p int) int                      waits for a started process; its exit code
 kill(p int)                               ends it and the processes it started
 exe_path() str                            path of this program's executable
 ```
 
-To start a program directly, with its arguments as a list, use `exec` of [std/process](MODULES.md#stdprocess); it also sets environment variables, a time limit and a limit on the output. `os_name()` in the core gives `"windows"` or `"linux"`, the system the program was built for.
+**Give a list to anything that comes from outside.** `run(["git", "log", name])` starts the program itself with exactly these arguments: no shell sees them, so `name` can hold spaces, quotes, `;` or `$(...)` and is still one argument. It can still be an option of that program when it starts with `-`: put `"--"` before it where the program knows that. The first element is a path, or a name looked up in the directories of `PATH`; the current directory is not searched. On Windows `.exe`, `.com`, `.bat` and `.cmd` are tried when there is no extension. A batch file always goes through `cmd.exe`, which reads the line again: the arguments are written so that they arrive unchanged there too, and one with a line break, which cannot be, is an error. So is an argument with a zero byte.
 
-The command line goes to the shell: `cmd.exe /d /s /c` on Windows, `/bin/sh -c` on Linux, so pipes, redirections and built-in commands work. `run` gives the command an empty standard input and collects standard output and standard error separately. The call fails only when the command cannot be started; a command that does not exist is exit code 127 on Linux (1 on Windows) with the shell's message in `err`. A process ended by a signal on Linux has code 128 plus the signal number.
+A text goes to the shell: `cmd.exe /d /s /c` on Windows, `/bin/sh -c` on Linux, so pipes, redirections and built-in commands work. `run` gives the command an empty standard input and collects standard output and standard error separately. The call fails only when the program cannot be started, which with a list includes a program that does not exist; for the shell, a command that does not exist is exit code 127 on Linux (1 on Windows) with the shell's message in `err`. There, a process ended by a signal on Linux has code 128 plus the signal number.
+
+**Options** go in a second argument, for a list and for a text: `run(["server"], RunOptions{env: vars, timeout: 5000})`.
+
+```
+struct RunOptions {                       every field may be left out
+	input str                             its standard input
+	env map[str]str                       variables added to its environment, or replaced
+	shared bool                           it uses this program's input and outputs; nothing is collected
+	timeout int                           milliseconds until it is stopped; 0 for no limit
+	keep int                              bytes of each output that are kept; 0 keeps all
+}
+```
+
+- At the time limit the program is stopped, with the programs it started when its outputs are collected (on Windows, always), and `timed_out` is true. What it had written by then is in `out` and `err`.
+- With `keep`, a longer output keeps its first three quarters of that many bytes and the last quarter, with the line `[... 1234 bytes left out ...]` between them. An endless program then costs no more memory than that, about 1 MB and what arrives at once.
+- With `shared`, Ctrl+C reaches both programs, as with a program started from a script.
+- For a list, `code` is a signed 32-bit number, minus the number of the signal when one ended the program on Linux, and the error has the reason of the system: `cannot run gti: No such file or directory (os error 2)`.
+
+`os_name()` gives `"windows"` or `"linux"`, the system the program was built for.
 
 `start` shares this program's standard input and outputs. A started process and what it starts end when this program ends: Windows puts them in a job object, Linux in their own process group, which `exit` and `kill` end.
 
 ```
-r := run("git rev-parse HEAD")?
+r := run(["git", "rev-parse", branch])?
 if r.code != 0 { fail r.err }
 commit := trim(r.out)
-server := start("\"${exe_path()}\" serve 8080")?
+server := start([exe_path(), "serve", "8080"])?
 ...
 kill(server)
 ```
@@ -285,7 +305,7 @@ if starts_with(req.path, "/.well-known/acme-challenge/") {
 
 ## Websites: std/web
 
-`import "std/web"` builds on std/http and makes the safe way the short way: cookies, signed sessions, CSRF protection, forms and uploads, static files and security headers. It also brings std/template, std/crypto, std/db and std/url. The full description, the settings and the limits are in [MODULES.md](MODULES.md#stdweb); a complete app is [examples/app.lych](../examples/app.lych).
+`import "std/web"` builds on std/http and makes the safe way the short way: cookies, encrypted sessions, CSRF protection, forms and uploads, static files and security headers. It also brings std/template, std/crypto, std/db and std/url. The full description, the settings and the limits are in [MODULES.md](MODULES.md#stdweb); a complete app is [examples/app.lych](../examples/app.lych).
 
 ```
 fn handle(req Request, w Web) !Response {
@@ -294,6 +314,7 @@ fn handle(req Request, w Web) !Response {
 	if route(c, "GET", "/notes/:id") { return web_page(c, NOTE, db_fields(["id", c.params["id"]])) }
 	if route(c, "POST", "/login") {
 		user := c.form["name"] or ""
+		if web_limit(c, "login", 10, 600) { return web_text(c, 429, "too many attempts; wait ten minutes") }
 		if password_check(c.form["password"] or "", hash_of(user)) { web_login(c, user) }
 		return web_redirect(c, "/")
 	}
@@ -312,7 +333,8 @@ fn main() ! {
 - Answers: `web_html(c, html)`, `web_page(c, template, values)`, `web_json(c, status, body)`, `web_text(c, status, text)`, `web_redirect(c, path)` (paths of this site only), `web_file(c, path)`, and `web_done(c, r)` for a `Response` made by hand. They add `X-Content-Type-Options`, for HTML a `Content-Security-Policy`, `X-Frame-Options` and `Referrer-Policy`, HSTS with `w.https`, `Cache-Control: no-store`, and the cookies. Return them, not a bare `Response`, or the session changes are lost.
 - `route(c, method, pattern)`: `:name` is one path segment, `*name` the rest; both go to `c.params`. GET also matches HEAD.
 - `web_form[T](c)` reads the form fields (urlencoded or multipart) into a struct, with the rules of `form_decode`: `s := web_form[Signup](c)?`.
-- `c.session` is a `map[str]str` kept in a signed cookie (or in a Db with `w.store`); `web_login(c, user)` starts a new session for the user, `web_logout(c)` ends it. `set_cookie(c, name, value)` sets HttpOnly, SameSite=Lax and Path=/ by itself.
+- `c.session` is a `map[str]str` kept in an encrypted cookie (or in a Db with `w.store`); `web_login(c, user)` starts a new session for the user, `web_logout(c)` ends it. `set_cookie(c, name, value)` sets HttpOnly, SameSite=Lax and Path=/ by itself.
+- `web_limit(c, what, most, seconds)` counts one more `what` from this client address and is true above `most` in that time: call it before a password is checked. `w.rate` limits all requests of one address per minute. `c.ip` is that address, also behind a proxy.
 - Static files under `w.files` get their content type, ETag, Last-Modified and 304, and paths with `..`, encoded dots or slashes, backslashes, drive letters, dot files or device names never reach the disk.
 
 std/template escapes each `{{value}}` for its place in the HTML: text and attributes, the start of a URL (`javascript:` is blocked), script strings, event attributes, styles and unquoted attributes. `{{url:x}}`, `{{js:x}}`, `{{attr:x}}`, `{{css:x}}`, `{{enc:x}}` and `{{html:x}}` choose by hand. Details in [MODULES.md](MODULES.md#stdtemplate).
@@ -909,7 +931,7 @@ db_json(rows []map[str]str) str                     JSON array of objects, every
 struct Query { table str, where str, eq ?str, min ?str, max ?str, prefix ?str, order str, desc bool, limit int, offset int }
 ```
 
-A row is a `map[str]str` and always has an `"id"`. Tables need no declaration. A `Query` tests the field `where` against the given `eq`, `min` and `max` (both included) and `prefix`; with `where` empty every row passes. Rows come sorted by `order` (the id when empty), largest first with `desc`, then `offset` rows are skipped and at most `limit` returned (0: all). Values written as `str(n)` compare as numbers and before other text; other text compares by bytes. `where` on `"id"` or on a field with `db_index` reads only the matching rows. Each change outside `db_begin`/`db_commit` waits for the disk, so put many changes in one transaction. A damaged page stops the program with exit code 3.
+A row is a `map[str]str` and always has an `"id"`. Tables need no declaration. A `Query` tests the field `where` against the given `eq`, `min` and `max` (both included) and `prefix`; with `where` empty every row passes. Rows come sorted by `order` (the id when empty), largest first with `desc`, then `offset` rows are skipped and at most `limit` returned (0: all). Values written as `str(n)` compare as numbers and before other text; other text compares by bytes. `where` on `"id"` or on a field with `db_index` reads only the matching rows. Each change outside `db_begin`/`db_commit` waits for the disk, so put many changes in one transaction. A damaged page is a runtime error, like an index out of range, and closes the database.
 
 ```
 db := db_open("blog.db")?

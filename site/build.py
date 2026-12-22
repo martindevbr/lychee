@@ -51,6 +51,7 @@ DOCS = [
         ("how-it-works", "docs/HOW-IT-WORKS.md", "How it works", "The stages of the compiler and facts about the programs it writes."),
         ("architecture", "docs/ARCHITECTURE.md", "Repository map", "Which file to open for what, and the rules for new files."),
         ("backend", "docs/BACKEND.md", "Code generator", "Intermediate form, passes, register allocation, x86-64."),
+        ("security", "docs/SECURITY-REVIEW.md", "Security review", "What was checked in the parts that meet hostile input, what was found, and what was not checked."),
         ("selfhost", "docs/SELFHOST.md", "Compiler in Lychee", "The compiler written in Lychee, which builds itself."),
         ("embedded", "docs/EMBEDDED.md", "Microcontrollers", "The plan for ESP32-class boards."),
     ]),

@@ -97,6 +97,7 @@ fn __ts_cert(chain str, key str, chain_name str, key_name str) !int {
 	leaf := x509_parse(ders[0]) catch e { fail "cannot read the certificate in ${chain_name}: ${e}" }
 	if leaf.key_alg == "rsa" { fail "${chain_name}: RSA certificates are not supported; use one for a P-256 key (certbot: --key-type ecdsa)" }
 	if leaf.key_alg == "" { fail "${chain_name}: unsupported kind of key; use a certificate for a P-256 key" }
+	if !leaf.server_ok || !leaf.use_ok { fail "${chain_name}: the certificate is not meant for a server (its key usage does not allow it)" }
 	k := pem_private_key(key) catch e { fail "${key_name}: ${e}" }
 	pub := ecdsa_public(k.curve, k.key) catch e { fail "${key_name}: ${e}" }
 	if k.curve != leaf.key_alg || pub != leaf.key { fail "the key in ${key_name} does not belong to the first certificate in ${chain_name}" }
@@ -771,7 +772,7 @@ fn __ts_hello(m []byte) TlsHello {
 	if !h.tls13 { return __ts_bad(h, 70) }
 	if comp[1] - comp[0] != 1 || m[comp[0]] != 0 { return __ts_bad(h, 47) }
 	if !aes && !chacha { return __ts_bad(h, 40) }
-	// ChaCha20 for clients that prefer it, and where AES would read tables.
+	// ChaCha20 for clients that prefer it, and without AES instructions, where it is faster.
 	h.suite = 0x1301
 	if !aes || (chacha && (chacha_first || __cpu() & 1 == 0)) { h.suite = 0x1303 }
 	if !h.groups || !h.shares || (h.psk && !h.modes) { return __ts_bad(h, 109) }

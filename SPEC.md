@@ -120,7 +120,7 @@ contains(s, sub)  starts_with(s, p)  ends_with(s, p)  find(s, sub) int    -1 if 
 chr(b) str  bytes(s) []byte    push(buf, s) adds text to a []byte, str(buf) at the end: for long texts, where s += t is slow
 time_ms()  unix_time()  sleep(ms)
 embed("file.txt") str    a file read when the program is compiled, relative to the source file
-run(cmd) !RunResult    through the shell; r.code r.out r.err     run_input(cmd, stdin) !RunResult
+run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err     run("a | b")    a line for the shell
 ```
 
 ## Modules
@@ -157,7 +157,7 @@ Child processes, and an orderly end (no import needed):
 ```
 start(cmd) !int   wait_proc(p) int   kill(p)   exe_path() str    started processes end with the program
 stopping() bool    true after Ctrl+C or SIGTERM; the first call takes them over, so the program ends itself
-import "std/process": exec(["prog", "arg"], Exec{timeout: 5000})!    no shell, for text from users; r.code r.out r.err
+run(["prog", x], RunOptions{input: s, env: vars, timeout: 5000}) !RunResult    each may be left out; r.timed_out
 ```
 
 ### packages
@@ -279,7 +279,7 @@ fn handle(req Request, w Web) !Response {
 http_serve(8080, handle, web_setup()?)?   // web_serve(port, handle, app): one thread, app may hold a Db
 ```
 
-HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`. A template gets a struct or map: `{{x}}` is a field, escaped for its place in the HTML, `{{#xs}}...{{/xs}}` repeats for a list or shows when x is not empty, `{{^xs}}` when it is.
+HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`; before it `if web_limit(c, "login", 10, 600) { return web_text(c, 429, "wait") }`: 10 per client address in 600 seconds. A template gets a struct or map: `{{x}}` is a field, escaped for its place in the HTML, `{{#xs}}...{{/xs}}` repeats for a list or shows when x is not empty, `{{^xs}}` when it is.
 
 Uploads: `web_save(c.files["photo"], "photos/${id}")?`. Bodies above 1 MB need `http_max_body("/upload", 500 * 1048576)` before the server starts.
 

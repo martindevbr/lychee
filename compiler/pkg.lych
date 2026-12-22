@@ -12,7 +12,6 @@
 
 import "std/fs"
 import "std/hash"
-import "std/process"
 import "paths.lych"
 
 struct PkRequire {
@@ -324,7 +323,7 @@ fn pk_version_cmp(a str, b str) int {
 
 // Runs a program and gives its output, or fails with what it wrote to standard error.
 fn pk_run(args []str) !str {
-	r := exec(args, Exec{}) catch e { fail replace(e, "cannot run ${args[0]}:", "cannot run \"${args[0]}\":") }
+	r := run(args) catch e { fail replace(e, "cannot run ${args[0]}:", "cannot run \"${args[0]}\":") }
 	if r.code != 0 {
 		err := trim(px_lossy(r.err))
 		if err == "" { err = "\"${args[0]}\" failed" }
@@ -334,7 +333,7 @@ fn pk_run(args []str) !str {
 }
 
 fn pk_have(tool str) bool {
-	r := exec([tool, "--version"], Exec{}) catch e { return false }
+	r := run([tool, "--version"]) catch e { return false }
 	return r.code == 0
 }
 

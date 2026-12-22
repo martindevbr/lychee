@@ -2737,7 +2737,6 @@ fn read_bytes(n int) []byte {
 	flush()
 	out := make([]byte, 0)
 	b := __addr(out)
-	if n > 0 { __grow(b, 1, n) }
 	while __ld(b) < n {
 		if __ip == __ie {
 			if __ib == 0 { __ib = __chunk(65536) }
@@ -2746,6 +2745,8 @@ fn read_bytes(n int) []byte {
 			if __ie == 0 { break }
 		}
 		k := min(n - __ld(b), __ie - __ip)
+		// The list grows with what arrives: n may come from whoever sends it.
+		if __ld(b) + k > __ld(b + 8) { __grow(b, 1, max(__ld(b) * 2, __ld(b) + k)) }
 		__copy(__ld(b + 16) + __ld(b), __ib + __ip, k)
 		__st(b, __ld(b) + k)
 		__ip = __ip + k
@@ -3111,28 +3112,103 @@ fn __astr(a str, b str, op str) str {
 
 // ---- other programs ----
 
-// What a finished command left: its exit code and everything it wrote.
+// What a finished program left: its exit code and everything it wrote.
 struct RunResult {
 	code int
 	out str
 	err str
+	// It was stopped at the time limit of RunOptions.
+	timed_out bool
 }
 
-// Runs a command line through the shell (cmd.exe /c on Windows, /bin/sh -c on Linux) with
-// an empty standard input and waits for it. Fails only when it cannot be started.
+// How run runs a program. Every field may be left out.
+struct RunOptions {
+	// Its standard input.
+	input str
+	// Variables added to its environment, or replaced there.
+	env map[str]str
+	// It uses the standard input and outputs of this program, and nothing is collected.
+	shared bool
+	// Milliseconds after which it is stopped, with what it started; 0 for no limit.
+	timeout int
+	// Bytes of each output that are kept, the first three quarters and the last, with a line
+	// between them that says how many were left out; 0 keeps all.
+	keep int
+}
+
+// Runs a program and waits for it. run(["git", "log", name]) starts the program with exactly
+// these arguments and no shell: the form for anything that comes from outside.
+// run("git log | sort") gives a line to the shell (cmd.exe /c on Windows, /bin/sh -c on Linux).
+// Either form takes RunOptions{...} as a second argument. Fails only when it cannot be started.
+// The compiler calls the functions below for a list and for options.
 fn run(cmd str) !RunResult {
-	return run_input(cmd, "")
+	return __run_with(cmd, RunOptions{})
 }
 
-// As run, with input on the command's standard input.
-fn run_input(cmd str, input str) !RunResult {
+fn __run_with(cmd str, o RunOptions) !RunResult {
+	__run_env_ok(o)?
+	r := __run_as(__os_shell(cmd), o)
+	if r == none { fail "cannot run ${cmd}" }
+	x := r or RunResult{}
+	x.code = __os_shell_code(x.code)
+	return x
+}
+
+fn __run_list(args []str) !RunResult {
+	return __run_list_with(args, RunOptions{})
+}
+
+fn __run_list_with(args []str, o RunOptions) !RunResult {
+	__run_args_ok(args)?
+	__run_env_ok(o)?
+	r := __run_as(args, o)
+	if r == none { fail "cannot run ${args[0]}: ${__os_error()}" }
+	return r or RunResult{}
+}
+
+// The text of an argument ends at a zero byte for every program, which would then see another
+// one than this program gave.
+fn __run_args_ok(args []str) ! {
+	if len(args) == 0 || args[0] == "" { fail "run needs the name of a program" }
+	for a in args {
+		if find(a, "\0") >= 0 { fail "cannot run ${args[0]}: an argument has a zero byte" }
+	}
+}
+
+// The system would take a zero byte, or `=` in a name, for the start of something else.
+fn __run_env_ok(o RunOptions) ! {
+	for k, v in o.env {
+		if k == "" || find(k, "=") >= 0 || find(k, "\0") >= 0 || find(v, "\0") >= 0 { fail "run: bad environment variable ${k}" }
+	}
+}
+
+// None when the program cannot be started.
+fn __run_as(argv []str, o RunOptions) ?RunResult {
 	flush()
+	env := make([]str, 0)
+	for k, v in o.env { append(env, "${k}=${v}") }
 	out := make([]byte, 0)
 	err := make([]byte, 0)
 	st := [0, 0, 0]
-	code := __os_run(__os_shell(cmd), [], input, out, err, 0, 0, false, st)
-	if st[2] != 0 { fail "cannot run ${cmd}" }
-	return RunResult{code: __os_shell_code(code), out: __as_str(out), err: __as_str(err)}
+	code := __os_run(argv, env, o.input, out, err, o.timeout, o.keep, o.shared, st)
+	if st[2] == 1 { return none }
+	return RunResult{code: code, out: __left_out(out, o.keep, st[0]), err: __left_out(err, o.keep, st[1]), timed_out: st[2] == 2}
+}
+
+fn __left_out(text []byte, keep int, n int) str {
+	s := __as_str(text)
+	if n == 0 { return s }
+	at := keep - keep / 4
+	return "${s[..at]}\n[... ${n} bytes left out ...]\n${s[at..]}"
+}
+
+// As run, with input on the program's standard input.
+fn run_input(cmd str, input str) !RunResult {
+	return __run_with(cmd, RunOptions{input: input})
+}
+
+fn __run_input_list(args []str, input str) !RunResult {
+	return __run_list_with(args, RunOptions{input: input})
 }
 
 // Shortens a buffer of more than `most` bytes to `keep`: the first three quarters of them and
@@ -3150,12 +3226,20 @@ fn __cut(buf []byte, keep int, most int) int {
 	return n - keep
 }
 
-// Starts a command line through the shell without waiting. It shares this program's input
-// and outputs. Returns a process number for wait_proc and kill. (spawn and wait are for threads.)
+// Starts a program, given as for run, without waiting. It shares this program's input and
+// outputs. Returns a process number for wait_proc and kill. (spawn and wait are for threads.)
 fn start(cmd str) !int {
 	flush()
-	p := __os_spawn(cmd)
+	p := __os_spawn(__os_shell(cmd))
 	if p == -1 { fail "cannot run ${cmd}" }
+	return p
+}
+
+fn __start_list(args []str) !int {
+	__run_args_ok(args)?
+	flush()
+	p := __os_spawn(args)
+	if p == -1 { fail "cannot run ${args[0]}: ${__os_error()}" }
 	return p
 }
 
@@ -3601,7 +3685,7 @@ fn __spawn(f int, arg int, kind int, d str, defs str) int {
 	// What this thread printed so far comes out before what the new one prints.
 	flush()
 	if !__os_thread(t) { __trap("the system cannot start another thread", "") }
-	if __kids == 0 || __nkids * 8 + 8 > __ld(__kids - 16) - 16 {
+	if __kids == 0 || __nkids * 8 + 8 > __room(__kids) {
 		nb := __raw(max(64, __nkids * 16))
 		if __kids != 0 {
 			__copy(nb, __kids, __nkids * 8)
@@ -3818,7 +3902,7 @@ fn __chan_room(w int, ms int) bool {
 fn __sel_add(set int, w int) int {
 	n := 0
 	if set != 0 { n = __ld(set) }
-	if set == 0 || n * 8 + 16 > __ld(set - 16) - 16 {
+	if set == 0 || n * 8 + 16 > __room(set) {
 		more := __raw(max(48, n * 16 + 16))
 		if set != 0 {
 			__copy(more, set, n * 8 + 8)
