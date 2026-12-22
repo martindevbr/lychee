@@ -242,18 +242,24 @@ fn wm_stub(g WmGen, name str) {
 
 // ---- the module ----
 
-fn wm_new(p BkProg) WmGen {
+// split: whether wasm_loops.lych may take loops out.
+fn wm_new(p BkProg, split bool) WmGen {
 	cx := p.cx
 	ovf := lw_static_str(cx.statics, "integer overflow")
-	g := WmGen{p: p, shapes: [], types: make(map[str]int), type_list: [], data: [], static_at: make([]int, len(cx.statics.kinds), -1), globals: make([]int, len(cx.prog.global_names), -1), nglobals: 0, ovf_msg: ovf, trap: cx.index["__trap"], free: cx.index["__free"], tag: false, bodies: [], sites: [], loops: [], split: !contains(split(env("LYCHEE_OPT") or "", ","), "outline")}
+	g := WmGen{p: p, shapes: [], types: make(map[str]int), type_list: [], data: [], static_at: make([]int, len(cx.statics.kinds), -1), globals: make([]int, len(cx.prog.global_names), -1), nglobals: 0, ovf_msg: ovf, trap: cx.index["__trap"], free: cx.index["__free"], tag: false, bodies: [], sites: [], loops: [], split: split}
 	wm_shapes(g)
 	return g
 }
 
+// The module of a program. LYCHEE_OPT=outline leaves every loop in its function.
 fn wm_generate(p BkProg) []byte {
+	return wm_finish(wm_new(p, !contains(split(env("LYCHEE_OPT") or "", ","), "outline")))
+}
+
+fn wm_finish(g WmGen) []byte {
+	p := g.p
 	cx := p.cx
 	prog := cx.prog
-	g := wm_new(p)
 	imports := make([]int, 0)
 	defined := make([]int, 0)
 	js := false

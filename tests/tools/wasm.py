@@ -8,8 +8,8 @@
     python tests/tools/wasm.py --graphs 300       random graphs of blocks, most with loops that
                                                   have several entries (compiler/wasm_tests.lych)
     python tests/tools/wasm.py --plant            breaks the generator in several ways, one at a
-                                                  time, and checks that the tests notice
-    python tests/tools/wasm.py --time             speed against native and the interpreter
+                                                  time, and checks that the tests notice; about
+                                                  20 minutes
 
 The random programs of the other tools run against it with --wasm: fuzz_loops.py, fuzz_floats.py
 and fuzz_refs.py. Programs run in node (NODE names it). The compiler is target/lyc-wasm, built
@@ -23,11 +23,9 @@ import glob
 import os
 import re
 import shutil
-import statistics
 import subprocess
 import sys
 import tempfile
-import time
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
@@ -40,7 +38,9 @@ SKIP = {"http_client", "http_serve", "web", "ws", "tls", "proc", "threads", "err
 
 
 def lyc(sources="compiler", out=LYC):
-    """The path of lyc, built again when a source is newer."""
+    """The path of lyc, built again when a source is newer. LYC names another one."""
+    if os.environ.get("LYC") and out == LYC:
+        return os.environ["LYC"]
     files = glob.glob(os.path.join(ROOT, sources, "*.lych"))
     if not os.path.exists(out) or any(os.path.getmtime(f) > os.path.getmtime(out) for f in files):
         r = subprocess.run([LYCHEE, "build", f"{sources}/lyc.lych", "-o", out], cwd=ROOT, capture_output=True, text=True)
@@ -153,7 +153,7 @@ def compare(path, d, compiler=None):
         last = a[1].strip().split("\n")[-1]
         note = " " + last + note
     if a != b:
-        for x, y, what in zip(a, b, ("exit code", "output", "errors")):
+        for x, y, what in zip(a[1:] + a[:1], b[1:] + b[:1], ("output", "errors", "exit code")):
             if x != y:
                 x, y = str(x).split("\n"), str(y).split("\n")
                 k = next((k for k, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
@@ -187,10 +187,76 @@ def check_all(files, compiler=None, quiet=False):
     return bad if not quiet else ""
 
 
+# Errors for --plant: what, the file, the text and what takes its place.
+PLANTS = [
+    ("the overflow check of a sum with a constant looks the wrong way", "compiler/wasm_emit.lych", "up := (b > 0) == (op == IB_ADDO)", "up := (b > 0) != (op == IB_ADDO)"),
+    ("every second operand of a checked sum is taken as not negative", "compiler/wasm_emit.lych", "} else if signs & WS_B != 0 {", "} else if signs < 4 {"),
+    ("factors of 33 bits are taken as safe", "compiler/wasm_emit.lych", "wx_const(e, 2147483647, WT_I64)", "wx_const(e, 8589934591, WT_I64)"),
+    ("a float out of range goes to the instruction that traps", "compiler/wasm_emit.lych", "wx_const(e, 0x43E0000000000000, WT_F64)", "wx_const(e, 0x7FF0000000000000, WT_F64)"),
+    ("<= and > of floats change places", "compiler/wasm_emit.lych", "[0x61, 0x62, 0x63, 0x65, 0x64, 0x66]", "[0x61, 0x62, 0x63, 0x64, 0x65, 0x66]"),
+    ("a branch turned around keeps its condition", "compiler/wasm_emit.lych", "\t\tno = i.x\n\t\tcc = ir_negate(cc)", "\t\tno = i.x"),
+    ("a load moves past a call or a release", "compiler/wasm_emit.lych", "op == IR_SYSCALL { return 7 }", "op == IR_SYSCALL { return 0 }"),
+    ("a load moves past a store", "compiler/wasm_emit.lych", "if i.sub == IS_BUF || i.sub == IS_OBJ { return 2 }\n\t\treturn 3", "return 0"),
+    ("a value moves past a write of what it is made from", "compiler/wasm_emit.lych", "if j.d >= 0 && contains(mine, j.d) { break }", ""),
+    ("an object is freed at a count of 1", "compiler/wasm_emit.lych", "\t\twx_val(e, ir_reg(q), WT_I32)\n\t\twx_op(e, 0x45)", "\t\twx_val(e, ir_reg(q), WT_I32)\n\t\twx_const(e, 1, WT_I32)\n\t\twx_op(e, 0x46)"),
+    ("the logical shift is arithmetic", "compiler/wasm_emit.lych", "\treturn 0x86 + op - IB_SHL", "\treturn 0x86 + min(op - IB_SHL, 1)"),
+    ("a loop does not return what only the code after it reads", "compiler/wasm_loops.lych", "for t in exits { wanted = wanted || wl_has(live, t, v) }", ""),
+    ("a loop loses a value that it writes in some turns only", "compiler/wasm_loops.lych", "(read[v] || written[v])", "read[v]"),
+    ("a loop that ran out of turns counts as over", "compiler/wasm_loops.lych", "a: ir_reg(code), b: -1, x: again, y: again + 1}", "a: ir_reg(code), b: -2, x: again, y: again + 1}"),
+    ("the high half of a product loses a carry", "std/os_wasm.lych", "return ah * bh + (t >> 32) + (u >> 32)", "return ah * bh + (t >> 32)"),
+    ("a short copy forgets its last bytes", "std/os_wasm.lych", "\t\t__st(d + n - 8, last)\n", ""),
+]
+
+
+def plant(cases):
+    """Breaks a copy of the compiler in one way after another and runs the tests with it."""
+    base = os.path.join(ROOT, "target", "plant")
+    tools = os.path.join(ROOT, "tests", "tools")
+    tests = [("loops", ["fuzz_loops.py", "--cases", str(cases)]), ("floats", ["fuzz_floats.py", "--programs", str(cases // 4)]), ("refs", ["fuzz_refs.py", "--programs", str(cases // 4)])]
+    missed = 0
+    for what, file, old, new in PLANTS:
+        shutil.rmtree(base, ignore_errors=True)
+        for d in ("compiler", "std"):
+            shutil.copytree(os.path.join(ROOT, d), os.path.join(base, d))
+        path = os.path.join(base, file)
+        with open(path, encoding="utf-8") as f:
+            src = f.read()
+        if src.count(old) != 1:
+            sys.exit(f"--plant: {file} does not have this text once: {old}")
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(src.replace(old, new))
+        env = {**os.environ, "LYC": lyc("target/plant/compiler", os.path.join(base, "lyc" + EXE)), "LYCHEE_STD": os.path.join(base, "std")}
+        found = []
+        for name, args in tests:
+            r = subprocess.run([sys.executable, os.path.join(tools, args[0]), "--wasm", "--seed", "12", *args[1:]], capture_output=True, env=env)
+            if r.returncode:
+                found.append(name)
+        # The suites, until one differs.
+        os.environ.update(LYC=env["LYC"], LYCHEE_STD=env["LYCHEE_STD"])
+        ENV["LYCHEE_STD"] = env["LYCHEE_STD"]
+        if check_all(suites(), quiet=True):
+            found.append("suites")
+        for k in ("LYC", "LYCHEE_STD"):
+            del os.environ[k]
+        del ENV["LYCHEE_STD"]
+        missed += not found
+        print(f"{'found' if found else 'MISSED'}  {what}: {', '.join(found)}", flush=True)
+    shutil.rmtree(base, ignore_errors=True)
+    sys.exit(1 if missed else 0)
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("files", nargs="*")
+    ap.add_argument("--graphs", type=int, default=0)
+    ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--plant", action="store_true")
+    ap.add_argument("--cases", type=int, default=40, help="functions of fuzz_loops for each error of --plant")
     a = ap.parse_args()
+    if a.graphs:
+        sys.exit(subprocess.run([LYCHEE, "run", "compiler/wasm_tests.lych", str(a.graphs), str(a.seed)], cwd=ROOT).returncode)
+    if a.plant:
+        plant(a.cases)
     lyc()
     bad = check_all([os.path.abspath(f) for f in a.files] or suites() + programs())
     print(f"{bad} different" if bad else "all the same")
