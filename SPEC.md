@@ -426,7 +426,7 @@ put_u32(buf, v)  get_u32(s, at)
 
 ### std/solve
 
-`import "std/solve"`, SciPy's names: `brentq(f, lo, hi)? fsolve(f, x0)? quad(f, a, b)? minimize(f, x0)? roots([1, -3, 2])?`, `solve_ivp((t, y) => [-y[0]], [0, 5, 10], y0, 1e-6)?` (y at each time), `solve_ivp_stiff`, `linprog(c, Limits{a_ub: rows, b_ub: b})?.x`, `curve_fit((x, p) => p[0] * x, xs, ys, p0)?.popt`, `cubic_spline`.
+`import "std/solve"`, SciPy's names: `brentq(f, lo, hi)? fsolve(f, x0)? quad(f, a, b)? minimize(f, x0)? roots(c)?`, `solve_ivp((t, y) => [-y[0]], [0, 5, 10], y0, 1e-6)?` (y at each time), `solve_ivp_stiff`, `linprog(c, Limits{a_ub: rows, b_ub: b})?.x`, `curve_fit((x, p) => p[0] * x, xs, ys, p0)?.popt`, `cubic_spline`.
 
 ### std/special
 
