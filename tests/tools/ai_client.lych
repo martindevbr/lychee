@@ -1,0 +1,23 @@
+// The program that tests/tools/ai_check.py runs: asks URL the given number of times, each time in a
+// new conversation with a tool, and prints for each the answer or the code of its error.
+import "std/ai"
+import "std/json"
+
+struct Sum { a int  b int }
+
+fn main() ! {
+	a := args()
+	m := ai_open(a[0], "some-model", "sk-check-1")?
+	m.tries = 1
+	m.timeout = 20000
+	add := ai_tool("add", "Adds a and b", (s Sum) => str(s.a + s.b))
+	for i in 0..parse_int(a[1])? {
+		c := AiChat{system: "Compute."}
+		got := make([]byte, 0)
+		r := ai_run(m, c, "What is 40 + 2?", AiOptions{tools: [add], text: s => push(got, s)}) catch e {
+			println("error ${ai_code(e)} ${len(c.messages)}")
+			continue
+		}
+		println("ok ${json_encode([r.text, str(got), r.stop])} ${r.input} ${r.output} ${len(c.messages)}")
+	}
+}

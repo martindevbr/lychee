@@ -58,7 +58,7 @@
  ],
  "copies": {
   "tests/tools/interpreter.sh": "ec64caf824c5ba291445d9ad8821f020d9e0d07fc8bd44b25d260bb86c9b913f",
-  ".github/workflows/ci.yml": "81abb4576021b1b02e95774e7ba0ac1660fc2ddc013760aa70ea6aced09ca90e"
+  ".github/workflows/ci.yml": "b3c4c16d2b02c503b8dddc8859dfb344d5ebb5758306dfbe56ca62c08ffd0011"
  },
  "steps": [
   {"name": "suite:{name}", "each": ["tests/*.lych", "compiler/tests.lych", "compiler/*_tests.lych"], "secs": 300, "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{lychee}", "test", "{file}"]},
@@ -97,6 +97,8 @@
   {"name": "ws_frames", "cmd": ["{python}", "tests/tools/ws_frames.py"]},
   {"name": "ws_frames-tls", "cmd": ["{python}", "tests/tools/ws_frames.py", "--tls"]},
   {"name": "net_check", "secs": 900, "cmd": ["{python}", "tests/tools/net_check.py"]},
+  {"name": "ai_check", "cmd": ["{python}", "tests/tools/ai_check.py", "--every", "7", "{lychee}"]},
+  {"name": "ai_check-check", "secs": 900, "on": ["linux"], "cmd": ["{python}", "tests/tools/ai_check.py", "--check", "--every", "40", "{lychee}"]},
   {"name": "pg_check", "secs": 900, "cmd": ["{python}", "tests/tools/pg_check.py", "--false-only"]},
   {"name": "net_check-check", "secs": 1800, "on": ["linux"], "cmd": ["{python}", "tests/tools/net_check.py", "--check"]},
   {"name": "http_limits", "cmd": ["{python}", "tests/tools/http_limits.py"]},
