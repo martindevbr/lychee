@@ -22,7 +22,7 @@ Which file to open for what. Read this page and then only the files it names: ev
 | a rule of the type checker, a message, a builtin | the `compiler/check*` file of that kind of code; then add a case with `tests/tools/add_check_case.py` |
 | the code that comes out | `compiler/lower*`, `compiler/opt*`, `compiler/regalloc`, `compiler/x64*`; [BACKEND.md](BACKEND.md) |
 | what a system has or lacks, WebAssembly | `compiler/target`, `compiler/wasm*`, `std/os_wasm*`; [WASM.md](WASM.md) |
-| microcontrollers | `compiler/rv*`, `std/os_chip*`, `std/chip`; [BACKEND.md](BACKEND.md#risc-v-for-chips) and [EMBEDDED.md](EMBEDDED.md) |
+| microcontrollers | `compiler/rv*`, `compiler/xt*`, `std/os_chip*`, `std/chip`; [BACKEND.md](BACKEND.md#risc-v-for-chips) and [EMBEDDED.md](EMBEDDED.md) |
 | the executable file | `compiler/pe`, `compiler/elf` |
 | a command | `compiler/lyc`, and its own file: `pkg`, `lsp*`, `mcp`, `summary`, `new`, `upgrade` |
 | imports, packages, which names a file sees | `compiler/load*` |
@@ -47,7 +47,7 @@ lyc -> load -> parser -> lexer          text to tokens to syntax tree (ast)
 
 - A stage reads what the stage before it left (`ast`, `tast`, `ir`) and calls no function of a later one.
 - `stage.lych` is the entry of a stage: import that one. `stage_part.lych` is a part: it is about one responsibility, its first line says which, and it imports the files whose names it uses, so its imports are its dependencies. Parts of one stage may import each other in a circle, as expressions and statements do.
-- Every function of a stage starts with its prefix: `px_` front end, `ck_` checker, `te_` `ts_` `tt_` typed tree, `ld_` loader, `lw_` lowering, `op_` passes, `ra_` registers, `xm_` `xe_` machine code, `wm_` `wx_` `wc_` `wl_` WebAssembly, `rv_` `rr_` `rs_` `ra_bin` `rl_` `ru_` `rt_` `re_` RISC-V, `rd_` `rm_` its simulator, `tg_` targets. A search for `fn ck_binary` finds the one definition.
+- Every function of a stage starts with its prefix: `px_` front end, `ck_` checker, `te_` `ts_` `tt_` typed tree, `ld_` loader, `lw_` lowering, `op_` passes, `ra_` registers, `xm_` `xe_` machine code, `wm_` `wx_` `wc_` `wl_` WebAssembly, `rv_` `rr_` `rs_` `ra_bin` `rl_` `ru_` `rt_` `re_` RISC-V, `xa_` `xl_` `xt_` `xs_` `xi_` Xtensa, `rd_` `rm_` `xd_` `xr_` their simulators, `tg_` targets. A search for `fn ck_binary` finds the one definition.
 
 ## How the library is layered
 
