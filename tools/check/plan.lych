@@ -61,7 +61,7 @@ struct Step {
 	on ?[]str
 	env ?[]str
 	// The files that a task reads (see reach.lych); it runs in a directory with these alone.
-	// Without them it runs in the copy of all files, each time.
+	// Without them it gets all files, and runs each time.
 	reads ?[]str
 	// Commands that make what `cmd` runs, in {made}, for which files of `reads` they speak, and
 	// texts in what they print that say that the result is not decided by the files alone.
@@ -77,6 +77,8 @@ struct Step {
 	// Limits: seconds, and memory in MB.
 	secs ?int
 	mem ?int
+	// Percent of a processor to set aside at least: more for what measures or has short waits.
+	load ?int
 	// Texts that the output of a success has, and those it must not have.
 	must ?[]str
 	never ?[]str
@@ -84,6 +86,8 @@ struct Step {
 
 struct Task {
 	name str
+	// The build: it runs in the copy of all files that the others come from.
+	inside bool
 	cmd []str
 	env []str
 	dir str
@@ -99,6 +103,7 @@ struct Task {
 	repeats bool
 	secs int
 	mem int
+	load int
 	must []str
 	never []str
 }
@@ -199,7 +204,7 @@ fn expand(s Sys, p Project, home str, tree str) ![]Task {
 }
 
 fn _task(st Step, words map[str]str, cmd []str) Task {
-	t := Task{name: fill(st.name, words), cmd: cmd, env: _fill_all(st.env or [], words), dir: st.dir or ".", secs: st.secs or 900, mem: st.mem or 0, must: st.must or [], never: st.never or []}
+	t := Task{name: fill(st.name, words), cmd: cmd, env: _fill_all(st.env or [], words), dir: st.dir or ".", secs: st.secs or 900, mem: st.mem or 0, load: st.load or 0, must: st.must or [], never: st.never or []}
 	t.file = words["file"] or ""
 	t.what = [t.file, st.dir or "", str(st.cmd), str(st.make), str(st.env), str(st.must), str(st.never)]
 	if r := st.reads { t.reads = _fill_all(r, words) }

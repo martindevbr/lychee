@@ -1,0 +1,56 @@
+// The Linux side of a run that was started on Windows: a runner of its own in WSL.
+
+import "std/fs"
+import "std/json"
+import "sys.lych"
+import "files.lych"
+import "plan.lych"
+import "side.lych"
+
+// Starts the Linux side in WSL. wsl.exe has to stay: WSL ends when nobody uses it.
+fn _other_side(d Side) !Proc {
+	s := d.s
+	exe := "${in_wsl(d.home)}/bin/${read_file("${d.home}/bin/linux")?}"
+	cmd := ["wsl.exe"]
+	if w := d.project.wsl {
+		append(cmd, "-d")
+		append(cmd, w)
+	}
+	for x in ["--cd", "/", "--exec", exe, "_run", d.run.id] { append(cmd, x) }
+	return s.spawn(cmd, d.dir, ["WSL_UTF8=1"], "${d.dir}/wsl.txt", 0)?
+}
+
+fn side_ended(d Side, system str) bool {
+	return find(read_file("${d.dir}/out-${system}.txt") or "", "\"state\":\"end\"") >= 0
+}
+
+// Looks after the Linux side: it may not answer at all (WSL out of memory) or go away. It is
+// started once more then. Called now and then until d.other_over.
+fn mind_other(d Side) {
+	s := d.s
+	if d.other_over || time_ms() - d.since < 300 { return }
+	why := "it could not be started"
+	if p := d.other {
+		code := s.poll(p)
+		silent := !file_exists("${d.home}/queue/${d.run.id}-linux.json") && time_ms() - d.since > 60000
+		if code == RUNNING && !silent { return }
+		s.stop(p)
+		d.other = none
+		if side_ended(d, "linux") {
+			d.other_over = true
+			return
+		}
+		why = "exit code ${code} ${replace(trim(read_file("${d.dir}/wsl.txt") or ""), "\0", "")}"
+		if code == RUNNING { why = "no sign of it for a minute" }
+	}
+	d.since = time_ms()
+	if d.tried > 1 || cancelled(d) {
+		append_file("${d.dir}/out-linux.txt", "\n" + json_encode(Result{task: "(run)", state: "killed", note: "the side in WSL ended: ${why}"}) + "\n" + json_encode(Result{state: "end"}) + "\n") catch e { }
+		d.other_over = true
+		return
+	}
+	if d.tried > 0 { tell(d, Result{state: "note", note: "the side in WSL ended and was started again: ${why}"}) }
+	d.tried += 1
+	d.other = none
+	d.other = _other_side(d) catch e { return }
+}

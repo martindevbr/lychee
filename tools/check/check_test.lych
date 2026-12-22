@@ -5,7 +5,8 @@ import "files.lych"
 import "queue.lych"
 import "plan.lych"
 import "report.lych"
-import "runner.lych"
+import "side.lych"
+import "task.lych"
 import "sys.lych"
 
 test "patterns" {
@@ -123,4 +124,53 @@ test "the lines of a log that matter" {
 	assert excerpt(log, ["FAIL"]) == "    FAIL x: 1 is not 2\n    after"
 	assert excerpt("1\n2\n3\n4\n5\n6\n", ["FAIL"]) == "    2\n    3\n    4\n    5\n    6"
 	assert excerpt("", ["FAIL"]) == ""
+}
+
+// A directory with files for the tests of reach.lych.
+fn sample(d str) !Files {
+	for x in ["lib", "tests"] { make_dirs("${d}/${x}") }
+	list := make([]str, 0)
+	texts := {"tests/a.lych": "import \"../lib/one.lych\"\nx := embed(\"data.txt\")\n", "tests/data.txt": "1", "lib/one.lych": "// import \"none.lych\"\nimport \"two\"\n", "lib/two.lych": "", "lib/three.lych": "", "tests/b.lych": "import \"../lib/gone.lych\"\n"}
+	for k, v in texts {
+		write_file("${d}/${k}", v)?
+		append(list, "100644 blob ${repeat("a", 40)}\t${k}")
+	}
+	write_file("${d}/list", join(list, "\n"))?
+	return load_files("${d}/list", d, [Follow{files: "*.lych", marks: ["import \""], ends: "\"", tries: ["{dir}/{x}", "{dir}/{x}.lych"]}, Follow{files: "tests/*", marks: ["*embed(\""], ends: "\"", tries: ["{dir}/{x}"]}])
+}
+
+test "what a file leads to" {
+	d := "check-test-${random(1000000)}/runs/1"
+	f := sample(d)?
+	got := expand_files(f, ["tests/a.lych+"])
+	sort_strs(got)
+	assert got == ["lib/one.lych", "lib/two.lych", "tests/a.lych", "tests/data.txt"]
+	assert len(expand_files(f, ["lib/*", "-*three*"])) == 2
+	// What cannot be followed may be anything.
+	assert len(expand_files(f, ["tests/b.lych+"])) == 6
+	wipe(d)
+	delete_dir(parent(d))?
+	delete_dir(parent(parent(d)))?
+}
+
+test "the sum of a task has all that decides its result" {
+	d := "check-test-${random(1000000)}/runs/1"
+	f := sample(d)?
+	t := Task{name: "t", what: ["cmd"]}
+	names := ["lib/one.lych", "tests/a.lych"]
+	key := key_of("tool 1", t, f, names)
+	assert key == key_of("tool 1", t, f, ["tests/a.lych", "lib/one.lych"])
+	assert key != key_of("tool 2", t, f, names) && key != key_of("tool 1", t, f, names[..1])
+	assert key != key_of("tool 1", Task{name: "t", what: ["cmd -x"]}, f, names)
+	f.sums["lib/one.lych"] = "another"
+	assert key != key_of("tool 1", t, f, names)
+	make_dirs("${d}/made")
+	write_file("${d}/made/t", "program")?
+	made := made_key("tool 1", t, f, names, "${d}/made", "")?
+	assert made == made_key("tool 1", t, f, names, "${d}/made", "")? && made != made_key("tool 1", t, f, names, "${d}/made", "a word")?
+	write_file("${d}/made/t", "programme")?
+	assert made != made_key("tool 1", t, f, names, "${d}/made", "")?
+	wipe(d)
+	delete_dir(parent(d))?
+	delete_dir(parent(parent(d)))?
 }

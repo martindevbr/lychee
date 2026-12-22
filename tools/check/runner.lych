@@ -1,8 +1,4 @@
 // Runs the tasks of one run on one system: a process of its own, which nobody waits for.
-//
-// HOME/runs/ID holds run.json (what to run), tree.tar (the files as they were at the start),
-// and for each system plan-SYSTEM.json, out-SYSTEM.txt (a line for each thing that happened)
-// and the logs of what did not pass. A file `cancel` there ends the run.
 
 import "std/fs"
 import "std/hash"
@@ -12,311 +8,9 @@ import "files.lych"
 import "queue.lych"
 import "plan.lych"
 import "reach.lych"
-
-struct Run {
-	id str
-	// The directory that it was started in.
-	root str
-	// The commit-like name of the state of the files, and that of what the build reads.
-	tree str
-	key str
-	systems []str
-	what []str
-	started int
-	// Nothing is taken from earlier runs.
-	fresh ?bool
-}
-
-struct Plan {
-	tasks []str
-	left_out []str
-	// Seconds of work, as far as they are known.
-	work int
-}
-
-// States: ok, unreached (its files are those of a run that passed), same (what is made of them is
-// what passed), failed, killed (twice), again (killed once), note, end.
-struct Result {
-	task str
-	state str
-	ms int
-	mem int
-	note str
-}
-
-// What a task needed before. `ms` is 0 when it is not known.
-struct Past {
-	mem int
-	ms int
-	// Percent of a processor.
-	load int
-	bad bool
-}
-
-struct Live {
-	task Task
-	proc Proc
-	lease Lease
-	start int
-	peak int
-	cpu int
-	ooms int
-	most int
-	alone bool
-	log str
-	// The directory with its files, or that of all files, and one for itself.
-	place str
-	tmp str
-	// What is done: 0 the files, then each command of `make`, then the task itself.
-	stage int
-	printed str
-	made str
-}
-
-// The files of a task and their sum.
-struct Reach {
-	key str
-	names []str
-}
-
-struct Side {
-	s Sys
-	home str
-	dir str
-	// On a disk of this system: tree, logs and temporary files.
-	local str
-	run Run
-	project Project
-	entry Entry
-	live []Live
-	past map[str]Past
-	fresh map[str]Past
-	beat int
-	files ?Files
-	common str
-	reach map[str]Reach
-	// When the tasks with these sums passed, and those of this run.
-	passed map[str]int
-	news map[str]int
-	// The side in WSL: how often it was started, and when.
-	other ?Proc
-	tried int
-	since int
-	other_over bool
-}
-
-fn tell(d Side, r Result) {
-	append_file("${d.dir}/out-${d.s.name}.txt", json_encode(r) + "\n") catch e { }
-}
-
-fn _beat(d Side) {
-	d.beat = time_ms()
-	d.entry.leases = map(d.live, l => l.lease)
-	publish(d.home, d.entry)
-}
-
-fn _past_path(d Side) str {
-	return "${d.home}/history-${d.project.name}-${d.s.name}.json"
-}
-
-fn _passed_path(d Side) str {
-	return "${d.home}/passed-${d.project.name}-${d.s.name}.json"
-}
-
-const DAY = 86400
-
-fn _save_past(d Side) {
-	if len(d.fresh) == 0 && len(d.news) == 0 { return }
-	with_lock(d.home, () => {
-		held := read_json(_passed_path(d), make(map[str]int))
-		for k, v in d.news { held[k] = v }
-		for k in keys(held) { if held[k] < unix_time() - 14 * DAY { delete(held, k) } }
-		write_file(_passed_path(d), json_encode(held)) catch e { }
-		all := read_json(_past_path(d), make(map[str]Past))
-		for k, v in d.fresh { all[k] = v }
-		write_file(_past_path(d), json_encode(all)) catch e { }
-	})
-	d.fresh = make(map[str]Past)
-	d.news = make(map[str]int)
-}
-
-// What to set aside for a task: a little more than it took before; what is not known counts
-// as large.
-fn need_of(t Task, p Past) Lease {
-	if p.ms == 0 { return Lease{task: t.name, mem: max(t.mem, 2500), load: 100} }
-	return Lease{task: t.name, mem: p.mem + p.mem / 4 + 50, load: max(p.load, 10)}
-}
-
-// What is not known counts as a minute.
-fn seconds_of(p Past) int {
-	if p.ms == 0 { return 60 }
-	return p.ms / 1000 + 1
-}
-
-// Why a program that ended did so: "" for a success, "killed: ..." or what is wrong.
-fn verdict(t Task, killed []str, code int, text str, ooms int) str {
-	if code == 0 {
-		for m in t.must {
-			if find(text, m) < 0 { return "the output lacks \"${m}\"" }
-		}
-		for n in t.never {
-			if find(text, n) >= 0 { return "the output has \"${n}\"" }
-		}
-		return ""
-	}
-	if code == -9 || code == 137 { return "killed: by the system or by somebody (${code})" }
-	if ooms > 0 { return "killed: the system ran out of memory" }
-	for k in killed {
-		if find(text, k) >= 0 { return "killed: ${k}" }
-	}
-	return "exit code ${code}"
-}
-
-// Whether a task with this sum passed, recently enough for one whose result chance may change.
-fn _holds(d Side, key str, repeats bool) bool {
-	at := d.passed[key] or 0
-	if repeats { return at > unix_time() - 14 * DAY }
-	return at > unix_time() - DAY
-}
-
-fn _start(d Side, t Task, lease Lease, alone bool, number int) {
-	s := d.s
-	tmp := "${d.local}/tmp/${number}"
-	make_dirs("${tmp}/made")
-	// Far more than it needed before is a fault of the program, not a reason to fill the machine.
-	most := budget(d.entry.total)
-	if !alone { most = min(most, max(lease.mem * 2, 4000)) }
-	l := Live{task: t, proc: Proc{}, lease: lease, start: time_ms(), ooms: s.ooms(), most: most, alone: alone, log: "${d.local}/logs/${number}.txt", place: "${d.local}/tree", tmp: tmp}
-	if t.reads == none { l.stage = len(t.make) + 1 } else { l.place = "${d.local}/own/${number}" }
-	_begin(d, l) catch e {
-		_finish(d, l, 1, "exit code -1: ${e}")
-		return
-	}
-	append(d.live, l)
-}
-
-// Starts the program of the stage that a task is in.
-fn _begin(d Side, l Live) ! {
-	s := d.s
-	t := l.task
-	words := {"tmp": l.tmp, "made": "${l.tmp}/made"}
-	vars := ["TMPDIR=${l.tmp}", "TEMP=${l.tmp}", "TMP=${l.tmp}"]
-	for e in t.env { append(vars, fill(e, words)) }
-	cmd := t.cmd
-	dir := "${l.place}/${t.dir}"
-	if l.stage == 0 {
-		names := (d.reach[t.name] or Reach{}).names
-		make_dirs(l.place)
-		write_file("${l.tmp}/files.txt", join(filter(names, n => !_is_made(d, n)), "\n") + "\n")?
-		cmd = [_tar(d), "xf", "${d.dir}/tree.tar", "-T", "${l.tmp}/files.txt"]
-		dir = l.place
-	} else if l.stage <= len(t.make) {
-		cmd = t.make[l.stage - 1]
-		dir = l.place
-		for e in t.make_env { append(vars, fill(e, words)) }
-	}
-	l.proc = s.spawn(located(map(cmd, x => fill(x, words)), l.place), dir, vars, l.log, l.most)?
-	l.lease.proc = l.proc
-}
-
-fn _is_made(d Side, name str) bool {
-	if b := d.project.build { return contains(b.makes, name) }
-	return false
-}
-
-// After the program of a stage has ended well: the next one. True when nothing is left to do,
-// since what was made is what passed before.
-fn _advance(d Side, l Live) !bool {
-	s := d.s
-	t := l.task
-	r := d.reach[t.name] or Reach{}
-	s.stop(l.proc)
-	if l.stage == 0 {
-		for n in r.names {
-			if !_is_made(d, n) { continue }
-			make_dirs(parent("${l.place}/${n}"))
-			copy_file("${d.home}/built/${d.run.key}/${base(n)}", "${l.place}/${n}")?
-			chmod("${l.place}/${n}", 493)?
-		}
-		if f := d.files { if len(r.names) >= len(f.sums) - 2 { _as_repository(d, l.place)? } }
-	} else {
-		l.printed += read_file(l.log)?
-	}
-	if l.stage > 0 && l.stage == len(t.make) {
-		if f := d.files {
-			gone := expand_files(f, t.covers)
-			covered := make(map[str]bool)
-			for x in gone { covered[x] = true }
-			source := read_file("${l.place}/${t.file}") or ""
-			chance := any(t.unless, x => find(l.printed, x) >= 0 || find(source, x) >= 0)
-			made := "${l.tmp}/made"
-			l.made = made_key(d.common, t, f, filter(r.names, n => !has(covered, n)), made, l.printed)?
-			if _holds(d, l.made, !chance) && !(d.run.fresh or false) {
-				d.news[r.key] = d.passed[l.made] or 0
-				return true
-			}
-			for x in list_dir(made)? { chmod("${made}/${x}", 493)? }
-			// The program runs without them: were it to read one, its result would not be decided by
-			// what was made.
-			if !t.stays { for x in r.names { if has(covered, x) { delete_file("${l.place}/${x}") catch e { } } } }
-		}
-	}
-	l.stage += 1
-	_begin(d, l)?
-	return false
-}
-
-// A program that has ended, or that has to end because of `why`. Returns whether it has to be
-// tried again.
-fn _finish(d Side, l Live, code int, why str) bool {
-	s := d.s
-	s.stop(l.proc)
-	if why != "" && l.proc.pid != 0 { s.poll(l.proc) }
-	ms := time_ms() - l.start
-	text := read_file(l.log) or ""
-	said := why
-	if why == "same" { said = "" } else if said == "" { said = verdict(l.task, d.project.killed or [], code, text, s.ooms() - l.ooms) }
-	if starts_with(why, "exit code") { for k in (d.project.killed or []) { if find(why, k) >= 0 { said = "killed: ${why}" } } }
-	if said != "" && l.peak > l.most * 9 / 10 { said = "killed: at its limit of ${l.most} MB" }
-	name := l.task.name
-	killed := starts_with(said, "killed")
-	again := killed && !l.alone
-	r := Result{task: name, state: "ok", ms: ms, mem: l.peak, note: said}
-	if killed { r.note = said[8..] }
-	if why == "same" { r.state = "same" }
-	if again { r.state = "again" } else if killed { r.state = "killed" } else if said != "" { r.state = "failed" }
-	if said != "" {
-		make_dirs("${d.dir}/logs")
-		write_file("${d.dir}/${log_name(d.s.name, name)}", text) catch e { }
-	}
-	if r.state == "ok" {
-		for key in [(d.reach[name] or Reach{}).key, l.made] { if key != "" { d.news[key] = unix_time() } }
-	}
-	old := d.past[name] or Past{}
-	// The peak goes down slowly: the next run may need what an earlier one did.
-	p := Past{mem: max(l.peak, old.mem * 9 / 10), ms: ms, load: l.cpu * 100 / max(ms, 1), bad: said != ""}
-	if killed { p = Past{mem: max(l.peak, old.mem), ms: max(ms, old.ms), load: max(old.load, 10), bad: true} }
-	// Only a whole run says what a task needs.
-	if why != "same" {
-		d.past[name] = p
-		d.fresh[name] = p
-	}
-	tell(d, r)
-	delete_file(l.log) catch e { }
-	wipe(l.tmp)
-	if l.task.reads != none { wipe(l.place) }
-	return again
-}
-
-fn log_name(system str, task str) str {
-	safe := make([]byte, 0)
-	for c in task { if is_letter(c) || is_digit(c) || c == '-' || c == '_' { append(safe, c) } else { append(safe, '.') } }
-	return "logs/${system}-${str(safe)}.txt"
-}
-
-fn _cancelled(d Side) bool {
-	return file_exists("${d.dir}/cancel")
-}
+import "side.lych"
+import "task.lych"
+import "wsl.lych"
 
 // Starts what fits, under the lock. `waiting` has the tasks in the order to start them.
 fn _admit(d Side, waiting []Task, alone map[str]bool, number int) int {
@@ -324,7 +18,7 @@ fn _admit(d Side, waiting []Task, alone map[str]bool, number int) int {
 	count := [number]
 	with_lock(d.home, () => {
 		d.entry.left = sum(map(waiting, t => seconds_of(d.past[t.name] or Past{}))) + sum(map(d.live, l => seconds_of(d.past[l.task.name] or Past{})))
-		_beat(d)
+		beat(d)
 		others := entries(d.s, d.home, d.entry)
 		k := 0
 		tries := 0
@@ -338,11 +32,11 @@ fn _admit(d Side, waiting []Task, alone map[str]bool, number int) int {
 			why := refusal(d.entry, others, need, s.memory()[1], processors(), unix_time())
 			if why == "" {
 				remove(waiting, k)
-				_start(d, t, need, solo, count[0])
+				start_task(d, t, need, solo, count[0])
 				count[0] += 1
 				d.entry.since = 0
 				d.entry.want = none
-				_beat(d)
+				beat(d)
 				continue
 			}
 			tries += 1
@@ -363,7 +57,7 @@ fn _admit(d Side, waiting []Task, alone map[str]bool, number int) int {
 			d.entry.since = 0
 			d.entry.want = none
 		}
-		_beat(d)
+		beat(d)
 	})
 	return count[0]
 }
@@ -404,7 +98,7 @@ fn run_tasks(d Side, tasks []Task) bool {
 			why := ""
 			if code == 0 && l.stage <= len(l.task.make) {
 				why = "same"
-				over := _advance(d, l) catch e {
+				over := next_stage(d, l) catch e {
 					why = "exit code -1: ${e}"
 					true
 				}
@@ -416,18 +110,18 @@ fn run_tasks(d Side, tasks []Task) bool {
 				// The task itself says what is wrong.
 				s.stop(l.proc)
 				l.stage = len(l.task.make) + 1
-				_begin(d, l) catch e { why = "exit code -1: ${e}" }
+				begin_stage(d, l) catch e { why = "exit code -1: ${e}" }
 				if why == "" { continue }
 			}
 			remove(d.live, i)
 			changed = true
-			if _finish(d, l, code, why) {
+			if end_task(d, l, code, why) {
 				append(waiting, l.task)
 				alone[l.task.name] = true
 			}
 		}
 		if time_ms() - d.beat < 400 { continue }
-		_mind(d)
+		mind_other(d)
 		us := s.usage(map(d.live, l => l.proc))
 		for k in 0..len(us) {
 			n := len(us) - 1 - k
@@ -441,23 +135,21 @@ fn run_tasks(d Side, tasks []Task) bool {
 			if why == "" { continue }
 			remove(d.live, n)
 			changed = true
-			if _finish(d, l, 0, why) {
+			if end_task(d, l, 0, why) {
 				append(waiting, l.task)
 				alone[l.task.name] = true
 			}
 		}
-		if _cancelled(d) || stopping() {
+		if cancelled(d) || stopping() {
 			for l in d.live { s.stop(l.proc) }
 			d.live = []
 			return false
 		}
-		_beat(d)
-		if len(d.fresh) > 30 { _save_past(d) }
+		beat(d)
+		if len(d.fresh) > 30 { save_past(d) }
 	}
 	return true
 }
-
-// ---- a run ----
 
 // Puts what the build makes into the tree: from HOME/built when this state was built before.
 fn _build(d Side, b Build) ! {
@@ -465,7 +157,7 @@ fn _build(d Side, b Build) ! {
 	tree := "${d.local}/tree"
 	if !file_exists("${store}/done") {
 		words := words_of(d.project, d.s.name, d.home, tree)
-		t := Task{name: "build", dir: ".", cmd: map(b.cmd, x => fill(x, words)), env: d.project.env or [], secs: 900}
+		t := Task{name: "build", inside: true, dir: ".", cmd: map(b.cmd, x => fill(x, words)), env: d.project.env or [], secs: 900}
 		_unpack(d)?
 		if !run_tasks(d, [t]) { fail "cancelled" }
 		make_dirs(store)
@@ -480,32 +172,15 @@ fn _build(d Side, b Build) ! {
 	}
 }
 
-fn copy_file(from str, to str) ! {
-	write_file(to, read_file(from)?)?
-}
-
-// The tar of Windows itself: the one of Git takes "D:" for the name of a machine.
-fn _tar(d Side) str {
-	if d.s.name == "windows" { return "${env("SystemRoot") or "C:/Windows"}/System32/tar.exe" }
-	return "/usr/bin/tar"
-}
-
 // The files as they were at the start.
 fn _unpack(d Side) ! {
 	place := "${d.local}/tree"
 	make_dirs("${d.local}/logs")
 	if is_dir(place) { return }
 	make_dirs(place)
-	r := run([_tar(d), "xf", "${d.dir}/tree.tar", "-C", place])?
+	r := run([tar(d), "xf", "${d.dir}/tree.tar", "-C", place])?
 	if r.code != 0 { fail "cannot unpack the files: ${trim(r.err)}" }
-	_as_repository(d, place)?
-}
-
-// A repository without history, for tools that ask git which files there are.
-fn _as_repository(d Side, place str) ! {
-	for x in ["objects", "refs"] { make_dirs("${place}/.git/${x}") }
-	write_file("${place}/.git/HEAD", "ref: refs/heads/copy\n")?
-	copy_file("${d.dir}/index", "${place}/.git/index")?
+	as_repository(d, place)?
 }
 
 // What all sums of this side have in common: this tool, the system and the programs used.
@@ -533,15 +208,17 @@ fn _reached(d Side, tasks []Task) ![]Task {
 	}
 	d.files = files
 	d.common = _common(d)?
-	d.passed = read_json(_passed_path(d), make(map[str]int))
+	d.passed = read_json(passed_path(d), make(map[str]int))
 	out := make([]Task, 0)
 	told := make([]byte, 0)
 	for t in tasks {
+		// Without a list it gets all files, and runs each time.
+		d.reach[t.name] = Reach{names: keys(files.sums)}
 		if reads := t.reads {
 			names := expand_files(files, reads)
 			key := key_of(d.common, t, files, names)
 			d.reach[t.name] = Reach{key: key, names: names}
-			if _holds(d, key, t.repeats) && !(d.run.fresh or false) {
+			if holds(d, key, t.repeats) && !(d.run.fresh or false) {
 				push(told, json_encode(Result{task: t.name, state: "unreached"}) + "\n")
 				continue
 			}
@@ -578,56 +255,6 @@ fn _work(d Side) ! {
 	if !run_tasks(d, _reached(d, filter(mine, t => !contains(done, t.name)))?) { fail "cancelled" }
 }
 
-// ---- Linux inside Windows ----
-
-// Starts the Linux side in WSL. wsl.exe has to stay: WSL ends when nobody uses it.
-fn _other_side(d Side) !Proc {
-	s := d.s
-	exe := "${in_wsl(d.home)}/bin/${read_file("${d.home}/bin/linux")?}"
-	cmd := ["wsl.exe"]
-	if w := d.project.wsl {
-		append(cmd, "-d")
-		append(cmd, w)
-	}
-	for x in ["--cd", "/", "--exec", exe, "_run", d.run.id] { append(cmd, x) }
-	return s.spawn(cmd, d.dir, ["WSL_UTF8=1"], "${d.dir}/wsl.txt", 0)?
-}
-
-fn _ended(d Side, system str) bool {
-	return find(read_file("${d.dir}/out-${system}.txt") or "", "\"state\":\"end\"") >= 0
-}
-
-// Looks after the Linux side: it may not answer at all (WSL out of memory) or go away. It is
-// started once more then. Called now and then until d.other_over.
-fn _mind(d Side) {
-	s := d.s
-	if d.other_over || time_ms() - d.since < 300 { return }
-	why := "it could not be started"
-	if p := d.other {
-		code := s.poll(p)
-		silent := !file_exists("${d.home}/queue/${d.run.id}-linux.json") && time_ms() - d.since > 60000
-		if code == RUNNING && !silent { return }
-		s.stop(p)
-		d.other = none
-		if _ended(d, "linux") {
-			d.other_over = true
-			return
-		}
-		why = "exit code ${code} ${replace(trim(read_file("${d.dir}/wsl.txt") or ""), "\0", "")}"
-		if code == RUNNING { why = "no sign of it for a minute" }
-	}
-	d.since = time_ms()
-	if d.tried > 1 || _cancelled(d) {
-		append_file("${d.dir}/out-linux.txt", "\n" + json_encode(Result{task: "(run)", state: "killed", note: "the side in WSL ended: ${why}"}) + "\n" + json_encode(Result{state: "end"}) + "\n") catch e { }
-		d.other_over = true
-		return
-	}
-	if d.tried > 0 { tell(d, Result{state: "note", note: "the side in WSL ended and was started again: ${why}"}) }
-	d.tried += 1
-	d.other = none
-	d.other = _other_side(d) catch e { return }
-}
-
 // Removes the directories of runs whose runner has gone, on a disk that only this system sees.
 fn _sweep(d Side, runs str) {
 	busy := map(entries(d.s, d.home, d.entry), e => e.run)
@@ -655,10 +282,10 @@ fn run_side(s Sys, home str, id str) ! {
 	pid := s.pid()
 	entry := Entry{run: id, system: s.name, pid: pid, born: s.born(pid), total: s.memory()[0]}
 	d := Side{s: s, home: home, dir: dir, local: local, run: run, project: project, entry: entry}
-	d.past = read_json(_past_path(d), make(map[str]Past))
+	d.past = read_json(past_path(d), make(map[str]Past))
 	before := read_json(entry_path(home, entry), Entry{})
 	if before.pid != 0 && s.born(before.pid) != before.born { reap(s, before) }
-	_beat(d)
+	beat(d)
 	if local != dir { _sweep(d, parent(local)) }
 	ours := contains(run.systems, s.name)
 	theirs := s.name == "windows" && contains(run.systems, "linux")
@@ -669,24 +296,24 @@ fn run_side(s Sys, home str, id str) ! {
 		if b := project.build { _build(d, b) catch e { bad = e } }
 		if bad == "" {
 			d.other_over = false
-			_mind(d)
+			mind_other(d)
 		}
 	}
 	if ours && bad == "" { _work(d) catch e { bad = e } }
 	while !d.other_over {
-		_mind(d)
+		mind_other(d)
 		sleep(100)
-		if time_ms() - d.beat > 2000 { _beat(d) }
+		if time_ms() - d.beat > 2000 { beat(d) }
 	}
-	if theirs && !_ended(d, "linux") {
+	if theirs && !side_ended(d, "linux") {
 		append_file("${dir}/out-linux.txt", json_encode(Result{state: "end", note: "not started"}) + "\n") catch e { }
 	}
-	_save_past(d)
+	save_past(d)
 	for x in ["tree", "own"] { wipe("${local}/${x}") }
 	wipe("${local}/tmp")
 	if local != dir { wipe(local) }
 	if bad != "" && bad != "cancelled" { tell(d, Result{task: "(run)", state: "failed", note: bad}) }
-	if bad == "cancelled" && !_cancelled(d) { tell(d, Result{task: "(run)", state: "killed", note: "somebody or the system stopped the runner"}) }
-	if bad == "cancelled" || _cancelled(d) { tell(d, Result{state: "end", note: "cancelled"}) } else { tell(d, Result{state: "end"}) }
+	if bad == "cancelled" && !cancelled(d) { tell(d, Result{task: "(run)", state: "killed", note: "somebody or the system stopped the runner"}) }
+	if bad == "cancelled" || cancelled(d) { tell(d, Result{state: "end", note: "cancelled"}) } else { tell(d, Result{state: "end"}) }
 	delete_file(entry_path(home, entry)) catch e { }
 }
