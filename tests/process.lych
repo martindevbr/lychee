@@ -1,6 +1,5 @@
-// std/process and what std/fs knows about files besides their contents.
+// Programs started without a shell, with options, and what std/fs knows about files besides their contents.
 
-import "std/process"
 import "std/fs"
 
 // The other side: the tests start this program again with these arguments.
@@ -32,7 +31,7 @@ test "child process" {
 		n := parse_int(read_line() or "") or 0
 		println(str(read_bytes(n)))
 		println(read_line() or "none")
-		println(len(read_bytes(100000)), len(read_bytes(5)), len(read_bytes(0)))
+		println(len(read_bytes(1 << 62)), len(read_bytes(5)), len(read_bytes(0)))
 		exit(0)
 	}
 	if a[0] == "sleep" { sleep(60000) }
@@ -43,7 +42,7 @@ fn clean(s str) str {
 }
 
 test "standard input in pieces of a given length" {
-	r := exec([exe_path(), "pieces"], Exec{input: "7\nab\r\ncd\0rest\n" + repeat("x", 70000)})?
+	r := run([exe_path(), "pieces"], RunOptions{input: "7\nab\r\ncd\0rest\n" + repeat("x", 70000)})?
 	assert clean(r.out) == "ab\ncd\0\nrest\n70000 0 0\n"
 }
 
@@ -51,7 +50,7 @@ test "arguments arrive as they were given" {
 	words := ["a b", "", "ç日本", "say \"hi\"", "end\\", "a b\\", "x\\\"y", "a\\\\b", "%PATH%", "$HOME", "a&b|c>d", "'q'", "^", "*"]
 	all := [exe_path(), "words"]
 	for w in words { append(all, w) }
-	r := exec(all, Exec{})?
+	r := run(all)?
 	want := ""
 	for w in words { want = "${want}[${w}]\n" }
 	assert clean(r.out) == want
@@ -60,39 +59,40 @@ test "arguments arrive as they were given" {
 }
 
 test "input, both outputs and the environment" {
-	r := exec([exe_path(), "echo"], Exec{input: "one\ntwo\n"})?
+	r := run([exe_path(), "echo"], RunOptions{input: "one\ntwo\n"})?
 	assert clean(r.out) == "one\ntwo\nend\n" && r.err == "done" && r.code == 0
 	big := repeat("0123456789abcdef\n", 30000)
-	assert len(clean(exec([exe_path(), "echo"], Exec{input: big})?.out)) == len(big) + 4
+	assert len(clean(run([exe_path(), "echo"], RunOptions{input: big})?.out)) == len(big) + 4
 	vars := make(map[str]str)
 	vars["LYCHEE_TEST_VAR"] = "a = é"
-	r = exec([exe_path(), "env", "LYCHEE_TEST_VAR"], Exec{env: vars})?
+	r = run([exe_path(), "env", "LYCHEE_TEST_VAR"], RunOptions{env: vars})?
 	assert clean(r.out) == "a = é true\n"
-	r = exec([exe_path(), "env", "LYCHEE_TEST_VAR"], Exec{})?
+	r = run([exe_path(), "env", "LYCHEE_TEST_VAR"])?
 	assert clean(r.out) == "none true\n"
 	assert env("LYCHEE_TEST_VAR") == none
 }
 
 test "a time limit and a limit on the output" {
 	t := time_ms()
-	r := exec([exe_path(), "sleep"], Exec{timeout: 200})?
+	r := run([exe_path(), "sleep"], RunOptions{timeout: 200})?
 	assert r.timed_out && time_ms() - t < 10000
-	r = exec([exe_path(), "sleep"], Exec{timeout: 200, shared: true})?
+	r = run([exe_path(), "sleep"], RunOptions{timeout: 200, shared: true})?
 	assert r.timed_out && time_ms() - t < 10000
-	r = exec([exe_path(), "flood"], Exec{timeout: 500, keep: 800})?
+	r = run([exe_path(), "flood"], RunOptions{timeout: 500, keep: 800})?
 	assert r.timed_out && starts_with(r.out, "again and again")
 	assert contains(r.out, " bytes left out ...]\n") && len(r.out) < 900
-	r = exec([exe_path(), "echo"], Exec{input: "0123456789\n", keep: 8, timeout: 60000})?
+	r = run([exe_path(), "echo"], RunOptions{input: "0123456789\n", keep: 8, timeout: 60000})?
 	assert !r.timed_out && starts_with(r.out, "012345\n[... ") && ends_with(clean(r.out), "d\n")
-	assert exec([exe_path(), "words", "x"], Exec{timeout: 60000, shared: true})?.code == 1
+	assert run([exe_path(), "words", "x"], RunOptions{timeout: 60000, shared: true})?.code == 1
 }
 
 test "a program that does not exist" {
 	msg := ""
-	exec(["lychee-no-such-program"], Exec{}) catch e { msg = e }
+	run(["lychee-no-such-program"]) catch e { msg = e }
 	assert starts_with(msg, "cannot run lychee-no-such-program: ") && ends_with(msg, "(os error 2)")
-	exec([], Exec{}) catch e { msg = e }
-	assert msg == "exec needs the name of a program"
+	var nothing []str = []
+	run(nothing) catch e { msg = e }
+	assert msg == "run needs the name of a program"
 }
 
 test "directories, full paths and reasons" {

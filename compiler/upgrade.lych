@@ -10,7 +10,6 @@
 
 import "std/fs"
 import "std/hash"
-import "std/process"
 import "paths.lych"
 
 fn up_windows() bool {
@@ -67,7 +66,7 @@ fn up_run(dir str, current str, force bool) !str {
 	unpacked := px_join(dir, "unpacked")
 	up_extract(archive, unpacked)?
 	file := px_join(unpacked, exe)
-	r := exec([file, "version"], Exec{}) catch e { fail "cannot run the new ${exe}: ${replace(e, "cannot run ${file}: ", "")}" }
+	r := run([file, "version"]) catch e { fail "cannot run the new ${exe}: ${replace(e, "cannot run ${file}: ", "")}" }
 	shown := trim(px_lossy(r.out))
 	if r.code != 0 || !starts_with(shown, "lychee ") { fail "the new ${exe} does not answer `version`" }
 	me := exe_path()
@@ -118,7 +117,7 @@ fn up_quote(s str) str {
 }
 
 fn up_powershell(script str) ! {
-	r := exec(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script], Exec{}) catch e { fail "cannot start PowerShell: ${replace(e, "cannot run powershell.exe: ", "")}" }
+	r := run(["powershell.exe", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script]) catch e { fail "cannot start PowerShell: ${replace(e, "cannot run powershell.exe: ", "")}" }
 	if r.code == 0 { return }
 	for line in px_lines(px_lossy(r.err)) {
 		if trim(line) != "" { fail trim(line) }
@@ -133,9 +132,9 @@ fn up_download(url str, to str) ! {
 	}
 	for args in [["curl", "-fsSL", "-o", to, url], ["wget", "-q", "-O", to, url]] {
 		started := true
-		r := exec(args, Exec{shared: true}) catch e {
+		r := run(args, RunOptions{shared: true}) catch e {
 			started = false
-			ExecResult{}
+			RunResult{}
 		}
 		if !started { continue }
 		if r.code == 0 { return }
@@ -150,7 +149,7 @@ fn up_extract(archive str, to str) ! {
 		return
 	}
 	px_make_dirs(to) catch e { fail "cannot create ${to}: ${e}" }
-	r := exec(["tar", "-xzf", archive, "-C", to], Exec{shared: true}) catch e { fail "cannot unpack ${archive}" }
+	r := run(["tar", "-xzf", archive, "-C", to], RunOptions{shared: true}) catch e { fail "cannot unpack ${archive}" }
 	if r.code != 0 { fail "cannot unpack ${archive}" }
 }
 

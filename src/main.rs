@@ -4,6 +4,8 @@ mod ast;
 mod check;
 mod diag;
 mod elf;
+#[cfg(all(target_os = "linux", target_arch = "x86_64"))]
+mod host;
 mod interp;
 #[path = "stubs/crypto.rs"]
 mod crypto_code;
@@ -21,6 +23,7 @@ mod pe;
 mod pkg;
 mod regalloc;
 mod scope;
+mod shadow;
 mod x64;
 
 use ast::*;
@@ -57,13 +60,13 @@ const STD: &[(&str, &str)] = &[
     ("std/deque", include_str!("../std/deque.lych")),
     ("std/linalg", include_str!("../std/linalg.lych")),
     ("std/solve", include_str!("../std/solve.lych")),
-    ("std/process", include_str!("../std/process.lych")),
 ];
 /// Modules that other standard modules import and that `available:` does not list: parts of a
-/// module, named module_part, and std/x509. std/tls has one source per target.
+/// module, named module_part, std/x509 and std/tls13. std/tls has one source per target.
 const HIDDEN: &[(&str, &str)] = &[
     ("std/http_client", include_str!("../std/http_client.lych")),
     ("std/x509", include_str!("../std/x509.lych")),
+    ("std/tls13", include_str!("../std/tls13.lych")),
 ];
 const TLS_WINDOWS: &str = include_str!("../std/tls_windows.lych");
 const TLS_LINUX: &str = include_str!("../std/tls_linux.lych");
@@ -409,15 +412,27 @@ struct Failure {
 }
 
 /// True when programs run in the interpreter instead of as native executables: always in
-/// the WebAssembly build of the playground, and with `LYCHEE_INTERP=1`.
+/// the WebAssembly build of the playground, and with `LYCHEE_INTERP=1`. `LYCHEE_INTERP=check`
+/// also checks every access to memory.
 fn interpreted() -> bool {
     cfg!(target_family = "wasm") || std::env::var("LYCHEE_INTERP").map_or(false, |v| v != "0")
+}
+
+fn memory_check() -> bool {
+    std::env::var("LYCHEE_INTERP").map_or(false, |v| v == "check")
 }
 
 /// Checks a program for the Linux target and runs it in the interpreter.
 fn interpret(path: &str, mode: Mode, args: &[String]) -> Result<i32, Failure> {
     let prog = front(path, mode, Os::Linux)?;
-    Ok(interp::run(&prog, args))
+    if !memory_check() {
+        return Ok(interp::run(&prog, args, None));
+    }
+    // A program that starts itself again, as some tests do, has to get the interpreter.
+    // LYCHEE_SELF: what follows the file are arguments, for `test` too.
+    let full = |p: PathBuf| p.canonicalize().unwrap_or(p).to_string_lossy().replace('\'', "'\\''");
+    let again = format!("env \"LYCHEE_SELF=$0\" '{}' {} '{}'", full(std::env::current_exe().unwrap_or_default()), if mode == Mode::Test { "test" } else { "run" }, path.replace('\'', "'\\''"));
+    Ok(interp::run(&prog, args, Some(again)))
 }
 
 fn compile(path: &str, mode: Mode, os: Os) -> Result<Vec<u8>, Failure> {
@@ -447,6 +462,11 @@ fn front(path: &str, mode: Mode, os: Os) -> Result<Program, Failure> {
         return Err(fail(&l, d));
     }
     l.finish();
+    // Tests of the checking mode, and of the inside of the library under it, may use the raw
+    // intrinsics: nothing they do goes unchecked.
+    if memory_check() && src.starts_with("// raw memory: LYCHEE_INTERP=check") {
+        l.prog.trusted[MAIN_FILE as usize] = true;
+    }
     let entry = match entry_source(&l, mode) {
         Ok(s) => s,
         Err(d) => return Err(fail(&l, vec![d])),
@@ -874,7 +894,7 @@ fn command() {
         return;
     }
     // `lychee test a.lych b.lych` handles several files in one call.
-    if (cmd == "test" || cmd == "check") && args.len() > 2 {
+    if (cmd == "test" || cmd == "check") && args.len() > 2 && !(memory_check() && std::env::var_os("LYCHEE_SELF").is_some()) {
         use std::io::Write;
         let mut failed = false;
         for f in &args[1..] {
@@ -971,6 +991,31 @@ fn command() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Raw access to memory stays in a known set of files: the ones that are reviewed and run
+    /// under the checking mode (`LYCHEE_INTERP=check`, docs/SECURITY-REVIEW.md). A new file that
+    /// needs it is added here on purpose, and one that no longer does is taken out.
+    #[test]
+    fn raw_memory_stays_in_known_files() {
+        const RAW: &[&str] = &["crypto", "db", "fs", "hash", "http", "http_client", "js", "linalg", "os_linux", "os_wasm", "os_wasm_files", "os_windows", "prelude", "tls13", "tls_linux", "tls_windows", "ws"];
+        // Intrinsics that take or give an address, and functions of the library that do.
+        const NAMES: &[&str] = &["__ld", "__st", "__ldb", "__stb", "__copy", "__fill", "__addr", "__syscall", "__take_str", "__take_bytes", "__settid", "__call2", "__callf", "__buf", "__word", "__alloc", "__raw", "__rawfree", "__release", "__salloc", "__sfree", "__chunk", "__xchg", "__cas", "__xadd", "__move", "__memeq", "__mk", "__str_at"];
+        let mut found = Vec::new();
+        for e in std::fs::read_dir("std").unwrap() {
+            let path = e.unwrap().path();
+            let name = path.file_name().unwrap().to_string_lossy().to_string();
+            let Some(name) = name.strip_suffix(".lych") else { continue };
+            let src = std::fs::read_to_string(&path).unwrap();
+            let raw = src.lines().map(|l| l.split("//").next().unwrap()).any(|l| {
+                l.starts_with("extern ") || l.split(|c: char| !c.is_ascii_alphanumeric() && c != '_').any(|w| NAMES.contains(&w))
+            });
+            if raw {
+                found.push(name.to_string());
+            }
+        }
+        found.sort();
+        assert_eq!(found, RAW, "the files of std that use raw memory changed");
+    }
 
     fn std_files() -> Vec<&'static (&'static str, &'static str)> {
         [PRELUDE, OS_WINDOWS, OS_LINUX, STD, HIDDEN].into_iter().flatten().collect()

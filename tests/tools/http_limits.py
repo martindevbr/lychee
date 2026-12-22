@@ -9,6 +9,7 @@ connections leaves behind. Run from the repository root:
     python tests/tools/http_limits.py                  about 20 seconds
     python tests/tools/http_limits.py --slow           also the limits that take 30 seconds
     python tests/tools/http_limits.py --server PATH    tests a server built before
+    python tests/tools/http_limits.py --tls            all of it over https
 
 Exit status 1 when a check fails.
 """
@@ -23,6 +24,8 @@ import tempfile
 import threading
 import time
 
+import tls_wrap
+
 # Servers that a test starts listen on this machine only: on every interface, Windows asks
 # its user for permission for each new program.
 os.environ["LYCHEE_HOST"] = "127.0.0.1"
@@ -30,6 +33,7 @@ ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 NT = os.name == "nt"
 PORT = 0
 CWD = ""
+EXTRA = {}
 failures = 0
 checks = 0
 
@@ -45,7 +49,7 @@ def check(name, ok, detail=""):
 def connect():
     s = socket.create_connection(("127.0.0.1", PORT), 15)
     s.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
-    return s
+    return tls_wrap.wrap(s)
 
 
 def answer(f):
@@ -70,7 +74,10 @@ def head(method, path, length, ctype="", extra=""):
 
 
 def ask(method, path, body=b"", ctype="", extra="", pieces=None):
-    s = connect()
+    try:
+        s = connect()
+    except OSError as e:
+        return -1, repr(e).encode(), {}
     f = s.makefile("rb")
     data = head(method, path, len(body), ctype, extra) + body
     try:
@@ -251,6 +258,17 @@ def limits():
         ("length with a sign", b"POST /x HTTP/1.1\r\nContent-Length: +5\r\n\r\n", 400),
         ("no number", b"POST /x HTTP/1.1\r\nContent-Length: 1x\r\n\r\n", 400),
         ("two lengths", b"POST /x HTTP/1.1\r\nContent-Length: 1\r\nContent-Length: 2\r\n\r\n", 400),
+        # Lines that another program on the way may read in another way.
+        ("space before the colon", b"POST /x HTTP/1.1\r\nContent-Length : 5\r\n\r\nhello", 400),
+        ("a line that begins with a space", b"GET /x HTTP/1.1\r\nA: b\r\n c: d\r\n\r\n", 400),
+        ("a line without a colon", b"GET /x HTTP/1.1\r\nhello\r\n\r\n", 400),
+        ("a line without a name", b"GET /x HTTP/1.1\r\n: x\r\n\r\n", 400),
+        ("a line feed alone", b"GET /x HTTP/1.1\r\nA: b\nTransfer-Encoding: chunked\r\n\r\n", 400),
+        ("a carriage return alone", b"GET /x HTTP/1.1\r\nA: b\rTransfer-Encoding: chunked\r\n\r\n", 400),
+        ("a zero byte", b"GET /x HTTP/1.1\r\nA: b\x00\r\n\r\n", 400),
+        ("a control character in the path", b"GET /x\x1b[2J HTTP/1.1\r\n\r\n", 400),
+        ("no method", b" /x HTTP/1.1\r\n\r\n", 400),
+        ("no path", b"GET\r\n\r\n", 400),
         ("120 headers", head("GET", "/", None, "", "A: b\r\n" * 120), 431),
         ("70 KB of headers", head("GET", "/", None, "", "A: %s\r\n" % ("b" * 70000)), 431),
     ]:
@@ -397,14 +415,16 @@ def crowded(p):
         s.sendall(head("GET", "/", None))
     check("50 connections are served", all(answer(s.makefile("rb"))[0] == 200 for s in cs))
     st, out, h = ask("GET", "/")
-    check("51 is refused with 503", st == 503 and h.get("retry-after") == "5", (st, out))
+    # Over https the connection only closes: the answer would cost a handshake.
+    check("51 is refused with 503", st == -1 if EXTRA else st == 503 and h.get("retry-after") == "5", (st, out))
     # Refused ones do not take the place of others for long, however many come.
     more = []
     for _ in range(400):
         try:
             more.append(connect())
         except OSError:
-            break
+            if not EXTRA:
+                break
     cs[0].sendall(head("GET", "/", None))
     check("the first ones are still served", answer(cs[0].makefile("rb"))[0] == 200)
     [s.close() for s in more]
@@ -473,16 +493,17 @@ def start(server, conns, *mode, before=[]):
         s.bind(("127.0.0.1", 0))
         PORT = s.getsockname()[1]
     flags = dict(creationflags=subprocess.CREATE_NEW_PROCESS_GROUP) if NT else {}
-    p = subprocess.Popen(before + [server, str(PORT), conns] + list(mode), cwd=CWD, env=dict(os.environ, LYCHEE_HOST="127.0.0.1"), stdout=subprocess.PIPE, stderr=open(os.path.join(CWD, "err"), "ab"), **flags)
+    p = subprocess.Popen(before + [server, str(PORT), conns] + list(mode), cwd=CWD, env=dict(os.environ, LYCHEE_HOST="127.0.0.1", **EXTRA), stdout=subprocess.PIPE, stderr=open(os.path.join(CWD, "err"), "ab"), **flags)
     time.sleep(0.5)
     return p
 
 
 def main():
-    global CWD
+    global CWD, EXTRA
     a = argparse.ArgumentParser()
     a.add_argument("--server")
     a.add_argument("--slow", action="store_true")
+    a.add_argument("--tls", action="store_true")
     a.add_argument("--mb", type=int, default=100)
     a = a.parse_args()
     exe = ".exe" if NT else ""
@@ -493,6 +514,8 @@ def main():
             lychee = os.path.join(ROOT, "target", "release", "lychee" + exe)
             subprocess.run([lychee, "build", os.path.join(ROOT, "tests", "tools", "upload_server.lych"), "-o", server], check=True, stdout=subprocess.DEVNULL)
         CWD = os.path.join(tmp, "run")
+        if a.tls:
+            EXTRA = tls_wrap.use_tls(tmp)
         # Left by a process that is gone, and one that belongs to a living process.
         os.makedirs(os.path.join(CWD, ".uploads"))
         old = os.path.join(CWD, ".uploads", "999999999-00.part")

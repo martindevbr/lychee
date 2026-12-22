@@ -11,7 +11,6 @@
 
 import "std/fs"
 import "std/json"
-import "std/process"
 import "fixes.lych"
 import "json.lych"
 import "summary.lych"
@@ -94,7 +93,7 @@ fn mc_compile(cmd str, path str, exe str) McBuild {
 		append(args, exe)
 	}
 	crashed := McBuild{text: "the compiler crashed on this program; please report it at https://github.com/martindevbr/lychee/issues"}
-	r := exec(args, Exec{env: vars}) catch e { return McBuild{text: e} }
+	r := run(args, RunOptions{env: vars}) catch e { return McBuild{text: e} }
 	if r.code == 0 { return McBuild{ok: true} }
 	if r.code != 1 { return crashed }
 	b := McBuild{}
@@ -165,7 +164,7 @@ fn mc_execute(exe str, words []str, stdin str, seconds float, test_run bool) McA
 	args := [exe]
 	for w in words { append(args, w) }
 	// The first 6000 bytes of each output and the last 2000 of a longer one are passed on.
-	r := exec(args, Exec{input: stdin, env: vars, timeout: max(int(seconds * 1000.0), 1), keep: 8000}) catch e { return McAnswer{text: "cannot run the program: ${replace(e, "cannot run ${exe}: ", "")}", bad: true} }
+	r := run(args, RunOptions{input: stdin, env: vars, timeout: max(int(seconds * 1000.0), 1), keep: 8000}) catch e { return McAnswer{text: "cannot run the program: ${replace(e, "cannot run ${exe}: ", "")}", bad: true} }
 	s := sm_trim_end(px_lossy(r.out))
 	err := px_lossy(r.err)
 	if trim(err) != "" {

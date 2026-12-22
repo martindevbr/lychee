@@ -2080,3 +2080,22 @@ pub fn walk_expr<'a>(e: &'a Expr, f: &mut dyn FnMut(Node<'a>)) {
         EK::Int(_) | EK::Float(_) | EK::Str(_) | EK::Layouts(_) | EK::Bool(_) | EK::None | EK::Ident(_) | EK::Local(_) | EK::Global(_) | EK::FuncRef(_) => {}
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `__tail` and `__piece` of the prelude read whole words of 8 bytes, and the checking mode
+    /// of the interpreter lets them, because no block ends inside one.
+    #[test]
+    fn a_block_has_room_for_whole_words() {
+        for n in (0..5000).chain([65_528, 65_529, 1 << 20, (1 << 30) + 7]) {
+            let room = block_size(block_class(n)) - 8;
+            assert!(room % 8 == 0 && room >= (n + 7) / 8 * 8, "{} bytes in a block with room for {}", n, room);
+        }
+        // The prelude has its own copy of the two functions.
+        let prelude = include_str!("../std/prelude.lych");
+        assert!(prelude.contains("if n <= 56 { return max((n + 23) >> 4, 2) }"));
+        assert!(prelude.contains("if c <= 4 { return c << 4 }\n\treturn 64 << (c - 4)"));
+    }
+}

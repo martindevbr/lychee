@@ -284,7 +284,13 @@ fn __os_sleep(ms int) {
 fn __os_env(name str) ?str {
 	buf := make([]byte, 4096)
 	n := __getenv(name, buf, 4096)
-	if n == 0 || n >= 4096 { return none }
+	if n >= 4096 {
+		// Longer, as PATH may be: n is the room it needs.
+		buf = make([]byte, n + 1)
+		n = __getenv(name, buf, n + 1)
+		if n >= len(buf) { return none }
+	}
+	if n == 0 { return none }
 	return str(buf)[..n]
 }
 
@@ -447,6 +453,7 @@ extern "ws2_32.dll" "bind" fn __bind(s int, addr ptr, n int) i32
 extern "ws2_32.dll" "getsockname" fn __getsockname(s int, addr ptr, n ptr) i32
 extern "ws2_32.dll" "listen" fn __listen(s int, backlog int) i32
 extern "ws2_32.dll" "accept" fn __accept(s int, addr int, n int) int
+extern "ws2_32.dll" "getpeername" fn __getpeername(s int, addr ptr, n ptr) i32
 extern "ws2_32.dll" "recv" fn __recv(s int, buf int, n int, flags int) i32
 extern "ws2_32.dll" "send" fn __send(s int, buf int, n int, flags int) i32
 extern "ws2_32.dll" "shutdown" fn __shutdown(s int, how int) i32
@@ -511,6 +518,15 @@ fn __os_sock_close(s int) {
 }
 
 // ---- network client, used by std/http_client ----
+
+// The IPv4 address of the other end of a connection as text, or "".
+fn __os_peer(s int) str {
+	a := make([]byte, 16)
+	n := make([]int, 1)
+	n[0] = 16
+	if __getpeername(s, a, n) != 0 || a[0] != 2 { return "" }
+	return "${int(a[4])}.${int(a[5])}.${int(a[6])}.${int(a[7])}"
+}
 
 extern "ws2_32.dll" "connect" fn __connect(s int, addr ptr, n int) i32
 extern "ws2_32.dll" "getaddrinfo" fn __getaddrinfo(node ptr, service int, hints ptr, res ptr) i32
@@ -653,7 +669,8 @@ fn __st32(b []byte, at int, v int) {
 
 extern "kernel32.dll" "CreatePipe" fn __create_pipe(r ptr, w ptr, sa ptr, size int) int
 extern "kernel32.dll" "SetHandleInformation" fn __set_hinfo(h int, mask int, flags int) int
-extern "kernel32.dll" "CreateProcessA" fn __create_process(app int, cmd ptr, pa int, ta int, inherit int, flags int, env int, dir int, si ptr, pi ptr) int
+extern "kernel32.dll" "CreateProcessW" fn __create_process(app int, cmd int, pa int, ta int, inherit int, flags int, env int, dir int, si ptr, pi ptr) int
+extern "kernel32.dll" "GetSystemDirectoryA" fn __system_dir(buf ptr, n int) i32
 extern "kernel32.dll" "PeekNamedPipe" fn __peek_pipe(h int, buf int, n int, got int, avail ptr, left int) int
 extern "kernel32.dll" "WaitForSingleObject" fn __wait_one(h int, ms int) i32
 extern "kernel32.dll" "GetExitCodeProcess" fn __exit_code(h int, code ptr) int
@@ -667,32 +684,152 @@ extern "kernel32.dll" "GetEnvironmentStringsW" fn __environ() int
 extern "kernel32.dll" "FreeEnvironmentStringsW" fn __environ_free(p int) int
 extern "kernel32.dll" "GetModuleFileNameA" fn __module_name(m int, buf ptr, n int) int
 
-// A program and its arguments as one command line, which the program takes apart again: each
-// word with a space in quotes (some programs, like wsl.exe, look for words without them), a
-// quote inside as \", and the backslashes before a quote doubled. With "" as the program, the
-// second word is a command line already.
-fn __line(argv []str) str {
-	if argv[0] == "" { return argv[1] }
-	line := make([]byte, 0)
-	for a in argv {
-		quoted := len(line) == 0 || a == "" || contains(a, " ") || contains(a, "\t")
-		if len(line) > 0 { append(line, ' ') }
-		if quoted { append(line, '"') }
-		slashes := 0
-		for c in a {
-			if c == '"' { push(line, repeat("\\", slashes + 1)) }
-			if c == '\\' { slashes += 1 } else { slashes = 0 }
-			append(line, c)
-		}
-		if quoted {
-			push(line, repeat("\\", slashes))
-			append(line, '"')
-		}
-	}
-	return str(line)
+fn __system32() str {
+	buf := make([]byte, 1024)
+	n := __system_dir(buf, 1024)
+	return str(buf)[..n]
 }
 
-// The shell with a command line.
+// The shell, by its full path: a file of that name in the current directory is not it.
+fn __shell() str {
+	return "${__system32()}\\cmd.exe"
+}
+
+// Whether there is a file at path. Its attributes tell, and not opening it: the programs of the
+// Store are links that cannot be opened.
+fn __is_program(path str) bool {
+	a := __attributes(path)
+	return a != -1 && a & 16 == 0
+}
+
+// The file of a program: a path as it is, a name in the directories of PATH and in that of the
+// system, not in the current directory, where the system would look too. Without an extension
+// the usual ones are tried. "" when it is not there.
+fn __find_program(name str) str {
+	// The system drops dots and spaces at the end, which would hide a batch file.
+	if name == "" || ends_with(name, ".") || ends_with(name, " ") { return "" }
+	for c in name {
+		if c < 32 || c == '"' || c == '<' || c == '>' || c == '|' || c == '*' || c == '?' { return "" }
+	}
+	exts := [".exe", ".com", ".bat", ".cmd", ""]
+	low := lower(name)
+	for e in exts[..4] {
+		if ends_with(low, e) { exts = [""] }
+	}
+	if find(name, "/") >= 0 || find(name, "\\") >= 0 || find(name, ":") >= 0 {
+		for e in exts {
+			if __is_program(name + e) { return name + e }
+		}
+		return ""
+	}
+	for d in split("${env("PATH") or ""};${__system32()}", ";") {
+		dir := replace(d, "\"", "")
+		if len(dir) < 3 || (dir[1] != ':' && !starts_with(dir, "\\\\")) { continue }
+		for e in exts {
+			if e == "" && len(exts) > 1 { continue }
+			if __is_program("${dir}\\${name}${e}") { return "${dir}\\${name}${e}" }
+		}
+	}
+	return ""
+}
+
+// Appends an argument to a command line so that the program gets it back as it is, by the
+// rules that C programs and CommandLineToArgvW follow: in quotes, a quote needs a backslash,
+// and backslashes count only before a quote, where each needs another.
+fn __quote_arg(out []byte, s str) {
+	plain := s != ""
+	for c in s {
+		if c <= 32 || c == '"' { plain = false }
+	}
+	if plain {
+		push(out, s)
+		return
+	}
+	append(out, '"')
+	n := 0
+	for c in s {
+		if c == '"' {
+			for k in 0..n + 1 { append(out, '\\') }
+		}
+		if c == '\\' { n += 1 } else { n = 0 }
+		append(out, c)
+	}
+	for k in 0..n { append(out, '\\') }
+	append(out, '"')
+}
+
+// The same for a batch file, whose line cmd.exe reads before the program does, whatever way it
+// is started: there a quote is two quotes, and a percent sign would name a variable, inside
+// quotes too. `%%cd:~,%` is a way to write a percent sign that is safe on a command line: no
+// characters of the variable cd. (Rust does the same since CVE-2024-24576.) False for what
+// cannot be written at all: line breaks.
+fn __quote_batch(out []byte, s str) bool {
+	quoted := s == "" || ends_with(s, "\\")
+	for c in s {
+		if c == 10 || c == 13 || c == 0 { return false }
+		word := (c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || c >= 128 || find("#\$*+-./:?@\\_", chr(byte(c))) >= 0
+		if !word { quoted = true }
+	}
+	if quoted { append(out, '"') }
+	n := 0
+	for c in s {
+		if c == '"' {
+			for k in 0..n { append(out, '\\') }
+			append(out, '"')
+		}
+		if c == '%' { push(out, "%%cd:~,") }
+		if c == '\\' { n += 1 } else { n = 0 }
+		append(out, c)
+	}
+	if quoted {
+		for k in 0..n { append(out, '\\') }
+		append(out, '"')
+	}
+	return true
+}
+
+// The file to start and the command line for a program and its arguments, or [] with the last
+// error set.
+fn __command_line(parts []str) []str {
+	file := __find_program(parts[0])
+	// ERROR_FILE_NOT_FOUND, and below ERROR_INVALID_PARAMETER.
+	if file == "" {
+		__set_last_err(2)
+		return []
+	}
+	low := lower(file)
+	out := make([]byte, 0)
+	if ends_with(low, ".bat") || ends_with(low, ".cmd") {
+		ok := find(file, "%") < 0
+		push(out, "cmd.exe /e:ON /v:OFF /d /s /c \"\"${file}\"")
+		for a in parts[1..] {
+			append(out, ' ')
+			if !__quote_batch(out, a) { ok = false }
+		}
+		if !ok {
+			__set_last_err(87)
+			return []
+		}
+		append(out, '"')
+		return [__shell(), str(out)]
+	}
+	// The name has no quote in it, and backslashes in it mean nothing.
+	push(out, "\"${parts[0]}\"")
+	for a in parts[1..] {
+		append(out, ' ')
+		__quote_arg(out, a)
+	}
+	return [file, str(out)]
+}
+
+// A text in UTF-16 with a zero at the end.
+fn __wide_text(s str) []byte {
+	out := make([]byte, len(s) * 2 + 2)
+	if len(s) > 0 { __to_wide(65001, 0, __buf(__addr(s)), len(s), __buf(__addr(out)), len(s)) }
+	return out
+}
+
+// The shell with a command line: "" as the program, and the line as it is.
 fn __os_shell(cmd str) []str {
 	return ["", "cmd.exe /d /s /c \"${cmd}\""]
 }
@@ -728,10 +865,9 @@ fn __env_block(env []str) []byte {
 	return wide
 }
 
-// Starts a program (see __line) with the given standard handles (0 inherits). Fills pi:
-// process, thread.
+// Starts a program and its arguments, or the shell (see __os_shell), with the given standard
+// handles (0 inherits). Fills pi: process, thread.
 fn __start(argv []str, env []str, sin int, sout int, serr int, flags int, pi []int) bool {
-	line := bytes(__line(argv))
 	si := make([]int, 13)
 	si[0] = 104
 	if sin != 0 {
@@ -741,10 +877,20 @@ fn __start(argv []str, env []str, sin int, sout int, serr int, flags int, pi []i
 		si[11] = sout
 		si[12] = serr
 	}
-	if len(env) == 0 { return __create_process(0, line, 0, 0, 1, flags, 0, 0, si, pi) != 0 }
-	block := __env_block(env)
-	// CREATE_UNICODE_ENVIRONMENT
-	return __create_process(0, line, 0, 0, 1, flags | 1024, __buf(__addr(block)), 0, si, pi) != 0
+	parts := argv
+	if argv[0] == "" { parts = [__shell(), argv[1]] } else { parts = __command_line(argv) }
+	if len(parts) == 0 { return false }
+	file := __wide_text(parts[0])
+	line := __wide_text(parts[1])
+	block := make([]byte, 0)
+	envp := 0
+	if len(env) > 0 {
+		block = __env_block(env)
+		envp = __buf(__addr(block))
+		// CREATE_UNICODE_ENVIRONMENT
+		flags = flags | 1024
+	}
+	return __create_process(__buf(__addr(file)), __buf(__addr(line)), 0, 0, 1, flags, envp, 0, si, pi) != 0
 }
 
 // A pipe whose end for this process is not inherited. Returns read and write handles.
@@ -877,7 +1023,11 @@ fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, ke
 		}
 	}
 	if st[2] == 0 && ms > 0 && __wait_one(pi[0], max(end - __os_ticks(), 0)) == 258 { st[2] = 2 }
-	if st[2] == 2 { __job_kill(job, 1) }
+	if st[2] == 2 {
+		__job_kill(job, 1)
+		// In case the system gave no job.
+		__terminate(pi[0], 1)
+	}
 	__wait_one(pi[0], -1)
 	code := make([]int, 1)
 	__exit_code(pi[0], code)
@@ -890,13 +1040,13 @@ fn __os_run(argv []str, env []str, input str, out []byte, err []byte, ms int, ke
 	return code[0] << 32 >> 32
 }
 
-// Starts cmd through the shell with this program's standard handles. Returns a handle for
+// Starts cmd, as __os_run does, with this program's standard handles. Returns a handle for
 // __os_wait and __os_kill, or -1. The program and what it starts share a job object that
 // ends them all when this program ends and its handle closes.
-fn __os_spawn(cmd str) int {
+fn __os_spawn(argv []str) int {
 	pi := make([]int, 3)
 	// CREATE_SUSPENDED until it is in the job.
-	if !__start(__os_shell(cmd), [], 0, 0, 0, 4, pi) { return -1 }
+	if !__start(argv, [], 0, 0, 0, 4, pi) { return -1 }
 	job := __create_job(0, 0)
 	if job != 0 {
 		// JOBOBJECT_EXTENDED_LIMIT_INFORMATION with JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE.

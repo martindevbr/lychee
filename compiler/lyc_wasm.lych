@@ -1,7 +1,6 @@
 // What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node.
 
 import "std/fs"
-import "std/process"
 import "paths.lych"
 import "std_files.lych"
 import "wasm.lych"
@@ -36,7 +35,7 @@ fn lyc_run_wasm(bytes []byte, args []str) !int {
 	lyc_write_wasm(bytes, "${base}.wasm")?
 	line := ["node", "--stack-size=3900", "${base}.js"]
 	for a in args { append(line, a) }
-	r := exec(line, Exec{shared: true}) catch e { fail "${e}; a WebAssembly program runs in node" }
+	r := run(line, RunOptions{shared: true}) catch e { fail "${e}; a WebAssembly program runs in node" }
 	delete_file("${base}.wasm") catch e { }
 	delete_file("${base}.js") catch e { }
 	return r.code

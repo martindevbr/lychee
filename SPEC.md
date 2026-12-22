@@ -1,4 +1,4 @@
-# Lychee Lang 0.13
+# Lychee Lang 0.14
 
 A small compiled language, statically typed. It reads like Go without its ceremony: what is not described here works as you expect from Go. Files end in `.lych`. `lychee run f.lych a b` compiles and runs with the arguments `a b`; `lychee test f.lych` runs the `test` blocks. Both check first, so one command that runs the program on a sample input is enough.
 
@@ -120,7 +120,7 @@ contains(s, sub)  starts_with(s, p)  ends_with(s, p)  find(s, sub) int    -1 if 
 chr(b) str  bytes(s) []byte    push(buf, s) adds text to a []byte, str(buf) at the end: for long texts, where s += t is slow
 time_ms()  unix_time()  sleep(ms)
 embed("file.txt") str    a file read when the program is compiled, relative to the source file
-run(cmd) !RunResult    through the shell; r.code r.out r.err     run_input(cmd, stdin) !RunResult
+run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err     run("a | b")    a line for the shell
 ```
 
 ## Modules
@@ -157,7 +157,7 @@ Child processes, and an orderly end (no import needed):
 ```
 start(cmd) !int   wait_proc(p) int   kill(p)   exe_path() str    started processes end with the program
 stopping() bool    true after Ctrl+C or SIGTERM; the first call takes them over, so the program ends itself
-import "std/process": exec(["prog", "arg"], Exec{timeout: 5000})!    no shell, for text from users; r.code r.out r.err
+run(["prog", x], RunOptions{input: s, env: vars, timeout: 5000}) !RunResult    each may be left out; r.timed_out
 ```
 
 ### packages
@@ -255,6 +255,8 @@ http_serve(8080, handle)?                 // returns after Ctrl+C or SIGTERM
 http_serve(8080, handle2, state)?         // handle2(req Request, s T) !Response; each worker gets a copy of state
 ```
 
+`http_tls("fullchain.pem", "key.pem")?` before it (or `web_serve`) serves https, TLS 1.3 with a P-256 key; `http_to_https(80)` also sends plain http there.
+
 Port 0 takes a free port; `http_port()?` returns it once the server, running on another thread, accepts connections.
 
 An error that leaves a handler answers 500 and goes to stderr; so does a runtime error, and the server goes on. After `http_serve`, close the channel of a thread that owns a database and `wait` for its `db_close(db)`.
@@ -277,7 +279,7 @@ fn handle(req Request, w Web) !Response {
 http_serve(8080, handle, web_setup()?)?   // web_serve(port, handle, app): one thread, app may hold a Db
 ```
 
-HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`. A template gets a struct or map: `{{x}}` is a field, escaped for its place in the HTML, `{{#xs}}...{{/xs}}` repeats for a list or shows when x is not empty, `{{^xs}}` when it is.
+HTML POST forms get the CSRF field by themselves. `web_form[T](c)?` reads the form into a struct. `web_login(c, user)`, `password_hash(pw)`, `password_check(pw, h)`; before it `if web_limit(c, "login", 10, 600) { return web_text(c, 429, "wait") }`: 10 per client address in 600 seconds. A template gets a struct or map: `{{x}}` is a field, escaped for its place in the HTML, `{{#xs}}...{{/xs}}` repeats for a list or shows when x is not empty, `{{^xs}}` when it is.
 
 Uploads: `web_save(c.files["photo"], "photos/${id}")?`. Bodies above 1 MB need `http_max_body("/upload", 500 * 1048576)` before the server starts.
 

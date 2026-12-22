@@ -673,22 +673,32 @@ fn __move(d int, s int, n int) {
 	for i in 0..n { __stb(d + i, __ldb(s + i)) }
 }
 
-// The n bytes at p, 1 to 7 of them, as a word with zeros above them. The caller knows that
-// eight bytes can be read there: a text and its room end at a multiple of 8 from its start.
+// The last n bytes of a text, 1 to 7 of them, as a word with zeros above them. p is a multiple
+// of 8 bytes from the start of the text, and so of 8: the memory of every text, a block of the
+// heap or a literal, starts and ends at one. The bytes beyond the text are in that word too,
+// and nothing may depend on them. LYCHEE_INTERP=check has its own form of this function and of
+// __piece, which looks at the n bytes alone: no other function may read past what it was given.
 fn __tail(p int, n int) int {
 	return __ld(p) & ((1 << (n * 8)) - 1)
 }
 
+// The same for 1 to 7 bytes anywhere in a text: from the word that has the first of them and
+// the word that has the last, often the same one. What a word that is read twice brings in
+// above the n bytes is masked away.
+fn __piece(p int, n int) int {
+	k := (p & 7) * 8
+	low := (__ld(p & -8) >> k) & ((-1 << (56 - k) << 8) ^ -1)
+	high := __ld((p + n - 1) & -8) << 1 << (63 - k)
+	return (low | high) & ((1 << (n * 8)) - 1)
+}
+
 // __move for a text being put together, whose room ends at `end`. Up to 7 bytes go as one
 // word, with zeros after them, where a loop over the bytes would end at a place the processor
-// cannot guess. Reading a whole word may pass the end of the source, but not of its page.
+// cannot guess.
 fn __put(d int, s int, n int, end int) {
-	if n < 8 {
-		if n == 0 { return }
-		if (s & 4095) <= 4088 && d + 8 <= end {
-			__st(d, __tail(s, n))
-			return
-		}
+	if n < 8 && d + 8 <= end {
+		if n > 0 { __st(d, __piece(s, n)) }
+		return
 	}
 	__move(d, s, n)
 }
@@ -698,7 +708,7 @@ fn __substr(s str, lo int, hi int, where str) str {
 	if hi == 9223372036854775807 { hi = n }
 	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
 	r := __text(hi - lo)
-	__put(r + 24, __buf(__addr(s)) + lo, hi - lo, r + 64)
+	__put(r + 24, __buf(__addr(s)) + lo, hi - lo, r + 25 + __ld(r + 8))
 	return __take_str(r)
 }
 
@@ -724,7 +734,7 @@ fn __concat(a str, b str) str {
 	n := len(a)
 	m := len(b)
 	r := __text(n + m)
-	end := r + 24 + __ld(r + 8)
+	end := r + 25 + __ld(r + 8)
 	__put(r + 24, __buf(__addr(a)), n, end)
 	__put(r + 24 + n, __buf(__addr(b)), m, end)
 	return __take_str(r)
@@ -735,7 +745,7 @@ fn __concat3(a str, b str, c str) str {
 	m := len(b)
 	k := len(c)
 	r := __text(n + m + k)
-	end := r + 24 + __ld(r + 8)
+	end := r + 25 + __ld(r + 8)
 	__put(r + 24, __buf(__addr(a)), n, end)
 	__put(r + 24 + n, __buf(__addr(b)), m, end)
 	__put(r + 24 + n + m, __buf(__addr(c)), k, end)
@@ -748,7 +758,7 @@ fn __concat4(a str, b str, c str, d str) str {
 	k := len(c)
 	j := len(d)
 	r := __text(n + m + k + j)
-	end := r + 24 + __ld(r + 8)
+	end := r + 25 + __ld(r + 8)
 	__put(r + 24, __buf(__addr(a)), n, end)
 	__put(r + 24 + n, __buf(__addr(b)), m, end)
 	__put(r + 24 + n + m, __buf(__addr(c)), k, end)
@@ -759,7 +769,7 @@ fn __concat4(a str, b str, c str, d str) str {
 fn __streq(a str, b str) bool {
 	n := len(a)
 	if n != len(b) { return false }
-	return __sametext(__buf(__addr(a)), __buf(__addr(b)), n)
+	return __texteq(__buf(__addr(a)), __buf(__addr(b)), n)
 }
 
 fn __bstr(b []byte) str {
@@ -1269,6 +1279,7 @@ fn __recase(s str, first int, up bool) str {
 	p := __buf(__addr(s))
 	r := __text(n)
 	d := r + 24
+	end := d + __ld(r + 8) + 1
 	lo := (128 - first) * 72340172838076673
 	hi := (102 - first) * 72340172838076673
 	i := 0
@@ -1279,7 +1290,13 @@ fn __recase(s str, first int, up bool) str {
 		wide = wide | w
 		low7 := w & 9187201950435737471
 		hit := ((low7 + lo) ^ (low7 + hi)) & (w ^ -1) & -9187201950435737472
-		__st(d + i, w ^ (hit >> 2) & 2314885530818453536)
+		w = w ^ (hit >> 2) & 2314885530818453536
+		// The last word has room, with its zeros, whenever the block says so.
+		if d + i + 8 <= end {
+			__st(d + i, w)
+		} else {
+			for k in 0..n - i { __stb(d + i + k, (w >> (k * 8)) & 255) }
+		}
 		i += 8
 	}
 	t := __take_str(r)
@@ -1751,7 +1768,7 @@ fn __map_hash(kind int, k int) int {
 
 fn __map_keq(kind int, a int, b int) bool {
 	if kind == 0 { return a == b }
-	return __ld(a) == __ld(b) && __sametext(__ld(a + 16), __ld(b + 16), __ld(a))
+	return __ld(a) == __ld(b) && __texteq(__ld(a + 16), __ld(b + 16), __ld(a))
 }
 
 // Address of the value stored for k, or 0 when the key is absent. Int keys probe without
@@ -1779,13 +1796,13 @@ fn __map_slot_s(m int, k int) int {
 		e := __ld(__ld(m + 24) + i * 8)
 		if e == 0 { return 0 }
 		key := __ld(__ld(m + 8) + (e - 1) * 8)
-		if __ld(key) == n && __sametext(__ld(key + 16), __ld(k + 16), n) { return __ld(m + 16) + (e - 1) * 8 }
+		if __ld(key) == n && __texteq(__ld(key + 16), __ld(k + 16), n) { return __ld(m + 16) + (e - 1) * 8 }
 		i = (i + 1) & (__ld(m + 40) - 1)
 	}
 }
 
 // True when two texts of n bytes, given by the addresses of their first ones, are the same.
-fn __sametext(p int, q int, n int) bool {
+fn __texteq(p int, q int, n int) bool {
 	i := 0
 	while i + 8 <= n {
 		if __ld(p + i) != __ld(q + i) { return false }
@@ -2806,7 +2823,6 @@ fn read_bytes(n int) []byte {
 	flush()
 	out := make([]byte, 0)
 	b := __addr(out)
-	if n > 0 { __grow(b, 1, n) }
 	while __ld(b) < n {
 		if __ip == __ie {
 			if __ib == 0 { __ib = __chunk(65536) }
@@ -2815,6 +2831,8 @@ fn read_bytes(n int) []byte {
 			if __ie == 0 { break }
 		}
 		k := min(n - __ld(b), __ie - __ip)
+		// The list grows with what arrives: n may come from whoever sends it.
+		if __ld(b) + k > __ld(b + 8) { __grow(b, 1, max(__ld(b) * 2, __ld(b) + k)) }
 		__copy(__ld(b + 16) + __ld(b), __ib + __ip, k)
 		__st(b, __ld(b) + k)
 		__ip = __ip + k
@@ -3180,28 +3198,103 @@ fn __astr(a str, b str, op str) str {
 
 // ---- other programs ----
 
-// What a finished command left: its exit code and everything it wrote.
+// What a finished program left: its exit code and everything it wrote.
 struct RunResult {
 	code int
 	out str
 	err str
+	// It was stopped at the time limit of RunOptions.
+	timed_out bool
 }
 
-// Runs a command line through the shell (cmd.exe /c on Windows, /bin/sh -c on Linux) with
-// an empty standard input and waits for it. Fails only when it cannot be started.
+// How run runs a program. Every field may be left out.
+struct RunOptions {
+	// Its standard input.
+	input str
+	// Variables added to its environment, or replaced there.
+	env map[str]str
+	// It uses the standard input and outputs of this program, and nothing is collected.
+	shared bool
+	// Milliseconds after which it is stopped, with what it started; 0 for no limit.
+	timeout int
+	// Bytes of each output that are kept, the first three quarters and the last, with a line
+	// between them that says how many were left out; 0 keeps all.
+	keep int
+}
+
+// Runs a program and waits for it. run(["git", "log", name]) starts the program with exactly
+// these arguments and no shell: the form for anything that comes from outside.
+// run("git log | sort") gives a line to the shell (cmd.exe /c on Windows, /bin/sh -c on Linux).
+// Either form takes RunOptions{...} as a second argument. Fails only when it cannot be started.
+// The compiler calls the functions below for a list and for options.
 fn run(cmd str) !RunResult {
-	return run_input(cmd, "")
+	return __run_with(cmd, RunOptions{})
 }
 
-// As run, with input on the command's standard input.
-fn run_input(cmd str, input str) !RunResult {
+fn __run_with(cmd str, o RunOptions) !RunResult {
+	__run_env_ok(o)?
+	r := __run_as(__os_shell(cmd), o)
+	if r == none { fail "cannot run ${cmd}" }
+	x := r or RunResult{}
+	x.code = __os_shell_code(x.code)
+	return x
+}
+
+fn __run_list(args []str) !RunResult {
+	return __run_list_with(args, RunOptions{})
+}
+
+fn __run_list_with(args []str, o RunOptions) !RunResult {
+	__run_args_ok(args)?
+	__run_env_ok(o)?
+	r := __run_as(args, o)
+	if r == none { fail "cannot run ${args[0]}: ${__os_error()}" }
+	return r or RunResult{}
+}
+
+// The text of an argument ends at a zero byte for every program, which would then see another
+// one than this program gave.
+fn __run_args_ok(args []str) ! {
+	if len(args) == 0 || args[0] == "" { fail "run needs the name of a program" }
+	for a in args {
+		if find(a, "\0") >= 0 { fail "cannot run ${args[0]}: an argument has a zero byte" }
+	}
+}
+
+// The system would take a zero byte, or `=` in a name, for the start of something else.
+fn __run_env_ok(o RunOptions) ! {
+	for k, v in o.env {
+		if k == "" || find(k, "=") >= 0 || find(k, "\0") >= 0 || find(v, "\0") >= 0 { fail "run: bad environment variable ${k}" }
+	}
+}
+
+// None when the program cannot be started.
+fn __run_as(argv []str, o RunOptions) ?RunResult {
 	flush()
+	env := make([]str, 0)
+	for k, v in o.env { append(env, "${k}=${v}") }
 	out := make([]byte, 0)
 	err := make([]byte, 0)
 	st := [0, 0, 0]
-	code := __os_run(__os_shell(cmd), [], input, out, err, 0, 0, false, st)
-	if st[2] != 0 { fail "cannot run ${cmd}" }
-	return RunResult{code: __os_shell_code(code), out: __as_str(out), err: __as_str(err)}
+	code := __os_run(argv, env, o.input, out, err, o.timeout, o.keep, o.shared, st)
+	if st[2] == 1 { return none }
+	return RunResult{code: code, out: __left_out(out, o.keep, st[0]), err: __left_out(err, o.keep, st[1]), timed_out: st[2] == 2}
+}
+
+fn __left_out(text []byte, keep int, n int) str {
+	s := __as_str(text)
+	if n == 0 { return s }
+	at := keep - keep / 4
+	return "${s[..at]}\n[... ${n} bytes left out ...]\n${s[at..]}"
+}
+
+// As run, with input on the program's standard input.
+fn run_input(cmd str, input str) !RunResult {
+	return __run_with(cmd, RunOptions{input: input})
+}
+
+fn __run_input_list(args []str, input str) !RunResult {
+	return __run_list_with(args, RunOptions{input: input})
 }
 
 // Shortens a buffer of more than `most` bytes to `keep`: the first three quarters of them and
@@ -3219,12 +3312,20 @@ fn __cut(buf []byte, keep int, most int) int {
 	return n - keep
 }
 
-// Starts a command line through the shell without waiting. It shares this program's input
-// and outputs. Returns a process number for wait_proc and kill. (spawn and wait are for threads.)
+// Starts a program, given as for run, without waiting. It shares this program's input and
+// outputs. Returns a process number for wait_proc and kill. (spawn and wait are for threads.)
 fn start(cmd str) !int {
 	flush()
-	p := __os_spawn(cmd)
+	p := __os_spawn(__os_shell(cmd))
 	if p == -1 { fail "cannot run ${cmd}" }
+	return p
+}
+
+fn __start_list(args []str) !int {
+	__run_args_ok(args)?
+	flush()
+	p := __os_spawn(args)
+	if p == -1 { fail "cannot run ${args[0]}: ${__os_error()}" }
 	return p
 }
 

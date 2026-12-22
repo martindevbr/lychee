@@ -2,8 +2,24 @@
 
 Each release on GitHub takes its notes from the section of its version here. Before tagging `vX.Y.Z`, rename "Unreleased" to `X.Y.Z` and set the same version in `Cargo.toml`.
 
-## Unreleased
+## 0.14.0
 
+**Security.** The parts that meet hostile input were reviewed ([docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md)), by the project itself and not by an outside party. Programs built with an earlier version should be built again. Fixed:
+
+- The https client on Linux could be stopped by a server, or by someone on the way to it, with messages cut short in the handshake.
+- A damaged or hostile std/db file could make the program read and write outside a page, or go in circles. It is now a runtime error that names the file.
+- Certificates on Linux: name constraints, path length, unknown critical extensions and key usage are respected (RFC 5280), and the TLS 1.3 client follows RFC 8446 strictly.
+- The https client took an answer that was cut off as complete. Bytes after an answer were read as the next one, and line breaks in a URL or header were sent as they were.
+- The HTTP server refuses the forms of a request that a proxy in front of it may read in another way.
+- Ciphers read outside a key or nonce of the wrong length. AES without the processor's instructions no longer uses tables; it is slower there (38 MB/s instead of 64).
+- On Windows, `run` and `start` find `cmd.exe` in the system directory only.
+
+**Changes to notice.** Visitors of sites on std/web log in again once, because session cookies are encrypted now.
+
+- **HTTPS servers.** `http_tls("fullchain.pem", "key.pem")?` before `http_serve` or `web_serve` serves TLS 1.3 with nothing in front, on Windows and Linux: WebSockets, files, uploads, resumed sessions, several sites by name, and renewed certificates without a restart. `http_to_https(80)` redirects plain http, `req.https` tells them apart. Keys are P-256 or P-384. Not audited.
+- `run`, `run_input` and `start` take a list, which starts the program without a shell and is the way for text from users: `run(["git", "log", x])?`, with `RunOptions{input, env, timeout}` when needed.
+- `web_limit(c, "login", 5, 60)` limits what one address may do, `Web.rate` all its requests, `c.ip` is the address.
+- `LYCHEE_INTERP=check` runs a program with every raw memory access verified. All suites pass under it, and every parser of the library is fuzzed under it.
 - The speed rows of the README chart are measured again, on one desktop with C, Rust, Go, Java, JavaScript and Python: on Windows Lychee is ahead in three, level in one and behind in two; on Linux level in two and behind in four.
 - `python tools/build.py` builds the compiler from an existing one, without Rust, and repeats until two results in a row are the same file. The compiler in Lychee is as fast as the build from Rust (`examples/app.lych` in 82 ms against 81, itself in 353 against 386) and its executable is 2.55 MB instead of 4.36.
 - **WebAssembly:** `lyc build --target wasm f.lych -o f.wasm` makes programs for browsers and node with the results, checks and traces of native ones, at 1.2 to 2.7 times the native time; a hello world is 2 KB. `std/js` calls JavaScript and back. Threads, sockets and other programs are compile errors there. See [docs/WASM.md](docs/WASM.md). Only the compiler in Lychee has this target.
@@ -19,7 +35,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 - Request handlers may fail (`fn handle(req Request, app App) !Response`): the visitor gets a 500 without the text of the error, which goes to standard error. `http_serve` with a state takes a function literal.
 - Templates take a struct or a map, with lists inside lists at any depth. Queries take more conditions: `Query{table: "cards", where: "board", eq: id, also: Query{where: "column", eq: "todo"}}`.
 - The compiler in Lychee has every command of the one in Rust except the language server, with the same output, exit codes and files in 206 compared commands: packages, `new`, `summary`, `spec`, `--json`, `mcp` and `upgrade`.
-- `embed("file")` puts the contents of a file into the program when it is compiled. New module `std/process`: `exec(["prog", "arg"], Exec{...})` starts a program without a shell, with input, environment and a time limit. `is_dir`, `delete_dir`, `full_path`, `chmod` and `last_error` in std/fs; `os_name()`.
+- `embed("file")` puts the contents of a file into the program when it is compiled. `is_dir`, `delete_dir`, `full_path`, `chmod` and `last_error` in std/fs; `os_name()`.
 - Far fewer reference counts: locals that read a field, an element or a value of a `match` borrow it, arguments are lent, and the last use of a value hands it over. In the compiler itself 73% of the count-ups are gone and the executable is 15% smaller. A program that reads many objects ([docs/bench/objects.lych](docs/bench/objects.lych)) takes 25% less time; `pipeline` hardly changes.
 - `[1, x]`, `max(1, x)`, `Range{low: 0, high: x}` and `[[], [1.0]]` work with a float `x`. Where an int variable gets a float, the error names the declaration to change. `clamp` takes floats.
 - Both compilers read and check only the functions of the library that a program reaches: a hello world compiles in 18 ms instead of 28.

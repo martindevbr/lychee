@@ -4,7 +4,7 @@ Every number of the [README](../README.md) chart, with how it was taken and its 
 
 ## Scoreboard
 
-Where Lychee stands against other languages, updated at each version. This table is for version 0.13; a section names the version where a number is older. Every number is measured with files in this repository; the sections below explain each one and its limits.
+Where Lychee stands against other languages, updated at each version. This table is for version 0.14; a section names the version where a number is older. Every number is measured with files in this repository; the sections below explain each one and its limits.
 
 | Measure | Lychee | Python | Rust | Verdict |
 |---|---|---|---|---|
@@ -317,6 +317,22 @@ A local server ([docs/bench/http_server.lych](bench/http_server.lych)) answers e
 Lychee is close to the hand-written Rust client and 3 to 5 times faster than Python. Its client does more than the Rust one: it parses the URL, builds the header map of every response and handles chunked bodies and redirects.
 
 ## HTTPS and cryptography
+
+### The server
+
+`http_tls` with `http_serve` ([tls_server.lych](../tests/tools/tls_server.lych)) against nginx 1.26 with OpenSSL 3.5, both with TLS 1.3, X25519, TLS_AES_128_GCM_SHA256 and the same P-256 certificate, by [run_linux.sh](bench/https/run_linux.sh): the server on one core with two threads, six `ab` or four `curl` on the other processors. Median of three rounds in turns, and in brackets the processor time of the server for each.
+
+| Linux (WSL 2) | Lychee | nginx |
+|---|---|---|
+| New connections with a full handshake and a request of 5 bytes | 6,150 per s (321 us) | 3,750 per s (518 us) |
+| Requests on kept connections | 110,000 per s (18 us) | 69,000 per s (29 us) |
+| A file of 200 MB to four clients | 2,000 MB/s (675 us per MB) | 940 MB/s (1,290 us per MB) |
+
+Ryzen 5 5600GT, 21 December 2026, while other programs used half of the machine or more, so rounds differ by up to a factor of 1.7 and only the direction is certain. nginx does more for each request (its configuration, phases and logging hooks), and this says nothing about OpenSSL being slow: alone on one core, its P-256 signature takes 17 us against 41 here and its X25519 product 26 us against 43 (`openssl speed`).
+
+On Windows, against Node's https module (OpenSSL 3, one process per processor), with six Python processes making connections as fast as they can ([handshakes.py](bench/https/handshakes.py)), median of three rounds: 4,400 full and 6,500 resumed connections per second, against 2,800 and 3,800. The clients took most of the machine.
+
+### The client
 
 On Windows https goes through SChannel, the system's TLS, and costs what it costs any program there. On Linux it goes through the TLS 1.3 client written in Lychee, measured against `openssl s_server` on the same machine (WSL 2) with [docs/bench/tls_bench.sh](bench/tls_bench.sh). Python uses OpenSSL with its assembly code.
 

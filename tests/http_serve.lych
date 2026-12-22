@@ -19,6 +19,7 @@ fn counter(asks chan chan int) {
 }
 
 fn handle(req Request, app App) Response {
+	if req.path == "/ip" { return Response{status: 200, body: req.ip} }
 	if req.path == "/hello" {
 		return Response{status: 200, body: "hello ${query_get(req.query, "name") or "you"}"}
 	}
@@ -175,6 +176,7 @@ test "status, body, content type and query" {
 	n := http_get("${s.base}/nowhere")?
 	assert n.status == 404
 	assert n.body == "not found"
+	assert http_get("${s.base}/ip")?.body == "127.0.0.1"
 	stop_server(s)
 }
 
@@ -286,8 +288,8 @@ test "a runtime error in a handler answers 500 and the server goes on" {
 	assert n.status == 200 && n.body == "1"
 	stop_server(s)
 	text := take_log(log)?
-	assert find(text, "http_serve: GET /crash: trap: index out of bounds at tests/http_serve.lych:52\n  at handle (tests/http_serve.lych:52)\n") >= 0
-	assert find(text, "http_serve: GET /divide: trap: division by zero at tests/http_serve.lych:55\n") >= 0
+	assert find(text, "http_serve: GET /crash: trap: index out of bounds at tests/http_serve.lych:53\n  at handle (tests/http_serve.lych:53)\n") >= 0
+	assert find(text, "http_serve: GET /divide: trap: division by zero at tests/http_serve.lych:56\n") >= 0
 	assert find(text, "http_serve: GET /deep: trap: stack overflow in sink\n") >= 0
 	assert len(split(text, "http_serve: GET /crash")) == 4
 }

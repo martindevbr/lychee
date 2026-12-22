@@ -28,6 +28,16 @@ test "parse a certificate" {
 	assert hex_encode(g[1].key_e) == "010001"
 }
 
+test "damaged PEM" {
+	begin := "-----BEGIN CERTIFICATE-----"
+	end := "-----END CERTIFICATE-----"
+	assert len(pem_certificates("-----BEGIN CERTIFICATE-----END CERTIFICATE-----")) == 0
+	assert len(pem_certificates("${begin}\n%%\n${end}")) == 0
+	assert len(pem_certificates("${begin}${begin}TUlJ${end}")) == 0
+	one := pem_certificates("${end}${begin}TUlJ${end}${begin}TUlJ")
+	assert len(one) == 1 && str(one[0]) == "MII"
+}
+
 test "signatures along the chains" {
 	gh := parse_all(github_chain())?
 	assert x509_signed_by(gh[0], gh[1])

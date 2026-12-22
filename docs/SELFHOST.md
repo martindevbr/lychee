@@ -288,7 +288,7 @@ What is written differently:
 - An opcode is an int, `0x0FAF` for two bytes. A memory operand in registers and the place of an operand are fields of the emitter (`e.base`, `e.idx`, `e.scale`, `e.disp`; `e.kind`, `e.val`), valid until the next one is asked for.
 - What both passes over a function need (counts of reads and writes, jumps into each block, loop heads) is computed once, in `xm_info`.
 - The primitives that are machine code are written in hexadecimal. Those of std/crypto come from `src/stubs/gen.py`, which writes `src/stubs/crypto.rs` and `compiler/crypto_code.lych` from the same bytes.
-- `lyc run` and `lyc test` start the program with `exec` of std/process.
+- `lyc run` and `lyc test` start the program with `run` and its `RunOptions`.
 
 ## The bootstrap
 
@@ -415,7 +415,7 @@ The optimizer and the register allocator added these:
 The emitter and the driver added these:
 
 27. **A constant cannot name another:** `const XM_S0 = RA_R10` is E016.
-28. **A program is started only through the shell** (`start`, `run`). `lyc run` has to quote arguments for `cmd.exe` and for `sh`, and there is no way to set an environment variable for the program or to set the permission bits of a file but a shell command. Fixed since: `exec` in std/process, and `chmod` in std/fs.
+28. **A program is started only through the shell** (`start`, `run`). `lyc run` has to quote arguments for `cmd.exe` and for `sh`, and there is no way to set an environment variable for the program or to set the permission bits of a file but a shell command. Fixed since: `run` takes a list and `RunOptions`, and there is `chmod` in std/fs.
 29. **A program cannot ask which system it runs on.** `lyc` looks for a drive letter in `exe_path()`. Fixed since: `os_name()`.
 30. **Errors of the system are lost:** `write_file` fails with `cannot create x`, without the reason that the Rust compiler prints. Fixed since: `last_error()` in std/fs.
 
@@ -535,7 +535,7 @@ Each step leaves the repository whole, and `src/` stays until the last one.
 
 1. **Done: the tests of `cargo test` in Lychee.** Splitting the long files (`tools/restructure.py`) is left, and better done while the Rust compiler can still confirm it.
 2. **Done: what the comparisons know is recorded** in `tests/recorded/`, and any two versions can be compared; see below.
-3. **Done: `tools/build.py`** builds the compiler from a seed, and CI runs it beside the Rust build. 0.13.0 cannot be a seed, since it has neither `embed` nor std/process: the first one is the next release.
+3. **Done: `tools/build.py`** builds the compiler from a seed, and CI runs it beside the Rust build. 0.13.0 cannot be a seed, since it has neither `embed` nor `run` with a list: the first one is the next release.
 4. **A release made with `lyc`**, still with `src/` in the tree: `release.yml` builds both executables in one job, and the bootstrap proves that they are those that the Rust compiler would have built. This release is the first seed. From here on the compiler may use only what the pinned seed understands; a new feature of the language waits for the next release before `compiler/` uses it.
 5. **CI from the seed**: the build script in both jobs, without `cargo`, the `LYCHEE_INTERP` steps replaced; the version moves to `VERSION`; `gen.py` moves to `tools/` with another assembler.
 6. **The playground**: only its programs with threads still use `src/interp.rs`; decide between threads in the WebAssembly target and leaving them out.

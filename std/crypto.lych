@@ -1,7 +1,7 @@
 // Cryptography. import "std/crypto"
 // SHA-384 and SHA-512 (SHA-256 is in std/hash), HMAC, HKDF, the AEAD ciphers
-// ChaCha20-Poly1305 and AES-GCM, X25519, and signature checks: RSA (PKCS #1 v1.5 and PSS)
-// and ECDSA on P-256 and P-384, and password hashing with scrypt. Ints are 64 bits: 32-bit
+// ChaCha20-Poly1305 and AES-GCM, X25519, ECDSA signatures on P-256 and P-384 and their checks,
+// RSA signature checks (PKCS #1 v1.5 and PSS), and password hashing with scrypt. Ints are 64 bits: 32-bit
 // words are kept masked with 0xFFFFFFFF, and 64-bit words use the wrapping of int arithmetic.
 
 import "std/hash"
@@ -37,6 +37,11 @@ fn __cr_put_le32(p int, v int) {
 	__stb(p + 1, (v >> 8) & 255)
 	__stb(p + 2, (v >> 16) & 255)
 	__stb(p + 3, (v >> 24) & 255)
+}
+
+// The ciphers read their keys and nonces through addresses, so the lengths are checked first.
+fn __cr_nonce(nonce []byte) {
+	if len(nonce) != 12 { __trap("the nonce must have 12 bytes, not ${len(nonce)}", "std/crypto") }
 }
 
 // Address of the bytes of a list.
@@ -352,6 +357,8 @@ fn __chacha_xor(k []int, counter int, src int, dst int, n int) {
 
 // Key and nonce as the 11 words __chacha_xor takes.
 fn __chacha_words(key []byte, nonce []byte) []int {
+	if len(key) != 32 { __trap("ChaCha20: the key must have 32 bytes, not ${len(key)}", "std/crypto") }
+	__cr_nonce(nonce)
 	k := make([]int, 11)
 	for i in 0..8 { k[i] = __cr_le32(__cr_p(key) + i * 4) }
 	for i in 0..3 { k[8 + i] = __cr_le32(__cr_p(nonce) + i * 4) }
@@ -367,6 +374,7 @@ fn chacha20(key []byte, nonce []byte, counter int, data []byte) []byte {
 
 // Poly1305 state: r0..r4, s1..s4, h0..h4, then the 4 words of the pad.
 fn __poly_init(key []byte) []int {
+	if len(key) != 32 { __trap("Poly1305: the key must have 32 bytes, not ${len(key)}", "std/crypto") }
 	p := __cr_p(key)
 	// st[18] and st[19]: r as two 64-bit words, for __poly_hw.
 	st := make([]int, 20)
@@ -505,13 +513,13 @@ fn __poly_finish(st []int) []byte {
 	c = g3 >> 26
 	g3 = g3 & 0x3ffffff
 	g4 := h4 + c - (1 << 26)
-	if g4 >= 0 {
-		h0 = g0
-		h1 = g1
-		h2 = g2
-		h3 = g3
-		h4 = g4
-	}
+	// All ones when h is below p: a mask, since a branch would tell which.
+	keep := g4 >> 63
+	h0 = (h0 & keep) | (g0 & (keep ^ -1))
+	h1 = (h1 & keep) | (g1 & (keep ^ -1))
+	h2 = (h2 & keep) | (g2 & (keep ^ -1))
+	h3 = (h3 & keep) | (g3 & (keep ^ -1))
+	h4 = (h4 & keep) | (g4 & (keep ^ -1))
 	w0 := (h0 | (h1 << 26)) & 0xFFFFFFFF
 	w1 := ((h1 >> 6) | (h2 << 20)) & 0xFFFFFFFF
 	w2 := ((h2 >> 12) | (h3 << 14)) & 0xFFFFFFFF
@@ -585,124 +593,286 @@ fn chacha20_poly1305_open(key []byte, nonce []byte, aad []byte, sealed []byte) !
 }
 
 // ---- AES and GCM ----
+// No table is read at a place that depends on the key or the data, and no branch does either:
+// the time of the caches would tell about them. With the AES instructions the machine code does
+// the work. Without them the cipher runs on bits: eight words hold one bit of every byte of
+// four blocks, and the S-box is a circuit of 113 gates (J. Boyar and R. Peralta, 2009; the
+// layout is that of T. Pornin's BearSSL, aes_ct64).
 
-// Tables of the cipher, built once: four round tables of 256 words, then the S-box,
-// each entry 8 bytes. Raw memory, not an object.
-global __aes_tab int
-
-fn __aes_tables() int {
-	if __aes_tab != 0 { return __aes_tab }
-	t := __chunk(5 * 2048)
-	sb := t + 4 * 2048
-	// The S-box from the multiplicative inverse and the affine map.
-	p := 1
-	q := 1
-	__st(sb, 0x63)
-	while true {
-		x := 0
-		if p & 0x80 != 0 { x = 0x1b }
-		p = (p ^ (p << 1) ^ x) & 255
-		q = q ^ (q << 1)
-		q = q ^ (q << 2)
-		q = q ^ (q << 4)
-		q = q & 255
-		if q & 0x80 != 0 { q = q ^ 0x09 }
-		r := q ^ (((q << 1) | (q >> 7)) & 255) ^ (((q << 2) | (q >> 6)) & 255) ^ (((q << 3) | (q >> 5)) & 255) ^ (((q << 4) | (q >> 4)) & 255)
-		__st(sb + p * 8, (r ^ 0x63) & 255)
-		if p == 1 { break }
+// Turns eight words of bytes into eight words of bits, or back.
+fn __aes_ortho(q int) {
+	for i in 0..4 {
+		a := __ld(q + i * 16)
+		b := __ld(q + i * 16 + 8)
+		__st(q + i * 16, (a & 0x5555555555555555) | ((b & 0x5555555555555555) << 1))
+		__st(q + i * 16 + 8, ((a >> 1) & 0x5555555555555555) | (b & 0xAAAAAAAAAAAAAAAA))
 	}
-	for i in 0..256 {
-		s := __ld(sb + i * 8)
-		s2 := (s << 1) & 255
-		if s & 0x80 != 0 { s2 = s2 ^ 0x1b }
-		s3 := s2 ^ s
-		w := (s2 << 24) | (s << 16) | (s << 8) | s3
-		__st(t + i * 8, w)
-		__st(t + 2048 + i * 8, ((w >> 8) | (w << 24)) & 0xFFFFFFFF)
-		__st(t + 4096 + i * 8, ((w >> 16) | (w << 16)) & 0xFFFFFFFF)
-		__st(t + 6144 + i * 8, ((w >> 24) | (w << 8)) & 0xFFFFFFFF)
+	for i in 0..4 {
+		p := q + (i & 1) * 8 + (i >> 1) * 32
+		a := __ld(p)
+		b := __ld(p + 16)
+		__st(p, (a & 0x3333333333333333) | ((b & 0x3333333333333333) << 2))
+		__st(p + 16, ((a >> 2) & 0x3333333333333333) | (b & 0xCCCCCCCCCCCCCCCC))
 	}
-	__aes_tab = t
-	return t
+	for i in 0..4 {
+		p := q + i * 8
+		a := __ld(p)
+		b := __ld(p + 32)
+		__st(p, (a & 0x0F0F0F0F0F0F0F0F) | ((b & 0x0F0F0F0F0F0F0F0F) << 4))
+		__st(p + 32, ((a >> 4) & 0x0F0F0F0F0F0F0F0F) | (b & 0xF0F0F0F0F0F0F0F0))
+	}
 }
 
-fn __aes_sub(w int, sb int) int {
-	return (__ld(sb + ((w >> 24) & 255) * 8) << 24) | (__ld(sb + ((w >> 16) & 255) * 8) << 16) | (__ld(sb + ((w >> 8) & 255) * 8) << 8) | __ld(sb + (w & 255) * 8)
+// The S-box on the bits at q.
+fn __aes_sbox(q int) {
+	x0 := __ld(q + 56)
+	x1 := __ld(q + 48)
+	x2 := __ld(q + 40)
+	x3 := __ld(q + 32)
+	x4 := __ld(q + 24)
+	x5 := __ld(q + 16)
+	x6 := __ld(q + 8)
+	x7 := __ld(q)
+	y14 := x3 ^ x5
+	y13 := x0 ^ x6
+	y9 := x0 ^ x3
+	y8 := x0 ^ x5
+	t0 := x1 ^ x2
+	y1 := t0 ^ x7
+	y4 := y1 ^ x3
+	y12 := y13 ^ y14
+	y2 := y1 ^ x0
+	y5 := y1 ^ x6
+	y3 := y5 ^ y8
+	t1 := x4 ^ y12
+	y15 := t1 ^ x5
+	y20 := t1 ^ x1
+	y6 := y15 ^ x7
+	y10 := y15 ^ t0
+	y11 := y20 ^ y9
+	y7 := x7 ^ y11
+	y17 := y10 ^ y11
+	y19 := y10 ^ y8
+	y16 := t0 ^ y11
+	y21 := y13 ^ y16
+	y18 := x0 ^ y16
+	t2 := y12 & y15
+	t4 := (y3 & y6) ^ t2
+	t6 := (y4 & x7) ^ t2
+	t7 := y13 & y16
+	t9 := (y5 & y1) ^ t7
+	t11 := (y2 & y7) ^ t7
+	t12 := y9 & y11
+	t14 := (y14 & y17) ^ t12
+	t16 := (y8 & y10) ^ t12
+	t21 := t4 ^ t14 ^ y20
+	t22 := t6 ^ t16 ^ y19
+	t23 := t9 ^ t14 ^ y21
+	t24 := t11 ^ t16 ^ y18
+	t25 := t21 ^ t22
+	t26 := t21 & t23
+	t27 := t24 ^ t26
+	t29 := (t25 & t27) ^ t22
+	t30 := t23 ^ t24
+	t33 := ((t22 ^ t26) & t30) ^ t24
+	t36 := t24 & (t27 ^ t33)
+	t37 := t36 ^ t23 ^ t33
+	t40 := t25 ^ (t29 & (t27 ^ t36))
+	t41 := t40 ^ t37
+	t42 := t29 ^ t33
+	t43 := t29 ^ t40
+	t44 := t33 ^ t37
+	t45 := t42 ^ t41
+	z0 := t44 & y15
+	z1 := t37 & y6
+	z2 := t33 & x7
+	z3 := t43 & y16
+	z4 := t40 & y1
+	z5 := t29 & y7
+	z6 := t42 & y11
+	z7 := t45 & y17
+	z8 := t41 & y10
+	z9 := t44 & y12
+	z10 := t37 & y3
+	z11 := t33 & y4
+	z12 := t43 & y13
+	z13 := t40 & y5
+	z14 := t29 & y2
+	z15 := t42 & y9
+	z16 := t45 & y14
+	z17 := t41 & y8
+	t46 := z15 ^ z16
+	t48 := z5 ^ z13
+	t53 := z0 ^ z3
+	t57 := z2 ^ z12 ^ t53
+	t58 := z4 ^ t46
+	t59 := z3 ^ z6 ^ z7
+	t62 := z7 ^ z8 ^ t58
+	t63 := z9 ^ z10 ^ t58
+	t64 := z4 ^ t59
+	t65 := z14 ^ t57 ^ t62
+	t66 := z1 ^ t63
+	s3 := t53 ^ t66
+	__st(q + 56, t59 ^ t63)
+	__st(q + 48, t64 ^ s3 ^ -1)
+	__st(q + 40, z16 ^ z17 ^ t64 ^ t65 ^ -1)
+	__st(q + 32, s3)
+	__st(q + 24, z2 ^ z5 ^ t66)
+	__st(q + 16, z10 ^ z11 ^ t65)
+	__st(q + 8, z12 ^ t48 ^ t62 ^ -1)
+	__st(q, t48 ^ t46 ^ t57 ^ -1)
+}
+
+// The S-box of the four bytes of w, for the round keys. q is room for eight words.
+fn __aes_sub_key(w int, q int) int {
+	__fill(q, 64, 0)
+	__st(q, w)
+	__aes_ortho(q)
+	__aes_sbox(q)
+	__aes_ortho(q)
+	return __ld(q) & 0xFFFFFFFF
 }
 
 // Round keys of a 16- or 32-byte key: 44 or 60 words.
 fn __aes_expand(key []byte) []int {
-	t := __aes_tables()
-	sb := t + 8192
+	if len(key) != 16 && len(key) != 32 { __trap("AES: the key must have 16 or 32 bytes, not ${len(key)}", "std/crypto") }
 	nk := len(key) / 4
 	total := 4 * (nk + 7)
+	room := make([]int, 8)
+	q := __buf(__addr(room))
 	w := make([]int, total)
 	for i in 0..nk { w[i] = __cr_be32(__cr_p(key) + i * 4) }
 	rcon := 1
 	for i in nk..total {
 		x := w[i - 1]
 		if i % nk == 0 {
-			x = __aes_sub(((x << 8) | (x >> 24)) & 0xFFFFFFFF, sb) ^ (rcon << 24)
+			x = __aes_sub_key(((x << 8) | (x >> 24)) & 0xFFFFFFFF, q) ^ (rcon << 24)
 			rcon = rcon << 1
 			if rcon & 0x100 != 0 { rcon = (rcon ^ 0x11b) & 255 }
 		} else if nk > 6 && i % nk == 4 {
-			x = __aes_sub(x, sb)
+			x = __aes_sub_key(x, q)
 		}
 		w[i] = w[i - nk] ^ x
 	}
 	return w
 }
 
-// Encrypts the 16 bytes at src into dst with the round keys rk.
-fn __aes_block(rk []int, src int, dst int) {
-	t := __aes_tables()
-	t1 := t + 2048
-	t2 := t + 4096
-	t3 := t + 6144
-	sb := t + 8192
-	rounds := len(rk) / 4 - 1
-	s0 := __cr_be32(src) ^ rk[0]
-	s1 := __cr_be32(src + 4) ^ rk[1]
-	s2 := __cr_be32(src + 8) ^ rk[2]
-	s3 := __cr_be32(src + 12) ^ rk[3]
-	r := 1
-	while r < rounds {
-		k := r * 4
-		a := __ld(t + ((s0 >> 24) & 255) * 8) ^ __ld(t1 + ((s1 >> 16) & 255) * 8) ^ __ld(t2 + ((s2 >> 8) & 255) * 8) ^ __ld(t3 + (s3 & 255) * 8) ^ rk[k]
-		b := __ld(t + ((s1 >> 24) & 255) * 8) ^ __ld(t1 + ((s2 >> 16) & 255) * 8) ^ __ld(t2 + ((s3 >> 8) & 255) * 8) ^ __ld(t3 + (s0 & 255) * 8) ^ rk[k + 1]
-		c := __ld(t + ((s2 >> 24) & 255) * 8) ^ __ld(t1 + ((s3 >> 16) & 255) * 8) ^ __ld(t2 + ((s0 >> 8) & 255) * 8) ^ __ld(t3 + (s1 & 255) * 8) ^ rk[k + 2]
-		d := __ld(t + ((s3 >> 24) & 255) * 8) ^ __ld(t1 + ((s0 >> 16) & 255) * 8) ^ __ld(t2 + ((s1 >> 8) & 255) * 8) ^ __ld(t3 + (s2 & 255) * 8) ^ rk[k + 3]
-		s0 = a
-		s1 = b
-		s2 = c
-		s3 = d
-		r += 1
+// The 16 bytes at p spread over the words at q0 and q1, one byte in two.
+fn __aes_spread(p int, q0 int, q1 int) {
+	for half in 0..2 {
+		x := __cr_le32(p + half * 4)
+		y := __cr_le32(p + half * 4 + 8)
+		x = (x | (x << 16)) & 0x0000FFFF0000FFFF
+		y = (y | (y << 16)) & 0x0000FFFF0000FFFF
+		x = (x | (x << 8)) & 0x00FF00FF00FF00FF
+		y = (y | (y << 8)) & 0x00FF00FF00FF00FF
+		if half == 0 { __st(q0, x | (y << 8)) } else { __st(q1, x | (y << 8)) }
 	}
-	k := rounds * 4
-	o0 := ((__ld(sb + ((s0 >> 24) & 255) * 8) << 24) | (__ld(sb + ((s1 >> 16) & 255) * 8) << 16) | (__ld(sb + ((s2 >> 8) & 255) * 8) << 8) | __ld(sb + (s3 & 255) * 8)) ^ rk[k]
-	o1 := ((__ld(sb + ((s1 >> 24) & 255) * 8) << 24) | (__ld(sb + ((s2 >> 16) & 255) * 8) << 16) | (__ld(sb + ((s3 >> 8) & 255) * 8) << 8) | __ld(sb + (s0 & 255) * 8)) ^ rk[k + 1]
-	o2 := ((__ld(sb + ((s2 >> 24) & 255) * 8) << 24) | (__ld(sb + ((s3 >> 16) & 255) * 8) << 16) | (__ld(sb + ((s0 >> 8) & 255) * 8) << 8) | __ld(sb + (s1 & 255) * 8)) ^ rk[k + 2]
-	o3 := ((__ld(sb + ((s3 >> 24) & 255) * 8) << 24) | (__ld(sb + ((s0 >> 16) & 255) * 8) << 16) | (__ld(sb + ((s1 >> 8) & 255) * 8) << 8) | __ld(sb + (s2 & 255) * 8)) ^ rk[k + 3]
-	__cr_put_be64(dst, (o0 << 32) | o1)
-	__cr_put_be64(dst + 8, (o2 << 32) | o3)
 }
 
-// The key of a GCM context: AES round keys, and the 4-bit tables of H (16 high and 16 low
-// halves) for GHASH.
+// The round keys as bits, eight words per round.
+fn __aes_bits(rk []int) []int {
+	rounds := len(rk) / 4
+	sk := make([]int, rounds * 8)
+	b := make([]byte, 16)
+	bp := __cr_p(b)
+	for r in 0..rounds {
+		q := __buf(__addr(sk)) + r * 64
+		__cr_put_be64(bp, (rk[r * 4] << 32) | rk[r * 4 + 1])
+		__cr_put_be64(bp + 8, (rk[r * 4 + 2] << 32) | rk[r * 4 + 3])
+		for i in 0..4 { __aes_spread(bp, q + i * 8, q + i * 8 + 32) }
+		__aes_ortho(q)
+	}
+	return sk
+}
+
+// Encrypts the four blocks at p, in place, with the round keys of __aes_bits.
+fn __aes_four(sk []int, p int) {
+	room := make([]int, 8)
+	q := __buf(__addr(room))
+	for i in 0..4 { __aes_spread(p + i * 16, q + i * 8, q + i * 8 + 32) }
+	__aes_ortho(q)
+	k := __buf(__addr(sk))
+	last := len(sk) / 8 - 1
+	for i in 0..8 { __st(q + i * 8, __ld(q + i * 8) ^ __ld(k + i * 8)) }
+	for r in 1..last + 1 {
+		__aes_sbox(q)
+		// ShiftRows.
+		for i in 0..8 {
+			x := __ld(q + i * 8)
+			__st(q + i * 8, (x & 0xFFFF) | ((x & 0xFFF00000) >> 4) | ((x & 0xF0000) << 12) | ((x & 0xFF0000000000) >> 8) | ((x & 0xFF00000000) << 8) | ((x >> 12) & 0x000F000000000000) | ((x & 0x0FFF000000000000) << 4))
+		}
+		if r < last {
+			// MixColumns: each bit with those of the byte below, and twice the sum.
+			q7 := __ld(q + 56)
+			top := q7 ^ __rotr64(q7, 16)
+			carry := top
+			for i in 0..8 {
+				x := __ld(q + i * 8)
+				y := __rotr64(x, 16)
+				v := carry ^ y ^ __rotr64(x ^ y, 32)
+				if i == 1 || i == 3 || i == 4 { v = v ^ top }
+				carry = x ^ y
+				__st(q + i * 8, v)
+			}
+		}
+		k += 64
+		for i in 0..8 { __st(q + i * 8, __ld(q + i * 8) ^ __ld(k + i * 8)) }
+	}
+	__aes_ortho(q)
+	for i in 0..4 {
+		for half in 0..2 {
+			v := __ld(q + i * 8 + half * 32)
+			x := v & 0x00FF00FF00FF00FF
+			y := (v >> 8) & 0x00FF00FF00FF00FF
+			x = (x | (x >> 8)) & 0x0000FFFF0000FFFF
+			y = (y | (y >> 8)) & 0x0000FFFF0000FFFF
+			__cr_put_le32(p + i * 16 + half * 4, x | (x >> 16))
+			__cr_put_le32(p + i * 16 + half * 4 + 8, y | (y >> 16))
+		}
+	}
+}
+
+// Encrypts the 16 bytes at src into dst.
+fn __aes_block(sk []int, src int, dst int) {
+	b := make([]byte, 64)
+	p := __cr_p(b)
+	__copy(p, src, 16)
+	__aes_four(sk, p)
+	__copy(dst, p, 16)
+}
+
+// Encrypts the block at src into dst with the AES instructions: hw is the address of the
+// round keys in bytes.
+fn __aes_one(hw int, rounds int, src int, dst int) {
+	z := make([]byte, 32)
+	zp := __cr_p(z)
+	__copy(zp + 16, src, 16)
+	args := [hw, rounds, zp + 16, zp, dst, 1]
+	__aes_ctr_hw(__buf(__addr(args)))
+}
+
+// The key of a GCM context: AES round keys. Without the AES instructions, the round keys as
+// bits, and H for GHASH: its two halves, their sum, and the three with their bits reversed.
 struct GcmKey {
 	rk []int
-	hh []int
-	hl []int
-	// With the AES instructions, in place of the tables: the round keys in 240 bytes, then
-	// H to H^4 times x, 16 bytes each. Empty without them.
+	sk []int
+	h []int
+	// With the AES instructions: the round keys in 240 bytes, then H to H^4 times x, 16 bytes
+	// each. Empty without them.
 	hw []byte
 }
 
-// hw of a key: h is the encrypted zero block.
-fn __gcm_hw(rk []int, vh int, vl int) []byte {
+// hw of a key.
+fn __gcm_hw(rk []int) []byte {
 	hw := make([]byte, 304)
 	p := __cr_p(hw)
 	for i in 0..len(rk) / 2 { __cr_put_be64(p + i * 8, (rk[i * 2] << 32) | rk[i * 2 + 1]) }
+	// H is the encrypted zero block.
+	z := make([]byte, 16)
+	__aes_one(p, len(rk) / 4 - 1, __cr_p(z), __cr_p(z))
+	vh := __cr_be64(__cr_p(z))
+	vl := __cr_be64(__cr_p(z) + 8)
 	// H times x: one bit to the left, reduced without a branch on the bit that falls out.
 	top := vh >> 63
 	h1 := ((vh << 1) | ((vl >> 63) & 1)) ^ (top & (0xC2 << 56))
@@ -728,75 +898,86 @@ fn __gcm_hw(rk []int, vh int, vl int) []byte {
 
 fn __gcm_key(key []byte) GcmKey {
 	rk := __aes_expand(key)
+	if __cpu() & 1 != 0 { return GcmKey{rk: rk, sk: [], h: [], hw: __gcm_hw(rk)} }
+	sk := __aes_bits(rk)
 	z := make([]byte, 16)
-	__aes_block(rk, __cr_p(z), __cr_p(z))
-	vh := __cr_be64(__cr_p(z))
-	vl := __cr_be64(__cr_p(z) + 8)
-	if __cpu() & 1 != 0 { return GcmKey{rk: rk, hh: [], hl: [], hw: __gcm_hw(rk, vh, vl)} }
-	hh := make([]int, 16)
-	hl := make([]int, 16)
-	hh[8] = vh
-	hl[8] = vl
-	i := 4
-	while i > 0 {
-		t := (vl & 1) * 0xe1000000
-		vl = (vh << 63) | ((vl >> 1) & 0x7FFFFFFFFFFFFFFF)
-		vh = ((vh >> 1) & 0x7FFFFFFFFFFFFFFF) ^ (t << 32)
-		hh[i] = vh
-		hl[i] = vl
-		i = i >> 1
-	}
-	i = 2
-	while i <= 8 {
-		for j in 1..i {
-			hh[i + j] = hh[i] ^ hh[j]
-			hl[i + j] = hl[i] ^ hl[j]
-		}
-		i = i * 2
-	}
-	return GcmKey{rk: rk, hh: hh, hl: hl, hw: []}
+	__aes_block(sk, __cr_p(z), __cr_p(z))
+	h1 := __cr_be64(__cr_p(z))
+	h0 := __cr_be64(__cr_p(z) + 8)
+	r0 := __bits_rev(h0)
+	r1 := __bits_rev(h1)
+	return GcmKey{rk: rk, sk: sk, h: [h0, h1, h0 ^ h1, r0, r1, r0 ^ r1], hw: []}
 }
 
-fn __gcm_last4() []int {
-	return [0x0000, 0x1c20, 0x3840, 0x2460, 0x7080, 0x6ca0, 0x48c0, 0x54e0, 0xe100, 0xfd20, 0xd940, 0xc560, 0x9180, 0x8da0, 0xa9c0, 0xb5e0]
+// x with its 64 bits in reverse.
+fn __bits_rev(x int) int {
+	x = ((x & 0x5555555555555555) << 1) | ((x >> 1) & 0x5555555555555555)
+	x = ((x & 0x3333333333333333) << 2) | ((x >> 2) & 0x3333333333333333)
+	x = ((x & 0x0F0F0F0F0F0F0F0F) << 4) | ((x >> 4) & 0x0F0F0F0F0F0F0F0F)
+	x = ((x & 0x00FF00FF00FF00FF) << 8) | ((x >> 8) & 0x00FF00FF00FF00FF)
+	x = ((x & 0x0000FFFF0000FFFF) << 16) | ((x >> 16) & 0x0000FFFF0000FFFF)
+	return (x << 32) | ((x >> 32) & 0xFFFFFFFF)
 }
 
-// y = (y XOR the block at p) * H. y holds the high and the low half. The tables are read
-// through their addresses: the indexes are nibbles, always in range.
-fn __ghash(g GcmKey, y []int, last4 []int, p int) {
-	xh := y[0] ^ __cr_be64(p)
-	xl := y[1] ^ __cr_be64(p + 8)
-	hh := __buf(__addr(g.hh))
-	hl := __buf(__addr(g.hl))
-	l4 := __buf(__addr(last4))
-	lo := (xl & 15) * 8
-	zh := __ld(hh + lo)
-	zl := __ld(hl + lo)
-	first := true
-	for half in 0..2 {
-		x := xl
-		if half == 1 { x = xh }
-		for k in 0..8 {
-			b := (x >> (8 * k)) & 255
-			if !first {
-				rem := (zl & 15) * 8
-				zl = (zh << 60) | ((zl >> 4) & 0x0FFFFFFFFFFFFFFF)
-				zh = ((zh >> 4) & 0x0FFFFFFFFFFFFFFF) ^ (__ld(l4 + rem) << 48) ^ __ld(hh + (b & 15) * 8)
-				zl = zl ^ __ld(hl + (b & 15) * 8)
-			}
-			first = false
-			rem := (zl & 15) * 8
-			zl = (zh << 60) | ((zl >> 4) & 0x0FFFFFFFFFFFFFFF)
-			zh = ((zh >> 4) & 0x0FFFFFFFFFFFFFFF) ^ (__ld(l4 + rem) << 48) ^ __ld(hh + (b >> 4) * 8)
-			zl = zl ^ __ld(hl + (b >> 4) * 8)
-		}
-	}
-	y[0] = zh
-	y[1] = zl
+// The low half of the product of x and y as polynomials over one bit. Each factor is cut in
+// four, with three zeros after each bit, where the carries of a multiplication end.
+fn __bits_mul(x int, y int) int {
+	m0 := 0x1111111111111111
+	m1 := 0x2222222222222222
+	m2 := 0x4444444444444444
+	m3 := 0x8888888888888888
+	x0 := x & m0
+	x1 := x & m1
+	x2 := x & m2
+	x3 := x & m3
+	y0 := y & m0
+	y1 := y & m1
+	y2 := y & m2
+	y3 := y & m3
+	z0 := x0 * y0 ^ x1 * y3 ^ x2 * y2 ^ x3 * y1
+	z1 := x0 * y1 ^ x1 * y0 ^ x2 * y3 ^ x3 * y2
+	z2 := x0 * y2 ^ x1 * y1 ^ x2 * y0 ^ x3 * y3
+	z3 := x0 * y3 ^ x1 * y2 ^ x2 * y1 ^ x3 * y0
+	return (z0 & m0) | (z1 & m1) | (z2 & m2) | (z3 & m3)
+}
+
+fn __shr(x int, n int) int {
+	return (x >> n) & (__wsub(1 << (64 - n), 1))
+}
+
+// y = (y XOR the block at p) * H. y holds the high and the low half. The high half of a
+// product is the low half of the product of the reversed factors (Pornin, ghash_ctmul64).
+fn __ghash(g GcmKey, y []int, p int) {
+	y1 := y[0] ^ __cr_be64(p)
+	y0 := y[1] ^ __cr_be64(p + 8)
+	r0 := __bits_rev(y0)
+	r1 := __bits_rev(y1)
+	h := g.h
+	z0 := __bits_mul(y0, h[0])
+	z1 := __bits_mul(y1, h[1])
+	z2 := __bits_mul(y0 ^ y1, h[2]) ^ z0 ^ z1
+	t0 := __bits_mul(r0, h[3])
+	t1 := __bits_mul(r1, h[4])
+	t2 := __bits_mul(r0 ^ r1, h[5]) ^ t0 ^ t1
+	v0 := z0
+	v1 := __shr(__bits_rev(t0), 1) ^ z2
+	v2 := z1 ^ __shr(__bits_rev(t2), 1)
+	v3 := __shr(__bits_rev(t1), 1)
+	// One bit to the left, then modulo x^128 + x^7 + x^2 + x + 1.
+	v3 = (v3 << 1) | __shr(v2, 63)
+	v2 = (v2 << 1) | __shr(v1, 63)
+	v1 = (v1 << 1) | __shr(v0, 63)
+	v0 = v0 << 1
+	v2 = v2 ^ v0 ^ __shr(v0, 1) ^ __shr(v0, 2) ^ __shr(v0, 7)
+	v1 = v1 ^ (v0 << 63) ^ (v0 << 62) ^ (v0 << 57)
+	v3 = v3 ^ v1 ^ __shr(v1, 1) ^ __shr(v1, 2) ^ __shr(v1, 7)
+	v2 = v2 ^ (v1 << 63) ^ (v1 << 62) ^ (v1 << 57)
+	y[0] = v3
+	y[1] = v2
 }
 
 // GHASH over n bytes at p, the last block filled with zeros.
-fn __ghash_padded(g GcmKey, y []int, last4 []int, p int, n int) {
+fn __ghash_padded(g GcmKey, y []int, p int, n int) {
 	full := n / 16
 	rest := n - full * 16
 	b := make([]byte, 16)
@@ -813,14 +994,14 @@ fn __ghash_padded(g GcmKey, y []int, last4 []int, p int, n int) {
 		y[1] = __cr_be64(tp + 8)
 		return
 	}
-	for i in 0..full { __ghash(g, y, last4, p + i * 16) }
-	if rest > 0 { __ghash(g, y, last4, __cr_p(b)) }
+	for i in 0..full { __ghash(g, y, p + i * 16) }
+	if rest > 0 { __ghash(g, y, __cr_p(b)) }
 }
 
 // Counter mode from the block after j0: XORs n bytes from src into dst.
 fn __gcm_ctr(g GcmKey, j0 []byte, src int, dst int, n int) {
 	ctr := j0[..]
-	ks := make([]byte, 16)
+	ks := make([]byte, 64)
 	cp := __cr_p(ctr)
 	kp := __cr_p(ks)
 	c := __cr_be32(cp + 12)
@@ -843,16 +1024,18 @@ fn __gcm_ctr(g GcmKey, j0 []byte, src int, dst int, n int) {
 		return
 	}
 	while done < n {
-		c = (c + 1) & 0xFFFFFFFF
-		__stb(cp + 12, c >> 24)
-		__stb(cp + 13, (c >> 16) & 255)
-		__stb(cp + 14, (c >> 8) & 255)
-		__stb(cp + 15, c & 255)
-		__aes_block(g.rk, cp, kp)
-		m := min(16, n - done)
-		if m == 16 {
-			__st(dst + done, __ld(src + done) ^ __ld(kp))
-			__st(dst + done + 8, __ld(src + done + 8) ^ __ld(kp + 8))
+		for i in 0..4 {
+			__copy(kp + i * 16, cp, 12)
+			c = (c + 1) & 0xFFFFFFFF
+			__stb(kp + i * 16 + 12, c >> 24)
+			__stb(kp + i * 16 + 13, (c >> 16) & 255)
+			__stb(kp + i * 16 + 14, (c >> 8) & 255)
+			__stb(kp + i * 16 + 15, c & 255)
+		}
+		__aes_four(g.sk, kp)
+		m := min(64, n - done)
+		if m == 64 {
+			for i in 0..8 { __st(dst + done + i * 8, __ld(src + done + i * 8) ^ __ld(kp + i * 8)) }
 		} else {
 			for i in 0..m { __stb(dst + done + i, __ldb(src + done + i) ^ __ldb(kp + i)) }
 		}
@@ -862,16 +1045,19 @@ fn __gcm_ctr(g GcmKey, j0 []byte, src int, dst int, n int) {
 
 // The tag over aad and the ciphertext at c.
 fn __gcm_tag(g GcmKey, j0 []byte, aad []byte, c int, n int) []byte {
-	last4 := __gcm_last4()
 	y := make([]int, 2)
-	__ghash_padded(g, y, last4, __cr_p(aad), len(aad))
-	__ghash_padded(g, y, last4, c, n)
+	__ghash_padded(g, y, __cr_p(aad), len(aad))
+	__ghash_padded(g, y, c, n)
 	lens := make([]byte, 16)
 	__cr_put_be64(__cr_p(lens), len(aad) * 8)
 	__cr_put_be64(__cr_p(lens) + 8, n * 8)
-	__ghash_padded(g, y, last4, __cr_p(lens), 16)
+	__ghash_padded(g, y, __cr_p(lens), 16)
 	tag := make([]byte, 16)
-	__aes_block(g.rk, __cr_p(j0), __cr_p(tag))
+	if len(g.hw) > 0 {
+		__aes_one(__cr_p(g.hw), len(g.rk) / 4 - 1, __cr_p(j0), __cr_p(tag))
+	} else {
+		__aes_block(g.sk, __cr_p(j0), __cr_p(tag))
+	}
 	s := make([]byte, 16)
 	__cr_put_be64(__cr_p(s), y[0])
 	__cr_put_be64(__cr_p(s) + 8, y[1])
@@ -880,6 +1066,7 @@ fn __gcm_tag(g GcmKey, j0 []byte, aad []byte, c int, n int) []byte {
 }
 
 fn __gcm_j0(nonce []byte) []byte {
+	__cr_nonce(nonce)
 	j0 := make([]byte, 16)
 	__copy(__cr_p(j0), __cr_p(nonce), 12)
 	j0[15] = 1
@@ -905,6 +1092,64 @@ fn __gcm_open(g GcmKey, nonce []byte, aad []byte, sealed []byte) ![]byte {
 	out := make([]byte, n)
 	__gcm_ctr(g, j0, __cr_p(sealed), __cr_p(out), n)
 	return out
+}
+
+// AES-GCM in place on raw memory, for std/tls13: hw is the address of the 304 bytes of
+// __gcm_hw, nonce of 12 bytes, aad of an bytes (at most 16). Encrypts or decrypts the n bytes
+// at p and writes the tag over the ciphertext to tag. The caller compares it when decrypting.
+fn __gcm_raw(hw int, rounds int, nonce int, aad int, an int, p int, n int, tag int, seal bool) {
+	room := make([]byte, 80)
+	cp := __cr_p(room)
+	ek := cp + 16
+	last := cp + 32
+	y := cp + 48
+	lens := cp + 64
+	__copy(cp, nonce, 12)
+	__stb(cp + 15, 1)
+	args := [hw, rounds, cp, ek, ek, 1]
+	ap := __buf(__addr(args))
+	__aes_ctr_hw(ap)
+	full := n / 16
+	rest := n - full * 16
+	__copy(last, aad, an)
+	__ghash_hw(y, hw + 240, last, 1)
+	__cr_put_be64(lens, an * 8)
+	__cr_put_be64(lens + 8, n * 8)
+	for turn in 0..2 {
+		if (turn == 0) == seal {
+			__stb(cp + 12, 0)
+			__stb(cp + 13, 0)
+			__stb(cp + 14, 0)
+			__stb(cp + 15, 2)
+			args[3] = p
+			args[4] = p
+			args[5] = full
+			__aes_ctr_hw(ap)
+			if rest > 0 {
+				c := full + 2
+				__stb(cp + 12, (c >> 24) & 255)
+				__stb(cp + 13, (c >> 16) & 255)
+				__stb(cp + 14, (c >> 8) & 255)
+				__stb(cp + 15, c & 255)
+				__copy(last, p + full * 16, rest)
+				args[3] = last
+				args[4] = last
+				args[5] = 1
+				__aes_ctr_hw(ap)
+				__copy(p + full * 16, last, rest)
+			}
+		} else {
+			__ghash_hw(y, hw + 240, p, full)
+			if rest > 0 {
+				__fill(last, 16, 0)
+				__copy(last, p + full * 16, rest)
+				__ghash_hw(y, hw + 240, last, 1)
+			}
+			__ghash_hw(y, hw + 240, lens, 1)
+		}
+	}
+	__st(tag, __ld(y) ^ __ld(ek))
+	__st(tag + 8, __ld(y + 8) ^ __ld(ek + 8))
 }
 
 // Encrypts with AES-GCM (a 16- or 32-byte key, a 12-byte nonce): ciphertext, then the tag.
@@ -1162,9 +1407,10 @@ fn __w_same(p int, q int, k int) bool {
 	return d == 0
 }
 
-// Arithmetic modulo an odd n of k words in Montgomery form, R = 2^(64k). It is only for public
-// numbers, those of signatures: time and addresses may depend on them. What it needs sits at
-// one address m, in 5k + 7 words:
+// Arithmetic modulo an odd n of k words in Montgomery form, R = 2^(64k). The time of
+// __mont_mul, __mod_add and __mod_sub does not depend on the numbers for k of 4 and 6, those of
+// the curves; for other k the numbers must be public. What it needs sits at one address m, in
+// 5k + 7 words:
 //   -1/n modulo 2^64, k, 1 for the prime of P-256 (whose products take a shorter way), the
 //   address of the scratch room, 0
 //   n (at __m_n), R mod n, which is 1 in the form (__m_one), and R^2 mod n, to enter the
@@ -1260,18 +1506,21 @@ fn __mont_mul(o int, a int, b int, m int) {
 	__mod_cut(o, __ld(tp + k * 8), m)
 }
 
-// o -= n when the number at o, with the carry c above it, is not below n.
+// o -= n when the number at o, with the carry c above it, is not below n. Without a branch on
+// the numbers, which may be secret.
 fn __mod_cut(o int, c int, m int) {
 	k := __ld(m + 8)
-	i := k - 1
-	while c == 0 && i >= 0 {
-		x := __ld(o + i * 8)
-		y := __ld(m + 40 + i * 8)
-		if __ult(x, y) { return }
-		if x != y { break }
-		i -= 1
+	borrow := 0
+	for i in 0..2 * k { borrow = ((__half(o, i) - __half(m + 40, i) - borrow) >> 32) & 1 }
+	// All ones when c covers the borrow, or there is none.
+	keep := ((c - borrow) >> 63) ^ -1
+	borrow = 0
+	for i in 0..k {
+		x := __half(o, 2 * i) - (__half(m + 40, 2 * i) & keep) - borrow
+		y := __half(o, 2 * i + 1) - (__half(m + 40, 2 * i + 1) & keep) - ((x >> 32) & 1)
+		__st(o + i * 8, (x & 0xFFFFFFFF) | (y << 32))
+		borrow = (y >> 32) & 1
 	}
-	__w_sub(o, o, m + 40, k)
 }
 
 // o = a - b over k words; returns the borrow.
@@ -1304,11 +1553,11 @@ fn __mod_add(o int, a int, b int, m int) {
 
 fn __mod_sub(o int, a int, b int, m int) {
 	k := __ld(m + 8)
-	if __w_sub(o, a, b, k) == 0 { return }
+	add := 0 - __w_sub(o, a, b, k)
 	c := 0
 	for i in 0..k {
-		x := __half(o, 2 * i) + __half(m + 40, 2 * i) + c
-		y := __half(o, 2 * i + 1) + __half(m + 40, 2 * i + 1) + (x >> 32)
+		x := __half(o, 2 * i) + (__half(m + 40, 2 * i) & add) + c
+		y := __half(o, 2 * i + 1) + (__half(m + 40, 2 * i + 1) & add) + (x >> 32)
 		__st(o + i * 8, (x & 0xFFFFFFFF) | (y << 32))
 		c = y >> 32
 	}
@@ -1328,7 +1577,7 @@ fn __rsa_open(n []byte, e []byte, sig []byte) ?[]byte {
 	while at < len(n) && n[at] == 0 { at += 1 }
 	nb := n[at..]
 	size := len(nb)
-	if size < 64 || len(sig) > size || len(e) > 8 { return none }
+	if size < 64 || size > 1024 || len(sig) != size || len(e) > 8 { return none }
 	k := (size + 7) / 8
 	nn := __bn(nb, k)
 	if nn[0] & 1 == 0 { return none }
@@ -1705,6 +1954,8 @@ fn __der_int(b []byte, at int, out []int) ?[]byte {
 	if at + 2 > len(b) || b[at] != 2 { return none }
 	n := b[at + 1]
 	if n >= 128 || n == 0 || at + 2 + n > len(b) { return none }
+	// Not negative, and no zero byte that is not needed.
+	if b[at + 2] >= 128 || (n > 1 && b[at + 2] == 0 && b[at + 3] < 128) { return none }
 	out[0] = at + 2 + n
 	return b[at + 2..at + 2 + n]
 }
@@ -1727,9 +1978,10 @@ fn __ecdsa(c int, key []byte, digest []byte, sig []byte) bool {
 	if len(sig) < 8 || sig[0] != 0x30 { return false }
 	body := 2
 	if sig[1] >= 128 {
-		if sig[1] != 0x81 { return false }
+		if sig[1] != 0x81 || sig[2] < 128 { return false }
 		body = 3
 	}
+	if sig[body - 1] != len(sig) - body { return false }
 	next := make([]int, 1)
 	rb := __der_int(sig, body, next) or []
 	sb := __der_int(sig, next[0], next) or []
@@ -1788,6 +2040,291 @@ fn __ecdsa(c int, key []byte, digest []byte, sig []byte) bool {
 	if __bn_add(r, qn) == 1 || !__bn_less(r, p) { return false }
 	__mont_mul(__wp(x), __wp(r), az, c)
 	return __w_same(__wp(x), acc, k)
+}
+
+// ---- ECDSA signatures ----
+// Everything here that touches the private key or the nonce takes the same steps and reads the
+// same addresses whatever their values: no branch, index or shift count comes from them
+// (tests/tools/ct_trace.py compares the instructions and addresses of signatures with
+// different keys). The products and sums modulo p and q are the machine code of __mont_mul,
+// __mod_add and __mod_sub, which for 4 and 6 words chooses with conditional moves.
+
+// The multiples 1 to 15 of 16^w times the base point, for each of the 16k four-bit digits w of
+// a scalar: x and y in Montgomery form. Made once for the program, in about a millisecond, and
+// kept in shared memory at +2200 (P-256) or +2208 (P-384) of the process block.
+fn __comb(curve str) int {
+	slot := __proc_block() + 2200
+	if curve == "P-384" { slot += 8 }
+	if __ld(slot) != 0 { return __ld(slot) }
+	c := __curve(curve)
+	k := __ld(c + 8)
+	s := k * 8
+	n := 16 * k * 15
+	points := make([]int, n * 3 * k)
+	pp := __wp(points)
+	base := make([]int, 3 * k)
+	next := make([]int, 3 * k)
+	bp := __wp(base)
+	np := __wp(next)
+	__copy(bp, __c_g(c), 3 * s)
+	for w in 0..16 * k {
+		row := pp + w * 15 * 3 * s
+		__copy(row, bp, 3 * s)
+		for j in 1..15 { __ec_add(c, row + j * 3 * s, row + (j - 1) * 3 * s, bp, false) }
+		__ec_add(c, np, row + 14 * 3 * s, bp, false)
+		__copy(bp, np, 3 * s)
+	}
+	// One inversion for all: products of the first z, then from the last point back.
+	pre := make([]int, n * k)
+	rp := __wp(pre)
+	__copy(rp, pp + 2 * s, s)
+	for i in 1..n { __mont_mul(rp + i * s, rp + (i - 1) * s, pp + i * 3 * s + 2 * s, c) }
+	inv := __mont_inv(c, pre[(n - 1) * k..])
+	ip := __wp(inv)
+	zi := make([]int, k)
+	zp := __wp(zi)
+	t := __salloc(n * 2 * s)
+	i := n - 1
+	while i >= 0 {
+		p := pp + i * 3 * s
+		if i > 0 { __mont_mul(zp, ip, rp + (i - 1) * s, c) } else { __copy(zp, ip, s) }
+		__mont_mul(ip, ip, p + 2 * s, c)
+		o := t + i * 2 * s
+		__mont_mul(o + s, zp, zp, c)
+		__mont_mul(o, p, o + s, c)
+		__mont_mul(o + s, o + s, zp, c)
+		__mont_mul(o + s, p + s, o + s, c)
+		i -= 1
+	}
+	if __cas(slot, 0, t) != 0 { __sfree(t) }
+	return __ld(slot)
+}
+
+// acc = the scalar of k words at n times the base point, as X, Y and Z with x = X/Z and
+// y = Y/Z. Additions use the complete formulas for a = -3 (Renes, Costello and Batina, 2016,
+// algorithm 5), which have no special cases; a digit of 0 adds a point like the others and
+// its result is dropped with a mask.
+fn __ec_base(c int, tab int, n int, acc int) {
+	k := __ld(c + 8)
+	s := k * 8
+	room := make([]int, 10 * k)
+	q := __wp(room)
+	r := q + 2 * s
+	t0 := q + 5 * s
+	t1 := q + 6 * s
+	t2 := q + 7 * s
+	t3 := q + 8 * s
+	t4 := q + 9 * s
+	x3 := r
+	y3 := r + s
+	z3 := r + 2 * s
+	x1 := acc
+	y1 := acc + s
+	z1 := acc + 2 * s
+	b := __c_b(c)
+	__fill(acc, 3 * s, 0)
+	__copy(y1, __m_one(c), s)
+	for w in 0..16 * k {
+		d := (__ld(n + (w >> 4) * 8) >> ((w & 15) * 4)) & 15
+		row := tab + w * 15 * 2 * s
+		for i in 0..2 * k {
+			v := 0
+			at := row + i * 8
+			for j in 1..16 {
+				// All ones when j is d.
+				v = v | (__ld(at) & (((j ^ d) - 1) >> 63))
+				at += 2 * s
+			}
+			__st(q + i * 8, v)
+		}
+		x2 := q
+		y2 := q + s
+		__mont_mul(t0, x1, x2, c)
+		__mont_mul(t1, y1, y2, c)
+		__mod_add(t3, x2, y2, c)
+		__mod_add(t4, x1, y1, c)
+		__mont_mul(t3, t3, t4, c)
+		__mod_add(t4, t0, t1, c)
+		__mod_sub(t3, t3, t4, c)
+		__mont_mul(t4, y2, z1, c)
+		__mod_add(t4, t4, y1, c)
+		__mont_mul(y3, x2, z1, c)
+		__mod_add(y3, y3, x1, c)
+		__mont_mul(z3, b, z1, c)
+		__mod_sub(x3, y3, z3, c)
+		__mod_add(z3, x3, x3, c)
+		__mod_add(x3, x3, z3, c)
+		__mod_sub(z3, t1, x3, c)
+		__mod_add(x3, t1, x3, c)
+		__mont_mul(y3, b, y3, c)
+		__mod_add(t1, z1, z1, c)
+		__mod_add(t2, t1, z1, c)
+		__mod_sub(y3, y3, t2, c)
+		__mod_sub(y3, y3, t0, c)
+		__mod_add(t1, y3, y3, c)
+		__mod_add(y3, t1, y3, c)
+		__mod_add(t1, t0, t0, c)
+		__mod_add(t0, t1, t0, c)
+		__mod_sub(t0, t0, t2, c)
+		__mont_mul(t1, t4, y3, c)
+		__mont_mul(t2, t0, y3, c)
+		__mont_mul(y3, x3, z3, c)
+		__mod_add(y3, y3, t2, c)
+		__mont_mul(x3, t3, x3, c)
+		__mod_sub(x3, x3, t1, c)
+		__mont_mul(z3, t4, z3, c)
+		__mont_mul(t1, t3, t0, c)
+		__mod_add(z3, z3, t1, c)
+		keep := (d - 1) >> 63
+		for i in 0..3 * k {
+			v := __ld(r + i * 8)
+			__st(acc + i * 8, v ^ ((v ^ __ld(acc + i * 8)) & keep))
+		}
+	}
+	__fill(q, 10 * s, 0)
+}
+
+// 1 when 0 < a < n, both of k words, else 0.
+fn __in_range(a []int, n int) int {
+	k := len(a)
+	t := make([]int, k)
+	below := __w_sub(__wp(t), __wp(a), n, k)
+	any := 0
+	for v in a { any = any | v }
+	return below & (((any | __wsub(0, any)) >> 63) & 1)
+}
+
+// A private key as words, or none when it does not fit the curve c.
+fn __ec_secret(c int, key []byte) ?[]int {
+	k := __ld(c + 8)
+	if len(key) != k * 8 { return none }
+	d := __bn(key, k)
+	if __in_range(d, __m_n(__c_q(c))) == 0 { return none }
+	return d
+}
+
+// The public key, an uncompressed point, of a private key: 32 bytes for "P-256", 48 for
+// "P-384", big-endian.
+fn ecdsa_public(curve str, key []byte) ![]byte {
+	c := __curve(curve)
+	if c == 0 { fail "ecdsa_public: unknown curve ${curve}" }
+	k := __ld(c + 8)
+	d := __ec_secret(c, key) or []
+	if len(d) == 0 { fail "not a private key of ${curve}" }
+	acc := make([]int, 3 * k)
+	ap := __wp(acc)
+	__ec_base(c, __comb(curve), __wp(d), ap)
+	__fill(__wp(d), k * 8, 0)
+	zi := __mont_inv(c, acc[2 * k..])
+	one := make([]int, k)
+	one[0] = 1
+	var out []byte = [4]
+	for i in 0..2 {
+		v := make([]int, k)
+		__mont_mul(__wp(v), ap + i * k * 8, __wp(zi), c)
+		__mont_mul(__wp(v), __wp(v), __wp(one), c)
+		for x in __bn_bytes(v, k * 8) { append(out, x) }
+	}
+	return out
+}
+
+fn __hmac_by(n int, key []byte, data []byte) []byte {
+	if n == 48 { return hmac_sha384(key, data) }
+	if n == 64 { return hmac_sha512(key, data) }
+	return hmac_sha256(key, data)
+}
+
+// Signs a digest with ECDSA: the signature in DER. The nonce comes from the key and the digest
+// (RFC 6979, with the hash whose digests have this length: 32, 48 or 64 bytes), so no random
+// number is needed and the same input gives the same signature.
+fn ecdsa_sign(curve str, key []byte, digest []byte) ![]byte {
+	c := __curve(curve)
+	if c == 0 { fail "ecdsa_sign: unknown curve ${curve}" }
+	hn := len(digest)
+	if hn != 32 && hn != 48 && hn != 64 { fail "ecdsa_sign: the digest must come from SHA-256, SHA-384 or SHA-512" }
+	k := __ld(c + 8)
+	size := k * 8
+	qm := __c_q(c)
+	d := __ec_secret(c, key) or []
+	if len(d) == 0 { fail "not a private key of ${curve}" }
+	// The digest, which is public, cut to the size of the order and reduced once.
+	cut := digest
+	if hn > size { cut = digest[..size] }
+	e := __bn(cut, k)
+	qn := make([]int, k)
+	__copy(__wp(qn), __m_n(qm), size)
+	if !__bn_less(e, qn) { __bn_sub(e, qn) }
+	// RFC 6979, section 3.2.
+	tail := __cr_cat(key, __bn_bytes(e, size))
+	v := make([]byte, hn)
+	for i in 0..hn { v[i] = 1 }
+	hk := make([]byte, hn)
+	for i in 0..2 {
+		m := __cr_cat(v, [byte(i)])
+		hk = __hmac_by(hn, hk, __cr_cat(m, tail))
+		v = __hmac_by(hn, hk, v)
+	}
+	tab := __comb(curve)
+	acc := make([]int, 3 * k)
+	x := make([]int, k)
+	xp := __wp(x)
+	one := make([]int, k)
+	one[0] = 1
+	dp := __wp(d)
+	r := make([]int, k)
+	s := make([]int, k)
+	rr := __m_rr(qm)
+	while true {
+		t := make([]byte, 0)
+		while len(t) < size {
+			v = __hmac_by(hn, hk, v)
+			t = __cr_cat(t, v)
+		}
+		n := __bn(t[..size], k)
+		np := __wp(n)
+		// Taking or refusing a candidate tells nothing about the one that is used.
+		if __in_range(n, __m_n(qm)) == 1 {
+			__ec_base(c, tab, np, __wp(acc))
+			zi := __mont_inv(c, acc[2 * k..])
+			__mont_mul(xp, __wp(acc), __wp(zi), c)
+			__mont_mul(xp, xp, __wp(one), c)
+			// r is part of the signature.
+			__copy(__wp(r), xp, size)
+			if !__bn_less(r, qn) { __bn_sub(r, qn) }
+			// s = (e + r d) / n
+			__mont_mul(xp, dp, rr, qm)
+			__mont_mul(xp, xp, __wp(r), qm)
+			__mod_add(xp, xp, __wp(e), qm)
+			__mont_mul(np, np, rr, qm)
+			ni := __mont_inv(qm, n)
+			__mont_mul(__wp(s), xp, __wp(ni), qm)
+			__fill(np, size, 0)
+			__fill(__wp(ni), size, 0)
+			__fill(xp, size, 0)
+			if !__bn_zero(r) && !__bn_zero(s) { break }
+		}
+		hk = __hmac_by(hn, hk, __cr_cat(v, [0]))
+		v = __hmac_by(hn, hk, v)
+	}
+	__fill(dp, size, 0)
+	__fill(__cr_p(tail), len(tail), 0)
+	body := make([]byte, 0)
+	for num in [r, s] {
+		b := __bn_bytes(num, size)
+		at := 0
+		while at < size - 1 && b[at] == 0 { at += 1 }
+		append(body, 2)
+		if b[at] >= 128 {
+			append(body, byte(size - at + 1))
+			append(body, 0)
+		} else {
+			append(body, byte(size - at))
+		}
+		for x in b[at..] { append(body, x) }
+	}
+	var out []byte = [0x30, 0]
+	out[1] = byte(len(body))
+	return __cr_cat(out, body)
 }
 
 // ---- password hashing: PBKDF2 (RFC 8018) and scrypt (RFC 7914) ----

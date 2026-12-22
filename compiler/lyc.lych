@@ -18,7 +18,6 @@
 // work as in the Rust compiler.
 
 import "std/fs"
-import "std/process"
 import "load.lych"
 import "pe.lych"
 import "elf.lych"
@@ -284,9 +283,9 @@ fn lyc_run_exe(bytes []byte, args []str, linux bool, loopback bool, stable str) 
 	// Test servers listen on this machine only, so the system firewall never asks.
 	if loopback && env("LYCHEE_HOST") == none { vars["LYCHEE_HOST"] = "127.0.0.1" }
 	code := 1
-	r := exec(line, Exec{env: vars, shared: true}) catch e {
+	r := run(line, RunOptions{env: vars, shared: true}) catch e {
 		lyc_error(e)
-		ExecResult{code: 1}
+		RunResult{code: 1}
 	}
 	code = r.code
 	// A program that a signal ended has no exit code of its own.

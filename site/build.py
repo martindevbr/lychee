@@ -51,6 +51,7 @@ DOCS = [
         ("how-it-works", "docs/HOW-IT-WORKS.md", "How it works", "The stages of the compiler and facts about the programs it writes."),
         ("architecture", "docs/ARCHITECTURE.md", "Repository map", "Which file to open for what, and the rules for new files."),
         ("backend", "docs/BACKEND.md", "Code generator", "Intermediate form, passes, register allocation, x86-64."),
+        ("security", "docs/SECURITY-REVIEW.md", "Security review", "What was checked in the parts that meet hostile input, what was found, and what was not checked."),
         ("selfhost", "docs/SELFHOST.md", "Compiler in Lychee", "The compiler written in Lychee, which builds itself."),
         ("embedded", "docs/EMBEDDED.md", "Microcontrollers", "The plan for ESP32-class boards."),
     ]),
@@ -424,7 +425,7 @@ class Builder:
         if diags:
             mistakes = f"""<section class="section"><div class="wrap">
 <h2>The compiler answers with the change to make</h2>
-<p class="lede">A model writing Lychee for the first time brings habits from Python, JavaScript and Go. Each mistake gets a message with a <code>fix:</code> that says exactly what to write instead, and <code>lychee check --json</code> gives the same as text edits. These four are printed by the compiler when this page is built.</p>
+<p class="lede">A model writing Lychee for the first time brings habits from Python, JavaScript and Go. Each mistake gets a message with a <code>fix:</code> that says exactly what to write instead, and <code style="white-space:nowrap">lychee check --json</code> gives the same as text edits. These four are printed by the compiler when this page is built.</p>
 <div class="mistakes">{diags}</div>
 </div></section>"""
         body = f"""<main id="main">
@@ -513,7 +514,7 @@ for (const b of document.querySelectorAll('.install [role="tab"]')) b.onclick = 
         self.page("index.html", "Lychee: a small compiled language for code that AI agents write", body, root="", nav="home", scripts=["play.js", "docs.js"])
 
     def not_found(self):
-        body = """<main id="main" class="wrap" style="padding:4rem 0"><h1>Not here</h1><p>No page has this address. Try the <a href="/lychee/">home page</a>, the <a href="/lychee/docs/">documentation</a> or the <a href="/lychee/play/">playground</a>.</p></main>"""
+        body = """<main id="main" class="wrap" style="padding-block:4rem"><h1>Not here</h1><p>No page has this address. Try the <a href="/lychee/">home page</a>, the <a href="/lychee/docs/">documentation</a> or the <a href="/lychee/play/">playground</a>.</p></main>"""
         self.page("404.html", "Not found · Lychee", body, root="/lychee/", nav="")
 
     def build_compiler(self):

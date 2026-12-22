@@ -279,8 +279,7 @@ def ecdsa_math(c, pub, digest, r, s):
 
 
 def ecdsa_ref(c, key, digest, sig):
-    """ecdsa_verify with the DER reading of std/crypto: lengths of the two INTEGERs must
-    fill the signature, the numbers are read as unsigned and may have leading zeros."""
+    """ecdsa_verify: the signature has to be DER, with no other way of writing the numbers."""
     size = c["size"]
     if len(key) != 2 * size + 1 or key[0] != 4:
         return False
@@ -288,7 +287,7 @@ def ecdsa_ref(c, key, digest, sig):
     y = int.from_bytes(key[size + 1:], "big")
     if x >= c["p"] or y >= c["p"] or not on_curve(c, x, y):
         return False
-    if len(sig) < 8 or sig[0] != 0x30:
+    if len(sig) < 8 or not strict_der(sig):
         return False
     at = 2
     if sig[1] >= 128:
@@ -539,7 +538,6 @@ def main():
 
     lines = []
     want = []
-    short_sigs = 0
     import math
     keys = []
     for bits, e in ((1024, 65537), (1024, 3), (1025, 17), (1031, 65537), (2048, 65537), (768, 65537), (1536, 3), (521, 5)):
@@ -587,21 +585,17 @@ def main():
                 for sig in {sig_int.to_bytes(size, "big"), sig_int.to_bytes(size, "big").lstrip(b"\x00")}:
                     for dg in (digest, bytes([digest[0] ^ 1]) + digest[1:]):
                         lines.append("rv %s %s %s %s %s" % (h(nb), h(eb), name, h(dg), h(sig)))
-                        ok1 = pkcs1_em(name, dg, size) is not None and int.from_bytes(pkcs1_em(name, dg, size), "big") == em_int
-                        ok2 = pss_ref(m, name, dg, em_int, size)
+                        # RFC 8017 wants the signature as long as the modulus.
+                        ok1 = len(sig) == size and pkcs1_em(name, dg, size) is not None and int.from_bytes(pkcs1_em(name, dg, size), "big") == em_int
+                        ok2 = len(sig) == size and pss_ref(m, name, dg, em_int, size)
                         want.append("%s %s" % (tf(ok1), tf(ok2)))
-                        if len(sig) < size and (ok1 or ok2):
-                            short_sigs += 1
     got = lychdiff.run_lychee(args.lychee, "cr_rsa", PROGRAM, lines)
     lychdiff.compare(rep, "rsa_verify, rsa_pss_verify", [x[-200:] for x in lines], got, want)
     assert any(w.startswith("true") for w in want) and any(w.endswith("true") for w in want)
-    if short_sigs:
-        rep.note("%d valid RSA signatures were given without their leading zero bytes and accepted: std/crypto reads the signature as a number and does not require the length of the modulus (RFC 8017 does)" % short_sigs)
 
     # ECDSA: signatures made here, special keys, numbers at the ends of the range, damaged DER.
     lines = []
     want = []
-    loose = 0
     for name, c in CURVES.items():
         size, q, g = c["size"], c["q"], (c["gx"], c["gy"])
         privs = [1, 2, 3, q - 1, q - 2] + [rng.randrange(1, q) for _ in range(max(6, n // 150))]
@@ -627,10 +621,7 @@ def main():
                 sigs += [b"\x30" + bytes([2 * size + 8]) + b"\x02" + bytes([size + 2]) + b"\x00\x00" + rb + b"\x02" + bytes([size + 2]) + b"\x00\x00" + sb]
                 for sig in sigs:
                     lines.append("ec %s %s %s %s" % (name, h(key), h(digest), h(sig)))
-                    ok = ecdsa_ref(c, key, digest, sig)
-                    want.append(tf(ok))
-                    if ok and not strict_der(sig):
-                        loose += 1
+                    want.append(tf(ecdsa_ref(c, key, digest, sig)))
             # Keys that are not points, or not well formed.
             digest = rng.randbytes(size)
             bad_keys = [key[:-1], key + b"\x00", b"\x02" + key[1:], b"\x04" + pub[0].to_bytes(size, "big") + ((pub[1] + 1) % c["p"]).to_bytes(size, "big"), b"\x04" + bytes(2 * size), b"\x04" + c["p"].to_bytes(size, "big") + pub[1].to_bytes(size, "big"), b"\x04" + pub[0].to_bytes(size, "big") + (c["p"] - pub[1]).to_bytes(size, "big")]
@@ -701,7 +692,6 @@ def main():
     got = lychdiff.run_lychee(args.lychee, "cr_ecdsa", PROGRAM, lines)
     lychdiff.compare(rep, "ecdsa_verify", [x[:60] + " ... " + x[-150:] for x in lines], got, want)
     assert want.count("true") > 50
-    rep.note("%d ECDSA signatures in a non-canonical DER form (leading zeros, a wrong outer length byte) verify: std/crypto reads the two numbers leniently" % loose)
 
     # ChaCha20 and Poly1305 against the references above.
     lines = []
