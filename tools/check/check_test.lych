@@ -276,6 +276,11 @@ test "how a program ended" {
 	assert verdict(t, p, 1, "a child died with SIGKILL", 0) == "killed: SIGKILL"
 }
 
+test "signs of chance are looked for where they mean something" {
+	assert has_chance("fn random(", "fn random(v0) {", "") && !has_chance("fn random(", "", "fn random(")
+	assert has_chance("file: unix_time(", "", "t := unix_time()") && !has_chance("file: unix_time(", "call unix_time()", "")
+}
+
 test "what is not known counts as large" {
 	t := Task{name: "t"}
 	assert need_of(t, Past{}).mem == 2500

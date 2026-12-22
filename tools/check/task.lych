@@ -86,6 +86,13 @@ fn begin_stage(d Side, l Live) ! {
 	l.lease.proc = l.proc
 }
 
+// Whether one of the texts of `unless` is in what the commands of `make` printed, or, with
+// "file: " before it, in the file of the task.
+fn has_chance(x str, printed str, source str) bool {
+	if starts_with(x, "file: ") { return find(source, x[6..]) >= 0 }
+	return find(printed, x) >= 0
+}
+
 // After the program of a stage has ended well: the next one. True when nothing is left to do,
 // since what was made is what passed before.
 fn next_stage(d Side, l Live) !bool {
@@ -110,7 +117,7 @@ fn next_stage(d Side, l Live) !bool {
 			covered := make(map[str]bool)
 			for x in gone { covered[x] = true }
 			source := read_file("${l.place}/${t.file}") or ""
-			chance := any(t.unless, x => find(l.printed, x) >= 0 || find(source, x) >= 0)
+			chance := any(t.unless, x => has_chance(x, l.printed, source))
 			made := "${l.tmp}/made"
 			l.made = made_key(d.common, t, f, filter(r.keyed, n => !has(covered, n)), made)?
 			if chance {

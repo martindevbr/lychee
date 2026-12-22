@@ -20,7 +20,8 @@ const USAGE = "check start [NAME...] [--on windows|linux|both] [--fresh] [--part
 check wait ID [--for SECONDS]   until a new failure, the end, or the time (240). Exit code: 0 passed,
                     1 something failed or was killed, 3 not over yet
 check status ID [--json]        the same at once, with everything that failed so far
-check cancel ID                 ends what the run started, and only that
+check cancel ID                 ends what the run started, and only that; a run started from another
+                    directory only with --force
 check quiet [--for MINUTES]     waits until no task runs, then keeps the machine free of them for so long
                     (10, at most 30), for measuring; ends by itself, or with check quiet --end
 check list                      the runs of this machine that are not over, and what they use
@@ -176,6 +177,7 @@ fn check_main(s Sys) {
 	as_json := false
 	fresh := false
 	ending := false
+	force := false
 	given := false
 	part := "1/1"
 	names := make([]str, 0)
@@ -198,6 +200,8 @@ fn check_main(s Sys) {
 			k += 1
 		} else if w == "--fresh" {
 			fresh = true
+		} else if w == "--force" {
+			force = true
 		} else if w == "--end" {
 			ending = true
 		} else if w == "--json" {
@@ -227,6 +231,8 @@ fn check_main(s Sys) {
 		}
 	} else if command == "cancel" {
 		run := _load_run(home, names)
+		here := slashes(_git(".", ["rev-parse", "--show-toplevel"], "") or "")
+		if here != run.root && !force { _die("run ${run.id} was started from ${run.root}, not from here: it is somebody else's. --force cancels it all the same") }
 		write_file("${home}/runs/${run.id}/cancel", "") catch e { _die(e) }
 		exit(_wait(s, home, run, 30))
 	} else if command == "quiet" {

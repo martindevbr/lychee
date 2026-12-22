@@ -5,7 +5,7 @@ For agents and people who change this repository on a machine where others test 
 ```
 check start                  everything, on Windows and Linux; or: check start db json --on linux
 check wait 17 --for 300      17 is the number that start printed; returns at the first failure
-check cancel 17
+check cancel 17              only for runs started from your worktree
 ```
 
 `start` takes the files of your worktree as they are, committed or not, and returns at once: go on working. `wait` ends with 0 when all passed, 1 when something failed or was killed, 3 when it is not over yet: call it again. A name is a part of the names of tasks: `interp:db` is `tests/db.lych` in the checking interpreter, `chip:` all programs for the chip. `check plan` lists the tasks of this system.
