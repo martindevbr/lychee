@@ -15,12 +15,21 @@ fn __http_conn_new(fd int, w HttpWorker) HttpServerConn {
 		cn.to_https = w.port
 	}
 	open := __xadd(w.ctl + 8, 1)
-	if open >= __ld(w.ctl + 16) {
+	// One client can hold a quarter of the places, so that it cannot take them all. A proxy, which
+	// brings the connections of everyone, has a private address and is not counted.
+	greedy := false
+	if !__http_private(cn.ip) {
+		h := w.ctl
+		for c in cn.ip { h = __wmul(h ^ c, -7046029254386353131) }
+		cn.seat = w.ctl + 32 + __ld(w.ctl + 24) * 16 + ((h >> 32) & (__HTTP_SEATS - 1)) * 8
+		greedy = __xadd(cn.seat, 1) >= max(__ld(w.ctl + 16) / 4, 8)
+	}
+	if greedy || open >= __ld(w.ctl + 16) {
 		// Over https the answer would cost a handshake: the connection closes.
 		if !w.tls { __http_refuse(cn, 503) }
 		cn.keep = false
 		// Far too many: not even the time to read the answer.
-		if open >= __ld(w.ctl + 16) + __HTTP_OVER { cn.linger = 0 }
+		if greedy || open >= __ld(w.ctl + 16) + __HTTP_OVER { cn.linger = 0 }
 	}
 	return cn
 }
@@ -30,7 +39,10 @@ fn __http_conn_free(cn HttpServerConn) {
 	// Files are closed before they are deleted.
 	__http_load_end(cn)
 	__http_file_end(cn)
-	if cn.ctl != 0 { __xadd(cn.ctl + 8, -1) }
+	if cn.ctl != 0 {
+		__xadd(cn.ctl + 8, -1)
+		if cn.seat != 0 { __xadd(cn.seat, -1) }
+	}
 	if cn.fd != -1 {
 		__http_bye(cn)
 		__os_sock_close(cn.fd)
@@ -203,6 +215,7 @@ fn __http_upgrade(cn HttpServerConn, w HttpWorker) {
 	__st(core + 112, input)
 	__st(core + 120, n)
 	__st(core + 128, w.ctl)
+	__st(core + 224, cn.seat)
 	__st(core + 136, out)
 	fd := cn.fd
 	cn.fd = -1
@@ -217,6 +230,7 @@ fn __http_upgrade(cn HttpServerConn, w HttpWorker) {
 	if !__os_thread(__ld(core + 160)) {
 		__xadd(w.ctl, -1)
 		__xadd(w.ctl + 8, -1)
+		if cn.seat != 0 { __xadd(cn.seat, -1) }
 		__eprint("http_serve: the system cannot start a thread for a WebSocket\n")
 		// The 101 has not gone out yet.
 		no := "HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
