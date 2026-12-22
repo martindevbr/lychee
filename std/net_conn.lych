@@ -73,6 +73,16 @@ fn __recv_into(sock int, buf []byte, room int) int {
 	return -1
 }
 
+// Appends the bytes from `from` to before `to` of what a connection has received to out.
+fn __net_copy(c NetConn, from int, to int, out []byte) {
+	if from < 0 || to < from || to > len(c.buf) { __trap("bytes outside of the buffer", "std/net") }
+	b := __addr(out)
+	n := __ld(b)
+	if n + to - from > __ld(b + 8) { __grow(b, 1, (n + to - from) * 2) }
+	__copy(__ld(b + 16) + n, __buf(__addr(c.buf)) + from, to - from)
+	__st(b, n + to - from)
+}
+
 // Sends n bytes from address p. False when the connection failed or the time was over: then
 // nobody knows how much arrived, and the connection is of no more use.
 fn __send_raw(sock int, p int, n int) bool {

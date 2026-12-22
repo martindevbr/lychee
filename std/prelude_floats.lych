@@ -10,7 +10,12 @@ fn __pow10(k int) float {
 		p = p * 10000000000000000000000.0
 		k -= 22
 	}
-	for i in 0..k { p = p * 10.0 }
+	// Each of these products is exact.
+	if k & 1 != 0 { p = p * 10.0 }
+	if k & 2 != 0 { p = p * 100.0 }
+	if k & 4 != 0 { p = p * 10000.0 }
+	if k & 8 != 0 { p = p * 100000000.0 }
+	if k & 16 != 0 { p = p * 10000000000000000.0 }
 	return p
 }
 
@@ -249,6 +254,42 @@ fn __mul_err(a float, b float, p float) float {
 	return ah * bh - p + ah * bl + al * bh + al * bl
 }
 
+// m * 10^exp as the nearest float, for m from 0 to below 10^18, or -1.0 when only the exact way
+// of __digits_float can tell.
+fn __short_float(m int, exp int) float {
+	if exp < -22 || exp > 22 { return -1.0 }
+	d := __pow10(abs(exp))
+	mh := float(m)
+	if m <= 9007199254740992 {
+		// Both are exact, so there is one rounding.
+		if exp >= 0 { return mh * d }
+		return mh / d
+	}
+	// m * 10^exp or m / 10^-exp in floats of double length (a float and the error of its
+	// rounding), which is more than enough to round correctly unless the exact value lies almost
+	// on a halfway point.
+	if exp == 0 { return mh }
+	ml := float(m - int(mh))
+	q := 0.0
+	lo := 0.0
+	if exp > 0 {
+		q = mh * d
+		lo = __mul_err(mh, d, q) + ml * d
+	} else {
+		q = mh / d
+		lo = (mh - q * d - __mul_err(q, d, q * d) + ml) / d
+	}
+	z := q + lo
+	err := q - z + lo
+	if err < 0.0 { err = -err }
+	zb := __float_bits(z)
+	half := __as_float(((zb >> 52) - 53) << 52)
+	away := err - half
+	if away < 0.0 { away = -away }
+	if zb & 4503599627370495 != 0 && away > half * 0.000000000001 { return z }
+	return -1.0
+}
+
 // digits * 10^exp as the nearest float (ties to even), where digits has no leading zeros.
 // Too large gives inf.
 fn __digits_float(digits []byte, exp int) float {
@@ -263,35 +304,9 @@ fn __digits_float(digits []byte, exp int) float {
 	m := 0
 	k := min(n, 18)
 	for j in 0..k { m = m * 10 + (digits[j] - 48) }
-	if n <= 15 && exp >= -22 && exp <= 22 {
-		if exp >= 0 { return float(m) * __pow10(exp) }
-		return float(m) / __pow10(0 - exp)
-	}
-	if n <= 18 && exp >= -22 && exp <= 22 {
-		// Up to 18 digits and a small power of ten: m * 10^exp or m / 10^-exp in floats of
-		// double length (a float and the error of its rounding), which is more than enough
-		// to round correctly unless the exact value lies almost on a halfway point.
-		if exp == 0 { return float(m) }
-		mh := float(m)
-		ml := float(m - int(mh))
-		d := __pow10(abs(exp))
-		q := 0.0
-		lo := 0.0
-		if exp > 0 {
-			q = mh * d
-			lo = __mul_err(mh, d, q) + ml * d
-		} else {
-			q = mh / d
-			lo = (mh - q * d - __mul_err(q, d, q * d) + ml) / d
-		}
-		z := q + lo
-		err := q - z + lo
-		if err < 0.0 { err = -err }
-		zb := __float_bits(z)
-		half := __as_float(((zb >> 52) - 53) << 52)
-		away := err - half
-		if away < 0.0 { away = -away }
-		if zb & 4503599627370495 != 0 && away > half * 0.000000000001 { return z }
+	if n <= 18 {
+		z := __short_float(m, exp)
+		if z >= 0.0 { return z }
 	}
 	// An estimate, then corrected one step at a time against the exact value.
 	e2 := exp + n - k
@@ -362,6 +377,32 @@ fn __dec_cmp_mid(digits []int, exp int, m int, e int) int {
 	return __dec_cmp(left, right)
 }
 
+// The number text[a..b] when it is the usual kind: at most 18 digits, a point among them or none.
+// -1.0 for every other text.
+fn __float_plain(text str, a int, b int) float {
+	m := 0
+	i := a
+	while i < b {
+		d := text[i] - 48
+		if d < 0 || d > 9 { break }
+		if m >= 100000000000000000 { return -1.0 }
+		m = m * 10 + d
+		i += 1
+	}
+	if i == a { return -1.0 }
+	if i == b { return float(m) }
+	if text[i] != '.' || i + 1 == b { return -1.0 }
+	i += 1
+	point := i
+	while i < b {
+		d := text[i] - 48
+		if d < 0 || d > 9 || m >= 100000000000000000 { return -1.0 }
+		m = m * 10 + d
+		i += 1
+	}
+	return __short_float(m, point - b)
+}
+
 // The number text[a..b] as the nearest float: digits with an optional point and an optional
 // exponent. `strict` is the JSON form: no `+`, digits on both sides of the point, no inf or
 // nan. Fails with an empty message when the text is not a number.
@@ -371,6 +412,11 @@ fn __float_scan(text str, a int, b int, strict bool) !float {
 	if i < b && (text[i] == '-' || (text[i] == '+' && !strict)) {
 		neg = text[i] == '-'
 		i += 1
+	}
+	plain := __float_plain(text, i, b)
+	if plain >= 0.0 {
+		if neg { return -plain }
+		return plain
 	}
 	if !strict && b - i == 3 {
 		if text[i] == 'i' && text[i + 1] == 'n' && text[i + 2] == 'f' {

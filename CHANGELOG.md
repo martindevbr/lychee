@@ -4,6 +4,29 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **Hello world is 342 bytes on Linux** (it was 21 KB) and 1,024 on Windows, the least that an ordinary executable has there; 357 as WebAssembly. No option is needed and no protection is given up: the start of a program, its handlers and tables are left out where the compiler proves that nothing can reach them. The table for stack traces takes a fifth of the room, so larger programs shrink too: `examples/notes` from 248 to 203 KB, the compiler by a tenth.
+- `lychee map FILE` prints what is in a program and why, byte by byte.
+- **`std/solve`:** stiff differential equations, stopping at an event, linear programming, curve fitting with errors, splines, minima with bounds, double integrals. Unknown names such as `mean`, `erf` and `rfft` say which module has them.
+- **Texts and maps are faster:** the `words` benchmark takes a fifth fewer cycles, and sorting texts or by a text key 40% less time. Repaired: 60,000 int keys that differ only in their highest bits made a map take seconds (now 4 ms). A map holds up to 2^31 entries.
+- **`std/linalg`:** `eig` and `eigvals` for matrices that are not symmetric, `matrix_rank`, `cond`, `pinv`, `null_space`, `expm` and `lsq_linear`. Solving is level with NumPy on one thread; QR, LU, Cholesky and SVD work in blocks, and large products use several threads. `Complex` is in `std/complex`. Changed: `svd` is several times faster, but very small singular values are no longer exact to their own last digit, only relative to the largest, as with LAPACK.
+- `cpus()` on Windows counts only the processors that the program may use.
+- **New module `std/sparse`:** matrices that are mostly zeros, with SciPy's names: `csr`, `spmv`, `cg`, `gmres`, `spsolve`.
+
+## 0.18.0
+
+Ten new modules: PostgreSQL, spreadsheets, statistics, logs, jobs, processes and devices. And the forms that models try first now simply work.
+
+- **`std/stats`, `std/special`, `std/fourier`:** means, percentiles, regression, histograms, nine distributions with random numbers, tests and confidence intervals; erf, gamma, beta and their incomplete forms; Fourier transforms of any length, convolution, power spectra and filters. All with the names of NumPy and SciPy, and compared with them.
+- PostgreSQL rows into structs take 117 ms in place of 205 for 200,000 rows, level with libpq. Reading floats of up to 18 digits is twice as fast.
+- **New module `std/postgres`:** a client for PostgreSQL with a pool, values always apart from the SQL, rows as maps or structs, transactions, SCRAM and checked TLS.
+- **New module `std/xlsx`:** spreadsheets read as text or structs, and written with widths, formats and a bold header.
+- **New modules `std/log` and `std/jobs`:** log lines as text or JSON with request ids and hidden secrets, counters and times for Prometheus; work for later in a `std/db` table, done at least once, with retries and daily or repeating times.
+- **New module `std/proc`** starts programs in the background, watches and limits them, and ends them with all they started. `run` takes `dir`, `output` and `memory`. `std/fs` has `file_size`, `file_time`, `replace_file` and `lock_file`, and `read_file` reads `/proc`. Fixed: `run` with input in several threads could end a Linux program.
+- **`std/bus`:** I2C and SPI on the ESP32-S3 and Linux, with recordings that take the place of a device; `std/st7789` and `std/bmi270`, drivers for a color screen and a motion sensor (motion needs a file of the maker).
+- What models write now works: `x := f() or break` (also `continue`, `return`, `return x`); `f() or g() or 0` is the first that has a value; a function in a field is called at any depth, `t.ops[0].run(1, 2)`; fields may be named like keywords; `spawn(f, a, b)` takes one value for each parameter; `send(c, Nothing)` takes its type from the channel.
+- Clearer messages for functions that return nothing, and for `str` or `len` used as values.
+- Fixed: a `catch` that assigns to a variable read earlier in the same expression, and a function that could end without a value after `catch e { break }`.
+- `check_docs.py` runs what the documents claim, in CI.
 - `std/chip`: I2C on any two pins, with errors that name the wire or the address, and SPI up to 80 MHz.
 - ESP32-S3: output and input over the chip's own USB port, chosen when the program runs.
 - `examples/chip/cardputer`: a calculator with formulas, functions and curves for the M5Stack Cardputer ADV.

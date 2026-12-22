@@ -1,0 +1,148 @@
+// Part of std/json: rows of a database read straight into structs.
+//
+// The compiler writes __row_dec[T] for a struct T: it takes the value of each field from its
+// place, without a map and without JSON in between. It only says that something is wrong; what,
+// and whether it really is, the caller finds out with __json_dec[T] from the same row as JSON.
+// So the two cannot differ in what they accept, nor in their messages.
+
+// The values of one row, all inside `text`. at has a word for each field of the struct: where its
+// value begins << 32 | its length, or one of the two below.
+struct __Row {
+	text str
+	at []int
+	// Fields that are missing or empty are zero, as in __json_decode_loose.
+	loose bool
+	bad bool
+}
+
+const __ROW_NULL = -1
+const __ROW_NONE = -2
+
+fn __row_of(text str, fields int, loose bool) __Row {
+	return __Row{text: text, at: make([]int, fields, __ROW_NONE), loose: loose}
+}
+
+// For each column the place of its field in the struct, or -1.
+fn __row_places(fields []str, cols []str) []int {
+	at := make(map[str]int)
+	for i, f in fields { at[f] = i }
+	return map(cols, c => at[c] or -1)
+}
+
+fn __row_text(r __Row, w int) str {
+	return r.text[w >> 32..(w >> 32) + (w & 0xFFFFFFFF)]
+}
+
+// Whether an optional field has a value. An empty text is no number and no bool.
+fn __row_has(r __Row, k int, number bool) bool {
+	w := r.at[k]
+	if w < 0 { return false }
+	return !(number && r.loose) || trim(__row_text(r, w)) != ""
+}
+
+fn __row_str(r __Row, k int) str {
+	w := r.at[k]
+	if w >= 0 { return __row_text(r, w) }
+	if w == __ROW_NULL || !r.loose { r.bad = true }
+	return ""
+}
+
+fn __row_int(r __Row, k int) int {
+	w := r.at[k]
+	text := r.text
+	i := w >> 32
+	n := w & 0xFFFFFFFF
+	if w < 0 || n == 0 || n > 18 { return __row_long_int(r, w) }
+	end := i + n
+	neg := text[i] == '-'
+	if neg {
+		i += 1
+		if i == end { return __row_long_int(r, w) }
+	}
+	v := 0
+	while i < end {
+		d := text[i] - 48
+		if d < 0 || d > 9 { return __row_long_int(r, w) }
+		v = v * 10 + d
+		i += 1
+	}
+	if neg { return -v }
+	return v
+}
+
+fn __row_long_int(r __Row, w int) int {
+	if w < 0 {
+		if w == __ROW_NULL || !r.loose { r.bad = true }
+		return 0
+	}
+	s := trim(__row_text(r, w))
+	if s == "" && r.loose { return 0 }
+	return parse_int(s) catch e {
+		r.bad = true
+		0
+	}
+}
+
+fn __row_byte(r __Row, k int) byte {
+	v := __row_int(r, k)
+	if v < 0 || v > 255 {
+		r.bad = true
+		return 0
+	}
+	return byte(v)
+}
+
+fn __row_float(r __Row, k int) float {
+	w := r.at[k]
+	if w < 0 {
+		if w == __ROW_NULL || !r.loose { r.bad = true }
+		return 0.0
+	}
+	a := w >> 32
+	return __json_float(r.text, a, a + (w & 0xFFFFFFFF)) catch e {
+		// It may stand between spaces.
+		s := trim(__row_text(r, w))
+		if s == "" && r.loose { return 0.0 }
+		return __json_float(s, 0, len(s)) catch e {
+			r.bad = true
+			0.0
+		}
+	}
+}
+
+fn __row_bool(r __Row, k int) bool {
+	w := r.at[k]
+	if w < 0 {
+		if w == __ROW_NULL || !r.loose { r.bad = true }
+		return false
+	}
+	s := __row_text(r, w)
+	if s == "true" || s == "1" { return true }
+	if s == "false" || s == "0" { return false }
+	s = lower(trim(s))
+	if s == "true" || s == "on" || s == "1" || s == "yes" { return true }
+	if !(s == "false" || s == "off" || s == "0" || s == "no" || (s == "" && r.loose)) { r.bad = true }
+	return false
+}
+
+// A list, a map or a struct (nested) from the text of its JSON, or an enum, for which the value is
+// a text whatever is in it.
+fn __row_json[T](r __Row, k int, nested bool) !T {
+	w := r.at[k]
+	// __json_decode_loose takes no list out of a text.
+	if w == __ROW_NONE || r.loose { fail "" }
+	// One level of the depth that is allowed is the row.
+	j := JsonReader{text: "null", at: 0, depth: 1, quoted: true}
+	if w >= 0 {
+		j.text = __row_text(r, w)
+		if nested {
+			c := __json_peek(j)
+			if c != '[' && c != '{' { fail "" }
+		} else {
+			j.text = json_quote(j.text)
+		}
+	}
+	v := __json_dec[T](j)?
+	if __json_peek(j) >= 0 { fail "" }
+	return v
+}

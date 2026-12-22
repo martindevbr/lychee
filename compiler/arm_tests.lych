@@ -530,7 +530,7 @@ test "system calls: numbers and what changes with them" {
 	call := (n int) => IrInst{op: IR_SYSCALL, d: 0, args: [n, ir_reg(1), 0x10000, 420, 0, 0, 0]}
 	f := IrFunc{name: "f", params: [], blocks: [IrBlock{insts: [call(2), call(1), call(84), call(6), call(57), call(82)]}], nv: 2}
 	var fs []?IrFunc = [f]
-	as_translate(fs)
+	as_translate(fs, [true])
 	i := f.blocks[0].insts
 	p := ir_reg(1)
 	assert (i[0].args or []) == [56, -100, p, 0x4000, 420, 0, 0]

@@ -58,7 +58,7 @@
  ],
  "copies": {
   "tests/tools/interpreter.sh": "ec64caf824c5ba291445d9ad8821f020d9e0d07fc8bd44b25d260bb86c9b913f",
-  ".github/workflows/ci.yml": "1ff69a97fcbf22271cca9a90b59f9a614f2d09ab02350f0b414fb6be7d92054d"
+  ".github/workflows/ci.yml": "7b2deb4f47e633015b7e51d99c2847b6907af172ac7c7adcf81a3c6799a0b416"
  },
  "steps": [
   {"name": "suite:{name}", "each": ["tests/*.lych", "compiler/tests.lych", "compiler/*_tests.lych"], "secs": 300, "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{lychee}", "test", "{file}"]},
@@ -78,6 +78,7 @@
   {"name": "wasm:{name}", "copy": "wasm", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, wasm; print('\\n'.join(os.path.relpath(f, wasm.ROOT) for f in wasm.suites() + wasm.programs()))"], "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "must": ["all the same"], "cmd": ["{python}", "tests/tools/wasm.py", "{file}"]},
   {"name": "bootstrap", "must": ["all passed"], "cmd": ["{python}", "tests/tools/bootstrap.py", "--no-wsl"]},
   {"name": "compare_cli", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/compare_cli.py", "--lyc", "{lychee}", "--other", "recorded"]},
+  {"name": "small_programs", "env": ["PYTHONIOENCODING=utf-8"], "secs": 600, "must": [", 0 failed"], "cmd": ["{python}", "tests/tools/small_programs.py", "{lychee}", "--fuzz", "100"]},
   {"name": "compare_lsp", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/compare_lsp.py", "--lyc", "{lychee}", "--other", "recorded"]},
   {"name": "fuzz_check", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/fuzz_check.py", "--lyc", "{lychee}", "--other", "recorded"]},
   {"name": "map", "cmd": ["{python}", "tools/repo_map.py", "--check"]},
@@ -96,12 +97,15 @@
   {"name": "ws_frames", "cmd": ["{python}", "tests/tools/ws_frames.py"]},
   {"name": "ws_frames-tls", "cmd": ["{python}", "tests/tools/ws_frames.py", "--tls"]},
   {"name": "net_check", "secs": 900, "cmd": ["{python}", "tests/tools/net_check.py"]},
+  {"name": "pg_check", "secs": 900, "cmd": ["{python}", "tests/tools/pg_check.py", "--false-only"]},
   {"name": "net_check-check", "secs": 1800, "on": ["linux"], "cmd": ["{python}", "tests/tools/net_check.py", "--check"]},
   {"name": "http_limits", "cmd": ["{python}", "tests/tools/http_limits.py"]},
   {"name": "http_limits-tls", "cmd": ["{python}", "tests/tools/http_limits.py", "--tls"]},
   {"name": "tls_check", "cmd": ["{python}", "tests/tools/tls_check.py"]},
   {"name": "check_tutorial", "cmd": ["{python}", "tests/tools/check_tutorial.py"]},
   {"name": "db_power", "cmd": ["{python}", "tests/tools/db_power.py"]},
+  {"name": "jobs_kill", "secs": 900, "must": [" 0 problems"], "cmd": ["{python}", "tests/tools/jobs_kill.py", "--kills", "300"]},
+  {"name": "log_check", "must": [" 0 problems"], "cmd": ["{python}", "tests/tools/log_check.py"]},
   {"name": "db_model", "cmd": ["{python}", "tests/tools/db_model.py", "--seeds", "5"]},
   {"name": "check_aslr", "cmd": ["{python}", "tests/tools/check_aslr.py", "{lychee}"]},
   {"name": "editor", "cmd": ["node", "editors/vscode/test/client_test.js", "{lychee}"]},

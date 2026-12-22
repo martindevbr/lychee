@@ -31,15 +31,17 @@ fn ax_new(path str, file []byte, args []str, vars []str) AxSim {
 		off := mem_get64(file, h + 8)
 		at := mem_get64(file, h + 16)
 		n := mem_get64(file, h + 32)
+		// Memory beyond what the file has starts as zeros.
+		most := mem_get64(file, h + 40)
 		how := 0
 		flags := mem_get32(file, h + 4)
 		if flags & 4 != 0 { how = how | AX_READ }
 		if flags & 2 != 0 { how = how | AX_WRITE }
 		if flags & 1 != 0 { how = how | AX_EXEC }
 		from := at & -4096
-		ah_protect(s, first + from, at + n - from, how)
+		ah_protect(s, first + from, at + most - from, how)
 		mem_copy(s.mem, first - base + at, file, off, n)
-		end = max(end, at + n)
+		end = max(end, at + most)
 		if how & AX_EXEC != 0 { s.code = make([]?AdInst, (at + n) >> 2) }
 	}
 	next := first + ((end + 65535) & -65536) + 65536

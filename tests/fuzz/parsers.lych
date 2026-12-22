@@ -493,6 +493,117 @@ fn t_postgres(r Rnd) str {
 	return ""
 }
 
+enum Shade {
+	Pale
+	Mixed(int)
+}
+
+struct Cell {
+	i int
+	f float
+	b bool
+	y byte
+	s str
+	oi ?int
+	of ?float
+	ob ?bool
+	os ?str
+}
+
+struct Tree {
+	i int
+	l []int
+	m map[str]float
+	e Shade
+	c ?Cell
+	j Json
+	oj ?Json
+}
+
+const ROW_VALUES = "0
+-1
+255
+007
+-
+ 7
+123456789012345678
+9223372036854775808
+-9223372036854775808
+1.5
+0.30000000000000004
+1e-400
+.5
++5
+NaN
+true
+TRUE
+off
+null
+[]
+{}
+[1,\"2\",\" 3 \"]
+{\"a\":1.5,\"b\":\"2\"}
+Pale
+{\"Mixed\":4}
+\"[1]\"
+{\"i\":1,\"f\":2,\"b\":true,\"y\":\"3\",\"s\":\"\\u00e9\"}"
+
+// A row read straight into a struct is what the same row gives as JSON, and nothing is refused
+// that JSON takes.
+fn rows_agree[T](r Rnd, names []str, good []str, loose bool) str {
+	text := make([]byte, 0)
+	push(text, "before")
+	cells := __row_names[T]()
+	at := make([]int, len(cells), __ROW_NONE)
+	j := make([]byte, 0)
+	append(j, '{')
+	from := below(r, len(names))
+	for k in 0..len(names) {
+		i := (k + from) % len(names)
+		if below(r, 30) == 0 { continue }
+		if len(j) > 1 { append(j, ',') }
+		__json_quote(j, names[i])
+		append(j, ':')
+		if below(r, 15) == 0 && !loose {
+			push(j, "null")
+			at[i] = __ROW_NULL
+			continue
+		}
+		v := good[i]
+		if below(r, 6) == 0 { v = pick(r, split(ROW_VALUES, "\n")) }
+		if below(r, 12) == 0 { v = mutate(r, v, [" ", "[", "]", "{", "}", "\"", ",", ":", "-", "0", "\\u", "e5"]) }
+		__json_quote(j, v)
+		at[i] = (len(text) << 32) | len(v)
+		push(text, v)
+	}
+	append(j, '}')
+	push(text, "behind")
+	assert cells == names
+	row := __Row{text: str(text), at: at, loose: loose}
+	why := ""
+	fast := make([]T, 0)
+	append(fast, __row_dec[T](row) catch e {
+		why = "no"
+		json_decode_any[T](str(j), loose) catch e { return "" }
+	})
+	slow := json_decode_any[T](str(j), loose) catch e { return "a row is taken that JSON refuses: ${str(j)}: ${e}" }
+	if why != "" { return "a row is refused that JSON takes: ${str(j)}" }
+	if "${fast[0]}" != "${slow}" { return "a row reads as another value: ${str(j)}" }
+	return ""
+}
+
+fn json_decode_any[T](text str, loose bool) !T {
+	if loose { return __json_decode_loose[T](text)? }
+	return __json_decode_row[T](text)?
+}
+
+fn t_rows(r Rnd) str {
+	flat := ["i", "f", "b", "y", "s", "oi", "of", "ob", "os"]
+	why := rows_agree[Cell](r, flat, ["12", "0.1", "true", "7", "x", "-3", "2e3", "false", ""], below(r, 2) == 0)
+	if why != "" { return why }
+	return rows_agree[Tree](r, ["i", "l", "m", "e", "c", "j", "oj"], ["12", "[1, 2]", "{\"a\":1.5}", "Pale", "{\"i\":1,\"f\":2,\"b\":true,\"y\":\"3\",\"s\":\"\"}", "[1]", "x"], false)
+}
+
 fn t_ws(r Rnd) str {
 	b := make([]byte, 0)
 	for k in 0..1 + below(r, 4) {
@@ -966,6 +1077,7 @@ fn run_case(c Case) int {
 	r := c.r
 	t := c.target
 	if t == "json" { c.bad = t_json(r) }
+	if t == "rows" { c.bad = t_rows(r) }
 	if t == "form" { c.bad = t_form(r) }
 	if t == "url" { c.bad = t_url(r) }
 	if t == "csv" { c.bad = t_csv(r) }

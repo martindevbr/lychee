@@ -6,8 +6,10 @@
 // without an argument compares every function of every program of the repository.
 
 import "std/fs"
+import "arm.lych"
 import "load.lych"
 import "pe.lych"
+import "target.lych"
 import "elf.lych"
 
 // Lowers a program, or stops the test with its diagnostics.
@@ -310,9 +312,14 @@ test "relocations are grouped by page" {
 }
 
 // The executable of a program, for Windows or Linux.
+// For the processor that runs the tests.
 fn irt_build(path str, linux bool) ![]byte {
 	mode := LD_BUILD
 	if linux { mode += LD_LINUX }
+	if linux && tg_on_arm() {
+		arm := irt_lower(px_load(path, mode + LD_ARM, "std"))?
+		return am_build(am_generate(am_prepare(arm, lw_program(arm)), false).out)
+	}
 	cx := irt_lower(px_load(path, mode, "std"))?
 	out := xm_generate(bk_optimize(cx, lw_program(cx), linux), false).out
 	if linux { return el_build(out) }

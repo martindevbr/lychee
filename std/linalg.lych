@@ -12,9 +12,19 @@
 // Products, and what is built on them, use AVX2 and FMA when the processor has them. The
 // code for other processors rounds in another order, so the last digits can differ.
 
+import "std/complex"
 import "std/linalg_loops"
+import "std/linalg_house"
 import "std/linalg_solve"
+import "std/linalg_qr"
+import "std/linalg_waves"
 import "std/linalg_eigen"
+import "std/linalg_divide"
+import "std/linalg_svd"
+import "std/linalg_expm"
+import "std/linalg_eig"
+import "std/linalg_schur"
+import "std/linalg_deflate"
 
 // A dense matrix, stored row by row: element (i, j) is data[i * cols + j].
 struct Mat {
@@ -42,6 +52,14 @@ struct Qr {
 struct Eigh {
 	values []float
 	vectors Mat
+}
+
+// Column i of re holds the real parts and column i of im the imaginary parts of the vector that
+// belongs to values[i].
+struct Eig {
+	values []Complex
+	re Mat
+	im Mat
 }
 
 // a = u diag(s) vt, with s going down. The columns of u and the rows of vt are orthonormal.
@@ -149,14 +167,7 @@ fn dot(x []float, y []float) float {
 
 // The length of a vector, sqrt(x[0]^2 + x[1]^2 + ...). norm(m.data) is the Frobenius norm.
 fn norm(x []float) float {
-	s := __la_dot(__la_p(x), __la_p(x), len(x))
-	if s > 1e-280 && s < 1e300 { return sqrt(s) }
-	// The squares left the range of a float (or x holds nan): divide by the largest first.
-	big := __la_max(x)
-	if !(big > 0.0) || big - big != 0.0 { return big }
-	t := 0.0
-	for v in x { t += (v / big) * (v / big) }
-	return big * sqrt(t)
+	return __la_len(__la_p(x), len(x))
 }
 
 // The largest absolute value; nan when there is one.
@@ -220,24 +231,7 @@ fn mat_scale(a Mat, s float) Mat {
 fn transpose(m Mat) Mat {
 	__la_ok(m, "transpose")
 	t := zeros(m.cols, m.rows)
-	src := __la_p(m.data)
-	dst := __la_p(t.data)
-	w := m.cols * 8
-	h := m.rows * 8
-	// Squares of 16x16, so that few cache lines are in use at a time.
-	i0 := 0
-	while i0 < m.rows {
-		i1 := min(i0 + 16, m.rows)
-		j0 := 0
-		while j0 < m.cols {
-			j1 := min(j0 + 16, m.cols)
-			for i in i0..i1 {
-				for j in j0..j1 { __st(dst + i * 8 + j * h, __ld(src + i * w + j * 8)) }
-			}
-			j0 = j1
-		}
-		i0 = i1
-	}
+	__la_flip(m.rows, m.cols, __la_p(m.data), m.cols * 8, __la_p(t.data), m.rows * 8)
 	return t
 }
 

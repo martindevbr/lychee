@@ -15,6 +15,8 @@ import "arm_asm.lych"
 import "arm_func.lych"
 import "arm_stubs.lych"
 import "arm_sys.lych"
+import "back_parts.lych"
+import "back_texts.lych"
 import "back.lych"
 import "elf.lych"
 import "ir.lych"
@@ -31,12 +33,15 @@ fn am_prepare(cx LwCx, lowered []?IrFunc) BkProg {
 	for i, f in cx.prog.funcs {
 		if an_is_stub(f.name) { p.funcs[i] = none }
 	}
-	as_translate(p.funcs)
 	entry := cx.index["__entry"]
 	main := cx.index["main"] or -1
 	if main >= 0 && !has(cx.statics.funcs, main) { op_exit_releases(p.funcs, entry, main) }
-	op_run_noted(p.funcs, op_opts(env("LYCHEE_OPT") or ""), p.copies)
-	p.keep = bk_reached(p, [entry])
+	o := op_opts(env("LYCHEE_OPT") or "")
+	bp_texts(p, [entry])
+	op_run_noted(p.funcs, o, p.copies)
+	bp_keep(p, [entry], o)
+	// At the end: what comes before knows the calls of the system by their numbers on x86-64.
+	as_translate(p.funcs, p.keep)
 	return p
 }
 
@@ -52,20 +57,23 @@ fn am_homes(p BkProg) []?RaAlloc {
 }
 
 // The start of the process. The kernel gives argc, argv and envp at the stack pointer, which is
-// a multiple of 16. The start of the data is the globals block of the main thread.
+// a multiple of 16. The zeroed memory starts with the globals block of the main thread. types_off
+// is -1 when nothing reads the table of types.
 fn _entry(g XmGen, types_off int) XmAsm {
 	cx := g.p.cx
 	a := xm_asm([])
-	xm_data_ref(a, len(a.code), 0)
-	am_address(a, AR_GLOBALS)
+	if g.out.zeros > 0 {
+		xm_data_ref(a, len(a.code), XM_ZEROS)
+		am_address(a, AR_GLOBALS)
+	}
 	i := xm_global(cx.prog, "__types")
-	if i >= 0 {
-		xm_data_ref(a, len(a.code), types_off)
+	if types_off >= 0 {
+		xm_data_ref(a, len(a.code), XM_CONSTS + types_off)
 		am_address(a, 0)
 		am_mem(a, AS_X, 0, AR_GLOBALS, 8 * i)
 	}
 	i = xm_global(cx.prog, "__sp0")
-	if i >= 0 {
+	if i >= 0 && bp_reads(g.p, "__sp0") {
 		am_mov_sp(a, 0, AR_SP)
 		am_mem(a, AS_X, 0, AR_GLOBALS, 8 * i)
 	}
@@ -104,7 +112,7 @@ fn am_word_to(out []byte, v int) {
 	xm_le(out, v, 4)
 }
 
-// Machine code of a whole program, prepared by am_prepare. In g.out the places of XF_DATA are
+// Machine code of a whole program, prepared by am_prepare. In g.out the places to fill in are
 // pairs of instructions made by am_address.
 fn am_generate(p BkProg, listing bool) XmGen {
 	cx := p.cx
@@ -115,9 +123,13 @@ fn am_generate(p BkProg, listing bool) XmGen {
 	if (env("LYCHEE_OVF") or "") == "log" { log = cx.index["__ovf_note"] or -1 }
 	g := XmGen{p: p, out: out, import_of: make([]int, n, -1), fn_off: make([]int, n), trap: cx.index["__trap"], free: cx.index["__free"], ovf_msg: lw_static_str(cx.statics, "integer overflow"), ovf_log: log}
 	g.static_off = make([]int, len(cx.statics.kinds), -1)
-	xm_zeros(out.data, 8 * len(prog.global_names))
-	types_off := len(out.data)
-	for w in xm_type_table(cx) { xm_le(out.data, w, 8) }
+	if bp_uses_globals(p) { out.zeros = 8 * len(prog.global_names) }
+	types_off := -1
+	if bp_reads(p, "__types") {
+		types_off = 0
+		for w in xm_type_table(cx) { xm_le(out.consts, w, 8) }
+		g.types = len(out.consts)
+	}
 	first := _entry(g, types_off)
 	am_resolve(first)
 	xm_append(g, first)
@@ -151,11 +163,10 @@ fn am_generate(p BkProg, listing bool) XmGen {
 	}
 	if code_at >= 0 { am_put_address(out.code, code_at, AM_TEXT + code_at, AM_TEXT) }
 	if stop_at >= 0 {
-		xm_align_data(g)
-		xm_fix(g, stop_at, XF_DATA, len(out.data))
-		xm_zeros(out.data, 16)
+		xm_fix(g, stop_at, XF_ZERO, out.zeros)
+		out.zeros += 16
 	}
-	if table_at >= 0 { xm_fix(g, table_at, XF_DATA, xm_trace_table(g)) }
+	if table_at >= 0 { xm_fix(g, table_at, XF_CONST, xm_trace_table(g)) }
 	for k, at in g.fn_at {
 		append(out.code_at, at)
 		append(out.code_to, g.fn_off[g.fn_to[k]])
@@ -171,19 +182,71 @@ const AM_TEXT = 232
 const AM_PAGE = 65536
 
 // The bytes of the executable, laid out as el_build does: headers and code in one segment, the
-// data in another, and between them a few instructions that correct the addresses in the data
-// for the place where the kernel has loaded the file. Uses up the code and data of p.
+// data, the constants and the zeroed memory in another, and between them a few instructions
+// that correct the addresses in the data for the place where the kernel has loaded the file.
+// Without data and globals the constants follow the code. Uses up the code and data of p.
 fn am_build(p XmOutput) []byte {
 	code := p.code
 	data := p.data
 	words := len(p.data_at) + len(p.code_at)
 	start := AM_TEXT + len(code)
 	stub := 48
-	data_off := (start + stub + 4 * words + 15) & -16
+	size := len(code)
+	if words > 0 { size += stub + 4 * words }
+	data_off := (AM_TEXT + size + 15) & -16
 	data_addr := data_off + AM_PAGE
+	// A segment with nothing in the file is one that few programs have: better some zeros.
+	if p.zeros > 0 && len(data) == 0 { xm_zeros(data, 8) }
+	apart := len(data) > 0
+	const_addr := data_off
+	if apart {
+		while len(data) % 8 != 0 { append(data, 0) }
+		const_addr = data_addr + len(data)
+	}
+	zero_addr := (data_addr + len(data) + len(p.consts) + 15) & -16
 	for k, at in p.data_at { xm_put(data, at, data_addr + p.data_to[k], 8) }
 	for k, at in p.code_at { xm_put(data, at, AM_TEXT + p.code_to[k], 8) }
-	for k, at in p.fix_at { am_put_address(code, at, AM_TEXT + at, data_addr + p.fix_to[k]) }
+	for k, at in p.fix_at { am_put_address(code, at, AM_TEXT + at, [data_addr, 0, const_addr, zero_addr][p.fix_kind[k]] + p.fix_to[k]) }
+	entry := AM_TEXT
+	if words > 0 {
+		entry = start
+		_relocate(p, start, data_addr, words)
+	}
+	if len(data) + len(p.consts) > 0 {
+		while len(code) < data_off - AM_TEXT { append(code, 0) }
+	}
+
+	h := make([]byte, AM_TEXT)
+	for k, c in "\x7FELF\x02\x01\x01" { h[k] = c }
+	xm_put(h, 16, 3, 2)
+	// ARM64
+	xm_put(h, 18, 183, 2)
+	xm_put(h, 20, 1, 4)
+	xm_put(h, 24, entry, 8)
+	xm_put(h, 32, EL_EHDR, 8)
+	xm_put(h, 52, EL_EHDR, 2)
+	xm_put(h, 54, EL_PHDR, 2)
+	xm_put(h, 56, 3, 2)
+	xm_put(h, 58, 64, 2)
+	push(h, str(code))
+	push(h, str(data))
+	push(h, str(p.consts))
+	text_end := len(h)
+	if apart {
+		text_end = data_off
+		el_segment(h, 1, 1, 6, data_off, data_addr, len(h) - data_off, zero_addr + p.zeros - data_addr, AM_PAGE)
+	}
+	el_segment(h, 0, 1, 5, 0, 0, text_end, text_end, AM_PAGE)
+	// PT_GNU_STACK; the header between is empty (PT_NULL) when there is no second segment.
+	el_segment(h, 2, 0x6474E551, 6, 0, 0, 0, 0, 16)
+	return h
+}
+
+// Appends the instructions that add the place of the image to the words of the data that hold
+// an address, and the list of those words.
+fn _relocate(p XmOutput, start int, data_addr int, words int) {
+	code := p.code
+	stub := 48
 	a := xm_asm([])
 	next := xm_label(a)
 	done := xm_label(a)
@@ -208,24 +271,4 @@ fn am_build(p XmOutput) []byte {
 	assert len(a.code) == 48
 	for at in p.data_at { xm_le(code, data_addr + at, 4) }
 	for at in p.code_at { xm_le(code, data_addr + at, 4) }
-	while len(code) < data_off - AM_TEXT { append(code, 0) }
-
-	h := make([]byte, AM_TEXT)
-	for k, c in "\x7FELF\x02\x01\x01" { h[k] = c }
-	xm_put(h, 16, 3, 2)
-	// ARM64
-	xm_put(h, 18, 183, 2)
-	xm_put(h, 20, 1, 4)
-	xm_put(h, 24, start, 8)
-	xm_put(h, 32, EL_EHDR, 8)
-	xm_put(h, 52, EL_EHDR, 2)
-	xm_put(h, 54, EL_PHDR, 2)
-	xm_put(h, 56, EL_SEGMENTS, 2)
-	xm_put(h, 58, 64, 2)
-	el_segment(h, 0, 1, 5, 0, 0, data_off, AM_PAGE)
-	el_segment(h, 1, 1, 6, data_off, data_addr, len(data), AM_PAGE)
-	el_segment(h, 2, 0x6474E551, 6, 0, 0, 0, 16)
-	push(h, str(code))
-	push(h, str(data))
-	return h
 }

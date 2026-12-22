@@ -4,21 +4,9 @@
 
 **In short:** there is no way to say "any type that can do X". Generic code is checked again for each type it is used with. Constraints such as `T: Show` would give errors at the definition. They were left out on purpose until model trials show they are needed.
 
-## 6.2 Remaining type gaps (P2, S)
+## 6.2 Remaining type gaps (P3, S)
 
-**In short:** small things that surprise a model. Each was tried with 0.15.0 plus what is unreleased, on 22 December 2026.
-
-Messages that lead the wrong way:
-- `t.ops[0].run(1, 2)` with a function in a field: the message speaks of the `run` that starts programs. It should say `(t.ops[0].run)(1, 2)`.
-- `f() or g() or 4` with fallible `f` and `g`: the message does not suggest `f() or (g() or 4)`.
-- `println(sort_ints(xs))` says `cannot convert nothing to str`, and not that `sort_ints` sorts in place and returns nothing.
-- `map(xs, str)` says `unknown name 'str'` and offers to declare it. It should give `x => str(x)`, or work.
-
-Things that could simply work:
-- `l := read_line() or break`, also with `continue` and `return`.
-- `send(c, Nothing)` where the type of the channel says which generic enum it is.
-- A field named like a keyword (`for`, `match`, `in`, `or`), which JSON of others has. `type` works.
-- `for j in 0..n step 2`, `~x` and `a, b = b, a + b` each get a message with the way to write it. The pair is the first thing a model writes; two-value returns would also let `heap_pop` give the key. Measure in tokens before adding any.
+**In short:** `for j in 0..n step 2`, `~x` and `a, b = b, a + b` each get a message with the way to write it. The pair is the first thing a model writes; two-value returns would also let `heap_pop` give the key. Measure in tokens before adding any.
 
 ## 6.3 Integer types of exact width (P2, M)
 

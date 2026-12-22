@@ -1,0 +1,308 @@
+// Part of std/solve: fitting a formula to data, minima with bounds, integrals over areas.
+
+// The parameters that fit best, their standard errors and covariances, and what is left: the
+// sum of the squared differences, each over its sigma where these were given.
+struct Fit {
+	popt []float
+	perr []float
+	pcov Mat
+	rss float
+}
+
+// The parameters p that bring f(x, p) closest to the ys (least squares), from the first guess
+// p0: curve_fit((x, p) => p[0] * exp(-p[1] * x), xs, ys, [1, 0.5])?. An x may be a number or
+// a list, for several variables. A guess of the right size and sign helps most.
+fn curve_fit[X](f fn(X, []float) float, xs []X, ys []float, p0 []float) !Fit {
+	return curve_fit_sigma(f, xs, ys, p0, make([]float, len(ys), 1.0))?
+}
+
+// The same where ys[i] is known to about sigma[i]: a number with a smaller sigma counts more.
+// Only the sizes relative to each other matter, as in SciPy: the errors of the parameters
+// come from how well the curve fits.
+fn curve_fit_sigma[X](f fn(X, []float) float, xs []X, ys []float, p0 []float, sigma []float) !Fit {
+	if len(xs) != len(ys) || len(sigma) != len(ys) { fail "curve_fit: there are ${len(xs)} xs, ${len(ys)} ys and ${len(sigma)} sigma; they need the same count" }
+	for i, y in ys {
+		if __sv_bad(y) { fail "curve_fit: ys[${i}] is ${y}; leave out what is missing first" }
+		if !(sigma[i] > 0.0) || __sv_bad(sigma[i]) { fail "curve_fit: sigma[${i}] is ${sigma[i]}; it must be above 0" }
+	}
+	return __sv_fit(p => {
+		out := make([]float, len(ys))
+		for i, x in xs { out[i] = (f(x, p) - ys[i]) / sigma[i] }
+		return out
+	}, p0, len(ys))?
+}
+
+// The method of Levenberg and Marquardt, on residuals: steps between the one that solves the
+// straightened problem and a short one straight down.
+fn __sv_fit(f fn([]float) []float, p0 []float, m int) !Fit {
+	n := len(p0)
+	if n == 0 { fail "curve_fit: p0 is empty; it needs a first guess for each parameter" }
+	if m < n { fail "curve_fit: ${m} points cannot tell ${n} parameters" }
+	p := p0[..]
+	r := f(p[..])
+	size := norm(r)
+	if __sv_bad(size) { fail "curve_fit: f is not finite at p0 = ${p0}; start where it is" }
+	first := size
+	scale := make([]float, n)
+	damp := 1e-3
+	j := __sv_slopes(f, p, p0, m)?
+	small := 0
+	for turn in 0..1000 {
+		for c in 0..n { scale[c] = max(scale[c], norm(col(j, c))) }
+		done := false
+		while true {
+			// The straightened problem with a row more for each parameter that holds it back.
+			a := zeros(m + n, n)
+			b := make([]float, m + n)
+			for i in 0..m {
+				b[i] = -r[i]
+				for c in 0..n {
+					if scale[c] > 0.0 { a.data[i * n + c] = j.data[i * n + c] / scale[c] }
+				}
+			}
+			for c in 0..n { a.data[(m + c) * n + c] = sqrt(damp) }
+			d := lstsq(a, b)?
+			q := p[..]
+			step := 0.0
+			for c in 0..n {
+				if scale[c] > 0.0 { q[c] += d[c] / scale[c] }
+				step = max(step, abs(q[c] - p[c]) / max(abs(p[c]), 1e-300))
+			}
+			w := f(q[..])
+			now := norm(w)
+			if now < size {
+				gone := 1.0 - now / size
+				p = q
+				r = w
+				size = now
+				damp = max(damp / 10.0, 1e-20)
+				if gone < 1e-13 { small += 1 } else { small = 0 }
+				done = small >= 2 || size == 0.0 || size < 1e-15 * first
+				break
+			}
+			if step < 1e-15 || damp > 1e20 {
+				done = true
+				break
+			}
+			damp *= 10.0
+		}
+		if done { return __sv_fit_errors(f, p, p0, m, size)? }
+		j = __sv_slopes(f, p, p0, m)?
+	}
+	fail "curve_fit: no convergence after 1000 steps, at ${p}; start from another p0"
+}
+
+// The derivatives of f by each parameter.
+fn __sv_slopes(f fn([]float) []float, p []float, p0 []float, m int) !Mat {
+	n := len(p)
+	j := zeros(m, n)
+	for c in 0..n {
+		h := 6e-6 * max(abs(p[c]), 1e-3 * abs(p0[c]))
+		if h == 0.0 { h = 6e-6 }
+		q := p[..]
+		q[c] = p[c] + h
+		high := q[c]
+		up := f(q[..])
+		q[c] = p[c] - h
+		down := f(q[..])
+		for i in 0..m {
+			v := (up[i] - down[i]) / (high - q[c])
+			if __sv_bad(v) { fail "curve_fit: f is not finite near p = ${p}; start from another p0" }
+			j.data[i * n + c] = v
+		}
+	}
+	return j
+}
+
+fn __sv_fit_errors(f fn([]float) []float, p []float, p0 []float, m int, size float) !Fit {
+	n := len(p)
+	j := __sv_slopes(f, p, p0, m)?
+	scale := make([]float, n)
+	for c in 0..n {
+		scale[c] = norm(col(j, c))
+		if scale[c] == 0.0 { fail "curve_fit: p[${c}] makes no difference near ${p}; leave it out, or start from another p0" }
+		for i in 0..m { j.data[i * n + c] /= scale[c] }
+	}
+	// With j = q r the covariance is (r^T r)^-1.
+	same := "curve_fit: the points cannot tell the parameters apart near ${p}: some of them do the same; use fewer, or another p0"
+	back := inv(qr(j).r) catch e { fail same }
+	// The derivatives have about 9 digits, so what is singular looks as if it had a rest.
+	if norm(back.data) > 1e9 { fail same }
+	out := Fit{popt: p, perr: make([]float, n), pcov: matmul(back, transpose(back)), rss: size * size}
+	left := 1.0 / 0.0
+	if m > n { left = out.rss / float(m - n) }
+	for a in 0..n {
+		for b in 0..n { out.pcov.data[a * n + b] *= left / scale[a] / scale[b] }
+		out.perr[a] = sqrt(out.pcov.data[a * n + a])
+	}
+	return out
+}
+
+// ---- minima with bounds
+
+// The x where f is lowest, starting from x0, with each x[i] from bounds[i][0] to bounds[i][1]:
+// minimize_bounds(f, [1, 1], [[0, 10], [0, 1.0 / 0.0]])?. f is never called outside. A low
+// point near x0, not always the lowest of all; f should change smoothly.
+fn minimize_bounds(f fn([]float) float, x0 []float, bounds [][]float) ![]float {
+	n := len(x0)
+	__sv_bounds_ok("minimize_bounds", bounds, n)?
+	x := x0[..]
+	// Each variable counts in units of its size, as in minimize.
+	s := make([]float, n, 1.0)
+	for i, v in x0 {
+		if v != v { fail "minimize_bounds: x0 is ${x0}" }
+		x[i] = min(max(v, bounds[i][0]), bounds[i][1])
+		if x[i] != 0.0 { s[i] = abs(x[i]) }
+		wide := bounds[i][1] - bounds[i][0]
+		if wide < s[i] && wide > 0.0 { s[i] = wide }
+	}
+	y := f(x[..])
+	if __sv_bad(y) { fail "minimize_bounds: f is ${y} at ${x}; start where it is finite" }
+	first := y
+	g := __sv_grad_in(f, x, y, s, bounds)?
+	h := eye(n)
+	fresh := true
+	still := 0
+	for step in 0..1000 + 200 * n {
+		// The variables that stand at a bound and would leave through it stay there.
+		free := make([]bool, n)
+		size := 0.0
+		for i in 0..n {
+			free[i] = bounds[i][0] < bounds[i][1] && !(x[i] <= bounds[i][0] && g[i] > 0.0) && !(x[i] >= bounds[i][1] && g[i] < 0.0)
+			if free[i] { size = hypot(size, g[i]) }
+		}
+		if size == 0.0 { return x }
+		p := make([]float, n)
+		for i in 0..n {
+			if !free[i] { continue }
+			if fresh {
+				p[i] = -0.1 * g[i] / size
+				continue
+			}
+			for j in 0..n {
+				if free[j] { p[i] -= h.data[i * n + j] * g[j] }
+			}
+		}
+		// Along the direction, bent at the bounds, until f is low enough.
+		t := 1.0
+		z := x
+		w := y
+		found := false
+		low := 0.0
+		high := 1.0 / 0.0
+		zg := g
+		last := x
+		for turn in 0..80 {
+			q := x[..]
+			down := 0.0
+			for i in 0..n {
+				if free[i] { q[i] = min(max(x[i] + t * p[i] * s[i], bounds[i][0]), bounds[i][1]) }
+				down += g[i] * (q[i] - x[i]) / s[i]
+			}
+			// Everything stands at a bound: a longer step is the same one.
+			if q == last { break }
+			last = q
+			v := f(q[..])
+			if !(v <= y + 1e-4 * down) || down >= 0.0 {
+				high = t
+			} else {
+				k := __sv_grad_in(f, q, v, s, bounds)?
+				if v < w {
+					z = q
+					w = v
+					zg = k
+					found = true
+				}
+				ahead := 0.0
+				for i in 0..n { ahead += k[i] * (q[i] - x[i]) / s[i] }
+				if !(ahead < 0.9 * down) { break }
+				low = t
+			}
+			if high < 1.0 / 0.0 { t = (low + high) / 2.0 } else { t = 2.0 * low }
+			if t > 1e20 { break }
+		}
+		if w < -1e300 || t > 1e20 { fail "minimize_bounds: f goes down without end, to ${w} at ${z}" }
+		if !found {
+			slope := 0.0
+			for i in 0..n { slope += g[i] * p[i] }
+			if abs(slope) <= 1e-7 * (abs(y) + abs(first - y)) || (fresh && size <= 1e-7 * (abs(y) + abs(first - y))) { return x }
+			if fresh { fail "minimize_bounds: no lower point near ${x}, where f is ${y} but not flat; f may jump there" }
+			h = eye(n)
+			fresh = true
+			continue
+		}
+		if y - w <= 1e-15 * abs(w) + 1e-20 * abs(first - w) { still += 1 } else { still = 0 }
+		dx := make([]float, n)
+		dg := make([]float, n)
+		for i in 0..n {
+			// Only what moved freely says something about the bend of f.
+			if free[i] && z[i] > bounds[i][0] && z[i] < bounds[i][1] {
+				dx[i] = (z[i] - x[i]) / s[i]
+				dg[i] = zg[i] - g[i]
+			}
+		}
+		x = z
+		y = w
+		g = zg
+		if still == 3 { return x }
+		c := dot(dx, dg)
+		if c > 1e-14 * norm(dx) * norm(dg) && c > 0.0 {
+			if fresh { h = mat_scale(eye(n), c / dot(dg, dg)) }
+			fresh = false
+			hd := matvec(h, dg)
+			k := (1.0 + dot(dg, hd) / c) / c
+			for i in 0..n {
+				for j in 0..n { h.data[i * n + j] += k * dx[i] * dx[j] - (dx[i] * hd[j] + hd[i] * dx[j]) / c }
+			}
+		}
+	}
+	fail "minimize_bounds: no convergence; f is still going down at ${x}, where it is ${y}"
+}
+
+// The derivatives of f by x / s, from both sides, or from two points on the side that is
+// inside the bounds.
+fn __sv_grad_in(f fn([]float) float, x []float, y float, s []float, bounds [][]float) ![]float {
+	g := make([]float, len(x))
+	for i, v in x {
+		low := bounds[i][0]
+		high := bounds[i][1]
+		h := min(6e-6 * max(abs(v), s[i]), (high - low) / 4.0)
+		if h == 0.0 { continue }
+		q := x[..]
+		if v - h >= low && v + h <= high {
+			q[i] = v + h
+			up := q[i]
+			a := f(q[..])
+			q[i] = v - h
+			g[i] = (a - f(q[..])) / (up - q[i]) * s[i]
+		} else {
+			if v + 2.0 * h > high { h = -h }
+			q[i] = v + h
+			a := f(q[..])
+			d := q[i] - v
+			q[i] = v + 2.0 * d
+			g[i] = (4.0 * (a - y) - (f(q[..]) - y)) / (2.0 * d) * s[i]
+		}
+		if __sv_bad(g[i]) { fail "minimize_bounds: f is not finite near ${x}" }
+	}
+	return g
+}
+
+// ---- integrals over areas
+
+// The integral of f(y, x) over the area where x goes from a to b, and y from low(x) to
+// high(x). The inner variable y is the first argument of f, as in SciPy:
+// dblquad((y, x) => x * y, 0, 1, x => 0, x => x)?.
+fn dblquad(f fn(float, float) float, a float, b float, low fn(float) float, high fn(float) float) !float {
+	errors := make([]str, 0)
+	out := quad(x => {
+		return quad(y => f(y, x), low(x), high(x)) catch e {
+			append(errors, "dblquad: at x = ${x}: ${e}")
+			0.0 / 0.0
+		}
+	}, a, b) catch e {
+		if len(errors) > 0 { fail errors[0] }
+		fail replace(e, "quad:", "dblquad:")
+	}
+	return out
+}

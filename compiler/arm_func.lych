@@ -25,9 +25,8 @@ fn ae_save_size(e AeEmit) int {
 }
 
 // Notes for the trace table how far the return address is from the stack pointer from here on.
-// AE_IN_LINK: it is still in x30, and will be there.
-const AE_IN_LINK = 0x40000000
-
+// The first note of a function is the place where it will be, the second, with the same
+// distance, says that it is there: before that it is only in x30 (std/os_linux_arm64.lych).
 fn ae_bound(e AeEmit, depth int) {
 	append(e.a.bound_at, len(e.a.code))
 	append(e.a.bound_depth, depth)
@@ -84,7 +83,7 @@ fn ae_prologue(e AeEmit) {
 	a := e.a
 	size := ae_save_size(e)
 	am_rri(a, AO_SUB, AR_SP, AR_SP, size)
-	ae_bound(e, size - 8 | AE_IN_LINK)
+	ae_bound(e, size - 8)
 	ae_saves(e, false)
 	ae_bound(e, size - 8)
 	// The page below the stack of a thread catches an overflow, so none may be passed over.

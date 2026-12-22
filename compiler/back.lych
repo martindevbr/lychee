@@ -1,6 +1,8 @@
 // From the lowered program to the homes of its registers: what comes before
 // machine code.
 
+import "back_parts.lych"
+import "back_texts.lych"
 import "lower.lych"
 import "opt.lych"
 import "opt_inline.lych"
@@ -19,6 +21,10 @@ struct BkProg {
 	// Functions of the system layer that the generator calls for IR_COPY, IR_FILL, IB_MULH and
 	// IB_MULO, in this order (BK_), or empty when it has code for them.
 	helpers []int
+	// nothing in the program can fault (bp_guard)
+	calm bool
+	// which function first led to each one that is kept, or -1
+	by []int
 }
 
 const BK_COPY = 0
@@ -32,9 +38,9 @@ fn bk_is_stub(name str, linux bool) bool {
 	// A generic stub has the same code for every instance.
 	at := find(name, "[")
 	if at >= 0 { name = name[..at] }
-	if contains(["__setgb", "__gsize", "__xchg", "__cas", "__xadd", "__pause", "__guard", "__unwind", "__sp", "__pc", "__code_start", "__trace_table", "__stop_word", "__cpu_crypto", "__aes_ctr_hw", "__ghash_hw", "__gcm_key_hw", "__gcm_wide_hw", "__poly_wide_hw", "__chacha_poly_hw", "__sha256_hw", "__chacha_hw", "__poly_hw", "__mont_mul", "__mod_add", "__mod_sub", "__x25519", "__sha512_blocks", "__gemm_hw", "__dot_hw", "__axpy_hw", "__rot_hw", "__sum_run"], name) { return true }
+	if contains(["__setgb", "__gsize", "__xchg", "__cas", "__xadd", "__pause", "__guard", "__unwind", "__sp", "__pc", "__code_start", "__trace_table", "__stop_word", "__cpu_crypto", "__aes_ctr_hw", "__ghash_hw", "__gcm_key_hw", "__gcm_wide_hw", "__poly_wide_hw", "__chacha_poly_hw", "__sha256_hw", "__chacha_hw", "__poly_hw", "__mont_mul", "__mod_add", "__mod_sub", "__x25519", "__sha512_blocks", "__gemm_hw", "__dot_hw", "__axpy_hw", "__rot_hw", "__rots_hw", "__amax_hw", "__peak_hw", "__over_hw", "__flip_hw", "__both_hw", "__sum_run"], name) { return true }
 	if linux { return contains(["__sigreturn", "__clone", "__exit_thread"], name) }
-	return contains(["__stack_limit", "__set_stack_limit"], name)
+	return contains(["__stack_limit", "__set_stack_limit", "__sink"], name)
 }
 
 // Optimizes the functions of a lowered program (`lw_program`) in place.
@@ -47,12 +53,15 @@ fn bk_optimize(cx LwCx, lowered []?IrFunc, linux bool) BkProg {
 	main := cx.index["main"] or -1
 	// A `main` used as a value can be called from anywhere.
 	if main >= 0 && !has(cx.statics.funcs, main) { op_exit_releases(p.funcs, entry, main) }
+	roots := [entry]
+	if has(cx.index, "__setgb") { append(roots, cx.index["__setgb"]) }
+	bp_texts(p, roots)
 	o := op_opts(env("LYCHEE_OPT") or "")
 	if o.sums { o.sum_run = cx.index["__sum_run"] or -1 }
 	op_run_noted(p.funcs, o, p.copies)
-	roots := [entry]
-	if has(cx.index, "__setgb") { append(roots, cx.index["__setgb"]) }
-	p.keep = bk_reached(p, roots)
+	bp_keep(p, roots, o)
+	// Without globals there is no block of them to set up.
+	if len(roots) > 1 && !bp_uses_globals(p) { p.keep[roots[1]] = false }
 	return p
 }
 
@@ -70,12 +79,19 @@ fn bk_helper(p BkProg, i IrInst) int {
 	return -1
 }
 
+fn bk_work(p BkProg, work []int, f int, from int) {
+	if p.by[f] < 0 { p.by[f] = from }
+	append(work, f)
+}
+
 // Inlining leaves some functions without callers: marks the ones that are still reached.
 fn bk_reached(p BkProg, roots []int) []bool {
 	cx := p.cx
 	keep := make([]bool, len(p.funcs))
+	p.by = make([]int, len(p.funcs), -1)
 	work := roots[..]
-	trap := cx.index["__trap"]
+	// A chip has a function of its own for the traps in the code.
+	trap := cx.index["__trap_at"] or cx.index["__trap"]
 	free := cx.index["__free"]
 	note := -1
 	if (env("LYCHEE_OVF") or "") == "log" { note = cx.index["__ovf_note"] or -1 }
@@ -99,11 +115,11 @@ fn bk_reached(p BkProg, roots []int) []bool {
 						to = free
 					} else if op_checked(i) {
 						to = trap
-						if note >= 0 && !keep[note] { append(work, note) }
+						if note >= 0 && !keep[note] { bk_work(p, work, note, n) }
 					}
-					if to >= 0 && !keep[to] { append(work, to) }
+					if to >= 0 && !keep[to] { bk_work(p, work, to, n) }
 					helper := bk_helper(p, i)
-					if helper >= 0 && !keep[helper] { append(work, helper) }
+					if helper >= 0 && !keep[helper] { bk_work(p, work, helper, n) }
 				}
 			}
 		}
@@ -120,6 +136,14 @@ fn bk_allocate(p BkProg) []?RaAlloc {
 		}
 	}
 	return out
+}
+
+// The name as a trace shows it, or "" for a function of the runtime.
+fn bk_shown(name str) str {
+	if starts_with(name, "__lambda") { return "function literal" }
+	if starts_with(name, "__test_") { return "test" }
+	if starts_with(name, "__") { return "" }
+	return replace(split(name, "(")[0], "'", "")
 }
 
 fn bk_homes(a RaAlloc) str {

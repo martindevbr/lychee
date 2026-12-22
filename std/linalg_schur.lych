@@ -1,0 +1,497 @@
+// Part of std/linalg: the real Schur form of a square matrix, a = z t z^T with z orthogonal and
+// t upper triangular but for 2x2 blocks on its diagonal, one for each pair of complex
+// eigenvalues.
+
+// Blocks up to this size are done element by element; larger ones with matrix products.
+const __LA_SMALL = 60
+
+// Turns the matrix of n rows at a into the Hessenberg form h = q^T a q, zero below the first
+// subdiagonal, and returns the rows of q^T.
+//
+// The reflections of a panel of columns are kept apart: the matrix after i of them is
+// a - sum of v y^T + x v^T, and that sum is subtracted once per panel.
+fn __la_hessenberg(a int, n int) Mat {
+	la := n * 8
+	k := max(n - 2, 0)
+	vs := zeros(k, n)
+	vp := __la_p(vs.data)
+	tau := make([]float, k)
+	beta := [0.0]
+	c := make([]float, n)
+	cp := __la_p(c)
+	k0 := 0
+	while k0 < k {
+		nb := min(__LA_NB, k - k0)
+		k1 := k0 + nb
+		// The rows of left are the v and then the x, those of right the y and then the v.
+		left := make([]float, 2 * nb * n)
+		right := make([]float, 2 * nb * n)
+		lp := __la_p(left)
+		rp := __la_p(right)
+		for j in 0..nb {
+			i := k0 + j
+			vj := lp + j * la
+			xj := lp + (nb + j) * la
+			yj := rp + j * la
+			wj := rp + (nb + j) * la
+			for r in 0..n { c[r] = __la_g(a + r * la + i * 8) }
+			for l in 0..j {
+				__la_axpy(cp, lp + l * la, n, -__la_g(rp + l * la + i * 8))
+				__la_axpy(cp, lp + (nb + l) * la, n, -__la_g(rp + (nb + l) * la + i * 8))
+			}
+			m := n - i - 1
+			o := (i + 1) * 8
+			t := __la_house(cp + o, m, beta)
+			tau[i] = t
+			__copy(vj + o, cp + o, m * 8)
+			__copy(wj + o, cp + o, m * 8)
+			__copy(vp + i * la + o, cp + o, m * 8)
+			for r in 0..i + 1 { __la_s(a + r * la + i * 8, c[r]) }
+			__la_s(a + (i + 1) * la + i * 8, beta[0])
+			for r in i + 2..n { __st(a + r * la + i * 8, 0) }
+			if t == 0.0 { continue }
+			__la_both(n, m, a + o, la, vj + o, vj, xj, yj + o)
+			for l in 0..j {
+				vl := lp + l * la
+				xl := lp + (nb + l) * la
+				yl := rp + l * la
+				vv := __la_dot(vl + o, vj + o, m)
+				__la_axpy(xj, vl, n, -__la_dot(yl + o, vj + o, m))
+				__la_axpy(xj, xl, n, -vv)
+				__la_axpy(yj + o, yl + o, m, -vv)
+				__la_axpy(yj + o, vl + o, m, -__la_dot(xl + o, vj + o, m))
+			}
+			mid := t * __la_dot(xj + o, vj + o, m)
+			for r in 0..n { __la_s(xj + r * 8, t * (__la_g(xj + r * 8) - mid * __la_g(vj + r * 8))) }
+			for r in i + 1..n { __la_s(yj + r * 8, t * __la_g(yj + r * 8)) }
+		}
+		turned := make([]float, 2 * nb * n)
+		tp := __la_p(turned)
+		__la_flip(2 * nb, n, lp, la, tp, 2 * nb * 8)
+		__la_mm(true, n, n - k1, 2 * nb, tp, 2 * nb * 8, rp + k1 * 8, la, a + k1 * 8, la)
+		k0 = k1
+	}
+	return __la_form(vs, tau, 1, n)
+}
+
+// Elements i of the rows x and y become c x + s y and c y - s x.
+fn __la_turn(x int, y int, n int, c float, s float) {
+	__la_rot(x, y, n, c, -s)
+}
+
+// The same for two columns next to each other, of n rows.
+fn __la_turn_cols(p int, ld int, n int, c float, s float) {
+	for i in 0..n {
+		q := p + i * ld
+		x := __la_g(q)
+		y := __la_g(q + 8)
+		__la_s(q, c * x + s * y)
+		__la_s(q + 8, c * y - s * x)
+	}
+}
+
+// The rotation c, s that gives the 2x2 block at p the form of a Schur matrix: a zero below the
+// diagonal, or equal elements on it and different signs beside it.
+fn __la_two(p int, ld int, cs []float) {
+	a := __la_g(p)
+	b := __la_g(p + 8)
+	c := __la_g(p + ld)
+	d := __la_g(p + ld + 8)
+	cs[0] = 1.0
+	cs[1] = 0.0
+	if c == 0.0 { return }
+	if b == 0.0 {
+		cs[0] = 0.0
+		cs[1] = 1.0
+		__la_s(p, d)
+		__la_s(p + 8, -c)
+		__la_s(p + ld, 0.0)
+		__la_s(p + ld + 8, a)
+		return
+	}
+	if a == d && (b > 0.0) != (c > 0.0) { return }
+	t := a - d
+	h := 0.5 * t
+	most := max(abs(b), abs(c))
+	least := min(abs(b), abs(c))
+	if (b > 0.0) != (c > 0.0) { least = -least }
+	scale := max(abs(h), most)
+	z := h / scale * h + most / scale * least
+	if z >= 4.0 * __LA_EPS {
+		// Two real eigenvalues.
+		r := sqrt(scale) * sqrt(z)
+		if h < 0.0 { r = -r }
+		z = h + r
+		size := __la_hyp(c, z)
+		cs[0] = z / size
+		cs[1] = c / size
+		__la_s(p, d + z)
+		__la_s(p + 8, b - c)
+		__la_s(p + ld, 0.0)
+		__la_s(p + ld + 8, d - most / z * least)
+		return
+	}
+	// Complex ones, or real ones that are nearly equal: make the diagonal equal first.
+	sigma := b + c
+	size := __la_hyp(sigma, t)
+	cn := sqrt(0.5 * (1.0 + abs(sigma) / size))
+	sn := -h / (size * cn)
+	if sigma < 0.0 { sn = -sn }
+	aa := a * cn + b * sn
+	bb := b * cn - a * sn
+	cc := c * cn + d * sn
+	dd := d * cn - c * sn
+	b = bb * cn + dd * sn
+	c = cc * cn - aa * sn
+	a = 0.5 * ((aa * cn + cc * sn) + (dd * cn - bb * sn))
+	d = a
+	if c != 0.0 {
+		if b == 0.0 {
+			b = -c
+			c = 0.0
+			x := cn
+			cn = -sn
+			sn = x
+		} else if (b > 0.0) == (c > 0.0) {
+			sb := sqrt(abs(b))
+			sc := sqrt(abs(c))
+			w := sb * sc
+			if c < 0.0 { w = -w }
+			u := 1.0 / sqrt(abs(b + c))
+			a += w
+			d -= w
+			b -= c
+			c = 0.0
+			c1 := sb * u
+			s1 := sc * u
+			x := cn * c1 - sn * s1
+			sn = cn * s1 + sn * c1
+			cn = x
+		}
+	}
+	cs[0] = cn
+	cs[1] = sn
+	__la_s(p, a)
+	__la_s(p + 8, b)
+	__la_s(p + ld, c)
+	__la_s(p + ld + 8, d)
+}
+
+// Two shifts, real or a pair of complex numbers.
+struct __LaShift {
+	r1 float
+	i1 float
+	r2 float
+	i2 float
+}
+
+// The eigenvalues of a 2x2 block; of two real ones both become the one nearer to d, as in
+// LAPACK, when one is set.
+fn __la_shift(a float, b float, c float, d float, one bool) __LaShift {
+	s := abs(a) + abs(b) + abs(c) + abs(d)
+	if s == 0.0 { return __LaShift{} }
+	h := (a / s - d / s) / 2.0
+	mean := (a / s + d / s) / 2.0
+	z := h * h + (b / s) * (c / s)
+	r := sqrt(abs(z))
+	if z < 0.0 { return __LaShift{r1: mean * s, i1: r * s, r2: mean * s, i2: -r * s} }
+	x := (mean + r) * s
+	y := (mean - r) * s
+	if one {
+		if abs(x - d) < abs(y - d) { y = x } else { x = y }
+	}
+	return __LaShift{r1: x, i1: 0.0, r2: y, i2: 0.0}
+}
+
+// One step of a double shift: a reflection of rows and columns k to k + 2 (or k + 1 at the
+// end) that clears column k - 1, or starts the chase when k is start. Of h only rows from top
+// and columns below right change; the rows of z, w numbers long, follow.
+fn __la_chase(h int, ld int, k int, start int, hi int, top int, right int, sh __LaShift, z int, lz int, w int) {
+	n := min(3, hi - k)
+	d := h + k * ld + k * 8
+	x := 0.0
+	y := 0.0
+	v := 0.0
+	if k == start {
+		a := __la_g(d)
+		b := __la_g(d + 8)
+		c := __la_g(d + ld)
+		e := __la_g(d + ld + 8)
+		s := abs(a - sh.r2) + abs(sh.i2) + abs(c)
+		if n == 3 { s += abs(__la_g(d + 2 * ld)) }
+		if s == 0.0 { return }
+		g := c / s
+		x = (a - sh.r1) * ((a - sh.r2) / s) - sh.i1 * (sh.i2 / s) + g * b
+		y = g * (a + e - sh.r1 - sh.r2)
+		if n == 3 { v = g * __la_g(d + 2 * ld + 8) }
+	} else {
+		x = __la_g(d - 8)
+		y = __la_g(d + ld - 8)
+		if n == 3 { v = __la_g(d + 2 * ld - 8) }
+	}
+	most := max(abs(x), max(abs(y), abs(v)))
+	if most == 0.0 { return }
+	// The length without its square leaving the range.
+	x /= most
+	y /= most
+	v /= most
+	r := sqrt(x * x + y * y + v * v)
+	if x > 0.0 { r = -r }
+	if y == 0.0 && v == 0.0 { return }
+	if k > start {
+		__la_s(d - 8, r * most)
+		__la_s(d + ld - 8, 0.0)
+		if n == 3 { __la_s(d + 2 * ld - 8, 0.0) }
+	}
+	t := (r - x) / r
+	y /= x - r
+	v /= x - r
+	ty := t * y
+	tv := t * v
+	__la_three(d, ld, n, right - k, t, y, v)
+	// The columns: each row of three numbers.
+	end := min(k + 4, hi)
+	for i in top..end {
+		p := h + i * ld + k * 8
+		if n == 3 {
+			s := __la_g(p) + y * __la_g(p + 8) + v * __la_g(p + 16)
+			__la_s(p, __la_g(p) - s * t)
+			__la_s(p + 8, __la_g(p + 8) - s * ty)
+			__la_s(p + 16, __la_g(p + 16) - s * tv)
+		} else {
+			s := __la_g(p) + y * __la_g(p + 8)
+			__la_s(p, __la_g(p) - s * t)
+			__la_s(p + 8, __la_g(p + 8) - s * ty)
+		}
+	}
+	if w > 0 { __la_three(z + k * lz, lz, n, w, t, y, v) }
+}
+
+// The reflection with v = (1, y, v) of three rows, or of two, of w numbers.
+fn __la_three(p int, ld int, n int, w int, t float, y float, v float) {
+	q := p + ld
+	ty := t * y
+	if n == 2 {
+		for j in 0..w {
+			o := j * 8
+			s := __la_g(p + o) + y * __la_g(q + o)
+			__la_s(p + o, __la_g(p + o) - s * t)
+			__la_s(q + o, __la_g(q + o) - s * ty)
+		}
+		return
+	}
+	r := q + ld
+	tv := t * v
+	for j in 0..w {
+		o := j * 8
+		s := __la_g(p + o) + y * __la_g(q + o) + v * __la_g(r + o)
+		__la_s(p + o, __la_g(p + o) - s * t)
+		__la_s(q + o, __la_g(q + o) - s * ty)
+		__la_s(r + o, __la_g(r + o) - s * tv)
+	}
+}
+
+// Whether the element left of the diagonal in row k is nothing beside its neighbors (the test
+// of Ahues and Tisseur, as in LAPACK).
+fn __la_cut(h int, ld int, k int, lo int, hi int, tiny float) bool {
+	d := h + k * ld + k * 8
+	sub := abs(__la_g(d - 8))
+	if sub <= tiny { return true }
+	a := __la_g(d - ld - 8)
+	b := __la_g(d)
+	size := abs(a) + abs(b)
+	if size == 0.0 {
+		if k - 2 >= lo { size += abs(__la_g(d - ld - 16)) }
+		if k + 1 < hi { size += abs(__la_g(d + ld)) }
+	}
+	if sub > __LA_EPS * size { return false }
+	up := abs(__la_g(d - ld))
+	ab := max(sub, up)
+	ba := min(sub, up)
+	aa := max(abs(b), abs(a - b))
+	bb := min(abs(b), abs(a - b))
+	s := aa + ab
+	return ba * (ab / s) <= max(tiny, __LA_EPS * (bb * (aa / s)))
+}
+
+// The Schur form of the Hessenberg matrix of n rows at h, and z^T from the rows at z, which are
+// w numbers long (0 when nobody needs them; then the part of h beyond a finished block is left
+// as it is).
+fn __la_schur(h int, ld int, n int, z int, lz int, w int, who str) ! {
+	// Numbers this small are nothing in a matrix whose largest is about 1.
+	tiny := 1e-300 * float(n)
+	cs := [1.0, 0.0]
+	hi := n
+	turns := 0
+	left := 40 * max(n, 10)
+	while hi > 0 {
+		lo := hi - 1
+		while lo > 0 && !__la_cut(h, ld, lo, 0, hi, tiny) { lo -= 1 }
+		if lo > 0 { __la_s(h + lo * ld + lo * 8 - 8, 0.0) }
+		size := hi - lo
+		if size == 1 {
+			hi = lo
+			turns = 0
+			continue
+		}
+		d := h + lo * ld + lo * 8
+		if size == 2 {
+			__la_two(d, ld, cs)
+			if w > 0 {
+				__la_turn(d + 16, d + ld + 16, n - hi, cs[0], cs[1])
+				__la_turn_cols(h + lo * 8, ld, lo, cs[0], cs[1])
+				__la_turn(z + lo * lz, z + (lo + 1) * lz, w, cs[0], cs[1])
+			}
+			hi = lo
+			turns = 0
+			continue
+		}
+		if size <= __LA_SMALL && n > __LA_SMALL && w > 0 {
+			// The block alone, and then its rotations put together to the rest.
+			u := eye(size)
+			up := __la_p(u.data)
+			__la_schur(d, ld, size, up, size * 8, size, who)?
+			__la_outside(h, ld, n, lo, hi, 0, n, up, z, lz, w)
+			hi = lo
+			turns = 0
+			continue
+		}
+		turns += 1
+		left -= 1
+		if left < 0 || turns > 300 { fail "${who}: no convergence" }
+		if size > __LA_SMALL {
+			m := 6
+			if size > 150 { m = 10 }
+			if size > 400 { m = 16 }
+			if size > 1500 { m = 32 }
+			k := 3 * m
+			r := __la_deflate(h, ld, n, lo, hi, k, z, lz, w, tiny, who)?
+			hi -= r.gone
+			if r.gone > 0 { turns = 0 }
+			// While many come off by themselves there is no need for a sweep.
+			if r.gone * 7 > k || hi - lo <= __LA_SMALL { continue }
+			__la_sweep(h, ld, n, lo, hi, z, lz, w, m, turns, r.shifts)
+			continue
+		}
+		top := lo
+		right := hi
+		if w > 0 {
+			top = 0
+			right = n
+		}
+		e := h + (hi - 2) * ld + (hi - 2) * 8
+		sh := __la_shift(__la_g(e), __la_g(e + 8), __la_g(e + ld), __la_g(e + ld + 8), true)
+		if turns % 10 == 0 {
+			// Shifts from elsewhere, for the rare matrix that the usual ones leave as it is.
+			s := abs(__la_g(e + ld)) + abs(__la_g(e - 8))
+			x := 0.75 * s + __la_g(e + ld + 8)
+			sh = __la_shift(x, -0.4375 * s, s, x, true)
+		}
+		for k in lo..hi - 1 { __la_chase(h, ld, k, lo, hi, top, right, sh, z, lz, w) }
+	}
+}
+
+// What happened to rows and columns lo to hi of h inside that block, gathered in u, for the
+// parts of h above it (from row top) and right of it (up to column right), and for z.
+fn __la_outside(h int, ld int, n int, lo int, hi int, top int, right int, u int, z int, lz int, w int) {
+	m := hi - lo
+	ut := make([]float, m * m)
+	utp := __la_p(ut)
+	__la_flip(m, m, u, m * 8, utp, m * 8)
+	if lo > top {
+		above := h + top * ld + lo * 8
+		old := make([]float, (lo - top) * m)
+		op := __la_p(old)
+		for i in 0..lo - top {
+			__copy(op + i * m * 8, above + i * ld, m * 8)
+			__fill(above + i * ld, m * 8, 0)
+		}
+		__la_mm(false, lo - top, m, m, op, m * 8, utp, m * 8, above, ld)
+	}
+	if right > hi { __la_replace(m, right - hi, u, h + lo * ld + hi * 8, ld) }
+	if w > 0 { __la_replace(m, w, u, z + lo * lz, lz) }
+}
+
+// B = U B, for U of m rows and columns and B of w columns.
+fn __la_replace(m int, w int, u int, b int, lb int) {
+	old := make([]float, m * w)
+	op := __la_p(old)
+	for i in 0..m {
+		__copy(op + i * w * 8, b + i * lb, w * 8)
+		__fill(b + i * lb, w * 8, 0)
+	}
+	__la_mm(false, m, w, m, u, m * 8, op, w * 8, b, lb)
+}
+
+// One pass of at most m double shifts over rows lo to hi, one close behind the other. They move
+// through a window of the matrix at a time; what they do there is gathered in an orthogonal
+// matrix, and a matrix product brings it to the rest (Braman, Byers and Mathias).
+fn __la_sweep(h int, ld int, n int, lo int, hi int, z int, lz int, w int, m int, turns int, found []__LaShift) {
+	shifts := found
+	if turns > 0 && turns % 6 == 0 { shifts = __la_other_shifts(h, ld, hi, m) }
+	if len(shifts) > m { shifts = shifts[len(shifts) - m..] }
+	m = len(shifts)
+	if m == 0 { return }
+	at := make([]int, m, lo)
+	top := lo
+	right := hi
+	if w > 0 {
+		top = 0
+		right = n
+	}
+	while at[m - 1] < hi - 1 {
+		ws := at[m - 1]
+		we := min(hi, ws + 9 * m)
+		if we > hi - 4 { we = hi }
+		k := we - ws
+		u := make([]float, k * k)
+		for i in 0..k { u[i * k + i] = 1.0 }
+		up := __la_p(u)
+		for b in 0..m {
+			to := we - 3
+			if we == hi { to = hi - 1 }
+			if b > 0 && at[b - 1] < hi - 1 { to = at[b - 1] - 3 }
+			while at[b] < to {
+				__la_chase(h, ld, at[b], lo, hi, ws, we, shifts[b], up - ws * k * 8, k * 8, k)
+				at[b] += 1
+			}
+		}
+		__la_outside(h, ld, n, ws, we, top, right, up, z, lz, w)
+	}
+}
+
+// Shifts from elsewhere, as in __la_schur, when the usual ones lead nowhere.
+fn __la_other_shifts(h int, ld int, hi int, m int) []__LaShift {
+	out := make([]__LaShift, 0)
+	i := hi - 1
+	for j in 0..m {
+		d := h + i * ld + i * 8
+		s := abs(__la_g(d - 8)) + abs(__la_g(d - ld - 16))
+		x := 0.75 * s + __la_g(d)
+		append(out, __la_shift(x, -0.4375 * s, s, x, false))
+		i -= 2
+	}
+	return out
+}
+
+// The eigenvalues of the first r rows of the Schur form t of k rows, two by two.
+fn __la_pairs(t []float, k int, r int) []__LaShift {
+	out := make([]__LaShift, 0)
+	real := make([]float, 0)
+	i := 0
+	while i < r {
+		x := t[i * k + i]
+		if i + 1 < r && t[(i + 1) * k + i] != 0.0 {
+			im := __la_pair_im(__la_p(t) + (i * k + i) * 8, k * 8)
+			append(out, __LaShift{r1: x, i1: im, r2: x, i2: -im})
+			i += 2
+		} else {
+			append(real, x)
+			i += 1
+		}
+	}
+	// Real shifts go with a neighbor.
+	sort(real, (x, y) => x < y)
+	for j in 0..len(real) / 2 { append(out, __LaShift{r1: real[2 * j], i1: 0.0, r2: real[2 * j + 1], i2: 0.0}) }
+	return out
+}

@@ -16,7 +16,7 @@ struct Tape {
 
 const __TAPE_MOST = 1000000
 
-fn new_tape() Tape {
+fn tape_new() Tape {
 	return Tape{}
 }
 
@@ -144,7 +144,7 @@ fn __tape_check(line str) ! {
 }
 
 // Reads a recording, to take the place of the devices.
-fn replay(text str) !Tape {
+fn tape_read(text str) !Tape {
 	t := Tape{at: 0}
 	for k, l in split(replace(text, "\r", ""), "\n") {
 		l = trim(l)
@@ -180,6 +180,6 @@ fn __tape_play(t Tape, ask str, n int) ![]byte {
 }
 
 // Fails when the program did not ask for everything that the recording has.
-fn replay_end(t Tape) ! {
+fn tape_end(t Tape) ! {
 	if t.at < len(t.lines) { fail "the recording goes on in line ${t.at + 1} with\n  ${t.lines[t.at]}" }
 }

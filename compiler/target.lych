@@ -1,6 +1,7 @@
 // What the compiler knows about each system it builds for, besides the code generator itself.
 // docs/BACKEND.md, "Adding a target", says what a new one must supply.
 
+import "std/host"
 import "lexer.lych"
 import "check.lych"
 import "lower.lych"
@@ -154,4 +155,10 @@ fn tg_missing(cx LwCx, t PxTarget) []PxDiag {
 		}
 	}
 	return diags
+}
+
+// Whether this compiler is itself a program for ARM64, and so runs on such a processor: there
+// std/host makes few system calls, and getpid is none of them (std/os_linux_arm64.lych).
+fn tg_on_arm() bool {
+	return os_name() == "linux" && host_call(39, [0, 0, 0, 0, 0, 0], make([]byte, 8), 0) == -38
 }

@@ -64,10 +64,11 @@ fn _translate(i IrInst, map_ map[int][]int) {
 	i.args = [row[1], a[0], a[1], a[2], a[3], a[4], a[5]]
 }
 
-fn as_translate(funcs []?IrFunc) {
+fn as_translate(funcs []?IrFunc, keep []bool) {
 	rows := make(map[int][]int)
 	for r in as_table() { rows[r[0]] = r }
-	for of in funcs {
+	for k, of in funcs {
+		if !keep[k] { continue }
 		if f := of {
 			for b in f.blocks {
 				for i in b.insts {

@@ -7,13 +7,13 @@
 //   lychee opt <file>         the optimized form of every function that is kept
 //   lychee homes <file>       that and the home of every register
 //   lychee code <file>        that and the machine code
+//   lychee map <file>         what the bytes of the executable are, and who needs them
 // Options, right after the command: --target windows|linux, and for the forms --test, for the
 // program that runs the file's tests.
 // LYCHEE_TIME=1 reports where the time goes, on standard error. LYCHEE_OPT and LYCHEE_OVF
 // are explained in docs/BACKEND.md.
 
 import "std/fs"
-import "std/host"
 import "load.lych"
 import "pe.lych"
 import "doc.lych"
@@ -28,6 +28,7 @@ import "interp.lych"
 import "lsp.lych"
 import "mcp.lych"
 import "new.lych"
+import "size_map.lych"
 import "summary.lych"
 import "test_options.lych"
 import "upgrade.lych"
@@ -245,6 +246,10 @@ fn lyc_form(what str, path str, mode int) bool {
 		if what == "ir" {
 			print(lw_text(cx, funcs))
 		} else {
+			if what == "map" && mode & LD_CHIP != 0 {
+				print(mp_image(lyc_chip_image(cx, funcs, [], "")))
+				return true
+			}
 			if mode & LD_CHIP != 0 {
 				p := rv_prepare(cx, funcs)
 				if what == "opt" { print(bk_text(p, make([]?RaAlloc, len(funcs)), [])) } else if lyc_xtensa(cx) {
@@ -256,7 +261,7 @@ fn lyc_form(what str, path str, mode int) bool {
 			}
 			if mode & LD_WASM != 0 {
 				if what != "opt" {
-					lyc_error("a program for WebAssembly has no homes and no machine code; use `ir` or `opt`")
+					lyc_error("a program for WebAssembly has no homes, no machine code and no map; use `ir` or `opt`")
 					return false
 				}
 				print(bk_text(wm_prepare(cx, funcs), make([]?RaAlloc, len(funcs)), []))
@@ -264,6 +269,10 @@ fn lyc_form(what str, path str, mode int) bool {
 			}
 			if mode & LD_ARM != 0 {
 				p := am_prepare(cx, funcs)
+				if what == "map" {
+					print(mp_text(am_generate(p, false), am_build))
+					return true
+				}
 				listing := make([]str, 0)
 				if what == "code" { listing = am_generate(p, true).listing }
 				print(bk_text(p, make([]?RaAlloc, len(funcs)), listing))
@@ -271,6 +280,12 @@ fn lyc_form(what str, path str, mode int) bool {
 			}
 			p := bk_optimize(cx, funcs, mode & LD_LINUX != 0)
 			lyc_step(clock, "opt")
+			if what == "map" {
+				build := pe_build
+				if mode & LD_LINUX != 0 { build = el_build }
+				print(mp_text(xm_generate(p, false), build))
+				return true
+			}
 			homes := make([]?RaAlloc, len(funcs))
 			if what != "opt" { homes = bk_allocate(p) }
 			lyc_step(clock, "alloc")
@@ -316,7 +331,7 @@ fn lyc_run_exe(bytes []byte, args []str, linux bool, vars map[str]str, stable st
 		return 0
 	}
 	here := os_name() == "windows"
-	if linux && bytes[18] == 183 && !lyc_on_arm() {
+	if linux && bytes[18] == 183 && !tg_on_arm() {
 		lyc_error("a program for ARM64 cannot run on this processor; use `lychee build --target linux-arm64` and copy the file")
 		return 1
 	}
@@ -376,16 +391,10 @@ struct LycArgs {
 	rest []str
 }
 
-// Whether this compiler is itself a program for ARM64, and so runs on such a processor: there
-// std/host makes few system calls, and getpid is none of them (std/os_linux_arm64.lych).
-fn lyc_on_arm() bool {
-	return os_name() == "linux" && host_call(39, [0, 0, 0, 0, 0, 0], make([]byte, 8), 0) == -38
-}
-
 // Options stand right after the command: after the file, a word belongs to the program run.
 fn lyc_args() LycArgs {
 	all := args()
-	o := LycArgs{linux: os_name() == "linux", arm: lyc_on_arm()}
+	o := LycArgs{linux: os_name() == "linux", arm: tg_on_arm()}
 	// `--json` may stand before or after the command, and before `--target`.
 	k := 1
 	if len(all) > 0 && all[0] == "--json" { k += 1 }
@@ -419,7 +428,7 @@ fn lyc_args() LycArgs {
 	if len(all) == 0 { return o }
 	o.cmd = all[0]
 	o.rest = all[1..]
-	if len(o.rest) > 0 && o.rest[0] == "--test" && contains(["ir", "opt", "homes", "code"], o.cmd) {
+	if len(o.rest) > 0 && o.rest[0] == "--test" && contains(["ir", "opt", "homes", "code", "map"], o.cmd) {
 		o.tests = true
 		o.rest = o.rest[1..]
 	}
@@ -547,7 +556,7 @@ fn lyc_main(o LycArgs) int {
 	if o.cmd == "upgrade" { return up_command(o.rest) }
 	if o.cmd == "new" { return nw_command(o.rest) }
 	if o.cmd == "add" || o.cmd == "get" { return pk_command(o.cmd, o.rest) }
-	if !contains(["build", "run", "test", "check", "summary", "dump", "ir", "opt", "homes", "code"], o.cmd) {
+	if !contains(["build", "run", "test", "check", "summary", "dump", "ir", "opt", "homes", "code", "map"], o.cmd) {
 		print_err("${lyc_usage()}\n")
 		if o.cmd == "" || o.cmd == "help" || o.cmd == "--help" { return 0 }
 		return 1
