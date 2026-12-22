@@ -50,18 +50,6 @@ fn __def_new(kind int, level int, size int) Packer {
 	return p
 }
 
-// Packs a piece and returns what is ready of the packed data, often nothing for a small piece.
-fn pack(p Packer, piece str) str {
-	__def_feed(p, piece)
-	return __def_ready(p)
-}
-
-// The rest of the packed data, after the last piece.
-fn pack_end(p Packer) str {
-	__def_end(p)
-	return __def_ready(p)
-}
-
 fn __def_ready(p Packer) str {
 	out := __as_str(p.out)
 	p.out = make([]byte, 0)

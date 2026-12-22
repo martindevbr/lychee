@@ -3,10 +3,7 @@
 // Data is str, as read_file gives it and write_file takes it. What unpacks stops at a limit,
 // 100 MB unless another is given, because a small file can unpack to gigabytes.
 
-import "std/compress_sums"
-import "std/compress_inflate"
-import "std/compress_huffman"
-import "std/compress_deflate"
+import "std/compress_formats"
 
 // data as a gzip file (RFC 1952), the format of .gz and of Content-Encoding: gzip.
 fn gzip(data str) str {
@@ -49,6 +46,18 @@ fn packer(format str) Packer {
 	return __def_new(__compress_kind(format), 6, 1 << 40)
 }
 
+// Packs a piece and returns what is ready of the packed data, often nothing for a small piece.
+fn pack(p Packer, piece str) str {
+	__def_feed(p, piece)
+	return __def_ready(p)
+}
+
+// The rest of the packed data, after the last piece.
+fn pack_end(p Packer) str {
+	__def_end(p)
+	return __def_ready(p)
+}
+
 // Unpacks data that comes in pieces: `u := unpacker("gzip")`, then unpack(u, piece)? gives what
 // could be unpacked so far, and unpack_end(u)? at the end fails when the data was cut short.
 // u.max is the most that may come out in all, 0 for 100 MB.
@@ -81,144 +90,7 @@ fn unpack(u Unpacker, piece str) !str {
 }
 
 fn unpack_end(u Unpacker) ! {
-	if u.step != 9 { fail "the data is cut short" }
-}
-
-fn __inf_all(kind int, data str, max int) !str {
-	u := __inf_new(kind, max)
-	__inf_feed(u, data)?
-	unpack_end(u)?
-	return __as_str(u.out)
-}
-
-// Reads a piece with what is around the deflate data.
-fn __inf_feed(u Unpacker, piece str) ! {
-	if u.max <= 0 { u.max = __INF_MAX }
-	u.at = __buf(__addr(piece))
-	u.end = u.at + len(piece)
-	while true {
-		if u.step == 0 {
-			if !__inf_header(u)? { return }
-			u.step = 1
-		}
-		if u.step < 8 {
-			__inf_run(u)?
-			__inf_sum(u)
-			if u.step < 8 { return }
-		}
-		if u.step == 8 {
-			if !__inf_trailer(u)? { return }
-			u.step = 9
-			u.part = 0
-		}
-		// After the end: another gzip file, or zeros that fill a block of a tape.
-		if !__inf_need(u, 8) { return }
-		if u.kind != 2 { fail "there is more after the end of the data" }
-		if u.bits & 255 != 0 {
-			if u.part != 0 { fail "there is more after the end of the data" }
-			u.step = 0
-			u.base = len(u.out)
-			u.sum = 0
-			u.size = 0
-			continue
-		}
-		__inf_take(u, 8)
-		u.part = 1
-	}
-}
-
-// Adds what came out since the last time to the checksum.
-fn __inf_sum(u Unpacker) {
-	n := len(u.out) - u.summed
-	p := __buf(__addr(u.out)) + u.summed
-	if u.kind == 1 { u.sum = __adler32(u.sum, p, n) }
-	if u.kind == 2 { u.sum = __crc32(u.sum, p, n) }
-	u.size += n
-	u.summed += n
-}
-
-// False when the piece ends before the header does.
-fn __inf_header(u Unpacker) !bool {
-	if u.kind == 0 { return true }
-	if u.kind == 1 {
-		if !__inf_need(u, 16) { return false }
-		cmf := __inf_take(u, 8)
-		flg := __inf_take(u, 8)
-		if cmf & 15 != 8 || cmf >> 4 > 7 || (cmf * 256 + flg) % 31 != 0 { fail "this is not zlib data" }
-		if flg & 32 != 0 { fail "zlib data with a preset dictionary is not supported" }
-		return true
-	}
-	// Ten bytes, then the parts that the flags announce, in this order.
-	if u.part == 0 {
-		if !__inf_need(u, 32) { return false }
-		if __inf_take(u, 16) != 0x8B1F { fail "this is not gzip data" }
-		if __inf_take(u, 8) != 8 { fail "gzip data with an unknown method" }
-		u.flags = __inf_take(u, 8)
-		if u.flags & 0xE0 != 0 { fail "gzip data with unknown flags" }
-		u.part = 1
-	}
-	if u.part == 1 {
-		if !__inf_need(u, 48) { return false }
-		__inf_take(u, 48)
-		u.part = 2
-	}
-	if u.part == 2 {
-		if u.flags & 4 != 0 {
-			if !__inf_need(u, 16) { return false }
-			u.left = __inf_take(u, 16)
-		}
-		u.part = 3
-	}
-	if u.part == 3 {
-		while u.flags & 4 != 0 && u.left > 0 {
-			if !__inf_need(u, 8) { return false }
-			__inf_take(u, 8)
-			u.left -= 1
-		}
-		u.part = 4
-	}
-	// A name and a comment, each up to a zero.
-	while u.part == 4 || u.part == 5 {
-		if u.flags & (8 << (u.part - 4)) != 0 {
-			if !__inf_need(u, 8) { return false }
-			if __inf_take(u, 8) != 0 { continue }
-		}
-		u.part += 1
-	}
-	if u.flags & 2 != 0 {
-		if !__inf_need(u, 16) { return false }
-		__inf_take(u, 16)
-	}
-	u.part = 0
-	return true
-}
-
-// The checksum and the size at the end. False when the piece ends before.
-fn __inf_trailer(u Unpacker) !bool {
-	if u.part == 0 {
-		__inf_take(u, u.nbits & 7)
-		u.part = 1
-	}
-	if u.kind == 0 { return true }
-	if u.part == 1 {
-		if !__inf_need(u, 32) { return false }
-		v := __inf_take(u, 32)
-		// zlib writes it with the highest byte first.
-		if u.kind == 1 { v = ((v & 255) << 24) | ((v & 0xFF00) << 8) | ((v >> 8) & 0xFF00) | (v >> 24) }
-		if v != u.sum { fail "broken data: the checksum is wrong" }
-		if u.kind == 1 { return true }
-		u.part = 2
-	}
-	if !__inf_need(u, 32) { return false }
-	if __inf_take(u, 32) != u.size & 0xFFFFFFFF { fail "broken data: the size is wrong" }
-	return true
-}
-
-fn __def_all(kind int, data str, level int) str {
-	p := __def_new(kind, level, len(data))
-	__def_feed(p, data)
-	__def_end(p)
-	return __as_str(p.out)
+	__inf_done(u)?
 }
 
 // ---- files ----
