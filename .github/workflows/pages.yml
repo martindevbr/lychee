@@ -23,20 +23,22 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - name: Rust target for the playground
-        run: rustup target add wasm32-wasip1
-      - name: Build the compiler
-        run: cargo build --release
+      - name: Build the compiler from the pinned release
+        run: python3 tools/build.py --download
+      # Programs with threads run in the interpreter of the compiler in Rust while it is here.
       - name: Build the interpreter of the playground for WebAssembly
-        run: cargo build --release --target wasm32-wasip1
+        if: hashFiles('src/interp.rs') != ''
+        run: |
+          rustup target add wasm32-wasip1
+          cargo build --release --target wasm32-wasip1
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      # Builds the compiler of the playground too: lychee builds lyc, lyc builds it as WebAssembly.
+      # Builds the compiler of the playground too: lychee builds it as WebAssembly.
       - name: Build the site
         run: |
           pip install markdown==3.7
-          python site/build.py --lychee target/release/lychee --wasm target/wasm32-wasip1/release/lychee.wasm --out _site
+          python site/build.py --lychee target/release/lychee --out _site
       - uses: actions/setup-node@v4
         with:
           node-version: "22"

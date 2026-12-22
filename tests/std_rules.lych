@@ -1,0 +1,95 @@
+// Rules that the files of std/ keep, which no program shows when they break.
+// Run with: lychee test tests/std_rules.lych, from the root of the repository.
+import "std/fs"
+
+// Raw access to memory stays in a known set of files: the ones that are reviewed and run in the
+// checking mode of the interpreter (docs/SECURITY-REVIEW.md, which names them too). A new file
+// that needs it is added here on purpose, and one that no longer does is taken out.
+const RAW = "crypto crypto_aes crypto_bignum crypto_chacha crypto_ecdsa crypto_gcm crypto_password
+crypto_rsa crypto_sha512 crypto_sign crypto_x25519 db_log db_pages db_rows db_tables
+db_tree fs hash http http_client http_conn http_serve http_tls http_upload js linalg
+linalg_eigen linalg_loops linalg_solve os_chip os_chip_heap os_chip_math os_chip_text
+os_chip_trap os_linux os_linux_files os_linux_net os_linux_run os_wasm os_wasm_files
+os_windows os_windows_files os_windows_net os_windows_run prelude prelude_copies
+prelude_lists prelude_maps prelude_show prelude_sort prelude_system prelude_text
+prelude_threads prelude_trace tls13 tls13_handshake tls13_records tls_linux tls_windows ws
+ws_receive ws_send"
+
+// Intrinsics that take or give an address, and functions of the library that do.
+const NAMES = "__ld __st __ldb __stb __copy __fill __addr __syscall __take_str __take_bytes __settid
+__call2 __callf __buf __word __alloc __raw __rawfree __release __salloc __sfree __chunk
+__xchg __cas __xadd __move __memeq __mk __str_at"
+
+fn words(text str) []str {
+	return split(replace(text, "\n", " "), " ")
+}
+
+fn in_name(c int) bool {
+	return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_'
+}
+
+// True when a line, up to its comment, declares a function of the system or has one of the names.
+fn is_raw(line str, names map[str]bool) bool {
+	if starts_with(line, "extern ") { return true }
+	code := split(line, "//")[0]
+	start := -1
+	for i in 0..len(code) + 1 {
+		if i < len(code) && in_name(code[i]) {
+			if start < 0 { start = i }
+			continue
+		}
+		if start >= 0 && has(names, code[start..i]) { return true }
+		start = -1
+	}
+	return false
+}
+
+test "raw memory stays in known files" {
+	names := make(map[str]bool)
+	for n in words(NAMES) { names[n] = true }
+	assert len(names) == 29
+	found := make([]str, 0)
+	for f in list_dir("std")? {
+		if !ends_with(f, ".lych") { continue }
+		if any(split(read_file("std/${f}")?, "\n"), line => is_raw(line, names)) { append(found, f[..len(f) - 5]) }
+	}
+	sort_strs(found)
+	known := words(RAW)
+	for f in found {
+		if !contains(known, f) { println("std/${f}.lych uses raw memory now") }
+	}
+	for f in known {
+		if !contains(found, f) { println("std/${f}.lych does not use raw memory any more") }
+	}
+	assert found == known
+}
+
+// The size class of a block for n bytes and the size of a class, as in the prelude and in
+// compiler/lower_expr.lych.
+fn class_of(n int) int {
+	if n <= 56 { return max((n + 23) >> 4, 2) }
+	c := 5
+	while 64 << (c - 4) < n + 8 { c += 1 }
+	return c
+}
+
+fn size_of(c int) int {
+	if c <= 4 { return c << 4 }
+	return 64 << (c - 4)
+}
+
+// __tail and __piece of the prelude read whole words of 8 bytes, and the checking mode lets
+// them, because no block ends inside one.
+test "a block has room for whole words" {
+	sizes := [65528, 65529, 1 << 20, (1 << 30) + 7]
+	for n in 0..5000 { append(sizes, n) }
+	for n in sizes {
+		room := size_of(class_of(n)) - 8
+		assert room % 8 == 0 && room >= (n + 7) / 8 * 8
+	}
+	for f in ["std/prelude.lych", "compiler/lower_expr.lych"] {
+		text := read_file(f)?
+		assert contains(text, "if n <= 56 { return max((n + 23) >> 4, 2) }")
+		assert contains(text, "if c <= 4 { return c << 4 }\n\treturn 64 << (c - 4)")
+	}
+}

@@ -84,7 +84,7 @@ def download():
         pin = json.load(f)
     asset = pin["assets"][HOST]
     if len(asset["sha256"]) != 64:
-        sys.exit("tools/seed.json pins no release yet: write the version and the sums of SHA256SUMS there")
+        sys.exit("tools/seed.json has no SHA-256 for %s: write the version and the sums of SHA256SUMS of that release there" % asset["file"])
     # The variable is for tests against a server on this machine; the sum is checked all the same.
     base = os.environ.get("LYCHEE_RELEASE_URL") or pin["url"].replace("{version}", pin["version"])
     url = base.rstrip("/") + "/" + asset["file"]
@@ -149,6 +149,17 @@ def install(built, out):
     step("written " + os.path.relpath(out, ROOT) if out.startswith(ROOT) else "written " + out)
 
 
+def same_version():
+    """The compiler in Rust has its version in Cargo.toml: while it is here, that is VERSION too."""
+    cargo = os.path.join(ROOT, "Cargo.toml")
+    if not os.path.exists(cargo):
+        return
+    with open(cargo, encoding="utf-8") as f, open(os.path.join(ROOT, "VERSION"), encoding="utf-8") as g:
+        version = g.read().strip()
+        if '\nversion = "%s"\n' % version not in f.read():
+            sys.exit("VERSION says %s and Cargo.toml says something else" % version)
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--seed")
@@ -157,6 +168,7 @@ def main():
     ap.add_argument("--download", action="store_true")
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args()
+    same_version()
     targets = ["windows", "linux"] if a.target == "both" else [a.target]
     if a.out and len(targets) > 1:
         sys.exit("--out takes one target")

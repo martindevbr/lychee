@@ -1,9 +1,15 @@
 name: Release
 
-# Pushing a tag such as v0.11.0 builds the compiler for Windows and Linux, packs each with
-# LICENSE and a README, and publishes a GitHub release whose notes are the section of that
-# version in CHANGELOG.md. The asset names do not carry the version, so the latest release
-# is always at https://github.com/martindevbr/lychee/releases/latest/download/<name>.
+# Pushing a tag such as v0.15.0 builds the compiler for Windows and Linux, tests both, packs
+# each with LICENSE and a README, and publishes a GitHub release whose notes are the section of
+# that version in CHANGELOG.md. The asset names do not carry the version, so the latest release
+# is always at https://github.com/martindevbr/lychee/releases/latest/download/<name>, where
+# `lychee upgrade`, install.sh and install.ps1 look for it: their names and what is in them stay.
+#
+# The compiler is built by the release pinned in tools/seed.json. tools/build.py builds it again
+# with the result until two builds in a row are the same file, so what is released was written
+# by itself. The jobs that test it repeat the proof: the released file for each system, run
+# there, writes both released files byte by byte.
 
 on:
   push:
@@ -13,54 +19,88 @@ permissions:
   contents: read
 
 jobs:
-  windows:
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v4
-      - name: Build
-        shell: bash
-        env:
-          # Link the C runtime statically, so the exe needs no Visual C++ redistributable.
-          RUSTFLAGS: -C target-feature=+crt-static
-        run: cargo build --release --locked
-      - name: Test
-        shell: bash
-        run: |
-          set -e
-          for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
-            target/release/lychee.exe test "$f"
-          done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: windows
-          path: target/release/lychee.exe
-
-  linux:
+  build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build a static executable
+      - name: Check the version
+        run: |
+          if [ "$GITHUB_REF_NAME" != "v$(cat VERSION)" ]; then
+            echo "the tag $GITHUB_REF_NAME does not match VERSION, $(cat VERSION)"
+            exit 1
+          fi
+      - name: Build for both systems
         run: |
           set -e
-          sudo apt-get update
-          sudo apt-get install -y musl-tools
-          rustup target add x86_64-unknown-linux-musl
-          cargo build --release --locked --target x86_64-unknown-linux-musl
+          python3 tools/build.py --download --target both
+          file target/release/lychee | grep -Eq "static(ally|-pie) linked"
+          test "$(target/release/lychee version)" = "lychee $(cat VERSION)"
+          (cd target/release && sha256sum lychee lychee.exe)
+      - uses: actions/upload-artifact@v4
+        with:
+          name: bin
+          path: |
+            target/release/lychee
+            target/release/lychee.exe
+
+  windows:
+    needs: build
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: bin
+      - name: The released compiler writes itself, and the one for Linux
+        shell: bash
+        run: |
+          set -e
+          mkdir -p target
+          bin/lychee.exe build --target windows compiler/lyc.lych -o target/again.exe
+          bin/lychee.exe build --target linux compiler/lyc.lych -o target/again
+          cmp bin/lychee.exe target/again.exe
+          cmp bin/lychee target/again
+      - name: Test
+        shell: bash
+        run: |
+          set -e
+          for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
+            bin/lychee.exe test "$f"
+          done
+      - name: Install script and upgrade, against a local fake release
+        run: powershell -NoProfile -ExecutionPolicy Bypass -File tests/install/test_install.ps1 bin/lychee.exe
+
+  linux:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: bin
+          path: bin
+      - name: The released compiler writes itself, and the one for Windows
+        run: |
+          set -e
+          mkdir -p target
+          # Artifacts do not keep the permission to run.
+          chmod 755 bin/lychee
+          bin/lychee build --target linux compiler/lyc.lych -o target/again
+          bin/lychee build --target windows compiler/lyc.lych -o target/again.exe
+          cmp bin/lychee target/again
+          cmp bin/lychee.exe target/again.exe
       - name: Test
         run: |
           set -e
-          lychee=target/x86_64-unknown-linux-musl/release/lychee
-          file "$lychee" | grep -Eq "static(ally|-pie) linked"
           for f in tests/*.lych compiler/tests.lych compiler/*_tests.lych; do
-            "$lychee" test "$f"
+            bin/lychee test "$f"
           done
-      - uses: actions/upload-artifact@v4
-        with:
-          name: linux
-          path: target/x86_64-unknown-linux-musl/release/lychee
+      - name: Install script and upgrade, against a local fake release
+        run: sh tests/install/test_install.sh bin/lychee
 
   publish:
-    needs: [windows, linux]
+    needs: [build, windows, linux]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -68,15 +108,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/download-artifact@v4
         with:
+          name: bin
           path: bin
-      - name: Check the version
-        run: |
-          version="${GITHUB_REF_NAME#v}"
-          if ! grep -q "^version = \"$version\"$" Cargo.toml; then
-            echo "the tag $GITHUB_REF_NAME does not match the version in Cargo.toml"
-            exit 1
-          fi
-          echo "VERSION=$version" >> "$GITHUB_ENV"
+      - name: Version
+        run: echo "VERSION=$(cat VERSION)" >> "$GITHUB_ENV"
       - name: Release notes from CHANGELOG.md
         run: |
           awk -v v="$VERSION" '/^## / { if (on) exit; on = ($2 == v); next } on' CHANGELOG.md > notes.md
@@ -104,8 +139,8 @@ jobs:
           The install scripts in the repository do this for you.
           EOF
           done
-          cp bin/windows/lychee.exe pack/windows/
-          cp bin/linux/lychee pack/linux/
+          cp bin/lychee.exe pack/windows/
+          cp bin/lychee pack/linux/
           chmod 755 pack/linux/lychee
           (cd pack/windows && zip -9 ../../dist/lychee-windows-x86_64.zip lychee.exe LICENSE README.txt)
           tar -czf dist/lychee-linux-x86_64.tar.gz --owner=0 --group=0 -C pack/linux lychee LICENSE README.txt
