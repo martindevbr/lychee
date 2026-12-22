@@ -263,7 +263,7 @@ def plant(parts):
         for name, args in (("loops", ["--cases", "30"]), ("floats", ["--programs", "15"]), ("refs", ["--programs", "8"])):
             if subprocess.run([sys.executable, os.path.join(tools, f"fuzz_{name}.py"), "--arm", "--seed", "12", *args], capture_output=True, env=env).returncode:
                 found.append(name)
-        some = [os.path.join(ROOT, "tests", f) for f in ("core.lych", "numbers.lych", "functions.lych", "hash.lych", "library.lych", "proc.lych", "modules.lych")]
+        some = [os.path.join(ROOT, "tests", f) for f in ("core.lych", "numbers.lych", "functions.lych", "hash.lych", "library.lych", "proc.lych", "process.lych", "modules.lych")]
         if check_all(EDGES + TRACES + some, "", True, broken) or check_all([os.path.join(ROOT, "tests", "threads.lych")], "weak", True, broken):
             found.append("suites")
         if what == "nothing":
