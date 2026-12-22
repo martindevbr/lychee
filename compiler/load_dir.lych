@@ -166,25 +166,10 @@ fn ld_needs_package(path str, prog PxProgram, diags []PxDiag) bool {
 		p := px_parse_outline(read_file(other) or "", n)
 		if ld_has_main(p) { continue }
 		for it in p.unit.items {
-			for d in ld_defined(it.k) {
+			for d in px_defined(it.k) {
 				if has(missing, d) { return true }
 			}
 		}
 	}
 	return false
-}
-
-// The names that an item of a file defines.
-fn ld_defined(k PxIk) []str {
-	match k {
-		ItFn(f) { return [f.name] }
-		ItStruct(n, _, _, _) { return [n] }
-		ItEnum(n, _, ms, _) {
-			out := [n]
-			for m in ms { append(out, m.name) }
-			return out
-		}
-		ItConst(n, _) { return [n] }
-		else { return [] }
-	}
 }
