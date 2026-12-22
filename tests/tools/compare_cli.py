@@ -122,8 +122,8 @@ def tree(root, skip=()):
 # Differences that are intended: what lyc prints, and what lychee prints in its place. Only the
 # compiler in Lychee makes WebAssembly.
 INTENDED = {
-    b"--target windows|linux|wasm  system": b"--target windows|linux      system",
-    b"`--target windows`, `--target linux` or `--target wasm`": b"`--target windows` or `--target linux`",
+    b"--target windows|linux|wasm|esp32c3  system": b"--target windows|linux      system",
+    b"`--target windows`, `--target linux`, `--target wasm` or `--target esp32c3`": b"`--target windows` or `--target linux`",
 }
 
 

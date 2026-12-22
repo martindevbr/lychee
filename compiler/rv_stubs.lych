@@ -1,0 +1,300 @@
+// Machine code for a RISC-V chip that is not a function of the program: start, exceptions, and the primitives of std/os_chip*.lych.
+//
+// Written as instructions of rv_lir.lych on machine registers, so that rv_emit.lych encodes them.
+
+import "rv_emit.lych"
+
+// Addresses of the image and the memory, for RX_IMAGE.
+const RA_DATA = 0
+const RA_GLOBALS_END = 1
+const RA_HEAP_END = 2
+const RA_TYPES = 3
+const RA_IMAGE = 4
+const RA_CODE = 5
+const RA_TRACE = 6
+const RA_MESSAGES = 7
+const RA_EXCEPTION = 8
+
+struct RvStub {
+	code []RvInst
+	// instruction before which an address goes, RA_ and register
+	marks []RvFix
+	frame int
+}
+
+fn ru_new(frame int) RvStub {
+	return RvStub{code: [], marks: [], frame: frame}
+}
+
+fn ru_op(s RvStub, op int, d int, a int, b int) {
+	append(s.code, RvInst{op: op, d: d, a: a, b: b})
+}
+
+fn ru_imm(s RvStub, op int, d int, a int, imm int) {
+	append(s.code, RvInst{op: op, d: d, a: a, imm: imm})
+}
+
+fn ru_store(s RvStub, base int, off int, v int) {
+	append(s.code, RvInst{op: RV_SW, a: base, b: v, imm: off})
+}
+
+fn ru_load(s RvStub, d int, base int, off int) {
+	ru_imm(s, RV_LW, d, base, off)
+}
+
+fn ru_li(s RvStub, d int, v int) {
+	ru_imm(s, RV_LI, d, 0, v)
+}
+
+fn ru_address(s RvStub, d int, what int) {
+	append(s.marks, RvFix{at: len(s.code), kind: RX_IMAGE, to: what, reg: d})
+}
+
+fn ru_label(s RvStub, l int) {
+	append(s.code, RvInst{op: RV_LABEL, x: l})
+}
+
+fn ru_branch(s RvStub, op int, a int, b int, l int) {
+	append(s.code, RvInst{op: op, a: a, b: b, x: l})
+}
+
+fn ru_raw(s RvStub, v int) {
+	append(s.code, RvInst{op: RV_RAW, imm: v})
+}
+
+fn ru_ret(s RvStub) {
+	// jalr x0, 0(ra)
+	ru_raw(s, 0x00008067)
+}
+
+fn ru_call(s RvStub, f int) {
+	append(s.code, RvInst{op: RV_CALL, x: f})
+}
+
+fn ru_link(s RvStub) {
+	// jalr x0, 0(t0)
+	ru_raw(s, 0x00028067)
+}
+
+// csrrw x0, csr, reg and csrrs reg, csr, x0
+fn ru_csr_set(s RvStub, csr int, reg int) {
+	ru_raw(s, (csr << 20) | (reg << 15) | 0x1073)
+}
+
+fn ru_csr_get(s RvStub, reg int, csr int) {
+	ru_raw(s, (csr << 20) | (reg << 7) | 0x2073)
+}
+
+fn ru_saved() []int {
+	return [8, 9, 18, 19, 20, 21, 22, 23, 24, 25, 26, 27]
+}
+
+// The first instructions: registers, memory, the watchdogs, then the program.
+fn ru_start(board [][]int, entry int) RvStub {
+	s := ru_new(0)
+	// No interrupts.
+	ru_csr_set(s, 0x300, 0)
+	ru_address(s, 3, RA_DATA)
+	ru_op(s, RV_MV, 2, 3, 0)
+	ru_address(s, 10, RA_EXCEPTION)
+	ru_csr_set(s, 0x305, 10)
+	// Globals are 0.
+	ru_op(s, RV_MV, 10, 3, 0)
+	ru_address(s, 11, RA_GLOBALS_END)
+	ru_label(s, 0)
+	ru_branch(s, RV_BGEU, 10, 11, 1)
+	ru_store(s, 10, 0, 0)
+	ru_imm(s, RV_ADDI, 10, 10, 4)
+	append(s.code, RvInst{op: RV_J, x: 0})
+	ru_label(s, 1)
+	// [address, value] and [address, bits to clear, bits to set]
+	for w in board {
+		ru_li(s, 10, w[0])
+		if len(w) == 3 {
+			ru_load(s, 11, 10, 0)
+			ru_li(s, 12, w[1] ^ -1)
+			ru_op(s, RV_AND, 11, 11, 12)
+			ru_li(s, 12, w[2])
+			ru_op(s, RV_OR, 11, 11, 12)
+		} else {
+			ru_li(s, 11, w[1])
+		}
+		ru_store(s, 10, 0, 11)
+	}
+	ru_address(s, 10, RA_TYPES)
+	append(s.code, RvInst{op: RV_SG, b: 10, x: -1})
+	ru_call(s, entry)
+	ru_li(s, 10, 0)
+	ru_halt(s)
+	return s
+}
+
+fn ru_halt(s RvStub) {
+	ru_csr_set(s, 0x300, 0)
+	ru_label(s, 9)
+	// wfi
+	ru_raw(s, 0x10500073)
+	append(s.code, RvInst{op: RV_J, x: 9})
+}
+
+// The processor comes here on an exception. Nothing goes on after the report, so the stack for
+// it is the end of the heap.
+fn ru_exception(report int) RvStub {
+	s := ru_new(0)
+	ru_csr_get(s, 10, 0x342)
+	ru_csr_get(s, 11, 0x343)
+	ru_op(s, RV_MV, 12, 2, 0)
+	ru_csr_get(s, 13, 0x341)
+	ru_op(s, RV_MV, 14, 1, 0)
+	ru_address(s, 2, RA_HEAP_END)
+	ru_call(s, report)
+	return s
+}
+
+// The short helpers, called with `jal t0` and the object in t6; they change t5 and t6 only.
+// Objects are at and above gp; below are 0 and the constants in the flash memory, which are
+// not counted.
+fn ru_retain() RvStub {
+	s := ru_new(0)
+	ru_branch(s, RV_BLTU, RV_T6, 3, 0)
+	ru_load(s, RV_T5, RV_T6, -8)
+	ru_imm(s, RV_ADDI, RV_T5, RV_T5, 1)
+	ru_store(s, RV_T6, -8, RV_T5)
+	ru_label(s, 0)
+	ru_link(s)
+	return s
+}
+
+fn ru_release(free int) RvStub {
+	s := ru_new(64)
+	ru_branch(s, RV_BLTU, RV_T6, 3, 0)
+	ru_load(s, RV_T5, RV_T6, -8)
+	ru_imm(s, RV_ADDI, RV_T5, RV_T5, -1)
+	ru_store(s, RV_T6, -8, RV_T5)
+	ru_branch(s, RV_BEQ, RV_T5, 0, 1)
+	ru_label(s, 0)
+	ru_link(s)
+	ru_label(s, 1)
+	// Everything that a call may change is kept for the caller, which knows of no call here.
+	regs := [1, 10, 11, 12, 13, 14, 15, 16, 17, 6, 7, 28, 29]
+	ru_imm(s, RV_ADDI, 2, 2, -64)
+	ru_store(s, 2, 60, RV_LINK)
+	for k, r in regs { ru_store(s, 2, 4 * k, r) }
+	ru_op(s, RV_MV, 10, RV_T6, 0)
+	ru_call(s, free)
+	for k, r in regs { ru_load(s, r, 2, 4 * k) }
+	ru_load(s, RV_LINK, 2, 60)
+	ru_imm(s, RV_ADDI, 2, 2, 64)
+	ru_link(s)
+	return s
+}
+
+// After `jal t0` come the number of the message (2 bytes) and the place (4 bytes).
+fn ru_trap(report int, to_data int) RvStub {
+	s := ru_new(0)
+	ru_op(s, RV_MV, 14, 1, 0)
+	ru_address(s, 10, RA_MESSAGES)
+	// The code can be read at the other address of the flash memory.
+	ru_li(s, 15, to_data)
+	ru_op(s, RV_ADD, 15, 15, RV_LINK)
+	ru_imm(s, RV_LBU, 12, 15, 1)
+	ru_imm(s, RV_SLLI, 12, 12, 8)
+	ru_imm(s, RV_LBU, 13, 15, 0)
+	ru_op(s, RV_OR, 12, 12, 13)
+	ru_imm(s, RV_SLLI, 12, 12, 2)
+	ru_op(s, RV_ADD, 10, 10, 12)
+	ru_load(s, 10, 10, 0)
+	ru_li(s, 11, 0)
+	for k in 0..4 {
+		ru_imm(s, RV_SLLI, 11, 11, 8)
+		ru_imm(s, RV_LBU, 12, 15, 5 - k)
+		ru_op(s, RV_OR, 11, 11, 12)
+	}
+	ru_op(s, RV_MV, 12, 2, 0)
+	ru_op(s, RV_MV, 13, RV_LINK, 0)
+	ru_call(s, report)
+	return s
+}
+
+// __guard(rec, f, a) and __unwind(rec), as in x64.lych: the first saves what a function must
+// keep and calls f(a), the second comes back to it from anywhere deeper.
+fn ru_guard() RvStub {
+	s := ru_new(64)
+	ru_imm(s, RV_ADDI, 2, 2, -64)
+	ru_store(s, 2, 60, 1)
+	for k, r in ru_saved() { ru_store(s, 2, 8 + 4 * k, r) }
+	ru_store(s, 2, 4, 10)
+	ru_store(s, 10, 0, 2)
+	ru_op(s, RV_MV, 10, 14, 0)
+	ru_op(s, RV_MV, 11, 15, 0)
+	ru_load(s, RV_T5, 12, 0)
+	// jalr ra, 0(t5)
+	ru_raw(s, 0x000F00E7)
+	ru_load(s, RV_T5, 2, 4)
+	ru_store(s, RV_T5, 8, 0)
+	ru_store(s, RV_T5, 12, 0)
+	ru_load(s, 1, 2, 60)
+	ru_imm(s, RV_ADDI, 2, 2, 64)
+	ru_ret(s)
+	return s
+}
+
+fn ru_unwind() RvStub {
+	s := ru_new(0)
+	ru_load(s, 2, 10, 0)
+	ru_li(s, RV_T5, 1)
+	ru_store(s, 10, 8, RV_T5)
+	ru_store(s, 10, 12, 0)
+	for k, r in ru_saved() { ru_load(s, r, 2, 8 + 4 * k) }
+	ru_load(s, 1, 2, 60)
+	ru_imm(s, RV_ADDI, 2, 2, 64)
+	ru_li(s, 10, 0)
+	ru_li(s, 11, 0)
+	ru_ret(s)
+	return s
+}
+
+// The names of the functions made here. Some never have a call, because rv_select.lych puts
+// the instruction itself in its place.
+fn ru_names() []str {
+	return ["__guard", "__unwind", "__heap_lo", "__heap_hi", "__boot_args", "__halt", "__sp", "__pc", "__code_start", "__trace_table", "__reg_get", "__reg_set", "__divu32", "__remu32"]
+}
+
+fn ru_function(name str) RvStub {
+	if name == "__guard" { return ru_guard() }
+	if name == "__unwind" { return ru_unwind() }
+	s := ru_new(0)
+	if name == "__halt" {
+		ru_halt(s)
+		return s
+	}
+	if name == "__sp" { ru_op(s, RV_MV, 10, 2, 0) }
+	if name == "__pc" { ru_op(s, RV_MV, 10, 1, 0) }
+	if name == "__heap_lo" { ru_address(s, 10, RA_GLOBALS_END) }
+	if name == "__heap_hi" { ru_address(s, 10, RA_HEAP_END) }
+	if name == "__code_start" { ru_address(s, 10, RA_CODE) }
+	if name == "__trace_table" { ru_address(s, 10, RA_TRACE) }
+	if name == "__boot_args" {
+		// The word at 12 of the image has their offset.
+		ru_address(s, 11, RA_IMAGE)
+		ru_load(s, 10, 11, 12)
+		ru_op(s, RV_ADD, 10, 10, 11)
+	}
+	ru_ret(s)
+	return s
+}
+
+fn ru_emit(h RvHost, name str, s RvStub) RvCode {
+	e := RvEmit{h: h, loc: [], al: RvAlloc{}, frame: s.frame, out: [], label_at: make([]int, 10), label_after: make([]int, 10)}
+	k := 0
+	for n in 0..len(s.code) + 1 {
+		while k < len(s.marks) && s.marks[k].at == n {
+			m := s.marks[k]
+			rv_fix(e, RX_IMAGE, m.to, m.reg)
+			rv_put_address(e.out, m.reg)
+			k += 1
+		}
+		if n < len(s.code) { rv_inst(e, s.code[n]) }
+	}
+	return rv_finish(e, name)
+}

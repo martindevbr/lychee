@@ -262,6 +262,32 @@ Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user
 
 **Traces.** A program cannot read its stack. The compiler writes the offset, file and line of every call to the custom section `lychee`, and the loader puts them together with the stack of a JavaScript `Error`. This costs nothing while the program runs.
 
+## RISC-V for chips
+
+`--target esp32c3`, also only in the compiler in Lychee; [docs/EMBEDDED.md](EMBEDDED.md) has the user's side, the memory and the reasons. The optimized form has values of 64 bits and the chip registers of 32, so there is one more form between the two:
+
+| File | Contents |
+|---|---|
+| `compiler/rv.lych` | which functions are kept, constants and globals, the image |
+| `compiler/rv_range.lych` | the range of every register, parameter, result and global, through the whole program |
+| `compiler/rv_lir.lych` | the second form: a flat list of RISC-V instructions on values of 32 bits |
+| `compiler/rv_select.lych`, `rv_arith.lych` | from the first form to the second |
+| `compiler/rv_flow.lych`, `rv_alloc.lych` | what is needed later, copies and unused instructions, linear scan |
+| `compiler/rv_emit.lych`, `rv_enc.lych`, `rv_stubs.lych` | frames, moves around calls, the size of jumps; encoding, 2 bytes where possible; the start, exceptions and short helpers |
+| `compiler/rv_trace.lych`, `rv_elf.lych` | the table for traces, the ELF file |
+| `compiler/rv_decode.lych`, `rv_sim.lych` | the simulator, which shares nothing with the encoder |
+| `std/os_chip*.lych` | the system layer: serial port and time, heap, traps, division, floats |
+
+**Halves.** Register `v` becomes the values `32 + 2v` and `33 + 2v`. When its range is from 0 to 2^32 - 1 the upper half is `x0`, and when it is from -2^31 to 2^31 - 1 it is the sign of the lower one, made where somebody asks for it. Parameters and results that always fit travel in one register. The ranges must hold whatever the order of the calls, so the analysis starts from no value at all and only grows; a range that keeps growing goes to the next of a few sizes. Functions that are values, or that machine code calls, take any 64-bit numbers.
+
+**Checks.** The carry of a sum is `sltu`. An overflow shows in the signs: with a second operand of known sign two of them are enough, else three. `add`, `sub` and products of numbers that cannot leave 64 bits have none.
+
+**Counts of references and traps** are calls of three short functions with `jal t0`, so that `ra` stays and a function without other calls needs no frame. The object is in `t6`. After the call for a trap come the number of the message and the place, which the trap reads as data.
+
+**Traces.** Each frame has its size in the table, and the return address at its top; the start of each function makes the frame first of all, so the walk is right at any instruction where a load can fail.
+
+**Finding an error.** `lyc code` prints the second form with the registers. `tests/tools/chip.py FILE` compares a file with native, and the fuzzers with `--chip` keep the program that differs in `target/`.
+
 ## Adding a target
 
 What the compiler knows about a system, apart from its code generator, is one entry of `tg_of` in [compiler/target.lych](../compiler/target.lych): its name for `--target`, the files of its system layer, the file that `std/tls` stands for, and what it lacks. A new target supplies:
@@ -269,10 +295,10 @@ What the compiler knows about a system, apart from its code generator, is one en
 1. **An entry in `tg_of`** and a bit for it in the modes of `load.lych` (`LD_WASM`).
 2. **A system layer** `std/os_<name>.lych`, also in `compiler/std_files.lych`, with every `__os_` function that `std/os_linux.lych` defines, with the same signatures. What the system does not have gets a body that does nothing and a line in `lacks`: the functions, what they are for, and the `fix:`. `tg_missing` then reports each place in the user's files from which the library reaches one. Memory starts with `__os_pages`, output with `__os_write`, the end with `__os_exit`; a system without files can begin with these.
 3. **A code generator** from the optimized functions of a `BkProg` to bytes: `xm_generate` with `ra_allocate` for a machine with registers, or `wm_generate`. `src/interp.rs` says in the fewest lines what each instruction means. What it needs of the program around them: the type table (`xm_type_table`), the static objects (`xm_static_at` has the layout), the globals, `__types` set before `__entry`, and the position of each call for the trace.
-4. **The primitives**: `__setgb __gsize __xchg __cas __xadd __pause __guard __unwind __sp __pc __code_start __trace_table __stop_word`, and `__trace` if the stack is not laid out as on x86-64. They can be machine code (`bk_is_stub`) or Lychee: a function `__wasm_NAME` of the layer takes the place of `__NAME`. What the generator calls by itself goes into `lw_roots`, else its body is never read.
+4. **The primitives**: `__setgb __gsize __xchg __cas __xadd __pause __guard __unwind __sp __pc __code_start __trace_table __stop_word`, and `__trace` if the stack is not laid out as on x86-64. They can be machine code (`bk_is_stub`) or Lychee: a function of the layer with the prefix of the target (`__wasm_NAME`, `__chip_NAME`) takes the place of `__NAME` or `NAME` of the prelude. What the generator calls by itself goes into `lw_roots`, else its body is never read.
 5. **Instructions the machine lacks** as functions of the layer (`BkProg.helpers`), and passes it is better off without (`OpOpts`).
 6. **A file format**, like `pe.lych`, `elf.lych` and the end of `wasm.lych`.
-7. **A line in `lyc_compile`**, and tests: `tests/tools/wasm.py` compares any program with the native one, and the random programs of `fuzz_loops.py`, `fuzz_floats.py` and `fuzz_refs.py` found most of the errors planted in this generator.
+7. **A line in `lyc_compile`**, and tests: `tests/tools/wasm.py` compares any program with the native one, and the random programs of `fuzz_loops.py`, `fuzz_floats.py` and `fuzz_refs.py` found most of the errors planted in the two generators that exist besides x86-64.
 
 ## Debugging
 
