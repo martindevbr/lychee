@@ -1,4 +1,4 @@
-// `doc`: public names with the comments above them, as text: of a file or a module, or of
+// `doc`: public names with the comments above them, as text: of a file, a package or a module, or of
 // single functions of the library, wherever they are.
 
 import "std/fs"
@@ -6,8 +6,11 @@ import "ast.lych"
 import "check_names.lych"
 import "lexer.lych"
 import "load.lych"
+import "load_dir.lych"
 import "lsp_show.lych"
 import "parser.lych"
+import "paths.lych"
+import "pkg.lych"
 import "printer.lych"
 import "summary.lych"
 
@@ -65,8 +68,38 @@ fn do_modules() []str {
 	return out
 }
 
-// The entries of a module or file. Fails when it cannot be read or parsed.
+// The files behind a path: a file, or those of a package in a directory or from git.
+fn do_files(path str) ![]str {
+	at := path
+	if pk_is_package(path) && !file_exists(path) && !is_dir(path) {
+		var project ?PkProject = none
+		root := pk_find_root(".")
+		if root != "" { project = pk_load_project(root)? }
+		r := pk_resolve(project, pk_cache_dir(), path, [])
+		if r.file == "" { fail r.msg }
+		at = r.file
+	}
+	if !is_dir(at) { return [at] }
+	out := make([]str, 0)
+	for n in ld_dir_names(at) {
+		file := n
+		if at != "." { file = px_join(at, n) }
+		if !ld_test_name(n) && !ld_has_main(px_parse_outline(ld_read(file) or "", n)) { append(out, file) }
+	}
+	if len(out) == 0 { fail "the directory '${replace(path, "\\", "/")}' has no files for a package" }
+	return out
+}
+
+// The entries of a module, a file or a package. Fails when it cannot be read or parsed.
 fn do_module(path str) ![]DoEntry {
+	out := make([]DoEntry, 0)
+	for f in do_files(path)? {
+		for e in do_file(f)? { append(out, e) }
+	}
+	return out
+}
+
+fn do_file(path str) ![]DoEntry {
 	key := path
 	while ends_with(key, ".lych") { key = key[..len(key) - 5] }
 	src := sm_std(key)
@@ -83,9 +116,9 @@ fn do_module(path str) ![]DoEntry {
 	return out
 }
 
-// A word that names a file or a module, not a function.
+// A word that names a file, a directory or a module, not a function.
 fn do_is_module(w str) bool {
-	return contains(w, "/") || contains(w, "\\") || ends_with(w, ".lych") || w == "core"
+	return contains(w, "/") || contains(w, "\\") || ends_with(w, ".lych") || w == "core" || is_dir(w)
 }
 
 // The text for the words after `doc`: files and modules, names, or both. Names are looked for
@@ -127,7 +160,7 @@ fn do_text(words []str) !str {
 
 fn do_command(words []str) int {
 	if len(words) == 0 {
-		print_err("usage: lychee doc <file|module|function...>, such as `lychee doc sort_by` or `lychee doc std/time`\n")
+		print_err("usage: lychee doc <file|dir|module|function...>, such as `lychee doc sort_by` or `lychee doc std/time`\n")
 		return 1
 	}
 	text := do_text(words) catch e {

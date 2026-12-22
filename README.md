@@ -1,8 +1,8 @@
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.png">
-    <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.png">
-    <img alt="Lychee Lang" src="assets/banner-light.png" width="720">
+    <source media="(prefers-color-scheme: dark)" srcset="assets/banner-dark.svg">
+    <source media="(prefers-color-scheme: light)" srcset="assets/banner-light.svg">
+    <img alt="Lychee" src="assets/banner-light.svg" width="720">
   </picture>
 </p>
 
@@ -18,7 +18,7 @@ Lychee is a small compiled language designed to be written by AI coding agents. 
 
 Each row sets Lychee against the best other language or library measured for that task: blue where Lychee is ahead, orange where it is behind, gray within 10%. The speed rows were measured just before version 0.14 on one desktop (AMD Ryzen 5 5600GT). How each number was taken, and its limits: [docs/MEASUREMENTS.md](docs/MEASUREMENTS.md).
 
-**Status: version 0.14, an early base.** It is not faster than Rust in general, and a whole session of a small model costs [1.5 to 2 times](docs/measurements/models.md#whole-sessions-of-a-model) one in Python. Read [what works](docs/STATUS.md) and the [limits](docs/LIMITS.md) before using it.
+**Status: version 0.15, an early base.** It is not faster than Rust in general, and a whole session of a small model costs [1.5 to 2 times](docs/measurements/models.md#whole-sessions-of-a-model) one in Python. Read [what works](docs/STATUS.md) and the [limits](docs/LIMITS.md) before using it.
 
 ## A program
 

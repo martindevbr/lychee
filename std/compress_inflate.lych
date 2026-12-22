@@ -1,0 +1,427 @@
+// Part of std/compress: unpacking deflate (RFC 1951) in pieces of any size.
+
+// What unpacking has done so far. A piece of the input may end anywhere, even inside a code:
+// the bits not used yet wait in bits, and step says what they begin.
+struct Unpacker {
+	// Most bytes that may come out in all; 0 is 100 MB.
+	max int
+	// Inside: what is around the deflate data, 0 nothing, 1 zlib, 2 gzip.
+	kind int
+	// 0 the header of the container, 1 a block, 2 the length of a stored block, 3 its bytes, 4 the
+	// sizes of the tables, 5 the lengths of the length codes, 6 those of the other codes, 7
+	// codes, 8 the trailer, 9 after the end.
+	step int
+	bits int
+	nbits int
+	// The piece being read: the next byte and the end.
+	at int
+	end int
+	// This block is the last one.
+	last bool
+	// The bytes that came out, with the 32 KB before them that copies may point to. base is where
+	// the present stream begins, summed how far the checksum has gone.
+	out []byte
+	base int
+	summed int
+	total int
+	sum int
+	size int
+	// Tables: see __inf_table. The lengths being read, how many there are and are wanted.
+	lits []int
+	dists []int
+	lens []int
+	nlens int
+	nlit int
+	ndist int
+	nclen int
+	// Bytes left of a stored block; flags and step inside a gzip header.
+	left int
+	flags int
+	part int
+}
+
+const __INF_MAX = 104857600
+// Entries of the tables: bits of the code, extra bits << 8, value << 16, and the type << 40: 0 a
+// byte, 1 a length or a distance, 2 the end of the block, 3 a second table at value with extra
+// bits, 4 no code.
+const __INF_LIT_BITS = 10
+const __INF_DIST_BITS = 9
+
+fn __inf_new(kind int, max int) Unpacker {
+	return Unpacker{max: max, kind: kind, sum: __inf_sum0(kind), out: make([]byte, 0), lits: make([]int, 1400), dists: make([]int, 700), lens: make([]int, 320)}
+}
+
+fn __inf_sum0(kind int) int {
+	if kind == 1 { return 1 }
+	return 0
+}
+
+// Takes bytes until n bits (56 at most) are there. False when the piece ends before.
+fn __inf_need(u Unpacker, n int) bool {
+	while u.nbits < n {
+		if u.at >= u.end { return false }
+		u.bits = u.bits | (__ldb(u.at) << u.nbits)
+		u.nbits += 8
+		u.at += 1
+	}
+	return true
+}
+
+fn __inf_take(u Unpacker, n int) int {
+	v := u.bits & ((1 << n) - 1)
+	u.bits = u.bits >> n
+	u.nbits -= n
+	return v
+}
+
+// Makes the table for the code lengths lens[from..from + n] into t: first an entry for each
+// value of `root` bits, then those of longer codes. kind: 0 plain numbers, 1 literals and
+// lengths, 2 distances. False when the lengths make no code, by the rules of zlib: too many
+// codes, or too few unless there is only one, of one bit.
+fn __inf_table(lens []int, from int, n int, root int, kind int, t []int) bool {
+	count := make([]int, 16)
+	for i in 0..n { count[lens[from + i]] += 1 }
+	left := 1
+	longest := 0
+	for k in 1..16 {
+		left = left * 2 - count[k]
+		if left < 0 { return false }
+		if count[k] > 0 { longest = k }
+	}
+	for i in 0..1 << root { t[i] = 4 << 40 }
+	if longest == 0 { return kind == 2 }
+	if left > 0 && (kind == 0 || longest != 1) { return false }
+	// The symbols in the order of their codes.
+	start := make([]int, 17)
+	for k in 1..16 { start[k + 1] = start[k] + count[k] }
+	sorted := make([]int, n)
+	for i in 0..n {
+		k := lens[from + i]
+		if k > 0 {
+			sorted[start[k]] = i
+			start[k] += 1
+		}
+	}
+	code := 0
+	used := 1 << root
+	low := -1
+	sub := 0
+	sub_bits := 0
+	i := 0
+	for k in 1..16 {
+		for x in 0..count[k] {
+			e := __inf_entry(kind, sorted[i], k)
+			i += 1
+			// The code with its first bit lowest, as it comes in the data.
+			back := 0
+			for b in 0..k { back = back | (((code >> b) & 1) << (k - 1 - b)) }
+			if k <= root {
+				at := back
+				while at < 1 << root {
+					t[at] = e
+					at += 1 << k
+				}
+			} else {
+				if back & ((1 << root) - 1) != low {
+					// A second table, as large as the codes with this beginning need.
+					low = back & ((1 << root) - 1)
+					sub = used
+					sub_bits = k - root
+					room := (1 << sub_bits) - (count[k] - x)
+					while room > 0 && sub_bits + root < longest {
+						sub_bits += 1
+						room = room * 2 - count[sub_bits + root]
+					}
+					used += 1 << sub_bits
+					if used > len(t) { return false }
+					for j in sub..used { t[j] = 4 << 40 }
+					t[low] = root | (sub_bits << 8) | (sub << 16) | (3 << 40)
+				}
+				at := back >> root
+				while at < 1 << sub_bits {
+					t[sub + at] = e
+					at += 1 << (k - root)
+				}
+			}
+			code += 1
+		}
+		code = code << 1
+	}
+	return true
+}
+
+fn __inf_entry(kind int, symbol int, bits int) int {
+	if kind == 0 || (kind == 1 && symbol < 256) { return bits | (symbol << 16) }
+	if kind == 1 {
+		if symbol == 256 { return bits | (2 << 40) }
+		s := symbol - 257
+		if s > 28 { return bits | (4 << 40) }
+		if s == 28 { return bits | (258 << 16) | (1 << 40) }
+		if s < 8 { return bits | ((s + 3) << 16) | (1 << 40) }
+		extra := s / 4 - 1
+		return bits | (extra << 8) | ((((4 + s % 4) << extra) + 3) << 16) | (1 << 40)
+	}
+	if symbol > 29 { return bits | (4 << 40) }
+	if symbol < 4 { return bits | ((symbol + 1) << 16) | (1 << 40) }
+	extra := symbol / 2 - 1
+	return bits | (extra << 8) | ((((2 + symbol % 2) << extra) + 1) << 16) | (1 << 40)
+}
+
+// Goes on with the piece from u.at to u.end until it is used up or the deflate data ends (step
+// 8). What comes out goes to the end of u.out.
+fn __inf_run(u Unpacker) ! {
+	while u.step < 8 {
+		if u.step == 7 {
+			if !__inf_codes(u)? { return }
+			u.step = 1
+			if u.last { u.step = 8 }
+		} else if u.step == 1 {
+			if !__inf_need(u, 3) { return }
+			u.last = __inf_take(u, 1) == 1
+			kind := __inf_take(u, 2)
+			if kind == 3 { fail "broken data: unknown block type" }
+			if kind == 0 {
+				// The rest of the byte is not used.
+				__inf_take(u, u.nbits & 7)
+				u.step = 2
+			} else if kind == 1 {
+				__inf_fixed(u)
+				u.step = 7
+			} else {
+				u.step = 4
+			}
+		} else if u.step == 2 {
+			if !__inf_need(u, 32) { return }
+			n := __inf_take(u, 16)
+			if __inf_take(u, 16) != n ^ 0xFFFF { fail "broken data: the length of a stored block is wrong" }
+			u.left = n
+			u.step = 3
+		} else if u.step == 3 {
+			// Bytes that were taken already come first.
+			while u.left > 0 && u.nbits >= 8 {
+				__inf_room(u, 1)?
+				append(u.out, byte(__inf_take(u, 8)))
+				u.left -= 1
+			}
+			n := min(u.left, u.end - u.at)
+			__inf_room(u, n)?
+			__inf_put(u, u.at, n)
+			u.at += n
+			u.left -= n
+			if u.left > 0 { return }
+			u.step = 1
+			if u.last { u.step = 8 }
+		} else if u.step == 4 {
+			if !__inf_need(u, 14) { return }
+			u.nlit = __inf_take(u, 5) + 257
+			u.ndist = __inf_take(u, 5) + 1
+			u.nclen = __inf_take(u, 4) + 4
+			if u.nlit > 286 || u.ndist > 30 { fail "broken data: too many codes" }
+			for i in 0..19 { u.lens[i] = 0 }
+			u.nlens = 0
+			u.step = 5
+		} else if u.step == 5 {
+			order := "\x10\x11\x12\x00\x08\x07\x09\x06\x0a\x05\x0b\x04\x0c\x03\x0d\x02\x0e\x01\x0f"
+			while u.nlens < u.nclen {
+				if !__inf_need(u, 3) { return }
+				u.lens[order[u.nlens]] = __inf_take(u, 3)
+				u.nlens += 1
+			}
+			// The distances are not known yet, so their table has room for this one.
+			if !__inf_table(u.lens, 0, 19, 7, 0, u.dists) { fail "broken data: wrong code lengths" }
+			u.nlens = 0
+			u.step = 6
+		} else {
+			if !__inf_lengths(u)? { return }
+			if u.lens[256] == 0 { fail "broken data: a block without an end" }
+			if !__inf_table(u.lens, 0, u.nlit, __INF_LIT_BITS, 1, u.lits) { fail "broken data: wrong literal codes" }
+			if !__inf_table(u.lens, u.nlit, u.ndist, __INF_DIST_BITS, 2, u.dists) { fail "broken data: wrong distance codes" }
+			u.step = 7
+		}
+	}
+}
+
+// Reads the code lengths of a block. False when the piece ends before.
+fn __inf_lengths(u Unpacker) !bool {
+	n := u.nlit + u.ndist
+	while u.nlens < n {
+		// Up to 7 bits of code and 7 more; near the end of the piece fewer may do.
+		__inf_need(u, 14)
+		e := u.dists[u.bits & 127]
+		if e >> 40 != 0 {
+			// Zeros stand in for the bits that a cut code lacks.
+			if u.nbits < 7 { return false }
+			fail "broken data: wrong code lengths"
+		}
+		k := e & 255
+		v := (e >> 16) & 0xFFFF
+		extra := 0
+		if v == 16 { extra = 2 }
+		if v == 17 { extra = 3 }
+		if v == 18 { extra = 7 }
+		if k + extra > u.nbits { return false }
+		__inf_take(u, k)
+		if v < 16 {
+			u.lens[u.nlens] = v
+			u.nlens += 1
+			continue
+		}
+		times := __inf_take(u, extra) + 3
+		value := 0
+		if v == 16 {
+			if u.nlens == 0 { fail "broken data: wrong code lengths" }
+			value = u.lens[u.nlens - 1]
+		}
+		if v == 18 { times += 8 }
+		if u.nlens + times > n { fail "broken data: wrong code lengths" }
+		for i in 0..times { u.lens[u.nlens + i] = value }
+		u.nlens += times
+	}
+	return true
+}
+
+fn __inf_fixed(u Unpacker) {
+	for i in 0..288 {
+		k := 8
+		if i > 143 { k = 9 }
+		if i > 255 { k = 7 }
+		if i > 279 { k = 8 }
+		u.lens[i] = k
+	}
+	for i in 288..320 { u.lens[i] = 5 }
+	__inf_table(u.lens, 0, 288, __INF_LIT_BITS, 1, u.lits)
+	__inf_table(u.lens, 288, 32, __INF_DIST_BITS, 2, u.dists)
+}
+
+// Counts n more bytes against the limit.
+fn __inf_room(u Unpacker, n int) ! {
+	u.total += n
+	if u.total > u.max { fail "the data unpacks to more than ${u.max} bytes; allow more with a larger limit" }
+}
+
+// Appends n bytes at p to u.out.
+fn __inf_put(u Unpacker, p int, n int) {
+	b := __addr(u.out)
+	have := __ld(b)
+	if have + n > __ld(b + 8) { __grow(b, 1, max(have + n, have * 2)) }
+	__copy(__ld(b + 16) + have, p, n)
+	__st(b, have + n)
+}
+
+// Decodes literals and copies until the end of the block: true; false when the piece ends
+// before. A code that the piece cuts is left whole for the next one.
+fn __inf_codes(u Unpacker) !bool {
+	lits := __buf(__addr(u.lits))
+	dists := __buf(__addr(u.dists))
+	list := __addr(u.out)
+	bits := u.bits
+	nbits := u.nbits
+	p := u.at
+	end := u.end
+	// The list keeps its length until the end; o is where the next byte goes.
+	base := __ld(list + 16)
+	o := base + __ld(list)
+	room := base + __ld(list + 8)
+	start := base + u.base
+	first := o
+	why := ""
+	done := false
+	while true {
+		// Room for the longest copy, which writes up to 7 bytes more than it has.
+		if o + 270 > room {
+			if u.total + (o - first) > u.max { break }
+			n := o - base
+			u.total += o - first
+			__st(list, n)
+			__grow(list, 1, max(n * 2, 4096))
+			base = __ld(list + 16)
+			o = base + n
+			room = base + __ld(list + 8)
+			start = base + u.base
+			first = o
+		}
+		if nbits < 48 {
+			if end - p >= 8 {
+				k := (62 - nbits) >> 3
+				bits = bits | ((__ld(p) & ((1 << (k * 8)) - 1)) << nbits)
+				p += k
+				nbits += k * 8
+			} else {
+				while nbits < 48 && p < end {
+					bits = bits | (__ldb(p) << nbits)
+					p += 1
+					nbits += 8
+				}
+			}
+		}
+		e := __ld(lits + (bits & 1023) * 8)
+		if e >> 40 == 3 { e = __ld(lits + (((e >> 16) & 0xFFFFFF) + ((bits >> 10) & ((1 << ((e >> 8) & 255)) - 1))) * 8) }
+		k := e & 255
+		if e >> 40 == 0 {
+			if k > nbits { break }
+			__stb(o, e >> 16)
+			o += 1
+			bits = bits >> k
+			nbits -= k
+			continue
+		}
+		if e >> 40 == 4 {
+			// Zeros stand in for the bits that a cut code lacks.
+			if nbits < 15 && p == end { break }
+			why = "broken data: a code that does not exist"
+			break
+		}
+		if e >> 40 == 2 {
+			if k > nbits { break }
+			bits = bits >> k
+			nbits -= k
+			done = true
+			break
+		}
+		x := (e >> 8) & 255
+		n := ((e >> 16) & 0xFFFFFF) + ((bits >> k) & ((1 << x) - 1))
+		k += x
+		if k > nbits { break }
+		b := bits >> k
+		d := __ld(dists + (b & 511) * 8)
+		if d >> 40 == 3 { d = __ld(dists + (((d >> 16) & 0xFFFFFF) + ((b >> 9) & ((1 << ((d >> 8) & 255)) - 1))) * 8) }
+		if d >> 40 == 4 {
+			if nbits - k < 15 && p == end { break }
+			why = "broken data: a code that does not exist"
+			break
+		}
+		x = (d >> 8) & 255
+		far := ((d >> 16) & 0xFFFFFF) + ((b >> (d & 255)) & ((1 << x) - 1))
+		k += (d & 255) + x
+		if k > nbits { break }
+		if far > o - start {
+			why = "broken data: a copy from before the beginning"
+			break
+		}
+		bits = bits >> k
+		nbits -= k
+		s := o - far
+		if far >= 8 {
+			i := 0
+			while i < n {
+				__st(o + i, __ld(s + i))
+				i += 8
+			}
+		} else if far == 1 {
+			__fill(o, n, __ldb(s))
+		} else {
+			for i in 0..n { __stb(o + i, __ldb(s + i)) }
+		}
+		o += n
+	}
+	u.total += o - first
+	// Bytes past the end of a list are zero.
+	__fill(o, min(8, room - o), 0)
+	__st(list, o - base)
+	u.bits = bits
+	u.nbits = nbits
+	u.at = p
+	if u.total > u.max { __inf_room(u, 0)? }
+	if why != "" { fail why }
+	return done
+}

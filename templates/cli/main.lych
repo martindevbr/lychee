@@ -1,7 +1,13 @@
 // A command-line tool: counts the lines, words and bytes of files, like wc.
-// Run: lychee run main.lych file...  [-o report.txt]
+// Run: lychee run main.lych file... [--out report.txt]
 // Build: lychee build main.lych -o wc   (wc.exe on Windows)
+import "std/args"
 import "std/fs"
+
+struct Options {
+	files []str
+	out ?str
+}
 
 struct Counts {
 	lines int
@@ -26,36 +32,21 @@ fn row(c Counts, name str) str {
 }
 
 fn main() ! {
-	given := args()
-	files := make([]str, 0)
-	out := ""
-	i := 0
-	while i < len(given) {
-		if given[i] == "-o" && i + 1 < len(given) {
-			out = given[i + 1]
-			i += 1
-		} else if starts_with(given[i], "-") {
-			fail "unknown option ${given[i]}; usage: wc file... [-o report.txt]"
-		} else {
-			append(files, given[i])
-		}
-		i += 1
-	}
-	if len(files) == 0 { fail "usage: wc file... [-o report.txt]" }
+	o := args_as[Options]("wc FILES... [-o|--out FILE]")
 	report := ""
 	total := Counts{}
-	for f in files {
+	for f in o.files {
 		c := count(read_file(f)?)
 		report += row(c, f)
 		total.lines += c.lines
 		total.words += c.words
 		total.bytes += c.bytes
 	}
-	if len(files) > 1 { report += row(total, "total") }
-	if out == "" {
-		print(report)
-	} else {
+	if len(o.files) > 1 { report += row(total, "total") }
+	if out := o.out {
 		write_file(out, report)?
+	} else {
+		print(report)
 	}
 }
 

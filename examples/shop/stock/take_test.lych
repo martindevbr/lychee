@@ -1,0 +1,10 @@
+// `lychee test stock` runs this; `import "stock"` leaves it out.
+
+test "no more than there is" {
+	i := Item{name: "tea", left: 2}
+	i.take(1)?
+	assert i.left == 1 && is_low(i)
+	why := ""
+	_check(i, 3) catch e { why = e }
+	assert why == "only 1 left"
+}

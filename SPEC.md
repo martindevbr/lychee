@@ -1,4 +1,4 @@
-# Lychee Lang 0.14
+# Lychee Lang 0.15
 
 A small compiled language, statically typed. It reads like Go without its ceremony: what is not described here works as you expect from Go. Files end in `.lych`. `lychee run f.lych a b` compiles and runs with the arguments `a b`; `lychee test f.lych` runs the `test` blocks. Both check first, so one command that runs the program on a sample input is enough.
 
@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `db` (a database in one file), `time` (dates), `csv`, `regex`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `db` (a database in one file), `time` (dates), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
 
 ## Modules in detail
 
@@ -164,6 +164,8 @@ run(["prog", x], RunOptions{input: s, env: vars, timeout: 5000}) !RunResult    e
 
 `import "file.lych"` adds the public names of a file and of the files it imports. `import "file.lych" as f` gives them only as `f.name`, `f.Type{...}`, `f.Variant`, `f.decode[f.Row](t)`. Names starting with `_` stay in their file. A file's own names win; a name that two imports define is an error where it is used: import one with `as`. `x.f()` also finds `f` in the file of x's type.
 
+`import "shop/stock"`, a directory, is a package: its files share their names without imports, and others write `stock.take(x)`, `stock.Item{...}`. `_names` stay in the package. A few files need no packages.
+
 Packages: `lychee add github.com/user/repo@v1.2.0` pins one in `lychee.mod` and `lychee.lock`; then `import "github.com/user/repo"` loads its `lib.lych`, `"github.com/user/repo/x"` its `x.lych`. `lychee summary github.com/user/repo` prints its public signatures.
 
 ### std/json
@@ -187,6 +189,18 @@ Enums encode as `"Name"` or `{"Name": value}`. Errors name the field: `field "[0
 ### std/csv
 
 `import "std/csv"`: `csv_parse(text) ![][]str`, rows of fields, quotes and line breaks handled; `csv_text(rows) str`.
+
+### std/args
+
+`import "std/args"`, options of a command-line tool as a struct: `struct Opts { files []str  out ?str  verbose bool }`, `o := args_as[Opts]("wc FILES... [--out FILE] [-v|--verbose]")`. Commands as an enum: `enum Cmd { Add(str) List Done(int) }`, `match args_as[Cmd]("todo add TEXT | todo list | todo done N") {...}`. `--help` prints the usage; wrong arguments print what is wrong and end the program with code 2.
+
+### std/compress
+
+`import "std/compress"`: `gzip(data) str`, `gunzip(data) !str` (100 MB at most; `gunzip_max(data, n)?` for more), `zlib_compress zlib_decompress deflate inflate` alike, `gzip_file(from, to)?`, `gunzip_file(from, to, max)?`. In pieces: `p := packer("gzip")`, `pack(p, s)`, `pack_end(p)`; `u := unpacker("gzip")`, `unpack(u, s)?`, `unpack_end(u)?`. http_serve and the http client use gzip by themselves.
+
+### std/zip
+
+`import "std/zip"`: `unzip(path, dir)?`, `zip_dir(dir, path)?`, `zip_files(map of name to text)? str`; `z := zip_open(path)?` or `zip_from(data)?`, `z.entries` (`.name .size`), `zip_read(z, name)?`, `zip_close(z)`; `w := zip_create(path)?`, `zip_add(w, name, data)?`, `zip_finish(w)?`.
 
 ### std/regex
 

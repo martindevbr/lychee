@@ -1,0 +1,42 @@
+// Part of the package tests/packages/shop/stock: what is done with items. It uses the names of
+// item.lych without an import, and imports a package that imports this one back.
+
+import "../../orders"
+
+fn take(i Item, n int) !int {
+	if n > i.left { fail "only ${i.left} left" }
+	i.left -= n
+	return i.left
+}
+
+fn is_low(i Item) bool {
+	return _low(i)
+}
+
+fn first[T](xs []T) T {
+	return xs[0]
+}
+
+fn describe(s Size) str {
+	match s {
+		Big(n) { return "big ${n}, ${orders.tag()}" }
+		Small { return "small" }
+	}
+}
+
+// A name of the core library: this package calls its own, the others theirs.
+fn join(i Item, with str) str {
+	return i.name + with
+}
+
+fn both(i Item) str {
+	return join(i, "!")
+}
+
+fn note() str {
+	return trim(embed("note.txt"))
+}
+
+test "a test block beside the code" {
+	assert !_low(Item{name: "a", left: LIMIT})
+}

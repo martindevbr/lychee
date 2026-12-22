@@ -4,7 +4,7 @@ Every number of the [README](../README.md) chart, with how it was taken and its 
 
 ## Scoreboard
 
-Where Lychee stands against other languages, updated at each version. This table is for version 0.14; a section names the version where a number is older. Every number is measured with files in this repository; the sections below explain each one and its limits.
+Where Lychee stands against other languages, updated at each version. This table is for version 0.15; a section names the version where a number is older. Every number is measured with files in this repository; the sections below explain each one and its limits.
 
 | Measure | Lychee | Python | Rust | Verdict |
 |---|---|---|---|---|

@@ -241,13 +241,21 @@ fn _plain_float(s str) str {
 fn _module_page(path str, dir str) ?str {
 	key := path
 	if !starts_with(path, "std/") {
-		if pk_is_package(path) { key = ls_package_file(dir, path) } else { key = px_join(dir, path) }
+		if pk_is_package(path) { key = ls_package_file(dir, path) } else { key = ls_import_file(dir, path) }
 		if key == "" { return none }
 	}
 	st := SmState{}
 	s := sm_summary(st, key)
 	if len(st.diags) > 0 { return none }
 	return _code(sm_trim_end(s))
+}
+
+// The file or directory that an import names in a document in `dir`.
+fn ls_import_file(dir str, path str) str {
+	full := px_join(dir, path)
+	file := px_source_path(full)
+	if !file_exists(file) && is_dir(full) { return full }
+	return file
 }
 
 // The file of a package that a document in `dir` imports, or "".

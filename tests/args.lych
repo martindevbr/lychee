@@ -1,0 +1,145 @@
+// std/args. Run with: lychee test tests/args.lych
+import "std/args"
+
+struct Options {
+	files []str
+	host ?str
+	port ?int
+	verbose bool
+	tag []str
+	dry_run bool
+}
+
+const USAGE = "serve FILES... [--host NAME] [-p|--port N] [-v|--verbose] [--tag T]... [--dry-run]
+
+Serves files.
+  --host NAME   not parsed: [this] is help"
+
+fn options(line str) !Options {
+	return args_parse[Options](USAGE, filter(split(line, " "), w => w != ""))
+}
+
+fn error_of(line str) str {
+	options(line) catch e { return e }
+	return ""
+}
+
+test "options and files" {
+	o := options("a.txt")?
+	assert o == Options{files: ["a.txt"]}
+	o = options("-v a --port 80 b --tag=x=1 --tag y --host=h --dry-run")?
+	assert o == Options{files: ["a", "b"], host: "h", port: 80, verbose: true, tag: ["x=1", "y"], dry_run: true}
+	// After -- nothing is an option; - and negative numbers never are.
+	assert options("- -5 -- -v --host")?.files == ["-", "-5", "-v", "--host"]
+	assert options("a -p -1")?.port == -1
+	assert options("a --host --port")?.host == "--port"
+}
+
+test "wrong options" {
+	assert error_of("") == "FILES is missing"
+	assert error_of("a --nope") == "there is no option --nope"
+	assert error_of("a -x=1") == "there is no option -x=1"
+	assert error_of("a --port") == "--port needs a value"
+	assert error_of("a --port x") == "--port: expected a whole number, found \"x\""
+	assert error_of("a --verbose=1") == "--verbose takes no value"
+	assert error_of("a --host b --host c") == "--host is given twice"
+}
+
+struct Copy {
+	from str
+	to str
+	mode ?str
+	out str
+}
+
+fn copy(words []str) str {
+	c := args_parse[Copy]("cp FROM [MODE] TO --out FILE", words) catch e { return e }
+	return "${c.from} ${c.mode or "-"} ${c.to} ${c.out}"
+}
+
+test "values by their place" {
+	assert copy(["a", "b", "--out", "o"]) == "a - b o"
+	assert copy(["a", "m", "b", "--out", ""]) == "a m b "
+	assert copy(["a", "--out", "o"]) == "TO is missing"
+	assert copy(["a", "b"]) == "--out is missing"
+	assert copy(["a", "b", "c", "d", "--out", "o"]) == "'d' is one argument too many"
+}
+
+enum Command {
+	Add(str)
+	List(?str)
+	Done(int)
+	Move(int, str)
+	Rm([]int)
+	BuildAll(Build)
+	Help
+}
+
+struct Build {
+	file str
+	release bool
+	out ?str
+}
+
+const TODO = "todo add TEXT | todo list [WORD] | todo done N
+todo move N TO | todo rm N... | todo help
+todo build-all FILE [--release] [-o FILE2]"
+
+fn command(line str) !Command {
+	return args_parse[Command](replace(TODO, "[-o FILE2]", "[--out FILE]"), filter(split(line, " "), w => w != ""))
+}
+
+fn command_error(line str) str {
+	command(line) catch e { return e }
+	return ""
+}
+
+test "commands" {
+	assert command("add milk")? == Add("milk")
+	assert command("list")? == List(none) && command("list x")? == List("x")
+	assert command("done 3")? == Done(3)
+	assert command("move 3 top")? == Move(3, "top")
+	assert command("rm 1 2 3")? == Rm([1, 2, 3])
+	assert command("help")? == Help
+	assert command("build-all a.c --release")? == BuildAll(Build{file: "a.c", release: true})
+	assert command_error("") == "say what to do"
+	assert command_error("nope") == "there is no 'nope'"
+	assert command_error("add") == "TEXT is missing"
+	assert command_error("add a b") == "'b' is one argument too many"
+	assert command_error("done x") == "N: expected a whole number, found \"x\""
+	assert command_error("done 1 --fast") == "there is no option --fast"
+}
+
+// The program run again, as a tool and with a usage that does not fit its struct.
+test "child: a tool" {
+	a := args()
+	if len(a) > 0 && a[0] == "wrong" {
+		args_parse[Copy]("cp FROM TO [--out FILE] [--force]", ["a", "b"]) catch e { println(e) }
+	}
+	if len(a) > 0 && a[0] == "tool" {
+		match args_as[Tool]("x tool FILE [--n N]\n\nMore help.") {
+			Tool(t) { println("file ${t.file} ${t.n or 0}") }
+		}
+		exit(0)
+	}
+}
+
+enum Tool {
+	Tool(ToolOptions)
+}
+
+struct ToolOptions {
+	file str
+	n ?int
+}
+
+test "help, errors and exit codes" {
+	r := run("\"${exe_path()}\" tool f --n 5")?
+	assert r.code == 0 && trim(r.out) == "file f 5"
+	r = run("\"${exe_path()}\" tool --help")?
+	assert r.code == 0 && replace(r.out, "\r", "") == "usage: x tool FILE [--n N]\n\nMore help.\n"
+	r = run("\"${exe_path()}\" tool f --n x")?
+	assert r.code == 2 && r.out == "" && starts_with(r.err, "x: --n: expected a whole number, found \"x\"") && contains(r.err, "usage: x tool")
+	r = run("\"${exe_path()}\" wrong")?
+	assert r.code == 2 && contains(r.err, "the struct has no field force for --force")
+}

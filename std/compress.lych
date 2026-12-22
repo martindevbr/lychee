@@ -1,0 +1,149 @@
+// Compressed data: gzip, zlib and bare deflate, whole or in pieces. import "std/compress"
+//
+// Data is str, as read_file gives it and write_file takes it. What unpacks stops at a limit,
+// 100 MB unless another is given, because a small file can unpack to gigabytes.
+
+import "std/compress_formats"
+
+// data as a gzip file (RFC 1952), the format of .gz and of Content-Encoding: gzip.
+fn gzip(data str) str {
+	return __def_all(2, data, 6)
+}
+
+// What a gzip file holds. Several files in a row, as `cat a.gz b.gz` makes, are read as one.
+fn gunzip(data str) !str {
+	return __inf_all(2, data, 0)
+}
+
+// The same for at most max bytes, instead of 100 MB.
+fn gunzip_max(data str, max int) !str {
+	return __inf_all(2, data, max)
+}
+
+// data in the zlib format (RFC 1950), which PNG, PDF and git use.
+fn zlib_compress(data str) str {
+	return __def_all(1, data, 6)
+}
+
+fn zlib_decompress(data str) !str {
+	return __inf_all(1, data, 0)
+}
+
+// Bare deflate data (RFC 1951), without a header or a checksum.
+fn deflate(data str) str {
+	return __def_all(0, data, 6)
+}
+
+fn inflate(data str) !str {
+	return __inf_all(0, data, 0)
+}
+
+// ---- in pieces ----
+
+// Packs data that comes in pieces: `p := packer("gzip")`, then out += pack(p, piece) for each
+// piece, and pack_end(p) once. format is "gzip", "zlib" or "deflate".
+fn packer(format str) Packer {
+	return __def_new(__compress_kind(format), 6, 1 << 40)
+}
+
+// Packs a piece and returns what is ready of the packed data, often nothing for a small piece.
+fn pack(p Packer, piece str) str {
+	__def_feed(p, piece)
+	return __def_ready(p)
+}
+
+// The rest of the packed data, after the last piece.
+fn pack_end(p Packer) str {
+	__def_end(p)
+	return __def_ready(p)
+}
+
+// Unpacks data that comes in pieces: `u := unpacker("gzip")`, then unpack(u, piece)? gives what
+// could be unpacked so far, and unpack_end(u)? at the end fails when the data was cut short.
+// u.max is the most that may come out in all, 0 for 100 MB.
+fn unpacker(format str) Unpacker {
+	return __inf_new(__compress_kind(format), 0)
+}
+
+fn __compress_kind(format str) int {
+	if format == "gzip" { return 2 }
+	if format == "zlib" { return 1 }
+	if format != "deflate" { __trap("the format must be \"gzip\", \"zlib\" or \"deflate\", got \"${format}\"", "std/compress") }
+	return 0
+}
+
+fn unpack(u Unpacker, piece str) !str {
+	// The last 32 KB stay in front: copies may point to them.
+	n := len(u.out)
+	drop := n - 32768
+	if drop > 0 {
+		b := __addr(u.out)
+		__copy(__ld(b + 16), __ld(b + 16) + drop, 32768)
+		__fill(__ld(b + 16) + 32768, n - 32768, 0)
+		__st(b, 32768)
+		u.base = max(u.base - drop, 0)
+		u.summed -= drop
+		n = 32768
+	}
+	__inf_feed(u, piece)?
+	return __as_str(u.out)[n..]
+}
+
+fn unpack_end(u Unpacker) ! {
+	__inf_done(u)?
+}
+
+// ---- files ----
+
+const __GZ_PIECE = 262144
+
+// Packs a file of any size into a .gz file, in pieces.
+fn gzip_file(from str, to str) ! {
+	p := packer("gzip")
+	__compress_file(from, to, piece => pack(p, piece), () => pack_end(p))?
+}
+
+// Unpacks a .gz file of any size; it may give max bytes at most. When it fails nothing is left
+// at `to`.
+fn gunzip_file(from str, to str, max int) ! {
+	u := unpacker("gzip")
+	u.max = max
+	__compress_file(from, to, piece => unpack(u, piece), () => {
+		unpack_end(u)?
+		return ""
+	})?
+}
+
+fn __compress_file(from str, to str, step fn(str) !str, last fn() !str) ! {
+	h := __os_open(from, 0)
+	if h == -1 { fail "cannot open ${from}" }
+	out := __os_open(to, 1)
+	if out == -1 {
+		__os_close(h)
+		fail "cannot create ${to}"
+	}
+	buf := make([]byte, __GZ_PIECE)
+	why := ""
+	n := 1
+	while n > 0 && why == "" {
+		n = __os_read(h, __buf(__addr(buf)), __GZ_PIECE)
+		if n > 0 {
+			why = __compress_piece(out, step, __str_at(__buf(__addr(buf)), n))
+		} else {
+			why = __compress_piece(out, x => last()?, "")
+		}
+	}
+	__os_close(h)
+	__os_close(out)
+	if why != "" {
+		__os_delete(to)
+		fail "${from}: ${why}"
+	}
+}
+
+// Writes what step makes of a piece. Returns why that failed, or "".
+fn __compress_piece(out int, step fn(str) !str, piece str) str {
+	made := step(piece) catch e { return e }
+	if __os_put(out, __buf(__addr(made)), len(made)) != len(made) { return "cannot write the result" }
+	return ""
+}
