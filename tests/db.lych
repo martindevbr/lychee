@@ -327,6 +327,13 @@ fn crash_setup(name str) !Crash {
 	return c
 }
 
+// Where the last record of a log ends: zeros may stand behind it, and its last byte is none.
+fn log_end(log str) int {
+	n := len(log)
+	while n > 0 && log[n - 1] == 0 { n -= 1 }
+	return n
+}
+
 // What a database holds: "a", "ab" or "abc" by the keys present.
 fn crash_state(path str) !str {
 	db := db_open(path)?
@@ -359,8 +366,14 @@ test "recovery: a crash after the log was synced and before the main file was wr
 
 test "recovery: a log cut at any point keeps whole transactions only" {
 	c := crash_setup("crash2")?
-	n := len(c.log_c)
-	b := len(c.log_b)
+	n := log_end(c.log_c)
+	b := log_end(c.log_b)
+	// The log grows ahead of its records: what is cut from the zeros was never a record.
+	assert len(c.log_c) > n
+	for cut in [n, n + 1, n + 40, len(c.log_c) - 1] {
+		crash_files(c, c.main_a, c.log_c[..cut])?
+		assert crash_state(c.path)? == "abc"
+	}
 	for cut in [32, 40, 100, 4000, b - 16, b - 1, b, b + 1, b + 47, b + 4000, n - 9, n - 1] {
 		crash_files(c, c.main_a, c.log_c[..cut])?
 		want := "a"
@@ -374,12 +387,21 @@ test "recovery: a log cut at any point keeps whole transactions only" {
 
 test "recovery: a damaged log record and the ones after it are dropped" {
 	c := crash_setup("crash3")?
-	for at in [40, 5000, len(c.log_b) - 12, len(c.log_b) + 100, len(c.log_c) - 3] {
+	n := log_end(c.log_c)
+	b := log_end(c.log_b)
+	// Anything may be behind the last record.
+	for at in [n, n + 8, n + 47, len(c.log_c) - 1] {
+		log := bytes(c.log_c)
+		for i in at..min(at + 60, len(log)) { log[i] = 85 }
+		crash_files(c, c.main_a, str(log))?
+		assert crash_state(c.path)? == "abc"
+	}
+	for at in [40, 5000, b - 12, b + 100, n - 3] {
 		log := bytes(c.log_c)
 		log[at] = byte(log[at] ^ 85)
 		crash_files(c, c.main_a, str(log))?
 		want := "a"
-		if at >= len(c.log_b) { want = "ab" }
+		if at >= b { want = "ab" }
 		assert crash_state(c.path)? == want
 	}
 	cleanup(c.path)

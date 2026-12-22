@@ -144,6 +144,7 @@ fn __db_commit_spilled(db Db) ! {
 	}
 	start := db.walsize + 32
 	db.walsize = end + 16
+	db.walroom = max(db.walroom, db.walsize)
 	// The record is safe: now the pages go to their place, in runs of consecutive pages.
 	__db_encode_meta(db, b)
 	ok = __os_pwrite(db.fd, b, 4096, 0)

@@ -58,13 +58,7 @@ fn xe_vector(e XmEmit, i IrInst) {
 	needs := ov_wide(v.ops)
 	cpu := e.g.cpu_bits
 	if cpu >= 0 {
-		ask := xm_label(a)
-		back := xm_label(a)
-		xe_tls(e, 0x8B, XM_S1, cpu)
-		xm_alu(a, 0x85, XM_S1, XM_S1)
-		xm_jcc(a, CC_EQ, ask)
-		xm_bind(a, back)
-		append(e.stubs, XmStub{kind: XT_CPU, entry: ask, back: back})
+		xe_cpu(e, cpu)
 	}
 	xe_into(e, XM_S0, args[0])
 	if v.gathers { xm_store(a, RA_RSP, 8 * XV_FROM, XM_S0) }

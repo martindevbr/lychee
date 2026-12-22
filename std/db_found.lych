@@ -1,0 +1,105 @@
+// Part of std/db: the rows that a query finds, kept as they are stored until it is known which of
+// them are wanted, and read from there into structs.
+
+struct DbFound {
+	// For each row the digits of its id, then its encoded fields.
+	text []byte
+	ids []int
+	// Where the fields of each row begin << 32 | how many bytes they are.
+	cuts []int
+	// The rows that the query gives, in its order.
+	picked []int
+}
+
+fn __db_cut_end(w int) int {
+	return (w >> 32) + (w & 4294967295)
+}
+
+// Keeps the row with the vn encoded bytes at vb.
+fn __db_keep(f DbFound, id int, vb int, vn int) {
+	__json_put_int(f.text, id)
+	b := __addr(f.text)
+	n := __ld(b)
+	if n + vn > __ld(b + 8) { __grow(b, 1, (n + vn) * 2) }
+	__copy(__ld(b + 16) + n, vb, vn)
+	__st(b, n + vn)
+	append(f.ids, id)
+	append(f.cuts, (n << 32) | vn)
+}
+
+// Runs a query without join, group and sum. The rows are in `found`, or with maps perhaps in `rows`,
+// when `direct` says so, and there the offset and the limit are left to do.
+fn __db_find_rows(db Db, q Query, maps bool) DbScan {
+	q = __db_lead(db, q)
+	from := max(q.offset, 0)
+	want := 0
+	if q.limit > 0 { want = q.limit + from }
+	f := DbFound{}
+	scan := DbScan{q: q, found: f, maps: maps, rows: make([]map[str]str, 0), leaf: make([]byte, 4096)}
+	in_order := __db_select_scan(db, q, scan, want)
+	if scan.direct { return scan }
+	n := len(f.ids)
+	for i in 0..n { append(f.picked, i) }
+	if !in_order {
+		// Through an index the rows come in the order of its values.
+		if scan.index { sort_by(f.picked, i => f.ids[i]) }
+		if q.order != "" && q.order != "id" {
+			keys := make([]str, 0)
+			for k, i in f.picked { append(keys, "${__db_enc(__db_found_field(db, f, i, q.order), 1 << 40)}${__db_be64(k)}") }
+			sort_strs(keys)
+			// Rows with equal values keep their order.
+			was := f.picked
+			f.picked = map(keys, k => was[__db_unbe64(k, len(k) - 8)])
+		}
+		if q.desc { reverse(f.picked) }
+	}
+	to := n
+	if q.limit > 0 { to = min(to, want) }
+	if from > 0 || to < n { f.picked = f.picked[min(from, n)..max(to, min(from, n))] }
+	return scan
+}
+
+fn __db_found_field(db Db, f DbFound, i int, name str) str {
+	w := f.cuts[i]
+	b := __buf(__addr(f.text)) + (w >> 32)
+	at := __db_field_at(db, b, w & 4294967295, name)
+	if at < 0 { return "" }
+	return __db_str(b + (at >> 32), at & 4294967295)
+}
+
+// Sets the places of the fields of a struct in row.text, for the row whose id begins at `from` and
+// whose fields are at w. places has, for the fields of the row before this one, the number of
+// the field in the struct: most rows have the same fields in the same order.
+fn __db_places(db Db, row __Row, fields []str, places []int, from int, w int) {
+	base := w >> 32
+	n := w & 4294967295
+	b := __buf(__addr(row.text)) + base
+	row.bad = false
+	for i, f in fields {
+		row.at[i] = __ROW_NONE
+		if f == "id" { row.at[i] = (from << 32) | (base - from) }
+	}
+	at := 0
+	k := 0
+	while at < n {
+		r := __db_uvar(db, b, at, n)
+		ks := r & 4294967295
+		kl := r >> 32
+		r = __db_uvar(db, b, ks + kl, n)
+		at = r & 4294967295
+		if k == len(places) { append(places, 0) }
+		i := places[k]
+		if i >= len(fields) || !__db_named(b + ks, kl, fields[i]) {
+			i = 0
+			while i < len(fields) && !__db_named(b + ks, kl, fields[i]) { i += 1 }
+			places[k] = i
+		}
+		if i < len(fields) { row.at[i] = ((base + at) << 32) | (r >> 32) }
+		at += r >> 32
+		k += 1
+	}
+}
+
+fn __db_named(p int, n int, name str) bool {
+	return n == len(name) && __memeq(p, __buf(__addr(name)), n)
+}

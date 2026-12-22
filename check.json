@@ -59,7 +59,7 @@
  ],
  "copies": {
   "tests/tools/interpreter.sh": "ec64caf824c5ba291445d9ad8821f020d9e0d07fc8bd44b25d260bb86c9b913f",
-  ".github/workflows/ci.yml": "81abb4576021b1b02e95774e7ba0ac1660fc2ddc013760aa70ea6aced09ca90e"
+  ".github/workflows/ci.yml": "fb759a23c2805a9ee62198e812fb4914e5588c301a41adaa836d3d62049075d8"
  },
  "blocked": [
   "os error 225",
@@ -172,12 +172,15 @@
   {"name": "ws_frames", "cmd": ["{python}", "tests/tools/ws_frames.py"]},
   {"name": "ws_frames-tls", "cmd": ["{python}", "tests/tools/ws_frames.py", "--tls"]},
   {"name": "net_check", "secs": 900, "cmd": ["{python}", "tests/tools/net_check.py"]},
+  {"name": "pg_check", "secs": 900, "cmd": ["{python}", "tests/tools/pg_check.py", "--false-only"]},
   {"name": "net_check-check", "secs": 1800, "on": ["linux"], "cmd": ["{python}", "tests/tools/net_check.py", "--check"]},
   {"name": "http_limits", "cmd": ["{python}", "tests/tools/http_limits.py"]},
   {"name": "http_limits-tls", "cmd": ["{python}", "tests/tools/http_limits.py", "--tls"]},
   {"name": "tls_check", "cmd": ["{python}", "tests/tools/tls_check.py"]},
   {"name": "check_tutorial", "cmd": ["{python}", "tests/tools/check_tutorial.py"]},
   {"name": "db_power", "cmd": ["{python}", "tests/tools/db_power.py"]},
+  {"name": "jobs_kill", "secs": 900, "must": [" 0 problems"], "cmd": ["{python}", "tests/tools/jobs_kill.py", "--kills", "300"]},
+  {"name": "log_check", "must": [" 0 problems"], "cmd": ["{python}", "tests/tools/log_check.py"]},
   {"name": "db_model", "cmd": ["{python}", "tests/tools/db_model.py", "--seeds", "5"]},
   {"name": "check_aslr", "cmd": ["{python}", "tests/tools/check_aslr.py", "{lychee}"]},
   {"name": "editor", "cmd": ["node", "editors/vscode/test/client_test.js", "{lychee}"]},
@@ -189,7 +192,10 @@
   {"name": "tls_rules", "on": ["linux"], "cmd": ["{python}", "tests/tools/tls_rules.py", "{lychee}"]},
   {"name": "stub_bounds", "on": ["linux"], "secs": 300, "cmd": ["{python}", "tests/tools/stub_bounds.py"]},
   {"name": "check_skill", "on": ["linux"], "cmd": ["{python}", "tests/tools/check_skill.py", "{lychee}"]},
+  {"name": "check_docs", "on": ["linux"], "cmd": ["{python}", "tests/tools/check_docs.py", "{lychee}"]},
   {"name": "fuzz_check-more", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_check.py", "--seed", "12", "--files", "1500"]},
+  {"name": "example:totals", "must": ["passed, 0 failed"], "cmd": ["{lychee}", "test", "examples/totals.lych"]},
+  {"name": "diff_xlsx", "on": ["linux"], "must": [" 0 files differ"], "cmd": ["{python}", "tests/tools/diff_xlsx.py", "{lychee}"]},
   {"name": "diff_compress", "on": ["linux"], "cmd": ["{python}", "tests/tools/diff_compress.py"]},
   {"name": "diff_zip", "on": ["linux"], "cmd": ["{python}", "tests/tools/diff_zip.py"]},
   {"name": "fuzz_loops", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_loops.py", "--seed", "12", "--cases", "200"]},

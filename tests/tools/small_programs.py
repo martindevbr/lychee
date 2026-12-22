@@ -32,10 +32,10 @@ HELLO = 'fn main() { println("Hello, world!") }\n'
 SIZES = [
     (HELLO, {"linux": 400, "windows": 1024, "wasm": 400, "esp32c3": 768, "esp32s3": 2100}),
     # A loop with numbers and texts; a list and an index that may fail; files, JSON, web pages.
-    ("examples/hello.lych", {"linux": 17900, "windows": 19456, "wasm": 8400}),
-    ("examples/primes.lych", {"linux": 17900, "windows": 19456}),
+    ("examples/hello.lych", {"linux": 18700, "windows": 20480, "wasm": 9200}),
+    ("examples/primes.lych", {"linux": 18700, "windows": 20480}),
     ("examples/totals.lych", {"linux": 265000, "windows": 270000}),
-    ("examples/server.lych", {"linux": 122000, "windows": 124000}),
+    ("examples/server.lych", {"linux": 126000, "windows": 128000}),
     ("examples/notes.lych", {"linux": 168000, "windows": 170000}),
 ]
 

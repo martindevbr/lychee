@@ -261,18 +261,21 @@ fn _memory(w int, i AdInst) {
 	float := _bits(w, 26, 26) == 1
 	group := _bits(w, 29, 27)
 	if group == 5 {
-		// Pairs, of 8 bytes only.
+		// Pairs, of 8 bytes, or of 16 for vectors.
 		wide := _bits(w, 31, 30)
-		if (float && wide != 1) || (!float && wide != 2) { return }
+		if (float && wide == 0) || (!float && wide != 2) || wide == 3 { return }
 		i.size = 8
+		if float && wide == 2 { i.size = 16 }
 		i.ra = _bits(w, 14, 10)
-		i.imm = _signed(_bits(w, 21, 15), 7) * 8
+		i.imm = _signed(_bits(w, 21, 15), 7) * i.size
 		how := _bits(w, 24, 23)
 		if how == 0 { return }
 		i.mode = [0, AN_POST, AN_OFFSET, AN_PRE][how]
 		i.op = AD_STP
 		if _bits(w, 22, 22) == 1 { i.op = AD_LDP }
 		if float { i.op += 2 }
+		// AD_LDPQ and AD_STPQ of arm_vector.lych
+		if i.size == 16 { i.op += 102 - AD_LDPD }
 		return
 	}
 	if group == 1 && !float {
@@ -293,9 +296,17 @@ fn _memory(w int, i AdInst) {
 	opc := _bits(w, 23, 22)
 	i.size = 1 << log
 	if float {
-		if log != 3 || opc > 1 { return }
-		i.op = AD_STRD
-		if opc == 1 { i.op = AD_LDRD }
+		if log == 0 && opc > 1 {
+			// 16 bytes: AD_LDRQ and AD_STRQ of arm_vector.lych
+			log = 4
+			i.size = 16
+			i.op = 101
+			if opc == 3 { i.op = 100 }
+		} else {
+			if log != 3 || opc > 1 { return }
+			i.op = AD_STRD
+			if opc == 1 { i.op = AD_LDRD }
+		}
 	} else if opc == 0 {
 		i.op = AD_STR
 	} else if opc == 1 {

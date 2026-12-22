@@ -10,7 +10,7 @@ The whole language and library: threads and channels, files, `std/db`, `http_ser
 
 `lychee` itself runs there and then builds for ARM64 without `--target`: the compiler knows from the system layer it was built with. `--target linux` always means x86-64. On another processor `lychee run --target linux-arm64` says that the program cannot run; copy the file, or use the simulator (`tests/tools/arm.py`).
 
-It needs nothing beyond ARMv8.0, the first version. The atomic instructions of version 8.1 and the vector and crypto instructions are not used: `std/crypto` and `std/linalg` run the versions written in Lychee, several times slower than the machine code that x86-64 has for them.
+It needs nothing beyond ARMv8.0, the first version. Where the kernel says that the processor has the instructions for AES, for products of polynomials and for SHA-256 (all of Graviton and Ampere, and the Raspberry Pi 5), AES-GCM and SHA-256 use them; elsewhere, as on the Raspberry Pi 4, the code in Lychee does the same work. ChaCha20-Poly1305, the key exchange, signatures and `std/linalg` run the versions written in Lychee everywhere, several times slower than the machine code that x86-64 has for them. The atomic instructions of version 8.1 are not used.
 
 ## Size and speed
 
@@ -42,6 +42,7 @@ The loader, the checker, the lowering and all the passes are the ones of the oth
 | `compiler/arm_func.lych`, `arm_inst.lych`, `arm_emit.lych` | functions, instructions, operands |
 | `compiler/arm_asm.lych` | encoding, constants, jumps, and the registers for the allocator |
 | `compiler/arm_stubs.lych` | the primitives: atomic operations, recover points, thread start, copy and fill |
+| `compiler/arm_crypto.lych` | AES-GCM and SHA-256 with the instructions of the processor |
 | `compiler/arm_sys.lych` | the numbers of the system calls |
 | `std/os_linux_arm64.lych` | the few functions of the system layer that differ |
 
@@ -56,6 +57,8 @@ The loader, the checker, the lowering and all the passes are the ones of the oth
 **System calls.** The number goes into `x8`, the arguments into `x0` to `x5`. Linux gave newer processors a shorter list of calls: there is no `open`, `mkdir`, `fork`, `poll` or `epoll_wait`. The library names calls by their numbers on x86-64, and `arm_sys.lych` turns each into the general one that exists (`openat`, `mkdirat`, `clone`), with the arguments that this one wants, at compile time. Where a structure in memory differs (`stat`, `epoll_event`, the context of a signal, the time of `ppoll`), `std/os_linux_arm64.lych` has another function. All numbers were compared with the headers of the kernel.
 
 **Floats to ints.** ARM64 gives the nearest int for a float that does not fit, and 0 for NaN; the generated code turns both into what x86-64 gives, because the library decides by that value.
+
+**Ciphers.** The routines have the names and arguments of those for x86-64. AES runs on eight blocks at a time; the round keys are made with the instruction for the S-box, so no table is read. For GHASH the bits of each byte are turned around, which makes a block a plain polynomial, and four products share one reduction. `compiler/arm_crypto_tests.lych` runs them in the simulator with different keys and data and compares every address that is run or touched: they must be the same. It also gives each buffer a page of its own, with nothing around it.
 
 ## Order of memory
 
@@ -86,6 +89,8 @@ python3 tests/tools/arm.py --llvm           the code of `lychee` and another pro
 python3 tests/tools/arm.py --plant          errors planted in the generator and the library must be found
 python3 tests/tools/fuzz_loops.py --arm     random programs; also fuzz_floats.py and fuzz_refs.py
 lychee test compiler/arm_tests.lych         encodings, constants, arithmetic, copies, order of memory
+lychee test compiler/arm_crypto_tests.lych  ciphers: one path for all keys, and no step outside of the buffers
+python3 tests/tools/arm.py --speed          on ARM64: ciphers and matrices, with the instructions for them and without
 ```
 
 **With `--weak`**, a store is visible to the other threads only later, and stores to different words in any order; a load may give an older value, unless its address, a barrier or an earlier look at the same word forbids it. Two of the tests in `arm_tests.lych` first show that it does this: without `ldar` or without `stlr` the flag comes before the message, in some of 1,500 runs, and with both it never does. Not covered: a load that goes ahead of a later store of the same thread, and pairs of 16 bytes torn in two.
@@ -100,6 +105,6 @@ What was run is in the list below. Times are not among it: the simulator says no
 ## What is missing
 
 - **A run with pages of 16 and 64 KB**, on a Raspberry Pi, and measurements of time.
-- **Speed work for the processor**: the atomic instructions of ARMv8.1, which scale better with many cores; AES, SHA-256 and NEON for `std/crypto` and `std/linalg`; `madd`; the return before the prologue that x86-64 has.
+- **Speed work for the processor**: the atomic instructions of ARMv8.1, which scale better with many cores; NEON for ChaCha20-Poly1305 and `std/linalg`, machine code for the numbers of 256 bits in the key exchange and signatures; `madd`; the return before the prologue that x86-64 has.
 - **The checking mode** of the interpreter (`LYCHEE_INTERP=check`) on ARM64: it makes the system calls of x86-64.
 - **Other systems on ARM64**: macOS and Windows.

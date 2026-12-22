@@ -8,6 +8,8 @@
                                                   compares it with what the simulator reads
     python3 tests/tools/arm.py --record F             on x86-64: writes what programs print to F; on ARM64
     python3 tests/tools/arm.py --expect F             compares with that
+    python3 tests/tools/arm.py --speed            ciphers and matrices here, with the instructions of the
+                                                  processor for them and without
     python3 tests/tools/arm.py --plant [TEXT]     breaks the generator and the library in several
                                                   ways, one at a time: the tests must notice
 
@@ -39,7 +41,7 @@ SLOW = {"acme", "acme_renew", "proc_module", "password", "linalg", "solve", "db"
 # Its tests build programs for other systems, or start the compiler.
 SKIP = {"loops"} if not HERE else set()
 TRACES = [os.path.join(ROOT, "tests", "tools", "arm_traces.lych")]
-EDGES = [os.path.join(ROOT, "tests", "tools", f) for f in ("int_edges.lych", "chip_edges.lych")]
+EDGES = [os.path.join(ROOT, "tests", "tools", f) for f in ("int_edges.lych", "chip_edges.lych", "crypto_edges.lych")]
 
 
 def text(data):
@@ -209,6 +211,29 @@ def expect(path):
     return len(bad)
 
 
+# ---- speed ----
+
+def speed():
+    """The same program with the library as it is, and with one that finds nothing in the processor."""
+    path = os.path.join(ROOT, "tests", "tools", "crypto_speed.lych")
+    with tempfile.TemporaryDirectory() as d:
+        std = os.path.join(d, "std")
+        shutil.copytree(os.path.join(ROOT, "std"), std)
+        file = os.path.join(std, "prelude_threads.lych")
+        with open(file, encoding="utf-8") as f:
+            src = f.read()
+        assert src.count("__cpu_crypto() | 16") == 1
+        with open(file, "w", encoding="utf-8", newline="\n") as f:
+            f.write(src.replace("__cpu_crypto() | 16", "16"))
+        for what, env in (("with what the processor has", {}), ("the code in Lychee alone", {"LYCHEE_STD": std})):
+            exe = os.path.join(d, "p")
+            r = subprocess.run([LYCHEE, "build", path, "-o", exe], cwd=ROOT, capture_output=True, env={**ENV, **env})
+            if r.returncode:
+                sys.exit(text(r.stderr)[:1000])
+            os.chmod(exe, 0o755)
+            print(f"{what}:\n{run([exe])[1]}", flush=True)
+
+
 # ---- planted errors ----
 
 # What, the file, the text and what takes its place.
@@ -230,6 +255,11 @@ PLANTS = [
     ("the overflow of the stack is reported from a wrong place", "std/os_linux_arm64.lych", "__arm_link = __ld(uc + 424)", "__arm_link = __ld(uc + 416)"),
     ("poll waits seconds for milliseconds", "std/os_linux_arm64.lych", "__st(at, ms / 1000)", "__st(at, ms)"),
     ("the mode of a file is where x86-64 has it", "std/os_linux_arm64.lych", "return __ld(st + 16)", "return __ld(st + 24)"),
+    ("GHASH forgets what is above x^192", "compiler/arm_crypto.lych", "\t_v(a, AQ_PMULL2, 22, 21, 7)\n\t_v(a, AQ_EXT8, 5, 6, 22)\n", "\t_v(a, AQ_PMULL2, 22, 21, 7)\n\t_v(a, AQ_EXT8, 5, 6, 6)\n"),
+    ("the blocks of the counter go up by two at the end of eight", "compiler/arm_crypto.lych", "\t_counters(a, 8)\n", "\t_counters(a, 8)\n\t_v(a, AQ_ADD, 31, 31, 30)\n"),
+    ("the middle of a group of an AES-256 key is left out", "compiler/arm_crypto.lych", "am_rri(a, AO_SUBS, 31, 9, 4)", "am_rri(a, AO_SUBS, 31, 9, 5)"),
+    ("SHA-256 mixes in a wrong word", "compiler/arm_crypto.lych", "AQ_SHA256SU1, w, 4 + (k + 2) % 4, 4 + (k + 3) % 4", "AQ_SHA256SU1, w, 4 + (k + 1) % 4, 4 + (k + 3) % 4"),
+    ("a processor without AES is taken for one with it", "std/os_linux_arm64.lych", "if has & 24 == 24 { out = 1 }", "out = 1"),
     ("the exclusive store has no barrier after it", "compiler/arm_stubs.lych", "\tam_if(a, 0x35000004, 1 << 24, false, again)\n\tam_w(a, DMB_ISH)\n\tam_mov(a, 0, 3)", "\tam_if(a, 0x35000004, 1 << 24, false, again)\n\tam_mov(a, 0, 3)"),
     ("a lock is given back before what it protects is written", "std/os_linux.lych", "if __xadd(p, -1) != 1 {", "was := __ld(p)\n\t__st(p, was - 1)\n\tif was != 1 {"),
 ]
@@ -270,7 +300,7 @@ def plant(parts):
             if subprocess.run([sys.executable, os.path.join(tools, f"fuzz_{name}.py"), "--arm", "--seed", "12", *args], capture_output=True, env=env).returncode:
                 found.append(name)
         some = [os.path.join(ROOT, "tests", f) for f in ("core.lych", "numbers.lych", "functions.lych", "hash.lych", "library.lych", "proc.lych", "process.lych", "modules.lych", "errors.lych")]
-        if check_all(EDGES + TRACES + some, "", True, broken) or check_all([os.path.join(ROOT, "tests", "threads.lych")], "weak", True, broken):
+        if check_all(EDGES + TRACES + some, "", True, broken) or check_all(EDGES[2:], "plain", True, broken) or check_all([os.path.join(ROOT, "tests", "threads.lych")], "weak", True, broken):
             found.append("suites")
         if what == "nothing":
             if found:
@@ -288,9 +318,12 @@ COND = "eq ne hs lo mi pl vs vc hi ls ge lt gt le al nv".split()
 
 
 def names():
-    """The kinds of instructions of arm_decode.lych by number."""
-    with open(os.path.join(ROOT, "compiler", "arm_decode.lych"), encoding="utf-8") as f:
-        return {int(n): k.lower() for k, n in re.findall(r"^const AD_(\w+) = (\d+)", f.read(), re.M)}
+    """The kinds of instructions of arm_decode.lych and arm_vector.lych by number."""
+    text = ""
+    for part in ("arm_decode.lych", "arm_vector.lych"):
+        with open(os.path.join(ROOT, "compiler", part), encoding="utf-8") as f:
+            text += f.read()
+    return {int(n): k.lower() for k, n in re.findall(r"^const AD_(\w+) = (\d+)", text, re.M)}
 
 
 def reading(op, i, at):
@@ -352,8 +385,33 @@ def reading(op, i, at):
         if imm < 0 or imm % size:
             name = name[:2] + "u" + name[2:] if name[:2] == "ld" else "stu" + name[2:]
         return f"{name} {reg}, [{r(rn, False)}, #{h(imm)}]"
-    if op in ("ldp", "stp", "ldpd", "stpd"):
-        a, b = (f"d{rd}", f"d{ra}") if len(op) == 4 else (r(rd), r(ra))
+    if op in ("ldrq", "strq"):
+        name = op[:3] if imm % 16 == 0 and (imm >= 0 or mode) else op[:2].replace("st", "stu").replace("ld", "ldu") + "r"
+        return f"{name} q{rd}, " + [f"[{r(rn)}, #{h(imm)}]", f"[{r(rn)}, #{h(imm)}]!", f"[{r(rn)}], #{h(imm)}"][mode]
+    if op in ("veor", "vorr", "vand", "aese", "aesmc", "vrbit", "vrev32"):
+        three = f", v{rm}.16b" if op in ("veor", "vorr", "vand") else ""
+        return f"{op.removeprefix('v')} v{rd}.16b, v{rn}.16b{three}"
+    if op in ("vadd", "sha256su1"):
+        return f"{op.removeprefix('v')} v{rd}.4s, v{rn}.4s, v{rm}.4s"
+    if op in ("sha256h", "sha256h2"):
+        return f"{op} q{rd}, q{rn}, v{rm}.4s"
+    if op == "sha256su0":
+        return f"{op} v{rd}.4s, v{rn}.4s"
+    if op in ("pmull", "pmull2"):
+        part = "1d" if op == "pmull" else "2d"
+        return f"{op} v{rd}.1q, v{rn}.{part}, v{rm}.{part}"
+    if op == "vext":
+        return f"ext v{rd}.16b, v{rn}.16b, v{rm}.16b, #{h(imm)}"
+    if op == "vzero":
+        return f"movi v{rd}.2d, #0000000000000000"
+    if op == "vdup":
+        return f"dup v{rd}.{'4s' if w else '2d'}, {r(rn)}"
+    if op == "vumov":
+        return f"umov {r(rd)}, v{rn}.{'s' if w else 'd'}[{imm}]"
+    if op == "vins":
+        return f"ins v{rd}.{'s' if w else 'd'}[{imm}], {r(rn)}"
+    if op in ("ldp", "stp", "ldpd", "stpd", "ldpq", "stpq"):
+        a, b = (f"{op[3]}{rd}", f"{op[3]}{ra}") if len(op) == 4 else (r(rd), r(ra))
         place = [f"[{r(rn)}, #{h(imm)}]", f"[{r(rn)}, #{h(imm)}]!", f"[{r(rn)}], #{h(imm)}"][mode]
         return f"{op[:3]} {a}, {b}, {place}"
     if op in ("ldaxr", "ldar", "stlr"):
@@ -449,6 +507,7 @@ def main():
     ap.add_argument("--weak", action="store_true")
     ap.add_argument("--llvm", action="store_true")
     ap.add_argument("--record", metavar="FILE")
+    ap.add_argument("--speed", action="store_true")
     ap.add_argument("--expect", metavar="FILE")
     ap.add_argument("--plant", nargs="*", metavar="TEXT")
     ap.add_argument("--seed", type=int, default=1)
@@ -457,12 +516,17 @@ def main():
         return record(a.record)
     if a.expect:
         sys.exit(1 if expect(a.expect) else 0)
+    if a.speed:
+        return speed()
     if a.plant is not None:
         sys.exit(1 if plant(a.plant) else 0)
     if a.llvm:
-        sys.exit(1 if llvm([os.path.abspath(f) for f in a.files] or [os.path.join(ROOT, "compiler", "lyc.lych"), os.path.join(ROOT, "docs", "bench", "floats.lych")]) else 0)
+        sys.exit(1 if llvm([os.path.abspath(f) for f in a.files] or [os.path.join(ROOT, "compiler", "lyc.lych"), os.path.join(ROOT, "docs", "bench", "floats.lych"), EDGES[2]]) else 0)
     mode = f"seed={a.seed}" + (" weak" if a.weak else "")
     bad = check_all([os.path.abspath(f) for f in a.files] or programs() + suites(), mode)
+    if not a.files and not HERE:
+        # On a processor without instructions for ciphers.
+        bad += check_all(EDGES[2:], mode + " plain")
     print(f"{bad} different" if bad else "all the same")
     sys.exit(1 if bad else 0)
 

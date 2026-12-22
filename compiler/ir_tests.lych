@@ -356,3 +356,28 @@ test "lowering a large file frees its memory" {
 	}
 	assert live_objects() == before
 }
+
+// std/linalg runs functions on threads that have no globals: reading one there ends the program on
+// Windows, and std/linalg cannot know which loops became vectors.
+test "vectors and fused operations read no global of the thread" {
+	src := "import \"std/math\"\nfn f(x []float, y []float) {\n\tfor i in 0..len(y) { y[i] = x[i] * 2.0 }\n}\nfn g(p int, a float, b float) float { return fma(a, b, float(p)) }\nfn main() ! {\n\tn := len(args())\n\tx := make([]float, n)\n\tf(x, x)\n\tprintln(x, g(n, 0.5, 0.25), g(n + 1, 1.5, 0.25), g(n + 2, 1.5, 0.5))\n}\n"
+	for linux in [false, true] {
+		mode := LD_BUILD
+		if linux { mode += LD_LINUX }
+		cx := irt_lower(px_load_source("t.lych", src, mode, "std"))?
+		p := bk_optimize(cx, lw_program(cx), linux)
+		g := xm_generate(p, false)
+		found := 0
+		for fr in g.frames {
+			f := p.funcs[fr.func] or continue
+			special := len(f.vecs) > 0 || any(f.blocks, b => any(b.insts, i => i.op == IR_BIN && i.sub == IB_FMA))
+			if !special || any(f.blocks, b => any(b.insts, i => i.op == IR_LOADG || i.op == IR_STOREG || i.op == IR_RELEASE)) { continue }
+			found += 1
+			code := xm_hex_text(fr.asm.code)
+			// gs:[0x28] on Windows, fs:[n] on Linux
+			assert !contains(code, "65 4c 8b") && !contains(code, "64 4c 8b") && !contains(code, "64 48 8b")
+			assert contains(map(fr.asm.data_to, to => to >= XM_ZEROS), true)
+		}
+		assert found >= 1
+	}
+}

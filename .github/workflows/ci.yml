@@ -359,6 +359,16 @@ jobs:
       - name: Install script and upgrade, against a local fake release
         if: ${{ !cancelled() }}
         run: sh tests/install/test_install.sh target/release/lychee
+      - name: Hashes and ciphers against Python, with the instructions of the processor and without
+        if: ${{ !cancelled() }}
+        run: |
+          set -e
+          grep -m1 Features /proc/cpuinfo
+          python3 tests/tools/diff_crypto.py --cases 1000
+          for bits in 0 1 2; do python3 tests/tools/diff_crypto.py --cases 300 --cpu $bits; done
+      - name: Speed of ciphers and matrices
+        if: ${{ !cancelled() }}
+        run: python3 tests/tools/arm.py --speed
 
   same:
     # The compiler for each system is the same file, byte by byte, whichever system built it.
