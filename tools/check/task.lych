@@ -12,7 +12,7 @@ import "side.lych"
 // as large.
 fn need_of(t Task, p Past) Lease {
 	if p.ms == 0 { return Lease{task: t.name, mem: max(t.mem, 2500), load: max(t.load, 100)} }
-	return Lease{task: t.name, mem: p.mem + p.mem / 4 + 50, load: max(max(p.load, t.load), 50)}
+	return Lease{task: t.name, mem: p.mem + p.mem / 4 + 50, load: min(max(max(p.load, t.load), 50), processors() * 60)}
 }
 
 // What is not known counts as a minute.
@@ -177,6 +177,8 @@ fn end_task(d Side, l Live, code int, why str) bool {
 	}
 	if killed { p = Past{mem: max(l.peak, old.mem), ms: max(ms, old.ms), load: max(old.load, 100), bad: true, best: old.best} }
 	// Only a whole run says what a task needs.
+	// What failed says that it goes first next time, and nothing about time and memory.
+	if said != "" && !killed && !blocked { p = Past{mem: old.mem, ms: old.ms, load: old.load, best: old.best, bad: true} }
 	if why != "same" && !blocked {
 		d.past[name] = p
 		d.fresh[name] = p
