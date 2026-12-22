@@ -115,7 +115,7 @@ fn _unmap(s AxSim, p int, n int) int {
 // ---- threads ----
 
 fn ax_thread(id int) AxThread {
-	return AxThread{id: id, x: make([]int, 34), d: make([]int, 32), when: make([]int, 34), seen: make(map[int]int)}
+	return AxThread{id: id, x: make([]int, 34), d: make([]int, 32), hi: make([]int, 32), when: make([]int, 34), seen: make(map[int]int)}
 }
 
 fn ah_running(s AxSim) int {
@@ -135,7 +135,10 @@ fn _clone(s AxSim, t AxThread, a []int) int {
 	}
 	c := ax_thread(1000 + len(s.threads))
 	for k in 0..34 { c.x[k] = t.x[k] }
-	for k in 0..32 { c.d[k] = t.d[k] }
+	for k in 0..32 {
+		c.d[k] = t.d[k]
+		c.hi[k] = t.hi[k]
+	}
 	c.x[32] = a[1]
 	c.x[0] = 0
 	c.pc = t.pc
@@ -324,7 +327,10 @@ fn ah_deliver(s AxSim, t AxThread, sig int, address int) bool {
 		if f { flags = flags | (1 << (28 + k)) }
 	}
 	ah_put(s, uc + 448, flags)
-	for k in 0..32 { ah_put(s, uc + 1024 + 8 * k, t.d[k]) }
+	for k in 0..32 {
+		ah_put(s, uc + 1024 + 8 * k, t.d[k])
+		ah_put(s, uc + 1280 + 8 * k, t.hi[k])
+	}
 	t.x[0] = sig
 	t.x[1] = sp
 	t.x[2] = uc
@@ -344,7 +350,10 @@ fn _return(s AxSim, t AxThread) {
 	t.c = (flags >> 29) & 1 == 1
 	t.z = (flags >> 30) & 1 == 1
 	t.n = (flags >> 31) & 1 == 1
-	for k in 0..32 { t.d[k] = _get(s, uc + 1024 + 8 * k) }
+	for k in 0..32 {
+		t.d[k] = _get(s, uc + 1024 + 8 * k)
+		t.hi[k] = _get(s, uc + 1280 + 8 * k)
+	}
 }
 
 // ---- the calls ----

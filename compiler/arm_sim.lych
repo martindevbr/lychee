@@ -7,6 +7,7 @@ import "std/host"
 import "std/math"
 import "arm_decode.lych"
 import "arm_memory.lych"
+import "arm_vector.lych"
 
 // ---- arithmetic ----
 
@@ -207,7 +208,9 @@ fn _access(s AxSim, t AxThread, i AdInst) {
 		s.fault = base
 		return
 	}
-	if op == AD_LDR || op == AD_LDRS {
+	if op >= AD_LDRQ {
+		av_memory(s, t, i, p, from)
+	} else if op == AD_LDR || op == AD_LDRS {
 		v := ax_load(s, t, p, i.size, from, i.rd)
 		if s.fault != 0 { return }
 		if op == AD_LDRS {
@@ -220,6 +223,7 @@ fn _access(s AxSim, t AxThread, i AdInst) {
 	} else if op == AD_LDRD {
 		v := ax_load(s, t, p, 8, from, 33)
 		if s.fault != 0 { return }
+		t.hi[i.rd] = 0
 		t.d[i.rd] = v
 	} else if op == AD_STRD {
 		ax_store(s, t, p, 8, t.d[i.rd])
@@ -237,6 +241,10 @@ fn _access(s AxSim, t AxThread, i AdInst) {
 		b := ax_load(s, t, p + 8, 8, from, 33)
 		if op == AD_LDPD || i.rd != 31 { regs[i.rd] = a }
 		if op == AD_LDPD || i.ra != 31 { regs[i.ra] = b }
+		if op == AD_LDPD {
+			t.hi[i.rd] = 0
+			t.hi[i.ra] = 0
+		}
 		if s.weak && op == AD_LDP {
 			t.when[i.rd] = s.clock
 			t.when[i.ra] = s.clock
@@ -323,10 +331,12 @@ fn _floats(t AxThread, i AdInst) {
 		return
 	}
 	if op == AD_FMOVDX {
+		t.hi[i.rd] = 0
 		t.d[i.rd] = t.x[i.rn]
 		return
 	}
 	if op == AD_SCVTF {
+		t.hi[i.rd] = 0
 		t.d[i.rd] = float_bits(float(t.x[i.rn]))
 		return
 	}
@@ -350,18 +360,24 @@ fn _floats(t AxThread, i AdInst) {
 		return
 	}
 	if op <= AD_FDIV {
+		t.hi[i.rd] = 0
 		t.d[i.rd] = _float2(op, a, t.d[i.rm])
 	} else if op == AD_FMOV {
+		t.hi[i.rd] = 0
 		t.d[i.rd] = a
 	} else if op == AD_FNEG {
+		t.hi[i.rd] = 0
 		t.d[i.rd] = a ^ (1 << 63)
 	} else if op == AD_FABS {
+		t.hi[i.rd] = 0
 		t.d[i.rd] = a & 0x7FFFFFFFFFFFFFFF
 	} else if _nan(a) {
+		t.hi[i.rd] = 0
 		t.d[i.rd] = _quiet(a)
 	} else {
 		v := float_bits(sqrt(float_from_bits(a)))
 		if _nan(v) { v = 0x7FF8000000000000 }
+		t.hi[i.rd] = 0
 		t.d[i.rd] = v
 	}
 }
@@ -374,7 +390,12 @@ fn ax_fetch(s AxSim, pc int) ?AdInst {
 		if i := s.code[k] { return i }
 		at := ax_place(s, pc, 4, AX_EXEC)
 		if at < 0 { return none }
-		i := ad_decode(mem_get32(s.mem, at))
+		w := mem_get32(s.mem, at)
+		i := ad_decode(w)
+		if i.op == AD_NONE {
+			av_decode(w, i)
+			if !av_has(i.op, s.host.hwcap) { i.op = AD_NONE }
+		}
 		s.code[k] = i
 		return i
 	}
@@ -396,6 +417,7 @@ fn ax_run(s AxSim, t AxThread, n int) int {
 	while s.count < end {
 		s.count += 1
 		if s.weak && len(t.buf_at) > 0 && ax_random(s, 16) == 0 { ax_send_some(s, t) }
+		if s.follows { ax_follow(s, t.pc) }
 		i := ax_fetch(s, t.pc) or AdInst{op: -1}
 		op := i.op
 		if op < 0 { return AE_FAULT }
@@ -411,7 +433,7 @@ fn ax_run(s AxSim, t AxThread, n int) int {
 				if i.rd != 31 { t.when[i.rd] = w }
 			}
 			t.pc += 4
-		} else if op < AD_LDAXR {
+		} else if op < AD_LDAXR || (op >= AD_LDRQ && op <= AD_STPQ) {
 			_access(s, t, i)
 			if s.fault != 0 { return AE_FAULT }
 			t.pc += 4
@@ -451,6 +473,9 @@ fn ax_run(s AxSim, t AxThread, n int) int {
 				ax_drain(s, t)
 				t.floor = s.clock
 			}
+			t.pc += 4
+		} else if op >= AD_VEOR {
+			av_run(s, t, i)
 			t.pc += 4
 		} else {
 			_floats(t, i)

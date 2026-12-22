@@ -13,7 +13,7 @@ const AX_STACK = 8388608
 
 // Loads an ELF file for ARM64 and makes the first thread, with the arguments and variables on its
 // stack as the kernel does.
-fn ax_new(path str, file []byte, args []str, vars []str) AxSim {
+fn ax_new(path str, file []byte, args []str, vars []str, hwcap int) AxSim {
 	mem := make([]byte, AX_ARENA)
 	// The address of the bytes: the system gives it back when asked for a pointer it was given
 	// (set_robust_list and get_robust_list, which nothing else uses here).
@@ -23,7 +23,7 @@ fn ax_new(path str, file []byte, args []str, vars []str) AxSim {
 	host_call(273, [0, 24, 0, 0, 0, 0], mem, 0)
 	// Pages start where addresses are multiples of 64 KB.
 	first := (base + 65535) & -65536
-	s := AxSim{mem: mem, base: base, low: base & -4096, pages: make([]byte, (len(mem) >> AX_PAGE) + 2), text: first, threads: [], host: AxHost{handlers: make(map[int]int), limits: make(map[str]int), path: path}, log_t: make([]int, AX_LOG), log_at: make([]int, AX_LOG, -1), log_old: make([]int, AX_LOG), rnd: 1}
+	s := AxSim{mem: mem, base: base, low: base & -4096, pages: make([]byte, (len(mem) >> AX_PAGE) + 2), text: first, threads: [], host: AxHost{handlers: make(map[int]int), limits: make(map[str]int), path: path, hwcap: hwcap}, log_t: make([]int, AX_LOG), log_at: make([]int, AX_LOG, -1), log_old: make([]int, AX_LOG), rnd: 1}
 	end := 0
 	for k in 0..int(file[56]) {
 		h := 64 + 56 * k
@@ -64,7 +64,9 @@ fn ax_new(path str, file []byte, args []str, vars []str) AxSim {
 		}
 		append(where, 0)
 	}
-	sp := (p - 8 * (len(where) + 3)) & -16
+	// What the kernel tells beside: the size of a page and what the processor has.
+	for v in [6, 4096, 16, hwcap, 0, 0] { append(where, v) }
+	sp := (p - 8 * (len(where) + 1)) & -16
 	ah_put(s, sp, len(args) + 1)
 	for k, v in where { ah_put(s, sp + 8 + 8 * k, v) }
 	t := ax_thread(1)
