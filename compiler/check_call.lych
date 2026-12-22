@@ -506,8 +506,18 @@ fn ck_call(c PxCk, name str, args []PxTE, pos int, fok bool) PxTE {
 			fix = "add `import \"std/heap\"`: h := Heap[int, str]{}, heap_push(h, key, item), heap_pop(h)"
 		} else if contains(["solve", "matmul", "matvec", "transpose", "det", "inv", "inverse", "lstsq", "cholesky", "eigh", "svd", "zeros", "eye"], name) {
 			fix = "add `import \"std/linalg\"`: a := mat([[2, 1], [1, 3]]), solve(a, b)?, matmul(a, b), inv(a)?"
-		} else if contains(["brentq", "newton", "fsolve", "roots", "quad", "solve_ivp", "odeint", "minimize", "minimize_scalar"], name) {
-			fix = "add `import \"std/solve\"`, which has brentq newton fsolve roots quad solve_ivp minimize minimize_scalar"
+		} else if contains(["brentq", "newton", "fsolve", "roots", "quad", "solve_ivp", "odeint", "minimize", "minimize_scalar", "linprog", "curve_fit", "dblquad", "cubic_spline", "pchip", "interp"], name) {
+			fix = "add `import \"std/solve\"`, which has brentq newton fsolve roots quad dblquad solve_ivp solve_ivp_stiff minimize linprog curve_fit cubic_spline"
+		} else if contains(["mean", "average", "median", "variance", "stdev", "pstdev", "std", "percentile", "describe", "histogram", "covariance", "correlation", "corrcoef", "linregress", "rankdata", "ttest_ind", "mannwhitneyu", "chi2_contingency", "norm_dist", "t_dist"], name) && !has(c.sigs, "stdev") {
+			fix = "add `import \"std/stats\"`: mean(xs)?, stdev(xs)?, percentile(xs, 95)?, linregress(xs, ys)?, norm_dist(mu, sigma)?.cdf(x)"
+		} else if name == "quantile" {
+			fix = "use `percentile(xs, 100 * q)?`"
+		} else if contains(["norm_cdf", "norm_pdf", "norm_ppf", "normal_cdf", "normal_pdf", "normalvariate", "gauss"], name) {
+			fix = "import std/stats and use `norm_dist(mu, sigma)?.cdf(x)`, with pdf, ppf and draw in the same way"
+		} else if contains(["erf", "erfc", "erfinv", "gamma", "lgamma", "gammaln", "gammainc", "betainc"], name) && !has(c.sigs, "erf") {
+			fix = "add `import \"std/special\"`, which has erf erfc gamma lgamma beta gammainc betainc"
+		} else if contains(["fft", "ifft", "rfft", "irfft", "rfftfreq", "fftfreq", "convolve", "correlate", "welch", "periodogram", "hann", "hanning"], name) && !has(c.sigs, "rfft") {
+			fix = "add `import \"std/fourier\"`: s := rfft(xs), then s.re, s.im and magnitude(s)"
 		} else if name == "sorted" || name == "sort_by" {
 			fix = "use `sort(xs, less)` with a function fn(T, T) bool, or `sort_ints(xs)` / `sort_strs(xs)`"
 		} else if name == "length" || name == "size" || name == "count" {

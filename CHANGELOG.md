@@ -4,6 +4,8 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **`std/solve`:** stiff differential equations, stopping at an event, linear programming, curve fitting with errors, splines, minima with bounds, double integrals. Unknown names such as `mean`, `erf` and `rfft` say which module has them.
+- **Texts and maps are faster:** the `words` benchmark takes a fifth fewer cycles, and sorting texts or by a text key 40% less time. Repaired: 60,000 int keys that differ only in their highest bits made a map take seconds (now 4 ms). A map holds up to 2^31 entries.
 - **`std/linalg`:** `eig` and `eigvals` for matrices that are not symmetric, `matrix_rank`, `cond`, `pinv`, `null_space`, `expm` and `lsq_linear`. Solving is level with NumPy on one thread; QR, LU, Cholesky and SVD work in blocks, and large products use several threads. `Complex` is in `std/complex`. Changed: `svd` is several times faster, but very small singular values are no longer exact to their own last digit, only relative to the largest, as with LAPACK.
 - `cpus()` on Windows counts only the processors that the program may use.
 - **New module `std/sparse`:** matrices that are mostly zeros, with SciPy's names: `csr`, `spmv`, `cg`, `gmres`, `spsolve`.

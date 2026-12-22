@@ -88,7 +88,7 @@ Without the machine code (as on a processor without FMA) `matmul` of 1000 rows t
 
 `expm` against the exponential in fractions of 2^-400, on 15 matrices with norms of 0.3 to 108: at most 25 units; SciPy 1.17.1 lost 10,142 on one of them.
 
-`docs/bench/solve.lych` and `solve.py`, microseconds per call; the functions given to SciPy are Python, which is most of its time:
+`docs/bench/solve.lych` and `solve.py`, microseconds per call, the rows after `minimize` measured later, while other programs ran; the functions given to SciPy are Python, which is most of its time:
 
 | Call | std/solve | SciPy 1.17.1 |
 |---|---|---|
@@ -98,6 +98,16 @@ Without the machine code (as on a processor without FMA) `matmul` of 1000 rows t
 | `fsolve`, two equations | 4.4 | 23 |
 | `roots`, degree 20 | 24 | 67 |
 | `minimize`, Rosenbrock's function | 17 | 5,300 |
+| `minimize_bounds`, the same with bounds | 17 | 7,700 |
+| `solve_ivp_stiff` and `Radau`, Robertson's reaction to 4e10, tolerance 1e-8 | 2,000 | 171,000 |
+| the same, van der Pol's oscillator to 3000, tolerance 1e-6 | 4,600 | 418,000 |
+| `linprog`, 20 variables and 10 limits | 18 | 3,400 |
+| 100 and 50 | 600 | 6,100 |
+| 300 and 150 | 11,000 | 36,300 |
+| `cubic_spline` through 1,000 points | 24 | 290 |
+| its value at 1,000 places | 24 | 32 |
+| `curve_fit`, 1,000 points and 2 parameters (SciPy's function works on the whole array) | 1,700 | 625 |
+| `dblquad(exp(-x * x - y * y))` over a square | 10 | 208 |
 
 Tokens (o200k_base) of the same small program:
 

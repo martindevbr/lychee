@@ -22,6 +22,7 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | [std/linalg](modules/linalg.md) | Vectors and matrices of floats. |
 | [std/sparse](modules/sparse.md) | Large matrices that are mostly zeros, and systems with them. |
 | [std/solve](modules/solve.md) | Equations, integrals, differential equations and minima. |
+| [std/solve](modules/solve.md) | Equations, integrals, differential equations, minima, linear programming, splines, curve fitting. |
 | [std/special](modules/special.md) | The error function, gamma, beta and their incomplete forms. |
 | [std/stats](modules/stats.md) | Statistics: means, percentiles, regression, distributions, random numbers, tests. |
 | [std/fourier](modules/fourier.md) | The Fourier transform of any length, convolution, power spectra, filters. |

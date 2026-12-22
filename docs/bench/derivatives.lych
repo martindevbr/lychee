@@ -1,0 +1,164 @@
+// Four ways to the derivatives of a function: a trial for item 18.4 of docs/todo, which std/ does not have.
+import "std/math"
+// The function as a program has it: chained Rosenbrock with a loop, a branch and calls.
+fn f(x []float) float {
+	s := 0.0
+	for i in 0..len(x) - 1 {
+		a := x[i + 1] - x[i] * x[i]
+		b := 1 - x[i]
+		s += 100 * a * a + b * b
+		if x[i] > 0.5 { s += exp(-x[i]) * sin(x[i + 1]) }
+	}
+	return s
+}
+
+// --- 1. central differences, as in std/solve now
+fn grad_diff(x []float) []float {
+	g := make([]float, len(x))
+	for i in 0..len(x) {
+		p := x[..]
+		h := 6e-6 * max(abs(x[i]), 1.0)
+		p[i] = x[i] + h
+		up := f(p)
+		hi := p[i]
+		p[i] = x[i] - h
+		g[i] = (up - f(p)) / (hi - p[i])
+	}
+	return g
+}
+
+// --- 2. numbers with a derivative, as a library could offer them: functions, no operators
+struct Dual { v float  d float }
+fn con(v float) Dual { return Dual{v: v, d: 0.0} }
+fn add(a Dual, b Dual) Dual { return Dual{v: a.v + b.v, d: a.d + b.d} }
+fn sub(a Dual, b Dual) Dual { return Dual{v: a.v - b.v, d: a.d - b.d} }
+fn mul(a Dual, b Dual) Dual { return Dual{v: a.v * b.v, d: a.d * b.v + a.v * b.d} }
+fn dexp(a Dual) Dual {
+	e := exp(a.v)
+	return Dual{v: e, d: e * a.d}
+}
+fn dsin(a Dual) Dual { return Dual{v: sin(a.v), d: cos(a.v) * a.d} }
+fn f_dual(x []Dual) Dual {
+	s := con(0)
+	for i in 0..len(x) - 1 {
+		a := sub(x[i + 1], mul(x[i], x[i]))
+		b := sub(con(1), x[i])
+		s = add(s, add(mul(con(100), mul(a, a)), mul(b, b)))
+		if x[i].v > 0.5 { s = add(s, mul(dexp(sub(con(0), x[i])), dsin(x[i + 1]))) }
+	}
+	return s
+}
+fn grad_dual(x []float) []float {
+	xs := map(x, v => con(v))
+	g := make([]float, len(x))
+	for i in 0..len(x) {
+		xs[i].d = 1
+		g[i] = f_dual(xs).d
+		xs[i].d = 0
+	}
+	return g
+}
+
+// --- 3. what the compiler could write, statement by statement: x_d beside each float x
+fn f_d(x []float, x_d []float) float {
+	s := 0.0
+	s_d := 0.0
+	for i in 0..len(x) - 1 {
+		a_d := x_d[i + 1] - (x_d[i] * x[i] + x[i] * x_d[i])
+		a := x[i + 1] - x[i] * x[i]
+		b_d := -x_d[i]
+		b := 1 - x[i]
+		s_d += 100 * a_d * a + 100 * a * a_d + (b_d * b + b * b_d)
+		s += 100 * a * a + b * b
+		if x[i] > 0.5 {
+			t := exp(-x[i])
+			u := sin(x[i + 1])
+			s_d += t * -x_d[i] * u + t * (cos(x[i + 1]) * x_d[i + 1])
+			s += t * u
+		}
+	}
+	return s_d
+}
+fn grad_code(x []float) []float {
+	d := make([]float, len(x))
+	g := make([]float, len(x))
+	for i in 0..len(x) {
+		d[i] = 1
+		g[i] = f_d(x, d)
+		d[i] = 0
+	}
+	return g
+}
+
+// --- 4. a record of every operation, run backwards: one pass for all variables
+struct Tape { v []float  a []int  b []int  da []float  db []float }
+fn put(t Tape, v float, a int, da float, b int, db float) int {
+	append(t.v, v)
+	append(t.a, a)
+	append(t.b, b)
+	append(t.da, da)
+	append(t.db, db)
+	return len(t.v) - 1
+}
+fn tsub(t Tape, a int, b int) int { return put(t, t.v[a] - t.v[b], a, 1, b, -1) }
+fn tadd(t Tape, a int, b int) int { return put(t, t.v[a] + t.v[b], a, 1, b, 1) }
+fn tmul(t Tape, a int, b int) int { return put(t, t.v[a] * t.v[b], a, t.v[b], b, t.v[a]) }
+fn grad_tape(x []float) []float {
+	t := Tape{}
+	xs := map(x, v => put(t, v, 0, 0, 0, 0))
+	one := put(t, 1, 0, 0, 0, 0)
+	hundred := put(t, 100, 0, 0, 0, 0)
+	s := put(t, 0, 0, 0, 0, 0)
+	for i in 0..len(x) - 1 {
+		a := tsub(t, xs[i + 1], tmul(t, xs[i], xs[i]))
+		b := tsub(t, one, xs[i])
+		s = tadd(t, s, tadd(t, tmul(t, hundred, tmul(t, a, a)), tmul(t, b, b)))
+		if t.v[xs[i]] > 0.5 {
+			e := exp(-x[i])
+			s = tadd(t, s, tmul(t, put(t, e, xs[i], -e, 0, 0), put(t, sin(x[i + 1]), xs[i + 1], cos(x[i + 1]), 0, 0)))
+		}
+	}
+	w := make([]float, len(t.v))
+	w[s] = 1
+	k := s
+	while k >= len(x) {
+		w[t.a[k]] += w[k] * t.da[k]
+		w[t.b[k]] += w[k] * t.db[k]
+		k -= 1
+	}
+	return w[..len(x)]
+}
+
+fn bench(name str, x []float, g fn([]float) []float, want []float) {
+	reps := max(1, 4000000 / len(x) / len(x))
+	best := 1e18
+	for r in 0..5 {
+		t := time_ms()
+		for i in 0..reps { g(x) }
+		best = min(best, float(time_ms() - t) * 1e3 / float(reps))
+	}
+	off := 0.0
+	y := g(x)
+	for i, v in want { off = max(off, abs(y[i] / v - 1)) }
+	println("  ${pad_right(name, 28)} ${pad_left(fmt(best, 2), 10)} us   error ${off}")
+}
+
+fn main() {
+	random_seed(2)
+	for n in [2, 20, 200] {
+		x := map(make([]float, n), v => random_float() * 2 - 0.5)
+		best := 1e18
+		for r in 0..5 {
+			t := time_ms()
+			s := 0.0
+			for i in 0..4000000 / n { s += f(x) }
+			best = min(best, float(time_ms() - t) * 1e3 / float(4000000 / n))
+		}
+		println("${n} variables; f itself ${fmt(best, 3)} us")
+		want := grad_code(x)
+		bench("differences", x, grad_diff, want)
+		bench("Dual, a library", x, grad_dual, want)
+		bench("code by the compiler, forward", x, grad_code, want)
+		bench("tape, backward", x, grad_tape, want)
+	}
+}
