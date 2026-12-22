@@ -48,7 +48,7 @@ On version 0.12, the language and library suites give the same result as the nat
 
 ## Checking memory
 
-The standard library is written with raw memory intrinsics (`__ld`, `__st`, `__copy` and others), which nothing checks in a native program. `LYCHEE_INTERP=check` interprets the same program with every access looked up first in a map of what may be touched ([src/shadow.rs](../src/shadow.rs)):
+The standard library is written with raw memory intrinsics (`__ld`, `__st`, `__copy` and others), which nothing checks in a native program. `LYCHEE_INTERP=check` interprets the same program with every access looked up first in a map of what may be touched ([compiler/interp_shadow.lych](../compiler/interp_shadow.lych)):
 
 ```
 LYCHEE_INTERP=check lychee test tests/db.lych
@@ -56,7 +56,7 @@ LYCHEE_INTERP=check lychee test tests/db.lych
 
 - A block has exactly the bytes that were asked for, with unusable bytes around it. In a native program sizes are rounded up, so an access just past the end goes unnoticed.
 - A freed block stays unusable until 64 MB more have been freed, which catches use after free, a second free, and a block given to the wrong free function. The heap of a thread that ended is freed with it.
-- Two functions of the prelude read more than they are given, on purpose: `__tail` and `__piece` load the whole aligned words that hold 1 to 7 bytes of a text and mask the rest away. No block ends inside such a word, since blocks start at a multiple of 8 and their real sizes are multiples of 8 (a unit test in `src/lower.rs` holds that). This mode runs both itself. It looks at the bytes that were asked for as at any others and returns nothing else, wants the alignment that `__tail` promises, refuses a word that reaches a header or freed memory, and carries secrets through. The same load written with `__ld` is refused.
+- Two functions of the prelude read more than they are given, on purpose: `__tail` and `__piece` load the whole aligned words that hold 1 to 7 bytes of a text and mask the rest away. No block ends inside such a word, since blocks start at a multiple of 8 and their real sizes are multiples of 8 (a test in `compiler/interp_tests.lych` holds that). This mode runs both itself. It looks at the bytes that were asked for as at any others and returns nothing else, wants the alignment that `__tail` promises, refuses a word that reaches a header or freed memory, and carries secrets through. The same load written with `__ld` is refused.
 - Constant data can only be read. The words in front of an object (size, count, type) can only be reached one word at a time.
 - The buffer of every system call is checked before the call.
 - The checks run on the optimized form, so an index check that the optimizer removed by mistake shows up here too.

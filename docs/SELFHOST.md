@@ -438,9 +438,29 @@ A check after an edit, from the change to its diagnostics (`compare_lsp.py --tim
 | `examples/app.lych`, with std/web and std/db | 34 ms | 3 ms |
 | `examples/hello.lych` | 10 ms | 1 ms |
 
+## The interpreter
+
+`LYCHEE_INTERP=1 lyc run` interprets the optimized form instead of making machine code, and `LYCHEE_INTERP=check` also checks every access to memory; [PLAYGROUND.md](PLAYGROUND.md) says what both are for. A port of `src/interp.rs`, `shadow.rs` and `host.rs` in what it does and says, but built in another way:
+
+| File | What it does |
+|---|---|
+| `interp` | the memory at the start, the threads and their turns |
+| `interp_code` | a function as a list of words: numbers of operations, registers, constants, places to jump to |
+| `interp_run` | the loop that runs them |
+| `interp_call` | calls, what the interpreter answers itself, runtime errors, traces |
+| `interp_state` | threads, frames, memory |
+| `interp_shadow`, `interp_check` | what each byte may be used for; the allocator of the checking mode and its reports |
+| `interp_secret` | follows secrets |
+| `interp_files`, `interp_host` | the system: files in memory, or the real one on Linux |
+| `std/host` | words in a list of bytes, and system calls; hidden, and the only part that uses raw memory |
+
+Registers of all frames of a thread stand in one list, operations with a constant on the right have a form of their own, and the look at the map takes eight bytes at once when they are plain memory. The number of a block stands in the unusable bytes in front of it, so finding a block needs no table.
+
+Compared on Linux with the Rust one, in the checking mode: every suite of `tests/` with `ir_tests` and `lsp_tests` gives the same output, to the letter, in 288 seconds instead of 397; the 55 programs of `memory_check.py` and `constant_time.py`, each with three settings of the optimizer, give the same report but for addresses. In plain mode the suites that need no network give the same output in nine tenths of the time.
+
 ## What remains
 
-The compiler and its commands are complete. `src/` has only the interpreter beyond them, which the playground runs. This is what in the repository still needs Rust, `cargo` or a file of `src/`:
+The compiler and its commands are complete. `src/` has nothing beyond them. This is what in the repository still needs Rust, `cargo` or a file of `src/`:
 
 | What | Why | What takes its place |
 |---|---|---|
