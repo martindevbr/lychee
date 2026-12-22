@@ -833,6 +833,8 @@ fn use(path str) !str {
 }
 
 test "a damaged file is an error" {
+	// The interpreter of the playground starts no processes.
+	if exe_path() == "" { return }
 	path := tmp_db("damaged")
 	db := db_open(path)?
 	db_put(db, "a", "1")?

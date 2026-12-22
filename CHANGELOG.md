@@ -16,7 +16,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 **Changes to notice.** Visitors of sites on std/web log in again once, because session cookies are encrypted now.
 
-- **HTTPS servers.** `http_tls("fullchain.pem", "key.pem")?` before `http_serve` or `web_serve` serves TLS 1.3 with nothing in front, on Windows and Linux: WebSockets, files, uploads, resumed sessions, several sites by name, and renewed certificates without a restart. `http_to_https(80)` redirects plain http, `req.https` tells them apart. Keys are P-256 or P-384. Not audited.
+- **HTTPS servers.** `http_tls("fullchain.pem", "key.pem")?` before `http_serve` or `web_serve` serves TLS 1.3 with nothing in front, on Windows and Linux: WebSockets, files, uploads, resumed sessions, several sites by name, and renewed certificates without a restart. `http_to_https(80)` redirects plain http, `req.https` tells them apart. Keys are P-256 or P-384. Not audited. Programs on Windows Server that use the TLS of the system cannot connect to it yet: they do not offer X25519.
 - `run`, `run_input` and `start` take a list, which starts the program without a shell and is the way for text from users: `run(["git", "log", x])?`, with `RunOptions{input, env, timeout}` when needed.
 - `web_limit(c, "login", 5, 60)` limits what one address may do, `Web.rate` all its requests, `c.ip` is the address.
 - `LYCHEE_INTERP=check` runs a program with every raw memory access verified. All suites pass under it, and every parser of the library is fuzzed under it.
