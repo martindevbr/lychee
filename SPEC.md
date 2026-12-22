@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `db` (a database in one file), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `net` (TCP, TLS, UDP), `db` (a database in one file), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `proc` (programs in the background, limits, file locks), `packages` (several files, packages). `lychee doc sort_by` says what a library function does.
 
 ## Modules in detail
 
@@ -227,6 +227,22 @@ dec_of_units(1250, 2)   dec_units(x, 2)?          // 12.5 from 1250 cents and ba
 ```
 
 In JSON structs keep it in a `str` field: `dec(item.price)`, `dec_text(x)`; a JSON number read into a `float` field is exact with `dec(x)` up to 15 digits. In database rows an `int` field of `dec_units(x, 2)?` cents sorts right, text does not.
+
+### std/proc
+
+`import "std/proc"`: programs in the background. They end with this one, and everything they started with them.
+
+```
+p := proc_start(["prog", x], RunOptions{dir: d, env: vars, output: "log.txt", memory: 500 * 1048576})?    // each may be left out
+proc_wait(p, ms) ?int       // exit code, none while it runs; 0 only asks, -1 waits for ever
+proc_use(p).memory          // bytes; also .peak .cpu_ms
+proc_stop(p, 5000)          // asks it to end, then ends it and all it started; 0 at once
+RunOptions{detached: true}  // stays when this program ends
+proc_id()   proc_born(id)   // own id; when a process started, 0 for none: ids are used again
+memory_total()   memory_free()
+```
+
+`run` takes `dir`, `output` and `memory` too. In `std/fs`: `file_size(path)?`, `file_time(path)?` (ms since 1970), `replace_file(path, data)?` (never half written), `l := lock_file(path, ms)?` (between programs), `unlock_file(l)`.
 
 ### std/csv
 
