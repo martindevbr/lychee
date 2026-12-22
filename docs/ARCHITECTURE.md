@@ -100,7 +100,7 @@ Files that are long on purpose:
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 500 | Source text to tokens, following src/lexer.rs |
 | load | 720 | The loader, following src/main.rs: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with ... |
-| lower | 2310 | Typed tree to intermediate form, a port of src/lower.rs, function by function |
+| lower | 2380 | Typed tree to intermediate form, a port of src/lower.rs, function by function |
 | lsp | 380 | The language server: `lychee lsp` speaks the Language Server Protocol 3.17 on standard input and output |
 | lsp_check | 220 | Part of lsp: one check of a document with everything it imports, and the tables that the queries read |
 | lsp_complete | 490 | Part of lsp: what can be written at a cursor: completion, and the help on the call around it |
@@ -114,7 +114,7 @@ Files that are long on purpose:
 | lyc_wasm | 40 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 360 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
-| opt | 2270 | Passes over the intermediate form, a port of src/opt.rs, pass by pass and in the same order |
+| opt | 2310 | Passes over the intermediate form, a port of src/opt.rs, pass by pass and in the same order |
 | opt_tests | 230 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | parser | 1590 | Tokens to syntax tree, following src/parser.rs: the same language, the same error messages and fix hints |
 | paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
@@ -179,11 +179,11 @@ Files that are long on purpose:
 | os_chip_math | 160 | Arithmetic that a 32-bit chip lacks: division of 64-bit numbers and checked products |
 | os_chip_text | 50 | Text functions of the prelude for a chip of 32 bits, which reads words only at multiples of four |
 | os_chip_trap | 200 | The report of errors on a chip: the message, the line and the calls, sent to the serial port |
-| os_linux | 1410 | Operating system layer for Linux x86-64 |
+| os_linux | 1440 | Operating system layer for Linux x86-64 |
 | os_wasm | 400 | Operating system layer for WebAssembly, over WASI preview 1: the process, memory, clocks and what WebAssembly lacks. std/os_windows.lych and ... |
 | os_wasm_files | 400 | Operating system layer for WebAssembly: files, for std/fs and std/db |
-| os_windows | 1410 | Operating system layer for Windows |
-| prelude | 4020 | Lychee runtime and core library |
+| os_windows | 1420 | Operating system layer for Windows |
+| prelude | 4110 | Lychee runtime and core library |
 | regex | 860 | Regular expressions without backtracking blowup |
 | solve | 820 | Equations, integrals, differential equations and minima |
 | template | 620 | A small text template engine for HTML |
