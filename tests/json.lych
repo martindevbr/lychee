@@ -363,7 +363,12 @@ test "fields named like keywords" {
 	assert n == 3
 }
 
-struct Quoted { for str  in []int  or ?Quoted  fn int }
+struct Quoted {
+	for str
+	in []int
+	or ?Quoted
+	fn int
+}
 test "keyword fields in JSON" {
 	q := json_decode[Quoted]("{\"for\": \"x\", \"in\": [1], \"or\": {\"for\": \"y\", \"in\": [], \"fn\": 2}, \"fn\": 1}")?
 	assert q.for == "x" && q.in == [1] && q.fn == 1

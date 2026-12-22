@@ -154,9 +154,18 @@ test "sorting large lists frees its memory" {
 	assert live_objects() == before
 }
 
-struct Op { name str  run fn(int, int) int  check fn(int) !int }
-struct Tool { ops []Op  best map[str]Op }
-struct Kit { tool Tool }
+struct Op {
+	name str
+	run fn(int, int) int
+	check fn(int) !int
+}
+struct Tool {
+	ops []Op
+	best map[str]Op
+}
+struct Kit {
+	tool Tool
+}
 fn make_kit() Kit {
 	add := Op{name: "add", run: (a, b) => a + b, check: x => half_of_even(x)?}
 	return Kit{tool: Tool{ops: [add], best: {"a": add}}}

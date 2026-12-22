@@ -398,16 +398,22 @@ test "many threads at once, and what lies next to their list" {
 	assert more == make([][]int, 8, more[0]) && len(more[0]) == 9 && s.c == 9000000000
 }
 
-enum Reply[T] { Empty, Got(T) }
-enum Outcome[T, E] { Ok(T), Err(E) }
+enum Reply[T] {
+	Empty
+	Got(T)
+}
+enum Outcome[T, E] {
+	Ok(T)
+	Err(E)
+}
 
 test "a variant takes its type from the channel" {
 	c := make(chan Reply[int])
 	send(c, Empty)
-	send(c, Reply.Empty)
+	send(c, Empty)
 	send(c, Got(4))
 	assert recv(c)? == Empty
-	assert recv(c)? == Reply.Empty
+	assert recv(c)? == Empty
 	assert recv(c)? == Got(4)
 	d := make(chan Outcome[int, str])
 	send(d, Ok(3))
