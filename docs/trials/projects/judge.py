@@ -124,7 +124,7 @@ def season_checks():
         "rounding": SHOP + ["item add nail Nail rate=0.05 units=9", "season add a 2026-01-01 2026-01-09 10", "season add b 2026-01-10 2026-01-19 -50"] + [f"quote 1 {D(d)} {D(d + n)} nail:{u}" for d in (1, 8, 9) for n in (0, 2) for u in (1, 3)],
         "rent and show": SHOP + s + [f"rent 2 {D(7)} {D(11)} saw tent", "rental show 1", "season drop summer", "rental show 1"],
         "extend": SHOP + s + [f"rent 3 {D(6)} {D(9)} saw:2", "pickup 1", f"extend 1 {D(12)}", f"extend 1 {D(22)}"],
-        "late fee": SHOP + s + rentals((1, "tent saw", 7, 8, 11)) + ["season drop summer", "invoice 1", "report month 2026-01"],
+        "late fee": SHOP + s + rentals((1, "kayak saw", 7, 8, 11)) + ["season drop summer", "invoice 1", "report month 2026-01"],
         "late fee so far": SHOP + s + rentals((2, "saw", 7, 8, 11))[:4] + ["report overdue", f"today {D(21)}", "report overdue", "return 1"],
         "invoice stays": SHOP + s + rentals((3, "kayak", 7, 12, 12)) + ["season add z 2026-01-21 2026-01-22 5", "season drop summer", "invoice 1", "rental show 1", "balance 3"],
     }

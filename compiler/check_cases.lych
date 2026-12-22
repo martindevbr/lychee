@@ -340,6 +340,7 @@ fn ckt_cases() []str {
 		"fn main() {\n\ta := {name: 1}\n\tb := {\"a\": 1, \"b\": \"x\"}\n\tvar c map[str]int = {\"a\": \"x\"}\n\td := {1.5: 1}\n\te := {\"a\": []}\n}\n",
 		"fn main() {\n\ta := {\"x\" 1}\n}\n",
 		"fn main() {\n\t{ println(1) }\n}\n",
+		"fn f() int { return 1 }\nfn main() {\n\tprintln(error_of(f()))\n\tprintln(error_of(3))\n\tprintln(error_of(f(1)))\n}\n",
 	]
 }
 
@@ -473,7 +474,7 @@ fn ckt_expected() []str {
 		"t.lych:3:2 E019 str is immutable | fix: build text in a []byte with append/push, then convert with str(buf)",
 		"t.lych:5:2 E019 cannot assign to this expression | fix: assign to a variable, a field or an element",
 		"t.lych:2:2 E019 break/continue outside of a loop",
-		"t.lych:5:2 E019 `for k, v in` needs the map in a variable | fix: store the map in a variable first, then iterate it",
+		"ok",
 		"t.lych:5:10 E020 '?' is for errors, and this value is an optional | fix: unwrap it with `if v := value { ... }` or `value or default`",
 		"t.lych:2:15 E020 '?' applies only to a call of a fallible function | fix: remove the '?'",
 		"t.lych:2:16 E020 `catch` applies only to a call of a fallible function | fix: remove the catch block",
@@ -491,7 +492,7 @@ fn ckt_expected() []str {
 		"t.lych:10:7 E022 P literal needs a value for: q, r | fix: struct and enum fields have no default; numbers, text, lists, maps and optionals may be left out",
 		"t.lych:5:7 E022 field 'x' is set twice | fix: keep one value",
 		"t.lych:7:3 E022 enum E has no variant 'C' | fix: variants: A, B",
-		"t.lych:2:22 E023 this catch block must end with a value of type int, or leave with return, fail, break, continue or exit(code) | fix: for a plain fallback write `call() or default`; to keep the error text, assign it to a variable declared before the call",
+		"t.lych:2:22 E023 this catch block must end with a value of type int, or leave with return, fail, break, continue or exit(code) | fix: for a plain fallback write `call() or default`; to test the message, `assert error_of(call()) == \"...\"`",
 		"t.lych:9:3 E024 variant 'A' appears twice in this match | fix: keep one arm\nt.lych:7:2 E024 match does not cover: B, C | fix: add an arm for each, or a final `else { }` arm",
 		"t.lych:1:1 E030 function 'f' must return int on every path | fix: end the function with `return value` or `fail \"message\"`",
 		"t.lych:1:1 E030 function 'f' must return int on every path | fix: end the function with `return value` or `fail \"message\"`",
@@ -513,7 +514,7 @@ fn ckt_expected() []str {
 		"t.lych:3:14 E012 range end: expected int, got float | fix: convert with `int(x)` (drops the fraction)",
 		"t.lych:1:1 E030 function 'f' must return int on every path | fix: end the function with `return value` or `fail \"message\"`",
 		"t.lych:11:1 E030 function 'g' must return int on every path | fix: end the function with `return value` or `fail \"message\"`",
-		"t.lych:5:22 E023 this catch block must end with a value of type int, or leave with return, fail, break, continue or exit(code) | fix: for a plain fallback write `call() or default`; to keep the error text, assign it to a variable declared before the call",
+		"t.lych:5:22 E023 this catch block must end with a value of type int, or leave with return, fail, break, continue or exit(code) | fix: for a plain fallback write `call() or default`; to test the message, `assert error_of(call()) == \"...\"`",
 		"t.lych:10:12 E012 field 'x': expected int, got float | fix: convert with `int(x)` (drops the fraction)",
 		"t.lych:1:1 E017 'a' is already declared in this block | fix: use `a = value` to assign",
 		"t.lych:4:11 E012 range end: expected int, got str | fix: convert with `parse_int(s)?`",
@@ -663,7 +664,7 @@ fn ckt_expected() []str {
 		"t.lych:2:10 E002 cannot read 'no/such.txt' | fix: embed paths are relative to the source file\nt.lych:2:32 E013 embed takes 1 argument(s), got 0 | fix: usage: embed(\"file\")\nt.lych:2:41 E013 embed takes 1 argument(s), got 2 | fix: usage: embed(\"file\")",
 		"t.lych:3:10 E012 embed needs the path as plain text in quotes | fix: the file is read when the program is compiled: write `embed(\"file.txt\")`\nt.lych:3:20 E012 embed needs the path as plain text in quotes | fix: the file is read when the program is compiled: write `embed(\"file.txt\")`\nt.lych:3:39 E012 embed needs the path as plain text in quotes | fix: the file is read when the program is compiled: write `embed(\"file.txt\")`\nt.lych:5:14 E012 value of 'n': expected int, got str | fix: convert with `parse_int(s)?`",
 		"t.lych:3:26 E012 argument 'n' of embed: expected int, got str | fix: convert with `parse_int(s)?`",
-		"t.lych:23:20 E023 this catch block must end with a value of type int, or leave with return, fail, break, continue or exit(code) | fix: for a plain fallback write `call() or default`; to keep the error text, assign it to a variable declared before the call\nt.lych:22:1 E030 function 'wrong' must return int on every path | fix: end the function with `return value` or `fail \"message\"`\nt.lych:29:2 E012 `if y := ...` needs an optional value, got int | fix: use a plain `if condition { }`",
+		"t.lych:23:20 E023 this catch block must end with a value of type int, or leave with return, fail, break, continue or exit(code) | fix: for a plain fallback write `call() or default`; to test the message, `assert error_of(call()) == \"...\"`\nt.lych:22:1 E030 function 'wrong' must return int on every path | fix: end the function with `return value` or `fail \"message\"`\nt.lych:29:2 E012 `if y := ...` needs an optional value, got int | fix: use a plain `if condition { }`",
 		"t.lych:2:7 E013 select needs a channel | fix: usage: select(a, b) waits until channel a (0) or b (1) has a message or is closed; select(a, b, ms) gives -1 after ms milliseconds",
 		"t.lych:2:7 E012 select needs channels, got int | fix: usage: select(a, b) waits until channel a (0) or b (1) has a message or is closed; select(a, b, ms) gives -1 after ms milliseconds\nt.lych:3:7 E012 select needs channels, got str | fix: usage: select(a, b) waits until channel a (0) or b (1) has a message or is closed; select(a, b, ms) gives -1 after ms milliseconds",
 		"t.lych:4:7 E012 select needs channels, got float | fix: usage: select(a, b) waits until channel a (0) or b (1) has a message or is closed; select(a, b, ms) gives -1 after ms milliseconds",
@@ -682,6 +683,7 @@ fn ckt_expected() []str {
 		"t.lych:2:8 E010 unknown name 'name' | fix: declare it first: `name := value`\nt.lych:3:21 E012 list element: expected int, got str | fix: convert with `parse_int(s)?`\nt.lych:4:22 E012 map values: expected []int, got []str\nt.lych:5:7 E014 map keys must be int or str, not float | fix: use `map[str]V` or `map[int]V`\nt.lych:6:7 E018 nothing tells the type of the values of this map | fix: write it: `map[str][]int{...}`",
 		"t.lych:2:12 E001 a map literal is written `{key: value}` | fix: text keys have quotes: `{\"a\": 1}`; a struct needs its name: `Name{field: value}`",
 		"t.lych:2:2 E001 expected a statement, found '{' | fix: a block belongs to an `if`, a loop, a function or a `match` arm",
+		"t.lych:3:10 E020 '?' applies only to a call of a fallible function | fix: remove the '?'\nt.lych:4:10 E013 error_of takes one call of a fallible function | fix: write `error_of(f(x))`: the message of its error, or none\nt.lych:5:19 E013 f takes 0 argument(s), got 1 | fix: signature: fn f()\nt.lych:5:10 E020 '?' applies only to a call of a fallible function | fix: remove the '?'",
 	]
 }
 

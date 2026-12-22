@@ -2657,7 +2657,12 @@ impl Checker {
                 if let Type::Map(k, v) = e.ty.clone() {
                     // Iterate a snapshot of the keys; with two names the second is the value.
                     if idx.is_some() && !matches!(e.kind, EK::Local(_) | EK::Global(_) | EK::Field(..)) {
-                        self.error(pos, "E019", "`for k, v in` needs the map in a variable", "store the map in a variable first, then iterate it");
+                        // `for k, v in f() { }`: `if true { m := f(); for k, v in m { } }`.
+                        let bind = Stmt { kind: SK::Let("#map".into(), None, orig, 0), pos };
+                        let lp = SK::ForEach(idx.take(), var.clone(), Expr::new(EK::Ident("#map".into()), pos), *slots, std::mem::take(body));
+                        s.kind = SK::If(Expr::new(EK::Bool(true), pos), vec![bind, Stmt { kind: lp, pos }], Vec::new());
+                        self.stmt(s);
+                        return;
                     }
                     let map = e.clone();
                     *e = call("__map_keys", vec![map.clone()], Type::Slice(k.clone()), pos);
@@ -3165,6 +3170,22 @@ impl Checker {
                 self.error(pos, "E010", format!("unknown name '{}'", name), fix);
                 (EK::Int(0), Type::Err)
             }
+            // `error_of(f(x))` is the message of the error of f(x), or none:
+            // `(fn() !?str { f(x)?; return none })() catch e { e }`.
+            EK::Call(name, mut args) if name == "error_of" && self.var_type(&name).is_none() && self.resolve(&name, pos) == name && !self.sigs.contains_key(&name) => {
+                if args.len() != 1 || !matches!(args[0].kind, EK::Call(..) | EK::GenCall(..) | EK::MethodCall(..)) {
+                    self.error(pos, "E013", "error_of takes one call of a fallible function", "write `error_of(f(x))`: the message of its error, or none");
+                    return (EK::Int(0), Type::Err);
+                }
+                let tries = Stmt { kind: SK::Expr(Expr::new(EK::Try(Box::new(args.pop().unwrap())), pos)), pos };
+                let none = Stmt { kind: SK::Return(Some(Expr::new(EK::None, pos))), pos };
+                let lam = Lambda { params: Vec::new(), ret: Some(Type::Opt(Box::new(Type::Str))), fallible: true, full: true, expr_body: false, body: vec![tries, none] };
+                let run = Expr::new(EK::MethodCall(Box::new(Expr::new(EK::Lambda(Box::new(lam)), pos)), String::new(), Vec::new()), pos);
+                let message = Stmt { kind: SK::Expr(Expr::new(EK::Ident("#e".into()), pos)), pos };
+                let mut e = Expr::new(EK::Catch(Box::new(run), "#e".into(), 0, vec![message]), pos);
+                let t = self.expr(&mut e);
+                (e.kind, t)
+            }
             EK::Call(name, args) if name == "__map_of" && !self.is_trusted(pos) => self.map_lit(Vec::new(), args, pos, expect),
             EK::GenCall(name, targs, args) if name == "__map_of" && !self.is_trusted(pos) => {
                 let targs = targs.iter().map(|t| self.subst_written(t, pos)).collect();
@@ -3505,7 +3526,7 @@ impl Checker {
                         pos,
                         "E023",
                         format!("this catch block must end with a value of type {}, or leave with return, fail, break, continue or exit(code)", t.show()),
-                        "for a plain fallback write `call() or default`; to keep the error text, assign it to a variable declared before the call",
+                        "for a plain fallback write `call() or default`; to test the message, `assert error_of(call()) == \"...\"`",
                     );
                 }
                 (EK::Catch(inner, name, slot, body), t)

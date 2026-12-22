@@ -92,7 +92,7 @@ v := f() or 0                // a default
 v := f() catch e { return }  // e is the message; the block leaves (return, fail, continue, exit) or ends with a value
 ```
 
-An error that leaves `main() !` prints `error: message` to standard error with exit code 1. `?T` is a `T` or `none`: `if v := maybe { }`, `while v := maybe { }`, `maybe or default`, `maybe == none`. A plain value goes where a `?T` is expected.
+`error_of(f(x))` is the message, or `none` when f succeeds: `assert error_of(f("x")) == "bad x"`. An error that leaves `main() !` prints `error: message` to standard error with exit code 1. `?T` is a `T` or `none`: `if v := maybe { }`, `while v := maybe { }`, `maybe or default`, `maybe == none`. A plain value goes where a `?T` is expected.
 
 ## Core functions
 

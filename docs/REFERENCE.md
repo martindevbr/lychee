@@ -810,7 +810,7 @@ f() catch e { println(e) }     // when the value is not used, the block may simp
 
 `return f()` in a fallible function passes the error of `f` up without needing `?`.
 
-To keep the error text: `msg := ""` then `f() catch e { msg = e }`.
+`error_of(f())` is the error text as a `?str`, or `none` when the call succeeds; tests use it: `assert error_of(find("x")) == "no x"`.
 
 `fn main()` or `fn main() !` is the entry point. An error leaving `main` prints `error: message` and exits with code 1.
 
@@ -839,6 +839,7 @@ sqrt(x float) float   parse_float(s str) !float
 floor(x float) int   ceil(x float) int   round(x float) int     round: a half goes away from zero
 fmt(x float, decimals int) str      fixed decimals: fmt(3.14159, 2) is "3.14"
 random(n int) int                   0 to n-1, each as likely     random_float() float in [0, 1)     random_seed(n int)
+error_of(call) ?str                 the message of the error of a call, or none
 has(m, key) bool   delete(m, key)   keys(m) []K     maps
 bytes(s str) []byte                 mutable copy of a string
 chr(b int) str                      one-byte string
