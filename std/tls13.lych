@@ -193,7 +193,8 @@ fn __ts_pick(host str, named []bool) int {
 // output that waits for the socket, +888 its length, +896 how much of it is sent, +904 the
 // plain bytes of the caller in it, +912 1 when the client asked for new keys, +920 bytes of
 // early data that may still be dropped, +928 records since the last data, +936 bytes of a
-// KeyUpdate received and +944 the bytes.
+// KeyUpdate received and +944 the bytes, +952 1 while a change_cipher_spec may come: after a
+// whole ClientHello, not between its pieces.
 
 const __TS_W = 32
 const __TS_R = 432
@@ -335,7 +336,7 @@ fn __ts_next(t int) int {
 		if kind == 20 {
 			// change_cipher_spec means nothing in TLS 1.3, but clients send it for old middleboxes.
 			__st(t + 928, __ld(t + 928) + 1)
-			if __ld(t) != 0 || n != 1 || __ldb(b + 5) != 1 || __ld(t + 928) > 32 { return __ts_fail(t, 10) }
+			if __ld(t + 952) != 1 || n != 1 || __ldb(b + 5) != 1 || __ld(t + 928) > 32 { return __ts_fail(t, 10) }
 			continue
 		}
 		if !sealed || (kind == 21 && __ld(t) == 0 && n == 2) {
@@ -393,6 +394,8 @@ fn __ts_take(t int, p int, n int) int {
 		if kind < 0 { return kind }
 		m := __ld(t + 872)
 		at := __ld(t + 864)
+		// Nothing may come between the pieces of a message (5.1).
+		if kind != 22 && __ld(t + 936) > 0 { return __ts_fail(t, 10) }
 		if kind == 23 && m > 0 { continue }
 		__st(t + 872, 0)
 		__st(t + 928, __ld(t + 928) + 1)
@@ -667,7 +670,7 @@ fn __ts_hello(m []byte) TlsHello {
 	exts := __ts_vec(m, comp[1], n, 2)
 	if len(exts) == 0 || exts[1] != n { return __ts_bad(h, 50) }
 	at := exts[0]
-	seen := 0
+	seen := make(map[int]bool)
 	while at < n {
 		// The pre-shared keys must come last.
 		if h.psk { return __ts_bad(h, 47) }
@@ -677,10 +680,8 @@ fn __ts_hello(m []byte) TlsHello {
 		a := x[0]
 		e := x[1]
 		at = e
-		if kind < 60 {
-			if (seen >> kind) & 1 == 1 { return __ts_bad(h, 47) }
-			seen = seen | (1 << kind)
-		}
+		if has(seen, kind) { return __ts_bad(h, 47) }
+		seen[kind] = true
 		if kind == 0 {
 			list := __ts_vec(m, a, e, 2)
 			if len(list) == 0 || list[1] != e || list[0] == e { return __ts_bad(h, 50) }
@@ -774,7 +775,7 @@ fn __ts_hello(m []byte) TlsHello {
 	h.suite = 0x1301
 	if !aes || (chacha && (chacha_first || __cpu() & 1 == 0)) { h.suite = 0x1303 }
 	if !h.groups || !h.shares || (h.psk && !h.modes) { return __ts_bad(h, 109) }
-	if !h.psk && (seen >> 13) & 1 == 0 { return __ts_bad(h, 109) }
+	if !h.psk && !has(seen, 13) { return __ts_bad(h, 109) }
 	if !h.group { return __ts_bad(h, 40) }
 	if h.alpn && !h.http11 { return __ts_bad(h, 120) }
 	return h
@@ -812,6 +813,7 @@ fn __ts_steps(s TlsServer) int {
 				continue
 			}
 		}
+		if s.step > 0 && len(s.hs) == 0 { __st(t + 952, 1) } else { __st(t + 952, 0) }
 		kind := __ts_next(t)
 		if kind < 0 {
 			s.result = kind
@@ -1031,6 +1033,7 @@ fn __ts_finish(s TlsServer, msg []byte) {
 	s.master = make([]byte, 0)
 	__st(t + 920, 0)
 	__st(t + 928, 0)
+	__st(t + 952, 0)
 	__st(t, 1)
 }
 

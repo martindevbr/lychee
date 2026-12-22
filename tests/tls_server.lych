@@ -771,6 +771,8 @@ test "wrong records before the handshake ends" {
 		"alert 10", hex_encode(record(22, [])),
 		"alert 10", hex_encode(record(24, [1])),
 		"alert 10", hex_encode(record(20, [2])),
+		"alert 10", hex_encode(record(20, [1])),
+		"alert 10", hex_encode(cat(record(22, good[..50]), cat(record(20, [1]), record(22, good[50..])))),
 		"alert 10", hex_encode(record(22, message(2, [1, 2]))),
 		"alert 10", hex_encode(record(22, cat(good, [0]))),
 		"none", "160203",
@@ -803,8 +805,8 @@ test "wrong records before the handshake ends" {
 }
 
 test "wrong records after the handshake" {
-	names := ["changed", "again", "out of order", "too long", "short", "plain", "empty type", "hello", "bad update", "long update", "many empty", "alert", "bad alert"]
-	want := ["alert 20", "alert 20", "alert 20", "alert 22", "alert 20", "alert 10", "alert 10", "alert 10", "alert 47", "alert 10", "alert 10", "alert -1", "alert 50"]
+	names := ["changed", "again", "out of order", "too long", "short", "plain", "empty type", "hello", "bad update", "long update", "many empty", "alert", "bad alert", "cut update"]
+	want := ["alert 20", "alert 20", "alert 20", "alert 22", "alert 20", "alert 10", "alert 10", "alert 10", "alert 47", "alert 10", "alert 10", "alert -1", "alert 50", "alert 10"]
 	for i, name in names {
 		c := connect(usual())?
 		a := seal(c, 23, bytes("one"), 0)
@@ -826,6 +828,7 @@ test "wrong records after the handshake" {
 			for k in 0..33 { add(wire, seal(c, 23, [], 0)) }
 		}
 		if name == "alert" { wire = seal(c, 21, [2, 80], 0) }
+		if name == "cut update" { wire = cat(seal(c, 22, [24, 0], 0), seal(c, 23, [1], 0)) }
 		if name == "bad alert" { wire = seal(c, 21, [2], 0) }
 		got := alert_of(c.s, wire)
 		if got != want[i] { println(name, got) }

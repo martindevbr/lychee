@@ -1265,10 +1265,10 @@ fn __w_same(p int, q int, k int) bool {
 	return d == 0
 }
 
-// Arithmetic modulo an odd n of k words in Montgomery form, R = 2^(64k). For k of 4 and 6 the
-// machine code takes the same time for all numbers; for other k, and in the bodies here that the
-// interpreter runs, time may depend on them, and they must be public. What it needs sits at one
-// address m, in 5k + 7 words:
+// Arithmetic modulo an odd n of k words in Montgomery form, R = 2^(64k). The time of
+// __mont_mul, __mod_add and __mod_sub does not depend on the numbers for k of 4 and 6, those of
+// the curves; for other k the numbers must be public. What it needs sits at one address m, in
+// 5k + 7 words:
 //   -1/n modulo 2^64, k, 1 for the prime of P-256 (whose products take a shorter way), the
 //   address of the scratch room, 0
 //   n (at __m_n), R mod n, which is 1 in the form (__m_one), and R^2 mod n, to enter the
@@ -1364,18 +1364,21 @@ fn __mont_mul(o int, a int, b int, m int) {
 	__mod_cut(o, __ld(tp + k * 8), m)
 }
 
-// o -= n when the number at o, with the carry c above it, is not below n.
+// o -= n when the number at o, with the carry c above it, is not below n. Without a branch on
+// the numbers, which may be secret.
 fn __mod_cut(o int, c int, m int) {
 	k := __ld(m + 8)
-	i := k - 1
-	while c == 0 && i >= 0 {
-		x := __ld(o + i * 8)
-		y := __ld(m + 40 + i * 8)
-		if __ult(x, y) { return }
-		if x != y { break }
-		i -= 1
+	borrow := 0
+	for i in 0..2 * k { borrow = ((__half(o, i) - __half(m + 40, i) - borrow) >> 32) & 1 }
+	// All ones when c covers the borrow, or there is none.
+	keep := ((c - borrow) >> 63) ^ -1
+	borrow = 0
+	for i in 0..k {
+		x := __half(o, 2 * i) - (__half(m + 40, 2 * i) & keep) - borrow
+		y := __half(o, 2 * i + 1) - (__half(m + 40, 2 * i + 1) & keep) - ((x >> 32) & 1)
+		__st(o + i * 8, (x & 0xFFFFFFFF) | (y << 32))
+		borrow = (y >> 32) & 1
 	}
-	__w_sub(o, o, m + 40, k)
 }
 
 // o = a - b over k words; returns the borrow.
@@ -1408,11 +1411,11 @@ fn __mod_add(o int, a int, b int, m int) {
 
 fn __mod_sub(o int, a int, b int, m int) {
 	k := __ld(m + 8)
-	if __w_sub(o, a, b, k) == 0 { return }
+	add := 0 - __w_sub(o, a, b, k)
 	c := 0
 	for i in 0..k {
-		x := __half(o, 2 * i) + __half(m + 40, 2 * i) + c
-		y := __half(o, 2 * i + 1) + __half(m + 40, 2 * i + 1) + (x >> 32)
+		x := __half(o, 2 * i) + (__half(m + 40, 2 * i) & add) + c
+		y := __half(o, 2 * i + 1) + (__half(m + 40, 2 * i + 1) & add) + (x >> 32)
 		__st(o + i * 8, (x & 0xFFFFFFFF) | (y << 32))
 		c = y >> 32
 	}
@@ -1899,8 +1902,7 @@ fn __ecdsa(c int, key []byte, digest []byte, sig []byte) bool {
 // same addresses whatever their values: no branch, index or shift count comes from them
 // (tests/tools/ct_trace.py compares the instructions and addresses of signatures with
 // different keys). The products and sums modulo p and q are the machine code of __mont_mul,
-// __mod_add and __mod_sub, which for 4 and 6 words chooses with conditional moves. In the
-// interpreter their bodies branch, so this holds for compiled programs only.
+// __mod_add and __mod_sub, which for 4 and 6 words chooses with conditional moves.
 
 // The multiples 1 to 15 of 16^w times the base point, for each of the 16k four-bit digits w of
 // a scalar: x and y in Montgomery form. Made once for the program, in about a millisecond, and
