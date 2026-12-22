@@ -93,10 +93,11 @@ fn run_tasks(d Side, tasks []Task) bool {
 	s := d.s
 	waiting := tasks[..]
 	// What failed last time, then what is not known, then the longest.
+	slow := d.project.slow or make(map[str]int)
 	sort_by(waiting, t => {
 		p := d.past[t.name] or Past{}
 		if p.bad { return -2000000000 }
-		if p.ms == 0 { return -1000000000 }
+		if p.ms == 0 { return -1000000000 - (slow[t.name] or 0) }
 		return -p.ms
 	})
 	alone := make(map[str]bool)
@@ -271,7 +272,7 @@ fn _tasks(d Side) ![]Task {
 fn _work(d Side) ! {
 	all := _tasks(d)?
 	named := filter(all, t => chosen(t.name, d.run.what))
-	mine := part_of(named, d.run.part or "1/1")?
+	mine := part_of(named, d.run.part or "1/1", d.project.slow or make(map[str]int))?
 	// After a runner that died, the rest.
 	done := make([]str, 0)
 	for l in lines(get_file("${d.dir}/out-${d.s.name}.txt")) {
