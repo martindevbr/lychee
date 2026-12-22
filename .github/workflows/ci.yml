@@ -104,6 +104,22 @@ jobs:
             echo "$f"
             LYCHEE_INTERP=check target/release/lychee test "$f"
           done
+      - name: Broken input for every parser, with each access to memory checked
+        timeout-minutes: 15
+        run: python3 tests/tools/fuzz_parsers.py --seed 12 --cases 80 target/release/lychee
+      - name: The rules of certificates and of TLS 1.3, one by one, and damaged handshakes
+        timeout-minutes: 10
+        run: |
+          set -e
+          python3 tests/tools/tls_rules.py target/release/lychee
+          python3 tests/tools/tls_rules.py --check target/release/lychee
+          python3 tests/tools/fuzz_tls.py --seed 12 --cases 60 target/release/lychee
+      - name: Secrets decide no branch and no address; the machine code stays inside its buffers
+        timeout-minutes: 5
+        run: |
+          set -e
+          python3 tests/tools/constant_time.py target/release/lychee
+          python3 tests/tools/stub_bounds.py
       - name: The playground examples run the same in the interpreter
         timeout-minutes: 5
         run: |

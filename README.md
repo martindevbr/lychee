@@ -454,8 +454,8 @@ The Rust implementation is a bootstrap stage. Once the language can express its 
 - **No rate limits.** Requests have limits on size and header count, and a connection silent for 30 seconds is closed, but there is no limit per client address and no rate limit on logins.
 - **std/web sessions live in an encrypted cookie** unless a database is given: browsers keep about 4 KB per cookie, and an old cookie works until it ends. `web_serve` answers requests one at a time on one thread.
 - **The HTTP client is HTTP/1.1 only**: no HTTP/2, no compression, no proxies, no cookies kept between requests. Requests are made one at a time.
-- **https on Linux needs TLS 1.3 and X25519.** Servers that offer only TLS 1.2 fail with a clear error; SChannel on Windows also speaks TLS 1.2. Linux does not fetch missing intermediate certificates and checks neither revocation nor name constraints; Windows does not check revocation either. See [docs/LINUX.md](docs/LINUX.md).
-- **The ciphers are slower than OpenSSL**: 1.5 times for ChaCha20-Poly1305 and 1.7 for AES-GCM on processors with AES and AVX2, more on others ([measurements](docs/MEASUREMENTS.md#https-and-cryptography)). None of the cryptography has been audited.
+- **https on Linux needs TLS 1.3 and X25519.** Servers that offer only TLS 1.2 fail with a clear error; SChannel on Windows also speaks TLS 1.2. Linux does not fetch missing intermediate certificates, and neither system checks revocation. See [docs/LINUX.md](docs/LINUX.md).
+- **The ciphers are slower than OpenSSL**: 1.5 times for ChaCha20-Poly1305 and 1.7 for AES-GCM on processors with AES and AVX2, more on others ([measurements](docs/MEASUREMENTS.md#https-and-cryptography)). None of the cryptography has been audited by an outside party; [docs/SECURITY-REVIEW.md](docs/SECURITY-REVIEW.md) says what the project checked itself.
 - **The database is for one program at a time**, has no SQL and no joins, keeps the pages a transaction changes in memory until the commit, and never shrinks its file. Inserting rows with indexes is about 1.2 times slower than SQLite. See [docs/MODULES.md](docs/MODULES.md#limits).
 - **Structs are always references.** There are no value structs or stack allocation of aggregates yet.
 - **Syntax errors are reported one per function or type**, up to ten per run. Type errors are reported in groups of up to twenty. The language server goes further: it skips a broken statement and checks the rest of the function.
@@ -493,6 +493,7 @@ editors/             VS Code extension with a client for `lychee lsp`, Vim and N
 compiler/            the compiler being rewritten in Lychee: lexer, parser, formatter, type checker
 docs/MODULES.md      functions of the extra standard modules
 docs/LINUX.md        the Linux target: how to build and run, what differs
+docs/SECURITY-REVIEW.md  what was checked against hostile input and leaks, and what was not
 docs/BACKEND.md      the code generator: intermediate form, passes, register allocation
 docs/RESEARCH.md     literature reviews on code generation, memory and models, with the decisions taken
 docs/AI-STUDY.md     how models read and write code, and what that decided in the design

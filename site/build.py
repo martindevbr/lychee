@@ -39,6 +39,7 @@ DOCS = [
     ]),
     ("Inside the compiler", [
         ("backend", "docs/BACKEND.md", "Code generator", "Intermediate form, passes, register allocation, x86-64."),
+        ("security", "docs/SECURITY-REVIEW.md", "Security review", "What was checked in the parts that meet hostile input, what was found, and what was not checked."),
         ("selfhost", "docs/SELFHOST.md", "Compiler in Lychee", "The lexer, parser, formatter and checker rewritten in Lychee."),
         ("embedded", "docs/EMBEDDED.md", "Microcontrollers", "The plan for ESP32-class boards."),
     ]),

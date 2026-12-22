@@ -130,18 +130,18 @@ same_text(a str, b str) bool
 
 **Passwords.** `password_hash` runs scrypt with N = 2^15, r = 8, p = 1 (32 MB of memory, about 0.2 s on a laptop) over a random 16-byte salt and returns text such as `$scrypt$ln=15,r=8,p=1$<salt>$<hash>`, the salt and the 32-byte hash in base64 without padding. Store that text; `password_check` reads the parameters back from it, so hashes made with other parameters keep working when the defaults change. It refuses hashes that ask for more than ln=20, r=32 or p=16, so a changed row in a database cannot make one check take minutes or gigabytes, and compares in constant time. scrypt was chosen over Argon2id because it needs only SHA-256 and Salsa20/8, both small, and it has official test vectors (RFC 7914), which tests/password.lych checks along with the PBKDF2 vectors of the same RFC. With 32 MB per check, a server that checks many logins at once needs that much memory for each.
 
-The signature checks read numbers leniently: an RSA signature may come without its leading zero bytes, and the two numbers of an ECDSA signature may have extra leading zeros or a wrong outer length byte as long as they fill the signature. Neither lets a signature pass for another key or message.
+The signature checks accept one form of each signature: an RSA signature is as long as the modulus (RFC 8017), and an ECDSA signature is exact DER. A key or a nonce of a wrong length stops the program with a message.
 
 `hash` is `"sha256"`, `"sha384"` or `"sha512"` and `digest` is the hash of the signed message. RSA keys are the big-endian modulus and exponent; an ECDSA key is the uncompressed point (`04`, x, y) and the signature is DER. SHA-256 itself is in std/hash. There is no signing and no key generation besides X25519.
 
-Speed, on 16 KB messages (see [Measurements](MEASUREMENTS.md#https-and-cryptography)): ChaCha20-Poly1305 about 1,950 MB/s, AES-128-GCM about 3,200 MB/s and SHA-256 about 2,000 MB/s on a processor with the AES, SHA and AVX2 instructions. Without them they run at about 150, 75 and 120 MB/s, and AES reads lookup tables, so its time can depend on the key. SHA-384 and SHA-512 run at about 670 MB/s. One X25519 product takes about 0.05 ms, an ECDSA check 0.09 ms on P-256 and 0.29 ms on P-384, and an RSA 2048 check 0.06 ms; these need no special instructions. The first ECDSA check on a curve in each thread also makes a table that is kept (3 to 4 KB). The signature checks take a time that depends on the numbers, which are public; they must not be used as a base for signing.
+Speed, on 16 KB messages (see [Measurements](MEASUREMENTS.md#https-and-cryptography)): ChaCha20-Poly1305 about 1,950 MB/s, AES-128-GCM about 3,200 MB/s and SHA-256 about 2,000 MB/s on a processor with the AES, SHA and AVX2 instructions. Without them they run at about 150, 38 and 120 MB/s. No branch or address in the ciphers and hashes depends on a key or a message, with those instructions or without them ([SECURITY-REVIEW.md](SECURITY-REVIEW.md#constant-time)). SHA-384 and SHA-512 run at about 670 MB/s. One X25519 product takes about 0.05 ms, an ECDSA check 0.09 ms on P-256 and 0.29 ms on P-384, and an RSA 2048 check 0.06 ms; these need no special instructions. The first ECDSA check on a curve in each thread also makes a table that is kept (3 to 4 KB). The signature checks take a time that depends on the numbers, which are public; they must not be used as a base for signing.
 
 ## std/x509
 
 Certificates in DER form, for the TLS client of Linux. It works on Windows too.
 
 ```
-struct X509Cert { der, tbs, sig_alg, sig, issuer, subject, not_before, not_after, key_alg, key, key_e, is_ca, dns, ips, server_ok, sign_ok }
+struct X509Cert { der, tbs, sig_alg, sig, issuer, subject, not_before, not_after, key_alg, key, key_e, is_ca, path_len, dns, ips, server_ok, sign_ok, ... }
 x509_parse(der []byte) !X509Cert
 x509_signed_by(c X509Cert, issuer X509Cert) bool
 x509_host_ok(c X509Cert, host str) bool          DNS names with a leading `*.` for one label, IPv4 addresses
@@ -149,7 +149,7 @@ x509_verify(chain []X509Cert, roots []X509Cert, host str, now int) !
 pem_certificates(text str) [][]byte              the DER of each CERTIFICATE block
 ```
 
-`x509_verify` takes the chain as a server sends it, its own certificate first, and fails with the reason: wrong host, expired, not meant for a server, not from a trusted authority. It checks every signature, the validity dates of each certificate, the CA flag and key usage of the issuers and the extended key usage of the server certificate. It does not check revocation or name constraints, and it does not fetch missing intermediates.
+`x509_verify` takes the chain as a server sends it, its own certificate first, and fails with the reason: wrong host, expired, not meant for a server, not from a trusted authority. It follows RFC 5280: every signature, the validity dates, the CA flag, path length, key usage and extended key usage, name constraints, critical extensions and key sizes. It does not check revocation or certificate policies, and it does not fetch missing intermediates. [SECURITY-REVIEW.md](SECURITY-REVIEW.md#certificates-rfc-5280-and-rfc-6125) lists each rule.
 
 ## std/heap
 

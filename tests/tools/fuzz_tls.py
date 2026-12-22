@@ -59,8 +59,6 @@ def case(rnd, i):
         chain[j] = damage(rnd, chain[j])
     elif kind == 1:
         # A certificate that is damaged, and then signed as it should be.
-        def tbs(*parts):
-            return damage(rnd, seq(*parts))
         good = tls_rules.GOOD[:]
         good[rnd.randrange(4)] = damage(rnd, good[rnd.randrange(4)])
         chain[0] = tls_rules.leaf(good, issuer=tls_rules.ROOT_NAME if len(chain) == 1 else tls_rules.MID_NAME, signer=tls_rules.ROOT_KEY if len(chain) == 1 else tls_rules.MID_KEY)

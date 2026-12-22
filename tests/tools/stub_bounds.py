@@ -5,7 +5,7 @@
 LYCHEE_INTERP=check cannot see them: the interpreter runs their versions in Lychee. Here each
 routine runs with every buffer against a page that cannot be touched, once with the page right
 after the buffer and once right before it, for many lengths. One byte too far ends the process.
-Needs a processor with AES, SHA, AVX2 and FMA; Windows or Linux, x86-64.
+Windows or Linux, x86-64. On Linux, routines whose instructions the processor lacks are left out.
 """
 
 import ctypes
@@ -129,12 +129,23 @@ def main(name):
     print("%-9s %d cases" % (name, cases))
 
 
+NEEDS = {"aes_ctr": "aes", "ghash": "pclmulqdq", "sha256": "sha_ni", "chacha20": "avx2", "gemm": "fma", "dot": "fma", "axpy": "fma", "rot": "fma"}
+
+
+def able(name):
+    if WINDOWS or name not in NEEDS:
+        return True
+    flags = pathlib.Path("/proc/cpuinfo").read_text().split("flags", 1)[1].split("\n", 1)[0].split()
+    return NEEDS[name] in flags
+
+
 NAMES = ["aes_ctr", "ghash", "sha256", "sha512", "chacha20", "poly1305", "x25519", "mont_mul", "mod_add", "mod_sub", "gemm", "dot", "axpy", "rot"]
 
 if __name__ == "__main__":
     if len(sys.argv) > 1:
         main(sys.argv[1])
     else:
-        bad = [n for n in NAMES if subprocess.run([sys.executable, __file__, n]).returncode != 0]
-        print("machine code: %d routines, %d went outside their memory %s" % (len(NAMES), len(bad), " ".join(bad)))
+        names = [n for n in NAMES if able(n)]
+        bad = [n for n in names if subprocess.run([sys.executable, __file__, n]).returncode != 0]
+        print("machine code: %d routines, %d went outside their memory %s" % (len(names), len(bad), " ".join(bad)))
         sys.exit(len(bad) > 0)
