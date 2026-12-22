@@ -17,7 +17,8 @@ const AW_AGAIN = 2
 // The answer of a call that has to be made again: no Linux gives it.
 const _AGAIN = -1000000
 
-const AX_ARENA = 6442450944
+// 256 GB of addresses: large lists reserve 64 times what they need.
+const AX_ARENA = 274877906944
 const AX_STACK = 8388608
 
 fn _now() int { return time_ms() }
@@ -339,7 +340,11 @@ fn _call(s AxSim, t AxThread, same map[int]int) int {
 		_protect(s, a[0], a[1], a[2] & 7)
 		return 0
 	}
-	if n == 233 { return 0 }
+	if n == 233 {
+		// madvise: MADV_DONTNEED makes the pages zero, the rest is advice.
+		if a[2] != 4 { return 0 }
+		return _sys(s, 28, a)
+	}
 	if n == 220 { return _clone(s, t, a) }
 	if n == 93 {
 		_end(s, t)
