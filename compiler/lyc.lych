@@ -35,9 +35,9 @@ fn lyc_usage() str {
 	return "lychee <command> [file.lych] [options]
   build <file> [-o out]       compile to a native executable
   run <file> [args...]        compile and run
-  test <file...>              compile and run the test blocks
-  check <file...>             report errors without building
-  summary <file|module>       print public signatures only: a file, a package, a std module, or core
+  test <file|dir...>          compile and run the test blocks; a directory is a package
+  check <file|dir...>         report errors without building
+  summary <file|dir|module>   print public signatures only: a file, a package, a std module, or core
   add <path@version>          download a package and pin it in lychee.mod and lychee.lock;
                               --from <git url or directory> when it is not https://<path>.git
   get                         download the packages that lychee.lock pins (builds stay offline)
@@ -131,9 +131,10 @@ fn lyc_front(path str, job LycJob, clock LycClock) ?LwCx {
 		out := px_check(r.prog)
 		lyc_step(clock, "check")
 		diags = out.diags
+		if mode & LD_PACKAGE == 0 && ld_needs_package(path, r.prog, diags) { return lyc_front(path, LycJob{mode: mode + LD_PACKAGE, json: job.json, many: job.many}, clock) }
 		if len(diags) == 0 {
 			// A check for Windows has nothing left to find.
-			if mode == LD_CHECK { return LwCx{prog: out.prog, index: make(map[str]int), tids: make(map[str]int), statics: lw_statics()} }
+			if mode == LD_CHECK || mode == LD_CHECK + LD_PACKAGE { return LwCx{prog: out.prog, index: make(map[str]int), tids: make(map[str]int), statics: lw_statics()} }
 			cx := lw_new(out.prog)
 			if mode & LD_LINUX != 0 { diags = lyc_linux_diags(cx) }
 			if mode & (LD_WASM + LD_CHIP) != 0 { diags = tg_missing(cx, tg_of(mode)) }

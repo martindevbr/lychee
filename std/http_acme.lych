@@ -357,6 +357,8 @@ fn __acme_plain(s str) bool {
 fn __acme_fetch(a Acme, method str, url str, body str) !Response {
 	t := __acme_target(a.ca, url)?
 	h := make(map[str]str)
+	// Not packed: a small answer could unpack into a huge one.
+	h["accept-encoding"] = "identity"
 	if method == "POST" { h["content-type"] = "application/jose+json" }
 	__http_until = time_ms() + 60000
 	__http_most = 1048576

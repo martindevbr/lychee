@@ -7,6 +7,7 @@
 
 import "ast.lych"
 import "lexer.lych"
+import "load_dir.lych"
 import "parser_expr.lych"
 import "parser_stmt.lych"
 import "parser_tokens.lych"
@@ -170,7 +171,8 @@ fn px_core_names() map[str]bool {
 // - x is a plain name and some struct of the file has a function field f: a call
 //   through that field, printed `x.f(a)`;
 // - f is a function of the file: `f(x, a)`;
-// - x is an import alias: `csv.parse(a)` keeps its form;
+// - x is an import alias, or the last part of an import, which may be a package:
+//   `csv.parse(a)` keeps its form;
 // - f is a builtin or core function, or a foreign name for one (`x.length()` is
 //   `len(x)`): `f(x, a)`;
 // - otherwise f may be a function of the file that defines the type of x, or x may hold
@@ -185,7 +187,7 @@ fn px_settle_methods(p PxParser, unit PxUnit) {
 		match it.k {
 			ItFn(f) { fns[f.name] = true }
 			ItImport(path, alias) {
-				if alias != "" { aliases[alias] = true }
+				if alias != "" { aliases[alias] = true } else { aliases[ld_package_name(path)] = true }
 			}
 			ItStruct(name, tps, ms, tail) {
 				for m in ms {

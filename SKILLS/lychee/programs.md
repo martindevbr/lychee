@@ -148,3 +148,20 @@ It prints:
 ```text
 299995
 ```
+
+## Many files
+
+A few files: `import "store.lych"` adds its public names, without a prefix. Once names begin to need prefixes, give each part a directory and import that; it is a package:
+
+```layout
+main.lych               import "stock"        stock.take(i, 2)?  stock.Item{...}  i.is_low()
+stock/item.lych         struct Item { ... }   fn is_low(i Item) bool { ... }
+stock/take.lych         fn take(i Item, n int) ! { ... }      sees Item without an import
+stock/take_test.lych    test "take" { ... }                    left out by the import
+orders/order.lych       import "../stock"     paths start at the file that imports
+```
+
+- `_name` is private to the package. One name is defined once in a package.
+- Do not call a variable `stock` where the package is used: it hides it.
+- `lychee test stock` runs its tests, `lychee check stock` checks it, `lychee summary stock` prints its public signatures: read that before the files.
+- A file with `main` is never part of a package.

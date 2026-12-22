@@ -371,6 +371,22 @@ fn __os_unpages(p int, size int) {
 	__virtual_free(p, 0, 32768)
 }
 
+// Addresses without memory, or 0. __os_commit makes pages of them usable and zero; __os_drop
+// gives the memory of usable pages back, which are then zero again. Both work on whole pages.
+fn __os_reserve(size int) int {
+	return VirtualAlloc(0, size, 8192, 4)
+}
+
+fn __os_commit(p int, size int) bool {
+	return VirtualAlloc(p, size, 4096, 4) != 0
+}
+
+fn __os_drop(p int, size int) bool {
+	if __virtual_free(p, size, 16384) & 0xFFFFFFFF == 0 { return false }
+	if !__os_commit(p, size) { __os_exit(4) }
+	return true
+}
+
 // A call of the Linux system by its number, for std/host; -38, "not supported", elsewhere.
 fn __os_syscall(n int, a int, b int, c int, d int, e int, f int) int {
 	return -38

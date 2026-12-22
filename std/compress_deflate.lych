@@ -1,0 +1,418 @@
+// Part of std/compress: packing into deflate (RFC 1951), whole or in pieces.
+
+// What packing has done so far. Positions count from the start of the data; buf holds those
+// from base on: the last 32 KB, which copies may point to, and what is not packed yet.
+struct Packer {
+	kind int
+	level int
+	out []byte
+	bits int
+	nbits int
+	sum int
+	size int
+	buf []byte
+	base int
+	pos int
+	// The last position of each hash, plus one, and the one before each position.
+	heads []int
+	links []int
+	hash_bits int
+	// The block being gathered: bytes, and copies as distance << 16 | length, how often each
+	// code occurs, and where the block begins.
+	items []int
+	count int
+	lits []int
+	dists []int
+	from int
+	// A copy found at the byte before, which waits to see whether this one has a longer one.
+	held int
+	held_far int
+	waiting bool
+}
+
+// Copies searched for, by level as in zlib: a copy this long is good and halves the search, one
+// this long ends it, one this long is not improved on, and how many places are looked at.
+const __DEF_GOOD = "\x00\x04\x04\x04\x04\x08\x08\x08\x20\x20"
+const __DEF_LAZY = "\x00\x04\x05\x06\x04\x10\x10\x20\x80\xff"
+const __DEF_NICE = "\x00\x08\x10\x20\x10\x20\x80\x80\xff\xff"
+const __DEF_LOOK = "\x00\x01\x02\x05\x04\x08\x20\x40\xfa\xff"
+const __DEF_BLOCK = 16384
+
+// size is how long the data will be, or a large number.
+fn __def_new(kind int, level int, size int) Packer {
+	// Short data gets short tables: clearing them takes longer than packing.
+	k := 15
+	while k > 8 && 1 << (k - 1) >= size { k -= 1 }
+	p := Packer{kind: kind, level: level, out: make([]byte, 0), sum: __inf_sum0(kind), buf: make([]byte, 0), heads: make([]int, 1 << k), links: make([]int, 1 << k), hash_bits: k, items: make([]int, min(__DEF_BLOCK, max(size, 1))), lits: make([]int, 286), dists: make([]int, 30)}
+	// gzip: no name, no time, and 255 for an unknown system.
+	if kind == 2 { push(p.out, "\x1f\x8b\x08\x00\x00\x00\x00\x00\x00\xff") }
+	if kind == 1 { push(p.out, "\x78\x9c") }
+	return p
+}
+
+fn __def_ready(p Packer) str {
+	out := __as_str(p.out)
+	p.out = make([]byte, 0)
+	return out
+}
+
+fn __def_feed(p Packer, piece str) {
+	at := __buf(__addr(piece))
+	n := len(piece)
+	if p.kind == 1 { p.sum = __adler32(p.sum, at, n) }
+	if p.kind == 2 { p.sum = __crc32(p.sum, at, n) }
+	p.size += n
+	// Drop what no copy can reach any more, when that is much.
+	drop := p.pos - 32768 - p.base
+	if drop > 65536 {
+		b := __addr(p.buf)
+		have := __ld(b)
+		__copy(__ld(b + 16), __ld(b + 16) + drop, have - drop)
+		__fill(__ld(b + 16) + have - drop, drop, 0)
+		__st(b, have - drop)
+		p.base += drop
+	}
+	push(p.buf, piece)
+	// The end of the piece waits: the longest copy may go on in the next one.
+	__def_run(p, p.base + len(p.buf) - 262)
+}
+
+fn __def_end(p Packer) {
+	__def_run(p, p.base + len(p.buf))
+	if p.waiting {
+		__def_byte(p, __ldb(__buf(__addr(p.buf)) + p.pos - 1 - p.base))
+		p.waiting = false
+	}
+	__def_block(p, true)
+	__def_room(p, 16)
+	__def_put(p, 0, (8 - (p.nbits & 7)) & 7)
+	__def_flush(p)
+	if p.kind == 1 {
+		for i in 0..4 { append(p.out, byte((p.sum >> (24 - i * 8)) & 255)) }
+	}
+	if p.kind == 2 {
+		for i in 0..4 { append(p.out, byte((p.sum >> (i * 8)) & 255)) }
+		for i in 0..4 { append(p.out, byte((p.size >> (i * 8)) & 255)) }
+	}
+}
+
+// Gathers bytes and copies for the positions before stop.
+fn __def_run(p Packer, stop int) {
+	data := __buf(__addr(p.buf)) - p.base
+	end := p.base + len(p.buf)
+	heads := __buf(__addr(p.heads))
+	links := __buf(__addr(p.links))
+	mask := (1 << p.hash_bits) - 1
+	lazy := __DEF_LAZY[p.level]
+	pos := p.pos
+	while pos < stop {
+		n := 0
+		far := 0
+		if pos + 3 <= end {
+			// The place in the table for the next three bytes, and what was there.
+			h := ((((__ldb(data + pos) | (__ldb(data + pos + 1) << 8) | (__ldb(data + pos + 2) << 16)) * 0x9E3779B1) & 0xFFFFFFFF) >> 17) & mask
+			cand := __ld(heads + h * 8) - 1
+			__st(links + (pos & mask) * 8, cand + 1)
+			__st(heads + h * 8, pos + 1)
+			if cand >= 0 && pos - cand <= 32768 && p.held < lazy {
+				found := __def_search(p, data, links, mask, pos, cand, end)
+				n = found & 0xFFFF
+				far = found >> 16
+				// A copy of three from far away takes more room than the bytes.
+				if n == 3 && far > 4096 { n = 0 }
+			}
+		}
+		if p.waiting && p.held >= 3 && n <= p.held {
+			// The copy found at the byte before is as good: it goes out, and its bytes into the
+			// table.
+			__def_copy(p, p.held, p.held_far)
+			last := pos - 1 + p.held
+			pos += 1
+			while pos < last {
+				if pos + 3 <= end {
+					h := ((((__ldb(data + pos) | (__ldb(data + pos + 1) << 8) | (__ldb(data + pos + 2) << 16)) * 0x9E3779B1) & 0xFFFFFFFF) >> 17) & mask
+					__st(links + (pos & mask) * 8, __ld(heads + h * 8))
+					__st(heads + h * 8, pos + 1)
+				}
+				pos += 1
+			}
+			p.waiting = false
+			p.held = 0
+		} else {
+			if p.waiting { __def_byte(p, __ldb(data + pos - 1)) }
+			p.waiting = true
+			p.held = n
+			p.held_far = far
+			pos += 1
+		}
+		if p.count >= len(p.items) - 1 && len(p.items) == __DEF_BLOCK {
+			p.pos = pos
+			__def_block(p, false)
+		}
+	}
+	p.pos = pos
+}
+
+// The longest copy for pos, distance << 16 | length, among the places with the same hash.
+fn __def_search(p Packer, data int, links int, mask int, pos int, cand int, end int) int {
+	best := max(p.held, 2)
+	far := 0
+	most := min(258, end - pos)
+	look := __DEF_LOOK[p.level] * 4
+	if p.level == 9 { look = 4096 }
+	if p.held >= __DEF_GOOD[p.level] { look = look >> 2 }
+	nice := min(int(__DEF_NICE[p.level]), most)
+	if best >= most { return 0 }
+	here := data + pos
+	while look > 0 {
+		there := data + cand
+		if __ldb(there + best) == __ldb(here + best) && __ldb(there) == __ldb(here) && __ldb(there + best - 1) == __ldb(here + best - 1) {
+			n := 0
+			while n + 8 <= most && __ld(there + n) == __ld(here + n) { n += 8 }
+			while n < most && __ldb(there + n) == __ldb(here + n) { n += 1 }
+			if n > best {
+				best = n
+				far = pos - cand
+				if n >= nice { break }
+			}
+		}
+		next := __ld(links + (cand & mask) * 8) - 1
+		// An older position in the same place of the table is no link.
+		if next >= cand || next < 0 || pos - next > min(32768, mask + 1) { break }
+		cand = next
+		look -= 1
+	}
+	if far == 0 { return 0 }
+	return (far << 16) | best
+}
+
+fn __def_byte(p Packer, b int) {
+	p.items[p.count] = b
+	p.count += 1
+	p.lits[b] += 1
+}
+
+fn __def_copy(p Packer, n int, far int) {
+	p.items[p.count] = (far << 16) | n
+	p.count += 1
+	p.lits[257 + (__def_length(n) & 255)] += 1
+	p.dists[__def_distance(far) & 255] += 1
+}
+
+// The code of a copy length, less 257, with its extra bits << 8 and their value << 16.
+fn __def_length(n int) int {
+	x := n - 3
+	if x < 8 { return x }
+	if x == 255 { return 28 }
+	extra := 1
+	while x >> (extra + 3) != 0 { extra += 1 }
+	return ((extra + 1) * 4 + ((x >> extra) & 3)) | (extra << 8) | ((x & ((1 << extra) - 1)) << 16)
+}
+
+// The same for a distance.
+fn __def_distance(far int) int {
+	x := far - 1
+	if x < 4 { return x }
+	extra := 1
+	while x >> (extra + 2) != 0 { extra += 1 }
+	return ((extra + 1) * 2 + ((x >> extra) & 1)) | (extra << 8) | ((x & ((1 << extra) - 1)) << 16)
+}
+
+// ---- writing ----
+
+// Room for n bytes more in p.out, and 8 to spare.
+fn __def_room(p Packer, n int) {
+	b := __addr(p.out)
+	if __ld(b) + n + 8 > __ld(b + 8) { __grow(b, 1, max((__ld(b) + n + 8), __ld(b) * 2)) }
+}
+
+// Adds n bits, 30 at most; there is room already.
+fn __def_put(p Packer, v int, n int) {
+	p.bits = p.bits | (v << p.nbits)
+	p.nbits += n
+	if p.nbits >= 32 {
+		b := __addr(p.out)
+		__st(__ld(b + 16) + __ld(b), p.bits & 0xFFFFFFFF)
+		__st(b, __ld(b) + 4)
+		p.bits = p.bits >> 32
+		p.nbits -= 32
+	}
+}
+
+// The bytes that are whole.
+fn __def_flush(p Packer) {
+	while p.nbits >= 8 {
+		append(p.out, byte(p.bits & 255))
+		p.bits = p.bits >> 8
+		p.nbits -= 8
+	}
+}
+
+// Writes the block gathered so far in the shortest of the three ways and starts another.
+fn __def_block(p Packer, last bool) {
+	stop := p.pos
+	if p.waiting { stop -= 1 }
+	n := stop - p.from
+	p.lits[256] = 1
+	// 288, because the fixed codes count two symbols that never occur.
+	lens := make([]int, 288)
+	dlens := make([]int, 30)
+	__huf_lengths(p.lits, 286, 15, lens)
+	__huf_lengths(p.dists, 30, 15, dlens)
+	head := __def_tables(lens, dlens)
+	// Bits of the codes with their extra bits, in tables of its own and in the fixed ones.
+	own := head.size
+	fixed := 0
+	for i, k in p.lits {
+		extra := 0
+		if i > 264 && i < 285 { extra = (i - 261) / 4 }
+		own += k * (lens[i] + extra)
+		fixed += k * (__def_fixed(i) + extra)
+	}
+	for i, k in p.dists {
+		extra := 0
+		if i > 3 { extra = i / 2 - 1 }
+		own += k * (dlens[i] + extra)
+		fixed += k * (5 + extra)
+	}
+	plain := 1 << 60
+	// The bytes as they are, while they are still here.
+	if p.from >= p.base { plain = (n + 5 * (n / 65535 + 1)) * 8 }
+	__def_room(p, min(min(own, fixed), plain) / 8 + 16)
+	if plain <= min(own, fixed) {
+		__def_plain(p, n, last)
+	} else {
+		final := 0
+		if last { final = 1 }
+		if fixed <= own {
+			__def_put(p, final | 2, 3)
+			for i in 0..288 { lens[i] = __def_fixed(i) }
+			for i in 0..30 { dlens[i] = 5 }
+		} else {
+			__def_put(p, final | 4, 3)
+			__def_put(p, head.nlit - 257, 5)
+			__def_put(p, head.ndist - 1, 5)
+			__def_put(p, head.nclen - 4, 4)
+			for i in 0..head.nclen { __def_put(p, head.lens[__DEF_ORDER[i]], 3) }
+			for x in head.items {
+				s := x & 255
+				__def_put(p, head.codes[s], head.lens[s])
+				if s == 16 { __def_put(p, x >> 8, 2) }
+				if s == 17 { __def_put(p, x >> 8, 3) }
+				if s == 18 { __def_put(p, x >> 8, 7) }
+			}
+		}
+		__def_items(p, lens, dlens)
+	}
+	p.count = 0
+	p.from = stop
+	for i in 0..286 { p.lits[i] = 0 }
+	for i in 0..30 { p.dists[i] = 0 }
+}
+
+fn __def_fixed(i int) int {
+	if i < 144 || i > 279 { return 8 }
+	if i < 256 { return 9 }
+	return 7
+}
+
+// Stored blocks, each of 65,535 bytes at most.
+fn __def_plain(p Packer, n int, last bool) {
+	at := __buf(__addr(p.buf)) + p.from - p.base
+	while true {
+		k := min(n, 65535)
+		final := 0
+		if last && k == n { final = 1 }
+		__def_put(p, final, 3)
+		__def_put(p, 0, (8 - (p.nbits & 7)) & 7)
+		__def_put(p, k, 16)
+		__def_put(p, k ^ 0xFFFF, 16)
+		__def_flush(p)
+		__def_room(p, k + 8)
+		b := __addr(p.out)
+		__copy(__ld(b + 16) + __ld(b), at, k)
+		__st(b, __ld(b) + k)
+		at += k
+		n -= k
+		if n == 0 { return }
+	}
+}
+
+// The bytes and copies of the block, in the codes of these lengths, and its end.
+fn __def_items(p Packer, lens []int, dlens []int) {
+	codes := make([]int, 288)
+	dcodes := make([]int, 30)
+	__huf_codes(lens, 288, codes)
+	__huf_codes(dlens, 30, dcodes)
+	for i in 0..p.count {
+		x := p.items[i]
+		if x < 256 {
+			__def_put(p, codes[x], lens[x])
+			continue
+		}
+		e := __def_length(x & 0xFFFF)
+		s := 257 + (e & 255)
+		__def_put(p, codes[s] | ((e >> 16) << lens[s]), lens[s] + ((e >> 8) & 255))
+		d := __def_distance(x >> 16)
+		s = d & 255
+		__def_put(p, dcodes[s] | ((d >> 16) << dlens[s]), dlens[s] + ((d >> 8) & 255))
+	}
+	__def_put(p, codes[256], lens[256])
+}
+
+const __DEF_ORDER = "\x10\x11\x12\x00\x08\x07\x09\x06\x0a\x05\x0b\x04\x0c\x03\x0d\x02\x0e\x01\x0f"
+
+// The code lengths of a block, themselves packed: numbers 0 to 15, 16 to repeat the last one,
+// 17 and 18 for zeros, each with its count << 8, and the code for them.
+struct PackerHead {
+	nlit int
+	ndist int
+	nclen int
+	items []int
+	lens []int
+	codes []int
+	// Bits that all of it takes.
+	size int
+}
+
+fn __def_tables(lens []int, dlens []int) PackerHead {
+	h := PackerHead{nlit: 286, ndist: 30, nclen: 19, lens: make([]int, 19), codes: make([]int, 19)}
+	while h.nlit > 257 && lens[h.nlit - 1] == 0 { h.nlit -= 1 }
+	while h.ndist > 1 && dlens[h.ndist - 1] == 0 { h.ndist -= 1 }
+	n := h.nlit + h.ndist
+	all := make([]int, n)
+	for i in 0..h.nlit { all[i] = lens[i] }
+	for i in 0..h.ndist { all[h.nlit + i] = dlens[i] }
+	freq := make([]int, 19)
+	i := 0
+	while i < n {
+		v := all[i]
+		run := 1
+		while i + run < n && all[i + run] == v { run += 1 }
+		i += run
+		if v == 0 {
+			while run >= 3 {
+				k := min(run, 138)
+				if k < 11 { append(h.items, 17 | ((k - 3) << 8)) } else { append(h.items, 18 | ((k - 11) << 8)) }
+				run -= k
+			}
+		} else {
+			append(h.items, v)
+			run -= 1
+			while run >= 3 {
+				k := min(run, 6)
+				append(h.items, 16 | ((k - 3) << 8))
+				run -= k
+			}
+		}
+		for x in 0..run { append(h.items, v) }
+	}
+	for x in h.items { freq[x & 255] += 1 }
+	__huf_lengths(freq, 19, 7, h.lens)
+	__huf_codes(h.lens, 19, h.codes)
+	while h.nclen > 4 && h.lens[__DEF_ORDER[h.nclen - 1]] == 0 { h.nclen -= 1 }
+	h.size = 17 + h.nclen * 3
+	for x, k in freq { h.size += k * h.lens[x] }
+	h.size += freq[16] * 2 + freq[17] * 3 + freq[18] * 7
+	return h
+}

@@ -193,7 +193,8 @@ r = http_fetch("DELETE", "https://api.example.com/items/7", h, "")?
 - Connections are kept open after a response and used again by the next request to the same scheme, host and port; up to 16 stay open. A kept connection that the server closed in the meantime is replaced without an error. Resolved names are kept for a minute.
 - The default time limit is 30 seconds. `http_timeout(0)` waits without a limit.
 - `https` checks the server's certificate: on Windows SChannel does it against the system's trusted roots; on Linux the client in std/tls does it against the system's bundle (see [LINUX.md](LINUX.md)).
-- There is no HTTP/2, no compression and no proxy support. The body is returned whole, as text.
+- The client asks for gzip and unpacks it, 100 MB at most; `content-encoding` and `content-length` are then gone from `headers`. A request that sets `Accept-Encoding` or `Range` itself gets the bytes as they came.
+- There is no HTTP/2 and no proxy support. The body is returned whole, as text.
 
 Also for servers: `http_write(conn int, data str)` sends raw bytes on a connection from `http_accept` and leaves it open, for answers that `http_send` cannot give (streaming, chunked bodies, several answers on one connection).
 
@@ -326,6 +327,12 @@ if starts_with(req.path, "/.well-known/acme-challenge/") {
 	return Response{status: 200, type: "text/plain", file: "acme/.well-known/acme-challenge/${token}"}
 }
 ```
+
+## Packed answers
+
+`http_serve` packs an answer with gzip when the client takes it, the type is text (HTML, CSS, scripts, JSON, SVG and the like), it has 1,000 bytes to 4 MB, and gets at least a tenth smaller. Files are packed once and kept in memory while they do not change; larger ones and `Range` requests are sent as they are. Such answers have `Vary: Accept-Encoding`, and an `ETag` of their own for the packed form.
+
+An answer to a request with a cookie or an `Authorization` header, or one that sets a cookie, is not packed unless it is a file. When a page holds a secret, such as a CSRF token, and also text that somebody else can choose, such as a search in a link, the packed length tells the secret letter by letter to whoever sees the encrypted connection (the BREACH attack). For an answer that has not both, set `gzip: true` in its `Response`. To keep an answer from being packed, set the header `Cache-Control: no-transform`.
 
 ## Files and WebSockets
 
@@ -1063,9 +1070,42 @@ Clashes:
 
 Inside the compiler a name defined in several files is called `name@k` (k is the file number); messages and printed values show it as written.
 
-### Packages
+### Directories as packages
 
-A package is a git repository of Lychee files. `import "github.com/user/repo"` loads `lib.lych` at the root of the repository; `import "github.com/user/repo/sub/x"` loads `sub/x.lych`. An import is a package when its first part is a host name (it contains a dot and does not end in `.lych`). The same rules apply: `as`, private names and clashes work as with any file, and the package's own imports of other packages are found the same way.
+`import "shop/stock"` with a directory in place of a file makes the `.lych` files of that directory one package:
+
+```
+shop/stock/item.lych        struct Item { name str, left int }
+                            fn _low(i Item) bool { return i.left < 3 }
+
+shop/stock/take.lych        fn take(i Item, n int) int {       // Item and _low need no import
+                                i.left -= n
+                                if _low(i) { println("order more", i.name) }
+                                return i.left
+                            }
+
+main.lych                   import "shop/stock"
+
+                            fn main() {
+                                i := stock.Item{name: "tea", left: 4}
+                                println(stock.take(i, 1), i.take(1))
+                            }
+```
+
+- The name is the last part of the path; `import "shop/stock" as s` chooses another. A directory whose name is no name in Lychee, such as `my-box`, needs `as`. The path is relative to the importing file. When `shop/stock.lych` exists, the import is that file.
+- Files of a package see all of each other's names, private ones too: `_name` stays inside the package. A name is defined once in a package (E015).
+- An import counts for the file that writes it. A package gives away only the names of its own files, not those it imports.
+- `i.take(1)` finds `take` in the package that defines the type of `i`, and a match arm needs no prefix, as with `as`.
+- A variable with the name of the package hides it where it is visible.
+- A file that defines `main` is a program and no part of the package beside it. Files named `*_test.lych` or `*_tests.lych` are left out of an import.
+- `lychee test shop/stock` runs the test blocks of the package, those files included; `lychee check` and `lychee summary` take a directory too. A single file of a package can be given to `check` and `test`: when it lacks a name that a file beside it defines, it is read with its package.
+- Packages may import each other.
+
+A directory is a package only where something imports it, so a directory of separate programs stays that. A program of a few files is shorter with file imports; packages pay when names begin to need prefixes or import lists grow. [PACKAGES.md](PACKAGES.md) has the reasons.
+
+### Packages from git
+
+A package is a git repository of Lychee files. `import "github.com/user/repo"` loads `lib.lych` at the root of the repository; `import "github.com/user/repo/sub/x"` loads `sub/x.lych`, or the directory `sub/x` as a package named `x`; without a `lib.lych` the root is a package named `repo`. An import is a package when its first part is a host name (it contains a dot and does not end in `.lych`). The same rules apply: `as`, private names and clashes work as with any file, and the package's own imports of other packages are found the same way.
 
 ```
 lychee add github.com/user/repo@v1.2.0                downloads it and pins it

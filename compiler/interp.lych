@@ -109,9 +109,11 @@ fn vm_run(cx LwCx, lowered []?IrFunc, args []str, again str) int {
 	im := _image(cx, words, vars)
 	size := 4194304
 	while size < len(im.data) { size = size * 2 }
+	most := VM_MAX_MEM
+	if check { most = VM_MAX_MEM_CHECK }
 	vm := Vm{
 		cx: cx, funcs: lowered, natives: natives, code: make([]int, 0), starts: make([]int, 0),
-		statics: map(im.from, x => VM_BASE + x), mem: make([]byte, size), used: len(im.data), threads: make([]VmThread, 0), next_tid: 2,
+		statics: map(im.from, x => VM_BASE + x), mem: host_more(host_bytes(most), size), used: len(im.data), threads: make([]VmThread, 0), next_tid: 2,
 		trap: cx.index["__trap"], fault: cx.index["__fault"], free: cx.index["__free"], ovf_msg: ovf, stop_word: VM_BASE + im.stop_word,
 		nglobals: len(cx.prog.global_names), live_count: max(xm_global(cx.prog, "__live"), 0), free_lists: max(xm_global(cx.prog, "__free_lists"), 0),
 		free_at: make([]int, 0), free_size: make([]int, 0), files: vm_files(), check: check, shadow: vs_new(0),
@@ -125,12 +127,15 @@ fn vm_run(cx LwCx, lowered []?IrFunc, args []str, again str) int {
 	vm_call(vm, cx.index["__entry"], [], -1, -1, 0)
 	_schedule(vm)
 	vm_host_end(vm)
+	for b in [vm.mem, vm.shadow.map, vm.shadow.table] { host_end(b) }
 	return vm.exit
 }
 
 // What of the image may be written, and what only read.
 fn _protect(vm Vm, im VmImage, size int) {
-	s := vs_new(size)
+	s := vs_new(0)
+	s.map = host_more(host_bytes(VM_MAX_MEM_CHECK), size)
+	s.table = host_bytes(VM_MAX_MEM_CHECK / 48 * VS_RECORD)
 	vm.shadow = s
 	vs_mark(s, 0, im.types, VS_RW)
 	vs_mark(s, im.types, im.types_end - im.types, VS_RO)

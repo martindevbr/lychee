@@ -211,6 +211,8 @@ A `Response` with `file` sends that file instead of `body`, from any handler of 
 
 A GET with a `Range` header gets `206 Partial Content` for one range (`bytes=0-99`, `bytes=100-`, `bytes=-100`), and `416` with `Content-Range: bytes */SIZE` when the range starts after the end. Several ranges, other units and malformed headers get the whole file, which the standard allows. `If-Range` is compared with the `ETag` (exactly; a weak one never matches) and the `Last-Modified` of the answer, so a download interrupted before the file changed starts again; `web_file` and static files set both. On Windows a file being sent cannot be deleted, renamed or opened by `write_file` until the client has it. A handler called directly, as in a test, returns `file` and an empty `body`.
 
+Text files up to 4 MB go out packed with gzip to browsers that take it. Pages do not: they carry the CSRF token of the session beside text from the request, and packing the two together gives the token away (BREACH). `r.gzip = true` packs an answer that has no such secret; see [REFERENCE.md](../REFERENCE.md#packed-answers).
+
 ## One thread for the handler
 
 ```

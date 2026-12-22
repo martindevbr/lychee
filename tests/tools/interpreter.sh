@@ -28,13 +28,13 @@ fi
 step() { echo "== $1"; }
 
 step "the suites that need neither the network nor other programs"
-for t in algorithms checks closures values optnum collections core crypto csv db encoding functions generics habits hash json lists math memory modules numbers regex template template_ctx text text_case time types url x509; do
+for t in algorithms args checks closures values optnum collections compress core crypto csv db encoding functions generics habits hash json lists math memory modules numbers regex template template_ctx text text_case time types url x509 zip; do
 	LYCHEE_INTERP=1 "$lychee" test "tests/$t.lych"
 done
 
 step "every suite with each access to memory checked"
 python3 tests/tools/memory_check.py "$lychee"
-for f in tests/*.lych compiler/ir_tests.lych compiler/lsp_tests.lych; do
+for f in tests/*.lych compiler/ir_tests.lych compiler/lsp_tests.lych compiler/interp_tests.lych; do
 	echo "$f"
 	LYCHEE_INTERP=check "$lychee" test "$f"
 done
