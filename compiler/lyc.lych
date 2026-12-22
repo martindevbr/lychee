@@ -50,7 +50,7 @@ fn lyc_usage() str {
   upgrade [--force]           replace this lychee with the latest release
 options, right after the command:
   --json                      diagnostics as JSON lines
-  --target windows|linux|wasm|esp32c3  system the program is built for; default: this one"
+  --target windows|linux|wasm|esp32c3|esp32s3  the system; default: this one"
 }
 
 // ---- where things are ----
@@ -190,20 +190,27 @@ fn lyc_compile(path str, job LycJob) ?[]byte {
 fn lyc_chip(path str, job LycJob, out str, args []str) int {
 	clock := lyc_clock()
 	if cx := lyc_front(path, job, clock) {
-		img := lyc_chip_image(cx, lw_program(cx), args)
-		if img.code_end - img.code_at >= 1 << 20 {
+		quiet := out == ""
+		if quiet { out = env("LYCHEE_EXE") or "" }
+		img := lyc_chip_image(cx, lw_program(cx), args, out)
+		most := lyc_chip_code(cx)
+		if img.code_end - img.code_at > most {
 			// A call reaches that far, and the table for traces counts that far.
-			lyc_error("the program needs ${img.code_end - img.code_at} bytes of code; a chip can have 1048575")
+			lyc_error("the program needs ${img.code_end - img.code_at} bytes of code; this chip can have ${most}")
 			return 1
 		}
 		lyc_step(clock, "image")
 		lyc_report_time(clock)
 		if out == "" { return lyc_simulate(img) }
+		if img.heap_lo + 4096 > img.heap_hi {
+			lyc_error("the program and its stack need ${img.heap_lo - img.heap_hi + 4096} bytes more RAM than the chip has")
+			return 1
+		}
 		write_file(out, str(lyc_chip_file(img, out))) catch e {
 			lyc_error("cannot write ${out}: ${last_error()}")
 			return 1
 		}
-		println(lyc_chip_report(img, out))
+		if !quiet { println(lyc_chip_report(img, out)) }
 		return 0
 	}
 	return 1
@@ -232,8 +239,11 @@ fn lyc_form(what str, path str, mode int) bool {
 			print(lw_text(cx, funcs))
 		} else {
 			if mode & LD_CHIP != 0 {
-				if what == "opt" { print(bk_text(rv_prepare(cx, funcs), make([]?RaAlloc, len(funcs)), [])) } else {
-					for t in rv_generate(rv_prepare(cx, funcs), [], true).listing { print(t) }
+				p := rv_prepare(cx, funcs)
+				if what == "opt" { print(bk_text(p, make([]?RaAlloc, len(funcs)), [])) } else if lyc_xtensa(cx) {
+					for t in xt_generate(p, [], true, false).listing { print(t) }
+				} else {
+					for t in rv_generate(p, [], true).listing { print(t) }
 				}
 				return true
 			}
@@ -339,6 +349,8 @@ struct LycArgs {
 	linux bool
 	wasm bool
 	chip bool
+	// that chip is the ESP32-S3
+	s3 bool
 	json bool
 	tests bool
 	// the file and what follows it
@@ -362,13 +374,14 @@ fn lyc_args() LycArgs {
 			remove(all, k + 1)
 		}
 		remove(all, k)
-		if value != "windows" && value != "linux" && value != "wasm" && value != "esp32c3" {
-			lyc_error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target wasm` or `--target esp32c3`")
+		if value != "windows" && value != "linux" && value != "wasm" && value != "esp32c3" && value != "esp32s3" {
+			lyc_error("unknown target '${value}'; use `--target windows`, `--target linux`, `--target wasm`, `--target esp32c3` or `--target esp32s3`")
 			exit(1)
 		}
 		o.linux = value == "linux"
 		o.wasm = value == "wasm"
-		o.chip = value == "esp32c3"
+		o.chip = starts_with(value, "esp32")
+		o.s3 = value == "esp32s3"
 	}
 	for i in 0..min(3, len(all)) {
 		if all[i] == "--json" {
@@ -392,6 +405,7 @@ fn lyc_job(o LycArgs, mode int) LycJob {
 	if o.linux { mode += LD_LINUX }
 	if o.wasm { mode += LD_WASM }
 	if o.chip { mode += LD_CHIP }
+	if o.s3 { mode += LD_S3 }
 	return LycJob{mode: mode, json: o.json}
 }
 

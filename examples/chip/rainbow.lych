@@ -1,0 +1,25 @@
+// The coloured light of a board (a WS2812) goes through the colours, not bright. On most boards
+// with an ESP32-S3 it is at pin 48, on some at 38; on boards with an ESP32-C3 at pin 8.
+import "std/chip"
+
+const LIGHT = 48
+const BRIGHT = 24
+
+// The part of one colour at a place of the circle from 0 to 767: up, down, off.
+fn part(at int) int {
+	at = at % 768
+	if at < 256 { return at * BRIGHT / 256 }
+	if at < 512 { return (511 - at) * BRIGHT / 256 }
+	return 0
+}
+
+fn main() {
+	for step in 0..192 {
+		at := step * 8
+		rgb_led(LIGHT, part(at + 256), part(at), part(at + 512))
+		if step % 32 == 0 { println("step", step, "at", time_ms(), "ms") }
+		sleep(20)
+	}
+	rgb_led(LIGHT, 0, 0, 0)
+	println("dark again")
+}

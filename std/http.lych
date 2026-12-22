@@ -263,6 +263,24 @@ fn __http_reason(status int) str {
 	return "Status"
 }
 
+// ---- the client ----
+
+// The URL that a Location header points to, seen from the current one.
+fn __hc_join(t HttpTarget, loc str) str {
+	if find(loc, "://") > 0 { return loc }
+	scheme := "http"
+	if t.secure { scheme = "https" }
+	if starts_with(loc, "//") { return "${scheme}:${loc}" }
+	base := "${scheme}://${t.authority}"
+	if starts_with(loc, "/") { return "${base}${loc}" }
+	dir := t.path
+	q := find(dir, "?")
+	if q >= 0 { dir = dir[..q] }
+	slash := len(dir) - 1
+	while slash > 0 && dir[slash] != '/' { slash -= 1 }
+	return "${base}${dir[..slash + 1]}${loc}"
+}
+
 // ---- counts for web_limit of std/web ----
 
 // One more for a tag, whose count starts again after span milliseconds. Returns the count.

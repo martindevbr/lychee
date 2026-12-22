@@ -10,20 +10,26 @@
 // plain bytes of the caller in it, +912 1 when the client asked for new keys, +920 bytes of
 // early data that may still be dropped, +928 records since the last data, +936 bytes of a
 // KeyUpdate received and +944 the bytes, +952 1 while a change_cipher_spec may come: after a
-// whole ClientHello, not between its pieces.
+// whole ClientHello, not between its pieces; +960 and +1472 the 512 bytes of each AES key for the
+// wide code of __gcm_raw.
 
 const __TS_W = 32
 const __TS_R = 432
 const __TS_IN = 4080
 
 fn __ts_new() int {
-	return __salloc(960)
+	return __salloc(1984)
+}
+
+fn __ts_wide(t int, half int) int {
+	if half == __TS_W { return t + 960 }
+	return t + 1472
 }
 
 fn __ts_free(t int) {
 	if __ld(t + 832) != 0 { __sfree(__ld(t + 832)) }
 	if __ld(t + 880) != 0 { __sfree(__ld(t + 880)) }
-	__fill(t, 960, 0)
+	__fill(t, 1984, 0)
 	__sfree(t)
 }
 
@@ -40,8 +46,7 @@ fn __ts_keys(t int, half int, secret []byte) {
 	__copy(d + 24, __buf(__addr(secret)), 32)
 	__copy(d + 56, __buf(__addr(key)), size)
 	if aes && __cpu() & 1 != 0 {
-		hw := __gcm_hw(__aes_expand(key))
-		__copy(d + 88, __buf(__addr(hw)), 304)
+		__gcm_expand(key, d + 88, __ts_wide(t, half))
 	}
 	__st(d + 392, 1)
 }
@@ -58,7 +63,7 @@ fn __ts_crypt(t int, half int, aad int, p int, n int, tag int, seal bool) {
 	nonce := __tls_nonce(__ts_bytes(d + 8, 12), __ld(d))
 	__st(d, __ld(d) + 1)
 	if __ld(t + 8) == 0x1301 && __cpu() & 1 != 0 {
-		__gcm_raw(d + 88, 10, __buf(__addr(nonce)), aad, 5, p, n, tag, seal)
+		__gcm_raw(d + 88, __ts_wide(t, half), 10, __buf(__addr(nonce)), aad, 5, p, p, n, tag, seal)
 		return
 	}
 	head := __ts_bytes(aad, 5)
@@ -71,9 +76,7 @@ fn __ts_crypt(t int, half int, aad int, p int, n int, tag int, seal bool) {
 		if !seal { __gcm_ctr(g, j0, p, p, n) }
 	} else {
 		k := __chacha_words(__ts_bytes(d + 56, 32), nonce)
-		if seal { __chacha_xor(k, 1, p, p, n) }
-		mac = __chacha_tag(k, head, p, n)
-		if !seal { __chacha_xor(k, 1, p, p, n) }
+		mac = __chacha_poly(k, aad, 5, p, p, n, seal)
 	}
 	__copy(tag, __buf(__addr(mac)), 16)
 }
@@ -391,4 +394,35 @@ fn __ts_op(op int, t int, fd int, p int, n int) int {
 	if op == 6 { __ts_free(t) }
 	if op == 7 { __ts_reload() }
 	return 0
+}
+
+// ---- the client of std/tls ----
+
+// Decrypts a record in place: its header of 5 bytes at head, then n bytes and the tag. False
+// when the tag does not match. g is the key of AES-GCM, none for ChaCha20-Poly1305 with key.
+fn __tls_aead_open(g ?GcmKey, key []byte, nonce []byte, head int, n int) bool {
+	p := head + 5
+	mac := make([]byte, 16)
+	if aes := g {
+		if len(aes.hw) > 0 {
+			hw := __cr_p(aes.hw)
+			__gcm_raw(hw, hw + 304, aes.rounds, __cr_p(nonce), head, 5, p, p, n, __cr_p(mac), false)
+		} else {
+			j0 := __gcm_j0(nonce)
+			mac = __gcm_tag(aes, j0, __ts_bytes(head, 5), p, n)
+			__gcm_ctr(aes, j0, p, p, n)
+		}
+	} else {
+		mac = __chacha_poly(__chacha_words(key, nonce), head, 5, p, p, n, false)
+	}
+	return __cr_same(mac, __ts_bytes(p + n, 16))
+}
+
+// Appends n bytes at p to out.
+fn __ts_add(out []byte, p int, n int) {
+	b := __addr(out)
+	have := __ld(b)
+	if have + n > __ld(b + 8) { __grow(b, 1, (have + n) * 2) }
+	__copy(__ld(b + 16) + have, p, n)
+	__st(b, have + n)
 }

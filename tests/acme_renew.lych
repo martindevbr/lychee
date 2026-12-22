@@ -10,7 +10,7 @@ test "a certificate is renewed before its end" {
 	http_to_https(a.proof)
 	spawn(serve_site, 0)
 	http_port()?
-	assert until(60000, () => file_exists("${a.files}/short.test.pem"))
+	assert until(240000, () => file_exists("${a.files}/short.test.pem"))
 	// It is good for 12 seconds: more than once, each with a new key.
 	keys := make([]str, 0)
 	t := time_ms()

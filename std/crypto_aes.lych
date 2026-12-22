@@ -140,9 +140,13 @@ fn __aes_sub_key(w int, q int) int {
 	return __ld(q) & 0xFFFFFFFF
 }
 
+fn __aes_size(key []byte) {
+	if len(key) != 16 && len(key) != 32 { __trap("AES: the key must have 16 or 32 bytes, not ${len(key)}", "std/crypto") }
+}
+
 // Round keys of a 16- or 32-byte key: 44 or 60 words.
 fn __aes_expand(key []byte) []int {
-	if len(key) != 16 && len(key) != 32 { __trap("AES: the key must have 16 or 32 bytes, not ${len(key)}", "std/crypto") }
+	__aes_size(key)
 	nk := len(key) / 4
 	total := 4 * (nk + 7)
 	room := make([]int, 8)
@@ -247,14 +251,4 @@ fn __aes_block(sk []int, src int, dst int) {
 	__copy(p, src, 16)
 	__aes_four(sk, p)
 	__copy(dst, p, 16)
-}
-
-// Encrypts the block at src into dst with the AES instructions: hw is the address of the
-// round keys in bytes.
-fn __aes_one(hw int, rounds int, src int, dst int) {
-	z := make([]byte, 32)
-	zp := __cr_p(z)
-	__copy(zp + 16, src, 16)
-	args := [hw, rounds, zp + 16, zp, dst, 1]
-	__aes_ctr_hw(__buf(__addr(args)))
 }

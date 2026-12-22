@@ -1,0 +1,42 @@
+// The file format that the boot code of the ESP32-S3 loads into RAM, from the serial port or from the start of the flash memory.
+//
+// A header of 24 bytes, then parts, each with its address and size, then a sum of all the bytes
+// of the parts at the end of a block of 16.
+
+import "xt_enc.lych"
+
+const XI_CHIP = 9
+
+struct XiPart {
+	addr int
+	bytes []byte
+}
+
+fn xi_image(parts []XiPart, entry int) []byte {
+	out := make([]byte, 0)
+	append(out, byte(0xE9))
+	append(out, byte(len(parts)))
+	// The flash memory: read over two wires, at 40 MHz, 16 MB.
+	append(out, 2)
+	append(out, byte(0x40))
+	xa_word(out, entry)
+	// No pin for write protection; the pins as they are.
+	xa_word(out, 0xEE)
+	xa_half(out, XI_CHIP)
+	// Any revision of the chip, and no hash at the end.
+	append(out, 0)
+	xa_half(out, 0)
+	xa_half(out, 0xFFFF)
+	while len(out) < 24 { append(out, 0) }
+	sum := 0xEF
+	for p in parts {
+		assert len(p.bytes) & 3 == 0
+		xa_word(out, p.addr)
+		xa_word(out, len(p.bytes))
+		push(out, str(p.bytes))
+		for b in p.bytes { sum = sum ^ int(b) }
+	}
+	while len(out) & 15 != 15 { append(out, 0) }
+	append(out, byte(sum))
+	return out
+}

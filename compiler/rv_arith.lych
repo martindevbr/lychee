@@ -152,7 +152,10 @@ fn rs_sum(s RvSel, a int, b int, minus bool, wide bool) RvPair {
 		al := rs_lo(s, a)
 		if rs_fits12(low) {
 			r.lo = rs_imm(s, RV_ADDI, al, low)
-			if wide {
+			if wide && b >= -2048 && b < 0 {
+				// Taking a small number away: a borrow when the lower half is below it.
+				r.hi = rs_op(s, RV_SUB, rs_hi(s, a), rs_below(s, al, -b))
+			} else if wide {
 				hi := rs_add(s, rs_hi(s, a), rs_li(s, b >> 32))
 				if low != 0 { hi = rs_add(s, hi, rs_imm(s, RV_SLTIU, r.lo, low)) }
 				r.hi = hi
@@ -178,6 +181,12 @@ fn rs_sum(s RvSel, a int, b int, minus bool, wide bool) RvPair {
 	return r
 }
 
+// 1 when a is below a constant up to 2048, without sign.
+fn rs_below(s RvSel, a int, n int) int {
+	if n < 2048 { return rs_imm(s, RV_SLTIU, a, n) }
+	return rs_op(s, RV_SLTU, a, rs_li(s, n))
+}
+
 fn rs_add(s RvSel, a int, b int) int {
 	if a == 0 { return b }
 	if b == 0 { return a }
@@ -197,8 +206,8 @@ fn rs_checked_sum(s RvSel, i IrInst) {
 		grows := (y.lo >= 0) != minus
 		ah := rs_hi(s, i.a)
 		if y.lo >= 0 || y.hi < 0 {
-			// Only one way out of the range: the sign of a, then the other one.
-			if grows { rs_branch(s, RV_BLT, rs_op(s, RV_AND, rs_imm(s, RV_XORI, ah, -1), r.hi), 0, stop) } else { rs_branch(s, RV_BLT, rs_op(s, RV_AND, rs_imm(s, RV_XORI, r.hi, -1), ah), 0, stop) }
+			// Only one way out of the range: what should grow is smaller, or the other way round.
+			if grows { rs_branch(s, RV_BLT, r.hi, ah, stop) } else { rs_branch(s, RV_BLT, ah, r.hi, stop) }
 		} else {
 			// The sign of the result differs from that of a, and (for a sum) from that of b, or
 			// (for a difference) those of a and b differ.
@@ -273,8 +282,9 @@ fn rs_shift(s RvSel, op int, x RvPair, n int) RvPair {
 	if n == 0 { return x }
 	if op == IB_SHL {
 		if n >= 32 { return RvPair{lo: 0, hi: rs_imm(s, RV_SLLI, x.lo, n - 32)} }
-		up := rs_imm(s, RV_SRLI, x.lo, 32 - n)
-		if x.hi != 0 { up = rs_op(s, RV_OR, rs_imm(s, RV_SLLI, x.hi, n), up) }
+		up := 0
+		if x.hi == 0 || !s.r.funnel { up = rs_imm(s, RV_SRLI, x.lo, 32 - n) } else { up = rs_pair_shift(s, x, 32 - n) }
+		if x.hi != 0 && !s.r.funnel { up = rs_op(s, RV_OR, rs_imm(s, RV_SLLI, x.hi, n), up) }
 		return RvPair{lo: rs_imm(s, RV_SLLI, x.lo, n), hi: up}
 	}
 	right := RV_SRLI
@@ -284,9 +294,17 @@ fn rs_shift(s RvSel, op int, x RvPair, n int) RvPair {
 		if op == IB_SAR && x.hi != 0 { top = rs_imm(s, RV_SRAI, x.hi, 31) }
 		return RvPair{lo: rs_imm(s, right, x.hi, n - 32), hi: top}
 	}
-	low := rs_imm(s, RV_SRLI, x.lo, n)
-	if x.hi != 0 { low = rs_op(s, RV_OR, low, rs_imm(s, RV_SLLI, x.hi, 32 - n)) }
+	low := 0
+	if x.hi == 0 || !s.r.funnel { low = rs_imm(s, RV_SRLI, x.lo, n) } else { low = rs_pair_shift(s, x, n) }
+	if x.hi != 0 && !s.r.funnel { low = rs_op(s, RV_OR, low, rs_imm(s, RV_SLLI, x.hi, 32 - n)) }
 	return RvPair{lo: low, hi: rs_imm(s, right, x.hi, n)}
+}
+
+// The lowest 32 bits of a pair shifted right by 1 to 31, in one instruction.
+fn rs_pair_shift(s RvSel, x RvPair, n int) int {
+	d := rs_temp(s)
+	rs_emit(s, RvInst{op: XT_SRC, d: d, a: x.hi, b: x.lo, imm: n})
+	return d
 }
 
 // A shift by a value from 0 to 63.
@@ -295,6 +313,12 @@ fn rs_shift_by(s RvSel, i IrInst) {
 	x := rs_pair(s, i.a)
 	lo := rs_temp(s)
 	hi := rs_temp(s)
+	r := rs_range(s, i.b)
+	if r.lo >= 0 && r.hi < 32 {
+		rs_shift_small(s, i.sub, x, n, lo, hi)
+		rs_set(s, i.d, RvPair{lo: lo, hi: hi})
+		return
+	}
 	over := rs_imm(s, RV_ADDI, n, -32)
 	small := rs_label(s)
 	end := rs_label(s)
@@ -312,20 +336,34 @@ fn rs_shift_by(s RvSel, i IrInst) {
 	}
 	rs_jump(s, end)
 	rs_place(s, small)
-	rest := rs_imm(s, RV_XORI, n, 31)
-	if i.sub == IB_SHL {
-		cross := rs_op(s, RV_SRL, rs_imm(s, RV_SRLI, x.lo, 1), rest)
-		rs_emit(s, RvInst{op: RV_OR, d: hi, a: rs_op(s, RV_SLL, x.hi, n), b: cross})
-		rs_emit(s, RvInst{op: RV_SLL, d: lo, a: x.lo, b: n})
-	} else {
-		cross := rs_op(s, RV_SLL, rs_imm(s, RV_SLLI, x.hi, 1), rest)
-		rs_emit(s, RvInst{op: RV_OR, d: lo, a: rs_op(s, RV_SRL, x.lo, n), b: cross})
-		op := RV_SRL
-		if i.sub == IB_SAR { op = RV_SRA }
-		rs_emit(s, RvInst{op: op, d: hi, a: x.hi, b: n})
-	}
+	rs_shift_small(s, i.sub, x, n, lo, hi)
 	rs_place(s, end)
 	rs_set(s, i.d, RvPair{lo: lo, hi: hi})
+}
+
+// The same by a value from 0 to 31, into lo and hi.
+fn rs_shift_small(s RvSel, op int, x RvPair, n int, lo int, hi int) {
+	right := RV_SRL
+	if op == IB_SAR { right = RV_SRA }
+	if op == IB_SHL {
+		if s.r.funnel {
+			rs_emit(s, RvInst{op: XT_LEFT, d: hi, a: x.hi, args: [x.lo, n]})
+		} else {
+			cross := rs_op(s, RV_SRL, rs_imm(s, RV_SRLI, x.lo, 1), rs_imm(s, RV_XORI, n, 31))
+			rs_emit(s, RvInst{op: RV_OR, d: hi, a: rs_op(s, RV_SLL, x.hi, n), b: cross})
+		}
+		rs_emit(s, RvInst{op: RV_SLL, d: lo, a: x.lo, b: n})
+		return
+	}
+	if x.hi == 0 {
+		rs_emit(s, RvInst{op: RV_SRL, d: lo, a: x.lo, b: n})
+	} else if s.r.funnel {
+		rs_emit(s, RvInst{op: XT_RIGHT, d: lo, a: x.hi, args: [x.lo, n]})
+	} else {
+		cross := rs_op(s, RV_SLL, rs_imm(s, RV_SLLI, x.hi, 1), rs_imm(s, RV_XORI, n, 31))
+		rs_emit(s, RvInst{op: RV_OR, d: lo, a: rs_op(s, RV_SRL, x.lo, n), b: cross})
+	}
+	rs_emit(s, RvInst{op: right, d: hi, a: x.hi, b: n})
 }
 
 // One half of a bitwise operation, b a constant or a register.
@@ -395,7 +433,11 @@ fn ra_bin(s RvSel, i IrInst) {
 		if ir_is_reg(i.b) { rs_shift_by(s, i) } else { rs_set(s, i.d, rs_shift(s, op, rs_pair(s, i.a), i.b & 63)) }
 	} else if op == IB_ROL32 {
 		x := rs_lo(s, i.a)
-		if ir_is_reg(i.b) {
+		if s.r.funnel && (ir_is_reg(i.b) || i.b & 31 != 0) {
+			d := rs_temp(s)
+			if ir_is_reg(i.b) { rs_emit(s, RvInst{op: XT_LEFT, d: d, a: x, args: [x, rs_lo(s, i.b)]}) } else { rs_emit(s, RvInst{op: XT_SRC, d: d, a: x, b: x, imm: 32 - (i.b & 31)}) }
+			rs_set(s, i.d, RvPair{lo: d, hi: 0})
+		} else if ir_is_reg(i.b) {
 			n := rs_lo(s, i.b)
 			rs_set(s, i.d, RvPair{lo: rs_op(s, RV_OR, rs_op(s, RV_SLL, x, n), rs_op(s, RV_SRL, x, rs_op(s, RV_SUB, 0, n))), hi: 0})
 		} else {

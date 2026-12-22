@@ -17,7 +17,8 @@ fn rt_text(out []byte, s str) {
 	push(out, s)
 }
 
-fn rt_table(p BkProg, codes []RvCode, order []int, starts []int, code_at int) []byte {
+// `shift` is 1 where return addresses are even: half of them is stored then.
+fn rt_table(p BkProg, codes []RvCode, order []int, starts []int, code_at int, shift int) []byte {
 	out := make([]byte, 0)
 	rv_word(out, len(order))
 	rv_word(out, 0)
@@ -36,7 +37,7 @@ fn rt_table(p BkProg, codes []RvCode, order []int, starts []int, code_at int) []
 		rv_half(out, len(c.sites))
 		for s in c.sites {
 			place := s & 0xFFFFFFFF
-			rv_half(out, s >> 33)
+			rv_half(out, s >> (32 + shift))
 			append(out, byte((place >> 20) & 255))
 			for b in 0..3 { append(out, byte(((place & 0xFFFFF) >> (8 * b)) & 255)) }
 			if !contains(used, place >> 20) { append(used, place >> 20) }

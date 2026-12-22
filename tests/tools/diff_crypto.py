@@ -1,6 +1,10 @@
 """Differential test of std/hash and std/crypto against hashlib and Python ints.
 
-    python tests/tools/diff_crypto.py [--seed N] [--cases N]
+    python tests/tools/diff_crypto.py [--seed N] [--cases N] [--cpu BITS]
+
+--cpu hides what the processor has but for these bits of __cpu (std/prelude_threads.lych), so
+that the code for older ones is tested too: 0 for none of the machine code, 9 for AES without
+AVX2, 45 for AVX2 without the wide AES and BMI2.
 
 Covers sha256/384/512, hmac, hkdf, pbkdf2, scrypt and fnv1a on every length
 around the block boundaries, chacha20 and poly1305 against references written
@@ -25,7 +29,9 @@ checks every multiplication on its way.
 """
 import hashlib
 import hmac as pyhmac
+import os
 import random
+import shutil
 import struct
 
 import lychdiff
@@ -482,7 +488,20 @@ def pss_ref(n, hash_name, digest, em_int, size):
 
 
 def main():
-    args = lychdiff.parser(__doc__.split("\n")[0], 4000).parse_args()
+    ap = lychdiff.parser(__doc__.split("\n")[0], 4000)
+    ap.add_argument("--cpu", type=int, help="hide the processor's instructions but for these bits")
+    args = ap.parse_args()
+    if args.cpu is not None:
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+        std = os.path.join(lychdiff.WORK, "std-cpu")
+        shutil.rmtree(std, ignore_errors=True)
+        shutil.copytree(os.path.join(root, "std"), std)
+        path = os.path.join(std, "prelude_threads.lych")
+        text = open(path, encoding="utf-8").read()
+        assert text.count("__cpu_crypto() | 16") == 1
+        with open(path, "w", encoding="utf-8", newline="\n") as f:
+            f.write(text.replace("__cpu_crypto() | 16", "(__cpu_crypto() & %d) | 16" % args.cpu))
+        os.environ["LYCHEE_STD"] = std
     rng = random.Random(args.seed)
     rep = lychdiff.Report("std/hash and std/crypto")
     n = args.cases
@@ -735,7 +754,7 @@ def main():
         rep.finish()
     lines = []
     want = []
-    for ln in list(range(0, 100)) + [127, 128, 129, 255, 256, 257, 1000, 4096, 65537] + [rng.randint(0, 300) for _ in range(n // 10)]:
+    for ln in list(range(0, 100)) + [127, 128, 129, 255, 256, 257, 447, 448, 449, 511, 512, 513, 767, 959, 960, 961, 1000, 1471, 1472, 1473, 4096, 16385, 65537] + [rng.randint(300, 5000) for _ in range(n // 20)] + [rng.randint(0, 300) for _ in range(n // 10)]:
         for kind in ("chacha", "aes128", "aes256"):
             key = rng.randbytes(16 if kind == "aes128" else 32)
             nonce, aad, text = rng.randbytes(12), rng.randbytes(rng.choice([0, 1, 13, 16, 17, 32, 100])), rng.randbytes(ln)
