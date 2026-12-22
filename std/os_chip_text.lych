@@ -37,6 +37,21 @@ fn __chip_part(p int, n int, i int, m int) int {
 	return r
 }
 
+fn __chip_cat_put(end int, int_ int, x int) int {
+	if int_ != 0 { return __digits_put(end, x) }
+	if x == 0 { return end }
+	n := __ld(x)
+	__move(end - n, __ld(x + 16), n)
+	return end - n
+}
+
+// In steps, which take a third of the flash of __cat7.
+fn __chip_cat7(ints int, a int, b int, c int, d int, e int, f int, g int) str {
+	head := __cat3(ints & 7, a, b, c)
+	tail := __cat3((ints >> 3) & 7, d, e, f)
+	return __cat3((ints >> 4) & 4, __addr(head), __addr(tail), g)
+}
+
 fn __chip_text7(w int, n int) int {
 	r := __text(n)
 	for k in 0..n { __stb(r + 24 + k, (w >> (k * 8)) & 255) }
@@ -45,11 +60,6 @@ fn __chip_text7(w int, n int) int {
 
 fn __chip_raw_unset(n int) int {
 	return __raw(n)
-}
-
-// The prelude stores up to 7 bytes as one word of 8, wherever it starts.
-fn __chip_put(d int, s int, n int, end int) {
-	__move(d, s, n)
 }
 
 fn __chip_texteq(p int, q int, n int) bool {

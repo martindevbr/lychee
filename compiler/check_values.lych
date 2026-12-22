@@ -25,21 +25,66 @@ fn te_bad() PxTE {
 	return PxTE{k: TeInt(0), ty: TY_ERR, pos: 0}
 }
 
-// A chain of joins becomes one call of up to four parts: "${a} ${b}" is __concat3(a, " ", b).
+// A chain of joins becomes one call of up to seven parts, texts and ints: "${name}: ${n}" is
+// __cat3(4, name, ": ", n), where bit 2 says that part 2 is an int.
 fn te_concat(a PxTE, b PxTE, pos int) PxTE {
-	match a.k {
-		TeCall(n, args) {
-			if (n == "__concat" || n == "__concat3") && len(args) < 4 {
-				more := args[..]
-				append(more, b)
-				name := "__concat4"
-				if len(more) == 3 { name = "__concat3" }
-				return te_call(name, more, TY_STR, pos)
-			}
+	parts := _parts(a)
+	if len(parts) > 6 { parts = [a] }
+	append(parts, b)
+	ints := 0
+	args := make([]PxTE, 0)
+	for i, p in parts {
+		n := _int_of(p)
+		if v := n {
+			ints = ints | (1 << i)
+			append(args, v)
+		} else {
+			append(args, p)
 		}
-		else { }
 	}
-	return te_call("__concat", [a, b], TY_STR, pos)
+	if len(parts) == 2 && ints == 0 { return te_call("__concat", args, TY_STR, pos) }
+	size := 7
+	if len(parts) < 4 { size = 3 }
+	while len(args) < size { append(args, te_int(0, pos)) }
+	all := [te_int(ints, pos)]
+	for x in args { append(all, x) }
+	return te_call("__cat${size}", all, TY_STR, pos)
+}
+
+// The parts of a join that is one call, as texts, or the value itself.
+fn _parts(e PxTE) []PxTE {
+	match e.k {
+		TeCall(n, args) {
+			if n == "__concat" { return args[..] }
+			if n != "__cat3" && n != "__cat7" { return [e] }
+			ints := 0
+			match args[0].k {
+				TeInt(v) { ints = v }
+				else { }
+			}
+			out := make([]PxTE, 0)
+			for i in 1..len(args) {
+				if (ints >> (i - 1)) & 1 == 1 {
+					append(out, te_call("__itoa", [args[i]], TY_STR, args[i].pos))
+				} else if args[i].ty == TY_STR {
+					append(out, args[i])
+				}
+			}
+			return out
+		}
+		else { return [e] }
+	}
+}
+
+// The int that a text is made of, as `str` of an int is.
+fn _int_of(e PxTE) ?PxTE {
+	match e.k {
+		TeCall(n, args) {
+			if n == "__itoa" { return args[0] }
+			return none
+		}
+		else { return none }
+	}
 }
 
 // One join as its own call: println of several values and the messages of assertions.

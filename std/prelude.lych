@@ -508,9 +508,15 @@ fn __trap(msg str, where str) {
 	// Under a recover point the report goes straight to __gerr, so that no local of this
 	// frame, which __unwind abandons, holds a reference to it.
 	if __grec != 0 {
-		__gerr = "trap: ${msg} at ${where}\n${__trace(__sp(), __pc(), false)}"
+		__gerr = __trap_text("trap: ${msg} at ", where, __trace(__sp(), __pc(), false))
 		__unwind(__grec)
 	}
-	__eprint("trap: ${msg} at ${where}\n${__trace(__sp(), __pc(), false)}")
+	__eprint(__trap_text("trap: ${msg} at ", where, __trace(__sp(), __pc(), false)))
 	__os_exit(2)
+}
+
+// In steps of up to three parts, so that a small program needs no more than __cat3.
+fn __trap_text(what str, where str, calls str) str {
+	line := "${what}${where}\n"
+	return line + calls
 }
