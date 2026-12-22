@@ -16,7 +16,7 @@ Measured (0.13): calls are not what separates `pipeline` from Rust, so do this o
 
 ## 2.4 Vector instructions (SIMD) (P2, L)
 
-**In short:** modern processors handle 4 to 16 numbers in one instruction. The compiler uses one number per instruction; only the routines for ciphers, hashes, matrices and sums do more.
+**In short:** modern processors handle 4 to 16 numbers in one instruction. The compiler uses one number per instruction; only the routines for ciphers, hashes, matrices and sums, those of lists of int included, do more.
 
 **Underneath:** first loops with no dependency between turns over lists of float, then counts and smallest or largest of ints, where Rust is about twice as fast. Text search works on 8 bytes at a time; SSE2 would roughly double it.
 
@@ -28,7 +28,7 @@ Measured (0.13): calls are not what separates `pipeline` from Rust, so do this o
 
 ## 2.6 Better register allocation and instruction choice (P3, M)
 
-**In short:** the branch `agente-estrutura` lets values share a register in the gaps of each other. Left: splitting the life of a value, and addresses such as `[base + index*8 + disp]`. Measure with a profiler (item 9.2) before choosing.
+**In short:** values share a register in the gaps of each other. Left: splitting the life of a value, and addresses such as `[base + index*8 + disp]`. Measure with a profiler (item 9.2) before choosing.
 
 ## 2.7 Measure again for the chart (P1, S)
 

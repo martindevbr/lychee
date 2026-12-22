@@ -55,10 +55,14 @@
     if (s) {
       const r = reader(s);
       const files = Array.from({ length: r.num() }, r.text);
+      // Functions that were copied into others: the call that each replaced, and the copy around it.
+      const copied = Array.from({ length: r.num() }, r.text), copies = [null];
+      const place = (file, line) => line ? files[file] + ":" + line : "";
+      for (let k = r.num(); k > 0; k--) { const name = copied[r.num()], up = r.num(), file = r.num(); copies.push({ name, up: copies[up], place: place(file, r.num()) }); }
       for (let k = r.num(); k > 0; k--) {
         r.num();
         let at = 0;
-        for (let c = r.num(); c > 0; c--) { at += r.num(); const f = files[r.num()], line = r.num(); places.set(at, line ? f + ":" + line : ""); }
+        for (let c = r.num(); c > 0; c--) { at += r.num(); const file = r.num(), line = r.num(); places.set(at, { place: place(file, line >> 1), copy: line & 1 ? copies[r.num()] : null }); }
       }
     }
     return { names, places };
@@ -85,14 +89,22 @@
     function trace(list) {
       let out = "", last = "", same = 0, shown = 0, hidden = 0;
       const more = (n, what) => { if (n) out += "  ... " + n + what; };
+      // One line for each call, those of the copies that a call stands in first.
+      const calls = [];
       for (const [name, at] of list) {
+        const site = info.places.get(at);
         // The call of a loop that the compiler made a function of its own.
-        if (info.places.get(at) === "") continue;
+        if (site && !site.place && !site.copy) continue;
+        let place = site && site.place;
+        for (let c = site && site.copy; c; c = c.up) { calls.push([c.name, place]); place = c.place; }
+        calls.push([name, place]);
+      }
+      for (const [name, place] of calls) {
         let line = "  at " + name.split("(")[0].replace(/'/g, "");
         if (name.startsWith("__lambda")) line = "  at function literal";
         else if (name.startsWith("__test_")) line = "  at test";
         else if (name.startsWith("__")) continue;
-        if (info.places.has(at)) line += " (" + info.places.get(at) + ")";
+        if (place) line += " (" + place + ")";
         if (shown === 40) hidden++;
         else if (line === last) same++;
         else {
@@ -111,7 +123,8 @@
     // proc_exit. After the report of an error comes the stack, which the program cannot see.
     function exit(code) {
       const list = frames(new Error().stack);
-      if (list.some(f => f[0] === "__trap" || f[0] === "__main_failed")) report(trace(list));
+      const from = list.findIndex(f => f[0] === "__trap" || f[0] === "__main_failed");
+      if (from >= 0) report(trace(list.slice(from + 1)));
       // The end of main: only functions of the runtime are left, and they return. Then the program
       // stays while something of js_on may still call it.
       const over = !own.crew && code === 0 && list.every(f => f[0] === "exit" || f[0].startsWith("__"));
