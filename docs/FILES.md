@@ -7,8 +7,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | `compiler/` | Lines | What it is |
 |---|---|---|
 | ast | 280 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
-| back | 170 | From the lowered program to the homes of its registers: what comes before machine code |
-| back_parts | 600 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
+| back | 180 | From the lowered program to the homes of its registers: what comes before machine code |
+| back_parts | 410 | Which parts of the runtime a program can do without: facts about the whole program, from its calls and its globals |
+| back_texts | 190 | Constant texts that end the output of a program are written at once, by one call of the system, so that the buffer and the heap under it are not used |
 | borrow | 430 | Which references need no count of their own |
 | check | 440 | Name resolution and type checking |
 | check_assign | 200 | Checks assignments and the forms that change a value in place |
