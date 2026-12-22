@@ -78,7 +78,7 @@ def side(exe):
 
 
 def version():
-    return re.search(r'^version = "([^"]+)"', open(os.path.join(ROOT, "Cargo.toml"), encoding="utf-8").read(), re.M).group(1)
+    return open(os.path.join(ROOT, "VERSION"), encoding="utf-8").read().strip()
 
 
 def tidy(text, places=()):

@@ -228,7 +228,7 @@ def plant(cases, part, plants, flag, suites_differ, own):
         for d in ("compiler", "std", "templates"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(base, d))
         os.makedirs(os.path.join(base, "docs"))
-        for f in ("Cargo.toml", "SPEC.md", "docs/REFERENCE.md"):
+        for f in ("VERSION", "SPEC.md", "docs/REFERENCE.md"):
             shutil.copy(os.path.join(ROOT, f), os.path.join(base, f))
         path = os.path.join(base, file)
         with open(path, encoding="utf-8") as f:

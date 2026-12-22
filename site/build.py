@@ -138,8 +138,7 @@ def slugify(value, separator="-"):
 
 
 def version():
-    m = re.search(r'^version = "([^"]+)"', (REPO / "Cargo.toml").read_text(encoding="utf-8"), re.M)
-    return m.group(1)
+    return (REPO / "VERSION").read_text(encoding="utf-8").strip()
 
 
 # Documents whose sections are files of a directory: each file is a page too, reached from
