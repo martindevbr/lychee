@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- `lychee check` and the language server read only what a program reaches: checking a small program takes a third of the work, and 151 files in one command 1.7 s in place of 12.5. On Windows, `run` and `test` of an unchanged program start several times faster.
 - **Texts and memory:** the `words` benchmark takes about the time of C, building and freeing trees and writing reports less. Repaired: freeing a chain of a million structs no longer overflows the stack.
 - A web server is about half its former size: a field that no code ever sets is read as empty, and what only it needs is left out.
 - **Loops over `[]float` and `[]int` use vectors** where the result stays the same to the last bit: `y[i] += a * x[i]` takes a quarter of the time. AVX2 is chosen when the program runs, SSE2 always works. `fma(a, b, c)` in std/math, which is never used by itself; `floor`, `ceil` and `round` without jumps; loops on Linux are really aligned; a loop that tests for primes is level with Rust's.
