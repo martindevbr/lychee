@@ -1,4 +1,4 @@
-// The pins and device registers of a microcontroller, for programs built with --target esp32c3. import "std/chip"
+// The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3. import "std/chip"
 //
 //   pin_out(8)               pin 8 is an output
 //   pin_set(8, true)         ... at 3.3 V
@@ -10,43 +10,48 @@
 // port is standard input and output.
 
 const __GPIO = 0x60004000
-const __IO_MUX = 0x60009000
 
 fn __pin_check(pin int) {
-	if pin < 0 || pin > 21 { __trap("no such pin on this chip (0 to 21)", "std/chip") }
+	if pin < 0 || pin >= __board_pins() { __trap("no such pin on this chip (0 to ${__board_pins() - 1})", "std/chip") }
 }
 
 // Function 1 of a pad is the pin itself; bit 9 lets it read, bit 8 pulls it up, bits 10 and 11
 // are the strength.
 fn __pin_pad(pin int, bits int) {
-	reg_write(__IO_MUX + 4 + pin * 4, (1 << 12) | (2 << 10) | bits)
+	reg_write(__board_pad(pin), (1 << 12) | (2 << 10) | bits)
+}
+
+// Writes the bit of a pin to a register of pins 0 to 31, or to the one of the pins from 32 on,
+// 12 bytes after it.
+fn __pin_bit(reg int, pin int) {
+	reg_write(__GPIO + reg + (pin >> 5) * 12, 1 << (pin & 31))
 }
 
 // Makes a pin an output.
 fn pin_out(pin int) {
 	__pin_check(pin)
 	__pin_pad(pin, 1 << 9)
-	// 128: driven by the output register and not by a device.
-	reg_write(__GPIO + 0x554 + pin * 4, 128)
-	reg_write(__GPIO + 0x24, 1 << pin)
+	// Driven by the output register and not by a device.
+	reg_write(__GPIO + 0x554 + pin * 4, __board_simple())
+	__pin_bit(0x24, pin)
 }
 
 // Makes a pin an input, with a weak pull to 3.3 V when `up`.
 fn pin_in(pin int, up bool) {
 	__pin_check(pin)
-	reg_write(__GPIO + 0x28, 1 << pin)
+	__pin_bit(0x28, pin)
 	if up { __pin_pad(pin, 1 << 9 | 1 << 8) } else { __pin_pad(pin, 1 << 9) }
 }
 
 fn pin_set(pin int, on bool) {
 	__pin_check(pin)
-	if on { reg_write(__GPIO + 8, 1 << pin) } else { reg_write(__GPIO + 12, 1 << pin) }
+	if on { __pin_bit(8, pin) } else { __pin_bit(12, pin) }
 }
 
 // The level at a pin, also of an output.
 fn pin_get(pin int) bool {
 	__pin_check(pin)
-	return (reg_read(__GPIO + 0x3C) >> pin) & 1 == 1
+	return (reg_read(__GPIO + 0x3C + (pin >> 5) * 4) >> (pin & 31)) & 1 == 1
 }
 
 // Reads a register of 32 bits, once, in the order written.

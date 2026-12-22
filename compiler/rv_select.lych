@@ -287,9 +287,11 @@ fn rs_inline_call(s RvSel, i IrInst) bool {
 	name := s.p.cx.names[i.x]
 	if !starts_with(name, "__") { return false }
 	args := i.args or []
-	if name == "__reg_get" {
+	if name == "__reg_get" || name == "__word_get" {
 		d := rs_temp(s)
-		rs_emit(s, RvInst{op: RV_LWV, d: d, a: rs_lo(s, args[0])})
+		op := RV_LWV
+		if name == "__word_get" { op = RV_LW }
+		rs_emit(s, RvInst{op: op, d: d, a: rs_lo(s, args[0])})
 		if i.d >= 0 { rs_set32(s, i.d, d, RW_ZERO) }
 		return true
 	}

@@ -1,0 +1,67 @@
+// The ESP32-C3: its serial ports, pins and exceptions, for os_chip.lych and std/chip.
+
+// ---- the serial port ----
+// UART0, which the boot code of the chip leaves at 115200 baud, and the USB port that many
+// boards have instead (it drops what nobody reads).
+
+const __UART_FIFO = 0x60000000
+const __UART_STATUS = 0x6000001C
+const __USB_FIFO = 0x60043000
+const __USB_CONF = 0x60043004
+
+fn __serial_byte(c int) {
+	// The transmitter holds 128 bytes; bits 16 to 25 count them.
+	while (__reg_get(__UART_STATUS) >> 16) & 1023 >= 126 { }
+	__reg_set(__UART_FIFO, c)
+	// Bit 1: there is room.
+	if __reg_get(__USB_CONF) & 2 != 0 { __reg_set(__USB_FIFO, c) }
+}
+
+fn __serial_put(p int, n int) {
+	for i in 0..n { __serial_byte(__ldb(p + i)) }
+	// The USB port sends what it has.
+	__reg_set(__USB_CONF, 1)
+}
+
+// The next byte that came in, or -1 when there is none.
+fn __serial_get() int {
+	if __reg_get(__UART_STATUS) & 1023 != 0 { return __reg_get(__UART_FIFO) & 255 }
+	if __reg_get(__USB_CONF) & 4 != 0 { return __reg_get(__USB_FIFO) & 255 }
+	return -1
+}
+
+// The end of a program, which nothing follows.
+fn __stop_chip(code int) {
+	__halt(code)
+}
+
+// Noise of the chip, 32 bits.
+fn __board_noise() int { return __reg_get(0x600260B0) }
+
+// ---- for the report of errors ----
+
+// Return addresses are even here.
+fn __board_shift() int { return 1 }
+
+// How far the first instruction of a function moves the stack at most (rv_emit.lych).
+fn __board_frame() int { return 512 }
+
+// Where an exception of the processor goes, with its stack at the end of the heap: the cause,
+// the address it is about, and the registers of the place.
+fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
+	what := "invalid memory access"
+	if cause == 2 { what = "invalid instruction" }
+	if cause == 4 || cause == 6 { what = "memory access at an odd address" }
+	if (cause == 5 || cause == 7) && addr < 0x3FC80000 && addr > 0x3FC70000 { what = "stack overflow" }
+	__trap_in(what, sp, pc, ra, true)
+}
+
+// ---- the pins ----
+
+fn __board_pins() int { return 22 }
+
+// The register of the pad of a pin.
+fn __board_pad(pin int) int { return 0x60009004 + pin * 4 }
+
+// The number that connects a pin to the output register, for GPIO_FUNC_OUT_SEL.
+fn __board_simple() int { return 128 }
