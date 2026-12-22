@@ -1,4 +1,4 @@
-// The loader, following src/main.rs: it reads the main file, the prelude, the operating
+// The loader: it reads the main file, the prelude, the operating
 // system layer and every import, and combines them into one program with the generated
 // entry function. Standard modules are read from the repository's std/ directory.
 //
@@ -321,11 +321,11 @@ fn ld_import(l PxLoader, path str, from str, pos int, dir str, aliased bool) int
 	while ends_with(key, ".lych") { key = key[..len(key) - 5] }
 	mods := ld_std_modules()
 	if key == "std/js" && !l.target.js {
-		ld_diag(l, from, pos, "E002", "std/js calls the JavaScript around the program, which a program for ${l.target.system} does not have", "build it for a browser: lyc build --target wasm")
+		ld_diag(l, from, pos, "E002", "std/js calls the JavaScript around the program, which a program for ${l.target.system} does not have", "build it for a browser: lychee build --target wasm")
 		return -2
 	}
 	if key == "std/chip" && !l.target.chip {
-		ld_diag(l, from, pos, "E002", "std/chip has the pins of a microcontroller, which a program for ${l.target.system} does not have", "build it for a chip: lyc build --target esp32c3")
+		ld_diag(l, from, pos, "E002", "std/chip has the pins of a microcontroller, which a program for ${l.target.system} does not have", "build it for a chip: lychee build --target esp32c3")
 		return -2
 	}
 	if contains(mods, key) || contains(ld_std_hidden(), key) {

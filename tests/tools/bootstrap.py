@@ -1,10 +1,10 @@
 """The bootstrap: the compiler written in Lychee builds itself, and then the test suite.
 
-    lyc1 = compiler/lyc.lych built by lychee, the compiler in Rust
+    lyc1 = compiler/lyc.lych built by target/release/lychee
     lyc2 = the same built by lyc1
     lyc3 = the same built by lyc2
 
-The three files must be identical. Run from anywhere after `cargo build --release`:
+The three files must be identical. Run from anywhere after `python tools/build.py`:
 
     python tests/tools/bootstrap.py                  build the three, for this system and, on
                                                      Windows, for Linux inside WSL as well

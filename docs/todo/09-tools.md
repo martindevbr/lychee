@@ -36,6 +36,6 @@
 **In short:** the editor cannot format code or search symbols across the project.
 
 **Underneath:**
-- Port the formatter from `compiler/fmt.lych` into the Rust compiler, or run it through the self-hosted compiler.
+- Give the server the formatter of `compiler/fmt.lych`.
 - Index all files of a project for workspace symbols and references.
 - Recheck only what changed, so big files stay fast (40 to 80 ms today for the largest).

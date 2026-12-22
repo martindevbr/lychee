@@ -1,5 +1,5 @@
-"""Compares the language server of the compiler in Lychee with that of the compiler in Rust:
-the same messages go to both, and every answer must be the same text.
+"""Compares the language server of the compiler with what is recorded, or with that of another
+version: the same messages go to both, and every answer must be the same text.
 
     python tests/tools/compare_lsp.py [-k] [--seed N] [--edits N] [--only PART] [-v]
     python tests/tools/compare_lsp.py -k --time

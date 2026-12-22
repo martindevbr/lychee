@@ -11,7 +11,7 @@ global __grec int
 global __gerr ?str
 global __gso int
 
-// Machine code from the compiler (stub_code in src/x64.rs), the same for every T.
+// Machine code from the compiler (xm_stub in compiler/x64.lych), the same for every T.
 fn __guard[T](rec int, f fn(T) int, a T) int { return 0 }
 fn __unwind(rec int) { }
 
@@ -70,11 +70,11 @@ fn __main_failed(e str) {
 
 // ---- stack traces ----
 // When a program stops on an error, __trace lists the calls that led there. It walks the
-// stack with a table the compiler writes into every program (trace_table in src/x64.rs):
+// stack with a table the compiler writes into every program (xm_trace_table in compiler/x64.lych):
 // for each function, its code, the bytes between its stack pointer and its return address,
 // and the line of each call. Running code never reads the table.
 
-// Machine code from the compiler (stub_code in src/x64.rs): the stack pointer and the
+// Machine code from the compiler (xm_stub in compiler/x64.lych): the stack pointer and the
 // return address of the caller, the start of the code and the table.
 fn __sp() int { return 0 }
 fn __pc() int { return 0 }

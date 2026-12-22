@@ -46,7 +46,7 @@ The four programs above, the primes of [CPU-parallel work](http-server.md) and a
 To run them again, from the repository root, on Windows or Linux:
 
 ```
-cargo build --release
+python tools/build.py
 python docs/bench/compare.py            all programs, 15 runs each; --runs 21 was used
 ```
 

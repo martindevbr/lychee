@@ -1,4 +1,4 @@
-"""Builds the compiler from a compiler, without Rust.
+"""Builds the compiler, which is written in Lychee, from a compiler.
 
     python tools/build.py                  for this system, to target/release/lychee
     python tools/build.py --target linux   for the other one, from here (or windows, or both)
@@ -9,9 +9,8 @@ compiler may use a newer one, so it builds only compiler/stage1.lych, a small pa
 compiler that carries the library of this tree. That builds compiler/lyc.lych, the result
 builds it again, and again, until two builds in a row are the same file: that one was written
 by itself, and nothing of the seed is left in it but its trust. Without --seed these are tried in order:
-$LYCHEE_SEED, `lychee` on the PATH, and target/release/lychee, which may be the one that
-`cargo build --release` made. A seed that cannot build the first stage, because it is older
-than something that part uses, is passed over.
+$LYCHEE_SEED, `lychee` on the PATH, and target/release/lychee. A seed that cannot build the
+first stage, because it is older than something that part uses, is passed over.
 
     --download   also try the release pinned in tools/seed.json, whose archive must have the
                  SHA-256 written there. Nothing is downloaded without this option
@@ -135,7 +134,7 @@ def fixed_point(seed):
 
 def install(built, out):
     """Puts an executable in its place. What is there is taken away first and not written over:
-    cargo keeps target/release/lychee and its own copy as two names of one file."""
+    it may be running."""
     os.makedirs(os.path.dirname(out), exist_ok=True)
     old = out + ".old"
     if os.path.exists(old):
@@ -156,17 +155,6 @@ def install(built, out):
     step("written " + os.path.relpath(out, ROOT) if out.startswith(ROOT) else "written " + out)
 
 
-def same_version():
-    """The compiler in Rust has its version in Cargo.toml: while it is here, that is VERSION too."""
-    cargo = os.path.join(ROOT, "Cargo.toml")
-    if not os.path.exists(cargo):
-        return
-    with open(cargo, encoding="utf-8") as f, open(os.path.join(ROOT, "VERSION"), encoding="utf-8") as g:
-        version = g.read().strip()
-        if '\nversion = "%s"\n' % version not in f.read():
-            sys.exit("VERSION says %s and Cargo.toml says something else" % version)
-
-
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--seed")
@@ -175,7 +163,6 @@ def main():
     ap.add_argument("--download", action="store_true")
     ap.add_argument("--keep", action="store_true")
     a = ap.parse_args()
-    same_version()
     targets = ["windows", "linux"] if a.target == "both" else [a.target]
     if a.out and len(targets) > 1:
         sys.exit("--out takes one target")

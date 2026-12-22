@@ -1,16 +1,16 @@
 # Lychee as WebAssembly
 
-`lyc`, the compiler written in Lychee, builds programs for the browser and for WASI:
+`lychee` builds programs for the browser and for WASI:
 
 ```
-lyc build --target wasm app.lych        writes app.wasm and app.js, its loader
+lychee build --target wasm app.lych        writes app.wasm and app.js, its loader
 node app.js a b                         runs it on a computer, with arguments and files
 <script src="app.js"></script>          runs it in a page
-lyc run --target wasm app.lych a b      builds and runs it in node
-lyc test --target wasm app.lych         runs its test blocks in node
+lychee run --target wasm app.lych a b      builds and runs it in node
+lychee test --target wasm app.lych         runs its test blocks in node
 ```
 
-`lychee`, the compiler in Rust, does not have this target. Nothing else is needed to build: the module is encoded by [compiler/wasm.lych](../compiler/wasm.lych). It needs an engine with multi-value functions, bulk memory and BigInt: Chrome 85, Firefox 79, Safari 15, node 16. Tested here: node 24 on Windows, node 20 on Linux, Edge 159. Not tested: Firefox, Safari, and WASI hosts without JavaScript such as Wasmtime.
+Nothing else is needed to build: the module is encoded by [compiler/wasm.lych](../compiler/wasm.lych). It needs an engine with multi-value functions, bulk memory and BigInt: Chrome 85, Firefox 79, Safari 15, node 16. Tested here: node 24 on Windows, node 20 on Linux, Edge 159. Not tested: Firefox, Safari, and WASI hosts without JavaScript such as Wasmtime.
 
 ## What is the same
 
@@ -21,7 +21,7 @@ Results, output, exit codes, integer overflow, bounds checks, reference counts a
 - **No other programs, no sockets.** `run`, `exec`, `start`, `http_serve`, `http_get` and what builds on them are compile errors that name the place: `app.lych:4:7 E051 'run' needs other programs, which a program for WebAssembly does not have | fix: ...`.
 - **[Threads](#threads)** work, at a higher price for each message. When every thread waits for another one, the program stops and says so.
 - **Files** go through the directories that the host gives. In node those are the current directory, and `/`, or on Windows the drives of the current directory, the temporary directory, the home directory and the arguments. A relative path cannot leave the current directory with `..`. In a page there are no files, unless the page gives some (option `wasi`, as the playground does): opening one fails like a missing file. `db_open` locks a file only against the same program. `chmod` always fails, and `full_path` only takes the `.` and `..` out of a path. `last_error()` has the words and numbers of Linux.
-- **The stack is smaller.** A native program recurses some 500,000 calls deep, one in node about 10,000 (`node --stack-size=3900 app.js`, which `lyc run` uses, gives four times that). A page has what the browser gives. Going over it reads the same, `stack overflow in f`, but `__try`, the recover point of `http_serve`, does not catch it.
+- **The stack is smaller.** A native program recurses some 500,000 calls deep, one in node about 10,000 (`node --stack-size=3900 app.js`, which `lychee run` uses, gives four times that). A page has what the browser gives. Going over it reads the same, `stack overflow in f`, but `__try`, the recover point of `http_serve`, does not catch it.
 - `exe_path()` is empty, `stopping()` is always false, `cpus()` is 1. `sleep` in a page blocks the page; use a timer.
 - The trace of an error needs the loader. Another WASI host prints the message and the line, not the calls.
 - `LYCHEE_OVF=log` has no effect.

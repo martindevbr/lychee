@@ -1,15 +1,15 @@
 # Lychee on microcontrollers: design plan
 
-Status: the first stage works in a simulator: `lyc build --target esp32c3` writes native code for the ESP32-C3 (RISC-V, RV32IMC, no hardware for floats) and `lyc run --target esp32c3` runs it. **It has never run on a real chip**; what that leaves open is listed in [Not tested on hardware](#not-tested-on-hardware). The next two sections describe what exists. From [The strategy](#the-strategy-let-the-compiler-see-everything) on, the page is the plan and the reasoning behind it.
+Status: the first stage works in a simulator: `lychee build --target esp32c3` writes native code for the ESP32-C3 (RISC-V, RV32IMC, no hardware for floats) and `lychee run --target esp32c3` runs it. **It has never run on a real chip**; what that leaves open is listed in [Not tested on hardware](#not-tested-on-hardware). The next two sections describe what exists. From [The strategy](#the-strategy-let-the-compiler-see-everything) on, the page is the plan and the reasoning behind it.
 
 ## Programs for the ESP32-C3
 
 ```
-lyc run --target esp32c3 examples/chip/blink.lych             in the simulator
-lyc test --target esp32c3 file.lych                           its test blocks, in the simulator
-lyc build --target esp32c3 examples/chip/blink.lych -o blink.bin    the bytes of the flash memory from address 0
-lyc build --target esp32c3 examples/chip/blink.lych -o blink.elf    the same as ELF, with the names of the functions
-lyc code --target esp32c3 file.lych                           the instructions of each function
+lychee run --target esp32c3 examples/chip/blink.lych             in the simulator
+lychee test --target esp32c3 file.lych                           its test blocks, in the simulator
+lychee build --target esp32c3 examples/chip/blink.lych -o blink.bin    the bytes of the flash memory from address 0
+lychee build --target esp32c3 examples/chip/blink.lych -o blink.elf    the same as ELF, with the names of the functions
+lychee code --target esp32c3 file.lych                           the instructions of each function
 ```
 
 ```
@@ -89,7 +89,7 @@ Everything about the board comes from the reference manual and from memory of ho
 - **Addresses past the end of the RAM**, of which the stack overflow check needs an exception.
 - **Interrupts and sleep.** There are none: `sleep` and `read_line` wait by asking again.
 
-`lyc` never opens a serial port and does not write flash memories; that takes a tool such as `esptool`.
+`lychee` never opens a serial port and does not write flash memories; that takes a tool such as `esptool`.
 
 ### How it is tested
 

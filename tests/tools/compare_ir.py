@@ -1,4 +1,4 @@
-"""Compares the back end of the compiler in Lychee with that of the compiler in Rust.
+"""Compares the back end of the compiler with that of another version of it.
 
 Builds compiler/lyc.lych with target/release/lychee, then, for every program given, compares
 function by function and byte by byte:
@@ -12,10 +12,11 @@ executable files as a whole:
     lyc build file    with  lychee build file
 
 When two files differ, the machine code of their functions is compared (`lyc code`), then the
-sections of the file. Run after `cargo build --release`:
+sections of the file. Run after `python tools/build.py`, with the compiler to compare with,
+which here is `lychee`: --other PATH, for example the last release:
 
-    python tests/tools/compare_ir.py                 examples, docs/bench, tests, compiler
-    python tests/tools/compare_ir.py a.lych b.lych   these files only
+    python tests/tools/compare_ir.py --other PATH    examples, docs/bench, tests, compiler
+    python tests/tools/compare_ir.py --other PATH a.lych b.lych   these files only
     python tests/tools/compare_ir.py --fuzz 20       that many rounds of random programs from the
                                                      generators of fuzz_loops, fuzz_floats,
                                                      fuzz_refs and difftest (--seed N)
@@ -62,8 +63,8 @@ def run(cmd, **env):
 
 
 def dump(compiler, path, tests, stage, target="windows", opt=""):
-    """Exit code, the dump of a stage, and errors. lyc has a command for each stage; the compiler
-    in Rust prints them on standard error while it builds, errors too."""
+    """Exit code, the dump of a stage, and errors. There is a command for each stage; releases up to
+    0.14 print them on standard error while they build, errors too."""
     if not compilers.is_rust(compiler):
         return run([compiler, stage, "--target", target] + (["--test"] if tests else []) + [path], LYCHEE_OPT=opt)
     unused = os.path.join(tempfile.gettempdir(), "compare_ir_unused" + EXE)

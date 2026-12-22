@@ -226,7 +226,7 @@ fn __rawfree(p int) {
 // A str and a []byte have the same layout: __as_str and __as_bytes only change the type.
 //
 // Only __put, __del, __pushs and __grow below change the length or the buffer of a list
-// that already exists. The compiler relies on it (`mutator` in src/lower.rs) to keep the
+// that already exists. The compiler relies on it (LF_MUTATOR in compiler/lower.lych) to keep the
 // length and the buffer of a `for` loop in registers when the body can reach none of them.
 
 // Address of word i of the block at p.
@@ -271,7 +271,7 @@ fn __free(p int) {
 	} else if t == 3 {
 		__chan_drop(__ld(p))
 	} else if t >= 4 {
-		// The masks of the counted fields (see src/x64.rs): [n][n words of 64 fields].
+		// The masks of the counted fields (see compiler/x64.lych): [n][n words of 64 fields].
 		d := __types + __ld(__types + t * 8) * 8
 		i := 0
 		if __ld(d) == 3 {

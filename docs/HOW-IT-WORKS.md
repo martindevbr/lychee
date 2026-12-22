@@ -1,24 +1,24 @@
 # How the compiler works
 
-There are two compilers with the same stages, and they write the same executables byte by byte. The one in `src/` is about 20,500 lines of Rust with no external crates; it is the one released, and it also holds the language server, the package commands and an interpreter. The one in `compiler/` is written in Lychee and builds itself; its files have the same names with the ending `.lych` ([SELFHOST.md](SELFHOST.md)). [ARCHITECTURE.md](ARCHITECTURE.md) says which file to open for what.
+The compiler is written in Lychee and builds itself: a release builds the next one ([SELFHOST.md](SELFHOST.md)). It has no dependencies. [ARCHITECTURE.md](ARCHITECTURE.md) says which file to open for what.
 
 ```
 source.lych
-   |  lexer.rs      text to tokens; newlines end statements
-   |  parser.rs     tokens to syntax tree; recognizes foreign syntax and suggests the Lychee form;
+   |  lexer         text to tokens; newlines end statements
+   |  parser        tokens to syntax tree; recognizes foreign syntax and suggests the Lychee form;
    |                after an error it resumes at the next top-level item
-   |  check.rs      names and types; lowers interpolation, string operators and builtins to calls
-   |  lower.rs      typed tree to an intermediate form with explicit reference counting (ir.rs)
-   |  opt.rs        constant and copy propagation, dead code, inlining, strength reduction,
+   |  check         names and types; lowers interpolation, string operators and builtins to calls
+   |  lower         typed tree to an intermediate form with explicit reference counting (ir)
+   |  opt           constant and copy propagation, dead code, inlining, strength reduction,
    |                removal of redundant count operations
-   |  regalloc.rs   linear scan register allocation
-   |  x64.rs        machine code for x86-64
-   |  pe.rs, elf.rs write the executable for Windows or Linux
+   |  regalloc      linear scan register allocation
+   |  x64           machine code for x86-64
+   |  pe, elf       write the executable for Windows or Linux
    v
 program.exe
 ```
 
-The one in Lychee also writes WebAssembly modules ([WASM.md](WASM.md)); compiled that way itself, it is what the [playground](https://martindevbr.github.io/lychee/play/) runs. Programs with threads go to `interp.rs` there, which runs the optimized intermediate form instead of machine code. `LYCHEE_INTERP=1 lychee run` does the same on any system; see [PLAYGROUND.md](PLAYGROUND.md).
+It also writes WebAssembly modules ([WASM.md](WASM.md)); compiled that way itself, it is what the [playground](https://martindevbr.github.io/lychee/play/) runs. `LYCHEE_INTERP=1 lychee run` interprets the optimized intermediate form instead of writing machine code, which is how each access to memory can be checked; see [PLAYGROUND.md](PLAYGROUND.md).
 
 ## Facts about the generated programs
 
@@ -29,5 +29,3 @@ The one in Lychee also writes WebAssembly modules ([WASM.md](WASM.md)); compiled
 - **Memory safety without a collector.** There is no way to take the address of a local, no pointer arithmetic, no null, no uninitialized variable, and every index is checked. Every heap object carries a reference count, and the compiler inserts the code that releases a value when its last reference goes away: at the end of a block, on overwrite, and on every early exit including error propagation. The programmer writes nothing for this.
 - **A small allocator written in Lychee.** Blocks come in power-of-two sizes with one free list per size. `lychee test` counts live objects and reports any that were never released.
 - **Fallible functions cost one register.** The error string travels in `rdx` beside the normal result in `rax`. Checking it is a single test instruction.
-
-The Rust implementation is a bootstrap stage: it will be retired once the compiler in Lychee has the remaining commands.

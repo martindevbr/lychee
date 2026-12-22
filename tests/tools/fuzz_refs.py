@@ -5,7 +5,7 @@
 A local that receives values read from elements, fields and the payload of enums uses the
 reference of the place they come from when nothing can change that place meanwhile, an
 argument read from such a place is lent, and the last use of a local hands its reference on
-(src/borrow.rs). The programs here do take elements out, replace them, write fields, share
+(compiler/borrow.lych). The programs here do take elements out, replace them, write fields, share
 lists and hand values around, directly, through calls and through function values, and walk
 chains and trees while they change them. They run as tests, where freed memory is overwritten
 and lost objects are counted, and must print the same as a build with LYCHEE_OPT=borrow, in

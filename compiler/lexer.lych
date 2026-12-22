@@ -1,8 +1,8 @@
-// Source text to tokens, following src/lexer.rs. Newlines end statements, so a Newline
+// Source text to tokens. Newlines end statements, so a Newline
 // token is emitted after a line whose last token can end a statement, unless the line
 // break sits inside ( ) or [ ]. Braces open a fresh context.
 //
-// Unlike the Rust lexer, comments are kept as TK_COMMENT tokens, and every token records
+// Comments are kept as TK_COMMENT tokens, and every token records
 // whether a blank line precedes it, so that the formatter can preserve both.
 
 const TK_INT = 1
@@ -212,7 +212,7 @@ fn px_hex(c int) int {
 	return -1
 }
 
-// A byte as the character of the same number, UTF-8 encoded, as Rust's `c as char` prints.
+// A byte as the character of the same number, UTF-8 encoded.
 fn px_latin1(c int) str {
 	if c < 128 { return chr(c) }
 	return str([byte(192 | (c >> 6)), byte(128 | (c & 63))])

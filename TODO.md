@@ -94,7 +94,6 @@ Each part is a file of `docs/todo/`; open only the one you need.
 
 ### [11. Self-hosting](docs/todo/11-self-hosting.md)
 
-- 11.2 Removing the compiler in Rust (P1, M)
 
 ### [12. Quality and trust](docs/todo/12-quality-and-trust.md)
 

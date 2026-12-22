@@ -7,9 +7,9 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | `compiler/` | Lines | What it is |
 |---|---|---|
 | ast | 270 | Syntax tree of a Lychee file, as built by parser.lych and printed by printer.lych |
-| back | 150 | From the lowered program to the homes of its registers: the part of `generate` in src/x64.rs that comes before machine code |
-| borrow | 430 | Which references need no count of their own, a port of src/borrow.rs |
-| check | 440 | Name resolution and type checking, a port of src/check.rs |
+| back | 150 | From the lowered program to the homes of its registers: what comes before machine code |
+| borrow | 430 | Which references need no count of their own |
+| check | 440 | Name resolution and type checking |
 | check_assign | 200 | Checks assignments and the forms that change a value in place |
 | check_call | 520 | Checks calls: the builtins, methods of other languages, and plain functions |
 | check_cases | 720 | Erroneous programs for check_tests.lych, each checked as t.lych, and the standard modules checked as user files |
@@ -24,11 +24,11 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | check_state | 330 | What the checker works on: the program before checking, the state of the checker, and errors |
 | check_stmt | 400 | Checks statements: blocks, conditions and loops, and which of them end a function |
 | check_tests | 280 | Tests of the type checker written in Lychee |
-| check_tree | 320 | The parser's tree to the untyped tree that the checker reads, in the shape of the Rust parser's |
+| check_tree | 320 | The parser's tree to the untyped tree that the checker reads |
 | check_types | 510 | Types as written to types of the table, and generic types: substitution, instances, unification |
 | check_values | 400 | Typed nodes, and conversions between types |
-| crypto_code | 340 | Written by src/stubs/gen.py; do not edit |
-| elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker: a port of src/elf.rs |
+| crypto_code | 340 | Written by tools/gen_stubs.py; do not edit |
+| elf | 100 | Writes a static Linux x86-64 executable (ELF64) directly, without a linker |
 | fixes | 260 | The fix of a diagnostic as changes to the text, where it is mechanical, and diagnostics as JSON |
 | fmt | 30 | Formats a Lychee file: lychee run compiler/fmt.lych file.lych Prints the canonical source, which also rewrites the accepted foreign forms (`let`, `->`, ... |
 | interp | 200 | Runs a program without machine code, by interpreting its optimized form |
@@ -39,16 +39,16 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp_host | 340 | Part of interp: system calls of the checking mode, which on Linux go to the real system, so that programs with files, sockets and other programs can be ... |
 | interp_run | 460 | Part of interp: runs the instructions of the current thread |
 | interp_secret | 160 | Part of interp: follows secrets through a program, in the checking mode |
-| interp_shadow | 230 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for, a port of src/shadow.rs |
+| interp_shadow | 230 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
 | interp_state | 290 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 70 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
-| ir | 360 | The intermediate form between the typed tree and machine code, a port of src/ir.rs |
+| ir | 360 | The intermediate form between the typed tree and machine code |
 | ir_tests | 300 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
-| lexer | 500 | Source text to tokens, following src/lexer.rs |
-| load | 520 | The loader, following src/main.rs: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with ... |
-| load_names | 210 | The names each file sees, following src/scope.rs: private names, clashes, `import as` |
-| lower | 150 | Typed tree to intermediate form, a port of src/lower.rs, function by function |
+| lexer | 500 | Source text to tokens |
+| load | 520 | The loader: it reads the main file, the prelude, the operating system layer and every import, and combines them into one program with the generated entry ... |
+| load_names | 210 | The names each file sees: private names, clashes, `import as` |
+| lower | 150 | Typed tree to intermediate form |
 | lower_call | 320 | Lowers calls and intrinsics |
 | lower_emit | 270 | Writes blocks and instructions, and the reference counting of values |
 | lower_expr | 420 | Lowers expressions |
@@ -69,7 +69,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lyc_wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 360 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
-| opt | 260 | Passes over the intermediate form, a port of src/opt.rs, pass by pass and in the same order |
+| opt | 260 | Passes over the intermediate form |
 | opt_flow | 180 | Pass: control flow cleanup; and changes to lists of instructions |
 | opt_fold | 410 | Passes: constants and copies, and dead code |
 | opt_guards | 550 | Pass: one look before a loop in place of a check in every turn |
@@ -82,18 +82,18 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | opt_strength | 320 | Passes: strength reduction, address folding and local rewrites |
 | opt_tests | 310 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
 | opt_values | 390 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
-| parser | 460 | Tokens to syntax tree, following src/parser.rs: the same language, the same error messages and fix hints |
+| parser | 460 | Tokens to syntax tree, or error messages with fix hints |
 | parser_expr | 460 | Parser of expressions and calls |
 | parser_literal | 180 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
 | parser_stmt | 290 | Parser of statements and blocks |
 | parser_tokens | 280 | What the parser is made of: reading tokens, layout of bracketed items, node ids and comments |
 | paths | 170 | Paths, directories and the encoding of text, for the parts of the compiler that read and write files |
-| pe | 230 | Writes a Windows x86-64 executable (PE32+) directly, without a linker: a port of src/pe.rs |
+| pe | 230 | Writes a Windows x86-64 executable (PE32+) directly, without a linker |
 | pkg | 590 | Packages: libraries kept in git repositories |
 | pkg_tests | 150 | Tests of packages and of the versions that `upgrade` compares |
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | printer | 560 | Syntax tree back to canonical Lychee source |
-| regalloc | 490 | Register allocation by linear scan over live intervals, a port of src/regalloc.rs |
+| regalloc | 490 | Register allocation by linear scan over live intervals |
 | rv | 350 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | rv_alloc | 210 | Machine registers of RISC-V for the values of a function, by linear scan as in regalloc.lych |
 | rv_arith | 450 | Arithmetic and comparisons of 64-bit values with RISC-V instructions of 32 bits |
@@ -113,7 +113,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | std_files | 120 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 240 | `summary <file\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
-| tast | 520 | The typed, lowered program that check.lych produces for the code generator, following what src/check.rs leaves in the Rust syntax tree after checking |
+| tast | 520 | The typed, lowered program that check.lych produces for the code generator |
 | tast_walk | 130 | Walks over the typed tree |
 | tests | 400 | Tests of the Lychee front end written in Lychee |
 | upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
@@ -126,7 +126,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm_loops | 170 | Loops of functions that run once, as functions of their own |
 | wasm_tests | 360 | Tests of the WebAssembly back end |
 | wasm_waits | 210 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
-| x64 | 480 | Intermediate form to x86-64 machine code, the same for Windows and Linux: a port of src/x64.rs |
+| x64 | 470 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
 | x64_arith | 290 | Machine code of arithmetic: checked, integer, division, floats |
 | x64_asm | 360 | Encoding of x86-64 instructions, labels and jumps |
 | x64_func | 330 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |

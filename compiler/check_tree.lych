@@ -1,11 +1,10 @@
-// The parser's tree to the untyped tree that the checker reads, in the shape of the Rust
-// parser's.
+// The parser's tree to the untyped tree that the checker reads.
 
 import "ast.lych"
 import "lexer.lych"
 import "tast.lych"
 
-// ---- untyped tree in the shape of the Rust parser's ----
+// ---- untyped tree ----
 
 struct PxU {
 	k PxUk
@@ -208,7 +207,7 @@ fn cv_expr(cv PxConv, e PxExpr) PxU {
 			u := cv_expr(cv, x)
 			k = UUnary(op, u)
 			if op == "-" {
-				// The Rust parser folds a minus into a number literal.
+				// A minus in front of a number literal belongs to the literal.
 				match u.k {
 					UInt(v) { k = UInt(-v) }
 					UFloat(t) {

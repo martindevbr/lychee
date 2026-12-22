@@ -1,4 +1,4 @@
-// Runs a WebAssembly program made by Lychee, in a browser and in node. `lyc build --target
+// Runs a WebAssembly program made by Lychee, in a browser and in node. `lychee build --target
 // wasm` writes this file next to the program: name.wasm and name.js.
 //
 //   <script src="name.js"></script>      in a page; output goes to the element with the id
