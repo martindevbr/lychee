@@ -102,7 +102,7 @@ fn start_server(mode str) !Server {
 // the shell before the command.
 fn start_logged(mode str, log str, before str) !Server {
 	for attempt in 0..5 {
-		port := 20000 + random(30000)
+		port := 20000 + random(12000)
 		to := ""
 		if log != "" { to = " 2> ${log}" }
 		pid := start("${before}\"${exe_path()}\" ${mode} ${port}${to}")?
@@ -237,7 +237,7 @@ fn logged_get(s Server, log str, path str) !Response {
 }
 
 test "a runtime error in a handler answers 500 and the server goes on" {
-	log := "lychee-test-http-crash.txt"
+	log := "${exe_path()}-lychee-test-http-crash.txt"
 	s := start_logged("serve", log, "")?
 	for i in 0..3 {
 		c := logged_get(s, log, "/crash")?
@@ -266,7 +266,7 @@ test "a runtime error in a handler answers 500 and the server goes on" {
 // SetThreadStackGuarantee. With the guard at the end of the stack instead, the second
 // overflow on a worker had about 1.5 KB left: the report stops then with "no stack left".
 test "stack overflows in a row on one worker are each reported and recovered" {
-	log := "lychee-test-http-deep.txt"
+	log := "${exe_path()}-lychee-test-http-deep.txt"
 	s := start_logged("serve", log, "")?
 	// One keep-alive connection: the same worker answers every request.
 	for i in 0..5 {

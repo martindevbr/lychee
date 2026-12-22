@@ -166,22 +166,28 @@ const LIST = "<ul>{{#items}}<li>{{count}} x {{name}}
 <form method=\"post\" action=\"/bought/{{id}}\"><button>Bought</button></form></li>
 {{/items}}</ul>{{^items}}<p>Nothing to buy.</p>{{/items}}"
 
+struct List {
+	items []Item
+}
+
 // The part of the page that changes: what is still to buy.
 fn list_html(db Db) !str {
-	lists := make(map[str][]map[str]str)
-	open := filter(items_of(db)?, item => !item.bought)
-	lists["items"] = map(open, item => db_fields(["id", str(item.id), "name", item.name, "count", str(item.count)]))
-	return template_render_list(LIST, db_fields([]), lists)
+	return template_render(LIST, List{items: filter(items_of(db)?, item => !item.bought)})
+}
+
+struct Page {
+	list str
+	error str
 }
 
 fn list_page(c Ctx, db Db, error str) !Response {
-	return web_page(c, PAGE, db_fields(["list", list_html(db)?, "error", error]))
+	return web_page(c, PAGE, Page{list: list_html(db)?, error: error})
 }
 ```
 
-In a template, `{{name}}` puts a value in, escaped for the place where it stands, so an item called `<script>` is only a strange item. `{{{list}}}` puts HTML in as it is; here it comes from the other template. `{{#items}}` repeats its body for each element of a list, and shows it once for a text that is not empty, such as `error`. `{{^items}}` is the opposite. `db_fields` makes a `map[str]str` from names and values in turn.
+A template gets a struct, and its names are the fields. `{{name}}` puts a value in, escaped for the place where it stands, so an item called `<script>` is only a strange item. `{{{list}}}` puts HTML in as it is; here it comes from the other template. `{{#items}}` repeats its body for each element of a list, where the names are the fields of the element. For a text such as `error` it shows its body when the text is not empty. `{{^items}}` is the opposite.
 
-`filter` and `map` take a function; `item => !item.bought` is one.
+`filter` keeps the elements for which a function gives `true`; `item => !item.bought` is a function.
 
 ```
 struct App {
@@ -189,13 +195,10 @@ struct App {
 	db Db
 }
 
-fn handle(req Request, app App) Response {
+fn handle(req Request, app App) !Response {
 	c := web(req, app.web)
 	if r := c.stop { return r }
-	return answer(c, app.db) catch e { web_text(c, 500, e) }
-}
-
-fn answer(c Ctx, db Db) !Response {
+	db := app.db
 	if route(c, "GET", "/") { return list_page(c, db, "") }
 	if route(c, "POST", "/add") {
 		item := parse_item(c.form["text"] or "") catch e { return list_page(c, db, e) }
@@ -224,7 +227,7 @@ Run `lychee run main.lych` and open http://localhost:8080. The milk and the brea
 
 `web(req, app.web)` reads the request: the form is in `c.form`, the query in `c.query`. It may have an answer of its own, for example to a form sent from another site; that is `c.stop`, a `?Response`, which is a `Response` or `none`. `if r := c.stop` runs its block only when there is one. You did not write anything about cross-site requests: the pages get a hidden token in each form, and `web` checks it.
 
-The server cannot be left with an error that nobody handles, so `handle` has no `!`. It is a small shell around `answer`, where every step may use `?` and one `catch` turns what goes wrong into an answer.
+`handle` may fail, so every step in it can use `?`. An error that leaves it is printed on the server, and the visitor gets a page that says no more than "internal server error": a message about a file or a table is not for strangers. What a visitor did wrong is another matter. `parse_item` fails when the text is empty, and there `catch` shows the message on the page.
 
 `web_serve` runs `handle` for one request after the other on this thread, which is why it can use the database directly. It returns when you press Ctrl+C, and the last line closes the database.
 
@@ -297,11 +300,13 @@ fn enter(c Ctx, name str) Response {
 }
 ```
 
+`db_fields` makes a map from names and values in turn, which will do where a struct of its own would be too much.
+
 `password_hash` is slow on purpose and salts every password, so the database never holds the password itself. `web_login` starts a new session with `c.session["user"]` set; the browser keeps it in a signed cookie.
 
 `?User` is a `User` or `none`, and `!?User` is that or an error: not finding somebody is no error, a broken database is.
 
-Now `answer` starts with the check, and items remember who wrote them. The struct gets a field, and rows written before have `""` there:
+Now `handle` starts with the check, and items remember who wrote them. The struct gets a field, and rows written before have `""` there:
 
 ```
 struct Item {
@@ -316,14 +321,10 @@ const LIST = "<ul>{{#items}}<li>{{count}} x {{name}}{{#who}} <small>({{who}})</s
 <form method=\"post\" action=\"/bought/{{id}}\"><button>Bought</button></form></li>
 {{/items}}</ul>{{^items}}<p>Nothing to buy.</p>{{/items}}"
 
-fn list_html(db Db) !str {
-	lists := make(map[str][]map[str]str)
-	open := filter(items_of(db)?, item => !item.bought)
-	lists["items"] = map(open, item => db_fields(["id", str(item.id), "name", item.name, "count", str(item.count), "who", item.who]))
-	return template_render_list(LIST, db_fields([]), lists)
-}
-
-fn answer(c Ctx, db Db) !Response {
+fn handle(req Request, app App) !Response {
+	c := web(req, app.web)
+	if r := c.stop { return r }
+	db := app.db
 	user := c.session["user"] or ""
 	if user == "" { return visitor(c, db) }
 	if route(c, "GET", "/") { return list_page(c, db, "") }
@@ -369,10 +370,13 @@ fn changed(c Ctx) Response {
 
 `ws_join` puts the connection in a room, which is only a name, and `ws_broadcast` sends a text to everyone in it. The page never says anything, but `ws_read` is what notices that it is gone: then it fails, `?` ends the function, and the connection leaves the room.
 
-Threads in Lychee share nothing. `watch` cannot touch the database, which belongs to the thread of `web_serve`, and the program stops with a message if you hand it over all the same. So the message only says that something changed, and the page asks for the new list with an ordinary request. In `answer`, two routes are new and two end with `changed`:
+Threads in Lychee share nothing. `watch` cannot touch the database, which belongs to the thread of `web_serve`, and the program stops with a message if you hand it over all the same. So the message only says that something changed, and the page asks for the new list with an ordinary request. In `handle`, two routes are new and two end with `changed`:
 
 ```
-fn answer(c Ctx, db Db) !Response {
+fn handle(req Request, app App) !Response {
+	c := web(req, app.web)
+	if r := c.stop { return r }
+	db := app.db
 	user := c.session["user"] or ""
 	if user == "" { return visitor(c, db) }
 	if route(c, "GET", "/") { return list_page(c, db, "") }
@@ -467,13 +471,6 @@ const LIST = "<ul>{{#items}}<li>{{count}} x {{name}}{{#who}} <small>({{who}})</s
 <form method=\"post\" action=\"/photo/{{id}}\" enctype=\"multipart/form-data\"><input type=\"file\" name=\"photo\" accept=\"image/*\" aria-label=\"Photo\" required> <button>Send photo</button></form></li>
 {{/items}}</ul>{{^items}}<p>Nothing to buy.</p>{{/items}}"
 
-fn list_html(db Db) !str {
-	lists := make(map[str][]map[str]str)
-	open := filter(items_of(db)?, item => !item.bought)
-	lists["items"] = map(open, item => db_fields(["id", str(item.id), "name", item.name, "count", str(item.count), "who", item.who, "photo", item.photo]))
-	return template_render_list(LIST, db_fields([]), lists)
-}
-
 fn save_photo(c Ctx, db Db, id int) !Response {
 	if db_row(db, "items", id) == none { fail "there is no item ${id}" }
 	if !has(c.files, "photo") { return list_page(c, db, "Choose a photo first.") }
@@ -498,7 +495,10 @@ The file is stored under the number of the item. The browser also sends the name
 A photo from a phone is larger than the 1 MB that a request may have. `http_max_body` allows more on one path, and files that come in there go to the disk while they arrive, not into memory. `web_save` moves them to where they stay.
 
 ```
-fn answer(c Ctx, db Db) !Response {
+fn handle(req Request, app App) !Response {
+	c := web(req, app.web)
+	if r := c.stop { return r }
+	db := app.db
 	user := c.session["user"] or ""
 	if user == "" { return visitor(c, db) }
 	if route(c, "GET", "/") { return list_page(c, db, "") }
@@ -547,18 +547,18 @@ fn main() ! {
 import "std/fs"
 
 // Sends a form with the token of the session, as a browser would.
-fn post(app App, cookie str, path str, body str) Response {
+fn post(app App, cookie str, path str, body str) !Response {
 	h := make(map[str]str)
 	h["cookie"] = cookie
 	h["content-type"] = "application/x-www-form-urlencoded"
 	token := web(Request{method: "GET", path: path, headers: h}, app.web).csrf
-	return handle(Request{method: "POST", path: path, headers: h, body: "${body}&csrf=${token}"}, app)
+	return handle(Request{method: "POST", path: path, headers: h, body: "${body}&csrf=${token}"}, app)?
 }
 
-fn get(app App, cookie str, path str) Response {
+fn get(app App, cookie str, path str) !Response {
 	h := make(map[str]str)
 	h["cookie"] = cookie
-	return handle(Request{method: "GET", path: path, headers: h}, app)
+	return handle(Request{method: "GET", path: path, headers: h}, app)?
 }
 
 fn cookie_of(r Response) str {
@@ -569,19 +569,19 @@ test "two people and a list" {
 	delete_file("test.db") catch e { }
 	db := db_open("test.db")?
 	app := App{web: Web{key: bytes(repeat("k", 32))}, db: db}
-	visit := cookie_of(get(app, "", "/"))
-	assert contains(post(app, visit, "/signup", "name=ann&password=short").body, "eight letters")
-	ann := cookie_of(post(app, visit, "/signup", "name=ann&password=secret123"))
-	bob := cookie_of(post(app, visit, "/signup", "name=bob&password=secret456"))
-	assert contains(post(app, visit, "/login", "name=ann&password=secret456").body, "Wrong name")
+	visit := cookie_of(get(app, "", "/")?)
+	assert contains(post(app, visit, "/signup", "name=ann&password=short")?.body, "eight letters")
+	ann := cookie_of(post(app, visit, "/signup", "name=ann&password=secret123")?)
+	bob := cookie_of(post(app, visit, "/signup", "name=bob&password=secret456")?)
+	assert contains(post(app, visit, "/login", "name=ann&password=secret456")?.body, "Wrong name")
 
-	assert post(app, ann, "/add", "text=2+%3Cb%3Emilk").status == 303
-	page := get(app, bob, "/").body
+	assert post(app, ann, "/add", "text=2+%3Cb%3Emilk")?.status == 303
+	page := get(app, bob, "/")?.body
 	assert contains(page, "2 x &lt;b&gt;milk <small>(ann)</small>")
-	assert post(app, bob, "/bought/1", "").status == 303
-	assert contains(get(app, ann, "/list").body, "Nothing to buy.")
+	assert post(app, bob, "/bought/1", "")?.status == 303
+	assert contains(get(app, ann, "/list")?.body, "Nothing to buy.")
 	// Without a session there is only the login page.
-	assert contains(get(app, visit, "/list").body, "Password")
+	assert contains(get(app, visit, "/list")?.body, "Password")
 	db_close(db)
 	delete_file("test.db")?
 }

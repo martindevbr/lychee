@@ -19,7 +19,7 @@ Where Lychee stands against other languages, updated at each version. This table
 | Tokens of a blog backend with a database | 643 | 676 (sqlite3) | not written | 5% shorter than Python (621 with untyped rows) |
 | Tokens of a data report (group, sort by key, filter) | 272 | 286 | 388 | shortest of eight languages; 387 without function literals |
 | Tokens of an API client decoding nested JSON | 338 | 227 (dicts, unchecked) | not written | 20% fewer than with the Json tree (422), **50% more than Python** |
-| Tokens of a web app: accounts, sessions, CSRF, uploads, static files, database | 1,476 | 2,934 (standard library only) | not written | half of Python |
+| Tokens of a web app: accounts, sessions, CSRF, uploads, static files, database | 1,380 | 2,934 (standard library only) | not written | half of Python |
 | **Speed** (Windows, measured before the overflow checks; C and more languages in the table below) | | | | |
 | Calls and arithmetic | 0.17 s | 5.7 s | 0.14 s | 1.2 times the Rust time, **goal not met** |
 | Allocation (building trees) | 0.06 s | 0.71 s | 0.27 s | 4.7 times faster than Rust, same as Go |
@@ -131,7 +131,7 @@ The same programs were written in Lychee and in seven popular languages, each in
 | Report: group by city, sort by key, top 3, filter, average | 272 | 286 (1.05x) | 333 (1.22x) | 363 (1.33x) | 370 (1.36x) | 402 (1.48x) | 388 (1.43x) | 681 (2.50x) |
 | Blog backend: posts, comments, authors, on a database | 643 | 676 (1.05x) | not written | not written | not written | not written | not written | not written |
 | API client: fetch, decode nested JSON, post JSON | 338 | 227 (0.67x) | not written | not written | not written | not written | not written | not written |
-| Web app: accounts, sessions, CSRF, uploads, static files, database | 1,476 | 2,934 (1.99x) | not written | not written | not written | not written | not written | not written |
+| Web app: accounts, sessions, CSRF, uploads, static files, database | 1,380 | 2,934 (2.13x) | not written | not written | not written | not written | not written | not written |
 
 Java has no test framework in its standard library, so its inventory test is a method with `assert` statements, and C's is a function with `assert`. C has no map, so its report searches an array of cities.
 

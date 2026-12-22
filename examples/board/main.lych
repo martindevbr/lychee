@@ -13,6 +13,8 @@ struct App {
 	web Web
 	db Db
 	looks chan Look
+	// The directory of the attached files.
+	files str
 }
 
 // The number in a path such as /cards/:id. 0, which no row has, when it is not a number.
@@ -20,87 +22,90 @@ fn id_in(c Ctx) int {
 	return parse_int(c.params["id"]) or 0
 }
 
-fn handle(req Request, app App) Response {
+// An error that leaves a handler, which every `?` here lets pass, answers 500 and is printed.
+// What a visitor may do wrong is caught where it happens and shown on the page.
+fn handle(req Request, app App) !Response {
 	c := web(req, app.web)
 	if r := c.stop { return r }
-	return answer(c, app) catch e { web_text(c, 400, e) }
-}
-
-// Every step that can fail passes its error to handle.
-fn answer(c Ctx, app App) !Response {
 	db := app.db
 	user := parse_int(c.session["user"] or "0")?
-	if user == 0 { return visitor(c, db) }
+	if user == 0 { return visitor(c, db)? }
 
-	if route(c, "GET", "/") { return boards_page(c, db, user, "") }
+	if route(c, "GET", "/") { return boards_page(c, db, user, "")? }
 	if route(c, "POST", "/logout") {
 		web_logout(c)
 		return web_redirect(c, "/")
 	}
 	if route(c, "POST", "/boards") {
-		id := add_board(db, user, trim(c.form["title"] or "")) catch e { return boards_page(c, db, user, e) }
+		id := add_board(db, user, trim(c.form["title"] or "")) catch e { return boards_page(c, db, user, e)? }
 		return web_redirect(c, "/boards/${id}")
-	}
-	if route(c, "GET", "/boards/:id/live") {
-		b := board_for(db, id_in(c), user)?
-		return ws_accept(c.req, watch, Visit{room: room_of(b.id), name: c.session["name"], looks: app.looks})
-	}
-	if route(c, "GET", "/boards/:id/columns") { return web_text(c, 200, columns_html(db, board_for(db, id_in(c), user)?.id, "")?) }
-	if route(c, "GET", "/boards/:file") && ends_with(c.path, ".csv") {
-		id := parse_int(replace(c.params["file"], ".csv", ""))?
-		return csv(c, db, board_for(db, id, user)?)
-	}
-	if route(c, "GET", "/boards/:id") { return board_page(c, db, board_for(db, id_in(c), user)?, "") }
-	if route(c, "POST", "/boards/:id/cards") {
-		b := board_for(db, id_in(c), user)?
-		add_card(db, b.id, user, trim(c.form["title"] or "")) catch e { return board_page(c, db, b, e) }
-		return changed(c, b.id, "/boards/${b.id}")
-	}
-	if route(c, "POST", "/boards/:id/members") {
-		b := board_for(db, id_in(c), user)?
-		add_member(db, b, user, trim(c.form["name"] or "")) catch e { return board_page(c, db, b, e) }
-		return changed(c, b.id, "/boards/${b.id}")
-	}
-
-	if route(c, "GET", "/cards/:id") { return card_page(c, db, card_for(db, id_in(c), user)?, "") }
-	if route(c, "POST", "/cards/:id") { return save_card(c, db, card_for(db, id_in(c), user)?) }
-	if route(c, "POST", "/cards/:id/move") {
-		k := card_for(db, id_in(c), user)?
-		move_card(db, k, user, c.form["column"] or "")?
-		return changed(c, k.board, "/boards/${k.board}")
-	}
-	if route(c, "POST", "/cards/:id/comments") {
-		k := card_for(db, id_in(c), user)?
-		add_comment(db, k, user, trim(c.form["text"] or "")) catch e { return card_page(c, db, k, e) }
-		return web_redirect(c, "/cards/${k.id}")
-	}
-	if route(c, "POST", "/cards/:id/delete") {
-		k := card_for(db, id_in(c), user)?
-		for id in drop_card(db, k, user)? { delete_file("files/${id}") catch e { println(e) } }
-		return changed(c, k.board, "/boards/${k.board}")
-	}
-
-	if route(c, "POST", "/upload/:id") {
-		k := card_for(db, id_in(c), user)?
-		if !has(c.files, "file") { return card_page(c, db, k, "Choose a file first.") }
-		f := c.files["file"]
-		id := db_insert(db, "files", File{card: k.id, name: f.name, type: f.type, size: f.size})?
-		web_save(f, "files/${id}") catch e {
-			db_remove(db, "files", id)?
-			fail e
-		}
-		return web_redirect(c, "/cards/${k.id}")
 	}
 	if route(c, "GET", "/files/:id") {
 		f := db_row_as[File](db, "files", id_in(c))? or File{}
-		card_for(db, f.card, user)?
-		r := web_file(c, "files/${f.id}")
+		if card_for(db, f.card, user)? == none { return web_text(c, 404, "No such file.") }
+		r := web_file(c, "${app.files}/${f.id}")
 		// A download, never a page of this site.
 		r.type = "application/octet-stream"
 		r.headers["Content-Disposition"] = "attachment; filename=\"${f.name}\""
 		return r
 	}
-	return web_text(c, 404, "not found")
+	// Everything else is about one board or one card. Who is not on the board gets the same
+	// answer as for one that does not exist.
+	if route(c, "GET", "/boards/:id/*do") || route(c, "POST", "/boards/:id/*do") || route(c, "GET", "/boards/:id") {
+		if b := board_for(db, id_in(c), user)? { return board_routes(c, app, user, b)? }
+		return web_text(c, 404, "No such board.")
+	}
+	if route(c, "POST", "/cards/:id/*do") || route(c, "GET", "/cards/:id") || route(c, "POST", "/cards/:id") {
+		if k := card_for(db, id_in(c), user)? { return card_routes(c, app, user, k)? }
+		return web_text(c, 404, "No such card.")
+	}
+	return web_text(c, 404, "Not found.")
+}
+
+fn board_routes(c Ctx, app App, user int, b Board) !Response {
+	db := app.db
+	if route(c, "GET", "/boards/:id") { return board_page(c, db, b, "")? }
+	if route(c, "GET", "/boards/:id/live") { return ws_accept(c.req, watch, Visit{room: room_of(b.id), name: c.session["name"], looks: app.looks}) }
+	if route(c, "GET", "/boards/:id/columns") { return web_html(c, columns_html(db, b.id, "")?) }
+	if route(c, "GET", "/boards/:id/cards.csv") { return csv(c, db, b)? }
+	if route(c, "POST", "/boards/:id/cards") {
+		add_card(db, b.id, user, trim(c.form["title"] or "")) catch e { return board_page(c, db, b, e)? }
+		return changed(c, b.id)
+	}
+	if route(c, "POST", "/boards/:id/members") {
+		add_member(db, b, user, trim(c.form["name"] or "")) catch e { return board_page(c, db, b, e)? }
+		return changed(c, b.id)
+	}
+	return web_text(c, 404, "Not found.")
+}
+
+fn card_routes(c Ctx, app App, user int, k Card) !Response {
+	db := app.db
+	if route(c, "GET", "/cards/:id") { return card_page(c, db, k, "")? }
+	if route(c, "POST", "/cards/:id") { return save_card(c, db, k)? }
+	if route(c, "POST", "/cards/:id/move") {
+		move_card(db, k, user, c.form["column"] or "") catch e { return card_page(c, db, k, e)? }
+		return changed(c, k.board)
+	}
+	if route(c, "POST", "/cards/:id/comments") {
+		add_comment(db, k, user, trim(c.form["text"] or "")) catch e { return card_page(c, db, k, e)? }
+		return web_redirect(c, "/cards/${k.id}")
+	}
+	if route(c, "POST", "/cards/:id/delete") {
+		for id in drop_card(db, k, user)? { delete_file("${app.files}/${id}") catch e { println(e) } }
+		return changed(c, k.board)
+	}
+	if route(c, "POST", "/cards/:id/files") {
+		if !has(c.files, "file") { return card_page(c, db, k, "Choose a file first.")? }
+		f := c.files["file"]
+		id := db_insert(db, "files", File{card: k.id, name: f.name, type: f.type, size: f.size})?
+		web_save(f, "${app.files}/${id}") catch e {
+			db_remove(db, "files", id)?
+			fail e
+		}
+		return web_redirect(c, "/cards/${k.id}")
+	}
+	return web_text(c, 404, "Not found.")
 }
 
 // Somebody who is not logged in.
@@ -108,13 +113,13 @@ fn visitor(c Ctx, db Db) !Response {
 	name := trim(c.form["name"] or "")
 	password := c.form["password"] or ""
 	if route(c, "POST", "/login") {
-		return enter(c, check_login(db, name, password) catch e { return login_page(c, e) })
+		return enter(c, check_login(db, name, password) catch e { return login_page(c, e)? })
 	}
 	if route(c, "POST", "/signup") {
-		return enter(c, add_user(db, name, password) catch e { return login_page(c, e) })
+		return enter(c, add_user(db, name, password) catch e { return login_page(c, e)? })
 	}
-	if c.method != "GET" { return web_text(c, 403, "log in first") }
-	return login_page(c, "")
+	if c.method != "GET" { return web_text(c, 403, "Log in first.") }
+	return login_page(c, "")?
 }
 
 fn enter(c Ctx, u User) Response {
@@ -123,9 +128,9 @@ fn enter(c Ctx, u User) Response {
 	return web_redirect(c, "/")
 }
 
-fn changed(c Ctx, board int, path str) Response {
+fn changed(c Ctx, board int) Response {
 	tell(board)
-	return web_redirect(c, path)
+	return web_redirect(c, "/boards/${board}")
 }
 
 struct CardForm {
@@ -141,20 +146,16 @@ fn save_card(c Ctx, db Db, k Card) !Response {
 	if f.due != "" { date_parse_iso("${f.due}T00:00:00Z") catch e { return card_page(c, db, k, "That is no date.") } }
 	who := ""
 	if id := f.who {
-		if !is_member(db, k.board, id)? { return card_page(c, db, k, "That person is not on the board.") }
+		if !is_member(db, k.board, id) { return card_page(c, db, k, "That person is not on the board.") }
 		who = str(id)
 	}
 	db_update(db, "cards", k.id, db_fields(["title", trim(f.title), "text", f.text, "who", who, "due", f.due]))?
-	return changed(c, k.board, "/boards/${k.board}")
+	return changed(c, k.board)
 }
 
 fn csv(c Ctx, db Db, b Board) !Response {
 	rows := [["id", "column", "title", "who", "due", "text"]]
-	for k in rows_of[Card](db, "cards", "board", b.id)? {
-		who := ""
-		if id := k.who { who = name_of(db, id) }
-		append(rows, [str(k.id), k.column, k.title, who, k.due or "", k.text])
-	}
+	for k in rows_of[Card](db, "cards", "board", b.id)? { append(rows, [str(k.id), k.column, k.title, name_of(db, k.who), k.due or "", k.text]) }
 	return web_done(c, Response{status: 200, type: "text/csv; charset=utf-8", body: csv_text(rows)})
 }
 
@@ -163,9 +164,9 @@ fn main() ! {
 	if len(args()) > 0 { port = parse_int(args()[0])? }
 	w := web_setup()?
 	w.files = "public"
-	make_dir("files") catch e { }
-	http_max_body("/upload", 200 * 1048576)
-	app := App{web: w, db: open_store("board.db")?, looks: make(chan Look)}
+	http_max_body("/cards", 200 * 1048576)
+	app := App{web: w, db: open_store("board.db")?, looks: make(chan Look), files: "files"}
+	make_dir(app.files) catch e { }
 	spawn(presence, app.looks)
 	println("open http://localhost:${port}")
 	web_serve(port, handle, app)?
@@ -181,7 +182,7 @@ struct Browser {
 
 fn visit(b Browser, req Request) Response {
 	req.headers["cookie"] = b.cookie
-	r := handle(req, b.app)
+	r := handle(req, b.app) or Response{status: 500}
 	set := r.headers["Set-Cookie"] or ""
 	if starts_with(set, "session=") { b.cookie = set[..find(set, ";")] }
 	return r
@@ -214,17 +215,17 @@ fn new_browser(app App, name str) Browser {
 }
 
 test "a team at work" {
-	path := "board-test-main.db"
+	path := "${exe_path()}-main.db"
 	db := test_store(path)?
-	make_dir("files") catch e { }
-	app := App{web: Web{key: bytes(repeat("k", 32)), files: "public"}, db: db, looks: make(chan Look)}
+	app := App{web: Web{key: bytes(repeat("k", 32)), files: "public"}, db: db, looks: make(chan Look), files: "${exe_path()}-files"}
+	make_dir(app.files) catch e { }
 	ann := new_browser(app, "ann")
 	bob := new_browser(app, "bob")
 	assert contains(post(Browser{app: app}, "/login", "name=ann&password=nope&csrf=TOKEN").body, "missing or wrong CSRF token")
 	r := post(ann, "/boards", "title=Garden+%3Cb%3E&csrf=TOKEN")
 	assert contains(r.body, "<h1>Garden &lt;b&gt;</h1>") && contains(r.body, "Members: ann.")
 	// Bob sees nothing of it until he is a member.
-	assert get(bob, "/boards/1").body == "No such board." && post(bob, "/boards/1/cards", "title=x&csrf=TOKEN").status == 400
+	assert get(bob, "/boards/1").body == "No such board." && post(bob, "/boards/1/cards", "title=x&csrf=TOKEN").status == 404
 	assert contains(post(ann, "/boards/1/members", "name=carl&csrf=TOKEN").body, "Nobody is called carl.")
 	assert contains(post(ann, "/boards/1/members", "name=bob&csrf=TOKEN").body, "Members: ann, bob.")
 	r = post(bob, "/boards/1/cards", "title=Dig&csrf=TOKEN")
@@ -239,22 +240,23 @@ test "a team at work" {
 	assert contains(get(ann, "/cards/1").body, "Now in done.")
 	assert contains(post(bob, "/cards/1/comments", "text=Hard+soil&csrf=TOKEN").body, "Hard soil")
 	assert contains(get(bob, "/boards/1?q=FEET").body, "Dig deep") && !contains(get(bob, "/boards/1?q=zzz").body, "href=\"/cards/1\"")
-	assert get(ann, "/boards/1.csv").body == "id,column,title,who,due,text\n1,done,Dig deep,bob,2026-05-01,Two feet\n"
+	assert get(ann, "/boards/1/cards.csv").body == "id,column,title,who,due,text\n1,done,Dig deep,bob,2026-05-01,Two feet\n"
 	// Nobody again: an empty choice in the form.
 	r = post(ann, "/cards/1", "title=Dig&who=&due=&csrf=TOKEN")
 	assert !contains(r.body, "<small>bob")
-	r = post(ann, "/upload/1", "--b\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\nTOKEN\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.html\"\r\nContent-Type: text/html\r\n\r\n<script>\r\n--b--\r\n")
+	r = post(ann, "/cards/1/files", "--b\r\nContent-Disposition: form-data; name=\"csrf\"\r\n\r\nTOKEN\r\n--b\r\nContent-Disposition: form-data; name=\"file\"; filename=\"a.html\"\r\nContent-Type: text/html\r\n\r\n<script>\r\n--b--\r\n")
 	assert contains(r.body, ">a.html</a> 8 bytes")
 	r = get(bob, "/files/1")
 	assert r.type == "application/octet-stream" && read_file(r.file)? == "<script>"
 	carl := new_browser(app, "carl")
-	assert get(carl, "/files/1").status == 400 && get(carl, "/cards/1").status == 400 && get(carl, "/boards/1/live").status == 400
+	assert get(carl, "/files/1").status == 404 && get(carl, "/cards/1").status == 404 && get(carl, "/boards/1/live").status == 404
 	r = post(ann, "/cards/1/delete", "csrf=TOKEN")
-	assert contains(r.body, "removed Dig") && !file_exists("files/1")
+	assert contains(r.body, "removed Dig") && !file_exists("${app.files}/1")
 	post(ann, "/logout", "csrf=TOKEN")
 	assert contains(get(ann, "/boards/1").body, "<h1>Team board</h1>")
 	db_close(db)
 	delete_file(path)?
+	delete_dir(app.files)?
 }
 
 struct Watcher {
@@ -282,7 +284,7 @@ fn first_connection(url str) !Ws {
 }
 
 test "who is looking, and news" {
-	w := Watcher{port: 20000 + random(30000), looks: make(chan Look)}
+	w := Watcher{port: 20000 + random(12000), looks: make(chan Look)}
 	spawn(presence, w.looks)
 	spawn(serve_live, w)
 	ann := first_connection("ws://127.0.0.1:${w.port}/?ann")?

@@ -53,52 +53,46 @@ http_serve(8080, handle, App{db: db})?    // a copy for each worker
 
 **A failed `assert contains(page, "Dig")` said `-1 >= 0`.** Now it shows the two texts.
 
-### Still there
-
-**A list inside a list does not fit into a template.** An element is a `map[str]str`, so the columns of the board, each with its cards, are rendered one by one and put together as `{{{columns}}}`.
+**A list inside a list did not fit into a template.** An element was a `map[str]str`, so each column was rendered alone and the pieces put together. A template takes a struct now, and its fields may be lists of structs that have lists.
 
 ```
-lists["columns"] = [{title, cards: [...]}]      // no such value
+template_render(COLUMNS, Columns{columns: [Column{name: "todo", cards: cards}]})
 ```
 
-**A handler cannot fail.** Every database call in it needs a `catch`, so a program ends up with a pair of functions, `handle` and `answer`, of which the first only turns errors into an answer.
+**A handler could not fail.** Every database call in it needed a `catch`. It may now: an error that leaves it answers 500 and is printed on the server.
 
 ```
-fn handle(req Request, app App) !Response { ... }     // not accepted by web_serve
+fn handle(req Request, app App) !Response { ... }
 ```
 
-**`http_serve` with a state does not take a function literal**, only a named function. The error speaks of the other form, the one without a state.
+**`http_serve` with a state did not take a function literal.**
 
 ```
 http_serve(port, (req, n) => Response{status: 200, body: "${n}"}, 5)?
-// E013 this function literal takes 2 parameter(s), but fn(Request) Response is expected
 ```
+
+**A query tested one field.** The cards of one column were the cards of the board, filtered by hand.
+
+```
+Query{table: "cards", where: "board", eq: id, also: Query{where: "column", eq: "todo"}}
+```
+
+**A deleted database came back.** The log of a program that was killed was replayed into the new file. The log now belongs to one database and is dropped beside another.
+
+### Still there
 
 **A failed `assert a && b` does not say which half failed.** One `assert` per condition does.
 
 **Texts that differ only in what cannot be seen look the same in a failed assert.** `"a\r\n" == "a\n"` prints two equal lines.
 
-**A query tests one field.** The cards of one column are the cards of the board, filtered by hand.
-
-```
-filter(rows_of[Card](db, "cards", "board", board)?, k => k.column == column)
-```
-
 **A room knows how many are in it, not who.** Showing the names took a thread, a channel and an enum: `presence` in `live.lych`, 35 lines.
 
-**A test cannot ask a server when it is ready or let it choose a port.** The tests take a random port and try until it answers.
+**A test cannot ask a server when it is ready or let it choose a port.** The tests take a random port and try until it answers. The port has to be below 32768: from there on Linux uses ports for outgoing connections, and one that was just used cannot be opened for a while.
 
 ```
-port := 20000 + random(30000)
+port := 20000 + random(12000)
 spawn(serve, port)
 ws := first_connection("ws://127.0.0.1:${port}/")?
-```
-
-**A deleted database can come back.** The log of a program that was killed is replayed into the new file, unless `board.db-wal` is deleted too. Deleting it for the user could lose data after a power failure, so it is not done.
-
-```
-delete_file("test.db") catch e { }
-db := db_open("test.db")?                 // has the rows of test.db-wal, if that is still there
 ```
 
 **A variable that a function literal uses cannot be assigned after it**, not even when the literal is done.
