@@ -351,13 +351,14 @@ fn ckt_cases() []str {
 		"struct A { for int }\nfn main() {\n\ta := A{in: 1, for: 2}\n\tprintln(a.or)\n}\n",
 		"fn two(a int, b str) { println(a, b) }\nfn give(a int) int { return a }\nfn none_of() { }\nfn main() {\n\tspawn(two, 1)\n\tspawn(two, \"x\", 1)\n\tspawn(two)\n\tspawn(none_of, 1, 2)\n\tspawn(give, 1)\n\tspawn()\n\tk := 4\n\tspawn((a int, b int) => { println(a + b + k) }, 1, 2)\n\tc := make(chan int)\n\tsend(c, Nothing)\n}\n",
 		"struct A { x int }\nstruct B {\n\ta A\n\tfn\n}\nstruct C { if }\nfn main() { }\n",
+		"import \"std/ai\"\nstruct Tree { name str  kids []Tree }\nstruct Bag { n map[str]int }\nenum E { A(int, int) B }\nfn main() ! {\n\tm := ai_open(\"https://x/messages\", \"x\", \"\")?\n\ta := ai_ask_as[Tree](m, AiChat{}, \"x\")?\n\tb := ai_ask_as[Bag](m, AiChat{}, \"x\")?\n\tc := ai_ask_as[E](m, AiChat{}, \"x\")?\n}\n",
 	]
 }
 
 // The output of `lychee check t.lych` for each case above.
 fn ckt_expected() []str {
 	return [
-		"t.lych:1:1 E002 unknown standard module 'std/nope' | fix: available: std/http, std/fs, std/json, std/math, std/time, std/encoding, std/hash, std/csv, std/regex, std/template, std/url, std/crypto, std/db, std/web, std/ws, std/heap, std/deque, std/linalg, std/solve, std/special, std/stats, std/fourier, std/compress, std/zip, std/args, std/big, std/decimal, std/net, std/proc, std/log, std/jobs, std/postgres, std/xlsx, std/bus, std/bmi270, std/st7789, std/sparse",
+		"t.lych:1:1 E002 unknown standard module 'std/nope' | fix: available: std/http, std/fs, std/json, std/math, std/time, std/encoding, std/hash, std/csv, std/regex, std/template, std/url, std/crypto, std/db, std/web, std/ws, std/heap, std/deque, std/linalg, std/solve, std/special, std/stats, std/fourier, std/compress, std/zip, std/args, std/big, std/decimal, std/net, std/proc, std/log, std/jobs, std/postgres, std/ai, std/xlsx, std/bus, std/bmi270, std/st7789, std/sparse",
 		"t.lych:1:1 E002 cannot read 'nope.lych' | fix: import paths are relative to the importing file",
 		"t.lych:1:1 E050 `global` is reserved for the standard library | fix: pass state through parameters or struct fields",
 		"t.lych:1:1 E040 main takes no parameters and returns nothing | fix: write `fn main() { ... }` or `fn main() ! { ... }`",
@@ -704,6 +705,7 @@ fn ckt_expected() []str {
 		"t.lych:3:13 E022 A has no field 'in' | fix: fields: for\nt.lych:4:11 E022 A has no field 'or' | fix: fields: for",
 		"t.lych:5:2 E013 spawn passes 1 value(s), but the function takes 2 | fix: write one value for each of its parameters after the function\nt.lych:6:13 E012 value 1 passed to the thread: expected int, got str | fix: convert with `parse_int(s)?`\nt.lych:6:18 E012 value 2 passed to the thread: expected str, got int | fix: convert with `str(x)` or interpolate: \"\${x}\"\nt.lych:7:2 E013 spawn passes 0 value(s), but the function takes 2 | fix: write one value for each of its parameters after the function\nt.lych:8:2 E013 spawn passes 2 value(s), but the function takes 0 | fix: write `spawn(f)` for a function without parameters\nt.lych:9:2 E012 spawn needs a function that returns nothing, got fn(int) int | fix: send the result back through a channel: pass a `chan T` to the function and call `send(c, result)`\nt.lych:10:2 E013 spawn takes a function and the values to call it with | fix: usage: spawn(f, a, b) runs f(a, b) on a new thread\nt.lych:12:2 E012 spawn needs a function that captures nothing, and this function literal captures values | fix: pass them as arguments instead: `spawn(f, a, b)`\nt.lych:14:10 E010 unknown name 'Nothing' | fix: declare it first: `Nothing := value`",
 		"t.lych:4:2 E001 expected a name, found keyword 'fn'\nt.lych:6:12 E001 expected a name, found keyword 'if'",
+		"t.lych:7:7 E012 cannot describe Tree to a model: Tree contains itself in 'ai_ask_as' | fix: use str, int, float, bool, lists, optionals, enums and structs of these; a map as a list of structs with a key and a value, a tree as a flat list whose items name their parent\nt.lych:8:7 E012 cannot describe Bag to a model: it has map[str]int, whose keys are not known in 'ai_ask_as' | fix: use str, int, float, bool, lists, optionals, enums and structs of these; a map as a list of structs with a key and a value, a tree as a flat list whose items name their parent\nt.lych:9:7 E012 cannot describe E to a model: variant 'A' of E holds several values; give it one struct in 'ai_ask_as' | fix: use str, int, float, bool, lists, optionals, enums and structs of these; a map as a list of structs with a key and a value, a tree as a flat list whose items name their parent",
 	]
 }
 

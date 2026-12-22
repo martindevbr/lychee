@@ -1,0 +1,242 @@
+// Part of std/ai: a request sent, waited for within its time, and sent again after errors that
+// pass.
+
+import "std/http"
+import "std/json"
+import "std/time"
+import "std/ai_read"
+import "std/ai_send"
+
+struct AiRequest {
+	url str
+	key str
+	key_header str
+	headers map[str]str
+	body str
+	// time_ms() when it must be over, 0 for never.
+	until int
+	tries int
+	// Milliseconds that the provider wants us to wait, -1 when it does not say.
+	wait int
+	// Whether the last error may pass.
+	again bool
+}
+
+// Where requests go, and in which form.
+struct AiPlace {
+	messages bool
+	target HttpTarget
+}
+
+// The address, checked. Errors do not repeat it whole: it may have a secret in it.
+fn __ai_address(url str) !AiPlace {
+	if url == "" { fail __ai_error("no address is given", "request") }
+	t := __hc_parse(url) catch e { fail __ai_error("the address is no URL of the kind https://host/path", "request") }
+	path := split(t.path, "?")[0]
+	if !t.secure && !__ai_is_near(t.host) { fail __ai_error("${t.host} is another machine: its address must begin with https://", "request") }
+	if ends_with(path, "/messages") { return AiPlace{messages: true, target: t} }
+	if ends_with(path, "/chat/completions") { return AiPlace{messages: false, target: t} }
+	fail __ai_error("the address must be whole, to its end: https://host/.../chat/completions or https://host/.../messages", "request")
+}
+
+// This machine: what is sent there does not cross a network.
+fn __ai_is_near(host str) bool {
+	if host == "localhost" || host == "[::1]" { return true }
+	parts := split(host, ".")
+	return len(parts) == 4 && parts[0] == "127" && all(parts, p => is_digits(p) && len(p) < 4)
+}
+
+// The answer to a request, asked for again when that can help and none of it has been given out.
+fn __ai_request(q AiRequest, text ?fn(str)) !AiReader {
+	place := __ai_address(q.url)?
+	hs := __ai_headers(q, place.messages)?
+	n := 0
+	while true {
+		n += 1
+		r := AiReader{messages: place.messages}
+		q.wait = -1
+		q.again = false
+		why := ""
+		__ai_try(q, place, hs, r, text) catch e { why = e }
+		if why == "" { return r }
+		if q.key != "" { why = replace(why, q.key, "***") }
+		if q.until != 0 && time_ms() >= q.until { fail __ai_error("the time is over: ${__ai_inner(why)}", "timeout") }
+		if !q.again || n >= q.tries { fail why }
+		// Twice as long each time, and not at the same moment as others who were sent away too.
+		wait := min(500 << min(n - 1, 6), 20000) + random(300)
+		if q.wait >= 0 { wait = q.wait + random(100) }
+		// Waiting longer than there is time, or for minutes, is for the program to decide.
+		if wait > 300000 || (q.until != 0 && time_ms() + wait >= q.until) {
+			if q.wait < 0 { fail why }
+			fail __ai_error("${__ai_inner(why)}; it asks to wait ${(q.wait + 999) / 1000} s", __ai_last(why))
+		}
+		sleep(wait)
+	}
+	fail "unreachable"
+}
+
+// An error without its frame, and its code.
+fn __ai_inner(e str) str {
+	at := len(e) - 1
+	while at > 0 && e[at] != '(' { at -= 1 }
+	if !starts_with(e, "ai: ") || at < 5 { return e }
+	return e[4..at - 1]
+}
+
+fn __ai_last(e str) str {
+	at := len(e) - 1
+	while at > 0 && e[at] != '(' { at -= 1 }
+	return e[at + 1..len(e) - 1]
+}
+
+fn __ai_headers(q AiRequest, messages bool) !map[str]str {
+	hs := {"content-type": "application/json", "accept": "text/event-stream, application/json", "accept-encoding": "identity"}
+	name := lower(q.key_header)
+	value := q.key
+	if messages {
+		// The version of the form that std/ai_read reads. m.headers may name another one.
+		hs["anthropic-version"] = "2026-10-21"
+		if name == "" { name = "x-api-key" }
+	} else if name == "" {
+		name = "authorization"
+	}
+	if name == "authorization" { value = "Bearer ${q.key}" }
+	for k, v in q.headers { hs[lower(k)] = v }
+	if q.key != "" { hs[name] = value }
+	__hc_check("POST", hs) catch e { fail __ai_error("a header has a line break or a character that is not allowed", "request") }
+	return hs
+}
+
+// Milliseconds left, 0 when there is no limit; fails when there are none left.
+fn __ai_left(until int) !int {
+	if until == 0 { return 0 }
+	left := until - time_ms()
+	if left <= 0 { fail __ai_error("no time is left", "timeout") }
+	return left
+}
+
+// Runs f, which reads from the network, with our limits in place of those of http_timeout. The
+// functions of the program that run in between have their own again.
+fn __ai_within[T](until int, f fn() !T) !T {
+	left := __ai_left(until)?
+	limit := __http_limit
+	over := __http_until
+	http_timeout(left)
+	__http_until = until
+	v := f() catch e {
+		__http_limit = limit
+		__http_until = over
+		fail e
+	}
+	__http_limit = limit
+	__http_until = over
+	return v
+}
+
+// One request. Leaves in q whether another one could go better.
+fn __ai_try(q AiRequest, place AiPlace, hs map[str]str, r AiReader, text ?fn(str)) ! {
+	// No redirects: nothing goes to an address that the program has not named.
+	s := __ai_within(q.until, () => __http_stream_of(__hc_start("POST", place.target, hs, q.body)?)) catch e {
+		q.again = true
+		fail __ai_error("no answer: ${e}", "network")
+	}
+	if s.status < 200 || s.status > 299 {
+		body := __ai_all(s, q.until, 65536) catch e { "" }
+		http_stop(s)
+		__ai_status(q, s, body)?
+	}
+	if contains(lower(s.type), "json") {
+		body := __ai_all(s, q.until, __AI_BYTES) catch e {
+			q.again = true
+			fail __ai_error("the answer broke off: ${e}", "network")
+		}
+		piece := __ai_feed(r, body, true)?
+		r.message = __ai_finish(r)?
+		if f := text {
+			if piece != "" {
+				f(piece)
+				flush()
+			}
+		}
+		return
+	}
+	while true {
+		next := __ai_within(q.until, () => http_event(s)) catch e {
+			// All of the answer was there: only its last words are missing.
+			if r.stop != "" { break }
+			q.again = !r.begun
+			fail __ai_error("the answer broke off: ${e}", "network")
+		}
+		if ev := next {
+			if trim(ev.data) == "[DONE]" { break }
+			piece := __ai_feed(r, ev.data, false) catch e {
+				http_stop(s)
+				q.again = !r.begun && contains(["overloaded", "server", "rate_limit"], __ai_last(e))
+				fail e
+			}
+			if piece != "" {
+				if f := text {
+					f(piece)
+					// What it printed is to be seen now, not when a buffer is full.
+					flush()
+				}
+			}
+			if ev.name == "message_stop" { break }
+		} else {
+			break
+		}
+	}
+	// The end of the body is here already, or not worth waiting for: then the connection is closed.
+	__ai_within(time_ms() + 200, () => http_event(s)) catch e { none }
+	http_stop(s)
+	r.message = __ai_finish(r) catch e {
+		q.again = !r.begun
+		fail e
+	}
+}
+
+// The rest of the body, most bytes at most.
+fn __ai_all(s HttpStream, until int, most int) !str {
+	out := make([]byte, 0)
+	while true {
+		piece := __ai_within(until, () => http_piece(s))?
+		if p := piece {
+			push(out, p)
+			if len(out) > most { fail "it is longer than ${most} bytes" }
+		} else {
+			return str(out)
+		}
+	}
+	return ""
+}
+
+// The error for a status that is none of success.
+fn __ai_status(q AiRequest, s HttpStream, body str) ! {
+	if s.status < 400 { fail __ai_error("the address answers with a redirect, status ${s.status}: name the address that it leads to", "request") }
+	j := json_parse(body) or JNull
+	problem := __ai_field(j, "error")
+	if problem == JNull { problem = j }
+	if problem == JNull { problem = JStr(body) }
+	e := __ai_problem(s.status, problem)
+	q.again = contains(["rate_limit", "overloaded", "server"], __ai_last(e))
+	should := s.headers["x-should-retry"] or ""
+	if should == "false" { q.again = false }
+	q.wait = __ai_wait(s.headers)
+	fail e
+}
+
+// How long the provider wants us to wait: seconds, a date, or milliseconds in a header of its own.
+fn __ai_wait(hs map[str]str) int {
+	ms := parse_float(hs["retry-after-ms"] or "") or -1.0
+	if ms >= 0.0 && ms < 1000000000.0 { return int(ms) }
+	text := hs["retry-after"] or ""
+	secs := parse_float(text) or -1.0
+	if secs >= 0.0 && secs < 1000000.0 { return int(secs * 1000.0) }
+	if at := __ai_date(text) { return min(max(at - unix_time(), 0), 1000000) * 1000 }
+	return -1
+}
+
+fn __ai_date(text str) ?int {
+	if !contains(text, "GMT") { return none }
+	return rfc2822_to_unix(text) catch e { return none }
+}

@@ -58,6 +58,15 @@ fn serve(port int) ! {
 				answer(conn, "200 OK", "", "other ${req.query}")
 			} else if p == "/see-other" {
 				answer(conn, "303 See Other", "Location: /echo\r\n", "")
+			} else if p == "/away" {
+				// To the same path of the server at another port.
+				answer(conn, "307 Temporary Redirect", "Location: http://127.0.0.1:${req.query}/names\r\n", "")
+			} else if p == "/near" {
+				answer(conn, "307 Temporary Redirect", "Location: /names\r\n", "")
+			} else if p == "/names" {
+				names := filter(keys(req.headers), k => !contains(["host", "connection"], k))
+				sort_strs(names)
+				answer(conn, "200 OK", "", "${join(names, " ")}|${req.headers["host"] or ""}|${req.body}")
 			} else if p == "/loop" {
 				answer(conn, "302 Found", "Location: /loop\r\n", "")
 			} else if p == "/echo" {
@@ -188,6 +197,24 @@ test "redirects" {
 	http_get("${s.base}/loop") catch e { msg = e }
 	assert starts_with(msg, "too many redirects")
 	stop_server(s)
+}
+
+test "secrets in headers stay with the server they were meant for" {
+	s := start_server()?
+	other := start_server()?
+	h := {"Authorization": "a", "Cookie": "b", "X-Api-Key": "c", "api-key": "d", "x-goog-api-key": "e", "X-Something": "f", "Host": "g", "Accept": "text/plain", "User-Agent": "me", "Content-Type": "text/plain"}
+	near := http_fetch("POST", "${s.base}/near", h, "hi")?.body
+	assert contains(near, "api-key authorization") && contains(near, "cookie") && contains(near, "x-api-key x-goog-api-key x-something|g|hi")
+	away := http_fetch("POST", "${s.base}/away?${other.port}", h, "hi")?.body
+	assert away == "accept accept-encoding content-length content-type user-agent|127.0.0.1:${other.port}|hi"
+	t := http_stream("POST", "${s.base}/away?${other.port}", h, "hi")?
+	text := ""
+	while p := http_piece(t)? { text += p }
+	assert text == away
+	// The map of the program is as it was.
+	assert h["X-Api-Key"] == "c" && len(h) == 10
+	stop_server(s)
+	stop_server(other)
 }
 
 test "time limit" {

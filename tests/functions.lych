@@ -237,3 +237,27 @@ test "a function in a field, at any depth" {
 	ops := [make_kit().tool.ops]
 	assert ops[0][0].run(1, 1) == 2
 }
+
+struct Hooks {
+	say ?fn(str)
+	may ?fn(int) bool
+	made ?fn(int) !int
+}
+
+fn hooked(h Hooks, n int) str {
+	if say := h.say { say("n is ${n}") }
+	if may := h.may {
+		if !may(n) { return "no" }
+	}
+	if made := h.made { return str(made(n) or -1) }
+	return "yes"
+}
+
+test "a function literal where an optional function is expected" {
+	heard := make([]str, 0)
+	assert hooked(Hooks{}, 1) == "yes"
+	assert hooked(Hooks{say: s => append(heard, s), may: n => n > 1}, 1) == "no"
+	assert hooked(Hooks{may: n => n > 1, made: half_of_even}, 4) == "2"
+	assert hooked(Hooks{made: x => half_of_even(x)?}, 3) == "-1"
+	assert heard == ["n is 1"]
+}
