@@ -755,13 +755,19 @@ impl Parser {
             let pos = self.pos();
             return Ok(SK::While(Expr::new(EK::Bool(true), pos), self.block()?));
         }
-        if !(matches!(self.peek(), Tok::Ident(_)) && matches!(self.peek_at(1), Tok::Kw("in") | Tok::Sym(","))) {
+        if !(matches!(self.peek(), Tok::Ident(_)) && (matches!(self.peek_at(1), Tok::Kw("in") | Tok::Sym(",")) || (matches!(self.peek_at(1), Tok::Sym(":=")) && matches!(self.peek_at(2), Tok::Ident(w) if w == "range")))) {
             let c = self.cond()?;
             return Ok(SK::While(c, self.block()?));
         }
         let first = self.ident()?;
         let second = if self.eat_sym(",") { Some(self.ident()?) } else { None };
-        if !self.eat_kw("in") {
+        // Go's `for i, x := range xs` is accepted. With one name Go gives the index, so that
+        // form is an error with the two readings to choose from.
+        let range = self.is_sym(":=") && matches!(self.peek_at(1), Tok::Ident(w) if w == "range");
+        if range && second.is_some() {
+            self.next();
+            self.next();
+        } else if !self.eat_kw("in") {
             return self.err("`for` iterates with 'in'; it does not take a condition", "a loop with a condition is `while cond { }`; iteration is `for x in items { }`, `for i, x in items { }` or `for i in 0..n { }`");
         }
         let saved = std::mem::replace(&mut self.no_struct, true);

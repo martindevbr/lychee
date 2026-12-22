@@ -886,6 +886,10 @@ fn px_match(p PxParser) !PxSk {
 	return StMatch(subject, arms, tail)
 }
 
+fn px_is_range(t PxTok) bool {
+	return t.kind == TK_IDENT && t.text == "range"
+}
+
 fn px_for(p PxParser) !PxSk {
 	if px_is_sym(p, "(") { fail px_fail(p, "C-style for loops do not exist", "write `for i in 0..n { }` or `while cond { }`") }
 	// `for { }` and `for cond { }` are accepted as `while` loops.
@@ -894,7 +898,7 @@ fn px_for(p PxParser) !PxSk {
 		return StWhile("", yes, px_block(p)?)
 	}
 	n := px_peek_at(p, 1)
-	if !(px_kind(p) == TK_IDENT && ((n.kind == TK_KW && n.text == "in") || px_tok_is_sym(n, ","))) {
+	if !(px_kind(p) == TK_IDENT && ((n.kind == TK_KW && n.text == "in") || px_tok_is_sym(n, ",") || (px_tok_is_sym(n, ":=") && px_is_range(px_peek_at(p, 2))))) {
 		c := px_cond(p)?
 		return StWhile("", c, px_block(p)?)
 	}
@@ -905,7 +909,12 @@ fn px_for(p PxParser) !PxSk {
 		second = px_ident(p)?
 		two = true
 	}
-	if !px_eat_kw(p, "in") { fail px_fail(p, "`for` iterates with 'in'; it does not take a condition", "a loop with a condition is `while cond { }`; iteration is `for x in items { }`, `for i, x in items { }` or `for i in 0..n { }`") }
+	// Go's `for i, x := range xs` is accepted. With one name Go gives the index, so that form
+	// is an error with the readings to choose from.
+	if two && px_is_sym(p, ":=") && px_is_range(px_peek_at(p, 1)) {
+		px_next(p)
+		px_next(p)
+	} else if !px_eat_kw(p, "in") { fail px_fail(p, "`for` iterates with 'in'; it does not take a condition", "a loop with a condition is `while cond { }`; iteration is `for x in items { }`, `for i, x in items { }` or `for i in 0..n { }`") }
 	saved := p.no_struct
 	p.no_struct = true
 	a := px_bin(p, 0)?
