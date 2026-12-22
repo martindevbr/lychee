@@ -19,6 +19,11 @@ import os
 import re
 import subprocess
 import sys
+import tempfile
+
+# The full name of the temporary directory: on GitHub's Windows machines TEMP has a short one
+# (RUNNER~1), while programs answer with the full one, which would not be recognized in their output.
+tempfile.tempdir = os.path.realpath(tempfile.gettempdir())
 
 ROOT = os.path.abspath(os.path.join(os.path.dirname(__file__), "..", ".."))
 EXE = ".exe" if os.name == "nt" else ""
