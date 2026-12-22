@@ -56,8 +56,12 @@ fn bk_optimize(cx LwCx, lowered []?IrFunc, linux bool) BkProg {
 	roots := [entry]
 	if has(cx.index, "__setgb") { append(roots, cx.index["__setgb"]) }
 	bp_texts(p, roots)
+	off := split(env("LYCHEE_OPT") or "", ",")
 	o := op_opts(env("LYCHEE_OPT") or "")
+	o.vectors = o.sums && !contains(off, "vectors")
+	o.floats = o.sums && !contains(off, "floats")
 	if o.sums { o.sum_run = cx.index["__sum_run"] or -1 }
+	if o.floats { o.fma = cx.index["__fma_soft"] or -1 }
 	op_run_noted(p.funcs, o, p.copies)
 	bp_keep(p, roots, o)
 	bp_layouts(p)
@@ -106,7 +110,11 @@ fn bk_reached(p BkProg, roots []int) []bool {
 				for i in b.insts {
 					op := i.op
 					to := -1
-					if op == IR_CALL || op == IR_FNADDR {
+					if op == IR_CALL && i.sub == OP_VECTOR {
+						to = cx.index["__cpu"] or -1
+					} else if op == IR_BIN && i.sub == IB_FMA {
+						to = cx.index["__fma_soft"] or -1
+					} else if op == IR_CALL || op == IR_FNADDR {
 						to = i.x
 					} else if op == IR_STATIC {
 						if cx.statics.kinds[i.x] == LS_FUNC { to = cx.statics.nums[i.x] }

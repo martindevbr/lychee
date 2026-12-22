@@ -60,7 +60,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | interp_shadow | 370 | Part of interp: the checking mode (LYCHEE_INTERP=check): what each byte of the program's memory may be used for |
 | interp_state | 320 | Part of interp: what a running program is made of: its memory, threads and frames, and how memory is reached |
 | interp_tests | 160 | Tests of the interpreter written in Lychee: whole programs, by their exit code, and the map of the checking mode |
-| ir | 380 | The intermediate form between the typed tree and machine code |
+| ir | 400 | The intermediate form between the typed tree and machine code |
 | ir_tests | 360 | Tests of the back end written in Lychee, from the lowering to the executable files |
 | json | 60 | Reading and building the JSON messages of `mcp` and `lsp` |
 | lexer | 510 | Source text to tokens |
@@ -89,20 +89,23 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | lyc_wasm | 50 | What `build`, `run` and `test` do with a WebAssembly module: it is written with its loader and runs in node |
 | mcp | 380 | `mcp`: the compiler as a Model Context Protocol server on stdin and stdout, one JSON-RPC message per line |
 | new | 80 | `new <template> <dir>`: writes a working project from a template inside the compiler |
-| opt | 300 | Passes over the intermediate form |
+| opt | 340 | Passes over the intermediate form |
 | opt_flow | 180 | Pass: control flow cleanup; and changes to lists of instructions |
 | opt_fold | 440 | Passes: constants and copies, and dead code |
 | opt_guards | 550 | Pass: one look before a loop in place of a check in every turn |
 | opt_guards_copy | 160 | Part of the pass opt_guards: writes the copy of the loop and the look before it |
+| opt_hold | 70 | Pass: float constants of a loop, in registers |
 | opt_inline | 170 | Pass: inlining |
 | opt_ranges | 230 | Pass: overflow and bounds checks that the values prove unnecessary |
 | opt_rc | 90 | Pass: reference counts that cancel out |
 | opt_reuse | 470 | Passes: values already at hand, and work moved out of loops |
-| opt_select | 100 | Pass: values chosen without a jump |
+| opt_select | 230 | Pass: values chosen without a jump |
 | opt_strength | 320 | Passes: strength reduction, address folding and local rewrites |
-| opt_sums | 120 | Pass: sums of lists, many numbers at a time |
-| opt_tests | 400 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
-| opt_values | 390 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
+| opt_sums | 110 | Pass: sums of lists, many numbers at a time |
+| opt_tests | 590 | Tests of the passes over the intermediate form and of the register allocator, one at a time on instructions written by hand |
+| opt_values | 400 | Which values a register may hold at a place: what its writes allow, narrowed by the tests on the way |
+| opt_vec | 530 | Pass: loops over lists, two or four turns at a time |
+| opt_vec_ops | 230 | Programs for vectors: their operations, and which register each value gets. opt_vec.lych makes them, x64_vec.lych writes them out |
 | parser | 470 | Tokens to syntax tree, or error messages with fix hints |
 | parser_expr | 470 | Parser of expressions and calls |
 | parser_literal | 180 | Parser of the literals of structs and functions, and of the tokens that tell them apart |
@@ -115,7 +118,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | playground | 70 | The compiler of the playground on the website: checks main.lych and writes it as main.wasm |
 | printer | 500 | Syntax tree back to canonical Lychee source |
 | printer_items | 120 | Part of printer: functions, structs, enums, the other items of a file, and types |
-| regalloc | 420 | Register allocation by linear scan over live ranges |
+| regalloc | 430 | Register allocation by linear scan over live ranges |
 | regalloc_live | 210 | Which virtual registers are live where: per block as sets of bits, and per register as the ranges of positions between its writes and the reads that need them |
 | rv | 400 | RISC-V (RV32IMC) for chips without an operating system: from the lowered program to the image for the flash memory |
 | rv_alloc | 240 | Machine registers of RISC-V for the values of a function, by linear scan as in regalloc.lych |
@@ -153,13 +156,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | wasm_loops | 170 | Loops of functions that run once, as functions of their own |
 | wasm_tests | 370 | Tests of the WebAssembly back end |
 | wasm_waits | 220 | Functions that can wait, for WebAssembly programs with threads: code to leave them in the middle and to come back |
-| x64 | 470 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
-| x64_arith | 300 | Machine code of arithmetic: checked, integer, division, floats |
-| x64_asm | 370 | Encoding of x86-64 instructions, labels and jumps |
-| x64_func | 380 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
-| x64_inst | 360 | Instructions of the intermediate form to machine code |
-| x64_operands | 430 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
+| x64 | 480 | Intermediate form to x86-64 machine code, the same for Windows and Linux |
+| x64_arith | 340 | Machine code of arithmetic: checked, integer, division, floats |
+| x64_asm | 410 | Encoding of x86-64 instructions, labels and jumps |
+| x64_func | 400 | A function as a whole: prologue, epilogue, early returns, the code out of line, calls |
+| x64_inst | 390 | Instructions of the intermediate form to machine code |
+| x64_operands | 440 | The state of the emitter of a function, and where its values are: registers, stack slots, memory |
 | x64_trace | 160 | The table for stack traces of a program for Windows or Linux, which __trace in std/prelude_trace.lych reads |
+| x64_vec | 390 | Programs for vectors (opt_vec_ops.lych) to machine code: with AVX2 four lanes at a time, and with SSE2, which every processor has, two |
 | xt | 300 | Xtensa LX7 for the ESP32-S3: from the optimized program to the image for the flash memory or for RAM |
 | xt_decode | 290 | Decodes instructions of Xtensa LX7, for the simulator |
 | xt_emit | 530 | Machine code of one Xtensa function: frame, moves around calls, constants, and jumps of the right size |
@@ -259,6 +263,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | log | 380 | Log lines with a level and fields, counters and times |
 | log_metrics | 250 | Part of std/log: counters and times, given out as text for Prometheus |
 | math | 510 | Floating point math in pure Lychee |
+| math_fma | 160 | Part of std/math: a * b + c rounded once |
 | math_int | 150 | Part of std/math: functions over ints |
 | math_trig | 440 | Part of std/math: trigonometric and hyperbolic functions |
 | net | 280 | Connections over TCP and TLS, and datagrams over UDP, for programs that speak a protocol of their own |

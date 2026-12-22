@@ -4,7 +4,7 @@ What can be tried on this page is tried on every change by [check_docs.py](../te
 
 ## Systems
 
-- **Computers with x86-64 only.** Executables are made for Windows and Linux. macOS and ARM processors are missing. A page or node runs programs built with `--target wasm`; [WASM.md](WASM.md) says what they lack.
+- **Windows on x86-64, Linux on x86-64 and ARM64.** macOS and Windows on ARM are missing. On ARM64 the ciphers and matrices do not use the special instructions of the processor yet ([ARM64.md](ARM64.md)). A page or node runs programs built with `--target wasm`; [WASM.md](WASM.md) says what they lack.
 - **Two microcontrollers, without radio.** Programs for the ESP32-S3 were tested on a board, on one of its two cores. Those for the ESP32-C3 have only run in a simulator. Wi-Fi, Bluetooth, interrupts, sleep modes, I2C and SPI are missing; see [EMBEDDED.md](EMBEDDED.md).
 - **No C libraries.** `extern` calls functions of a Windows DLL. On Linux there is nothing like it.
 
