@@ -148,11 +148,7 @@ fn pmf(d Dist, k float) float {
 
 // Below (low) and above (high) x. Counts: up to x, and above it.
 fn __st_parts(d Dist, x float, out __SfParts) {
-	if d.name == "norm" {
-		z := (x - d.a) / d.b
-		out.low = __st_normal_low(z)
-		out.high = __st_normal_low(-z)
-	} else if d.name == "t" {
+	if d.name == "t" {
 		tail := __st_t_both(x, d.a) / 2.0
 		out.low = tail
 		out.high = 1.0 - tail
@@ -213,6 +209,7 @@ fn __st_t_both(t float, df float) float {
 // The probability of x or less.
 fn cdf(d Dist, x float) float {
 	if x != x { return x }
+	if d.name == "norm" { return __st_normal_low((x - d.a) / d.b) }
 	out := __SfParts{}
 	__st_parts(d, x, out)
 	return out.low
@@ -221,6 +218,7 @@ fn cdf(d Dist, x float) float {
 // The probability of more than x: 1 - cdf(d, x), exact to the last digits where it is tiny.
 fn sf(d Dist, x float) float {
 	if x != x { return x }
+	if d.name == "norm" { return __st_normal_low((d.a - x) / d.b) }
 	out := __SfParts{}
 	__st_parts(d, x, out)
 	return out.high

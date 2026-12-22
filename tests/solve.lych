@@ -320,6 +320,21 @@ test "minimize_bounds" {
 	assert contains(why(() => minimize_bounds(v => v[0], [1], [])), "0 bounds for 1 variables")
 }
 
+test "derivatives that the program gives" {
+	rosen := (v []float) => 100 * pow(v[1] - v[0] * v[0], 2) + pow(1 - v[0], 2)
+	slope := (v []float) => [-400 * (v[1] - v[0] * v[0]) * v[0] - 2 * (1 - v[0]), 200 * (v[1] - v[0] * v[0])]
+	assert all_near(minimize_grad(rosen, [-1.2, 1], slope)?, [1, 1], 1e-13)
+	assert contains(why(() => minimize_grad(rosen, [-1.2, 1], v => [slope(v)[0], 3])), "gives 3.0 as derivative 1 at [-1.2, 1.0], and the values of f show -88.0")
+	assert contains(why(() => minimize_grad(rosen, [-1.2, 1], v => [1])), "returns 1 numbers for 2 variables")
+	xs := [77.6, 114.9, 141.1, 190.8, 239.9, 289, 332.8, 378.4, 434.8, 477.3, 536.8, 593.1, 689.1, 760]
+	ys := [10.07, 14.73, 17.94, 23.93, 29.61, 35.18, 40.02, 44.82, 50.76, 55.05, 61.01, 66.4, 75.47, 81.78]
+	f := (x float, p []float) => p[0] * (1 - exp(-p[1] * x))
+	fit := curve_fit_grad(f, xs, ys, [500, 0.0001], (x, p) => [1 - exp(-p[1] * x), p[0] * x * exp(-p[1] * x)])?
+	assert near(fit.popt[0], 238.94212918, 1e-10) && abs(fit.popt[1] / 5.5015643181e-4 - 1) < 1e-10
+	assert near(fit.perr[0], 2.7070075241, 1e-9)
+	assert contains(why(() => curve_fit_grad(f, xs, ys, [500, 0.0001], (x, p) => [1 - exp(-p[1] * x), x])), "for parameter 1 df gives")
+}
+
 test "dblquad" {
 	assert near(dblquad((y, x) => x * y * y, 0, 2, x => 0, x => x)?, 32.0 / 15, 1e-13)
 	inf := 1.0 / 0.0

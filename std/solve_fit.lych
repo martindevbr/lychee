@@ -84,6 +84,7 @@ fn __sv_fit(f fn([]float) []float, slopes fn([]float, []float, bool) [][]float, 
 	damp := 1e-3
 	small := 0
 	near := false
+	before := 1.0 / 0.0
 	for turn in 0..1000 {
 		j := slopes(p, r, near)
 		for c in 0..n {
@@ -92,6 +93,9 @@ fn __sv_fit(f fn([]float) []float, slopes fn([]float, []float, bool) [][]float, 
 			scale[c] = max(scale[c], s)
 		}
 		// What J and r say, in n rows: the damping needs no more, whatever m is.
+		// Those of the last turn serve for the errors, when they are the exact ones.
+		kept := make([][]float, 0)
+		if near { kept = map(j, v => v[..]) }
 		down := vec_scale(r, -1.0)
 		small_j := __sv_triangle(j, down)
 		done := false
@@ -114,15 +118,21 @@ fn __sv_fit(f fn([]float) []float, slopes fn([]float, []float, bool) [][]float, 
 			}
 			w := f(q[..])
 			now := norm(w)
-			if now < size {
+			// Near the end the digits of the sum of squares show no gain, those of p still do.
+			if now < size || (step < 1e-5 && now <= size * (1.0 + 1e-12)) {
 				gone := 1.0 - now / size
 				p = q
 				r = w
 				size = now
 				damp = max(damp / 10.0, 1e-20)
 				if near && gone < 1e-13 { small += 1 } else { small = 0 }
-				if gone < 1e-3 { near = true }
-				done = (near && step < 1e-10) || small >= 2 || size == 0.0 || size < 1e-15 * first
+				// What is still to come, when the steps go on getting shorter like this.
+				rate := step / max(before, 1e-300)
+				rest := 1.0
+				if rate < 0.5 { rest = step * rate / (1.0 - rate) }
+				before = step
+				done = (near && rest < 1e-11) || small >= 6 || size == 0.0 || size < 1e-15 * first
+				if step < 1e-5 { near = true }
 				break
 			}
 			if step < 1e-15 || damp > 1e20 {
@@ -133,7 +143,8 @@ fn __sv_fit(f fn([]float) []float, slopes fn([]float, []float, bool) [][]float, 
 			}
 			damp *= 10.0
 		}
-		if done { return __sv_fit_errors(slopes(p, r, true), p, m, size)? }
+		if done && len(kept) == 0 { kept = slopes(p, r, true) }
+		if done { return __sv_fit_errors(kept, p, m, size)? }
 	}
 	fail "curve_fit: no convergence after 1000 steps, at ${p}; start from another p0"
 }

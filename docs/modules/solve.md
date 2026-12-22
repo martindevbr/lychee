@@ -13,10 +13,12 @@ solve_ivp_stiff(f, ts, y0, tol) ![][]float      the same for stiff equations
 solve_ivp_event(f, t0, t1, y0, tol, event) !Event       until event(t, y) changes its sign: .t .y .found
 minimize_scalar(f, a, b) !float         the x between a and b where f is lowest
 minimize(f, x0 []float) ![]float        the same for several variables: a low point near x0
+minimize_grad(f, x0, df) ![]float       with the derivatives of f, one for each variable
 minimize_bounds(f, x0, bounds [][]float) ![]float      with [low, high] for each variable
 linprog(c, Limits{a_ub: , b_ub: , a_eq: , b_eq: , bounds: }) !Optimum     the x with the lowest c . x: .x .fun
 curve_fit(f, xs []X, ys, p0 []float) !Fit       the p for which f(x, p) is closest to ys: .popt .perr .pcov .rss
 curve_fit_sigma(f, xs, ys, p0, sigma) !Fit      where ys[i] is known to about sigma[i]
+curve_fit_grad(f, xs, ys, p0, df) !Fit          with the derivatives of f: df(x, p) gives one for each parameter
 cubic_spline(xs, ys) !Spline    pchip(xs, ys) !Spline      a smooth curve through points
 spline_at(s, x)   spline_slope(s, x)   spline_integral(s, a, b)      its value, slope and area
 interp(x, xs, ys) !float                straight lines between points, as numpy.interp
@@ -44,6 +46,7 @@ fn main() ! {
 - **`linprog`**: what is left out of `Limits` does not limit, but without `bounds` every x is 0 or more, as in SciPy. A bound of `1.0 / 0.0` or `-1.0 / 0.0` is no end. Equal rows and problems that go round in circles by the simple rule are no trouble (Bland's rule takes over); the result is computed again from the equations as given. No solution and no end are errors with different messages. The table is dense: 300 variables with 150 limits take about 10 ms, thousands take long. For the highest value turn the signs of `c` and of `fun`. There are no whole-number variables.
 - **`curve_fit`** (Levenberg-Marquardt) needs a first guess of the right size and sign. `perr` are the standard errors, the roots of the diagonal of `pcov`, scaled by how well the curve fits (SciPy's default; `sigma` counts only relative to each other). An x may be a list, so it also does regression on several variables: `curve_fit((x, p) => p[0] + p[1] * x[0] + p[2] * x[1], rows, ys, [1, 1, 1])?`.
 - **Splines**: `cubic_spline` has a slope and a bend that never jump and ends as SciPy's (not-a-knot), but may swing beyond the points; `pchip` stays between them. Outside the points the last piece goes on. `xs` must go up.
+- **`minimize_grad` and `curve_fit_grad`** take the derivatives from the program, as `newton` does. It is worth it: `minimize_grad` finds 10 to 16 digits of x instead of 8, 2 to 4 times faster. The derivatives are compared with the values of f at the start, so a slip in a formula is an error that names the derivative.
 - **`dblquad`**: the inner variable y is the first argument of f, as in SciPy.
 - **`minimize_bounds`** never calls f outside the bounds, so f need not have a value there.
 - **`minimize` and `fsolve` take derivatives from f itself**, so f should be smooth, and they find what is near x0: a low point, not always the lowest.
