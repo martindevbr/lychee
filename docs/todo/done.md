@@ -47,6 +47,6 @@ Items of the list that are finished, with the version. What an item left open is
 | 17.1 Search in the documentation | on the website | unreleased |
 | 18.5 Big integers, fractions, decimals | std/big, std/decimal | unreleased |
 | 18.9 Measuring the math | std/linalg and std/solve against NumPy and SciPy, [numbers](../measurements/linalg.md) | 0.13 |
-| 19.7 Limits against cheap attacks | sizes, slow clients, connections per address, seeded hashes; the regex case is still open | 0.11 to unreleased |
+| 19.7 Limits against cheap attacks | sizes, slow clients, connections per address, seeded hashes, regex searches in line with the text | 0.11 to unreleased |
 | 19.9 Reproducible builds | CI compares the compiler built on both systems, byte by byte | 0.15 |
 | 4.2, 4.5 TCP, TLS and UDP for programs | `std/net`, `wss://` in `ws_connect`, answers in pieces with `http_stream` | unreleased |

@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- **A regex can no longer hold a server up.** `regex_find_all`, `regex_replace` and `regex_split` read the text once, however many matches there are: `a*b|a` on 20,000 bytes takes 4 ms in place of 9.8 s. No pattern or text makes a search take more than the length of the text times the size of the pattern. Searches with groups are about 5 times as fast.
 - **Calls and arithmetic are faster:** small recursive functions run several levels without a call, and values share registers better. Sums of long lists use vectors, with the same stop at an overflow. A native hello world is 2 KB larger.
 - Stack traces show every call, also those the compiler expanded in place (not yet on chips).
 - **New module `std/net`:** TCP, TLS (also on an open connection) and UDP, and numbers of 2, 4 and 8 bytes in both orders, for programs that speak any protocol. Certificates are always checked; `net_trust` names an authority of one's own for one host.
