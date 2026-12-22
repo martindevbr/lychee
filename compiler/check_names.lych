@@ -4,8 +4,6 @@ import "ast.lych"
 import "check_scope.lych"
 import "check_state.lych"
 import "check_types.lych"
-import "load_dir.lych"
-import "load_names.lych"
 import "paths.lych"
 import "tast.lych"
 
@@ -36,9 +34,15 @@ fn ck_seen(c PxCk, name str, f int) PxSeen {
 	}
 	if !has(c.m.homes, name) { return SeName(name) }
 	// These are no functions that the library has to define.
-	if name == "embed" || name == "error_of" || ld_is_foreign(name) || has(c.m.std_names, name) { return SeName(name) }
+	if name == "embed" || name == "error_of" || ck_is_foreign(name) || has(c.m.std_names, name) { return SeName(name) }
 	if starts_with(name, "_") { return SePrivate(c.m.homes[name][0].file) }
 	return SeHidden
+}
+
+// Names from other languages that the checker reads as Lychee's own (`xs.push_back(v)`), unless
+// the program has a function of that name.
+fn ck_is_foreign(n str) bool {
+	return contains(["add", "push_back", "length", "size", "count", "to_string", "toString", "to_str", "string", "includes", "contains_key", "has_key"], n)
 }
 
 // The internal name of a name written in the file being checked; "" with c.m.scope_err set to
