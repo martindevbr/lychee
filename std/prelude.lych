@@ -83,106 +83,102 @@ fn __alloc(n int) int {
 }
 
 fn __alloc_as(n int, tid int) int {
+	b := __block_zero(n)
+	__st(b, __ld(b) | (tid << 32) | 1)
+	__live = __live + 1
+	return b + 8
+}
+
+fn __block_zero(n int) int {
+	b := __block(n)
+	if b & 1 != 0 {
+		b -= 1
+		__clear(b + 8, __class_size(__ldb(b + 7)) - 8)
+	}
+	return b
+}
+
+// A block with room for n bytes and a header that has nothing but its class. The answer is the
+// address of the header, plus 1 when the block was used before: the rest of it then holds
+// anything, and zeros otherwise.
+fn __block(n int) int {
 	c := __class(n)
-	size := __class_size(c)
 	if __free_lists == 0 { __free_lists = __chunk(512) }
 	slot := __free_lists + c * 8
 	b := __ld(slot)
 	if b != 0 {
 		__st(slot, __ld(b))
-		// The header is written below. A small block is cleared word by word, which costs
-		// less than starting a fill: the first two, the middle three and the last two words
-		// cover 32, 48 and 64 bytes without a branch on the size, which is hard to predict
-		// for short strings.
-		if size <= 64 {
-			m := b + (size >> 1)
-			e := b + size
-			__st(b + 8, 0)
-			__st(b + 16, 0)
-			__st(m - 8, 0)
-			__st(m, 0)
-			__st(m + 8, 0)
-			__st(e - 16, 0)
-			__st(e - 8, 0)
-		} else {
-			__fill(b + 8, size - 8, 0)
-		}
-	} else {
-		if n > __LARGE { b = __large(n) }
-		if b != 0 { c = __LARGE_CLASS } else { b = __chunk(size) }
+		__st(b, c << 56)
+		return b + 1
 	}
-	__st(b, 1 | (tid << 32) | (c << 56))
-	__live = __live + 1
-	return b + 8
+	if n > __LARGE { b = __large(n) }
+	if b != 0 { c = __LARGE_CLASS } else { b = __chunk(__class_size(c)) }
+	__st(b, c << 56)
+	return b
 }
 
 // The same for the sizes of most structs, which the compiler knows: head is the header.
 fn __new32(head int) int {
-	b := 0
-	if __free_lists != 0 { b = __ld(__free_lists + 16) }
-	if b != 0 {
-		__st(__free_lists + 16, __ld(b))
-		__st(b + 8, 0)
-		__st(b + 16, 0)
-		__st(b + 24, 0)
-	} else {
-		b = __fresh(32)
-	}
+	l := __free_lists
+	if l == 0 { return __alloc_as(24, (head >> 32) & 16777215) }
+	b := __ld(l + 16)
+	if b == 0 { return __alloc_as(24, (head >> 32) & 16777215) }
+	__st(l + 16, __ld(b))
 	__st(b, head)
+	__st(b + 8, 0)
+	__st(b + 16, 0)
+	__st(b + 24, 0)
 	__live = __live + 1
 	return b + 8
 }
 
 fn __new48(head int) int {
-	b := 0
-	if __free_lists != 0 { b = __ld(__free_lists + 24) }
-	if b != 0 {
-		__st(__free_lists + 24, __ld(b))
-		__st(b + 8, 0)
-		__st(b + 16, 0)
-		__st(b + 24, 0)
-		__st(b + 32, 0)
-		__st(b + 40, 0)
-	} else {
-		b = __fresh(48)
-	}
+	l := __free_lists
+	if l == 0 { return __alloc_as(40, (head >> 32) & 16777215) }
+	b := __ld(l + 24)
+	if b == 0 { return __alloc_as(40, (head >> 32) & 16777215) }
+	__st(l + 24, __ld(b))
 	__st(b, head)
+	__st(b + 8, 0)
+	__st(b + 16, 0)
+	__st(b + 24, 0)
+	__st(b + 32, 0)
+	__st(b + 40, 0)
 	__live = __live + 1
 	return b + 8
 }
 
-// The object of a text of n bytes, to be filled in from p + 24. Up to 31 bytes fit a block of
-// 64, which is made here without the steps that find a size.
+// The object of a text of n bytes, which the caller writes from p + 24 on, all of them, before
+// anybody else sees it: until then they are whatever the block held. The word with the end of
+// the text is zero. The capacity says how far the caller may write on the way, as long as zeros
+// end up after the text; nothing is ever appended to it. Up to 31 bytes fit a block of 64.
 fn __text(n int) int {
-	if n > 31 { return __mk(n, 1, "", 0) }
-	b := 0
-	if __free_lists != 0 { b = __ld(__free_lists + 32) }
-	if b != 0 {
-		__st(__free_lists + 32, __ld(b))
-		__st(b + 32, 0)
-		__st(b + 40, 0)
-		__st(b + 48, 0)
-		__st(b + 56, 0)
-	} else {
-		b = __fresh(64)
-	}
-	__live = __live + 1
+	if n > 31 { return __text_any(n) }
+	l := __free_lists
+	if l == 0 { return __text_any(n) }
+	b := __ld(l + 32)
+	if b == 0 { return __text_any(n) }
+	__st(l + 32, __ld(b))
 	__st(b, 288230376151711745)
 	__st(b + 8, n)
 	__st(b + 16, 31)
 	__st(b + 24, b + 32)
+	__st(b + 32 + (n & -8), 0)
+	__live = __live + 1
 	return b + 8
 }
 
-// Memory that was never used, and so is zero.
-fn __fresh(size int) int {
-	if __free_lists == 0 { __free_lists = __chunk(512) }
-	b := __hp
-	if b + size <= __hend {
-		__hp = b + size
-		return b
-	}
-	return __chunk(size)
+// The same for any length, and where no block is free.
+fn __text_any(n int) int {
+	if n > __LARGE - 32 { return __mk(n, 1, "", 0) }
+	b := __block(max(n + 25, 41)) & -2
+	__st(b, __ld(b) | 1)
+	__st(b + 8, n)
+	__st(b + 16, __class_size(__ldb(b + 7)) - 33)
+	__st(b + 24, b + 32)
+	__st(b + 32 + (n & -8), 0)
+	__live = __live + 1
+	return b + 8
 }
 
 // Returns a block to the free list of its class.
@@ -195,35 +191,49 @@ fn __release(p int) {
 // It is not an object: it has no count and live_objects() does not see it. Its class sits
 // where that of an object does, and the same free lists serve both.
 fn __raw(n int) int {
-	c := __class(n)
-	size := __class_size(c)
-	if __free_lists == 0 { __free_lists = __chunk(512) }
-	slot := __free_lists + c * 8
-	b := __ld(slot)
-	if b != 0 {
-		__st(slot, __ld(b))
-		__fill(b, size, 0)
-	} else {
-		if n > __LARGE { b = __large(n) }
-		if b != 0 { c = __LARGE_CLASS } else { b = __chunk(size) }
+	return __block_zero(n) + 8
+}
+
+// The same for a caller that fills it: what it holds is unknown.
+fn __raw_unset(n int) int {
+	return (__block(n) & -2) + 8
+}
+
+// Zeros in n bytes, a multiple of 8. Starting the machine's block fill costs more than many
+// single stores.
+fn __clear(p int, n int) {
+	if n > 256 {
+		__fill(p, n, 0)
+		return
 	}
-	__st(b, c << 56)
-	return b + 8
+	end := p + n
+	while p < end {
+		__st(p, 0)
+		p += 8
+	}
 }
 
 fn __rawfree(p int) {
-	b := p - 8
-	c := __ldb(p - 1)
 	if __memcheck != 0 {
-		if c == __LARGE_CLASS {
-			__large_free(p)
-			return
-		}
-		if __memcheck & 1 != 0 { __fill(b, __class_size(c), 221) }
+		__rawfree_seen(p)
+		return
 	}
+	slot := __free_lists + __ldb(p - 1) * 8
+	__st(p - 8, __ld(slot))
+	__st(slot, p - 8)
+}
+
+// The same where blocks are filled or some of them are large.
+fn __rawfree_seen(p int) {
+	c := __ldb(p - 1)
+	if c == __LARGE_CLASS {
+		__large_free(p)
+		return
+	}
+	if __memcheck & 1 != 0 { __fill(p - 8, __class_size(c), 221) }
 	slot := __free_lists + c * 8
-	__st(b, __ld(slot))
-	__st(slot, b)
+	__st(p - 8, __ld(slot))
+	__st(slot, p - 8)
 }
 
 // ---- lists and strings ----
@@ -254,22 +264,48 @@ fn __buf(p int) int {
 // then releases its block. Type ids: 0 is a string or a list of plain values, 1 is a list
 // of references, 2 is a map, 3 is a channel, 4 and above are structs and enums described
 // in the type table.
+// Whether a freed block may go straight to its free list: tests fill it first, and a chip has a
+// heap of its own.
+fn __quick() bool {
+	return __memcheck & 1 == 0
+}
+
 fn __free(p int) {
-	// A static object has no class. Its count starts very high, but a literal that is
-	// bound and dropped a thousand million times can still bring it to zero: start it again.
-	if __ldb(p - 1) == 0 {
-		__st(p - 8, 1073741824)
-		return
-	}
 	t := __tid(p)
 	if t >= 4 {
 		__free_parts(p, t)
 		return
 	}
+	// Most often a text, or a short list, with its elements in its own block of 64 bytes.
+	if t == 0 && __ldb(p - 1) == 4 && __ld(p + 16) == p + 24 {
+		if !__quick() {
+			__release(p)
+			return
+		}
+		l := __free_lists
+		__st(p - 8, __ld(l + 32))
+		__st(l + 32, p - 8)
+		__live = __live - 1
+		return
+	}
+	__free_more(p, t)
+}
+
+// A static object has no class. Its count starts very high, but a literal that is bound and
+// dropped a thousand million times can still bring it to zero: start it again.
+fn __free_static(p int) {
+	__st(p - 8, 1073741824)
+}
+
+fn __free_more(p int, t int) {
+	if __ldb(p - 1) == 0 {
+		__free_static(p)
+		return
+	}
 	if t < 2 {
 		buf := __ld(p + 16)
 		if t == 1 {
-			for k in 0..__ld(p) { __dec(__ld(buf + k * 8)) }
+			__free_items(buf, __ld(p))
 		}
 		if buf != p + 24 { __rawfree(buf) }
 	} else if t == 2 {
@@ -289,6 +325,28 @@ fn __free(p int) {
 	__release(p)
 }
 
+// Drops the n references at buf. Short texts that nobody else holds go straight to their free
+// list: the count of a new object is 1, and class 4 leaves out static objects, whose count is high.
+fn __free_items(buf int, n int) {
+	quick := __quick()
+	for k in 0..n {
+		q := __ld(buf + k * 8)
+		if q == 0 { continue }
+		if __ldb(q - 1) == 4 && __tid(q) == 0 && __ld(q - 8) & 4294967295 == 1 && __ld(q + 16) == q + 24 {
+			if quick {
+				l := __free_lists
+				__st(q - 8, __ld(l + 32))
+				__st(l + 32, q - 8)
+				__live = __live - 1
+			} else {
+				__release(q)
+			}
+		} else {
+			__dec(q)
+		}
+	}
+}
+
 // A struct, an enum value or a function value whose last reference is gone: type ids from 4 on.
 // Such parts of it as nobody else holds are freed by further turns of the same loop, not by
 // calls inside calls, so a chain or a tree of any depth needs no more of the stack than one
@@ -301,8 +359,7 @@ fn __free_parts(p int, t int) {
 		c := __ldb(p - 1)
 		next := 0
 		if c == 0 {
-			// Static: see __free.
-			__st(p - 8, 1073741824)
+			__free_static(p)
 		} else {
 			// The masks of the counted fields (see compiler/x64.lych): [n][n words of 64 fields].
 			d := __types + __ld(__types + t * 8) * 8
@@ -340,7 +397,14 @@ fn __free_parts(p int, t int) {
 				words -= 1
 			}
 			if more == 0 {
-				__release(p)
+				if c <= 4 && __quick() {
+					slot := __free_lists + c * 8
+					__st(p - 8, __ld(slot))
+					__st(slot, p - 8)
+					__live = __live - 1
+				} else {
+					__release(p)
+				}
 			} else {
 				__st(p, more)
 				__st(p - 8, waiting | (c << 56))

@@ -179,11 +179,17 @@ fn vm_checked_native(vm Vm, kind int, args []int, dst int) {
 		if what != "" { vm_stop_bad(vm, what, vs_find(vm.shadow, vm.mem, a - VM_BASE)) }
 		if kind == VN_DROP { _live(vm, th.gb, -1) }
 	} else if kind == VN_TEXT {
-		// One byte more than the text, for the zero after it, and no room beyond that.
+		// One byte more than the text, for the zero after it, and no room beyond that. The bytes
+		// of the text are anything until the caller has written them.
 		p := _make(vm, VK_OBJECT, wrapping_add(a, 25))
+		if a > 0 { mem_fill(vm.mem, p - VM_BASE + 24, a, 0xDD) }
 		vm_put(vm, p, a)
 		vm_put(vm, p + 8, a)
 		vm_put(vm, p + 16, p + 24)
+		vm_give(th, dst, p)
+	} else if kind == VN_RAW_UNSET {
+		p := _make(vm, VK_RAW, a)
+		mem_fill(vm.mem, p - VM_BASE, max(a, 1), 0xDD)
 		vm_give(th, dst, p)
 	} else if kind == VN_ROOM {
 		k := vs_find(vm.shadow, vm.mem, a - VM_BASE)

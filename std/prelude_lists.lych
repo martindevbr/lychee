@@ -76,7 +76,7 @@ fn __btoa(b bool) str {
 // Copies n bytes that do not overlap. Short runs go word by word: starting the machine's
 // block copy costs more than a few loads and stores.
 fn __move(d int, s int, n int) {
-	if n > 32 {
+	if n > 256 {
 		__copy(d, s, n)
 		return
 	}
@@ -210,10 +210,11 @@ fn __grow(xs int, es int, want int) {
 		__large_grow(xs, es, size)
 		return
 	}
-	n := __ld(xs)
 	old := __ld(xs + 16)
-	nb := __raw(size)
-	__copy(nb, old, n * es)
+	nb := 0
+	// The bytes behind those of a text are zero; behind words there may be anything.
+	if es == 8 { nb = __raw_unset(size) } else { nb = __raw(size) }
+	__move(nb, old, __ld(xs) * es)
 	room := __room(nb)
 	if es == 8 { room = room >> 3 } else { room -= 1 }
 	__st(xs + 8, room)

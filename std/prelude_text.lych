@@ -1,7 +1,9 @@
 // Core library: functions over texts, and small ones over numbers and lists.
 
 fn bytes(s str) []byte {
-	return __as_bytes(__substr(s, 0, len(s), ""))
+	r := make([]byte, len(s))
+	__copy(__buf(__addr(r)), __buf(__addr(s)), len(s))
+	return r
 }
 
 fn chr(b int) str {
@@ -17,7 +19,7 @@ fn __pushs(buf []byte, s str) {
 	n := __ld(b)
 	m := len(s)
 	if n + m > __ld(b + 8) { __grow(b, 1, (n + m) * 2) }
-	__copy(__ld(b + 16) + n, __buf(__addr(s)), m)
+	__move(__ld(b + 16) + n, __buf(__addr(s)), m)
 	__st(b, n + m)
 }
 

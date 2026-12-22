@@ -241,3 +241,13 @@ fn __chip_rawfree(p int) {
 	__heap_loose = (__heap_loose + size) & 4294967295
 	__heap_put(b, c, size)
 }
+
+// Without the short ways of the prelude to the free lists that a chip does not have.
+fn __chip_free(p int) {
+	t := __tid(p)
+	if t >= 4 { __free_parts(p, t) } else { __free_more(p, t) }
+}
+
+fn __chip_free_items(buf int, n int) {
+	for k in 0..n { __dec(__ld(buf + k * 8)) }
+}
