@@ -49,10 +49,10 @@ A plan. `tools/seed.json` pins 0.15.0, the first release that knows packages, so
 | Package | Files | Uses |
 |---|---|---|
 | `paths` | paths, encoding, the name a path gives a package | |
-| `syntax` | lexer, ast, parser*, printer | paths |
+| `syntax` | lexer, ast, parser*, printer, fixes | paths |
 | `tree` | types and the typed tree: tast, tast_walk | |
 | `check` | check* | paths, syntax, tree |
-| `load` | load*, std_files, target, pkg, fixes, summary, doc | paths, syntax, tree, check |
+| `load` | load*, std_files, target, pkg, summary | paths, syntax, tree, check |
 | `ir` | ir | |
 | `lower` | lower*, borrow | tree, ir |
 | `opt` | opt*, regalloc, back | ir, lower |
@@ -61,7 +61,7 @@ A plan. `tools/seed.json` pins 0.15.0, the first release that knows packages, so
 | `wasm` | wasm* | tree, check, ir, lower, opt, x64 |
 | `riscv` | rv* | tree, check, ir, lower, opt, x64 |
 | `arm64` | arm* | the same |
-| `server` | lsp*, json, mcp: what speaks JSON over standard input | paths, syntax, tree, check, load |
+| `server` | lsp*, mcp, json, doc: what answers questions about a program | paths, syntax, tree, check, load |
 
 In `compiler/` itself stay the programs (`lyc`, `stage1`, `playground`, `fmt`), the commands and the tests, which are main files or test several packages. So `compiler/*_tests.lych` keeps its paths.
 

@@ -32,10 +32,10 @@ TABLE = "tools/repackage.json"
 # in compiler/: the programs, the commands and the tests.
 PACKAGES = {
     "paths": ("paths", "px_", "", ""),
-    "syntax": ("lexer ast parser parser_expr parser_literal parser_stmt parser_tokens printer printer_items", "px_", "Px", "PX_"),
+    "syntax": ("lexer ast parser parser_expr parser_literal parser_stmt parser_tokens printer printer_items fixes", "px_ fx_", "Px Fx", "PX_"),
     "tree": ("tast tast_walk", "px_ lw_", "Px", ""),
     "check": ("check check_assign check_call check_expr check_generic check_json check_match check_names check_ops check_record check_scope check_state check_stmt check_tree check_types check_values", "ck_ px_ cv_", "Px Ck", "CK_"),
-    "load": ("load load_dir load_names std_files pkg target fixes summary doc", "ld_ px_ pk_ fx_ sm_ tg_", "Px Ld Pk Fx Sm Tg", "LD_"),
+    "load": ("load load_dir load_names std_files pkg target summary", "ld_ px_ pk_ sm_ tg_", "Px Ld Pk Sm Tg", "LD_"),
     "ir": ("ir", "ir_", "Ir", ""),
     "lower": ("lower lower_call lower_emit lower_expr lower_facts lower_keep lower_state lower_stmt borrow", "lw_ bw_", "Lw Bw", "LW_"),
     "opt": ("opt opt_flow opt_fold opt_guards opt_guards_copy opt_inline opt_ranges opt_rc opt_reuse opt_select opt_strength opt_values regalloc back", "op_ og_ ra_ bk_", "Op Ra Bk", "OP_ BK_"),
@@ -44,7 +44,7 @@ PACKAGES = {
     "wasm": ("wasm wasm_cfg wasm_code wasm_emit wasm_func wasm_inst wasm_loops wasm_waits", "wm_ wx_ wc_ wl_ ww_", "Wm Wc Wl Ww", ""),
     "riscv": ("rv rv_alloc rv_arith rv_decode rv_elf rv_emit rv_enc rv_flow rv_lir rv_range rv_select rv_sim rv_stubs rv_trace", "rv_ rs_ rr_ rl_ ru_ rm_ rt_ re_ rd_ rw_", "Rv Rr Rd", "RV_"),
     "arm64": ("arm arm_asm arm_decode arm_emit arm_func arm_host arm_inst arm_sim arm_stubs arm_sys", "am_ ae_ ax_ an_ as_", "Am Ae Ax An", ""),
-    "server": ("lsp lsp_check lsp_complete lsp_names lsp_refs lsp_show lsp_text json mcp", "ls_ js_ mc_", "Ls Mc", "LS_"),
+    "server": ("lsp lsp_check lsp_complete lsp_names lsp_refs lsp_show lsp_text json mcp doc", "ls_ js_ mc_ do_", "Ls Mc Do", "LS_"),
 }
 # A file loses the first part of its name when that is the package; these have another name.
 FILES = {"rv": "riscv", "arm": "arm64"}
