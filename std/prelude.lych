@@ -181,6 +181,17 @@ fn __text_any(n int) int {
 	return b + 8
 }
 
+// A text of the first n bytes of the word w, up to 7. They go to the end of the word that ends
+// with the text; the start of that word is in the address of the text, which is stored after it.
+fn __text7(w int, n int) int {
+	r := __text(n)
+	if n > 0 {
+		__st(r + 16 + n, w << (64 - n * 8))
+		__st(r + 16, r + 24)
+	}
+	return r
+}
+
 // Returns a block to the free list of its class.
 fn __release(p int) {
 	__rawfree(p)

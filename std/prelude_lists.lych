@@ -97,19 +97,24 @@ fn __move(d int, s int, n int) {
 // of 8 bytes from the start of the text, and so of 8: the memory of every text, a block of the
 // heap or a literal, starts and ends at one. The bytes beyond the text are in that word too,
 // and nothing may depend on them. LYCHEE_INTERP=check has its own form of this function and of
-// __piece, which looks at the n bytes alone: no other function may read past what it was given.
+// __tail_up, which looks at the n bytes alone: no other function may read past what it was given.
 fn __tail(p int, n int) int {
 	return __ld(p) & ((1 << (n * 8)) - 1)
 }
 
-// The same for 1 to 7 bytes anywhere in a text: from the word that has the first of them and
-// the word that has the last, often the same one. What a word that is read twice brings in
-// above the n bytes is masked away.
-fn __piece(p int, n int) int {
-	k := (p & 7) * 8
-	low := (__ld(p & -8) >> k) & ((-1 << (56 - k) << 8) ^ -1)
-	high := __ld((p + n - 1) & -8) << 1 << (63 - k)
-	return (low | high) & ((1 << (n * 8)) - 1)
+// The same bytes at the top of a word, with zeros below them.
+fn __tail_up(p int, n int) int {
+	return __ld(p) << (64 - n * 8)
+}
+
+// Stores n bytes, up to 7, that are in the word w with zeros above them, in room that ends at
+// `end`: as one word, with zeros after them, when it fits.
+fn __put7(d int, w int, n int, end int) {
+	if d + 8 <= end {
+		__st(d, w)
+		return
+	}
+	for k in 0..n { __stb(d + k, (w >> (k * 8)) & 255) }
 }
 
 // __move for a text being put together, whose room ends at `end`, from a whole text at s. Up
@@ -127,14 +132,27 @@ fn __substr(s str, lo int, hi int, where str) str {
 	n := len(s)
 	if hi == 9223372036854775807 { hi = n }
 	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
-	r := __text(hi - lo)
-	m := hi - lo
-	if m < 8 && __ld(r + 8) >= 7 {
-		if m > 0 { __st(r + 24, __piece(__buf(__addr(s)) + lo, m)) }
-	} else {
-		__move(r + 24, __buf(__addr(s)) + lo, m)
+	return __take_str(__part(__buf(__addr(s)), n, lo, hi - lo))
+}
+
+// The m bytes from place i on of the text of n bytes at p, as a text of their own. A word is
+// read where the text has eight bytes: from i on, or before its end. All that is read belongs
+// to the text, whose memory starts at a multiple of 8.
+fn __part(p int, n int, i int, m int) int {
+	if m >= 8 {
+		r := __text(m)
+		__move(r + 24, p + i, m)
+		return r
 	}
-	return __take_str(r)
+	w := 0
+	if i + 8 <= n {
+		w = __ld(p + i)
+	} else if n >= 8 {
+		w = __ld(p + n - 8) >> ((i + 8 - n) * 8)
+	} else if m > 0 {
+		w = __tail(p, n) >> (i * 8)
+	}
+	return __text7(w, m)
 }
 
 fn __subslice(xs int, lo int, hi int, where str) int {

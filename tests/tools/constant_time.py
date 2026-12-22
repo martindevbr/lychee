@@ -147,7 +147,7 @@ CASES = [
     ("planted: a secret text compared as any other", "a := str(secret(5))\nassert a == str(secret(5))", "a branch"),
     ("planted: a secret text as the key of a map", "m := make(map[str]int)\nm[str(secret(5))] = 1", "the address of a read"),
     ("planted: a piece of a secret text", "s := str(secret(20))[3..8]\nif s[0] == 7 { println(1) }", "a branch"),
-    ("planted: a masked read at a secret place", "k := secret(4)\np := __raw(32)\nprintln(__piece(p + int(k[0]) % 8, 3))", "a secret decides"),
+    ("planted: a masked read at a secret place", "k := secret(4)\np := __raw(32)\nprintln(__tail_up(p + int(k[0]) % 4 * 8, 3))", "a secret decides"),
     ("scrypt reads memory by the password (RFC 7914 is made so)", "show(scrypt(secret(8), nonce, 16, 1, 1, 32))", "the address"),
     ("the arithmetic of signature checks is for public numbers", "g := hex_decode(\"046b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c2964fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5\")?\necdsa_verify(\"P-256\", g, secret(32), [0x30, 6, 2, 1, 1, 2, 1, 1])", "a branch"),
 ]

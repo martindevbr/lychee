@@ -264,14 +264,7 @@ fn split(s str, sep str) []str {
 	n := len(s)
 	start := 0
 	if m == 1 {
-		p := __buf(__addr(s))
-		c := sep[0]
-		while true {
-			i := __find_byte(p, start, n, c)
-			if i == n { break }
-			append(out, __substr(s, start, i, ""))
-			start = i + 1
-		}
+		start = __split_byte(out, __buf(__addr(s)), n, sep[0])
 	} else {
 		while true {
 			i := find_from(s, sep, start)
@@ -281,6 +274,36 @@ fn split(s str, sep str) []str {
 		}
 	}
 	return append(out, __substr(s, start, n, ""))
+}
+
+// The pieces of the text of n bytes at p that end at the byte c. The
+// answer is where the last piece, which has no such byte after it, starts. A word is searched
+// once for all the places in it: a byte of x is zero there, and only there adding 127 to its
+// lower seven bits, with the byte itself, leaves the highest bit clear.
+fn __split_byte(out []str, p int, n int, c int) int {
+	pat := c * 72340172838076673
+	start := 0
+	i := 0
+	while i < n {
+		w := 0
+		most := -9187201950435737472
+		if i + 8 <= n {
+			w = __ld(p + i)
+		} else {
+			w = __tail(p + i, n - i)
+			most = most & ((1 << ((n - i) * 8)) - 1)
+		}
+		x := w ^ pat
+		hit := ((((x & 9187201950435737471) + 9187201950435737471) | x) ^ -1) & most
+		while hit != 0 {
+			at := i + __first_byte(hit)
+			append(out, __take_str(__part(p, n, start, at - start)))
+			start = at + 1
+			hit = hit & (hit - 1)
+		}
+		i += 8
+	}
+	return start
 }
 
 // The text of each element with sep between them. The elements may be of any type.
@@ -394,32 +417,40 @@ fn __push_bytes(buf []byte, p int, n int) {
 // and adding 128 - first - 26 does not, and the letters then lose or gain bit 32.
 fn __recase(s str, first int, up bool) str {
 	n := len(s)
+	if n < 8 && n > 0 {
+		w := __tail(__buf(__addr(s)), n)
+		if w & -9187201950435737472 == 0 { return __take_str(__text7(__recase8(w, first), n)) }
+	}
+	return __recase_long(s, first, up)
+}
+
+fn __recase_long(s str, first int, up bool) str {
+	n := len(s)
 	p := __buf(__addr(s))
 	r := __text(n)
 	d := r + 24
-	end := d + __ld(r + 8) + 1
-	lo := (128 - first) * 72340172838076673
-	hi := (102 - first) * 72340172838076673
 	i := 0
 	wide := 0
-	while i < n {
-		w := 0
-		if i + 8 <= n { w = __ld(p + i) } else { w = __tail(p + i, n - i) }
+	while i + 8 <= n {
+		w := __ld(p + i)
 		wide = wide | w
-		low7 := w & 9187201950435737471
-		hit := ((low7 + lo) ^ (low7 + hi)) & (w ^ -1) & -9187201950435737472
-		w = w ^ (hit >> 2) & 2314885530818453536
-		// The last word has room, with its zeros, whenever the block says so.
-		if d + i + 8 <= end {
-			__st(d + i, w)
-		} else {
-			for k in 0..n - i { __stb(d + i + k, (w >> (k * 8)) & 255) }
-		}
+		__st(d + i, __recase8(w, first))
 		i += 8
+	}
+	if i < n {
+		w := __tail(p + i, n - i)
+		wide = wide | w
+		__put7(d + i, __recase8(w, first), n - i, d + __ld(r + 8) + 1)
 	}
 	t := __take_str(r)
 	if wide & -9187201950435737472 == 0 { return t }
 	return __recase_wide(t, up)
+}
+
+fn __recase8(w int, first int) int {
+	low7 := w & 9187201950435737471
+	hit := (low7 + (128 - first) * 72340172838076673) ^ (low7 + (102 - first) * 72340172838076673)
+	return w ^ ((hit & (w ^ -1) & -9187201950435737472) >> 2) & 2314885530818453536
 }
 
 // The other case of code point c, or c. Letters in Latin (with its accents), Greek, Cyrillic
