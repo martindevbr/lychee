@@ -127,7 +127,7 @@ All 148 roots of a current Linux distribution are read and accepted, and two rea
 | Certificate and key: that they belong together, key usage, dates | checked when they are loaded; an expired one gives a warning |
 | Time for a handshake | 30 seconds, whether the client is silent or sends a byte now and then |
 
-- **Raw memory.** The suite ran whole under the checking mode, 300 damaged hellos and 150 streams in CI and @@INMEM@@ by hand. `tls_check.py --check` puts a server in that mode behind real sockets, where OpenSSL's handshakes and requests arrive cut, changed, repeated and out of order: @@SOCK@@. Nothing was found. A reading past the end of a record, planted by hand, stopped both.
+- **Raw memory.** The suite ran whole under the checking mode, 300 damaged hellos and 150 streams in CI and 6,000 and 3,000 by hand. `tls_check.py --check` puts a server in that mode behind real sockets, where OpenSSL's handshakes and requests arrive cut, changed, repeated and out of order: 100 handshakes in CI, 5,000 by hand, and as many streams of random bytes. Nothing was found. A reading past the end of a record, planted by hand, stopped both.
 - **An error in the code of a handshake** ends that connection with `internal_error` and a line in the log, not the server. None was seen.
 - **Against other clients:** OpenSSL, SChannel through curl, Python's ssl and Lychee's own.
 - **Not done:** tests with tlsfuzzer or BoringSSL's runner, attacks on the timing of a whole handshake over a network, and an outside review.

@@ -513,7 +513,9 @@ def damaged():
         check("undamaged", b"hello true" in client_bytes(CTX, s, rnd, lambda n, b: b))
     check("damage is noticed", refused > CASES * 3 // 4, (whole, refused))
     alive("damaged connections")
-    check("memory after damaged connections", until(lambda: rss(p)[0] - before < 40), (before, rss(p)[0]))
+    # The checking mode keeps 64 MB of freed memory out of use, to notice who touches it.
+    more = 40 + 120 * CHECKING
+    check("memory after damaged connections", until(lambda: rss(p)[0] - before < more), (before, rss(p)[0]))
 
 
 def garbage():
