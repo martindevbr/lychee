@@ -44,9 +44,9 @@ fn ck_bad(pos int) PxTE {
 	return te_at(TeInt(0), TY_ERR, pos)
 }
 
-// Lowered list operation by element type: byte, counted reference, or 8-byte value.
+// Lowered list operation by element type: 1-byte value, counted reference, or 8-byte value.
 fn ck_list_fn(c PxCk, base str, e int) str {
-	if e == TY_BYTE { return "${base}1" }
+	if tt_is_small(e) { return "${base}1" }
 	if tt_counted(c.tt, e) { return "${base}r" }
 	return "${base}8"
 }

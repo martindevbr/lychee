@@ -114,7 +114,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | std_files | 130 | The standard library inside the compiler: each file of std/ as it is when the compiler is built |
 | summary | 270 | `summary <file\|dir\|module>`: the public signatures of a file, a package, a standard module or the core library |
 | target | 140 | What the compiler knows about each system it builds for, besides the code generator itself. docs/BACKEND.md, "Adding a target", says what a new one must supply |
-| tast | 520 | The typed, lowered program that check.lych produces for the code generator |
+| tast | 530 | The typed, lowered program that check.lych produces for the code generator |
 | tast_walk | 130 | Walks over the typed tree |
 | tests | 400 | Tests of the Lychee front end written in Lychee |
 | upgrade | 180 | `upgrade`: replaces the running compiler with the latest GitHub release |
@@ -205,14 +205,14 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | os_windows_net | 350 | Operating system layer for Windows: sockets, for std/http and its client |
 | os_windows_run | 430 | Operating system layer for Windows: running other programs |
 | prelude | 370 | Lychee runtime and core library |
-| prelude_copies | 270 | Core library: copies of values between threads |
+| prelude_copies | 280 | Core library: copies of values between threads |
 | prelude_decimals | 160 | Core library: whole numbers of any length in base 10^9, for the exact text of floats |
 | prelude_floats | 450 | Core library: floats to text and back, exactly |
 | prelude_format | 200 | Core library: rounding, fmt, repeat and padding |
 | prelude_lists | 320 | Core library: what the compiler calls for lists and texts: make, join, slice, grow, append, remove |
 | prelude_maps | 280 | Core library: maps, an insertion-ordered hash table |
 | prelude_show | 200 | Core library: text form and equality of any value, guided by type descriptors |
-| prelude_sort | 370 | Core library: map, filter, fold and sorting |
+| prelude_sort | 410 | Core library: map, filter, fold and sorting |
 | prelude_system | 320 | Core library: arguments, input, time, random numbers, environment and other programs |
 | prelude_text | 480 | Core library: functions over texts, and small ones over numbers and lists |
 | prelude_threads | 480 | Core library: threads, spawn, wait and channels |

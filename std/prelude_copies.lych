@@ -76,6 +76,12 @@ fn __dfields(p int) int {
 	return q + 1
 }
 
+// True when elements of the descriptor at d take one byte in a list: y b.
+fn __dsmall(d int) bool {
+	c := __ldb(d)
+	return c == 121 || c == 98
+}
+
 // Skips to the fields of variant `tag` of an enum layout.
 fn __dvariant(f int, tag int) int {
 	for t in 0..tag {
@@ -110,7 +116,7 @@ fn __pack(v int, d int) {
 		n := __ld(v)
 		__pk8(n)
 		b := __ld(v + 16)
-		if __ldb(d + 1) == 121 {
+		if __dsmall(d + 1) {
 			__pkput(b, n)
 		} else if !__dref(d + 1) && __ldb(d + 1) != 70 {
 			__pkput(b, n * 8)
@@ -188,7 +194,7 @@ fn __unpack(d int) int {
 	}
 	if c == 91 {
 		n := __un8()
-		if __ldb(d + 1) == 121 {
+		if __dsmall(d + 1) {
 			p := __mk(n, 1, "", 0)
 			__copy(p + 24, __upc, n)
 			__upc = __upc + n

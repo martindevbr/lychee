@@ -51,7 +51,7 @@ fn lw_new(prog PxTProg) LwCx {
 			k = LW_COUNTED
 		}
 		append(cx.counts, k)
-		append(cx.bytes, t == TY_STR || (tt_is_list(tt, t) && tt.a[t] == TY_BYTE))
+		append(cx.bytes, t == TY_STR || (tt_is_list(tt, t) && tt_is_small(tt.a[t])))
 	}
 	for i, s in prog.structs { cx.tids[s.name] = LW_FIRST_TID + i }
 	for i, e in prog.enums { cx.tids[e.name] = LW_FIRST_TID + len(prog.structs) + i }
