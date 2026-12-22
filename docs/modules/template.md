@@ -4,6 +4,7 @@ A small text template engine, meant for HTML.
 
 ```
 template_render[T](source str, values T) !str        T is a struct, or a map
+template_render_list(source, values, lists) !str     the lists in a map of their own: map[str][]map[str]str
 ```
 
 ```

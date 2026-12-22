@@ -1,6 +1,6 @@
 # Lychee reference (long form)
 
-The complete description of the language. The short form that models read is [SPEC.md](../SPEC.md), printed by `lychee spec`. This long form is printed by `lychee spec full`.
+The long description of the language. Sections with a version in their title say what that version brought; all of it is there today. The short form that models read is [SPEC.md](../SPEC.md), printed by `lychee spec`. This long form is printed by `lychee spec full`.
 
 ## Typed JSON, forms and database rows (after 0.10)
 
@@ -234,7 +234,7 @@ struct RunOptions {                       every field may be left out
 - With `shared`, Ctrl+C reaches both programs, as with a program started from a script.
 - For a list, `code` is a signed 32-bit number, minus the number of the signal when one ended the program on Linux, and the error has the reason of the system: `cannot run gti: No such file or directory (os error 2)`.
 
-`os_name()` gives `"windows"` or `"linux"`, the system the program was built for.
+`os_name()` gives the system the program was built for: `"windows"`, `"linux"`, `"wasm"` or `"chip"`.
 
 `start` shares this program's standard input and outputs. A started process and what it starts end when this program ends: Windows puts them in a job object, Linux in their own process group, which `exit` and `kill` end.
 
@@ -562,7 +562,7 @@ A list is one object for as long as it lives. `append(xs, v)`, `remove(xs, i)`, 
 
 The exact rules. `tests/numbers.lych` holds one test for each, and `tests/tools/difftest.py` compares random expressions and programs with a Python model of these rules.
 
-**int** is a 64-bit signed whole number, from -9223372036854775808 to 9223372036854775807. The smallest one cannot be written as a literal: write `-9223372036854775807 - 1`. Hex literals fill the 64 bits, so `0xFFFFFFFFFFFFFFFF` is -1. Digits may be grouped with `_`.
+**int** is a 64-bit signed whole number, from -9223372036854775808 to 9223372036854775807. The smallest one cannot be written in decimal digits: write the smallest one as `0x8000000000000000`. Hex literals fill the 64 bits, so `0xFFFFFFFFFFFFFFFF` is -1. Digits may be grouped with `_`.
 
 | Operation | Result |
 |---|---|
@@ -620,7 +620,7 @@ r.handler("x")                          // called through a field
 table := make(map[str]fn(str) str)      // in a map
 ```
 
-Function values compare with `==`: a named function is always the same value, and each evaluation of a capturing literal is a new one. Function literals are described at the top of this file. Library and `extern` functions whose names start with `__`, and builtins such as `len`, cannot be used as values.
+Function values compare with `==`: a named function is always the same value, and each evaluation of a capturing literal is a new one. Function literals are described above. Library and `extern` functions whose names start with `__`, and builtins such as `len`, cannot be used as values.
 
 `sort(xs, before)` sorts any list in place and keeps the order of equal elements. `before` is a `fn(T, T) bool` that tells whether its first argument goes before the second.
 
@@ -748,7 +748,7 @@ test "total" {
 - Top level allows only: `fn`, `struct`, `enum`, `const`, `import`, `extern`, `test`. No global variables (the standard library has `global` declarations; each thread has its own copy of them).
 - Declaration order does not matter. `import` adds the public names of another file; see [Files, imports and packages](#files-imports-and-packages).
 - `name := value` declares a variable (type inferred). `name = value` assigns. `var name Type = value` declares with an explicit type. Also `+= -= *= /=`.
-- No methods, classes, macros, exceptions, null, pointers or inheritance. Call plain functions: `f(x)`, never `x.f()`.
+- No classes, macros, exceptions, null, pointers or inheritance. Functions are plain: write `f(x)`; `x.f()` is accepted and means the same.
 
 ## Types
 
@@ -763,7 +763,7 @@ test "total" {
 | `?T` | optional | `none` or a plain `T` value. For int, float, byte and bool the value is a small object of its own, so a long list of `?int` takes more memory than one of int |
 | `map[K]V` | hash map, K is `str` or `int`, keeps insertion order | `{"a": 1}`, `make(map[str]int)` |
 | `chan T` | channel between threads, carries copies of `T` values | `make(chan T)` |
-| `Name` | struct, names start uppercase | `Name{field: value, ...}` all fields required |
+| `Name` | struct, names start uppercase | `Name{field: value, ...}`; fields left out are zero, empty or `none`, those that are a struct or an enum must be given |
 | `Name` | enum: one of several variants | `Red`, `Circle(1.5)` |
 
 Structs, enums, lists, maps and strings are references: assigning or passing them does not copy, so a function can modify the caller's struct fields and list elements.
@@ -772,7 +772,7 @@ String escapes: `\n \t \r \0 \\ \" \$`. Character literals take the same escapes
 
 ## Operators
 
-Arithmetic `+ - * / %`, bitwise `& | ^ << >>`, comparison `== != < <= > >=`, logic `&& || !`. `+` also joins two `str`. `==` and `!=` work on int, byte, bool, str (by content) and on an optional against `none`. `< <= > >=` work on int, byte and str (byte order). Structs and lists have no `==`. Division by zero, out-of-range indexes and int overflow stop the program with a message, the line number and the calls that led there; `wrapping_add`, `wrapping_sub` and `wrapping_mul` wrap around instead (see [Runtime errors](#runtime-errors-overflow-and-stopping-after-010)).
+Arithmetic `+ - * / %`, bitwise `& | ^ << >>`, comparison `== != < <= > >=`, logic `&& || !`. `+` also joins two `str`. `==` and `!=` compare any two values of the same type by content, structs, lists and maps too. `< <= > >=` work on int, float, byte and str (byte order). Division by zero, out-of-range indexes and int overflow stop the program with a message, the line number and the calls that led there; `wrapping_add`, `wrapping_sub` and `wrapping_mul` wrap around instead (see [Runtime errors](#runtime-errors-overflow-and-stopping-after-010)).
 
 Floats support `+ - * /` and comparisons. An int next to a float becomes a float: `x * 2`, `x + n`. `/` on ints rounds toward zero and `%` takes the sign of its left side; [Numbers](#numbers) has every rule.
 
@@ -809,7 +809,7 @@ match s {
 }
 ```
 
-`match` is a statement and works only on enums; use `return` inside the arms to produce a value. Enums may contain themselves: `enum Json { Num(int), List([]Json), Object(map[str]Json), Null }`. An enum whose variants carry no values compares with `==`: `if color == Red { }`.
+`match` is a statement and works only on enums; use `return` inside the arms to produce a value. Enums may contain themselves: `enum Json { Num(int), List([]Json), Object(map[str]Json), Null }`. Enums compare with `==`: `if color == Red { }`.
 
 ## Maps
 
@@ -917,7 +917,7 @@ last_error() str              why the call that just failed did, in the system's
 print_err(text str)           to standard error, as it is, without a line break
 ```
 
-`import "std/http"` (blocking server, one request per connection; the client is described above):
+`import "std/http"` (blocking server, one request per connection; the client is described above, the parallel server below):
 
 ```
 struct Request { method str, path str, query str, body str }    path has no query string; query is the text after '?'
@@ -942,7 +942,7 @@ while true {
 }
 ```
 
-`import "std/db"` (an embedded database in one file, crash safe; details in docs/MODULES.md):
+`import "std/db"` (an embedded database in one file, crash safe; details in docs/modules/db.md):
 
 ```
 db_open(path str) !Db                  creates the file when missing; the log is path-wal; one program at a time
@@ -991,7 +991,7 @@ http_serve(port int, handler fn(Request) !Response) !
 http_serve(port int, handler fn(Request, T) !Response, state T) !
 ```
 
-`http_serve` never returns; it fails only when the port cannot be opened. It runs one worker thread per processor, answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument; channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
+`http_serve` returns after a request to stop ([Stopping](#stopping)) and fails when the port cannot be opened. It runs one worker thread per processor, answers every request with the handler and keeps connections open (HTTP/1.1 keep-alive, several requests per connection, also sent back to back). The handler runs on many threads at once and shares nothing with them. With a third argument, each worker gets its own copy of `state` as the handler's second argument; channels inside it are shared, which is how handlers reach a thread that holds shared data. Extra response headers go in `headers`.
 
 ```
 fn handle(req Request) !Response {
@@ -1020,7 +1020,7 @@ With `LYCHEE_HOST` set, port 0 listens on that address only, like any port. A pr
 
 On Linux each worker has its own listening socket (SO_REUSEPORT) and serves all its connections from one epoll loop, so a handler that takes long (a `sleep`, a slow computation) delays the other connections of its worker. On Windows each worker serves one connection at a time, and a new worker starts when all are busy.
 
-The request body may be up to 16 MB, the request head up to 64 KB with at most 100 header lines; a larger request, a request with `Transfer-Encoding` or with two different `Content-Length` headers closes the connection. A connection that sends nothing for 30 seconds is closed, and so is one that takes nothing of the answer for 30 seconds. Header values of a `Response` cannot break the answer: a value with line breaks becomes several header lines with the same name (several `Set-Cookie`), CR and NUL are dropped. A HEAD request gets the headers without the body.
+The request body may be up to 16 MB, the request head up to 64 KB with at most 100 header lines; `http_max_body(path, bytes)` allows larger bodies below a path. `http_serve` answers a larger request with 413 or 431, one with `Transfer-Encoding` with 411 and one with two different `Content-Length` headers with 400, and closes the connection; [web.md](modules/web.md#limits-of-the-server) has every limit. A connection that sends nothing for 30 seconds is closed, and so is one that takes nothing of the answer for 30 seconds. Header values of a `Response` cannot break the answer: a value with line breaks becomes several header lines with the same name (several `Set-Cookie`), CR and NUL are dropped. A HEAD request gets the headers without the body.
 
 Calling a Windows DLL directly: `extern "kernel32.dll" fn Sleep(ms int)`. Parameter types are `int` or `ptr` (a str or list passes the address of its data); the return type is `int`, `i32` or nothing.
 
@@ -1214,17 +1214,16 @@ The edits are the quick fixes of the language server: a "did you mean" name, a m
 
 ## Common mistakes
 
+Forms of other languages with one obvious meaning are accepted; [the table](#changes-in-03) lists them. These are not:
+
 | Wrong | Right |
 |---|---|
-| `let x = 1;` | `x := 1` |
-| `fn f(a: int) -> int` | `fn f(a int) int` |
-| `x.len()`, `xs.push(v)` | `len(x)`, `xs = append(xs, v)` |
-| `"a" + 1` | `"a${1}"` |
-| `null`, `nil` | `none` |
 | `if x { }` with x int | `if x != 0 { }` |
 | `for (i = 0; i < n; i++)` | `for i in 0..n { }` |
-| `for cond { }`, `loop { }` | `while cond { }`, `while true { }` |
-| `switch`, `case X:`, `Shape.Circle(1)`, `X => ...` | `match v { Circle(r) { } else { } }` |
+| `loop { }` | `while true { }` |
+| `switch x { case 1: }` | `match` for enums, `if` and `else if` for other values |
+| `v := if a { 1 } else { 2 }` | declare `v`, then assign it in each branch |
+| `a, b = b, a` | `swap(xs, i, j)` for elements, or a third variable |
 | `x := 1` twice in one block | second time `x = 2` |
 | ignoring a fallible call | add `?`, `or default`, or `catch e { }` |
 | `maybe?` on an optional | `maybe or default`, or `if v := maybe { }` |

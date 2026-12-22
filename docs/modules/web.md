@@ -130,6 +130,7 @@ True when the method and path match. `:name` matches one non-empty segment and `
 ```
 web_html(c, html str) Response                          200, text/html
 web_page(c, template str, values T) Response            a std/template page from a struct or a map; {{csrf}} is there too
+web_page_list(c, template str, values, lists) Response  the same with the lists in a map of their own
 web_json(c, status int, body str) Response
 web_text(c, status int, text str) Response              text/plain; also for errors
 web_redirect(c, path str) Response                      303 to a path of this site
@@ -254,7 +255,7 @@ Memory follows what a client sends, not the length it announces. A client that s
 
 Answer headers cannot carry line breaks: a value with `\n` is sent as several header lines with the same name (that is how several `Set-Cookie` go out), CR and NUL are dropped, and characters that may not appear in a header name are removed from it. A HEAD request gets the headers of the GET answer without its body.
 
-Not done yet: there is no limit per client address, so one machine can take all the connections, and no rate limit on logins; a proxy in front (nginx, Caddy) can do both. With `web_serve` a runtime error in the handler ends the program, because the state that stays in use, such as a database in the middle of a transaction, may be half changed.
+What one address asks for is limited with `web_limit` and `w.rate`; nothing stops an attack from many addresses. With `web_serve` a runtime error in the handler ends the program, because the state that stays in use, such as a database in the middle of a transaction, may be half changed.
 
 ## Tests
 

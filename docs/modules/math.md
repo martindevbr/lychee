@@ -27,7 +27,8 @@ mul_mod(a int, b int, m int) int    (a * b) mod m without overflow, for any ints
 pow_mod(base int, exp int, m int) int   (base ^ exp) mod m, for exp >= 0 and m > 0
 is_prime(n int) bool                exact for every int
 choose(n int, k int) int            ways to choose k out of n; stops on overflow
-clamp(x T, lo T, hi T) T            x limited to lo..hi, ints or floats
+inv_mod(a int, m int) int           the x with a * x mod m == 1; 0 when there is none
+clamp(x T, lo T, hi T) T            x limited to lo..hi, ints or floats; clamp_float for floats alone
 ```
 
 **Accuracy.** The float functions follow the methods of FreeBSD's msun (fdlibm). `tests/tools/math_accuracy.py` runs each one on 50,000 random inputs over its whole domain, and on edge inputs, and compares the bits with mpmath:
