@@ -202,7 +202,7 @@ test "several at once" {
 	jobs_step(j)?
 	assert j.running == 4 && db_count(db, Query{table: "jobs", where: "at", eq: "running"}) == 4
 	settle(j, 0)?
-	assert len(outs(db)) == 8
+	assert outs(db) == map([0, 1, 2, 3, 4, 5, 6, 7], i => "slow 1 s/100")
 	end(db)
 }
 
