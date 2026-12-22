@@ -165,6 +165,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | chip | 100 | The pins and device registers of a microcontroller, for programs built with --target esp32c3 or esp32s3 |
 | chip_i2c | 190 | I2C, the bus of two wires for sensors and small devices, for std/chip: any two pins, the chip as the master |
 | chip_spi | 100 | SPI, the fast bus for displays and memories, for std/chip: a controller of the chip as the master, at any pins |
+| complex | 10 | The complex number that std/linalg and std/solve return |
 | compress | 150 | Compressed data: gzip, zlib and bare deflate, whole or in pieces |
 | compress_deflate | 420 | Part of std/compress: packing into deflate (RFC 1951), whole or in pieces |
 | compress_formats | 150 | Part of std/compress: gzip and zlib, what they put around deflate data, whole and in pieces |
@@ -213,10 +214,13 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
 | json | 370 | JSON values, parsing and writing, and typed conversion |
 | json_typed | 520 | Part of std/json: json_decode, json_encode and form_decode for any type |
-| linalg | 260 | Vectors and matrices of floats |
+| linalg | 250 | Vectors and matrices of floats |
+| linalg_eig | 320 | Part of std/linalg: eigenvalues and eigenvectors of any square matrix |
 | linalg_eigen | 200 | Part of std/linalg: eigenvalues and singular values |
-| linalg_loops | 240 | Part of std/linalg: the loops everything else is made of, on addresses |
-| linalg_solve | 420 | Part of std/linalg: linear systems, LU, Cholesky, QR and least squares |
+| linalg_house | 100 | Part of std/linalg: reflections of Householder, one at a time and many at once |
+| linalg_loops | 270 | Part of std/linalg: the loops everything else is made of, on addresses |
+| linalg_schur | 490 | Part of std/linalg: the real Schur form of a square matrix, a = z t z^T with z orthogonal and t upper triangular but for 2x2 blocks on its diagonal, one for ... |
+| linalg_solve | 410 | Part of std/linalg: linear systems, LU, Cholesky, QR and least squares |
 | math | 510 | Floating point math in pure Lychee |
 | math_int | 150 | Part of std/math: functions over ints |
 | math_trig | 440 | Part of std/math: trigonometric and hyperbolic functions |
@@ -261,7 +265,7 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | regex | 350 | Regular expressions without backtracking blowup |
 | regex_parse | 290 | Part of std/regex: the pattern to a tree |
 | regex_run | 430 | Part of std/regex: runs a compiled pattern over a text |
-| solve | 430 | Equations, integrals, differential equations and minima |
+| solve | 420 | Equations, integrals, differential equations and minima |
 | solve_calculus | 210 | Part of std/solve: integrals and differential equations |
 | solve_minima | 180 | Part of std/solve: minima of functions |
 | template | 270 | A small text template engine for HTML |

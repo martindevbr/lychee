@@ -1,5 +1,32 @@
 // Part of std/linalg: the loops everything else is made of, on addresses.
 
+// The float at an address, and writing one.
+fn __la_g(p int) float {
+	return __as_float(__ld(p))
+}
+
+fn __la_s(p int, v float) {
+	__st(p, __float_bits(v))
+}
+
+// The transpose of m rows and n columns at src, written to dst.
+fn __la_flip(m int, n int, src int, ls int, dst int, ld int) {
+	// Squares of 16x16, so that few cache lines are in use at a time.
+	i0 := 0
+	while i0 < m {
+		i1 := min(i0 + 16, m)
+		j0 := 0
+		while j0 < n {
+			j1 := min(j0 + 16, n)
+			for i in i0..i1 {
+				for j in j0..j1 { __st(dst + i * 8 + j * ld, __ld(src + i * ls + j * 8)) }
+			}
+			j0 = j1
+		}
+		i0 = i1
+	}
+}
+
 // The sum of x[i] * y[i].
 fn __la_dot(x int, y int, n int) float {
 	if __cpu() & 32 != 0 { return __dot_hw(x, y, n) }

@@ -117,6 +117,10 @@ fn reply(c str, a Mat, b Mat) !str {
 		f := eigh(a)?
 		return nums(f.values) + "|" + nums(f.vectors.data)
 	}
+	if c == "eig" {
+		f := eig(a)?
+		return nums(map(f.values, z => z.re)) + "|" + nums(map(f.values, z => z.im)) + "|" + nums(f.re.data) + "|" + nums(f.im.data)
+	}
 	if c == "svd" {
 		f := svd(a)?
 		return nums(f.u.data) + "|" + nums(f.s) + "|" + nums(f.vt.data)
@@ -333,6 +337,29 @@ def main():
                 near("eigh vectors", s @ v, v * got[0])
                 near("eigh vectors", v.T @ v, np.eye(n))
             mats("eigh", line("eigh", s), eig, 8 * n * EPS * max(abs(w).max(), 1))
+            # Any square matrix: random, badly scaled, of whole numbers, and defective ones.
+            e = g.standard_normal((n, n))
+            if i % 4 == 1:
+                e = e * r[:, None] / r
+            elif i % 4 == 2:
+                e = np.round(e)
+            elif i % 4 == 3:
+                e = np.triu(np.round(e)) if i % 8 == 3 else np.triu(np.ones((n, n)), 1) + 2 * np.eye(n)
+
+            def general(got, near, e=e, n=n, i=i):
+                w = got[0] + 1j * got[1]
+                v = got[2].reshape(n, n) + 1j * got[3].reshape(n, n)
+                left, right = e @ v, v * w
+                # Every number beside the sizes that went into it.
+                size = np.linalg.norm(e, axis=1)[:, None] * np.linalg.norm(v, axis=0) + abs(right) + 1e-300
+                if i % 4 != 1:
+                    size = np.linalg.norm(e) + 1e-300
+                for part in (np.real, np.imag):
+                    near("eig", part((left - right) / size), np.zeros((n, n)))
+                near("eig lengths", np.linalg.norm(v, axis=0), np.ones(n))
+                size = abs(np.diag(e)).sum() + np.linalg.norm(e) + 1e-300
+                near("eig trace", [w.sum().real / size], [np.trace(e) / size])
+            mats("eig", line("eig", e), general, 10 * n * EPS)
 
             a = shaped(m, n, 10.0 ** rng.randint(0, 13))
             if i % 6 == 0:

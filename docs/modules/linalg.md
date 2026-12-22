@@ -25,6 +25,9 @@ cholesky(a Mat) !Mat                    the lower l with a = l transpose(l); fai
 qr(a Mat) Qr                            struct Qr { q Mat, r Mat }, reduced: q has min(rows, cols) columns
 eigh(a Mat) !Eigh                       symmetric a: struct Eigh { values []float, vectors Mat }, values going up,
                                         column i of vectors for values[i]
+eig(a Mat) !Eig                         any square a: struct Eig { values []Complex, re Mat, im Mat }; column i of re and
+                                        im is the vector of values[i], of length 1; Complex { re float, im float }
+eigvals(a Mat) ![]Complex               the values alone, twice as fast; both sort them by re, then by im
 svd(a Mat) !Svd                         struct Svd { u Mat, s []float, vt Mat }, reduced, s going down
 ```
 
@@ -43,6 +46,8 @@ fn main() ! {
 
 **Singular matrices.** Rounding almost always hides a zero pivot: NumPy answers `solve([[1, 2, 3], [4, 5, 6], [5, 7, 9]], [1, 2, 4])`, which has no solution, with numbers around 10^15. `solve`, `solve_mat`, `inv` and `lu_solve` estimate the condition number and fail when no digit of the answer could be right (`rcond` below 4.4e-16). The estimate compares each row and column in its own units, so `[[1, 0], [0, 1e-20]]` is not called singular. In a test of 2,000 random singular matrices of 2 to 400 rows each had `rcond` below 1.6e-16; the Hilbert matrix of 11 rows, which still leaves one or two digits, has 3e-15 and is solved, that of 13 rows is refused. `lstsq` fails when the columns depend on each other, where NumPy returns the smallest of the many answers.
 
-**Methods and accuracy.** LU with partial pivoting, in recursive halves, with iterative refinement in `solve`; Householder reflections for `qr` and `lstsq`; tridiagonal form and implicit QL for `eigh`; one-sided Jacobi for `svd`, which is slower than LAPACK's method and more exact on small singular values. `tests/tools/diff_linalg.py` compares them with exact fractions and with NumPy; errors stay below 10 n units in the last place times the condition number.
+**Methods and accuracy.** LU with partial pivoting, in recursive halves, with iterative refinement in `solve`; Householder reflections for `qr` and `lstsq`; tridiagonal form and implicit QL for `eigh`; balancing, Hessenberg form and shifted QR with many small bulges for `eig`, one-sided Jacobi for `svd`, which is slower than LAPACK's method and more exact on small singular values. `tests/tools/diff_linalg.py` compares them with exact fractions and with NumPy; errors stay below 10 n units in the last place times the condition number.
+
+**Eigenvalues of matrices that are not symmetric.** The residual of `eig` is that of LAPACK, 2 to 9 roundings of the size of the matrix. That does not make every eigenvalue exact: those of a defective matrix, which has fewer vectors than values, such as `[[1, 1], [0, 1]]`, move by the square root of a rounding, or a higher root, in every library, and their vectors come out nearly equal.
 
 **Speed.** Products, dot products and row operations use AVX2 and FMA when the processor has both, and Lychee code otherwise. Fused operations round once instead of twice and sums are taken in another order, so **the last digits of a result can differ from one processor to another**, and in the playground. Everything runs on one thread; `matmul` is as fast as OpenBLAS on one thread. See [Measurements](../measurements/linalg.md).
