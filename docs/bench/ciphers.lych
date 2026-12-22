@@ -1,0 +1,24 @@
+// The two ciphers on messages of 16 KB, in turns of 25 ms: MB/s of each turn. ciphers.py runs it
+// beside OpenSSL.
+//   ciphers chacha|aes
+
+import "std/crypto"
+
+fn main() ! {
+	msg := random_bytes(16384)
+	key := random_bytes(32)
+	nonce := random_bytes(12)
+	aad := random_bytes(13)
+	aes := args()[0] == "aes"
+	for turn in 0..8 {
+		t := time_ms()
+		n := 0
+		while time_ms() - t < 25 {
+			for i in 0..50 {
+				if aes { aes_gcm_seal(key[..16], nonce, aad, msg) } else { chacha20_poly1305_seal(key, nonce, aad, msg) }
+			}
+			n += 50
+		}
+		println(n * 16384 / 1000 / (time_ms() - t))
+	}
+}
