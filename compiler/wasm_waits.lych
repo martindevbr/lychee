@@ -59,6 +59,11 @@ fn ww_find(w WwProg, block int) {
 	changed := true
 	while changed {
 		changed = false
+		// __guard, whose code is in wasm.lych, calls a value: it returns when that leaves, and
+		// makes the call again. The recover point stays the one that __try saves.
+		if w.values {
+			for i, name in cx.names { if starts_with(name, "__guard[") { w.waits[i] = true } }
+		}
 		for i, of in w.p.funcs {
 			if !w.p.keep[i] { continue }
 			if f := of {
@@ -206,7 +211,7 @@ fn ww_transform(p BkProg) {
 	w := WwProg{p: p, waits: make([]bool, len(p.funcs)), values: false, state: ww_global(p, "__thr_state"), push: index["__thr_push"], pop: index["__thr_pop"]}
 	ww_find(w, block)
 	for i, of in p.funcs {
-		if !p.keep[i] || !w.waits[i] || i == block { continue }
+		if !p.keep[i] || !w.waits[i] || i == block || starts_with(p.cx.names[i], "__guard[") { continue }
 		if f := of { ww_function(w, f) }
 	}
 }
