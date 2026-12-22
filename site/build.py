@@ -35,7 +35,7 @@ from documents import GITHUB, Documents, esc
 SITE = REPO / "site"
 
 # The colors of the site: the name of a file in palettes/.
-PALETTE = "rind"
+PALETTE = "night"
 
 SEARCH = """<button type="button" class="find" aria-haspopup="dialog" aria-keyshortcuts="/"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true"><circle cx="6.75" cy="6.75" r="4.75" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M10.4 10.4 14.5 14.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/></svg><span>Search</span></button>"""
 
