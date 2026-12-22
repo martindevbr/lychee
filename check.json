@@ -5,12 +5,14 @@
   "windows": {
    "python": "python",
    "seed": "{home}/seed/lychee.exe",
-   "lychee": "target/release/lychee.exe"
+   "lychee": "target/release/lychee.exe",
+   "exe": ".exe"
   },
   "linux": {
    "python": "python3",
    "seed": "{home}/seed/lychee-linux",
-   "lychee": "target/release/lychee"
+   "lychee": "target/release/lychee",
+   "exe": ""
   }
  },
  "env": [
@@ -60,11 +62,89 @@
   "tests/tools/interpreter.sh": "ec64caf824c5ba291445d9ad8821f020d9e0d07fc8bd44b25d260bb86c9b913f",
   ".github/workflows/ci.yml": "22da9d75af4e5e7cdca690cd65d3e3f402b023dd245c017063176f51eed5cab2"
  },
+ "follow": [
+  {
+   "files": "*.lych",
+   "marks": [
+    "import \""
+   ],
+   "ends": "\"",
+   "tries": [
+    "{dir}/{x}",
+    "{dir}/{x}.lych",
+    "{x}.lych"
+   ]
+  },
+  {
+   "files": "tests/*.lych",
+   "marks": [
+    "*embed(\""
+   ],
+   "ends": "\"",
+   "tries": [
+    "{dir}/{x}"
+   ]
+  },
+  {
+   "files": "*.py",
+   "marks": [
+    "import ",
+    "from "
+   ],
+   "ends": " ,#.",
+   "tries": [
+    "{dir}/{x}.py"
+   ],
+   "ignore": true
+  }
+ ],
+ "versions": {
+  "windows": [
+   [
+    "python",
+    "--version"
+   ],
+   [
+    "node",
+    "--version"
+   ],
+   [
+    "cmd",
+    "/c",
+    "ver"
+   ]
+  ],
+  "linux": [
+   [
+    "python3",
+    "--version"
+   ],
+   [
+    "node",
+    "--version"
+   ],
+   [
+    "uname",
+    "-rv"
+   ],
+   [
+    "openssl",
+    "version"
+   ]
+  ]
+ },
+ "minds": [
+  "LYCHEE_",
+  "NODE"
+ ],
  "steps": [
-  {"name": "suite:{name}", "each": ["tests/*.lych", "compiler/tests.lych", "compiler/*_tests.lych"], "secs": 300, "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{lychee}", "test", "{file}"]},
+  {"name": "suite:{name}", "each": ["tests/*.lych"], "secs": 300, "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{made}/t{exe}"], "reads": ["{file}+", "{lychee}"], "make": [["{lychee}", "test", "{file}"], ["{lychee}", "ir", "--test", "{file}"]], "make_env": ["LYCHEE_EXE={made}/t{exe}"], "covers": ["{file}+", "{lychee}"], "unless": ["fn random(", "fn random_float(", "fn __os_random(", "fn time_ms(", "fn unix_ms(", "fn __os_unix_ms(", "fn __os_thread(", "fn __os_run(", "fn __os_spawn(", "fn __os_socket(", "fn __os_sleep(", "fn __os_mtime(", "fn __os_pid(", "fn __os_env(", "unix_time("], "but": ["std_rules", "embed"]},
+  {"name": "suite:{name}", "each": ["compiler/*_tests.lych"], "but": ["check_tests"], "secs": 300, "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{made}/t{exe}"], "reads": ["{file}+", "{lychee}", "compiler/*", "std/*", "templates/*", "VERSION", "SPEC.md", "docs/REFERENCE.md", "tests/ir/*", "examples/chip/*"], "make": [["{lychee}", "test", "{file}"], ["{lychee}", "ir", "--test", "{file}"]], "make_env": ["LYCHEE_EXE={made}/t{exe}"], "covers": ["{file}+", "{lychee}", "compiler/*", "std/*", "templates/*", "VERSION", "SPEC.md", "docs/REFERENCE.md", "-std/*.js"], "unless": ["fn random(", "fn random_float(", "fn __os_random(", "fn time_ms(", "fn unix_ms(", "fn __os_unix_ms(", "fn __os_thread(", "fn __os_run(", "fn __os_spawn(", "fn __os_socket(", "fn __os_sleep(", "fn __os_mtime(", "fn __os_pid(", "fn __os_env(", "unix_time("]},
+  {"name": "suite:{name}", "each": ["tests/std_rules.lych", "tests/embed.lych", "compiler/tests.lych", "compiler/check_tests.lych"], "secs": 300, "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{lychee}", "test", "{file}"], "reads": ["{lychee}", "*.lych", "tests/*", "compiler/*", "std/*", "templates/*", "VERSION", "SPEC.md", "docs/REFERENCE.md"]},
   {"name": "interp-guard", "secs": 60, "on": ["linux"], "cmd": ["sh", "-c", "LYCHEE_INTERP=1 LYCHEE_EXE={tmp}/native {lychee} run examples/hello.lych && test ! -e {tmp}/native"]},
-  {"name": "interp-plain:{name}", "copy": "plain", "list": ["sh", "-c", "sed -n 's/^for t in \\(.*\\); do$/\\1/p' tests/tools/interpreter.sh | tr ' ' '\\n'"], "env": ["LYCHEE_INTERP=1"], "secs": 900, "on": ["linux"], "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{lychee}", "test", "tests/{file}.lych"]},
-  {"name": "interp:{name}", "copy": "interp", "each": ["tests/*.lych", "compiler/ir_tests.lych", "compiler/lsp_tests.lych", "compiler/interp_tests.lych"], "env": ["LYCHEE_INTERP=check"], "secs": 1800, "on": ["linux"], "must": ["passed, 0 failed"], "cmd": ["{lychee}", "test", "{file}"]},
+  {"name": "interp-plain:{name}", "list": ["sh", "-c", "sed -n 's/^for t in \\(.*\\); do$/\\1/p' tests/tools/interpreter.sh | tr ' ' '\\n'"], "env": ["LYCHEE_INTERP=1"], "secs": 900, "on": ["linux"], "must": ["passed, 0 failed"], "never": ["leaked"], "cmd": ["{lychee}", "test", "tests/{file}.lych"], "reads": ["tests/{file}.lych+", "{lychee}", "compiler/stage1.lych+", "std/prelude*", "std/os_*", "compiler/interp.lych+", "compiler/lyc.lych"], "make": [["{lychee}", "ir", "--test", "tests/{file}.lych"]], "covers": ["tests/{file}.lych+", "{lychee}", "-compiler/*", "-std/*"], "stays": "the interpreter compiles them again", "unless": ["fn random(", "fn random_float(", "fn __os_random(", "fn time_ms(", "fn unix_ms(", "fn __os_unix_ms(", "fn __os_thread(", "fn __os_run(", "fn __os_spawn(", "fn __os_socket(", "fn __os_sleep(", "fn __os_mtime(", "fn __os_pid(", "fn __os_env(", "unix_time("]},
+  {"name": "interp:{name}", "each": ["tests/*.lych"], "env": ["LYCHEE_INTERP=check"], "secs": 1800, "on": ["linux"], "must": ["passed, 0 failed"], "cmd": ["{lychee}", "test", "{file}"], "reads": ["{file}+", "{lychee}", "compiler/stage1.lych+", "std/prelude*", "std/os_*", "compiler/interp.lych+", "compiler/lyc.lych"], "make": [["{lychee}", "ir", "--test", "{file}"]], "covers": ["{file}+", "{lychee}", "-compiler/*", "-std/*"], "stays": "the interpreter compiles them again", "unless": ["fn random(", "fn random_float(", "fn __os_random(", "fn time_ms(", "fn unix_ms(", "fn __os_unix_ms(", "fn __os_thread(", "fn __os_run(", "fn __os_spawn(", "fn __os_socket(", "fn __os_sleep(", "fn __os_mtime(", "fn __os_pid(", "fn __os_env(", "unix_time("], "but": ["std_rules", "embed"]},
+  {"name": "interp:{name}", "each": ["compiler/ir_tests.lych", "compiler/lsp_tests.lych", "compiler/interp_tests.lych", "tests/std_rules.lych", "tests/embed.lych"], "env": ["LYCHEE_INTERP=check"], "secs": 1800, "on": ["linux"], "must": ["passed, 0 failed"], "cmd": ["{lychee}", "test", "{file}"], "reads": ["{lychee}", "*.lych", "tests/*", "compiler/*", "std/*", "templates/*", "VERSION", "SPEC.md", "docs/REFERENCE.md"]},
   {"name": "memory_check", "on": ["linux"], "cmd": ["{python}", "tests/tools/memory_check.py", "{lychee}"]},
   {"name": "fuzz_parsers:{name}", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import fuzz_parsers; print('\\n'.join(fuzz_parsers.TARGETS))"], "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_parsers.py", "--seed", "12", "--cases", "80", "--only", "{file}", "{lychee}"]},
   {"name": "tls_rules-check", "on": ["linux"], "cmd": ["{python}", "tests/tools/tls_rules.py", "--check", "{lychee}"]},
@@ -73,8 +153,8 @@
   {"name": "constant_time", "on": ["linux"], "cmd": ["{python}", "tests/tools/constant_time.py", "{lychee}"]},
   {"name": "interp-example:{name}", "each": ["site/examples/*.lych"], "but": ["*mistakes*"], "on": ["linux"], "cmd": ["bash", "-c", "root=$PWD; ended() { code=0; (cd \"$TMPDIR\" && env ${3:+\"$3\"} timeout -s KILL 60 \"$root/$1\" run \"$root/$2\" < /dev/null 2>&1) || code=$?; echo \"exit $code\"; }; diff <(ended \"$1\" \"$2\") <(ended \"$1\" \"$2\" LYCHEE_INTERP=1)", "_", "{lychee}", "{file}"]},
   {"name": "fuzz_floats", "on": ["linux"], "cmd": ["{python}", "tests/tools/fuzz_floats.py", "--seed", "12", "--programs", "80"]},
-  {"name": "chip:{name}", "copy": "chip", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, chip; print('\\n'.join(os.path.relpath(f, chip.ROOT) for f in chip.suites() + chip.programs()))"], "env": ["LYC={tree}/{lychee}"], "secs": 1800, "on": ["linux"], "must": ["all the same"], "cmd": ["{python}", "tests/tools/chip.py", "{file}"]},
-  {"name": "wasm:{name}", "copy": "wasm", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, wasm; print('\\n'.join(os.path.relpath(f, wasm.ROOT) for f in wasm.suites() + wasm.programs()))"], "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "must": ["all the same"], "cmd": ["{python}", "tests/tools/wasm.py", "{file}"]},
+  {"name": "chip:{name}", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, chip; print('\\n'.join(os.path.relpath(f, chip.ROOT) for f in chip.suites() + chip.programs()))"], "env": ["LYC={tree}/{lychee}"], "secs": 1800, "on": ["linux"], "must": ["all the same"], "cmd": ["{python}", "tests/tools/chip.py", "{file}"], "reads": ["{file}+", "{lychee}", "tests/tools/chip.py+", "tests/tools/made.py", "compiler/stage1.lych+", "std/prelude*", "std/os_*", "compiler/rv_sim.lych+", "compiler/lyc_chip.lych", "compiler/lyc.lych"], "make": [["{python}", "tests/tools/made.py", "chip", "{file}", "{made}"]], "covers": ["{file}+", "{lychee}", "-compiler/*", "-std/*"], "stays": "chip.py compiles them again"},
+  {"name": "wasm:{name}", "list": ["{python}", "-c", "import sys; sys.path.insert(0, 'tests/tools'); import os, wasm; print('\\n'.join(os.path.relpath(f, wasm.ROOT) for f in wasm.suites() + wasm.programs()))"], "env": ["LYC={tree}/{lychee}"], "on": ["linux"], "must": ["all the same"], "cmd": ["{python}", "tests/tools/wasm.py", "{file}"], "reads": ["{file}+", "{lychee}", "tests/tools/wasm.py+", "tests/tools/made.py"], "make": [["{python}", "tests/tools/made.py", "wasm", "{file}", "{made}"]], "covers": ["{file}+", "{lychee}"], "stays": "wasm.py compiles them again"},
   {"name": "bootstrap", "must": ["all passed"], "cmd": ["{python}", "tests/tools/bootstrap.py", "--no-wsl"]},
   {"name": "compare_cli", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/compare_cli.py", "--lyc", "{lychee}", "--other", "recorded"]},
   {"name": "compare_lsp", "env": ["PYTHONIOENCODING=utf-8"], "cmd": ["{python}", "tests/tools/compare_lsp.py", "--lyc", "{lychee}", "--other", "recorded"]},

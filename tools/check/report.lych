@@ -14,6 +14,9 @@ struct State {
 	tasks int
 	left_out []str
 	ok int
+	// Not run: their files, or what is made of them, are those of a run that passed.
+	unreached int
+	same int
 	// Failed and killed, in the order they came, and what was said by the way.
 	bad []Result
 	notes []Result
@@ -41,7 +44,7 @@ fn state_of(s Sys, home str, run Run, system str) State {
 			append(st.notes, r)
 		} else {
 			done[r.task] = true
-			if r.state == "ok" { if r.task != "build" { st.ok += 1 } } else { append(st.bad, r) }
+			if r.state == "ok" { if r.task != "build" { st.ok += 1 } } else if r.state == "unreached" { st.unreached += 1 } else if r.state == "same" { st.same += 1 } else { append(st.bad, r) }
 		}
 	}
 	if file_exists("${dir}/plan-${system}.json") {
@@ -94,12 +97,15 @@ fn _seconds(ms int) str {
 	return "${ms / 1000} s"
 }
 
-fn describe(home str, run Run, system str, r Result, signs []str) str {
+// `shown` has the lines that were printed before, with the task they were of.
+fn describe(home str, run Run, system str, r Result, signs []str, shown map[str]str) str {
 	log := "${home}/runs/${run.id}/${log_name(system, r.task)}"
 	out := "${upper(r.state)} ${r.task} (${system}, ${_seconds(r.ms)}, ${r.mem} MB): ${r.note}"
 	if r.task == "(run)" { return "${upper(r.state)} ${system}: ${r.note}" }
 	if file_exists(log) {
 		text := excerpt(read_file(log) or "", signs)
+		if has(shown, text) { return "${out}, the same lines as ${shown[text]}" }
+		shown[text] = r.task
 		if text != "" { out += "\n${text}\n    log: ${log}" }
 	}
 	return out
@@ -112,9 +118,10 @@ fn _some(xs []str, n int) str {
 
 // One line for a system.
 fn summary(st State) str {
-	out := "${st.system}: ${st.ok}"
-	if st.planned { out += " of ${st.tasks}" }
-	out += " ok"
+	out := "${st.system}: ${st.ok} passed"
+	if st.unreached > 0 { out += ", ${st.unreached} not reached by a change since they passed" }
+	if st.same > 0 { out += ", ${st.same} the same program as one that passed" }
+	if st.planned { out += ", of ${st.tasks}" }
 	failed := len(filter(st.bad, r => r.state == "failed"))
 	if failed > 0 { out += ", ${failed} failed" }
 	if len(st.bad) > failed { out += ", ${len(st.bad) - failed} killed" }
@@ -131,6 +138,7 @@ fn summary(st State) str {
 fn report(s Sys, home str, run Run, from map[str]int, full bool) int {
 	signs := read_json("${home}/runs/${run.id}/project.json", Project{}).signs or []
 	over := true
+	shown := make(map[str]str)
 	bad := false
 	for system in run.systems {
 		st := state_of(s, home, run, system)
@@ -138,7 +146,7 @@ fn report(s Sys, home str, run Run, from map[str]int, full bool) int {
 		if len(st.bad) > 0 || st.died || st.cancelled { bad = true }
 		seen := min(from[system] or 0, len(st.bad))
 		news := st.bad[seen..]
-		for r in news[..min(len(news), 8)] { println(describe(home, run, system, r, signs)) }
+		for r in news[..min(len(news), 8)] { println(describe(home, run, system, r, signs, shown)) }
 		if len(news) > 8 { println("and ${len(news) - 8} more: ${_some(map(news[8..], r => r.task), 20)}") }
 		from[system] = len(st.bad)
 		println(summary(st))

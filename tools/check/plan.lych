@@ -20,6 +20,11 @@ struct Project {
 	killed ?[]str
 	// Files that a step repeats a part of, with the SHA-256 they had then.
 	copies ?map[str]str
+	follow ?[]Follow
+	// Commands per system that print the versions of the programs that tasks use.
+	versions ?map[str][][]str
+	// Variables whose names start so may change a result.
+	minds ?[]str
 	steps []Step
 }
 
@@ -28,6 +33,18 @@ struct Build {
 	reads []str
 	cmd []str
 	makes []str
+}
+
+// How a file names others: `files` is a pattern; after a mark at the start of a line (with *,
+// anywhere) up to one of the characters in `ends` comes {x}, looked up as `tries` say, with {dir}
+// for the directory of the file. What is not found makes the tool give up, unless `ignore`.
+struct Follow {
+	files str
+	marks []str
+	ends str
+	tries []str
+	always ?[]str
+	ignore ?bool
 }
 
 struct Step {
@@ -43,9 +60,20 @@ struct Step {
 	dir ?str
 	on ?[]str
 	env ?[]str
-	// The name of a copy of the files for the tasks of this step, because they write some
-	// that others would see. Without it they use the one that all others do.
-	copy ?str
+	// The files that a task reads (see reach.lych); it runs in a directory with these alone.
+	// Without them it runs in the copy of all files, each time.
+	reads ?[]str
+	// Commands that make what `cmd` runs, in {made}, for which files of `reads` they speak, and
+	// texts in what they print that say that the result is not decided by the files alone.
+	// Those files are gone when `cmd` runs, unless it `stays` for the reason given.
+	make ?[][]str
+	make_env ?[]str
+	covers ?[]str
+	stays ?str
+	unless ?[]str
+	// The result is decided by the files alone: no network, clock, chance or thread. That is for a
+	// step without `make`. Other results hold for a day only.
+	repeats ?bool
 	// Limits: seconds, and memory in MB.
 	secs ?int
 	mem ?int
@@ -58,9 +86,17 @@ struct Task {
 	name str
 	cmd []str
 	env []str
-	// Where it runs: "tree", or "tree-" and the name of a copy.
-	copy str
 	dir str
+	// The command and the variables as the project file has them.
+	what []str
+	file str
+	reads ?[]str
+	make [][]str
+	make_env []str
+	covers []str
+	stays bool
+	unless []str
+	repeats bool
 	secs int
 	mem int
 	must []str
@@ -83,9 +119,10 @@ fn _fill_all(xs []str, words map[str]str) []str {
 }
 
 // The program of a command: one in the tree gets its full path, others are looked up.
-fn _command(cmd []str, words map[str]str, tree str) []str {
-	out := _fill_all(cmd, words)
-	if find(out[0], "/") > 0 && out[0][1] != ':' { out[0] = "${tree}/${out[0]}" }
+fn located(cmd []str, tree str) []str {
+	if find(cmd[0], "/") <= 0 || cmd[0][1] == ':' { return cmd }
+	out := cmd[..]
+	out[0] = "${tree}/${cmd[0]}"
 	return out
 }
 
@@ -117,26 +154,13 @@ fn finish(s Sys, cmd []str, dir str, vars []str, log str) !RunResult {
 	return RunResult{code: code, out: read_file(log) or ""}
 }
 
-// The directories with the files that the tasks of a system need, beside each other.
-fn copies(p Project, system str) []str {
-	out := ["tree"]
-	for st in p.steps {
-		if c := st.copy {
-			if contains(st.on or [system], system) && !contains(out, "tree-${c}") { append(out, "tree-${c}") }
-		}
-	}
-	return out
-}
-
 // The tasks of the project for a system, in the order of the file. Its files are in `tree`.
 fn expand(s Sys, p Project, home str, tree str) ![]Task {
 	out := make([]Task, 0)
 	taken := make(map[str]bool)
 	for st in p.steps {
 		if !contains(st.on or [s.name], s.name) { continue }
-		place := tree
-		if c := st.copy { place = "${tree}-${c}" }
-		words := words_of(p, s.name, home, place)
+		words := words_of(p, s.name, home, tree)
 		files := [""]
 		if g := st.each {
 			files = make([]str, 0)
@@ -145,16 +169,15 @@ fn expand(s Sys, p Project, home str, tree str) ![]Task {
 			}
 		}
 		if l := st.list {
-			r := finish(s, _command(l, words_of(p, s.name, home, tree), tree), tree, [], "${tree}-list.txt")?
+			r := finish(s, located(_fill_all(l, words), tree), tree, [], "${tree}-list.txt")?
 			if r.code != 0 { fail "the list of ${st.name}: ${trim(r.out)}" }
 			files = filter(map(lines(r.out), x => slashes(trim(x))), x => x != "")
 		}
 		if contains(st.cmd, "{files}") {
 			if len(files) == 0 { fail "${st.name}: no file matches" }
 			cmd := make([]str, 0)
-			for x in _command(st.cmd, words, place) { if x == "{files}" { for f in files { append(cmd, f) } } else { append(cmd, x) } }
-			t := _task(st, words, cmd, base(place))
-			append(out, t)
+			for x in _fill_all(st.cmd, words) { if x == "{files}" { for f in files { append(cmd, f) } } else { append(cmd, x) } }
+			append(out, _task(st, words, cmd))
 			continue
 		}
 		for f in files {
@@ -163,7 +186,7 @@ fn expand(s Sys, p Project, home str, tree str) ![]Task {
 			if any(st.but or [], x => matches(x, name)) { continue }
 			words["file"] = f
 			words["name"] = name
-			t := _task(st, words, _command(st.cmd, words, place), base(place))
+			t := _task(st, words, _fill_all(st.cmd, words))
 			if has(taken, t.name) { t.name += "@${f}" }
 			taken[t.name] = true
 			append(out, t)
@@ -175,8 +198,18 @@ fn expand(s Sys, p Project, home str, tree str) ![]Task {
 	return out
 }
 
-fn _task(st Step, words map[str]str, cmd []str, copy str) Task {
-	return Task{name: fill(st.name, words), cmd: cmd, env: _fill_all(st.env or [], words), copy: copy, dir: st.dir or ".", secs: st.secs or 900, mem: st.mem or 0, must: st.must or [], never: st.never or []}
+fn _task(st Step, words map[str]str, cmd []str) Task {
+	t := Task{name: fill(st.name, words), cmd: cmd, env: _fill_all(st.env or [], words), dir: st.dir or ".", secs: st.secs or 900, mem: st.mem or 0, must: st.must or [], never: st.never or []}
+	t.file = words["file"] or ""
+	t.what = [t.file, st.dir or "", str(st.cmd), str(st.make), str(st.env), str(st.must), str(st.never)]
+	if r := st.reads { t.reads = _fill_all(r, words) }
+	t.make = map(st.make or [], c => _fill_all(c, words))
+	t.make_env = _fill_all(st.make_env or [], words)
+	t.stays = st.stays != none
+	t.covers = _fill_all(st.covers or [], words)
+	t.unless = st.unless or []
+	t.repeats = st.repeats or len(t.make) > 0
+	return t
 }
 
 // Whether the words of a command line name a task: a pattern with *, or a part of its name.

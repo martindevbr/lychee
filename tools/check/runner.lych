@@ -11,6 +11,7 @@ import "sys.lych"
 import "files.lych"
 import "queue.lych"
 import "plan.lych"
+import "reach.lych"
 
 struct Run {
 	id str
@@ -22,6 +23,8 @@ struct Run {
 	systems []str
 	what []str
 	started int
+	// Nothing is taken from earlier runs.
+	fresh ?bool
 }
 
 struct Plan {
@@ -31,7 +34,8 @@ struct Plan {
 	work int
 }
 
-// States: ok, failed, killed (twice), again (killed once), note, end.
+// States: ok, unreached (its files are those of a run that passed), same (what is made of them is
+// what passed), failed, killed (twice), again (killed once), note, end.
 struct Result {
 	task str
 	state str
@@ -60,6 +64,19 @@ struct Live {
 	most int
 	alone bool
 	log str
+	// The directory with its files, or that of all files, and one for itself.
+	place str
+	tmp str
+	// What is done: 0 the files, then each command of `make`, then the task itself.
+	stage int
+	printed str
+	made str
+}
+
+// The files of a task and their sum.
+struct Reach {
+	key str
+	names []str
 }
 
 struct Side {
@@ -75,6 +92,12 @@ struct Side {
 	past map[str]Past
 	fresh map[str]Past
 	beat int
+	files ?Files
+	common str
+	reach map[str]Reach
+	// When the tasks with these sums passed, and those of this run.
+	passed map[str]int
+	news map[str]int
 	// The side in WSL: how often it was started, and when.
 	other ?Proc
 	tried int
@@ -96,14 +119,25 @@ fn _past_path(d Side) str {
 	return "${d.home}/history-${d.project.name}-${d.s.name}.json"
 }
 
+fn _passed_path(d Side) str {
+	return "${d.home}/passed-${d.project.name}-${d.s.name}.json"
+}
+
+const DAY = 86400
+
 fn _save_past(d Side) {
-	if len(d.fresh) == 0 { return }
+	if len(d.fresh) == 0 && len(d.news) == 0 { return }
 	with_lock(d.home, () => {
+		held := read_json(_passed_path(d), make(map[str]int))
+		for k, v in d.news { held[k] = v }
+		for k in keys(held) { if held[k] < unix_time() - 14 * DAY { delete(held, k) } }
+		write_file(_passed_path(d), json_encode(held)) catch e { }
 		all := read_json(_past_path(d), make(map[str]Past))
 		for k, v in d.fresh { all[k] = v }
 		write_file(_past_path(d), json_encode(all)) catch e { }
 	})
 	d.fresh = make(map[str]Past)
+	d.news = make(map[str]int)
 }
 
 // What to set aside for a task: a little more than it took before; what is not known counts
@@ -138,22 +172,98 @@ fn verdict(t Task, killed []str, code int, text str, ooms int) str {
 	return "exit code ${code}"
 }
 
+// Whether a task with this sum passed, recently enough for one whose result chance may change.
+fn _holds(d Side, key str, repeats bool) bool {
+	at := d.passed[key] or 0
+	if repeats { return at > unix_time() - 14 * DAY }
+	return at > unix_time() - DAY
+}
+
 fn _start(d Side, t Task, lease Lease, alone bool, number int) {
 	s := d.s
 	tmp := "${d.local}/tmp/${number}"
-	make_dirs(tmp)
+	make_dirs("${tmp}/made")
 	// Far more than it needed before is a fault of the program, not a reason to fill the machine.
 	most := budget(d.entry.total)
 	if !alone { most = min(most, max(lease.mem * 2, 4000)) }
-	l := Live{task: t, proc: Proc{}, lease: lease, start: time_ms(), ooms: s.ooms(), most: most, alone: alone, log: "${d.local}/logs/${number}.txt"}
-	vars := ["TMPDIR=${tmp}", "TEMP=${tmp}", "TMP=${tmp}"]
-	for e in t.env { append(vars, fill(e, {"tmp": tmp})) }
-	l.proc = s.spawn(map(t.cmd, x => fill(x, {"tmp": tmp})), "${d.local}/${t.copy}/${t.dir}", vars, l.log, l.most) catch e {
-		tell(d, Result{task: t.name, state: "failed", note: e})
+	l := Live{task: t, proc: Proc{}, lease: lease, start: time_ms(), ooms: s.ooms(), most: most, alone: alone, log: "${d.local}/logs/${number}.txt", place: "${d.local}/tree", tmp: tmp}
+	if t.reads == none { l.stage = len(t.make) + 1 } else { l.place = "${d.local}/own/${number}" }
+	_begin(d, l) catch e {
+		_finish(d, l, 1, "exit code -1: ${e}")
 		return
 	}
-	lease.proc = l.proc
 	append(d.live, l)
+}
+
+// Starts the program of the stage that a task is in.
+fn _begin(d Side, l Live) ! {
+	s := d.s
+	t := l.task
+	words := {"tmp": l.tmp, "made": "${l.tmp}/made"}
+	vars := ["TMPDIR=${l.tmp}", "TEMP=${l.tmp}", "TMP=${l.tmp}"]
+	for e in t.env { append(vars, fill(e, words)) }
+	cmd := t.cmd
+	dir := "${l.place}/${t.dir}"
+	if l.stage == 0 {
+		names := (d.reach[t.name] or Reach{}).names
+		make_dirs(l.place)
+		write_file("${l.tmp}/files.txt", join(filter(names, n => !_is_made(d, n)), "\n") + "\n")?
+		cmd = [_tar(d), "xf", "${d.dir}/tree.tar", "-T", "${l.tmp}/files.txt"]
+		dir = l.place
+	} else if l.stage <= len(t.make) {
+		cmd = t.make[l.stage - 1]
+		dir = l.place
+		for e in t.make_env { append(vars, fill(e, words)) }
+	}
+	l.proc = s.spawn(located(map(cmd, x => fill(x, words)), l.place), dir, vars, l.log, l.most)?
+	l.lease.proc = l.proc
+}
+
+fn _is_made(d Side, name str) bool {
+	if b := d.project.build { return contains(b.makes, name) }
+	return false
+}
+
+// After the program of a stage has ended well: the next one. True when nothing is left to do,
+// since what was made is what passed before.
+fn _advance(d Side, l Live) !bool {
+	s := d.s
+	t := l.task
+	r := d.reach[t.name] or Reach{}
+	s.stop(l.proc)
+	if l.stage == 0 {
+		for n in r.names {
+			if !_is_made(d, n) { continue }
+			make_dirs(parent("${l.place}/${n}"))
+			copy_file("${d.home}/built/${d.run.key}/${base(n)}", "${l.place}/${n}")?
+			chmod("${l.place}/${n}", 493)?
+		}
+		if f := d.files { if len(r.names) >= len(f.sums) - 2 { _as_repository(d, l.place)? } }
+	} else {
+		l.printed += read_file(l.log)?
+	}
+	if l.stage > 0 && l.stage == len(t.make) {
+		if f := d.files {
+			gone := expand_files(f, t.covers)
+			covered := make(map[str]bool)
+			for x in gone { covered[x] = true }
+			source := read_file("${l.place}/${t.file}") or ""
+			chance := any(t.unless, x => find(l.printed, x) >= 0 || find(source, x) >= 0)
+			made := "${l.tmp}/made"
+			l.made = made_key(d.common, t, f, filter(r.names, n => !has(covered, n)), made, l.printed)?
+			if _holds(d, l.made, !chance) && !(d.run.fresh or false) {
+				d.news[r.key] = d.passed[l.made] or 0
+				return true
+			}
+			for x in list_dir(made)? { chmod("${made}/${x}", 493)? }
+			// The program runs without them: were it to read one, its result would not be decided by
+			// what was made.
+			if !t.stays { for x in r.names { if has(covered, x) { delete_file("${l.place}/${x}") catch e { } } } }
+		}
+	}
+	l.stage += 1
+	_begin(d, l)?
+	return false
 }
 
 // A program that has ended, or that has to end because of `why`. Returns whether it has to be
@@ -161,31 +271,40 @@ fn _start(d Side, t Task, lease Lease, alone bool, number int) {
 fn _finish(d Side, l Live, code int, why str) bool {
 	s := d.s
 	s.stop(l.proc)
-	if why != "" { s.poll(l.proc) }
+	if why != "" && l.proc.pid != 0 { s.poll(l.proc) }
 	ms := time_ms() - l.start
 	text := read_file(l.log) or ""
 	said := why
-	if said == "" { said = verdict(l.task, d.project.killed or [], code, text, s.ooms() - l.ooms) }
+	if why == "same" { said = "" } else if said == "" { said = verdict(l.task, d.project.killed or [], code, text, s.ooms() - l.ooms) }
+	if starts_with(why, "exit code") { for k in (d.project.killed or []) { if find(why, k) >= 0 { said = "killed: ${why}" } } }
 	if said != "" && l.peak > l.most * 9 / 10 { said = "killed: at its limit of ${l.most} MB" }
 	name := l.task.name
 	killed := starts_with(said, "killed")
 	again := killed && !l.alone
 	r := Result{task: name, state: "ok", ms: ms, mem: l.peak, note: said}
 	if killed { r.note = said[8..] }
+	if why == "same" { r.state = "same" }
 	if again { r.state = "again" } else if killed { r.state = "killed" } else if said != "" { r.state = "failed" }
 	if said != "" {
 		make_dirs("${d.dir}/logs")
 		write_file("${d.dir}/${log_name(d.s.name, name)}", text) catch e { }
 	}
+	if r.state == "ok" {
+		for key in [(d.reach[name] or Reach{}).key, l.made] { if key != "" { d.news[key] = unix_time() } }
+	}
 	old := d.past[name] or Past{}
 	// The peak goes down slowly: the next run may need what an earlier one did.
 	p := Past{mem: max(l.peak, old.mem * 9 / 10), ms: ms, load: l.cpu * 100 / max(ms, 1), bad: said != ""}
 	if killed { p = Past{mem: max(l.peak, old.mem), ms: max(ms, old.ms), load: max(old.load, 10), bad: true} }
-	d.past[name] = p
-	d.fresh[name] = p
+	// Only a whole run says what a task needs.
+	if why != "same" {
+		d.past[name] = p
+		d.fresh[name] = p
+	}
 	tell(d, r)
 	delete_file(l.log) catch e { }
-	wipe(replace(replace(l.log, "/logs/", "/tmp/"), ".txt", ""))
+	wipe(l.tmp)
+	if l.task.reads != none { wipe(l.place) }
 	return again
 }
 
@@ -282,9 +401,27 @@ fn run_tasks(d Side, tasks []Task) bool {
 			u := s.usage([l.proc])[0]
 			l.peak = max(l.peak, u.peak)
 			l.cpu = max(l.cpu, u.cpu)
+			why := ""
+			if code == 0 && l.stage <= len(l.task.make) {
+				why = "same"
+				over := _advance(d, l) catch e {
+					why = "exit code -1: ${e}"
+					true
+				}
+				if !over {
+					i += 1
+					continue
+				}
+			} else if l.stage > 0 && l.stage <= len(l.task.make) && l.task.stays && code > 0 {
+				// The task itself says what is wrong.
+				s.stop(l.proc)
+				l.stage = len(l.task.make) + 1
+				_begin(d, l) catch e { why = "exit code -1: ${e}" }
+				if why == "" { continue }
+			}
 			remove(d.live, i)
 			changed = true
-			if _finish(d, l, code, "") {
+			if _finish(d, l, code, why) {
 				append(waiting, l.task)
 				alone[l.task.name] = true
 			}
@@ -328,21 +465,18 @@ fn _build(d Side, b Build) ! {
 	tree := "${d.local}/tree"
 	if !file_exists("${store}/done") {
 		words := words_of(d.project, d.s.name, d.home, tree)
-		t := Task{name: "build", copy: "tree", dir: ".", cmd: map(b.cmd, x => fill(x, words)), env: d.project.env or [], secs: 900}
+		t := Task{name: "build", dir: ".", cmd: map(b.cmd, x => fill(x, words)), env: d.project.env or [], secs: 900}
 		_unpack(d)?
 		if !run_tasks(d, [t]) { fail "cancelled" }
 		make_dirs(store)
 		for f in b.makes { copy_file("${tree}/${f}", "${store}/${base(f)}") catch e { fail "the build made no ${f}" } }
 		write_file("${store}/done", d.run.root)?
 	}
-	for c in copies(d.project, d.s.name) {
-		place := "${d.local}/${c}"
-		if !is_dir(place) { continue }
-		for f in b.makes {
-			make_dirs(parent("${place}/${f}"))
-			copy_file("${store}/${base(f)}", "${place}/${f}")?
-			chmod("${place}/${f}", 493)?
-		}
+	if !is_dir(tree) { return }
+	for f in b.makes {
+		make_dirs(parent("${tree}/${f}"))
+		copy_file("${store}/${base(f)}", "${tree}/${f}")?
+		chmod("${tree}/${f}", 493)?
 	}
 }
 
@@ -350,23 +484,72 @@ fn copy_file(from str, to str) ! {
 	write_file(to, read_file(from)?)?
 }
 
-// The files as they were at the start, in each copy that the project asks for.
+// The tar of Windows itself: the one of Git takes "D:" for the name of a machine.
+fn _tar(d Side) str {
+	if d.s.name == "windows" { return "${env("SystemRoot") or "C:/Windows"}/System32/tar.exe" }
+	return "/usr/bin/tar"
+}
+
+// The files as they were at the start.
 fn _unpack(d Side) ! {
+	place := "${d.local}/tree"
 	make_dirs("${d.local}/logs")
-	// The tar of Windows itself: the one of Git takes "D:" for the name of a machine.
-	tar := "tar"
-	if d.s.name == "windows" { tar = "${env("SystemRoot") or "C:/Windows"}/System32/tar.exe" }
-	for c in copies(d.project, d.s.name) {
-		place := "${d.local}/${c}"
-		if is_dir(place) { continue }
-		make_dirs(place)
-		r := run([tar, "xf", "${d.dir}/tree.tar", "-C", place])?
-		if r.code != 0 { fail "cannot unpack the files: ${trim(r.err)}" }
-		// A repository without history, for tools that ask git which files there are.
-		for x in ["objects", "refs"] { make_dirs("${place}/.git/${x}") }
-		write_file("${place}/.git/HEAD", "ref: refs/heads/copy\n")?
-		copy_file("${d.dir}/index", "${place}/.git/index")?
+	if is_dir(place) { return }
+	make_dirs(place)
+	r := run([_tar(d), "xf", "${d.dir}/tree.tar", "-C", place])?
+	if r.code != 0 { fail "cannot unpack the files: ${trim(r.err)}" }
+	_as_repository(d, place)?
+}
+
+// A repository without history, for tools that ask git which files there are.
+fn _as_repository(d Side, place str) ! {
+	for x in ["objects", "refs"] { make_dirs("${place}/.git/${x}") }
+	write_file("${place}/.git/HEAD", "ref: refs/heads/copy\n")?
+	copy_file("${d.dir}/index", "${place}/.git/index")?
+}
+
+// What all sums of this side have in common: this tool, the system and the programs used.
+fn _common(d Side) !str {
+	b := make([]byte, 0)
+	push(b, "1 ${d.s.name} ${sha256_hex(read_file(exe_path())?)}\n")
+	for c in ((d.project.versions or make(map[str][][]str))[d.s.name] or []) {
+		r := run(c)?
+		push(b, "${join(c, " ")}: ${r.code} ${r.out}${r.err}\n")
 	}
+	list := "env"
+	if d.s.name == "windows" { list = "set" }
+	minds := d.project.minds or []
+	vars := filter(lines(run(list)?.out), v => any(minds, m => starts_with(upper(v), upper(m))))
+	sort_strs(vars)
+	push(b, "${join(vars, "\n")}\n${join(d.project.env or [], "\n")}")
+	return sha256_hex(str(b))
+}
+
+// Finds the files of each task and their sum; returns the tasks that have to run.
+fn _reached(d Side, tasks []Task) ![]Task {
+	files := load_files("${d.dir}/files.txt", "${d.local}/tree", d.project.follow or [])?
+	if b := d.project.build {
+		for m in b.makes { files.sums[m] = sha256_hex(read_file("${d.local}/tree/${m}")?) }
+	}
+	d.files = files
+	d.common = _common(d)?
+	d.passed = read_json(_passed_path(d), make(map[str]int))
+	out := make([]Task, 0)
+	told := make([]byte, 0)
+	for t in tasks {
+		if reads := t.reads {
+			names := expand_files(files, reads)
+			key := key_of(d.common, t, files, names)
+			d.reach[t.name] = Reach{key: key, names: names}
+			if _holds(d, key, t.repeats) && !(d.run.fresh or false) {
+				push(told, json_encode(Result{task: t.name, state: "unreached"}) + "\n")
+				continue
+			}
+		}
+		append(out, t)
+	}
+	append_file("${d.dir}/out-${d.s.name}.txt", str(told))?
+	return out
 }
 
 // The tasks of this side, after the build.
@@ -388,11 +571,11 @@ fn _work(d Side) ! {
 	done := make([]str, 0)
 	for l in lines(read_file("${d.dir}/out-${d.s.name}.txt") or "") {
 		r := json_decode[Result](l) catch e { continue }
-		if contains(["ok", "failed", "killed"], r.state) { append(done, r.task) }
+		if contains(["ok", "same", "unreached", "failed", "killed"], r.state) { append(done, r.task) }
 	}
 	work := sum(map(mine, t => (d.past[t.name] or Past{}).ms)) / 1000
 	write_file("${d.dir}/plan-${d.s.name}.json", json_encode(Plan{tasks: map(mine, t => t.name), left_out: map(filter(all, t => !chosen(t.name, d.run.what)), t => t.name), work: work}))?
-	if !run_tasks(d, filter(mine, t => !contains(done, t.name))) { fail "cancelled" }
+	if !run_tasks(d, _reached(d, filter(mine, t => !contains(done, t.name)))?) { fail "cancelled" }
 }
 
 // ---- Linux inside Windows ----
@@ -499,7 +682,7 @@ fn run_side(s Sys, home str, id str) ! {
 		append_file("${dir}/out-linux.txt", json_encode(Result{state: "end", note: "not started"}) + "\n") catch e { }
 	}
 	_save_past(d)
-	for c in copies(project, s.name) { wipe("${local}/${c}") }
+	for x in ["tree", "own"] { wipe("${local}/${x}") }
 	wipe("${local}/tmp")
 	if local != dir { wipe(local) }
 	if bad != "" && bad != "cancelled" { tell(d, Result{task: "(run)", state: "failed", note: bad}) }
