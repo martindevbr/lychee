@@ -16,6 +16,7 @@ import "opt_reuse.lych"
 import "opt_select.lych"
 import "opt_strength.lych"
 import "opt_sums.lych"
+import "opt_vec.lych"
 
 const OP_MIN = 0x8000000000000000
 const OP_MAX = 9223372036854775807
@@ -51,13 +52,15 @@ struct OpOpts {
 	select bool
 	// sums of lists with vectors, by the routine at index sum_run; -1 for a target without it
 	sums bool
+	// loops over lists with vectors, for a target that has them
+	vectors bool
 	sum_run int
 	// how deep a function that calls itself is expanded into itself; less where room is short
 	rounds int
 }
 
 fn op_all(on bool) OpOpts {
-	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, sum_run: -1, rounds: 3}
+	return OpOpts{consts: on, copies: on, dce: on, rc: on, inline: on, strength: on, divide: on, addr: on, peep: on, early: on, ranges: on, reuse: on, guards: on, select: on, sums: on, vectors: false, sum_run: -1, rounds: 3}
 }
 
 // The passes to run for a value of LYCHEE_OPT: "0" turns every pass off, otherwise it is a
@@ -81,6 +84,7 @@ fn op_opts(text str) OpOpts {
 		if n == "guards" { o.guards = false }
 		if n == "select" { o.select = false }
 		if n == "sums" { o.sums = false }
+		if n == "vectors" { o.vectors = false }
 	}
 	return o
 }
@@ -138,10 +142,12 @@ fn op_run_noted(funcs []?IrFunc, o OpOpts, copies OpCopies) {
 		}
 	}
 	// At the end, since it makes functions longer and copies of them would cost more.
-	if o.sum_run < 0 { return }
+	if o.sum_run < 0 && !o.vectors { return }
 	for of in funcs {
 		if f := of {
-			if !op_sums(f, o.sum_run) { continue }
+			changed := o.sum_run >= 0 && op_sums(f, o.sum_run)
+			if o.vectors && op_vectors(f) { changed = true }
+			if !changed { continue }
 			op_propagate(f, o.consts, o.copies)
 			op_dce(f)
 			op_cleanup(f)

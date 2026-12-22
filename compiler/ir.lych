@@ -10,6 +10,8 @@
 // program may still write one as an int literal: whoever makes a constant from a value of
 // the program asks `ir_is_reg` first (see `lw_const`).
 
+import "opt_vec_ops.lych"
+
 // 0x7FF5A5A5
 const IR_TAG = 2146805157
 
@@ -57,6 +59,11 @@ const IR_JMP = 16
 const IR_BR = 17
 // returns a when x is 1, and the error b when y is 1 (zero for success)
 const IR_RET = 18
+
+// The place (the field sub) of a call to __sum_run. Such a call takes its three arguments in
+// r10, rdx and rax, returns two results in rax and rdx, and changes nothing else but r11 and
+// float registers.
+const OP_LEAF = -1
 
 // Integer conditions, signed and unsigned.
 const CC_EQ = 0
@@ -172,6 +179,9 @@ struct IrFunc {
 	// What the types of the program say about registers (IK_), for back ends with registers of
 	// 32 bits. May be shorter than nv; the rest is IK_ANY.
 	kinds []int
+	// the loops that run as programs for vectors (opt_vec.lych); a call with the place OP_VECTOR
+	// stands for one
+	vecs []OpVec
 }
 
 // Register n as an operand. n >> 32 is 0; it keeps (IR_TAG << 32) from being a constant of the
@@ -343,6 +353,7 @@ fn ir_text(i IrInst, names []str) str {
 			s = "${s}err v${i.y}"
 		}
 		if s != "" { s = "${s} = " }
+		if i.sub == OP_VECTOR { return "${s}vectors ${i.c}(${ir_vals(i.args or [])})" }
 		target := "(${ir_val(i.a)})"
 		if i.x >= 0 { target = names[i.x] }
 		return "${s}call ${target}(${ir_vals(i.args or [])})"
@@ -376,5 +387,6 @@ fn ir_dump(f IrFunc, names []str, out []byte) {
 			push(out, "\n")
 		}
 	}
+	for k, v in f.vecs { push(out, "    vectors ${k}: ${ov_text(v)}\n") }
 	push(out, "}\n")
 }

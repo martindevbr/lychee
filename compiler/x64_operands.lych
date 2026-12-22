@@ -8,6 +8,7 @@ import "opt_fold.lych"
 import "opt_reuse.lych"
 import "regalloc.lych"
 import "x64.lych"
+import "x64_vec.lych"
 import "x64_asm.lych"
 
 // ---- one function ----
@@ -26,6 +27,8 @@ const XT_RELEASE = 0
 const XT_TRAP = 1
 // the message and the place of several copies of a check, and the jump to __trap
 const XT_TAIL = 4
+// asks what the processor has, before vectors; `reg` is how many words were pushed
+const XT_CPU = 5
 // LYCHEE_OVF=log: reports an overflow and goes back
 const XT_NOTE = 2
 // the 64-bit divide of rax by `reg`, for operands that do not fit in 32 bits
@@ -106,7 +109,11 @@ fn xm_info(g XmGen, f IrFunc) XmInfo {
 	for bi, b in f.blocks {
 		for i in b.insts {
 			op := i.op
-			if op == IR_CALL && i.sub >= 0 {
+			if op == IR_CALL && i.sub == OP_VECTOR {
+				// It may call __cpu, and keeps values at the bottom of the frame.
+				q.calls = true
+				q.out_words = max(q.out_words, xv_words(f.vecs[i.c]))
+			} else if op == IR_CALL && i.sub >= 0 {
 				q.calls = true
 				count := 0
 				if args := i.args { count = len(args) }

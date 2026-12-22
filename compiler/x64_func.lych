@@ -282,6 +282,17 @@ fn xe_stub(e XmEmit, s XmStub) {
 		reverse(regs)
 		for r in regs { xm_pop(a, r) }
 		xm_jmp(a, s.back)
+	} else if s.kind == XT_CPU {
+		regs := ra_caller_order()
+		for r in regs { xm_push(a, r) }
+		xm_alu_i(a, 5, RA_RSP, 8)
+		xe_call(e, e.g.p.cx.index["__cpu"])
+		xe_site(e, 0, len(regs) + 1)
+		xm_alu_i(a, 0, RA_RSP, 8)
+		xm_mov(a, XM_S1, RA_RAX)
+		reverse(regs)
+		for r in regs { xm_pop(a, r) }
+		xm_jmp(a, s.back)
 	} else if s.kind == XT_NOTE {
 		regs := [RA_RAX, RA_RCX, RA_RDX, RA_R8, RA_R9, RA_R10, RA_R11]
 		for r in regs { xm_push(a, r) }
