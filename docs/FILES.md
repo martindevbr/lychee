@@ -220,9 +220,10 @@ One line per file, from the first comment of each. [ARCHITECTURE.md](ARCHITECTUR
 | jobs | 320 | Work for later, kept in a table of std/db until it is done |
 | jobs_times | 90 | Part of std/jobs: jobs that come again and again |
 | js | 60 | JavaScript around a program built with --target wasm: a page, or node |
-| json | 380 | JSON values, parsing and writing, and typed conversion |
+| json | 350 | JSON values, parsing and writing, and typed conversion |
 | json_rows | 150 | Part of std/json: rows of a database read straight into structs |
-| json_typed | 540 | Part of std/json: json_decode, json_encode and form_decode for any type |
+| json_text | 110 | Part of std/json: texts and whole numbers of JSON, eight bytes at a time |
+| json_typed | 590 | Part of std/json: json_decode, json_encode and form_decode for any type |
 | linalg | 260 | Vectors and matrices of floats |
 | linalg_eigen | 200 | Part of std/linalg: eigenvalues and singular values |
 | linalg_loops | 240 | Part of std/linalg: the loops everything else is made of, on addresses |
