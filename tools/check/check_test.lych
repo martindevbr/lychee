@@ -81,7 +81,10 @@ test "processors go by what the machine shows, memory does not" {
 	me := entry("1", "linux", [lease(100, 1)], none, 0)
 	other := entry("2", "linux", [lease(100, 8)], none, 0)
 	assert refusal(me, [other], lease(100, 1), look(14000, 900, 100)) == ""
-	// Full, by whatever.
+	// Full, by whatever; when that is not the tests themselves, they get their half.
+	other.leases = [lease(100, 3)]
+	assert refusal(me, [other], lease(100, 1), look(14000, 1200, 100)) == ""
+	other.leases = [lease(100, 8)]
 	assert refusal(me, [other], lease(100, 1), look(14000, 1150, 100)) == "processors"
 	other.leases = [lease(100, 14)]
 	assert refusal(me, [other], lease(100, 1), look(14000, 900, 100)) == "processors"
@@ -117,6 +120,7 @@ test "who has more running lets others go first, when they can" {
 	other.want = lease(11000, 1)
 	assert courtesy(me, [other], now) == ""
 	other.want = lease(100, 15)
+	me.leases = [lease(100, 6)]
 	assert courtesy(me, [other], look(14000, 1150, 100)) == ""
 }
 

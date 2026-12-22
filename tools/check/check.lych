@@ -88,6 +88,20 @@ fn _start_run(s Sys, home str, what []str, systems []str, fresh bool, part str) 
 	return run
 }
 
+// A word to whoever starts many tasks while others wait. How many there are is known from the last
+// run in the same directory.
+fn _warn(s Sys, home str, run Run) {
+	project := read_json("${home}/runs/${run.id}/project.json", Project{})
+	count := 0
+	for x in run.systems {
+		for n in read_json("${home}/tasks-${project.name}-${base(run.root)}-${x}.json", make([]str, 0)) { if chosen(n, run.what) { count += 1 } }
+	}
+	waiting := filter(entries(s, home, Entry{run: run.id, system: s.name}), e => e.since > 0 && e.run != run.id)
+	if len(waiting) > 0 && (count > 60 || (count == 0 && len(run.what) == 0)) {
+		println("note: these are ${max(count, 60)} tasks or more, and ${len(waiting)} other runs wait. Name what your change touches (check cancel ${run.id})")
+	}
+}
+
 fn _load_run(home str, words []str) Run {
 	if len(words) == 0 { _die("which run? see `check list`") }
 	run := read_json("${home}/runs/${words[0]}/run.json", Run{})
@@ -200,6 +214,7 @@ fn check_main(s Sys) {
 			_die(e)
 			return
 		}
+		_warn(s, home, run)
 		println("run ${run.id} started on ${join(systems, " and ")}: check wait ${run.id}")
 	} else if command == "wait" {
 		exit(_wait(s, home, _load_run(home, names), seconds))

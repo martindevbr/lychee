@@ -165,7 +165,9 @@ fn end_task(d Side, l Live, code int, why str) bool {
 		sure := l.task.repeats && (len(l.task.make) == 0 || l.made != "")
 		days := 1
 		if sure { days = 14 }
-		for key in [(d.reach[name] or Reach{}).key, l.made] { if key != "" { d.news[key] = unix_time() + days * DAY } }
+		if sure || (d.project.select or false) {
+			for key in [(d.reach[name] or Reach{}).key, l.made] { if key != "" { d.news[key] = unix_time() + days * DAY } }
+		}
 	}
 	old := d.past[name] or Past{}
 	// The peak goes down slowly: the next run may need what an earlier one did.

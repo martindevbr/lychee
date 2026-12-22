@@ -135,10 +135,12 @@ fn _used(all []Entry, system str) int {
 
 // Whether the processors allow this much more. The numbers of the tasks are guesses, so what the
 // machine shows counts too: while a good part of it is idle anything may start, and when it is
-// full, with other programs too, nothing more does: tests with short times fail then for no fault.
+// full, with other programs too, nothing more does: tests with short times fail then for no fault. But
+// programs outside of the queue do not keep the tests from more than half of the machine.
 fn _room(all []Entry, load int, m Look) bool {
 	if m.busy <= m.cpus * 60 { return true }
-	return sum(map(all, e => _load(e))) + load <= m.cpus * 100 && m.busy < m.cpus * 110
+	taken := sum(map(all, e => _load(e))) + load
+	return taken <= m.cpus * 100 && (m.busy < m.cpus * 110 || taken <= m.cpus * 60)
 }
 
 // Whether a runner that waits could start what it wants now, or something smaller for the
