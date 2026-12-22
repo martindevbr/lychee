@@ -70,7 +70,7 @@ A float sum or product takes about 220 instructions and a division 1,000. Instru
 0x3C000000  flash, for reading: 16 bytes of header, arguments, texts and the type table,
             (the code), the table for traces
 0x42000000  the same flash, for running
-0x3FC80000  RAM: the stack, growing down: past its end is no memory, so an overflow is caught
+0x3FC80000  RAM: the stack, growing down: writes to its last 128 bytes are caught
             globals, reached from the register gp
             the heap, up to 0x3FCDC000
 ```
@@ -86,7 +86,7 @@ Everything about the board comes from the reference manual and from memory of ho
 - **The start.** The image begins with the two words `0xAEDB041D`, which the boot code of chips from revision 1.1 on takes as "run this from the flash memory" (direct boot): no second loader and no partition table. The code after it sets the stack, `gp`, the place for exceptions, and turns off the watchdogs of the timers and of the sleep clock (`rv_board` in `compiler/rv.lych`).
 - **The clock** stays as the boot code leaves it, probably at 40 MHz as on the ESP32-S3, where the chip can do 160.
 - **The serial port** is written on both UART0 and the USB of the chip, with the speed that the boot code has set.
-- **Addresses past the end of the RAM**, of which the stack overflow check needs an exception. On the ESP32-S3 there is none; if the C3 is like it, a full stack goes unnoticed, and a watchpoint is the answer here too.
+- **A full stack.** On the ESP32-S3 writing below the RAM does nothing and is no error, and the C3 may be the same. So a trigger of the processor watches the last 128 bytes of the stack, set up as the libraries of the maker do it, and the simulator loses writes below the RAM.
 - **Interrupts and sleep.** There are none: `sleep` and `read_line` wait by asking again.
 
 `lychee` never opens a serial port and does not write flash memories; that takes a tool such as `esptool`.

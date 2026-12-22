@@ -100,6 +100,16 @@ fn ru_start(board [][]int, entry int) RvStub {
 	ru_op(s, RV_MV, 2, 3, 0)
 	ru_address(s, 10, RA_EXCEPTION)
 	ru_csr_set(s, 0x305, 10)
+	// Trigger 0 watches the last 128 bytes of the stack: an exception on writes to them.
+	ru_csr_set(s, 0x7A0, 0)
+	ru_li(s, 10, 0x88)
+	ru_csr_set(s, 0x7A5, 10)
+	// a range (128), in machine mode (64), writes (2)
+	ru_li(s, 10, 0xC2)
+	ru_csr_set(s, 0x7A1, 10)
+	// The zero above the ones says how large the range is.
+	ru_li(s, 10, 0x3FC80000 | 63)
+	ru_csr_set(s, 0x7A2, 10)
 	// Globals are 0.
 	ru_op(s, RV_MV, 10, 3, 0)
 	ru_address(s, 11, RA_GLOBALS_END)

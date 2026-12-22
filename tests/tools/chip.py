@@ -197,6 +197,8 @@ PLANTS = [
     ("long branches are taken as short", "compiler/rv_enc.lych", "if off >= -4096 && off <= 4094 { return 4 }", "if off >= -8192 && off <= 8190 { return 4 }"),
     ("copies are followed after the original changed", "compiler/rv_flow.lych", "if from[m] == x { from[m] = -1 }", ""),
     ("release forgets a register", "compiler/rv_stubs.lych", "regs := [1, 10, 11, 12, 13, 14, 15,", "regs := [1, 10, 11, 12, 13, 14, 14,"),
+    ("a full stack is not watched on the C3", "compiler/rv_stubs.lych", "ru_li(s, 10, 0xC2)", "ru_li(s, 10, 0xC1)"),
+    ("a large frame passes the watched addresses of the C3", "compiler/rv_emit.lych", "rv_store_frame(e, 1, at)", ""),
     ("what is left of a divided block is lost", "std/os_chip_heap.lych", "__heap_give((b + size) & 4294967295, (have - size) & 4294967295, false)", ""),
     ("a block that was taken stays in the list", "std/os_chip_heap.lych", "__st(prev, next)", ""),
     ("a half of rounding goes up instead of to even", "std/os_chip_float.lych", "if low == 0x200 { sig = sig & -2 }", ""),
