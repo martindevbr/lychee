@@ -137,6 +137,14 @@ fn bk_allocate(p BkProg) []?RaAlloc {
 	return out
 }
 
+// The name as a trace shows it, or "" for a function of the runtime.
+fn bk_shown(name str) str {
+	if starts_with(name, "__lambda") { return "function literal" }
+	if starts_with(name, "__test_") { return "test" }
+	if starts_with(name, "__") { return "" }
+	return replace(split(name, "(")[0], "'", "")
+}
+
 fn bk_homes(a RaAlloc) str {
 	parts := make([]str, 0)
 	for v in a.order { append(parts, "v${v}=${ra_home(a.loc[v])}") }

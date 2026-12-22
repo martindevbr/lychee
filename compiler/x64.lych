@@ -23,6 +23,7 @@ import "tast.lych"
 import "x64_asm.lych"
 import "x64_func.lych"
 import "x64_operands.lych"
+import "x64_trace.lych"
 
 // Count of a static object: large enough never to reach zero.
 const XM_IMMORTAL = 0x40000000
@@ -368,110 +369,6 @@ fn xm_hex_text(code []byte) str {
 		append(out, digits[c & 15])
 	}
 	return str(out)
-}
-
-// Appends [length][bytes, 8 to a word] to a table and returns its word index.
-fn xm_text(t []int, s str) int {
-	at := len(t)
-	append(t, len(s))
-	k := 0
-	while k < len(s) {
-		w := 0
-		for j in 0..min(8, len(s) - k) { w = w | (int(s[k + j]) << (8 * j)) }
-		append(t, w)
-		k += 8
-	}
-	return at
-}
-
-// The word index of the name of function f, each written once.
-fn xm_name(g XmGen, t []int, names map[int]int, f int) int {
-	if !has(names, f) { names[f] = xm_text(t, g.p.cx.prog.funcs[f].name) }
-	return names[f]
-}
-
-// The entry of a copy among the half words: the entry of the copy around it (0 for none), its
-// name, and the place of the call it replaced. Returns where it is.
-fn xm_copy_entry(g XmGen, t []int, half []int, seen map[int]int, names map[int]int, copy int) int {
-	if copy == 0 { return 0 }
-	if has(seen, copy) { return seen[copy] }
-	all := g.p.copies
-	up := xm_copy_entry(g, t, half, seen, names, ir_copy(all.ats[copy]))
-	seen[copy] = len(half)
-	append(half, up)
-	append(half, xm_name(g, t, names, all.funcs[copy]))
-	append(half, ir_place(all.ats[copy]))
-	return seen[copy]
-}
-
-// File and line of a place, where the reader of the table has them.
-fn xm_site_word(at int) int {
-	return ((at >> 20) << 32) | ((at & 0xFFFFF) << 44)
-}
-
-// Writes the stack trace table to the constants and returns its offset. All words are 8
-// bytes; `__trace` in the prelude reads it.
-//
-//   [number of functions] [word index of the file table | half words << 32]
-//   per function, by address: [start | end << 32] [depth | name << 32] [sites | prologue << 32]
-//     start, end: offsets in the code; depth: bytes from rsp to the return address in the body;
-//     name: word index of [length][bytes]; sites: word index of
-//     [n | list << 32][site...];
-//     prologue: word index of [n][offset << 32 | depth ...], offsets from start
-//   site: return address - start (24 bits) | words pushed below the frame << 24 |
-//         file << 32 | line << 44
-//   list: 0, or where the half words have the copy entry of each site, 0 for its own code
-//   half words, of 32 bits, after the names of the files. Copy entry: [entry of the copy
-//     around it, or 0] [name] [line | file << 20 of the call it replaced]
-//   file table: [n][word index of each name]
-fn xm_trace_table(g XmGen) int {
-	prog := g.p.cx.prog
-	// A function that calls nothing and has no frame is never on the way up from an error.
-	frames := filter(g.frames, f => len(f.asm.site_ret) > 0 || len(f.asm.bound_at) > 0)
-	t := [len(frames), 0]
-	head := len(t)
-	for _ in 0..3 * len(frames) { append(t, 0) }
-	half := [0]
-	seen := make(map[int]int)
-	names := make(map[int]int)
-	for k, f in frames {
-		a := f.asm
-		name := xm_name(g, t, names, f.func)
-		sites := len(t)
-		append(t, len(a.site_ret))
-		// A function with copies of others in it has a list of them, one for each site.
-		if any(a.site_place, p => ir_copy(p) != 0) { t[sites] = t[sites] | (1 << 32) }
-		// The sites are in the order of the code already.
-		for j, ret in a.site_ret {
-			at := ir_place(a.site_place[j])
-			append(t, (ret & 0xFFFFFF) | (a.site_extra[j] << 24) | xm_site_word(at))
-		}
-		if t[sites] >> 32 != 0 {
-			list := map(a.site_place, p => xm_copy_entry(g, t, half, seen, names, ir_copy(p)))
-			t[sites] = len(list) | (len(half) << 32)
-			for c in list { append(half, c) }
-		}
-		bounds := len(t)
-		append(t, len(a.bound_at))
-		for j, off in a.bound_at { append(t, (off << 32) | a.bound_depth[j]) }
-		t[head + 3 * k] = f.start | (f.end << 32)
-		t[head + 3 * k + 1] = f.depth | (name << 32)
-		t[head + 3 * k + 2] = sites | (bounds << 32)
-	}
-	t[1] = len(t)
-	append(t, len(prog.files))
-	files := len(t)
-	for _ in prog.files { append(t, 0) }
-	for i, f in prog.files { t[files + i] = xm_text(t, f) }
-	t[1] = t[1] | (len(t) << 32)
-	if len(half) % 2 == 1 { append(half, 0) }
-	for i in 0..len(half) / 2 { append(t, half[2 * i] | (half[2 * i + 1] << 32)) }
-	out := g.out.consts
-	while len(out) % 8 != 0 { append(out, 0) }
-	off := len(out)
-	for w in t { xm_le(out, w, 8) }
-	g.trace = 8 * len(t)
-	return off
 }
 
 // Machine code, in hexadecimal, of the primitives that Lychee cannot express: the globals
