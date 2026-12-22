@@ -2,8 +2,10 @@
 
 // Header words: len, keys, vals, table, capacity, table capacity, key kind (0 int, 1 str),
 // whether the values are references, used. The entries sit in two arrays in insertion
-// order; the table holds entry numbers plus one and is searched by linear probing, at most
-// half full. delete leaves a hole in the arrays (key and value 0) and takes the entry out of
+// order; the table is searched by linear probing, at most half full. A place of it that is
+// taken has the entry number plus one in its lower half and the upper half of the hash of the
+// key in its upper half. That half also says where the search for a key starts, so a key is only
+// looked at when it is almost surely the right one, and a table grows without the keys. delete leaves a hole in the arrays (key and value 0) and takes the entry out of
 // the table, so it costs the same as a lookup: `used` counts entries and holes, `len` the
 // entries. The holes are squeezed out before anything walks the arrays and when they fill up.
 
@@ -32,10 +34,24 @@ fn __map_new(kind int, valref int) int {
 	return m
 }
 
+// The upper half of a hash is the part that is used, because a product mixes every lower bit
+// into it. Two products with a fold between them: after one alone, keys that differ only in
+// their highest bits would all start at the same place, and anybody can send such keys.
+
+// Hash of a text of n bytes, up to 7, that are all in the word w with zeros above them.
+fn __short_hash(w int, n int) int {
+	h := (__hseed ^ w ^ (n << 56)) * -7046029254386353131
+	return (h ^ ((h >> 32) & 4294967295)) * 0xD6E8FEB86659FD93
+}
+
 // Hash of the text at k: eight bytes at a time, each word multiplied in and folded.
 fn __str_hash(k int) int {
 	n := __ld(k)
 	p := __ld(k + 16)
+	if n < 8 {
+		if n == 0 { return __short_hash(0, 0) }
+		return __short_hash(__tail(p, n), n)
+	}
 	h := __hseed ^ n * -7046029254386353131
 	i := 0
 	while i + 8 <= n {
@@ -47,15 +63,16 @@ fn __str_hash(k int) int {
 		h = (h ^ __tail(p + i, n - i)) * -7046029254386353131
 		h = h ^ ((h >> 32) & 4294967295)
 	}
-	h = h * 0xD6E8FEB86659FD93
-	return h ^ ((h >> 32) & 4294967295)
+	return h * 0xD6E8FEB86659FD93
+}
+
+fn __int_hash(k int) int {
+	h := __wmul(k ^ __hseed, -7046029254386353131)
+	return __wmul(h ^ ((h >> 32) & 4294967295), 0xD6E8FEB86659FD93)
 }
 
 fn __map_hash(kind int, k int) int {
-	if kind == 0 {
-		x := __wmul(k ^ __hseed, -7046029254386353131)
-		return x ^ (x >> 29)
-	}
+	if kind == 0 { return __int_hash(k) }
 	return __str_hash(k)
 }
 
@@ -64,33 +81,62 @@ fn __map_keq(kind int, a int, b int) bool {
 	return __ld(a) == __ld(b) && __texteq(__ld(a + 16), __ld(b + 16), __ld(a))
 }
 
-// Address of the value stored for k, or 0 when the key is absent. Int keys probe without
-// any call, so the loop keeps its values in caller-saved registers.
+// Address of the value stored for k, or 0 when the key is absent.
 fn __map_slot(m int, k int) int {
 	if __ld(m + 48) != 0 { return __map_slot_s(m, k) }
+	return __map_slot_i(m, k)
+}
+
+fn __map_slot_i(m int, k int) int {
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
-	keys := __ld(m + 8)
-	x := __wmul(k ^ __hseed, -7046029254386353131)
-	i := (x ^ (x >> 29)) & mask
+	keys := __ld(m + 8) - 8
+	h := __int_hash(k)
+	i := (h >> 32) & mask
 	while true {
 		e := __ld(tab + i * 8)
 		if e == 0 { return 0 }
-		if __ld(keys + (e - 1) * 8) == k { return __ld(m + 16) + (e - 1) * 8 }
+		if (e ^ h) >> 32 == 0 {
+			at := (e & 4294967295) * 8
+			if __ld(keys + at) == k { return __ld(m + 16) - 8 + at }
+		}
 		i = (i + 1) & mask
 	}
 }
 
-// The same for str keys. Few values live across the comparison: the others are loaded again.
+// The same for str keys. The bytes of a short one are compared as the word that was hashed.
 fn __map_slot_s(m int, k int) int {
-	i := __str_hash(k) & (__ld(m + 40) - 1)
 	n := __ld(k)
+	if n >= 8 || n == 0 { return __map_slot_long(m, k, n) }
+	w := __tail(__ld(k + 16), n)
+	h := __short_hash(w, n)
+	i := h >> 32
 	while true {
+		i = i & (__ld(m + 40) - 1)
 		e := __ld(__ld(m + 24) + i * 8)
 		if e == 0 { return 0 }
-		key := __ld(__ld(m + 8) + (e - 1) * 8)
-		if __ld(key) == n && __texteq(__ld(key + 16), __ld(k + 16), n) { return __ld(m + 16) + (e - 1) * 8 }
-		i = (i + 1) & (__ld(m + 40) - 1)
+		if (e ^ h) >> 32 == 0 {
+			at := (e & 4294967295) * 8 - 8
+			key := __ld(__ld(m + 8) + at)
+			if __ld(key) == n && __tail(__ld(key + 16), n) == w { return __ld(m + 16) + at }
+		}
+		i += 1
+	}
+}
+
+fn __map_slot_long(m int, k int, n int) int {
+	h := __str_hash(k)
+	i := h >> 32
+	while true {
+		i = i & (__ld(m + 40) - 1)
+		e := __ld(__ld(m + 24) + i * 8)
+		if e == 0 { return 0 }
+		if (e ^ h) >> 32 == 0 {
+			at := (e & 4294967295) * 8 - 8
+			key := __ld(__ld(m + 8) + at)
+			if __ld(key) == n && __texteq(__ld(key + 16), __ld(k + 16), n) { return __ld(m + 16) + at }
+		}
+		i += 1
 	}
 }
 
@@ -130,17 +176,18 @@ fn __map_has(m int, k int) bool {
 	return __map_slot(m, k) != 0
 }
 
-// Builds a table of tcap places for a map without holes.
+// Puts the entries of the table into a new one of tcap places. The keys are not looked at.
 fn __map_rehash(m int, tcap int) {
 	old := __ld(m + 24)
 	tab := __alloc(tcap * 8)
-	kind := __ld(m + 48)
-	keys := __ld(m + 8)
 	mask := tcap - 1
-	for e in 0..__ld(m) {
-		i := __map_hash(kind, __ld(keys + e * 8)) & mask
-		while __ld(tab + i * 8) != 0 { i = (i + 1) & mask }
-		__st(tab + i * 8, e + 1)
+	for k in 0..__ld(m + 40) {
+		e := __ld(old + k * 8)
+		if e != 0 {
+			i := (e >> 32) & mask
+			while __ld(tab + i * 8) != 0 { i = (i + 1) & mask }
+			__st(tab + i * 8, e)
+		}
 	}
 	__st(m + 24, tab)
 	__st(m + 40, tcap)
@@ -160,7 +207,7 @@ fn __map_compact(m int) {
 	to := __raw(used * 8)
 	for i in 0..tcap {
 		e := __ld(tab + i * 8)
-		if e != 0 { __st(to + (e - 1) * 8, 1) }
+		if e != 0 { __st(to + (e & 4294967295) * 8 - 8, 1) }
 	}
 	w := 0
 	for e in 0..used {
@@ -177,7 +224,7 @@ fn __map_compact(m int) {
 	}
 	for i in 0..tcap {
 		e := __ld(tab + i * 8)
-		if e != 0 { __st(tab + i * 8, __ld(to + (e - 1) * 8)) }
+		if e != 0 { __st(tab + i * 8, (e & -4294967296) | __ld(to + (e & 4294967295) * 8 - 8)) }
 	}
 	__rawfree(to)
 	__st(m + 64, w)
@@ -201,6 +248,7 @@ fn __map_set(m int, k int, v int) {
 		__map_compact(m)
 		n = __ld(m)
 		if n * 2 > room {
+			if room >> 31 != 0 { __trap("a map holds at most 2147483648 entries", "") }
 			nk := __alloc(room * 16)
 			nv := __alloc(room * 16)
 			__copy(nk, __ld(m + 8), n * 8)
@@ -221,9 +269,10 @@ fn __map_set(m int, k int, v int) {
 	__st(m + 64, n + 1)
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
-	i := __map_hash(__ld(m + 48), k) & mask
+	h := __map_hash(__ld(m + 48), k)
+	i := (h >> 32) & mask
 	while __ld(tab + i * 8) != 0 { i = (i + 1) & mask }
-	__st(tab + i * 8, n + 1)
+	__st(tab + i * 8, (h & -4294967296) | (n + 1))
 }
 
 fn __map_del(m int, k int) {
@@ -231,15 +280,18 @@ fn __map_del(m int, k int) {
 	mask := __ld(m + 40) - 1
 	tab := __ld(m + 24)
 	keys := __ld(m + 8)
-	i := __map_hash(kind, k) & mask
+	h := __map_hash(kind, k)
+	i := (h >> 32) & mask
 	e := 0
 	while true {
 		e = __ld(tab + i * 8)
 		if e == 0 { return }
-		if __map_keq(kind, __ld(keys + (e - 1) * 8), k) { break }
+		if (e ^ h) >> 32 == 0 {
+			e = (e & 4294967295) - 1
+			if __map_keq(kind, __ld(keys + e * 8), k) { break }
+		}
 		i = (i + 1) & mask
 	}
-	e -= 1
 	vals := __ld(m + 16)
 	key := __ld(keys + e * 8)
 	val := __ld(vals + e * 8)
@@ -252,12 +304,12 @@ fn __map_del(m int, k int) {
 		j = (j + 1) & mask
 		e2 := __ld(tab + j * 8)
 		if e2 == 0 { break }
-		h := __map_hash(kind, __ld(keys + (e2 - 1) * 8)) & mask
+		from := (e2 >> 32) & mask
 		stays := false
 		if i <= j {
-			stays = i < h && h <= j
+			stays = i < from && from <= j
 		} else {
-			stays = i < h || h <= j
+			stays = i < from || from <= j
 		}
 		if !stays {
 			__st(tab + i * 8, e2)
