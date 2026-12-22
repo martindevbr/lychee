@@ -329,6 +329,9 @@ fn string(lx: &mut Lexer, start: Pos) -> Result<Vec<Part>, Diag> {
                                     lx.bump();
                                 }
                                 b'"' => break,
+                                // `"unclosed ${"`: the quote meant to close the text opened
+                                // another, and every quote after it would be misread.
+                                b'\n' => return Err(Diag::new(Pos { file: lx.file, line, col: col - 2 }, "E001", "this `${` has no `}`", "for the characters themselves write `\\${`")),
                                 _ => {}
                             }
                         }

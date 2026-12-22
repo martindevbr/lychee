@@ -326,6 +326,7 @@ fn ckt_cases() []str {
 		"import \"std/db\"\nfn main() ! {\n\tdb_inserts(\"x\")\n\tdb_zzzzzzzzzzz()\n}\n",
 		"fn main() {\n\tfor i in 0..10 step 2 { println(i) }\n\tstep := 3\n\tfor i in 0..step { println(i) }\n}\n",
 		"fn main() {\n\tfor i, x := range [5, 6] { println(i, x) }\n\tfor _, x := range [5, 6] { println(x) }\n\tfor x := range [5, 6] { println(x) }\n}\n",
+		"fn main() {\n\tx := \"ok \${1 + 2}\"\n\tprintln(\"unclosed \${\")\n\tprintln(\"#\", x)\n}\n",
 	]
 }
 
@@ -654,6 +655,7 @@ fn ckt_expected() []str {
 		"t.lych:3:2 E011 unknown function 'db_inserts' | fix: did you mean `db_insert`?\nt.lych:4:2 E011 unknown function 'db_zzzzzzzzzzz' | fix: define it with `fn`, or import the module that has it (see `lychee spec`)",
 		"t.lych:2:17 E001 a range goes up by one, without a step | fix: use `while i < n { ... i += 2 }`, or compute the value: `for k in 0..5 { i := k * 2 }`",
 		"t.lych:4:8 E001 `for` iterates with 'in'; it does not take a condition | fix: a loop with a condition is `while cond { }`; iteration is `for x in items { }`, `for i, x in items { }` or `for i in 0..n { }`",
+		"t.lych:3:20 E001 this `\${` has no `}` | fix: for the characters themselves write `\\\${`",
 	]
 }
 
