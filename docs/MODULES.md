@@ -9,7 +9,9 @@ Each part is a file of `docs/modules/`; open only the one you need.
 | Section | |
 |---|---|
 | [std/math](modules/math.md) | Floating point math in pure Lychee. |
-| [std/time](modules/time.md) | Calendar dates in UTC, proleptic Gregorian calendar. |
+| [std/big](modules/big.md) | Whole numbers of any size and exact fractions. |
+| [std/decimal](modules/decimal.md) | Exact decimal numbers with explicit rounding, for money. |
+| [std/time](modules/time.md) | Dates, time zones, ISO 8601 and RFC 2822, sums and differences. |
 | [std/encoding](modules/encoding.md) | Hex and base64 text encodings of bytes. |
 | [std/hash](modules/hash.md) | Hash functions. |
 | [std/crypto](modules/crypto.md) | Cryptography. |

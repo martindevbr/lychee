@@ -204,7 +204,7 @@ def build(site):
 <dl>
 <div><dt>Run on a Mac or on ARM</dt><dd>It makes x86-64 executables for Windows and Linux, and WebAssembly.</dd></div>
 <div><dt>Free a cycle</dt><dd>Memory is counted by reference. Two values that point at each other stay allocated, so programs link by index.</dd></div>
-<div><dt>Return two values</dt><dd>There are no tuples and no big integers. On ten math problems this made the solutions 17% longer than in Python.</dd></div>
+<div><dt>Return two values</dt><dd>There are no tuples. On ten math problems, the solutions are 11% longer than in Python.</dd></div>
 <div><dt>Vouch for its cryptography</dt><dd>TLS and the ciphers are written in Lychee and pass the published test vectors. Nobody outside the project has audited them.</dd></div>
 </dl>
 </section>

@@ -4,6 +4,9 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- New modules `std/big` (integers of any size and exact fractions) and `std/decimal` (exact decimals for money, with the rounding named). `std/time` has time zones with daylight saving time, ISO 8601 and RFC 2822 in both directions, patterns such as `%d/%m/%Y`, sums, differences and ISO weeks. All three give the results of Python over 330,000 compared cases.
+- The website has a new design, a search over the documentation, and a home page whose programs are checked by the compiler when it is built.
+- The checking interpreter needs a fifth of the memory it did (2.1 GB instead of 9.9 for the tests of the database), and refuses memory that was set aside but not made usable.
 - New modules: `std/compress` (gzip, zlib and deflate, in pieces too, with a limit on what unpacks), `std/zip`, and `std/args`, which reads the arguments of a command into a struct or an enum from its usage text.
 - `http_serve` and files are sent with gzip when the client takes it, it pays and it is safe: an answer to a request with a cookie or `Authorization`, or one that sets a cookie, is left alone (BREACH). `Response{gzip: true}` allows it. The http client unpacks answers.
 

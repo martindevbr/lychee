@@ -1,0 +1,399 @@
+// Part of std/big: sizes, sums and products of magnitudes.
+
+// A magnitude is a list of 30-bit limbs, the lowest first, without zeros at the top: [] is 0.
+// Thirty bits leave room in an int for a sum of four products and what is carried in.
+const __BIG_M = 1073741823
+
+// From this many limbs on, Karatsuba's three products of half the size win over the plain
+// product.
+const __BIG_KARA = 48
+// The longest transform, in limbs of the product.
+const __BIG_NTT_MAX = 8388608
+
+fn __big_trim(a []int) {
+	n := len(a)
+	while n > 0 && a[n - 1] == 0 { n -= 1 }
+	if n < len(a) { __big_cut(a, n) }
+}
+
+fn __big_cut(a []int, n int) {
+	for i in n..len(a) { remove(a, len(a) - 1) }
+}
+
+// The limbs of n, for n >= 0.
+fn __big_small(n int) []int {
+	if n == 0 { return [] }
+	if n <= __BIG_M { return [n] }
+	if n < 1 << 60 { return [n & __BIG_M, n >> 30] }
+	return [n & __BIG_M, (n >> 30) & __BIG_M, n >> 60]
+}
+
+// How many bits a limb has: 0 for 0.
+fn __big_width(x int) int {
+	n := 0
+	if x >= 65536 {
+		x = x >> 16
+		n = 16
+	}
+	if x >= 256 {
+		x = x >> 8
+		n += 8
+	}
+	while x > 0 {
+		x = x >> 1
+		n += 1
+	}
+	return n
+}
+
+fn __big_len2(a []int) int {
+	if len(a) == 0 { return 0 }
+	return (len(a) - 1) * 30 + __big_width(a[len(a) - 1])
+}
+
+// -1, 0 or 1.
+fn __big_cmpm(a []int, b []int) int {
+	if len(a) != len(b) {
+		if len(a) < len(b) { return -1 }
+		return 1
+	}
+	i := len(a) - 1
+	while i >= 0 {
+		if a[i] != b[i] {
+			if a[i] < b[i] { return -1 }
+			return 1
+		}
+		i -= 1
+	}
+	return 0
+}
+
+fn __big_addm(a []int, b []int) []int {
+	if len(a) < len(b) { return __big_addm(b, a) }
+	n := len(a)
+	m := len(b)
+	out := make([]int, n)
+	c := 0
+	for i in 0..m {
+		t := __wadd(__wadd(a[i], b[i]), c)
+		out[i] = t & __BIG_M
+		c = t >> 30
+	}
+	for i in m..n {
+		t := __wadd(a[i], c)
+		out[i] = t & __BIG_M
+		c = t >> 30
+	}
+	if c > 0 { append(out, c) }
+	return out
+}
+
+// a - b, for a not below b.
+fn __big_subm(a []int, b []int) []int {
+	n := len(a)
+	m := len(b)
+	out := make([]int, n)
+	c := 0
+	for i in 0..m {
+		t := __wadd(__wsub(a[i], b[i]), c)
+		out[i] = t & __BIG_M
+		c = t >> 30
+	}
+	for i in m..n {
+		t := __wadd(a[i], c)
+		out[i] = t & __BIG_M
+		c = t >> 30
+	}
+	__big_trim(out)
+	return out
+}
+
+// a * k + add, for k and add of at most 30 bits.
+fn __big_mul1(a []int, k int, add int) []int {
+	n := len(a)
+	out := make([]int, n)
+	c := add
+	for i in 0..n {
+		t := __wadd(__wmul(a[i], k), c)
+		out[i] = t & __BIG_M
+		c = t >> 30
+	}
+	if c > 0 { append(out, c) }
+	if k == 0 { __big_trim(out) }
+	return out
+}
+
+// a * 2^s, for s >= 0.
+fn __big_shlm(a []int, s int) []int {
+	if len(a) == 0 { return [] }
+	w := s / 30
+	b := s % 30
+	n := len(a)
+	out := make([]int, n + w)
+	c := 0
+	for i in 0..n {
+		t := (a[i] << b) | c
+		out[w + i] = t & __BIG_M
+		c = t >> 30
+	}
+	if c > 0 { append(out, c) }
+	return out
+}
+
+// a / 2^s without the fraction.
+fn __big_shrm(a []int, s int) []int {
+	w := s / 30
+	b := s % 30
+	if w >= len(a) { return [] }
+	n := len(a) - w
+	out := make([]int, n)
+	for i in 0..n - 1 { out[i] = ((a[w + i] >> b) | (a[w + i + 1] << (30 - b))) & __BIG_M }
+	out[n - 1] = a[w + n - 1] >> b
+	__big_trim(out)
+	return out
+}
+
+// How many zero bits a has at the bottom.
+fn __big_twos(a []int) int {
+	i := 0
+	while i < len(a) && a[i] == 0 { i += 1 }
+	if i == len(a) { return 0 }
+	n := i * 30
+	x := a[i]
+	while x & 1 == 0 {
+		x = x >> 1
+		n += 1
+	}
+	return n
+}
+
+// Limbs [from, to) of a as a magnitude; what lies beyond a is 0.
+fn __big_part(a []int, from int, to int) []int {
+	to = min(to, len(a))
+	if from >= to { return [] }
+	out := a[from..to]
+	__big_trim(out)
+	return out
+}
+
+// True when transforms (std/big_ntt) win for n limbs by m, n not below m. Their time goes with
+// the length, a power of two; that of Karatsuba, in pieces of m, about with n * sqrt(m).
+fn __big_ntt_wins(n int, m int) bool {
+	if m < 1024 || n + m > __BIG_NTT_MAX { return false }
+	size := 2048
+	while size < n + m { size *= 2 }
+	return float(size) * 24.6 < float(n) * sqrt(float(m))
+}
+
+fn __big_mulm(a []int, b []int) []int {
+	if len(a) < len(b) { return __big_mulm(b, a) }
+	n := len(a)
+	m := len(b)
+	if m == 0 { return [] }
+	if m == 1 { return __big_mul1(a, b[0], 0) }
+	r := make([]int, n + m)
+	if m < __BIG_KARA {
+		__big_plain(r, 0, b, 0, m, a, 0, n)
+	} else if __big_ntt_wins(n, m) {
+		__big_ntt(r, 0, a, 0, n, b, 0, m, false)
+	} else {
+		// Pieces of a as long as b, each product added where it belongs.
+		t := make([]int, 4 * m + 256)
+		p := make([]int, 2 * m)
+		at := 0
+		while at + m <= n {
+			__big_kara(p, 0, a, at, b, 0, m, t, 0, false)
+			__big_onto(r, at, p, 2 * m)
+			at += m
+		}
+		if at < n {
+			q := __big_mulm(b, __big_part(a, at, n))
+			__big_onto(r, at, q, len(q))
+		}
+	}
+	__big_trim(r)
+	return r
+}
+
+fn __big_sqrm(a []int) []int {
+	n := len(a)
+	if n == 0 { return [] }
+	r := make([]int, 2 * n)
+	__big_kara(r, 0, a, 0, a, 0, n, make([]int, __big_room(n)), 0, true)
+	__big_trim(r)
+	return r
+}
+
+// The scratch room of __big_kara.
+fn __big_room(n int) int {
+	if n < __BIG_KARA { return 0 }
+	return 4 * n + 256
+}
+
+// r += p * 2^(30 at), over n limbs of p. The sum fits in r.
+fn __big_onto(r []int, at int, p []int, n int) {
+	c := 0
+	for i in 0..n {
+		t := __wadd(__wadd(r[at + i], p[i]), c)
+		r[at + i] = t & __BIG_M
+		c = t >> 30
+	}
+	i := at + n
+	while c != 0 {
+		t := r[i] + c
+		r[i] = t & __BIG_M
+		c = t >> 30
+		i += 1
+	}
+}
+
+// r[ro..] = a[ao..ao + an] * b[bo..bo + n], an + n limbs, by rows of four limbs of a.
+fn __big_plain(r []int, ro int, a []int, ao int, an int, b []int, bo int, n int) {
+	for i in ro..ro + n + an { r[i] = 0 }
+	i := 0
+	while i + 4 <= an {
+		x0 := a[ao + i]
+		x1 := a[ao + i + 1]
+		x2 := a[ao + i + 2]
+		x3 := a[ao + i + 3]
+		y1 := 0
+		y2 := 0
+		y3 := 0
+		c := 0
+		k := ro + i
+		for j in 0..n {
+			y0 := b[bo + j]
+			t := __wadd(__wadd(__wadd(__wmul(x0, y0), __wmul(x1, y1)), __wadd(__wmul(x2, y2), __wmul(x3, y3))), __wadd(r[k + j], c))
+			r[k + j] = t & __BIG_M
+			c = t >> 30
+			y3 = y2
+			y2 = y1
+			y1 = y0
+		}
+		t := c + x1 * y1 + x2 * y2 + x3 * y3
+		r[k + n] = t & __BIG_M
+		t = (t >> 30) + x2 * y1 + x3 * y2
+		r[k + n + 1] = t & __BIG_M
+		t = (t >> 30) + x3 * y1
+		r[k + n + 2] = t & __BIG_M
+		r[k + n + 3] = t >> 30
+		i += 4
+	}
+	while i < an {
+		r[ro + i + n] = __big_row(r, ro + i, a[ao + i], b, bo, n)
+		i += 1
+	}
+}
+
+// r[k..k + n] += x * b[bo..bo + n]; returns the carry.
+fn __big_row(r []int, k int, x int, b []int, bo int, n int) int {
+	c := 0
+	for j in 0..n {
+		t := __wadd(__wadd(__wmul(x, b[bo + j]), r[k + j]), c)
+		r[k + j] = t & __BIG_M
+		c = t >> 30
+	}
+	return c
+}
+
+// The square of n limbs: the products of different limbs once, doubled.
+fn __big_plain_sqr(r []int, ro int, a []int, ao int, n int) {
+	for i in ro..ro + 2 * n { r[i] = 0 }
+	for i in 0..n {
+		x := a[ao + i]
+		k := ro + i
+		t := r[k + i] + x * x
+		r[k + i] = t & __BIG_M
+		c := t >> 30
+		x = 2 * x
+		for j in i + 1..n {
+			t = __wadd(__wadd(__wmul(x, a[ao + j]), r[k + j]), c)
+			r[k + j] = t & __BIG_M
+			c = t >> 30
+		}
+		t = r[k + n] + c
+		r[k + n] = t & __BIG_M
+		if k + n + 1 < ro + 2 * n { r[k + n + 1] = t >> 30 }
+	}
+}
+
+// t[to..to + h] = |x - y| for x of h limbs and y of g, h or one fewer, that start at ao and
+// at ao + h; true when y is larger.
+fn __big_apart(t []int, to int, a []int, ao int, h int, g int) bool {
+	c := 0
+	for i in 0..g {
+		d := __wadd(__wsub(a[ao + i], a[ao + h + i]), c)
+		t[to + i] = d & __BIG_M
+		c = d >> 30
+	}
+	if g < h {
+		d := a[ao + g] + c
+		t[to + g] = d & __BIG_M
+		c = d >> 30
+	}
+	if c == 0 { return false }
+	// Below zero: the other sign.
+	c = 0
+	for i in 0..h {
+		d := c - t[to + i]
+		t[to + i] = d & __BIG_M
+		c = d >> 30
+	}
+	return true
+}
+
+// r[ro..ro + 2n] = a[ao..ao + n] * b[bo..bo + n], with scratch room in t from `to` on. sqr
+// says that both are the same number.
+fn __big_kara(r []int, ro int, a []int, ao int, b []int, bo int, n int, t []int, to int, sqr bool) {
+	if n < __BIG_KARA {
+		if sqr {
+			__big_plain_sqr(r, ro, a, ao, n)
+		} else {
+			__big_plain(r, ro, a, ao, n, b, bo, n)
+		}
+		return
+	}
+	if __big_ntt_wins(n, n) {
+		__big_ntt(r, ro, a, ao, n, b, bo, n, sqr)
+		return
+	}
+	h := (n + 1) / 2
+	g := n - h
+	neg := false
+	if sqr {
+		__big_apart(t, to, a, ao, h, g)
+		__big_kara(t, to + 2 * h, t, to, t, to, h, t, to + 4 * h, true)
+	} else {
+		x := __big_apart(t, to, a, ao, h, g)
+		y := __big_apart(t, to + h, b, bo, h, g)
+		neg = x != y
+		__big_kara(t, to + 2 * h, t, to, t, to + h, h, t, to + 4 * h, false)
+	}
+	__big_kara(r, ro, a, ao, b, bo, h, t, to + 4 * h, sqr)
+	__big_kara(r, ro + 2 * h, a, ao + h, b, bo + h, g, t, to + 4 * h, sqr)
+	// The middle is low + high - (a0 - a1)(b0 - b1), added h limbs up.
+	c := 0
+	m := to + 2 * h
+	for i in 0..2 * h {
+		v := t[m + i]
+		if !neg { v = -v }
+		v = __wadd(__wadd(v, r[ro + i]), c)
+		if i < 2 * g { v = __wadd(v, r[ro + 2 * h + i]) }
+		t[to + i] = v & __BIG_M
+		c = v >> 30
+	}
+	k := 0
+	for i in 0..2 * h {
+		v := __wadd(__wadd(r[ro + h + i], t[to + i]), k)
+		r[ro + h + i] = v & __BIG_M
+		k = v >> 30
+	}
+	c += k
+	i := ro + 3 * h
+	while c != 0 {
+		v := r[i] + c
+		r[i] = v & __BIG_M
+		c = v >> 30
+		i += 1
+	}
+}

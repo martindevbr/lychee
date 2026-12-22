@@ -1,0 +1,282 @@
+// Part of std/time: ISO 8601, RFC 2822, and dates in a form of your own.
+
+// The time t in the zone as ISO 8601: 2026-12-18T17:43:56-03:00, with Z for the zone UTC.
+fn iso_text(t int, z Zone) str {
+	return __iso_text(t, z, "")
+}
+
+// The same for milliseconds since 1970, as unix_ms() gives them: 2026-12-18T20:43:56.250Z.
+fn iso_text_ms(ms int, z Zone) str {
+	return __iso_text(__time_div(ms, 1000), z, "." + __time_pad(__time_mod(ms, 1000), 3))
+}
+
+fn __iso_text(t int, z Zone, fraction str) str {
+	off := zone_offset(z, t)
+	s := date_iso(date_from_unix(t + off))
+	s = s[..len(s) - 1] + fraction
+	if off == 0 && z.name == "UTC" { return s + "Z" }
+	return s + __zone_sign(off, ":")
+}
+
+// Seconds since 1970 of an ISO 8601 time with its offset: "2026-12-18T17:43:56-03:00", also
+// "20261218T204356Z" and "2026-W51-5T20:43Z". A fraction of a second is dropped. Text without
+// an offset fails: read it with date_parse_iso, and give it a zone with zone_unix.
+fn iso_to_unix(s str) !int {
+	return __time_div(iso_to_unix_ms(s)?, 1000)
+}
+
+// The same in milliseconds; further digits of the fraction are dropped.
+fn iso_to_unix_ms(s str) !int {
+	shown := s[..min(len(s), 60)]
+	bad := "date: not an ISO 8601 time with an offset: '${shown}'"
+	year := __time_digits(s, 0, 4)
+	if year < 0 { fail bad }
+	at := 4
+	dash := len(s) > 4 && s[4] == '-'
+	if dash { at = 5 }
+	days := 0
+	if at < len(s) && s[at] == 'W' {
+		week := __time_digits(s, at + 1, 2)
+		at += 3
+		if dash {
+			if at >= len(s) || s[at] != '-' { fail bad }
+			at += 1
+		}
+		day := __time_digits(s, at, 1)
+		at += 1
+		last := iso_week(Date{year: year, month: 12, day: 28}).week
+		if week < 1 || week > last || day < 1 || day > 7 { fail "date: week or day out of range in '${shown}'" }
+		days = __time_days(date_of_week(year, week, day % 7))
+	} else {
+		month := __time_digits(s, at, 2)
+		at += 2
+		if dash {
+			if at >= len(s) || s[at] != '-' { fail bad }
+			at += 1
+		}
+		day := __time_digits(s, at, 2)
+		at += 2
+		if month < 0 || day < 0 { fail bad }
+		if month < 1 || month > 12 || day < 1 || day > days_in_month(year, month) { fail "date: day out of range in '${shown}'" }
+		days = __time_days(Date{year: year, month: month, day: day})
+	}
+	if at >= len(s) || (s[at] != 'T' && s[at] != ' ') { fail bad }
+	at += 1
+	hour := __time_digits(s, at, 2)
+	at += 2
+	colon := at < len(s) && s[at] == ':'
+	if colon { at += 1 }
+	minute := __time_digits(s, at, 2)
+	at += 2
+	second := 0
+	if at < len(s) && ((colon && s[at] == ':') || (!colon && is_digit(s[at]))) {
+		if colon { at += 1 }
+		second = __time_digits(s, at, 2)
+		at += 2
+	}
+	if hour < 0 || minute < 0 || second < 0 { fail bad }
+	if hour > 23 || minute > 59 || second > 59 { fail "date: time out of range in '${shown}'" }
+	ms := 0
+	if at < len(s) && (s[at] == '.' || s[at] == ',') {
+		from := at + 1
+		at = from
+		while at < len(s) && is_digit(s[at]) {
+			if at < from + 3 { ms = ms * 10 + (s[at] - '0') }
+			at += 1
+		}
+		if at == from { fail bad }
+		for i in at - from..3 { ms *= 10 }
+	}
+	if at == len(s) { fail "date: no offset in '${shown}': add Z or -03:00, or read it with date_parse_iso and zone_unix" }
+	off := 0
+	if s[at..] != "Z" { off = __time_offset(s, at) catch e { fail bad } }
+	return (days * 86400 + hour * 3600 + minute * 60 + second - off) * 1000 + ms
+}
+
+// Reads +hh, +hhmm, +hh:mm and +hh:mm:ss up to the end of s, in seconds.
+fn __time_offset(s str, at int) !int {
+	if len(s) < at + 3 || (s[at] != '+' && s[at] != '-') { fail "" }
+	hour := __time_digits(s, at + 1, 2)
+	minute := 0
+	second := 0
+	left := s[at + 3..]
+	if len(left) == 2 {
+		minute = __time_digits(left, 0, 2)
+	} else if len(left) == 3 || len(left) == 6 {
+		if left[0] != ':' { fail "" }
+		minute = __time_digits(left, 1, 2)
+		if len(left) == 6 {
+			if left[3] != ':' { fail "" }
+			second = __time_digits(left, 4, 2)
+		}
+	} else if left != "" {
+		fail ""
+	}
+	if hour < 0 || hour > 23 || minute < 0 || minute > 59 || second < 0 || second > 59 { fail "" }
+	off := hour * 3600 + minute * 60 + second
+	if s[at] == '-' { return -off }
+	return off
+}
+
+// The time t in the zone as mail and RSS write it (RFC 2822): Fri, 18 Dec 2026 17:43:56 -0300.
+fn rfc2822_text(t int, z Zone) str {
+	// This form has no seconds in the offset; the same moment is shown with whole minutes.
+	off := zone_offset(z, t)
+	off -= off % 60
+	d := date_from_unix(t + off)
+	return "${weekday_name(d.weekday)[..3]}, ${__time_pad(d.day, 2)} ${month_name(d.month)[..3]} ${__time_pad(d.year, 4)} ${date_iso(d)[len(date_iso(d)) - 9..len(date_iso(d)) - 1]} ${__zone_sign(off, "")}"
+}
+
+// Seconds since 1970 of such a text, also of the Date of HTTP, which ends with GMT, and of the
+// old forms: no weekday, no seconds, years of two digits, EST and the other names of RFC 822,
+// comments in parentheses.
+fn rfc2822_to_unix(s str) !int {
+	shown := s[..min(len(s), 60)]
+	bad := "date: not an RFC 2822 date: '${shown}'"
+	// Words between spaces, without comments; a comma ends a word.
+	clean := make([]byte, 0)
+	depth := 0
+	for i in 0..len(s) {
+		c := s[i]
+		if c == '(' { depth += 1 }
+		if depth == 0 && c == ',' {
+			push(clean, ", ")
+		} else if depth == 0 && !is_space(c) {
+			append(clean, c)
+		} else {
+			append(clean, ' ')
+		}
+		if c == ')' { depth -= 1 }
+		if depth < 0 { fail bad }
+	}
+	w := filter(split(str(clean), " "), x => x != "")
+	if depth != 0 || len(w) == 0 { fail bad }
+	if ends_with(w[0], ",") {
+		if !any([0, 1, 2, 3, 4, 5, 6], k => lower(w[0]) == lower(weekday_name(k)[..3]) + ",") { fail bad }
+		remove(w, 0)
+	}
+	if len(w) != 5 || !is_digits(w[0]) || len(w[0]) > 2 || !is_digits(w[2]) { fail bad }
+	day := __time_digits(w[0], 0, len(w[0]))
+	month := 0
+	for k in 1..13 {
+		if lower(w[1]) == lower(month_name(k)[..3]) { month = k }
+	}
+	year := __time_digits(w[2], 0, min(len(w[2]), 5))
+	if len(w[2]) == 2 && year < 50 {
+		year += 2000
+	} else if len(w[2]) == 2 || len(w[2]) == 3 {
+		year += 1900
+	} else if len(w[2]) != 4 {
+		fail bad
+	}
+	if month == 0 { fail bad }
+	if day < 1 || day > days_in_month(year, month) { fail "date: day out of range in '${shown}'" }
+	clock := w[3]
+	hour := __time_digits(clock, 0, 2)
+	minute := __time_digits(clock, 3, 2)
+	second := 0
+	if len(clock) == 8 && clock[5] == ':' { second = __time_digits(clock, 6, 2) } else if len(clock) != 5 { fail bad }
+	if clock[2] != ':' || hour < 0 || minute < 0 || second < 0 { fail bad }
+	// 60 is a leap second, the first of the next minute here.
+	if hour > 23 || minute > 59 || second > 60 { fail "date: time out of range in '${shown}'" }
+	off := 0
+	zone := w[4]
+	if zone[0] == '+' || zone[0] == '-' {
+		if len(zone) != 5 { fail bad }
+		off = __time_offset(zone, 0) catch e { fail bad }
+	} else {
+		names := {"UT": 0, "GMT": 0, "UTC": 0, "Z": 0, "EST": -5, "EDT": -4, "CST": -6, "CDT": -5, "MST": -7, "MDT": -6, "PST": -8, "PDT": -7}
+		if !has(names, upper(zone)) { fail "date: unknown time zone '${zone}' in '${shown}'" }
+		off = names[upper(zone)] * 3600
+	}
+	return date_to_unix(Date{year: year, month: month, day: day, hour: hour, minute: minute, second: second}) - off
+}
+
+// A date in the form that a pattern gives, with the letters of strftime: date_format(d,
+// "%d/%m/%Y %H:%M") is "18/12/2026 20:43". %Y %y year, %m %B %b month as number, name, short
+// name, %d day, %H hour, %I hour of 12 with %p AM or PM, %M minute, %S second, %A %a weekday,
+// %j day of the year, %% a percent sign. Another letter stops the program.
+fn date_format(d Date, pattern str) str {
+	out := make([]byte, 0)
+	i := 0
+	while i < len(pattern) {
+		c := pattern[i]
+		i += 1
+		if c != '%' {
+			append(out, c)
+			continue
+		}
+		if i == len(pattern) { __trap("date_format: the pattern ends with %", "std/time") }
+		push(out, __time_field(d, pattern[i]))
+		i += 1
+	}
+	return str(out)
+}
+
+fn __time_field(d Date, c byte) str {
+	if c == 'Y' { return __time_pad(d.year, 4) }
+	if c == 'y' { return __time_pad(__time_mod(d.year, 100), 2) }
+	if c == 'm' { return __time_pad(d.month, 2) }
+	if c == 'B' { return month_name(d.month) }
+	if c == 'b' { return month_name(d.month)[..min(3, len(month_name(d.month)))] }
+	if c == 'd' { return __time_pad(d.day, 2) }
+	if c == 'H' { return __time_pad(d.hour, 2) }
+	if c == 'I' { return __time_pad(__time_mod(d.hour - 1, 12) + 1, 2) }
+	if c == 'p' {
+		if d.hour < 12 { return "AM" }
+		return "PM"
+	}
+	if c == 'M' { return __time_pad(d.minute, 2) }
+	if c == 'S' { return __time_pad(d.second, 2) }
+	if c == 'A' { return weekday_name(weekday_of(d.year, d.month, d.day)) }
+	if c == 'a' { return weekday_name(weekday_of(d.year, d.month, d.day))[..3] }
+	if c == 'j' { return __time_pad(day_of_year(d), 3) }
+	if c == '%' { return "%" }
+	__trap("date_format: no such letter: %${chr(c)}", "std/time")
+	return ""
+}
+
+// Reads text of the form that a pattern gives: date_parse("18/12/2026", "%d/%m/%Y")?. The
+// letters are %Y %m %d %H %M %S and %%, each with one digit up to its full width. A month
+// or a day that is not in the pattern is 1.
+fn date_parse(s str, pattern str) !Date {
+	d := Date{year: 1970, month: 1, day: 1}
+	at := 0
+	i := 0
+	while i < len(pattern) {
+		c := pattern[i]
+		i += 1
+		if c == '%' && i < len(pattern) && pattern[i] != '%' {
+			c = pattern[i]
+			i += 1
+			from := at
+			most := 2
+			if c == 'Y' { most = 4 }
+			while at < len(s) && at < from + most && is_digit(s[at]) { at += 1 }
+			n := __time_digits(s, from, at - from)
+			if at == from || (c == 'Y' && at < from + 4) { fail "date: '${s[..min(len(s), 60)]}' is not of the form ${pattern}" }
+			if c == 'Y' {
+				d.year = n
+			} else if c == 'm' {
+				d.month = n
+			} else if c == 'd' {
+				d.day = n
+			} else if c == 'H' {
+				d.hour = n
+			} else if c == 'M' {
+				d.minute = n
+			} else if c == 'S' {
+				d.second = n
+			} else {
+				__trap("date_parse: it reads %Y %m %d %H %M %S, not %${chr(c)}", "std/time")
+			}
+			continue
+		}
+		if c == '%' && i < len(pattern) { i += 1 }
+		if at >= len(s) || s[at] != c { fail "date: '${s[..min(len(s), 60)]}' is not of the form ${pattern}" }
+		at += 1
+	}
+	if at < len(s) { fail "date: '${s[..min(len(s), 60)]}' is not of the form ${pattern}" }
+	if d.month < 1 || d.month > 12 || d.day < 1 || d.day > days_in_month(d.year, d.month) || d.hour > 23 || d.minute > 59 || d.second > 59 { fail "date: out of range in '${s}'" }
+	return date_from_unix(date_to_unix(d))
+}

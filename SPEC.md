@@ -129,7 +129,7 @@ run(["git", "log", x]) !RunResult    a program, no shell; r.code r.out r.err    
 
 `import "std/json"`: `json_encode(v)` gives compact text of any value. `json_decode[T](text)?` reads text into declared types, also `json_decode[[]Book](text)?`, and checks it: a missing or null field fails unless its type is `?T`, a wrong type fails, also a fraction for an int, and unknown keys are skipped. This is all that known JSON needs; for JSON of unknown shape see `lychee spec json`.
 
-`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `db` (a database in one file), `time` (dates), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee spec full` is the reference, rarely needed.
+`lychee spec http csv` prints how to use a module, several at a time. There are `http` (servers and clients), `web` (sites with sessions and forms), `ws`, `db` (a database in one file), `time` (dates, time zones), `csv`, `regex`, `args` (options and commands of a tool), `compress` (gzip), `zip`, `encoding`, `hash`, `crypto`, `template`, `url`, `math`, `big` (ints of any size, fractions), `decimal` (money), `linalg`, `solve`, `heap`, `deque`, `threads` (threads, channels, `select`, child processes, signals), `packages` (several files, packages). `lychee spec full` is the reference, rarely needed.
 
 ## Modules in detail
 
@@ -184,7 +184,49 @@ Enums encode as `"Name"` or `{"Name": value}`. Errors name the field: `field "[0
 
 ### std/time
 
-`import "std/time"`: `Date{year, month, day, hour, minute, second, weekday}` (weekday 0 is Sunday), `date_parse_iso("2026-01-05")?` (fails for a day that does not exist; also with a time), `date_iso(d) str`, `date_from_unix(t) Date`, `date_to_unix(d) int`, `days_in_month(year, month)`, `is_leap_year(year)`, `weekday_name(n)`, `month_name(n)`. Days between two dates: subtract their `date_to_unix` and divide by 86400.
+`import "std/time"`. A moment is an int, seconds since 1970 (`unix_time()`); a `Date{year, month, day, hour, minute, second, weekday}` (weekday 0 is Sunday) is what calendar and clock show.
+
+```
+z := zone_load("America/Sao_Paulo")?     // zone_local()?  zone_fixed(-10800)  zone_fixed(0) is UTC
+d := zone_date(z, t)                     // the Date there; in UTC date_from_unix(t)
+t = zone_unix(z, d)                      // and back, summer time included; in UTC date_to_unix(d)
+date_new(2026, 1, 5)  date_add_days(d, n)  date_add_months(d, n)  days_between(a, b)  months_between(a, b)    // t + 3600 is an hour later
+date_format(d, "%d/%m/%Y %H:%M")   date_parse("18/12/2026", "%d/%m/%Y")?   date_iso(d)   date_parse_iso("2026-01-05")?    // without a zone
+iso_text(t, z)   iso_to_unix("2026-12-18T17:43:56-03:00")?      // ISO 8601 with an offset
+rfc2822_text(t, z)   rfc2822_to_unix(s)?                        // mail, RSS, HTTP
+iso_week(d).week   day_of_year(d)   days_in_month(year, month)   is_leap_year(year)   weekday_name(n)   month_name(n)
+```
+
+### std/big
+
+`import "std/big"`: whole numbers of any size and exact fractions. Operators work on int and float only, so these are functions; `==` compares.
+
+```
+f := big(1)                                       // from an int or text; big_parse(s)? for text from outside
+for i in 1..101 { f = big_mul(f, big(i)) }        // big_add big_sub big_mul big_div big_rem big_mod big_gcd (a, b)
+println(big_text(f))                              // digits; big_int(x)? big_float(x)
+big_pow(x, n int)  big_pow_mod(b, e, m)  big_inv_mod(a, m)  big_isqrt(x)  big_cmp(a, b) < 0  big_neg(x)  big_abs(x)
+x := frac(1, 3)                                   // frac_of(a Big, b Big); frac_parse("3/4")? "0.75"
+println(frac_text(frac_add(x, frac(1, 2))))       // 5/6; frac_sub frac_mul frac_div frac_cmp (a, b), frac_pow(x, n), frac_float(x), x.num x.den
+```
+
+`fold(xs, frac(0, 1), frac_add)` sums a list, `sort(xs, big_less)` or `frac_less` sorts one.
+
+### std/decimal
+
+`import "std/decimal"`: exact decimal numbers, for money. 1.5 and 1.50 are the same number, and `==` compares.
+
+```
+price := dec("19.90")                             // from text, an int or a float; dec_parse(s)? for text from outside
+total := dec_mul(price, dec(3))                   // dec_add dec_sub dec_mul are exact; dec_sum(xs) dec_neg(x) dec_cmp(a, b) < 0 dec_sign(x)
+tax := dec_round(dec_mul(total, dec("0.175")), 2, HalfUp)    // or HalfEven HalfDown RoundUp RoundDown RoundCeil RoundFloor
+dec_div(total, dec(7), 2, HalfUp)                 // places and rounding always given
+dec_split(total, 3, 2)                            // parts that add up: 100 gives 33.34 33.33 33.33
+println(dec_fmt(total, 2), dec_group(total, 2, ".", ","), dec_text(total))     // 59.70 59,70 59.7
+dec_of_units(1250, 2)   dec_units(x, 2)?          // 12.5 from 1250 cents and back
+```
+
+In JSON structs keep it in a `str` field: `dec(item.price)`, `dec_text(x)`; a JSON number read into a `float` field is exact with `dec(x)` up to 15 digits. In database rows an `int` field of `dec_units(x, 2)?` cents sorts right, text does not.
 
 ### std/csv
 

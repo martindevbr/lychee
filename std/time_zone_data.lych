@@ -1,0 +1,319 @@
+// Part of std/time: where the data of a time zone comes from.
+
+import "std/fs"
+
+const __ZONE_DIRS = "/usr/share/zoneinfo /usr/lib/zoneinfo /usr/share/lib/zoneinfo /etc/zoneinfo"
+
+// The time zone with a name of the IANA database, "America/Sao_Paulo", from the data of the
+// system: files under /usr/share/zoneinfo on Linux, ICU and the registry on Windows. The
+// directory in the variable TZDIR comes first. "UTC" needs no data.
+fn zone_load(name str) !Zone {
+	if name == "UTC" { return zone_fixed(0) }
+	ok := name != "" && !contains(name, "..") && !contains(name, "//")
+	for c in name { ok = ok && (is_letter(c) || is_digit(c) || c == '_' || c == '/' || c == '+' || c == '-') }
+	if !ok || name[0] == '/' || name[len(name) - 1] == '/' { fail "not the name of a time zone: '${name[..min(len(name), 60)]}'" }
+	dirs := split(__ZONE_DIRS, " ")
+	if own := env("TZDIR") {
+		if data := __zone_file("${own}/${name}") { return __zone_named(zone_parse(data)?, name) }
+	}
+	if table := __os_zone(name) { return __zone_system(name, table) }
+	data_here := __os_name() == "windows"
+	for d in dirs {
+		if data := __zone_file("${d}/${name}") { return __zone_named(zone_parse(data)?, name) }
+		data_here = data_here || __os_is_dir(d)
+	}
+	if data_here { fail "no time zone '${name}': names are like America/Sao_Paulo" }
+	fail "this system has no time zone data: install the package tzdata, or carry the file of the zone in the program: zone_parse(embed(\"Sao_Paulo\"))"
+}
+
+// The time zone of this computer: the one of the variable TZ, or that of the system's settings.
+fn zone_local() !Zone {
+	if tz := env("TZ") {
+		if starts_with(tz, ":") { tz = tz[1..] }
+		if tz != "" {
+			z := zone_load(tz) catch e { return zone_rule(tz) catch f { fail "the variable TZ is '${tz}': ${e}" } }
+			return z
+		}
+	}
+	name := __os_zone_name()
+	if name != "" { return zone_load(name)? }
+	if data := __zone_file("/etc/localtime") { return __zone_named(zone_parse(data)?, "local") }
+	return zone_fixed(0)
+}
+
+fn __zone_file(path str) ?str {
+	if __os_is_dir(path) || !file_exists(path) { return none }
+	data := read_file(path) catch e { return none }
+	return data
+}
+
+fn __zone_named(z Zone, name str) Zone {
+	z.name = name
+	return z
+}
+
+// The zone from what the system knows of it. ICU has the whole history, but its data can be
+// years behind (2022g on a Windows 11 of 2026), so the registry of Windows is asked for the
+// years after that data, when both say the same about the four years before. When they do not,
+// Windows counts this place to a larger one, and only ICU knows its own rules.
+fn __zone_system(name str, table []int) Zone {
+	year := table[0]
+	z := Zone{name: name, offs: [table[1]]}
+	for i in 1..len(table) / 2 { __zone_push(z, table[2 * i], table[2 * i + 1]) }
+	from := date_to_unix(Date{year: year - 4, month: 1, day: 1})
+	to := date_to_unix(Date{year: year, month: 1, day: 1})
+	rows := __os_zone_years(name, year - 4, year + 30)
+	if len(rows) == 0 { return z }
+	k := bisect(z.times, from)
+	mine := Zone{name: name, times: z.times[..k], offs: z.offs[..k + 1]}
+	for y in 0..4 { __zone_add_year(mine, year - 4 + y, rows[y], from) }
+	k = bisect(z.times, to)
+	if mine.times != z.times[..k] || mine.offs != z.offs[..k + 1] { return z }
+	for y in year..__ZONE_LAST + 1 { __zone_add_year(mine, y, rows[min(y - year + 4, len(rows) - 1)], to) }
+	return mine
+}
+
+// Adds a year of the registry, a row as __os_zone_years gives them.
+fn __zone_add_year(z Zone, year int, row []int, after int) {
+	std := row[0]
+	dst := row[1]
+	start := __ZoneDay{kind: 'M', m: row[2], w: row[3], d: row[4], time: row[5]}
+	end := __ZoneDay{kind: 'M', m: row[6], w: row[7], d: row[8], time: row[9]}
+	first := date_to_unix(Date{year: year, month: 1, day: 1}) - z.offs[len(z.offs) - 1]
+	if row[2] == 0 {
+		__zone_push(z, max(first, after), std)
+		return
+	}
+	on := __zone_when(start, year) - std
+	off := __zone_when(end, year) - dst
+	if on < off {
+		__zone_push(z, max(first, after), std)
+		__zone_push(z, on, dst)
+		__zone_push(z, off, std)
+	} else {
+		__zone_push(z, max(first, after), dst)
+		__zone_push(z, off, std)
+		__zone_push(z, on, dst)
+	}
+}
+
+// n bytes at `at` as a number with sign, or 0 beyond the end.
+fn __zone_int(s str, at int, n int) int {
+	if at < 0 || at + n > len(s) { return 0 }
+	v := 0
+	for i in at..at + n { v = (v << 8) | s[i] }
+	k := 64 - 8 * n
+	return (v << k) >> k
+}
+
+// Reads a compiled time zone file (TZif, RFC 9636), such as those of /usr/share/zoneinfo.
+fn zone_parse(data str) !Zone {
+	if len(data) < 44 || data[..4] != "TZif" { fail "not a time zone file: it must start with TZif" }
+	at := 0
+	wide := 4
+	if data[4] >= '2' {
+		// The first block has 32-bit times, and is there for old programs.
+		at = 44 + __zone_block(data, 0, 4)?
+		wide = 8
+		if at + 44 > len(data) || data[at..at + 4] != "TZif" { fail "a time zone file cut short" }
+	}
+	size := __zone_block(data, at, wide)?
+	if __zone_int(data, at + 28, 4) != 0 { fail "a time zone file that counts leap seconds" }
+	n := __zone_int(data, at + 32, 4)
+	kinds := __zone_int(data, at + 36, 4)
+	times := at + 44
+	index := times + n * wide
+	info := index + n
+	offs := make([]int, 0)
+	first := 1 << 40
+	for k in 0..kinds {
+		off := __zone_int(data, info + 6 * k, 4)
+		if off <= -93600 || off >= 93600 { fail "a time zone file with an offset of ${off} seconds" }
+		append(offs, off)
+		if first == 1 << 40 && data[info + 6 * k + 4] == 0 { first = off }
+	}
+	if first == 1 << 40 || n == 0 { first = offs[0] }
+	z := Zone{name: "", offs: [first]}
+	last := 0
+	for i in 0..n {
+		t := __zone_int(data, times + i * wide, wide)
+		k := int(data[index + i])
+		if (i > 0 && t <= last) || k >= kinds { fail "a time zone file with changes out of order" }
+		last = t
+		// Before the time that a Date can hold: as if from the start.
+		if t < -(1 << 55) {
+			z.offs[0] = offs[k]
+			continue
+		}
+		__zone_push(z, t, offs[k])
+	}
+	if wide == 4 { return z }
+	end := find_from(data, "\n", at + 44 + size + 1)
+	if at + 44 + size >= len(data) || data[at + 44 + size] != '\n' || end < 0 { fail "a time zone file without its last line" }
+	rule := data[at + 45 + size..end]
+	if rule == "" { return z }
+	if n == 0 { last = -(1 << 60) }
+	__zone_extend(z, rule, last)?
+	return z
+}
+
+// The length of a block of a TZif file after its header, whose counts are checked.
+fn __zone_block(s str, at int, wide int) !int {
+	c := make([]int, 0)
+	for i in 0..6 { append(c, __zone_int(s, at + 20 + 4 * i, 4)) }
+	// isutcnt, isstdcnt, leapcnt, timecnt, typecnt, charcnt
+	for x in c {
+		if x < 0 || x > len(s) { fail "a time zone file cut short" }
+	}
+	size := c[3] * (wide + 1) + c[4] * 6 + c[5] + c[2] * (wide + 4) + c[1] + c[0]
+	if at + 44 + size > len(s) { fail "a time zone file cut short" }
+	if c[4] == 0 { fail "a time zone file without offsets" }
+	return size
+}
+
+// A time zone from a rule as in the variable TZ of POSIX: "<-03>3", or
+// "EST5EDT,M3.2.0,M11.1.0". It holds from 1900 on.
+fn zone_rule(rule str) !Zone {
+	z := Zone{name: rule, offs: [0]}
+	__zone_extend(z, rule, -(1 << 60))?
+	return z
+}
+
+struct __ZoneText {
+	s str
+	at int
+}
+
+// A date of a rule: kind 'M' for week w of month m on weekday d, 'J' for day d without
+// February 29, 'n' for day d from 0; `time` in seconds from midnight.
+struct __ZoneDay {
+	kind byte
+	m int
+	w int
+	d int
+	time int
+}
+
+// Adds to the table what the rule says after the time `after`.
+fn __zone_extend(z Zone, rule str, after int) ! {
+	t := __ZoneText{s: rule, at: 0}
+	bad := "not a time zone rule: '${rule[..min(len(rule), 60)]}'"
+	__zone_abbr(t) catch e { fail bad }
+	std := -(__zone_clock(t, 24) catch e { fail bad })
+	if after < -(1 << 55) { z.offs[0] = std }
+	if t.at == len(rule) {
+		if after > -(1 << 55) && z.offs[len(z.offs) - 1] != std { __zone_push(z, after, std) }
+		return
+	}
+	__zone_abbr(t) catch e { fail bad }
+	dst := std + 3600
+	if t.at < len(rule) && rule[t.at] != ',' { dst = -(__zone_clock(t, 24) catch e { fail bad }) }
+	from := __ZoneDay{kind: 'M', m: 3, w: 2, d: 0, time: 7200}
+	to := __ZoneDay{kind: 'M', m: 11, w: 1, d: 0, time: 7200}
+	if t.at < len(rule) {
+		from = __zone_day(t) catch e { fail bad }
+		to = __zone_day(t) catch e { fail bad }
+		if t.at < len(rule) { fail bad }
+	}
+	year := 1900
+	if after > date_to_unix(Date{year: 1900, month: 1, day: 1}) { year = date_from_unix(after).year - 1 }
+	for y in year..__ZONE_LAST + 1 {
+		on := __zone_when(from, y) - std
+		off := __zone_when(to, y) - dst
+		if on <= off {
+			if on > after { __zone_push(z, on, dst) }
+			if off > after { __zone_push(z, off, std) }
+		} else {
+			if off > after { __zone_push(z, off, std) }
+			if on > after { __zone_push(z, on, dst) }
+		}
+	}
+}
+
+// A name of three letters or more, or anything between < and >.
+fn __zone_abbr(t __ZoneText) ! {
+	from := t.at
+	if t.at < len(t.s) && t.s[t.at] == '<' {
+		end := find_from(t.s, ">", t.at)
+		if end < 0 { fail "" }
+		t.at = end + 1
+		return
+	}
+	while t.at < len(t.s) && is_letter(t.s[t.at]) { t.at += 1 }
+	if t.at < from + 3 { fail "" }
+}
+
+// hh, hh:mm or hh:mm:ss after an optional sign, in seconds.
+fn __zone_clock(t __ZoneText, most int) !int {
+	sign := 1
+	if t.at < len(t.s) && (t.s[t.at] == '-' || t.s[t.at] == '+') {
+		if t.s[t.at] == '-' { sign = -1 }
+		t.at += 1
+	}
+	total := __zone_number(t, most)? * 3600
+	unit := 60
+	while unit > 0 && t.at < len(t.s) && t.s[t.at] == ':' {
+		t.at += 1
+		total += __zone_number(t, 59)? * unit
+		unit = unit / 60
+	}
+	return sign * total
+}
+
+fn __zone_number(t __ZoneText, most int) !int {
+	from := t.at
+	n := 0
+	while t.at < len(t.s) && is_digit(t.s[t.at]) && t.at < from + 4 {
+		n = n * 10 + (t.s[t.at] - '0')
+		t.at += 1
+	}
+	if t.at == from || n > most { fail "" }
+	return n
+}
+
+fn __zone_skip(t __ZoneText, c byte) ! {
+	if t.at >= len(t.s) || t.s[t.at] != c { fail "" }
+	t.at += 1
+}
+
+fn __zone_day(t __ZoneText) !__ZoneDay {
+	__zone_skip(t, ',')?
+	d := __ZoneDay{kind: 'n', time: 7200}
+	if t.at < len(t.s) && t.s[t.at] == 'M' {
+		t.at += 1
+		d.kind = 'M'
+		d.m = __zone_number(t, 12)?
+		__zone_skip(t, '.')?
+		d.w = __zone_number(t, 5)?
+		__zone_skip(t, '.')?
+		d.d = __zone_number(t, 6)?
+		if d.m == 0 || d.w == 0 { fail "" }
+	} else if t.at < len(t.s) && t.s[t.at] == 'J' {
+		t.at += 1
+		d.kind = 'J'
+		d.d = __zone_number(t, 365)?
+		if d.d == 0 { fail "" }
+	} else {
+		d.d = __zone_number(t, 365)?
+	}
+	if t.at < len(t.s) && t.s[t.at] == '/' {
+		t.at += 1
+		d.time = __zone_clock(t, 167)?
+	}
+	return d
+}
+
+// The moment of the rule in a year, in seconds since 1970 of the local clock.
+fn __zone_when(d __ZoneDay, year int) int {
+	if d.kind == 'M' {
+		day := 1 + __time_mod(d.d - weekday_of(year, d.m, 1), 7) + (d.w - 1) * 7
+		if day > days_in_month(year, d.m) { day -= 7 }
+		return date_to_unix(Date{year: year, month: d.m, day: day}) + d.time
+	}
+	day := d.d + 1
+	if d.kind == 'J' {
+		day = d.d
+		if day > 59 && is_leap_year(year) { day += 1 }
+	}
+	return date_to_unix(Date{year: year, month: 1, day: day}) + d.time
+}

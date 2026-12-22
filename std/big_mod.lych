@@ -1,0 +1,118 @@
+// Part of std/big: powers and inverses modulo a number.
+
+// b^e mod m, for b below m.
+fn __big_pow_mod(b []int, e []int, m []int) []int {
+	if len(m) == 1 && m[0] == 1 { return [] }
+	if len(e) == 0 { return [1] }
+	if len(b) == 0 { return [] }
+	// Montgomery's form saves the divisions, for an odd modulus; its own reduction is
+	// quadratic, so very long numbers divide instead.
+	mont := m[0] & 1 == 1 && len(m) < 200
+	n := len(m)
+	inv := 0
+	one := [1]
+	if mont {
+		inv = __big_minus_inv(m[0])
+		one = __big_divm(__big_shlm([1], 30 * n), m).rem
+		b = __big_divm(__big_shlm(b, 30 * n), m).rem
+	}
+	// Windows of w bits: a table of b^0 to b^(2^w - 1).
+	bits := __big_len2(e)
+	w := 1
+	if bits > 8 { w = 3 }
+	if bits > 80 { w = 4 }
+	if bits > 300 { w = 5 }
+	table := [one, b]
+	for i in 2..1 << w { append(table, __big_red(__big_mulm(table[i - 1], b), m, inv)) }
+	r := one
+	i := (bits + w - 1) / w - 1
+	while i >= 0 {
+		if len(r) != len(one) || r != one {
+			for k in 0..w { r = __big_red(__big_sqrm(r), m, inv) }
+		}
+		x := 0
+		for k in 0..w { x = 2 * x + __big_bit(e, i * w + w - 1 - k) }
+		if x > 0 { r = __big_red(__big_mulm(r, table[x]), m, inv) }
+		i -= 1
+	}
+	if mont { r = __big_red(r[..], m, inv) }
+	return r
+}
+
+fn __big_bit(a []int, i int) int {
+	if i / 30 >= len(a) { return 0 }
+	return (a[i / 30] >> (i % 30)) & 1
+}
+
+// -1 / x modulo 2^30, for odd x. Each step doubles the bits that are right.
+fn __big_minus_inv(x int) int {
+	y := 1
+	for i in 0..5 { y = __wmul(y, __wsub(2, __wmul(x, y))) & __BIG_M }
+	return (1 << 30) - y
+}
+
+// a mod m, or a / 2^(30 n) mod m for the inv of an odd m of n limbs. a is below m * 2^(30 n);
+// its list is used up.
+fn __big_red(a []int, m []int, inv int) []int {
+	if inv == 0 { return __big_divm(a, m).rem }
+	n := len(m)
+	for i in len(a)..2 * n + 2 { append(a, 0) }
+	i := 0
+	// Two limbs at a time.
+	while i + 2 <= n {
+		q := __wmul(a[i], inv) & __BIG_M
+		c := (a[i] + q * m[0]) >> 30
+		p := __wmul(__wadd(a[i + 1], __wadd(__wmul(q, m[1]), c)), inv) & __BIG_M
+		c = 0
+		y := 0
+		for j in 0..n {
+			x := m[j]
+			t := __wadd(__wadd(__wmul(x, q), __wmul(y, p)), __wadd(a[i + j], c))
+			a[i + j] = t & __BIG_M
+			c = t >> 30
+			y = x
+		}
+		c = __wadd(c, __wmul(y, p))
+		k := i + n
+		while c != 0 {
+			v := __wadd(a[k], c)
+			a[k] = v & __BIG_M
+			c = v >> 30
+			k += 1
+		}
+		i += 2
+	}
+	if i < n {
+		c := __big_row(a, i, __wmul(a[i], inv) & __BIG_M, m, 0, n)
+		k := i + n
+		while c != 0 {
+			v := a[k] + c
+			a[k] = v & __BIG_M
+			c = v >> 30
+			k += 1
+		}
+	}
+	for j in 0..n + 1 { a[j] = a[n + j] }
+	__big_cut(a, n + 1)
+	__big_trim(a)
+	if __big_cmpm(a, m) >= 0 { return __big_subm(a, m) }
+	return a
+}
+
+// 1 / a mod m by the steps of Euclid, or 0; a is from 0 to m - 1.
+fn __big_inverse(a Big, m Big) Big {
+	r0 := m
+	r1 := a
+	t0 := Big{}
+	t1 := Big{neg: false, limbs: [1]}
+	while len(r1.limbs) > 0 {
+		d := big_divmod(r0, r1)
+		r0 = r1
+		r1 = d.rem
+		t2 := big_sub(t0, big_mul(d.quo, t1))
+		t0 = t1
+		t1 = t2
+	}
+	if len(r0.limbs) != 1 || r0.limbs[0] != 1 { return Big{} }
+	return big_mod(t0, m)
+}
