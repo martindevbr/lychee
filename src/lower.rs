@@ -171,6 +171,8 @@ struct Lower<'a, 'c> {
     /// Owned temporaries that are still waiting to be consumed.
     temps: Vec<V>,
     loops: Vec<Loop>,
+    /// The value that the only map read in the expression being lowered gives (`map_update`).
+    given: Option<Val>,
     /// Error register of the fallible call lowered last.
     last_err: Option<V>,
     /// Slots whose lists nothing but the local itself can reach (see `alone_slots`).
@@ -213,6 +215,7 @@ pub fn lower<'a>(cx: &mut Cx<'a>, f: &'a Func) -> ir::Func {
         temps: Vec::new(),
         loops: Vec::new(),
         last_err: None,
+        given: None,
         alone: alone_slots(f),
         plan,
         ovf,
@@ -763,6 +766,9 @@ impl<'a, 'c> Lower<'a, 'c> {
             // The checker lowers every assert to an `if`.
             SK::Assert(_) => {}
             SK::Expr(e) => {
+                if self.map_update(e) {
+                    return;
+                }
                 let v = self.expr(e);
                 if counted(&e.ty).is_some() {
                     self.release(v);
@@ -814,6 +820,39 @@ impl<'a, 'c> Lower<'a, 'c> {
                 }
             }
         }
+    }
+
+    /// `m[k] = (m[k] or 0) + 1` and `m[k] += x`: finds the key once. When it is there, the new
+    /// value goes to the address where the old one was read; else the statement runs as
+    /// written. True when `e` was such a statement, and has been lowered.
+    fn map_update(&mut self, e: &'a Expr) -> bool {
+        let EK::Call(name, args) = &e.kind else { return false };
+        if name != "__map_set" || counted(&args[2].ty).is_some() {
+            return false;
+        }
+        let (EK::Local(m), EK::Local(k)) = (&args[0].kind, &args[1].kind) else { return false };
+        if reads_place(&args[2], *m, *k) != Some(1) {
+            return false;
+        }
+        self.at = pack(e.pos);
+        let idx = self.cx.index["__map_slot"];
+        let p = self.tmp();
+        self.emit(Inst::Call { dst: Some(p), err: None, f: Callee::Func(idx), args: vec![Val::V(*m as V), Val::V(*k as V)], at: self.at });
+        let hit = self.new_block();
+        let miss = self.new_block();
+        let end = self.new_block();
+        self.br(Cc::Ne, Val::V(p), Val::I(0), hit, miss);
+        self.place(hit);
+        let old = self.load(Val::V(p), 0, Sz::Q8);
+        self.given = Some(old);
+        let v = self.expr(&args[2]);
+        self.given = None;
+        self.store(Val::V(p), 0, v, Sz::Q8);
+        self.jmp(end);
+        self.place(miss);
+        self.expr(e);
+        self.place(end);
+        true
     }
 
     /// True when a call with these arguments lends at least one owned temporary.
@@ -1203,6 +1242,9 @@ impl<'a, 'c> Lower<'a, 'c> {
                 Val::V(d)
             }
             EK::Call(name, args) => {
+                if let (Some(v), "__map_get") = (self.given, name.as_str()) {
+                    return v;
+                }
                 self.at = pack(e.pos);
                 match self.intrinsic(name, args, e.pos) {
                     Some(v) => v,
@@ -1258,6 +1300,9 @@ impl<'a, 'c> Lower<'a, 'c> {
                 }
             }
             EK::MapOr(slot, d) => {
+                if let Some(v) = self.given {
+                    return v;
+                }
                 let EK::Call(name, args) = &slot.kind else { unreachable!() };
                 self.at = pack(e.pos);
                 let value = counted(&e.ty);
@@ -1559,6 +1604,24 @@ fn int_cc(op: &str) -> Cc {
         "<=" => Cc::Le,
         ">" => Cc::Gt,
         _ => Cc::Ge,
+    }
+}
+
+/// How often `e` reads the place `m[k]` of a map, for two locals; `None` when it does anything
+/// that is not arithmetic on locals, constants and that place.
+fn reads_place(e: &Expr, m: usize, k: usize) -> Option<usize> {
+    let place = |xs: &[Expr]| matches!((&xs[0].kind, &xs[1].kind), (EK::Local(a), EK::Local(b)) if *a == m && *b == k);
+    match &e.kind {
+        EK::Int(_) | EK::Float(_) | EK::Bool(_) | EK::Local(_) => Some(0),
+        EK::Unary(_, x) => reads_place(x, m, k),
+        EK::Binary(_, a, b) => Some(reads_place(a, m, k)? + reads_place(b, m, k)?),
+        EK::Call(n, xs) if n == "__i2f" => reads_place(&xs[0], m, k),
+        EK::Call(n, xs) if n == "__map_get" && place(xs) => Some(1),
+        EK::MapOr(slot, d) => match &slot.kind {
+            EK::Call(_, xs) if place(xs) && reads_place(d, m, k)? == 0 => Some(1),
+            _ => None,
+        },
+        _ => None,
     }
 }
 

@@ -147,6 +147,29 @@ fn __new48(head int) int {
 	return b + 8
 }
 
+// The object of a text of n bytes, to be filled in from p + 24. Up to 31 bytes fit a block of
+// 64, which is made here without the steps that find a size.
+fn __text(n int) int {
+	if n > 31 { return __mk(n, 1, "", 0) }
+	b := 0
+	if __free_lists != 0 { b = __ld(__free_lists + 32) }
+	if b != 0 {
+		__st(__free_lists + 32, __ld(b))
+		__st(b + 32, 0)
+		__st(b + 40, 0)
+		__st(b + 48, 0)
+		__st(b + 56, 0)
+	} else {
+		b = __fresh(64)
+	}
+	__live = __live + 1
+	__st(b, 288230376151711745)
+	__st(b + 8, n)
+	__st(b + 16, 31)
+	__st(b + 24, b + 32)
+	return b + 8
+}
+
 // Memory that was never used, and so is zero.
 fn __fresh(size int) int {
 	if __free_lists == 0 { __free_lists = __chunk(512) }
@@ -612,7 +635,7 @@ fn __itoa(n int) str {
 		d += 1
 	}
 	if n < 0 { d += 1 }
-	r := __mk(d, 1, "", 0)
+	r := __text(d)
 	at := r + 24 + d
 	while v <= -10 {
 		q := v / 10
@@ -650,12 +673,32 @@ fn __move(d int, s int, n int) {
 	for i in 0..n { __stb(d + i, __ldb(s + i)) }
 }
 
+// The n bytes at p, 1 to 7 of them, as a word with zeros above them. The caller knows that
+// eight bytes can be read there: a text and its room end at a multiple of 8 from its start.
+fn __tail(p int, n int) int {
+	return __ld(p) & ((1 << (n * 8)) - 1)
+}
+
+// __move for a text being put together, whose room ends at `end`. Up to 7 bytes go as one
+// word, with zeros after them, where a loop over the bytes would end at a place the processor
+// cannot guess. Reading a whole word may pass the end of the source, but not of its page.
+fn __put(d int, s int, n int, end int) {
+	if n < 8 {
+		if n == 0 { return }
+		if (s & 4095) <= 4088 && d + 8 <= end {
+			__st(d, __tail(s, n))
+			return
+		}
+	}
+	__move(d, s, n)
+}
+
 fn __substr(s str, lo int, hi int, where str) str {
 	n := len(s)
 	if hi == 9223372036854775807 { hi = n }
 	if lo < 0 || hi > n || lo > hi { __trap("slice out of range", where) }
-	r := __mk(hi - lo, 1, where, 0)
-	__move(r + 24, __buf(__addr(s)) + lo, hi - lo)
+	r := __text(hi - lo)
+	__put(r + 24, __buf(__addr(s)) + lo, hi - lo, r + 64)
 	return __take_str(r)
 }
 
@@ -680,9 +723,10 @@ fn __subslicer(xs int, lo int, hi int, where str) int {
 fn __concat(a str, b str) str {
 	n := len(a)
 	m := len(b)
-	r := __mk(n + m, 1, "", 0)
-	__move(r + 24, __buf(__addr(a)), n)
-	__move(r + 24 + n, __buf(__addr(b)), m)
+	r := __text(n + m)
+	end := r + 24 + __ld(r + 8)
+	__put(r + 24, __buf(__addr(a)), n, end)
+	__put(r + 24 + n, __buf(__addr(b)), m, end)
 	return __take_str(r)
 }
 
@@ -690,10 +734,11 @@ fn __concat3(a str, b str, c str) str {
 	n := len(a)
 	m := len(b)
 	k := len(c)
-	r := __mk(n + m + k, 1, "", 0)
-	__move(r + 24, __buf(__addr(a)), n)
-	__move(r + 24 + n, __buf(__addr(b)), m)
-	__move(r + 24 + n + m, __buf(__addr(c)), k)
+	r := __text(n + m + k)
+	end := r + 24 + __ld(r + 8)
+	__put(r + 24, __buf(__addr(a)), n, end)
+	__put(r + 24 + n, __buf(__addr(b)), m, end)
+	__put(r + 24 + n + m, __buf(__addr(c)), k, end)
 	return __take_str(r)
 }
 
@@ -702,18 +747,19 @@ fn __concat4(a str, b str, c str, d str) str {
 	m := len(b)
 	k := len(c)
 	j := len(d)
-	r := __mk(n + m + k + j, 1, "", 0)
-	__move(r + 24, __buf(__addr(a)), n)
-	__move(r + 24 + n, __buf(__addr(b)), m)
-	__move(r + 24 + n + m, __buf(__addr(c)), k)
-	__move(r + 24 + n + m + k, __buf(__addr(d)), j)
+	r := __text(n + m + k + j)
+	end := r + 24 + __ld(r + 8)
+	__put(r + 24, __buf(__addr(a)), n, end)
+	__put(r + 24 + n, __buf(__addr(b)), m, end)
+	__put(r + 24 + n + m, __buf(__addr(c)), k, end)
+	__put(r + 24 + n + m + k, __buf(__addr(d)), j, end)
 	return __take_str(r)
 }
 
 fn __streq(a str, b str) bool {
 	n := len(a)
 	if n != len(b) { return false }
-	return __memeq(__buf(__addr(a)), __buf(__addr(b)), n)
+	return __sametext(__buf(__addr(a)), __buf(__addr(b)), n)
 }
 
 fn __bstr(b []byte) str {
@@ -962,11 +1008,29 @@ fn __find_byte(p int, i int, n int, c int) int {
 	pat := c * 72340172838076673
 	while i + 8 <= n {
 		x := __ld(p + i) ^ pat
-		if (x - 72340172838076673) & (x ^ -1) & -9187201950435737472 != 0 { break }
+		hit := (x - 72340172838076673) & (x ^ -1) & -9187201950435737472
+		if hit != 0 { return i + __first_byte(hit) }
 		i += 8
 	}
-	while i < n && __ldb(p + i) != c { i += 1 }
-	return i
+	if n < 8 {
+		while i < n && __ldb(p + i) != c { i += 1 }
+		return i
+	}
+	if i >= n { return n }
+	// The last word of the text, without the bytes before i. What the shift brings in above it
+	// can only match right after the last byte, at n, which is the answer for none.
+	x := (__ld(p + n - 8) ^ pat) >> ((i + 8 - n) * 8)
+	hit := (x - 72340172838076673) & (x ^ -1) & -9187201950435737472
+	if hit == 0 { return n }
+	return i + __first_byte(hit)
+}
+
+// The position of the lowest byte of a word whose high bit is set, for a word of such bits.
+// The bits below it fill the bytes before; each of those has its lowest bit set, and the
+// product adds these up in the highest byte.
+fn __first_byte(hit int) int {
+	low := (hit - 1) & (hit ^ -1)
+	return ((low & 72340172838076673) * 72340172838076673 >> 56) - 1
 }
 
 // Index of the first sub at or after start, or -1. The time is linear in the two lengths.
@@ -1197,31 +1261,30 @@ fn replace(s str, old str, new str) str {
 	return __as_str(buf)
 }
 
-// A copy of s with the 26 letters from `first` on moved to the other case. Eight bytes at
-// a time: a byte is one of those letters when adding 128 - first carries into its high bit
+// A copy of s in the other case, for the 26 letters from `first` on: 'a' for upper. Eight
+// bytes at a time: a byte is one of those letters when adding 128 - first carries into its high bit
 // and adding 128 - first - 26 does not, and the letters then lose or gain bit 32.
-fn __recase(s str, first int) str {
+fn __recase(s str, first int, up bool) str {
 	n := len(s)
 	p := __buf(__addr(s))
-	r := __mk(n, 1, "", 0)
+	r := __text(n)
 	d := r + 24
 	lo := (128 - first) * 72340172838076673
 	hi := (102 - first) * 72340172838076673
 	i := 0
-	while i + 8 <= n {
-		w := __ld(p + i)
+	wide := 0
+	while i < n {
+		w := 0
+		if i + 8 <= n { w = __ld(p + i) } else { w = __tail(p + i, n - i) }
+		wide = wide | w
 		low7 := w & 9187201950435737471
 		hit := ((low7 + lo) ^ (low7 + hi)) & (w ^ -1) & -9187201950435737472
 		__st(d + i, w ^ (hit >> 2) & 2314885530818453536)
 		i += 8
 	}
-	while i < n {
-		c := __ldb(p + i)
-		if c >= first && c < first + 26 { c = c ^ 32 }
-		__stb(d + i, c)
-		i += 1
-	}
-	return __take_str(r)
+	t := __take_str(r)
+	if wide & -9187201950435737472 == 0 { return t }
+	return __recase_wide(t, up)
 }
 
 // The other case of code point c, or c. Letters in Latin (with its accents), Greek, Cyrillic
@@ -1280,11 +1343,11 @@ fn __recase_wide(s str, up bool) str {
 }
 
 fn lower(s str) str {
-	return __recase_wide(__recase(s, 65), false)
+	return __recase(s, 65, false)
 }
 
 fn upper(s str) str {
-	return __recase_wide(__recase(s, 97), true)
+	return __recase(s, 97, true)
 }
 
 fn parse_int(s str) !int {
@@ -1671,18 +1734,7 @@ fn __str_hash(k int) int {
 		i += 8
 	}
 	if i < n {
-		// The last bytes: the final word of the text when it has one, else byte by byte.
-		w := 0
-		if n >= 8 {
-			w = __ld(p + n - 8)
-		} else {
-			j := n
-			while j > 0 {
-				j -= 1
-				w = w << 8 | __ldb(p + j)
-			}
-		}
-		h = (h ^ w) * -7046029254386353131
+		h = (h ^ __tail(p + i, n - i)) * -7046029254386353131
 		h = h ^ ((h >> 32) & 4294967295)
 	}
 	h = h * 0xD6E8FEB86659FD93
@@ -1699,7 +1751,7 @@ fn __map_hash(kind int, k int) int {
 
 fn __map_keq(kind int, a int, b int) bool {
 	if kind == 0 { return a == b }
-	return __ld(a) == __ld(b) && __memeq(__ld(a + 16), __ld(b + 16), __ld(a))
+	return __ld(a) == __ld(b) && __sametext(__ld(a + 16), __ld(b + 16), __ld(a))
 }
 
 // Address of the value stored for k, or 0 when the key is absent. Int keys probe without
@@ -1727,9 +1779,19 @@ fn __map_slot_s(m int, k int) int {
 		e := __ld(__ld(m + 24) + i * 8)
 		if e == 0 { return 0 }
 		key := __ld(__ld(m + 8) + (e - 1) * 8)
-		if __ld(key) == n && __memeq(__ld(key + 16), __ld(k + 16), n) { return __ld(m + 16) + (e - 1) * 8 }
+		if __ld(key) == n && __sametext(__ld(key + 16), __ld(k + 16), n) { return __ld(m + 16) + (e - 1) * 8 }
 		i = (i + 1) & (__ld(m + 40) - 1)
 	}
+}
+
+// True when two texts of n bytes, given by the addresses of their first ones, are the same.
+fn __sametext(p int, q int, n int) bool {
+	i := 0
+	while i + 8 <= n {
+		if __ld(p + i) != __ld(q + i) { return false }
+		i += 8
+	}
+	return i == n || __tail(p + i, n - i) == __tail(q + i, n - i)
 }
 
 // True when the n bytes at p and at q are the same.

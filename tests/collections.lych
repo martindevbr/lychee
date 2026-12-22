@@ -200,3 +200,33 @@ test "make with a value, join and sum of any numbers, %=" {
 	assert mul_mod(inv_mod(123456789, 1000000007), 123456789, 1000000007) == 1
 	assert mul_mod(inv_mod(987654321987, 2305843009213693951), 987654321987, 2305843009213693951) == 1
 }
+
+test "a map value changed from its old value" {
+	m := make(map[str]int)
+	f := make(map[int]float)
+	b := make(map[str]bool)
+	for k in split("a b a c a b", " ") {
+		m[k] = (m[k] or 10) * 2 + 1
+		b[k] = !(b[k] or false)
+	}
+	assert m["a"] == 87 && m["b"] == 43 && m["c"] == 21 && keys(m) == ["a", "b", "c"]
+	assert b["a"] && !b["b"] && b["c"]
+	k := "a"
+	j := "b"
+	m[k] += 3
+	m[k] = m[k] * m[k]
+	m[k] = m[j] + 1
+	m[k] = m[k] + (m[j] or 0)
+	assert m["a"] == 87
+	m[k] = 5 - m[k]
+	x := "new"
+	m[x] = (m[x] or m[k]) - 1
+	assert m["a"] == -82 && m["new"] == -83
+	i := 7
+	for n in 0..200 {
+		i = n % 9
+		f[i] = (f[i] or 0) + n
+		f[i] += 0.5
+	}
+	assert f[0] == 2277 + 11.5 && len(f) == 9
+}
