@@ -1737,6 +1737,8 @@ fn real_syscall(vm: &mut Vm, code: &Code, w: [i64; 7]) -> Result<i64, Stop> {
             return Ok(sys(n, a));
         }
         293 => ptr!(0, 8, Use::WriteMany),
+        // socketpair, for tests/tools/fuzz_parsers.lych
+        53 => ptr!(3, 8, Use::WriteMany),
         79 => ptr!(0, a[1], Use::WriteMany),
         // sched_getaffinity: two processors, so that servers start two workers
         204 => {
