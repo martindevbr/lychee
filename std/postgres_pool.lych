@@ -87,7 +87,7 @@ fn __pg_take(db Pg) !PgConn {
 			}
 			if p.limit != db.limit {
 				p.limit = db.limit
-				__pg_settings(p, "") catch e {
+				__pg_settings(p, db.limit, "") catch e {
 					__pg_give(db, p)
 					fail e
 				}

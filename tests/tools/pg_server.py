@@ -104,6 +104,16 @@ class Server:
     def sql(self, text, database="postgres"):
         return self.run("psql", "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-h", self.folder, "-p", str(self.port), "-U", "postgres", "-d", database, "-c", text)
 
+    def sql_long(self, text, database="postgres"):
+        """The same for a text that is too long for an argument."""
+        path = os.path.join(self.folder, "long.sql")
+        with open(path, "w", newline="\n", encoding="utf-8") as f:
+            f.write(text + ";")
+        r = subprocess.run([os.path.join(self.bin, "psql"), "-X", "-q", "-A", "-t", "-v", "ON_ERROR_STOP=1", "-h", self.folder, "-p", str(self.port), "-U", "postgres", "-d", database, "-f", path], capture_output=True)
+        if r.returncode:
+            raise RuntimeError(r.stderr.decode()[-2000:])
+        return r.stdout.decode()
+
     def url(self, user="app", more="", host="127.0.0.1", password=QUOTED):
         who = user + (":" + password if password else "")
         return "postgres://%s@%s:%d/shop%s" % (who, host, self.port, more and "?" + more)

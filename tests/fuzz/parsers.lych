@@ -26,6 +26,7 @@ import "std/tls"
 import "std/fs"
 import "std/compress"
 import "std/net"
+import "std/postgres"
 import "std/zip"
 
 // ---- random numbers and changes ----
@@ -470,6 +471,24 @@ fn t_net(r Rnd) str {
 	}
 	net_close(c)
 	__os_sock_close(fds[1])
+	return ""
+}
+
+// Arrays of PostgreSQL become JSON, and database URLs keep their password to themselves.
+fn t_postgres(r Rnd) str {
+	for given in ["{1,NULL,-3}", "{a,\"b,\\\"c\",NULL,\"NULL\"}", "[0:1]={NaN,1.5}", "{{t},{f}}"] {
+		text := mutate(r, given, ["{", "}", ",", "\"", "\\", "NULL", "=", "[1:2]="])
+		// Elements as text; json ones are taken as the server gives them.
+		elem := [16, 17, 23, 25, 701, 1184, 1700][below(r, 7)]
+		out := __pg_list(elem, text) catch e { continue }
+		if elem == 25 || elem == 1700 { json_parse(out) catch e { return "an array that is no JSON: ${json_quote(out)}" } }
+	}
+	url := mutate(r, "postgres://ann%40x:hunter2@db.example.com:5432/shop?sslmode=require&pool=3&require_auth=md5,none", [":", "@", "/", "?", "&", "%", "[", "]", "sslmode=disable", "=", "hunter2"])
+	c := __pg_conf(url) catch e {
+		if find(e, "hunter2") >= 0 { return "a password in an error" }
+		return ""
+	}
+	if !c.tls && find(url, "disable") < 0 { return "no TLS for another machine" }
 	return ""
 }
 
@@ -918,6 +937,7 @@ fn run_case(c Case) int {
 	if t == "response" { c.bad = t_response(r) }
 	if t == "pieces" { c.bad = t_pieces(r) }
 	if t == "events" { c.bad = t_events(r) }
+	if t == "postgres" { c.bad = t_postgres(r) }
 	if t == "net" { c.bad = t_net(r) }
 	if t == "ws" { c.bad = t_ws(r) }
 	if t == "pem" { c.bad = t_pem(r, c.pem) }

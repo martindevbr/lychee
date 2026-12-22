@@ -80,7 +80,10 @@ fn __pg_conf(url str) !PgConf {
 				fail __pg_url_error("sslmode is disable, or require, verify-ca or verify-full, which all check the certificate; allow and prefer are not there, since anybody on the way can turn TLS off in them")
 			}
 		} else if k == "sslrootcert" {
-			if v != "system" { net_trust(c.host, read_file(v)?) catch e { fail __pg_url_error("sslrootcert: ${e}") } }
+			if v != "system" {
+				pem := read_file(v) catch e { fail __pg_url_error("sslrootcert: ${e}") }
+				net_trust(c.host, pem) catch e { fail __pg_url_error("sslrootcert: ${e}") }
+			}
 		} else if k == "channel_binding" {
 			if v != "prefer" && v != "require" { fail __pg_url_error("channel_binding is prefer or require") }
 			c.bind = v == "require"
@@ -107,7 +110,8 @@ fn __pg_conf(url str) !PgConf {
 		} else if k == "pool" {
 			c.pool = max(__pg_count(k, v)?, 1)
 		} else {
-			fail __pg_url_error("unknown setting '${__pg_clean(k)}'; there are sslmode, sslrootcert, channel_binding, require_auth, application_name, connect_timeout, pool")
+			// Its name is not shown: behind a ? in a password that was not encoded, it is a part of it.
+			fail __pg_url_error("an unknown setting, or a character of the password that must be written as %XX; the settings are sslmode, sslrootcert, channel_binding, require_auth, application_name, connect_timeout, pool")
 		}
 	}
 	if c.bind && !c.tls { fail __pg_url_error("channel_binding=require needs TLS") }
@@ -135,18 +139,18 @@ fn __pg_connect(conf PgConf, limit int) !PgConn {
 		__net_end(n)
 		fail e
 	}
-	p.limit = limit
-	__pg_settings(p, "set client_encoding to 'UTF8'; set timezone to 'UTC'; set datestyle to 'ISO, MDY'; set intervalstyle to 'postgres'; set bytea_output to 'hex'; set extra_float_digits to 1; ") catch e {
+	__pg_settings(p, limit, "set client_encoding to 'UTF8'; set timezone to 'UTC'; set datestyle to 'ISO, MDY'; set intervalstyle to 'postgres'; set bytea_output to 'hex'; set extra_float_digits to 1; ") catch e {
 		__net_end(n)
 		fail e
 	}
 	return p
 }
 
-// Changes settings, and the time for a statement to p.limit.
-fn __pg_settings(p PgConn, sql str) ! {
-	a := __pg_simple(p, "${sql}set statement_timeout to ${p.limit}")?
+// Changes settings, and the time for a statement to limit. This itself has the time in p.limit.
+fn __pg_settings(p PgConn, limit int, sql str) ! {
+	a := __pg_simple(p, "${sql}set statement_timeout to ${limit}")?
 	if a.error != "" { fail a.error }
+	p.limit = limit
 }
 
 fn __pg_enter(conf PgConf, p PgConn) ! {
