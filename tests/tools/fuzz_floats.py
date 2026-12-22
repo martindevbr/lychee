@@ -154,4 +154,5 @@ def main():
     print(f"{a.programs} programs, {lines} lines of floats ({nans} NaN): the same in both")
 
 
-main()
+if __name__ == "__main__":
+    main()

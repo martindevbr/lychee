@@ -6,9 +6,10 @@
     python3 tests/tools/arm.py --weak             memory as unordered as the processor may have it
     python3 tests/tools/arm.py --llvm             reads generated code with llvm-objdump as well and
                                                   compares it with what the simulator reads
+    python3 tests/tools/arm.py --record F     on x86-64: writes what programs print to F; on ARM64
+    python3 tests/tools/arm.py --expect F     compares with that
     python3 tests/tools/arm.py --plant [TEXT]     breaks the generator and the library in several
                                                   ways, one at a time: the tests must notice
-    python3 tests/tools/arm.py --bench            instructions and sizes of small programs
 
 On a computer with ARM64 the programs run as they are. Anywhere else they run in the simulator
 (compiler/arm_run.lych), which this builds. The random programs of fuzz_loops.py, fuzz_floats.py
@@ -16,6 +17,7 @@ and fuzz_refs.py run against it with --arm. LYCHEE names the compiler (target/re
 """
 import argparse
 import glob
+import json
 import os
 import platform
 import re
@@ -138,6 +140,66 @@ def check_all(files, mode, quiet=False, compiler=None):
     return "" if quiet else bad
 
 
+# ---- results of one processor for another ----
+
+def sources():
+    """Programs whose output is the same everywhere, by name: the text, and whether they are tests."""
+    import random
+
+    import fuzz_floats
+    import fuzz_refs
+
+    def of(path):
+        with open(path, encoding="utf-8", newline="") as f:
+            return f.read()
+
+    out = {os.path.relpath(f, ROOT): (of(f), False) for f in EDGES + TRACES}
+    for n in ("floats", "words", "numbers", "trees", "pipeline", "parallel"):
+        out[f"docs/bench/{n}.lych"] = (of(os.path.join(ROOT, "docs", "bench", n + ".lych")), False)
+    r = random.Random(12)
+    for k in range(60):
+        out[f"floats {k}"] = (fuzz_floats.program(r, 10), False)
+    for k in range(40):
+        out[f"refs {k}"] = (fuzz_refs.program(r, 12), True)
+    return out
+
+
+def outcomes(target):
+    out = {}
+    with tempfile.TemporaryDirectory() as d:
+        path, exe = os.path.join(d, "p.lych"), os.path.join(d, "p")
+        for name, (src, test) in sources().items():
+            with open(path, "w", encoding="utf-8", newline="\n") as f:
+                f.write(src)
+            err = build(path, exe, target, test)
+            if err:
+                sys.exit(f"{name}: {err[:1000]}")
+            code, got = run([*(simulator() if target == "linux-arm64" else []), exe], cwd=d)
+            # Times, and the directory that the program was in.
+            got = re.sub(r"[\d.]+ ms|" + re.escape(d), "#", got)
+            out[name] = [code, got]
+    return out
+
+
+def record(path):
+    with open(path, "w", encoding="utf-8") as f:
+        json.dump(outcomes("linux"), f)
+    print(f"written {path}")
+
+
+def expect(path):
+    with open(path, encoding="utf-8") as f:
+        want = json.load(f)
+    got = outcomes("linux-arm64")
+    bad = [k for k in want if got.get(k) != want[k]]
+    for k in bad[:5]:
+        x, y = want[k][1].split("\n"), got[k][1].split("\n")
+        n = next((n for n, (p, q) in enumerate(zip(x, y)) if p != q), min(len(x), len(y)))
+        print(f"DIFFERENT  {k}: exit codes {want[k][0]} and {got[k][0]}, line {n + 1}\n  x86-64: {x[n:n + 2]}\n  arm64:  {y[n:n + 2]}")
+    print(f"{len(want)} programs give what they give on x86-64" if not bad else f"{len(bad)} of {len(want)} programs differ")
+    return len(bad)
+
+
 # ---- planted errors ----
 
 # What, the file, the text and what takes its place.
@@ -173,7 +235,7 @@ def plant(part):
         shutil.rmtree(base, ignore_errors=True)
         for d in ("compiler", "std", "templates", "docs"):
             shutil.copytree(os.path.join(ROOT, d), os.path.join(base, d))
-        for f in ("SPEC.md", "Cargo.toml"):
+        for f in ("SPEC.md", "VERSION"):
             if os.path.exists(os.path.join(ROOT, f)):
                 shutil.copy(os.path.join(ROOT, f), os.path.join(base, f))
         path = os.path.join(base, file)
@@ -375,9 +437,15 @@ def main():
     ap.add_argument("files", nargs="*")
     ap.add_argument("--weak", action="store_true")
     ap.add_argument("--llvm", action="store_true")
+    ap.add_argument("--record", metavar="FILE")
+    ap.add_argument("--expect", metavar="FILE")
     ap.add_argument("--plant", nargs="?", const="", metavar="TEXT")
     ap.add_argument("--seed", type=int, default=1)
     a = ap.parse_args()
+    if a.record:
+        return record(a.record)
+    if a.expect:
+        sys.exit(1 if expect(a.expect) else 0)
     if a.plant is not None:
         sys.exit(1 if plant(a.plant) else 0)
     if a.llvm:

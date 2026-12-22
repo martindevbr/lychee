@@ -521,4 +521,5 @@ def main():
     print(f"{a.programs} programs, {lines} lines: the same {'native and as WebAssembly' if a.wasm else 'native and on ARM64' if a.arm else 'native and on the chip' if a.chip else 'with and without borrowing'}, nothing lost or used after it was freed")
 
 
-main()
+if __name__ == "__main__":
+    main()

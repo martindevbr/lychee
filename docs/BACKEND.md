@@ -315,13 +315,17 @@ Only the compiler in Lychee has this target ([docs/WASM.md](WASM.md) is the user
 
 **Finding an error.** `lychee code` prints the second form with the registers. `tests/tools/chip.py FILE` compares a file with native, and the fuzzers with `--chip` keep the program that differs in `target/`.
 
+## ARM64
+
+`--target linux-arm64`: [docs/ARM64.md](ARM64.md) has the registers, the frames, the system calls and the order of memory. `regalloc.lych` takes a description of the processor (`RaMachine`), and `arm.lych` fills the same structures as `x64.lych` (`XmGen`, `XmAsm`), so static data, type table and trace table are the same code.
+
 ## Adding a target
 
 What the compiler knows about a system, apart from its code generator, is one entry of `tg_of` in [compiler/target.lych](../compiler/target.lych): its name for `--target`, the files of its system layer, the file that `std/tls` stands for, and what it lacks. A new target supplies:
 
 1. **An entry in `tg_of`** and a bit for it in the modes of `load.lych` (`LD_WASM`).
 2. **A system layer** `std/os_<name>.lych`, also in `compiler/std_files.lych`, with every `__os_` function that `std/os_linux.lych` defines, with the same signatures. What the system does not have gets a body that does nothing and a line in `lacks`: the functions, what they are for, and the `fix:`. `tg_missing` then reports each place in the user's files from which the library reaches one. Memory starts with `__os_pages`, output with `__os_write`, the end with `__os_exit`; a system without files can begin with these.
-3. **A code generator** from the optimized functions of a `BkProg` to bytes: `xm_generate` with `ra_allocate` for a machine with registers, or `wm_generate`. `compiler/interp.lych` says in the fewest lines what each instruction means. What it needs of the program around them: the type table (`xm_type_table`), the static objects (`xm_static_at` has the layout), the globals, `__types` set before `__entry`, and the position of each call for the trace.
+3. **A code generator** from the optimized functions of a `BkProg` to bytes: `xm_generate` or `am_generate` with `ra_allocate_for` for a machine with registers, or `wm_generate`. `compiler/interp.lych` says in the fewest lines what each instruction means. What it needs of the program around them: the type table (`xm_type_table`), the static objects (`xm_static_at` has the layout), the globals, `__types` set before `__entry`, and the position of each call for the trace.
 4. **The primitives**: `__setgb __gsize __xchg __cas __xadd __pause __guard __unwind __sp __pc __code_start __trace_table __stop_word`, and `__trace` if the stack is not laid out as on x86-64. They can be machine code (`bk_is_stub`) or Lychee: a function of the layer with the prefix of the target (`__wasm_NAME`, `__chip_NAME`) takes the place of `__NAME` or `NAME` of the prelude. What the generator calls by itself goes into `lw_roots`, else its body is never read.
 5. **Instructions the machine lacks** as functions of the layer (`BkProg.helpers`), and passes it is better off without (`OpOpts`).
 6. **A file format**, like `pe.lych`, `elf.lych` and the end of `wasm.lych`.

@@ -4,7 +4,7 @@ The compiler can write a Linux x86-64 executable as well as a Windows one. The r
 
 ## What works
 
-Everything the Windows target does:
+Programs for ARM64 are made with `--target linux-arm64`; [ARM64.md](ARM64.md) has what differs. Everything the Windows target does:
 
 - The whole language and the core library, with reference counting and the leak report of `lychee test`.
 - `std/fs`, `std/json` and `std/http`, with the same functions and the same error messages, including the HTTP client and https.

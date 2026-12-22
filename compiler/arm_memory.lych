@@ -1,0 +1,258 @@
+// A simulator of ARM64 programs: its state, its memory, and the order in which threads see it.
+//
+// The memory of the program is one list of bytes, and an address in the program is the address
+// of that byte in this process: so the system can be given the pointers of the program as they
+// are, however deep they lie in a structure. Every access is looked up in a table of pages, and
+// one outside of them, or against their protection, is the fault that the processor would give.
+
+import "std/host"
+import "arm_decode.lych"
+
+const AX_PAGE = 12
+// protection of a page
+const AX_READ = 1
+const AX_WRITE = 2
+const AX_EXEC = 4
+
+// Stores of a thread that the others do not see yet: at most this many.
+const AX_BUFFER = 8
+// Stores that are remembered for loads that see the past.
+const AX_LOG = 256
+
+struct AxThread {
+	id int
+	// x0 to x30, 31 is always zero, 32 the stack pointer, 33 where writes to zero go
+	x []int
+	// d0 to d31 as bits
+	d []int
+	pc int
+	n bool
+	z bool
+	c bool
+	v bool
+	// the monitor of an exclusive load: its address, or 0
+	mark int
+	// the word that the kernel clears at the end
+	clear int
+	// stack for signals: address and size
+	alt int
+	alt_size int
+	done bool
+	// what it waits for: 0 nothing, AW_ of arm_host.lych; the futex, and until when in ms
+	waits int
+	futex int
+	until int
+	// a system call that is made again until it can go on, since when in ms
+	since int
+
+	// ---- order of memory ----
+	// stores that wait: address, bytes, value; oldest first
+	buf_at []int
+	buf_n []int
+	buf_v []int
+	// the time of what each register was made from, and before which no load may look back
+	when []int
+	floor int
+	// when this thread last read each word
+	seen map[int]int
+}
+
+struct AxSim {
+	mem []byte
+	// address of the first byte, and of its page
+	base int
+	low int
+	pages []byte
+	// decoded instructions, by a quarter of the distance from `text`
+	text int
+	code []?AdInst
+	threads []AxThread
+	cur int
+	count int
+	rnd int
+	weak bool
+	// the last stores that all threads could see: time, word, value before; and the clock
+	log_t []int
+	log_at []int
+	log_old []int
+	clock int
+	// a fault of the last access: its address, or 0
+	fault int
+	stopped bool
+	code_ int
+	host AxHost
+}
+
+// What arm_host.lych keeps.
+struct AxHost {
+	// where free memory starts, and pieces given back: address and size
+	next int
+	free_at []int
+	free_n []int
+	// signal handler and flags by signal
+	handlers map[int]int
+	path str
+	// limits of sockets in ms, "fd in" or "fd out"
+	limits map[str]int
+	stop_sent bool
+	trace bool
+	// a place for structures of this side
+	scratch int
+	limit int
+}
+
+fn ax_random(s AxSim, n int) int {
+	s.rnd = (s.rnd * 1103515245 + 12345) & 0x7FFFFFFF
+	return (s.rnd >> 8) % n
+}
+
+// ---- memory ----
+
+// The place of n bytes at address p in mem when they may be used so, or -1 with s.fault set.
+fn ax_place(s AxSim, p int, n int, how int) int {
+	at := p - s.base
+	if at < 0 || at + n > len(s.mem) || int(s.pages[(p - s.low) >> AX_PAGE]) & how == 0 || int(s.pages[(p + n - 1 - s.low) >> AX_PAGE]) & how == 0 {
+		s.fault = p
+		return -1
+	}
+	return at
+}
+
+fn ax_raw_get(s AxSim, at int, n int) int {
+	if n == 8 { return mem_get64(s.mem, at) }
+	if n == 1 { return int(s.mem[at]) }
+	if n == 4 { return mem_get32(s.mem, at) }
+	return int(s.mem[at]) | (int(s.mem[at + 1]) << 8)
+}
+
+fn ax_raw_put(s AxSim, at int, n int, v int) {
+	if n == 8 { mem_put64(s.mem, at, v) } else if n == 1 { s.mem[at] = byte(v) } else if n == 4 { mem_put32(s.mem, at, v) } else {
+		s.mem[at] = byte(v)
+		s.mem[at + 1] = byte(v >> 8)
+	}
+}
+
+// ---- order of memory ----
+// What x86-64 promises and ARM64 does not, as far as programs can see it:
+//
+// - A store becomes visible to other threads later, and stores to different words in any order.
+//   Each thread has a few stores waiting, and they go out at random. A barrier, a store with
+//   release and an exclusive store send all of them out first.
+// - A load may give an older value than another load before it. A plain load here may look back
+//   at the last stores of others, but not before the time from which its address comes, nor
+//   before the last acquire or barrier of the thread, nor before what the thread has seen of
+//   this word. These are the rules of the architecture: an address that was loaded orders
+//   what is loaded through it, a branch does not.
+//
+// Not covered: a load that goes ahead of a later store, and pairs of 16 bytes torn apart.
+
+// Makes a store visible, and remembers what was there.
+fn ax_commit(s AxSim, t AxThread, at int, n int, v int) {
+	s.clock += 1
+	word := at & -8
+	k := s.clock % AX_LOG
+	s.log_t[k] = s.clock
+	s.log_at[k] = word
+	s.log_old[k] = mem_get64(s.mem, word)
+	// Its own stores a thread always sees.
+	t.seen[word] = s.clock
+	ax_raw_put(s, at, n, v)
+}
+
+fn _send(s AxSim, t AxThread, k int) {
+	ax_commit(s, t, t.buf_at[k], t.buf_n[k], t.buf_v[k])
+	remove(t.buf_at, k)
+	remove(t.buf_n, k)
+	remove(t.buf_v, k)
+}
+
+fn ax_drain(s AxSim, t AxThread) {
+	while len(t.buf_at) > 0 { _send(s, t, 0) }
+}
+
+// One of the waiting stores goes out, if none before it is for the same word.
+fn ax_send_some(s AxSim, t AxThread) {
+	k := ax_random(s, len(t.buf_at))
+	for j in 0..k {
+		if t.buf_at[j] & -8 == t.buf_at[k] & -8 { return }
+	}
+	_send(s, t, k)
+}
+
+fn _store_weak(s AxSim, t AxThread, at int, n int, v int) {
+	// Across two words: as two that need no order would only make it weaker than it is.
+	if at & 7 + n > 8 {
+		ax_drain(s, t)
+		ax_commit(s, t, at, n, v)
+		s.log_at[s.clock % AX_LOG] = -1
+		return
+	}
+	append(t.buf_at, at)
+	append(t.buf_n, n)
+	append(t.buf_v, v)
+	if len(t.buf_at) > AX_BUFFER { ax_send_some(s, t) }
+	if len(t.buf_at) > AX_BUFFER { _send(s, t, 0) }
+}
+
+// A load of the register r: from the time `from` on, or later.
+fn _load_weak(s AxSim, t AxThread, at int, n int, from int, r int) int {
+	for b in t.buf_at {
+		if b < at + n && at < b + 8 {
+			ax_drain(s, t)
+			break
+		}
+	}
+	word := at & -8
+	t.when[r] = max(t.when[r], from)
+	if at & 7 + n > 8 { return ax_raw_get(s, at, n) }
+	v := mem_get64(s.mem, word)
+	floor := max(max(t.floor, from), t.seen[word] or 0)
+	// Back in time through the stores to this word, sometimes.
+	made := 0
+	now := s.clock
+	k := now
+	back := ax_random(s, 4) == 0
+	while k > max(now - AX_LOG, 0) {
+		j := k % AX_LOG
+		if s.log_at[j] == word && s.log_t[j] == k {
+			if !back || k <= floor || ax_random(s, 3) == 0 {
+				made = k
+				break
+			}
+			v = s.log_old[j]
+			now = k - 1
+		}
+		k -= 1
+	}
+	t.when[r] = max(made, 0)
+	t.seen[word] = max(made, t.seen[word] or 0)
+	if len(t.seen) > 4096 {
+		// Forgetting makes the thread see everything up to now.
+		t.floor = s.clock
+		t.seen = make(map[int]int)
+	}
+	if n == 8 { return v }
+	v = v >> (8 * (at & 7))
+	return v & ax_ones(8 * n)
+}
+
+// ---- memory of a thread ----
+
+fn ax_load(s AxSim, t AxThread, p int, n int, from int, r int) int {
+	at := ax_place(s, p, n, AX_READ)
+	if at < 0 { return 0 }
+	if s.weak { return _load_weak(s, t, at, n, from, r) }
+	return ax_raw_get(s, at, n)
+}
+
+fn ax_store(s AxSim, t AxThread, p int, n int, v int) {
+	at := ax_place(s, p, n, AX_WRITE)
+	if at < 0 { return }
+	if s.weak { _store_weak(s, t, at, n, v) } else { ax_raw_put(s, at, n, v) }
+}
+
+// n ones from bit 0 on.
+fn ax_ones(n int) int {
+	if n >= 64 { return -1 }
+	return wrapping_sub(1 << n, 1)
+}
