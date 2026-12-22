@@ -79,6 +79,13 @@ Query{table: "cards", where: "board", eq: id, also: Query{where: "column", eq: "
 
 **A deleted database came back.** The log of a program that was killed was replayed into the new file. The log now belongs to one database and is dropped beside another.
 
+**A test could not ask a server when it was ready or let it choose a port.** `http_serve(0, ...)` takes a free port, and `http_port()` waits until the server accepts connections and returns it. The test needs no retry and no port below 32768.
+
+```
+spawn(serve)                      // serve calls http_serve(0, handle, state)
+ws := ws_connect("ws://127.0.0.1:${http_port()?}/")?
+```
+
 ### Still there
 
 **A failed `assert a && b` does not say which half failed.** One `assert` per condition does.
@@ -86,14 +93,6 @@ Query{table: "cards", where: "board", eq: id, also: Query{where: "column", eq: "
 **Texts that differ only in what cannot be seen look the same in a failed assert.** `"a\r\n" == "a\n"` prints two equal lines.
 
 **A room knows how many are in it, not who.** Showing the names took a thread, a channel and an enum: `presence` in `live.lych`, 35 lines.
-
-**A test cannot ask a server when it is ready or let it choose a port.** The tests take a random port and try until it answers. The port has to be below 32768: from there on Linux uses ports for outgoing connections, and one that was just used cannot be opened for a while.
-
-```
-port := 20000 + random(12000)
-spawn(serve, port)
-ws := first_connection("ws://127.0.0.1:${port}/")?
-```
 
 **A variable that a function literal uses cannot be assigned after it**, not even when the literal is done.
 

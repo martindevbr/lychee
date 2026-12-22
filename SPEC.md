@@ -221,6 +221,8 @@ http_serve(8080, handle)?                 // returns after Ctrl+C or SIGTERM
 http_serve(8080, handle2, state)?         // handle2(req Request, s T) !Response; each worker gets a copy of state
 ```
 
+Port 0 takes a free port; `http_port()?` returns it once the server, running on another thread, accepts connections.
+
 An error that leaves a handler answers 500 and goes to stderr; so does a runtime error, and the server goes on. After `http_serve`, close the channel of a thread that owns a database and `wait` for its `db_close(db)`.
 
 ### std/db

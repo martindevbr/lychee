@@ -361,6 +361,15 @@ fn __os_bind(s int, addr []byte) bool {
 	return __syscall(49, s, __buf(__addr(addr)), 16, 0, 0, 0) == 0
 }
 
+// The port a socket is bound to, 0 when the system does not say.
+fn __os_sock_port(s int) int {
+	addr := make([]byte, 16)
+	n := make([]int, 1)
+	n[0] = 16
+	if __syscall(51, s, __buf(__addr(addr)), __buf(__addr(n)), 0, 0, 0) != 0 { return 0 }
+	return int(addr[2]) * 256 + int(addr[3])
+}
+
 fn __os_listen(s int) bool {
 	return __syscall(50, s, 1024, 0, 0, 0, 0) == 0
 }

@@ -84,9 +84,16 @@ fn handle_store(req Request, app App) Response {
 	return handle(req, app.web)
 }
 
+// Tells the test, through a file, the port that http_serve got from port 0.
+fn announce(path str) {
+	write_file("${path}.tmp", "${http_port() or 0}") catch e { }
+	move_file("${path}.tmp", path) catch e { }
+}
+
 test "server process" {
 	a := args()
-	if len(a) == 2 && (a[0] == "serve" || a[0] == "https") {
+	if len(a) == 3 && (a[0] == "serve" || a[0] == "https") {
+		spawn(announce, a[2])
 		w := test_web()
 		w.https = a[0] == "https"
 		http_max_body("/large", 40000000)
@@ -106,13 +113,14 @@ test "server process" {
 			}
 		}
 	}
-	if len(a) == 2 && a[0] == "store" {
-		path := own("${a[1]}.db")
+	if len(a) == 3 && a[0] == "store" {
+		spawn(announce, a[2])
+		path := "${a[2]}.db"
 		delete_file(path) catch e { }
 		db := db_open(path)?
 		w := test_web()
 		w.store = db
-		web_serve(parse_int(a[1])?, handle_store, App{web: w, db: db}) catch e { exit(3) }
+		web_serve(0, handle_store, App{web: w, db: db}) catch e { exit(3) }
 		exit(0)
 	}
 }
@@ -121,9 +129,32 @@ struct Server {
 	pid int
 	base str
 	port int
+	// The file that names the database of a store server.
+	file str
 }
 
+// Starts the server on a port the system chooses and waits until it accepts connections.
+// The one on the blocking API takes a port chosen here instead.
 fn start_server(mode str) !Server {
+	if mode == "blocking" { return start_fixed(mode) }
+	make_files()?
+	file := own("port-${random(1000000000)}")
+	pid := start("\"${exe_path()}\" ${mode} 0 ${file}")?
+	for k in 0..1000 {
+		port := parse_int(read_file(file) or "") or 0
+		if port > 0 {
+			delete_file(file) catch e { }
+			return Server{pid: pid, base: "http://127.0.0.1:${port}", port: port, file: file}
+		}
+		sleep(10)
+	}
+	kill(pid)
+	wait_proc(pid)
+	drop_db(file)
+	fail "the test server did not start"
+}
+
+fn start_fixed(mode str) !Server {
 	make_files()?
 	for attempt in 0..5 {
 		port := 20000 + random(12000)
@@ -144,7 +175,6 @@ fn start_server(mode str) !Server {
 		http_timeout(30000)
 		kill(pid)
 		wait_proc(pid)
-		drop_db(port)
 	}
 	fail "the test server did not start"
 }
@@ -152,12 +182,13 @@ fn start_server(mode str) !Server {
 fn stop_server(s Server) {
 	kill(s.pid)
 	wait_proc(s.pid)
-	drop_db(s.port)
+	drop_db(s.file)
 }
 
 // The database of a store server; Windows may hold the files a moment after the end.
-fn drop_db(port int) {
-	for f in [own("${port}.db"), own("${port}.db-wal")] {
+fn drop_db(file str) {
+	if file == "" { return }
+	for f in ["${file}.db", "${file}.db-wal"] {
 		for i in 0..40 {
 			if !file_exists(f) { break }
 			delete_file(f) catch e { sleep(25) }
@@ -595,6 +626,16 @@ test "uploads and limits" {
 	stop_server(s)
 }
 
+// The files of the uploads of this server that are still in .uploads (their names start with
+// the process id); other programs started in this folder may have theirs.
+fn uploads_left(s Server) !int {
+	n := 0
+	for name in list_dir(".uploads")? {
+		if starts_with(name, "${s.pid}-") { n += 1 }
+	}
+	return n
+}
+
 test "large uploads go to files" {
 	s := start_server("serve")?
 	v := visit(s.base)?
@@ -607,12 +648,12 @@ test "large uploads go to files" {
 	assert read_file(own("kept"))? == data
 	delete_file(own("kept"))?
 	assert http_fetch("POST", "${s.base}/large/look", h, body)?.body == "a.bin 22500000 0 true T"
-	assert len(list_dir(".uploads")?) == 0
+	assert uploads_left(s)? == 0
 	assert http_fetch("POST", "${s.base}/upload", h, body)?.status == 413
 	assert http_fetch("POST", "${s.base}/large/small", h, body)?.status == 413
 	// The check of the token comes before the handler, as for any form.
 	assert http_fetch("POST", "${s.base}/large/keep", h, replace(body, v.csrf, "x"))?.status == 403
-	assert !file_exists(own("kept")) && len(list_dir(".uploads")?) == 0
+	assert !file_exists(own("kept")) && uploads_left(s)? == 0
 	stop_server(s)
 }
 

@@ -434,6 +434,7 @@ fn __os_full(path str) str {
 extern "ws2_32.dll" "WSAStartup" fn __wsa_startup(ver int, data ptr) i32
 extern "ws2_32.dll" "socket" fn __socket(af int, kind int, proto int) int
 extern "ws2_32.dll" "bind" fn __bind(s int, addr ptr, n int) i32
+extern "ws2_32.dll" "getsockname" fn __getsockname(s int, addr ptr, n ptr) i32
 extern "ws2_32.dll" "listen" fn __listen(s int, backlog int) i32
 extern "ws2_32.dll" "accept" fn __accept(s int, addr int, n int) int
 extern "ws2_32.dll" "recv" fn __recv(s int, buf int, n int, flags int) i32
@@ -455,6 +456,15 @@ fn __os_socket() int {
 // Binds to a 16-byte IPv4 address.
 fn __os_bind(s int, addr []byte) bool {
 	return __bind(s, addr, 16) == 0
+}
+
+// The port a socket is bound to, 0 when the system does not say.
+fn __os_sock_port(s int) int {
+	addr := make([]byte, 16)
+	n := make([]int, 1)
+	n[0] = 16
+	if __getsockname(s, addr, n) != 0 { return 0 }
+	return int(addr[2]) * 256 + int(addr[3])
 }
 
 fn __os_listen(s int) bool {

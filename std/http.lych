@@ -311,6 +311,21 @@ fn http_serve(port int, handler fn(Request) !Response) ! {
 	__http_start(HttpWorker{port: port, server: -1, handler: handler, handler2: __http_none2})?
 }
 
+// The port of the server that http_serve or web_serve, started with port 0 on another thread,
+// has opened: waits until it accepts connections (10 seconds at most), returns its port and
+// forgets it, so each server is reported once. Start one server and ask for its port before
+// starting the next. Fails when no server was started or the system could not open a port.
+fn http_port() !int {
+	t0 := time_ms()
+	while time_ms() - t0 < 10000 {
+		p := __xchg(__proc_block() + 2120, 0)
+		if p < 0 { fail "the server could not open a free port" }
+		if p > 0 { return p }
+		sleep(2)
+	}
+	fail "no server started on port 0"
+}
+
 // http_serve(port, handler, state), as the compiler calls it.
 fn __http_serve_with(port int, handler fn(Request, int) !Response, state int, d str, defs str) ! {
 	d0 := __buf(__addr(d))
@@ -387,7 +402,13 @@ fn __http_start(w HttpWorker) ! {
 	// From here on, Ctrl+C and SIGTERM ask the server to stop instead of ending the program.
 	stopping()
 	// One socket for all workers, unless each opens its own (SO_REUSEPORT).
-	first := __http_bind(port, events)?
+	free := port == 0
+	first := __http_bind(port, events) catch e {
+		if free { __st(__proc_block() + 2120, -1) }
+		fail e
+	}
+	// Port 0: the system chose one, and every worker uses it. http_port reports it.
+	if free { w.port = __os_sock_port(first) }
 	shared := !events || !__os_reuseport(first)
 	w.shared = shared
 	if shared { w.server = first }
@@ -398,6 +419,7 @@ fn __http_start(w HttpWorker) ! {
 		}
 		spawn(__http_worker, w)
 	}
+	if free { __st(__proc_block() + 2120, w.port) }
 	while !stopping() { sleep(50) }
 	// Blocking workers wait in accept on the shared socket: closing it ends the wait.
 	if shared && !events { __os_sock_close(first) }
