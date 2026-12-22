@@ -24,6 +24,7 @@ TARGETS = {
     "json": 4, "form": 4, "url": 4, "csv": 4, "encoding": 4, "numbers": 4, "template": 2, "regex": 1,
     "multipart": 4, "request": 4, "response": 4, "ws": 2, "pem": 1, "x509": 0.3, "signature": 0.1,
     "hello": 4, "records": 1, "db": 0.5,
+    "zones": 1, "dates": 4, "exact": 2,
 }
 
 

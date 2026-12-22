@@ -1,0 +1,74 @@
+// std/decimal. Run with: lychee test tests/decimal.lych
+// tests/tools/diff_decimal.py compares it with Python on many more numbers.
+import "std/db"
+import "std/decimal"
+import "std/fs"
+import "std/json"
+
+test "exact" {
+	assert dec_add(dec("0.1"), dec("0.2")) == dec("0.3")
+	assert dec("1.50") == dec("1.5") && dec(3) == dec("3.000")
+	assert dec(0.1) == dec("0.1") && dec(1e20) == dec("100000000000000000000")
+	total := dec(0)
+	for i in 0..1000 { total = dec_add(total, dec("0.01")) }
+	assert total == dec(10)
+	assert dec_text(dec_mul(dec("-1.05"), dec("19.90"))) == "-20.895"
+	assert dec_text(dec_pow(dec("1.01"), 12)) == "1.126825030131969720661201"
+	assert dec_sum([dec("1.1"), dec("2.2"), dec("-3.3")]) == dec(0)
+}
+
+test "text" {
+	assert dec_text(dec("-0.00")) == "0"
+	assert dec_text(dec_parse("1.5e3")?) == "1500" && dec_text(dec_parse("25E-3")?) == "0.025"
+	assert dec_fmt(dec("2.5"), 2) == "2.50" && dec_fmt(dec(-7), 0) == "-7" && dec_fmt(dec("0.005"), 2) == "0.00" && dec_fmt(dec("0.015"), 2) == "0.02"
+	assert dec_group(dec("-1234567.5"), 2, ".", ",") == "-1.234.567,50" && dec_group(dec(999), 0, ",", ".") == "999" && dec_group(dec(1000), 0, ",", ".") == "1,000"
+	for s in ["", "-", ".5", "5.", "1,5", "1e", "1e+", "--1", "+1", " 1", "1 ", "NaN", "1e10001", "0x1"] { assert error_of(dec_parse(s)) != none }
+	assert error_of(dec_parse("abc")) == "not a decimal number: 'abc'"
+}
+
+test "rounding" {
+	how := [HalfUp, HalfEven, HalfDown, RoundUp, RoundDown, RoundCeil, RoundFloor]
+	assert map(how, m => dec_text(dec_round(dec("2.5"), 0, m))) == ["3", "2", "2", "3", "2", "3", "2"]
+	assert map(how, m => dec_text(dec_round(dec("-2.5"), 0, m))) == ["-3", "-2", "-2", "-3", "-2", "-2", "-3"]
+	assert map(how, m => dec_text(dec_round(dec("0.135"), 2, m))) == ["0.14", "0.14", "0.13", "0.14", "0.13", "0.14", "0.13"]
+	assert map(how, m => dec_text(dec_round(dec("0.1301"), 2, m))) == ["0.13", "0.13", "0.13", "0.14", "0.13", "0.14", "0.13"]
+	assert dec_text(dec_round(dec(1250), -2, HalfEven)) == "1200" && dec_text(dec_round(dec(1250), -2, HalfUp)) == "1300"
+	assert dec_text(dec_div(dec(1), dec(3), 4, HalfUp)) == "0.3333" && dec_text(dec_div(dec(-2), dec(3), 2, HalfUp)) == "-0.67"
+	assert dec_text(dec_div(dec("0.001"), dec("0.0003"), 2, RoundUp)) == "3.34"
+}
+
+test "cents and parts" {
+	assert dec_of_units(1250, 2) == dec("12.5") && dec_units(dec("12.5"), 2)? == 1250
+	assert error_of(dec_units(dec("0.125"), 2)) == "0.125 has more than 2 decimal places"
+	assert map(dec_split(dec(100), 3, 2), dec_text) == ["33.34", "33.33", "33.33"]
+	assert map(dec_split(dec("-0.05"), 3, 2), dec_text) == ["-0.02", "-0.02", "-0.01"]
+	assert dec_sum(dec_split(dec("1234.56"), 7, 2)) == dec("1234.56")
+	assert dec_float(dec("0.1")) == 0.1 && dec_cmp(dec("0.10"), dec("0.2")) == -1 && dec_sign(dec("-0.1")) == -1
+}
+
+struct Item {
+	name str
+	price str
+}
+
+struct Offer {
+	price float
+}
+
+// A Decimal goes into JSON and into rows as a str field; a number of somebody else's JSON is
+// read as a float, whose digits dec() takes as they were written, up to 15 of them.
+test "JSON and database rows" {
+	item := json_decode[Item]("{\"name\":\"tea\",\"price\":\"19.90\"}")?
+	item.price = dec_text(dec_mul(dec(item.price), dec("1.1")))
+	assert json_encode(item) == "{\"name\":\"tea\",\"price\":\"21.89\"}"
+	for s in ["0.1", "19.9", "1234567890.12", "0.000001", "999999999999.999", "1e3"] { assert dec(json_decode[Offer]("{\"price\":${s}}")?.price) == dec(s) }
+	assert json_encode(Offer{price: dec_float(dec("1234.56"))}) == "{\"price\":1234.56}"
+	path := "tests-decimal.db"
+	if file_exists(path) { delete_file(path)? }
+	db := db_open(path)?
+	id := db_insert(db, "items", item)?
+	assert dec(db_select_as[Item](db, Query{table: "items"})?[0].price) == dec("21.89")
+	assert dec_parse((db_row(db, "items", id) or {"price": ""})["price"])? == dec("21.89")
+	db_close(db)
+	delete_file(path)?
+}

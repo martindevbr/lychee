@@ -1,0 +1,202 @@
+// Part of std/big: products of thousands of limbs by number-theoretic transforms.
+
+// The limbs of a product, before their carries, are sums of up to 2^22 products of 60 bits.
+// They are found modulo three primes, whose product has 84.6 bits, and put together from the
+// three remainders. Everything is whole numbers, so the result is exact.
+//
+// Inside a transform a value stands for its remainder and may lie between -4p and 4p, below
+// 2^31 in size. __big_ntt multiplies by a constant w with q = w * 2^32 / p, prepared once:
+// x * w - ((x * q + 2^31) >> 32) * p is the same remainder, no further from 0 than
+// (1/2 + |x| / 2^32) p, without a division.
+
+// w[j] is g to the power of j with its bits reversed, for a root g of order 2^k: the factor of
+// block j at every level of a transform. w[n / 2 + j] is its q.
+fn __big_roots(p int, g int, n int) []int {
+	half := n / 2
+	w := make([]int, 2 * half)
+	w[0] = 1
+	size := 1
+	while size < half {
+		x := __big_powmod1(g, (p - 1) / (4 * size), p)
+		for j in 0..size { w[size + j] = w[j] * x % p }
+		size *= 2
+	}
+	for j in 0..half { w[half + j] = (w[j] << 32) / p }
+	return w
+}
+
+fn __big_powmod1(b int, e int, p int) int {
+	r := 1
+	while e > 0 {
+		if e & 1 == 1 { r = r * b % p }
+		b = b * b % p
+		e = e >> 1
+	}
+	return r
+}
+
+// From coefficients to values, in the order of reversed bits. Two levels at a time, and first
+// one alone when their number is odd: its factor is 1.
+fn __big_forward(x []int, n int, w []int, p int) {
+	half := n / 2
+	p2 := 2 * p
+	p4 := 4 * p
+	blocks := 1
+	odd := false
+	k := n
+	while k > 1 {
+		odd = !odd
+		k = k >> 1
+	}
+	if odd {
+		for i in 0..half {
+			a := x[i]
+			b := x[half + i]
+			x[i] = __wadd(a, b)
+			x[half + i] = __wsub(a, b)
+		}
+		blocks = 2
+	}
+	q := n / blocks / 4
+	while q > 0 {
+		for b in 0..blocks {
+			w1 := w[b]
+			v1 := w[half + b]
+			w2 := w[2 * b]
+			v2 := w[half + 2 * b]
+			w3 := w[2 * b + 1]
+			v3 := w[half + 2 * b + 1]
+			at := 4 * q * b
+			for i in at..at + q {
+				x0 := x[i]
+				x0 = __wadd(__wsub(x0, p2), (x0 >> 63) & p4)
+				x1 := x[i + q]
+				x1 = __wadd(__wsub(x1, p2), (x1 >> 63) & p4)
+				x2 := x[i + 2 * q]
+				x3 := x[i + 3 * q]
+				x2 = __wsub(__wmul(x2, w1), __wmul(__wadd(__wmul(x2, v1), 2147483648) >> 32, p))
+				x3 = __wsub(__wmul(x3, w1), __wmul(__wadd(__wmul(x3, v1), 2147483648) >> 32, p))
+				y0 := __wadd(x0, x2)
+				y2 := __wsub(x0, x2)
+				y1 := __wadd(x1, x3)
+				y3 := __wsub(x1, x3)
+				y1 = __wsub(__wmul(y1, w2), __wmul(__wadd(__wmul(y1, v2), 2147483648) >> 32, p))
+				y3 = __wsub(__wmul(y3, w3), __wmul(__wadd(__wmul(y3, v3), 2147483648) >> 32, p))
+				x[i] = __wadd(y0, y1)
+				x[i + q] = __wsub(y0, y1)
+				x[i + 2 * q] = __wadd(y2, y3)
+				x[i + 3 * q] = __wsub(y2, y3)
+			}
+		}
+		blocks *= 4
+		q = q / 4
+	}
+}
+
+// The way back, from values to coefficients, all times n. The inverse of w[j] is -w[m], for m
+// as far from the end of the powers of two around j as j is from their start.
+fn __big_backward(x []int, n int, w []int, p int) {
+	half := n / 2
+	p2 := 2 * p
+	one := w[half]
+	blocks := n / 4
+	q := 1
+	while blocks > 0 {
+		s := 1
+		for b in 0..blocks {
+			w1 := 1
+			v1 := one
+			w2 := 1
+			v2 := one
+			w3 := -w[1]
+			v3 := -w[half + 1]
+			if b > 0 {
+				if b == 2 * s { s = b }
+				m := 3 * s - 1 - b
+				w1 = -w[m]
+				v1 = -w[half + m]
+				m = 6 * s - 1 - 2 * b
+				w2 = -w[m]
+				v2 = -w[half + m]
+				w3 = -w[m - 1]
+				v3 = -w[half + m - 1]
+			}
+			at := 4 * q * b
+			for i in at..at + q {
+				x0 := x[i]
+				x1 := x[i + q]
+				x2 := x[i + 2 * q]
+				x3 := x[i + 3 * q]
+				y0 := __wadd(x0, x1)
+				y1 := __wsub(x0, x1)
+				y2 := __wadd(x2, x3)
+				y3 := __wsub(x2, x3)
+				y1 = __wsub(__wmul(y1, w2), __wmul(__wadd(__wmul(y1, v2), 2147483648) >> 32, p))
+				y3 = __wsub(__wmul(y3, w3), __wmul(__wadd(__wmul(y3, v3), 2147483648) >> 32, p))
+				z0 := __wadd(y0, y2)
+				z2 := __wsub(y0, y2)
+				z1 := __wadd(y1, y3)
+				z3 := __wsub(y1, y3)
+				x[i] = __wsub(z0, __wmul(__wadd(__wmul(z0, one), 2147483648) >> 32, p))
+				x[i + q] = __wadd(__wsub(z1, p), (z1 >> 63) & p2)
+				x[i + 2 * q] = __wsub(__wmul(z2, w1), __wmul(__wadd(__wmul(z2, v1), 2147483648) >> 32, p))
+				x[i + 3 * q] = __wsub(__wmul(z3, w1), __wmul(__wadd(__wmul(z3, v1), 2147483648) >> 32, p))
+			}
+		}
+		q *= 4
+		if blocks == 2 {
+			for i in 0..half {
+				a := x[i]
+				b := x[half + i]
+				x[i] = __wadd(a, b)
+				x[half + i] = __wsub(a, b)
+			}
+		}
+		blocks = blocks / 4
+	}
+}
+
+// The coefficients of the product modulo p, each from 0 to p - 1, in a list of n.
+fn __big_coefs(a []int, ao int, la int, b []int, bo int, lb int, sqr bool, n int, p int, g int) []int {
+	w := __big_roots(p, g, n)
+	x := make([]int, n)
+	for i in 0..la { x[i] = a[ao + i] % p }
+	__big_forward(x, n, w, p)
+	if sqr {
+		for i in 0..n { x[i] = __wmul(x[i], x[i]) % p }
+	} else {
+		y := make([]int, n)
+		for i in 0..lb { y[i] = b[bo + i] % p }
+		__big_forward(y, n, w, p)
+		for i in 0..n { x[i] = __wmul(x[i], y[i]) % p }
+	}
+	__big_backward(x, n, w, p)
+	k := p - (p - 1) / n
+	v := (k << 32) / p
+	for i in 0..la + lb {
+		t := x[i]
+		t = __wsub(__wmul(t, k), __wmul(__wadd(__wmul(t, v), 2147483648) >> 32, p))
+		x[i] = __wadd(t, (t >> 63) & p)
+	}
+	return x
+}
+
+// r[ro..ro + la + lb] = a[ao..ao + la] * b[bo..bo + lb]; sqr says that both are the same.
+fn __big_ntt(r []int, ro int, a []int, ao int, la int, b []int, bo int, lb int, sqr bool) {
+	n := 8
+	while n < la + lb { n *= 2 }
+	c1 := __big_coefs(a, ao, la, b, bo, lb, sqr, n, 469762049, 3)
+	c2 := __big_coefs(a, ao, la, b, bo, lb, sqr, n, 377487361, 7)
+	c3 := __big_coefs(a, ao, la, b, bo, lb, sqr, n, 167772161, 3)
+	// The number x1 + p1 (x2 + p2 x3) with these three remainders, x2 below p2, x3 below p3.
+	c := 0
+	for i in 0..la + lb {
+		x1 := c1[i]
+		x2 := __wmul(__wadd(__wsub(c2[i], x1), 754974722), 171585160) % 377487361
+		x3 := __wadd(__wmul(__wadd(__wsub(c3[i], x1), 503316483), 130489458) % 167772161, 167772161)
+		x3 = __wmul(__wsub(x3, x2 % 167772161), 134217728) % 167772161
+		low := __wadd(__wadd(x1, __wmul(x2, 469762049)), __wadd(__wmul(x3, 847249409), c))
+		r[ro + i] = low & __BIG_M
+		c = __wadd(__wmul(x3, 165150720), low >> 30)
+	}
+}
