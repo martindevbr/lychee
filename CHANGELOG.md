@@ -4,6 +4,7 @@ Each release on GitHub takes its notes from the section of its version here. Bef
 
 ## Unreleased
 
+- The speed rows of the README chart are measured again, on one desktop with C, Rust, Go, Java, JavaScript and Python: on Windows Lychee is ahead in three, level in one and behind in two; on Linux level in two and behind in four.
 - `python tools/build.py` builds the compiler from an existing one, without Rust, and repeats until two results in a row are the same file. The compiler in Lychee is as fast as the build from Rust (`examples/app.lych` in 82 ms against 81, itself in 353 against 386) and its executable is 2.55 MB instead of 4.36.
 - **WebAssembly:** `lyc build --target wasm f.lych -o f.wasm` makes programs for browsers and node with the results, checks and traces of native ones, at 1.2 to 2.7 times the native time; a hello world is 2 KB. `std/js` calls JavaScript and back. Threads, sockets and other programs are compile errors there. See [docs/WASM.md](docs/WASM.md). Only the compiler in Lychee has this target.
 - The playground of the website compiles programs in the page instead of interpreting them: `numbers` takes 0.4 s instead of 17, and the first visit loads 559 KB instead of 1,032.

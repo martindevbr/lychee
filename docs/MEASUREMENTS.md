@@ -20,15 +20,15 @@ Where Lychee stands against other languages, updated at each version. This table
 | Tokens of a data report (group, sort by key, filter) | 272 | 286 | 388 | shortest of eight languages; 387 without function literals |
 | Tokens of an API client decoding nested JSON | 338 | 227 (dicts, unchecked) | not written | 20% fewer than with the Json tree (422), **50% more than Python** |
 | Tokens of a web app: accounts, sessions, CSRF, uploads, static files, database | 1,380 | 2,934 (standard library only) | not written | half of Python |
-| **Speed** (Windows, measured before the overflow checks; C and more languages in the table below) | | | | |
-| Calls and arithmetic | 0.17 s | 5.7 s | 0.14 s | 1.2 times the Rust time, **goal not met** |
-| Allocation (building trees) | 0.06 s | 0.71 s | 0.27 s | 4.7 times faster than Rust, same as Go |
-| Text and maps | 0.11 s | 0.23 s | 0.15 s | faster than Rust and Python, level with Go (0.13 s before the search, hash and copy work) |
+| **Speed** (Windows, one core; C and more languages in the table below) | | | | |
+| Calls and arithmetic | 0.14 s | 8.0 s | 0.13 s | 1.08 times the Rust time |
+| Allocation (building trees) | 0.04 s | 0.99 s | 0.26 s | 6 times faster than Rust, 1.6 times faster than Go |
+| Text and maps | 0.10 s | 0.31 s | 0.17 s | 1.7 times faster than Rust, 1.2 times faster than Go |
 | JSON into structs, 5.3 MB | 0.04 s | 0.83 s (json + dataclasses) | not measured | 20 times faster than Python, 6 times faster than the Json tree |
-| Closures and generics (filter, map, fold, sort by key) | 0.15 s | 2.0 s | 0.10 s | 1.6 times the Rust time, 13 times faster than Python (0.21 s before the radix sort) |
+| Closures and generics (filter, map, fold, sort by key) | 0.08 s | 2.6 s | 0.07 s | 1.1 times the Rust time on Windows, 1.5 times on Linux, 31 times faster than Python |
 | HTTP server, 64 keep-alive connections, Windows | 176k to 244k requests/s | 16k | 134k to 213k | ahead of Rust in every paired run |
 | HTTP server, same, Linux (WSL 2) | 81k to 92k requests/s | 1.4k | 75k to 81k | ahead of Rust, load generator is the limit |
-| CPU-parallel (primes, 12 threads) | 0.25 s | 30 s (processes) | 0.31 s | ahead of Rust on Windows, 1.26 times the Rust time on Linux |
+| CPU-parallel (primes, 12 threads) | 0.31 s | 14 s (processes) | 0.25 s | 1.24 times the Rust time on Windows, 1.5 times on Linux; level on one thread |
 | Build of a small program | 0.05 to 0.2 s | none | 0.4 s | faster than Rust |
 | Hello world executable | 16 KB | none | 130 KB | 8 times smaller than Rust; 5.5 KB before stack traces and overflow reports |
 | Safety cost: overflow checks on `+ - *` | 0 to 1% on four benchmarks, 3 to 4% on calls and arithmetic | | | Rust release builds do not check; **goal of under 2% not met on one program** |
@@ -50,26 +50,26 @@ Where Lychee stands against other languages, updated at each version. This table
 | **Reach** | | | | |
 | Systems | Windows, Linux | many | many | behind |
 | Language tests passing | 411 on each system (386 language and library, 25 of the compiler in Lychee) | | | |
-| Compiler written in Lychee itself | the whole compiler, which builds itself; the language server, packages and playground are still in Rust | | | met for the compiler |
+| Compiler written in Lychee itself | the whole compiler, with its commands and the language server; it builds itself | | | met; releases are still built from Rust |
 
-The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one laptop. The database figures are medians of three runs on a laptop that was busy with other work; [Database](#database) has the details.
+The model figures come from eleven sessions of one model (Claude Haiku) on six tasks, which is a small sample. The speed figures are single programs on one desktop. The database figures are medians of three runs on a laptop that was busy with other work; [Database](#database) has the details.
 
-**Speed against more languages.** The same five programs in every language available on the laptop, as median times of 21 runs of the whole process on one core (start-up included); the fastest of each row is in bold. Windows has no C compiler here and the Linux side (WSL 2) has no Java compiler, so those cells are empty. [Speed against more languages](#speed-against-more-languages) has the method.
+**Speed against more languages.** The same five programs in every language available on one desktop, as median times of 21 runs of the whole process on one core (start-up included); the fastest of each row is in bold. Windows has no C compiler here and the Linux side (WSL 2) has no Go, so those cells are empty. [Speed against more languages](#speed-against-more-languages) has the method.
 
 | Program | System | Lychee | C (gcc) | C (clang) | Rust | Go | Java | JavaScript | Python |
 |---|---|---|---|---|---|---|---|---|---|
-| `numbers` | Windows | 167 ms |  |  | **135 ms** | 217 ms | 250 ms | 483 ms | 5.7 s |
-| `numbers` | Linux | 172 ms | **88 ms** | 142 ms | 149 ms | 226 ms |  | 565 ms | 4.9 s |
-| `trees` | Windows | 58 ms |  |  | 271 ms | **58 ms** | 97 ms | 126 ms | 712 ms |
-| `trees` | Linux | 56 ms | **38 ms** | 40 ms | 80 ms | 58 ms |  | 168 ms | 645 ms |
-| `words` | Windows | 105 ms |  |  | 150 ms | **110 ms** | 272 ms | 227 ms | 231 ms |
-| `words` | Linux | 103 ms | 40 ms | **39 ms** | 68 ms | 102 ms |  | 223 ms | 179 ms |
-| `pipeline` | Windows | 153 ms |  |  | **96 ms** | 344 ms | 659 ms | 529 ms | 2.0 s |
-| `pipeline` | Linux | 181 ms | 168 ms | 167 ms | **77 ms** | 360 ms |  | 595 ms | 1.9 s |
-| `hello` (start-up) | Windows | 19 ms |  |  | **17 ms** | 26 ms | 145 ms | 128 ms | 36 ms |
-| `hello` (start-up) | Linux | **1.3 ms** | 1.3 ms | **1.3 ms** | 1.4 ms | 1.7 ms |  | 75 ms | 11 ms |
-| primes, 12 threads | Windows | **249 ms** |  |  | 312 ms | 373 ms | 467 ms | 339 ms | 29.9 s |
-| primes, 12 threads | Linux | 323 ms | 493 ms | **256 ms** | 257 ms | 370 ms |  | 401 ms | 7.2 s |
+| hello (ms) | Windows | **4.7** |  |  | 6.1 | 8.4 | 76 | 43 | 28 |
+| hello (ms) | Linux | **1.3** | 1.5 | 1.4 | 1.5 |  | 27 | 86 | 13 |
+| numbers (ms) | Windows | 139 |  |  | **129** | 224 | 236 | 547 | 8,015 |
+| numbers (ms) | Linux | 172 | **107** | 139 | 152 |  | 228 | 696 | 6,209 |
+| trees (ms) | Windows | **43** |  |  | 259 | 67 | 161 | 132 | 994 |
+| trees (ms) | Linux | 51 | **50** | 63 | 114 |  | 110 | 237 | 950 |
+| words (ms) | Windows | **101** |  |  | 170 | 118 | 346 | 262 | 312 |
+| words (ms) | Linux | 115 | **55** | 56 | 105 |  | 414 | 317 | 268 |
+| pipeline (ms) | Windows | 83 |  |  | **75** | 353 | 813 | 579 | 2,599 |
+| pipeline (ms) | Linux | 136 | 208 | 203 | **90** |  | 658 | 789 | 2,355 |
+| parallel, 12 threads | Windows | 0.31 s |  |  | **0.25 s** | 0.28 s | 0.36 s | 0.37 s | 14.11 s |
+| parallel, 12 threads | Linux | 0.40 s | 0.29 s | 0.27 s | **0.27 s** |  | 0.37 s | 0.51 s | 10.89 s |
 
 Lychee is ahead of Rust on allocation on both systems and on text on Windows, and ahead of Go in 9 of the 12 rows. It is behind C on every Linux program but start-up, by 2.6 times on `words`, where it is now level with Go, and behind Rust on `numbers` and `pipeline` on both systems. The Lychee cells of `words` and `pipeline` were measured again after the work described under [Numbers and algorithms](#numbers-and-algorithms), in pairs against the compiler of 0.11 on the same core (Windows 132 to 108 ms and 198 to 153 ms, Linux 131 to 103 ms and 250 to 181 ms); the other languages and the charts are from the session of 20 December.
 
@@ -291,19 +291,19 @@ python docs/bench/compare.py            all programs, 15 runs each; --runs 21 wa
 
 The script finds the compilers on `PATH` (or in the variables `LYCHEE`, `RUSTC`, `GO`, `GCC`, `CLANG`, `JAVA`, `JAVAC`, `NODE`, `PYTHON`), builds each program, checks that every language prints the same output as Lychee, and writes `docs/bench/results/windows.json` or `linux.json`. Then `python docs/charts/make_charts.py` redraws the charts.
 
-How the numbers were taken, on 20 December 2026:
+How the numbers were taken, on 22 December 2026:
 
-- One laptop, 12th Gen Intel Core i5-12450HX (8 performance threads, 4 efficiency cores), which was on battery power for at least part of the runs and also running other work. Windows 11 for one set; WSL 2 with Parrot 7.1 (kernel 6.6) on the same laptop for the other.
+- One desktop, AMD Ryzen 5 5600GT (6 cores, 12 threads), Windows 11 for one set and WSL 2 with Parrot 7.4 (kernel 6.18) for the other, one after the other. The machine was mostly idle on Windows; the Linux set is noisier, with the best run 10 to 20% under the median.
 - Each run is the whole process from start to exit, so it includes the start-up of the JVM, Node and the Python interpreter, and the JIT warm-up of Java and JavaScript. The `hello` row shows that cost alone. No run is discarded as warm-up.
 - Each process is confined to one logical processor before it starts (on Windows it is created suspended, given its affinity and high priority, then resumed; on Linux the affinity is set before `exec`), so the runtimes see one core. The languages take turns run by run, so that a change in clock speed hits all of them alike. Figures are medians of 21 runs; the primes are medians of 5 runs with 1 to 12 threads.
-- Compilers and flags: Lychee 0.10; Rust 1.99.1 with `-C opt-level=3` (on Linux, installed for the user under WSL); Go 1.27.5 (a portable copy, default flags); gcc 14.2 and clang 19.1 with `-O2`, on Linux only, as Windows has no C compiler here; OpenJDK 25.0.1 on Windows only, as WSL has no `javac`; Node 24.11 on Windows and 20.19 on Linux; CPython 3.13.
+- Compilers and flags: Lychee from the main branch after 0.13.0; Rust 1.99 on Windows and 1.100 on Linux, with `-C opt-level=3`; Go 1.27.5 (default flags), on Windows only; gcc 14.2 and clang 19.1 with `-O2`, on Linux only; OpenJDK 21 on Windows and 25 on Linux; Node 24.22 and 20.19; CPython 3.12 and 3.13.
 - Where a language lacks something, the version says so in a comment: C has no map, so `words.c` carries a small hash table, and its `qsort` is not stable, so `pipeline.c` breaks ties by id; JavaScript cannot hold the 64-bit seed product of `pipeline` in a double and computes it modulo 2^32 with `Math.imul`, which gives the same numbers; Python runs the primes in processes, as its threads share one lock. In `trees` the leaf is a shared value or a null pointer in every language except Rust, which boxes each leaf as before.
 
-A second Windows set was taken on 21 December 2026 on a desktop, AMD Ryzen 5 5600GT (6 cores, 12 threads), with Lychee 0.12, Rust 1.99, OpenJDK 21, Node and CPython, 11 runs each: [docs/bench/results/windows-desktop-ryzen5-5600gt.json](bench/results/windows-desktop-ryzen5-5600gt.json). Lychee was the fastest in `trees` (60 ms against 123 ms for JavaScript and 261 ms for Rust) and `words` (98 ms against 185 ms for Rust), second to Rust in `numbers` (135 ms against 118 ms) and `pipeline` (132 ms against 65 ms), and within 2% of Rust on the primes with 1 to 12 threads.
+Two gaps stand out and are not explained yet: `pipeline` takes 136 ms on Linux against 83 on Windows, and the primes gain less from 8 to 12 threads than in Rust and Go. The sets taken with version 0.10 on a laptop are in `windows-laptop-0.10.json` and `linux-laptop-0.10.json`; against Rust on Windows, `pipeline` went from 2.2 times its time to 1.1, `numbers` from 1.23 to 1.08.
 
 Float arithmetic has its own program, [floats.lych](bench/floats.lych) and [floats.rs](bench/floats.rs): five bodies under gravity, the Mandelbrot set and a matrix product, with the same printed results. On the same desktop, medians of 21 runs on one core: 177 ms in Lychee and 134 ms in Rust, 1.3 times. Before floats had registers of their own it took 511 ms. It is written in these two languages only, so it is not in the chart.
 
-The spread between runs was wide on this laptop (the best run was often 10 to 20% under the median), so read differences under about 10% as ties. The Windows start-up times in particular varied from 8 to over 40 ms between runs.
+Read differences under about 10% as ties.
 
 ## HTTP client
 
