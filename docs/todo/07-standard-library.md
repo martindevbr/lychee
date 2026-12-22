@@ -1,12 +1,19 @@
 # 7. Standard library
 
-## 7.1 What is still missing (P2, M each)
+What to build next, in which order and why, is in [LIBRARIES.md](../LIBRARIES.md).
 
-- **Dates and time zones:** formatting, parsing and zone data. `std/time` is basic.
-- **Big math:** `std/math` exists, but there are no arbitrary-precision numbers outside crypto.
-- **Unicode:** strings are bytes. There is no character iteration, case folding or normalization beyond ASCII.
-- **Logging and command line arguments:** parsing helpers for flags.
-- **Email (SMTP), image formats, compression:** wanted by real sites.
-- **Templates:** auto-escaping by context (HTML, attributes, URLs, JavaScript).
+## 7.1 Characters beyond ASCII (P3, M)
 
-Each module should be measured in tokens: a short API a model guesses right beats a complete one.
+**In short:** strings are bytes. `upper` and `lower` know Greek, Cyrillic and letters with accents. There is no iteration over characters, no normalization and no sorting by the rules of a language.
+
+## 7.2 Logs and metrics (P2, S)
+
+**In short:** `std/log`, number 5 of the list. A server today has only `eprintln`.
+
+## 7.3 Work for later: a queue and a clock (P2, S)
+
+**In short:** `std/jobs`, number 8 of the list.
+
+## 7.4 Sign in with others, and passkeys (P2, M)
+
+**In short:** `std/oauth`, number 7 of the list.
