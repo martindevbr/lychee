@@ -21,11 +21,6 @@ trap 'rm -rf "$work"' EXIT
 # without checking anything. With LYCHEE_EXE that shows: only machine code becomes a file.
 LYCHEE_INTERP=1 LYCHEE_EXE="$work/native" "$lychee" run examples/hello.lych > /dev/null
 if [ -e "$work/native" ]; then
-	# While the compiler in Rust is here, its own workflow runs this with its interpreter.
-	if [ -e src/interp.rs ]; then
-		echo "::notice::$lychee has no interpreter: left to the one in src/"
-		exit 0
-	fi
 	echo "$lychee has no interpreter: LYCHEE_INTERP=1 ran machine code" >&2
 	exit 1
 fi

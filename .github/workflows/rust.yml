@@ -1,8 +1,7 @@
 name: Compiler in Rust
 
 # The compiler in src/ is on its way out: nothing is released from it any more. While it is
-# here, it is the second opinion on the one in compiler/, and the only one with an interpreter
-# until compiler/ has its own. This file goes together with src/.
+# here, it is the second opinion on the one in compiler/. This file goes together with src/.
 
 on:
   push:
@@ -44,6 +43,3 @@ jobs:
           python3 tests/tools/compare_cli.py -k
           python3 tests/tools/fuzz_check.py --seed 3 --files 200 --lyc target/lyc-ir
           python3 tests/tools/compare_lsp.py -k
-      - name: What the interpreter checks, memory and secrets above all
-        timeout-minutes: 45
-        run: sh tests/tools/interpreter.sh target/release/lychee
