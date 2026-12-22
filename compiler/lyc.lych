@@ -22,6 +22,7 @@ import "std/process"
 import "load.lych"
 import "pe.lych"
 import "elf.lych"
+import "lyc_chip.lych"
 import "lyc_wasm.lych"
 import "fixes.lych"
 import "lsp.lych"
@@ -170,6 +171,24 @@ fn lyc_compile(path str, job LycJob) ?[]byte {
 	return none
 }
 
+// Builds a program for a chip: to the file `out`, or with "" to the simulator, which runs it.
+fn lyc_chip(path str, job LycJob, out str, args []str) int {
+	clock := lyc_clock()
+	if cx := lyc_front(path, job, clock) {
+		img := lyc_chip_image(cx, lw_program(cx), args)
+		lyc_step(clock, "image")
+		lyc_report_time(clock)
+		if out == "" { return lyc_simulate(img) }
+		write_file(out, str(lyc_chip_file(img, out))) catch e {
+			lyc_error("cannot write ${out}: ${last_error()}")
+			return 1
+		}
+		println(lyc_chip_report(img, out))
+		return 0
+	}
+	return 1
+}
+
 fn lyc_check(path str, job LycJob) bool {
 	if cx := lyc_front(path, job, lyc_clock()) { return true }
 	return false
@@ -197,6 +216,12 @@ fn lyc_form(what str, path str, mode int) bool {
 		if what == "ir" {
 			print(lw_text(cx, funcs))
 		} else {
+			if mode & LD_CHIP != 0 {
+				if what == "opt" { print(bk_text(rv_prepare(cx, funcs), make([]?RaAlloc, len(funcs)), [])) } else {
+					for t in rv_generate(rv_prepare(cx, funcs), [], true).listing { print(t) }
+				}
+				return true
+			}
 			if mode & LD_WASM != 0 {
 				if what != "opt" {
 					lyc_error("a program for WebAssembly has no homes and no machine code; use `ir` or `opt`")
@@ -365,7 +390,7 @@ fn lyc_out_name(path str, o LycArgs) str {
 	dot := len(name) - 1
 	while dot > 0 && name[dot] != '.' { dot -= 1 }
 	if dot > 0 { name = name[..dot] }
-	if o.wasm { name = "${name}.wasm" } else if !o.linux { name = "${name}.exe" }
+	if o.wasm { name = "${name}.wasm" } else if o.chip { name = "${name}.bin" } else if !o.linux { name = "${name}.exe" }
 	return path[..at] + name
 }
 
@@ -378,6 +403,7 @@ fn lyc_build(o LycArgs) int {
 		lyc_error("unexpected arguments after the file: ${join(o.rest[1..], " ")}; options such as --target go before it: lychee build --target linux ${path} -o out")
 		return 1
 	}
+	if o.chip { return lyc_chip(path, lyc_job(o, LD_BUILD), out, []) }
 	if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) {
 		if o.wasm {
 			lyc_write_wasm(bytes, out) catch e {
@@ -408,6 +434,7 @@ fn lyc_run_bytes(o LycArgs, bytes []byte, args []str, loopback bool, stable str)
 }
 
 fn lyc_test_file(o LycArgs, path str, job LycJob) int {
+	if o.chip { return lyc_chip(path, job, "", []) }
 	if bytes := lyc_compile(path, job) { return lyc_run_bytes(o, bytes, [], true, "") }
 	return 1
 }
@@ -455,6 +482,7 @@ fn lyc_main(o LycArgs) int {
 	if o.cmd == "summary" { return lyc_summary(o, path) }
 	if o.cmd == "build" { return lyc_build(o) }
 	if o.cmd == "run" {
+		if o.chip { return lyc_chip(path, lyc_job(o, LD_BUILD), "", o.rest[1..]) }
 		if bytes := lyc_compile(path, lyc_job(o, LD_BUILD)) { return lyc_run_bytes(o, bytes, o.rest[1..], false, path) }
 		return 1
 	}

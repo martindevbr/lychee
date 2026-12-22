@@ -19,6 +19,10 @@ struct RrFunc {
 	ret OpRange
 	// entered from machine code or through a value: nothing is known of its parameters
 	open bool
+	// one of the second kind
+	tabled bool
+	// takes words of 32 bits from every caller
+	pinned bool
 }
 
 struct RrProg {
@@ -84,7 +88,7 @@ fn rr_call(r RrProg, f RrFunc, i IrInst, b int, k int) {
 	if i.x < 0 {
 		if i.d >= 0 { rr_reg(r, f, i.d, f.ranges.full) }
 	} else if g := r.funcs[i.x] {
-		if !g.open {
+		if !g.open && !g.pinned {
 			for n, a in args {
 				j := rr_join(g.params[n], op_at(f.ranges, a, b, k))
 				if !rr_same(j, g.params[n]) {
@@ -143,8 +147,9 @@ fn rr_note(r RrProg, old OpRange, new OpRange) OpRange {
 	return j
 }
 
-// The ranges of a program. `open` lists the functions that machine code calls.
-fn rr_program(p BkProg, open []int) RrProg {
+// The ranges of a program. `open` lists the functions that the generator calls with any
+// values, `words` those that machine code calls with words of 32 bits.
+fn rr_program(p BkProg, open []int, words []int) RrProg {
 	empty := OpRange{lo: OP_MAX, hi: OP_MIN}
 	r := RrProg{p: p, funcs: [], globals: make([]OpRange, 0), empty: empty, word: OpRange{lo: 0, hi: 4294967295}}
 	// Globals are 0 at the start.
@@ -170,7 +175,10 @@ fn rr_program(p BkProg, open []int) RrProg {
 					if k.op == IR_FNADDR { to = k.x }
 					if k.op == IR_STATIC && p.cx.statics.kinds[k.x] == LS_FUNC { to = p.cx.statics.nums[k.x] }
 					if to >= 0 {
-						if g := r.funcs[to] { g.open = true }
+						if g := r.funcs[to] {
+							g.open = true
+							g.tabled = true
+						}
 					}
 				}
 			}
@@ -181,6 +189,12 @@ fn rr_program(p BkProg, open []int) RrProg {
 			if f.open {
 				for k in 0..len(f.params) { f.params[k] = f.ranges.full }
 			}
+		}
+	}
+	for i in words {
+		if f := r.funcs[i] {
+			f.pinned = true
+			for k in 0..len(f.params) { f.params[k] = r.word }
 		}
 	}
 	uses := make([]int, 0)

@@ -1,0 +1,55 @@
+// The table for stack traces on a chip, which std/os_chip_trap.lych reads and describes.
+
+import "back.lych"
+import "rv_emit.lych"
+
+// The name as a trace shows it, or "" for a function of the runtime.
+fn rt_name(name str) str {
+	if starts_with(name, "__lambda") { return "function literal" }
+	if starts_with(name, "__test_") { return "test" }
+	if starts_with(name, "__") { return "" }
+	return replace(split(name, "(")[0], "'", "")
+}
+
+fn rt_text(out []byte, s str) {
+	s = s[..min(len(s), 255)]
+	append(out, byte(len(s)))
+	push(out, s)
+}
+
+fn rt_table(p BkProg, codes []RvCode, order []int, starts []int, code_at int) []byte {
+	out := make([]byte, 0)
+	rv_word(out, len(order))
+	rv_word(out, 0)
+	for k in order {
+		// Frames are multiples of 16 below 64 KB; a larger one ends the trace there.
+		rv_word(out, (starts[k] - code_at) | (min(codes[k].frame >> 4, 4095) << 20))
+		rv_word(out, 0)
+	}
+	used := make([]int, 0)
+	for n, k in order {
+		c := codes[k]
+		name := rt_name(c.name)
+		if name == "" { continue }
+		rv_set_word(out, 12 + 8 * n, len(out))
+		rt_text(out, name)
+		rv_half(out, len(c.sites))
+		for s in c.sites {
+			place := s & 0xFFFFFFFF
+			rv_half(out, s >> 33)
+			append(out, byte((place >> 20) & 255))
+			for b in 0..3 { append(out, byte(((place & 0xFFFFF) >> (8 * b)) & 255)) }
+			if !contains(used, place >> 20) { append(used, place >> 20) }
+		}
+	}
+	// Places of traps name files too, so all the names of the user's files are there.
+	files := make([]int, 0)
+	for f, name in p.cx.prog.files {
+		append(files, len(out))
+		rt_text(out, name)
+	}
+	while len(out) % 4 != 0 { append(out, 0) }
+	rv_set_word(out, 4, len(out))
+	for f in files { rv_word(out, f) }
+	return out
+}

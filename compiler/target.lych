@@ -38,7 +38,7 @@ struct PxTarget {
 fn tg_of(mode int) PxTarget {
 	if mode & 16 != 0 {
 		native := "or build a native program with `--target windows` or `--target linux`"
-		return PxTarget{name: "esp32c3", system: "the ESP32-C3", layer: ["os_chip", "os_chip_heap", "os_chip_trap", "os_chip_math", "os_chip_float", "os_chip_lacks"], tls: "tls_wasm", prefix: "__chip_", js: false, chip: true, dlls: false, lacks: [
+		return PxTarget{name: "esp32c3", system: "the ESP32-C3", layer: ["os_chip", "os_chip_heap", "os_chip_trap", "os_chip_text", "os_chip_math", "os_chip_float", "os_chip_lacks"], tls: "tls_wasm", prefix: "__chip_", js: false, chip: true, dlls: false, lacks: [
 			PxLack{what: "threads", fix: "do the work in one loop, with time_ms() to see what is due, ${native}", funcs: ["__os_thread"]},
 			PxLack{what: "other programs", fix: "do the work in this program, ${native}", funcs: ["__os_run", "__os_spawn", "__os_wait", "__os_kill"]},
 			PxLack{what: "files", fix: "keep the data in a constant, or send it over the serial port with println, ${native}", funcs: ["__os_open", "__os_open_excl", "__os_create", "__os_exists", "__os_delete", "__os_mkdir", "__os_dir", "__os_is_dir", "__os_rmdir", "__os_full", "__os_chmod", "__os_rename"]},

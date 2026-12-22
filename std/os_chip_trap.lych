@@ -179,6 +179,10 @@ fn __chip_exception(cause int, addr int, sp int, pc int, ra int) {
 	if cause == 2 { what = "invalid instruction" }
 	if cause == 4 || cause == 6 { what = "memory access at an odd address" }
 	if (cause == 5 || cause == 7) && addr - sp > -65536 && addr - sp < 65536 { what = "stack overflow" }
+	if __grec != 0 {
+		__gerr = "trap: ${what}\n"
+		__unwind(__grec)
+	}
 	__serial_text("trap: ")
 	__serial_text(what)
 	__serial_text(" in ")

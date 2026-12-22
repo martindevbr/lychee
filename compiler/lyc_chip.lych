@@ -1,0 +1,50 @@
+// What `build`, `run` and `test` do with a program for a chip: an image or an ELF file, and the simulator.
+
+import "std/fs"
+import "rv.lych"
+import "rv_elf.lych"
+import "rv_sim.lych"
+
+// The image of a lowered program, with arguments for args().
+fn lyc_chip_image(cx LwCx, funcs []?IrFunc, args []str) RvImage {
+	return rv_generate(rv_prepare(cx, funcs), args, false)
+}
+
+// The bytes of the file that `build` writes: an ELF file when its name ends in .elf, else the
+// image as it goes into the flash memory from address 0.
+fn lyc_chip_file(img RvImage, out str) []byte {
+	if ends_with(out, ".elf") { return rv_elf(img) }
+	return img.bytes
+}
+
+fn lyc_chip_report(img RvImage, out str) str {
+	return "${replace(out, "\\", "/")} (${len(img.bytes)} bytes of flash; RAM: ${img.globals} for globals, ${img.stack} for the stack, ${img.heap_hi - img.heap_lo} for the heap)"
+}
+
+// Runs an image in the simulator and returns its exit code. With LYCHEE_SIM=report, prints on
+// standard error what it took; with LYCHEE_SIM=pins, every change of a pin; a number is the
+// most instructions to run.
+fn lyc_simulate(img RvImage) int {
+	keep := env("LYCHEE_EXE") or ""
+	if keep != "" {
+		write_file(keep, str(lyc_chip_file(img, keep))) catch e { return 1 }
+		return 0
+	}
+	mode := env("LYCHEE_SIM") or ""
+	limit := parse_int(mode) or 1 << 60
+	m := rm_new(img.bytes, img.heap_hi - RM_RAM)
+	m.watch = mode == "pins"
+	while !m.stopped && m.count < limit {
+		rm_run(m, min(2000000, limit - m.count))
+		if len(m.out) > 0 {
+			print(str(m.out))
+			flush()
+			m.out = []
+		}
+		for p in m.pins { print_err("pin ${p}\n") }
+		m.pins = []
+	}
+	if mode == "report" { print_err("${m.count} instructions; RAM used: stack ${RM_RAM + img.stack - m.low_sp}, globals and heap ${max(m.top + 4 - RM_RAM - img.stack, img.globals)}\n") }
+	if !m.stopped { return 1 }
+	return m.x[10]
+}
